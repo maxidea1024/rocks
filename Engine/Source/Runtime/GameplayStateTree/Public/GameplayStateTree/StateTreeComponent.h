@@ -7,13 +7,17 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <GameplayStateTree/StateTreeSoftReference.h>
+#include <GameplayStateTree/StateTreeSoftReferenceOverride.h>
 #include <GameplayStateTree/StateTreeWorldAccess.h>
 #include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Gameplay/Ai/BrainComponent.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <Object/InstancedStruct.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Object/PropertyBag.h>
 #include <Meta/TypeSchema.h>
 #include <StateTree/Execution/StateTreeScheduledTick.h>
 #include <StateTree/Execution/StateTreeTickScheduler.h>
@@ -25,22 +29,28 @@
 namespace rocks {
 
 class StateTreeExecutionContext;
+struct ComponentAssetReady;
 
 // Actor에서 StateTree를 돌린다(UE UStateTreeComponent — Docs/Design/StateTree 12.6절). 스키마가
 // StateTreeComponentSchema나 그 파생인 tree를 받는다. 할 일이 없으면 Tick을 끄고, event나 전환
 // 요청이 오면 다시 켠다.
 //
+// 레벨에 놓은 것은 stateTree에 적은 에셋을 등록할 때 로드하고, 그동안 주인 Actor의 시작을 미룬다.
+//
 // 사용 예:
+//   StateTreeSoftReference guard(allocator);
+//   static_cast<void>(guard.asset.TryAssign(guardTreeId, {}));
 //   auto brain = world.AddComponent<StateTreeComponent>(door);
-//   auto set = world.With<StateTreeComponent>(brain.Value(), [&](StateTreeComponent& tree) noexcept
-//   {
-//       return tree.SetStateTree(doorTemplate);   // 시작할 때 스스로 돈다(startLogicAutomatically)
-//   });
+//   auto set = world.With<StateTreeComponent>(
+//       brain.Value(), [&](StateTreeComponent& tree) noexcept {
+//           return tree.SetStateTreeReference(guard);   // 시작할 때 스스로 돈다
+//       });
 //   // 문을 두드렸다
 //   static_cast<void>(tree.SendStateTreeEvent(knockTag));
 //
-// 노드 콜백 안에서 StopLogic·PauseLogic·SendStateTreeEvent는 부를 수 있고, StartLogic과
-// SetStateTree는 거부한다. runStatusChanged를 받는 쪽은 모두 부를 수 있다.
+// 노드 콜백 안에서 StopLogic·PauseLogic·SendStateTreeEvent와 LinkedStateTreeOverride들은 부를 수
+// 있고, StartLogic·SetStateTree·SetStateTreeReference는 거부한다. runStatusChanged를 받는 쪽은 모두
+// 부를 수 있다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
@@ -52,9 +62,48 @@ public:
     explicit StateTreeComponent(Allocator& allocator) noexcept;
     ~StateTreeComponent() noexcept override;
 
-    // 돌릴 tree와, 그것이 부를 에셋의 template들을 둔다(UE SetStateTree). 빈 templ은 비운다.
-    // 시작은 StartLogic이 한다. 오류(로그 뒤 앞의 tree 그대로): 도는 중이면 Busy(Warning), 스키마가
-    // 맞지 않으면 InvalidArgument(Error), 할당 실패 OutOfMemory.
+    // --- 에셋(12.7절) ---
+
+    // 돌릴 에셋과 바꿀 매개변수다(UE StateTreeRef). 코드가 template을 직접 두었으면 비어 있다.
+    const StateTreeSoftReference& Reference() const noexcept {
+        return stateTree_;
+    }
+
+    // 돌릴 에셋을 reference의 사본으로 바꾼다(UE SetStateTreeReference). 등록되어 있으면 바로,
+    // 아니면 등록할 때 로드한다. 로드가 끝나기 전에 부른 StartLogic은 끝난 뒤 시작한다. 오류(앞의
+    // 것 그대로): 도는 중이면 Busy(Warning), 할당 실패 OutOfMemory. 로드 실패는 Warning이고 tree
+    // 없음과 같다.
+    Result<void> SetStateTreeReference(const StateTreeSoftReference& reference) noexcept;
+
+    // LinkedAsset 상태의 에셋을 상태 태그로 바꾸는 표다(UE LinkedStateTreeOverrides).
+    Span<const StateTreeSoftReferenceOverride> LinkedStateTreeOverrides() const noexcept {
+        return linkedStateTreeOverrides_.View();
+    }
+
+    // 표 전체를 overrides의 사본으로 바꾼다. 도는 중에도 된다: 새 에셋을 모두 로드하면, 그 뒤에
+    // 들어가는 상태부터 새 표를 쓴다. 로드하지 못한 항목의 상태는 선택되지 않는다. 오류(표는
+    // 그대로): 항목이 ComponentStateTreeOverrideSlotCount를 넘으면 CapacityExceeded, 할당 실패
+    // OutOfMemory.
+    Result<void>
+    SetLinkedStateTreeOverrides(Span<const StateTreeSoftReferenceOverride> overrides) noexcept;
+    // stateTag의 항목을 바꾸거나 끝에 더한다. 오류는 위와 같다.
+    Result<void> AddLinkedStateTreeOverride(tags::Tag stateTag,
+                                            const StateTreeSoftReference& reference) noexcept;
+    // stateTag의 항목을 뺀다. 있었으면 참이다. 오류: 할당 실패.
+    Result<bool> RemoveLinkedStateTreeOverride(tags::Tag stateTag) noexcept;
+
+    // 에셋 로드를 기다리는지다.
+    bool IsLoadPending() const noexcept;
+
+    bool IsReadyToStart() const noexcept override {
+        return !IsLoadPending();
+    }
+
+    // --- template ---
+
+    // 돌릴 tree와, 그것이 부를 에셋의 template들을 코드로 둔다(UE SetStateTree). 에셋 참조는
+    // 비운다. 빈 templ은 비운다. 시작은 StartLogic이 한다. 오류(로그 뒤 앞의 tree 그대로): 도는
+    // 중이면 Busy(Warning), 스키마가 맞지 않으면 InvalidArgument(Error), 할당 실패 OutOfMemory.
     Result<void> SetStateTree(SharedPtr<const StateTreeTemplate> templ,
                               Span<const SharedPtr<const StateTreeTemplate>> linked = {}) noexcept;
 
@@ -168,10 +217,15 @@ private:
         return data_.ExecutionState().phase != StateTreeUpdatePhase::Unset;
     }
 
-    bool IsSchemaCompatible(const StateTreeTemplate& templ) const noexcept;
+    // 도는 중이 아닌지다. 도는 중이면 Warning을 남긴다.
+    bool CanChangeTree() const noexcept;
+    // 컴포넌트가 돌릴 수 있는 스키마인지다. 아니면 Error를 남긴다.
+    bool CheckSchema(const StateTreeTemplate& templ) const noexcept;
     // 실행 data를 tree_로 준비한다(이미 그 tree면 그대로). 실패는 Error 뒤 거짓이다.
     bool PrepareData() noexcept;
     void StartTree() noexcept;
+    // 로드를 기다리던 시작을 한다.
+    void StartIfWaiting() noexcept;
     // Start나 Tick이 result로 끝났다. 그 안에서 부른 StopLogic을 처리하고 다음 Tick을 잡는다. 알릴
     // 상태를 준다.
     StateTreeRunStatus FinishUpdate(StateTreeExecutionContext& context,
@@ -184,6 +238,36 @@ private:
     void NotifyStatus(StateTreeRunStatus previous, StateTreeRunStatus current) noexcept;
     uint64 NextRandomSeed() noexcept;
 
+    // --- 에셋(StateTreeComponentAssets.cpp) ---
+
+    Result<void> ReplaceOverrides(Array<StateTreeSoftReferenceOverride>&& overrides) noexcept;
+    // 등록하면 로드할 에셋이 있는지다.
+    bool WillLoad() const noexcept;
+    bool IsSlotPending(uint32 slot) const noexcept;
+    bool AreOverridesPending() const noexcept;
+    void RequestAsset(uint32 slot, const SoftObjectRef<StateTree>& asset) noexcept;
+    void RequestOverrides() noexcept;
+    void ReleaseSlot(uint32 slot) noexcept;
+    void ReleaseOverrides() noexcept;
+    // 로드 통지 함수다(EngineRuntime 33.4절). 실패도 준비로 친다.
+    static void OnAssetReady(const ComponentAssetReady& ready) noexcept;
+    // 로드한 에셋과 그것이 부르는 에셋들의 template을 넣는다. 로드하지 못했으면 templates가 비었다.
+    void ApplyLoaded(uint32 slot, const AssetId& asset,
+                     Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
+    void ApplyLoadedTree(const AssetId& asset,
+                         Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
+    void ApplyLoadedOverride(usize index, const AssetId& asset,
+                             Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
+    // 표의 에셋을 모두 로드했으면 준비된 실행 data의 표를 바꾼다.
+    void ApplyLoadedOverrides() noexcept;
+    // 실행 data에 표와, linkedTrees_를 더한 그 template들을 넣는다. 실패는 Error 뒤 거짓이고, 다음
+    // 시작이 다시 넣는다.
+    bool ApplyOverrides() noexcept;
+    Result<void> FillOverrides() noexcept;
+    // 에셋의 기본값에 stateTree_가 바꾼 값을 얹어 parameters_에 둔다.
+    Result<void> MakeParameters() noexcept;
+    void ClearTree() noexcept;
+
     // 다음 Tick을 next대로 잡는다. 돌지 않거나 일시정지면 끈다.
     void ApplySchedule(const StateTreeScheduledTick& next) noexcept;
     void DisableTick() noexcept;
@@ -194,6 +278,14 @@ private:
     void StartClock() noexcept;
     double GameTimeSeconds() const noexcept;
 
+    // 돌릴 에셋과 매개변수다(UE StateTreeRef).
+    ROCKS_PROPERTY(ReadOnly, Name = "stateTree", Edit, Category = "AI",
+                   Help = "State tree to run on this component.")
+    StateTreeSoftReference stateTree_;
+    // 태그가 맞는 LinkedAsset 상태는 자기 에셋 대신 이 표의 것을 부른다.
+    ROCKS_PROPERTY(ReadOnly, Name = "linkedStateTreeOverrides", Edit, Category = "AI",
+                   Help = "Replaces the state trees of linked states that have a matching tag.")
+    Array<StateTreeSoftReferenceOverride> linkedStateTreeOverrides_;
     // StartLogic을 부르지 않아도 시작할 때 돈다(UE bStartLogicAutomatically).
     ROCKS_PROPERTY(ReadOnly, Name = "startLogicAutomatically", Edit, Category = "AI",
                    Help = "Start the state tree when the component starts.")
@@ -201,6 +293,15 @@ private:
 
     ROCKS_NATIVE() SharedPtr<const StateTreeTemplate> tree_;
     ROCKS_NATIVE() Array<SharedPtr<const StateTreeTemplate>> linkedTrees_;
+    // linkedStateTreeOverrides_의 같은 번호가 로드한 template들이다. 로드 전이거나 못 했으면
+    // 비었다.
+    ROCKS_NATIVE() Array<Array<SharedPtr<const StateTreeTemplate>>> overrideTrees_;
+    // 시작할 때 줄 전역 매개변수다. 비면 에셋의 기본값이다.
+    ROCKS_NATIVE() PropertyBag parameters_;
+    // 실행 data가 지금 표를 쓴다.
+    ROCKS_NATIVE() bool overridesApplied_ = false;
+    // 로드가 끝나면 시작한다.
+    ROCKS_NATIVE() bool startWaitsForLoad_ = false;
     // data_의 약한 문맥이 빌려 쓰므로 data_보다 오래 산다.
     ROCKS_NATIVE() UniquePtr<StateTreeWorldAccess> access_;
     ROCKS_NATIVE() TickWaker waker_;

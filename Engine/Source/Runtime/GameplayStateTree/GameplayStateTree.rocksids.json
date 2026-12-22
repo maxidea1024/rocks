@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeComponent::linkedStateTreeOverrides_",
+      "id": "c846b8c9b4e14a04abf8cadc4cfc2f71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeComponent::runStatusChanged",
       "id": "b3bf0ebbcf6348bca7f66fa7e88a4211",
       "aliases": [],
@@ -19,6 +26,13 @@
       "kind": "field",
       "name": "rocks::StateTreeComponent::startLogicAutomatically_",
       "id": "c4785247e2384f27b54ac773b7c4e314",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeComponent::stateTree_",
+      "id": "ffe1011446ae49feb9598aa82212d799",
       "aliases": [],
       "retired": false
     },
@@ -54,6 +68,41 @@
       "kind": "field",
       "name": "rocks::StateTreeGetActorLocationPropertyFunctionInstanceData::output",
       "id": "82378d51b80046c4804c33c8f1a7927a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSoftReference::asset",
+      "id": "bbcbec9961b84e75bcdaf282be1e2e35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSoftReference::parameterOverrides",
+      "id": "957d2c5dc82c41109c651511b907bde5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSoftReference::parameters",
+      "id": "ab7ff0cbc3204158b7e991f542d3f431",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSoftReferenceOverride::reference",
+      "id": "9d0500c08a8a496cbb98159a71fcc68b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeSoftReferenceOverride::stateTag",
+      "id": "c7d7fb9716bf464293039c7a333a39cd",
       "aliases": [],
       "retired": false
     },
@@ -117,6 +166,20 @@
       "kind": "type",
       "name": "rocks::StateTreeScheduledTickPolicy",
       "id": "b0fd653f1a414cb0a2dd7c1941621713",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSoftReference",
+      "id": "60b7c716e4ed49ddbf0e89e8fdcb5a60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSoftReferenceOverride",
+      "id": "b995de4591514b4e9b114f34722dfc75",
       "aliases": [],
       "retired": false
     }

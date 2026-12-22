@@ -167,7 +167,9 @@ public abstract class TestsModule : ModuleRules
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The gameplay state tree tests (Docs/Design/StateTree chapter 12) build trees with the StateTree test scene and run them on actors.
-        ["GameplayStateTree"] = ["GameplayStateTreeTestFixtures", "StateTreeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // The component asset tests load cooked trees into a world and read a cooked level body back.
+        ["GameplayStateTree"] = ["GameplayStateTreeTestFixtures", "StateTreeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing",
+            "EngineAssets", "LevelAssets", "WorldBody"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
@@ -498,6 +500,7 @@ public abstract class TestsModule : ModuleRules
         ["EngineAssets"] = ["AssetRuntime"],
         ["EngineAudio"] = ["AssetRuntime"],
         ["Gameplay"] = ["AssetRuntime"],
+        ["GameplayStateTree"] = ["AssetRuntime"],
         ["InputActions"] = ["AssetRuntime"],
         ["ScriptAssets"] = ["AssetRuntime"],
         ["ScriptInput"] = ["AssetRuntime"],

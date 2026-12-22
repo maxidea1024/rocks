@@ -18,5 +18,5 @@ public sealed class GameplayStateTree : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World", "Gameplay", "GameplayTasks", "StateTree"];
 
     // Ai: the component answers for the AI tasks its nodes own (AiTask). The public headers do not use it.
-    protected override string[] PrivateDependencies => ["Ai"];
+    protected override string[] PrivateDependencies => ["Ai", "AssetRuntime", "EngineAssets"];
 }

@@ -1,0 +1,465 @@
+#include "GameplayStateTreeLog.h"
+#include "StateTreeTemplateLoad.h"
+
+#include <Core/Move.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/ComponentAssetSlots.h>
+#include <GameplayStateTree/StateTreeComponent.generated.h>
+#include <GameplayStateTree/StateTreeComponent.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/Atomics.h>
+#include <StateTree/Execution/StateTreeLinkedOverride.h>
+#include <StateTree/StateTree.generated.h>
+#include <StateTree/StateTree.h>
+#include <StateTree/StateTreeGlobalParameters.h>
+#include <World/World.h>
+
+// StateTree 컴포넌트가 에셋을 로드하는 몫이다(UE StateTreeRef·LinkedStateTreeOverrides — Docs/
+// Design/StateTree 12.7절).
+namespace rocks {
+
+namespace {
+
+// 대입은 원본의 할당기까지 옮기므로 컴포넌트의 할당기로 사본을 만든다.
+Result<void> CopyReference(const StateTreeSoftReference& source,
+                           StateTreeSoftReference& destination, Allocator& allocator) noexcept {
+    if (auto copied = destination.asset.TryAssign(source.asset); !copied) {
+        return copied;
+    }
+
+    auto parameters = source.parameters.TryClone(allocator);
+    if (!parameters) {
+        return Result<void>::Failure(parameters.Error());
+    }
+
+    destination.parameters = Move(parameters.Value());
+    return destination.parameterOverrides.TryAppend(source.parameterOverrides);
+}
+
+Result<void> CopyOverride(tags::Tag stateTag, const StateTreeSoftReference& reference,
+                          Array<StateTreeSoftReferenceOverride>& list) noexcept {
+    StateTreeSoftReferenceOverride item(list.GetAllocator());
+    item.stateTag = stateTag;
+    if (auto copied = CopyReference(reference, item.reference, list.GetAllocator()); !copied) {
+        return copied;
+    }
+
+    return list.TryPushBack(Move(item));
+}
+
+// templates의 first번부터를 list의 새 값으로 둔다. 실패하면 list는 그대로다.
+Result<void> KeepTemplates(Span<const SharedPtr<const StateTreeTemplate>> templates, usize first,
+                           Array<SharedPtr<const StateTreeTemplate>>& list) noexcept {
+    Array<SharedPtr<const StateTreeTemplate>> kept(list.GetAllocator());
+    for (usize index = first; index < templates.Size(); ++index) {
+        if (auto pushed = kept.TryPushBack(templates[index]); !pushed) {
+            return pushed;
+        }
+    }
+
+    list = Move(kept);
+    return Result<void>::Success();
+}
+
+uint32 OverrideSlot(usize index) noexcept {
+    return ComponentStateTreeOverrideSlotFirst + static_cast<uint32>(index);
+}
+
+bool SameAsset(const SoftObjectRef<StateTree>& left,
+               const SoftObjectRef<StateTree>& right) noexcept {
+    return left.asset == right.asset && left.objectPath.View() == right.objectPath.View();
+}
+
+} // namespace
+
+// --- 바꾸기 ---
+
+Result<void>
+StateTreeComponent::SetStateTreeReference(const StateTreeSoftReference& reference) noexcept {
+    if (!CanChangeTree()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    Allocator& allocator = linkedTrees_.GetAllocator();
+    StateTreeSoftReference copy(allocator);
+    if (auto copied = CopyReference(reference, copy, allocator); !copied) {
+        return copied;
+    }
+
+    ReleaseSlot(ComponentStateTreeAssetSlot);
+    stateTree_ = Move(copy);
+    ClearTree();
+    if (IsRegistered()) {
+        RequestAsset(ComponentStateTreeAssetSlot, stateTree_.asset);
+        StartIfWaiting();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StateTreeComponent::SetLinkedStateTreeOverrides(
+    Span<const StateTreeSoftReferenceOverride> overrides) noexcept {
+    Array<StateTreeSoftReferenceOverride> list(linkedTrees_.GetAllocator());
+    for (const StateTreeSoftReferenceOverride& item : overrides) {
+        if (auto copied = CopyOverride(item.stateTag, item.reference, list); !copied) {
+            return copied;
+        }
+    }
+
+    return ReplaceOverrides(Move(list));
+}
+
+Result<void>
+StateTreeComponent::AddLinkedStateTreeOverride(tags::Tag stateTag,
+                                               const StateTreeSoftReference& reference) noexcept {
+    Array<StateTreeSoftReferenceOverride> list(linkedTrees_.GetAllocator());
+    bool replaced = false;
+    for (const StateTreeSoftReferenceOverride& item : linkedStateTreeOverrides_) {
+        const bool same = item.stateTag == stateTag && !replaced;
+        replaced = replaced || same;
+        if (auto copied = CopyOverride(item.stateTag, same ? reference : item.reference, list);
+            !copied) {
+            return copied;
+        }
+    }
+
+    if (!replaced) {
+        if (auto copied = CopyOverride(stateTag, reference, list); !copied) {
+            return copied;
+        }
+    }
+
+    return ReplaceOverrides(Move(list));
+}
+
+Result<bool> StateTreeComponent::RemoveLinkedStateTreeOverride(tags::Tag stateTag) noexcept {
+    Array<StateTreeSoftReferenceOverride> list(linkedTrees_.GetAllocator());
+    bool removed = false;
+    for (const StateTreeSoftReferenceOverride& item : linkedStateTreeOverrides_) {
+        if (item.stateTag == stateTag && !removed) {
+            removed = true;
+            continue;
+        }
+
+        if (auto copied = CopyOverride(item.stateTag, item.reference, list); !copied) {
+            return Result<bool>::Failure(copied.Error());
+        }
+    }
+
+    if (removed) {
+        if (auto replaced = ReplaceOverrides(Move(list)); !replaced) {
+            return Result<bool>::Failure(replaced.Error());
+        }
+    }
+
+    return Result<bool>::Success(removed);
+}
+
+Result<void>
+StateTreeComponent::ReplaceOverrides(Array<StateTreeSoftReferenceOverride>&& overrides) noexcept {
+    if (overrides.Size() > ComponentStateTreeOverrideSlotCount) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 같은 자리에 같은 에셋이 남으면 로드한 것을 이어 쓴다.
+    for (usize index = 0; index < overrideTrees_.Size(); ++index) {
+        if (index >= overrides.Size() || index >= linkedStateTreeOverrides_.Size() ||
+            !SameAsset(overrides[index].reference.asset,
+                       linkedStateTreeOverrides_[index].reference.asset)) {
+            ReleaseSlot(OverrideSlot(index));
+            overrideTrees_[index].Empty();
+        }
+    }
+
+    linkedStateTreeOverrides_ = Move(overrides);
+    overridesApplied_ = false;
+    if (IsRegistered()) {
+        RequestOverrides();
+        ApplyLoadedOverrides();
+        StartIfWaiting();
+    }
+
+    return Result<void>::Success();
+}
+
+// --- 로드 ---
+
+bool StateTreeComponent::IsLoadPending() const noexcept {
+    return IsSlotPending(ComponentStateTreeAssetSlot) || AreOverridesPending();
+}
+
+bool StateTreeComponent::WillLoad() const noexcept {
+    return !IsRegistered() && (!stateTree_.asset.IsNull() || !linkedStateTreeOverrides_.IsEmpty());
+}
+
+bool StateTreeComponent::IsSlotPending(uint32 slot) const noexcept {
+    if (!HasWorld() || !IsRegistered()) {
+        return false;
+    }
+
+    const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    return loader != nullptr && loader->IsPending(Handle(), slot);
+}
+
+bool StateTreeComponent::AreOverridesPending() const noexcept {
+    for (usize index = 0; index < overrideTrees_.Size(); ++index) {
+        if (IsSlotPending(OverrideSlot(index))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void StateTreeComponent::RequestAsset(uint32 slot, const SoftObjectRef<StateTree>& asset) noexcept {
+    if (asset.IsNull()) {
+        return;
+    }
+
+    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    if (loader == nullptr || loader->Manager() == nullptr) {
+        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
+        static uint32 reported = 0;
+        if (platform::AtomicExchange(&reported, 1u) == 0) {
+            Log::Warning(LogGameplayStateTree,
+                         "State Tree {Asset} is not loaded: the world has no ComponentAssetLoader "
+                         "bound to an AssetManager",
+                         asset.asset);
+        }
+
+        return;
+    }
+
+    if (asset.objectPath.ByteCount() != 0) {
+        Log::Warning(LogGameplayStateTree,
+                     "State Tree {Asset} is not loaded: sub-object paths are not supported",
+                     asset.asset);
+        return;
+    }
+
+    auto requested =
+        loader->Request(Handle(), slot, asset.asset, GeneratedType<StateTree>::Id(), &OnAssetReady);
+    if (!requested) {
+        Log::Warning(LogGameplayStateTree, "State Tree {Asset} could not be requested: {Error}",
+                     asset.asset, ErrorCodeName(requested.Error()));
+    }
+}
+
+void StateTreeComponent::RequestOverrides() noexcept {
+    usize count = linkedStateTreeOverrides_.Size();
+    if (count > ComponentStateTreeOverrideSlotCount) {
+        // 저장한 값이 상한을 넘었다. 넘은 항목의 상태는 선택되지 않는다.
+        Log::Error(LogGameplayStateTree,
+                   "Actor {Owner} has {Count} linked state tree overrides; only the first {Limit} "
+                   "are loaded",
+                   GetWorld().GetEntityId(GetOwner()), count, ComponentStateTreeOverrideSlotCount);
+        count = ComponentStateTreeOverrideSlotCount;
+    }
+
+    while (overrideTrees_.Size() > count) {
+        static_cast<void>(overrideTrees_.TryPopBack());
+    }
+
+    while (overrideTrees_.Size() < count) {
+        Array<SharedPtr<const StateTreeTemplate>> none(linkedTrees_.GetAllocator());
+        if (auto added = overrideTrees_.TryPushBack(Move(none)); !added) {
+            Log::Error(LogGameplayStateTree,
+                       "Linked state tree overrides of actor {Owner} are not loaded: {Error}",
+                       GetWorld().GetEntityId(GetOwner()), ErrorCodeName(added.Error()));
+            break;
+        }
+    }
+
+    for (usize index = 0; index < overrideTrees_.Size(); ++index) {
+        if (overrideTrees_[index].IsEmpty() && !IsSlotPending(OverrideSlot(index))) {
+            RequestAsset(OverrideSlot(index), linkedStateTreeOverrides_[index].reference.asset);
+        }
+    }
+}
+
+void StateTreeComponent::ReleaseSlot(uint32 slot) noexcept {
+    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
+        loader->Release(Handle(), slot);
+    }
+}
+
+void StateTreeComponent::ReleaseOverrides() noexcept {
+    for (usize index = 0; index < overrideTrees_.Size(); ++index) {
+        ReleaseSlot(OverrideSlot(index));
+    }
+
+    overrideTrees_.Empty();
+    overridesApplied_ = false;
+}
+
+void StateTreeComponent::OnAssetReady(const ComponentAssetReady& ready) noexcept {
+    // 1) 에셋 범위에서 공유 묶음을 찾거나 만든다(EngineRuntime 33.4·33.5절).
+    ErrorCode error = ready.error;
+    SharedPtr<const StateTreeTemplateSetShared> loaded;
+    if (error == ErrorCode::None) {
+        auto read = ReadStateTreeTemplates(ready);
+        if (read) {
+            loaded = Move(read.Value());
+        } else {
+            error = read.Error();
+        }
+    }
+
+    if (error != ErrorCode::None) {
+        Log::Warning(LogGameplayStateTree, "State Tree {Asset} failed to load: {Error}",
+                     ready.asset, ErrorCodeName(error));
+    }
+
+    // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 할 일이 없다.
+    static_cast<void>(ready.world->With<StateTreeComponent>(
+        ready.component, [&](StateTreeComponent& component) noexcept {
+            component.ApplyLoaded(ready.slot, ready.asset,
+                                  loaded ? loaded->templates.View()
+                                         : Span<const SharedPtr<const StateTreeTemplate>>());
+        }));
+}
+
+void StateTreeComponent::ApplyLoaded(
+    uint32 slot, const AssetId& asset,
+    Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
+    if (slot == ComponentStateTreeAssetSlot) {
+        ApplyLoadedTree(asset, templates);
+    } else {
+        ApplyLoadedOverride(slot - ComponentStateTreeOverrideSlotFirst, asset, templates);
+    }
+
+    StartIfWaiting();
+}
+
+void StateTreeComponent::ApplyLoadedTree(
+    const AssetId& asset, Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
+    // 늦게 끝난 옛 요청이 바뀐 에셋 자리에 들어가지 않게 대조한다(ERD64).
+    if (stateTree_.asset.asset != asset || templates.IsEmpty() || !CheckSchema(*templates[0])) {
+        return;
+    }
+
+    if (auto kept = KeepTemplates(templates, 1, linkedTrees_); !kept) {
+        Log::Error(LogGameplayStateTree, "State Tree ({Asset}) can't be used: {Error}",
+                   templates[0]->AssetName(), ErrorCodeName(kept.Error()));
+        return;
+    }
+
+    tree_ = templates[0];
+}
+
+void StateTreeComponent::ApplyLoadedOverride(
+    usize index, const AssetId& asset,
+    Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
+    // 인스펙터가 로드하는 동안 표를 줄였을 수 있다.
+    if (index >= overrideTrees_.Size() || index >= linkedStateTreeOverrides_.Size() ||
+        linkedStateTreeOverrides_[index].reference.asset.asset != asset) {
+        return;
+    }
+
+    if (!templates.IsEmpty() && CheckSchema(*templates[0])) {
+        if (auto kept = KeepTemplates(templates, 0, overrideTrees_[index]); !kept) {
+            Log::Error(LogGameplayStateTree, "State Tree ({Asset}) can't be used: {Error}",
+                       templates[0]->AssetName(), ErrorCodeName(kept.Error()));
+        }
+    }
+
+    ApplyLoadedOverrides();
+}
+
+void StateTreeComponent::ApplyLoadedOverrides() noexcept {
+    // 준비 전이면 PrepareData가 넣는다. 다 모일 때까지는 앞의 표를 쓴다.
+    if (data_.Template() == nullptr || AreOverridesPending()) {
+        return;
+    }
+
+    static_cast<void>(ApplyOverrides());
+}
+
+// --- 실행 data ---
+
+bool StateTreeComponent::ApplyOverrides() noexcept {
+    const Result<void> filled = FillOverrides();
+    if (!filled) {
+        Log::Error(LogGameplayStateTree,
+                   "Linked state tree overrides of actor {Owner} can't be changed: {Error}",
+                   GetWorld().GetEntityId(GetOwner()), ErrorCodeName(filled.Error()));
+    }
+
+    return filled.IsOk();
+}
+
+Result<void> StateTreeComponent::FillOverrides() noexcept {
+    Allocator& allocator = linkedTrees_.GetAllocator();
+    Array<StateTreeLinkedOverride> items(allocator);
+    Array<SharedPtr<const StateTreeTemplate>> templates(allocator);
+    if (auto added = templates.TryAppend(linkedTrees_.View()); !added) {
+        return added;
+    }
+
+    for (usize index = 0; index < linkedStateTreeOverrides_.Size(); ++index) {
+        const StateTreeSoftReferenceOverride& source = linkedStateTreeOverrides_[index];
+        StateTreeLinkedOverride item;
+        item.stateTag = source.stateTag;
+        // 로드하지 못한 항목은 빈 에셋이라 맞는 상태가 선택되지 않는다.
+        if (index < overrideTrees_.Size() && !overrideTrees_[index].IsEmpty()) {
+            if (auto added = templates.TryAppend(overrideTrees_[index].View()); !added) {
+                return added;
+            }
+
+            item.asset = overrideTrees_[index][0]->Asset();
+            item.parameters = &source.reference.parameters;
+            item.parameterOverrides = source.reference.parameterOverrides.View();
+        }
+
+        if (auto added = items.TryPushBack(item); !added) {
+            return added;
+        }
+    }
+
+    if (auto set = data_.SetLinkedOverrides(GetWorld().Objects().Types(), items.View()); !set) {
+        return set;
+    }
+
+    // 표를 자주 바꿔도 옛 template이 쌓이지 않는다.
+    auto linked = data_.SetLinkedTemplates(templates.View());
+    overridesApplied_ = linked.IsOk();
+    return linked;
+}
+
+Result<void> StateTreeComponent::MakeParameters() noexcept {
+    parameters_ = PropertyBag();
+    if (stateTree_.asset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto made = MakeStateTreeGlobalParameters(
+        GetWorld().Objects().Types(), *tree_, stateTree_.parameters,
+        stateTree_.parameterOverrides.View(), linkedTrees_.GetAllocator());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    parameters_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void StateTreeComponent::ClearTree() noexcept {
+    data_.Reset();
+    tree_ = SharedPtr<const StateTreeTemplate>();
+    linkedTrees_.Empty();
+    parameters_ = PropertyBag();
+}
+
+void StateTreeComponent::StartIfWaiting() noexcept {
+    if (startWaitsForLoad_ && !IsLoadPending()) {
+        StartTree();
+    }
+}
+
+} // namespace rocks

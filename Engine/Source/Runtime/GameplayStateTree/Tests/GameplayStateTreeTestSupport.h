@@ -153,7 +153,8 @@ struct GameWorld {
 // 컴포넌트 스키마를 단 tree다. 상태 Root 하나가 있다. schemaType이 비면 모든 노드를 받고 문맥
 // data가 없는 시험 스키마 그대로다.
 struct ActorTree : ExecScene {
-    explicit ActorTree(TypeId schemaType) noexcept : ExecScene(1) {
+    explicit ActorTree(TypeId schemaType, PackageKind kind = PackageKind::Editor) noexcept
+        : ExecScene(1, kind) {
         ready = scene.registered && RegisterActorTreeTypes(scene.env.modules) &&
                 (schemaType == TypeId{} || UseSchema(schemaType));
         root = Root("Root");

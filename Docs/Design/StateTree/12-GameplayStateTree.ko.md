@@ -14,7 +14,7 @@ UE 5.8 원본: `GST/`(`GameplayStateTreeModule`)의 `Components/StateTreeCompone
 |---|---|---|
 | SR6a | 모듈, World를 보는 객체 접근, 스키마 둘, 외부 data 수집기, Actor property function | 12.2–12.5 |
 | SR6b | `StateTreeComponent`·`StateTreeAiComponent`: 시작·멈춤·일시정지, 일정 tick, event, gameplay task owner. template은 코드로 넣는다 | 12.6 |
-| SR6c | 컴포넌트의 에셋 참조와 override, 연결 에셋 template 모으기, 공유 값, 쿠킹한 레벨 왕복 | SR6c 착수 때 |
+| SR6c | 컴포넌트의 에셋 참조와 override, 연결 에셋 template 모으기, 공유 값, 쿠킹한 레벨 왕복 | 12.7 |
 | SR6d | AI task·condition 기반, MoveTo task, RunEnvQuery task | SR6d 착수 때 |
 | SR6e | behavior tree task 둘 | SR6e 착수 때 |
 | SR6f | 문맥 객체의 멤버로 들어가는 binding 소스와 객체 통째 → Soft 참조(SRD55) | SR6f 착수 때 |
@@ -136,3 +136,79 @@ if (actor.Apply(context, true)) { context.Tick(deltaTime); }
 | `StateTreeComponentTick_*` | 자기와 깨우기, CVar, 지연 시간 보존, 일시정지, 꺼 둔 시간, 자원 잠금 뒤 다시 시작, 약한 문맥 안의 멈춤 |
 | `StateTreeComponentLifetime_*` | 파괴와 `UnPossess`의 나가기, 다시 시작 중의 멈춤, 빠지는 중의 다시 시작, 콜백 안과 일시정지 중의 메시지, 외부 data 사라짐 |
 | `StateTreeComponentGameplayTask_*` | AI task와 다른 task의 owner 답, AI Controller 없는 task |
+
+### 12.7 에셋 로드(SR6c)
+
+레벨에 놓은 컴포넌트가 에셋을 저장하고, 등록될 때 스스로 로드해 돌린다. 예: 문마다 `StateTreeComponent`를 두고 같은 "문" tree를 가리키되, 한 문만 전역 매개변수 `OpenAngle`을 120으로 바꾼다.
+
+```cpp
+StateTreeSoftReference door(allocator);
+door.asset.TryAssign(doorTreeId, {});
+door.parameters = /* doorTree의 전역 매개변수 사본에서 OpenAngle을 120으로 바꾼 묶음 */;
+door.parameterOverrides.TryPushBack(openAngleId);
+component.SetStateTreeReference(door);
+
+// 태그 Combat이 붙은 상태는 원래 에셋 대신 archer tree를 부른다
+component.AddLinkedStateTreeOverride(combatTag, archer);
+```
+
+| UE 5.8 | Rocks |
+|---|---|
+| `FStateTreeReference`(컴포넌트의 `StateTreeRef`) | `StateTreeSoftReference{asset, parameters, parameterOverrides}`. 에셋은 soft 참조다. 에셋 안에서 쓰는 `StateTreeReference`(hard)와 형식이 다르다(SRD120) |
+| `FStateTreeReferenceOverrides`(`LinkedStateTreeOverrides`) | `Array<StateTreeSoftReferenceOverride{stateTag, reference}>` |
+| `SetStateTreeReference`, `SetLinkedStateTreeOverrides`, `AddLinkedStateTreeOverrides`, `RemoveLinkedStateTreeOverrides` | 같은 이름의 메서드(하나를 다루는 것은 단수 `…Override`) |
+| `UStateTree`가 컴파일 결과를 가진다 | 에셋 객체마다 `StateTreeTemplate` 하나를 만들어 `ComponentAssetLoader`의 공유 값으로 나눈다 |
+
+**로드**
+
+- 등록할 때 에셋을 요청한다([EngineRuntime](../EngineRuntime/README.ko.md) 33.4절). slot은 돌릴 에셋이 6, 표의 항목 i가 144 + i(i < 64)다. 등록된 뒤에 바꾸면 그때 요청한다.
+- 요청이 끝날 때까지 `IsReadyToStart()`가 거짓이라 주인 Actor가 시작하지 않는다. 그동안 직접 부른 `StartLogic`은 Info `State Tree start of actor {Owner} waits for its assets` 뒤 로드가 끝나면 시작한다. 등록하기 전에 불러도 같다. 노드 콜백 안에서 부른 것은 로드 중이어도 거부한다(12.6절). `StopLogic`은 기다리던 시작도 그만둔다. 도는 중에 다시 시작하는 것은 기다리지 않고 지금 가진 것으로 한다.
+- 통지가 오면 그 에셋의 template과, `LinkedAssets()`를 따라 닿는 모든 에셋의 template을 만든다. 연결 에셋은 hard 참조라 이미 로드되어 있다. 연결 에셋 하나를 만들지 못하면 Warning을 남기고, 그 에셋을 부르는 상태만 선택되지 않는다(10.10절).
+- template은 에셋마다 하나다. 두 tree가 같은 에셋을 불러도 같은 것을 쓴다.
+- 로드에 실패하면 Warning 뒤 tree가 없는 것과 같다. 주인은 시작하고 아무 tree도 돌지 않는다. 스키마가 틀린 에셋은 `SetStateTree`와 같은 Error다.
+- 늦게 온 옛 요청의 통지는 버린다(ERD64).
+- 하위 객체 경로가 있는 참조는 Warning 뒤 로드하지 않는다.
+- 노드는 실행 중에 에셋 객체를 읽지 않는다. template만 쓴다. 에셋을 바꾸면 옛 에셋의 lease를 바로 놓지만, 도는 tree는 template을 붙들고 있어 끝까지 돈다.
+
+**매개변수**
+
+- 시작할 때 줄 전역 매개변수는 에셋의 기본값에 `parameterOverrides`에 든 서술의 값만 얹은 것이다. 에셋의 기본값을 바꾸면 고르지 않은 값은 따라간다.
+- 에셋에 없거나 종류가 다른 서술은 Warning `State Tree ({Asset}) parameter {Id} does not match the given parameters. The default value is used`이고, property ref를 담은 서술은 Warning 뒤 무시한다(10.11절과 같은 규칙).
+- 만드는 함수는 StateTree 모듈의 `MakeStateTreeGlobalParameters`다. 다른 host(SR6e의 behavior tree task)도 쓴다.
+
+**바꾸기 표**
+
+- 표는 도는 중에도 바꾼다. 새 항목을 모두 로드한 뒤 한 번에 바뀌고, 그 뒤에 들어가는 상태부터 새 표를 쓴다. 그때까지는 앞의 표다. 노드 콜백에서 바꿔도 된다.
+- 같은 자리에 같은 에셋이 남으면 다시 로드하지 않는다(매개변수만 바꾸는 경우). 로드하지 못했던 항목은 표를 바꿀 때 다시 요청한다.
+- 표를 넣다가 할당에 실패하면 Error 뒤 앞의 표로 남고, 다음에 시작할 때 다시 넣는다. 그때도 실패하면 시작하지 않는다.
+- 표에서 빠진 에셋의 template은 놓는다(`StateTreeInstanceData::SetLinkedTemplates`). 이미 도는 것은 끝날 때까지 쓴다.
+- 로드하지 못한 항목은 에셋이 빈 항목이다. 맞는 상태는 선택되지 않는다. 원래 에셋으로 돌아가지 않는다(SRD121).
+- 항목은 64개까지다. 넘는 표를 주면 `CapacityExceeded`이고, 저장된 표가 넘으면 Error 뒤 앞의 64개만 로드한다.
+
+**바꾸기**
+
+- 도는 중에는 돌릴 에셋을 바꾸지 못한다(Warning 뒤 `Busy`). 멈추고 바꾼다.
+- `SetStateTree(template)`은 에셋 참조와 그 요청을 버린다. 바꾸기 표는 그대로다.
+- 인스펙터가 이 필드들을 고치는 길(setter)은 컴포넌트 필드 편집 작업에서 다른 컴포넌트와 함께 넣는다. 그때까지 setter를 거치지 않고 바꾼 값은 다시 등록할 때 로드한다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD120 | World 객체가 저장하는 참조는 에셋 안의 참조와 다른 형식이다 | World 객체의 필드는 에셋을 hard로 가리키지 못한다(에셋 객체는 다른 Registry에 있다). 에셋 안에서는 hard여야 함께 쿠킹되고 로드된다. UE는 한 Registry라 형식 하나로 둘을 한다 |
+| SRD121 | 로드하지 못한 항목의 상태는 선택되지 않는다 | 원래 에셋으로 돌아가면 궁수가 검사 tree로 싸운다. 잘못된 동작이 조용히 돈다 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `StateTreeComponentAsset_LoadsBeforeTheActorStarts` | 시작 미루기, 기다리는 `StartLogic`과 그만두기, template 공유 |
+| `StateTreeComponentAsset_LoadFails` | 없는 에셋, 다른 형식의 에셋, 틀린 스키마 |
+| `StateTreeComponentAsset_Parameters`·`_UnknownParameter` | 고른 값과 기본값, 도는 중 거부, 모르는 서술의 Warning |
+| `StateTreeComponentAsset_LinkedAssets` | 연결 에셋이 함께 로드되어 돈다, template 공유 |
+| `StateTreeComponentAsset_Overrides`·`_OverrideLimit` | 태그 맞추기, 도는 중 바꾸기와 다시 로드하지 않기, 실패한 항목, 빼기, 상한 |
+| `StateTreeComponentAsset_SetStateTreeClearsTheReference` | 참조와 요청 버리기, 기다리는 컴포넌트의 파괴 |
+| `StateTreeComponentAsset_CookedLevel` | 쿠킹한 레벨 본문의 왕복 |
+| `StateTreeComponentAssetOrder_StartBeforeRegistration`·`_StartFromANodeWhileLoading`·`_ReferenceChangesWhileLoading` | 등록 전의 시작, 로드 중에 노드가 부른 시작의 거부, 로드 중에 에셋 바꾸기 |
+| `StateTreeComponentAssetOrder_OverridesChangeTogether` | 일부만 로드된 표는 쓰지 않는다, 틀린 스키마의 항목 |
+| `StateTreeComponentAssetOrder_SubObjectPath`·`_BrokenLinkedAsset` | 하위 객체 참조, template을 만들지 못한 연결 에셋 |
+| `StateTreeGlobalParameters_*` | 고른 값만 얹기, 맞지 않는 서술, property ref, 할당 실패 |
+| `StateTreeLinkedTemplates_*` | 목록 바꾸기와 놓기, 실패하면 앞의 목록 |

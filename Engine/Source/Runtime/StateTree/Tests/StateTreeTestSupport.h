@@ -206,8 +206,8 @@ private:
 // 시험 노드는 만들 때 생존 수(live)를 이 환경에 잇는다. id는 만들 때마다 새로 준다.
 struct TreeScene {
     // StateTree와 fixture 모듈 타입을 등록한다(StateTreeTestSupport.cpp — 모듈 생성 헤더는 번역
-    // 단위만 include한다).
-    TreeScene() noexcept;
+    // 단위만 include한다). kind는 Tree가 만드는 패키지의 종류다.
+    explicit TreeScene(PackageKind kind = PackageKind::Editor) noexcept;
 
     Name N(StringView text) noexcept {
         auto interned = env.names.TryIntern(text);
@@ -226,8 +226,7 @@ struct TreeScene {
 
     // 위와 같고 스키마 클래스가 schemaType이다(빈 값이면 스키마를 붙이지 않는다).
     ObjectHandle Tree(uint64 id, TypeId schemaType) noexcept {
-        auto made =
-            NewPackage(registry, access, asset_test::FixedId(TreeIdBase + id), PackageKind::Editor);
+        auto made = NewPackage(registry, access, asset_test::FixedId(TreeIdBase + id), packageKind);
         if (!made) {
             return {};
         }
@@ -403,6 +402,7 @@ struct TreeScene {
     // 살아 있는 시험 실행 노드 수다(시험 노드가 센다).
     int32 live = 0;
     bool registered = false;
+    PackageKind packageKind;
 };
 
 } // namespace rocks::state_tree_test

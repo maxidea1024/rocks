@@ -96,6 +96,14 @@ public:
     //       if (auto added = data.AddLinkedTemplate(FindTemplate(asset)); !added) { return added; }
     //   }
     Result<void> AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept;
+    // 넣어 둔 목록 전체를 templates로 바꾼다. 빠진 에셋의 template은 놓는다. 부를 에셋이 자주
+    // 바뀌는 쪽이 옛것을 쌓지 않으려고 쓴다. 같은 에셋이 둘이면 뒤의 것이다. 오류(앞의 목록
+    // 그대로)와 이미 도는 것의 뜻은 위와 같다.
+    //
+    // 사용 예:
+    //   if (auto set = data.SetLinkedTemplates(templates.View()); !set) { return set; }
+    Result<void>
+    SetLinkedTemplates(Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
 
     // LinkedAsset 상태가 부를 에셋을 상태 태그로 바꾼다(UE SetLinkedStateTreeOverrides —
     // Docs/Design/ StateTree 10.11절). 표 전체를 overrides의 사본으로 바꾸고, 목록에서 처음 맞는
@@ -233,6 +241,8 @@ private:
     // 없앤다. id가 없으면 아무 일도 없다.
     void RemoveTree(uint32 id) noexcept;
 
+    // 연결 template으로 넣을 수 있는지다.
+    Result<void> CanLink(const SharedPtr<const StateTreeTemplate>& templ) const noexcept;
     // 넣어 둔 asset의 template이다(없으면 nullptr — 다음 AddLinkedTemplate까지 유효하다).
     const SharedPtr<const StateTreeTemplate>* FindLinkedTemplate(ObjectHandle asset) const noexcept;
     // asset의 template이 없음을 이번 실행에서 처음 알리는지다.

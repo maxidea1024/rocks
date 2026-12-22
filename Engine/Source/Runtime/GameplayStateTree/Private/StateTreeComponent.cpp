@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <GameplayStateTree/StateTreeActorContext.h>
 #include <GameplayStateTree/StateTreeAiComponent.generated.h>
 #include <GameplayStateTree/StateTreeAiComponent.h>
@@ -25,7 +26,8 @@
 namespace rocks {
 
 StateTreeComponent::StateTreeComponent(Allocator& allocator) noexcept
-    : BrainComponent(allocator), runStatusChanged(allocator), linkedTrees_(allocator),
+    : BrainComponent(allocator), runStatusChanged(allocator), stateTree_(allocator),
+      linkedStateTreeOverrides_(allocator), linkedTrees_(allocator), overrideTrees_(allocator),
       waker_(*this), data_(allocator) {
     // Tick은 ApplySchedule이 켜고 끈다.
     PrimaryTick().tick = true;
@@ -45,10 +47,30 @@ TypeId StateTreeAiComponent::SchemaType() const noexcept {
 
 // --- tree ---
 
-bool StateTreeComponent::IsSchemaCompatible(const StateTreeTemplate& templ) const noexcept {
+bool StateTreeComponent::CheckSchema(const StateTreeTemplate& templ) const noexcept {
     World& world = GetWorld();
     const auto schema = world.Objects().AcquireRegisteredType(world.Access(), templ.SchemaType());
-    return schema && schema.Value().IsA(TypeIdOf<StateTreeComponentSchema>());
+    if (schema && schema.Value().IsA(TypeIdOf<StateTreeComponentSchema>())) {
+        return true;
+    }
+
+    Log::Error(LogGameplayStateTree,
+               "State Tree ({Asset}) can't run on actor {Owner} because its schema is not a "
+               "component schema",
+               templ.AssetName(), world.GetEntityId(GetOwner()));
+    return false;
+}
+
+bool StateTreeComponent::CanChangeTree() const noexcept {
+    // 바꾸면 도는 노드의 instance가 사라진다.
+    if (RunStatus() != StateTreeRunStatus::Running && !IsUpdating()) {
+        return true;
+    }
+
+    Log::Warning(LogGameplayStateTree,
+                 "State Tree ({Asset}) of actor {Owner} is running and can't be changed",
+                 data_.Template()->AssetName(), GetWorld().GetEntityId(GetOwner()));
+    return false;
 }
 
 Result<void>
@@ -58,19 +80,11 @@ StateTreeComponent::SetStateTree(SharedPtr<const StateTreeTemplate> templ,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 바꾸면 도는 노드의 instance가 사라진다.
-    if (RunStatus() == StateTreeRunStatus::Running || IsUpdating()) {
-        Log::Warning(LogGameplayStateTree,
-                     "State Tree ({Asset}) of actor {Owner} is running and can't be changed",
-                     data_.Template()->AssetName(), GetWorld().GetEntityId(GetOwner()));
+    if (!CanChangeTree()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (templ && !IsSchemaCompatible(*templ)) {
-        Log::Error(LogGameplayStateTree,
-                   "State Tree ({Asset}) can't run on actor {Owner} because its schema is not a "
-                   "component schema",
-                   templ->AssetName(), GetWorld().GetEntityId(GetOwner()));
+    if (templ && !CheckSchema(*templ)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -85,15 +99,19 @@ StateTreeComponent::SetStateTree(SharedPtr<const StateTreeTemplate> templ,
         }
     }
 
+    ReleaseSlot(ComponentStateTreeAssetSlot);
+    stateTree_ = StateTreeSoftReference(linkedTrees_.GetAllocator());
+    ClearTree();
     tree_ = Move(templ);
     linkedTrees_ = Move(kept);
-    data_.Reset();
+    StartIfWaiting();
     return Result<void>::Success();
 }
 
 bool StateTreeComponent::PrepareData() noexcept {
     if (access_ && data_.Template() != nullptr) {
-        return true;
+        // 앞에서 넣지 못한 표가 있으면 다시 넣는다. 옛 표로 시작하지 않는다.
+        return overridesApplied_ || AreOverridesPending() || ApplyOverrides();
     }
 
     Result<void> prepared = Result<void>::Success();
@@ -111,8 +129,12 @@ bool StateTreeComponent::PrepareData() noexcept {
         prepared = data_.Initialize(tree_);
     }
 
-    for (usize index = 0; prepared && index < linkedTrees_.Size(); ++index) {
-        prepared = data_.AddLinkedTemplate(linkedTrees_[index]);
+    if (prepared) {
+        prepared = FillOverrides();
+    }
+
+    if (prepared) {
+        prepared = MakeParameters();
     }
 
     if (!prepared) {
@@ -151,22 +173,38 @@ void StateTreeComponent::RestartLogic() noexcept {
 }
 
 void StateTreeComponent::StartTree() noexcept {
-    if (!tree_ || !HasWorld()) {
+    if (!HasWorld()) {
         return;
     }
 
     if (ending_) {
-        Log::Warning(LogGameplayStateTree,
-                     "State Tree ({Asset}) is not started because its component is leaving the "
-                     "world",
-                     tree_->AssetName());
+        if (tree_) {
+            Log::Warning(LogGameplayStateTree,
+                         "State Tree ({Asset}) is not started because its component is leaving the "
+                         "world",
+                         tree_->AssetName());
+        }
+
         return;
     }
 
+    // 로드를 기다리는 중이어도 노드가 부른 것은 거부한다.
     if (IsUpdating()) {
         Log::Error(LogGameplayStateTree,
                    "State Tree ({Asset}) can't be started from inside its own update",
-                   tree_->AssetName());
+                   data_.Template()->AssetName());
+        return;
+    }
+
+    // 도는 중의 다시 시작은 지금 가진 것으로 한다.
+    startWaitsForLoad_ = !running_ && (IsLoadPending() || WillLoad());
+    if (startWaitsForLoad_) {
+        Log::Info(LogGameplayStateTree, "State Tree start of actor {Owner} waits for its assets",
+                  GetWorld().GetEntityId(GetOwner()));
+        return;
+    }
+
+    if (!tree_) {
         return;
     }
 
@@ -192,6 +230,7 @@ void StateTreeComponent::StartTree() noexcept {
         carriedSeconds_ = 0.0;
         StateTreeStartParameters parameters;
         parameters.randomSeed = NextRandomSeed();
+        parameters.globalParameters = parameters_.IsEmpty() ? nullptr : &parameters_;
         // 들어가는 노드가 부른 StopLogic과 SendStateTreeEvent도 들어야 한다.
         const bool wasStopping = stopPending_;
         running_ = true;
@@ -243,6 +282,7 @@ StateTreeRunStatus StateTreeComponent::FinishUpdate(StateTreeExecutionContext& c
 }
 
 void StateTreeComponent::StopLogic(StringView reason) noexcept {
+    startWaitsForLoad_ = false;
     if (!running_ && !stopPending_) {
         return;
     }
@@ -354,6 +394,8 @@ Result<void> StateTreeComponent::OnRegister() noexcept {
     }
 
     ending_ = false;
+    RequestAsset(ComponentStateTreeAssetSlot, stateTree_.asset);
+    RequestOverrides();
     return Result<void>::Success();
 }
 
@@ -377,8 +419,11 @@ void StateTreeComponent::OnTickEnabledChanged(bool enabled) noexcept {
 }
 
 void StateTreeComponent::OnStart() noexcept {
-    // 그 전에 직접 시작했으면 그대로 둔다.
-    if (startLogicAutomatically_ && !running_) {
+    if (running_) {
+        // 직접 시작한 것은 그대로 둔다. Actor가 다른 로드를 기다린 시간은 tree의 시간이 아니다.
+        lastUpdateSeconds_ = GameTimeSeconds();
+        carriedSeconds_ = 0.0;
+    } else if (startLogicAutomatically_ || startWaitsForLoad_) {
         StartLogic();
     }
 }
@@ -443,6 +488,12 @@ void StateTreeComponent::OnUnregister() noexcept {
     // 약한 실행 문맥을 모두 끊은 뒤 그것이 빌린 World 접근을 놓는다.
     data_.Reset();
     access_.Reset();
+    ReleaseSlot(ComponentStateTreeAssetSlot);
+    ReleaseOverrides();
+    if (!stateTree_.asset.IsNull()) {
+        // 다시 등록하면 새로 로드한다.
+        ClearTree();
+    }
 }
 
 // --- Tick 예약 ---
