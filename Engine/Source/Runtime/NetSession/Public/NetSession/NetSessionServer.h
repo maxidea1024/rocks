@@ -22,12 +22,12 @@ struct NetSessionLimits {
     // 것부터 닫는다.
     uint32 maxPending = 64;
     // 연결이 열린 뒤 접속 요청이 다 올 때까지다(net.session.join_timeout).
-    uint64 joinTimeoutNs = 5'000'000'000;
+    uint32 joinTimeoutMs = 5'000;
     // 승인 결과를 기다리는 시간이다(net.session.auth_timeout).
-    uint64 authTimeoutNs = 5'000'000'000;
+    uint32 authTimeoutMs = 5'000;
     // 월드를 로드하는 상대에게 주는 수신 없음 timeout이다(net.conn.load_timeout). 연결의
     // timeout이 0(끔)이면 쓰지 않는다.
-    uint64 loadTimeoutNs = 60'000'000'000;
+    uint32 loadTimeoutMs = 60'000;
 };
 
 // 연결 없이 온 상태 질의에 답하는 한도다(Docs/Design/GameNetworking 5.9절).
@@ -135,7 +135,7 @@ private:
     NetPlayerState state_ = NetPlayerState::Joining;
     uint64 openNs_ = 0;
     uint64 verifyNs_ = 0;
-    uint64 timeoutNs_ = 0;
+    uint32 timeoutMs_ = 0;
     uint64 authRequest_ = 0;                    // 결과를 기다리는 동안만 0이 아니다
     Array<uint8> requestBytes_{NetAllocator()}; // request_가 가리킨다
     NetJoinRequest request_;

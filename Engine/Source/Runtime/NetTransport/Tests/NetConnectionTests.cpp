@@ -9,7 +9,6 @@ namespace net_connection_tests_file {
 namespace {
 
 constexpr uint64 Millisecond = 1'000'000;
-constexpr uint64 Second = 1'000 * Millisecond;
 constexpr uint32 TicksPerSecond = 60;
 constexpr uint32 ItemNumber = 5;
 constexpr uint8 RawTestKind = 200;
@@ -323,7 +322,7 @@ TEST(NetConnection_CloseTextIsCutAtACharacter) {
 TEST(NetConnection_SilenceMakesItUnstableThenTimesOut) {
     Pair pair;
     NetConnectionBedDesc desc;
-    desc.connection.timeoutNs = 3 * Second;
+    desc.connection.timeoutMs = 3'000;
     REQUIRE(pair.Open(desc));
     NetConditionSimulator* simulator = pair.bed.Client(0).Simulator();
     if (simulator == nullptr) {
@@ -349,7 +348,7 @@ TEST(NetConnection_SilenceMakesItUnstableThenTimesOut) {
 TEST(NetConnection_ZeroTimeoutNeverCloses) {
     Pair pair;
     NetConnectionBedDesc desc;
-    desc.connection.timeoutNs = 0;
+    desc.connection.timeoutMs = 0;
     REQUIRE(pair.Open(desc));
     NetConditionSimulator* simulator = pair.bed.Client(0).Simulator();
     if (simulator == nullptr) {
@@ -491,7 +490,7 @@ TEST(NetConnection_SeparateBurstsAreNotAFlood) {
     desc.connection.clientMaximumRate = 10'000'000;
     desc.connection.maxPacketsPerSend = 40;
     // 급증 사이에 keep-alive가 구간을 잇지 않게 한다.
-    desc.connection.keepAliveNs = 4 * Second;
+    desc.connection.keepAliveMs = 4'000;
     REQUIRE(pair.Open(desc));
     pair.client.burst = true;
     for (uint32 round = 0; round < 6; ++round) {

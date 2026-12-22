@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <Crypto/Random.h>
+#include <NetBase/NetTime.h>
 #include <NetSocket/NetInterfaces.h>
 #include <NetSocket/NetSocketStats.h>
 
@@ -48,7 +49,7 @@ Result<void> NetServerBrowser::TryInitialize(const NetServerBrowserDesc& desc,
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (desc.lanPort == 0 || desc.lanPortCount == 0 || desc.timeoutNs == 0 ||
+    if (desc.lanPort == 0 || desc.lanPortCount == 0 || desc.timeoutMs == 0 ||
         uint32{desc.lanPort} + desc.lanPortCount > BrowserPortLimit) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -276,7 +277,7 @@ Result<void> NetServerBrowser::Update() noexcept {
             continue;
         }
 
-        if (nowNs >= query.startNs + desc_.timeoutNs) {
+        if (nowNs >= query.startNs + NetMsToNs(desc_.timeoutMs)) {
             query.finished = true;
             handler_->OnQueryFinished(query.id, static_cast<uint32>(query.found.Size()));
         } else if (auto sent = SendDue(query, nowNs); !sent) {

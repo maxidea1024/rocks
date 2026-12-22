@@ -153,3 +153,9 @@ GameInstance
 - 자기 쪽 프로그래밍 오류(등록하지 않은 객체 복제, 권한 없는 쪽의 상태 쓰기)는 개발 빌드에서 진단 로그와 assert, 배포 빌드에서 무시와 카운터다.
 - API는 엔진의 `Result<T>`를 쓴다. 메시지는 영어다.
 - 할당: tick마다의 임시 메모리는 연결 작업별 scratch arena에서 쓰고 tick 끝에 되돌린다. 정상 상태(접속·해제 없음)의 `NetSend`는 heap 할당이 0이어야 하고 통계(`net.mem.tick_allocs`)로 본다.
+
+## 2.9 시간 단위
+
+- 설정 구조체의 시간은 모두 ms다(`uint32 timeoutMs`). CVar는 사람이 읽기 좋은 초나 ms로 받고, 단위를 Help에 적는다.
+- 재는 값(시각, 도착 시각, RTT, 암호화 시간)은 ns다. LAN의 RTT처럼 1 ms보다 짧은 값이 있다.
+- 둘은 `NetBase/NetTime.h`의 `NetMsToNs`·`NetSecondsToMs`로만 잇는다.

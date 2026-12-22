@@ -4,6 +4,7 @@
 #include <Crypto/Bytes.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportStats.h>
 
 namespace rocks::net {
@@ -45,7 +46,7 @@ Result<void> NetHandshakeServer::TryInitialize(crypto::ChannelServerKey key,
                                                const NetHandshakeLimits& limits,
                                                uint64 nowNs) noexcept {
     if (key.IsEmpty() || limits.maxHalfOpen == 0 || limits.maxPerSecond == 0 ||
-        limits.prefixBurst == 0 || limits.halfOpenNs == 0) {
+        limits.prefixBurst == 0 || limits.halfOpenMs == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -295,7 +296,8 @@ void NetHandshakeServer::Remove(NetHalfOpen& entry) noexcept {
 
 void NetHandshakeServer::Update(uint64 nowNs) noexcept {
     usize expired = 0;
-    while (expired < entries_.Size() && nowNs >= entries_[expired]->startNs + limits_.halfOpenNs) {
+    while (expired < entries_.Size() &&
+           nowNs >= entries_[expired]->startNs + NetMsToNs(limits_.halfOpenMs)) {
         Remove(*entries_[expired]);
         ++expired;
     }

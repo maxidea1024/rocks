@@ -9,7 +9,7 @@ struct NetRateLimits {
     uint32 maximum = 64'000;
     // 아무리 나빠도 이만큼은 보낸다(net.rate.min).
     uint32 minimum = 8'000;
-    uint64 intervalNs = 500'000'000; // 평가 간격(net.rate.eval_interval)
+    uint32 intervalMs = 500; // 평가 간격(net.rate.eval_interval)
 };
 
 // 평가 때 보는 망의 상태다.

@@ -30,9 +30,9 @@ TEST(NetSessionSettings_DefaultsMatchTheStructures) {
     const NetSessionLimits limits;
     CHECK(desc.limits.maxPlayers == limits.maxPlayers);
     CHECK(desc.limits.maxPending == limits.maxPending);
-    CHECK(desc.limits.joinTimeoutNs == limits.joinTimeoutNs);
-    CHECK(desc.limits.authTimeoutNs == limits.authTimeoutNs);
-    CHECK(desc.limits.loadTimeoutNs == limits.loadTimeoutNs);
+    CHECK(desc.limits.joinTimeoutMs == limits.joinTimeoutMs);
+    CHECK(desc.limits.authTimeoutMs == limits.authTimeoutMs);
+    CHECK(desc.limits.loadTimeoutMs == limits.loadTimeoutMs);
     CHECK(desc.describeMismatch == (ROCKS_BUILD_RELEASE == 0));
     CHECK(desc.answersStatusQueries);
     NetServerBrowserDesc browser;
@@ -62,9 +62,9 @@ TEST(NetSessionSettings_ValuesReachTheDescription) {
     CHECK(desc.limits.maxPlayers == 100);
     // 0이면 아무도 들어오지 못하므로 1로 올린다.
     CHECK(desc.limits.maxPending == 1);
-    CHECK(desc.limits.joinTimeoutNs == 2'500'000'000);
-    CHECK(desc.limits.authTimeoutNs == 8'000'000'000);
-    CHECK(desc.limits.loadTimeoutNs == 120'000'000'000);
+    CHECK(desc.limits.joinTimeoutMs == 2'500);
+    CHECK(desc.limits.authTimeoutMs == 8'000);
+    CHECK(desc.limits.loadTimeoutMs == 120'000);
     CHECK(!desc.answersStatusQueries);
     NetServerBrowserDesc browser;
     ApplyNetServerBrowserSettings(browser);

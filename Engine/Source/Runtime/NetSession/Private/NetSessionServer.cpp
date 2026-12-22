@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <Crypto/Random.h>
+#include <NetBase/NetTime.h>
 #include <NetSession/NetSessionStats.h>
 
 #include "NetLanGroup.h"
@@ -220,7 +221,7 @@ void NetSessionServer::AddPlayer(NetConnection& connection) noexcept {
     added.connection_ = &connection;
     added.id_ = connection.Id();
     added.openNs_ = connection.StartNs();
-    added.timeoutNs_ = connection.Settings().timeoutNs;
+    added.timeoutMs_ = connection.Settings().timeoutMs;
     connection.SetUserData(&added);
     connection.SetReceiveLimits(NetMaxSessionMessageBytes, NetMaxPendingMessages);
 }
@@ -456,9 +457,9 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
     }
 
     connection.SetReceiveLimits(connection.Settings().reliable.maxMessageBytes, NetReliableWindow);
-    if (player.timeoutNs_ != 0) {
-        connection.SetTimeout(limits_.loadTimeoutNs > player.timeoutNs_ ? limits_.loadTimeoutNs
-                                                                        : player.timeoutNs_);
+    if (player.timeoutMs_ != 0) {
+        connection.SetTimeout(limits_.loadTimeoutMs > player.timeoutMs_ ? limits_.loadTimeoutMs
+                                                                        : player.timeoutMs_);
     }
 
     NetJoinAccepted accepted;
@@ -533,7 +534,7 @@ bool NetSessionServer::HandleWorldReady(NetSessionPlayer& player,
     }
 
     player.state_ = NetPlayerState::Ready;
-    player.connection_->SetTimeout(player.timeoutNs_);
+    player.connection_->SetTimeout(player.timeoutMs_);
     handler_->OnPlayerReady(player);
     return true;
 }
@@ -571,14 +572,14 @@ void NetSessionServer::UpdateTimeouts() noexcept {
         }
 
         if (player.state_ == NetPlayerState::Joining) {
-            if (nowNs >= player.openNs_ + limits_.joinTimeoutNs) {
+            if (nowNs >= player.openNs_ + NetMsToNs(limits_.joinTimeoutMs)) {
                 stats.Add(StatSessionJoinPendingTimeout);
                 player.connection_->Close(NetCloseReason::JoinTimeout);
             } else {
                 ++pending;
             }
         } else if (player.state_ == NetPlayerState::Verifying &&
-                   nowNs >= player.verifyNs_ + limits_.authTimeoutNs) {
+                   nowNs >= player.verifyNs_ + NetMsToNs(limits_.authTimeoutMs)) {
             CancelVerification(player);
             RejectPlayer(player, NetCloseReason::AuthTimeout);
         }

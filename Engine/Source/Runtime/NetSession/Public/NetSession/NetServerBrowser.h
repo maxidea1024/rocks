@@ -19,7 +19,7 @@ struct NetServerBrowserDesc {
     uint16 lanPort = NetDefaultGamePort;
     uint16 lanPortCount = 8;
     // 답을 기다리는 시간이다.
-    uint64 timeoutNs = 2'000'000'000;
+    uint32 timeoutMs = 2'000;
     // 있으면 OS 소켓 대신 이 망에 묻는다. browser보다 오래 산다.
     NetMemoryNetwork* memoryNetwork = nullptr;
 };

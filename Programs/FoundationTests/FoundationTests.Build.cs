@@ -322,7 +322,7 @@ public abstract class TestsModule : ModuleRules
         // sealed settings context.
         ["NetTransport"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The session tests join servers over the in-process network and read net.session values from a settings context.
-        ["NetSession"] = ["Config", "ConfigTestFixtures"],
+        ["NetSession"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.

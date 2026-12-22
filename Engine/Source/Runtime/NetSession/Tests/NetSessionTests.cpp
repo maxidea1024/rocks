@@ -488,7 +488,7 @@ TEST(NetSession_FailedVerificationsAreRejected) {
 TEST(NetSession_VerificationHasADeadline) {
     Table table;
     table.desc.server.auth = &table.delayedAuth;
-    table.desc.server.limits.authTimeoutNs = SessionSecond;
+    table.desc.server.limits.authTimeoutMs = 1'000;
     table.Start();
     table.Join(0);
     table.CheckRejected(0, NetCloseReason::AuthTimeout);
@@ -676,7 +676,7 @@ TEST(NetSession_ManyRejectionsAtOnceKeepTheirReasons) {
 TEST(NetSession_SilentConnectionsAreClosed) {
     Table table;
     table.desc.server.limits.maxPending = 2;
-    table.desc.server.limits.joinTimeoutNs = SessionSecond;
+    table.desc.server.limits.joinTimeoutMs = 1'000;
     table.Start();
     struct Silent final : public NetConnectionClient {
         void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
@@ -780,8 +780,8 @@ TEST(NetSession_MessagesOutOfOrderAreViolations) {
 
 TEST(NetSession_LoadingPlayersGetMoreTime) {
     Table table;
-    table.desc.server.endpoint.connection.timeoutNs = 2 * SessionSecond;
-    table.desc.server.limits.loadTimeoutNs = 6 * SessionSecond;
+    table.desc.server.endpoint.connection.timeoutMs = 2'000;
+    table.desc.server.limits.loadTimeoutMs = 6'000;
     table.Start();
     table.clients[0].reportReady = false;
     NetSessionClient* client = table.Join(0);

@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportStats.h>
 
 #include "NetHandshakeClient.h"
@@ -651,7 +652,7 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
         NetHandshakeClient& handshake = *connection.handshake_;
         connection.nowNs_ = nowNs;
         connection.tick_ = tick;
-        if (nowNs >= handshake.StartNs() + settings_.handshakeTimeoutNs) {
+        if (nowNs >= handshake.StartNs() + NetMsToNs(settings_.handshakeTimeoutMs)) {
             connection.Close(NetCloseReason::Timeout);
         } else if (handshake.IsSendDue(nowNs)) {
             const Span<const uint8> hello = handshake.TakeHello(nowNs);

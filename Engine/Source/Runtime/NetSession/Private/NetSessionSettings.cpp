@@ -3,12 +3,12 @@
 #include <Base/Compiler.h>
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
+#include <NetBase/NetTime.h>
 #include <NetTransport/NetTransportSettings.h>
 
 namespace rocks::net {
 namespace {
 
-constexpr double SessionNanosecondsPerSecond = 1e9;
 constexpr int32 SessionMaxPort = 65'535;
 
 constinit CVar<int32> MaxPlayersVar =
@@ -51,10 +51,6 @@ constinit CVar<int32> LanPortCountVar = cvar::Var("net.lan.port_count", 8)
                                             .Range(1, 64)
                                             .Clamp();
 
-uint64 ToNanoseconds(float seconds) noexcept {
-    return static_cast<uint64>(static_cast<double>(seconds) * SessionNanosecondsPerSecond);
-}
-
 } // namespace
 
 Result<void> RegisterNetSessionSettings(config::ConfigContext& context) noexcept {
@@ -66,9 +62,9 @@ void ApplyNetSessionSettings(NetSessionServerDesc& desc) noexcept {
     ApplyNetTransportSettings(desc.endpoint);
     desc.limits.maxPlayers = static_cast<uint32>(MaxPlayersVar.Get());
     desc.limits.maxPending = static_cast<uint32>(MaxPendingVar.Get());
-    desc.limits.joinTimeoutNs = ToNanoseconds(JoinTimeoutVar.Get());
-    desc.limits.authTimeoutNs = ToNanoseconds(AuthTimeoutVar.Get());
-    desc.limits.loadTimeoutNs = ToNanoseconds(LoadTimeoutVar.Get());
+    desc.limits.joinTimeoutMs = NetSecondsToMs(JoinTimeoutVar.Get());
+    desc.limits.authTimeoutMs = NetSecondsToMs(AuthTimeoutVar.Get());
+    desc.limits.loadTimeoutMs = NetSecondsToMs(LoadTimeoutVar.Get());
     desc.describeMismatch = ROCKS_BUILD_RELEASE == 0;
     desc.answersStatusQueries = StatusQueryVar.Get();
 }

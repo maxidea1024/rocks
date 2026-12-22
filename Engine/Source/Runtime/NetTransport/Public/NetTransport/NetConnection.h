@@ -87,7 +87,7 @@ public:
     virtual void OnStateChanged(NetConnection&, NetConnectionState) noexcept {
     }
 
-    // 수신이 unstableAfterNs 넘게 끊겼거나 다시 이어졌다(게임의 "연결 불안정" 표시용).
+    // 수신이 unstableAfterMs 넘게 끊겼거나 다시 이어졌다(게임의 "연결 불안정" 표시용).
     virtual void OnStabilityChanged(NetConnection&, bool) noexcept {
     }
 
@@ -228,8 +228,8 @@ public:
     }
 
     // 수신 없음 timeout을 바꾼다. 맵을 로드하는 상대에게 더 긴 값을 준다. 0이면 끈다.
-    void SetTimeout(uint64 timeoutNs) noexcept {
-        settings_.timeoutNs = timeoutNs;
+    void SetTimeout(uint32 timeoutMs) noexcept {
+        settings_.timeoutMs = timeoutMs;
     }
 
     NetStatBlock& Stats() noexcept {
