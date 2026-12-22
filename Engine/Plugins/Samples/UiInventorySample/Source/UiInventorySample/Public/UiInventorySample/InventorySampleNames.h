@@ -32,8 +32,9 @@ inline constexpr Guid InventoryViewActionId{0x7f20a9c4d81b4e36ull, 0xb35e1a6c94d
 inline constexpr Guid InventoryInputContextId{0x18e4d05fb37a4c92ull, 0x86c1f92e4da7305bull};
 inline constexpr int32 InventoryInputContextPriority = 1;
 
-// 엔트리 선택 테두리의 색이다(고름 — 강조 파랑, 고르지 않음 — 패널 바탕).
-inline constexpr LinearColor InventoryEntrySelectedTint{0.10f, 0.45f, 0.90f, 1.0f};
+// 엔트리 선택 테두리의 색이다(고름 — 강조 파랑, 고르지 않음 — 패널 바탕). 고른 색은 흰 글자와 대비
+// 4.5 이상이다.
+inline constexpr LinearColor InventoryEntrySelectedTint{0.03f, 0.16f, 0.50f, 1.0f};
 inline constexpr LinearColor InventoryEntryNormalTint{0.12f, 0.12f, 0.14f, 1.0f};
 
 } // namespace rocks::inventory_sample

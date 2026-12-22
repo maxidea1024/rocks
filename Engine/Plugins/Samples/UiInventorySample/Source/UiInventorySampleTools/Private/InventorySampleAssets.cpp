@@ -48,7 +48,8 @@ constexpr Guid ScreenRowsBinding{InventoryBindingIdHigh, 7};
 
 // 화면 바탕 색과 여백(px), 제목 글자 크기와 제목 아래 사이다.
 constexpr LinearColor InventoryBackdropTint{0.02f, 0.02f, 0.025f, 0.96f};
-constexpr Vec4 InventoryBackdropPadding{64, 48, 64, 48};
+// 아래는 HUD 동작 표시줄(여백 32 + 단추 약 36)보다 넓혀 목록이 가려지지 않게 한다.
+constexpr Vec4 InventoryBackdropPadding{64, 48, 64, 96};
 constexpr float InventoryTitleFontSize = 28;
 constexpr float InventoryTitleGap = 16;
 // 항목 줄 높이와 타일 폭(px)이다(엔트리 하나를 두 보기가 함께 쓴다).

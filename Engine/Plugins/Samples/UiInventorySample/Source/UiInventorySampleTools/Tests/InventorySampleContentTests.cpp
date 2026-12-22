@@ -27,6 +27,7 @@
 #include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
 #include <UiScreens/ScreenContainer.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetCompileDiagnostic.h>
 #include <UiWidget/Core/WidgetTemplate.h>
 #include <UiWidget/Core/WidgetTemplateLibrary.h>
@@ -157,6 +158,15 @@ bool EntryShows(ObjectRegistry& objects, ObjectHandle entry, StringView name,
     // 수량은 숫자 이력이라 저장 형태가 없다. 화면이 보이는 글자로 비교한다.
     auto shown = ResolveText(label.Value().Get().Value()->GetText(), TextContextSnapshot::Source());
     return shown && shown.Value().value.View() == text;
+}
+
+// 엔트리 entry의 Widget name이 배치된 크기다(없거나 배치 전이면 0).
+Vec2 EntryPartSize(ObjectRegistry& objects, ObjectHandle entry, StringView name) noexcept {
+    auto part =
+        objects.Resolve<ui::Widget>(objects.OwnerAccess(), FindInTree(objects, entry, name));
+    const SharedPtr<ui::Element> element =
+        part ? part.Value().Get().Value()->CachedElement() : SharedPtr<ui::Element>{};
+    return element ? element->GetGeometry().size : Vec2{};
 }
 
 // 항목 item의 수량이다(읽지 못하면 -1).
@@ -373,6 +383,8 @@ TEST(UiInventoryContent_ScreenShowsAndUsesItems) {
     CHECK(ReadList(objects, screen, InventoryTilesName).items == InventoryItemCount);
     CHECK(EntryShows(objects, rows.firstEntry, InventoryEntryNameName, "Item 0"));
     CHECK(EntryShows(objects, rows.firstEntry, InventoryEntryQuantityName, "1"));
+    // 색 칸(그림 없는 Image)이 자리를 차지한다 — 크기 0이면 종류 색이 보이지 않는다.
+    CHECK(EntryPartSize(objects, rows.firstEntry, InventoryEntryIconName) == Vec2(20, 20));
 
     // 사용: 첫 항목 수량 1 → 0이고 엔트리 글자가 따른다. 0이면 그대로다(누름은 먹는다).
     CHECK(value.UseSelected());

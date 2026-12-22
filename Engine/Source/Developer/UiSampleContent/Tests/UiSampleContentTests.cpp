@@ -151,8 +151,9 @@ struct HudFacts {
     WidgetProgressBarStyle styles[HudBarCount]{};
     // 막대가 제 틀의 내용인지다.
     bool barInFrame[HudBarCount]{};
-    // 화면 스택이 캔버스 첫 자식이고 캔버스 전체 칸인지다.
-    bool screensFirst = false;
+    // 캔버스 끝의 두 자식이 화면 스택, 동작 표시줄 순서인지다(화면이 HUD를 덮고 표시줄은 위에
+    // 남는다).
+    bool screensCoverHud = false;
     CanvasSlot screensSlot{};
     // 동작 표시줄 칸·가로 배치·단추 클래스다.
     CanvasSlot actionBarSlot{};
@@ -241,9 +242,17 @@ bool ReadHudFacts(ObjectRegistry& objects, ObjectHandle asset, HudFacts& out) no
         return false;
     }
 
-    auto first = canvas.Value().Get().Value()->GetChildAt(objects, 0);
-    out.screensFirst =
-        first && first.Value() == FindHudWidget(objects, tree, SandboxHudScreensName);
+    const AnchorCanvasWidget& panel = *canvas.Value().Get().Value();
+    const usize children = panel.ChildCount();
+    if (children < 2) {
+        return false;
+    }
+
+    auto under = panel.GetChildAt(objects, children - 2);
+    auto top = panel.GetChildAt(objects, children - 1);
+    out.screensCoverHud =
+        under && under.Value() == FindHudWidget(objects, tree, SandboxHudScreensName) && top &&
+        top.Value() == FindHudWidget(objects, tree, SandboxHudActionBarName);
     auto screensSlot =
         objects.Resolve<AnchorCanvasWidgetSlot>(access, screens.Value().Get().Value()->Slot());
     auto barSlot =
@@ -418,8 +427,8 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
         CHECK(expected.styles[index].fillImage.drawAs == WidgetBrushDrawType::Image);
     }
 
-    // 화면 스택은 맨 앞(맨 뒤에 그려짐)의 캔버스 전체 칸, 표시줄은 오른쪽 아래 내용 크기다.
-    CHECK(expected.screensFirst);
+    // 화면 스택은 HUD 위의 캔버스 전체 칸, 표시줄은 그 위 오른쪽 아래 내용 크기다.
+    CHECK(expected.screensCoverHud);
     CHECK(expected.screensSlot.anchorMin == Vec2(0, 0));
     CHECK(expected.screensSlot.anchorMax == Vec2(1, 1));
     CHECK(expected.screensSlot.offset == Vec4(0, 0, 0, 0));
@@ -457,7 +466,7 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
         CHECK(actual.barInFrame[index]);
     }
 
-    CHECK(actual.screensFirst);
+    CHECK(actual.screensCoverHud);
     CHECK(actual.screensSlot == expected.screensSlot);
     CHECK(actual.actionBarSlot == expected.actionBarSlot);
     CHECK(actual.actionBarHorizontal);

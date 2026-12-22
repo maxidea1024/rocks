@@ -31,6 +31,12 @@ constexpr StringView BoundActionNameName = "actionName";
 constexpr StringView BoundActionIconName = "actionIcon";
 constexpr StringView BoundActionRowName = "row";
 
+// 기본 트리의 아이콘과 이름 사이(UI 단위)다.
+constexpr float BoundActionIconGap = 6;
+// 기본 단추 바탕에 곱하는 색이다. 게임 기본 단추의 밝은 회색에는 흰 글자가 묻힌다(UiToolkit 53장
+// 개정 37).
+constexpr LinearColor BoundActionBackgroundColor{0.1f, 0.1f, 0.11f, 1};
+
 constexpr TextLiteral BoundActionOtherPlayerText =
     Loc("UiScreens.OtherPlayerAction", "[P{PlayerNum}] {ActionName}");
 
@@ -82,12 +88,22 @@ Result<void> BoundActionButtonWidget::OnInitializeTree(ObjectRegistry& objects) 
         return Result<void>::Failure(!box ? box.Error() : press.Error());
     }
 
-    if (auto added = box.Value().Get().Value()->AddChild(objects, icon.Value().Handle()); !added) {
+    const ui::StackSlot iconSlot{.after = BoundActionIconGap,
+                                 .alignment = ui::StackAlignment::Center};
+    if (auto added = box.Value().Get().Value()->AddAt(objects, icon.Value().Handle(), iconSlot);
+        !added) {
         return Result<void>::Failure(added.Error());
     }
 
-    if (auto added = box.Value().Get().Value()->AddChild(objects, name.Value().Handle()); !added) {
+    const ui::StackSlot nameSlot{.alignment = ui::StackAlignment::Center};
+    if (auto added = box.Value().Get().Value()->AddAt(objects, name.Value().Handle(), nameSlot);
+        !added) {
         return Result<void>::Failure(added.Error());
+    }
+
+    if (auto colored = press.Value().Get().Value()->SetBackgroundColor(BoundActionBackgroundColor);
+        !colored) {
+        return colored;
     }
 
     if (auto set = press.Value().Get().Value()->SetContent(objects, row.Value().Handle()); !set) {
