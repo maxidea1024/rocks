@@ -3,6 +3,7 @@
 #include "../../DemoLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <SubtitleUi/SubtitleWidget.generated.h>
 #include <UiScreens/Screen.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -40,6 +41,10 @@ Result<void> GalleryWidgetHost::Initialize(FontText& text, NamePool* names) noex
     auto ready = names != nullptr ? Result<void>::Success() : names_.Initialize();
     if (ready) {
         ready = RegisterScreenTypes(modules_);
+    }
+
+    if (ready) {
+        ready = generated::SubtitleUi::RegisterModuleTypes(modules_);
     }
 
     if (!ready) {

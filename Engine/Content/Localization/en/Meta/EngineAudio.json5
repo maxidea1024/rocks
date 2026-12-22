@@ -48,6 +48,10 @@
       "source": "Activation",
       "context": "Category Activation"
     },
+    "2f055ce6-30f5-4e8c-f006-c14597356c83": {
+      "source": "Suppress Subtitles",
+      "context": "rocks::AudioComponent::suppressSubtitles DisplayName"
+    },
     "2f3dd369-8682-36ae-7723-e3d915318fa6": {
       "source": "Pitch scale applied to the sound.",
       "context": "rocks::AudioComponent::pitchMultiplier Help"
@@ -84,6 +88,10 @@
       "source": "Remain Active if Dropped",
       "context": "rocks::AudioComponent::remainActiveIfDropped DisplayName"
     },
+    "4b8a2c5f-1ac7-e7fc-5251-1c5341ce88d5": {
+      "source": "Do not show the subtitles of the sound.",
+      "context": "rocks::AudioComponent::suppressSubtitles Help"
+    },
     "4eba1dfc-c89e-248f-01ae-1ef5ccbb5738": {
       "source": "Seconds between occlusion checks. A negative value checks once when playback starts.",
       "context": "rocks::AudioComponent::occlusionCheckInterval Help"
@@ -119,6 +127,10 @@
     "8f41f978-6340-cdd2-a980-bfd3e82ed189": {
       "source": "Priority",
       "context": "rocks::AudioComponent::priority DisplayName"
+    },
+    "96e0e573-4b2a-9c15-136b-a3d8c021bff2": {
+      "source": "Subtitle Priority",
+      "context": "rocks::AudioComponent::subtitlePriority DisplayName"
     },
     "988e4183-9cd4-1e8a-4263-9c3ef4f04468": {
       "source": "Low Pass Filter Frequency",
@@ -176,9 +188,17 @@
       "source": "Interior Volume",
       "context": "rocks::ZoneInteriorSettings::interiorVolume DisplayName"
     },
+    "d501157d-f184-1595-0a02-63a862229de0": {
+      "source": "Priority used instead of the priorities of the subtitles.",
+      "context": "rocks::AudioComponent::subtitlePriority Help"
+    },
     "d6e5d447-5e41-488b-9fe8-8d24f8842b72": {
       "source": "Time to fade to the exterior volume.",
       "context": "rocks::ZoneInteriorSettings::exteriorTime Help"
+    },
+    "db8e72f5-158d-9846-12b6-1fef91a7abcf": {
+      "source": "Override Subtitle Priority",
+      "context": "rocks::AudioComponent::overrideSubtitlePriority DisplayName"
     },
     "e80f9e63-7322-2704-b1e8-aeeeb3864f62": {
       "source": "Stop on Disable",

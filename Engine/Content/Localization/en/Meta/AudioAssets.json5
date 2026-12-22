@@ -40,6 +40,10 @@
       "source": "Mix Bus",
       "context": "rocks::MixBus DisplayName"
     },
+    "03ee00b0-1471-989f-34f7-05d786bbcc1d": {
+      "source": "Mature",
+      "context": "rocks::DialogueLine::mature DisplayName"
+    },
     "041ee9ed-4303-a37a-1f0c-9e33cddc494b": {
       "source": "Panning",
       "context": "rocks::SoundSpatializationMethod::Panning DisplayName"
@@ -76,9 +80,21 @@
       "source": "Control Mix Stage",
       "context": "rocks::ControlMixStage DisplayName"
     },
+    "06176f06-6bfc-938c-dfe7-51c3e57fe2c2": {
+      "source": "Sound Duration",
+      "context": "rocks::SubtitleDurationMode::SoundDuration DisplayName"
+    },
+    "0626fa44-7966-4357-80bc-769c8157386d": {
+      "source": "Dialogue Context Mapping",
+      "context": "rocks::DialogueContextMapping DisplayName"
+    },
     "0706aa21-f5c4-8ca7-d1fe-e72e74b0f43f": {
       "source": "Stages",
       "context": "Category Stages"
+    },
+    "070f5462-42cc-5632-89d5-1401de393373": {
+      "source": "Subtitle Type",
+      "context": "rocks::SubtitleEntry::type DisplayName"
     },
     "071069c6-a0b9-cc2b-3296-df6e8d9c9d8f": {
       "source": "None",
@@ -147,6 +163,10 @@
     "0b2d8e67-99ab-6084-87e5-4cd6dcca49e6": {
       "source": "Apply Ambient Volumes",
       "context": "rocks::SoundCategory::applyAmbientVolumes DisplayName"
+    },
+    "0b3c2efc-4e75-24f9-42e2-68e7eaa8479c": {
+      "source": "Sound Clip",
+      "context": "rocks::DialogueContextMapping::clip DisplayName"
     },
     "0b82673a-48eb-487b-85ac-144b53589305": {
       "source": "Lowpass Routing",
@@ -272,6 +292,10 @@
       "source": "Min Volume (dB)",
       "context": "rocks::ControlVolumeParameter::minVolumeDb DisplayName"
     },
+    "176365d1-4a9a-d7e6-ec4b-6d3165109504": {
+      "source": "Subtitle Type",
+      "context": "rocks::SubtitleType DisplayName"
+    },
     "18088eb7-13c8-640a-bd40-940a01e2fab3": {
       "source": "Falloff Mode",
       "context": "rocks::AttenuationSettings::naturalSoundFalloffMode DisplayName"
@@ -372,6 +396,10 @@
       "source": "Opus",
       "context": "rocks::SoundSourceCodec::Opus DisplayName"
     },
+    "211b23de-1b27-fafd-e8b6-02d3564ba098": {
+      "source": "Duration Mode",
+      "context": "rocks::SubtitleEntry::durationMode DisplayName"
+    },
     "2140f9ff-d786-217e-3d2d-1c2c5ea9dbde": {
       "source": "Override",
       "context": "rocks::ModulationRouting::Override DisplayName"
@@ -419,6 +447,10 @@
     "2351220b-7728-bb5a-8f01-f17cb087e2e8": {
       "source": "Distance Curve",
       "context": "rocks::MixBusSendLevelMethod::DistanceCurve DisplayName"
+    },
+    "23fb6272-0ac2-1c2b-f8a6-1d48d549ddca": {
+      "source": "Plural",
+      "context": "rocks::GrammaticalNumber::Plural DisplayName"
     },
     "242fbf1a-34aa-f2cd-7326-ccfa08592234": {
       "source": "3D Stereo Spread",
@@ -475,6 +507,10 @@
     "29036959-a342-c82a-dd46-c865009dd150": {
       "source": "Exp Inverse",
       "context": "rocks::ControlCurveType::ExpInverse DisplayName"
+    },
+    "2979077e-427a-3a8c-3d20-dc80fe076f12": {
+      "source": "Dialogue Contexts",
+      "context": "Category Dialogue Contexts"
     },
     "2a05c9a1-6183-e585-4b4b-96c748fe1a40": {
       "source": "Mute when Backgrounded",
@@ -580,6 +616,10 @@
       "source": "Quad",
       "context": "rocks::SignalBusChannels::Quad DisplayName"
     },
+    "322fa099-90a2-b54d-73b2-2771a2e96a43": {
+      "source": "Grammatical Gender",
+      "context": "rocks::GrammaticalGender DisplayName"
+    },
     "32497df3-51d6-afd9-0132-04e2d8ec31d1": {
       "source": "Stop Lowest Priority Then Prevent New",
       "context": "rocks::SoundConcurrencyRule::StopLowestPriorityThenPreventNew DisplayName"
@@ -620,6 +660,10 @@
       "source": "Reverb Send Distance Min",
       "context": "rocks::AttenuationSettings::reverbDistanceMin DisplayName"
     },
+    "363660f3-4a82-fc21-bf8e-872442ead094": {
+      "source": "Spoken Text",
+      "context": "rocks::DialogueLine::spokenText DisplayName"
+    },
     "36da44f5-04b4-a83a-0455-39f1f189a3e3": {
       "source": "Format",
       "context": "Category Info|Format"
@@ -635,6 +679,10 @@
     "374929c2-11df-2435-2fb7-889738ba084e": {
       "source": "Default",
       "context": "rocks::BusDynamicsKeySource::Default DisplayName"
+    },
+    "37e91539-2a11-cf7f-d1cf-73a7badd39d5": {
+      "source": "Marks mature content. Playback is not blocked.",
+      "context": "rocks::DialogueLine::mature Help"
     },
     "38581293-cb72-ddb6-9b34-c279fa4d4703": {
       "source": "Linear",
@@ -728,6 +776,10 @@
       "source": "Sound Concurrency Settings",
       "context": "rocks::SoundConcurrencySettings DisplayName"
     },
+    "44b6c738-eae4-9028-026e-5d9a86b3d219": {
+      "source": "Subtitle shown instead of the spoken text.",
+      "context": "rocks::DialogueLine::subtitleText Help"
+    },
     "45418f5c-4a14-9f1f-9c7f-fa992950c2e5": {
       "source": "Bus Effect Preset",
       "context": "rocks::BusEffectPreset DisplayName"
@@ -768,6 +820,10 @@
       "source": "Control Patch Input",
       "context": "rocks::ControlPatchInput DisplayName"
     },
+    "48b7fb9b-97e1-3169-9c8d-27555a29282b": {
+      "source": "Contexts",
+      "context": "rocks::DialogueLine::contexts DisplayName"
+    },
     "493b06ce-2c48-6069-dcc7-9d1144b3368e": {
       "source": "Reverb Preset",
       "context": "rocks::ReverbPreset DisplayName"
@@ -783,6 +839,10 @@
     "4a89b1d5-6c9a-9df8-05b6-6bb9f2530c60": {
       "source": "Maximum Delay Length (ms)",
       "context": "rocks::BusDelayPreset::maximumDelayMs DisplayName"
+    },
+    "4aa10b45-cc31-f608-a9f7-0fe8026e15c5": {
+      "source": "Subtitle Priority",
+      "context": "rocks::DialogueLine::subtitlePriority DisplayName"
     },
     "4ac95725-798d-bf12-77f7-e99e52de7c56": {
       "source": "Cone Sphere Falloff Distance",
@@ -824,6 +884,10 @@
       "source": "Signal Bus Duration",
       "context": "rocks::SignalBusSound::duration DisplayName"
     },
+    "4cf7e430-eb6e-ee5c-6be3-3b96b6cb4bf3": {
+      "source": "Comment",
+      "context": "rocks::SubtitleEntry::comment DisplayName"
+    },
     "4d0579c1-5492-d151-5bc4-31739bd76169": {
       "source": "High",
       "context": "rocks::SoundSampleRateQuality::High DisplayName"
@@ -843,6 +907,10 @@
     "4e141bdd-f63c-39fc-d0c9-076f7914bc6b": {
       "source": "Frames 1024",
       "context": "rocks::ConvolutionBlockSize::Frames1024 DisplayName"
+    },
+    "4f0619f4-83a4-ce19-3ae7-bda3d5f20900": {
+      "source": "Subtitle used only for this speaker and these listeners.",
+      "context": "rocks::DialogueContextMapping::text Help"
     },
     "4f43a64f-f1b5-cd25-0f1d-e218dca04435": {
       "source": "Decay HF Ratio",
@@ -948,6 +1016,10 @@
       "source": "Load on Demand",
       "context": "rocks::SoundLoadingBehavior::LoadOnDemand DisplayName"
     },
+    "588aab6c-623d-4903-96d6-61815119cdc6": {
+      "source": "Duration",
+      "context": "rocks::SubtitleEntry::duration DisplayName"
+    },
     "594f1629-f386-e888-f788-86e3d78388a1": {
       "source": "Wave Table Entry Curve",
       "context": "rocks::WaveTableEntryCurve DisplayName"
@@ -1019,6 +1091,10 @@
     "5ccbc1f3-b3e6-55bf-7f8e-a3da8fa30395": {
       "source": "Channel Handling",
       "context": "rocks::SoundClipImportOptions::channelHandling DisplayName"
+    },
+    "5d7ca1f2-801c-7078-e034-2ff665721d78": {
+      "source": "Subtitles",
+      "context": "rocks::SoundSource::subtitles DisplayName"
     },
     "5d96080f-28b0-63d2-60ca-b8f4ed7e6c82": {
       "source": "Inherit",
@@ -1144,6 +1220,10 @@
       "source": "Omni Directional",
       "context": "rocks::SoundNonSpatializedMode::OmniDirectional DisplayName"
     },
+    "66e2964c-21a2-d35c-4a22-7ad16444230e": {
+      "source": "Dialogue Voice",
+      "context": "rocks::DialogueVoice DisplayName"
+    },
     "66f53d49-fa54-9690-f06e-5c8db7fbea2e": {
       "source": "Bus Dynamics Type",
       "context": "rocks::BusDynamicsType DisplayName"
@@ -1180,6 +1260,10 @@
       "source": "LPF Cutoff",
       "context": "rocks::MixBusSend::lowPassHz DisplayName"
     },
+    "693408c6-685f-83fa-5336-2bbd34c3c967": {
+      "source": "Text",
+      "context": "rocks::SubtitleEntry::text DisplayName"
+    },
     "694a37e2-7dbf-e8ec-84c0-9283b68fae01": {
       "source": "Downmix to Mono",
       "context": "rocks::SoundImportChannelHandling::DownmixToMono DisplayName"
@@ -1187,6 +1271,10 @@
     "696df3c2-98a8-69cc-f5d1-58dfaaa81f9e": {
       "source": "Bypass",
       "context": "rocks::BusDynamicsPreset::bypass DisplayName"
+    },
+    "6975f310-ed8b-fe99-1dcc-c3bf93125274": {
+      "source": "Masculine",
+      "context": "rocks::GrammaticalGender::Masculine DisplayName"
     },
     "69f6af79-ad57-c0b3-31f6-ee1737dd49fb": {
       "source": "Sound Loading Behavior",
@@ -1256,6 +1344,10 @@
       "source": "Compressor",
       "context": "rocks::BusDynamicsType::Compressor DisplayName"
     },
+    "6f987a66-eff8-6947-87f8-ff992d805269": {
+      "source": "Targets",
+      "context": "rocks::DialogueContextMapping::targets DisplayName"
+    },
     "70545831-3eb2-5408-d1a6-8660667fcd42": {
       "source": "Settings",
       "context": "Category Settings"
@@ -1323,6 +1415,10 @@
     "74c60a37-af9b-afc3-816b-93c01e890eb2": {
       "source": "Linear",
       "context": "rocks::SoundPriorityAttenuationMethod::Linear DisplayName"
+    },
+    "75708051-965a-3370-d265-ec17d5a9694d": {
+      "source": "Fixed Duration",
+      "context": "rocks::SubtitleDurationMode::FixedDuration DisplayName"
     },
     "757d20de-4d43-88ff-6bfa-46a7061b5a15": {
       "source": "Cue Point ID",
@@ -1392,6 +1488,10 @@
       "source": "Sound Compression",
       "context": "rocks::SoundCompression DisplayName"
     },
+    "7abdfeb7-2c55-78d5-1034-5b68ca6d46d3": {
+      "source": "Subtitle",
+      "context": "rocks::SubtitleType::Subtitle DisplayName"
+    },
     "7ac647e7-f2fe-2581-d1f7-ef47db45b889": {
       "source": "Frame Count",
       "context": "rocks::ImpulseResponse::frameCount DisplayName"
@@ -1452,6 +1552,10 @@
       "source": "Pcm",
       "context": "rocks::SoundSourceCodec::Pcm DisplayName"
     },
+    "83a0c285-595c-ecbb-3532-04d9483e0767": {
+      "source": "Singular",
+      "context": "rocks::GrammaticalNumber::Singular DisplayName"
+    },
     "841de312-649d-ca3d-d4e6-26eabc5ceeeb": {
       "source": "Sound Sample Rate Quality",
       "context": "rocks::SoundSampleRateQuality DisplayName"
@@ -1463,6 +1567,10 @@
     "848b832f-1339-a267-7a7d-361c79139fbc": {
       "source": "Effects",
       "context": "rocks::SoundUserVolume::Effects DisplayName"
+    },
+    "856ae05c-a191-0606-1423-61e5e7eddf89": {
+      "source": "Subtitles",
+      "context": "Category Subtitles"
     },
     "85d81bc9-681c-98e2-16ed-e3097584d8f7": {
       "source": "Custom",
@@ -1539,6 +1647,10 @@
     "8c33d125-95b8-03a6-3133-55665694431c": {
       "source": "Bus Dynamics Peak Mode",
       "context": "rocks::BusDynamicsPeakMode DisplayName"
+    },
+    "8c3ab970-1f64-0875-b9cc-40b1690fdfaa": {
+      "source": "Override Subtitle",
+      "context": "rocks::DialogueLine::overrideSubtitle DisplayName"
     },
     "8c3abb87-e15b-2dc1-f59c-6166b65657a5": {
       "source": "Output Volume (dB)",
@@ -1728,6 +1840,10 @@
       "source": "Enable Signal Bus Sends",
       "context": "rocks::SoundSource::enableSignalBusSends DisplayName"
     },
+    "9b98eba2-2ac2-baf6-1759-52f05098d6b0": {
+      "source": "Subtitle",
+      "context": "Category Subtitle"
+    },
     "9be30820-bc18-a5d0-7849-73790a95292a": {
       "source": "Gate",
       "context": "rocks::BusDynamicsType::Gate DisplayName"
@@ -1856,6 +1972,10 @@
       "source": "Spatialization Plugin Settings",
       "context": "rocks::AttenuationSettings::pluginSettings DisplayName"
     },
+    "a6f9250d-b180-9c9e-05c3-c59798f895dc": {
+      "source": "Audio Description",
+      "context": "rocks::SubtitleType::AudioDescription DisplayName"
+    },
     "a7ba2f4c-fa91-3fb3-01b0-f4af72fb17a6": {
       "source": "Duration",
       "context": "rocks::ControlMix::duration DisplayName"
@@ -1928,6 +2048,10 @@
       "source": "Retrigger Time",
       "context": "rocks::SoundConcurrencySettings::retriggerTime DisplayName"
     },
+    "ac891164-fb03-76d0-2f39-76083222b82c": {
+      "source": "Plurality",
+      "context": "rocks::DialogueVoice::plurality DisplayName"
+    },
     "ac8951d7-7994-c167-56e9-d380d0701572": {
       "source": "Attenuation (Reverb)",
       "context": "Category Attenuation (Reverb)"
@@ -1947,6 +2071,10 @@
     "ae89dccf-ef1a-23eb-2c32-ab5b03b596d6": {
       "source": "Output Gain (dB)",
       "context": "rocks::BusDynamicsPreset::outputGainDb DisplayName"
+    },
+    "af715940-8501-1a0a-20f1-747d93fb84ba": {
+      "source": "Closed Caption",
+      "context": "rocks::SubtitleType::ClosedCaption DisplayName"
     },
     "af81b169-1967-2007-7cd5-ecc7f80dace4": {
       "source": "Cue Points",
@@ -2080,6 +2208,10 @@
       "source": "Square",
       "context": "rocks::LfoShape::Square DisplayName"
     },
+    "bdc1d883-6a6c-a550-c756-9db94081a91c": {
+      "source": "Feminine",
+      "context": "rocks::GrammaticalGender::Feminine DisplayName"
+    },
     "bdd9072e-5939-ac31-5f06-0b04f3cf9cde": {
       "source": "Density",
       "context": "rocks::BusReverbPreset::density DisplayName"
@@ -2151,6 +2283,10 @@
     "c4be5b43-7d3c-b1b9-326b-d12d8ffd509a": {
       "source": "Enable Log Frequency Scaling",
       "context": "rocks::AttenuationSettings::logFrequencyScaling DisplayName"
+    },
+    "c4f94d33-1096-b521-cd79-f6970240fb6a": {
+      "source": "Subtitle Override",
+      "context": "rocks::DialogueLine::subtitleText DisplayName"
     },
     "c508c51e-7bfe-a874-0cf0-11410a6bd00f": {
       "source": "Mp 3",
@@ -2240,6 +2376,10 @@
       "source": "Attack Time",
       "context": "rocks::ControlAdEnvelope::attackTime DisplayName"
     },
+    "ce398843-fc16-5daa-4201-30d1fa117c65": {
+      "source": "Subtitle Duration Mode",
+      "context": "rocks::SubtitleDurationMode DisplayName"
+    },
     "ced0ec6d-4ddf-097d-3deb-e5994fcd1a24": {
       "source": "Cone Sphere Radius",
       "context": "rocks::AttenuationSettings::coneSphereRadius DisplayName"
@@ -2312,6 +2452,14 @@
       "source": "Concurrency Set",
       "context": "rocks::SoundSource::concurrency DisplayName"
     },
+    "d638ad07-b304-20ff-ef19-9d798e296da7": {
+      "source": "Gender",
+      "context": "rocks::DialogueVoice::gender DisplayName"
+    },
+    "d641a629-fa28-8411-cc13-f0188d11f766": {
+      "source": "Dialogue Voice",
+      "context": "Category Dialogue Voice"
+    },
     "d651bc46-2b4a-1913-06dd-d17bb6f517a7": {
       "source": "R64",
       "context": "rocks::WaveTableBankResolution::R64 DisplayName"
@@ -2319,6 +2467,14 @@
     "d661bed7-7c8e-0610-322c-4fca9bf362d6": {
       "source": "Seven Point One",
       "context": "rocks::SignalBusChannels::SevenPointOne DisplayName"
+    },
+    "d69d18dc-dc9d-a11f-eb90-6af58ac05ec5": {
+      "source": "When the subtitle disappears.",
+      "context": "rocks::SubtitleEntry::durationMode Help"
+    },
+    "d7baab3e-2e72-757f-73ee-92dd90304e54": {
+      "source": "Dialogue Line",
+      "context": "rocks::DialogueLine DisplayName"
     },
     "d7c70899-b5dd-292e-4270-d27a463bf232": {
       "source": "Modulation Routing",
@@ -2343,6 +2499,10 @@
     "d929569e-dd72-8fb0-73fb-c71b12a5b5f3": {
       "source": "Unit Max",
       "context": "rocks::ControlScaledParameter::unitMax DisplayName"
+    },
+    "d9a1100b-1eda-d799-f2d8-a192b7ce70a5": {
+      "source": "Neuter",
+      "context": "rocks::GrammaticalGender::Neuter DisplayName"
     },
     "d9daeea8-5b99-bc0e-e74f-300aa0d6da8e": {
       "source": "Pcm",
@@ -2376,6 +2536,10 @@
       "source": "Bypass",
       "context": "rocks::BusConvolutionReverbPreset::bypass DisplayName"
     },
+    "de182059-fec4-fd62-b7c6-a98f1f8693ca": {
+      "source": "Priority",
+      "context": "rocks::SubtitleEntry::priority DisplayName"
+    },
     "de63521b-d3af-b342-df9b-47188ff634d0": {
       "source": "Reverb Preset Kind",
       "context": "rocks::ReverbPresetKind DisplayName"
@@ -2396,6 +2560,10 @@
       "source": "Fixed Resolution",
       "context": "rocks::WaveTableBankSampleMode::FixedResolution DisplayName"
     },
+    "e0907c60-eb0e-0320-c554-5150f7ec3e6d": {
+      "source": "Speaker",
+      "context": "rocks::DialogueContextMapping::speaker DisplayName"
+    },
     "e0dcb51a-a525-b279-2683-6d5e715d2b0f": {
       "source": "Limiter",
       "context": "rocks::BusDynamicsType::Limiter DisplayName"
@@ -2415,6 +2583,10 @@
     "e24563da-a034-0e5d-b36a-32ef38e17575": {
       "source": "Bypass",
       "context": "rocks::ControlGenerator::bypass DisplayName"
+    },
+    "e256ff0b-a264-54d2-2394-2ae433092c7a": {
+      "source": "Subtitle Entry",
+      "context": "rocks::SubtitleEntry DisplayName"
     },
     "e258ecd0-dacb-f687-dfe4-1534aac253b6": {
       "source": "Send Distance Min",
@@ -2460,9 +2632,17 @@
       "source": "Has File Loop",
       "context": "rocks::SoundClip::hasFileLoop DisplayName"
     },
+    "e5cfd392-49b4-8ad0-1b92-8e187a7c4f55": {
+      "source": "Text",
+      "context": "rocks::DialogueContextMapping::text DisplayName"
+    },
     "e5d2350b-a78b-5888-144d-42776e4b2095": {
       "source": "Reverb",
       "context": "Category Reverb"
+    },
+    "e6cee72a-3567-3b32-c24c-1814c059ed23": {
+      "source": "Mixed",
+      "context": "rocks::GrammaticalGender::Mixed DisplayName"
     },
     "e7045e40-4d04-8d0b-29a1-50de504e9713": {
       "source": "Control High Pass Parameter",
@@ -2520,6 +2700,10 @@
       "source": "Input",
       "context": "Category Input"
     },
+    "eb2739ad-de28-4f95-0cc6-5a5af3aa3c20": {
+      "source": "Dialogue Context",
+      "context": "Category Dialogue Context"
+    },
     "eb548218-0354-2900-1bf1-96886d7719c0": {
       "source": "Exponential",
       "context": "rocks::LfoShape::Exponential DisplayName"
@@ -2535,6 +2719,10 @@
     "ec7c84a8-2066-bc82-1446-7aa1b95c0699": {
       "source": "Priority Attenuation Max Distance",
       "context": "rocks::AttenuationSettings::priorityAttenuationDistanceMax DisplayName"
+    },
+    "ed1fc1b5-e50c-9d48-eade-63a748e8a9cc": {
+      "source": "Grammatical Number",
+      "context": "rocks::GrammaticalNumber DisplayName"
     },
     "eec6d596-41c6-abbd-135a-5f2bc1ac22ec": {
       "source": "Custom",
@@ -2608,6 +2796,10 @@
       "source": "Base Bus",
       "context": "rocks::SoundSource::bus DisplayName"
     },
+    "f60eed2c-159a-a971-2edd-280896441c65": {
+      "source": "Voice Actor Direction",
+      "context": "rocks::DialogueLine::voiceActorDirection DisplayName"
+    },
     "f6424552-865b-c840-cba2-e6de5e76832a": {
       "source": "Bus Eq Band",
       "context": "rocks::BusEqBand DisplayName"
@@ -2643,6 +2835,10 @@
     "f7887b05-a360-a4a9-d815-e878e9f389ce": {
       "source": "Reverb Send Level Max",
       "context": "rocks::AttenuationSettings::reverbWetLevelMax DisplayName"
+    },
+    "f7b7e505-a3b3-1ecc-b2dd-b2e586edd169": {
+      "source": "Start Offset",
+      "context": "rocks::SubtitleEntry::startOffset DisplayName"
     },
     "f7b9b638-41c2-499f-d0da-b1416edaae61": {
       "source": "File",
@@ -2703,6 +2899,10 @@
     "fbbb1e75-f95a-e704-5c92-2b6f666df813": {
       "source": "Float",
       "context": "rocks::WaveTableEntryBitDepth::Float DisplayName"
+    },
+    "fbf804dd-e241-142c-81bb-b8a94a04b1ba": {
+      "source": "Override Text",
+      "context": "rocks::DialogueContextMapping::overrideText DisplayName"
     },
     "fc10f452-957b-0715-c9b5-f5efea697382": {
       "source": "Fade Out",

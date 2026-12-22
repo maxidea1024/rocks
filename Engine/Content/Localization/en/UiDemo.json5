@@ -160,6 +160,18 @@
     "Gallery.GameUi.SafeContent": {
       "source": "Safe content"
     },
+    "Gallery.GameUi.SubtitleCaption": {
+      "source": "[door creaks]"
+    },
+    "Gallery.GameUi.SubtitleDescription": {
+      "source": "Mira lifts her lantern."
+    },
+    "Gallery.GameUi.SubtitleDialogue": {
+      "source": "Mira: Did you hear that?"
+    },
+    "Gallery.GameUi.SubtitleLong": {
+      "source": "Mira: The bridge is out, so we take the river path and reach the mill before the storm does. Stay close and keep the lantern low."
+    },
     "Gallery.GameUi.TouchHint": {
       "source": "Tap to continue"
     },

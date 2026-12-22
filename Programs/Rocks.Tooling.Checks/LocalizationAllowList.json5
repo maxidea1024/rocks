@@ -535,6 +535,7 @@
     {symbol: "SpinBoxWidget", name: "displayUnit_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "SpinBoxWidget", name: "unit_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "SubtitleEntry", name: "comment", reason: "author note shown only in the editor (UE FString Comment), not translated"},
+    {symbol: "SubtitleUiSettings", name: "widget", reason: "path or URL, not translated"},
     {symbol: "SwitchProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "TerrainSettings", name: "defaultLayerInfoObject", reason: "path or URL, not translated"},
     {symbol: "TerrainSettings", name: "defaultTerrainMaterial", reason: "path or URL, not translated"},

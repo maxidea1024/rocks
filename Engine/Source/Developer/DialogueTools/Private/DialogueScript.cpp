@@ -7,6 +7,7 @@
 #include <AudioAssets/DialogueContextMapping.generated.h>
 #include <AudioAssets/DialogueLine.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
+#include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/Path.h>

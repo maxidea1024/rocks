@@ -79,6 +79,12 @@
     "AssetKind.CurveTableAsset": {
       "source": "Curve Table"
     },
+    "AssetKind.DialogueLine": {
+      "source": "Dialogue Line"
+    },
+    "AssetKind.DialogueVoice": {
+      "source": "Dialogue Voice"
+    },
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },

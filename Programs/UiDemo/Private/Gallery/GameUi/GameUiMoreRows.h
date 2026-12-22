@@ -11,8 +11,8 @@ inline constexpr float GameUiAnimationStartOpacity = 0.2f;
 inline constexpr float GameUiAnimationEndOpacity = 1.0f;
 inline constexpr float GameUiAnimationTravel = 60.0f;
 
-// Game UI 탭 GL1d 행(39.7절 — 입력 장치별 보이기·객체 목록·값 바인딩·UserWidget 애니메이션)을
-// 더한다. 첫 실패는 status에 남는다.
+// Game UI 탭 GL1d 행(39.7절 — 입력 장치별 보이기·객체 목록·값 바인딩·UserWidget 애니메이션)과
+// 자막 견본을 더한다. 첫 실패는 status에 남는다.
 void AddGameUiMoreRows(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
                        BuildStatus& status) noexcept;
 
