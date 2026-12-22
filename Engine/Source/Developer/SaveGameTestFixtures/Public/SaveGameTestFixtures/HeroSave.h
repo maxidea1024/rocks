@@ -1,0 +1,49 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
+#include <Object/ObjectRefs.h>
+#include <SaveGame/SaveData.h>
+#include <SaveGameTestFixtures/SaveMode.h>
+
+namespace rocks::save_game_fixture {
+
+// 게임이 쓰는 모양의 저장 객체다. 필드 종류마다 하나씩 둔다.
+ROCKS_CLASS()
+class HeroSave : public SaveData {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit HeroSave(Allocator& allocator) noexcept : title(allocator), chests(allocator) {
+    }
+
+    // OnLoaded를 부르지 않았음을 뜻한다.
+    static constexpr uint32 NotLoaded = 0xffffffffu;
+
+    uint32 DataVersion() const noexcept override {
+        return version;
+    }
+
+    void OnLoaded(uint32 storedVersion) noexcept override {
+        ++loads;
+        loadedVersion = storedVersion;
+        // 읽은 값이 모두 들어온 뒤에 불려야 한다.
+        coinsWhenLoaded = coins;
+    }
+
+    ROCKS_PROPERTY() uint32 coins = 5;
+    ROCKS_PROPERTY() String title;
+    ROCKS_PROPERTY() Array<uint32> chests;
+    ROCKS_PROPERTY() SaveMode mode = SaveMode::Easy;
+    ROCKS_PROPERTY(Transient) uint32 scratch = 7;
+    ROCKS_PROPERTY() ObjectRef<Object> friendObject;
+    ROCKS_PROPERTY() WeakObjectRef<Object> target;
+
+    // 리플렉션이 모르는 시험용 값이다.
+    ROCKS_NATIVE() uint32 version = 3;
+    ROCKS_NATIVE() uint32 loads = 0;
+    ROCKS_NATIVE() uint32 loadedVersion = NotLoaded;
+    ROCKS_NATIVE() uint32 coinsWhenLoaded = 0;
+};
+
+} // namespace rocks::save_game_fixture

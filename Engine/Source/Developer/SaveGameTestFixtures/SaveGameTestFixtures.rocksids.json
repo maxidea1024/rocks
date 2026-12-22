@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::chests",
+      "id": "e0129292fcde449c9ab0d3630e1f9226",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::coins",
+      "id": "5e8033e150834d21b98c068a5bbf027c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::friendObject",
+      "id": "989302d1dc044e71a7b232fc802803fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::mode",
+      "id": "35405368c352444b9a57e63c28617bc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::scratch",
+      "id": "4cffe0d435e94c67b3862f7c91f55eca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::target",
+      "id": "492dfe6b393c40c0b840d57531d2610d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::HeroSave::title",
+      "id": "1d813f818c4642c897bf08eb0fce881a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::OtherSave::score",
+      "id": "bbb01464a3b84bf98e2c188a3918e1b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::save_game_fixture::PlainObject::number",
+      "id": "4c5081d62f2f452da1f9425df425dfe3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::save_game_fixture::HeroSave",
+      "id": "30d9d308b0ed40239767c177d7722678",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::save_game_fixture::OtherSave",
+      "id": "c0405215a7e54189b0e2ed13af09bd01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::save_game_fixture::PlainObject",
+      "id": "6c9c5f4696f94247b28f196eb0f00756",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::save_game_fixture::SaveMode",
+      "id": "9ebd7a75be4d48219a55cad7d4a84bbf",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
