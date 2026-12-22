@@ -258,7 +258,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 - **카메라는 끌기가 된 뒤에 움직인다**(UE 문턱 — 1). 문턱 전 걸음의 delta는 쌓아 두고, 문턱을 넘는 걸음에서 쌓인 delta를 한 번에 카메라에 준다(잃는 움직임 없음). 커서 잠금도 그때 건다. 문턱 전 휠은 카메라를 움직이고 그 누름을 끌기로 만든다(카메라가 움직였다 — 클릭 아님).
 - **클릭.** 누름의 버튼을 뗄 때 끌기가 아니고 다른 버튼이 끼지 않았으면 hook `OnClick(EditorViewportClick)`이다. 왼쪽·오른쪽만이고 가운데는 클릭이 아니다(UE 가운데 클릭은 Alt 축 고정만 — 뒤). gizmo가 받은 왼쪽 누름(`OnLeftDown` 참)은 hook 몫이라 클릭이 아니다.
   - `EditorViewportClick`: `pointer`(뗀 자리·뗄 때 수정키), `button`(Left·Right), `doubleClick`(누름 이벤트 `clickCount ≥ 2`, 왼쪽만).
-- **사각형 후보.** 왼쪽 누름이 gizmo에 안 닿았고(hook `OnLeftDown` 거짓) 원근이면 누를 때 Ctrl+Alt(Shift 무관 — UE FrustumSelect 묶음 LMB·LeftControl·LeftAlt, Shift 선택), 직교면 수정키 무관(UE BoxSelect 묶음 LMB, Shift 선택)일 때 연다. 이 왼쪽은 카메라에 주지 않는다.
+- **사각형 후보.** 왼쪽 누름이 gizmo에 안 닿았고(hook `OnPress` 거짓) 원근이면 누를 때 Ctrl+Alt(Shift 무관 — UE FrustumSelect 묶음 LMB·LeftControl·LeftAlt, Shift 선택), 직교면 수정키 무관(UE BoxSelect 묶음 LMB, Shift 선택)일 때 연다. 이 왼쪽은 카메라에 주지 않는다.
   - 문턱 전에 오른쪽·가운데가 눌리면 후보를 닫고 왼쪽을 카메라에 넘긴 뒤 그 버튼도 넘긴다(직교 왼쪽+오른쪽 확대 — 37장이 그대로 된다). 클릭도 아니다.
   - 문턱을 넘으면 사각형이 켜지고 걸음마다 끝점을 옮긴다(view 밖은 view 안으로 자름). 켜진 뒤에는 다른 버튼을 삼킨다(왼쪽을 뗄 때까지 — UE 끌기 도구가 capture를 쥔다).
   - 뗄 때 켜져 있으면 hook `OnMarquee(EditorViewportMarquee)`, 안 켜졌으면 왼쪽 클릭이다.

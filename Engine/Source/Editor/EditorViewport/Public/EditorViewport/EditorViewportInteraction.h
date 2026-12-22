@@ -61,7 +61,7 @@ public:
 
     // 키다(51장 51.5절 — 비행 조작보다 먼저). 받으면 참이고 비행 조작과 명령에는 가지 않는다.
     // 카메라를 끄는 중에 누른 키는 오지 않는다. 받은 키의 뗌은 늘 온다(초점을 잃거나 hook을 떼면
-    // 그때 뗌을 준다). 기본은 받지 않는다.
+    // 그때 뗌을 준다 — 이 함수 안에서 초점을 옮기면 이 함수가 끝나기 전이다). 기본은 받지 않는다.
     virtual bool OnKey(const EditorViewportKey& key) noexcept {
         (void)key;
         return false;
@@ -74,7 +74,8 @@ public:
     virtual void OnDrag(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름의 뗌이다.
     virtual void OnRelease(const EditorViewportPointer& pointer) noexcept = 0;
-    // 받은 누름이 뗌 없이 끝났다(capture·초점을 잃음 — 지금 값으로 끝낸다).
+    // 받은 누름이 뗌 없이 끝났다(capture·초점을 잃음 — 지금 값으로 끝낸다). OnPress 안에서 초점을
+    // 옮기면 OnPress가 끝나기 전에 불린다.
     virtual void OnPressLost() noexcept = 0;
     // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났다.
     virtual void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept = 0;
@@ -83,7 +84,8 @@ public:
         (void)click;
     }
 
-    // pointer 자리의 커서 모양이다(빈 값이면 기본). 끄는 중이 아닐 때 묻는다.
+    // pointer 자리의 커서 모양이다(빈 값이면 기본). 카메라나 사각형을 끄는 중에는 묻지
+    // 않는다. 받은 누름 중에는 묻는다(pointer.button은 뜻이 없다).
     virtual Optional<input::MouseCursor>
     Cursor(const EditorViewportPointer& pointer) const noexcept {
         (void)pointer;

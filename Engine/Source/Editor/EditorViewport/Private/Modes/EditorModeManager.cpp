@@ -211,6 +211,9 @@ void EditorModeManager::Release(uint64 handle) noexcept {
             (void)Switch(nullptr);
         }
 
+        // 목록에서 먼저 뺀다. 모드 객체는 알림 뒤에 부순다 — 그 모드의 화면을 가진 관찰자가
+        // OnModesChanged에서 뗀다. 모드의 소멸자가 관리자를 불러도 목록은 온전하다.
+        const UniquePtr<Entry> gone = Move(entries_[at]);
         (void)entries_.TryRemoveAt(at);
         Notify([this](EditorModeListener& listener) noexcept { listener.OnModesChanged(*this); });
         return;

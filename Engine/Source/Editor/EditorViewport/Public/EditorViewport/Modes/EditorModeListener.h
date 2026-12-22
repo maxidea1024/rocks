@@ -21,7 +21,8 @@ class EditorModeManager;
 // 수명: EditorModeManager::RemoveListener까지 산다.
 class EditorModeListener {
 public:
-    // 모드 목록이 바뀌었다(등록·놓기).
+    // 모드 목록이 바뀌었다(등록·놓기). 놓인 모드는 목록에 없지만 객체는 이 알림이 끝날 때까지 산다.
+    // 그 모드가 만든 화면을 가지고 있으면 여기서 바로 뗀다(모듈 코드가 내려간다).
     virtual void OnModesChanged(EditorModeManager& modes) noexcept {
         (void)modes;
     }

@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/EditorViewportGizmoTarget.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
 #include <EditorViewport/Modes/EditorModeListener.h>
@@ -118,8 +119,10 @@ struct CountingListener final : public EditorModeListener {
     explicit CountingListener(Allocator& allocator) noexcept : previous(allocator) {
     }
 
-    void OnModesChanged(EditorModeManager&) noexcept override {
+    void OnModesChanged(EditorModeManager& modes) noexcept override {
         ++lists;
+        listedModes = modes.Count();
+        destroyedAtList = log != nullptr ? log->destroyed : 0;
     }
 
     void OnActiveModeLeaving(EditorModeManager& modes, EditorMode& mode) noexcept override {
@@ -146,6 +149,10 @@ struct CountingListener final : public EditorModeListener {
         ++updates;
     }
 
+    // 있으면 목록 알림 때까지 부서진 모드 수를 적는다.
+    const ModeLog* log = nullptr;
+    int32 destroyedAtList = 0;
+    usize listedModes = 0;
     int32 updates = 0;
     int32 lists = 0;
     int32 leaving = 0;
@@ -310,11 +317,13 @@ TEST(EditorModes_ReleaseActive) {
     CountingListener listener(allocator);
     EditorModeManager modes(allocator);
     ProvideServices(modes);
+    listener.log = &log;
     REQUIRE(modes.AddListener(listener));
     {
         auto token = RegisterMode(modes, log, "A", 1, 0);
         REQUIRE(token);
         CHECK(listener.lists == 1);
+        CHECK(listener.listedModes == 2);
         REQUIRE(modes.Activate("A"));
         EditorModeToken moved = Move(token.Value());
         CHECK(!token.Value().IsActive());
@@ -327,6 +336,9 @@ TEST(EditorModes_ReleaseActive) {
     CHECK(modes.ActiveId() == SelectionModeId);
     CHECK(modes.Count() == 1);
     CHECK(listener.lists == 2);
+    // 목록에서 빠진 뒤 알리고, 객체는 그 뒤에 부순다.
+    CHECK(listener.listedModes == 1);
+    CHECK(listener.destroyedAtList == 0);
     CHECK(listener.changes == 2);
     modes.RemoveListener(listener);
 }

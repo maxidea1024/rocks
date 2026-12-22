@@ -31,10 +31,10 @@ struct PanelServices;
 //
 // 사용 예:
 //   class TerrainEditMode final : public EditorMode {
-//       Result<void> Enter() noexcept override;
+//       Result<void> Enter(const PanelServices& services) noexcept override;
 //       void Exit() noexcept override;
 //       bool OnPress(EditorViewportView& view,
-//                       const EditorViewportPointer& pointer) noexcept override;
+//                    const EditorViewportPointer& pointer) noexcept override;
 //       ...
 //   };
 //   auto token = levelEditor->Modes().Register({.id = "Terrain", ..., .make = ...});

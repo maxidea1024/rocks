@@ -666,12 +666,14 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
         ++(key.down ? downs : ups);
         repeats += key.repeat ? 1 : 0;
         last = key;
+        DropFocus(key.down);
         return take;
     }
 
     bool OnPress(const editor::EditorViewportPointer& pointer) noexcept override {
         pressure = pointer.pressure;
         button = pointer.button;
+        DropFocus(true);
         return takeLeft;
     }
 
@@ -687,10 +689,20 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
         return cursor;
     }
     void OnPressLost() noexcept override {
+        ++losts;
     }
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
     }
 
+    // app이 있으면 누름을 받는 동안 초점을 비운다(입력 칸이나 창을 여는 모드).
+    void DropFocus(bool down) noexcept {
+        if (app != nullptr && down) {
+            CHECK(app->SetFocus(0, SharedPtr<ui::Element>{}).IsOk());
+        }
+    }
+
+    ui::Application* app = nullptr;
+    int32 losts = 0;
     bool take = true;
     bool takeLeft = false;
     int32 downs = 0;
@@ -763,6 +775,40 @@ TEST(EditorViewportView_KeyHookFirst) {
     view.SetInteraction(nullptr);
     CHECK(hook.ups == upsBefore + 2);
     CHECK(hook.last.key == input::Key::A);
+}
+
+// 받는 동안 초점을 옮긴 키와 누름은 그 자리에서 끝난다. 쥔 것으로 남지 않아 다음 비행 키와 카메라
+// 끌기가 그대로 된다.
+TEST(EditorViewportView_HookMovesFocus) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    view.SetInteraction(&hook);
+    REQUIRE(bench.app.SetFocus(0, view));
+    hook.app = &bench.app;
+    CHECK(bench.Key(input::Key::W, true));
+    CHECK(hook.downs == 1 && hook.ups == 1);
+    CHECK(!hook.last.down);
+
+    hook.takeLeft = true;
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(hook.losts == 1);
+    (void)bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left);
+    CHECK(hook.releases == 0);
+
+    // 다시 초점을 받은 뒤 오른쪽을 끌며 누른 W는 비행 키다.
+    hook.app = nullptr;
+    hook.takeLeft = false;
+    REQUIRE(bench.app.SetFocus(0, view));
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    (void)bench.Key(input::Key::W, true);
+    CHECK(hook.downs == 1);
+    CHECK(view.Navigation().IsKeyDown(input::Key::W));
+    (void)bench.Key(input::Key::W, false);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(hook.losts == 1 && hook.ups == 1);
+    view.SetInteraction(nullptr);
 }
 
 TEST(EditorViewportView_HookTakesAnyButton) {

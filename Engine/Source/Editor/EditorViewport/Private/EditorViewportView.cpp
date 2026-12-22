@@ -370,12 +370,20 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             return reply;
         }
 
-        if (pointer && interaction_->OnPress(*pointer)) {
+        if (pointer) {
+            // 받는 동안 초점을 옮기면(입력 칸이나 창을 엶) 그 자리에서 OnPressLost로 끝난다. 그래서
+            // 부르기 전에 표시한다.
             interactionPress_ = true;
             interactionButton_ = *button;
-            reply.handled = true;
-            reply.capture = true;
-            return reply;
+            const bool taken = interaction_->OnPress(*pointer);
+            const bool kept = interactionPress_;
+            if (taken) {
+                reply.handled = true;
+                reply.capture = kept;
+                return reply;
+            }
+
+            interactionPress_ = false;
         }
 
         reply.handled = true;
@@ -672,13 +680,17 @@ bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept 
         return false;
     }
 
-    if (!interaction_->OnKey(given)) {
-        // 쥔 키의 되풀이를 놓았어도 뗌은 hook에 준다.
-        return interactionKeys_[index];
+    // hook이 받는 동안 초점을 옮기면(입력 칸을 엶) ReleaseInteractionKeys가 그 자리에서 뗌을 준다.
+    // 그래서 부르기 전에 표시하고, 부른 뒤에는 다시 켜지 않는다.
+    const bool held = interactionKeys_[index];
+    interactionKeys_[index] = true;
+    const bool taken = interaction_->OnKey(given);
+    if (!held && !taken) {
+        interactionKeys_[index] = false;
     }
 
-    interactionKeys_[index] = true;
-    return true;
+    // 쥔 키의 되풀이를 놓았어도 뗌은 hook에 준다.
+    return held || taken;
 }
 
 void EditorViewportView::ReleaseInteractionKeys(uint32 user) noexcept {

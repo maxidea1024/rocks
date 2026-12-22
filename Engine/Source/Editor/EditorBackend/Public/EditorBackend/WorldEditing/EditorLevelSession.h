@@ -281,6 +281,8 @@ private:
     bool catalogMissingReported_ = false;
     // 끝 hook을 부르는 중인지다(CheckNotInWorldEndHook).
     bool inWorldEndHook_ = false;
+    // OnLevelClosing을 부르는 중인지다(CheckNotInWorldEndHook).
+    bool closing_ = false;
     // 마지막 프레임 끝 갱신의 오류다(같은 오류가 이어지면 Error를 다시 남기지 않는다).
     ErrorCode lastWorldFrameError_ = ErrorCode::None;
 };

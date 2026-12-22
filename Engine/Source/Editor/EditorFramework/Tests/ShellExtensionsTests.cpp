@@ -1283,7 +1283,7 @@ TEST(ShellExtensions_PanelTitleAndTransient) {
         return label != nullptr ? label->GetText() : StringView();
     };
     CHECK(shown() == "Terrain");
-    CHECK(!panels.DisplayNameAt(1).IsEmpty());
+    CHECK(panels.DisplayNameAt(1).IsIdentical(Text(TestPanelName)));
 
     // 열린 탭은 바로 바뀌고, 빈 이름이면 등록한 이름이다.
     constexpr TextLiteral OtherTitle = Loc("ShellExtensionsTests.Panel.OtherMode", "Foliage");

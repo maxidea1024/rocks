@@ -177,7 +177,7 @@ public:
 
 ### 51.7 Modes 패널
 
-- `EditorModesPanel`(LevelEditor)은 활성 모드가 만든 화면 하나를 담는다. 모드가 바뀌면 다음 프레임에 `MakePanel`로 바꿔 끼운다. 화면의 단추가 모드를 바꿔도 그 단추가 자기 이벤트 중에 부서지지 않는다. 등록이 빠질 때는 바로 뗀다(모듈 코드가 내려간다). 실패하면 Error를 남기고 그 까닭을 글로 보인다.
+- `EditorModesPanel`(LevelEditor)은 활성 모드가 만든 화면 하나를 담는다. 모드가 바뀌면 다음 프레임에 `MakePanel`로 바꿔 끼운다. 화면의 단추가 모드를 바꿔도 그 단추가 자기 이벤트 중에 부서지지 않는다. 등록이 빠질 때는 `OnModesChanged`에서 바로 뗀다(모듈 코드가 내려간다). 모드 객체는 그 알림이 끝난 뒤에 부서진다. 실패하면 Error를 남기고 그 까닭을 글로 보인다.
 - 패널 안에서 받지 않은 키는 모드 명령 목록이 먼저 듣고, 편집 명령 다섯은 STD336대로 모드에 묻는다.
 - 활성 모드에 화면이 없으면 "This mode has no settings."를 보인다. 사용자가 Selection에서 Window 메뉴로 패널을 열었을 때다.
 - 모드를 켜면 `ShellExtensions::OpenPanel`, Selection으로 돌아가면 `ClosePanel`을 부른다. 화면이 없는 모드로 바뀌어도 닫는다.
