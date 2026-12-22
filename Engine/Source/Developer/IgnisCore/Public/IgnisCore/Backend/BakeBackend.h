@@ -10,6 +10,9 @@
 #include <IgnisCore/Estimate/BakeRay.h>
 #include <IgnisCore/Estimate/BakeTraceScene.h>
 #include <IgnisCore/Scene/BakeScene.h>
+#include <IgnisCore/Sky/BakeSkyMedium.h>
+#include <IgnisCore/Sky/BakeSkyRay.h>
+#include <IgnisCore/Sky/BakeSkySample.h>
 
 namespace rocks::ignis {
 
@@ -67,6 +70,14 @@ public:
     // 실패와 스레드: TraceOccluders와 같다. 수의 상한은 BakeMaxProbeBatch다.
     virtual Result<void> FindBuriedPoints(Span<const BakeBuriedProbe> probes, Span<uint8> isBuried,
                                           const CancelToken& cancel) noexcept = 0;
+
+    // 하늘 광선마다 먼 표면의 휘도와 뒤의 하늘이 남는 몫을 samples에 쓴다(TraceBakeSky
+    // — 14.12.5절). 추출이 하늘 capture용으로 바꾼 장면에만 쓴다.
+    //
+    // 실패와 스레드: TraceOccluders와 같다. medium은 여러 스레드에서 불린다.
+    virtual Result<void> CaptureSky(Span<const BakeSkyRay> rays, const BakeSkyMedium& medium,
+                                    Span<BakeSkySample> samples,
+                                    const CancelToken& cancel) noexcept = 0;
 };
 
 } // namespace rocks::ignis

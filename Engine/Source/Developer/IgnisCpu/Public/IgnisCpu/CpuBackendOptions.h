@@ -12,10 +12,10 @@ namespace rocks::ignis {
 
 class BakeMemoryBudget;
 
-// CPU 백엔드를 만드는 값이다. scheduler와 budget은 꼭 있어야 한다. 포인터는 모두 백엔드보다 오래
-// 살아야 한다.
+// CPU 백엔드를 만드는 값이다. budget은 꼭 있어야 한다. 포인터는 모두 백엔드보다 오래 살아야 한다.
 struct CpuBackendOptions {
-    // 메시 BVH를 나눠 만드는 스레드다. Prepare가 부른 스레드도 함께 일한다.
+    // 메시 BVH를 나눠 만드는 스레드다. Prepare를 부른 스레드도 함께 일한다. nullptr이면 부른
+    // 스레드가 혼자 만든다. 결과는 같다.
     WorkerScheduler* scheduler = nullptr;
     // BVH 메모리를 세는 곳이다. 상한을 넘으면 Prepare가 OutOfMemory다.
     BakeMemoryBudget* budget = nullptr;

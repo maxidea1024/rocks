@@ -5,6 +5,7 @@
 #include <IgnisCore/Estimate/BakeOccluderCollector.h>
 #include <IgnisCore/Estimate/BakeRayQuery.h>
 #include <IgnisCore/Estimate/BakeShadowCollector.h>
+#include <IgnisCore/Estimate/BakeVisibleCollector.h>
 
 namespace rocks::ignis::test {
 
@@ -30,6 +31,13 @@ public:
 
     float TraceOccluder(const BakeRay& ray) const noexcept override {
         BakeOccluderCollector collector(*trace_, ray);
+        ForEach(ray, collector);
+        return collector.Finish();
+    }
+
+    BakeRayHit TraceVisible(const BakeRay& ray,
+                            const BakeRayCandidate* after) const noexcept override {
+        BakeVisibleCollector collector(*trace_, ray, after);
         ForEach(ray, collector);
         return collector.Finish();
     }

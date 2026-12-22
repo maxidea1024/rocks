@@ -8,6 +8,7 @@
 #include <IgnisCore/Estimate/BakeOccluderCollector.h>
 #include <IgnisCore/Estimate/BakeRayQuery.h>
 #include <IgnisCore/Estimate/BakeShadowCollector.h>
+#include <IgnisCore/Estimate/BakeVisibleCollector.h>
 
 #if ROCKS_ARCH_ARM64
 #include <math.h>
@@ -50,6 +51,13 @@ public:
 
     float TraceOccluder(const BakeRay& ray) const noexcept override {
         BakeOccluderCollector collector(*trace_, ray);
+        ForEach(ray, collector);
+        return collector.Finish();
+    }
+
+    BakeRayHit TraceVisible(const BakeRay& ray,
+                            const BakeRayCandidate* after) const noexcept override {
+        BakeVisibleCollector collector(*trace_, ray, after);
         ForEach(ray, collector);
         return collector.Finish();
     }
@@ -112,7 +120,8 @@ private:
         const BakeScene& scene = trace_->Scene();
         for (usize index = 0; index < scene.instances.Size(); ++index) {
             const BakeInstance& instance = scene.instances[index];
-            if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow)) {
+            if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow) &&
+                !HasBakeInstanceFlag(instance, BakeInstanceFlags::SkyCapture)) {
                 continue;
             }
 

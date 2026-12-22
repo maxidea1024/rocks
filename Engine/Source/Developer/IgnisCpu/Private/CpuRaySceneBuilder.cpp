@@ -110,8 +110,9 @@ ErrorCode CpuRaySceneBuilder::PlanParts() noexcept {
     for (usize index = 0; index < scene_.instances.Size(); ++index) {
         const BakeInstance& instance = scene_.instances[index];
         instanceParts_[index] = NoCpuMeshPart;
-        if (!HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow) ||
-            scene_.meshes[instance.mesh].indices.IsEmpty()) {
+        const bool isVisible = HasBakeInstanceFlag(instance, BakeInstanceFlags::CastShadow) ||
+                               HasBakeInstanceFlag(instance, BakeInstanceFlags::SkyCapture);
+        if (!isVisible || scene_.meshes[instance.mesh].indices.IsEmpty()) {
             continue;
         }
 
@@ -138,21 +139,24 @@ ErrorCode CpuRaySceneBuilder::PlanParts() noexcept {
 }
 
 ErrorCode CpuRaySceneBuilder::BuildParts() noexcept {
+    const auto buildRange = [this](usize begin, usize end) noexcept {
+        ErrorCode error = ErrorCode::None;
+        // 부동소수점 환경은 스레드마다 따로다.
+        RunDeterministicBody([&]() noexcept {
+            for (usize index = begin; index < end && error == ErrorCode::None; ++index) {
+                error = BuildPart(parts_[index]);
+            }
+        });
+        return error;
+    };
+
+    if (options_.scheduler == nullptr) {
+        return buildRange(0, parts_.Size());
+    }
+
     ParallelForOptions options;
     options.maxHelpers = options_.maxHelpers;
-    auto built = ParallelFor(
-        *options_.scheduler, allocator_, parts_.Size(),
-        [this](usize begin, usize end) noexcept {
-            ErrorCode error = ErrorCode::None;
-            // 부동소수점 환경은 스레드마다 따로다.
-            RunDeterministicBody([&]() noexcept {
-                for (usize index = begin; index < end && error == ErrorCode::None; ++index) {
-                    error = BuildPart(parts_[index]);
-                }
-            });
-            return error;
-        },
-        options);
+    auto built = ParallelFor(*options_.scheduler, allocator_, parts_.Size(), buildRange, options);
     return built ? ErrorCode::None : built.Error();
 }
 
