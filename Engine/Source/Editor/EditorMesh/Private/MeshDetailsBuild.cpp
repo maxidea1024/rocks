@@ -390,6 +390,24 @@ bool MeshDetailsLayout::ApplyChanges() noexcept {
     return applied;
 }
 
+bool MeshDetailsLayout::AddSourceLod() noexcept {
+    if (!started_ || kind_ != MeshEditorKind::Static) {
+        return false;
+    }
+
+    const StringView fields[] = {"sourceLods"};
+    return Edit(fields, "Add Source LOD",
+                MeshVisitor::CreateLambda([this](const MeshView& view) noexcept -> Result<bool> {
+                    StaticMeshSourceLod lod(allocator_);
+                    lod.hasSource = true;
+                    if (auto added = view.staticMesh->sourceLods.TryPushBack(Move(lod)); !added) {
+                        return Result<bool>::Failure(added.Error());
+                    }
+
+                    return Result<bool>::Success(true);
+                }));
+}
+
 void MeshDetailsLayout::SetAutoScreenSize(bool automatic) noexcept {
     if (!started_ || kind_ != MeshEditorKind::Static) {
         return;

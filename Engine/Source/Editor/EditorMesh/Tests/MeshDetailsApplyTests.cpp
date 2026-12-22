@@ -7,6 +7,7 @@
 #include <Base/InitializerList.h>
 #include <Mesh/MeshBuildSettings.generated.h>
 #include <Object/EditorDisplayText.h>
+#include <ToolElements/Dialogs/AppReturnType.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 
 // 정적 메시 LOD Settings 범주와 빌드 설정 모으기·적용 시험이다(Docs/Design/MeshEditor 9.11절).
@@ -176,6 +177,48 @@ bool TypeAxis(ui::VectorInputBox& box, uint32 axis, StringView text) noexcept {
     editor.OnFocusLost(SectionTestUser);
     return typed;
 }
+
+// 닫기 물음 하나를 잡아 두고 시험이 답한다(9.7절).
+struct CloseQuestion {
+    explicit CloseQuestion(Builds& details) noexcept : layout(*details.layout) {
+        layout.SetCloseHook(MeshDetailsLayout::CloseHook::CreateRaw(this, &CloseQuestion::Ask));
+    }
+
+    ~CloseQuestion() noexcept {
+        layout.SetCloseHook({});
+    }
+
+    void Ask(const Text& text, MeshDetailsLayout::CloseAnswer&& answer) noexcept {
+        ++asked;
+        named = ShowsAs(text, "Would you like to apply level of detail changes to Box?\n\n"
+                              "(No will lose all changes!)");
+        pending = Move(answer);
+    }
+
+    // 묻기를 부른다(from은 hook이 있으면 쓰지 않는다).
+    ErrorCode Begin(const ui::Element& from) noexcept {
+        auto begun = layout.AskBeforeClose(
+            from, MeshDetailsLayout::CloseReply::CreateLambda([this](bool close) noexcept {
+                ++replies;
+                closed = close;
+            }));
+        return begun ? ErrorCode::None : begun.Error();
+    }
+
+    void Answer(ui::AppReturnType answer) noexcept {
+        MeshDetailsLayout::CloseAnswer call = Move(pending);
+        pending = {};
+        call.ExecuteIfBound(answer);
+    }
+
+    MeshDetailsLayout& layout;
+    MeshDetailsLayout::CloseAnswer pending{};
+    // 글이 에셋 이름을 넣은 UE 글인지다.
+    bool named = false;
+    uint32 asked = 0;
+    uint32 replies = 0;
+    bool closed = false;
+};
 
 } // namespace
 
@@ -633,6 +676,117 @@ TEST(MeshDetailsApply_FailedApplyAndRelease) {
     details.layout->SetAutoScreenSize(false);
     CHECK(scene.boxDoc->Revision() == revision);
     CHECK(details.Stored(0).recomputeNormals);
+}
+
+// 물을 것이 없으면(모은 값 없음·읽기 전용) 묻지 않고 닫아도 된다고 답한다.
+TEST(MeshDetailsApply_CloseWithoutChanges) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Builds details(scene);
+    REQUIRE(details.ready);
+    CloseQuestion question(details);
+    CHECK(!details.layout->HasUnapplied());
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    CHECK(question.asked == 0u);
+    CHECK(question.replies == 1u);
+    CHECK(question.closed);
+
+    REQUIRE(details.StageNormals(0));
+    CHECK(details.layout->HasUnapplied());
+    scene.boxDoc->SetReadOnly(true);
+    CHECK(!details.layout->HasUnapplied());
+    question.closed = false;
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    CHECK(question.asked == 0u);
+    CHECK(question.replies == 2u);
+    CHECK(question.closed);
+    CHECK(details.layout->IsBuildStaged(0));
+    scene.boxDoc->SetReadOnly(false);
+}
+
+// Yes: 적용하고 참이다. 글은 에셋 이름을 보이고, 답하기 전의 두 번째 물음은 Busy다.
+TEST(MeshDetailsApply_CloseYes) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Builds details(scene);
+    REQUIRE(details.ready);
+    CloseQuestion question(details);
+    REQUIRE(details.StageNormals(0));
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    CHECK(question.asked == 1u);
+    CHECK(question.replies == 0u);
+    CHECK(question.named);
+    CHECK(question.Begin(*details.view) == ErrorCode::Busy);
+    CHECK(question.asked == 1u);
+
+    question.Answer(ui::AppReturnType::Yes);
+    CHECK(question.replies == 1u);
+    CHECK(question.closed);
+    CHECK(!details.Stored(0).recomputeNormals);
+    CHECK(!details.layout->HasUnapplied());
+}
+
+// Yes인데 적용하지 못하면 거짓이고 모은 값이 남는다.
+TEST(MeshDetailsApply_CloseYesFails) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Builds details(scene);
+    REQUIRE(details.ready);
+    CloseQuestion question(details);
+    REQUIRE(details.StageNormals(0));
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    question.closed = true;
+    WarningCapture logs;
+    scene.boxDoc->SetReadOnly(true);
+    question.Answer(ui::AppReturnType::Yes);
+    CHECK(logs.Take() == 1u);
+    CHECK(question.replies == 1u);
+    CHECK(!question.closed);
+    CHECK(details.layout->IsBuildStaged(0));
+    scene.boxDoc->SetReadOnly(false);
+}
+
+// No는 참, Cancel은 거짓이고 둘 다 메시와 모은 값을 그대로 둔다. 답한 뒤에는 다시 물을 수 있다.
+TEST(MeshDetailsApply_CloseNoAndCancel) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Builds details(scene);
+    REQUIRE(details.ready);
+    CloseQuestion question(details);
+    REQUIRE(details.StageNormals(0));
+    const uint64 revision = scene.boxDoc->Revision();
+    question.closed = true;
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    question.Answer(ui::AppReturnType::Cancel);
+    CHECK(question.replies == 1u);
+    CHECK(!question.closed);
+    CHECK(details.layout->HasUnapplied());
+
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    question.Answer(ui::AppReturnType::No);
+    CHECK(question.asked == 2u);
+    CHECK(question.replies == 2u);
+    CHECK(question.closed);
+    CHECK(details.layout->HasUnapplied());
+    CHECK(scene.boxDoc->Revision() == revision);
+}
+
+// 묻는 동안 창이 닫히면 늦은 답이 와도 부르지 않는다. 닫힌 뒤의 물음은 NotReady다.
+TEST(MeshDetailsApply_CloseReleasedWhileAsking) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Builds details(scene);
+    REQUIRE(details.ready);
+    CloseQuestion question(details);
+    REQUIRE(details.StageNormals(0));
+    CHECK(question.Begin(*details.view) == ErrorCode::None);
+    details.layout->Release();
+    question.Answer(ui::AppReturnType::Yes);
+    CHECK(question.replies == 0u);
+    CHECK(details.Stored(0).recomputeNormals);
+    CHECK(!details.layout->HasUnapplied());
+    CHECK(question.Begin(*details.view) == ErrorCode::NotReady);
+    CHECK(question.replies == 0u);
 }
 
 } // namespace mesh_details_apply_tests_file

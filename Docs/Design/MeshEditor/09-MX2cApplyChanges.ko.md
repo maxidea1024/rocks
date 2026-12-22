@@ -115,7 +115,8 @@
    - 창이 다른 까닭으로 닫히면(`Release`) 열린 대화상자를 닫고 답하지 않는다.
    - 창 하나에 물음은 하나다. 모달이 창을 막으므로 슬롯 지우기·Remove LOD 물음이 열린 동안에는 닫기 요청이 오지 않는다. 그래도 불리면 `confirmClose`는 Busy다.
 4. **에디터 끝내기·프로젝트 바꾸기**도 같은 물음을 저장 물음보다 먼저 거친다(RocksStrata 33.15절 3). Yes로 적용한 값은 바로 뒤 Save Content에 나온다. 폴더 저장은 묻지 않는다.
-5. 스킨 메시 창은 묻지 않는다(모으는 값이 없다).
+5. 스킨 메시 창은 묻지 않는다(모으는 값이 없다 — 연결점을 주지 않는다).
+6. 에셋 이름은 물을 때 색인에서 읽는다(창을 연 뒤 이름을 바꿨을 수 있다). 이름을 읽지 못하거나 대화상자를 열지 못하면 오류를 돌려주고, 셸은 Warning을 남기고 닫지 않는다.
 
 ### 9.8 Remove LOD(MX2c3)
 
@@ -180,4 +181,4 @@
   - `buildScale` 0 거부, Polyte 켜면 `removeDegenerates` 꺼짐, 읽기 전용이면 모두 꺼짐, 창을 닫은 뒤 부르면 아무 일 없음.
 - **닫기 물음**(MX2c2): 셸 쪽 시험은 RocksStrata 33.15절 6이다. 메시 편집기 쪽은 모은 값이 없거나 읽기 전용이면 `hasUnapplied`가 거짓, Yes → 적용과 참, Yes인데 적용 실패 → 거짓과 모은 값 유지, No → 참과 모은 값 유지, Cancel → 거짓, 물음 중 두 번째 호출은 Busy, 물음 중 `Release` → 답 없음이다.
 - **bulk**(MX2c3): 지우기 → 저장 → 실행 취소 → 원본 읽기 → 저장 → 다시 열기. 두 번 저장한 뒤 실행 취소, 저장 뒤 다시 하기, 임포트 → 실행 취소 → 저장 → 다시 하기, 다른 패키지 저장, 기록이 비거나 밀려나면 놓음. 실행 취소 기록이 없으면 지금처럼 빠짐. `sourceLods` 길이 실행 취소가 bulk 참조까지 되돌리는지도 본다.
-- **self-test**: 정적 메시 창 스냅샷에서 LOD Settings 범주와 펼친 Build Settings를 직접 본다.
+- **self-test**: 정적 메시 창 내용 검사가 빈 메시에 원본 LOD를 하나 넣고, 펼친 Build Settings를 `StaticMeshBuildSettings.ppm`에 쓴 뒤 설정 하나를 모아 둔다. 셸 검사가 이어서 끝내기 물음(`MeshCloseQuestion.ppm`)의 Cancel, No → Save Content → Don't Save, 창 닫기 요청의 Yes를 본다. LOD Settings 범주와 두 캡처는 사람이 하듯 직접 본다.

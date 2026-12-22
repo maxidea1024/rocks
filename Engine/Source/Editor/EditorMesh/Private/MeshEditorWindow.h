@@ -16,6 +16,7 @@ namespace rocks::editor {
 
 class MeshDetailsLayout;
 class ShellExtensions;
+struct PanelSelfCheckContext;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
 enum class MeshEditorKind : uint8 {
@@ -60,6 +61,12 @@ public:
     // 세부 내용을 놓는다(한 번 — 두 번째는 아무것도 하지 않는다).
     void Release() noexcept;
 
+    // 닫기 전에 물을 적용하지 않은 값이 있는지다(Release 뒤에는 거짓 — RocksStrata 33.15절).
+    bool HasUnapplied() const noexcept;
+    // 적용하지 않은 값을 이 창 위에 묻는다(MeshDetailsLayout::AskBeforeClose — Release 뒤에는
+    // NotReady).
+    Result<void> AskBeforeClose(AssetEditorCloseReply&& reply) noexcept;
+
     MeshEditorKind Kind() const noexcept {
         return kind_;
     }
@@ -84,10 +91,14 @@ public:
     }
 
     // 셸 self-test 내용 검사다(6.8절): 탭 둘이 열려 있고, Viewport 탭 줄이 숨겨져 있고, 탭 내용이
-    // 세부 요소·자리 글인지 본다. 실패는 항목마다 Error 로그와 거짓이다.
-    bool SelfCheck() const noexcept;
+    // 세부 요소·자리 글인지 본다. 버려도 되는 프로젝트면(context.scratchProject) 정적 메시에
+    // 빌드 설정을 하나 모은 채로 둔다(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다). 실패는 항목마다
+    // Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
+    // 원본 LOD를 하나 넣고 LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정 하나를 모은다.
+    bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
 
     Allocator& allocator_;

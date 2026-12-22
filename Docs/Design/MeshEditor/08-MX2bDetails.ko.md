@@ -294,7 +294,7 @@ UE는 `FMaterialItemView`의 콤보 단추다(ML 216–235행). 스킨 메시와
 6. **붙여넣기 실패**: UE는 조용히 무시한다. Rocks는 Warning 로그를 남긴다(조용한 실패 금지).
 7. **슬롯 수 글**: UE 정적 메시는 복수형 없이 "{N} Material Slots"다(S 2939행). Rocks는 두 종류 모두 스킨 메시 글(복수형 — "1 Material Slot")을 쓴다.
 8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
-9. **Screen Size 행의 값 칸**: UE는 머리 행에 기본값 칸과 플랫폼 덮어쓰기 더하기 단추를 두고, 덮어쓰기마다 지우기 단추가 있는 행을 둔다(`FPerPlatformPropertyCustomNodeBuilder` — PerPlatformPropertyCustomization.cpp). Rocks는 `PerPlatformFloat`가 보통 struct 행이라 머리 행의 값 칸이 비어 있고, 펼치면 Default와 덮어쓰기 표가 있다. 요청 MXR12(Inspector ST6d8)에서 `PerPlatform*` 값 모두를 UE 모양으로 바꾼다.
+9. **Screen Size 행의 값 칸**: MXR12(Inspector ST6d8)로 UE와 같은 모양이 됐다. 머리 행에 기본값 칸과 덮어쓰기 더하기 단추가 있고, 덮어쓰기마다 지우기 단추가 있는 행이 있다. 남은 차이는 RocksStrata 29장 ST6d8에 적는다.
 10. **LOD 설정 행의 되돌리기 화살표 없음**: 배열 원소 안의 값(`sourceLods[n].*`)은 저장 차이 단위가 아니라 Inspector의 다른 원소 행처럼 화살표가 없다. 값은 실행 취소로 되돌린다.
 11. **텍스처 메뉴의 순서와 갱신**: 메뉴는 이름 순서다(UE는 셰이더 식 순서). 단추 켜짐은 UE처럼 프레임마다 보지 않고 8.7.1절 5의 때에 맞춘다. 저장하거나 컴파일하지 않은 그래프 편집도 목록에 반영된다(UE는 컴파일한 뒤).
 

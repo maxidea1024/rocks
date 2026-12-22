@@ -6,7 +6,7 @@
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 17)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1·MX2b2·MX2b3(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행)은 구현했다. 다음은 MXR12(플랫폼별 값 칸)와 MX2b4다.
+상태: **설계(개정 20)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1·MX2c2(LOD Settings·Apply Changes·닫기 물음, MXR13)는 구현했다. 다음은 MX2c3(Remove LOD — MXR14 먼저)다.
 
 ## 장
 
@@ -42,6 +42,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 20 | 2026-12-22 | MX2b4·MXR12·MX2c1·MX2c2 구현 맞춤: 물음을 열지 못하면 닫지 않음, 이름은 물을 때 읽음, self-test가 원본 LOD를 넣어 펼친 빌드 묶음과 닫기 물음을 캡처(9.7·9.11절) |
 | 19 | 2026-12-22 | MX2c 리뷰 반영: 적용이 낸 알림은 모은 값을 조용히 지움, 살아 있는 칸만 확정, 읽기 전용·원본 없어짐 규칙, 끝내기 물음의 조건과 No의 뜻, `baseLod`는 바로 앞의 직접 만든 LOD, MXR14가 정할 것 여섯 |
 | 18 | 2026-12-22 | MX2c 세부(9장): 정적 메시 빌드 설정을 모아 `EditFields` 한 번으로 적용, LOD Settings 범주 순서, 메시 축소기가 없는 동안은 UE의 "없음" 모양(LOD 수 꺼짐·축소 묶음 숨김 — 스킨 메시도), 단계 MX2c1–MX2c4. 요청 MXR13(닫기 전 물음)·MXR14(저장 뒤 실행 취소의 bulk) |
 | 17 | 2026-12-22 | MX2b4 세부(8.7.1절): 머티리얼 슬롯의 텍스처 메뉴 — UE 자리·문구, `CollectMaterialUsedTextures`(MaterialCook — 그래프를 번역해 쓰는 텍스처만), UE와 다른 점 11 |

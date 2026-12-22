@@ -4,8 +4,10 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <Inspector/InspectorView.h>
 
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
@@ -15,6 +17,7 @@
 #include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Loc.h>
+#include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -23,6 +26,7 @@
 #include <Object/NativeClass.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -42,6 +46,8 @@ constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
 constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
 // Viewport 안내 글의 줄바꿈 폭이다(0 = 칸이 준 폭에서 나눈다 — TextLabel SetLayoutOptions).
 constexpr float MeshEditorHintWrapWidth = 0.0f;
+// 펼친 빌드 묶음의 self-test 캡처다.
+constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 
 constexpr TextLiteral StaticMeshEditorViewportText =
     Loc("StaticMeshEditor.Tab.Viewport", "Viewport");
@@ -249,7 +255,19 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     return Result<void>::Success();
 }
 
-bool MeshEditorWindow::SelfCheck() const noexcept {
+bool MeshEditorWindow::HasUnapplied() const noexcept {
+    return layout_ && layout_->HasUnapplied();
+}
+
+Result<void> MeshEditorWindow::AskBeforeClose(AssetEditorCloseReply&& reply) noexcept {
+    if (!layout_ || !docks_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return layout_->AskBeforeClose(*docks_, Move(reply));
+}
+
+bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     if (!MeshEditorSelfExpect(docks_ && details_.element && viewport_,
                               "the window has its dock area and tab contents", passed)) {
@@ -266,6 +284,41 @@ bool MeshEditorWindow::SelfCheck() const noexcept {
                          "the details tab shows the asset details", passed);
     MeshEditorSelfExpect(MeshEditorIsInside(*viewport_, area),
                          "the viewport tab shows the placeholder", passed);
+    if (context.scratchProject && kind_ == MeshEditorKind::Static) {
+        passed = SelfCheckBuildSettings(context) && passed;
+    }
+
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
+    if (!MeshEditorSelfExpect(layout_ && view != nullptr && context.drawFrames.IsBound(),
+                              "the build settings check has the details view", passed) ||
+        !MeshEditorSelfExpect(layout_->AddSourceLod() && context.drawFrames.Execute(),
+                              "the empty mesh gets a source LOD", passed)) {
+        return false;
+    }
+
+    const uint64 group = view->FindField("StaticMesh/LOD0/BuildSettings").Key();
+    MeshEditorSelfExpect(group != 0 && view->Grid() != nullptr &&
+                             view->Grid()->SetExpanded(group, true).IsOk() &&
+                             context.drawFrames.Execute(),
+                         "LOD 0 shows its build settings", passed);
+    if (context.capture.IsBound()) {
+        MeshEditorSelfExpect(context.capture.Execute(BuildSettingsCaptureName),
+                             "the build settings capture is written", passed);
+    }
+
+    const MeshBuildSettings* build = layout_->FindBuild(0);
+    if (MeshEditorSelfExpect(build != nullptr, "LOD 0 has build settings", passed)) {
+        MeshBuildSettings next = *build;
+        next.recomputeNormals = !next.recomputeNormals;
+        MeshEditorSelfExpect(layout_->StageBuild(0, next) && HasUnapplied(),
+                             "a changed build setting waits for Apply Changes", passed);
+    }
+
     return passed;
 }
 

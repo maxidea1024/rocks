@@ -735,13 +735,13 @@ void MeshDetailsLayout::RenameSlot(uint32 slot, StringView text) noexcept {
          }));
 }
 
-Result<void> MeshDetailsLayout::AssetNameOf(ObjectHandle material, String& out) const noexcept {
+Result<void> MeshDetailsLayout::AssetNameOf(ObjectHandle asset, String& out) const noexcept {
     if (assets_.assets == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     EditorPackageSet& set = assets_.assets->Packages();
-    auto package = set.Registry().GetOutermost(set.Access(), material);
+    auto package = set.Registry().GetOutermost(set.Access(), asset);
     if (!package) {
         return Result<void>::Failure(package.Error());
     }
@@ -751,17 +751,17 @@ Result<void> MeshDetailsLayout::AssetNameOf(ObjectHandle material, String& out) 
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 저장하지 않은 새 패키지는 만든 경로, 그 밖은 색인 경로다.
-    if (!info->logicalPath.IsEmpty()) {
-        return out.TryAssign(LeafOf(info->logicalPath.View()));
+    // 색인 경로가 먼저다(이동·이름 바꾸기를 따라간다). 저장하지 않은 새 패키지는 색인에 없고
+    // 패키지가 만든 경로를 쥔다(셸 창 제목과 같다).
+    if (auto entry = assets_.assets->Service().Index().FindById(info->id); entry) {
+        return out.TryAssign(LeafOf(entry.Value()->path.View()));
     }
 
-    auto entry = assets_.assets->Service().Index().FindById(info->id);
-    if (!entry) {
-        return Result<void>::Failure(entry.Error());
+    if (info->logicalPath.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return out.TryAssign(LeafOf(entry.Value()->path.View()));
+    return out.TryAssign(LeafOf(info->logicalPath.View()));
 }
 
 void MeshDetailsLayout::SetSlotMaterial(uint32 slot, ObjectHandle material) noexcept {

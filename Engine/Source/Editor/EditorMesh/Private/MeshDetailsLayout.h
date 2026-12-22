@@ -48,6 +48,7 @@ class MessageDialog;
 class NumericEntryBox;
 class TextLabel;
 class VectorInputBox;
+enum class AppReturnType : uint8;
 enum class CheckState : uint8;
 
 } // namespace rocks::ui
@@ -91,6 +92,12 @@ public:
     using ConfirmReply = Delegate<void(bool)>;
     // 지우기 경고를 묻는 hook이다(시험 — 비었으면 MessageDialog OkCancel).
     using ConfirmHook = Delegate<void(ConfirmReply&&)>;
+    // 닫기 물음의 답이다(참이면 닫아도 된다 — 셸 AssetEditorCloseReply와 같은 모양).
+    using CloseReply = Delegate<void(bool)>;
+    // 닫기 물음에서 누른 단추다(Yes·No·Cancel).
+    using CloseAnswer = Delegate<void(ui::AppReturnType)>;
+    // 닫기 물음을 묻는 hook이다(시험 — 비었으면 MessageDialog YesNoCancel).
+    using CloseHook = Delegate<void(const Text& message, CloseAnswer&&)>;
 
     struct StartArgs {
         MeshEditorKind kind = MeshEditorKind::Static;
@@ -111,7 +118,7 @@ public:
     // 문서 구독을 건다. 오류: 문서·편집 명령·메시가 없음 InvalidArgument, 이미 시작함
     // AlreadyExists, 구독 오류.
     Result<void> Start(const StartArgs& args) noexcept;
-    // 문서 구독을 풀고 열린 지우기 경고를 닫는다(두 번째는 아무것도 하지 않는다).
+    // 문서 구독을 풀고 열린 물음을 답 없이 닫는다(두 번째는 아무것도 하지 않는다).
     void Release() noexcept;
 
     // 인스턴스 배치 함수다(짓기마다 — 8.2절 4).
@@ -119,6 +126,10 @@ public:
 
     void SetConfirmDeleteHook(ConfirmHook&& hook) noexcept {
         confirmDelete_ = Move(hook);
+    }
+
+    void SetCloseHook(CloseHook&& hook) noexcept {
+        closeHook_ = Move(hook);
     }
 
     // ---- 행이 부르는 동작(시험도 부른다 — 8.3절 6 표) ----
@@ -216,6 +227,16 @@ public:
     // 모은 값을 메시에 쓴다(실행 취소 하나). 쓸 것이 없으면 참이다. 실패하면 Warning 뒤 거짓이고
     // 모은 값은 그대로다.
     bool ApplyChanges() noexcept;
+    // 닫기 전에 물을 것이 있는지다(적용할 것이 있고 문서를 고칠 수 있다 — 9.7절 2).
+    bool HasUnapplied() const noexcept;
+    // 모은 값을 적용할지 from이 붙은 창 위에 묻는다(MeshDetailsClose.cpp — 9.7절). reply는 답이
+    // 정해졌을 때 한 번 부른다: Yes는 적용이 성공했나, No는 참(모은 값은 버리지 않는다), Cancel·
+    // Escape·창 X는 거짓이다. 물을 것이 없으면 묻지 않고 바로 참이다. 묻는 동안 Release하면 물음을
+    // 닫고 부르지 않는다. 오류(reply를 부르지 않는다): 시작하지 않음 NotReady, 다른 물음이 열려
+    // 있음 Busy, 에셋 이름 읽기·대화상자 오류.
+    Result<void> AskBeforeClose(const ui::Element& from, CloseReply&& reply) noexcept;
+    // 빈 원본을 가진 LOD를 끝에 더한다(self-test — LOD를 가져오는 화면은 MX2d다).
+    bool AddSourceLod() noexcept;
     // 화면 크기 자동 계산을 켜거나 끈다(끄면 자동 값을 각 LOD에 옮긴다).
     void SetAutoScreenSize(bool automatic) noexcept;
     // 문서를 고칠 수 있는지다(읽기 전용이 아니다).
@@ -579,8 +600,9 @@ private:
     bool Edit(Span<const StringView> fields, StringView title, const MeshVisitor& apply) noexcept;
     // 종류별 UE 제목이다.
     StringView Title(StringView skeletal, StringView staticMesh) const noexcept;
-    // material 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다.
-    Result<void> AssetNameOf(ObjectHandle material, String& out) const noexcept;
+    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다.
+    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
+    void AnswerClose(ui::AppReturnType answer) noexcept;
     // 슬롯 하나의 JSON 객체를 쓴다.
     Result<void> WriteSlotJson(JsonWriter& writer, const MeshMaterialSlot& slot) noexcept;
     // 클립보드 글의 슬롯 하나(JSON 객체)에서 머티리얼·덧씌움을 읽는다(키가 없으면 has가 거짓).
@@ -623,7 +645,10 @@ private:
     // Custom에서 끈 LOD다(번호 차례 — 크기 밖은 켜짐).
     Array<bool> lodUnchecked_;
     ConfirmHook confirmDelete_{};
-    // 열린 지우기 경고다(답할 때까지 쥔다).
+    CloseHook closeHook_{};
+    // 닫기 물음이 열린 동안 답할 곳이다.
+    CloseReply closeReply_{};
+    // 열린 물음이다(지우기 경고·닫기 물음 — 답할 때까지 쥔다).
     SharedPtr<ui::MessageDialog> dialog_;
     bool deleteWarningConsumed_ = false;
     uint32 sourceLoads_ = 0;
