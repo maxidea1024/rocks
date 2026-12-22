@@ -21,8 +21,9 @@ class IrModule;
 
 // 머티리얼 IR 해석기다(Docs/Design/Ignis 14.9.2절 — BakeMaterialEvaluator). 코드 생성·JIT 없이 IR
 // 값을 묶음(표본점 64개) 단위로 평가한다. 뿌리 값(저장할 진입점 결과)에서 닿는 값만 평가하고,
-// Branch는 묶음의 조건이 모두 같으면 그 쪽만 계산한다. 빈도 Vertex·Pixel 값(또는 그런 피연산자를
-// 가진 값)은 칸 64개, 나머지는 묶음마다 한 칸이다.
+// Branch는 묶음의 조건이 모두 같으면 그 쪽만 계산한다. 빈도 Vertex·Pixel 값, 굽기 규칙이
+// perLane인 문맥 값(14.9.3절 "넓은 칸"), 그런 피연산자를 가진 값은 칸 64개, 나머지는 묶음마다 한
+// 칸이다.
 //
 // 단계(14.9.2절 IG4a2b): 평가는 정점 단계와 픽셀 단계다. 정점 루트(Interpolate 피연산자, 픽셀
 // TexCoord가 읽는 CustomizedUv 결과)를 격자 묶음이면 삼각형 꼭짓점 0–2마다(공급은 batch.corner로

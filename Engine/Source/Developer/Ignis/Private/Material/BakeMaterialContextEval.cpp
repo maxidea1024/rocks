@@ -196,7 +196,9 @@ Result<void> FillArgument(const material::IrValue& value, Span<const BakeMateria
     const BakeMaterialSlot& argument = arguments[index];
     const uint32 lanes = LaneCount(batch, out);
     for (uint32 lane = 0; lane < lanes; ++lane) {
-        // 같은 폭이면 bit를 그대로 옮긴다(Double은 tile·offset 쌍을 다시 나누지 않는다).
+        // 같은 폭이면 bit를 그대로 옮긴다(Double은 tile·offset 쌍을 다시 나누지 않는다). 폭만
+        // 보므로 Float2 인자와 Double1 결과처럼 폭이 같고 형이 다른 짝은 가리지 못한다(통과·
+        // defaultArgument 값에는 그런 짝이 없다 — 성분 수가 늘 같다).
         if (argument.width == out.width) {
             for (uint32 word = 0; word < out.width; ++word) {
                 out.Lane(lane)[word] = argument.Lane(lane)[word];

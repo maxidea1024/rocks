@@ -64,12 +64,16 @@ Result<void> BakeMaterialSupply::SetPlace(const BakeSupplyPlace& place) noexcept
     }
 
     if (!place.quads.IsEmpty()) {
-        if (place.quads.Size() != BakeMaterialQuads) {
+        // 인스턴스 공간의 격자는 라이트맵 UV로 놓인다. 그 채널이 없으면 격자가 있을 수 없다.
+        const bool hasLightmapUv =
+            !instanceSpace || state_.mesh->lightmapChannel < state_.mesh->texCoordChannels;
+        if (place.quads.Size() != BakeMaterialQuads || !hasLightmapUv) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         for (const BakeSupplyQuad& quad : place.quads) {
-            const bool even = quad.texelX % 2 == 0 && quad.texelY % 2 == 0;
+            const bool even = quad.texelX % BakeMaterialQuadLanes == 0 &&
+                              quad.texelY % BakeMaterialQuadLanes == 0;
             if (!even || !ValidTriangle(quad.triangle)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }

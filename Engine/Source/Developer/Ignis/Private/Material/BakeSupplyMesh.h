@@ -24,7 +24,8 @@ struct BakeSupplyMesh {
     Span<const Vec2> texCoords;
     // 선형 정점 색이다(비면 흰색).
     Span<const Vec4> colors;
-    // 라이트맵 UV 채널이다.
+    // 라이트맵 UV 채널이다. 격자 묶음은 texCoordChannels보다 작아야 한다. 정점 묶음에서 크면
+    // 마지막 채널을 읽는다(UE BindLightMapVertexBuffer와 같다).
     uint32 lightmapChannel = 0;
 
     uint32 VertexCount() const noexcept {

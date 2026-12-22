@@ -6,8 +6,6 @@ namespace rocks::bake_material_supply_geometry {
 
 namespace {
 
-// quad 한 변의 칸 수다.
-constexpr uint32 QuadLanes = 2;
 // texel 중심이다.
 constexpr double TexelCenter = 0.5;
 
@@ -15,7 +13,8 @@ constexpr double TexelCenter = 0.5;
 uint32 QuadOf(uint32 lane) noexcept {
     const uint32 x = lane % bake_material::BakeMaterialGridSide;
     const uint32 y = lane / bake_material::BakeMaterialGridSide;
-    return (y / QuadLanes) * bake_material::BakeMaterialQuadSide + x / QuadLanes;
+    return (y / bake_material::BakeMaterialQuadLanes) * bake_material::BakeMaterialQuadSide +
+           x / bake_material::BakeMaterialQuadLanes;
 }
 
 } // namespace
@@ -60,8 +59,8 @@ bool SampleOf(const BakeSupplyState& state, const BakeMaterialBatch& batch, uint
     }
 
     out.interpolated = true;
-    out.b1 = batch.barycentrics[lane * 2];
-    out.b2 = batch.barycentrics[lane * 2 + 1];
+    out.b1 = batch.barycentrics[lane * BakeMaterialBarycentrics];
+    out.b2 = batch.barycentrics[lane * BakeMaterialBarycentrics + 1];
     return true;
 }
 
@@ -109,7 +108,7 @@ Vec2d GridPositionOf(const BakeSupplyState& state, const BakeMaterialBatch& batc
     if (batch.corner < BakeMaterialCorners) {
         const uint32 triangle = TriangleOf(state, lane);
         const double side = state.view->gridSide;
-        Vec2 uv = BakeCanvasUvs[0][0];
+        Vec2 uv;
         if (state.space == BakeSupplySpace::Material) {
             uv = BakeCanvasUvs[triangle][batch.corner];
         } else {
@@ -121,8 +120,8 @@ Vec2d GridPositionOf(const BakeSupplyState& state, const BakeMaterialBatch& batc
     }
 
     const BakeSupplyQuad& quad = state.place.quads[QuadOf(lane)];
-    const uint32 x = quad.texelX + lane % QuadLanes;
-    const uint32 y = quad.texelY + (lane / BakeMaterialGridSide) % QuadLanes;
+    const uint32 x = quad.texelX + lane % BakeMaterialQuadLanes;
+    const uint32 y = quad.texelY + (lane / BakeMaterialGridSide) % BakeMaterialQuadLanes;
     return Vec2d(x + TexelCenter, y + TexelCenter);
 }
 

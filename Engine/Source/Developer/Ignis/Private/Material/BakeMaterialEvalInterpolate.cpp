@@ -18,9 +18,8 @@ void EvalInterpolateLane(const BakeMaterialEvalContext& context, material::IrVal
         return;
     }
 
-    constexpr uint32 BarycentricWidth = 2;
-    const float b1 = context.batch->barycentrics[lane * BarycentricWidth];
-    const float b2 = context.batch->barycentrics[lane * BarycentricWidth + 1];
+    const float b1 = context.batch->barycentrics[lane * BakeMaterialBarycentrics];
+    const float b2 = context.batch->barycentrics[lane * BakeMaterialBarycentrics + 1];
     const uint32* v0 = stage.corners[0][root].Lane(lane);
     const uint32* v1 = stage.corners[1][root].Lane(lane);
     const uint32* v2 = stage.corners[2][root].Lane(lane);

@@ -33,8 +33,9 @@ public:
 
     // 다음 묶음의 자리를 둔다. quads와 vertices 가운데 하나만 채운다.
     // 오류(InvalidArgument — 자리는 비워진다): 둘 다 비거나 참, quad 수가 16이 아님, 홀수 texel
-    // 원점, 삼각형·정점 번호가 메시(재질 공간은 캔버스) 밖, 재질 공간의 정점 묶음, 메시 배열 길이가
-    // 정점 수와 다름, 격자 한 변 0.
+    // 원점, 정점 배열이 BakeMaterialLanes보다 김, 삼각형·정점 번호가 메시(재질 공간은 캔버스) 밖,
+    // 재질 공간의 정점 묶음, 인스턴스 공간 격자 묶음인데 메시에 라이트맵 UV 채널이 없음, 메시 배열
+    // 길이가 정점 수와 다름, 격자 한 변 0.
     Result<void> SetPlace(const BakeSupplyPlace& place) noexcept;
 
     // 오류: 묶음 종류와 자리가 다름, 재질 공간의 인스턴스 값, Unsupported·Evaluator 출처, 칸마다

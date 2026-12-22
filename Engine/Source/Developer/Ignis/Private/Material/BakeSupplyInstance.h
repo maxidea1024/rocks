@@ -8,7 +8,8 @@
 namespace rocks::bake_material {
 
 struct BakeSupplyInstance {
-    // local → world와 그 역이다(행 벡터 — p · M).
+    // local → world와 그 역이다(행 벡터 — p · M). localToWorld에 역이 없으면(크기 0 축)
+    // worldToLocal은 3 × 3 부분과 이동이 0인 행렬이다(런타임 InverseMatrix3x3과 같다).
     Mat4d localToWorld;
     Mat4d worldToLocal;
     // localToWorld 행렬식의 부호(±1)다.

@@ -34,8 +34,6 @@ constexpr uint32 NormalZ = 2;
 constexpr usize NormalWords =
     static_cast<usize>(NormalComponents) * bake_material::BakeMaterialLanes;
 constexpr usize SignWords = bake_material::BakeMaterialLanes;
-// quad 한 변의 칸 수다.
-constexpr uint32 QuadSide = 2;
 
 // 표본점마다 바뀌는 빈도다(칸 64개 — 14.9.2절 "묶음").
 bool VariesPerLane(IrFrequency frequency) noexcept {
@@ -71,8 +69,8 @@ uint64 ExpandToQuads(uint64 mask) noexcept {
 
         const uint32 x = (lane % Side) & ~1u;
         const uint32 y = (lane / Side) & ~1u;
-        for (uint32 dy = 0; dy < QuadSide; ++dy) {
-            for (uint32 dx = 0; dx < QuadSide; ++dx) {
+        for (uint32 dy = 0; dy < bake_material::BakeMaterialQuadLanes; ++dy) {
+            for (uint32 dx = 0; dx < bake_material::BakeMaterialQuadLanes; ++dx) {
                 expanded |= uint64{1} << ((y + dy) * Side + x + dx);
             }
         }

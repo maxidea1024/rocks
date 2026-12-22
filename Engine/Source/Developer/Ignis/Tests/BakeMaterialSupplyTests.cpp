@@ -1,6 +1,7 @@
 // 머티리얼 입력 공급 시험이다(Docs/Design/Ignis 14.9.3절 "시험(IG4a3a)" — CPU 단독): 값 출처
 // 테이블, 기하·인스턴스·격자 값, 상수·통과·형별 기본값, 계약 위반, 평가기와 이은 대표 노멀·격자
 // 값.
+#include "../Private/Material/BakeSupplyCanvas.h"
 #include "BakeMaterialEvalFixture.h"
 #include "BakeMaterialSupplyFixture.h"
 
@@ -74,7 +75,10 @@ TEST(BakeMaterialSupply_SourceTable) {
     CHECK(counts[static_cast<usize>(BakeContextSource::Constant)] == 15);
     CHECK(counts[static_cast<usize>(BakeContextSource::PassThrough)] == 17);
     CHECK(counts[static_cast<usize>(BakeContextSource::Geometry)] == 20);
+    CHECK(counts[static_cast<usize>(BakeContextSource::Primitive)] == 41);
     CHECK(counts[static_cast<usize>(BakeContextSource::View)] == 10);
+    // 출처 이름이 문맥 값 테이블에 없으면 여기가 늘고 위의 수가 준다.
+    CHECK(counts[static_cast<usize>(BakeContextSource::TypeDefault)] == 113);
     CHECK(counts[static_cast<usize>(BakeContextSource::Evaluator)] == 1);
     CHECK(counts[static_cast<usize>(BakeContextSource::Unsupported)] == 30);
     CHECK(RuleOf("PixelNormal").source == BakeContextSource::Evaluator);
@@ -83,6 +87,46 @@ TEST(BakeMaterialSupply_SourceTable) {
     CHECK(RuleOf("WorldPosition").perLane && RuleOf("TransformTangentVectorToWorld").perLane);
     CHECK(!RuleOf("ViewSize").perLane && !RuleOf("ObjectBounds").perLane);
     CHECK(!RuleOf("TwoSidedSign").perLane);
+}
+
+// 상수 출처 15개의 값(14.9.3절 "값 출처 테이블").
+TEST(BakeMaterialSupply_ConstantValues) {
+    struct Expected {
+        StringView name;
+        uint32 components;
+        float values[BakeContextComponents];
+    };
+
+    const Expected expected[] = {
+        {"LightVector", 3, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"CameraVector", 3, {0.0f, 0.0f, 1.0f, 0.0f}},
+        {"ReflectionVector", 3, {0.0f, 0.0f, -1.0f, 0.0f}},
+        {"DecalColor", 4, {1.0f, 1.0f, 1.0f, 1.0f}},
+        {"EyeAdaptation", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"IsOrthographic", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"ResolutionFraction", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"ResolutionFractionInverse", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"PreExposure", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"OneOverPreExposure", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"TemporalSampleCount", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"PerInstanceFadeAmount", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"DistanceCullFade", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {"TwoSidedSign", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
+    };
+    SupplyFixture f;
+    BakeMaterialSupply supply(f.table, f.view);
+    REQUIRE(supply.SetPlace(f.GridPlace()).IsOk());
+    for (const Expected& item : expected) {
+        CHECK(RuleOf(item.name).source == BakeContextSource::Constant);
+        REQUIRE(f.Call(supply, item.name, f.Grid(), true).IsOk());
+        REQUIRE(f.width == item.components);
+        CHECK(f.Matches(0, Span<const float>(item.values, item.components)));
+    }
+
+    // 하나 남은 상수는 Bool이다.
+    CHECK(RuleOf("LightBakePass").source == BakeContextSource::Constant);
+    REQUIRE(f.Call(supply, "LightBakePass", f.Grid(), true).IsOk());
+    CHECK(f.words[0] == 1);
 }
 
 // 상수·통과·형별 기본값.
@@ -136,6 +180,11 @@ TEST(BakeMaterialSupply_ConstantsAndDefaults) {
     REQUIRE(f.Call(supply, "TransformParticlePositionToWorld", batch, true).IsOk());
     CHECK(f.MatchesDouble(0, Vec3d(0.0, 2.5, 3000000.0)));
     CHECK(FloatOf(f.words[4]) == 1.0f);
+    // Double3 인자 → Float3은 합친 float다.
+    f.SetDoubleArgument(0, Vec3d(-1.5, 2.5, 3000000.0));
+    REQUIRE(f.Call(supply, "TransformWorldPositionToParticle", batch, true).IsOk());
+    const float combined[] = {-1.5f, 2.5f, 3000000.0f};
+    CHECK(f.Matches(0, combined));
     // 인자 폭이 성분 수와 맞지 않으면 TypeMismatch다.
     f.SetUIntArgument(0, 0);
     CHECK(f.Call(supply, "TransformParticlePositionToWorld", batch, true).Error() ==
@@ -458,6 +507,20 @@ TEST(BakeMaterialSupply_Place) {
     f.mesh.normals = Span<const Vec3>(f.normals, SupplyVertices - 1);
     CHECK(IsInvalid(supply.SetPlace(f.VertexPlace())));
     f.mesh.normals = f.normals;
+
+    // 라이트맵 UV 채널이 없는 메시는 격자에 놓이지 않는다. 정점 묶음은 마지막 채널을 읽는다.
+    f.mesh.lightmapChannel = SupplyChannels;
+    CHECK(IsInvalid(supply.SetPlace(f.GridPlace())));
+    REQUIRE(supply.SetPlace(f.VertexPlace()).IsOk());
+    REQUIRE(f.Call(supply, "LightmapUvs", f.VertexBatch()).IsOk());
+    const float lastChannel[] = {0.75f, 0.25f};
+    CHECK(f.Matches(1, lastChannel));
+    f.mesh.lightmapChannel = 1;
+
+    uint32 many[BakeMaterialLanes + 1] = {};
+    BakeSupplyPlace tooMany;
+    tooMany.vertices = many;
+    CHECK(IsInvalid(supply.SetPlace(tooMany)));
     f.view.gridSide = 0;
     CHECK(IsInvalid(supply.SetPlace(f.VertexPlace())));
 }
@@ -483,6 +546,50 @@ TEST(BakeMaterialSupply_Evaluator) {
         CHECK(f.Value(1, lane) == x);
         CHECK(f.Value(2, lane) == x + x);
     }
+}
+
+// 넓은 칸의 나머지 길: 격자 위치 값을 조건으로 쓰는 Branch는 칸마다 다른 쪽을 고르고, 정점 단계의
+// 격자 위치 값은 꼭짓점 칸(캔버스 꼭짓점 UV × 한 변)을 거쳐 보간된다.
+TEST(BakeMaterialSupply_EvaluatorWideBranchAndInterpolate) {
+    SupplyFixture s;
+    BakeMaterialSupply supply(s.table, s.view);
+    REQUIRE(supply.SetPlace(s.GridPlace()).IsOk());
+    constexpr float SplitX = 10.0f;
+    constexpr float Left = 3.0f;
+    constexpr float Right = 5.0f;
+    EvalFixture f;
+    const IrValueId position = f.Input("PixelPosition", IrFloat(2), IrFrequency::Instance);
+    const uint8 first[] = {0};
+    const IrValueId condition =
+        f.Binary(IrOp::GreaterThan, f.Swizzle(position, first), f.Float(SplitX));
+    const IrValueId outputs[] = {f.Take(f.builder.Branch(condition, f.Float(Right), f.Float(Left))),
+                                 f.Take(f.builder.Interpolate(position))};
+    REQUIRE(f.Build(outputs));
+    REQUIRE(f.evaluator.Evaluate(s.Grid(), supply).IsOk());
+
+    bool sawLeft = false;
+    bool sawRight = false;
+    const float side = static_cast<float>(SupplyGridSide);
+    for (uint32 lane = 0; lane < BakeMaterialLanes; ++lane) {
+        const uint32 quad =
+            (lane / BakeMaterialGridSide / BakeMaterialQuadLanes) * BakeMaterialQuadSide +
+            (lane % BakeMaterialGridSide) / BakeMaterialQuadLanes;
+        const float x = static_cast<float>(s.quads[quad].texelX + lane % 2) + 0.5f;
+        const bool right = x > SplitX;
+        sawLeft = sawLeft || !right;
+        sawRight = sawRight || right;
+        CHECK(f.Value(0, lane) == (right ? Right : Left));
+
+        const Vec2(&corners)[BakeMaterialCorners] = BakeCanvasUvs[s.quads[quad].triangle];
+        const float u = corners[0].x + SupplyB1 * (corners[1].x - corners[0].x) +
+                        SupplyB2 * (corners[2].x - corners[0].x);
+        const float v = corners[0].y + SupplyB1 * (corners[1].y - corners[0].y) +
+                        SupplyB2 * (corners[2].y - corners[0].y);
+        CHECK(f.Value(1, lane, 0) == u * side);
+        CHECK(f.Value(1, lane, 1) == v * side);
+    }
+
+    CHECK(sawLeft && sawRight);
 }
 
 } // namespace bake_material_supply_tests_file

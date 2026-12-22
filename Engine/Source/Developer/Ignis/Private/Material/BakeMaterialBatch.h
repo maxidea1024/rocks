@@ -11,6 +11,12 @@ inline constexpr uint32 BakeMaterialLanes = 64;
 // 격자 묶음 tile의 한 변 칸 수다(칸 번호 = y × 8 + x — 행 우선, quad는 (x / 2, y / 2)).
 inline constexpr uint32 BakeMaterialGridSide = 8;
 
+// quad 한 변의 칸 수다(미분과 삼각형 자리가 quad 단위다).
+inline constexpr uint32 BakeMaterialQuadLanes = 2;
+
+// 칸 하나의 무게중심 성분 수다(b1, b2).
+inline constexpr uint32 BakeMaterialBarycentrics = 2;
+
 // 정점 단계를 평가하지 않는 동안의 꼭짓점 번호다.
 inline constexpr uint32 NoBakeMaterialCorner = 0xFFFFFFFFu;
 
@@ -34,7 +40,8 @@ struct BakeMaterialBatch {
     uint32 laneCount = BakeMaterialLanes;
     // 격자 묶음의 칸마다 삼각형 무게중심 (b1, b2)다(칸 순서로 float 둘 — 보간 v0 + b1 · (v1 − v0) +
     // b2 · (v2 − v0)). quad 네 칸은 한 삼각형을 평가하고, 삼각형 밖을 외삽한 값일 수 있다(14.9.5절
-    // quad 규칙). 정점 단계가 닿는 격자 묶음은 null이면 안 된다. 정점 묶음은 null이다.
+    // quad 규칙). 정점 단계가 닿거나 공급이 픽셀 단계에서 인스턴스 기하 값을 채우는 격자 묶음은
+    // null이면 안 된다(InvalidArgument). 정점 묶음은 null이다.
     const float* barycentrics = nullptr;
     // 공급이 받는 꼭짓점 번호다. 평가기가 공급에 넘기는 묶음 복사본에만 쓴다(부르는 쪽은
     // NoBakeMaterialCorner로 둔다). 격자 묶음의 정점 단계는 0–2이고(칸의 삼각형의 그 꼭짓점 값),
