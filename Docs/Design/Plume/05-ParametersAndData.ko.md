@@ -85,7 +85,7 @@ UE 이름공간(`NIC/` `PARAM_MAP_*_STR`)을 그대로 쓴다. 이름은 사용�
 
 ## 5.7 시스템·이미터 인스턴스 데이터
 
-시스템 단계 스크립트는 인스턴스를 행으로 하는 데이터셋 위에서 돈다. 열은 `System.*`·`Emitter.*`(이미터마다 접두)·`Engine.*` 값이다. 실행 전에 매개변수 저장소 값을 데이터셋 열로, 실행 뒤 열 값을 저장소로 옮기는 결합 표를 컴파일 결과에 둔다(UE `FNiagaraParameterDataSetBinding`·`SpawnInstance*Binding`·`UpdateInstance*Binding`). 이 결합 표가 있으면 매개변수 이름 조회 없이 offset 복사만 한다.
+시스템 단계 스크립트는 인스턴스를 행으로 하는 데이터셋 위에서 돈다. 인스턴스 데이터셋의 열은 `System.*`·`Emitter.*`(이미터마다 접두) 속성이다. 실행 전에 인스턴스별 매개변수(User·인스턴스별 엔진 값)를 매개변수 데이터셋 열로 옮기는 결합 표를 컴파일 결과에 둔다(UE `FNiagaraParameterDataSetBinding`·`SpawnInstance*Binding`·`UpdateInstance*Binding`). 이 결합 표가 있으면 매개변수 이름 조회 없이 offset 복사만 한다. PU5a(8.15절)부터 구현은 데이터셋 둘이다: 0은 인스턴스 데이터셋(`System.*`·이미터 속성 — 읽고 씀, 실행 뒤 이미터 단계가 이 열을 읽음), 1은 매개변수 데이터셋(`User.`·`Engine.Owner.`·`Engine.System.`·`Engine.Emitter.`·`Engine.<이미터>.` — 읽기만, 실행 전 인스턴스마다 근원 값을 행으로 옮김). 전역 엔진 값은 묶음 전체에 uniform 하나다.
 
 ## 5.8 `Plume` 모듈 뼈대(PU2)
 
