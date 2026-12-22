@@ -3,7 +3,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
 
-// 편집 viewport 명령 셋 시험이다(Docs/Design/RocksStrata 37.12절 3·10): 열여섯 명령의 정의 순서·
+// 편집 viewport 명령 셋 시험이다(Docs/Design/RocksStrata 37.12절 3·10): 명령의 정의 순서·
 // 기본 단축키(UE FEditorViewportCommands), 다시 정의해도 그대로, 보기 종류·보기 모드 찾기.
 
 using namespace rocks;
@@ -66,13 +66,17 @@ TEST(EditorViewport_CommandsDefine) {
            ui::KeyChord{.key = input::Key::F}));
     // Grid는 단축키가 없다(UE show flag 명령).
     CHECK(ChordOf(set, editor::EditorViewportToggleGridCommand) == ui::KeyChord{});
+    // 노출 토글도 단축키가 없다(UE ToggleInGameExposure).
+    REQUIRE(set.Find(editor::EditorViewportToggleGameExposureCommand) != nullptr);
+    CHECK(ChordOf(set, editor::EditorViewportToggleGameExposureCommand) == ui::KeyChord{});
 
-    // 정의 순서는 보기 종류 일곱 → 보기 모드 여섯 → Realtime → Frame Selected → Grid다.
+    // 정의 순서는 보기 종류 일곱 → 보기 모드 여섯 → Realtime → Frame Selected → Grid → 노출이다.
     CHECK(set.Commands()[0].id == editor::EditorViewportPerspectiveCommand);
     CHECK(set.Commands()[7].id == editor::EditorViewportLitModeCommand);
     CHECK(set.Commands()[13].id == editor::EditorViewportToggleRealtimeCommand);
     CHECK(set.Commands()[14].id == editor::EditorViewportFrameSelectedCommand);
     CHECK(set.Commands()[15].id == editor::EditorViewportToggleGridCommand);
+    CHECK(set.Commands()[16].id == editor::EditorViewportToggleGameExposureCommand);
 
     // 다시 정의해도 그대로다(모듈 다시 시작).
     REQUIRE(DefineEditorViewportCommands(set));

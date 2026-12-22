@@ -202,8 +202,17 @@
     "LevelEditor.ViewportToolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "LevelEditor.ViewportToolbar.ExposureHeading": {
+      "source": "Exposure"
+    },
     "LevelEditor.ViewportToolbar.FieldOfView": {
       "source": "Field of View"
+    },
+    "LevelEditor.ViewportToolbar.FixedEV100": {
+      "source": "EV100"
+    },
+    "LevelEditor.ViewportToolbar.FixedEV100ToolTip": {
+      "source": "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * 2^EV100)"
     },
     "LevelEditor.ViewportToolbar.MouseScrollCameraSpeed": {
       "source": "Mouse Scroll Camera Speed"

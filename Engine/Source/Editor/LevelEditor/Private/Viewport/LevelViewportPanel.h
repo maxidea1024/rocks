@@ -63,7 +63,7 @@ struct LevelViewportPanelArgs {
     const ShellTryoutState* tryout = nullptr;
     // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
     LevelViewportTracker* tracker = nullptr;
-    // Realtime 저장이다(null이면 저장하지 않고 UE 기본값으로 시작한다).
+    // viewport 값 저장이다(Realtime·노출 — null이면 저장하지 않고 UE 기본값으로 시작한다).
     LevelViewportPreferences* preferences = nullptr;
     // 호스트 설정 문맥이다(null이면 preferences를 붙이지 않고 — 메모리 값만 — 조작 설정도
     // 기본값이다).
@@ -80,7 +80,8 @@ struct LevelViewportPanelArgs {
 // 공급자로 건다(37.12절 2). 레벨이 바뀌면 토큰을 놓고 새 World로 다시 건다(STD200).
 //
 // Realtime: 초깃값은 저장값이 있으면 그것, 없으면 원근이고 원격 세션이 아님이다(STD197 — UE
-// EditorViewportLayout). 바뀌면 저장한다(STD203).
+// EditorViewportLayout). 바뀌면 저장한다(STD203). 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)도 같은
+// 자리에 저장한다.
 //
 // 사용 예(LevelEditor 패널 내용 함수):
 //   auto panel = SharedPtr<LevelViewportPanel>::TryMake(allocator, allocator, *context.levels,
@@ -139,6 +140,11 @@ public:
     void FrameSelection() noexcept;
     // Frame Selected를 할 수 있는지다(열린 레벨이 있고 선택이 비지 않음).
     bool CanFrameSelection() const noexcept;
+    // 노출 덮어쓰기를 바꾼다(실패는 Warning). 저장은 하지 않는다 — 끌기가 끝나면
+    // SaveViewportSettings를 부른다.
+    void SetExposure(const EditorViewportExposure& exposure) noexcept;
+    // viewport 값(Realtime·노출)을 저장한다(저장할 곳이 없으면 아무 일도 없다, 실패는 Warning).
+    void SaveViewportSettings() noexcept;
     // 변환 gizmo다(Initialize 뒤 늘 있다 — 시험·툴바).
     LevelViewportGizmo* Gizmo() noexcept {
         return gizmo_.Get();
@@ -177,7 +183,8 @@ private:
     void OnGizmoChanged() noexcept;
     void UpdateHint() noexcept;
     void OnViewChanged() noexcept;
-    void SaveRealtime(bool realtime) noexcept;
+    // 저장된 viewport 값을 넣는다(처리기를 달기 전 — 시작 값을 다시 저장하지 않는다).
+    void ApplySavedSettings() noexcept;
     // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
     // 등록되지 않았으면 기본값이고 Warning 한 번이다.
     void ApplyControlSettings() noexcept;

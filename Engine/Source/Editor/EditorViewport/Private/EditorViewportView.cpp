@@ -119,6 +119,22 @@ Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexce
     return Result<void>::Success();
 }
 
+Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
+    // NaN은 비교가 거짓이라 함께 거부된다.
+    if (!(exposure.ev100 >= EditorViewportMinFixedEv100 &&
+          exposure.ev100 <= EditorViewportMaxFixedEv100)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (exposure_ == exposure) {
+        return Result<void>::Success();
+    }
+
+    exposure_ = exposure;
+    MarkChanged();
+    return Result<void>::Success();
+}
+
 Result<void> EditorViewportView::FrameBox(const Vec3d& center, const Vec3d& extent) noexcept {
     auto framed = FrameEditorViewportBox(navigation_.Camera(), center, extent, pixelSize_, false);
     if (!framed) {
@@ -168,7 +184,8 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                         .frameIndex = frameIndex_,
                                         .viewMode = ViewMode(),
                                         .cut = navigation_.TakeCut(),
-                                        .editorView = editorView};
+                                        .editorView = editorView,
+                                        .exposure = exposure_};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
     }
@@ -257,7 +274,8 @@ Result<void> EditorViewportView::PaintMarquee(ui::PaintList& list, int32 layer) 
     const float dash = MarqueeDashLength * dpiScale_;
     const float period = (MarqueeDashLength + MarqueeDashGap) * dpiScale_;
     // 변 하나를 점 조각 상자로 칠한다(시작 자리·길이는 물리 픽셀, 가로면 x로 늘어난다).
-    const auto paintEdge = [&](Vec2 origin, float length, bool horizontal) noexcept -> Result<void> {
+    const auto paintEdge = [&](Vec2 origin, float length,
+                               bool horizontal) noexcept -> Result<void> {
         for (float at = 0.0f; at < length; at += period) {
             const float piece = math::Min(dash, length - at);
             const Vec2 position =
@@ -475,8 +493,8 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
                     interaction_->OnMarquee(marquee);
                 } else if (pointer) {
                     // 문턱 전 뗌은 왼쪽 클릭이다.
-                    interaction_->OnClick(EditorViewportClick{*pointer, EditorViewportButton::Left,
-                                                              doubleClick});
+                    interaction_->OnClick(
+                        EditorViewportClick{*pointer, EditorViewportButton::Left, doubleClick});
                 }
             }
 

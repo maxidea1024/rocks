@@ -55,6 +55,8 @@ private:
     Result<void> FillLeft(ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept;
     Result<void> FillRight(ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept;
     Result<void> FillCamera(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
+    // Camera 메뉴의 Exposure 묶음이다(렌더러 51.4.6절 PP1f5 — UE PopulateCameraMenu Auto Exposure).
+    Result<void> FillExposure(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillViewModes(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillShow(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillPerformance(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;

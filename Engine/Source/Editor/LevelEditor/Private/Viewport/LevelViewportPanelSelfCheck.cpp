@@ -80,7 +80,7 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         }
 
         expect(viewport_->SetViewMode(mode).IsOk(), "the view mode is restored");
-        // Realtime 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
+        // Realtime·노출 토글은 사용자 설정에 쓴다 — 버려도 되는 프로젝트에서만 본다.
         if (context.scratchProject) {
             const bool realtime = viewport_->IsRealtime();
             expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
@@ -89,10 +89,19 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
             expect(commands_->Execute(EditorViewportToggleRealtimeCommand) &&
                        viewport_->IsRealtime() == realtime,
                    "the Realtime command toggles realtime back");
+            const EditorViewportExposure exposure = viewport_->Exposure();
+            expect(commands_->Execute(EditorViewportToggleGameExposureCommand) &&
+                       viewport_->Exposure().fixed != exposure.fixed &&
+                       commands_->IsChecked(EditorViewportToggleGameExposureCommand) ==
+                           exposure.fixed,
+                   "the exposure command switches between the game settings and a fixed EV100");
+            expect(commands_->Execute(EditorViewportToggleGameExposureCommand) &&
+                       viewport_->Exposure() == exposure,
+                   "the exposure command switches back");
         } else {
             Log::Info(LogLevelEditor,
-                      "The level viewport Realtime check is skipped (it writes user settings and "
-                      "this is not a scratch project)");
+                      "The level viewport Realtime and exposure checks are skipped (they write "
+                      "user settings and this is not a scratch project)");
         }
 
         // Grid는 저장하지 않으므로 늘 본다(37.14절 5).

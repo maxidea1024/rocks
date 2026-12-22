@@ -18,6 +18,7 @@
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::editor {
 
@@ -70,6 +71,8 @@ constexpr TextLiteral LevelViewportMovementHeading =
     Loc("LevelEditor.ViewportToolbar.MovementHeading", "Movement");
 constexpr TextLiteral LevelViewportViewHeading =
     Loc("LevelEditor.ViewportToolbar.ViewHeading", "View");
+constexpr TextLiteral LevelViewportExposureHeading =
+    Loc("LevelEditor.ViewportToolbar.ExposureHeading", "Exposure");
 constexpr TextLiteral LevelViewportViewModeHeading =
     Loc("LevelEditor.ViewportToolbar.ViewModeHeading", "View Mode");
 constexpr TextLiteral LevelViewportCommonShowFlagsHeading =
@@ -82,6 +85,13 @@ constexpr TextLiteral LevelViewportCameraSpeedLabel =
     Loc("LevelEditor.ViewportToolbar.CameraSpeed", "Camera Speed");
 constexpr TextLiteral LevelViewportFovLabel =
     Loc("LevelEditor.ViewportToolbar.FieldOfView", "Field of View");
+// 고정 노출 칸이다(UE AddExposureSection·BuildFixedEV100Menu).
+constexpr TextLiteral LevelViewportEv100Label =
+    Loc("LevelEditor.ViewportToolbar.FixedEV100", "EV100");
+constexpr TextLiteral LevelViewportEv100ToolTip =
+    Loc("LevelEditor.ViewportToolbar.FixedEV100ToolTip",
+        "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * "
+        "2^EV100)");
 constexpr TextLiteral LevelViewportScrollSpeedLabel =
     Loc("LevelEditor.ViewportToolbar.MouseScrollCameraSpeed", "Mouse Scroll Camera Speed");
 
@@ -286,7 +296,7 @@ Result<void> LevelViewportToolbar::FillCamera(ui::MenuBuilder& menu,
     // 화각은 원근에서만 보인다(UE PopulateCameraMenu — CameraFOV Visibility = IsPerspective).
     // 메뉴는 열 때마다 다시 채우므로 보기 종류를 바꾸면 따라간다.
     if (!navigation.Camera().IsPerspective()) {
-        return Result<void>::Success();
+        return FillExposure(menu, panel);
     }
 
     auto fov = MakeLevelViewportSpin(
@@ -304,6 +314,39 @@ Result<void> LevelViewportToolbar::FillCamera(ui::MenuBuilder& menu,
 
     menu.BeginSection(Text(LevelViewportViewHeading));
     menu.AddWidget(Text(LevelViewportFovLabel), fov.Value());
+    return FillExposure(menu, panel);
+}
+
+Result<void> LevelViewportToolbar::FillExposure(ui::MenuBuilder& menu,
+                                                LevelViewportPanel& panel) noexcept {
+    LevelViewportPanel* target = &panel;
+    const EditorViewportExposure& exposure = panel.Viewport().Exposure();
+    auto ev100 = MakeLevelViewportSpin(
+        allocator_, panel.Shaper(), ui::NumericKind::Float, exposure.ev100,
+        EditorViewportMinFixedEv100, EditorViewportMaxFixedEv100,
+        Delegate<void(double)>::CreateLambda([target](double value) noexcept {
+            // 값을 바꾸면 고정으로 간다(UE OnFixedEV100ValueChanged).
+            target->SetExposure({.fixed = true, .ev100 = static_cast<float>(value)});
+        }));
+    if (!ev100) {
+        return Result<void>::Failure(ev100.Error());
+    }
+
+    // 저장은 확정마다다(끌기 중 값마다 사용자 파일을 쓰지 않는다).
+    ev100.Value()->SetOnCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
+        [target](double, ui::SpinCommitReason) noexcept { target->SaveViewportSettings(); }));
+    // 게임 설정이면 값을 고칠 수 없다(UE IsFixedEV100Enabled). 메뉴는 열 때마다 다시 채운다.
+    ev100.Value()->SetEnabled(exposure.fixed);
+    if (auto tip = ui::SetTextToolTip(*ev100.Value(), allocator_, panel.Shaper(),
+                                      Text(LevelViewportEv100ToolTip));
+        !tip) {
+        return tip;
+    }
+
+    menu.BeginSection(Text(LevelViewportExposureHeading));
+    AddLevelViewportCommand(menu, panel, EditorViewportToggleGameExposureCommand,
+                            ui::MenuCheckKind::Check);
+    menu.AddWidget(Text(LevelViewportEv100Label), ev100.Value());
     return Result<void>::Success();
 }
 

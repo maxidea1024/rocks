@@ -109,6 +109,12 @@
     "EditorViewport.Commands.ToggleGridToolTip": {
       "source": "Show Grid"
     },
+    "EditorViewport.Commands.ToggleInGameExposure": {
+      "source": "Game Settings"
+    },
+    "EditorViewport.Commands.ToggleInGameExposureToolTip": {
+      "source": "If enabled, uses game settings"
+    },
     "EditorViewport.Commands.ToggleRealTime": {
       "source": "Realtime"
     },

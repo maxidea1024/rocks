@@ -142,15 +142,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
             args_.preferences->Attach(*args_.settings, platform::PhysicalFileSystem()).IsOk();
     }
 
-    const Optional<bool> saved = args_.preferences != nullptr
-                                     ? args_.preferences->Realtime(LevelViewportDefaultKey)
-                                     : Optional<bool>();
-    viewport_->SetRealtime(saved.HasValue() ? saved.Value()
-                                            : viewport_->Navigation().Camera().IsPerspective() &&
-                                                  !platform::IsRemoteSession());
+    ApplySavedSettings();
     LevelViewportPanel* self = this;
     viewport_->SetOnRealtimeChanged(EditorViewportView::RealtimeChangedHandler::CreateLambda(
-        [self](bool realtime) noexcept { self->SaveRealtime(realtime); }));
+        [self](bool) noexcept { self->SaveViewportSettings(); }));
     viewport_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
         [self]() noexcept { self->OnViewChanged(); }));
 
@@ -232,6 +227,34 @@ void LevelViewportPanel::ApplyControlSettings() noexcept {
 
     const auto& controls = *static_cast<const LevelViewportControlSettings*>(value);
     viewport_->Navigation().SetInvertMiddleMousePan(controls.invertMiddleMousePan);
+}
+
+void LevelViewportPanel::ApplySavedSettings() noexcept {
+    const Optional<LevelViewportInstanceSettings> saved =
+        args_.preferences != nullptr ? args_.preferences->Viewport(LevelViewportDefaultKey)
+                                     : Optional<LevelViewportInstanceSettings>();
+    if (!saved.HasValue()) {
+        viewport_->SetRealtime(viewport_->Navigation().Camera().IsPerspective() &&
+                               !platform::IsRemoteSession());
+        return;
+    }
+
+    viewport_->SetRealtime(saved.Value().realtime);
+    const EditorViewportExposure exposure{.fixed = saved.Value().fixedExposure,
+                                          .ev100 = saved.Value().fixedEv100};
+    if (!viewport_->SetExposure(exposure)) {
+        Log::Warning(LogLevelEditor,
+                     "The saved viewport exposure {Ev100} is outside [{Min}, {Max}]; the viewport "
+                     "uses the game settings",
+                     exposure.ev100, EditorViewportMinFixedEv100, EditorViewportMaxFixedEv100);
+    }
+}
+
+void LevelViewportPanel::SetExposure(const EditorViewportExposure& exposure) noexcept {
+    if (auto set = viewport_->SetExposure(exposure); !set) {
+        Log::Warning(LogLevelEditor, "The viewport exposure could not be changed ({Error})",
+                     ErrorCodeName(set.Error()));
+    }
 }
 
 Text LevelViewportPanel::HintText() const noexcept {
@@ -462,6 +485,21 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
                  [self]() noexcept { return self->viewport_->IsGridVisible(); })});
     }
 
+    // 노출 토글이다(UE SEditorViewport::ChangeExposureSetting — 켜짐 = 게임 설정).
+    if (mapped) {
+        mapped = list.Value()->Map(EditorViewportToggleGameExposureCommand,
+                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                        EditorViewportExposure exposure =
+                                            self->viewport_->Exposure();
+                                        exposure.fixed = !exposure.fixed;
+                                        self->SetExposure(exposure);
+                                        self->SaveViewportSettings();
+                                    }),
+                                    .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                        return !self->viewport_->Exposure().fixed;
+                                    })});
+    }
+
     // gizmo 모드·좌표계다(42.8절 5 — UE SelectMode·TranslateMode·RotateMode·ScaleMode·Cycle 명령).
     for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
         if (!mapped) {
@@ -616,13 +654,17 @@ void LevelViewportPanel::OnViewChanged() noexcept {
     }
 }
 
-void LevelViewportPanel::SaveRealtime(bool realtime) noexcept {
+void LevelViewportPanel::SaveViewportSettings() noexcept {
     if (args_.preferences == nullptr) {
         return;
     }
 
-    if (auto saved = args_.preferences->SetRealtime(LevelViewportDefaultKey, realtime); !saved) {
-        Log::Warning(LogLevelEditor, "The viewport realtime setting could not be saved ({Error})",
+    LevelViewportInstanceSettings value;
+    value.realtime = viewport_->IsRealtime();
+    value.fixedExposure = viewport_->Exposure().fixed;
+    value.fixedEv100 = viewport_->Exposure().ev100;
+    if (auto saved = args_.preferences->SetViewport(LevelViewportDefaultKey, value); !saved) {
+        Log::Warning(LogLevelEditor, "The viewport settings could not be saved ({Error})",
                      ErrorCodeName(saved.Error()));
     }
 }

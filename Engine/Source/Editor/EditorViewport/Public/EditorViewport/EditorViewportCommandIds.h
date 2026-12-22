@@ -47,5 +47,7 @@ inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandD
 inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
 // Select 모드다(42.8절 5 개정 9 — UE SelectMode, gizmo 없음).
 inline constexpr Guid EditorViewportSelectModeCommand{EditorViewportCommandDomain, 22};
+// 노출을 게임 설정에 맡기는 토글이다(UE ToggleInGameExposure — 끄면 EV100 고정).
+inline constexpr Guid EditorViewportToggleGameExposureCommand{EditorViewportCommandDomain, 23};
 
 } // namespace rocks::editor

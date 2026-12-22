@@ -277,6 +277,18 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(commands->Execute(EditorViewportToggleGridCommand));
         CHECK(panel.Viewport().IsGridVisible());
 
+        // 노출은 게임 설정으로 시작하고 토글이 고정·해제한다(렌더러 51.4.6절 PP1f5). EV100은 토글에
+        // 남고, 범위 밖 값은 거부한다.
+        CHECK(commands->IsChecked(EditorViewportToggleGameExposureCommand));
+        CHECK(!panel.Viewport().Exposure().fixed);
+        CHECK(commands->Execute(EditorViewportToggleGameExposureCommand));
+        CHECK(panel.Viewport().Exposure().fixed);
+        CHECK(!commands->IsChecked(EditorViewportToggleGameExposureCommand));
+        panel.SetExposure({.fixed = true, .ev100 = 6.0f});
+        CHECK(commands->Execute(EditorViewportToggleGameExposureCommand));
+        CHECK(panel.Viewport().Exposure() ==
+              (EditorViewportExposure{.fixed = false, .ev100 = 6.0f}));
+
         // 레벨이 없으면 F가 켜지지 않는다.
         CHECK(!panel.CanFrameSelection());
         CHECK(!PressViewportPanelFrameKey(panel).IsHandled());
