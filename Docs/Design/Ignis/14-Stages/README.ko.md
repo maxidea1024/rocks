@@ -50,7 +50,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 메시·애니메이션 에셋 | 라이트맵 UV 설정 "보존" → "구현(IG2)"(스킨은 보존 유지), 경고 `LightmapUvPackFailed`·`LightmapSettingAdjusted`, 라이트맵 설정 제약(임포트·쿠킹·추출 — 14.7.3절), 빌드 입력 scheduler(14.7.2절), LOD별 원본 여부(4.1절 LOD 규칙) | — | IG2 |
 | 머티리얼 19장 | `MPQ-LightBake` 소비자 = Ignis, `LightBakePassSwitch`의 pass = `lightBake` 대상, 근사 연산 상수(6.5절) | — | IG4 |
 | 머티리얼 6장 IR 노드 규칙(`06-IR/ContextAndSupply`)·12장 쿠킹 | `lightBake` 대상이면 `GlobalIlluminationPassSwitch`는 StaticIndirect, CustomWorldNormal이 이어진 `ReflectionVector`는 (0, 0, −1)(UE `FLightmassMaterialCompiler`, 14.9.1절). 번역 입력 조립 공개 클래스 `MaterialTranslationPrepared`(모으기는 쿠킹과 같은 함수) | — | IG4a1 |
-| 텍스처 시스템(TextureTools) | `BuildTextureLinear` mip 사슬 전부 선택(`TextureLinearMips::All` — 14.9.4절) | — | IG4a4 |
+| 텍스처 시스템(TextureTools)·MaterialCook | `BuildTextureLinear` 인자 `TextureLinearChannels`, `DescribeTextureLinear`, `TextureCookSampler`, MaterialCook 텍스처 종류 함수 공개(14.9.4절, 개정 49) | — | IG4a4 |
 | [WorldSettings](../../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
 | 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG-V |
 | 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE 대상 플랫폼 기능 `HighQualityLightmaps`·`LowQualityLightmaps` — 14.6.9절, LQ 칸은 Rocks 확장) | — | IG1c1 |

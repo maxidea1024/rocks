@@ -64,6 +64,8 @@
 | IGD54 | 컬렉션 기본값 펼치기(base 사슬·override·UE 배치)는 Material 모듈 공용 함수 `FlattenParameterCollection` 하나이고 쿠킹 layout 계산도 이 함수를 쓴다 | 굽기에 따로 두기: 같은 배치를 두 곳에서 계산한다(공용 유틸리티 중복 금지). 런타임 렌더러가 컬렉션 버퍼를 채울 때도 같은 함수다 |
 | IGD55 | 굽기의 파라미터 표·연결은 쿠킹 처리기에서 뺀 공용 클래스 `MaterialTranslationLinker`(MaterialCook)와 `ApplyMaterialInstanceOverrides`(Material)로 만든다. 연결 실패는 오류(IGN033)다(개정 42) | `ResolveMaterialInstanceParameters`만 부르기: 에디터 패키지의 쿠킹 표가 비어 인스턴스 override가 조용히 빠진다. 굽기 전에 머티리얼을 쿠킹하기: 셰이더 묶음까지 만들어야 하고 쿠킹 대상에는 `lightBake` 번역이 없다. IR 기본값으로 대신하기: 틀린 값을 조용히 굽는다 |
 | IGD56 | 파라미터에 기대는 Uniform 식 가운데 상수 프로그램이 접는 부분은 해석기가 계산하지 않고, 런타임 함수 `EvaluateMaterialConstants`가 만든 상수 블록 칸을 읽는다. 그 함수의 초월 함수는 DeterministicMath로 바꾼다(개정 46) | 셰이더 규칙으로 계산하고 오차 줄로 대조(개정 41–45): 0 제수·반올림·나머지의 뜻이 달라 구운 값이 화면과 다르다. 해석기에 preshader 규칙을 한 벌 더 두기: 같은 규칙이 두 곳에 생긴다. CRT를 그대로 두기: 구운 결과가 기계마다 다르다 |
+| IGD57 | 머티리얼 텍스처 값에는 쿠킹 view swizzle을 적용하지 않는다(Normalmap만 적용 — 14.9.4절) | 적용한 값: 런타임 view는 항등이라 LOD 그룹이 데이터인 단일 채널 텍스처의 Data 표본이 런타임과 다르다. Normalmap까지 뺌: ASTC 노멀의 Y를 읽지 못한다 |
+| IGD58 | 텍스처 검사(크기·샘플러·진단)와 texel 빌드를 나누고, texel은 캐시에 없는 표면이 쓰는 것만 byte 상한 묶음으로 만든다(14.9.4절) | 장면 텍스처를 모두 풀어 둠: 4096² 사슬 한 장이 약 341 MB라 메모리가 텍스처 수에 비례한다. float16으로 줄여 모두 둠: 값이 바뀌고 비례는 그대로다 |
 
 ### 15.2 UE와 다른 점
 
@@ -119,6 +121,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 49(2026-12-22): IG4a4 세부 — `BuildTextureLinear`은 이미 mip 전부를 냄(선택 항목 삭제), 머티리얼 값은 swizzle 없이(IGD57), 검사와 빌드 나눔·byte 상한 묶음(IGD58), 공급은 `Texture(slot)`만, 표본 식·고정값, 닿은 slot만 검사, Bias 표본도 미분, IGN034 원인 코드, WARP 텍스처 경우
 - 개정 48(2026-12-22): IG4a3c 구현 — 상수 블록 만들기·평가 두 함수와 파일, 시험 공급은 float 배열, WARP 경우 11개(덮는 연산 89개)
 - 개정 47(2026-12-22): IG4a3b·IG4a3c 리뷰 반영 — 상수 블록을 만들기(번역 직후)와 평가(텍스처 크기를 안 뒤)로 나눔, 닿은 `TextureSize`만 크기 요구, profile 연결은 기본 행 하나, NaN bit 고정, 캐시 키에 닿은 멤버의 배치와 값, 손상 모듈 범위 검사, 시험 보충
 - 개정 46(2026-12-22): IG4a3c 설계 바꿈 — 파라미터 식은 런타임 상수 프로그램 값을 그대로 읽는다(IGD56). `EvaluateMaterialConstants` 초월 함수의 결정성, 공용 함수 `MakeMaterialArtifactConstants`, 공급의 `Parameter`·`SubsurfaceProfile`을 `Constants`로 바꿈, Uniform 오차 줄 없앰
