@@ -60,7 +60,7 @@ struct ClipPlayerState {
     bool streamLoop = false;
     uint32 streamLoopBegin = 0;
     uint32 streamLoopEnd = 0;
-    // 인스턴스 디코더 표와 이 노드 번호다(init 때).
+    // 인스턴스 디코더 테이블과 이 노드 번호다(init 때).
     const SoundGraphClipStreams* streams = nullptr;
     uint32 node = 0;
     const SoundGraphClipInfo* info = nullptr;

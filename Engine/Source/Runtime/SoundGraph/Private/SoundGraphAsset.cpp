@@ -110,7 +110,7 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
     }
 
     if (!same) {
-        // clip 표는 원본과 cue 정보다(3.57.33절).
+        // clip 테이블은 원본과 cue 정보다(3.57.33절).
         Array<soundgraph::SoundGraphClip> table(*allocator_);
         if (!table.TryReserve(sources.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -150,17 +150,17 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         clipSnapshots_ = Move(table);
     }
 
-    // 모듈레이터·매개변수 표(3.57.44절 f7c)는 재생마다 새 스냅숏이다.
+    // 모듈레이터·매개변수 테이블(3.57.44절 f7c)은 재생마다 새 스냅숏이다.
     if (auto filled = FillModulation(playable, allocator, registry, access); !filled) {
         return filled;
     }
 
-    // 신호 버스 표(3.57.44절 f7d)다.
+    // 신호 버스 테이블(3.57.44절 f7d)이다.
     if (auto filled = FillSignalBuses(playable, allocator, registry, access); !filled) {
         return filled;
     }
 
-    // WaveTable bank 표(3.57.47절 f10d3)다.
+    // WaveTable bank 테이블(3.57.47절 f10d3)이다.
     if (auto filled = FillWaveTableBanks(playable, allocator, registry, access); !filled) {
         return filled;
     }

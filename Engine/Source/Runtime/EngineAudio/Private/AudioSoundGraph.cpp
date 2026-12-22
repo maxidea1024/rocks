@@ -384,7 +384,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             ReleaseGraphModulators(freshEntries, freshCount);
         };
 
-        // 교체 재생 스냅숏의 WaveTable bank 표로 만든다(3.57.47절 f10d3).
+        // 교체 재생 스냅숏의 WaveTable bank 테이블로 만든다(3.57.47절 f10d3).
         auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this,
                                           command.sound.Get()->generatorWaveTableBanks);
         if (!made) {
@@ -467,7 +467,8 @@ AudioDeviceContext::AcquireGraphModulation(const SoundPlayable& playable,
         return Acquired::Failure(made.Error());
     }
 
-    // 못 잡은 모듈레이터(표 가득 — ModulationSystem이 Dropped·Warning)는 값 1·기본 매개변수다(UE).
+    // 못 잡은 모듈레이터(테이블 가득 — ModulationSystem이 Dropped·Warning)는 값 1·기본
+    // 매개변수다(UE).
     soundgraph::SoundGraphModulation& modulation = *made.Value();
     for (uint32 index = 0; index < source->modulatorCount; ++index) {
         const ControlModulatorRef& modulator = source->modulators[index];

@@ -513,7 +513,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
         (void)SetBaseMix(defaultBaseMix_);
     }
 
-    // 리버브 목표·영역 표는 상태라 첫 묶음에 늘 싣는다(3.48.3·3.48.5절).
+    // 리버브 목표·영역 테이블은 상태라 첫 묶음에 늘 싣는다(3.48.3·3.48.5절).
     reverbDirty_ = true;
     zonesFullSync_ = true;
 
@@ -638,7 +638,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
                                  renderMaxPercent);
     }
 
-    // 리버브 입력·영역 표(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
+    // 리버브 입력·영역 테이블(3.48.3·3.48.5절 — 바뀐 묶음과 제어 첫 묶음에 지금 값 전체).
     FillReverbBatch(*current_);
 
     current_->reverbMultichannel =
@@ -1433,7 +1433,7 @@ Result<void> AudioEngineSubsystem::SetWaveTableParameter(PlaybackHandle handle, 
 
 namespace {
 
-// bank의 그래프 참조다(null은 bank 없음, 표가 없으면 NotReady).
+// bank의 그래프 참조다(null은 bank 없음, 테이블이 없으면 NotReady).
 Result<WaveTableBankRef> GraphBankOf(const WaveTableBank* bank) noexcept {
     return bank != nullptr ? bank->MakeRef()
                            : Result<WaveTableBankRef>::Success(WaveTableBankRef());

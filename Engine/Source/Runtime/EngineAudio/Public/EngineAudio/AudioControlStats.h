@@ -37,11 +37,11 @@ struct AudioControlStats {
     uint32 virtualPlaybacks = 0;
     uint64 virtualizations = 0;
     uint64 realizations = 0;
-    // 실현 때 동시 발음 그룹 표가 가득해 가상으로 남은 수(누계 — 다음 간격에 다시 본다)다.
+    // 실현 때 동시 발음 그룹 테이블이 가득해 가상으로 남은 수(누계 — 다음 간격에 다시 본다)다.
     uint64 failedRealizations = 0;
     // 차폐 질의 요청 수(누계 — 3.42.7절)다.
     uint64 occlusionRequests = 0;
-    // 믹스(3.43절): 지금 활성 믹스 수, 표가 차서 무시한 push·passive·base·override·분류 거리
+    // 믹스(3.43절): 지금 활성 믹스 수, 테이블이 차서 무시한 push·passive·base·override·분류 거리
     // 배수(누계).
     uint32 activeMixes = 0;
     uint64 mixRejects = 0;
@@ -71,7 +71,7 @@ struct AudioControlStats {
     uint64 beatReschedules = 0;
     uint64 beatEventsDeferred = 0;
     uint64 beatEventsDropped = 0;
-    // 모듈레이션(3.53.7절): 살아 있는 모듈레이터 칸·믹스 수(현재값), 표가 차서 빠진 참조
+    // 모듈레이션(3.53.7절): 살아 있는 모듈레이터 칸·믹스 수(현재값), 테이블이 차서 빠진 참조
     // 수·유한하지 않은 patch 입력 수(누계).
     uint32 controlModulators = 0;
     uint32 controlMixes = 0;
@@ -115,8 +115,8 @@ struct AudioControlStats {
     // Get WaveTable From Bank가 버퍼보다 큰 bank를 섞지 못하고 floor entry를 낸 수(누계 —
     // 3.57.47절 f10e1, 늘어날 때 Warning)다.
     uint64 graphWaveTableUnblended = 0;
-    // Send·Receive 채널 표(MaxGraphTransmitChannels)가 가득 차 잇지 못한 주소 수(누계 — 3.57.44절
-    // f7b)다.
+    // Send·Receive 채널 테이블(MaxGraphTransmitChannels)이 가득 차 잇지 못한 주소 수(누계 —
+    // 3.57.44절 f7b)다.
     uint64 graphTransmitRejected = 0;
     // 그래프 신호 버스 Read·Write(3.57.44절 f7d): 산 patch 수(현재값), Read 링이 모자란 블록·Write
     // 링이 가득 차 버린 블록·버스나 patch 칸이 없어 잡지 못한 patch 수(누계)다.
@@ -133,7 +133,7 @@ struct AudioControlStats {
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해
-    // 패닝한 재생·4채널이 아니라 무시한 앰비소닉 표지·공간 파라미터를 못 읽은 블록 수(누계)다.
+    // 패닝한 재생·4채널이 아니라 무시한 앰비소닉 마커·공간 파라미터를 못 읽은 블록 수(누계)다.
     uint32 spatializerVoices = 0;
     uint32 ambisonicVoices = 0;
     uint32 ambisonicBuses = 0;

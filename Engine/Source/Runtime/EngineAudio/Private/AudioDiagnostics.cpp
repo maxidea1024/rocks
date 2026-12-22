@@ -59,7 +59,7 @@ const char* StatusName(PlaybackStatus status) noexcept {
     return "Unknown";
 }
 
-// 7.1 캡처의 채널 수와 내부 SL·BL 칸 위치다(3.49.4·3.50.2절 — WAV 머리 칸·마스크는
+// 7.1 캡처의 채널 수와 내부 SL·BL 칸 위치다(3.49.4·3.50.2절 — WAV 헤더 칸·마스크는
 // audio::WavFloatWriter).
 constexpr uint32 Capture71Channels = 8;
 constexpr uint32 Capture71SideLeft = 4;

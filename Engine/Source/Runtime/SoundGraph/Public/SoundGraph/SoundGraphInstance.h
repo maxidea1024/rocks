@@ -26,10 +26,10 @@ public:
     // program의 인스턴스를 만든다(제어 쪽 — 할당). 노드 상태를 초기화하고 첫 블록에 OnPlay를 낸다.
     // 오류: program null·PCM 없는 clip 칸(AddClipSlot)이 있음 InvalidArgument, 할당 실패
     // OutOfMemory.
-    // shared는 같은 프로그램 인스턴스가 나누는 공유 표다(3.57.32절 — null이거나 미리 듣기면 공유
-    // 노드도 자기 상태를 쓴다). waveTableBanks는 프로그램 bank 칸의 bank 표다(3.57.47절 f10d1 —
-    // 인스턴스가 쥔다, null bank는 bank 없음). 프로그램 bank 칸이 있는데 표가 없거나 count가 칸
-    // 수와 다르면 InvalidArgument다(칸이 없으면 표를 보지 않는다).
+    // shared는 같은 프로그램 인스턴스가 나누는 공유 테이블이다(3.57.32절 — null이거나 미리 듣기면
+    // 공유 노드도 자기 상태를 쓴다). waveTableBanks는 프로그램 bank 칸의 bank 테이블이다(3.57.47절
+    // f10d1 — 인스턴스가 쥔다, null bank는 bank 없음). 프로그램 bank 칸이 있는데 테이블이 없거나
+    // count가 칸 수와 다르면 InvalidArgument다(칸이 없으면 테이블을 보지 않는다).
     [[nodiscard]] static Result<UniquePtr<SoundGraphInstance>>
     TryCreate(SharedPtr<const SoundGraphProgram> program, const SoundNodeEnvironment& environment,
               Allocator& allocator, SharedPtr<SoundGraphSharedStates> shared = {},
@@ -104,8 +104,8 @@ public:
 
 private:
     void* SlotAddress(uint32 slot) const noexcept;
-    // 프로그램 값(상수·입력 기본값)의 bank 칸 번호·bank 배열 상수를 이 인스턴스의 bank 표·사본으로
-    // 푼다(그 밖은 그대로 — 할당 없음).
+    // 프로그램 값(상수·입력 기본값)의 bank 칸 번호·bank 배열 상수를 이 인스턴스의 bank
+    // 테이블·사본으로 푼다(그 밖은 그대로 — 할당 없음).
     SoundValue ResolveTableValue(SoundValue value) const noexcept;
     const SoundGraphWaveTableBank* BankAt(int32 slot) const noexcept;
     void ApplyConstants() noexcept;
@@ -117,11 +117,11 @@ private:
     SharedPtr<const SoundGraphProgram> program_;
     SharedPtr<SoundGraphSharedStates> shared_;
     SoundNodeEnvironment environment_;
-    // Clip Player 노드 번호(sourceNode)와 그 디코더 표다(Clip Player가 없으면 비었다).
+    // Clip Player 노드 번호(sourceNode)와 그 디코더 테이블이다(Clip Player가 없으면 비었다).
     Array<uint32> clipPlayers_;
     UniquePtr<SoundGraphClipStreams> clipStreams_;
-    // bank 표와 프로그램 bank 배열 상수의 주소 사본(프로그램 배열 번호마다 사본 번호 — bank 배열이
-    // 아니면 NoSoundSlot)이다(3.57.47절 f10d1 — 생성 때 만든다).
+    // bank 테이블과 프로그램 bank 배열 상수의 주소 사본(프로그램 배열 번호마다 사본 번호 — bank
+    // 배열이 아니면 NoSoundSlot)이다(3.57.47절 f10d1 — 생성 때 만든다).
     SharedPtr<const SoundGeneratorWaveTableBanks> waveTableBanks_;
     Array<SoundGraphArray> bankArrays_;
     Array<uint32> bankArrayIndex_;
@@ -140,7 +140,8 @@ private:
     Array<uint64> triggersSeen_;
     uint64 triggerCarries_ = 0;
     bool playPending_ = true;
-    // Send·Receive 채널(주소 번호마다 — 못 잡으면 null)과 그 표다(3.57.44절 f7b — 소멸 때 놓는다).
+    // Send·Receive 채널(주소 번호마다 — 못 잡으면 null)과 그 테이블이다(3.57.44절 f7b — 소멸 때
+    // 놓는다).
     SharedPtr<SoundGraphTransmitter> transmitter_;
     Array<SoundGraphTransmitChannel*> channels_;
     // 모듈레이터 칸이다(3.57.44절 f7c — 생성 때 서비스에서 쥔다, 없으면 null).
@@ -151,7 +152,7 @@ private:
     // Wave Writer 쓰기 칸 공급자다(3.57.44절 f7f — 노드 자원이 소멸 때 칸을 놓으므로 자원보다 오래
     // 산다, 없으면 null).
     SharedPtr<SoundGraphWaveWriterHost> waveWriters_;
-    // 장치 시계 표와 프로그램 시계 이름마다 푼 시계다(3.57.44절 f7e — 생성 때, 없으면 null·빔).
+    // 장치 시계 테이블과 프로그램 시계 이름마다 푼 시계다(3.57.44절 f7e — 생성 때, 없으면 null·빔).
     SharedPtr<SoundGraphBeatClocks> beatClocks_;
     Array<SoundGraphBeatClockRef> beatClockRefs_;
     uint64 blockMixFrame_ = NoSoundMixFrame;
