@@ -5,7 +5,6 @@
 #include <World/Actor.generated.h>
 #include <World/Environment/HeightFogComponent.generated.h>
 #include <World/Environment/HeightFogComponent.h>
-#include <World/Environment/HeightFogSettings.generated.h>
 #include <World/Environment/HeterogeneousVolumeComponent.generated.h>
 #include <World/Environment/HeterogeneousVolumeComponent.h>
 #include <World/Environment/LocalFogVolumeComponent.generated.h>
@@ -41,6 +40,7 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/RenderHeightFogReader.h>
 #include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
 
 namespace rocks {
@@ -245,55 +245,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
 
     // height fog(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환, SceneCore.cpp:399–407).
     if (TryRead<HeightFogComponent>(world, component, [&](HeightFogComponent& fog) noexcept {
-            const HeightFogSettings& settings = fog.Settings();
-            render::RenderHeightFogDesc& desc = read.fog;
             read.role = RenderLightRole::Fog;
-            desc.present = fog.IsFogVisible();
-            desc.density[0] = settings.fogDensity / HeightFogComponent::DensityArtistScale;
-            desc.heightFalloff[0] =
-                settings.fogHeightFalloff / HeightFogComponent::DensityArtistScale;
-            desc.density[1] =
-                settings.secondFogData.fogDensity / HeightFogComponent::DensityArtistScale;
-            desc.heightFalloff[1] =
-                settings.secondFogData.fogHeightFalloff / HeightFogComponent::DensityArtistScale;
-            desc.height[0] = fog.FogHeight();
-            desc.height[1] = fog.SecondFogHeight();
-            desc.inscatteringColor = ToVector(settings.fogInscatteringLuminance);
-            desc.directionalInscatteringColor = ToVector(settings.directionalInscatteringLuminance);
-            desc.skyAtmosphereAmbientContributionColorScale =
-                ToVector(settings.skyAtmosphereAmbientContributionColorScale);
-            desc.directionalInscatteringExponent = settings.directionalInscatteringExponent;
-            desc.directionalInscatteringStartDistance =
-                settings.directionalInscatteringStartDistance;
-            desc.maxOpacity = settings.fogMaxOpacity;
-            desc.startDistance = settings.startDistance;
-            desc.endDistance = settings.endDistance;
-            desc.cutoffDistance = settings.fogCutoffDistance;
-            desc.volumetricFog = settings.enableVolumetricFog;
-            // 볼륨 안개 값(Renderer 40.5a절 VF1 — UE SceneCore.cpp:404–430)이다.
-            desc.volumetricFogScatteringDistribution = math::Clamp(
-                settings.volumetricFogScatteringDistribution, -render::RenderVolumetricFogMaxPhaseG,
-                render::RenderVolumetricFogMaxPhaseG);
-            const LinearColor albedo = LinearColor::FromSRGB(settings.volumetricFogAlbedo);
-            desc.volumetricFogAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
-            desc.volumetricFogEmissive =
-                ToVector(settings.volumetricFogEmissive) * render::RenderVolumetricFogEmissiveScale;
-            desc.volumetricFogExtinctionScale = settings.volumetricFogExtinctionScale;
-            desc.volumetricFogDistance = math::Max(
-                settings.volumetricFogStartDistance + settings.volumetricFogDistance, 0.0f);
-            desc.volumetricFogStartDistance = settings.volumetricFogStartDistance;
-            desc.volumetricFogNearFadeInDistanceInv =
-                settings.volumetricFogNearFadeInDistance > 0.0f
-                    ? 1.0f / settings.volumetricFogNearFadeInDistance
-                    : render::RenderVolumetricFogNoNearFadeInv;
-            desc.volumetricFogStaticLightingScatteringIntensity =
-                settings.volumetricFogStaticLightingScatteringIntensity;
-            desc.overrideLightColorsWithFogInscatteringColors =
-                settings.overrideLightColorsWithFogInscatteringColors;
-            desc.renderInMainPass = settings.renderInMainPass;
-            desc.visibleInReflectionCaptures = settings.visibleInReflectionCaptures;
-            desc.visibleInRealTimeSkyCaptures = settings.visibleInRealTimeSkyCaptures;
-            desc.holdout = settings.holdout;
+            read.fog = MakeRenderHeightFogDesc(fog);
         })) {
         return read;
     }

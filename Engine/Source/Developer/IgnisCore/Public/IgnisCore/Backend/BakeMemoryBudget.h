@@ -5,6 +5,10 @@
 
 namespace rocks::ignis {
 
+// 굽기 메모리의 상한(byte)이다. requested가 0이면 물리 메모리의 절반이다
+// (LightBakeWorldSettings::cpuMemoryBudgetMiB). worker와 추출의 하늘 capture가 함께 쓴다.
+ROCKS_IGNISCORE_API uint64 ResolveBakeMemoryBudget(uint64 requested) noexcept;
+
 // 굽기가 쓰는 메모리 하나의 상한이다(Docs/Design/Ignis 3.7·14.10.11절). 장면·테이블·누적 값은
 // BakeBudgetAllocator로, Embree BVH는 메모리 감시 함수로 여기에 센다.
 //

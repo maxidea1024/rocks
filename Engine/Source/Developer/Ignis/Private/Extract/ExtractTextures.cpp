@@ -64,7 +64,7 @@ struct TextureJob {
     TextureJob& operator=(TextureJob&&) noexcept = default;
 
     TextureUse use = TextureUse::Sky;
-    // 이 텍스처를 쓰는 광원 번호다(하늘이면 비어 있다).
+    // 이 텍스처를 쓰는 광원 번호다(LightAt의 번호 — 하늘이면 비어 있다).
     Array<uint32> lights;
     AssetId asset;
     // 쓸 수 없는 까닭이다(IGN030 — cause는 원인 진단 코드).
@@ -268,6 +268,16 @@ bool SkyWithinWorkingBytes(uint32 resolution) noexcept {
     return side * side <= TextureBuildMaxWorkingBytes / (bake_texture::BakeCubeFaces * TexelBytes);
 }
 
+usize LightCount(const ExtractState& state) noexcept {
+    return state.lights.Size() + state.skyOnlyLights.Size();
+}
+
+// 굽는 광원 다음에 하늘 전용 광원이 온다.
+LightRecord& LightAt(ExtractState& state, usize index) noexcept {
+    const usize baked = state.lights.Size();
+    return index < baked ? state.lights[index] : state.skyOnlyLights[index - baked];
+}
+
 // 광원 light가 asset을 use로 쓴다고 적는다(같은 에셋이면 한 job을 나눈다). 빈 에셋은 넘어간다.
 Result<void> AddLightTexture(ExtractState& state, Array<TextureJob>& jobs, TextureUse use,
                              const AssetId& asset, uint32 light) noexcept {
@@ -293,7 +303,7 @@ Result<void> AddLightTexture(ExtractState& state, Array<TextureJob>& jobs, Textu
 
 // 풀 job을 모은다: 쓸 수 있는 고른 하늘 하나와, 광원이 쓰는 텍스처 에셋마다다.
 Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
-    if (!state.skies.IsEmpty() && state.skies[0].usable) {
+    if (!state.skies.IsEmpty() && state.skies[0].usable && !state.skies[0].isCaptured) {
         TextureJob job(state.allocator);
         job.use = TextureUse::Sky;
         job.asset = state.skies[0].cubemap;
@@ -306,8 +316,8 @@ Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept 
         }
     }
 
-    for (usize index = 0; index < state.lights.Size(); ++index) {
-        const LightRecord& light = state.lights[index];
+    for (usize index = 0; index < LightCount(state); ++index) {
+        const LightRecord& light = LightAt(state, index);
         const uint32 number = static_cast<uint32>(index);
         if (auto added = AddLightTexture(state, jobs, TextureUse::Ies, light.ies, number); !added) {
             return added;
@@ -425,7 +435,7 @@ Result<void> ApplyLightTexture(ExtractState& state, const TextureJob& job) noexc
     const bool isIes = job.use == TextureUse::Ies;
     const uint64 detail = isIes ? IesTextureDetail : LightSourceTextureDetail;
     for (const uint32 index : job.lights) {
-        LightRecord& record = state.lights[index];
+        LightRecord& record = LightAt(state, index);
         if (job.failure.failed) {
             if (auto added =
                     AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,

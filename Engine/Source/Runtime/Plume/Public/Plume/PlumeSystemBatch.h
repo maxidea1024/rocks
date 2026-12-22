@@ -8,6 +8,7 @@
 #include <Core/Text/String.h>
 #include <Plume/ParticleSet.h>
 #include <Plume/PlumeBatchTickArgs.h>
+#include <Plume/PlumeEmitterScripts.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceSimSettings.h>
@@ -23,9 +24,10 @@ struct PlumeCompiledSystemData;
 
 // 같은 컴파일 결과의 시스템 인스턴스 묶음이다(UE FNiagaraSystemSimulation — Docs/Design/Plume/
 // 08-Simulation/08.16-Pu5bSimulationCore.ko.md 8.16.6절). 시스템 생성·갱신 프로그램, 인스턴스
-// 데이터셋(행 = Running 인스턴스), 매개변수 열 둘, 인스턴스를 가진다. Tick은 프레임 값 모으기 →
-// 매개변수 채우기 → 시스템 생성(새 인스턴스) → 시스템 갱신(새 행은 짧은 갱신) → 결과 옮기기 →
-// 완료 처리를 돈다. 이미터 tick(입자)은 PU5b3가 더한다.
+// 데이터셋(행 = Running 인스턴스), 매개변수 열 둘, 이미터마다 입자 스크립트(PlumeEmitterScripts),
+// 인스턴스를 가진다. Tick은 프레임 값 모으기 → 매개변수 채우기 → 시스템 생성(새 인스턴스) → 시스템
+// 갱신(새 행은 짧은 갱신) → 결과 옮기기 → 이미터 tick(입자 갱신·생성 — dt ≥ 1e-8일 때) → 완료
+// 처리를 돈다. 호스트(PlumeSimulationHost)가 만든 묶음은 호스트 난수 stream을 쓴다.
 //
 // 사용 예:
 //   auto batch = PlumeSystemBatch::Create(settings);
@@ -39,11 +41,13 @@ struct PlumeCompiledSystemData;
 // 오류(Create): compiled 없음·이미터 설정 수가 다름 InvalidArgument, 프로그램 적재 실패·데이터셋
 // 수·uniform 수·매개변수 layout·인스턴스 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남
 // CorruptData, 외부 함수가 있는 프로그램 Unsupported(PU7), 입력 계획 오류(PlumeScriptInputPlan),
-// OutOfMemory. GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다.
+// 입자 스크립트 오류(PlumeEmitterScripts::Load — Active로 시작하는 이미터만 읽는다), OutOfMemory.
+// GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다. 이미터 실행 실패는 그 이미터만
+// Disabled와 경고 한 번이다(PlumeEmitterInstance).
 // 실행 중 실패는 묶음 Disabled(모든 인스턴스 실제 Disabled·요청 Complete·이미터 강제 완료·묶음
 // 밖, 데이터셋 행 0)와 경고 한 번이고 Tick은 성공이다.
-// 수명: settings.compiled는 묶음보다 오래 살아야 한다. 인스턴스 포인터는 RemoveInstance나 묶음이
-// 없어질 때까지 유효하다. 스레드: 한 스레드에서 쓴다.
+// 수명: settings.compiled와 이미터 설정의 estimate는 묶음보다 오래 살아야 한다. 인스턴스 포인터는
+// RemoveInstance나 묶음이 없어질 때까지 유효하다. 스레드: 한 스레드에서 쓴다.
 class ROCKS_PLUME_API PlumeSystemBatch {
 public:
     PlumeSystemBatch() noexcept;
@@ -61,6 +65,12 @@ public:
     // 다름 InvalidArgument(인스턴스를 만들지 않는다), OutOfMemory.
     Result<PlumeSystemInstance*> AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                                              RandomStream& stream) noexcept;
+
+    // 호스트 난수 stream으로 더한다(PlumeSimulationHost::AddSystem이 만든 묶음). 오류: 호스트 없이
+    // 만든 묶음 WrongContext, 그 밖은 두 인자 꼴과 같다.
+    //   auto instance = host.AddSystem(settings).Value()->AddInstance({});
+    Result<PlumeSystemInstance*>
+    AddInstance(const PlumeInstanceSimSettings& instanceSettings) noexcept;
 
     // 인스턴스를 지운다(Running이면 데이터셋 행을 마지막 행과 바꿔 지운다). 오류: 이 묶음 것이
     // 아님 NotFound, RemoveRowSwap 오류.
@@ -96,6 +106,8 @@ public:
     const PlumeCompiledSystemData& Compiled() const noexcept;
 
 private:
+    friend class PlumeSimulationHost;
+
     Result<void> Initialize(const PlumeSystemSimSettings& settings) noexcept;
     Result<void> InitializeUsers(PlumeSystemInstance& instance) noexcept;
     void GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
@@ -108,6 +120,7 @@ private:
                          const PlumeParameterColumns& parameters, bool hasParameters,
                          int32 inputOffset, int32 rowCount, uint32 run) noexcept;
     void TransferResults() noexcept;
+    void TickEmitters(const PlumeBatchTickArgs& args) noexcept;
     Result<void> CompleteInstances() noexcept;
     static bool InstanceFinished(const PlumeSystemInstance& instance) noexcept;
     static void FinishInstance(PlumeSystemInstance& instance) noexcept;
@@ -130,11 +143,19 @@ private:
     PlumeParameterColumns spawnParameters_;
     PlumeParameterColumns updateParameters_;
     ParticleSet instanceData_;
+    // 이미터마다 입자 스크립트다(Active로 시작하지 않는 이미터는 비어 있다). 인스턴스의 이미터가
+    // 가리키므로 instances_보다 앞에 두어 나중에 없어지게 한다.
+    Array<UniquePtr<PlumeEmitterScripts>> emitterScripts_;
     Array<UniquePtr<PlumeSystemInstance>> instances_;
     Array<PlumeSystemInstance*> running_;
     Array<PlumeSystemInstance*> pending_;
     uint32 tickCount_ = 0;
     bool disabled_ = false;
+    // Tick 동안의 VM 실행 옵션이다(PlumeBatchTickArgs에서 옮긴다).
+    PlumeVmExecuteOptions vmOptions_;
+    WorkerScheduler* scheduler_ = nullptr;
+    // 호스트 난수 stream이다(호스트가 만든 묶음 — 호스트가 묶음보다 오래 산다).
+    RandomStream* hostRandom_ = nullptr;
 };
 
 } // namespace rocks
