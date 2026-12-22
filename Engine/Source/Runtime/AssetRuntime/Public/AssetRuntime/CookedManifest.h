@@ -568,12 +568,12 @@ ROCKS_ASSETRUNTIME_API Result<void> AppendCookedTextPath(StringBuilderBase& out,
 
 // 연 문구 파일을 행과 대조한다: 길이 = bytes(TextBytes)를 먼저, 그다음 해시 = hash(TextHash)를
 // 본다. 맞으면 file을 그대로 CatalogSnapshot::FromBinary에 준다(다시 읽지 않는다 — 대조한 byte와
-// 쓰는 byte가 같아야 한다).
+// 쓰는 byte가 같아야 한다). failure는 진단을 받을 곳이고 null이면 적지 않는다.
 //
 // 오류: 다르면 CorruptPackage / CorruptData(section = 그 칸, detail = CookedManifestNoEntry,
 // asset null)다.
-ROCKS_ASSETRUNTIME_API Result<void>
-CheckCookedTextFile(const CookedManifestText& text, Span<const uint8> file,
-                    AssetDiagnostic* failure = nullptr) noexcept;
+ROCKS_ASSETRUNTIME_API Result<void> CheckCookedTextFile(const CookedManifestText& text,
+                                                        Span<const uint8> file,
+                                                        AssetDiagnostic* failure) noexcept;
 
 } // namespace rocks

@@ -866,8 +866,8 @@ TEST(CookedManifest_StructureTampering) {
     }
 
     {
-        // 표가 빈 매니페스트: backend 1개(남은 byte는 artifact·판 짝 개수 칸 8뿐 — 13 미만)와,
-        // 형식 하나인 backend의 형식 개수 3(남은 17 byte — 8 × 3 미만)은 개수 칸이다.
+        // 표가 빈 매니페스트: backend 1개(남은 byte는 artifact·판 짝·문구 개수 칸 12뿐 — 13
+        // 미만)와, 형식 하나인 backend의 형식 개수 3(남은 21 byte — 8 × 3 미만)은 개수 칸이다.
         CookedManifest bare(allocator);
         FillManifestHeader(bare);
         ManifestRaw oneBackend;
@@ -1020,8 +1020,9 @@ TEST(CookedManifest_EntryTruncation) {
         entryBytes += range.bytes;
     }
 
-    // 항목 1 뒤에는 artifact 개수 칸(0)과 v9 판 짝 개수 칸(0)이 있고 그 뒤가 CRC다(표가 빈 장면).
-    const usize body = valid.Size() - 3 * sizeof(uint32);
+    // 항목 1 뒤에는 artifact 개수 칸(0), v9 판 짝 개수 칸(0), v10 문구 개수 칸(0)이 있고 그 뒤가
+    // CRC다(표가 빈 장면).
+    const usize body = valid.Size() - 4 * sizeof(uint32);
     usize at = body - entryBytes;
     for (const Range& range : ranges) {
         bool all = true;
@@ -1069,6 +1070,9 @@ TEST(CookedManifest_AllocationFailures) {
     for (uint64 member : coreMembers) {
         REQUIRE(manifest.entries[0].bundles[0].members.TryPushBack(FixedId(member)));
     }
+
+    // 문구 행의 할당(행 예약, 내장 크기를 넘는 언어 이름)에도 닿는다.
+    REQUIRE(AddText(manifest, "en", 1, 1) && AddText(manifest, "zh-Hant-TW", 2, 2));
 
     Array<uint8> bytes(allocator);
     REQUIRE(WriteCookedManifest(allocator, manifest, bytes));

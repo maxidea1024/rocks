@@ -1068,7 +1068,7 @@ Result<void> CookPublisher::RemoveTextFiles(Span<const String> referenced) noexc
     for (const String& name : listing.files) {
         // 쿠커가 만드는 파일은 `.textcat`뿐이다(LZ5b2c1의 고정 이름 `<언어>.textcat`도). 그 밖의
         // 파일은 건드리지 않는다.
-        if (!name.View().EndsWith(CookedTextExtension)) {
+        if (!name.View().EndsWith(CookedTextExtension, StringComparison::CaseSensitive)) {
             continue;
         }
 

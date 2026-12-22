@@ -438,6 +438,95 @@ TEST(CookPublish_Texts) {
           !scene.files.Has(sourceName.View()) && scene.files.Has(kept.View()));
 }
 
+// 문구 폴더를 처음 만드는 쿠킹의 동기화 순서(폴더 → 쿠킹 루트 → 매니페스트 교체)와, 문구 파일을
+// 만들지 못함·옮기지 못함(오류 — 행도 임시 파일도 남지 않는다), 정리의 열거 실패(오류)·삭제
+// 실패(경고)·확장자 대소문자다.
+TEST(CookPublish_TextFolderFaults) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-text-faults");
+    REQUIRE(scene.ready);
+    FakePackage a(env.allocator, 10, 1, "/Game/A");
+    REQUIRE(a.ready);
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()) &&
+                publisher.Finish(nullptr, {}));
+    }
+
+    const uint8 first[] = {1, 2, 3};
+    const uint8 second[] = {4, 5, 6};
+    scene.files.recordJournal = true;
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()) &&
+                publisher.PutText("en", first) && publisher.Finish(nullptr, {}));
+    }
+
+    scene.files.recordJournal = false;
+    const auto position = [&](StringView line) noexcept {
+        for (usize index = 0; index < scene.files.journal.Size(); ++index) {
+            if (scene.files.journal[index].View() == line) {
+                return index;
+            }
+        }
+
+        return scene.files.journal.Size();
+    };
+    const usize replaced = position("replace Saved/Cooked/Windows/CookedManifest.rman");
+    REQUIRE(replaced < scene.files.journal.Size());
+    CHECK(position("sync Saved/Cooked/Windows/Localization") <
+          position("sync Saved/Cooked/Windows"));
+    CHECK(position("sync Saved/Cooked/Windows") < replaced);
+
+    const ErrorCode systemError = FileErrorCode(MemoryError);
+    for (const bool create : {true, false}) {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()));
+        (create ? scene.files.faults.create : scene.files.faults.move) = MemoryError;
+        CHECK(publisher.PutText("en", second).Error() == systemError);
+        scene.files.faults = MemoryFaults{};
+        for (usize index = 0; index < scene.files.NodeCount(); ++index) {
+            CHECK(!scene.files.NodeName(index).EndsWith(".tmp", StringComparison::CaseSensitive));
+        }
+
+        REQUIRE(publisher.PutText("en", first) && publisher.Finish(nullptr, {}));
+        auto manifest = scene.Manifest();
+        REQUIRE(manifest && manifest.Value().texts.Size() == 1);
+        CHECK(manifest.Value().texts[0].hash == ContentHasher::Hash(first));
+    }
+
+    const uint8 junk[] = {9};
+    const String stale = scene.Relative("Localization/de.textcat");
+    const String capitals = scene.Relative("Localization/other.TEXTCAT");
+    REQUIRE(scene.Place(stale.View(), junk) && scene.Place(capitals.View(), junk));
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()));
+        scene.files.faults.remove = MemoryError;
+        REQUIRE(publisher.Finish(nullptr, {}));
+        scene.files.faults = MemoryFaults{};
+        CHECK(publisher.Published() && scene.files.Has(stale.View()));
+        CHECK(HasWarning(publisher, AssetDiagnosticCode::None));
+    }
+
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()) &&
+                publisher.Finish(nullptr, {}));
+        CHECK(!scene.files.Has(stale.View()) && scene.files.Has(capitals.View()));
+    }
+
+    const String folder = scene.Relative(CookedTextDirectoryName);
+    scene.files.Remove(folder.View());
+    REQUIRE(scene.files.AddDirectory(folder.View(), false, MemoryFault::Enumerate));
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()));
+        CHECK(publisher.Finish(nullptr, {}).Error() == systemError);
+    }
+}
+
 // PutText의 거부: Begin 전·Finish 뒤, 빈 byte, 언어 규칙 위반(쿠킹 루트 밖을 가리키는 이름 포함),
 // 같은 언어 두 번이다. 거부한 호출은 행도 파일도 남기지 않는다.
 TEST(CookPublish_TextRejects) {

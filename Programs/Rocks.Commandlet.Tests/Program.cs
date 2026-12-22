@@ -2010,6 +2010,11 @@ try
         first.StdOut.StartsWith("asset-cook: Windows published targets 1 cooked 1 reused 0 bytes ", StringComparison.Ordinal) &&
         first.StdErr.Length == 0 && File.Exists(Path.Combine(project, "Saved", "Cooked", "Windows", "CookedManifest.rman")) &&
         File.Exists(Path.Combine(project, "Saved", "Cooked", "Windows", "CookReport.json")), first);
+
+    // 이 프로필에는 셰이더 backend가 없어도 원문 언어의 문구 파일은 실린다(Localization 7.6절 LZ5b2c3a).
+    string cookedTexts = Path.Combine(project, "Saved", "Cooked", "Windows", "Localization");
+    ReportCook("asset-cook texts", Directory.Exists(cookedTexts) &&
+        Directory.GetFiles(cookedTexts, "en-*.textcat").Length == 1, first);
     ProcessResult second = await RunCook("asset-cook", "--profile=Windows", projectOption);
     ReportCook("asset-cook reuses", second.ExitCode == 0 &&
         second.StdOut == "asset-cook: Windows published targets 1 cooked 0 reused 1 bytes 0\n", second);

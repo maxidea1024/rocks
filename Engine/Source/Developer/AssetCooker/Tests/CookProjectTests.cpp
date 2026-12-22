@@ -173,6 +173,69 @@ TEST(CookProject_FullTwiceReuses) {
     CHECK(Contains(scene.ReportText(), "\"reused\":8"));
 }
 
+// 문구(Localization 7.6절 LZ5b2c3a): 같은 문구면 매니페스트 byte가 같고, 문구 하나만 바꾸면 그 행만
+// 바뀐다. 문구 파일을 쓰지 못하면 오류로 멈추고 지난 매니페스트와 문구 파일이 그대로다. 오류 진단이
+// 있는 쿠킹은 문구 파일도 쓰지 않는다.
+TEST(CookProject_Texts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ProjectScene scene(env, "cook-project-texts");
+    REQUIRE(scene.ready);
+    const uint8 english[] = {1, 2, 3, 4};
+    const uint8 korean[] = {5, 6, 7};
+    const uint8 koreanChanged[] = {5, 6, 8};
+    const CookTextFile texts[] = {{"en", english}, {"ko", korean}};
+    const CookTextFile changedTexts[] = {{"en", english}, {"ko", koreanChanged}};
+    CookProjectRequest request = scene.Request();
+    request.texts = texts;
+    CookProjectResult full(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, full) && full.published);
+    CHECK(full.failedText.IsEmpty());
+    const Array<uint8> first = scene.Copy(Manifest);
+    CookProjectResult again(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, again) && again.published);
+    CHECK(again.bytesWritten == 0 && Same(scene.files.Bytes(Manifest), first.View()));
+
+    // 에셋은 모두 재사용하므로 옮기기 고장은 문구 파일에만 걸린다.
+    request.texts = changedTexts;
+    const usize nodes = scene.files.NodeCount();
+    scene.files.faults.move = asset_database_test::MemoryError;
+    CookProjectResult refused(env.allocator);
+    CHECK(CookProject(env.allocator, request, refused).Error() ==
+          FileErrorCode(asset_database_test::MemoryError));
+    scene.files.faults.move = {};
+    CHECK(!refused.published && refused.failedText.View() == StringView("ko"));
+    CHECK(Same(scene.files.Bytes(Manifest), first.View()) && scene.files.NodeCount() == nodes);
+
+    auto before = ReadCookedManifest(env.allocator, first.View());
+    REQUIRE(before && before.Value().texts.Size() == 2);
+    CookProjectResult changed(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, changed) && changed.published);
+    CHECK(changed.failedText.IsEmpty() && changed.cooked == 0 &&
+          changed.bytesWritten == sizeof(koreanChanged));
+    auto after = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
+    REQUIRE(after && after.Value().texts.Size() == 2);
+    CHECK(after.Value().texts[0].hash == before.Value().texts[0].hash &&
+          !(after.Value().texts[1].hash == before.Value().texts[1].hash));
+    // 바뀐 행을 되돌리면 나머지 칸은 모두 같다.
+    after.Value().texts[1].hash = before.Value().texts[1].hash;
+    Array<uint8> restored(env.allocator);
+    REQUIRE(WriteCookedManifest(env.allocator, after.Value(), restored));
+    CHECK(Same(restored.View(), first.View()));
+
+    const Array<uint8> published = scene.Copy(Manifest);
+    scene.files.Remove("Content/Leaf.rasset");
+    request.texts = texts;
+    CookProjectResult failed(env.allocator);
+    REQUIRE(CookProject(env.allocator, request, failed));
+    CHECK(!failed.published && failed.HasErrors());
+    CHECK(Same(scene.files.Bytes(Manifest), published.View()));
+    StringBuilder<256> koreanFile(env.allocator);
+    REQUIRE(koreanFile.TryAppend("Saved/Cooked/Windows/") &&
+            AppendCookedTextPath(koreanFile, before.Value().texts[1]));
+    CHECK(!scene.files.Has(koreanFile.View()));
+}
+
 // verify(10.2절 결정 12 — A4e1): 재사용 없이 모든 대상을 쿠킹하고(기본 처리기 — 같은 매니페스트
 // byte), 처리기의 대조 실패 NuggetMismatch는 에셋 오류 진단이다(게시하지 않음·보고서 코드).
 // verify가 아니면 같은 처리기도 대조하지 않는다(전부 재사용).

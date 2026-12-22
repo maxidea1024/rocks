@@ -406,7 +406,8 @@ Result<int32> WriteDiagnostics(CommandletOutput& output, Allocator& allocator,
     return Result<int32>::Success(0);
 }
 
-// 쿠킹 결과를 쓴다: 함수 오류는 실패 줄(단계가 멈췄으면 정체성·호출·형식), 그 밖은 진단 줄 →
+// 쿠킹 결과를 쓴다: 함수 오류는 실패 줄(단계가 멈췄으면 정체성·호출·형식, 문구를 쓰지 못했으면
+// 언어), 그 밖은 진단 줄 →
 // `--json`이면 보고서, 아니면 요약 줄. 종료 코드는 게시했으면 0이다.
 Result<int32> WriteCookOutcome(CommandletOutput& output, Allocator& allocator,
                                platform::FileSystem& files, const AssetIndex* index,
@@ -424,6 +425,12 @@ Result<int32> WriteCookOutcome(CommandletOutput& output, Allocator& allocator,
             return Fail(output, allocator, CookName, 1, "{}: {}: stage {} {}({}): the cook failed",
                         ErrorCodeName(cooked.Error()), root, stage.stage,
                         CookArtifactCallName(stage.call), stage.formatId.View());
+        }
+
+        if (!result.failedText.IsEmpty()) {
+            return Fail(output, allocator, CookName, 1,
+                        "{}: {}: could not write the texts of the culture '{}'",
+                        ErrorCodeName(cooked.Error()), root, result.failedText.View());
         }
 
         return Fail(output, allocator, CookName, 1, "{}: {}: the cook failed",

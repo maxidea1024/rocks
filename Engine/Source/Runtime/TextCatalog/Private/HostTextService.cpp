@@ -33,107 +33,87 @@ Result<void> MakeHostTextPath(StringView directory, StringView relative, String&
     return out.TryAppend(relative);
 }
 
-// 호스트의 쿠킹한 문구 폴더를 정한 결과다.
-struct HostCookedTexts {
-    // 쿠킹한 문구 폴더다(`<cookedRoot>/Localization` — 쿠킹 루트가 없으면 빈 값).
-    String folder{TextAllocator()};
-    // 쿠킹한 문구를 읽을지다.
-    bool chosen = false;
-    // 쿠킹한 원문 catalog가 있는지다.
-    bool hasSource = false;
-};
-
-// 쿠킹한 문구를 읽을지 정한다. 오류: 경로 만들기 실패, 있는지 볼 수 없음(IO 오류).
-Result<void> FindHostCookedTexts(const HostTextServiceDesc& desc, HostCookedTexts& out) noexcept {
-    if (desc.cookedRoot.IsEmpty()) {
-        return Result<void>::Success();
+// 매니페스트가 묶은 문구에 원문 파일(`en`)이 있는지다.
+bool HasHostSourceText(Span<const CookedTextFile> texts) noexcept {
+    for (const CookedTextFile& text : texts) {
+        if (text.culture == SourceCultureFolder) {
+            return true;
+        }
     }
 
-    if (auto made = MakeHostTextPath(desc.cookedRoot, CookedTextFolderName, out.folder); !made) {
-        return made;
+    return false;
+}
+
+// 엔진 디렉터리에 번역 파일 폴더가 있는지 본다(엔진 디렉터리가 없으면 거짓). 오류: 경로 만들기
+// 실패, IO 오류.
+Result<bool> HasHostEngineTexts(StringView engineDir) noexcept {
+    if (engineDir.IsEmpty()) {
+        return Result<bool>::Success(false);
     }
 
-    platform::FileSystem& files = platform::PhysicalFileSystem();
-    String source(TextAllocator());
-    if (auto made = MakeHostTextPath(out.folder.View(), SourceCultureFolder, source); !made) {
-        return made;
+    String folder(TextAllocator());
+    if (auto made = MakeHostTextPath(engineDir, LocalizationContentPath, folder); !made) {
+        return Result<bool>::Failure(made.Error());
     }
 
-    if (auto named = source.TryAppend(CookedTextCatalogExtension); !named) {
-        return named;
-    }
-
-    if (const platform::FileStatus looked =
-            files.FileExists(source.CStr(), source.View().ByteCount(), out.hasSource);
+    bool exists = false;
+    if (const platform::FileStatus looked = platform::PhysicalFileSystem().DirectoryExists(
+            folder.CStr(), folder.View().ByteCount(), exists);
         !looked) {
-        return Result<void>::Failure(FileErrorCode(looked));
+        return Result<bool>::Failure(FileErrorCode(looked));
     }
 
-    bool hasEngineTexts = false;
-    if (!desc.engineDir.IsEmpty()) {
-        String engine(TextAllocator());
-        if (auto made = MakeHostTextPath(desc.engineDir, LocalizationContentPath, engine); !made) {
-            return made;
-        }
-
-        if (const platform::FileStatus looked =
-                files.DirectoryExists(engine.CStr(), engine.View().ByteCount(), hasEngineTexts);
-            !looked) {
-            return Result<void>::Failure(FileErrorCode(looked));
-        }
-    }
-
-    textcatalog::HostTextSourceInput input;
-    input.release = IsReleaseBuild;
-    input.hasCookedRoot = true;
-    input.configured = desc.cookedRootConfigured;
-    input.hasCookedSource = out.hasSource;
-    input.hasEngineTexts = hasEngineTexts;
-    out.chosen = textcatalog::ReadsCookedTexts(input);
-    return Result<void>::Success();
+    return Result<bool>::Success(exists);
 }
 
 } // namespace
 
 Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& desc) noexcept {
     const bool previewsGame = desc.role == HostTextServiceRole::GamePreview;
-    // 미리보기는 고치는 중인 번역 파일을 본다. 쿠킹한 문구를 조용히 무시하지 않는다.
-    if (previewsGame && !desc.cookedRoot.IsEmpty()) {
+    // 미리보기는 고치는 중인 번역 파일을 본다. 쿠킹한 문구를 조용히 무시하지 않고, 출시 빌드에는
+    // 읽을 것이 없다.
+    if (previewsGame && (desc.release || !desc.cookedTexts.IsEmpty())) {
         Log::Error(textcatalog::LogTextCatalog,
-                   "The game preview text service reads translation files; the host must leave the "
-                   "cooked root empty");
+                   "The game preview text service reads translation files; it needs a development "
+                   "build and no cooked texts");
         return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    HostCookedTexts cooked;
-    if (auto looked = FindHostCookedTexts(desc, cooked); !looked) {
+    auto hasEngineTexts = HasHostEngineTexts(desc.engineDir);
+    if (!hasEngineTexts) {
         Log::Error(textcatalog::LogTextCatalog,
-                   "The cooked texts under '{Root}' could not be looked up ({Error})",
-                   desc.cookedRoot, ErrorCodeName(looked.Error()));
-        return Result<UniquePtr<TextService>>::Failure(looked.Error());
+                   "The translation files under '{Engine}' could not be looked up ({Error})",
+                   desc.engineDir, ErrorCodeName(hasEngineTexts.Error()));
+        return Result<UniquePtr<TextService>>::Failure(hasEngineTexts.Error());
     }
 
-    if (cooked.chosen && cooked.hasSource) {
-        Log::Info(textcatalog::LogTextCatalog, "Texts are read from the cooked folder '{Folder}'",
-                  cooked.folder.View());
-    } else if (cooked.chosen) {
-        // 출시 빌드만 여기 온다. 번역 파일로 대신하지 않는다.
-        Log::Error(textcatalog::LogTextCatalog,
-                   "The cooked folder '{Folder}' has no source text catalog; translations may be "
-                   "missing (cook the content again with asset-cook)",
-                   cooked.folder.View());
-    } else if (!desc.cookedRoot.IsEmpty()) {
+    textcatalog::HostTextSourceInput input;
+    input.release = desc.release;
+    input.configured = desc.cookedRootConfigured;
+    input.hasCookedSource = HasHostSourceText(desc.cookedTexts);
+    input.hasEngineTexts = hasEngineTexts.Value();
+    const bool readsCooked = textcatalog::ReadsCookedTexts(input);
+    if (readsCooked && input.hasCookedSource) {
         Log::Info(textcatalog::LogTextCatalog,
-                  "Texts are read from the translation files, not from the cooked folder "
-                  "'{Folder}' (cooked texts there: {Cooked})",
-                  cooked.folder.View(), cooked.hasSource);
+                  "Texts are read from the cooked content ({Count} cultures)",
+                  desc.cookedTexts.Size());
+    } else if (readsCooked) {
+        // 출시 빌드만 여기 온다. 묶이지 않은 파일로 대신하지 않는다.
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The cooked content has no source texts; only the texts in the code are shown "
+                   "(cook the content again with asset-cook)");
+    } else if (desc.cookedRootConfigured || !desc.cookedTexts.IsEmpty()) {
+        Log::Info(textcatalog::LogTextCatalog,
+                  "Texts are read from the translation files, not from the cooked content "
+                  "({Count} cultures there)",
+                  desc.cookedTexts.Size());
     }
 
     String engineRoot(TextAllocator());
     String projectRoot(TextAllocator());
     StringView roots[MaxHostTextRoots];
     usize rootCount = 0;
-    if (cooked.chosen) {
+    if (readsCooked) {
         // 쿠킹한 문구에는 엔진·프로젝트의 게임 문구가 모두 들어 있다(루트를 함께 줄 수 없다).
     } else if (desc.engineDir.IsEmpty()) {
         // 엔진 폴더 없이 코드 기본값으로 도는 호스트(Sandbox)다. 엔진 번역은 없다.
@@ -152,7 +132,7 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         roots[rootCount++] = engineRoot.View();
     }
 
-    if (!cooked.chosen && !desc.projectDir.IsEmpty()) {
+    if (!readsCooked && !desc.projectDir.IsEmpty()) {
         if (auto made = MakeHostTextPath(desc.projectDir, LocalizationContentPath, projectRoot);
             !made) {
             Log::Error(textcatalog::LogTextCatalog,
@@ -166,8 +146,9 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
 
     TextServiceDesc serviceDesc;
     serviceDesc.roots = Span<const StringView>(roots, rootCount);
-    if (cooked.chosen) {
-        serviceDesc.cookedFolder = cooked.folder.View();
+    // 원문 파일이 없는 쿠킹은 쓰지 않는다(번역만 있고 원문이 없으면 온전한 쿠킹이 아니다).
+    if (readsCooked && input.hasCookedSource) {
+        serviceDesc.cookedTexts = desc.cookedTexts;
     }
 
     auto service = TextService::Create(serviceDesc);
@@ -211,7 +192,7 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
     // 감시는 첫 읽기 전에 연다(그 사이 저장도 첫 sync에서 다시 읽는다). hook을 먼저 걸어 열린
     // 감시가 Poll되지 않는 일이 없게 한다. 감시는 개발 편의라 실패해도 시작은 계속한다. 쿠킹한
     // 문구는 감시하지 않는다(다시 쿠킹하면 다시 실행한다).
-    if (desc.config != nullptr && !IsReleaseBuild && !cooked.chosen) {
+    if (desc.config != nullptr && !IsReleaseBuild && !readsCooked) {
         auto watched = service.Value()->ReloadAtConfigSync(*desc.config);
         if (watched) {
             watched = service.Value()->StartWatching();

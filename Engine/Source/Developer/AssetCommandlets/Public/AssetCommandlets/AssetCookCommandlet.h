@@ -14,8 +14,8 @@
 //       출력에 `asset-cook: <id> <published|not published> targets <n> cooked <n> reused <n> bytes
 //       <n>[ partial]` 한 줄이다(--json이면 요약 대신 CookReport.json 내용). --verify-nuggets는
 //       재사용 없이 모든 대상을 쿠킹하며 처리기가 너겟 적중을 다시 만들어 대조한다(다르면
-//       NuggetMismatch). 에셋을 게시한 뒤 게임 문구를
-//       `Saved/Cooked/<id>/Localization/<언어>.textcat`에 쿠킹한다(언어는 CookSettings의 cultures —
+//       NuggetMismatch). 게임 문구도 `Saved/Cooked/<id>/Localization/<언어>-<해시>.textcat`에
+//       쿠킹해 매니페스트에 적고 에셋과 한 번에 게시한다(언어는 CookSettings의 cultures —
 //       Docs/Design/Localization 7.6절). 번역 진단은 text-cook과 같은 줄이고 오류가 있으면 에셋도
 //       게시하지 않는다(종료 코드 1 — 읽기·검사는 에셋 쿠킹 전이다). source remote는 Rockpile
 //       backend가 생기기 전까지 실행 실패 Unsupported다. 종료 코드: 게시 0(경고만 있어도), 오류

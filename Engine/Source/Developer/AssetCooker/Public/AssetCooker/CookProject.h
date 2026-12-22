@@ -178,7 +178,8 @@ struct CookArtifactStatRow {
 
 struct CookProjectResult {
     explicit CookProjectResult(Allocator& allocator) noexcept
-        : diagnostics(allocator), artifacts(allocator), stats(allocator), stageFailure(allocator) {
+        : diagnostics(allocator), artifacts(allocator), stats(allocator), stageFailure(allocator),
+          failedText(allocator) {
     }
 
     bool HasErrors() const noexcept {
@@ -205,6 +206,8 @@ struct CookProjectResult {
     // 단계가 CookProject를 멈춘 원인이다(call None이면 없음 — 계약 위반·단계 오류, 10.3.1절 A4f3
     // 3번).
     CookArtifactFailure stageFailure;
+    // 쓰지 못해 CookProject를 멈춘 문구 파일의 언어다(없으면 빈 문자열 — 원인은 함수 오류다).
+    String failedText;
 };
 
 // 쿠킹한다(result를 비우고 채운다). 오류 진단이 하나라도 있으면(대상·키·실행·단계·게시) 게시하지
@@ -213,9 +216,9 @@ struct CookProjectResult {
 // 쿠킹). 부분 쿠킹인데 병합 호환(CheckCookedManifestMerge)이 아니면 쿠킹하지 않고 오류
 // IncompatibleCook과 보고서로 끝낸다. verifyNuggets면 재사용 없이 모든 대상을 쿠킹한다. 오류(멈춤 —
 // 보고서 없음): 요청 인자 null InvalidArgument, 각 단계의 함수 오류(색인·TypeRegistry·IO·잠금 아님
-// 등), 단계 계약 위반·단계 오류(그 오류 — 원인은 result.stageFailure), 기존 매니페스트 읽기 IO
-// 오류, 보고서 쓰기 오류, 할당 실패. 잠금(에셋 DB·쿠킹 루트)이 이 프로젝트·쿠킹 루트의 잡은
-// 잠금이 아니면 InvalidArgument다.
+// 등), 단계 계약 위반·단계 오류(그 오류 — 원인은 result.stageFailure), 문구 파일 쓰기 오류(언어는
+// result.failedText — 게시하지 않는다), 기존 매니페스트 읽기 IO 오류, 보고서 쓰기 오류, 할당 실패.
+// 잠금(에셋 DB·쿠킹 루트)이 이 프로젝트·쿠킹 루트의 잡은 잠금이 아니면 InvalidArgument다.
 ROCKS_ASSETCOOKER_API Result<void> CookProject(Allocator& allocator,
                                                const CookProjectRequest& request,
                                                CookProjectResult& result) noexcept;

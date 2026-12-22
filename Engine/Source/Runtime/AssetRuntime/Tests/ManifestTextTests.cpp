@@ -173,6 +173,21 @@ TEST(CookedManifest_TextRules) {
     missing.omitTextTable = true;
     CHECK(countRefused(missing));
 
+    // 행이 상한보다 하나 많은 모델은 검증과 쓰기가 거부한다(행 규칙보다 개수를 먼저 본다).
+    CookedManifest crowded(allocator);
+    FillManifestHeader(crowded);
+    for (uint32 index = 0; index <= CookedManifestMaxTexts; ++index) {
+        REQUIRE(AddText(crowded, "ko", 1, 1));
+    }
+
+    AssetDiagnostic crowdedFailure;
+    CHECK(!ValidateCookedManifest(crowded, allocator, &crowdedFailure) &&
+          ModelCorruptAt(crowdedFailure, F::TextCount, Head));
+    Array<uint8> crowdedOut(allocator);
+    CHECK(WriteCookedManifest(allocator, crowded, crowdedOut, &crowdedFailure).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(crowdedOut.IsEmpty() && ModelCorruptAt(crowdedFailure, F::TextCount, Head));
+
     // 개수 칸보다 행이 많으면 남은 byte가 있는 파일이다.
     ManifestRaw fewer;
     fewer.overrideTextCount = true;
@@ -266,8 +281,8 @@ TEST(CookedManifest_TextPathAndFile) {
     }
 
     REQUIRE(row.culture.TryAssign("ko"));
-    CHECK(CheckCookedTextFile(row, file));
     AssetDiagnostic failure;
+    CHECK(CheckCookedTextFile(row, file, &failure) && CheckCookedTextFile(row, file, nullptr));
     CHECK(CheckCookedTextFile(row, Span<const uint8>(file, 3), &failure).Error() ==
           ErrorCode::CorruptData);
     CHECK(CorruptAt(failure, F::TextBytes, Head));

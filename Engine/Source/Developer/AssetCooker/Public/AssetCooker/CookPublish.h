@@ -10,7 +10,8 @@
 // 쿠킹 게시와 재사용 판정이다(Docs/Design/AssetSystem 10절 1–3, 10.2절 결정 8·10, "A4d 구현
 // 세부" — A4d1). 게시본은 `<Saved>/<종류 폴더>/<프로파일>/`(게임은 Cooked, 원천은 EditorCooked —
 // 22.4절 4)의 `CookedManifest.rman`과 그것이 가리키는 `Packages/<a>/<A>-<h>.rpkg`(이름에 내용
-// SHA-256)와 sidecar `Packages/<a>/<A>-<h>.rbsc`(AS 20.5 4)·선택 sidecar `.rbso`(AS 21.1 6)다.
+// SHA-256)와 sidecar `Packages/<a>/<A>-<h>.rbsc`(AS 20.5 4)·선택 sidecar `.rbso`(AS 21.1 6),
+// 셰이더 라이브러리 `Shaders/`, 문구 `Localization/<언어>-<h>.textcat`(Localization 7.6절)이다.
 // 선택 sidecar·sidecar·패키지는 `.staging`에 쓴 뒤 덮어쓰지 않고 옮기고(그 순서로), 매니페스트는
 // 마지막에 원자 교체한다 — 도중에 실패해도 게시본은 그대로다.
 //
@@ -141,9 +142,9 @@ public:
     Result<void> Finish(const CookedManifest* merge, Span<const AssetId> removed) noexcept;
 
     // manifest가 가리키지 않는 `Packages/`·`Shaders/` 파일과 `Localization/`의 `.textcat` 파일을
-    // 지운다(못 지우면 경고 진단). Finish의
-    // 전체 쿠킹 정리와 같은 규칙이다. 에디터 원천은 Initialize 때 Begin 뒤 이것만 부르고 Finish하지
-    // 않는다(세션 중에는 로더가 연 파일을 지우지 않는다 — 22.4절 5 "AS5d 세부"). 예:
+    // 지운다(못 지우면 경고 진단). Finish의 전체 쿠킹 정리와 같은 규칙이다. 에디터 원천은
+    // Initialize 때 Begin 뒤 이것만 부르고 Finish하지 않는다(세션 중에는 로더가 연 파일을 지우지
+    // 않는다 — 22.4절 5 "AS5d 세부"). 예:
     //   if (auto begun = publisher.Begin(lock); begun) {
     //   (void)publisher.RemoveUnreferenced(record); }
     // 오류: Begin 전·Finish 뒤 InvalidArgument, 열거 IO 오류, 할당 실패.
