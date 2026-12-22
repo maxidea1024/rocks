@@ -54,6 +54,14 @@ inline constexpr usize BenchRows = 3;
 inline constexpr usize BenchInstanceRows = 1;
 // 시험 엔진 값 Engine.DeltaTime이다.
 inline constexpr float BenchDeltaTime = 0.25f;
+// bool 참의 int 값이다.
+inline constexpr int32 VmTrue = -1;
+
+// 모듈 호출의 static bool 핀 이름과 저장 값이다(BenchModuleCall).
+struct BenchStaticBool {
+    StringView pin;
+    bool value = false;
+};
 
 // 저장소 Engine 폴더 아래 relative 파일 경로다(시험 소스 위치 기준). __FILE__가 뿌리 기준 상대
 // 경로면(-fmacro-prefix-map) 앞부분이 "Engine/"이 된다(작업 디렉터리 = 저장소 뿌리).
@@ -308,17 +316,31 @@ private:
     Array<Array<PlumeCompileVariable>> variables_;
 };
 
-// 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀 없음 — 연결하지 않은 모듈 입력은
-// 즉시 상수 Constants.<이미터>.<name>.<입력>이다).
+// 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀은 statics의 static bool 핀만 —
+// 저장 값을 넣는다. 연결하지 않은 모듈 입력은 즉시 상수 Constants.<이미터>.<name>.<입력>이다).
+//
+// 사용 예:
+//   BenchModuleCall(doc, "SpawnRate", BenchEntry(PlumeEngineScriptSpawnRateId),
+//                   {{"Use Spawn Probability", true}});
 inline Guid BenchModuleCall(plume_compiler_test::ScriptDoc& doc, StringView name,
-                            const PlumeEngineScriptEntry& entry) noexcept {
+                            const PlumeEngineScriptEntry& entry,
+                            std::initializer_list<BenchStaticBool> statics = {}) noexcept {
     PlumeCallNodeProperties properties(doc.env.allocator);
     properties.name = doc.env.Intern(name);
     properties.script = entry.id;
     properties.scriptVersion = entry.versionId;
     doc.env.Pins(properties.inputs, {{"Source", "parameterMap"}});
+    for (const BenchStaticBool& input : statics) {
+        doc.env.Pins(properties.inputs, {{input.pin, "bool", true}});
+    }
+
     doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
-    return doc.Add(PlumeNodeKind::Call, properties);
+    const Guid call = doc.Add(PlumeNodeKind::Call, properties);
+    for (const BenchStaticBool& input : statics) {
+        doc.SetValue(call, input.pin, plume_compiler_test::IntBytes({input.value ? VmTrue : 0}));
+    }
+
+    return call;
 }
 
 // 단계 맵 사슬이다: 노드를 차례로 잇고 마지막 맵을 출력 노드에 넣는다.
@@ -733,6 +755,41 @@ void BenchFrames(const PlumeCompiledSystemData& data, const Values& values, usiz
                  const Prepare& prepare, const Visit& visit) noexcept {
     BenchFrames(
         data, values, frames, prepare, [](plume_compiler_test::VmRun&, usize) noexcept {}, visit);
+}
+
+// 시스템 여러 프레임 실행이다(06.12.23-EmitterSpawnModules.ko.md "시스템 여러 프레임 bench"):
+// 시스템 생성을 한 번 돌리고 시스템 갱신을 frames번 돈다. 프레임마다 앞 실행의 인스턴스 행을 새
+// 갱신 실행의 입력으로 옮기고(VmRunCarry) prepare(frame, 실행)를 불러 그 프레임 입력 열과 값 함수가
+// 읽는 프레임 값을 고친 뒤, values로 uniform을 채워 돌리고 visit(frame, 실행)을 부른다(frame은
+// 0부터). 입자 단계는 돌리지 않는다(생성 수 소비는 PU5 런타임). values는 DataRunFill 값
+// 함수다(시스템 생성은 prepare 전 값으로 채운다). 짝·홀 프레임이 실행 둘을 번갈아 다시 쓰므로
+// 시스템 갱신이 인스턴스 열을 모두 써야 한다(아니면 Need로 멈춘다 — 쓰지 않은 열은 두 프레임 앞
+// 값이 남는다).
+//
+// 사용 예:
+//   usize current = 0;
+//   BenchSystemFrames(compiled.data, values, 5, [&](usize frame, VmRun&) { current = frame; },
+//                     [&](usize frame, VmRun& run) { ... run.OutInt("A.Info", 0, 0) ... });
+template <typename Values, typename Prepare, typename Visit>
+void BenchSystemFrames(const PlumeCompiledSystemData& data, const Values& values, usize frames,
+                       const Prepare& prepare, const Visit& visit) noexcept {
+    plume_compiler_test::DataRun spawn(data.systemSpawn, data.instanceLayout, BenchInstanceRows);
+    plume_compiler_test::DataRunFill(spawn, data, nullptr, values);
+    spawn.Execute();
+    plume_compiler_test::DataRun even(data.systemUpdate, data.instanceLayout, BenchInstanceRows);
+    plume_compiler_test::DataRun odd(data.systemUpdate, data.instanceLayout, BenchInstanceRows);
+    plume_compiler_test::Need(BenchWritesEveryColumn(even, data.instanceLayout),
+                              "bench system update leaves an instance column unwritten");
+    plume_compiler_test::VmRun* previous = &spawn;
+    for (usize frame = 0; frame < frames; ++frame) {
+        plume_compiler_test::DataRun& run = frame % 2 == 0 ? even : odd;
+        plume_compiler_test::VmRunCarry(*previous, run, data.instanceLayout, BenchInstanceRows);
+        prepare(frame, static_cast<plume_compiler_test::VmRun&>(run));
+        plume_compiler_test::DataRunFill(run, data, nullptr, values);
+        run.Execute();
+        visit(frame, static_cast<plume_compiler_test::VmRun&>(run));
+        previous = &run;
+    }
 }
 
 } // namespace rocks::plume_cook_test

@@ -8,7 +8,8 @@ static pins (MapGet output through a reroute, Op all-static and partly static), 
 NiagaraNodeOutputTag (properties, input pins in order without AddPin, map pins Source·Dest, literal
 defaults, unknown severity), and Op generic numeric pins fed by an enum (PU4f3c — PUD119: a linked pin stays generic
 numeric even through a reroute, only the enum literal pin is typed), and the reader's Base text history DevNotes
-string (06.12.21 PU4f4a — FortniteMainBranch version 260). Exit code 1 when a check fails.
+string (06.12.21 PU4f4a — FortniteMainBranch version 260), and the UE int default parse, UsageSelector and the
+SpawnInfo struct zero default (06.12.23 PU4f5b). Exit code 1 when a check fails.
 """
 
 import base64
@@ -21,9 +22,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[1] / "Engine"
 sys.path.insert(0, str(HERE))
-from ue2plume import NAMESPACE, ZERO_GUID, ConvertError, convert  # noqa: E402
+from ue2plume import NAMESPACE, ZERO_GUID, ConvertError, convert, parse_int_default  # noqa: E402
 
 FLOAT = "/Script/Niagara.NiagaraFloat"
+SPAWN_INFO = "/Script/Niagara.NiagaraSpawnInfo"
 BOOL = "/Script/Niagara.NiagaraBool"
 INT = "/Script/Niagara.NiagaraInt32"
 MAP = "/Script/Niagara.NiagaraParameterMap"
@@ -278,8 +280,61 @@ def test_text_dev_notes():
             and old["text"] == "NiagaraFloat" and "devNotes" not in old and without_notes.i32() == -1)
 
 
+def int_default_fails(text):
+    try:
+        parse_int_default(text)
+    except ConvertError:
+        return True
+    return False
+
+
+# UE FLexTryParseStringTest(Core StringTest.cpp)의 int32 경우를 그대로 옮긴 것이다: 성공하는 글과 값, 실패하는 글.
+UE_INT_PARSED = (
+    ("1", 1), ("1.0", 1), ("3.1", 3), ("0.5", 0), ("1.", 1), ("0", 0), ("0.0", 0), ("0.", 0), ("1.0e+10", 1),
+    ("6.0e-10", 6), ("0.0e+10", 0), ("0.0e-10", 0), ("3e+10", 3), ("4e-10", 4), ("   2.5   ", 2), ("\t3.0\t", 3),
+    ("4.0   \t", 4), ("\r\n5.25", 5), (" 6 . 2 ", 6), (" 56 . 2 ", 56), (" 5 6 . 2 ", 5))
+UE_INT_FAILED = (".0", "inf", "nan", "nan(ind)", "nananananananana", "nan(ind)!", "infinity", ".", "")
+
+
+def test_int_default():
+    # UE LexTryParseString(int32)처럼 Atoi로 읽는다(Spawn Rate의 "0.000000" — 06.12.23 PU4f5b). 0 결과는 앞 부호·공백
+    # 뒤 '.'·공백 앞에 '0'이 있어야 성공이다. 공백은 C iswspace 여섯 글자(\v·\f 포함)이고 숫자는 ASCII만이다. UE가
+    # 실패로 보는 글과 int 범위 밖은 ConvertError다.
+    return (all(parse_int_default(text) == value for text, value in UE_INT_PARSED)
+            and all(int_default_fails(text) for text in UE_INT_FAILED)
+            and parse_int_default("0.000000") == 0 and parse_int_default(" -7") == -7
+            and parse_int_default("+0") == 0 and parse_int_default("-0") == 0 and parse_int_default("12abc") == 12
+            and parse_int_default("\v0") == 0 and parse_int_default("\f7") == 7
+            and parse_int_default("2147483647") == 2147483647
+            and all(int_default_fails(text) for text in (
+                "abc", ".5", "-", "\u0660", "2147483648", "-2147483649")))
+
+
+def usage_selector(info_default=""):
+    props = {"OutputVars": [{"name": "Info", "type": type_ref(SPAWN_INFO)}]}
+    pins = [pin("Info if Particle", "in", SPAWN_INFO, "Struct", default=info_default),
+            pin("Info if Emitter", "in", SPAWN_INFO, "Struct"), pin("Info if System", "in", SPAWN_INFO, "Struct"),
+            pin("Info", "out", SPAWN_INFO, "Struct")]
+    return node("NiagaraNodeUsageSelector", "Usage", pins, props)
+
+
+def test_usage_selector_struct():
+    # UsageSelector는 Plume.UsageSelect로 옮기고, 연결 없는 SpawnInfo 핀의 빈 기본값은 구조체 크기(16 byte)의 0이다
+    # (06.12.23 PU4f5b). 구조체 핀 기본값 글은 꼴이 정해지지 않아 ConvertError다.
+    selector = find(run([usage_selector()]), "Usage")
+    defaults = selector["inputDefaults"]
+    zero = base64.b64encode(b"\0" * 16).decode("ascii")
+    return (selector["type"] == "Plume.UsageSelect"
+            and selector["properties"]["value"]["outputs"] == [
+                {"name": "Info", "type": "PlumeSpawnInfo", "isStatic": False}]
+            and set(defaults) == {"Info if Particle", "Info if Emitter", "Info if System"}
+            and all(item["value"]["value"] == zero for item in defaults.values())
+            and raises([usage_selector("(Count=1)")], "struct default '(Count=1)' for PlumeSpawnInfo"))
+
+
 TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
-         test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes]
+         test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
+         test_usage_selector_struct]
 
 
 def main():
