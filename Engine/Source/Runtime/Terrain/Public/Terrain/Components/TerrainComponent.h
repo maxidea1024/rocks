@@ -206,7 +206,8 @@ public:
     // 그리는 런타임 머티리얼이다(UE GetMaterialInstanceDynamic). index는 원본 머티리얼 목록
     // (TerrainCombinations::sources)의 번호이고, LOD 머티리얼을 따로 두지 않았으면 0 하나다. 주인의
     // useDynamicMaterialInstance가 꺼졌거나 그리지 않거나 번호가 밖이면 null이다. 이 번호에 직접
-    // 넣은 값은 조합이나 텍스처가 바뀌어 새로 만들면 사라진다. 남아야 할 값은
+    // 넣은 값은 instance를 새로 만들면 사라진다(조합·텍스처 변경, 숨기기, 마커 끄기, proxy 값
+    // 지우기, 값을 넣지 못한 뒤의 복구). 남아야 할 값은
     // TerrainProxy::SetTerrainMaterialScalarParameterValue 등으로 준다.
     RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
 
@@ -214,6 +215,10 @@ public:
     // 바뀌기 전의 번호다. 그 번호까지 넣은 상태가 아니거나 넣지 못하면 모두 다시 보낸다.
     void ApplyMaterialParameter(const TerrainMaterialParameterValue& value, uint64 previousRevision,
                                 uint64 revision) noexcept;
+
+    // 그리고 있는 머티리얼이 proxy 값의 revision번까지 넣은 상태가 아니면 다시
+    // 보낸다(TerrainProxy가 부른다). 보내야 하는데 앞서 실패한 component도 다시 보낸다.
+    void SyncMaterialParameters(uint64 revision) noexcept;
 
     // UE ULandscapeComponent::CalcBounds다: 로컬 상자를 옮긴 뒤 world Z를 component 값과 proxy 값의
     // 합만큼 넓힌다. 렌더 자료가 있으면 그 상자, 없으면 cachedLocalBox다.
@@ -275,6 +280,8 @@ protected:
     void OnTransformUpdated() noexcept override;
 
 private:
+    // 연결 번호가 connectionSerial일 때 보낼 조건인지다(연결, heightmap, 가시성).
+    bool WantsRenderValues(uint64 connectionSerial) const noexcept;
     // 지금 값을 보낸다(보내지 않을 조건이면 뺀다). 실패하면 빼고 Error를 남긴다.
     void SendRenderValues() noexcept;
     // 추가하거나 값을 바꾼다. 실패하면 새로 잡은 것만 되돌린다(보낸 상태는 부른 쪽이 뺀다).

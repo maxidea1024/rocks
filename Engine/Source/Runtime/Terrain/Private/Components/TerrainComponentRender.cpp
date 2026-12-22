@@ -379,13 +379,9 @@ RuntimeMaterialId TerrainComponent::RuntimeMaterial(int32 index) const noexcept 
 
 void TerrainComponent::ApplyMaterialParameter(const TerrainMaterialParameterValue& value,
                                               uint64 previousRevision, uint64 revision) noexcept {
-    // 보내지 않은 component는 보낼 때 모든 값을 넣는다.
-    if (!renderState_.IsSent()) {
-        return;
-    }
-
     RenderMaterialScene* scene = GetWorld().GetRenderMaterialScene();
-    bool applied = scene != nullptr && renderState_.materialParameterRevision == previousRevision;
+    bool applied = scene != nullptr && renderState_.IsSent() &&
+                   renderState_.materialParameterRevision == previousRevision;
     for (usize index = 0; applied && index < renderState_.materials.Size(); ++index) {
         const RuntimeMaterialId material = renderState_.materials[index].material;
         applied = material.IsNull() || terrain::SetMaterialParameter(*scene, material, value);
@@ -396,8 +392,24 @@ void TerrainComponent::ApplyMaterialParameter(const TerrainMaterialParameterValu
         return;
     }
 
-    // 번호가 어긋나 있으므로 instance를 새로 만든다.
-    ResendRenderValues();
+    SyncMaterialParameters(revision);
+}
+
+void TerrainComponent::SyncMaterialParameters(uint64 revision) noexcept {
+    if (renderState_.IsSent()) {
+        // 번호가 어긋나 있으면 instance를 새로 만든다.
+        if (renderState_.materialParameterRevision != revision) {
+            ResendRenderValues();
+        }
+
+        return;
+    }
+
+    // 보내지 않은 component는 보낼 때 모든 값을 넣는다. 보내야 하는데 앞서 실패했으면 다시 보낸다.
+    const RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
+    if (WantsRenderValues(scene != nullptr ? scene->ConnectionSerial() : 0)) {
+        ResendRenderValues();
+    }
 }
 
 ComponentBounds TerrainComponent::CalcBounds(const Transform& world) const noexcept {
@@ -449,12 +461,16 @@ void TerrainComponent::OnTransformUpdated() noexcept {
     ResendRenderValues();
 }
 
+bool TerrainComponent::WantsRenderValues(uint64 connectionSerial) const noexcept {
+    // 숨은 component는 숨은 그림자 caster(castHiddenShadow)일 때만 보낸다(MeshComponent와 같다).
+    const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
+    return connectionSerial != 0 && heightmapSlot_.heightmap && (IsVisible() || hiddenCaster);
+}
+
 void TerrainComponent::SendRenderValues() noexcept {
     RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
     const uint64 serial = scene != nullptr ? scene->ConnectionSerial() : 0;
-    // 숨은 component는 숨은 그림자 caster(castHiddenShadow)일 때만 보낸다(MeshComponent와 같다).
-    const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
-    if (serial == 0 || !heightmapSlot_.heightmap || !(IsVisible() || hiddenCaster)) {
+    if (!WantsRenderValues(serial)) {
         RemoveRenderValues();
         return;
     }

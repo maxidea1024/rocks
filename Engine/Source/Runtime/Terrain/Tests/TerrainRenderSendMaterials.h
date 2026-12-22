@@ -1,7 +1,8 @@
 #pragma once
 
 // 지형 렌더 송신 시험의 가짜 머티리얼 접점과 파생 에셋 창구다(Docs/Design/Terrain 14.7.2절):
-// 런타임 머티리얼마다 부모, 사용자 수, 넣은 값을 기억한다.
+// 런타임 머티리얼마다 부모, 사용자 수, 넣은 값을 기억한다. 실제 접점처럼 이름의 종류가 맞지 않는
+// 값은 넣지 않고 성공한다. 이름의 종류는 그 머티리얼에 처음 넣은 값의 종류다.
 #include <AssetRuntime/DerivedAsset.h>
 #include <AssetRuntime/DerivedAssetRecipes.h>
 #include <Core/Math/Color.h>
@@ -110,9 +111,16 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        return material != nullptr
-                   ? Put(material->vectors, material->vectorCount, VectorValue{parameter, value})
-                   : Result<void>::Failure(ErrorCode::NotFound);
+        if (material == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (Has(material->scalars, material->scalarCount, parameter) ||
+            Has(material->assets, material->assetCount, parameter)) {
+            return Result<void>::Success();
+        }
+
+        return Put(material->vectors, material->vectorCount, VectorValue{parameter, value});
     }
 
     Result<void> SetInsertedTexture(RuntimeMaterialId id, Name parameter, SlotHandle texture,
@@ -144,18 +152,32 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        return material != nullptr
-                   ? Put(material->scalars, material->scalarCount, ScalarValue{parameter, value})
-                   : Result<void>::Failure(ErrorCode::NotFound);
+        if (material == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (Has(material->vectors, material->vectorCount, parameter) ||
+            Has(material->assets, material->assetCount, parameter)) {
+            return Result<void>::Success();
+        }
+
+        return Put(material->scalars, material->scalarCount, ScalarValue{parameter, value});
     }
 
     Result<void> SetTexture(RuntimeMaterialId id, Name parameter, AssetId texture,
                             RuntimeMaterialMissing missing) noexcept override {
         CHECK(missing == RuntimeMaterialMissing::Ignore);
         Material* material = Edit(id);
-        return material != nullptr
-                   ? Put(material->assets, material->assetCount, AssetValue{parameter, texture})
-                   : Result<void>::Failure(ErrorCode::NotFound);
+        if (material == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (Has(material->scalars, material->scalarCount, parameter) ||
+            Has(material->vectors, material->vectorCount, parameter)) {
+            return Result<void>::Success();
+        }
+
+        return Put(material->assets, material->assetCount, AssetValue{parameter, texture});
     }
 
     // 지형 송신이 쓰지 않는 함수들이다.
@@ -231,6 +253,17 @@ public:
 private:
     Material* Edit(RuntimeMaterialId id) noexcept {
         return const_cast<Material*>(Find(id));
+    }
+
+    template <class Value>
+    static bool Has(const Value (&values)[MaxValues], usize count, Name parameter) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (values[index].parameter == parameter) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 같은 이름의 값을 바꾸거나 새로 적는다.

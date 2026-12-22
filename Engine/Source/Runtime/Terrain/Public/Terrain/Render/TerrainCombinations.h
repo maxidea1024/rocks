@@ -41,6 +41,10 @@ struct TerrainCombinations {
     // 모든 원본이 함께 쓰는 레시피 값이다(EncodeTerrainMaterialCombination의 글).
     String layers;
 
+    // 구멍을 칠했지만 구멍 머티리얼이 없어 원본에 구멍을 뚫어야 하는지다. 참이면 원본에 따라 뚫리지
+    // 않을 수 있다(14.7.1절).
+    bool masksHoles = false;
+
     // 모두 새로 채운다. names는 배치의 layerName이 든 pool이다. 이름이 빈 배치는 뺀다. 오류:
     // subsectionSizeQuads가 TerrainSizing 값이 아니거나 배치의 텍스처 번호가 음수 InvalidArgument,
     // 이름을 읽을 수 없으면 NamePool::Acquire의 오류, 할당 실패(모두 비운 상태로 남는다).

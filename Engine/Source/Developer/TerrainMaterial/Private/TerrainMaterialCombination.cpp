@@ -9,19 +9,17 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
-#include <Material/Material.generated.h>
-#include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <MaterialCook/MaterialReferenceSync.h>
-#include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
+#include <TerrainMaterial/TerrainMaterialHoles.h>
 
 namespace rocks {
 
@@ -59,34 +57,21 @@ Result<void> UseOnlyTerrainVertexInput(NamePool& names,
 // 않으므로 그대로 둔다.
 Result<void> MaskOpaqueParent(const DerivedAssetBuildContext& context,
                               material::MaterialTraitOverrides& traits) noexcept {
-    ObjectRegistry& registry = context.packages.Registry();
-    const ObjectAccessContext access = context.packages.Access();
-    MaterialStaticVariantInputs inputs(context.allocator);
-    if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, context.asset, inputs);
-        !resolved) {
-        return resolved;
+    auto masking = ResolveTerrainHoleMasking(context.packages.Registry(), context.packages.Access(),
+                                             context.source);
+    if (!masking) {
+        return Result<void>::Failure(masking.Error());
     }
 
-    if (inputs.traits.blendMode != BlendMode::Opaque) {
-        return Result<void>::Success();
-    }
-
-    // 합친 traits는 엔진 기본 표시를 끄므로 루트에서 읽는다.
-    auto borrow = registry.Resolve<Material>(access, inputs.root);
-    auto root = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
-    if (!root) {
-        return Result<void>::Failure(root.Error());
-    }
-
-    if (root.Value()->traits.engineDefaultMaterial) {
+    if (masking.Value() == TerrainHoleMasking::Impossible) {
         Log::Warning(LogTerrainMaterial,
                      "Terrain material {Source} has no hole material and is based on the engine "
                      "default material; painted holes stay visible",
                      context.recipe.source);
-        return Result<void>::Success();
+    } else if (masking.Value() == TerrainHoleMasking::OverrideToMasked) {
+        traits.blendMode = BlendMode::Masked;
     }
 
-    traits.blendMode = BlendMode::Masked;
     return Result<void>::Success();
 }
 

@@ -544,6 +544,7 @@ void TerrainEditorMerge::ProcessRenderData() noexcept {
     // 처리는 새 예약을 만들지 않으므로 먼저 맞춘다. 실패로 되돌린 예약은 번호를 올리지 않아
     // 프레임마다 되풀이하지 않는다.
     renderedSerial_ = subsystem->RenderRequestSerial();
+    ++renderProcessCount_;
     processing_ = true;
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const Guid guid = subsystem->InfoAt(index).TerrainGuid();

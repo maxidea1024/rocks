@@ -88,6 +88,7 @@ Result<void> TerrainCombinations::Build(const TerrainCombinationSource& source,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    masksHoles = false;
     const bool holes = source.HasHoles();
     const AssetId holeMaterial = !source.componentHoleMaterial.IsNull()
                                      ? source.componentHoleMaterial
@@ -101,14 +102,15 @@ Result<void> TerrainCombinations::Build(const TerrainCombinationSource& source,
                              ? sources.Build(single, TerrainLodMaterialSource{}, lodCount)
                              : sources.Build(source.component, source.proxy, lodCount);
     if (built) {
-        built = EncodeCombinationAllocations(source.allocations, names, holes && !usesHoleMaterial,
-                                             layers);
+        masksHoles = holes && !usesHoleMaterial;
+        built = EncodeCombinationAllocations(source.allocations, names, masksHoles, layers);
     }
 
     if (!built) {
         sources.materials.Clear();
         sources.lodToMaterial.Clear();
         layers.Clear();
+        masksHoles = false;
     }
 
     return built;

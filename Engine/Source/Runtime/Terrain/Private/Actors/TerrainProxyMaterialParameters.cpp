@@ -63,21 +63,31 @@ TerrainProxy::SetMaterialParameter(const TerrainMaterialParameterValue& value) n
         }
     }
 
-    if (stored != nullptr) {
-        if (HasSameMaterialParameterValue(*stored, value)) {
-            return Result<void>::Success();
+    // 이름의 종류가 바뀌면 그리고 있는 instance에는 넣지 않는다. 머티리얼이 새 종류를 받지 않으면
+    // 앞 값이 그대로 남기 때문이다.
+    const bool sameKind = stored == nullptr || stored->kind == value.kind;
+    const bool sameValue = stored != nullptr && HasSameMaterialParameterValue(*stored, value);
+    const uint64 previous = materialParameterRevision_;
+    if (stored == nullptr) {
+        if (auto added = materialParameters_.TryPushBack(value); !added) {
+            return added;
         }
-
+    } else {
         *stored = value;
-    } else if (auto added = materialParameters_.TryPushBack(value); !added) {
-        return added;
     }
 
-    const uint64 previous = materialParameterRevision_++;
+    if (!sameValue) {
+        ++materialParameterRevision_;
+    }
+
     World& world = GetWorld();
     for (const ObjectHandle component : components) {
         (void)world.With<TerrainComponent>(component, [&](TerrainComponent& target) noexcept {
-            target.ApplyMaterialParameter(value, previous, materialParameterRevision_);
+            if (sameKind && !sameValue) {
+                target.ApplyMaterialParameter(value, previous, materialParameterRevision_);
+            } else {
+                target.SyncMaterialParameters(materialParameterRevision_);
+            }
         });
     }
 

@@ -231,6 +231,12 @@ public:
         return deferredPending_;
     }
 
+    // 렌더 자료를 처리한 횟수다. 달라졌으면 배치나 component가 바뀌었을 수 있다
+    // (TerrainEditorHoleCheck::Tick).
+    uint64 RenderProcessCount() const noexcept {
+        return renderProcessCount_;
+    }
+
     // EditObserver다. OnBeforeEdit는 아무것도 하지 않는다.
     void OnBeforeEdit(const EditBatch& batch) noexcept override;
     void OnAfterEdit(const EditBatch& batch) noexcept override;
@@ -359,6 +365,7 @@ private:
     // 마지막에 처리한 렌더 예약 번호다(TerrainWorldSubsystem::RenderRequestSerial). 달 때 0이라
     // 이미 있던 예약도 첫 Tick이 처리한다.
     uint64 renderedSerial_ = 0;
+    uint64 renderProcessCount_ = 0;
     // 끄는 동안 처리가 미룬 필드 쓰기의 예약이 남았다.
     bool deferredPending_ = false;
     // 끄는 동안 처리가 실패해 그 끄는 상태 동안 멈췄다.

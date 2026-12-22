@@ -12,6 +12,7 @@
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <Platform/Fatal.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <World/World.h>
@@ -19,7 +20,7 @@
 namespace rocks {
 
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
-    : services_(services), paintLayers_(services), collision_(services),
+    : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       entries_(TerrainAllocator()) {
 }
 
@@ -45,6 +46,11 @@ TerrainEditorWorldService::Register(ModuleLease lease) noexcept {
 TerrainEditorMerge* TerrainEditorWorldService::Find(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].merge.Get() : nullptr;
+}
+
+TerrainEditorHoleCheck* TerrainEditorWorldService::FindHoleCheck(const World& world) noexcept {
+    const usize index = IndexOf(world);
+    return index < entries_.Size() ? entries_[index].holes.Get() : nullptr;
 }
 
 usize TerrainEditorWorldService::IndexOf(const World& world) const noexcept {
@@ -82,16 +88,32 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(made.Error());
     }
 
+    auto holes = UniquePtr<TerrainEditorHoleCheck>::TryMake(TerrainAllocator(), world, history,
+                                                            self.holeMaterials_);
+    if (!holes) {
+        Log::Error(LogTerrainEditor, "The terrain hole check could not be made: {Error}",
+                   ErrorCodeName(holes.Error()));
+        return Result<void>::Failure(holes.Error());
+    }
+
     Entry entry;
     entry.world = &world;
     entry.merge = Move(made.Value());
+    entry.holes = Move(holes.Value());
     if (auto pushed = self.entries_.TryPushBack(Move(entry)); !pushed) {
         platform::Fatal("A reserved terrain merge processor entry could not be added");
     }
 
     // Attach가 실패 원인을 Error로 남긴다. 테이블에서 빼고 그 오류를 돌려준다 — 병합 없이 여는
     // 대체는 하지 않는다(그 레벨 열기가 실패한다).
-    if (auto attached = self.entries_[self.entries_.Size() - 1].merge->Attach(); !attached) {
+    // 빼면서 부서지는 처리기가 스스로 뗀다.
+    Entry& added = self.entries_[self.entries_.Size() - 1];
+    auto attached = added.merge->Attach();
+    if (attached) {
+        attached = added.holes->Attach();
+    }
+
+    if (!attached) {
         if (auto removed = self.entries_.TryPopBack(); !removed) {
             platform::Fatal("A terrain merge processor entry could not be removed");
         }
@@ -123,6 +145,7 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
         return;
     }
 
+    self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
         platform::Fatal("A terrain merge processor entry could not be removed");
@@ -147,12 +170,24 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
         merge->ReservePaintLayersChanged(packages);
         merge->ReservePhysicalMaterialsChanged(packages);
     }
+
+    // 지형 머티리얼의 부모가 바뀌었을 수도 있어 packages로 거르지 않는다.
+    if (TerrainEditorHoleCheck* holes = self.FindHoleCheck(world)) {
+        holes->ReserveCheck();
+    }
 }
 
 void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
-    if (TerrainEditorMerge* merge = self.Find(world)) {
-        merge->Tick();
+    const usize index = self.IndexOf(world);
+    if (index == self.entries_.Size()) {
+        return;
+    }
+
+    const Entry& entry = self.entries_[index];
+    entry.merge->Tick();
+    if (entry.holes->Tick(entry.merge->RenderProcessCount())) {
+        (void)self.onInvisibleHoles_.ExecuteIfBound();
     }
 }
 

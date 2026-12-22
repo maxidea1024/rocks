@@ -14,6 +14,7 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
+#include <TerrainMaterial/TerrainMaterialHoles.h>
 #include <TerrainMaterial/TerrainMaterialNodes.h>
 
 // 지형 조합 생성기의 시험이다(Docs/Design/Terrain 14.5.1절): 레시피 값의 검사, 색인 항목과 실제
@@ -313,6 +314,65 @@ TEST(TerrainMaterialCombination_MasksOpaqueSources) {
     (void)logs.Pump();
     CHECK(warnings.count == 2);
     REQUIRE(setRoot(BlendMode::Opaque, false));
+}
+
+// 에디터의 알림도 생성기와 같은 판단을 쓴다. 루트 머티리얼과 instance를 모두 받는다.
+TEST(TerrainMaterialCombination_ResolvesHoleMasking) {
+    CombinationScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = scene.set.Registry();
+    REQUIRE(scene.set.Open(asset_test::FixedId(CombinationParentId)));
+    const ObjectHandle root = editor_set_test::RepresentativeOf(scene.set, MaterialIdValue);
+    const ObjectHandle parent = editor_set_test::RepresentativeOf(scene.set, CombinationParentId);
+    REQUIRE(!root.IsNull() && !parent.IsNull());
+    const struct {
+        BlendMode rootMode;
+        bool engineDefault;
+        Optional<BlendMode> parentMode;
+        TerrainHoleMasking ofRoot;
+        TerrainHoleMasking ofParent;
+    } cases[] = {
+        {BlendMode::Opaque,
+         false,
+         {},
+         TerrainHoleMasking::OverrideToMasked,
+         TerrainHoleMasking::OverrideToMasked},
+        {BlendMode::Opaque, false, BlendMode::Masked, TerrainHoleMasking::OverrideToMasked,
+         TerrainHoleMasking::Unchanged},
+        {BlendMode::Masked, false, BlendMode::Opaque, TerrainHoleMasking::Unchanged,
+         TerrainHoleMasking::OverrideToMasked},
+        {BlendMode::Opaque,
+         true,
+         {},
+         TerrainHoleMasking::Impossible,
+         TerrainHoleMasking::Impossible},
+        {BlendMode::Opaque, true, BlendMode::Masked, TerrainHoleMasking::Impossible,
+         TerrainHoleMasking::Unchanged},
+    };
+    for (const auto& item : cases) {
+        REQUIRE(asset_test::WithBorrow<Material>(registry, root, [&](Material& value) noexcept {
+            value.traits.blendMode = item.rootMode;
+            value.traits.engineDefaultMaterial = item.engineDefault;
+            return true;
+        }));
+        REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+            registry, parent, [&](MaterialInstance& value) noexcept {
+                value.traitOverrides.blendMode = item.parentMode;
+                return true;
+            }));
+        auto ofRoot = ResolveTerrainHoleMasking(registry, scene.set.Access(), root);
+        auto ofParent = ResolveTerrainHoleMasking(registry, scene.set.Access(), parent);
+        REQUIRE(ofRoot && ofParent);
+        CHECK(ofRoot.Value() == item.ofRoot);
+        CHECK(ofParent.Value() == item.ofParent);
+    }
+
+    CHECK(ResolveTerrainHoleMasking(registry, scene.set.Access(), ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(scene.set.Open(asset_test::FixedId(BrickIdValue)));
+    const ObjectHandle brick = editor_set_test::RepresentativeOf(scene.set, BrickIdValue);
+    CHECK(ResolveTerrainHoleMasking(registry, scene.set.Access(), brick).Error() ==
+          ErrorCode::TypeMismatch);
 }
 
 // 원본이 머티리얼이 아니면 TypeMismatch다.

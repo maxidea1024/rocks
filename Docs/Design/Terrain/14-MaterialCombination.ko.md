@@ -629,14 +629,14 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - **끔.** 마커가 꺼져 있으면 값을 받지 않고 `Unsupported`다. UE는 아무 말 없이 무시한다.
 - **값의 자리.** proxy가 이름마다 값 하나를 갖는다. 같은 이름을 다시 주면 종류가 달라도 바꾼다. 저장하지 않고, undo에 기록하지 않고, Tryout 복제에 넣지 않는다(UE MID와 같다). UE는 값을 MID에만 두어 나중에 만든 component(다시 등록, 새 조합)가 값을 잃는다. Rocks는 instance를 만들 때마다 다시 넣는다.
 - **순서.** component 값(`Heightmap`, `Weightmap<i>`, `LayerMask_<이름>`) 다음에 넣는다. 그 이름을 주면 그림이 틀어지지만 막지 않는다(UE와 같다).
-- **번호.** proxy는 값이 바뀔 때마다 번호를 올린다. component의 보낸 상태는 넣은 번호를 적는다. 이미 그리는 component에는 바뀐 값 하나만 넣고 번호를 맞춘다. 넣지 못했으면 번호가 어긋난 채로 두고 다시 보낸다. 다시 보내기는 번호가 다르면 instance를 새로 만든다. 마커가 꺼져 있으면 번호를 0으로 본다. 그래서 마커를 켜고 끄는 것과 값 지우기도 같은 길로 처리된다.
-- **실패.** 값 목록에 넣지 못하면 아무것도 바뀌지 않는다. 목록에 넣은 뒤에는 성공이다. 어느 component가 그 값을 받지 못하면 위 규칙대로 다시 보내고, 그것도 실패하면 보내기의 Error가 남는다.
+- **번호.** proxy는 값이 바뀔 때마다 번호를 올린다. component의 보낸 상태는 넣은 번호를 적는다. 이미 그리는 component에는 바뀐 값 하나만 넣고 번호를 맞춘다. 넣지 못했으면 번호가 어긋난 채로 두고 다시 보낸다. 다시 보내기는 번호가 다르면 instance를 새로 만든다. 이름의 종류가 바뀌면 그리고 있는 instance에 넣지 않고 바로 새로 만든다(머티리얼이 새 종류를 받지 않으면 앞 값이 남는다). 같은 값을 다시 주어도 번호가 어긋난 component는 다시 보낸다. 마커가 꺼져 있으면 번호를 0으로 본다. 그래서 마커를 켜고 끄는 것과 값 지우기도 같은 길로 처리된다.
+- **실패.** 값 목록에 넣지 못하면 아무것도 바뀌지 않는다. 목록에 넣은 뒤에는 성공이다. 어느 component가 그 값을 받지 못하면 위 규칙대로 다시 보내고, 그것도 실패하면 보내기의 Error가 남고 그 component가 빠진다. 빠진 component는 다음 값 주기(같은 값 포함)가 다시 보낸다.
 - **`RuntimeMaterial(index)`.** 원본 머티리얼 목록의 번호다. 마커가 꺼졌거나 그리지 않거나 번호가 밖이면 null이다. 받은 번호에 직접 넣은 값은 조합이나 텍스처가 바뀌면 사라진다. 남아야 할 값은 proxy에 준다.
 
 **TN5f2 — 뚫리지 않는 구멍의 알림.** 구멍을 칠했는데 구멍 머티리얼이 없고 지형 머티리얼이 엔진 기본(비어 있음 포함)이거나 그것을 부모로 하는 Opaque 머티리얼이면 구멍이 보이지 않는다(14.7.1절 테이블의 마지막 줄). UE는 조합을 만들 때 알림 하나를 5초 띄운다(`LandscapeEdit.cpp:589–607`).
 
-- **판단.** 생성기가 쓰는 판단(`MaskOpaqueParent`)을 함수로 떼어 생성기와 에디터가 함께 쓴다. 원본이 null이면 머티리얼을 열지 않고 보이지 않는 것으로 본다. 에디터는 편집 중인 패키지에서 원본을 읽는다.
-- **때.** 렌더 자료를 처리한 뒤와, 지형 proxy나 component를 편집·취소·undo한 뒤의 Tick이다. 머티리얼 에셋이 바뀐 알림(`packagesChanged`) 뒤에도 본다. 끄는 동안에는 보지 않는다.
+- **판단.** 생성기가 쓰는 판단을 `ResolveTerrainHoleMasking`(`TerrainMaterial/TerrainMaterialHoles.h`)으로 떼어 생성기와 에디터가 함께 쓴다. 원본이 null이면 머티리얼을 열지 않고 보이지 않는 것으로 본다. 에디터는 편집 중인 패키지에서 원본을 읽는다. LOD마다 머티리얼이 다르면 하나만 막혀도 보이지 않는 것으로 본다. 읽지 못한 머티리얼은 막힌 것으로 보지 않고 Warning을 한 번 남긴다.
+- **때.** 렌더 자료를 처리한 뒤와, 지형 proxy나 component를 편집·취소·undo한 뒤의 Tick이다. 머티리얼 에셋이 바뀐 알림(`packagesChanged`) 뒤에도 본다. 끄는 동안과 Transaction이 열린 동안에는 보지 않고 닫힌 뒤에 본다.
 - **한 번.** 보이지 않는 구멍이 새로 생긴 component가 있을 때만 알린다. component가 그 상태에서 벗어나면 잊는다. 알림이 떠 있는 동안에는 하나만 둔다(UE `ExistingNotification`).
 - **나누기.** 상태와 판단은 `TerrainEditorHoleCheck`(UI를 모른다)가 갖고, 알림은 모듈이 셸의 `EditorNotifications`로 띄운다. 문구는 UE와 같은 뜻이다: "Assign a regular, non-engine material to the terrain to see holes created with the visibility tool."
 
@@ -651,7 +651,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 | 항목 | 단언 |
 | --- | --- |
-| 값 API | 마커가 꺼지면 `Unsupported`, 켜면 모든 component의 모든 instance, 새로 등록한 component와 새 조합에도 적용, 같은 이름의 새 값, 종류 바꾸기, 지우기, 마커 끄고 켜기, 값만 바꾸면 instance를 다시 만들지 않음, 할당 실패 뒤 다음 보내기가 맞춤 |
+| 값 API | 마커가 꺼지면 `Unsupported`, 켜면 모든 component의 모든 instance, 새로 등록한 component와 새 조합에도 적용, 같은 이름의 새 값, 종류를 바꾸면 앞 종류의 값이 남지 않음, 빠져 있던 component에 같은 값, 지우기, 마커 끄고 켜기, 값만 바꾸면 instance를 다시 만들지 않음, 넣기 실패와 다시 보내기 실패 뒤 다음 값 주기가 맞춤 |
 | 공유 속성 | `useDynamicMaterialInstance`의 주인 → region 복사와 덮어쓰기 |
 | 알림 | null 머티리얼, 엔진 기본의 자식 instance, Masked 자식은 알리지 않음, 구멍 머티리얼을 주면 잊음, 다시 생기면 다시 알림, 끄는 동안 보지 않음 |
 | 장면 | 구멍 칸과 지형 칸의 픽셀 = 충돌 질의, 구멍 아래 바닥의 밝기 |

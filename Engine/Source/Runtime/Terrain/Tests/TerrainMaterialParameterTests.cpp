@@ -230,6 +230,15 @@ TEST(Terrain_MaterialParametersFollowTheFlag) {
     REQUIRE(scene.Drawn(1, 1) != nullptr);
     CHECK(scene.Drawn(1, 1)->vectorCount == 1);
 
+    // 가지고 있던 값을 그대로 다시 주어도 빠져 있던 component에 들어간다.
+    REQUIRE(setFlag(false));
+    CHECK(scene.AllPlain());
+    REQUIRE(scene.OnProxy([&](TerrainProxy& proxy) noexcept {
+        proxy.useDynamicMaterialInstance = true;
+        return proxy.SetTerrainMaterialScalarParameterValue(scene.wetness, ParameterWet);
+    }));
+    CHECK(scene.AllWet(ParameterWet));
+
     CHECK(scene
               .OnProxy([](TerrainProxy& proxy) noexcept {
                   return proxy.SetTerrainMaterialScalarParameterValue(Name{}, ParameterWet);
@@ -240,7 +249,8 @@ TEST(Terrain_MaterialParametersFollowTheFlag) {
 }
 
 // 한 머티리얼에 넣지 못하면 그 component의 머티리얼을 새로 만들어 모든 값을 맞춘다. 같은 이름에
-// 다른 종류를 주면 새로 만든 머티리얼에는 새 종류만 있다.
+// 다른 종류를 주면 바로 새 종류만 남는다. 다시 보내기까지 실패해 빠진 component는 같은 값을 다시
+// 주어도 돌아온다.
 TEST(Terrain_MaterialParametersRecoverFromFailures) {
     ParameterScene scene;
     REQUIRE(scene.Draw());
@@ -256,13 +266,30 @@ TEST(Terrain_MaterialParametersRecoverFromFailures) {
     REQUIRE(scene.OnProxy([&](TerrainProxy& proxy) noexcept {
         return proxy.SetTerrainMaterialVectorParameterValue(scene.wetness, LinearColor());
     }));
-    REQUIRE(scene.OnProxy([](TerrainProxy& proxy) noexcept {
-        proxy.terrainMaterial.asset = ParameterDetail;
-        return proxy.ResendRenderValues();
-    }));
-    REQUIRE(scene.Drawn(0, 0) != nullptr);
-    CHECK(scene.Drawn(0, 0)->scalarCount == 0 && scene.Drawn(0, 0)->vectorCount == 1);
+    for (usize component = 0; component < ParameterComponents; ++component) {
+        for (usize index = 0; index < ParameterMaterials; ++index) {
+            const SendFakeMaterials::Material* material = scene.Drawn(component, index);
+            REQUIRE(material != nullptr);
+            CHECK(material->scalarCount == 0 && material->vectorCount == 1);
+        }
+    }
+
+    REQUIRE(scene.SetWetness(ParameterWet));
+    CHECK(scene.AllWet(ParameterWet));
     CHECK(scene.rig.logs.Errors() == 0);
+
+    // 첫 component에 넣지 못하고 다시 보내기도 실패하면 그 component가 빠진다.
+    scene.rig.materials.failScalarCall = scene.rig.materials.scalarCalls + 1;
+    scene.rig.materials.failCreate = true;
+    REQUIRE(scene.SetWetness(ParameterWetter));
+    CHECK(scene.Drawn(0, 0) == nullptr && scene.Drawn(1, 0) != nullptr);
+    CHECK(scene.rig.logs.Errors() == 1);
+    scene.rig.materials.failCreate = false;
+    REQUIRE(scene.SetWetness(ParameterWetter));
+    REQUIRE(scene.rig.Tick());
+    CHECK(scene.AllWet(ParameterWetter));
+    CHECK(scene.rig.materials.LiveCount() == ParameterComponents * ParameterMaterials);
+    CHECK(scene.rig.logs.Errors() == 1);
     REQUIRE(scene.rig.GetWorld().Shutdown());
 }
 

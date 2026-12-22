@@ -343,9 +343,10 @@ public abstract class TestsModule : ModuleRules
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
-        // world fixtures, level assets, tags) and read layer info packages from its editor package set.
+        // world fixtures, level assets, tags) and read layer info packages from its editor package set. The hole check tests (section 14.7.4
+        // TN5f2) make material packages there.
         ["TerrainEditor"] = ["ConfigTestFixtures", "AssetTestFixtures", "WorldTestFixtures", "ContentHashing", "ObjectSerialization", "LevelAssets",
-            "LevelAssetsEditor", "Tags", "AssetDatabase"],
+            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

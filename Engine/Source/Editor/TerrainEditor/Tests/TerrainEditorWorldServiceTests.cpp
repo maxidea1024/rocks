@@ -26,6 +26,9 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialModule.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -47,6 +50,8 @@
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
+#include <TerrainEditor/TerrainEditorHoleCheck.h>
+#include <TerrainEditor/TerrainEditorHoleMaterials.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
@@ -103,11 +108,16 @@ constexpr Guid ServiceOtherTerrainGuid{0x7365727669636532ull, 2};
 constexpr StringView ServiceIcePath = "/Game/Physics/Ice";
 constexpr AssetId ServiceIceId{Guid{0x6963657068797369ull, 1}};
 constexpr float ServiceIceFriction = 0.125f;
+// 구멍 검사 시험의 지형 머티리얼 패키지다.
+constexpr StringView ServiceGroundPath = "/Game/Materials/Ground";
+constexpr AssetId ServiceGroundId{Guid{0x67726f756e643031ull, 1}};
 constexpr float ServiceGrassMinimumWeight = 0.5f;
 
 bool ServiceRegisterTerrainTypes(ModuleRegistration& modules) noexcept {
     // 물리 재질은 충돌 소스 시험이 만든다(layer info의 physicalMaterial 참조 대상).
-    return RegisterTerrainTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk();
+    // 머티리얼은 구멍 검사 시험이 만든다.
+    return RegisterTerrainTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk() &&
+           RegisterMaterialTypes(modules).IsOk();
 }
 
 // 저장소 Engine 폴더 아래 relative 파일을 읽는다(시험 소스 위치 기준 —
@@ -639,6 +649,78 @@ TEST(TerrainEditor_WorldServiceTick) {
     CHECK(!setup.HasMerge());
     CHECK(setup.BackendWarnings() == warningsBefore);
     CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 구멍 검사(14.7.4절 TN5f2): 서비스 tick이 처리기 뒤에 보고, 막힌 구멍이 새로 생기면 콜백을 한 번
+// 부른다. 소스는 열린 머티리얼 패키지의 지금 값을 읽고, 머티리얼이 바뀐 알림 뒤에 다시 본다.
+TEST(TerrainEditor_WorldServiceInvisibleHoles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    TerrainEditorHoleMaterials materials(setup.services);
+    CHECK(materials.Find(ServiceGroundId).Error() == ErrorCode::NotReady);
+    REQUIRE(setup.Register());
+    uint32 notices = 0;
+    setup.service.SetOnInvisibleHoles(
+        Delegate<void()>::CreateLambda([&notices]() noexcept { ++notices; }));
+    REQUIRE(setup.level.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    TerrainEditorHoleCheck* holes = setup.service.FindHoleCheck(world);
+    REQUIRE(holes != nullptr);
+    setup.services.Tick();
+    CHECK(notices == 0);
+
+    EditorPackageSet& set = setup.Packages();
+    {
+        auto path = ParseLogicalPath(env.allocator, ServiceGroundPath);
+        auto scope = setup.level.base.session.BeginWrite();
+        REQUIRE(path && scope);
+        REQUIRE(set.Create(path.Value(), GeneratedType<Material>::Id(), ServiceGroundId));
+    }
+
+    CHECK(materials.Find(FixedId(PlainAssetId)).Error() == ErrorCode::InvalidArgument);
+    CHECK(materials.Find(ServiceIceId).Error() == ErrorCode::NotFound);
+    auto masking = materials.Find(ServiceGroundId);
+    REQUIRE(masking);
+    CHECK(masking.Value() == TerrainHoleMasking::OverrideToMasked);
+
+    REQUIRE(world.With<TerrainProxy>(setup.spawned.owner, [](TerrainProxy& value) noexcept {
+        value.terrainMaterial.asset = ServiceGroundId;
+    }));
+    REQUIRE(
+        world.With<TerrainComponent>(setup.spawned.component, [](TerrainComponent& value) noexcept {
+            TerrainWeightmapAllocation hole(TerrainAllocator());
+            hole.layerInfo.asset = EngineTerrainHoleLayerId;
+            CHECK(value.weightmapLayerAllocations.TryPushBack(Move(hole)));
+        }));
+    const AssetId changed[] = {ServiceGroundId};
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 0 && holes->InvisibleCount() == 0);
+
+    // 엔진 기본으로 바꾸면 막힌다.
+    {
+        auto asset = setup.Representative(ServiceGroundId);
+        REQUIRE(asset);
+        auto writable = set.Registry().ResolveForWrite<Material>(set.Access(), asset.Value());
+        REQUIRE(writable);
+        auto material = writable.Value().Get();
+        REQUIRE(material);
+        material.Value()->traits.engineDefaultMaterial = true;
+    }
+
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 1 && holes->InvisibleCount() == 1);
+    setup.services.NotifyPackagesChanged(changed);
+    setup.services.Tick();
+    CHECK(notices == 1);
+    setup.token.Reset();
+    CHECK(setup.service.FindHoleCheck(world) == nullptr);
     CHECK(setup.EditorErrors() == 0);
 }
 
