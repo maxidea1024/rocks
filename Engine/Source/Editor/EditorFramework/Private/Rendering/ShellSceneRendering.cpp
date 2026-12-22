@@ -192,7 +192,14 @@ void ShellSceneRendering::StopConnection() noexcept {
     SendFrame();
     auto marker = lane_.PostMarker();
     if (!marker) {
-        // lane이 이미 멈췄다 — 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
+        // lane이 이미 멈췄으면(ShuttingDown) 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
+        if (marker.Error() != ErrorCode::ShuttingDown) {
+            Log::Error(LogEditorFramework,
+                       "The render lane could not be asked to finish the scene removal ({Error}); "
+                       "the scene resources are released anyway",
+                       ErrorCodeName(marker.Error()));
+        }
+
         return;
     }
 

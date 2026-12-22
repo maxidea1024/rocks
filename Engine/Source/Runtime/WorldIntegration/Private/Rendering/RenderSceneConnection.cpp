@@ -808,6 +808,11 @@ bool RenderSceneConnection::IsReady() const noexcept {
         return false;
     }
 
+    // 멈추는 연결은 제거만 보낸다 — 그릴 셰이더를 기다리지 않는다.
+    if (stopping_) {
+        return true;
+    }
+
     const RenderSceneShaderReadiness readiness =
         JudgeRenderSceneShaderReadiness(shaderHost_, info.desc);
     return readiness == RenderSceneShaderReadiness::NotSource ||
