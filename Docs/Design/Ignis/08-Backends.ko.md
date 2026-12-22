@@ -25,7 +25,7 @@ GPU 셰이더는 같은 식을 HLSL로 다시 쓴다(C++와 HLSL을 한 원본�
 - **closest hit**: 간접·하늘·볼륨 표본 광선. 결과는 (인스턴스, 삼각형, 무게중심 좌표, 앞·뒷면, 거리)와 그 앞 반투명 층의 투과율·발광이다.
 - **any hit**: 그림자 광선. 막힘이 확인되면 끝난다. Translucent 표면은 transmission을 곱하며 계속 간다(최대 8층, 넘으면 막힘으로 치고 IGN022로 센다. 곱하는 순서와 초과 판정은 후보가 오는 순서와 무관하다 — 14.10.8절).
 - **alpha test**: Masked 표면의 후보 hit은 표면 데이터 opacity를 표본해 머티리얼 clip 값보다 작으면 무시한다(6.6절). CPU는 Embree filter 함수, GPU는 ray query 후보 루프에서 한다.
-- **앞·뒷면**: 직접 그림자 광선은 한면 표면의 뒷면을 지나가고(two-sided·`castShadowAsTwoSided`면 막음), 그 밖의 광선은 앞·뒷면 모두에 닿는다(6.6절, UE `LM/Lighting/Embree.cpp:243–256`).
+- **앞·뒷면**: 직접 그림자 광선은 앞면이 빛을 보는 한면 표면에만 막히고(two-sided·`castShadowAsTwoSided`면 늘 막음), 그 밖의 광선은 앞·뒷면 모두에 닿는다(6.6절, UE `LM/Lighting/Embree.cpp:243–256`).
 - **그림자 끔**: `castStaticShadow` 거짓인 primitive는 모든 광선이 지나간다(4.1절, UE `:526–530`).
 - **LOD 거르기**: 표본점과 같은 컴포넌트의 기하는 같은 LOD만, 다른 컴포넌트의 기하는 LOD 0만 닿는다. 표본점이 메시에 없는 광선(볼륨·하늘 capture)은 LOD 0만 닿는다(UE `:337–363`). LOD를 공유하는 메시는 LOD 0만 장면에 있다(4.1절).
 - 좌표·단위는 UE와 같다(Z-up, cm). 광선 길이 상한은 `LightBakeSettings.maxRayDistance`(기본 0 = 장면 경계 대각선, 4.2절).

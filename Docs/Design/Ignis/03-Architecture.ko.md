@@ -32,7 +32,7 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 | `StaticLightingCook` | `Engine/Source/Developer/StaticLightingCook` | `LevelLightingData` 쿠킹 처리기(프로파일별 HQ·LQ 빼기 — 14.6.9절) | StaticLighting, AssetCooker |
 | `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·단위 파일, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Serialization, Compression, ContentHashing, Task, Progress, StaticLighting |
 | `Ignis` | `Engine/Source/Developer/Ignis` | 검사·추출·라이트맵 배치·머티리얼 굽기·worker 실행·게시·stale 판정, commandlet `bake-lighting` 등록 | IgnisCore, StaticLightingTypes, World, WorldIntegration, TextureTools, Mesh, Material, MaterialCompiler, MeshTools, AssetDatabase, Renderer(하늘 capture의 CPU 참조 함수 — 4.3절) |
-| `IgnisCpu` | `Engine/Source/Developer/IgnisCpu` | CPU 백엔드(Embree BVH, Task 병렬) | IgnisCore, Embree(ThirdParty) |
+| `IgnisCpu` | `Engine/Source/Developer/IgnisCpu` | CPU 백엔드(Embree BVH, Task 병렬) | IgnisCore, Task, Embree(ThirdParty) |
 | `IgnisGpu` | `Engine/Source/Developer/IgnisGpu` | GPU 백엔드(가속 구조·compute ray query) | IgnisCore, Graphics, ShaderCore |
 | `IgnisWorker` | `Programs/IgnisWorker` | 자식 프로세스 진입점. `BakeScene`을 읽고 백엔드를 돌려 결과 파일을 쓴다 | IgnisCore, IgnisCpu, IgnisGpu, OIDN(ThirdParty) |
 | `LightmapUvLayout` | `MeshTools` 안 | 라이트맵 UV 생성(메시 빌드 단계) | MeshTools 기존 의존 |
@@ -47,20 +47,21 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 ```cpp
 namespace rocks::ignis {
 
-enum class BakeBackendKind : uint8 { Cpu, Gpu };
+enum class BakeBackendKind : uint8 { Cpu = 0, Gpu = 1 };
 
 // 백엔드 하나. IgnisWorker가 만들고 BakeScene 하나를 굽는 동안 쓴다.
 class BakeBackend {
 public:
     virtual ~BakeBackend() = default;
     virtual BakeBackendKind Kind() const noexcept = 0;
-    // 장면을 올린다(BVH·가속 구조·표면 데이터). 실패하면 이유를 담은 오류다.
-    virtual Result<void> Prepare(const BakeScene& scene, const BakeSettings& settings) = 0;
-    // 작업 단위의 줄 구간을 표본 구간 [first, first + count)만큼 누적한다(7.7절 수렴 단위). 줄
-    // 구간이 겹치지 않으면 여러 스레드가 함께 부를 수 있다(14.10.11절).
-    virtual Result<void> Accumulate(const WorkUnit& unit, RowRange rows, uint32 firstSample,
-                                    uint32 sampleCount, WorkUnitAccumulator& accumulator,
-                                    const CancelToken& cancel) = 0;
+    // 계산이 달라지는 변경마다 올리는 판이다(단위 파일이 담는다).
+    virtual uint32 Version() const noexcept = 0;
+    // 광원·하늘 테이블과 가속 구조를 만든다. 한 번만 부른다. 굽기 설정은 scene.settings다.
+    virtual Result<void> Prepare(const BakeScene& scene, const CancelToken& cancel) noexcept = 0;
+    // 작업 단위의 줄 구간에 표본 구간 [firstSample, firstSample + sampleCount)를 더한다(7.7절 수렴
+    // 단위). 줄 구간이 겹치지 않으면 여러 스레드가 함께 부를 수 있다(14.10.11절).
+    virtual Result<void> Accumulate(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,
+                                    BakeUnitData& data, const CancelToken& cancel) noexcept = 0;
 };
 
 } // namespace rocks::ignis

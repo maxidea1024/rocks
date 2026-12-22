@@ -76,7 +76,7 @@ UE `LightmassRender.cpp:360–371`(blend mode 표)·`:442–473`(opacity·transm
 | Modulate | transmission = 색을 곱하며 지나감 | 없음 | 있음 |
 
 - transmission을 곱하는 광선 규칙은 8.1.1절(최대 8층)이다. CPU Lightmass Embree filter와 같은 뜻이다(`LM/Lighting/Embree.cpp:549–576`).
-- 앞·뒷면(UE `LM/Lighting/Embree.cpp:243–256`과 같다): 직접 그림자 광선(NEE·정적 그림자)은 한면 표면의 뒷면을 지나가고, 머티리얼 two-sided이거나 primitive `castShadowAsTwoSided`면 뒷면도 막는다. 그 밖의 광선(간접·하늘·볼륨)은 앞·뒷면 모두에 닿는다. 한면 머티리얼의 뒷면에 닿은 간접 광선은 거기서 끝나고 "뒷면 hit"으로 센다(7.7절 texel 유효성, 세는 법은 14.10.9절). two-sided 머티리얼의 뒷면은 뒷면 법선으로 셰이딩한다.
+- 앞·뒷면(UE `LM/Lighting/Embree.cpp:243–256`과 같다): 직접 그림자 광선(NEE·정적 그림자)은 앞면이 빛을 보는 한면 표면에만 막힌다. 빛을 등진 한면 표면은 지나가고, 머티리얼 two-sided이거나 primitive `castShadowAsTwoSided`면 방향과 관계없이 막는다. 광선은 표본점에서 빛으로 가므로 조건은 `dot(앞면 법선, 광선 방향) >= 0`이면 막음이다(개정 68 — UE `LMkDOP.h:255–267`은 빛에서 쏜 광선 기준이고 `LightingSystem.cpp:2181`이 뒤집는다). 그 밖의 광선(간접·하늘·볼륨)은 앞·뒷면 모두에 닿는다. 한면 머티리얼의 뒷면에 닿은 간접 광선은 거기서 끝나고 "뒷면 hit"으로 센다(7.7절 texel 유효성, 세는 법은 14.10.9절). two-sided 머티리얼의 뒷면은 뒷면 법선으로 셰이딩한다.
 
 ### 6.7 BakeScene에 담는 방식
 
