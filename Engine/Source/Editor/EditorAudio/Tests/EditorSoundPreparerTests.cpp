@@ -9,6 +9,8 @@
 #include <Object/PropertyPath.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <SoundGraph/SoundGraphProgram.h>
+#include <SoundGraphTools/SoundGraphPatchTools.h>
+#include <SoundGraphTools/SoundGraphReferences.h>
 
 // 편집 패키지 준비 시험이다(Docs/Design/AudioSystem 3.60.5절): 저장하지 않은 편집이 스냅숏에
 // 들어가고, 패키지를 dirty로 만들지 않고, 이번에 연 것만 닫는다. 닿은 패키지가 그대로면 앞 스냅숏을
@@ -332,12 +334,19 @@ TEST(EditorAudio_PrepareGraphErrors) {
 
 // 참조 배열을 맞추지 않은 그래프(3.60a.3절): 저장하지 않고 고른 새 clip도 들린다. 준비가 끝나면
 // 열린 그래프의 배열·세대·열린 패키지가 앞과 같다. 실패한 길도 같다. 낡은 배열로 저장된 그래프도
-// 재생된다.
+// 재생된다. 편집 기록에는 아무것도 남지 않는다.
 TEST(EditorAudio_PrepareBorrowsOpenGraph) {
     SoundScene scene("editor-sound-borrow", "editor-sound-borrow-engine");
-    REQUIRE(scene.ready && scene.MakeGraph() && scene.MakeClip(LongPath, LongId, ClickFrames));
+    REQUIRE(scene.ready && scene.MakeGraph() && scene.MakeClip(LongPath, LongId, ClickFrames * 2));
     EditorPackageSet& packages = scene.Packages();
-    REQUIRE(packages.Open(FixedId(GraphId)));
+    Allocator& allocator = scene.env.allocator;
+    editor::EditDocuments documents(allocator);
+    editor::AssetPreSaveHooks preSave(allocator);
+    editor::AssetEditing editing(allocator, packages, documents, editor::TransactionLimits{},
+                                 &preSave);
+    REQUIRE(editing.Start() && packages.Open(FixedId(GraphId)));
+    auto document = editing.OpenDocument(FixedId(GraphId));
+    REQUIRE(document);
     const usize opened = packages.Count();
     const auto edit = [&](bool output) noexcept {
         return scene.Write<SoundGraph>(
@@ -356,7 +365,8 @@ TEST(EditorAudio_PrepareBorrowsOpenGraph) {
         return value.clips.Size() == 1 && value.clips[0] == RepresentativeOf(packages, ClickId) &&
                value.ProgramBytes().IsEmpty() && packages.Count() == opened &&
                packages.Find(FixedId(LongId)) == nullptr &&
-               packages.Find(FixedId(GraphId))->generation == generation;
+               packages.Find(FixedId(GraphId))->generation == generation &&
+               editing.History().UndoCount() == 0 && editing.DocumentCount() == 1;
     };
     REQUIRE(edit(true));
     uint64 generation = packages.Find(FixedId(GraphId))->generation;
@@ -365,7 +375,10 @@ TEST(EditorAudio_PrepareBorrowsOpenGraph) {
     EditorSoundFailure failure(scene.env.allocator);
     auto made = preparer.Prepare(packages, FixedId(GraphId), failure);
     REQUIRE(made);
-    CHECK(ProgramOf(made.Value()) != nullptr);
+    const soundgraph::SoundGraphProgram* program = ProgramOf(made.Value());
+    REQUIRE(program != nullptr && program->Clips().Size() == 1);
+    REQUIRE(program->Clips()[0].pcm);
+    CHECK(program->Clips()[0].pcm->FrameCount() == ClickFrames * 2);
     CHECK(unchanged(generation));
 
     REQUIRE(edit(false));
@@ -375,9 +388,66 @@ TEST(EditorAudio_PrepareBorrowsOpenGraph) {
     CHECK(unchanged(generation));
 
     REQUIRE(edit(true));
+    REQUIRE(editing.CloseDocument(*document.Value()));
     REQUIRE(scene.Save(GraphId) && scene.CloseAll());
     CHECK(preparer.Prepare(packages, FixedId(GraphId), failure));
     CHECK(packages.Count() == 0);
+}
+
+// 맞춤이 실패한 길: 새 clip의 파일이 깨졌으면 그 에셋을 알리고, 열린 그래프와 열린 패키지는 앞과
+// 같다.
+TEST(EditorAudio_PrepareRestoresAfterBrokenClip) {
+    SoundScene scene("editor-sound-broken", "editor-sound-broken-engine");
+    REQUIRE(scene.ready && scene.MakeGraph() && scene.MakeClip(LongPath, LongId, ClickFrames));
+    EditorPackageSet& packages = scene.Packages();
+    REQUIRE(packages.Open(FixedId(GraphId)));
+    const usize opened = packages.Count();
+    REQUIRE(scene.Write<SoundGraph>(GraphId,
+                                    [&](ObjectRegistry&, ObjectHandle, SoundGraph& graph) noexcept {
+                                        return scene.FillGraph(graph.document, true, LongId);
+                                    }));
+    const uint8 garbage[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    REQUIRE(WriteContentFile(scene.env.allocator, scene.scene.project, "Sounds/Long.rasset",
+                             Span<const uint8>(garbage)));
+
+    EditorSoundPreparer preparer(scene.env.allocator);
+    EditorSoundFailure failure(scene.env.allocator);
+    CHECK(!preparer.Prepare(packages, FixedId(GraphId), failure));
+    CHECK(failure.problem == EditorSoundProblem::Load && failure.asset == FixedId(LongId));
+    CHECK(packages.Count() == opened && packages.Find(FixedId(LongId)) == nullptr);
+    auto graph = packages.Registry().Resolve<SoundGraph>(packages.Access(),
+                                                         RepresentativeOf(packages, GraphId));
+    REQUIRE(graph && graph.Value().Get());
+    const SoundGraph& value = *graph.Value().Get().Value();
+    CHECK(value.clips.Size() == 1 && value.clips[0] == RepresentativeOf(packages, ClickId));
+}
+
+// 색인을 아는 대조(3.60a.3절): 배열에 넣을 수 있는데 빠진 에셋만 낡은 것이다. 색인에 없거나 형식이
+// 다른 에셋은 다시 저장해도 들지 않는다.
+TEST(EditorAudio_ReferencesInSyncUsesIndex) {
+    SoundScene scene("editor-sound-sync", "editor-sound-sync-engine");
+    REQUIRE(scene.ready && scene.MakeGraph() && scene.MakeClip(LongPath, LongId, ClickFrames));
+    EditorPackageSet& packages = scene.Packages();
+    REQUIRE(packages.Open(FixedId(GraphId)));
+    const soundgraph::SoundGraphPatchSources patches(scene.env.allocator);
+    AssetId missing{};
+    const auto inSync = [&](uint64 clip) noexcept {
+        missing = AssetId{};
+        const bool edited = scene.Write<SoundGraph>(
+            GraphId, [&](ObjectRegistry&, ObjectHandle, SoundGraph& graph) noexcept {
+                return scene.FillGraph(graph.document, true, clip);
+            });
+        auto result = soundgraph::SoundGraphReferencesInSync(packages.Registry(), packages.Access(),
+                                                             RepresentativeOf(packages, GraphId),
+                                                             patches, packages.Index(), missing);
+        CHECK(edited && result);
+        return result && result.Value();
+    };
+    CHECK(inSync(ClickId));
+    CHECK(!inSync(LongId));
+    CHECK(missing == FixedId(LongId));
+    CHECK(inSync(NowhereId) && missing.IsNull());
+    CHECK(inSync(PatchId) && missing.IsNull());
 }
 
 // 빠진 clip을 가리키는 대사는 그 자리를 비운 채 재생하지 않는다. 사운드가 아닌 에셋과 없는 에셋도

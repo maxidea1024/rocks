@@ -708,6 +708,23 @@ TEST(SoundGraphCook_ReferencesOutOfSync) {
     CHECK(!cooked && cooked.Error() == ErrorCode::InvalidArgument);
     CHECK(stale.failure.code == AssetDiagnosticCode::SoundGraphReferencesOutOfSync);
     CHECK(stale.failure.asset == scene.asset && stale.failure.related == clipAsset);
+    CHECK(stale.failure.detail == static_cast<uint64>(SoundGraphDiagnosticCode::UnresolvedClip));
+
+    // 출력에 이어지지 않은 노드는 컴파일이 지우므로 그 참조는 배열에 없어도 쿠킹된다.
+    REQUIRE(scene.SetClip(AssetId{}));
+    SoundPinValue unused(scene.editor->ObjectAllocator());
+    unused.clipAsset = clipAsset.value;
+    REQUIRE(scene.WithGraph([&](SoundGraph& target) noexcept {
+        return scene.AddNode(target.document.graphs[0], target.document.graphs.GetAllocator(), 9,
+                             "Sound.ClipPlayer.Mono", Array<uint8>(scene.allocator)) &&
+               scene.SetDefault(target.document, 3, "Clip", unused);
+    }));
+    GraphCookOut pruned(scene.allocator);
+    CHECK(scene.Cook(pruned));
+    REQUIRE(scene.WithGraph([](SoundGraph& target) noexcept {
+        return target.document.graphs[0].nodes.TryPopBack().IsOk();
+    }));
+    REQUIRE(scene.SetClip(clipAsset));
 
     const uint8 loaded[] = {1, 2, 3};
     const auto load = [&](SoundGraph& target) noexcept {
@@ -740,8 +757,8 @@ TEST(SoundGraphCook_ReferencesOutOfSync) {
     CHECK(scene.WithGraph([](SoundGraph& target) noexcept { return target.clips.IsEmpty(); }));
 }
 
-// 배열 다섯: 문서와 부르는 Patch의 id를 모두 담고, 적어 둔 배열로 되돌린다. 추상 형식(모듈레이터·
-// 매개변수)은 파생 에셋을 받는다.
+// 배열 다섯: 문서와 부르는 Patch(중첩 포함)의 id를 모두 담고, 적어 둔 배열로 되돌린다. 추상
+// 형식(모듈레이터· 매개변수)은 파생 에셋을 받는다.
 TEST(SoundGraphCook_SyncsEveryTable) {
     GraphCookScene scene;
     REQUIRE(scene.ready);
@@ -752,14 +769,17 @@ TEST(SoundGraphCook_SyncsEveryTable) {
     const ObjectHandle bus = scene.MakeAsset<SignalBus>(4, 65);
     REQUIRE(!clip.IsNull() && !bank.IsNull() && !modulator.IsNull() && !parameter.IsNull() &&
             !bus.IsNull());
+    REQUIRE(scene.MakeInner(68));
+    REQUIRE(scene.SetPatch(0.5f, {}, scene.inner));
     REQUIRE(scene.MakePatch(66));
-    REQUIRE(scene.SetPatch(0.5f));
+    const AssetId nested[] = {scene.innerAsset};
+    REQUIRE(scene.SetPatch(0.5f, Span<const AssetId>(nested)));
     REQUIRE(scene.MakePatched(67));
 
-    // clip은 Patch가 쓴다.
+    // clip은 안쪽 Patch가 쓴다.
     {
         auto borrowed =
-            scene.editor->ResolveForWrite<SoundGraphPatch>(scene.EditorAccess(), scene.patch);
+            scene.editor->ResolveForWrite<SoundGraphPatch>(scene.EditorAccess(), scene.inner);
         REQUIRE(borrowed && borrowed.Value().Get());
         SoundPinValue value(scene.editor->ObjectAllocator());
         value.clipAsset = GraphCookAssetId(61).value;
@@ -785,6 +805,7 @@ TEST(SoundGraphCook_SyncsEveryTable) {
     }));
 
     PatchOpener opener(scene.patchAsset, scene.patchPackage.Handle());
+    opener.Add(scene.innerAsset, scene.innerPackage.Handle());
     for (usize slot = 0; slot < 5; ++slot) {
         opener.Add(GraphCookAssetId(61 + slot), scene.extras[slot].Handle());
     }

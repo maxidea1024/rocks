@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <AudioAssets/Modulation/ControlModulator.generated.h>
 #include <AudioAssets/Modulation/ControlParameter.generated.h>
 #include <AudioAssets/SignalBus/SignalBus.generated.h>

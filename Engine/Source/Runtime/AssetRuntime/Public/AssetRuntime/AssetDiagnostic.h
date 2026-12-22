@@ -369,7 +369,8 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹·굽기 추출이 낸다.
     LightmapSettingAdjusted,
     // SoundGraph 쿠킹(Docs/Design/AudioSystem 3.60a.3절 — 오류): 에셋의 참조 배열에 문서나 그것이
-    // 부르는 Patch가 쓰는 에셋이 빠졌다(related = 빠진 에셋). Patch를 고친 뒤 그래프를 다시
+    // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
+    // 코드). Patch를 고친 뒤 그래프를 다시
     // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
     SoundGraphReferencesOutOfSync
 };

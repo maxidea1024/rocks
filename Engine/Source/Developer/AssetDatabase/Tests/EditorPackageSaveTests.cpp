@@ -340,6 +340,8 @@ TEST(EditorPackageSave_CloseTemporary) {
 
     REQUIRE(set.CloseTemporary(all.View()));
     CHECK(set.Count() == opened);
+    // 원본 재구성이 dirty로 만든 패키지처럼, dirty여도 저장하지 않고 닫는다.
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
     REQUIRE(set.CloseTemporary({}));
     CHECK(set.Count() == 0);
     CHECK(guard.checks == 0 && guard.notices == 0);
@@ -839,8 +841,8 @@ TEST(EditorPackageSave_NewPackageRefusals) {
 // 판정 순서의 거부(7.1절 15): Initialize 전·잠금을 잡지 않음 InvalidArgument, 열리지 않음
 // NotFound, 읽기 전용(모르는 커스텀 버전) NewerVersion / Unsupported, 미해결 import가 있으면
 // MissingDependency / InvalidArgument(related = 대상). dropUnresolved면 null로 저장하고
-// DroppedUnresolvedImport 경고(related·import 위치)를 남기며 미해결 표가 빈다 — 다시 열면 참조가
-// null이고 경고·미해결이 없으며 Base 의존도 없다. 거부는 아무것도 쓰지 않는다.
+// DroppedUnresolvedImport 경고(related·import 위치)를 남기며 미해결 테이블이 빈다 — 다시 열면
+// 참조가 null이고 경고·미해결이 없으며 Base 의존도 없다. 거부는 아무것도 쓰지 않는다.
 TEST(EditorPackageSave_Refusals) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -866,7 +868,7 @@ TEST(EditorPackageSave_Refusals) {
     CHECK(failure.code == AssetDiagnosticCode::None);
     CHECK(set.Save(FixedId(9999), scene.lock, EditorSaveOptions{}).Error() == ErrorCode::NotFound);
 
-    // hook 표 없는 집합·다른 프로젝트의 잠금은 InvalidArgument다(아무것도 쓰지 않는다).
+    // hook 테이블 없는 집합·다른 프로젝트의 잠금은 InvalidArgument다(아무것도 쓰지 않는다).
     {
         EditorPackageSet noHooks(env.allocator, Config(env, scene.project));
         REQUIRE(noHooks.Initialize());
@@ -1187,7 +1189,7 @@ TEST(EditorPackageSave_IoFailures) {
         CHECK(warnings[0].kind == EditorWarningKind::OrphanNotDeleted);
         CHECK(warnings[0].diagnostic.error == FileErrorCode(MemoryError));
         CHECK(HasTemporary(files));
-        // 경고 표 없이도 같고, 지우기 실패가 둘이어도 경고는 첫 오류 하나다.
+        // 경고 테이블 없이도 같고, 지우기 실패가 둘이어도 경고는 첫 오류 하나다.
         REQUIRE(files.AddFile("Second.rasset.0123abcd-4567-89ab-cdef-0123456789ab.tmp",
                               sources.leaf.View()));
         REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
@@ -1409,7 +1411,7 @@ TEST(EditorPackageSave_ImportRecordPreserved) {
 constexpr const char* OrphanName = "Hero.rasset.0123abcd-4567-89ab-cdef-0123456789ab.tmp";
 
 // 할당 실패(7.1절 15): 집합 allocator와 색인 allocator의 할당을 저장 중에 하나씩 실패시키면 Save는
-// OutOfMemory다(hook·경고 표·고아 정리까지 지나는 장면). 교체 전의 실패는 대상 byte·정보가
+// OutOfMemory다(hook·경고 테이블·고아 정리까지 지나는 장면). 교체 전의 실패는 대상 byte·정보가
 // 그대로이고 임시 파일이 없다. 교체 뒤의 실패(Rebind·Refresh)는 대상이 새 byte이고 정보 지문이
 // 그것을 가리키며 dirty는 지워진다(파일이 메모리와 같다). 고아 정리의 할당 실패는 저장 성공이고
 // 고아가 남는다(경고는 잡아 둔 자리에 — OrphanNotDeleted / OutOfMemory). 기존 패키지(bulk)와 새
@@ -1507,7 +1509,7 @@ TEST(EditorPackageSave_AllocationFailures) {
 }
 
 // 만들기의 할당 실패(7.1절 15): Create의 할당을 하나씩 실패시키면 OutOfMemory(진단 None)이고 집합에
-// 아무것도 남지 않는다. 실패한 Create가 늘려 둔 표 용량이 다음 시도의 할당 순서를 바꾸지 않게
+// 아무것도 남지 않는다. 실패한 Create가 늘려 둔 테이블 용량이 다음 시도의 할당 순서를 바꾸지 않게
 // 시도마다 같은 상태의 새 집합(Base 열림 + 저장하지 않은 새 패키지 하나)에서 만든다.
 TEST(EditorPackageSave_CreateAllocationFailures) {
     AssetEnv env;
@@ -1551,7 +1553,7 @@ TEST(EditorPackageSave_CreateAllocationFailures) {
 // 고아 임시 파일 모양(5.5절 8): 저장은 대상 디렉터리의 정확히 "<이름>.rasset.<36자 소문자
 // guid>.tmp" 모양인 일반 파일만 지운다(확장자 ".rasset"은 대소문자 무시). 다른 디렉터리, 대문자
 // guid, ".TMP", guid 앞 '.' 없음, ".rasset"이 아닌 이름, 빈 이름, 짧은 이름, 하이픈 자리·16진이
-// 아닌 문자, 디렉터리·링크, UTF-8이 아닌 이름은 남긴다. 경고 표 없이 저장해도 같다.
+// 아닌 문자, 디렉터리·링크, UTF-8이 아닌 이름은 남긴다. 경고 테이블 없이 저장해도 같다.
 TEST(EditorPackageSave_OrphanShapes) {
     AssetEnv env;
     REQUIRE(env.Ready());

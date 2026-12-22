@@ -76,7 +76,8 @@ public:
 
     // sound(SoundClip·SoundGraph 등 SoundSource이거나 DialogueLine)의 재생 스냅숏이다. 실패마다
     // failure를 채운다. 오류: 미해결 import·그래프 오류 InvalidArgument, 음성 없음 NotFound, 사운드
-    // 아님 TypeMismatch, 연 패키지를 닫지 못함 Busy, 그 밖은 열기·읽기·스냅숏의 오류.
+    // 아님 TypeMismatch, 열린 그래프의 배열을 되돌리지 못함(할당 실패 등 — 연 패키지가 남는다), 그
+    // 밖은 열기·읽기·스냅숏·닫기의 오류.
     Result<SoundSourceRef> Prepare(EditorPackageSet& packages, AssetId sound,
                                    EditorSoundFailure& failure) noexcept;
 
