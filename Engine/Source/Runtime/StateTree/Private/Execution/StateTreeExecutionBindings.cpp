@@ -10,7 +10,7 @@
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
 // property binding 실행 복사다(UE CopyBatchInternal·CopyAllBindingsOnActiveInstances —
-// Docs/Design/StateTree 7.8·7.9절). 묶음은 늘 소스 자리를 검사한다(UE WithValidation 길).
+// Docs/Design/StateTree 7.8·7.9절). 묶음은 늘 소스 자리를 검사한다.
 namespace rocks {
 
 namespace {
@@ -86,9 +86,11 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
         const StateTreePropertyCopy& copy = copies[index];
         void* sourceRoot = nullptr;
         ObjectHandle object;
-        // 7.9절: 소스 자리가 무효면 묶음을 거기서 멈춘다(UE :3388–3396).
+        // 7.9절: 소스 자리가 무효면 그 복사만 빼고 나머지는 계속한다(UE 활성 경로 — 빈 선택 문맥
+        // data 하나가 같은 노드의 다른 입력을 막지 않는다).
         if (!FindSourceRoot(copy, sourceRoot, object)) {
-            return false;
+            copied = false;
+            continue;
         }
 
         // 복사 방향의 끝이다(출력 binding은 대상 노드 instance → 소스 자리).
@@ -103,14 +105,14 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
                 platform::Fatal("StateTree binding object source is not an object copy");
             }
 
-            fromValue = ResolveValueSteps(steps.Slice(from.stepsBegin, from.stepsCount), fromRoot,
-                                          &miss);
+            fromValue =
+                ResolveValueSteps(steps.Slice(from.stepsBegin, from.stepsCount), fromRoot, &miss);
         }
 
-        void* toValue = copy.kind == StateTreeCopyKind::ObjectHandle || fromValue != nullptr
-                            ? ResolveValueSteps(steps.Slice(to.stepsBegin, to.stepsCount),
-                                                toRoot, &miss)
-                            : nullptr;
+        void* toValue =
+            copy.kind == StateTreeCopyKind::ObjectHandle || fromValue != nullptr
+                ? ResolveValueSteps(steps.Slice(to.stepsBegin, to.stepsCount), toRoot, &miss)
+                : nullptr;
         if (toValue == nullptr) {
             Log::Debug(LogStateTree, "State Tree ({Asset}) copy {Index} skipped: {Reason}",
                        templ_.AssetName(), index, StateTreeMissName(miss.reason));
@@ -123,8 +125,8 @@ bool StateTreeExecutionCore::CopyBatch(StateTreeIndex16 batch, void* target) noe
             continue;
         }
 
-        if (auto written = StateTreeCopyValues::Copy(copy, from, fromValue, to, toValue,
-                                                     data_.allocator_);
+        if (auto written =
+                StateTreeCopyValues::Copy(copy, from, fromValue, to, toValue, data_.allocator_);
             !written) {
             // 7.9절: 실행 중 할당 실패(SRD26).
             Log::Error(LogStateTree, "State Tree ({Asset}) copy {Index} failed: {Code}",
@@ -190,7 +192,8 @@ void* StateTreeExecutionCore::BindingTarget(const StateTreeRuntimeNode& node) no
         const StateTreeRuntimeCondition& condition =
             static_cast<const StateTreeRuntimeCondition&>(node);
         if (data_.evaluationScope_ != nullptr) {
-            memory = static_cast<uint8*>(data_.evaluationScope_) + condition.EvaluationScopeOffset();
+            memory =
+                static_cast<uint8*>(data_.evaluationScope_) + condition.EvaluationScopeOffset();
         }
     } else {
         const StateTreeInstanceValue* slot = data_.Slot(handle);

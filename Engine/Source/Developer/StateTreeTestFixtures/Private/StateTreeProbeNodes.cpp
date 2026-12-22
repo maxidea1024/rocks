@@ -181,8 +181,9 @@ StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
 }
 
 void ProbeTaskRuntime::TriggerTransitions(StateTreeExecutionContext& context) const noexcept {
+    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::TriggerTransitions, StateTreeStateChangeType::None,
-                StateTreeStateHandle{}, StateTreeRunStatus::Unset, 0);
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
     ActAt(context, ProbeStopPoint::TriggerTransitions);
 }
 

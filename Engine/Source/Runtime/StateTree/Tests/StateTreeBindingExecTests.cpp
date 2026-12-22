@@ -24,6 +24,7 @@ namespace state_tree_binding_exec_tests_file {
 
 namespace {
 
+using state_tree_binding_test::BatchCopies;
 using state_tree_binding_test::Bind;
 using state_tree_binding_test::BindValues;
 using state_tree_binding_test::FieldOf;
@@ -71,6 +72,7 @@ constexpr int32 MissingElement = 5;
 constexpr int32 DerivedValue = 42;
 constexpr int32 DerivedExtra = 9;
 constexpr int32 ContextValue = 42;
+constexpr int32 KeptCount = 55;
 
 // probe instance(TestTaskInstanceData) 멤버끼리 binding이다(source 노드 sourceField → target 노드
 // targetField — targetField가 result면 출력 binding이다).
@@ -91,6 +93,17 @@ BindingValues* TaskValues(ExecRun& run, Guid task) noexcept {
     }
 
     return static_cast<BindingValues*>(
+        run.data.GetMutable(NodeOf(*templ, task).InstanceDataHandle()));
+}
+
+// 실행 중인 probe task instance 값이다(활성 자리 — 없으면 빈 포인터).
+const TestTaskInstanceData* ProbeValues(ExecRun& run, Guid task) noexcept {
+    const StateTreeTemplate* templ = run.data.Template();
+    if (templ == nullptr) {
+        return nullptr;
+    }
+
+    return static_cast<const TestTaskInstanceData*>(
         run.data.GetMutable(NodeOf(*templ, task).InstanceDataHandle()));
 }
 
@@ -177,6 +190,9 @@ TEST(StateTreeBinding_ExecValues) {
     TestDerivedContextValue derived;
     derived.value = DerivedValue;
     derived.extra = DerivedExtra;
+    // 하위 객체 주소가 달라야 reflectedBase 변환을 빠뜨린 것을 잡는다.
+    REQUIRE(static_cast<const void*>(static_cast<const TestContextValue*>(&derived)) !=
+            static_cast<const void*>(&derived));
     state_tree_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
     ExecRun run(built.Value(), allocator);
@@ -305,6 +321,158 @@ TEST(StateTreeBinding_ExecTiming) {
     CHECK(log.Find("E", TestCall::TreeStop).value == 4 * Offset + 2);
 }
 
+// evaluator가 대상인 입력·출력, 상태 task의 들어가기·Tick·나가기 출력, TriggerTransitions 앞
+// 입력이다.
+TEST(StateTreeBinding_ExecNodeTargets) {
+    ExecScene exec(1);
+    REQUIRE(exec.scene.registered);
+    const ObjectHandle sink = exec.Evaluator("E0");
+    const ObjectHandle source = exec.Evaluator("E1");
+    const ObjectHandle target = exec.Evaluator("E2");
+    const ObjectHandle root = exec.Root("Root");
+    const ObjectHandle task = exec.Task(root, "T");
+    REQUIRE(!sink.IsNull() && !source.IsNull() && !target.IsNull() && !task.IsNull());
+    exec.Get<ProbeTask>(task)->shouldAffectTransitions = true;
+    const Guid e0 = NodeId<ProbeEvaluator>(exec.scene, sink);
+    const Guid e1 = NodeId<ProbeEvaluator>(exec.scene, source);
+    const Guid e2 = NodeId<ProbeEvaluator>(exec.scene, target);
+    const Guid t = NodeId<ProbeTask>(exec.scene, task);
+    // E2 입력 ← E1.result, E2.result → E1.value, T 입력 ← E1.result, T.result → E0.value.
+    REQUIRE(BindProbe(exec, e1, "result", e2, "value"));
+    REQUIRE(BindProbe(exec, e1, "value", e2, "result"));
+    REQUIRE(BindProbe(exec, e1, "result", t, "value"));
+    REQUIRE(BindProbe(exec, e0, "value", t, "result"));
+    ExecRun run(exec.Build(), exec.scene.env.allocator);
+    REQUIRE(run.ready);
+    const state_tree_fixture::TestCallLog& log = exec.log;
+    constexpr int32 Offset = state_tree_fixture::TestOutputOffset;
+
+    // Start: E1 0(result 100) → E2 입력 100·출력 E1.value = 200 → 선택 앞 tick E1 201(result 301) →
+    // E2 입력 301·302(result 402)·출력 E1.value = 402 → T 입력 301·출력 E0.value = 401.
+    REQUIRE(run.context.Start() == Status::Running);
+    CHECK(log.Find("E1", TestCall::TreeStart).value == 0);
+    CHECK(log.Find("E2", TestCall::TreeStart).value == Offset);
+    CHECK(log.Find("E1", TestCall::Tick).value == 2 * Offset + 1);
+    CHECK(log.Find("E2", TestCall::Tick).value == 3 * Offset + 2);
+    CHECK(log.Find("T", TestCall::EnterState).value == 3 * Offset + 1);
+
+    // Tick: E0 402(T 들어가기 출력), E1 403(E2 Tick 출력, result 503), E2 504(result 604 →
+    // E1.value), T 입력 503·504(result 604 → E0.value), TriggerTransitions 앞 입력이 503으로
+    // 되돌린다.
+    REQUIRE(run.context.Tick(0.1f) == Status::Running);
+    CHECK(log.Find("E0", TestCall::Tick, 1).value == 4 * Offset + 2);
+    CHECK(log.Find("E1", TestCall::Tick, 1).value == 4 * Offset + 3);
+    CHECK(log.Find("E2", TestCall::Tick, 1).value == 5 * Offset + 4);
+    CHECK(log.Find("T", TestCall::Tick).value == 5 * Offset + 4);
+    CHECK(log.Find("T", TestCall::TriggerTransitions).value == 5 * Offset + 3);
+
+    // Stop: 전체 복사로 E2·T 입력 503. T.ExitState 출력 E0.value = 603, E2.TreeStop 출력 E1.value =
+    // 603 (둘 다 Tick 출력이 쓴 604를 덮는다).
+    CHECK(run.context.Stop() == Status::Stopped);
+    CHECK(log.Find("T", TestCall::ExitState).value == 5 * Offset + 3);
+    CHECK(log.Find("E2", TestCall::TreeStop).value == 5 * Offset + 3);
+    CHECK(log.Find("E1", TestCall::TreeStop).value == 6 * Offset + 3);
+    CHECK(log.Find("E0", TestCall::TreeStop).value == 6 * Offset + 3);
+}
+
+// Failed 결과는 출력을 복사하지 않는다. condition 상태 변화 event마다 앞에서 입력을 복사한다.
+TEST(StateTreeBinding_ExecFailedOutput) {
+    ExecScene exec(1);
+    REQUIRE(exec.scene.registered);
+    const ObjectHandle evaluator = exec.Evaluator("E");
+    const ObjectHandle root = exec.Root("Root");
+    const ObjectHandle failing = exec.Child(root, "A");
+    const ObjectHandle next = exec.Child(root, "B");
+    const ObjectHandle task = exec.Task(failing, "F");
+    REQUIRE(!evaluator.IsNull() && !task.IsNull() && !exec.Task(next, "BT").IsNull());
+    exec.Get<ProbeTask>(task)->tickResult = Status::Failed;
+    const ObjectHandle entering = exec.EnterCondition(failing, "K", true);
+    REQUIRE(!entering.IsNull());
+    exec.Get<ProbeCondition>(entering)->stateChangeEvents = true;
+    const ObjectHandle transition =
+        exec.Goto(failing, StateTreeTransitionTrigger::OnStateFailed, next);
+    REQUIRE(!transition.IsNull());
+    const ObjectHandle guard = exec.TransitionCondition(transition, "C", true);
+    REQUIRE(!guard.IsNull());
+    const Guid e = NodeId<ProbeEvaluator>(exec.scene, evaluator);
+    const Guid f = NodeId<ProbeTask>(exec.scene, task);
+    // F 입력 ← E.result, F.result → E.value, K ← E.result, C ← E.value.
+    REQUIRE(BindProbe(exec, e, "result", f, "value"));
+    REQUIRE(BindProbe(exec, e, "value", f, "result"));
+    REQUIRE(BindProbe(exec, e, "result", NodeId<ProbeCondition>(exec.scene, entering), "value"));
+    REQUIRE(BindProbe(exec, e, "value", NodeId<ProbeCondition>(exec.scene, guard), "value"));
+    ExecRun run(exec.Build(), exec.scene.env.allocator);
+    REQUIRE(run.ready);
+    const state_tree_fixture::TestCallLog& log = exec.log;
+    constexpr int32 Offset = state_tree_fixture::TestOutputOffset;
+
+    // Start: 선택 앞 tick E 1(result 101) → K 평가 101 → F 입력 101·출력 E.value = 201.
+    REQUIRE(run.context.Start() == Status::Running);
+    CHECK(run.ActiveIs("Root.A"));
+    CHECK(log.Find("K", TestCall::TestCondition).value == Offset + 1);
+    CHECK(log.Find("K", TestCall::EnterState).value == Offset + 1);
+    CHECK(log.Find("F", TestCall::EnterState).value == Offset + 1);
+
+    // Tick: E 202(result 302) → F 303(result 403)·Failed라 출력이 없어 E.value는 202 그대로다. 전환
+    // condition C가 나가기 출력보다 먼저 그것을 본다.
+    REQUIRE(run.context.Tick(0.1f) == Status::Running);
+    CHECK(run.ActiveIs("Root.B"));
+    CHECK(log.Find("E", TestCall::Tick, 1).value == 2 * Offset + 2);
+    CHECK(log.Find("F", TestCall::Tick).value == 3 * Offset + 3);
+    CHECK(log.Find("K", TestCall::StateCompleted).value == 3 * Offset + 2);
+    CHECK(log.Find("C", TestCall::TestCondition).value == 2 * Offset + 2);
+    CHECK(log.Find("K", TestCall::ExitState).value == 3 * Offset + 2);
+    CHECK(log.Find("F", TestCall::ExitState).value == 3 * Offset + 2);
+
+    // F.ExitState 출력(result 402)은 완료 결과와 상관없이 E.value에 간다.
+    REQUIRE(run.context.Tick(0.1f) == Status::Running);
+    CHECK(log.Find("E", TestCall::Tick, 2).value == 4 * Offset + 3);
+    CHECK(run.context.Stop() == Status::Stopped);
+}
+
+// 다시 고른 상태(Sustained)의 상태 변화 호출을 받지 않는 task: 들어가기 입력은 복사하고
+// 나가기·들어가기 출력은 복사하지 않는다.
+TEST(StateTreeBinding_ExecSustained) {
+    ExecScene exec(1);
+    REQUIRE(exec.scene.registered);
+    const ObjectHandle evaluator = exec.Evaluator("E");
+    const ObjectHandle root = exec.Root("Root");
+    const ObjectHandle task = exec.Task(root, "S");
+    REQUIRE(!evaluator.IsNull() && !task.IsNull());
+    exec.Get<ProbeTask>(task)->shouldStateChangeOnReselect = false;
+    exec.Get<ProbeTask>(task)->shouldCallTick = false;
+    // 나가기 전체 복사를 꺼 들어가기 입력 복사만 값을 바꾸게 한다.
+    exec.Get<ProbeTask>(task)->shouldCopyBoundPropertiesOnExitState = false;
+    REQUIRE(!exec.Goto(root, StateTreeTransitionTrigger::OnTick, root).IsNull());
+    const Guid e = NodeId<ProbeEvaluator>(exec.scene, evaluator);
+    const Guid s = NodeId<ProbeTask>(exec.scene, task);
+    REQUIRE(BindProbe(exec, e, "result", s, "value"));
+    REQUIRE(BindProbe(exec, e, "value", s, "result"));
+    ExecRun run(exec.Build(), exec.scene.env.allocator);
+    REQUIRE(run.ready);
+    const state_tree_fixture::TestCallLog& log = exec.log;
+    constexpr int32 Offset = state_tree_fixture::TestOutputOffset;
+
+    // Start: 선택 앞 tick E 1(result 101) → S 입력 101·result 201 → E.value = 201.
+    REQUIRE(run.context.Start() == Status::Running);
+    CHECK(log.Find("S", TestCall::EnterState).value == Offset + 1);
+
+    // Tick: E 202(result 302) → Root 다시 고르기. S는 불리지 않고 입력만 302가 된다.
+    REQUIRE(run.context.Tick(0.1f) == Status::Running);
+    CHECK(log.Find("E", TestCall::Tick, 1).value == 2 * Offset + 2);
+    CHECK(log.Count("S", TestCall::EnterState) == 1);
+    CHECK(log.Count("S", TestCall::ExitState) == 0);
+    const TestTaskInstanceData* values = ProbeValues(run, s);
+    REQUIRE(values != nullptr);
+    CHECK(values->value == 3 * Offset + 2);
+    CHECK(values->result == 2 * Offset + 1);
+
+    // 출력이 갔으면 E.value가 S.result 201로 돌아가 202다.
+    REQUIRE(run.context.Tick(0.1f) == Status::Running);
+    CHECK(log.Find("E", TestCall::Tick, 2).value == 2 * Offset + 3);
+    CHECK(run.context.Stop() == Status::Stopped);
+}
+
 TEST(StateTreeBinding_ExecConditions) {
     ExecScene exec(1);
     REQUIRE(exec.scene.registered);
@@ -396,6 +564,56 @@ TEST(StateTreeBinding_ExecOptionalContext) {
         CHECK(logs.Count(LogLevel::Warning, ForcedFalseTemplate) == 1);
         CHECK(run.context.Stop() == Status::Stopped);
     }
+}
+
+// 빈 선택 문맥 data에 묶인 입력은 그것만 빠지고 같은 task의 나머지 입력은 복사된다(7.9절).
+TEST(StateTreeBinding_ExecOptionalContextTask) {
+    state_tree_test::TreeScene scene;
+    REQUIRE(scene.registered);
+    Allocator& allocator = scene.env.allocator;
+    BindingValues source(allocator);
+    BindingValues target(allocator);
+    source.flag = true;
+    source.precise = static_cast<double>(FixedSource);
+    source.amount = static_cast<float>(LabelValue);
+    source.mode = TestContextEnum::Second;
+    target.count = KeptCount;
+    const StateTreeExternalDataDesc descs[] = {
+        {GeneratedType<TestContextValue>::Id(), "Value", scene.NextId(), Requirement::Optional}};
+    ValuesTree made;
+    REQUIRE(MakeValuesTree(scene, 1, source, target, made));
+    scene.Schema(made.tree)->contextDescs = Span<const StateTreeExternalDataDesc>(descs);
+    const Guid e = made.evaluator;
+    const Guid t = made.task;
+    const StateTreeBindingSegment contextValue[] = {
+        Segment(FieldOf(scene, GeneratedType<TestContextValue>::Id(), "value"))};
+    const StateTreeBindingSegment countTarget[] = {Segment(ValuesField(scene, "count"))};
+    REQUIRE(Bind(scene, made.tree, descs[0].id, Span<const StateTreeBindingSegment>(contextValue),
+                 t, Span<const StateTreeBindingSegment>(countTarget)));
+    REQUIRE(BindValues(scene, made.tree, e, "flag", t, "flag"));
+    REQUIRE(BindValues(scene, made.tree, e, "precise", t, "precise"));
+    REQUIRE(BindValues(scene, made.tree, e, "amount", t, "amount"));
+    REQUIRE(BindValues(scene, made.tree, e, "mode", t, "mode"));
+    auto built = scene.Build(made.tree);
+    REQUIRE(built);
+    // 문맥 복사 뒤에 다른 복사가 있어야 이어지는지 본다(순서는 필드 id 순이다).
+    const StateTreeTemplate& templ = *built.Value();
+    const Span<const StateTreePropertyCopy> copies =
+        BatchCopies(templ, NodeOf(templ, t).BindingsBatch());
+    REQUIRE(!copies.IsEmpty());
+    REQUIRE(copies[copies.Size() - 1].sourceHandle.source != StateTreeDataSourceType::ContextData);
+    ExecRun run(built.Value(), allocator);
+    REQUIRE(run.ready);
+    REQUIRE(run.context.Start() == Status::Running);
+
+    const BindingValues* values = TaskValues(run, t);
+    REQUIRE(values != nullptr);
+    CHECK(values->count == KeptCount);
+    CHECK(values->flag);
+    CHECK(values->precise == static_cast<double>(FixedSource));
+    CHECK(values->amount == static_cast<float>(LabelValue));
+    CHECK(values->mode == TestContextEnum::Second);
+    CHECK(run.context.Stop() == Status::Stopped);
 }
 
 TEST(StateTreeBinding_ExecAllocationFailure) {

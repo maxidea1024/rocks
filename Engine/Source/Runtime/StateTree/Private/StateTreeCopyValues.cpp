@@ -95,8 +95,8 @@ void StateTreeWriteNumber(ValueKind kind, const StateTreeNumber& number, void* t
         *static_cast<int64*>(target) = StateTreeIntegerOf<int64>(number);
         break;
     case ValueKind::Float32:
-        *static_cast<float*>(target) = number.real ? static_cast<float>(number.floating)
-                                                   : static_cast<float>(number.integer);
+        *static_cast<float*>(target) =
+            number.real ? static_cast<float>(number.floating) : static_cast<float>(number.integer);
         break;
     case ValueKind::Float64:
         *static_cast<double*>(target) =

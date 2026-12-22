@@ -40,7 +40,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldCallTick = true;
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldStateChangeOnReselect = true;
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldAffectTransitions = false;
-    // binding 복사 마커다(UE bShouldCopyBoundPropertiesOnTick·bShouldCopyBoundPropertiesOnExitState).
+    // binding 복사 마커다(UE
+    // bShouldCopyBoundPropertiesOnTick·bShouldCopyBoundPropertiesOnExitState).
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldCopyBoundPropertiesOnTick = true;
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldCopyBoundPropertiesOnExitState = true;
     // 이 콜백에서 실행 문맥 Stop(stopStatus)을 부른다.

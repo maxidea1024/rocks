@@ -142,6 +142,10 @@ public:
     // ---- 문맥 data(6.5절). 스키마가 정한 이름으로 설정한다. view의 lease·값은 이 문맥보다
     // 오래 살아야 한다. 필수 data가 없거나 형식이 맞지 않으면 Start·Stop·Tick이 Error 뒤
     // Failed다(6.6절).
+    //
+    // 출력 binding이 문맥 struct 멤버에 쓰면, 할당하는 값(Array·String·InstancedStruct 등)은
+    // instance data의 allocator로 만들어지고 그 멤버는 그 뒤 그 allocator를 쓴다. 그런 문맥 값은
+    // instance data에 준 allocator보다 먼저 소멸해야 한다(7.9절).
 
     // 이름의 문맥 data를 설정한다(빈 view로 지운다). 없는 이름이면 거짓이다.
     bool SetContextDataByName(StringView name, StateTreeDataView view) noexcept;
