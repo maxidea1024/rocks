@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 
 // 해석기 묶음이다(Docs/Design/Ignis 14.9.2절 "묶음"). 표본점 64개를 한 번에 평가한다.
@@ -18,13 +19,13 @@ inline constexpr uint32 BakeMaterialQuadLanes = 2;
 inline constexpr uint32 BakeMaterialBarycentrics = 2;
 
 // 정점 단계를 평가하지 않는 동안의 꼭짓점 번호다.
-inline constexpr uint32 NoBakeMaterialCorner = 0xFFFFFFFFu;
+inline constexpr uint32 NoBakeMaterialCorner = NumericLimits<uint32>::Max();
 
 // 삼각형 꼭짓점 수다(정점 단계는 꼭짓점마다 한 번 — 14.9.2절 "정점 단계").
 inline constexpr uint32 BakeMaterialCorners = 3;
 
 // 묶음의 모든 칸 bit다.
-inline constexpr uint64 AllBakeMaterialLanes = ~uint64{0};
+inline constexpr uint64 AllBakeMaterialLanes = NumericLimits<uint64>::Max();
 
 enum class BakeMaterialBatchKind : uint8 {
     // 격자 8 × 8 tile이다(2 × 2 quad 16개 — GPU 픽셀 quad 배치, 칸 = y × 8 + x).

@@ -5,6 +5,7 @@
 #include "../Private/Material/BakeMaterialScan.h"
 #include "BakeMaterialEvalFixture.h"
 
+#include <Platform/PlatformMath.h>
 #include <DeterministicMath/DeterministicMath.h>
 #include <MaterialCompiler/MaterialConstants.h>
 #include <MaterialCompiler/MaterialIrParameter.h>
@@ -21,8 +22,8 @@ using namespace rocks::material;
 
 namespace {
 
-constexpr float Infinity = __builtin_inff();
-constexpr float QuietNaN = __builtin_nanf("");
+constexpr float Infinity = platform::PlatformMath::Infinity<float>();
+constexpr float QuietNaN = platform::PlatformMath::QuietNaN<float>();
 // 상수 프로그램의 안전 제수 경계다(UE_DELTA).
 constexpr float SafeDelta = 0.00001f;
 // 상수 블록 NaN의 고정 bit다.

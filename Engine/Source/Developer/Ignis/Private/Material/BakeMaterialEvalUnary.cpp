@@ -1,6 +1,7 @@
 #include "BakeMaterialEvalCommon.h"
 #include "BakeMaterialEvalFunctions.h"
 
+#include <Base/NumericLimits.h>
 #include <Platform/PlatformMath.h>
 
 // 단항 산술이다(Docs/Design/Ignis 14.9.2절 "값의 뜻"). 원문 철자는 MaterialSourceWriter
@@ -14,7 +15,7 @@ using bake_material::BakeMaterialSlot;
 using material::IrOp;
 using material::IrValue;
 
-constexpr uint32 FloatMagnitudeMask = 0x7FFFFFFFu;
+constexpr uint32 FloatMagnitudeMask = static_cast<uint32>(NumericLimits<int32>::Max());
 constexpr uint32 FloatInfinityBits = 0x7F800000u;
 
 // float 성분 단항이다. 처리하지 않는 연산이면 false다.

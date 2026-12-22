@@ -6,6 +6,7 @@
 #include "BakeMaterialWarpTexture.h"
 #include "BakeMaterialWarpTolerance.h"
 
+#include <Platform/PlatformMath.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -39,8 +40,8 @@ using WarpFillFunction = void (*)(const WarpCase& item, WarpInputs& inputs) noex
 inline constexpr float WarpDefaultLow = -4.0f;
 inline constexpr float WarpDefaultHigh = 4.0f;
 // 특수값 줄의 무한대·NaN이다.
-inline constexpr float WarpInfinity = __builtin_inff();
-inline constexpr float WarpNaN = __builtin_nanf("");
+inline constexpr float WarpInfinity = platform::PlatformMath::Infinity<float>();
+inline constexpr float WarpNaN = platform::PlatformMath::QuietNaN<float>();
 // sin·cos 대조 범위 끝이다(D3D11.3 정밀도 규칙 범위 [−100π, 100π]).
 inline constexpr float WarpSinCosLimit = 314.159f;
 

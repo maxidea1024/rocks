@@ -1,6 +1,7 @@
 #include "BakeMaterialWarpCaseBuilder.h"
 #include "BakeMaterialWarpCases.h"
 
+#include <Platform/Memory.h>
 #include <MaterialCompiler/MaterialIrLibrary.h>
 #include <MaterialCompiler/MaterialIrOp.h>
 
@@ -36,7 +37,7 @@ constexpr uint64 LutVolumeFunction = 2;
 constexpr uint64 NoiseFunctionMask = 0xFF;
 
 constexpr uint64 Word(float value) noexcept {
-    return __builtin_bit_cast(uint32, value);
+    return platform::BitCast<uint32>(value);
 }
 
 constexpr uint64 NoiseWord(uint64 function, uint64 quality, bool turbulence, bool tiling,

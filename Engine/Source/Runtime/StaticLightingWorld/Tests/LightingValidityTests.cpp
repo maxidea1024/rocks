@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 #include <StaticLightingWorld/LightingValidityTable.h>

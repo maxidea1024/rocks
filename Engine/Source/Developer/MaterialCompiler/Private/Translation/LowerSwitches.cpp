@@ -523,9 +523,9 @@ Result<void> LowerLightBakePassSwitch(LoweringContext& context) noexcept {
     return EmitSwitch(context, SwitchOn(context, "LightBakePass", baked.Value(), realtime.Value()));
 }
 
-// UE GIReplace(HLSLMaterialTranslator.cpp:11665–11668): StaticIndirect는 번역하지만 쓰지 않는다. 조명
-// 굽기 컴파일러는 StaticIndirect다(UE FLightmassMaterialCompiler::GIReplace — LightmassRender.cpp:229,
-// Docs/Design/Ignis 14.9.1절).
+// UE GIReplace(HLSLMaterialTranslator.cpp:11665–11668): StaticIndirect는 번역하지만 쓰지 않는다.
+// 조명 굽기 컴파일러는 StaticIndirect다(UE FLightmassMaterialCompiler::GIReplace —
+// LightmassRender.cpp:229, Docs/Design/Ignis 14.9.1절).
 Result<void> LowerGlobalIlluminationPassSwitch(LoweringContext& context) noexcept {
     auto fallback = RequiredInput(context, "Default", "Missing GIReplace input 'Default'");
     if (!fallback || fallback.Value() == NoIrValue) {

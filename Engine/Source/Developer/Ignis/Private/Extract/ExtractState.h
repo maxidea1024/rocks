@@ -5,6 +5,7 @@
 #include "../Material/BakeSupplyView.h"
 #include "../Texture/BakeTextureSource.h"
 
+#include <Base/NumericLimits.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -221,7 +222,7 @@ struct MaterialTranslationRecord {
     bake_material::BakeMaterialScan scan;
 };
 
-inline constexpr uint32 NoMaterialTranslation = 0xffffffffu;
+inline constexpr uint32 NoMaterialTranslation = NumericLimits<uint32>::Max();
 
 // 머티리얼 진단 detail 가운데 두 단계가 함께 쓰는 값이다(14.9.8절): IGN033 계약 위반, IGN034 읽기·
 // 빌드 실패.

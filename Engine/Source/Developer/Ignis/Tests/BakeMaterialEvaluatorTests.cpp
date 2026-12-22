@@ -21,8 +21,8 @@ using namespace rocks::material;
 
 namespace {
 
-constexpr float Infinity = __builtin_inff();
-constexpr float QuietNaN = __builtin_nanf("");
+constexpr float Infinity = platform::PlatformMath::Infinity<float>();
+constexpr float QuietNaN = platform::PlatformMath::QuietNaN<float>();
 constexpr float TestPi = 3.14159265358979323846f;
 constexpr float TestHalfPi = 1.57079632679489661923f;
 constexpr float TileSize = 2097152.0f;

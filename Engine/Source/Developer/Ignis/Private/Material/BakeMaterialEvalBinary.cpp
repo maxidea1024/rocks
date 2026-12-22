@@ -1,6 +1,7 @@
 #include "BakeMaterialEvalCommon.h"
 #include "BakeMaterialEvalFunctions.h"
 
+#include <Base/NumericLimits.h>
 #include <Platform/PlatformMath.h>
 
 // 이항·삼항 연산이다(Docs/Design/Ignis 14.9.2절 "값의 뜻"·"정의되지 않은 경우의 고정값"). 원문
@@ -15,7 +16,7 @@ using bake_material::EvalFloat;
 using material::IrOp;
 
 constexpr uint32 ShiftMask = 31;
-constexpr uint32 AllBits = 0xFFFFFFFFu;
+constexpr uint32 AllBits = NumericLimits<uint32>::Max();
 constexpr uint32 SignedMinimumBits = 0x80000000u;
 
 bool FloatCompare(IrOp op, float a, float b) noexcept {

@@ -167,7 +167,7 @@ inline float EvalSaturate(float x) noexcept {
 
 // HLSL abs(float — DXIL FAbs, 부호 bit만 지운다).
 inline float EvalAbs(float x) noexcept {
-    constexpr uint32 MagnitudeMask = 0x7FFFFFFFu;
+    constexpr uint32 MagnitudeMask = static_cast<uint32>(NumericLimits<int32>::Max());
     return EvalFloat(EvalBits(x) & MagnitudeMask);
 }
 

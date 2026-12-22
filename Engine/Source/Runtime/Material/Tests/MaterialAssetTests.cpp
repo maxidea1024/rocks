@@ -1,3 +1,4 @@
+#include <Platform/PlatformMath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
@@ -1738,7 +1739,7 @@ TEST(Material_LightBakeSettingsChain) {
     CHECK(nearest.Value().exportResolutionScale == 4.0f);
 
     // 범위: 배율은 [0.1, 10], boost는 0 이상이고 NaN은 하한이다.
-    const float quietNaN = __builtin_nanf("");
+    const float quietNaN = platform::PlatformMath::QuietNaN<float>();
     rootSettings.exportResolutionScale = 100.0f;
     rootSettings.emissiveBoost = -1.0f;
     rootSettings.diffuseBoost = quietNaN;

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <StaticLighting/LevelLightingData.h>
 #include <StaticLighting/LevelLightingSearch.h>
 #include <StaticLightingWorld/LightingValidityTable.h>

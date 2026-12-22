@@ -1,5 +1,6 @@
 #include "MaterialTranslationGather.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>

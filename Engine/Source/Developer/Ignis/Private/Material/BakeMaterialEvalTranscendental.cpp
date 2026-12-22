@@ -104,8 +104,8 @@ float Atanh(float x) noexcept {
 //   y = ±0, x < 0                → +π       (−0도 +π — C99의 −π가 아니다)
 //   그 밖                         → DeterministicMath Atan2
 float Atan2(float y, float x) noexcept {
-    constexpr float Infinity = __builtin_inff();
-    constexpr float QuietNaN = __builtin_nanf("");
+    constexpr float Infinity = platform::PlatformMath::Infinity<float>();
+    constexpr float QuietNaN = platform::PlatformMath::QuietNaN<float>();
     if (y != y || x != x) {
         return y + x;
     }
@@ -133,8 +133,8 @@ float Atan2(float y, float x) noexcept {
 //   t = +Inf → +Inf, t = −Inf → +0
 //   그 밖                         → DeterministicMath Pow
 float Pow(float x, float y) noexcept {
-    constexpr float Infinity = __builtin_inff();
-    constexpr float QuietNaN = __builtin_nanf("");
+    constexpr float Infinity = platform::PlatformMath::Infinity<float>();
+    constexpr float QuietNaN = platform::PlatformMath::QuietNaN<float>();
     if (x != x || y != y || x < 0.0f) {
         return QuietNaN;
     }

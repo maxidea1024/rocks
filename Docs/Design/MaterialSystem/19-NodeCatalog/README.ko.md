@@ -172,7 +172,9 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-PhysicalMaterial` | 물리 재질·마스크 에셋(PhysicsModule) | 머티리얼 속성 `physicalMaterialMask`·`renderTracePhysicalMaterials`·인스턴스 `physicalMaterialMap`(텍셀 재질 — `physicalMaterial`·인스턴스 override는 개정 66에서 구현, 물리 PH7b1a) | [물리 모듈](../../PhysicsModule/README.ko.md) |
 | `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
 | `MPQ-ColoredTransmittance` | dual-source blending 반투명 경로 | 블렌드 모드 `TranslucentColoredTransmittance` | Renderer RS5 뒤 |
-| `MPQ-LightBake` | 정적 조명 굽기 도구 | 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`(19.11·19.12절) | 충족 — [Ignis](../../Ignis/README.ko.md) IG4a5(번호는 남긴다, 진단 없음) |
+
+충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
+- `MPQ-LightBake`(정적 조명 굽기 도구 — 머티리얼 속성 `lightBakeSettings`·인스턴스 `lightBakeOverrides`, 19.11·19.12절): [Ignis](../../Ignis/README.ko.md) IG4a5가 읽는다.
 
 #### 19.4.2 원본 공급 interface(`src:`)
 

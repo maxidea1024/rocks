@@ -8,6 +8,7 @@
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/File.h>
 
 using namespace rocks;

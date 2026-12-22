@@ -40,9 +40,10 @@ inline constexpr WarpTolerance WarpExpanded{64, 1.0e-6f};
 inline constexpr WarpTolerance WarpTranscendentalExpanded{256, 1.0e-5f};
 // (c) 드라이버가 정하는 연산(tan·asin·acos·atan·float %)이다(첫 실행 값에 여유).
 inline constexpr WarpTolerance WarpDriverDefined{4096, 1.0e-4f};
-// (c) 쌍곡 함수(sinh·cosh·tanh)다. D3D는 정밀도를 정하지 않고 WARP는 근사식을 쓴다: 잰 값은 상대
-// 9.5e-4(cosh), 절대 7.9e-4(tanh)다. 상대 2^-10–2^-9(16384칸)와 절대 2^-10을 함께 준다.
-inline constexpr WarpTolerance WarpHyperbolic{16384, 0.0009765625f};
+// (c) 쌍곡 함수(sinh·cosh·tanh)다. D3D는 정밀도를 정하지 않고 WARP는 근사식을 쓴다: 경우 입력에서
+// 잰 가장 큰 값은 상대 1.4e-3(cosh), 절대 7.9e-4(tanh)다. 상대 2^-9–2^-8(32768칸)과 절대 2^-10을
+// 함께 준다.
+inline constexpr WarpTolerance WarpHyperbolic{32768, 0.0009765625f};
 // (c) Noise LUT 3D(함수 2 — 3D bilinear 표본)다. D3D는 filter 무게를 최소 8 bit subtexel로만
 // 정한다: 축마다 무게 오차 2^-9 × 축 셋 × 이웃 texel 평면 값 차(6 이하) → 표본 한 번 약 0.035,
 // × levels 합(1 + 1/2 + 1/4) × 출력 폭 2 → 0.125다(14.9.7절 "허용 오차", 개정 40 — 첫 실행에서

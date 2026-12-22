@@ -1,6 +1,7 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Shell/ShellLightingValidity.h"
 
+#include <Base/Compiler.h>
 #include <Ignis/IgnisValidityProvider.h>
 #include <StaticLightingWorld/LightingValidityProvider.h>
 #include <TestSupport/Test.h>

@@ -1,6 +1,8 @@
 #include "../Private/LevelLightingCopy.h"
 #include "LevelLightingRegistryFixture.h"
 
+#include <Base/Compiler.h>
+
 // 레벨 조명 자료 등록부 시험이다(Docs/Design/Ignis 14.6.8절). 장면은
 // LevelLightingRegistryFixture.h에 있고 에디터 유효성 판정은 LightingValidityTests.cpp가 본다.
 using namespace rocks;

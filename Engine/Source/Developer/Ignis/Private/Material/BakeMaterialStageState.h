@@ -3,6 +3,7 @@
 #include "BakeMaterialBatch.h"
 #include "BakeMaterialSlot.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <MaterialCompiler/MaterialIrValue.h>
 
@@ -14,7 +15,7 @@ namespace rocks::bake_material {
 inline constexpr uint32 BakeMaterialTexCoordChannels = 8;
 
 // 문맥 값 번호가 없음이다.
-inline constexpr uint32 NoContextIndex = 0xFFFFFFFFu;
+inline constexpr uint32 NoContextIndex = NumericLimits<uint32>::Max();
 
 // 픽셀 단계 TexCoord의 출처다.
 enum class BakeMaterialTexCoordSource : uint8 {

@@ -5,6 +5,7 @@
 #include "../Private/Texture/BakeTextureBlend.h"
 #include "../Private/Texture/BakeTextureSample.h"
 
+#include <Platform/PlatformMath.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <Texture/TextureSource.h>
@@ -17,8 +18,8 @@ using material::IrTextureKind;
 
 namespace {
 
-constexpr float Infinity = __builtin_inff();
-constexpr float NotANumber = __builtin_nanf("");
+constexpr float Infinity = platform::PlatformMath::Infinity<float>();
+constexpr float NotANumber = platform::PlatformMath::QuietNaN<float>();
 constexpr float BorderRed = 100.0f;
 
 BakeTextureSampler MakeSampler(TextureAddress address, BakeTextureFilter filter) noexcept {
@@ -193,8 +194,10 @@ TEST(BakeTexture_MipSelection) {
             CHECK(RedAt(texture, sampler, 0.3f, 0.6f, 0.0f, item.lod) == item.expected);
         }
 
-        CHECK(RedAt(texture, sampler, 0.3f, 0.6f, 0.0f, __builtin_nan("")) == 1.0f);
-        CHECK(RedAt(texture, sampler, 0.3f, 0.6f, 0.0f, -__builtin_inf()) == 1.0f);
+        CHECK(RedAt(texture, sampler, 0.3f, 0.6f, 0.0f,
+                    platform::PlatformMath::QuietNaN<double>()) == 1.0f);
+        CHECK(RedAt(texture, sampler, 0.3f, 0.6f, 0.0f,
+                    -platform::PlatformMath::Infinity<double>()) == 1.0f);
     }
 
     const BakeTextureSampler trilinear =
@@ -203,7 +206,8 @@ TEST(BakeTexture_MipSelection) {
     CHECK(RedAt(texture, trilinear, 0.3f, 0.6f, 0.0f, 1.5) == 2.5f);
     CHECK(RedAt(texture, trilinear, 0.3f, 0.6f, 0.0f, 2.0) == 3.0f);
     CHECK(RedAt(texture, trilinear, 0.3f, 0.6f, 0.0f, 9.0) == 3.0f);
-    CHECK(RedAt(texture, trilinear, 0.3f, 0.6f, 0.0f, __builtin_nan("")) == 1.0f);
+    CHECK(RedAt(texture, trilinear, 0.3f, 0.6f, 0.0f, platform::PlatformMath::QuietNaN<double>()) ==
+          1.0f);
 
     // mip이 하나면 수준과 관계없다.
     BakeTexture single(allocator);
@@ -259,7 +263,8 @@ TEST(BakeTexture_LodFromDerivatives) {
     const float undefined[3] = {NotANumber, 0.0f, 0.0f};
     CHECK(BakeTextureLod(plane, coordinates, alongU, zero) == 1.0);
     CHECK(BakeTextureLod(plane, coordinates, alongU, alongV) == 2.0);
-    CHECK(BakeTextureLod(plane, coordinates, zero, zero) == -__builtin_inf());
+    CHECK(BakeTextureLod(plane, coordinates, zero, zero) ==
+          -platform::PlatformMath::Infinity<double>());
     const double lost = BakeTextureLod(plane, coordinates, undefined, alongU);
     const double lostSecond = BakeTextureLod(plane, coordinates, alongU, undefined);
     CHECK(lost != lost);
@@ -298,8 +303,9 @@ TEST(BakeTexture_CubeFaceSelection) {
         CHECK(BakeCubePointOf(item.direction).face == item.face);
     }
 
-    const Vec3d undefined[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(__builtin_nan(""), 1.0, 0.0),
-                               Vec3d(0.0, __builtin_inf(), 1.0)};
+    const Vec3d undefined[] = {Vec3d(0.0, 0.0, 0.0),
+                               Vec3d(platform::PlatformMath::QuietNaN<double>(), 1.0, 0.0),
+                               Vec3d(0.0, platform::PlatformMath::Infinity<double>(), 1.0)};
     for (const Vec3d& direction : undefined) {
         const BakeCubePoint point = BakeCubePointOf(direction);
         CHECK(point.face == 0 && point.u == 0.0 && point.v == 0.0);
