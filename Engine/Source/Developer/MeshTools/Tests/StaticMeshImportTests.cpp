@@ -598,6 +598,12 @@ struct KeepScene : ImportScene {
         }
 
         const ObjectAccessContext access = registry->OwnerAccess();
+        // 원소를 더하고 참조를 바꾸는 동안 owner의 Borrow를 쥔다(ObjectRegistry 계약).
+        auto held = registry->ResolveForWrite<StaticMesh>(access, mesh);
+        if (!held) {
+            return false;
+        }
+
         auto extra = registry->AddElement(access, mesh, value->materialSlots);
         if (!extra) {
             return false;
@@ -720,6 +726,9 @@ TEST(StaticMeshImport_ReimportGeneratedLodsKeepUsedSlots) {
     REQUIRE(scene.ready);
     {
         StaticMesh* value = scene.Mesh();
+        auto held =
+            scene.registry->ResolveForWrite<StaticMesh>(scene.registry->OwnerAccess(), scene.mesh);
+        REQUIRE(held);
         auto unused = scene.registry->AddElement(scene.registry->OwnerAccess(), scene.mesh,
                                                  value->materialSlots);
         REQUIRE(unused);
