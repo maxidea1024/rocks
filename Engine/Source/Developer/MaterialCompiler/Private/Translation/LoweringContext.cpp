@@ -4,6 +4,7 @@
 #include <CoreTypeBindings/CoreValueTypes.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialCompiler/MaterialContextValueType.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialContextValue.h>
@@ -22,6 +23,13 @@ namespace {
 
 // 설정되지 않은 Displacement 칸의 값이다(UE CompileDefaultValue −1 — "연결 없음" 표지, 6.12절).
 constexpr float LoweringDisplacementUnset = -1.0f;
+
+// lightBake 대상의 캔버스 기저·시점 방향이다(UE 내보내기 캔버스 — Docs/Design/Ignis 14.9.1절 "표면
+// 기저", UE FLightmassMaterialCompiler::CameraVector (0, 0, 1)).
+constexpr uint32 CanvasBasisComponents = 3;
+constexpr float CanvasVertexNormal[CanvasBasisComponents] = {0.0f, 0.0f, 1.0f};
+constexpr float CanvasVertexTangent[CanvasBasisComponents] = {1.0f, 0.0f, 0.0f};
+constexpr float CanvasViewVector[CanvasBasisComponents] = {0.0f, 0.0f, 1.0f};
 
 // 즉시값 bit에서 float다(IR 상수 성분 — 6.8절 "값").
 float LoweringFloatBits(uint64 bits) noexcept {
@@ -172,6 +180,52 @@ bool LoweringContext::TangentSpaceNormal() const noexcept {
 
 const MaterialTranslationTarget& LoweringContext::Target(MaterialTargetField field) noexcept {
     return translator_.Target(field);
+}
+
+Result<IrValueId> LoweringContext::SurfaceVertexBasis(SurfaceBasisVector which) noexcept {
+    const bool normal = which == SurfaceBasisVector::Normal;
+    if (Target(MaterialTargetField::LightBake).lightBake) {
+        // UE 내보내기 캔버스의 정점 기저다(Ignis 14.9.1절 "표면 기저").
+        const float* canvas = normal ? CanvasVertexNormal : CanvasVertexTangent;
+        return FloatConstant(Span<const float>(canvas, CanvasBasisComponents), StringView());
+    }
+
+    return ContextValue(normal ? StringView("VertexNormal") : StringView("VertexTangent"));
+}
+
+Result<IrValueId> LoweringContext::SurfaceBasisFromInput(IrValueId vector) noexcept {
+    if (vector == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    const bool lightBake = Target(MaterialTargetField::LightBake).lightBake;
+    if (TangentSpaceNormal()) {
+        if (lightBake) {
+            // 캔버스 기저가 단위 행렬이라 TransformTangentNormalToWorld는 정규화만 남는다.
+            return Unary(IrOp::Normalize, vector, NumberRule::FloatOnly);
+        }
+
+        const IrValueId arguments[] = {vector};
+        return ContextValue("TransformTangentNormalToWorld", arguments);
+    }
+
+    auto normalized = Unary(IrOp::Normalize, vector, NumberRule::FloatOnly);
+    if (!lightBake || !normalized || normalized.Value() == NoIrValue) {
+        return normalized;
+    }
+
+    // world 공간 노멀은 굽기 표면이 담는 접선 공간으로 옮긴다(인스턴스 값 — Ignis 14.9.1절).
+    const IrValueId arguments[] = {normalized.Value()};
+    return ContextValue("TransformWorldVectorToTangent", arguments);
+}
+
+Result<IrValueId> LoweringContext::SurfaceViewVector() noexcept {
+    if (Target(MaterialTargetField::LightBake).lightBake) {
+        return FloatConstant(Span<const float>(CanvasViewVector, CanvasBasisComponents),
+                             StringView());
+    }
+
+    return ContextValue("CameraVector");
 }
 
 Result<const MaterialStaticParameterValue*>
@@ -551,11 +605,7 @@ Result<IrValueId> LoweringContext::ContextValue(StringView name,
 
     const MaterialContextValue& value = table[index];
     IrType type;
-    if (value.type == MaterialPinType::Float3x3) {
-        type = IrFloatMatrix(3, 3);
-    } else if (value.type == MaterialPinType::Float4x4) {
-        type = IrFloatMatrix(4, 4);
-    } else if (!LoweringPinIrType(value.type, type)) {
+    if (!MaterialContextValueIrType(value, type)) {
         return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2058,3 +2108,21 @@ bool LoweringContext::ConstantBool(IrValueId value, bool& out) const noexcept {
 }
 
 } // namespace rocks::material::detail
+
+namespace rocks::material {
+
+bool MaterialContextValueIrType(const MaterialContextValue& value, IrType& out) noexcept {
+    if (value.type == MaterialPinType::Float3x3) {
+        out = IrFloatMatrix(3, 3);
+        return true;
+    }
+
+    if (value.type == MaterialPinType::Float4x4) {
+        out = IrFloatMatrix(4, 4);
+        return true;
+    }
+
+    return detail::LoweringPinIrType(value.type, out);
+}
+
+} // namespace rocks::material

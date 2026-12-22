@@ -315,9 +315,9 @@ TEST(EditorPackageSave_CloseGuard) {
     CHECK(guard.checks == checks && set.Count() == 0);
 }
 
-// 잠깐 연 패키지 닫기(Docs/Design/AudioSystem 3.60.5절): CloseTransient는 guard에 묻지도 알리지도
+// 잠깐 연 패키지 닫기(Docs/Design/AudioSystem 3.60.5절): CloseTemporary는 guard에 묻지도 알리지도
 // 않고 before에 없는 것만 닫는다. 그 가운데 dirty가 있으면 Busy이고 아무것도 닫지 않는다.
-TEST(EditorPackageSave_CloseTransient) {
+TEST(EditorPackageSave_CloseTemporary) {
     AssetEnv env;
     REQUIRE(env.Ready());
     Sources sources(env.allocator);
@@ -332,7 +332,7 @@ TEST(EditorPackageSave_CloseTransient) {
     REQUIRE(set.Open(FixedId(HeroId)));
     const usize opened = set.Count();
     REQUIRE(opened >= 2);
-    REQUIRE(set.CloseTransient({}));
+    REQUIRE(set.CloseTemporary({}));
     CHECK(set.Count() == 0 && guard.checks == 0 && guard.notices == 0);
 
     // 원래 열려 있던 패키지는 dirty여도 그대로 둔다.
@@ -343,15 +343,15 @@ TEST(EditorPackageSave_CloseTransient) {
     }
 
     REQUIRE(set.MarkDirty(FixedId(HeroId)));
-    REQUIRE(set.CloseTransient(before.View()));
+    REQUIRE(set.CloseTemporary(before.View()));
     CHECK(set.Count() == opened);
 
     // 새로 연 것 가운데 dirty가 있으면 하나도 닫지 않는다.
-    auto refused = set.CloseTransient({});
+    auto refused = set.CloseTemporary({});
     CHECK(!refused && refused.Error() == ErrorCode::Busy);
     CHECK(set.Count() == opened && guard.checks == 0 && guard.notices == 0);
     REQUIRE(set.SetDirty(FixedId(HeroId), false));
-    REQUIRE(set.CloseTransient({}));
+    REQUIRE(set.CloseTemporary({}));
     CHECK(set.Count() == 0);
     set.SetCloseGuard(nullptr);
 }

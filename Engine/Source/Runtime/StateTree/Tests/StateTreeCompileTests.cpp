@@ -131,15 +131,17 @@ TEST(StateTreeCompile_StateOrder) {
     CHECK(logs.Count(LogLevel::Warning, state_tree_test::MissingRootTemplate) == 1);
     CHECK(logs.Count(LogLevel::Warning, state_tree_test::MissingChildTemplate) == 1);
 
-    // 두 번 나온 상태(같은 자식 둘)는 Error이고 둘째 차례로 가지 않는다(Subtree 자식 Unsupported
-    // 없음).
+    // 두 번 나온 상태(같은 자식 둘)는 Error이고 둘째 차례로 가지 않는다(Subtree의 자식
+    // Unsupported 없음).
     const ObjectHandle twice = scene.Tree(2);
     const ObjectHandle twiceRoot = scene.State(twice, "R");
     const ObjectHandle twiceChild = scene.State(twice, "X");
     REQUIRE(scene.AddRoot(twice, twiceRoot));
     REQUIRE(scene.AddChild(twiceRoot, twiceChild));
     REQUIRE(scene.AddChild(twiceRoot, twiceChild));
-    REQUIRE(scene.AddChild(twiceRoot, scene.State(twice, "S", StateTreeStateType::Subtree)));
+    const ObjectHandle twiceSubtree = scene.State(twice, "S", StateTreeStateType::Subtree);
+    REQUIRE(scene.AddChild(twiceRoot, twiceSubtree));
+    REQUIRE(scene.AddChild(twiceSubtree, scene.State(twice, "L", StateTreeStateType::LinkedAsset)));
     auto twiceBuilt = scene.Build(twice);
     REQUIRE(!twiceBuilt);
     CHECK(twiceBuilt.Error() == ErrorCode::InvalidArgument);
@@ -156,8 +158,8 @@ TEST(StateTreeCompile_StateOrder) {
     CHECK(cycleBuilt.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::ReachedTwiceTemplate) == 2);
 
-    // Subtree 자식을 거친 순환(R → S → R)은 첫 차례에 보이지 않고 둘째 차례가 Unsupported와 reached
-    // twice를 함께 내고 끝난다.
+    // Subtree 자식을 거친 순환(R → S → R)은 첫 차례에 보이지 않고 둘째 차례가 reached twice를 내고
+    // 끝난다.
     const ObjectHandle subtreeCycle = scene.Tree(4);
     const ObjectHandle loopRoot = scene.State(subtreeCycle, "R");
     const ObjectHandle loopSubtree = scene.State(subtreeCycle, "S", StateTreeStateType::Subtree);
@@ -166,8 +168,7 @@ TEST(StateTreeCompile_StateOrder) {
     REQUIRE(scene.AddChild(loopSubtree, loopRoot));
     auto loopBuilt = scene.Build(subtreeCycle);
     REQUIRE(!loopBuilt);
-    CHECK(loopBuilt.Error() == ErrorCode::Unsupported);
-    CHECK(logs.Count(LogLevel::Error, state_tree_test::UnsupportedTemplate) == 1);
+    CHECK(loopBuilt.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::ReachedTwiceTemplate) == 3);
 
     // 두 부모 아래 Subtree다.
@@ -181,22 +182,22 @@ TEST(StateTreeCompile_StateOrder) {
     REQUIRE(scene.AddChild(sharedQ, sharedS));
     auto sharedBuilt = scene.Build(shared);
     REQUIRE(!sharedBuilt);
-    CHECK(sharedBuilt.Error() == ErrorCode::Unsupported);
-    CHECK(logs.Count(LogLevel::Error, state_tree_test::UnsupportedTemplate) == 2);
+    CHECK(sharedBuilt.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::ReachedTwiceTemplate) == 4);
 
-    // 한 단계에서 다른 Error가 이어 나면 반환 오류는 첫 Error의 것이다(Linked 뿌리 Unsupported 뒤
-    // reached twice의 InvalidArgument).
+    // 한 단계에서 다른 Error가 이어 나면 반환 오류는 첫 Error의 것이다(LinkedAsset 자식의
+    // Unsupported 뒤 reached twice의 InvalidArgument).
     const ObjectHandle mixed = scene.Tree(13);
-    const ObjectHandle mixedRoot = scene.State(mixed, "R", StateTreeStateType::Linked);
+    const ObjectHandle mixedRoot = scene.State(mixed, "R");
     const ObjectHandle mixedChild = scene.State(mixed, "X");
     REQUIRE(scene.AddRoot(mixed, mixedRoot));
+    REQUIRE(scene.AddChild(mixedRoot, scene.State(mixed, "L", StateTreeStateType::LinkedAsset)));
     REQUIRE(scene.AddChild(mixedRoot, mixedChild));
     REQUIRE(scene.AddChild(mixedRoot, mixedChild));
     auto mixedBuilt = scene.Build(mixed);
     REQUIRE(!mixedBuilt);
     CHECK(mixedBuilt.Error() == ErrorCode::Unsupported);
-    CHECK(logs.Count(LogLevel::Error, state_tree_test::UnsupportedTemplate) == 3);
+    CHECK(logs.Count(LogLevel::Error, state_tree_test::UnsupportedTemplate) == 1);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::ReachedTwiceTemplate) == 5);
 
     // 깊이 8(상태 9개 사슬)은 Error, 깊이 7까지는 받는다.

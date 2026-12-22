@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 33(2026-12-22): 11.3·11.6절 — attribute 인자의 완성과 hover, `Validate:` 함수의 완성·hover·정의 이동(SL 14.9절 EI7a).
 - 개정 32(2026-12-18): 11.6절 — `base.|` 완성: `override fn F` 본문 안에서만 기반 사슬의 같은 이름 F 하나(추상 엔진 함수는 빼고), 그 밖 자리는 후보 없음(ScriptRuntime 41장 33.8.3 — S0327과 같은 범위).
 - 개정 31(2026-12-16): 7.6절 — result 객체에 그 명령의 종료 코드 `exit`(0·1)를 싣는다(본문에서 끝난 실패도 진단 0인 result를 쓰므로 — ScriptRuntime 36장 32.120절).
 - 개정 30(2026-12-16): 7.6절 — S1005의 `retireId` action은 은퇴할 수 있을 때만 싣는다(같은 패키지 모듈에 진단이 있으면 싣지 않는다 — ScriptRuntime 36장 32.117절).
@@ -345,6 +346,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 
 - 타입 표기는 `AppendTypeText`(정규 표기 — 사용자 타입은 `패키지:모듈.이름`이 아니라 짧은 이름으로: hover는 읽는 글이라 타입 심볼 이름을 쓴다; 타입 인자·`?`는 그대로).
 - 문서 주석: 선언 노드의 `Doc`(DocComment — 토큰마다 `///` 한 줄)에서 `///`와 그 뒤 공백 하나를 뗀 줄들. 엔진 schema에는 문서가 없다(schema `doc` 칸은 EI).
+- attribute 인자(개정 33): 짧은 이름과 이름 지정 인자의 이름 위에서는 `@net(OwnerOnly)`처럼 자리를 보이고 그 뜻 한 줄을 쓴다(완성의 detail과 같은 글). `Validate:`의 함수 이름은 그 메서드의 hover에 거짓을 돌려주면 연결이 끊긴다는 설명을 더하고, 정의 이동은 그 메서드로 간다.
 
 ### 11.4 정의 이동(LC8f1)
 
@@ -364,6 +366,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
   - `on |`(SL 3.12절 — 구간 하나는 hook이라 자기 이벤트는 후보가 아니다): hook(컴파일러 hook 목록 — `Tick(dt: float)` 같은 매개변수 모양을 detail로), 경로 첫 구간이 될 필드, Actor 파생이면 `this`, `World`. 수명 class가 아니면 빈 목록. `on F.|`: F가 `Changed` 있는 필드면 `Changed`, F의 타입이 객체면 그 이벤트(Sparks·엔진·확장)와 `Changed` 있는 필드(`F.G.Changed`), 원소가 객체인 `Array<T>`면 T의 이벤트, 그 밖은 그 타입의 언어 이벤트. `on F.G.|`: G가 `Changed` 있는 필드면 `Changed`만. 구간 넷 이상은 빈 목록. `on this.|`: Actor 파생 class의 엔진 이벤트와 확장 이벤트(Sparks `event`·필드는 아니다). `on World.|`: World 이벤트와 World 확장 이벤트.
   - `emit |`: 이 class가 선언한 이벤트(기반의 이벤트는 S0811), Actor 파생이면 `this`, 발행 대상이 될 이름(타입이 `?` 없는 Actor 파생·World인 지역·매개변수·필드). `emit this.|`·`emit t.|`: 그 대상의 확장 이벤트.
   - `@|`: 컴파일러 attribute 목록.
+  - `@이름(|)`(개정 33): 그 attribute의 인자 목록(컴파일러 공개 표 `LanguageAttributeArguments`) 가운데 앞에 쓴 인자 뒤에 올 수 있는 것 — 지난 자리와 이미 쓴 이름, 첫 인자가 맞지 않는 것(`@rpc(Server, |)`의 `SkipOwner`), 함께 쓸 수 없는 것(`@net(Predicted, |)`의 `Group:`)은 뺀다. 자리는 토큰으로 정하므로 뒤에 멤버를 아직 쓰지 않았어도 낸다. 이름 지정 인자를 쓴 뒤에는 이름 지정 인자만 낸다. core 패키지에는 full 전용 인자(`Predicted`)를 내지 않는다. `Validate: |`는 자기 class 사슬의 `async`가 아닌 `bool` 반환 함수다. 다른 이름 지정 인자의 값 자리는 이름 범위 후보다.
   - `import |`·`import A.|`: 같은 패키지와 의존 패키지 모듈의 import 경로에서 다음 segment.
   - 그 밖(식·문장 자리): 보이는 지역·매개변수(같은 함수, 커서 앞 선언, 선언 노드의 부모 범위가 커서를 담음 — 블록 범위 근사), 자기 class 멤버와 기반 체인, 모듈 최상위 선언, import 별칭과 import한 모듈의 최상위 선언, prelude 타입·값, 문맥 이름, 엔진 타입, 키워드(컴파일러 키워드 목록). 타입 자리(앞 토큰이 `:`·`<`·`->`가 아닌 `as?` 뒤)는 타입만. 기반 목록(SL 3.9절)의 첫 자리는 `scriptExtensible`인 엔진 object·asset과 Sparks `open class`(선언 중인 class 자신은 아니다), 뒤 자리는 interface다.
 - **컴파일러 공개 목록(새 공개 헤더 `SparksCompiler/LanguageCatalog.h`):** hook(이름·매개변수 모양·full 전용), attribute(이름·full 전용), 키워드(이름·full 전용 — `interface`·`open`). 컴파일러 검사가 쓰는 표를 그대로 내보낸다(사본 표를 두지 않는다).
@@ -371,7 +374,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - **Unity 별칭:** `Update`→`Tick`, `FixedUpdate`→`FixedTick`, `LateUpdate`→`LateTick`, `OnEnable`→`Enable`(그리고 Unity에 같은 이름이 있는 hook — `OnDisable`·`OnDestroy`·`OnTriggerEnter`·`OnTriggerExit`·`OnCollisionEnter`·`OnCollisionExit`·`OnValidate`), `GetComponent`→`Find`(엔진 함수 후보만) — Rocks 이름이 후보일 때 같은 항목을 하나 더 낸다(label은 Rocks 이름, `filterText`는 Unity 이름, detail `Unity: Update`). 표는 컴파일러 공개 목록(`UnityAliases`)이며 수명 클래스 멤버 이름 진단(`HookForMemberName`)도 같은 표를 쓴다.
 - **항목:** `label`, `kind`(LSP CompletionItemKind — class 7·struct 22·enum 13·enumMember 20·interface 8·function 3·method 2·field 5·property 10·event 23·variable 6·constant 21·module 9·keyword 14·typeParameter 25), `detail`(hover의 선언 모양 한 줄), `sortText`(가까움 순위 숫자 + 이름: 지역·매개변수 0, 멤버 1, 모듈 2, import 3, prelude·문맥 4, 엔진 타입 5, 키워드 6). 접두(ASCII 대소문자 무시 — Unity 별칭 항목은 Unity 이름으로)로 서버가 거르고, label·kind·filterText가 같은 것은 순위와 무관하게 하나만(가까운 순위, 같으면 기반 체인에서 가까운 것), 상한 `MaxLspCompletionItems`(1,000 — 넘으면 `isIncomplete: true`).
 - capabilities `completionProvider: { triggerCharacters: [".", "@", "\""] }`(`"`는 리터럴 인자 — 개정 20).
-- **detail(심볼이 아닌 항목):** hook `on Tick(dt: float)`, attribute `@edit`, 키워드 `keyword`, import segment `import Tools.Kit`, `Changed`는 `event Changed`, Unity 별칭 `Unity: Update`. kind는 hook 3(function)·attribute 14(keyword)·segment 9(module).
+- **detail(심볼이 아닌 항목):** hook `on Tick(dt: float)`, attribute `@edit`, attribute 인자는 뜻 한 줄(개정 33), 키워드 `keyword`, import segment `import Tools.Kit`, `Changed`는 `event Changed`, Unity 별칭 `Unity: Update`. kind는 hook 3(function)·attribute 14(keyword)·짧은 이름 인자 20(enumMember)·이름 지정 인자 10(property)·segment 9(module). attribute 인자의 순위는 1이다.
 
 ### 11.7 빠른 수정(LC8f3 — 개정 15)
 

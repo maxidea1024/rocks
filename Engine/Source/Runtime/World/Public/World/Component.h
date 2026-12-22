@@ -252,9 +252,9 @@ protected:
     }
 
     // 시스템 상태 hook이다(23.2절). WantsSystemState가 참인 종류만 등록 직후(OnRegister 뒤)
-    // Render → Physics → Audio 순으로 CreateSystemState를 부른다. 하나라도 실패하면 만든 것을
-    // 역순으로 지우고 OnUnregister를 부른 뒤 등록이 실패한다. 해제(OnUnregister 전)에는 있는 것을
-    // 역순으로 DestroySystemState한다. 꺼짐(OnDisable)은 지우지 않는다.
+    // Render → Physics → Audio → EditorSprite 순으로 CreateSystemState를 부른다. 하나라도 실패하면
+    // 만든 것을 역순으로 지우고 OnUnregister를 부른 뒤 등록이 실패한다. 해제(OnUnregister 전)에는
+    // 있는 것을 역순으로 DestroySystemState한다. 꺼짐(OnDisable)은 지우지 않는다.
     virtual bool WantsSystemState(SystemStateKind) const noexcept {
         return false;
     }

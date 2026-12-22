@@ -494,7 +494,7 @@ Result<void> EditorPackageSet::CloseOpened(Span<const AssetId> before) noexcept 
     return CloseNotIn(before, true);
 }
 
-Result<void> EditorPackageSet::CloseTransient(Span<const AssetId> before) noexcept {
+Result<void> EditorPackageSet::CloseTemporary(Span<const AssetId> before) noexcept {
     // 편집을 조용히 버리지 않는다.
     for (const EditorPackageInfo& info : open_) {
         if (info.dirty && !HoldsAssetId(before, info.id)) {

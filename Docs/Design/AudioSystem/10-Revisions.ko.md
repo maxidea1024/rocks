@@ -8,7 +8,7 @@
 - 개정 188(2026-12-22): 3.60.4a절 AU10h1b — SoundGraph가 sidecar 스트리밍 clip을 재생. AudioRT 디코드는 그대로 두고 청크 전달기 `AudioChunkRelay`가 디코드 서비스 스레드에서 청크를 받아 준다. 청크가 없으면 무음으로 기다린다(UE `FSoundWaveProxyReader` 대응). 3.57.34절의 sidecar `Unsupported`를 거둔다.
 - 개정 187(2026-12-22): 3.60.4절 AU10h1 리뷰 반영 — 형식은 읽기로만 빌려 봄, 준비 실패는 단계와 상관없이 Warning, Sparks는 World의 `EngineAudio()`를 쓰고 엔진 오디오가 없으면 조용히 넘어감, 시험 보강(스트리밍 clip·대사·버스 효과·디코더 없음·고친 뒤 재시도·소스 모드·다시 로드·행동 트리). 쿠킹한 게임에서 그래프가 기본 설정의 clip을 재생하지 못하는 것을 찾아 단계 AU10h1b(그래프의 스트리밍 clip)를 h2 앞에 둠.
 - 개정 186(2026-12-22): 3.60.4절 AU10h1 구현 — 준비 기록은 `AssetId`마다 하나를 덮어씀(따로 지우지 않음), 쿠킹 데이터가 없는 에셋은 지나감.
-- 개정 185(2026-12-22): 3.60절 AU10h 사운드 준비·에디터 미리듣기 설계와 리뷰 반영 — 제품 경로에 사운드 데이터를 올리는 곳이 없음을 찾아 h1(`PrepareAudioData`·`MakeLoadedPlayable`, 로드할 때 고른 언어별 판의 의존 목록)을 앞에 둠, h2 `EditorAudio`(편집 패키지에서 준비, 편집 기록을 지키는 `CloseTransient`, 자기 `Engine`, Space·타일 단추·Play/Restart/Stop 메뉴), h3–h5 나눔. 7장 차이 셋.
+- 개정 185(2026-12-22): 3.60절 AU10h 사운드 준비·에디터 미리듣기 설계와 리뷰 반영 — 제품 경로에 사운드 데이터를 올리는 곳이 없음을 찾아 h1(`PrepareAudioData`·`MakeLoadedPlayable`, 로드할 때 고른 언어별 판의 의존 목록)을 앞에 둠, h2 `EditorAudio`(편집 패키지에서 준비, 편집 기록을 지키는 `CloseTemporary`, 자기 `Engine`, Space·타일 단추·Play/Restart/Stop 메뉴), h3–h5 나눔. 7장 차이 셋.
 - 개정 184(2026-12-22): 3.59.5절 AU10g4 리뷰 반영 — 번역문 검사에 오류가 있는 번역은 싣지 않음, `recorded`는 단위 코드로 끝나는 clip만, 걸린 clip을 열지 못하는 줄은 실패. 7장 녹음 나눠 쓰기 정정, 성우 지시·녹음 여부 추가.
 - 개정 183(2026-12-22): 3.59.5절 AU10g4 구현 — 명령은 새 Developer 모듈 `DialogueTools`(AudioBench가 에디터 데이터 없이 AudioTools를 링크), 번역 파일 오류는 경고 뒤 계속, 성·수 열은 열거자 이름, 요약의 세는 단위. 3.59.6절 언어별 음성 시험 범위.
 - 개정 182(2026-12-22): 3.59.4절 AU10g3 리뷰 반영 — 자막 Widget은 엔진 Registry에 만듦(`GameViewportUiSubsystem::Objects`), 설정 Widget을 붙이지 못해도 기본 Widget으로, 실패는 목록·창이 바뀔 때만 다시, 다른 World가 쥔 화면은 떨어져 있어도 AlreadyExists, `SetTextShaper`를 부르는 호스트 상태.

@@ -1,0 +1,29 @@
+# '@rpc' arguments (S0623, 3.13 and 14.4): the target, then the reliability, then 'SkipOwner' ('AllClients' only) or
+# 'RateLimit:', 'Burst:' (with 'RateLimit:') and 'Validate:' ('Server' only) once each. '@rpc' on an override is S0621 and its
+# arguments are not judged again.
+error S0621 37:5
+error S0621 42:5
+error S0621 47:5
+error S0623 54:5
+error S0623 57:10
+error S0623 60:10
+error S0623 63:18
+error S0623 66:28
+error S0623 69:18
+error S0623 72:33
+error S0623 75:33
+error S0623 78:33
+error S0623 81:32
+error S0623 84:22
+error S0623 87:23
+error S0623 90:18
+error S0623 93:32
+error S0623 96:29
+error S0623 99:29
+error S0623 102:29
+error S0623 105:18
+error S0623 108:39
+error S0623 111:39
+error S0623 114:28
+error S0623 117:28
+error S0621 128:5

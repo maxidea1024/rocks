@@ -1,3 +1,4 @@
+#include "ErasedSlotHandle.h"
 #include <Object/ExternalFieldOps.h>
 #include <Object/FieldValueParse.h>
 #include <Object/FieldValueWire.h>
@@ -16,19 +17,6 @@ namespace rocks::detail {
 namespace {
 
 constexpr char ErasedMapKey = 0;
-
-// weak 객체 handle을 칸 guid로 담는다(high = registry, low = slot << 32 | generation).
-Guid HandleGuid(ObjectHandle handle) noexcept {
-    return Guid{handle.registry, (uint64{handle.slot} << 32) | handle.generation};
-}
-
-ObjectHandle GuidHandle(const Guid& guid) noexcept {
-    ObjectHandle handle;
-    handle.registry = guid.high;
-    handle.slot = static_cast<uint32>(guid.low >> 32);
-    handle.generation = static_cast<uint32>(guid.low);
-    return handle;
-}
 
 bool SignedKind(ValueKind kind) noexcept {
     return kind == ValueKind::Int8 || kind == ValueKind::Int16 || kind == ValueKind::Int32 ||
@@ -105,7 +93,7 @@ ErasedSlotView ParsedView(ValueKind kind, const ParsedValue& parsed) noexcept {
     if (GuidKind(kind)) {
         view.guid = parsed.guid;
     } else if (kind == ValueKind::WeakObjectReference) {
-        view.guid = HandleGuid(parsed.reference.handle);
+        view.guid = ErasedSlotGuidOf(parsed.reference.handle);
     }
 
     if (TextKind(kind)) {
@@ -132,7 +120,7 @@ Result<void> AssignInput(ValueKind kind, const FieldValue& value, ErasedSlot& sl
     if (GuidKind(kind)) {
         view.guid = value.guid;
     } else if (kind == ValueKind::WeakObjectReference) {
-        view.guid = HandleGuid(value.reference);
+        view.guid = ErasedSlotGuidOf(value.reference);
     }
 
     if (TextKind(kind)) {
@@ -169,7 +157,7 @@ void SlotValue(const ValueType& type, const ErasedSlot& slot, FieldValue& out,
         out.guid = slot.guid;
         break;
     case ValueKind::WeakObjectReference:
-        out.reference = GuidHandle(slot.guid);
+        out.reference = ErasedSlotHandleOf(slot.guid);
         break;
     case ValueKind::Text:
         out.text = slot.localized.Clone();

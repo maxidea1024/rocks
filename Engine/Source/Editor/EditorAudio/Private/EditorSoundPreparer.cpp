@@ -331,7 +331,7 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
     }
 
     auto made = PrepareOpened(packages, sound, before.View(), failure);
-    if (auto closed = packages.CloseTransient(before.View()); !closed) {
+    if (auto closed = packages.CloseTemporary(before.View()); !closed) {
         Log::Error(LogEditorAudio,
                    "The packages opened to preview {Asset} could not be closed ({Error})", sound,
                    ErrorCodeName(closed.Error()));

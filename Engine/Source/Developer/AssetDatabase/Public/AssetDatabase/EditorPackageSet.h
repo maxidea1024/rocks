@@ -773,23 +773,23 @@ public:
     // 닫는다). 닫을 것이 없으면 성공이다.
     Result<void> CloseOpened(Span<const AssetId> before) noexcept;
 
-    // before(id 순)에 없는 열린 패키지를 닫기 guard에 묻지도 알리지도 않고 닫는다. 읽기만 하려고
-    // 연 패키지를 같은 일 안에서 되돌릴 때 쓴다(예: 사운드 미리듣기 — Docs/Design/AudioSystem
-    // 3.60.5절). guard는 알림을 받으면 편집 기록을 비우므로 CloseOpened로 닫으면 되돌리기가
-    // 사라진다. 부르는 쪽은 연 뒤에 편집이나 이벤트 처리를 하지 않는다. 오류: 닫을 패키지 가운데
-    // dirty인 것이 있으면 Busy(아무것도 닫지 않는다), 그 밖은 CloseOpened와 같다.
+    // CloseOpened와 같지만 닫기 guard에 묻지도 알리지도 않는다. 읽기만 하려고 잠깐 연 패키지를 연
+    // 바로 그 호출이 되돌려 닫을 때 쓴다: guard의 알림은 에셋 undo 기록을 지우고, 끌기 중에는
+    // 닫기를 거부한다(Docs/Design/Ignis 14.9.10절, AudioSystem 3.60.5절). 호출 사이에 열려 있던
+    // 패키지, 곧 사용자나 다른 코드가 볼 수 있었던 패키지에는 쓰지 않는다. 오류: 닫을 패키지 가운데
+    // dirty인 것이 있으면 Busy(편집을 조용히 버리지 않는다 — 아무것도 닫지 않는다), 그 밖은
+    // CloseOpened와 같다(guard 오류는 없다).
     //
     // 사용 예:
-    //   Array<AssetId> before(allocator);   // set.At(i).id를 차례로
-    //   (void)set.Open(soundId);            // 의존 패키지도 함께 열린다
-    //   ...                                 // 읽기만 한다
-    //   (void)set.CloseTransient(before.View());
-    Result<void> CloseTransient(Span<const AssetId> before) noexcept;
+    //   Array<AssetId> before(allocator);   // 열기 전에 set.At(i).id를 차례로
+    //   auto opened = set.Open(id);         // 읽는다
+    //   auto closed = set.CloseTemporary(before.View());
+    Result<void> CloseTemporary(Span<const AssetId> before) noexcept;
 
     // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
     // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
     // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
-    // 되돌리기 닫기와 CloseTransient는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을
+    // 되돌리기 닫기와 CloseTemporary는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을
     // 확인한다).
     //
     // 사용 예:

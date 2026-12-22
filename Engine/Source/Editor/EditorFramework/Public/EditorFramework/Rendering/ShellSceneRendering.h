@@ -124,10 +124,11 @@ public:
     // 처음 한 번만 남긴다.
     void Frame() noexcept;
 
-    // 붙은 연결의 남은 일(사라진 World의 장면 제거·자원 제거)을 한 프레임으로 보낸다(37.13절 5 —
-    // 재료가 떼기 전에, 렌더러가 놓은 자원을 lane 종료까지 쥐지 않게). 연결이 없거나 보낼 것이
-    // 없으면 무동작이다. 실패는 Frame()과 같이 Error다.
-    void FlushConnection() noexcept;
+    // 붙은 연결을 멈추고(RenderSceneConnection::Stop) 남은 일(사라진 World의 장면 제거·기본
+    // 머티리얼까지 모든 자원 제거)을 보낸 뒤 렌더 lane이 끝낼 때까지 기다린다(37.13절 5). 재료가
+    // 떼기 전에 부른다 — 렌더러는 쿠킹 머티리얼 데이터를 빌려 쓰므로 기다리지 않고 놓으면 lane이
+    // 해제된 데이터를 읽는다. 연결이 없으면 무동작이다. 실패와 남은 자원은 Error다.
+    void StopConnection() noexcept;
 
     // 시험 프레임을 다음 Frame()에 보낸다(self-test 전용 입구 — 37.10절 2). 시험 장면 하나·view
     // 하나로 target 전체에 그린다. 오류: 이 서비스가 만들지 않은 target InvalidArgument, 이미
@@ -212,7 +213,7 @@ private:
     // 이번 프레임에 연결 packet을 만들 일이 있는가다(World가 있거나 남은 제거·놓기가 있다 — 준비된
     // 연결만).
     bool HasConnectionWork() const noexcept;
-    // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·FlushConnection 공통).
+    // 연결 일·시험 일을 한 프레임으로 보내고 결과를 남긴다(Frame·StopConnection 공통).
     void SendFrame() noexcept;
     Result<void> SubmitPending(bool connectionWork) noexcept;
     // 연결 packet 만들기 오류를 남긴다(같은 오류가 이어지면 처음 한 번).

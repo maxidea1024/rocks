@@ -307,11 +307,13 @@ using EngineStageFunction = Result<void> (*)(World& world, const TickContext& co
                                              void* user) noexcept;
 
 // Component가 엔진 시스템에 두는 상태의 종류다(Docs/Design/EngineRuntime 23.2절 — UE render·physics
-// state). 등록 직후 이 순서로 만들고 해제 직전 역순으로 지운다.
+// state). 등록 직후 이 순서로 만들고 해제 직전 역순으로 지운다. EditorSprite는 에디터 World의
+// 뷰포트 아이콘이다(Docs/Design/RocksStrata 45.3절 — SceneComponent::EditorSprite).
 enum class SystemStateKind : uint8 {
     Render,
     Physics,
     Audio,
+    EditorSprite,
     Count
 };
 
