@@ -1,0 +1,468 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "MeshDetailsLayout.h"
+
+#include "EditorMeshLog.h"
+
+#include <Inspector/InspectorLayoutBuilder.h>
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboButton.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+// LOD Picker 범주와 LOD 설정 행이다(Docs/Design/MeshEditor 8.7절 — UE FPersonaMeshDetails::
+// AddLODLevelCategories·CustomizeLODInfoSetingsDetails, FLevelOfDetailSettingsLayout).
+namespace rocks::editor {
+
+namespace {
+
+// LOD Picker다(UE P 2992행·5999행·6067행).
+constexpr StringView LodPickerCategory = "LODCustomMode";
+constexpr TextLiteral LodPickerCategoryText =
+    Loc("MeshEditor.Details.LodPicker.Category", "LOD Picker");
+constexpr TextLiteral LodPickerNameText = Loc("MeshEditor.Details.LodPicker.Name", "LOD");
+constexpr TextLiteral LodPickerFilterText =
+    Loc("MeshEditor.Details.LodPicker.Filter", "Select LOD");
+constexpr TextLiteral LodPickerAutoText = Loc("MeshEditor.Details.LodPicker.Auto", "Auto (LOD 0)");
+constexpr TextLiteral LodPickerAutoToolTipText =
+    Loc("MeshEditor.Details.LodPicker.AutoToolTip",
+        "With Auto LOD selected, LOD 0's properties are shown by default");
+constexpr TextLiteral LodPickerAutoEntryToolTipText =
+    Loc("MeshEditor.Details.LodPicker.AutoEntryToolTip",
+        "With Auto LOD selected, LOD 0's properties are visible for editing.");
+constexpr TextLiteral LodPickerLodText = Loc("MeshEditor.Details.LodPicker.Lod", "LOD {Lod}");
+constexpr TextLiteral LodPickerCustomText = Loc("MeshEditor.Details.LodPicker.Custom", "Custom");
+constexpr TextLiteral LodPickerCustomToolTipText =
+    Loc("MeshEditor.Details.LodPicker.CustomToolTip",
+        "Custom Mode shows multiple LOD's properties at the same time for easier editing.");
+// LOD 설정 묶음이다(UE P 2791행, 축소·빌드 배치의 머리 글).
+constexpr TextLiteral LodInfoText = Loc("MeshEditor.Details.Lod.Info", "LOD Info");
+constexpr TextLiteral ReductionSettingsText =
+    Loc("MeshEditor.Details.Lod.Reduction", "Reduction Settings");
+constexpr TextLiteral BuildSettingsText = Loc("MeshEditor.Details.Lod.Build", "Build Settings");
+
+// LOD를 고르는 행과 Custom 행이다(그 뒤로 LOD마다 하나 — 고급 행).
+constexpr usize LodPickerFixedRows = 2;
+
+// 원본 LOD 멤버 하나의 경로 행이다.
+struct LodFieldRow {
+    StringView tag;
+    StringView member;
+};
+
+// 스킨 메시 LOD Info 묶음의 행 차례다(UE P 2801–2835행).
+constexpr LodFieldRow LodInfoRows[] = {
+    {"ScreenSize", "screenSize"},
+    {"LodHysteresis", "lodHysteresis"},
+    {"BonesToPrioritize", "bonesToPrioritize"},
+    {"WeightOfPrioritization", "weightOfPrioritization"},
+    {"BonesToRemove", "bonesToRemove"},
+};
+constexpr usize LodInfoRowCount = sizeof(LodInfoRows) / sizeof(LodInfoRows[0]);
+
+// LOD lod 멤버의 경로 글을 out에 쓴다("sourceLods[1].screenSize").
+Result<void> WriteLodPath(uint32 lod, StringView member, String& out) noexcept {
+    StringBuilder<> path(out.GetAllocator());
+    if (auto written = path.TryAppendFormat("sourceLods[{}].{}", lod, member); !written) {
+        return written;
+    }
+
+    return out.TryAssign(path.View());
+}
+
+} // namespace
+
+// ---- 상태 ----
+
+bool MeshDetailsLayout::IsLodChecked(uint32 lod) const noexcept {
+    return lod >= lodUnchecked_.Size() || !lodUnchecked_[lod];
+}
+
+bool MeshDetailsLayout::IsLodShown(uint32 lod) const noexcept {
+    if (lod >= shape_.lods.Size()) {
+        return false;
+    }
+
+    if (customLods_) {
+        return IsLodChecked(lod);
+    }
+
+    return lod == (selectedLod_ == AutoLod ? 0u : static_cast<uint32>(selectedLod_));
+}
+
+void MeshDetailsLayout::SelectLod(int32 lod) noexcept {
+    if (!started_) {
+        return;
+    }
+
+    // Custom이면 콤보가 꺼져 있다.
+    if (customLods_ || lod < AutoLod || lod >= static_cast<int32>(LodCount())) {
+        Warn("select the LOD to show", ErrorCode::InvalidArgument);
+        return;
+    }
+
+    if (selectedLod_ != lod) {
+        selectedLod_ = lod;
+        refresh_.Request();
+    }
+}
+
+void MeshDetailsLayout::SetCustomLods(bool on) noexcept {
+    if (!started_ || customLods_ == on) {
+        return;
+    }
+
+    customLods_ = on;
+    if (on) {
+        // UE SetLODCustomModeCheck — 켜면 고른 LOD가 Auto로 돌아간다(끄면 그대로).
+        selectedLod_ = AutoLod;
+    }
+
+    refresh_.Request();
+}
+
+void MeshDetailsLayout::SetLodChecked(uint32 lod, bool checked) noexcept {
+    if (!started_) {
+        return;
+    }
+
+    // Custom이 꺼져 있으면 체크도 꺼져 있다.
+    if (!customLods_ || lod >= LodCount()) {
+        Warn("show or hide the LOD", ErrorCode::InvalidArgument);
+        return;
+    }
+
+    if (IsLodChecked(lod) == checked) {
+        return;
+    }
+
+    while (lodUnchecked_.Size() <= lod) {
+        if (auto added = lodUnchecked_.TryPushBack(false); !added) {
+            Warn("show or hide the LOD", added.Error());
+            return;
+        }
+    }
+
+    lodUnchecked_[lod] = !checked;
+    refresh_.Request();
+}
+
+void MeshDetailsLayout::DropMissingLod() noexcept {
+    if (selectedLod_ >= static_cast<int32>(LodCount())) {
+        selectedLod_ = AutoLod;
+    }
+}
+
+// ---- LOD Picker 행 ----
+
+Result<void> MeshDetailsLayout::AddLodPicker(InspectorLayoutBuilder& layout,
+                                             usize& rowsLeft) noexcept {
+    const usize rowCount = LodPickerFixedRows + LodCount();
+    if (rowCount > rowsLeft) {
+        Log::Warning(LogEditorMesh,
+                     "The mesh details cannot show the LOD picker: the panel has {Room} rows left",
+                     rowsLeft);
+        return Result<void>::Success();
+    }
+
+    rowsLeft -= rowCount;
+    const WeakPtr<MeshDetailsLayout> weak = WeakFromThis();
+    if (auto edited = layout.EditCategory(LodPickerCategory, InspectorCategoryPriority::Important,
+                                          Text(LodPickerCategoryText));
+        !edited) {
+        return edited;
+    }
+
+    InspectorCustomRow select;
+    select.tag = "SelectLOD";
+    select.name = Text(LodPickerNameText);
+    select.filterText = Text(LodPickerFilterText);
+    select.enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
+        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+        return layout && !layout->customLods_;
+    });
+    select.makeValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
+        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+        return layout ? layout->MakeLodCombo(allocator)
+                      : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    });
+    if (auto added = layout.AddCustomRow(LodPickerCategory, Move(select)); !added) {
+        return added;
+    }
+
+    InspectorCustomRow custom;
+    custom.tag = "LODCustomMode";
+    custom.name = Text(LodPickerCustomText);
+    custom.makeName = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
+        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+        return layout ? layout->MakeCustomLodsName(allocator)
+                      : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    });
+    custom.makeValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
+        const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+        if (!layout) {
+            return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+        }
+
+        return layout->MakeLodCheck(
+            allocator, layout->customLods_, Text(LodPickerCustomToolTipText),
+            Delegate<void(ui::CheckState)>::CreateLambda([weak](ui::CheckState state) noexcept {
+                if (const SharedPtr<MeshDetailsLayout> now = weak.Lock()) {
+                    now->SetCustomLods(state == ui::CheckState::Checked);
+                }
+            }));
+    });
+    if (auto added = layout.AddCustomRow(LodPickerCategory, Move(custom)); !added) {
+        return added;
+    }
+
+    for (uint32 lod = 0; lod < LodCount(); ++lod) {
+        StringBuilder<> tag(allocator_);
+        if (auto written = tag.TryAppendFormat("LOD{}", lod); !written) {
+            return written;
+        }
+
+        InspectorCustomRow row;
+        row.tag = tag.View();
+        row.name = LodPickerLodText.Format({{"Lod", lod}});
+        row.advanced = true;
+        row.enabled = Delegate<bool()>::CreateLambda([weak]() noexcept {
+            const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+            return layout && layout->customLods_;
+        });
+        row.makeValue =
+            InspectorRowFactory::CreateLambda([weak, lod](Allocator& allocator) noexcept {
+                const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                if (!layout) {
+                    return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+                }
+
+                return layout->MakeLodCheck(
+                    allocator, layout->IsLodChecked(lod), Text(),
+                    Delegate<void(ui::CheckState)>::CreateLambda(
+                        [weak, lod](ui::CheckState state) noexcept {
+                            if (const SharedPtr<MeshDetailsLayout> now = weak.Lock()) {
+                                now->SetLodChecked(lod, state == ui::CheckState::Checked);
+                            }
+                        }));
+            });
+        if (auto added = layout.AddCustomRow(LodPickerCategory, Move(row)); !added) {
+            return added;
+        }
+    }
+
+    return layout.SetShowAdvanced(LodPickerCategory, customLods_);
+}
+
+Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodCombo(Allocator& allocator) noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    if (!started_) {
+        return ElementResult::Failure(ErrorCode::NotReady);
+    }
+
+    const bool automatic = selectedLod_ == AutoLod;
+    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper,
+                                    automatic ? Text(LodPickerAutoText)
+                                              : LodPickerLodText.Format({{"Lod", selectedLod_}}),
+                                    rowUi_.fontSize);
+    auto made = SharedPtr<ui::ComboButton>::TryMake(allocator, allocator);
+    if (!label || !made) {
+        return ElementResult::Failure(!label ? label.Error() : made.Error());
+    }
+
+    // 메뉴 함수는 콤보가 쥐므로 콤보 주소는 늘 살아 있다.
+    ui::ComboButton* combo = made.Value().Get();
+    auto built = combo->Construct(
+        {.content = label.Value(),
+         .makeMenu =
+             ui::MenuAnchor::MenuFactory::CreateLambda([weak = WeakFromThis(), combo]() noexcept {
+                 const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                 return layout ? layout->MakeLodMenu(*combo)
+                               : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+             })});
+    if (built && automatic) {
+        built =
+            ui::SetTextToolTip(*combo, allocator, rowUi_.shaper, Text(LodPickerAutoToolTipText));
+    }
+
+    if (!built) {
+        return ElementResult::Failure(built.Error());
+    }
+
+    // LOD가 하나면 고를 것이 없다(UE는 빈 메뉴 — P 6083행).
+    combo->SetEnabled(!customLods_ && LodCount() > 1);
+    return ElementResult::Success(made.Value());
+}
+
+Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodMenu(ui::ComboButton& combo) noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    if (!started_) {
+        return ElementResult::Failure(ErrorCode::NotReady);
+    }
+
+    auto context = ui::MenuContext::ForElement(allocator_, combo, rowUi_.shaper, combo);
+    if (!context) {
+        return ElementResult::Failure(context.Error());
+    }
+
+    ui::MenuBuilder menu(context.Value(), &combo);
+    for (int32 lod = AutoLod; lod < static_cast<int32>(LodCount()); ++lod) {
+        const bool automatic = lod == AutoLod;
+        menu.AddEntry(
+            automatic ? Text(LodPickerAutoText) : LodPickerLodText.Format({{"Lod", lod}}),
+            {.execute = Delegate<void()>::CreateLambda([weak = WeakFromThis(), lod]() noexcept {
+                 if (const SharedPtr<MeshDetailsLayout> layout = weak.Lock()) {
+                     layout->SelectLod(lod);
+                 }
+             }),
+             .toolTip = automatic ? Text(LodPickerAutoEntryToolTipText) : Text()});
+    }
+
+    auto panel = menu.MakePanel();
+    return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
+}
+
+Result<SharedPtr<ui::Element>>
+MeshDetailsLayout::MakeCustomLodsName(Allocator& allocator) noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    auto label =
+        ui::MakePlainLabel(allocator, rowUi_.shaper, Text(LodPickerCustomText), rowUi_.fontSize);
+    if (!label) {
+        return ElementResult::Failure(label.Error());
+    }
+
+    auto tip = ui::SetTextToolTip(*label.Value(), allocator, rowUi_.shaper,
+                                  Text(LodPickerCustomToolTipText));
+    return tip ? ElementResult::Success(label.Value()) : ElementResult::Failure(tip.Error());
+}
+
+Result<SharedPtr<ui::Element>>
+MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& toolTip,
+                                Delegate<void(ui::CheckState)>&& onChanged) noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    auto check = SharedPtr<ui::CheckBox>::TryMake(allocator, allocator);
+    if (!check) {
+        return ElementResult::Failure(check.Error());
+    }
+
+    auto made =
+        check.Value()->SetState(checked ? ui::CheckState::Checked : ui::CheckState::Unchecked);
+    if (made && !toolTip.IsEmpty()) {
+        made = ui::SetTextToolTip(*check.Value(), allocator, rowUi_.shaper, toolTip);
+    }
+
+    if (!made) {
+        return ElementResult::Failure(made.Error());
+    }
+
+    check.Value()->SetOnChanged(Move(onChanged));
+    return ElementResult::Success(check.Value());
+}
+
+// ---- LOD 설정 행 ----
+
+usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
+    // 정적 메시는 Screen Size 하나다.
+    if (kind_ == MeshEditorKind::Static) {
+        return 1;
+    }
+
+    const LodState& state = shape_.lods[lod];
+    return LodInfoRowCount + (state.showsReduction ? 1 : 0) + (state.showsBuild ? 1 : 0);
+}
+
+Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
+                                               uint32 lod) noexcept {
+    // struct 하나나 멤버 하나의 경로 행이다.
+    const auto addField = [&](StringView tag, StringView member, const TextLiteral* name,
+                              Delegate<bool()>&& enabled) noexcept -> Result<void> {
+        String path(allocator_);
+        if (auto written = WriteLodPath(lod, member, path); !written) {
+            return written;
+        }
+
+        InspectorCustomRow row;
+        row.tag = tag;
+        row.field = path.View();
+        row.enabled = Move(enabled);
+        if (name != nullptr) {
+            row.name = Text(*name);
+        }
+
+        return layout.AddCustomRow(category, Move(row));
+    };
+
+    if (kind_ == MeshEditorKind::Static) {
+        // 자동 계산이면 저장된 값을 쓰지 않는다(UE CanChangeLODScreenSize). 다시 읽기 차례와
+        // 무관하게 지금 메시를 읽는다.
+        return addField("ScreenSize", "screenSize", nullptr,
+                        Delegate<bool()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+                            const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                            if (!layout) {
+                                return false;
+                            }
+
+                            const auto manual = layout->VisitMesh(
+                                false, MeshVisitor::CreateLambda([](const MeshView& view) noexcept {
+                                    return Result<bool>::Success(
+                                        !view.staticMesh->autoComputeLodScreenSize);
+                                }));
+                            return manual && manual.Value();
+                        }));
+    }
+
+    // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.
+    Array<String> paths(allocator_);
+    if (!paths.TryReserve(LodInfoRowCount)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    InspectorCustomRow rows[LodInfoRowCount];
+    for (usize index = 0; index < LodInfoRowCount; ++index) {
+        String path(allocator_);
+        if (auto written = WriteLodPath(lod, LodInfoRows[index].member, path); !written) {
+            return written;
+        }
+
+        (void)paths.TryPushBack(Move(path));
+        rows[index].tag = LodInfoRows[index].tag;
+        rows[index].field = paths[index].View();
+    }
+
+    InspectorCustomGroup info;
+    info.tag = "LODInfo";
+    info.name = Text(LodInfoText);
+    info.filterText = Text(LodInfoText);
+    info.initiallyCollapsed = true;
+    info.rows = Span<InspectorCustomRow>(rows, LodInfoRowCount);
+    if (auto added = layout.AddCustomGroup(category, Move(info)); !added) {
+        return added;
+    }
+
+    const LodState& state = shape_.lods[lod];
+    if (state.showsReduction) {
+        if (auto added = addField("ReductionSettings", "reduction", &ReductionSettingsText, {});
+            !added) {
+            return added;
+        }
+    }
+
+    return state.showsBuild ? addField("BuildSettings", "build", &BuildSettingsText, {})
+                            : Result<void>::Success();
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

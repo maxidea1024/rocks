@@ -174,7 +174,7 @@ TEST(MeshDetails_SkeletalHeaderAddDelete) {
     CHECK(details.RootName(0) == CategoryName);
     // 8.4절 1: 있는 범주는 UE SortCategories 순서로 맨 앞에 이어진다.
     const StringView order[] = {
-        "Material Slots", "LODCustomMode",   "LOD0",           "LOD Settings",
+        "Material Slots", "LOD Picker",      "LOD0",           "LOD Settings",
         "Clothing",       "Animation",       "Mesh",           "Mirroring",
         "Skin Weights",   "Nanite Settings", "Import Settings"};
     usize next = 0;

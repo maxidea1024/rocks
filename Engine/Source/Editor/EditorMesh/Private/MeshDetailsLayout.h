@@ -41,6 +41,7 @@ class Element;
 class MessageDialog;
 class NumericEntryBox;
 class TextLabel;
+enum class CheckState : uint8;
 
 } // namespace rocks::ui
 
@@ -53,7 +54,8 @@ class InspectorObjectEntryBox;
 // 메시 편집기 창의 Details 상태다(Docs/Design/MeshEditor 8.2절 — UE FPersonaMeshDetails·
 // FStaticMeshDetails + FMeshMaterialsLayout). 창이 만들어 쥐고, 세부 공장에 인스턴스 배치
 // (AssetDetailsArgs::instanceLayouts — 메시 타입, Customize)로 건다. Material Slots 범주(머리 행·
-// 슬롯 행 — 8.3절), 범주 순서(8.4절), LOD마다 "LOD n" 범주와 섹션 행(8.6절)이다.
+// 슬롯 행 — 8.3절), 범주 순서(8.4절), LOD Picker 범주(8.7절), 보이는 LOD마다 "LOD n" 범주와 섹션
+// 행(8.6절)·LOD 설정 행(8.7절)이다.
 //
 // 값 맞추기: 문서 revision마다 지금 모양을 다시 구한다. 행 구성(슬롯 수·덧씌움 줄 보임·LOD마다
 // 머리 글·섹션 수·꺼진 섹션)이 바뀌면 보기 다시 짓기를 요청하고, 그대로면 살아 있는 행 요소의
@@ -157,6 +159,34 @@ public:
     void CopySections(uint32 lod) noexcept;
     void PasteSections(uint32 lod) noexcept;
 
+    // ---- LOD Picker가 부르는 동작(시험도 부른다 — 8.7절 1·2) ----
+    //
+    // 고른 LOD·Custom·LOD별 체크는 창 수명 동안 산다(문서 값이 아니라 실행 취소 대상이 아니다).
+    // 바뀌면 보기를 다시 짓는다.
+
+    // "Auto (LOD 0)"의 번호다.
+    static constexpr int32 AutoLod = -1;
+
+    // 보일 LOD를 고른다(AutoLod 또는 LOD 번호). Custom이 켜져 있거나 없는 LOD면 Warning이다.
+    void SelectLod(int32 lod) noexcept;
+    // Custom을 켜거나 끈다. 켜면 고른 LOD는 AutoLod로 돌아간다.
+    void SetCustomLods(bool on) noexcept;
+    // Custom에서 LOD lod를 보일지다. Custom이 꺼져 있거나 없는 LOD면 Warning이다.
+    void SetLodChecked(uint32 lod, bool checked) noexcept;
+
+    int32 SelectedLod() const noexcept {
+        return selectedLod_;
+    }
+
+    bool IsCustomLods() const noexcept {
+        return customLods_;
+    }
+
+    // LOD별 체크다(처음에는 모두 참 — 없던 LOD도 참).
+    bool IsLodChecked(uint32 lod) const noexcept;
+    // LOD lod 범주가 보이는지다(Custom이면 체크한 LOD, 아니면 고른 LOD).
+    bool IsLodShown(uint32 lod) const noexcept;
+
     // ---- 읽기(행·시험) ----
 
     // 섹션 슬롯을 모르는 값이다(원본을 읽지 못한 LOD의 이름 대응 섹션).
@@ -232,6 +262,9 @@ private:
         // 섹션이 읽는 원본 자료가 있는지·그 자료를 읽었는지다.
         bool hasData = false;
         bool readable = false;
+        // 스킨 메시 축소·빌드 설정 행이 있는지다(8.7절 4 — 정적 메시는 늘 거짓).
+        bool showsReduction = false;
+        bool showsBuild = false;
         // 섹션이 읽는 원본의 삼각형 수다.
         uint32 triangles = 0;
         Array<SectionState> sections;
@@ -318,9 +351,10 @@ private:
                                                    const InspectorRowUi& ui) noexcept;
 
     // LOD 범주·섹션 행 공장이다(MeshDetailsSections.cpp — 8.6절 1–4).
-    // rowsLeft는 이 짓기에 더 넣을 수 있는 사용자 정의 행 수다(쓴 만큼 줄인다). 섹션이 그보다
-    // 많으면 섹션 행 대신 알림 행 하나와 Warning이다(배치 전체가 실패하지 않는다 — 8.6절 8).
-    Result<void> AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod,
+    // rowsLeft는 이 짓기에 더 넣을 수 있는 사용자 정의 행 수다(쓴 만큼 줄인다). reserved는 뒤에 올
+    // LOD들의 최소 행 수다. 섹션이 남은 자리보다 많으면 섹션 행 대신 알림 행 하나와 Warning이다
+    // (배치 전체가 실패하지 않는다 — 8.6절 8).
+    Result<void> AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod, usize reserved,
                                 usize& rowsLeft) noexcept;
     Result<void> AddSectionRows(InspectorLayoutBuilder& layout, StringView category, uint32 lod,
                                 bool tooMany) noexcept;
@@ -341,6 +375,25 @@ private:
                                                        uint32 section) noexcept;
     Result<SharedPtr<ui::Element>> MakeRecomputeMenu(ui::ComboButton& combo, uint32 lod,
                                                      uint32 section) noexcept;
+
+    // LOD Picker 범주·LOD 설정 행 공장이다(MeshDetailsLods.cpp — 8.7절). 행 자리가 모자라면 LOD
+    // Picker는 Warning 뒤 빠진다.
+    Result<void> AddLodPicker(InspectorLayoutBuilder& layout, usize& rowsLeft) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodCombo(Allocator& allocator) noexcept;
+    Result<SharedPtr<ui::Element>> MakeLodMenu(ui::ComboButton& combo) noexcept;
+    Result<SharedPtr<ui::Element>> MakeCustomLodsName(Allocator& allocator) noexcept;
+    // 글 없는 체크다(toolTip이 비면 툴팁 없음).
+    Result<SharedPtr<ui::Element>>
+    MakeLodCheck(Allocator& allocator, bool checked, const Text& toolTip,
+                 Delegate<void(ui::CheckState)>&& onChanged) noexcept;
+    // 섹션 묶음 뒤의 설정 행이다: 스킨 메시는 LOD Info 묶음·축소·빌드, 정적 메시는 Screen Size다.
+    Result<void> AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
+                                uint32 lod) noexcept;
+    // AddLodSettings가 쓰는 행 수다.
+    usize LodSettingRows(uint32 lod) const noexcept;
+    // 고른 LOD가 없어졌으면 AutoLod로 돌린다(shape_를 바꾼 뒤 부른다).
+    void DropMissingLod() noexcept;
+
     // 섹션의 살아 있는 요소 자리다(없으면 null).
     SectionWidgets* FindSectionWidgets(uint32 lod, uint32 section) noexcept;
     // Material Slot 콤보 글·툴팁이다(툴팁은 없으면 빈 Text).
@@ -432,6 +485,10 @@ private:
     Array<SlotWidgets> slotWidgets_;
     // LOD마다 섹션 행 요소다(Customize가 모양대로 잡는다).
     Array<Array<SectionWidgets>> sectionWidgets_;
+    int32 selectedLod_ = AutoLod;
+    bool customLods_ = false;
+    // Custom에서 끈 LOD다(번호 차례 — 크기 밖은 켜짐).
+    Array<bool> lodUnchecked_;
     ConfirmHook confirmDelete_{};
     // 열린 지우기 경고다(답할 때까지 쥔다).
     SharedPtr<ui::MessageDialog> dialog_;

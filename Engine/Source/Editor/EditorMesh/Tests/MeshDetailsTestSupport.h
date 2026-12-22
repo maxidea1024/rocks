@@ -17,15 +17,19 @@
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Config/CVarAccess.h>
 #include <Config/ConfigContext.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <Material/Material.generated.h>
@@ -49,14 +53,20 @@
 #include <UiCore/ModalWindowService.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShapeRun.h>
 #include <UiFramework/Text/TextShaper.h>
 
 // 메시 편집기 Details 시험의 공용 장면이다(Docs/Design/MeshEditor 8.10절 —
-// MeshDetailsLayoutTests.cpp· MeshDetailsSectionTests.cpp).
+// MeshDetailsLayoutTests.cpp·MeshDetailsSectionTests.cpp·MeshDetailsLodTests.cpp).
 namespace mesh_details_test {
 
 using namespace rocks;
@@ -376,9 +386,8 @@ struct Scene {
                 SkeletalMeshSourceLod lod(allocator);
                 lod.hasSource = index < 2;
                 lod.reduction.baseLod = index == 1 ? 1 : 0;
-                if (index == 1) {
-                    lod.reduction.percentTriangles = 0.5f;
-                }
+                // 기본 비율(0.5)은 축소다 — LOD 0은 원본을 그대로 쓴다.
+                lod.reduction.percentTriangles = index == 0 ? 1.0f : 0.5f;
 
                 if ((lod.hasSource && !source.Store(bulk, env.names, lod.source)) ||
                     !target.sourceLods.TryPushBack(Move(lod))) {
@@ -657,6 +666,261 @@ struct Details {
     bool defer = false;
     MeshDetailsLayout::ConfirmReply pending{};
     bool ready = false;
+};
+
+constexpr Vec2 SectionTestView{800, 600};
+constexpr float SectionTestDpi = 1.0f;
+constexpr uint32 SectionTestUser = 0;
+
+// root 아래(자기 포함)에서 match가 참인 첫 T다.
+template <class T, class Match>
+T* FindPart(ui::Element* root, const Match& match) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (T* self = ui::ElementCast<T>(root); self != nullptr && match(*self)) {
+        return self;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (T* found = FindPart<T>(root->ChildAt(index), match)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 문구가 text인 글자다.
+inline ui::TextLabel* FindText(ui::Element* root, StringView text) noexcept {
+    return FindPart<ui::TextLabel>(root, [text](const ui::TextLabel& label) noexcept {
+        return ShowsAs(label.BoundText(), text);
+    });
+}
+
+// 글이 text인 체크다.
+inline ui::CheckBox* FindCheck(ui::Element* root, StringView text) noexcept {
+    return FindPart<ui::CheckBox>(
+        root, [text](ui::CheckBox& check) noexcept { return FindText(&check, text) != nullptr; });
+}
+
+// 지금 글이 text인 콤보다.
+inline ui::ComboButton* FindCombo(ui::Element* root, StringView text) noexcept {
+    return FindPart<ui::ComboButton>(root, [text](ui::ComboButton& combo) noexcept {
+        return FindText(&combo, text) != nullptr;
+    });
+}
+
+inline ui::NumericEntryBox* FindNumber(ui::Element* root) noexcept {
+    return FindPart<ui::NumericEntryBox>(root,
+                                         [](const ui::NumericEntryBox&) noexcept { return true; });
+}
+
+// element 툴팁 글이 text인지다.
+inline bool TipShows(ui::Element* element, StringView text) noexcept {
+    if (element == nullptr || !element->HasToolTip()) {
+        return false;
+    }
+
+    auto tip = element->MakeToolTip();
+    return tip && FindText(tip.Value().Get(), text) != nullptr;
+}
+
+// 확인 키로 누른다(사용자 조작 — 화면 트리 없이).
+inline void Press(ui::Element& element) noexcept {
+    input::InputEvent event;
+    event.key = input::Key::Space;
+    for (const auto type : {input::InputEventType::KeyDown, input::InputEventType::KeyUp}) {
+        event.type = type;
+        (void)element.OnKeyEvent(
+            {.user = SectionTestUser, .input = event, .action = ui::NavigationAction::Accept});
+    }
+}
+
+// 숫자 칸에 text를 쳐서 초점을 잃으며 확정한다.
+inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
+    ui::SpinBox* spin = box.Spin();
+    if (spin == nullptr || spin->Editor() == nullptr) {
+        return false;
+    }
+
+    input::InputEvent event;
+    event.type = input::InputEventType::KeyDown;
+    event.key = input::Key::Enter;
+    (void)spin->OnKeyEvent({.user = SectionTestUser, .input = event});
+    spin->Editor()->OnFocusReceived(SectionTestUser);
+    const bool typed = spin->Editor()->SetText(text).IsOk();
+    spin->Editor()->OnFocusLost(SectionTestUser);
+    return typed;
+}
+
+// 메시 문서 하나의 LOD 범주다. allLods면 LOD Picker의 Custom을 켜 모든 LOD를 보인다(창 없는 보기는
+// 바로 다시 짓는다).
+struct Sections : Details {
+    Sections(Scene& scene, MeshEditorKind kind, bool allLods = true) noexcept
+        : Details(scene, kind, kind == MeshEditorKind::Skeletal ? scene.bodyDoc : scene.boxDoc,
+                  kind == MeshEditorKind::Skeletal ? scene.body : scene.box),
+          allocator(scene.allocator),
+          type(kind == MeshEditorKind::Skeletal ? "SkeletalMesh" : "StaticMesh") {
+        if (ready && allLods) {
+            layout->SetCustomLods(true);
+        }
+    }
+
+    // LOD lod 범주의 path 행 key다(없으면 0).
+    uint64 KeyOf(uint32 lod, StringView path) noexcept {
+        StringBuilder<> persist(allocator);
+        CHECK(persist.TryAppendFormat("{}/LOD{}/{}", type, lod, path));
+        const auto field = view->FindField(persist.View());
+        return field.IsValid() ? field.Key() : 0;
+    }
+
+    uint64 GroupKey(uint32 lod) noexcept {
+        return KeyOf(lod, "Sections");
+    }
+
+    uint64 SectionKey(uint32 lod, uint32 section) noexcept {
+        StringBuilder<> path(allocator);
+        CHECK(path.TryAppendFormat("Sections/Section{}", section));
+        return KeyOf(lod, path.View());
+    }
+
+    SharedPtr<ui::Element> Value(uint32 lod, uint32 section) noexcept {
+        ui::PropertyGridItem item;
+        if (!Source().Describe(SectionKey(lod, section), item)) {
+            return {};
+        }
+
+        auto made = Source().MakeValueElement(item, allocator);
+        return made ? made.Value() : SharedPtr<ui::Element>{};
+    }
+
+    SharedPtr<ui::Element> NameCell(uint32 lod, uint32 section) noexcept {
+        ui::PropertyGridItem item;
+        if (!Source().Describe(SectionKey(lod, section), item)) {
+            return {};
+        }
+
+        auto made = Source().MakeNameElement(item, allocator);
+        return made ? made.Value() : SharedPtr<ui::Element>{};
+    }
+
+    // 보이는 이름이 name인 범주 key다(없으면 0).
+    uint64 CategoryOf(StringView name) noexcept {
+        for (uint32 index = 0; index < Source().RootCount(); ++index) {
+            ui::PropertyGridItem item;
+            if (Source().Describe(Source().RootKey(index), item) &&
+                ShowsAs(item.displayName.text, name)) {
+                return Source().RootKey(index);
+            }
+        }
+
+        return 0;
+    }
+
+    // 범주 머리 내용이다(없으면 null).
+    SharedPtr<ui::Element> Header(StringView category) noexcept {
+        ui::PropertyGridItem item;
+        if (!Source().Describe(CategoryOf(category), item)) {
+            return {};
+        }
+
+        auto made = Source().MakeCategoryHeader(item, allocator);
+        CHECK(made.IsOk());
+        return made ? made.Value() : SharedPtr<ui::Element>{};
+    }
+
+    // 묶음의 처음 펼침이다(격자 기본의 반대를 주어 배치가 정하는지 본다).
+    bool StartsExpanded(uint32 lod, bool fallback) noexcept {
+        ui::PropertyGridItem item;
+        CHECK(Source().Describe(GroupKey(lod), item));
+        return Source().InitialExpansion(item, false, fallback);
+    }
+
+    Allocator& allocator;
+    StringView type;
+};
+
+// 값 칸을 창에 붙여 콤보 메뉴를 여는 자리다.
+struct MenuBench {
+    MenuBench(Allocator& allocator, const SharedPtr<ui::Element>& content) noexcept
+        : app(allocator) {
+        auto made = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        REQUIRE(made);
+        overlay = made.Value();
+        REQUIRE(overlay->TryAddChild(content));
+        app.SetRoot(overlay);
+        Frame();
+    }
+
+    ~MenuBench() noexcept {
+        app.SetRoot({});
+        app.Shutdown();
+    }
+
+    void Frame() noexcept {
+        app.BeginFrame();
+        REQUIRE(app.PrepareLayout(ui::Geometry::Root(SectionTestView, {}), SectionTestDpi));
+    }
+
+    // 열린 combo 메뉴에서 글이 text인 줄이다.
+    ui::MenuRow* Row(ui::ComboButton& combo, StringView text) noexcept {
+        return FindPart<ui::MenuRow>(combo.MenuContent(), [text](const ui::MenuRow& row) noexcept {
+            return row.LabelText() == text;
+        });
+    }
+
+    bool Open(ui::ComboButton& combo) noexcept {
+        const bool opened = combo.Open().IsOk();
+        Frame();
+        return opened && combo.IsOpen();
+    }
+
+    ui::Application app;
+    SharedPtr<ui::Overlay> overlay;
+};
+
+// Warning 이상 로그를 센다.
+class WarningSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        warnings += event.level >= LogLevel::Warning ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+};
+
+// 시험 하나 동안 설치하는 Manual LogSystem이다.
+struct WarningCapture {
+    WarningCapture() noexcept : logs(allocator, MakeConfig()) {
+        REQUIRE(logs.AddSink(sink));
+        REQUIRE(logs.Start());
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    // 앞서 부른 뒤로 남은 Warning 수다.
+    uint32 Take() noexcept {
+        logs.Pump();
+        const uint32 taken = sink.warnings;
+        sink.warnings = 0;
+        return taken;
+    }
+
+    SystemAllocator allocator;
+    WarningSink sink;
+    LogSystem logs;
 };
 
 } // namespace mesh_details_test

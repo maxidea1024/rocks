@@ -437,12 +437,13 @@ Text MeshDetailsLayout::SectionFilterText(uint32 lod, uint32 section) const noex
 }
 
 Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout, uint32 lod,
-                                               usize& rowsLeft) noexcept {
-    // 남은 LOD마다 알림 행 하나를 남긴다. 그만큼도 없으면 이 LOD는 보이지 않는다.
-    const usize later = LodCount() - lod - 1;
-    const usize room = rowsLeft > later ? rowsLeft - later : 0;
+                                               usize reserved, usize& rowsLeft) noexcept {
+    // 섹션이 쓸 자리다. 알림 행 하나도 못 넣으면 이 LOD는 보이지 않는다.
+    const usize settings = LodSettingRows(lod);
+    const usize kept = reserved + settings;
+    const usize room = rowsLeft > kept ? rowsLeft - kept : 0;
     const usize sections = SectionCount(lod);
-    const bool tooMany = sections > room;
+    const bool tooMany = room == 0 || sections > room;
     if (tooMany) {
         Log::Warning(LogEditorMesh,
                      "The mesh details cannot show the {Count} sections of LOD {Lod}: the panel "
@@ -454,7 +455,7 @@ Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout, u
         return Result<void>::Success();
     }
 
-    rowsLeft -= tooMany || sections == 0 ? 1 : sections;
+    rowsLeft -= settings + (tooMany || sections == 0 ? 1 : sections);
 
     StringBuilder<> category(allocator_);
     if (auto written = category.TryAppendFormat("LOD{}", lod); !written) {
@@ -481,7 +482,11 @@ Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout, u
         }
     }
 
-    return AddSectionRows(layout, category.View(), lod, tooMany);
+    if (auto added = AddSectionRows(layout, category.View(), lod, tooMany); !added) {
+        return added;
+    }
+
+    return AddLodSettings(layout, category.View(), lod);
 }
 
 Result<void> MeshDetailsLayout::AddSectionRows(InspectorLayoutBuilder& layout, StringView category,

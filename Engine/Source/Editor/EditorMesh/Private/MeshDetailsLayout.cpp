@@ -82,6 +82,7 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
         const LodState& right = other.lods[index];
         if (left.generated != right.generated || left.hasSource != right.hasSource ||
             left.hasData != right.hasData || left.triangles != right.triangles ||
+            left.showsReduction != right.showsReduction || left.showsBuild != right.showsBuild ||
             left.sections.Size() != right.sections.Size()) {
             return false;
         }
@@ -99,7 +100,7 @@ bool MeshDetailsLayout::Shape::SameRows(const Shape& other) const noexcept {
 
 MeshDetailsLayout::MeshDetailsLayout(Allocator& allocator) noexcept
     : allocator_(allocator), shape_(allocator), lodNames_(allocator), slotWidgets_(allocator),
-      sectionWidgets_(allocator) {
+      sectionWidgets_(allocator), lodUnchecked_(allocator) {
 }
 
 MeshDetailsLayout::~MeshDetailsLayout() noexcept {
@@ -162,6 +163,7 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
         return read;
     }
 
+    DropMissingLod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -179,6 +181,14 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     // 슬롯 행·섹션 행이 대신 보이는 필드다.
     for (const StringView field : {StringView("materialSlots"), StringView("sectionInfo")}) {
         if (auto hidden = layout.HideField(field); !hidden) {
+            return hidden;
+        }
+    }
+
+    // 스킨 메시 LOD 설정은 LOD 범주의 경로 행이 보인다(UE HideProperty(LODInfoProperty)). 정적
+    // 메시는 축소·빌드 묶음이 생길 때까지 기본 행을 남긴다(8.7절 6).
+    if (kind_ == MeshEditorKind::Skeletal) {
+        if (auto hidden = layout.HideField("sourceLods"); !hidden) {
             return hidden;
         }
     }
@@ -235,8 +245,23 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     // 머리 행과 슬롯 행(없으면 No Materials 한 행)이 쓰고 남은 행이다.
     const usize slotRows = 1 + (shape_.slots > 0 ? shape_.slots : 1);
     usize rowsLeft = slotRows < InspectorMaxCustomRows ? InspectorMaxCustomRows - slotRows : 0;
+    if (auto added = AddLodPicker(layout, rowsLeft); !added) {
+        return added;
+    }
+
+    // 보이는 LOD마다 섹션 자리(적어도 알림 행 하나)와 설정 행을 남겨 둔다.
+    usize reserved = 0;
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
-        if (auto added = AddLodCategory(layout, lod, rowsLeft); !added) {
+        reserved += IsLodShown(lod) ? 1 + LodSettingRows(lod) : 0;
+    }
+
+    for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
+        if (!IsLodShown(lod)) {
+            continue;
+        }
+
+        reserved -= 1 + LodSettingRows(lod);
+        if (auto added = AddLodCategory(layout, lod, reserved, rowsLeft); !added) {
             return added;
         }
     }
@@ -278,6 +303,7 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     // 맞춘다.
     const bool sameRows = next.SameRows(shape_);
     shape_ = Move(next);
+    DropMissingLod();
     if (!sameRows) {
         refresh_.Request();
         return;
@@ -441,6 +467,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         Array<uint32> clothSections;
         bool generated = false;
         bool hasSource = false;
+        bool showsReduction = false;
+        bool showsBuild = false;
     };
 
     struct SourceSlot {
@@ -482,6 +510,13 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
                                     .generated = IsLodGenerated(mesh, lod),
                                     .hasSource = mesh.sourceLods[lod].hasSource};
                     if constexpr (requires { mesh.sourceLods[lod].lodMaterialMap; }) {
+                        // 원본 없이 자기 자신을 줄이는 LOD는 다시 만들 수 없다(UE
+                        // LodCannotRegenerate). 빌드 설정은 원본을 그대로 쓰거나 자기 원본을 줄이는
+                        // LOD에만 있다.
+                        const bool inlineReduced =
+                            mesh.sourceLods[lod].reduction.baseLod == static_cast<int32>(lod);
+                        entry.showsReduction = entry.hasSource || !inlineReduced;
+                        entry.showsBuild = entry.hasSource && (!entry.generated || inlineReduced);
                         if (!entry.map.TryAppend(mesh.sourceLods[lod].lodMaterialMap.View())) {
                             return Result<bool>::Failure(ErrorCode::OutOfMemory);
                         }
@@ -560,6 +595,8 @@ Result<void> MeshDetailsLayout::ReadShape(Shape& out,
         LodState& state = *emplaced.Value();
         state.generated = lods[lod].generated;
         state.hasSource = lods[lod].hasSource;
+        state.showsReduction = lods[lod].showsReduction;
+        state.showsBuild = lods[lod].showsBuild;
         if (lods[lod].data != nullptr) {
             auto names = GroupNames(lod, *lods[lod].data);
             if (!names) {
