@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md) · [6장](README.ko.md)
 
-### 6.14 MS12 구현 세부(sparse volume texture — `MPQ-SparseVolumeTexture` 해소, 개정 152·153)
+### 6.14 MS12 구현 세부(sparse volume texture — `MPQ-SparseVolumeTexture` 해소, 개정 152–154)
 
 UE 근거:
 - lowering은 HT:15906–16167(`SparseVolumeTexture`·`…Parameter`·`…SamplePageTable`·`…SamplePhysicalTileData`·`…Sample`)이다.
@@ -21,11 +21,11 @@ UE 근거:
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | MS12a1 | 참조 역할 `SparseVolumeTexture`(8)와 SVT 노드 넷의 참조 선언(1항) | 없음 |
-| MS12a2 | 다음 작업(1–3항, 10항 a2 몫): `Material::referencedSparseVolumeTextures`, 레이어 표, 인스턴스 override 형, 동기화와 대조, 파라미터 표 번호, 인스턴스 해석, 첫 SVT 파라미터 함수 | 렌더 SVT1 push(에셋 클래스) |
-| MS12b | 다음 작업(4–6항, 10항 b 몫): IR 종류 7, IR 연산 넷, 노드 넷 lowering, SVT 사실과 번역 키, 선행 해제 | MS12a2, 렌더 SVT4a push(종류 7·include) |
-| MS12c | 다음 작업(7–9항): HLSL 생성, artifact slot, 쿠킹 검증 수, 머티리얼 render cache 다리, DynamicMaterialInstance | MS12b |
+| MS12a2 | 끝(1–3항, 10항 a2 몫): `Material::referencedSparseVolumeTextures`, 레이어 표, 인스턴스 override 형, 동기화와 대조, 파라미터 표 번호, 인스턴스 해석, 첫 SVT 파라미터 함수 | 렌더 SVT1 push(에셋 클래스) |
+| MS12b | 이번 작업(4–7항, 10항 b 몫): IR 종류 7, IR 연산 넷, 노드 넷 lowering, SVT 사실과 번역 키, 선행 해제, HLSL 생성 | MS12a2, 렌더 SVT4a push(종류 7·include) |
+| MS12c | 다음 작업(8–9항, 7항 slot 상한): artifact slot, 쿠킹 검증 수, binding 상한 셈, 머티리얼 render cache 다리, DynamicMaterialInstance | MS12b |
 
-렌더 SVT1–SVT4b·HV8a는 engine-runtime에 들어왔다(렌더 묶음 512, 2b80a985f — 2026-12-20). MS12a1은 58bdb12dc다. MS12a2부터 진행한다.
+렌더 SVT1–SVT4b·HV8a는 engine-runtime에 들어왔다(렌더 묶음 512, 2b80a985f — 2026-12-20). MS12a1은 58bdb12dc다. HLSL 생성은 개정 154에서 MS12c에서 MS12b로 옮겼다. lowering만 있고 원문을 못 쓰는 중간 상태를 두지 않기 위해서다.
 
 #### 1. 참조(MS12a1·a2)
 
@@ -69,7 +69,8 @@ UE 근거:
 #### 4. IR(MS12b)
 
 - **종류.** `IrTextureKind::SparseVolumeTexture` = 7이다. `MaterialTextureKind`와 값이 같음을 static_assert로 고정한다(쿠킹 변환 규칙). 핀 형 `SparseVolumeTexture`(28)가 이 IR 텍스처 형이다. 다른 텍스처 형과는 잇지 않는다(5.2절 표 — 같은 타입끼리만).
-- **slot.** SVT slot은 샘플러 출처가 늘 None이다(tile 샘플러는 렌더가 고정한 bilinear·clamp — 48.10절 2). 한 SVT는 slot 하나다.
+- **slot.** SVT slot은 샘플러 출처가 늘 None이다(tile 샘플러 둘은 렌더가 고정한 bilinear·clamp — 48.10절 2). 한 SVT는 slot 하나다.
+- **빌더 검사.** 네 연산은 피연산자 형·주소 모드·속성이 아래 표와 다르면 InvalidArgument다. `TextureSample`은 SVT를 받지 않는다. 텍스처 노드(TextureSample 계열·ParticleSubUv 등)는 SVT 값을 V1로 먼저 거부한다. TextureSample 문구는 UE와 같은 "Sampling unknown texture type: SparseVolumeTexture"다. Custom 입력의 SVT는 지금의 "Bad type" 오류다.
 - **연산 넷.** UE 코드 조각과 1:1이다. 생성 원문은 7항이다.
 
 | 연산 | 피연산자 → 결과 | 즉시값 | UE |
@@ -93,10 +94,10 @@ UE 근거:
 
 Sample 순서(UE 그대로):
 1. **텍스처.**
-   - TextureObject가 연결되어 있으면 그 값이다(SVT 형이 아니면 V1).
+   - TextureObject가 연결되어 있으면 그 값이다. SVT 형이 아니면 V1 "Tex input requires a sparse volume texture value, not <형>"이다.
    - 아니면 속성이다. SampleParameter이고 parameterName이 비지 않으면 파라미터, 아니면 Asset이다(UE `bIsParameter`).
    - 연결도 속성도 없으면 "Missing input texture"다.
-2. **좌표.** Coordinates가 연결되어 있으면 Rocks 강제 변환(6.9절 — 스칼라 splat, 모자라면 0 채움, 넘치면 자름)으로 Float3를 만든다. UE `ForceCast(MCT_Float3)`와 같다. 연결이 없으면 기본 좌표다.
+2. **좌표.** Coordinates가 연결되어 있으면 핀 형 Float3 강제 변환(스칼라 splat, 넘치면 자르고 Info)을 쓴다. Float2는 V1 오류다. UE `ForceCast(MCT_Float3)`는 Float2에 0을 채운다(편차 — Rocks 핀 규칙을 모든 노드에서 같게 둔다). 연결이 없으면 기본 좌표다.
    - 기본 좌표는 (로컬 위치 − ObjectLocalBounds Min) ÷ ObjectLocalBounds Full이다.
    - 로컬 위치는 WorldPosition(Default)을 TransformPosition(World → Local)으로 옮기고 Float3로 낮춘 값이다(UE `ValidCast` — Double을 낮춘다).
    - 그 길에서 진단(예: 영역 밖 ObjectLocalBounds — V6)이 나면 노드 위치에 "Failed to generate fallback UVW input for sparse volume texture"를 함께 낸다.
@@ -125,7 +126,7 @@ Sample 순서(UE 그대로):
 - **주소 모드.** `samplerSource`가 정한다(UE HT:15995–16024):
   - FromTextureAsset: SVT 사실의 addressX·Y·Z
   - Wrap_WorldGroupSettings: Wrap
-  - Clamp_WorldGroupSettings·TerrainWeightmapGroupSettings: Clamp
+  - Clamp_WorldGroupSettings: Clamp. Rocks `SamplerSourceMode`는 이 셋뿐이다(지형 weightmap 그룹 값은 없다). 범위 밖 저장 값은 InvalidProperty다.
   - Parameter 출처는 기본 에셋의 사실을 쓴다. 인스턴스가 SVT를 바꿔도 주소 모드는 기본 에셋 값이다(UE 주석의 한계 그대로).
   - 사실에 Border가 오면 "sparse volume texture '<id>' has an unsupported address mode" 오류다(빌더가 Border를 거부하므로 손상이다).
 - **SVT 사실.** SVT 번호 공간 표(1항 — 레이어 표 포함)마다 `MaterialSparseVolumeTextureFacts`(addressX·Y·Z)를 모은다(12.8절 MS3c 텍스처 사실과 같은 자리). 사실은 번역 키에 든다(주소 모드가 생성 상수를 바꾼다). AssetId는 텍스처와 같은 규칙으로 키에 든다(파라미터 기본값 필드가 아니면 — 12.8절 번역 키 정정).
@@ -134,24 +135,25 @@ Sample 순서(UE 그대로):
 - **선행 해제.** 이전 MPQ 해소(개정 88·94·95)와 같은 정리를 한다.
   - 노드 넷의 `.Missing(MaterialPrerequisite::SparseVolumeTexture)`를 지우고 `LoweringVersion(2)`로 올린다. 캐시된 PrerequisiteMissing 결과를 버리기 위해서다.
   - 노드 카탈로그(`MaterialNodeCatalog.json`·19.6절 표)의 네 행을 "구현"으로 바꾼다.
-  - 19.4.1절에서 `MPQ-SparseVolumeTexture` 행을 지운다. `MaterialPrerequisite` 값이 하나씩 당겨지고 수가 14 → 13이 된다(하위 호환 없음 — Pending 즉시값만 바뀐다). 시험(MaterialSchemaTests)도 고친다.
-  - 남은 `MPQ-SparseVolumeTexture` 표기를 정리한다. `MaterialParameterInfo.h`의 표기는 지운다. `MaterialConstantOp.h`의 UE 전용 `SparseVolumeTextureUniform` 표기는 "Rocks는 packed 값을 slot 상수 블록으로 둔다(48.10절 2)"로 바꾼다. 노드 속성 주석의 TODO는 MS12a2에서 지운다. policy material-todo가 남은 ID를 잡는다.
+  - 19.4.1절에서 `MPQ-SparseVolumeTexture` 행을 지운다. `MaterialPrerequisite` 값이 하나씩 당겨지고 수가 13 → 12가 된다(하위 호환 없음 — Pending 즉시값만 바뀐다). 시험(MaterialSchemaTests)도 고친다.
+  - 남은 `MPQ-SparseVolumeTexture` 표기를 정리한다. `MaterialParameterInfo.h`의 표기는 지운다. `MaterialConstantOp.h`의 UE 전용 `SparseVolumeTextureUniform` 표기는 "Rocks는 packed 값을 slot 상수 블록으로 둔다(48.10절 2)"로 바꾼다. 노드 속성 주석의 TODO는 MS12b에서 지운다. policy material-todo가 남은 ID를 잡는다.
 
-#### 7. HLSL 생성(MS12c)
+#### 7. HLSL 생성(MS12b, slot 상한은 MS12c)
 
 - SVT slot k마다 다음을 선언한다:
   - `Texture3D<uint> MaterialTexture<k>`
   - `Texture3D<float4> MaterialTexture<k>TileA`·`…TileB`
-  - `SamplerState MaterialTexture<k>Sampler`
+  - `SamplerState MaterialTexture<k>TileASampler`·`…TileBSampler`
   - `cbuffer MaterialTexture<k>Uniforms { uint4 MaterialTexture<k>Packed0; uint4 MaterialTexture<k>Packed1; }`
-- 이름은 렌더 `MaterialTextureName(k, suffix, out)`을 쓴다(원문에 문자열을 따로 쓰지 않는다).
+- 샘플러가 둘인 까닭: 셰이더 시스템 7.2절 9항은 텍스처 X를 XSampler하고만 짝짓는다. tile 텍스처 둘이 샘플러 하나를 나누면 이 규칙을 어긴다. UE와 include 함수도 샘플러 인자가 둘이다. 렌더 48.10절 2·4도 같은 이름으로 고친다(개정 154에서 합의).
+- 이름은 `MaterialTextureName(k, suffix, out)`과 `MaterialBindingNames.h`의 접미 상수를 쓴다(원문에 문자열을 따로 쓰지 않는다). `SparseVolumeTileASamplerSuffix`·`SparseVolumeTileBSamplerSuffix`는 MS12b가 더한다.
 - SVT slot이 하나라도 있으면 `/Engine/Private/SparseVolumeTexture/SparseVolumeTextureCommon.rsh`를 include한다. 없으면 include하지 않는다.
 - 연산 원문:
   - `SparseVolumeMipLevel`: `SparseVolumeTextureCalculateMipLevel(SparseVolumeTextureUnpackUniforms(P0, P1), ddx, ddy, e.x, e.yz, uint(e.w))`
-  - `SparseVolumePageTable`: `SparseVolumeTextureSamplePageTable[SecondMipWrapper](MaterialTexture<k>, U, uvw, ax, ay, az, mip)`(U = 같은 unpack, 주소 모드는 정수 리터럴)
-  - `SparseVolumeTileData`: `SparseVolumeTextureSamplePhysicalTileData[SecondMipWrapper](TileA, TileB, Sampler, tileUvw, 속성)`
+  - `SparseVolumePageTable`: `SparseVolumeTextureSamplePageTable[SecondMipWrapper](MaterialTexture<k>, U, uvw, ax, ay, az, int(mip))`(U = 같은 unpack, 주소 모드는 정수 리터럴)
+  - `SparseVolumeTileData`: `SparseVolumeTextureSamplePhysicalTileData[SecondMipWrapper](TileA, TileB, TileASampler, TileBSampler, tileUvw, 속성)`
   - `SparseVolumeCombine`: `SparseVolumeTextureCombineMipSamples(a, b, t)`
-- **slot 상한.** 셰이더 시스템 binding 상한 검사는 SVT slot 하나를 실제 binding 수대로 센다: 텍스처 셋(page table·tile 둘), 샘플러 하나, 상수 블록 하나.
+- **slot 상한.** 셰이더 시스템 binding 상한 검사는 SVT slot 하나를 실제 binding 수대로 센다: 텍스처 셋(page table·tile 둘), 샘플러 둘, 상수 블록 하나.
 
 #### 8. 쿠킹·렌더 다리(MS12c)
 
@@ -196,14 +198,15 @@ Sample 순서(UE 그대로):
   - 노드 넷 오류 문구 일곱과 V1, Derivative Float2 오류
   - 모드 넷의 IR 모양(mip 연산 유무·bias 값·Floor/Ceil/Frac·None은 MipValue를 보지 않음)
   - 기본 좌표 IR
-  - 주소 모드 넷(에셋 Wrap·Clamp·Mirror, 강제 Wrap·Clamp·Terrain)
+  - 주소 모드(에셋 Wrap·Clamp·Mirror, 강제 Wrap·Clamp, Border 오류)
   - 두 출력의 값 공유
   - 정점 진입점: None은 V4, MipLevel은 허용
   - 번역 키가 주소 모드·AssetId로 바뀐다.
-  - 선행 수 13과 카탈로그 대조(MS-T12)
-- MS12c:
+  - 선행 수 12와 카탈로그 대조(MS-T12)
+  - 빌더의 네 연산 형 검사, 텍스처 노드와 Custom의 SVT 거부
   - 생성 원문 golden(선언·include 유무·호출 모양)
   - 7.8절 손 모음 셰이더 컴파일(SVT 하나를 표본하는 머티리얼 — 렌더 include와 함께)
+- MS12c:
   - binding 상한 셈
   - artifact 변환·검증 범위
   - SVT 표: override 덧붙임, 같은 SVT를 쓰는 다른 slot은 그대로, 레이어 번호 공간
