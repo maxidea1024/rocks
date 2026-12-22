@@ -2,6 +2,7 @@
 #include "StateTreeLinkedAssetTestSupport.h"
 #include "StateTreeNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <StateTree/Conditions/StateTreeObjectEqualsCondition.generated.h>
 #include <StateTree/Conditions/StateTreeObjectEqualsCondition.h>
 #include <StateTree/Conditions/StateTreeObjectIsChildOfClassCondition.generated.h>

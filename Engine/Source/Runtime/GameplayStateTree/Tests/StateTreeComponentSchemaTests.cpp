@@ -2,6 +2,7 @@
 
 #include "../Private/GameplayStateTreeSettings.h"
 
+#include <Base/InitializerList.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <GameplayStateTree/PropertyFunctions/StateTreeGetActorLocationPropertyFunction.generated.h>
 #include <GameplayStateTree/PropertyFunctions/StateTreeGetActorLocationPropertyFunction.h>

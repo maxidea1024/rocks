@@ -1,5 +1,6 @@
 #include "StateTreeNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <StateTree/Conditions/StateTreeCompareBoolCondition.generated.h>
 #include <StateTree/Conditions/StateTreeCompareBoolCondition.h>

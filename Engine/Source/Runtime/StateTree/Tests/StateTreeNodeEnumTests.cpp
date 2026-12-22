@@ -1,6 +1,7 @@
 #include "StateTreeCompileMessages.h"
 #include "StateTreeNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <StateTree/Conditions/StateTreeCompareEnumCondition.generated.h>
 #include <StateTree/Conditions/StateTreeCompareEnumCondition.h>
 #include <StateTree/Considerations/StateTreeEnumInputConsideration.generated.h>

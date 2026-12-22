@@ -1,5 +1,6 @@
 #include "GameplayStateTreeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Gameplay/Ai/CrowdAiController.generated.h>
 #include <Gameplay/Ai/CrowdAiController.h>
 

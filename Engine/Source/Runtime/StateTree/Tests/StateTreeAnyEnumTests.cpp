@@ -3,6 +3,7 @@
 #include "StateTreeCompileMessages.h"
 #include "StateTreeNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <StateTree/Conditions/StateTreeCompareEnumCondition.generated.h>
 #include <StateTree/Conditions/StateTreeCompareEnumCondition.h>
