@@ -175,6 +175,36 @@ TEST(BakeSurfaceEvaluate_PerTexel) {
     }
 }
 
+// 투과색도 칸마다 고른다: Unlit 칸은 Emissive, lit 칸은 BaseColor다.
+TEST(BakeSurfaceEvaluate_PerTexelTransmission) {
+    constexpr uint32 Split = 6;
+    SurfaceFixture f;
+    const uint8 x[] = {0};
+    const IrValueId unlit = f.Binary(IrOp::LessThan, f.Take(f.builder.Swizzle(f.Texel(), x)),
+                                     f.Float(static_cast<float>(Split)));
+    f.Output(IrEntry::Surface, "ShadingModel",
+             f.Take(f.builder.Select(unlit, f.UInt(static_cast<uint32>(ShadingModel::Unlit)),
+                                     f.UInt(static_cast<uint32>(ShadingModel::DefaultLit)))));
+    const float lit[] = {0.5f, 0.25f, 0.0f};
+    const float glow[] = {0.25f, 0.0f, 2.0f};
+    f.Output(IrEntry::Surface, "BaseColor", f.Color(lit[0], lit[1], lit[2]));
+    f.Output(IrEntry::Surface, "Emissive", f.Color(glow[0], glow[1], glow[2]));
+    f.Output(IrEntry::Opacity, "Opacity", f.Float(1.0f));
+    f.traits.blendMode = BlendMode::Translucent;
+    f.shadingModels = LitModels | UnlitModels;
+    f.settings.exportResolutionScale = SmallScale;
+    REQUIRE(f.Build(BakeMaterialSpace::Material));
+    REQUIRE(f.EvaluateCanvas());
+    REQUIRE(f.channels.transmission.size == ColorSide);
+    for (uint32 element = 0; element < ColorSide * ColorSide; ++element) {
+        const float* expected = element % ColorSide < Split ? glow : lit;
+        for (uint32 component = 0; component < 3; ++component) {
+            CHECK(SurfaceFixture::At(f.channels.transmission, element, component) ==
+                  expected[component]);
+        }
+    }
+}
+
 // 재질 공간의 UV0은 texel 중심 ÷ 한 변이다. 묶음을 어떻게 나눠도 byte가 같다.
 TEST(BakeSurfaceEvaluate_CanvasUvAndTaskSplit) {
     SurfaceFixture f;

@@ -1,11 +1,14 @@
 // 표면 너겟 캐시 시험이다(Docs/Design/Ignis 14.9.7절 "캐시" — IG4a5d): 채널 읽기·쓰기와 깨진 값,
-// 둘째 추출은 평가하지 않음(메모리·디스크), 키 항목마다 닿는 표면만 다시 평가, clip·two-sided만
-// 바꾸면 적중하고 장면에는 새 값이 담김. 텍스처 항목은 BakeMaterialTextureExtractTests.cpp가 본다.
+// 둘째 추출은 평가하지 않음(메모리·디스크), 깨진 값은 다시 평가, 키 항목마다 닿는 표면만 다시 평가,
+// clip·two-sided만 바꾸면 적중하고 장면에는 새 값이 담김. 텍스처 항목은
+// BakeMaterialTextureExtractTests.cpp가 본다.
 #include "../Private/Extract/ExtractSurfaceNuggets.h"
 #include "../Private/Surface/BakeSurfaceEvaluate.h"
 #include "../Private/Surface/BakeSurfacePlan.h"
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
+
+#include <Platform/File.h>
 
 using namespace rocks;
 namespace bake_surface_nugget_tests_file {
@@ -26,6 +29,7 @@ constexpr float NewBoost = 2.0f;
 constexpr float NewScale = 0.5f;
 constexpr float NewClip = 0.75f;
 constexpr int32 NewResolution = 64;
+constexpr Vec3d NewBuildScale(1.0, 1.0, 2.0);
 constexpr Vec3d MovedIsm(2500.0, 100.0, 0.0);
 
 // id 패키지의 대표 객체를 고친다.
@@ -63,6 +67,75 @@ bool ExtractCached(Fixture& fixture, NuggetScene& nuggets, BakeExtractResult& ou
     const bool extracted = ExtractBakeScene(fixture.GetWorld(), options, out).IsOk();
     PrintDiagnostics(out);
     return extracted && out.status == BakeExtractStatus::Ok;
+}
+
+// directory 바로 아래의 이름을 모은다(디렉터리가 아니면 빈다).
+struct NameList {
+    explicit NameList(Allocator& allocator) noexcept : names(allocator) {
+    }
+
+    Array<String> names;
+    bool complete = true;
+};
+
+NameList NamesIn(Allocator& allocator, StringView directory) noexcept {
+    NameList list(allocator);
+    (void)platform::PhysicalFileSystem().EnumerateDirectory(
+        directory.Data(), directory.ByteCount(),
+        [](const platform::DirectoryEntry& entry, void* context) noexcept {
+            NameList& out = *static_cast<NameList*>(context);
+            String name(out.names.GetAllocator());
+            out.complete = out.complete &&
+                           name.TryAssign(StringView(entry.name, entry.nameBytes)).IsOk() &&
+                           out.names.TryPushBack(Move(name)).IsOk();
+            return out.complete;
+        },
+        &list);
+    return list;
+}
+
+bool AppendName(String& path, StringView name) noexcept {
+    return path.TryAppend("/").IsOk() && path.TryAppend(name).IsOk();
+}
+
+// 디스크 캐시의 항목(<루트>/<키 앞 두 글자>/<키>.rnug)을 모두 지우고 그 키를 모은다.
+bool TakeStoredKeys(NuggetScene& nuggets, Array<ContentHash>& keys) noexcept {
+    Allocator& allocator = nuggets.allocator;
+    String root(allocator);
+    if (!ResolveNuggetLocalPath(nuggets.settings, nuggets.project.Root(), root)) {
+        return false;
+    }
+
+    const NameList directories = NamesIn(allocator, root.View());
+    for (const String& directory : directories.names) {
+        String folder(allocator);
+        if (!folder.TryAssign(root.View()) || !AppendName(folder, directory.View())) {
+            return false;
+        }
+
+        const NameList files = NamesIn(allocator, folder.View());
+        for (const String& file : files.names) {
+            const StringView name = file.View();
+            if (!name.EndsWith(".rnug", StringComparison::CaseSensitive)) {
+                continue;
+            }
+
+            auto key = ContentHash::ParseHex(StringView(name.Data(), ContentHash::HexBytes));
+            String path(allocator);
+            if (!key || !keys.TryPushBack(key.Value()) || !path.TryAssign(folder.View()) ||
+                !AppendName(path, name) ||
+                !platform::PhysicalFileSystem().Delete(path.View().Data(),
+                                                       path.View().ByteCount())) {
+                return false;
+            }
+        }
+
+        if (!files.complete) {
+            return false;
+        }
+    }
+
+    return directories.complete;
 }
 
 const BakeMaterialSurface* SurfaceOf(const BakeExtractResult& result, AssetId material) noexcept {
@@ -168,6 +241,42 @@ TEST(BakeSurfaceNugget_SecondExtract) {
     }
 }
 
+// 캐시에 해석할 수 없는 값이 있으면 치우고 다시 평가해 넣는다. 결과는 캐시 없는 추출과 같다.
+TEST(BakeSurfaceNugget_BrokenValues) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    ObjectHandle ism;
+    REQUIRE(BuildMixedScene(fixture, ism));
+    BakeExtractResult first;
+    REQUIRE(ExtractCached(fixture, nuggets, first));
+    const ContentHash revision = RevisionOf(first);
+
+    // 같은 키에 깨진 값을 넣는다.
+    Array<ContentHash> keys(fixture.env.allocator);
+    REQUIRE(TakeStoredKeys(nuggets, keys));
+    REQUIRE(keys.Size() == MixedSurfaces);
+    REQUIRE(nuggets.Reopen());
+    for (const ContentHash& key : keys) {
+        NuggetValue garbage(fixture.env.allocator);
+        REQUIRE(garbage.bytes.TryPushBack(GarbageByte).IsOk());
+        NuggetCachePut put;
+        put.bucket = NuggetBucketBakeSurface;
+        put.key = key;
+        put.values = Span<NuggetValue>(&garbage, 1);
+        REQUIRE(nuggets.cache->Put(put).status == NuggetStatus::Stored);
+    }
+
+    for (const uint32 cached : {0u, MixedSurfaces}) {
+        REQUIRE(nuggets.Reopen());
+        BakeExtractResult again;
+        REQUIRE(ExtractCached(fixture, nuggets, again));
+        CHECK(again.surfaceStats.cached == cached);
+        CHECK(RevisionOf(again) == revision);
+    }
+}
+
 // 바꾼 입력이 닿는 표면만 다시 평가하고, 결과는 캐시 없는 추출과 같다. clip과 two-sided는 채널에
 // 닿지 않아 모두 적중하고 장면에는 새 값이 담긴다.
 TEST(BakeSurfaceNugget_KeyInputs) {
@@ -181,6 +290,7 @@ TEST(BakeSurfaceNugget_KeyInputs) {
         Instance,
         Resolution,
         LightmapChannel,
+        MeshShape,
     };
     // 앞 변경 위에 이어서 바꾼다.
     const struct {
@@ -189,7 +299,8 @@ TEST(BakeSurfaceNugget_KeyInputs) {
     } cases[] = {
         {Input::EmissiveBoost, 1},      {Input::DiffuseBoost, 1}, {Input::ExportScale, 1},
         {Input::CastShadowAsMasked, 1}, {Input::Clip, 0},         {Input::TwoSided, 0},
-        {Input::Instance, 1},           {Input::Resolution, 1},   {Input::LightmapChannel, 2}};
+        {Input::Instance, 1},           {Input::Resolution, 1},   {Input::LightmapChannel, 2},
+        {Input::MeshShape, 2}};
     Fixture fixture;
     REQUIRE(fixture.ready);
     NuggetScene nuggets(fixture.env.allocator);
@@ -236,6 +347,12 @@ TEST(BakeSurfaceNugget_KeyInputs) {
         case Input::LightmapChannel:
             REQUIRE(EditAsset<StaticMesh>(fixture, fixture.mesh, [](StaticMesh& mesh) noexcept {
                 mesh.lightMapCoordinateIndex = 0;
+            }));
+            break;
+        case Input::MeshShape:
+            // 정점 위치만 바뀐다. 이 메시를 인스턴스 공간으로 읽는 표면은 Floor와 ISM이다.
+            REQUIRE(EditAsset<StaticMesh>(fixture, fixture.mesh, [](StaticMesh& mesh) noexcept {
+                mesh.sourceLods[0].build.buildScale = NewBuildScale;
             }));
             break;
         default:

@@ -56,7 +56,7 @@ struct SurfaceJob {
     uint32 surface = 0;
     bool instanced = false;
     // 너겟 키다(캐시가 있을 때만).
-    ContentHash key;
+    ContentHash key{};
 };
 
 // 표면 하나의 작업 자료다(격자와 평가 목록 — 표면이 끝나면 버린다).
@@ -189,7 +189,9 @@ private:
         if (auto evaluated = bake_material::EvaluateBakeMaterialConstants(state_.allocator, inputs,
                                                                           values.constants);
             !evaluated) {
-            return evaluated.Error() == ErrorCode::OutOfMemory ? evaluated : FailCombo(combo);
+            return evaluated.Error() == ErrorCode::OutOfMemory
+                       ? Result<void>::Failure(evaluated.Error())
+                       : FailCombo(combo);
         }
 
         auto plan = bake_surface::MakeBakeSurfacePlan(module, record.traits, record.lightBake,
