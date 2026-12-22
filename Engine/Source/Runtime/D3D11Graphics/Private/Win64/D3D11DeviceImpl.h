@@ -742,6 +742,8 @@ private:
     mutable uint64 validationErrors_ = 0;
     // 검증 메시지 원문을 ID마다 한 번만 남긴다(DrainValidationMessages가 쓴다).
     mutable ValidationMessageFilter validationFilter_;
+    // DXGI 메시지의 거르개다(ID 공간이 장치 메시지와 다르다).
+    mutable ValidationMessageFilter dxgiValidationFilter_;
     // 장치 제거를 이미 남겼는지다(손실 전이 때 한 번, 원자 변수).
     uint32 lossLogged_ = 0;
     mutable Array<uint8> messageScratch_;

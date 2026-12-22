@@ -1,3 +1,4 @@
+#include "AutoLoadChoice.h"
 #include "BuildIdentity.h"
 #include "LaunchStages.h"
 #include "TerminationRequest.h"
@@ -24,6 +25,7 @@
 #include <Platform/Memory.h>
 #include <Platform/Process.h>
 #include <Platform/ProcessEntry.h>
+#include <Projects/AutoLoadProject.h>
 #include <Projects/EnabledPluginSet.h>
 #include <Projects/EngineDirectory.h>
 #include <Projects/ModuleDescriptor.h>
@@ -245,6 +247,10 @@ private:
     static bool StartToolLog(ApplicationRunner& runner) noexcept;
     static void StopToolLog(ApplicationRunner& runner) noexcept;
     static bool StartProject(ApplicationRunner& runner) noexcept;
+    // 자동 로드 파일이 가리키는 프로젝트로 연다(위치 인자가 없을 때 — 실패해도 프로젝트 없이 간다).
+    static void StartAutoLoadProject(ApplicationRunner& runner) noexcept;
+    // argument(폴더·기술자)로 프로젝트 칸을 채운다. 실패하면 Error를 남기고 거짓이다.
+    static bool OpenProject(ApplicationRunner& runner, StringView argument) noexcept;
     static void StopProject(ApplicationRunner& runner) noexcept;
     static bool StartModules(ApplicationRunner& runner) noexcept;
     static void StopModules(ApplicationRunner& runner) noexcept;
@@ -580,7 +586,7 @@ bool ApplicationRunner::StartProject(ApplicationRunner& runner) noexcept {
     }
 
     // 위치 인자(`--`로 시작하지 않는 것)가 프로젝트다(Docs/Design/RocksStrata 22장 STD43 — Launch로
-    // 옮김). 없으면 프로젝트 없이 시작한다.
+    // 옮김). 없으면 자동 로드 파일(43장 STD263)을 보고, 그것도 없으면 프로젝트 없이 시작한다.
     StringView argument;
     for (const StringView candidate : ProcessCommandLine::Get().Arguments()) {
         if (candidate.StartsWith("--")) {
@@ -597,9 +603,46 @@ bool ApplicationRunner::StartProject(ApplicationRunner& runner) noexcept {
     }
 
     if (argument.IsEmpty()) {
+        StartAutoLoadProject(runner);
         return true;
     }
 
+    return OpenProject(runner, argument);
+}
+
+void ApplicationRunner::StartAutoLoadProject(ApplicationRunner& runner) noexcept {
+    const ApplicationDescription& description = runner.description_;
+    if (description.autoLoadProjectFile.IsEmpty()) {
+        return;
+    }
+
+    String file(runner.allocator_);
+    if (auto made = MakeUserDataPath(description.autoLoadProjectFile, file); !made) {
+        Log::Warning(LogLaunch,
+                     "The user folder of the auto-load file '{File}' was not found ({Error}); "
+                     "starting without a project",
+                     description.autoLoadProjectFile, StringView(ErrorCodeName(made.Error())));
+        return;
+    }
+
+    String project(runner.allocator_);
+    if (detail::ChooseAutoLoadProject(file.View(), ProcessCommandLine::Get().Arguments(),
+                                      description.autoLoadSkipArguments,
+                                      project) != detail::AutoLoadChoice::Load) {
+        return;
+    }
+
+    Log::Info(LogLaunch, "Auto-loading the most recent project '{Project}'", project.View());
+    if (!OpenProject(runner, project.View())) {
+        // 사람이 고른 인자와 달리 끝내지 않는다(홈 화면에서 다른 프로젝트를 고를 수 있어야 한다).
+        Log::Warning(LogLaunch, "Starting without the project '{Project}'", project.View());
+        StopProject(runner);
+        runner.projectDirectory_.Clear();
+        runner.projectName_.Clear();
+    }
+}
+
+bool ApplicationRunner::OpenProject(ApplicationRunner& runner, StringView argument) noexcept {
     if (auto resolved =
             ResolveProjectArgument(argument, runner.projectDirectory_, runner.projectName_);
         !resolved) {

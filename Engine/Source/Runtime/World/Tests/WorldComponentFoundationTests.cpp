@@ -54,8 +54,10 @@ bool EventsAre(const char* const (&expected)[Count]) noexcept {
 }
 
 const char* StateEvent(bool create, SystemStateKind kind) noexcept {
-    static const char* const created[] = {"create:Render", "create:Physics", "create:Audio"};
-    static const char* const destroyed[] = {"destroy:Render", "destroy:Physics", "destroy:Audio"};
+    static const char* const created[] = {"create:Render", "create:Physics", "create:Audio",
+                                          "create:EditorSprite"};
+    static const char* const destroyed[] = {"destroy:Render", "destroy:Physics", "destroy:Audio",
+                                            "destroy:EditorSprite"};
     const uint32 index = static_cast<uint32>(kind);
     return index >= SystemStateKindCount ? "?" : create ? created[index] : destroyed[index];
 }

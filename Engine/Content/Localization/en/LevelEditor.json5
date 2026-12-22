@@ -203,8 +203,17 @@
     "LevelEditor.ViewportToolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "LevelEditor.ViewportToolbar.CoordinateSystem": {
+      "source": "Coordinate System"
+    },
+    "LevelEditor.ViewportToolbar.CoordinateSystemToolTip": {
+      "source": "Select between coordinate systems"
+    },
     "LevelEditor.ViewportToolbar.FieldOfView": {
       "source": "Field of View"
+    },
+    "LevelEditor.ViewportToolbar.LocalSpaceToolTip": {
+      "source": "Local Space. Click to cycle between coordinate systems."
     },
     "LevelEditor.ViewportToolbar.MouseScrollCameraSpeed": {
       "source": "Mouse Scroll Camera Speed"
@@ -214,6 +223,9 @@
     },
     "LevelEditor.ViewportToolbar.OrthographicHeading": {
       "source": "Orthographic"
+    },
+    "LevelEditor.ViewportToolbar.ParentSpaceToolTip": {
+      "source": "Parent Space. Click to cycle between coordinate systems."
     },
     "LevelEditor.ViewportToolbar.Performance": {
       "source": "Performance and Scalability"
@@ -238,6 +250,9 @@
     },
     "LevelEditor.ViewportToolbar.ViewportHeading": {
       "source": "Viewport"
+    },
+    "LevelEditor.ViewportToolbar.WorldSpaceToolTip": {
+      "source": "World Space. Click to cycle between coordinate systems."
     },
     "Outliner.Column.Label": {
       "source": "Item Label"

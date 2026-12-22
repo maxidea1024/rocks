@@ -190,6 +190,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             for (usize index = 0; index < visible; ++index) {
                 (void)world_->With<Component>(components[index], [](Component& component) noexcept {
                     (void)component.MarkSystemStateDirty(SystemStateKind::Render);
+                    (void)component.MarkSystemStateDirty(SystemStateKind::EditorSprite);
                 });
             }
         });

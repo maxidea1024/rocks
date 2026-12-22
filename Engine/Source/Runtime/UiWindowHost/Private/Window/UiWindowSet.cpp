@@ -378,6 +378,16 @@ Result<void> UiWindowSet::SetTitle(UiWindow& window, const Text& title) noexcept
     return window.chrome_->TitleBar()->SetTitle(Move(label));
 }
 
+void UiWindowSet::SetWindowsHidden(bool hidden) noexcept {
+    windowsHidden_ = hidden;
+}
+
+void UiWindowSet::RevealWindow(UiWindow& window) noexcept {
+    if (!windowsHidden_) {
+        window.window_->ShowAndActivate();
+    }
+}
+
 void UiWindowSet::SetCloseGuard(Delegate<bool()>&& guard) noexcept {
     closeGuard_ = Move(guard);
 }

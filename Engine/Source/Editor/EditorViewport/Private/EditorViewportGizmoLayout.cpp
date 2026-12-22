@@ -80,6 +80,21 @@ int32 GizmoPlaneNormalIndexOf(EditorViewportGizmoPart part) noexcept {
     }
 }
 
+bool GizmoScaleDragMovesAxis(EditorViewportGizmoPart active,
+                             EditorViewportGizmoPart part) noexcept {
+    if (part != Part::ScaleX && part != Part::ScaleY && part != Part::ScaleZ) {
+        return false;
+    }
+
+    if (active == Part::ScaleUniform) {
+        return true;
+    }
+
+    const int32 normal = GizmoPlaneNormalIndexOf(active);
+    return normal >= 0 && EditorViewportGizmoModeOf(active) == EditorViewportGizmoMode::Scale &&
+           GizmoAxisIndexOf(part) != normal;
+}
+
 bool IsGizmoAxisVisible(const GizmoSpace& space, int32 axis) noexcept {
     return math::Abs(Dot(space.axes[axis], space.viewDirection)) < GizmoAxialHideCos;
 }
