@@ -69,9 +69,17 @@ constexpr StringView LibraryAutomaticManual[] = {"Automatic", "Manual"};
 constexpr StringView LibraryMeshOrSprite[] = {"Sprite", "Mesh"};
 constexpr StringView LibraryFpsPlayrate[] = {"LoopsPerSecond", "FramesPerSecond"};
 constexpr StringView LibraryWrapClamp[] = {"Clamp", "Wrap"};
+// 06.12.24절 PU4f5c가 더한 enum이다(수명 주기·규모 판정 출처는 같은 값 표).
+constexpr StringView LibrarySystemSelf[] = {"System", "Self"};
+constexpr StringView LibraryInactiveMode[] = {
+    "CompleteLetParticlesFinishThenKillEmitter", "KillEmitterAndParticlesDieImmediately",
+    "ContinueEmitterDeactivatesButDoesntDieUntilSystemDoes"};
+constexpr StringView LibraryEmitterStateOptions[] = {"Infinite", "Once", "Multiple"};
+constexpr StringView LibraryInfiniteLoopDuration[] = {"Fixed", "Infinite"};
 
-// 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1 + 06.12.22절 5).
-constexpr usize LibraryEnumCount = 37;
+// 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1 + 06.12.22절 5 + 06.12.24절
+// 5).
+constexpr usize LibraryEnumCount = 42;
 
 const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeCoordinateSpace", Span<const StringView>(LibraryCoordinateSpace)},
@@ -112,6 +120,11 @@ const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeMeshOrSprite", Span<const StringView>(LibraryMeshOrSprite)},
     {"PlumeFpsPlayrate", Span<const StringView>(LibraryFpsPlayrate)},
     {"PlumeWrapClamp", Span<const StringView>(LibraryWrapClamp)},
+    {"PlumeEmitterLifeCycleMode", Span<const StringView>(LibrarySystemSelf)},
+    {"PlumeEmitterScalabilityModeLimited", Span<const StringView>(LibrarySystemSelf)},
+    {"PlumeInactiveMode", Span<const StringView>(LibraryInactiveMode)},
+    {"PlumeEmitterStateOptions", Span<const StringView>(LibraryEmitterStateOptions)},
+    {"PlumeInfiniteLoopDuration", Span<const StringView>(LibraryInfiniteLoopDuration)},
 };
 
 // 공개 이름 상수다(문서 표와 같은 차례).
@@ -153,6 +166,11 @@ const StringView LibraryNameConstants[] = {
     PlumeMeshOrSpriteTypeName,
     PlumeFpsPlayrateTypeName,
     PlumeWrapClampTypeName,
+    PlumeEmitterLifeCycleModeTypeName,
+    PlumeEmitterScalabilityModeLimitedTypeName,
+    PlumeInactiveModeTypeName,
+    PlumeEmitterStateOptionsTypeName,
+    PlumeInfiniteLoopDurationTypeName,
 };
 
 } // namespace

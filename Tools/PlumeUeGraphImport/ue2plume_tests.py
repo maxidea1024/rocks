@@ -9,20 +9,24 @@ NiagaraNodeOutputTag (properties, input pins in order without AddPin, map pins S
 defaults, unknown severity), and Op generic numeric pins fed by an enum (PU4f3c — PUD119: a linked pin stays generic
 numeric even through a reroute, only the enum literal pin is typed), and the reader's Base text history DevNotes
 string (06.12.21 PU4f4a — FortniteMainBranch version 260), and the UE int default parse, UsageSelector and the
-SpawnInfo struct zero default (06.12.23 PU4f5b). Exit code 1 when a check fails.
+SpawnInfo struct zero default (06.12.23 PU4f5b), and the enum default value redirects, function output pins in
+Outputs order and duplicate call names (UE IsNumeric suffix, FName number suffix, port call) with Module aliases
+through nested calls (06.12.24 PU4f5c — PUD128). Exit code 1 when a check fails.
 """
 
 import base64
 import json
 import struct
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[1] / "Engine"
 sys.path.insert(0, str(HERE))
-from ue2plume import NAMESPACE, ZERO_GUID, ConvertError, convert, parse_int_default  # noqa: E402
+from ue2plume import (NAMESPACE, ZERO_GUID, Callees, ConvertError, Enums, convert,  # noqa: E402
+                      load_rocks_enums, parse_int_default)
 
 FLOAT = "/Script/Niagara.NiagaraFloat"
 SPAWN_INFO = "/Script/Niagara.NiagaraSpawnInfo"
@@ -64,11 +68,11 @@ def variable(name, mode, binding):
                       "DefaultBinding": {"Name": binding}}}
 
 
-def run(nodes, extra=()):
+def run(nodes, extra=(), role="Module"):
     graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
              "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
     text, _, _ = convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, *extra], "source": SOURCE,
-                          "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+                          "path": PATH, "role": role, "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
                           "properties": {}, "header": []})
     return json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
 
@@ -85,9 +89,9 @@ def edges(document):
     return [(tuple(edge["from"]), tuple(edge["to"])) for edge in document["graph"]["graphs"][0]["edges"]]
 
 
-def raises(nodes, text, extra=()):
+def raises(nodes, text, extra=(), role="Module"):
     try:
-        run(nodes, extra)
+        run(nodes, extra, role)
     except ConvertError as error:
         return text in str(error)
     return False
@@ -332,9 +336,151 @@ def test_usage_selector_struct():
             and raises([usage_selector("(Count=1)")], "struct default '(Count=1)' for PlumeSpawnInfo"))
 
 
+MANAGEMENT = "/Script/Niagara.ENiagaraExecutionStateManagement"
+COORDINATE_SPACE = "/Script/Niagara.ENiagaraCoordinateSpace"
+
+
+def enum_value_fails(enums, ref, text):
+    try:
+        enums.value(ref, text)
+    except ConvertError:
+        return True
+    return False
+
+
+def test_enum_value_redirect():
+    # C++로 옮긴 옛 콘텐츠 enum의 기본값 'NewEnumeratorN'은 DefaultNiagara.ini ValueChanges 표로 바꾼 뒤 찾는다
+    # (06.12.24 PU4f5c — PUD126). C++ 항목 이름은 그대로 찾는다. 표에 없는 이름과, 표에 있지만 Rocks 항목에 없는
+    # 'NewEnumerator3'(CoordinateSpace Max)은 ConvertError다. clang-format이 값을 다음 줄로 넘긴 등록 항목도 읽는다
+    # (Management 표의 긴 항목).
+    enums = Enums(None, ENGINE)
+    management = load_rocks_enums(ENGINE)["PlumeExecutionStateManagement"]
+    return (enums.value(MANAGEMENT, "NewEnumerator1") == 1 and enums.value(MANAGEMENT, "NewEnumerator4") == 4
+            and enums.value(MANAGEMENT, "KillImmediately") == 3
+            and enums.value(COORDINATE_SPACE, "NewEnumerator1") == 1
+            and enum_value_fails(enums, MANAGEMENT, "NewEnumerator9")
+            and enum_value_fails(enums, COORDINATE_SPACE, "NewEnumerator3")
+            and management == {0: "Awaken", 1: "SleepAndLetParticlesFinish", 2: "SleepAndClearParticles",
+                               3: "KillImmediately", 4: "KillAfterParticlesFinish"})
+
+
+def function_output(pin_names, variables):
+    pins = [pin(name, "in", MAP, links=[f"{INPUT}.InputMap"]) for name in pin_names]
+    return node("NiagaraNodeOutput", "Out", pins, {
+        "Outputs": [{"name": name, "type": type_ref(MAP)} for name in variables],
+        "ScriptType": "ENiagaraScriptUsage::Function"})
+
+
+def test_function_output_pins():
+    # 함수 출력 노드 핀은 차례로 Outputs 이름이다(UE Translator->Output — 배포 EmitterChangeState의 핀은 옛 이름
+    # "Source", 변수는 "OutputMap", 06.12.24 PUD128). 모듈 출력 맵 핀은 Source다. 핀·변수 수가 다르면 ConvertError다.
+    function = run([map_input(), function_output(["Source"], ["OutputMap"])], role="Function")
+    module_output = node("NiagaraNodeOutput", "Out", [pin("ParameterMap", "in", MAP, links=[f"{INPUT}.InputMap"])],
+                         {"Outputs": [], "ScriptType": "ENiagaraScriptUsage::Module"})
+    module = run([map_input(), module_output])
+    output = find(function, "Out")["properties"]["value"]["outputs"]
+    return (edges(function) == [((node_id(INPUT), "Output"), (node_id("Out"), "OutputMap"))]
+            and [item["name"] for item in output] == ["OutputMap"]
+            and edges(module) == [((node_id(INPUT), "Output"), (node_id("Out"), "Source"))]
+            and raises([map_input(), function_output(["Source"], ["OutputMap", "Other"])],
+                       "1 output pins for 2 outputs", role="Function"))
+
+
+CHANGE_STATE = "/Niagara/Functions/Emitter/EmitterChangeState.EmitterChangeState"
+EMITTER_STATE = "/Niagara/Modules/Emitter/EmitterState.EmitterState"
+
+
+def map_call(name, display, script, source, map_out=True):
+    pins = [pin("InputMap", "in", MAP, links=[source])] + ([pin("OutputMap", "out", MAP)] if map_out else [])
+    return node("NiagaraNodeFunctionCall", name, pins, {"FunctionDisplayName": display, "FunctionScript": {"ref": script}})
+
+
+def call_chain(displays, script=CHANGE_STATE, write=None):
+    """Input → calls (one per display name) → optional MapSet writing `write` → module output. Module callees
+    (no map output) all read the input map and the output reads it too."""
+    nodes = [map_input()]
+    source = f"{INPUT}.InputMap"
+    chained = script == CHANGE_STATE
+    for index, display in enumerate(displays):
+        nodes.append(map_call(f"Call{index}", display, script, source, chained))
+        if chained:
+            source = f"Call{index}.OutputMap"
+    if write:
+        nodes.append(node("NiagaraNodeParameterMapSet", "Set", [
+            pin("Source", "in", MAP, links=[source]), pin(write, "in", INT, default="0"),
+            pin("Dest", "out", MAP)]))
+        source = "Set.Dest"
+    nodes.append(node("NiagaraNodeOutput", "Out", [pin("ParameterMap", "in", MAP, links=[source])],
+                      {"Outputs": [], "ScriptType": "ENiagaraScriptUsage::Module"}))
+    return nodes
+
+
+def call_names(document):
+    return [item["properties"]["value"]["name"] for item in document["graph"]["graphs"][0]["nodes"]
+            if item["type"] == "Plume.Call"]
+
+
+def test_duplicate_call_names():
+    # 같은 그래프의 같은 이름 호출(대소문자 무시)은 처음 것을 두고 뒤 것을 UE GetUniqueName처럼 바꾼다: 세 자리
+    # 접미를 뗀 이름부터 001, 002, … 가운데 원래 이름·앞서 준 이름과 겹치지 않는 첫 이름(06.12.24 PUD128 — 배포
+    # EmitterState의 EmitterChangeState·EmitterChangeState002 둘씩). 피호출이 Module 별칭을 쓰거나(EmitterState)
+    # 그래프 맵 이름에 그 마디가 있으면 ConvertError다.
+    renamed = call_names(run(call_chain(["Change", "Change002", "change", "Change002", "Change001"])))
+    return (renamed == ["Change", "Change002", "change003", "Change004", "Change001"]
+            and call_names(run(call_chain(["Change", "Other"]))) == ["Change", "Other"]
+            and raises(call_chain(["State", "State"], EMITTER_STATE), "callee uses Module aliases")
+            and raises(call_chain(["Change", "Change"], write="Local.Change.Value"), "a map name uses it")
+            and call_names(run(call_chain(["Change", "Other"], write="Local.Change.Value"))) == ["Change", "Other"]
+            and raises(port_duplicate(), "port call name")
+            # UE IsNumeric: 부호·소수점 하나도 숫자다("-12" 접미를 떼면 X).
+            and call_names(run(call_chain(["X-12", "X-12"]))) == ["X-12", "X"]
+            # UE는 FName 숫자 접미(_1)를 떼고 비교한다 — 바꿔야 하면 ConvertError, 겹치지 않으면 그대로.
+            and raises(call_chain(["Change_1", "change_1"]), "UE name number suffix")
+            and call_names(run(call_chain(["Change_1", "Change_01"]))) == ["Change_1", "Change_01"])
+
+
+def port_duplicate():
+    """call_chain with the second call a port call (no FunctionScript)."""
+    nodes = call_chain(["Change", "Change"])
+    nodes[2]["props"]["FunctionScript"] = {}
+    return nodes
+
+
+def callee_source(asset, nodes):
+    body = {"version": {"id": ZERO_GUID}, "graph": {"graphs": [{"nodes": nodes}]}}
+    return f"// Test callee.\n// Asset id {asset}.\n{json.dumps(body)}\n"
+
+
+def callee_node(kind, value):
+    return {"type": kind, "properties": {"value": value}}
+
+
+def nested_module_alias(inner_name, self_call=False):
+    """Callees.find of Outer, which calls Inner (MapGet inner_name) and, with self_call, itself."""
+    outer_asset, inner_asset = str(uuid.uuid5(NAMESPACE, "outer")), str(uuid.uuid5(NAMESPACE, "inner"))
+    with tempfile.TemporaryDirectory() as engine:
+        root = Path(engine) / "SourceArt" / "Plume" / "Test"
+        root.mkdir(parents=True)
+        calls = [callee_node("Plume.Call", {"script": inner_asset})]
+        if self_call:
+            calls.insert(0, callee_node("Plume.Call", {"script": outer_asset}))
+        (root / "Outer.rplumescript").write_bytes(callee_source(outer_asset, calls).encode("utf-8"))
+        inner = [callee_node("Plume.MapGet", {"inputs": [], "outputs": [{"name": inner_name}]})]
+        (root / "Inner.rplumescript").write_bytes(callee_source(inner_asset, inner).encode("utf-8"))
+        return Callees(engine).find("/Niagara/Test/Outer.Outer")["moduleAlias"]
+
+
+def test_nested_module_alias():
+    # UE 별칭은 호출 스택 전체를 잇는다(BuildCurrentAliases — Outer.Call.Inner.X): 피호출 안 호출이 Module 별칭을
+    # 쓰면 피호출도 쓰는 것으로 본다(자기 호출은 한 번만 따라간다 — 06.12.24 PUD128).
+    return (nested_module_alias("Module.X") and not nested_module_alias("Local.X")
+            and not nested_module_alias("Local.X", self_call=True))
+
+
 TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
-         test_usage_selector_struct]
+         test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
+         test_nested_module_alias]
 
 
 def main():

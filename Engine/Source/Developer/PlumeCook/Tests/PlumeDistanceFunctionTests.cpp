@@ -88,7 +88,7 @@ bool DistanceRangeAt(BenchExecution& run, usize row,
     return BenchFloatsAt(run, DistanceRangeName, row, &expected.range, 1) &&
            BenchFloatsAt(run, DistanceInverseName, row, &expected.inverse, 1) &&
            BenchFloatsAt(run, DistanceVectorName, row, expected.vector.v, VmVector3) &&
-           run.particleSpawn.OutInt(DistanceWithinName, 0, row) == (expected.within ? VmTrue : 0);
+           run.particleSpawn.OutInt(DistanceWithinName, 0, row) == BenchBool(expected.within);
 }
 
 void DistanceRangeCheck(const DistanceRangeCase& test) noexcept {
@@ -156,7 +156,7 @@ void DistanceFalloffCheck(const DistanceFalloffCase& test) noexcept {
             CHECK(BenchFloatsAre(run, DistanceInvertedName, &range.inverse, 1));
             for (usize row = 0; row < BenchRows; ++row) {
                 CHECK(run.particleSpawn.OutInt(DistanceInRangeName, 0, row) ==
-                      (range.within ? VmTrue : 0));
+                      BenchBool(range.within));
             }
         });
 }

@@ -19,7 +19,8 @@ constexpr float SlHexagonInner = 0.866f;
 void SlRingInputs(BenchChain& chain, const SlRingCase& test) noexcept {
     const SlRingCase base;
     SlWriteOrigin(chain, test.origin);
-    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
+    BenchWriteIntIfChanged(chain, "ShapeLocation.Random Seed", "int", test.randomSeed,
+                           base.randomSeed);
     SlWrite(chain, "ShapeLocation.Ring Radius", "float", &test.ringRadius, &base.ringRadius, 1);
     SlWrite(chain, "ShapeLocation.Disc Coverage", "float", &test.discCoverage, &base.discCoverage,
             1);
@@ -72,7 +73,7 @@ void SlRingProperties(const SlRingCase& test, const VmVec3& vector, const VmVec3
         float low = high;
         if (test.distribution == SlRingRandom) {
             high = ring;
-            low = SlSqrt(VmClamp(1.0f - test.discCoverage, 0.0f, 1.0f)) * ring;
+            low = VmSqrt(VmClamp(1.0f - test.discCoverage, 0.0f, 1.0f)) * ring;
         }
 
         if (test.mode == SlRingHexagon) {
