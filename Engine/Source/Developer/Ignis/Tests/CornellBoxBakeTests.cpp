@@ -1,8 +1,13 @@
 // Cornell box를 추출부터 굽기까지 돌리는 시험(Docs/Design/Ignis 13.3·13.5·14.10.13절): 광원
-// 이동성에 따른 항 분리, 누적 값의 참조 해시, Mitsuba 3로 구한 조도와의 대조.
+// 이동성에 따른 항 분리, 누적 값의 참조 해시, Mitsuba 3로 구한 조도와의 대조, Stationary 광원의
+// 정적 그림자.
 #include "CornellBoxBake.h"
 
+#include "../../IgnisCore/Tests/BakeBruteForceQuery.h"
+
 #include <Base/Compiler.h>
+#include <Core/Math/MathUtility.h>
+#include <IgnisCore/Estimate/BakeLightCenter.h>
 
 namespace rocks::cornell_box_bake_tests_file {
 
@@ -97,6 +102,133 @@ TEST(CornellBoxBake_SplitsTermsByLightMobility) {
 
     CHECK(directTexels > 0);
     CHECK(gatheredTexels > directTexels);
+    // 정적 그림자는 Stationary에만 있다.
+    CHECK(fixedLight.Shadows().IsEmpty());
+    CHECK(movableLight.Shadows().IsEmpty());
+    CHECK(!stationaryLight.Shadows().IsEmpty());
+}
+
+// Stationary rect 광원의 거리장이다. texel의 점이 모두 광원을 보면 0.5 이상, 모두 못 보면 0.5
+// 이하다. 값은 고해상도 칸의 가운데에서 재므로 texel 안의 표본점과 자리가 다르다. 그래서 그림자
+// 경계가 texel 안을 지나면 어긋나도 된다. 그때 값이 말하는 경계까지의 거리도 texel보다 짧아야 한다.
+TEST(CornellBoxBake_StationaryLightHasShadows) {
+    // 값 0–1이 나타내는 경계 양쪽 거리다(UE MaxTransitionDistanceWorldSpace).
+    constexpr float TransitionDistance = 50.0f;
+    CornellBoxBake bake;
+    REQUIRE(bake.Prepare({.lightMobility = ComponentMobility::Stationary}));
+    REQUIRE(bake.RunInWorker());
+    const BakeScene& scene = bake.Scene();
+    REQUIRE(scene.lights.Size() == 1);
+    REQUIRE(scene.shadowChannels.Size() == 1);
+    CHECK(scene.shadowChannels[0] == 0);
+    REQUIRE(bake.DepthMaps().Size() == 1);
+    CHECK(bake.DepthMaps()[0].data.unit.light == 0);
+    for (const ignis::BakeShadowUnitFile& file : bake.Shadows()) {
+        REQUIRE(file.data.lights.Size() == 1);
+        CHECK(file.data.lights[0].channel == 0);
+        CHECK((file.data.lights[0].state == ignis::BakeShadowState::DistanceField ||
+               file.data.lights[0].state == ignis::BakeShadowState::Irrelevant));
+    }
+
+    SystemAllocator allocator;
+    auto trace = ignis::BakeTraceScene::TryMake(scene, allocator);
+    REQUIRE(trace);
+    const ignis::test::BakeBruteForceQuery query(trace.Value());
+    ignis::BakeLightEmitter emitter;
+    ignis::RunDeterministicBody(
+        [&]() noexcept { emitter = ignis::MakeBakeLightEmitter(scene.lights[0]); });
+    const auto isVisible = [&](const BakeTexelPoint& point) noexcept {
+        constexpr float Lift = 0.05f;
+        const Vec3 origin = point.position + point.geometricNormal * Lift;
+        const Vec3 toLight(
+            ignis::BakeLightCenter(emitter, point.position, point.geometricNormal).value -
+            Vec3d(origin));
+        ignis::BakeRay ray;
+        ray.origin = origin;
+        ray.maxDistance = toLight.Length();
+        ray.direction = toLight * (1.0f / ray.maxDistance);
+        return query.TraceOccluder(ray) == ignis::BakeNoOccluder;
+    };
+    const auto hasEdgeNearby = [&](const BakeTexelPoint& point, float reach) noexcept {
+        constexpr float Lift = 0.05f;
+        constexpr int32 Steps = 8;
+        const bool isPointVisible = isVisible(point);
+        const Vec3 across =
+            Cross(point.geometricNormal, Vec3(0.6f, 0.64f, 0.48f)).NormalizedOr(Vec3::UnitX());
+        const Vec3 along = Cross(point.geometricNormal, across);
+        for (int32 y = -Steps; y <= Steps; ++y) {
+            for (int32 x = -Steps; x <= Steps; ++x) {
+                const Vec3 offset =
+                    (across * static_cast<float>(x) + along * static_cast<float>(y)) *
+                    (reach / static_cast<float>(Steps));
+                const float distance = offset.Length();
+                if (distance == 0.0f || distance > reach) {
+                    continue;
+                }
+
+                // 바닥은 벽 밑까지 이어진다. 벽을 넘어간 자리는 벽 속이라 늘 그림자다.
+                ignis::BakeRay ray;
+                ray.origin = point.position + point.geometricNormal * Lift;
+                ray.maxDistance = distance;
+                ray.direction = offset * (1.0f / distance);
+                BakeTexelPoint moved = point;
+                moved.position = point.position + offset;
+                const bool isMovedVisible = !query.TraceClosest(ray).IsHit() && isVisible(moved);
+                if (isMovedVisible != isPointVisible) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+    uint32 lit = 0;
+    uint32 shadowed = 0;
+    uint32 wrong = 0;
+    uint32 crossed = 0;
+    REQUIRE(bake.ForEachShadowTexel(
+        0, [&](Span<const BakeTexelPoint> points, float value, float reach) noexcept {
+            if (value == ignis::BakeShadowNotCovered) {
+                return;
+            }
+
+            usize visible = 0;
+            for (const BakeTexelPoint& point : points) {
+                visible += isVisible(point) ? 1 : 0;
+            }
+
+            lit += value == 1.0f ? 1 : 0;
+            shadowed += value < 0.5f ? 1 : 0;
+            const bool isContrary =
+                (visible == points.Size() && value < 0.5f) || (visible == 0 && value > 0.5f);
+            if (!isContrary) {
+                return;
+            }
+
+            const float edgeDistance = math::Abs(value - 0.5f) * 2.0f * TransitionDistance;
+            const bool isCrossed = edgeDistance <= reach && hasEdgeNearby(points[0], reach);
+            printf("  contrary texel: edge %.2f cm, reach %.2f cm\n",
+                   static_cast<double>(edgeDistance), static_cast<double>(reach));
+            crossed += isCrossed ? 1 : 0;
+            wrong += isCrossed ? 0 : 1;
+        }));
+    printf("  shadow texels: %u lit, %u shadowed, %u crossed, %u wrong\n", lit, shadowed, crossed,
+           wrong);
+    CHECK(lit > 100);
+    CHECK(shadowed > 100);
+    CHECK(crossed < 10);
+    CHECK(wrong == 0);
+
+    char hash[ContentHash::HexBytes + 1];
+    bake.HashShadows().ToHex(hash);
+#if ROCKS_ARCH_X64
+    constexpr StringView Recorded =
+        "606024dc079246fd334afa71941e89e667982bd342afebd680b43a0b7bc4e5f1";
+    CHECK(StringView(hash) == Recorded);
+    if (StringView(hash) != Recorded) {
+        printf("  hash %s\n", hash);
+    }
+#endif
 }
 
 // 편집 World에서 worker 프로세스까지 전 구간이다. 추정식이나 표본열을 고치면 값이 바뀌므로, 그때는

@@ -16,10 +16,22 @@ namespace BakeWorkerProcess_cpp {
 
 constexpr StringView WorkerName = "IgnisWorker";
 constexpr usize PathBytes = 1024;
+// 진단과 결과 파일의 상한이다.
 constexpr uint64 MaxOutputFileBytes = uint64{256} << 20;
 
 bool IsWorkerExit(const platform::ProcessExit& exit, ignis::BakeWorkerExit code) noexcept {
     return exit.kind == platform::ProcessExitKind::Exited && exit.code == static_cast<uint32>(code);
+}
+
+// path의 끝 BakeUnitFileMinBytes byte를 읽는다. 읽지 못했거나 파일이 그보다 작으면 false다.
+bool ReadUnitTail(StringView path, uint8 (&tail)[ignis::BakeUnitFileMinBytes]) noexcept {
+    platform::File file;
+    uint64 position = 0;
+    return file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
+                     platform::FileOpenMode::ReadExisting) &&
+           file.Seek(-static_cast<int64>(ignis::BakeUnitFileMinBytes),
+                     platform::FileSeekOrigin::End, position) &&
+           file.ReadExact(tail, ignis::BakeUnitFileMinBytes).status;
 }
 
 } // namespace BakeWorkerProcess_cpp
@@ -267,37 +279,48 @@ ErrorCode BakeWorkerProcess::CheckResult() noexcept {
 ErrorCode BakeWorkerProcess::CheckUnits(uint32 unitCount, const ContentHash& checksum,
                                         bool& matches) noexcept {
     Array<ContentHash> hashes(allocator_);
-    Array<uint8> bytes(allocator_);
     for (uint32 unit = 0; unit < unitCount; ++unit) {
-        auto name = ignis::BakeUnitFileName(unit, allocator_);
-        if (!name) {
-            return name.Error();
-        }
-
-        auto path = TryFormat(allocator_, "{}/{}", ignis::BakeUnitFolderName, name.Value().View());
-        if (!path) {
-            return path.Error();
-        }
-
+        ContentHash hash;
         bool isRead = false;
-        if (const ErrorCode error = ReadOutput(path.Value().View(), bytes, isRead);
+        if (const ErrorCode error = ReadUnitHash(unit, hash, isRead);
             error != ErrorCode::None || !isRead) {
             return error;
         }
 
-        // 파일의 내용까지 푸는 일은 읽는 쪽(후처리)이 한다. 여기서는 worker가 말한 파일들인지만
-        // 본다.
-        auto hash = ignis::ReadBakeUnitFileHash(bytes.View());
-        if (!hash) {
-            return ErrorCode::None;
-        }
-
-        if (!hashes.TryPushBack(hash.Value())) {
+        if (!hashes.TryPushBack(hash)) {
             return ErrorCode::OutOfMemory;
         }
     }
 
     matches = ignis::HashBakeUnits(hashes.View()) == checksum;
+    return ErrorCode::None;
+}
+
+ErrorCode BakeWorkerProcess::ReadUnitHash(uint32 unit, ContentHash& hash, bool& isRead) noexcept {
+    isRead = false;
+    auto name = ignis::BakeUnitFileName(unit, allocator_);
+    if (!name) {
+        return name.Error();
+    }
+
+    auto path = TryFormat(allocator_, "{}/{}/{}", desc_.outDirectory, ignis::BakeUnitFolderName,
+                          name.Value().View());
+    if (!path) {
+        return path.Error();
+    }
+
+    uint8 tail[ignis::BakeUnitFileMinBytes];
+    if (!BakeWorkerProcess_cpp::ReadUnitTail(path.Value().View(), tail)) {
+        return ErrorCode::None;
+    }
+
+    // 파일의 내용까지 푸는 일은 읽는 쪽(후처리)이 한다. 여기서는 worker가 말한 파일들인지만 본다.
+    auto read = ignis::ReadBakeUnitFileHash({tail, ignis::BakeUnitFileMinBytes});
+    if (read) {
+        hash = read.Value();
+        isRead = true;
+    }
+
     return ErrorCode::None;
 }
 

@@ -76,6 +76,10 @@ struct BakeLight {
 
     // 그림자: castShadow = castShadows && castStaticShadows(UE Lights.cpp:56).
     bool castShadow = true;
+    // Stationary면 정적 그림자 채널을 받는다: castStaticShadows && (castShadows || 광원 함수 있음)
+    // (UE LightComponent.cpp ReassignStationaryLightChannels). 광원 함수만 있는 광원은 castShadow가
+    // 거짓이고 이 값이 참이다.
+    bool usesShadowChannel = true;
     bool useAreaShadowsForStationaryLight = false;
 
     // IES 방향 테이블이다(국소 광원만 — 없으면 빈다).

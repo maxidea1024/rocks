@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Estimate/BakeClosestCollector.h>
+#include <IgnisCore/Estimate/BakeOccluderCollector.h>
 #include <IgnisCore/Estimate/BakeShadowCollector.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
 
@@ -13,11 +14,15 @@ namespace rocks::ignis {
 namespace CpuRayScene_cpp {
 
 // filter가 받는 질의 문맥이다. Embree가 context 포인터를 그대로 돌려준다.
-struct ClosestContext : RTCRayQueryContext {
-    BakeClosestCollector* collector = nullptr;
+struct NearestContext : RTCRayQueryContext {
     const BakeTraceScene* trace = nullptr;
     const BakeRay* ray = nullptr;
     double largestTranslation = 0.0;
+};
+
+template <class Collector>
+struct CollectorContext : NearestContext {
+    Collector* collector = nullptr;
 };
 
 struct ShadowContext : RTCRayQueryContext {
@@ -32,7 +37,7 @@ double LargestComponent(const Vec3& value) noexcept {
 // world나 다른 인스턴스 공간에서 계산해 표면의 거리와 몇 ulp 다르다. 그래서 표면의 거리에서 바로
 // 자르면 같은 자리에 놓인 다른 인스턴스의 면을 놓치고, 어느 쪽을 찾는지가 순회 순서에 달린다.
 // 광선이 면을 스칠수록 위치 오차가 거리 오차로 커지므로 cos로 나눈다.
-float SearchLimit(const ClosestContext& context, const BakeRayCandidate& hit) noexcept {
+float SearchLimit(const NearestContext& context, const BakeRayCandidate& hit) noexcept {
     constexpr double RoundingUlps = 16.0;
     constexpr double Epsilon = 1.0 / 8388608.0;
     const Vec3d front = context.trace->FrontOf(hit.instance, hit.triangle);
@@ -61,8 +66,9 @@ BakeRayCandidate CandidateOf(const RTCFilterFunctionNArguments& arguments) noexc
 }
 
 // 받은 후보의 자리에서 광선 끝을 줄인다. 더 먼 후보는 모은 쪽이 거른다.
-void FilterClosest(const RTCFilterFunctionNArguments* arguments) noexcept {
-    const auto& context = *static_cast<const ClosestContext*>(arguments->context);
+template <class Collector>
+void FilterNearest(const RTCFilterFunctionNArguments* arguments) noexcept {
+    const auto& context = *static_cast<const CollectorContext<Collector>*>(arguments->context);
     const BakeRayCandidate candidate = CandidateOf(*arguments);
     if (!context.collector->Add(candidate)) {
         arguments->valid[0] = 0;
@@ -137,10 +143,10 @@ CpuRayScene::~CpuRayScene() {
     }
 }
 
-BakeRayHit CpuRayScene::TraceClosest(const BakeRay& ray) const noexcept {
+template <class Collector>
+void CpuRayScene::FindNearest(const BakeRay& ray, Collector& collector) const noexcept {
     using namespace CpuRayScene_cpp;
-    BakeClosestCollector collector(*trace_, ray);
-    ClosestContext context;
+    CollectorContext<Collector> context;
     rtcInitRayQueryContext(&context);
     context.collector = &collector;
     context.trace = trace_;
@@ -149,12 +155,23 @@ BakeRayHit CpuRayScene::TraceClosest(const BakeRay& ray) const noexcept {
     RTCIntersectArguments arguments;
     rtcInitIntersectArguments(&arguments);
     arguments.context = &context;
-    arguments.filter = &FilterClosest;
+    arguments.filter = &FilterNearest<Collector>;
     RTCRayHit query{};
     query.ray = MakeRay(ray);
     query.hit.geomID = RTC_INVALID_GEOMETRY_ID;
     query.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
     rtcIntersect1(scene_, &query, &arguments);
+}
+
+BakeRayHit CpuRayScene::TraceClosest(const BakeRay& ray) const noexcept {
+    BakeClosestCollector collector(*trace_, ray);
+    FindNearest(ray, collector);
+    return collector.Finish();
+}
+
+float CpuRayScene::TraceOccluder(const BakeRay& ray) const noexcept {
+    BakeOccluderCollector collector(*trace_, ray);
+    FindNearest(ray, collector);
     return collector.Finish();
 }
 
