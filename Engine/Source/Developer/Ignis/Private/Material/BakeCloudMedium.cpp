@@ -157,7 +157,7 @@ Result<void> BakeCloudMedium::Sample(render::VolumetricCloudMediumUse use,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    BakeMaterialEvaluator& main = use == VolumetricCloudMediumUse::Full ? full_ : extinction_;
+    BakeMaterialEvaluator& main = use == VolumetricCloudMediumUse::Extinction ? extinction_ : full_;
     if (!program_.hasConservativeDensity) {
         supply_.SetPoints(points, {});
         if (auto evaluated = Evaluate(main, static_cast<uint32>(count)); !evaluated) {
@@ -176,7 +176,9 @@ Result<void> BakeCloudMedium::Sample(render::VolumetricCloudMediumUse use,
         return evaluated;
     }
 
-    // 매질이 있을 수 있는 점만 앞으로 모은다(NaN은 셰이더의 > 비교처럼 없음이다).
+    // 매질이 있을 수 있는 점만 앞으로 모은다(NaN은 셰이더의 > 비교처럼 없음이다). 광선 값은 밀도와
+    // 관계없이 읽는다.
+    const bool keepsAll = use == VolumetricCloudMediumUse::RayValues;
     VolumetricCloudMediumPoint kept[MaxPoints];
     Vec4 densities[MaxPoints];
     uint32 sources[MaxPoints];
@@ -188,7 +190,7 @@ Result<void> BakeCloudMedium::Sample(render::VolumetricCloudMediumUse use,
         const Vec4 density(EvalFloat(words[0]), EvalFloat(words[1]), EvalFloat(words[2]),
                            EvalFloat(words[3]));
         values[lane].conservativeDensity = density.x;
-        if (density.x > 0.0f) {
+        if (keepsAll || density.x > 0.0f) {
             kept[keptCount] = points[lane];
             densities[keptCount] = density;
             sources[keptCount++] = lane;

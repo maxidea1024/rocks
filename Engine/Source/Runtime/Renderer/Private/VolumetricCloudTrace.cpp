@@ -216,7 +216,7 @@ private:
             const Vec3d pointKm =
                 input_.cameraKm + input_.direction * (RayValueDistanceCm * CentimetersToKilometers);
             points_[0] = MakePoint(pointKm, 0.0, skippingRadiusCm_);
-            if (auto read = Read(VolumetricCloudMediumUse::Full, 1); !read) {
+            if (auto read = Read(VolumetricCloudMediumUse::RayValues, 1); !read) {
                 return read;
             }
 

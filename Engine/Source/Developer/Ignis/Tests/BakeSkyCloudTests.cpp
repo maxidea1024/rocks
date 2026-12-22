@@ -220,6 +220,16 @@ AdvancedFormula(const render::VolumetricCloudMediumPoint& point) noexcept {
     return value;
 }
 
+// 위상과 다중 산란 배율의 핀을 잇는다(AdvancedFormula의 값).
+void LinkAdvanced(CloudGraph& cloud, const Guid& output) noexcept {
+    cloud.Link(cloud.Scalar(PhaseG), "Result", output, "PhaseG");
+    cloud.Link(cloud.Scalar(PhaseG2), "Result", output, "PhaseG2");
+    cloud.Link(cloud.Scalar(PhaseBlend), "Result", output, "PhaseBlend");
+    cloud.Link(cloud.Scalar(MultiContribution), "Result", output, "MultiScatteringContribution");
+    cloud.Link(cloud.Scalar(MultiOcclusion), "Result", output, "MultiScatteringOcclusion");
+    cloud.Link(cloud.Scalar(MultiEccentricity), "Result", output, "MultiScatteringEccentricity");
+}
+
 // 고급 출력의 갈래마다 참조와 같다: 옥타브 수, 표본마다 위상, 지면 기여, AO로 바꾸는 하늘빛, 산란
 // 배율 자르기, 그림자 맵 방식.
 TEST(BakeSkyCloud_AdvancedOutputs) {
@@ -264,15 +274,7 @@ TEST(BakeSkyCloud_AdvancedOutputs) {
                 cloud.Constant();
                 const Guid output =
                     cloud.Node("Material.VolumetricAdvancedOutput", test.properties);
-                cloud.Link(cloud.Scalar(PhaseG), "Result", output, "PhaseG");
-                cloud.Link(cloud.Scalar(PhaseG2), "Result", output, "PhaseG2");
-                cloud.Link(cloud.Scalar(PhaseBlend), "Result", output, "PhaseBlend");
-                cloud.Link(cloud.Scalar(MultiContribution), "Result", output,
-                           "MultiScatteringContribution");
-                cloud.Link(cloud.Scalar(MultiOcclusion), "Result", output,
-                           "MultiScatteringOcclusion");
-                cloud.Link(cloud.Scalar(MultiEccentricity), "Result", output,
-                           "MultiScatteringEccentricity");
+                LinkAdvanced(cloud, output);
                 if (test.overridesOcclusion) {
                     cloud.ToCloud(cloud.Scalar(CloudOcclusion), "AmbientOcclusion");
                 }
@@ -297,10 +299,13 @@ TEST(BakeSkyCloud_AdvancedOutputs) {
 }
 
 // 보수 밀도: 0 이하인 표본은 건너뛰고, 소멸이 그 값을 다시 읽는다(VolumetricAdvancedInput).
+// 광선마다 읽는 위상과 산란 배율은 카메라가 층 아래(밀도 0 이하)에 있어도 머티리얼의 값이다. 빈
+// 공간 건너뛰기 출력은 읽지 않는다.
 TEST(BakeSkyCloud_ConservativeDensity) {
     constexpr AssetId DensityId = TestMaterialId(320);
+    constexpr uint32 DensityOctaves = 2;
     const CloudFormula formula = [](const render::VolumetricCloudMediumPoint& point) noexcept {
-        render::VolumetricCloudMediumValue value = ConstantCloudFormula(point);
+        render::VolumetricCloudMediumValue value = AdvancedFormula(point);
         value.conservativeDensity = point.normAltitude - static_cast<double>(EmptyBelow);
         value.extinction = value.extinction * value.conservativeDensity;
         return value;
@@ -313,9 +318,13 @@ TEST(BakeSkyCloud_ConservativeDensity) {
             const Guid sample = cloud.Node("Material.CloudSampleAttribute");
             const Guid density = cloud.Binary("Material.Add", sample, "NormAltitudeInLayer",
                                               cloud.Scalar(-EmptyBelow), "Result");
-            const Guid output = cloud.Node("Material.VolumetricAdvancedOutput",
-                                           material::VolumetricAdvancedOutputProperties{});
+            material::VolumetricAdvancedOutputProperties properties;
+            properties.multiScatteringApproximationOctaveCount = DensityOctaves;
+            const Guid output = cloud.Node("Material.VolumetricAdvancedOutput", properties);
             cloud.Link(density, "Result", output, "ConservativeDensity");
+            LinkAdvanced(cloud, output);
+            const Guid skipping = cloud.Node("Material.VolumetricCloudEmptySpaceSkippingOutput");
+            cloud.Link(cloud.Scalar(0.0f), "Result", skipping, "ContainsMatter");
             const Guid input = cloud.Node("Material.VolumetricAdvancedInput");
             material::ComponentMaskProperties mask;
             mask.r = true;
@@ -333,6 +342,7 @@ TEST(BakeSkyCloud_ConservativeDensity) {
             input.advanced = true;
             input.clampsMultiScattering = true;
             input.hasConservativeDensity = true;
+            input.octaveCount = DensityOctaves;
             input.lightTransmittance = render::VolumetricCloudLightTransmittance::RayMarch;
         },
         2.0e-3));

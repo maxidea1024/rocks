@@ -265,7 +265,7 @@ TEST(BakeSkyCloudExtract_MaterialErrors) {
         failsWith(scene, IgnisDiagnosticCode::MaterialTextureMissing, OtherCloudId, found, result));
 }
 
-// 그림자 맵까지 담을 예산이 없으면 IGN019다(먼 기하가 있어도 없어도 같다). object는 sky light다.
+// 그림자 맵까지 담을 예산이 없으면 IGN019다(먼 기하가 있어도 없어도 같다). object는 구름이다.
 TEST(BakeSkyCloudExtract_Budget) {
     CloudScene scene;
     REQUIRE(scene.ready);
@@ -286,6 +286,7 @@ TEST(BakeSkyCloudExtract_Budget) {
             FindCode(result, IgnisDiagnosticCode::CpuMemoryBudgetExceeded);
         REQUIRE(refused != nullptr);
         CHECK(refused->severity == IgnisDiagnosticSeverity::Error);
+        CHECK(refused->objectKey == fixture.KeyOf(scene.cloud));
         CHECK(refused->detail > (uint64{1} << 20));
     }
 }
@@ -449,6 +450,13 @@ TEST(BakeSkyCloudExtract_Fingerprint) {
                                   cloud.ToCloud(cloud.Scalar(0.0001f), "Extinction");
                               }));
     step("material", true, fixture.UseCloudMaterial(scene.cloud, OtherCloudId));
+    // 그래프는 같고 값만 다르다.
+    constexpr AssetId ValueCloudId = TestMaterialId(330);
+    REQUIRE(MakeCloudMaterial(fixture, ValueCloudId, "/Game/Ignis/M_CloudValue",
+                              [](CloudGraph& cloud, Material&) noexcept {
+                                  cloud.ToCloud(cloud.Scalar(0.0002f), "Extinction");
+                              }));
+    step("material value", true, fixture.UseCloudMaterial(scene.cloud, ValueCloudId));
     step("no material", true, fixture.UseCloudMaterial(scene.cloud, AssetId{}));
     step("height without material", false,
          fixture.EditCloud(scene.cloud,

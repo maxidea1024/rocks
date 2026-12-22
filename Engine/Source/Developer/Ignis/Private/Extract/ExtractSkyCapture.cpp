@@ -147,9 +147,11 @@ public:
             ignis::ResolveBakeMemoryBudget(static_cast<uint64>(state_.cpuMemoryBudgetMiB) << 20);
         const uint64 cloudBytes = medium_.WorkingBytes(hasTargets);
         if (cloudBytes > limit) {
-            return ReportBudget(cloudBytes);
+            return ReportBudget(state_.cloudMaterial.firstUser, state_.cloudMaterial.firstUserKey,
+                                cloudBytes);
         }
 
+        cloudBytes_ = cloudBytes;
         backendBytes_ = limit - cloudBytes;
         if (auto prepared = medium_.Prepare(); !prepared || HasError(state_)) {
             return prepared;
@@ -166,10 +168,9 @@ public:
 
 private:
     // 메모리가 모자란다(IGN019). bytes는 쓰고 있거나 필요한 양이다.
-    Result<void> ReportBudget(uint64 bytes) noexcept {
+    Result<void> ReportBudget(ObjectHandle object, const LightBakeKey& key, uint64 bytes) noexcept {
         return AddDiagnostic(state_, IgnisDiagnosticCode::CpuMemoryBudgetExceeded,
-                             IgnisDiagnosticSeverity::Error, record_.component, record_.sky.key,
-                             bytes);
+                             IgnisDiagnosticSeverity::Error, object, key, bytes);
     }
 
     Result<void> ComputeWithTargets(Array<LinearColor>& faces) noexcept {
@@ -197,7 +198,8 @@ private:
             return computed;
         }
 
-        return ReportBudget(budget.RefusedUsedBytes());
+        return ReportBudget(record_.component, record_.sky.key,
+                            cloudBytes_ + budget.RefusedUsedBytes());
     }
 
     // 구름 기둥이 한 면의 것만 있으므로 면을 차례로 한다.
@@ -399,7 +401,8 @@ private:
     uint32 resolution_;
     SkyMedium medium_;
     uint32 side_;
-    // 백엔드가 쓸 수 있는 byte다(구름의 몫을 뺀 것).
+    // 구름이 쓰는 byte와, 그것을 뺀 백엔드의 몫이다.
+    uint64 cloudBytes_ = 0;
     uint64 backendBytes_ = 0;
     // 장면 원점 기준의 sky light 위치다.
     Vec3d position_;

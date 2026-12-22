@@ -394,6 +394,12 @@ TEST(BakeCloudMaterial_MediumDensity) {
     }
 
     CHECK((kept > 0 && kept < Points));
+    // 광선 값은 밀도가 0 이하여도 읽는다. 밀도는 평가한 그대로 공급된다.
+    VolumetricCloudMediumValue ray[1];
+    REQUIRE(medium.Sample(VolumetricCloudMediumUse::RayValues, f.points.View(1), ray).IsOk());
+    CHECK((ray[0].conservativeDensity <= 0.0 && ray[0].albedo.z == ray[0].conservativeDensity &&
+           ray[0].phaseG == static_cast<double>(0.1f) &&
+           ray[0].multiScatteringPhase == static_cast<double>(0.1f * 6.0f)));
     // 모두 빈 묶음도 성공한다.
     VolumetricCloudMediumValue empty[2];
     REQUIRE(medium.Sample(VolumetricCloudMediumUse::Extinction, f.points.View(2), empty).IsOk());

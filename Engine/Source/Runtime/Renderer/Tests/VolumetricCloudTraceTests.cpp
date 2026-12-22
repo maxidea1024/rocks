@@ -90,7 +90,7 @@ public:
 
         areBatchesValid = areBatchesValid && points.Size() == values.Size() && points.Size() > 0 &&
                           points.Size() <= MaxPoints;
-        const bool isFull = use == render::VolumetricCloudMediumUse::Full;
+        const bool isFull = use != render::VolumetricCloudMediumUse::Extinction;
         (isFull ? fullPoints : extinctionPoints) += static_cast<uint32>(points.Size());
         for (usize index = 0; index < points.Size(); ++index) {
             const render::VolumetricCloudMediumValue value = At(points[index]);
@@ -605,12 +605,6 @@ TEST(Renderer_VolumetricCloudShadowRow) {
     const render::VolumetricCloudLayer layer = TraceInput().layer;
     render::VolumetricCloudShadowMap map = render::VolumetricCloudShadowMapOf(
         layer, sun, render::VolumetricCloudSettings(), Vec3d(), 0);
-    struct Context {
-        const render::VolumetricCloudLayer& layer;
-        PatchyCloud cloud;
-    };
-    Context context{layer, {}};
-    context.cloud.hasHoles = true;
     // 콜백은 그림자 거리를 모르므로 거리에 따른 항이 없는 매질로 견준다.
     class RowCloud final : public render::VolumetricCloudMedium {
     public:
