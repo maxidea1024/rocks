@@ -12,6 +12,7 @@ constexpr double BudgetMinimumIntervalNs = 1e6;
 constexpr double BudgetMaximumIntervalNs = 1e8;
 constexpr double BudgetIntervalWeight = 0.125;
 constexpr double BudgetBurstIntervals = 2.0;
+constexpr double BudgetDebtCapacities = 2.0;
 
 double ClampInterval(double value) noexcept {
     value = value < BudgetMinimumIntervalNs ? BudgetMinimumIntervalNs : value;
@@ -45,6 +46,7 @@ void NetSendBudget::Refill(uint64 nowNs, uint32 bytesPerSecond, uint32 messagePe
     const double burst = rate * intervalNs_ * BudgetBurstIntervals;
     const double packet = static_cast<double>(NetMaxDatagramBytes);
     const double capacity = burst > packet ? burst : packet;
+    maximumDebt_ = -capacity * BudgetDebtCapacities;
     total_ = Fill(total_, rate * elapsed, capacity);
     const double messageCapacity = burst * share > packet ? burst * share : packet;
     messages_ = Fill(messages_, rate * share * elapsed, messageCapacity);

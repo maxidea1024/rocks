@@ -27,6 +27,9 @@ public:
     // 지금 byteCount byte의 확인 패킷을 보내야 하면 센 뒤 참이다.
     bool TakeProbe(uint64 nowNs, usize byteCount) noexcept;
 
+    // 이 후보에게 다른 것을 byteCount byte 보내도 되면 센 뒤 참이다.
+    bool TrySpend(const NetAddress& address, usize byteCount) noexcept;
+
     // 답이 없어 그만둘 때가 됐으면 후보를 버리고 참이다.
     bool TakeExpired(uint64 nowNs) noexcept;
 
@@ -49,6 +52,7 @@ private:
     NetAddress address_;
     uint64 nonce_ = 0;
     uint64 nextNs_ = 0;
+    uint64 deadlineNs_ = 0;
     usize receivedBytes_ = 0;
     usize sentBytes_ = 0;
     uint32 probeCount_ = 0;

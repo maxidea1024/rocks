@@ -13,23 +13,33 @@ void NetPathValidator::Begin(const NetAddress& address, uint64 nonce, uint64 now
     address_ = address;
     nonce_ = nonce;
     nextNs_ = nowNs;
+    deadlineNs_ = nowNs + PathProbeIntervalNs * PathProbeCount;
     active_ = true;
 }
 
 bool NetPathValidator::TakeProbe(uint64 nowNs, usize byteCount) noexcept {
     if (!active_ || nowNs < nextNs_ || probeCount_ == PathProbeCount ||
-        sentBytes_ + byteCount > receivedBytes_) {
+        !TrySpend(address_, byteCount)) {
         return false;
     }
 
-    sentBytes_ += byteCount;
     ++probeCount_;
     nextNs_ = nowNs + PathProbeIntervalNs;
     return true;
 }
 
+bool NetPathValidator::TrySpend(const NetAddress& address, usize byteCount) noexcept {
+    if (!IsCandidate(address) || sentBytes_ + byteCount > receivedBytes_) {
+        return false;
+    }
+
+    sentBytes_ += byteCount;
+    return true;
+}
+
 bool NetPathValidator::TakeExpired(uint64 nowNs) noexcept {
-    if (!active_ || probeCount_ != PathProbeCount || nowNs < nextNs_) {
+    // 받은 것이 적어 다 보내지 못했어도 시한은 같다.
+    if (!active_ || nowNs < deadlineNs_) {
         return false;
     }
 

@@ -69,7 +69,8 @@ public:
 | 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.unstable_seconds` | C·0 |
 | 대역 | `rate.current`, `rate.adjust_down`·`adjust_up`, `budget.used_bytes`·`budget.deferred_bytes`, `budget.exhausted_ticks` | C·0 |
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
-| 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
+| 주소 이동 | `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed` | C·0 |
+| 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.verify_ms`·`auth_ms`·`approve_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`, `session.reconnect.ok`·`expired`, `session.connections`(gauge) | H·0 |
 | 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
@@ -194,7 +195,7 @@ public:
 | `net.sim.preset` | 묶음: `Good`(20±2 ms, 0%), `Average`(60±10, 1%), `Poor`(120±30, 3%, burst 2), `Mobile`(90±40, 2%, burst 4, reorder 1%), `Terrible`(250±80, 10%, burst 4, dup 1%). 출발값이고 프로젝트 설정으로 바꾼다 |
 
 - 서버에서는 연결별로 건다: `net.sim.conn <번호> <설정…>`. 클라이언트마다 다른 조건을 한 서버에서 시험한다. NW2에서 설정은 묶음 이름 하나다(`net.sim.conn 3 Poor`).
-- 그 밖의 주입: `net.sim.freeze <ms>`(그 시간 동안 송수신 멈춤 — hitch·일시 단절), `net.sim.rebind [끝점]`(소켓을 새 port로 다시 연다 — 주소 이동), `net.sim.fail_path <연결>`(그 연결의 지금 주소와 오가는 패킷을 전부 버림 — 경로 전환. `net.sim.conn <연결>`에 다른 조건을 걸면 풀린다).
+- 그 밖의 주입: `net.sim.freeze <ms>`(그 시간 동안 송수신 멈춤 — hitch·일시 단절), `net.sim.rebind [끝점]`(소켓을 새 port로 다시 연다 — 주소 이동), `net.sim.fail_path <연결>`(그 연결의 지금 주소와 오가는 패킷을 전부 버림 — 경로 전환. `net.sim.conn <연결>`에 다른 조건을 걸면 풀린다. 상대가 주소를 옮긴 뒤에는 옛 주소만 막힌 채로 남는다).
 - 지연은 한쪽 방향의 값이다. `both`면 왕복 시간이 두 배만큼 는다.
 - 붙잡는 패킷은 65,536개까지다(넘치면 버리고 센다). 상태를 따로 갖는 상대는 4,096개까지이고 넘친 상대는 한 상태를 나눠 쓴다(위조한 출발 주소가 메모리를 채우지 못하게).
 - 난수는 방향·상대마다 다른 stream이고 패킷마다 같은 수를 뽑는다. 한 항목의 값을 바꿔도 다른 항목의 결과(어느 패킷이 손실되는지)는 그대로다.

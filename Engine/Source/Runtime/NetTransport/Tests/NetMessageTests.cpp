@@ -31,6 +31,7 @@ struct Peer final : public NetConnectionClient {
         NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Datagram);
         uint8 bytes[StreamFrameBytes] = {};
         bits.WriteBytes(Span<const uint8>(bytes));
+        packet.Track({.kind = 1});
         (void)packet.EndFrame();
         return true;
     }
@@ -46,12 +47,22 @@ struct Peer final : public NetConnectionClient {
         return !rejectMessages;
     }
 
-    void OnMessageDelivered(NetConnection&, uint32) noexcept override {
+    void OnMessageDelivered(NetConnection& connection, uint32) noexcept override {
         ++confirmed;
+        if (closeOnDelivered) {
+            connection.Close(NetCloseReason::Timeout);
+        }
     }
 
-    void OnPacketFate(NetConnection&, const NetPacketFate&) noexcept override {
+    void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override {
         ++fates;
+        afterClosed += closed != 0 ? 1 : 0;
+        if (interfereOnLoss && !fate.delivered) {
+            const uint8 byte = 1;
+            sentWhileClosing += connection.TrySendMessage(Span<const uint8>(&byte, 1)) ? 1 : 0;
+            connection.Close(NetCloseReason::Timeout);
+            connection.Close(NetCloseReason::Kicked);
+        }
     }
 
     void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
@@ -71,6 +82,10 @@ struct Peer final : public NetConnectionClient {
     bool intact = true;
     bool streaming = false;
     bool rejectMessages = false;
+    bool closeOnDelivered = false;
+    bool interfereOnLoss = false;
+    uint32 afterClosed = 0;
+    uint32 sentWhileClosing = 0;
 };
 
 struct Pair {
@@ -133,9 +148,12 @@ TEST(NetMessage_SurviveABadNetwork) {
     Pair pair;
     NetConnectionBedDesc desc;
     desc.seed = rocks::test::CurrentSeed();
-    desc.conditions = NetSimulationPresetConditions(NetSimulationPreset::Terrible);
-    desc.conditions.reorderPercent = 5.0F;
     REQUIRE(pair.Open(desc));
+    // 붙은 뒤에 건다. 접속의 재시도는 이 시험의 관심이 아니다.
+    NetSimulationConditions conditions =
+        NetSimulationPresetConditions(NetSimulationPreset::Terrible);
+    conditions.reorderPercent = 5.0F;
+    pair.bed.Client(0).Simulator()->SetConditions(conditions);
     for (uint32 number = 0; number < 40; ++number) {
         REQUIRE(Send(*pair.ServerSide(), number));
     }
@@ -186,6 +204,9 @@ TEST(NetMessage_SendingStaysWithinTheRate) {
     pair.bed.Run(10 * TicksPerSecond);
     const uint64 usedLowered = server.Stats().Total(StatBudgetUsedBytes) - lowered;
     CHECK(usedLowered >= 185'000 && usedLowered <= 210'000);
+    // 0을 넣어도 하한은 남는다.
+    server.SetMaxSendRate(0);
+    CHECK(server.SendRate() == server.Settings().rate.minimum);
     // 설정의 상한은 넘지 못한다.
     server.SetMaxSendRate(1'000'000);
     CHECK(server.SendRate() == server.Settings().rate.maximum);
@@ -246,12 +267,85 @@ TEST(NetMessage_RejectedOrOversizedIsAViolation) {
     CHECK(pair.client.confirmed == 1);
 
     pair.server.rejectMessages = false;
-    pair.ServerSide()->SetMaxReceiveMessageBytes(4096);
+    pair.ServerSide()->SetReceiveLimits(4096, 8);
     REQUIRE(Send(*pair.bed.ClientConnection(0), 10));
     pair.bed.Run(10 * TicksPerSecond);
     CHECK(pair.server.received == 1);
     CHECK(pair.server.closed == 1 && pair.server.reason == NetCloseReason::ProtocolViolation);
 }
+
+TEST(NetMessage_ClosingInACallbackStaysConsistent) {
+    {
+        // 도착을 알리는 도중에 바로 닫는다. 그 뒤에는 아무것도 알리지 않는다.
+        Pair pair;
+        REQUIRE(pair.Open());
+        pair.server.streaming = true;
+        pair.server.closeOnDelivered = true;
+        REQUIRE(Send(*pair.ServerSide(), 0));
+        REQUIRE(Send(*pair.ServerSide(), 1));
+        pair.bed.Run(3 * TicksPerSecond);
+        CHECK(pair.server.confirmed == 1 && pair.server.closed == 1);
+        CHECK(pair.server.fates != 0 && pair.server.afterClosed == 0);
+    }
+
+    // 상대가 닫아 남은 것을 놓는 동안 위 계층이 끼어들어도 사유와 횟수는 그대로다.
+    Pair pair;
+    REQUIRE(pair.Open());
+    pair.server.streaming = true;
+    pair.bed.Run(10);
+    pair.server.interfereOnLoss = true;
+    pair.bed.ClientConnection(0)->Close(NetCloseReason::Quit);
+    pair.bed.Run(TicksPerSecond);
+    CHECK(pair.server.closed == 1 && pair.server.reason == NetCloseReason::Quit);
+    CHECK(pair.server.sentWhileClosing == 0 && pair.server.afterClosed == 0);
+}
+
+TEST(NetMessage_CloseCanWaitForMessages) {
+    Pair pair;
+    REQUIRE(pair.Open());
+    REQUIRE(Send(*pair.ServerSide(), 0));
+    pair.ServerSide()->CloseAfterMessages(NetCloseReason::Rejected);
+    CHECK(!Send(*pair.ServerSide(), 1));
+    pair.bed.Run(2 * TicksPerSecond);
+    CHECK(pair.client.received == 1 && pair.client.intact);
+    CHECK(pair.client.closed == 1 && pair.client.reason == NetCloseReason::Rejected);
+
+    // 상대가 듣지 않으면 기다리다 닫는다.
+    Pair silent;
+    REQUIRE(silent.Open());
+    REQUIRE(Send(*silent.ServerSide(), 0));
+    REQUIRE(silent.bed.Client(0).TryRebind());
+    silent.bed.ClientConnection(0)->Close(NetCloseReason::Timeout);
+    silent.ServerSide()->CloseAfterMessages(NetCloseReason::Rejected);
+    silent.bed.Run(TicksPerSecond);
+    CHECK(silent.server.closed == 0);
+    silent.bed.Run(2 * TicksPerSecond);
+    CHECK(silent.server.closed == 1 && silent.server.reason == NetCloseReason::Rejected);
+}
+
+#if ROCKS_WITH_NET_SIMULATION
+TEST(NetConnection_MovingDoesNotLowerTheRate) {
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.conditions.delayMs = 50.0F;
+    REQUIRE(pair.Open(desc));
+    pair.server.streaming = true;
+    pair.bed.Run(3 * TicksPerSecond);
+    NetConnection& server = *pair.ServerSide();
+    REQUIRE(server.SendRate() == server.MaxSendRate());
+    const uint64 lowered = server.Stats().Total(StatRateAdjustDown);
+    REQUIRE(pair.bed.Client(0).TryRebind());
+    REQUIRE(
+        pair.bed.RunUntil([&]() noexcept { return server.Stats().Total(StatPathMigrated) == 1; },
+                          3 * TicksPerSecond));
+    pair.bed.Run(3 * TicksPerSecond);
+    // 옛 주소로 가다 사라진 것은 세지만 새 길의 손실이 아니다.
+    CHECK(server.Stats().Total(StatPacketLost) > 0);
+    CHECK(server.LossPercent(pair.bed.NowNs()) == 0.0);
+    CHECK(server.Stats().Total(StatRateAdjustDown) == lowered);
+    CHECK(server.SendRate() == server.MaxSendRate());
+}
+#endif
 
 TEST(NetConnection_FollowsTheClientToANewAddress) {
     Pair pair;

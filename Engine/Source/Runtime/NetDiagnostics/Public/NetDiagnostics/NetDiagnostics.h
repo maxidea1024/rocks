@@ -119,7 +119,8 @@ public:
                                             const NetSimulationConditions& conditions) noexcept;
 
     // 그 연결의 지금 주소와 오가는 것을 모두 버린다(경로가 끊긴 상황). 상대가 다른 주소로 옮기면
-    // 이어진다. TrySetConnectionSimulation으로 푼다. 오류도 그것과 같다.
+    // 이어지고 옛 주소는 막힌 채로 남는다. 옮기기 전이면 TrySetConnectionSimulation으로 푼다.
+    // 오류도 그것과 같다.
     Result<void> TryFailPath(StringView target) noexcept;
 
     // 끝점의 소켓을 새 포트로 다시 연다(주소 이동). 오류: NotFound, NetEndpoint::TryRebind의 것.

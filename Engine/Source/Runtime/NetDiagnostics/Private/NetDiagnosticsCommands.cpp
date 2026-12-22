@@ -154,6 +154,11 @@ Result<void> RunRebind(cvar::CommandContext& context, StringView endpointName) n
         return Result<void>::Success();
     }
 
+    // 이름을 빠뜨렸을 때 서버의 소켓을 바꾸지 않는다.
+    if (endpointName.IsEmpty()) {
+        return context.Write("usage: net.sim.rebind <endpoint>\n");
+    }
+
     auto rebound = diagnostics->TryRebind(endpointName);
     if (rebound) {
         return Result<void>::Success();

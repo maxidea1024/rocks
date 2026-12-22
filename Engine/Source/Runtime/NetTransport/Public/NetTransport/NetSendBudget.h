@@ -23,8 +23,10 @@ public:
         return messages_ > 0.0;
     }
 
+    // 빚은 정해진 만큼까지만 쌓인다. 예산과 무관하게 나가는 ACK가 많아도 곧 회복한다.
     void Spend(usize byteCount) noexcept {
         total_ -= static_cast<double>(byteCount);
+        total_ = total_ > maximumDebt_ ? total_ : maximumDebt_;
     }
 
     void SpendMessages(usize byteCount) noexcept {
@@ -38,7 +40,8 @@ public:
 private:
     double total_ = 0.0;
     double messages_ = 0.0;
-    double intervalNs_ = 0.0; // 송신 간격의 평활값
+    double maximumDebt_ = 0.0; // 0 이하
+    double intervalNs_ = 0.0;  // 송신 간격의 평활값
     uint64 lastNs_ = 0;
 };
 

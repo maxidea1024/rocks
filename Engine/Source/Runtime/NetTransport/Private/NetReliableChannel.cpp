@@ -89,7 +89,8 @@ NetReliableChannel::NetReliableChannel() noexcept
 NetReliableChannel::~NetReliableChannel() noexcept = default;
 
 Result<void> NetReliableChannel::TryInitialize(const NetReliableDesc& desc) noexcept {
-    if (desc.window == 0 || desc.window > NetReliableWindow || desc.maxMessageBytes == 0 ||
+    if (desc.window == 0 || desc.window > NetReliableWindow ||
+        (desc.window & (desc.window - 1)) != 0 || desc.maxMessageBytes == 0 ||
         desc.maxMessageBytes > NetMaxReliableMessageBytes) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -288,6 +289,10 @@ NetReliableOutcome NetReliableChannel::Receive(NetBitReader& reader) noexcept {
                                            : NetReliableOutcome::Invalid;
     }
 
+    if (distance >= receiveWindow_) {
+        return NetReliableOutcome::Invalid;
+    }
+
     const uint32 sequence = nextDelivery_ + distance;
     UniquePtr<Incoming>& slot = receiving_[sequence % NetReliableWindow];
     if (!slot) {
@@ -326,6 +331,14 @@ NetReliableOutcome NetReliableChannel::Receive(NetBitReader& reader) noexcept {
     }
 
     return NetReliableOutcome::Accepted;
+}
+
+void NetReliableChannel::SetReceiveLimits(usize maxMessageBytes, uint32 maxHeldMessages) noexcept {
+    maxReceiveBytes_ =
+        maxMessageBytes < NetMaxReliableMessageBytes ? maxMessageBytes : NetMaxReliableMessageBytes;
+    receiveWindow_ = maxHeldMessages < NetReliableWindow ? maxHeldMessages : NetReliableWindow;
+    // 다음 것 하나는 늘 받는다. 아니면 아무것도 전달되지 않는다.
+    receiveWindow_ = receiveWindow_ != 0 ? receiveWindow_ : 1;
 }
 
 Array<uint8> NetReliableChannel::TakeReady() noexcept {

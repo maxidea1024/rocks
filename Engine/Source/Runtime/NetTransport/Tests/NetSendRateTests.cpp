@@ -162,5 +162,37 @@ TEST(NetPathValidator_GivesUpAfterFiveProbes) {
     CHECK(probes == 5 && now >= Second && now < 2 * Second);
 }
 
+TEST(NetPathValidator_GivesUpEvenWithoutRoomToProbe) {
+    NetPathValidator path;
+    const NetAddress candidate = NetAddress::Ipv4Loopback(1000);
+    path.Begin(candidate, 42, 0);
+    path.AddReceived(42);
+    CHECK(path.TakeProbe(0, 38) && !path.TakeProbe(Second / 2, 38));
+    CHECK(!path.TakeExpired(Second - 1) && path.TakeExpired(Second) && !path.IsActive());
+    CHECK(!path.TakeExpired(2 * Second));
+
+    // 다른 것을 보내도 같은 한도에서 뺀다.
+    path.Begin(candidate, 43, 0);
+    path.AddReceived(38);
+    CHECK(!path.TrySpend(NetAddress::Ipv4Loopback(2000), 38));
+    CHECK(path.TrySpend(candidate, 38) && !path.TakeProbe(0, 38));
+}
+
+TEST(NetSendBudget_DebtIsBounded) {
+    NetSendBudget budget;
+    budget.Refill(Second, 8'000, 50);
+    for (uint32 index = 0; index < 1000; ++index) {
+        budget.Spend(70);
+    }
+
+    uint64 now = Second;
+    while (!budget.CanSend() && now < 10 * Second) {
+        now += Second / 60;
+        budget.Refill(now, 8'000, 50);
+    }
+
+    CHECK(now < 2 * Second);
+}
+
 } // namespace net_send_rate_tests_file
 } // namespace rocks::net::test

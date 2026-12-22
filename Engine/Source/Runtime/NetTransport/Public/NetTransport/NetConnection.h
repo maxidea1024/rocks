@@ -141,16 +141,18 @@ public:
     // 대기 상한을 넘으면 CapacityExceeded(연결은 ReliableOverflow로 닫힌다), OutOfMemory.
     Result<uint32> TrySendMessage(Span<const uint8> message) noexcept;
 
-    // 상대가 보낼 수 있는 메시지의 최대 크기를 바꾼다. 신원을 확인하기 전에는 작게 둔다.
-    void SetMaxReceiveMessageBytes(usize byteCount) noexcept {
-        reliable_.SetMaxReceiveBytes(byteCount);
+    // 상대가 보낼 수 있는 메시지의 최대 크기와, 순서를 기다리며 붙잡아 둘 메시지 수를 바꾼다.
+    // 넘으면 위반이다. 신원을 확인하기 전에는 작게 두어 상대가 쓰게 하는 메모리를 줄인다.
+    void SetReceiveLimits(usize maxMessageBytes, uint32 maxHeldMessages) noexcept {
+        reliable_.SetReceiveLimits(maxMessageBytes, maxHeldMessages);
     }
 
     const NetReliableChannel& Messages() const noexcept {
         return reliable_;
     }
 
-    // 송신 속도의 상한(byte/s)을 바꾸고 거기서 다시 시작한다. 설정의 상한을 넘지 않는다.
+    // 송신 속도의 상한(byte/s)을 바꾸고 거기서 다시 시작한다. 설정의 하한과 상한 사이로 자른다.
+    // 연결이 열리기 전에 불러도 된다.
     void SetMaxSendRate(uint32 bytesPerSecond) noexcept;
 
     uint32 MaxSendRate() const noexcept {
@@ -161,6 +163,10 @@ public:
     uint32 SendRate() const noexcept {
         return rate_.BytesPerSecond();
     }
+
+    // 보낸 메시지가 모두 도착하면 닫는다. 까닭을 자세히 적은 메시지를 보내고 끊을 때 쓴다. 2초 안에
+    // 도착하지 않으면 그대로 닫는다. 부른 뒤에는 TrySendMessage가 NotReady다.
+    void CloseAfterMessages(NetCloseReason reason, StringView text = {}) noexcept;
 
     NetCloseReason CloseReason() const noexcept {
         return closeReason_;
@@ -354,6 +360,8 @@ private:
     uint64 nowNs_ = 0; // 지금 처리의 시각과 tick. 이벤트에 적는다
     NetTick tick_;
     uint64 startNs_ = 0;
+    uint64 pathStartNs_ = 0; // 지금 주소로 옮긴 시각. 그 전에 보낸 것은 옛 길의 것이다
+    uint64 closeDeadlineNs_ = 0;
     uint64 lastReceiveNs_ = 0;
     uint64 lastSendNs_ = 0;
     uint64 pongNonce_ = 0;
@@ -375,6 +383,7 @@ private:
     bool peerConfirmed_ = false; // 상대가 내 receiverIndex를 안다(클라이언트가 Open을 멈춘다)
     bool hasPong_ = false;
     bool sendLimited_ = false;
+    bool closeAfterMessages_ = false;
     bool hasUnsent_ = false; // 위 계층이 더 보낼 것이 있다고 했다
     bool recordsFull_ = false;
     bool unstable_ = false;

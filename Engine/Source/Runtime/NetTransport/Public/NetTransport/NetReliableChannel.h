@@ -25,7 +25,7 @@ inline constexpr usize NetReliableWindowBytes = usize{512} << 10;
 inline constexpr uint32 NetPacketItemMessage = 15;
 
 struct NetReliableDesc {
-    // 결말이 없는 채로 보내 두는 메시지 수다. 1 이상 NetReliableWindow 이하다.
+    // 결말이 없는 채로 보내 두는 메시지 수다. 2의 거듭제곱이고 NetReliableWindow 이하다.
     uint32 window = NetReliableWindow;
     // 보내고 받을 메시지 하나의 최대 크기다(net.reliable.max_message). NetMaxReliableMessageBytes
     // 이하다.
@@ -80,11 +80,9 @@ public:
     // 다음 순번의 메시지가 다 왔으면 꺼낸다. 없으면 빈 배열이다(빈 메시지는 없다).
     Array<uint8> TakeReady() noexcept;
 
-    // 받을 메시지의 최대 크기를 바꾼다(인증 전에는 작게).
-    void SetMaxReceiveBytes(usize byteCount) noexcept {
-        maxReceiveBytes_ =
-            byteCount < NetMaxReliableMessageBytes ? byteCount : NetMaxReliableMessageBytes;
-    }
+    // 받을 메시지의 최대 크기와 순서를 기다리며 붙잡아 둘 수를 바꾼다(인증 전에는 작게). 상수의
+    // 상한으로 자른다.
+    void SetReceiveLimits(usize maxMessageBytes, uint32 maxHeldMessages) noexcept;
 
     usize QueuedBytes() const noexcept {
         return queuedBytes_;
@@ -132,6 +130,7 @@ private:
     uint32 heldCount_ = 0;
     usize receivingBytes_ = 0;
     usize maxReceiveBytes_ = NetMaxReliableMessageBytes;
+    uint32 receiveWindow_ = NetReliableWindow;
 };
 
 } // namespace rocks::net
