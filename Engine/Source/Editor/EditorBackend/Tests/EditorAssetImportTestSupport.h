@@ -3,6 +3,7 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetImportTestSupport.h"
 #include "EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/AssetImportArguments.h>
 #include <AssetDatabase/AssetImporter.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
