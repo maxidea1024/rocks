@@ -14,6 +14,7 @@
 - [14.9.3 IG4 문맥 값·입력 공급](14.9.3-IG4ContextValues.ko.md)
 - [14.9.4 IG4 텍스처·표면 데이터·시험](14.9.4-IG4Surfaces.ko.md)
 - [14.9.9 IG4 표면 굽기 구현](14.9.9-IG4SurfaceBaking.ko.md)
+- [14.9.10 IG4b 입력 지문·유효성](14.9.10-IG4bFingerprints.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
