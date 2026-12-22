@@ -52,7 +52,7 @@ constexpr StringView PluginOldBytes = "{\n"
 // 엔진 폴더와 플러그인 Zed(남은 에셋 파일 Old 하나), 프로젝트 폴더다.
 void MakeAssetRepository(const CommandScratch& scratch) {
     scratch.MakeFolder("Engine/Config");
-    scratch.Write("Engine/Plugins/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write(PluginOldAssets, PluginOldBytes);
     scratch.MakeFolder(ProjectFolder);
 }

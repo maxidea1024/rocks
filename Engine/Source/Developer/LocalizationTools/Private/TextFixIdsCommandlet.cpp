@@ -154,9 +154,10 @@ public:
         }
 
         if (tool_.ScanErrors() != 0) {
-            return tool_.Finish(CommandletStream::Error,
-                                "text-fix-ids: {} errors in code texts; no plan was made\n",
-                                tool_.ScanErrors());
+            return tool_.Finish(
+                CommandletStream::Error,
+                "text-fix-ids: {} errors in code texts or module descriptors; no plan was made\n",
+                tool_.ScanErrors());
         }
 
         usize metadataTexts = 0;

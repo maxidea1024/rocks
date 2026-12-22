@@ -30,6 +30,8 @@ constexpr StringView CatalogHeaderCulture = "culture";
 constexpr StringView CatalogHeaderDomain = "domain";
 constexpr StringView CatalogHeaderTexts = "texts";
 constexpr usize CatalogHeaderFieldCount = 4;
+// 코드 범위 원문 언어 파일만 갖는 선택 필드다(도구 모듈 — 7.6절 "LZ5b2b 구현 규칙").
+constexpr StringView CatalogHeaderUse = "use";
 
 // 원문 항목 필드와 인자 종류다.
 constexpr StringView CatalogSourceField = "source";
@@ -100,6 +102,8 @@ struct CatalogSourceRecord {
     uint64 maxChars = 0;
     // 범위다(Metadata는 서식이 아니다 — 항목 검사는 글자 규칙만 본다).
     TextCatalogScope scope = TextCatalogScope::Code;
+    // 이 키를 가진 원문 파일이 모두 도구 모듈의 것이다(MergeSources가 합친다).
+    bool toolOnly = false;
     usize file = 0;
     JsonPosition position;
 };
@@ -114,6 +118,7 @@ enum class CatalogVerdict : uint8 {
     WrongFolder,    // 원문이 다른 범위다(Meta 파일의 에셋 id나 Assets 파일의 메타데이터 id)
     NotAccepted,    // 확정 전이고 Accepted 방식이다
     Stale,          // 확정했지만 낡은 번역이고 currentOnly 읽기다(진단 없음 — 7.6절 LZ5b2a)
+    ToolText,       // 도구 문구이고 toolTexts = false 읽기다(진단 없음 — 7.6절 LZ5b2b)
     Included        // catalog에 넣는다
 };
 
@@ -231,11 +236,12 @@ public:
         readsAssets_ = true;
     }
 
-    // 읽기 범위의 domain 고르기와 낡은 번역 빼기다(ReadRoots 전에 부른다 — domains는 검사를 마친
-    // 목록이고 읽는 동안 살아 있다). Meta·Assets를 읽을지는 부르는 쪽이
+    // 읽기 범위의 domain 고르기와 낡은 번역·도구 문구 빼기다(ReadRoots 전에 부른다 — domains는
+    // 검사를 마친 목록이고 읽는 동안 살아 있다). Meta·Assets를 읽을지는 부르는 쪽이
     // SetReadsMetadata·SetReadsAssets로 정한다.
     void SetScope(const TextCatalogReadScope& scope) noexcept {
         currentOnly_ = scope.currentOnly;
+        toolTexts_ = scope.toolTexts;
         domains_ = scope.domains;
     }
 
@@ -355,7 +361,7 @@ public:
         for (const usize index : order) {
             const CatalogSourceRecord& record = sources_[index];
             if (!sourceOrder_.IsEmpty()) {
-                const CatalogSourceRecord& kept = sources_[sourceOrder_[sourceOrder_.Size() - 1]];
+                CatalogSourceRecord& kept = sources_[sourceOrder_[sourceOrder_.Size() - 1]];
                 if (View(kept.key) == View(record.key)) {
                     if (View(kept.source) != View(record.source) ||
                         !HaveSameDeclarations(kept, record)) {
@@ -370,6 +376,8 @@ public:
                         return Result<void>::Failure(ErrorCode::AlreadyExists);
                     }
 
+                    // 하나라도 게임 모듈의 파일이면 게임 문구다(빠지지 않게).
+                    kept.toolOnly = kept.toolOnly && record.toolOnly;
                     continue;
                 }
             }
@@ -432,6 +440,10 @@ public:
         // 자리를 먼저 잡았으므로 storage는 옮겨지지 않는다(뷰가 그대로 유효하다).
         for (const usize index : sourceOrder_) {
             const CatalogSourceRecord& record = sources_[index];
+            if (!toolTexts_ && record.toolOnly) {
+                continue;
+            }
+
             const usize keyOffset = out.storage.Size();
             const StringView key = View(record.key);
             const StringView source = View(record.source);
@@ -620,6 +632,7 @@ public:
             source.asset = StoredView(out.storage, record.asset);
             source.field = StoredView(out.storage, record.field);
             source.scope = record.scope;
+            source.toolOnly = record.toolOnly;
             source.maxChars = record.maxChars;
             source.firstArgument = out.arguments.Size();
             source.argumentCount = record.argumentCount;
@@ -671,6 +684,7 @@ private:
             return TextEntryStatus::Unaccepted;
         case CatalogVerdict::Stale:
             return TextEntryStatus::Stale;
+        case CatalogVerdict::ToolText: // 검사용 읽기는 도구 문구를 빼지 않는다(SetScope 없음).
         case CatalogVerdict::Included:
             break;
         }
@@ -903,6 +917,8 @@ private:
     Result<void> ReadHeader(usize file, const CatalogFolder& folder, JsonValue& texts) noexcept {
         const StringView culture = folder.culture;
         const JsonValue root = document_.Root();
+        const bool codeSource = folder.source && folder.scope == TextCatalogScope::Code;
+        fileIsToolOnly_ = false;
         if (!root.IsObject()) {
             return Diagnose(TextCatalogSeverity::Error, file, root.Position(),
                             "a translation file must be an object with 'format', 'culture', "
@@ -925,6 +941,16 @@ private:
                 domain = value;
             } else if (key == CatalogHeaderTexts) {
                 textsValue = value;
+            } else if (codeSource && key == CatalogHeaderUse) {
+                fileIsToolOnly_ = true;
+                if (!value.IsString() || value.GetString() != TextCatalogUseTools) {
+                    usable = false;
+                    if (auto reported = Diagnose(TextCatalogSeverity::Error, file, value.Position(),
+                                                 "'use' must be '{}'", TextCatalogUseTools);
+                        !reported) {
+                        return reported;
+                    }
+                }
             } else {
                 usable = false;
                 if (auto reported = Diagnose(TextCatalogSeverity::Error, file, value.Position(),
@@ -1311,6 +1337,7 @@ private:
 
         record.key = storedKey.Value();
         record.source = storedSource.Value();
+        record.toolOnly = fileIsToolOnly_;
         return sources_.TryPushBack(record);
     }
 
@@ -1597,6 +1624,11 @@ private:
             return;
         }
 
+        if (!toolTexts_ && source->toolOnly) {
+            record.verdict = CatalogVerdict::ToolText;
+            return;
+        }
+
         if (!record.hasText) {
             return;
         }
@@ -1694,6 +1726,7 @@ private:
         case CatalogVerdict::Rejected:
         case CatalogVerdict::NoText:
         case CatalogVerdict::Stale:
+        case CatalogVerdict::ToolText:
         case CatalogVerdict::Included:
             break;
         }
@@ -1729,6 +1762,10 @@ private:
     bool readsAssets_ = false;
     // 낡은 확정 번역을 넣지 않는다(SetScope — TextCatalogReadScope::currentOnly).
     bool currentOnly_ = false;
+    // 도구 모듈의 코드 문구도 넣는다(SetScope — TextCatalogReadScope::toolTexts).
+    bool toolTexts_ = true;
+    // 지금 읽는 원문 언어 파일의 머리에 `use: "tools"`가 있다(ReadHeader).
+    bool fileIsToolOnly_ = false;
     // 비어 있지 않으면 이 domain의 파일만 연다(SetScope — 검사를 마친 byte 순 목록, 빌림).
     Span<const StringView> domains_;
     Array<uint8> bytes_;
@@ -1916,14 +1953,15 @@ Result<TextSourceReadResult> ReadSourceTexts(platform::FileSystem& files,
     }
 
     // 진단은 읽기 결과 꼴로 모은 뒤 옮긴다(catalog는 만들지 않는다). Meta는 읽지 않고 currentOnly는
-    // 뜻이 없다(domains만 쓴다).
+    // 뜻이 없다(domains와 toolTexts만 쓴다).
     TextCatalogReadResult read;
     TextSourceReadResult result;
     {
         CatalogFileReader reader(files, read, memory);
-        TextCatalogReadScope domainsOnly;
-        domainsOnly.domains = scope.domains;
-        reader.SetScope(domainsOnly);
+        TextCatalogReadScope sourceScope;
+        sourceScope.domains = scope.domains;
+        sourceScope.toolTexts = scope.toolTexts;
+        reader.SetScope(sourceScope);
         if (auto loaded = reader.ReadRoots(roots, StringView()); !loaded) {
             return Result<TextSourceReadResult>::Failure(loaded.Error());
         }

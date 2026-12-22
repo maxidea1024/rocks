@@ -78,17 +78,30 @@ struct TextSyncText {
     uint32 column = 0;
 };
 
+// 모듈의 코드 문구를 어디서 쓰는지다(Docs/Design/Localization 7.6절 "LZ5b2b 구현 규칙"). 값 순서가
+// 한 루트 안에서 같은 키를 갖는 순서다(게임이 먼저).
+enum class TextDomainUse : uint8 {
+    // 출시 게임에 들어갈 수 있는 모듈이다(Runtime·ServerOnly·ClientOnly).
+    Game,
+    // Release 게임에 들어가지 않는 모듈이다(Developer·Editor·Programs). 원문 언어 파일 머리에
+    // `use: "tools"`(TextCatalogUseTools)를 적고 게임 쿠킹은 그 문구를 뺀다.
+    Tools
+};
+
 // domain(모듈) 하나의 문구다. 이름은 원문 언어 파일 이름(`<name>.json5`)이 된다 — ASCII 글자·
 // 숫자·`_`·`-`·`.`만, `.`로 시작하지 않는다.
 struct TextSyncDomain {
     TextSyncDomain() noexcept;
 
     String name;
+    // 코드 문구 domain의 쓰임이다. 메타데이터·에셋 domain은 Game이어야 한다(쓰임이 없다).
+    TextDomainUse use = TextDomainUse::Game;
     Array<TextSyncText> texts;
 };
 
 // 루트 하나다(엔진·플러그인·프로젝트 — 7.1절). localizationFolder는 `<루트>/Content/Localization`
-// 이다. 배열 순서가 루트 순서다(앞 루트가 같은 키를 먼저 가진다). domains는 코드 문구,
+// 이다. 배열 순서가 루트 순서다(앞 루트가 같은 키를 먼저 가진다 — 한 루트 안에서는 게임 domain,
+// 그다음 이름 byte 순). domains는 코드 문구,
 // metadataDomains는 리플렉션 메타데이터 문구(모듈마다 — `Meta` 하위 폴더, TextSyncMetadata::Sync일
 // 때만), assetDomains는 에셋 문구(Content 아래 첫 폴더마다 — 이름은 그 폴더 이름이나
 // TextSyncAssetsRootDomain, `Assets` 하위 폴더, TextSyncAssets::Sync일 때만)다.
@@ -214,10 +227,12 @@ ROCKS_LOCALIZATIONTOOLS_API bool IsValidTextSyncDate(StringView date) noexcept;
 //
 // 오류(Result 실패): date가 `YYYY-MM-DD` 꼴의 달력 날짜가 아니거나 빈 localizationFolder면
 // InvalidArgument, metadata가 Keep인데 metadataDomains가 있거나 코드 문구에 context가 있거나
-// 메타데이터 문구에 note·maxChars가 있으면 InvalidArgument, 파일·폴더 읽기·쓰기·지우기 IO
+// 메타데이터 문구에 note·maxChars가 있거나 메타데이터·에셋 domain의 use가 Tools면
+// InvalidArgument, 파일·폴더 읽기·쓰기·지우기 IO
 // 오류(FileErrorCode — 쓰기 도중 실패하면 앞서 쓴 파일은 바뀐 채다, 파일마다 원자 교체이고 두
 // 범위의 쓰기를 모두 마친 뒤 지운다), 할당 실패. 문구·번역 파일의 문제는 실패가 아니라
-// out.diagnostics다(같은 키 다른 원문·메모·maxChars, 잘못된 키, 원문 서식 오류, 쓸 수 없거나 예약된
+// out.diagnostics다(같은 키 다른 원문·메모·maxChars, 앞 루트의 도구 키를 쓰는 뒤 루트의 게임 모듈,
+// 잘못된 키, 원문 서식 오류, 쓸 수 없거나 예약된
 // (`Retired`·`Waivers`, 대소문자 무시) 또는 대소문자만 다른 domain 이름, 깨진 언어 파일·Retired
 // 파일, 객체가 아닌 항목, 다시 쓸 수 없는 값(NaN·Infinity·너무 깊은 중첩), 언어 파일 사이 같은 키,
 // 모듈 이름과 대소문자만 다른 파일 — Error, 정규화하지 않은 언어 폴더 이름·디렉터리 동기화를

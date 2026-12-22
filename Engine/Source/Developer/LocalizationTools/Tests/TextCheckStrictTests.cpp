@@ -97,7 +97,7 @@ void MakeKoreanRepository(const CommandScratch& scratch, const String& root) {
 
 // 플러그인 Zed(키 Zed.Name)와 그 ko 폴더다.
 void MakeZedPlugin(const CommandScratch& scratch) {
-    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", "{}\n");
+    scratch.Write("Engine/Plugins/Tools/Zed/Zed.rocksplugin", PluginDescriptorText);
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/ZedMod.Build.cs", "// rules\n");
     scratch.Write("Engine/Plugins/Tools/Zed/Source/ZedMod/Zed.cpp",
                   "auto z = Loc(\"Zed.Name\", \"Zed\");\n");
@@ -226,6 +226,65 @@ TEST(TextCheckStrict_NeedsReviewAndOldEdits) {
                                   "text-accept\n",
                                   StringComparison::CaseSensitive));
     ExpectEnd(old, "text-check: 1 errors, 0 warnings\n");
+}
+
+// 도구 모듈만 쓰는 문구는 게임에 쿠킹되지 않아 --strict의 언어 몫 규칙을 받지 않는다(번역 없음·
+// 낡음·확정 전·needs-review·승인하지 않은 경고). 개수 줄에는 든다. 게임 모듈이 같은 키를 쓰면 그
+// 문구는 게임 문구라 다시 출시 문에 든다.
+TEST(TextCheckStrict_ToolTextsAreNotGated) {
+    CommandScratch scratch;
+    const String root = RootArgument(scratch);
+    MakeCleanRepository(scratch);
+    scratch.Write("Engine/Source/Editor/Panel/Panel.Build.cs", "// rules\n");
+    scratch.Write("Engine/Source/Editor/Panel/Panel.cpp",
+                  "auto a = Loc(\"Panel.New\", \"New\");\n"
+                  "auto b = Loc(\"Panel.Edit\", \"Edit\");\n"
+                  "auto c = Loc(\"Panel.Hint\", \"Hint {Name}\");\n"
+                  "auto d = Loc(\"Panel.Old\", \"Old\");\n"
+                  "auto e = Loc(\"Panel.Review\", \"Review\");\n");
+    Sync(root);
+    StringBuilder<1024> alpha(TextAllocator());
+    AppendAccepted(alpha, "Alpha.Hello", "안녕 {Name}", "Hello {Name}");
+    AppendAccepted(alpha, "Alpha.Bye", "잘 가", "Bye");
+    WriteKorean(scratch, "Alpha", alpha.View());
+    StringBuilder<512> ui(TextAllocator());
+    AppendAccepted(ui, "Common.Ok", "확인", "OK");
+    WriteKorean(scratch, "Ui", ui.View());
+    StringBuilder<1024> panel(TextAllocator());
+    AppendAccepted(panel, "Panel.Hint", "도움말", "Hint {Name}");
+    AppendAccepted(panel, "Panel.Old", "옛것", "Older");
+    panel
+        .Append("    \"Panel.Edit\": { text: \"편집\", translatedFrom: \"Edit\" },\n"
+                "    \"Panel.Review\": { text: \"검토\", translatedFrom: \"Review\", state: "
+                "\"needs-review\", accepted: \"")
+        .Append(HashOf("검토").View())
+        .Append("\" },\n");
+    WriteKorean(scratch, "Panel", panel.View());
+    Sync(root);
+
+    const StringView strictArgs[] = {root.View(), "--strict"};
+    CapturedOutput pass;
+    CHECK(RunCheck(Span<const StringView>(strictArgs), pass) == TextCheckCommandSuccess);
+    CHECK(pass.out.View() == "text-check ko: 8 texts, current 5, stale 1, new 1, unaccepted 1, "
+                             "rejected 0, waived 0\n");
+    CHECK(pass.err.View().Contains(": warning: text 'Panel.Hint' does not use argument 'Name' of "
+                                   "the source text\n",
+                                   StringComparison::CaseSensitive));
+    ExpectEnd(pass, "text-check: 0 errors, 1 warnings\n");
+
+    scratch.Write("Engine/Source/Runtime/Ui/Private/Ui.cpp",
+                  "auto o = Loc(\"Common.Ok\", \"OK\");\n"
+                  "auto n = Loc(\"Panel.New\", \"New\");\n"
+                  "auto d = Loc(\"Panel.Old\", \"Old\");\n");
+    Sync(root);
+    CapturedOutput gated;
+    CHECK(RunCheck(Span<const StringView>(strictArgs), gated) == TextCheckCommandFailed);
+    const StringView lines[] = {
+        "text-check ko: error: 1 texts have no ko translation\n",
+        "text-check ko: error: 1 ko translations are stale\n",
+    };
+    ExpectLines(gated.err.View(), Span<const StringView>(lines));
+    ExpectEnd(gated, "text-check: 2 errors, 1 warnings\n");
 }
 
 // 모두 확정했고 경고를 승인했으면 --strict가 통과한다. 코드 문구 경고(문장 조각)는 --strict에서도
