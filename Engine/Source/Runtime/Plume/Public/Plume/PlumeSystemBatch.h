@@ -104,10 +104,19 @@ public:
     PlumeSystemInstance* Running(usize row) const noexcept;
     usize PendingCount() const noexcept;
 
+    // 일시정지 인스턴스 수다(Paused + PendingSpawnPaused — 8.17.7절).
+    usize PausedCount() const noexcept;
+
     // 인스턴스 데이터셋이다(현재 버퍼 행 = Running 차례 — 시험·디버거가 열 값을 읽는다). 참조는
-    // 묶음과 같이 산다. 버퍼 포인터는 다음 Tick·RemoveInstance에서 바뀔 수 있다. 묶음 Disabled 때
-    // 빈 버퍼를 잡지 못했으면(읽는 쪽이 버퍼를 다 쥠 — 경고) 현재 버퍼가 없다(nullptr).
+    // 묶음과 같이 산다. 버퍼 포인터는 Tick과 행을 빼거나 붙이는 API(RemoveInstance·Activate·
+    // Deactivate(true)·Disabled 요청·SetPaused)에서 바뀔 수 있다 — 그 뒤 다시 읽는다. 묶음 Disabled
+    // 때 빈 버퍼를 잡지 못했으면(읽는 쪽이 버퍼를 다 쥠 — 경고) 현재 버퍼가 없다(nullptr).
     const ParticleSet& InstanceData() const noexcept;
+
+    // 일시정지 셋이다(Paused 인스턴스 행 — 열 layout은 InstanceData와 같다. 시험·디버거용). 참조는
+    // 묶음과 같이 산다. 버퍼 포인터는 SetPaused와 Paused 인스턴스를 빼는 API에서 바뀐다. 묶음
+    // Disabled 때 빈 버퍼를 잡지 못했으면(경고) 현재 버퍼가 없다(nullptr).
+    const ParticleSet& PausedData() const noexcept;
 
     // 만들 때 받은 컴파일 결과다(settings.compiled — 묶음보다 오래 산다).
     const PlumeCompiledSystemData& Compiled() const noexcept;
@@ -122,8 +131,23 @@ private:
     Result<void> ActivateInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
     void DeactivateInstance(PlumeSystemInstance& instance, bool immediate) noexcept;
     void RequestInstanceState(PlumeSystemInstance& instance, PlumeExecutionState state) noexcept;
-    // Running 행 index를 지운다(마지막 행이 옮겨 온다). 오류: RemoveRowSwap 오류.
-    Result<void> RemoveRunningRow(usize index) noexcept;
+    Result<void> PauseInstance(PlumeSystemInstance& instance, bool paused) noexcept;
+    // Running 행 index를 지우고(마지막 행이 옮겨 온다) 그 인스턴스 위치를 next로 둔다. 오류:
+    // RemoveRowSwap 오류(아무것도 바꾸지 않는다).
+    Result<void>
+    RemoveRunningRow(usize index,
+                     PlumeSystemInstanceState next = PlumeSystemInstanceState::None) noexcept;
+    // 행 목록 rows의 index를 지우고 마지막 원소를 그 자리로 옮긴다(데이터셋 RemoveRowSwap과 같은
+    // 차례 — 옮겨 온 인스턴스의 행 번호를 고친다). 지운 인스턴스를 돌려준다.
+    static PlumeSystemInstance* RemoveListRow(Array<PlumeSystemInstance*>& rows,
+                                              usize index) noexcept;
+    // 행 없는 목록(대기·대기 일시정지)에서 instance를 바꿔 지운다(UE RemoveAtSwap).
+    static void RemoveFromList(Array<PlumeSystemInstance*>& list,
+                               const PlumeSystemInstance& instance) noexcept;
+    // 일시정지 셋 행 index를 지운다(RemoveRunningRow와 같은 규칙).
+    Result<void>
+    RemovePausedRow(usize index,
+                    PlumeSystemInstanceState next = PlumeSystemInstanceState::None) noexcept;
     // 묶음 목록에서 뺀다(None으로). 행 지우기가 실패하면 묶음 Disabled로 두고 거짓이다.
     bool LeaveLists(PlumeSystemInstance& instance) noexcept;
     void TickFrame(const PlumeBatchTickArgs& args) noexcept;
@@ -174,6 +198,10 @@ private:
     Array<UniquePtr<PlumeSystemInstance>> instances_;
     Array<PlumeSystemInstance*> running_;
     Array<PlumeSystemInstance*> pending_;
+    // 일시정지 인스턴스다(Paused는 일시정지 셋 행 차례, PendingSpawnPaused는 일시정지한 차례).
+    ParticleSet pausedData_;
+    Array<PlumeSystemInstance*> paused_;
+    Array<PlumeSystemInstance*> pendingPaused_;
     uint32 tickCount_ = 0;
     bool disabled_ = false;
     // Tick 동안의 VM 실행 옵션이다(PlumeBatchTickArgs에서 옮긴다).

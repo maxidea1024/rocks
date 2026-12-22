@@ -84,6 +84,19 @@ public:
     // Tick· 소멸을 뺀 API를 부를 수 있다(다시 Activate, RemoveInstance 등).
     void SetCompletionHandler(PlumeCompletionHandler handler) noexcept;
 
+    // 일시정지한다(UE SetPaused — 8.17.7절). Running ↔ Paused(인스턴스 행을 일시정지 셋으로
+    // 옮긴다), PendingSpawn ↔ PendingSpawnPaused다. 일시정지 인스턴스는 tick하지 않는다(나이·tick
+    // 수·이미터· 입자 그대로, Engine.NumSystemInstances에 세지 않는다). 같은 값·None·묶음
+    // Disabled면 아무것도 하지 않는다.
+    //   instance->SetPaused(true); batch->Tick(args); instance->SetPaused(false);
+    // 오류: 알림 안에서 지운 인스턴스 WrongContext, 행 옮기기(붙이기) OutOfMemory·CapacityExceeded
+    // (읽는 쪽이 버퍼를 다 쥠 — 상태는 그대로다). 옮긴 뒤 원래 셋에서 행 지우기가 실패하면 묶음
+    // Disabled(경고 한 번)이고 성공이다(8.17.8절).
+    Result<void> SetPaused(bool paused) noexcept;
+
+    // 상태가 Paused·PendingSpawnPaused다(UE IsPaused).
+    bool IsPaused() const noexcept;
+
     // 소유자 변환이다(Engine.Owner.* 값 — 다음 Tick의 프레임 값에 들어간다).
     void SetTransform(const Transform& transform) noexcept;
     const Transform& GetTransform() const noexcept;
