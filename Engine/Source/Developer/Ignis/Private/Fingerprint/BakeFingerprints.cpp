@@ -67,7 +67,7 @@ Result<uint64> InstanceFingerprint(const InstanceFingerprintInput& input) noexce
 Result<uint64> LightFingerprint(const LightValues& values) noexcept {
     const BakeLight& light = values.light;
     const bool isStatic = light.mobility == BakeLightMobility::Static;
-    if (!values.bakeable || (isStatic && !(light.intensity > 0.0f))) {
+    if (!values.bakeable || (isStatic && !values.hasIntensity)) {
         return Result<uint64>::Success(0);
     }
 
@@ -83,13 +83,13 @@ Result<uint64> LightFingerprint(const LightValues& values) noexcept {
     WriteReals(writer, light.tangent);
     // Stationary의 직접광은 동적이라 세기·색을 바꿔도 구운 결과를 쓴다(UE LightComponent.cpp).
     if (isStatic) {
-        WriteReal(writer, light.intensity);
+        WriteReal(writer, values.intensity);
         WriteReal(writer, light.color.r);
         WriteReal(writer, light.color.g);
         WriteReal(writer, light.color.b);
     }
 
-    writer.WriteU32(static_cast<uint32>(light.intensityUnits));
+    writer.WriteU32(static_cast<uint32>(values.intensityUnits));
     WriteReal(writer, light.attenuationRadius);
     writer.WriteBool(light.useInverseSquaredFalloff);
     WriteReal(writer, light.lightFalloffExponent);
@@ -105,8 +105,13 @@ Result<uint64> LightFingerprint(const LightValues& values) noexcept {
     writer.WriteBool(light.castShadow);
     writer.WriteBool(light.useAreaShadowsForStationaryLight);
     writer.WriteGuid(values.ies.value);
-    writer.WriteBool(light.useIesBrightness);
-    WriteReal(writer, light.iesBrightnessScale);
+    writer.WriteBool(values.useIesBrightness);
+    WriteReal(writer, values.iesBrightnessScale);
+    writer.WriteGuid(values.sourceTexture.value);
+    WriteReal(writer, values.sourceTextureScale.x);
+    WriteReal(writer, values.sourceTextureScale.y);
+    WriteReal(writer, values.sourceTextureOffset.x);
+    WriteReal(writer, values.sourceTextureOffset.y);
     return FinishFingerprint(writer);
 }
 

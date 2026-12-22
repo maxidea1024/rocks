@@ -104,8 +104,8 @@ TEST(BakeSurfacePlan_NeededRoots) {
         {BlendMode::Masked, false, LitModels, false, true, true, true, false, true},
         {BlendMode::Translucent, false, LitModels, false, true, true, false, true, false},
         {BlendMode::Translucent, false, UnlitModels, false, false, true, false, true, false},
-        // Masked 그림자면 투과색이 없다.
-        {BlendMode::Translucent, true, LitModels, false, false, true, false, true, false},
+        // Masked 그림자여도 투과색을 읽는다(결정 IGD81).
+        {BlendMode::Translucent, true, LitModels, false, true, true, false, true, false},
         // Modulate는 색 그대로라 불투명도를 읽지 않는다.
         {BlendMode::Modulate, false, LitModels, false, true, true, false, false, false},
         {BlendMode::Additive, false, LitModels, false, true, true, false, true, false},

@@ -22,6 +22,7 @@
 #include <Meta/GeneratedType.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
@@ -38,15 +39,24 @@
 #include <TextureTools/TextureBuild.h>
 #include <TextureTools/TextureBuildPrepare.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/SkyAtmosphereComponent.generated.h>
+#include <World/Environment/SkyAtmosphereComponent.h>
+#include <World/Environment/SkyAtmosphereSettings.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/Lights/DirectionalLight.generated.h>
+#include <World/Lights/DirectionalLight.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/Light.generated.h>
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponent.h>
 #include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LightProfileBrightness.h>
 #include <World/Lights/LocalLightComponent.generated.h>
 #include <World/Lights/LocalLightComponent.h>
 #include <World/Lights/RectLightComponent.generated.h>
+#include <World/Lights/RectLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLightComponent.generated.h>
@@ -58,6 +68,7 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -1580,23 +1591,15 @@ TEST(BakeSceneExtract_SkyHdrRange) {
     }
 }
 
-// 14.8.7절: IES 밝기다 — iesBrightness가 에셋 brightness·textureMultiplier이고, 같은 IES 에셋을
-// 쓰는 광원은 같은 테이블이다. Directional에 IES면 밝기만 있고 테이블은 없다(UE GPU Lightmass 방향
-// 광원은 IES 모양을 쓰지 않는다).
+// 14.10.3절: 굽는 밝기는 IES 텍스처의 밝기까지 넣은 런타임 밝기다(ComputeLightBrightness).
+// Directional은 런타임처럼 IES를 쓰지 않아, 풀 수 없는 IES 텍스처를 이어도 진단이 없고 밝기가
+// 그대로다.
 TEST(BakeSceneExtract_IesBrightness) {
     constexpr float Brightness = 1500.0f;
     constexpr float Multiplier = 2.0f;
-    struct Case {
-        BakeLightType type;
-        // 풀 수 없는 쿠킹 형식(R8Sint)인지다 — Directional은 텍스처를 빌드·풀지 않으므로
-        // IGN030·IGN023이 없다(14.8.4절 IES).
-        bool undecodable;
-    };
-
-    for (const Case which :
-         {Case{BakeLightType::Rect, false}, Case{BakeLightType::Directional, false},
-          Case{BakeLightType::Directional, true}}) {
-        const BakeLightType type = which.type;
+    constexpr float Scale = 0.5f;
+    for (const BakeLightType type : {BakeLightType::Rect, BakeLightType::Directional}) {
+        const bool isDirectional = type == BakeLightType::Directional;
         Fixture fixture;
         REQUIRE(fixture.ready);
         CornellBoxOptions options;
@@ -1606,7 +1609,7 @@ TEST(BakeSceneExtract_IesBrightness) {
         BakeTestTextureSpec spec = IesSpec(texels);
         spec.iesBrightness = Brightness;
         spec.iesTextureMultiplier = Multiplier;
-        if (which.undecodable) {
+        if (isDirectional) {
             spec.cooked = true;
             spec.cookedFormat = graphics::PixelFormat::R8Sint;
         }
@@ -1614,18 +1617,229 @@ TEST(BakeSceneExtract_IesBrightness) {
         auto ies = MakeBakeTestTexture(fixture.set, Seed, spec);
         REQUIRE(static_cast<bool>(ies));
         REQUIRE(fixture.UseIes(ies.Value()));
+        for (const bool useBrightness : {false, true}) {
+            float expected = 0.0f;
+            REQUIRE(fixture.Edit<LightComponent>(
+                fixture.box.light, [&](LightComponent& light) noexcept -> Result<void> {
+                    if (auto use = light.SetUseIesBrightness(useBrightness); !use) {
+                        return use;
+                    }
+
+                    if (auto scaled = light.SetIesBrightnessScale(Scale); !scaled) {
+                        return scaled;
+                    }
+
+                    LightProfileBrightness profile;
+                    if (!isDirectional) {
+                        profile.present = true;
+                        profile.brightness = Brightness;
+                        profile.textureMultiplier = Multiplier;
+                    }
+
+                    expected = light.ComputeLightBrightness(profile);
+                    return Result<void>::Success();
+                }));
+            BakeExtractResult result;
+            REQUIRE(fixture.Extract(result).IsOk());
+            PrintDiagnostics(result);
+            CHECK(result.status == BakeExtractStatus::Ok);
+            CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 0);
+            CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
+            REQUIRE(result.scene.lights.Size() == 1);
+            const BakeLight& light = result.scene.lights[0];
+            CHECK(expected > 0.0f);
+            CHECK(light.brightness == expected);
+            CHECK(light.iesProfile.HasValue() == !isDirectional);
+        }
+    }
+}
+
+// 14.10.3절: 색온도는 런타임처럼 색에 곱하고, EV 단위는 세기가 음수여도 굽으며, spot 원뿔 각은
+// 런타임이 자른 값이다.
+TEST(BakeSceneExtract_LightRuntimeValues) {
+    constexpr float Kelvin = 3000.0f;
+    constexpr float NegativeEv = -2.0f;
+    constexpr float WideInner = 60.0f;
+    constexpr float NarrowOuter = 30.0f;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.light = BakeLightType::Spot;
+    REQUIRE(fixture.Build(options));
+    LinearColor color;
+    REQUIRE(fixture.Edit<SpotLightComponent>(
+        fixture.box.light, [&](SpotLightComponent& light) noexcept -> Result<void> {
+            color = light.LinearLightColor() * LinearColor::FromColorTemperature(Kelvin);
+            if (auto kelvin = light.SetTemperature(Kelvin); !kelvin) {
+                return kelvin;
+            }
+
+            if (auto use = light.SetUseTemperature(true); !use) {
+                return use;
+            }
+
+            if (auto units = light.SetIntensityUnits(LightUnits::EV); !units) {
+                return units;
+            }
+
+            if (auto inner = light.SetInnerConeAngle(WideInner); !inner) {
+                return inner;
+            }
+
+            if (auto outer = light.SetOuterConeAngle(NarrowOuter); !outer) {
+                return outer;
+            }
+
+            return light.SetIntensity(NegativeEv);
+        }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    REQUIRE(result.scene.lights.Size() == 1);
+    const BakeLight& light = result.scene.lights[0];
+    CHECK(light.brightness > 0.0f);
+    CHECK(NearColor(light.color, color));
+    CHECK(light.color.b < light.color.r);
+    // 런타임은 바깥 각을 안쪽 각보다 조금(0.001 rad) 크게 둔다.
+    constexpr float ConeGap = 0.1f;
+    CHECK((light.outerConeAngle > WideInner && light.outerConeAngle < WideInner + ConeGap));
+    CHECK(light.innerConeAngle <= light.outerConeAngle);
+}
+
+// 결정 IGD79: 대기 태양의 색에 지면 투과율을 곱한다. 같은 번호에 더 밝은 Movable 태양이 있으면
+// 렌더러가 그쪽을 고르므로 Static 태양에는 곱하지 않는다. 대기 값은 레벨 지문을 바꾼다.
+TEST(BakeSceneExtract_AtmosphereSun) {
+    constexpr float BrighterScale = 10.0f;
+    constexpr double SunsetPitch = -5.0;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.light = BakeLightType::Directional;
+    REQUIRE(fixture.Build(options));
+    float intensity = 0.0f;
+    REQUIRE(fixture.Edit<DirectionalLightComponent>(
+        fixture.box.light, [&](DirectionalLightComponent& light) noexcept -> Result<void> {
+            intensity = light.Intensity();
+            if (auto turned = light.SetRelativeRotation(
+                    Rotator<double>(SunsetPitch, 0.0, 0.0).ToQuaternion());
+                !turned) {
+                return turned;
+            }
+
+            return light.SetAtmosphereSunLight(true);
+        }));
+    BakeExtractResult without;
+    REQUIRE(fixture.Extract(without).IsOk());
+    REQUIRE(without.scene.lights.Size() == 1);
+    const LinearColor base = without.scene.lights[0].color;
+
+    World& world = fixture.GetWorld();
+    SpawnParams params;
+    params.level = fixture.scene.level;
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(static_cast<bool>(actor));
+    auto component = world.AddComponent<SkyAtmosphereComponent>(actor.Value());
+    REQUIRE(static_cast<bool>(component));
+    render::RenderSkyAtmosphereDesc desc;
+    REQUIRE(fixture.Edit<SkyAtmosphereComponent>(component.Value(),
+                                                 [&](SkyAtmosphereComponent& atmosphere) noexcept {
+                                                     desc = MakeRenderSkyAtmosphereDesc(atmosphere);
+                                                     return Result<void>::Success();
+                                                 }));
+    BakeExtractResult with;
+    REQUIRE(fixture.Extract(with).IsOk());
+    REQUIRE(with.scene.lights.Size() == 1);
+    const BakeLight& sun = with.scene.lights[0];
+    const Vec3d transmittance =
+        render::ComputeSkyTransmittanceAtGround(desc, -Vec3d(sun.direction));
+    CHECK(NearColor(sun.color, LinearColor(base.r * static_cast<float>(transmittance.x),
+                                           base.g * static_cast<float>(transmittance.y),
+                                           base.b * static_cast<float>(transmittance.z), base.a)));
+    // 해가 낮으면 파랑이 빨강보다 많이 줄어든다.
+    CHECK(sun.color.b / base.b < sun.color.r / base.r);
+    CHECK(!(RevisionOf(with) == RevisionOf(without)));
+
+    SpawnParams movable;
+    movable.level = fixture.scene.level;
+    auto other = world.SpawnActor<DirectionalLight>(movable);
+    REQUIRE(static_cast<bool>(other));
+    ObjectHandle otherLight;
+    REQUIRE(fixture.Edit<Actor>(other.Value(), [&](Actor& value) noexcept {
+        otherLight = value.RootComponent();
+        return Result<void>::Success();
+    }));
+    REQUIRE(fixture.Edit<DirectionalLightComponent>(
+        otherLight, [&](DirectionalLightComponent& light) noexcept -> Result<void> {
+            light.SetMobility(ComponentMobility::Movable);
+            if (auto bright = light.SetIntensity(intensity * BrighterScale); !bright) {
+                return bright;
+            }
+
+            return light.SetAtmosphereSunLight(true);
+        }));
+    BakeExtractResult replaced;
+    REQUIRE(fixture.Extract(replaced).IsOk());
+    REQUIRE(replaced.scene.lights.Size() == 1);
+    CHECK(NearColor(replaced.scene.lights[0].color, base));
+}
+
+// 14.10.7절: rect 광원의 source texture는 첫 mip의 선형 RGB와 UV 배율·offset으로 담는다. 형이
+// Texture2D가 아니면 IGN030 detail 3이다.
+TEST(BakeSceneExtract_RectSourceTexture) {
+    const Vec2 scale(0.5f, 0.25f);
+    const Vec2 offset(0.125f, 0.5f);
+    for (const bool isTexture2D : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        const Array<LinearColor> texels = isTexture2D ? IesTexels(fixture.env.allocator)
+                                                      : SolidCube(fixture.env.allocator, SkySize);
+        BakeTestTextureSpec spec = IesSpec(texels);
+        spec.plainTexture2D = isTexture2D;
+        if (!isTexture2D) {
+            spec.cube = true;
+            spec.size = SkySize;
+            spec.slices = static_cast<uint32>(CubeFaces);
+        }
+
+        auto texture = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(texture));
+        SoftObjectRef<Object> reference(fixture.env.allocator);
+        REQUIRE(reference.TryAssign(texture.Value(), "").IsOk());
+        REQUIRE(fixture.Edit<RectLightComponent>(
+            fixture.box.light, [&](RectLightComponent& light) noexcept -> Result<void> {
+                if (auto assigned = light.SetSourceTexture(reference); !assigned) {
+                    return assigned;
+                }
+
+                if (auto scaled = light.SetSourceTextureScale(scale); !scaled) {
+                    return scaled;
+                }
+
+                return light.SetSourceTextureOffset(offset);
+            }));
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         PrintDiagnostics(result);
+        if (!isTexture2D) {
+            CHECK(result.status == BakeExtractStatus::Blocked);
+            CHECK(HasDiagnosticKind(result, IgnisDiagnosticCode::ReferencedTextureMissing, 3,
+                                    IgnisDiagnosticSeverity::Error,
+                                    fixture.KeyOf(fixture.box.light)));
+            continue;
+        }
+
         CHECK(result.status == BakeExtractStatus::Ok);
-        CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 0);
-        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
         REQUIRE(result.scene.lights.Size() == 1);
-        const BakeLight& light = result.scene.lights[0];
-        REQUIRE(light.iesBrightness.HasValue());
-        CHECK(light.iesBrightness.Value().brightness == Brightness);
-        CHECK(light.iesBrightness.Value().textureMultiplier == Multiplier);
-        CHECK(light.iesProfile.HasValue() == (type != BakeLightType::Directional));
+        REQUIRE(result.scene.lights[0].sourceTexture.HasValue());
+        const BakeLightImage& image = result.scene.lights[0].sourceTexture.Value();
+        CHECK(image.width == IesSize && image.height == IesSize);
+        CHECK(image.scale.x == scale.x && image.scale.y == scale.y);
+        CHECK(image.offset.x == offset.x && image.offset.y == offset.y);
+        REQUIRE(image.texels.Size() == texels.Size());
+        for (usize index = 0; index < texels.Size(); ++index) {
+            CHECK(
+                NearVector(image.texels[index], texels[index].r, texels[index].g, texels[index].b));
+        }
     }
 }
 

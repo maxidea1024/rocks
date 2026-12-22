@@ -5,8 +5,8 @@
 #include "../Material/BakeSupplyView.h"
 #include "../Texture/BakeTextureSource.h"
 
-#include <Base/NumericLimits.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Guid.h>
@@ -14,8 +14,8 @@
 #include <Core/Math/VolumeShape.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
-#include <Ignis/BakeDiagnostic.h>
 #include <Core/Result.h>
+#include <Ignis/BakeDiagnostic.h>
 #include <Ignis/BakeExtractOptions.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakeSurfaceStats.h>
@@ -28,6 +28,8 @@
 #include <MeshTools/StaticMeshBuilder.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <RenderData/RenderLightDesc.h>
+#include <World/Lights/LightProfileBrightness.h>
 #include <World/Primitives/LightmapType.h>
 
 // 굽기 장면 추출의 내부 상태다(Docs/Design/Ignis 14.8.4절). World 순회가 snapshot을 모으고, 메시
@@ -159,13 +161,32 @@ struct LightRecord {
     BakeLight light;
     Vec3d worldPosition;
     BakeTargetLevel level;
-    // 광원 컴포넌트(텍스처 진단의 object)와 IES 텍스처 에셋이다(빈 값 = IES 없음).
+    // 광원 컴포넌트(텍스처 진단의 object)와, IES·rect source texture 에셋이다(빈 값 = 없음).
     ObjectHandle component{};
     AssetId ies;
-    // IES 방향 테이블을 담는지다(국소 광원만 — Directional은 밝기만, 14.8.4절).
-    bool iesTable = false;
+    AssetId sourceTexture;
+    Vec2 sourceTextureScale{1.0f, 1.0f};
+    Vec2 sourceTextureOffset;
+    // 레벨 지문에 쓰는 원래 값이다: 세기, 대기 투과율을 곱하기 전 색, IES 텍스처의 밝기다.
+    float intensity = 0.0f;
+    LinearColor color = LinearColor::White();
+    LightProfileBrightness iesBrightness;
+    // 대기 태양으로 골라 색에 대기 투과율을 곱했다(14.10.3절).
+    bool isAtmosphereSun = false;
     // 항목 지문이다(14.9.10절).
     uint64 fingerprint = 0;
+};
+
+// 대기 태양 후보 하나다. Movable도 후보다: 렌더러가 고르는 대상과 같아야 구운 해와 실시간 해의
+// 색이 맞는다.
+struct AtmosphereSunRecord {
+    // 굽지 않는 광원의 light 값이다.
+    static constexpr uint32 NotBaked = NumericLimits<uint32>::Max();
+
+    // 종류·방향·색·태양 번호만 채운다.
+    render::RenderLightDesc desc;
+    // ExtractState::lights의 번호다.
+    uint32 light = NotBaked;
 };
 
 // 순회한 Level 하나다(편입 순서).
@@ -268,7 +289,7 @@ struct ExtractState {
         : world(extractWorld), packages(*extractOptions.packages), profile(*extractOptions.profile),
           scheduler(extractOptions.scheduler), allocator(extractAllocator),
           meshes(extractAllocator), meshIndex(extractAllocator), meshComponents(extractAllocator),
-          instances(extractAllocator), lights(extractAllocator),
+          instances(extractAllocator), lights(extractAllocator), suns(extractAllocator),
           importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
           portals(extractAllocator), skies(extractAllocator), levels(extractAllocator),
           materials(extractAllocator), translations(extractAllocator),
@@ -291,6 +312,9 @@ struct ExtractState {
     Array<MeshComponent> meshComponents;
     Array<InstanceRecord> instances;
     Array<LightRecord> lights;
+    // 대기 태양 후보(순회 순)와 대기다. 대기가 여럿이면 마지막 것이다(렌더러와 같다).
+    Array<AtmosphereSunRecord> suns;
+    render::RenderSkyAtmosphereDesc atmosphere;
     Array<VolumeRecord> importanceVolumes;
     Array<VolumeRecord> densityVolumes;
     Array<PortalRecord> portals;
@@ -349,8 +373,13 @@ Result<void> ResolveMeshes(ExtractState& state) noexcept;
 // 하늘 후보에서 하나를 고른다(키가 가장 작은 것 — 나머지마다 IGN029, ExtractLights.cpp).
 Result<void> SelectSky(ExtractState& state) noexcept;
 
-// 고른 하늘의 cube와 광원 IES 텍스처를 열어 선형으로 풀고 하늘은 목표 해상도로 다시 표본한다
-// (ExtractTextures.cpp — 14.8.4절 텍스처 풀기). 못 쓰는 텍스처는 IGN030, 원본 없음은 IGN023이다.
+// 대기가 있으면 렌더러와 같은 규칙으로 대기 태양을 골라 색에 지면 투과율을 곱한다(결정 IGD79,
+// ExtractAtmosphere.cpp).
+Result<void> ApplyAtmosphere(ExtractState& state) noexcept;
+
+// 고른 하늘의 cube와 광원의 IES·source texture를 열어 선형으로 풀고 하늘은 목표 해상도로 다시
+// 표본한다 (ExtractTextures.cpp — 14.8.4절 텍스처 풀기). 못 쓰는 텍스처는 IGN030, 원본 없음은
+// IGN023이다.
 Result<void> ResolveTextures(ExtractState& state) noexcept;
 
 // 인스턴스가 쓰는 머티리얼 조합을 모아 lightBake 대상으로 번역하고 상태 검사·공간 판정을 한다

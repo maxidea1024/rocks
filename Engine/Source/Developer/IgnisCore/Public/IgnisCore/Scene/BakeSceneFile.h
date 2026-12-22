@@ -29,8 +29,9 @@ inline constexpr uint8 BakeSceneMagic[4] = {'R', 'I', 'G', 'B'};
 inline constexpr uint32 BakeSceneFormatVersion = 1;
 // chunk마다 첫 값으로 두는 schema 판이다. 한 chunk의 내용만 늘릴 때 그 chunk의 판을 올린다.
 inline constexpr uint32 BakeSceneChunkSchemaVersion = 1;
-// Lights chunk의 schema 판이다(IG3d4 — IES 텍스처 밝기를 더했다).
-inline constexpr uint32 BakeSceneLightsSchemaVersion = 2;
+// Lights chunk의 schema 판이다(IG5b — 세기·단위·IES 밝기 대신 계산한 밝기와 rect source
+// texture를 담는다).
+inline constexpr uint32 BakeSceneLightsSchemaVersion = 3;
 // MaterialCombos chunk의 schema 판이다(IG4a1 — variantHash·space를 더했다, Docs/Design/Ignis
 // 14.9.6절).
 inline constexpr uint32 BakeSceneMaterialCombosSchemaVersion = 2;

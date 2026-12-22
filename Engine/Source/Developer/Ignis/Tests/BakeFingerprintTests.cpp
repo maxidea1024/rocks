@@ -809,7 +809,8 @@ TEST(BakeFingerprint_Functions) {
     light.bakeable = true;
     light.light.type = BakeLightType::Point;
     light.light.mobility = BakeLightMobility::Static;
-    light.light.intensity = 1.0f;
+    light.intensity = 1.0f;
+    light.hasIntensity = true;
     auto lit = LightFingerprint(light);
     REQUIRE(lit);
     CHECK(lit.Value() != 0);
@@ -819,16 +820,25 @@ TEST(BakeFingerprint_Functions) {
     CHECK(zero.Value() == lit.Value());
 
     // 세기 0인 Static은 대상이 아니고, Stationary는 세기와 관계없이 같은 지문이다.
-    light.light.intensity = 0.0f;
+    light.intensity = 0.0f;
+    light.hasIntensity = false;
     auto dark = LightFingerprint(light);
     REQUIRE(dark);
     CHECK(dark.Value() == 0);
     light.light.mobility = BakeLightMobility::Stationary;
     auto stationaryDark = LightFingerprint(light);
-    light.light.intensity = NewReal;
+    light.intensity = NewReal;
+    light.hasIntensity = true;
     auto stationary = LightFingerprint(light);
     REQUIRE(stationaryDark && stationary);
     CHECK(stationary.Value() != 0 && stationary.Value() == stationaryDark.Value());
+    // source texture 에셋과 배율은 지문에 들어간다.
+    light.sourceTexture.value.low = 1;
+    auto textured = LightFingerprint(light);
+    light.sourceTextureScale.x = 0.5f;
+    auto scaled = LightFingerprint(light);
+    REQUIRE(textured && scaled);
+    CHECK(textured.Value() != stationary.Value() && scaled.Value() != textured.Value());
     light.bakeable = false;
     auto excluded = LightFingerprint(light);
     REQUIRE(excluded);

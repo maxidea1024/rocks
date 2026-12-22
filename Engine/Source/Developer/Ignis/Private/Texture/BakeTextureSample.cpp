@@ -1,7 +1,7 @@
 #include "BakeTextureSample.h"
 
-#include "BakeCube.h"
-#include "BakeTextureBlend.h"
+#include <IgnisCore/Texture/BakeCube.h>
+#include <IgnisCore/Texture/BakeTextureBlend.h>
 
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>

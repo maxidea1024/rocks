@@ -1,6 +1,6 @@
 #include "BakeMaterialWarpTexture.h"
 
-#include "../Private/Texture/BakeCube.h"
+#include <IgnisCore/Texture/BakeCube.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Texture/TextureSource.h>

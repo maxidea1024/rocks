@@ -204,8 +204,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     rect.position = Vec3(0.0f, 0.0f, 99.0f);
     rect.direction = Vec3(0.0f, 0.0f, -1.0f);
     rect.tangent = Vec3(1.0f, 0.0f, 0.0f);
-    rect.intensity = 16.0f;
-    rect.intensityUnits = BakeLightUnits::Candelas;
+    rect.brightness = 16.0f;
     rect.sourceWidth = 40.0f;
     rect.sourceHeight = 30.0f;
     rect.barnDoorAngle = 88.0f;
@@ -217,9 +216,13 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
             CHECK(profile.values.TryPushBack(0.1f * static_cast<float>(index + 1)).IsOk());
         }
 
-        rect.iesBrightness.Emplace(BakeIesBrightness{1500.0f, 2.0f});
-        rect.useIesBrightness = true;
-        rect.iesBrightnessScale = 0.75f;
+        BakeLightImage& image = rect.sourceTexture.Emplace(allocator);
+        image.width = 2;
+        image.height = 1;
+        image.scale = Vec2(0.5f, 2.0f);
+        image.offset = Vec2(0.25f, -1.0f);
+        CHECK(image.texels.TryPushBack(Vec3(1.0f, 2.0f, 3.0f)).IsOk());
+        CHECK(image.texels.TryPushBack(Vec3(4.0f, 5.0f, 6.0f)).IsOk());
     }
 
     BakeLight& sun = *scene.lights.TryEmplaceBack().Value();
@@ -434,14 +437,19 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.lights[1].mobility == BakeLightMobility::Stationary);
         CHECK(!loaded.lights[1].castShadow);
         CHECK(loaded.lights[0].iesProfile.HasValue() == optional);
-        CHECK(loaded.lights[0].iesBrightness.HasValue() == optional);
-        CHECK(!loaded.lights[1].iesBrightness.HasValue());
+        CHECK(loaded.lights[0].brightness == 16.0f);
+        CHECK(loaded.lights[0].sourceTexture.HasValue() == optional);
+        CHECK(!loaded.lights[1].sourceTexture.HasValue());
         CHECK(loaded.sky.HasValue() == optional);
         if (optional) {
             CHECK(loaded.lights[0].iesProfile.Value().values[5] == 0.6f);
-            REQUIRE(loaded.lights[0].iesBrightness.HasValue());
-            CHECK(loaded.lights[0].iesBrightness.Value().brightness == 1500.0f);
-            CHECK(loaded.lights[0].iesBrightness.Value().textureMultiplier == 2.0f);
+            REQUIRE(loaded.lights[0].sourceTexture.HasValue());
+            const BakeLightImage& image = loaded.lights[0].sourceTexture.Value();
+            CHECK(image.width == 2 && image.height == 1);
+            CHECK(image.scale.x == 0.5f && image.scale.y == 2.0f);
+            CHECK(image.offset.x == 0.25f && image.offset.y == -1.0f);
+            REQUIRE(image.texels.Size() == 2);
+            CHECK(image.texels[1] == Vec3(4.0f, 5.0f, 6.0f));
             CHECK(loaded.sky.Value().faces[23] == LinearColor(23.0f, 1.0f, 0.0f, 1.0f));
             CHECK(!loaded.sky.Value().lowerHemisphereIsBlack);
             CHECK(loaded.sky.Value().color == LinearColor(1.0f, 0.5f, 0.25f, 1.0f));
@@ -519,7 +527,10 @@ TEST(BakeScene_RevisionFollowsContentOnly) {
         return revision.Value();
     };
     CHECK(withUnused(BakeMaterialSpace::Material) != withUnused(BakeMaterialSpace::Instance));
-    CHECK(changed([](BakeScene& value) noexcept { value.lights[1].intensity = 3.0f; }));
+    CHECK(changed([](BakeScene& value) noexcept { value.lights[1].brightness = 3.0f; }));
+    CHECK(changed([](BakeScene& value) noexcept {
+        value.lights[0].sourceTexture.Value().texels[1].z = 7.0f;
+    }));
     CHECK(changed([](BakeScene& value) noexcept { value.sky.Value().intensity = 2.0f; }));
     CHECK(
         changed([](BakeScene& value) noexcept { value.densityVolumes[0].allowedMipLevelMin = 1; }));
@@ -633,12 +644,15 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Portals, 0, swapped.View()) ==
           ErrorCode::CorruptData);
 
-    // Lights는 schema 2다(IG3d4 — IES 밝기). 옛 판 1은 읽지 않는다(IGD32).
+    // Lights는 schema 3이다(IG5b — 계산한 밝기·source texture). 옛 판은 읽지 않는다(IGD32).
     const uint8 lightsOld[] = {1, 0, 0, 0};
     CHECK(raw.Chunk(static_cast<uint32>(BakeSceneChunk::Lights) - 1)[0] ==
           BakeSceneLightsSchemaVersion);
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0, Span<const uint8>(lightsOld)) ==
           ErrorCode::CorruptData);
+    const uint8 lightsPrevious[] = {2, 0, 0, 0};
+    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0,
+                      Span<const uint8>(lightsPrevious)) == ErrorCode::CorruptData);
 
     // MaterialCombos는 schema 2다(IG4a1 — variantHash·space). 옛 판 1은 읽지 않는다. 조합:
     // schema 4 · 개수 8 · material 16 · variantHash 32 · space @60(첫 조합).
@@ -877,7 +891,7 @@ TEST(BakeScene_WriteRejectsInvalidSurfaces) {
         FillChannels(value.instanceSurfaces[1].channels,
                      BakeChannelsOf(BakeBlendMode::Translucent, false), 4, 4, 0.0f);
     }));
-    // castShadowAsMasked면 transmission 대신 opacity가 있어야 한다.
+    // castShadowAsMasked면 opacity도 있어야 한다.
     CHECK(rejected(
         [](BakeScene& value) noexcept { value.materialSurfaces[1].castShadowAsMasked = true; }));
     // 하한으로 잘린 격자(할당 4 → 16)와 같은 크기가 되는 할당 8은 된다.

@@ -124,7 +124,8 @@ TEST(BakeSurfaceEvaluate_Transmission) {
     }
 }
 
-// opacity 채널: Masked는 자르지 않은 OpacityMask, Masked 그림자는 saturate(Opacity)다.
+// opacity 채널: Masked는 자르지 않은 OpacityMask, Masked 그림자는 saturate(Opacity)다. Masked
+// 그림자인 반투명은 transmission도 담는다(결정 IGD81).
 TEST(BakeSurfaceEvaluate_OpacityChannel) {
     const auto opacityOf = [](BlendMode blendMode, float opacity, float mask) noexcept {
         SurfaceFixture f;
@@ -134,7 +135,8 @@ TEST(BakeSurfaceEvaluate_OpacityChannel) {
         f.settings.castShadowAsMasked = blendMode != BlendMode::Masked;
         f.settings.exportResolutionScale = SmallScale;
         const bool evaluated = f.Build(BakeMaterialSpace::Material) && f.EvaluateCanvas();
-        CHECK(evaluated && !f.channels.transmission.IsPresent());
+        CHECK(evaluated);
+        CHECK(f.channels.transmission.IsPresent() == (blendMode != BlendMode::Masked));
         return evaluated ? SurfaceFixture::At(f.channels.opacity, 7) : -100.0f;
     };
     CHECK(opacityOf(BlendMode::Masked, 0.5f, -2.0f) == -2.0f);

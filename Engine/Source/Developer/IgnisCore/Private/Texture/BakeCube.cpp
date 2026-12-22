@@ -1,9 +1,8 @@
-#include "BakeCube.h"
-
-#include "BakeTextureBlend.h"
+#include <IgnisCore/Texture/BakeCube.h>
 
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>
+#include <IgnisCore/Texture/BakeTextureBlend.h>
 
 namespace rocks::bake_texture {
 

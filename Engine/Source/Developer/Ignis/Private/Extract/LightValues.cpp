@@ -1,5 +1,7 @@
 #include "LightValues.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/LightComponent.generated.h>
@@ -19,14 +21,6 @@ namespace rocks::bake_extract {
 namespace light_values {
 
 namespace {
-
-static_assert(static_cast<uint8>(LightUnits::Nits) == static_cast<uint8>(BakeLightUnits::Nits) &&
-                  static_cast<uint8>(LightUnits::EV) == static_cast<uint8>(BakeLightUnits::EV) &&
-                  static_cast<uint8>(LightUnits::Lumens) ==
-                      static_cast<uint8>(BakeLightUnits::Lumens) &&
-                  static_cast<uint8>(LightUnits::Candelas) ==
-                      static_cast<uint8>(BakeLightUnits::Candelas),
-              "BakeLightUnits mirrors LightUnits");
 
 // handle이 T(또는 파생)인지다.
 template <class T>
@@ -73,6 +67,11 @@ LightKind LightKindOf(World& world, ObjectHandle component) noexcept {
     }
 
     return LightKind::None;
+}
+
+// 유한한 0 이상 값으로 자른다(NaN은 0이다).
+float ClampBrightness(float value) noexcept {
+    return value > 0.0f ? math::Min(value, NumericLimits<float>::Max()) : 0.0f;
 }
 
 BakeLightType BakeTypeOf(LightKind kind) noexcept {
@@ -122,20 +121,26 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
                                static_cast<float>(direction.z));
         light.tangent = UnitAxis(matrix, 2, Vec3(0.0f, 0.0f, 1.0f));
         light.color = value.LinearLightColor();
-        light.intensity = value.Intensity();
-        light.intensityUnits = static_cast<BakeLightUnits>(value.IntensityUnits());
+        // 색온도는 런타임(RenderLightReader)과 같은 식으로 곱한다.
+        if (value.UsesTemperature()) {
+            light.color = light.color * LinearColor::FromColorTemperature(value.Temperature());
+        }
+
+        light.brightness = ClampBrightness(value.ComputeLightBrightness());
+        out.intensity = value.Intensity();
+        out.intensityUnits = value.IntensityUnits();
+        out.hasIntensity = out.intensity > 0.0f || out.intensityUnits == LightUnits::EV;
+        out.inRenderScene = value.ShouldAddToRenderScene();
         light.indirectLightingIntensity = value.IndirectLightingIntensity();
         light.indirectLightingSaturation = value.LightBakeSettings().indirectLightingSaturation;
         light.useAreaShadowsForStationaryLight =
             value.LightBakeSettings().useAreaShadowsForStationaryLight;
         light.castShadow = value.CastsShadows() && value.CastsStaticShadows();
-        light.useIesBrightness = value.UsesIesBrightness();
-        light.iesBrightnessScale = value.IesBrightnessScale();
+        out.useIesBrightness = value.UsesIesBrightness();
+        out.iesBrightnessScale = value.IesBrightnessScale();
         out.lightFunction = !value.LightFunctionMaterial().asset.IsNull();
-        // IES 밝기는 모든 종류가 쓰고(UE ComputeLightBrightness), 방향 테이블은 국소 광원만
-        // 쓴다(UE GPU Lightmass 방향 광원 IESAtlasIndex = INDEX_NONE — 14.8.4절).
-        out.ies = value.IesTexture().asset;
-        out.iesTable = kind != LightKind::Directional;
+        // Directional은 IES를 쓰지 않는다(런타임 RenderLightReader와 같다).
+        out.ies = kind != LightKind::Directional ? value.IesTexture().asset : AssetId{};
     });
     if (!common) {
         return common;
@@ -157,8 +162,9 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
         if (specific && kind == LightKind::Spot) {
             specific =
                 world.With<SpotLightComponent>(component, [&](SpotLightComponent& value) noexcept {
-                    light.innerConeAngle = value.InnerConeAngle();
-                    light.outerConeAngle = value.OuterConeAngle();
+                    const SpotLightComponent::ConeAngles cone = value.ClampedConeAngles();
+                    light.innerConeAngle = math::RadiansToDegrees(cone.innerRadians);
+                    light.outerConeAngle = math::RadiansToDegrees(cone.outerRadians);
                 });
         }
 
@@ -171,6 +177,9 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
                 light.sourceHeight = value.SourceHeight();
                 light.barnDoorAngle = value.BarnDoorAngle();
                 light.barnDoorLength = value.BarnDoorLength();
+                out.sourceTexture = value.SourceTexture().asset;
+                out.sourceTextureScale = value.SourceTextureScale();
+                out.sourceTextureOffset = value.SourceTextureOffset();
             });
         break;
     case LightKind::Directional:
@@ -178,6 +187,8 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
             component, [&](DirectionalLightComponent& value) noexcept {
                 light.lightSourceAngle = value.LightSourceAngle();
                 light.lightSourceSoftAngle = value.LightSourceSoftAngle();
+                out.atmosphereSunIndex =
+                    value.IsAtmosphereSunLight() ? value.AtmosphereSunLightIndex() : -1;
             });
         break;
     default:
@@ -185,6 +196,15 @@ Result<void> ReadLightValues(World& world, ObjectHandle component, LightValues& 
     }
 
     return specific;
+}
+
+Result<float> LightBrightness(World& world, ObjectHandle component,
+                              const LightProfileBrightness& profile) noexcept {
+    float brightness = 0.0f;
+    auto read = world.With<LightComponent>(component, [&](LightComponent& value) noexcept {
+        brightness = light_values::ClampBrightness(value.ComputeLightBrightness(profile));
+    });
+    return read ? Result<float>::Success(brightness) : Result<float>::Failure(read.Error());
 }
 
 } // namespace rocks::bake_extract

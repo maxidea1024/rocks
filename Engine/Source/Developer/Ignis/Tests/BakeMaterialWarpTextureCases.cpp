@@ -1,4 +1,4 @@
-#include "../Private/Texture/BakeCube.h"
+#include <IgnisCore/Texture/BakeCube.h>
 #include "BakeMaterialWarpCaseBuilder.h"
 #include "BakeMaterialWarpCases.h"
 

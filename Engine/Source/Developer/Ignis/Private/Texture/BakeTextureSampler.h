@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BakeTextureFilter.h"
+#include <IgnisCore/Texture/BakeTextureFilter.h>
 
 #include <Core/Math/Color.h>
 #include <GraphicsTypes/PixelFormat.h>

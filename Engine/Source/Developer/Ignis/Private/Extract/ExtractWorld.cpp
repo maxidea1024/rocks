@@ -6,6 +6,8 @@
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.h>
+#include <World/Environment/SkyAtmosphereComponent.generated.h>
+#include <World/Environment/SkyAtmosphereComponent.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Level.generated.h>
@@ -21,6 +23,7 @@
 #include <World/Lights/SkyLightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -249,7 +252,31 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
     return Result<void>::Success();
 }
 
-// 광원 하나를 모은다(14.8.4절 광원 — Static·Stationary, affectsWorld, 세기 > 0).
+// 대기 컴포넌트를 읽는다(여럿이면 마지막 것이다).
+Result<void> CollectAtmosphere(ExtractState& state, ObjectHandle component) noexcept {
+    return state.world.With<SkyAtmosphereComponent>(
+        component, [&](SkyAtmosphereComponent& value) noexcept {
+            state.atmosphere = MakeRenderSkyAtmosphereDesc(value);
+        });
+}
+
+// 대기 태양 후보를 적는다. light는 굽는 광원의 번호다.
+Result<void> CollectSun(ExtractState& state, const LightValues& values, uint32 light) noexcept {
+    if (values.atmosphereSunIndex < 0 || !values.inRenderScene) {
+        return Result<void>::Success();
+    }
+
+    AtmosphereSunRecord sun;
+    sun.desc.kind = render::RenderLightKind::Directional;
+    sun.desc.direction = -Vec3d(values.light.direction);
+    const LinearColor color = values.light.color * values.light.brightness;
+    sun.desc.color = Vec3d(color.r, color.g, color.b);
+    sun.desc.atmosphereSunLightIndex = values.atmosphereSunIndex;
+    sun.light = light;
+    return state.suns.TryPushBack(sun);
+}
+
+// 광원 하나를 모은다(14.8.4절 광원 — Static·Stationary, affectsWorld, 세기 있음).
 Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
                           ObjectHandle component) noexcept {
     LightValues values;
@@ -257,8 +284,11 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
         return read;
     }
 
-    if (!values.bakeable || !(values.light.intensity > 0.0f)) {
-        return Result<void>::Success();
+    const bool isBaked = values.bakeable && values.hasIntensity;
+    const uint32 number =
+        isBaked ? static_cast<uint32>(state.lights.Size()) : AtmosphereSunRecord::NotBaked;
+    if (auto sun = CollectSun(state, values, number); !sun || !isBaked) {
+        return sun;
     }
 
     auto key = MakeLightBakeKey(state.world, state.allocator, component);
@@ -279,7 +309,11 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
     record.level = scope.target;
     record.component = component;
     record.ies = values.ies;
-    record.iesTable = values.iesTable;
+    record.sourceTexture = values.sourceTexture;
+    record.sourceTextureScale = values.sourceTextureScale;
+    record.sourceTextureOffset = values.sourceTextureOffset;
+    record.intensity = values.intensity;
+    record.color = record.light.color;
     record.fingerprint = fingerprint.Value();
     // 광원 함수는 굽기가 쓰지 않는다(UE와 같다 — 7.4.1절).
     if (values.lightFunction) {
@@ -476,6 +510,10 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
 
     if (IsA<SkyLightComponent>(world, component)) {
         return CollectSky(state, component);
+    }
+
+    if (IsA<SkyAtmosphereComponent>(world, component)) {
+        return CollectAtmosphere(state, component);
     }
 
     if (IsBakeLightComponent(world, component)) {

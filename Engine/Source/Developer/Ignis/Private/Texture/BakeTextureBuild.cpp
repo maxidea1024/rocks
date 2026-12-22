@@ -1,6 +1,6 @@
 #include "BakeTextureBuild.h"
 
-#include "BakeCube.h"
+#include <IgnisCore/Texture/BakeCube.h>
 
 #include <Platform/Memory.h>
 #include <TextureTools/TextureLinearDecode.h>

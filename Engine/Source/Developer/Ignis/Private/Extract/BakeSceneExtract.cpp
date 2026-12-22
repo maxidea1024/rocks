@@ -12,9 +12,9 @@
 #include <World/WorldSettings.h>
 
 // 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 메시 →
-// 하늘 고르기 → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절) → 조립 →
-// 표면(14.9.9절) → 지문(14.9.10절) → 진단. 추출이 연 패키지는 성공·실패 모두 끝에 닫는다(결정
-// IGD37).
+// 하늘 고르기 → 대기 태양(14.10.3절) → 텍스처 → 머티리얼(14.9.1절) → 머티리얼 텍스처 검사(14.9.4절)
+// → 조립 → 표면(14.9.9절) → 지문(14.9.10절) → 진단. 추출이 연 패키지는 성공·실패 모두 끝에
+// 닫는다(결정 IGD37).
 namespace rocks {
 
 namespace bake_scene_extract {
@@ -40,6 +40,10 @@ Result<void> RunStages(bake_extract::ExtractState& state, Span<const ObjectHandl
 
     if (auto sky = bake_extract::SelectSky(state); !sky) {
         return sky;
+    }
+
+    if (auto atmosphere = bake_extract::ApplyAtmosphere(state); !atmosphere) {
+        return atmosphere;
     }
 
     if (auto textures = bake_extract::ResolveTextures(state); !textures) {

@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Scene/BakeSceneFile.h>
 #include <IgnisCore/Scene/BakeSurfaceChannelInfo.h>
@@ -88,7 +89,7 @@ Result<void> ValidateMesh(const BakeMesh& mesh) noexcept {
 Result<void> ValidateLight(const BakeLight& light) noexcept {
     if (static_cast<uint8>(light.type) > static_cast<uint8>(BakeLightType::Rect) ||
         static_cast<uint8>(light.mobility) > static_cast<uint8>(BakeLightMobility::Stationary) ||
-        static_cast<uint8>(light.intensityUnits) > static_cast<uint8>(BakeLightUnits::Nits)) {
+        !(light.brightness >= 0.0f && light.brightness <= NumericLimits<float>::Max())) {
         return Invalid();
     }
 
@@ -97,6 +98,15 @@ Result<void> ValidateLight(const BakeLight& light) noexcept {
         if (profile.width == 0 || profile.height == 0 ||
             profile.values.Size() !=
                 static_cast<uint64>(profile.width) * static_cast<uint64>(profile.height)) {
+            return Invalid();
+        }
+    }
+
+    if (light.sourceTexture.HasValue()) {
+        const BakeLightImage& image = light.sourceTexture.Value();
+        if (light.type != BakeLightType::Rect || image.width == 0 || image.height == 0 ||
+            image.texels.Size() !=
+                static_cast<uint64>(image.width) * static_cast<uint64>(image.height)) {
             return Invalid();
         }
     }

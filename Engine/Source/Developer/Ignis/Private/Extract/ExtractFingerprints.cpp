@@ -67,6 +67,25 @@ void WriteVolume(NuggetKeyWriter& writer, const VolumeRecord& volume) noexcept {
     writer.WriteU32(volume.allowedMipLevelMax);
 }
 
+// 지면 투과율을 정하는 대기 값이다. 투과율 자체는 넣지 않는다: 지수 함수의 끝자리가 CPU마다 다를 수
+// 있다(결정 IGD79).
+void WriteAtmosphere(NuggetKeyWriter& writer,
+                     const render::RenderSkyAtmosphereDesc& value) noexcept {
+    WriteReal(writer, value.bottomRadiusKm);
+    WriteReal(writer, value.topRadiusKm);
+    WriteReals(writer, value.rayleighScattering);
+    WriteReal(writer, value.rayleighDensityExpScale);
+    WriteReals(writer, value.mieExtinction);
+    WriteReal(writer, value.mieDensityExpScale);
+    WriteReals(writer, value.absorptionExtinction);
+    WriteReal(writer, value.absorptionDensity0LayerWidth);
+    WriteReal(writer, value.absorptionDensity0ConstantTerm);
+    WriteReal(writer, value.absorptionDensity0LinearTerm);
+    WriteReal(writer, value.absorptionDensity1ConstantTerm);
+    WriteReal(writer, value.absorptionDensity1LinearTerm);
+    WriteReal(writer, value.transmittanceMinLightElevationAngle);
+}
+
 class LevelFingerprints {
 public:
     LevelFingerprints(ExtractState& state, BakeExtractResult& out) noexcept
@@ -223,8 +242,8 @@ private:
         writer.WriteU64(record.fingerprint);
         // 항목 지문에 없는 값이다.
         WriteReals(writer, record.worldPosition);
-        WriteReal(writer, light.intensity);
-        WriteColor(writer, light.color);
+        WriteReal(writer, record.intensity);
+        WriteColor(writer, record.color);
         WriteReal(writer, light.sourceRadius);
         WriteReal(writer, light.softSourceRadius);
         WriteReal(writer, light.sourceLength);
@@ -236,10 +255,19 @@ private:
             WriteArray(writer, light.iesProfile.Value().values);
         }
 
-        writer.WriteBool(light.iesBrightness.HasValue());
-        if (light.iesBrightness.HasValue()) {
-            WriteReal(writer, light.iesBrightness.Value().brightness);
-            WriteReal(writer, light.iesBrightness.Value().textureMultiplier);
+        writer.WriteBool(record.iesBrightness.present);
+        WriteReal(writer, record.iesBrightness.brightness);
+        WriteReal(writer, record.iesBrightness.textureMultiplier);
+        writer.WriteBool(light.sourceTexture.HasValue());
+        if (light.sourceTexture.HasValue()) {
+            writer.WriteU32(light.sourceTexture.Value().width);
+            writer.WriteU32(light.sourceTexture.Value().height);
+            WriteArray(writer, light.sourceTexture.Value().texels);
+        }
+
+        writer.WriteBool(record.isAtmosphereSun);
+        if (record.isAtmosphereSun) {
+            WriteAtmosphere(writer, state_.atmosphere);
         }
     }
 

@@ -42,7 +42,7 @@ TEST(BakeSurface_ChannelsFollowBlendMode) {
     const BakeSurfaceChannelUse opaque{true, false, false, true, true};
     const BakeSurfaceChannelUse masked{true, true, false, true, true};
     const BakeSurfaceChannelUse coloured{false, false, true, true, false};
-    const BakeSurfaceChannelUse alphaTested{false, true, false, true, false};
+    const BakeSurfaceChannelUse alphaTested{false, true, true, true, false};
     for (const bool castShadowAsMasked : {false, true}) {
         // Opaque·Masked는 castShadowAsMasked와 관계없다.
         CHECK(BakeChannelsOf(BakeBlendMode::Opaque, castShadowAsMasked) == opaque);

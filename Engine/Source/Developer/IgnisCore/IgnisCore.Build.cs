@@ -22,7 +22,8 @@ public sealed class IgnisCore : EngineModuleRules
     // settings mirror and validate with. ObjectRuntime: the asset ids of meshes and materials in the scene.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "StaticLighting", "StaticLightingTypes"];
 
+    // DeterministicMath: the estimator math that must give the same bits on every machine (section 14.10).
     // Serialization: the chunk value notation (ArchiveWriter and ArchiveReader). Compression: the zstd chunk bodies. ContentHashing: the
     // chunk hashes and the revision (BLAKE3).
-    protected override string[] PrivateDependencies => ["Serialization", "Compression", "ContentHashing"];
+    protected override string[] PrivateDependencies => ["DeterministicMath", "Serialization", "Compression", "ContentHashing"];
 }

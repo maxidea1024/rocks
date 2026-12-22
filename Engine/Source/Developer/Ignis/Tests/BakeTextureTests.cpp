@@ -1,8 +1,8 @@
 // 굽기 텍스처 표본 함수 시험이다(Docs/Design/Ignis 14.9.7절 "텍스처" — CPU 단독, 손 계산 값):
 // filter 대응·Border 색, 주소 × filter, mip 고르기, 유한하지 않은 좌표, 층, 깊이, mip 수준, cube 면
 // 고르기, gather 순서.
-#include "../Private/Texture/BakeCube.h"
-#include "../Private/Texture/BakeTextureBlend.h"
+#include <IgnisCore/Texture/BakeCube.h>
+#include <IgnisCore/Texture/BakeTextureBlend.h>
 #include "../Private/Texture/BakeTextureSample.h"
 
 #include <Platform/PlatformMath.h>

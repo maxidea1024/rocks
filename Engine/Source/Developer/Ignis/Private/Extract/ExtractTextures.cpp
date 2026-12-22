@@ -1,39 +1,49 @@
-#include "../Texture/BakeCube.h"
 #include "../Texture/BakeTextureBuild.h"
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "LightValues.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
+#include <IgnisCore/Texture/BakeCube.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <Texture/TextureLightProfile.generated.h>
 #include <Texture/TextureLightProfile.h>
 #include <TextureTools/TextureBuild.h>
+#include <World/Lights/LightProfileBrightness.h>
 
 // 텍스처 풀기 단계다(Docs/Design/Ignis 14.8.4절 "텍스처 풀기" — 결정 IGD39·IGD41): 고른 하늘의
-// cube와 광원 IES 텍스처를 게임 스레드에서 열어 빌드 입력(원본·합성 byte와 유효 설정)을 복사해
-// 두고, 빌드·풀기·다시 표본은 텍스처 단위로 나눠 돈다(scheduler가 있으면 — 결과는 같다). 원본이
-// 있으면 쿠킹과 같은 빌드에서 손실 부호화만 뺀 값을, 없으면 쿠킹 첫 mip을 풀고 IGN023을 낸다. 검사·
-// 읽기·빌드와 cube 표본은 머티리얼 텍스처와 같은 함수(Private/Texture)를 쓴다.
+// cube와 광원의 IES·source texture를 게임 스레드에서 열어 빌드 입력(원본·합성 byte와 유효 설정)을
+// 복사해 두고, 빌드·풀기·다시 표본은 텍스처 단위로 나눠 돈다(scheduler가 있으면 — 결과는 같다).
+// 원본이 있으면 쿠킹과 같은 빌드에서 손실 부호화만 뺀 값을, 없으면 쿠킹 첫 mip을 풀고 IGN023을
+// 낸다. 검사· 읽기·빌드와 cube 표본은 머티리얼 텍스처와 같은 함수(Private/Texture)를 쓴다.
 namespace rocks::bake_extract {
 
 namespace extract_textures {
 
 namespace {
 
-// IGN023·IGN030 detail이다: 1 하늘 cube, 2 IES 텍스처. IGN030은 위 32bit에 원인
-// AssetDiagnosticCode를 둔다.
+// IGN023·IGN030 detail이다: 1 하늘 cube, 2 IES 텍스처, 3 rect 광원의 source texture. IGN030은 위
+// 32bit에 원인 AssetDiagnosticCode를 둔다.
 constexpr uint64 SkyTextureDetail = 1;
 constexpr uint64 IesTextureDetail = 2;
+constexpr uint64 LightSourceTextureDetail = 3;
 constexpr uint32 CauseShift = 32;
 // RGBA32F texel 하나의 byte 수다.
 constexpr uint64 TexelBytes = 4 * sizeof(float);
 // 하늘 범위다(UE bClampToFP16 — 처리 cube는 FP16, MaxHalfFloat).
 constexpr float SkyHalfMax = 65504.0f;
-// 하늘·IES는 쿠킹 view로 읽은 첫 mip만 쓴다.
+// 텍스처를 쓰는 곳이다.
+enum class TextureUse : uint8 {
+    Sky,
+    Ies,
+    LightSource,
+};
+
+// 하늘·IES·source texture는 쿠킹 view로 읽은 첫 mip만 쓴다.
 constexpr bake_texture::BakeTextureOptions FirstMipOptions{TextureLinearChannels::Swizzled, true};
 
 // IGN030 detail이다(위 설명).
@@ -42,8 +52,8 @@ uint64 TextureFailureDetail(uint64 texture,
     return texture | (static_cast<uint64>(failure.cause) << CauseShift);
 }
 
-// 풀 텍스처 하나다(에셋 단위 — 같은 IES 에셋을 쓰는 광원은 한 job을 나눈다). 게임 스레드가 빌드
-// 입력과 해석 정보를 복사해 두므로 빌드·풀기는 Registry 객체를 만지지 않는다.
+// 풀 텍스처 하나다(에셋 단위 — 같은 에셋을 같은 곳에 쓰는 광원은 한 job을 나눈다). 게임 스레드가
+// 빌드 입력과 해석 정보를 복사해 두므로 빌드·풀기는 Registry 객체를 만지지 않는다.
 struct TextureJob {
     explicit TextureJob(Allocator& allocator) noexcept
         : lights(allocator), source(allocator), input(allocator), texture(allocator),
@@ -53,17 +63,14 @@ struct TextureJob {
     TextureJob(TextureJob&&) noexcept = default;
     TextureJob& operator=(TextureJob&&) noexcept = default;
 
-    // 하늘 cube인지(거짓이면 lights의 IES)다.
-    bool sky = false;
+    TextureUse use = TextureUse::Sky;
+    // 이 텍스처를 쓰는 광원 번호다(하늘이면 비어 있다).
     Array<uint32> lights;
-    // 텍스처 값이 필요한지다(하늘, 또는 IES 테이블을 쓰는 국소 광원이 있을 때). 거짓이면 IES
-    // 에셋 밝기만 읽는다(Directional — 빌드·풀기 없음).
-    bool needsTexels = false;
     AssetId asset;
     // 쓸 수 없는 까닭이다(IGN030 — cause는 원인 진단 코드).
     bake_texture::BakeTextureFailure failure;
     // IES 에셋 밝기다(TextureLightProfile).
-    BakeIesBrightness brightness;
+    LightProfileBrightness brightness;
     // 검사 결과(source.cooked면 IGN023)와 게임 스레드가 복사한 byte, 푼 첫 mip이다.
     bake_texture::BakeTextureSource source;
     bake_texture::BakeTextureInput input;
@@ -73,13 +80,18 @@ struct TextureJob {
     uint32 resolution = 0;
 };
 
-// 하늘 cube인지 보거나 IES 에셋 밝기를 읽는다. 대표 객체 형이 칸 형(하늘 TextureCube, IES
-// TextureLightProfile — UE)과 다르면 job.failure다.
+// 대표 객체 형이 칸 형(하늘 TextureCube, IES TextureLightProfile, source texture Texture2D — UE)과
+// 다르면 job.failure다. IES는 에셋 밝기도 읽는다.
 Result<void> ReadAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
                        ObjectHandle object, TextureJob& job) noexcept {
-    if (job.sky) {
+    if (job.use == TextureUse::Sky) {
         auto cube = registry.Resolve<TextureCube>(access, object);
         return cube ? Result<void>::Success() : job.failure.Report(cube.Error());
+    }
+
+    if (job.use == TextureUse::LightSource) {
+        auto texture = registry.Resolve<Texture2D>(access, object);
+        return texture ? Result<void>::Success() : job.failure.Report(texture.Error());
     }
 
     auto profile = registry.Resolve<TextureLightProfile>(access, object);
@@ -92,6 +104,7 @@ Result<void> ReadAsset(ObjectRegistry& registry, const ObjectAccessContext& acce
         return job.failure.Report(value.Error());
     }
 
+    job.brightness.present = true;
     job.brightness.brightness = value.Value()->brightness;
     job.brightness.textureMultiplier = value.Value()->textureMultiplier;
     return Result<void>::Success();
@@ -112,7 +125,7 @@ Result<void> LoadTexture(ExtractState& state, TextureJob& job) noexcept {
     }
 
     if (auto read = ReadAsset(registry, access, representative.Value(), job);
-        !read || job.failure.failed || !job.needsTexels) {
+        !read || job.failure.failed) {
         return read;
     }
 
@@ -232,15 +245,16 @@ ErrorCode RunJob(Allocator& allocator, TextureJob& job, const SkyParams& sky) no
         return ErrorCode::None;
     }
 
-    // 하늘은 cube, IES는 2D 한 장이어야 한다(클래스와 쿠킹 데이터의 차원이 다를 수 있다).
-    const material::IrTextureKind expected =
-        job.sky ? material::IrTextureKind::TextureCube : material::IrTextureKind::Texture2D;
+    // 하늘은 cube, 나머지는 2D 한 장이어야 한다(클래스와 쿠킹 데이터의 차원이 다를 수 있다).
+    const material::IrTextureKind expected = job.use == TextureUse::Sky
+                                                 ? material::IrTextureKind::TextureCube
+                                                 : material::IrTextureKind::Texture2D;
     if (job.texture.kind != expected) {
         job.failure.Set();
         return ErrorCode::None;
     }
 
-    if (!job.sky) {
+    if (job.use != TextureUse::Sky) {
         return ErrorCode::None;
     }
 
@@ -254,12 +268,34 @@ bool SkyWithinWorkingBytes(uint32 resolution) noexcept {
     return side * side <= TextureBuildMaxWorkingBytes / (bake_texture::BakeCubeFaces * TexelBytes);
 }
 
-// 풀 job을 모은다: 쓸 수 있는 고른 하늘 하나와 IES 텍스처 에셋마다(같은 에셋의 광원은 한 job).
+// 광원 light가 asset을 use로 쓴다고 적는다(같은 에셋이면 한 job을 나눈다). 빈 에셋은 넘어간다.
+Result<void> AddLightTexture(ExtractState& state, Array<TextureJob>& jobs, TextureUse use,
+                             const AssetId& asset, uint32 light) noexcept {
+    if (asset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    for (TextureJob& job : jobs) {
+        if (job.use == use && job.asset == asset) {
+            return job.lights.TryPushBack(light);
+        }
+    }
+
+    TextureJob job(state.allocator);
+    job.use = use;
+    job.asset = asset;
+    if (auto pushed = job.lights.TryPushBack(light); !pushed) {
+        return pushed;
+    }
+
+    return jobs.TryPushBack(Move(job));
+}
+
+// 풀 job을 모은다: 쓸 수 있는 고른 하늘 하나와, 광원이 쓰는 텍스처 에셋마다다.
 Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
     if (!state.skies.IsEmpty() && state.skies[0].usable) {
         TextureJob job(state.allocator);
-        job.sky = true;
-        job.needsTexels = true;
+        job.use = TextureUse::Sky;
         job.asset = state.skies[0].cubemap;
         if (!SkyWithinWorkingBytes(math::Max(state.skies[0].cubemapResolution, 1u))) {
             job.failure.Set();
@@ -271,34 +307,17 @@ Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept 
     }
 
     for (usize index = 0; index < state.lights.Size(); ++index) {
-        const AssetId ies = state.lights[index].ies;
-        if (ies.IsNull()) {
-            continue;
+        const LightRecord& light = state.lights[index];
+        const uint32 number = static_cast<uint32>(index);
+        if (auto added = AddLightTexture(state, jobs, TextureUse::Ies, light.ies, number); !added) {
+            return added;
         }
 
-        TextureJob* found = nullptr;
-        for (TextureJob& job : jobs) {
-            if (!job.sky && job.asset == ies) {
-                found = &job;
-                break;
-            }
+        if (auto added =
+                AddLightTexture(state, jobs, TextureUse::LightSource, light.sourceTexture, number);
+            !added) {
+            return added;
         }
-
-        if (found == nullptr) {
-            TextureJob job(state.allocator);
-            job.asset = ies;
-            if (auto pushed = jobs.TryPushBack(Move(job)); !pushed) {
-                return pushed;
-            }
-
-            found = &jobs[jobs.Size() - 1];
-        }
-
-        if (auto pushed = found->lights.TryPushBack(static_cast<uint32>(index)); !pushed) {
-            return pushed;
-        }
-
-        found->needsTexels = found->needsTexels || state.lights[index].iesTable;
     }
 
     for (TextureJob& job : jobs) {
@@ -327,8 +346,7 @@ Result<void> RunJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
 
     return RunExtractTasks(state, jobs.Size(), [&](usize index) noexcept {
         TextureJob& job = jobs[index];
-        return job.failure.failed || !job.needsTexels ? ErrorCode::None
-                                                      : RunJob(state.allocator, job, sky);
+        return job.failure.failed ? ErrorCode::None : RunJob(state.allocator, job, sky);
     });
 }
 
@@ -356,15 +374,63 @@ Result<void> ApplySky(ExtractState& state, TextureJob& job) noexcept {
     return Result<void>::Success();
 }
 
-// IES job 결과를 그 에셋을 쓰는 광원마다 넣고 진단을 낸다(게임 스레드).
-Result<void> ApplyIes(ExtractState& state, const TextureJob& job) noexcept {
+// IES 테이블(첫 채널)과 그 밝기로 다시 계산한 광원 밝기를 넣는다.
+Result<void> SetIesProfile(ExtractState& state, const TextureJob& job,
+                           LightRecord& record) noexcept {
+    record.iesBrightness = job.brightness;
+    auto brightness = LightBrightness(state.world, record.component, job.brightness);
+    if (!brightness) {
+        return Result<void>::Failure(brightness.Error());
+    }
+
+    record.light.brightness = brightness.Value();
+    BakeIesProfile& profile = record.light.iesProfile.Emplace(state.allocator);
+    const Array<LinearColor>& texels = job.texture.texels;
+    profile.width = job.texture.mips[0].sizeX;
+    profile.height = job.texture.mips[0].sizeY;
+    if (auto resized = profile.values.TryResize(texels.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize texel = 0; texel < texels.Size(); ++texel) {
+        profile.values[texel] = texels[texel].r;
+    }
+
+    return Result<void>::Success();
+}
+
+// rect 광원의 source texture를 넣는다. 음수와 NaN은 빛이 될 수 없어 0으로 둔다.
+Result<void> SetSourceTexture(ExtractState& state, const TextureJob& job,
+                              LightRecord& record) noexcept {
+    BakeLightImage& image = record.light.sourceTexture.Emplace(state.allocator);
+    const Array<LinearColor>& texels = job.texture.texels;
+    image.width = job.texture.mips[0].sizeX;
+    image.height = job.texture.mips[0].sizeY;
+    image.scale = record.sourceTextureScale;
+    image.offset = record.sourceTextureOffset;
+    if (auto resized = image.texels.TryResize(texels.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize texel = 0; texel < texels.Size(); ++texel) {
+        image.texels[texel] = Vec3(NonNegative(texels[texel].r), NonNegative(texels[texel].g),
+                                   NonNegative(texels[texel].b));
+    }
+
+    return Result<void>::Success();
+}
+
+// 광원 텍스처 job의 결과를 그 에셋을 쓰는 광원마다 넣고 진단을 낸다(게임 스레드).
+Result<void> ApplyLightTexture(ExtractState& state, const TextureJob& job) noexcept {
+    const bool isIes = job.use == TextureUse::Ies;
+    const uint64 detail = isIes ? IesTextureDetail : LightSourceTextureDetail;
     for (const uint32 index : job.lights) {
         LightRecord& record = state.lights[index];
         if (job.failure.failed) {
-            if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
-                                           IgnisDiagnosticSeverity::Error, record.component,
-                                           record.light.key,
-                                           TextureFailureDetail(IesTextureDetail, job.failure));
+            if (auto added =
+                    AddDiagnostic(state, IgnisDiagnosticCode::ReferencedTextureMissing,
+                                  IgnisDiagnosticSeverity::Error, record.component,
+                                  record.light.key, TextureFailureDetail(detail, job.failure));
                 !added) {
                 return added;
             }
@@ -375,28 +441,16 @@ Result<void> ApplyIes(ExtractState& state, const TextureJob& job) noexcept {
         if (job.source.cooked) {
             if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::TextureSourceMissing,
                                            IgnisDiagnosticSeverity::Warning, record.component,
-                                           record.light.key, IesTextureDetail);
+                                           record.light.key, detail);
                 !added) {
                 return added;
             }
         }
 
-        record.light.iesBrightness.Emplace(job.brightness);
-        if (!record.iesTable) {
-            continue;
-        }
-
-        // 테이블은 첫 채널(R)의 width × height다.
-        BakeIesProfile& profile = record.light.iesProfile.Emplace(state.allocator);
-        const Array<LinearColor>& texels = job.texture.texels;
-        profile.width = job.texture.mips[0].sizeX;
-        profile.height = job.texture.mips[0].sizeY;
-        if (auto resized = profile.values.TryResize(texels.Size()); !resized) {
-            return resized;
-        }
-
-        for (usize texel = 0; texel < texels.Size(); ++texel) {
-            profile.values[texel] = texels[texel].r;
+        if (auto applied =
+                isIes ? SetIesProfile(state, job, record) : SetSourceTexture(state, job, record);
+            !applied) {
+            return applied;
         }
     }
 
@@ -418,8 +472,9 @@ Result<void> ResolveTextures(ExtractState& state) noexcept {
     }
 
     for (extract_textures::TextureJob& job : jobs) {
-        auto applied = job.sky ? extract_textures::ApplySky(state, job)
-                               : extract_textures::ApplyIes(state, job);
+        auto applied = job.use == extract_textures::TextureUse::Sky
+                           ? extract_textures::ApplySky(state, job)
+                           : extract_textures::ApplyLightTexture(state, job);
         if (!applied) {
             return applied;
         }

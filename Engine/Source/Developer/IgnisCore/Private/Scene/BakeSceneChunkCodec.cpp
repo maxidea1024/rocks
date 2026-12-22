@@ -612,8 +612,7 @@ void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.Vector(light.direction);
         encoder.Vector(light.tangent);
         encoder.Color(light.color);
-        encoder.F32(light.intensity);
-        encoder.U8(static_cast<uint8>(light.intensityUnits));
+        encoder.F32(light.brightness);
         encoder.F32(light.attenuationRadius);
         encoder.Bool(light.useInverseSquaredFalloff);
         encoder.F32(light.lightFalloffExponent);
@@ -643,14 +642,18 @@ void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
             }
         }
 
-        encoder.Bool(light.iesBrightness.HasValue());
-        if (light.iesBrightness.HasValue()) {
-            encoder.F32(light.iesBrightness.Value().brightness);
-            encoder.F32(light.iesBrightness.Value().textureMultiplier);
+        encoder.Bool(light.sourceTexture.HasValue());
+        if (light.sourceTexture.HasValue()) {
+            const BakeLightImage& image = light.sourceTexture.Value();
+            encoder.U32(image.width);
+            encoder.U32(image.height);
+            encoder.Vector(image.scale);
+            encoder.Vector(image.offset);
+            encoder.Count(image.texels.Size());
+            for (const Vec3& texel : image.texels) {
+                encoder.Vector(texel);
+            }
         }
-
-        encoder.Bool(light.useIesBrightness);
-        encoder.F32(light.iesBrightnessScale);
     }
 }
 
@@ -677,8 +680,7 @@ void DecodeLights(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         light.direction = decoder.Vector3();
         light.tangent = decoder.Vector3();
         light.color = decoder.Color();
-        light.intensity = decoder.F32();
-        light.intensityUnits = decoder.Enum(BakeLightUnits::Nits);
+        light.brightness = decoder.F32();
         light.attenuationRadius = decoder.F32();
         light.useInverseSquaredFalloff = decoder.Bool();
         light.lightFalloffExponent = decoder.F32();
@@ -705,13 +707,13 @@ void DecodeLights(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         }
 
         if (decoder.Bool()) {
-            BakeIesBrightness& brightness = light.iesBrightness.Emplace();
-            brightness.brightness = decoder.F32();
-            brightness.textureMultiplier = decoder.F32();
+            BakeLightImage& image = light.sourceTexture.Emplace(allocator);
+            image.width = decoder.U32();
+            image.height = decoder.U32();
+            image.scale = decoder.Vector2();
+            image.offset = decoder.Vector2();
+            decoder.Elements(image.texels, 12, [&]() noexcept { return decoder.Vector3(); });
         }
-
-        light.useIesBrightness = decoder.Bool();
-        light.iesBrightnessScale = decoder.F32();
     }
 }
 
@@ -806,7 +808,7 @@ void DecodePortals(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     });
 }
 
-// chunk의 schema 판이다(Lights 2 — IG3d4, MaterialCombos 2 — IG4a1, MaterialSurfaces 2 — IG4a5).
+// chunk의 schema 판이다(Lights 3 — IG5b, MaterialCombos 2 — IG4a1, MaterialSurfaces 2 — IG4a5).
 uint32 SchemaOf(BakeSceneChunk kind) noexcept {
     switch (kind) {
     case BakeSceneChunk::Lights:
