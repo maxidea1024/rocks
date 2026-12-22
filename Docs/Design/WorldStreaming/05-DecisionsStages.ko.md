@@ -1,0 +1,102 @@
+# 5. 결정·단계
+
+## 5.1 결정
+
+권장안으로 정했다(사용자 규칙 — 스펙 결정은 권장안으로 확정하고 보고한다).
+
+| ID | 결정 | 버린 대안과 까닭 |
+| --- | --- | --- |
+| WSD1 | 이름은 월드 스트리밍·셀·월드 층이다. UE 이름은 대응표에만 둔다 | World Partition·data layer 그대로 — Rocks 이름 규칙 |
+| WSD2 | 켜는 자리는 맵의 `WorldSettings::streaming.enabled`다(2.1절) | 별도 레벨 형식 — 켜고 끌 때 에셋이 바뀐다. UE도 맵 설정이다 |
+| WSD3 | 쿠킹 결과는 패키지 하나다. 셀 본문은 bulk로, 셀 의존은 Soft 목록으로 담는다(3.6절) | 셀마다 생성 패키지(UE) — Rocks 쿠킹은 에셋 하나에 패키지 하나다. 생성 패키지를 넣으려면 매니페스트·서명·증분 키·너겟이 모두 바뀐다. 얻는 것(셀만 상주)은 bulk 범위 읽기로 이미 된다. 잃는 것: 셀 하나만 바뀌어도 레벨 패키지를 다시 쓴다 |
+| WSD4 | 격자는 느슨한 계층 격자이고 기본값은 UE와 같다(셀 12800 cm, 로드 범위 25600 cm, 2D) | EIP 10.2절 초기값 25,600 cm 셀 — 근거 측정이 없다. 애매하면 UE를 따른다 |
+| WSD5 | hysteresis와 최소 머무는 시간을 두지 않는다 | EIP 10.2절의 진동 방지 — UE에 없고, 소스 양자화(400 cm)와 로드 범위보다 작은 셀이 실제 진동을 줄인다. WS5 측정(경계 왕복)에서 문제가 보이면 새 결정으로 연다 |
+| WSD6 | Activated → Loaded는 내리고 다시 준비한다(4.4.3절) | 편입 되돌리기 — 수명 계약(EndPlay 뒤 재사용 없음)을 깬다 |
+| WSD7 | bounds와 참조는 편집기 저장 때 기술자 표로 적는다(2.5절) | 쿠킹이 계산 — 쿠킹에는 등록된 Component가 없어 bounds가 틀린다 |
+| WSD8 | 소스 데이터 형과 제공자 목록은 World에 둔다(4.2절) | `WorldStreaming` 모듈 — Gameplay와 컴포넌트가 이 모듈에 의존하게 된다 |
+| WSD9 | 정책은 `StreamingCellSource` 창으로만 셀을 읽는다(4.1.1절) | `LevelLoader` 직접 사용 — Tryout 길이 갈라지고, 시험이 실제 IO 완료 시점에 기댄다 |
+| WSD10 | 판정·요청·편입을 모두 `EngineStage::LevelStreaming` 자리에서 한다(4.3.2절) | World Tick 안 판정(UE) — 자리가 하나 더 필요하고 얻는 것이 없다 |
+| WSD11 | 로드 시간 분할의 단위는 셀이고, 셀 하나는 준비와 편입 두 조각이다(4.6절). LP-D12를 이것으로 닫는다 | 편입 안 분할(UE `AddToWorld`) — 편입은 전부 아니면 전무 계약이다. 측정으로 필요가 보이면 연다 |
+| WSD12 | Engine에 명시 동기 구간을 두고 맵 열기와 막고 기다리기의 **기다리는 부분만** 감싼다. `IsInFrame()`은 바꾸지 않는다(4.7.2절) | 프레임 안 `LoadBlocking` 금지 풀기 — 게임 코드의 숨은 동기 로드를 막는 규칙이 사라진다. 구간 동안 `IsInFrame()` 거짓 — 편입 hook의 `OpenWorld`가 편입 중인 World를 닫는다 |
+| WSD13 | 층 여럿인 셀은 기본 `Or`다. `And`는 맵 설정으로 고른다 | UE와 같다(UE는 프로젝트 설정 — Rocks는 맵이 층 목록을 가지므로 맵에 둔다) |
+| WSD14 | 실패한 셀은 다시 원해질 때만 다시 시도한다(4.6절) | 매 프레임 재시도 — 손상된 셀이 로그와 IO를 계속 쓴다 |
+| WSD15 | 서버는 거리 스트리밍을 하지 않는다(4.9절) | 서버 스트리밍 — UE도 기본 끔이고 네트워크 단계가 먼저다 |
+| WSD16 | Tryout도 셀을 스트리밍한다(4.12절) | 모두 편입 — 편집기에서 본 동작이 쿠킹 게임과 갈라진다. UE PIE도 스트리밍한다 |
+| WSD17 | 레벨 인스턴스 기본 동작은 `Embedded`다(3.8절) | `Standalone` 기본 — UE 기본은 Partitioned다. 바깥이 스트리밍 레벨이 아니면 두 값의 동작이 같아 기존 레벨에 영향이 없다 |
+| WSD18 | 기술자 표는 스트리밍을 켜지 않은 레벨에도 적는다(2.5절) | 켠 레벨만 — 보통 레벨을 셀에 구울 수 없다. 표가 없으면 `Standalone`으로 바꾸기 — 같은 설정이 저장 시점에 따라 다르게 동작한다 |
+| WSD19 | 소스 교차와 정렬은 셀 내용 bounds로 한다(3.3절) | 셀 칸과의 교집합 — UE의 옛 자료 호환용 방식이다 |
+| WSD20 | 구운 레벨 인스턴스의 Entity ID는 쿠킹이 유도한 값으로 바꾸고, prefab 배치는 레벨 인스턴스 Guid를 함께 적어 펼칠 때 유도한다(3.8절 8·9) | 셀 `Level`에 인스턴스 Guid 두기 — 셀 하나에 여러 인스턴스와 바깥 Actor가 섞인다. 배치 instanceGuid 바꾸기 — 펼친 값이 `Standalone`과 달라진다 |
+
+## 5.2 빼는 것
+
+| 항목 | 까닭 | 자리 |
+| --- | --- | --- |
+| HLOD 생성·표시 | 메시 합치기·대리 머티리얼이 먼저다 | CR36·CM19 |
+| Actor당 파일 저장(one actor per file) | 레벨 패키지 형식의 변경이고 런타임과 독립이다 | EIP 10.2절 P2 |
+| 편집기 부분 로드·셀 미리보기·층 창 | Strata 화면 작업이다. 데이터와 계산 함수는 WS1·WS2가 준다 | Strata |
+| External data layer·content bundle | 플러그인 콘텐츠 단위가 없다 | — |
+| 서버 스트리밍·층 복제·클라이언트별 셀 목록 | 네트워크 단계가 없다 | 네트워크 단계 |
+| 월드 원점 이동 | 물리 10장과 렌더 문서가 정한다 | PH11b |
+| 셀 의존 최대 크기 검사(EIP 10.2절) | 묶음 크기는 쿠킹 보고(셀별 Actor 수·byte)로 먼저 본다 | WS3 보고 |
+
+## 5.3 단계
+
+각 단계는 구현 → 단계 끝 리뷰(서브에이전트 하나) → 반영 순이다. 빌드는 push 직전에 묶어서 한 번 한다.
+
+| 단계 | 내용 | 선행 |
+| --- | --- | --- |
+| WS1 | 데이터: `WorldStreamingSettings`·`StreamingGrid`·`WorldLayerAsset`·`WorldLayerEntry`·열거형, Actor 칸 셋과 `CanBeSpatiallyLoaded`, `StreamingActorDescriptor` 표와 저장 때 계산, 저장 검사, 클래스별 공간 로드 기본값, `LevelAsset::streaming` 칸과 스트리밍 레벨을 주 아닌 Level로 요청하면 `Unsupported` | 없음 |
+| WS2 | `WorldStreamingEditor` 모듈: 묶음·어긋남 고침·격자 배치·층 조합 셀(순수 함수) | WS1 |
+| WS3 | 쿠킹 출력: `StreamingCellRecord`, `Level` 나누기 World API, 셀 본문·의존·행 나누기, 셀 본문 검증, 진단, 쿠킹 보고. 런타임(WS5)이 오기 전에는 `LevelLoader`가 셀 있는 레벨을 `Unsupported`로 거절한다(셀 Actor가 조용히 빠지지 않게) | WS2 |
+| WS4 | 기반: `EngineBlockingSection`과 실행 중 맵 이동 고침, `RequestPreparedLevel`·`FinishRequest`·셀 요청, 우선순위 바꾸기 API, 준비 시간 한도, `LevelStreamingDriver`, `LevelAdoptOptions::streamingCell` | WS3 |
+| WS5 | 런타임: World 제공자 목록, `StreamingSource`, `PlayerController` 제공자, `WorldStreamingSubsystem`(판정·정렬·예산·편입·내림·실패·재생성·끝), 측정 | WS4 |
+| WS6 | 층 상태 API·완료 질의·막고 기다리기·느린 스트리밍 판정·서버 방식·진단·Tryout | WS5 |
+| WS7 | 레벨 인스턴스 굽기(Prefab PF9d) | WS3 |
+| WS8 | 소비자 맞춤: 셀별 navigation·조명 자료, 지형 region, `StreamingSourceComponent`, Sparks EI4e. 각 문서의 세션이 구현하고 이 문서는 셀 쪽 자리를 준다 | WS5·WS6 |
+
+## 5.4 다른 문서 개정과 요청
+
+이 스펙과 함께 고치는 문서:
+
+| 문서 | 고칠 곳 |
+| --- | --- |
+| 엔진 구현 계획 10.2절 | 이 문서를 가리키고 다른 점(WSD4·WSD5·상태 이름) 표기 |
+| 컴포넌트 카탈로그 4장 CR22 행 | 상태와 링크 |
+| WorldSettings 3장 World Partition 행 | `streaming` 칸(2.1절) |
+| LevelPackage 5장 LP-D12·LP-D24 | WSD11로 닫음, 3.1절 4번 |
+| Prefab 34장 PF9d·I1 | WS7, `runtimeBehavior` |
+| SparksEngineIntegration SE-W7 | 이 문서 링크와 단계 |
+| 엔진 런타임 31.5절 | 거르기가 필요 없음(4.10절) |
+
+다른 세션에 보내는 요청:
+
+| 대상 | 요청 | 급한가 |
+| --- | --- | --- |
+| Components | CM11 `StreamingSourceComponent`를 2.6.4절 모양으로(WS5 뒤) | 아니오 |
+| Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
+| Navigation | 셀별 tile 자료를 셀 표에 둘지, 주 Level 자료를 셀 편입에 맞춰 붙일지 정하기(ND22·WS8). 그때까지 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
+| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 그때까지 셀 Actor는 구움 자료를 못 찾는다 | WS5 전에 필요 |
+| Physics | region 격자가 `World::WithWorldSettings`로 `streaming.grids`의 셀 크기를 읽기(2.2절) | 아니오 |
+| Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession`에 넣는다 — 그 자리를 고치는 중이면 알려 달라. EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
+| Strata | `streaming` 설정·Actor 칸은 Inspector에 그대로 나온다. 층 창·셀 보기는 후속 | 아니오 |
+
+## 5.5 시험
+
+타이밍에 기대지 않는다. 정책 시험은 가짜 `StreamingCellSource`와 가짜 시계를 쓰고, 통합 시험은 World Tick과 로더 진행을 정해진 횟수로 돌린다.
+
+| 단계 | 시험 |
+| --- | --- |
+| WS1 | 설정·칸 저장 왕복, 저장 검사 위반마다(빈 격자 이름·중복·0 크기·층 중복·부모 순환·앞 원소 아님), 기술자 표(bounds 합집합·bounds 없는 Actor·root 없는 Actor·강한/weak/EditorOnly 참조·펼친 노드 참조·EditorOnly Actor 빠짐·`Placement` 행의 합·스트리밍을 끈 레벨에도 적힘), 클래스별 공간 로드 기본값(`PlayerStart` 포함), `LevelAsset::streaming`이 설정을 따름, 쿠킹 패키지에 기술자가 남지 않음, 주 아닌 요청 `Unsupported` |
+| WS2 | 묶음(무향·사슬·자기 참조·없는 대상), 어긋남 셋과 Warning, 단계 계산 경계값(크기 = 셀·바로 위·1/4 넘침 규칙 양쪽), 음수 좌표, 원점 이동, 3D 격자, 층 조합, 단계 상한, 입력 순서를 섞어도 같은 결과 |
+| WS3 | 모든 Actor가 주 본문이나 셀 하나에 정확히 한 번, 셀 의존이 주 Hard 의존에 없음, 행 나누기, 낡은 기술자 `CorruptData`(Actor·배치·참조·`streaming` 칸마다), 셀 밖 Actor가 본문에 딸려 들어가면 실패, 셀 본문 검증(WorldSettings·레벨 스크립트가 있으면 거절), 셀 `assets`가 쿠킹 대상 밖이면 실패, 모르는 격자·층 Warning, 두 번 쿠킹 byte 동일, sidecar·패키지 안 bulk 두 프로필, 의존 에셋이 쿠킹 대상에 듦 |
+| WS4 | 맵 이동 재현(프레임 안 `OpenWorld` + 레벨 패키지 맵), 동기 구간 겹침·World Tick 안 거절, 구간 안 `IsInFrame()` 그대로, 편입 hook의 `OpenWorld`(미뤄짐)·`LoadBlocking`(`WrongContext`), 셀 본문이 WorldSettings 없이 준비됨, 우선순위 바꾸기(단계마다·끝난 요청), 준비 시간 한도(한 프레임에 여러 셀이 끝남·적어도 하나·`main` 제외), 준비만 하기·취소(단계마다)·동기로 끝내기, 셀 의존 하나 실패, 번호 밖, 함께 쓸 수 없는 옵션, lease가 셀 Level과 함께 놓임 |
+| WS5 | 구·부채꼴·상대 위치·2D/3D 교차, 격자 고르기(Include·Exclude·빈 목록), 여러 소스 합치기, 정렬 규칙 하나마다(공간 밖 셀 포함), 셀 칸 밖으로 나간 내용의 선택, 예산(걸린 수·활성 먼저), 상태 이동 표 행마다, 내리는 중 다시 원함(prefab 배치가 든 셀 포함 — `AlreadyExists` 없음), 실패와 재시도, 시간 예산(가짜 시계 — 준비와 편입 나눠 쓰기), 스크립트 Actor가 든 준비된 셀이 있을 때 reload 성공, pause, 건너뛰기(양자화 안·밖), 모으기 실패, 할당 실패, 주 Level 제거, World 종료(상태마다) |
+| WS6 | 층 상태·부모 사슬·재귀·알림 중 변경, `Or`·`And`, 완료 질의(공간 밖·Loaded 목표·실패 셀), 막고 기다리기(편입이 소스를 더함·되풀이 상한·요청 표시·블록 안에서 내리는 중인 셀을 다시 원함), 느린 판정 경계값(막지 않는 소스가 더 가까움 포함), 서버 방식 셋, BeginPlay 앞 편입, Tryout과 쿠킹 게임의 셀 표 일치, 덤프 |
+| WS7 | 안쪽 Actor와 안쪽 prefab 노드의 Entity ID가 `Standalone`과 같음, 같은 레벨 인스턴스 둘 + 안쪽 prefab 배치, 다시 쓰는 자리마다(`SoftEntityId`·배치 payload·componentData 행·참조 행), Transform·층·공간 여부 합치기, 격자 상속(인스턴스 격자 있음·없음·중첩), 스트리밍을 켜지 않은 안쪽 레벨을 기본값으로 놓기, 안쪽 레벨만 쓰는 에셋이 쿠킹 대상에 듦, 색인 태그와 본문이 다름, 중첩, 순환, 낡거나 없는 안쪽 기술자, 안쪽 레벨 변경이 바깥 재쿠킹을 부름, 스트리밍 아닌 바깥 레벨은 그대로 |
+
+측정(WS5): 셀 하나의 준비·편입 시간, 경계 왕복 때 셀 이동 수, 셀 1만 개 판정 시간. 결과는 이 장에 적는다.
+
+## 5.6 개정 기록
+
+- 개정 1(2026-12-22): 첫 설계.
+- 개정 2(2026-12-22): 설계 리뷰 반영. 셀 본문 검증 지점(3.6절), 기술자 표를 모든 레벨에(WSD18)·행 종류 둘, 굽는 레벨의 색인 태그·의존·키(3.8절 7), 구운 Entity ID와 prefab 배치(WSD20), 동기 구간이 `IsInFrame()`을 바꾸지 않음(WSD12), 셀 본문 나누기를 `Level` 객체에서, `LevelAsset::streaming` 칸, 준비 시간 한도와 우선순위 API, 막고 기다리기의 `Settle`, 격자 상속·내용 bounds(WSD19)·느린 판정 비율 둘·클래스별 공간 로드 기본값을 UE와 맞춤, 재생성 준비 알림.

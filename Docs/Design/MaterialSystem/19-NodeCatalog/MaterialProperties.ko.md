@@ -203,7 +203,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `ParameterCollectionParameterValues` | `collectionOverrides` | 필드 |
 | `TextureCollectionParameterValues` | `textureCollectionOverrides` | 필드 + TODO(MPQ-TextureCollection) |
 | `RuntimeVirtualTextureParameterValues` | `virtualTextureOverrides` | 필드 + TODO(MPQ-VirtualTexture) |
-| `SparseVolumeTextureParameterValues` | `sparseVolumeTextureOverrides` | 필드 + TODO(MPQ-SparseVolumeTexture) |
+| `SparseVolumeTextureParameterValues` | `sparseVolumeTextureOverrides` | 구현(6.14절 MS12a2) |
 | `FontParameterValues` | `fontOverrides : Array<FontParameterOverride>`(글꼴 + page) | 필드 + TODO(MPQ-Font) |
 | `UserSceneTextureOverrides` | `userSceneTextureOverrides` | 필드(효과는 Renderer 후처리) |
 | `EnumerationObjects` | — | 다른 곳(스칼라 파라미터의 열거 표시는 파라미터 노드 속성) |

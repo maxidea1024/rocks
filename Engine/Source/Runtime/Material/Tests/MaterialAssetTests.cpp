@@ -1330,10 +1330,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::VirtualTexture, "virtualTextureOverrides"},
         {[](MaterialInstance& i, Allocator& a) noexcept {
-             (void)i.sparseVolumeTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
-         },
-         MaterialPrerequisite::SparseVolumeTexture, "sparseVolumeTextureOverrides"},
-        {[](MaterialInstance& i, Allocator& a) noexcept {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
          MaterialPrerequisite::Font, "fontOverrides"},
@@ -1414,10 +1410,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)i.virtualTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
          },
          MaterialPrerequisite::VirtualTexture, "virtualTextureOverrides"},
-        {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
-             (void)i.sparseVolumeTextureOverrides.TryPushBack(material::AssetParameterOverride(a));
-         },
-         MaterialPrerequisite::SparseVolumeTexture, "sparseVolumeTextureOverrides"},
         {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
              (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
          },
