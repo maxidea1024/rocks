@@ -1319,19 +1319,24 @@ SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     return pixel;
 }
 
-SkyAtmospherePixel EvaluateSkyAerialPerspective(
-    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
-    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
-    const Vec3d& direction, double distanceKm, const SkyCloudShadowSampler* cloudShadow) noexcept {
-    SkyAtmospherePixel pixel;
-    const double length = distanceKm - view.aerialPerspectiveStartDepthKm;
-    if (length <= 0.0) {
-        return pixel;
+namespace {
+
+// view 시작 거리에서 lengthKm만큼 간 공중 원근 구간의 적분이다. 구간이 없거나 대기를 지나지 않으면
+// 거짓이다.
+bool IntegrateSkyAerialPerspective(const RenderSkyAtmosphereDesc& atmosphere,
+                                   const SkyAtmosphereViewData& view,
+                                   const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                                   const SkyAtmosphereLuts& luts, const Vec3d& direction,
+                                   double lengthKm, const SkyCloudShadowSampler* cloudShadow,
+                                   bool separateMieRayleigh,
+                                   SkyIntegrationResult& result) noexcept {
+    if (lengthKm <= 0.0) {
+        return false;
     }
 
-    const SkyAerialRay ray = MakeSkyAerialRay(atmosphere, view, direction, length);
+    const SkyAerialRay ray = MakeSkyAerialRay(atmosphere, view, direction, lengthKm);
     if (!ray.isInAtmosphere) {
-        return pixel;
+        return false;
     }
 
     SkyIntegration input = MakeSkyRayMarchInput(atmosphere, view, lights, luts, cloudShadow);
@@ -1339,9 +1344,54 @@ SkyAtmospherePixel EvaluateSkyAerialPerspective(
     input.maxTraceKm = ray.lengthKm;
     // 옮긴 구간은 지면에 접하기도 한다. 그때 지면에서 자르면 반올림에 따라 절반만 적분한다.
     input.isClippedToGround = !ray.isMovedToGround;
-    const SkyIntegrationResult result = Integrate(atmosphere, ray.start, ray.direction, input);
-    pixel.luminance = result.luminance;
-    pixel.transmittance = GreyScale(result.transmittance);
+    input.separateMieRayleigh = separateMieRayleigh;
+    result = Integrate(atmosphere, ray.start, ray.direction, input);
+    return true;
+}
+
+} // namespace
+
+SkyAtmospherePixel EvaluateSkyAerialPerspective(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double distanceKm, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    SkyAtmospherePixel pixel;
+    SkyIntegrationResult result;
+    if (IntegrateSkyAerialPerspective(atmosphere, view, lights, luts, direction,
+                                      distanceKm - view.aerialPerspectiveStartDepthKm, cloudShadow,
+                                      false, result)) {
+        pixel.luminance = result.luminance;
+        pixel.transmittance = GreyScale(result.transmittance);
+    }
+
+    return pixel;
+}
+
+SkyAtmospherePixel EvaluateSkySeparatedAerialPerspective(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double distanceKm, const SkyAerialComponentStart& rayleigh,
+    const SkyAerialComponentStart& mie, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    SkyAtmospherePixel pixel;
+    const SkyAerialComponentStart* components[] = {&rayleigh, &mie};
+    for (const SkyAerialComponentStart* component : components) {
+        const double depthKm =
+            distanceKm - math::Max(view.aerialPerspectiveStartDepthKm, component->startKm);
+        SkyIntegrationResult result;
+        if (!IntegrateSkyAerialPerspective(atmosphere, view, lights, luts, direction, depthKm,
+                                           cloudShadow, true, result)) {
+            continue;
+        }
+
+        const bool isMie = component == &mie;
+        const double weight = SkySaturate(depthKm * component->fadeInvKm);
+        const double transmittance =
+            GreyScale(isMie ? result.transmittanceMie : result.transmittanceRay);
+        pixel.luminance =
+            pixel.luminance + (isMie ? result.luminanceMie : result.luminanceRay) * weight;
+        pixel.transmittance *= 1.0 - weight * (1.0 - transmittance);
+    }
+
     return pixel;
 }
 
