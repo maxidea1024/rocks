@@ -234,6 +234,7 @@ TEST(PlumeCompiler_DefaultModeBindingReadsBoundName) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(ModeUniform(compiled, "Mod.Speed") == nullptr);
+        CHECK(FindParameter(compiled, "Mod.Speed") == nullptr);
         CHECK(ModeUniform(compiled, "Engine.DeltaTime") != nullptr);
         CHECK(ModeRun(compiled, "Particles.Age") == ModeDeltaTime);
     }
@@ -242,6 +243,7 @@ TEST(PlumeCompiler_DefaultModeBindingReadsBoundName) {
     REQUIRE(plain.succeeded);
     CHECK(ModeUniform(plain, "Mod.Speed") != nullptr);
     CHECK(ModeUniform(plain, "Engine.DeltaTime") == nullptr);
+    CHECK(FindParameter(plain, "Engine.DeltaTime") == nullptr);
 }
 
 TEST(PlumeCompiler_DefaultModeBindingOverrideWins) {
@@ -254,6 +256,7 @@ TEST(PlumeCompiler_DefaultModeBindingOverrideWins) {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     CHECK(ModeUniform(compiled, "Engine.DeltaTime") == nullptr);
+    CHECK(FindParameter(compiled, "Engine.DeltaTime") == nullptr);
     CHECK(ModeRun(compiled, "Particles.Age") == ModeWritten);
 }
 
@@ -366,6 +369,7 @@ TEST(PlumeCompiler_DefaultModeBindingIgnored) {
         CHECK(compiled.messages.IsEmpty());
         CHECK(ModeUniform(compiled, "Mod.Speed") != nullptr);
         CHECK(ModeUniform(compiled, "Engine.DeltaTime") == nullptr);
+        CHECK(FindParameter(compiled, "Engine.DeltaTime") == nullptr);
     }
 
     // 외부 상수 이름(User.Rate) 변수의 Binding은 보지 않는다(UE 외부 상수 길이 먼저다).
@@ -384,6 +388,7 @@ TEST(PlumeCompiler_DefaultModeBindingIgnored) {
         CHECK(compiled.messages.IsEmpty());
         CHECK(ModeUniform(compiled, "User.Rate") != nullptr);
         CHECK(ModeUniform(compiled, "Engine.DeltaTime") == nullptr);
+        CHECK(FindParameter(compiled, "Engine.DeltaTime") == nullptr);
     }
 
     // static 읽기는 Binding을 보지 않는다(static 값 Mod.Mode가 고른다).
@@ -507,6 +512,7 @@ TEST(PlumeCompiler_DefaultModeBindingCompileConstant) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(ModeUniform(compiled, "Engine.Emitter.SimulationPosition") == nullptr);
+        CHECK(FindParameter(compiled, "Engine.Emitter.SimulationPosition") == nullptr);
         const PlumeCompiledUniform* owner = ModeUniform(compiled, "Engine.Owner.Position");
         CHECK((owner != nullptr) == !localSpace);
         ScriptRun run(compiled, ModeRows);
@@ -540,6 +546,7 @@ TEST(PlumeCompiler_DefaultModeBindingCompileConstant) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(compiled.uniforms.IsEmpty());
+        CHECK(compiled.parameters.IsEmpty());
         ScriptRun run(compiled, ModeRows);
         run.Execute();
         CHECK((run.OutInt("Particles.Flag", 0, 0) != 0) == localSpace);
@@ -587,6 +594,7 @@ TEST(PlumeCompiler_DefaultModeBindingSpawnZero) {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     CHECK(compiled.uniforms.IsEmpty());
+    CHECK(compiled.parameters.IsEmpty());
     ScriptRun run(compiled, ModeRows);
     run.Execute();
     for (uint32 component = 0; component < ModePositionComponents; ++component) {
@@ -971,6 +979,7 @@ TEST(PlumeCompiler_DefaultModeUpdateAttribute) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         CHECK(ModeUniform(compiled, "Engine.DeltaTime") == nullptr);
+        CHECK(FindParameter(compiled, "Engine.DeltaTime") == nullptr);
         CHECK(ModeRun(compiled, "Particles.Mass", ModeFrontAge) == ModeFrontAge);
     }
 

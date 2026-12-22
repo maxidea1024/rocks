@@ -37,6 +37,8 @@ namespace rocks {
 // 결과에 컴파일 태그가 든다(PUD118).
 // 14: clearEachFrame 구조체(PlumeSpawnInfo) 속성의 갱신 단계 데이터셋 입력이 타입 0이다(Initial·
 // Previous·쓰지 않은 커밋 포함 — 06.12.23절 PUD124).
-inline constexpr uint32 PlumeCompilerVersion = 14;
+// 15: 시스템 단계(SystemSpawn·SystemUpdate)의 User.·Engine.Owner.·Engine.System.·Engine.Emitter.·
+// Engine.<이미터>. 읽기가 데이터셋 1 인스턴스 매개변수 열이다(08.15절 PUD130 — 결과 parameters).
+inline constexpr uint32 PlumeCompilerVersion = 15;
 
 } // namespace rocks
