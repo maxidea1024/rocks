@@ -385,7 +385,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
     args.targetTree = tree_->id;
     args.target = target;
     args.fallback = fallback;
-    args.reselectedCreatesNew = rule == StateTreeTransitionChangeTypeRules::ForceChanged;
+    args.rules = StateTreeRulesForTransition(templ_->StateSelectionRules(), rule);
     args.event = event;
     StateTreeSelectionResult selection;
     if (!SelectState(args, selection)) {

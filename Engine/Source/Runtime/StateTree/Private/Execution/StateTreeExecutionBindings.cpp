@@ -239,7 +239,8 @@ bool StateTreeExecutionCore::IsInNewFrame(StateTreeStateHandle state) const noex
         return selected.Frames()[0].rootState != state_.rootState;
     }
 
-    // 부른 연결 상태와 뿌리가 그대로면 frame도 그대로다.
+    // 부른 연결 상태, 실행 tree, 뿌리가 그대로면 frame도 그대로다. 유지되는 연결 상태도 전역이 끝난
+    // 에셋은 새 tree로 다시 연다(10.12절).
     const StateTreeActiveStates& active = state_.activeStates;
     const uint32 caller =
         active.IndexOfReverse(selected[selected.Frames()[frame].statesBegin - 1u].id);
@@ -249,6 +250,7 @@ bool StateTreeExecutionCore::IsInNewFrame(StateTreeStateHandle state) const noex
 
     const uint32 activeFrame = active.FrameOf(caller) + 1;
     return activeFrame >= active.Frames().Size() ||
+           active.Frames()[activeFrame].tree != selected.Frames()[frame].tree ||
            active.Frames()[activeFrame].rootState != selected.Frames()[frame].rootState;
 }
 

@@ -126,6 +126,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         SelectArgs args{state_.activeStates};
         args.targetTree = tree_->id;
         args.target = startTarget;
+        args.rules = templ_->StateSelectionRules();
         StateTreeSelectionResult selection;
         if (SelectState(args, selection)) {
             // UE 1599: 들어가기 전환의 대상은 frame 뿌리다(시작 태그로 고른 상태가 아니다).

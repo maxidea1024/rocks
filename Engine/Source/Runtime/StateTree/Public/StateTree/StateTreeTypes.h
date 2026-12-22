@@ -185,6 +185,56 @@ enum class StateTreeFinishTaskType : uint8 {
     Succeeded
 };
 
+// 상태를 고르는 규칙이다(UE EStateTreeStateSelectionRules — bit 값). 스키마의 StateSelectionRules가
+// 정하고 컴파일이 template에 옮긴다(Docs/Design/StateTree 10.12절).
+enum class StateTreeStateSelectionRules : uint8 {
+    // 활성 상태는 완료되었어도 그대로 이어진다(UE 5.6의 동작).
+    None = 0,
+    // 전환의 소스나 대상(과 그 자손)이 완료된 상태면 새 상태로 다시 들어간다. 이 규칙이 없으면 이어
+    // 쓰는 상태의 완료를 지우기만 한다.
+    CompletedTransitionStatesCreateNewStates = 1,
+    // 소스보다 위의 완료된 상태가 그대로 남는 전환은 실패한다. 없으면 완료가 뜻한 전환이 한 Tick
+    // 늦을 수 있다. CompletedTransitionStatesCreateNewStates와 함께일 때만 뜻이 있다.
+    CompletedStateBeforeTransitionSourceFailsTransition = 2,
+    // 이미 활성인 대상과 그 자손도 새 상태로 다시 들어간다. 전환의 ForceChanged·ForceSustained가 그
+    // 전환에서 이 규칙을 켜고 끈다.
+    ReselectedStateCreatesNewStates = 4,
+    Default = CompletedTransitionStatesCreateNewStates |
+              CompletedStateBeforeTransitionSourceFailsTransition
+};
+
+constexpr StateTreeStateSelectionRules operator|(StateTreeStateSelectionRules left,
+                                                 StateTreeStateSelectionRules right) noexcept {
+    return static_cast<StateTreeStateSelectionRules>(static_cast<uint8>(left) |
+                                                     static_cast<uint8>(right));
+}
+
+// rules가 rule의 bit를 모두 가지는지다.
+constexpr bool StateTreeHasRule(StateTreeStateSelectionRules rules,
+                                StateTreeStateSelectionRules rule) noexcept {
+    return (static_cast<uint8>(rules) & static_cast<uint8>(rule)) == static_cast<uint8>(rule);
+}
+
+// 전환의 변화 규칙 change를 tree의 규칙 rules에 얹은 것이다(UE
+// FCompactStateTransition::GetStateSelectionRulesForTransition).
+constexpr StateTreeStateSelectionRules
+StateTreeRulesForTransition(StateTreeStateSelectionRules rules,
+                            StateTreeTransitionChangeTypeRules change) noexcept {
+    constexpr StateTreeStateSelectionRules Reselected =
+        StateTreeStateSelectionRules::ReselectedStateCreatesNewStates;
+    switch (change) {
+    case StateTreeTransitionChangeTypeRules::ForceChanged:
+        return rules | Reselected;
+    case StateTreeTransitionChangeTypeRules::ForceSustained:
+        return static_cast<StateTreeStateSelectionRules>(static_cast<uint8>(rules) &
+                                                         ~static_cast<uint8>(Reselected));
+    case StateTreeTransitionChangeTypeRules::Default:
+        break;
+    }
+
+    return rules;
+}
+
 // 실행 노드 종류다(template 노드 배열 자리 — 3.6절).
 enum class StateTreeNodeKind : uint8 {
     Task,

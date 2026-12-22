@@ -33,11 +33,33 @@ bool StateTreeSharesContextData(const StateTreeTemplate& root,
 bool StateTreeExecutionCore::SelectLinkedAsset(const SelectArgs& args, const WalkArgs& next,
                                                StateTreeStateHandle linked,
                                                StateTreeSelectionResult& out) noexcept {
+    WalkArgs walk = next;
     uint32 tree = 0;
-    if (!next.active.IsEmpty()) {
-        tree = args.active.TreeOf(args.active.IndexOfReverse(next.active[0].id));
-    } else if (!OpenLinkedTree(linked, out, tree)) {
-        return false;
+    if (walk.active.IsEmpty()) {
+        if (!OpenLinkedTree(linked, out, tree)) {
+            return false;
+        }
+    } else {
+        tree = args.active.TreeOf(args.active.IndexOfReverse(walk.active[0].id));
+        SharedPtr<const StateTreeTemplate> completed;
+        {
+            const TreeScope scope(*this, tree);
+            if (GlobalTasksStatus().IsCompleted() &&
+                StateTreeHasRule(
+                    templ_->StateSelectionRules(),
+                    StateTreeStateSelectionRules::CompletedTransitionStatesCreateNewStates)) {
+                completed = tree_->templ;
+            }
+        }
+
+        // 연결 상태가 그대로 남으므로 에셋과 매개변수도 그대로다.
+        if (completed.Get() != nullptr) {
+            if (!OpenTreeOf(linked, out, completed, tree)) {
+                return false;
+            }
+
+            walk.active = Span<const StateTreeActiveState>();
+        }
     }
 
     // 넣은 frame과 연 tree는 실패하면 부른 쪽(SelectWalk)이 되돌린다.
@@ -47,7 +69,10 @@ bool StateTreeExecutionCore::SelectLinkedAsset(const SelectArgs& args, const Wal
         platform::Fatal("StateTree selection has too many frames");
     }
 
-    return SelectChild(args, next, root, out);
+    // 부른 에셋의 규칙으로 고른다(UE SelectStateInternal_LinkedAsset).
+    SelectArgs inner = args;
+    inner.rules = templ_->StateSelectionRules();
+    return SelectChild(inner, walk, root, out);
 }
 
 bool StateTreeExecutionCore::OpenLinkedTree(StateTreeStateHandle linked,
@@ -64,6 +89,13 @@ bool StateTreeExecutionCore::OpenLinkedTree(StateTreeStateHandle linked,
         return false;
     }
 
+    return OpenTreeOf(linked, out, templ, tree);
+}
+
+bool StateTreeExecutionCore::OpenTreeOf(StateTreeStateHandle linked,
+                                        const StateTreeSelectionResult& out,
+                                        const SharedPtr<const StateTreeTemplate>& templ,
+                                        uint32& tree) noexcept {
     // 수집기가 전환을 요청해도 고르는 도중에 다른 선택을 시작하지 않는다.
     bool collected = false;
     {
@@ -86,7 +118,7 @@ bool StateTreeExecutionCore::OpenLinkedTree(StateTreeStateHandle linked,
         return false;
     }
 
-    opened.Value()->callerStateId = selected.id;
+    opened.Value()->callerStateId = out.states.Last().id;
     opened.Value()->callerTreeId = tree_->id;
     tree = opened.Value()->id;
 
@@ -338,9 +370,8 @@ void StateTreeExecutionCore::LeaveTree(uint32 id, StateTreeStateHandle root,
     // 다른 맨 위 상태로 가면 전역은 계속 돈다(SRD90).
     const uint32 frame = selection->states.FirstFrameOf(id);
     if (selection->states.Frames()[frame].rootState == root) {
-        transition.changeType = StateTreeStateChangeType::Sustained;
         const TreeScope scope(*this, id);
-        StopGlobals(transition);
+        SustainGlobals(transition);
     }
 }
 

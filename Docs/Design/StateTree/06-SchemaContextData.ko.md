@@ -43,7 +43,7 @@ UE 원본:
 
 - UE는 노드 형식 허용을 편집기 선택기만 막고 상태 종류·선택 방식 제한은 Warning 뒤 컴파일을 실패시킨다. Rocks는 데이터가 다른 길(도구·import)로도 들어오므로 셋 다 컴파일 Error다(SRD42 — SRD20과 같은 까닭).
 - 검사 순서: 상태 종류 제한은 SR1의 `Unsupported` 검사(3.5절) 뒤, 선택 방식 제한은 종류 제한 뒤다. 한 상태가 둘 다 어기면 둘 다 알린다(단계 안 Error 모으기 — 3.7절).
-- 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4 — 그 전에는 SRD23 고정). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
+- 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4e — 10.12절). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
 - 스키마는 template이 쥐지 않는다(template은 에셋 객체를 가리키지 않는다 — 1.3절). 실행에 필요한 것(문맥 data 서술)은 컴파일이 template에 옮긴다.
 
 ### 6.3 문맥 data 서술과 번호

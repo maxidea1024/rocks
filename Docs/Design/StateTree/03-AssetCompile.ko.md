@@ -66,7 +66,7 @@ UE 원본:
 | `Guid parametersId` | `EditorData->RootParametersGuid` | 전역 매개변수의 binding id(8.3절, SR2c2) |
 | `PropertyBag parameters` | `EditorData->RootParameterPropertyBag` | 전역 매개변수의 서술과 기본값(8.3절, SR2c2) |
 
-- 스키마는 6장이다. 상태 선택 규칙(SR4)은 그 단계에서 더한다.
+- 스키마는 6장이다. 상태 선택 규칙은 10.12절이다.
 - 상태·전환·노드는 이 에셋의 하위 객체(같은 패키지)다. 하나가 두 자리에 놓이면 컴파일 Error다(3.7절 — UE는 Instanced 복제·struct 값이라 생기지 않는다).
 
 ### 3.5 상태와 전환

@@ -38,6 +38,7 @@ Result<void> StateTreeCompiler::OpenSchema() noexcept {
     schema_ = Move(opened.Value());
     template_->schemaType_ = schema_.object->GetType().Id();
     template_->scheduledTickAllowed_ = schema_.object->IsScheduledTickAllowed();
+    template_->stateSelectionRules_ = schema_.object->StateSelectionRules();
     return Result<void>::Success();
 }
 

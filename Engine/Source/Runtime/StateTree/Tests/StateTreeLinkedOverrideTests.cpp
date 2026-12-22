@@ -489,6 +489,34 @@ TEST(StateTreeLinkedOverride_ChangeWhileRunning) {
     }
 }
 
+// 이어 쓰는 상태가 전역이 끝난 에셋을 다시 열 때는 표를 다시 보지 않는다. 그 사이 표를 비워도
+// 부르던 에셋과 바꾼 매개변수를 쓴다(10.12절).
+TEST(StateTreeLinkedOverride_ReopenedKeepsAsset) {
+    OverrideTree tree;
+    REQUIRE(tree.ready);
+    tree.scene.Schema(tree.host)->selectionRules = StateTreeStateSelectionRules::None;
+    tree.Use(tree.third);
+    const ObjectHandle global = tree.Task(ObjectHandle{}, "BG");
+    tree.Use(tree.host);
+    REQUIRE(!global.IsNull());
+    tree.Finish(global, Status::Succeeded);
+    REQUIRE(!tree.Goto(tree.call, Trigger::OnStateSucceeded, tree.call).IsNull());
+    AssetRun run(AssetTemplates(tree), tree, tree.scene.env.allocator);
+    PropertyBag bag;
+    REQUIRE(run.ready && MakeValueBag(tree, OverrideValue, bag));
+    const Guid ids[] = {ValueId};
+    StateTreeLinkedOverride item = Item(tree.fight, tree.third);
+    item.parameters = &bag;
+    item.parameterOverrides = ids;
+    REQUIRE(tree.Set(run, {&item, 1}) && run.Starts() && run.ActiveIs("Root.Call.Bow"));
+    const uint32 before = run.context.ActiveStates().TreeOf(2);
+    REQUIRE(tree.Set(run, {}));
+    CHECK(run.Ticks("Root.Call.Bow"));
+    CHECK(run.context.ActiveStates().TreeOf(2) != before);
+    CHECK(ValuesAre(tree.log, "BW", TestCall::EnterState, OverrideValue, OverrideValue));
+    CHECK(run.Stops());
+}
+
 // 넣기의 오류는 앞의 표를 그대로 둔다. 어느 할당이 실패해도 남는 자리와 블록이 없다.
 TEST(StateTreeLinkedOverride_AllocationFailure) {
     OverrideTree tree;

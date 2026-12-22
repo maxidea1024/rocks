@@ -111,8 +111,8 @@ private:
         uint32 targetTree = 0;
         StateTreeStateHandle target = StateTreeStateHandle::Invalid();
         StateTreeSelectionFallback fallback = StateTreeSelectionFallback::None;
-        // ReselectedStateCreatesNewStates 규칙이다(ForceChanged 전환 — SRD23).
-        bool reselectedCreatesNew = false;
+        // 지금 걷는 tree의 규칙에 전환의 변화 규칙을 얹은 것이다(10.12절).
+        StateTreeStateSelectionRules rules = StateTreeStateSelectionRules::Default;
         // 요청한 OnEvent 전환의 event다(없으면 빈 포인터 — 대상 상태가 먼저 쓴다, 9.7절 1).
         StateTreeSharedEvent event{};
         // active와 같은 번호의 event다(TryFollowTransitions의 지금 선택만 — 그대로 남는 상태가
@@ -415,7 +415,8 @@ private:
     bool SelectLinked(const SelectArgs& args, const WalkArgs& next, StateTreeStateHandle linked,
                       StateTreeSelectionResult& out) noexcept;
     // LinkedAsset 상태 linked가 부르는 에셋을 새 frame으로 걷는다(10.10절 — Trees.cpp). linked가
-    // 유지되고 그 아래가 활성이면 그 실행 tree를 이어 쓰고, 아니면 새로 연다.
+    // 유지되고 그 아래가 활성이면 그 실행 tree를 이어 쓰고, 아니면 새로 연다. 이어 쓸 tree의 전역이
+    // 끝났고 그 규칙이 완료된 것을 새로 만들면 같은 에셋을 새로 연다(10.12절).
     bool SelectLinkedAsset(const SelectArgs& args, const WalkArgs& next,
                            StateTreeStateHandle linked, StateTreeSelectionResult& out) noexcept;
     bool SelectFollowTransitions(const SelectArgs& args, StateTreeStateHandle state,
@@ -430,6 +431,9 @@ private:
     // 전역이 바로 끝나면 로그 뒤 거짓이고 연 tree는 없다.
     bool OpenLinkedTree(StateTreeStateHandle linked, const StateTreeSelectionResult& out,
                         uint32& tree) noexcept;
+    // templ의 실행 tree를 연다(OpenLinkedTree의 뒤쪽 절반 — 매개변수는 맞춰져 있다).
+    bool OpenTreeOf(StateTreeStateHandle linked, const StateTreeSelectionResult& out,
+                    const SharedPtr<const StateTreeTemplate>& templ, uint32& tree) noexcept;
     // linked가 부를 template이다. 상태 태그에 맞는 바꾸기 항목이 있으면 그 에셋의 것이고 item이 그
     // 항목이다(없으면 nullptr — 10.11절). 거짓은 부를 에셋이나 template이 없다.
     bool FindLinkedAsset(StateTreeStateHandle linked, SharedPtr<const StateTreeTemplate>& templ,
@@ -501,6 +505,9 @@ private:
     void StateCompleted() noexcept;
     StateTreeRunStatus StartGlobals(StateTreeTransitionResult transition) noexcept;
     void StopGlobals(StateTreeTransitionResult transition) noexcept;
+    // 이어 쓰는 tree의 전역을 Sustained로 멈춘다. 완료된 것을 새로 만들지 않는 규칙이면 완료도
+    // 지운다(SRD100).
+    void SustainGlobals(StateTreeTransitionResult transition) noexcept;
     // 마지막 활성 상태 뒤에 지금 tree의 frame을 연다(selection이 고른 다음 frame).
     void OpenFrame(StateTreeStateHandle rootState) noexcept;
     // 마지막 활성 상태와 그 event 칸을 뺀다. frame의 첫 상태였으면 그 frame도 없앤다(첫 frame의

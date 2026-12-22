@@ -254,6 +254,11 @@ public:
         return scheduledTickAllowed_;
     }
 
+    // 상태를 고르는 규칙이다(컴파일 때 스키마의 값 — 10.12절).
+    StateTreeStateSelectionRules StateSelectionRules() const noexcept {
+        return stateSelectionRules_;
+    }
+
 private:
     friend class StateTreeCompiler;
     friend class StateTreeBindingCompiler;
@@ -303,6 +308,7 @@ private:
     uint16 globalTasksNum_ = 0;
     uint16 globalInstanceDataNum_ = 0;
     StateTreeTaskCompletionType completionGlobalTasksControl_ = StateTreeTaskCompletionType::Any;
+    StateTreeStateSelectionRules stateSelectionRules_ = StateTreeStateSelectionRules::Default;
     bool needsTagDictionary_ = false;
     bool scheduledTickAllowed_ = false;
     bool hasGlobalTickTasks_ = false;

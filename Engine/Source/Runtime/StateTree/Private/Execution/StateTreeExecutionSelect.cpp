@@ -177,9 +177,11 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     const StateTreeSelectionMark mark = StateTreeMarkSelection(out);
     const SelectionScratchMark scratchMark = MarkSelectionScratch();
 
-    // 4.8절 3 소스 공통 조상(UE SelectStateFromSourceInternal — 선택 규칙 Default 고정, SRD23).
+    // 4.8절 3 소스 공통 조상(UE SelectStateFromSourceInternal).
+    const bool createsForCompleted = StateTreeHasRule(
+        args.rules, StateTreeStateSelectionRules::CompletedTransitionStatesCreateNewStates);
     if (!walk.source.IsEmpty() && walk.path.Size() > 1 && next == walk.source[0].state) {
-        const bool completed = IsActiveCompleted(walk.source[0]);
+        const bool completed = createsForCompleted && IsActiveCompleted(walk.source[0]);
         const bool isTransitionSource = walk.source.Size() == 1;
         if (!(isTransitionSource && completed)) {
             const StateTreeActiveState common = walk.source[0];
@@ -201,7 +203,10 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
             bool selected = SelectWalk(args, inner, out);
             // CompletedStateBeforeTransitionSourceFailsTransition: 소스 앞의 완료된 상태가 선택에
             // 그대로 남으면 실패다(TryFollowTransitions가 그 상태를 빼면 성공).
-            if (selected && completed) {
+            if (selected && completed &&
+                StateTreeHasRule(args.rules,
+                                 StateTreeStateSelectionRules::
+                                     CompletedStateBeforeTransitionSourceFailsTransition)) {
                 for (uint32 index = 0; index < out.states.Num(); ++index) {
                     if (out.states[index] == common) {
                         Log::Trace(LogStateTree,
@@ -225,10 +230,10 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     // 4.8절 3 보통 길.
     const bool isTarget = walk.path.Size() <= 1;
     const bool inActive = !walk.active.IsEmpty() && walk.active[0].state == next;
-    bool createNew = !inActive || IsActiveCompleted(walk.active[0]);
-    if (args.reselectedCreatesNew) {
-        createNew = createNew || isTarget;
-    }
+    const bool createsForReselected =
+        StateTreeHasRule(args.rules, StateTreeStateSelectionRules::ReselectedStateCreatesNewStates);
+    const bool createNew = !inActive || (createsForReselected && isTarget) ||
+                           (createsForCompleted && IsActiveCompleted(walk.active[0]));
 
     const StateTreeActiveState selectedState =
         createNew ? StateTreeActiveState{next, NextStateId()} : walk.active[0];
@@ -458,8 +463,8 @@ bool StateTreeExecutionCore::FollowTransition(const StateTreeCompactTransition& 
     args.targetTree = tree_->id;
     args.target = transition.state;
     args.fallback = transition.fallback;
-    args.reselectedCreatesNew =
-        transition.changeTypeTargetStateRule == StateTreeTransitionChangeTypeRules::ForceChanged;
+    args.rules = StateTreeRulesForTransition(templ_->StateSelectionRules(),
+                                             transition.changeTypeTargetStateRule);
     args.event = event;
     args.activeEvents = Span<const StateTreeSharedEvent>(out.events, out.states.Num());
     StateTreeSelectionResult followed;

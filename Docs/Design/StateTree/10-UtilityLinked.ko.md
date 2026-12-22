@@ -14,7 +14,7 @@ SR4를 다섯으로 나눈다. 단계마다 세부 설계 → 구현 → 리뷰�
 | SR4b | property function과 그 평가 범위 data(SR4b1), 실행 runtime data(SR4b2) | 10.7–10.8 |
 | SR4c | 여러 frame, Subtree·Linked 상태, 연결 상태의 매개변수(`SubtreeParameterData`), 부모 frame으로 건너가는 property ref | 10.9 |
 | SR4d | LinkedAsset 상태, 연결 에셋 override, frame마다 전역 노드·외부 data | 10.10·10.11 |
-| SR4e | 스키마의 선택 규칙(`GetStateSelectionRules` — SRD23이 고정한 값을 스키마가 정한다) | 착수 때 |
+| SR4e | 스키마의 선택 규칙(`GetStateSelectionRules` — SRD23이 고정한 값을 스키마가 정한다) | 10.12 |
 
 ### 10.2 SR4a — UE 근거와 대응
 
@@ -454,4 +454,46 @@ data.SetLinkedOverrides(types, {&item, 1});
 
 - 바꾸기(`StateTreeLinkedOverride_*`): 빈 에셋을 채움, 있는 에셋을 바꿈, 하위 태그와 목록 순서, 사전 없음, 빈 항목, template 없음, 스키마 어긋남, 재귀, 매개변수(기본값·override·맞지 않는 id·부를 에셋에 없는 id·ref를 담은 struct), template을 바꿔 넣은 뒤, 유지 중 표 바꾸기, event 후보 사이에 표 비우기, 상태가 준 매개변수를 쓰지 않음, binding이 있는 상태, 할당 실패마다.
 - ref(`StateTreeLinkedAssetReference_*`): 부른 에셋의 노드가 부르는 쪽 노드 출력·상태 매개변수를 읽고 씀, 세 겹의 연쇄, 부른 에셋 안의 Linked까지 넘김, 전역 task가 고르는 동안 읽음(부모가 활성일 때와 아닐 때), 밀려난 선택의 tree가 멈출 때, 첫 tree와 바꾼 에셋에서 `NotReady`, struct 안의 ref, struct 복사 Error.
+
+### 10.12 SR4e — 스키마의 선택 규칙
+
+완료된 상태를 다시 고를 때 새로 들어갈지, 이어 쓸지를 스키마가 정한다. 지금까지는 UE의 기본값으로 고정했다(SRD23). 예: 이미 활성인 상태로 가는 전환이 늘 처음부터 다시 시작하는 AI.
+
+```cpp
+StateTreeStateSelectionRules StateSelectionRules() const noexcept override {
+    return StateTreeStateSelectionRules::Default |
+           StateTreeStateSelectionRules::ReselectedStateCreatesNewStates;
+}
+```
+
+| UE 5.8 | Rocks |
+|---|---|
+| `EStateTreeStateSelectionRules` | `StateTreeStateSelectionRules`(이름과 bit 값이 같다) |
+| `UStateTreeSchema::GetStateSelectionRules` | `StateTreeSchema::StateSelectionRules`(기본 `Default`) |
+| `UStateTree::StateSelectionRules` | `StateTreeTemplate::StateSelectionRules`(컴파일이 한 번 읽는다) |
+| `FCompactStateTransition::GetStateSelectionRulesForTransition` | `StateTreeRulesForTransition` |
+| CVar `StateTree.SelectState.*` 둘 | 두지 않는다. 기본값이 `Default`이고 바꾸려면 스키마가 정한다 |
+
+**규칙마다**
+
+| 규칙 | 있으면 | 없으면 |
+|---|---|---|
+| `CompletedTransitionStatesCreateNewStates` | 전환의 소스나 대상(과 그 자손)이 완료됐으면 새 상태로 다시 들어간다 | 그대로 이어 쓴다(Sustained). 이어 쓰는 상태에서 나갈 때 그 완료를 지운다. 대상 위의 상태는 완료된 채 남는다 |
+| `CompletedStateBeforeTransitionSourceFailsTransition` | 소스보다 위의 완료된 상태가 선택에 그대로 남으면 전환이 실패한다. 위 규칙과 함께일 때만 뜻이 있다 | 전환이 성공한다. 남은 완료는 다음 Tick에 판정한다 |
+| `ReselectedStateCreatesNewStates` | 이미 활성인 대상도 새 상태다 | 대상은 이어 쓴다 |
+
+**누구의 규칙인가**
+
+- 전환은 그 전환을 가진 에셋의 규칙으로 고른다. Start는 시작하는 에셋의 것이다. 전환의 `ForceChanged`는 재선택 규칙을 더하고 `ForceSustained`는 뺀다(SRD94).
+- 다른 에셋을 부르는 상태(LinkedAsset) 아래로 내려가면 그 에셋의 규칙으로 바꾼다. 전환의 변화 규칙은 거기까지 미치지 않는다(UE `SelectStateInternal_LinkedAsset`). 같은 에셋의 Subtree(Linked)는 전환의 규칙을 그대로 쓴다.
+- 따라가는 전환(TryFollowTransitions)은 완료를 실행 id로 본다. 방금 새로 고른 상태는 완료되지 않은 것이다(UE는 상태 handle로 보아 옛 완료를 읽는다).
+- 연결 상태가 유지되는데 부른 에셋의 전역 task가 이미 끝났고, 부른 에셋의 규칙에 `CompletedTransitionStatesCreateNewStates`가 있으면 같은 에셋을 새 실행 tree로 다시 연다. 매개변수는 연결 상태의 것을 그대로 쓰고 바꾸기 표(10.11절)는 다시 보지 않는다.
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD94 | `ForceSustained`는 스키마의 재선택 규칙도 끈다 | UE는 따라가는 전환에서는 끄지만 보통 전환에서는 `RequestTransitionInternal`이 에셋의 규칙을 다시 더해 듣지 않는다. 같은 설정이 길마다 다르면 안 된다 |
+| SRD95 | `CompletedTransitionStatesCreateNewStates`만 켜는 것도 받는다. 소스 위의 완료는 전환을 막지 않는다 | UE는 이 조합에서 `check`로 멈춘다. 규칙 이름대로의 뜻이 분명하다 |
+| SRD100 | 실행 tree를 이어 쓸 때 `CompletedTransitionStatesCreateNewStates`가 없으면 전역의 완료도 지운다 | UE는 상태의 완료만 지운다. 전역의 완료가 남으면 부른 상태가 곧바로 다시 끝나 같은 전환을 Tick마다 한도까지 되풀이한다 |
+
+**시험**(`StateTreeSelectionRules_*`): 값의 셈과 template의 값, 완료된 소스·대상, 완료를 지움, 소스 위의 완료와 규칙 넷의 조합, 재선택과 전환의 변화 규칙, 따라가는 전환과 fallback, 부른 에셋의 다른 규칙, 전역의 완료를 지움. `StateTreeReopenedAsset_*`: 전역이 끝난 에셋을 다시 열다 실패·밀림·부른 상태의 실패, 옛 값을 읽지 않음, 바꾼 에셋·매개변수·ref 유지.
 

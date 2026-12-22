@@ -24,7 +24,7 @@ SR1b가 하지 않는 것과 그 단계:
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event | SR3a(9장) |
 | delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
-| 여러 frame(Linked·Subtree는 SR4c1 — 10.9절, LinkedAsset은 SR4d), 스키마의 선택 규칙 | SR4c–SR4e·SR6 |
+| 여러 frame(Linked·Subtree — 10.9절, LinkedAsset — 10.10절), 스키마의 선택 규칙(10.12절) | SR4c–SR4e |
 | utility·무작위 선택 | SR4a(10장) |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
@@ -157,7 +157,7 @@ UE 1754–2000:
 
 선택 결과는 `{ rootState, newRoot(뿌리를 바꿈), states: 경로(handle·id), target: 선택 대상(handle·id) }`이다. `target`은 걷기가 처음 대상에 닿을 때 한 번만 정한다(UE `SelectionResult.TargetState` 7294–7296). fallback이 대상을 형제로 바꾸면 그 형제, TryFollowTransitions가 따라간 곳은 바깥 대상(follow 상태 자신)이다. 실패한 걷기는 넣은 상태와 함께 그 걷기가 정한 `target`도 되돌린다(SRD32). 전환 결과의 `targetState`는 요청 대상 그대로다. 선택은 활성 상태를 바꾸지 않는다(UE `FSelectStateResult` 임시 결과). 적용은 나가기·들어가기가 한다.
 
-1. **인자**: 소스 경로(활성 경로의 앞부분 — 전환을 낸 상태까지, 시작·뿌리 되돌림은 빈 경로 또는 뿌리까지), 대상 handle, fallback, 규칙(Default — SRD23, 전환의 `changeTypeTargetStateRule`이 ForceChanged면 `ReselectedStateCreatesNewStates`를 더하고 ForceSustained면 뺀다 — UE `GetStateSelectionRulesForTransition`).
+1. **인자**: 소스 경로(활성 경로의 앞부분 — 전환을 낸 상태까지, 시작·뿌리 되돌림은 빈 경로 또는 뿌리까지), 대상 handle, fallback, 규칙(에셋의 것 — 10.12절, 전환의 `changeTypeTargetStateRule`이 ForceChanged면 `ReselectedStateCreatesNewStates`를 더하고 ForceSustained면 뺀다 — UE `GetStateSelectionRulesForTransition`).
 2. **대상 경로**: 대상에서 부모를 따라 frame 뿌리까지 올라가 뒤집은 목록(UE `GetStatesListToState`). 경로 뿌리가 활성 frame 뿌리와 같으면 같은 뿌리, 다르면(또는 frame이 없으면) 새 뿌리다.
 3. **경로 걷기**(UE `SelectStateInternal` — 남은 대상 경로 P, 남은 활성 A, 남은 소스 S):
    - 다음 상태 = P[0]. 꺼졌으면 Trace `Ignoring disabled state '{State}'` 뒤 실패. 선택 방식 None이면 Trace `Ignoring state '{State}' with selection behavior None` 뒤 실패.
@@ -303,7 +303,7 @@ OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)
 | 번호 | 결정 | 까닭 |
 |---|---|---|
 | SRD22 | SR1b는 frame 하나만 둔다. 다른 맨 위 뿌리로 가는 전환은 frame 뿌리만 바꾸고 전역 노드·전역 자리·전역 완료 칸을 둔다 | UE 결과(시험 `GlobalTasksShouldStay`)와 같다. UE는 새 뿌리 frame이 `bHaveEntered`를 넘겨받아 전역을 멈추지 않지만 전역 instance는 기본값으로 다시 만들고(들어가기 없이) 선택이 실패해도 앞 frame의 `bHaveEntered`를 지운다 — 우연한 동작이라 들이지 않는다. UE 새 frame은 완료 칸도 새로 만들고(975 — 전역 완료 칸 0) `ActiveNodeIndex`가 무효로 시작해 새 뿌리 상태에 task가 없으면 Stop 때 전역 `ExitState`가 빠진다(4650). Rocks는 전역 완료 칸·`activeNodeIndex`를 이어 받아 모두 멈춘다. UE 시험(`StateTreeTransitionTest.cpp:2586–2670`)은 전역 ExitState가 없음과 Stop 순서만 본다. 여러 frame은 SR4가 시험과 함께 넣는다(쓰이지 않는 반복은 시험할 수 없다) |
-| SRD23 | 선택 규칙은 UE Default(`CompletedTransitionStatesCreateNewStates` + `CompletedStateBeforeTransitionSourceFailsTransition`) 고정, 전환 `changeTypeTargetStateRule`만 적용한다 | 스키마 규칙은 SR6이다. 5.8 CVar 기본이 Default다 |
+| SRD23 | 선택 규칙은 UE Default(`CompletedTransitionStatesCreateNewStates` + `CompletedStateBeforeTransitionSourceFailsTransition`) 고정, 전환 `changeTypeTargetStateRule`만 적용한다 | 5.8 CVar 기본이 Default다. SR4e부터는 스키마가 정한다(10.12절) |
 | SRD24 | 노드 함수는 `StateTreeExecutionContext&`를 받고 instance는 문맥 `InstanceDataOf`·`InstanceDataAs<T>`로 읽는다. 형식이 틀리면 Fatal | UE `Context.GetInstanceData(*this)`와 같은 길. 형식 오류는 노드 코드의 계약 위반이라 조용한 nullptr로 숨기지 않는다 |
 | SRD25 | 전역 자리는 Start가 만들고 frame이 사라질 때 소멸한다. `Initialize`는 template만 쥔다 | UE도 Start가 만들고 Stop이 `Reset`한다. 시작 전·멈춘 뒤 전역 instance가 없다 |
 | SRD26 | 실행 중 할당·복사 실패는 Error 로그 뒤 `requestedStop` = 우선순위(·, Failed)다. 들어가기는 결과 Failed로 경로 반복을 끝내고, condition 목록은 거짓이다. Start의 frame 만들기(4.5절 4)만 그 자리에서 Failed다 — 그 뒤의 실패는 Start·Tick 끝의 `Stop(Failed)`가 들어간 것을 나가게 한다 | UE는 할당 실패가 없다(crash). Rocks는 결과로 돌려 조용히 잘못된 상태로 가지 않게 한다(SRD8) |

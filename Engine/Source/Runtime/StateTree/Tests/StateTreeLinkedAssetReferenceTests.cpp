@@ -170,6 +170,28 @@ TEST(StateTreeLinkedAssetReference_ReadAndWrite) {
     }
 }
 
+// 전역이 끝난 에셋을 다시 열어도 새 tree의 노드가 같은 자리에 닿는다(10.12절).
+TEST(StateTreeLinkedAssetReference_Reopened) {
+    ReferenceAssets tree;
+    REQUIRE(tree.ready);
+    tree.scene.Schema(tree.host)->selectionRules = StateTreeStateSelectionRules::None;
+    tree.Finish(tree.ag, Status::Succeeded);
+    REQUIRE(!tree.Goto(tree.call, Trigger::OnStateSucceeded, tree.call).IsNull());
+    Counter counter(TestCall::EnterState);
+    tree.Use(tree.asset);
+    const Guid writer = AddRefTask(tree, tree.x, "Writer", tree.refs, &counter);
+    REQUIRE(writer != Guid{} && Follow(tree, tree.globals, writer));
+    AssetRun run(tree);
+    REQUIRE(run.started && counter.calls == 1 && counter.value == SourceValue);
+    const uint32 before = run.context.ActiveStates().TreeOf(2);
+    CHECK(run.Ticks("Root.Call.Fight.X"));
+    CHECK(run.context.ActiveStates().TreeOf(2) != before);
+    CHECK(counter.calls == 2 && counter.code == ErrorCode::None);
+    // 앞에서 쓴 값이다.
+    CHECK(counter.value == WrittenValue);
+    CHECK(run.Stops());
+}
+
 // 부른 에셋 안의 Subtree와 세 번째 에셋까지 넘겨도 처음 자리에 닿는다.
 TEST(StateTreeLinkedAssetReference_Nested) {
     ReferenceAssets tree;

@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 45(2026-12-22): SR4e 스키마의 선택 규칙 설계(10.12절, SRD94·SRD95·SRD100).
 - 개정 44(2026-12-22): SR4d2 연결 에셋 바꾸기와 전역 매개변수의 ref 설계(10.11절, SRD91–SRD93).
 - 개정 43(2026-12-22): SR4d1b LinkedAsset 상태 구현(10.10절) — 외부 data 묶음 상한과 문구, 활성 상태가 없는 tree의 전환 요청, 전환이 속한 tree에서 frame 찾기, 먼저 끝난 연결 상태의 결과, `TemplateOf`. 3장(받는 상태 종류)·6장(문맥 안 view 자리) 반영.
 - 개정 42(2026-12-22): SR4c2 리뷰 반영(8.7절) — 돌아오는 매개변수 ref는 Error와 `NotReady`, ref를 담은 struct의 override는 Warning 뒤 Subtree의 값, 시험 목록 보강(8.8·10.9절).

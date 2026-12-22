@@ -259,8 +259,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
     } else if (!selection->newRoot) {
         // 뿌리 상태 자신이 새 상태로 다시 골라졌다: 전역을 Sustained로 멈추고 들어가기가 다시
         // 시작한다. 전역 자리는 둔다.
-        globalTransition.changeType = StateTreeStateChangeType::Sustained;
-        StopGlobals(globalTransition);
+        SustainGlobals(globalTransition);
     }
 }
 
@@ -302,6 +301,12 @@ void StateTreeExecutionCore::ExitActiveState(uint32 activeIndex, bool sustained,
     if (!sustained) {
         PopStateSlots();
         PopActiveState();
+    } else if (!StateTreeHasRule(
+                   templ_->StateSelectionRules(),
+                   StateTreeStateSelectionRules::CompletedTransitionStatesCreateNewStates)) {
+        // 이어 쓰는 상태의 완료를 지운다(UE 5.6의 동작 — 10.12절).
+        StateTreeTasksCompletionStatus status = StateTasksStatus(activeIndex);
+        status.ResetStatus();
     }
 }
 
@@ -444,6 +449,17 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
 
     tree.activeNodeIndex = StateTreeIndex16{};
     tree.haveEntered = false;
+}
+
+void StateTreeExecutionCore::SustainGlobals(StateTreeTransitionResult transition) noexcept {
+    transition.changeType = StateTreeStateChangeType::Sustained;
+    StopGlobals(transition);
+    if (!StateTreeHasRule(templ_->StateSelectionRules(),
+                          StateTreeStateSelectionRules::CompletedTransitionStatesCreateNewStates)) {
+        // 남은 완료는 부른 상태를 곧바로 다시 끝내 같은 전환을 되풀이한다.
+        StateTreeTasksCompletionStatus status = GlobalTasksStatus();
+        status.ResetStatus();
+    }
 }
 
 void StateTreeExecutionCore::OpenFrame(StateTreeStateHandle rootState) noexcept {
