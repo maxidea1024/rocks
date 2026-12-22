@@ -6,6 +6,7 @@
 #include <StateTree/StateTreeCompletionDispatcher.h>
 #include <StateTree/StateTreeDelegateDispatcher.generated.h>
 #include <StateTree/StateTreeDelegateListener.generated.h>
+#include <StateTree/StateTreePropertyRef.generated.h>
 #include <StateTree/StateTreeTransition.generated.h>
 
 // delegate binding 컴파일이다(UE
@@ -79,23 +80,29 @@ Result<bool> StateTreeBindingCompiler::HoldsDelegate(const ValueType& type) noex
 }
 
 Result<bool> StateTreeBindingCompiler::HoldsDelegate(const TypeSchema& schema) noexcept {
+    return HoldsType(schema, IsDelegateType);
+}
+
+Result<bool> StateTreeBindingCompiler::HoldsType(const TypeSchema& schema,
+                                                 TypeMatch matches) noexcept {
     using Held = Result<bool>;
     // 배열을 거쳐 자기를 담는 형식이 있으므로 본 형식을 기억한다.
     Array<TypeId> seen(allocator_);
-    auto found = CollectInnerStructs(schema, seen);
+    auto found = CollectInnerStructs(schema, matches, seen);
     for (usize index = 0; found && !found.Value() && index < seen.Size(); ++index) {
         auto lease = types_.AcquireValueType(seen[index], TypeKind::Struct);
         if (!lease) {
             return Held::Failure(lease.Error());
         }
 
-        found = CollectInnerStructs(lease.Value().Schema(), seen);
+        found = CollectInnerStructs(lease.Value().Schema(), matches, seen);
     }
 
     return found;
 }
 
 Result<bool> StateTreeBindingCompiler::CollectInnerStructs(const TypeSchema& schema,
+                                                           TypeMatch matches,
                                                            Array<TypeId>& seen) noexcept {
     using Found = Result<bool>;
     for (const FieldSchema& field : schema.fields) {
@@ -104,7 +111,7 @@ Result<bool> StateTreeBindingCompiler::CollectInnerStructs(const TypeSchema& sch
             continue;
         }
 
-        if (IsDelegateType(inner)) {
+        if (matches(inner)) {
             return Found::Success(true);
         }
 
@@ -135,6 +142,38 @@ Result<bool> StateTreeBindingCompiler::HoldsDelegate(const Side& side) noexcept 
     return HoldsDelegate(ValueKindIsContainer(location.Kind())
                              ? ValueType{location.ElementKind(), location.ElementTargetType()}
                              : ValueType{location.Kind(), location.TargetType()});
+}
+
+Result<void> StateTreeBindingCompiler::CheckExecutionRuntimeData() noexcept {
+    using Done = Result<void>;
+    for (const UniquePtr<StateTreeRuntimeNode>& node : template_.nodes_.View()) {
+        if (!node->ExecutionRuntimeIndex().IsValid()) {
+            continue;
+        }
+
+        const TypeSchema& schema =
+            template_.executionRuntimeTemplates_[node->ExecutionRuntimeIndex().value]
+                .Type()
+                .Schema();
+        auto held = HoldsType(schema, [](const ValueType& type) noexcept {
+            return IsDelegateType(type) || (type.kind == ValueKind::Struct &&
+                                            type.type == GeneratedType<StateTreePropertyRef>::Id());
+        });
+        if (!held) {
+            return Done::Failure(held.Error());
+        }
+
+        if (held.Value()) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) node ({Node}) execution runtime data type {Type} "
+                       "can't have a property reference or a delegate",
+                       compiler_.AssetName(), node->NodeName(),
+                       StringView(schema.name.Data(), schema.name.Size()));
+            compiler_.Fail(ErrorCode::Unsupported);
+        }
+    }
+
+    return Done::Success();
 }
 
 Result<void> StateTreeBindingCompiler::ResetDelegates() noexcept {

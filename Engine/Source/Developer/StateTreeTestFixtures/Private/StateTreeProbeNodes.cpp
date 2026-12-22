@@ -7,6 +7,8 @@
 #include <StateTreeTestFixtures/ProbeConsiderationRuntime.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.h>
 #include <StateTreeTestFixtures/ProbeEvaluatorRuntime.h>
+#include <StateTreeTestFixtures/ProbeExecutionRuntimeData.generated.h>
+#include <StateTreeTestFixtures/ProbeExecutionRuntimeData.h>
 #include <StateTreeTestFixtures/ProbeFunction.h>
 #include <StateTreeTestFixtures/ProbeFunctionInstanceData.generated.h>
 #include <StateTreeTestFixtures/ProbeFunctionRuntime.h>
@@ -35,6 +37,13 @@ void ProbeRecord(TestCallLog* log, const StateTreeRuntimeNode& node, TestCall ca
 void ProbeSetGlobals(StateTreeExecutionContext& context, const PropertyBag* parameters) noexcept {
     if (parameters != nullptr && !context.SetGlobalParameters(*parameters)) {
         platform::Fatal("Probe node could not set the global parameters");
+    }
+}
+
+void ProbeCountRuntime(StateTreeExecutionContext& context,
+                       const StateTreeRuntimeNode& node) noexcept {
+    if (node.ExecutionRuntimeIndex().IsValid()) {
+        ++context.ExecutionRuntimeDataAs<ProbeExecutionRuntimeData>(node)->count;
     }
 }
 
@@ -185,6 +194,7 @@ void ProbeTaskRuntime::ActAt(StateTreeExecutionContext& context,
 StateTreeRunStatus
 ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
                              const StateTreeTransitionResult& transition) const noexcept {
+    ProbeCountRuntime(context, *this);
     auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::EnterState, transition.changeType, transition.currentState,
                 transition.currentRunStatus, instance->value, transition.targetState);
@@ -197,6 +207,7 @@ ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
 
 void ProbeTaskRuntime::ExitState(StateTreeExecutionContext& context,
                                  const StateTreeTransitionResult& transition) const noexcept {
+    ProbeCountRuntime(context, *this);
     auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::ExitState, transition.changeType, transition.currentState,
                 transition.currentRunStatus, instance->value, transition.targetState);
@@ -218,6 +229,7 @@ void ProbeTaskRuntime::StateCompleted(
 
 StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
                                           float deltaTime) const noexcept {
+    ProbeCountRuntime(context, *this);
     static_cast<void>(deltaTime);
     auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ++instance->value;
@@ -261,6 +273,7 @@ int32* ProbeConditionRuntime::InstanceValue(StateTreeExecutionContext& context) 
 }
 
 bool ProbeConditionRuntime::TestCondition(StateTreeExecutionContext& context) const noexcept {
+    ProbeCountRuntime(context, *this);
     // 평가 범위 instance는 평가마다 기본값이다 — 기록 뒤 값을 바꿔 다음 평가가 새 값인지 본다.
     int32* value = InstanceValue(context);
     const bool expected = *value == expectedValue_;
@@ -320,6 +333,7 @@ ProbeConsiderationRuntime::~ProbeConsiderationRuntime() noexcept {
 }
 
 float ProbeConsiderationRuntime::Score(StateTreeExecutionContext& context) const noexcept {
+    ProbeCountRuntime(context, *this);
     int32& value = allocating_ ? context.InstanceDataAs<ProbeAllocatingInstanceData>(*this)->value
                                : context.InstanceDataAs<TestTaskInstanceData>(*this)->value;
     const float fromValue = static_cast<float>(value) / ProbeScorePercent;
@@ -345,6 +359,7 @@ ProbeFunctionRuntime::~ProbeFunctionRuntime() noexcept {
 }
 
 void ProbeFunctionRuntime::Execute(StateTreeExecutionContext& context) const noexcept {
+    ProbeCountRuntime(context, *this);
     int32 result = 0;
     if (computes_) {
         ProbeFunctionInstanceData& data = *context.InstanceDataAs<ProbeFunctionInstanceData>(*this);
@@ -370,6 +385,7 @@ ProbeEvaluatorRuntime::~ProbeEvaluatorRuntime() noexcept {
 }
 
 void ProbeEvaluatorRuntime::TreeStart(StateTreeExecutionContext& context) const noexcept {
+    ProbeCountRuntime(context, *this);
     auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::TreeStart, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
@@ -378,6 +394,7 @@ void ProbeEvaluatorRuntime::TreeStart(StateTreeExecutionContext& context) const 
 }
 
 void ProbeEvaluatorRuntime::TreeStop(StateTreeExecutionContext& context) const noexcept {
+    ProbeCountRuntime(context, *this);
     auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::TreeStop, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
@@ -386,6 +403,7 @@ void ProbeEvaluatorRuntime::TreeStop(StateTreeExecutionContext& context) const n
 
 void ProbeEvaluatorRuntime::Tick(StateTreeExecutionContext& context,
                                  float deltaTime) const noexcept {
+    ProbeCountRuntime(context, *this);
     static_cast<void>(deltaTime);
     auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ++instance->value;

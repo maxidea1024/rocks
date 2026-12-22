@@ -3,6 +3,7 @@
 #include <Meta/Annotations.h>
 #include <StateTree/StateTreeTask.h>
 #include <StateTree/StateTreeTypes.h>
+#include <StateTree/StateTreeInstanceDefaults.h>
 #include <StateTreeTestFixtures/ProbeStopPoint.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.h>
@@ -30,6 +31,10 @@ public:
     CreateRuntimeNode(StateTreeBuildContext& context) const noexcept override;
 
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
+
+    StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
+        return runtimeDefaults;
+    }
 
     // EnterState 결과다.
     ROCKS_PROPERTY(Edit, Category = "Test")
@@ -79,6 +84,9 @@ public:
     // 상태 마커가 없다 — 5.6절).
     ROCKS_PROPERTY(Edit, Category = "Test") bool freshContext = false;
     ROCKS_PROPERTY(Edit, Category = "Test") TestTaskInstanceData instance;
+    // 있으면 실행 runtime data의 기본값이다(ProbeExecutionRuntimeData — 빌드 동안 살아 있어야
+    // 한다).
+    ROCKS_NATIVE() StateTreeInstanceDefaults runtimeDefaults;
     // 기록부와 실행 노드 생존 수 칸이다(시험이 정한다 — 저장하지 않는다).
     ROCKS_NATIVE() TestCallLog* log = nullptr;
     ROCKS_NATIVE() int32* liveCounter = nullptr;

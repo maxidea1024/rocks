@@ -39,7 +39,10 @@ inline constexpr const char* CantCreateTemplate =
 inline constexpr const char* OtherKindTemplate =
     "State Tree ({Asset}) node ({Node}) created a runtime node of another kind";
 inline constexpr const char* CantCopyTemplate =
-    "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied";
+    "State Tree ({Asset}) node ({Node}) {Data} type {Type} can't be copied";
+inline constexpr const char* BoundRuntimeDataTemplate =
+    "State Tree ({Asset}) node ({Node}) execution runtime data type {Type} can't have a property "
+    "reference or a delegate";
 inline constexpr const char* EmptyIdTemplate =
     "State Tree ({Asset}) {Kind} ({Name}) has an empty id";
 inline constexpr const char* IdTwiceTemplate =

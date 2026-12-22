@@ -179,4 +179,25 @@ void* StateTreeExecutionContext::InstanceDataOfType(const StateTreeRuntimeNode& 
     return instance;
 }
 
+void* StateTreeExecutionContext::ExecutionRuntimeDataOf(const StateTreeRuntimeNode& node) noexcept {
+    if (currentNode_ != &node) {
+        platform::Fatal("StateTreeExecutionContext::ExecutionRuntimeDataOf outside of that node's "
+                        "callback");
+    }
+
+    return data_.GetMutableExecutionRuntime(node.ExecutionRuntimeIndex());
+}
+
+void* StateTreeExecutionContext::ExecutionRuntimeDataOfType(const StateTreeRuntimeNode& node,
+                                                            TypeId type) noexcept {
+    void* const value = ExecutionRuntimeDataOf(node);
+    if (value == nullptr ||
+        data_.executionRuntime_[node.ExecutionRuntimeIndex().value].Type().Id() != type) {
+        platform::Fatal("StateTreeExecutionContext::ExecutionRuntimeDataAs type does not match the "
+                        "node execution runtime data");
+    }
+
+    return value;
+}
+
 } // namespace rocks

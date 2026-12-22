@@ -101,6 +101,11 @@ public:
         return instanceTemplates_.View();
     }
 
+    // 노드의 실행 runtime data 기본값이다(노드 번호 순, 가진 노드만 — 10.8절).
+    Span<const StateTreeInstanceValue> ExecutionRuntimeTemplates() const noexcept {
+        return executionRuntimeTemplates_.View();
+    }
+
     uint16 GlobalInstanceDataNum() const noexcept {
         return globalInstanceDataNum_;
     }
@@ -251,6 +256,7 @@ private:
     Array<StateTreeCompactFrame> frames_;
     Array<UniquePtr<StateTreeRuntimeNode>> nodes_;
     Array<StateTreeInstanceValue> instanceTemplates_;
+    Array<StateTreeInstanceValue> executionRuntimeTemplates_;
     PropertyBag defaultParameters_;
     Array<IdEntry> stateIds_;
     Array<IdEntry> nodeIds_;

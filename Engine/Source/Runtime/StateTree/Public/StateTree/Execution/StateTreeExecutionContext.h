@@ -254,6 +254,22 @@ public:
         return static_cast<T*>(InstanceDataOfType(node, TypeIdOf<T>()));
     }
 
+    // 노드 콜백 안에서 그 노드의 실행 runtime data다(UE GetExecutionRuntimeData — Docs/Design/
+    // StateTree 10.8절). 노드가 상태에 드나들어도 남고 Stop이 없앤다. 없는 노드는 nullptr다. node가
+    // 지금 콜백 중인 노드가 아니면 Fatal이다. 평가 범위 instance와 달리 delegate 콜백과 약한
+    // 문맥에서도 읽힌다.
+    void* ExecutionRuntimeDataOf(const StateTreeRuntimeNode& node) noexcept;
+
+    // 위 자리를 T로 본다. 형식이 T가 아니면(없음 포함) Fatal이다.
+    //
+    // 사용 예:
+    //   auto* runtime = context.ExecutionRuntimeDataAs<MyTaskRuntimeData>(*this);
+    //   ++runtime->enterCount;
+    template <class T>
+    T* ExecutionRuntimeDataAs(const StateTreeRuntimeNode& node) noexcept {
+        return static_cast<T*>(ExecutionRuntimeDataOfType(node, TypeIdOf<T>()));
+    }
+
     // ---- 문맥 data(6.5절). 스키마가 정한 이름으로 설정한다. view의 lease·값은 이 문맥보다
     // 오래 살아야 한다. 필수 data가 없거나 형식이 맞지 않으면 Start·Stop·Tick이 Error 뒤
     // Failed다(6.6절).
@@ -317,6 +333,7 @@ private:
     // 순번이 sequence보다 크고 last 이하인 첫 event다(없으면 빈 포인터).
     StateTreeSharedEvent NextEvent(uint64& sequence, uint64 last) const noexcept;
     void* InstanceDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
+    void* ExecutionRuntimeDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
     void* ExternalStructOfType(const StateTreeExternalDataHandle& handle,
                                TypeId type) const noexcept;
     // handle의 template 서술 번호다(무효 handle은 거짓 — 계약 위반은 Fatal).

@@ -232,8 +232,14 @@ private:
     Result<bool> HoldsDelegate(const ValueType& type) noexcept;
     Result<bool> HoldsDelegate(const TypeSchema& schema) noexcept;
     Result<bool> HoldsDelegate(const Side& side) noexcept;
-    // schema의 멤버가 담는 struct 형식을 seen에 한 번씩 더한다. 참이면 delegate 멤버가 있다.
-    static Result<bool> CollectInnerStructs(const TypeSchema& schema, Array<TypeId>& seen) noexcept;
+    using TypeMatch = bool (*)(const ValueType& type) noexcept;
+    // schema가 matches인 struct를 담는지다(안쪽 struct와 컨테이너의 값까지).
+    Result<bool> HoldsType(const TypeSchema& schema, TypeMatch matches) noexcept;
+    // schema의 멤버가 담는 struct 형식을 seen에 한 번씩 더한다. 참이면 matches인 멤버가 있다.
+    static Result<bool> CollectInnerStructs(const TypeSchema& schema, TypeMatch matches,
+                                            Array<TypeId>& seen) noexcept;
+    // binding이 닿지 않는 실행 runtime data에 property ref나 delegate가 있으면 Error다(10.8절).
+    Result<void> CheckExecutionRuntimeData() noexcept;
     // 모든 노드 기본값의 dispatcher·listener를 비운다(에셋 기본값에 실행 중 값을 대입했으면 옛
     // 번호가 들어 있다). 안쪽 struct와 배열 원소의 것도 비운다.
     Result<void> ResetDelegates() noexcept;

@@ -49,6 +49,20 @@ public:
         return StateTreeInstanceDefaults{};
     }
 
+    // 실행 runtime data 형식과 기본값이다(UE GetExecutionRuntimeDataType — Docs/Design/StateTree
+    // 10.8절). instance data는 상태를 나가면 없어지지만 이 값은 Start에서 Stop까지 산다. 예: 이
+    // 실행에서 돈 횟수, 마지막으로 쓴 시각. 모든 종류의 노드가 가질 수 있다. binding이 닿지
+    // 않으므로 property ref나 delegate 멤버가 있으면 컴파일 Error다. 나머지 규칙은
+    // InstanceDefaults와 같다.
+    //
+    // 사용 예:
+    //   StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
+    //       return StateTreeInstanceDefaults::Of(runtime);
+    //   }
+    virtual StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept {
+        return StateTreeInstanceDefaults{};
+    }
+
     // 노드 id다(UE ID — binding 원천 id·이름 표). 에셋 안에서 비지 않고 겹치지 않아야 한다.
     ROCKS_PROPERTY(Edit, Category = "Node") Guid id;
     // 노드 이름이다(UE Name — 비면 클래스 도구 이름).

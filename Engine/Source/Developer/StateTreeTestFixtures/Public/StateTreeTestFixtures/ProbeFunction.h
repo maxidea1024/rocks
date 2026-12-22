@@ -24,9 +24,16 @@ public:
 
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
 
+    StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
+        return runtimeDefaults;
+    }
+
     ROCKS_PROPERTY(Edit, Category = "Test") ProbeFunctionInstanceData instance;
     // 비어 있지 않으면 instance 대신 이 값이 기본값이고, 실행은 기록만 한다.
     ROCKS_NATIVE() StateTreeInstanceDefaults defaults;
+    // 있으면 실행 runtime data의 기본값이다(ProbeExecutionRuntimeData — 빌드 동안 살아 있어야
+    // 한다).
+    ROCKS_NATIVE() StateTreeInstanceDefaults runtimeDefaults;
     ROCKS_NATIVE() TestCallLog* log = nullptr;
     ROCKS_NATIVE() int32* liveCounter = nullptr;
     // 있으면 계산한 뒤에 부른다.

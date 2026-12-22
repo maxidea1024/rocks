@@ -47,6 +47,10 @@ StateTreeInstanceDefaults TestTask::InstanceDefaults() const noexcept {
     return StateTreeInstanceDefaults::Of(instance);
 }
 
+StateTreeInstanceDefaults TestTask::ExecutionRuntimeDefaults() const noexcept {
+    return hasRuntime ? StateTreeInstanceDefaults::Of(runtime) : StateTreeInstanceDefaults{};
+}
+
 Result<UniquePtr<StateTreeRuntimeNode>>
 TestTaskNoInstance::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
     return MakeStateTreeTestRuntime<TestTaskRuntime, TestEvaluatorRuntime>(*this, context);

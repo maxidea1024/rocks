@@ -15,6 +15,8 @@
 #include <StateTreeTestFixtures/ProbeFunction.h>
 #include <StateTreeTestFixtures/ProbeFunctionInstanceData.generated.h>
 #include <StateTreeTestFixtures/ProbeFunctionInstanceData.h>
+#include <StateTreeTestFixtures/ProbeExecutionRuntimeData.generated.h>
+#include <StateTreeTestFixtures/ProbeExecutionRuntimeData.h>
 #include <StateTreeTestFixtures/PropertyRefRequiredData.generated.h>
 #include <StateTreeTestFixtures/PropertyRefRequiredData.h>
 #include <StateTreeTestFixtures/PropertyRefTask.generated.h>
@@ -32,6 +34,7 @@ namespace state_tree_asset_tests_file {
 namespace {
 
 using state_tree_fixture::ProbeConsideration;
+using state_tree_fixture::ProbeExecutionRuntimeData;
 using state_tree_fixture::ProbeFunction;
 using state_tree_fixture::ProbeFunctionInstanceData;
 using state_tree_fixture::PropertyRefRequiredData;
@@ -57,6 +60,7 @@ constexpr float CustomTickRate = 0.5f;
 constexpr float ChildWeight = 2.5f;
 constexpr float ConsiderationScore = 0.75f;
 constexpr int32 FunctionLeft = 17;
+constexpr int32 RuntimeCount = 19;
 // event 서술의 태그다.
 constexpr Guid EventTag{0x5352336100000000ull, 1};
 
@@ -225,6 +229,8 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
     scene.Get<TestTask>(global)->instance.value = GlobalTaskValue;
     TestTask* taskData = scene.Get<TestTask>(task);
     taskData->instance.value = TaskValue;
+    taskData->hasRuntime = true;
+    taskData->runtime.count = RuntimeCount;
     taskData->consideredForCompletion = false;
     taskData->transitionHandlingPriority = StateTreeTransitionPriority::High;
     TestCondition* secondData = scene.Get<TestCondition>(second);
@@ -322,7 +328,27 @@ bool SameNode(const StateTreeRuntimeNode& a, const StateTreeRuntimeNode& b) noex
     return a.NodeIndex() == b.NodeIndex() && a.NodeId() == b.NodeId() &&
            a.NodeName() == b.NodeName() && a.NodeType() == b.NodeType() && a.Kind() == b.Kind() &&
            a.InstanceDataHandle() == b.InstanceDataHandle() &&
-           a.InstanceTemplateIndex() == b.InstanceTemplateIndex() && SameExpression(a, b);
+           a.InstanceTemplateIndex() == b.InstanceTemplateIndex() &&
+           a.ExecutionRuntimeIndex() == b.ExecutionRuntimeIndex() && SameExpression(a, b);
+}
+
+// 두 실행 runtime data 표가 같은가(표본 트리의 것은 모두 ProbeExecutionRuntimeData다).
+bool SameRuntimeData(Span<const StateTreeInstanceValue> a,
+                     Span<const StateTreeInstanceValue> b) noexcept {
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < a.Size(); ++index) {
+        const TypeId type = GeneratedType<ProbeExecutionRuntimeData>::Id();
+        if (a[index].Type().Id() != type || b[index].Type().Id() != type ||
+            static_cast<const ProbeExecutionRuntimeData*>(a[index].Data())->count !=
+                static_cast<const ProbeExecutionRuntimeData*>(b[index].Data())->count) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 두 template의 번호·테이블·기본값 형식이 같은가.
@@ -338,6 +364,7 @@ bool SameTemplates(const StateTreeTemplate& a, const StateTreeTemplate& b) noexc
         a.GlobalInstanceDataNum() != b.GlobalInstanceDataNum() ||
         a.PropertyReferences().Size() != b.PropertyReferences().Size() ||
         ReferenceOf(a) != ReferenceOf(b) || a.NeedsTagDictionary() != b.NeedsTagDictionary() ||
+        !SameRuntimeData(a.ExecutionRuntimeTemplates(), b.ExecutionRuntimeTemplates()) ||
         !SameParameters(a.DefaultParameters(), b.DefaultParameters())) {
         return false;
     }
@@ -400,6 +427,9 @@ TEST(StateTreeCompile_Deterministic) {
     CHECK(templ.States()[0].customTickRate == CustomTickRate);
     CHECK(templ.PropertyReferences().Size() == 1 && ReferenceOf(templ).value == 0);
     CHECK(templ.NeedsTagDictionary() && templ.States()[1].hasRequiredEvent);
+    REQUIRE(templ.ExecutionRuntimeTemplates().Size() == 1);
+    CHECK(static_cast<const ProbeExecutionRuntimeData*>(templ.ExecutionRuntimeTemplates()[0].Data())
+              ->count == RuntimeCount);
     CHECK(templ.States()[1].requiredEventToEnter.payloadType ==
           GeneratedType<TestContextValue>::Id());
     CHECK(templ.States()[1].considerationsNum == 2 && templ.States()[1].weight == ChildWeight);

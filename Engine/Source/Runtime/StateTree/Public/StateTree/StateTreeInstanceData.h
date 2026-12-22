@@ -25,7 +25,8 @@ class StateTreeTickScheduler;
 
 // StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
 // 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태(frame 하나), 전역 자리,
-// 활성 자리, 평가 범위 버퍼를 가진다. 자리 값은 StateTreeDataHandle로 읽는다.
+// 활성 자리, 평가 범위 버퍼, 노드의 실행 runtime data를 가진다. 자리 값은 StateTreeDataHandle로
+// 읽는다.
 //
 // 사용 예:
 //   StateTreeInstanceData data(allocator);
@@ -97,6 +98,11 @@ public:
     // 자리는 handle 상태가 활성일 때만. 다른 종류·범위 밖·무효·instance 없는 자리는 nullptr).
     void* GetMutable(StateTreeDataHandle handle) noexcept;
 
+    // index번 실행 runtime data다(StateTreeRuntimeNode::ExecutionRuntimeIndex — 10.8절). tree가
+    // 스스로 끝나도 남아 있고 다음 Start나 Stop이 없앤다. Start 전이거나 무효 번호면 nullptr이다.
+    // 노드 콜백 안에서는 StateTreeExecutionContext의 것을 쓴다.
+    void* GetMutableExecutionRuntime(StateTreeIndex16 index) noexcept;
+
     // handle 자리 값의 형식이다(없으면 빈 TypeId).
     TypeId TypeOf(StateTreeDataHandle handle) const noexcept;
 
@@ -107,15 +113,19 @@ private:
 
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
 
-    // root를 뿌리로 frame을 만든다(전역 자리 기본값 복사·평가 범위 버퍼 — 4.5절 4b). 실패하면 만든
-    // 것을 소멸하고 frame이 없는 채로 남는다.
+    // root를 뿌리로 frame을 만든다(실행 runtime data·전역 자리 기본값 복사, 평가 범위 버퍼 — 4.5절
+    // 4b). 실패하면 만든 것을 소멸하고 frame이 없는 채로 남는다.
     Result<void> CreateFrame(StateTreeStateHandle root) noexcept;
 
-    // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 상태의 다른 칸은 둔다).
+    // CreateFrame의 만드는 몫이다. 실패하면 만들다 만 것이 남는다.
+    Result<void> BuildFrame(StateTreeStateHandle root) noexcept;
+
+    // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 runtime data와 실행 상태의
+    // 다른 칸은 둔다).
     void DestroyFrame() noexcept;
 
-    // frame·전역 매개변수·event·지연 전환을 없애고 실행 상태를 초기값으로 되돌린다(template은
-    // 둔다).
+    // frame·실행 runtime data·전역 매개변수·event·지연 전환을 없애고 실행 상태를 초기값으로
+    // 되돌린다(template은 둔다).
     void ResetExecution() noexcept;
 
     // 갱신 밖에서 생긴 다음 일을 tickScheduler_에 알린다. 갱신 중이거나 돌고 있지 않으면 아무 일도
@@ -142,6 +152,8 @@ private:
     // 그 뒤는 다음 판정이 볼 것이다. frame이 두 몫의 자리를 잡아 둔다.
     Array<StateTreeIndex16> broadcasts_;
     usize processingBroadcasts_ = 0;
+    // 노드의 실행 runtime data다(번호 = ExecutionRuntimeIndex — 10.8절).
+    Array<StateTreeInstanceValue> executionRuntime_;
     Array<StateTreeInstanceValue> globals_;
     // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
     Array<StateTreeInstanceValue> slots_;

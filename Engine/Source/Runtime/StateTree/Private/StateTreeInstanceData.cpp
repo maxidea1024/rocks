@@ -12,12 +12,35 @@ constexpr uint32 StateTreeEvaluationScopeTag = 0x53544553u;
 // 알림 목록의 몫 수다(지금 판정이 보는 것과 다음 판정이 볼 것).
 constexpr usize StateTreeBroadcastLists = 2;
 
+// defaults의 깊은 사본을 빈 values에 만든다. 실패하면 일부만 남을 수 있다(부른 쪽이 비운다).
+Result<void> StateTreeCloneValues(Span<const StateTreeInstanceValue> defaults,
+                                  Array<StateTreeInstanceValue>& values,
+                                  Allocator& allocator) noexcept {
+    if (auto reserved = values.TryReserve(defaults.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const StateTreeInstanceValue& value : defaults) {
+        auto copy = value.TryClone(allocator);
+        if (!copy) {
+            return Result<void>::Failure(copy.Error());
+        }
+
+        if (auto pushed = values.TryPushBack(Move(copy.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
     : allocator_(allocator), events_(allocator), delayedTransitions_(allocator),
       listeners_(allocator), scheduledTickRequests_(allocator), broadcasts_(allocator),
-      globals_(allocator), slots_(allocator), selectionCandidates_(allocator) {
+      executionRuntime_(allocator), globals_(allocator), slots_(allocator),
+      selectionCandidates_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {
@@ -49,6 +72,17 @@ void StateTreeInstanceData::Reset() noexcept {
 
 Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexcept {
     DestroyFrame();
+    executionRuntime_.Empty();
+    auto built = BuildFrame(root);
+    if (!built) {
+        DestroyFrame();
+        executionRuntime_.Empty();
+    }
+
+    return built;
+}
+
+Result<void> StateTreeInstanceData::BuildFrame(StateTreeStateHandle root) noexcept {
     if (template_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -62,28 +96,20 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto reserved = globals_.TryReserve(count); !reserved) {
-        return reserved;
+    if (auto made =
+            StateTreeCloneValues(templ.ExecutionRuntimeTemplates(), executionRuntime_, allocator_);
+        !made) {
+        return made;
     }
 
-    for (usize index = 0; index < count; ++index) {
-        auto copy = defaults[index].TryClone(allocator_);
-        if (!copy) {
-            DestroyFrame();
-            return Result<void>::Failure(copy.Error());
-        }
-
-        if (auto pushed = globals_.TryPushBack(Move(copy.Value())); !pushed) {
-            DestroyFrame();
-            return pushed;
-        }
+    if (auto made = StateTreeCloneValues(defaults.Slice(0, count), globals_, allocator_); !made) {
+        return made;
     }
 
     // 같은 번호는 한 번만 넣으므로 두 몫이면 넘치지 않는다(9.12절).
     if (auto reserved =
             broadcasts_.TryReserve(StateTreeBroadcastLists * templ.DelegateTransitionCount());
         !reserved) {
-        DestroyFrame();
         return reserved;
     }
 
@@ -92,7 +118,6 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
             allocator_.Allocate(templ.MaxEvaluationScopeSize(), templ.MaxEvaluationScopeAlignment(),
                                 StateTreeEvaluationScopeTag);
         if (!memory) {
-            DestroyFrame();
             return Result<void>::Failure(memory.Error());
         }
 
@@ -104,7 +129,6 @@ Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexc
             allocator_.Allocate(templ.MaxFunctionScopeSize(), templ.MaxFunctionScopeAlignment(),
                                 StateTreeEvaluationScopeTag);
         if (!memory) {
-            DestroyFrame();
             return Result<void>::Failure(memory.Error());
         }
 
@@ -129,7 +153,7 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
     broadcasts_.Clear();
     processingBroadcasts_ = 0;
     scheduledTickRequests_.Clear();
-    // 활성 자리(잎 쪽이 뒤)를 먼저, 그다음 전역 자리를 만든 역순으로 소멸한다.
+    // 활성 자리(잎 쪽이 뒤), 전역 자리를 만든 역순으로 소멸한다.
     slots_.Empty();
     globals_.Empty();
     if (evaluationScope_ != nullptr) {
@@ -154,6 +178,7 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
 
 void StateTreeInstanceData::ResetExecution() noexcept {
     DestroyFrame();
+    executionRuntime_.Empty();
     globalParameters_.Reset();
     events_.Clear();
     delayedTransitions_.Empty();
@@ -189,6 +214,12 @@ StateTreeInstanceData::Slot(StateTreeDataHandle handle) const noexcept {
 void* StateTreeInstanceData::GetMutable(StateTreeDataHandle handle) noexcept {
     const StateTreeInstanceValue* slot = Slot(handle);
     return slot != nullptr ? const_cast<void*>(slot->Data()) : nullptr;
+}
+
+void* StateTreeInstanceData::GetMutableExecutionRuntime(StateTreeIndex16 index) noexcept {
+    return index.IsValid() && index.value < executionRuntime_.Size()
+               ? executionRuntime_[index.value].Data()
+               : nullptr;
 }
 
 TypeId StateTreeInstanceData::TypeOf(StateTreeDataHandle handle) const noexcept {

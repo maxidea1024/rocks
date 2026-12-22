@@ -464,6 +464,11 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Failure(copied.Error());
     }
 
+    auto runtimeCopied = CopyExecutionRuntimeDefaults(node, *runtime, nodeName);
+    if (!runtimeCopied) {
+        return Created::Failure(runtimeCopied.Error());
+    }
+
     return Created::Success(runtime);
 }
 
@@ -473,7 +478,48 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
                                                      StateTreeRuntimeNode& runtime,
                                                      StringView nodeName,
                                                      StateTreeDataHandle slot) noexcept {
-    const StateTreeInstanceDefaults defaults = node.InstanceDefaults();
+    StateTreeInstanceValue value;
+    auto copied = CopyDefaults(node.InstanceDefaults(), nodeName, "instance data", value);
+    if (!copied || value.IsEmpty()) {
+        return copied;
+    }
+
+    auto added = AddInstanceTemplate(Move(value));
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    runtime.instanceTemplateIndex_ = added.Value();
+    runtime.instanceDataHandle_ = slot;
+    return Result<void>::Success();
+}
+
+// 실행 runtime data 기본값을 template 표에 복사하고 번호를 준다(10.8절). 노드마다 하나이므로 번호는
+// 노드 상한을 넘지 않는다.
+Result<void> StateTreeCompiler::CopyExecutionRuntimeDefaults(const StateTreeNode& node,
+                                                             StateTreeRuntimeNode& runtime,
+                                                             StringView nodeName) noexcept {
+    StateTreeInstanceValue value;
+    auto copied =
+        CopyDefaults(node.ExecutionRuntimeDefaults(), nodeName, "execution runtime data", value);
+    if (!copied || value.IsEmpty()) {
+        return copied;
+    }
+
+    Array<StateTreeInstanceValue>& table = template_->executionRuntimeTemplates_;
+    const StateTreeIndex16 index{static_cast<uint16>(table.Size())};
+    auto pushed = table.TryPushBack(Move(value));
+    if (!pushed) {
+        return pushed;
+    }
+
+    runtime.executionRuntimeIndex_ = index;
+    return Result<void>::Success();
+}
+
+Result<void> StateTreeCompiler::CopyDefaults(const StateTreeInstanceDefaults& defaults,
+                                             StringView nodeName, StringView dataName,
+                                             StateTreeInstanceValue& out) noexcept {
     if (defaults.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -481,9 +527,9 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     auto type = assets_.Types().AcquireValueType(defaults.type, TypeKind::Struct);
     if (!type) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be "
-                   "acquired ({Code})",
-                   AssetName(), nodeName, defaults.type, ErrorCodeName(type.Error()));
+                   "State Tree ({Asset}) node ({Node}) {Data} type {Type} can't be acquired "
+                   "({Code})",
+                   AssetName(), nodeName, dataName, defaults.type, ErrorCodeName(type.Error()));
         Fail(type.Error());
         return Result<void>::Success();
     }
@@ -491,9 +537,9 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     // 강한 참조·Registry 컨테이너 멤버가 있는 형식은 복사 op가 없다(SRD17).
     if (type.Value().StructOps().copy == nullptr) {
         const TypeSchema& schema = type.Value().Schema();
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) instance data type {Type} can't be copied",
-                   AssetName(), nodeName, StringView(schema.name.Data(), schema.name.Size()));
+        Log::Error(
+            LogStateTree, "State Tree ({Asset}) node ({Node}) {Data} type {Type} can't be copied",
+            AssetName(), nodeName, dataName, StringView(schema.name.Data(), schema.name.Size()));
         Fail(ErrorCode::Unsupported);
         return Result<void>::Success();
     }
@@ -502,18 +548,12 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
         StateTreeInstanceValue::TryMakeCopy(Move(type.Value()), defaults.value, allocator_);
     if (!value) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) node ({Node}) instance data can't be copied ({Code})",
-                   AssetName(), nodeName, ErrorCodeName(value.Error()));
+                   "State Tree ({Asset}) node ({Node}) {Data} can't be copied ({Code})",
+                   AssetName(), nodeName, dataName, ErrorCodeName(value.Error()));
         return Result<void>::Failure(value.Error());
     }
 
-    auto added = AddInstanceTemplate(Move(value.Value()));
-    if (!added) {
-        return Result<void>::Failure(added.Error());
-    }
-
-    runtime.instanceTemplateIndex_ = added.Value();
-    runtime.instanceDataHandle_ = slot;
+    out = Move(value.Value());
     return Result<void>::Success();
 }
 

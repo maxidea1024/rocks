@@ -298,6 +298,13 @@ private:
                                              StateTreeDataHandle slot) noexcept;
     Result<void> CopyInstanceDefaults(const StateTreeNode& node, StateTreeRuntimeNode& runtime,
                                       StringView nodeName, StateTreeDataHandle slot) noexcept;
+    Result<void> CopyExecutionRuntimeDefaults(const StateTreeNode& node,
+                                              StateTreeRuntimeNode& runtime,
+                                              StringView nodeName) noexcept;
+    // defaults의 사본을 out에 만든다. 없거나 데이터 오류(로그·Fail 뒤)면 out은 빈 값이다.
+    // dataName은 진단이 부르는 이름이다.
+    Result<void> CopyDefaults(const StateTreeInstanceDefaults& defaults, StringView nodeName,
+                              StringView dataName, StateTreeInstanceValue& out) noexcept;
     Result<StateTreeIndex16> AddInstanceTemplate(StateTreeInstanceValue value) noexcept;
 
     // 8단계: id 검사(종류 사이 — 6.3절)와 노드·문맥 data 이름 확정.

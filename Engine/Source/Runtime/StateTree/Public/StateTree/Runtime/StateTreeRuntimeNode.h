@@ -55,6 +55,11 @@ public:
         return instanceTemplateIndex_;
     }
 
+    // 실행 runtime data 번호다(template ExecutionRuntimeTemplates() — 없으면 무효, 10.8절).
+    StateTreeIndex16 ExecutionRuntimeIndex() const noexcept {
+        return executionRuntimeIndex_;
+    }
+
     // property binding 입력·출력 복사 묶음 번호다(template CopyBatches() — 없으면 무효,
     // Docs/Design/StateTree 7.7절).
     StateTreeIndex16 BindingsBatch() const noexcept {
@@ -91,6 +96,7 @@ private:
     StringView nodeName_;
     StateTreeDataHandle instanceDataHandle_;
     StateTreeIndex16 instanceTemplateIndex_;
+    StateTreeIndex16 executionRuntimeIndex_;
     StateTreeIndex16 bindingsBatch_;
     StateTreeIndex16 outputBindingsBatch_;
     uint32 evaluationScopeOffset_ = 0;

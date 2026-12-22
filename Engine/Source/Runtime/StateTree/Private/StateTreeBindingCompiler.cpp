@@ -91,6 +91,11 @@ StateTreeBindingCompiler::StateTreeBindingCompiler(StateTreeCompiler& compiler) 
 Result<void> StateTreeBindingCompiler::Compile() noexcept {
     const Span<const StateTreePropertyBinding> bindings = compiler_.tree_.object->bindings.View();
 
+    auto checked = CheckExecutionRuntimeData();
+    if (!checked) {
+        return checked;
+    }
+
     auto reset = ResetDelegates();
     if (!reset) {
         return reset;

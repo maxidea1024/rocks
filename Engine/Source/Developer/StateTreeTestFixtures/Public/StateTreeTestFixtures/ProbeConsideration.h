@@ -29,6 +29,10 @@ public:
 
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
 
+    StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
+        return runtimeDefaults;
+    }
+
     // 자르기 전의 점수다.
     ROCKS_PROPERTY(Edit, Category = "Test") float score = 1.0f;
     // 참이면 score 대신 instance value / ProbeScorePercent다(binding이 준 값의 점수).
@@ -39,6 +43,9 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Test") ProbeAllocatingInstanceData allocating;
     // 비어 있지 않으면 instance 대신 이 값이 기본값이다(컴파일 시험만 쓴다 — 실행하지 않는다).
     ROCKS_NATIVE() StateTreeInstanceDefaults defaults;
+    // 있으면 실행 runtime data의 기본값이다(ProbeExecutionRuntimeData — 빌드 동안 살아 있어야
+    // 한다).
+    ROCKS_NATIVE() StateTreeInstanceDefaults runtimeDefaults;
     ROCKS_NATIVE() TestCallLog* log = nullptr;
     ROCKS_NATIVE() int32* liveCounter = nullptr;
     // 있으면 점수를 매길 때마다 부른다.

@@ -157,3 +157,27 @@ binding.target = {moveTask.id, "distance"};
 | SRD78 | 대상 하나의 함수는 64개까지다 | 건너뛴 함수를 64 bit 하나로 적고, 컴파일의 재귀 깊이도 막는다 |
 | SRD79 | 함수 범위 버퍼를 미리 하나 두고, 겹칠 때만 할당한다 | UE는 `alloca`를 쓴다. 크기가 데이터로 정해지는 stack 할당을 두지 않고, 흔한 경로는 할당이 없다 |
 | SRD80 | 함수를 binding 안이 아니라 에셋의 목록에 두고 id로 가리킨다 | 하위 객체 참조를 담은 struct는 배열 원소가 될 수 없다(리플렉션 규칙). UE의 "함수가 있는데 binding의 소스가 아님" 같은 어긋난 자료도 생기지 않는다. 대신 쓰이지 않는 함수가 생길 수 있어 Warning으로 알린다 |
+
+### 10.8 SR4b2 — 실행 runtime data
+
+노드가 상태에 드나들어도 남는 실행별 값이다. 예: "이 실행에서 이 task가 몇 번 돌았는가", 마지막으로 쓴 시각. instance data는 상태를 나가면 없어지지만 이 값은 Start에서 Stop까지 산다.
+
+| UE 5.8 | Rocks |
+|---|---|
+| `GetExecutionRuntimeDataType`·편집 노드의 `ExecutionRuntimeData` | `StateTreeNode::ExecutionRuntimeDefaults()`(`InstanceDefaults()`와 같은 모양 — SRD17) |
+| `ExecutionRuntimeTemplateIndex` | `StateTreeRuntimeNode::ExecutionRuntimeIndex()` |
+| `UStateTree::DefaultExecutionRuntimeData` | `StateTreeTemplate::ExecutionRuntimeTemplates()` |
+| `FStateTreeInstanceStorage::ExecutionRuntimeData` | `StateTreeInstanceData::executionRuntime_` |
+| `Context.GetExecutionRuntimeData<T>` | `StateTreeExecutionContext::ExecutionRuntimeDataAs<T>(node)`·`ExecutionRuntimeDataOf(node)`, 콜백 밖은 `StateTreeInstanceData::GetMutableExecutionRuntime(index)` |
+
+- 모든 노드 종류가 가질 수 있다(condition·consideration·함수도 — 평가 범위 instance와 달리 평가 사이에 남는다).
+- 번호는 노드 번호 순으로 이어진다. 기본값은 형식 lease와 값의 사본으로 template이 가진다.
+- Start가 frame을 만들 때 전역 instance보다 먼저 기본값에서 만든다(할당 실패는 Start 실패). 소멸은 전역 instance 뒤라 전역 노드의 `TreeStop`에서도 읽힌다. frame이 아니라 실행의 것이므로 tree가 스스로 끝나도 남아 가진 쪽이 읽을 수 있고, 다음 Start나 Stop이 없앤다(UE의 storage와 같다).
+- binding의 소스나 대상이 아니다(UE도 같다). 그래서 property ref나 delegate 멤버(안쪽 struct·컨테이너의 값 포함)는 이어질 수 없고, 있으면 Error `State Tree ({Asset}) node ({Node}) execution runtime data type {Type} can't have a property reference or a delegate`다. 형식은 struct만 받고 강한 참조는 받지 않는다(SRD17).
+- instance data가 없는 노드도 가질 수 있다(UE는 instance가 있는 노드에서만 읽는다).
+- 형식이 다르거나 없는 노드의 읽기, 지금 콜백 중이 아닌 노드의 읽기는 instance data 읽기와 같은 규칙으로 실패한다(`As`는 Fatal, 없는 노드의 `Of`는 nullptr).
+- 약한 문맥은 유효할 때(그 노드의 상태가 활성일 때 — UE와 같다) 읽는다. 평가 노드에서 만든 약한 문맥은 instance를 읽지 못하지만 이 값은 읽는다.
+- 컴파일 오류는 instance data와 같은 문구이고 이름 자리(`{Data}`)만 `execution runtime data`다.
+- 연결 에셋(SR4d)의 frame은 template마다 한 벌을 가진다. 같은 template을 다시 연결하면 같은 값을 쓴다(UE).
+
+**시험**: `StateTreeRuntimeData_*`(상태를 다시 들어가도 남음, Stop 뒤 새 Start는 기본값, 노드 종류마다, 없는 노드의 읽기, 스스로 끝난 뒤와 다시 시작, 같은 template의 실행 둘, 약한 문맥, 할당 실패, 누수, 쓸 수 없는 형식), 저장 왕복.

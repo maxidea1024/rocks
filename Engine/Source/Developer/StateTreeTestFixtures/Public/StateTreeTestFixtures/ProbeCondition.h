@@ -3,6 +3,7 @@
 #include <Meta/Annotations.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeInstanceDefaults.h>
 #include <StateTreeTestFixtures/ProbeAllocatingInstanceData.h>
 #include <StateTreeTestFixtures/TestCallLog.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.h>
@@ -25,6 +26,10 @@ public:
 
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
 
+    StateTreeInstanceDefaults ExecutionRuntimeDefaults() const noexcept override {
+        return runtimeDefaults;
+    }
+
     ROCKS_PROPERTY(Edit, Category = "Test") bool result = true;
     // 참이면 result 대신 instance value가 expectedValue인지를 돌려준다(binding이 준 값으로 고르기 —
     // 9.9절).
@@ -38,6 +43,9 @@ public:
     // 실패를 낸다).
     ROCKS_PROPERTY(Edit, Category = "Test") bool allocatingInstance = false;
     ROCKS_PROPERTY(Edit, Category = "Test") ProbeAllocatingInstanceData allocating;
+    // 있으면 실행 runtime data의 기본값이다(ProbeExecutionRuntimeData — 빌드 동안 살아 있어야
+    // 한다).
+    ROCKS_NATIVE() StateTreeInstanceDefaults runtimeDefaults;
     ROCKS_NATIVE() TestCallLog* log = nullptr;
     ROCKS_NATIVE() int32* liveCounter = nullptr;
     // 있으면 result 대신 이 칸을 평가 때 읽는다(시험이 실행 중 값을 바꾼다).
