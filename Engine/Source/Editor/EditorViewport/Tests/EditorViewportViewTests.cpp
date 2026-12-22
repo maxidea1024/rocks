@@ -78,8 +78,8 @@ struct ViewportBench {
 
     // 수정키 눌림을 Application에 알린다(처리 여부와 무관하게 수정키 상태가 바뀐다).
     bool Modifier(input::Key key, bool down) noexcept {
-        return static_cast<bool>(
-            app.RouteKey(0, down ? input::InputEvent::KeyDown(key) : input::InputEvent::KeyUp(key)));
+        return static_cast<bool>(app.RouteKey(0, down ? input::InputEvent::KeyDown(key)
+                                                      : input::InputEvent::KeyUp(key)));
     }
 
     bool Wheel(Vec2 position, float notches) noexcept {
@@ -118,10 +118,14 @@ struct RecordingInteraction final : public editor::EditorViewportInteraction {
         return takeLeft;
     }
 
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {}
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {}
-    void OnLeftLost() noexcept override {}
-    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {}
+    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    }
+    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    }
+    void OnLeftLost() noexcept override {
+    }
+    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
+    }
 
     void OnClick(const editor::EditorViewportClick& click) noexcept override {
         ++clicks;
@@ -546,18 +550,22 @@ TEST(EditorViewport_ViewMarqueePerspective) {
     REQUIRE(bench.Modifier(input::Key::LeftControl, true));
     REQUIRE(bench.Modifier(input::Key::LeftAlt, true));
     // 문턱 전 뗌은 왼쪽 클릭이다.
-    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
     CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(101.0f, 100.0f), input::MouseButton::Left));
     CHECK(hook.marquees == 0);
     const int32 clicks = hook.clicks;
     CHECK(clicks >= 1);
     CHECK(hook.lastClick.button == EditorViewportButton::Left);
 
-    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
     CHECK(!view.Navigation().AnyButtonDown());
-    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(101.0f, 100.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Move, Vec2(101.0f, 100.0f), input::MouseButton::Left));
     CHECK(!view.IsMarqueeActive());
-    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(150.0f, 130.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Move, Vec2(150.0f, 130.0f), input::MouseButton::Left));
     CHECK(view.IsMarqueeActive());
     CHECK(Near(view.MarqueeStart().x, 100.0));
     CHECK(Near(view.MarqueeStart().y, 100.0));
@@ -573,12 +581,14 @@ TEST(EditorViewport_ViewMarqueePerspective) {
         CHECK(list.Boxes().Size() == 11u);
     }
 
-    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(400.0f, -50.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Move, Vec2(400.0f, -50.0f), input::MouseButton::Left));
     CHECK(Near(view.MarqueeEnd().x, 319.0));
     CHECK(Near(view.MarqueeEnd().y, 0.0));
 
     // 켜진 동안 다른 단추는 삼킨다.
-    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(400.0f, -50.0f), input::MouseButton::Right));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Down, Vec2(400.0f, -50.0f), input::MouseButton::Right));
     CHECK(!view.Navigation().AnyButtonDown());
     CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(400.0f, -50.0f), input::MouseButton::Right));
     CHECK(view.IsMarqueeActive());
@@ -641,6 +651,97 @@ TEST(EditorViewport_ViewMarqueeOrtho) {
     CHECK(!view.IsMarqueeActive());
     CHECK(hook.marquees == 1);
     view.SetInteraction(nullptr);
+}
+
+// 키를 기록하는 hook이다(51장 51.5절). take면 누름을 받는다.
+namespace {
+
+struct KeyInteraction final : public editor::EditorViewportInteraction {
+    bool OnKey(const editor::EditorViewportKey& key) noexcept override {
+        ++(key.down ? downs : ups);
+        repeats += key.repeat ? 1 : 0;
+        last = key;
+        return take;
+    }
+
+    bool OnLeftDown(const editor::EditorViewportPointer& pointer) noexcept override {
+        pressure = pointer.pressure;
+        return takeLeft;
+    }
+
+    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    }
+    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    }
+    void OnLeftLost() noexcept override {
+    }
+    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
+    }
+
+    bool take = true;
+    bool takeLeft = false;
+    int32 downs = 0;
+    int32 ups = 0;
+    int32 repeats = 0;
+    float pressure = 0.0f;
+    editor::EditorViewportKey last{};
+};
+
+} // namespace
+
+TEST(EditorViewportView_KeyHookFirst) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    KeyInteraction hook;
+    view.SetInteraction(&hook);
+    REQUIRE(bench.app.SetFocus(0, view));
+
+    // 받은 키는 비행 조작이 모른다. 뗌도 hook에 온다.
+    CHECK(bench.Key(input::Key::W, true));
+    CHECK(hook.downs == 1);
+    CHECK(hook.last.key == input::Key::W);
+    CHECK(!view.Navigation().IsKeyDown(input::Key::W));
+    CHECK(bench.Key(input::Key::W, false));
+    CHECK(hook.ups == 1);
+    CHECK(!hook.last.down);
+
+    // 받지 않은 키는 비행 조작이 기억하고, 그 뗌은 hook에 오지 않는다.
+    hook.take = false;
+    (void)bench.Key(input::Key::W, true);
+    CHECK(hook.downs == 2);
+    CHECK(view.Navigation().IsKeyDown(input::Key::W));
+    (void)bench.Key(input::Key::W, false);
+    CHECK(hook.ups == 1);
+    CHECK(!view.Navigation().IsKeyDown(input::Key::W));
+
+    // 카메라를 끄는 중에 누른 키는 hook에 오지 않는다.
+    hook.take = true;
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    (void)bench.Key(input::Key::W, true);
+    CHECK(hook.downs == 2);
+    CHECK(view.Navigation().IsKeyDown(input::Key::W));
+    (void)bench.Key(input::Key::W, false);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+
+    // hook이 받은 누름(붓 끌기) 중에는 키가 온다. 마우스 압력은 1이다.
+    hook.takeLeft = true;
+    REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left));
+    CHECK(hook.pressure == 1.0f);
+    CHECK(bench.Key(input::Key::LeftBracket, true));
+    CHECK(hook.downs == 3);
+    REQUIRE(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left));
+
+    // 쥔 키는 초점을 잃거나 hook을 떼면 뗌으로 끝난다.
+    const int32 upsBefore = hook.ups;
+    view.OnFocusLost(0);
+    CHECK(hook.ups == upsBefore + 1);
+    CHECK(hook.last.key == input::Key::LeftBracket);
+    CHECK(!hook.last.down);
+    CHECK(bench.Key(input::Key::A, true));
+    view.SetInteraction(nullptr);
+    CHECK(hook.ups == upsBefore + 2);
+    CHECK(hook.last.key == input::Key::A);
 }
 
 } // namespace editor_viewport_view_tests_file

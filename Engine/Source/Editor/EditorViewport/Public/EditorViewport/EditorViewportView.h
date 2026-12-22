@@ -220,6 +220,10 @@ private:
     // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀). 자기 창 자리를 모르면(배치 전 등) 빈
     // 값이다 — 그 사건은 hook에 넘기지 않는다.
     Optional<EditorViewportPointer> PointerOf(Vec2 position, uint32 user) const noexcept;
+    // 키를 hook에 먼저 준다(51장 51.5절). hook이 받았으면 참이다.
+    bool GiveKeyToInteraction(const ui::KeyEvent& key) noexcept;
+    // hook이 쥔 키를 모두 뗌으로 끝낸다.
+    void ReleaseInteractionKeys(uint32 user) noexcept;
     // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
     void LoseInteractionPress() noexcept;
     void EnsureTarget() noexcept;
@@ -263,6 +267,8 @@ private:
     // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
     EditorViewportInteraction* interaction_ = nullptr;
     bool interactionPress_ = false;
+    // hook이 누름을 받은 키다(뗌도 hook에 준다 — 자리 번호가 Key 값이다).
+    bool interactionKeys_[input::KeyCount]{};
     // 카메라·사각형 누름이다(42.9절 2 — hook이 받은 누름은 따로 센다). 첫 단추·문턱 전 쌓인 움직임
     // (물리 픽셀)·끌기 여부·다른 단추가 끼었는가·왼쪽 더블클릭·연 때의 조작 revision이다.
     bool pressOpen_ = false;

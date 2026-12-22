@@ -4,6 +4,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Optional.h>
+#include <EditorViewport/EditorViewportKey.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 
 namespace rocks::editor {
@@ -19,6 +20,8 @@ struct EditorViewportPointer {
     float dpiScale = 1.0f;
     EditorViewportModifiers modifiers{};
     uint32 user = 0;
+    // 펜 압력(0–1)이다. 압력이 없는 장치는 1이다.
+    float pressure = 1.0f;
 };
 
 // viewport 클릭이다(42.9절 2 — UE FViewportClick). 끌기 문턱을 넘지 않고, 카메라가 움직이지 않고,
@@ -52,6 +55,14 @@ struct EditorViewportMarquee {
 class EditorViewportInteraction {
 public:
     virtual ~EditorViewportInteraction() = default;
+
+    // 키다(51장 51.5절 — 비행 조작보다 먼저). 받으면 참이고 비행 조작과 명령에는 가지 않는다.
+    // 카메라를 끄는 중에 누른 키는 오지 않는다. 받은 키의 뗌은 늘 온다(초점을 잃거나 hook을 떼면
+    // 그때 뗌을 준다). 기본은 받지 않는다.
+    virtual bool OnKey(const EditorViewportKey& key) noexcept {
+        (void)key;
+        return false;
+    }
 
     // 왼쪽 단추 누름이다(다른 단추가 눌려 있지 않을 때만 온다). 받으면 참이다.
     virtual bool OnLeftDown(const EditorViewportPointer& pointer) noexcept = 0;

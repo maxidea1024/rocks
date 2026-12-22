@@ -577,6 +577,10 @@ void EditorViewportView::OnPointerCaptureLost(ui::PointerSource source, uint32 u
 }
 
 ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (GiveKeyToInteraction(key)) {
+        return ui::KeyReply::FromHandled(true);
+    }
+
     const uint64 revision = navigation_.Revision();
     bool handled = false;
     if (key.input.type == input::InputEventType::KeyDown) {
@@ -590,8 +594,8 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
-    (void)user;
     LoseInteractionPress();
+    ReleaseInteractionKeys(user);
     ClosePress();
     navigation_.ReleaseAll();
     UpdateTimer();
@@ -610,7 +614,63 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     }
 
     LoseInteractionPress();
+    ReleaseInteractionKeys(user_);
     interaction_ = interaction;
+}
+
+bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
+    const bool down = key.input.type == input::InputEventType::KeyDown;
+    if (interaction_ == nullptr || (!down && key.input.type != input::InputEventType::KeyUp)) {
+        return false;
+    }
+
+    const usize index = static_cast<usize>(key.input.key);
+    if (index >= input::KeyCount) {
+        return false;
+    }
+
+    EditorViewportKey given{.key = key.input.key,
+                            .down = down,
+                            .repeat = down && key.input.repeat,
+                            .modifiers = ModifiersOf(key.user),
+                            .user = key.user};
+    if (!down) {
+        // hook이 누름을 받은 키의 뗌만 준다(조작이 받은 키의 뗌은 조작 몫이다).
+        if (!interactionKeys_[index]) {
+            return false;
+        }
+
+        interactionKeys_[index] = false;
+        (void)interaction_->OnKey(given);
+        return true;
+    }
+
+    // 카메라나 사각형을 끄는 중에 새로 누른 키는 조작 몫이다(비행 키와 도구 단축키가 겹친다).
+    if (!interactionKeys_[index] && (pressOpen_ || navigation_.AnyButtonDown())) {
+        return false;
+    }
+
+    if (!interaction_->OnKey(given)) {
+        // 쥔 키의 되풀이를 놓았어도 뗌은 hook에 준다.
+        return interactionKeys_[index];
+    }
+
+    interactionKeys_[index] = true;
+    return true;
+}
+
+void EditorViewportView::ReleaseInteractionKeys(uint32 user) noexcept {
+    for (usize index = 0; index < input::KeyCount; ++index) {
+        if (!interactionKeys_[index]) {
+            continue;
+        }
+
+        interactionKeys_[index] = false;
+        if (interaction_ != nullptr) {
+            (void)interaction_->OnKey(
+                EditorViewportKey{.key = static_cast<input::Key>(index), .user = user});
+        }
+    }
 }
 
 void EditorViewportView::OpenPress(EditorViewportButton button,

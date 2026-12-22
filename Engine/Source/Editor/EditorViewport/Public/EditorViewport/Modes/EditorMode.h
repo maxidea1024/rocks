@@ -1,0 +1,105 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportKey.h>
+#include <EditorViewport/Modes/EditorModeEdit.h>
+#include <EditorViewport/Modes/EditorModeEditState.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::ui {
+
+class CommandList;
+class Element;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorViewportView;
+class SceneViewElements;
+struct PanelContext;
+
+// 편집 모드 하나다(Docs/Design/RocksStrata/51-EditorModes.ko.md 51.4절 — UE UEdMode). 레벨
+// viewport 입력을 먼저 받고, 장면 위에 표시를 그리고, Modes 패널에 자기 화면을 넣는다. 필요한
+// 함수만 덮어쓴다. 기본 구현은 "관여하지 않음"이다.
+//
+// 사용 예:
+//   class TerrainEditMode final : public EditorMode {
+//       Result<void> Enter() noexcept override;
+//       void Exit() noexcept override;
+//       bool OnLeftDown(EditorViewportView& view,
+//                       const EditorViewportPointer& pointer) noexcept override;
+//       ...
+//   };
+//   auto token = levelEditor->Modes().Register({.id = "Terrain", ..., .make = ...});
+//
+// 수명: 처음 켤 때 만들어지고 등록을 뗄 때 부서진다. 끝낸 뒤 다시 켜면 같은 객체의 Enter가
+// 불린다. 셸 UI 스레드에서만 불린다. 이 함수들 안에서 EditorModeManager::Activate를 부르면 그
+// 함수가 끝난 뒤에 바뀐다(Enter·Exit 안에서는 Busy). 자기 등록 토큰은 이 함수들 안에서 놓지
+// 않는다(Fatal).
+class ROCKS_EDITORVIEWPORT_API EditorMode {
+public:
+    virtual ~EditorMode() = default;
+
+    // 모드를 켠다. 실패하면 모드는 켜지지 않고 Selection이 된다(Exit는 불리지 않는다 — 실패하기
+    // 전에 한 일은 스스로 되돌린다).
+    virtual Result<void> Enter() noexcept = 0;
+    // 모드를 끝낸다. 진행 중이던 누름은 이미 OnLeftLost를 받았다. 레벨이 바뀔 때는 앞 World와 그
+    // 기록부가 아직 살아 있다.
+    virtual void Exit() noexcept = 0;
+
+    // 키다. 받으면 참이고 비행 조작과 명령에는 가지 않는다. 카메라를 끄는 중에는 오지 않는다.
+    // 누름을 받은 키의 뗌은 늘 온다.
+    virtual bool OnKey(EditorViewportView& view, const EditorViewportKey& key) noexcept;
+
+    // 왼쪽 누름이다. 받으면 참이고 그 누름의 끌기와 뗌도 여기로 온다.
+    virtual bool OnLeftDown(EditorViewportView& view,
+                            const EditorViewportPointer& pointer) noexcept;
+    virtual void OnLeftDrag(EditorViewportView& view,
+                            const EditorViewportPointer& pointer) noexcept;
+    virtual void OnLeftUp(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
+    // 받은 누름이 뗌 없이 끝났다(창 전환, 모드 바뀜). 마지막으로 받은 값으로 마무리한다.
+    virtual void OnLeftLost(EditorViewportView& view) noexcept;
+    // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났거나 모드가 끝난다.
+    virtual void OnHover(EditorViewportView& view,
+                         const Optional<EditorViewportPointer>& pointer) noexcept;
+    // 클릭과 사각형이다. 받으면 참이고 Actor 선택은 일어나지 않는다.
+    virtual bool OnClick(EditorViewportView& view, const EditorViewportClick& click) noexcept;
+    virtual bool OnMarquee(EditorViewportView& view, const EditorViewportMarquee& marquee) noexcept;
+
+    // 참인 동안 프레임마다 Tick이 불린다(지금 viewport에서만). 할 일이 없을 때 거짓을 돌려주면
+    // 편집기가 프레임을 돌리지 않고 쉰다.
+    virtual bool NeedsTick() const noexcept;
+    // seconds는 앞 프레임부터 지난 시간이다.
+    virtual void Tick(EditorViewportView& view, double seconds) noexcept;
+
+    // 고른 Actor의 이동·회전·크기 gizmo를 그대로 쓰는가다. 거짓이면 그리지도 맞히지도 않는다.
+    virtual bool UsesTransformGizmo() const noexcept;
+    // actor를 새로 고를 수 있는가다. 거부한 까닭은 모드가 알린다.
+    virtual bool AllowsSelection(ObjectHandle actor) const noexcept;
+
+    // 편집 명령을 어떻게 할지다. 메뉴와 툴바가 켜짐을 물을 때도 불리므로 빠르고 부수 효과가 없어야
+    // 한다.
+    virtual EditorModeEditState EditCommandState(EditorModeEdit edit) const noexcept;
+    // 편집 명령을 한다. EditCommandState가 Process일 때만 온다.
+    virtual void RunEditCommand(EditorModeEdit edit) noexcept;
+
+    // 장면 위에 그릴 선과 삼각형을 낸다(레벨 viewport마다, 그리는 프레임마다).
+    virtual Result<void> AppendElements(const EditorViewportView& view,
+                                        SceneViewElements& elements) noexcept;
+
+    // 모드의 명령 목록이다. viewport와 Modes 패널이 자기 목록보다 먼저 키를 준다. 없으면 null이다.
+    virtual SharedPtr<const ui::CommandList> Commands() const noexcept;
+
+    // Modes 패널에 넣을 화면이 있는가다. 없으면 모드를 켜도 패널이 열리지 않는다.
+    virtual bool HasPanel() const noexcept;
+    // 화면을 만든다. 패널이 열릴 때마다 불린다. HasPanel이 참이면 반드시 덮어쓴다(기본은
+    // Unsupported).
+    virtual Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context) noexcept;
+};
+
+} // namespace rocks::editor

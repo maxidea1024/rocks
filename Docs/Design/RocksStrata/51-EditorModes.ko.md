@@ -45,7 +45,7 @@
 
 - **STD330 자리와 소유.** 모드의 틀(`EditorMode`, `EditorModeDesc`, `EditorModeManager`)은 `EditorViewport` 모듈의 `Modes` 폴더에 둔다. 레벨 편집기를 모르므로 에셋 편집기 창도 나중에 자기 관리자 하나를 만들어 쓸 수 있다(UE도 창마다 `FEditorModeTools`가 있다). 레벨 편집기의 관리자는 `LevelEditor` 모듈 객체가 갖고, 다른 모듈은 `LevelEditorModuleApi::Modes()`로 얻는다(`SettingsEditorModuleApi`와 같은 방법).
 - **STD331 활성 모드는 하나다.** UE는 여러 모드가 함께 켜질 수 있지만 보이는 모드는 서로 배타다. Rocks는 처음부터 하나만 둔다. Selection은 관리자가 가진 기본 모드이고 `EditorMode` 객체가 없다. 그래서 모드를 등록하지 않은 편집기는 지금과 똑같이 움직인다.
-- **STD332 모드 객체의 수명.** 처음 켤 때 만들고, 등록을 뗄 때까지 보관한다. 도구에서 고른 값이 모드를 바꿔도 남는다. `Enter`가 실패하면 Selection으로 돌아가고 Error와 알림을 남긴다.
+- **STD332 모드 객체의 수명.** 처음 켤 때 만들고, 등록을 뗄 때까지 보관한다. 도구에서 고른 값이 모드를 바꿔도 남는다. `Enter`가 실패하면 Selection으로 돌아가고 Error와 알림을 남긴다. 객체를 만들지 못하면 앞 모드가 남는다.
 - **STD333 레벨이 바뀌면 Selection이다.** 레벨을 열거나 새로 만들거나 닫으면, 앞 World를 놓기 전에 활성 모드를 끝낸다. 자리는 편집 World 서비스(40.16절 4)의 `ended`다. World와 기록부가 아직 살아 있어 모드가 편집을 마무리할 수 있다. 새 레벨에서 다시 켜지 않는다(UE와 같다). 이 콜백 안에서 못 하는 일(레벨 열기, 저장, 서비스 토큰 놓기)은 모드의 `Exit`에서도 하지 않는다.
 - **STD334 Tryout 중에도 모드는 남는다.** 입력도 준다. 모드는 `EditorModeManager::CanEdit()`이 거짓이면 편집하지 않고 까닭을 자기 화면에 보인다. 모드마다 거절하는 방법이 다르므로 틀이 입력을 막지 않는다.
 - **STD335 입력은 모드가 먼저다.** 순서는 모드 → gizmo → picking → 카메라다. 모드가 받은 누름은 끌기와 뗌도 모드에 간다. 카메라를 끄는 중에는 키를 모드에 주지 않는다. UE는 이때도 주지만 지형 모드를 포함해 쓰는 곳이 없고, 비행 키(WASD)와 도구 단축키가 겹친다.
@@ -95,10 +95,10 @@ public:
     virtual void Tick(EditorViewportView&, double seconds) noexcept;
     virtual bool UsesTransformGizmo() const noexcept;                 // 기본 참
     virtual bool AllowsSelection(ObjectHandle actor) const noexcept;  // 기본 참
-    virtual EditorModeEditState CanEditCommand(EditorModeEdit) const noexcept;  // 기본 Skip
+    virtual EditorModeEditState EditCommandState(EditorModeEdit) const noexcept;  // 기본 Skip
     virtual void RunEditCommand(EditorModeEdit) noexcept;             // Process일 때만 온다
 
-    virtual Result<void> DrawElements(const EditorViewportView&, SceneViewElements&) noexcept;
+    virtual Result<void> AppendElements(const EditorViewportView&, SceneViewElements&) noexcept;
     virtual SharedPtr<const ui::CommandList> Commands() const noexcept;  // null이면 없음
     virtual bool HasPanel() const noexcept;
     virtual Result<SharedPtr<ui::Element>> MakePanel(const PanelContext&) noexcept;
@@ -116,9 +116,9 @@ class EditorModeManager {
 public:
     Result<EditorModeToken> Register(EditorModeDesc&&) noexcept;  // 빈 칸 InvalidArgument, 같은 id·명령 AlreadyExists
     usize Count() const noexcept;                 // 순서대로. 0번은 늘 Selection이다
-    EditorModeItem At(usize) const noexcept;      // id, 이름, 아이콘, 명령, 화면이 있는지
+    EditorModeItem At(usize) const noexcept;      // id, 이름, 아이콘, 명령, 켜졌는지
     Result<void> Activate(StringView id) noexcept;  // 이미 켜졌으면 아무 일도 없다. 모르는 id NotFound
-    void ActivateDefault() noexcept;
+    void LeaveForWorldEnd() noexcept;             // 편집 World가 사라지기 전에 Selection으로
     StringView ActiveId() const noexcept;
     EditorMode* Active() const noexcept;          // Selection이면 null
     void SetCanEdit(Delegate<bool()>&&) noexcept;
@@ -128,14 +128,14 @@ public:
 };
 ```
 
-- `EditorModeListener`는 `OnModesChanged`(목록)와 `OnActiveModeChanged(previous)`를 받는다.
+- `EditorModeListener`는 넷을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름과 hover를 끝낸다), `OnActiveModeChanged(previous)`, `OnModeActivationFailed`(실패 알림을 띄운다).
 - 토큰을 놓으면 그 모드가 켜져 있을 때 Selection으로 돌아간 뒤 객체를 부순다.
-- 모드의 함수 안에서 `Activate`를 불러도 된다(예: Esc로 모드 끝내기). 바꾸기는 그 함수가 끝난 뒤에 한다. `Enter`와 `Exit` 안의 `Activate`는 `Busy`다.
+- 모드의 함수 안에서 `Activate`를 불러도 된다(예: Esc로 모드 끝내기). 바꾸기는 그 함수가 끝난 뒤에 한다. 부르는 쪽은 `EditorModeCall` 범위 안에서 모드의 입력 함수를 부르고, 가장 바깥 범위가 끝날 때 마지막 요청 하나만 한다. `Enter`, `Exit`, 관찰자 알림 안의 `Activate`는 `Busy`다. 모드의 함수 안에서 자기 토큰을 놓거나 레벨을 닫으면 Fatal이다.
 - 소유 스레드(셸 UI 스레드) 전용이다.
 
 ### 51.5 입력 길
 
-`EditorViewportInteraction`에 `OnKey(const EditorViewportKey&)`를 더한다(기본은 받지 않음). `EditorViewportView::OnKeyEvent`가 비행 조작보다 먼저 부른다. 단, 카메라 단추가 눌려 있으면 부르지 않는다. 누름을 받은 키의 뗌은 늘 준다.
+`EditorViewportInteraction`에 `OnKey(const EditorViewportKey&)`를 더한다(기본은 받지 않음). `EditorViewportView::OnKeyEvent`가 비행 조작보다 먼저 부른다. 단, 카메라 단추가 눌려 있으면 부르지 않는다. 누름을 받은 키의 뗌은 늘 준다. 초점을 잃거나 hook을 떼면 그때 뗌을 준다.
 
 `LevelViewportInteraction`이 순서를 정한다.
 
@@ -200,7 +200,7 @@ public:
 |---|---|---|
 | TNR11a | `EditorViewport/Modes`(모드, 관리자, 토큰, 관찰자), `EditorViewportKey`와 키 hook, `pressure` | EditorTests `EditorModes_*`, `EditorViewportView_*` |
 | TNR11b | `LevelEditorModuleApi`, 입력 순서, Tick, 장면 표시, 편집 명령, 선택 거르기, 레벨 바뀜 | LevelEditor 시험 |
-| TNR11c | 모드 명령 셋, 창 명령 확장, 콤보, Modes 패널, 탭 이름, 배치 저장, 아이콘 `Modes/Select.svg` | 셸 self-test와 캡처 |
+| TNR11c | 모드 명령 셋, 창 명령 확장, 콤보, Modes 패널, 탭 이름, 배치 저장. Selection의 아이콘은 viewport 툴바의 `Viewport/Select`를 같이 쓴다 | 셸 self-test와 캡처 |
 
 지형 TN6a가 바로 이 위에 `TerrainEditMode`를 등록한다.
 
