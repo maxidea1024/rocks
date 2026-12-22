@@ -4637,6 +4637,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingSource::blockOnSlowLoading",
+      "id": "b354fde370c74b7a9962aea2c5f6c978",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::force2D",
+      "id": "b26da3b11926471882b9283bf7ca1b86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::location",
+      "id": "eb76ab366b2c4588ba8d379cf05ab899",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::name",
+      "id": "6513e76559ef44d1a6e8d7fc44c3338a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::priority",
+      "id": "2929dcf081884ce49bc7c69468b2d2cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::rotation",
+      "id": "15a5ad4f58aa42eda47c4fa1ed98b7e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::shapes",
+      "id": "8f8b987bba604744bcf1a48e4022a7b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::targetBehavior",
+      "id": "b1facab8dd274a2aa83afd28e2e77fb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::targetGrids",
+      "id": "4d1bd921ecae4638927f6d04bac1ce1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::targetState",
+      "id": "8d04274033c14fd9b78380d2ff1933bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSource::velocity",
+      "id": "4f2326a813db4b23811ed519c8cc2f75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::isSector",
+      "id": "67820acdd3244e1bb2f460ac9fe149e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::loadingRangeScale",
+      "id": "24396671ee78475ba9c5e7da5ba1cde6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::location",
+      "id": "cfed4f47dee04ce082863ed1f3e7aea6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::radius",
+      "id": "8e79af1743c844b4b9ef6523c515595f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::rotation",
+      "id": "7d08fee8ecee4cfb89b1872dbcd23632",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::sectorAngle",
+      "id": "12eb6cdd356b4200bd5dfdba50ee6a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingSourceShape::useGridLoadingRange",
+      "id": "0331ae58ca6e41a58dbfbbffa669ce97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TickSettings::fixedTick",
       "id": "8dc9c02164294221a66e238638a27b04",
       "aliases": [],
