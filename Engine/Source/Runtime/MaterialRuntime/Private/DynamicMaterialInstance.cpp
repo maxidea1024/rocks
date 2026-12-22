@@ -43,8 +43,11 @@ DynamicMaterialInstance::TryCreate(Span<const MaterialParameterInfo> parent, uin
         return Created::Failure(valid.Error());
     }
 
+    // 텍스처 칸 수는 Texture 파라미터 번호만 본다(SVT 번호는 SVT 번호 공간 — MaterialSystem 6.14절
+    // 2항, SVT 칸은 MS12c).
     for (const MaterialParameterInfo& parameter : parent) {
-        if (parameter.texture != NoMaterialReference && parameter.texture >= textureCount) {
+        if (parameter.type == MaterialParameterType::Texture &&
+            parameter.texture != NoMaterialReference && parameter.texture >= textureCount) {
             return Created::Failure(ErrorCode::CorruptData);
         }
     }
@@ -220,7 +223,8 @@ Result<void> DynamicMaterialInstance::SetTextureCount(uint32 count) noexcept {
     }
 
     for (const MaterialParameterInfo& parameter : parameters_) {
-        if (parameter.texture != NoMaterialReference && parameter.texture >= count) {
+        if (parameter.type == MaterialParameterType::Texture &&
+            parameter.texture != NoMaterialReference && parameter.texture >= count) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
