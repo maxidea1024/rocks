@@ -73,6 +73,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Material::referencedSparseVolumeTextures",
+      "id": "c0ff286adfe0401f873ccc4df85263cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Material::referencedTextures",
       "id": "316cb610ffa04504afe319ec6241b51e",
       "aliases": [],
@@ -355,6 +362,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::layerCollections",
       "id": "4425687395b04ef08bdedf4853a350fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::layerSparseVolumeTextures",
+      "id": "3f7c44b182ef44aeadb926935f1cc8ca",
       "aliases": [],
       "retired": false
     },
@@ -759,6 +773,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeTextureParameterOverride::key",
+      "id": "ec8f392ca1834839aa535df71310551b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureParameterOverride::value",
+      "id": "0692d0f6174b466c8e4a068d2804f138",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SubsurfaceProfile::settings",
       "id": "02b3169ad91b40e0b0d4d1fbf167aaa4",
       "aliases": [],
@@ -901,6 +929,13 @@
       "kind": "type",
       "name": "rocks::ParameterCollection",
       "id": "f2044d950d68439386fb082d74660057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureParameterOverride",
+      "id": "66bc6df02ee747e98cda5fac1e812555",
       "aliases": [],
       "retired": false
     },
