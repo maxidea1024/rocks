@@ -61,7 +61,7 @@ struct Case {
     Scene scene;
     int32 quality;
     int32 directions;
-    // 가장 긴 흐림(화면 폭의 %)이다. 약 52%보다 길면 그리기로 넓힌다.
+    // 가장 긴 흐림(화면 폭의 %)이다. 색 폭의 절반에 곱해 타일 셋을 넘으면 그리기로 넓힌다.
     float max;
     bool separable;
     bool halfRes;
@@ -83,7 +83,7 @@ constexpr Case Cases[] = {{"one direction", Scene::Moving, 4, 1, 40.0f, false, t
                            true, false, IntVec2(0, 0)},
                           {"two directions, long blur, separable, alpha", Scene::Moving, 2, 2,
                            100.0f, true, true, false, true, true, false, IntVec2(4, 6)},
-                          {"upsampled color without camera motion", Scene::Moving, 4, 1, 40.0f,
+                          {"upsampled color without camera motion", Scene::Moving, 4, 1, 30.0f,
                            false, true, true, false, false, false, IntVec2(0, 0)},
                           {"orthographic, lowest quality", Scene::Moving, 1, 1, 40.0f, false, true,
                            false, false, true, true, IntVec2(0, 0)},
@@ -526,7 +526,10 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
     view.motionBlurSettings.halfResGather = entry.halfRes;
     view.cameraMotionBlur = entry.cameraMotion;
     const render::MotionBlurPlan plan = render::PlanMotionBlur(view, VelocitySize, colorSize, 1.0f);
-    Check(plan.scatter == (entry.max > 60.0f), "long blur is spread by drawing tiles");
+    const float blurTiles = entry.max * 0.01f * 0.5f * static_cast<float>(colorSize.x) /
+                            static_cast<float>(render::MotionBlurTileSize);
+    Check(plan.scatter == (blurTiles > static_cast<float>(render::MotionBlurGatherTiles)),
+          "long blur is spread by drawing tiles");
     Outputs out(allocator);
     if (!BuildSurfaces(entry, out) || !BuildColor(entry, colorSize, out)) {
         Check(false, "the motion blur case fits in memory");

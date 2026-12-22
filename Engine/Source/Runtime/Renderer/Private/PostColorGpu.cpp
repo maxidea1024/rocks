@@ -252,7 +252,7 @@ Result<void> OpenPostColor(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(combine.Error());
     }
 
-    const shader::ShaderParameterLayout acesLayout =
+    const shader::ShaderParameterLayout& acesLayout =
         shader::ShaderParameterLayoutOf<AcesOutputLutParameters>();
     auto aces1 =
         OpenPass(allocator, shaders, AcesOutputLut1ComputeType, 0, acesLayout, AcesBindingNames());

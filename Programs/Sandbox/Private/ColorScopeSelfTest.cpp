@@ -91,13 +91,16 @@ struct Context {
     Allocator& allocator;
     render::ShaderSet& set;
     Images& images;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
+    render::ColorScopeShaders scopes{};
 };
 
 bool AddScopes(void* user, render::RenderGraph& graph, render::PipelineCache& cache,
                post_test::Captures& captures) noexcept {
     Context& context = *static_cast<Context*>(user);
     const IntVec2 size = context.images.color.Size();
-    render::ColorScopeShaders opened;
+    render::ColorScopeShaders& opened = context.scopes;
     render::ColorScopeInputs inputs;
     inputs.layout = render::MakeColorScopeLayout(size);
     if (!post_test::Upload(graph, context.allocator, context.images.color, "ColorScopeTestColor",
@@ -118,14 +121,19 @@ void Compare(const Context& context) noexcept {
     const Images& images = context.images;
     const IntVec2 size = images.color.Size();
     color_scope_test::Reference reference(context.allocator);
-    if (!reference.Count(images.color, render::MakeColorScopeLayout(size))) {
+    const render::ColorScopeLayout layout = render::MakeColorScopeLayout(size);
+    if (!reference.Count(images.color, layout)) {
         Check(false, "the reference fits in memory");
         return;
     }
 
     uint32 mismatches = 0;
     uint32 outside = 0;
-    uint32 drawn = 0;
+    // parade, vector scope, histogram 자리에 그린 밝은 픽셀 수다.
+    const IntVec2 scopeMin[3] = {layout.paradeMin, layout.vectorMin, layout.histogramMin};
+    const IntVec2 scopeSize[3] = {
+        layout.paradeSize, {layout.vectorSize, layout.vectorSize}, layout.histogramSize};
+    uint32 drawn[3] = {};
     float worst = 0.0f;
     for (int32 y = 0; y < size.y; ++y) {
         for (int32 x = 0; x < size.x; ++x) {
@@ -142,7 +150,14 @@ void Compare(const Context& context) noexcept {
             worst = math::Max(worst, difference);
             mismatches += differs ? 1u : 0u;
             outside += differs && !covered ? 1u : 0u;
-            drawn += covered && expected[0] + expected[1] + expected[2] > 0.1f ? 1u : 0u;
+            const bool bright = covered && expected[0] + expected[1] + expected[2] > 0.1f;
+            for (uint32 scope = 0; bright && scope < 3; ++scope) {
+                const IntVec2 at = IntVec2(x, y) - scopeMin[scope];
+                drawn[scope] +=
+                    at.x >= 0 && at.y >= 0 && at.x < scopeSize[scope].x && at.y < scopeSize[scope].y
+                        ? 1u
+                        : 0u;
+            }
         }
     }
 
@@ -154,7 +169,9 @@ void Compare(const Context& context) noexcept {
     Check(outside == 0, "the scene color is unchanged outside the scopes");
     Check(mismatches <= static_cast<uint32>(total * AllowedMismatch),
           "the scopes match the CPU reference");
-    Check(drawn > total / 50 && reference.LargestVectorCount() > total / 4,
+    constexpr uint32 LeastDrawn = 32;
+    Check(drawn[0] >= LeastDrawn && drawn[1] >= LeastDrawn && drawn[2] >= LeastDrawn &&
+              reference.LargestVectorCount() > total / 4,
           "the case draws all three scopes");
 }
 
@@ -198,7 +215,7 @@ bool AddChain(void* user, render::RenderGraph& graph, render::PipelineCache& cac
     const IntVec2 outputSize =
         context.entry.upscale ? IntVec2(ChainSize.x * 3 / 2, ChainSize.y * 3 / 2) : ChainSize;
     render::GraphTexture scene;
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.pass.chain;
     graphics::TextureDesc display;
     display.width = static_cast<uint32>(outputSize.x);
     display.height = static_cast<uint32>(outputSize.y);

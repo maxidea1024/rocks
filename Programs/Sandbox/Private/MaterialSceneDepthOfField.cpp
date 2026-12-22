@@ -15,9 +15,12 @@ constexpr double FocusDistance = 250.0;
 constexpr float SceneFstop = 0.05f;
 constexpr float SceneMaxRadius = 0.05f;
 
+// 가까운 불투명 상자는 옆면(깊이 68–84)까지 43열 왼쪽에 있다. 가까운 반투명 상자를 읽는
+// 자리(62–66열)가 번짐 반경(폭의 5% = 9.6픽셀, 5각 조리개 꼭짓점은 11픽셀) 밖이어야 뒤 배경이 검은
+// 하늘 그대로다.
 const DepthOfFieldSceneBox SceneBoxes[DepthOfFieldSceneBoxCount] = {
     {"focus", Vec3d(FocusDistance, 0.0, 0.0), 50.0, false, false},
-    {"near", Vec3d(68.0, -45.0, 0.0), 12.0, false, true},
+    {"near", Vec3d(68.0, -54.0, 0.0), 8.0, false, true},
     {"far", Vec3d(1300.0, 520.0, 0.0), 130.0, false, true},
     {"near translucent", Vec3d(68.0, -22.4, 0.0), 6.1, true, false},
     {"far translucent", Vec3d(1300.0, 950.0, 0.0), 130.0, true, true}};

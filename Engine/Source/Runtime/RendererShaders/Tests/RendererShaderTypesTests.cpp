@@ -966,7 +966,10 @@ TEST(RendererShaders_MaterialFilterTable) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {
                     for (const MaterialCapabilityTier tier : tiers) {
-                        for (uint32 flags = 0; flags < 64; ++flags) {
+                        // Surface가 아닌 영역은 flags와 무관하게 메시 pass 타입이 없으므로 두 끝만
+                        // 본다.
+                        const uint32 flagStep = domain == MaterialDomain::Surface ? 1u : 63u;
+                        for (uint32 flags = 0; flags < 64; flags += flagStep) {
                             MaterialShaderTraits traits(manager_test::TestAllocator());
                             traits.domain = domain;
                             traits.blendMode = blend;
@@ -1102,21 +1105,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
                                                                         facts));
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), skinnedMesh, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), morphMesh, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), clothMesh, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), terrain, 0,
-                                                                       facts) ==
-                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts));
+                                                                       facts) == opaque);
                             ++checked;
                         }
                     }
@@ -1125,7 +1120,8 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 10u * 3u * 32u);
+    // 형식 5 × 블렌드 4 × 모델 10 × 등급 3 × (Surface의 flags 64 + 나머지 두 영역의 flags 2씩)이다.
+    CHECK(checked == 5u * 4u * 10u * 3u * (64u + 2u * 2u));
     // 형식 조건의 두 갈래가 모두 테이블에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
     CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
           formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);

@@ -50,10 +50,12 @@ Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, 
     }
 
     GraphPassAccesses accesses(graph);
+    const char* reason = "";
     if (auto collected = CollectGraphPassAccesses(accesses, GraphPassKind::Compute,
                                                   shader::ShaderParameterLayoutOf<Parameters>(),
-                                                  parameters, &resourceMap);
+                                                  parameters, &resourceMap, &reason);
         !collected) {
+        Log::Error(LogRenderer, "Renderer {Pass} parameters are not valid: {Reason}", what, reason);
         return collected;
     }
 
@@ -107,7 +109,13 @@ Result<void> AddComputeParametersPass(RenderGraph& graph, PipelineCache& cache, 
 
             commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
         });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    if (!added) {
+        Log::Error(LogRenderer, "Renderer {Pass} pass could not be added: {Error}", what,
+                   graph.LastError());
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::render

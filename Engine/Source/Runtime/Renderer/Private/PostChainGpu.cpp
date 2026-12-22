@@ -3249,7 +3249,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         const graphics::ScissorRect hdrScissor = StageScissor(pixelsTarget);
         auto hdrPass = graph.AddFullscreenPass(
             VisualizeHdrPassName, GraphPassFlags::None, hdrAccesses, cache,
-            opened.visualizeHdrRequest, [=](GraphPassContext& pass) noexcept {
+            WithColorFormat(opened.visualizeHdrRequest, pixelsTarget.format),
+            [=](GraphPassContext& pass) noexcept {
                 graphics::CommandContext& commands = pass.Commands();
                 commands.SetViewport(hdrViewport);
                 commands.SetScissor(hdrScissor);

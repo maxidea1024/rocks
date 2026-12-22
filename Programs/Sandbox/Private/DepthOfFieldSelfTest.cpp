@@ -801,12 +801,16 @@ void CompareDilate(const Outputs& out, const render::DepthOfFieldPlan& plan,
 
     CompareTiles(out.dilatedForeground, out.dilatedBackground, current.Data(), count,
                  "the dilated CoC tiles equal the CPU reference");
+    // 전경 흐림이 없는 경우(초점이 맞은 벽 — CompareSetup이 확인한다)에는 넓어지는 타일도 없다.
+    bool foreground = false;
     uint32 widened = 0;
     for (usize index = 0; index < tiles; ++index) {
+        foreground = foreground || flattened[index].foregroundMin < -1.0;
         widened += current[index].foregroundMin < flattened[index].foregroundMin ? 1u : 0u;
     }
 
-    Check(widened > 0, "the dilation carries foreground blur into neighboring tiles");
+    Check((widened > 0) == foreground,
+          "the dilation carries foreground blur into neighboring tiles only when there is any");
 }
 
 // 입력의 픽셀 넷(origin부터, 사각형 안으로 자름)을 CoC에 맞춰 하나로 줄인 참조다.

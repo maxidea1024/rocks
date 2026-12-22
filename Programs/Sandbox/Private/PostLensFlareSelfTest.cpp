@@ -78,6 +78,8 @@ struct Context {
     const render::PostSettings& settings;
     Images& images;
     bool flares = false;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
 };
 
 // 어두운 바탕에 크기와 색이 다른 밝은 점 넷이다. 하나는 화면 모서리에 있다.
@@ -183,7 +185,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
                post_test::Captures& captures) noexcept {
     Context& context = *static_cast<Context*>(user);
     Images& images = context.images;
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.chain;
     render::PostChainInputs inputs;
     inputs.sceneColorExtent = RenderSize;
     inputs.renderSize = RenderSize;

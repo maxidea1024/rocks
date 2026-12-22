@@ -34,6 +34,7 @@ graphics::PipelineBindingNames BinBindingNames() noexcept {
 
 graphics::PipelineBindingNames DrawBindingNames() noexcept {
     graphics::PipelineBindingNames names;
+    names.bufferViews[0] = "scopeDrawCounts";
     names.writableTextures[0] = "scopeDrawTarget";
     return names;
 }

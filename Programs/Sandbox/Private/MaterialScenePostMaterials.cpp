@@ -207,7 +207,7 @@ render::ViewDesc MakePostMaterialSceneView(PostMaterialSceneView kind,
     }
 
     if (kind == PostMaterialSceneView::Velocity) {
-        view.post.exposureBias = 3.0f;
+        view.post.exposureBias = 1.5f;
     }
 
     if (kind == PostMaterialSceneView::PreExposed) {

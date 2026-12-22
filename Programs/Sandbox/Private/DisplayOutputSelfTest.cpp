@@ -106,6 +106,8 @@ struct Context {
     Image& display;
     IntVec2 outputSize;
     int32 lutSize = 0;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
 };
 
 double PatchValue(int32 column, int32 row, uint32 channel) noexcept {
@@ -154,7 +156,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     desc.format = render::DisplayOutputFormat(output);
     desc.usage = graphics::TextureUsage::RenderTarget;
     auto display = graph.CreateTexture(desc, "DisplayOutputTestDisplay");
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.chain;
     render::PostChainInputs inputs;
     if (!display ||
         !post_test::Upload(graph, context.allocator, context.scene, "DisplayOutputTestScene",

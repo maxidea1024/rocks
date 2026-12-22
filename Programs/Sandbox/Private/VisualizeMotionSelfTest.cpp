@@ -167,6 +167,9 @@ struct Context {
     const render::MotionBlurVisualization& visualization;
     IntVec2 size;
     Images& images;
+    // 그래프 실행이 자원 지도를 읽으므로 실행이 끝날 때까지 여기 둔다.
+    render::PostChainShaders chain{};
+    render::VisualizeMotionShaders motion{};
 };
 
 render::GraphTexture CreateTarget(render::RenderGraph& graph, IntVec2 size,
@@ -208,7 +211,7 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     Context& context = *static_cast<Context*>(user);
     Uploaded uploaded;
     render::VisualizeReprojectionInputs inputs;
-    render::VisualizeMotionShaders opened;
+    render::VisualizeMotionShaders& opened = context.motion;
     if (!UploadSource(context, graph, uploaded) ||
         !post_test::Upload(graph, context.allocator, context.images.color,
                            "VisualizeMotionTestColor", inputs.color) ||
@@ -360,7 +363,7 @@ bool AddChain(void* user, render::RenderGraph& graph, render::PipelineCache& cac
     Images& images = context.pass.images;
     Uploaded uploaded;
     render::GraphTexture scene;
-    render::PostChainShaders post;
+    render::PostChainShaders& post = context.pass.chain;
     if (!UploadSource(context.pass, graph, uploaded) ||
         !post_test::Upload(graph, context.pass.allocator, images.scene, "VisualizeMotionTestScene",
                            scene) ||

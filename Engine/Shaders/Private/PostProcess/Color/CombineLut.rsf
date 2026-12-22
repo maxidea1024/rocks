@@ -149,6 +149,9 @@ void CombineLutCompute(uint3 id : SV_DispatchThreadID) {
         const float4 range = ColorLutValue(ColorLutGradeRange);
         if (range.w > 0.5) {
             colorAP1 = ApplyColorGrades(colorAP1, LoadColorGrade(0), LoadColorGrade(1), LoadColorGrade(2), range.xyz);
+        } else {
+            // 기본값인 색 보정도 음수를 0으로 자른다(UE ColorCorrectAll). 흰색 균형을 걸면 AP1 밖 색이 생긴다.
+            colorAP1 = max(colorAP1, 0.0);
         }
 
         const float4 outputValues = ColorLutValue(ColorLutOutput);

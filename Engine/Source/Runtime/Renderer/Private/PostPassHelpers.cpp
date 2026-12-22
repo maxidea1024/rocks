@@ -104,6 +104,7 @@ Result<GraphTexture> AddEmptyTexture(RenderGraph& graph, uint32 width, graphics:
     graphics::TextureDesc desc;
     desc.dimension = dimension;
     desc.width = width;
+    desc.height = 1;
     desc.format = format;
     desc.usage = graphics::TextureUsage::Storage;
     auto texture = graph.CreateTexture(desc, name);
