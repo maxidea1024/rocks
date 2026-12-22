@@ -1,6 +1,6 @@
 # Rocks Strata — 49. 고친 에셋을 화면에 다시 보이기(AP3a 상세 설계)
 
-개정 1(2026-12-23). [48장](48-AssetPreview.ko.md) 48.5절 1항의 상세 설계다. AssetManager가 새 판을 로드하는 계약은 [AssetSystem 22.9절](../AssetSystem/22-EditorPackageSource/22.9-RefreshAssets.ko.md)이다. 이 장은 렌더 캐시·장면 연결·컴포넌트가 새 판으로 옮기는 규칙과 셸이 부르는 때를 정한다. 머티리얼 교체는 [MaterialSystem 11.5절](../MaterialSystem/11-CompilePreviewReload.ko.md)의 교체 규칙(프레임 경계에서 한 묶음, 옛 것은 GPU가 끝난 뒤 회수)을 따른다.
+개정 2(2026-12-23 — AP3a2 구현 맞춤). [48장](48-AssetPreview.ko.md) 48.5절 1항의 상세 설계다. AssetManager가 새 판을 로드하는 계약은 [AssetSystem 22.9절](../AssetSystem/22-EditorPackageSource/22.9-RefreshAssets.ko.md)이다. 이 장은 렌더 캐시·장면 연결·컴포넌트가 새 판으로 옮기는 규칙과 셸이 부르는 때를 정한다. 머티리얼 교체는 [MaterialSystem 11.5절](../MaterialSystem/11-CompilePreviewReload.ko.md)의 교체 규칙(프레임 경계에서 한 묶음, 옛 것은 GPU가 끝난 뒤 회수)을 따른다.
 
 ## 49. 고친 에셋을 화면에 다시 보이기
 
@@ -21,7 +21,7 @@
 
 - **STD310 바꾸는 자리는 하나다.** 모든 판 바꾸기는 `RenderSceneConnection::BuildFrame` 시작에서 한다. 한 packet 안에서 옛 판과 새 판이 섞이지 않는다.
 - **STD311 옛 판은 새 판이 준비될 때까지 그린다.** 캐시 항목은 `다음 판`을 옆에 준비한다. 다음 판이 Ready가 되기 전까지 `Find`는 옛 판을 준다. 물체가 사라지거나 기본 머티리얼로 보이는 프레임이 없다.
-- **STD312 다음 판이 실패하면 옛 판을 그대로 둔다.** Error 한 줄을 남긴다. 다시 저장하면 다시 시도한다.
+- **STD312 다음 판이 실패하면 옛 판을 그대로 둔다.** Error 한 줄을 남긴다. 그 에셋이나 다른 에셋을 다시 저장하면 다시 시도한다(49.3절 1항).
 - **STD313 머티리얼은 id를 지키고 내용을 바꾼다.** 렌더러에 `materialReplaces`를 더한다. id를 쥔 다섯 곳을 고치지 않아도 된다. 추가와 같은 검증을 하고, 사용자 수와 id는 그대로 두며 revision을 올린다. GPU 자원은 이미 revision으로 다시 만들어진다.
 - **STD314 메시는 새 id로 바꾼다.** section 수와 경계가 달라질 수 있어 인스턴스를 다시 만들어야 한다(UE와 같다). 같은 packet에 옛 인스턴스 제거와 새 인스턴스 추가를 싣는다.
 - **STD315 텍스처는 새 handle로 바꾼다.** 텍스처를 쥔 머티리얼은 표를 다시 만들어 STD313으로 바꾼다. 광원은 값을 다시 보내고, 시각화 sprite는 프레임마다 찾으므로 저절로 바뀐다. UE처럼 handle 안의 텍스처를 바꾸지 않는 까닭은 lane이 handle과 GPU 자원을 일대일로 다루고, bindless 색인·대기 상태가 handle에 묶여 있어서다.
@@ -29,20 +29,22 @@
 
 ### 49.3 캐시
 
-네 캐시가 같은 규칙이다. 항목(`Entry`)에 판 번호 `revision`과 `UniquePtr<Next>`를 더한다.
+텍스처·SVT·머티리얼 캐시가 같은 규칙이다(메시는 49.5절). 한 판의 자원(티켓·lease·표시 값·사본)을 `Version`으로 묶고, 항목은 `current`와 `UniquePtr<Version> next`, 마지막으로 요청한 판 `AssetVersionWatch`를 갖는다. 아래의 `Next`는 이 `next`다.
 
-1. **알아채기.** `Update()`가 항목마다 `AssetManager::AssetRevision(id)`를 자기 `revision`과 비교한다. 다르면 `Next`를 만들고 새 티켓을 요청한다. 이미 `Next`가 있고 판 번호가 또 올랐으면 그 `Next`를 버리고 다시 만든다.
+1. **알아채기.** `Update()`가 항목마다 `AssetVersionWatch::NeedsRequest`를 본다. 판 번호(`AssetManager::AssetRevision`)가 요청 때와 다르면 `Next`를 만들고 새 티켓을 요청한다. 이미 `Next`가 있고 판 번호가 또 올랐으면 그 `Next`를 버리고 다시 만든다.
    - `Loading` 항목(아직 첫 판이 없음)도 같은 길이다. 첫 판과 `Next`가 함께 준비되고, 먼저 준비된 첫 판을 보인다.
-   - `Failed` 항목은 옛 판이 없으므로 `Next`가 준비되면 바로 그것이 된다. 고친 에셋이 다시 저장되면 살아난다.
-2. **준비.** `Next`는 지금 항목과 같은 단계(로드 → 올리기 → Ready)를 자기 자원으로 밟는다. 텍스처·메시는 `Uploading`이 아니라 lane의 `ResourceReady` 통지까지 기다린다. 첫 로드와 달리 이미 보이는 것이 있어서다.
-3. **바꾸기.** `PublishNext()`: Ready인 `Next`를 항목으로 옮기고 옛 자원을 `retired` 목록에 넣은 뒤, 바뀐 id를 돌려준다. 장면 연결만 부른다.
+   - `Failed` 항목도 같은 길로 살아난다. 첫 판이 실패했어도 `Next`가 준비되면 그것이 된다.
+   - **실패한 뒤에는 판 번호만으로 다시 시도할 때를 알 수 없다.** 로드에 실패한 에셋은 상주하지 않아 다시 저장해도 `AssetRevision`이 오르지 않는다. 까닭이 의존 에셋일 수도 있다(텍스처가 깨지면 그것을 쓰는 머티리얼의 새 판도 로드하지 못하고, 고치는 저장은 텍스처만 가리킨다). 그래서 마지막 요청이 실패로 끝난 항목은 `AssetManager::CompletedRefreshes()`가 요청 때와 다르면 다시 요청한다. 셰이더 판정이 버린 `Next`는 그 머티리얼이 상주하므로 판 번호로 다시 시도한다.
+2. **준비.** `Next`는 지금 항목과 같은 단계(로드 → 올리기 → Ready)를 자기 자원으로 밟는다. 텍스처는 `Uploading`이 아니라 lane의 `ResourceReady` 통지까지 기다린다. 첫 로드와 달리 이미 보이는 것이 있어서다.
+3. **바꾸기.** `PublishNext()`: Ready인 `Next`를 항목으로 옮기고 옛 자원을 `retired` 줄에 넣은 뒤, 바뀐 id를 돌려준다. 실패한 `Next`는 티켓 callback 안에서 지우지 않고 다음 `Update()`가 지운다. 장면 연결만 부른다.
 4. **놓기.** `ReleaseRetired(count)`: 연결이 packet 수락 뒤 lane 마커가 도달했을 때 부른다. handle을 Retire하고 lease를 놓는다. 머티리얼은 텍스처 사용자도 놓는다.
 
 머티리얼 캐시의 추가 규칙:
 
 - 텍스처 표가 가리키는 텍스처가 `PublishNext`로 바뀌면, 머티리얼은 새로 로드하지 않고 desc의 텍스처 칸만 새 handle로 다시 채운다. 바뀐 머티리얼로 알린다.
-- 텍스처를 저장하면 AssetManager가 그 텍스처를 가리키는 머티리얼도 지난 판으로 만든다(22.9절 EPS13). 두 판이 같은 프레임에 준비되지 않아도 된다. 텍스처가 먼저면 위 규칙으로 바로 보이고, 머티리얼이 나중에 새 판으로 바뀔 때는 겉모습이 같다.
-- `Next` 머티리얼은 텍스처를 캐시에서 잡는다. 그 텍스처 항목이 아직 옛 판을 주고 있으면 옛 handle로 채우고, 텍스처가 바뀔 때 위 규칙이 고친다.
+- 바뀐 텍스처의 차원이 다르면(2D → 배열) 그 칸을 비우고 Warning을 남긴다. 옛 셰이더는 옛 차원으로 읽는다. 머티리얼의 새 판이 오면 새 handle로 그린다.
+- 텍스처를 저장하면 AssetManager가 그 텍스처를 가리키는 머티리얼도 지난 판으로 만든다(22.9절 EPS13). 텍스처가 먼저 바뀌어 위 규칙으로 보이고, 머티리얼은 그다음에 바뀐다.
+- `Next` 머티리얼은 쓰는 텍스처가 새 판을 준비하는 동안(`TextureRenderInfo::refreshing`) Ready가 되지 않는다. 새 셰이더가 옛 차원의 텍스처를 읽는 프레임이 없다. 처음 보이는 머티리얼은 기다리지 않고 그 칸을 비워 두었다가 텍스처가 바뀔 때 채운다. 연결이 첫 머티리얼을 기다리므로 여기서 막으면 화면 전체가 멈춘다.
 
 ### 49.4 장면 연결과 렌더러
 
@@ -51,17 +53,19 @@
 1. 텍스처 → SVT → 머티리얼 → 메시 순으로 `PublishNext()`를 부른다.
 2. 머티리얼은 셰이더 묶음 판정(`JudgeRenderSceneShaderReadiness`와 같은 규칙, 대상만 그 desc)이 `Ready`나 `NotSource`일 때만 바꾼다. 실패 갈래면 그 `Next`를 버리고 STD312를 따른다. 판정 함수는 이름을 `JudgeMaterialShaderReadiness`로 바꿔 함께 쓴다.
 3. 바뀐 머티리얼이 렌더러에 있으면(`added`) `replaceNeeded`를 세운다. 없으면 보통 추가가 새 desc를 싣는다.
-   - profile·SVT 사용자는 새 desc로 새로 잡고, 옛 것은 새 것을 잡은 다음 놓는다. 같은 profile이 0이 되는 순간이 없다.
+   - profile·SVT 사용자는 새 desc로 새로 잡고, 옛 것은 새 것을 잡은 다음 놓는다. 같은 profile이 0이 되는 순간이 없다. 이미 있는 profile은 새 값을 `subsurfaceProfileUpdates`로 보낸다.
+   - SVT의 새 판은 렌더러 id도 새로 받는다. 옛 id의 제거를 놓기 줄에 넣고, 쓰는 머티리얼을 다시 싣는다. 아직 추가하지 않은 SVT면 id를 그대로 쓴다.
    - `replaceNeeded`인 머티리얼은 packet의 `materialReplaces`에 싣는다. 수락되면 지우고, 거부되면 다음 packet에 다시 싣는다.
 4. 바뀐 메시의 프리미티브는 월드가 다시 시작한다(49.5절).
 5. 바뀐 텍스처를 쓰는 광원에 `valuesDirty`를 세운다. sky는 장면 sky도 다시 보낸다.
-6. 이번에 나온 옛 자원은 `Retiring` 항목 하나(`Superseded`)로 묶어, 이 packet이 수락된 뒤 단 마커가 도달하면 `ReleaseRetired`를 부른다. 옛 메시 id의 제거는 기존 `Unuse` 길이 싣는다.
+6. 이번에 나온 옛 자원은 `Retiring` 항목 하나(`Superseded`)로 묶어, 마커가 도달하면 `ReleaseRetired`를 부른다. 마커는 옛 자원을 가리키는 것이 남지 않은 다음에 단다: 싣지 못한 머티리얼 replace가 없고, 값을 다시 보내야 하는 광원이 남은 월드가 없을 때다. profile·SVT 제거도 replace가 남아 있으면 미룬다(렌더러가 `Busy`로 거부한다). 옛 메시 id의 제거는 기존 `Unuse` 길이 싣는다.
+7. 월드가 하나도 없어도(텍스처 편집기 창만 떠 있을 때) `HasReadyRefresh()`가 참이면 셸이 연결의 프레임을 만든다. replace가 있으면 살림 packet에 싣고, 텍스처만 바뀌었으면 packet 없이 다음 마커에서 놓는다.
 
 렌더러:
 
 - `SceneChangeList::materialReplaces`(`RenderMaterialAdd`와 같은 꼴)는 `materialAdds` 다음, `materialUpdates` 앞에 적용한다.
 - `RenderMaterialTable::Replace(id, desc)`: 없는 id `StaleHandle`, 나머지 검증은 `Add`와 같다. 실패하면 행이 그대로다. 성공하면 revision을 1 올리고 바뀐 목록에 넣어, 장면·지형이 section 판정을 다시 한다.
-- 레이트레이싱·Lumen 카드처럼 머티리얼 revision을 따로 기억하는 자리가 새 판을 보는지 확인하고, 빠진 곳이 있으면 같은 단계에서 고친다.
+- 머티리얼 revision을 기억하는 자리는 둘이고 모두 새 판을 본다. GPU 자원(`RendererGpu::PrepareMaterial`)은 쓸 때마다 행의 revision과 비교하므로 decal·광원 함수·구름·이종 볼륨·안개 voxel화도 다시 만든다. 그림자 캐시는 렌더러 전체의 `MaterialRevision()`으로 버린다. 지형은 머티리얼을 프레임마다 고르고 기억한 값은 로그에만 쓴다.
 
 ### 49.5 메시와 컴포넌트
 
@@ -116,4 +120,5 @@ AP3a2는 렌더러 파일을 고치므로 push 뒤 렌더 세션에 알린다.
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 2 | 2026-12-23 | AP3a2 구현 맞춤: 실패 뒤 다시 시도(`AssetVersionWatch`·`CompletedRefreshes`), 텍스처 차원 변경과 새 판의 텍스처 대기, SVT 새 id, profile 값 갱신, 마커를 다는 조건, 월드 없는 프레임, revision을 기억하는 자리 확인 |
 | 1 | 2026-12-23 | 설계: 사실, STD310–STD316, 캐시·연결·메시·셸 규칙, 시험, AP3a1–AP3a4 |
