@@ -118,8 +118,9 @@
 
 ### 15.3 개정 기록
 
-- 개정 43(2026-12-22): IG4a3a 구현 — `BakeMaterialSupply`와 값 출처 테이블, 칸마다 다른 문맥 값의 `perLane` 표시(IR 빈도는 그대로, 평가기가 칸을 넓힌다), 자리 검사 `SetPlace`, 크기 0 축·길이 0 법선의 고정값, 더한 파일 목록
+- 개정 45(2026-12-22): IG4a3b 구현 — 공용 linker·override 적용·컬렉션 펼치기의 실제 모양, 조합마다의 값 `BakeMaterialValues`(텍스처 slot 포함), IGN021 순서, 레이어 scope 시험은 쿠킹 시험이 맡음
 - 개정 44(2026-12-22): IG4a3a 리뷰 반영 — 라이트맵 UV 채널이 없는 메시의 격자 묶음 거부와 정점 묶음 규칙, 역이 없는 인스턴스 행렬의 고정값, 넓은 칸 설명을 `perLane`까지 맞춤, 시험 보충(출처 개수·상수 전부·Double → Float 통과·넓은 조건 `Branch`·정점 단계 격자 위치)
+- 개정 43(2026-12-22): IG4a3a 구현 — `BakeMaterialSupply`와 값 출처 테이블, 칸마다 다른 문맥 값의 `perLane` 표시(IR 빈도는 그대로, 평가기가 칸을 넓힌다), 자리 검사 `SetPlace`, 크기 0 축·길이 0 법선의 고정값, 더한 파일 목록
 - 개정 42(2026-12-22): IG4a3 세부 리뷰 반영 — 파라미터 표·연결을 쿠킹과 같은 공용 클래스로(IGD55 — 에디터 패키지에는 쿠킹 표가 없다), 하위 단계 IG4a3c 분리, 지금 자리는 quad 16개 배열, `TwoSidedSign` 상수 1, `Evaluator` 출처, 정점 단계 격자 위치, `ObjectPosition` = world bounds 중심, 접선 기저는 행 정규화·보간 뒤 정규화 없음, profile 상태는 조합마다(IGD53), Uniform 오차 줄 둘, WARP profile 행 37, 묶음 조립(14.9.5절)
 - 개정 41(2026-12-20): IG4a3 세부 — 하위 단계 IG4a3a(공급 뼈대·문맥 값 굽기 값)·IG4a3b(파라미터·컬렉션·profile·Uniform 대조·WARP 경우 셋), `BakeMaterialSupply`와 빌린 자료 넷, 칸 값 보간, 값 출처 테이블(247칸), 정본은 런타임 pass 공급 식(`MaterialPassSupply.rsh`), 격자 값, 컬렉션 펼치기 공용 함수(IGD54), profile 행 0 근사(IGD53)
 - 개정 40(2026-12-20): IG4a2c 구현(9878de170)과 리뷰 반영 — 더한 파일(입력·오차·IR 조립 도우미·덮기·분류 차이), unity용 파일별 namespace 이름, 행렬은 문맥 값으로만, 분류 차이 목록(처음 빈 목록), Noise `UnusedRepeat` 64, Double 채우기 둘, Double 담기 A는 결과에 가장 가까운 tile 배수(비교·`Select`로 고름), Double 오차는 `Multiply`·`Divide`만 (b)·나머지 0, `Reciprocal`은 나누기 줄, Noise LUT 3D 절대 오차 줄, 원문 생성 실패 진단, 덮기 테이블 위치 `BakeMaterialWarpCoverage.cpp`·정수 덮기 범위

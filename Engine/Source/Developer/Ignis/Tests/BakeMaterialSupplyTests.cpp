@@ -114,7 +114,7 @@ TEST(BakeMaterialSupply_ConstantValues) {
         {"TwoSidedSign", 1, {1.0f, 0.0f, 0.0f, 0.0f}},
     };
     SupplyFixture f;
-    BakeMaterialSupply supply(f.table, f.view);
+    BakeMaterialSupply supply(f.table, f.values, f.view);
     REQUIRE(supply.SetPlace(f.GridPlace()).IsOk());
     for (const Expected& item : expected) {
         CHECK(RuleOf(item.name).source == BakeContextSource::Constant);
@@ -132,7 +132,7 @@ TEST(BakeMaterialSupply_ConstantValues) {
 // 상수·통과·형별 기본값.
 TEST(BakeMaterialSupply_ConstantsAndDefaults) {
     SupplyFixture f;
-    BakeMaterialSupply supply(f.table, f.view);
+    BakeMaterialSupply supply(f.table, f.values, f.view);
     REQUIRE(supply.SetPlace(f.GridPlace()).IsOk());
     const BakeMaterialBatch batch = f.Grid();
 
@@ -448,7 +448,7 @@ TEST(BakeMaterialSupply_View) {
 // 재질 공간: 캔버스 꼭짓점 UV와 격자 위치, 막는 값.
 TEST(BakeMaterialSupply_MaterialSpace) {
     SupplyFixture f;
-    BakeMaterialSupply supply(f.table, f.view);
+    BakeMaterialSupply supply(f.table, f.values, f.view);
     REQUIRE(supply.SetPlace(f.GridPlace()).IsOk());
     f.SetUIntArgument(0, 0);
     REQUIRE(f.Call(supply, "TexCoord", f.Grid(1)).IsOk());
@@ -529,7 +529,7 @@ TEST(BakeMaterialSupply_Place) {
 // 값은 칸마다 다르다(perLane).
 TEST(BakeMaterialSupply_Evaluator) {
     SupplyFixture s;
-    BakeMaterialSupply supply(s.table, s.view);
+    BakeMaterialSupply supply(s.table, s.values, s.view);
     REQUIRE(supply.SetPlace(s.GridPlace()).IsOk());
     EvalFixture f;
     f.options.signedNormal = true;
@@ -552,7 +552,7 @@ TEST(BakeMaterialSupply_Evaluator) {
 // 격자 위치 값은 꼭짓점 칸(캔버스 꼭짓점 UV × 한 변)을 거쳐 보간된다.
 TEST(BakeMaterialSupply_EvaluatorWideBranchAndInterpolate) {
     SupplyFixture s;
-    BakeMaterialSupply supply(s.table, s.view);
+    BakeMaterialSupply supply(s.table, s.values, s.view);
     REQUIRE(supply.SetPlace(s.GridPlace()).IsOk());
     constexpr float SplitX = 10.0f;
     constexpr float Left = 3.0f;

@@ -29,6 +29,8 @@ inline constexpr float SupplyB2 = 0.25f;
 struct SupplyFixture {
     SystemAllocator allocator;
     bake_material::BakeContextTable table{allocator};
+    // 조합 값이다(처음에는 비었다 — 파라미터·컬렉션 시험이 채운다).
+    bake_material::BakeMaterialValues values{allocator};
     uint32 indices[SupplyIndices] = {0, 1, 2, 0, 2, 3};
     Vec3 positions[SupplyVertices] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f),
                                       Vec3(10.0f, 10.0f, 0.0f), Vec3(0.0f, 10.0f, 0.0f)};
@@ -99,7 +101,7 @@ struct SupplyFixture {
     }
 
     bake_material::BakeMaterialSupply InstanceSupply() const noexcept {
-        return bake_material::BakeMaterialSupply(table, mesh, instance, view);
+        return bake_material::BakeMaterialSupply(table, values, mesh, instance, view);
     }
 
     bake_material::BakeSupplyPlace GridPlace() const noexcept {

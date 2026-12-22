@@ -178,6 +178,10 @@ void Classify(Span<const IrValue> values, IrValueId id, uint32 texCoord,
         }
     }
 
+    if (value.op == IrOp::SubsurfaceProfile) {
+        Remember(out.profile, site);
+    }
+
     const bool implicitSample =
         value.op == IrOp::TextureSample &&
         value.immediate[1] == static_cast<uint64>(material::IrTextureMipMode::Implicit);
@@ -220,6 +224,8 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     out.unsupported.Clear();
     out.approximate.Reset();
     out.derivative.Reset();
+    out.profile.Reset();
+    out.assignsProfile = false;
     out.contract.Reset();
 
     const Span<const material::IrValue> values = module.Values();
@@ -245,6 +251,12 @@ Result<void> ScanBakeMaterial(const material::IrModule& module,
     if (auto staged = bake_material_scan::ReachStages(module, normalChannel, reached.View(), out);
         !staged) {
         return staged;
+    }
+
+    for (const material::IrValue& value : values) {
+        const Guid profile{value.immediate[0], value.immediate[1]};
+        out.assignsProfile = out.assignsProfile || (value.op == material::IrOp::SubsurfaceProfile &&
+                                                    !(profile == Guid{}));
     }
 
     const uint32 texCoord = TexCoordContextIndex();

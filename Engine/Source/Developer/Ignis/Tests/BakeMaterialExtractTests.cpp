@@ -7,14 +7,15 @@
 #include "../Private/Material/BakeMaterialScan.h"
 #include "IgnisExtractFixture.h"
 
-#include <Material/MaterialInstance.generated.h>
-#include <Material/MaterialInstance.h>
+#include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <RenderData/MaterialEnums.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.generated.h>
 #include <MaterialSchema/Nodes/Math/ComponentMaskProperties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -113,43 +114,6 @@ Result<void> MakeNormalMaterial(Fixture& fixture, AssetId id, StringView path, B
 
             return graph.ToSurface(node, "Normal");
         });
-}
-
-// parent 아래 override 없는 MaterialInstance 패키지를 만든다.
-Result<void> MakeTestInstance(Fixture& fixture, AssetId id, StringView path,
-                              AssetId parent) noexcept {
-    EditorPackageSet& set = fixture.set;
-    ObjectRegistry& registry = set.Registry();
-    const ObjectAccessContext access = set.Access();
-    auto logical = ParseLogicalPath(registry.ObjectAllocator(), path);
-    auto parentPackage = set.Open(parent);
-    if (!logical || !parentPackage) {
-        return Result<void>::Failure(!logical ? logical.Error() : parentPackage.Error());
-    }
-
-    auto parentObject = registry.FindChild(access, parentPackage.Value(), "");
-    auto package = set.Create(logical.Value(), GeneratedType<MaterialInstance>::Id(), id);
-    if (!parentObject || !package) {
-        return Result<void>::Failure(!parentObject ? parentObject.Error() : package.Error());
-    }
-
-    auto instance = registry.FindChild(access, package.Value(), "");
-    if (!instance) {
-        return Result<void>::Failure(instance.Error());
-    }
-
-    auto borrowed = registry.ResolveForWrite<MaterialInstance>(access, instance.Value());
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    return registry.SetReference(access, instance.Value(), value.Value()->parent,
-                                 parentObject.Value());
 }
 
 // part의 슬롯 0 머티리얼을 material로 바꾼다.
@@ -327,8 +291,8 @@ TEST(BakeMaterialExtract_SharedTranslation) {
     const AssetId second = TestMaterialId(12);
     REQUIRE(MakeReadingMaterial(fixture, root, "/Game/Ignis/M_Distance",
                                 "Material.DistanceToNearestSurface"));
-    REQUIRE(MakeTestInstance(fixture, first, "/Game/Ignis/MI_DistanceA", root));
-    REQUIRE(MakeTestInstance(fixture, second, "/Game/Ignis/MI_DistanceB", root));
+    REQUIRE(MakeTestInstance(fixture.set, first, "/Game/Ignis/MI_DistanceA", root));
+    REQUIRE(MakeTestInstance(fixture.set, second, "/Game/Ignis/MI_DistanceB", root));
     REQUIRE(UseMaterial(fixture, CornellPart::Floor, first));
     REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, second));
     REQUIRE(UseMaterial(fixture, CornellPart::Back, root));
@@ -350,6 +314,54 @@ TEST(BakeMaterialExtract_SharedTranslation) {
     CHECK(unsupported->node == TestMaterialNode(1));
     CHECK(unsupported->severity == IgnisDiagnosticSeverity::Error);
     CHECK(result.status == BakeExtractStatus::Blocked);
+}
+
+// 같은 파라미터 키의 노드 값이 다르면 그 조합마다 IGN033 detail 100 + ParameterConflict다(번역은
+// 성공하고 나눠 쓴다 — 닿지 않는 노드도 쿠킹처럼 본다).
+TEST(BakeMaterialExtract_ParameterConflict) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const AssetId root = TestMaterialId(60);
+    const AssetId child = TestMaterialId(61);
+    REQUIRE(MakeTestMaterial(fixture.set, root, "/Game/Ignis/M_Conflict",
+                             [](TestMaterialGraph& graph, Material&) noexcept {
+                                 auto name = graph.registry.Names()->TryIntern("Gloss");
+                                 if (!name) {
+                                     return Result<void>::Failure(name.Error());
+                                 }
+
+                                 const float defaults[] = {0.25f, 0.75f};
+                                 for (usize index = 0; index < 2; ++index) {
+                                     material::ScalarParameterProperties scalar;
+                                     scalar.parameterName = name.Value();
+                                     scalar.parameterId = Guid{TestMaterialHigh, 0x600};
+                                     scalar.defaultValue = defaults[index];
+                                     if (auto added = graph.Add(TestMaterialNode(1 + index),
+                                                                "Material.ScalarParameter", scalar);
+                                         !added) {
+                                         return added;
+                                     }
+                                 }
+
+                                 return graph.ToSurface(TestMaterialNode(1), "BaseColor");
+                             }));
+    REQUIRE(MakeTestInstance(fixture.set, child, "/Game/Ignis/MI_Conflict", root));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, root));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, child));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Blocked);
+    CHECK(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 2);
+    const AssetId ids[] = {root, child};
+    for (const AssetId id : ids) {
+        const BakeDiagnostic* failed =
+            FindMaterialDiagnostic(result, IgnisDiagnosticCode::MaterialTranslationFailed, id);
+        REQUIRE(failed != nullptr);
+        CHECK(failed->detail ==
+              100 + static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
+    }
 }
 
 // 상태 검사: 근사 값(Time)은 Info IGN021 한 번이고 상태는 Ready다. LightBakePassSwitch의 Realtime

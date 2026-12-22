@@ -5,6 +5,8 @@
 #include <Core/Math/Color.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <MaterialSchema/Nodes/Constants/Constant3Properties.generated.h>
 #include <MaterialSchema/Nodes/Constants/Constant3Properties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
@@ -38,11 +40,11 @@ constexpr Guid TestMaterialNode(uint64 number) noexcept {
     return Guid{TestMaterialGraphHigh, TestMaterialNodeBase + number};
 }
 
-// 그래프를 채우는 동안의 값이다(Material 쓰기 borrow 안).
+// 그래프를 채우는 동안의 값이다(Material·MaterialFunction 쓰기 borrow 안).
 struct TestMaterialGraph {
     ObjectRegistry& registry;
     ObjectAccessContext access;
-    Material& material;
+    nodegraph::GraphDocument& document;
 
     // type 노드를 더한다(속성 없음 — 노드 기본값).
     Result<void> Add(Guid id, StringView type) noexcept {
@@ -55,7 +57,7 @@ struct TestMaterialGraph {
 
         node.type = name.Value();
         node.typeSchemaVersion = TestMaterialNodeSchemaVersion;
-        return material.graph.graphs[0].nodes.TryPushBack(Move(node));
+        return document.graphs[0].nodes.TryPushBack(Move(node));
     }
 
     // type 노드를 properties 속성으로 더한다.
@@ -77,7 +79,7 @@ struct TestMaterialGraph {
             return Result<void>::Failure(saved.Error());
         }
 
-        Array<nodegraph::GraphNode>& nodes = material.graph.graphs[0].nodes;
+        Array<nodegraph::GraphNode>& nodes = document.graphs[0].nodes;
         return nodes[nodes.Size() - 1].properties.bytes.TryAppend(saved.Value().View());
     }
 
@@ -93,7 +95,7 @@ struct TestMaterialGraph {
         edge.fromPin = fromName.Value();
         edge.toNode = to;
         edge.toPin = toName.Value();
-        return material.graph.graphs[0].edges.TryPushBack(edge);
+        return document.graphs[0].edges.TryPushBack(edge);
     }
 
     // from의 Result를 DefaultLit 표면 입력 pin에 잇는다.
@@ -106,7 +108,7 @@ namespace detail {
 
 // 출력 노드와 DefaultLit 표면 노드, 표면 → 출력 간선이다.
 inline Result<void> BeginLitGraph(TestMaterialGraph& graph) noexcept {
-    nodegraph::GraphDocument& document = graph.material.graph;
+    nodegraph::GraphDocument& document = graph.document;
     auto domain = graph.registry.Names()->TryIntern("Material");
     if (!domain) {
         return Result<void>::Failure(domain.Error());
@@ -170,7 +172,7 @@ Result<void> MakeTestMaterial(EditorPackageSet& set, AssetId id, StringView path
         return Result<void>::Failure(material.Error());
     }
 
-    TestMaterialGraph graph{registry, access, *material.Value()};
+    TestMaterialGraph graph{registry, access, material.Value()->graph};
     if (auto begun = detail::BeginLitGraph(graph); !begun) {
         return begun;
     }
@@ -191,6 +193,57 @@ inline Result<void> MakeConstantLitMaterial(EditorPackageSet& set, AssetId id, S
 
         return graph.ToSurface(node, "BaseColor");
     });
+}
+
+// parent 아래 MaterialInstance 패키지를 set에 만든다. edit(ObjectRegistry&, const
+// ObjectAccessContext&, ObjectHandle, MaterialInstance&)가 override를 채운다(Result<void>).
+template <typename Edit>
+Result<void> MakeTestInstance(EditorPackageSet& set, AssetId id, StringView path, AssetId parent,
+                              Edit&& edit) noexcept {
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto logical = ParseLogicalPath(registry.ObjectAllocator(), path);
+    auto parentPackage = set.Open(parent);
+    if (!logical || !parentPackage) {
+        return Result<void>::Failure(!logical ? logical.Error() : parentPackage.Error());
+    }
+
+    auto parentObject = registry.FindChild(access, parentPackage.Value(), "");
+    auto package = set.Create(logical.Value(), GeneratedType<MaterialInstance>::Id(), id);
+    if (!parentObject || !package) {
+        return Result<void>::Failure(!parentObject ? parentObject.Error() : package.Error());
+    }
+
+    auto instance = registry.FindChild(access, package.Value(), "");
+    if (!instance) {
+        return Result<void>::Failure(instance.Error());
+    }
+
+    auto borrowed = registry.ResolveForWrite<MaterialInstance>(access, instance.Value());
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    if (auto linked = registry.SetReference(access, instance.Value(), value.Value()->parent,
+                                            parentObject.Value());
+        !linked) {
+        return linked;
+    }
+
+    return edit(registry, access, instance.Value(), *value.Value());
+}
+
+// override 없는 MaterialInstance다.
+inline Result<void> MakeTestInstance(EditorPackageSet& set, AssetId id, StringView path,
+                                     AssetId parent) noexcept {
+    return MakeTestInstance(set, id, path, parent,
+                            [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
+                               MaterialInstance&) noexcept { return Result<void>::Success(); });
 }
 
 } // namespace rocks::ignis_test

@@ -6,20 +6,27 @@
 
 #include <MaterialCompiler/MaterialIrValue.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialDoubleSplit.h>
 
 namespace rocks::bake_material {
 
+// 굽기가 쓰는 subsurface profile 행이다(렌더러 render::DefaultSubsurfaceProfileRow와 같은 값 —
+// RenderSubsurfaceProfileTable.h. Ignis는 렌더러 모듈에 기대지 않는다).
+constexpr uint32 BakeSubsurfaceProfileRow = 0;
+
 BakeMaterialSupply::BakeMaterialSupply(const BakeContextTable& table,
+                                       const BakeMaterialValues& values,
                                        const BakeSupplyView& view) noexcept
-    : table_(table) {
+    : table_(table), values_(values) {
     state_.space = BakeSupplySpace::Material;
     state_.view = &view;
 }
 
-BakeMaterialSupply::BakeMaterialSupply(const BakeContextTable& table, const BakeSupplyMesh& mesh,
+BakeMaterialSupply::BakeMaterialSupply(const BakeContextTable& table,
+                                       const BakeMaterialValues& values, const BakeSupplyMesh& mesh,
                                        const BakeSupplyInstance& instance,
                                        const BakeSupplyView& view) noexcept
-    : table_(table) {
+    : table_(table), values_(values) {
     state_.space = BakeSupplySpace::Instance;
     state_.mesh = &mesh;
     state_.instance = &instance;
@@ -141,16 +148,74 @@ Result<void> BakeMaterialSupply::Extern(const material::IrValue& value,
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<void> BakeMaterialSupply::Parameter(const material::IrValue&, BakeMaterialSlot) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> BakeMaterialSupply::Parameter(const material::IrValue& value,
+                                           BakeMaterialSlot out) noexcept {
+    // 즉시값 [3]은 번역 파라미터 번호다(IrModule::Parameters 순).
+    const uint64 parameter = value.immediate[3];
+    if (parameter >= values_.parameterLinks.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 entry = values_.parameterLinks[static_cast<usize>(parameter)];
+    if (entry >= values_.parameters.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (out.width != EvalWidth(value.type)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 성분 규칙은 런타임 상수 프로그램의 Parameter 명령과 같다(MaterialRuntime.cpp Compute).
+    const material::MaterialParameterInfo& info = values_.parameters[entry];
+    uint32* words = out.Lane(0);
+    for (uint32 component = 0; component < value.type.components; ++component) {
+        if (value.type.scalar == material::IrScalar::Double) {
+            const material::MaterialDoubleParts parts =
+                material::SplitMaterialDouble(info.defaults[component]);
+            words[component * EvalDoubleWords] = EvalBits(parts.tile);
+            words[component * EvalDoubleWords + 1] = EvalBits(parts.offset);
+        } else {
+            words[component] = EvalBits(static_cast<float>(info.defaults[component]));
+        }
+    }
+
+    return Result<void>::Success();
 }
 
-Result<void> BakeMaterialSupply::Collection(const material::IrValue&, BakeMaterialSlot) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> BakeMaterialSupply::Collection(const material::IrValue& value,
+                                            BakeMaterialSlot out) noexcept {
+    if (out.width != EvalWidth(value.type)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const Guid asset{value.immediate[0], value.immediate[1]};
+    const uint64 index = value.immediate[2];
+    for (const BakeMaterialCollection& collection : values_.collections) {
+        if (!(collection.asset == asset)) {
+            continue;
+        }
+
+        if (index >= collection.vectorCount) {
+            break;
+        }
+
+        const Vec4& vector =
+            values_.collectionVectors[collection.firstVector + static_cast<usize>(index)];
+        const float components[] = {vector.x, vector.y, vector.z, vector.w};
+        uint32* words = out.Lane(0);
+        for (uint32 component = 0; component < value.type.components; ++component) {
+            words[component] = EvalBits(components[component]);
+        }
+
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<void> BakeMaterialSupply::SubsurfaceProfile(const material::IrValue&, uint32&) noexcept {
-    return Result<void>::Failure(ErrorCode::Unsupported);
+Result<void> BakeMaterialSupply::SubsurfaceProfile(const material::IrValue&, uint32& row) noexcept {
+    row = BakeSubsurfaceProfileRow;
+    return Result<void>::Success();
 }
 
 } // namespace rocks::bake_material

@@ -64,9 +64,21 @@ struct BakeMaterialScan {
     // 처음 닿은 미분 값(Ddx·Ddy·Implicit mip 텍스처 표본)이다. 정점 평가를 쓰는 조합이면
     // 근사다(14.9.2절 — 부르는 쪽이 평가 방식을 보고 IGN021로 낸다).
     Optional<BakeScanSite> derivative;
+    // 처음 닿은 SubsurfaceProfile 연산이다. 굽기는 늘 기본 행을 쓰므로(결정 IGD53) 런타임 행이 다를
+    // 수 있으면 근사다(ProfileApproximate).
+    Optional<BakeScanSite> profile;
+    // 번역에 null 아닌 SubsurfaceProfile 연산이 있다(닿지 않은 것도 본다 — null 연산은 단계 순 첫
+    // profile을 쓰므로 연산 하나만 보고 정할 수 없다).
+    bool assignsProfile = false;
     // 처음 만난 계약 위반(모듈에 남은 SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile, 범위
     // 밖 피연산자·문맥 값 번호)이다(Error IGN033 detail 3).
     Optional<BakeScanSite> contract;
+
+    // profile 행이 조합의 런타임 행과 다를 수 있는지다(IGN021). overridden은 그 조합의 인스턴스
+    // 사슬에 profile override가 있는지다.
+    bool ProfileApproximate(bool overridden) const noexcept {
+        return profile.HasValue() && (assignsProfile || overridden);
+    }
 };
 
 // module을 훑어 out을 채운다(앞 값을 비운다). traits는 그 번역의 유효 traits다(world 노멀

@@ -1,9 +1,11 @@
 #include "../Material/BakeMaterialScan.h"
+#include "../Material/BakeMaterialValueBuild.h"
 #include "ExtractState.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Algorithms.h>
+#include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
@@ -16,7 +18,8 @@
 
 // 머티리얼 번역 연결이다(Docs/Design/Ignis 14.9.1절 IG4a1): 인스턴스 섹션이 쓰는 머티리얼 조합을
 // 모아 lightBake 대상으로 번역하고(같은 variantHash는 한 번), 번역 모듈을 훑어 상태 검사(IGN005·
-// IGN021·IGN033)와 공간 판정을 한다. 게임 스레드에서 한다(번역 입력 조립이 Registry를 읽는다).
+// IGN021·IGN033)와 공간 판정을 하고, 조합마다 파라미터·텍스처·컬렉션 값을 만든다(14.9.3절 IG4a3b).
+// 게임 스레드에서 한다(번역 입력 조립이 Registry를 읽는다).
 namespace rocks::bake_extract {
 
 namespace extract_materials {
@@ -84,7 +87,7 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
         record.firstUser = use.component;
         record.firstUserKey = use.key;
         record.vertexUser = use.vertex;
-        if (auto pushed = state.materials.TryPushBack(record); !pushed) {
+        if (auto pushed = state.materials.TryPushBack(Move(record)); !pushed) {
             return pushed;
         }
     }
@@ -187,7 +190,7 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
         }
     }
 
-    bake_material::BakeMaterialScan scan(pass.state.allocator);
+    bake_material::BakeMaterialScan& scan = out.scan;
     if (auto scanned =
             bake_material::ScanBakeMaterial(translation.module, pass.prepared.Traits(), scan);
         !scanned) {
@@ -211,24 +214,57 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
         }
     }
 
-    out.space = scan.space;
-    out.approximate = scan.approximate.HasValue();
-    if (out.approximate) {
-        out.approximateDetail = scan.approximate.Value().Detail();
-        out.approximateNode = scan.approximate.Value().node;
-    }
-
-    out.derivative = scan.derivative.HasValue();
-    if (out.derivative) {
-        out.derivativeDetail = scan.derivative.Value().Detail();
-        out.derivativeNode = scan.derivative.Value().node;
-    }
-
     out.usable = scan.unsupported.IsEmpty() && !scan.contract.HasValue();
     return Result<void>::Success();
 }
 
-// 조합의 번역을 찾거나 만든다(record.translation·variantHash를 채운다).
+// 조합의 값을 만든다(prepared가 이 조합을 쥔 동안 — 번역을 나눠 쓰는 조합도 따로 만든다). 번역을
+// 쓸 수 없으면 만들지 않는다(번역의 진단이 이미 있다).
+Result<void> BuildValues(MaterialPass& pass, ObjectHandle representative,
+                         MaterialRecord& record) noexcept {
+    using bake_material::BakeMaterialValueStatus;
+    ExtractState& state = pass.state;
+    const MaterialTranslationRecord& translation = *state.translations[record.translation];
+    if (!translation.usable) {
+        return Result<void>::Success();
+    }
+
+    auto made =
+        UniquePtr<bake_material::BakeMaterialValues>::TryMake(state.allocator, state.allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    bake_material::BakeMaterialValueInputs inputs;
+    inputs.registry = &pass.registry;
+    inputs.access = pass.access;
+    inputs.catalog = &pass.catalog;
+    inputs.prepared = &pass.prepared;
+    inputs.module = &translation.translation.module;
+    inputs.representative = representative;
+    inputs.asset = record.material;
+    auto status = bake_material::BuildBakeMaterialValues(state.allocator, inputs, *made.Value());
+    if (!status) {
+        return Result<void>::Failure(status.Error());
+    }
+
+    switch (status.Value()) {
+    case BakeMaterialValueStatus::Ready:
+        record.values = Move(made.Value());
+        return Result<void>::Success();
+    case BakeMaterialValueStatus::ParameterConflict:
+        return TranslationFailed(
+            state, record,
+            TranslationErrorBase +
+                static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
+    case BakeMaterialValueStatus::LinkFailed:
+        break;
+    }
+
+    return TranslationFailed(state, record, ContractViolation);
+}
+
+// 조합의 번역을 찾거나 만들고 값을 만든다(record.translation·variantHash·values를 채운다).
 Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcept {
     ExtractState& state = pass.state;
     auto opened = pass.opener.Open(record.material, nullptr);
@@ -270,7 +306,7 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     for (usize index = 0; index < state.translations.Size(); ++index) {
         if (state.translations[index]->variantHash == record.variantHash) {
             record.translation = static_cast<uint32>(index);
-            return Result<void>::Success();
+            return BuildValues(pass, representative.Value(), record);
         }
     }
 
@@ -294,31 +330,39 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     }
 
     record.translation = static_cast<uint32>(state.translations.Size());
-    return state.translations.TryPushBack(Move(made.Value()));
+    if (auto pushed = state.translations.TryPushBack(Move(made.Value())); !pushed) {
+        return pushed;
+    }
+
+    return BuildValues(pass, representative.Value(), record);
 }
 
-// 조합의 공간과 근사 진단이다(IGN021 — 조합마다 처음 한 번, 정점 평가 조합은 미분도 근사).
+// 조합의 공간과 근사 진단이다(IGN021 — 조합마다 한 번: 처음 닿은 근사 값, 없으면 기본 행과 다를 수
+// 있는 subsurface profile, 없으면 정점 평가 조합의 미분).
 Result<void> FinishRecord(ExtractState& state, MaterialRecord& record) noexcept {
     if (record.translation == NoMaterialTranslation) {
         return Result<void>::Success();
     }
 
-    const MaterialTranslationRecord& translation = *state.translations[record.translation];
-    record.space = translation.space;
-    if (translation.approximate) {
-        return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialApproximated,
-                                     IgnisDiagnosticSeverity::Info, translation.approximateDetail,
-                                     translation.approximateNode);
-    }
-
+    const bake_material::BakeMaterialScan& scan = state.translations[record.translation]->scan;
+    record.space = scan.space;
+    const bool overridesProfile = record.values && record.values->overridesProfile;
     const bool vertexEvaluated = record.space == BakeMaterialSpace::Instance && record.vertexUser;
-    if (vertexEvaluated && translation.derivative) {
-        return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialApproximated,
-                                     IgnisDiagnosticSeverity::Info, translation.derivativeDetail,
-                                     translation.derivativeNode);
+    const bake_material::BakeScanSite* site = nullptr;
+    if (scan.approximate.HasValue()) {
+        site = &scan.approximate.Value();
+    } else if (scan.ProfileApproximate(overridesProfile)) {
+        site = &scan.profile.Value();
+    } else if (vertexEvaluated && scan.derivative.HasValue()) {
+        site = &scan.derivative.Value();
     }
 
-    return Result<void>::Success();
+    if (site == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return AddMaterialDiagnostic(state, record, IgnisDiagnosticCode::MaterialApproximated,
+                                 IgnisDiagnosticSeverity::Info, site->Detail(), site->node);
 }
 
 } // namespace

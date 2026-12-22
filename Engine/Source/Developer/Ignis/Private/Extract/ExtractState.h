@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../Material/BakeMaterialScan.h"
+#include "../Material/BakeMaterialValues.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Guid.h>
@@ -187,21 +190,16 @@ struct SkyRecord {
 // 머티리얼 번역 하나다(같은 variantHash 조합이 나눈다 — 14.9.1절). IG4a2 해석기가 모듈을
 // 평가한다.
 struct MaterialTranslationRecord {
-    explicit MaterialTranslationRecord(Allocator& allocator) noexcept : translation(allocator) {
+    explicit MaterialTranslationRecord(Allocator& allocator) noexcept
+        : translation(allocator), scan(allocator) {
     }
 
     ContentHash variantHash;
     material::MaterialTranslation translation;
     // 번역·상태 검사가 Error 없이 끝났다(거짓이면 평가하지 않는다).
     bool usable = false;
-    // 훑기 결과다: 공간, 처음 닿은 근사 값(IGN021), 처음 닿은 미분 값(정점 평가면 근사).
-    BakeMaterialSpace space = BakeMaterialSpace::Material;
-    bool approximate = false;
-    uint64 approximateDetail = 0;
-    Guid approximateNode;
-    bool derivative = false;
-    uint64 derivativeDetail = 0;
-    Guid derivativeNode;
+    // 훑기 결과다: 공간, 처음 닿은 근사 값(IGN021)·profile 연산·미분 값(정점 평가면 근사).
+    bake_material::BakeMaterialScan scan;
 };
 
 inline constexpr uint32 NoMaterialTranslation = 0xffffffffu;
@@ -218,6 +216,9 @@ struct MaterialRecord {
     LightBakeKey firstUserKey;
     // 라이트맵 할당 없는 사용자가 있다(인스턴스 공간이면 정점 평가 — IGD44).
     bool vertexUser = false;
+    // 이 조합의 파라미터·텍스처·컬렉션 값이다(IG4a3b — 번역과 달리 나눠 쓰지 않는다). null이면
+    // 평가할 수 없다(번역을 못 쓰거나 값 만들기 실패 — 진단을 이미 냈다).
+    UniquePtr<bake_material::BakeMaterialValues> values;
 };
 
 struct ExtractState {
