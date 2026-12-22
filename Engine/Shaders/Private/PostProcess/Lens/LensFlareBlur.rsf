@@ -1,0 +1,61 @@
+// 밝은 texel마다 보케 모양 사각형을 더해 그리는 VS·PS다(엔진 셰이더 타입 LensFlareBlurVertex·LensFlareBlurPixel —
+// Docs/Design/Renderer 51.7.4절 PP4b, UE PostProcessLensFlares.usf LensFlareBlurVS·PS). 결과는 화면을 반으로 줄인
+// 그림이라 화면 끝의 보케도 잘리지 않는다. 정점은 번호로 만든다(index 버퍼는 사각형 16개).
+// root 상수는 LensFlareBlurRoot(C++ LensFlareBlurConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LensFlareBlurConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LensFlareBlurParameters.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensFlareCommon.rsh"
+
+// instance 하나의 사각형 수(C++ post_pass::QuadsPerInstance와 같다)다.
+static const uint LensFlareQuadsPerInstance = 16u;
+// 화면을 줄이는 배율이다. 합치기가 상을 두 배로 그려 되돌린다.
+static const float LensFlareGuardScale = 0.5;
+
+struct LensFlareBlurVaryings {
+    float4 position : SV_Position;
+    noperspective float2 uv : TEXCOORD0;
+    nointerpolation float3 color : TEXCOORD1;
+};
+
+#if defined(ROCKS_VERTEX_SHADER)
+// texel 왼쪽 위 모서리의 bilinear 표본이다: 모서리를 둘러싼 texel 넷의 평균이고 밖은 가장자리로 자른다.
+float3 LensFlareCornerColor(int2 corner, int2 size) {
+    const int2 low = max(corner - 1, int2(0, 0));
+    const int2 high = min(corner, size - 1);
+    const float3 top =
+        lensFlareBlurInput.Load(int3(low.x, low.y, 0)).rgb + lensFlareBlurInput.Load(int3(high.x, low.y, 0)).rgb;
+    const float3 bottom =
+        lensFlareBlurInput.Load(int3(low.x, high.y, 0)).rgb + lensFlareBlurInput.Load(int3(high.x, high.y, 0)).rgb;
+    return (top + bottom) * 0.25;
+}
+
+LensFlareBlurVaryings LensFlareBlurVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const int2 size = LensFlareBlurRoot.flareBlurSize.xy;
+    const uint index = instanceId * LensFlareQuadsPerInstance + vertexId / 4u;
+    const int2 corner = int2(uint2(index % uint(size.x), index / uint(size.x)));
+    const bool inside = corner.y < size.y;
+    const float2 center = (float2(corner) / float2(size) * 2.0 - 1.0) * LensFlareGuardScale;
+    const float3 color =
+        (inside ? LensFlareCornerColor(corner, size) : float3(0.0, 0.0, 0.0)) * LensDiscMask(center);
+    const bool lit = inside && dot(color, float3(1.0, 1.0, 1.0)) >= LensFlareBlurRoot.flareBlurShape.y;
+    const float2 local = float2(float(vertexId & 1u), float((vertexId >> 1u) & 1u));
+    // 어두운 texel과 마지막 instance의 남는 자리는 넓이가 없다.
+    const float2 extent = lit ? LensFlareBlurRoot.flareBlurShape.x / float2(size) : float2(0.0, 0.0);
+    const float2 place = center + (local * 2.0 - 1.0) * extent;
+    LensFlareBlurVaryings output;
+    output.position = float4(place.x, -place.y, 0.0, 1.0);
+    // 텍스처의 아래쪽이 화면 위로 간다(UE와 같다).
+    output.uv = float2(local.x, 1.0 - local.y);
+    output.color = color * LensFlareBlurRoot.flareBlurShape.z;
+    return output;
+}
+#endif
+
+#if defined(ROCKS_PIXEL_SHADER)
+float4 LensFlareBlurPixel(LensFlareBlurVaryings input) : SV_Target0 {
+    const float3 shape =
+        lensFlareBokeh.SampleLevel(lensFlareBokehSampler, input.uv, LensFlareBlurRoot.flareBlurShape.w).rgb;
+    return float4(input.color * shape, 1.0);
+}
+#endif

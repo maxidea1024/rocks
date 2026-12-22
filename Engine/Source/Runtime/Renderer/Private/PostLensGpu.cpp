@@ -1,6 +1,7 @@
 #include <Renderer/PostLensGpu.h>
 
 #include "ComputeParametersPass.h"
+#include "PostLensFlarePasses.h"
 #include "PostPassHelpers.h"
 
 #include <Core/Math/MathUtility.h>
@@ -55,6 +56,10 @@ Result<void> OpenPostLens(Allocator& allocator, ShaderSet& shaders, PostLensShad
     }
 
     opened.filmGrainReduce = Move(reduce.Value());
+    if (auto flares = OpenLensFlarePasses(allocator, shaders, opened); !flares) {
+        return flares;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }

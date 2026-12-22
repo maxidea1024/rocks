@@ -2662,7 +2662,7 @@ private:
     // 렌즈·필름 셰이더(51.7절 PP4)와, 쓸 수 없어 알린 텍스처(먼지 mask·vignette·grain 자리 순서)다.
     PostLensShaders lens_;
     bool lensMissingReported_ = false;
-    static constexpr uint32 LensTextureReportCount = 3;
+    static constexpr uint32 LensTextureReportCount = 4;
     RenderTextureRef lensTexturesReported_[LensTextureReportCount];
     bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.

@@ -46,6 +46,10 @@ struct FringeScales {
 
 ROCKS_RENDERER_API FringeScales ComputeFringeScales(const PostLensSettings& lens) noexcept;
 
+// 픽셀 하나가 덮는 밉 0 texel 수에 가장 가까운 밉이다(mips는 밉 수, 1 이상 — 하드웨어 밉 고르기와
+// 같은 식이다).
+ROCKS_RENDERER_API uint32 NearestMip(double texelsPerPixel, uint32 mips) noexcept;
+
 // 화면 screen 픽셀에 펼친 texture 크기 텍스처에서 픽셀 하나에 가장 가까운 밉이다(mips는 밉 수, 1
 // 이상).
 ROCKS_RENDERER_API uint32 NearestScreenMip(IntVec2 texture, uint32 mips, IntVec2 screen) noexcept;
@@ -57,5 +61,28 @@ inline constexpr usize BuiltinFilmGrainBytes =
 
 // out(BuiltinFilmGrainBytes 이상)에 내장 grain을 쓴다. 늘 같은 무늬다. 작으면 거짓이다.
 ROCKS_RENDERER_API bool MakeBuiltinFilmGrain(Span<uint8> out) noexcept;
+
+// lens flare를 그리는가다(UE IsLensFlaresEnabled와 bloom 켬). post는 ResolveLensSettings를 거친
+// 값이다.
+ROCKS_RENDERER_API bool LensFlareEnabled(const PostSettings& post,
+                                         const ViewLensSettings& settings) noexcept;
+
+// lens flare가 읽는 축소 단(0 = 처리 해상도)이다. 품질이 높을수록 크다.
+constexpr uint32 LensFlareSourceStage(int32 quality) noexcept {
+    return static_cast<uint32>(MaxLensFlareQuality - (quality < 1 ? 1
+                                                      : quality > MaxLensFlareQuality
+                                                          ? MaxLensFlareQuality
+                                                          : quality));
+}
+
+// 저작한 보케 텍스처가 없을 때 쓰는 내장 보케(가장자리가 부드럽고 테두리가 조금 밝은 원,
+// RGBA8Unorm)다. 밉 0부터 1 × 1까지 이어서 쓴다.
+inline constexpr int32 BuiltinBokehSize = 64;
+inline constexpr uint32 BuiltinBokehMips = 7;
+inline constexpr usize BuiltinBokehBytes =
+    (64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1) * 4;
+
+// out(BuiltinBokehBytes 이상)에 내장 보케의 밉 전체를 쓴다. 작으면 거짓이다.
+ROCKS_RENDERER_API bool MakeBuiltinLensFlareBokeh(Span<uint8> out) noexcept;
 
 } // namespace rocks::render

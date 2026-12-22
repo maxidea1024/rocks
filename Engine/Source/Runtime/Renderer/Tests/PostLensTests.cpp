@@ -3,6 +3,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/PostLens.h>
+#include <Renderer/PostLensFlareGpu.h>
 #include <Renderer/PostLensGpu.h>
 #include <Renderer/RenderView.h>
 #include <TestSupport/Test.h>
@@ -280,6 +281,104 @@ TEST(Renderer_PostLensGrainConstants) {
     const render::PostLensConstants repeated = render::MakePostLensConstants(settings, plan);
     CHECK(repeated.lensGrainUv.z == constants.lensGrainUv.z &&
           repeated.lensGrainUv.w == constants.lensGrainUv.w);
+}
+
+// 세기·크기·tint·bloom·품질 가운데 하나라도 꺼지면 lens flare가 없다.
+TEST(Renderer_LensFlareEnabled) {
+    render::PostSettings post;
+    render::ViewLensSettings settings;
+    CHECK(!render::LensFlareEnabled(post, settings));
+    post.lens.lensFlareIntensity = 1.0f;
+    CHECK(render::LensFlareEnabled(post, settings));
+    settings.lensFlareQuality = 0;
+    CHECK(!render::LensFlareEnabled(post, settings));
+    settings.lensFlareQuality = 1;
+    post.lens.lensFlareBokehSize = 0.0f;
+    CHECK(!render::LensFlareEnabled(post, settings));
+    post.lens.lensFlareBokehSize = 3.0f;
+    post.lens.lensFlareTint[0] = 0.001f;
+    post.lens.lensFlareTint[1] = 0.001f;
+    post.lens.lensFlareTint[2] = 0.001f;
+    CHECK(!render::LensFlareEnabled(post, settings));
+    post.lens.lensFlareTint[2] = 0.01f;
+    CHECK(render::LensFlareEnabled(post, settings));
+    post.bloomIntensity = 0.0f;
+    CHECK(!render::LensFlareEnabled(post, settings));
+    CHECK(render::LensFlareSourceStage(3) == 0u && render::LensFlareSourceStage(2) == 1u);
+    CHECK(render::LensFlareSourceStage(1) == 2u);
+}
+
+// 내장 보케는 좌우·위아래가 같고, 테두리가 가운데보다 밝고, 모서리는 0이고, 밉마다 평균이 같다.
+TEST(Renderer_LensFlareBuiltinBokeh) {
+    static uint8 pixels[render::BuiltinBokehBytes];
+    REQUIRE(render::MakeBuiltinLensFlareBokeh(Span<uint8>(pixels, sizeof(pixels))));
+    CHECK(!render::MakeBuiltinLensFlareBokeh(Span<uint8>(pixels, sizeof(pixels) - 1)));
+    constexpr usize Side = static_cast<usize>(render::BuiltinBokehSize);
+    const auto at = [](usize x, usize y) noexcept { return pixels[(y * Side + x) * 4]; };
+    bool symmetric = true;
+    for (usize y = 0; y < Side; ++y) {
+        for (usize x = 0; x < Side; ++x) {
+            symmetric = symmetric && at(x, y) == at(Side - 1 - x, y) && at(x, y) == at(y, x);
+        }
+    }
+
+    CHECK(symmetric);
+    CHECK(at(0, 0) == 0 && at(Side / 2, Side / 2) > 170 && at(Side / 2, Side / 2) < 190);
+    CHECK(at(Side / 2, 3) > at(Side / 2, Side / 2));
+    double first = 0.0;
+    usize offset = 0;
+    uint32 mips = 0;
+    for (usize side = Side; side > 0; side /= 2) {
+        double sum = 0.0;
+        for (usize texel = 0; texel < side * side; ++texel) {
+            sum += pixels[offset + texel * 4];
+        }
+
+        const double mean = sum / static_cast<double>(side * side);
+        first = mips == 0 ? mean : first;
+        CHECK(math::Abs(mean - first) < 1.0);
+        offset += side * side * 4;
+        ++mips;
+    }
+
+    CHECK(mips == render::BuiltinBokehMips && offset == render::BuiltinBokehBytes);
+}
+
+// 보케 폭은 화면 폭의 비율이고, 색은 넓이로 나눈다. 폭이 한 픽셀보다 작으면 나누지 않는다.
+TEST(Renderer_LensFlareBlurConstants) {
+    render::PostLensSettings lens;
+    lens.lensFlareBokehSize = 4.0f;
+    lens.lensFlareThreshold = 2.0f;
+    const render::PostLensTexture bokeh = TextureOf(IntVec2(64, 64), 7);
+    render::LensFlareBlurConstants constants =
+        render::MakeLensFlareBlurConstants(lens, IntVec2(400, 200), bokeh);
+    CHECK(constants.flareBlurSize.x == 400 && constants.flareBlurSize.y == 200);
+    CHECK(Equal(constants.flareBlurShape, 16.0f, 2.0f, 0.25f / 256.0f, 2.0f));
+    constants = render::MakeLensFlareBlurConstants(lens, IntVec2(10, 10), bokeh);
+    CHECK(Equal(constants.flareBlurShape, 0.4f, 2.0f, 0.25f, 6.0f));
+}
+
+// 상의 크기는 자리 0.5에서 0이고 양쪽으로 커진다. 0.5보다 작으면 뒤집히고, 0.5면 그리지 않는다.
+TEST(Renderer_LensFlareCompositeConstants) {
+    render::PostLensSettings lens;
+    lens.lensFlareIntensity = 2.0f;
+    lens.lensFlareTint[1] = 0.5f;
+    lens.lensFlareTints[0] = render::LensFlareTint{{1.0f, 0.5f, 0.25f}, 1.0f};
+    lens.lensFlareTints[1] = render::LensFlareTint{{2.0f, 0.0f, 1.0f}, 0.0f};
+    lens.lensFlareTints[2] = render::LensFlareTint{{1.0f, 1.0f, 1.0f}, 0.5f};
+    const render::LensFlareCompositeConstants constants =
+        render::MakeLensFlareCompositeConstants(lens, 0.5f, IntVec2(320, 180), true);
+    CHECK(constants.flareCompositeSize.x == 320 && constants.flareCompositeSize.y == 180);
+    CHECK(constants.flareCompositeSize.z == 1);
+    CHECK(Equal(constants.flareColor, 0.25f, 0.125f, 0.25f, 0.0f));
+    CHECK(Near(constants.flareInverseScales0.x, 1.0 / 7.0));
+    CHECK(Near(constants.flareInverseScales0.y, -1.0 / 7.0));
+    // half의 1.0은 0x3C00, 0.5는 0x3800, 0.25는 0x3400, 2.0은 0x4000이다.
+    CHECK(constants.flareTintsRg0.x == 0x38003C00u && constants.flareTintsRg0.y == 0x00004000u);
+    CHECK(constants.flareTintsB.x == 0x3C003400u);
+    CHECK(constants.flareTintsRg0.z == 0u && (constants.flareTintsB.y & 0xFFFFu) == 0u);
+    CHECK(render::MakeLensFlareCompositeConstants(lens, 0.5f, IntVec2(320, 180), false)
+              .flareCompositeSize.z == 0);
 }
 
 } // namespace post_lens_tests_file

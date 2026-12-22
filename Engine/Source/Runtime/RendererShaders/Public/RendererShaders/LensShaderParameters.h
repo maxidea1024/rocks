@@ -56,4 +56,48 @@ struct alignas(16) FilmGrainReduceConstants {
     shader::ShaderInt4 grainReduceSizes;
 };
 
+// lens flare 흐리기 VS·PS의 자원이다(엔진 타입 LensFlareBlurVertex·LensFlareBlurPixel): VS가 읽는
+// 축소한 장면 색과 PS가 읽는 보케 모양이다. 보케 텍스처에는 bilinear clamp sampler를 준다.
+ROCKS_SHADER_PARAMETERS(Name = "LensFlareBlur")
+struct alignas(16) LensFlareBlurParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensFlareBlurInput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensFlareBokeh;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LensFlareBlurRoot", RootConstants)
+struct alignas(16) LensFlareBlurConstants {
+    // 입력(= 출력) 폭·높이, 0, 0이다.
+    shader::ShaderInt4 flareBlurSize;
+    // 보케 폭(픽셀), 문턱(r + g + b), 색 배율, 보케 텍스처의 밉이다.
+    shader::ShaderFloat4 flareBlurShape;
+};
+
+// lens flare 합치기 CS의 자원이다(엔진 타입 LensFlareCompositeCompute): bloom, 흐린 그림(bilinear
+// clamp)과 출력(PostBloomFormat)이다.
+ROCKS_SHADER_PARAMETERS(Name = "LensFlareComposite")
+struct alignas(16) LensFlareCompositeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensFlareCompositeBloom;
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensFlareCompositeBlur;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        lensFlareCompositeTarget;
+};
+
+// 상 여덟 개의 색은 half로 묶어 root 상수 크기(128 byte) 안에 넣는다.
+ROCKS_SHADER_PARAMETERS(Name = "LensFlareCompositeRoot", RootConstants)
+struct alignas(16) LensFlareCompositeConstants {
+    // 출력 폭·높이, bloom이 있으면 1, 0이다.
+    shader::ShaderInt4 flareCompositeSize;
+    // 모든 상에 곱하는 색 rgb, 0이다.
+    shader::ShaderFloat4 flareColor;
+    // 상 0–3과 4–7의 크기 배율의 역수다.
+    shader::ShaderFloat4 flareInverseScales0;
+    shader::ShaderFloat4 flareInverseScales1;
+    // 상마다 r(아래 16 bit)과 g(위 16 bit)의 half다.
+    shader::ShaderUint4 flareTintsRg0;
+    shader::ShaderUint4 flareTintsRg1;
+    // b의 half다: 원소 k의 아래가 상 2k, 위가 상 2k + 1이다.
+    shader::ShaderUint4 flareTintsB;
+};
+
 } // namespace rocks::render

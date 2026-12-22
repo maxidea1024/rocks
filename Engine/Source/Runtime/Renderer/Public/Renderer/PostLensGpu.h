@@ -16,7 +16,7 @@
 
 // 렌즈·필름 효과의 그래프 쪽이다(Docs/Design/Renderer 51.7절 PP4). tone map 안에서 하는 효과
 // (vignette·tint·색수차·먼지 mask·film grain)는 상수 블록 하나로 사슬의 tone map에 넘기고, film
-// grain 텍스처의 평균은 앞에서 CS로 구한다.
+// grain 텍스처의 평균은 앞에서 CS로 구한다. lens flare pass는 Renderer/PostLensFlareGpu.h다.
 //
 // 사용 예(렌더러가 view마다):
 //   render::PostLensInputs lens;
@@ -24,6 +24,7 @@
 //   lens.shaderSet = &set;
 //   lens.settings = view.lensSettings;
 //   lens.filmGrain = grainTexture;     // 없으면 내장 grain
+//   lens.lensFlareBokeh = bokeh;       // 없으면 내장 보케
 //   chainInputs.lens = &lens;
 namespace rocks::render {
 
@@ -41,6 +42,10 @@ inline constexpr char PostLensBlockName[] = "PostLens";
 // 열린 렌즈 셰이더다.
 struct PostLensShaders {
     PostShaderPass filmGrainReduce;
+    // lens flare의 보케 그리기(PS와 그 짝인 VS entry)와 합치기다.
+    PostShaderPass lensFlareBlur;
+    uint32 lensFlareBlurVertexEntry = NoShaderSetEntry;
+    PostShaderPass lensFlareComposite;
 
     bool IsOpen() const noexcept {
         return filmGrainReduce.map != nullptr;
@@ -69,6 +74,7 @@ struct PostLensInputs {
     PostLensTexture bloomDirtMask;
     PostLensTexture vignette;
     PostLensTexture filmGrain;
+    PostLensTexture lensFlareBokeh;
 };
 
 // 셰이더 집합에서 렌즈 타입을 연다. 하나라도 없으면 그 오류이고 out은 그대로다.

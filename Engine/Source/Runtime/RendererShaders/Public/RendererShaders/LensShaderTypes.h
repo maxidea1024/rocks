@@ -14,4 +14,11 @@ namespace rocks::render {
 // film grain 텍스처의 8 × 8 texel을 더하는 CS다. 1 × 1이 될 때까지 되풀이하면 텍스처의 합이다.
 ROCKS_SHADER_TYPE_NAME(FilmGrainReduceComputeType, "FilmGrainReduceCompute");
 
+// lens flare의 밝은 texel마다 보케 모양 사각형을 그리는 VS·PS다.
+ROCKS_SHADER_TYPE_NAME(LensFlareBlurVertexType, "LensFlareBlurVertex");
+ROCKS_SHADER_TYPE_NAME(LensFlareBlurPixelType, "LensFlareBlurPixel");
+
+// 흐린 그림으로 상 여덟 개를 만들어 bloom에 더하는 CS다.
+ROCKS_SHADER_TYPE_NAME(LensFlareCompositeComputeType, "LensFlareCompositeCompute");
+
 } // namespace rocks::render

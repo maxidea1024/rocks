@@ -22,10 +22,11 @@ Result<void> RendererGpu::PrepareLens(graphics::Device& device, const RenderHand
     }
 
     const bool grain = lens.filmGrainIntensity > 0.0f;
-    if (grain && !lens_.IsOpen() && !lensMissingReported_) {
+    const bool flares = LensFlareEnabled(settings, view.view.lensSettings);
+    if ((grain || flares) && !lens_.IsOpen() && !lensMissingReported_) {
         lensMissingReported_ = true;
         Log::Error(LogRenderer, "Renderer has no lens shaders in the engine shader set (recook "
-                                "the engine shaders); film grain is not drawn");
+                                "the engine shaders); film grain and lens flares are not drawn");
     }
 
     struct Slot {
@@ -44,7 +45,9 @@ Result<void> RendererGpu::PrepareLens(graphics::Device& device, const RenderHand
          lens.vignetteType == VignetteType::Texture && settings.vignetteIntensity > 0.0f,
          "vignette texture", "the view is drawn without a vignette"},
         {lens.filmGrainTexture, &inputs.filmGrain, grain, "film grain texture",
-         "the built-in grain is used"}};
+         "the built-in grain is used"},
+        {lens.lensFlareBokehShape, &inputs.lensFlareBokeh, flares, "lens flare bokeh shape",
+         "the built-in shape is used"}};
     for (uint32 index = 0; index < LensTextureReportCount; ++index) {
         const Slot& slot = slots[index];
         if (!slot.used || slot.source.IsNull()) {

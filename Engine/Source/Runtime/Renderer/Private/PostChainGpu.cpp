@@ -13,6 +13,8 @@
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostLens.h>
+#include <Renderer/PostLensFlareGpu.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostUpscale.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
@@ -1747,7 +1749,13 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // bloom setup에 지역 노출을 곱하는가(51.4.3절 PP1c2 — UE r.Bloom.ApplyLocalExposure)와 setup
     // pass를 거는가다(threshold가 있거나 지역 노출을 곱하면 — UE :1522–1527).
     const bool localBloom = chain.applyLocalExposureToBloom && local.enabled;
-    const bool bloomSetupPass = bloomPlanned && (bloomPlan.threshold || localBloom);
+    // lens flare(51.7.4절 PP4b)는 bloom이 쓰는 사슬을 읽고, bloom 단이 모두 꺼져도 그린다.
+    const bool lensFlares = !chain.gammaOnly && chain.lens != nullptr &&
+                            chain.lens->shaders != nullptr && chain.lens->shaders->IsOpen() &&
+                            LensFlareEnabled(settings, chain.lens->settings);
+    const bool bloomChainNeeded = bloomPlanned || lensFlares;
+    const bool bloomThreshold = settings.bloomThreshold > PostBloomThresholdOff;
+    const bool bloomSetupPass = bloomChainNeeded && (bloomThreshold || localBloom);
     // grid·blurred가 없는 pass가 묶는 빈 자리(51.4.3절 PP1c2 — 셰이더는 읽지 않는다)다.
     LocalExposureReads emptyLocal;
     {
@@ -1768,7 +1776,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     }
 
     GraphTexture noExposure{};
-    if (!parameters.manual || bloomPlanned || local.enabled || visualizeHdr) {
+    if (!parameters.manual || bloomChainNeeded || local.enabled || visualizeHdr) {
         auto empty = AddEmptyTexture(graph, 1, PostExposureFormat, "PostExposureEmpty");
         if (!empty) {
             return Result<PostChainOutputs>::Failure(empty.Error());
@@ -1823,11 +1831,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         outputs.processingSize = processingSize;
     }
 
-    // 장면 사슬의 소비자는 threshold 없는 bloom, Basic 노출, 지역 노출 blurred 휘도다(UE
+    // 장면 사슬의 소비자는 threshold 없는 bloom·lens flare, Basic 노출, 지역 노출 blurred 휘도다(UE
     // bProduceSceneColorChain). UE는 threshold가 있어도 Gaussian bloom이면 사슬을 만들지만 그때
     // bloom은 setup 사슬을 쓰므로(UE :1530–1561) 소비자가 없어 만들지 않는다(출력은 같다).
     // Basic이면 단 1이 알파에 log 휘도를 넣는다(UE bLogLumaInAlpha).
-    if ((bloomPlanned && !bloomSetupPass) || parameters.basic || blurredLuminance) {
+    if ((bloomChainNeeded && !bloomSetupPass) || parameters.basic || blurredLuminance) {
         outputs.sceneChain[0] = outputs.processingSceneColor;
         if (auto added = AddDownsampleChain(
                 graph, opened, outputs.sceneChain, chainSizes, noExposure, emptyLocal,
@@ -2425,7 +2433,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // bloom(PC7): 세기 0이면 없다. 없으면 tone map이 읽지 않을 빈 1×1을 묶는다. setup이 없으면
     // 장면 사슬을 그대로 쓰고(UE PostProcessing.cpp:1530), threshold나 지역 노출 적용(51.4.3절
     // PP1c2)이 있으면 처리 해상도 장면 색에 setup pass를 건 뒤 bloom 사슬을 만든다(UE :1522–1561).
-    if (bloomPlanned) {
+    if (bloomChainNeeded) {
         GraphTexture bloomChain[PostSceneChainStageCount];
         if (bloomSetupPass) {
             DownsampleStep step;
@@ -2434,8 +2442,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             step.inputExtent = processingSize;
             step.outputSize = processingSize;
             step.mode = BloomDownsampleMode::Setup;
-            step.threshold = bloomPlan.threshold;
-            step.thresholdValue = bloomPlan.thresholdValue;
+            step.threshold = bloomThreshold;
+            step.thresholdValue = settings.bloomThreshold;
             step.exposure = outputs.exposure;
             step.local = localBloom ? localReads : emptyLocal;
             if (localBloom) {
@@ -2465,13 +2473,32 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             }
         }
 
-        auto bloom = AddBloomPasses(graph, opened, bloomPlan, bloomChain);
-        if (!bloom) {
-            return Result<PostChainOutputs>::Failure(bloom.Error());
+        outputs.bloomSize = chainSizes[0];
+        if (bloomPlanned) {
+            auto bloom = AddBloomPasses(graph, opened, bloomPlan, bloomChain);
+            if (!bloom) {
+                return Result<PostChainOutputs>::Failure(bloom.Error());
+            }
+
+            outputs.bloom = bloom.Value();
         }
 
-        outputs.bloom = bloom.Value();
-        outputs.bloomSize = bloomPlan.stages[0].size;
+        if (lensFlares) {
+            const uint32 stage = LensFlareSourceStage(chain.lens->settings.lensFlareQuality);
+            LensFlareInputs flareInputs;
+            flareInputs.source = bloomChain[stage];
+            flareInputs.sourceSize = chainSizes[stage];
+            flareInputs.bloom = outputs.bloom;
+            flareInputs.outputSize = outputs.bloomSize;
+            auto flares = AddLensFlarePasses(graph, cache, settings, *chain.lens, flareInputs);
+            if (!flares) {
+                return Result<PostChainOutputs>::Failure(flares.Error());
+            }
+
+            outputs.bloomBeforeLensFlare = outputs.bloom;
+            outputs.lensFlareBlur = flares.Value().blur;
+            outputs.bloom = flares.Value().color;
+        }
     }
 
     const bool hasBloom = !outputs.bloom.IsNull();

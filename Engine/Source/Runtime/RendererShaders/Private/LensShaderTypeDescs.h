@@ -13,16 +13,26 @@ namespace rocks::render::lens {
 
 inline constexpr char FilmGrainReduceSource[] =
     "/Engine/Private/PostProcess/Lens/FilmGrainReduce.rsf";
+inline constexpr char LensFlareBlurSource[] = "/Engine/Private/PostProcess/Lens/LensFlareBlur.rsf";
+inline constexpr char LensFlareCompositeSource[] =
+    "/Engine/Private/PostProcess/Lens/LensFlareComposite.rsf";
 
 inline constexpr shader::ShaderParameterLayout FilmGrainReduceLayouts[] = {
     shader::ShaderParameterLayoutOf<FilmGrainReduceParameters>(),
     shader::ShaderParameterLayoutOf<FilmGrainReduceConstants>()};
+inline constexpr shader::ShaderParameterLayout LensFlareBlurLayouts[] = {
+    shader::ShaderParameterLayoutOf<LensFlareBlurParameters>(),
+    shader::ShaderParameterLayoutOf<LensFlareBlurConstants>()};
+inline constexpr shader::ShaderParameterLayout LensFlareCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<LensFlareCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<LensFlareCompositeConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeType(shader::ShaderTypeName name, StringView source, uint32 stage,
          Span<const shader::ShaderParameterLayout> layouts) noexcept {
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, name.name, stage, shader::ShaderTypeOwner::Engine);
+    // 앞뒤 pass가 CS이므로 CS가 없는 형식에는 lens flare를 그리는 셰이더도 없다.
     desc.requiredFeatures = shader::ShaderFeatureCompute;
     desc.parameterLayouts = layouts;
     return desc;
@@ -31,5 +41,12 @@ MakeType(shader::ShaderTypeName name, StringView source, uint32 stage,
 inline constexpr shader::ShaderTypeDesc FilmGrainReduceComputeDesc =
     MakeType(FilmGrainReduceComputeType, FilmGrainReduceSource, shader::ShaderStageCompute,
              FilmGrainReduceLayouts);
+inline constexpr shader::ShaderTypeDesc LensFlareBlurVertexDesc = MakeType(
+    LensFlareBlurVertexType, LensFlareBlurSource, shader::ShaderStageVertex, LensFlareBlurLayouts);
+inline constexpr shader::ShaderTypeDesc LensFlareBlurPixelDesc = MakeType(
+    LensFlareBlurPixelType, LensFlareBlurSource, shader::ShaderStagePixel, LensFlareBlurLayouts);
+inline constexpr shader::ShaderTypeDesc LensFlareCompositeComputeDesc =
+    MakeType(LensFlareCompositeComputeType, LensFlareCompositeSource, shader::ShaderStageCompute,
+             LensFlareCompositeLayouts);
 
 } // namespace rocks::render::lens

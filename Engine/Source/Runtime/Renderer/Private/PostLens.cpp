@@ -29,6 +29,16 @@ constexpr uint32 GrainChannels = 3;
 constexpr uint32 GrainKernelSum = 16;
 constexpr uint32 GrainKernel[3] = {1, 2, 1};
 
+// 이보다 작은 값의 lens flare는 끈다(UE SMALL_NUMBER, FLinearColor::IsAlmostBlack의 제곱 값).
+constexpr float MinFlareSetting = 1.0e-8f;
+constexpr float MinFlareTintSquared = 1.0e-5f;
+// 내장 보케의 가운데 밝기와, 테두리가 밝아지기 시작하고 끝나는 반지름, 가장자리가 사라지기 시작하는
+// 반지름이다(원의 반지름이 1).
+constexpr float BokehCenter = 0.7f;
+constexpr float BokehRimStart = 0.65f;
+constexpr float BokehRimEnd = 0.9f;
+constexpr float BokehEdgeStart = 0.93f;
+
 bool Within(int32 value, int32 low, int32 high) noexcept {
     return value >= low && value <= high;
 }
@@ -58,6 +68,11 @@ bool AllPositive(Span<const float> values) noexcept {
     }
 
     return true;
+}
+
+float SmoothRamp(float start, float end, float value) noexcept {
+    const float t = math::Clamp((value - start) / (end - start), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
 }
 
 // 정수 세 개를 고르게 섞은 난수다.
@@ -170,19 +185,23 @@ FringeScales ComputeFringeScales(const PostLensSettings& lens) noexcept {
     return scales;
 }
 
+uint32 NearestMip(double texelsPerPixel, uint32 mips) noexcept {
+    if (mips <= 1 || !(texelsPerPixel > 1.0)) {
+        return 0;
+    }
+
+    const double mip = math::Floor(platform::PlatformMath::Log2(texelsPerPixel) + 0.5);
+    return static_cast<uint32>(math::Min(mip, static_cast<double>(mips - 1)));
+}
+
 uint32 NearestScreenMip(IntVec2 texture, uint32 mips, IntVec2 screen) noexcept {
     if (mips <= 1 || texture.x <= 0 || texture.y <= 0 || screen.x <= 0 || screen.y <= 0) {
         return 0;
     }
 
-    const double texels = math::Max(static_cast<double>(texture.x) / static_cast<double>(screen.x),
-                                    static_cast<double>(texture.y) / static_cast<double>(screen.y));
-    if (texels <= 1.0) {
-        return 0;
-    }
-
-    const double mip = math::Floor(platform::PlatformMath::Log2(texels) + 0.5);
-    return static_cast<uint32>(math::Min(mip, static_cast<double>(mips - 1)));
+    return NearestMip(math::Max(static_cast<double>(texture.x) / static_cast<double>(screen.x),
+                                static_cast<double>(texture.y) / static_cast<double>(screen.y)),
+                      mips);
 }
 
 bool MakeBuiltinFilmGrain(Span<uint8> out) noexcept {
@@ -212,6 +231,66 @@ bool MakeBuiltinFilmGrain(Span<uint8> out) noexcept {
 
             out[texel + 3] = 255;
         }
+    }
+
+    return true;
+}
+
+bool LensFlareEnabled(const PostSettings& post, const ViewLensSettings& settings) noexcept {
+    const PostLensSettings& lens = post.lens;
+    bool tinted = false;
+    for (const float channel : lens.lensFlareTint) {
+        tinted = tinted || channel * channel >= MinFlareTintSquared;
+    }
+
+    return settings.lensFlareQuality > 0 && tinted && lens.lensFlareIntensity > MinFlareSetting &&
+           lens.lensFlareBokehSize > MinFlareSetting && post.bloomIntensity > 0.0f;
+}
+
+bool MakeBuiltinLensFlareBokeh(Span<uint8> out) noexcept {
+    if (out.Size() < BuiltinBokehBytes) {
+        return false;
+    }
+
+    const float half = static_cast<float>(BuiltinBokehSize) * 0.5f;
+    usize offset = 0;
+    for (int32 y = 0; y < BuiltinBokehSize; ++y) {
+        for (int32 x = 0; x < BuiltinBokehSize; ++x) {
+            const float dx = (static_cast<float>(x) + 0.5f) / half - 1.0f;
+            const float dy = (static_cast<float>(y) + 0.5f) / half - 1.0f;
+            const float radius = platform::PlatformMath::Sqrt(dx * dx + dy * dy);
+            const float inside = 1.0f - SmoothRamp(BokehEdgeStart, 1.0f, radius);
+            const float level =
+                math::Lerp(BokehCenter, 1.0f, SmoothRamp(BokehRimStart, BokehRimEnd, radius)) *
+                inside;
+            const uint8 value = static_cast<uint8>(level * 255.0f + 0.5f);
+            out[offset] = value;
+            out[offset + 1] = value;
+            out[offset + 2] = value;
+            out[offset + 3] = 255;
+            offset += 4;
+        }
+    }
+
+    // 밉마다 앞 밉의 texel 넷을 평균한다.
+    usize source = 0;
+    for (usize side = static_cast<usize>(BuiltinBokehSize) / 2; side > 0; side /= 2) {
+        const usize sourceRow = side * 2 * 4;
+        const usize target = offset;
+        for (usize y = 0; y < side; ++y) {
+            for (usize x = 0; x < side; ++x) {
+                const usize texel = source + y * 2 * sourceRow + x * 2 * 4;
+                for (usize channel = 0; channel < 4; ++channel) {
+                    const uint32 sum = static_cast<uint32>(out[texel + channel]) +
+                                       out[texel + 4 + channel] + out[texel + sourceRow + channel] +
+                                       out[texel + sourceRow + 4 + channel];
+                    out[offset] = static_cast<uint8>((sum + 2) / 4);
+                    ++offset;
+                }
+            }
+        }
+
+        source = target;
     }
 
     return true;

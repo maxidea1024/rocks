@@ -462,9 +462,13 @@ struct PostChainOutputs {
     // readback으로 요청한다.
     GraphTexture exposureReadback;
     GraphTexture lut;
-    // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절).
+    // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절). lens flare를 그렸으면 bloom에
+    // lens flare를 더한 것이다(51.7.4절 PP4b — bloom이 없어도 있다).
     GraphTexture bloom;
     IntVec2 bloomSize;
+    // lens flare가 bloom을 받기 전의 bloom과 보케를 그린 그림이다. lens flare가 없으면 null이다.
+    GraphTexture bloomBeforeLensFlare;
+    GraphTexture lensFlareBlur;
     // tone map·FXAA·지역 노출 가시화의 LDR 중간(render 크기 PostLdrFormat, 원점 사각형 — 29.8절,
     // 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에 직접 쓰면) 또는 그 단이 없으면
     // null이다.
