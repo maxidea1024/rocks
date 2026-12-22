@@ -132,6 +132,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6d4 | 사용자 정의 행·묶음·새 범주·범주 순서·인스턴스 배치·다시 짓기 요청, 셸 `AssetDetailsArgs::instanceLayouts`(아래 ST6d 세부 6 — MeshEditor MXR1) | EditorTests |
 | ST6d5 | 공개 에셋 칸 `InspectorObjectEntryBox`, 에셋 메뉴 값 연결 분리, 배치 UI 재료 `RowUi`, 사용자 정의 행 되돌리기·복사 조건(아래 ST6d 세부 7 — MeshEditor MXR8) | EditorTests |
 | ST6d6 | 범주 머리 오른쪽 내용, 사용자 정의 행 문맥 메뉴 항목, 사용자 정의 묶음 머리 복사·붙여넣기(아래 ST6d 세부 8 — MeshEditor MXR10) | EditorTests |
+| ST6d7 | 사용자 정의 필드 경로 행, 범주 고급 펼침 정하기(아래 ST6d 세부 9 — MeshEditor MXR9) | EditorTests |
 | ST6e1 | 셸 부품 갤러리 쪽 등록(`RegisterGalleryPage`)과 ToolParts 패널 쪽 고르기(아래 ST6d 세부 5) | EditorTests, self-test |
 | ST6e2 | 갤러리 객체(Developer `InspectorGallery`)와 갤러리 장면(자기 World·문서) | EditorTests |
 | ST6e3 | Inspector 갤러리 쪽(보기·대상 하나·둘·단일 속성 줄) | self-test, 캡처 |
@@ -422,6 +423,19 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - `Request()` 미루기 규칙의 사용자 정의 delegate에 새 delegate가 모두 들어간다.
    - 시험(EditorTests): 머리 내용이 범주 행에 보임·머리 누름 펼침 그대로·마지막 기록·행 없는 범주, 메뉴 항목 순서·켜짐·실행·꺼진 행, 묶음 머리 Copy·Paste 켜짐과 실행(Shift 누름 포함), 오류(빈 공장·빈 label·상한), 실패한 배치 함수의 기록이 `Rollback`으로 버려짐.
 
+9. **ST6d7 — 필드 경로 행·고급 펼침(MeshEditor MXR9 — 물리 세션이 개정·구현, Strata 확인).** 메시 편집기 LOD 범주(MeshEditor 8.7절)가 쓴다.
+   - 확인한 UE 5.8 사실: 배치는 `GetProperty("LODInfo")->GetChildHandle(n)->GetChildHandle(멤버)`를 `IDetailGroup::AddPropertyRow`로 다른 범주의 묶음에 넣는다(PersonaMeshDetails.cpp 2774–2893행). 행은 보통 필드 행과 같고 `IsEnabled`만 배치가 준다. `IDetailCategoryBuilder::SetShowAdvanced`는 고급 행 펼침을 정한다(같은 파일 3247행).
+   - **경로 행.** `InspectorCustomRow::field`(기준 타입의 경로 글 — `ParsePropertyPath` 문법 `sourceLods[1].screenSize`)다. 비어 있지 않으면 그 자리에 보통 필드 마디(값 칸·되돌리기·복사·편집 조건·자식 행·Transaction 제목이 필드 행과 같음)를 짓는다. 맨 위 행과 묶음 자식 모두 된다.
+     - `name`이 비면 필드 표시 이름이고, 비지 않으면 그 이름이다. `visible`·`enabled`·`advanced`는 사용자 정의 행과 같다. `enabled`가 거짓이면 필드 조건과 함께(AND) 행과 자식이 꺼지고 쓰기를 거절한다.
+     - 칸 공장·`copy`·`paste`·`reset`·`menuItems`를 함께 주면 InvalidArgument다. 필드 행이 이미 갖는 동작이라 둘 중 무엇인지 모호해진다.
+     - 경로는 필드 단계와 배열 번호만 받고, 마지막은 필드다. Set·Map 키, Optional·InstancedStruct 안은 Unsupported다.
+     - 없는 필드, 노출되지 않은 필드, 대상 중 하나라도 없는 배열 번호면 행을 만들지 않고 Warning이다. `ShowIf`가 거짓이면 필드 행처럼 조용히 숨는다.
+     - `HideField`로 숨긴 최상위 필드도 경로 행으로는 보인다(UE `HideProperty` 뒤 `AddPropertyRow`와 같다).
+     - persistId는 `{타입}/{범주}/{묶음 tag}/{tag}`이고 자식이 그 뒤를 잇는다. 마디 키 씨앗에도 범주와 tag를 섞어, 같은 필드의 기본 행과 겹치거나 짓는 순서에 따라 바뀌지 않는다.
+     - 행 상한에는 경로 행 하나를 한 행으로 센다. 자식은 `InspectorMaxNodes`가 막는다.
+   - **고급 펼침.** `InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool)`다. 마지막 기록이 이기고, 오류는 `EditCategory`와 같다. 기록이 있으면 다시 지을 때마다 저장된 펼침 대신 그 값이 된다. 사용자가 그 사이에 누른 펼침은 다음 다시 짓기까지 남는다.
+   - 시험(EditorTests): 배열 원소 멤버·struct 경로 행의 읽기·쓰기·되돌리기·복사·실행 취소, 묶음 안 순서와 이름 바꿈, 숨긴 필드의 경로 행, `enabled`와 `EnableIf`의 AND, 같은 필드 기본 행과 키·persistId가 다름, 다른 대상의 원소 수, 오류와 Warning(칸 공장 함께·키 단계·없는 번호·노출 없음), 고급 펼침 켬·끔·저장값보다 우선.
+
 ### 29.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -476,3 +490,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 48 | 2026-12-19 | ST6d5 리뷰 반영(MeshEditor 8장 리뷰): 사용자 정의 행 `canCopy`·`reset`·`resetVisible`(UE `CopyAction` CanExecute·`OverrideResetToDefault` — MaterialList.cpp 788행), `FMaterialItemView` 위치 정정(PropertyEditor MaterialList.cpp 182–202행 — `DisplayCompactSize`), 행 canCopy 근거 795행(Strata 확인), getter가 handle인 까닭과 Missing Asset 규칙(필드 행 객체 참조 칸과 같음), 시험 |
 | 47 | 2026-12-19 | ST6d 세부 7 ST6d5(MeshEditor MXR8 — 물리 세션 개정): UE `SObjectPropertyEntryBox` 확인 사실, 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate — 에셋 문맥 함수 공용화, LZ5e 병합 뒤), 배치 UI 재료 `RowUi`(수명), 열기 실패 규칙, 시험. Strata 확인 |
 | 50 | 2026-12-22 | ST6d 세부 8 ST6d6(MeshEditor MXR10 — 물리 세션 개정): 범주 머리 내용 `SetCategoryHeader`(격자 `MakeCategoryHeader`), 사용자 정의 행 `menuItems`, 사용자 정의 묶음 머리 `copy`·`canCopy`·`paste`·`canPaste`. 구현은 MeshEditor MX2b2a |
+| 51 | 2026-12-22 | ST6d 세부 9 ST6d7(MeshEditor MXR9 — 물리 세션 개정): 사용자 정의 행 `field`(필드 경로 행), `SetShowAdvanced`. 구현은 MeshEditor MX2b3a |

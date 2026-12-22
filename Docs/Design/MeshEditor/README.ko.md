@@ -6,7 +6,7 @@
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 14)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1·MX2b2(Details — 슬롯·LOD 섹션 행)는 구현했다. 다음은 MX2b3이다.
+상태: **설계(개정 15)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1·MX2b2(Details — 슬롯·LOD 섹션 행)는 구현했다. 다음은 MX2b3이다.
 
 ## 장
 
@@ -41,6 +41,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 15 | 2026-12-22 | MX2b3 세부(8.7절): LOD Picker 범주와 보이는 LOD 범주, 스킨 메시 LOD Info·축소·빌드 묶음, 정적 메시 Screen Size. 정적 메시 축소·빌드 묶음은 UE처럼 모아 쓰므로 MX2c로 옮김. 요청 MXR9는 Strata 29장 ST6d7(개정 51)로 적음 |
 | 14 | 2026-12-22 | MX2b2b 구현 맞춤(8.6절 8): `sectionInfo` 필드 행 숨김, 읽지 못한 원본의 모르는 슬롯 "Unknown"·콤보 툴팁·복사에서 뺌, 원본 자료 없는 LOD는 Triangles 없음, 범위 밖 `generateUpToLodIndex`·맞는 섹션 없는 목록 붙여넣기는 Warning |
 | 13 | 2026-12-22 | MX2b2 세부(8.6절): MX2b2a(섹션 값 `generateUpToLodIndex`·`recomputeTangent`·채널 — MeshAnimationAssets 개정 36, Inspector 보강 MXR10 — 29장 ST6d6)와 MX2b2b(LOD 범주 머리 글, 섹션 행의 UE 글·툴팁·제목·쓰기, 복사·붙여넣기, UE와 다른 점, 시험)로 나눔. 요청 MXR10·MXR11 |
 | 12 | 2026-12-20 | MX2b1 구현 세부(8.2절 7·8.3절 9): 복사 JSON은 `JsonWriter`·`AssetTextResolver`로 같은 표기(참조 struct는 `ExportJson` Value 대상 불가), 지우기 경고 hook, CVar 등록 자리, 시험은 `InspectorView` + `instanceLayouts`. MXR8 끝(ST6d5 push ee552f912) |

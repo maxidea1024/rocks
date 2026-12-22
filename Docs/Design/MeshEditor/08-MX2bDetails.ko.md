@@ -8,11 +8,11 @@ MX2b는 7.3절 방향의 구현이다. UE 근거는 `ED/Persona/Private/PersonaM
 |---|---|---|---|
 | MX2b1 | Details 상태 객체(8.2절), 범주 순서, Material Slots 범주(8.3절), MeshTools 공개 섹션 함수(8.5절) | MX2a, MXR7, MXR8 | EditorTests, self-test 캡처 |
 | MX2b2 | LOD n 범주와 섹션 행(8.6절): **MX2b2a** 섹션 값 셋(MeshAnimationAssets 개정 36)·Inspector 보강(MXR10 — Strata 29장 ST6d6), **MX2b2b** 범주 머리 글, 머티리얼 슬롯 콤보, 섹션 플래그 체크, Disabled 표시, Generate Up To·Recompute Tangents, 복사·붙여넣기 | MX2b1 | EditorTests, self-test 캡처 |
-| MX2b3 | LOD Picker 범주, LOD n 범주의 LOD Info·빌드·축소 묶음(필드 경로 행 — 요청 MXR9), 정적 메시 LOD Settings 범주 | MX2b2 | EditorTests, self-test 캡처 |
+| MX2b3 | LOD Picker 범주, 스킨 메시 LOD Info·축소·빌드 묶음과 정적 메시 Screen Size(필드 경로 행 — 요청 MXR9). 정적 메시 축소·빌드 묶음은 MX2c | MX2b2 | EditorTests, self-test 캡처 |
 | MX2b4 | 머티리얼 행의 텍스처 메뉴(UE `bShowUsedTextures` — ML 216행 콤보) | MX2b1 | EditorTests |
 
 - Highlight·Isolate 체크(P 5252행 머티리얼, P 5529행 섹션, S 2295행)는 viewport가 있어야 뜻이 있어 MX5에서 더한다. MX2b는 그 칸을 두지 않는다(빈 자리를 미리 그리지 않는다).
-- MX2b3·MX2b4의 세부는 그 단계를 시작할 때 이 장에 채운다(8.7절은 방향).
+- MX2b4의 세부는 그 단계를 시작할 때 이 장에 채운다(8.7.1절은 방향).
 
 ### 8.2 Details 상태 객체
 
@@ -217,16 +217,47 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
     - MX2b2b — `MeshDetailsLayoutTests.cpp`: 범주 이름·머리 글(원본·생성), 섹션 수·"No Sections", 정적 메시 묶음 처음 접힘, 슬롯 콤보(글·Modified·Default·기본으로 되돌리면 -1·천에 묶이면 꺼짐·범위 밖 번호), 플래그마다 쓰기·제목·undo와 다른 LOD 값 그대로, 충돌 체크 켜짐 조건, Generate Up To 체크·확정, Recompute Tangents 다섯 항목, Enable·Disable, 행·목록 붙여넣기(빠진 키·범위 밖 슬롯·없는 섹션), 원본을 읽지 못한 LOD.
     - self-test: 정적·스킨 메시 창 스냅샷(push 전 직접 확인). 섹션이 있는 메시로 본다.
 
-### 8.7 MX2b3·MX2b4 — 방향
+### 8.7 MX2b3 — LOD Picker·LOD 설정 행
 
-1. **LOD Picker**(P 2992행 — 범주 `LODCustomMode`, 표시 "LOD Picker", Important):
-   - "LOD" 콤보는 미리보기 LOD다(MXD9 — viewport 전에는 Details에 보일 LOD 고르기만).
-   - Custom Mode 체크와 LOD별 체크(고급 행)가 있다.
-2. **LOD Info·빌드·축소 묶음**은 UE에서 필드 행이다: `GetProperty("LODInfo")->GetChildHandle(n)->GetChildHandle(멤버)`를 `IDetailGroup::AddPropertyRow`로 넣는다(P 2774–2830행).
-   - Rocks에는 사용자 정의 범주·묶음에 필드 경로 행(`sourceLods[n].screenSize` 같은)을 넣는 길이 없다.
-   - 요청 MXR9(Strata 29장 — 경로 행: 값 칸·되돌리기·복사·편집 조건·`SetProperty` 쓰기가 일반 행과 같음)를 MX2b3 시작 때 29장 개정안으로 적어 Strata에 보낸다.
-3. **정적 메시 LOD Settings**(S 3599행 `FLevelOfDetailSettingsLayout::AddToDetailsPanel`): LOD Group 콤보, "LOD Import", Min LOD, "Number of LODs", "Auto Compute LOD Distances", "Apply Changes"(MX2c)다.
-4. **텍스처 메뉴(MX2b4)**: ML 216행 콤보다. 머티리얼이 참조하는 텍스처 목록을 메뉴로 보이고, 고르면 Asset Browser에서 찾아간다. 머티리얼의 텍스처 참조를 얻는 길(에셋 의존 색인 또는 머티리얼 파라미터)을 MX2b4 시작 때 확인한다.
+두 묶음으로 한다. **MX2b3a**는 Inspector 보강(요청 MXR9 — Strata 29장 ST6d7: 필드 경로 행·고급 펼침)이고, **MX2b3b**는 메시 배치다. 줄 번호는 UE 5.8이다(P·S는 8.6절과 같음).
+
+1. **LOD Picker 범주**(P 2992행, S 3895행): 이름 `LODCustomMode`, 표시 "LOD Picker", Important다. Material Slots 뒤, LOD 범주 앞이다.
+   - 행 "LOD"(tag `SelectLOD`, 검색 글 "Select LOD"): 콤보다. 글은 "Auto (LOD 0)" 또는 "LOD {n}"이고 Auto일 때 툴팁은 "With Auto LOD selected, LOD 0's properties are shown by default"다(P 6004·6026행).
+     - 메뉴는 "Auto (LOD 0)"(툴팁 "With Auto LOD selected, LOD 0's properties are visible for editing.")와 LOD마다 "LOD {n}"이다. LOD가 하나면 메뉴가 비므로(P 6083행) 콤보를 끈다.
+     - Custom을 켜면 이름과 콤보가 꺼진다(P 6061행).
+   - 행 "Custom"(tag `LODCustomMode`): 체크다. 툴팁 "Custom Mode shows multiple LOD's properties at the same time for easier editing."
+   - LOD마다 행 "LOD {n}"(고급, tag `LOD{n}`): 체크다. Custom이 꺼져 있으면 꺼진다. 처음 값은 모두 켜짐이다. UE는 tag가 모두 `LODCheckBoxRowName`이지만 Rocks tag는 범주 안에서 유일해야 한다.
+   - 고급 행의 펼침은 Custom 값을 따른다(UE `SetShowAdvanced(bCustomLodEditMode)` — P 3247행).
+2. **보이는 LOD 범주**:
+   - Custom이 꺼져 있으면 고른 LOD 하나만 보인다(Auto는 LOD 0). 켜면 체크한 LOD를 모두 보인다. Custom을 켜거나 끌 때 고른 LOD는 켜면 Auto로 돌아가고(P 3297행) 끄면 그대로다.
+   - 상태(고른 LOD·Custom·LOD별 체크)는 `MeshDetailsLayout`이 창 수명 동안 쥔다(UE toolkit `CustomData` — 창을 닫으면 사라짐). 실행 취소 대상이 아니다. viewport가 생기면(MX5) 고른 LOD가 미리보기 LOD(MXD9)가 된다.
+   - LOD 수가 줄어 고른 LOD가 없어지면 Auto다.
+   - 보이지 않는 LOD 범주는 배치에 넣지 않고, 상태가 바뀌면 다시 짓는다(`Request`). 그래서 8.6절 8의 행 상한은 보이는 LOD만 센다.
+3. **스킨 메시 LOD Info 묶음**(P 2791행): 이름 "LOD Info", 섹션 목록 뒤, 처음에는 접혀 있다. 필드 경로 행이고 순서는 다음과 같다.
+   - `sourceLods[n].screenSize`, `lodHysteresis`, `bonesToPrioritize`, `weightOfPrioritization`, `bonesToRemove`.
+   - UE의 켜짐 조건 `IsLODInfoEditingEnabled`는 LOD 설정 에셋이 그 LOD를 덮을 때만 거짓이다. Rocks에는 그 에셋이 없으므로 늘 켜짐이다.
+4. **스킨 메시 축소·빌드 묶음**(P 3148·3165행): `sourceLods[n].reduction`·`build` struct를 경로 행 하나로 넣는다. 머리 이름은 "Reduction Settings"·"Build Settings"이고 처음에는 접혀 있다.
+   - 멤버 순서·이름·범위·종료 기준별 보임은 필드 메타데이터가 이미 UE와 같다(`SkeletalMeshReductionSettings.h`). 배치가 멤버를 따로 나열하지 않는다.
+   - 축소 묶음은 원본이 없고 자기 자신을 줄이는 LOD(`!hasSource && reduction.baseLod == n`)에서만 빠진다(P 3141행 `LodCannotRegenerate`).
+   - 빌드 묶음은 원본이 있고, 생성 LOD가 아니거나 자기 자신을 줄이는 LOD에만 있다(P 3165행).
+   - 쓰기는 바로 메시에 간다(UE도 `ModifyMeshLODSettings` 뒤 메시 값을 직접 고친다). Transaction 제목은 필드 행 제목이다.
+   - 조건이 바뀌는 값(`baseLod`·`hasSource`·축소 비율)은 `SameRows`가 본다.
+   - 스킨 메시의 기본 필드 행 `sourceLods`는 숨긴다(P 3591행 `HideProperty(LODInfoProperty)`).
+5. **정적 메시 Screen Size**(S 4058행): 섹션 목록 뒤 경로 행 `sourceLods[n].screenSize`다. `autoComputeLodScreenSize`가 참이면 꺼진다(S `CanChangeLODScreenSize`).
+6. **정적 메시 축소·빌드 묶음은 MX2c**다. UE 정적 메시는 이 값을 배치가 모아 두었다가 Apply Changes에서 메시에 쓴다(S 4554행 `IsApplyNeeded`·4588행 `ApplyChanges`). 바로 쓰는 행을 먼저 넣으면 MX2 완료 기준("Apply Changes 전에는 적용되지 않음")과 어긋난다. 그때까지 정적 메시의 기본 필드 행 `sourceLods`를 남긴다.
+7. **LOD Settings 범주**: 데이터가 있는 필드(LOD Group·Minimum LOD·Num Streamed LODs·Auto Compute LOD Distances)는 이미 기본 필드 행이다. 나머지는 그 기능의 단계에서 더한다.
+   - "Number of LODs"·"Apply Changes": MX2c. "LOD Import"·LOD 단추 줄: MX2d.
+   - Auto Compute를 끌 때 계산된 화면 크기를 각 LOD에 옮겨 쓰는 동작(S 4473행)은 빌드 결과가 필요하므로 MX2c다. 그때까지는 저장된 값이 그대로 쓰인다.
+8. **시험**(`MeshDetailsLodTests.cpp`):
+   - LOD Picker 행·글·툴팁, 메뉴 항목과 고르기, LOD 하나면 콤보 꺼짐, Custom 켬·끔, LOD별 체크, 고급 펼침.
+   - 처음에는 LOD 0만 보임, LOD가 줄면 Auto, 다시 지어도 상태 유지, 행 상한은 보이는 LOD만 셈.
+   - LOD Info 행 순서와 쓰기·실행 취소가 그 LOD에만 감, 축소·빌드 묶음의 조건, 종료 기준을 바꾸면 멤버 행이 바뀜, `sourceLods` 기본 행 없음(스킨)·있음(정적).
+   - 정적 Screen Size가 Auto Compute에 따라 켜지고 꺼짐.
+   - MX2b2 시험은 Custom을 켜고 본다. self-test 스냅샷에 LOD Picker가 보인다.
+
+### 8.7.1 MX2b4 — 방향
+
+텍스처 메뉴는 ML 216행 콤보다. 머티리얼이 참조하는 텍스처 목록을 메뉴로 보이고, 고르면 Asset Browser에서 찾아간다. 머티리얼의 텍스처 참조를 얻는 길(에셋 의존 색인 또는 머티리얼 파라미터)을 MX2b4 시작 때 확인한다.
 
 ### 8.8 UE와 다른 점
 
@@ -237,6 +268,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
 5. **되돌리기 뒤 보이는 값**: UE 정적 메시는 null을 쓴 뒤 칸에 엔진 기본 머티리얼을 보인다(S 2953행). Rocks는 두 종류 모두 "None"을 보인다(null = 엔진 기본 머티리얼 — 스킨 메시 UE와 같은 모양).
 6. **붙여넣기 실패**: UE는 조용히 무시한다. Rocks는 Warning 로그를 남긴다(조용한 실패 금지).
 7. **슬롯 수 글**: UE 정적 메시는 복수형 없이 "{N} Material Slots"다(S 2939행). Rocks는 두 종류 모두 스킨 메시 글(복수형 — "1 Material Slot")을 쓴다.
+8. **없는 LOD Info 값**: UE `FSkeletalMeshLODInfo`의 `SectionsToPrioritize`·`bAllowMeshDeformer`·`SkinCacheUsage`·`MorphTargetPositionErrorTolerance`·`BakePose`·`BakePoseOverride`와 LOD 설정 에셋(`USkeletalMeshLODSettings`)·`NoRefStreamingLODBias`·Quality Level Min LOD는 Rocks에 데이터가 없다. 쓰는 기능이 생길 때 데이터와 행을 함께 더한다. 빈 행이나 꺼진 행으로 두지 않는다.
 
 ### 8.9 요청 MXR8 — Inspector 공개 에셋 칸
 
