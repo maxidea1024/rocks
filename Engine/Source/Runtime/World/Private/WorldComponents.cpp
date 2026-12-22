@@ -3,6 +3,8 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
@@ -883,6 +885,10 @@ Result<void> World::RecordComponent(ObjectHandle actor, ObjectHandle component) 
         value.world_ = this;
         value.owner_ = actor;
     });
+    if (With<LightComponent>(component, [](LightComponent&) noexcept {})) {
+        ++lightRevision_;
+    }
+
     return Result<void>::Success();
 }
 

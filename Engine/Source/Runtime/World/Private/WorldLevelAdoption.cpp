@@ -12,6 +12,8 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -327,6 +329,11 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
                 if (!scene.Value()) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
+
+                // 묶음에 광원이 하나라도 있는지만 본다.
+                batch.hasLight =
+                    batch.hasLight ||
+                    With<LightComponent>(component, [](LightComponent&) noexcept {}).IsOk();
             }
 
             auto inserted = batch.componentIndex.Insert(
@@ -604,6 +611,11 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         if (auto allowed = CheckActorComponentRules(actor.handle); !allowed) {
             return rollback(allowed.Error());
         }
+    }
+
+    // 광원이 몇 개든 묶음마다 한 번이다.
+    if (batch.hasLight) {
+        ++lightRevision_;
     }
 
     return Result<void>::Success();

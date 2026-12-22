@@ -1,4 +1,5 @@
 #include "../Fingerprint/BakeFingerprints.h"
+#include "../Fingerprint/InstanceValues.h"
 #include "ExtractState.h"
 #include "LightValues.h"
 
@@ -118,13 +119,15 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
     ComponentMobility mobility = ComponentMobility::Static;
     auto read = state.world.With<StaticMeshComponent>(
         component, [&](StaticMeshComponent& value) noexcept -> Result<void> {
-            mesh = value.GetStaticMesh().asset;
+            // 인스턴스 지문에 드는 값은 편집기의 판정과 같은 함수로 읽는다(14.9.10절).
+            const InstanceValues values = ReadInstanceValues(value);
+            mesh = values.mesh;
+            snapshot.world = values.world;
+            snapshot.overridesResolution = values.overridesResolution;
+            snapshot.overriddenResolution = values.overriddenResolution;
             visible = value.GetVisibleFlag();
             mobility = value.Mobility();
             snapshot.lightmapType = value.LightmapType();
-            snapshot.world = value.WorldMatrix();
-            snapshot.overridesResolution = value.OverridesLightMapRes();
-            snapshot.overriddenResolution = value.OverriddenLightMapRes();
             const LightBakePrimitiveSettings& bake = value.LightBakeSettings();
             snapshot.diffuseBoost = bake.diffuseBoost;
             snapshot.emissiveBoost = bake.emissiveBoost;

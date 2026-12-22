@@ -1,8 +1,8 @@
 #include "../IgnisAllocator.h"
+#include "../OpenPackages.h"
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Algorithms.h>
 #include <Ignis/BakeSceneExtract.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
@@ -126,17 +126,9 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     // 추출 전에 열려 있던 패키지다(id 순 — CloseTemporary 계약).
     EditorPackageSet& packages = *options.packages;
     Array<AssetId> before(allocator);
-    if (auto reserved = before.TryReserve(packages.Count()); !reserved) {
-        return reserved;
+    if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
+        return listed;
     }
-
-    for (usize index = 0; index < packages.Count(); ++index) {
-        (void)before.TryPushBack(packages.At(index).id);
-    }
-
-    algo::Sort(before.View(), [](const AssetId& left, const AssetId& right) noexcept {
-        return GuidLess(left.value, right.value);
-    });
 
     // 설정 범위 밖은 Error IGN026이다(detail = 필드 번호, object = WorldSettings Actor).
     Result<void> ran = Result<void>::Success();

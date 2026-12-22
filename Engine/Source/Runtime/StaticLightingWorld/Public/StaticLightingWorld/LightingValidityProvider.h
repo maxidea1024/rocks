@@ -1,46 +1,57 @@
 #pragma once
 
+#include <Base/Types.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
-#include <StaticLighting/LightBakeKey.h>
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.h>
 #include <StaticLighting/Lights/LightBakeLightEntry.h>
-#include <StaticLighting/Volume/VolumeLightmapEntry.h>
 
 namespace rocks {
 
+class LightingValidityTable;
 class World;
 
-// 에디터 조명 유효성 판정 hook이다(Docs/Design/Ignis 11.3.1·14.6.8절). 구운 결과가 지금 편집 상태와
-// 맞는지(입력 지문·관련 Static 광원)를 Ignis가 판정한다 — 지문 계산에 머티리얼 컴파일(Developer)이
-// 필요하기 때문이다. 프로세스에 하나이고 에디터 데이터 빌드(ROCKS_WITH_EDITOR_DATA)에서만 쓴다.
-// 등록부의 FindValidInstance·FindValidLight·FindValidVolume이 부른다. hook이 없으면 찾기와 같다.
+// 에디터 조명 유효성 판정 hook이다(Docs/Design/Ignis 11.3.1·14.9.10절). 구운 결과가 지금 편집
+// 상태와 맞는지를 Ignis가 판정한다 — 지문의 재료(메시 원본·조명 자료의 EditorOnly 칸)를 에디터
+// 패키지에서 읽어야 하기 때문이다. 프로세스에 하나이고 에디터 데이터
+// 빌드(ROCKS_WITH_EDITOR_DATA)에서만 쓴다. 등록부의
+// FindValidInstance·FindValidLight·FindValidVolume·UpdateValidity가 부른다. hook이 없으면 찾기와
+// 같다.
 //
-// 함수는 게임 스레드에서 불리고 World 구조를 바꾸지 않는다.
+// World 상태(광원 키 테이블·광원 답 기억)는 등록부가 갖고 hook은 갖지 않는다(결정 IGD65). 함수는
+// 게임 스레드에서 불리고 World 구조를 바꾸지 않으며 에셋을 읽어 들이지 않는다(모르면 적어 두고
+// "유효"로 답한다).
 //
-// 사용 예(Ignis 에디터 시작 — IG3):
-//   static IgnisValidity validity;
-//   LightingValidityProvider* previous = SetLightingValidityProvider(&validity);
+// 사용 예(편집기 셸):
+//   IgnisValidityProvider provider(packages);
+//   LightingValidityProvider* previous = SetLightingValidityProvider(&provider);
 class LightingValidityProvider {
 public:
     virtual ~LightingValidityProvider() = default;
 
-    // component(굽기 키를 만든 컴포넌트)의 지금 지문이 entry와 같은지다.
+    // 지금 항목 지문의 정의 버전이다. 테이블의 버전과 다르면 등록부는 지문을 묻지 않고 유효로 본다.
+    virtual uint32 FingerprintVersion() const noexcept = 0;
+
+    // 같은 물음에 다른 답을 할 수 있게 될 때마다 오르는 번호다. 등록부의 UpdateValidity가 달라진
+    // 것을 보고 다시 묻게 한다.
+    virtual uint64 Revision() const noexcept = 0;
+
+    // 조명 자료 lightingData의 판정 테이블이다. 아직 읽지 않았거나 읽을 수 없으면 null이다(판정하지
+    // 않는다). 포인터는 provider를 다음에 갱신할 때까지 유효하다.
+    virtual const LightingValidityTable* FindTable(AssetId lightingData) noexcept = 0;
+
+    // component(굽기 키를 만든 컴포넌트)의 지금 지문이 entry(판정 테이블의 항목)와 같은지다. 재료를
+    // 아직 모르면 참이다.
     virtual bool IsInstanceValid(World& world, ObjectHandle component,
                                  const LightmapInstanceEntry& entry) noexcept = 0;
 
-    // key 광원 결과가 유효한지다. lightComponent는 광원 컴포넌트이고, 관련 광원처럼 키만 알 때는
-    // null이다(Ignis가 키 → 광원 컴포넌트 테이블을 둔다).
-    virtual bool IsLightValid(World& world, ObjectHandle lightComponent, const LightBakeKey& key,
+    // light(살아 있는 광원 컴포넌트)의 지금 지문이 entry(판정 테이블의 항목)와 같은지다.
+    virtual bool IsLightValid(World& world, ObjectHandle light,
                               const LightBakeLightEntry& entry) noexcept = 0;
-
-    // level 몫 볼륨 라이트맵이 유효한지다(포함된 Static 광원은 등록부가 IsLightValid로 따로
-    // 묻는다).
-    virtual bool IsVolumeValid(World& world, ObjectHandle level,
-                               const VolumeLightmapEntry& entry) noexcept = 0;
 };
 
 // 프로세스 hook을 provider로 바꾸고 이전 값을 돌려준다(null이면 hook 없음). provider는 다시 바꿀
-// 때까지 살아 있어야 한다. 게임 스레드 전용이다.
+// 때까지 살아 있어야 한다. 그리는 쪽은 다음 UpdateValidity에서 알림을 받는다. 게임 스레드 전용이다.
 ROCKS_STATICLIGHTINGWORLD_API LightingValidityProvider*
 SetLightingValidityProvider(LightingValidityProvider* provider) noexcept;
 

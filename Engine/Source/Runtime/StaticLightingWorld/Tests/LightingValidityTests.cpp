@@ -1,0 +1,592 @@
+#include <Base/InitializerList.h>
+#include <StaticLightingWorld/LightingValidityProvider.h>
+#include <StaticLightingWorld/LightingValidityTable.h>
+#include "LevelLightingRegistryFixture.h"
+
+// 등록부의 에디터 유효성 판정 시험이다(Docs/Design/Ignis 14.9.10절 "등록부의 유효성" — IG4b2):
+// 판정 테이블, 관련 광원 판정 표의 줄마다, 광원 답 기억과 ValidityChanged 알림, hook 걸기·풀기,
+// 광원 키 테이블. 지문은 눈에 보이는 값으로 대신한다 — 인스턴스는 상대 위치 X, 광원은 세기다.
+using namespace rocks;
+namespace lighting_validity_tests_file {
+
+using namespace rocks::lighting_registry_test;
+
+namespace {
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 판정 재료 패키지의 첫 id다(표마다 하나씩 오른다).
+constexpr uint64 TablePackageId = 5801;
+
+// 레벨 패키지 에셋 id다.
+constexpr uint64 MainLevelId = 5901;
+constexpr uint64 SubLevelId = 5902;
+
+constexpr uint32 CurrentVersion = 3;
+constexpr double PlaceX = 40.0;
+constexpr double MovedX = 90.0;
+constexpr float LightIntensity = 12.0f;
+constexpr float OtherIntensity = 25.0f;
+
+// 값의 지문이다(0이 아니다).
+uint64 PrintOf(double value) noexcept {
+    return static_cast<uint64>(value) + 1;
+}
+
+// 표를 돌려주고 지금 값의 지문을 견주는 시험 hook이다.
+class FakeValidity final : public LightingValidityProvider {
+public:
+    uint32 FingerprintVersion() const noexcept override {
+        return version;
+    }
+
+    uint64 Revision() const noexcept override {
+        return revision;
+    }
+
+    const LightingValidityTable* FindTable(AssetId lightingData) noexcept override {
+        for (const Slot& slot : slots) {
+            if (slot.table != nullptr && slot.asset == lightingData) {
+                return slot.table;
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool IsInstanceValid(World& world, ObjectHandle component,
+                         const LightmapInstanceEntry& entry) noexcept override {
+        auto x = world.With<SceneComponent>(component, [](SceneComponent& value) noexcept {
+            return value.RelativeTransform().translation.x;
+        });
+        return x && PrintOf(x.Value()) == entry.inputFingerprint;
+    }
+
+    bool IsLightValid(World& world, ObjectHandle light,
+                      const LightBakeLightEntry& entry) noexcept override {
+        ++lightCalls;
+        auto intensity = world.With<LightComponent>(
+            light, [](LightComponent& value) noexcept { return value.Intensity(); });
+        CHECK(static_cast<bool>(intensity));
+        return intensity &&
+               PrintOf(static_cast<double>(intensity.Value())) == entry.inputFingerprint;
+    }
+
+    // lighting 자료의 표를 두고 답이 달라졌음을 알린다.
+    void Use(uint64 lighting, const LightingValidityTable& table) noexcept {
+        for (Slot& slot : slots) {
+            if (slot.table == nullptr || slot.asset == FixedId(lighting)) {
+                slot = Slot{FixedId(lighting), &table};
+                break;
+            }
+        }
+
+        ++revision;
+    }
+
+    struct Slot {
+        AssetId asset{};
+        const LightingValidityTable* table = nullptr;
+    };
+
+    Slot slots[2];
+    uint32 version = CurrentVersion;
+    uint64 revision = 0;
+    uint32 lightCalls = 0;
+};
+
+// hook을 바꾸고 끝날 때 되돌린다.
+struct HookScope {
+    explicit HookScope(LightingValidityProvider* provider) noexcept
+        : previous(SetLightingValidityProvider(provider)) {
+    }
+
+    ~HookScope() {
+        (void)SetLightingValidityProvider(previous);
+    }
+
+    HookScope(const HookScope&) = delete;
+    HookScope& operator=(const HookScope&) = delete;
+
+    LightingValidityProvider* previous;
+};
+
+// 판정 표 하나의 내용이다.
+struct TableSpec {
+    LightBakeKey instance;
+    // 인스턴스와 볼륨 모두의 Static 광원이다.
+    Span<const LightBakeKey> usedLights;
+    // 표의 광원 항목이다(빈 키면 없음).
+    LightBakeKey light;
+    // Guid 순이다.
+    Span<const Guid> bakedLevels;
+    // LitInstanceGuid 몫 볼륨에도 usedLights를 둔다.
+    bool instanceVolume = false;
+};
+
+// spec의 LevelLightingData를 만들어 table에 옮긴다.
+bool FillTable(AssetEnv& env, uint64 package, const TableSpec& spec,
+               LightingValidityTable& table) noexcept {
+    ObjectRegistry& registry = *env.source;
+    auto made = NewPackage(registry, registry.OwnerAccess(), FixedId(package), PackageKind::Cooked);
+    if (!made) {
+        return false;
+    }
+
+    const ObjectHandle handle = asset_test::Make<LevelLightingData>(
+        registry, GeneratedType<LevelLightingData>::Id(), made.Value().Handle(), "");
+    if (handle.IsNull()) {
+        return false;
+    }
+
+    auto addVolume = [&](LevelLightingData& value, const Guid& instance) noexcept {
+        auto volume = value.volumes.TryEmplaceBack(env.allocator);
+        if (!volume) {
+            return false;
+        }
+
+        volume.Value()->levelInstance = instance;
+        return volume.Value()->data.includedStaticLights.TryAppend(spec.usedLights).IsOk();
+    };
+    return asset_test::WithBorrow<LevelLightingData>(
+        registry, handle, [&](LevelLightingData& value) noexcept {
+            value.fingerprintVersion = CurrentVersion;
+            auto instance = value.instances.TryEmplaceBack(env.allocator);
+            if (!instance) {
+                return false;
+            }
+
+            instance.Value()->key = spec.instance;
+            instance.Value()->inputFingerprint = PrintOf(PlaceX);
+            if (!instance.Value()->relevantStaticLights.TryAppend(spec.usedLights) ||
+                !value.bakedLevels.TryAppend(spec.bakedLevels) || !addVolume(value, Guid{}) ||
+                (spec.instanceVolume && !addVolume(value, LitInstanceGuid))) {
+                return false;
+            }
+
+            if (!spec.light.IsNull()) {
+                LightBakeLightEntry light;
+                light.key = spec.light;
+                light.inputFingerprint = PrintOf(static_cast<double>(LightIntensity));
+                if (!value.lights.TryPushBack(light)) {
+                    return false;
+                }
+            }
+
+            return table.Assign(value).IsOk();
+        });
+}
+
+// ValidityChanged를 Level마다 센다.
+struct ValidityCounter {
+    static void Record(void* owner, World& world, ObjectHandle level,
+                       LevelLightingChange change) noexcept {
+        auto* counter = static_cast<ValidityCounter*>(owner);
+        if (change != LevelLightingChange::ValidityChanged) {
+            return;
+        }
+
+        ++counter->total;
+        counter->watched += level == counter->level ? 1 : 0;
+        if (auto* registry = world.GetSubsystem<LevelLightingRegistry>()) {
+            auto updated = registry->UpdateValidity();
+            counter->busy = !updated && updated.Error() == ErrorCode::Busy;
+        }
+    }
+
+    // 마지막으로 물은 뒤의 알림 수다.
+    uint32 Take() noexcept {
+        const uint32 taken = total;
+        total = 0;
+        watched = 0;
+        return taken;
+    }
+
+    ObjectHandle level;
+    uint32 total = 0;
+    uint32 watched = 0;
+    bool busy = false;
+};
+
+bool PlaceAt(World& world, ObjectHandle component, double x) noexcept {
+    return world
+        .With<SceneComponent>(component,
+                              [x](SceneComponent& value) noexcept {
+                                  return value.SetRelativeLocation(Vec3d(x, 0.0, 0.0));
+                              })
+        .IsOk();
+}
+
+bool Dim(World& world, ObjectHandle light, float intensity) noexcept {
+    return world
+        .With<LightComponent>(
+            light,
+            [intensity](LightComponent& value) noexcept { return value.SetIntensity(intensity); })
+        .IsOk();
+}
+
+// 메시 자리 컴포넌트 하나와 광원 하나를 가진 author Level이다.
+struct LitLevel {
+    AuthoredLevel level;
+    LightBakeKey instanceKey;
+    LightBakeKey lightKey;
+};
+
+bool AuthorLit(RegistryScene& scene, bool main, LitLevel& out) noexcept {
+    out.level = scene.Author(main);
+    if (out.level.level.IsNull() || !PlaceAt(*scene.author, out.level.component, PlaceX)) {
+        return false;
+    }
+
+    const ObjectHandle light = scene.AuthorLight(out.level);
+    if (light.IsNull() || !Dim(*scene.author, light, LightIntensity)) {
+        return false;
+    }
+
+    out.instanceKey = scene.AuthoredKey(out.level);
+    out.lightKey = scene.AuthoredKey(light);
+    return !out.instanceKey.IsNull() && !out.lightKey.IsNull();
+}
+
+LitSpec SpecFor(uint64 id, const LitLevel& level) noexcept {
+    LitSpec spec;
+    spec.id = id;
+    spec.instanceKey = level.instanceKey;
+    spec.lightKey = level.lightKey;
+    return spec;
+}
+
+#endif
+
+} // namespace
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 판정 테이블은 EditorOnly 칸까지 옮기고, 테이블 규칙에 맞지 않는 자료는 CorruptData이고 비운다.
+TEST(StaticLightingWorld_ValidityTableAssign) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    const LightBakeKey used[] = {LitKey(7), LitKey(8)};
+    const Guid baked[] = {FixedId(MainLevelId).value};
+    TableSpec spec;
+    spec.instance = LitKey(1);
+    spec.usedLights = used;
+    spec.light = LitKey(7);
+    spec.bakedLevels = baked;
+    LightingValidityTable table(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, table));
+    CHECK(table.FingerprintVersion() == CurrentVersion);
+    REQUIRE(table.BakedLevels().Size() == 1u);
+    CHECK(table.BakedLevels()[0] == baked[0]);
+    const LightmapInstanceEntry* instance = table.FindInstance(LitKey(1), 0);
+    REQUIRE(instance != nullptr);
+    CHECK(instance->inputFingerprint == PrintOf(PlaceX));
+    CHECK(instance->relevantStaticLights.Size() == 2u);
+    CHECK(table.FindInstance(LitKey(1), 1) == nullptr);
+    const LightBakeLightEntry* light = table.FindLight(LitKey(7));
+    REQUIRE(light != nullptr);
+    CHECK(light->inputFingerprint == PrintOf(static_cast<double>(LightIntensity)));
+    const VolumeLightmapEntry* volume = table.FindVolume(Guid{});
+    REQUIRE(volume != nullptr);
+    CHECK(volume->data.includedStaticLights.Size() == 2u);
+
+    // 빈 키 인스턴스는 규칙 위반이다.
+    spec.instance = LightBakeKey{};
+    CHECK(!FillTable(env, TablePackageId + 1, spec, table));
+    CHECK(table.Instances().IsEmpty() && table.BakedLevels().IsEmpty());
+    CHECK(table.FingerprintVersion() == 0u);
+}
+
+// hook을 자료보다 늦게 걸면 알림이 온다. 테이블이 없거나 지문 버전이 다르면 유효하다. 옮긴
+// 컴포넌트만 무효이고, 광원이 바뀌면 UpdateValidity가 한 번 알리며 그 광원을 쓰는 인스턴스와 볼륨이
+// 무효다. 되돌리면 한 번 알리고 다시 유효하다. 지운 광원도 무효다. hook을 풀면 찾기와 같다.
+TEST(StaticLightingWorld_ValidityFollowsValues) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    REQUIRE(AuthorLit(scene, true, main));
+    const LitSpec specs[] = {SpecFor(LitAId, main)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    World& world = *scene.world;
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle level = scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(level));
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    const ObjectHandle light = scene.FindComponent(main.lightKey);
+    REQUIRE(!component.IsNull() && !light.IsNull());
+    ValidityCounter counter;
+    counter.level = level;
+    REQUIRE(registry.AddChangeListener(&ValidityCounter::Record, &counter));
+    auto instanceValid = [&]() noexcept {
+        return registry.FindValidInstance(component, 0).IsFound();
+    };
+    auto lightValid = [&]() noexcept { return registry.FindValidLight(light).IsFound(); };
+    auto volumeValid = [&]() noexcept { return registry.FindValidVolume(level).IsFound(); };
+
+    // hook이 없으면 알리지 않고 찾기와 같다.
+    HookScope none(nullptr);
+    CHECK(registry.UpdateValidity());
+    (void)counter.Take();
+    CHECK(registry.UpdateValidity());
+    CHECK(counter.Take() == 0u);
+    CHECK(instanceValid() && lightValid() && volumeValid());
+
+    FakeValidity validity;
+    {
+        HookScope installed(&validity);
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.watched == 1u && counter.Take() == 1u);
+        CHECK(counter.busy);
+        // 테이블이 없으면 판정하지 않는다.
+        REQUIRE(PlaceAt(world, component, MovedX));
+        CHECK(instanceValid() && lightValid() && volumeValid());
+
+        const LightBakeKey used[] = {main.lightKey};
+        const Guid baked[] = {FixedId(MainLevelId).value};
+        TableSpec spec;
+        spec.instance = main.instanceKey;
+        spec.usedLights = used;
+        spec.light = main.lightKey;
+        spec.bakedLevels = baked;
+        LightingValidityTable table(env.allocator);
+        REQUIRE(FillTable(env, TablePackageId, spec, table));
+        validity.Use(LitAId, table);
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 1u);
+        CHECK(!instanceValid());
+        CHECK(registry.FindInstance(main.instanceKey, 0).IsFound());
+        CHECK(lightValid() && volumeValid());
+        // 지문 정의가 다르면 견줄 수 없다.
+        validity.version = CurrentVersion + 1;
+        CHECK(instanceValid());
+        validity.version = CurrentVersion;
+        REQUIRE(PlaceAt(world, component, PlaceX));
+        CHECK(instanceValid());
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 0u);
+
+        // 광원을 바꾸면 다음 갱신이 한 번 알린다. 그 전에는 광원 자신만 지금 값으로 답한다.
+        REQUIRE(Dim(world, light, 0.0f));
+        CHECK(!lightValid());
+        CHECK(instanceValid() && volumeValid());
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 1u);
+        CHECK(!instanceValid() && !volumeValid());
+        REQUIRE(Dim(world, light, OtherIntensity));
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 0u);
+        CHECK(!instanceValid());
+        REQUIRE(Dim(world, light, LightIntensity));
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 1u);
+        CHECK(instanceValid() && lightValid() && volumeValid());
+
+        REQUIRE(world.DestroyComponent(light));
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 1u);
+        CHECK(!instanceValid() && !volumeValid());
+        CHECK(registry.UpdateValidity());
+        CHECK(counter.Take() == 0u);
+    }
+
+    CHECK(registry.UpdateValidity());
+    CHECK(counter.Take() == 1u);
+    CHECK(instanceValid() && volumeValid());
+    REQUIRE(registry.RemoveChangeListener(&ValidityCounter::Record, &counter));
+}
+
+// 다른 Level의 관련 광원 판정이다(14.9.10절 표의 줄마다): 굽던 Level이 빠져 있으면 유효, 모두
+// 있는데 광원이 없으면 무효, 자료를 기다리면 유효, 항목과 광원이 있으면 지문 비교, Level을 내리면
+// 다시 유효다. 뒤집힌 광원은 그것을 쓰는 자료에만 알린다.
+TEST(StaticLightingWorld_ValidityOfOtherLevelLights) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    LitLevel sub;
+    REQUIRE((AuthorLit(scene, true, main) && AuthorLit(scene, false, sub)));
+    const LitSpec specs[] = {SpecFor(LitAId, main), SpecFor(LitBId, sub)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    World& world = *scene.world;
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle mainLevel = scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(mainLevel));
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    REQUIRE(!component.IsNull());
+    auto instanceValid = [&]() noexcept {
+        return registry.FindValidInstance(component, 0).IsFound();
+    };
+
+    // main의 인스턴스가 sub의 광원을 쓴다.
+    const LightBakeKey used[] = {sub.lightKey};
+    const Guid both[] = {FixedId(MainLevelId).value, FixedId(SubLevelId).value};
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.usedLights = used;
+    spec.light = main.lightKey;
+    spec.bakedLevels = both;
+    LightingValidityTable withSub(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, withSub));
+    spec.bakedLevels = Span<const Guid>(both, 1);
+    LightingValidityTable mainOnly(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId + 1, spec, mainOnly));
+    FakeValidity validity;
+    HookScope installed(&validity);
+
+    // 항목도 광원도 없다.
+    validity.Use(LitAId, withSub);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(instanceValid());
+    validity.Use(LitAId, mainOnly);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(!instanceValid());
+
+    // 자료를 기다리는 동안은 유효하다.
+    const ObjectHandle subLevel = scene.Adopt(sub.level, LitBId, {}, false, FixedId(SubLevelId));
+    REQUIRE(registry.IsPending(subLevel));
+    CHECK(instanceValid());
+    REQUIRE(scene.rig.Settle());
+    REQUIRE(registry.IsRegistered(subLevel));
+    // 광원 자료의 테이블을 아직 모른다.
+    CHECK(instanceValid());
+
+    // 항목과 광원이 모두 있으면 견준다.
+    TableSpec subSpec;
+    subSpec.instance = sub.instanceKey;
+    subSpec.light = sub.lightKey;
+    LightingValidityTable subTable(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId + 2, subSpec, subTable));
+    validity.Use(LitBId, subTable);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(instanceValid());
+    ValidityCounter counter;
+    counter.level = mainLevel;
+    REQUIRE(registry.AddChangeListener(&ValidityCounter::Record, &counter));
+    REQUIRE(Dim(world, scene.FindComponent(sub.lightKey), OtherIntensity));
+    REQUIRE(registry.UpdateValidity());
+    CHECK(counter.watched == 1u && counter.Take() == 1u);
+    CHECK(!instanceValid());
+
+    // Level을 내리면 지워진 것인지 모른다.
+    REQUIRE(world.DestroyLevel(subLevel));
+    validity.Use(LitAId, withSub);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(counter.Take() == 1u);
+    CHECK(instanceValid());
+    REQUIRE(registry.RemoveChangeListener(&ValidityCounter::Record, &counter));
+}
+
+// 관련 광원이 World에 있는데 올린 자료 어디에도 항목이 없으면(그 Level의 자료가 없다) 무효다.
+TEST(StaticLightingWorld_ValidityOfUnbakedRelevantLight) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    LitLevel sub;
+    REQUIRE((AuthorLit(scene, true, main) && AuthorLit(scene, false, sub)));
+    const LitSpec specs[] = {SpecFor(LitAId, main)};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+    REQUIRE(scene.rig.Settle());
+    const LightBakeKey used[] = {sub.lightKey};
+    const Guid baked[] = {FixedId(MainLevelId).value, FixedId(SubLevelId).value};
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.usedLights = used;
+    spec.bakedLevels = baked;
+    LightingValidityTable table(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, table));
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, table);
+    REQUIRE(registry.UpdateValidity());
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    CHECK(registry.FindValidInstance(component, 0).IsFound());
+    REQUIRE(!scene.Adopt(sub.level, 0, {}, false, FixedId(SubLevelId)).IsNull());
+    REQUIRE(registry.UpdateValidity());
+    CHECK(!registry.FindValidInstance(component, 0).IsFound());
+}
+
+// 알림은 자료를 가진 Level과 편입된 인스턴스 Level에 한 번씩 가고, 인스턴스 몫 볼륨도 담긴 광원으로
+// 판정한다. 광원 키 테이블은 광원이 여럿인 Level을 편입해도 World를 한 번만 훑는다.
+TEST(StaticLightingWorld_ValidityReachesInstanceLevels) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    LitLevel body;
+    REQUIRE((AuthorLit(scene, true, main) && AuthorLit(scene, false, body)));
+    REQUIRE(!scene.AuthorLight(body.level).IsNull());
+    LitSpec cooked = SpecFor(LitAId, main);
+    cooked.instanceVolume = true;
+    const LitSpec specs[] = {cooked};
+    REQUIRE(scene.Cook(Span<const LitSpec>(specs)));
+    REQUIRE(scene.MakeWorld(true));
+    World& world = *scene.world;
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle mainLevel = scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId));
+    REQUIRE(scene.rig.Settle());
+    const LightBakeKey used[] = {main.lightKey};
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.usedLights = used;
+    spec.light = main.lightKey;
+    spec.instanceVolume = true;
+    LightingValidityTable table(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, table));
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, table);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(registry.FindValidVolume(mainLevel).IsFound());
+    CHECK(registry.Stats().lightScans == 1u);
+
+    const uint64 lights = world.LightRevision();
+    const ObjectHandle instance = scene.Adopt(body.level, 0, LitInstanceGuid);
+    REQUIRE(!instance.IsNull());
+    CHECK(world.LightRevision() == lights + 1);
+    ValidityCounter counter;
+    counter.level = instance;
+    REQUIRE(registry.AddChangeListener(&ValidityCounter::Record, &counter));
+    REQUIRE(registry.UpdateValidity());
+    CHECK(counter.watched == 1u && counter.Take() == 2u);
+    CHECK(registry.FindValidVolume(instance).IsFound());
+    CHECK(registry.FindValidVolume(mainLevel).IsFound());
+    CHECK(registry.Stats().lightScans == 2u);
+
+    REQUIRE(Dim(world, scene.FindComponent(main.lightKey), OtherIntensity));
+    REQUIRE(registry.UpdateValidity());
+    CHECK(counter.watched == 1u && counter.Take() == 2u);
+    CHECK(!registry.FindValidVolume(instance).IsFound());
+    CHECK(!registry.FindValidVolume(mainLevel).IsFound());
+    CHECK(registry.FindVolume(instance).IsFound());
+    CHECK(registry.Stats().lightScans == 2u);
+    REQUIRE(registry.RemoveChangeListener(&ValidityCounter::Record, &counter));
+}
+
+#else
+
+// 쿠킹한 게임은 판정하지 않는다: UpdateValidity는 아무 일도 하지 않는다.
+TEST(StaticLightingWorld_ValidityIsEditorOnly) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.Cook(Span<const LitSpec>()));
+    REQUIRE(scene.MakeWorld(true));
+    CHECK(scene.registry->UpdateValidity());
+}
+
+#endif
+
+} // namespace lighting_validity_tests_file

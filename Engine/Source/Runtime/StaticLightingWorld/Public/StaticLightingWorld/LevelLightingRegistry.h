@@ -1,8 +1,11 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
@@ -43,8 +46,14 @@
 //   (void)registry->AddChangeListener(&OnLighting, &scene);
 //   LightmapInstanceFound found = registry->FindValidInstance(component, 0);
 //
+// 에디터에서는 구운 결과가 지금 편집 상태와 맞는지도 본다(FindValid… — 14.9.10절). 편집기가 보이는
+// World마다 프레임에 한 번 UpdateValidity를 불러 답이 달라진 Level을 알린다.
+//
 // 스레드: AssetManager 소유 스레드(Game)이자 World의 게임 스레드 전용이다.
 namespace rocks {
+
+class LightingValidityProvider;
+class LightingValidityTable;
 
 class ROCKS_STATICLIGHTINGWORLD_API LevelLightingRegistry final : public WorldSubsystem {
 public:
@@ -108,15 +117,23 @@ public:
     }
 
     // component의 굽기 키(MakeLightBakeKey)로 찾고, 유효성 hook이 있으면(에디터 데이터 빌드) 그
-    // 항목과 관련 Static 광원 각각을 물어 하나라도 무효면 빈 결과를 준다(광원 테이블에 없는 관련
-    // 광원은 무효 — Docs/Design/Ignis 11.3절). 키를 만들 수 없으면 빈 결과다.
+    // 항목과 관련 Static 광원을 물어 하나라도 무효면 빈 결과를
+    // 준다(Docs/Design/Ignis 11.3·14.9.10절). 판정 테이블이 아직 없거나 지문 정의 버전이 다르면
+    // 판정하지 않고 찾은 결과를 준다. 키를 만들 수 없으면 빈 결과다.
     LightmapInstanceFound FindValidInstance(ObjectHandle component, uint32 lod) noexcept;
 
-    // lightComponent의 굽기 키로 찾고 hook이 있으면 그 광원을 묻는다.
+    // lightComponent의 굽기 키로 찾고 hook이 있으면 그 광원을 지금 값으로 묻는다.
     LightBakeLightFound FindValidLight(ObjectHandle lightComponent) noexcept;
 
-    // level 볼륨을 찾고 hook이 있으면 볼륨과 포함된 Static 광원 각각을 묻는다.
+    // level 볼륨을 찾고 hook이 있으면 포함된 Static 광원 각각을 묻는다(메시·하늘이 바뀌어도 볼륨은
+    // 유효하다 — UE와 같다).
     VolumeLightmapFound FindValidVolume(ObjectHandle level) noexcept;
+
+    // 유효성 답이 달라졌는지 보고 달라졌을 수 있는 Level에 ValidityChanged를 알린다(14.9.10절).
+    // hook의 갱신 뒤에 부른다. hook·hook의 Revision·편입된 Level·올린 자료가 바뀌었으면 올린 자료
+    // 전부에, 아니면 답이 뒤집힌 광원을 쓰는 자료에만 알린다. 쿠킹한 게임에서는 아무 일도 하지
+    // 않는다. 오류: 알리는 중(listener 안)이면 Busy다.
+    Result<void> UpdateValidity() noexcept;
 
     // 바뀜 listener를 더한다·지운다(LevelLightingChange). 더한 순서로 부른다. owner는 그동안 살아
     // 있어야 한다. 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면
@@ -147,10 +164,24 @@ private:
         Failed
     };
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 광원 항목의 기억한 유효성 답이다. 판정할 수 없으면 Unknown이고 유효로 본다.
+    enum class LightAnswer : uint8 {
+        Unknown,
+        Valid,
+        Invalid
+    };
+#endif
+
     // 단독 Level 하나의 자료다. 주소가 고정되어(UniquePtr) 찾기 결과가 가리킨다.
     struct LevelData {
         explicit LevelData(Allocator& allocator) noexcept
-            : instances(allocator), lights(allocator), volumes(allocator), atlases(allocator) {
+            : instances(allocator), lights(allocator), volumes(allocator), atlases(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+              ,
+              lightAnswers(allocator)
+#endif
+        {
         }
 
         ObjectHandle level;
@@ -165,6 +196,12 @@ private:
         Array<LightBakeLightEntry> lights;
         Array<VolumeLightmapEntry> volumes;
         Array<LightingAtlasTextures> atlases;
+#if ROCKS_WITH_EDITOR_DATA
+        // lights와 같은 순서다.
+        Array<LightAnswer> lightAnswers;
+        // UpdateValidity가 이 자료에 알릴 차례다.
+        bool validityChanged = false;
+#endif
     };
 
     // 편입된 Level 인스턴스 Level이다(볼륨은 이 Guid로 찾는다).
@@ -199,6 +236,30 @@ private:
     void NotifyInstanceLevels(LevelLightingChange change) noexcept;
     void Notify(ObjectHandle level, LevelLightingChange change) noexcept;
     bool HasRegistered() const noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // data의 판정 테이블이다. 없거나 지문 정의 버전이 다르면 null이다(판정하지 않는다).
+    const LightingValidityTable* FindUsableTable(LightingValidityProvider& provider,
+                                                 const LevelData& data) const noexcept;
+    // 광원 키 테이블을 World::LightRevision에 맞춘다. 할당에 실패하면 거짓이다.
+    bool RefreshLightComponents() noexcept;
+    // key의 살아 있는 광원 컴포넌트를 out에 준다(없으면 null). 테이블을 만들 수 없으면 거짓이다.
+    bool FindLightComponent(const LightBakeKey& key, ObjectHandle& out) noexcept;
+    // data.lights[light]의 답을 지금 값으로 만든다.
+    LightAnswer JudgeLight(LightingValidityProvider& provider, const LevelData& data,
+                           usize light) noexcept;
+    // asking(물은 자료의 테이블)이 가리키는 Static 광원이 모두 유효한지다.
+    bool AreLightsValid(LightingValidityProvider& provider, const LightingValidityTable& asking,
+                        Span<const LightBakeKey> lights) noexcept;
+    bool IsRelevantLightValid(LightingValidityProvider& provider,
+                              const LightingValidityTable& asking,
+                              const LightBakeKey& light) noexcept;
+    // table을 구울 때 있던 Level이 모두 World에 있는지다.
+    bool AreBakedLevelsPresent(const LightingValidityTable& table) noexcept;
+    // 기억한 광원 답을 다시 계산하고, 뒤집힌 광원을 쓰는 자료에 표시한다.
+    void UpdateLightAnswers(LightingValidityProvider& provider) noexcept;
+    // 표시한 자료의 Level과 편입된 인스턴스 Level에 알린다.
+    void NotifyValidity() noexcept;
+#endif
     LevelData* FindData(ObjectHandle level) noexcept;
     const LevelData* FindData(ObjectHandle level) const noexcept;
     usize FindDataIndex(ObjectHandle level) const noexcept;
@@ -213,6 +274,17 @@ private:
     Array<ChangeListenerEntry> listeners_;
     uint64 nextSerial_ = 1;
     LevelLightingRegistryStats stats_;
+#if ROCKS_WITH_EDITOR_DATA
+    // 굽기 키(Guid 꼴) → 광원 컴포넌트다. lightComponentsBuilt_일 때 lightRevision_의 것이다.
+    HashMap<Guid, ObjectHandle> lightComponents_;
+    uint64 lightRevision_ = 0;
+    bool lightComponentsBuilt_ = false;
+    // 마지막 UpdateValidity가 본 hook의 설치 번호와 Revision이다.
+    uint64 validitySerial_ = 0;
+    uint64 validityRevision_ = 0;
+    // 그 뒤로 Level이나 올린 자료가 들고 났다.
+    bool levelsChanged_ = false;
+#endif
     bool listening_ = false;
     bool notifying_ = false;
     bool closed_ = false;

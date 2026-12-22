@@ -1076,4 +1076,43 @@ TEST(WorldEdit_RelativeTransformGoesThroughSetterAndDefersPropagation) {
     REQUIRE(world.Shutdown());
 }
 
+// LightRevision(Docs/Design/Ignis 14.9.10절)은 광원이 새로 들어올 때 오른다: 광원 더하기마다,
+// 편입은 광원이 몇 개든 한 번. 광원이 아닌 컴포넌트·값 쓰기·파괴에서는 그대로다.
+TEST(World_LightRevision) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Lights");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(actor);
+    REQUIRE(world.AddComponent<SceneComponent>(actor.Value()));
+    const uint64 start = world.LightRevision();
+    auto first = world.AddComponent<PointLightComponent>(actor.Value());
+    REQUIRE(first);
+    CHECK(world.LightRevision() == start + 1);
+    auto second = world.AddComponent<PointLightComponent>(actor.Value());
+    REQUIRE(second);
+    CHECK(world.LightRevision() == start + 2);
+    // 광원 Actor의 선언 subobject도 오른다.
+    REQUIRE(world.SpawnActor<PointLight>(params));
+    CHECK(world.LightRevision() == start + 3);
+
+    auto reloaded = fixture.SaveAndReload(level.Value());
+    REQUIRE(reloaded);
+    REQUIRE(world.AdoptLevel(Move(reloaded.Value()), InstanceOptions(fixture.Instance())));
+    CHECK(world.LightRevision() == start + 4);
+
+    REQUIRE(world.With<PointLightComponent>(first.Value(), [](PointLightComponent& light) noexcept {
+        return light.SetIntensity(3.0f);
+    }));
+    REQUIRE(world.AddComponent<SceneComponent>(actor.Value()));
+    REQUIRE(world.DestroyComponent(second.Value()));
+    CHECK(world.LightRevision() == start + 4);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_level_adoption_tests_file

@@ -15,9 +15,14 @@ class World;
 //   합친다.
 // - Unregistering: 그 Level의 조명이 곧 사라진다(사본은 아직 유효). 렌더러는 볼륨을 빼고 쥔 결과를
 //   놓는다.
+// - ValidityChanged: 에디터 유효성 판정이 달라졌을 수 있다(UpdateValidity — 14.9.10절, 쿠킹한
+// 게임은
+//   보내지 않는다). 자료는 그대로다. 렌더러는 그 Level의 proxy마다 FindValid…를 다시 물어 결과가
+//   달라진 것만 다시 만든다.
 enum class LevelLightingChange : uint8 {
     Registered,
-    Unregistering
+    Unregistering,
+    ValidityChanged
 };
 
 // 등록부 바뀜 listener다(LevelLightingRegistry::AddChangeListener). 알림 안에서는 찾기만 한다 —
