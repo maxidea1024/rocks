@@ -27,6 +27,10 @@ inline constexpr StringView InventoryItemViewModelName = "Item";
 // 입력 액션 에셋 id(IA_InventoryUse — 고른 항목 사용, IA_InventoryView — 보기 전환)다.
 inline constexpr Guid InventoryUseActionId{0x4b1d7c2e90a34f58ull, 0x9e61c3d07a5b2f14ull};
 inline constexpr Guid InventoryViewActionId{0x7f20a9c4d81b4e36ull, 0xb35e1a6c94d07f28ull};
+// 화면이 활성인 동안 플레이어에 넣는 입력 context 에셋 id(IC_Inventory)와 우선순위다(HUD context의
+// 0보다 높다 — 같은 key를 화면이 먼저 본다).
+inline constexpr Guid InventoryInputContextId{0x18e4d05fb37a4c92ull, 0x86c1f92e4da7305bull};
+inline constexpr int32 InventoryInputContextPriority = 1;
 
 // 엔트리 선택 테두리의 색이다(고름 — 강조 파랑, 고르지 않음 — 패널 바탕).
 inline constexpr LinearColor InventoryEntrySelectedTint{0.10f, 0.45f, 0.90f, 1.0f};

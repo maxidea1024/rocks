@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
 #include <UiInventorySample/InventoryItemViewModel.generated.h>
 #include <UiInventorySample/InventorySampleNames.h>
@@ -28,6 +29,19 @@ InventoryScreen::InventoryScreen(Allocator& allocator) noexcept : ui::Screen(all
 
 Result<void> InventoryScreen::OnInitializeTree(ObjectRegistry& objects) noexcept {
     objects_ = &objects;
+    SetDisplayBackInActionBar(true);
+    if (auto mapped =
+            SetInputMapping(AssetId{InventoryInputContextId}, InventoryInputContextPriority);
+        !mapped) {
+        return mapped;
+    }
+
+    if (const ObjectHandle list = ListOf(ActiveView()); list != ObjectHandle{}) {
+        if (auto target = SetFocusTarget(objects, list); !target) {
+            return target;
+        }
+    }
+
     return ui::Screen::OnInitializeTree(objects);
 }
 
@@ -51,12 +65,37 @@ void InventoryScreen::OnInitialized() noexcept {
 
 void InventoryScreen::OnActivated() noexcept {
     ui::Screen::OnActivated();
+    SelectFirstItem();
     Log::Info(LogInventorySample, "Inventory opened (view {View})", ViewName(ActiveView()));
 }
 
 void InventoryScreen::OnDeactivated() noexcept {
     ui::Screen::OnDeactivated();
     Log::Info(LogInventorySample, "Inventory closed");
+}
+
+void InventoryScreen::SelectFirstItem() noexcept {
+    const ObjectHandle handle = ListOf(ActiveView());
+    if (handle == ObjectHandle{}) {
+        return;
+    }
+
+    auto list = objects_->ResolveForWrite<ui::ListViewWidget>(objects_->OwnerAccess(), handle);
+    if (!list) {
+        Log::Error(LogInventorySample, "The inventory list could not be written ({Error})",
+                   list.Error());
+        return;
+    }
+
+    ui::ListViewWidget& value = *list.Value().Get().Value();
+    if (value.Items().IsEmpty() || value.FindItem(value.SelectedItem())) {
+        return;
+    }
+
+    if (auto picked = value.SetSelectedItem(value.Items()[0]); !picked) {
+        Log::Warning(LogInventorySample, "The first item was not selected ({Error})",
+                     picked.Error());
+    }
 }
 
 ObjectHandle InventoryScreen::FindNamed(StringView name) const noexcept {

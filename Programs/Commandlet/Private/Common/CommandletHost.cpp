@@ -33,6 +33,7 @@
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
+#include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfMeshImporter.h>
 #include <UsdImporter/UsdMeshImporter.h>
@@ -444,6 +445,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
                            &RunUiSampleContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({inventory_sample::InventoryContentCommandName,
+                                    "Write the inventory sample screen assets and save them.",
+                                    &inventory_sample::RunInventoryContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

@@ -20,7 +20,7 @@
 // 53.7.5절 6항 b — UH3e2): Populate의 이름·수량·색과 `items` 통지, 사용 규칙(하나 줄임·0이면
 // 그대로), 음수 수량 거절, 엔트리 선택 테두리. 에셋 명령이 이 플러그인 모듈을 시작하는 길은
 // AssetPluginModules_StartsEnabledPlugin(AssetCommandlets 시험), 화면 동작(사용·보기 전환)은 견본
-// 에셋을 쓰는 UH3e3 시험이 본다.
+// 에셋을 쓰는 UiInventorySampleTools 시험이 본다.
 using namespace rocks;
 namespace inventory_sample_tests_file {
 
@@ -55,7 +55,7 @@ struct InventoryBench {
         return keep.TryPushBack(Move(made.Value())) ? handle : ObjectHandle{};
     }
 
-    // type의 이름 name 필드 id다(없으면 빈 값).
+    // type의 도구 이름 name 필드 id다(없으면 빈 값).
     Guid Field(TypeId type, StringView name) noexcept {
         auto lease = types.Acquire(type);
         if (!lease) {
@@ -63,7 +63,8 @@ struct InventoryBench {
         }
 
         for (const auto& field : lease.Value().Schema().fields) {
-            if (StringView(field.name.Data(), field.name.Size()) == name) {
+            const Span<const char> tool = EffectiveToolName(field);
+            if (StringView(tool.Data(), tool.Size()) == name) {
                 return field.id;
             }
         }
