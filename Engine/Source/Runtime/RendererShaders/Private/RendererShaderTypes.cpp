@@ -2995,6 +2995,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &lens::LensFlareBlurVertexDesc,
     &lens::LensFlareBlurPixelDesc,
     &lens::LensFlareCompositeComputeDesc,
+    &lens::LensDistortionLutComputeDesc,
+    &lens::LensDistortionPixelDesc,
+    &lens::HitProxyDistortComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

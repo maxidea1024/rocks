@@ -2,6 +2,8 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
+#include <Renderer/LensDistortion.h>
+#include <Renderer/RenderView.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -86,6 +88,71 @@ void CheckBlur(const char* name, const Array<uint8>& off, const Array<uint8>& bl
           what);
 }
 
+// 왜곡 view는 흐림 없는 view를 옮긴 것이다: 픽셀마다 곧은 자리의 bilinear 표본(부호화 값)이고 화면
+// 밖은 검정이다.
+void CheckDistortion(const Array<uint8>& off, const Array<uint8>& distorted, uint32 samples,
+                     MotionBlurSceneCheck check) noexcept {
+    auto view =
+        render::MakeRenderView(MakeMotionBlurSceneView(MotionBlurSceneView::LensDistortion));
+    const render::LensDistortionPlan plan =
+        view ? render::MakeLensDistortionPlan(view.Value()) : render::LensDistortionPlan{};
+    char what[160];
+    snprintf(what, sizeof(what), "scene MB lens distortion (%u samples) has a plan", samples);
+    check(plan.enabled, what);
+    if (!plan.enabled) {
+        return;
+    }
+
+    const IntVec2 size = MotionBlurSceneSize;
+    uint32 different = 0;
+    uint32 moved = 0;
+    int32 worst = 0;
+    IntVec2 where(0, 0);
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const render::PaniniPoint uv =
+                render::UndistortScreenUv(plan, {(x + 0.5) / size.x, (y + 0.5) / size.y});
+            const bool inside = uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0;
+            const double px = math::Clamp(uv.x * size.x - 0.5, 0.0, size.x - 1.0);
+            const double py = math::Clamp(uv.y * size.y - 0.5, 0.0, size.y - 1.0);
+            const int32 x0 = static_cast<int32>(px);
+            const int32 y0 = static_cast<int32>(py);
+            const int32 x1 = math::Min(x0 + 1, size.x - 1);
+            const int32 y1 = math::Min(y0 + 1, size.y - 1);
+            const Pixel got = PixelAt(distorted, x, y);
+            const Pixel before = PixelAt(off, x, y);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double top =
+                    math::Lerp(static_cast<double>(PixelAt(off, x0, y0).channel[channel]),
+                               static_cast<double>(PixelAt(off, x1, y0).channel[channel]), px - x0);
+                const double bottom =
+                    math::Lerp(static_cast<double>(PixelAt(off, x0, y1).channel[channel]),
+                               static_cast<double>(PixelAt(off, x1, y1).channel[channel]), px - x0);
+                const double value = inside ? math::Lerp(top, bottom, py - y0) : 0.0;
+                const int32 error =
+                    math::Abs(got.channel[channel] - static_cast<int32>(math::Floor(value + 0.5)));
+                different += error > Tolerance ? 1u : 0u;
+                moved += math::Abs(got.channel[channel] - before.channel[channel]) > 20 ? 1u : 0u;
+                if (error > worst) {
+                    worst = error;
+                    where = IntVec2(x, y);
+                }
+            }
+        }
+    }
+
+    if (different != 0) {
+        printf("    scene MB lens distortion (%u samples): %u values differ, worst %d at (%d, "
+               "%d)\n",
+               samples, different, worst, where.x, where.y);
+    }
+
+    snprintf(what, sizeof(what),
+             "scene MB lens distortion (%u samples) moves the drawn view like the CPU projection",
+             samples);
+    check(different == 0 && moved > 30, what);
+}
+
 } // namespace
 
 Vec3d MotionBlurSceneBoxFront(uint32 step) noexcept {
@@ -102,7 +169,8 @@ render::ViewDesc MakeMotionBlurSceneView(MotionBlurSceneView kind) noexcept {
     view.renderPath = kind == MotionBlurSceneView::ForwardBlur ? render::RenderPath::ForwardPlus
                                                                : render::RenderPath::Deferred;
     view.realtimeUpdate = true;
-    view.motionBlur = kind != MotionBlurSceneView::Off;
+    view.motionBlur =
+        kind != MotionBlurSceneView::Off && kind != MotionBlurSceneView::LensDistortion;
     view.visualizeMotionBlur = kind == MotionBlurSceneView::VisualizeMotionBlur;
     view.visualizeReprojection = kind == MotionBlurSceneView::VisualizeReprojection;
     view.motionBlurSettings.visualizeDebugInformation = false;
@@ -116,6 +184,13 @@ render::ViewDesc MakeMotionBlurSceneView(MotionBlurSceneView kind) noexcept {
     view.post.quantizationDither = false;
     view.post.vignetteIntensity = 0.0f;
     view.post.bloomIntensity = 0.0f;
+    if (kind == MotionBlurSceneView::LensDistortion) {
+        view.lensSettings.paniniDistance = 1.0f;
+        // LUT texel 중심이 픽셀 중심이라 보간 오차가 없다.
+        view.lensSettings.distortionLutPercentage = 100.0f;
+        view.post.upscaleMethod = render::UpscaleMethod::Bilinear;
+    }
+
     if (view.visualizeReprojection) {
         // 흐린 색이 아니라 상자의 색 그대로를 겹친다.
         view.motionBlur = false;
@@ -144,6 +219,7 @@ void CheckMotionBlurScene(const Array<uint8> (&images)[MotionBlurSceneViewCount]
     const Array<uint8>& off = at(MotionBlurSceneView::Off);
     CheckBlur("Deferred", off, at(MotionBlurSceneView::Blur), samples, check);
     CheckBlur("Forward+", off, at(MotionBlurSceneView::ForwardBlur), samples, check);
+    CheckDistortion(off, at(MotionBlurSceneView::LensDistortion), samples, check);
 
     // 가시화: 상자는 velocity pass가 쓴 노랑 기운, 멈춘 카메라의 하늘은 회색이다. 두 자리 모두
     // 화살표(타일 가운데)에서 멀다.

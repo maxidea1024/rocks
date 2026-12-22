@@ -1,0 +1,58 @@
+// 다 그린 화면을 렌즈 왜곡 LUT로 옮겨 표시 대상에 쓰는 PS다(엔진 셰이더 타입 LensDistortionPixel —
+// Docs/Design/Renderer 51.7.5절 PP4c, UE PostProcessUpscale.usf DIM_LENS_DISTORTION). FullscreenTriangleVertex와 짝이다.
+// 필터는 upscale과 같은 식을 sRGB 부호화 값에서 한다. 화면 밖에서 온 픽셀은 검정이다.
+// root 상수는 LensDistortionRoot(C++ LensDistortionConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LensDistortionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LensDistortionParameters.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensDistortionCommon.rsh"
+
+// 필터 번호(RenderData UpscaleMethod)다.
+static const int LensDistortionNearest = 0;
+static const int LensDistortionBilinear = 1;
+
+// 화면 사각형 안의 texel 하나(부호화 값)다. 밖은 가장자리로 자른다.
+float4 LensLoadEncoded(int2 texel) {
+    const int4 rect = LensDistortionRoot.distortionRect;
+    const int2 inside = clamp(texel, int2(0, 0), rect.zw - 1) + rect.xy;
+    const float4 color = lensDistortionColor.Load(int3(inside, 0));
+    return float4(LinearToSrgb(saturate(color.rgb)), color.a);
+}
+
+float4 LensSampleEncoded(float2 uv) {
+    const float2 size = float2(LensDistortionRoot.distortionRect.zw);
+    const float2 position = clamp(uv * size - 0.5, float2(0.0, 0.0), size - 1.0);
+    const float2 base = floor(position);
+    const float2 fraction = position - base;
+    const int2 low = int2(base);
+    const float4 top = lerp(LensLoadEncoded(low), LensLoadEncoded(low + int2(1, 0)), fraction.x);
+    const float4 bottom = lerp(LensLoadEncoded(low + int2(0, 1)), LensLoadEncoded(low + int2(1, 1)), fraction.x);
+    return lerp(top, bottom, fraction.y);
+}
+
+float4 LensDistortionPixel(float4 position : SV_Position, float2 screenUv : TEXCOORD0) : SV_Target0 {
+    const float2 size = float2(LensDistortionRoot.distortionRect.zw);
+    const float2 local = position.xy - float2(LensDistortionRoot.distortionRect.xy);
+    const float2 uv =
+        LensUndistortUv(lensDistortionLut, float2(LensDistortionRoot.distortionOptions.xy), local / size);
+    const int method = LensDistortionRoot.distortionOptions.z;
+    float4 color;
+    if (method == LensDistortionNearest) {
+        color = LensLoadEncoded(int2(floor(uv * size)));
+    } else if (method == LensDistortionBilinear) {
+        color = LensSampleEncoded(uv);
+    } else {
+        const PostCatmullRomTaps taps = PostMakeCatmullRomTaps(size, uv);
+        color = LensSampleEncoded(taps.left) * taps.leftWeight;
+        color += LensSampleEncoded(taps.right) * taps.rightWeight;
+        color += LensSampleEncoded(taps.center) * taps.centerWeight;
+        color += LensSampleEncoded(taps.top) * taps.topWeight;
+        color += LensSampleEncoded(taps.bottom) * taps.bottomWeight;
+    }
+
+    color = saturate(color);
+    const float inside = LensInsideScreen(uv);
+    return float4(SrgbToLinear(color.rgb) * inside, lerp(LensDistortionRoot.distortionBorder.x, color.a, inside));
+}

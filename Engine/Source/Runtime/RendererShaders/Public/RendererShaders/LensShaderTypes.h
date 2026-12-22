@@ -21,4 +21,10 @@ ROCKS_SHADER_TYPE_NAME(LensFlareBlurPixelType, "LensFlareBlurPixel");
 // 흐린 그림으로 상 여덟 개를 만들어 bloom에 더하는 CS다.
 ROCKS_SHADER_TYPE_NAME(LensFlareCompositeComputeType, "LensFlareCompositeCompute");
 
+// 렌즈 왜곡이다: LUT를 만드는 CS, 다 그린 화면을 옮기는 PS(FullscreenTriangleVertex와 짝), hit
+// proxy를 같은 자리로 옮기는 CS다.
+ROCKS_SHADER_TYPE_NAME(LensDistortionLutComputeType, "LensDistortionLutCompute");
+ROCKS_SHADER_TYPE_NAME(LensDistortionPixelType, "LensDistortionPixel");
+ROCKS_SHADER_TYPE_NAME(HitProxyDistortComputeType, "HitProxyDistortCompute");
+
 } // namespace rocks::render

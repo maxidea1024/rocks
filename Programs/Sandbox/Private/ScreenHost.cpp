@@ -781,6 +781,13 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         host.upscalerQualityWarned_ = NumericLimits<uint32>::Max();
     }
 
+    // 렌즈 왜곡이 화면 가운데를 확대하는 만큼 더 촘촘하게 그린다(51.7.5절 PP4c — 설정
+    // render.lens_distortion.affect_screen_percentage).
+    render::FillViewLensSettings(out.lensSettings);
+    const double tanHalfFov = math::Tan(math::DegreesToRadians(host.sceneCamera_.fov) * 0.5);
+    fraction *= render::LensDistortionResolutionScale(out.lensSettings, tanHalfFov,
+                                                      tanHalfFov * output.y / output.x, output);
+
     render::ScaledViewRect rect;
     if (!render::ScaleViewRect(IntVec2(0, 0), output, fraction, rect)) {
         if (host.screenPercentageWarned_ != percentage) {
@@ -843,7 +850,6 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     render::FillViewDepthOfFieldSettings(out.depthOfFieldSettings);
     // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(51.6.2절 PP3).
     render::FillViewMotionBlurSettings(out.motionBlurSettings);
-    render::FillViewLensSettings(out.lensSettings);
     out.realtimeUpdate = true;
     // 산란 해상도·passthrough 문턱은 설정
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).

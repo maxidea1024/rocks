@@ -34,6 +34,20 @@ void UnpackLdr(const uint8* bytes, Image& image) noexcept {
     }
 }
 
+void UnpackFloat(const uint8* bytes, Image& image) noexcept {
+    const IntVec2 size = image.Size();
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            float texel[4];
+            memcpy(texel, bytes, sizeof(texel));
+            bytes += sizeof(texel);
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                image.Set(x, y, channel, texel[channel]);
+            }
+        }
+    }
+}
+
 // readback한 byte를 이미지에 푼다.
 void Unpack(const uint8* bytes, Image& image) noexcept {
     const IntVec2 size = image.Size();
@@ -124,8 +138,8 @@ bool Upload(render::RenderGraph& graph, Allocator& allocator, const Image& image
     return true;
 }
 
-bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, bool color,
-                   uint32 mip) noexcept {
+bool Captures::Push(render::GraphTexture texture, Image& image, IntVec2 size, Encoding encoding,
+                    uint32 mip) noexcept {
     if (texture.IsNull()) {
         return true;
     }
@@ -138,22 +152,35 @@ bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, boo
     item.texture = texture;
     item.image = &image;
     item.size = size;
-    item.color = color;
+    item.encoding = encoding;
     item.mip = mip;
     return true;
 }
 
+usize Captures::EncodedTexelBytes(Encoding encoding) noexcept {
+    switch (encoding) {
+    case Encoding::Single:
+        return TexelBytes(false);
+    case Encoding::Ldr:
+        return 4;
+    case Encoding::Float:
+        return 4 * sizeof(float);
+    default:
+        return TexelBytes(true);
+    }
+}
+
+bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, bool color,
+                   uint32 mip) noexcept {
+    return Push(texture, image, size, color ? Encoding::Half : Encoding::Single, mip);
+}
+
 bool Captures::AddLdr(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
-    const uint32 before = count_;
-    if (!Add(texture, image, size, true)) {
-        return false;
-    }
+    return Push(texture, image, size, Encoding::Ldr, 0);
+}
 
-    if (count_ != before) {
-        items_[before].ldr = true;
-    }
-
-    return true;
+bool Captures::AddFloat(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
+    return Push(texture, image, size, Encoding::Float, 0);
 }
 
 bool RunGraph(graphics::Device& device, Allocator& allocator,
@@ -210,14 +237,17 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         }
 
         auto texture = handles.Texture(captures.items_[first].handle);
-        ok = texture && item.image->Resize(item.size, item.color) &&
-             bytes.TryResize(TexelCount(item.size) * (item.ldr ? 4 : TexelBytes(item.color)))
+        ok = texture &&
+             item.image->Resize(item.size, item.encoding != Captures::Encoding::Single) &&
+             bytes.TryResize(TexelCount(item.size) * Captures::EncodedTexelBytes(item.encoding))
                  .IsOk() &&
              device
                  .ReadTexture(texture.Value(), item.mip, 0, Span<uint8>(bytes.Data(), bytes.Size()))
                  .IsOk();
-        if (ok && item.ldr) {
+        if (ok && item.encoding == Captures::Encoding::Ldr) {
             UnpackLdr(bytes.Data(), *item.image);
+        } else if (ok && item.encoding == Captures::Encoding::Float) {
+            UnpackFloat(bytes.Data(), *item.image);
         } else if (ok) {
             Unpack(bytes.Data(), *item.image);
         }

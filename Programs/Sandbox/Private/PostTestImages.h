@@ -82,18 +82,37 @@ public:
     // RGBA8Unorm 텍스처를 [0, 1] 색으로 읽는다.
     bool AddLdr(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
 
+    // RGBA32Float 텍스처를 읽는다.
+    bool AddFloat(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size) noexcept;
+
 private:
     friend bool RunGraph(rocks::graphics::Device&, rocks::Allocator&,
                          bool (*)(void*, rocks::render::RenderGraph&, rocks::render::PipelineCache&,
                                   Captures&) noexcept,
                          void*, Captures&, void (*)(bool, const char*) noexcept) noexcept;
 
+    // readback한 texel의 형식이다.
+    enum class Encoding : rocks::uint8 {
+        // RGBA16Float다.
+        Half,
+        // R32Float다.
+        Single,
+        // RGBA8Unorm이다.
+        Ldr,
+        // RGBA32Float다.
+        Float
+    };
+
+    bool Push(rocks::render::GraphTexture texture, Image& image, rocks::IntVec2 size,
+              Encoding encoding, rocks::uint32 mip) noexcept;
+
+    static rocks::usize EncodedTexelBytes(Encoding encoding) noexcept;
+
     struct Item {
         rocks::render::GraphTexture texture;
         Image* image = nullptr;
         rocks::IntVec2 size;
-        bool color = true;
-        bool ldr = false;
+        Encoding encoding = Encoding::Half;
         rocks::uint32 mip = 0;
         rocks::render::RenderHandle handle;
     };

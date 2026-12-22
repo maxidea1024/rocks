@@ -1354,6 +1354,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    LensDistortionShaders lensDistortion;
+    if (auto opened = OpenLensDistortion(*allocator_, shaders, slots, lensDistortion);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1476,6 +1482,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     motionBlurMissingReported_ = false;
     lens_ = Move(lens);
     lensMissingReported_ = false;
+    lensDistortion_ = Move(lensDistortion);
+    lensDistortionMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2734,6 +2742,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     depthOfField_ = DepthOfFieldShaders{};
     motionBlur_ = MotionBlurShaders{};
     lens_ = PostLensShaders{};
+    lensDistortion_ = LensDistortionShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -13503,6 +13512,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             continue;
         }
 
+        // 렌즈 왜곡(51.7.5절 PP4c): 표시 화면과 hit proxy가 같은 LUT를 쓴다.
+        auto lensDistortion = PrepareLensDistortion(graph, cache, view);
+        if (!lensDistortion) {
+            return Result<void>::Failure(lensDistortion.Error());
+        }
+
+        const ViewLensDistortion& distortion = lensDistortion.Value();
+
         // 편집 hit proxy·picking·선택 깊이(49.4·49.5절 SP-RN2 — UE hit proxy pass·
         // EditorSelectionDepth): 출력 크기 대상(1표본)에 jitter 없는 편집 View 블록으로 그린다.
         // 마스크·양면·WPO·PDO section은 머티리얼 셰이더, 나머지는 엔진 셰이더다.
@@ -13702,6 +13719,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             viewConstantSamples = sceneConstantSamples;
+
+            // 왜곡한 화면에서 보이는 자리의 물체를 고른다. 픽셀마다의 깊이는 옮긴 자리의 값이다.
+            bool picked = false;
+            for (const EditorPickPlan& plan : editorPicks) {
+                picked = picked || (plan.status == EditorPickStatus::Ok &&
+                                    static_cast<usize>(plan.viewResult) == viewIndex);
+            }
+
+            if (picked && !hitProxyIds.IsNull() && !distortion.lut.IsNull()) {
+                auto distorted = AddHitProxyDistortPass(graph, cache, *shaders_, lensDistortion_,
+                                                        hitProxyIds, hitProxyDepth, editorSize,
+                                                        distortion.lut, distortion.plan.lutSize);
+                if (!distorted) {
+                    return Result<void>::Failure(distorted.Error());
+                }
+
+                hitProxyIds = distorted.Value().ids;
+                hitProxyDepth = distorted.Value().depth;
+            }
 
             // 이 view의 Ok picking 요청마다 모음 pass와 결과 export다(49.4절 SP-RN2a).
             for (usize pick = 0; !hitProxyIds.IsNull() && pick < editorPicks.Size(); ++pick) {
@@ -13961,6 +13997,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 출력 사각형을 표시 대상과 같은 좌표에 두는 표시 색 텍스처다.
+            const auto createDisplayTexture = [&](const char* name) noexcept {
+                const uint32 right =
+                    static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
+                const uint32 bottom =
+                    static_cast<uint32>(view.view.outputRectMin.y + view.view.outputSize.y);
+                graphics::TextureDesc displayDesc;
+                displayDesc.width = math::Max(depthDesc.width, right);
+                displayDesc.height = math::Max(depthDesc.height, bottom);
+                displayDesc.format = RendererDisplayFormat;
+                displayDesc.usage = graphics::TextureUsage::RenderTarget;
+                return graph.CreateTexture(displayDesc, name);
+            };
             if (!view.view.outputTarget.IsNull()) {
                 // view 출력 대상(41.6a절 RS14a — UE FSceneViewport 별도 렌더 타깃): import해 그
                 // 출력 사각형에 쓰고 그래프 끝에 셰이더 읽기로 둔다(UI가 이어 읽는다). import
@@ -14022,23 +14071,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 display->written = true;
                 output.displayed = true;
             } else {
-                graphics::TextureDesc displayDesc;
-                const uint32 outputRight =
-                    static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
-                const uint32 outputBottom =
-                    static_cast<uint32>(view.view.outputRectMin.y + view.view.outputSize.y);
-                displayDesc.width = depthDesc.width > outputRight ? depthDesc.width : outputRight;
-                displayDesc.height =
-                    depthDesc.height > outputBottom ? depthDesc.height : outputBottom;
-                displayDesc.format = RendererDisplayFormat;
-                displayDesc.usage = graphics::TextureUsage::RenderTarget;
-                auto displayColor = graph.CreateTexture(displayDesc, "DisplayColor");
+                auto displayColor = createDisplayTexture("DisplayColor");
                 if (!displayColor) {
                     return Result<void>::Failure(displayColor.Error());
                 }
 
                 post.outputTexture = displayColor.Value();
                 output.displayColor = displayColor.Value();
+            }
+
+            // 렌즈 왜곡(51.7.5절 PP4c)은 후처리 사슬부터 편집·디버그 요소까지를 같은 좌표의 중간
+            // 텍스처에 그리게 하고, 마지막에 그것을 왜곡해 원래 대상에 쓴다.
+            LensDistortionInputs distortionInputs;
+            if (!distortion.lut.IsNull()) {
+                auto straight = createDisplayTexture("LensDistortionSceneColor");
+                if (!straight) {
+                    return Result<void>::Failure(straight.Error());
+                }
+
+                distortionInputs.sceneColor = straight.Value();
+                distortionInputs.swapChain = post.swapChain;
+                distortionInputs.outputTexture = post.outputTexture;
+                distortionInputs.clearOutput = post.clearOutput;
+                distortionInputs.clear = post.clear;
+                post.swapChain = graphics::SwapChainHandle{};
+                post.outputTexture = straight.Value();
+                post.clearOutput = true;
             }
 
             // 선택 외곽선(49.5절 SP-RN2b — UE PostProcessSelectionOutline: tone map 뒤, 편집 요소
@@ -14059,17 +14117,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 outlineInputs.outputTexture = post.outputTexture;
                 outlineInputs.clearOutput = post.clearOutput;
                 outlineInputs.clear = post.clear;
-                const uint32 outlineRight =
-                    static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
-                const uint32 outlineBottom =
-                    static_cast<uint32>(view.view.outputRectMin.y + view.view.outputSize.y);
-                graphics::TextureDesc outlineDesc;
-                outlineDesc.width = depthDesc.width > outlineRight ? depthDesc.width : outlineRight;
-                outlineDesc.height =
-                    depthDesc.height > outlineBottom ? depthDesc.height : outlineBottom;
-                outlineDesc.format = RendererDisplayFormat;
-                outlineDesc.usage = graphics::TextureUsage::RenderTarget;
-                auto outlineColor = graph.CreateTexture(outlineDesc, "SelectionOutlineSceneColor");
+                auto outlineColor = createDisplayTexture("SelectionOutlineSceneColor");
                 if (!outlineColor) {
                     return Result<void>::Failure(outlineColor.Error());
                 }
@@ -14171,6 +14219,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !added) {
                     return added;
                 }
+            }
+
+            if (!distortion.lut.IsNull()) {
+                distortionInputs.lut = distortion.lut;
+                distortionInputs.lutSize = distortion.plan.lutSize;
+                distortionInputs.outputRectMin = view.view.outputRectMin;
+                distortionInputs.outputSize = EditorPickOutputSize(view.view);
+                distortionInputs.method = view.view.post.upscaleMethod;
+                // 알파를 내보내는 view에서만 화면 밖이 투명하다(반전이면 불투명 값이 0이다).
+                distortionInputs.outsideAlpha =
+                    view.view.post.propagateAlpha && !view.view.alphaInvert ? 0.0f : 1.0f;
+                if (auto added = AddLensDistortionPass(graph, cache, *shaders_, lensDistortion_,
+                                                       distortionInputs);
+                    !added) {
+                    return added;
+                }
+
+                post.swapChain = distortionInputs.swapChain;
+                post.outputTexture = distortionInputs.outputTexture;
             }
 
             // 셰이더 print 그리기(52.12절 TLV7b1 — UE ShaderPrint::DrawView)다. 표시 대상에 가장

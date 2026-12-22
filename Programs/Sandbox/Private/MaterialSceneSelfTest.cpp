@@ -10825,8 +10825,8 @@ void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
         if (ok && last) {
             Array<uint8> images[MotionBlurSceneViewCount] = {
                 Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-                Array<uint8>(allocator), Array<uint8>(allocator)};
-            static_assert(MotionBlurSceneViewCount == 5,
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
+            static_assert(MotionBlurSceneViewCount == 6,
                           "RunMotionBlurScene initializes one image per view");
             const usize bytes = static_cast<usize>(MotionBlurSceneSize.x) *
                                 static_cast<usize>(MotionBlurSceneSize.y) * 4;

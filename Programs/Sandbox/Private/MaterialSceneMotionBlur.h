@@ -11,7 +11,7 @@
 // PP3d·PP3e)다. 원점 카메라가 +X를 보는 검은 하늘 앞을 빛나는 상자 하나가 프레임마다 +Y로 같은
 // 거리를 간다. 흐림 view는 옆 가장자리만 번지고, motion blur 가시화는 상자를 velocity가 있는 색으로
 // 칠하고, 재투영 가시화는 상자의 이전 색이 velocity로 꼭 겹친다(이전 프레임 색이 이력으로
-// 이어진다).
+// 이어진다). 렌즈 왜곡 view(51.7.5절 PP4c)는 흐림 없는 화면을 Panini 투영으로 옮긴 것과 같다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 MotionBlurSceneSize(192, 96);
@@ -24,6 +24,7 @@ enum class MotionBlurSceneView : rocks::uint8 {
     ForwardBlur,
     VisualizeMotionBlur,
     VisualizeReprojection,
+    LensDistortion,
     Count
 };
 

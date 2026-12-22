@@ -100,4 +100,59 @@ struct alignas(16) LensFlareCompositeConstants {
     shader::ShaderUint4 flareTintsB;
 };
 
+// 렌즈 왜곡 LUT CS의 출력(RGBA32Float)이다(엔진 타입 LensDistortionLutCompute): xy는 곧은 자리 →
+// 왜곡한 자리, zw는 왜곡한 자리 → 곧은 자리의 UV 차이다.
+ROCKS_SHADER_PARAMETERS(Name = "LensDistortionLut")
+struct alignas(16) LensDistortionLutParameters {
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        lensDistortionLutTarget;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LensDistortionLutRoot", RootConstants)
+struct alignas(16) LensDistortionLutConstants {
+    // LUT 폭·높이, 0, 0이다.
+    shader::ShaderInt4 distortionLutSize;
+    // 반화각의 tan x·y와 그 역수다.
+    shader::ShaderFloat4 distortionTangents;
+    // Panini 투영 중심의 거리, 세로선을 펴는 세기, 화면 배율과 그 역수다.
+    shader::ShaderFloat4 distortionPanini;
+};
+
+// 렌즈 왜곡 PS의 자원이다(엔진 타입 LensDistortionPixel): 다 그린 화면(표시 형식)과 왜곡 LUT다.
+ROCKS_SHADER_PARAMETERS(Name = "LensDistortion")
+struct alignas(16) LensDistortionParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensDistortionColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensDistortionLut;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LensDistortionRoot", RootConstants)
+struct alignas(16) LensDistortionConstants {
+    // 화면 사각형의 왼쪽 위 x·y와 폭·높이다(입력과 출력이 같은 좌표다).
+    shader::ShaderInt4 distortionRect;
+    // LUT 폭·높이, 필터(UpscaleMethod 값), 0이다.
+    shader::ShaderInt4 distortionOptions;
+    // 화면 밖에서 온 픽셀의 알파, 0, 0, 0이다.
+    shader::ShaderFloat4 distortionBorder;
+};
+
+// hit proxy 왜곡 CS의 자원이다(엔진 타입 HitProxyDistortCompute).
+ROCKS_SHADER_PARAMETERS(Name = "HitProxyDistort")
+struct alignas(16) HitProxyDistortParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> hitProxyDistortIds;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> hitProxyDistortDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> hitProxyDistortLut;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        hitProxyDistortedIds;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        hitProxyDistortedDepth;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "HitProxyDistortRoot", RootConstants)
+struct alignas(16) HitProxyDistortConstants {
+    // hit proxy 폭·높이와 LUT 폭·높이다.
+    shader::ShaderInt4 hitProxyDistortSizes;
+};
+
 } // namespace rocks::render

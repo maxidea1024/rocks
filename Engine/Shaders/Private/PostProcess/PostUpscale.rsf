@@ -21,21 +21,12 @@ static const float PostUpscaleAlphaOne = 0.999;
 static const float PostUpscaleAlphaZero = 0.001;
 
 float4 PostUpscaleCatmullRomSample(float2 size, float2 uv) {
-    const float2 rcpSize = 1.0 / size;
-    const float2 pixel = uv * size;
-    const float2 base = floor(pixel - 0.5) + 1.0;
-    const float2 f = pixel - base;
-    const float2 f2 = f * f;
-    const float2 t0 = (0.25 * f2 - 0.0625) * (1.125 - 0.5 * f2.yx);
-    const float2 w0 = t0 - 2.0 * f * t0;
-    const float2 w3 = t0 + 2.0 * f * t0;
-    const float2 center = (base - 0.5) * rcpSize;
-    const float2 shift = ((1.25 - f2) * f + 0.5) * rcpSize;
-    float4 color = PostSampleClamped(LdrColor, size, center + float2(-rcpSize.x, shift.y)) * w0.x;
-    color += PostSampleClamped(LdrColor, size, center + float2(2.0 * rcpSize.x, shift.y)) * w3.x;
-    color += PostSampleClamped(LdrColor, size, center + shift) * (1.0 - w0.x - w3.x - w0.y - w3.y);
-    color += PostSampleClamped(LdrColor, size, center + float2(shift.x, -rcpSize.y)) * w0.y;
-    color += PostSampleClamped(LdrColor, size, center + float2(shift.x, 2.0 * rcpSize.y)) * w3.y;
+    const PostCatmullRomTaps taps = PostMakeCatmullRomTaps(size, uv);
+    float4 color = PostSampleClamped(LdrColor, size, taps.left) * taps.leftWeight;
+    color += PostSampleClamped(LdrColor, size, taps.right) * taps.rightWeight;
+    color += PostSampleClamped(LdrColor, size, taps.center) * taps.centerWeight;
+    color += PostSampleClamped(LdrColor, size, taps.top) * taps.topWeight;
+    color += PostSampleClamped(LdrColor, size, taps.bottom) * taps.bottomWeight;
     return color;
 }
 

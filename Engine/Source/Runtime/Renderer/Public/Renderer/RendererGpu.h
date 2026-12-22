@@ -65,6 +65,7 @@
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/LensDistortionGpu.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
@@ -1676,6 +1677,16 @@ private:
                              RenderGraph& graph, Array<ImportedTexture>& imported,
                              const RenderViewResult& view, PostLensInputs& inputs,
                              PostChainInputs& post) noexcept;
+
+    // view 하나의 렌즈 왜곡(51.7.5절 PP4c)이다. lut가 null이면 왜곡하지 않는다.
+    struct ViewLensDistortion {
+        LensDistortionPlan plan;
+        GraphTexture lut;
+    };
+
+    // view를 왜곡하면 LUT pass를 넣는다. 할 수 없는 설정과 셰이더가 없는 집합은 한 번 알린다.
+    Result<ViewLensDistortion> PrepareLensDistortion(RenderGraph& graph, PipelineCache& cache,
+                                                     const RenderViewResult& view) noexcept;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
     // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
     // 않는다.
@@ -2664,6 +2675,10 @@ private:
     bool lensMissingReported_ = false;
     static constexpr uint32 LensTextureReportCount = 4;
     RenderTextureRef lensTexturesReported_[LensTextureReportCount];
+    // 렌즈 왜곡 셰이더(51.7.5절 PP4c)와, 왜곡할 수 없는 view를 이미 알렸는가다.
+    LensDistortionShaders lensDistortion_;
+    bool lensDistortionMissingReported_ = false;
+    bool lensDistortionProblemReported_ = false;
     bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;

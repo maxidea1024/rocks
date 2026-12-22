@@ -16,6 +16,12 @@ inline constexpr char FilmGrainReduceSource[] =
 inline constexpr char LensFlareBlurSource[] = "/Engine/Private/PostProcess/Lens/LensFlareBlur.rsf";
 inline constexpr char LensFlareCompositeSource[] =
     "/Engine/Private/PostProcess/Lens/LensFlareComposite.rsf";
+inline constexpr char LensDistortionLutSource[] =
+    "/Engine/Private/PostProcess/Lens/LensDistortionLut.rsf";
+inline constexpr char LensDistortionSource[] =
+    "/Engine/Private/PostProcess/Lens/LensDistortion.rsf";
+inline constexpr char HitProxyDistortSource[] =
+    "/Engine/Private/PostProcess/Lens/HitProxyDistort.rsf";
 
 inline constexpr shader::ShaderParameterLayout FilmGrainReduceLayouts[] = {
     shader::ShaderParameterLayoutOf<FilmGrainReduceParameters>(),
@@ -26,13 +32,22 @@ inline constexpr shader::ShaderParameterLayout LensFlareBlurLayouts[] = {
 inline constexpr shader::ShaderParameterLayout LensFlareCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<LensFlareCompositeParameters>(),
     shader::ShaderParameterLayoutOf<LensFlareCompositeConstants>()};
+inline constexpr shader::ShaderParameterLayout LensDistortionLutLayouts[] = {
+    shader::ShaderParameterLayoutOf<LensDistortionLutParameters>(),
+    shader::ShaderParameterLayoutOf<LensDistortionLutConstants>()};
+inline constexpr shader::ShaderParameterLayout LensDistortionLayouts[] = {
+    shader::ShaderParameterLayoutOf<LensDistortionParameters>(),
+    shader::ShaderParameterLayoutOf<LensDistortionConstants>()};
+inline constexpr shader::ShaderParameterLayout HitProxyDistortLayouts[] = {
+    shader::ShaderParameterLayoutOf<HitProxyDistortParameters>(),
+    shader::ShaderParameterLayoutOf<HitProxyDistortConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeType(shader::ShaderTypeName name, StringView source, uint32 stage,
          Span<const shader::ShaderParameterLayout> layouts) noexcept {
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, name.name, stage, shader::ShaderTypeOwner::Engine);
-    // 앞뒤 pass가 CS이므로 CS가 없는 형식에는 lens flare를 그리는 셰이더도 없다.
+    // 앞뒤 pass가 CS이므로 CS가 없는 형식에는 lens flare를 그리거나 화면을 왜곡하는 셰이더도 없다.
     desc.requiredFeatures = shader::ShaderFeatureCompute;
     desc.parameterLayouts = layouts;
     return desc;
@@ -48,5 +63,13 @@ inline constexpr shader::ShaderTypeDesc LensFlareBlurPixelDesc = MakeType(
 inline constexpr shader::ShaderTypeDesc LensFlareCompositeComputeDesc =
     MakeType(LensFlareCompositeComputeType, LensFlareCompositeSource, shader::ShaderStageCompute,
              LensFlareCompositeLayouts);
+inline constexpr shader::ShaderTypeDesc LensDistortionLutComputeDesc =
+    MakeType(LensDistortionLutComputeType, LensDistortionLutSource, shader::ShaderStageCompute,
+             LensDistortionLutLayouts);
+inline constexpr shader::ShaderTypeDesc LensDistortionPixelDesc = MakeType(
+    LensDistortionPixelType, LensDistortionSource, shader::ShaderStagePixel, LensDistortionLayouts);
+inline constexpr shader::ShaderTypeDesc HitProxyDistortComputeDesc =
+    MakeType(HitProxyDistortComputeType, HitProxyDistortSource, shader::ShaderStageCompute,
+             HitProxyDistortLayouts);
 
 } // namespace rocks::render::lens

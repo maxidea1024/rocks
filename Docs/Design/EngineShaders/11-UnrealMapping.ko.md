@@ -151,6 +151,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/MotionBlur/MotionBlurFilter.rsf`, `MotionBlurCommon.rsh` | `MotionBlur/MotionBlurApply.usf`, `MotionBlurFilterTileClassify.usf`, `MotionBlurCommon.ush` |
 | `PostProcess/Lens/FilmGrainReduce.rsf`, `PostLensCommon.rsh` | `PostProcessing/FilmGrainReduce.usf`·`FilmGrainPackConstants.usf`, `PostProcessTonemap.usf`·`PostProcessCommon.ush`(vignette·grain) |
 | `PostProcess/Lens/LensFlareBlur.rsf`, `LensFlareComposite.rsf`(`LensFlareCommon.rsh`) | `PostProcessLensFlares.usf` |
+| `PostProcess/Lens/LensDistortionLut.rsf`, `LensDistortion.rsf`(`LensDistortionCommon.rsh`), `HitProxyDistort.rsf` | `PaniniProjection.usf`, `PostProcessUpscale.usf`(`DIM_LENS_DISTORTION`)·`LensDistortion.ush`, `SceneHitProxyRendering.cpp`(hit proxy 복사) |
 | `PostProcess/VisualizeMotionBlur.rsf`, `VisualizeReprojection.rsf`(`VisualizeMotion.rsh`) | `MotionBlur/MotionBlurVisualize.usf`, `VisualizeMotionVectors.usf`(`ReprojectionAlignment`) |
 | `PostProcess/VisualizeDepthOfField.rsf` | `PostProcessVisualizeDOF.usf` |
 | `PostProcess/TemporalAACommon.rsh`·`DepthOfField/DepthOfFieldTemporal.rsf` | `TemporalAA.usf`(TAA_PASS_CONFIG 5·6) |

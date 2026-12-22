@@ -565,8 +565,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // motion blur(51.6.5절 PP3b): velocity 펴기 CS 하나, 타일 범위·넓히기 CS와 필터 CS가 방향
         // 수 둘씩, 타일 그리기 VS·PS 하나씩이다.
         constexpr usize MotionBlurTypeCount = 9;
-        // 렌즈·필름(51.7절 PP4): film grain 합 CS, lens flare 그리기 VS·PS와 합치기 CS다.
-        constexpr usize LensTypeCount = 4;
+        // 렌즈·필름(51.7절 PP4): film grain 합 CS, lens flare 그리기 VS·PS와 합치기 CS,
+        // 렌즈 왜곡 LUT·hit proxy CS와 왜곡 PS다.
+        constexpr usize LensTypeCount = 7;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;

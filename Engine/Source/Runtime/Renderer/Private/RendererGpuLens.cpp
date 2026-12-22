@@ -86,4 +86,43 @@ Result<void> RendererGpu::PrepareLens(graphics::Device& device, const RenderHand
     return Result<void>::Success();
 }
 
+Result<RendererGpu::ViewLensDistortion>
+RendererGpu::PrepareLensDistortion(RenderGraph& graph, PipelineCache& cache,
+                                   const RenderViewResult& view) noexcept {
+    using ResultType = Result<ViewLensDistortion>;
+    ViewLensDistortion distortion;
+    if (view.reflectionCapture) {
+        return ResultType::Success(distortion);
+    }
+
+    distortion.plan = MakeLensDistortionPlan(view.view);
+    if (distortion.plan.problem != nullptr && !lensDistortionProblemReported_) {
+        lensDistortionProblemReported_ = true;
+        Log::Warning(LogRenderer, "View {Index} is drawn without lens distortion: {Reason}",
+                     view.view.id.slot.index, distortion.plan.problem);
+    }
+
+    if (!distortion.plan.enabled) {
+        return ResultType::Success(distortion);
+    }
+
+    if (!lensDistortion_.IsOpen()) {
+        if (!lensDistortionMissingReported_) {
+            lensDistortionMissingReported_ = true;
+            Log::Error(LogRenderer, "Renderer has no lens distortion shaders in the engine shader "
+                                    "set (recook the engine shaders); the view is not distorted");
+        }
+
+        return ResultType::Success(distortion);
+    }
+
+    auto lut = AddLensDistortionLutPass(graph, cache, *shaders_, lensDistortion_, distortion.plan);
+    if (!lut) {
+        return ResultType::Failure(lut.Error());
+    }
+
+    distortion.lut = lut.Value();
+    return ResultType::Success(distortion);
+}
+
 } // namespace rocks::render
