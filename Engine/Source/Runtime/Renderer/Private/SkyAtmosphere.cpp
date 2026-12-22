@@ -1,5 +1,6 @@
 #include <Renderer/SkyAtmosphere.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/LcgFractionStream.h>
@@ -1373,18 +1374,17 @@ SkyAtmospherePixel EvaluateSkySeparatedAerialPerspective(
     const Vec3d& direction, double distanceKm, const SkyAerialComponentStart& rayleigh,
     const SkyAerialComponentStart& mie, const SkyCloudShadowSampler* cloudShadow) noexcept {
     SkyAtmospherePixel pixel;
-    const SkyAerialComponentStart* components[] = {&rayleigh, &mie};
-    for (const SkyAerialComponentStart* component : components) {
+    for (const bool isMie : {false, true}) {
+        const SkyAerialComponentStart& component = isMie ? mie : rayleigh;
         const double depthKm =
-            distanceKm - math::Max(view.aerialPerspectiveStartDepthKm, component->startKm);
+            distanceKm - math::Max(view.aerialPerspectiveStartDepthKm, component.startKm);
         SkyIntegrationResult result;
         if (!IntegrateSkyAerialPerspective(atmosphere, view, lights, luts, direction, depthKm,
                                            cloudShadow, true, result)) {
             continue;
         }
 
-        const bool isMie = component == &mie;
-        const double weight = SkySaturate(depthKm * component->fadeInvKm);
+        const double weight = SkySaturate(depthKm * component.fadeInvKm);
         const double transmittance =
             GreyScale(isMie ? result.transmittanceMie : result.transmittanceRay);
         pixel.luminance =

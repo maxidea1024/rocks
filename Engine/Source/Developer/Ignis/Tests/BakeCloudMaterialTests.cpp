@@ -141,7 +141,10 @@ TEST(BakeCloudMaterial_RuleTable) {
                rule.source != BakeContextSource::Primitive &&
                rule.source != BakeContextSource::Evaluator));
         cloudValues += rule.source == BakeContextSource::Cloud ? 1 : 0;
-        if (isUnsupported || values[index].argumentCount > 0) {
+        // IR 형이 없는 값(텍스처 기술자)은 평가기가 Extern으로 읽지 않는다.
+        IrType type;
+        if (isUnsupported || values[index].argumentCount > 0 ||
+            !MaterialContextValueIrType(values[index], type)) {
             continue;
         }
 

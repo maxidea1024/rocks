@@ -81,6 +81,7 @@ constexpr NamedRule NamedRules[] = {
     Constant("FirstPersonFieldOfView", FaceFieldOfView, FaceFieldOfView),
     Constant("FirstPersonTanHalfFieldOfView", 1.0f, 1.0f),
     Constant("FirstPersonCotanHalfFieldOfView", 1.0f, 1.0f),
+    Constant("FirstPersonScale", 1.0f),
 
     // 접선 기저가 단위 행렬인 정점 값이다.
     Constant("TexCoord", 0.0f),

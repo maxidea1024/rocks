@@ -208,6 +208,11 @@ public:
     }
 
     Result<void> Run() noexcept {
+        // 구름의 요약이 텍스처 부분을 쓴다.
+        if (auto ready = keys_.Initialize(); !ready) {
+            return ready;
+        }
+
         if (auto grouped = MakeGroups(); !grouped) {
             return grouped;
         }

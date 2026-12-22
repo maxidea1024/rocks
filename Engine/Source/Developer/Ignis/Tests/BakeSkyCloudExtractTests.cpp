@@ -91,12 +91,14 @@ TEST(BakeSkyCloudExtract_Visibility) {
     REQUIRE(CapturedSky(captureOnly) != nullptr);
     CHECK(SameFaces(*CapturedSky(captureOnly), *CapturedSky(visible)));
 
-    const auto isEmpty = [&fixture]() noexcept {
+    // 빈 하늘 경고 말고는 구름이 보일 때와 진단이 같다.
+    const usize otherDiagnostics = visible.diagnostics.Size();
+    const auto isEmpty = [&fixture, otherDiagnostics]() noexcept {
         BakeExtractResult result;
         const bool extracted = fixture.Extract(result).IsOk();
         const BakeSky* sky = extracted ? CapturedSky(result) : nullptr;
         return sky != nullptr && SkyValue(*sky, Vec3d::UnitZ()).x == 0.0 &&
-               result.diagnostics.Size() == 1 &&
+               result.diagnostics.Size() == otherDiagnostics + 1 &&
                CountCode(result, IgnisDiagnosticCode::SkyCaptureEmpty) == 1;
     };
     REQUIRE(fixture.EditCloud(scene.cloud, [](VolumetricCloudComponent& cloud) noexcept {
@@ -166,6 +168,17 @@ TEST(BakeSkyCloudExtract_PartlyIgnored) {
     CloudScene scene;
     REQUIRE(scene.ready);
     CloudFixture& fixture = scene.fixture;
+    // Static 광원은 실시간 그림자가 없어 렌더러도 구름에 드리우지 않는다.
+    REQUIRE(fixture.EditSun(scene.sun, [](DirectionalLightComponent& light) noexcept {
+        return light.SetCastShadowsOnClouds(true);
+    }));
+    BakeExtractResult isStatic;
+    REQUIRE(fixture.Extract(isStatic).IsOk());
+    CHECK(CountCode(isStatic, IgnisDiagnosticCode::SkyCloudPartlyIgnored) == 0);
+    REQUIRE(fixture.EditSun(scene.sun, [](DirectionalLightComponent& light) noexcept {
+        light.SetMobility(ComponentMobility::Movable);
+        return light.SetCastShadowsOnClouds(false);
+    }));
     const Optional<BakeSky> plain = SkyOf(fixture);
     REQUIRE(fixture.EditSun(scene.sun, [](DirectionalLightComponent& light) noexcept {
         return light.SetCastShadowsOnClouds(true);

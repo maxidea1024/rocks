@@ -432,7 +432,8 @@ TEST(Renderer_VolumetricCloudTraceMatchesSequential) {
     }
 
     input.hasConservativeDensity = true;
-    for (const uint32 skip : {1u, 3u, 70u}) {
+    // 마지막 걸음은 묶음보다 넓다. 광선 끝의 찬 칸(표본 282–299)에 4걸음으로 닿는다.
+    for (const uint32 skip : {1u, 3u, 72u}) {
         PatchyCloud cloud;
         cloud.hasHoles = true;
         input.settings.stepSizeOnZeroConservativeDensity = skip;
