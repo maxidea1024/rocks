@@ -365,6 +365,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     scenes_.SetSparseVolumeTexturesEnabled(packet.sparseVolumeTextures);
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.terrain);
+    scenes_.SetPostChainSettings(packet.postChain);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
                                        sceneOutputs_, sceneRetired_, &display);
