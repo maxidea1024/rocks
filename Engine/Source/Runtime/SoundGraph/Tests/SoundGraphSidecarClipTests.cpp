@@ -416,6 +416,25 @@ TEST(SoundGraph_SidecarClipStopReleasesChunks) {
     CHECK(scene.ClipStreamService()->RelayCount() == 0);
 }
 
+// 재생 중에 인스턴스를 처음으로 되돌리면 쓰던 청크를 놓고, 처음부터 다시 온전히 난다.
+TEST(SoundGraph_SidecarClipResetReleasesChunks) {
+    SidecarScene scene;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.Blocks(20);
+    CHECK(!scene.finished && scene.gate.pins > 0);
+    scene.instance->Reset();
+    scene.ClipStreamService()->PumpAll();
+    CHECK(scene.gate.pins == 0);
+
+    scene.position = 0;
+    scene.heard = 0;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0 && scene.silent == 0);
+    CHECK(scene.heard == SidecarFrames);
+    CHECK(scene.gate.pins == 0);
+}
+
 // 호스트가 없으면 준비가 Unsupported이고 재생은 시작하지 못한다.
 TEST(SoundGraph_SidecarClipNeedsHost) {
     SidecarScene scene;

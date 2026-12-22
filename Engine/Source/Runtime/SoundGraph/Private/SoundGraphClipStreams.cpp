@@ -7,6 +7,13 @@
 // 그래프 인스턴스의 압축 clip 디코더 테이블이다(Docs/Design/AudioSystem 3.57.34·3.60.4a절).
 namespace rocks::soundgraph {
 
+void SoundGraphClipStream::ReleaseChunks() noexcept {
+    decoder->ReleaseChunk();
+    if (relay != nullptr) {
+        relay->ReleaseUnused();
+    }
+}
+
 SoundGraphClipStreams::SoundGraphClipStreams(Allocator& allocator) noexcept
     : allocator_(allocator), owned_(allocator) {
 }
@@ -14,7 +21,7 @@ SoundGraphClipStreams::SoundGraphClipStreams(Allocator& allocator) noexcept
 SoundGraphClipStreams::~SoundGraphClipStreams() noexcept {
     for (const UniquePtr<SoundGraphClipStream>& entry : owned_) {
         if (entry->relay != nullptr) {
-            service_->RemoveRelay(*entry->relay);
+            entry->service->RemoveRelay(*entry->relay);
         }
     }
 }
@@ -49,7 +56,7 @@ Result<void> SoundGraphClipStreams::MakeChunks(SoundGraphClipStream& entry,
         return Result<void>::Failure(relay.Error());
     }
 
-    service_ = service;
+    entry.service = service;
     entry.relay = relay.Value().Get();
     entry.chunks = Move(relay.Value());
     return Result<void>::Success();
@@ -121,7 +128,7 @@ Result<void> SoundGraphClipStreams::Prepare(const SoundGraphClip& clip, Span<con
         }
 
         if (entry.relay != nullptr) {
-            if (auto added = service_->AddRelay(*entry.relay); !added) {
+            if (auto added = entry.service->AddRelay(*entry.relay); !added) {
                 return added;
             }
         }
@@ -146,6 +153,13 @@ SoundGraphClipStream* SoundGraphClipStreams::Find(const SoundGraphClip* clip,
     }
 
     return nullptr;
+}
+
+void SoundGraphClipStreams::ReleaseChunks() noexcept {
+    for (SoundGraphClipStream* entry = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&head_);
+         entry != nullptr; entry = entry->next) {
+        entry->ReleaseChunks();
+    }
 }
 
 } // namespace rocks::soundgraph

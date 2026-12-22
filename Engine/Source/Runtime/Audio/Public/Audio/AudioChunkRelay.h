@@ -53,8 +53,10 @@ public:
 
     // --- 서비스 스레드 ---
 
-    // 바뀐 칸과 읽기를 기다리는 칸을 처리한다. 할 일이 없으면 원자값 하나만 읽는다.
-    void Service() noexcept;
+    // 바뀐 칸과 읽기를 기다리는 칸을 처리한다. 할 일이 없으면 원자값 하나만 읽는다. 읽기를 기다리는
+    // 칸이 남았으면 true다(곧 다시 불러야 한다 — 아니면 다음 요청의 깨우기 신호까지 부를 일이
+    // 없다).
+    bool Service() noexcept;
 
 private:
     enum class SlotState : uint32 {

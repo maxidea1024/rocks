@@ -434,8 +434,9 @@ PlayedLevels PlayFrames(AudioEngine& fixture, const SoundSourceRef& sound,
     return levels;
 }
 
-// OnPlay → Clip Player(clip = 입력 "Clip") → mono 출력 그래프의 재생 스냅숏이다(실패면 무효).
-SoundSourceRef ClipParameterSound(Allocator& allocator) noexcept {
+// OnPlay → Clip Player(clip = 입력 "Clip", loop면 clip 전체를 되풀이) → mono 출력 그래프의 재생
+// 스냅숏이다(실패면 무효).
+SoundSourceRef ClipParameterSound(Allocator& allocator, bool loop = false) noexcept {
     SoundGraphBuilder builder(allocator);
     SoundNodeSettings mono;
     mono.ints[0] = 1;
@@ -447,6 +448,7 @@ SoundSourceRef ClipParameterSound(Allocator& allocator) noexcept {
 
     const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
                     builder.ConnectInput(clip.Value(), player.Value(), 2).IsOk() &&
+                    builder.SetDefault(player.Value(), 5, SoundValue::Bool(loop)).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, player.Value(), 10).IsOk() &&
                     builder.ConnectFinished(player.Value(), 1).IsOk();
@@ -643,8 +645,8 @@ TEST(EngineAudio_PrepareStreamedClip) {
 }
 
 // 스트리밍 clip을 쓰는 그래프: 의존의 sidecar를 그 의존의 lease로 열어 준비하고, 청크 0 너머까지
-// 끊기지 않고 소리가 난다(3.60.4a절). 재생 중에 엔진을 내려도 연 sidecar가 남지 않는다(남으면
-// AssetManager가 끝나지 못한다).
+// 끊기지 않고 소리가 난다(3.60.4a절). 재생 중에 엔진을 내리면 그래프 인스턴스와 청크 캐시가 쥔
+// sidecar 참조가 종료 단계(CompleteInFlightWork)에서 모두 사라진다.
 TEST(EngineAudio_PrepareStreamedClipInGraph) {
     AssetEnv env;
     PreparationScene scene(env);
@@ -657,14 +659,46 @@ TEST(EngineAudio_PrepareStreamedClipInGraph) {
     SoundClip* clip = scene.Loaded<SoundClip>(StreamClipAsset);
     REQUIRE(clip != nullptr && clip->Stream());
     CHECK(clip->Stream()->Streamed());
+    const uint64 references = clip->Stream().UseCount();
     const PlayedLevels levels = PlayFrames(scene.audio, sound.Value(), StreamPlayFrames);
     CHECK(levels.last > PreparationAudibleLevel);
+    CHECK(clip->Stream().UseCount() > references);
     const AudioChunkCacheStats cache = scene.audio.audio->ChunkCacheStats();
     CHECK(cache.reads > 0 && cache.readFailures == 0);
     const AudioControlStats stats = scene.audio.audio->ControlStats();
     CHECK(stats.graphVoices == 1);
     CHECK(stats.graphClipUnsupported == 0 && stats.graphClipStarvedFrames == 0 &&
           stats.graphClipStreamFailures == 0);
+
+    // 서브시스템은 아직 살아 있다(장치와 믹서를 부수기 전에 놓아야 한다).
+    scene.audio.audio->BeginShutdown(scene.audio.engine);
+    REQUIRE(scene.audio.audio->CompleteInFlightWork(scene.audio.engine));
+    CHECK(clip->Stream().UseCount() == references);
+    CHECK(scene.audio.audio->ChunkCacheStats().entries == 0);
+}
+
+// 엔진 청크 캐시로 sidecar clip 전체를 되풀이해도 이음매에서 끊기지 않는다(미리 읽기가 사용 pin으로
+// 바뀌고, 쥔 pin이 상한을 넘지 않는다).
+TEST(EngineAudio_PrepareStreamedClipLoops) {
+    AssetEnv env;
+    PreparationScene scene(env);
+    REQUIRE(scene.Prepare());
+    AudioEngineSubsystem& audio = *scene.audio.audio;
+    AssetLease lease = scene.Load(StreamClipAsset);
+    REQUIRE(lease.IsValid());
+    REQUIRE(audio.PrepareAudioData(*scene.rig.manager, lease));
+    SoundClip* clip = scene.Loaded<SoundClip>(StreamClipAsset);
+    const SoundSourceRef sound = ClipParameterSound(env.allocator, true);
+    REQUIRE(clip != nullptr && sound.IsValid());
+    const PlaybackHandle handle = audio.Play2D(sound).Value();
+    REQUIRE(audio.SetClipParameter(handle, "Clip", clip));
+    constexpr uint32 LoopRounds = 3;
+    REQUIRE(scene.audio.Frames(LoopRounds * StreamClipFrames / engine_audio_test::PumpFrames));
+
+    const AudioControlStats stats = audio.ControlStats();
+    CHECK(stats.graphVoices == 1);
+    CHECK(stats.graphClipStarvedFrames == 0 && stats.graphClipStreamFailures == 0);
+    CHECK(audio.ChunkCacheStats().reads > 0 && audio.ChunkCacheStats().readFailures == 0);
 }
 
 // 스트리밍 clip을 Clip 파라미터로 넣어도 청크 0 너머까지 소리가 난다. 읽기를 붙잡으면 무음으로

@@ -59,13 +59,17 @@ struct SoundGraphClipStream {
     SharedPtr<const SoundStreamData> data;
     // 상주 clip이면 ResidentAudioChunkSource, sidecar clip이면 AudioChunkRelay다.
     UniquePtr<audio::AudioChunkSource> chunks;
-    // sidecar clip의 전달기다(chunks와 같은 객체 — 상주면 null).
+    // sidecar clip의 전달기(chunks와 같은 객체)와 그것을 넣은 디코드 서비스다(상주면 null).
     audio::AudioChunkRelay* relay = nullptr;
+    audio::AudioStreamService* service = nullptr;
     SoundGraphClipStreamCounters* counters = nullptr;
     UniquePtr<audio::AudioStreamDecoder> decoder;
     UniquePtr<audio::AudioStreamRing> ring;
     // 다음 항목이다(덧붙일 때 정해져 바뀌지 않는다).
     SoundGraphClipStream* next = nullptr;
+
+    // 재생이 쓰던 청크와 전달기 칸을 모두 놓는다(AudioRT). 다시 쓰려면 디코더를 Restart한다.
+    void ReleaseChunks() noexcept;
 };
 
 class ROCKS_SOUNDGRAPH_API SoundGraphClipStreams {
@@ -94,14 +98,15 @@ public:
     // (clip, node)의 디코더다(AudioRT — 없으면 null).
     SoundGraphClipStream* Find(const SoundGraphClip* clip, uint32 node) const noexcept;
 
+    // 모든 디코더의 청크를 놓는다(AudioRT — 노드 상태를 지우기 전에).
+    void ReleaseChunks() noexcept;
+
 private:
     // clip의 청크 소스를 entry에 만든다(sidecar면 전달기 — 아직 서비스에 넣지 않는다).
     Result<void> MakeChunks(SoundGraphClipStream& entry,
                             SoundGraphClipStreamingHost* host) noexcept;
 
     Allocator& allocator_;
-    // 전달기를 넣은 디코드 서비스다(sidecar clip이 없으면 null).
-    audio::AudioStreamService* service_ = nullptr;
     // 소유 목록이다(제어 쪽만 본다).
     Array<UniquePtr<SoundGraphClipStream>> owned_;
     // AudioRT가 보는 목록의 첫 항목이다(제어 쪽이 Release로 바꾼다).

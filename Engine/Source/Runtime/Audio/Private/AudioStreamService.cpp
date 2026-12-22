@@ -278,11 +278,12 @@ uint32 AudioStreamService::RelayCount() const noexcept {
 
 bool AudioStreamService::ServiceRelays() noexcept {
     platform::LockGuard lock(relayMutex_);
+    bool waiting = false;
     for (AudioChunkRelay* relay : relays_) {
-        relay->Service();
+        waiting = relay->Service() || waiting;
     }
 
-    return !relays_.IsEmpty();
+    return waiting;
 }
 
 uint32 AudioStreamService::AcquiredSlots() const noexcept {
@@ -324,7 +325,7 @@ bool AudioStreamService::ServicePass() noexcept {
     }
 
     // 전달기는 읽기를 내기만 한다(디코드는 AudioRT가 한다) — 슬롯 디코드보다 먼저 처리한다.
-    const bool relaying = ServiceRelays();
+    const bool relaysWaiting = ServiceRelays();
     // 읽을 frame이 적은 슬롯부터 채운다(굶음에 가까운 스트림 먼저).
     order_.Clear();
     for (uint32 slot = 0; slot < active_.Size(); ++slot) {
@@ -345,7 +346,7 @@ bool AudioStreamService::ServicePass() noexcept {
         order_[j] = key;
     }
 
-    bool remaining = relaying;
+    bool remaining = relaysWaiting;
     for (const uint32 slot : order_) {
         ActiveSlot& active = active_[slot];
         active.decoder->Pump(*rings_[slot]);

@@ -168,9 +168,10 @@ private:
 
     static void ThreadMain(void* context) noexcept;
     void Loop() noexcept;
-    // 큐를 처리하고 전달기를 처리한 뒤 활성 슬롯을 한 번씩 Pump한다. 활성 슬롯이나 전달기가
-    // 남았는지 돌려준다.
+    // 큐를 처리하고 전달기를 처리한 뒤 활성 슬롯을 한 번씩 Pump한다. 활성 슬롯이나 읽기를
+    // 기다리는 전달기가 남았는지 돌려준다.
     bool ServicePass() noexcept;
+    // 전달기를 처리하고, 읽기를 기다리는 것이 있는지 돌려준다.
     bool ServiceRelays() noexcept;
     void Publish(uint32 slot, uint64 job) noexcept;
     Result<void> Enqueue(const Command& command) noexcept;

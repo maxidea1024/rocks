@@ -639,6 +639,11 @@ uint32 SoundGraphInstance::FinishedFrame() const noexcept {
 void SoundGraphInstance::Reset() noexcept {
     // 칸·노드 상태를 처음으로(무할당), 상수를 다시 쓰고 다음 블록에 OnPlay를 낸다. 그동안 온
     // trigger는 버린다(가상화 중 trigger 폐기 — 3.57.8절). 값 파라미터는 지금 값을 유지한다.
+    // Clip Player가 쓰던 청크는 그 상태를 지우기 전에 놓는다(3.60.4a절).
+    if (clipStreams_) {
+        clipStreams_->ReleaseChunks();
+    }
+
     platform::MemoryZero(arena_, arenaBytes_);
     ApplyConstants();
     InitializeNodes();

@@ -190,11 +190,7 @@ void ReleasePlayerStream(ClipPlayerState& player) noexcept {
         return;
     }
 
-    player.stream->decoder->ReleaseChunk();
-    if (player.stream->relay != nullptr) {
-        player.stream->relay->ReleaseUnused();
-    }
-
+    player.stream->ReleaseChunks();
     player.stream = nullptr;
 }
 

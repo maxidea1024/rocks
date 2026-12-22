@@ -1,8 +1,8 @@
 #include <Audio/AudioChunkRelay.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
-#include <Core/NumericLimits.h>
 #include <Platform/Atomics.h>
 
 // 청크 전달기다(Docs/Design/AudioSystem 3.60.4a절).
@@ -173,7 +173,8 @@ void AudioChunkRelay::Prefetch(uint32 index) noexcept {
 
 void AudioChunkRelay::CancelPrefetch(uint32 index) noexcept {
     Slot* slot = Find(index);
-    if (slot != nullptr && !slot->used && StateOf(*slot) != SlotState::Releasing) {
+    if (slot != nullptr && StateOf(*slot) == SlotState::Requested &&
+        AtomicLoad<MemoryOrder::Relaxed>(&slot->urgency) == PrefetchUrgency) {
         Drop(*slot);
     }
 }
@@ -191,12 +192,12 @@ uint32 AudioChunkRelay::HeldSlots() const noexcept {
     return held;
 }
 
-void AudioChunkRelay::Service() noexcept {
+bool AudioChunkRelay::Service() noexcept {
     // 평소에는 읽기 하나로 끝난다(교환은 바뀌었을 때만).
     const bool changed = AtomicLoad<MemoryOrder::Relaxed>(&dirty_) != 0 &&
                          AtomicExchange<MemoryOrder::Acquire>(&dirty_, 0u) != 0;
     if (!changed && !loading_) {
-        return;
+        return false;
     }
 
     // 놓기를 먼저 한다(뒤 공급자가 쥐는 수가 칸 수를 넘지 않는다).
@@ -256,6 +257,8 @@ void AudioChunkRelay::Service() noexcept {
             &slot.state, expected,
             static_cast<uint32>(ready ? SlotState::Ready : SlotState::Failed));
     }
+
+    return loading_;
 }
 
 } // namespace rocks::audio

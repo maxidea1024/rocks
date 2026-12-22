@@ -130,6 +130,17 @@ struct RelayFixture {
     }
 };
 
+// 시험이 중간에 끝나도 전달기가 부서지기 전에 디코드 스레드를 멈추고 전달기를 뺀다.
+struct RelayServiceGuard {
+    AudioStreamService& service;
+    AudioChunkRelay& relay;
+
+    ~RelayServiceGuard() noexcept {
+        service.Shutdown();
+        service.RemoveRelay(relay);
+    }
+};
+
 } // namespace
 
 // 요청은 서비스가 처리한 뒤에 Ready다. 청크 0은 뒤 공급자를 거치지 않고, 범위 밖은
@@ -201,6 +212,14 @@ TEST(Audio_ChunkRelay_PrefetchConverts) {
     fixture.relay->CancelPrefetch(5);
     fixture.relay->Service();
     CHECK(!fixture.chunks.prefetched[5]);
+
+    // 쓰려고 기다리는 요청과 이미 받은 청크는 미리 읽기 취소로 놓지 않는다.
+    fixture.relay->Prefetch(6);
+    CHECK(fixture.Ask(6) == AudioChunkStatus::Pending);
+    fixture.relay->CancelPrefetch(6);
+    fixture.relay->Service();
+    fixture.relay->CancelPrefetch(6);
+    CHECK(fixture.Ask(6) == AudioChunkStatus::Ready);
 }
 
 // 기다리던 요청을 버리면 결과가 온 뒤에도 pin이 남지 않는다. 놓는 중인 같은 청크는 다시 청할 때까지
@@ -210,16 +229,16 @@ TEST(Audio_ChunkRelay_AbandonedRequest) {
     REQUIRE(fixture.relay);
     fixture.chunks.closed[4] = true;
     CHECK(fixture.Ask(4) == AudioChunkStatus::Pending);
-    fixture.relay->Service();
+    CHECK(fixture.relay->Service());
     CHECK(fixture.chunks.held[4]);
-    // 기다리는 칸이 있으면 바뀐 것이 없어도 다시 묻는다.
-    fixture.relay->Service();
+    // 기다리는 칸이 있으면 바뀐 것이 없어도 다시 묻고, 또 불러 달라고 알린다.
+    CHECK(fixture.relay->Service());
     CHECK(fixture.chunks.acquires == 2);
 
     fixture.relay->ReleaseUnused();
     CHECK(fixture.Ask(4) == AudioChunkStatus::Pending);
     fixture.chunks.closed[4] = false;
-    fixture.relay->Service();
+    CHECK(!fixture.relay->Service());
     CHECK(fixture.relay->HeldSlots() == 0 && fixture.chunks.Pins() == 0);
     CHECK(fixture.Ask(4) == AudioChunkStatus::Pending);
     fixture.relay->Service();
@@ -316,6 +335,7 @@ TEST(Audio_ChunkRelay_DecodeThread) {
     REQUIRE(service);
     RelayFixture fixture(&service.Value()->WakeSignal());
     REQUIRE(fixture.relay);
+    const RelayServiceGuard guard{*service.Value(), *fixture.relay};
     REQUIRE(service.Value()->Start());
     REQUIRE(service.Value()->AddRelay(*fixture.relay));
 
@@ -365,7 +385,13 @@ TEST(Audio_ChunkRelay_DecodeThread) {
     REQUIRE(service.Value()->Flush());
     CHECK(fixture.relay->HeldSlots() == 0);
     service.Value()->RemoveRelay(*fixture.relay);
+    // 뺀 뒤에는 디코드 스레드가 요청을 처리하지 않는다.
+    const uint32 acquires = fixture.chunks.acquires;
+    CHECK(fixture.Ask(8) == AudioChunkStatus::Pending);
+    REQUIRE(service.Value()->Flush());
+    CHECK(fixture.Ask(8) == AudioChunkStatus::Pending);
     service.Value()->Shutdown();
+    CHECK(fixture.chunks.acquires == acquires);
     CHECK(fixture.chunks.Pins() == 0);
     CHECK(fixture.chunks.violations == 0);
     CHECK(fixture.chunks.mostPins <= AudioChunkRelay::SlotCount);
