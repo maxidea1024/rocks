@@ -561,6 +561,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 묶기 하나, 흩뿌리기 VS 둘과 PS 여덟(51.5.8·51.5.10절), 합치기 서른여덟(품질 0은
         // 여섯, 1·2는 열여섯씩 — 51.5.9절 PP2d) 퍼뮤테이션이다.
         constexpr usize DepthOfFieldTypeCount = 105;
+        // motion blur(51.6.5절 PP3b): velocity 펴기 CS 하나, 타일 범위·넓히기 CS와 필터 CS가 방향
+        // 수 둘씩, 타일 그리기 VS·PS 하나씩이다.
+        constexpr usize MotionBlurTypeCount = 9;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;
@@ -629,8 +632,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
             VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
             EditorPickTypeCount + DebugPrintTypeCount + DepthOfFieldTypeCount +
-            expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
-            expected.illuminanceMeterStampCombinations;
+            MotionBlurTypeCount + expected.heterogeneousVolumeCombinations +
+            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }

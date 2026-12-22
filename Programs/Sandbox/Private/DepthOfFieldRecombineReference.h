@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
@@ -9,6 +9,8 @@
 // 피사계 심도(DOF) 합치기 CS(DepthOfFieldRecombine.rsf)의 CPU 참조다(Docs/Design/Renderer 51.5.9절
 // PP2d). 셰이더 식을 바꾸면 여기도 바꾼다. 층과 LUT는 GPU에 준 값이나 GPU 출력을 그대로 읽는다.
 namespace sandbox::dof_test {
+
+using post_test::Image;
 
 // 합치기가 읽는 것들이다. 계획이 쓰지 않는 층은 null이다.
 struct RecombineSource {

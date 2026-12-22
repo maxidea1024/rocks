@@ -1,19 +1,18 @@
-#include "PostDepthOfFieldPass.h"
+#include "PostPassHelpers.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <Renderer/RendererLog.h>
 
-// DOF pass 소스들이 같이 쓰는 셰이더 열기와 텍스처 만들기다(Docs/Design/Renderer 51.5절 PP2).
-namespace rocks::render::depth_of_field {
+namespace rocks::render::post_pass {
 
-Result<DepthOfFieldShaders::Pass> OpenPass(Allocator& allocator, ShaderSet& shaders,
-                                           const shader::ShaderTypeName& type, uint32 permutation,
-                                           const shader::ShaderParameterLayout& layout,
-                                           const graphics::PipelineBindingNames& names,
-                                           uint32 vertexEntry) noexcept {
-    using ResultType = Result<DepthOfFieldShaders::Pass>;
+Result<PostShaderPass> OpenPass(Allocator& allocator, ShaderSet& shaders,
+                                const shader::ShaderTypeName& type, uint32 permutation,
+                                const shader::ShaderParameterLayout& layout,
+                                const graphics::PipelineBindingNames& names,
+                                uint32 vertexEntry) noexcept {
+    using ResultType = Result<PostShaderPass>;
     auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!entry) {
         return ResultType::Failure(entry.Error());
@@ -26,7 +25,7 @@ Result<DepthOfFieldShaders::Pass> OpenPass(Allocator& allocator, ShaderSet& shad
     const char* reason = nullptr;
     auto built = ShaderResourceMap::Build(allocator, layout, stages, names, &reason);
     if (!built) {
-        Log::Error(LogRenderer, "Renderer depth of field {Type} resource map failed: {Reason}",
+        Log::Error(LogRenderer, "Renderer post process {Type} resource map failed: {Reason}",
                    type.name, reason != nullptr ? reason : "no reason");
         return ResultType::Failure(built.Error());
     }
@@ -36,7 +35,7 @@ Result<DepthOfFieldShaders::Pass> OpenPass(Allocator& allocator, ShaderSet& shad
         return ResultType::Failure(owned.Error());
     }
 
-    DepthOfFieldShaders::Pass pass;
+    PostShaderPass pass;
     pass.entry = entry.Value();
     pass.map = Move(owned.Value());
     return ResultType::Success(Move(pass));
@@ -67,11 +66,11 @@ Result<GraphTexture> CreateTexture(RenderGraph& graph, IntVec2 size, uint32 mips
     return graph.CreateTexture(desc, name);
 }
 
-Result<DepthOfFieldTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
-                                        graphics::PixelFormat format, const char* name,
-                                        bool drawn) noexcept {
-    using ResultType = Result<DepthOfFieldTarget>;
-    DepthOfFieldTarget target;
+Result<PassTarget> CreateTarget(RenderGraph& graph, bool wanted, IntVec2 size,
+                                graphics::PixelFormat format, const char* name,
+                                bool drawn) noexcept {
+    using ResultType = Result<PassTarget>;
+    PassTarget target;
     if (!wanted) {
         return ResultType::Success(target);
     }
@@ -101,8 +100,37 @@ SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept {
 }
 
 ComputeGroupCount GroupsOf(IntVec2 size) noexcept {
-    return GroupCountFor(static_cast<uint32>(size.x), static_cast<uint32>(size.y),
-                         DepthOfFieldGroupSide, DepthOfFieldGroupSide);
+    return GroupCountFor(static_cast<uint32>(size.x), static_cast<uint32>(size.y), GroupSide,
+                         GroupSide);
 }
 
-} // namespace rocks::render::depth_of_field
+Result<GraphBuffer> CreateQuadIndexBuffer(RenderGraph& graph, const char* name) noexcept {
+    using ResultType = Result<GraphBuffer>;
+    constexpr uint32 QuadVertexCount = 4;
+    constexpr uint16 Corners[QuadIndexCount] = {0, 1, 2, 2, 1, 3};
+    uint16 indices[InstanceIndexCount] = {};
+    for (uint32 index = 0; index < InstanceIndexCount; ++index) {
+        const uint32 quad = index / QuadIndexCount;
+        indices[index] =
+            static_cast<uint16>(quad * QuadVertexCount + Corners[index % QuadIndexCount]);
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = sizeof(indices);
+    desc.usage = graphics::BufferUsage::Index;
+    auto buffer = graph.CreateBuffer(desc, name);
+    if (!buffer) {
+        return buffer;
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            buffer.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(indices), sizeof(indices)));
+        !uploaded) {
+        return ResultType::Failure(uploaded.Error());
+    }
+
+    return buffer;
+}
+
+} // namespace rocks::render::post_pass

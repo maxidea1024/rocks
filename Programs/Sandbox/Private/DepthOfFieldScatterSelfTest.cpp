@@ -1,7 +1,7 @@
 #include "DepthOfFieldScatterSelfTest.h"
 
 #include "DepthOfFieldScatterReference.h"
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 #include "SandboxShaders.h"
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -17,10 +17,10 @@ namespace sandbox {
 namespace {
 
 using namespace rocks;
-using dof_test::Image;
 using dof_test::ScatterPixel;
 using dof_test::ScatterPoint;
 using dof_test::ScatterSource;
+using post_test::Image;
 
 uint32 failures = 0;
 const char* backendName = "";
@@ -279,7 +279,7 @@ void CheckRejectedScatter(const Context& context, render::RenderGraph& graph,
 }
 
 bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& cache,
-               dof_test::Captures& captures) noexcept {
+               post_test::Captures& captures) noexcept {
     Context& context = *static_cast<Context*>(user);
     const render::DepthOfFieldPlan& plan = context.plan;
     Outputs& out = context.out;
@@ -288,13 +288,13 @@ bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& ca
     select.settings = &context.settings;
     select.bokeh = &context.bokeh;
     select.preExposure = context.entry.preExposure;
-    if (!dof_test::Upload(graph, context.allocator, out.inputColor, "DepthOfFieldTestInput",
-                          select.preprocess.color) ||
-        (plan.alpha && !dof_test::Upload(graph, context.allocator, out.inputCoc,
-                                         "DepthOfFieldTestInputCoc", select.preprocess.coc)) ||
+    if (!post_test::Upload(graph, context.allocator, out.inputColor, "DepthOfFieldTestInput",
+                           select.preprocess.color) ||
+        (plan.alpha && !post_test::Upload(graph, context.allocator, out.inputCoc,
+                                          "DepthOfFieldTestInputCoc", select.preprocess.coc)) ||
         (context.entry.exposure >= 0.0f &&
-         !dof_test::Upload(graph, context.allocator, out.exposure, "DepthOfFieldTestExposure",
-                           select.exposure))) {
+         !post_test::Upload(graph, context.allocator, out.exposure, "DepthOfFieldTestExposure",
+                            select.exposure))) {
         return false;
     }
 
@@ -627,8 +627,8 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
 
     Context context{device, allocator, set, opened, plan, desc.depthOfFieldSettings,
                     bokeh,  entry,     out};
-    dof_test::Captures captures;
-    if (!dof_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
+    post_test::Captures captures;
+    if (!post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
         return;
     }
 

@@ -8,16 +8,15 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderGraph/RenderGraph.h>
-#include <Renderer/PostDepthOfFieldGpu.h>
 
-// 피사계 심도(DOF) self-test들이 같이 쓰는 CPU 이미지와 그래프
+// 후처리(DOF·motion blur) self-test들이 같이 쓰는 CPU 이미지와 그래프
 // 실행·readback이다(Docs/Design/Renderer 51.5.7절 PP2b). 이미지는 float로 풀어 두어 참조 계산이
 // 표본마다 half를 풀지 않는다.
 //
 // 사용 예:
-//   dof_test::Captures captures;
-//   dof_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check);
-namespace sandbox::dof_test {
+//   post_test::Captures captures;
+//   post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check);
+namespace sandbox::post_test {
 
 // 텍스처 밉 하나의 값이다(texel마다 float 넷 — R32Float는 첫 값만 쓴다).
 class Image {
@@ -108,4 +107,4 @@ bool RunGraph(rocks::graphics::Device& device, rocks::Allocator& allocator,
               void* user, Captures& captures,
               void (*check)(bool condition, const char* what) noexcept) noexcept;
 
-} // namespace sandbox::dof_test
+} // namespace sandbox::post_test

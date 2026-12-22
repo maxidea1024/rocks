@@ -146,6 +146,9 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/DepthOfField/DepthOfFieldScatterCommon.rsh`·`DepthOfFieldScatterSelect.rsf`·`DepthOfFieldScatterPack.rsf`·`DepthOfFieldScatter.rsf` | `DiaphragmDOF/DOFReduce.usf`·`DOFHybridScatterCompilation.ush`·`DOFHybridScatterCompilation.usf`·`DOFHybridScatterCommon.ush`, `DOFHybridScatterVertexShader.usf`·`DOFHybridScatterPixelShader.usf` |
 | `PostProcess/DepthOfField/DepthOfFieldPetzval.rsh`, `DepthOfFieldScatter.rsf`(`DEPTH_OF_FIELD_SCATTER_LENS`) | `DiaphragmDOF/DOFGatherKernel.ush`(Petzval), `DOFHybridScatterVertexShader.usf`(`CalcPetzvalTransform`), `DOFVignetteCommon.ush` |
 | `PostProcess/DepthOfField/DepthOfFieldRecombine.rsf` | `DiaphragmDOF/DOFRecombine.usf` |
+| `PostProcess/MotionBlur/MotionBlurFlatten.rsf`·`MotionBlurTileReduce.rsf` | `MotionBlur/MotionBlurVelocityFlatten.usf`·`.ush` |
+| `PostProcess/MotionBlur/MotionBlurTileGather.rsf`·`MotionBlurTileScatter.rsf`(`MotionBlurTileSweep.rsh`) | `MotionBlur/MotionBlurTileGather.usf`, `MotionBlurTileScatter.usf` |
+| `PostProcess/MotionBlur/MotionBlurFilter.rsf`, `MotionBlurCommon.rsh` | `MotionBlur/MotionBlurApply.usf`, `MotionBlurFilterTileClassify.usf`, `MotionBlurCommon.ush` |
 | `PostProcess/VisualizeDepthOfField.rsf` | `PostProcessVisualizeDOF.usf` |
 | `PostProcess/TemporalAACommon.rsh`·`DepthOfField/DepthOfFieldTemporal.rsf` | `TemporalAA.usf`(TAA_PASS_CONFIG 5·6) |
 | `PostProcess/DepthOfField/DepthOfFieldCommon.rsh`·`DepthOfFieldSetup.rsf`·`DepthOfFieldCocFlatten.rsf`·`DepthOfFieldCocDilate.rsf`·`DepthOfFieldDownsample.rsf`·`DepthOfFieldReduce.rsf` | `DiaphragmDOF/DOFCommon.ush`·`DOFDownsample.ush`, `DOFSetup.usf`·`DOFCocTileFlatten.usf`·`DOFCocTileDilate.usf`·`DOFDownsample.usf`·`DOFReduce.usf` |

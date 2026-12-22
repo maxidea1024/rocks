@@ -5,6 +5,8 @@
 
 namespace sandbox::dof_test {
 
+using post_test::SampleWrapped;
+
 namespace {
 
 using namespace rocks;

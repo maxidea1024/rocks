@@ -1,6 +1,7 @@
-#include <Base/NumericLimits.h>
+#include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <RenderBase/RenderLane.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
@@ -106,15 +107,17 @@ TEST(Renderer_PostMotionBlurRejectsBadSettings) {
     CHECK(rejected([](render::ViewDesc& desc) { desc.post.motionBlur.targetFps = -1; }));
     CHECK(rejected([](render::ViewDesc& desc) { desc.post.motionBlur.perObjectSize = -1.0f; }));
     CHECK(rejected([](render::ViewDesc& desc) { desc.realDeltaTime = -0.1f; }));
-    CHECK(rejected(
-        [](render::ViewDesc& desc) { desc.realDeltaTime = NumericLimits<float>::Infinity(); }));
+    CHECK(rejected([](render::ViewDesc& desc) {
+        desc.realDeltaTime = platform::PlatformMath::QuietNaN<float>();
+    }));
 }
 
 // 고정 목표는 프레임 시간과 무관하게 흐림 길이를 맞춘다: 배율 × 프레임 시간 = 1 ÷ 목표 속도.
 TEST(Renderer_PostMotionBlurTimeScale) {
     const render::MotionBlurTimeState start;
     CHECK(start.timeScale == 1.0f && Near(start.targetDeltaTime, 1.0 / 60.0));
-    for (const float delta : {1.0f / 15.0f, 1.0f / 60.0f, 1.0f / 240.0f}) {
+    constexpr float Deltas[] = {1.0f / 15.0f, 1.0f / 60.0f, 1.0f / 240.0f};
+    for (const float delta : Deltas) {
         const render::MotionBlurTimeState next =
             render::NextMotionBlurTime(start, 30, delta, false, false);
         CHECK(Near(next.targetDeltaTime, 1.0 / 30.0));

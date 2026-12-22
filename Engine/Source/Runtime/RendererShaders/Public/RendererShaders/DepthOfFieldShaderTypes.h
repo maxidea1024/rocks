@@ -185,7 +185,4 @@ constexpr bool DepthOfFieldRecombinePermutationCompiled(uint32 permutation) noex
             ((flags & 3u) != 0 && (flags & 4u) == 0));
 }
 
-// 모든 DOF CS의 thread group 한 변이다.
-inline constexpr uint32 DepthOfFieldGroupSide = 8;
-
 } // namespace rocks::render

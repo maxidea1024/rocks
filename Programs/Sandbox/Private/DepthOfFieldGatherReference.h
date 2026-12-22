@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Renderer/PostDepthOfField.h>
@@ -9,6 +9,8 @@
 // 참조다(Docs/Design/Renderer 51.5.7절 PP2b). 셰이더 식을 바꾸면 여기도 바꾼다. LUT 참조는 셰이더
 // 식이 아니라 도형(날 반평면이나 날 원의 교집합)에서 직접 잰다.
 namespace sandbox::dof_test {
+
+using post_test::Image;
 
 // 조리개 모양(bokeh)의 중심에서 방향(라디안)으로 모서리까지의 거리다. CoC 반경 1 기준이다.
 double BokehEdgeDistance(const rocks::render::DepthOfFieldBokehModel& bokeh, double angle) noexcept;

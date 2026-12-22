@@ -6,15 +6,14 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
-#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/PipelineCache.h>
-#include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostDepthOfField.h>
+#include <Renderer/PostShaderPass.h>
 #include <RendererShaders/DepthOfFieldShaderTypes.h>
 
 // 피사계 심도(DOF) pass의 그래프 쪽이다(Docs/Design/Renderer 51.5절 PP2 — UE DiaphragmDOF
@@ -45,10 +44,7 @@ inline constexpr graphics::PixelFormat DepthOfFieldCocFormat = graphics::PixelFo
 
 // 열린 DOF 셰이더다. 배열 번호는 퍼뮤테이션 번호다.
 struct DepthOfFieldShaders {
-    struct Pass {
-        uint32 entry = NoShaderSetEntry;
-        UniquePtr<ShaderResourceMap> map;
-    };
+    using Pass = PostShaderPass;
 
     Pass setup[DepthOfFieldSetupOutputCount];
     Pass temporal[DepthOfFieldTemporalPermutationCount];

@@ -30,10 +30,7 @@ TraceScopeName DepthOfFieldScatterPassName("Renderer.DepthOfFieldScatter");
 constexpr uint32 ScatterLayerCount = 2;
 // 화면에서 흩뿌릴 수 있는 묶음(2 × 2 픽셀)의 비율 단위다.
 constexpr float GroupsPerPixel = 0.25f;
-// instance 하나가 그리는 사각형 16개의 정점·index 수다.
-constexpr uint32 QuadVertexCount = 4;
-constexpr uint32 QuadIndexCount = 6;
-constexpr uint32 InstanceIndexCount = QuadIndexCount * DepthOfFieldScatterGroupsPerInstance;
+static_assert(DepthOfFieldScatterGroupsPerInstance == post_pass::QuadsPerInstance);
 
 graphics::PipelineBindingNames SelectBindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -119,35 +116,6 @@ Result<ScatterBuffers> CreateBuffers(RenderGraph& graph,
     buffers.entriesWrite = entriesWrite.Value();
     buffers.argumentsWrite = argumentsWrite.Value();
     return ResultType::Success(buffers);
-}
-
-// 사각형 16개의 index다. 사각형의 정점은 (왼쪽 위, 오른쪽 위, 왼쪽 아래, 오른쪽 아래)다.
-Result<GraphBuffer> CreateIndexBuffer(RenderGraph& graph) noexcept {
-    using ResultType = Result<GraphBuffer>;
-    constexpr uint16 Corners[QuadIndexCount] = {0, 1, 2, 2, 1, 3};
-    uint16 indices[InstanceIndexCount] = {};
-    for (uint32 index = 0; index < InstanceIndexCount; ++index) {
-        const uint32 quad = index / QuadIndexCount;
-        indices[index] =
-            static_cast<uint16>(quad * QuadVertexCount + Corners[index % QuadIndexCount]);
-    }
-
-    graphics::BufferDesc desc;
-    desc.size = sizeof(indices);
-    desc.usage = graphics::BufferUsage::Index;
-    auto buffer = graph.CreateBuffer(desc, "DepthOfFieldScatterIndices");
-    if (!buffer) {
-        return buffer;
-    }
-
-    if (auto uploaded = graph.UploadBuffer(
-            buffer.Value(),
-            Span<const uint8>(reinterpret_cast<const uint8*>(indices), sizeof(indices)));
-        !uploaded) {
-        return ResultType::Failure(uploaded.Error());
-    }
-
-    return buffer;
 }
 
 // pass 람다가 값으로 잡는 그리기 기록이다.
@@ -492,7 +460,7 @@ Result<void> AddDepthOfFieldScatterPasses(RenderGraph& graph, PipelineCache& cac
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto indices = CreateIndexBuffer(graph);
+    auto indices = post_pass::CreateQuadIndexBuffer(graph, "DepthOfFieldScatterIndices");
     if (!indices) {
         return Result<void>::Failure(indices.Error());
     }

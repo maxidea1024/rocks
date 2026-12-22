@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
@@ -13,6 +13,8 @@
 // CPU 참조다(Docs/Design/Renderer 51.5.8절 PP2c). 셰이더 식을 바꾸면 여기도 바꾼다. 목록에 자리가
 // 늘 있다고 본다(한도를 넘는 판은 self-test가 따로 센다).
 namespace sandbox::dof_test {
+
+using post_test::Image;
 
 // 고르기의 입력이다. 색·CoC는 preprocess, neighbors는 GPU가 줄인 이웃 비교용 색이다.
 struct ScatterSource {

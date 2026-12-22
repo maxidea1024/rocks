@@ -13,6 +13,7 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
+#include "MotionBlurShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -2968,6 +2969,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &depth_of_field::ScatterVertexDesc,
     &depth_of_field::ScatterPixelDesc,
     &depth_of_field::RecombineComputeDesc,
+    &motion_blur::FlattenComputeDesc,
+    &motion_blur::TileReduceComputeDesc,
+    &motion_blur::TileGatherComputeDesc,
+    &motion_blur::TileScatterVertexDesc,
+    &motion_blur::TileScatterPixelDesc,
+    &motion_blur::FilterComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

@@ -1,4 +1,4 @@
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-namespace sandbox::dof_test {
+namespace sandbox::post_test {
 
 namespace {
 
@@ -150,7 +150,7 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = 1;
         render::RenderGraph graph(graphDesc);
         ok = addPasses(user, graph, cache, captures);
-        check(ok, "the depth of field passes are added");
+        check(ok, "the post process passes are added");
         // 같은 텍스처의 밉 여럿은 한 번만 내보내고 handle을 같이 쓴다.
         for (uint32 index = 0; ok && index < captures.count_; ++index) {
             Captures::Item& item = captures.items_[index];
@@ -167,7 +167,7 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         }
 
         auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-        check(executed.IsOk(), "the depth of field graph executes");
+        check(executed.IsOk(), "the post process graph executes");
         if (!executed && ok) {
             printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                    graph.LastError().Data());
@@ -176,7 +176,7 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         ok = executed.IsOk();
     }
 
-    check(device.WaitIdle().IsOk(), "the device finishes the depth of field graph");
+    check(device.WaitIdle().IsOk(), "the device finishes the post process graph");
     Array<uint8> bytes(allocator);
     for (uint32 index = 0; ok && index < captures.count_; ++index) {
         const Captures::Item& item = captures.items_[index];
@@ -196,7 +196,7 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         }
     }
 
-    check(ok, "the depth of field textures read back");
+    check(ok, "the post process textures read back");
     for (uint32 index = 0; index < captures.count_; ++index) {
         const render::RenderHandle handle = captures.items_[index].handle;
         if (handle.IsNull()) {
@@ -205,13 +205,13 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
 
         if (auto begun = handles.BeginRetire(handle)) {
             render::ReleaseRetiredResource(device, handle, begun.Value());
-            check(device.WaitIdle().IsOk(), "the device finishes the depth of field cleanup");
-            check(handles.Remove(handle).IsOk(), "the exported depth of field texture is removed");
+            check(device.WaitIdle().IsOk(), "the device finishes the post process cleanup");
+            check(handles.Remove(handle).IsOk(), "the exported post process texture is removed");
         }
     }
 
-    check(handles.Count() == 0, "the handle table is empty after the depth of field graph");
+    check(handles.Count() == 0, "the handle table is empty after the post process graph");
     return ok;
 }
 
-} // namespace sandbox::dof_test
+} // namespace sandbox::post_test

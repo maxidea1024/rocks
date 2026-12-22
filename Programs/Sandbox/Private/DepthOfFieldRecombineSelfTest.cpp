@@ -1,7 +1,7 @@
 #include "DepthOfFieldRecombineSelfTest.h"
 
 #include "DepthOfFieldRecombineReference.h"
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 #include "SandboxShaders.h"
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
@@ -19,10 +19,10 @@ namespace sandbox {
 namespace {
 
 using namespace rocks;
-using dof_test::Image;
 using dof_test::RecombinePixel;
 using dof_test::RecombineSource;
 using platform::PlatformMath;
+using post_test::Image;
 
 uint32 failures = 0;
 const char* backendName = "";
@@ -275,7 +275,7 @@ void CheckRejected(const Context& context, render::RenderGraph& graph, render::P
 }
 
 bool AddRecombine(void* user, render::RenderGraph& graph, render::PipelineCache& cache,
-                  dof_test::Captures& captures) noexcept {
+                  post_test::Captures& captures) noexcept {
     Context& context = *static_cast<Context*>(user);
     const render::DepthOfFieldPlan& plan = context.plan;
     Outputs& out = context.out;
@@ -300,7 +300,7 @@ bool AddRecombine(void* user, render::RenderGraph& graph, render::PipelineCache&
         {&out.backgroundAlpha, "DepthOfFieldTestBackgroundAlpha", &layers.background.alpha}};
     for (const Item& item : items) {
         if (item.image->Present() &&
-            !dof_test::Upload(graph, context.allocator, *item.image, item.name, *item.texture)) {
+            !post_test::Upload(graph, context.allocator, *item.image, item.name, *item.texture)) {
             return false;
         }
     }
@@ -469,8 +469,8 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
     }
 
     Context context{device, allocator, set, opened, plan, model, bokeh, view, entry, out};
-    dof_test::Captures captures;
-    if (!dof_test::RunGraph(device, allocator, &AddRecombine, &context, captures, &Check)) {
+    post_test::Captures captures;
+    if (!post_test::RunGraph(device, allocator, &AddRecombine, &context, captures, &Check)) {
         return;
     }
 
@@ -537,13 +537,13 @@ struct ChainContext {
 };
 
 bool AddChain(void* user, render::RenderGraph& graph, render::PipelineCache& cache,
-              dof_test::Captures& captures) noexcept {
+              post_test::Captures& captures) noexcept {
     ChainContext& context = *static_cast<ChainContext*>(user);
     render::DepthOfFieldChainInputs inputs;
-    if (!dof_test::Upload(graph, context.allocator, context.color, "DepthOfFieldTestSceneColor",
-                          inputs.sceneColor) ||
-        !dof_test::Upload(graph, context.allocator, context.depth, "DepthOfFieldTestSceneDepth",
-                          inputs.sceneDepth)) {
+    if (!post_test::Upload(graph, context.allocator, context.color, "DepthOfFieldTestSceneColor",
+                           inputs.sceneColor) ||
+        !post_test::Upload(graph, context.allocator, context.depth, "DepthOfFieldTestSceneDepth",
+                           inputs.sceneDepth)) {
         return false;
     }
 
@@ -634,8 +634,8 @@ void RunChainCase(graphics::Device& device, Allocator& allocator, render::Shader
     }
 
     ChainContext context{device, allocator, set, opened, view, entry, color, depth, result};
-    dof_test::Captures captures;
-    if (!dof_test::RunGraph(device, allocator, &AddChain, &context, captures, &Check) ||
+    post_test::Captures captures;
+    if (!post_test::RunGraph(device, allocator, &AddChain, &context, captures, &Check) ||
         !result.Present()) {
         return;
     }

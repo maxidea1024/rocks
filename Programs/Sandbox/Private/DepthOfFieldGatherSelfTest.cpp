@@ -1,7 +1,7 @@
 #include "DepthOfFieldGatherSelfTest.h"
 
 #include "DepthOfFieldGatherReference.h"
-#include "DepthOfFieldTestImages.h"
+#include "PostTestImages.h"
 #include "SandboxShaders.h"
 #include <Core/Math/MathUtility.h>
 #include <Renderer/PostDepthOfField.h>
@@ -18,7 +18,7 @@ using namespace rocks;
 using dof_test::GatherPath;
 using dof_test::GatherPixel;
 using dof_test::GatherSource;
-using dof_test::Image;
+using post_test::Image;
 using Kind = render::DepthOfFieldGatherKind;
 using LutFormat = render::DepthOfFieldBokehLutFormat;
 
@@ -254,15 +254,15 @@ void CheckRejectedInputs(const Context& context, render::RenderGraph& graph,
 }
 
 bool AddPasses(void* user, render::RenderGraph& graph, render::PipelineCache& cache,
-               dof_test::Captures& captures) noexcept {
+               post_test::Captures& captures) noexcept {
     Context& context = *static_cast<Context*>(user);
     const render::DepthOfFieldPlan& plan = context.plan;
     Outputs& out = context.out;
     render::DepthOfFieldTexture preprocess;
-    if (!dof_test::Upload(graph, context.allocator, out.inputColor, "DepthOfFieldTestInput",
-                          preprocess.color) ||
-        (plan.alpha && !dof_test::Upload(graph, context.allocator, out.inputCoc,
-                                         "DepthOfFieldTestInputCoc", preprocess.coc))) {
+    if (!post_test::Upload(graph, context.allocator, out.inputColor, "DepthOfFieldTestInput",
+                           preprocess.color) ||
+        (plan.alpha && !post_test::Upload(graph, context.allocator, out.inputCoc,
+                                          "DepthOfFieldTestInputCoc", preprocess.coc))) {
         return false;
     }
 
@@ -722,8 +722,8 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
     }
 
     Context context{device, allocator, set, opened, plan, bokeh, out};
-    dof_test::Captures captures;
-    if (!dof_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
+    post_test::Captures captures;
+    if (!post_test::RunGraph(device, allocator, &AddPasses, &context, captures, &Check)) {
         return;
     }
 
