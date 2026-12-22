@@ -1,8 +1,10 @@
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
+#include "StateTreeParameterOverrides.h"
 
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <StateTree/StateTree.generated.h>
 #include <StateTree/StateTreeSchema.generated.h>
 
 // StateTree 컴파일의 스키마·문맥 data·외부 data 연결이다(UE FStateTreeCompiler 0단계·
@@ -20,6 +22,16 @@ Result<StateTreeExternalDataHandle>
 StateTreeLinker::LinkExternalData(TypeId type,
                                   StateTreeExternalDataRequirement requirement) noexcept {
     return compiler_.LinkExternalData(type, requirement);
+}
+
+Result<void> StateTreeLinker::LinkTree(ObjectHandle asset) noexcept {
+    return compiler_.LinkNodeTree(asset);
+}
+
+Result<PropertyBag> StateTreeLinker::LinkTreeParameters(ObjectHandle asset,
+                                                        const PropertyBag& values,
+                                                        Span<const Guid> overrides) noexcept {
+    return compiler_.LinkNodeTreeParameters(asset, values, overrides);
 }
 
 // 스키마 없음이 컴파일 첫 검사다(UE :485-489 — 6.2절).
@@ -177,8 +189,7 @@ Result<void> StateTreeCompiler::CreateContextData() noexcept {
     return EndStage();
 }
 
-Result<StateTreeExternalDataHandle> StateTreeCompiler::FailLink(ErrorCode code,
-                                                                bool fatal) noexcept {
+ErrorCode StateTreeCompiler::FailLink(ErrorCode code, bool fatal) noexcept {
     ++linker_.failures_;
     if (linkError_ == ErrorCode::None) {
         linkError_ = code;
@@ -188,7 +199,7 @@ Result<StateTreeExternalDataHandle> StateTreeCompiler::FailLink(ErrorCode code,
         linkFatal_ = code;
     }
 
-    return Result<StateTreeExternalDataHandle>::Failure(code);
+    return code;
 }
 
 // UE FStateTreeLinker::LinkExternalData 순서다(6.4절): 형식 → 스키마 허용 → 같은 서술 → 상한.
@@ -213,10 +224,10 @@ StateTreeCompiler::LinkExternalData(TypeId type,
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) external data type {Type} can't be acquired ({Code})",
                        AssetName(), type, ErrorCodeName(lease.Error()));
-            return FailLink(lease.Error(), true);
+            return Linked::Failure(FailLink(lease.Error(), true));
         }
 
-        return FailLink(lease.Error());
+        return Linked::Failure(FailLink(lease.Error()));
     }
 
     if (!schema_.object->IsExternalItemAllowed(lease.Value())) {
@@ -225,7 +236,7 @@ StateTreeCompiler::LinkExternalData(TypeId type,
                    "State Tree ({Asset}) External data of type '{Type}' used by current node is "
                    "not allowed by schema '{Schema}' (i.e. rejected by IsExternalItemAllowed)",
                    AssetName(), lease.Value().Name(), schemaType.Name());
-        return FailLink(ErrorCode::InvalidArgument);
+        return Linked::Failure(FailLink(ErrorCode::InvalidArgument));
     }
 
     Array<StateTreeDataDesc>& descs = template_->externalDataDescs_;
@@ -238,7 +249,7 @@ StateTreeCompiler::LinkExternalData(TypeId type,
     if (index == descs.Size()) {
         if (template_->contextDataDescs_.Size() + descs.Size() >= StateTreeMaxDataViews) {
             LogDataLimit();
-            return FailLink(ErrorCode::CapacityExceeded);
+            return Linked::Failure(FailLink(ErrorCode::CapacityExceeded));
         }
 
         StateTreeDataDesc made;
@@ -250,7 +261,7 @@ StateTreeCompiler::LinkExternalData(TypeId type,
                                 StateTreeStateHandle::Invalid()};
         auto pushed = descs.TryPushBack(made);
         if (!pushed) {
-            return FailLink(pushed.Error(), true);
+            return Linked::Failure(FailLink(pushed.Error(), true));
         }
     }
 
@@ -259,6 +270,72 @@ StateTreeCompiler::LinkExternalData(TypeId type,
     handle.type = type;
     handle.requirement = requirement;
     return Linked::Success(handle);
+}
+
+Result<void> StateTreeCompiler::LinkNodeTree(ObjectHandle asset) noexcept {
+    if (asset.IsNull()) {
+        return Result<void>::Failure(FailLink(ErrorCode::InvalidArgument));
+    }
+
+    DiagnosticPlace where;
+    where.node = context_.nodeName_;
+    auto added = AddLinkedAsset(asset, where);
+    if (!added) {
+        return Result<void>::Failure(FailLink(added.Error(), true));
+    }
+
+    return added.Value().IsValid() ? Result<void>::Success()
+                                   : Result<void>::Failure(FailLink(error_));
+}
+
+Result<PropertyBag> StateTreeCompiler::LinkNodeTreeParameters(ObjectHandle asset,
+                                                              const PropertyBag& values,
+                                                              Span<const Guid> overrides) noexcept {
+    using Linked = Result<PropertyBag>;
+    auto opened = Open<StateTree>(asset);
+    if (!opened) {
+        return Linked::Failure(FailLink(opened.Error(), true));
+    }
+
+    auto own = values.TryClone(allocator_);
+    auto parameters = opened.Value().object->parameters.TryClone(allocator_);
+    if (!own || !parameters) {
+        return Linked::Failure(FailLink(own ? parameters.Error() : own.Error(), true));
+    }
+
+    DiagnosticPlace where;
+    where.node = context_.nodeName_;
+    StateTreeParameterOverrides kept(assets_.Types(), allocator_);
+    if (auto applied =
+            ApplyParameterOverrides(kept, where, overrides, own.Value(), parameters.Value(),
+                                    "linked asset", AssetLabel(asset));
+        !applied) {
+        return Linked::Failure(FailLink(applied.Error(), true));
+    }
+
+    // 얹지 못한 것은 기본값이므로 바꾼 것으로 남기지 않는다. 나머지는 부르는 에셋의 서술로 둔다.
+    Array<Guid> ids(allocator_);
+    for (const Guid& id : overrides) {
+        bool skipped = false;
+        for (const Guid& other : kept.Skipped()) {
+            skipped = skipped || other == id;
+        }
+
+        if (skipped) {
+            continue;
+        }
+
+        if (auto pushed = ids.TryPushBack(id); !pushed) {
+            return Linked::Failure(FailLink(pushed.Error(), true));
+        }
+    }
+
+    StateTreeParameterOverrides trimmed(assets_.Types(), allocator_);
+    if (auto done = trimmed.Keep(parameters.Value(), ids.View(), nullptr); !done) {
+        return Linked::Failure(FailLink(done.Error(), true));
+    }
+
+    return parameters;
 }
 
 // 모든 노드 뒤 스키마 연결이다(UE UStateTree::Link — 노드 → 스키마 순, 6.4절). 받은 handle은

@@ -55,7 +55,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
             CopyParametersOnTick(handle);
             enabledTasks += state.enabledTasksNum;
             if (state.hasTickTasks ||
-                (data_.events_.HasEvents() && state.hasTickTasksOnlyOnEvents)) {
+                (data_.Root().events_.HasEvents() && state.hasTickTasksOnlyOnEvents)) {
                 StateTreeTasksCompletionStatus status = StateTasksStatus(index);
                 const bool ticked =
                     TickTaskRange(FrameOf(index).activeNodeIndex, handle, state.tasksBegin,
@@ -104,8 +104,9 @@ StateTreeTaskStatus StateTreeExecutionCore::TickGlobals(float deltaTime) noexcep
     TickEvaluators(deltaTime);
     StateTreeTasksCompletionStatus status = GlobalTasksStatus();
     // 9.8절: event가 있을 때만 도는 task는 부르는 순간의 대기열을 본다.
-    const bool wantsTick = templ_->HasGlobalTickTasks() ||
-                           (data_.events_.HasEvents() && templ_->HasGlobalTickTasksOnlyOnEvents());
+    const bool wantsTick =
+        templ_->HasGlobalTickTasks() ||
+        (data_.Root().events_.HasEvents() && templ_->HasGlobalTickTasksOnlyOnEvents());
     if (!status.HasAnyFailed() && wantsTick) {
         TickTaskRange(tree_->activeNodeIndex, StateTreeStateHandle::Invalid(),
                       templ_->GlobalTasksBegin(), templ_->GlobalTasksNum(), status, true, deltaTime,
@@ -136,8 +137,8 @@ bool StateTreeExecutionCore::TickTaskRange(StateTreeIndex16 entered, StateTreeSt
         }
 
         const bool running = status.IsRunning(offset);
-        const bool wantsTick = task.ShouldCallTick() ||
-                               (task.ShouldCallTickOnlyOnEvents() && data_.events_.HasEvents());
+        const bool wantsTick = task.ShouldCallTick() || (task.ShouldCallTickOnlyOnEvents() &&
+                                                         data_.Root().events_.HasEvents());
         const bool callTick = running && shouldTick && wantsTick;
         if (callTick) {
             // 7.8절: tick하는 task만 복사한다(UE CopyBoundPropertiesOnNonTickedTask 거짓).

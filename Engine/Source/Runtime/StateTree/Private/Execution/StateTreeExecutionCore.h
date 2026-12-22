@@ -86,6 +86,11 @@ public:
     // 열린 tree가 없으면(시작 전·멈춘 뒤) 참이다.
     bool CheckOpenTrees() const noexcept;
 
+    // linked로 도는 tree가 root의 문맥 data를 그대로 읽을 수 있는지다. 번호로 읽으므로 순서까지
+    // 같아야 한다(10.10·11.17절).
+    static bool SharesContextData(const StateTreeTemplate& root,
+                                  const StateTreeTemplate& linked) noexcept;
+
     // 지금 tree의 노드가 쓰는 실행 runtime data다(없으면 nullptr).
     StateTreeInstanceValue* ExecutionRuntime(StateTreeIndex16 index) noexcept;
 
@@ -219,13 +224,49 @@ private:
         StateTreeStateHandle state;
     };
 
-    // 전환 판정이 끝나는 모든 길에서 event 대기열을 비운다(9.5절).
-    struct ClearEventsScope {
-        StateTreeEventQueue& events;
-
-        ~ClearEventsScope() noexcept {
-            events.Clear();
+    // 전환 판정 하나다. 끝나는 모든 길에서 event 대기열을 비운다(9.5절). host가 있는 실행은 비우지
+    // 않는다.
+    class ProcessEventsScope {
+    public:
+        explicit ProcessEventsScope(StateTreeInstanceData& data) noexcept
+            : events_(data.host_ == nullptr ? &data.events_ : nullptr) {
         }
+
+        ~ProcessEventsScope() noexcept {
+            if (events_ != nullptr) {
+                events_->FinishProcessing();
+            }
+        }
+
+        ProcessEventsScope(const ProcessEventsScope&) = delete;
+        ProcessEventsScope& operator=(const ProcessEventsScope&) = delete;
+
+    private:
+        StateTreeEventQueue* events_;
+    };
+
+    // host가 있는 실행의 전환 처리 전체(판정·나가기·들어가기·미룬 Stop)다. host의 판정 안에서
+    // 돌므로, 그동안 보낸 event가 맨 위 판정의 끝을 넘기게 한다(SRD106).
+    class HoldEventsScope {
+    public:
+        explicit HoldEventsScope(StateTreeInstanceData& data) noexcept
+            : events_(data.host_ != nullptr ? &data.Root().events_ : nullptr) {
+            if (events_ != nullptr) {
+                events_->BeginHold();
+            }
+        }
+
+        ~HoldEventsScope() noexcept {
+            if (events_ != nullptr) {
+                events_->EndHold();
+            }
+        }
+
+        HoldEventsScope(const HoldEventsScope&) = delete;
+        HoldEventsScope& operator=(const HoldEventsScope&) = delete;
+
+    private:
+        StateTreeEventQueue* events_;
     };
 
     // 판정 하나 동안 지금까지의 알림을 판정용으로 두고, 끝나는 모든 길에서 지운다(9.12절).

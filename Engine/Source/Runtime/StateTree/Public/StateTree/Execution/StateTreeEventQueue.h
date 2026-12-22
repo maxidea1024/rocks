@@ -41,6 +41,21 @@ public:
     // 같은 event(주소)를 뺀다. 없으면 거짓이다.
     bool Consume(const StateTreeSharedEvent& event) noexcept;
 
+    // 전환 판정 하나를 마친다. 남기기로 한 event는 마커를 떼고 두며 나머지는 뺀다. 남은 것의 순서는
+    // 그대로다.
+    void FinishProcessing() noexcept;
+
+    // 여기부터 짝이 되는 EndHold까지 넣은 event를 다음 FinishProcessing 한 번이 남긴다(UE
+    // FEventsPendingForNextTransitionProcessingScope — Docs/Design/StateTree 11.16절). 겹쳐 쓸 수
+    // 있다.
+    void BeginHold() noexcept {
+        ++holds_;
+    }
+
+    void EndHold() noexcept {
+        --holds_;
+    }
+
     // 모두 뺀다. 순번은 이어 간다(돌던 순회는 끝난다).
     void Clear() noexcept {
         entries_.Clear();
@@ -59,11 +74,15 @@ private:
     struct Entry {
         StateTreeSharedEvent event;
         uint64 sequence = 0;
+        // 지금 판정이 끝나도 남긴다.
+        bool held = false;
     };
 
     // 순번 순이다.
     Array<Entry> entries_;
     uint64 lastSequence_ = 0;
+    // 끝나지 않은 BeginHold 수다.
+    uint32 holds_ = 0;
 };
 
 } // namespace rocks

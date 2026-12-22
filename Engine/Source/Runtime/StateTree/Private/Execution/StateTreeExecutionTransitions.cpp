@@ -30,7 +30,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
     // 5.4절 2: 판정 함수 전체 동안 문맥 요청을 바로 처리한다(UE FAllowDirectTransitionsScope 5748).
     const AllowDirectTransitionsScope direct{allowDirectTransitions_, allowDirectTransitions_};
     allowDirectTransitions_ = true;
-    const ClearEventsScope clearEvents{data_.events_};
+    const ProcessEventsScope events(data_);
     const ProcessBroadcastsScope broadcasts(data_);
 
     request_ = StateTreeRequestedTransition{};
@@ -88,7 +88,7 @@ void StateTreeExecutionCore::EvaluateTransitions(uint32 pathEnd) noexcept {
 
     // 9.6절: 요청을 소비한 뒤에 읽는다. 전환 task가 뒤에 보낼 event는 전환 task가 있는 상태를 늘
     // 넣으므로 놓치지 않는다.
-    const bool hasEvents = data_.events_.HasEvents();
+    const bool hasEvents = data_.Root().events_.HasEvents();
 
     // 4.11절 2: 처리기를 잎에서 뿌리로, 실행 tree마다 끝에 전역 task를 모은다.
     TransitionHandler handlers[StateTreeMaxTransitionHandlers];
@@ -242,7 +242,7 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
             }
 
             if (onEvent && transition.consumeEventOnSelect) {
-                static_cast<void>(data_.events_.Consume(event));
+                static_cast<void>(data_.Root().events_.Consume(event));
             }
 
             break;

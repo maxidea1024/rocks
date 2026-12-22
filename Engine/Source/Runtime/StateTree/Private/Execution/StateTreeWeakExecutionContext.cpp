@@ -8,31 +8,24 @@
 // 약한 실행 문맥이다(UE FStateTreeWeakExecutionContext — Docs/Design/StateTree 9.13절).
 namespace rocks {
 
-namespace {
-
-// 갱신 밖에서 부른 Run 동안 단계를 External로 둔다. 갱신 중이면 그 단계 그대로다.
-class StateTreeExternalPhaseScope {
-public:
-    explicit StateTreeExternalPhaseScope(StateTreeUpdatePhase& phase) noexcept
-        : phase_(phase), previous_(phase) {
-        if (phase_ == StateTreeUpdatePhase::Unset) {
-            phase_ = StateTreeUpdatePhase::External;
+StateTreeInstanceData::ExternalRunScope::ExternalRunScope(StateTreeInstanceData& data) noexcept
+    : data_(data) {
+    for (StateTreeInstanceData* at = &data_; at != nullptr; at = at->host_) {
+        ++at->externalRuns_;
+        if (at->state_.phase == StateTreeUpdatePhase::Unset) {
+            at->state_.phase = StateTreeUpdatePhase::External;
         }
     }
+}
 
-    ~StateTreeExternalPhaseScope() noexcept {
-        phase_ = previous_;
+StateTreeInstanceData::ExternalRunScope::~ExternalRunScope() noexcept {
+    for (StateTreeInstanceData* at = &data_; at != nullptr; at = at->host_) {
+        --at->externalRuns_;
+        if (at->externalRuns_ == 0 && at->state_.phase == StateTreeUpdatePhase::External) {
+            at->state_.phase = StateTreeUpdatePhase::Unset;
+        }
     }
-
-    StateTreeExternalPhaseScope(const StateTreeExternalPhaseScope&) = delete;
-    StateTreeExternalPhaseScope& operator=(const StateTreeExternalPhaseScope&) = delete;
-
-private:
-    StateTreeUpdatePhase& phase_;
-    StateTreeUpdatePhase previous_;
-};
-
-} // namespace
+}
 
 StateTreeWeakExecutionContext StateTreeExecutionContext::MakeWeakExecutionContext() const noexcept {
     StateTreeWeakExecutionContext weak;
@@ -127,7 +120,7 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
     }
 
     const StateTreeActiveCoreScope coreScope(context.core_, core);
-    const StateTreeExternalPhaseScope phase(data.state_.phase);
+    const StateTreeInstanceData::ExternalRunScope phase(data);
     function(context, target);
     return true;
 }

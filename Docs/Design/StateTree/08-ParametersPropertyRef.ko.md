@@ -47,7 +47,7 @@ UE 5.8 원본을 대조했다. 이 장의 `:줄`은 아래 파일의 줄이다.
 - 단계 종류 `ValueLocationStepKind::RuntimeMember`를 더한다. `index`는 멤버 번호이고, 결과는 그 칸 안의 값 주소(위 표에서 주소가 있는 멤버) 또는 칸 주소(없는 멤버)다. 어느 쪽인지는 단계 칸 `slotPart`(`Slot`·`Text`·`Structure`)가 정한다.
 - 배치는 멤버 번호로만 찾는다. 단계를 푼 배치와 실행 중 값의 배치가 같은지는 쓰는 쪽이 확인한다. id만으로는 모자란다. 묶음 TypeId는 서술 해시라 id가 같으면 멤버 번호는 같지만, 멤버 struct가 `RegisterRevision`으로 바뀌면 같은 id의 새 배치가 등록되고 옛 배치는 retired로 남는다. 그래서 밖에서 받는 묶음(8.5절)은 배치 주소(`PropertyBag::Layout()`)로 비교한다. template 기본값의 사본인 자리는 늘 같은 배치다.
 - Struct 멤버 다음 단계는 보통 struct처럼 내려간다.
-- 묶음 값 자체(클래스·struct의 `PropertyBag` 멤버) 안으로는 여전히 내려가지 않는다(`NotStruct`). 묶음은 root로만 연다. UE도 binding 소스·대상은 매개변수 struct이고 노드 instance 안 묶음 멤버로 내려가는 경로는 없다.
+- 묶음 값 자체(클래스·struct의 `PropertyBag` 멤버) 안으로는 여전히 내려가지 않는다(`NotStruct`). 묶음은 root로만 연다. UE는 노드 instance 안 묶음 멤버로도 내려간다(`StateTree.Parameters.Value.X`). Rocks는 병렬 tree의 매개변수에 한해 SR5c3에서 연다(11.18절).
 
 **칸 값의 읽기·쓰기**
 

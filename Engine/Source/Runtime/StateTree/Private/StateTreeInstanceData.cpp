@@ -67,11 +67,13 @@ void StateTreeInstanceData::Reset() noexcept {
     linkedTemplates_.Empty();
     linkedOverrides_.Empty();
     template_.Reset();
+    host_ = nullptr;
+    hostTree_ = 0;
 }
 
 Result<void>
 StateTreeInstanceData::AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept {
-    if (templ.Get() == nullptr) {
+    if (templ.Get() == nullptr || host_ != nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

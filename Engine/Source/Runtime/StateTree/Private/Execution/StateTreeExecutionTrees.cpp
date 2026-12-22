@@ -11,11 +11,8 @@
 // StateTree 10.10절).
 namespace rocks {
 
-namespace {
-
-// 부른 에셋이 첫 tree의 문맥 data를 그대로 읽을 수 있는지다. 번호로 읽으므로 순서까지 같아야 한다.
-bool StateTreeSharesContextData(const StateTreeTemplate& root,
-                                const StateTreeTemplate& linked) noexcept {
+bool StateTreeExecutionCore::SharesContextData(const StateTreeTemplate& root,
+                                               const StateTreeTemplate& linked) noexcept {
     const Span<const StateTreeDataDesc> descs = root.ContextDataDescs();
     const Span<const StateTreeDataDesc> linkedDescs = linked.ContextDataDescs();
     bool same = root.SchemaType() == linked.SchemaType() && descs.Size() == linkedDescs.Size();
@@ -27,8 +24,6 @@ bool StateTreeSharesContextData(const StateTreeTemplate& root,
 
     return same;
 }
-
-} // namespace
 
 bool StateTreeExecutionCore::SelectLinkedAsset(const SelectArgs& args, const WalkArgs& next,
                                                StateTreeStateHandle linked,
@@ -171,7 +166,7 @@ bool StateTreeExecutionCore::CanEnterLinkedAsset(
         return false;
     }
 
-    if (!StateTreeSharesContextData(*data_.Template(), templ)) {
+    if (!SharesContextData(*data_.Template(), templ)) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) state '{State}' can't enter: linked asset '{Target}' does "
                    "not have a compatible schema",
@@ -203,9 +198,9 @@ bool StateTreeExecutionCore::FindLinkedAsset(StateTreeStateHandle linked,
         return false;
     }
 
-    const SharedPtr<const StateTreeTemplate>* const found = data_.FindLinkedTemplate(asset);
+    const SharedPtr<const StateTreeTemplate>* const found = data_.Root().FindLinkedTemplate(asset);
     if (found == nullptr) {
-        if (data_.ReportMissingTemplate(asset)) {
+        if (data_.Root().ReportMissingTemplate(asset)) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) state '{State}' can't enter its linked asset: no "
                        "template was added for it",
@@ -223,20 +218,11 @@ bool StateTreeExecutionCore::FindLinkedOverride(StateTreeStateHandle linked,
                                                 StateTreeLinkedOverrideEntry*& item) noexcept {
     item = nullptr;
     const StateTreeCompactState& state = StateOf(linked);
-    if (data_.linkedOverrides_.IsEmpty() || state.tag.id == Guid{}) {
-        return true;
-    }
-
-    if (context_.tags_ == nullptr) {
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) needs a tag dictionary to match linked asset overrides "
-                   "({Code})",
-                   templ_->AssetName(), ErrorCodeName(ErrorCode::NotReady));
+    StateTreeLinkedOverrideEntry* found = nullptr;
+    if (!data_.Root().FindLinkedOverride(state.tag, context_.tags_, templ_->AssetName(), found)) {
         return false;
     }
 
-    StateTreeLinkedOverrideEntry* const found =
-        data_.FindLinkedOverride(state.tag, *context_.tags_);
     if (found == nullptr || state.canOverrideLinkedAsset) {
         item = found;
         return true;
@@ -257,7 +243,7 @@ bool StateTreeExecutionCore::FindLinkedOverride(StateTreeStateHandle linked,
 bool StateTreeExecutionCore::UseOverrideParameters(
     const StateTreeActiveState& selected, StateTreeLinkedOverrideEntry& item,
     const SharedPtr<const StateTreeTemplate>& templ) noexcept {
-    if (auto built = data_.BuildOverrideParameters(item, templ); !built) {
+    if (auto built = data_.Root().BuildOverrideParameters(item, templ); !built) {
         FailLinkedAsset(selected.state, *templ, built.Error());
         return false;
     }

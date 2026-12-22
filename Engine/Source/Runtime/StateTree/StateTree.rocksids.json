@@ -486,6 +486,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeDelayTask::instance",
+      "id": "2ae9495c628242a2bc6e4e923a9677e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDelayTaskInstanceData::duration",
+      "id": "7c67d85355774c1eb0291c35c9964c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDelayTaskInstanceData::randomDeviation",
+      "id": "000215f649384300ab046269251c7fc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeDelayTaskInstanceData::runForever",
+      "id": "8d65e33d55a24822a8ba199c49e61143",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeDivideFloatPropertyFunction::instance",
       "id": "78d2225039794abfa48fee4dad026c6e",
       "aliases": [],
@@ -894,6 +922,48 @@
       "kind": "field",
       "name": "rocks::StateTreeRandomConditionInstanceData::threshold",
       "id": "bc2d2362700a4ddcaa2b62077229243c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeReference::asset",
+      "id": "ffbc9082cffe45edbdcab9461e72c21a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeReference::parameterOverrides",
+      "id": "3d2546e02e4e4798800b6f585b94ce0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeReference::parameters",
+      "id": "f0ef7cbb0f0845a99c2a2af3bc7a5e5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeRunParallelStateTreeTask::stateTree",
+      "id": "5284dfa9bc2c45398bf78f4264279767",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeRunParallelStateTreeTask::stateTreeOverrideTag",
+      "id": "189c702d8e8546c693d5c4943bae794d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeRunParallelStateTreeTaskInstanceData::parameters",
+      "id": "59cd7a4c196a45a2908420d0c0987777",
       "aliases": [],
       "retired": false
     },
@@ -1613,6 +1683,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::StateTreeDelayTask",
+      "id": "b3a02be2992549d8a09a92671aaa4f9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeDelayTaskInstanceData",
+      "id": "bfb52bc0c7bc4ce8948e51dbd223b3bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::StateTreeDelegateDispatcher",
       "id": "2e741fa687814425bc1c509dac68d5df",
       "aliases": [],
@@ -1881,6 +1965,27 @@
       "kind": "type",
       "name": "rocks::StateTreeRefValueType",
       "id": "99492b4682724e34be626d5aa47f276a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeReference",
+      "id": "1c5d09e3c83d44999e1a6888e6e6b337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeRunParallelStateTreeTask",
+      "id": "46b980b8a9604c54bdd1017668421df0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeRunParallelStateTreeTaskInstanceData",
+      "id": "99c07f7bc31940088d01cc48e861afb7",
       "aliases": [],
       "retired": false
     },

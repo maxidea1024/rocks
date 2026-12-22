@@ -136,9 +136,10 @@ public:
 
     // event를 보낸다(UE SendEvent). 다음 전환 판정까지 대기열에 남아 OnEvent 전환과 상태의 필요
     // event가 쓰고, 판정이 끝나면 쓰이지 않은 것도 사라진다. Start와 Stop도 대기열을 비우므로 시작
-    // 전에 보낸 event는 남지 않는다. payload의 allocator와 형식 등록은 이 instance data보다 오래
-    // 살아야 한다. 거짓(event는 버린다): 태그도 payload도 없음, 이미 64개가 있음, 할당 실패(셋 다
-    // Error), template 없음(Warning).
+    // 전에 보낸 event는 남지 않는다. payload의 allocator와 형식 등록은 이 instance data(host가
+    // 있으면 맨 위 실행의 것)보다 오래 살아야 한다. 거짓(event는 버린다): 태그도 payload도 없음,
+    // 이미 64개가 있음, 할당 실패(셋 다 Error), template 없음(Warning). 다른 실행을 host로 둔
+    // 실행은 맨 위 실행의 대기열에 보낸다 (11.16절).
     //
     // 사용 예:
     //   InstancedStruct<> payload;
@@ -270,6 +271,10 @@ public:
 
     const StateTreeTemplate* Template() const noexcept;
 
+    // 지금 콜백 중인 노드가 든 template이다(콜백 밖이면 Template()). LinkedAsset 상태가 부른 에셋의
+    // 노드면 그 에셋의 것이다. 노드의 로그가 자기 에셋을 말할 때 쓴다.
+    const StateTreeTemplate* CurrentTemplate() const noexcept;
+
     // 이 문맥이 빌린 실행 상태다(UE GetMutableInstanceData). 노드 콜백이 같은 상태로 다른 문맥을
     // 만들 때 쓴다 — 새 문맥은 지금 노드·지금 상태 마커가 없다(5.6절).
     StateTreeInstanceData& InstanceData() const noexcept {
@@ -353,6 +358,7 @@ public:
 
 private:
     friend class StateTreeExecutionCore;
+    friend class StateTreeInstanceData;
     friend class StateTreeWeakExecutionContext;
     friend struct StateTreePropertyRef;
 
@@ -376,8 +382,6 @@ private:
     // template의 것이다.
     const StateTreeDataDesc* FindExternalDesc(const StateTreeExternalDataHandle& handle,
                                               StateTreeDataView& view) const noexcept;
-    // 지금 노드가 든 template이다(콜백 밖이면 첫 tree의 것).
-    const StateTreeTemplate* CurrentTemplate() const noexcept;
     // templ의 외부 data를 모은 결과다(모은 적이 없으면 nullptr).
     const ExternalDataSet* FindExternalSet(const StateTreeTemplate* templ) const noexcept;
     // 문맥 data의 view 칸을 연다(template이 바뀌었으면 외부 data까지 비우고 다시 연다).

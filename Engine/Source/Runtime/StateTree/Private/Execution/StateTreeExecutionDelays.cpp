@@ -65,7 +65,7 @@ bool StateTreeExecutionCore::RequestExpiredTransition(const StateTreeActiveState
         if (RequestTransition(source.id, transition.state, transition.priority, transition.fallback,
                               transition.changeTypeTargetStateRule, event)) {
             if (event.Get() != nullptr && transition.consumeEventOnSelect) {
-                static_cast<void>(data_.events_.Consume(event));
+                static_cast<void>(data_.Root().events_.Consume(event));
             }
 
             return true;

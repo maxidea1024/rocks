@@ -28,7 +28,7 @@ bool StateTreeExecutionContext::SendEvent(tags::Tag tag, InstancedStruct<> paylo
     }
 
     // 가득이면 event를 만들지 않는다.
-    if (data_.events_.Size() >= StateTreeMaxQueuedEvents) {
+    if (data_.Root().events_.Size() >= StateTreeMaxQueuedEvents) {
         Log::Error(LogStateTree, "State Tree ({Asset}) too many events sent, dropping event {Tag}",
                    templ->AssetName(), tag.id);
         return false;
@@ -38,30 +38,32 @@ bool StateTreeExecutionContext::SendEvent(tags::Tag tag, InstancedStruct<> paylo
     event.tag = tag;
     event.payload = Move(payload);
     event.origin = origin;
-    auto made = SharedPtr<StateTreeEvent>::TryMake(data_.allocator_, Move(event));
+    // 이 실행이 먼저 끝나도 대기열에 남으므로 대기열을 가진 쪽의 allocator다.
+    StateTreeInstanceData& root = data_.Root();
+    auto made = SharedPtr<StateTreeEvent>::TryMake(root.allocator_, Move(event));
     Result<void> pushed =
-        made ? data_.events_.Push(Move(made.Value())) : Result<void>::Failure(made.Error());
+        made ? root.events_.Push(Move(made.Value())) : Result<void>::Failure(made.Error());
     if (!pushed) {
         Log::Error(LogStateTree, "State Tree ({Asset}) event {Tag} can't be sent: {Code}",
                    templ->AssetName(), tag.id, ErrorCodeName(pushed.Error()));
         return false;
     }
 
-    data_.WakeFor(StateTreeTickReason::Event);
+    root.WakeFor(StateTreeTickReason::Event);
     return true;
 }
 
 bool StateTreeExecutionContext::ConsumeEvent(const StateTreeSharedEvent& event) noexcept {
-    return data_.events_.Consume(event);
+    return data_.Root().events_.Consume(event);
 }
 
 uint64 StateTreeExecutionContext::LastEventSequence() const noexcept {
-    return data_.events_.LastSequence();
+    return data_.Root().events_.LastSequence();
 }
 
 StateTreeSharedEvent StateTreeExecutionContext::NextEvent(uint64& sequence,
                                                           uint64 last) const noexcept {
-    const StateTreeSharedEvent* event = data_.events_.Next(sequence, last);
+    const StateTreeSharedEvent* event = data_.Root().events_.Next(sequence, last);
     return event != nullptr ? *event : nullptr;
 }
 
@@ -126,7 +128,7 @@ StateTreeExecutionCore::EventCandidates
 StateTreeExecutionCore::QueuedEvents(const StateTreeCompactEventDesc& desc) const noexcept {
     EventCandidates candidates;
     candidates.desc = &desc;
-    candidates.last = data_.events_.LastSequence();
+    candidates.last = data_.Root().events_.LastSequence();
     return candidates;
 }
 
@@ -154,7 +156,7 @@ bool StateTreeExecutionCore::NextEvent(EventCandidates& candidates,
                                        StateTreeSharedEvent& event) const noexcept {
     if (candidates.desc != nullptr) {
         while (const StateTreeSharedEvent* queued =
-                   data_.events_.Next(candidates.sequence, candidates.last)) {
+                   data_.Root().events_.Next(candidates.sequence, candidates.last)) {
             if (EventMatches(**queued, *candidates.desc)) {
                 candidates.hasSingle = false;
                 event = *queued;
@@ -212,12 +214,12 @@ void StateTreeExecutionCore::ConsumeSelectedEvents(
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeSharedEvent& event = selection.events[index];
         if (event.Get() != nullptr && StateAt(selection.states, index).consumeEventOnSelect) {
-            static_cast<void>(data_.events_.Consume(event));
+            static_cast<void>(data_.Root().events_.Consume(event));
         }
     }
 
     for (const StateTreeSharedEvent& event : droppedEvents_) {
-        static_cast<void>(data_.events_.Consume(event));
+        static_cast<void>(data_.Root().events_.Consume(event));
     }
 
     droppedEvents_.Empty();

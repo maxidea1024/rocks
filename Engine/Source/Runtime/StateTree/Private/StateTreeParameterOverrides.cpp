@@ -38,7 +38,8 @@ Result<bool> HoldsParameterReference(TypeRegistry& types, Allocator& allocator,
 
 StateTreeParameterOverrides::StateTreeParameterOverrides(TypeRegistry& types,
                                                          Allocator& allocator) noexcept
-    : types_(types), allocator_(allocator), skipped_(allocator), holding_(allocator) {
+    : types_(types), allocator_(allocator), skipped_(allocator), references_(allocator),
+      holding_(allocator) {
 }
 
 Result<void> StateTreeParameterOverrides::Keep(PropertyBag& values, Span<const Guid> ids,
@@ -60,6 +61,10 @@ Result<void> StateTreeParameterOverrides::Keep(PropertyBag& values, Span<const G
         const PropertyBagPropertyDesc* const desc =
             target != nullptr ? target->FindDescById(id) : own;
         if (desc != nullptr && IsParameterReferenceDesc(*desc)) {
+            if (auto pushed = references_.TryPushBack(id); !pushed) {
+                return pushed;
+            }
+
             continue;
         }
 
@@ -102,6 +107,34 @@ Result<void> StateTreeParameterOverrides::Apply(const PropertyBag& values,
                                                 PropertyBag& parameters) noexcept {
     return values.IsEmpty() ? Result<void>::Success()
                             : parameters.CopyMatchingValuesById(values, &skipped_);
+}
+
+Result<PropertyBag> StateTreeParameterOverrides::Merge(const PropertyBag& values,
+                                                       const PropertyBag& defaults,
+                                                       Array<Guid>& skipped,
+                                                       Allocator& allocator) noexcept {
+    using Merged = Result<PropertyBag>;
+    auto parameters = defaults.TryClone(allocator);
+    if (!parameters || values.IsEmpty()) {
+        return parameters;
+    }
+
+    // CopyMatchingValuesById는 대상에 없는 id를 세지 않는다.
+    for (const PropertyBagPropertyDesc& desc : values.Layout()->Descs()) {
+        if (parameters.Value().FindDescById(desc.id) != nullptr) {
+            continue;
+        }
+
+        if (auto pushed = skipped.TryPushBack(desc.id); !pushed) {
+            return Merged::Failure(pushed.Error());
+        }
+    }
+
+    if (auto moved = parameters.Value().CopyMatchingValuesById(values, &skipped); !moved) {
+        return Merged::Failure(moved.Error());
+    }
+
+    return parameters;
 }
 
 } // namespace rocks

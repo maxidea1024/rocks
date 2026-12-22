@@ -12,7 +12,7 @@
 |---|---|---|
 | SR5a | 비교 condition(Int·Float·Bool·Name·Distance)과 Random, Constant·FloatInput consideration, 논리·정수·실수·구간·Transform property function | 11.2–11.5 |
 | SR5b | 아무 enum이나 받는 값(UE `FStateTreeAnyEnum`), Enum 비교 condition, EnumInput consideration, 태그 condition 넷, 객체 condition 셋 | 11.8–11.13 |
-| SR5c | Delay task, RunParallelStateTree task와 `StateTreeReference`·`StateTreeReferenceOverrides`, 여러 tree가 나누는 event 대기열과 "다음 판정까지 남기기" 범위 | SR5c 설계 |
+| SR5c | Delay task, RunParallelStateTree task와 `StateTreeReference`, 다른 실행을 host로 두는 instance data와 "다음 판정까지 남기기" 범위 | 11.14–11.18 |
 
 이 장에서 하지 않는 것:
 
@@ -176,3 +176,117 @@ binding 규칙(7.6·7.7절에 더한다):
 - enum 노드(`StateTreeNodeCondition_CompareEnum*`, `StateTreeNodeConsideration_EnumInput*`): 같음·다름·뒤집기, 형식이 다른 두 값, 점수 짝의 순서·없음, 노드 검사 Error 셋, 실행 때 다른 enum.
 - 태그(`StateTreeNodeCondition_Tag*`): 하위·상위·정확히·빈 값·모르는 태그, Any·All과 빈 집합, 질의의 맞음·안 맞음·빈 질의·깨진 질의, 사전 없는 Start 실패, 패키지 왕복.
 - 객체(`StateTreeNodeCondition_Object*`): 살아 있음·파괴 요청·회수·null, 같은 객체·다른 객체·둘 다 없음, 파생·다른 클래스·빈 클래스·모르는 클래스, `ClassRef` 소스, 객체 접근 없는 Start·Tick·Stop·약한 문맥 실패, 부른 에셋만 접근이 필요한 tree, 거부된 접근, 약한 문맥·부모 문맥이 이어받음, 가짜 `StateTreeObjectAccess`로 바꾼 판정.
+
+
+### 11.14 SR5c — Delay와 다른 tree를 나란히 돌리는 task
+
+나눔:
+
+| 단계 | 내용 |
+|---|---|
+| SR5c1 | Delay task |
+| SR5c2 | 다른 실행을 host로 두는 instance data(event 대기열·template·override 표를 함께 쓴다), RunParallel task와 `StateTreeReference` |
+| SR5c3 | `StateTreeReference::parameters`의 멤버에 거는 binding과 Tick·나가기 복사 |
+
+| UE 5.8 | Rocks |
+|---|---|
+| `FStateTreeDelayTask` | `StateTreeDelayTask`·`StateTreeDelayTaskInstanceData` |
+| `FStateTreeRunParallelStateTreeTask` | `StateTreeRunParallelStateTreeTask`·`…InstanceData` |
+| `FStateTreeReference` | `StateTreeReference{asset, parameters, parameterOverrides}`(저장하는 형식) |
+| `FStateTreeReferenceOverrides` | 컴포넌트와 함께 SR6. 실행에 넘기는 값은 `StateTreeLinkedOverride` 그대로다 |
+| `FStartParameters::SharedEventQueue`, `SetSharedEventQueue` | `StateTreeInstanceData::Initialize(templ, parentContext)` |
+| `FEventsPendingForNextTransitionProcessingScope` | host가 있는 실행의 전환 판정이 스스로 한다(SRD106) |
+| `FStateTreeRunParallelStateTreeExecutionExtension` | task 안의 `StateTreeTickScheduler` |
+| `ICompileNodeContext::GetInstanceDataView` | `StateTreeNode::CompileInstance` |
+
+### 11.15 Delay task(SR5c1)
+
+`duration`(기본 1초)만큼 기다렸다가 성공한다. `randomDeviation`을 주면 [max(0, duration − 편차), duration + 편차]에서 뽑는다. `runForever`면 전환이 나갈 때까지 돈다.
+
+- 시간은 들어갈 때 한 번 정한다. Tick과 나가기에서 binding을 다시 복사하지 않는다(UE와 같다). 편차가 0이어도 난수를 한 번 뽑는다(9.11절과 같은 규칙).
+- Tick마다 `deltaTime`을 빼고 0 이하가 되면 성공이다. 뽑은 시간이 0이어도 끝나는 것은 다음 Tick이다.
+- 남은 시간을 일정 tick 요청으로 넣는다. 그래서 다른 할 일이 없는 tree는 그동안 잔다. 요청은 끝날 때와 나갈 때 지운다. 일정 tick 판단에는 요청만 들고 task 자체는 들지 않는다.
+- 두 값이나 그 합이 유한하지 않으면 Error `State Tree ({Asset}) node ({Node}) needs a finite duration, but got {Duration} with deviation {Deviation}` 뒤 Failed다. UE는 확인하지 않아 NaN이면 끝나지 않는다. 편차가 음수면 두 끝이 바뀔 뿐이다.
+
+### 11.16 다른 실행을 host로 두기(SR5c2)
+
+```cpp
+StateTreeInstanceData child(allocator);
+child.Initialize(templ, parentContext);          // parentContext의 실행이 host다
+StateTreeExecutionContext context(parentContext, child);
+context.Start();
+```
+
+- host가 있는 실행은 host의 event 대기열, `AddLinkedTemplate`로 넣은 template, `SetLinkedOverrides`의 표를 함께 쓴다. host가 다시 host를 두면 맨 위의 것이다. host는 이 data보다 오래 살아야 한다(SRD105). `Reset`은 host도 놓는다.
+- host는 문맥으로 받는다. 같은 에셋을 다시 부르는지 볼 때 부른 노드가 어느 tree의 것인지 알아야 한다(SRD107). 준비하지 않은 문맥은 NotReady, 자기 자신이나 자기 위의 실행을 host 아래에 두려 하면 InvalidArgument이고 돌던 실행은 그대로다.
+- `Events()`는 함께 쓰는 대기열이다. 이 실행의 Start·Stop·Reset·판정 끝은 그 대기열을 비우지 않는다. 비우는 것은 맨 위 실행뿐이다. 이 실행에 `AddLinkedTemplate`·`SetLinkedOverrides`를 부르면 InvalidArgument다. 맨 위 실행에 넣는다. 이 실행의 문맥으로 보낸 event는 맨 위 실행을 깨운다.
+- 병렬 tree의 전환 판정은 부모의 전환 판정 안에서 돈다. 그 안에서 들어가거나 나간 상태가 보낸 event는 부모의 이번 판정 끝에 지워지면 안 된다. 그래서 host가 있는 실행의 Tick 전환 절반(판정, 나가기, 들어가기, 미룬 Stop) 동안 넣은 event에는 "다음 판정까지 남김" 마커를 단다. 판정 끝은 마커 없는 것을 지우고 남은 것의 마커를 뗀다. 남은 것의 순서는 그대로다.
+- 대기열에 event가 있다는 이유로 다음 Tick을 바라는 것은 맨 위 실행뿐이다. 병렬 tree도 바라면 아무도 쓰지 않은 event가 지워진 뒤에도 그 요청이 부모에 남아 tree가 한 번 더 깬다.
+- 약한 문맥의 `Run`이 도는 동안에는 이 실행과 그 위의 host가 모두 "갱신 중"이다(9.13절). 그 안에서 host를 Stop하면 다음 Tick으로 미루고, Start·Tick은 Error 뒤 Failed다. 막지 않으면 host의 나가기가 지금 도는 실행을 없앤다.
+- 판정 안에서 넣은 event도 바로 뒤에 도는 다른 병렬 tree와 부모의 전환이 이번 판정에서 볼 수 있다(UE와 같다).
+
+### 11.17 RunParallel task(SR5c2)
+
+상태가 도는 동안 다른 StateTree 에셋을 나란히 돌린다. LinkedAsset 상태와 달리 이 상태의 자식도 함께 돈다. 예: "전투" 상태가 자식으로 이동을 고르는 동안 "조준" 에셋을 나란히 돌린다.
+
+```cpp
+task->stateTree.asset = aimTree;
+task->stateTree.parameters = /* aimTree의 전역 매개변수 사본 */;
+task->stateTree.parameterOverrides = {rangeId};  // 이 task만 Range를 바꾼다
+task->transitionHandlingPriority = StateTreeTransitionPriority::Low;  // 부모 전환이 먼저다
+data.AddLinkedTemplate(aimTemplate);             // LinkedAssets()에 들어 있다
+```
+
+**컴파일**
+
+- 에셋을 `LinkedAssets()`에 넣는다. 순서는 상태가 부르는 것, 노드가 부르는 것이고 같은 에셋은 한 번이다. 자기 에셋, 스키마 없는 에셋, 스키마 클래스가 다른 에셋은 LinkedAsset 상태와 같은 오류다(10.10절 — 문구의 자리는 `state (…)`나 `node (…)`이고 로그 template의 칸은 `{Where}`다). 에셋과 `stateTreeOverrideTag`가 모두 비면 Warning `State Tree ({Asset}) node ({Node}) has no state tree and no tag to override it, it always fails`다.
+- `stateTree`는 노드 필드다. instance data는 강한 참조를 담지 못하므로(SRD17) 매개변수 묶음 `parameters`만 가진다. `StateTreeNode::CompileInstance`가 template에 복사한 instance를 받아(실패하면 Error `State Tree ({Asset}) node ({Node}) instance data can't be compiled ({Code})`, 안에서 태그·객체 연결이 실패했는데 노드가 알리지 않으면 link와 같은 Error), `stateTree.parameters`에서 `parameterOverrides`가 가리킨 서술만 남긴 묶음을 넣는다. 나머지는 부른 에셋의 기본값이다. 규칙과 Warning은 SRD84와 같다. 여기서 더한 태그 사전·객체 접근 요구도 template에 든다. property ref 서술은 노드가 정할 수 없으므로 Warning `State Tree ({Asset}) {Where} parameter override {Id} is a property reference, which a node can't set. The default value of {Kind} '{Target}' is used` 뒤 뺀다.
+- UE `EventHandlingPriority`는 두지 않는다. 노드가 이미 `transitionHandlingPriority`를 가진다. UE의 컴파일은 앞의 값을 뒤의 값에 옮긴다.
+
+**실행**
+
+| 때 | 하는 일 |
+|---|---|
+| EnterState | 부를 template을 정한다. `stateTreeOverrideTag`에 맞는 override가 있으면 그것(10.11절 표의 규칙), 없으면 `stateTree.asset`이다. 새 instance data를 이 실행을 host로 만들고 Start한다. 결과가 그대로 task의 결과다. Running이면 일정 tick 요청을 넣는다 |
+| Tick | `TickUpdateTasks`의 결과를 돌려준다 |
+| TriggerTransitions | `TickTriggerTransitions`를 부른다. 병렬 tree가 여기서 끝나면 `FinishTask`로 이 task를 끝낸다(Succeeded만 성공) |
+| ExitState | 요청을 지우고 Stop한 뒤 instance data를 없앤다. 외부 data를 모으지 못해 Stop이 안 되면 Error `State Tree ({Asset}) node ({Node}) can't stop parallel tree '{Target}'. It is removed without exiting its states` 뒤 없앤다 |
+
+- 다음은 Error 뒤 Failed다. 부르는 template은 지금 노드의 것이다.
+  - 부를 에셋이 비었다: `State Tree ({Asset}) node ({Node}) can't run a parallel tree: no state tree is set`
+  - template이 없다: `… can't run its parallel tree: no template was added for it`(실행 한 번에 에셋마다 한 번)
+  - 같은 에셋이 이미 돈다: `… can't run parallel tree '{Target}': it is already running`(SRD107)
+  - 스키마나 문맥 data 서술이 다르다: `… can't run parallel tree '{Target}': it does not have a compatible schema`
+  - 할당 실패: `… can't run parallel tree '{Target}': {Code}`
+- 전역 매개변수는 부른 template의 기본값에 남긴 override를 얹은 것이다. 부른 에셋만 다시 컴파일했어도 id로 맞춘다. 맞지 않는 id는 Warning `… parameter {Id} does not match parallel tree '{Target}'. The default value is used` 뒤 기본값이다.
+- 난수 seed는 부모 실행의 난수에서 뽑는다(SRD108).
+- 병렬 tree의 다음 tick 때를 Start·Tick·전환 판정 뒤마다 부모의 요청에 옮긴다. 병렬 tree가 갱신 밖에서 깨면(약한 문맥의 event·`FinishTask` 등) scheduler가 같은 일을 하고, 그래서 부모도 깬다.
+- 병렬 tree는 부모 instance의 자리 안에 산다. 부모를 Stop 없이 Reset하면 병렬 tree의 노드도 ExitState를 받지 않고 사라진다. 부모 자신의 노드와 같다.
+- 문맥 data·태그 사전·객체 접근·외부 data 수집기는 부모 문맥에서 받는다(6.5절). 외부 data는 병렬 tree의 문맥이 따로 모은다.
+
+### 11.18 병렬 tree의 매개변수 binding(SR5c3)
+
+- instance의 `parameters` 안의 멤버는 binding의 대상이다. 컴파일이 남긴 서술, 곧 `parameterOverrides`에 든 것만 걸 수 있다. 없는 서술은 7장의 경로 오류다. UE도 override하지 않은 값은 기본값으로 되돌린다.
+- 이를 위해 경로가 노드 instance의 `PropertyBag` 멤버 안으로 한 단계 내려간다. 8.2절의 "묶음은 root로만 연다"를 대상에 한해 넓힌다. 배치는 컴파일한 instance 기본값의 것이다. 8.2절이 UE에 그런 경로가 없다고 적은 것은 틀렸다(`StateTree.Parameters.Value.X` — UE `CopyInstanceDataOnTick` 시험).
+- 들어갈 때는 늘 반영한다. `copyParametersOnTick`·`copyParametersOnExitState`를 켜면 Tick 앞과 나가기 앞에도 binding을 복사해 병렬 tree의 전역 매개변수로 옮긴다. 값만 제자리에 쓰므로 배치 할당은 없다.
+- override로 부른 tree에는 옮기지 않는다(SRD109).
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| SRD105 | 병렬 실행은 부모 instance data를 가리키고, 대기열·template·override 표를 거기서 읽는다 | UE는 대기열을 참조 수로 나누고 override 표는 문맥을 만들 때마다 복사한다. 병렬 tree는 부모의 자리 안에서만 살므로 수명이 저절로 맞고, 표를 바꾸면 바로 보인다 |
+| SRD106 | "다음 판정까지 남기기"는 host가 있는 실행의 Tick 전환 절반이 스스로 한다 | UE는 task가 scope를 연다. 병렬로 돌리는 다른 노드가 빠뜨리면 event가 조용히 사라진다 |
+| SRD107 | 같은 에셋이 도는지는 지금 노드의 tree와 그것을 부른 tree들, 그리고 host마다 같은 사슬을 본다 | UE는 한 실행 안만 보아 서로를 병렬로 부르는 에셋을 찾지 못한다고 적었다. 그 경우 끝없이 할당한다. 부른 사슬에 없는 활성 tree(형제 LinkedAsset)는 되풀이가 아니므로 막지 않는다 |
+| SRD108 | 병렬 tree의 seed는 부모의 난수에서 뽑는다 | 고정 기본 seed면 나란히 도는 tree들이 같은 값을 뽑는다. UE는 시각을 쓴다(SRD66) |
+| SRD109 | override로 부른 병렬 tree에는 이 task의 매개변수를 옮기지 않는다 | UE 주석과 같다. UE 구현은 override가 같은 에셋을 가리키면 옮겨 override의 값을 덮는다 |
+| SRD110 | 부를 에셋 자체에는 binding을 걸 수 없다. 실행 쪽이 바꾸려면 override 태그를 쓴다 | UE는 `FStateTreeReference`를 통째로 이을 수 있다. Rocks의 매개변수와 instance는 에셋을 붙잡지 못하고, template은 실행 전에 넣어야 한다. override 표가 그 둘을 이미 푼다 |
+
+**시험**
+
+- `StateTreeDelayTask_*`: 끝나는 Tick, 0초, 편차의 두 끝과 같은 seed의 되풀이, 편차가 시간보다 큼, runForever, 유한하지 않은 값, 다시 들어가면 새로 뽑음, 일정 tick 요청(남은 시간·끝난 뒤·나간 뒤), 저장 왕복.
+- `StateTreeEventQueue_*`: 마커가 남기는 것과 순서, 마커를 떼면 다음에 지워짐, 겹친 범위, 상한.
+- `StateTreeHost_*`: 대기열·template·표 나눔, Start·Stop·Reset이 비우지 않음, 세 겹, 넣기 거부.
+- `StateTreeRunParallelCompile_*`: `LinkedAssets()`, 오류 셋과 Warning, 남긴 매개변수.
+- `StateTreeRunParallel_*`: UE 시험 옮김(BasicExecution, InvalidReference, RecursionDetection, 전역 task의 자기 호출, ParallelTreeSendEvents, ParallelEventPriority 셋, Completion), 서로 부르는 두 에셋, override 태그(맞음·빈 에셋·사전 없음), 매개변수, seed, 부모를 깨우기, 쓰지 않은 event 뒤 다시 자기, 부모 Reset, 할당 실패마다(override로 부르는 길 포함), 누수.
+- `StateTreeRunParallelNested_*`: 세 겹의 event와 깨우기, 나가기와 미룬 Stop에서 보낸 event, 전역 task·LinkedAsset 안의 task, 자기 위를 가리키는 override, 자식의 약한 `Run` 안에서 부모 Stop·Start·Tick, 자식이 자신을 Stop, 외부 data 수집 실패로 Stop하지 못함.
+- `StateTreeCompileInstance_*`: 고치는 것은 template의 사본뿐임, 더한 요구, 실패와 알리지 않은 연결 실패.
+- `StateTreeRunParallelBinding_*`(SR5c3): UE CopyInstanceDataOnTick·OnExitState, 끈 상태, override하지 않은 서술, override로 부른 tree.

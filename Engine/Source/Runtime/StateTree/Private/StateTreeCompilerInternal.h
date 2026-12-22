@@ -27,6 +27,8 @@
 
 namespace rocks {
 
+class StateTreeParameterOverrides;
+
 // template 노드 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
 inline constexpr usize StateTreeMaxNodes = StateTreeIndex16::InvalidValue;
 
@@ -102,10 +104,11 @@ private:
     };
 
     // 진단 자리다(오류가 날 때만 글자로 만든다 — WhereText). state가 NoEditorParent면 전역 task
-    // 묶음, transition이 있으면 그 상태의 전환이다.
+    // 묶음, transition이 있으면 그 상태의 전환이다. node가 있으면 그 이름의 노드다.
     struct DiagnosticPlace {
         uint16 state = NoEditorParent;
         ObjectHandle transition;
+        StringView node{};
     };
 
     // 노드가 놓인 자리 종류다(binding 소스 접근 규칙 — Docs/Design/StateTree 7.5절).
@@ -220,11 +223,12 @@ private:
                                              const String& target) noexcept;
     // 상태의 매개변수가 binding의 대상이나 소스인지다.
     bool AreParametersBound(const StateTreeState& state) const noexcept;
-    // values에서 parameterOverrides의 값을 parameters로 옮긴다. 맞지 않는 id는 Warning이다.
-    // targetKind와 target은 진단이 말하는 불리는 쪽의 종류와 이름이다.
-    Result<void> ApplyParameterOverrides(uint16 stateIndex, PropertyBag& values,
-                                         PropertyBag& parameters, StringView targetKind,
-                                         const String& target) noexcept;
+    // values에서 ids의 값을 parameters로 옮긴다. 맞지 않는 id는 Warning이다. targetKind와 target은
+    // 진단이 말하는 불리는 쪽의 종류와 이름이다.
+    Result<void> ApplyParameterOverrides(StateTreeParameterOverrides& overrides,
+                                         const DiagnosticPlace& where, Span<const Guid> ids,
+                                         PropertyBag& values, PropertyBag& parameters,
+                                         StringView targetKind, const String& target) noexcept;
     Result<PropertyBag> CopyParameters(const PropertyBag& parameters, const Guid& id,
                                        uint16 owner) noexcept;
     const StateTreeTemplate::IdEntry* FindParameters(const Guid& id) const noexcept;
@@ -232,8 +236,12 @@ private:
     // 외부 data 연결(StateTreeLinker가 부른다 — 6.4절)과 모든 노드 뒤 스키마 연결.
     Result<StateTreeExternalDataHandle>
     LinkExternalData(TypeId type, StateTreeExternalDataRequirement requirement) noexcept;
-    // fatal이면 이어 갈 수 없는 오류로도 기억한다.
-    Result<StateTreeExternalDataHandle> FailLink(ErrorCode code, bool fatal = false) noexcept;
+    // 연결 실패를 세고 code를 돌려준다. fatal이면 이어 갈 수 없는 오류로도 기억한다.
+    ErrorCode FailLink(ErrorCode code, bool fatal = false) noexcept;
+    // 노드가 나란히 돌릴 에셋이다(StateTreeLinker가 부른다 — 11.17절).
+    Result<void> LinkNodeTree(ObjectHandle asset) noexcept;
+    Result<PropertyBag> LinkNodeTreeParameters(ObjectHandle asset, const PropertyBag& values,
+                                               Span<const Guid> overrides) noexcept;
     void LogDataLimit() const noexcept;
     Result<void> LinkSchema() noexcept;
 
@@ -257,6 +265,10 @@ private:
     Result<void> LinkStates() noexcept;
     void LinkState(uint16 stateIndex) noexcept;
     Result<void> LinkAsset(uint16 stateIndex) noexcept;
+    // target을 부르는 에셋 목록에 넣고 그 번호를 준다. 데이터 오류(로그·Fail 뒤)는 무효 번호
+    // 성공이다.
+    Result<StateTreeIndex16> AddLinkedAsset(ObjectHandle target,
+                                            const DiagnosticPlace& where) noexcept;
 
     // 2·3단계: evaluator와 전역 task.
     Result<void> CreateEvaluators() noexcept;
@@ -326,6 +338,8 @@ private:
                                              StateTreeDataHandle slot) noexcept;
     Result<StateTreeRuntimeNode*> CreateTask(ObjectHandle handle, const StateTreeTask& task,
                                              StateTreeDataHandle slot) noexcept;
+    // 노드가 돌려주지 않은 연결 실패를 알리고 Fail한다(6.4절).
+    void ReportIgnoredLinkFailure(StringView nodeName) noexcept;
     Result<void> CopyInstanceDefaults(const StateTreeNode& node, StateTreeRuntimeNode& runtime,
                                       StringView nodeName, StateTreeDataHandle slot) noexcept;
     Result<void> CopyExecutionRuntimeDefaults(const StateTreeNode& node,

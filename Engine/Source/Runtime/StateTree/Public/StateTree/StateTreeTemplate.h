@@ -62,9 +62,9 @@ public:
         return frames_.View();
     }
 
-    // LinkedAsset 상태들이 부르는 에셋이다(겹치지 않게, 상태 번호 순 — 10.10절). 실행 전에 이
-    // 에셋들과 그것들이 다시 부르는 에셋의 template을 StateTreeInstanceData::AddLinkedTemplate로
-    // 넣는다.
+    // LinkedAsset 상태들과, 그 뒤에 노드들(StateTreeLinker::LinkTree)이 부르는 에셋이다(겹치지
+    // 않게, 상태 번호와 만든 순서로 — 10.10·11.17절). 실행 전에 이 에셋들과 그것들이 다시 부르는
+    // 에셋의 template을 StateTreeInstanceData::AddLinkedTemplate로 넣는다.
     Span<const ObjectHandle> LinkedAssets() const noexcept {
         return linkedAssets_.View();
     }

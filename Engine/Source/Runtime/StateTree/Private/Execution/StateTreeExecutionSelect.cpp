@@ -441,7 +441,7 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
             }
 
             if (onEvent && transition.consumeEventOnSelect) {
-                static_cast<void>(data_.events_.Consume(event));
+                static_cast<void>(data_.Root().events_.Consume(event));
             }
 
             chosen = transition.priority;

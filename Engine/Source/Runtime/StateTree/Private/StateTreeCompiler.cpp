@@ -628,44 +628,56 @@ Result<void> StateTreeCompiler::LinkAsset(uint16 stateIndex) noexcept {
         return Result<void>::Success();
     }
 
+    auto added = AddLinkedAsset(target, DiagnosticPlace{stateIndex, {}, {}});
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    template_->states_[stateIndex].linkedAssetIndex = added.Value();
+    return Result<void>::Success();
+}
+
+Result<StateTreeIndex16> StateTreeCompiler::AddLinkedAsset(ObjectHandle target,
+                                                           const DiagnosticPlace& where) noexcept {
+    using Added = Result<StateTreeIndex16>;
     if (target == template_->asset_) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) state ({State}) is linked to its own asset, which would "
-                   "create an infinite loop",
-                   AssetName(), StateLabel(stateIndex).View());
+                   "State Tree ({Asset}) {Where} is linked to its own asset, which would create an "
+                   "infinite loop",
+                   AssetName(), WhereText(where).View());
         Fail(ErrorCode::InvalidArgument);
-        return Result<void>::Success();
+        return Added::Success(StateTreeIndex16{});
     }
 
     auto opened = Open<StateTree>(target);
     if (!opened) {
-        return Result<void>::Failure(opened.Error());
+        return Added::Failure(opened.Error());
     }
 
     const ObjectHandle schemaHandle = opened.Value().object->schema.Handle();
     if (schemaHandle.IsNull()) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) state ({State}): linked asset '{Target}' has no schema",
-                   AssetName(), StateLabel(stateIndex).View(), AssetLabel(target).View());
+                   "State Tree ({Asset}) {Where}: linked asset '{Target}' has no schema",
+                   AssetName(), WhereText(where).View(), AssetLabel(target).View());
         Fail(ErrorCode::InvalidArgument);
-        return Result<void>::Success();
+        return Added::Success(StateTreeIndex16{});
     }
 
     auto schema = Open<StateTreeSchema>(schemaHandle);
     if (!schema) {
-        return Result<void>::Failure(schema.Error());
+        return Added::Failure(schema.Error());
     }
 
     const TypeLease targetSchema = schema.Value().object->GetType();
     if (targetSchema.Id() != template_->schemaType_) {
         const TypeLease ownSchema = schema_.object->GetType();
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) state ({State}): linked asset '{Target}' has schema "
+                   "State Tree ({Asset}) {Where}: linked asset '{Target}' has schema "
                    "{TargetSchema}, expected {Schema}",
-                   AssetName(), StateLabel(stateIndex).View(), AssetLabel(target).View(),
+                   AssetName(), WhereText(where).View(), AssetLabel(target).View(),
                    targetSchema.Name(), ownSchema.Name());
         Fail(ErrorCode::TypeMismatch);
-        return Result<void>::Success();
+        return Added::Success(StateTreeIndex16{});
     }
 
     Array<ObjectHandle>& assets = template_->linkedAssets_;
@@ -676,12 +688,11 @@ Result<void> StateTreeCompiler::LinkAsset(uint16 stateIndex) noexcept {
 
     if (index == assets.Size()) {
         if (auto pushed = assets.TryPushBack(target); !pushed) {
-            return pushed;
+            return Added::Failure(pushed.Error());
         }
     }
 
-    template_->states_[stateIndex].linkedAssetIndex = StateTreeIndex16{static_cast<uint16>(index)};
-    return Result<void>::Success();
+    return Added::Success(StateTreeIndex16{static_cast<uint16>(index)});
 }
 
 bool StateTreeCompiler::AreParametersBound(const StateTreeState& state) const noexcept {
@@ -921,8 +932,17 @@ String StateTreeCompiler::StateWhere(ObjectHandle handle,
     return where;
 }
 
-// 진단 자리 글자다: `global tasks`·`state (이름)`·`state (이름) transition (객체 이름)`.
+// 진단 자리 글자다: `node (이름)`·`global tasks`·`state (이름)`·`state (이름) transition (객체
+// 이름)`.
 String StateTreeCompiler::WhereText(const DiagnosticPlace& where) const noexcept {
+    if (!where.node.IsEmpty()) {
+        String text(allocator_);
+        static_cast<void>(text.TryAppend("node ("));
+        static_cast<void>(text.TryAppend(where.node));
+        static_cast<void>(text.TryAppend(")"));
+        return text;
+    }
+
     if (where.state == NoEditorParent) {
         String text(allocator_);
         static_cast<void>(text.TryAppend("global tasks"));
@@ -953,7 +973,7 @@ String StateTreeCompiler::TransitionLabel(uint16 transitionIndex) const noexcept
         }
     }
 
-    return WhereText(DiagnosticPlace{owner, transitionHandles_[transitionIndex]});
+    return WhereText(DiagnosticPlace{owner, transitionHandles_[transitionIndex], {}});
 }
 
 // 전환 대상 글자다: GotoState는 대상 상태 이름(못 찾으면 id), 나머지는 종류 이름.

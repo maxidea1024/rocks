@@ -17,6 +17,10 @@ StateTreeInstanceData::SetLinkedOverrides(TypeRegistry& types,
         return Done::Failure(ErrorCode::NotReady);
     }
 
+    if (host_ != nullptr) {
+        return Done::Failure(ErrorCode::InvalidArgument);
+    }
+
     Array<StateTreeLinkedOverrideEntry> entries(allocator_);
     if (auto reserved = entries.TryReserve(overrides.Size()); !reserved) {
         return reserved;
@@ -63,19 +67,34 @@ StateTreeInstanceData::SetLinkedOverrides(TypeRegistry& types,
     return Done::Success();
 }
 
-StateTreeLinkedOverrideEntry*
-StateTreeInstanceData::FindLinkedOverride(const tags::Tag& stateTag,
-                                          const tags::TagDictionary& dictionary) noexcept {
+bool StateTreeInstanceData::FindLinkedOverride(const tags::Tag& tag,
+                                               const tags::TagDictionary* dictionary,
+                                               StringView assetName,
+                                               StateTreeLinkedOverrideEntry*& item) noexcept {
+    item = nullptr;
+    if (linkedOverrides_.IsEmpty() || tag.id == Guid{}) {
+        return true;
+    }
+
+    if (dictionary == nullptr) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) needs a tag dictionary to match linked asset overrides "
+                   "({Code})",
+                   assetName, ErrorCodeName(ErrorCode::NotReady));
+        return false;
+    }
+
     for (StateTreeLinkedOverrideEntry& entry : linkedOverrides_) {
         if (entry.stateTag.id != Guid{} &&
-            (entry.stateTag == stateTag ||
-             dictionary.Matches(dictionary.FindById(stateTag.id),
-                                dictionary.FindById(entry.stateTag.id)))) {
-            return &entry;
+            (entry.stateTag == tag ||
+             dictionary->Matches(dictionary->FindById(tag.id),
+                                 dictionary->FindById(entry.stateTag.id)))) {
+            item = &entry;
+            break;
         }
     }
 
-    return nullptr;
+    return true;
 }
 
 Result<void> StateTreeInstanceData::BuildOverrideParameters(
@@ -85,28 +104,11 @@ Result<void> StateTreeInstanceData::BuildOverrideParameters(
         return Done::Success();
     }
 
-    auto parameters = templ->DefaultParameters().TryClone(allocator_);
+    Array<Guid> skipped(allocator_);
+    auto parameters = StateTreeParameterOverrides::Merge(entry.values, templ->DefaultParameters(),
+                                                         skipped, allocator_);
     if (!parameters) {
         return Done::Failure(parameters.Error());
-    }
-
-    Array<Guid> skipped(allocator_);
-    if (!entry.values.IsEmpty()) {
-        // CopyMatchingValuesById는 대상에 없는 id를 세지 않는다.
-        for (const PropertyBagPropertyDesc& desc : entry.values.Layout()->Descs()) {
-            if (parameters.Value().FindDescById(desc.id) != nullptr) {
-                continue;
-            }
-
-            if (auto pushed = skipped.TryPushBack(desc.id); !pushed) {
-                return pushed;
-            }
-        }
-
-        if (auto moved = parameters.Value().CopyMatchingValuesById(entry.values, &skipped);
-            !moved) {
-            return moved;
-        }
     }
 
     for (const Guid& id : skipped) {

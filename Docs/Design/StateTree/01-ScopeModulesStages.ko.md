@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 48(2026-12-22): SR5c 설계(11.14–11.18절, SRD105–SRD110) — Delay task, 다른 실행을 host로 두는 instance data, RunParallelStateTree task와 `StateTreeReference`. SR5c1·SR5c2 구현. 8.2절의 UE 설명 정정.
 - 개정 47(2026-12-22): SR5b 설계(11.8–11.13절, SRD101–SRD104) — `StateTreeAnyEnum`과 binding 규칙, enum 비교·점수, 태그 condition 넷, 객체 condition 셋과 `StateTreeObjectAccess`. 7.7절 표에 두 줄.
 - 개정 46(2026-12-22): SR5 나눔과 SR5a 설계(11장, SRD96–SRD99) — 비교·난수 condition, consideration 둘, property function 열아홉.
 - 개정 45(2026-12-22): SR4e 스키마의 선택 규칙 설계(10.12절, SRD94·SRD95·SRD100).

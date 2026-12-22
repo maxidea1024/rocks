@@ -275,6 +275,7 @@ StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
     }
 
     TickUpdateTasksInternal(deltaTime);
+    const HoldEventsScope events(data_);
     TickTriggerTransitionsInternal();
     return TickPostlude();
 }
@@ -295,6 +296,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
         return prelude;
     }
 
+    const HoldEventsScope events(data_);
     TickTriggerTransitionsInternal();
     return TickPostlude();
 }
