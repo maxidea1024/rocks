@@ -39,12 +39,14 @@ struct AudioKindRow {
     ui::VectorImageKey icon;
     // 그 자리에서 들을 수 있는 종류인지다.
     bool preview = false;
+    // 새로 만들 수 있는 종류인지다.
+    bool create = false;
 };
 
 } // namespace
 
 AudioEditorRegistration::AudioEditorRegistration(Allocator& allocator) noexcept
-    : player_(allocator) {
+    : player_(allocator), editors_(allocator) {
 }
 
 AudioEditorRegistration::~AudioEditorRegistration() noexcept {
@@ -75,13 +77,25 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     }
 
     frame_ = Move(frame.Value());
+    if (auto editors = editors_.Register({.extensions = shell.extensions,
+                                          .commands = shell.commands,
+                                          .menus = shell.menus,
+                                          .notifications = shell.notifications,
+                                          .player = player_},
+                                         lease);
+        !editors) {
+        Release();
+        return editors;
+    }
+
     const ui::VectorImageKey sound = ui::VectorImageKey::FromPath("AssetBrowser/Sound");
     const ui::VectorImageKey graph = ui::VectorImageKey::FromPath("AssetBrowser/SoundEvent");
     const AudioKindRow rows[KindCount] = {
         {ObjectTypeIdOf<SoundClip>(), Loc("AssetKind.SoundClip", "Sound Clip"), sound, true},
-        {ObjectTypeIdOf<SoundGraph>(), Loc("AssetKind.SoundGraph", "Sound Graph"), graph, true},
+        {ObjectTypeIdOf<SoundGraph>(), Loc("AssetKind.SoundGraph", "Sound Graph"), graph, true,
+         true},
         {ObjectTypeIdOf<SoundGraphPatch>(), Loc("AssetKind.SoundGraphPatch", "Sound Graph Patch"),
-         graph, false},
+         graph, false, true},
         {ObjectTypeIdOf<AttenuationSettings>(),
          Loc("AssetKind.AttenuationSettings", "Sound Attenuation"),
          ui::VectorImageKey::FromPath("AssetBrowser/AttenuationSettings"), false},
@@ -99,6 +113,12 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
                 [player](AssetId asset) noexcept { return player->IsPlaying(asset); });
         }
 
+        AssetCreator create;
+        if (row.create) {
+            create = AssetCreator::CreateLambda(
+                [this](const AssetCreateArgs& args) noexcept { return editors_.Create(args); });
+        }
+
         auto registered =
             shell.kinds.Register({.type = row.type,
                                   .displayName = Text(row.text),
@@ -106,7 +126,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
                                   .tint = ui::ThemeSlot::AccentPurple,
                                   .categories = AssetCategoryBit(AssetCategory::Audio),
                                   .open = {},
-                                  .create = {},
+                                  .create = Move(create),
                                   .preview = Move(preview),
                                   .lease = lease});
         if (!registered) {
@@ -138,6 +158,8 @@ void AudioEditorRegistration::Release() noexcept {
         kind.Reset();
     }
 
+    // 편집기 창이 재생기를 쓰므로 재생기보다 먼저 놓는다.
+    editors_.Release();
     frame_.Reset();
     player_.Detach();
     registered_ = false;

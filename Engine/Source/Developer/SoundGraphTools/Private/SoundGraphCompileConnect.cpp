@@ -80,7 +80,7 @@ Result<uint32> SoundGraphCompilation::AddBuilderNode(StringView runtimeId,
 
 Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
     CompileNode& node = nodes_[index];
-    // 남은 Send·Receive만 주소 표에 넣는다(3.57.44절 f7b).
+    // 남은 Send·Receive만 주소 테이블에 넣는다(3.57.44절 f7b).
     if (node.document->properties == SoundDocumentProperties::Transmit) {
         if (auto read = ReadTransmitAddress(index); !read) {
             return read;
@@ -102,7 +102,7 @@ Result<void> SoundGraphCompilation::AddRuntimeNode(uint32 index) noexcept {
         }
     }
 
-    // BeatClock 노드의 시계 이름을 프로그램 이름 표 번호로 바꾼다(3.57.44절 f7e).
+    // BeatClock 노드의 시계 이름을 프로그램 이름 테이블 번호로 바꾼다(3.57.44절 f7e).
     if (node.document->properties == SoundDocumentProperties::BeatClock) {
         if (auto read = ReadBeatClock(index); !read) {
             return read;
@@ -604,7 +604,7 @@ Result<void> SoundGraphCompilation::ConnectOutput(uint32 index) noexcept {
         const nodegraph::GraphEdge* edge = FindIncoming(index, key.Value());
         const PinSource source = edge != nullptr ? Trace(*edge) : PinSource{};
         if (source.node == NoCompileNode) {
-            // 연결 없는 채널은 Build가 MissingOutput으로 진단한다. OnFinished는 선택이다.
+            // 연결 없는 채널은 무음이다. OnFinished도 선택이다.
             continue;
         }
 

@@ -70,6 +70,11 @@ public:
         return playing_;
     }
 
+    // 재생 중인 사운드의 handle이다(없으면 무효). 다시 시작하면 바뀐다.
+    PlaybackHandle Handle() const noexcept {
+        return handle_;
+    }
+
     // asset의 이름이다(논리 경로의 끝 — 색인에 없으면 id).
     Text NameOf(AssetId asset) const noexcept;
 

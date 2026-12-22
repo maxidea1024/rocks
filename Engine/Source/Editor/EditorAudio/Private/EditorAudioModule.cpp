@@ -16,8 +16,9 @@ namespace rocks::editor {
 
 namespace {
 
-// 오디오 에디터 모듈 객체다(Docs/Design/AudioSystem 3.60.5절): Startup이 셸에 오디오 에셋 종류와
-// 미리듣기를 올리고 Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능 모듈이다(StrataFeatureModules).
+// 오디오 에디터 모듈 객체다(Docs/Design/AudioSystem 3.60.5절): Startup이 셸에 오디오 에셋 종류,
+// 미리듣기, SoundGraph 편집기를 올리고 Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능
+// 모듈이다(StrataFeatureModules).
 class EditorAudioModule final : public ModuleImplementation {
 public:
     EditorAudioModule() noexcept : registration_(allocator_) {
@@ -33,6 +34,7 @@ public:
 
         return registration_.Register({.extensions = shell->Extensions(),
                                        .kinds = shell->AssetKinds(),
+                                       .commands = shell->Commands(),
                                        .menus = shell->Menus(),
                                        .notifications = shell->Notifications(),
                                        .modules = context.Loader()},

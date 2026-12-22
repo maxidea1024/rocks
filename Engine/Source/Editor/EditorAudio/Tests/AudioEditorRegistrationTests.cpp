@@ -14,6 +14,7 @@
 #include <AudioAssets/DialogueVoice.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetCategory.h>
@@ -41,7 +42,8 @@ using editor::ShellExtensions;
 
 struct AudioEditorTestShell {
     AudioEditorTestShell() noexcept
-        : sounds(env), extensions(env.allocator), menus(env.allocator), kinds(env.allocator) {
+        : sounds(env), extensions(env.allocator), commands(env.allocator), menus(env.allocator),
+          kinds(env.allocator) {
     }
 
     ~AudioEditorTestShell() noexcept {
@@ -76,6 +78,7 @@ struct AudioEditorTestShell {
     AudioEditorRegistration::Shell Shell() noexcept {
         return {.extensions = extensions,
                 .kinds = kinds,
+                .commands = commands,
                 .menus = menus,
                 .notifications = notifications,
                 .modules = test::ProcessModules()};
@@ -84,6 +87,7 @@ struct AudioEditorTestShell {
     AssetEnv env;
     editor_sound_test::SoundTypes sounds;
     ShellExtensions extensions;
+    editor::EditorCommands commands;
     editor::MenuRegistry menus;
     AssetKindRegistry kinds;
     EditorNotifications notifications;
@@ -97,14 +101,15 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
         TypeId type;
         StringView name;
         bool preview;
+        bool create;
     };
     const Expected expected[] = {
-        {ObjectTypeIdOf<SoundClip>(), "Sound Clip", true},
-        {ObjectTypeIdOf<SoundGraph>(), "Sound Graph", true},
-        {ObjectTypeIdOf<SoundGraphPatch>(), "Sound Graph Patch", false},
-        {ObjectTypeIdOf<AttenuationSettings>(), "Sound Attenuation", false},
-        {ObjectTypeIdOf<DialogueLine>(), "Dialogue Line", true},
-        {ObjectTypeIdOf<DialogueVoice>(), "Dialogue Voice", false}};
+        {ObjectTypeIdOf<SoundClip>(), "Sound Clip", true, false},
+        {ObjectTypeIdOf<SoundGraph>(), "Sound Graph", true, true},
+        {ObjectTypeIdOf<SoundGraphPatch>(), "Sound Graph Patch", false, true},
+        {ObjectTypeIdOf<AttenuationSettings>(), "Sound Attenuation", false, false},
+        {ObjectTypeIdOf<DialogueLine>(), "Dialogue Line", true, false},
+        {ObjectTypeIdOf<DialogueVoice>(), "Dialogue Voice", false, false}};
 
     AudioEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
@@ -115,7 +120,7 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
         REQUIRE(kind != nullptr);
         CHECK(kind->displayName.SourcePattern() == each.name);
         CHECK(kind->categories == editor::AssetCategoryBit(editor::AssetCategory::Audio));
-        CHECK(!kind->open.IsBound() && !kind->create.IsBound());
+        CHECK(!kind->open.IsBound() && kind->create.IsBound() == each.create);
         CHECK((shell.kinds.Preview(each.type) != nullptr) == each.preview);
         CHECK(shell.HasPlaybackMenu(each.type) == each.preview);
     }
@@ -150,6 +155,8 @@ TEST(EditorAudio_RegisterRollsBackOnKindClash) {
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     CHECK(!registration.IsRegistered());
     CHECK(shell.kinds.Count() == 1);
+    // 먼저 올린 편집기도 남지 않는다.
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<SoundGraph>()).IsEmpty());
 
     clash.Value().Reset();
     REQUIRE(registration.Register(shell.Shell(), {}));

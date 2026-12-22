@@ -13,6 +13,8 @@
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
+#include <SoundGraph/SoundGraphPatch.generated.h>
+#include <SoundGraph/SoundGraphPatch.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphPatchTools.h>
 
@@ -195,6 +197,89 @@ Result<void> OpenTables(const SoundGraphReferenceContext& context,
     return OpenTable<SignalBus>(context, ids.signalBuses, out.signalBuses);
 }
 
+// id가 색인에 있고 T인지다. 아니면 다시 저장해도 배열에 들지 않는다.
+template <class T>
+Result<bool> IsIndexedAs(ObjectRegistry& registry, const AssetIndex& index,
+                         const Guid& id) noexcept {
+    auto entry = index.FindById(AssetId{id});
+    if (!entry) {
+        return Result<bool>::Success(false);
+    }
+
+    auto derived = registry.Types().IsA(entry.Value()->type, TypeIdOf<T>());
+    if (!derived && derived.Error() != ErrorCode::OutOfMemory) {
+        return Result<bool>::Success(false);
+    }
+
+    return derived;
+}
+
+// ids 가운데 배열에 들 수 있는 것(IsIndexedAs)을 out에 더한다.
+template <class T>
+Result<void> AppendIndexed(ObjectRegistry& registry, const AssetIndex& index,
+                           const Array<Guid>& ids, Array<AssetId>& out) noexcept {
+    for (const Guid& id : ids) {
+        auto indexed = IsIndexedAs<T>(registry, index, id);
+        if (!indexed) {
+            return Result<void>::Failure(indexed.Error());
+        }
+
+        if (!indexed.Value()) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(AssetId{id}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AppendAllIndexed(ObjectRegistry& registry, const AssetIndex& index,
+                              const SoundGraphReferenceIds& ids, Array<AssetId>& out) noexcept {
+    if (auto added = AppendIndexed<SoundClip>(registry, index, ids.clips, out); !added) {
+        return added;
+    }
+
+    if (auto added = AppendIndexed<WaveTableBank>(registry, index, ids.waveTableBanks, out);
+        !added) {
+        return added;
+    }
+
+    if (auto added = AppendIndexed<ControlModulator>(registry, index, ids.modulators, out);
+        !added) {
+        return added;
+    }
+
+    if (auto added =
+            AppendIndexed<ControlParameter>(registry, index, ids.modulationParameters, out);
+        !added) {
+        return added;
+    }
+
+    return AppendIndexed<SignalBus>(registry, index, ids.signalBuses, out);
+}
+
+// 저장된 graph의 Hard 의존이 needed를 모두 담는지다.
+bool DependsOnAll(const AssetIndexEntry& graph, const Array<AssetId>& needed) noexcept {
+    for (const AssetId id : needed) {
+        bool found = false;
+        for (const PackageDependencyEntry& dependency : graph.dependencies) {
+            if (dependency.kind == PackageDependencyKind::Hard && dependency.asset == id) {
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // field가 ids를 모두 담는지다. 담을 수 없는 에셋(색인에 없음·T가 아님)은 세지 않는다.
 template <class T>
 Result<bool> HoldsAll(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -214,17 +299,12 @@ Result<bool> HoldsAll(ObjectRegistry& registry, const ObjectAccessContext& acces
         }
 
         if (index != nullptr) {
-            auto entry = index->FindById(AssetId{id});
-            if (!entry) {
-                continue;
+            auto indexed = IsIndexedAs<T>(registry, *index, id);
+            if (!indexed) {
+                return indexed;
             }
 
-            auto derived = registry.Types().IsA(entry.Value()->type, TypeIdOf<T>());
-            if (!derived && derived.Error() == ErrorCode::OutOfMemory) {
-                return derived;
-            }
-
-            if (!derived || !derived.Value()) {
+            if (!indexed.Value()) {
                 continue;
             }
         }
@@ -371,6 +451,102 @@ Result<bool> SoundGraphReferencesInSync(ObjectRegistry& registry, const ObjectAc
     }
 
     return held;
+}
+
+Result<void> FindSoundGraphsMissingPatchReferences(const SoundGraphReferenceContext& context,
+                                                   ObjectHandle patch, AssetId patchId,
+                                                   Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (context.registry == nullptr || context.opener == nullptr || context.index == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = *context.registry;
+    const AssetIndex& index = *context.index;
+    Allocator& allocator = registry.ObjectAllocator();
+    const auto document = [&](auto&& run) noexcept -> Result<void> {
+        auto borrowed = registry.Resolve<SoundGraphPatch>(context.access, patch);
+        auto value =
+            borrowed ? borrowed.Value().Get() : Result<SoundGraphPatch*>::Failure(borrowed.Error());
+        return value ? run(value.Value()->document) : Result<void>::Failure(value.Error());
+    };
+
+    // 패키지를 여는 동안 Patch를 빌리지 않는다.
+    Array<Guid> roots(allocator);
+    if (auto listed = document([&](const nodegraph::GraphDocument& source) noexcept {
+            return CollectSoundGraphPatchIds(source, allocator, roots);
+        });
+        !listed) {
+        return listed;
+    }
+
+    SoundGraphPatchSources patches(allocator);
+    if (auto gathered = patches.Gather(roots.View(), registry, context.access, context.opener,
+                                       context.index, context.failure);
+        !gathered) {
+        return gathered;
+    }
+
+    SoundGraphReferenceIds ids(allocator);
+    if (auto listed = document([&](const nodegraph::GraphDocument& source) noexcept {
+            return CollectSoundGraphReferenceIds(source, allocator, ids, &patches);
+        });
+        !listed) {
+        return listed;
+    }
+
+    Array<AssetId> needed(allocator);
+    if (auto added = AppendAllIndexed(registry, index, ids, needed); !added) {
+        return added;
+    }
+
+    if (needed.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // callers는 본 Patch 목록이자 앞으로 볼 줄이다(순환이면 다시 넣지 않는다).
+    const auto contains = [](const Array<AssetId>& list, AssetId id) noexcept {
+        for (const AssetId each : list) {
+            if (each == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    Array<AssetId> callers(allocator);
+    if (auto pushed = callers.TryPushBack(patchId); !pushed) {
+        return pushed;
+    }
+
+    Array<const AssetIndexEntry*> referencers(allocator);
+    for (usize at = 0; at < callers.Size(); ++at) {
+        referencers.Clear();
+        if (auto found = index.Referencers(
+                callers[at], DependencyKindBit(PackageDependencyKind::Build), referencers);
+            !found) {
+            return found;
+        }
+
+        for (const AssetIndexEntry* entry : referencers) {
+            Array<AssetId>* list = nullptr;
+            if (entry->type == TypeIdOf<SoundGraphPatch>()) {
+                list = &callers;
+            } else if (entry->type == TypeIdOf<SoundGraph>() && !DependsOnAll(*entry, needed)) {
+                list = &out;
+            }
+
+            if (list == nullptr || contains(*list, entry->id)) {
+                continue;
+            }
+
+            if (auto pushed = list->TryPushBack(entry->id); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -132,6 +132,22 @@ SoundGraphReferencesInSync(ObjectRegistry& registry, const ObjectAccessContext& 
                            ObjectHandle graph, const SoundGraphPatchProvider& patches,
                            const AssetIndex* index, AssetId& missing) noexcept;
 
+// Patch를 저장하면 배열이 낡는 SoundGraph를 찾는다: patch를 부르는 그래프(다른 Patch를 거쳐 부르는
+// 것 포함) 가운데, patch와 그 중첩 Patch가 쓰는 에셋을 저장된 배열이 다 담지 않은 것이다. 그
+// 그래프는 다시 저장해야 쿠킹된다. 저장된 상태는 색인으로 보고 그래프 패키지는 열지 않는다. 중첩
+// Patch 패키지는 opener로 연다. patch는 지금 메모리의 문서를 쓴다. out은 먼저 비우고, 색인의 경로
+// 순과 상관없는 찾은 순서다.
+//
+// 사용 예(Patch의 저장 전 hook):
+//   Array<AssetId> stale(allocator);
+//   (void)FindSoundGraphsMissingPatchReferences(context, patchObject, patchId, stale);
+//
+// 오류: registry·opener·index가 null이면 InvalidArgument, patch 조회 오류, Record 손상, 중첩 Patch
+// 열기 오류(NotFound는 건너뛴다), 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+FindSoundGraphsMissingPatchReferences(const SoundGraphReferenceContext& context, ObjectHandle patch,
+                                      AssetId patchId, Array<AssetId>& out) noexcept;
+
 #endif // ROCKS_WITH_EDITOR_DATA
 
 } // namespace rocks::soundgraph
