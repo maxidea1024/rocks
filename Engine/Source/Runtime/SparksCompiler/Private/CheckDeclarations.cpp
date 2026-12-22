@@ -475,6 +475,16 @@ void TypeChecker::CheckProfile(uint32 module) noexcept {
                 }
             }
 
+            // `@net(Predicted)`는 `NetStep`(`@deterministic`)이 있어야 하므로 full이다(14.2절).
+            if (TokenText(module, node) == "net" && tree.Child(node, 0) != NoNode &&
+                tree.Node(tree.Child(node, 0)).kind == SyntaxKind::List) {
+                for (const uint32 argument : tree.Children(tree.Child(node, 0))) {
+                    if (ArgumentWord(module, argument) == "Predicted") {
+                        report(argument, "'@net(Predicted)'", "remove 'Predicted'");
+                    }
+                }
+            }
+
             break;
         case SyntaxKind::Handler: {
             const uint32 path = tree.Child(node, 2);

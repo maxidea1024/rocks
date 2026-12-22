@@ -206,7 +206,8 @@ bool TypeChecker::OverridesConstEngineFunction(uint32 function) const noexcept {
 }
 
 StringView TypeChecker::RpcTarget(uint32 function) const noexcept {
-    // 자기 `@rpc`, 없으면 재정의한 기반 함수 사슬의 것(UE처럼 재정의는 RPC 구현만 바꾼다).
+    // 자기 `@rpc`, 재정의면 기반 함수 사슬의 것(UE처럼 재정의는 RPC 구현만 바꾼다). 재정의에 쓴
+    // `@rpc`는 S0621이고 대상을 바꾸지 않는다.
     const Compilation& c = compilation_;
     for (uint32 step = 0; step < c.symbols_.Size() && function != NoSymbol; ++step) {
         const Symbol& entry = c.symbols_[function];
@@ -216,7 +217,8 @@ StringView TypeChecker::RpcTarget(uint32 function) const noexcept {
 
         const SyntaxTree& tree = c.trees_[entry.module];
         const uint32 attributes = tree.Child(entry.node, 1);
-        if (attributes != NoNode && tree.Node(attributes).kind == SyntaxKind::List) {
+        if ((entry.flags & SymbolFlags::Override) == 0 && attributes != NoNode &&
+            tree.Node(attributes).kind == SyntaxKind::List) {
             for (const uint32 attribute : tree.Children(attributes)) {
                 if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
                     TokenText(entry.module, attribute) != "rpc") {
@@ -297,6 +299,7 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
     const SyntaxTree& tree = c.trees_[module];
     CheckContext context;
     context.module = module;
+    const uint32 levelScript = binder_.FindName(SpaceKey(NameSpaceKind::Engine, 0), "LevelScript");
     auto typeText = [&](StringBuilderBase& out, uint32 type) noexcept {
         AppendDisplayType(out, type);
     };
@@ -341,6 +344,34 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
                 }
             }
 
+            // 받는 기기에 그 객체가 아직 없으면 null이므로 필드 자체의 객체 타입은 `T?`다(14.3절 —
+            // 컨테이너 원소는 읽기가 이미 `T?`다). `?` 없는 객체 필드의 다른 진단(S0428·S0413)이
+            // 이미 나는 필드는 뺀다: 남는 것은 Component·Actor 파생 class의 `@edit var`뿐이다.
+            const uint32 owner = c.symbols_[field].owner;
+            const bool editReference = owner != NoSymbol && HasAttribute(module, node, "edit") &&
+                                       (entry.flags & SyntaxFlags::Let) == 0 &&
+                                       (binder_.EngineChainHas(owner, binder_.component_) ||
+                                        binder_.EngineChainHas(owner, binder_.actor_)) &&
+                                       !binder_.EngineChainHas(owner, levelScript);
+            if (net && editReference && IsStorableType(type, true) &&
+                !(save && !IsStorableType(type, false)) && !IsOptional(type) &&
+                IsObjectType(type)) {
+                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+                message.Append("A '@net' field of the object type '");
+                typeText(message, type);
+                message.Append("' must be optional.");
+                StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+                fix.Append("Write '");
+                typeText(fix, type);
+                fix.Append("?'.");
+                if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+                    Report(context, DiagnosticCode::NotReplicable, at, message.View(),
+                           "The object may not exist yet on the machine that receives the "
+                           "field; it reads as 'null' until then.",
+                           fix.View());
+                }
+            }
+
             continue;
         }
 
@@ -349,8 +380,9 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
         }
 
         const uint32 function = c.NodeSymbol(module, tree.Child(node, 2));
-        if (function == NoSymbol || RpcTarget(function).IsEmpty()) {
-            continue;
+        if (function == NoSymbol || (c.symbols_[function].flags & SymbolFlags::Override) != 0 ||
+            RpcTarget(function).IsEmpty()) {
+            continue; // 재정의의 시그니처는 기반과 같다(S0315) — 기반에서 한 번만 알린다
         }
 
         const uint32 parameters = tree.Child(node, 3);
