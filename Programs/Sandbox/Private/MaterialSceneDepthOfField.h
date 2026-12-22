@@ -14,7 +14,7 @@
 namespace sandbox {
 
 inline constexpr rocks::uint32 DepthOfFieldSceneBoxCount = 5;
-inline const rocks::IntVec2 DepthOfFieldSceneSize(192, 96);
+inline constexpr rocks::IntVec2 DepthOfFieldSceneSize(192, 96);
 
 struct DepthOfFieldSceneBox {
     const char* name;
@@ -37,6 +37,8 @@ enum class DepthOfFieldSceneView : rocks::uint8 {
     DeferredTemporal,
     ForwardOff,
     Forward,
+    // DOF 가시화(51.5.11절 PP2f)다. temporal upsampling이라 깊이가 표시 색의 반 크기다.
+    DeferredVisualize,
     Count
 };
 
@@ -45,7 +47,19 @@ inline constexpr rocks::uint32 DepthOfFieldSceneViewCount =
 
 rocks::render::ViewDesc MakeDepthOfFieldSceneView(DepthOfFieldSceneView kind) noexcept;
 
-// 읽은 view 하나다. color는 DOF 뒤 장면 색(RGBA16Float, DepthOfFieldSceneSize)이다.
+// DOF 뒤 장면 색이 아니라 표시 색을 읽는 view인가다.
+constexpr bool DepthOfFieldSceneReadsDisplay(DepthOfFieldSceneView kind) noexcept {
+    return kind == DepthOfFieldSceneView::DeferredVisualize;
+}
+
+// 읽은 이미지(DepthOfFieldSceneSize)의 byte 수다: 장면 색은 RGBA16Float, 표시 색은 RGBA8이다.
+constexpr rocks::usize DepthOfFieldSceneImageBytes(DepthOfFieldSceneView kind) noexcept {
+    return static_cast<rocks::usize>(DepthOfFieldSceneSize.x) *
+           static_cast<rocks::usize>(DepthOfFieldSceneSize.y) *
+           (DepthOfFieldSceneReadsDisplay(kind) ? 4u : 8u);
+}
+
+// 읽은 view 하나다. color는 DOF 뒤 장면 색이거나 표시 색(DepthOfFieldSceneReadsDisplay)이다.
 struct DepthOfFieldSceneCapture {
     const rocks::render::RenderView* view = nullptr;
     const rocks::Array<rocks::uint8>* color = nullptr;

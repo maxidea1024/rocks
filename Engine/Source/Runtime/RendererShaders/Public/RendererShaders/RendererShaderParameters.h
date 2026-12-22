@@ -2920,6 +2920,18 @@ struct alignas(16) VisualizeHdrConstants {
     shader::ShaderFloat4 tone;
 };
 
+// DOF 가시화 PS의 그리기별 상수다(48 byte, Renderer 51.5.11절 PP2f — 셰이더는
+// VisualizeDepthOfField.<멤버>, UE PostProcessVisualizeDOF.usf).
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeDepthOfField", RootConstants)
+struct alignas(16) VisualizeDepthOfFieldConstants {
+    // 깊이 텍스처의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 depthRect;
+    // 출력(원점 사각형 — LDR 입력과 같은 크기) 폭·높이, 1 ÷ view 깊이 = device Z × z + w다.
+    shader::ShaderFloat4 target;
+    // 초점 거리, 초점 구간, 앞·뒤 전이 거리(cm)다.
+    shader::ShaderFloat4 focus;
+};
+
 // histogram 행 축소 CS의 dispatch별 상수다(16 byte, Renderer 51.4.5절 PP1e3 — 셰이더는
 // PostHistogramReduce.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostHistogramReduce", RootConstants)

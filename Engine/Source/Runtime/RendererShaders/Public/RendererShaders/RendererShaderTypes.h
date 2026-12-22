@@ -776,6 +776,10 @@ inline constexpr char VisualizeHdrHistogramName[] = "Histogram";
 inline constexpr char PostHistogramReducedName[] = "ReducedHistogram";
 // HDR 가시화 PS가 읽는 illuminance 휘도(51.4.6절 PP1f4 — 없으면 빈 1×1)다.
 inline constexpr char VisualizeHdrIlluminanceName[] = "IlluminanceTexture";
+// DOF 가시화 PS(51.5.11절 PP2f — VisualizeDepthOfFieldConstants, 읽기 SceneColorTexture·
+// SceneDepthTexture)다.
+ROCKS_SHADER_TYPE_NAME(VisualizeDepthOfFieldPixelType, "VisualizeDepthOfFieldPixel");
+inline constexpr char VisualizeSceneDepthName[] = "SceneDepthTexture";
 // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
 // SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
 ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");

@@ -551,8 +551,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // exposure fusion setup·섞기 CS 둘(51.4.4절 PP1d), canvas 글자 PS 하나(51.4.5절 PP1e1)와
         // 지역 노출 가시화·칸 섞기 PS 둘(51.4.5절 PP1e2)과 HDR 가시화 PS·histogram 축소
         // CS(51.4.5절 PP1e3)를 더한다. illuminance 노출 축소 휘도 CS와 histogram 진단 출력 판
-        // (51.4.6절 PP1f4)을 더한다.
-        constexpr usize PostChainTypeCount = 25;
+        // (51.4.6절 PP1f4), DOF 가시화 PS(51.5.11절 PP2f)를 더한다.
+        constexpr usize PostChainTypeCount = 26;
         // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
         constexpr usize DebugPrintTypeCount = 7;
         // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,

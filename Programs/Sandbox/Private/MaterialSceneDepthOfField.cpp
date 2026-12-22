@@ -110,6 +110,41 @@ void CheckEdges(const char* name, const DepthOfFieldSceneCapture& off,
     }
 }
 
+// 상자마다 가운데의 가시화 색이다: 초점 앞은 초록, 초점은 검정, 뒤는 파랑이다. 반투명 상자는 깊이를
+// 쓰지 않아 뒤의 하늘(가장 먼 파랑)이 보인다. 장면 휘도는 0.1까지만 섞인다.
+constexpr double VisualizeColorScale = 0.8 * 0.9;
+constexpr double VisualizeSceneShare = 0.1;
+constexpr double VisualizeTolerance = 0.02;
+
+void CheckVisualize(const DepthOfFieldSceneCapture& capture,
+                    DepthOfFieldSceneCheck check) noexcept {
+    const double nearTransition = capture.view->post.depthOfField.nearTransitionRegion;
+    const double farTransition = capture.view->post.depthOfField.farTransitionRegion;
+    for (const DepthOfFieldSceneBox& box : SceneBoxes) {
+        const Vec2d center = PixelOf(box.front);
+        const usize pixel = static_cast<usize>(math::Floor(center.y)) *
+                                static_cast<usize>(DepthOfFieldSceneSize.x) +
+                            static_cast<usize>(math::Floor(center.x));
+        const uint8* got = capture.color->Data() + pixel * 4;
+        const double depth = box.translucent ? 1.0e20 : box.front.x;
+        const double green = math::Clamp((FocusDistance - depth) / nearTransition, 0.0, 1.0);
+        const double blue = math::Clamp((depth - FocusDistance) / farTransition, 0.0, 1.0);
+        const double expected[3] = {0.0, green * VisualizeColorScale, blue * VisualizeColorScale};
+        bool matches = true;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const double value = got[channel] / 255.0;
+            matches &= value >= expected[channel] - VisualizeTolerance &&
+                       value <= expected[channel] + VisualizeSceneShare + VisualizeTolerance;
+        }
+
+        printf("    scene DF visualization %s box: %d %d %d\n", box.name, got[0], got[1], got[2]);
+        char what[128];
+        snprintf(what, sizeof(what), "scene DF visualization colors the %s box by its depth",
+                 box.name);
+        check(matches, what);
+    }
+}
+
 } // namespace
 
 Span<const DepthOfFieldSceneBox> DepthOfFieldSceneBoxes() noexcept {
@@ -124,7 +159,8 @@ render::ViewDesc MakeDepthOfFieldSceneView(DepthOfFieldSceneView kind) noexcept 
     view.renderSize = DepthOfFieldSceneSize;
     view.bufferSize = DepthOfFieldSceneSize;
     view.renderPath = forward ? render::RenderPath::ForwardPlus : render::RenderPath::Deferred;
-    view.post.antiAliasing = kind == DepthOfFieldSceneView::DeferredTemporal
+    const bool visualize = kind == DepthOfFieldSceneView::DeferredVisualize;
+    view.post.antiAliasing = kind == DepthOfFieldSceneView::DeferredTemporal || visualize
                                  ? render::AntiAliasingMethod::TemporalAA
                                  : render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
@@ -137,17 +173,26 @@ render::ViewDesc MakeDepthOfFieldSceneView(DepthOfFieldSceneView kind) noexcept 
         view.depthOfFieldSettings.maxBackgroundRadius = SceneMaxRadius;
     }
 
+    if (visualize) {
+        view.visualizeDepthOfField = true;
+        view.renderSize = IntVec2(DepthOfFieldSceneSize.x / 2, DepthOfFieldSceneSize.y / 2);
+        view.bufferSize = view.renderSize;
+        view.outputSize = DepthOfFieldSceneSize;
+    }
+
     return view;
 }
 
 void CheckDepthOfFieldScene(const DepthOfFieldSceneCapture (&captures)[DepthOfFieldSceneViewCount],
                             uint32 samples, DepthOfFieldSceneCheck check) noexcept {
-    const usize bytes = static_cast<usize>(DepthOfFieldSceneSize.x) *
-                        static_cast<usize>(DepthOfFieldSceneSize.y) * 4 * sizeof(uint16);
+    const usize bytes = DepthOfFieldSceneImageBytes(DepthOfFieldSceneView::Deferred);
     bool ready = true;
-    for (const DepthOfFieldSceneCapture& capture : captures) {
+    for (uint32 index = 0; index < DepthOfFieldSceneViewCount; ++index) {
+        const DepthOfFieldSceneCapture& capture = captures[index];
         ready &= capture.view != nullptr && capture.color != nullptr &&
-                 capture.color->Size() == bytes && capture.view->preExposure > 0.0f;
+                 capture.color->Size() ==
+                     DepthOfFieldSceneImageBytes(static_cast<DepthOfFieldSceneView>(index)) &&
+                 capture.view->preExposure > 0.0f;
     }
 
     check(ready, "scene DF views read back");
@@ -168,6 +213,7 @@ void CheckDepthOfFieldScene(const DepthOfFieldSceneCapture (&captures)[DepthOfFi
                check);
     CheckEdges("Forward+", at(DepthOfFieldSceneView::ForwardOff),
                at(DepthOfFieldSceneView::Forward), samples, check);
+    CheckVisualize(at(DepthOfFieldSceneView::DeferredVisualize), check);
 }
 
 } // namespace sandbox

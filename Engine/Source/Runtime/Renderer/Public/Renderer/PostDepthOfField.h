@@ -50,6 +50,10 @@ ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& settings,
 // 거리 흐림 반경 > 0). 후처리를 끈 보기·직교 view·DOF 가시화 view는 거짓이다.
 ROCKS_RENDERER_API bool DepthOfFieldEnabled(const RenderView& view) noexcept;
 
+// 이 view가 DOF 대신 가시화(51.5.11절 PP2f)를 그리는가다: 가시화 표시를 켰고, 그 표시가 없었다면
+// DOF를 그렸을 view다.
+ROCKS_RENDERER_API bool DepthOfFieldVisualized(const RenderView& view) noexcept;
+
 // 렌즈의 흐림(circle of confusion) 모델이다. 길이는 cm, 반경은 가로 viewport UV다.
 struct DepthOfFieldCocModel {
     float sensorWidth = 0.0f;

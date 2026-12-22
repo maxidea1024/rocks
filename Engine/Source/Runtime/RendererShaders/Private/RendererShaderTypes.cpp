@@ -183,6 +183,8 @@ constexpr char VisualizeLocalExposureSource[] =
     "/Engine/Private/PostProcess/VisualizeLocalExposure.rsf";
 constexpr char VisualizeBufferSource[] = "/Engine/Private/PostProcess/VisualizeBuffer.rsf";
 constexpr char VisualizeHdrSource[] = "/Engine/Private/PostProcess/VisualizeHdr.rsf";
+constexpr char VisualizeDepthOfFieldSource[] =
+    "/Engine/Private/PostProcess/VisualizeDepthOfField.rsf";
 constexpr char PostHistogramReduceSource[] = "/Engine/Private/PostProcess/PostHistogramReduce.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char PostTranslucencyComposeSource[] =
@@ -2599,6 +2601,8 @@ constexpr shader::ShaderParameterLayout VisualizeBufferLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeBufferConstants>()};
 constexpr shader::ShaderParameterLayout VisualizeHdrLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeHdrConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeDepthOfFieldLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeDepthOfFieldConstants>()};
 constexpr shader::ShaderParameterLayout PostHistogramReduceLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramReduceConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
@@ -2699,6 +2703,9 @@ constexpr shader::ShaderTypeDesc VisualizeBufferPixelDesc =
 constexpr shader::ShaderTypeDesc VisualizeHdrPixelDesc =
     MakePostChainType(VisualizeHdrPixelType, VisualizeHdrSource, "VisualizeHdrPixel",
                       shader::ShaderStagePixel, VisualizeHdrLayouts);
+constexpr shader::ShaderTypeDesc VisualizeDepthOfFieldPixelDesc = MakePostChainType(
+    VisualizeDepthOfFieldPixelType, VisualizeDepthOfFieldSource, "VisualizeDepthOfFieldPixel",
+    shader::ShaderStagePixel, VisualizeDepthOfFieldLayouts);
 constexpr shader::ShaderTypeDesc PostHistogramReduceComputeDesc = MakePostChainType(
     PostHistogramReduceComputeType, PostHistogramReduceSource, "PostHistogramReduceCompute",
     shader::ShaderStageCompute, PostHistogramReduceLayouts);
@@ -2918,6 +2925,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VisualizeLocalExposurePixelDesc,
     &VisualizeBufferPixelDesc,
     &VisualizeHdrPixelDesc,
+    &VisualizeDepthOfFieldPixelDesc,
     &PostHistogramReduceComputeDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,

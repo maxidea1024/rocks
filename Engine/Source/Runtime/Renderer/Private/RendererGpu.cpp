@@ -37,6 +37,7 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
@@ -13736,6 +13737,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // illuminance 노출의 histogram 입력(51.4.6절 PP1f4 — 쓰지 않으면 null)이다.
             post.exposureIlluminance = output.exposureIlluminance;
             post.illuminanceMeter = view.view.renderPath == RenderPath::Deferred;
+            // DOF 가시화(51.5.11절 PP2f — UE show flag VisualizeDOF)다. 값은 사슬을 넣는 동안만
+            // 읽힌다.
+            DepthOfFieldVisualization depthOfFieldVisualization;
+            if (DepthOfFieldVisualized(view.view) && !view.skyLightCapture &&
+                !view.reflectionCapture) {
+                depthOfFieldVisualization = MakeDepthOfFieldVisualization(view.view);
+                post.depthOfFieldVisualization = &depthOfFieldVisualization;
+                post.sceneDepth = output.depth;
+            }
 
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;

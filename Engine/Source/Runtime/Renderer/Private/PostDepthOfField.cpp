@@ -81,6 +81,14 @@ float OffsetCocRadius(float circle, float inFocusRadius) noexcept {
     return math::Max(circle - (1.0f - kept) * inFocusRadius, 0.0f);
 }
 
+// 가시화 표시를 뺀 DOF의 켜는 조건이다.
+bool DepthOfFieldConfigured(const RenderView& view) noexcept {
+    const PostDepthOfFieldSettings& lens = view.post.depthOfField;
+    return view.depthOfField && view.depthOfFieldSettings.quality > 0 && lens.enabled &&
+           (lens.focalDistance > 0.0f || lens.depthBlurRadius > 0.0f) && view.lighting &&
+           view.postProcessing && view.projection == ViewProjection::Perspective;
+}
+
 bool FiniteLensEffects(const PostDepthOfFieldSettings& lens) noexcept {
     bool finite = math::IsFinite(lens.petzvalBokeh) && math::IsFinite(lens.petzvalBokehFalloff) &&
                   math::IsFinite(lens.petzvalExclusionBoxExtents[0]) &&
@@ -150,11 +158,11 @@ const char* ValidateDepthOfFieldSettings(const ViewDepthOfFieldSettings& setting
 }
 
 bool DepthOfFieldEnabled(const RenderView& view) noexcept {
-    const PostDepthOfFieldSettings& lens = view.post.depthOfField;
-    return view.depthOfField && !view.visualizeDepthOfField &&
-           view.depthOfFieldSettings.quality > 0 && lens.enabled &&
-           (lens.focalDistance > 0.0f || lens.depthBlurRadius > 0.0f) && view.lighting &&
-           view.postProcessing && view.projection == ViewProjection::Perspective;
+    return !view.visualizeDepthOfField && DepthOfFieldConfigured(view);
+}
+
+bool DepthOfFieldVisualized(const RenderView& view) noexcept {
+    return view.visualizeDepthOfField && DepthOfFieldConfigured(view);
 }
 
 DepthOfFieldCocModel MakeDepthOfFieldCocModel(const RenderView& view) noexcept {

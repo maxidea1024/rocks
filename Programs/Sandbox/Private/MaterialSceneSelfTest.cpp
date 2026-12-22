@@ -10519,10 +10519,10 @@ void RunIlluminanceExposureScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 DF(피사계 심도 — 51.5.9절 PP2d)다: 상자 다섯을 view 여섯으로 세 프레임 그리고 마지막
-// 프레임의 DOF 뒤 장면 색을 읽는다. 이력은 temporal view만 만들고, 그 이력이 다음 프레임에 이어지며
-// 닫을 때 남지 않는가도 본다(남은 handle은 self-test 끝의 누수 검사가 잡는다). MSAA 판은 Forward+
-// view만 표본이 여럿이다.
+// 장면 DF(피사계 심도 — 51.5.9절 PP2d)다: 상자 다섯을 view 일곱으로 세 프레임 그리고 마지막
+// 프레임의 DOF 뒤 장면 색(가시화 view는 표시 색)을 읽는다. 이력은 temporal view만 만들고, 그 이력이
+// 다음 프레임에 이어지며 닫을 때 남지 않는가도 본다(남은 handle은 self-test 끝의 누수 검사가
+// 잡는다). MSAA 판은 Forward+ view만 표본이 여럿이다.
 constexpr render::RenderSceneId DepthOfFieldSceneId{51, 1, 0};
 constexpr uint32 DepthOfFieldSceneFrames = 3;
 
@@ -10627,7 +10627,10 @@ void RunDepthOfFieldScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == DepthOfFieldSceneViewCount;
             Check(ok, "scene DF applies, uploads and adds the scene passes of its views");
             for (uint32 index = 0; ok && last && index < DepthOfFieldSceneViewCount; ++index) {
-                auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                const bool display =
+                    DepthOfFieldSceneReadsDisplay(static_cast<DepthOfFieldSceneView>(index));
+                auto handle = graph.ExportTexture(display ? outputs[index].displayColor
+                                                          : outputs[index].sceneColor);
                 ok = handle.IsOk();
                 exported[index] = handle ? handle.Value() : render::RenderHandle{};
                 Check(ok, "scene DF scene color exports");
@@ -10648,13 +10651,14 @@ void RunDepthOfFieldScene(graphics::Device& device, Allocator& allocator,
         if (ok && last) {
             Array<uint8> colors[DepthOfFieldSceneViewCount] = {
                 Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
-            static_assert(DepthOfFieldSceneViewCount == 6,
+                Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+                Array<uint8>(allocator)};
+            static_assert(DepthOfFieldSceneViewCount == 7,
                           "RunDepthOfFieldScene initializes one color per view");
             DepthOfFieldSceneCapture captures[DepthOfFieldSceneViewCount];
-            const usize bytes = static_cast<usize>(DepthOfFieldSceneSize.x) *
-                                static_cast<usize>(DepthOfFieldSceneSize.y) * 8;
             for (uint32 index = 0; index < DepthOfFieldSceneViewCount; ++index) {
+                const usize bytes =
+                    DepthOfFieldSceneImageBytes(static_cast<DepthOfFieldSceneView>(index));
                 Check(ReadExported(device, handles, exported[index], bytes, colors[index]),
                       "scene DF scene color reads back");
                 captures[index] = {&renderer.Views()[index].view, &colors[index]};

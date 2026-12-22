@@ -15,6 +15,7 @@
 #include <Renderer/PostCanvasText.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <Renderer/Upscaler.h>
 
@@ -163,6 +164,8 @@ struct PostChainShaders {
     uint32 visualizeHdrIlluminanceSlot = 0;
     graphics::PipelineHandle histogramReduce;
     uint32 histogramReduceInputSlot = 0;
+    // DOF 가시화 PS(51.5.11절 PP2f — LDR 중간에만 쓴다)다.
+    VisualizeDepthOfFieldShaders visualizeDepthOfField;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
     TemporalUpscalerShaders temporalMain;
@@ -266,6 +269,11 @@ struct PostChainInputs {
     int32 eyeAdaptationVisualizeDebugType = 0;
     float visualizeLuminanceScale = 1.0f;
     bool illuminanceMeter = false;
+    // DOF 가시화(51.5.11절 PP2f — DepthOfFieldVisualized인 view만, 아니면 null)와 장면 깊이다.
+    // 깊이는 sceneColor와 같은 view 사각형의 1표본 device Z다. 켜면 FXAA를 하지 않는다. gamma만
+    // 사슬은 가시화하지 않는다.
+    const DepthOfFieldVisualization* depthOfFieldVisualization = nullptr;
+    GraphTexture sceneDepth{};
     // view 노출 선택(51.4.6절 PP1f1 — RenderView::eyeAdaptation)이다. 노출 파라미터는
     // ComputeEyeAdaptationParameters(settings, eyeAdaptation)다.
     EyeAdaptationOptions eyeAdaptation;
@@ -317,28 +325,33 @@ struct PostChainInputs {
     bool passthroughTranslucencyAlpha = false;
 };
 
-// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → HDR 가시화(51.4.5절 PP1e3) → 지역 노출
-// 가시화(PP1e2) → spatial upscale — UE PostProcessing.cpp:2055·2069 순서).
+// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → DOF 가시화(51.5.11절 PP2f) → HDR
+// 가시화(51.4.5절 PP1e3) → 지역 노출 가시화(PP1e2) → spatial upscale — UE PostProcessing.cpp:1697·
+// 2055·2069 순서).
 enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
+    VisualizeDepthOfField,
     VisualizeHdr,
     VisualizeLocalExposure,
     Upscale,
 };
 
-// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale > 지역 노출 가시화 > HDR 가시화 > FXAA >
-// tone map 중 있는 첫 단이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
+// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale > 지역 노출 가시화 > HDR 가시화 > DOF 가시화
+// > FXAA > tone map 중 있는 첫 단이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
 // 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
 //   PostChainLastStage(true, false) == PostChainStage::Fxaa
 //   PostChainLastStage(true, false, true) == PostChainStage::VisualizeLocalExposure
 //   PostChainLastStage(true, false, false, true) == PostChainStage::VisualizeHdr
 constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale, bool visualize = false,
-                                            bool visualizeHdr = false) noexcept {
-    return upscale        ? PostChainStage::Upscale
-           : visualize    ? PostChainStage::VisualizeLocalExposure
-           : visualizeHdr ? PostChainStage::VisualizeHdr
-                          : (fxaa ? PostChainStage::Fxaa : PostChainStage::Tonemap);
+                                            bool visualizeHdr = false,
+                                            bool visualizeDepthOfField = false) noexcept {
+    return upscale                 ? PostChainStage::Upscale
+           : visualize             ? PostChainStage::VisualizeLocalExposure
+           : visualizeHdr          ? PostChainStage::VisualizeHdr
+           : visualizeDepthOfField ? PostChainStage::VisualizeDepthOfField
+           : fxaa                  ? PostChainStage::Fxaa
+                                   : PostChainStage::Tonemap;
 }
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -411,6 +424,10 @@ struct PostChainOutputs {
     GraphTexture visualizeHdrHistogram;
     GraphTexture visualizeHdrPixels;
     GraphTexture visualizeHdrLdr;
+    // DOF 가시화(51.5.11절 PP2f): PS 출력 LDR 중간(글자 줄 전)과 단 출력 LDR 중간(뒤에 다른 단이
+    // 있을 때 — 아니면 null)이다. 꺼져 있으면 null이다.
+    GraphTexture visualizeDepthOfFieldPixels;
+    GraphTexture visualizeDepthOfFieldLdr;
     // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기(MainUpsampling은 출력
     // 크기, Main은 render 크기)다. TAA가 아니면 null이다. 호출자가 다음 프레임 history로
     // export한다.

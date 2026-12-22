@@ -1192,6 +1192,11 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.histogramReduce = reduce.Value();
     out.histogramReduceInputSlot = reduceInputSlot.Value();
 
+    if (auto visualizeDof = OpenVisualizeDepthOfField(shaders, out.visualizeDepthOfField);
+        !visualizeDof) {
+        return visualizeDof;
+    }
+
     out.canvasRequest = canvasDisplay.Value();
     out.canvasRequest.state.drawConstantBytes = sizeof(PostCanvasTextConstants);
     out.canvasLdrRequest = canvasLdr.Value();
@@ -1482,6 +1487,12 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                    "Renderer post chain local exposure method {Method} is unknown; the view is not "
                    "displayed",
                    static_cast<int32>(settings.localExposureMethod));
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inputs.depthOfFieldVisualization != nullptr && inputs.sceneDepth.IsNull()) {
+        Log::Error(LogRenderer, "Renderer post chain depth of field visualization has no scene "
+                                "depth; the view is not displayed");
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2433,11 +2444,15 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
     // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
-    const bool fxaa = settings.antiAliasing == AntiAliasingMethod::Fxaa;
+    // DOF 가시화는 FXAA를 끈다(51.5.11절 PP2f — UE PostProcessing.cpp:770). gamma만 사슬은
+    // 가시화하지 않는다.
+    const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
+    const bool fxaa = settings.antiAliasing == AntiAliasingMethod::Fxaa && !visualizeDof;
     const bool upscale = outputSize.x != chain.renderSize.x || outputSize.y != chain.renderSize.y;
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
-    const PostChainStage lastStage = PostChainLastStage(fxaa, upscale, visualize, visualizeHdr);
+    const PostChainStage lastStage =
+        PostChainLastStage(fxaa, upscale, visualize, visualizeHdr, visualizeDof);
     const bool invertAlpha = propagateAlpha && chain.alphaInvert;
     PostStageTarget display;
     display.display = true;
@@ -2445,7 +2460,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     display.size = chain.renderSize;
     display.load = chain.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
     PostStageTarget tonemapTarget = display;
-    if (fxaa || upscale || visualize || visualizeHdr) {
+    if (fxaa || upscale || visualize || visualizeHdr || visualizeDof) {
         auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostTonemapLdr");
         if (!ldr) {
             return Result<PostChainOutputs>::Failure(ldr.Error());
@@ -2593,13 +2608,75 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         visualize && ClampLocalExposureVisualizationMode(chain.localExposureVisualizationMode) ==
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
-    if (visualizeHdr || overview) {
+    if (visualizeHdr || visualizeDof || overview) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
         }
 
         miniFont = font.Value();
+    }
+
+    // 가시화 중간에 글자 줄을 얹어 그 단의 출력에 쓴다(UE AddDrawCanvasPass "Overlay").
+    const auto addLabels = [&](GraphTexture input, const PostStageTarget& target,
+                               const PostCanvasText& labels, bool invert) noexcept {
+        PostCanvasPassInputs pass;
+        pass.input = input;
+        pass.size = chain.renderSize;
+        pass.output = target.display ? chain.outputTexture : target.texture;
+        pass.swapChain = target.display ? chain.swapChain : graphics::SwapChainHandle{};
+        pass.outputMin = target.min;
+        pass.displayOutput = target.display;
+        pass.load = target.load;
+        pass.clear = chain.clear;
+        pass.alphaPropagate = propagateAlpha;
+        pass.alphaInvert = invert;
+        pass.miniFont = miniFont;
+        return AddPostCanvasTextPass(graph, cache, opened, pass, labels);
+    };
+
+    // DOF 가시화(51.5.11절 PP2f — UE PostProcessing.cpp:1697 AddVisualizeDOFPass)도 HDR 가시화처럼
+    // PS 중간과 canvas 글자 pass 둘이다. 깊이는 TAA 앞 view 사각형이다.
+    if (visualizeDof) {
+        PostStageTarget dofTarget = display;
+        if (upscale || visualize || visualizeHdr) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeDepthOfFieldLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            dofTarget = ldr.Value();
+            outputs.visualizeDepthOfFieldLdr = dofTarget.texture;
+        }
+
+        auto pixels = CreateLdrTarget(graph, chain.renderSize, "PostVisualizeDepthOfFieldPixels");
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        VisualizeDepthOfFieldPassInputs dofInputs;
+        dofInputs.visualization = chain.depthOfFieldVisualization;
+        dofInputs.color = current;
+        dofInputs.depth = chain.sceneDepth;
+        dofInputs.depthMin = inputs.viewRectMin;
+        dofInputs.depthSize = inputs.renderSize;
+        dofInputs.output = pixels.Value().texture;
+        dofInputs.size = chain.renderSize;
+        if (auto pass =
+                AddVisualizeDepthOfFieldPass(graph, cache, opened.visualizeDepthOfField, dofInputs);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        outputs.visualizeDepthOfFieldPixels = dofInputs.output;
+        PostCanvasText labels;
+        (void)AddVisualizeDepthOfFieldLabels(labels, *chain.depthOfFieldVisualization);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeDepthOfField;
+        if (auto pass = addLabels(dofInputs.output, dofTarget, labels, invert); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = dofTarget.texture;
     }
 
     // HDR 가시화(51.4.5절 PP1e3 — UE PostProcessing.cpp:2055 AddVisualizeHDRPass): PS가 LDR 중간에
@@ -2712,19 +2789,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         labelInputs.illuminanceMeter = chain.illuminanceMeter;
         PostCanvasText labels;
         (void)AddVisualizeHdrLabels(labels, chain.renderSize, labelInputs);
-        PostCanvasPassInputs labelPass;
-        labelPass.input = pixelsTarget.texture;
-        labelPass.size = chain.renderSize;
-        labelPass.output = hdrTarget.display ? chain.outputTexture : hdrTarget.texture;
-        labelPass.swapChain = hdrTarget.display ? chain.swapChain : graphics::SwapChainHandle{};
-        labelPass.outputMin = hdrTarget.min;
-        labelPass.displayOutput = hdrTarget.display;
-        labelPass.load = hdrTarget.load;
-        labelPass.clear = chain.clear;
-        labelPass.alphaPropagate = propagateAlpha;
-        labelPass.alphaInvert = invertAlpha && lastStage == PostChainStage::VisualizeHdr;
-        labelPass.miniFont = miniFont;
-        if (auto pass = AddPostCanvasTextPass(graph, cache, opened, labelPass, labels); !pass) {
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeHdr;
+        if (auto pass = addLabels(pixelsTarget.texture, hdrTarget, labels, invert); !pass) {
             return Result<PostChainOutputs>::Failure(pass.Error());
         }
 
@@ -2868,21 +2934,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
             outputs.visualizeOverview = overviewTexture;
             (void)AddLocalExposureOverviewLabels(labels, chain.renderSize, local);
-            PostCanvasPassInputs labelPass;
-            labelPass.input = overviewTexture;
-            labelPass.size = chain.renderSize;
-            labelPass.output =
-                visualizeTarget.display ? chain.outputTexture : visualizeTarget.texture;
-            labelPass.swapChain =
-                visualizeTarget.display ? chain.swapChain : graphics::SwapChainHandle{};
-            labelPass.outputMin = visualizeTarget.min;
-            labelPass.displayOutput = visualizeTarget.display;
-            labelPass.load = visualizeTarget.load;
-            labelPass.clear = chain.clear;
-            labelPass.alphaPropagate = propagateAlpha;
-            labelPass.alphaInvert = visualizeInvert;
-            labelPass.miniFont = miniFont;
-            if (auto pass = AddPostCanvasTextPass(graph, cache, opened, labelPass, labels); !pass) {
+            if (auto pass = addLabels(overviewTexture, visualizeTarget, labels, visualizeInvert);
+                !pass) {
                 return Result<PostChainOutputs>::Failure(pass.Error());
             }
         }

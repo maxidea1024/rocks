@@ -1509,7 +1509,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
     result.lightShaftTemporal = lightShaft_.allowTemporalAntiAliasing &&
                                 result.view.post.antiAliasing == AntiAliasingMethod::TemporalAA;
-    if (lightShaft_.enabled && result.view.lighting) {
+    // 이 표시를 켠 view는 가시화를 가리지 않게 그리지 않는다(51.5.11절 PP2f).
+    const bool visualizing = result.view.visualizeDepthOfField || result.view.visualizeHdr;
+    if (lightShaft_.enabled && result.view.lighting && !visualizing) {
         const RenderLightTable& shaftLights = scene.Lights();
         for (uint32 row = 0; row < shaftLights.RowCount(); ++row) {
             if (!shaftLights.IsRowAlive(row)) {
