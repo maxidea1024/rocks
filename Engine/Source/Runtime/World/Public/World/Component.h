@@ -150,7 +150,7 @@ public:
     // 표시 이름(label)의 byte 상한이다(Actor::MaxLabelBytes와 같다).
     static constexpr usize MaxLabelBytes = 256;
     // 표시 이름 필드의 경로 이름이다(편집기 경로 쓰기·상한 검사가 이 이름으로 필드를 찾는다).
-    static constexpr StringView LabelFieldName = "label";
+    static constexpr StringView LabelFieldName = "componentLabel";
 
 #if ROCKS_WITH_EDITOR_DATA
     // 편집기 표시 이름이다(Docs/Design/RocksStrata 47장 STD294 — UE Instance Component의 객체
@@ -389,7 +389,9 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     // 표시 이름이다(EditorOnly 필드 — 쿠킹 본문에 없다). Actor::label_과 같은 규칙이다: 부수 효과가
     // 없어 편집 경로가 바로 쓰고, 상한은 편집기 World 문서 규칙(WorldDocument::CheckEdit)이 건다.
-    ROCKS_PROPERTY(EditorOnly, Edit, Name = "label", Category = "Component",
+    // 도구 이름은 componentTags처럼 앞말을 붙인다 — 파생 컴포넌트가 `label` 필드를 가질 수 있다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "componentLabel", DisplayName = "Label",
+                   Category = "Component",
                    Help = "Display name of the component in the editor. It does not have to be "
                           "unique.")
     String label_;

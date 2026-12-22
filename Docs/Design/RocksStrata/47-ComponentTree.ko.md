@@ -72,7 +72,7 @@ CT3에서 쓰는 사실은 다음과 같다.
 |---|---|---|---|
 | STD292 | **선택 집합은 UE와 같다.** 컴포넌트를 고르면 `[Actor, 컴포넌트…]`이고 Actor가 늘 함께 있다. 읽는 쪽은 새 도우미 `LevelSelectionView`로 Actor와 컴포넌트를 나눠 읽는다 | 컴포넌트 선택을 Inspector 안에만 둠(gizmo·되돌리기가 따르지 않는다) | 확정(권장안) |
 | STD293 | **트리는 `InspectorPanel`이 갖는다.** `InspectorView`는 대상만 받는다. 이름 줄은 보기가 만들되 `customNameArea`면 자기 자식으로 두지 않고 패널이 트리 위에 놓는다(UE와 같은 순서). 에셋 창·설정 창에는 트리가 없다 | `InspectorView` 안에 넣음 | 확정(권장안) |
-| STD294 | **Component에 EditorOnly 필드 `label`을 둔다.** 비면 선언 필드 이름이나 기본 이름(47.6.1절 3)을 보인다. 한 Actor 안에서 겹치면 번호를 붙인다 | 이름 바꾸기 없음 | 확정(권장안) |
+| STD294 | **Component에 EditorOnly 필드 `label`을 둔다.** 도구 이름은 `componentLabel`이다(파생 컴포넌트가 `label` 필드를 쓸 수 있게 `componentTags`처럼 앞말을 붙인다). 비면 선언 필드 이름이나 기본 이름(47.6.1절 3)을 보인다. 한 Actor 안에서 겹치면 번호를 붙인다 | 이름 바꾸기 없음 | 확정(권장안) |
 | STD295 | **gizmo는 고른 컴포넌트를 옮긴다.** 고른 것이 SceneComponent면 그 상대 Transform을 쓰고, 아니면 gizmo를 숨긴다. 루트를 고르면 Actor를 옮기는 것과 같다 | 늘 Actor를 옮김 | 확정(권장안) |
 | STD301 | **만들기와 이름 짓기는 되돌리기 둘이다.** 만들 때 겹치지 않는 이름이 이미 붙으므로 이름 편집은 고르는 일이다 | UE처럼 하나로 합침(글을 쓰는 동안 범위가 열려 다른 편집이 막힌다) | 확정(권장안) |
 
