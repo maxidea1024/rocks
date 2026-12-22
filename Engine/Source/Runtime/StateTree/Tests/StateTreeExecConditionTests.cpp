@@ -255,7 +255,7 @@ TEST(StateTreeExec_Conditions_ForcedAndScopeInstances) {
             CHECK(CallsAre(exec.log, "ST.Tick ST.Exit+"));
             CHECK(exec.log.Find("ST", TestCall::ExitState).status == Status::Failed);
             CHECK(logs.Count(LogLevel::Error,
-                             "State Tree ({Asset}) condition ({Node}) instance can't be made: "
+                             "State Tree ({Asset}) node ({Node}) instance can't be made: "
                              "{Code}") == 1);
             allocator.FailFrom(0);
         }

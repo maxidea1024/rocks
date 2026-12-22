@@ -353,6 +353,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeConsideration::allocating",
+      "id": "6d76a2f0d3b54c288002561d3960e300",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeConsideration::allocatingInstance",
+      "id": "18fa036075ce46098b650a13c394eed5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeConsideration::instance",
+      "id": "c306f003b9b5481898ad9a7a6b586b02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeConsideration::score",
+      "id": "3247ee570e1a4f8ba47a82a742b12c7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeConsideration::scoreFromValue",
+      "id": "930304631b444466acf96f7be3a119d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeEvaluator::instance",
       "id": "ae8da35863bb42a19da240365e087b9a",
       "aliases": [],
@@ -1069,6 +1104,13 @@
       "kind": "type",
       "name": "rocks::state_tree_fixture::ProbeCondition",
       "id": "466ccf46d88041b789d488a6e89bee7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::state_tree_fixture::ProbeConsideration",
+      "id": "933e5459a94f472aa4bb46ba869fe187",
       "aliases": [],
       "retired": false
     },

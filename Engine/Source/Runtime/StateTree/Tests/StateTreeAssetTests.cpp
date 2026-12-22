@@ -2,10 +2,14 @@
 #include "StateTreeBindingTestSupport.h"
 #include "StateTreeTestSupport.h"
 
+#include <StateTree/Runtime/StateTreeRuntimeConsideration.h>
+#include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/StateTreeCompactParameters.h>
 #include <StateTree/StateTreeInstanceData.h>
 #include <StateTree/StateTreePropertyRef.generated.h>
 #include <StateTree/StateTreePropertyRef.h>
+#include <StateTreeTestFixtures/ProbeConsideration.generated.h>
+#include <StateTreeTestFixtures/ProbeConsideration.h>
 #include <StateTreeTestFixtures/PropertyRefRequiredData.generated.h>
 #include <StateTreeTestFixtures/PropertyRefRequiredData.h>
 #include <StateTreeTestFixtures/PropertyRefTask.generated.h>
@@ -22,6 +26,7 @@ namespace state_tree_asset_tests_file {
 
 namespace {
 
+using state_tree_fixture::ProbeConsideration;
 using state_tree_fixture::PropertyRefRequiredData;
 using state_tree_fixture::PropertyRefTask;
 using state_tree_fixture::TestCondition;
@@ -42,6 +47,8 @@ constexpr StringView ParameterName = "Value";
 constexpr int32 GlobalParameterValue = 11;
 constexpr int32 StateParameterValue = 13;
 constexpr float CustomTickRate = 0.5f;
+constexpr float ChildWeight = 2.5f;
+constexpr float ConsiderationScore = 0.75f;
 // event 서술의 태그다.
 constexpr Guid EventTag{0x5352336100000000ull, 1};
 
@@ -116,6 +123,26 @@ bool AddEvents(state_tree_test::TreeScene& scene, ObjectHandle tree, ObjectHandl
     return scene.AddTransition(child, transition);
 }
 
+// root가 가장 높은 utility로 고르게 하고 child에 weight와 consideration 둘을 더한다.
+bool AddConsiderations(state_tree_test::TreeScene& scene, ObjectHandle tree, ObjectHandle root,
+                       ObjectHandle child) noexcept {
+    const ObjectHandle first = scene.Node<ProbeConsideration>(tree, "Near");
+    const ObjectHandle second = scene.Node<ProbeConsideration>(tree, "Healthy");
+    ProbeConsideration* secondData = scene.Get<ProbeConsideration>(second);
+    if (first.IsNull() || secondData == nullptr) {
+        return false;
+    }
+
+    secondData->score = ConsiderationScore;
+    secondData->expressionIndent = ConditionIndent;
+    secondData->expressionOperand = StateTreeExpressionOperand::Multiply;
+    scene.Get<StateTreeState>(root)->selectionBehavior =
+        StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility;
+    scene.Get<StateTreeState>(child)->weight = ChildWeight;
+    return scene.Add(child, &StateTreeState::considerations, first) &&
+           scene.Add(child, &StateTreeState::considerations, second);
+}
+
 // property ref task의 ref 번호다(그 task가 없으면 무효).
 StateTreeIndex16 ReferenceOf(const StateTreeTemplate& templ) noexcept {
     for (const StateTreeInstanceValue& value : templ.InstanceTemplates()) {
@@ -147,8 +174,8 @@ const PropertyBag& StateDefaults(const StateTreeTemplate& templ, usize index) no
 }
 
 // 표본 트리를 채운다: evaluator 둘(instance 없음·있음), 전역 task, 뿌리 R[task·enter condition 둘·
-// 전환(condition 하나)·매개변수] 아래 K[property ref task·필요 event·OnEvent 전환]. 전역 매개변수가
-// R 매개변수에 묶여 있고 K의 ref가 가리킨다.
+// 전환(condition 하나)·매개변수] 아래 K[property ref task·필요 event·OnEvent 전환·consideration
+// 둘]. 전역 매개변수가 R 매개변수에 묶여 있고 K의 ref가 가리킨다.
 bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexcept {
     const ObjectHandle plain = scene.Node<TestEvaluatorNoInstance>(tree, "Plain");
     const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "Eval");
@@ -191,7 +218,7 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
            scene.AddEnterCondition(root, first) && scene.AddEnterCondition(root, second) &&
            scene.AddCondition(transition, guard) && scene.AddTransition(root, transition) &&
            FillParameters(scene, tree, root) && AddReferenceTask(scene, tree, child) &&
-           AddEvents(scene, tree, child);
+           AddEvents(scene, tree, child) && AddConsiderations(scene, tree, root, child);
 }
 
 bool SameEvent(const StateTreeCompactEventDesc& a, const StateTreeCompactEventDesc& b) noexcept {
@@ -202,6 +229,10 @@ bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) n
     return a.name == b.name && a.tag == b.tag && a.parent == b.parent &&
            a.childrenBegin == b.childrenBegin && a.childrenEnd == b.childrenEnd &&
            a.enterConditionsBegin == b.enterConditionsBegin &&
+           a.considerationsBegin == b.considerationsBegin &&
+           a.considerationsNum == b.considerationsNum && a.weight == b.weight &&
+           a.considerationScopeSize == b.considerationScopeSize &&
+           a.considerationScopeAlignment == b.considerationScopeAlignment &&
            a.transitionsBegin == b.transitionsBegin && a.tasksBegin == b.tasksBegin &&
            a.parameterDataHandle == b.parameterDataHandle &&
            a.parameterTemplateIndex == b.parameterTemplateIndex &&
@@ -240,11 +271,30 @@ bool SameTransition(const StateTreeCompactTransition& a,
            SameEvent(a.requiredEvent, b.requiredEvent);
 }
 
+// 식을 이루는 노드(condition·consideration)의 연산과 들여쓰기가 같은가.
+template <class Node>
+bool SameExpressionOf(const StateTreeRuntimeNode& a, const StateTreeRuntimeNode& b) noexcept {
+    const Node& left = static_cast<const Node&>(a);
+    const Node& right = static_cast<const Node&>(b);
+    return left.Operand() == right.Operand() && left.DeltaIndent() == right.DeltaIndent();
+}
+
+bool SameExpression(const StateTreeRuntimeNode& a, const StateTreeRuntimeNode& b) noexcept {
+    switch (a.Kind()) {
+    case StateTreeNodeKind::Condition:
+        return SameExpressionOf<StateTreeRuntimeCondition>(a, b);
+    case StateTreeNodeKind::Consideration:
+        return SameExpressionOf<StateTreeRuntimeConsideration>(a, b);
+    default:
+        return true;
+    }
+}
+
 bool SameNode(const StateTreeRuntimeNode& a, const StateTreeRuntimeNode& b) noexcept {
     return a.NodeIndex() == b.NodeIndex() && a.NodeId() == b.NodeId() &&
            a.NodeName() == b.NodeName() && a.NodeType() == b.NodeType() && a.Kind() == b.Kind() &&
            a.InstanceDataHandle() == b.InstanceDataHandle() &&
-           a.InstanceTemplateIndex() == b.InstanceTemplateIndex();
+           a.InstanceTemplateIndex() == b.InstanceTemplateIndex() && SameExpression(a, b);
 }
 
 // 두 template의 번호·테이블·기본값 형식이 같은가.
@@ -324,6 +374,7 @@ TEST(StateTreeCompile_Deterministic) {
     CHECK(templ.NeedsTagDictionary() && templ.States()[1].hasRequiredEvent);
     CHECK(templ.States()[1].requiredEventToEnter.payloadType ==
           GeneratedType<TestContextValue>::Id());
+    CHECK(templ.States()[1].considerationsNum == 2 && templ.States()[1].weight == ChildWeight);
     // 이름 테이블이 같은 번호를 준다.
     for (usize index = 0; index < templ.NodeCount(); ++index) {
         CHECK(second.Value()->FindNode(templ.Node(index).NodeId()).value == index);
@@ -459,6 +510,18 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(transition->delayTransition && transition->delayDuration == DelayDuration);
     CHECK(transition->reactivateTargetState == StateTreeTransitionChangeTypeRules::ForceSustained);
     CHECK(transition->conditions.Size() == 1);
+
+    // weight와 consideration의 식 칸·값도 돌아온다.
+    CHECK(root->selectionBehavior ==
+          StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility);
+    CHECK(child->weight == ChildWeight);
+    REQUIRE(child->considerations.Size() == 2);
+    const ProbeConsideration* consideration =
+        asset_test::Pointer<ProbeConsideration>(target, child->considerations[1]);
+    REQUIRE(consideration != nullptr);
+    CHECK(consideration->score == ConsiderationScore);
+    CHECK(consideration->expressionIndent == ConditionIndent);
+    CHECK(consideration->expressionOperand == StateTreeExpressionOperand::Multiply);
 
     // 필요 event와 OnEvent 전환의 서술도 돌아온다.
     CHECK(child->hasRequiredEventToEnter && child->requiredEventToEnter.tag.id == EventTag);

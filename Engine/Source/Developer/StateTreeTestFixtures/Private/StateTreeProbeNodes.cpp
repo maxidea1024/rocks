@@ -3,6 +3,8 @@
 #include <StateTree/StateTreeBuildContext.h>
 #include <StateTreeTestFixtures/ProbeCondition.h>
 #include <StateTreeTestFixtures/ProbeConditionRuntime.h>
+#include <StateTreeTestFixtures/ProbeConsideration.h>
+#include <StateTreeTestFixtures/ProbeConsiderationRuntime.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.h>
 #include <StateTreeTestFixtures/ProbeEvaluatorRuntime.h>
 #include <StateTreeTestFixtures/ProbeTask.h>
@@ -11,8 +13,8 @@
 #include <StateTreeTestFixtures/ProbeAllocatingInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.generated.h>
 
-// 실행 시험 노드(ProbeTask·ProbeCondition·ProbeEvaluator)의 실행 노드다(Docs/Design/StateTree
-// 4.14절). 콜백을 TestCallLog에 기록한다.
+// 실행 시험 노드(ProbeTask·ProbeCondition·ProbeConsideration·ProbeEvaluator)의 실행
+// 노드다(Docs/Design/StateTree 4.14절). 콜백을 TestCallLog에 기록한다.
 namespace rocks::state_tree_fixture {
 
 namespace {
@@ -56,6 +58,20 @@ ProbeCondition::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept
 }
 
 StateTreeInstanceDefaults ProbeCondition::InstanceDefaults() const noexcept {
+    return allocatingInstance ? StateTreeInstanceDefaults::Of(allocating)
+                              : StateTreeInstanceDefaults::Of(instance);
+}
+
+Result<UniquePtr<StateTreeRuntimeNode>>
+ProbeConsideration::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
+    return context.MakeNode<ProbeConsiderationRuntime>(*this);
+}
+
+StateTreeInstanceDefaults ProbeConsideration::InstanceDefaults() const noexcept {
+    if (!defaults.IsEmpty()) {
+        return defaults;
+    }
+
     return allocatingInstance ? StateTreeInstanceDefaults::Of(allocating)
                               : StateTreeInstanceDefaults::Of(instance);
 }
@@ -279,6 +295,31 @@ void ProbeConditionRuntime::StateCompleted(
                                           : completedActiveStates.Last().state;
     ProbeRecord(log_, *this, TestCall::StateCompleted, StateTreeStateChangeType::None, leaf,
                 completionStatus, value);
+}
+
+ProbeConsiderationRuntime::ProbeConsiderationRuntime(const ProbeConsideration& source) noexcept
+    : log_(source.log), live_(source.liveCounter), callback_(source.callback), score_(source.score),
+      scoreFromValue_(source.scoreFromValue), allocating_(source.allocatingInstance) {
+    ProbeCountLive(live_, 1);
+}
+
+ProbeConsiderationRuntime::~ProbeConsiderationRuntime() noexcept {
+    ProbeCountLive(live_, -1);
+}
+
+float ProbeConsiderationRuntime::Score(StateTreeExecutionContext& context) const noexcept {
+    int32& value = allocating_ ? context.InstanceDataAs<ProbeAllocatingInstanceData>(*this)->value
+                               : context.InstanceDataAs<TestTaskInstanceData>(*this)->value;
+    const float fromValue = static_cast<float>(value) / ProbeScorePercent;
+    ProbeRecord(log_, *this, TestCall::Score, StateTreeStateChangeType::None,
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, value);
+    // 다음 평가가 다시 기본값인지 보려고 바꾼다.
+    value += 1000;
+    if (callback_ != nullptr) {
+        callback_->Call(context, *this, TestCall::Score);
+    }
+
+    return scoreFromValue_ ? fromValue : score_;
 }
 
 ProbeEvaluatorRuntime::ProbeEvaluatorRuntime(const ProbeEvaluator& source) noexcept

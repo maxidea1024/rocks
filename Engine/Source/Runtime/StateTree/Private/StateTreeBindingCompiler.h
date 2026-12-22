@@ -252,8 +252,13 @@ private:
 
     // ---- StateTreeBindingCompiler.cpp
     void ReportNotVisible(StringView target, StringView source) noexcept;
-    bool IsConditionNode(uint16 node) const noexcept;
-    bool IsConditionTarget() const noexcept;
+    // condition·consideration 노드(대상)인지다.
+    bool IsEvaluationNode(uint16 node) const noexcept;
+    bool IsEvaluationTarget() const noexcept;
+    // 대상 노드의 자리다. 대상이 매개변수면 부르지 않는다.
+    StateTreeCompiler::NodeRole TargetRole() const noexcept;
+    // consideration이 자기 상태의 매개변수·event를 읽으면 Warning이다(SRD76).
+    void WarnOwnStateSource(const Source& source) const noexcept;
     // 소스가 target_보다 먼저 갱신되는지다(UE GetBindableStructs — 7.5·8.4절).
     bool IsVisible(const Source& source) const noexcept;
     bool IsNodeVisible(uint16 sourceNode) const noexcept;

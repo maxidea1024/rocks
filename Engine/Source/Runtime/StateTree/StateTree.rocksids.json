@@ -122,6 +122,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeConsideration::expressionIndent",
+      "id": "35519f77fd2f4f97b749a6818e6c1066",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeConsideration::expressionOperand",
+      "id": "22789607ddd64787881466432ebeda16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeEvent::origin",
       "id": "bede13618dd14327badf6db9bf5dc558",
       "aliases": [],
@@ -208,6 +222,13 @@
       "kind": "field",
       "name": "rocks::StateTreeState::children",
       "id": "3fdc6918f6fd40b5a7eb47e436e218a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::considerations",
+      "id": "4da637b6f2894de48d18e67b3575decd",
       "aliases": [],
       "retired": false
     },
@@ -327,6 +348,13 @@
       "kind": "field",
       "name": "rocks::StateTreeState::type",
       "id": "b8ef43b748694bb0a51c147b13c23684",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::weight",
+      "id": "7fd81ca0962e441783736b84972d7b27",
       "aliases": [],
       "retired": false
     },
@@ -488,6 +516,13 @@
       "kind": "type",
       "name": "rocks::StateTreeConditionEvaluationMode",
       "id": "714af9c8f2c144ccab67d1bf923f7f16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeConsideration",
+      "id": "39fb78284af840fba4e9cf3764f1f8d6",
       "aliases": [],
       "retired": false
     },

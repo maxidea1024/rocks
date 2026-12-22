@@ -333,16 +333,13 @@ TEST(StateTreeCompile_Unsupported) {
         return scene.AddRoot(tree, scene.State(tree, "S", StateTreeStateType::Subtree));
     }));
 
-    // 선택 방식 셋.
-    for (const StateTreeStateSelectionBehavior behavior :
-         {StateTreeStateSelectionBehavior::TrySelectChildrenAtRandom,
-          StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility,
-          StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility}) {
-        CHECK(expectUnsupported([&](ObjectHandle, ObjectHandle root) noexcept {
-            scene.Get<StateTreeState>(root)->selectionBehavior = behavior;
-            return true;
-        }));
-    }
+    // 모르는 선택 방식.
+    CHECK(expectUnsupported([&](ObjectHandle, ObjectHandle root) noexcept {
+        constexpr uint8 UnknownBehavior = 0xFF;
+        scene.Get<StateTreeState>(root)->selectionBehavior =
+            static_cast<StateTreeStateSelectionBehavior>(UnknownBehavior);
+        return true;
+    }));
 
     // 섞인 OnDelegate(섞인 OnEvent는 StateTreeEvents_CompileTriggers).
     CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {

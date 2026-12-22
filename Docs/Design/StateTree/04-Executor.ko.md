@@ -24,7 +24,8 @@ SR1b가 하지 않는 것과 그 단계:
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event | SR3a(9장) |
 | delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
-| 여러 frame(Linked·LinkedAsset·Subtree), utility·무작위 선택, 스키마의 선택 규칙 | SR4·SR6 |
+| 여러 frame(Linked·LinkedAsset·Subtree), 스키마의 선택 규칙 | SR4c–SR4e·SR6 |
+| utility·무작위 선택 | SR4a(10장) |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
 컴파일이 위 값을 `Unsupported`로 막으므로(SRD18) SR1b 실행기가 만나는 상태 종류는 State·Group, 선택 방식은 None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions, trigger는 완료 계열·OnTick이다.
@@ -244,7 +245,7 @@ UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), ev
    - 여는 괄호 = max(0, DeltaIndent) + 1, 닫는 괄호 = max(0, −DeltaIndent) + 1. `operands[level]` = (첫 항이면 Copy, 아니면 `Operand()`), level += 여는 괄호, `values[level]` = 값.
    - 닫는 괄호만큼: level −= 1, Copy면 `values[level] = values[level + 1]`, And면 &=, Or면 |=. `operands[level]` = Copy.
    - 결과 = `values[0]`. 단락 평가가 없다 — 모든 condition을 평가한다(UE 그대로). Multiply는 컴파일이 막는다(3.7절 6).
-2. **평가 범위 instance**: 목록을 평가하기 전에 그 목록의 평가 범위 condition마다 template 기본값을 버퍼에 복사해 만들고(목록 순서), 평가 뒤 역순 소멸한다. 버퍼 배치는 목록마다 template이 미리 셈한 요구(크기·정렬 — UE `FMemoryRequirement`)이고 condition마다 버퍼 안 offset을 둔다(4.13절). 복사가 실패하면 Error `State Tree ({Asset}) condition ({Node}) instance can't be made: {Code}` 뒤 만든 것을 소멸하고 `requestedStop` = 우선순위(·, Failed), 목록 결과는 거짓이다(SRD26, UE "Evaluation forced to false"와 같은 쪽).
+2. **평가 범위 instance**: 목록을 평가하기 전에 그 목록의 평가 범위 condition마다 template 기본값을 버퍼에 복사해 만들고(목록 순서), 평가 뒤 역순 소멸한다. 버퍼 배치는 목록마다 template이 미리 셈한 요구(크기·정렬 — UE `FMemoryRequirement`)이고 condition마다 버퍼 안 offset을 둔다(4.13절). 복사가 실패하면 Error `State Tree ({Asset}) node ({Node}) instance can't be made: {Code}`(consideration과 같은 코드) 뒤 만든 것을 소멸하고 `requestedStop` = 우선순위(·, Failed), 목록 결과는 거짓이다(SRD26, UE "Evaluation forced to false"와 같은 쪽).
 3. **상태 변화 event**(UE `RunAllConditionsInternal`): 상태 `hasStateChangeConditions`일 때만, enter condition 목록의 평가 범위 instance를 위처럼 만들고 4.9절 규칙으로 부른 뒤 소멸한다(호출 묶음마다 새로 — UE 그대로). 만들기가 실패하면 같은 Error·`requestedStop` 뒤 그 묶음의 event 호출을 건너뛴다 — 그 묶음의 event는 어느 condition에도 전달되지 않는다. 새 상태 들어가기(Changed)는 4.9절 1의 길로 그 상태를 활성에서 빼므로 짝이 맞는다(SRD34). 나가기·상태 완료·Sustained 들어가기에서 빠진 event는 되살리지 않는다(Error와 Failed 멈춤으로 드러난다).
 
 ### 4.13 template 실행 마커
@@ -258,7 +259,7 @@ UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), ev
 | 상태 `cachedRequestTick` | 켜진 task 중 `ConsideredForScheduling()`이고 (`ShouldCallTick()` 또는 `ShouldAffectTransitions()`) — 소비는 SR3 일정 tick |
 | template `hasGlobalTickTasks`·`hasGlobalTransitionTasks`·`cachedRequestGlobalTick` | 전역 task로 같은 셈 |
 | 상태 `enterConditionScope`·전환 `conditionScope` | 평가 범위 condition의 `{ size, alignment }`(형식 크기·정렬을 차례로 정렬해 쌓은 합) |
-| condition `EvaluationScopeOffset()` | 그 목록 버퍼 안 offset(평가 범위 instance가 없으면 무효) |
+| 실행 노드 `EvaluationScopeOffset()`(condition·consideration) | 그 목록 버퍼 안 offset(평가 범위 instance가 없으면 무효) |
 | template `MaxEvaluationScope()` | 모든 목록 요구의 최대(Start가 버퍼를 이만큼 만든다) |
 
 OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)는 9.3·9.8절이다.

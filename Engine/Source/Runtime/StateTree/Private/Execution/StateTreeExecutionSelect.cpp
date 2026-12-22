@@ -249,12 +249,27 @@ bool StateTreeExecutionCore::SelectEntered(const SelectArgs& args, const WalkArg
         return true;
     case StateTreeStateSelectionBehavior::TrySelectChildrenInOrder:
         return SelectChildrenInOrder(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandom:
+        return SelectChildrenAtRandom(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility:
+        return SelectChildrenWithHighestUtility(args, inner, entered, out);
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility:
+        return SelectChildrenWeightedByUtility(args, inner, entered, out);
     case StateTreeStateSelectionBehavior::TryFollowTransitions:
         return SelectFollowTransitions(args, entered, out);
     default:
-        // 다른 선택 방식은 컴파일이 막는다(SRD18).
+        // None은 SelectWalk가 걸렀고 모르는 값은 컴파일이 막는다.
         return false;
     }
+}
+
+bool StateTreeExecutionCore::SelectChild(const SelectArgs& args, const WalkArgs& next,
+                                         StateTreeStateHandle child,
+                                         StateTreeSelectionResult& out) noexcept {
+    WalkArgs childWalk;
+    childWalk.path = Span<const StateTreeStateHandle>(&child, 1);
+    childWalk.active = next.active;
+    return SelectWalk(args, childWalk, out);
 }
 
 bool StateTreeExecutionCore::SelectChildrenInOrder(const SelectArgs& args, const WalkArgs& next,
@@ -268,11 +283,7 @@ bool StateTreeExecutionCore::SelectChildrenInOrder(const SelectArgs& args, const
 
     for (uint32 child = state.childrenBegin; child < state.childrenEnd;
          child = StateOf(StateTreeStateHandle{static_cast<uint16>(child)}).childrenEnd) {
-        const StateTreeStateHandle childHandle{static_cast<uint16>(child)};
-        WalkArgs childWalk;
-        childWalk.path = Span<const StateTreeStateHandle>(&childHandle, 1);
-        childWalk.active = next.active;
-        if (SelectWalk(args, childWalk, out)) {
+        if (SelectChild(args, next, StateTreeStateHandle{static_cast<uint16>(child)}, out)) {
             return true;
         }
     }

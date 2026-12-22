@@ -19,6 +19,7 @@ struct StateTreeCompactState {
     uint16 childrenBegin = 0;
     uint16 childrenEnd = 0;
     uint16 enterConditionsBegin = 0;
+    uint16 considerationsBegin = 0;
     uint16 transitionsBegin = 0;
     uint16 tasksBegin = 0;
     // 매개변수 자리(StateParameterData)와 그 기본값 테이블 번호다.
@@ -34,6 +35,7 @@ struct StateTreeCompactState {
     uint8 completionTasksMaskBitsOffset = 0;
     StateTreeTaskCompletionType completionTasksControl = StateTreeTaskCompletionType::Any;
     uint8 enterConditionsNum = 0;
+    uint8 considerationsNum = 0;
     uint8 transitionsNum = 0;
     uint8 tasksNum = 0;
     uint8 enabledTasksNum = 0;
@@ -72,6 +74,11 @@ struct StateTreeCompactState {
     // enter condition 평가 범위 instance 요구(byte 크기·정렬)다.
     uint32 enterConditionScopeSize = 0;
     uint32 enterConditionScopeAlignment = 1;
+    // consideration 평가 범위 instance 요구다.
+    uint32 considerationScopeSize = 0;
+    uint32 considerationScopeAlignment = 1;
+    // utility 점수에 곱하는 값이다(10.3절).
+    float weight = 1.0f;
     float customTickRate = 0.0f;
 };
 

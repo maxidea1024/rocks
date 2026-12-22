@@ -1,4 +1,5 @@
 #include "StateTreeExecutionCore.h"
+#include "StateTreeExpressionStack.h"
 #include "../StateTreeLog.h"
 
 #include <Object/RuntimeTypeOps.h>
@@ -11,9 +12,11 @@ namespace rocks {
 
 namespace {
 
-// 식 값 단계 수다. 들여쓰기 상한 + 열린 괄호 하나(UE는 편집기가 들여쓰기를 3까지 막아 +1 칸 —
-// Rocks 컴파일은 4까지 받는다).
-constexpr uint32 StateTreeExpressionLevels = StateTreeMaxExpressionIndent + 2;
+// Multiply는 컴파일이 막는다(3.7절 6).
+bool StateTreeCombineConditions(StateTreeExpressionOperand operand, bool left,
+                                bool right) noexcept {
+    return operand == StateTreeExpressionOperand::Or ? left || right : left && right;
+}
 
 } // namespace
 
@@ -45,16 +48,9 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
         return false;
     }
 
-    StateTreeExpressionOperand operands[StateTreeExpressionLevels];
-    bool values[StateTreeExpressionLevels];
-    for (uint32 level = 0; level < StateTreeExpressionLevels; ++level) {
-        operands[level] = StateTreeExpressionOperand::Copy;
-        values[level] = false;
-    }
-
     // 단락 평가가 없다 — 모든 condition을 평가한다(UE 그대로). 단 binding 소스를 읽지 못하면 목록이
     // 거짓이고 남은 condition은 평가하지 않는다(7.9절 — UE break).
-    uint32 level = 0;
+    StateTreeExpressionStack<bool> expression;
     bool forcedFalse = false;
     for (uint32 offset = 0; offset < count; ++offset) {
         const StateTreeRuntimeCondition& condition = ConditionAt(begin + offset);
@@ -76,56 +72,26 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
             value = condition.EvaluationMode() == StateTreeConditionEvaluationMode::ForcedTrue;
         }
 
-        const int32 delta = condition.DeltaIndent();
-        const uint32 open = static_cast<uint32>(delta > 0 ? delta : 0) + 1;
-        const uint32 close = static_cast<uint32>(delta < 0 ? -delta : 0) + 1;
-        operands[level] = offset == 0 ? StateTreeExpressionOperand::Copy : condition.Operand();
-        level += open;
-        if (level >= StateTreeExpressionLevels) {
-            platform::Fatal("StateTree condition expression is deeper than its indent limit");
-        }
-
-        values[level] = value;
-        for (uint32 paren = 0; paren < close; ++paren) {
-            if (level == 0) {
-                platform::Fatal("StateTree condition expression closes more than it opened");
-            }
-
-            --level;
-            switch (operands[level]) {
-            case StateTreeExpressionOperand::And:
-                values[level] = values[level] && values[level + 1];
-                break;
-            case StateTreeExpressionOperand::Or:
-                values[level] = values[level] || values[level + 1];
-                break;
-            default:
-                // Copy(Multiply는 컴파일이 막는다 — 3.7절 6).
-                values[level] = values[level + 1];
-                break;
-            }
-
-            operands[level] = StateTreeExpressionOperand::Copy;
-        }
+        expression.Push(condition.Operand(), condition.DeltaIndent(), value,
+                        StateTreeCombineConditions);
     }
 
     DestroyScopeInstances(begin, count);
-    return !forcedFalse && values[0];
+    return !forcedFalse && expression.Result();
 }
 
 bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint32& made) noexcept {
     const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
     for (made = 0; made < count; ++made) {
-        const StateTreeRuntimeCondition& condition = ConditionAt(begin + made);
-        if (condition.InstanceDataHandle().source !=
+        const StateTreeRuntimeNode& node = templ_.Node(begin + made);
+        if (node.InstanceDataHandle().source !=
             StateTreeDataSourceType::EvaluationScopeInstanceData) {
             continue;
         }
 
-        const StateTreeInstanceValue& source = templates[condition.InstanceTemplateIndex().value];
+        const StateTreeInstanceValue& source = templates[node.InstanceTemplateIndex().value];
         const RuntimeStructOps& ops = source.Type().StructOps();
-        void* memory =
-            static_cast<uint8*>(data_.evaluationScope_) + condition.EvaluationScopeOffset();
+        void* memory = static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset();
         Result<void> built = detail::ConstructValue(ops, memory, data_.allocator_);
         if (built) {
             built = ops.copy != nullptr ? ops.copy(memory, source.Data(), data_.allocator_)
@@ -137,8 +103,8 @@ bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint
 
         if (!built) {
             Log::Error(LogStateTree,
-                       "State Tree ({Asset}) condition ({Node}) instance can't be made: {Code}",
-                       templ_.AssetName(), condition.NodeName(), ErrorCodeName(built.Error()));
+                       "State Tree ({Asset}) node ({Node}) instance can't be made: {Code}",
+                       templ_.AssetName(), node.NodeName(), ErrorCodeName(built.Error()));
             return false;
         }
     }
@@ -149,16 +115,15 @@ bool StateTreeExecutionCore::MakeScopeInstances(uint32 begin, uint32 count, uint
 void StateTreeExecutionCore::DestroyScopeInstances(uint32 begin, uint32 made) noexcept {
     const Span<const StateTreeInstanceValue> templates = templ_.InstanceTemplates();
     for (uint32 offset = made; offset != 0; --offset) {
-        const StateTreeRuntimeCondition& condition = ConditionAt(begin + offset - 1);
-        if (condition.InstanceDataHandle().source !=
+        const StateTreeRuntimeNode& node = templ_.Node(begin + offset - 1);
+        if (node.InstanceDataHandle().source !=
             StateTreeDataSourceType::EvaluationScopeInstanceData) {
             continue;
         }
 
         const RuntimeStructOps& ops =
-            templates[condition.InstanceTemplateIndex().value].Type().StructOps();
-        ops.destroy(static_cast<uint8*>(data_.evaluationScope_) +
-                    condition.EvaluationScopeOffset());
+            templates[node.InstanceTemplateIndex().value].Type().StructOps();
+        ops.destroy(static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset());
     }
 }
 

@@ -66,20 +66,17 @@ StringView StateTreeUnsupportedStateType(StateTreeStateType type) noexcept {
     return "an unknown state type";
 }
 
-// SR4 전까지 받지 않는 선택 방식의 이름이다(받는 방식은 빈 글자).
+// 받지 않는 선택 방식의 이름이다(받는 방식은 빈 글자).
 StringView StateTreeUnsupportedSelection(StateTreeStateSelectionBehavior behavior) noexcept {
     switch (behavior) {
     case StateTreeStateSelectionBehavior::None:
     case StateTreeStateSelectionBehavior::TryEnterState:
     case StateTreeStateSelectionBehavior::TrySelectChildrenInOrder:
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandom:
+    case StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility:
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility:
     case StateTreeStateSelectionBehavior::TryFollowTransitions:
         return StringView();
-    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandom:
-        return "selection behavior TrySelectChildrenAtRandom";
-    case StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility:
-        return "selection behavior TrySelectChildrenWithHighestUtility";
-    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility:
-        return "selection behavior TrySelectChildrenAtRandomWeightedByUtility";
     }
 
     return "an unknown selection behavior";
@@ -167,6 +164,7 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
         &StateTreeCompiler::CreateGlobalTasks,
         &StateTreeCompiler::CreateStateTasksAndParameters,
         &StateTreeCompiler::CreateStateTransitions,
+        &StateTreeCompiler::CreateStateConsiderations,
         &StateTreeCompiler::LinkSchema,
     };
     for (const Stage stage : Stages) {

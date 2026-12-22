@@ -8,6 +8,8 @@
 #include <StateTree/StateTreeInstanceData.h>
 #include <StateTreeTestFixtures/ProbeCondition.generated.h>
 #include <StateTreeTestFixtures/ProbeCondition.h>
+#include <StateTreeTestFixtures/ProbeConsideration.generated.h>
+#include <StateTreeTestFixtures/ProbeConsideration.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.generated.h>
 #include <StateTreeTestFixtures/ProbeEvaluator.h>
 #include <StateTreeTestFixtures/ProbeTask.generated.h>
@@ -19,6 +21,7 @@
 namespace rocks::state_tree_exec_test {
 
 using state_tree_fixture::ProbeCondition;
+using state_tree_fixture::ProbeConsideration;
 using state_tree_fixture::ProbeEvaluator;
 using state_tree_fixture::ProbeStopPoint;
 using state_tree_fixture::ProbeTask;
@@ -63,6 +66,8 @@ inline StringView CallWord(TestCall call) noexcept {
         return "ReStart";
     case TestCall::ReentrantTick:
         return "ReTick";
+    case TestCall::Score:
+        return "Score";
     }
 
     return "Unknown";
@@ -172,6 +177,20 @@ struct ExecScene {
                                                                                 : ObjectHandle{};
     }
 
+    // state에 점수가 score인 probe consideration을 더한다.
+    ObjectHandle Consideration(ObjectHandle state, StringView name, float score) noexcept {
+        const ObjectHandle consideration = scene.Node<ProbeConsideration>(tree, name);
+        ProbeConsideration* data = scene.Get<ProbeConsideration>(consideration);
+        if (data == nullptr) {
+            return {};
+        }
+
+        data->log = &log;
+        data->score = score;
+        return scene.Add(state, &StateTreeState::considerations, consideration) ? consideration
+                                                                                : ObjectHandle{};
+    }
+
     // from에 target 상태로 가는 전환을 더한다.
     ObjectHandle
     Goto(ObjectHandle from, StateTreeTransitionTrigger trigger, ObjectHandle target,
@@ -259,16 +278,17 @@ struct ExecRun {
     bool ready = false;
 };
 
-// condition instance를 복사가 할당하는 형식으로 바꾼다(평가 범위 instance 만들기 실패를 낸다 —
-// payload가 비어 있지 않아 복사가 allocator를 거친다).
-inline bool MakeAllocating(ProbeCondition* condition) noexcept {
-    if (condition == nullptr) {
+// condition·consideration instance를 복사가 할당하는 형식으로 바꾼다(평가 범위 instance 만들기
+// 실패를 낸다 — payload가 비어 있지 않아 복사가 allocator를 거친다).
+template <class Node>
+bool MakeAllocating(Node* node) noexcept {
+    if (node == nullptr) {
         return false;
     }
 
-    condition->allocatingInstance = true;
+    node->allocatingInstance = true;
     for (int32 value = 1; value <= AllocatingPayloadCount; ++value) {
-        if (!condition->allocating.payload.TryPushBack(value)) {
+        if (!node->allocating.payload.TryPushBack(value)) {
             return false;
         }
     }

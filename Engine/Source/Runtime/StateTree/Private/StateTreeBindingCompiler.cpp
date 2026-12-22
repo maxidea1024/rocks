@@ -359,6 +359,7 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return Result<void>::Success();
     }
 
+    WarnOwnStateSource(info);
     if (source.object && !binding.sourceSegments.IsEmpty()) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: binding into object members is not "
@@ -424,11 +425,12 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
 
     // 3. 출력 binding(대상 첫 멤버 BindOutput — 7.6절 3).
     const bool output = HasFlag(target.location.RootFieldFlags(), FieldFlags::BindOutput);
-    if (output && IsConditionTarget()) {
+    if (output && IsEvaluationTarget()) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) {Owner}: output binding on condition is not "
-                   "supported",
-                   compiler_.AssetName(), target_.label.View());
+                   "State Tree ({Asset}) {Owner}: output binding on {Kind} is not supported",
+                   compiler_.AssetName(), target_.label.View(),
+                   TargetRole() == StateTreeCompiler::NodeRole::Consideration ? "consideration"
+                                                                              : "condition");
         compiler_.Fail(ErrorCode::Unsupported);
         return Result<void>::Success();
     }
@@ -1125,14 +1127,32 @@ Result<void> StateTreeBindingCompiler::AppendSortKeys(Side& target, PendingCopy&
     });
 }
 
-bool StateTreeBindingCompiler::IsConditionTarget() const noexcept {
-    return !target_.IsParameters() && IsConditionNode(target_.node);
+bool StateTreeBindingCompiler::IsEvaluationTarget() const noexcept {
+    return !target_.IsParameters() && IsEvaluationNode(target_.node);
 }
 
-bool StateTreeBindingCompiler::IsConditionNode(uint16 node) const noexcept {
-    const StateTreeCompiler::NodeRole role = compiler_.nodeBuilds_[node].role;
-    return role == StateTreeCompiler::NodeRole::EnterCondition ||
-           role == StateTreeCompiler::NodeRole::TransitionCondition;
+bool StateTreeBindingCompiler::IsEvaluationNode(uint16 node) const noexcept {
+    return StateTreeIsEvaluationNode(template_.nodes_[node]->Kind());
+}
+
+StateTreeCompiler::NodeRole StateTreeBindingCompiler::TargetRole() const noexcept {
+    return compiler_.nodeBuilds_[target_.node].role;
+}
+
+void StateTreeBindingCompiler::WarnOwnStateSource(const Source& source) const noexcept {
+    const bool ownState =
+        (source.kind == SourceKind::StateParameters || source.kind == SourceKind::StateEvent) &&
+        source.index == target_.state;
+    if (!ownState || target_.IsParameters() ||
+        TargetRole() != StateTreeCompiler::NodeRole::Consideration) {
+        return;
+    }
+
+    Log::Warning(LogStateTree,
+                 "State Tree ({Asset}) state ({State}) consideration ({Node}) reads {Source} of "
+                 "its own state, which is available only while the state is active",
+                 compiler_.AssetName(), compiler_.StateLabel(target_.state).View(),
+                 NodeName(target_.node), source.name.View());
 }
 
 bool StateTreeBindingCompiler::IsVisible(const Source& source) const noexcept {
@@ -1158,8 +1178,8 @@ bool StateTreeBindingCompiler::IsVisible(const Source& source) const noexcept {
 bool StateTreeBindingCompiler::IsNodeVisible(uint16 sourceNode) const noexcept {
     using Role = StateTreeCompiler::NodeRole;
     const StateTreeCompiler::NodeBuild& source = compiler_.nodeBuilds_[sourceNode];
-    // condition은 소스가 아니다(UE GetBindableStructs는 task만 모은다).
-    if (source.role == Role::EnterCondition || source.role == Role::TransitionCondition) {
+    // condition·consideration은 소스가 아니다(UE GetBindableStructs는 task만 모은다).
+    if (IsEvaluationNode(sourceNode)) {
         return false;
     }
 
@@ -1177,7 +1197,8 @@ bool StateTreeBindingCompiler::IsNodeVisible(uint16 sourceNode) const noexcept {
         return IsBelowState(source.state);
     }
 
-    // 같은 상태: [매개변수 → enter condition → task → 전환 condition] 순으로 대상을 만나면 멈춘다.
+    // 같은 상태: [매개변수·consideration → enter condition → task → 전환 condition] 순으로 대상을
+    // 만나면 멈춘다.
     if (target_.IsParameters()) {
         return false;
     }

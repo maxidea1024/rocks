@@ -11,7 +11,8 @@ namespace rocks {
 // StateTree 실행 노드 기반이다(UE FStateTreeNodeBase의 실행 몫 — Docs/Design/StateTree 3.6절,
 // SRD3). 에셋 노드의 CreateRuntimeNode가 만들고 template이 가지며 만든 뒤 const로만 부른다.
 // 리플렉션이 없는 C++ 객체다. 기반 칸(번호·id·이름·형식·handle)은 컴파일이 채운다. 직접 파생하지
-// 않고 StateTreeRuntimeTask·StateTreeRuntimeCondition·StateTreeRuntimeEvaluator에서 파생한다.
+// 않고 StateTreeRuntimeTask·StateTreeRuntimeCondition·StateTreeRuntimeEvaluator·
+// StateTreeRuntimeConsideration에서 파생한다.
 //
 // 스레드: template을 쥔 쪽이 정한다(만든 뒤 바뀌지 않는다).
 class ROCKS_STATETREE_API StateTreeRuntimeNode {
@@ -64,14 +65,21 @@ public:
         return outputBindingsBatch_;
     }
 
+    // 평가 범위 버퍼 안 instance 자리 byte offset이다(Docs/Design/StateTree 4.13절 —
+    // InstanceDataHandle이 EvaluationScopeInstanceData일 때만 뜻이 있다).
+    uint32 EvaluationScopeOffset() const noexcept {
+        return evaluationScopeOffset_;
+    }
+
 private:
     friend class StateTreeCompiler;
     friend class StateTreeBindingCompiler;
-    // 종류 기반 셋만 기반 생성자를 부른다 — Kind()와 실제 형식이 늘 맞아 컴파일러가 종류를 본
+    // 종류 기반 넷만 기반 생성자를 부른다 — Kind()와 실제 형식이 늘 맞아 컴파일러가 종류를 본
     // 뒤 그 기반으로 바꿀 수 있다.
     friend class StateTreeRuntimeTask;
     friend class StateTreeRuntimeCondition;
     friend class StateTreeRuntimeEvaluator;
+    friend class StateTreeRuntimeConsideration;
 
     explicit StateTreeRuntimeNode(StateTreeNodeKind kind) noexcept : kind_(kind) {
     }
@@ -83,6 +91,7 @@ private:
     StateTreeIndex16 instanceTemplateIndex_;
     StateTreeIndex16 bindingsBatch_;
     StateTreeIndex16 outputBindingsBatch_;
+    uint32 evaluationScopeOffset_ = 0;
     uint16 nodeIndex_ = 0;
     StateTreeNodeKind kind_;
 };

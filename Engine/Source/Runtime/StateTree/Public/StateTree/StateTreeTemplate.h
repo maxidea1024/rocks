@@ -63,7 +63,7 @@ public:
     }
 
     // 실행 노드 수와 번호 index의 노드다(번호 순: evaluator → 전역 task → 상태 task → 상태마다
-    // enter condition·전환 condition). index가 범위 밖이면 Fatal이다.
+    // enter condition·전환 condition → 상태마다 consideration). index가 범위 밖이면 Fatal이다.
     usize NodeCount() const noexcept {
         return nodes_.Size();
     }
@@ -137,7 +137,8 @@ public:
         return cachedRequestGlobalTickOnlyOnEvents_;
     }
 
-    // 모든 condition 목록의 평가 범위 요구 최대(byte 크기·정렬 — Start가 버퍼를 이만큼 만든다).
+    // 모든 condition·consideration 목록의 평가 범위 요구 최대(byte 크기·정렬 — Start가 버퍼를
+    // 이만큼 만든다).
     uint32 MaxEvaluationScopeSize() const noexcept {
         return maxEvaluationScopeSize_;
     }

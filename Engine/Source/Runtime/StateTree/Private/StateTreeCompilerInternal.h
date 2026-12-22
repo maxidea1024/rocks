@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -46,6 +47,10 @@ private:
 
     // 편집 부모가 없는 상태(맨 위)의 editorParent 값이다.
     static constexpr uint16 NoEditorParent = StateTreeStateHandle::InvalidIndex;
+
+    // 상태 하나의 enter condition·전환·consideration, 전환 하나의 condition 수 상한이다(uint8 범위
+    // 칸).
+    static constexpr usize MaxListItems = NumericLimits<uint8>::Max();
 
     // 빌린 에셋 하위 객체다. object는 borrow가 사는 동안만 쓴다.
     template <class T>
@@ -94,7 +99,8 @@ private:
         GlobalTask,
         StateTask,
         EnterCondition,
-        TransitionCondition
+        TransitionCondition,
+        Consideration
     };
 
     // 노드 하나의 자리다(template nodes_와 같은 번호). state는 상태 노드의 상태 번호(전역 노드는
@@ -112,6 +118,36 @@ private:
         uint8 enabledCount = 0;
 
         void Add(const StateTreeTask& task) noexcept;
+    };
+
+    // 식 목록의 들여쓰기를 이어 적는다: 항의 DeltaIndent는 다음 항과의 차이이고 마지막 항은 0까지
+    // 닫는다.
+    struct ExpressionIndents {
+        int8* previous = nullptr;
+        int32 previousIndent = 0;
+
+        // 첫 항은 0, 나머지는 상한으로 자른 편집 값이다.
+        static int32 Clamp(bool first, uint8 indent) noexcept {
+            const uint32 clamped =
+                indent < StateTreeMaxExpressionIndent ? indent : StateTreeMaxExpressionIndent;
+            return first ? 0 : static_cast<int32>(clamped);
+        }
+
+        void Add(int8& deltaIndent, int32 indent) noexcept {
+            Link(indent);
+            previous = &deltaIndent;
+            previousIndent = indent;
+        }
+
+        void Close() noexcept {
+            Link(0);
+        }
+
+        void Link(int32 indent) noexcept {
+            if (previous != nullptr) {
+                *previous = static_cast<int8>(indent - previousIndent);
+            }
+        }
     };
 
     // 0단계(SR2a — 6.2·6.3절): 스키마 열기와 문맥 data 번호.
@@ -191,6 +227,13 @@ private:
     uint16 NextSelectableSibling(uint16 stateIndex) const noexcept;
     uint16 EditorRoot(uint16 stateIndex) const noexcept;
 
+    // 6b단계(SR4a — 10.5절): 상태의 weight와 consideration 식.
+    Result<void> CreateStateConsiderations() noexcept;
+    Result<void> CreateConsiderations(uint16 stateIndex) noexcept;
+    void SetStateWeight(uint16 stateIndex) noexcept;
+    // 부모가 utility로 자식을 고르지 않는데 consideration이 있으면 Warning이다.
+    void CheckConsiderationsUsed(uint16 stateIndex) const noexcept;
+
     // 7단계: 노드 하나. 데이터 오류(로그·Fail 뒤)는 null 성공이다.
     Result<StateTreeRuntimeNode*> CreateNode(ObjectHandle handle, const StateTreeNode& node,
                                              StateTreeNodeKind kind,
@@ -210,7 +253,7 @@ private:
     // 9단계(SR1b): 상태 이름·실행 마커·평가 범위 배치(UE UpdateRuntimeFlags — 4.13절).
     Result<void> FinishRuntimeData() noexcept;
     Result<void> AppendStateName(uint16 stateIndex) noexcept;
-    // condition 목록의 평가 범위 instance를 배치하고 요구(크기·정렬)를 돌려준다.
+    // condition·consideration 목록의 평가 범위 instance를 배치하고 요구(크기·정렬)를 돌려준다.
     Result<void> LayoutEvaluationScope(uint16 begin, uint8 count, uint32& size,
                                        uint32& alignment) noexcept;
 

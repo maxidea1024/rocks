@@ -112,10 +112,11 @@ void StateTreeExecutionCore::RequestTransitionFromContext(
         return;
     }
 
-    // 5.4절 2: 판정 함수 안. condition 콜백 안이면 평가 범위 버퍼가 잡혀 있다(SRD37).
+    // 5.4절 2: 판정 함수 안. condition·consideration 콜백 안이면 평가 범위 버퍼가 잡혀 있다(SRD37).
     if (data_.evaluationScopeInUse_) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) can't request a transition while conditions are evaluated",
+                   "State Tree ({Asset}) can't request a transition while conditions or "
+                   "considerations are evaluated",
                    templ_.AssetName());
         return;
     }

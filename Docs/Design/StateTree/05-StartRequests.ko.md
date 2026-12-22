@@ -95,7 +95,7 @@ SR1c는 3.1절 테이블의 SR1c 줄이다. 4장 실행기 위에 다음을 더�
 **처리 순서**(UE 2176–2239):
 1. template이 없으면 Warning(4.5절 1) 뒤 끝.
 2. **바로 처리**(전환 판정 중 — UE `bAllowDirectTransitions`): 실행 핵심이 판정 함수(4.11절 1–7) 전체 동안 바로 처리 마커를 둔다(UE `FAllowDirectTransitionsScope` 5748 — 처리기·상태 전환 condition·선택 enter condition·완료 전환·뿌리 되돌림 모두 안이다).
-   - 평가 범위 버퍼가 쓰이는 중(condition 콜백 안 — 목록이 비어 있지 않으면 평가 동안 늘 잡힌다)이면 Error `State Tree ({Asset}) can't request a transition while conditions are evaluated` 뒤 무시한다(SRD37).
+   - 평가 범위 버퍼가 쓰이는 중(condition·consideration 콜백 안 — 목록이 비어 있지 않으면 평가 동안 늘 잡힌다)이면 Error `State Tree ({Asset}) can't request a transition while conditions or considerations are evaluated` 뒤 무시한다(SRD37).
    - 아니면 Debug `Request transition to '{Target}' at priority {Priority}` 뒤 4.11절 5의 요청을 한다. 소스 = 지금 상태(5.6절)의 활성 id(`IdOfReverse`)다. 지금 상태가 없으면(전역 task) 전역 처리기와 같이 frame 뿌리까지다(UE `SelectState` 6708–6725). fallback은 인자 값, 변화 규칙은 Default다(UE 2200 `FTransitionArguments{Priority, Fallback}`).
    - 바로 처리 요청은 판정 안의 다른 요청과 같은 우선순위 규칙을 따른다. 뒤 처리기의 더 높은 우선순위 전환이 덮어쓴다.
 3. **대기열**(판정 밖):

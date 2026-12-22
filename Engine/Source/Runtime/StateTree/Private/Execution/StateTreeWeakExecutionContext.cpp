@@ -76,8 +76,8 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
         return false;
     }
 
-    // condition은 들어가기를 받지 않는다.
-    if (data.Template()->Node(node_.value).Kind() == StateTreeNodeKind::Condition) {
+    // condition·consideration은 들어가기를 받지 않는다.
+    if (StateTreeIsEvaluationNode(data.Template()->Node(node_.value).Kind())) {
         return true;
     }
 

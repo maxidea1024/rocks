@@ -8,6 +8,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeConsideration.h>
 #include <StateTree/StateTreeEventDesc.h>
 #include <StateTree/StateTreeTask.h>
 #include <StateTree/StateTreeTransition.h>
@@ -29,8 +30,8 @@ class ROCKS_STATETREE_API StateTreeState final : public Object {
 
 public:
     explicit StateTreeState(Allocator& allocator) noexcept
-        : enterConditions(allocator), tasks(allocator), transitions(allocator),
-          children(allocator) {
+        : considerations(allocator), enterConditions(allocator), tasks(allocator),
+          transitions(allocator), children(allocator) {
     }
 
     // 상태 id다(UE ID — 전환 대상·이름 표·기록 전환). 에셋 안에서 비지 않고 겹치지 않아야 한다.
@@ -73,6 +74,12 @@ public:
     // 그 event의 서술이다(UE RequiredEventToEnter). 이 상태와 자손 상태의 노드는
     // StateTreeEventSourceId(id)를 binding 소스로 하여 받은 event를 읽는다.
     ROCKS_PROPERTY(Edit, Category = "State") StateTreeEventDesc requiredEventToEnter;
+    // 부모가 utility로 자식을 고를 때 considerations 식의 결과에 곱하는 값이다(UE Weight). 0
+    // 이상이어야 한다.
+    ROCKS_PROPERTY(Edit, Category = "State") float weight = 1.0f;
+    // 이 상태의 utility 점수를 정하는 노드들이다(UE Considerations — 목록 순 식). 비면 점수가
+    // 0이다. 부모의 선택 방식이 utility일 때만 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeConsideration> considerations;
     // 들어갈 때 검사하는 condition이다(UE EnterConditions — 목록 순 식).
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeCondition> enterConditions;
     // 상태 task다(UE Tasks).

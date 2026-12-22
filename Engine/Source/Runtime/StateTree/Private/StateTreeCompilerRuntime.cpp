@@ -5,10 +5,10 @@
 #include <Core/Math/MathUtility.h>
 #include <Object/RuntimeTypeOps.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
-#include <StateTree/Runtime/StateTreeRuntimeCondition.h>
+#include <StateTree/Runtime/StateTreeRuntimeNode.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
-// StateTree 컴파일 마지막 단계다: 상태 이름, 실행 마커, condition 평가 범위 배치(UE
+// StateTree 컴파일 마지막 단계다: 상태 이름, 실행 마커, 평가 범위 배치(UE
 // UpdateRuntimeFlags — Docs/Design/StateTree 4.13절·4.15절).
 namespace rocks {
 
@@ -92,11 +92,18 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
     template_->hasGlobalTickTasksOnlyOnEvents_ = globalFlags.hasTickTasksOnlyOnEvents;
     template_->cachedRequestGlobalTickOnlyOnEvents_ = globalFlags.cachedRequestTickOnlyOnEvents;
 
-    // condition 목록마다 평가 범위 배치.
+    // condition·consideration 목록마다 평가 범위 배치.
     for (StateTreeCompactState& state : template_->states_.View()) {
         auto laid = LayoutEvaluationScope(state.enterConditionsBegin, state.enterConditionsNum,
                                           state.enterConditionScopeSize,
                                           state.enterConditionScopeAlignment);
+        if (!laid) {
+            return laid;
+        }
+
+        laid =
+            LayoutEvaluationScope(state.considerationsBegin, state.considerationsNum,
+                                  state.considerationScopeSize, state.considerationScopeAlignment);
         if (!laid) {
             return laid;
         }
@@ -176,25 +183,22 @@ Result<void> StateTreeCompiler::LayoutEvaluationScope(uint16 begin, uint8 count,
     uint64 cursor = 0;
     uint32 largest = 1;
     for (uint32 offset = 0; offset < count; ++offset) {
-        auto& condition =
-            static_cast<StateTreeRuntimeCondition&>(*template_->nodes_[begin + offset]);
-        if (condition.InstanceDataHandle().source !=
+        StateTreeRuntimeNode& node = *template_->nodes_[begin + offset];
+        if (node.InstanceDataHandle().source !=
             StateTreeDataSourceType::EvaluationScopeInstanceData) {
             continue;
         }
 
         const RuntimeStructOps& ops =
-            template_->instanceTemplates_[condition.InstanceTemplateIndex().value]
-                .Type()
-                .StructOps();
+            template_->instanceTemplates_[node.InstanceTemplateIndex().value].Type().StructOps();
         const uint64 align = ops.alignment;
         cursor = (cursor + align - 1) / align * align;
-        condition.evaluationScopeOffset_ = static_cast<uint32>(cursor);
+        node.evaluationScopeOffset_ = static_cast<uint32>(cursor);
         cursor += ops.size;
         if (cursor > NumericLimits<uint32>::Max()) {
             Log::Error(LogStateTree,
-                       "State Tree ({Asset}) condition ({Node}) evaluation scope is too large",
-                       AssetName(), NodeNameView(condition.nodeIndex_));
+                       "State Tree ({Asset}) node ({Node}) evaluation scope is too large",
+                       AssetName(), NodeNameView(node.nodeIndex_));
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 

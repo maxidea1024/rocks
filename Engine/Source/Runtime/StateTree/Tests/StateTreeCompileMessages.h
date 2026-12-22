@@ -73,6 +73,20 @@ inline constexpr const char* CopyOperandTemplate =
     "State Tree ({Asset}) condition ({Node}) uses the Copy operand";
 inline constexpr const char* MultiplyOperandTemplate =
     "State Tree ({Asset}) condition ({Node}) uses the Multiply operand";
+inline constexpr const char* ConsiderationCopyTemplate =
+    "State Tree ({Asset}) consideration ({Node}) uses the Copy operand";
+inline constexpr const char* MissingConsiderationTemplate =
+    "State Tree ({Asset}) state ({State}) has a missing consideration";
+inline constexpr const char* ConsiderationsLimitTemplate =
+    "State Tree ({Asset}) state ({State}) has more than {Limit} considerations";
+inline constexpr const char* ConsiderationsUnusedTemplate =
+    "State Tree ({Asset}) state ({State}): considerations have no effect because the parent does "
+    "not select children by utility";
+inline constexpr const char* WeightTemplate =
+    "State Tree ({Asset}) state ({State}): weight {Value} has to be finite and not negative";
+inline constexpr const char* OwnStateSourceTemplate =
+    "State Tree ({Asset}) state ({State}) consideration ({Node}) reads {Source} of its own state, "
+    "which is available only while the state is active";
 inline constexpr const char* NodeNameUnreadableTemplate =
     "State Tree ({Asset}) node name can't be read ({Code})";
 
@@ -144,8 +158,8 @@ inline constexpr const char* SourceNotUpdatedTemplate =
 inline constexpr const char* ObjectMembersTemplate =
     "State Tree ({Asset}) {Owner}: binding into object members is not supported yet "
     "({Source})";
-inline constexpr const char* OutputOnConditionTemplate =
-    "State Tree ({Asset}) {Owner}: output binding on condition is not supported";
+inline constexpr const char* OutputOnEvaluationTemplate =
+    "State Tree ({Asset}) {Owner}: output binding on {Kind} is not supported";
 inline constexpr const char* OutputToObjectTemplate =
     "State Tree ({Asset}) {Owner}: output property {Target} cannot be bound to object "
     "{Source}";

@@ -25,7 +25,7 @@ SR2b를 셋으로 나눈다(SRD47). 단계마다 구현 → 리뷰 → 커밋·p
 SR2b 밖(다른 단계가 같은 틀 위에 더한다):
 - 상태·전역 매개변수 소스와 대상, `BindParameter` 용도, property ref·struct ref는 SR2c(8장)다. 묶음(`PropertyBag`) 멤버 값 자리도 SR2c가 런타임 struct 배치 위에 더한다.
 - event 소스(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), delegate dispatcher·listener binding은 SR3c다.
-- property function·consideration 대상·연결 frame 소스(`SubtreeParameterData`)는 SR4다. 묶음의 property function 범위 칸은 SR4가 채운다.
+- consideration 대상은 SR4a(10.5절)다. property function·연결 frame 소스(`SubtreeParameterData`)는 SR4다. 묶음의 property function 범위 칸은 SR4가 채운다.
 - `FStateTreeAnyEnum`(enum 무관 binding)은 그것을 쓰는 표준 condition과 함께 SR5다.
 - 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6이다(SRD55). SR2b는 객체 통째 소스만 받는다.
 
@@ -141,7 +141,7 @@ binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 0. InstancedStruct 단계 형식은 값이 있으면 값에서 채운다(UE `UpdateSegmentsFromValue` — 소스·대상 모두): 노드(소스·대상)는 그 노드의 instance 기본값을 경로대로 따라가 InstancedStruct에 지금 담긴 형식을 쓰고(비었으면 Error `... failed to resolve binding path {Path}: InstancedEmpty`), 저장된 `instancedType`은 쓰지 않는다. 값이 없는 문맥 data 소스는 저장된 형식을 쓴다. 실행 중 instance 값이 다른 형식을 담으면 7.9절의 실행 중 실패다.
 1. 대상 경로를 대상 instance 형식에 `ResolveValueLocation`으로 푼다. 빈 대상 경로는 Error `... target struct can not be bound directly`(UE 같은 뜻)다. 실패는 Error `... failed to resolve binding path {Path}: {Reason}`다(`{Path}`는 필드 도구 이름 경로 — `FormatPropertyPath`와 같은 모양).
 2. 소스 경로를 소스 형식에 푼다. 소스가 객체 형식(Context 클래스·interface)이면 경로가 비어야 한다(아니면 Error `... binding into object members is not supported yet` — SRD55).
-3. 출력 binding이면(대상 첫 멤버가 `BindOutput`) 복사 방향을 뒤집어 호환을 본다(UE `bCopyFromTargetToSource`). 출력 binding의 소스는 struct 소스여야 한다(객체 소스면 Error — 쓸 자리가 없다). condition 대상의 출력 binding은 Error `... node ({Node}): output binding on condition is not supported`다(UE는 묶음을 만들지만 실행하지 않는다 — `STE/Private/StateTreeCompiler.cpp:1914`. 돌지 않는 binding을 조용히 두지 않는다).
+3. 출력 binding이면(대상 첫 멤버가 `BindOutput`) 복사 방향을 뒤집어 호환을 본다(UE `bCopyFromTargetToSource`). 출력 binding의 소스는 struct 소스여야 한다(객체 소스면 Error — 쓸 자리가 없다). condition·consideration 대상의 출력 binding은 Error `... node ({Node}): output binding on {Kind} is not supported`다(UE는 묶음을 만들지만 실행하지 않는다 — `STE/Private/StateTreeCompiler.cpp:1914`. 돌지 않는 binding을 조용히 두지 않는다).
 4. 호환과 복사 종류(7.7절)를 정한다. 안 되면 Error `... cannot copy properties between {Source} and {Target}, properties are incompatible`(UE 문구)다. 복사가 값 연산 copy를 쓰는데 끝 값이 `CanCopy()` 거짓이면(강한 참조·Registry 컨테이너 — 쓰기 barrier를 우회하므로 소스·대상 모두 금지) Error `... property {Path} can't be copied`다.
 5. 대상 끝 값의 유효 플래그가 ReadOnly여도 막지 않는다(UE도 binding은 편집 가능 여부와 무관하다).
 

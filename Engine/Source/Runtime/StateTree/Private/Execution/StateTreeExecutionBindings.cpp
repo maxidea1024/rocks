@@ -6,7 +6,6 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/ValueLocation.h>
 #include <Platform/Fatal.h>
-#include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
@@ -82,9 +81,9 @@ bool StateTreeExecutionCore::CopyCurrentBindings(StateTreeIndex16 batch) noexcep
         return true;
     }
 
-    // 평가가 끝난 condition에는 복사할 instance가 없다.
+    // 평가가 끝난 condition·consideration에는 복사할 instance가 없다.
     const StateTreeRuntimeNode& node = *context_.currentNode_;
-    if (context_.afterEvaluation_ && node.Kind() == StateTreeNodeKind::Condition) {
+    if (context_.afterEvaluation_ && StateTreeIsEvaluationNode(node.Kind())) {
         return false;
     }
 
@@ -252,11 +251,8 @@ void* StateTreeExecutionCore::BindingTarget(const StateTreeRuntimeNode& node) no
     void* memory = nullptr;
     if (handle.source == StateTreeDataSourceType::EvaluationScopeInstanceData) {
         // 평가 범위 instance는 그 목록을 평가하는 동안만 산다(부르는 쪽이 만든 뒤 부른다).
-        const StateTreeRuntimeCondition& condition =
-            static_cast<const StateTreeRuntimeCondition&>(node);
         if (data_.evaluationScope_ != nullptr) {
-            memory =
-                static_cast<uint8*>(data_.evaluationScope_) + condition.EvaluationScopeOffset();
+            memory = static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset();
         }
     } else {
         const StateTreeInstanceValue* slot = data_.Slot(handle);

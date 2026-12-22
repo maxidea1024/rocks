@@ -16,6 +16,7 @@
 #include <StateTree/StateTreeCompactParameters.generated.h>
 #include <StateTree/StateTreeCompiler.h>
 #include <StateTree/StateTreeCondition.generated.h>
+#include <StateTree/StateTreeConsideration.generated.h>
 #include <StateTree/StateTreeEvaluator.generated.h>
 #include <StateTree/StateTreeModule.h>
 #include <StateTree/StateTreeNode.generated.h>

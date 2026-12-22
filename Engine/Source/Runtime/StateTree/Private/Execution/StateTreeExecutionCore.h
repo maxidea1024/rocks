@@ -28,13 +28,14 @@ namespace rocks {
 inline constexpr uint32 StateTreeMaxFollowDepth = 16;
 
 class StateTreeRuntimeCondition;
+class StateTreeRuntimeConsideration;
 class StateTreeRuntimeEvaluator;
 class StateTreeRuntimeTask;
 
 // 실행기 본체다(UE FStateTreeExecutionContext의 실행 몫 — Docs/Design/StateTree 4장). 공개 문맥
 // 호출 하나(Start·Stop·Tick)가 만들고 버린다. 실행 상태는 instance data에만 있고 이 객체는 한
-// 호출 안의 전환 요청만 가진다. 구현은 기능별 파일이다(Core·Select·EnterExit·TickTasks·
-// Transitions·Conditions·Events·Delays·Delegates).
+// 호출 안의 전환 요청만 가진다. 구현은 기능별 파일이다(Core·Select·Utility·EnterExit·
+// TickTasks·Transitions·Conditions·Events·Delays·Delegates).
 class StateTreeExecutionCore {
 public:
     // context의 data가 template을 가진 뒤에만 만든다.
@@ -190,6 +191,27 @@ private:
         StateTreeInstanceData& data_;
     };
 
+    // 선택 하나가 instance data의 후보 배열에 쌓은 몫이다. 나갈 때 쌓기 전 길이로 되돌린다. 안쪽
+    // 선택은 이 뒤에 쌓고 스스로 되돌리므로 걷기 뒤에도 이 몫은 그대로다(10.4절). 구현은
+    // StateTreeExecutionUtility.cpp다.
+    class CandidateScope {
+    public:
+        explicit CandidateScope(Array<StateTreeSelectionCandidate>& candidates) noexcept;
+        ~CandidateScope() noexcept;
+
+        CandidateScope(const CandidateScope&) = delete;
+        CandidateScope& operator=(const CandidateScope&) = delete;
+
+        uint32 Count() const noexcept;
+        float ScoreAt(uint32 index) const noexcept;
+        // 후보를 빼고 그 상태를 준다. 남은 후보의 순서는 그대로다.
+        StateTreeStateHandle Take(uint32 index) noexcept;
+
+    private:
+        Array<StateTreeSelectionCandidate>& candidates_;
+        usize begin_;
+    };
+
     // ---- StateTreeExecutionCore.cpp
     // 노드 콜백을 부른다(지금 노드·지금 상태 마커를 두고 되돌린다 — UE FNodeInstanceDataScope·
     // FCurrentlyProcessedStateScope, 5.6절). 전역 노드는 state가 무효다.
@@ -233,6 +255,7 @@ private:
     const StateTreeCompactState& StateOf(StateTreeStateHandle state) const noexcept;
     const StateTreeRuntimeTask& TaskAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeCondition& ConditionAt(uint32 nodeIndex) const noexcept;
+    const StateTreeRuntimeConsideration& ConsiderationAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeEvaluator& EvaluatorAt(uint32 nodeIndex) const noexcept;
     // 노드 번호가 들어가기를 받았는지다(activeNodeIndex 이하 — 4.10절 2).
     bool HasEntered(uint32 nodeIndex) const noexcept;
@@ -270,6 +293,9 @@ private:
     // 경로·활성이고 소스가 없다. 실패하면 부른 쪽이 out을 되돌린다.
     bool SelectEntered(const SelectArgs& args, const WalkArgs& inner, StateTreeStateHandle entered,
                        StateTreeSelectionResult& out) noexcept;
+    // next(이 상태 다음 경로·활성)에서 자식 하나를 걷는다.
+    bool SelectChild(const SelectArgs& args, const WalkArgs& next, StateTreeStateHandle child,
+                     StateTreeSelectionResult& out) noexcept;
     bool SelectChildrenInOrder(const SelectArgs& args, const WalkArgs& next,
                                StateTreeStateHandle parent, StateTreeSelectionResult& out) noexcept;
     bool SelectFollowTransitions(const SelectArgs& args, StateTreeStateHandle state,
@@ -278,6 +304,24 @@ private:
     bool FollowTransition(const StateTreeCompactTransition& transition,
                           const StateTreeSharedEvent& event,
                           StateTreeSelectionResult& out) noexcept;
+
+    // ---- StateTreeExecutionUtility.cpp (10.3·10.4절 — 자식이 없으면 부모를 고른다)
+    bool SelectChildrenAtRandom(const SelectArgs& args, const WalkArgs& next,
+                                StateTreeStateHandle parent,
+                                StateTreeSelectionResult& out) noexcept;
+    bool SelectChildrenWithHighestUtility(const SelectArgs& args, const WalkArgs& next,
+                                          StateTreeStateHandle parent,
+                                          StateTreeSelectionResult& out) noexcept;
+    bool SelectChildrenWeightedByUtility(const SelectArgs& args, const WalkArgs& next,
+                                         StateTreeStateHandle parent,
+                                         StateTreeSelectionResult& out) noexcept;
+    // 상태의 점수다(weight × considerations 식, 없으면 0). 거짓은 평가 범위 instance 만들기
+    // 실패다(Error·requestedStop 뒤).
+    bool EvaluateUtility(StateTreeStateHandle handle, float& score) noexcept;
+    // 거짓은 할당 실패다(Error·requestedStop 뒤).
+    bool AddCandidate(StateTreeStateHandle child, float score) noexcept;
+    // parent의 모든 자식을 점수와 함께 더한다(positiveOnly면 0점은 뺀다). 거짓은 위와 같다.
+    bool AddScoredCandidates(StateTreeStateHandle parent, bool positiveOnly) noexcept;
 
     // ---- StateTreeExecutionEnterExit.cpp (4.9·4.10절 1·2)
     StateTreeRunStatus EnterState(const StateTreeSelectionResult& selection,

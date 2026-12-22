@@ -17,7 +17,7 @@ constexpr usize StateTreeBroadcastLists = 2;
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
     : allocator_(allocator), events_(allocator), delayedTransitions_(allocator),
       listeners_(allocator), scheduledTickRequests_(allocator), broadcasts_(allocator),
-      globals_(allocator), slots_(allocator) {
+      globals_(allocator), slots_(allocator), selectionCandidates_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {

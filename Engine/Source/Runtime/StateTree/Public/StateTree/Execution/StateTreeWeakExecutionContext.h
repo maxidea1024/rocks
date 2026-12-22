@@ -57,9 +57,10 @@ public:
     // 부르고 참이다. 무효면 부르지 않고 거짓이다. 노드 콜백 안에서 할 수 있는 일을 할 수 있다.
     // 다른 점: 문맥 data는 비어 있고 외부 data는 읽을 수 없으며(Fatal), Start·Tick은 거부하고,
     // Stop은 다음 Tick(갱신 중이면 그 갱신의 끝)이 처리한다. TriggerTransitions 안에서 부른
-    // Run의 전환 요청도 바로 판정하지 않고 다음 판정이 본다. condition에서 만들었으면 그 instance는
-    // 이미 없다(InstanceDataOf가 nullptr). 받은 문맥은 call이 끝날 때까지만 쓰고, call 안에서
-    // instance data를 Reset하거나 없애지 않는다.
+    // Run의 전환 요청도 바로 판정하지 않고 다음 판정이 본다. condition·consideration에서
+    // 만들었으면 그 instance는 이미 없다(InstanceDataOf가 nullptr). 자식을 고르려고 점수를 매기는
+    // consideration은 그 상태가 이미 활성일 때만 유효한 문맥을 만든다(10.3절). 받은 문맥은 call이
+    // 끝날 때까지만 쓰고, call 안에서 instance data를 Reset하거나 없애지 않는다.
     template <class Call>
     bool Run(Call&& call) const noexcept {
         using Target = RemoveReferenceT<Call>;

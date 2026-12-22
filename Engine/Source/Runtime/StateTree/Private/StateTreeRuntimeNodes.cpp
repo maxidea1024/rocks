@@ -1,12 +1,14 @@
+#include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
+#include <StateTree/Runtime/StateTreeRuntimeConsideration.h>
 #include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 #include <StateTree/StateTreeBuildContext.h>
 
 // 실행 노드 기반의 UE 기본 구현이다(Docs/Design/StateTree 3.6절): task EnterState·Tick은 Running,
-// condition TestCondition은 거짓, 나머지는 아무것도 하지 않는다. 실행 문맥 인자는
-// Docs/Design/StateTree 4.2절이다.
+// condition TestCondition은 거짓, consideration Score는 0, 나머지는 아무것도 하지 않는다. 실행 문맥
+// 인자는 Docs/Design/StateTree 4.2절이다.
 namespace rocks {
 
 StateTreeRuntimeNode::~StateTreeRuntimeNode() noexcept = default;
@@ -73,6 +75,27 @@ void StateTreeRuntimeCondition::StateCompleted(
     static_cast<void>(context);
     static_cast<void>(completionStatus);
     static_cast<void>(completedActiveStates);
+}
+
+StateTreeRuntimeConsideration::~StateTreeRuntimeConsideration() noexcept = default;
+
+float StateTreeRuntimeConsideration::NormalizedScore(
+    StateTreeExecutionContext& context) const noexcept {
+    const float score = Score(context);
+    if (math::IsNaN(score)) {
+        return score;
+    }
+
+    if (score < 0.0f) {
+        return 0.0f;
+    }
+
+    return score > 1.0f ? 1.0f : score;
+}
+
+float StateTreeRuntimeConsideration::Score(StateTreeExecutionContext& context) const noexcept {
+    static_cast<void>(context);
+    return 0.0f;
 }
 
 StateTreeRuntimeEvaluator::~StateTreeRuntimeEvaluator() noexcept = default;

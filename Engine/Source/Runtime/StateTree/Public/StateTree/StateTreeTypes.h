@@ -12,7 +12,7 @@ namespace rocks {
 // 이상인 상태는 컴파일 Error다.
 inline constexpr uint32 StateTreeMaxActiveStates = 8;
 
-// condition 식 들여쓰기 상한이다(UE UE::StateTree::MaxExpressionIndent).
+// condition·consideration 식 들여쓰기 상한이다(UE UE::StateTree::MaxExpressionIndent).
 inline constexpr uint32 StateTreeMaxExpressionIndent = 4;
 
 // 한 완료 묶음(전역 task 또는 상태 하나)의 task 수 상한이다(UE
@@ -48,8 +48,8 @@ enum class StateTreeStateType : uint8 {
     Subtree
 };
 
-// 자식 선택 방식이다(UE EStateTreeStateSelectionBehavior). Random·Utility 셋은 SR4 전까지 컴파일
-// Unsupported다.
+// 자식 선택 방식이다(UE EStateTreeStateSelectionBehavior). Utility 둘은 자식의 점수(weight ×
+// considerations 식)로 고른다(Docs/Design/StateTree 10.4절).
 ROCKS_ENUM()
 enum class StateTreeStateSelectionBehavior : uint8 {
     None,
@@ -122,8 +122,9 @@ enum class StateTreeTransitionPriority : uint8 {
     Critical
 };
 
-// condition 식 연산이다(UE EStateTreeExpressionOperand). Copy는 컴파일이 첫 항에만 쓰고 편집
-// 값으로는 받지 않는다. Multiply는 consideration 전용이라 condition에서 컴파일 Error다.
+// condition·consideration 식 연산이다(UE EStateTreeExpressionOperand). Copy는 컴파일이 첫 항에만
+// 쓰고 편집 값으로는 받지 않는다. consideration에서 And는 작은 값, Or는 큰 값, Multiply는 곱이다.
+// Multiply는 consideration 전용이라 condition에서 컴파일 Error다.
 ROCKS_ENUM()
 enum class StateTreeExpressionOperand : uint8 {
     Copy,
@@ -174,8 +175,15 @@ enum class StateTreeFinishTaskType : uint8 {
 enum class StateTreeNodeKind : uint8 {
     Task,
     Condition,
-    Evaluator
+    Evaluator,
+    Consideration
 };
+
+// 상태에 들어가기를 받지 않고 고르는 동안 평가만 하는 노드인지다. 이 노드의 instance는 목록 하나를
+// 평가하는 동안만 산다.
+constexpr bool StateTreeIsEvaluationNode(StateTreeNodeKind kind) noexcept {
+    return kind == StateTreeNodeKind::Condition || kind == StateTreeNodeKind::Consideration;
+}
 
 // 상태 handle이다(UE FStateTreeStateHandle — template 상태 배열 번호와 특별 값).
 //
@@ -260,7 +268,7 @@ enum class StateTreeDataSourceType : uint8 {
     StateParameterData,
     // 전역 매개변수 묶음이다(번호 없음 — instance data의 GlobalParameters).
     GlobalParameterData,
-    // condition이 평가하는 동안만 사는 자리다.
+    // condition·consideration이 평가하는 동안만 사는 자리다.
     EvaluationScopeInstanceData,
     // 스키마가 정한 문맥 data다(6.3절 — 실행 문맥이 받은 view).
     ContextData,

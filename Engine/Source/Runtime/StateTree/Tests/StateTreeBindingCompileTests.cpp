@@ -299,7 +299,7 @@ TEST(StateTreeBinding_CompileOutputs) {
     auto conditionBuilt = scene.Build(conditionTree);
     REQUIRE(!conditionBuilt);
     CHECK(conditionBuilt.Error() == ErrorCode::Unsupported);
-    CHECK(logs.Count(LogLevel::Error, state_tree_test::OutputOnConditionTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Error, state_tree_test::OutputOnEvaluationTemplate) == 1);
     CHECK(logs.Count(LogLevel::Error, state_tree_test::InputExpectedTemplate) == 1);
 }
 

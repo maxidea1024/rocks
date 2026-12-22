@@ -202,7 +202,7 @@ UE 5.8 원본: `StateTreeExecutionContext.cpp`의 `CleanState`(`:226`), `Start`(
 
 - `StateTreeStartParameters::randomSeed`(`Optional<uint64>`)로 받아 `StateTreeExecutionState::random`(`RandomStream`)을 Start마다 새로 시작한다. 같은 seed·같은 입력이면 같은 결과다.
 - 주지 않으면 고정 상수 `StateTreeDefaultRandomSeed`다. UE는 시각(`FPlatformTime::Cycles()`)을 쓴다(SRD66). 여러 instance가 서로 다르게 움직이려면 부르는 쪽이 seed를 준다. SR6의 `StateTreeComponent`가 액터의 안정 id에서 만들어 준다.
-- 쓰는 곳은 지금 지연뿐이고 SR4의 무작위 선택이 같은 stream을 쓴다.
+- 쓰는 곳은 지연과 SR4a의 무작위 선택(10.4절)이다.
 
 **시험**
 

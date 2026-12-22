@@ -158,7 +158,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | SR1 | `StateTree` 모듈 골격과 실행 핵심:<br>에셋·상태·전환·노드 기반(condition 식 — 연산자·들여쓰기·평가 방식 포함), 컴파일(계층·task·enter condition·전환 condition·전환 켜기 — binding 없이, 결정적), instance data, Start(시작 인자 중 태그 시작 상태 — `RandomSeed`는 SR3, SRD35)·Tick·나눠 부르는 Tick·Stop, 판정 반복 5;<br>선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions);<br>전환(완료·성공·실패·tick 전환, 대상 종류 전부, 우선순위);<br>task 완료 방식, evaluator·전역 task, 상태 변화 Changed·Sustained, `RequestTransition`·`FinishTask`.<br>세부 착수 때 다시 나눈다 | — |
 | SR2 | 데이터 연결: 문맥 data·스키마, 외부 data·linker, property binding(복사 묶음·출력 binding·형 변환 규칙), 전역·상태 매개변수, property ref | SR0b(묶음 저장), SR1 |
 | SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연과 시작 인자 `RandomSeed`(실행 난수 stream — SRD35), 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
-| SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b) | SR3 |
+| SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b). SR4a–SR4e로 나눈다(10.1절) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
 | SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
 | SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. **함수 리플렉션 FR3을 기다린다**(AI7과 같은 선행 — Sparks 연동 EI10) | SR6, EI10 |
@@ -186,6 +186,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 33(2026-12-22): SR4 나눔과 SR4a 설계·구현(10장) — consideration 노드와 점수 식, 상태 `weight`, 무작위·가장 높은 utility·utility 비례 선택, 결정 SRD74–SRD76. 3·4·7장 반영.
 - 개정 32(2026-12-22): SR3d 약한 실행 문맥·일정 tick 설계(9.13절) — `Run`이 빌려주는 문맥, 실행 번호, 미룬 Stop, 다음 tick 표, 깨우기 interface, 결정 SRD71–SRD73.
 - 개정 31(2026-12-22): SR3c delegate 설계(9.12절) — dispatcher·listener와 번호, 전환·task 완료 binding, 콜백이 문맥을 받음, 판정용 목록과 반복 조건, 결정 SRD68–SRD70.
 - 개정 30(2026-12-22): SR3b 전환 지연·실행 난수 구현 — 3·4·5장 반영, 지연 칸은 `StateTreeInstanceData`가 가짐, 만료 칸의 순서(UE는 섞인다)와 편차 0일 때의 난수 사용을 바로잡음(9.11절).

@@ -6,6 +6,7 @@
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
+#include <StateTree/Runtime/StateTreeRuntimeConsideration.h>
 #include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
@@ -377,17 +378,14 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
     case StateTreeDataSourceType::ActiveInstanceData:
         slot = handle.index < data_.slots_.Size() ? &data_.slots_[handle.index] : nullptr;
         break;
-    case StateTreeDataSourceType::EvaluationScopeInstanceData: {
+    case StateTreeDataSourceType::EvaluationScopeInstanceData:
         // 평가 범위 instance는 그 목록을 평가하는 동안만 산다.
         if (context_.afterEvaluation_) {
             return nullptr;
         }
 
-        const StateTreeRuntimeCondition& condition =
-            static_cast<const StateTreeRuntimeCondition&>(node);
         type = templ_.InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
-        return static_cast<uint8*>(data_.evaluationScope_) + condition.EvaluationScopeOffset();
-    }
+        return static_cast<uint8*>(data_.evaluationScope_) + node.EvaluationScopeOffset();
     default:
         return nullptr;
     }
@@ -469,6 +467,16 @@ StateTreeExecutionCore::ConditionAt(uint32 nodeIndex) const noexcept {
     }
 
     return static_cast<const StateTreeRuntimeCondition&>(node);
+}
+
+const StateTreeRuntimeConsideration&
+StateTreeExecutionCore::ConsiderationAt(uint32 nodeIndex) const noexcept {
+    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    if (node.Kind() != StateTreeNodeKind::Consideration) {
+        platform::Fatal("StateTree node is not a consideration");
+    }
+
+    return static_cast<const StateTreeRuntimeConsideration&>(node);
 }
 
 const StateTreeRuntimeEvaluator&

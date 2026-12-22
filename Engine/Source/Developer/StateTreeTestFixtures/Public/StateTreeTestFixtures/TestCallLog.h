@@ -19,7 +19,8 @@ enum class TestCall : uint8 {
     TestCondition,
     // 콜백 안에서 다시 부른 Start·Tick(status = 그 결과).
     ReentrantStart,
-    ReentrantTick
+    ReentrantTick,
+    Score
 };
 
 // 콜백 기록 하나다.

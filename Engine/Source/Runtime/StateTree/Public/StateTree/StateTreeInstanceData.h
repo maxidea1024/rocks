@@ -13,6 +13,7 @@
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/Execution/StateTreeInstanceAnchor.h>
 #include <StateTree/Execution/StateTreeScheduledTickRequests.h>
+#include <StateTree/Execution/StateTreeSelectionCandidate.h>
 #include <StateTree/Execution/StateTreeTickReason.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTemplate.h>
@@ -24,7 +25,7 @@ class StateTreeTickScheduler;
 
 // StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
 // 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태(frame 하나), 전역 자리,
-// 활성 자리, condition 평가 범위 버퍼를 가진다. 자리 값은 StateTreeDataHandle로 읽는다.
+// 활성 자리, 평가 범위 버퍼를 가진다. 자리 값은 StateTreeDataHandle로 읽는다.
 //
 // 사용 예:
 //   StateTreeInstanceData data(allocator);
@@ -144,7 +145,10 @@ private:
     Array<StateTreeInstanceValue> globals_;
     // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
     Array<StateTreeInstanceValue> slots_;
-    // condition 평가 범위 instance 버퍼다(template 최대 요구 — SRD27, 요구가 0이면 nullptr).
+    // 무작위·utility 선택의 후보다. 고르는 동안만 차 있고, 안쪽 선택이 바깥 것 뒤에 쌓는다(10.4절).
+    Array<StateTreeSelectionCandidate> selectionCandidates_;
+    // condition·consideration 평가 범위 instance 버퍼다(template 최대 요구 — SRD27, 요구가 0이면
+    // nullptr).
     void* evaluationScope_ = nullptr;
     // 평가 범위 버퍼를 목록 하나가 쓰는 중이다(겹쳐 쓰면 Fatal — 4.3절).
     bool evaluationScopeInUse_ = false;

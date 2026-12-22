@@ -1,7 +1,6 @@
 #include "StateTreeCompilerInternal.h"
 #include "StateTreeLog.h"
 
-#include <Base/NumericLimits.h>
 #include <StateTree/Runtime/StateTreeRuntimeCondition.h>
 #include <StateTree/StateTreeCondition.generated.h>
 #include <StateTree/StateTreeTransition.generated.h>
@@ -12,9 +11,6 @@
 namespace rocks {
 
 namespace {
-
-// 상태 하나의 enter condition·전환, 전환 하나의 condition 수 상한이다(uint8 범위 칸).
-constexpr usize StateTreeMaxListItems = NumericLimits<uint8>::Max();
 
 // template 전환 번호 상한이다(16 bit — 0xFFFF는 무효 번호).
 constexpr usize StateTreeMaxTransitions = StateTreeIndex16::InvalidValue;
@@ -65,11 +61,11 @@ Result<void> StateTreeCompiler::CreateStateTransitions() noexcept {
                 continue;
             }
 
-            if (transitionCount == StateTreeMaxListItems) {
+            if (transitionCount == MaxListItems) {
                 Log::Error(LogStateTree,
                            "State Tree ({Asset}) {Where} has more than {Limit} "
                            "transitions",
-                           AssetName(), WhereText(where).View(), StateTreeMaxListItems);
+                           AssetName(), WhereText(where).View(), MaxListItems);
                 Fail(ErrorCode::CapacityExceeded);
                 break;
             }
@@ -249,16 +245,15 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
                                                  uint8& count) noexcept {
     begin = static_cast<uint16>(template_->nodes_.Size());
     count = 0;
-    if (conditions.Size() > StateTreeMaxListItems) {
+    if (conditions.Size() > MaxListItems) {
         Log::Error(LogStateTree, "State Tree ({Asset}) {Where} has more than {Limit} conditions",
-                   AssetName(), WhereText(where).View(), StateTreeMaxListItems);
+                   AssetName(), WhereText(where).View(), MaxListItems);
         Fail(ErrorCode::CapacityExceeded);
         return Result<bool>::Success(false);
     }
 
     bool hasStateChangeConditions = false;
-    StateTreeRuntimeCondition* previous = nullptr;
-    int32 previousIndent = 0;
+    ExpressionIndents indents;
     for (usize at = 0; at < conditions.Size(); ++at) {
         const ObjectHandle handle = conditions[at];
         // 건너뛰면 식의 들여쓰기가 다시 계산돼 뜻이 바뀐다 — Error다(SRD20).
@@ -278,11 +273,6 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
         const bool first = at == 0;
         const StateTreeExpressionOperand operand =
             first ? StateTreeExpressionOperand::Copy : condition.expressionOperand;
-        const int32 indent =
-            first ? 0
-                  : static_cast<int32>(condition.expressionIndent < StateTreeMaxExpressionIndent
-                                           ? condition.expressionIndent
-                                           : StateTreeMaxExpressionIndent);
         const StateTreeDataHandle slot{StateTreeDataSourceType::EvaluationScopeInstanceData,
                                        evaluationSlotCount_, StateTreeStateHandle::Invalid()};
         nodeRole_ =
@@ -318,20 +308,12 @@ Result<bool> StateTreeCompiler::CreateConditions(uint16 stateIndex,
 
         runtime->operand_ = operand;
         runtime->evaluationMode_ = condition.evaluationMode;
-        if (previous != nullptr) {
-            previous->deltaIndent_ = static_cast<int8>(indent - previousIndent);
-        }
-
-        previous = runtime;
-        previousIndent = indent;
+        indents.Add(runtime->deltaIndent_,
+                    ExpressionIndents::Clamp(first, condition.expressionIndent));
         hasStateChangeConditions |= runtime->ShouldCallStateChangeEvents();
     }
 
-    // 마지막 항은 들여쓰기 0까지 닫는다.
-    if (previous != nullptr) {
-        previous->deltaIndent_ = static_cast<int8>(-previousIndent);
-    }
-
+    indents.Close();
     count = static_cast<uint8>(template_->nodes_.Size() - begin);
     return Result<bool>::Success(hasStateChangeConditions);
 }

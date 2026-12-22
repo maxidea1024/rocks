@@ -250,7 +250,7 @@ Result<void> StateTreeBindingCompiler::CompileListener(const BindingInput& bindi
         return Done::Success();
     }
 
-    if (target_.IsParameters() || IsConditionTarget()) {
+    if (target_.IsParameters() || IsEvaluationTarget()) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: delegate listener {Target} must be on a task or "
                    "an evaluator",
@@ -323,7 +323,7 @@ Result<StateTreeIndex16> StateTreeBindingCompiler::FindDispatcher(const BindingI
     }
 
     // 알릴 수 있는 것은 evaluator와 task의 instance뿐이다.
-    if (info.kind != SourceKind::Node || IsConditionNode(info.index)) {
+    if (info.kind != SourceKind::Node || IsEvaluationNode(info.index)) {
         ReportBadDispatcher(targetText, info.name.View());
         return Found::Success(StateTreeIndex16{});
     }
