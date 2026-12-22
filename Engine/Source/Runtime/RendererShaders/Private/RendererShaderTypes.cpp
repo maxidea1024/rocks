@@ -13,6 +13,7 @@
 
 #include "DepthOfFieldShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
+#include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
@@ -2582,10 +2583,12 @@ constexpr shader::ShaderParameterLayout LocalExposureFusionBlendLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureFusionBlendConstants>()};
 constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
-// tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을 같이 읽는다.
+// tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을, tone map은 렌즈 상수 블록(51.7.3절
+// PP4a)도 같이 읽는다.
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
     shader::ShaderParameterLayoutOf<PostTonemapConstants>(),
-    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>(),
+    shader::ShaderParameterLayoutOf<PostLensConstants>()};
 constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomDownsampleConstants>(),
     shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
@@ -2988,6 +2991,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &motion_blur::TileScatterVertexDesc,
     &motion_blur::TileScatterPixelDesc,
     &motion_blur::FilterComputeDesc,
+    &lens::FilmGrainReduceComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

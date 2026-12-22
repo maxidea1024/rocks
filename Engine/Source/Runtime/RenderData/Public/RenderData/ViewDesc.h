@@ -9,6 +9,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDepthOfFieldSettings.h>
+#include <RenderData/ViewLensSettings.h>
 #include <RenderData/ViewMotionBlurSettings.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
@@ -268,6 +269,15 @@ struct ViewDesc {
     bool cameraMotionBlur = true;
     // motion blur 품질·방식(CVar 값 — 호스트가 render::FillViewMotionBlurSettings로 채운다)이다.
     ViewMotionBlurSettings motionBlurSettings;
+    // 렌즈·필름 효과(UE show flag Vignette·SceneColorFringe·Grain·LensFlares·LensDistortion —
+    // Renderer 51.7.2절 PP4)다. 끄면 post의 세기와 상관없이 그 효과가 없다.
+    bool vignette = true;
+    bool sceneColorFringe = true;
+    bool filmGrain = true;
+    bool lensFlares = true;
+    bool lensDistortion = true;
+    // 렌즈·필름 품질과 왜곡(CVar 값 — 호스트가 render::FillViewLensSettings로 채운다)이다.
+    ViewLensSettings lensSettings;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;

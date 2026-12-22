@@ -1,0 +1,285 @@
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/PostSettings.h>
+#include <RenderData/ViewDesc.h>
+#include <Renderer/PostLens.h>
+#include <Renderer/PostLensGpu.h>
+#include <Renderer/RenderView.h>
+#include <TestSupport/Test.h>
+
+// 렌즈·필름 효과의 설정 규칙과 tone map 상수 시험이다(Docs/Design/Renderer 51.7절 PP4 — UE
+// PostProcessTonemap.cpp·SceneView.cpp).
+using namespace rocks;
+
+namespace post_lens_tests_file {
+
+namespace {
+
+bool Near(double actual, double expected, double tolerance = 1.0e-5) noexcept {
+    return math::Abs(actual - expected) <= tolerance * math::Max(1.0, math::Abs(expected));
+}
+
+render::ViewDesc LensView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(960, 540);
+    desc.bufferSize = IntVec2(960, 540);
+    desc.outputSize = IntVec2(960, 540);
+    desc.post.vignetteIntensity = 0.5f;
+    desc.post.lens.fringeIntensity = 4.0f;
+    desc.post.lens.filmGrainIntensity = 0.5f;
+    desc.post.lens.lensFlareIntensity = 0.25f;
+    desc.post.lens.sceneColorTint[0] = 0.5f;
+    return desc;
+}
+
+render::PostSettings Resolved(const render::ViewDesc& desc) noexcept {
+    return render::MakeRenderView(desc).Value().post;
+}
+
+// 크기만 있는 텍스처다(상수 계산은 handle이 null이 아닌 것만 본다).
+render::PostLensTexture TextureOf(IntVec2 size, uint32 mips = 1) noexcept {
+    render::PostLensTexture texture;
+    texture.texture = render::GraphTexture{1, 1};
+    texture.size = size;
+    texture.mips = mips;
+    return texture;
+}
+
+bool Equal(const shader::ShaderFloat4& value, float x, float y, float z, float w) noexcept {
+    return Near(value.x, x) && Near(value.y, y) && Near(value.z, z) && Near(value.w, w);
+}
+
+} // namespace
+
+// 기본 설정은 vignette 말고는 아무 효과도 없다.
+TEST(Renderer_PostLensDefaultsAreOff) {
+    const render::PostSettings settings;
+    CHECK(settings.lens.vignetteType == render::VignetteType::CosineFourthLaw);
+    CHECK(settings.lens.lensFlareIntensity == 0.0f && settings.lens.filmGrainIntensity == 0.0f);
+    render::PostLensPlan plan;
+    plan.viewSize = IntVec2(640, 360);
+    plan.hasBloom = true;
+    const render::PostLensConstants constants = render::MakePostLensConstants(settings, plan);
+    CHECK(Equal(constants.lensTint, 1.0f, 1.0f, 1.0f, 0.0f));
+    CHECK(constants.lensFringe.w == 0.0f && constants.lensDirtTint.w == 0.0f);
+    CHECK(Equal(constants.lensVignetteShape, 0.0f, 0.0f, 1.0f, 1.0f));
+}
+
+// show flag와 품질이 세기를 0으로 만든다. 후처리를 끈 view는 모두 끄고 tint도 1이다.
+TEST(Renderer_PostLensResolvesFlagsAndQuality) {
+    render::PostSettings post = Resolved(LensView());
+    CHECK(post.vignetteIntensity == 0.5f && post.lens.fringeIntensity == 4.0f);
+    CHECK(post.lens.filmGrainIntensity == 0.5f && post.lens.lensFlareIntensity == 0.25f);
+    CHECK(post.lens.sceneColorTint[0] == 0.5f);
+
+    render::ViewDesc desc = LensView();
+    desc.vignette = false;
+    desc.sceneColorFringe = false;
+    desc.filmGrain = false;
+    desc.lensFlares = false;
+    post = Resolved(desc);
+    CHECK(post.vignetteIntensity == 0.0f && post.lens.fringeIntensity == 0.0f);
+    CHECK(post.lens.filmGrainIntensity == 0.0f && post.lens.lensFlareIntensity == 0.0f);
+    CHECK(post.lens.sceneColorTint[0] == 0.5f);
+
+    desc = LensView();
+    desc.lensSettings.fringeQuality = 0;
+    desc.lensSettings.filmGrain = false;
+    desc.lensSettings.lensFlareQuality = 0;
+    post = Resolved(desc);
+    CHECK(post.vignetteIntensity == 0.5f && post.lens.fringeIntensity == 0.0f);
+    CHECK(post.lens.filmGrainIntensity == 0.0f && post.lens.lensFlareIntensity == 0.0f);
+
+    desc = LensView();
+    desc.lensSettings.fringeMax = 1.5f;
+    CHECK(Resolved(desc).lens.fringeIntensity == 1.5f);
+    desc.lensSettings.fringeMax = 0.0f;
+    CHECK(Resolved(desc).lens.fringeIntensity == 0.0f);
+    desc.lensSettings.fringeMax = 9.0f;
+    CHECK(Resolved(desc).lens.fringeIntensity == 4.0f);
+
+    desc = LensView();
+    desc.viewMode = render::RenderViewMode::Unlit;
+    post = Resolved(desc);
+    CHECK(post.vignetteIntensity == 0.0f && post.lens.fringeIntensity == 0.0f);
+    CHECK(post.lens.filmGrainIntensity == 0.0f && post.lens.lensFlareIntensity == 0.0f);
+    CHECK(post.lens.sceneColorTint[0] == 1.0f);
+}
+
+// 범위 밖 설정과 유한하지 않은 값은 view를 만들지 못한다.
+TEST(Renderer_PostLensRejectsInvalidSettings) {
+    CHECK(render::ValidateViewDesc(LensView()) == nullptr);
+    void (*const breaks[])(render::ViewDesc&) noexcept = {
+        [](render::ViewDesc& d) noexcept { d.lensSettings.fringeQuality = 2; },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.fringeMax = -2.0f; },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.filmGrainSequenceLength = 0; },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.lensFlareQuality = 4; },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.distortionLutPercentage = 0.0f; },
+        [](render::ViewDesc& d) noexcept {
+            d.lensSettings.distortionAffectsScreenPercentage = 1.5f;
+        },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.paniniDistance = -1.0f; },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.paniniVerticalCompression = 11.0f; },
+        [](render::ViewDesc& d) noexcept { d.lensSettings.paniniScreenFit = 2.0f; },
+        [](render::ViewDesc& d) noexcept {
+            d.post.lens.vignetteType = static_cast<render::VignetteType>(3);
+        },
+        [](render::ViewDesc& d) noexcept { d.post.lens.fringeIntensity = -1.0f; },
+        [](render::ViewDesc& d) noexcept { d.post.lens.filmGrainScale[1] = -1.0f; },
+        [](render::ViewDesc& d) noexcept { d.post.lens.sceneColorTint[2] = -0.5f; },
+        [](render::ViewDesc& d) noexcept { d.post.lens.lensFlareThreshold = nanf(""); },
+        [](render::ViewDesc& d) noexcept { d.post.lens.vignetteColor[1] = nanf(""); },
+        [](render::ViewDesc& d) noexcept { d.post.lens.lensFlareTints[7].position = nanf(""); }};
+    for (const auto& mutate : breaks) {
+        render::ViewDesc desc = LensView();
+        mutate(desc);
+        CHECK(render::ValidateViewDesc(desc) != nullptr);
+        CHECK(!render::MakeRenderView(desc));
+    }
+}
+
+// 색수차 배율은 파장 차이에 비례하고 시작 거리가 늘면 커진다. 아주 약하거나 시작이 화면 끝이면
+// 0이다.
+TEST(Renderer_PostLensFringeScales) {
+    render::PostLensSettings lens;
+    CHECK(render::ComputeFringeScales(lens).red == 0.0f);
+    lens.fringeIntensity = 0.01f;
+    CHECK(render::ComputeFringeScales(lens).red == 0.0f);
+    lens.fringeIntensity = 2.0f;
+    render::FringeScales scales = render::ComputeFringeScales(lens);
+    CHECK(Near(scales.red, 0.02 * 0.007 * 147.0) && Near(scales.green, 0.02 * 0.007 * 84.8));
+    lens.fringeStartOffset = 0.5f;
+    CHECK(Near(render::ComputeFringeScales(lens).red, 2.0 * scales.red));
+    lens.fringeStartOffset = 1.0f;
+    CHECK(render::ComputeFringeScales(lens).red == 0.0f);
+}
+
+TEST(Renderer_PostLensTintLuminance) {
+    render::PostLensSettings lens;
+    CHECK(Near(render::SceneColorTintLuminance(lens), 1.0));
+    lens.sceneColorTint[0] = 2.0f;
+    lens.sceneColorTint[1] = 0.0f;
+    lens.sceneColorTint[2] = 0.0f;
+    CHECK(Near(render::SceneColorTintLuminance(lens), 2.0 * 0.2126390059));
+}
+
+// 화면 픽셀 하나가 덮는 texel 수에 가장 가까운 밉이다.
+TEST(Renderer_PostLensNearestMip) {
+    const IntVec2 screen(512, 256);
+    CHECK(render::NearestScreenMip(IntVec2(512, 256), 10, screen) == 0u);
+    CHECK(render::NearestScreenMip(IntVec2(64, 32), 7, screen) == 0u);
+    CHECK(render::NearestScreenMip(IntVec2(1024, 256), 10, screen) == 1u);
+    CHECK(render::NearestScreenMip(IntVec2(2048, 1024), 10, screen) == 2u);
+    CHECK(render::NearestScreenMip(IntVec2(700, 256), 10, screen) == 0u);
+    CHECK(render::NearestScreenMip(IntVec2(2048, 1024), 2, screen) == 1u);
+    CHECK(render::NearestScreenMip(IntVec2(2048, 1024), 1, screen) == 0u);
+    CHECK(render::NearestScreenMip(IntVec2(2048, 1024), 4, IntVec2(0, 0)) == 0u);
+}
+
+// 내장 grain은 늘 같고, 평균이 가운데 근처이며 채널마다 다르다. 이웃과 이어져 있다.
+TEST(Renderer_PostLensBuiltinGrain) {
+    static uint8 first[render::BuiltinFilmGrainBytes];
+    static uint8 second[render::BuiltinFilmGrainBytes];
+    REQUIRE(render::MakeBuiltinFilmGrain(Span<uint8>(first, sizeof(first))));
+    REQUIRE(render::MakeBuiltinFilmGrain(Span<uint8>(second, sizeof(second))));
+    CHECK(!render::MakeBuiltinFilmGrain(Span<uint8>(second, sizeof(second) - 1)));
+    bool same = true;
+    bool channelsDiffer = false;
+    double sum[3] = {};
+    double variance = 0.0;
+    double edge = 0.0;
+    constexpr usize Side = static_cast<usize>(render::BuiltinFilmGrainSize);
+    for (usize texel = 0; texel < Side * Side; ++texel) {
+        for (usize channel = 0; channel < 4; ++channel) {
+            same = same && first[texel * 4 + channel] == second[texel * 4 + channel];
+        }
+
+        for (usize channel = 0; channel < 3; ++channel) {
+            sum[channel] += first[texel * 4 + channel];
+        }
+
+        const double offset = first[texel * 4] - 127.5;
+        variance += offset * offset;
+        channelsDiffer = channelsDiffer || first[texel * 4] != first[texel * 4 + 1];
+    }
+
+    for (usize row = 0; row < Side; ++row) {
+        const double left = first[row * Side * 4];
+        const double right = first[(row * Side + Side - 1) * 4];
+        edge += (left - right) * (left - right);
+    }
+
+    CHECK(same && channelsDiffer);
+    for (const double channel : sum) {
+        CHECK(math::Abs(channel / static_cast<double>(Side * Side) - 127.5) < 3.0);
+    }
+
+    // 1-2-1 흐리기가 분산을 9/64로 줄이고, 이웃(가장자리 너머 포함)의 차이는 독립일 때(분산 × 2)
+    // 보다 작다.
+    variance /= static_cast<double>(Side * Side);
+    CHECK(variance > 400.0 && variance < 1100.0);
+    CHECK(edge / static_cast<double>(Side) < 1.4 * variance);
+}
+
+// 원·타원 자리는 화면 비율과 상관없이 모서리가 반지름 √2이고, 텍스처 자리는 긴 변을 채운다.
+TEST(Renderer_PostLensVignetteSpace) {
+    render::VignetteSpace space =
+        render::ComputeVignetteSpace(render::VignetteType::Oval, IntVec2(1920, 1080));
+    CHECK(Near(space.scaleX * space.scaleX + space.scaleY * space.scaleY, 2.0));
+    CHECK(Near(space.scaleY / space.scaleX, -1080.0 / 1920.0));
+    space = render::ComputeVignetteSpace(render::VignetteType::Texture, IntVec2(1920, 1080));
+    CHECK(Near(space.scaleX, 1.0) && Near(space.scaleY, -0.5625));
+    space = render::ComputeVignetteSpace(render::VignetteType::Texture, IntVec2(500, 1000));
+    CHECK(Near(space.scaleX, 0.5) && Near(space.scaleY, -1.0));
+}
+
+// 먼지 mask는 bloom이 있을 때만 켜지고, bloom 세기로 나눈 값과 화면에 맞는 밉을 쓴다.
+TEST(Renderer_PostLensDirtConstants) {
+    render::PostSettings settings;
+    settings.bloomIntensity = 0.5f;
+    settings.lens.bloomDirtMaskIntensity = 2.0f;
+    settings.lens.bloomDirtMaskTint[1] = 1.0f;
+    render::PostLensPlan plan;
+    plan.viewSize = IntVec2(640, 360);
+    plan.hasBloom = true;
+    CHECK(render::MakePostLensConstants(settings, plan).lensDirtTint.w == 0.0f);
+    plan.bloomDirtMask = TextureOf(IntVec2(1280, 720), 11);
+    const render::PostLensConstants constants = render::MakePostLensConstants(settings, plan);
+    CHECK(Equal(constants.lensDirtTint, 2.0f, 4.0f, 2.0f, 1.0f));
+    CHECK(Equal(constants.lensDirtSize, 640.0f, 360.0f, 1.0f, 0.0f));
+    plan.hasBloom = false;
+    CHECK(render::MakePostLensConstants(settings, plan).lensDirtTint.w == 0.0f);
+    plan.hasBloom = true;
+    settings.bloomIntensity = 0.0f;
+    CHECK(render::MakePostLensConstants(settings, plan).lensDirtTint.w == 0.0f);
+}
+
+// grain UV는 화면 폭 1920에 texel 하나가 픽셀 하나이고, 이동은 순환 길이마다 되풀이된다.
+TEST(Renderer_PostLensGrainConstants) {
+    render::PostSettings settings;
+    settings.lens.filmGrainIntensity = 0.5f;
+    settings.lens.filmGrainIntensityShadows = 0.5f;
+    settings.lens.filmGrainIntensityHighlights = 2.0f;
+    settings.lens.filmGrainScale[1] = 2.0f;
+    render::PostLensPlan plan;
+    plan.viewSize = IntVec2(640, 360);
+    plan.filmGrainSequenceLength = 4;
+    plan.frameIndex = 1;
+    CHECK(render::MakePostLensConstants(settings, plan).lensTint.w == 0.0f);
+    plan.filmGrain = TextureOf(IntVec2(240, 120));
+    const render::PostLensConstants constants = render::MakePostLensConstants(settings, plan);
+    CHECK(constants.lensTint.w == 1.0f);
+    CHECK(Equal(constants.lensGrainIntensity, 0.25f, 0.5f, 1.0f, 0.0f));
+    CHECK(Equal(constants.lensGrainRange, 0.09f, 0.5f, 1.0f, 0.0f));
+    // Halton₂(2) = 1/4, Halton₃(2) = 2/3이다.
+    CHECK(Equal(constants.lensGrainUv, 8.0f, 4.5f, 0.25f, 2.0f / 3.0f));
+    CHECK(Equal(constants.lensGrainSize, 240.0f, 120.0f, 28800.0f, 0.0f));
+    plan.frameIndex = 5;
+    const render::PostLensConstants repeated = render::MakePostLensConstants(settings, plan);
+    CHECK(repeated.lensGrainUv.z == constants.lensGrainUv.z &&
+          repeated.lensGrainUv.w == constants.lensGrainUv.w);
+}
+
+} // namespace post_lens_tests_file

@@ -1347,6 +1347,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 렌즈·필름(51.7절 PP4)이다. 없으면 켠 view에서 Error 한 번이다.
+    PostLensShaders lens;
+    if (auto opened = OpenPostLens(*allocator_, shaders, lens);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1467,6 +1474,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     depthOfFieldMissingReported_ = false;
     motionBlur_ = Move(motionBlur);
     motionBlurMissingReported_ = false;
+    lens_ = Move(lens);
+    lensMissingReported_ = false;
     sparseVolumeTextureShadersMissingReported_ = false;
     heterogeneousVolumeVoxelGridDebugMissingReported_ = false;
     heterogeneousVolumeHoldoutMissingReported_ = false;
@@ -2724,6 +2733,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     exposureIlluminance_ = ExposureIlluminanceShaders{};
     depthOfField_ = DepthOfFieldShaders{};
     motionBlur_ = MotionBlurShaders{};
+    lens_ = PostLensShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -13839,35 +13849,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (!meterMask.IsNull() &&
                 (view.view.post.exposureMethod != AutoExposureMethod::Manual ||
                  view.view.visualizeHdr)) {
-                const char* reason = nullptr;
-                auto state = handles.State(RenderHandle{meterMask.slot});
-                auto texture = handles.Texture(RenderHandle{meterMask.slot});
-                if (!state || state.Value() != RenderResourceState::Ready || !texture) {
-                    reason = "is not a ready texture";
-                } else if (auto shape = device.GetTextureSubresources(texture.Value());
-                           shape && shape.Value().slices != 1) {
-                    reason = "is not a 2D texture";
+                auto mask =
+                    ImportSettingTexture(device, handles, graph, importedTextures, meterMask);
+                if (!mask) {
+                    return Result<void>::Failure(mask.Error());
                 }
 
-                if (reason == nullptr) {
-                    auto imported = ImportTextureOnce(device, handles, graph, importedTextures,
-                                                      RenderHandle{meterMask.slot});
-                    if (!imported) {
-                        return Result<void>::Failure(imported.Error());
-                    }
-
+                if (mask.Value().reason == nullptr) {
                     if (meterMaskReported_ == meterMask) {
                         meterMaskReported_ = RenderTextureRef{};
                     }
 
-                    post.meterMask = imported.Value();
+                    post.meterMask = mask.Value().texture;
                 } else if (!(meterMaskReported_ == meterMask)) {
                     meterMaskReported_ = meterMask;
                     Log::Warning(LogRenderer,
                                  "The auto exposure meter mask of view {Index} {Reason}; "
                                  "exposure is metered without the mask",
-                                 view.view.id.slot.index, reason);
+                                 view.view.id.slot.index, mask.Value().reason);
                 }
+            }
+
+            // 렌즈·필름(51.7절 PP4)이다. 값은 사슬을 넣는 동안만 읽힌다.
+            PostLensInputs lensInputs;
+            if (auto prepared =
+                    PrepareLens(device, handles, graph, importedTextures, view, lensInputs, post);
+                !prepared) {
+                return prepared;
             }
 
             for (const ExposureEntry& entry : buffers.previousExposure) {

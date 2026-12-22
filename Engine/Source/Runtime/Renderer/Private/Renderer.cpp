@@ -12,6 +12,7 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostLens.h>
 #include <Renderer/PostVisualizeMotion.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
@@ -1158,6 +1159,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                 inputs.overrideValue = built.preExposureOverride;
                 inputs.manualExposure = exposure.manual;
                 inputs.fixedExposure = static_cast<float>(FixedExposureScale(exposure));
+                inputs.tintLuminance = SceneColorTintLuminance(built.post.lens);
                 if (exposureFeedback_ != nullptr) {
                     inputs.feedback = exposureFeedback_->ExposureFeedbackOf(packet.scene, built.id);
                 }

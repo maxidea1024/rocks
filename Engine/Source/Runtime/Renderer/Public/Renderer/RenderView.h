@@ -114,6 +114,10 @@ struct RenderView {
     bool visualizeReprojection = false;
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
+    // 렌즈 품질과 왜곡 설정(ViewDesc 값 그대로 — 51.7.2절 PP4)이다. show flag와 품질은 post.lens와
+    // post.vignetteIntensity에 이미 적용했다(ResolveLensSettings).
+    bool lensDistortion = true;
+    ViewLensSettings lensSettings;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
     // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를
     // AA·bloom·sharpen·vignette·grain·dither 없음·수동 노출로 바꾸고 tone map은 gamma만이다(UE

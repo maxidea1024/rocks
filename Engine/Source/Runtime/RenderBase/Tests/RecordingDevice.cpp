@@ -663,6 +663,8 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         desc.mipLevels == 0 || desc.mipLevels > MaxTrackedMips ? 1u : desc.mipLevels;
     const uint32 slices = TextureSliceCount(desc) == 0 ? 1u : TextureSliceCount(desc);
     state.dimension = desc.dimension;
+    state.width = desc.width;
+    state.height = desc.height;
     state.format = desc.format;
     state.sampleCount = desc.sampleCount;
     state.comparison = desc.sampler.comparison;
@@ -706,6 +708,8 @@ Result<TextureHandle> RecordingDevice::CreateTextureView(TextureHandle texture,
 
     TextureState state;
     state.dimension = TextureViewDimensionOf(source->dimension, desc);
+    state.width = source->width;
+    state.height = source->height;
     state.format = desc.format != PixelFormat::Unknown ? desc.format : source->format;
     state.sampleCount = source->sampleCount;
     state.comparison = source->comparison;
@@ -1677,8 +1681,8 @@ RecordingDevice::GetTextureSubresources(TextureHandle texture) const noexcept {
         return Result<graphics::TextureSubresources>::Failure(ErrorCode::StaleHandle);
     }
 
-    return Result<graphics::TextureSubresources>::Success(
-        graphics::TextureSubresources{state->states.MipLevels(), state->states.Slices()});
+    return Result<graphics::TextureSubresources>::Success(graphics::TextureSubresources{
+        state->states.MipLevels(), state->states.Slices(), state->width, state->height});
 }
 
 ResourceAccess RecordingDevice::TextureAccess(TextureHandle texture, uint32 mip,

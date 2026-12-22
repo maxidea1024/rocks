@@ -296,8 +296,8 @@ ROCKS_GRAPHICS_API Result<void> CheckBufferViewLimits(const DeviceLimits& limits
                                                       const ResolvedBufferView& resolved) noexcept;
 
 // 그리기에 묶는 버퍼 view slot 수다(GX6 파라미터 바인딩 전의 개발 경로 고정 slot, PipelineDesc
-// 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더 layout이
-// 정한다.
+// 주석). slot과 셰이더 자원은 이름 테이블(PipelineBindingNames)로 잇고 backend 위치는 셰이더
+// layout이 정한다.
 inline constexpr uint32 MaxDrawBufferViews = 16;
 static_assert(MaxDrawBufferViews == MaxPipelineNamedSlots,
               "named pipeline slots must cover every draw buffer view slot");
@@ -561,10 +561,13 @@ ROCKS_GRAPHICS_API void CopyTextureRegionRows(const TextureRegionLayout& layout,
 // - 다중 plane 형식(깊이·스텐실 D24S8·D32S8, 비디오)인데 Texture2D가 아님
 ROCKS_GRAPHICS_API Result<void> ValidateTextureDesc(const TextureDesc& desc) noexcept;
 
-// 텍스처의 subresource 구성이다(Device::GetTextureSubresources). slices는 TextureSliceCount다.
+// 텍스처의 subresource 구성과 mip 0 크기다(Device::GetTextureSubresources). slices는
+// TextureSliceCount다. 크기를 모르는 장치면 width·height가 0이다.
 struct TextureSubresources {
     uint32 mipLevels = 0;
     uint32 slices = 0;
+    uint32 width = 0;
+    uint32 height = 0;
 
     bool operator==(const TextureSubresources&) const noexcept = default;
 };

@@ -1159,7 +1159,7 @@ MetalDevice::GetTextureSubresources(TextureHandle texture) const noexcept {
     }
 
     return Result<TextureSubresources>::Success(
-        TextureSubresources{record->mipLevels, record->slices});
+        TextureSubresources{record->mipLevels, record->slices, record->width, record->height});
 }
 
 Result<TextureViewInfo> MetalDevice::GetTextureViewInfo(TextureHandle texture) noexcept {

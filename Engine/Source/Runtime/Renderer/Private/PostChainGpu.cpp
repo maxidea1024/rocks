@@ -1402,6 +1402,21 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto fusionPrevious =
         FindSlot(shaders, fusionBlendEntry, FusionPrevResultName, "LocalExposureFusionBlend");
     auto tonemapFusion = FindSlot(shaders, tonemap.Value(), ExposureFusionName, "PostTonemap");
+    for (uint32 index = 0; index < PostLensTextureCount; ++index) {
+        auto slot = FindSlot(shaders, tonemap.Value(), PostLensTextureNames[index], "PostTonemap");
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        out.tonemapLensTextureSlots[index] = slot.Value();
+    }
+
+    auto lensBlock = FindBlock(shaders, tonemap.Value(), PostLensBlockName, "PostTonemap");
+    if (!lensBlock) {
+        return Result<void>::Failure(lensBlock.Error());
+    }
+
+    out.tonemapLensSlot = lensBlock.Value();
     const Result<uint32>* fusionSlots[] = {&fusionScene,   &fusionExposure, &fusionExposures,
                                            &fusionWeights, &fusionCoarser,  &fusionPrevious,
                                            &tonemapFusion};
@@ -2554,14 +2569,30 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                       tonemapTarget.min.y};
     const float width = static_cast<float>(chain.renderSize.x);
     const float height = static_cast<float>(chain.renderSize.y);
-    const double aspect = static_cast<double>(height) / static_cast<double>(width);
-    const double vignetteScale =
-        platform::PlatformMath::Sqrt(2.0) / platform::PlatformMath::Sqrt(1.0 + aspect * aspect);
-    constants.outputScale = {1.0f / width, 1.0f / height, settings.vignetteIntensity,
-                             oneOverPreExposure};
-    constants.vignette = {static_cast<float>(vignetteScale),
-                          static_cast<float>(aspect * vignetteScale),
-                          static_cast<float>(CombineLutSize), tonemapTarget.display ? 0.0f : 1.0f};
+    // 렌즈·필름 효과(51.7.3절 PP4a)다. gamma만 tone map은 하나도 쓰지 않는다.
+    auto lensEmpty = AddEmptyTexture(graph, 1, PostBloomFormat, "PostLensEmpty");
+    if (!lensEmpty) {
+        return Result<PostChainOutputs>::Failure(lensEmpty.Error());
+    }
+
+    PostLensPlan lensPlan;
+    lensPlan.viewSize = chain.renderSize;
+    lensPlan.frameIndex = chain.frameIndex;
+    lensPlan.hasBloom = hasBloom;
+    auto preparedLens =
+        PrepareTonemapLens(graph, cache, settings, chain.gammaOnly ? nullptr : chain.lens, lensPlan,
+                           lensEmpty.Value());
+    if (!preparedLens) {
+        return Result<PostChainOutputs>::Failure(preparedLens.Error());
+    }
+
+    const TonemapLens lens = preparedLens.Value();
+    const VignetteSpace vignette =
+        ComputeVignetteSpace(settings.lens.vignetteType, chain.renderSize);
+    constants.outputScale = {1.0f / width, 1.0f / height,
+                             lens.vignette ? settings.vignetteIntensity : 0.0f, oneOverPreExposure};
+    constants.vignette = {vignette.scaleX, vignette.scaleY, static_cast<float>(CombineLutSize),
+                          tonemapTarget.display ? 0.0f : 1.0f};
     constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
                        hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
                        hasBloom ? 1.0f : 0.0f, chain.gammaOnly ? 1.0f : 0.0f};
@@ -2603,6 +2634,18 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         .Texture(tonemapReads.grid, graphics::ResourceAccess::SrvGraphics)
         .Texture(tonemapReads.blurred, graphics::ResourceAccess::SrvGraphics)
         .Texture(fusionTexture, graphics::ResourceAccess::SrvGraphics);
+    for (uint32 index = 0; index < PostLensTextureCount; ++index) {
+        // 같은 텍스처를 두 번 선언하지 않는다(쓰지 않는 자리는 모두 같은 빈 텍스처다).
+        bool declared = false;
+        for (uint32 before = 0; before < index; ++before) {
+            declared = declared || lens.textures[before] == lens.textures[index];
+        }
+
+        if (!declared) {
+            accesses.Texture(lens.textures[index], graphics::ResourceAccess::SrvGraphics);
+        }
+    }
+
     AddStageTarget(accesses, inputs, tonemapTarget);
     const graphics::Viewport viewport = StageViewport(tonemapTarget);
     const graphics::ScissorRect scissor = StageScissor(tonemapTarget);
@@ -2617,6 +2660,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const uint32 blurredSlot = opened.tonemapBlurredSlot;
     const uint32 blockSlot = opened.tonemapLocalExposureSlot;
     const uint32 fusionSlot = opened.tonemapFusionSlot;
+    const uint32 lensSlot = opened.tonemapLensSlot;
+    const uint32 dirtSlot = opened.tonemapLensTextureSlots[0];
+    const uint32 vignetteSlot = opened.tonemapLensTextureSlots[1];
+    const uint32 grainSlot = opened.tonemapLensTextureSlots[2];
+    const uint32 grainSumSlot = opened.tonemapLensTextureSlots[3];
     auto added = graph.AddFullscreenPass(
         PostTonemapPassName, GraphPassFlags::None, accesses, cache,
         tonemapTarget.display ? opened.tonemapRequest : opened.tonemapLdrRequest,
@@ -2636,6 +2684,22 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                 pass.Texture(tonemapReads.blurred));
             commands.SetTexture(graphics::ShaderStage::Pixel, fusionSlot,
                                 pass.Texture(fusionTexture));
+            commands.SetTexture(graphics::ShaderStage::Pixel, dirtSlot,
+                                pass.Texture(lens.textures[0]));
+            commands.SetTexture(graphics::ShaderStage::Pixel, vignetteSlot,
+                                pass.Texture(lens.textures[1]));
+            commands.SetTexture(graphics::ShaderStage::Pixel, grainSlot,
+                                pass.Texture(lens.textures[2]));
+            commands.SetTexture(graphics::ShaderStage::Pixel, grainSumSlot,
+                                pass.Texture(lens.textures[3]));
+            if (!commands.SetConstantData(
+                    graphics::ShaderStage::Pixel, lensSlot,
+                    Span<const uint8>(reinterpret_cast<const uint8*>(&lens.constants),
+                                      sizeof(lens.constants)))) {
+                Log::Error(LogRenderer, "Renderer post tone map lens constants could not be set; "
+                                        "the tone map draws with unset lens constants");
+            }
+
             if (!commands.SetConstantData(
                     graphics::ShaderStage::Pixel, blockSlot,
                     Span<const uint8>(reinterpret_cast<const uint8*>(&tonemapBlock),

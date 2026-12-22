@@ -1,5 +1,7 @@
 #include <WorldIntegration/Rendering/PostProcessView.h>
 
+#include <Core/Math/MathUtility.h>
+
 // World 후처리 값 → 장면 view 후처리 변환이다(Docs/Design/EngineRuntime 28.4.1절).
 namespace rocks {
 
@@ -15,6 +17,11 @@ struct PostProcessViewCounter {
             to = from;
             ++result.applied;
         }
+    }
+
+    // World는 음수 세기도 받지만 렌더러는 거부한다. 음수는 끔이다.
+    void CopyIntensity(bool overridden, float from, float& to) noexcept {
+        Copy(overridden, math::Max(from, 0.0f), to);
     }
 
     void Unsupported(bool overridden, const char* name) noexcept {
@@ -61,7 +68,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideFilmShoulder, s.filmShoulder, post.filmShoulder);
     counter.Copy(s.overrideFilmBlackClip, s.filmBlackClip, post.filmBlackClip);
     counter.Copy(s.overrideFilmWhiteClip, s.filmWhiteClip, post.filmWhiteClip);
-    counter.Unsupported(s.overrideSceneFringeIntensity, "SceneFringeIntensity");
+    counter.CopyIntensity(s.overrideSceneFringeIntensity, s.sceneFringeIntensity,
+                          post.lens.fringeIntensity);
 
     // bloom은 렌더러가 Standard(UE BM_SOG)뿐이다.
     if (s.overrideBloomMethod) {
@@ -113,9 +121,11 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     // GetEyeAdaptationParameters — DepthOfFieldFstop).
     counter.Copy(s.overrideDepthOfFieldFstop, s.depthOfFieldFstop, post.cameraFstop);
 
-    counter.Unsupported(s.overrideLensFlareIntensity, "LensFlareIntensity");
+    counter.CopyIntensity(s.overrideLensFlareIntensity, s.lensFlareIntensity,
+                          post.lens.lensFlareIntensity);
     counter.Copy(s.overrideVignetteIntensity, s.vignetteIntensity, post.vignetteIntensity);
-    counter.Unsupported(s.overrideFilmGrainIntensity, "FilmGrainIntensity");
+    counter.CopyIntensity(s.overrideFilmGrainIntensity, s.filmGrainIntensity,
+                          post.lens.filmGrainIntensity);
     counter.Copy(s.overrideAmbientOcclusionIntensity, s.ambientOcclusionIntensity,
                  post.ambientOcclusionIntensity);
     counter.Copy(s.overrideAmbientOcclusionRadius, s.ambientOcclusionRadius,

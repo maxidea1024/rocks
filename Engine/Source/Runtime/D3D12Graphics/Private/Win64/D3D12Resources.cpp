@@ -1096,7 +1096,7 @@ D3D12Device::GetTextureSubresources(TextureHandle texture) const noexcept {
     }
 
     return Result<TextureSubresources>::Success(
-        TextureSubresources{record->mipLevels, record->slices});
+        TextureSubresources{record->mipLevels, record->slices, record->width, record->height});
 }
 
 Result<TextureViewInfo> D3D12Device::GetTextureViewInfo(TextureHandle texture) noexcept {

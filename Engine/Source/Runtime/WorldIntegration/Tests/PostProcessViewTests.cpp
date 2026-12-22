@@ -141,8 +141,8 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
 }
 
 // 렌더러에 대응이 없는 override는 옮기지 않고 세며, 첫 이름은 처리 순서(색 보정 → 톤 매핑 →
-// fringe → bloom 방식 → 렌즈)의 첫 것이다. DOF 초점 거리·센서 폭과 motion blur는 옮긴다
-// (Docs/Design/Renderer 51.5.2절 PP2·51.6.2절 PP3).
+// bloom 방식)의 첫 것이다. DOF 초점 거리·센서 폭, motion blur, 색수차·lens flare·film grain 세기는
+// 옮긴다(Docs/Design/Renderer 51.5.2절 PP2·51.6.2절 PP3·51.7.2절 PP4).
 TEST(PostProcessView_UnsupportedCounted) {
     rocks::PostProcessSettings settings;
     settings.overrideColorSaturation = true;
@@ -152,8 +152,13 @@ TEST(PostProcessView_UnsupportedCounted) {
     settings.bloomMethod = rocks::BloomMethod::Convolution;
     settings.overrideAutoExposureMethod = true;
     settings.autoExposureMethod = rocks::AutoExposureMethod::Basic;
+    settings.overrideSceneFringeIntensity = true;
+    settings.sceneFringeIntensity = 2.0f;
     settings.overrideLensFlareIntensity = true;
+    settings.lensFlareIntensity = 0.75f;
     settings.overrideFilmGrainIntensity = true;
+    // World는 음수도 받는다. 렌더러에는 끔이다.
+    settings.filmGrainIntensity = -1.0f;
     settings.overrideDepthOfFieldFocalDistance = true;
     settings.depthOfFieldFocalDistance = 250.0f;
     settings.overrideDepthOfFieldSensorWidth = true;
@@ -170,8 +175,8 @@ TEST(PostProcessView_UnsupportedCounted) {
     settings.vignetteIntensity = 0.25f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.unsupported == 5u);
-    CHECK(result.applied == 8u);
+    CHECK(result.unsupported == 3u);
+    CHECK(result.applied == 11u);
     CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "ColorSaturation"));
     // 노출 방식 Basic은 옮기고(51.4.2절 PP1b2) 지원하지 않는 값은 호스트 값을 바꾸지 않는다.
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
@@ -179,6 +184,8 @@ TEST(PostProcessView_UnsupportedCounted) {
     CHECK(post.depthOfField.focalDistance == 250.0f && post.depthOfField.sensorWidth == 36.0f);
     CHECK(post.motionBlur.amount == 0.25f && post.motionBlur.max == 12.0f &&
           post.motionBlur.targetFps == 0 && post.motionBlur.perObjectSize == 3.0f);
+    CHECK(post.lens.fringeIntensity == 2.0f && post.lens.lensFlareIntensity == 0.75f &&
+          post.lens.filmGrainIntensity == 0.0f);
 
     // Basic 하나만 있으면 지원 안 함이 없다(렌더러 Basic 노출 — 51.4.2절 PP1b2).
     rocks::PostProcessSettings basic;

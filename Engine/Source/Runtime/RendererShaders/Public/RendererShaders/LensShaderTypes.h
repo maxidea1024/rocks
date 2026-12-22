@@ -1,0 +1,17 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <ShaderCore/ShaderType.h>
+
+// 렌즈·필름 엔진 셰이더 타입 이름이다(Docs/Design/Renderer 51.7절 PP4). 원문은
+// /Engine/Private/PostProcess/Lens/, 파라미터 구조체는 RendererShaders/LensShaderParameters.h다.
+// 모든 형식에서 컴파일한다. tone map 안의 효과는 PostTonemapPixel이 한다.
+//
+// 사용 예:
+//   auto entry = set.FindEntry(render::FilmGrainReduceComputeType.hash, shader::NoVertexInputType);
+namespace rocks::render {
+
+// film grain 텍스처의 8 × 8 texel을 더하는 CS다. 1 × 1이 될 때까지 되풀이하면 텍스처의 합이다.
+ROCKS_SHADER_TYPE_NAME(FilmGrainReduceComputeType, "FilmGrainReduceCompute");
+
+} // namespace rocks::render

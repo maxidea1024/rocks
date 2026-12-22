@@ -617,6 +617,77 @@ TEST(RendererSettings_MotionBlurDefaultsAndRange) {
     }
 }
 
+// 렌즈·필름 설정 열은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.7.2절 PP4).
+TEST(RendererSettings_LensDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewLensSettings filled;
+        filled.fringeQuality = 0;
+        filled.paniniDistance = 1.0f;
+        render::FillViewLensSettings(filled);
+        CHECK(filled == render::ViewLensSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.scene_color_fringe.quality", "0"},
+            {"render.scene_color_fringe.max", "3"},
+            {"render.film_grain.enable", "0"},
+            {"render.film_grain.sequence_length", "8"},
+            {"render.lens_flare.quality", "3"},
+            {"render.lens_distortion.lut_screen_percentage", "12.5"},
+            {"render.lens_distortion.affect_screen_percentage", "0.5"},
+            {"render.lens_distortion.panini_d", "1"},
+            {"render.lens_distortion.panini_s", "-0.25"},
+            {"render.lens_distortion.panini_screen_fit", "0.75"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewLensSettings expected;
+        expected.fringeQuality = 0;
+        expected.fringeMax = 3.0f;
+        expected.filmGrain = false;
+        expected.filmGrainSequenceLength = 8;
+        expected.lensFlareQuality = 3;
+        expected.distortionLutPercentage = 12.5f;
+        expected.distortionAffectsScreenPercentage = 0.5f;
+        expected.paniniDistance = 1.0f;
+        expected.paniniVerticalCompression = -0.25f;
+        expected.paniniScreenFit = 0.75f;
+        render::ViewLensSettings filled;
+        render::FillViewLensSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {{"render.scene_color_fringe.quality", "2"},
+                                       {"render.scene_color_fringe.max", "101"},
+                                       {"render.film_grain.sequence_length", "0"},
+                                       {"render.lens_flare.quality", "4"},
+                                       {"render.lens_distortion.lut_screen_percentage", "0.1"},
+                                       {"render.lens_distortion.affect_screen_percentage", "2"},
+                                       {"render.lens_distortion.panini_d", "-1"},
+                                       {"render.lens_distortion.panini_s", "11"},
+                                       {"render.lens_distortion.panini_screen_fit", "-0.5"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // DOF 설정 스물다섯은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.5.2절 PP2).
 TEST(RendererSettings_DepthOfFieldDefaultsAndRange) {
     {

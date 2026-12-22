@@ -2828,7 +2828,8 @@ struct alignas(16) PostTonemapConstants {
     shader::ShaderInt4 rect;
     // 1 ÷ 출력 폭·높이, vignette 강도, 1 ÷ preExposure다.
     shader::ShaderFloat4 outputScale;
-    // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기, 부호화 값을 그대로 씀(0·1 — 1이면
+    // 화면 좌표(y는 아래가 +) → vignette 자리(y는 위가 +) 배율 x·y(ComputeVignetteSpace — y 배율은
+    // 음수), LUT 한 변 크기, 부호화 값을 그대로 씀(0·1 — 1이면
     // LDR 중간, 0이면 sRGB 표시 대상에 선형 — 29.8절)이다.
     shader::ShaderFloat4 vignette;
     // bloom 텍스처 폭·높이, bloom 있음(0·1)(나머지 0)이다(29.7절 RS6b).

@@ -1740,7 +1740,7 @@ GlesDevice::GetTextureSubresources(TextureHandle texture) const noexcept {
     }
 
     return Result<TextureSubresources>::Success(
-        TextureSubresources{record->mipLevels, record->slices});
+        TextureSubresources{record->mipLevels, record->slices, record->width, record->height});
 }
 
 Result<TextureViewInfo> GlesDevice::GetTextureViewInfo(TextureHandle texture) noexcept {

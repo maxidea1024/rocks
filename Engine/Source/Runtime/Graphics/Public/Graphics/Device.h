@@ -636,7 +636,8 @@ public:
         return Result<TextureHandle>::Failure(ErrorCode::Unsupported);
     }
 
-    // 텍스처의 mip 수와 slice 수다(subresource 구성, 상태 추적 단위). view면 원 텍스처의 값이다.
+    // 텍스처의 mip 수와 slice 수(subresource 구성, 상태 추적 단위), mip 0의 폭과 높이다. view면 원
+    // 텍스처의 값이다(형식이 다른 평면 view의 크기는 그 평면의 크기다).
     // 렌더 그래프 import가 선언한 구성(GraphImportOptions)과 대조한다. 실패: 모르는 handle
     // StaleHandle, 지원하지 않는 장치 Unsupported. 소유 스레드가 부른다(장치 잠금 안에서 기록을
     // 읽는다).

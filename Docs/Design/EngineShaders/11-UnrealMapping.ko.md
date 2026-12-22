@@ -149,6 +149,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/MotionBlur/MotionBlurFlatten.rsf`·`MotionBlurTileReduce.rsf` | `MotionBlur/MotionBlurVelocityFlatten.usf`·`.ush` |
 | `PostProcess/MotionBlur/MotionBlurTileGather.rsf`·`MotionBlurTileScatter.rsf`(`MotionBlurTileSweep.rsh`) | `MotionBlur/MotionBlurTileGather.usf`, `MotionBlurTileScatter.usf` |
 | `PostProcess/MotionBlur/MotionBlurFilter.rsf`, `MotionBlurCommon.rsh` | `MotionBlur/MotionBlurApply.usf`, `MotionBlurFilterTileClassify.usf`, `MotionBlurCommon.ush` |
+| `PostProcess/Lens/FilmGrainReduce.rsf`, `PostLensCommon.rsh` | `PostProcessing/FilmGrainReduce.usf`·`FilmGrainPackConstants.usf`, `PostProcessTonemap.usf`·`PostProcessCommon.ush`(vignette·grain) |
 | `PostProcess/VisualizeMotionBlur.rsf`, `VisualizeReprojection.rsf`(`VisualizeMotion.rsh`) | `MotionBlur/MotionBlurVisualize.usf`, `VisualizeMotionVectors.usf`(`ReprojectionAlignment`) |
 | `PostProcess/VisualizeDepthOfField.rsf` | `PostProcessVisualizeDOF.usf` |
 | `PostProcess/TemporalAACommon.rsh`·`DepthOfField/DepthOfFieldTemporal.rsf` | `TemporalAA.usf`(TAA_PASS_CONFIG 5·6) |
@@ -157,7 +158,6 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/BloomGaussian.rsf` | `PostProcessBloom.usf` |
 | `PostProcess/BuildColorLut.rsf` | `PostProcessCombineLUTs.usf`, `PostProcessCombineLUTsInner.usf` |
 | `PostProcess/TonemapPass.rsf` | `PostProcessTonemap.usf`, `PostProcessDeviceEncodingOnly.usf` |
-| `PostProcess/FilmGrain.rsf` | `PostProcessing/FilmGrainReduce.usf`, `FilmGrainPackConstants.usf` |
 | `PostProcess/Fxaa.rsf` | `FXAAShader.usf`, `Fxaa3_11.ush` |
 | `PostProcess/TemporalAntiAliasing.rsf` | `TemporalAA.usf` |
 | `PostProcess/SpatialUpscale.rsf` | `PostProcessUpscale.usf`, `PostProcessMitchellNetravali.usf` |

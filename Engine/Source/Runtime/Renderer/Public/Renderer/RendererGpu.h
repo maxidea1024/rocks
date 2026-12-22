@@ -1669,6 +1669,13 @@ private:
     // 이 view에 motion blur를 그리는가다(51.6.7절 PP3c). 이력이 끊긴 프레임·capture view·velocity가
     // 없는 view는 거짓이다. 켜진 view인데 셰이더가 없으면 Error 한 번이고 거짓이다.
     bool DrawsMotionBlur(const RenderViewResult& view, const RendererSceneOutput& output) noexcept;
+    // 후처리 사슬의 렌즈 입력(51.7.3절 PP4)을 채운다. view.post.lens가 가리키는 텍스처 가운데 Ready
+    // 2D인 것만 import하고, 아니면 그 텍스처 없이 그리며 자리마다 Warning을 한 번 남긴다. inputs는
+    // 사슬을 넣을 때까지 살아 있어야 한다.
+    Result<void> PrepareLens(graphics::Device& device, const RenderHandleTable& handles,
+                             RenderGraph& graph, Array<ImportedTexture>& imported,
+                             const RenderViewResult& view, PostLensInputs& inputs,
+                             PostChainInputs& post) noexcept;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
     // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
     // 않는다.
@@ -2652,6 +2659,11 @@ private:
     // motion blur 셰이더(51.6.7절 PP3c — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)다.
     MotionBlurShaders motionBlur_;
     bool motionBlurMissingReported_ = false;
+    // 렌즈·필름 셰이더(51.7절 PP4)와, 쓸 수 없어 알린 텍스처(먼지 mask·vignette·grain 자리 순서)다.
+    PostLensShaders lens_;
+    bool lensMissingReported_ = false;
+    static constexpr uint32 LensTextureReportCount = 3;
+    RenderTextureRef lensTexturesReported_[LensTextureReportCount];
     bool debugPrintMissingReported_ = false;
     // voxel 표지(52.11절 TLV5b2)를 장치가 그릴 수 없다고 알렸는가(한 번)다.
     bool translucencyVolumeMarkUnsupportedReported_ = false;

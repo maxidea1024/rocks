@@ -163,6 +163,40 @@ Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& 
     return buffer;
 }
 
+Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
+                                            const RenderHandleTable& handles, RenderGraph& graph,
+                                            Array<ImportedTexture>& imported,
+                                            RenderTextureRef texture) noexcept {
+    using ResultType = Result<SettingTexture>;
+    SettingTexture result;
+    const RenderHandle handle{texture.slot};
+    auto state = handles.State(handle);
+    auto resource = handles.Texture(handle);
+    if (!state || state.Value() != RenderResourceState::Ready || !resource) {
+        result.reason = "is not a ready texture";
+        return ResultType::Success(result);
+    }
+
+    if (auto shape = device.GetTextureSubresources(resource.Value()); shape) {
+        if (shape.Value().slices != 1) {
+            result.reason = "is not a 2D texture";
+            return ResultType::Success(result);
+        }
+
+        result.size = IntVec2(static_cast<int32>(shape.Value().width),
+                              static_cast<int32>(shape.Value().height));
+        result.mips = shape.Value().mipLevels;
+    }
+
+    auto importedTexture = ImportTextureOnce(device, handles, graph, imported, handle);
+    if (!importedTexture) {
+        return ResultType::Failure(importedTexture.Error());
+    }
+
+    result.texture = importedTexture.Value();
+    return ResultType::Success(result);
+}
+
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, Array<ImportedTexture>& imported,
                                        RenderHandle handle) noexcept {

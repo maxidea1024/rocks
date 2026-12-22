@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderData/PostCurve.h>
 #include <RenderData/PostDepthOfFieldSettings.h>
+#include <RenderData/PostLensSettings.h>
 #include <RenderData/PostMotionBlurSettings.h>
 #include <RenderData/RenderIds.h>
 
@@ -215,8 +216,10 @@ struct PostSettings {
     float blueCorrection = DefaultBlueCorrection;
     float expandGamut = DefaultExpandGamut;
     float toneCurveAmount = DefaultToneCurveAmount;
-    // 화면 가장자리 어둡게(UE VignetteIntensity — cos⁴ 법칙, 0이면 끔)다.
+    // 화면 가장자리 어둡게(UE VignetteIntensity, 0이면 끔)다. 모양과 색은 lens가 정한다.
     float vignetteIntensity = DefaultVignetteIntensity;
+    // 렌즈·필름 효과(51.7절 PP4)다. 기본은 모두 꺼져 있다.
+    PostLensSettings lens;
     // anti-aliasing 방식이다(29.9절 RS6d — UE r.AntiAliasingMethod 2. UE 기본 TSR이 없으므로 TAA가
     // 기본이고 FXAA는 29.8절 공간 방식이다).
     AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalAA;

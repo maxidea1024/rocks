@@ -648,6 +648,9 @@ private:
         graphics::SubresourceStates<graphics::ResourceAccess> states;
         // attachment subresource 계산용 차원이다(3D는 mip 하나가 subresource 하나).
         graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+        // 원 텍스처의 mip 0 크기다.
+        uint32 width = 0;
+        uint32 height = 0;
         bool view = false;
         SlotHandle source;
         graphics::ResolvedSubresourceRange range;

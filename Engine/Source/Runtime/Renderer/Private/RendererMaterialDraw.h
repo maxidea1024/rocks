@@ -5,6 +5,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/PipelineState.h>
@@ -12,6 +13,7 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/TerrainBindingSlots.h>
 
@@ -145,6 +147,22 @@ TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& v
 // 머티리얼 상수·텍스처·공유 샘플러·SVT 샘플러와 상수 블록을 묶는다. 샘플러 값 묶기가 실패하면
 // 거짓이다(그 그리기는 건너뛴다).
 bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept;
+
+// view 설정이 가리키는 2D 텍스처를 import한 결과다. reason이 null이 아니면 쓸 수 없는 이유(영어,
+// "The … {reason}" 꼴)이고 texture는 null이다.
+struct SettingTexture {
+    GraphTexture texture;
+    IntVec2 size;
+    uint32 mips = 1;
+    const char* reason = nullptr;
+};
+
+// Ready인 slice 1짜리 텍스처면 한 번만 import한다(ImportTextureOnce와 같은 표). 오류는 import
+// 오류만이다.
+Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
+                                            const RenderHandleTable& handles, RenderGraph& graph,
+                                            Array<ImportedTexture>& imported,
+                                            RenderTextureRef texture) noexcept;
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
                                        RenderGraph& graph, Array<ImportedTexture>& imported,

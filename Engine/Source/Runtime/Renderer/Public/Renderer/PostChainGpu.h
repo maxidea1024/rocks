@@ -15,6 +15,7 @@
 #include <Renderer/PostCanvasText.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostLensGpu.h>
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/PostVisualizeDepthOfFieldGpu.h>
 #include <Renderer/PostVisualizeMotionGpu.h>
@@ -126,6 +127,10 @@ struct PostChainShaders {
     uint32 fusionBlendCoarserSlot = 0;
     uint32 fusionBlendPreviousSlot = 0;
     uint32 tonemapFusionSlot = 0;
+    // tone map의 렌즈 텍스처 slot(먼지 mask·vignette·grain·grain 합)과 상수 블록 PostLens
+    // slot(51.7.3절 PP4a)이다.
+    uint32 tonemapLensTextureSlots[PostLensTextureCount] = {};
+    uint32 tonemapLensSlot = 0;
     GraphicsPipelineRequest tonemapRequest;
     // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
     GraphicsPipelineRequest tonemapLdrRequest;
@@ -361,6 +366,9 @@ struct PostChainInputs {
     const PostMotionBlurInputs* motionBlur = nullptr;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)다. null이면 둘 다 하지 않는다.
     const PostMotionVisualizationInputs* motionVisualization = nullptr;
+    // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
+    // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
+    const PostLensInputs* lens = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
     // view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
