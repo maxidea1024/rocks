@@ -1,4 +1,5 @@
 #include "CompilationChecker.h"
+#include "PreludeMembers.h"
 #include "TypeChecker.h"
 
 // 유지 자원·로드 규칙이다(Docs/Design/SparksLanguage 3.14절): 버림(S0901), 담는 자리(S0902),
@@ -23,6 +24,25 @@ bool TypeChecker::IsHeldType(uint32 type) noexcept {
 
     const Symbol& entry = compilation_.symbols_[symbol];
     return compilation_.schemas_[entry.index].schema.Types()[entry.item].held;
+}
+
+bool TypeChecker::IsReadinessRequest(uint32 type) noexcept {
+    if (type == NoType) {
+        return false;
+    }
+
+    const uint32 value = NonOptional(type);
+    return IsLanguage(value, "LoadRequest") && Argument(value, 0) != voidType_;
+}
+
+bool TypeChecker::IsSavesFunction(uint32 symbol) const noexcept {
+    if (symbol == NoSymbol) {
+        return false;
+    }
+
+    const Symbol& entry = compilation_.symbols_[symbol];
+    return entry.kind == SymbolKind::LanguageFunction && entry.owner != NoSymbol &&
+           compilation_.symbols_[entry.owner].name == SavesName;
 }
 
 void TypeChecker::CheckResources(uint32 module) noexcept {
@@ -215,6 +235,16 @@ void TypeChecker::CheckResources(uint32 module) noexcept {
 
             if (upEntry.kind == SyntaxKind::ExpressionStatement ||
                 upEntry.kind == SyntaxKind::DiscardAssignment) {
+                if (entry.kind == SyntaxKind::Call &&
+                    IsSavesFunction(c.NodeSymbol(module, tree.Child(node, 0)))) {
+                    Report(context, DiagnosticCode::DiscardedResource, node,
+                           "The result of this save request is dropped.",
+                           "A save request holds the result until something waits for it.",
+                           "Wait for it, as in 'await Saves.Save(...)', keep it in a 'let', or use "
+                           "'Saves.SaveAndForget'.");
+                    continue;
+                }
+
                 Report(context, DiagnosticCode::DiscardedResource, node,
                        "This held resource is dropped, so there is no way to stop it.",
                        "A held resource lives in the variable that holds it and stops when that "

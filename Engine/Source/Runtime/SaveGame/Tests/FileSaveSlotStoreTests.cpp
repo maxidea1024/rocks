@@ -1,8 +1,6 @@
 #include "SaveGameTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Encoding/ByteWriter.h>
-#include <Core/Hash/Crc32.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -38,20 +36,6 @@ ErrorCode ReadError(FileSaveSlotStore& store, const SaveSlotKey& slot) noexcept 
     const auto read = store.Read(slot, content);
     // 실패하면 앞선 내용이 남아 있지 않아야 한다.
     return read ? ErrorCode::None : (content.IsEmpty() ? read.Error() : ErrorCode::Busy);
-}
-
-// 파일을 더 새로운 엔진이 쓴 것으로 바꾼다.
-bool MakeNewer(const SaveScratchDirectory& folder, StringView relative) noexcept {
-    SystemAllocator allocator;
-    Array<uint8> file(allocator);
-    if (!folder.Read(relative, file) || file.Size() < MainContentAt) {
-        return false;
-    }
-
-    file[4] = 2;
-    ByteWriter(file).PatchLittleEndian<uint32>(
-        MainContentAt - 4, Crc32(Span<const uint8>(file.Data(), MainContentAt - 4)));
-    return folder.Write(relative, file.View());
 }
 
 TEST(SaveGame_StoreRoundTrip) {

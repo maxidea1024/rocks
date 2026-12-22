@@ -219,21 +219,21 @@ fn Rocks.Actor.GetForwardVector(): vec3
 
 Declared in the engine schema at `Engine.sparkbind.json:49`.
 == engine enum
-definition Engine.sparkbind.json 502:14-502:32
+definition Engine.sparkbind.json 523:14-523:32
 hover 19:12-19:28 markdown
 ```sparks
 enum Rocks.CollisionChannel
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:503`.
+Declared in the engine schema at `Engine.sparkbind.json:524`.
 == engine case
-definition Engine.sparkbind.json 507:8-507:16
+definition Engine.sparkbind.json 528:8-528:16
 hover 19:29-19:35 markdown
 ```sparks
 Rocks.CollisionChannel.Camera
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:508`.
+Declared in the engine schema at `Engine.sparkbind.json:529`.
 == context name
 definition null
 hover 20:12-20:17 markdown
@@ -548,13 +548,13 @@ hover 57:12-57:19 markdown
 RpcTime: NetRpcTime
 ```
 == rpc time field
-definition Engine.sparkbind.json 719:18-719:24
+definition Engine.sparkbind.json 740:18-740:24
 hover 57:20-57:24 markdown
 ```sparks
 let Rocks.NetRpcTime.Tick: int
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:720`.
+Declared in the engine schema at `Engine.sparkbind.json:741`.
 )";
 
 constexpr StringView LspQueryLib = "fn G(): int {\n    return 1;\n}\n";

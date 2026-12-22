@@ -179,7 +179,8 @@ PlumeSystemBatch::PlumeSystemBatch() noexcept
       spawnUniforms_(detail::PlumeAllocator()), updateUniforms_(detail::PlumeAllocator()),
       shortUniforms_(detail::PlumeAllocator()), emitterScripts_(detail::PlumeAllocator()),
       instances_(detail::PlumeAllocator()), running_(detail::PlumeAllocator()),
-      pending_(detail::PlumeAllocator()) {
+      pending_(detail::PlumeAllocator()), paused_(detail::PlumeAllocator()),
+      pendingPaused_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemBatch::~PlumeSystemBatch() noexcept {
@@ -250,6 +251,10 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
     }
 
     if (auto initialized = instanceData_.Init(data.instanceLayout); !initialized) {
+        return initialized;
+    }
+
+    if (auto initialized = pausedData_.Init(data.instanceLayout); !initialized) {
         return initialized;
     }
 
@@ -646,21 +651,105 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings) 
     return AddInstance(instanceSettings, *hostRandom_);
 }
 
-Result<void> PlumeSystemBatch::RemoveRunningRow(usize index) noexcept {
+PlumeSystemInstance* PlumeSystemBatch::RemoveListRow(Array<PlumeSystemInstance*>& rows,
+                                                     usize index) noexcept {
+    const usize last = rows.Size() - 1;
+    PlumeSystemInstance* leaving = rows[index];
+    if (index != last) {
+        rows[index] = rows[last];
+        rows[index]->row_ = static_cast<int32>(index);
+    }
+
+    (void)rows.TryRemoveAt(last);
+    return leaving;
+}
+
+void PlumeSystemBatch::RemoveFromList(Array<PlumeSystemInstance*>& list,
+                                      const PlumeSystemInstance& instance) noexcept {
+    // UE RemoveFromInstanceList(RemoveAtSwap): 마지막 원소가 그 자리로 온다(대기 목록의 생성 차례가
+    // 바뀐다 — 8.17.2절).
+    for (usize index = 0; index < list.Size(); ++index) {
+        if (list[index] == &instance) {
+            list[index] = list[list.Size() - 1];
+            (void)list.TryRemoveAt(list.Size() - 1);
+            return;
+        }
+    }
+}
+
+Result<void> PlumeSystemBatch::RemoveRunningRow(usize index,
+                                                PlumeSystemInstanceState next) noexcept {
     if (auto removed = instanceData_.RemoveRowSwap(static_cast<int32>(index)); !removed) {
         return removed;
     }
 
-    const usize last = running_.Size() - 1;
-    PlumeSystemInstance* leaving = running_[index];
-    if (index != last) {
-        running_[index] = running_[last];
-        running_[index]->row_ = static_cast<int32>(index);
+    PlumeSystemInstance* leaving = RemoveListRow(running_, index);
+    SetInstanceState(*leaving, next);
+    leaving->row_ = -1;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemBatch::RemovePausedRow(usize index,
+                                               PlumeSystemInstanceState next) noexcept {
+    if (auto removed = pausedData_.RemoveRowSwap(static_cast<int32>(index)); !removed) {
+        return removed;
     }
 
-    (void)running_.TryRemoveAt(last);
-    SetInstanceState(*leaving, PlumeSystemInstanceState::None);
+    PlumeSystemInstance* leaving = RemoveListRow(paused_, index);
+    SetInstanceState(*leaving, next);
     leaving->row_ = -1;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemBatch::PauseInstance(PlumeSystemInstance& instance, bool paused) noexcept {
+    // UE SetPaused → PauseInstance·UnpauseInstance — 8.17.7절.
+    using State = PlumeSystemInstanceState;
+    if (instance.removed_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (disabled_ || paused == instance.IsPaused() || instance.state_ == State::None) {
+        return Result<void>::Success();
+    }
+
+    if (instance.state_ == State::PendingSpawn || instance.state_ == State::PendingSpawnPaused) {
+        Array<PlumeSystemInstance*>& from = paused ? pending_ : pendingPaused_;
+        Array<PlumeSystemInstance*>& to = paused ? pendingPaused_ : pending_;
+        if (auto reserved = to.TryReserve(to.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        RemoveFromList(from, instance);
+        (void)to.TryPushBack(&instance); // 위에서 자리를 잡았다
+        SetInstanceState(instance, paused ? State::PendingSpawnPaused : State::PendingSpawn);
+        return Result<void>::Success();
+    }
+
+    // Running ↔ Paused: 행을 다른 셋 끝에 붙인 뒤 원래 셋에서 바꿔 지운다(UE TransferInstance).
+    ParticleSet& fromData = paused ? instanceData_ : pausedData_;
+    ParticleSet& toData = paused ? pausedData_ : instanceData_;
+    Array<PlumeSystemInstance*>& to = paused ? paused_ : running_;
+    if (auto reserved = to.TryReserve(to.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    auto appended = toData.AppendRow(*fromData.CurrentData(), instance.row_);
+    if (!appended) {
+        return Result<void>::Failure(appended.Error());
+    }
+
+    const usize row = static_cast<usize>(instance.row_);
+    const State next = paused ? State::Paused : State::Running;
+    auto removed = paused ? RemoveRunningRow(row, next) : RemovePausedRow(row, next);
+    if (!removed) {
+        // 붙인 행은 Disable이 두 셋을 비울 때 같이 사라진다.
+        Disable("could not move an instance row", removed.Error());
+        DispatchNotifications();
+        return Result<void>::Success();
+    }
+
+    instance.row_ = appended.Value();
+    (void)to.TryPushBack(&instance); // 위에서 자리를 잡았다
     return Result<void>::Success();
 }
 
@@ -671,14 +760,16 @@ bool PlumeSystemBatch::LeaveLists(PlumeSystemInstance& instance) noexcept {
             Disable("could not remove an instance row", removed.Error());
             return false;
         }
-    } else if (instance.state_ == PlumeSystemInstanceState::PendingSpawn) {
-        for (usize index = 0; index < pending_.Size(); ++index) {
-            if (pending_[index] == &instance) {
-                (void)pending_.TryRemoveAt(index);
-                break;
-            }
+    } else if (instance.state_ == PlumeSystemInstanceState::Paused) {
+        if (auto removed = RemovePausedRow(static_cast<usize>(instance.row_)); !removed) {
+            Disable("could not remove an instance row", removed.Error());
+            return false;
         }
-
+    } else if (instance.state_ == PlumeSystemInstanceState::PendingSpawn ||
+               instance.state_ == PlumeSystemInstanceState::PendingSpawnPaused) {
+        Array<PlumeSystemInstance*>& list =
+            instance.state_ == PlumeSystemInstanceState::PendingSpawn ? pending_ : pendingPaused_;
+        RemoveFromList(list, instance);
         SetInstanceState(instance, PlumeSystemInstanceState::None);
     }
 
@@ -1237,8 +1328,27 @@ void PlumeSystemBatch::Disable(StringView reason, ErrorCode error) noexcept {
         FinishInstance(*instance, false);
     }
 
+    // 일시정지 인스턴스도 같다(UE는 Paused 인스턴스도 시뮬레이션과 함께 끝낸다).
+    for (PlumeSystemInstance* instance : paused_) {
+        instance->actual_ = PlumeExecutionState::Disabled;
+        FinishInstance(*instance, false);
+    }
+
+    for (PlumeSystemInstance* instance : pendingPaused_) {
+        instance->actual_ = PlumeExecutionState::Disabled;
+        FinishInstance(*instance, false);
+    }
+
     running_.Clear();
     pending_.Clear();
+    paused_.Clear();
+    pendingPaused_.Clear();
+    if (auto reset = pausedData_.ResetBuffers(); !reset) {
+        Log::Warning(LogPlume,
+                     "System batch could not prepare empty paused rows ({Error}); it keeps no "
+                     "paused buffer",
+                     StringView(ErrorCodeName(reset.Error())));
+    }
     // 읽는 쪽이 버퍼를 다 쥐었으면 빈 버퍼를 잡지 못한다: 현재 버퍼 없이 둔다(Disabled 묶음은 행을
     // 다시 쓰지 않는다 — 8.17.8절).
     if (auto reset = instanceData_.ResetBuffers(); !reset) {
@@ -1267,6 +1377,14 @@ PlumeSystemInstance* PlumeSystemBatch::Running(usize row) const noexcept {
 
 usize PlumeSystemBatch::PendingCount() const noexcept {
     return pending_.Size();
+}
+
+usize PlumeSystemBatch::PausedCount() const noexcept {
+    return paused_.Size() + pendingPaused_.Size();
+}
+
+const ParticleSet& PlumeSystemBatch::PausedData() const noexcept {
+    return pausedData_;
 }
 
 const ParticleSet& PlumeSystemBatch::InstanceData() const noexcept {

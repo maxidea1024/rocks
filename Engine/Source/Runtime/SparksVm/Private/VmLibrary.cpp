@@ -397,7 +397,9 @@ bool VmLibrary::Deferred(StringView name) noexcept {
         "Assets.Find",       "LoadRequest.Progress", "Tag.Find",         "TagSet.Has",
         "TagSet.HasAny",     "TagSet.HasAll",        "TagSet.Add",       "TagSet.Remove",
         "InputAction.Value", "InputAction.Find",     "Text.Find",        "CVars.Find",
-        "CVarRef.Value",     "Settings.Get",         "Soft.Load"};
+        "CVarRef.Value",     "Settings.Get",         "Soft.Load",        "Saves.New",
+        "Saves.Load",        "Saves.LoadOrNew",      "Saves.Save",       "Saves.SaveAndForget",
+        "Saves.Exists",      "Saves.Delete",         "Saves.List"};
     usize end = name.ByteCount();
     for (usize index = 0; index < name.ByteCount() && end == name.ByteCount(); ++index) {
         end = name.Data()[index] == '<' ? index : end;

@@ -1216,9 +1216,11 @@ private:
         uint32 child =
             NoBytecodeIndex;  // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
         uint64 loadValue = 0; // Load: 결과 객체 handle(Ref 결과)
-        VmBuffer* loadBuffer = nullptr; // Load: 결과 버퍼(Buf 결과 — 참조 하나를 쥔다)
-        uint64 loadError = 0;           // Load: 0 성공, 아니면 `Error` case + 1
-        bool ownsRequest = false;       // Load: 돌려받을 때 요청을 멈춘다(ReleaseHeld)
+        VmBuffer* loadBuffer = nullptr;             // Load: 결과 버퍼(Buf 결과 — 참조 하나를 쥔다)
+        uint64 loadScalar = 0;                      // Load: Scalar 결과의 bit
+        uint64 loadError = 0;                       // Load: 0 성공, 아니면 `Error` case + 1
+        VmLoadValue loadKind = VmLoadValue::Object; // Load: 성공 값의 모양
+        bool ownsRequest = false;                   // Load: 돌려받을 때 요청을 멈춘다(ReleaseHeld)
         bool used = false;
         bool done = false;
         bool cancelled = false;

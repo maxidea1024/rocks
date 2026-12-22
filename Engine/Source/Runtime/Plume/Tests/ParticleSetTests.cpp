@@ -387,6 +387,103 @@ TEST(Plume_ParticleSetRemoveRowSwap) {
     CHECK(ids.RemoveRowSwap(0).Error() == ErrorCode::Unsupported);
 }
 
+// 행 붙이기(8.17.7절 — UE TransferInstance): 다른 셋 행을 현재 버퍼 끝에 붙이고 행 번호를 돌려준다.
+// 늘 새 쓰기 버퍼에 복사하므로 읽는 쪽 버퍼는 그대로다. 자기 현재 버퍼의 행도 붙는다. 쓰는 중·
+// 초기화 전 WrongContext, 다른 layout·범위 밖·자기 현재 아닌 버퍼 InvalidArgument, 영속 ID layout
+// Unsupported, 버퍼를 다 쥠 CapacityExceeded(현재 버퍼는 그대로다).
+TEST(Plume_ParticleSetAppendRow) {
+    PlumeDataSetLayout layout;
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Age", PlumeTypes::Float)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Tag", PlumeTypes::Int)));
+    REQUIRE(static_cast<bool>(layout.AddVariable("System.Size", PlumeTypes::Half)));
+    ParticleSet source;
+    REQUIRE(static_cast<bool>(source.Init(layout)));
+    REQUIRE(static_cast<bool>(source.BeginSimulate()));
+    REQUIRE(static_cast<bool>(source.Allocate(3)));
+    ParticleBuffer* rows = source.DestinationData();
+    for (int32 row = 0; row < 3; ++row) {
+        rows->FloatComponent(0)[row] = static_cast<float>(row) + 0.5f;
+        rows->Int32Component(0)[row] = row * 7;
+        rows->HalfComponent(0)[row] = static_cast<uint16>(row + 300);
+    }
+
+    source.SetDestinationCount(3);
+    source.EndSimulate();
+
+    ParticleSet target;
+    CHECK(target.AppendRow(*rows, 0).Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(target.Init(layout)));
+    CHECK(target.AppendRow(*rows, 3).Error() == ErrorCode::InvalidArgument);
+    CHECK(target.AppendRow(*rows, -1).Error() == ErrorCode::InvalidArgument);
+    auto first = target.AppendRow(*rows, 2);
+    REQUIRE(static_cast<bool>(first));
+    CHECK(first.Value() == 0);
+    auto second = target.AppendRow(*rows, 0);
+    REQUIRE(static_cast<bool>(second));
+    CHECK(second.Value() == 1);
+    const ParticleBuffer* appended = target.CurrentData();
+    REQUIRE(appended->InstanceCount() == 2);
+    CHECK(appended->FloatComponent(0)[0] == 2.5f);
+    CHECK(appended->Int32Component(0)[0] == 14);
+    CHECK(appended->HalfComponent(0)[0] == 302);
+    CHECK(appended->Int32Component(0)[1] == 0);
+    CHECK(rows->InstanceCount() == 3);
+
+    // 읽는 쪽이 있는 버퍼는 그대로 두고 새 버퍼에 [기존 행, 붙인 행]을 둔다.
+    ParticleBuffer* held = target.CurrentData();
+    held->AddReadRef();
+    auto third = target.AppendRow(*held, 0);
+    REQUIRE(static_cast<bool>(third));
+    CHECK(third.Value() == 2);
+    CHECK(target.CurrentData() != held);
+    CHECK(held->InstanceCount() == 2);
+    CHECK(target.CurrentData()->InstanceCount() == 3);
+    CHECK(target.CurrentData()->Int32Component(0)[2] == 14);
+    CHECK(target.CurrentData()->Int32Component(0)[1] == 0);
+    held->ReleaseReadRef();
+
+    REQUIRE(static_cast<bool>(target.BeginSimulate()));
+    CHECK(target.AppendRow(*rows, 0).Error() == ErrorCode::WrongContext);
+    target.EndSimulate(false);
+    // 이 셋의 현재 아닌 버퍼는 쓰기 버퍼로 다시 쓰일 수 있어 받지 않는다.
+    CHECK(target.AppendRow(*held, 0).Error() == ErrorCode::InvalidArgument);
+
+    // 읽는 쪽이 버퍼를 모두 쥐면 CapacityExceeded이고 현재 버퍼·행 수는 그대로다.
+    ParticleBuffer* readers[ParticleSet::MaxBuffers] = {};
+    int32 readerCount = 0;
+    while (readerCount < ParticleSet::MaxBuffers) {
+        ParticleBuffer* current = target.CurrentData();
+        current->AddReadRef();
+        readers[readerCount++] = current;
+        if (readerCount < ParticleSet::MaxBuffers) {
+            REQUIRE(static_cast<bool>(target.BeginSimulate(false)));
+            target.EndSimulate();
+        }
+    }
+
+    const ParticleBuffer* before = target.CurrentData();
+    const int32 beforeRows = before->InstanceCount();
+    CHECK(target.AppendRow(*rows, 0).Error() == ErrorCode::CapacityExceeded);
+    CHECK(target.CurrentData() == before);
+    CHECK(target.CurrentData()->InstanceCount() == beforeRows);
+    for (ParticleBuffer* reader : readers) {
+        reader->ReleaseReadRef();
+    }
+
+    PlumeDataSetLayout other;
+    REQUIRE(static_cast<bool>(other.AddVariable("System.Age", PlumeTypes::Float)));
+    ParticleSet otherSet;
+    REQUIRE(static_cast<bool>(otherSet.Init(other)));
+    CHECK(otherSet.AppendRow(*rows, 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(otherSet.CurrentData()->InstanceCount() == 0);
+
+    PlumeDataSetLayout idLayout;
+    BuildAgeIdLayout(idLayout);
+    ParticleSet ids;
+    REQUIRE(static_cast<bool>(ids.Init(idLayout)));
+    CHECK(ids.AppendRow(*rows, 0).Error() == ErrorCode::Unsupported);
+}
+
 // 바인딩 입력(8.16.6절): Current는 현재 버퍼(행 수 = 입자 수), Destination은 쓰기 버퍼(행 수 =
 // 할당 수 — 생성 실행이 기존 행 뒤를 읽는다), None은 입력 없음. 두 인자 꼴은 inputOffset 0이다.
 TEST(Plume_ParticleSetBindingInputs) {
