@@ -10,6 +10,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/PostChainSettings.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
@@ -250,7 +251,7 @@ ROCKS_RENDERER_API float SubsurfaceScaleSetting() noexcept;
 ROCKS_RENDERER_API float PreExposureOverrideSetting() noexcept;
 
 // 설정 render.bloom.apply_local_exposure 값이다(0·1, 등록 전이면 기본값 1 — 51.4.3절 PP1c2).
-// 렌더러가 PostChainInputs::applyLocalExposureToBloom에 준다.
+// PostChainSettingsFromCVars가 싣는다.
 ROCKS_RENDERER_API bool ApplyLocalExposureToBloomSetting() noexcept;
 // 처리 해상도와 축소 품질 둘(51.4.6절 PP1f3 — render.post_processing.*; 0은 Bilinear, 1은
 // High)이다.
@@ -259,23 +260,27 @@ ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleQualitySetting() noexcept;
 ROCKS_RENDERER_API BloomDownsampleMode PostDownsampleChainQualitySetting() noexcept;
 
 // 설정 render.local_exposure.fusion_target_luminance·fusion_levels 값이다(등록 전이면 기본값 0.5·16
-// — 51.4.4절 PP1d). 렌더러가 PostChainInputs::exposureFusionTargetLuminance·exposureFusionLevels에
-// 준다.
+// — 51.4.4절 PP1d). PostChainSettingsFromCVars가 싣는다.
 ROCKS_RENDERER_API float ExposureFusionTargetLuminanceSetting() noexcept;
 ROCKS_RENDERER_API int32 ExposureFusionLevelsSetting() noexcept;
 
-// 사슬 입력의 설정 칸(bloom 지역 노출 적용·처리 해상도·축소 품질 둘·fusion 목표 휘도·단 수 — 위
-// 접근자 값)을 채운다. 렌더러가 view마다 부른다(51.4.6절 PP1f3 리뷰 — 전달을 단위 시험이 본다).
-ROCKS_RENDERER_API void FillPostChainSettings(PostChainInputs& inputs) noexcept;
+// 후처리 사슬 설정(PostChainSettings 아홉 칸 — 이 둘레 접근자 값)이다(등록 전이면 기본값). 게임
+// lane이 장면 프레임 설정(SceneFrameSettings::postChain·Sandbox ScreenPacket::postChain)에 싣는다.
+// 렌더 lane에서 부르면 CVar 규칙대로 Fatal이다(41.6c절 개정 606).
+ROCKS_RENDERER_API PostChainSettings PostChainSettingsFromCVars() noexcept;
+
+// 사슬 입력의 설정 칸 아홉을 채운다. 렌더러가 view마다 Renderer::GetPostChainSettings()로 부른다
+// (51.4.6절 PP1f3 리뷰 — 전달을 단위 시험이 본다). CVar를 읽지 않는다.
+ROCKS_RENDERER_API void FillPostChainSettings(const PostChainSettings& settings,
+                                              PostChainInputs& inputs) noexcept;
 
 // 설정 render.local_exposure.visualization_mode 값이다(int 전체, 등록 전이면 기본값 0 — 51.4.5절
-// PP1e2). 렌더러가 PostChainInputs::localExposureVisualizationMode에 준다(사슬이 자른다).
+// PP1e2). PostChainSettingsFromCVars가 싣는다(사슬이 자른다).
 ROCKS_RENDERER_API int32 LocalExposureVisualizationModeSetting() noexcept;
 
 // 설정 render.eye_adaptation.visualize_debug_type(int 전체, 기본 0 — 0·1·2 밖은 검정)과
 // visualize_luminance_scale(float, 기본 1) 값이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
-// VisualizeDebugType·VisualizeLuminanceScale). 렌더러가 PostChainInputs::
-// eyeAdaptationVisualizeDebugType·visualizeLuminanceScale에 준다.
+// VisualizeDebugType·VisualizeLuminanceScale). PostChainSettingsFromCVars가 싣는다.
 ROCKS_RENDERER_API int32 EyeAdaptationVisualizeDebugTypeSetting() noexcept;
 ROCKS_RENDERER_API float EyeAdaptationVisualizeLuminanceScaleSetting() noexcept;
 
