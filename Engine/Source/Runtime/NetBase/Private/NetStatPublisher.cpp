@@ -113,7 +113,7 @@ Result<void> NetStatPublisher::TryInitialize(const NetStatPublisherDesc& desc) n
 
     host_.attached_ = true;
     role_ = desc.role;
-    SetInterval(desc.intervalNs);
+    SetInterval(desc.intervalMs);
     statCount_ = count;
     SetDetail(desc.detail);
     return Result<void>::Success();
@@ -345,8 +345,8 @@ void NetStatPublisher::SetDetail(uint8 tier) noexcept {
     }
 }
 
-void NetStatPublisher::SetInterval(uint64 intervalNs) noexcept {
-    intervalNs_ = intervalNs == 0 ? NetStatDefaultIntervalNs : intervalNs;
+void NetStatPublisher::SetInterval(uint32 intervalMs) noexcept {
+    intervalNs_ = NetMsToNs(intervalMs == 0 ? NetStatDefaultIntervalMs : intervalMs);
 }
 
 bool NetStatPublisher::Tracks(const NetStat& stat) const noexcept {

@@ -59,6 +59,11 @@ ROCKS_IGNISCORE_API Result<ContentHash> WriteBakeUnitFile(const BakeUnitFileHead
 ROCKS_IGNISCORE_API Result<BakeUnitFileHeader>
 ReadBakeUnitFileHeader(Span<const uint8> bytes) noexcept;
 
+// 파일 끝에 적힌 해시만 읽는다. 내용과 맞는지는 보지 않는다.
+//
+// 실패: CorruptData(헤더와 해시가 들어갈 크기가 아님).
+ROCKS_IGNISCORE_API Result<ContentHash> ReadBakeUnitFileHash(Span<const uint8> bytes) noexcept;
+
 // 파일 전체를 읽고 해시와 값 범위를 검사한다. bytes는 호출 동안만 읽는다.
 //
 // 실패: Unsupported(형식 판이 다름), CorruptData, OutOfMemory.

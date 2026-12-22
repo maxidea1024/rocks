@@ -67,6 +67,7 @@ public:
         }
 
         BakeMesh& mesh = *added.Value();
+        mesh.asset.value.low = index + 1;
         const Vec3 corners[] = {center - halfU - halfV, center + halfU - halfV,
                                 center + halfU + halfV, center - halfU + halfV};
         const Vec2 uvs[] = {Vec2(0.0f, 0.0f), Vec2(1.0f, 0.0f), Vec2(1.0f, 1.0f), Vec2(0.0f, 1.0f)};
