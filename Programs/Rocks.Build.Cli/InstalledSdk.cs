@@ -796,7 +796,7 @@ public static class InstalledSdk
         // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 빌드한 변형(게임 Editor 타깃이면 Editor)이다.
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
             SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Editor is not null), EditorSave: false,
-            SparksCompileRunner.IssuesIds(configuration)), cancellationToken);
+            SparksCompileRunner.IssuesIds(configuration), Kind: rules.Target.Kind.Type), cancellationToken);
     }
 
     public static void PublishVerifiedGameResult(string sdk, NativeConfiguration configuration, NativeToolchain toolchain,
