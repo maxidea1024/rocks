@@ -12,13 +12,15 @@ import sys
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "Showcase"))
+REPO = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "Tools", "Material"))
 
-# 그래프를 짓는 도구는 쇼케이스 생성기와 함께 쓴다.
-from make_showcase import Graph, write_text
+from material_graph import MaterialGraph, write_text
 
 # id 이름 공간이다. 에셋, layer 핀, 파라미터 id는 모두 이 공간의 uuid5다.
 ID_NAMESPACE = uuid.UUID("0d5b7c52-3f8e-4c0a-8d3b-6a1e94f7c2d1")
+# 그래프 노드 id의 이름 공간이다. 쇼케이스와 같은 값이다(처음 만든 소스의 id를 지킨다).
+NODE_NAMESPACE = uuid.UUID("5c0e6a3e-7d21-4b8e-9a51-2f6c0e5d1a00")
 GAME_ROOT = "/Game/Terrain"
 CONTENT_ROOT = "Programs/Sandbox/TestContent"
 MATERIAL = "M_TerrainMountain"
@@ -76,7 +78,14 @@ def pin_key(prefix, layer):
     return prefix + terrain_id("layer", layer.name).replace("-", "")
 
 
-class TerrainGraph(Graph):
+def node_id(*parts):
+    return str(uuid.uuid5(NODE_NAMESPACE, ":".join(str(part) for part in parts)))
+
+
+class TerrainGraph(MaterialGraph):
+    def __init__(self, name):
+        super().__init__(name, node_id)
+
     def terrain_texture(self, name, uv, sampler_type):
         """공유 Wrap sampler로 읽는다. layer가 많아도 sampler 칸을 쓰지 않는다."""
         value = {"texture": {"assetId": terrain_id("asset", name), "expectedClass": "Texture2D"},
