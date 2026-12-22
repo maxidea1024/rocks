@@ -12,6 +12,7 @@ constexpr uint64 Millisecond = 1'000'000;
 constexpr uint64 Second = 1'000 * Millisecond;
 constexpr uint32 TicksPerSecond = 60;
 constexpr uint32 ItemNumber = 5;
+constexpr uint8 RawTestKind = 200;
 
 // 번호가 늘어나는 Datagram frame을 보내고, 받은 것과 결말을 센다.
 struct Session final : public NetConnectionClient {
@@ -26,6 +27,11 @@ struct Session final : public NetConnectionClient {
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
         if (sendRemaining == 0) {
             return false;
+        }
+
+        if (rawEndpoint != nullptr) {
+            const uint8 raw[] = {RawTestKind, 1, 2, 3};
+            CHECK(rawEndpoint->TrySendRaw(rawTarget, Span<const uint8>(raw)));
         }
 
         if (closeWhileWriting != NetCloseReason::None) {
@@ -74,6 +80,8 @@ struct Session final : public NetConnectionClient {
     uint32 closed = 0;
     uint32 unstableCount = 0;
     uint32 stableCount = 0;
+    NetEndpoint* rawEndpoint = nullptr;
+    NetAddress rawTarget;
     StringView expectedText;
     NetCloseReason reason = NetCloseReason::None;
     NetRejectReason reject = NetRejectReason::None;
@@ -84,6 +92,17 @@ struct Session final : public NetConnectionClient {
     bool fatesValid = true;
     bool burst = false;
     bool rejectFrames = false;
+};
+
+struct RawCounter final : public NetRawDatagramHandler {
+    bool OnRawDatagram(NetEndpoint&, const NetAddress&, Span<const uint8> datagram,
+                       uint64) noexcept override {
+        const bool matches = datagram.Size() == 4 && datagram[0] == RawTestKind && datagram[3] == 3;
+        received += matches ? 1 : 0;
+        return matches;
+    }
+
+    uint32 received = 0;
 };
 
 struct Pair {
@@ -134,6 +153,22 @@ TEST(NetConnection_OpensAndExchangesFrames) {
     CHECK(client->Stats().Total(StatPacketLost) == 0);
     CHECK(client->Stats().Total(StatConnViolations) == 0);
     CHECK(server->Stats().Total(StatConnViolations) == 0);
+}
+
+// 패킷을 만드는 도중에 보낸 raw datagram이 그 패킷의 buffer를 건드리지 않는다.
+TEST(NetConnection_RawDatagramsCanBeSentWhileWriting) {
+    Pair pair;
+    REQUIRE(pair.Open());
+    RawCounter raw;
+    NetEndpoint& server = pair.bed.Server();
+    server.SetRawHandler(&raw);
+    pair.client.rawEndpoint = &pair.bed.Client(0);
+    pair.client.rawTarget = server.LocalAddress();
+    pair.client.sendRemaining = 100;
+    pair.bed.Run(3 * TicksPerSecond);
+    server.SetRawHandler(nullptr);
+    CHECK(raw.received == 100);
+    CHECK(pair.server.frames == 100 && pair.client.delivered == 100 && pair.client.lost == 0);
 }
 
 TEST(NetConnection_IdleConnectionStaysQuietAndAlive) {

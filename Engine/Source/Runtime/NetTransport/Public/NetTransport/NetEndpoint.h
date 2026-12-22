@@ -128,8 +128,9 @@ public:
     }
 
     // 연결 없이 datagram 하나를 보낸다. 실제로 나가는 것은 진행 중이거나 다음인 Receive나 Send의
-    // 끝이다. 오류: 초기화 전이거나, 비었거나 NetMaxDatagramBytes보다 길거나, 첫 byte가
-    // NetFirstRawDatagramKind보다 작으면 InvalidArgument.
+    // 끝이다. 이 끝점이 부르는 어느 콜백에서나 부를 수 있다(WriteFrames 포함). 송신 버퍼가 차
+    // 있으면 손실로 두고 센다. 오류: 초기화 전이거나, 비었거나 NetMaxDatagramBytes보다 길거나, 첫
+    // byte가 NetFirstRawDatagramKind보다 작으면 InvalidArgument.
     Result<void> TrySendRaw(const NetAddress& address, Span<const uint8> datagram) noexcept;
 
     // 모든 연결을 닫기 시작한다.
@@ -211,6 +212,8 @@ private:
     // 다음 송신 묶음의 buffer다. 가득 찼으면 먼저 내보낸다.
     Span<uint8> NextSendBuffer() noexcept;
     void CommitSend(const NetAddress& address, usize byteCount) noexcept;
+    // 다음 Flush가 먼저 보낼 것에 더한다. 자리가 없으면 거짓이다.
+    bool PushBacklog(const NetAddress& address, Span<const uint8> datagram) noexcept;
     void Flush() noexcept;
     // 지난번에 보내지 못한 것부터 보낸다. 남으면 거짓이다.
     bool FlushBacklog() noexcept;
@@ -241,6 +244,7 @@ private:
     uint32 backlogCount_ = 0;
     uint32 sentThisCall_ = 0;
     uint32 welcomeCount_ = 0; // 이번 Receive에서 읽어 본 Welcome
+    bool isBuilding_ = false; // 연결이 NextSendBuffer에 패킷을 쓰는 중이다
     ErrorCode socketError_ = ErrorCode::None;
 };
 

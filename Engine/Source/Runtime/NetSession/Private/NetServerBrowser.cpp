@@ -304,6 +304,9 @@ Result<void> NetServerBrowser::SendDue(Query& query, uint64 nowNs) noexcept {
     }
 
     Attempt& attempt = query.attempts[query.sentCount];
+    // 송신 버퍼가 차서 뒤가 빠지더라도 늘 같은 곳이 빠지지 않게 차례마다 다른 곳에서 시작한다.
+    const usize targetCount = query.targets.Size();
+    const usize first = targetCount * query.sentCount / AttemptCount;
     ++query.sentCount;
     attempt.sentNs = nowNs;
     auto written = TryWriteStatusQuery(attempt.nonce, Span<uint8>(buffers_->query));
@@ -311,7 +314,8 @@ Result<void> NetServerBrowser::SendDue(Query& query, uint64 nowNs) noexcept {
         return Result<void>::Failure(written.Error());
     }
 
-    for (const NetAddress& target : query.targets) {
+    for (usize index = 0; index < targetCount; ++index) {
+        const NetAddress& target = query.targets[(first + index) % targetCount];
         NetSocket* socket = SocketFor(target);
         if (socket == nullptr) {
             continue; // 이 주소 체계가 꺼진 기계다.

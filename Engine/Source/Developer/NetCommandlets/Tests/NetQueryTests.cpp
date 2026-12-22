@@ -66,6 +66,8 @@ TEST(NetQuery_WritesTheStatus) {
     status.tickRate = 60;
     status.requiresPassword = true;
     status.publicKey.bytes[0] = 0xAB;
+    status.schemaHash.bytes[0] = 0xCD;
+    status.contentHash.bytes[0] = 0xEF;
     REQUIRE(status.attributes.TryAdd("mode", "ctf"));
     StringBuilder<> text(NetAllocator());
     REQUIRE(AppendServerStatusText(
@@ -75,6 +77,8 @@ TEST(NetQuery_WritesTheStatus) {
                      "  world /Game/Maps/Arena, players 3/16, rtt 2.5 ms, tick rate 60, build "
                      "main-7, protocol 1, password required\n"
                      "  key ab00000000000000000000000000000000000000000000000000000000000000\n"
+                     "  schema cd00000000000000000000000000000000000000000000000000000000000000\n"
+                     "  content ef00000000000000000000000000000000000000000000000000000000000000\n"
                      "  mode = ctf\n"));
 }
 

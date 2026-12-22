@@ -654,6 +654,24 @@ TEST(NetSession_PasswordAdmitsOnlyThoseWhoKnowIt) {
     CHECK(table.clients[2].reason == NetCloseReason::AuthFailed);
 }
 
+// 한도를 넘겨 바로 닫는 연결도 까닭과 문구를 듣는다.
+TEST(NetSession_ManyRejectionsAtOnceKeepTheirReasons) {
+    Table table;
+    table.desc.server.limits.maxPending = 1;
+    table.Start();
+    table.game.refusal = "banned";
+    for (uint32 index = 0; index < 4; ++index) {
+        table.Join(index);
+    }
+
+    for (uint32 index = 0; index < 4; ++index) {
+        REQUIRE(table.RunUntilClosed(index));
+        CHECK(table.clients[index].reason == NetCloseReason::Rejected);
+        CHECK(table.clients[index].text.View() == StringView("banned"));
+        CHECK(table.clients[index].byServer);
+    }
+}
+
 // 열어만 두고 아무것도 요청하지 않는 연결은 기다려 주지 않는다.
 TEST(NetSession_SilentConnectionsAreClosed) {
     Table table;
@@ -920,6 +938,7 @@ TEST(NetServerBrowser_GivesUpAndCancels) {
 }
 
 TEST(NetServerBrowser_ChecksItsArguments) {
+    Table table; // 소켓보다 오래 산다
     Search search;
     CHECK(search.browser.TryQuery(NetAddress::Memory(1)).Error() == ErrorCode::InvalidArgument);
     CHECK(search.browser.TrySearchLan().Error() == ErrorCode::InvalidArgument);
@@ -929,7 +948,6 @@ TEST(NetServerBrowser_ChecksItsArguments) {
     CHECK(search.browser.TryInitialize(desc, search).Error() == ErrorCode::InvalidArgument);
     desc.lanPort = 0;
     CHECK(search.browser.TryInitialize(desc, search).Error() == ErrorCode::InvalidArgument);
-    Table table;
     table.Start();
     REQUIRE(search.Start(table));
     CHECK(search.browser.TryQuery(NetAddress()).Error() == ErrorCode::InvalidArgument);

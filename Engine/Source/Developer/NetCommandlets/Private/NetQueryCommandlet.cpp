@@ -123,10 +123,11 @@ bool ParseQueryArguments(Span<const StringView> args, QueryOptions& options) noe
                        : !options.host.IsEmpty() && !rangeGiven;
 }
 
-// 글이 IP 주소면 그대로 읽고, 아니면 이름을 푼다.
-Result<NetAddress> ResolveQueryTarget(StringView text) noexcept {
+// 글이 IP 주소면 그대로 읽고, 아니면 이름을 푼다. 주소 수를 돌려준다.
+Result<uint32> ResolveQueryTargets(StringView text, Span<NetAddress> addresses) noexcept {
     if (auto parsed = NetAddress::TryParse(text, NetDefaultGamePort)) {
-        return parsed;
+        addresses[0] = parsed.Value();
+        return Result<uint32>::Success(1);
     }
 
     StringView host = text;
@@ -136,14 +137,11 @@ Result<NetAddress> ResolveQueryTarget(StringView text) noexcept {
     if (text.Split(":", left, right)) {
         host = left;
         if (!ParseQueryNumber(right, QueryMaxPort, port)) {
-            return Result<NetAddress>::Failure(ErrorCode::InvalidArgument);
+            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    NetAddress addresses[QueryMaxAddresses];
-    auto count = TryResolveNetHost(host, port, Span<NetAddress>(addresses));
-    return count ? Result<NetAddress>::Success(addresses[0])
-                 : Result<NetAddress>::Failure(count.Error());
+    return TryResolveNetHost(host, port, addresses);
 }
 
 void WriteServerJson(JsonWriter& json, const NetFoundServer& server) noexcept {
@@ -187,17 +185,23 @@ void WriteServerJson(JsonWriter& json, const NetFoundServer& server) noexcept {
     (void)json.EndObject();
 }
 
-// 찾은 것을 온 차례로 글에 붙인다.
+// 찾은 것을 온 차례로 글에 붙인다. 주소 하나를 물을 때는 이름이 푼 주소마다 질의가 하나씩 있고, 첫
+// 답만 쓴다.
 class QueryCollector final : public NetServerBrowserHandler {
 public:
-    explicit QueryCollector(bool json) noexcept
-        : text_(NetAllocator()), writer_(text_), json_(json) {
+    QueryCollector(bool json, bool all) noexcept
+        : text_(NetAllocator()), writer_(text_), json_(json), all_(all) {
         if (json_) {
             (void)writer_.BeginArray();
         }
     }
 
     void OnServerFound(uint32, const NetFoundServer& server) noexcept override {
+        if (IsAnswered()) {
+            return;
+        }
+
+        ++count_;
         if (json_) {
             WriteServerJson(writer_, server);
         } else if (auto added = AppendServerStatusText(server, text_); !added) {
@@ -205,18 +209,20 @@ public:
         }
     }
 
-    void OnQueryFinished(uint32, uint32 serverCount) noexcept override {
-        finished_ = true;
-        count_ = serverCount;
+    void OnQueryFinished(uint32, uint32) noexcept override {
+    }
+
+    // 더 기다릴 것이 없다.
+    bool IsAnswered() const noexcept {
+        return !all_ && count_ != 0;
+    }
+
+    void Finish() noexcept {
         if (json_) {
             (void)writer_.EndArray();
             auto closed = writer_.Finish();
             error_ = closed ? error_ : closed.Error();
         }
-    }
-
-    bool IsFinished() const noexcept {
-        return finished_;
     }
 
     uint32 Count() const noexcept {
@@ -237,7 +243,7 @@ private:
     ErrorCode error_ = ErrorCode::None;
     uint32 count_ = 0;
     bool json_ = false;
-    bool finished_ = false;
+    bool all_ = false;
 };
 
 Result<void> RunQuery(const QueryOptions& options, QueryCollector& collector) noexcept {
@@ -254,18 +260,26 @@ Result<void> RunQuery(const QueryOptions& options, QueryCollector& collector) no
             return Result<void>::Failure(started.Error());
         }
     } else {
-        auto target = ResolveQueryTarget(options.host);
-        if (!target) {
-            return Result<void>::Failure(target.Error());
+        NetAddress addresses[QueryMaxAddresses];
+        auto count = ResolveQueryTargets(options.host, Span<NetAddress>(addresses));
+        if (!count) {
+            return Result<void>::Failure(count.Error());
         }
 
-        if (auto started = browser.TryQuery(target.Value()); !started) {
-            return Result<void>::Failure(started.Error());
+        // 게임 포트를 한쪽 주소 체계로만 연 서버도 있으므로 모두 묻는다.
+        ErrorCode error = ErrorCode::NotFound;
+        for (uint32 index = 0; index < count.Value(); ++index) {
+            auto started = browser.TryQuery(addresses[index]);
+            error = started ? error : started.Error();
+        }
+
+        if (browser.PendingCount() == 0) {
+            return Result<void>::Failure(error);
         }
     }
 
     // browser가 시한에 끝내므로 언제나 멈춘다.
-    while (!collector.IsFinished()) {
+    while (browser.PendingCount() != 0 && !collector.IsAnswered()) {
         if (auto updated = browser.Update(); !updated) {
             return updated;
         }
@@ -273,6 +287,7 @@ Result<void> RunQuery(const QueryOptions& options, QueryCollector& collector) no
         platform::SleepFor(QueryPollMs);
     }
 
+    collector.Finish();
     return collector.Error() == ErrorCode::None ? Result<void>::Success()
                                                 : Result<void>::Failure(collector.Error());
 }
@@ -283,15 +298,17 @@ Result<void> AppendServerStatusText(const NetFoundServer& server, StringBuilderB
     const NetServerStatus& status = server.status;
     const AddressText address(server.address);
     const HexText key(status.publicKey.View());
+    const HexText schema(Span<const uint8>(status.schemaHash.bytes));
+    const HexText content(Span<const uint8>(status.contentHash.bytes));
     if (auto added = out.TryAppendFormat(
             "{}  {}\n  world {}, players {}/{}, rtt {:.1f} ms, tick rate {}, build {}, protocol "
-            "{}{}\n  key {}\n",
+            "{}{}\n  key {}\n  schema {}\n  content {}\n",
             address.builder.View(), status.name.IsEmpty() ? StringView("(no name)") : status.name,
             status.worldName, status.players, status.maxPlayers,
             static_cast<double>(server.rttNs) / QueryNanosecondsPerMillisecond, status.tickRate,
             status.buildId.IsEmpty() ? StringView("(unknown)") : status.buildId,
             status.protocolVersion, status.requiresPassword ? ", password required" : "",
-            key.builder.View());
+            key.builder.View(), schema.builder.View(), content.builder.View());
         !added) {
         return added;
     }
@@ -312,7 +329,7 @@ Result<int32> RunNetQueryCommand(void*, Span<const StringView> args,
         return WriteQueryOutput(output, CommandletStream::Error, QueryUsage, QueryUsageExitCode);
     }
 
-    QueryCollector collector(options.json);
+    QueryCollector collector(options.json, options.lan);
     if (auto ran = RunQuery(options, collector); !ran) {
         if (ran.Error() == ErrorCode::OutOfMemory) {
             return Result<int32>::Failure(ran.Error());

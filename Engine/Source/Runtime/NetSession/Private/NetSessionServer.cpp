@@ -166,6 +166,8 @@ Result<uint32> NetSessionServer::Send(NetTick tick) noexcept {
     tick_ = tick;
     UpdateTimeouts();
     auto sent = endpoint_.Send(tick);
+    // 이번에 거절한 까닭이 나간 뒤에 닫는다.
+    LimitPending();
     usize index = 0;
     while (index < players_.Size()) {
         if (players_[index]->connection_ == nullptr) {
@@ -224,8 +226,8 @@ void NetSessionServer::AddPlayer(NetConnection& connection) noexcept {
 }
 
 void NetSessionServer::LimitPending() noexcept {
-    // 거절한 연결을 먼저 닫는다. 거절 메시지는 이미 한 번 나갔고, ACK하지 않는 상대를 기다리느라
-    // 자리를 내주지 않는다.
+    // 거절한 연결을 먼저 닫는다. 거절 메시지는 이미 한 번 나갔고(Send의 뒤에서 부른다), ACK하지
+    // 않는 상대를 기다리느라 자리를 내주지 않는다.
     uint32 pending = 0;
     for (const UniquePtr<NetSessionPlayer>& player : players_) {
         pending += player->connection_ != nullptr && (IsOpenIn(*player, NetPlayerState::Joining) ||
@@ -247,7 +249,9 @@ void NetSessionServer::LimitPending() noexcept {
                 endpoint_.Stats().Host().Add(StatSessionJoinPendingTimeout);
                 player.connection_->Close(NetCloseReason::JoinTimeout);
             } else {
-                player.connection_->Close(player.connection_->CloseReason());
+                // 메시지를 잃은 상대도 닫기 frame에서 문구를 읽는다.
+                player.connection_->Close(player.connection_->CloseReason(),
+                                          player.connection_->CloseText());
             }
         }
     }
@@ -556,7 +560,6 @@ Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player) noexcept
 }
 
 void NetSessionServer::UpdateTimeouts() noexcept {
-    LimitPending();
     const uint64 nowNs = endpoint_.NowNs();
     NetStatBlock& stats = endpoint_.Stats().Host();
     uint32 pending = 0;

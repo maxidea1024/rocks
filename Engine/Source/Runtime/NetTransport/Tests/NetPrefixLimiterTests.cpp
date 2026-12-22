@@ -52,6 +52,17 @@ TEST(NetPrefixLimiter_CountsPrefixesApart) {
     CHECK(other.Take(Parsed("[2001:db8:1:2::1]:1"), LimiterSecond));
     CHECK(other.Take(Parsed("[2001:db8:1:2:ffff::9]:1"), LimiterSecond));
     CHECK(!other.Take(Parsed("[2001:db8:1:2:1:2:3:4]:1"), LimiterSecond));
+    // link-local은 LAN의 모두가 fe80::/64를 쓰므로 주소 전체로 가른다.
+    uint32 linkLocal = 0;
+    for (uint32 host = 1; host <= 100; ++host) {
+        Ipv6Bytes bytes = {};
+        bytes.bytes[0] = 0xFE;
+        bytes.bytes[1] = 0x80;
+        bytes.bytes[15] = static_cast<uint8>(host);
+        linkLocal += other.Take(NetAddress::Ipv6(bytes, 1, 3), LimiterSecond) ? 1 : 0;
+    }
+
+    CHECK(linkLocal >= 95);
     // 자리는 난수로 정해지므로 드물게 겹친다. 여럿 가운데 대부분은 자기 몫이 있다.
     uint32 allowed = 0;
     for (uint32 node = 1; node <= 100; ++node) {

@@ -230,7 +230,7 @@ public:
 
 `net-query` Commandlet(같은 모듈)은 서버 상태 질의(5.9절)를 보낸다. 운영 감시 스크립트와 LAN 확인에 쓴다.
 
-- `net-query <주소[:port]>`: 서버 하나를 묻는다. 답이 없으면 종료 코드 1이다.
+- `net-query <주소[:port]>`: 서버 하나를 묻는다. 이름이면 푼 주소(최대 4개)를 모두 묻고 첫 답을 쓴다. 답이 없으면 종료 코드 1이다.
 - `net-query --lan [--port <port>] [--port-count <수>]`: LAN의 서버를 모두 적는다.
 - `--format text|json`. RTT, 인원·정원, 월드, 빌드 ID, 해시, 공개키, 속성을 낸다.
 

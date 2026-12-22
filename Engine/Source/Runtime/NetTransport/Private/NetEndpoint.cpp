@@ -371,6 +371,15 @@ Result<void> NetEndpoint::TrySendRaw(const NetAddress& address,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (isBuilding_) {
+        // 다음 송신 buffer는 만드는 중인 패킷의 것이다.
+        if (!PushBacklog(address, datagram)) {
+            lane_.Add(StatSocketSendDropped);
+        }
+
+        return Result<void>::Success();
+    }
+
     const Span<uint8> buffer = NextSendBuffer();
     platform::MemoryCopy(buffer.Data(), datagram.Data(), datagram.Size());
     CommitSend(address, datagram.Size());
@@ -657,8 +666,10 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
     connection.UpdateTime(nowNs, tick);
     NetAddress target;
     while (connection.state_ == NetConnectionState::Open) {
-        const usize byteCount =
-            connection.BuildPathPacket(nowNs, tick, lane_, NextSendBuffer(), target);
+        const Span<uint8> buffer = NextSendBuffer();
+        isBuilding_ = true;
+        const usize byteCount = connection.BuildPathPacket(nowNs, tick, lane_, buffer, target);
+        isBuilding_ = false;
         if (byteCount == 0) {
             break;
         }
@@ -670,7 +681,10 @@ void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTic
     bool more = true;
     while (more && count < settings_.maxPacketsPerSend &&
            connection.state_ != NetConnectionState::Closed) {
-        const usize byteCount = connection.BuildPacket(nowNs, tick, lane_, NextSendBuffer(), more);
+        const Span<uint8> buffer = NextSendBuffer();
+        isBuilding_ = true;
+        const usize byteCount = connection.BuildPacket(nowNs, tick, lane_, buffer, more);
+        isBuilding_ = false;
         if (byteCount == 0) {
             break;
         }
@@ -696,6 +710,19 @@ void NetEndpoint::CommitSend(const NetAddress& address, usize byteCount) noexcep
     send.address = address;
     send.bytes = Span<const uint8>(buffers_->sendBytes[sendCount_], byteCount);
     ++sendCount_;
+}
+
+bool NetEndpoint::PushBacklog(const NetAddress& address, Span<const uint8> datagram) noexcept {
+    if (backlogCount_ == EndpointBacklogCount) {
+        return false;
+    }
+
+    uint8* bytes = buffers_->backlogBytes[backlogCount_];
+    platform::MemoryCopy(bytes, datagram.Data(), datagram.Size());
+    buffers_->backlog[backlogCount_].address = address;
+    buffers_->backlog[backlogCount_].bytes = Span<const uint8>(bytes, datagram.Size());
+    ++backlogCount_;
+    return true;
 }
 
 uint32 NetEndpoint::SendDatagrams(Span<const NetSendDatagram> datagrams) noexcept {
@@ -740,18 +767,10 @@ void NetEndpoint::Flush() noexcept {
 
     // 송신 버퍼가 찼다. 들고 있다가 다음에 보내고, 자리가 없으면 손실로 둔다.
     for (; sent < sendCount_; ++sent) {
-        if (backlogCount_ == EndpointBacklogCount) {
+        if (!PushBacklog(buffers_->sends[sent].address, buffers_->sends[sent].bytes)) {
             lane_.Add(StatSocketSendDropped, sendCount_ - sent);
             break;
         }
-
-        const NetSendDatagram& send = buffers_->sends[sent];
-        platform::MemoryCopy(buffers_->backlogBytes[backlogCount_], send.bytes.Data(),
-                             send.bytes.Size());
-        buffers_->backlog[backlogCount_].address = send.address;
-        buffers_->backlog[backlogCount_].bytes =
-            Span<const uint8>(buffers_->backlogBytes[backlogCount_], send.bytes.Size());
-        ++backlogCount_;
     }
 
     sendCount_ = 0;

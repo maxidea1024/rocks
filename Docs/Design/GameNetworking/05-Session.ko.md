@@ -151,12 +151,13 @@ public:
 - **서버 상태 질의**(종류 32·33): 인증 없이 서버 상태를 답한다. 운영 감시(`net-query`, 10.10절), 서버 목록, LAN 찾기, 개발용 키 받기(3.3절)가 모두 이 질의 하나를 쓴다. `net.server.status_query 0`으로 끈다.
   - 질의: `32 ‖ 형식 번호(1) ‖ 난수(8) ‖ 1,200 byte까지 0`. 응답: `33 ‖ 형식 번호(1) ‖ 난수(8) ‖ 정보`. 길이가 1,200이 아닌 질의는 버리므로 응답이 질의보다 클 수 없다(증폭 방지). 받는 쪽은 자기가 낸 난수의 응답만 본다.
   - 정보(`NetServerStatus`): instance 번호(8 — 서버를 띄울 때 뽑은 난수), 프로토콜 번호, tick rate, 인원(승인 대기 포함)·정원, 비밀번호가 필요한지, 서버 공개키, schema 묶음 해시, 콘텐츠 해시, 서버 이름(≤64), 월드 이름(≤256), 빌드 ID(≤64), 게임이 정한 속성(16개, 합계 512 byte까지). 가장 긴 값으로 채워도 1,200 byte 안이다. 해시가 있어 찾는 쪽이 붙을 수 없는 서버를 미리 표시한다. 세션이 아는 값을 먼저 채우고 게임이 `DescribeServer`에서 이름과 속성을 더한다.
-  - 한도는 주소 prefix(IPv4 /32, IPv6 /64)마다 초당 5개(몰아서 10개)와 서버 전체 초당 200개다. 넘으면 답하지 않고 센다(`net.query.limited`). prefix 한도를 먼저 보아 한 곳의 홍수가 전체 몫을 쓰지 못한다.
-  - 끝점은 종류 16 이상의 datagram을 `NetRawDatagramHandler`로 넘기고 `TrySendRaw`로 답을 받는다. NW14의 rendezvous·relay도 같은 입구를 쓴다.
+  - 한도는 주소 prefix(IPv4 /32, IPv6 /64, link-local은 주소와 망 번호 전체 — LAN의 모두가 `fe80::/64`를 쓴다)마다 초당 5개(몰아서 10개)와 서버 전체 초당 200개다. 넘으면 답하지 않고 센다(`net.query.limited`). prefix 한도를 먼저 보아 한 곳의 홍수가 전체 몫을 쓰지 못한다.
+  - 끝점은 종류 16 이상의 datagram을 `NetRawDatagramHandler`로 넘기고 `TrySendRaw`로 답을 받는다. `TrySendRaw`는 끝점의 어느 콜백에서나 부를 수 있다. NW14의 rendezvous·relay도 같은 입구를 쓴다.
 - **`NetServerBrowser`**(`NetSession`)가 묻는 쪽이다. 주소 하나를 묻거나(`TryQuery`) LAN을 찾는다(`TrySearchLan`). 자기 소켓을 갖고 접속과 무관하게 돈다. `Update`를 frame마다 부르면 결과가 `OnServerFound`와 `OnQueryFinished`로 온다.
   - 질의는 0·250·500·1,000 ms에 네 번 보내고 2 s에 끝난다(UDP 손실). 보낼 때마다 난수가 달라 RTT를 정확히 잰다. 주소 질의는 첫 답에서 끝나고 LAN 찾기는 시한까지 모은다.
   - LAN 찾기가 보내는 곳: 켜져 있는 망마다 그 subnet의 directed broadcast 주소(`255.255.255.255`는 여러 망 가운데 하나로만 나간다)와 IPv6 multicast 그룹 `ff12::526f:636b`, 그리고 이 기계(`127.0.0.1`). 서버는 소켓을 열 때 망마다 그룹에 든다. 나중에 생긴 망은 IPv4로만 찾힌다.
   - 여러 망으로 같은 서버의 답이 오면 instance 번호로 하나로 합치고 먼저 온 주소를 쓴다. 찾은 서버는 256개까지다(LAN의 누가 꾸민 답으로 메모리를 쓰지 못한다).
+  - 휴대 기기의 제약: Android는 `WifiManager.MulticastLock`과 `CHANGE_WIFI_MULTICAST_STATE` 권한이 없으면 multicast(기기에 따라 broadcast도)를 거를 수 있고, iOS는 multicast·broadcast를 보내는 데 entitlement가 필요하다. 휴대 기기에서 찾는 쪽은 보내고 unicast 답만 받으면 되므로 Android는 그대로 되고, 휴대 기기가 여는 서버(플레이어 호스팅, NW14)를 LAN에서 찾히게 할 때 lock과 권한을 넣는다. iOS entitlement는 iOS 플랫폼 작업에서 넣는다. 그 전에는 주소를 직접 쳐서 붙는다.
 - **매치메이킹 서버.** `NetSessionMatch`가 `NetMatch`의 세션 목록과 참가 코드를 쓴다(12.11절).
 - 매치메이킹은 12·13장이다. 그 결과물도 `NetSessionInfo` 하나와 승인 토큰이다. 친구 목록과 초대 알림은 범위 밖이다.
 
