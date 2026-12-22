@@ -71,8 +71,6 @@ Result<IrValueId> InputOrContext(LoweringContext& context, StringView key,
 
 // UE TextureCoordinate(MaterialExpressions.cpp:5324–5346, HLSLMaterialTranslator.cpp:6686–6727).
 Result<void> LowerTextureCoordinate(LoweringContext& context) noexcept {
-    // UE TextureCoordinate::Compile은 늘 표시한다(MaterialExpressions.cpp:5326).
-    context.NoteTexCoordManipulation();
     int64 index = 0;
     float uTiling = 1.0f;
     float vTiling = 1.0f;
@@ -93,28 +91,7 @@ Result<void> LowerTextureCoordinate(LoweringContext& context) noexcept {
         }
     }
 
-    if (index < 0 || index >= MaxTextureCoordinates) {
-        SystemAllocator scratch;
-        String message(scratch);
-        StringBuilder<> number(scratch);
-        number << (index + 1);
-        if (auto status = number.Status(); !status) {
-            return status;
-        }
-
-        const StringView parts[] = {
-            "Only 8 texture coordinate sets can be used by this feature level, currently using ",
-            number.View()};
-        for (StringView part : parts) {
-            if (auto appended = message.TryAppend(part); !appended) {
-                return appended;
-            }
-        }
-
-        return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(), message.View());
-    }
-
-    auto coordinate = TexCoord(context, static_cast<uint32>(index));
+    auto coordinate = TextureCoordinateValue(context, index);
     if (!coordinate) {
         return Result<void>::Failure(coordinate.Error());
     }
@@ -776,6 +753,31 @@ Result<IrValueId> TexCoord(LoweringContext& context, uint32 index) noexcept {
 
     const IrValueId arguments[] = {slot.Value()};
     return context.ContextValue("TexCoord", arguments);
+}
+
+// CoordinateValues.h다.
+Result<IrValueId> TextureCoordinateValue(LoweringContext& context, int64 index) noexcept {
+    // UE TextureCoordinate::Compile은 늘 표시한다(MaterialExpressions.cpp:5326).
+    context.NoteTexCoordManipulation();
+    if (index >= 0 && index < MaxTextureCoordinates) {
+        return TexCoord(context, static_cast<uint32>(index));
+    }
+
+    SystemAllocator scratch;
+    StringBuilder<> message(scratch);
+    message << "Only 8 texture coordinate sets can be used by this feature level, currently using "
+            << (index + 1);
+    if (auto status = message.Status(); !status) {
+        return Result<IrValueId>::Failure(status.Error());
+    }
+
+    if (auto reported =
+            context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(), message.View());
+        !reported) {
+        return Result<IrValueId>::Failure(reported.Error());
+    }
+
+    return Result<IrValueId>::Success(NoIrValue);
 }
 
 // CoordinateValues.h다.

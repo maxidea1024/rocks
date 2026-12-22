@@ -166,12 +166,13 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - `MaterialNodeSnapshot{ revision, groups }`은 `SharedPtr<const …>`로 돌려준다. 첫 묶음은 늘 내장 정의(`BuiltinMaterialNodeGroups`)이고 `lowerings`가 null이다. 내장 lowering은 지금의 비공개 테이블을 그대로 쓴다. 스냅숏이 lease 사본을 쥐므로, 스냅숏이 살아 있는 동안 등록한 모듈의 정의와 코드가 내려가지 않는다.
 - `Current() → Result<SharedPtr<const MaterialNodeSnapshot>>`는 지금 스냅숏이다. 등록과 해제는 `revision`을 올리고 만들어 둔 스냅숏을 놓는다. 다음 `Current()`가 새로 만든다. 그래서 해제는 할당하지 않고 실패하지 않으며, 할당 실패는 다음에 읽는 쪽이 받는다. 이미 받은 스냅숏은 그대로다.
 - `Subscribe(listener)`로 revision이 바뀐 것을 알린다(부르는 스레드는 등록한 스레드). 스냅숏을 오래 쥐는 쪽(쿠킹 처리기, 머티리얼 에디터)이 쉬고 있을 때 놓는 자리다. 놓지 않으면 그 모듈의 lease가 남아 로더가 내리기를 끝내지 못한다.
-- 등록은 `RegisterMaterialNodes(const MaterialNodeModuleDesc&) → Result<MaterialNodeRegistration>`(모듈 MaterialCompiler)이다. 돌려준 `MaterialNodeRegistration`은 이동만 되는 RAII이고, 없어질 때 묶음을 뺀다. 모듈은 Startup에서 등록하고 Shutdown에서 놓는다.
+- 등록은 `RegisterMaterialNodes(MaterialNodeModuleDesc) → Result<MaterialNodeRegistration>`(모듈 MaterialCompiler, `MaterialNodeModule.h`)이다. 돌려준 `MaterialNodeRegistration`은 이동만 되는 RAII이고, 없어질 때 묶음을 뺀다. 모듈은 Startup에서 등록하고 Shutdown에서 놓는다.
 - 등록 검사(실패면 아무것도 바뀌지 않는다):
   - 정의마다 `MaterialNodeCatalog::Register`와 같은 검사. 같은 함수를 함께 쓴다.
   - 종류 이름이 이미 있으면 AlreadyExists(대소문자를 구분하지 않는다. 내장도 포함한다).
   - 상태가 Implemented인 정의에 lowering도 사용자 출력도 없거나, 정의에 없는 종류의 lowering·사용자 출력이 있으면 InvalidArgument.
   - 종류 이름의 접두사가 `Material.`이면 InvalidArgument(내장 전용).
+  - 같은 종류의 lowering이 둘이거나 함수가 비었거나, `eagerInputs`가 정의의 정적 입력 핀이 아니거나 `lazyInputs` 없이 있으면 InvalidArgument.
 - 모듈은 첫 쿠킹 pass 전에 등록을 끝낸다. 노드를 하나라도 등록하면 모든 머티리얼의 설정 키가 바뀐다. 그래서 머티리얼을 쿠킹하는 프로그램(에디터, Commandlet, `SandboxSource`)은 같은 모듈을 올려야 같은 키를 얻는다. 지형 모듈을 올리는 자리는 TN5c에서 정한다.
 - 해제는 새로 시작하는 일만 막는다. 이미 스냅숏을 쥔 번역은 끝까지 옛 묶음으로 돈다. 14.6절의 "비우기"는 모듈 내리기를 시작한 쪽(ModuleLoader ML6)이 lease가 모두 돌아올 때까지 기다리는 것이다. 라이브러리는 기다리지 않는다.
 
@@ -202,7 +203,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **에디터 catalog.** `EnsureCatalog`는 스냅숏 revision을 함께 본다. 다르면, 열린 머티리얼 창이 없을 때 catalog와 그래프 색 테이블을 다시 만든다. 그래프 세션은 창을 닫아도 남아 옛 등록부를 가리키므로 먼저 `CloseSessions(옛 등록부)`를 부른다. 실패하면 옛 catalog를 유지하고 Error를 남긴다. 세션을 닫으면 닫힌 그래프의 실행 취소 기록도 사라진다. 등록이 바뀐 때에만 일어나므로 받아들인다. 창이 열려 있으면 그 창들이 등록부를 구독하고 있으므로 옛 catalog를 계속 쓰고 Warning을 한 번 남긴다. 모든 창이 닫힌 뒤 처음 여는 창부터 새 노드가 보인다.
 
-**lowering 테이블.** 공개 헤더 `MaterialCompiler/MaterialLoweringTable.h`에 둔다.
+**lowering 테이블.** 공개 헤더 `MaterialCompiler/MaterialLoweringTable.h`와 `MaterialLoweringEntry.h`에 둔다.
 
 - `MaterialLoweringFn = Result<void> (*)(MaterialLoweringContext&) noexcept`.
 - `MaterialLoweringEntry{ type, fn, lazyInputs, eagerInputs }`. 뜻은 내장 테이블과 같다. `MaterialLoweringTable{ Span<const MaterialLoweringEntry> entries }`.
@@ -225,7 +226,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | ShadingModel | `BlendShadingModel(base, layer, weight)`(weight ≥ 0.5면 layer) | LayerBlend |
 
 - 산술과 `TextureCoordinate`는 같은 이름의 내장 노드와 같은 함수를 쓴다. 수 종류 규칙도 그 노드의 것이다(예: Clamp는 double을 받지 않고 Lerp·Dot은 float만 받는다). `NumberRule`은 공개하지 않는다.
-- `InputIsAttributes(핀)`은 입력을 내리지 않고 연결된 출력 핀의 타입만 보고 답한다(UE `IsResultMaterialAttributes`). 연결이 없으면 거짓이다. 이미 내린 값에 묻는 것은 `IsAttributes(값)`이다. layer가 모두 빠진 조합에서도 LayerBlend의 결과 종류를 정할 수 있다.
+- `InputIsAttributes(핀)`은 입력을 내리지 않고 연결된 출력 핀의 타입만 보고 답한다(UE `IsResultMaterialAttributes`). 타입이 Any인 출력(정적 스위치, layer 섞기)은 그 노드의 Any 입력 가운데 하나라도 속성 집합이면 속성 집합이다. 재경유, 함수 호출, 비활성 노드의 통과 쌍은 따라간다. 연결이 없으면 거짓이다. 이미 내린 값에 묻는 것은 `IsAttributes(값)`이다. layer가 모두 빠진 조합에서도 LayerBlend의 결과 종류를 정할 수 있다.
 - `ChooseInput(고른 핀, 고르지 않은 핀들)`은 고른 쪽만 내리고, 고르지 않은 쪽은 내장 정적 스위치와 같은 방식으로 도달 판정과 정적 대안 기록에만 넣는다(`AllStaticBranches`·`KeepStaticAlternative`). LayerSwitch가 쓴다.
 - Surface 타입 속성 칸은 섞지 않는다. 내장 속성 섞기와 같다.
 - **노드 없는 파라미터는 여기에 없다.** 쿠킹 파라미터 테이블은 출처의 파라미터 노드를 문서에서 찾고, 없으면 실패한다(`ParameterTable::AddOrigin`). 지형 weightmap·layer mask 파라미터는 TN5b의 `LowerStaticLayerWeight` 하나가 만든다. 출처에 타입과 기본값을 싣는 것, 파라미터 테이블과 너겟, 기본 텍스처의 참조를 그 단계에서 함께 정한다.
@@ -247,7 +248,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 **모듈이 없을 때.** 지금 규칙 그대로다: 속성 byte를 보존하고, 살아 있으면 V12 쿠킹 오류다. 에셋 hook이 모르는 노드를 만나면 그 노드의 에셋 참조를 알 수 없으므로 저장 때 Warning을 낸다(의존이 빠진 채 저장되는 것을 숨기지 않는다). 모르는 노드가 하나라도 있으면 참조 동기화(`SyncMaterialReferences`)는 참조를 더하기만 하고 지우지 않는다. 지우면 모듈 없이 저장한 것만으로 그 노드가 쓰던 텍스처 의존이 사라진다. 모듈이 있을 때 다시 저장하면 정확한 목록이 된다. `Graph.Reroute`처럼 NodeGraph가 정의한 공용 종류는 모르는 노드가 아니다.
 
-**시험.** 시험 노드 네 개(`Test.WeightedBlend` 변하는 핀·속성 집합·늦은 입력, `Test.Choose` 늦은 입력, `Test.Checker` UV와 상수, `Test.WeightsOutput` 동적 사용자 출력)와 등록 도우미를 `MaterialCompiler/Tests/MaterialNodeTestSupport.h/.cpp`에 둔다. 키·쿠킹·에디터 시험은 다른 모듈의 시험 지원 헤더처럼 상대 경로로 include한다.
+**시험.** 시험 노드 네 개(`Test.WeightedBlend` 변하는 핀·속성 집합·늦은 입력, `Test.Choose` 늦은 입력, `Test.Checker` UV와 상수, `Test.WeightsOutput` 동적 사용자 출력)와 등록 도우미를 헤더 하나(`MaterialCompiler/Tests/MaterialNodeTestSupport.h`)에 둔다. 에디터 시험은 다른 실행 파일이라 따로 컴파일하는 소스를 두지 않는다. 키·쿠킹·에디터 시험은 다른 모듈의 시험 지원 헤더처럼 상대 경로로 include한다.
 
 | 항목 | 단언 |
 | --- | --- |
@@ -257,7 +258,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 늦은 입력 | `Test.Choose`에서 고르지 않은 쪽의 오류 노드가 진단되지 않고, 고르는 쪽을 바꾸면 같은 노드가 진단됨. 쓰지 않는 layer의 텍스처가 sampler 수에 들어가지 않음 |
 | 속성 섞기 | 한쪽에만 있는 칸은 기본값과 섞임. ShadingModel은 문턱으로 고름. layer가 모두 없는 조합도 속성 집합을 냄 |
 | 키 | `loweringVersion`을 올리거나 출력 정의만 바꾸면 그 노드를 쓰는 머티리얼의 번역 키와 모든 머티리얼의 설정 키가 바뀜. 등록이 없으면 두 키가 고정값과 같음. 이름의 역순으로 등록한 묶음 둘과 정순으로 등록한 묶음 둘의 키가 같음 |
-| 쿠킹 pass | 등록한 노드를 쓰는 머티리얼을 너겟 없이 `CookProject`와 에디터 소스로 쿠킹한다. pass 도중(에디터는 `OnPrepared` 안의 묶음 다시 만들기 앞 포함)에 등록을 바꿔도 키와 결과가 옛 스냅숏. 다음 pass는 새것. `BeginPass` 하나가 실패하면 앞의 것만 `EndPass`. 같은 처리기를 두 타입에 등록해도 한 번 |
+| 쿠킹 pass | 등록한 노드를 쓰는 머티리얼을 처리기의 pass 안에서 쿠킹한다(`CookProject`와 에디터 소스가 pass를 여는 범위는 순서를 적는 시험 처리기로 본다). pass 도중(에디터는 `OnPrepared` 안의 묶음 다시 만들기 앞 포함)에 등록을 바꿔도 키와 결과가 옛 스냅숏. 다음 pass는 새것. `BeginPass` 하나가 실패하면 앞의 것만 `EndPass`. 같은 처리기를 두 타입에 등록해도 한 번 |
 | 놓기 | 쉬는 처리기와 창이 없는 에디터가 revision 알림에서 lease를 놓음. pass 중이면 `EndPass`에서 놓음 |
 | 참조 | 등록한 노드의 `assetReferences`(배열 원소 포함)가 에셋 의존과 쿠킹 입력에 나옴. 모듈 없이 저장하면 Warning이 나고 그 노드가 쓰던 참조가 남음 |
 | 내장 불변 | 기존 머티리얼 시험의 golden이 바뀌지 않음. 내장 사용자 출력을 쓰는 머티리얼의 `irHash`가 고정값과 같음 |

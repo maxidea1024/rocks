@@ -182,7 +182,7 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         // FrontMaterial 칸이 있으면 그 표면, 없으면 고전 변환이다(6.12절 MS2e1 — UE 숨은 변환,
         // FrontMaterial 칸은 Rocks 편차 — 5.6.1절).
         const MaterialAttributeDefinition* front = FindAttributeByName("FrontMaterial");
-        for (const AttributeEntry& entry : attributeOutputs_) {
+        for (const MaterialAttributeEntry& entry : attributeOutputs_) {
             if (front != nullptr && entry.id == front->id) {
                 surface = entry.value;
             }
@@ -335,7 +335,7 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         bool occlusion = false;
         if (input_.traits.useMaterialAttributes) {
             const MaterialAttributeDefinition* definition = FindAttributeByName("AmbientOcclusion");
-            for (const AttributeEntry& entry : attributeOutputs_) {
+            for (const MaterialAttributeEntry& entry : attributeOutputs_) {
                 occlusion = occlusion || (definition != nullptr && entry.id == definition->id);
             }
         } else {

@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialAttributeEntry.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
@@ -25,7 +26,6 @@
 
 #include "AggregateLayout.h"
 #include "FunctionOverrideHit.h"
-#include "AttributeEntry.h"
 #include "SurfaceRecord.h"
 
 // lowering 함수 하나가 보는 노드 문맥이다(Docs/Design/MaterialSystem 6.8절). 입력 값 요청(연결 →
@@ -112,6 +112,10 @@ public:
     // 입력 key에 이어진 원본 값이다(static 전용·타입 검사 없음 — 연결이 없으면 NoIrValue). 도달
     // 판정이 static 입력 위쪽을 따라가는 데 쓴다.
     Result<IrValueId> RawInput(StringView key) noexcept;
+    Result<IrValueId> RawInput(Name key) noexcept;
+    // 도달 판정 모드의 static 선택이다: chosen과 others의 원본 값을 모두 번역하고 chosen 값(없으면
+    // 처음으로 값이 있는 others)을 고른 값으로 삼아 나머지를 묶는다(KeepStaticAlternative).
+    Result<IrValueId> ChooseStaticInput(Name chosen, Span<const Name> others) noexcept;
 
     // 번역 입력의 컬렉션 layout이다. 없으면 nullptr이다.
     const MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
@@ -122,9 +126,9 @@ public:
     const SurfaceRecord* SurfaceOf(IrValueId value) const noexcept;
 
     // 속성 집합 값을 만든다(6.12절 MS2e1 — entries는 설정된 칸, 번역기 기록 밖의 배열이어야 한다).
-    Result<IrValueId> MakeAttributes(Span<const AttributeEntry> entries) noexcept;
+    Result<IrValueId> MakeAttributes(Span<const MaterialAttributeEntry> entries) noexcept;
     // 속성 집합 값의 칸을 out에 복사한다(속성 집합 값이 아니면 false).
-    Result<bool> CopyAttributes(IrValueId value, Array<AttributeEntry>& out) const noexcept;
+    Result<bool> CopyAttributes(IrValueId value, Array<MaterialAttributeEntry>& out) const noexcept;
     // 속성 정의다(내장 → 등록 표, 없으면 nullptr).
     const MaterialAttributeDefinition* FindAttribute(Guid id) const noexcept;
     const MaterialAttributeDefinition* FindAttributeByName(StringView name) const noexcept;
@@ -134,7 +138,7 @@ public:
     // FrontMaterial은 NoIrValue(표면 변환이 정한다).
     Result<IrValueId> AttributeDefault(const MaterialAttributeDefinition& definition) noexcept;
     // 칸 값(없으면 기본값)이다.
-    Result<IrValueId> AttributeValue(Span<const AttributeEntry> entries,
+    Result<IrValueId> AttributeValue(Span<const MaterialAttributeEntry> entries,
                                      const MaterialAttributeDefinition& definition) noexcept;
     // 칸에 넣을 값을 속성 형으로 맞춘다(5.3절 Coerce — UE ValidCast). 표면 칸은 표면 값만 받는다.
     Result<IrValueId> FitAttribute(IrValueId value, const MaterialAttributeDefinition& definition,
@@ -264,6 +268,11 @@ public:
     // 정적 입력 key에 실제 연결이 있는가(비활성 노드는 통과 쌍을 따라간다 — 끊기면 연결 없음).
     Result<bool> IsConnected(StringView key) noexcept;
 
+    // 정적·동적 입력 key에 실제 연결이 있는가.
+    bool HasConnection(Name key) const noexcept;
+    // 입력 key에 이어진 출력이 속성 집합인가다(번역하지 않는다 — Translator::InputIsAttributes).
+    Result<bool> InputIsAttributes(Name key) const noexcept;
+
     // 정적 입력 key의 값이다: 연결 → 핀 사용자 값 → 정의 기본값(Float 상수). 셋 다 없으면 필수
     // 입력은 MissingInput을 진단하고, 아니면 진단 없이 NoIrValue다(IsConnected로 구분한다).
     Result<IrValueId> Input(StringView key) noexcept;
@@ -286,6 +295,10 @@ public:
     Result<void> Error(MaterialDiagnosticCode code, StringView pin, StringView message) noexcept;
     Result<void> Warning(MaterialDiagnosticCode code, StringView pin, StringView message) noexcept;
     Result<void> Info(MaterialDiagnosticCode code, StringView pin, StringView message) noexcept;
+
+    // 이름으로 가리킨 핀(동적 핀 — None이면 노드 전체)의 진단이다.
+    Result<void> ReportAt(nodegraph::GraphDiagnosticSeverity severity, MaterialDiagnosticCode code,
+                          Name pin, StringView message) noexcept;
 
     // 이 노드가 펼친 FunctionInput 사본이면 그 호출 노드 입력(call, pin)이다(6.12절 MS2e2).
     bool FunctionInputBinding(Guid& call, Name& pin) const noexcept;

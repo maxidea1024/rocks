@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialAttributeEntry.h>
 #include <MaterialCompiler/MaterialReachedNode.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
@@ -19,12 +20,11 @@
 #include <MaterialSchema/MaterialOutputPins.h>
 
 #include "AggregateLayout.h"
-#include "AttributeEntry.h"
 #include "CustomOutputKind.h"
 #include <NodeGraph/GraphFlatten.h>
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
-#include "LoweringTable.h"
+#include "NodeLowering.h"
 #include "SurfaceRecord.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.3·6.8절). 먼저 출력 노드의 활성 핀에서
@@ -187,9 +187,9 @@ public:
     Result<IrValueId> AddSurface(const SurfaceRecord& record) noexcept;
     // 속성 기록 하나를 더하고 그 속성 집합 값(IR AttributesRef)을 돌려준다(6.12절 MS2e1). 같은
     // Guid가 둘이면 뒤의 것이 이긴다.
-    Result<IrValueId> AddAttributes(Span<const AttributeEntry> entries) noexcept;
+    Result<IrValueId> AddAttributes(Span<const MaterialAttributeEntry> entries) noexcept;
     // 속성 집합 값의 칸을 out에 복사한다(아니면 false).
-    Result<bool> CopyAttributes(IrValueId value, Array<AttributeEntry>& out) const noexcept;
+    Result<bool> CopyAttributes(IrValueId value, Array<MaterialAttributeEntry>& out) const noexcept;
     // 사용자 aggregate 배치다(6.12절 개정 88). 해석한 asset의 배치 번호(없으면
     // NoAggregateLayout)다.
     uint32 FindAggregateLayout(Guid asset) const noexcept;
@@ -244,7 +244,12 @@ public:
     Result<bool> ReferenceCollection(Guid asset) noexcept;
 
     // 종류 이름의 lowering 함수다. 없으면 nullptr이다.
-    LoweringFn FindLowering(Name type) const noexcept;
+    const NodeLowering* FindLowering(Name type) const noexcept;
+
+    // consumer 입력 pin에 이어진 출력이 속성 집합인가다(UE IsResultMaterialAttributes — 지형
+    // 14.6.1절). 노드를 lowering하지 않고 출력 핀 타입만 본다. 타입이 Any인 출력은 그 노드의 Any
+    // 입력 가운데 하나라도 속성 집합이면 속성 집합이다. 연결이 없으면 거짓이다. 오류: 할당 실패.
+    Result<bool> InputIsAttributes(const nodegraph::GraphNode& consumer, Name pin) const noexcept;
 
     // 펼친 FunctionInput 사본이 읽는 호출 노드 입력(call, pin = P_<입력 id>)이다(6.12절 MS2e2).
     // 사본이 아니면 false다.
@@ -316,6 +321,13 @@ private:
         // 늦은 진단 노드다(TODO·모르는 노드 — 출력 핀마다 Pending 자리 값, 6.10절 MS2c1).
         Pending = 3
     };
+
+    // 이름 있는 재경유 쓰임 노드가 가리키는 선언 노드의 색인이다. 그런 노드가 아니거나 속성을
+    // 읽지 못하면 nullptr이다(진단은 lowering이 한다).
+    const usize* NamedRerouteDeclaration(const nodegraph::GraphNode& consumer) const noexcept;
+    // lowering 함수 하나를 표에 넣는다. type이 문서에 없는 이름이면 아무 일도 하지 않는다.
+    Result<void> AddLowering(StringView type, const NodeLowering& lowering, bool lazyInputs,
+                             Span<const StringView> eagerInputs) noexcept;
 
     // 의존 하나다: consumer 노드의 input 핀이 source 노드에 기댄다.
     struct Dependency {
@@ -421,7 +433,7 @@ private:
     Result<void> CheckContextValues() noexcept;
     // 출력 노드 Attributes 핀의 칸이다(연결이 없으면 비어 있다 — 6.12절 MS2e1).
     Result<void> AttributesFromOutput(LoweringContext& context,
-                                      Array<AttributeEntry>& entries) noexcept;
+                                      Array<MaterialAttributeEntry>& entries) noexcept;
     // CustomizedUv 출력 핀의 정점 결과다(픽셀 문맥 뒤 — 6.9절 MS2b4a).
     Result<void> TranslateCustomizedUvs(const nodegraph::GraphNode& output) noexcept;
     // 보간 성분 수 V9 검사다(모듈을 만든 뒤).
@@ -618,7 +630,8 @@ private:
     bool virtualTextureScope_ = false;
     // 픽셀 문맥이 쓴 TexCoord의 최대 상수 색인 + 1이다(CustomizedUv 수 — 6.9절 MS2b4a).
     uint32 pixelTexCoords_ = 0;
-    HashMap<Name, LoweringFn> lowerings_;
+    // 엔진 노드와 등록한 모듈 노드(MaterialTranslationInput::nodes)의 lowering 함수다.
+    HashMap<Name, NodeLowering> lowerings_;
     // 늦은 입력 노드 종류 → 계획에 넣는 입력 키 원문이다.
     HashMap<Name, Span<const StringView>> lazyNodes_;
     // 노드 색인마다 들어오는 간선 색인이다(CSR — incomingStart_[i]…incomingStart_[i + 1]).
@@ -659,10 +672,10 @@ private:
         uint32 count = 0;
     };
 
-    Array<AttributeEntry> attributeEntries_;
+    Array<MaterialAttributeEntry> attributeEntries_;
     Array<AttributeRange> attributeRanges_;
     // 출력 노드 속성 집합의 픽셀 칸이다(useMaterialAttributes — 표면·custom 출력이 읽는다).
-    Array<AttributeEntry> attributeOutputs_;
+    Array<MaterialAttributeEntry> attributeOutputs_;
     // 사용자 aggregate 배치와 칸 표다(6.12절 개정 88).
     Array<AggregateLayout> aggregateLayouts_;
     Array<AggregateSlot> aggregateSlots_;

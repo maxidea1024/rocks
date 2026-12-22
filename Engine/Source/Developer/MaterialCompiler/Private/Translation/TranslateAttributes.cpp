@@ -5,10 +5,10 @@
 // 속성 기록 저장이다(Docs/Design/MaterialSystem 6.12절 MS2e1).
 namespace rocks::material::detail {
 
-Result<IrValueId> Translator::AddAttributes(Span<const AttributeEntry> entries) noexcept {
+Result<IrValueId> Translator::AddAttributes(Span<const MaterialAttributeEntry> entries) noexcept {
     AttributeRange range;
     range.first = static_cast<uint32>(attributeEntries_.Size());
-    for (const AttributeEntry& entry : entries) {
+    for (const MaterialAttributeEntry& entry : entries) {
         if (entry.value == NoIrValue) {
             continue;
         }
@@ -39,7 +39,7 @@ Result<IrValueId> Translator::AddAttributes(Span<const AttributeEntry> entries) 
 }
 
 Result<bool> Translator::CopyAttributes(IrValueId value,
-                                        Array<AttributeEntry>& out) const noexcept {
+                                        Array<MaterialAttributeEntry>& out) const noexcept {
     out.Clear();
     if (value == NoIrValue || value >= builder_.Count()) {
         return Result<bool>::Success(false);

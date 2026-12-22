@@ -219,13 +219,64 @@ Result<IrValueId> LoweringContext::RawInput(StringView key) noexcept {
         return Result<IrValueId>::Failure(name.Error());
     }
 
+    return RawInput(name.Value());
+}
+
+Result<IrValueId> LoweringContext::RawInput(Name key) noexcept {
     bool connected = false;
-    auto value = Connected(name.Value(), connected);
+    auto value = Connected(key, connected);
     if (!value) {
         return value;
     }
 
     return Result<IrValueId>::Success(connected ? value.Value() : NoIrValue);
+}
+
+Result<IrValueId> LoweringContext::ChooseStaticInput(Name chosen,
+                                                     Span<const Name> others) noexcept {
+    auto first = RawInput(chosen);
+    if (!first) {
+        return first;
+    }
+
+    IrValueId value = first.Value();
+    Array<IrValueId> alternatives(scratch_);
+    for (Name other : others) {
+        auto alternative = RawInput(other);
+        if (!alternative) {
+            return alternative;
+        }
+
+        if (value == NoIrValue) {
+            value = alternative.Value();
+        }
+
+        if (auto added = alternatives.TryPushBack(alternative.Value()); !added) {
+            return Result<IrValueId>::Failure(added.Error());
+        }
+    }
+
+    for (IrValueId alternative : alternatives) {
+        if (auto kept = KeepStaticAlternative(value, alternative); !kept) {
+            return Result<IrValueId>::Failure(kept.Error());
+        }
+    }
+
+    return Result<IrValueId>::Success(value);
+}
+
+bool LoweringContext::HasConnection(Name key) const noexcept {
+    return translator_.HasConnection(node_, key);
+}
+
+Result<bool> LoweringContext::InputIsAttributes(Name key) const noexcept {
+    return translator_.InputIsAttributes(node_, key);
+}
+
+Result<void> LoweringContext::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
+                                       MaterialDiagnosticCode code, Name pin,
+                                       StringView message) noexcept {
+    return translator_.Report(severity, code, node_.id, pin, message);
 }
 
 const MaterialCollectionLayout* LoweringContext::FindCollection(Guid asset) const noexcept {
@@ -249,12 +300,13 @@ Result<IrValueId> LoweringContext::CoerceToWidth(IrValueId value, uint8 width,
     return Coerce(value, types[width - 1], pin);
 }
 
-Result<IrValueId> LoweringContext::MakeAttributes(Span<const AttributeEntry> entries) noexcept {
+Result<IrValueId>
+LoweringContext::MakeAttributes(Span<const MaterialAttributeEntry> entries) noexcept {
     return translator_.AddAttributes(entries);
 }
 
 Result<bool> LoweringContext::CopyAttributes(IrValueId value,
-                                             Array<AttributeEntry>& out) const noexcept {
+                                             Array<MaterialAttributeEntry>& out) const noexcept {
     return translator_.CopyAttributes(value, out);
 }
 
@@ -334,9 +386,9 @@ LoweringContext::AttributeDefault(const MaterialAttributeDefinition& definition)
 }
 
 Result<IrValueId>
-LoweringContext::AttributeValue(Span<const AttributeEntry> entries,
+LoweringContext::AttributeValue(Span<const MaterialAttributeEntry> entries,
                                 const MaterialAttributeDefinition& definition) noexcept {
-    for (const AttributeEntry& entry : entries) {
+    for (const MaterialAttributeEntry& entry : entries) {
         if (entry.id == definition.id) {
             return Result<IrValueId>::Success(entry.value);
         }
@@ -1788,20 +1840,20 @@ Result<IrValueId> LoweringContext::SelectAttributes(IrValueId condition, IrValue
     }
 
     SystemAllocator scratch;
-    Array<AttributeEntry> first(scratch);
-    Array<AttributeEntry> second(scratch);
+    Array<MaterialAttributeEntry> first(scratch);
+    Array<MaterialAttributeEntry> second(scratch);
     auto a = CopyAttributes(whenTrue, first);
     auto b = CopyAttributes(whenFalse, second);
     if (!a || !b) {
         return Result<IrValueId>::Failure(!a ? a.Error() : b.Error());
     }
 
-    Array<AttributeEntry> merged(scratch);
-    const Array<AttributeEntry>* sides[] = {&first, &second};
-    for (const Array<AttributeEntry>* side : sides) {
-        for (const AttributeEntry& entry : *side) {
+    Array<MaterialAttributeEntry> merged(scratch);
+    const Array<MaterialAttributeEntry>* sides[] = {&first, &second};
+    for (const Array<MaterialAttributeEntry>* side : sides) {
+        for (const MaterialAttributeEntry& entry : *side) {
             bool seen = false;
-            for (const AttributeEntry& item : merged) {
+            for (const MaterialAttributeEntry& item : merged) {
                 seen = seen || item.id == entry.id;
             }
 
@@ -1832,7 +1884,7 @@ Result<IrValueId> LoweringContext::SelectAttributes(IrValueId condition, IrValue
                 chosen = selected.Value();
             }
 
-            if (auto added = merged.TryPushBack(AttributeEntry{entry.id, chosen}); !added) {
+            if (auto added = merged.TryPushBack(MaterialAttributeEntry{entry.id, chosen}); !added) {
                 return Result<IrValueId>::Failure(added.Error());
             }
         }

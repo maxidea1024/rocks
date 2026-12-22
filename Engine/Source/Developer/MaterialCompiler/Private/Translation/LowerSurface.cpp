@@ -374,7 +374,7 @@ Result<void> LowerShadingModel(LoweringContext& context) noexcept {
 // 없는 칸은 연결 없음과 같다. waterPins면 물 계수를 노드 핀에서 읽고, 아니면 기본값이다.
 struct ClassicSource {
     LoweringContext* context = nullptr;
-    Span<const AttributeEntry> entries;
+    Span<const MaterialAttributeEntry> entries;
     bool attributes = false;
     bool waterPins = true;
     // ShadingModel 입력·override 필드가 없을 때의 preset이다(숨은 변환은 traits.shadingModel).
@@ -499,7 +499,7 @@ Result<IrValueId> ClassicRead(ClassicSource& source, StringView key, bool& prese
             return Result<IrValueId>::Failure(ErrorCode::InvalidArgument);
         }
 
-        for (const AttributeEntry& entry : source.entries) {
+        for (const MaterialAttributeEntry& entry : source.entries) {
             if (entry.id == definition->id) {
                 present = true;
                 return Result<IrValueId>::Success(entry.value);
@@ -879,7 +879,7 @@ Result<void> LowerSurfaceFromAttributes(LoweringContext& context) noexcept {
     }
 
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     auto connected = context.IsConnected("MaterialAttributes");
     if (!connected) {
         return Result<void>::Failure(connected.Error());
@@ -1698,7 +1698,7 @@ Result<IrValueId> ShadingModelPresetConstant(LoweringContext& context, int64 pre
 }
 
 Result<IrValueId> ClassicSurfaceFromAttributes(LoweringContext& context,
-                                               Span<const AttributeEntry> entries,
+                                               Span<const MaterialAttributeEntry> entries,
                                                ShadingModelPreset fallback) noexcept {
     // 출력 노드 속성 집합의 표면 변환이다(UE 숨은 변환 — HT:1545–1560, ShadingModel 칸이 없으면
     // fallback(머티리얼 traits.shadingModel — 6.12절 개정 58), 물 계수 기본값 — 6.12절 MS2e1).

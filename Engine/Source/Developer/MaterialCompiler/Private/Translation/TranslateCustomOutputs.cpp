@@ -344,7 +344,7 @@ Result<void> Translator::AttributeCustomOutputs(Span<const bool> present) noexce
 
     const Span<const CustomOutputKind> kinds = CustomOutputKinds();
     SystemAllocator scratch;
-    Array<AttributeEntry> entries(scratch);
+    Array<MaterialAttributeEntry> entries(scratch);
     const EvaluationContext contexts[] = {EvaluationContext::Pixel, EvaluationContext::Vertex,
                                           EvaluationContext::VertexPrevious};
     for (EvaluationContext evaluation : contexts) {
@@ -354,7 +354,7 @@ Result<void> Translator::AttributeCustomOutputs(Span<const bool> present) noexce
             return read;
         }
 
-        for (const AttributeEntry& entry : entries) {
+        for (const MaterialAttributeEntry& entry : entries) {
             const MaterialAttributeDefinition* attribute = FindAttribute(entry.id);
             if (attribute == nullptr || attribute->customOutput.IsEmpty() ||
                 entry.value == NoIrValue) {

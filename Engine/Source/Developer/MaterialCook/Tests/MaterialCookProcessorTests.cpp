@@ -1,3 +1,4 @@
+#include "../../MaterialCompiler/Tests/MaterialNodeTestSupport.h"
 #include "MaterialCookProcessorTestSupport.h"
 
 #include <MaterialCook/MaterialCookTarget.h>
@@ -1347,6 +1348,60 @@ TEST(MaterialCook_ProcessorPassPinsNodes) {
     REQUIRE(again);
     CHECK(!processor.HoldsNodesForTest());
     CHECK(lease.count == 1);
+}
+
+// 등록한 노드를 쓰는 머티리얼의 쿠킹이다(지형 14.6.1절). pass 도중 등록을 빼도 시작할 때의 노드로
+// 쿠킹하고, 다음 pass는 그 노드를 모르므로 번역 오류다. 다시 등록하면 처음과 같은 byte다.
+TEST(MaterialCook_ProcessorCooksRegisteredNode) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    // Gloss 대신 Test.Checker를 PixelDepthOffset에 잇는다(첫 간선).
+    constexpr Guid CheckerNodeId{0x434845434bull, 1};
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto result = scene.env.source->Names()->TryIntern("Result");
+            const material::ConstantProperties channel;
+            if (!result || !scene.AddNode(value.graph, CheckerNodeId,
+                                          material_node_test_support::CheckerType, &channel)) {
+                return false;
+            }
+
+            nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
+            edge.fromNode = CheckerNodeId;
+            edge.fromPin = result.Value();
+            return true;
+        }));
+
+    MaterialCookProcessor processor(scene.env.allocator, scene.formats, nullptr);
+    const auto cook = [&](CookOut& out) noexcept {
+        CookContext context = scene.Context(scene.packages[0].Handle(), MaterialIdValue, out);
+        return processor.Cook(context).IsOk();
+    };
+    CookOut first(scene.env.allocator);
+    {
+        auto registered =
+            material::RegisterMaterialNodes(material_node_test_support::TestNodeModule());
+        REQUIRE(registered);
+        REQUIRE(processor.BeginPass());
+        registered.Value().Reset();
+        CHECK(cook(first));
+        processor.EndPass();
+    }
+
+    CookOut unknown(scene.env.allocator);
+    REQUIRE(processor.BeginPass());
+    CHECK(!cook(unknown));
+    processor.EndPass();
+    CHECK(unknown.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
+
+    auto again = material::RegisterMaterialNodes(material_node_test_support::TestNodeModule());
+    REQUIRE(again);
+    CookOut second(scene.env.allocator);
+    REQUIRE(processor.BeginPass());
+    CHECK(cook(second));
+    processor.EndPass();
+    CHECK(!first.sink.Bytes().IsEmpty());
+    CHECK(SameBytes(first.sink.Bytes(), second.sink.Bytes()));
 }
 #endif
 
