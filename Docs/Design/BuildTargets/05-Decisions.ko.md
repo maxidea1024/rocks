@@ -19,7 +19,7 @@
 | BD15 | 플러그인 참조 `optional`(없으면 조용히 무시)은 두지 않는다. 저장소에 플러그인이 있는지에 따라 빌드 결과가 조용히 달라지기 때문이다 | 권장안 |
 | BD16 | 모듈 기술자의 `AdditionalDependencies`(UE 에디터 클래스 추가 마법사가 Build.cs 대신 기술자에 의존을 덧붙이는 칸 — `UEBuildTarget.cs:6784-6790`)는 두지 않는다. 의존의 단일 출처는 모듈 규칙(Build.cs)이고, 에디터 마법사가 생기면 Build.cs를 고친다 | 권장안 |
 | BD17 | 타깃 규칙 속성 `LinkType { Monolithic, Modular }`. 기본값은 Editor가 `Modular`, 나머지가 `Monolithic`이다(UE `TargetRules.cs:2686-2689`). 타깃이 바꿀 수 있고 Android는 `Modular`를 거부한다. 매크로 `ROCKS_MONOLITHIC`, 파일 이름은 UE 규칙(3.8절) | **확정 — 사용자 결정(2026-11-19, UE 방식)** |
-| BD18 | 전용 서버는 필수다(사용자 요구 2026-11-19 — 네트워크가 구성되면 서버로 돌 수 있어야 하며, 스펙은 지금 잡고 구현은 네트워크 단계). Server 타깃은 Windows·macOS·Linux에서 빌드하고 Android에서는 거부하며, 그래픽 backend 모듈(type ClientOnly)을 링크하지 않는다. `NativePlatform`에 Linux(x64)를 더하고 Linux에서는 Server·Program 타깃만 빌드한다. 게임 템플릿은 Server 타깃 규칙을 싣는다 | **확정(요구)** |
+| BD18 | 전용 서버는 필수다(사용자 요구 2026-11-19 — 네트워크가 구성되면 서버로 돌 수 있어야 하며, 스펙은 지금 잡고 구현은 네트워크 단계). Server 타깃은 Windows·Linux에서 빌드하고 macOS(사용자 결정 2026-12-22)·Android·iOS에서는 거부하며, 그래픽 backend 모듈(type ClientOnly)을 링크하지 않는다. `NativePlatform`에 Linux(x64)를 더하고 Linux에서는 Server·Program 타깃만 빌드한다. 게임 템플릿은 Server 타깃 규칙을 싣는다 | **확정(요구)** |
 | BD19 | Program 타깃의 기본 매크로 조합은 Game과 같다(`ROCKS_WITH_EDITOR_DATA=0`). `WithEditorData`·`CompileWithEditor` 속성으로 켠다 | 권장안 |
 | BD20 | Release 배제 정책을 Game·Client·Server로 넓히고, type Editor 모듈이 Game·Client·Server에 닿는 것을 구성과 무관하게 막는다 | 권장안 |
 | BD21 | 서드파티 모듈은 include·define을 public으로 내고, 소비자는 `PrivateDependencies`로 쓴다. `Consumer*` 우회를 없앤다 | 권장안 |
