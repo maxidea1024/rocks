@@ -75,6 +75,7 @@ constexpr Color WindowBackdrop{0x10, 0x10, 0x14, 0xFF};
 constexpr Color WindowBlendColor{0xFF, 0xFF, 0xFF, 0x0D};
 constexpr float WindowBlendTolerance = 1.0f;
 constexpr usize WindowRgbaBytes = 4;
+TraceScopeName WindowReadbackName("WindowReadback");
 // 회전 clip의 기울기(cos·sin — 약 10도)와 창을 모두 덮는 한 변이다.
 constexpr float ClipCosine = 0.98480775f;
 constexpr float ClipSine = 0.17364818f;
@@ -153,7 +154,7 @@ bool ReadWindowFrame(render::RenderFrameContext& context, render::GraphResourceP
     accesses.SwapChainTarget(ui.WindowSwapChain(window.window), render::GraphLoadAction::Load, {},
                              graphics::SwapChainEncoding::Raw);
     const graphics::TextureHandle destination = copy.Value();
-    auto added = graph.AddPass("WindowReadback", render::GraphPassKind::Raster,
+    auto added = graph.AddPass(WindowReadbackName, render::GraphPassKind::Raster,
                                render::GraphPassFlags::HasSideEffects, accesses,
                                [destination](render::GraphPassContext& pass) noexcept {
                                    (void)pass.Commands().CopyPassTarget(destination);

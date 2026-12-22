@@ -2,6 +2,7 @@
 
 #include "DemoCapture.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
@@ -123,10 +124,6 @@ uint8 ChannelOf(Color color, usize channel) noexcept {
     return channel == 0 ? color.r : channel == 1 ? color.g : color.b;
 }
 
-float ChannelOf(const LinearColor& color, usize channel) noexcept {
-    return channel == 0 ? color.r : channel == 1 ? color.g : color.b;
-}
-
 bool RecordBlendCells(PaintList& list) noexcept {
     for (uint32 cell = 0; cell < BlendCells; ++cell) {
         const Geometry geometry =
@@ -204,8 +201,7 @@ bool RecordGrayBoard(PaintList& list, GrayShape shape) noexcept {
         bool added = false;
         if (shape == GrayShape::Line) {
             const Vec2 points[] = {{0, Cell / 2}, {Cell, Cell / 2}};
-            added = list.TryAddLines(geometry, points,
-                                     {.color = gray, .thickness = Cell / 2, .antialias = false}, 0)
+            added = list.TryAddLines(geometry, points, {.color = gray, .thickness = Cell / 2}, 0)
                         .IsOk();
         } else {
             PaintBox box{geometry, gray, 0};
@@ -391,14 +387,14 @@ public:
 
 // 같은 내용을 바로 그린 것과 보관 표면을 거친 것이 같다. 불투명도가 1이 아니면 겹치지 않는 아래
 // 절반만 견준다(겹친 칸은 묶음 불투명도와 칸마다의 불투명도가 뜻이 달라 같을 수 없다).
-int CheckSurfacePath(Allocator& allocator, UiRenderer& renderer, float opacity) noexcept {
+int CheckSurfacePath(Allocator& allocator, UiRenderer& renderer, UiTargetBlendSpace space,
+                     float opacity) noexcept {
     const LinearColor backdrop = LinearColor::FromSRGB(BackdropColor);
     auto draw = [&](bool retained, Capture& out) noexcept {
         auto probe = SharedPtr<BlendProbe>::TryMake(allocator, allocator);
         auto layer = SharedPtr<OffscreenLayer>::TryMake(allocator, allocator);
         TargetTexture target(renderer);
-        if (!probe || !layer ||
-            !target.Create(BlendWidth, BlendCellPixels, UiTargetBlendSpace::Gamma) ||
+        if (!probe || !layer || !target.Create(BlendWidth, BlendCellPixels, space) ||
             (retained && !layer.Value()->TryAddChild(probe.Value()))) {
             return false;
         }
@@ -411,7 +407,7 @@ int CheckSurfacePath(Allocator& allocator, UiRenderer& renderer, float opacity) 
             return false;
         }
 
-        SurfaceRecorder recorder(allocator, renderer);
+        SurfaceRecorder recorder(allocator, renderer, space);
         UiDrawBuffer buffer(allocator);
         PaintList list(allocator);
         DrawBatch batch(allocator);
@@ -519,9 +515,13 @@ int VerifyBlendSpaces(Allocator& allocator, UiRenderer& renderer) noexcept {
         }
     }
 
-    for (const float opacity : {1.0f, 0.5f}) {
-        if (const int checked = CheckSurfacePath(allocator, renderer, opacity); checked != 0) {
-            return checked;
+    // 선형 쪽은 월드 위젯 안의 보관 표면이다.
+    for (const UiTargetBlendSpace space : {UiTargetBlendSpace::Gamma, UiTargetBlendSpace::Linear}) {
+        for (const float opacity : {1.0f, 0.5f}) {
+            if (const int checked = CheckSurfacePath(allocator, renderer, space, opacity);
+                checked != 0) {
+                return checked;
+            }
         }
     }
 
