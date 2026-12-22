@@ -36,6 +36,10 @@ inline uint32 RemapRegenerationHandle(ObjectHandle& handle, ActorRegenerationRem
     return 1;
 }
 
+// 스크립트 재생성을 준비하는 listener다(World::AddRegenerationPrepareListener). World 장부 밖에 쥔
+// World 객체를 놓고, 놓은 것이 있으면 참을 돌려준다.
+using RegenerationPrepareListener = bool (*)(void* owner, World& world) noexcept;
+
 // 재생성 handle 옮기기의 World 장부 밖 객체 listener다(World::AddRegenerationHandleListener —
 // ScriptRuntime 31장 32.65절 c5d2-D3). owner는 등록할 때 준 값, remap·user는 옮김 표다. 자기가
 // 가진 handle마다 RemapRegenerationHandle을 부르고 바꾼 수를 돌려준다.
@@ -437,6 +441,9 @@ enum class LevelChange : uint8 {
     Removing,
 };
 
+// 스트리밍 셀이 아니라는 셀 번호다(LevelAdoptOptions::streamingCell, World::GetLevelStreamingCell).
+inline constexpr int32 NoStreamingCell = -1;
+
 // 레벨 편입 옵션이다(World::AdoptLevel — Docs/Design/LevelPackage/06-World.ko.md 6.6·6.8절).
 struct LevelAdoptOptions {
     // 레벨 인스턴스 Guid다. 비면 단독 편입이다(WE-D15 — Actor의 World 안 Entity ID가
@@ -477,6 +484,10 @@ struct LevelAdoptOptions {
     // 값(IsAcceptableLevelTransform 위반)이나 main과 함께인 identity 아닌 값은
     // InvalidArgument다(T3). Level 레코드가 기억하고 World::GetLevelTransform으로 돌려준다.
     Transform levelTransform{};
+    // 월드 스트리밍 셀의 본문이면 levelAsset 안 그 셀의 번호다(Docs/Design/WorldStreaming 4.3.1절).
+    // Level 레코드가 기억하고 World::GetLevelStreamingCell로 돌려준다. 셀은 levelAsset이 있어야
+    // 하고 main·levelInstanceGuid·항등이 아닌 levelTransform과 함께 쓸 수 없다(InvalidArgument).
+    int32 streamingCell = NoStreamingCell;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

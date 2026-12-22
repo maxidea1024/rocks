@@ -849,6 +849,10 @@ struct IndexOnlyPreparer final : public AssetPackagePreparer {
         return Result<AssetPrepareHandle>::Failure(ErrorCode::NotFound);
     }
 
+    Result<void> SetPriority(AssetPrepareHandle, LoadPriority) noexcept override {
+        return Result<void>::Success();
+    }
+
     AssetPrepareStatus Status(AssetPrepareHandle) const noexcept override {
         return AssetPrepareStatus{};
     }

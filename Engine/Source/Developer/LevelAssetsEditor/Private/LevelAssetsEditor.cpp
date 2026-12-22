@@ -2,6 +2,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashMap.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
@@ -13,6 +14,7 @@
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -143,6 +145,7 @@ struct NewLevelFields {
     BulkDataRef body;
     const WorldBodyDescription* description = nullptr;
     uint32 actorCount = 0;
+    Span<const StreamingActorDescriptor> streamingDescriptors;
 };
 
 Result<void> WriteNewLevelFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -173,7 +176,8 @@ Result<void> WriteNewLevelFields(ObjectRegistry& registry, const ObjectAccessCon
 
     level.objectCount = fields.description->objectCount;
     level.actorCount = fields.actorCount;
-    return Result<void>::Success();
+    level.streamingDescriptors.Clear();
+    return CopyStreamingDescriptors(fields.streamingDescriptors, level.streamingDescriptors);
 }
 
 constexpr LogCategory LogLevelDuplicate{"LevelAssets"};
@@ -251,16 +255,23 @@ AssetId RemapDuplicateSoftAsset(void* user, AssetId asset) noexcept {
 }
 
 // 복제의 Entity ID 새 값이다(4.2절 — DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값), 결정적).
+Guid DuplicatedEntityGuid(AssetId fresh, const Guid& old) noexcept {
+    return DeriveGuid(World::DuplicatedEntityDomain, fresh.value, old);
+}
+
 Result<Guid> IssueDuplicatedEntity(void* user, Guid old) noexcept {
-    return Result<Guid>::Success(DeriveGuid(
-        World::DuplicatedEntityDomain, static_cast<const DuplicateRemap*>(user)->fresh.value, old));
+    return Result<Guid>::Success(
+        DuplicatedEntityGuid(static_cast<const DuplicateRemap*>(user)->fresh, old));
 }
 
 // 복제의 배치 인스턴스 Guid 새 값이다(Prefab 14.9절 — Entity ID와 다른 도메인).
+Guid DuplicatedPlacementGuid(AssetId fresh, const Guid& old) noexcept {
+    return DeriveGuid(World::DuplicatedPlacementDomain, fresh.value, old);
+}
+
 Result<Guid> IssueDuplicatedPlacement(void* user, Guid old) noexcept {
-    return Result<Guid>::Success(DeriveGuid(World::DuplicatedPlacementDomain,
-                                            static_cast<const DuplicateRemap*>(user)->fresh.value,
-                                            old));
+    return Result<Guid>::Success(
+        DuplicatedPlacementGuid(static_cast<const DuplicateRemap*>(user)->fresh, old));
 }
 
 // 배치 원소 타입의 다시 매기기 hook이다(타입별 확장 — 없으면 null).
@@ -297,7 +308,7 @@ Result<ObjectHandle> FindDuplicateAsset(void* user, AssetId asset) noexcept {
 struct LevelCopySource {
     explicit LevelCopySource(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), rows(allocator), componentData(allocator),
-          references(allocator) {
+          references(allocator), descriptors(allocator) {
     }
 
     BulkDataRef body{};
@@ -313,6 +324,8 @@ struct LevelCopySource {
     // 7.7절).
     Array<LevelComponentData> componentData;
     Array<ObjectHandle> references;
+    // 스트리밍 기술자 행 사본이다(복제 hook이 entity·references를 사본 값으로 바꾼다).
+    Array<StreamingActorDescriptor> descriptors;
 };
 
 // 원본 레벨 대표 칸을 out에 옮긴다. withRows가 거짓이면 행은 옮기지 않는다(기록 hook — 행을 쓰지
@@ -365,6 +378,13 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
     }
 
     out.rows = Move(rows);
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto copied = CopyStreamingDescriptors(level.streamingDescriptors.View(), out.descriptors);
+        !copied) {
+        return copied;
+    }
+#endif
+
     return level_detail::CopyLevelComponentRows(level.componentData.View(), out.componentData);
 }
 
@@ -660,7 +680,8 @@ Result<void> CollectCrossLevelRemaps(const AssetTypeHookContext& context, AssetI
 class LevelDuplicateFields final : public AssetDuplicateFields {
 public:
     explicit LevelDuplicateFields(Allocator& allocator) noexcept
-        : entityLevels(allocator), componentData(allocator), lightingData(allocator) {
+        : entityLevels(allocator), componentData(allocator), streamingDescriptors(allocator),
+          lightingData(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -682,6 +703,7 @@ public:
 
     Array<LevelEntityLevel> entityLevels;
     Array<LevelComponentData> componentData;
+    Array<StreamingActorDescriptor> streamingDescriptors;
     // 사본의 조명 자료다(늘 비어 있다 — 다른 레벨의 자료를 공유하지 않는다, Entity Guid도 다시
     // 매겨져 맞지 않는다: Docs/Design/Ignis 14.6.7절).
     SoftObjectRef<LevelLightingData> lightingData;
@@ -706,12 +728,74 @@ private:
         Array<LevelComponentData> heldData = Move(pointer.Value()->componentData);
         pointer.Value()->componentData = Move(componentData);
         componentData = Move(heldData);
+#if ROCKS_WITH_EDITOR_DATA
+        Array<StreamingActorDescriptor> heldRows = Move(pointer.Value()->streamingDescriptors);
+        pointer.Value()->streamingDescriptors = Move(streamingDescriptors);
+        streamingDescriptors = Move(heldRows);
+#endif
         SoftObjectRef<LevelLightingData> heldLighting = Move(pointer.Value()->lightingData);
         pointer.Value()->lightingData = Move(lightingData);
         lightingData = Move(heldLighting);
         return Result<void>::Success();
     }
 };
+
+bool DuplicateLayerLess(const AssetId& left, const AssetId& right) noexcept {
+    return level_entity_order::Less(left.value, right.value);
+}
+
+// 원본 기술자 행의 entity·references를 사본 값으로 바꾸고 다시 정렬한다(Docs/Design/WorldStreaming
+// 2.5절). Actor는 본문의 entityGuid와, 배치는 본문의 인스턴스 Guid와 같은 변환이다. 참조는 가리키는
+// 행의 종류로 변환을 고른다(없는 행을 가리키는 값은 낡은 행이라 버린다). 함께 복제한 층 에셋은
+// group 표(없으면 빈 표)의 사본 id로 바꾼다 — AssetId 칸은 writer가 바꾸지 않는다. 오류: 할당 실패.
+Result<void> RemapCopyDescriptors(AssetId original, AssetId fresh,
+                                  Span<const PackageAssetRemap> group,
+                                  Array<StreamingActorDescriptor>& rows) noexcept {
+    HashMap<Guid, Guid> renamed(rows.GetAllocator());
+    for (StreamingActorDescriptor& row : rows) {
+        const Guid to = row.kind == StreamingDescriptorKind::Placement
+                            ? DuplicatedPlacementGuid(fresh, row.entity)
+                            : DuplicatedEntityGuid(fresh, row.entity);
+        if (auto inserted = renamed.InsertOrAssign(row.entity, to); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        row.entity = to;
+    }
+
+    usize dropped = 0;
+    for (StreamingActorDescriptor& row : rows) {
+        usize kept = 0;
+        for (const Guid& reference : row.references) {
+            if (const Guid* to = renamed.Find(reference)) {
+                row.references[kept] = *to;
+                ++kept;
+            }
+        }
+
+        dropped += row.references.Size() - kept;
+        if (auto trimmed = row.references.TryResize(kept); !trimmed) {
+            return trimmed;
+        }
+
+        algo::Sort(row.references.View(), &level_entity_order::Less);
+        for (AssetId& layer : row.worldLayers) {
+            layer = RemapPackageAssetId(group, layer);
+        }
+
+        algo::Sort(row.worldLayers.View(), &DuplicateLayerLess);
+    }
+
+    algo::Sort(rows.View(), &StreamingDescriptorLess);
+    if (dropped != 0) {
+        Log::Warning(LogLevelDuplicate,
+                     "Duplicate of level {Level} dropped {Count} streaming references to rows "
+                     "that do not exist; save the original level again",
+                     original.value, dropped);
+    }
+
+    return Result<void>::Success();
+}
 
 // LevelAsset 복제 hook이다(4.2절 LP7): 원본 본문을 다시 매기고(RemapLevelCopy) 원본 자신·묶음을
 // 가리키는 Soft 값을 사본 id로 바꿔 다시 인코딩한 뒤 사본의 본문 bulk를 바꾼다. 묶음 복제면 묶음의
@@ -811,9 +895,17 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     }
 
     algo::Sort(source.componentData.View(), &LevelComponentDataLess);
+    if (auto mapped = RemapCopyDescriptors(
+            source.original, context.asset,
+            context.group != nullptr ? context.group->Table() : Span<const PackageAssetRemap>{},
+            source.descriptors);
+        !mapped) {
+        return mapped;
+    }
 
     // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
-    if (changedRows != 0 || !source.componentData.IsEmpty() || source.lit) {
+    if (changedRows != 0 || !source.componentData.IsEmpty() || !source.descriptors.IsEmpty() ||
+        source.lit) {
         auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
         if (!fields) {
             return Result<void>::Failure(fields.Error());
@@ -821,6 +913,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 
         fields.Value()->entityLevels = Move(source.rows);
         fields.Value()->componentData = Move(source.componentData);
+        fields.Value()->streamingDescriptors = Move(source.descriptors);
         if (auto given = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(fields.Value())));
             !given) {
             return given;
@@ -999,10 +1092,47 @@ WorldBodyReferenceRules LevelReferenceRules(AssetId self) noexcept {
 
 namespace {
 
+// 새 레벨의 본문과 스트리밍 행이다.
+struct NewLevelBody {
+    explicit NewLevelBody(Allocator& allocator) noexcept
+        : encoded(allocator), streamingDescriptors(allocator) {
+    }
+
+    LevelBodyEncodeResult encoded;
+    Array<StreamingActorDescriptor> streamingDescriptors;
+};
+
+// WorldSettings의 스트리밍 행이다. root가 없어 bounds가 비고 늘 읽는다(레벨 저장이 적는 값과 같다 —
+// Docs/Design/WorldStreaming 2.5절).
+Result<void> DescribeNewLevelSettings(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle settings,
+                                      Array<StreamingActorDescriptor>& out) noexcept {
+    auto type = registry.AcquireType(access, settings);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    auto borrowed = registry.Resolve<Actor>(access, settings);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto actor = borrowed.Value().Get();
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    StreamingActorDescriptor row(out.GetAllocator());
+    row.entity = actor.Value()->GetEntityGuid();
+    row.type = type.Value().Id();
+    row.spatiallyLoaded = false;
+    return out.TryPushBack(Move(row));
+}
+
 // 새 레벨의 본문(Level 하나와 그 WorldSettings — 정책 없는 임시 Registry, World 장부 밖, Docs/
 // Design/WorldSettings 4.1절)을 인코딩한다.
 Result<void> EncodeNewLevelBody(Allocator& allocator, TypeRegistry& types, TypeId worldSettingsType,
-                                LevelBodyEncodeResult& encoded) noexcept {
+                                NewLevelBody& body) noexcept {
     ObjectRegistry temporary(allocator, types, NewLevelRegistryContext);
     const ObjectAccessContext access = temporary.OwnerAccess();
     ErrorCode error = ErrorCode::None;
@@ -1014,9 +1144,13 @@ Result<void> EncodeNewLevelBody(Allocator& allocator, TypeRegistry& types, TypeI
                        temporary, access, level.Value().Handle(), worldSettingsType);
                    !settings) {
             error = settings.Error();
+        } else if (auto described = DescribeNewLevelSettings(temporary, access, settings.Value(),
+                                                             body.streamingDescriptors);
+                   !described) {
+            error = described.Error();
         } else if (auto made =
                        EncodeLevelBody(allocator, temporary, types, access, level.Value().Handle(),
-                                       LevelSaveConfig::Editor, encoded);
+                                       LevelSaveConfig::Editor, body.encoded);
                    !made) {
             error = made.Error();
         }
@@ -1030,17 +1164,18 @@ Result<void> EncodeNewLevelBody(Allocator& allocator, TypeRegistry& types, TypeI
 }
 
 // 인코딩한 본문을 set의 레벨 패키지 id 대표 에셋에 둔다(StageBulk·WriteSaveFields).
-Result<void> StageNewLevelBody(EditorPackageSet& set, AssetId id, LevelBodyEncodeResult& encoded,
+Result<void> StageNewLevelBody(EditorPackageSet& set, AssetId id, NewLevelBody& body,
                                AssetDiagnostic* failure) noexcept {
-    auto body = set.StageBulk(id, Move(encoded.bytes));
-    if (!body) {
-        return Fail<void>(failure, AssetDiagnosticCode::None, body.Error(), id);
+    auto staged = set.StageBulk(id, Move(body.encoded.bytes));
+    if (!staged) {
+        return Fail<void>(failure, AssetDiagnosticCode::None, staged.Error(), id);
     }
 
     NewLevelFields fields;
-    fields.body = body.Value();
-    fields.description = &encoded.description;
-    fields.actorCount = encoded.actorCount;
+    fields.body = staged.Value();
+    fields.description = &body.encoded.description;
+    fields.actorCount = body.encoded.actorCount;
+    fields.streamingDescriptors = body.streamingDescriptors.View();
     if (auto written = set.WriteSaveFields(id, &WriteNewLevelFields, &fields); !written) {
         return Fail<void>(failure, AssetDiagnosticCode::None, written.Error(), id);
     }
@@ -1054,8 +1189,8 @@ Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, 
                                    const LogicalPath& path, AssetId id, AssetDiagnostic* failure,
                                    TypeId worldSettingsType) noexcept {
     // 인코딩이 실패하면 패키지를 만들지 않는다.
-    LevelBodyEncodeResult encoded(allocator);
-    if (auto made = EncodeNewLevelBody(allocator, types, worldSettingsType, encoded); !made) {
+    NewLevelBody body(allocator);
+    if (auto made = EncodeNewLevelBody(allocator, types, worldSettingsType, body); !made) {
         return Fail<ObjectHandle>(failure, AssetDiagnosticCode::None, made.Error(), id);
     }
 
@@ -1082,7 +1217,7 @@ Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, 
         created = asset.Value().Get().Value()->Id();
     }
 
-    if (auto staged = StageNewLevelBody(set, created, encoded, failure); !staged) {
+    if (auto staged = StageNewLevelBody(set, created, body, failure); !staged) {
         return Result<ObjectHandle>::Failure(staged.Error());
     }
 
@@ -1092,12 +1227,12 @@ Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, 
 Result<void> FillNewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
                                AssetId id, AssetDiagnostic* failure,
                                TypeId worldSettingsType) noexcept {
-    LevelBodyEncodeResult encoded(allocator);
-    if (auto made = EncodeNewLevelBody(allocator, types, worldSettingsType, encoded); !made) {
+    NewLevelBody body(allocator);
+    if (auto made = EncodeNewLevelBody(allocator, types, worldSettingsType, body); !made) {
         return Fail<void>(failure, AssetDiagnosticCode::None, made.Error(), id);
     }
 
-    return StageNewLevelBody(set, id, encoded, failure);
+    return StageNewLevelBody(set, id, body, failure);
 }
 
 } // namespace rocks
