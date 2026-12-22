@@ -25,7 +25,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 | TLV5b3 | 스펙(개정 576·579)·코드(개정 581) | 스펙(개정 576), 구현 규칙 보강 `3e138644a`, 구현·결정 `bd1b87122`(개정 581), 빌드 고침 `67fb0ac30`(원문 타입마다 하나)·`ec4c94a99`(Gather mip 수 out 인자)·`e5901f288`(목록 버퍼 usage Raw)·`5d0749e19`(장면 TM clear 둘) | 남은 시험 구현(개정 582)·리뷰 반영(개정 585 — 아직 빌드 전), 형식 넷(빌드·단위 시험·self-test d3d12는 batch567 통과 — "inject marked"·"inject marked and blurred" CPU 일치, 장면 TM 표지 대조 그대로·dilate·gather·간접 인자 pass) |
 | TLV6a | 스펙(개정 584·586·587)·코드(개정 586·587) | 52.12절, 1단계 traits·번역 정의(개정 586), 2단계 볼륨 타입·셰이더·렌더러·TestContent·장면 TV(개정 587 — 아직 빌드 전) | 빌드·쿠킹·import·시험(형식 넷) |
 | TLV6b | 스펙·코드(개정 588) | 52.12절 TLV6b 항, TLV6b1 볼륨 타입 방식 2·3·정점 보간자·장면 TV plane 다섯, TLV6b2 투명 타입 정점 forward 확산(`ForwardVertexDirectLighting`)·Forward+ 정점 CPU 대조(아직 빌드 전) | 빌드·시험(형식 넷) |
-| TLV6c | TLV6c1 CPU 검증, c2 깊이 pass·c3 self-shadow·c4 불투명 받기 구현(개정 593–595 — 미빌드) | 52.12절 TLV6c 항 | 묶음 빌드·장면 TW 검증 |
+| TLV6c | TLV6c1 CPU 검증, c2 깊이 pass·c3 self-shadow·c4 불투명 받기 구현(개정 593–596 — 미빌드) | 52.12절 TLV6c 항 | 묶음 빌드·장면 TW 검증 |
 | TLV7 | 시작 전 | 52.12절 개요 | TLV6c 뒤 |
 
 ### 52.1 UE 근거와 범위
@@ -393,6 +393,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
     - **self-shadow 위치 offset.** UE는 `MaterialParameters.LightingPositionOffset`(파티클 정점 형식만 값이 있다 — 볼륨의 파란 잡음 offset이 아니다)을 더한다. Rocks 메시 정점 형식은 그 값이 0이라 더하지 않는다(파티클 정점 형식이 생길 때 넣는다).
     - **번역 정의 literal.** int 범위 밖 정의 값(음수 float bit 등)은 `u` 접미사로 쓴다(FXC 10진 literal 범위).
     - **장면 TW 판별력.** self-shadow 기대 차이의 최댓값이 절대 허용 오차의 4배를 넘는다고 단언한다.
+  - **D3D11 Deferred(개정 596 — 이름 있는 차이).** D3D11 Deferred 조명 PS는 깊이·GBuffer 다섯·AO·조명 여섯(광원 데이터·격자·그림자 atlas·SSS profile·광원 profile·rect)·구름 그림자 둘·HV 둘로 SRV 16장을 이미 채워 atlas 자리가 없다(batch572 쿠킹 — 17장). D3D11은 Forward+처럼 Deferred에서도 불투명 받기를 끈다(self-shadow는 그대로). 장면 TW는 D3D11에서 벽 비율 1을 기대한다.
   - **시험.** 단위: 투영 맞춤(직교·원근, 구가 frustum 안), atlas 배치·넘침, Fourier 계수 CPU 식 왕복(층 여럿의 밀도 적분이 단순 합과 ringing 허용 안). 장면 TW: directional 광원 + flag 켠 반투명 판 둘(앞뒤)·불투명 바닥 — 바닥 그림자 투과·뒤 판 self-shadow를 CPU Fourier 식과 대조, flag 끈 run은 1. 형식 넷.
 - **TLV6c(개요).** self-shadow: 머티리얼 `castVolumetricTranslucentShadow` 프리미티브마다 directional 광원 하나에 대해 반투명 그림자 깊이(Fourier opacity map 두 장 — UE `TranslucentShadowDepth`·`FTranslucentSelfShadowUniformParameters`)를 그리고 반투명 pass가 `CalculateTranslucencyShadowingDensity`로 볼륨 확산의 directional 몫을 줄인다(`:336–396` — 머티리얼 self-shadow traits는 이미 있다). 기반(그림자 깊이 pass·atlas·uniform)을 같이 만든다.
 
@@ -400,6 +401,7 @@ UE 5.8 반투명 조명 볼륨(translucency lighting volume — view를 따라�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 596 | 2026-12-22 | D3D11 Deferred 조명의 반투명 그림자 받기 끔(SRV 16장 — 이름 있는 차이), 장면 TW D3D11 벽 비율 1. |
 | 595 | 2026-12-22 | TLV6c 리뷰 반영(52.12절): CastDynamicShadowAsMasked 반투명은 깊이 pass에서 뺌, 시작 offset × 최대 축 scale, directional Hair 투과 그림자에 반투명 곱, self-shadow 위치 offset은 파티클 정점 형식 몫(메시 0), 정의 값 `u` 접미사, 장면 TW 판별력 단언. |
 | 594 | 2026-12-22 | TLV6c3·c4 구현 세부(52.12절): atlas를 2D 배열 한 장(층 2·atlas + 면)으로, view별 그림자 표(광원 데이터 뒤 — View 상수 예약 칸·광원 칸 10.z·w), self-shadow 찾기(GPU Scene 행)·번역 정의 일곱, 불투명 받기(UE BO_Min — directional 곱·local 최소, sharpen·fade), D3D11·OpenGL ES Forward+ 불투명 제외·깊이 [0, 1] 자르기(이름 있는 차이), 장면 TW. |
 | 593 | 2026-12-22 | TLV6c2 구현 세부(52.12절): 그리기 전용 pass·상수 slot·셰이더 원문·번역 정의·atlas 형식·셰이더 없음 처리. |
