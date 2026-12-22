@@ -142,12 +142,6 @@ public:
     // 재진입(Tryout 프레임 안에서 셸 펌프가 다시 부름)은 Error 로그 뒤 건너뛴다(STD180 5).
     void Tick() noexcept;
 
-    // Tick 안인지다. 막는 작업 등으로 Tryout 프레임 안에서 셸이 다시 그리면 참이고, 그때는 Tryout
-    // World를 바꾸거나 갱신하지 않는다.
-    bool IsTicking() const noexcept {
-        return ticking_;
-    }
-
     // 셸이 쉬지 않고 프레임을 돌아야 하는지다(세션·시작 요청이 있을 때 — 백그라운드 갱신이 참을
     // 돌려 유휴 대기를 짧게 한다, 35.13절 9). 그리는 것이 없어도 RunFrame이 실제 시간으로 돈다.
     bool NeedsFrames() const noexcept {

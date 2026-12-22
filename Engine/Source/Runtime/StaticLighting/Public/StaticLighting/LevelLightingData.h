@@ -22,7 +22,7 @@ namespace rocks {
 
 // LevelLightingData 형식 판이다(필드 뜻을 바꾸면 올린다 — Docs/Design/Ignis 14.6.4절). 판 2는
 // 굽기 설정 snapshot 칸(bakedBackend·bakedQuality·bakedSettings)을 더했다(14.8.1절). 판 3은
-// fingerprintVersion·bakedLevels를 더했다(14.9.10절).
+// fingerprintVersion·bakedLevels·bakedLevelInstances를 더했다(14.9.10절).
 inline constexpr uint32 LevelLightingDataFormatVersion = 3;
 
 // 레벨 하나의 굽기 결과 에셋이다(Docs/Design/Ignis 9.6·14.6.4절 — UE UMapBuildDataRegistry,
@@ -39,9 +39,9 @@ inline constexpr uint32 LevelLightingDataFormatVersion = 3;
 //   허용), brickSize가 0이면 벽돌 층이 모두 빈다.
 //
 // 에디터 데이터 빌드만 가진 헤더(bakeSceneRevision·checksum·seed·backendVersion·
-// levelFingerprint·bakedBackend·bakedQuality·bakedSettings·fingerprintVersion·bakedLevels)는 굽기
-// 재현과 최신성 판단(3.5·12.3·12.5·14.9.10절)에 쓰고 쿠킹 패키지에는 없다. bakedBackend는 실제로 쓴
-// Cpu·Gpu다(Auto는 Validate가 CorruptData로 거부한다).
+// levelFingerprint·bakedBackend·bakedQuality·bakedSettings·fingerprintVersion·bakedLevels·bakedLevelInstances)는
+// 굽기 재현과 최신성 판단(3.5·12.3·12.5·14.9.10절)에 쓰고 쿠킹 패키지에는 없다. bakedBackend는
+// 실제로 쓴 Cpu·Gpu다(Auto는 Validate가 CorruptData로 거부한다).
 //
 // 사용 예(등록부가 올리기 전):
 //   if (auto valid = data.Validate(); !valid) { /* CorruptData — 그 Level은 미구움으로 그린다 */ }
@@ -56,7 +56,7 @@ public:
     explicit LevelLightingData(Allocator& allocator) noexcept
         :
 #if ROCKS_WITH_EDITOR_DATA
-          backendVersion(allocator), bakedLevels(allocator),
+          backendVersion(allocator), bakedLevels(allocator), bakedLevelInstances(allocator),
 #endif
           atlases(allocator), instances(allocator), lights(allocator), volumes(allocator) {
     }
@@ -106,6 +106,12 @@ public:
     // 지워진 것으로 보지 않는다.
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
     Array<Guid> bakedLevels;
+
+    // 굽기 때 World에 있던 Level 인스턴스의 Guid다(GuidLess 순 — 14.9.10절). 인스턴스 안 광원의
+    // 항목도 주 Level 자료에 있으므로, 지금 없는 인스턴스가 있으면 찾지 못한 광원을 지워진 것으로
+    // 보지 않는다.
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    Array<Guid> bakedLevelInstances;
 #endif
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lighting Data")

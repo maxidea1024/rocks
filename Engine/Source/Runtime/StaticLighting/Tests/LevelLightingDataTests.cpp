@@ -570,7 +570,8 @@ bool FillRoundTrip(LightingRig& rig, const ObjectHandle (&textures)[AtlasTexture
             value.fingerprintVersion = 3;
             if (!value.backendVersion.TryAssign(StringView("Ignis.Cpu.1")).IsOk() ||
                 !value.bakedLevels.TryPushBack(BakedLevelA).IsOk() ||
-                !value.bakedLevels.TryPushBack(BakedLevelB).IsOk()) {
+                !value.bakedLevels.TryPushBack(BakedLevelB).IsOk() ||
+                !value.bakedLevelInstances.TryPushBack(BakedLevelB).IsOk()) {
                 return false;
             }
 #else
@@ -758,12 +759,15 @@ void CheckRoundTrip(PackageKind kind) noexcept {
         CHECK(loaded->fingerprintVersion == 3);
         REQUIRE(loaded->bakedLevels.Size() == 2);
         CHECK(loaded->bakedLevels[0] == BakedLevelA && loaded->bakedLevels[1] == BakedLevelB);
+        REQUIRE(loaded->bakedLevelInstances.Size() == 1);
+        CHECK(loaded->bakedLevelInstances[0] == BakedLevelB);
     } else {
         CHECK(loaded->seed == 0);
         CHECK(loaded->bakedBackend == LightBakeBackend::Cpu);
         CHECK(loaded->bakedSettings == LightBakeWorldSettings{});
         CHECK(loaded->levelFingerprint == 0);
         CHECK(loaded->fingerprintVersion == 0 && loaded->bakedLevels.IsEmpty());
+        CHECK(loaded->bakedLevelInstances.IsEmpty());
         CHECK(loaded->backendVersion.View().IsEmpty());
         CHECK(loaded->bakeSceneRevision == ContentHash{});
     }

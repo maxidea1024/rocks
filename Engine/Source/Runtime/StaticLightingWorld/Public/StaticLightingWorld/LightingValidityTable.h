@@ -29,7 +29,8 @@ class LevelLightingData;
 class ROCKS_STATICLIGHTINGWORLD_API LightingValidityTable {
 public:
     explicit LightingValidityTable(Allocator& allocator) noexcept
-        : bakedLevels_(allocator), instances_(allocator), lights_(allocator), volumes_(allocator) {
+        : bakedLevels_(allocator), bakedLevelInstances_(allocator), instances_(allocator),
+          lights_(allocator), volumes_(allocator) {
     }
 
     // data의 판정 재료를 깊이 복사한다(담고 있던 것은 버린다). data를 바꾸지 않는다. 오류: 형식
@@ -45,6 +46,11 @@ public:
     // 굽기 때 World에 있던 Level의 에셋 id다(오름차순).
     Span<const Guid> BakedLevels() const noexcept {
         return bakedLevels_.View();
+    }
+
+    // 굽기 때 World에 있던 Level 인스턴스의 Guid다(GuidLess 순).
+    Span<const Guid> BakedLevelInstances() const noexcept {
+        return bakedLevelInstances_.View();
     }
 
     Span<const LightmapInstanceEntry> Instances() const noexcept {
@@ -70,6 +76,7 @@ private:
 
     uint32 fingerprintVersion_ = 0;
     Array<Guid> bakedLevels_;
+    Array<Guid> bakedLevelInstances_;
     Array<LightmapInstanceEntry> instances_;
     Array<LightBakeLightEntry> lights_;
     Array<VolumeLightmapEntry> volumes_;

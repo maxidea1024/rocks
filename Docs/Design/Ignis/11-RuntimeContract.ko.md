@@ -46,7 +46,7 @@ UE는 편집으로 조명이 무효가 되면 컴포넌트의 `MapBuildDataId`·
 - 인스턴스 표·광원 표 항목마다 굽기 때의 **항목 지문**(64 bit)을 저장한다. UE가 라이트맵을 떼는 값만 넣는다: primitive는 world transform, 메시 모양(원본·빌드 설정·라이트맵 해상도와 채널), 해상도 override, 광원은 UE가 무효로 보는 필드(Stationary의 세기·색과 광원 크기는 뺀다). 정확한 항목은 [14.9.10절](14-Stages/14.9.10-IG4bFingerprints.ko.md)이다(IGD62).
 - 머티리얼·그림자 설정·하늘·portal·굽기 볼륨과 답을 바꾸는 설정은 **레벨 지문**에 든다. 다르면 다시 구워야 한다고 알리지만 라이트맵은 계속 그린다(UE도 떼지 않는다).
 - 에디터(`ROCKS_WITH_EDITOR_DATA`)는 proxy를 만들 때 현재 지문을 계산해 비교하고, 다르면 미구움으로 본다. 쿠킹한 게임은 비교하지 않는다(편집이 없다).
-- 메시 모양은 에디터 패키지에서 읽으므로 비교는 Ignis가 한다. `StaticLightingWorld` 등록부는 에디터 전용 판정 hook(`LightingValidityProvider`)을 두고 편집기 셸이 Ignis의 provider를 건다. 저장된 지문과 관련 광원은 쿠킹한 꼴에 없으므로 provider가 조명 자료의 에디터 패키지에서 읽어 준다(IGD67). 답이 달라지면 등록부가 `ValidityChanged`를 알린다. hook이 없는 실행(쿠킹한 게임)은 비교하지 않는다.
+- 메시 모양은 에디터 패키지에서 읽으므로 비교는 Ignis가 한다. `StaticLightingWorld` 등록부는 에디터 전용 판정 hook(`LightingValidityProvider`)을 두고 편집기 셸이 Ignis의 provider를 건다. 저장된 지문과 관련 광원은 쿠킹한 꼴에 없으므로 provider가 조명 자료의 에디터 패키지에서 읽어 준다(IGD67). 답이 달라지면 등록부가 `ValidityChanged`를 알린다. 렌더러는 transform 갱신에서도 다시 묻는다(14.9.10절 "받는 쪽의 약속"). Tryout은 시작할 때의 답을 끝까지 쓴다(IGD76). hook이 없는 실행(쿠킹한 게임)은 비교하지 않는다.
 - 굽기 추출과 판정이 같은 항목 지문 함수를 부르고, 레벨 지문은 추출만 만든다(IGD63).
 
 ### 11.4 정책 선택

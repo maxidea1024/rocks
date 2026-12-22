@@ -1,6 +1,6 @@
 // 유효성 provider 시험이다(Docs/Design/Ignis 14.9.10절 "유효성" — IG4b2): 추출한 지문과의 비교,
 // 모르는 에셋의 대기열과 Revision, 저장하지 않은 편집·저장·열고 닫기의 다시 읽기, 읽을 수 없는
-// 에셋의 Warning, 조명 자료 패키지에서 읽는 판정 테이블.
+// 에셋의 Warning, 잠깐 읽을 수 없는 에셋, 조명 자료 패키지에서 읽는 판정 테이블.
 #include "../Private/Fingerprint/BakeFingerprints.h"
 #include "IgnisExtractFixture.h"
 
@@ -325,6 +325,78 @@ TEST(IgnisValidity_UnreadableAssets) {
     CHECK(logs.Warnings() == before + 2);
     // 없는 자료는 답을 바꾸지 않는다.
     CHECK(provider.Revision() == 1u);
+}
+
+// 다른 프로그램이 파일을 쥐어 잠깐 읽을 수 없으면 앞선 답을 두고, 정한 횟수의 Update 뒤에 다시
+// 읽는다. Warning은 읽을 수 있게 될 때까지 한 번이다.
+TEST(IgnisValidity_RetriesBusyAssets) {
+    TempProject root("ignis-validity-busy");
+    REQUIRE(root.made);
+    Fixture fixture(&root);
+    REQUIRE(fixture.ready);
+    ValidityLogs logs;
+    REQUIRE(logs.started);
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(fixture.project.layout, 0).IsOk());
+    REQUIRE(fixture.Build());
+    BakeExtractResult result;
+    REQUIRE(ExtractPrints(fixture, result));
+    const LightmapInstanceEntry floor = EntryOf(fixture, result, CornellPart::Floor);
+    LightmapInstanceEntry stale = EntryOf(fixture, result, CornellPart::Floor);
+    ++stale.inputFingerprint;
+    const ObjectHandle component = fixture.box.meshes[static_cast<usize>(CornellPart::Floor)];
+    World& world = fixture.GetWorld();
+    REQUIRE(fixture.set.Save(fixture.mesh, lock, EditorSaveOptions{}).IsOk());
+    REQUIRE(fixture.set.Close(fixture.mesh).IsOk());
+    const uint32 before = logs.Warnings();
+    MemoryFaults& faults = fixture.project.files.faults;
+    const auto holdFiles = [&faults](bool held) noexcept {
+        faults.openRead = held ? MemoryBusy : platform::FileStatus{};
+        faults.readSuffix = held ? EditorPackageExtension.Data() : nullptr;
+    };
+
+    // 처음부터 읽을 수 없으면 모르는 에셋처럼 유효하다.
+    IgnisValidityProvider provider(fixture.set);
+    CHECK(provider.IsInstanceValid(world, component, stale));
+    holdFiles(true);
+    provider.Update();
+    CHECK(provider.ReadCount() == 1u && provider.Revision() == 0u);
+    CHECK(provider.IsInstanceValid(world, component, stale));
+    CHECK(logs.Warnings() == before + 1);
+    // 다시 읽을 때까지 쉰다.
+    CHECK(provider.PendingCount() == 0u);
+    for (uint32 update = 1; update < IgnisValidityProvider::RetryUpdates; ++update) {
+        provider.Update();
+    }
+
+    CHECK(provider.ReadCount() == 1u);
+    provider.Update();
+    CHECK(provider.ReadCount() == 2u && logs.Warnings() == before + 1);
+    holdFiles(false);
+    for (uint32 update = 0; update < IgnisValidityProvider::RetryUpdates; ++update) {
+        provider.Update();
+    }
+
+    CHECK(provider.ReadCount() == 3u && provider.Revision() == 1u);
+    CHECK(provider.IsInstanceValid(world, component, floor));
+    CHECK(!provider.IsInstanceValid(world, component, stale));
+
+    // 아는 에셋이 바뀐 순간에 잠겨 있으면 앞선 값으로 답하다가 새 값을 읽는다.
+    REQUIRE(EditMeshResolution(fixture, fixture.mesh, EditedResolution));
+    REQUIRE(fixture.set.Save(fixture.mesh, lock, EditorSaveOptions{}).IsOk());
+    REQUIRE(fixture.set.Close(fixture.mesh).IsOk());
+    holdFiles(true);
+    provider.Update();
+    CHECK(provider.ReadCount() == 4u && provider.Revision() == 1u);
+    CHECK(provider.IsInstanceValid(world, component, floor));
+    CHECK(logs.Warnings() == before + 2);
+    holdFiles(false);
+    for (uint32 update = 0; update < IgnisValidityProvider::RetryUpdates; ++update) {
+        provider.Update();
+    }
+
+    CHECK(provider.ReadCount() == 5u && provider.Revision() == 2u);
+    CHECK(!provider.IsInstanceValid(world, component, floor));
 }
 
 // 저장한 조명 자료의 에디터 패키지에서 EditorOnly 칸까지 읽는다. 다시 저장하면 새 테이블이다.

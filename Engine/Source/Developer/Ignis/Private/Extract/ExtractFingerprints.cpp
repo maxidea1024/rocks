@@ -100,7 +100,11 @@ public:
             group->digest = digest.Value();
         }
 
-        return FinishLevels();
+        if (auto finished = FinishLevels(); !finished) {
+            return finished;
+        }
+
+        return ListInstances();
     }
 
 private:
@@ -318,6 +322,25 @@ private:
             }
         }
 
+        return Result<void>::Success();
+    }
+
+    Result<void> ListInstances() noexcept {
+        for (const UniquePtr<LevelGroup>& group : groups_) {
+            if (group->target.levelInstance == Guid{}) {
+                continue;
+            }
+
+            if (auto pushed = out_.bakedLevelInstances.TryPushBack(group->target.levelInstance);
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        // 묶음은 에셋 id가 먼저라 Guid 순이 아니다.
+        algo::Sort(
+            out_.bakedLevelInstances.View(),
+            [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
         return Result<void>::Success();
     }
 

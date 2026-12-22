@@ -42,6 +42,7 @@ LightingValidityTable::FindVolume(const Guid& levelInstance) const noexcept {
 void LightingValidityTable::Clear() noexcept {
     fingerprintVersion_ = 0;
     bakedLevels_.Clear();
+    bakedLevelInstances_.Clear();
     instances_.Clear();
     lights_.Clear();
     volumes_.Clear();
@@ -49,6 +50,10 @@ void LightingValidityTable::Clear() noexcept {
 
 Result<void> LightingValidityTable::Copy(const LevelLightingData& data) noexcept {
     if (auto copied = bakedLevels_.TryAppend(data.bakedLevels.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = bakedLevelInstances_.TryAppend(data.bakedLevelInstances.View()); !copied) {
         return copied;
     }
 

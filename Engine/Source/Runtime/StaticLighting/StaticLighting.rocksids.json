@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelLightingData::bakedLevelInstances",
+      "id": "43208b89326348ba9c315124b1062e41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelLightingData::bakedLevels",
       "id": "05c34ef32d5f4c2ea5cb57f36e0f93c5",
       "aliases": [],

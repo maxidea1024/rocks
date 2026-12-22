@@ -346,12 +346,11 @@ LightBakeLightFound LevelLightingRegistry::FindValidLight(ObjectHandle lightComp
         return found;
     }
 
-    // 기억한 답을 쓰지 않는다. 다음 UpdateValidity가 뒤집힌 답을 알리려면 기억이 그대로여야 한다.
-    const LevelData* data = FindData(found.level);
-    const LightingValidityTable* table =
-        data != nullptr ? FindUsableTable(*provider, *data) : nullptr;
-    const LightBakeLightEntry* judged = table != nullptr ? table->FindLight(key.Value()) : nullptr;
-    if (judged != nullptr && !provider->IsLightValid(*world_, lightComponent, *judged)) {
+    // 관련 광원 판정과 같은 답이어야 동적 직접광과 구운 직접광이 겹치지 않는다.
+    LevelData* data = FindData(found.level);
+    if (data != nullptr &&
+        !IsLightEntryValid(*provider, *data,
+                           static_cast<usize>(found.entry - data->lights.Data()))) {
         return LightBakeLightFound{};
     }
 #endif
@@ -389,6 +388,7 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
         return Result<void>::Success();
     }
 
+    ++stats_.validityUpdates;
     LightingValidityProvider* provider = GetLightingValidityProvider();
     const uint64 serial = LightingValiditySerial();
     const uint64 revision = provider != nullptr ? provider->Revision() : 0;
@@ -907,12 +907,14 @@ LevelLightingRegistry::JudgeLight(LightingValidityProvider& provider, const Leve
         return LightAnswer::Unknown;
     }
 
-    // 항목이 올라 있으면 그 Level이 열려 있으므로 지워진 광원이다(11.3절).
+    const LightingValidityTable* table = FindUsableTable(provider, data);
+    // 항목이 올라 있으면 그 Level은 열려 있다. 구울 때 있던 Level 인스턴스까지 다 있으면 지워진
+    // 광원이고(11.3절), 아니면 빠진 인스턴스의 광원일 수 있다.
     if (component.IsNull()) {
-        return LightAnswer::Invalid;
+        return table != nullptr && AreBakedInstancesPresent(*table) ? LightAnswer::Invalid
+                                                                    : LightAnswer::Unknown;
     }
 
-    const LightingValidityTable* table = FindUsableTable(provider, data);
     const LightBakeLightEntry* judged = table != nullptr ? table->FindLight(key) : nullptr;
     if (judged == nullptr) {
         return LightAnswer::Unknown;
@@ -920,6 +922,16 @@ LevelLightingRegistry::JudgeLight(LightingValidityProvider& provider, const Leve
 
     return provider.IsLightValid(*world_, component, *judged) ? LightAnswer::Valid
                                                               : LightAnswer::Invalid;
+}
+
+bool LevelLightingRegistry::IsLightEntryValid(LightingValidityProvider& provider, LevelData& data,
+                                              usize light) noexcept {
+    LightAnswer& answer = data.lightAnswers[light];
+    if (answer == LightAnswer::Unknown) {
+        answer = JudgeLight(provider, data, light);
+    }
+
+    return answer != LightAnswer::Invalid;
 }
 
 bool LevelLightingRegistry::AreLightsValid(LightingValidityProvider& provider,
@@ -940,13 +952,8 @@ bool LevelLightingRegistry::IsRelevantLightValid(LightingValidityProvider& provi
     // 줄의 순서는 14.9.10절 "관련 광원 판정" 표와 같다.
     if (const LightBakeLightFound found = FindLight(light); found.IsFound()) {
         LevelData& data = *FindData(found.level);
-        const usize index = static_cast<usize>(found.entry - data.lights.Data());
-        LightAnswer& answer = data.lightAnswers[index];
-        if (answer == LightAnswer::Unknown) {
-            answer = JudgeLight(provider, data, index);
-        }
-
-        return answer != LightAnswer::Invalid;
+        return IsLightEntryValid(provider, data,
+                                 static_cast<usize>(found.entry - data.lights.Data()));
     }
 
     if (stats_.pending != 0) {
@@ -980,6 +987,22 @@ bool LevelLightingRegistry::AreBakedLevelsPresent(const LightingValidityTable& t
     return true;
 }
 
+bool LevelLightingRegistry::AreBakedInstancesPresent(
+    const LightingValidityTable& table) const noexcept {
+    for (const Guid& baked : table.BakedLevelInstances()) {
+        bool present = false;
+        for (const InstanceLevel& instance : instanceLevels_) {
+            present = present || instance.guid == baked;
+        }
+
+        if (!present) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void LevelLightingRegistry::UpdateLightAnswers(LightingValidityProvider& provider) noexcept {
     Array<LightBakeKey> flipped(allocator_);
     // 뒤집힌 키를 담지 못하면 모든 자료에 알린다.
@@ -997,10 +1020,16 @@ void LevelLightingRegistry::UpdateLightAnswers(LightingValidityProvider& provide
                 continue;
             }
 
-            const bool wasInvalid = answer == LightAnswer::Invalid;
-            answer = JudgeLight(provider, data, light);
-            if (wasInvalid != (answer == LightAnswer::Invalid) &&
-                !flipped.TryPushBack(data.lights[light].key)) {
+            // 이번에 판정할 수 없으면 앞선 답을 둔다.
+            const LightAnswer judged = JudgeLight(provider, data, light);
+            if (judged == LightAnswer::Unknown || judged == answer) {
+                continue;
+            }
+
+            answer = judged;
+            // 관련 광원으로 쓰는 곳이 없어도 광원 자신의 그리기가 바뀐다.
+            data.validityChanged = true;
+            if (!flipped.TryPushBack(data.lights[light].key)) {
                 all = true;
             }
         }
@@ -1019,8 +1048,8 @@ void LevelLightingRegistry::UpdateLightAnswers(LightingValidityProvider& provide
         }
 
         const LightingValidityTable* table = FindUsableTable(provider, data);
-        data.validityChanged =
-            all || (table != nullptr && LevelLightingUsesAnyLight(*table, sorted));
+        data.validityChanged = data.validityChanged || all ||
+                               (table != nullptr && LevelLightingUsesAnyLight(*table, sorted));
     }
 }
 

@@ -13,10 +13,8 @@ class World;
 
 // 에디터 조명 유효성 판정 hook이다(Docs/Design/Ignis 11.3.1·14.9.10절). 구운 결과가 지금 편집
 // 상태와 맞는지를 Ignis가 판정한다 — 지문의 재료(메시 원본·조명 자료의 EditorOnly 칸)를 에디터
-// 패키지에서 읽어야 하기 때문이다. 프로세스에 하나이고 에디터 데이터
-// 빌드(ROCKS_WITH_EDITOR_DATA)에서만 쓴다. 등록부의
-// FindValidInstance·FindValidLight·FindValidVolume·UpdateValidity가 부른다. hook이 없으면 찾기와
-// 같다.
+// 패키지에서 읽어야 하기 때문이다. 프로세스에 하나이고 에디터 데이터가 있는
+// 빌드에서만 쓴다. 등록부의 FindValid…와 UpdateValidity가 부른다. hook이 없으면 찾기와 같다.
 //
 // World 상태(광원 키 테이블·광원 답 기억)는 등록부가 갖고 hook은 갖지 않는다(결정 IGD65). 함수는
 // 게임 스레드에서 불리고 World 구조를 바꾸지 않으며 에셋을 읽어 들이지 않는다(모르면 적어 두고

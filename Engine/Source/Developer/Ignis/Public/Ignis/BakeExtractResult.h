@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Ignis/BakeDiagnostic.h>
 #include <Ignis/BakeExtractStatus.h>
@@ -23,6 +24,7 @@ namespace rocks {
 // - levelFingerprints: Level 인스턴스가 아닌 Level마다의 레벨 지문이다(에셋 id 순).
 // - bakedLevels: 추출 때 World에 있던 Level의 에셋 id다(id 순, 저장하지 않은 Level과 Level
 //   인스턴스는 뺀다).
+// - bakedLevelInstances: 추출 때 World에 있던 Level 인스턴스의 Guid다(GuidLess 순).
 //
 // 예:
 //   BakeExtractResult result;
@@ -44,6 +46,7 @@ struct ROCKS_IGNIS_API BakeExtractResult {
     Array<uint64> lightFingerprints;
     Array<BakeLevelFingerprint> levelFingerprints;
     Array<AssetId> bakedLevels;
+    Array<Guid> bakedLevelInstances;
 };
 
 } // namespace rocks

@@ -373,8 +373,8 @@ Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept
 // 만든다(채널이 빈다).
 Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept;
 
-// 레벨 지문과 bakedLevels를 채운다(ExtractFingerprints.cpp — 14.9.10절). BakeSurfaces 뒤에 부른다.
-// Error 진단이 있으면 항목 지문도 비운다(막힌 장면은 게시하지 않는다).
+// 레벨 지문과 bakedLevels·bakedLevelInstances를 채운다(ExtractFingerprints.cpp — 14.9.10절).
+// BakeSurfaces 뒤에 부른다. Error 진단이 있으면 항목 지문도 비운다(막힌 장면은 게시하지 않는다).
 Result<void> FingerprintLevels(ExtractState& state, BakeExtractResult& out) noexcept;
 
 // 모은 진단을 정렬해 out.diagnostics에 옮기고 상태를 정한다(ExtractAssemble.cpp). 마지막 단계다.

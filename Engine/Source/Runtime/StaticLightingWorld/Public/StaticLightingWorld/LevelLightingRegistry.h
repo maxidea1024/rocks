@@ -122,7 +122,8 @@ public:
     // 판정하지 않고 찾은 결과를 준다. 키를 만들 수 없으면 빈 결과다.
     LightmapInstanceFound FindValidInstance(ObjectHandle component, uint32 lod) noexcept;
 
-    // lightComponent의 굽기 키로 찾고 hook이 있으면 그 광원을 지금 값으로 묻는다.
+    // lightComponent의 굽기 키로 찾고 hook이 있으면 그 광원의 답을 본다. 답은 관련 광원 판정과 같은
+    // 기억한 값이라(14.9.10절 "광원 답 기억") 광원을 고친 뒤 다음 UpdateValidity까지 그대로다.
     LightBakeLightFound FindValidLight(ObjectHandle lightComponent) noexcept;
 
     // level 볼륨을 찾고 hook이 있으면 포함된 Static 광원 각각을 묻는다(메시·하늘이 바뀌어도 볼륨은
@@ -131,8 +132,8 @@ public:
 
     // 유효성 답이 달라졌는지 보고 달라졌을 수 있는 Level에 ValidityChanged를 알린다(14.9.10절).
     // hook의 갱신 뒤에 부른다. hook·hook의 Revision·편입된 Level·올린 자료가 바뀌었으면 올린 자료
-    // 전부에, 아니면 답이 뒤집힌 광원을 쓰는 자료에만 알린다. 쿠킹한 게임에서는 아무 일도 하지
-    // 않는다. 오류: 알리는 중(listener 안)이면 Busy다.
+    // 전부에, 아니면 답이 뒤집힌 광원의 항목을 가졌거나 그 광원을 쓰는 자료에만 알린다. 쿠킹한
+    // 게임에서는 아무 일도 하지 않는다. 오류: 알리는 중(listener 안)이면 Busy다.
     Result<void> UpdateValidity() noexcept;
 
     // 바뀜 listener를 더한다·지운다(LevelLightingChange). 더한 순서로 부른다. owner는 그동안 살아
@@ -247,6 +248,9 @@ private:
     // data.lights[light]의 답을 지금 값으로 만든다.
     LightAnswer JudgeLight(LightingValidityProvider& provider, const LevelData& data,
                            usize light) noexcept;
+    // data.lights[light]가 무효가 아닌지다. 기억한 답을 쓰고, 모름이면 판정해 기억한다.
+    bool IsLightEntryValid(LightingValidityProvider& provider, LevelData& data,
+                           usize light) noexcept;
     // asking(물은 자료의 테이블)이 가리키는 Static 광원이 모두 유효한지다.
     bool AreLightsValid(LightingValidityProvider& provider, const LightingValidityTable& asking,
                         Span<const LightBakeKey> lights) noexcept;
@@ -255,7 +259,9 @@ private:
                               const LightBakeKey& light) noexcept;
     // table을 구울 때 있던 Level이 모두 World에 있는지다.
     bool AreBakedLevelsPresent(const LightingValidityTable& table) noexcept;
-    // 기억한 광원 답을 다시 계산하고, 뒤집힌 광원을 쓰는 자료에 표시한다.
+    // table을 구울 때 있던 Level 인스턴스가 모두 World에 있는지다.
+    bool AreBakedInstancesPresent(const LightingValidityTable& table) const noexcept;
+    // 기억한 광원 답을 다시 계산하고, 뒤집힌 광원의 항목을 가졌거나 쓰는 자료에 표시한다.
     void UpdateLightAnswers(LightingValidityProvider& provider) noexcept;
     // 표시한 자료의 Level과 편입된 인스턴스 Level에 알린다.
     void NotifyValidity() noexcept;

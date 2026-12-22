@@ -997,22 +997,19 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 제외). 서비스는 창 집합보다 오래 산다(RunShell).
     // 편집 World의 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기)이 그 바로 앞이다(37.14절
     // 4b STD232 — UE도 편집 World Tick 뒤 viewport를 그린다). 같은 프레임 입력의 편집과 앞선 프레임
-    // 갱신의 메시 로드 통지가 이번 장면에 실린다. 그 사이에 구운 조명이 아직 맞는지 다시 물어, 옮긴
-    // 물체가 같은 프레임에 라이트맵을 놓는다(Ignis 14.9.10절).
+    // 갱신의 메시 로드 통지가 이번 장면에 실린다. 그 사이에 구운 조명이 아직 맞는지 다시 물어, 고친
+    // 광원이 닿는 물체가 같은 프레임에 라이트맵을 놓는다(Ignis 14.9.10절).
     struct PreDrawTargets {
         ShellSceneRendering* scenes;
         EditorLevelSession* levels;
         ShellLightingValidity* lightingValidity;
-        const ShellTryout* tryout;
     };
-    PreDrawTargets preDrawTargets{.scenes = &scenes,
-                                  .levels = &levels.Session(),
-                                  .lightingValidity = &lightingValidity,
-                                  .tryout = &tryout};
+    PreDrawTargets preDrawTargets{
+        .scenes = &scenes, .levels = &levels.Session(), .lightingValidity = &lightingValidity};
     PreDrawTargets* preDraw = &preDrawTargets;
     windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda([preDraw]() noexcept {
         preDraw->levels->UpdateWorldFrame();
-        preDraw->lightingValidity->UpdateWorlds(preDraw->levels->GetWorld(), *preDraw->tryout);
+        preDraw->lightingValidity->UpdateWorld(preDraw->levels->GetWorld());
         preDraw->scenes->Frame();
     }));
     ROCKS_ON_SCOPE_EXIT {

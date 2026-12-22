@@ -725,9 +725,11 @@ TEST(BakeFingerprint_BlockedHasNone) {
     REQUIRE(result.status == BakeExtractStatus::Blocked);
     CHECK(result.instanceFingerprints.IsEmpty() && result.lightFingerprints.IsEmpty());
     CHECK(result.levelFingerprints.IsEmpty() && result.bakedLevels.IsEmpty());
+    CHECK(result.bakedLevelInstances.IsEmpty());
 }
 
-// Level마다 지문 하나다. Level 인스턴스의 내용은 주 Level 지문에 들고 bakedLevels에는 없다.
+// Level마다 지문 하나다. Level 인스턴스의 내용은 주 Level 지문에 들고, 인스턴스는 bakedLevels가
+// 아니라 bakedLevelInstances에 Guid 순으로 있다.
 TEST(BakeFingerprint_LevelInstances) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -755,6 +757,7 @@ TEST(BakeFingerprint_LevelInstances) {
     CHECK(mainAlone->fingerprint != subAlone->fingerprint);
     REQUIRE(alone.bakedLevels.Size() == 2);
     CHECK(alone.bakedLevels[0] == MainLevelAsset && alone.bakedLevels[1] == SubLevelAsset);
+    CHECK(alone.bakedLevelInstances.IsEmpty());
 
     const ObjectHandle first =
         AdoptCopy(fixture.env, subAuthor, world, SubLevelAsset, FirstPlacement, false);
@@ -765,6 +768,8 @@ TEST(BakeFingerprint_LevelInstances) {
     CHECK(FindLevel(one, MainLevelAsset)->fingerprint != mainAlone->fingerprint);
     CHECK(FindLevel(one, SubLevelAsset)->fingerprint == subAlone->fingerprint);
     CHECK(SameArray(one.bakedLevels, alone.bakedLevels));
+    REQUIRE(one.bakedLevelInstances.Size() == 1);
+    CHECK(one.bakedLevelInstances[0] == FirstPlacement);
     CHECK(one.levelFingerprints.Size() == alone.levelFingerprints.Size());
 
     REQUIRE(
@@ -775,6 +780,8 @@ TEST(BakeFingerprint_LevelInstances) {
     CHECK(FindLevel(two, MainLevelAsset)->fingerprint !=
           FindLevel(one, MainLevelAsset)->fingerprint);
     CHECK(FindLevel(two, SubLevelAsset)->fingerprint == subAlone->fingerprint);
+    REQUIRE(two.bakedLevelInstances.Size() == 2);
+    CHECK(GuidLess(two.bakedLevelInstances[0], two.bakedLevelInstances[1]));
 }
 
 // 지문 함수 자체다: −0과 +0이 같고, override가 아니면 값을 보지 않으며, 굽기 대상이 아니면 0이다.

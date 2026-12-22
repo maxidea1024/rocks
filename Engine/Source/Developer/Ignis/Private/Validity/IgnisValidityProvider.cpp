@@ -25,6 +25,22 @@ namespace {
 
 constexpr LogCategory LogIgnisValidity{"Ignis"};
 
+// 에셋의 잘못이 아니라 나중에 같은 읽기가 성공할 수 있는 실패다. 다른 프로그램이 파일을 쥐고 있으면
+// Busy나 DependencyFailed(FileErrorCode)로 온다. StaleHandle은 색인이 아직 새 파일을 모른다는
+// 뜻이다.
+bool IsPassingFailure(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::OutOfMemory:
+    case ErrorCode::Busy:
+    case ErrorCode::DependencyFailed:
+    case ErrorCode::IoError:
+    case ErrorCode::StaleHandle:
+        return true;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 } // namespace ignis_validity_provider
@@ -39,6 +55,10 @@ struct IgnisValidityProvider::AssetState {
     bool known = false;
     // 마지막 읽기의 오류다(None이면 값이 있다).
     ErrorCode error = ErrorCode::None;
+    // 0이 아니면 이 번째 Update부터 다시 읽는다(잠깐 읽을 수 없었다).
+    uint64 retryAt = 0;
+    // 잠깐 읽을 수 없음을 이미 알렸다.
+    bool postponeWarned = false;
     // 마지막으로 읽은 내용의 표식이다.
     bake_validity::AssetStamp stamp;
     ContentHash shapeKey{};
@@ -53,14 +73,19 @@ IgnisValidityProvider::IgnisValidityProvider(EditorPackageSet& packages) noexcep
 IgnisValidityProvider::~IgnisValidityProvider() = default;
 
 void IgnisValidityProvider::Update(uint32 reads, uint32 checks) noexcept {
+    ++updateCount_;
     const usize count = assets_.Size();
     const usize checked = checks < count ? checks : count;
     for (usize step = 0; step < checked; ++step) {
         cursor_ = cursor_ < count ? cursor_ : 0;
         AssetState& state = *assets_[cursor_];
         ++cursor_;
-        if (!state.queued && (!state.known || !(bake_validity::ReadAssetStamp(
-                                                    packages_, state.id) == state.stamp))) {
+        if (state.queued || updateCount_ < state.retryAt) {
+            continue;
+        }
+
+        if (!state.known || state.retryAt != 0 ||
+            !(bake_validity::ReadAssetStamp(packages_, state.id) == state.stamp)) {
             Enqueue(state);
         }
     }
@@ -175,6 +200,20 @@ void IgnisValidityProvider::Enqueue(AssetState& state) noexcept {
     state.queued = queue_.TryPushBack(state.index).IsOk();
 }
 
+void IgnisValidityProvider::Postpone(AssetState& state, ErrorCode error) noexcept {
+    using namespace ignis_validity_provider;
+    state.retryAt = updateCount_ + RetryUpdates;
+    if (state.postponeWarned) {
+        return;
+    }
+
+    state.postponeWarned = true;
+    Log::Warning(LogIgnisValidity,
+                 "Asset {Asset} cannot be read right now for the lighting validity check: {Error}; "
+                 "its last known state is used until it can be read",
+                 state.id.value, ErrorCodeName(error));
+}
+
 bool IgnisValidityProvider::Read(AssetState& state) noexcept {
     using namespace ignis_validity_provider;
     ++readCount_;
@@ -183,14 +222,17 @@ bool IgnisValidityProvider::Read(AssetState& state) noexcept {
     const ContentHash oldKey = state.shapeKey;
     const bool hadTable = state.table.Get() != nullptr;
     // 읽기 전의 표식이다. 읽는 사이에 바뀌었으면 다음에 다시 읽는다.
-    state.stamp = bake_validity::ReadAssetStamp(packages_, state.id);
+    const bake_validity::AssetStamp stamp = bake_validity::ReadAssetStamp(packages_, state.id);
     auto read = ReadValue(state);
-    if (!read && read.Error() == ErrorCode::OutOfMemory) {
-        // 에셋의 잘못이 아니다. 모르는 에셋으로 두어 다음에 돌아볼 때 다시 읽는다.
-        state.known = false;
-        return known;
+    if (!read && IsPassingFailure(read.Error())) {
+        // ReadValue는 실패하면 값을 바꾸지 않는다.
+        Postpone(state, read.Error());
+        return false;
     }
 
+    state.stamp = stamp;
+    state.retryAt = 0;
+    state.postponeWarned = false;
     state.known = true;
     state.error = read ? ErrorCode::None : read.Error();
     if (state.kind == AssetKind::LightingData) {
@@ -219,6 +261,7 @@ bool IgnisValidityProvider::Read(AssetState& state) noexcept {
 }
 
 Result<void> IgnisValidityProvider::ReadValue(AssetState& state) noexcept {
+    using namespace ignis_validity_provider;
     if (const EditorPackageInfo* info = packages_.Find(state.id)) {
         return ReadPackage(state, info->package);
     }
@@ -235,7 +278,13 @@ Result<void> IgnisValidityProvider::ReadValue(AssetState& state) noexcept {
 
     auto read = ReadPackage(state, opened.Value());
     // 닫지 못해도 읽은 값은 맞다. 남은 패키지는 열린 채로 있을 뿐이다.
-    (void)packages_.CloseTemporary(before.View());
+    if (auto closed = packages_.CloseTemporary(before.View()); !closed) {
+        Log::Warning(LogIgnisValidity,
+                     "A package opened for the lighting validity check could not be closed: "
+                     "{Error}; it stays open",
+                     ErrorCodeName(closed.Error()));
+    }
+
     return read;
 }
 

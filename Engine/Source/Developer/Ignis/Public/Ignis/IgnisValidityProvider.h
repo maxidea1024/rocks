@@ -24,6 +24,8 @@ class EditorPackageSet;
 //   그동안은 옛 값으로 답한다. 열고 닫기만 해서는 다시 읽지 않는다(결정 IGD64).
 // - 읽을 수 없는 메시를 쓰는 인스턴스는 무효이고, 읽을 수 없는 조명 자료는 판정하지 않는다(유효).
 //   에셋마다 한 번 Warning을 남긴다.
+// - 잠깐 읽을 수 없으면(다른 프로그램이 파일을 쥠, 메모리 부족 등) 앞선 값과 답을 그대로 두고
+//   RetryUpdates번 뒤에 다시 읽는다. 읽을 수 있게 될 때까지 Warning은 한 번이다.
 //
 // 사용 예(편집기 셸):
 //   IgnisValidityProvider provider(packages);
@@ -40,6 +42,8 @@ public:
     // Update 한 번에 여는 에셋과 달라졌는지 보는 에셋의 기본 상한이다. 시간이 아니라 개수로 둔다.
     static constexpr uint32 DefaultReads = 8;
     static constexpr uint32 DefaultChecks = 256;
+    // 잠깐 읽을 수 없던 에셋을 다시 읽기까지의 Update 횟수다.
+    static constexpr uint32 RetryUpdates = 30;
 
     explicit IgnisValidityProvider(EditorPackageSet& packages) noexcept;
     ~IgnisValidityProvider() override;
@@ -83,6 +87,8 @@ private:
     // id의 상태다. 처음이면 읽을 일로 적는다. 할당에 실패하거나 다른 종류로 아는 id면 null이다.
     AssetState* Ask(AssetId id, AssetKind kind) noexcept;
     void Enqueue(AssetState& state) noexcept;
+    // 앞선 값을 두고 나중에 다시 읽게 한다(잠깐 읽을 수 없음).
+    void Postpone(AssetState& state, ErrorCode error) noexcept;
     // 에셋을 읽어 값을 바꾼다. 답이 달라질 수 있으면 참이다.
     bool Read(AssetState& state) noexcept;
     Result<void> ReadValue(AssetState& state) noexcept;
@@ -100,6 +106,7 @@ private:
     usize cursor_ = 0;
     uint64 revision_ = 0;
     uint64 readCount_ = 0;
+    uint64 updateCount_ = 0;
     // 마지막 Revision 뒤로 답이 달라질 수 있는 값이 있다.
     bool changed_ = false;
 };
