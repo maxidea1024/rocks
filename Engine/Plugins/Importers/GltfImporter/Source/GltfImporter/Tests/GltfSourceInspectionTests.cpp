@@ -1,5 +1,3 @@
-#include "../Private/GltfSourceInspection.h"
-
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <GltfImporter/GltfMeshImporter.h>
@@ -37,12 +35,12 @@ constexpr StringView GltfExternalDocument = R"fixture({
 
 TEST(GltfSourceInspection_ExternalFiles) {
     SystemAllocator allocator;
+    GltfMeshImporter importer;
     {
         AssetImportInspection inspection(allocator);
-        auto skinned =
-            mesh_import::InspectGltf(GltfInspectSource(GltfExternalDocument), inspection);
-        REQUIRE(skinned);
-        CHECK(!skinned.Value());
+        auto inspected = importer.Inspect(GltfInspectSource(GltfExternalDocument), inspection);
+        REQUIRE(inspected);
+        CHECK(inspection.importer.IsEmpty());
         // data: 원본과 URI 없는 image는 빠지고 번호는 문서 배열의 번호다. 잘못된 '%'와 UTF-8이 아닌
         // 결과는 적힌 그대로다.
         const auto& sources = inspection.sources;
@@ -86,21 +84,21 @@ TEST(GltfSourceInspection_ChoosesSkeletalImporter) {
 
 TEST(GltfSourceInspection_AllocationFailures) {
     SystemAllocator allocator;
+    GltfMeshImporter importer;
     test::NFailAllocator failing(allocator);
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         AssetImportInspection inspection(failing);
         failing.FailOnAttempt(attempt);
-        auto skinned =
-            mesh_import::InspectGltf(GltfInspectSource(GltfExternalDocument), inspection);
+        auto inspected = importer.Inspect(GltfInspectSource(GltfExternalDocument), inspection);
         const bool triggered = failing.Attempts() >= attempt;
         failing.DisableFailure();
         if (!triggered) {
-            CHECK(skinned && inspection.sources.Size() == 4);
+            CHECK(inspected && inspection.sources.Size() == 4);
             break;
         }
 
-        CHECK(!skinned && skinned.Error() == ErrorCode::OutOfMemory);
+        CHECK(!inspected && inspected.Error() == ErrorCode::OutOfMemory);
         ++failures;
     }
 

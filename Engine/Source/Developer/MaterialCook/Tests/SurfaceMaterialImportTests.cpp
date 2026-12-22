@@ -1,5 +1,6 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <MaterialCook/SurfaceMaterialImport.h>
 
 // 메시 임포트가 함께 받는 머티리얼의 재임포트 시험이다(Docs/Design/MeshEditor 10장 MXD19): 새

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
@@ -92,7 +93,7 @@ private:
     friend class TransactionHistory;
 
     // 영수증 기록이 없음(Transaction 기록을 가리킨다)이다.
-    static constexpr usize NoSpare = static_cast<usize>(-1);
+    static constexpr usize NoSpare = IndexNone;
 
     struct Entry {
         ObjectHandle owner{};

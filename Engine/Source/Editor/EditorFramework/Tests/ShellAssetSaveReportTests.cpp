@@ -3,6 +3,7 @@
 #include "../Private/Shell/ShellFolderSaving.h"
 #include "../Private/Shell/ShellSaveContent.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>

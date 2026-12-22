@@ -520,6 +520,8 @@
     {symbol: "MaterialFunction", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "MaterialFunction", name: "userExposedCaption", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "MaterialLayerEntry", name: "displayName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "MeshLodImportFile", name: "path", reason: "path or URL, not translated"},
+    {symbol: "MeshLodImportFile", name: "root", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "MeshSocket", name: "tag", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "NamedFilmbackPreset", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "NamedLensPreset", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

@@ -1,5 +1,3 @@
-#include "../Private/UsdSourceInspection.h"
-
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <TestSupport/NFailAllocator.h>
@@ -57,11 +55,12 @@ def Mesh "Panel" {
 
 TEST(UsdSourceInspection_Images) {
     SystemAllocator allocator;
+    UsdMeshImporter importer;
     {
         AssetImportInspection inspection(allocator);
-        auto skinned = mesh_import::InspectUsd(UsdInspectSource(UsdImageDocument), inspection);
-        REQUIRE(skinned);
-        CHECK(!skinned.Value());
+        auto inspected = importer.Inspect(UsdInspectSource(UsdImageDocument), inspection);
+        REQUIRE(inspected);
+        CHECK(inspection.importer.IsEmpty());
         // 같은 경로는 한 번이고 그림 셰이더만 센다. 번호는 처음 나온 순서다.
         REQUIRE(inspection.sources.Size() == 2);
         CHECK(inspection.sources[0].role.View() == "image:0" &&
@@ -103,20 +102,21 @@ TEST(UsdSourceInspection_ChoosesSkeletalImporter) {
 
 TEST(UsdSourceInspection_AllocationFailures) {
     SystemAllocator allocator;
+    UsdMeshImporter importer;
     test::NFailAllocator failing(allocator);
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         AssetImportInspection inspection(failing);
         failing.FailOnAttempt(attempt);
-        auto skinned = mesh_import::InspectUsd(UsdInspectSource(UsdImageDocument), inspection);
+        auto inspected = importer.Inspect(UsdInspectSource(UsdImageDocument), inspection);
         const bool triggered = failing.Attempts() >= attempt;
         failing.DisableFailure();
         if (!triggered) {
-            CHECK(skinned && inspection.sources.Size() == 2);
+            CHECK(inspected && inspection.sources.Size() == 2);
             break;
         }
 
-        CHECK(!skinned && skinned.Error() == ErrorCode::OutOfMemory);
+        CHECK(!inspected && inspected.Error() == ErrorCode::OutOfMemory);
         ++failures;
     }
 
