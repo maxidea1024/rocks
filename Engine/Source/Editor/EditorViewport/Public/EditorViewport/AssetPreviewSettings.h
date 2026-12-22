@@ -24,39 +24,39 @@ struct AssetPreviewProfile {
     }
 
     // 사용자에게 보이는 묶음 이름이다(비면 목록이 번호로 보인다).
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Profile", DisplayName = "Profile Name")
+    ROCKS_PROPERTY(Edit, Category = "Profile", DisplayName = "Profile Name")
     String name;
 
     // 방향광 세기(lux)·색·방향(도 — pitch 음수가 아래로)이다.
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", Min = 0, SliderMax = 20,
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Min = 0, SliderMax = 20,
                    DisplayName = "Directional Light Intensity")
     float directionalLightIntensity = 2.62f;
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", DisplayName = "Directional Light Color")
+    ROCKS_PROPERTY(Edit, Category = "Lighting", DisplayName = "Directional Light Color")
     LinearColor directionalLightColor{0.99f, 0.83985f, 0.7326f, 1.0f};
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", Min = -90, Max = 90,
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Min = -90, Max = 90,
                    DisplayName = "Directional Light Pitch")
     float directionalLightPitch = -40.0f;
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", SliderMin = -180, SliderMax = 180,
+    ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = -180, SliderMax = 180,
                    DisplayName = "Directional Light Yaw")
     float directionalLightYaw = -67.5f;
 
     // 하늘빛 세기와 하늘 회전(도 — 배경과 하늘빛이 함께 돈다)이다.
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", Min = 0, SliderMax = 20,
+    ROCKS_PROPERTY(Edit, Category = "Lighting", Min = 0, SliderMax = 20,
                    DisplayName = "Sky Light Intensity")
     float skyLightIntensity = 0.88f;
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", SliderMin = 0, SliderMax = 360,
+    ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = 0, SliderMax = 360,
                    DisplayName = "Sky Rotation")
     float skyRotation = 109.389f;
 
     // 노출 보정(stop)이다. 노출은 고정이라(EV100 1) 물체 밝기에 따라 화면이 변하지 않는다.
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Lighting", SliderMin = -4, SliderMax = 4,
+    ROCKS_PROPERTY(Edit, Category = "Lighting", SliderMin = -4, SliderMax = 4,
                    DisplayName = "Exposure Compensation")
     float exposureCompensation = 0.33f;
 
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Environment", DisplayName = "Show Environment",
+    ROCKS_PROPERTY(Edit, Category = "Environment", DisplayName = "Show Environment",
                    Help = "Show the sky behind the previewed asset.")
     bool showEnvironment = true;
-    ROCKS_PROPERTY(Edit, UserConfig, Category = "Environment", DisplayName = "Show Floor",
+    ROCKS_PROPERTY(Edit, Category = "Environment", DisplayName = "Show Floor",
                    Help = "Show the floor grid under the previewed asset.")
     bool showFloor = true;
 };
