@@ -69,7 +69,7 @@ enum class StateTreeTaskCompletionType : uint8 {
 };
 
 // 전환 trigger다(UE EStateTreeTransitionTrigger — bit 값). OnStateCompleted는 Succeeded | Failed다.
-// OnEvent·OnDelegate는 SR3 전까지 컴파일 Unsupported다.
+// OnEvent는 다른 trigger와 섞을 수 없다. OnDelegate는 SR3c 전까지 컴파일 Unsupported다.
 ROCKS_ENUM(Flags)
 enum class StateTreeTransitionTrigger : uint8 {
     None = 0,
@@ -255,10 +255,15 @@ enum class StateTreeDataSourceType : uint8 {
     // 스키마가 정한 문맥 data다(6.3절 — 실행 문맥이 받은 view).
     ContextData,
     // 노드가 linker로 연결한 외부 data다(6.4절 — 수집기가 채운 view).
-    ExternalData
+    ExternalData,
+    // 상태가 들어갈 때 받은 event다(9.4절 — 번호 없음, state가 그 상태).
+    StateEventData,
+    // 지금 평가하는 OnEvent 전환의 event다(9.4절 — 번호는 template 전환 번호).
+    TransitionEventData
 };
 
-// 실행 데이터 자리 handle이다(UE FStateTreeDataHandle). state는 활성 자리·매개변수 자리의 상태다.
+// 실행 데이터 자리 handle이다(UE FStateTreeDataHandle). state는 활성 자리·매개변수 자리·상태
+// event의 상태다.
 struct StateTreeDataHandle {
     StateTreeDataSourceType source = StateTreeDataSourceType::None;
     uint16 index = 0;

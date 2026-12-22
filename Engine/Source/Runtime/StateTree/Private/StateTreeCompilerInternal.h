@@ -98,10 +98,11 @@ private:
     };
 
     // 노드 하나의 자리다(template nodes_와 같은 번호). state는 상태 노드의 상태 번호(전역 노드는
-    // NoEditorParent)다.
+    // NoEditorParent)다. transition은 전환 condition의 전환 번호(그 밖은 무효)다.
     struct NodeBuild {
         NodeRole role = NodeRole::Evaluator;
         uint16 state = NoEditorParent;
+        StateTreeIndex16 transition;
     };
 
     // 완료 묶음의 task들이다(bit i = i번째 task).
@@ -166,6 +167,17 @@ private:
                                   uint8& count) noexcept;
     void CheckTransitionSupported(const StateTreeTransition& transition,
                                   const DiagnosticPlace& where) noexcept;
+    // event 서술(9.3절): 상태의 필요 event와 OnEvent 전환의 event다. 데이터 오류는 로그·Fail 뒤
+    // 성공이다.
+    Result<void> CreateStateEvents() noexcept;
+    Result<void> CompileEventDesc(const StateTreeEventDesc& desc, const DiagnosticPlace& where,
+                                  StateTreeCompactEventDesc& compact) noexcept;
+    Result<void> CreateTransitionEvent(const StateTreeTransition& transition,
+                                       const DiagnosticPlace& where,
+                                       StateTreeCompactTransition& compact) noexcept;
+    // 전환의 event를 대상 상태도 쓸 수 있는지다(UE IsSubsetOfAnotherDesc — 하위 태그도 거부한다).
+    Result<bool> AreEventsCompatible(const StateTreeCompactEventDesc& state,
+                                     const StateTreeCompactEventDesc& transition) noexcept;
     void ResolveTransitionTarget(uint16 stateIndex, const StateTreeStateLink& link,
                                  const DiagnosticPlace& where,
                                  StateTreeCompactTransition& compact) noexcept;
@@ -184,6 +196,8 @@ private:
 
     // 8단계: id 검사(종류 사이 — 6.3절)와 노드·문맥 data 이름 확정.
     void CheckIds() noexcept;
+    // event 소스 id(StateTreeEventSourceId)가 다른 id와 겹치지 않는지다(9.4절).
+    void CheckEventSourceId(const Guid& owner, StringView kind, const String& name) noexcept;
     void FinishNodeNames() noexcept;
 
     // 9단계(SR1b): 상태 이름·실행 마커·평가 범위 배치(UE UpdateRuntimeFlags — 4.13절).
@@ -241,6 +255,8 @@ private:
     String StateLabel(uint16 stateIndex) const noexcept;
     String StateWhere(ObjectHandle handle, const StateTreeState& state) const noexcept;
     String TargetLabel(const StateTreeStateLink& link) const noexcept;
+    // `state (이름) transition (객체 이름)`이다(owner 상태는 전환 번호로 찾는다).
+    String TransitionLabel(uint16 transitionIndex) const noexcept;
     String WhereText(const DiagnosticPlace& where) const noexcept;
     void ReportUnsupported(StringView where, StringView value) noexcept;
 

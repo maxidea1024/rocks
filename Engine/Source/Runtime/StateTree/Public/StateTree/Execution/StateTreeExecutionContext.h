@@ -1,16 +1,21 @@
 #pragma once
 
 #include <Core/Containers/InlineArray.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
+#include <Object/InstancedStruct.h>
 #include <Object/ObjectHandle.h>
 #include <StateTree/Execution/StateTreeActiveStates.h>
 #include <StateTree/Execution/StateTreeDataView.h>
+#include <StateTree/Execution/StateTreeLoopEvents.h>
+#include <StateTree/Execution/StateTreeSharedEvent.h>
 #include <StateTree/Execution/StateTreeStartParameters.h>
 #include <StateTree/Execution/StateTreeTransitionRequest.h>
 #include <StateTree/StateTreeExternalDataHandle.h>
 #include <StateTree/StateTreeTypes.h>
+#include <Tags/Tag.h>
 
 namespace rocks {
 
@@ -117,6 +122,45 @@ public:
     // 그 밖이면 다음 판정에서 상태가 끝난 것으로 처리된다.
     void FinishTask(const StateTreeRuntimeTask& task, StateTreeFinishTaskType type) noexcept;
 
+    // ---- event(9.5절). 노드 콜백 안에서도 밖에서도 부른다.
+
+    // event를 보낸다(UE SendEvent). 다음 전환 판정까지 대기열에 남아 OnEvent 전환과 상태의 필요
+    // event가 쓰고, 판정이 끝나면 쓰이지 않은 것도 사라진다. Start와 Stop도 대기열을 비우므로 시작
+    // 전에 보낸 event는 남지 않는다. payload의 allocator와 형식 등록은 이 instance data보다 오래
+    // 살아야 한다. 거짓(event는 버린다): 태그도 payload도 없음, 이미 64개가 있음, 할당 실패(셋 다
+    // Error), template 없음(Warning).
+    //
+    // 사용 예:
+    //   InstancedStruct<> payload;
+    //   if (auto made = payload.Emplace<DamageInfo>(types, allocator); !made) { return made; }
+    //   payload.Get<DamageInfo>()->amount = 10;
+    //   static_cast<void>(context.SendEvent(damagedTag, Move(payload)));
+    bool SendEvent(tags::Tag tag, InstancedStruct<> payload = {}, Name origin = {}) noexcept;
+
+    // 지금 있는 event를 보낸 순서로 돈다(UE ForEachEvent). visit는 const StateTreeSharedEvent&를
+    // 받아 StateTreeLoopEvents를 돌려준다. visit 안에서 event를 보내거나 빼도 된다 — 새로 보낸
+    // 것은 이번 순회에 들지 않는다.
+    template <class Visit>
+    void ForEachEvent(Visit&& visit) noexcept {
+        uint64 sequence = 0;
+        const uint64 last = LastEventSequence();
+        for (StateTreeSharedEvent event = NextEvent(sequence, last); event.Get() != nullptr;
+             event = NextEvent(sequence, last)) {
+            const StateTreeLoopEvents next = visit(event);
+            if (next == StateTreeLoopEvents::Break) {
+                return;
+            }
+
+            if (next == StateTreeLoopEvents::Consume) {
+                static_cast<void>(ConsumeEvent(event));
+            }
+        }
+    }
+
+    // event를 대기열에서 뺀다(UE ConsumeEvent). 대기열에 없으면 거짓이다. 이미 그 event를 받은
+    // 상태는 계속 읽을 수 있다.
+    bool ConsumeEvent(const StateTreeSharedEvent& event) noexcept;
+
     // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
     StateTreeRunStatus RunStatus() const noexcept;
 
@@ -197,6 +241,9 @@ private:
         Failed
     };
 
+    uint64 LastEventSequence() const noexcept;
+    // 순번이 sequence보다 크고 last 이하인 첫 event다(없으면 빈 포인터).
+    StateTreeSharedEvent NextEvent(uint64& sequence, uint64 last) const noexcept;
     void* InstanceDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
     void* ExternalStructOfType(const StateTreeExternalDataHandle& handle,
                                TypeId type) const noexcept;

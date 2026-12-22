@@ -7,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <StateTree/StateTree.generated.h>
 #include <StateTree/StateTreeCompiler.h>
+#include <StateTree/StateTreeEventSource.h>
 #include <StateTree/StateTreeState.generated.h>
 
 // StateTree 컴파일의 순서·상태 번호·id 표다(UE FStateTreeCompiler::CompileInternalImpl·CreateStates
@@ -546,6 +547,38 @@ void StateTreeCompiler::CheckIds() noexcept {
         static_cast<void>(name.TryAppend(StateTreeGlobalParametersOwner));
         return name;
     });
+
+    for (usize index = 0; index < stateBuilds_.Size(); ++index) {
+        if (template_->states_[index].hasRequiredEvent) {
+            CheckEventSourceId(stateBuilds_[index].source.object->id, "state event",
+                               StateLabel(static_cast<uint16>(index)));
+        }
+    }
+
+    for (const StateTreeTemplate::IdEntry& entry : template_->transitionIds_.View()) {
+        if (template_->transitions_[entry.index].trigger == StateTreeTransitionTrigger::OnEvent) {
+            CheckEventSourceId(
+                entry.id, "transition event",
+                ObjectLabel(transitionHandles_[entry.index], StateTreeUnnamedTransitionLabel));
+        }
+    }
+}
+
+// 상태 event와 전환 event의 소스 id가 같으면 두 owner id도 같다 — 위 검사가 이미 알렸다.
+void StateTreeCompiler::CheckEventSourceId(const Guid& owner, StringView kind,
+                                           const String& name) noexcept {
+    const Guid id = StateTreeEventSourceId(owner);
+    const Span<const StateTreeTemplate::IdEntry> tables[] = {
+        template_->stateIds_.View(), template_->nodeIds_.View(), template_->transitionIds_.View(),
+        contextDataIds_.View(), parameterIds_.View()};
+    for (const Span<const StateTreeTemplate::IdEntry>& table : tables) {
+        if (FindStateTreeId(table, id) != nullptr) {
+            Log::Error(LogStateTree, "State Tree ({Asset}) {Kind} ({Name}) id {Id} is used twice",
+                       AssetName(), kind, name.View(), id);
+            Fail(ErrorCode::InvalidArgument);
+            return;
+        }
+    }
 }
 
 const StateTreeTemplate::IdEntry* StateTreeCompiler::FindParameters(const Guid& id) const noexcept {
@@ -665,6 +698,21 @@ String StateTreeCompiler::WhereText(const DiagnosticPlace& where) const noexcept
     }
 
     return text;
+}
+
+String StateTreeCompiler::TransitionLabel(uint16 transitionIndex) const noexcept {
+    // 상태의 전환은 표에 이어져 있다.
+    uint16 owner = NoEditorParent;
+    for (usize index = 0; index < template_->states_.Size(); ++index) {
+        const StateTreeCompactState& state = template_->states_[index];
+        if (transitionIndex >= state.transitionsBegin &&
+            transitionIndex - state.transitionsBegin < state.transitionsNum) {
+            owner = static_cast<uint16>(index);
+            break;
+        }
+    }
+
+    return WhereText(DiagnosticPlace{owner, transitionHandles_[transitionIndex]});
 }
 
 // 전환 대상 글자다: GotoState는 대상 상태 이름(못 찾으면 id), 나머지는 종류 이름.

@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <StateTree/Execution/StateTreeActiveStates.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
+#include <StateTree/Execution/StateTreeSharedEvent.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -13,6 +14,8 @@ struct StateTreeExecutionFrame {
     // frame 뿌리 상태다(다른 맨 위 뿌리로 가는 전환이 바꾼다).
     StateTreeStateHandle rootState;
     StateTreeActiveStates activeStates;
+    // 활성 상태가 들어갈 때 받은 event다(activeStates와 같은 번호, 없으면 빈 포인터 — SRD61).
+    StateTreeSharedEvent stateEvents[StateTreeMaxActiveStates];
     // 완료 칸 두 버퍼다(4.4절 — 버퍼 0은 전역 task).
     uint32 firstCompletionBits[StateTreeMaxTasksStatusMasks]{};
     uint32 secondCompletionBits[StateTreeMaxTasksStatusMasks]{};

@@ -8,6 +8,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/PropertyBag.h>
 #include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeEventDesc.h>
 #include <StateTree/StateTreeTask.h>
 #include <StateTree/StateTreeTransition.h>
 #include <StateTree/StateTreeTypes.h>
@@ -62,6 +63,11 @@ public:
     // Tick마다 그 상태 task 앞에서 매개변수 binding을 다시 복사한다(UE
     // bCopyParameterBindingsOnTick).
     ROCKS_PROPERTY(Edit, Category = "State") bool copyParameterBindingsOnTick = false;
+    // 이 상태에 들어가는 데 event가 필요한지다(UE bHasRequiredEventToEnter).
+    ROCKS_PROPERTY(Edit, Category = "State") bool hasRequiredEventToEnter = false;
+    // 그 event의 서술이다(UE RequiredEventToEnter). 이 상태와 자손 상태의 노드는
+    // StateTreeEventSourceId(id)를 binding 소스로 하여 받은 event를 읽는다.
+    ROCKS_PROPERTY(Edit, Category = "State") StateTreeEventDesc requiredEventToEnter;
     // 들어갈 때 검사하는 condition이다(UE EnterConditions — 목록 순 식).
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeCondition> enterConditions;
     // 상태 task다(UE Tasks).

@@ -57,10 +57,10 @@ StateTreeExecutionCore::SelectedParameters(const StateTreeActiveState& selected)
 }
 
 PropertyBag* StateTreeExecutionCore::FindStateParameters(StateTreeStateHandle state) noexcept {
-    if (selectionPath_ != nullptr) {
-        for (uint32 index = 0; index < selectionPath_->Num(); ++index) {
-            if ((*selectionPath_)[index].state == state) {
-                return SelectedParameters((*selectionPath_)[index]);
+    if (selection_ != nullptr) {
+        for (const StateTreeActiveState& selected : selection_->states.View()) {
+            if (selected.state == state) {
+                return SelectedParameters(selected);
             }
         }
     }
@@ -83,10 +83,6 @@ void StateTreeExecutionCore::CopyParametersOnTick(StateTreeStateHandle handle) n
     if (parameters != nullptr) {
         static_cast<void>(CopyBatch(state.parameterBindingsBatch, parameters->Data()));
     }
-}
-
-void StateTreeExecutionCore::TruncateSelectedParameters(usize count) noexcept {
-    static_cast<void>(selectedParameters_.TryRemoveAt(count, selectedParameters_.Size() - count));
 }
 
 } // namespace rocks

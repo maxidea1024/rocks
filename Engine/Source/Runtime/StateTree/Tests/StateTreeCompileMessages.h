@@ -176,10 +176,26 @@ inline constexpr const char* ContextNotFoundTemplate =
     "State Tree ({Asset}): could not find matching context data for context property "
     "'{Property}' on '{Node}'. Property must have manual binding";
 
+// event 진단이다(Docs/Design/StateTree 9.3·9.4절).
+inline constexpr const char* EventNotSetTemplate =
+    "State Tree ({Asset}) {Where}: event is marked as required, but isn't set up";
+inline constexpr const char* TransitionEventNotSetTemplate =
+    "State Tree ({Asset}) {Where}: On Event transition requires at least tag or payload to be set "
+    "up";
+inline constexpr const char* EventPayloadTypeTemplate =
+    "State Tree ({Asset}) {Where}: event payload type ({Id}) is not a registered struct";
+inline constexpr const char* EventsIncompatibleTemplate =
+    "State Tree ({Asset}) {Where}: On Event transition to '{Target}' will never succeed as "
+    "transition and state required events are incompatible";
+inline constexpr const char* EventPayloadUnknownTemplate =
+    "State Tree ({Asset}) {Owner}: event payload of {Source} is not known to be {Type}";
+inline constexpr const char* OutputToEventTemplate =
+    "State Tree ({Asset}) {Owner}: output binding can not write to event {Source}";
+
 // property ref 진단이다(Docs/Design/StateTree 8.7절).
 inline constexpr const char* ReferenceSourceTemplate =
     "State Tree ({Asset}) {Owner}: property {Target} cannot reference {Source}, it is not an "
-    "output or a parameter";
+    "output, a parameter or an event";
 inline constexpr const char* ReferenceTypeTemplate =
     "State Tree ({Asset}) {Owner}: property {Target} cannot reference {Source}, types are "
     "incompatible";
@@ -194,7 +210,8 @@ inline constexpr const char* ReferenceNoTypeTemplate =
 inline constexpr const char* ReferenceNotBoundTemplate =
     "State Tree ({Asset}) {Owner}: referenced {Source} is not bound";
 inline constexpr const char* ReferenceInParametersTemplate =
-    "State Tree ({Asset}) {Owner}: property reference in parameters is not supported yet";
+    "State Tree ({Asset}) {Owner}: property reference in parameters or an event is not supported "
+    "yet";
 inline constexpr const char* OutputToReferenceTemplate =
     "State Tree ({Asset}) {Owner}: output binding can not write to property reference {Source}";
 

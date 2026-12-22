@@ -1,6 +1,7 @@
 #pragma once
 
 #include <StateTree/Execution/StateTreeActiveStates.h>
+#include <StateTree/Execution/StateTreeSharedEvent.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -14,6 +15,10 @@ struct StateTreeSelectionResult {
     bool newRoot = false;
     // 뿌리부터 고른 상태(handle·id)다.
     StateTreeActiveStates states;
+    // 선택이 상태에 준 event다(states와 같은 번호). 필요 event가 없는 상태와 소스 공통 조상으로
+    // 그대로 남는 상태는 비어 있다. TryFollowTransitions로 이어진 선택은 앞 선택의 event를 이어
+    // 가진다. 대상 앞에서 유지되는 상태의 것은 소비만 되고 활성 칸으로 가지 않는다(9.7절).
+    StateTreeSharedEvent events[StateTreeMaxActiveStates];
     // 걷기가 처음 닿은 선택 대상이다(id 0은 아직 없음 — UE SelectionResult.TargetState).
     StateTreeActiveState target;
 };

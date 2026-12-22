@@ -1,0 +1,227 @@
+#include "StateTreeExecutionCore.h"
+#include "../StateTreeLog.h"
+
+#include <Core/Move.h>
+#include <StateTree/Execution/StateTreeExecutionContext.h>
+#include <StateTree/StateTreeEvent.generated.h>
+#include <StateTree/StateTreeInstanceData.h>
+#include <Tags/TagDictionary.h>
+
+// event 보내기와 판정이다(UE SendEvent·DoesEventMatchDesc·GetTriggerTransitionEvent·
+// GetStateEventsToProcess — Docs/Design/StateTree 9장).
+namespace rocks {
+
+bool StateTreeExecutionContext::SendEvent(tags::Tag tag, InstancedStruct<> payload,
+                                          Name origin) noexcept {
+    const StateTreeTemplate* templ = data_.Template();
+    if (templ == nullptr) {
+        Log::Warning(LogStateTree, "State Tree execution context has no template");
+        return false;
+    }
+
+    if (tag.id == Guid{} && payload.IsEmpty()) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) an event with an invalid tag and payload has been sent, "
+                   "this is not allowed",
+                   templ->AssetName());
+        return false;
+    }
+
+    // 가득이면 event를 만들지 않는다.
+    if (data_.events_.Size() >= StateTreeMaxQueuedEvents) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) too many events sent, dropping event {Tag}",
+                   templ->AssetName(), tag.id);
+        return false;
+    }
+
+    StateTreeEvent event;
+    event.tag = tag;
+    event.payload = Move(payload);
+    event.origin = origin;
+    auto made = SharedPtr<StateTreeEvent>::TryMake(data_.allocator_, Move(event));
+    Result<void> pushed =
+        made ? data_.events_.Push(Move(made.Value())) : Result<void>::Failure(made.Error());
+    if (!pushed) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) event {Tag} can't be sent: {Code}",
+                   templ->AssetName(), tag.id, ErrorCodeName(pushed.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+bool StateTreeExecutionContext::ConsumeEvent(const StateTreeSharedEvent& event) noexcept {
+    return data_.events_.Consume(event);
+}
+
+uint64 StateTreeExecutionContext::LastEventSequence() const noexcept {
+    return data_.events_.LastSequence();
+}
+
+StateTreeSharedEvent StateTreeExecutionContext::NextEvent(uint64& sequence,
+                                                          uint64 last) const noexcept {
+    const StateTreeSharedEvent* event = data_.events_.Next(sequence, last);
+    return event != nullptr ? *event : nullptr;
+}
+
+bool StateTreeExecutionCore::CheckTagDictionary() const noexcept {
+    if (!templ_.NeedsTagDictionary() || context_.tags_ != nullptr) {
+        return true;
+    }
+
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) needs a tag dictionary to match event tags ({Code})",
+               templ_.AssetName(), ErrorCodeName(ErrorCode::NotReady));
+    return false;
+}
+
+bool StateTreeExecutionCore::EventMatches(const StateTreeEvent& event,
+                                          const StateTreeCompactEventDesc& desc) const noexcept {
+    if (desc.tag.id != Guid{} && event.tag != desc.tag) {
+        if (event.tag.id == Guid{}) {
+            return false;
+        }
+
+        // 태그가 있는 서술은 Start·Tick이 사전을 확인했다(CheckTagDictionary).
+        const tags::TagDictionary& dictionary = *context_.tags_;
+        if (!dictionary.Matches(dictionary.FindById(event.tag.id),
+                                dictionary.FindById(desc.tag.id))) {
+            return false;
+        }
+    }
+
+    return desc.payloadType == TypeId{} ||
+           (!event.payload.IsEmpty() && event.payload.Type().IsA(desc.payloadType));
+}
+
+StateTreeExecutionCore::EventCandidates
+StateTreeExecutionCore::QueuedEvents(const StateTreeCompactEventDesc& desc) const noexcept {
+    EventCandidates candidates;
+    candidates.desc = &desc;
+    candidates.last = data_.events_.LastSequence();
+    return candidates;
+}
+
+StateTreeExecutionCore::EventCandidates
+StateTreeExecutionCore::StateEvents(const SelectArgs& args, StateTreeStateHandle handle,
+                                    bool isTarget) const noexcept {
+    const StateTreeCompactState& state = StateOf(handle);
+    if (!state.hasRequiredEvent) {
+        return EventCandidates::Single(nullptr);
+    }
+
+    // 자식 걷기도 경로 끝이라 isTarget이다. 요청의 event는 요청한 대상만 쓴다(UE 7213).
+    if (isTarget && handle == args.target && args.event.Get() != nullptr &&
+        EventMatches(*args.event, state.requiredEventToEnter)) {
+        return EventCandidates::Single(args.event);
+    }
+
+    EventCandidates candidates = QueuedEvents(state.requiredEventToEnter);
+    // 선행 조건을 보지 않는 조상은 맞는 event가 없어도 event 없이 이어 간다(9.7절 3).
+    candidates.hasSingle = !isTarget && !state.checkPrerequisitesWhenActivatingChildDirectly;
+    return candidates;
+}
+
+bool StateTreeExecutionCore::NextEvent(EventCandidates& candidates,
+                                       StateTreeSharedEvent& event) const noexcept {
+    if (candidates.desc != nullptr) {
+        while (const StateTreeSharedEvent* queued =
+                   data_.events_.Next(candidates.sequence, candidates.last)) {
+            if (EventMatches(**queued, *candidates.desc)) {
+                candidates.hasSingle = false;
+                event = *queued;
+                return true;
+            }
+        }
+    }
+
+    if (!candidates.hasSingle) {
+        return false;
+    }
+
+    candidates.hasSingle = false;
+    event = Move(candidates.single);
+    return true;
+}
+
+bool StateTreeExecutionCore::TestTransitionConditions(StateTreeStateHandle owner,
+                                                      const StateTreeCompactTransition& transition,
+                                                      const StateTreeSharedEvent& event) noexcept {
+    StateTreeSharedEvent previous = Move(transitionEvent_);
+    transitionEvent_ = event;
+    const bool passed = TestConditions(owner, transition.conditionsBegin, transition.conditionsNum);
+    transitionEvent_ = Move(previous);
+    return passed;
+}
+
+bool StateTreeExecutionCore::KeepDroppedEvents(const StateTreeSelectionResult& selection,
+                                               const StateTreeSelectionResult& followed) noexcept {
+    for (uint32 index = 0; index < selection.states.Num(); ++index) {
+        const StateTreeActiveState& state = selection.states[index];
+        const StateTreeSharedEvent& event = selection.events[index];
+        if (event.Get() == nullptr || !StateOf(state.state).consumeEventOnSelect ||
+            followed.states.Contains(state.id)) {
+            continue;
+        }
+
+        auto added = droppedEvents_.TryPushBack(event);
+        if (!added) {
+            // SRD26: 임시 매개변수 자리와 같은 처리다(8.6절).
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) state ({State}) event can't be kept: {Code}",
+                       templ_.AssetName(), StateNameOf(state.state), ErrorCodeName(added.Error()));
+            RequestStop(StateTreeRunStatus::Failed);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void StateTreeExecutionCore::ConsumeSelectedEvents(
+    const StateTreeSelectionResult& selection) noexcept {
+    for (uint32 index = 0; index < selection.states.Num(); ++index) {
+        const StateTreeSharedEvent& event = selection.events[index];
+        if (event.Get() != nullptr && StateOf(selection.states[index].state).consumeEventOnSelect) {
+            static_cast<void>(data_.events_.Consume(event));
+        }
+    }
+
+    for (const StateTreeSharedEvent& event : droppedEvents_) {
+        static_cast<void>(data_.events_.Consume(event));
+    }
+
+    droppedEvents_.Empty();
+}
+
+const StateTreeEvent*
+StateTreeExecutionCore::FindStateEvent(StateTreeStateHandle state) const noexcept {
+    const StateTreeExecutionFrame& frame = state_.frame;
+    uint32 activeIndex = frame.activeStates.Num();
+    bool selecting = false;
+    if (selection_ != nullptr) {
+        for (uint32 index = 0; index < selection_->states.Num(); ++index) {
+            const StateTreeActiveState& selected = selection_->states[index];
+            if (selected.state != state) {
+                continue;
+            }
+
+            if (selection_->events[index].Get() != nullptr) {
+                return selection_->events[index].Get();
+            }
+
+            // 그대로 남는 상태만 활성 칸을 본다(같은 상태의 옛 instance 것은 보지 않는다).
+            activeIndex = frame.activeStates.IndexOfReverse(selected.id);
+            selecting = true;
+            break;
+        }
+    }
+
+    if (!selecting) {
+        activeIndex = frame.activeStates.IndexOfReverse(frame.activeStates.IdOfReverse(state));
+    }
+
+    return activeIndex < frame.activeStates.Num() ? frame.stateEvents[activeIndex].Get() : nullptr;
+}
+
+} // namespace rocks

@@ -6,6 +6,7 @@
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
 #include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeEventDesc.h>
 #include <StateTree/StateTreeStateLink.h>
 #include <StateTree/StateTreeTypes.h>
 
@@ -31,6 +32,9 @@ public:
     // trigger다(UE Trigger).
     ROCKS_PROPERTY(Edit, Category = "Transition")
     StateTreeTransitionTrigger trigger = StateTreeTransitionTrigger::OnStateCompleted;
+    // OnEvent 전환이 기다리는 event다(UE RequiredEvent). 다른 trigger에서는 쓰지 않는다. 이 전환의
+    // condition은 StateTreeEventSourceId(id)를 binding 소스로 하여 받은 event를 읽는다.
+    ROCKS_PROPERTY(Edit, Category = "Transition") StateTreeEventDesc requiredEvent;
     // 대상이다(UE State).
     ROCKS_PROPERTY(Edit, Category = "Transition") StateTreeStateLink state;
     // 우선순위다(UE Priority — 완료 계열 trigger는 컴파일이 None으로 바꾼다).

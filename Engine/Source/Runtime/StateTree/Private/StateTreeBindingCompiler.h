@@ -106,7 +106,9 @@ private:
         Context,
         Node,
         GlobalParameters,
-        StateParameters
+        StateParameters,
+        StateEvent,
+        TransitionEvent
     };
 
     // 찾은 binding 소스다.
@@ -115,12 +117,18 @@ private:
         }
 
         SourceKind kind = SourceKind::Context;
-        // Node는 노드 번호, StateParameters는 상태 번호다.
+        // Node는 노드 번호, StateParameters·StateEvent는 상태 번호, TransitionEvent는 전환
+        // 번호다.
         uint16 index = 0;
         StateTreeDataHandle handle;
-        // InstancedStruct 단계 형식을 맞출 기본값이다(문맥 data는 nullptr).
+        // InstancedStruct 단계 형식을 맞출 기본값이다(문맥 data·event는 nullptr — 세그먼트의
+        // instancedType을 쓴다).
         const void* value = nullptr;
         String name;
+
+        bool IsEvent() const noexcept {
+            return kind == SourceKind::StateEvent || kind == SourceKind::TransitionEvent;
+        }
     };
 
     // id의 대상 순번(노드 번호, 그 뒤 상태 번호)이다. 없거나 대상이 될 수 없으면 로그·Fail 뒤
@@ -136,11 +144,18 @@ private:
     // binding 하나를 풀어 inputs·outputs에 더한다. 데이터 오류는 로그·Fail 뒤 성공이다.
     Result<void> CompileBinding(const BindingInput& binding, Array<PendingCopy>& inputs,
                                 Array<PendingCopy>& outputs) noexcept;
-    // 소스 id를 문맥 data·매개변수·노드로 찾아 root lease와 자리를 정한다. 데이터 오류는 거짓이다.
+    // 소스 id를 문맥 data·매개변수·event·노드로 찾아 root lease와 자리를 정한다. 데이터 오류는
+    // 거짓이다.
     Result<bool> OpenSource(const BindingInput& binding, Side& side, Source& source) noexcept;
     // state가 NoEditorParent면 전역 매개변수다.
     Result<bool> OpenParameterSource(uint16 state, const BindingInput& binding, Side& side,
                                      Source& source) noexcept;
+    // 소스 id가 상태의 필요 event나 OnEvent 전환의 event면 채운다(9.4절). found는 event 소스인지다.
+    Result<void> OpenEventSource(const Guid& sourceId, Side& side, Source& source,
+                                 bool& found) noexcept;
+    // 푼 event 경로가 payload 안으로 들어가면 서술이 그 형식을 보장하는지 본다. 데이터 오류는
+    // 거짓이다.
+    Result<bool> CheckEventPayload(Side& side, const Source& source) noexcept;
     // 세그먼트를 Core 경로로 바꾸고 InstancedStruct 단계 형식을 채운다(value가 있으면 값에서 —
     // 7.6절 0). 데이터 오류는 거짓이다.
     bool ConvertPath(Span<const StateTreeBindingSegment> segments, const void* value,

@@ -21,7 +21,7 @@ UE 원본:
 | SR2b | property binding: 편집 데이터(대상 노드의 binding 목록 — 소스 id + 경로, 대상 경로), 경로 풀기·호환 판정(UE `GetPropertyCompatibility`)·복사 종류와 승격, 복사 묶음(노드·전환 condition), 실행 복사 시점(들어가기·tick·나가기·condition 평가 — task 마커 `bShouldCopyBoundProperties*`), 출력 binding. Core 경로 쪽 보강(값 자리 찾기)이 선행이다 | 7장 |
 | SR2c | 전역 매개변수(에셋 묶음·Start 초기 매개변수·스키마 `GetGlobalParameterDataType`), 상태 매개변수(자리 기본값·binding·`copyParameterBindingsOnTick`), property ref | 8장 |
 
-- 소스 struct 종류 중 event(`TransitionEvent`·`StateEvent`)는 SR3, 연결 frame의 매개변수(`SubtreeParameterData`)와 property function은 SR4다.
+- 소스 struct 종류 중 event(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), 연결 frame의 매개변수(`SubtreeParameterData`)와 property function은 SR4다.
 
 ### 6.2 스키마
 

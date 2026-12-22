@@ -2,12 +2,14 @@
 #include "../StateTreeLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
 // 전환 판정과 요청이다(UE TriggerTransitions·RequestTransitionInternal — Docs/Design/StateTree
-// 4.11절). 문맥 요청과 대기열은 StateTreeExecutionRequests.cpp(5장), 지연·event·delegate는 SR3이다.
+// 4.11절). 문맥 요청과 대기열은 StateTreeExecutionRequests.cpp(5장), event 후보는
+// StateTreeExecutionEvents.cpp(9장), 지연·delegate는 SR3b·SR3c다.
 namespace rocks {
 
 namespace {
@@ -25,6 +27,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
     // 5.4절 2: 판정 함수 전체 동안 문맥 요청을 바로 처리한다(UE FAllowDirectTransitionsScope 5748).
     const AllowDirectTransitionsScope direct{allowDirectTransitions_, allowDirectTransitions_};
     allowDirectTransitions_ = true;
+    const ClearEventsScope clearEvents{data_.events_};
 
     request_ = StateTreeRequestedTransition{};
     if (!state_.hasFrame) {
@@ -35,6 +38,10 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
     ConsumePendingRequests();
 
     StateTreeExecutionFrame& frame = state_.frame;
+
+    // 9.6절: 요청을 소비한 뒤에 읽는다. 전환 task가 뒤에 보낼 event는 전환 task가 있는 상태를 늘
+    // 넣으므로 놓치지 않는다.
+    const bool hasEvents = data_.events_.HasEvents();
 
     // 4.11절 2: 처리기를 잎에서 뿌리로, 끝에 전역 task를 모은다.
     TransitionHandler handlers[StateTreeMaxTransitionHandlers];
@@ -68,7 +75,8 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
             addTasks(state.tasksBegin, state.tasksNum, index - 1);
         }
 
-        if (state.hasTickTriggerTransitions || state.hasTransitionTasks) {
+        if (state.hasTickTriggerTransitions || state.hasTransitionTasks ||
+            (hasEvents && state.hasEventTriggerTransitions)) {
             addHandler(TransitionHandler{nullptr, index - 1, StateTreeTransitionPriority::Normal});
         }
     }
@@ -142,11 +150,29 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
             continue;
         }
 
-        // 요청이 성공해도 다음 전환으로 간다 — 같은 상태 뒤쪽의 더 높은 우선순위가 바꾼다.
-        if (transition.trigger == StateTreeTransitionTrigger::OnTick &&
-            TestConditions(source.state, transition.conditionsBegin, transition.conditionsNum)) {
-            RequestTransition(source.id, transition.state, transition.priority, transition.fallback,
-                              transition.changeTypeTargetStateRule);
+        const bool onEvent = transition.trigger == StateTreeTransitionTrigger::OnEvent;
+        if (!onEvent && transition.trigger != StateTreeTransitionTrigger::OnTick) {
+            continue;
+        }
+
+        // OnEvent는 맞는 event마다 시도하고 처음 성공한 event를 쓴다(9.6절). 요청이 성공해도 다음
+        // 전환으로 간다 — 같은 상태 뒤쪽의 더 높은 우선순위가 바꾼다.
+        EventCandidates candidates =
+            onEvent ? QueuedEvents(transition.requiredEvent) : EventCandidates::Single(nullptr);
+        StateTreeSharedEvent event;
+        while (NextEvent(candidates, event)) {
+            if (!TestTransitionConditions(source.state, transition, event) ||
+                !RequestTransition(source.id, transition.state, transition.priority,
+                                   transition.fallback, transition.changeTypeTargetStateRule,
+                                   event)) {
+                continue;
+            }
+
+            if (onEvent && transition.consumeEventOnSelect) {
+                static_cast<void>(data_.events_.Consume(event));
+            }
+
+            break;
         }
     }
 }
@@ -233,7 +259,8 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
 bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeStateHandle target,
                                                StateTreeTransitionPriority priority,
                                                StateTreeSelectionFallback fallback,
-                                               StateTreeTransitionChangeTypeRules rule) noexcept {
+                                               StateTreeTransitionChangeTypeRules rule,
+                                               const StateTreeSharedEvent& event) noexcept {
     // 낮거나 같은 우선순위는 건너뛴다.
     if (request_.valid && request_.transition.priority >= priority) {
         return false;
@@ -286,6 +313,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
     args.target = target;
     args.fallback = fallback;
     args.reselectedCreatesNew = rule == StateTreeTransitionChangeTypeRules::ForceChanged;
+    args.event = event;
     StateTreeSelectionResult selection;
     if (!SelectState(args, selection)) {
         return false;
@@ -298,7 +326,9 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
     request_ = StateTreeRequestedTransition{};
     request_.valid = true;
     request_.transition = transition;
-    request_.selection = selection;
+    // 뒤에 더 높은 우선순위 요청이 덮어도 뺀 event는 돌아오지 않는다(9.6절 — UE와 같다).
+    ConsumeSelectedEvents(selection);
+    request_.selection = Move(selection);
     return true;
 }
 

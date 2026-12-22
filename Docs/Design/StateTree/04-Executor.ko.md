@@ -22,7 +22,8 @@ SR1b가 하지 않는 것과 그 단계:
 | `RandomSeed`(SRD35) | SR3 |
 | 초기 전역 매개변수 | SR2c2(8.5절) |
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
-| event·delegate·전환 지연·일정 tick(`cachedRequestTick` 소비)·약한 문맥 | SR3 |
+| event | SR3a(9장) |
+| 전환 지연, delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3b, SR3c, SR3d |
 | 여러 frame(Linked·LinkedAsset·Subtree), utility·무작위 선택, 스키마의 선택 규칙 | SR4·SR6 |
 | 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
 
@@ -219,7 +220,7 @@ UE 1754–2000:
 
 ### 4.11 전환 판정
 
-UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), 지연·event·delegate는 SR3). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
+UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), event는 9.6절(SR3a), 지연·delegate는 SR3b·SR3c). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
 
 1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`). SR1c는 이어서 요청 대기열을 소비한다(5.4절 4).
 2. **처리기 모으기**: 활성 상태를 잎부터 뿌리로 — `hasTransitionTasks`이면 task를 역순(들어가기를 부른 것)으로 켜졌고 `ShouldAffectTransitions()`인 것을 처리기(task, `TransitionHandlingPriority()`)로, 상태 `hasTickTriggerTransitions || hasTransitionTasks`이면 처리기(상태, Normal)로 넣는다. 끝으로 template `hasGlobalTransitionTasks`이면 전역 task를 같은 방식으로 넣는다. 처리기 배열은 고정 칸 `StateTreeMaxTransitionHandlers`(= 활성 상태 상한 × (그룹당 task 상한 + 1) + 그룹당 task 상한)이고, 넘치면 Fatal `StateTree transition handler list is full`이다(컴파일 상한으로 닿지 않는 내부 오류 — 다른 고정 칸과 같다).
@@ -260,7 +261,7 @@ UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), �
 | condition `EvaluationScopeOffset()` | 그 목록 버퍼 안 offset(평가 범위 instance가 없으면 무효) |
 | template `MaxEvaluationScope()` | 모든 목록 요구의 최대(Start가 버퍼를 이만큼 만든다) |
 
-OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)는 SR3이다.
+OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)는 9.3·9.8절이다.
 
 ### 4.14 시험(SR1b)
 

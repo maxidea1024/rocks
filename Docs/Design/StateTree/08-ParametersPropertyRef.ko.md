@@ -90,7 +90,7 @@ struct ValueSlotAccess {
 
 - 끝 값 정보에 `SlotAccess()`·`ElementSlotAccess()`와 `ErasedCopy()`(형식 지움 상자 사이의 복사 함수 — 그 밖은 null)를 더한다. `ErasedCopy()`가 있는지가 "형식 지움 컨테이너" 표시도 겸한다(`EndType::erased`). `BagContainer` 복사는 대상 끝의 이 함수를 부른다.
 - 배치 사이 상자 복사(`CopyErasedArrayValue`·`CopyErasedMapValue`)는 묶음 옮기기(2.13절)의 것을 파일로 떼어 같이 쓴다. 값 자리 쪽은 struct 연산을 배치에서 찾지 않고 대상 상자가 쥔 것(`ErasedArray::Inner()`·`ErasedMapShape::valueInner`)을 넘긴다. 묶음의 상자는 늘 자기 배치의 연산을 쥐므로 같은 것이다.
-- Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
+- `String`·Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
 - 묶음 단계는 첫 단계뿐이다(`ValueLocationBag::ResolveStep`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 `Flags()`의 시작 값은 0이다.
 - 객체 소스 → 묶음 weak 멤버(`ObjectHandle`)도 칸 접근 표로 쓴다.
 - 끝 값의 형식 정보를 만드는 함수는 `StateTreeCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
@@ -229,7 +229,7 @@ binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`�
 | 규칙 | 진단 |
 |---|---|
 | 소스 접근은 복사와 같다(8.4절·7.5절 — 앞서 갱신되는 것만) | 7.5절 "not updated before" |
-| 가리킬 수 있는 소스: 전역·상태 매개변수의 멤버, evaluator·전역 task·상태 task의 `BindOutput` 멤버(경로 중 하나라도), 그 노드의 property ref 멤버. event는 SR3. 문맥 data·condition은 안 된다 | Error `... {Target} cannot reference {Source}, it is not an output or a parameter` |
+| 가리킬 수 있는 소스: 전역·상태 매개변수의 멤버, evaluator·전역 task·상태 task의 `BindOutput` 멤버(경로 중 하나라도), 그 노드의 property ref 멤버, 볼 수 있는 상태·전환 event의 멤버(9.4절 — 읽기만). 문맥 data·condition은 안 된다 | Error `... {Target} cannot reference {Source}, it is not an output, a parameter or an event` |
 | 형식은 기대 형식 가운데 하나와 정확히 같다(종류·대상 형식·원소까지 — 파생·승격 없음) | Error `... {Target} cannot reference {Source}, types are incompatible` |
 | 소스가 ref면 소스 ref의 기대 형식이 모두 대상 ref의 기대 형식에 들어야 한다 | 위와 같다 |
 | 소스 경로가 비면(통째) 안 된다. 노드 instance 통째는 출력이 아니고, 묶음 통째는 맞는 형식이 없다 | 접근 Error 또는 형식 Error |
@@ -237,7 +237,7 @@ binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`�
 | ref를 소스로 하는 보통 복사(대상이 ref가 아님)는 안 된다(UE는 struct 형식이 달라 비호환이 된다) | 7.7절 비호환 Error |
 | instance의 첫 단계 멤버인 ref가 Optional이 아닌데 묶이지 않았다(UE `:3095`). 안쪽 struct·배열의 ref는 검사하지 않는다(UE와 같다) | Error `... property reference {Path} is expected to have a binding` |
 | ref 멤버(경로의 마지막 멤버)에 `BindInput`·`BindOutput`·`BindContext`가 있다. 바깥 struct의 플래그는 보지 않는다 | Error `... property reference {Path} can not have a binding usage` |
-| 매개변수 묶음 안의 ref(부모 frame 연쇄용)는 SR4 전에는 binding의 대상도 소스도 될 수 없다. 묶지 않은 채 묶음에 있는 것은 아무 일도 하지 않는다 | Error `... property reference in parameters is not supported yet`(Unsupported) |
+| 매개변수 묶음 안의 ref(부모 frame 연쇄용)는 SR4 전에는 binding의 대상도 소스도 될 수 없다. 묶지 않은 채 묶음에 있는 것은 아무 일도 하지 않는다 | Error `... property reference in parameters or an event is not supported yet`(Unsupported) |
 | 대상 경로가 기본값에 없는 자리를 지난다(빈 InstancedStruct·짧은 배열) | Error `... property reference {Path} is not in the default value` |
 | 소스 값에 값 복사 연산이 없다(노드 instance와 묶음이 될 수 있는 형식은 모두 copy가 있어 지금은 닿지 않는다 — 7.10절) | 7.7절 `can't be copied` Error(Unsupported) |
 
@@ -267,7 +267,7 @@ binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`�
 - 묶음의 수·enum·참조 멤버와 묶음의 enum·struct 배열(형식 지움), bit 멤버는 C++ 값의 주소가 없다(8.2절). `TryRead`·`TryWrite`가 칸 접근 표나 bit 함수로 읽고 쓴다. 이것이 UE `GetMutablePtr<T>` 하나 대신 읽기·쓰기 함수를 두는 까닭이다(SRD59).
 - `GetMutablePtr`의 주소는 그 노드 콜백이 끝날 때까지만 쓴다. 그 안에서도 다른 곳에 쓰기, `SetGlobalParameters`, `Stop` 뒤에는 다시 얻는다.
 - 쓴 값은 바로 소스 자리에 있다. 그 자리를 소스로 하는 뒤 노드의 입력 복사가 새 값을 읽는다.
-- 노드 콜백 밖에서 쓰는 것(UE `GetPtrFromStrongExecutionContext`)은 약한 실행 문맥과 함께 SR3이다.
+- 노드 콜백 밖에서 쓰는 것(UE `GetPtrFromStrongExecutionContext`)은 약한 실행 문맥과 함께 SR3d다.
 
 - struct 값을 통째로 복사하면 그 안의 ref도 번호까지 복사된다(UE와 같다). 번호는 template의 것이라 같은 template의 instance 안에서는 뜻이 같다. 다른 template의 instance로 옮기지 않는다(막지 않는다 — 번호가 범위 밖이면 Fatal이고 안이면 다른 자리를 가리킨다).
 - C++ 쪽 배열을 늘릴 때 원소는 `MakeAllocatedValue`로 만든다. allocator로만 만드는 struct의 배열도 `TryRead`한다.

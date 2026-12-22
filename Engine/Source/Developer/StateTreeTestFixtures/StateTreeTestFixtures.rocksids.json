@@ -220,6 +220,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeCondition::compareValue",
+      "id": "7b134b03aaa34fe79aebf98c3213e9ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeCondition::expectedValue",
+      "id": "e01807f8dcfb445d82d3fb7d9bfc363b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeCondition::instance",
       "id": "9b40895c54c44c1fa0fecd5a8d345ecf",
       "aliases": [],
@@ -369,6 +383,13 @@
       "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::shouldCallTick",
       "id": "f14f175fcdaa4da1bb1d4f351fea50a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::shouldCallTickOnlyOnEvents",
+      "id": "1a7679ce61164383b4b0c810d6ce7e0c",
       "aliases": [],
       "retired": false
     },

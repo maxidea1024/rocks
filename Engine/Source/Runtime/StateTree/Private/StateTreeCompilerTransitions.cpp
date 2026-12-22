@@ -29,6 +29,12 @@ bool StateTreeIsCompletionTrigger(StateTreeTransitionTrigger trigger) noexcept {
 } // namespace
 
 Result<void> StateTreeCompiler::CreateStateTransitions() noexcept {
+    // 전환이 뒤 상태의 필요 event와 견주므로 모든 상태의 서술을 먼저 만든다.
+    auto events = CreateStateEvents();
+    if (!events) {
+        return events;
+    }
+
     for (usize index = 0; index < stateBuilds_.Size(); ++index) {
         const uint16 stateIndex = static_cast<uint16>(index);
         const StateBuild& build = stateBuilds_[index];
@@ -149,8 +155,14 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     }
 
     ResolveTransitionTarget(stateIndex, transition.state, where, compact);
+    if (transition.trigger == StateTreeTransitionTrigger::OnEvent) {
+        auto event = CreateTransitionEvent(transition, where, compact);
+        if (!event) {
+            return event;
+        }
+    }
 
-    // 상태 표지는 켜진 전환만 모은다(UE 1737–1742 — event·delegate 표지는 SR3).
+    // 상태 마커는 켜진 전환만 모은다(UE 1737–1742 — delegate 마커는 SR3c).
     if (transition.transitionEnabled) {
         StateTreeCompactState& state = template_->states_[stateIndex];
         const StateTreeTransitionTrigger trigger = transition.trigger;
@@ -162,6 +174,8 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
             StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateSucceeded);
         state.hasFailedTriggerTransitions |=
             StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnStateFailed);
+        state.hasEventTriggerTransitions |=
+            StateTreeTriggerHasAny(trigger, StateTreeTransitionTrigger::OnEvent);
     }
 
     auto pushed = template_->transitions_.TryPushBack(compact);
@@ -194,11 +208,13 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     return Result<void>::Success();
 }
 
-// SR3 전까지 받지 않는 trigger와 지연이다(3.5절 — SRD18).
+// SR3b·SR3c 전까지 받지 않는 trigger와 지연이다(3.5절 — SRD18).
 void StateTreeCompiler::CheckTransitionSupported(const StateTreeTransition& transition,
                                                  const DiagnosticPlace& where) noexcept {
-    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnEvent)) {
-        ReportUnsupported(WhereText(where).View(), "trigger OnEvent");
+    // 섞인 trigger는 어느 쪽 규칙으로 판정할지 정해지지 않는다(UE 편집기는 하나만 고르게 한다).
+    if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnEvent) &&
+        transition.trigger != StateTreeTransitionTrigger::OnEvent) {
+        ReportUnsupported(WhereText(where).View(), "trigger OnEvent combined with another trigger");
     }
 
     if (StateTreeTriggerHasAny(transition.trigger, StateTreeTransitionTrigger::OnDelegate)) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StateTreeCopyBatchResult.h"
+#include "StateTreeEventCandidates.h"
 #include "StateTreeRequestedTransition.h"
 #include "StateTreeSelectedParameters.h"
 #include "StateTreeSelectionResult.h"
@@ -14,6 +15,7 @@
 #include <Object/PropertyBag.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
+#include <StateTree/Execution/StateTreeSharedEvent.h>
 #include <StateTree/Execution/StateTreeTasksCompletionStatus.h>
 #include <StateTree/Execution/StateTreeTransitionResult.h>
 #include <StateTree/StateTreeInstanceData.h>
@@ -65,6 +67,8 @@ public:
     void* ReferenceAddress(StateTreeIndex16 index, const StateTreePropertyRefType& type) noexcept;
 
 private:
+    using EventCandidates = StateTreeEventCandidates;
+
     // 선택 인자다(4.8절 1).
     struct SelectArgs {
         // 활성으로 보는 경로(frame 활성 경로 또는 TryFollowTransitions의 지금 선택)와 그 뿌리다.
@@ -76,6 +80,11 @@ private:
         StateTreeSelectionFallback fallback = StateTreeSelectionFallback::None;
         // ReselectedStateCreatesNewStates 규칙이다(ForceChanged 전환 — SRD23).
         bool reselectedCreatesNew = false;
+        // 요청한 OnEvent 전환의 event다(없으면 빈 포인터 — 대상 상태가 먼저 쓴다, 9.7절 1).
+        StateTreeSharedEvent event;
+        // active와 같은 번호의 event다(TryFollowTransitions의 지금 선택만 — 그대로 남는 상태가
+        // 이어 가진다).
+        Span<const StateTreeSharedEvent> activeEvents;
     };
 
     // 걷기의 남은 인자다(UE FSelectStateInternalArguments — 4.8절 3의 P·A·S).
@@ -121,14 +130,23 @@ private:
         }
     };
 
-    // SelectState 동안 선택 경로를 정하고 나갈 때 앞 값으로 되돌린다(follow 전환이 안에서 다시
+    // SelectState 동안 선택을 정하고 나갈 때 앞 값으로 되돌린다(follow 전환이 안에서 다시
     // 부른다 — 8.6절).
-    struct SelectionPathScope {
-        const StateTreeActiveStates*& path;
-        const StateTreeActiveStates* previous;
+    struct SelectionScope {
+        const StateTreeSelectionResult*& selection;
+        const StateTreeSelectionResult* previous;
 
-        ~SelectionPathScope() noexcept {
-            path = previous;
+        ~SelectionScope() noexcept {
+            selection = previous;
+        }
+    };
+
+    // 전환 판정이 끝나는 모든 길에서 event 대기열을 비운다(9.5절).
+    struct ClearEventsScope {
+        StateTreeEventQueue& events;
+
+        ~ClearEventsScope() noexcept {
+            events.Clear();
         }
     };
 
@@ -205,14 +223,30 @@ private:
     bool CheckContextData() noexcept;
     bool CollectExternalData() noexcept;
 
+    // 고르는 동안 쌓은 임시 자리와 빠진 event의 수다. 실패한 걷기가 넣은 것을 되돌린다.
+    struct SelectionScratchMark {
+        usize parameters;
+        usize droppedEvents;
+    };
+
     // ---- StateTreeExecutionSelect.cpp (4.8절)
+    SelectionScratchMark MarkSelectionScratch() const noexcept;
+    void RestoreSelectionScratch(const SelectionScratchMark& mark) noexcept;
     bool SelectState(const SelectArgs& args, StateTreeSelectionResult& out) noexcept;
     bool SelectWalk(const SelectArgs& args, const WalkArgs& walk,
                     StateTreeSelectionResult& out) noexcept;
+    // 넣은 상태의 enter condition과 그 아래 걷기다(event 후보마다 부른다). inner는 이 상태 다음
+    // 경로·활성이고 소스가 없다. 실패하면 부른 쪽이 out을 되돌린다.
+    bool SelectEntered(const SelectArgs& args, const WalkArgs& inner, StateTreeStateHandle entered,
+                       StateTreeSelectionResult& out) noexcept;
     bool SelectChildrenInOrder(const SelectArgs& args, const WalkArgs& next,
                                StateTreeStateHandle parent, StateTreeSelectionResult& out) noexcept;
-    bool SelectFollowTransitions(StateTreeStateHandle state,
+    bool SelectFollowTransitions(const SelectArgs& args, StateTreeStateHandle state,
                                  StateTreeSelectionResult& out) noexcept;
+    // 전환 하나를 event로 따라간다. 실패하면 out은 그대로다.
+    bool FollowTransition(const StateTreeCompactTransition& transition,
+                          const StateTreeSharedEvent& event,
+                          StateTreeSelectionResult& out) noexcept;
 
     // ---- StateTreeExecutionEnterExit.cpp (4.9·4.10절 1·2)
     StateTreeRunStatus EnterState(const StateTreeSelectionResult& selection,
@@ -222,6 +256,8 @@ private:
     void StateCompleted() noexcept;
     StateTreeRunStatus StartGlobals(StateTreeTransitionResult transition) noexcept;
     void StopGlobals(StateTreeTransitionResult transition) noexcept;
+    // 마지막 활성 상태와 그 event 칸을 뺀다.
+    void PopActiveState() noexcept;
     // 매개변수 자리는 선택이 만든 임시 값이 있으면 옮겨 오고 없으면 기본값이다(8.6절).
     Result<void> PushStateSlots(const StateTreeActiveState& entering) noexcept;
     void PopStateSlots(StateTreeStateHandle state) noexcept;
@@ -244,7 +280,34 @@ private:
     bool RequestTransition(uint32 sourceStateId, StateTreeStateHandle target,
                            StateTreeTransitionPriority priority,
                            StateTreeSelectionFallback fallback,
-                           StateTreeTransitionChangeTypeRules rule) noexcept;
+                           StateTreeTransitionChangeTypeRules rule,
+                           const StateTreeSharedEvent& event = {}) noexcept;
+
+    // ---- StateTreeExecutionEvents.cpp (9장)
+    // template이 태그 사전을 쓰는데 문맥에 없으면 Error 뒤 거짓이다(SRD6).
+    bool CheckTagDictionary() const noexcept;
+    bool EventMatches(const StateTreeEvent& event,
+                      const StateTreeCompactEventDesc& desc) const noexcept;
+    // 대기열에서 desc에 맞는 event들의 후보다(지금 있는 것까지).
+    EventCandidates QueuedEvents(const StateTreeCompactEventDesc& desc) const noexcept;
+    // 상태가 들어갈 때 쓸 event 후보다(9.7절 1–3).
+    EventCandidates StateEvents(const SelectArgs& args, StateTreeStateHandle state,
+                                bool isTarget) const noexcept;
+    // 다음 후보다. 후보가 끝나면 거짓이다(참이어도 event가 비어 있을 수 있다 — event 없이 시도).
+    bool NextEvent(EventCandidates& candidates, StateTreeSharedEvent& event) const noexcept;
+    // event를 지금 전환 event로 두고 전환 condition을 평가한다.
+    bool TestTransitionConditions(StateTreeStateHandle owner,
+                                  const StateTreeCompactTransition& transition,
+                                  const StateTreeSharedEvent& event) noexcept;
+    // 따라간 뒤의 선택 followed에 없는 selection 상태들의 event 가운데 소비할 것을
+    // droppedEvents_에 적는다(9.7절). 거짓은 할당 실패다(Error·requestedStop 뒤).
+    bool KeepDroppedEvents(const StateTreeSelectionResult& selection,
+                           const StateTreeSelectionResult& followed) noexcept;
+    // 고른 상태들과 따라가며 빠진 상태들이 받은 event를 그 상태의 consumeEventOnSelect에 따라
+    // 대기열에서 뺀다.
+    void ConsumeSelectedEvents(const StateTreeSelectionResult& selection) noexcept;
+    // binding 소스 state의 event다(고르는 중이면 선택의 것 — 9.7절). 없으면 nullptr이다.
+    const StateTreeEvent* FindStateEvent(StateTreeStateHandle state) const noexcept;
 
     // ---- StateTreeExecutionConditions.cpp (4.12절)
     // owner는 목록을 가진 상태다(지금 상태 마커 — 5.6절).
@@ -292,8 +355,6 @@ private:
     PropertyBag* ActiveParameters(StateTreeStateHandle state) noexcept;
     // copyParameterBindingsOnTick 상태의 입력 묶음을 활성 자리에 복사한다(4.10절 3).
     void CopyParametersOnTick(StateTreeStateHandle state) noexcept;
-    // 임시 자리를 count개만 남긴다(실패한 걷기가 만든 것 되돌리기).
-    void TruncateSelectedParameters(usize count) noexcept;
 
     StateTreeExecutionContext& context_;
     StateTreeInstanceData& data_;
@@ -306,10 +367,15 @@ private:
     // 지금 펼치는 TryFollowTransitions 상태들이다(바깥부터 — SRD33).
     StateTreeStateHandle followChain_[StateTreeMaxFollowDepth];
     uint32 followDepth_ = 0;
-    // 지금 걷는 선택의 경로다(SelectState 밖이면 nullptr — 상태 매개변수 소스가 본다, 8.6절).
-    const StateTreeActiveStates* selectionPath_ = nullptr;
+    // 지금 걷는 선택이다(SelectState 밖이면 nullptr — 상태 매개변수·상태 event 소스가 본다, 8.6절).
+    const StateTreeSelectionResult* selection_ = nullptr;
+    // 지금 condition을 평가하는 OnEvent 전환의 event다(그 밖에는 빈 포인터 — 9.6절 1).
+    StateTreeSharedEvent transitionEvent_;
     // 고르는 동안 만든 상태 매개변수 임시 자리다(만든 순 — 들어가기가 옮겨 간다, 8.6절).
     Array<StateTreeSelectedParameters> selectedParameters_;
+    // TryFollowTransitions가 다른 곳으로 가면서 선택에서 빠진 상태의 event 가운데 요청이 성공하면
+    // 소비할 것이다(UE는 SelectionEvents에 남긴다 — 9.7절).
+    Array<StateTreeSharedEvent> droppedEvents_;
 };
 
 } // namespace rocks

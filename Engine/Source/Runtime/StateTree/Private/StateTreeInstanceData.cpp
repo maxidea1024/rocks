@@ -12,7 +12,7 @@ constexpr uint32 StateTreeEvaluationScopeTag = 0x53544553u;
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
-    : allocator_(allocator), globals_(allocator), slots_(allocator) {
+    : allocator_(allocator), events_(allocator), globals_(allocator), slots_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {
@@ -103,6 +103,7 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
 void StateTreeInstanceData::ResetExecution() noexcept {
     DestroyFrame();
     globalParameters_.Reset();
+    events_.Clear();
     state_ = StateTreeExecutionState{};
 }
 

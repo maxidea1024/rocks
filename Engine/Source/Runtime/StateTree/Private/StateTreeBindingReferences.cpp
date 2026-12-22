@@ -97,12 +97,13 @@ StateTreePropertyRef* StateTreeBindingCompiler::ReferenceIn(const Side& side,
 Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& source,
                                                         const Source& info) noexcept {
     using Done = Result<void>;
-    // 매개변수에 든 ref는 부모 frame으로 이어지는 연쇄에만 쓰인다(연결 상태 — SR4).
+    // 매개변수에 든 ref는 부모 frame으로 이어지는 연쇄에만 쓰인다(연결 상태 — SR4). event payload에
+    // 든 ref는 가리킬 노드가 없다.
     const bool sourceIsReference = !source.object && IsReference(source.location);
     if (target_.IsParameters() || (sourceIsReference && info.kind != SourceKind::Node)) {
         Log::Error(LogStateTree,
-                   "State Tree ({Asset}) {Owner}: property reference in parameters is not "
-                   "supported yet",
+                   "State Tree ({Asset}) {Owner}: property reference in parameters or an event "
+                   "is not supported yet",
                    compiler_.AssetName(), target_.label.View());
         compiler_.Fail(ErrorCode::Unsupported);
         return Done::Success();
@@ -168,7 +169,7 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
     if (!accessible) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property {Target} cannot reference {Source}, it "
-                   "is not an output or a parameter",
+                   "is not an output, a parameter or an event",
                    compiler_.AssetName(), target_.label.View(), targetText.View(),
                    sourceText.View());
         compiler_.Fail(ErrorCode::InvalidArgument);

@@ -24,7 +24,7 @@ SR2b를 셋으로 나눈다(SRD47). 단계마다 구현 → 리뷰 → 커밋·p
 
 SR2b 밖(다른 단계가 같은 틀 위에 더한다):
 - 상태·전역 매개변수 소스와 대상, `BindParameter` 용도, property ref·struct ref는 SR2c(8장)다. 묶음(`PropertyBag`) 멤버 값 자리도 SR2c가 런타임 struct 배치 위에 더한다.
-- event 소스(`TransitionEvent`·`StateEvent`)와 delegate dispatcher·listener binding은 SR3이다.
+- event 소스(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), delegate dispatcher·listener binding은 SR3c다.
 - property function·consideration 대상·연결 frame 소스(`SubtreeParameterData`)는 SR4다. 묶음의 property function 범위 칸은 SR4가 채운다.
 - `FStateTreeAnyEnum`(enum 무관 binding)은 그것을 쓰는 표준 condition과 함께 SR5다.
 - 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6이다(SRD55). SR2b는 객체 통째 소스만 받는다.

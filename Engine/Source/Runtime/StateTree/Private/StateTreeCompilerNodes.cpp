@@ -435,7 +435,14 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Failure(pushedText.Error());
     }
 
-    auto pushedBuild = nodeBuilds_.TryPushBack(NodeBuild{nodeRole_, nodeState_});
+    // 전환 condition은 자기 전환이 표에 붙은 바로 뒤에 만든다.
+    NodeBuild build{nodeRole_, nodeState_, StateTreeIndex16{}};
+    if (nodeRole_ == NodeRole::TransitionCondition) {
+        build.transition =
+            StateTreeIndex16{static_cast<uint16>(template_->transitions_.Size() - 1)};
+    }
+
+    auto pushedBuild = nodeBuilds_.TryPushBack(build);
     if (!pushedBuild) {
         return Created::Failure(pushedBuild.Error());
     }

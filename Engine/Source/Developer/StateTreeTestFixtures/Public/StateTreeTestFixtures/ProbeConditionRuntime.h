@@ -31,6 +31,8 @@ private:
     int32* live_;
     const bool* resultSource_;
     bool result_;
+    bool compareValue_;
+    int32 expectedValue_;
     bool allocating_;
     bool requestInTest_;
     bool requestFresh_;

@@ -113,10 +113,15 @@ public:
     // 상태 이름이다(에셋 name, 비면 객체 이름 — 로그용). state가 상태 번호가 아니면 Fatal이다.
     StringView StateName(StateTreeStateHandle state) const noexcept;
 
-    // 전역 task 실행 마커다(UE bHasGlobalTickTasks·bHasGlobalTransitionTasks·
-    // bCachedRequestGlobalTick — 4.13절).
+    // 전역 task 실행 마커다(UE bHasGlobalTickTasks·bHasGlobalTickTasksOnlyOnEvents·
+    // bHasGlobalTransitionTasks·bCachedRequestGlobalTick·bCachedRequestGlobalTickOnlyOnEvents —
+    // 4.13절).
     bool HasGlobalTickTasks() const noexcept {
         return hasGlobalTickTasks_;
+    }
+
+    bool HasGlobalTickTasksOnlyOnEvents() const noexcept {
+        return hasGlobalTickTasksOnlyOnEvents_;
     }
 
     bool HasGlobalTransitionTasks() const noexcept {
@@ -125,6 +130,10 @@ public:
 
     bool CachedRequestGlobalTick() const noexcept {
         return cachedRequestGlobalTick_;
+    }
+
+    bool CachedRequestGlobalTickOnlyOnEvents() const noexcept {
+        return cachedRequestGlobalTickOnlyOnEvents_;
     }
 
     // 모든 condition 목록의 평가 범위 요구 최대(byte 크기·정렬 — Start가 버퍼를 이만큼 만든다).
@@ -188,13 +197,15 @@ public:
         return propertyReferences_.View();
     }
 
-    // binding이 쓰는 형식 lease다(소스·대상 root와 InstancedStruct 단계의 담긴 형식 — 단계의
-    // thunk와 값 연산 표가 가리키는 등록을 template이 사는 동안 붙잡는다, 7.2절 수명).
+    // binding과 event 서술이 쓰는 형식 lease다(소스·대상 root와 InstancedStruct 단계의 담긴 형식,
+    // event payload 형식 — 단계의 thunk와 값 연산 표가 가리키는 등록을 template이 사는 동안
+    // 붙잡는다, 7.2절 수명).
     Span<const TypeLease> BindingTypes() const noexcept {
         return bindingTypes_.View();
     }
 
-    // 실행에 태그 사전이 필요한지다(SRD6 — SR1c 태그 시작 상태가 켠다).
+    // 실행에 태그 사전이 필요한지다(태그가 있는 event 서술이 하나라도 있다 — SRD6, 9.3절). 사전
+    // 없이 Start·Tick을 부르면 Error 뒤 Failed다.
     bool NeedsTagDictionary() const noexcept {
         return needsTagDictionary_;
     }
@@ -245,6 +256,8 @@ private:
     bool hasGlobalTickTasks_ = false;
     bool hasGlobalTransitionTasks_ = false;
     bool cachedRequestGlobalTick_ = false;
+    bool hasGlobalTickTasksOnlyOnEvents_ = false;
+    bool cachedRequestGlobalTickOnlyOnEvents_ = false;
 };
 
 } // namespace rocks

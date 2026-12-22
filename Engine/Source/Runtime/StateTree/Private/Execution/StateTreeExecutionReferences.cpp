@@ -10,6 +10,16 @@
 // 중인 상태의 임시 매개변수를 본다.
 namespace rocks {
 
+namespace {
+
+// event는 보낸 뒤 바뀌지 않는다(SRD63 — 쓰기와 쓸 수 있는 주소를 주지 않는다).
+bool IsEventReference(const StateTreePropertyReference& reference) noexcept {
+    return reference.sourceHandle.source == StateTreeDataSourceType::StateEventData ||
+           reference.sourceHandle.source == StateTreeDataSourceType::TransitionEventData;
+}
+
+} // namespace
+
 Result<void*>
 StateTreeExecutionCore::ResolveReference(StateTreeIndex16 index,
                                          const StateTreePropertyRefType& type) noexcept {
@@ -25,7 +35,7 @@ StateTreeExecutionCore::ResolveReference(StateTreeIndex16 index,
         return Resolved::Failure(ErrorCode::NotFound);
     }
 
-    // 컴파일은 매개변수·노드 instance만 가리키게 한다(객체 소스는 없다).
+    // 컴파일은 매개변수·노드 instance·event만 가리키게 한다(객체 소스는 없다).
     if (root == nullptr) {
         platform::Fatal("StateTree property reference source is an object");
     }
@@ -61,6 +71,10 @@ Result<void> StateTreeExecutionCore::WriteReference(StateTreeIndex16 index,
     }
 
     const StateTreePropertyReference& reference = ReferenceAt(index);
+    if (IsEventReference(reference)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     StateTreePropertyCopy copy;
     copy.kind = reference.kind;
     // 복사 방향의 소스는 읽기만 한다(원소 주소 함수가 쓰기 가능한 주소를 받는다).
@@ -71,8 +85,8 @@ Result<void> StateTreeExecutionCore::WriteReference(StateTreeIndex16 index,
 void* StateTreeExecutionCore::ReferenceAddress(StateTreeIndex16 index,
                                                const StateTreePropertyRefType& type) noexcept {
     const StateTreePropertyReference& reference = ReferenceAt(index);
-    if (reference.source.slotAccess != nullptr || reference.source.readBit != nullptr ||
-        reference.kind == StateTreeCopyKind::PromoteArray) {
+    if (IsEventReference(reference) || reference.source.slotAccess != nullptr ||
+        reference.source.readBit != nullptr || reference.kind == StateTreeCopyKind::PromoteArray) {
         return nullptr;
     }
 

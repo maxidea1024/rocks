@@ -26,6 +26,10 @@ public:
     StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
 
     ROCKS_PROPERTY(Edit, Category = "Test") bool result = true;
+    // 참이면 result 대신 instance value가 expectedValue인지를 돌려준다(binding이 준 값으로 고르기 —
+    // 9.9절).
+    ROCKS_PROPERTY(Edit, Category = "Test") bool compareValue = false;
+    ROCKS_PROPERTY(Edit, Category = "Test") int32 expectedValue = 0;
     // 상태 변화 event를 받는다(UE bHasShouldCallStateChangeEvents).
     ROCKS_PROPERTY(Edit, Category = "Test") bool stateChangeEvents = false;
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldStateChangeOnReselect = true;

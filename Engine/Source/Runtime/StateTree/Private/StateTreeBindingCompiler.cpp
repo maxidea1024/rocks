@@ -8,8 +8,11 @@
 #include <Core/Text/StringBuilder.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
 #include <StateTree/StateTreeCompactParameters.h>
+#include <StateTree/StateTreeEvent.generated.h>
+#include <StateTree/StateTreeEventSource.h>
 
 // StateTree property binding 컴파일이다(Docs/Design/StateTree 7.4–7.7절). 소스 찾기·접근 규칙·경로
 // 풀기·호환은 이 파일, 호환 표는 StateTreeCopyRules.cpp다.
@@ -32,6 +35,8 @@ constexpr usize StateTreeNoContext = NumericLimits<usize>::Max();
 
 // 진단에 쓰는 전역 매개변수 소스 이름이다.
 constexpr StringView StateTreeGlobalParametersLabel = "global parameters";
+// 진단에 쓰는 event 소스 이름의 뒷부분이다.
+constexpr StringView StateTreeEventLabelSuffix = " event";
 
 // 두 대상 경로가 같은 자리인지다(InstancedStruct 형식은 보지 않는다 — 같은 멤버다).
 bool SameTargetPath(Span<const StateTreeBindingSegment> left,
@@ -349,6 +354,17 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         if (!sourceResolved.Value()) {
             return Result<void>::Success();
         }
+
+        if (info.IsEvent()) {
+            auto known = CheckEventPayload(source, info);
+            if (!known) {
+                return Result<void>::Failure(known.Error());
+            }
+
+            if (!known.Value()) {
+                return Result<void>::Success();
+            }
+        }
     }
 
     // 대상이 property ref면 복사가 아니라 참조다(8.7절).
@@ -375,6 +391,15 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
                    "to object {Source}",
                    compiler_.AssetName(), target_.label.View(), targetText.View(),
                    sourceText.View());
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
+    // event는 보낸 뒤 바뀌지 않는다(SRD63).
+    if (output && info.IsEvent()) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: output binding can not write to event {Source}",
+                   compiler_.AssetName(), target_.label.View(), sourceText.View());
         compiler_.Fail(ErrorCode::InvalidArgument);
         return Result<void>::Success();
     }
@@ -555,6 +580,16 @@ Result<bool> StateTreeBindingCompiler::OpenSource(const BindingInput& binding, S
         return OpenParameterSource(parameters->index, binding, side, source);
     }
 
+    bool event = false;
+    auto openedEvent = OpenEventSource(binding.sourceId, side, source, event);
+    if (!openedEvent) {
+        return Opened::Failure(openedEvent.Error());
+    }
+
+    if (event) {
+        return Opened::Success(true);
+    }
+
     const StateTreeIndex16 node = template_.FindNode(binding.sourceId);
     if (!node.IsValid()) {
         Log::Error(LogStateTree,
@@ -623,6 +658,72 @@ Result<bool> StateTreeBindingCompiler::OpenParameterSource(uint16 state,
     }
 
     return Opened::Success(true);
+}
+
+Result<void> StateTreeBindingCompiler::OpenEventSource(const Guid& sourceId, Side& side,
+                                                       Source& source, bool& found) noexcept {
+    // 소스 id는 owner id에 상수를 XOR한 값이라 한 번 더 하면 owner id다.
+    const Guid owner = StateTreeEventSourceId(sourceId);
+    const StateTreeStateHandle state = template_.FindState(owner);
+    const StateTreeIndex16 transition = template_.FindTransition(owner);
+    String name(allocator_);
+    if (state.IsValid() && template_.states_[state.index].hasRequiredEvent) {
+        source.kind = SourceKind::StateEvent;
+        source.index = state.index;
+        source.handle = StateTreeDataHandle{StateTreeDataSourceType::StateEventData, 0, state};
+        name = compiler_.StateLabel(state.index);
+    } else if (transition.IsValid() && template_.transitions_[transition.value].trigger ==
+                                           StateTreeTransitionTrigger::OnEvent) {
+        source.kind = SourceKind::TransitionEvent;
+        source.index = transition.value;
+        source.handle = StateTreeDataHandle{StateTreeDataSourceType::TransitionEventData,
+                                            transition.value, StateTreeStateHandle::Invalid()};
+        name = compiler_.TransitionLabel(transition.value);
+    } else {
+        found = false;
+        return Result<void>::Success();
+    }
+
+    auto type = types_.AcquireValueType(GeneratedType<StateTreeEvent>::Id(), TypeKind::Struct);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    side.root = Move(type.Value());
+    static_cast<void>(name.TryAppend(StateTreeEventLabelSuffix));
+    source.name = Move(name);
+    found = true;
+    return Result<void>::Success();
+}
+
+Result<bool> StateTreeBindingCompiler::CheckEventPayload(Side& side,
+                                                         const Source& source) noexcept {
+    using Checked = Result<bool>;
+    const Span<TypeLease> contents = side.location.InstancedLeases();
+    if (contents.IsEmpty()) {
+        return Checked::Success(true);
+    }
+
+    // event의 InstancedStruct 멤버는 payload뿐이라 첫 담긴 형식이 payload의 것이다.
+    const StateTreeCompactEventDesc& desc =
+        source.kind == SourceKind::StateEvent ? template_.states_[source.index].requiredEventToEnter
+                                              : template_.transitions_[source.index].requiredEvent;
+    if (desc.payloadType != TypeId{}) {
+        auto known = types_.AcquireValueType(desc.payloadType, TypeKind::Struct);
+        if (!known) {
+            return Checked::Failure(known.Error());
+        }
+
+        if (known.Value().IsA(contents[0].Id())) {
+            return Checked::Success(true);
+        }
+    }
+
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) {Owner}: event payload of {Source} is not known to be {Type}",
+               compiler_.AssetName(), target_.label.View(), source.name.View(), contents[0].Name());
+    compiler_.Fail(ErrorCode::TypeMismatch);
+    return Checked::Success(false);
 }
 
 bool StateTreeBindingCompiler::ConvertPath(Span<const StateTreeBindingSegment> segments,
@@ -981,11 +1082,18 @@ bool StateTreeBindingCompiler::IsVisible(const Source& source) const noexcept {
     case SourceKind::GlobalParameters:
         return true;
     case SourceKind::StateParameters:
-        // 그 상태의 노드와 자손의 노드·매개변수가 본다. 자기 자신은 볼 수 없다.
+    case SourceKind::StateEvent:
+        // 그 상태의 노드와 자손의 노드·매개변수가 본다. 그 상태의 매개변수는 자기 자신과, 뒤에
+        // 고르는 event를 볼 수 없다(9.4절).
         return target_.state == source.index ? !target_.IsParameters() : IsBelowState(source.index);
-    default:
+    case SourceKind::TransitionEvent:
+        return !target_.IsParameters() &&
+               compiler_.nodeBuilds_[target_.node].transition == StateTreeIndex16{source.index};
+    case SourceKind::Node:
         return IsNodeVisible(source.index);
     }
+
+    platform::Fatal("StateTree binding source kind is not known");
 }
 
 bool StateTreeBindingCompiler::IsNodeVisible(uint16 sourceNode) const noexcept {

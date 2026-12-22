@@ -27,7 +27,8 @@ static_assert(sizeof(StateTreeLogIndentText) - 1 >=
 
 StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& context) noexcept
     : context_(context), data_(context.data_), templ_(*context.data_.Template()),
-      state_(context.data_.state_), selectedParameters_(context.data_.allocator_) {
+      state_(context.data_.state_), selectedParameters_(context.data_.allocator_),
+      droppedEvents_(context.data_.allocator_) {
 }
 
 StateTreeRunStatus
@@ -56,6 +57,11 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     if (!globalParameters) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started: {Code}",
                    templ_.AssetName(), ErrorCodeName(globalParameters.Error()));
+        return StateTreeRunStatus::Failed;
+    }
+
+    // 9.3절: event 서술의 태그를 볼 수 없는 문맥으로는 시작하지 않는다.
+    if (!CheckTagDictionary()) {
         return StateTreeRunStatus::Failed;
     }
 
@@ -251,6 +257,10 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
     if (state_.phase != StateTreeUpdatePhase::Unset) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be ticked while it is updating",
                    templ_.AssetName());
+        return StateTreeRunStatus::Failed;
+    }
+
+    if (!CheckTagDictionary()) {
         return StateTreeRunStatus::Failed;
     }
 

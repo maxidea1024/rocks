@@ -26,7 +26,10 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     TickEvaluators(deltaTime);
 
     StateTreeTasksCompletionStatus globalStatus = GlobalTasksStatus();
-    if (!globalStatus.HasAnyFailed() && templ_.HasGlobalTickTasks()) {
+    // 9.8절: event가 있을 때만 도는 task는 부르는 순간의 대기열을 본다.
+    const bool tickGlobals = templ_.HasGlobalTickTasks() ||
+                             (data_.events_.HasEvents() && templ_.HasGlobalTickTasksOnlyOnEvents());
+    if (!globalStatus.HasAnyFailed() && tickGlobals) {
         TickTaskRange(StateTreeStateHandle::Invalid(), templ_.GlobalTasksBegin(),
                       templ_.GlobalTasksNum(), globalStatus, true, deltaTime, 0);
     }
@@ -47,7 +50,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
             // 8.6절: 이 상태의 task보다 먼저다. tick할 task가 없어도 복사한다(UE 4820).
             CopyParametersOnTick(handle);
             enabledTasks += state.enabledTasksNum;
-            if (state.hasTickTasks) {
+            if (state.hasTickTasks ||
+                (data_.events_.HasEvents() && state.hasTickTasksOnlyOnEvents)) {
                 StateTreeTasksCompletionStatus status = StateTasksStatus(handle);
                 const bool ticked = TickTaskRange(handle, state.tasksBegin, state.tasksNum, status,
                                                   shouldTick, deltaTime, index + 1);
@@ -108,7 +112,9 @@ bool StateTreeExecutionCore::TickTaskRange(StateTreeStateHandle owner, uint32 be
         }
 
         const bool running = status.IsRunning(offset);
-        const bool callTick = running && shouldTick && task.ShouldCallTick();
+        const bool wantsTick = task.ShouldCallTick() ||
+                               (task.ShouldCallTickOnlyOnEvents() && data_.events_.HasEvents());
+        const bool callTick = running && shouldTick && wantsTick;
         if (callTick) {
             // 7.8절: tick하는 task만 복사한다(UE CopyBoundPropertiesOnNonTickedTask 거짓).
             if (task.ShouldCopyBoundPropertiesOnTick()) {

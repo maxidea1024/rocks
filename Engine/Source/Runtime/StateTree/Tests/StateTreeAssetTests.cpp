@@ -10,6 +10,8 @@
 #include <StateTreeTestFixtures/PropertyRefRequiredData.h>
 #include <StateTreeTestFixtures/PropertyRefTask.generated.h>
 #include <StateTreeTestFixtures/PropertyRefTask.h>
+#include <StateTreeTestFixtures/TestContextValue.generated.h>
+#include <StateTreeTestFixtures/TestContextValue.h>
 
 // StateTree 에셋·template 시험이다(Docs/Design/StateTree 3.10절, SR1a): 같은 에셋의 template
 // 결정성(패키지 왕복 뒤 포함), instance data Initialize(template만 쥔다 — SRD25), 에디터 패키지
@@ -23,6 +25,7 @@ namespace {
 using state_tree_fixture::PropertyRefRequiredData;
 using state_tree_fixture::PropertyRefTask;
 using state_tree_fixture::TestCondition;
+using state_tree_fixture::TestContextValue;
 using state_tree_fixture::TestEvaluator;
 using state_tree_fixture::TestEvaluatorNoInstance;
 using state_tree_fixture::TestTask;
@@ -38,6 +41,8 @@ constexpr uint8 ConditionIndent = 2;
 constexpr StringView ParameterName = "Value";
 constexpr int32 GlobalParameterValue = 11;
 constexpr int32 StateParameterValue = 13;
+// event 서술의 태그다.
+constexpr Guid EventTag{0x5352336100000000ull, 1};
 
 // int32 멤버 하나짜리 매개변수 묶음을 만든다.
 bool MakeParameters(state_tree_test::TreeScene& scene, int32 value, PropertyBag& out) noexcept {
@@ -87,6 +92,26 @@ bool AddReferenceTask(state_tree_test::TreeScene& scene, ObjectHandle tree,
                                          Span<const StateTreeBindingSegment>(count));
 }
 
+// child에 필요 event와, 같은 태그를 기다리는 OnEvent 전환을 더한다.
+bool AddEvents(state_tree_test::TreeScene& scene, ObjectHandle tree, ObjectHandle child) noexcept {
+    StateTreeEventDesc desc;
+    desc.tag.id = EventTag;
+    desc.payloadType = GeneratedType<TestContextValue>::Id();
+    desc.consumeEventOnSelect = false;
+    StateTreeState* childData = scene.Get<StateTreeState>(child);
+    childData->hasRequiredEventToEnter = true;
+    childData->requiredEventToEnter = desc;
+    const ObjectHandle transition = scene.Transition(tree, StateTreeTransitionTrigger::OnEvent,
+                                                     StateTreeTransitionType::Succeeded);
+    StateTreeTransition* data = scene.Get<StateTreeTransition>(transition);
+    if (data == nullptr) {
+        return false;
+    }
+
+    data->requiredEvent = desc;
+    return scene.AddTransition(child, transition);
+}
+
 // property ref task의 ref 번호다(그 task가 없으면 무효).
 StateTreeIndex16 ReferenceOf(const StateTreeTemplate& templ) noexcept {
     for (const StateTreeInstanceValue& value : templ.InstanceTemplates()) {
@@ -118,8 +143,8 @@ const PropertyBag& StateDefaults(const StateTreeTemplate& templ, usize index) no
 }
 
 // 표본 트리를 채운다: evaluator 둘(instance 없음·있음), 전역 task, 뿌리 R[task·enter condition 둘·
-// 전환(condition 하나)·매개변수] 아래 K[property ref task]. 전역 매개변수가 R 매개변수에 묶여 있고
-// K의 ref가 가리킨다.
+// 전환(condition 하나)·매개변수] 아래 K[property ref task·필요 event·OnEvent 전환]. 전역 매개변수가
+// R 매개변수에 묶여 있고 K의 ref가 가리킨다.
 bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexcept {
     const ObjectHandle plain = scene.Node<TestEvaluatorNoInstance>(tree, "Plain");
     const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "Eval");
@@ -161,7 +186,12 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
            scene.AddChild(root, child) && scene.AddTask(root, task) &&
            scene.AddEnterCondition(root, first) && scene.AddEnterCondition(root, second) &&
            scene.AddCondition(transition, guard) && scene.AddTransition(root, transition) &&
-           FillParameters(scene, tree, root) && AddReferenceTask(scene, tree, child);
+           FillParameters(scene, tree, root) && AddReferenceTask(scene, tree, child) &&
+           AddEvents(scene, tree, child);
+}
+
+bool SameEvent(const StateTreeCompactEventDesc& a, const StateTreeCompactEventDesc& b) noexcept {
+    return a.tag == b.tag && a.payloadType == b.payloadType;
 }
 
 bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) noexcept {
@@ -187,7 +217,11 @@ bool SameState(const StateTreeCompactState& a, const StateTreeCompactState& b) n
            a.hasTickTriggerTransitions == b.hasTickTriggerTransitions &&
            a.hasCompletedTriggerTransitions == b.hasCompletedTriggerTransitions &&
            a.hasSucceededTriggerTransitions == b.hasSucceededTriggerTransitions &&
-           a.hasFailedTriggerTransitions == b.hasFailedTriggerTransitions;
+           a.hasFailedTriggerTransitions == b.hasFailedTriggerTransitions &&
+           a.hasEventTriggerTransitions == b.hasEventTriggerTransitions &&
+           a.hasRequiredEvent == b.hasRequiredEvent &&
+           a.consumeEventOnSelect == b.consumeEventOnSelect &&
+           SameEvent(a.requiredEventToEnter, b.requiredEventToEnter);
 }
 
 bool SameTransition(const StateTreeCompactTransition& a,
@@ -197,7 +231,9 @@ bool SameTransition(const StateTreeCompactTransition& a,
            a.delayRandomVariance == b.delayRandomVariance && a.trigger == b.trigger &&
            a.priority == b.priority && a.fallback == b.fallback &&
            a.changeTypeTargetStateRule == b.changeTypeTargetStateRule &&
-           a.transitionEnabled == b.transitionEnabled;
+           a.transitionEnabled == b.transitionEnabled &&
+           a.consumeEventOnSelect == b.consumeEventOnSelect &&
+           SameEvent(a.requiredEvent, b.requiredEvent);
 }
 
 bool SameNode(const StateTreeRuntimeNode& a, const StateTreeRuntimeNode& b) noexcept {
@@ -219,7 +255,7 @@ bool SameTemplates(const StateTreeTemplate& a, const StateTreeTemplate& b) noexc
         a.CompletionGlobalTasksControl() != b.CompletionGlobalTasksControl() ||
         a.GlobalInstanceDataNum() != b.GlobalInstanceDataNum() ||
         a.PropertyReferences().Size() != b.PropertyReferences().Size() ||
-        ReferenceOf(a) != ReferenceOf(b) ||
+        ReferenceOf(a) != ReferenceOf(b) || a.NeedsTagDictionary() != b.NeedsTagDictionary() ||
         !SameParameters(a.DefaultParameters(), b.DefaultParameters())) {
         return false;
     }
@@ -279,6 +315,9 @@ TEST(StateTreeCompile_Deterministic) {
     CHECK(templ.States()[0].parameterBindingsBatch.IsValid());
     CHECK(templ.States()[0].copyParameterBindingsOnTick);
     CHECK(templ.PropertyReferences().Size() == 1 && ReferenceOf(templ).value == 0);
+    CHECK(templ.NeedsTagDictionary() && templ.States()[1].hasRequiredEvent);
+    CHECK(templ.States()[1].requiredEventToEnter.payloadType ==
+          GeneratedType<TestContextValue>::Id());
     // 이름 테이블이 같은 번호를 준다.
     for (usize index = 0; index < templ.NodeCount(); ++index) {
         CHECK(second.Value()->FindNode(templ.Node(index).NodeId()).value == index);
@@ -413,6 +452,19 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     CHECK(transition->delayTransition && transition->delayDuration == DelayDuration);
     CHECK(transition->reactivateTargetState == StateTreeTransitionChangeTypeRules::ForceSustained);
     CHECK(transition->conditions.Size() == 1);
+
+    // 필요 event와 OnEvent 전환의 서술도 돌아온다.
+    CHECK(child->hasRequiredEventToEnter && child->requiredEventToEnter.tag.id == EventTag);
+    CHECK(child->requiredEventToEnter.payloadType == GeneratedType<TestContextValue>::Id());
+    CHECK(!child->requiredEventToEnter.consumeEventOnSelect);
+    REQUIRE(child->transitions.Size() == 1);
+    const StateTreeTransition* onEvent =
+        asset_test::Pointer<StateTreeTransition>(target, child->transitions[0]);
+    REQUIRE(onEvent != nullptr);
+    CHECK(onEvent->trigger == StateTreeTransitionTrigger::OnEvent);
+    CHECK(onEvent->requiredEvent.tag.id == EventTag);
+    CHECK(onEvent->requiredEvent.payloadType == GeneratedType<TestContextValue>::Id());
+    CHECK(!onEvent->requiredEvent.consumeEventOnSelect);
 
     // 재저장 byte가 같다.
     auto contents =

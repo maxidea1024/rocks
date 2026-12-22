@@ -16,8 +16,10 @@ namespace {
 // 켜진 task 묶음의 실행 마커다(UE UpdateRuntimeFlags).
 struct StateTreeRuntimeTaskFlags {
     bool hasTickTasks = false;
+    bool hasTickTasksOnlyOnEvents = false;
     bool hasTransitionTasks = false;
     bool cachedRequestTick = false;
+    bool cachedRequestTickOnlyOnEvents = false;
 
     void Add(const StateTreeRuntimeTask& task) noexcept {
         if (!task.TaskEnabled()) {
@@ -25,9 +27,11 @@ struct StateTreeRuntimeTaskFlags {
         }
 
         hasTickTasks |= task.ShouldCallTick();
+        hasTickTasksOnlyOnEvents |= task.ShouldCallTickOnlyOnEvents();
         hasTransitionTasks |= task.ShouldAffectTransitions();
         if (task.ConsideredForScheduling()) {
             cachedRequestTick |= task.ShouldCallTick() || task.ShouldAffectTransitions();
+            cachedRequestTickOnlyOnEvents |= task.ShouldCallTickOnlyOnEvents();
         }
     }
 };
@@ -69,8 +73,10 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
         }
 
         state.hasTickTasks = flags.hasTickTasks;
+        state.hasTickTasksOnlyOnEvents = flags.hasTickTasksOnlyOnEvents;
         state.hasTransitionTasks = flags.hasTransitionTasks;
         state.cachedRequestTick = flags.cachedRequestTick;
+        state.cachedRequestTickOnlyOnEvents = flags.cachedRequestTickOnlyOnEvents;
     }
 
     StateTreeRuntimeTaskFlags globalFlags;
@@ -82,6 +88,8 @@ Result<void> StateTreeCompiler::FinishRuntimeData() noexcept {
     template_->hasGlobalTickTasks_ = globalFlags.hasTickTasks;
     template_->hasGlobalTransitionTasks_ = globalFlags.hasTransitionTasks;
     template_->cachedRequestGlobalTick_ = globalFlags.cachedRequestTick;
+    template_->hasGlobalTickTasksOnlyOnEvents_ = globalFlags.hasTickTasksOnlyOnEvents;
+    template_->cachedRequestGlobalTickOnlyOnEvents_ = globalFlags.cachedRequestTickOnlyOnEvents;
 
     // condition 목록마다 평가 범위 배치.
     for (StateTreeCompactState& state : template_->states_.View()) {

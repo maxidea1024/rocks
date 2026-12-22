@@ -7,6 +7,7 @@
 #include <StateTreeTestFixtures/ProbeEvaluatorRuntime.h>
 #include <StateTreeTestFixtures/ProbeTask.h>
 #include <StateTreeTestFixtures/ProbeTaskRuntime.h>
+#include <StateTreeTestFixtures/PropertyRefCallback.h>
 #include <StateTreeTestFixtures/ProbeAllocatingInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.generated.h>
 
@@ -78,8 +79,9 @@ ProbeTaskRuntime::ProbeTaskRuntime(const ProbeTask& source) noexcept
       requestPriority_(source.requestPriority), requestFallback_(source.requestFallback),
       requestCount_(source.requestCount), freshContext_(source.freshContext),
       requestTarget_(source.requestTarget), finishOther_(source.finishOther),
-      newGlobalParameters_(source.newGlobalParameters) {
+      newGlobalParameters_(source.newGlobalParameters), callback_(source.callback) {
     shouldCallTick_ = source.shouldCallTick;
+    shouldCallTickOnlyOnEvents_ = source.shouldCallTickOnlyOnEvents;
     shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
     shouldAffectTransitions_ = source.shouldAffectTransitions;
     shouldCopyBoundPropertiesOnTick_ = source.shouldCopyBoundPropertiesOnTick;
@@ -107,6 +109,12 @@ void ProbeTaskRuntime::RequestAt(StateTreeExecutionContext& context) const noexc
         requestTarget_ != nullptr ? *requestTarget_ : StateTreeStateHandle{};
     for (int32 index = 0; index < requestCount_; ++index) {
         context.RequestTransition(target, requestPriority_, requestFallback_);
+    }
+}
+
+void ProbeTaskRuntime::Notify(StateTreeExecutionContext& context, TestCall call) const noexcept {
+    if (callback_ != nullptr) {
+        callback_->Call(context, *this, call);
     }
 }
 
@@ -154,6 +162,7 @@ ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
                 transition.currentRunStatus, instance->value, transition.targetState);
     instance->result = instance->value + TestOutputOffset;
     ProbeSetGlobals(context, newGlobalParameters_);
+    Notify(context, TestCall::EnterState);
     ActAt(context, ProbeStopPoint::EnterState);
     return enterResult_;
 }
@@ -164,6 +173,7 @@ void ProbeTaskRuntime::ExitState(StateTreeExecutionContext& context,
     ProbeRecord(log_, *this, TestCall::ExitState, transition.changeType, transition.currentState,
                 transition.currentRunStatus, instance->value, transition.targetState);
     instance->result = instance->value + TestOutputOffset;
+    Notify(context, TestCall::ExitState);
     ActAt(context, ProbeStopPoint::ExitState);
 }
 
@@ -186,6 +196,7 @@ StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
     ProbeRecord(log_, *this, TestCall::Tick, StateTreeStateChangeType::None, StateTreeStateHandle{},
                 StateTreeRunStatus::Unset, instance->value);
     instance->result = instance->value + TestOutputOffset;
+    Notify(context, TestCall::Tick);
     ActAt(context, ProbeStopPoint::Tick);
     return instance->value > ticksBeforeResult_ ? tickResult_ : StateTreeRunStatus::Running;
 }
@@ -194,12 +205,14 @@ void ProbeTaskRuntime::TriggerTransitions(StateTreeExecutionContext& context) co
     const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::TriggerTransitions, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
+    Notify(context, TestCall::TriggerTransitions);
     ActAt(context, ProbeStopPoint::TriggerTransitions);
 }
 
 ProbeConditionRuntime::ProbeConditionRuntime(const ProbeCondition& source) noexcept
     : log_(source.log), live_(source.liveCounter), resultSource_(source.resultSource),
-      result_(source.result), allocating_(source.allocatingInstance),
+      result_(source.result), compareValue_(source.compareValue),
+      expectedValue_(source.expectedValue), allocating_(source.allocatingInstance),
       requestInTest_(source.requestInTest), requestFresh_(source.requestFresh),
       requestTarget_(source.requestTarget), newGlobalParameters_(source.newGlobalParameters) {
     shouldCallStateChangeEvents_ = source.stateChangeEvents;
@@ -222,6 +235,7 @@ int32* ProbeConditionRuntime::InstanceValue(StateTreeExecutionContext& context) 
 bool ProbeConditionRuntime::TestCondition(StateTreeExecutionContext& context) const noexcept {
     // 평가 범위 instance는 평가마다 기본값이다 — 기록 뒤 값을 바꿔 다음 평가가 새 값인지 본다.
     int32* value = InstanceValue(context);
+    const bool expected = *value == expectedValue_;
     ProbeRecord(log_, *this, TestCall::TestCondition, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, *value);
     *value += 1000;
@@ -235,6 +249,10 @@ bool ProbeConditionRuntime::TestCondition(StateTreeExecutionContext& context) co
         } else {
             context.RequestTransition(target);
         }
+    }
+
+    if (compareValue_) {
+        return expected;
     }
 
     return resultSource_ != nullptr ? *resultSource_ : result_;

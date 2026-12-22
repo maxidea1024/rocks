@@ -68,9 +68,10 @@ struct StateTreeEventDesc {
 | OnEvent 전환의 대상 상태에도 필요 event가 있는데 둘이 같이 맞을 수 없다. 둘 다 태그가 있으면 같은 태그여야 하고, 둘 다 payload 형식이 있으면 상태 쪽이 전환 쪽의 파생이거나 같아야 한다(UE `IsSubsetOfAnotherDesc` — 하위 태그도 거부한다) | `State Tree ({Asset}) {Where}: On Event transition to '{Target}' will never succeed as transition and state required events are incompatible` |
 
 - 3.5절의 OnEvent `Unsupported`를 없앤다. OnDelegate(SR3c)와 지연(SR3b)은 그대로 거부한다.
+- OnEvent를 다른 trigger와 섞은 전환은 `Unsupported`다(`trigger OnEvent combined with another trigger`). UE 편집기는 trigger를 하나만 고르게 하므로 섞인 값의 규칙이 없다.
 - 압축 전환·상태에 서술을 둔다. payload 형식은 lease로 붙잡는다(`BindingTypes()`).
 - 상태 마커 `hasEventTriggerTransitions`(켜진 전환만), `hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`(4.10절 표의 OnlyOnEvents 판)와 전역 task의 같은 마커를 더한다. `cachedRequest…`는 SR3d가 쓴다.
-- 태그가 있는 서술이 하나라도 있으면 `NeedsTagDictionary()`가 참이다. 꺼진 전환과 꺼진 상태의 서술도 센다(실행 중 켜기는 없지만 판정이 단순하다). 그런 template을 사전 없이 Start하면 Error 뒤 Failed다(SRD6).
+- 태그가 있는 서술이 하나라도 있으면 `NeedsTagDictionary()`가 참이다. 꺼진 전환과 꺼진 상태의 서술도 센다(실행 중 켜기는 없지만 판정이 단순하다). 그런 template을 사전 없이 Start하면 Error `State Tree ({Asset}) needs a tag dictionary to match event tags (NotReady)` 뒤 Failed다(SRD6). 문맥은 부를 때마다 새로 만들 수 있으므로 Tick도 같은 검사를 한다. 이때 tree는 그대로 두고 Failed만 돌려준다.
 
 ### 9.4 event binding 소스
 
@@ -79,10 +80,10 @@ struct StateTreeEventDesc {
 | 상태 event | `StateTreeEventSourceId(상태 id)` | 그 상태의 enter condition·task·전환 condition, 자손 상태의 노드·매개변수. 그 상태 자신의 매개변수는 볼 수 없다(event를 고르기 전에 복사한다) | `StateEventData`(상태 handle) |
 | 전환 event | `StateTreeEventSourceId(전환 id)` | 그 OnEvent 전환의 condition | `TransitionEventData`(전환 번호) |
 
-- `StateTreeEventSourceId`는 id에 고정 상수를 XOR한 값이다(UE `GetEventID`는 id와 이름 해시를 섞는다). 서로 다른 id는 서로 다른 값이 된다. id 중복 검사(3.7절 8)에 이 값도 넣는다. 필요 event가 꺼진 상태와 OnEvent가 아닌 전환은 소스가 없다.
+- `StateTreeEventSourceId`는 id에 고정 상수를 XOR한 값이다(UE `GetEventID`는 id와 이름 해시를 섞는다). 서로 다른 id는 서로 다른 값이 된다. 이 값은 id 표에 넣지 않는다: 소스를 찾을 때 한 번 더 XOR해 상태·전환 id를 얻고 그 표에서 찾는다. 필요 event가 꺼진 상태와 OnEvent가 아닌 전환은 소스가 없다. 이 값이 다른 노드·상태·전환 id와 겹치면 3장의 id 중복 진단과 같은 Error `State Tree ({Asset}) {Kind} ({Name}) id {Id} is used twice`다(`{Kind}`는 `state event`나 `transition event`).
 - root 형식은 `StateTreeEvent`다. payload 멤버 경로는 `payload` 세그먼트의 `instancedType`으로 내려간다. 컴파일은 서술의 payload 형식이 `instancedType`이거나 그 파생인지 본다. 아니면(서술에 형식이 없는 것 포함) Error `State Tree ({Asset}) {Owner}: event payload of {Source} is not known to be {Type}`다. 그 경로는 실행 중에 풀린다는 보장이 없다.
 - event는 읽기 전용이다. 출력 binding의 소스가 event면 Error `... output binding can not write to event {Source}`다.
-- property ref는 event를 가리킬 수 있다(8.7절 접근 표에 두 소스를 더한다 — UE도 받는다). `TryRead`만 되고, `TryWrite`는 `Unsupported`, `GetMutablePtr`는 null이다(SRD63).
+- property ref는 event를 가리킬 수 있다(8.7절 접근 표에 두 소스를 더한다 — UE도 받는다). `TryRead`만 되고, `TryWrite`는 `Unsupported`, `GetMutablePtr`는 null이다(SRD63). payload에 든 ref를 다시 가리키는 것은 `Unsupported`다(8.7절의 매개변수 묶음 안 ref와 같은 진단).
 
 ### 9.5 대기열과 보내기
 
@@ -90,12 +91,13 @@ struct StateTreeEventDesc {
 
 | 함수 | 뜻 |
 |---|---|
-| `StateTreeExecutionContext::SendEvent(tag, InstancedStruct<>&& payload, Name origin) → bool` | event를 만들어 넣는다. 넣지 못하면 거짓이다 |
+| `StateTreeExecutionContext::SendEvent(tag, InstancedStruct<> payload = {}, Name origin = {}) → bool` | event를 만들어 넣는다. 넣지 못하면 거짓이다 |
 | `StateTreeExecutionContext::ForEachEvent(fn)` | 지금 있는 event를 보낸 순서로 돈다. `fn(const StateTreeSharedEvent&)`은 `StateTreeLoopEvents`(Next·Break·Consume)를 돌려준다 |
 | `StateTreeExecutionContext::ConsumeEvent(event) → bool` | 그 event를 대기열에서 뺀다(없으면 거짓) |
+| `StateTreeInstanceData::Events()` | 대기열을 읽는다(쓰기는 문맥만) |
 
 - 태그도 payload도 없는 event는 Error `State Tree ({Asset}) an event with an invalid tag and payload has been sent, this is not allowed` 뒤 버린다.
-- 64개가 차 있으면 Error `State Tree ({Asset}) too many events sent, dropping event {Tag}` 뒤 버린다(SRD8). 할당 실패도 Error 뒤 버린다. tree는 계속한다.
+- 64개가 차 있으면 Error `State Tree ({Asset}) too many events sent, dropping event {Tag}` 뒤 버린다(SRD8). 할당 실패도 Error `State Tree ({Asset}) event {Tag} can't be sent: {Code}` 뒤 버린다. tree는 계속한다.
 - 실행 중이 아닐 때도 넣을 수 있다(UE와 같다). 다만 Start가 대기열을 비우므로 Start 전에 보낸 event는 사라진다. Stop도 비운다.
 - event 순회는 배열 사본을 만들지 않는다. 시작할 때 마지막 순번을 적어 두고, 그 순번까지의 event를 "앞 순번 다음 것"으로 찾는다. 그래서 콜백이 event를 보내거나 소비해도 안전하다. 새로 보낸 것은 이번 순회에 들지 않고, 이미 소비된 것은 건너뛴다.
 - 빼기는 남은 순서를 지킨다(UE는 `RemoveAllSwap`이라 순서가 바뀐다 — SRD62).
@@ -108,13 +110,14 @@ struct StateTreeEventDesc {
   1. 지금 전환 event를 그것으로 두고 condition을 평가한다(전환 event binding이 읽는다).
   2. 통과하면 그 event를 선택 인자에 넣어 전환을 요청한다.
   3. 요청이 성공하면 `consumeEventOnSelect`일 때 그 event를 소비하고 다음 전환으로 간다. 실패하면 다음 event로 간다.
+- event 후보는 미리 모으지 않고 대기열에서 차례로 찾는다. 그래서 앞 시도의 condition이나 콜백이 소비한 event는 시도하지 않는다. UE는 미리 만든 배열을 돌아 이미 소비된 event도 시도한다. 9.7절의 상태 event도 같다.
 - 요청이 성공하면 선택된 상태들의 event도 그 상태의 `consumeEventOnSelect`에 따라 소비한다. 뒤에 더 높은 우선순위 요청이 이 요청을 덮어도 소비한 event는 돌아오지 않는다(UE `:5646` 주석과 같다).
 
 ### 9.7 상태 선택(4.8절에 더함)
 
 상태를 걷기에 넣고 매개변수를 복사한 뒤, 필요 event가 있는 상태는 enter condition 앞에서 event를 정한다.
 
-1. 이 상태가 요청의 대상 그 자체이고 요청이 event를 가졌고 그 event가 서술에 맞으면 그것 하나만 쓴다.
+1. 이 상태가 요청의 대상 그 자체이고(대상에서 더 내려가며 고르는 자식은 아니다 — UE `:7213`) 요청이 event를 가졌고 그 event가 서술에 맞으면 그것 하나만 쓴다.
 2. 아니면 대기열에서 서술에 맞는 event를 보낸 순서로 하나씩 쓴다.
 3. 맞는 것이 없으면 이 상태는 고를 수 없다. 단 선행 조건을 보지 않는 조상(`checkPrerequisitesWhenActivatingChildDirectly`가 꺼짐)이면 event 없이 이어 간다.
 
@@ -122,11 +125,13 @@ event마다 enter condition을 보고 자식 걷기까지 한다. 실패하면 �
 
 - 선택 결과에 상태마다 event 칸을 둔다(선택 경로와 같은 번호, 고정 8칸). 걷기를 되돌릴 때 칸도 비운다.
 - 소스 공통 조상으로 그대로 남는 상태는 event를 다시 보지 않는다.
-- TryFollowTransitions: OnEvent 전환을 따라간다. 바깥 요청이 event를 가졌으면 그 event 하나만, 아니면 대기열의 맞는 event를 보낸 순서로 쓴다. 바깥 event를 쓸 때는 서술을 다시 보지 않는다(UE `:176-179`). 고르기에 성공하면 `consumeEventOnSelect`일 때 바로 소비한다(UE `:8264`).
+- TryFollowTransitions: OnEvent 전환을 따라간다. 바깥 요청이 event를 가졌으면 그 event 하나만, 아니면 대기열의 맞는 event를 보낸 순서로 쓴다. 바깥 event를 쓸 때는 서술을 다시 보지 않는다(UE `:176-179`). 고르기에 성공하면 `consumeEventOnSelect`일 때 바로 소비한다(UE `:8264`). 따라가며 선택에서 빠진 상태(따라간 상태 자신, 더 높은 우선순위로 덮인 대상)의 event도 전환 요청이 성공하면 그 상태의 `consumeEventOnSelect`에 따라 소비한다(UE `:8258`은 `SelectionEvents`를 비우지 않는다). 걷기를 되돌리면 이 목록도 되돌린다. 목록 할당이 실패하면 Error 뒤 `requestedStop = Failed`다(SRD26).
+- Start의 첫 선택은 상태의 필요 event를 소비하지 않는다(UE와 같다). 그 event는 첫 Tick의 판정까지 남아 같은 event를 기다리는 전환이 다시 쓴다. 따라간 OnEvent 전환의 소비는 Start에서도 일어난다.
+- 대상 앞에서 유지되지만 소스 공통 조상이 아닌 상태는 event를 새로 고르고 소비도 한다. 고르는 동안의 condition과 매개변수 복사는 새 event를 읽고, 들어간 뒤에는 쥐고 있던 옛 event를 읽는다. 그래서 유지되는 상태의 매개변수(event마다 활성 자리에 복사한다 — 8.6절)가 그 조상의 활성 event와 다를 수 있고, 시도가 모두 실패해도 마지막에 시도한 event의 값이 남는다. 활성 자리에 바로 복사하는 것은 UE와 같다(`:7202`).
 
 **들어가기**: 새로 들어가는 상태와, 대상 이후에 유지되는 상태는 선택 결과의 event를 활성 event 칸으로 옮긴다. 대상 앞에서 유지되는 상태는 가지고 있던 event를 그대로 둔다. 활성 event 칸은 활성 상태 번호로 가리키는 고정 8칸이고(자리 배열을 쓰지 않는다 — SRD61), 나갈 때 비운다. 나가는 task와 나가는 동안의 condition은 옛 event를 읽는다.
 
-**event 소스 읽기**: 상태 event는 선택 중이면 선택 경로의 event를 먼저 보고, 없으면 활성 칸을 본다. 전환 event는 지금 평가 중인 전환의 것이다. event가 없으면 소스 자리 무효다(그 복사만 빠진다 — 7.9절).
+**event 소스 읽기**: 상태 event는 선택 중이면 선택 경로의 event를 먼저 보고, 없으면 id가 같은 활성 칸을 본다. 같은 상태의 옛 instance가 쥔 event는 보지 않는다(8.6절 매개변수와 같은 규칙 — UE `:2831`은 handle로 찾아 옛 event를 준다). 전환 event는 지금 평가 중인 전환의 것이다. event가 없으면 소스 자리 무효다(그 복사만 빠진다 — 7.9절).
 
 ### 9.8 task Tick
 
@@ -137,11 +142,11 @@ event마다 enter condition을 보고 자식 걷기까지 한다. 실패하면 �
 | 시험 | 내용 |
 |---|---|
 | `StateTreeEventQueue_*` | 순서, 64개 상한, 빈 event 거부, 할당 실패, 순회 중 보내기·소비, 남은 순서 |
-| `StateTreeEvents_Compile*` | 진단 표의 줄마다 양성·음성(같은 태그·하위 태그·파생 payload), event 소스를 볼 수 있는 대상 표(양성·음성), payload 형식 보장, 출력 binding·property ref, 사전 필요 마커, 결정적 결과 |
+| `StateTreeEvents_Compile*` | 진단 표의 줄마다 양성·음성(같은 태그·하위 태그·파생 payload), event 소스를 볼 수 있는 대상 표(양성·음성), payload 형식 보장, 출력 binding·property ref, 사전 필요 마커, payload 안의 ref, 결정적 결과 |
 | `StateTreeEvents_Transition*` | 태그(같음·하위·상위·없음)와 payload(같음·파생·다름), condition이 event마다 다른 값을 봄, 소비 켬·끔, 우선순위, 잎과 뿌리 순서, None 대상, 덮인 요청의 소비, 판정 뒤 비움, 들어가기에서 보낸 event가 다음 판정에 보임 |
-| `StateTreeEvents_Selection*` | 전환의 event를 대상 상태가 씀, 맞지 않으면 대기열, 자식은 대기열만, 여러 event를 차례로 시도, 선행 조건 끈 조상, 되돌린 걷기가 event를 남기지 않음, 유지되는 상태의 새 event와 대상 앞 상태의 옛 event, TryFollowTransitions |
+| `StateTreeEvents_Selection*` | 전환의 event를 대상 상태가 씀, 맞지 않으면 대기열, 자식은 대기열만, 여러 event를 차례로 시도, 선행 조건 끈 조상, 되돌린 걷기가 event를 남기지 않음, 유지되는 상태의 새 event와 대상 앞 상태의 옛 event(소스 안·밖), 새 instance가 옛 event를 보지 않음, TryFollowTransitions와 빠진 상태의 소비, event 없는 요청(완료 전환·문맥 요청) |
 | `StateTreeEvents_Tick*` | OnlyOnEvents task, 앞 task가 보낸 event, 전역 task, `ForEachEvent` 소비 |
-| `StateTreeEvents_Start*` | 사전 없음(`NotReady` — Error 뒤 Failed), Start·Stop이 비움, 콜백 밖 보내기 |
+| `StateTreeEvents_Start*` | 사전 없음(`NotReady` — Error 뒤 Failed), Start·Stop이 비움, Start가 고른 상태의 event가 남음, 콜백 밖 보내기 |
 
 ### 9.10 결정
 

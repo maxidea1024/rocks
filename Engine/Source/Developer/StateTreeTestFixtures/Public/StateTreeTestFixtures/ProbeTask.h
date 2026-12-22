@@ -14,6 +14,8 @@ class StateTreeRuntimeTask;
 
 namespace rocks::state_tree_fixture {
 
+class PropertyRefCallback;
+
 // 실행 시험 task다(Docs/Design/StateTree 4.14절). 콜백마다 log에 기록하고 정한 결과를 돌려준다.
 // instance value는 Tick 수다(기본값부터 센다).
 ROCKS_CLASS()
@@ -39,6 +41,9 @@ public:
     // 실행 노드 동작 마커다(UE bShouldCallTick·bShouldStateChangeOnReselect·
     // bShouldAffectTransitions).
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldCallTick = true;
+    // shouldCallTick이 거짓일 때 event가 있으면 Tick을 부른다(UE bShouldCallTickOnlyOnEvents —
+    // 9.8절).
+    ROCKS_PROPERTY(Edit, Category = "Test") bool shouldCallTickOnlyOnEvents = false;
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldStateChangeOnReselect = true;
     ROCKS_PROPERTY(Edit, Category = "Test") bool shouldAffectTransitions = false;
     // binding 복사 마커다(UE
@@ -85,6 +90,9 @@ public:
     ROCKS_NATIVE() const StateTreeRuntimeTask* const* finishOther = nullptr;
     // 있으면 EnterState에서 이 묶음으로 SetGlobalParameters를 부른다(8.8절).
     ROCKS_NATIVE() const PropertyBag* newGlobalParameters = nullptr;
+    // 있으면 EnterState·Tick·ExitState·TriggerTransitions에서 기록 바로 뒤에 부른다(event 보내기
+    // 시험 — 9.9절).
+    ROCKS_NATIVE() PropertyRefCallback* callback = nullptr;
 };
 
 } // namespace rocks::state_tree_fixture

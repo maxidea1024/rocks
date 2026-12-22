@@ -15,8 +15,8 @@ class StateTreeExecutionContext;
 // 값의 사본이 아니라 소스 자리를 가리키는 노드 instance 멤버다(UE FStateTreePropertyRef·
 // FStateTreeBlueprintPropertyRef — Docs/Design/StateTree 8.7절). 큰 struct를 복사하지 않거나
 // 매개변수에 바로 쓸 때 둔다. 가리킬 수 있는 것은 전역·상태 매개변수의 멤버와, evaluator·전역 task·
-// 상태 task의 BindOutput 멤버(또는 그 노드의 property ref)다. 무엇을 가리킬지는 에셋 binding이
-// 정하고 컴파일이 index를 채운다.
+// 상태 task의 BindOutput 멤버(또는 그 노드의 property ref), 그리고 읽기만 되는 상태·전환 event의
+// 멤버다. 무엇을 가리킬지는 에셋 binding이 정하고 컴파일이 index를 채운다.
 //
 // 사용 예(instance struct 멤버와 노드 콜백):
 //   ROCKS_PROPERTY(Edit, Category = "Parameter")
@@ -30,12 +30,12 @@ class StateTreeExecutionContext;
 //
 // 읽기·쓰기 오류(값은 그대로다 — 예외는 OutOfMemory 줄):
 //   - NotReady: 묶이지 않음, 노드 콜백 밖, 다른 문맥(콜백이 받은 context만 쓴다).
-//   - NotFound: 소스 자리가 지금 없음(그 상태가 활성이 아님), 배열 원소 범위 밖, InstancedStruct에
-//     담긴 형식이 다름.
+//   - NotFound: 소스 자리가 지금 없음(그 상태가 활성이 아니거나 event 없이 들어감), 배열 원소
+//     범위 밖, InstancedStruct에 담긴 형식이 다름.
+//   - Unsupported: event를 가리키는 ref에 TryWrite(event는 보낸 뒤 바뀌지 않는다).
 //   - TypeMismatch: T가 가리키는 값의 형식이 아님(승격·파생을 하지 않는다).
-//   - OutOfMemory: 값 복사의 할당 실패. 매개변수 묶음의 struct 배열만은 길이와 앞 원소가 이미
-//   바뀌어
-//     있을 수 있다(원소마다 옮긴다 — 8.2절).
+//   - OutOfMemory: 값 복사의 할당 실패. 매개변수 묶음의 struct 배열만은 길이와 앞 원소가
+//     이미 바뀌어 있을 수 있다(원소마다 옮긴다 — 8.2절).
 //
 // 다른 template의 instance로 옮기지 않는다(번호는 그 template의 것이다). 형식을 정확히 이 struct로
 // 알아보므로 상속할 수 없다.
@@ -91,8 +91,9 @@ struct ROCKS_STATETREE_API StateTreePropertyRef final {
     }
 
     // 가리키는 값의 주소다. 위 오류이거나 C++ 형식 값의 주소가 없으면 nullptr이다: 매개변수 묶음의
-    // 수·enum·참조 멤버, 묶음의 enum·struct 배열, bit 멤버(TryRead·TryWrite를 쓴다). 주소는 그 노드
-    // 콜백이 끝날 때까지만 쓰고, 다른 자리에 쓰거나 SetGlobalParameters를 부른 뒤에는 다시 얻는다.
+    // 수·enum·참조 멤버, 묶음의 enum·struct 배열, bit 멤버(TryRead·TryWrite를 쓴다),
+    // event(TryRead만 쓴다). 주소는 그 노드 콜백이 끝날 때까지만 쓰고, 다른 자리에 쓰거나
+    // SetGlobalParameters를 부른 뒤에는 다시 얻는다.
     template <class T>
     T* GetMutablePtr(StateTreeExecutionContext& context) const noexcept {
         return static_cast<T*>(Address(context, detail::StateTreePropertyRefTypeOf<T>()));

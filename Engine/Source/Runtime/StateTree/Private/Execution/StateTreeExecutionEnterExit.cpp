@@ -91,7 +91,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
                     LogStateTree,
                     "State Tree ({Asset}) state ({State}) instance data can't be made: {Code}",
                     templ_.AssetName(), StateNameOf(selected.state), ErrorCodeName(made.Error()));
-                frame.activeStates.Pop();
+                PopActiveState();
                 RequestStop(StateTreeRunStatus::Failed);
                 result = StateTreeRunStatus::Failed;
                 break;
@@ -102,7 +102,13 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             reset.ResetStatus();
         }
 
-        const uint32 depth = frame.activeStates.IndexOfReverse(selected.id) + 1;
+        const uint32 activeIndex = frame.activeStates.IndexOfReverse(selected.id);
+        // 9.7절: 유지되는 상태는 새로 고른 event가 있을 때만 바꾼다.
+        if (!sustained || selection.events[index].Get() != nullptr) {
+            frame.stateEvents[activeIndex] = selection.events[index];
+        }
+
+        const uint32 depth = activeIndex + 1;
         transition.currentState = selected.state;
         transition.changeType =
             sustained ? StateTreeStateChangeType::Sustained : StateTreeStateChangeType::Changed;
@@ -117,7 +123,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             // 없는 Exit가 없게 한다. Sustained면 그 event만 빠지고 task 들어가기는 이어 간다(task
             // 짝).
             PopStateSlots(selected.state);
-            frame.activeStates.Pop();
+            PopActiveState();
             result = StateTreeRunStatus::Failed;
             break;
         }
@@ -164,6 +170,8 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
 
     // 옮겨 가지 않은 임시 자리는 쓸 데가 없다(8.6절).
     selectedParameters_.Empty();
+    // Start의 선택은 event를 소비하지 않는다(9.7절). 전환의 선택은 이미 소비했다.
+    droppedEvents_.Empty();
     state_.hasPendingCompletedState = result != StateTreeRunStatus::Running;
     return result;
 }
@@ -240,7 +248,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
 
         if (!common) {
             PopStateSlots(exiting.state);
-            frame.activeStates.Pop();
+            PopActiveState();
         }
 
         if (common && exiting.id == selection->target.id) {
@@ -402,6 +410,12 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
 
     frame.activeNodeIndex = StateTreeIndex16{};
     frame.haveEntered = false;
+}
+
+void StateTreeExecutionCore::PopActiveState() noexcept {
+    StateTreeExecutionFrame& frame = state_.frame;
+    frame.activeStates.Pop();
+    frame.stateEvents[frame.activeStates.Num()] = nullptr;
 }
 
 Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& entering) noexcept {

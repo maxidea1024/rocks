@@ -199,6 +199,15 @@ bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId t
         memory = const_cast<void*>(slot->Data());
         return true;
     }
+    case StateTreeDataSourceType::StateEventData:
+    case StateTreeDataSourceType::TransitionEventData: {
+        // 컴파일이 event를 읽기만 하게 한다(출력 binding·property ref 쓰기 거부 — SRD63).
+        const StateTreeEvent* event = handle.source == StateTreeDataSourceType::StateEventData
+                                          ? FindStateEvent(handle.state)
+                                          : transitionEvent_.Get();
+        memory = const_cast<StateTreeEvent*>(event);
+        return event != nullptr;
+    }
     default:
         platform::Fatal("StateTree binding source kind is not supported");
     }

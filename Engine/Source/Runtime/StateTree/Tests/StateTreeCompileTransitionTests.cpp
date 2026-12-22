@@ -343,12 +343,12 @@ TEST(StateTreeCompile_Unsupported) {
         }));
     }
 
-    // trigger OnEvent·OnDelegate와 완료 계열이 아닌 trigger의 지연.
-    for (const Trigger trigger : {Trigger::OnEvent, Trigger::OnDelegate}) {
-        CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
-            return scene.AddTransition(root, scene.Transition(tree, trigger, Type::Succeeded));
-        }));
-    }
+    // trigger OnDelegate와 완료 계열이 아닌 trigger의 지연(섞인 OnEvent는
+    // StateTreeEvents_CompileTriggers).
+    CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
+        return scene.AddTransition(root,
+                                   scene.Transition(tree, Trigger::OnDelegate, Type::Succeeded));
+    }));
 
     CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
         const ObjectHandle delayed = scene.Transition(tree, Trigger::OnTick, Type::Succeeded);
