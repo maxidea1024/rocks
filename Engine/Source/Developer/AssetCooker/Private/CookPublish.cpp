@@ -257,7 +257,7 @@ Result<void> AppendCookedRoot(StringBuilderBase& out, StringView savedDirectory,
 
 CookPublisher::CookPublisher(Allocator& allocator, const CookPublishConfig& config) noexcept
     : allocator_(&allocator), config_(config), root_(allocator), entries_(allocator),
-      artifacts_(allocator), directories_(allocator), diagnostics_(allocator) {
+      artifacts_(allocator), texts_(allocator), directories_(allocator), diagnostics_(allocator) {
 }
 
 // 경고를 남긴다(push의 할당 실패는 그 오류 — 경고를 조용히 잃지 않는다).
@@ -698,6 +698,62 @@ Result<void> CookPublisher::PutArtifact(CookArtifactKind kind, StringView name, 
     return Result<void>::Success();
 }
 
+Result<void> CookPublisher::PutText(StringView culture, Span<const uint8> bytes) noexcept {
+    if (!begun_ || finished_ || bytes.IsEmpty() || bytes.Size() > CookedTextMaxBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const CookedManifestText& known : texts_) {
+        if (known.culture.View() == culture) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    CookedManifestText row(*allocator_);
+    row.bytes = bytes.Size();
+    row.hash = ContentHasher::Hash(bytes);
+    if (auto assigned = row.culture.TryAssign(culture); !assigned) {
+        return assigned;
+    }
+
+    PathBuilder relative(*allocator_);
+    if (auto built = AppendCookedTextPath(relative, row); !built) {
+        return built;
+    }
+
+    if (auto reserved = texts_.TryReserve(texts_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    // 폴더는 문구가 있는 쿠킹만 만든다. 새로 만들면 그 이름이 쿠킹 루트에 남도록 루트도 동기화한다.
+    PathBuilder directory(*allocator_);
+    const StringView pieces[] = {root_.View(), "/", CookedTextDirectoryName};
+    if (auto built = AppendAll(directory, pieces); !built) {
+        return built;
+    }
+
+    bool exists = false;
+    if (auto checked = config_.files->DirectoryExists(directory.View().Data(),
+                                                      directory.View().ByteCount(), exists);
+        !checked) {
+        return Result<void>::Failure(FileErrorCode(checked));
+    }
+
+    if (!exists) {
+        if (auto remembered = RememberDirectory(root_.View()); !remembered) {
+            return remembered;
+        }
+    }
+
+    if (auto put = PutFile(relative.View(), bytes, row.hash, {}); !put) {
+        return put;
+    }
+
+    // 예약했다.
+    (void)texts_.TryPushBack(Move(row));
+    return Result<void>::Success();
+}
+
 Result<void> CookPublisher::ReuseArtifact(const CookedManifestArtifact& artifact) noexcept {
     if (!begun_ || finished_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -812,9 +868,24 @@ Result<void> CookPublisher::RemoveFiles(const CookedManifest& manifest) noexcept
     platform::FileSystem& files = *config_.files;
     // 새 매니페스트가 가리키는 파일 경로(쿠킹 루트 기준) 목록이다(정렬 — 이진 탐색).
     Array<String> referenced(*allocator_);
-    if (auto reserved = referenced.TryReserve(manifest.entries.Size() + manifest.artifacts.Size());
+    if (auto reserved = referenced.TryReserve(manifest.entries.Size() + manifest.artifacts.Size() +
+                                              manifest.texts.Size());
         !reserved) {
         return reserved;
+    }
+
+    for (const CookedManifestText& text : manifest.texts) {
+        PathBuilder path(*allocator_);
+        if (auto built = AppendCookedTextPath(path, text); !built) {
+            return built;
+        }
+
+        String copy(*allocator_);
+        if (auto assigned = copy.TryAssign(path.View()); !assigned) {
+            return assigned;
+        }
+
+        (void)referenced.TryPushBack(Move(copy));
     }
 
     for (const CookedManifestArtifact& artifact : manifest.artifacts) {
@@ -967,6 +1038,64 @@ Result<void> CookPublisher::RemoveFiles(const CookedManifest& manifest) noexcept
         }
     }
 
+    return RemoveTextFiles(referenced.View());
+}
+
+Result<void> CookPublisher::RemoveTextFiles(Span<const String> referenced) noexcept {
+    platform::FileSystem& files = *config_.files;
+    PathBuilder texts(*allocator_);
+    const StringView textPieces[] = {root_.View(), "/", CookedTextDirectoryName};
+    if (auto built = AppendAll(texts, textPieces); !built) {
+        return built;
+    }
+
+    // 문구를 한 번도 싣지 않은 쿠킹 루트에는 폴더가 없다.
+    bool exists = false;
+    if (auto checked = files.DirectoryExists(texts.View().Data(), texts.View().ByteCount(), exists);
+        !checked) {
+        return Result<void>::Failure(FileErrorCode(checked));
+    }
+
+    if (!exists) {
+        return Result<void>::Success();
+    }
+
+    Listing listing(*allocator_);
+    if (auto listed = List(files, texts.View(), listing); !listed) {
+        return listed;
+    }
+
+    for (const String& name : listing.files) {
+        // 쿠커가 만드는 파일은 `.textcat`뿐이다(LZ5b2c1의 고정 이름 `<언어>.textcat`도). 그 밖의
+        // 파일은 건드리지 않는다.
+        if (!name.View().EndsWith(CookedTextExtension)) {
+            continue;
+        }
+
+        PathBuilder relative(*allocator_);
+        const StringView relativePieces[] = {CookedTextDirectoryName, "/", name.View()};
+        if (auto built = AppendAll(relative, relativePieces); !built) {
+            return built;
+        }
+
+        if (algo::BinarySearch(referenced, relative.View(), PathOrder{}) != algo::NotFound) {
+            continue;
+        }
+
+        PathBuilder full(*allocator_);
+        const StringView fullPieces[] = {texts.View(), "/", name.View()};
+        if (auto built = AppendAll(full, fullPieces); !built) {
+            return built;
+        }
+
+        if (auto removed = files.Delete(full.View().Data(), full.View().ByteCount()); !removed) {
+            if (auto warned = Warn(AssetDiagnosticCode::None, {}, FileErrorCode(removed));
+                !warned) {
+                return warned;
+            }
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -1013,6 +1142,13 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
     artifacts_ = Array<CookedManifestArtifact>(*allocator_);
     // 정렬은 늘 한다(같은 키 두 번은 writer 검증 ArtifactOrder가 거부한다 — sink가 먼저 막는다).
     algo::Sort(manifest.artifacts.View(), CookedArtifactLess);
+    // 문구 행은 부분 쿠킹에서도 이번 것만 쓴다(merge의 행을 이어받지 않는다 — PutText).
+    manifest.texts = Move(texts_);
+    texts_ = Array<CookedManifestText>(*allocator_);
+    algo::Sort(manifest.texts.View(),
+               [](const CookedManifestText& left, const CookedManifestText& right) noexcept {
+                   return StringView::CompareBytes(left.culture.View(), right.culture.View()) < 0;
+               });
 
     if (auto reserved = manifest.entries.TryReserve(entries_.Size() +
                                                     (merge != nullptr ? merge->entries.Size() : 0));

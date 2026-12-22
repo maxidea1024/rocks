@@ -1786,6 +1786,7 @@ TEST(CookedManifest_TableTruncation) {
         {F::ShaderFormat, VulkanFormats * FormatBytes - VulkanFormats * LengthBytes, 1},
         {F::ArtifactCount, CountBytes, Head},
         {F::LocalizedVariantCount, CountBytes, Head},
+        {F::TextCount, CountBytes, Head},
     };
     CHECK(check(backendBytes, backendRanges));
 
@@ -1807,6 +1808,7 @@ TEST(CookedManifest_TableTruncation) {
         {F::ArtifactHash, DigestBytes, 2},
         {F::ArtifactCookKey, DigestBytes, 2},
         {F::LocalizedVariantCount, CountBytes, Head},
+        {F::TextCount, CountBytes, Head},
     };
     CHECK(check(artifactBytes, artifactRanges));
 
@@ -1826,6 +1828,7 @@ TEST(CookedManifest_TableTruncation) {
         {F::LocalizedVariantSource, GuidBytes, 1},
         {F::LocalizedVariantCulture, LengthBytes + 5, 1},
         {F::LocalizedVariantTarget, GuidBytes, 1},
+        {F::TextCount, CountBytes, Head},
     };
     CHECK(check(variantBytes, variantRanges));
 }

@@ -887,6 +887,12 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
 
     // 오류 진단이 하나라도 있으면 게시하지 않는다(10절).
     if (!result.HasErrors()) {
+        for (const CookTextFile& text : request.texts) {
+            if (auto put = publisher.PutText(text.culture, text.bytes); !put) {
+                return put;
+            }
+        }
+
         if (auto finished =
                 publisher.Finish(result.partial ? previous : nullptr, targets.removed.View());
             !finished) {

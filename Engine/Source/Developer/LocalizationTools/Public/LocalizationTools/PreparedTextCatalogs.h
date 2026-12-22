@@ -12,7 +12,9 @@ namespace rocks {
 struct PreparedTextCatalog {
     ROCKS_LOCALIZATIONTOOLS_API PreparedTextCatalog() noexcept;
 
-    // 파일 이름이다(`<언어>.textcat`).
+    // 언어다(정규화한 태그 — 원문 언어는 "en").
+    String culture;
+    // WriteTextCatalogs가 쓰는 파일 이름이다(`<언어>.textcat`).
     String name;
     // 파일 내용이다(WriteCatalogBinary).
     Array<uint8> bytes;

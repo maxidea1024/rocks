@@ -35,7 +35,11 @@ constexpr usize MinArtifactBytes =
     sizeof(uint8) + 2 * LengthPrefixBytes + sizeof(uint64) + 2 * DigestBytes;
 // v9 언어별 에셋 판 짝 하나의 최소 byte다(source·variant Guid + culture 길이 칸).
 constexpr usize MinLocalizedVariantBytes = 2 * GuidBytes + LengthPrefixBytes;
-// artifact 경로의 SHA-256 hex 앞 글자 수다(패키지 경로와 같다 — AS 4.2절).
+// v10 문구 행 하나의 최소 byte다(culture 길이 칸 + bytes + hash).
+constexpr usize MinTextBytes = LengthPrefixBytes + sizeof(uint64) + DigestBytes;
+// 문구 행에만 쓸 수 있는 원문 언어 태그다(에셋 판 짝에는 원문 언어 행이 없다).
+constexpr StringView TextSourceCulture = "en";
+// artifact·문구 파일 경로의 해시 hex 앞 글자 수다(패키지 경로와 같다 — AS 4.2절).
 constexpr usize ArtifactHashChars = 16;
 // 비교 키·식별자 문자열 builder의 내장 용량이다. 키 길이는 경로 상한까지 다양하므로 작게 두고
 // allocator로 자라게 한다(할당 실패는 그 오류로 돌려준다).
@@ -317,6 +321,38 @@ Result<void> ValidateLocalizedVariants(const CookedManifest& manifest, Allocator
     return Result<void>::Success();
 }
 
+// 문구 행의 언어 이름 규칙이다: 정규화한 번역 언어 또는 원문 언어 표기 그대로("en").
+bool IsCookedTextCulture(StringView culture) noexcept {
+    return culture == TextSourceCulture ||
+           CheckLocalizedAssetCulture(culture) == LocalizedCultureFolder::Valid;
+}
+
+// v10 쿠킹한 문구 파일 테이블의 규칙이다(Docs/Design/Localization 7.6절 "LZ5b2c3 구현 규칙"):
+// 행마다 언어 → 크기 → 앞 행보다 큼(byte 순 — 중복 없음) 차례로 본다.
+Result<void> ValidateTexts(const CookedManifest& manifest, AssetDiagnostic* failure) noexcept {
+    const Array<CookedManifestText>& rows = manifest.texts;
+    if (rows.Size() > CookedManifestMaxTexts) {
+        return ManifestCorrupt<void>(failure, Field::TextCount, CookedManifestNoEntry);
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const CookedManifestText& row = rows[index];
+        if (!IsCookedTextCulture(row.culture.View())) {
+            return ManifestCorrupt<void>(failure, Field::TextCulture, index);
+        }
+
+        if (row.bytes == 0 || row.bytes > CookedTextMaxBytes) {
+            return ManifestCorrupt<void>(failure, Field::TextBytes, index);
+        }
+
+        if (index > 0 && !ByteLess(rows[index - 1].culture.View(), row.culture.View())) {
+            return ManifestCorrupt<void>(failure, Field::TextOrder, index);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 경로 힌트(AS 4.2절)를 검사하고, 받으면 caseless 키를 key 뒤에 붙인다. 규칙 위반은
 // InvalidArgument, scratch·key 할당 실패는 그 오류다.
 Result<void> CheckPathHint(StringView path, Allocator& scratch, StringBuilderBase& key) noexcept {
@@ -518,6 +554,21 @@ bool CookedArtifactLess(const CookedManifestArtifact& left,
                         const CookedManifestArtifact& right) noexcept {
     return CompareArtifactKey(left.kind, left.name.View(), left.formatId.View(), right.kind,
                               right.name.View(), right.formatId.View()) < 0;
+}
+
+const CookedManifestText* CookedManifest::FindText(StringView culture) const noexcept {
+    usize low = 0;
+    usize high = texts.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (ByteLess(texts[middle].culture.View(), culture)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < texts.Size() && texts[low].culture.View() == culture ? &texts[low] : nullptr;
 }
 
 const CookedManifestArtifact* CookedManifest::FindArtifact(CookArtifactKind kind, StringView name,
@@ -771,7 +822,11 @@ Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& sc
         return artifacts;
     }
 
-    return ValidateLocalizedVariants(manifest, scratch, failure);
+    if (auto variants = ValidateLocalizedVariants(manifest, scratch, failure); !variants) {
+        return variants;
+    }
+
+    return ValidateTexts(manifest, failure);
 }
 
 } // namespace
@@ -897,6 +952,15 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
         step(writer.WriteGuid(row.source.value));
         step(writer.WriteString(row.culture.View()));
         step(writer.WriteGuid(row.variant.value));
+    }
+
+    // v10 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a)이다.
+    step(writer.WriteU32(static_cast<uint32>(manifest.texts.Size())));
+    for (usize index = 0; error == ErrorCode::None && index < manifest.texts.Size(); ++index) {
+        const CookedManifestText& row = manifest.texts[index];
+        step(writer.WriteString(row.culture.View()));
+        step(writer.WriteU64(row.bytes));
+        step(writer.WriteRaw(Span<const uint8>(row.hash.bytes, DigestBytes)));
     }
 
     // CRC32 자리를 같이 써 두고 다 쓴 뒤 채운다(AS 10.1절 1 — 앞의 모든 byte).
@@ -1296,6 +1360,41 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
         row.variant = AssetId{variant.Value()};
     }
 
+    // v10 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a): 짝 테이블처럼 개수를 상한과 남은
+    // byte로 먼저 묶고, 칸 규칙은 ValidateCookedManifest가 본다.
+    auto textCount = in.ReadU32();
+    if (!textCount || textCount.Value() > CookedManifestMaxTexts ||
+        textCount.Value() > in.Remaining() / MinTextBytes) {
+        return ManifestCorrupt<Out>(failure, Field::TextCount, CookedManifestNoEntry);
+    }
+
+    if (auto reserved = manifest.texts.TryReserve(textCount.Value()); !reserved) {
+        return ManifestResource<Out>(failure, reserved.Error());
+    }
+
+    for (uint32 index = 0; index < textCount.Value(); ++index) {
+        // 행 수만큼 예약했다(빈 culture 추가는 할당하지 않는다).
+        CookedManifestText& row = *manifest.texts.TryEmplaceBack(allocator).Value();
+        auto culture = in.ReadStringView();
+        if (!culture) {
+            return ManifestCorrupt<Out>(failure, Field::TextCulture, index);
+        }
+
+        if (auto assigned = row.culture.TryAssign(culture.Value()); !assigned) {
+            return ManifestResource<Out>(failure, assigned.Error(), index);
+        }
+
+        auto bytesField = in.ReadU64();
+        if (!bytesField) {
+            return ManifestCorrupt<Out>(failure, Field::TextBytes, index);
+        }
+
+        row.bytes = bytesField.Value();
+        if (!readDigest(row.hash)) {
+            return ManifestCorrupt<Out>(failure, Field::TextHash, index);
+        }
+    }
+
     if (!in.AtEnd()) {
         return ManifestCorrupt<Out>(failure, Field::File, CookedManifestNoEntry);
     }
@@ -1550,6 +1649,33 @@ Result<void> CheckCookedArtifactFile(const CookedManifestArtifact& artifact, Spa
 
     if (!SameDigest(ContentHasher::Hash(file), artifact.hash)) {
         return ManifestCorrupt<void>(failure, Field::ArtifactHash, CookedManifestNoEntry);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AppendCookedTextPath(StringBuilderBase& out, const CookedManifestText& text) noexcept {
+    // Localization/<언어>-<h>.textcat — h = 해시 앞 16자. 언어 칸이 경로 조각이라 먼저 본다(out은
+    // 그대로).
+    if (!IsCookedTextCulture(text.culture.View())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    char hex[ContentHash::HexBytes + 1];
+    text.hash.ToHex(hex);
+    return out.TryAppendFormat("{}/{}-{}{}", CookedTextDirectoryName, text.culture.View(),
+                               StringView(hex, ArtifactHashChars), CookedTextExtension);
+}
+
+Result<void> CheckCookedTextFile(const CookedManifestText& text, Span<const uint8> file,
+                                 AssetDiagnostic* failure) noexcept {
+    // 크기를 먼저 본다(CheckCookedArtifactFile과 같은 순서 — 길이가 다르면 해시하지 않는다).
+    if (file.Size() != text.bytes) {
+        return ManifestCorrupt<void>(failure, Field::TextBytes, CookedManifestNoEntry);
+    }
+
+    if (!SameDigest(ContentHasher::Hash(file), text.hash)) {
+        return ManifestCorrupt<void>(failure, Field::TextHash, CookedManifestNoEntry);
     }
 
     return Result<void>::Success();

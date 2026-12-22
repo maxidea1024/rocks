@@ -32,7 +32,8 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 // 5: 항목의 선택 sidecar 크기·SHA-256(AS 21.1 4 — 선택 payload).
 // 8: 헤더의 프로젝트 셰이더 설정 비트(Renderer 32.4절 RS9a2 — CookedManifestShaderSetting*).
 // 9: 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a — CookedManifest::localizedVariants).
-inline constexpr uint32 CookedManifestFormatVersion = 9;
+// 10: 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a — CookedManifest::texts).
+inline constexpr uint32 CookedManifestFormatVersion = 10;
 
 // 파일 byte 상한이다.
 inline constexpr uint64 CookedManifestMaxFileBytes = uint64{1} * 1024 * 1024 * 1024;
@@ -42,6 +43,13 @@ inline constexpr uint32 CookedManifestMaxEntries = uint32{1} << 20;
 
 // v9 언어별 에셋 판 짝 테이블의 행 수 상한이다(판도 항목이므로 항목 수 상한과 같다).
 inline constexpr uint32 CookedManifestMaxLocalizedVariants = CookedManifestMaxEntries;
+
+// v10 쿠킹한 문구 파일 테이블의 행 수(언어 수) 상한과 파일 하나의 byte 상한이다.
+inline constexpr uint32 CookedManifestMaxTexts = 1024;
+inline constexpr uint64 CookedTextMaxBytes = uint64{512} * 1024 * 1024;
+
+// 쿠킹 루트 아래 문구 파일 폴더 이름이다(AppendCookedTextPath).
+inline constexpr StringView CookedTextDirectoryName = "Localization";
 
 // 항목당 bundle 수 상한이다.
 inline constexpr uint32 CookedManifestMaxBundles = 256;
@@ -54,6 +62,9 @@ inline constexpr uint32 CookedManifestMaxDependencies = 65536;
 
 // 경로 힌트(논리 경로 — AS 4.2절) byte 상한이다.
 inline constexpr uint32 CookedManifestMaxPathBytes = 256;
+
+// 쿠킹한 문구 파일의 확장자다(TextCatalog CookedTextCatalogExtension과 같다).
+inline constexpr StringView CookedTextExtension = ".textcat";
 
 // v2 backend 표 상한이다(Docs/Design/AssetSystem 10.3절 4항 — A4f1의 TargetProfile 구조 검증이 같은
 // 상수를 쓴다, 통과한 프로필은 늘 쓸 수 있는 매니페스트를 만든다).
@@ -170,7 +181,15 @@ enum class CookedManifestField : uint32 {
     LocalizedVariantCulture,
     LocalizedVariantSource,
     LocalizedVariantTarget,
-    LocalizedVariantType
+    LocalizedVariantType,
+    // v10 쿠킹한 문구 파일 테이블(Localization 7.6절 LZ5b2c3a — detail = 행 번호, 개수와 파일
+    // 대조(CheckCookedTextFile)는 CookedManifestNoEntry)이다: 개수, 언어 태그, 크기, 해시(reader
+    // 잘림·파일 대조), 정렬·중복.
+    TextCount,
+    TextCulture,
+    TextBytes,
+    TextHash,
+    TextOrder
 };
 
 // 헤더 칸 진단의 detail 값이다(항목 번호가 없다).
@@ -305,6 +324,30 @@ struct CookedManifestLocalizedVariant {
     AssetId variant{};
 };
 
+// 쿠킹한 문구 파일(`.textcat`) 하나다(v10 — Docs/Design/Localization 7.6절 "LZ5b2c3 구현 규칙").
+// 경로는 칸이 아니라 AppendCookedTextPath로 계산한다(내용 주소). 읽는 쪽은 연 byte를
+// CheckCookedTextFile로 대조한 뒤 같은 byte를 쓴다.
+//
+// 사용 예(쿠커):
+//   CookedManifestText row(allocator);
+//   row.bytes = file.Size();
+//   row.hash = ContentHasher::Hash(file);
+//   if (auto named = row.culture.TryAssign("ko"); !named) { ... }
+struct CookedManifestText {
+    explicit CookedManifestText(Allocator& allocator) noexcept : culture(allocator) {
+    }
+
+    CookedManifestText(CookedManifestText&&) noexcept = default;
+    CookedManifestText& operator=(CookedManifestText&&) noexcept = default;
+    CookedManifestText(const CookedManifestText&) = delete;
+    CookedManifestText& operator=(const CookedManifestText&) = delete;
+
+    // 정규화한 언어 태그다(원문 언어 "en" 포함 — pseudo·모르는 언어가 아니다, 예 "ko", "pt-BR").
+    String culture;
+    uint64 bytes = 0;
+    ContentHash hash{};
+};
+
 // artifact 표의 정렬 순서다: kind 값 → 이름 byte 순 → formatId byte 순(검증·FindArtifact·쿠커
 // 병합이 같은 함수를 쓴다).
 ROCKS_ASSETRUNTIME_API bool CookedArtifactLess(const CookedManifestArtifact& left,
@@ -315,7 +358,7 @@ ROCKS_ASSETRUNTIME_API bool CookedArtifactLess(const CookedManifestArtifact& lef
 struct ROCKS_ASSETRUNTIME_API CookedManifest {
     explicit CookedManifest(Allocator& allocator) noexcept
         : profileId(allocator), backends(allocator), entries(allocator), artifacts(allocator),
-          localizedVariants(allocator) {
+          localizedVariants(allocator), texts(allocator) {
     }
 
     CookedManifest(CookedManifest&&) noexcept = default;
@@ -340,6 +383,9 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     // v9 언어별 에셋 판 짝 테이블이다((source GuidLess, culture byte) 엄격 오름차순 — 판이 없으면
     // 비어 있다).
     Array<CookedManifestLocalizedVariant> localizedVariants;
+    // v10 쿠킹한 문구 파일 테이블이다(culture byte 엄격 오름차순). 문구를 넘기지 않은 쿠킹이면 비어
+    // 있다 — 원문 언어 행이 있는지는 읽는 쪽이 본다.
+    Array<CookedManifestText> texts;
 
     // asset의 항목이다(이진 탐색 — entries가 정렬되어 있어야 한다). 없으면 null이다. 반환 포인터는
     // entries가 바뀌기 전까지 유효하다.
@@ -362,6 +408,11 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     //       CookArtifactKind::ShaderLibrary, CookedArtifactEngineName, "D3D12_SM6");
     const CookedManifestArtifact* FindArtifact(CookArtifactKind kind, StringView name,
                                                StringView formatId) const noexcept;
+
+    // culture(정규화한 태그)의 문구 행이다(이진 탐색 — texts가 정렬되어 있어야 한다). 없으면
+    // null이다. 언어 사슬은 보지 않는다. 반환 포인터는 texts가 바뀌기 전까지 유효하다. 예:
+    //   const CookedManifestText* source = manifest.FindText("en");
+    const CookedManifestText* FindText(StringView culture) const noexcept;
 };
 
 // 항목 from을 out으로 깊은 복사한다(경로 힌트·bundle·의존 — out이 만들어질 때 받은 allocator를
@@ -378,8 +429,8 @@ ROCKS_ASSETRUNTIME_API bool SameCookedManifestEntry(const CookedManifestEntry& l
                                                     const CookedManifestEntry& right) noexcept;
 
 // 모델을 AS 10.1절·10.3절 4항 규칙(헤더 → backend 표 → 항목 칸 → 항목 사이 → artifact 표 → 판
-// 짝 테이블 — Localization 6.5절 LZ5d2a)으로 검증한다. scratch는 경로 힌트·bundle 비교 키와 판 짝
-// variant 정렬의 임시 저장소다(반환 전에 돌려준다).
+// 짝 테이블 — Localization 6.5절 LZ5d2a → 문구 테이블 — 7.6절 LZ5b2c3a)으로 검증한다. scratch는
+// 경로 힌트·bundle 비교 키와 판 짝 variant 정렬의 임시 저장소다(반환 전에 돌려준다).
 //
 // 오류: 위반은 CorruptPackage / InvalidArgument(section = CookedManifestField, detail = 항목·
 // artifact·판 짝 행 번호 또는 CookedManifestNoEntry, asset·related), scratch 할당 실패는 진단
@@ -505,5 +556,24 @@ AppendCookedArtifactPath(StringBuilderBase& out, const CookedManifestArtifact& a
 ROCKS_ASSETRUNTIME_API Result<void>
 CheckCookedArtifactFile(const CookedManifestArtifact& artifact, Span<const uint8> file,
                         AssetDiagnostic* failure = nullptr) noexcept;
+
+// 쿠킹 루트 기준 문구 파일 경로(`Localization/<언어>-<hash 앞 16 hex>.textcat` — Localization 7.6절
+// "LZ5b2c3 구현 규칙")를 out 뒤에 붙인다. culture 칸 규칙을 다시 본다(경로 조각이라 검증하지 않은
+// 행도 쿠킹 루트 밖을 가리키지 못한다).
+//
+// 오류: culture 칸 규칙 위반 InvalidArgument(out은 그대로), out의 할당 실패는 그 오류다(out 길이는
+// 그대로가 아닐 수 있다 — 호출자가 버린다).
+ROCKS_ASSETRUNTIME_API Result<void> AppendCookedTextPath(StringBuilderBase& out,
+                                                         const CookedManifestText& text) noexcept;
+
+// 연 문구 파일을 행과 대조한다: 길이 = bytes(TextBytes)를 먼저, 그다음 해시 = hash(TextHash)를
+// 본다. 맞으면 file을 그대로 CatalogSnapshot::FromBinary에 준다(다시 읽지 않는다 — 대조한 byte와
+// 쓰는 byte가 같아야 한다).
+//
+// 오류: 다르면 CorruptPackage / CorruptData(section = 그 칸, detail = CookedManifestNoEntry,
+// asset null)다.
+ROCKS_ASSETRUNTIME_API Result<void>
+CheckCookedTextFile(const CookedManifestText& text, Span<const uint8> file,
+                    AssetDiagnostic* failure = nullptr) noexcept;
 
 } // namespace rocks

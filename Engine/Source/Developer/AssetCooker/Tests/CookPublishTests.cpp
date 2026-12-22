@@ -189,6 +189,13 @@ struct PublishScene {
         return Relative(path.View());
     }
 
+    // 매니페스트 행 text의 파일 이름이다.
+    String TextName(const CookedManifestText& text) noexcept {
+        StringBuilder<256> path(env.allocator);
+        CHECK(AppendCookedTextPath(path, text));
+        return Relative(path.View());
+    }
+
     String OptionalName(const FakePackage& package) noexcept {
         StringBuilder<256> path(env.allocator);
         CHECK(AppendCookedOptionalSidecarPath(path, package.asset, package.optionalHash));
@@ -342,6 +349,122 @@ TEST(CookPublish_FullCookAndCleanup) {
     for (usize index = 0; index < scene.files.NodeCount(); ++index) {
         CHECK(!scene.files.NodeName(index).EndsWith(".tmp", StringComparison::CaseSensitive));
     }
+}
+
+// 문구 파일(Docs/Design/Localization 7.6절 "LZ5b2c3 구현 규칙"): 내용 주소 이름으로 두고 매니페스트
+// 행은 언어 순이다. 문구 없는 쿠킹은 폴더를 만들지 않는다. 전체 쿠킹은 가리키지 않는 `.textcat`(옛
+// 고정 이름도)만 지우고, 부분 쿠킹은 지난 행을 이어받지 않으며 파일을 지우지 않는다. 끝내지 않은
+// 게시는 지난 매니페스트와 파일을 그대로 둔다.
+TEST(CookPublish_Texts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-texts");
+    REQUIRE(scene.ready);
+    const String folder = scene.Relative(CookedTextDirectoryName);
+    FakePackage a(env.allocator, 10, 1, "/Game/A");
+    REQUIRE(a.ready);
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock));
+        REQUIRE(publisher.Put(a.View()) && publisher.Finish(nullptr, {}));
+        CHECK(!scene.files.Has(folder.View()));
+    }
+
+    const uint8 english[] = {1, 2, 3, 4};
+    const uint8 korean[] = {5, 6, 7};
+    const uint8 koreanChanged[] = {5, 6, 8};
+    const uint8 junk[] = {9};
+    const String fixedName = scene.Relative("Localization/en.textcat");
+    const String kept = scene.Relative("Localization/notes.txt");
+    REQUIRE(scene.Place(fixedName.View(), junk) && scene.Place(kept.View(), junk));
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock));
+        REQUIRE(publisher.Put(a.View()));
+        REQUIRE(publisher.PutText("ko", korean) && publisher.PutText("en", english));
+        REQUIRE(publisher.Finish(nullptr, {}));
+        CHECK(publisher.Published() && publisher.Diagnostics().IsEmpty());
+        CHECK(publisher.BytesWritten() == sizeof(english) + sizeof(korean));
+    }
+
+    auto first = scene.Manifest();
+    REQUIRE(first && first.Value().texts.Size() == 2);
+    const CookedManifestText* source = first.Value().FindText("en");
+    const CookedManifestText* translated = first.Value().FindText("ko");
+    REQUIRE(source == &first.Value().texts[0] && translated == &first.Value().texts[1]);
+    CHECK(source->bytes == sizeof(english) && source->hash == ContentHasher::Hash(english));
+    const String sourceName = scene.TextName(*source);
+    const String koreanName = scene.TextName(*translated);
+    CHECK(Same(scene.files.Bytes(sourceName.View()), english) &&
+          Same(scene.files.Bytes(koreanName.View()), korean));
+    CHECK(!scene.files.Has(fixedName.View()) && scene.files.Has(kept.View()));
+
+    // 끝내지 않은 게시다(문구를 두고 Finish하지 않음): 지난 매니페스트와 파일이 그대로다.
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock));
+        REQUIRE(publisher.PutText("ko", koreanChanged));
+    }
+
+    auto unchanged = scene.Manifest();
+    REQUIRE(unchanged && unchanged.Value().texts.Size() == 2);
+    CHECK(unchanged.Value().FindText("ko")->hash == ContentHasher::Hash(korean) &&
+          scene.files.Has(koreanName.View()));
+
+    // 부분 쿠킹이다: en을 주지 않으면 en 행도 없다. 낡은 파일은 남는다.
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock));
+        REQUIRE(publisher.PutText("ko", koreanChanged));
+        REQUIRE(publisher.Finish(&unchanged.Value(), {}));
+        CHECK(publisher.Published());
+    }
+
+    auto partial = scene.Manifest();
+    REQUIRE(partial && partial.Value().texts.Size() == 1 && partial.Value().entries.Size() == 1);
+    const String changedName = scene.TextName(partial.Value().texts[0]);
+    CHECK(changedName.View() != koreanName.View());
+    CHECK(scene.files.Has(changedName.View()) && scene.files.Has(koreanName.View()) &&
+          scene.files.Has(sourceName.View()));
+
+    // 문구 없는 전체 쿠킹은 남은 문구 파일을 모두 지운다.
+    {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock));
+        REQUIRE(publisher.Put(a.View()) && publisher.Finish(nullptr, {}));
+    }
+
+    CHECK(!scene.files.Has(changedName.View()) && !scene.files.Has(koreanName.View()) &&
+          !scene.files.Has(sourceName.View()) && scene.files.Has(kept.View()));
+}
+
+// PutText의 거부: Begin 전·Finish 뒤, 빈 byte, 언어 규칙 위반(쿠킹 루트 밖을 가리키는 이름 포함),
+// 같은 언어 두 번이다. 거부한 호출은 행도 파일도 남기지 않는다.
+TEST(CookPublish_TextRejects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-text-rejects");
+    REQUIRE(scene.ready);
+    const uint8 bytes[] = {1, 2, 3};
+    const uint8 other[] = {4, 5, 6};
+    CookPublisher publisher(env.allocator, scene.Config());
+    CHECK(publisher.PutText("en", bytes).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(publisher.Begin(scene.lock));
+    CHECK(publisher.PutText("en", {}).Error() == ErrorCode::InvalidArgument);
+    for (const StringView bad :
+         {StringView(""), StringView("EN"), StringView("ko_KR"), StringView("en-XA"),
+          StringView("../../en"), StringView("not a tag")}) {
+        CHECK(publisher.PutText(bad, bytes).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(!scene.files.Has(scene.Relative(CookedTextDirectoryName).View()));
+    REQUIRE(publisher.PutText("en", bytes));
+    CHECK(publisher.PutText("en", other).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(publisher.Finish(nullptr, {}));
+    CHECK(publisher.PutText("ko", bytes).Error() == ErrorCode::InvalidArgument);
+    auto manifest = scene.Manifest();
+    REQUIRE(manifest && manifest.Value().texts.Size() == 1);
+    CHECK(manifest.Value().texts[0].hash == ContentHasher::Hash(bytes));
 }
 
 // 첫 쿠킹(쿠킹 루트까지 없음): 새로 만든 디렉터리의 부모(프로젝트 루트·Saved·Saved/Cooked·쿠킹

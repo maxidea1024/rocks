@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookArtifacts.h>
 #include <AssetCooker/CookPublish.h>
+#include <AssetCooker/CookTextFile.h>
 #include <Meta/Annotations.h>
 
 // 쿠킹 전체 흐름과 보고서다(Docs/Design/AssetSystem 10.2절 결정 11, "A4d 구현 세부" — A4d2).
@@ -94,8 +95,8 @@ struct CookReport {
     ROCKS_PROPERTY() uint32 targets = 0;
     ROCKS_PROPERTY() uint32 cooked = 0;
     ROCKS_PROPERTY() uint32 reused = 0;
-    // 이번 실행이 새로 쓴 패키지·artifact byte다(게시 여부와 무관 — 게시하지 않은 실행의 파일은
-    // 다음 전체 쿠킹이 지운다).
+    // 이번 실행이 새로 쓴 패키지·artifact·문구 byte다(게시 여부와 무관 — 게시하지 않은 실행의
+    // 파일은 다음 전체 쿠킹이 지운다).
     ROCKS_PROPERTY() uint64 bytesWritten = 0;
     ROCKS_PROPERTY() Array<CookReportDiagnostic> diagnostics;
     ROCKS_PROPERTY() Array<CookReportArtifact> artifacts;
@@ -145,6 +146,11 @@ struct CookProjectRequest {
     // 비에셋 산출물 단계 표다(null이면 빈 표 — asset-cook은 CookArtifactStages()). 셰이더 있는
     // 프로필인데 ShaderLibrary 단계가 없으면 오류 진단 UnsupportedCapability다(10.3.1절 A4f3 3번).
     CookArtifactStageTable* stages = nullptr;
+    // 에셋과 함께 게시할 문구 파일이다(언어마다 하나 — Docs/Design/Localization 7.6절 "LZ5b2c3 구현
+    // 규칙"). 오류 진단이 없을 때 매니페스트 교체 전에 쓴다. 쓰지 못하면 게시하지 않는다. 부분
+    // 쿠킹도 모든 언어를 준다(지난 매니페스트의 문구 행을 이어받지 않는다). 비면 문구 없는
+    // 매니페스트다. 규칙과 오류는 CookPublisher::PutText와 같다.
+    Span<const CookTextFile> texts{};
 };
 
 // 이번 쿠킹의 artifact 한 줄이다(보고서 artifacts).
