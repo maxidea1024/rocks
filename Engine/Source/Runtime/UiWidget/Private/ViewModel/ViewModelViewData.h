@@ -2,6 +2,7 @@
 
 #include "../Core/WidgetPropertyAccess.h"
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Text/String.h>
 #include <UiWidget/ViewModel/ViewModelBinding.h>
 #include <UiWidget/ViewModel/ViewModelBindingMode.h>
@@ -31,6 +32,15 @@ struct CompiledViewModelDefinition {
     TypeId resolver{};
 };
 
+// 칸 넷짜리 struct(LinearColor·Vec4) 결합의 읽기·쓰기다(Docs/Design/UiToolkit/53-Ut6Completion/
+// 53.07-Uh3Design.ko.md 53.7.5절 6항 c). components는 소스 struct의 칸 id(색 r·g·b·a, 여백
+// x·y·z·w), write는 대상 위젯의 setter다(null이면 struct 결합이 아니다).
+struct CompiledViewModelVector {
+    Guid components[4] = {};
+    Result<void> (*write)(ObjectRegistry& objects, ObjectHandle target,
+                          Vec4 value) noexcept = nullptr;
+};
+
 // Compile한 결합 하나다. source는 kind가 Definition이면 정의 번호, Widget이면 노드 칸 번호다(Self는
 // 쓰지 않는다). target은 노드 칸 번호다. forward는 대상 setter(OneWayToSource는 비어 있다),
 // reverse는 위젯 소스의 TwoWay·OneWayToSource 역방향 setter다(모델 소스는 reverse 없이 경로 쓰기 —
@@ -58,6 +68,8 @@ struct CompiledViewModelBinding {
     // 목록 items 대상 객체 배열 결합이다(53.7.4절 6항 b·c — forward는 비고, 실행은 소스 배열을
     // 읽어 SetListItems를 부른다).
     bool collection = false;
+    // 칸 넷짜리 struct 결합이다(write가 null이 아니면 — forward는 비고, 실행이 소스를 읽어 쓴다).
+    CompiledViewModelVector vector{};
 };
 
 // 목록 노드 하나의 items 결합 원소 클래스다(53.7.4절 6항 b·d). node는 template 노드 번호, types는
