@@ -18,6 +18,7 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
+#include <WorldIntegration/Materials/RuntimeMaterialScene.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
@@ -93,6 +94,11 @@ public:
     // 뗀다. 이미 등록된 모든 컴포넌트의 Render 상태를 다시 만들게 표시한다. 오류(연결은 붙지
     // 않는다): 할당 실패, 연결의 AddWorld 오류.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
+
+    // 붙어 있는 연결이다(없으면 null).
+    const RenderSceneConnection* Connection() const noexcept {
+        return connection_;
+    }
 
     // 이 World의 런타임 머티리얼 값이다(지형 14.4.1절 TNR1c1 — 연결이 없어도 쓴다).
     RuntimeMaterialStore& RuntimeMaterials() noexcept {
@@ -178,10 +184,10 @@ public:
     void MarkLightValuesDirty(SlotHandle light) noexcept override;
 
     // --- 지형(RenderTerrainScene — 지형 component가 부른다, Renderer 45.2.1절 TNR1) ---
-    // 머티리얼은 에셋만 받는다(렌더 머티리얼 캐시 키 — 하위 객체·동적 instance는 TNR1c). 머티리얼이
-    // 모두 정해진 프레임(Ready, 실패는 null로 바꾸고 Warning)에 추가·교체를 싣는다. 값 교체 전에
-    // 렌더러가 가진 옛 머티리얼은 교체 packet이 받아들여진 뒤 놓고, 놓은 텍스처는 다음에 받아들여진
-    // packet 뒤 lane에서 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 렌더러에 간다).
+    // 머티리얼은 에셋이나 런타임 머티리얼이다(지형 14.4.2절 TNR1c2). 머티리얼이 모두 정해진
+    // 프레임(Ready, 실패는 null로 바꾸고 Warning)에 추가·교체를 싣는다. 값 교체 전에 렌더러가 가진
+    // 옛 머티리얼은 교체 packet이 받아들여진 뒤 놓고, 놓은 텍스처는 다음에 받아들여진 packet 뒤
+    // lane에서 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 렌더러에 간다).
     uint64 ConnectionSerial() const noexcept override {
         return connection_ != nullptr ? connectionSerial_ : 0;
     }
@@ -193,17 +199,20 @@ public:
                                      uint32 width, uint32 height,
                                      Span<const uint8> pixels) noexcept override;
     Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                    Span<const AssetId> materials,
-                                    AssetId holeMaterial) noexcept override;
+                                    Span<const SceneMaterialRef> materials,
+                                    const SceneMaterialRef& holeMaterial) noexcept override;
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
-                                 Span<const AssetId> materials,
-                                 AssetId holeMaterial) noexcept override;
+                                 Span<const SceneMaterialRef> materials,
+                                 const SceneMaterialRef& holeMaterial) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
     uint32 LiveTerrainTextures() const noexcept {
         return static_cast<uint32>(terrainTextures_.Count());
     }
+
+    // AddTexture가 돌려준 handle의 lane 텍스처다(놓았거나 모르는 handle이면 비어 있다).
+    Optional<render::RenderHandle> FindTerrainTexture(SlotHandle texture) const noexcept;
 
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
@@ -278,9 +287,9 @@ private:
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
-        // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
+        // section 순 머티리얼과 렌더 id다(정해지면 채운다).
         bool materialsUsed = false;
-        Array<AssetId> materials;
+        Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
         render::RenderInstanceId instance;
         bool addSent = false;
@@ -413,6 +422,10 @@ private:
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
     void ReleaseUses(Primitive& primitive) noexcept;
+    // World에 꽂은 접점을 모두 뗀다.
+    void ClearWorldScenes(World& world) noexcept;
+    // 로그에 적을 머티리얼 에셋이다(런타임 머티리얼이면 부모).
+    AssetId LoggedMaterialAsset(const SceneMaterialRef& material) const noexcept;
     // Live 프리미티브의 인스턴스를 빼고 자원을 놓은 뒤 대기로 돌린다(skinned LOD 바뀜 — 38.5d절
     // RS12d2).
     void RestartPrimitive(Primitive& primitive) noexcept;
@@ -451,21 +464,21 @@ private:
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
-        // 보낼 머티리얼(에셋)과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
-        Array<AssetId> materials;
-        AssetId holeMaterial{};
+        // 보낼 머티리얼과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
+        Array<SceneMaterialRef> materials;
+        SceneMaterialRef holeMaterial;
         Array<render::RenderMaterialId> materialIds;
         render::RenderMaterialId holeMaterialId;
         bool materialsUsed = false;
         // 렌더러가 가진 값의 머티리얼(사용자를 잡았다 — 교체가 받아들여지면 놓는다)이다.
-        Array<AssetId> sentMaterials;
-        AssetId sentHoleMaterial{};
+        Array<SceneMaterialRef> sentMaterials;
+        SceneMaterialRef sentHoleMaterial;
         bool sentUsed = false;
         // 렌더러가 가진 값의 heightmap이다(텍스처 회수가 본다).
         render::RenderTextureRef sentHeightmap;
         // 값 교체로 밀려난, 아직 보내지 않은 머티리얼이다(새 머티리얼을 잡은 뒤 놓는다).
-        Array<AssetId> staleMaterials;
-        AssetId staleHoleMaterial{};
+        Array<SceneMaterialRef> staleMaterials;
+        SceneMaterialRef staleHoleMaterial;
         bool staleUsed = false;
         // 추가가 렌더러에 갔다·보낼 값이 있다(추가 또는 교체)·이번 packet에 실었다.
         bool addSent = false;
@@ -480,13 +493,14 @@ private:
     // 머티리얼 인자를 검사하고 항목의 보낼 값으로 둔다(옛 보낼 머티리얼 사용자는 놓는다). 오류:
     // InvalidArgument, 할당 실패(항목 그대로).
     Result<void> SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
-                                  Span<const AssetId> materials, AssetId holeMaterial) noexcept;
+                                  Span<const SceneMaterialRef> materials,
+                                  const SceneMaterialRef& holeMaterial) noexcept;
     // 보낼 머티리얼의 사용자를 잡고 준비됐는지 본다(실패는 null로 바꾼다).
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
     void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
-    // 렌더러에 간 산 값이 그 텍스처를 가리키는가다.
-    bool IsTerrainTextureSent(SlotHandle texture) const noexcept;
+    // 렌더러에 간 산 값이나 런타임 머티리얼(값·사본)이 그 텍스처를 가리키는가다.
+    bool IsTerrainTextureUsed(render::RenderHandle texture) const noexcept;
     Result<void> BuildTerrainChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void CommitTerrain(bool accepted) noexcept;
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
@@ -503,6 +517,7 @@ private:
     uint64 connectionSerial_ = 0;
     render::RenderSceneId scene_{};
     RuntimeMaterialStore runtimeMaterials_;
+    RuntimeMaterialScene runtimeMaterialScene_{*this};
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;

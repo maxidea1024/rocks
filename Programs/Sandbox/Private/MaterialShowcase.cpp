@@ -10,6 +10,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -18,6 +19,7 @@
 #include <World/Environment/SphereReflectionCapture.generated.h>
 #include <World/Environment/SphereReflectionCapture.h>
 #include <World/Lights/DirectionalLight.generated.h>
+#include <World/Materials/RenderMaterialScene.h>
 #include <World/Lights/DirectionalLight.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
@@ -31,6 +33,9 @@
 #include <World/SceneComponent.generated.h>
 #include <World/Spline/SplineComponent.generated.h>
 #include <World/Spline/SplineComponent.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 
 namespace sandbox {
 
@@ -82,6 +87,9 @@ constexpr double ReflectionCaptureHeight = 300.0;
 // 자유 이동 시작점: 코스 경계 상자 왼쪽 아래 모서리에서 바깥으로 떨어진 거리와 높이다.
 constexpr double OverviewOutside = 2000.0;
 constexpr double OverviewHeight = 3500.0;
+// 전시물 다시 칠하기(`--showcase-focus-recolor`)의 파라미터와 값이다.
+constexpr rocks::StringView RecolorParameter = "BaseColor";
+constexpr rocks::LinearColor RecolorValue(0.02f, 0.6f, 0.05f, 1.0f);
 // 해: directional 액터 기본 pitch −46°에 yaw를 더한다.
 constexpr double SunYawDegrees = 35.0;
 
@@ -130,16 +138,18 @@ rocks::Transform At(const rocks::Vec3d& location, const rocks::Rotator<double>& 
 }
 
 // 메시와 머티리얼이 다 있을 때만 둔다(하나라도 없으면 FindAsset이 이미 알렸다). materials가 있으면
-// 둔 머티리얼을 처음 한 번만 더한다(MaterialSystem 11.6절 MDS-4 공급 판정 입력). 오류: 스폰의 오류,
+// 둔 머티리얼을 처음 한 번만 더한다(MaterialSystem 11.6절 MDS-4 공급 판정 입력). component는
+// SpawnMesh와 같다(두지 않으면 그대로다). 오류: 스폰의 오류,
 // 목록 할당 실패 OutOfMemory.
 rocks::Result<void> SpawnIfFound(rocks::World& world, rocks::Array<rocks::AssetId>* materials,
                                  rocks::AssetId mesh, const rocks::Transform& at,
-                                 rocks::AssetId material) noexcept {
+                                 rocks::AssetId material,
+                                 rocks::ObjectHandle* component = nullptr) noexcept {
     if (mesh.IsNull() || material.IsNull()) {
         return rocks::Result<void>::Success();
     }
 
-    if (auto spawned = SpawnMesh(world, mesh, at, material); !spawned) {
+    if (auto spawned = SpawnMesh(world, mesh, at, material, component); !spawned) {
         return spawned;
     }
 
@@ -545,11 +555,34 @@ rocks::Result<void> SpawnTunnelExposureVolume(rocks::World& world) noexcept {
         });
 }
 
+// component의 슬롯 0을 런타임 머티리얼로 바꾸고 BaseColor를 초록으로 정한다. 부모를 읽기 전이라
+// 값은 적어 두고 읽힌 뒤 그려진다. 오류: World에 이름 pool이나 런타임 머티리얼 접점이 없음
+// NotReady, 만들기·값 쓰기의 오류.
+rocks::Result<void> RecolorExhibit(rocks::World& world, rocks::ObjectHandle component) noexcept {
+    rocks::NamePool* const names = world.Objects().Names();
+    rocks::RenderMaterialScene* const materials = world.GetRenderMaterialScene();
+    if (names == nullptr || materials == nullptr) {
+        return rocks::Result<void>::Failure(rocks::ErrorCode::NotReady);
+    }
+
+    auto parameter = names->TryIntern(RecolorParameter);
+    if (!parameter) {
+        return rocks::Result<void>::Failure(parameter.Error());
+    }
+
+    auto made = world.With<rocks::StaticMeshComponent>(
+        component,
+        [](rocks::StaticMeshComponent& mesh) noexcept { return mesh.CreateRuntimeMaterial(0); });
+    return made ? materials->SetVector(made.Value(), parameter.Value(), RecolorValue)
+                : rocks::Result<void>::Failure(made.Error());
+}
+
 // 전시물(받침 기둥·받침대·구체·이름표 판), 주제마다 반사 capture, 바닥이다(20.24절). 구체 중심은
-// spheres에 남긴다(탑승 경로 검사).
+// spheres에 남긴다(탑승 경로 검사). recolor가 있으면 그 이름의 전시물 구체를 다시 칠한다.
 rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetManager& manager,
                                   rocks::Array<rocks::AssetId>* materials,
                                   rocks::ObjectHandle track, const MaterialShowcaseRide& ride,
+                                  const char* recolor,
                                   rocks::Vec3d (&spheres)[MaterialShowcaseExhibitCount]) noexcept {
     const rocks::AssetId sphere = FindAsset(manager, SpherePath);
     const rocks::AssetId pedestal = FindAsset(manager, PedestalPath);
@@ -593,10 +626,21 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetManager
             rocks::math::RadiansToDegrees(rocks::math::Atan2(toViewer.x, -toViewer.y));
         const rocks::Transform ball =
             At(place.sphere, rocks::Rotator<double>(0.0, sphereYaw, 0.0), one);
-        if (auto spawned =
-                SpawnIfFound(world, materials, sphere, ball, FindAsset(manager, exhibit.material));
+        rocks::ObjectHandle ballComponent;
+        if (auto spawned = SpawnIfFound(world, materials, sphere, ball,
+                                        FindAsset(manager, exhibit.material), &ballComponent);
             !spawned) {
             return spawned;
+        }
+
+        if (recolor != nullptr && !ballComponent.IsNull() &&
+            LastPathSegment(exhibit.material) == rocks::StringView(recolor)) {
+            if (auto recolored = RecolorExhibit(world, ballComponent); !recolored) {
+                rocks::Log::Error(
+                    LogMaterialShowcase, "Showcase exhibit {Name} could not be recolored ({Error})",
+                    rocks::StringView(recolor), rocks::ErrorCodeName(recolored.Error()));
+                return recolored;
+            }
         }
 
         // 이름표 판 앞면(−X)이 다가오는 탑승 자리를 보게 +X를 그 반대쪽으로 돌린다.
@@ -698,7 +742,7 @@ void LogRideCheck(rocks::World& world, rocks::ObjectHandle track, const Material
 } // namespace
 
 rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
-                                             const char* focus,
+                                             const char* focus, bool recolorFocus,
                                              rocks::Array<rocks::AssetId>* materials) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
@@ -760,8 +804,8 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, San
     }
 
     rocks::Vec3d spheres[MaterialShowcaseExhibitCount];
-    if (auto exhibits =
-            SpawnExhibits(world, *manager, materials, track.Value(), ride.Value(), spheres);
+    if (auto exhibits = SpawnExhibits(world, *manager, materials, track.Value(), ride.Value(),
+                                      recolorFocus ? focus : nullptr, spheres);
         !exhibits) {
         return exhibits;
     }

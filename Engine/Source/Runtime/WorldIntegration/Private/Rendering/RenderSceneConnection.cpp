@@ -1316,9 +1316,12 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         auto marker = lane_.PostMarker();
         if (marker) {
             runtimeMaterials_.MarkRetired(marker.Value());
-        } else {
+        } else if (marker.Error() == ErrorCode::ShuttingDown) {
             runtimeMaterials_.DropUnmarkedRetired();
         }
+
+        // 그 밖의 실패(할당)는 마커 없이 두고 다음 Commit이 다시 단다 — 렌더 lane이 아직 옛 사본을
+        // 읽을 수 있다.
 
         for (Retiring& entry : releases_) {
             if (!entry.removeInFlight) {

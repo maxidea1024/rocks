@@ -59,15 +59,17 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | `RuntimeMaterialRenderCache` | WorldIntegration `Materials/` | 연결마다 하나. 부모를 잡고 `DynamicMaterialInstance`를 만들고, 보낼 값 사본과 텍스처 사용자를 관리한다. `MaterialRenderCache`와 같은 모양(`Acquire`·`Release`·`Find`) |
 
 - **값은 연결보다 오래 산다.** 렌더 연결이 World보다 늦게 붙거나 다시 붙을 수 있다. 값이 연결에 있으면 그때 사라진다. 그래서 `RuntimeMaterialStore`는 연결이 없어도 만들기와 값 바꾸기를 받는다. 전용 서버에서도 같은 코드가 돌고, 렌더 쪽 일은 없다. 14.4의 "연결이 없으면 null handle"을 대신한다.
-- **번호의 범위.** `RuntimeMaterialId`는 slot, 세대와 store 번호(프로세스 안에서 겹치지 않는다)를 갖는다. 다른 World의 번호를 쓰면 연결이 `NotFound`를 돌려주고 기본 머티리얼로 그린다.
+- **번호의 범위.** `RuntimeMaterialId`는 slot, 세대와 store 번호(프로세스 안에서 겹치지 않는다)를 갖는다. 다른 World의 번호는 그 World의 입구(`RenderMaterialScene`, 메시 component, 지형 접점)가 `NotFound`로 거부한다. 연결은 붙은 World를 모두 알아서 가리지 못한다. 어느 World도 모르는 번호면 연결이 `NotFound`를 돌려주고 기본 머티리얼로 그린다.
 - **연결의 key.** `RenderSceneConnection`의 머티리얼 테이블 key를 `SceneMaterialRef`로 바꾼다. 추가·제거·사용자 수·marker 규칙은 에셋과 같은 코드를 쓴다. 프로파일과 SVT는 부모의 목록을 그대로 쓴다.
 - **값 바꾸기.** `BuildFrame` 첫머리에서 store의 판 번호가 달라진 항목만 새 값 사본을 만든다. 렌더러에 이미 추가된 머티리얼이면 `SceneChangeList::materialUpdates`로 첫 packet에 싣는다. 컴포넌트는 다시 보내지 않는다.
-- **값 사본의 수명.** 렌더러는 `parameters`를 빌린다. 받아들여진 사본은 다음 사본이 받아들여지고 그 뒤의 lane marker가 도달할 때 놓는다. 보낸 적 없는 사본은 바로 놓는다. 거부된 packet의 사본은 보낸 적 없는 것으로 본다. 사본은 자기가 가리키는 텍스처 에셋의 사용자를 갖는다.
+- **값 사본의 수명.** 렌더러는 파라미터 값의 사본을 갖는다(렌더러 45.2.11, 개정 641). 렌더러가 갱신을 적용하지 못해도(메모리 부족) 놓은 값을 읽지 않는다. packet과 artifact·텍스처는 빌리므로, 받아들여진 사본은 다음 사본이 받아들여지고 그 뒤의 lane marker가 도달할 때 놓는다. marker를 걸지 못하면 다음 `Commit`에서 다시 건다. lane이 끝났을 때만 바로 놓는다. 보낸 적 없는 사본은 바로 놓는다. 거부된 packet의 사본은 보낸 적 없는 것으로 본다. 사본은 자기가 가리키는 텍스처 에셋의 사용자를 갖는다.
 - **텍스처 칸.** 부모의 텍스처 파라미터마다 런타임 칸 하나를 부모 테이블 뒤에 붙인다. 값이 없는 칸은 비워 두고 파라미터는 부모 칸을 그대로 가리킨다. 값은 텍스처 에셋, 삽입 텍스처(lane handle), 없음이다. 처음에는 정한 텍스처가 모두 읽힐 때까지 추가하지 않는다(에셋 머티리얼과 같다).
-  - 준비된 뒤 다른 에셋으로 바꾸면, 새 텍스처가 읽힐 때까지 그 칸만 앞 텍스처를 쓴다. 다른 값은 기다리지 않는다. 읽기에 실패하면 Warning을 남기고 앞 텍스처를 쓴다.
+  - 준비된 뒤 다른 에셋으로 바꾸면, 새 텍스처가 읽힐 때까지 그 칸만 앞 텍스처를 쓴다. 다른 값은 기다리지 않는다. 읽기나 GPU 업로드에 실패하면 Warning을 남기고 앞 텍스처를 쓴다. 올리는 중(Uploading)에도 바꾸지 않는다. 먼저 바꿨다가 업로드가 실패하면 렌더러가 머티리얼 전체를 그리지 않기 때문이다.
   - 셰이더가 기대하는 차원(artifact의 텍스처 종류)과 다르면 Error를 남기고 앞 텍스처를 쓴다. 삽입 텍스처는 2D다.
-  - 삽입 텍스처를 놓기 전에 아직 가리키는 런타임 머티리얼이 있는지 `UsesLaneTexture`로 묻는다(지형 쪽 연결은 TN5e2).
+  - 삽입 텍스처를 회수하기 전에 저장소의 값과 렌더 사본이 아직 가리키는지 둘 다 `UsesLaneTexture`로 묻는다(14.4.2).
 - **준비 전의 값.** 부모가 준비되기 전에는 이름과 종류를 확인할 수 없으므로 적어 두기만 한다. 준비될 때 없는 이름이나 다른 종류는 값마다 Warning을 한 번 남긴다. 준비된 뒤에는 `RuntimeMaterialRenderCache::Check`가 바로 `NotFound`·`TypeMismatch`를 알려 준다(TNR1c2의 World 접점이 `Set*`에서 부른다).
+- **이름과 키.** 이름으로 적은 값과 키로 적은 값이 같은 파라미터를 가리키면 마지막에 적은 쪽이 이긴다.
+- **메모리 부족.** 사본을 만들거나 텍스처를 잡다가 할당에 실패하면 Failed로 굳히지 않는다. Error를 한 번 남기고 앞 사본으로 그리며 프레임마다 다시 한다.
 - **실패.** 부모가 Failed면 런타임 머티리얼도 Failed이고, 쓰는 쪽은 에셋이 실패했을 때처럼 엔진 기본 머티리얼로 그린다.
 - **남은 것.** SVT 파라미터의 값 바꾸기는 렌더러 SVT 사용자를 실행 중에 바꾸는 규칙이 더 필요하다. 지금은 값 API가 없고 머티리얼 MS12의 후속으로 둔다.
 
@@ -77,6 +79,41 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 머티리얼의 GPU 자원은 slot 번호로 찾는다(지금은 선형 검색).
 - weightmap 내용이 바뀌면, 고른 조합의 그림자가 머티리얼 셰이더를 쓸 때(Masked·정점 이동)만 그 component 값을 다시 보낸다. 값 교체가 행 revision을 올려 그림자 항목이 무효가 된다. 구멍을 칠하면 그림자도 뚫려야 한다. 따로 revision 칸을 두지 않는다(TN5e2).
 - 세부는 렌더러 45.2.11이다.
+
+### 14.4.2 TNR1c2 세부(2026-12-22, 개정 109)
+
+메시 component와 지형 접점이 런타임 머티리얼을 받는다. World 쪽 창구는 하나다.
+
+| 타입 | 자리 | 하는 일 |
+| --- | --- | --- |
+| `RenderMaterialScene` | World `World/Materials/RenderMaterialScene.h` | 만들기·사용자·값·읽기. 파라미터는 `Name`으로만 가리킨다. `World::SetRenderMaterialScene`으로 꽂는다(`RenderTerrainScene`과 같은 규칙) |
+| `RuntimeMaterialScene` | WorldIntegration `Materials/` | 그 구현. `RenderSceneSubsystem`이 하나 갖는다. 값은 `RuntimeMaterialStore`에 적고, 이름 확인과 부모 값은 연결의 `RuntimeMaterialRenderCache`에 묻는다 |
+
+함수 호출·레이어 scope의 파라미터는 `RuntimeMaterialStore`를 직접 쓴다(키 타입이 MaterialSchema에 있어 World가 모른다).
+
+- **값 바꾸기.** `SetScalar`·`SetVector`·`SetDoubleVector`·`SetBool`·`SetTexture`(에셋)·`SetInsertedTexture`(지형 접점이 만든 텍스처)다. 부모가 준비된 뒤 없는 이름은 `NotFound`, 다른 종류는 `TypeMismatch`이고 값을 적지 않는다. UE는 조용히 적어 둔다.
+- **없어도 되는 값.** 한 값을 여러 머티리얼에 뿌리는 쪽은 `RuntimeMaterialMissing::Ignore`로 부른다. 그 이름이 없는 머티리얼에서는 경고 없이 빠진다. `MeshComponent`의 `…OnMaterials`와 지형 값 API(TN5f)가 쓴다.
+- **읽기.** `GetScalar`·`GetVector`·`GetTexture`는 바꾼 값, 없으면 부모 값이다(UE `K2_Get…ParameterValue`). 바꾼 값이 없고 부모가 준비되기 전이거나 장면이 그 머티리얼을 쓰지 않으면 `NotReady`다.
+- **삽입 텍스처의 수명.** `RemoveTexture`한 텍스처는 저장소의 값과 렌더러에 간 사본이 모두 놓을 때까지 회수하지 않는다. 연결이 떨어지면 삽입 텍스처가 모두 사라지므로 그것을 가리키던 값도 지운다(부모 텍스처로 돌아간다). 새 연결에 다시 만든 쪽이 다시 정한다.
+
+**`MeshComponent`.**
+
+| 함수 | UE | 규칙 |
+| --- | --- | --- |
+| `SetRuntimeMaterial(slot, id)` | `SetMaterial(slot, MID)` | 사용자를 하나 잡는다. slot의 override는 런타임 머티리얼의 부모가 된다. 그래서 물리 재질은 지금의 길로 부모에서 읽는다. 여러 component가 하나를 함께 쓸 수 있다 |
+| `CreateRuntimeMaterial(slot, source)` | `CreateDynamicMaterialInstance` | source가 있으면 먼저 `SetMaterial`이다. 이미 런타임 머티리얼이면 그것을 돌려준다. 아니면 지금 머티리얼(override, 메시 slot 순)을 부모로 만든다. 머티리얼이 없으면 `NotFound` |
+| `SetScalarOnMaterials`·`SetVectorOnMaterials` | `Set…ParameterValueOnMaterials` | 그 이름이 있는 slot만 런타임 머티리얼로 바꾸고 값을 넣는다. 아직 준비되지 않아 모르는 slot은 만들고 "없어도 되는 값"으로 넣는다. 메시를 읽기 전이라 slot을 모르면 `NotReady` |
+| `RenderMaterial(slot)` | `GetMaterial` | 런타임 머티리얼 → override → 메시 slot. 정적·skinned가 함께 쓴다(`RenderMaterialAsset` 둘을 대신한다) |
+
+- `SetMaterial`은 그 slot의 런타임 머티리얼을 놓는다(같은 에셋이어도).
+- 등록된 동안만 받는다(`NotReady`). 사용자는 등록 해제 때 놓는다. 등록 해제는 component의 끝이라 새지 않는다.
+- 런타임 머티리얼은 저장하지 않는다. 저장, 레벨 복제, 스크립트 재생성 뒤에는 부모 override만 남는다.
+- slot이 가리키는 머티리얼이 바뀌면 Render 상태를 다시 만든다. 값만 바뀌면 아무것도 다시 보내지 않는다.
+- 광원 함수, 구름, 이종 볼륨 component의 머티리얼은 아직 에셋만이다. 연결은 이미 `SceneMaterialRef`를 받으므로 그 component를 고치는 단계에서 더한다.
+
+**지형 접점.** `RenderTerrainScene::AddComponent`·`UpdateComponent`의 머티리얼을 `SceneMaterialRef`로 바꾼다. 지형 component가 런타임 머티리얼을 만드는 것은 TN5e2다.
+
+**시험.** `MeshComponent`: 만들기·다시 만들기·`SetMaterial`로 놓기·파괴로 놓기·오류. 장면: 같은 부모 둘이 다른 값, 값만 바꾼 프레임의 인스턴스 추가 0·값 교체 1, 삽입 텍스처 회수 순서, 연결을 다시 붙이기, 지형 component가 런타임 머티리얼을 보냄. Sandbox: 머티리얼 쇼케이스를 `--showcase-focus MI_GlossyPlastic --showcase-focus-recolor`로 띄우면 빨강 인스턴스 구체가 런타임 머티리얼로 초록이 된다. 엔진 host 화면 시험이 덮지 않은 빨강과 덮은 초록을 둘 다 잰다. 두 머티리얼의 부모는 같다.
 
 ## 14.5 파생 에셋(에셋 시스템)
 
@@ -133,7 +170,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 | 단계 | 내용 | 완료 조건 |
 | --- | --- | --- |
 | TNR1c0 | 렌더러 머티리얼 revision 나누기, GPU 자원 slot 찾기 | 값만 바꾸면 그림자 캐시가 유지됨(Masked·정점 이동 머티리얼은 그 항목만 다시). instance 1024개에서 하나를 바꾼 프레임의 CPU 시간과 만든 GPU 자원 수 기록 |
-| TNR1c1 | 런타임 머티리얼 instance, `SceneMaterialRef`, 값 사본·수명·부모 교체 | 단위: 갱신, packet 거부, 늦은 회수, 부모 실패, 연결 없음·늦은 연결·다시 연결, 준비 전 값, 텍스처 칸 |
+| TNR1c1 | 런타임 머티리얼 instance, `SceneMaterialRef`, 값 사본·수명 | 단위: 갱신, packet 거부, 늦은 회수, 부모 실패, 연결 없음·늦은 연결·다시 연결, 준비 전 값, 텍스처 칸 |
 | TNR1c2 | `MeshComponent`·지형 접점 연결, World API | 메시와 지형이 같은 길을 씀. 같은 부모의 instance 둘이 다른 색. 값만 바꾸면 컴파일 0·컴포넌트 재전송 0 |
 | TNR1d | 후속 그리기(렌더러 45.3절 표) | 렌더러 45장 기준 |
 | TN5a | 노드 등록 테이블, 공개 lowering 문맥 | 변하는 핀·Material Attributes·늦은 입력·사용자 출력을 쓰는 시험 노드. lowering 판을 올리면 키가 바뀜. 모듈 내리기 |

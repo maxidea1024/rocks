@@ -1,12 +1,14 @@
 #include <Renderer/RenderMaterialTable.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <MaterialRuntime/MaterialArtifactSelection.h>
 #include <MaterialRuntime/MaterialConstantInputs.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
+#include <MaterialSchema/MaterialParameterCopy.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -19,6 +21,24 @@
 namespace rocks::render {
 
 namespace {
+
+// 두 파라미터 테이블이 값만 다른가다(같은 순서의 같은 파라미터).
+bool SameParameterLayout(Span<const material::MaterialParameterInfo> left,
+                         Span<const material::MaterialParameterInfo> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].type != right[index].type || !(left[index].name == right[index].name) ||
+            left[index].primitiveDataIndex != right[index].primitiveDataIndex ||
+            material::CompareParameterKeys(left[index].key, right[index].key) != 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 bool SameState(const material::MaterialRenderState& left,
                const material::MaterialRenderState& right) noexcept {
@@ -235,6 +255,12 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return copied;
     }
 
+    auto parameters =
+        material::TryCopyMaterialParameters(desc.parameters, material.parameters.GetAllocator());
+    if (!parameters) {
+        return Result<void>::Failure(parameters.Error());
+    }
+
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
@@ -249,7 +275,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     }
 
     material.subsurfaceProfileCount = desc.subsurfaceProfileCount;
-    material.parameters = desc.parameters;
+    material.parameters = Move(parameters.Value());
     material.artifacts = desc.artifacts;
     material.formatArtifacts = desc.formatArtifacts;
     material.referencedTextureCount = desc.referencedTextureCount;
@@ -303,6 +329,20 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         return reserved;
     }
 
+    // 파라미터 구성이 바뀌었으면 새 사본을 먼저 만든다. 값만 바뀌었으면 아래에서 값만 옮긴다(할당
+    // 없음).
+    const bool sameLayout = SameParameterLayout(material.parameters.View(), update.parameters);
+    Array<material::MaterialParameterInfo> parameters(material.parameters.GetAllocator());
+    if (!sameLayout) {
+        auto copied = material::TryCopyMaterialParameters(update.parameters,
+                                                          material.parameters.GetAllocator());
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+
+        parameters = Move(copied.Value());
+    }
+
     // 텍스처를 바꾸면 판정·상수가 같아도 revision을 올린다(렌더러가 revision으로 텍스처를 다시
     // 묶는다 — 올리지 않으면 옛 텍스처를 계속 묶는다).
     bool texturesChanged = false;
@@ -331,7 +371,17 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         material.sparseVolumeTextures[index] = update.sparseVolumeTextures[index];
     }
 
-    material.parameters = update.parameters;
+    if (sameLayout) {
+        for (usize index = 0; index < update.parameters.Size(); ++index) {
+            const material::MaterialParameterInfo& from = update.parameters[index];
+            platform::MemoryCopy(material.parameters[index].defaults, from.defaults,
+                                 sizeof(from.defaults));
+            material.parameters[index].texture = from.texture;
+        }
+    } else {
+        material.parameters = Move(parameters);
+    }
+
     Evaluate(update.id.slot.index,
              texturesChanged ? EvaluateCause::Textures : EvaluateCause::Values);
     return Result<void>::Success();
@@ -352,7 +402,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     (void)ReplaceProfiles(material, {}, RenderSubsurfaceProfileId{});
     material.subsurfaceProfileCount = 0;
     alive_[row] = false;
-    material.parameters = {};
+    material.parameters.Clear();
     material.artifacts = {};
     material.formatArtifacts = {};
     material.artifact = nullptr;
@@ -594,12 +644,12 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     // 쿠킹 데이터 전체를 한 번 검증한다(머티리얼 EC4c — 번호 필드를 믿기 전에). 그 뒤 값 갱신은
     // 파라미터 순서만 다시 본다(나머지 검증은 수에만 달렸고 Update가 파라미터 수를 확인한다).
     if (material.cookedDataValid) {
-        if (!material::ValidateMaterialParameterTable(material.parameters)) {
+        if (!material::ValidateMaterialParameterTable(material.parameters.View())) {
             fail("updated material parameters are out of order (ValidateMaterialParameterTable)");
             return;
         }
     } else if (!material::ValidateCookedMaterial(
-                   material.parameters, material.artifacts, material.formatArtifacts,
+                   material.parameters.View(), material.artifacts, material.formatArtifacts,
                    material.referencedTextureCount, material.parameterCollectionCount,
                    material.subsurfaceProfileCount, material.referencedSparseVolumeTextureCount)) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
@@ -651,7 +701,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
         extents_[slot] = material::MaterialTextureExtent{};
         const uint32 reference =
-            material::MaterialTextureReference(artifact, material.parameters, slot);
+            material::MaterialTextureReference(artifact, material.parameters.View(), slot);
         referencesChanged = referencesChanged || material.textureReferences[slot] != reference;
         material.textureReferences[slot] = reference;
         // SVT slot은 상태에 들지 않는다(아직 GPU 자원이 없으면 0 표본 — UE와 같다, 48.10절 4).
@@ -717,7 +767,8 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     if (!material.constants.TryResize(static_cast<usize>(artifact.floatVectors) * 4) ||
         !workspace_.Prepare(artifact.program.Size()) ||
         !material::EvaluateMaterialConstants(
-            artifact, {material.parameters, extents_.View(), profileRows_.View(), defaultRow},
+            artifact,
+            {material.parameters.View(), extents_.View(), profileRows_.View(), defaultRow},
             workspace_, material.constants.View())) {
         material.constants.Clear();
         fail("material constants could not be evaluated");

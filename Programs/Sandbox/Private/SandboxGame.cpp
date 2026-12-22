@@ -423,7 +423,7 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
         return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
-                                        game.showcaseMaterials);
+                                        game.showcaseRecolor, game.showcaseMaterials);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));

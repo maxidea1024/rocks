@@ -77,6 +77,9 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
+//                                  --showcase-focus-recolor는 그 전시물의 구체를 런타임
+//                                  머티리얼로 바꿔 초록으로 칠한다(시험용 —
+//                                  Docs/Design/Terrain 14.4.2절, --showcase-focus와 같이)
 //                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
 //                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
@@ -158,7 +161,8 @@ int Usage() noexcept {
             "--capture-after-hud-ready K]] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
-            "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
+            "[--showcase materials [--showcase-tour | --showcase-focus <name> "
+            "[--showcase-focus-recolor]]] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -342,6 +346,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.showcaseTour = true;
         } else if (Is(argument, "--showcase-focus") && hasValue) {
             options.showcaseFocus = arguments[++index].Data();
+        } else if (Is(argument, "--showcase-focus-recolor")) {
+            options.showcaseRecolor = true;
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
@@ -579,6 +585,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 전시물 바로 보기도 쇼케이스 맵에만 있고, 투어와 같이 줄 수 없다(20.23절).
     if (options.showcaseFocus &&
         (options.showcase == sandbox::SandboxShowcase::None || options.showcaseTour)) {
+        return Usage();
+    }
+
+    // 다시 칠할 전시물이 있어야 한다.
+    if (options.showcaseRecolor && !options.showcaseFocus) {
         return Usage();
     }
 

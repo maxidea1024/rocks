@@ -280,6 +280,20 @@ Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::SetRenderMaterialScene(RenderMaterialScene* scene) noexcept {
+    // 광원 접점과 같은 규칙이다(Terrain 14.4.2절 TNR1c2).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (scene != nullptr && renderMaterialScene_ != nullptr && renderMaterialScene_ != scene) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    renderMaterialScene_ = scene;
+    return Result<void>::Success();
+}
+
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
     if (settings_ == nullptr) {
         collisionProfiles_ = CollisionProfileTable(allocator_);

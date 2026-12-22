@@ -30,6 +30,25 @@ Result<void> CopyRuntimeParameterKey(const material::ParameterKey& from,
     return to.scope.callPath.TryAppend(from.scope.callPath.View());
 }
 
+// 이름으로 적은 값과 키로 적은 값이 함께 있는가다(같은 파라미터를 가리킬 수 있어 순서가 뜻을
+// 갖는다).
+bool HasMixedNames(const RuntimeMaterialStore::Record& record) noexcept {
+    bool names = false;
+    bool keys = false;
+    for (const RuntimeMaterialValue& value : record.values) {
+        names = names || !value.byKey;
+        keys = keys || value.byKey;
+    }
+
+    return names && keys;
+}
+
+// 값이 바뀌었음을 적는다.
+void NoteRuntimeValueChange(RuntimeMaterialStore::Record& record, bool texture) noexcept {
+    ++record.version;
+    record.textureVersion += texture ? 1u : 0u;
+}
+
 } // namespace
 
 RuntimeMaterialStore::RuntimeMaterialStore(Allocator& allocator) noexcept
@@ -73,45 +92,49 @@ Result<void> RuntimeMaterialStore::Release(RuntimeMaterialId id) noexcept {
 }
 
 Result<void> RuntimeMaterialStore::SetScalar(RuntimeMaterialId id,
-                                             const RuntimeMaterialParameter& parameter,
-                                             float value) noexcept {
+                                             const RuntimeMaterialParameter& parameter, float value,
+                                             bool optional) noexcept {
     const double numbers[] = {static_cast<double>(value)};
-    return Store(id, parameter, material::MaterialParameterType::Scalar, numbers, 1, {});
+    return Store(id, parameter, material::MaterialParameterType::Scalar, numbers, 1, {}, optional);
 }
 
 Result<void> RuntimeMaterialStore::SetVector(RuntimeMaterialId id,
                                              const RuntimeMaterialParameter& parameter,
-                                             const LinearColor& value) noexcept {
+                                             const LinearColor& value, bool optional) noexcept {
     const double numbers[] = {static_cast<double>(value.r), static_cast<double>(value.g),
                               static_cast<double>(value.b), static_cast<double>(value.a)};
-    return Store(id, parameter, material::MaterialParameterType::Vector, numbers, 4, {});
+    return Store(id, parameter, material::MaterialParameterType::Vector, numbers, 4, {}, optional);
 }
 
 Result<void> RuntimeMaterialStore::SetDoubleVector(
     RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
-    const double (&value)[material::MaterialParameterComponents]) noexcept {
+    const double (&value)[material::MaterialParameterComponents], bool optional) noexcept {
     return Store(id, parameter, material::MaterialParameterType::DoubleVector, value,
-                 material::MaterialParameterComponents, {});
+                 material::MaterialParameterComponents, {}, optional);
 }
 
 Result<void> RuntimeMaterialStore::SetBool(RuntimeMaterialId id,
-                                           const RuntimeMaterialParameter& parameter,
-                                           bool value) noexcept {
+                                           const RuntimeMaterialParameter& parameter, bool value,
+                                           bool optional) noexcept {
     const double numbers[] = {value ? 1.0 : 0.0};
-    return Store(id, parameter, material::MaterialParameterType::DynamicBool, numbers, 1, {});
+    return Store(id, parameter, material::MaterialParameterType::DynamicBool, numbers, 1, {},
+                 optional);
 }
 
 Result<void> RuntimeMaterialStore::SetTexture(RuntimeMaterialId id,
                                               const RuntimeMaterialParameter& parameter,
-                                              const RuntimeMaterialTexture& value) noexcept {
-    return Store(id, parameter, material::MaterialParameterType::Texture, nullptr, 0, value);
+                                              const RuntimeMaterialTexture& value,
+                                              bool optional) noexcept {
+    return Store(id, parameter, material::MaterialParameterType::Texture, nullptr, 0, value,
+                 optional);
 }
 
 Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
                                          const RuntimeMaterialParameter& parameter,
                                          material::MaterialParameterType type,
                                          const double* numbers, usize components,
-                                         const RuntimeMaterialTexture& texture) noexcept {
+                                         const RuntimeMaterialTexture& texture,
+                                         bool optional) noexcept {
     Record* record = FindRecord(id);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -126,16 +149,24 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
         stored[index] = numbers[index];
     }
 
-    for (RuntimeMaterialValue& value : record->values) {
+    const bool isTexture = type == material::MaterialParameterType::Texture;
+    for (usize index = 0; index < record->values.Size(); ++index) {
+        RuntimeMaterialValue& value = record->values[index];
         if (!RuntimeValueIs(value, parameter)) {
             continue;
         }
 
-        if (value.type == type && value.texture == texture &&
-            platform::MemoryCompare(value.numbers, stored, sizeof(stored)) == 0) {
+        // 뒤에 다른 값이 있으면 같은 값이어도 순서가 바뀐다(이름과 키로 번갈아 적을 때).
+        const bool last = index + 1 == record->values.Size();
+
+        if (value.type == type && value.texture == texture && value.optional == optional &&
+            platform::MemoryCompare(value.numbers, stored, sizeof(stored)) == 0 &&
+            (last || !HasMixedNames(*record))) {
             return Result<void>::Success();
         }
 
+        const bool texturesChange =
+            isTexture || value.type == material::MaterialParameterType::Texture;
         if (value.type != type) {
             value.type = type;
             value.serial = record->nextSerial++;
@@ -143,7 +174,15 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
 
         platform::MemoryCopy(value.numbers, stored, sizeof(stored));
         value.texture = texture;
-        ++record->version;
+        value.optional = optional;
+        if (!last) {
+            // 뺀 자리에 다시 넣으므로 할당하지 않는다.
+            RuntimeMaterialValue moved = Move(value);
+            (void)record->values.TryRemoveAt(index);
+            (void)record->values.TryPushBack(Move(moved));
+        }
+
+        NoteRuntimeValueChange(*record, texturesChange);
         return Result<void>::Success();
     }
 
@@ -159,13 +198,14 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
     value.type = type;
     platform::MemoryCopy(value.numbers, stored, sizeof(stored));
     value.texture = texture;
+    value.optional = optional;
     value.serial = record->nextSerial;
     if (auto pushed = record->values.TryPushBack(Move(value)); !pushed) {
         return Result<void>::Failure(pushed.Error());
     }
 
     ++record->nextSerial;
-    ++record->version;
+    NoteRuntimeValueChange(*record, isTexture);
     return Result<void>::Success();
 }
 
@@ -178,8 +218,10 @@ Result<void> RuntimeMaterialStore::Clear(RuntimeMaterialId id,
 
     for (usize index = 0; index < record->values.Size(); ++index) {
         if (RuntimeValueIs(record->values[index], parameter)) {
+            const bool texture =
+                record->values[index].type == material::MaterialParameterType::Texture;
             (void)record->values.TryRemoveAt(index);
-            ++record->version;
+            NoteRuntimeValueChange(*record, texture);
             break;
         }
     }
@@ -195,7 +237,7 @@ Result<void> RuntimeMaterialStore::ClearAll(RuntimeMaterialId id) noexcept {
 
     if (!record->values.IsEmpty()) {
         record->values.Clear();
-        ++record->version;
+        NoteRuntimeValueChange(*record, true);
     }
 
     return Result<void>::Success();
@@ -230,14 +272,42 @@ Result<void> RuntimeMaterialStore::CopyValues(RuntimeMaterialId from,
         copy.type = value.type;
         platform::MemoryCopy(copy.numbers, value.numbers, sizeof(copy.numbers));
         copy.texture = value.texture;
+        copy.optional = value.optional;
         copy.serial = serial++;
         (void)values.TryPushBack(Move(copy));
     }
 
     target->values = Move(values);
     target->nextSerial = serial;
-    ++target->version;
+    NoteRuntimeValueChange(*target, true);
     return Result<void>::Success();
+}
+
+void RuntimeMaterialStore::DropLaneTextures() noexcept {
+    for (Record& record : records_) {
+        const usize before = record.values.Size();
+        for (usize index = before; index > 0; --index) {
+            if (!record.values[index - 1].texture.lane.IsNull()) {
+                (void)record.values.TryRemoveAt(index - 1);
+            }
+        }
+
+        if (record.values.Size() != before) {
+            NoteRuntimeValueChange(record, true);
+        }
+    }
+}
+
+bool RuntimeMaterialStore::UsesLaneTexture(render::RenderHandle texture) const noexcept {
+    for (const Record& record : records_) {
+        for (const RuntimeMaterialValue& value : record.values) {
+            if (!texture.IsNull() && value.texture.lane == texture) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 RuntimeMaterialStore::Record* RuntimeMaterialStore::FindRecord(RuntimeMaterialId id) noexcept {

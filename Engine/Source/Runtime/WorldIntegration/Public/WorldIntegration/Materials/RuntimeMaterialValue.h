@@ -62,6 +62,9 @@ struct RuntimeMaterialValue {
     // 이 머티리얼 안에서 겹치지 않는 번호다(종류가 바뀌면 새 번호 — 같은 문제를 한 번만 알릴 때
     // 쓴다).
     uint32 serial = 0;
+    // 부모에 없거나 종류가 달라도 알리지 않는다(값 하나를 여러 머티리얼에 뿌릴 때 —
+    // RuntimeMaterialMissing::Ignore).
+    bool optional = false;
 };
 
 } // namespace rocks

@@ -1,6 +1,7 @@
 #include "RuntimeMaterialTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
@@ -268,4 +269,124 @@ TEST(WorldIntegration_RuntimeMaterialCacheParentFailureAndDetach) {
     CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.5);
     bench.cache.Release(bench.id);
     CHECK(bench.resources.Find(ParentAsset)->users == 0);
+}
+
+// 같은 파라미터를 이름과 키로 함께 바꾸면 마지막에 적은 쪽이 이긴다(같은 자리의 값을 다시 적어도).
+TEST(WorldIntegration_RuntimeMaterialCacheLastWriteWins) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    const RuntimeMaterialParameter byName = bench.parent.Named("Wetness");
+    const RuntimeMaterialParameter byKey(bench.parent.parameters[WetnessParameter].key);
+    REQUIRE(bench.store.SetScalar(bench.id, byName, 0.1f));
+    REQUIRE(bench.store.SetScalar(bench.id, byKey, 0.2f));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    const auto shown = [&bench]() noexcept {
+        return static_cast<float>(bench.Info().desc->parameters[WetnessParameter].defaults[0]);
+    };
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(shown() == 0.2f);
+    REQUIRE(bench.store.SetScalar(bench.id, byName, 0.3f));
+    bench.cache.Update();
+    CHECK(shown() == 0.3f);
+    // 비트가 같은 값이어도 다른 쪽보다 나중에 적었으면 이긴다.
+    REQUIRE(bench.store.SetScalar(bench.id, byKey, 0.2f));
+    bench.cache.Update();
+    CHECK(shown() == 0.2f);
+    bench.cache.Release(bench.id);
+}
+
+// 그리고 있는 머티리얼의 새 텍스처가 실패하면 앞 텍스처를 두고 다른 값은 바뀐다. 그 뒤 다른
+// 텍스처를 정하면 바뀐다.
+TEST(WorldIntegration_RuntimeMaterialCacheFailedTexture) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
+    const auto shown = [&bench]() noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[WeightsParameter].texture].slot;
+    };
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+
+    // 올리는 중이면 아직 바꾸지 않는다.
+    bench.SetTexture(SecondTexture, TextureRenderState::Uploading);
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.5f));
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+    CHECK(bench.Info().desc->parameters[WetnessParameter].defaults[0] == 0.5);
+    bench.SetTexture(SecondTexture, TextureRenderState::Failed);
+    bench.cache.Update();
+    bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::Ready);
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture));
+
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture{}));
+    bench.cache.Update();
+    CHECK(bench.Info().desc->parameters[WeightsParameter].texture == material::NoMaterialReference);
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
+          bench.resources.Find(SecondTexture)->users == 0);
+}
+
+// 할당이 어디서 실패해도 실패로 굳지 않고 다음 Update에서 완성된다. 그동안 그리던 사본은 그대로고,
+// 놓으면 사용자가 남지 않는다.
+TEST(WorldIntegration_RuntimeMaterialCacheAllocationRetry) {
+    constexpr uint64 MaxAttempts = 128;
+    bool finished = false;
+    for (uint64 failAt = 1; failAt <= MaxAttempts && !finished; ++failAt) {
+        SystemAllocator inner;
+        test::NFailAllocator gate(inner);
+        ParentMaterial parent(inner);
+        FakeResources resources;
+        RuntimeMaterialStore store(inner);
+        RuntimeMaterialRenderCache cache(gate, resources);
+        REQUIRE(parent.ready);
+        parent.Install(resources);
+        REQUIRE(cache.AttachStore(store, &parent.names));
+        auto made = store.Create(ParentAsset);
+        REQUIRE(made);
+        const RuntimeMaterialId id = made.Value();
+        REQUIRE(store.SetScalar(id, parent.Named("Wetness"), 0.5f));
+        const render::RenderHandle lane{SlotHandle{70, 3}};
+        REQUIRE(store.SetTexture(id, parent.Named("Weights"), RuntimeMaterialTexture(lane)));
+        REQUIRE(cache.Acquire(id));
+        resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
+
+        gate.FailOnAttempt(failAt);
+        cache.Update();
+        finished = gate.Attempts() < failAt;
+        gate.DisableFailure();
+        MaterialRenderInfo info;
+        REQUIRE(cache.Find(id, info));
+        CHECK(info.state != MaterialRenderState::Failed);
+        cache.Update();
+        REQUIRE((cache.Find(id, info) && info.desc != nullptr));
+        CHECK(info.desc->parameters[WetnessParameter].defaults[0] == 0.5);
+        CHECK(info.desc->textures[info.desc->parameters[WeightsParameter].texture].slot ==
+              lane.slot);
+        cache.MarkSent(id);
+
+        // 그리는 중에 실패하면 앞 사본이 남는다.
+        REQUIRE(store.SetScalar(id, parent.Named("Wetness"), 0.75f));
+        gate.FailOnAttempt(failAt);
+        cache.Update();
+        const bool failed = gate.Attempts() >= failAt;
+        gate.DisableFailure();
+        REQUIRE((cache.Find(id, info) && info.desc != nullptr));
+        CHECK(info.desc->parameters[WetnessParameter].defaults[0] == (failed ? 0.5 : 0.75));
+        cache.Update();
+        REQUIRE((cache.Find(id, info) && info.desc != nullptr));
+        CHECK(info.desc->parameters[WetnessParameter].defaults[0] == 0.75);
+
+        cache.Release(id);
+        CHECK(!cache.UsesLaneTexture(lane) && resources.Find(ParentAsset)->users == 0);
+    }
+
+    CHECK(finished);
 }

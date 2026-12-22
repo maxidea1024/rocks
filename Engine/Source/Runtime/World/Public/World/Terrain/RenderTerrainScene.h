@@ -4,7 +4,7 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
-#include <Object/AssetId.h>
+#include <World/Materials/SceneMaterialRef.h>
 
 namespace rocks::render {
 
@@ -65,21 +65,23 @@ public:
                                              uint32 y, uint32 width, uint32 height,
                                              Span<const uint8> pixels) noexcept = 0;
 
-    // component 렌더 값을 장면에 넣는다. materials는 LOD 머티리얼 목록 순 머티리얼 에셋(null은
-    // 엔진 기본 머티리얼), holeMaterial은 구멍 머티리얼(없으면 null)이다. desc.materials·
-    // holeMaterial은 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다.
-    // 머티리얼이 모두 준비된 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이 비었거나
-    // lodToMaterial이 목록 밖을 가리킴 InvalidArgument, 할당 실패, id 상한 CapacityExceeded.
+    // component 렌더 값을 장면에 넣는다. materials는 LOD 머티리얼 목록 순 머티리얼 에셋이나
+    // 런타임 머티리얼(RenderMaterialScene — null은 엔진 기본 머티리얼), holeMaterial은 구멍
+    // 머티리얼(없으면 null)이다. 런타임 머티리얼의 사용자는 부르는 쪽이 RemoveComponent까지 잡는다.
+    // desc.materials· holeMaterial은 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만
+    // 빌린다. 머티리얼이 모두 준비된 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이
+    // 비었거나 lodToMaterial이 목록 밖을 가리킴 InvalidArgument, 이 World가 모르는 런타임 머티리얼
+    // NotFound, 할당 실패, id 상한 CapacityExceeded.
     virtual Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                            Span<const AssetId> materials,
-                                            AssetId holeMaterial) noexcept = 0;
+                                            Span<const SceneMaterialRef> materials,
+                                            const SceneMaterialRef& holeMaterial) noexcept = 0;
 
     // 값 전체를 다시 보낸다(인자 규칙은 AddComponent와 같다 — 머티리얼이 바뀌면 새 머티리얼이
     // 준비된 프레임에 보낸다). 오류: 모르는 handle StaleHandle, 나머지는 AddComponent와 같다.
     virtual Result<void> UpdateComponent(SlotHandle component,
                                          const render::TerrainRenderDesc& desc,
-                                         Span<const AssetId> materials,
-                                         AssetId holeMaterial) noexcept = 0;
+                                         Span<const SceneMaterialRef> materials,
+                                         const SceneMaterialRef& holeMaterial) noexcept = 0;
 
     // component를 뺀다. 모르는 handle은 무동작이다.
     virtual void RemoveComponent(SlotHandle component) noexcept = 0;

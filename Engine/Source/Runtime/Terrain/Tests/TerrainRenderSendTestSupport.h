@@ -18,6 +18,7 @@
 #include <Terrain/Render/TerrainHeightmapAssignment.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TestSupport/Test.h>
+#include <World/Materials/SceneMaterialRef.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
@@ -64,7 +65,7 @@ public:
         // component의 마지막 값이다(Span은 비운다).
         render::TerrainRenderDesc desc;
         usize materialCount = 0;
-        AssetId firstMaterial{};
+        SceneMaterialRef firstMaterial{};
         usize lodCount = 0;
         usize deltaCount = 0;
     };
@@ -122,7 +123,8 @@ public:
     }
 
     Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                    Span<const AssetId> materials, AssetId) noexcept override {
+                                    Span<const SceneMaterialRef> materials,
+                                    const SceneMaterialRef&) noexcept override {
         Record(SendCall::AddComponent);
         if (failAddComponent || componentCount == MaxItems) {
             return Result<SlotHandle>::Failure(ErrorCode::OutOfMemory);
@@ -135,7 +137,8 @@ public:
     }
 
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
-                                 Span<const AssetId> materials, AssetId) noexcept override {
+                                 Span<const SceneMaterialRef> materials,
+                                 const SceneMaterialRef&) noexcept override {
         Record(SendCall::UpdateComponent);
         if (failUpdateComponent) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -208,10 +211,10 @@ private:
     }
 
     static void Store(Item& item, const render::TerrainRenderDesc& desc,
-                      Span<const AssetId> materials) noexcept {
+                      Span<const SceneMaterialRef> materials) noexcept {
         item.desc = desc;
         item.materialCount = materials.Size();
-        item.firstMaterial = materials.IsEmpty() ? AssetId{} : materials[0];
+        item.firstMaterial = materials.IsEmpty() ? SceneMaterialRef{} : materials[0];
         item.lodCount = desc.lodToMaterial.Size();
         item.deltaCount = desc.mipToMipMaxDeltas.Size();
         item.desc.lodToMaterial = {};

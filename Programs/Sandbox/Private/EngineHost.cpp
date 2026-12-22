@@ -1225,6 +1225,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus);
+    game.showcaseRecolor = options.showcaseRecolor;
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
     // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.
@@ -2842,7 +2843,8 @@ constexpr uint32 ShowcaseFrames = 300;
 // 가운데), 구체 중심 ShowcaseProbeDrop 아래(하이라이트를 피한다)를 바로 보기 카메라로 투영한 자리의
 // 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고 high가 minHigh 이상이어야 한다. 같은
 // 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로 갈리면 인스턴스 override가 그려진
-// 것이다(엔진 기본 머티리얼은 회색이다). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
+// 것이다(엔진 기본 머티리얼은 회색이다). 빨강 인스턴스를 부모로 한 런타임 머티리얼은 BaseColor만
+// 초록으로 바꾼다(지형 14.4.2절 TNR1c2). 문턱은 HDRI 하늘 300프레임에서 잰 값의 약 80%다.
 struct ShowcaseProbe {
     const char* name;
     const char* focus;
@@ -2850,10 +2852,13 @@ struct ShowcaseProbe {
     uint32 low;
     double ratio;
     uint32 minHigh;
+    // 구체를 런타임 머티리얼로 초록으로 칠한다(`--showcase-focus-recolor`).
+    bool recolor = false;
 };
 
 constexpr ShowcaseProbe ShowcaseProbes[] = {
     {"MI_GlossyPlastic (red instance)", "MI_GlossyPlastic", 0, 1, 2.3, 37},
+    {"MI_GlossyPlastic (runtime material, green)", "MI_GlossyPlastic", 1, 0, 1.8, 37, true},
     {"MI_RoughPlastic (blue instance)", "MI_RoughPlastic", 2, 0, 6.0, 66},
     {"MI_Gold (metal instance)", "MI_Gold", 0, 2, 1.35, 75},
     {"M_CarPaint (clear coat)", "M_CarPaint", 0, 1, 1.8, 37},
@@ -2881,12 +2886,13 @@ double ShowcaseProbeY(uint32 width, uint32 height) noexcept {
     return 0.5 + (ShowcaseProbeDrop / distance) / halfVertical * 0.5;
 }
 
-// 쇼케이스를 frames 프레임 자식 실행해 capture를 읽는다(focus가 있으면 그 전시물 바로 보기, tour면
-// 역 정차부터 탑승). Error 줄이 없어야 하고, 자식 로그는 log에 복사한다(잘리면 앞부분). 통과 0,
-// 실패 1(원인을 출력한다), 자식 프로세스를 띄울 수 없으면 2다.
+// 쇼케이스를 frames 프레임 자식 실행해 capture를 읽는다(focus가 있으면 그 전시물 바로 보기,
+// recolor면 그 구체를 다시 칠하기, tour면 역 정차부터 탑승). Error 줄이 없어야 하고, 자식 로그는
+// log에 복사한다(잘리면 앞부분). 통과 0, 실패 1(원인을 출력한다), 자식 프로세스를 띄울 수 없으면
+// 2다.
 uint32 CaptureShowcase(Allocator& allocator, StringView root, StringView captureName,
-                       const char* focus, bool tour, uint32 frames, raster::DecodeResult& decoded,
-                       String& log) noexcept {
+                       const char* focus, bool recolor, bool tour, uint32 frames,
+                       raster::DecodeResult& decoded, String& log) noexcept {
     String capture(allocator);
     if (!capture.TryAppend(root) || !capture.TryAppend("/../../") ||
         !capture.TryAppend(captureName)) {
@@ -2913,6 +2919,10 @@ uint32 CaptureShowcase(Allocator& allocator, StringView root, StringView capture
     if (focus != nullptr) {
         arguments[count++] = {"--showcase-focus", 16};
         arguments[count++] = {focus, StringView(focus).ByteCount()};
+    }
+
+    if (recolor) {
+        arguments[count++] = {"--showcase-focus-recolor", 24};
     }
 
     if (tour) {
@@ -2983,10 +2993,11 @@ uint32 CheckMaterialShowcase() noexcept {
     for (const ShowcaseProbe& probe : ShowcaseProbes) {
         char nameBuffer[96];
         FixedStringBuilder name{Span<char>(nameBuffer)};
-        (void)name.TryAppendFormat("MaterialShowcase_{}.png", probe.focus);
+        (void)name.TryAppendFormat("MaterialShowcase_{}{}.png", probe.focus,
+                                   probe.recolor ? "_Runtime" : "");
         raster::DecodeResult decoded(allocator);
-        const uint32 run = CaptureShowcase(allocator, root.View(), name.View(), probe.focus, false,
-                                           ShowcaseFrames, decoded, log);
+        const uint32 run = CaptureShowcase(allocator, root.View(), name.View(), probe.focus,
+                                           probe.recolor, false, ShowcaseFrames, decoded, log);
         if (run == 2) {
             printf("  [NOT RUN] engine host: material showcase (this platform cannot start "
                    "processes)\n");
@@ -3128,9 +3139,9 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
     String log(allocator);
     const uint32 runs[] = {
         CaptureShowcase(allocator, root.View(), StringView("MaterialShowcaseStation.png"), nullptr,
-                        true, TunnelInsideFrames, inside, log),
+                        false, true, TunnelInsideFrames, inside, log),
         CaptureShowcase(allocator, root.View(), StringView("MaterialShowcaseStationExit.png"),
-                        nullptr, true, TunnelExitFrames, atExit, log)};
+                        nullptr, false, true, TunnelExitFrames, atExit, log)};
     for (const uint32 run : runs) {
         if (run == 2) {
             printf("  [NOT RUN] engine host: material showcase tunnel exposure (this platform "

@@ -112,11 +112,6 @@ public:
         return loadedMesh_;
     }
 
-    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(Docs/Design/Renderer 23.7절 RS0b4b — UE
-    // UStaticMeshComponent::GetMaterial 순서): 비어 있지 않은 override, 아니면 로드 사본의 메시
-    // 슬롯 머티리얼, 둘 다 없으면 null(엔진 기본 머티리얼).
-    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
-
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials — 메시가 없으면 0).
     usize NumMaterials() const noexcept override {
         return loadedMeshInfo_ ? loadedMesh_.materialSlotCount : 0;
@@ -350,6 +345,8 @@ public:
     Result<void> SetStreamingDistanceMultiplier(float multiplier) noexcept;
 
 protected:
+    AssetId MeshSlotMaterial(uint32 slot) const noexcept override;
+
     // override 값이 없을 때의 단순 형상 재질이다(PhysicsModule 7.1.31절 PH7a2·7.1.32절 PH7b1b — UE
     // GetSimplePhysicalMaterial): 메시 물리 재질(UE BodySetup PhysMaterial) → 머티리얼 슬롯 0의
     // 물리 재질(override 머티리얼 슬롯 0의 값, 없으면 메시 슬롯 0 값) → 기본 재질. 사본이 없으면

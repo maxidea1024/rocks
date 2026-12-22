@@ -8,6 +8,7 @@
 #include <MaterialRuntime/MaterialConstantWorkspace.h>
 #include <MaterialRuntime/MaterialRenderState.h>
 #include <MaterialRuntime/MaterialTextureExtent.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/RenderHandle.h>
@@ -138,15 +139,16 @@ struct RendererMaterialContext {
                                                      RenderTextureRef texture) = nullptr;
 };
 
-// 표 안의 머티리얼 하나다. 빌린 칸(parameters·artifacts·formatArtifacts)은 게임 lane lease가
-// 살린다(RenderMaterialDesc 수명 규칙).
+// 테이블 안의 머티리얼 하나다. 빌린 칸(artifacts·formatArtifacts)은 게임 lane lease가
+// 살린다(RenderMaterialDesc 수명 규칙). parameters는 테이블이 갖는 사본이다 — 값 교체가
+// 버려져도(할당 실패로 적용하지 못한 packet) 이미 놓은 값을 읽지 않는다.
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : textures(allocator), subsurfaceProfiles(allocator), sparseVolumeTextures(allocator),
-          textureReferences(allocator), constants(allocator) {
+        : parameters(allocator), textures(allocator), subsurfaceProfiles(allocator),
+          sparseVolumeTextures(allocator), textureReferences(allocator), constants(allocator) {
     }
 
-    Span<const material::MaterialParameterInfo> parameters;
+    Array<material::MaterialParameterInfo> parameters;
     Span<const material::MaterialArtifact> artifacts;
     Span<const material::MaterialFormatArtifact> formatArtifacts;
     uint32 referencedTextureCount = 0;

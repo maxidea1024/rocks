@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640)
+## 45. 지형 설계(2026-12-19, 개정 460·464·467·476·478·491·600·601·640·641)
 
 [지형](../Terrain/README.ko.md) 10.3절이 보낸 요청 TNR1(17.3절)과 머티리얼 사용 대상 요청 TNR4의 사용 대상 몫을 접수한 설계다. 설계 근거는 [지형 3장](../Terrain/03-Rendering.ko.md)이다(UE 식·배치 확인 — 3.1절). 구현은 지형 세션이 한다(사용자 결정 2026-12-17 — 막힌 요청은 지형 세션이 직접 구현한다). 렌더 세션 소관 파일(Renderer·RendererShaders·RenderData·WorldIntegration)을 고치므로, 바꾸는 곳은 이 장에 모두 적고 렌더 세션에 알린다. 개정 번호 454–459는 렌더 세션의 볼륨 구름 단계(44장 VC6d)가 쓰므로 이 장은 460부터 쓴다.
 
@@ -25,13 +25,13 @@
   - `AddTexture(const render::TerrainTextureDesc& desc, Span<const uint8> pixels) → Result<SlotHandle>`: heightmap·weightmap 삽입 텍스처를 만든다(지형 9.4절 — 텍스처 에셋이 아니다). `pixels`는 mip 0부터 꽉 찬 행으로 이은 mip 사슬 전체이고 구현이 `RenderBlob`으로 복사해 lane 생성 초기 데이터로 넘긴다(호출 뒤 호출자가 버퍼를 버려도 된다). 렌더 연결이 없으면 null handle이다(광원과 같다). 오류: 크기 불일치·mip 수 0 `InvalidArgument`, 할당·lane 오류.
   - `RemoveTexture(SlotHandle)`: lane `Retire`(그 텍스처를 쓰는 component는 제거하거나 다른 텍스처로 갱신한다 — 회수 시점은 아래 "해제").
   - `UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x, uint32 y, uint32 width, uint32 height, Span<const uint8> pixels) → Result<void>`: 편집 붓이 바꾼 사각형만 올린다(TNR2 — `RenderLane::UpdateTextureRegion`, RenderBase 6.2절 개정 85). `pixels`는 꽉 찬 행이다.
-  - `AddComponent(const render::TerrainRenderDesc& desc, Span<const AssetId> materials, AssetId holeMaterial) → Result<SlotHandle>`: 머티리얼은 에셋 머티리얼의 `AssetId`다(아래 "머티리얼 → 렌더 머티리얼"). `desc.materials`·`holeMaterial`은 무시한다 — 구현이 채운다(45.2.2). 오류: `materials`나 `desc.lodToMaterial`이 비었거나 `lodToMaterial`이 목록 밖 `InvalidArgument`, 지형 component 상한(`RenderIdIndexLimit`) `CapacityExceeded`, 할당.
+  - `AddComponent(const render::TerrainRenderDesc& desc, Span<const SceneMaterialRef> materials, const SceneMaterialRef& holeMaterial) → Result<SlotHandle>`: 머티리얼은 에셋이거나 런타임 머티리얼이다(개정 641 — 아래 "머티리얼 → 렌더 머티리얼"). `desc.materials`·`holeMaterial`은 무시한다 — 구현이 채운다(45.2.2). 오류: `materials`나 `desc.lodToMaterial`이 비었거나 `lodToMaterial`이 목록 밖 `InvalidArgument`, 이 World가 모르는 런타임 머티리얼 `NotFound`(`UpdateComponent`도), 지형 component 상한(`RenderIdIndexLimit`) `CapacityExceeded`, 할당.
   - `UpdateComponent(SlotHandle, desc, materials, holeMaterial) → Result<void>`: 값 전체를 다시 보낸다(변환·LOD 설정·머티리얼·텍스처 참조 — 지형 component는 드물게 바뀌므로 필드별 갱신을 두지 않는다).
   - `RemoveComponent(SlotHandle)`.
   - `ConnectionSerial() const → uint64`(개정 601 — 지형 3.10.2절 TN4b): 지금 렌더 연결의 번호다. 연결이 없으면 0이고, `AttachConnection`이 새 연결을 붙일 때마다 전에 쓰지 않은 값이다. 연결을 떼면 삽입 텍스처 등록부가 비므로, 지형 모듈은 handle과 함께 이 번호를 기억해 다르면 텍스처를 다시 만든다.
   - 텍스처·component 함수는 `BuildFrame`과 `Commit` 사이에 부르면 Fatal이다(그 packet이 가리키는 값이 바뀐다 — 광원과 같은 규칙).
 - **늦은 연결(개정 601).** `AttachConnection`이 Actor마다 앞 64개 component만 Render 상태를 다시 표시하던 제한(`RenderSceneRescanComponents`)을 없앤다. 지형 Actor 하나가 렌더·충돌 component로 128개를 넘으면 뒤쪽이 장면에 영영 들어가지 않는다. component 수만큼 배열을 잡아 모두 표시하고, 할당에 실패하면 Error를 남기고 붙지 않은 상태로 실패를 돌려준다(새 연결을 붙이기 전에 모은다). 지형만이 아니라 모든 Render 상태 component에 적용된다.
-- **머티리얼 → 렌더 머티리얼.** 렌더 머티리얼 캐시(`MaterialRenderCache`)는 `AssetId`로 키를 잡고 AssetManager로 요청한다(`MaterialRenderCache.h:60`). 그래서 TNR1a 접점은 **에셋인 머티리얼**(패키지의 주 객체)의 `AssetId`만 받는다(객체 → `AssetId` 변환 API가 없어 접점이 `ObjectHandle`을 받아도 구현이 쓸 수 없다 — 2026-12-18 구현 때 바꿈). 레벨 패키지의 하위 객체(지형 조합 instance — 지형 3.4절)와 런타임 동적 instance는 `AssetId`가 없어 이 접점으로 넘길 수 없다. 지형 모듈은 그런 머티리얼을 넘기기 전에 `Unsupported`로 거부한다(조용히 기본 머티리얼로 바꾸지 않는다). 이 둘의 렌더 경로는 단계 TNR1c(45.3절 — 지형 TN5의 선행)가 정한다.
+- **머티리얼 → 렌더 머티리얼.** 렌더 머티리얼 캐시(`MaterialRenderCache`)는 `AssetId`로 키를 잡고 AssetManager로 요청한다(`MaterialRenderCache.h:60`). 그래서 TNR1a 접점은 **에셋인 머티리얼**(패키지의 주 객체)의 `AssetId`만 받는다(객체 → `AssetId` 변환 API가 없어 접점이 `ObjectHandle`을 받아도 구현이 쓸 수 없다 — 2026-12-18 구현 때 바꿈). 레벨 패키지의 하위 객체(지형 조합 instance — 지형 3.4절)와 런타임 동적 instance는 `AssetId`가 없어 이 접점으로 넘길 수 없다. 지형 모듈은 그런 머티리얼을 넘기기 전에 `Unsupported`로 거부한다(조용히 기본 머티리얼로 바꾸지 않는다). 이 둘의 렌더 경로는 단계 TNR1c(45.3절 — 지형 TN5의 선행)가 정한다. 개정 641(TNR1c2)부터 런타임 머티리얼은 `SceneMaterialRef`로 넘긴다(지형 14.4.1·14.4.2). 조합은 디스크에 없는 파생 에셋이라 `AssetId`를 갖는다(지형 14.5).
   - **Ready 대기.** 정적 메시와 같다(`RenderSceneSubsystem.cpp:383–430`): 구현은 머티리얼마다 캐시 요청을 걸고, 모두 Ready가 된 프레임에 `terrainAdds`(갱신이면 `terrainUpdates`)를 싣는다. 기다리는 동안 `UpdateComponent`·`RemoveComponent`가 오면 대기 중인 값을 바꾸거나 버린다. 머티리얼 로드가 실패하면 정적 메시와 같은 Warning을 내고 그 자리를 null로 바꾼다. 렌더러는 null 자리를 엔진 기본 머티리얼로 그린다(정적 메시 규칙 — 38.4절).
   - **해제.** 렌더러에 간 값의 캐시 참조는 그 값을 바꾸거나 지우는 packet이 받아들여진 뒤 놓는다(정적 메시와 같은 늦은 해제 — 렌더러가 아직 그 id를 그리는 동안 머티리얼이 사라지지 않는다). 아직 보내지 않은 값의 참조는 제거 때 바로 놓고, 갱신 때는 새 값의 머티리얼을 잡은 뒤 놓는다(같은 머티리얼이 사용자 0을 지나 적재가 취소되지 않는다). 텍스처도 늦게 회수한다: `RemoveTexture` 뒤 받아들여진 packet마다, 렌더러에 간 산 component 값이 그 텍스처를 더는 가리키지 않으면 lane `Retire`를 건다(교체 값이 새 머티리얼을 기다리는 동안은 남긴다). 렌더 연결이 떨어지면 모두 바로 놓는다.
 - **처리 시점.** 구현은 받은 일을 모아 프레임 끝 `SceneChangeList`(45.2.2)에 싣는다(광원과 같다). 텍스처 생성·사각형 갱신은 lane 작업이라 같은 프레임 packet보다 먼저 lane FIFO에 들어간다.
@@ -274,6 +274,7 @@
 - **그림자 캐시.** 렌더러 전역 머티리얼 revision을 없앴다. `ShadowStaticCaster`가 caster마다 `materialRevision`을 갖는다(메시는 행의 `MaterialRevision`, 지형은 그리는 머티리얼의 `shadowRevision`. 머티리얼 셰이더로 그리는 지형은 엔진 기본으로 바뀔 수 있어 엔진 기본 번호와 견줘 큰 쪽). 목록은 지금처럼 정확히 비교한다. 그 머티리얼로 그린 caster가 든 항목만 다시 그린다. 버퍼가 아직 올라오지 않았거나 자리를 잡지 못해 뺀 메시가 있으면 항목을 불완전으로 두어 다음 프레임에 다시 굽는다(지형과 같은 규칙). 전에는 전역 번호가 자주 올라 이 빠짐이 가려졌다. 셰이더 없음·Failed처럼 되풀이해도 같은 것은 넣지 않는다.
 - **GPU 자원.** `RendererGpu`는 머티리얼을 slot 번호로 찾는다. 구조가 같고 준비가 끝난 머티리얼은 상수 버퍼와 텍스처·SVT 묶기만 바꾼다. 옛 상수 버퍼는 `RetiringMaterial`에 두었다가 프레임이 넘어간 뒤 놓는다(장면 여럿이 한 그래프를 쓸 때 앞 장면이 가리킨다). 준비에 실패한 머티리얼은 다음 revision에서 처음부터 다시 만든다. "revision마다 한 번"이던 진단은 머티리얼을 새로 만들 때마다 한 번이다. 그리기 기록 실패(텍스처 가져오기 등)만 값이 바뀔 때도 다시 알린다. 놓을 목록의 자리를 잡지 못하면 revision을 적지 않고 다음 프레임에 다시 한다.
 - **검증.** 쿠킹 데이터 전체 검증은 추가 뒤 한 번이다. 값 갱신은 파라미터 순서만 다시 본다. 파라미터 수가 다른 갱신은 `InvalidArgument`다.
+- **값의 주인(개정 641).** `RenderMaterialTable`이 파라미터 테이블의 사본을 갖는다. 추가와 갱신에 넘긴 값은 적용이 끝나면 놓아도 된다. 전에는 빌린 채라, 갱신 도중 할당에 실패하면 행이 옛 테이블을 계속 가리키고 보낸 쪽은 받아들여진 줄 알고 그것을 놓았다. 판정 문맥을 다시 걸 때 그 메모리를 읽는다. 순서와 키가 같은 갱신은 수만 제자리에 옮겨 할당하지 않는다. artifact와 셰이더 형식은 부모 에셋이 살아 있는 동안 그대로 빌린다.
 - **weightmap 내용(지형 14.4의 `weightmapRevision` 대신).** 칸을 더하지 않는다. 지형 값 교체는 늘 행 revision을 올려 그림자 서명을 바꾼다. 그래서 WorldIntegration이 weightmap을 고칠 때, 고른 조합이 `ShadowDepthMaterialNeeded`인 component만 값을 다시 보내면 된다(TN5e2). 불투명 조합은 보내지 않아 그림자 캐시가 남는다.
 
 ### 45.3 나눔
@@ -317,3 +318,4 @@
 - **연결 번호와 늦은 연결(2026-12-22, 개정 601).** `RenderTerrainScene::ConnectionSerial`을 더하고, `AttachConnection`이 Actor마다 앞 64개 component만 다시 표시하던 제한을 없앴다(45.2.1). 모든 Render 상태 component에 적용된다. 시험: `RenderSceneTerrainTests.cpp`.
 - **TNR1b4(2026-12-22, 지형 개정 103).** Sandbox 장면 TW(`Programs/Sandbox/EditorSource` — 편집 데이터가 있는 `SandboxSource` 타깃)가 World에서 만든 지형을 그린다. 같은 값을 렌더러에 직접 넣은 지형과 깊이가 byte까지 같은지, LOD 0(화면 크기로 고름)과 강제 LOD 2 경계에 틈이 없는지, LOD 그룹을 나누면 같은 자리에 틈이 보이는지(틈 시험이 실제로 틈을 잡는지) 본다. 절차 지형은 장면 TR과 나눠 쓴다(`MaterialSceneTerrainContent.h`).
 - **TNR1c0(2026-12-22, 개정 640).** 45.2.11대로 구현했다(빌드·시험 전). 시험: `RenderMaterialTests.cpp`(값과 구조 나누기, 파라미터 번호·수만 바꾸기, 문맥·칸 재사용), `TerrainDrawsTests.cpp`(마스크 머티리얼 값만 바꾸면 그 caster만 서명이 바뀜, 엔진 기본 교체), `ShadowSetupTests.cpp`. Sandbox 머티리얼 장면은 텍스처 교체 프레임에서 새로 만든 머티리얼 0, 값만 바꾼 머티리얼 1인지 본다(`RendererGpu::MaterialBuildCount`·`MaterialValueUpdateCount`).
+- **TNR1c1·c2(2026-12-22, 개정 641).** 런타임 머티리얼(지형 14.4.1·14.4.2)을 메시 component와 지형 접점이 받는다. 렌더러 쪽 바뀜은 파라미터 값의 사본이다(45.2.11). 빌드·시험 전이다. 시험: `RenderMaterialTests.cpp`(`RenderMaterial_ParameterValuesAreCopied`), `RuntimeMaterialSceneTests.cpp`, `MeshRuntimeMaterialTests.cpp`, `RuntimeMaterialRenderCacheTests.cpp`.

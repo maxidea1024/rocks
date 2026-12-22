@@ -108,3 +108,39 @@ TEST(WorldIntegration_RuntimeMaterialStoreValues) {
     REQUIRE(store.ClearAll(id));
     CHECK(store.Find(id)->values.IsEmpty() && store.Find(id)->version == version + 2);
 }
+
+// 삽입 텍스처 값만 지우기, 쓰는지 묻기, 텍스처가 바뀔 때만 오르는 textureVersion이다. optional은
+// 값과 함께 적힌다.
+TEST(WorldIntegration_RuntimeMaterialStoreLaneTextures) {
+    SystemAllocator allocator;
+    ParentMaterial parent(allocator);
+    REQUIRE(parent.ready);
+    RuntimeMaterialStore store(allocator);
+    auto made = store.Create(ParentAsset);
+    REQUIRE(made);
+    const RuntimeMaterialId id = made.Value();
+    const RuntimeMaterialParameter weights = parent.Named("Weights");
+    const RuntimeMaterialParameter detail = parent.Named("Detail");
+    const RuntimeMaterialParameter wetness = parent.Named("Wetness");
+    const render::RenderHandle lane{SlotHandle{70, 3}};
+
+    REQUIRE(store.SetScalar(id, wetness, 0.5f, true));
+    CHECK(store.FindValue(id, wetness)->optional && store.Find(id)->textureVersion == 0);
+    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.SetTexture(id, detail, RuntimeMaterialTexture(FirstTexture)));
+    const uint64 textures = store.Find(id)->textureVersion;
+    CHECK(textures == 2 && store.UsesLaneTexture(lane));
+    CHECK(!store.UsesLaneTexture(render::RenderHandle{SlotHandle{70, 4}}));
+    REQUIRE(store.SetScalar(id, wetness, 0.75f));
+    CHECK(store.Find(id)->textureVersion == textures);
+    CHECK(!store.FindValue(id, wetness)->optional);
+
+    const uint64 version = store.Find(id)->version;
+    store.DropLaneTextures();
+    CHECK(store.FindValue(id, weights) == nullptr && !store.UsesLaneTexture(lane));
+    CHECK(store.FindValue(id, detail) != nullptr && store.FindValue(id, wetness) != nullptr);
+    CHECK(store.Find(id)->version > version && store.Find(id)->textureVersion > textures);
+    const uint64 dropped = store.Find(id)->version;
+    store.DropLaneTextures();
+    CHECK(store.Find(id)->version == dropped);
+}

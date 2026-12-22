@@ -721,17 +721,10 @@ bool StaticMeshComponent::IsMeshLoadPending() const noexcept {
     return loader != nullptr && loader->IsPending(Handle(), StaticMeshAssetSlot);
 }
 
-AssetId StaticMeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
-    if (const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
-        material != nullptr && !material->asset.IsNull()) {
-        return material->asset;
-    }
-
-    if (loadedMeshInfo_ && slot < loadedMesh_.renderSlotMaterials.Size()) {
-        return loadedMesh_.renderSlotMaterials[slot];
-    }
-
-    return AssetId{};
+AssetId StaticMeshComponent::MeshSlotMaterial(uint32 slot) const noexcept {
+    return loadedMeshInfo_ && slot < loadedMesh_.renderSlotMaterials.Size()
+               ? loadedMesh_.renderSlotMaterials[slot]
+               : AssetId{};
 }
 
 bool StaticMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {

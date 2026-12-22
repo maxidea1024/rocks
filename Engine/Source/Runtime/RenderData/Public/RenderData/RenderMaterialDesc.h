@@ -8,10 +8,10 @@
 // 머티리얼 추가 명령으로 넘긴다. RenderData는 MaterialSchema에 의존할 수 없으므로(MaterialSchema가
 // RenderData에 의존한다) 머티리얼 타입은 전방 선언으로만 받는다 — 정의는 렌더러가 include한다.
 //
-// 수명: parameters·artifacts·formatArtifacts는 쿠킹 Material 데이터를 빌린다. 게임 lane의 머티리얼
-// lease가 그 머티리얼의 materialRemoves가 적용되고 그 프레임 GPU가 끝날 때까지 살린다(메시 bulk와
-// 같은 규칙 — 22.2절). textures는 packet arena이고 렌더러가 복사한다.
-// RenderMaterialUpdate::parameters도 같은 lease 규칙이다(다음 갱신이 적용되고 GPU가 끝날 때까지).
+// 수명: artifacts·formatArtifacts는 쿠킹 Material 데이터를 빌린다. 게임 lane의 머티리얼 lease가 그
+// 머티리얼의 materialRemoves가 적용되고 그 프레임 GPU가 끝날 때까지 살린다(메시 bulk와 같은 규칙
+// — 22.2절). textures는 packet arena이고 렌더러가 복사한다. parameters(RenderMaterialUpdate 것
+// 포함)는 packet이 적용될 때까지만 살면 된다. 렌더러가 복사한다.
 //
 // 사용 예(게임 lane):
 //   render::RenderMaterialDesc desc;

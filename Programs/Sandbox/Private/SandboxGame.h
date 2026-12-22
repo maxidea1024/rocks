@@ -43,6 +43,8 @@ struct SandboxGame {
     SandboxSky sky = SandboxSky::Atmosphere;
     // 이 전시물 앞에서 시작한다(`--showcase-focus` — MaterialSystem 20.23절, null이면 전경).
     const char* showcaseFocus = nullptr;
+    // 그 전시물의 구체를 런타임 머티리얼로 다시 칠한다(`--showcase-focus-recolor` — 지형 14.4.2절).
+    bool showcaseRecolor = false;
     // 쇼케이스가 스폰한 머티리얼 목록을 받을 곳이다(선택 — MaterialSystem 11.6절 MDS-4 공급 판정).
     // 호스트가 소유하고 게임보다 오래 산다.
     rocks::Array<rocks::AssetId>* showcaseMaterials = nullptr;

@@ -65,6 +65,8 @@ struct FakeResources final : public RenderSceneResources {
         int32 users = 0;
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
+        // Ready일 때의 머티리얼 기술이다(null이면 자원 공통 기술).
+        const render::RenderMaterialDesc* materialDesc = nullptr;
         TextureRenderState textureState = TextureRenderState::Loading;
         // SVT 상태와 렌더러에 간·거부된 추가 수다(48.9절 10 — Ready면 svtDesc를 준다).
         SparseVolumeTextureRenderState svtState = SparseVolumeTextureRenderState::Loading;
@@ -142,7 +144,9 @@ struct FakeResources final : public RenderSceneResources {
 
         out.state = entry->state;
         const bool ready = entry->state == MaterialRenderState::Ready;
-        out.desc = ready ? &materialDesc : nullptr;
+        const render::RenderMaterialDesc* const desc =
+            entry->materialDesc != nullptr ? entry->materialDesc : &materialDesc;
+        out.desc = ready ? desc : nullptr;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(

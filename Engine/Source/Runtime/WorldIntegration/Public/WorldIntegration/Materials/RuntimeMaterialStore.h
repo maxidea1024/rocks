@@ -38,7 +38,11 @@ public:
         uint32 users = 1;
         // 값이 바뀔 때마다 오른다.
         uint64 version = 0;
+        // 텍스처 값이 바뀌거나 지워질 때 오른다.
+        uint64 textureVersion = 0;
         uint32 nextSerial = 1;
+        // 적은 순서다(마지막에 바꾼 값이 뒤). 이름과 키가 같은 파라미터를 가리키면 뒤의 값이
+        // 이긴다.
         Array<RuntimeMaterialValue> values;
     };
 
@@ -60,25 +64,32 @@ public:
     Result<void> AddUser(RuntimeMaterialId id) noexcept;
     Result<void> Release(RuntimeMaterialId id) noexcept;
 
-    // 값을 적는다. 비트까지 같은 값이면 version이 오르지 않는다. 오류: 모르는 번호 NotFound, 빈
+    // 값을 적는다. 비트까지 같은 값이면 version이 오르지 않는다. optional이면 부모에 그 파라미터가
+    // 없어도 알리지 않는다(RuntimeMaterialValue::optional). 오류: 모르는 번호 NotFound, 빈
     // 이름 InvalidArgument, 할당 실패(값은 그대로다).
     Result<void> SetScalar(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
-                           float value) noexcept;
+                           float value, bool optional = false) noexcept;
     Result<void> SetVector(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
-                           const LinearColor& value) noexcept;
-    Result<void>
-    SetDoubleVector(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
-                    const double (&value)[material::MaterialParameterComponents]) noexcept;
+                           const LinearColor& value, bool optional = false) noexcept;
+    Result<void> SetDoubleVector(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                                 const double (&value)[material::MaterialParameterComponents],
+                                 bool optional = false) noexcept;
     Result<void> SetBool(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
-                         bool value) noexcept;
+                         bool value, bool optional = false) noexcept;
     Result<void> SetTexture(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
-                            const RuntimeMaterialTexture& value) noexcept;
-    // 바꾼 값을 지워 부모 값으로 되돌린다(바꾼 적이 없으면 무동작). 오류: 모르는 번호 NotFound.
+                            const RuntimeMaterialTexture& value, bool optional = false) noexcept;
+    // 바꾼 값을 지워 부모 값으로 되돌린다(바꾼 적이 없으면 무동작). 이름으로 적은 값은 이름으로,
+    // 키로 적은 값은 키로 지운다. 오류: 모르는 번호 NotFound.
     Result<void> Clear(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter) noexcept;
     Result<void> ClearAll(RuntimeMaterialId id) noexcept;
     // to의 값을 from의 값으로 바꾼다(UE CopyParameterOverrides). 오류: 모르는 번호 NotFound, 할당
     // 실패(to는 그대로다).
     Result<void> CopyValues(RuntimeMaterialId from, RuntimeMaterialId to) noexcept;
+    // 삽입 텍스처를 가리키는 값을 모두 지운다(부모 텍스처로 돌아간다). 렌더 연결이 떨어져 삽입
+    // 텍스처가 사라졌을 때 부른다.
+    void DropLaneTextures() noexcept;
+    // texture를 가리키는 값이 있는가다. 삽입 텍스처를 회수하기 전에 묻는다.
+    bool UsesLaneTexture(render::RenderHandle texture) const noexcept;
 
     // id의 기록이다(모르는 번호면 null). 다음 Create·Release까지 유효하다.
     const Record* Find(RuntimeMaterialId id) const noexcept;
@@ -94,7 +105,8 @@ private:
     Record* FindRecord(RuntimeMaterialId id) noexcept;
     Result<void> Store(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                        material::MaterialParameterType type, const double* numbers,
-                       usize components, const RuntimeMaterialTexture& texture) noexcept;
+                       usize components, const RuntimeMaterialTexture& texture,
+                       bool optional) noexcept;
 
     Allocator& allocator_;
     uint32 storeId_ = 0;

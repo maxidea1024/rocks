@@ -14,6 +14,12 @@
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Materials/RuntimeMaterialValue.h>
 
+namespace rocks::material {
+
+struct MaterialParameterInfo;
+
+} // namespace rocks::material
+
 namespace rocks {
 
 class NamePool;
@@ -24,8 +30,9 @@ class RenderSceneResources;
 // (Acquire·Release·Find)으로 쓴다.
 //
 // - 부모 에셋을 자원(RenderSceneResources)으로 잡고, 부모 파라미터 표에 저장소의 값을 덮은 값
-//   사본을 만든다. 렌더러는 사본의 parameters를 빌리므로 사본은 만든 뒤 바뀌지 않는다. 값이 바뀌면
-//   새 사본을 만들고, 받아들여진 옛 사본은 새 것이 받아들여진 뒤의 lane 마커가 도달하면 놓는다.
+//   사본을 만든다. 렌더 lane이 packet을 적용하며 사본을 읽으므로 사본은 만든 뒤 바뀌지 않는다. 값이
+//   바뀌면 새 사본을 만들고, 받아들여진 옛 사본은 새 것이 받아들여진 뒤의 lane 마커가 도달하면
+//   놓는다(렌더러에 간 텍스처도 그때까지 잡는다).
 // - 부모의 텍스처 파라미터마다 런타임 텍스처 칸 하나를 부모 텍스처 표 뒤에 붙인다(부모 표의 한
 //   칸을 여러 파라미터가 함께 쓸 수 있어 그 칸을 바꾸지 않는다). 값이 없는 칸은 null이고 아무도
 //   가리키지 않는다.
@@ -79,6 +86,15 @@ public:
     // 이름이 둘 이상이면 InvalidArgument, 다른 pool의 이름 WrongContext.
     Result<void> Check(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                        material::MaterialParameterType type) const noexcept;
+    // 부모의 그 파라미터다(바꾸지 않은 값을 읽을 때). 다음 Update·Release까지 유효하다. 오류:
+    // 부모가 준비되기 전이거나 장면이 쓰지 않는 머티리얼 NotReady, 나머지는 Check와 같다.
+    Result<const material::MaterialParameterInfo*>
+    ParentParameter(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
+                    material::MaterialParameterType type) const noexcept;
+    // 부모의 그 텍스처 파라미터가 가리키는 에셋이다(텍스처 없음이면 null). 오류: ParentParameter와
+    // 같다.
+    Result<AssetId> ParentTextureAsset(RuntimeMaterialId id,
+                                       const RuntimeMaterialParameter& parameter) const noexcept;
 
     // 지금 사본을 렌더러가 아직 받지 않았는가다.
     bool HasUnsentValues(RuntimeMaterialId id) const noexcept;
@@ -95,7 +111,8 @@ public:
     // 마커가 도달한 옛 사본을 놓는다.
     void ReleaseReached(const render::RenderLane& lane) noexcept;
 
-    // texture를 가리키는 값이나 아직 놓지 않은 사본이 있는가다. 삽입 텍스처를 회수하기 전에 묻는다.
+    // texture를 가리키는 칸이나 아직 놓지 않은 사본이 있는가다. 삽입 텍스처를 회수하기 전에 묻는다.
+    // 저장소에 적혔지만 아직 반영하지 않은 값은 RuntimeMaterialStore::UsesLaneTexture가 본다.
     bool UsesLaneTexture(render::RenderHandle texture) const noexcept {
         return laneUsers_.Find(texture.slot) != nullptr;
     }
@@ -127,6 +144,8 @@ private:
     // 부모가 준비됐다: 부모 표 사본과 텍스처 칸을 만든다.
     Result<void> Open(Entry& entry, const MaterialRenderInfo& parent) noexcept;
     void Fail(Entry& entry, ErrorCode error) noexcept;
+    // 다시 할 실패를 한 번 알린다.
+    void ReportRetry(Entry& entry, ErrorCode error) noexcept;
     Result<uint32> FindParameter(const Entry& entry,
                                  const RuntimeMaterialParameter& parameter) const noexcept;
     // 저장소의 텍스처 값을 칸에 옮긴다.
@@ -147,6 +166,8 @@ private:
     // 삽입 텍스처마다 칸·사본의 사용 수다.
     HashMap<SlotHandle, uint32, SlotHandleHash> laneUsers_;
     uint32 unmarkedRetired_ = 0;
+    // 놓을 목록에 있는 사본 수다.
+    uint32 retiredCount_ = 0;
 };
 
 } // namespace rocks

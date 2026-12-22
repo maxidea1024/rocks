@@ -2,6 +2,7 @@
 
 #include <RenderData/RenderTerrainDesc.h>
 #include <TestSupport/Test.h>
+#include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/RenderTerrainScene.h>
 
 // 지형 전달 시험이다(Docs/Design/Renderer 45.2.1절 TNR1a): World의 렌더 지형 장면은 렌더 장면
@@ -77,9 +78,9 @@ TEST(WorldIntegration_RenderSceneTerrain) {
               .Error() == ErrorCode::StaleHandle);
 
     // component: 머티리얼이 Loading이면 싣지 않고 기다리는 수에 센다.
-    const AssetId materials[1] = {MaterialAsset};
+    const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
     auto component =
-        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, AssetId{});
+        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, SceneMaterialRef{});
     REQUIRE(component.IsOk());
     CHECK(rig.scene->LiveTerrainComponents() == 1);
     RenderSceneFrame frame;
@@ -107,7 +108,7 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // 값 교체: 거부되면 다음 packet에 다시 실린다.
     REQUIRE(terrain->UpdateComponent(component.Value(), TerrainValues(texture.Value(), 300.0),
-                                     materials, AssetId{}));
+                                     materials, SceneMaterialRef{}));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
     CHECK(frame.packets[0].changes.terrainUpdates[0].id == id);
@@ -143,15 +144,14 @@ TEST(WorldIntegration_RenderSceneTerrain) {
 
     // 다시 추가한 component는 새 generation으로 간다(heightmap은 등록부에 있어야 한다 — 지운
     // 텍스처·null은 InvalidArgument, Renderer 45.2.9절).
-    CHECK(terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials, AssetId{}).Error() ==
-          ErrorCode::InvalidArgument);
-    CHECK(
-        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, AssetId{}).Error() ==
-        ErrorCode::InvalidArgument);
+    CHECK(terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials, SceneMaterialRef{})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, SceneMaterialRef{})
+              .Error() == ErrorCode::InvalidArgument);
     auto secondTexture = terrain->AddTexture(textureDesc, pixels);
     REQUIRE(secondTexture.IsOk());
-    auto again =
-        terrain->AddComponent(TerrainValues(secondTexture.Value(), 0.0), materials, AssetId{});
+    auto again = terrain->AddComponent(TerrainValues(secondTexture.Value(), 0.0), materials,
+                                       SceneMaterialRef{});
     REQUIRE(again.IsOk());
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 1);
@@ -178,13 +178,15 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
     auto other = terrain->AddTexture(textureDesc, pixels);
     REQUIRE(shared.IsOk() && other.IsOk());
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
-    const AssetId materials[1] = {MaterialAsset};
+    const SceneMaterialRef materials[1] = {SceneMaterialRef(MaterialAsset)};
     render::TerrainRenderDesc first = TerrainValues(shared.Value(), 0.0);
     first.heightmapSize = IntVec2(999, 999);
     first.heightmapRevision = 42;
-    auto a = terrain->AddComponent(first, materials, AssetId{});
-    auto b = terrain->AddComponent(TerrainValues(shared.Value(), 300.0), materials, AssetId{});
-    auto c = terrain->AddComponent(TerrainValues(other.Value(), 600.0), materials, AssetId{});
+    auto a = terrain->AddComponent(first, materials, SceneMaterialRef{});
+    auto b =
+        terrain->AddComponent(TerrainValues(shared.Value(), 300.0), materials, SceneMaterialRef{});
+    auto c =
+        terrain->AddComponent(TerrainValues(other.Value(), 600.0), materials, SceneMaterialRef{});
     REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -219,7 +221,7 @@ TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
 
     // 값 교체는 지금 revision을 싣는다.
     REQUIRE(terrain->UpdateComponent(a.Value(), TerrainValues(shared.Value(), 50.0), materials,
-                                     AssetId{}));
+                                     SceneMaterialRef{}));
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
     CHECK(frame.packets[0].changes.terrainUpdates[0].desc.heightmapRevision == 1);
@@ -315,9 +317,9 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     auto newTexture = terrain->AddTexture(textureDesc, pixels);
     REQUIRE(oldTexture.IsOk() && newTexture.IsOk());
 
-    const AssetId first[1] = {MaterialAsset};
+    const SceneMaterialRef first[1] = {SceneMaterialRef(MaterialAsset)};
     auto component =
-        terrain->AddComponent(TerrainValues(oldTexture.Value(), 0.0), first, AssetId{});
+        terrain->AddComponent(TerrainValues(oldTexture.Value(), 0.0), first, SceneMaterialRef{});
     REQUIRE(component.IsOk());
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -326,9 +328,9 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
 
     // 새 heightmap·새 머티리얼(Loading)로 교체하고 옛 텍스처를 지운다: 교체가 아직 가지 않아
     // 회수하지 않는다.
-    const AssetId second[1] = {SecondTerrainMaterial};
+    const SceneMaterialRef second[1] = {SceneMaterialRef(SecondTerrainMaterial)};
     REQUIRE(terrain->UpdateComponent(component.Value(), TerrainValues(newTexture.Value(), 0.0),
-                                     second, AssetId{}));
+                                     second, SceneMaterialRef{}));
     terrain->RemoveTexture(oldTexture.Value());
     const uint64 retires = LaneRetires(rig);
     REQUIRE(rig.Frame(frame));
@@ -337,7 +339,7 @@ TEST(WorldIntegration_RenderSceneTerrainLateRelease) {
     CHECK(LaneRetires(rig) == retires);
 
     REQUIRE(terrain->UpdateComponent(component.Value(), TerrainValues(newTexture.Value(), 0.0),
-                                     second, AssetId{}));
+                                     second, SceneMaterialRef{}));
     REQUIRE(rig.Frame(frame));
     rig.connection->Commit(true);
     const FakeResources::Entry* waiting = rig.resources.Find(SecondTerrainMaterial);

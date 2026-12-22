@@ -1017,6 +1017,53 @@ TEST(RenderMaterial_ParameterOnlyChangesRaiseRevision) {
     CHECK(bench.materials.ChangeOf(Material(0)) == render::RenderMaterialChange::ShadowValues);
 }
 
+// 렌더러는 파라미터 값의 사본을 갖는다: 추가와 갱신에 넘긴 배열을 바꾸거나 놓은 뒤 문맥을 다시
+// 걸어도 받은 값으로 다시 계산한다. 배치가 다른 갱신(다른 키)도 사본으로 바뀐다.
+TEST(RenderMaterial_ParameterValuesAreCopied) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial material(bench.allocator, {});
+    REQUIRE(material.ready);
+    material::MaterialArtifact& artifact = material.artifacts[0];
+    REQUIRE(artifact.parameters.TryPushBack(0));
+    artifact.program[0] = material::MaterialConstantInstruction{};
+    artifact.program[0].op = material::MaterialConstantOp::Parameter;
+    artifact.program[0].components = 4;
+    artifact.program[0].immediates[material::MaterialConstantTableImmediate] = 0;
+    REQUIRE(material.parameters.TryEmplaceBack(bench.allocator));
+    material.parameters[0].key.parameterId = Guid{1, 0};
+    material.parameters[0].type = material::MaterialParameterType::Vector;
+    material.parameters[0].defaults[0] = 0.25;
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    const render::RenderMaterial& row = *bench.materials.Find(Material(0));
+    REQUIRE(row.constants.Size() == 4);
+    CHECK(row.constants[0] == 0.25f);
+    material.parameters[0].defaults[0] = 9.0;
+    bench.materials.SetContext(&bench.context.context);
+    CHECK(row.constants[0] == 0.25f);
+
+    for (const uint64 key : {1ull, 2ull}) {
+        const double value = key == 1 ? 0.5 : 0.75;
+        {
+            Array<material::MaterialParameterInfo> values(bench.allocator);
+            REQUIRE(values.TryEmplaceBack(bench.allocator));
+            values[0].key.parameterId = Guid{key, 0};
+            values[0].type = material::MaterialParameterType::Vector;
+            values[0].defaults[0] = value;
+            render::RenderMaterialUpdate update;
+            update.id = Material(0);
+            update.parameters = values.View();
+            REQUIRE(bench.materials.Update(update));
+            values[0].defaults[0] = 9.0;
+        }
+
+        CHECK(row.constants[0] == static_cast<float>(value));
+        bench.materials.SetContext(&bench.context.context);
+        CHECK(row.constants[0] == static_cast<float>(value));
+        CHECK(row.parameters[0].key.parameterId == (Guid{key, 0}));
+    }
+}
+
 // 판정 문맥을 다시 걸면 판정이 같아도 모든 머티리얼의 구조 번호와 모든 행의 번호가 오른다(셰이더
 // 집합이 바뀌었을 수 있다). 파라미터 수가 다른 갱신은 거부한다. 한 packet에서 지우고 같은 칸에
 // 다시 넣으면 목록에는 새 id만 있다.

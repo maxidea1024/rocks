@@ -448,7 +448,7 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 
 사용자 요청(2026-12-12): "Clear Water 바로 확인 가능한 모드 추가해. 확인하기 힘들어". 투어로 그 줄까지 기다리지 않고 한 전시물 앞에서 시작한다.
 
-- **명령줄.** `--showcase materials --showcase-focus <머티리얼 이름>`(예 `MI_WaterClear`)이다. 이름은 맵 표(`MaterialShowcaseExhibits.h`) 머티리얼 경로의 마지막 마디와 같아야 한다. `--showcase` 없이 주거나 `--showcase-tour`와 같이 주면 사용법 오류(종료 2)다.
+- **명령줄.** `--showcase materials --showcase-focus <머티리얼 이름>`(예 `MI_WaterClear`)이다. 이름은 맵 표(`MaterialShowcaseExhibits.h`) 머티리얼 경로의 마지막 마디와 같아야 한다. `--showcase` 없이 주거나 `--showcase-tour`와 같이 주면 사용법 오류(종료 2)다. `--showcase-focus-recolor`를 더하면 그 구체를 런타임 머티리얼로 바꿔 BaseColor를 초록으로 칠한다(시험용 — 지형 14.4.2절 TNR1c2).
 - **자리.** PlayerStart(자유 이동 카메라 시작점)를 그 전시물 구체 중심에서 −X로 200 cm, 위로 30 cm에 두고 구체 중심을 본다(pitch −8.5° = atan(30 ÷ 200)). 시야에 양옆 칸(170 cm)과 뒷줄이 든다. 그 뒤는 자유 이동이고 T 키 투어도 그대로다.
 - **없는 이름.** 맵 표에 없으면 Error 로그(이름과 예 `MI_WaterClear`)를 남기고 맵 채우기가 NotFound로 실패한다(조용히 전경으로 대체하지 않는다).
 - **확인.** `--showcase-focus MI_WaterClear --capture`로 그 전시물이 화면 가운데 오는지 직접 본다.

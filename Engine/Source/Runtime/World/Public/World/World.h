@@ -53,6 +53,7 @@ class ScriptObjectHost;
 struct ScriptObjectPrepare;
 class RenderLightScene;
 class RenderVisualizerScene;
+class RenderMaterialScene;
 class RenderTerrainScene;
 class World;
 
@@ -732,6 +733,16 @@ public:
 
     // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
     Result<void> SetRenderTerrainScene(RenderTerrainScene* scene) noexcept;
+
+    // 런타임 머티리얼 접점이다(Docs/Design/Terrain 14.4.2절 TNR1c2 — 만들기와 값 바꾸기).
+    // WorldIntegration의 RenderSceneSubsystem이 꽂고, 없으면 nullptr이다. 렌더 연결이 없어도 값은
+    // 받는다.
+    RenderMaterialScene* GetRenderMaterialScene() const noexcept {
+        return renderMaterialScene_;
+    }
+
+    // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
+    Result<void> SetRenderMaterialScene(RenderMaterialScene* scene) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -3371,6 +3382,7 @@ private:
     RenderLightScene* renderLightScene_ = nullptr;
     RenderVisualizerScene* renderVisualizerScene_ = nullptr;
     RenderTerrainScene* renderTerrainScene_ = nullptr;
+    RenderMaterialScene* renderMaterialScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).

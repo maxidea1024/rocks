@@ -10,8 +10,9 @@
 // UMaterialInstanceDynamic이 들어가는 것에 대응).
 namespace rocks {
 
-// 런타임 머티리얼 하나의 번호다. 만든 World 안에서만 쓴다(다른 World의 번호는 어디서나 모르는
-// 번호다). 지운 뒤 같은 slot을 다시 써도 세대가 달라 옛 번호가 새 머티리얼을 가리키지 않는다.
+// 런타임 머티리얼 하나의 번호다. 만든 World 안에서만 쓴다. 다른 World의 번호는 그 World의 입구
+// (RenderMaterialScene, 메시 component, 지형 접점)가 NotFound로 거부한다. 지운 뒤 같은 slot을 다시
+// 써도 세대가 달라 옛 번호가 새 머티리얼을 가리키지 않는다.
 struct RuntimeMaterialId {
     SlotHandle slot;
     // 만든 저장소의 번호다(프로세스 안에서 겹치지 않는다).

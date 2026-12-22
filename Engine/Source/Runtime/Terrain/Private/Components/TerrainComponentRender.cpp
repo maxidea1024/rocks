@@ -31,11 +31,14 @@ constexpr uint64 TerrainRenderGuidKeyBit = uint64{1} << 63;
 
 // component 하나를 보낼 값이다. desc.lodToMaterial은 materials를 가리킨다.
 struct TerrainComponentRenderValues {
-    explicit TerrainComponentRenderValues(Allocator& allocator) noexcept : materials(allocator) {
+    explicit TerrainComponentRenderValues(Allocator& allocator) noexcept
+        : materials(allocator), sceneMaterials(allocator) {
     }
 
     render::TerrainRenderDesc desc;
     TerrainLodMaterials materials;
+    // materials 순으로 렌더 장면에 보내는 값이다.
+    Array<SceneMaterialRef> sceneMaterials;
     // proxy의 LOD 그룹 키(0이면 그룹 없음)와 그 그룹에 들어갈 배치다.
     uint32 lodGroupKey = 0;
     TerrainLodGroupPlacement placement;
@@ -96,6 +99,15 @@ Result<void> BuildTerrainComponentRenderValues(const TerrainComponent& component
         });
     if (!read) {
         return read;
+    }
+
+    if (auto reserved = out.sceneMaterials.TryEnsureCapacity(out.materials.materials.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (const AssetId material : out.materials.materials) {
+        (void)out.sceneMaterials.TryPushBack(material);
     }
 
     desc.sectionBase = component.sectionBase;
@@ -351,14 +363,13 @@ Result<void> TerrainComponent::TrySendRenderValues(RenderTerrainScene& scene,
     values.desc.gridCoord = next.gridCoord;
     values.desc.heightmap = render::RenderTextureRef{next.heightmap->RenderTexture()};
     // 구멍 머티리얼은 TN5가 보낸다(3.10절).
-    const AssetId holeMaterial{};
+    const SceneMaterialRef holeMaterial;
     Result<void> written = Result<void>::Success();
     if (sent) {
-        written = scene.UpdateComponent(next.component, values.desc,
-                                        values.materials.materials.View(), holeMaterial);
+        written = scene.UpdateComponent(next.component, values.desc, values.sceneMaterials.View(),
+                                        holeMaterial);
     } else {
-        auto added =
-            scene.AddComponent(values.desc, values.materials.materials.View(), holeMaterial);
+        auto added = scene.AddComponent(values.desc, values.sceneMaterials.View(), holeMaterial);
         if (!added) {
             written = Result<void>::Failure(added.Error());
         } else if (added.Value().IsNull()) {

@@ -97,26 +97,26 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 
     // 시각화 컴포넌트의 접점이다(39.5e절 RS13d2c — 연결이 없으면 AddVisualizer가 null handle).
     if (auto set = world.SetRenderVisualizerScene(this); !set) {
-        (void)world.SetRenderLightScene(nullptr);
-        world_ = nullptr;
+        ClearWorldScenes(world);
         return set;
     }
 
     // 지형의 접점이다(Renderer 45.2.1절 TNR1 — 연결이 없으면 추가가 null handle).
     if (auto set = world.SetRenderTerrainScene(this); !set) {
-        (void)world.SetRenderLightScene(nullptr);
-        (void)world.SetRenderVisualizerScene(nullptr);
-        world_ = nullptr;
+        ClearWorldScenes(world);
+        return set;
+    }
+
+    // 런타임 머티리얼의 접점이다(지형 14.4.2절 TNR1c2 — 연결이 없어도 값을 받는다).
+    if (auto set = world.SetRenderMaterialScene(&runtimeMaterialScene_); !set) {
+        ClearWorldScenes(world);
         return set;
     }
 
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
         if (auto attached = AttachConnection(engine->Connection()); !attached) {
-            (void)world.SetRenderLightScene(nullptr);
-            (void)world.SetRenderVisualizerScene(nullptr);
-            (void)world.SetRenderTerrainScene(nullptr);
-            world_ = nullptr;
+            ClearWorldScenes(world);
             return attached;
         }
     }
@@ -126,10 +126,33 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     (void)AttachConnection(nullptr);
-    (void)world.SetRenderLightScene(nullptr);
-    (void)world.SetRenderVisualizerScene(nullptr);
-    (void)world.SetRenderTerrainScene(nullptr);
+    ClearWorldScenes(world);
+}
+
+void RenderSceneSubsystem::ClearWorldScenes(World& world) noexcept {
+    // 다른 쪽이 꽂은 접점은 떼지 않는다(꽂기에 실패한 Initialize가 부를 수 있다).
+    if (world.GetRenderLightScene() == static_cast<RenderLightScene*>(this)) {
+        (void)world.SetRenderLightScene(nullptr);
+    }
+
+    if (world.GetRenderVisualizerScene() == static_cast<RenderVisualizerScene*>(this)) {
+        (void)world.SetRenderVisualizerScene(nullptr);
+    }
+
+    if (world.GetRenderTerrainScene() == static_cast<RenderTerrainScene*>(this)) {
+        (void)world.SetRenderTerrainScene(nullptr);
+    }
+
+    if (world.GetRenderMaterialScene() == &runtimeMaterialScene_) {
+        (void)world.SetRenderMaterialScene(nullptr);
+    }
+
     world_ = nullptr;
+}
+
+AssetId RenderSceneSubsystem::LoggedMaterialAsset(const SceneMaterialRef& material) const noexcept {
+    return material.IsRuntime() ? runtimeMaterialScene_.RuntimeMaterialParent(material.runtime)
+                                : material.asset;
 }
 
 Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* connection) noexcept {
@@ -153,6 +176,8 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         ReleaseVisualizers();
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
+        // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
+        runtimeMaterials_.DropLaneTextures();
     }
 
     if (connection == nullptr) {
@@ -373,7 +398,7 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
     }
 
     if (primitive.materialsUsed) {
-        for (const AssetId material : primitive.materials) {
+        for (const SceneMaterialRef& material : primitive.materials) {
             connection_->UnuseMaterial(material);
         }
 
@@ -521,18 +546,18 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             }
 
             for (usize section = 0; section < sections; ++section) {
-                const AssetId material =
-                    component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
+                const SceneMaterialRef material =
+                    component.RenderMaterial(info.sectionMaterialIndices[section]);
                 auto used = connection_->UseMaterial(material);
                 if (!used) {
                     Log::Warning(LogRenderScene,
                                  "Material {Asset} could not be requested for rendering "
                                  "({Error}); the section is drawn with the engine default "
                                  "material",
-                                 material, ErrorCodeName(used.Error()));
+                                 LoggedMaterialAsset(material), ErrorCodeName(used.Error()));
                 }
 
-                primitive.materials[section] = used ? material : AssetId{};
+                primitive.materials[section] = used ? material : SceneMaterialRef{};
                 primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
             }
 
@@ -540,7 +565,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         }
 
         for (usize section = 0; section < primitive.materials.Size(); ++section) {
-            const AssetId material = primitive.materials[section];
+            const SceneMaterialRef material = primitive.materials[section];
             if (material.IsNull()) {
                 continue;
             }
@@ -555,9 +580,9 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                 Log::Warning(LogRenderScene,
                              "Material {Asset} could not be used for rendering; the section "
                              "is drawn with the engine default material",
-                             material);
+                             LoggedMaterialAsset(material));
                 connection_->UnuseMaterial(material);
-                primitive.materials[section] = AssetId{};
+                primitive.materials[section] = SceneMaterialRef{};
                 primitive.materialIds[section] = render::RenderMaterialId{};
                 continue;
             }
@@ -680,7 +705,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
         bool sendable = connection_ == nullptr || connection_->IsMeshSendable(primitive.mesh);
-        for (const AssetId material : primitive.materials) {
+        for (const SceneMaterialRef& material : primitive.materials) {
             sendable =
                 sendable && (connection_ == nullptr || connection_->IsMaterialSendable(material));
         }
