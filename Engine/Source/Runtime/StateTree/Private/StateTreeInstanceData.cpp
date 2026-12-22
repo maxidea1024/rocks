@@ -37,7 +37,7 @@ Result<void> StateTreeCloneValues(Span<const StateTreeInstanceValue> defaults,
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
-    : allocator_(allocator), events_(allocator), delayedTransitions_(allocator),
+    : allocator_(allocator), frames_(allocator), events_(allocator), delayedTransitions_(allocator),
       listeners_(allocator), scheduledTickRequests_(allocator), broadcasts_(allocator),
       executionRuntime_(allocator), globals_(allocator), slots_(allocator),
       selectionCandidates_(allocator) {
@@ -135,8 +135,15 @@ Result<void> StateTreeInstanceData::BuildFrame(StateTreeStateHandle root) noexce
         functionScope_ = memory.Value();
     }
 
-    state_.frame = StateTreeExecutionFrame{};
-    state_.frame.rootState = root;
+    if (auto reserved = frames_.TryReserve(templ.MaxActiveFrames()); !reserved) {
+        return reserved;
+    }
+
+    if (auto pushed = frames_.TryPushBack(StateTreeExecutionFrame{}); !pushed) {
+        return pushed;
+    }
+
+    state_.rootState = root;
     state_.hasFrame = true;
     // 0은 없음이라 건너뛴다.
     ++executionId_;
@@ -172,8 +179,15 @@ void StateTreeInstanceData::DestroyFrame() noexcept {
         functionScope_ = nullptr;
     }
 
-    state_.frame = StateTreeExecutionFrame{};
+    for (uint32 index = 0; index < state_.activeStates.Num(); ++index) {
+        state_.stateEvents[index] = nullptr;
+    }
+
+    state_.activeStates.Reset();
+    state_.rootState = StateTreeStateHandle::Invalid();
+    state_.frameListed = false;
     state_.hasFrame = false;
+    frames_.Empty();
 }
 
 void StateTreeInstanceData::ResetExecution() noexcept {
@@ -193,14 +207,12 @@ StateTreeInstanceData::Slot(StateTreeDataHandle handle) const noexcept {
     case StateTreeDataSourceType::ActiveInstanceData:
     case StateTreeDataSourceType::StateParameterData: {
         // 다른 상태의 자리를 돌려주지 않게 handle 상태가 활성인지 본다.
-        if (handle.index >= slots_.Size() || !state_.hasFrame) {
-            return nullptr;
-        }
-
-        const StateTreeActiveStates& active = state_.frame.activeStates;
+        const StateTreeActiveStates& active = state_.activeStates;
         for (uint32 index = 0; index < active.Num(); ++index) {
             if (active[index].state == handle.state) {
-                return &slots_[handle.index];
+                const usize slot =
+                    static_cast<usize>(frames_[active.FrameOf(index)].slotsBegin) + handle.index;
+                return slot < slots_.Size() ? &slots_[slot] : nullptr;
             }
         }
 

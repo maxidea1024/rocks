@@ -10,6 +10,7 @@
 #include <StateTree/Execution/StateTreeActiveListeners.h>
 #include <StateTree/Execution/StateTreeDelayedTransition.h>
 #include <StateTree/Execution/StateTreeEventQueue.h>
+#include <StateTree/Execution/StateTreeExecutionFrame.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/Execution/StateTreeInstanceAnchor.h>
 #include <StateTree/Execution/StateTreeScheduledTickRequests.h>
@@ -24,7 +25,7 @@ namespace rocks {
 class StateTreeTickScheduler;
 
 // StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
-// 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태(frame 하나), 전역 자리,
+// 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태, frame, 전역 자리,
 // 활성 자리, 평가 범위 버퍼, 노드의 실행 runtime data를 가진다. 자리 값은 StateTreeDataHandle로
 // 읽는다.
 //
@@ -113,15 +114,15 @@ private:
 
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
 
-    // root를 뿌리로 frame을 만든다(실행 runtime data·전역 자리 기본값 복사, 평가 범위 버퍼 — 4.5절
-    // 4b). 실패하면 만든 것을 소멸하고 frame이 없는 채로 남는다.
+    // root를 뿌리로 첫 frame을 만든다(실행 runtime data·전역 자리 기본값 복사, 평가 범위 버퍼
+    // — 4.5절 4b). 실패하면 만든 것을 소멸하고 frame이 없는 채로 남는다.
     Result<void> CreateFrame(StateTreeStateHandle root) noexcept;
 
     // CreateFrame의 만드는 몫이다. 실패하면 만들다 만 것이 남는다.
     Result<void> BuildFrame(StateTreeStateHandle root) noexcept;
 
-    // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 runtime data와 실행 상태의
-    // 다른 칸은 둔다).
+    // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 모든 frame을 없앤다(실행 runtime data와 실행
+    // 상태의 다른 칸은 둔다).
     void DestroyFrame() noexcept;
 
     // frame·실행 runtime data·전역 매개변수·event·지연 전환을 없애고 실행 상태를 초기값으로
@@ -141,6 +142,9 @@ private:
     // 없음이다.
     uint32 executionId_ = 0;
     StateTreeExecutionState state_;
+    // 활성 경로의 frame마다의 실행 칸이다(state_.activeStates.Frames()와 같은 번호 — 첫 frame은
+    // 활성 상태가 없어도 있다). CreateFrame이 자리를 모두 잡아 두므로 실행 중 늘어나지 않는다.
+    Array<StateTreeExecutionFrame> frames_;
     PropertyBag globalParameters_;
     StateTreeEventQueue events_;
     Array<StateTreeDelayedTransition> delayedTransitions_;
@@ -155,7 +159,7 @@ private:
     // 노드의 실행 runtime data다(번호 = ExecutionRuntimeIndex — 10.8절).
     Array<StateTreeInstanceValue> executionRuntime_;
     Array<StateTreeInstanceValue> globals_;
-    // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
+    // 활성 자리다(번호 = frame의 slotsBegin + 활성 자리 번호 — 경로 순으로 이어진다, 3.8절).
     Array<StateTreeInstanceValue> slots_;
     // 무작위·utility 선택의 후보다. 고르는 동안만 차 있고, 안쪽 선택이 바깥 것 뒤에 쌓는다(10.4절).
     Array<StateTreeSelectionCandidate> selectionCandidates_;

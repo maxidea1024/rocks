@@ -197,8 +197,8 @@ void StateTreeExecutionCore::ConsumeSelectedEvents(
 
 const StateTreeEvent*
 StateTreeExecutionCore::FindStateEvent(StateTreeStateHandle state) const noexcept {
-    const StateTreeExecutionFrame& frame = state_.frame;
-    uint32 activeIndex = frame.activeStates.Num();
+    const StateTreeActiveStates& active = state_.activeStates;
+    uint32 activeIndex = active.Num();
     bool selecting = false;
     if (selection_ != nullptr) {
         for (uint32 index = 0; index < selection_->states.Num(); ++index) {
@@ -212,17 +212,17 @@ StateTreeExecutionCore::FindStateEvent(StateTreeStateHandle state) const noexcep
             }
 
             // 그대로 남는 상태만 활성 칸을 본다(같은 상태의 옛 instance 것은 보지 않는다).
-            activeIndex = frame.activeStates.IndexOfReverse(selected.id);
+            activeIndex = active.IndexOfReverse(selected.id);
             selecting = true;
             break;
         }
     }
 
-    if (!selecting) {
-        activeIndex = frame.activeStates.IndexOfReverse(frame.activeStates.IdOfReverse(state));
+    if (!selecting && !IsInNewFrame(state)) {
+        activeIndex = active.IndexOfReverse(active.IdOfReverse(state));
     }
 
-    return activeIndex < frame.activeStates.Num() ? frame.stateEvents[activeIndex].Get() : nullptr;
+    return activeIndex < active.Num() ? state_.stateEvents[activeIndex].Get() : nullptr;
 }
 
 } // namespace rocks

@@ -15,10 +15,10 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
         return StateTreeRunStatus::Failed;
     }
 
-    StateTreeExecutionFrame& frame = state_.frame;
+    const StateTreeActiveStates& active = state_.activeStates;
     // 들어가기 실패는 requestedStop으로 다음 task tick 전에 멈춘다 — 빈 활성 경로는 내부 오류다
     // (UE는 ensure 뒤 Succeeded — 4.10절 3).
-    if (frame.activeStates.IsEmpty()) {
+    if (active.IsEmpty()) {
         platform::Fatal("StateTree has no active states while running");
     }
 
@@ -30,7 +30,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     const bool tickGlobals = templ_.HasGlobalTickTasks() ||
                              (data_.events_.HasEvents() && templ_.HasGlobalTickTasksOnlyOnEvents());
     if (!globalStatus.HasAnyFailed() && tickGlobals) {
-        TickTaskRange(StateTreeStateHandle::Invalid(), templ_.GlobalTasksBegin(),
+        TickTaskRange(GlobalFrame(), StateTreeStateHandle::Invalid(), templ_.GlobalTasksBegin(),
                       templ_.GlobalTasksNum(), globalStatus, true, deltaTime, 0);
     }
 
@@ -39,8 +39,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
         RequestStop(StateTreeToRunStatus(globalTicked));
     } else {
         bool shouldTick = true;
-        for (uint32 index = 0; index < frame.activeStates.Num(); ++index) {
-            const StateTreeStateHandle handle = frame.activeStates[index].state;
+        for (uint32 index = 0; index < active.Num(); ++index) {
+            const StateTreeStateHandle handle = active[index].state;
             const StateTreeCompactState& state = StateOf(handle);
             if (state.tasksNum != 0) {
                 Log::Trace(LogStateTree, "{Indent}State '{State}'", Indent(index + 1),
@@ -52,9 +52,10 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
             enabledTasks += state.enabledTasksNum;
             if (state.hasTickTasks ||
                 (data_.events_.HasEvents() && state.hasTickTasksOnlyOnEvents)) {
-                StateTreeTasksCompletionStatus status = StateTasksStatus(handle);
-                const bool ticked = TickTaskRange(handle, state.tasksBegin, state.tasksNum, status,
-                                                  shouldTick, deltaTime, index + 1);
+                StateTreeTasksCompletionStatus status = StateTasksStatus(index);
+                const bool ticked =
+                    TickTaskRange(FrameOf(index), handle, state.tasksBegin, state.tasksNum, status,
+                                  shouldTick, deltaTime, index + 1);
                 shouldTick = ticked && !status.HasAnyFailed();
                 if (!ticked) {
                     break;
@@ -66,9 +67,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     // 결과 모으기(UE 4880–4921).
     const StateTreeTaskStatus globalResult = GlobalTasksStatus().CompletionStatus();
     StateTreeRunStatus stateResult = StateTreeRunStatus::Running;
-    for (uint32 index = 0; index < frame.activeStates.Num(); ++index) {
-        const StateTreeTaskStatus status =
-            StateTasksStatus(frame.activeStates[index].state).CompletionStatus();
+    for (uint32 index = 0; index < active.Num(); ++index) {
+        const StateTreeTaskStatus status = StateTasksStatus(index).CompletionStatus();
         stateResult = StateTreePriorityRunStatus(stateResult, StateTreeToRunStatus(status));
         if (stateResult == StateTreeRunStatus::Failed) {
             break;
@@ -82,7 +82,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
         RequestStop(globalRun);
     } else if (enabledTasks == 0 && stateResult == StateTreeRunStatus::Running) {
         // 켜진 task가 없으면 마지막 활성 상태가 끝난다(UE "No enabled tasks, done ticking").
-        StateTreeTasksCompletionStatus last = StateTasksStatus(frame.activeStates.Last().state);
+        StateTreeTasksCompletionStatus last = StateTasksStatus(active.Num() - 1);
         last.SetCompletionStatus(StateTreeTaskStatus::Succeeded);
         stateResult = StateTreeRunStatus::Succeeded;
     }
@@ -92,7 +92,8 @@ StateTreeRunStatus StateTreeExecutionCore::TickTasks(float deltaTime) noexcept {
     return stateResult;
 }
 
-bool StateTreeExecutionCore::TickTaskRange(StateTreeStateHandle owner, uint32 begin, uint32 count,
+bool StateTreeExecutionCore::TickTaskRange(const StateTreeExecutionFrame& frame,
+                                           StateTreeStateHandle owner, uint32 begin, uint32 count,
                                            StateTreeTasksCompletionStatus& status, bool shouldTick,
                                            float deltaTime, uint32 depth) noexcept {
     for (uint32 offset = 0; offset < count; ++offset) {
@@ -104,7 +105,7 @@ bool StateTreeExecutionCore::TickTaskRange(StateTreeStateHandle owner, uint32 be
             continue;
         }
 
-        if (!HasEntered(nodeIndex)) {
+        if (!HasEntered(frame, nodeIndex)) {
             Log::Trace(LogStateTree,
                        "{Indent}  Skipped 'Tick' for task that didn't get the EnterState: '{Node}'",
                        Indent(depth), task.NodeName());

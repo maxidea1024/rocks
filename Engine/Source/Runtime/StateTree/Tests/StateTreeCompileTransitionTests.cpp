@@ -317,20 +317,10 @@ TEST(StateTreeCompile_Unsupported) {
                logs.Count(LogLevel::Error, state_tree_test::UnsupportedTemplate) == expected;
     };
 
-    // 상태 종류: 맨 위 Linked·LinkedAsset, 자식 Subtree, 맨 위 Subtree.
-    for (const StateTreeStateType type :
-         {StateTreeStateType::Linked, StateTreeStateType::LinkedAsset}) {
-        CHECK(expectUnsupported([&](ObjectHandle, ObjectHandle root) noexcept {
-            scene.Get<StateTreeState>(root)->type = type;
-            return true;
-        }));
-    }
-
-    CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle root) noexcept {
-        return scene.AddChild(root, scene.State(tree, "S", StateTreeStateType::Subtree));
-    }));
-    CHECK(expectUnsupported([&](ObjectHandle tree, ObjectHandle) noexcept {
-        return scene.AddRoot(tree, scene.State(tree, "S", StateTreeStateType::Subtree));
+    // 상태 종류 LinkedAsset.
+    CHECK(expectUnsupported([&](ObjectHandle, ObjectHandle root) noexcept {
+        scene.Get<StateTreeState>(root)->type = StateTreeStateType::LinkedAsset;
+        return true;
     }));
 
     // 모르는 선택 방식.

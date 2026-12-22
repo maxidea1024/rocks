@@ -51,9 +51,7 @@ StateTreeExecutionCore::SelectedParameters(const StateTreeActiveState& selected)
         }
     }
 
-    return state_.hasFrame && state_.frame.activeStates.Contains(selected.id)
-               ? ActiveParameters(selected.state)
-               : nullptr;
+    return state_.activeStates.Contains(selected.id) ? ActiveParameters(selected.state) : nullptr;
 }
 
 PropertyBag* StateTreeExecutionCore::FindStateParameters(StateTreeStateHandle state) noexcept {
@@ -65,7 +63,7 @@ PropertyBag* StateTreeExecutionCore::FindStateParameters(StateTreeStateHandle st
         }
     }
 
-    return ActiveParameters(state);
+    return IsInNewFrame(state) ? nullptr : ActiveParameters(state);
 }
 
 PropertyBag* StateTreeExecutionCore::ActiveParameters(StateTreeStateHandle state) noexcept {

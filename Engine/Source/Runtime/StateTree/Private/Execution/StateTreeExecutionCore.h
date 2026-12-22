@@ -84,20 +84,20 @@ private:
 
     // 선택 인자다(4.8절 1).
     struct SelectArgs {
-        // 활성으로 보는 경로(frame 활성 경로 또는 TryFollowTransitions의 지금 선택)와 그 뿌리다.
-        Span<const StateTreeActiveState> active;
-        StateTreeStateHandle activeRoot;
+        // 활성으로 보는 경로다(활성 경로 또는 TryFollowTransitions의 지금 선택). SelectState가 쓰는
+        // out이 아니어야 한다.
+        const StateTreeActiveStates& active;
         // active 앞 몇 개가 소스 경로인지다(0은 소스 없음).
         uint32 sourceCount = 0;
-        StateTreeStateHandle target;
+        StateTreeStateHandle target = StateTreeStateHandle::Invalid();
         StateTreeSelectionFallback fallback = StateTreeSelectionFallback::None;
         // ReselectedStateCreatesNewStates 규칙이다(ForceChanged 전환 — SRD23).
         bool reselectedCreatesNew = false;
         // 요청한 OnEvent 전환의 event다(없으면 빈 포인터 — 대상 상태가 먼저 쓴다, 9.7절 1).
-        StateTreeSharedEvent event;
+        StateTreeSharedEvent event{};
         // active와 같은 번호의 event다(TryFollowTransitions의 지금 선택만 — 그대로 남는 상태가
         // 이어 가진다).
-        Span<const StateTreeSharedEvent> activeEvents;
+        Span<const StateTreeSharedEvent> activeEvents{};
     };
 
     // 걷기의 남은 인자다(UE FSelectStateInternalArguments — 4.8절 3의 P·A·S).
@@ -107,10 +107,13 @@ private:
         Span<const StateTreeActiveState> source;
     };
 
-    // 전환 판정 처리기다(4.11절 2 — task가 nullptr이면 상태 처리기).
+    // 전환 판정 처리기다(4.11절 2 — task가 무효면 상태 처리기). 경로가 가득할 때의 수만큼 stack에
+    // 두므로 작게 둔다.
     struct TransitionHandler {
-        const StateTreeRuntimeTask* task = nullptr;
-        uint32 activeIndex = 0;
+        // task의 노드 번호다.
+        StateTreeIndex16 task;
+        // 활성 경로 번호다(전역 task는 StateTreeGlobalHandlerIndex).
+        uint8 activeIndex = 0;
         StateTreeTransitionPriority priority = StateTreeTransitionPriority::Normal;
     };
 
@@ -286,14 +289,20 @@ private:
     uint32 NextStateId() noexcept;
     void RequestStop(StateTreeRunStatus status) noexcept;
     StateTreeTasksCompletionStatus GlobalTasksStatus() noexcept;
-    StateTreeTasksCompletionStatus StateTasksStatus(StateTreeStateHandle state) noexcept;
+    // 활성 경로 activeIndex번 상태의 완료 칸이다.
+    StateTreeTasksCompletionStatus StateTasksStatus(uint32 activeIndex) noexcept;
+    // 지금 활성인 실행 id이고 완료됐는지다(고르는 중인 새 상태는 완료되지 않았다).
+    bool IsActiveCompleted(const StateTreeActiveState& state) noexcept;
+    // 활성 경로 activeIndex번 상태의 frame과 전역 노드의 frame이다.
+    StateTreeExecutionFrame& FrameOf(uint32 activeIndex) noexcept;
+    StateTreeExecutionFrame& GlobalFrame() noexcept;
     const StateTreeCompactState& StateOf(StateTreeStateHandle state) const noexcept;
     const StateTreeRuntimeTask& TaskAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeCondition& ConditionAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeConsideration& ConsiderationAt(uint32 nodeIndex) const noexcept;
     const StateTreeRuntimeEvaluator& EvaluatorAt(uint32 nodeIndex) const noexcept;
-    // 노드 번호가 들어가기를 받았는지다(activeNodeIndex 이하 — 4.10절 2).
-    bool HasEntered(uint32 nodeIndex) const noexcept;
+    // frame의 노드가 들어가기를 받았는지다(activeNodeIndex 이하 — 4.10절 2).
+    static bool HasEntered(const StateTreeExecutionFrame& frame, uint32 nodeIndex) noexcept;
 
     // 로그 도움이다: 상태 이름(완료 handle·무효 포함), 경로 글, 들여쓰기, enum 이름.
     StringView StateNameOf(StateTreeStateHandle state) const noexcept;
@@ -333,6 +342,9 @@ private:
                      StateTreeSelectionResult& out) noexcept;
     bool SelectChildrenInOrder(const SelectArgs& args, const WalkArgs& next,
                                StateTreeStateHandle parent, StateTreeSelectionResult& out) noexcept;
+    // 연결 상태 linked가 부르는 Subtree를 새 frame으로 걷는다(10.9절). next는 linked 다음 활성이다.
+    bool SelectLinked(const SelectArgs& args, const WalkArgs& next, StateTreeStateHandle linked,
+                      StateTreeSelectionResult& out) noexcept;
     bool SelectFollowTransitions(const SelectArgs& args, StateTreeStateHandle state,
                                  StateTreeSelectionResult& out) noexcept;
     // 전환 하나를 event로 따라간다. 실패하면 out은 그대로다.
@@ -366,21 +378,30 @@ private:
     void StateCompleted() noexcept;
     StateTreeRunStatus StartGlobals(StateTreeTransitionResult transition) noexcept;
     void StopGlobals(StateTreeTransitionResult transition) noexcept;
-    // 마지막 활성 상태와 그 event 칸을 뺀다.
+    // 마지막 활성 상태 뒤에 frame을 연다(selection이 고른 다음 frame).
+    void OpenFrame(StateTreeStateHandle rootState) noexcept;
+    // 마지막 활성 상태와 그 event 칸을 뺀다. frame의 첫 상태였으면 그 frame도 없앤다(첫 frame의
+    // 실행 칸은 전역 노드가 쓰므로 둔다).
     void PopActiveState() noexcept;
     // 매개변수 자리는 선택이 만든 임시 값이 있으면 옮겨 오고 없으면 기본값이다(8.6절).
     Result<void> PushStateSlots(const StateTreeActiveState& entering) noexcept;
-    void PopStateSlots(StateTreeStateHandle state) noexcept;
+    // 마지막 활성 상태의 자리를 없앤다.
+    void PopStateSlots() noexcept;
 
     // ---- StateTreeExecutionTickTasks.cpp (4.10절 3)
     StateTreeRunStatus TickTasks(float deltaTime) noexcept;
-    // owner는 task가 속한 상태다(전역 task는 무효 — 지금 상태 마커).
-    bool TickTaskRange(StateTreeStateHandle owner, uint32 begin, uint32 count,
-                       StateTreeTasksCompletionStatus& status, bool shouldTick, float deltaTime,
-                       uint32 depth) noexcept;
+    // owner는 task가 속한 상태다(전역 task는 무효 — 지금 상태 마커). frame은 그 상태의 것이다.
+    bool TickTaskRange(const StateTreeExecutionFrame& frame, StateTreeStateHandle owner,
+                       uint32 begin, uint32 count, StateTreeTasksCompletionStatus& status,
+                       bool shouldTick, float deltaTime, uint32 depth) noexcept;
 
     // ---- StateTreeExecutionTransitions.cpp (4.11절)
     bool TriggerTransitions() noexcept;
+    // 활성 경로 앞 pathEnd개와 전역 task만으로 판정을 한 번 한다. 결과는 request_다.
+    void EvaluateTransitions(uint32 pathEnd) noexcept;
+    // request_가 연결 상태 아래의 frame을 끝내는 요청이면 그 결과로 연결 상태를 끝내고 pathEnd를 그
+    // 상태 바로 뒤로 줄인다(10.9절). 거짓이면 그런 요청이 아니다.
+    bool CompleteLinkedState(uint32& pathEnd) noexcept;
     // 5.4절 4: 대기열 요청을 넣은 순서대로 판정에 넣고 대기열을 비운다.
     void ConsumePendingRequests() noexcept;
     // FinishTask의 끝이다: 상태(또는 전역)가 끝났으면 적고, task의 끝남을 알린다.
@@ -480,6 +501,9 @@ private:
     StateTreeCopyBatchResult CopyRange(const StateTreeCopyBatch& range, void* target) noexcept;
     // binding 소스 handle의 root 값 주소(객체 소스면 object)를 찾는다. type은 컴파일 때의 root
     // 형식이다. 거짓은 소스 자리 무효다(7.9절).
+    // 고르는 중인 새 frame의 상태인지다(아직 고르지 않은 상태도 본다). 그 상태의 활성 자리는 아직
+    // 없다(10.9절).
+    bool IsInNewFrame(StateTreeStateHandle state) const noexcept;
     bool FindSourceRoot(StateTreeDataHandle handle, TypeId type, void*& memory,
                         ObjectHandle& object) noexcept;
     // node의 instance 값 주소다(없으면 Fatal — 묶음이 있는 노드는 데이터가 있다).

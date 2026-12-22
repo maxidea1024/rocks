@@ -62,6 +62,11 @@ public:
         return frames_.View();
     }
 
+    // 실행 하나가 동시에 둘 수 있는 frame 수의 상한이다(연결 상태가 없으면 1 — 10.9절).
+    uint32 MaxActiveFrames() const noexcept {
+        return maxActiveFrames_;
+    }
+
     // 실행 노드 수와 번호 index의 노드다(번호 순: evaluator → 전역 task → 상태 task → 상태마다
     // enter condition·전환 condition → 상태마다 consideration). index가 범위 밖이면 Fatal이다.
     usize NodeCount() const noexcept {
@@ -278,6 +283,7 @@ private:
     TypeId schemaType_;
     uint32 completionGlobalTasksMask_ = 0;
     uint32 delegateTransitionCount_ = 0;
+    uint32 maxActiveFrames_ = 1;
     uint32 maxEvaluationScopeSize_ = 0;
     uint32 maxEvaluationScopeAlignment_ = 1;
     uint32 maxFunctionScopeSize_ = 0;

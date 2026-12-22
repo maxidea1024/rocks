@@ -95,7 +95,7 @@ void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
     const uint32 evaluatorsEnd =
         static_cast<uint32>(templ_.EvaluatorsBegin()) + templ_.EvaluatorsNum();
     for (uint32 nodeIndex = templ_.EvaluatorsBegin(); nodeIndex < evaluatorsEnd; ++nodeIndex) {
-        if (HasEntered(nodeIndex)) {
+        if (HasEntered(GlobalFrame(), nodeIndex)) {
             static_cast<void>(CopyInputs(EvaluatorAt(nodeIndex)));
         }
     }
@@ -104,18 +104,19 @@ void StateTreeExecutionCore::CopyAllBindingsOnExit() noexcept {
         static_cast<uint32>(templ_.GlobalTasksBegin()) + templ_.GlobalTasksNum();
     for (uint32 nodeIndex = templ_.GlobalTasksBegin(); nodeIndex < globalsEnd; ++nodeIndex) {
         const StateTreeRuntimeTask& task = TaskAt(nodeIndex);
-        if (HasEntered(nodeIndex) && task.ShouldCopyBoundPropertiesOnExitState()) {
+        if (HasEntered(GlobalFrame(), nodeIndex) && task.ShouldCopyBoundPropertiesOnExitState()) {
             static_cast<void>(CopyInputs(task));
         }
     }
 
-    const StateTreeActiveStates& active = state_.frame.activeStates;
+    const StateTreeActiveStates& active = state_.activeStates;
     for (uint32 index = 0; index < active.Num(); ++index) {
         const StateTreeCompactState& state = StateOf(active[index].state);
         const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
+        const StateTreeExecutionFrame& frame = FrameOf(index);
         for (uint32 nodeIndex = state.tasksBegin; nodeIndex < tasksEnd; ++nodeIndex) {
             const StateTreeRuntimeTask& task = TaskAt(nodeIndex);
-            if (HasEntered(nodeIndex) && task.ShouldCopyBoundPropertiesOnExitState()) {
+            if (HasEntered(frame, nodeIndex) && task.ShouldCopyBoundPropertiesOnExitState()) {
                 static_cast<void>(CopyInputs(task));
             }
         }
@@ -205,6 +206,32 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyRange(const StateTreeCopyBa
     return result;
 }
 
+bool StateTreeExecutionCore::IsInNewFrame(StateTreeStateHandle state) const noexcept {
+    if (selection_ == nullptr) {
+        return false;
+    }
+
+    // 점수를 매기는 자식처럼 아직 고르지 않은 상태는 조상이 놓인 frame에 든다.
+    const StateTreeActiveStates& selected = selection_->states;
+    uint32 index = selected.IndexOfReverse(selected.IdOfReverse(state));
+    while (index >= selected.Num()) {
+        state = StateOf(state).parent;
+        if (!state.IsValid()) {
+            return false;
+        }
+
+        index = selected.IndexOfReverse(selected.IdOfReverse(state));
+    }
+
+    const uint32 frame = selected.FrameOf(index);
+    if (frame == 0) {
+        return selected.Frames()[0].rootState != state_.rootState;
+    }
+
+    // 부른 연결 상태가 그대로면 frame도 그대로다.
+    return !state_.activeStates.Contains(selected[selected.Frames()[frame].statesBegin - 1u].id);
+}
+
 bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId type, void*& memory,
                                             ObjectHandle& object) noexcept {
     switch (handle.source) {
@@ -235,6 +262,11 @@ bool StateTreeExecutionCore::FindSourceRoot(StateTreeDataHandle handle, TypeId t
     case StateTreeDataSourceType::GlobalInstanceData:
     case StateTreeDataSourceType::ActiveInstanceData: {
         // 전역 자리는 frame이 있으면, 활성 자리는 그 상태가 활성이면 있다(UE IsHandleSourceValid).
+        if (handle.source == StateTreeDataSourceType::ActiveInstanceData &&
+            IsInNewFrame(handle.state)) {
+            return false;
+        }
+
         const StateTreeInstanceValue* slot = data_.Slot(handle);
         if (slot == nullptr || slot->IsEmpty()) {
             return false;

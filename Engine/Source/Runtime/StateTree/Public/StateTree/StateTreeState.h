@@ -42,10 +42,14 @@ public:
     ROCKS_PROPERTY(Edit, Category = "State") tags::Tag tag;
     // 상태 종류다(UE Type).
     ROCKS_PROPERTY(Edit, Category = "State") StateTreeStateType type = StateTreeStateType::State;
-    // 자식 선택 방식이다(UE SelectionBehavior).
+    // 자식 선택 방식이다(UE SelectionBehavior). Linked 상태는 쓰지 않는다.
     ROCKS_PROPERTY(Edit, Category = "State")
     StateTreeStateSelectionBehavior selectionBehavior =
         StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+    // Linked 상태가 부르는 Subtree 상태의 id다(UE LinkedSubtree). 이 상태에 들어가면 그 Subtree가
+    // 아래에서 돌고, Succeeded나 Failed로 끝나면 이 상태가 그 결과로 완료된다. 다른 종류의 상태는
+    // 쓰지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "State") Guid linkedSubtree;
     // task 완료 방식이다(UE TasksCompletion).
     ROCKS_PROPERTY(Edit, Category = "State")
     StateTreeTaskCompletionType tasksCompletion = StateTreeTaskCompletionType::Any;
@@ -86,7 +90,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeTask> tasks;
     // 전환이다(UE Transitions).
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeTransition> transitions;
-    // 자식 상태다(UE Children).
+    // 자식 상태다(UE Children). Linked 상태의 자식은 쓰지 않는다. Subtree 자식은 이 상태의 선택에
+    // 들지 않고 따로 부르는 묶음이 된다.
     ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeState> children;
 };
 

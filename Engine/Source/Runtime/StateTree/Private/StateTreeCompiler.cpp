@@ -49,21 +49,24 @@ StringView StateTreeTransitionTypeName(StateTreeTransitionType type) noexcept {
     return "Unknown";
 }
 
-// SR4 전까지 받지 않는 상태 종류의 이름이다(받는 종류는 빈 글자).
+// SR4d 전까지 받지 않는 상태 종류의 이름이다(받는 종류는 빈 글자).
 StringView StateTreeUnsupportedStateType(StateTreeStateType type) noexcept {
     switch (type) {
     case StateTreeStateType::State:
     case StateTreeStateType::Group:
-        return StringView();
     case StateTreeStateType::Linked:
-        return "state type Linked";
+    case StateTreeStateType::Subtree:
+        return StringView();
     case StateTreeStateType::LinkedAsset:
         return "state type LinkedAsset";
-    case StateTreeStateType::Subtree:
-        return "state type Subtree";
     }
 
     return "an unknown state type";
+}
+
+// 다른 상태의 묶음을 부르는 종류인지다. 선택 방식이 고정이고 자식을 쓰지 않는다.
+bool StateTreeIsLinkedType(StateTreeStateType type) noexcept {
+    return type == StateTreeStateType::Linked || type == StateTreeStateType::LinkedAsset;
 }
 
 // 받지 않는 선택 방식의 이름이다(받는 방식은 빈 글자).
@@ -247,7 +250,13 @@ Result<void> StateTreeCompiler::CreateStates() noexcept {
         return EndStage();
     }
 
-    return BuildStateIds();
+    auto ids = BuildStateIds();
+    if (!ids) {
+        return ids;
+    }
+
+    LinkStates();
+    return EndStage();
 }
 
 Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTreeState> source,
@@ -310,7 +319,9 @@ Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTre
     compact.parent = parent;
     compact.depth = static_cast<uint8>(depth);
     compact.type = state.type;
-    compact.selectionBehavior = state.selectionBehavior;
+    const bool linked = StateTreeIsLinkedType(state.type);
+    compact.selectionBehavior =
+        linked ? StateTreeStateSelectionBehavior::TryEnterState : state.selectionBehavior;
     compact.completionTasksControl = CompletionControl(state.tasksCompletion);
     compact.enabled = state.enabled;
     compact.checkPrerequisitesWhenActivatingChildDirectly =
@@ -331,6 +342,19 @@ Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTre
     }
 
     template_->states_[index].childrenBegin = static_cast<uint16>(index + 1);
+    if (linked) {
+        // 들어가면 부른 묶음으로 내려가므로 자식을 고를 자리가 없다(UE CreateStateRecursive).
+        template_->states_[index].childrenEnd = static_cast<uint16>(index + 1);
+        if (!state.children.View().IsEmpty()) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) state ({State}) is linked and can't have child "
+                         "states, they are ignored",
+                         AssetName(), StateLabel(handle, state).View());
+        }
+
+        return Result<void>::Success();
+    }
+
     for (const ObjectHandle childHandle : state.children.View()) {
         if (childHandle.IsNull()) {
             Log::Warning(LogStateTree,
@@ -344,7 +368,7 @@ Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTre
             return Result<void>::Failure(child.Error());
         }
 
-        // Subtree 자식은 부모의 범위에 들지 않는다 — 둘째 차례가 본다.
+        // Subtree 자식은 부모의 범위에 들지 않는다 — 둘째 차례가 번호를 준다.
         if (child.Value().object->type == StateTreeStateType::Subtree) {
             continue;
         }
@@ -368,7 +392,7 @@ void StateTreeCompiler::CheckStateSupported(ObjectHandle handle,
     }
 
     const StringView selection = StateTreeUnsupportedSelection(state.selectionBehavior);
-    if (!selection.IsEmpty()) {
+    if (!StateTreeIsLinkedType(state.type) && !selection.IsEmpty()) {
         ReportUnsupported(StateWhere(handle, state).View(), selection);
     }
 }
@@ -387,9 +411,8 @@ void StateTreeCompiler::CheckStateAllowed(ObjectHandle handle,
         Fail(ErrorCode::InvalidArgument);
     }
 
-    const bool fixedSelection =
-        state.type == StateTreeStateType::Linked || state.type == StateTreeStateType::LinkedAsset;
-    if (!fixedSelection && !schema.IsStateSelectionAllowed(state.selectionBehavior)) {
+    if (!StateTreeIsLinkedType(state.type) &&
+        !schema.IsStateSelectionAllowed(state.selectionBehavior)) {
         const String label = StateLabel(handle, state);
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted "
@@ -404,33 +427,85 @@ StateTreeCompiler::CompletionControl(StateTreeTaskCompletionType asset) const no
     return schema_.object->AllowTasksCompletion() ? asset : StateTreeTaskCompletionType::Any;
 }
 
-// 둘째 차례다(UE CreateStates 829–846): 위계 전체를 stack 깊이 우선으로 돌며 Subtree 상태를 찾는다.
-// SR4가 여기서 frame 뿌리로 번호를 준다 — 지금은 Unsupported다. 방문 집합이 Subtree를 거친
-// 순환에서도 순회를 끝낸다.
+// 둘째 차례다(UE CreateStates 829–846). 두 번 닿는 상태가 있으면 번호를 주기 전에 멈춘다.
 Result<void> StateTreeCompiler::CreateSubtrees() noexcept {
+    Array<SubtreeCandidate> subtrees(allocator_);
+    auto found = FindSubtrees(subtrees);
+    if (!found) {
+        return found;
+    }
+
+    auto checked = EndStage();
+    if (!checked) {
+        return checked;
+    }
+
+    for (const SubtreeCandidate& subtree : subtrees) {
+        auto opened = Open<StateTreeState>(subtree.state);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        const uint16* parent =
+            subtree.parent.IsNull() ? nullptr : stateIndices_.Find(subtree.parent);
+        auto created = CreateState(subtree.state, Move(opened.Value()),
+                                   parent != nullptr ? *parent : NoEditorParent,
+                                   StateTreeStateHandle::Invalid(), 0);
+        if (!created) {
+            return created;
+        }
+    }
+
+    // 활성 경로에 같은 Subtree는 한 번만 들 수 있다.
+    bool hasLinked = false;
+    for (const StateTreeCompactState& state : template_->states_.View()) {
+        hasLinked = hasLinked || state.type == StateTreeStateType::Linked;
+    }
+
+    if (hasLinked) {
+        const usize frames = subtrees.Size() + 1;
+        template_->maxActiveFrames_ = frames < StateTreeMaxActiveFrames
+                                          ? static_cast<uint32>(frames)
+                                          : StateTreeMaxActiveFrames;
+    }
+
+    return Result<void>::Success();
+}
+
+// 위계 전체를 stack 깊이 우선으로 돌며 Subtree 상태를 만나는 순서대로 모은다. 방문 집합이 Subtree를
+// 거친 순환에서도 순회를 끝낸다.
+Result<void> StateTreeCompiler::FindSubtrees(Array<SubtreeCandidate>& subtrees) noexcept {
     HashSet<ObjectHandle> visited(allocator_);
-    Array<ObjectHandle> stack(allocator_);
+    Array<SubtreeCandidate> stack(allocator_);
     for (const ObjectHandle root : tree_.object->subTrees.View()) {
-        auto pushedRoot = VisitSubtreeCandidate(root, visited, stack);
+        auto pushedRoot = VisitSubtreeCandidate(SubtreeCandidate{root, {}, false}, visited, stack);
         if (!pushedRoot) {
             return pushedRoot;
         }
 
         while (!stack.IsEmpty()) {
-            const ObjectHandle handle = stack[stack.Size() - 1];
+            const SubtreeCandidate candidate = stack[stack.Size() - 1];
             static_cast<void>(stack.TryPopBack());
-            auto opened = Open<StateTreeState>(handle);
+            auto opened = Open<StateTreeState>(candidate.state);
             if (!opened) {
                 return Result<void>::Failure(opened.Error());
             }
 
             const StateTreeState& state = *opened.Value().object;
             if (state.type == StateTreeStateType::Subtree) {
-                CheckStateSupported(handle, state);
+                auto added = subtrees.TryPushBack(candidate);
+                if (!added) {
+                    return added;
+                }
             }
 
+            // 연결 상태의 자식은 번호가 없다. 그 아래 Subtree의 편집 부모는 그 연결 상태다.
+            const bool ignored = candidate.belowLinked && state.type != StateTreeStateType::Subtree;
+            const ObjectHandle parent = ignored ? candidate.parent : candidate.state;
+            const bool belowLinked = ignored || StateTreeIsLinkedType(state.type);
             for (const ObjectHandle child : state.children.View()) {
-                auto pushedChild = VisitSubtreeCandidate(child, visited, stack);
+                auto pushedChild = VisitSubtreeCandidate(
+                    SubtreeCandidate{child, parent, belowLinked}, visited, stack);
                 if (!pushedChild) {
                     return pushedChild;
                 }
@@ -441,10 +516,11 @@ Result<void> StateTreeCompiler::CreateSubtrees() noexcept {
     return Result<void>::Success();
 }
 
-// 처음 만난 상태만 stack에 넣는다(빈 참조는 첫 차례가 알렸다).
-Result<void> StateTreeCompiler::VisitSubtreeCandidate(ObjectHandle handle,
+// 처음 만난 상태만 stack에 넣는다(빈 참조는 번호를 줄 때 알린다).
+Result<void> StateTreeCompiler::VisitSubtreeCandidate(const SubtreeCandidate& candidate,
                                                       HashSet<ObjectHandle>& visited,
-                                                      Array<ObjectHandle>& stack) noexcept {
+                                                      Array<SubtreeCandidate>& stack) noexcept {
+    const ObjectHandle handle = candidate.state;
     if (handle.IsNull()) {
         return Result<void>::Success();
     }
@@ -466,7 +542,53 @@ Result<void> StateTreeCompiler::VisitSubtreeCandidate(ObjectHandle handle,
         return Result<void>::Success();
     }
 
-    return stack.TryPushBack(handle);
+    return stack.TryPushBack(candidate);
+}
+
+void StateTreeCompiler::LinkStates() noexcept {
+    for (usize index = 0; index < stateBuilds_.Size(); ++index) {
+        if (template_->states_[index].type == StateTreeStateType::Linked) {
+            LinkState(static_cast<uint16>(index));
+        }
+    }
+}
+
+void StateTreeCompiler::LinkState(uint16 stateIndex) noexcept {
+    const Guid id = stateBuilds_[stateIndex].source.object->linkedSubtree;
+    const StateTreeStateHandle target =
+        id == Guid{} ? StateTreeStateHandle::Invalid() : template_->FindState(id);
+    if (!target.IsValid()) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}): Failed to resolve linked subtree "
+                   "'{Target}'",
+                   AssetName(), StateLabel(stateIndex).View(), StateIdLabel(id).View());
+        Fail(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    // 자기 자신부터 편집 부모로 올라간다(UE :1503).
+    for (uint16 parent = stateIndex; parent != NoEditorParent;
+         parent = stateBuilds_[parent].editorParent) {
+        if (parent == target.index) {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) state ({State}) is linked to its parent subtree "
+                       "'{Target}', which would create an infinite loop",
+                       AssetName(), StateLabel(stateIndex).View(), StateIdLabel(id).View());
+            Fail(ErrorCode::InvalidArgument);
+            return;
+        }
+    }
+
+    if (template_->states_[target.index].type != StateTreeStateType::Subtree) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}) is linked to '{Target}', which is not a "
+                   "subtree",
+                   AssetName(), StateLabel(stateIndex).View(), StateIdLabel(id).View());
+        Fail(ErrorCode::InvalidArgument);
+        return;
+    }
+
+    template_->states_[stateIndex].linkedState = target;
 }
 
 // 상태 id 표다. 전환 대상 풀기(GotoState)가 쓰므로 상태 단계 끝에 만든다. 빈 값·중복 진단은
@@ -725,20 +847,22 @@ String StateTreeCompiler::TransitionLabel(uint16 transitionIndex) const noexcept
 // 전환 대상 글자다: GotoState는 대상 상태 이름(못 찾으면 id), 나머지는 종류 이름.
 String StateTreeCompiler::TargetLabel(const StateTreeStateLink& link) const noexcept {
     if (link.linkType == StateTreeTransitionType::GotoState) {
-        const StateTreeStateHandle target = template_->FindState(link.id);
-        if (target.IsValid() && link.id != Guid{}) {
-            return StateLabel(target.index);
-        }
-
-        auto text = TryFormat(allocator_, "{}", link.id);
-        if (text) {
-            return Move(text.Value());
-        }
+        return StateIdLabel(link.id);
     }
 
     String label(allocator_);
     static_cast<void>(label.TryAppend(StateTreeTransitionTypeName(link.linkType)));
     return label;
+}
+
+String StateTreeCompiler::StateIdLabel(const Guid& id) const noexcept {
+    const StateTreeStateHandle target = template_->FindState(id);
+    if (target.IsValid() && id != Guid{}) {
+        return StateLabel(target.index);
+    }
+
+    auto text = TryFormat(allocator_, "{}", id);
+    return text ? Move(text.Value()) : String(allocator_);
 }
 
 Result<SharedPtr<const StateTreeTemplate>> BuildStateTreeTemplate(ObjectRegistry& assets,

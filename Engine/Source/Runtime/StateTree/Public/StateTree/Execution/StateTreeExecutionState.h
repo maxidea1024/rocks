@@ -2,9 +2,10 @@
 
 #include <Base/Types.h>
 #include <Core/Math/RandomStream.h>
-#include <StateTree/Execution/StateTreeExecutionFrame.h>
+#include <StateTree/Execution/StateTreeActiveStates.h>
 #include <StateTree/Execution/StateTreeExecutionTypes.h>
 #include <StateTree/Execution/StateTreePendingTransitionRequest.h>
+#include <StateTree/Execution/StateTreeSharedEvent.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -35,15 +36,23 @@ struct StateTreeExecutionState {
     StateTreeUpdatePhase phase = StateTreeUpdatePhase::Unset;
     // 완료된 상태가 남았다(UE bHasPendingCompletedState).
     bool hasPendingCompletedState = false;
-    // frame이 있다(Start가 만들고 완료 전환·Stop이 없앤다).
+    // frame이 있다(Start가 첫 frame을 만들고 완료 전환·Stop이 없앤다).
     bool hasFrame = false;
+    // 첫 frame이 활성 목록에 올랐다(들어가기가 첫 상태를 넣을 때 — UE는 Start의 init frame을 임시
+    // frame으로 두고 상태 들어가기에서 활성 frame에 넣는다. 그 전 요청은 frame 없음이다 — 5.4절 3).
+    bool frameListed = false;
     // 들어가기 횟수다(로그용 — 넘치면 0부터).
     uint16 stateChangeCount = 0;
     // 상태 id 순번이다(0을 건너뛴다).
     uint32 uniqueIdGenerator = 0;
     // 실행 난수다(UE RandomStream — Start가 새로 시작한다, 9.11절).
     RandomStream random{StateTreeDefaultRandomSeed};
-    StateTreeExecutionFrame frame;
+    // 첫 frame의 뿌리 상태다(다른 맨 위 뿌리로 가는 전환이 바꾼다).
+    StateTreeStateHandle rootState;
+    // 모든 frame을 이은 활성 경로다(SRD81).
+    StateTreeActiveStates activeStates;
+    // 활성 상태가 들어갈 때 받은 event다(activeStates와 같은 번호, 없으면 빈 포인터 — SRD61).
+    StateTreeSharedEvent stateEvents[StateTreeMaxActivePathStates];
     // 판정 밖에서 넣은 전환 요청이다(넣은 순서 — 5.4절 3·4, SRD38).
     StateTreePendingTransitionRequest pendingRequests[StateTreeMaxPendingTransitionRequests]{};
     uint32 pendingRequestCount = 0;

@@ -78,6 +78,15 @@ private:
         uint16 functionsEnd = 0;
     };
 
+    // 둘째 차례가 볼 상태와 그 편집 부모다(맨 위면 빈 handle).
+    struct SubtreeCandidate {
+        ObjectHandle state;
+        // 번호를 받는 가장 가까운 편집 조상이다(맨 위면 빈 handle).
+        ObjectHandle parent;
+        // 연결 상태의 자식 묶음 안이다.
+        bool belowLinked = false;
+    };
+
     // template text_ 안 노드 이름 위치다(nodes_와 같은 번호).
     struct NodeText {
         uint32 begin = 0;
@@ -223,10 +232,16 @@ private:
     void CheckStateAllowed(ObjectHandle handle, const StateTreeState& state) noexcept;
     // 스키마가 완료 방식을 막으면 Any다(UE AllowTasksCompletion).
     StateTreeTaskCompletionType CompletionControl(StateTreeTaskCompletionType asset) const noexcept;
+    // 위계 전체에서 Subtree를 찾아 frame 뿌리로 번호를 준다(10.9절).
     Result<void> CreateSubtrees() noexcept;
-    Result<void> VisitSubtreeCandidate(ObjectHandle handle, HashSet<ObjectHandle>& visited,
-                                       Array<ObjectHandle>& stack) noexcept;
+    Result<void> FindSubtrees(Array<SubtreeCandidate>& subtrees) noexcept;
+    Result<void> VisitSubtreeCandidate(const SubtreeCandidate& candidate,
+                                       HashSet<ObjectHandle>& visited,
+                                       Array<SubtreeCandidate>& stack) noexcept;
     Result<void> BuildStateIds() noexcept;
+    // 연결 상태의 대상을 푼다(10.9절).
+    void LinkStates() noexcept;
+    void LinkState(uint16 stateIndex) noexcept;
 
     // 2·3단계: evaluator와 전역 task.
     Result<void> CreateEvaluators() noexcept;
@@ -371,6 +386,8 @@ private:
     String StateLabel(ObjectHandle handle, const StateTreeState& state) const noexcept;
     String StateLabel(uint16 stateIndex) const noexcept;
     String StateWhere(ObjectHandle handle, const StateTreeState& state) const noexcept;
+    // id의 상태 이름이다(없으면 id 글자).
+    String StateIdLabel(const Guid& id) const noexcept;
     String TargetLabel(const StateTreeStateLink& link) const noexcept;
     // `state (이름) transition (객체 이름)`이다(owner 상태는 전환 번호로 찾는다).
     String TransitionLabel(uint16 transitionIndex) const noexcept;

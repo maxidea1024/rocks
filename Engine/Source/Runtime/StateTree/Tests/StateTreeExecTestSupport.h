@@ -135,6 +135,27 @@ struct ExecScene {
         return scene.AddChild(parent, state) ? state : ObjectHandle{};
     }
 
+    // Subtree 상태를 만든다(parent가 비면 맨 위 상태).
+    ObjectHandle Subtree(ObjectHandle parent, StringView name) noexcept {
+        const ObjectHandle state = scene.State(tree, name, StateTreeStateType::Subtree);
+        const bool added =
+            parent.IsNull() ? scene.AddRoot(tree, state) : scene.AddChild(parent, state);
+        return added ? state : ObjectHandle{};
+    }
+
+    // subtree를 부르는 연결 상태를 만든다(10.9절).
+    ObjectHandle Linked(ObjectHandle parent, StringView name, ObjectHandle subtree) noexcept {
+        const ObjectHandle state = scene.State(tree, name, StateTreeStateType::Linked);
+        StateTreeState* data = scene.Get<StateTreeState>(state);
+        const StateTreeState* target = scene.Get<StateTreeState>(subtree);
+        if (data == nullptr || target == nullptr) {
+            return {};
+        }
+
+        data->linkedSubtree = target->id;
+        return scene.AddChild(parent, state) ? state : ObjectHandle{};
+    }
+
     // state에 probe task를 더한다(state가 비면 전역 task).
     ObjectHandle Task(ObjectHandle state, StringView name) noexcept {
         const ObjectHandle task = scene.Node<ProbeTask>(tree, name);

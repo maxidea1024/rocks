@@ -156,7 +156,7 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
         if (event == ConditionEvent::StateCompleted) {
             static_cast<void>(CopyInputs(condition));
             CallNode(handle, condition, [&]() noexcept {
-                condition.StateCompleted(context_, completionStatus, state_.frame.activeStates);
+                condition.StateCompleted(context_, completionStatus, state_.activeStates);
             });
             continue;
         }

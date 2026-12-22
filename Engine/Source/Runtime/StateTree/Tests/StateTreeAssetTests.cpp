@@ -240,6 +240,8 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
     StateTreeState* rootData = scene.Get<StateTreeState>(root);
     rootData->tasksCompletion = StateTreeTaskCompletionType::All;
     rootData->checkPrerequisitesWhenActivatingChildDirectly = false;
+    // 연결 상태가 아니면 컴파일이 보지 않는다(저장만 확인한다).
+    scene.Get<StateTreeState>(child)->linkedSubtree = rootData->id;
     StateTreeTransition* transitionData = scene.Get<StateTreeTransition>(transition);
     transitionData->delayTransition = true;
     transitionData->delayDuration = DelayDuration;
@@ -571,6 +573,7 @@ TEST(StateTreeAsset_PackageRoundTrip) {
     REQUIRE(transition != nullptr);
     const StateTreeState* child = asset_test::Pointer<StateTreeState>(target, root->children[0]);
     REQUIRE(child != nullptr);
+    CHECK(child->linkedSubtree == root->id);
     CHECK(transition->trigger == StateTreeTransitionTrigger::OnStateCompleted);
     CHECK(transition->state.linkType == StateTreeTransitionType::GotoState);
     CHECK(transition->state.id == child->id);

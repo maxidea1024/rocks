@@ -67,7 +67,7 @@ bool StateTreeScheduledTickRequests::Remove(StateTreeScheduledTickHandle handle)
 
 void StateTreeScheduledTickRequests::Clear() noexcept {
     requests_.Empty();
-    best_ = StateTreeScheduledTick::Sleep();
+    best_ = StateTreeScheduledTick::Sleeping();
 }
 
 StateTreeScheduledTick

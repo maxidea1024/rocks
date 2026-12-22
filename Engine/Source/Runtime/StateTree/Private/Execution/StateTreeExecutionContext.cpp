@@ -22,9 +22,6 @@ bool StateTreeContextHasTemplate(const StateTreeInstanceData& data) noexcept {
     return false;
 }
 
-// frame이 없을 때의 빈 활성 경로다.
-const StateTreeActiveStates StateTreeNoActiveStates{};
-
 } // namespace
 
 StateTreeRunStatus StateTreeExecutionContext::Start() noexcept {
@@ -143,8 +140,7 @@ StateTreeRunStatus StateTreeExecutionContext::LastTickStatus() const noexcept {
 }
 
 const StateTreeActiveStates& StateTreeExecutionContext::ActiveStates() const noexcept {
-    const StateTreeExecutionState& state = data_.ExecutionState();
-    return state.hasFrame ? state.frame.activeStates : StateTreeNoActiveStates;
+    return data_.ExecutionState().activeStates;
 }
 
 const StateTreeTemplate* StateTreeExecutionContext::Template() const noexcept {

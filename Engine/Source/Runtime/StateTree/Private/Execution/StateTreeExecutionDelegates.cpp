@@ -90,7 +90,7 @@ Result<void> StateTreeExecutionCore::BindDelegate(const StateTreeDelegateListene
     StateTreeActiveListener entry;
     entry.listener = listener;
     entry.callback = Move(callback);
-    entry.stateId = state_.frame.activeStates.IdOfReverse(context_.currentState_);
+    entry.stateId = state_.activeStates.IdOfReverse(context_.currentState_);
     entry.node = StateTreeIndex16{context_.currentNode_->NodeIndex()};
     return data_.listeners_.TryAdd(Move(entry));
 }
@@ -103,17 +103,17 @@ void StateTreeExecutionCore::BroadcastDelegate(StateTreeIndex16 dispatcher) noex
 void StateTreeExecutionCore::CallListeners(StateTreeIndex16 dispatcher) noexcept {
     StateTreeActiveListeners& listeners = data_.listeners_;
     const StateTreeActiveListeners::BroadcastScope broadcasting(listeners);
-    const StateTreeActiveStates& active = state_.frame.activeStates;
+    const StateTreeActiveStates& active = state_.activeStates;
     // 콜백이 새로 묶은 것은 이번에 부르지 않는다.
     const usize count = listeners.Size();
     for (usize index = 0; index < count; ++index) {
         StateTreeActiveListener& entry = listeners.At(index);
-        if (entry.removed || entry.listener.dispatcher != dispatcher ||
-            !HasEntered(entry.node.value)) {
+        if (entry.removed || entry.listener.dispatcher != dispatcher) {
             continue;
         }
 
         StateTreeStateHandle state;
+        const StateTreeExecutionFrame* frame = &GlobalFrame();
         if (entry.stateId != 0) {
             const uint32 activeIndex = active.IndexOfReverse(entry.stateId);
             if (activeIndex >= active.Num()) {
@@ -121,6 +121,11 @@ void StateTreeExecutionCore::CallListeners(StateTreeIndex16 dispatcher) noexcept
             }
 
             state = active[activeIndex].state;
+            frame = &FrameOf(activeIndex);
+        }
+
+        if (!HasEntered(*frame, entry.node.value)) {
+            continue;
         }
 
         CallNode(state, templ_.Node(entry.node.value), [&]() noexcept {
@@ -139,7 +144,7 @@ void StateTreeExecutionCore::MarkBroadcast(StateTreeIndex16 dispatcher) noexcept
     }
 
     const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
-    const StateTreeActiveStates& active = state_.frame.activeStates;
+    const StateTreeActiveStates& active = state_.activeStates;
     for (uint32 index = 0; index < active.Num(); ++index) {
         const StateTreeCompactState& state = StateOf(active[index].state);
         if (!state.hasDelegateTriggerTransitions) {

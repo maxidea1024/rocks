@@ -97,7 +97,7 @@ StateTreeStateHandle StateIn(const DelegateRun& run, StringView name) noexcept {
 
 // 요청 값의 만들기다. 0은 다음 frame이고, 음수나 유한하지 않은 시간은 Error 뒤 다음 frame이다.
 TEST(StateTreeSchedule_Values) {
-    CHECK(Tick().IsSleep() && Tick::Sleep() == Tick());
+    CHECK(Tick().IsSleep() && Tick::Sleeping() == Tick());
     CHECK(Tick::EveryFrame(Reason::Forced).IsEveryFrame());
     CHECK(Tick::NextFrame().IsNextFrame() && Tick::NextFrame().Reason() == Reason::None);
     const Tick after = Tick::After(0.5f, Reason::DelayedTransition);
@@ -126,7 +126,7 @@ TEST(StateTreeSchedule_NextBasics) {
         DelegateRun run(tree);
         REQUIRE(run.started);
         CHECK(run.data.Template()->IsScheduledTickAllowed() == allowed);
-        const Tick idle = allowed ? Tick::Sleep() : Tick::EveryFrame(Reason::Forced);
+        const Tick idle = allowed ? Tick::Sleeping() : Tick::EveryFrame(Reason::Forced);
         CHECK(run.context.NextScheduledTick() == idle);
         CHECK(run.Ticks("Root.A"));
         CHECK(run.context.NextScheduledTick() == idle);
@@ -169,9 +169,9 @@ TEST(StateTreeSchedule_NextTasks) {
             DelegateRun run(tree);
             REQUIRE(run.started);
             const bool active = place != Place::Inactive;
-            CHECK(
-                run.context.NextScheduledTick() ==
-                (active && !onlyOnEvents ? Tick::EveryFrame(Reason::TaskTicking) : Tick::Sleep()));
+            CHECK(run.context.NextScheduledTick() == (active && !onlyOnEvents
+                                                          ? Tick::EveryFrame(Reason::TaskTicking)
+                                                          : Tick::Sleeping()));
             REQUIRE(Send(tree, run.context, tree.mode, 1));
             CHECK(run.context.NextScheduledTick() == (active ? Tick::EveryFrame(Reason::TaskTicking)
                                                              : Tick::NextFrame(Reason::Event)));
@@ -375,7 +375,7 @@ TEST(StateTreeSchedule_RequestOrder) {
     const Tick shorter = Tick::After(1.0f, Reason::Event);
     auto slow = context.AddScheduledTickRequest(Tick::After(2.0f));
     auto fast = context.AddScheduledTickRequest(shorter);
-    auto sleeping = context.AddScheduledTickRequest(Tick::Sleep());
+    auto sleeping = context.AddScheduledTickRequest(Tick::Sleeping());
     REQUIRE(slow && fast && sleeping);
     CHECK(slow.Value().IsValid() && slow.Value() != fast.Value());
     CHECK(context.NextScheduledTick() == shorter);

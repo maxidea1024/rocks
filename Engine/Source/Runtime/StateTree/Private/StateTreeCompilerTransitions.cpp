@@ -113,7 +113,6 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     }
 
     const StateTreeTransition& transition = *opened.Value().object;
-    const StateBuild& build = stateBuilds_[stateIndex];
     const DiagnosticPlace where{stateIndex, handle};
     CheckTransitionSupported(transition, where);
 
@@ -128,7 +127,7 @@ Result<void> StateTreeCompiler::CreateTransition(uint16 stateIndex, ObjectHandle
     }
 
     // UE는 완료 계열의 지연을 지우기 전에, 값이 0이어도 bDelayTransition만 보고 알린다.
-    if (transition.delayTransition && build.source.object->selectionBehavior ==
+    if (transition.delayTransition && template_->states_[stateIndex].selectionBehavior ==
                                           StateTreeStateSelectionBehavior::TryFollowTransitions) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) {Where}: Transition to '{Target}' with delay will be "
@@ -351,7 +350,7 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
                          AssetName(), WhereText(where).View(), TargetLabel(link).View());
         }
 
-        if (stateBuilds_[found.index].source.object->selectionBehavior ==
+        if (template_->states_[found.index].selectionBehavior ==
             StateTreeStateSelectionBehavior::None) {
             Log::Error(LogStateTree,
                        "State Tree ({Asset}) {Where}: The target State '{Target}' is not "
@@ -410,6 +409,16 @@ void StateTreeCompiler::ResolveTransitionTarget(uint16 stateIndex, const StateTr
     }
     }
 
+    // 막지는 않는다(UE :1680). 활성 frame의 뿌리가 아니면 그 Subtree가 새 첫 frame이 된다.
+    if (target.IsValid() && !target.IsCompletionState() &&
+        template_->states_[target.index].type == StateTreeStateType::Subtree) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) {Where}: Transitioning directly to a Subtree State "
+                     "'{Target}' is not recommended, as it may have unexpected results. Subtree "
+                     "States should be used with Linked States instead.",
+                     AssetName(), WhereText(where).View(), StateLabel(target.index).View());
+    }
+
     compact.state = target;
     compact.fallback = link.linkType == StateTreeTransitionType::NextSelectableState ||
                                link.linkType == StateTreeTransitionType::NextSelectableParent
@@ -438,13 +447,12 @@ uint16 StateTreeCompiler::NextSelectableSibling(uint16 stateIndex) const noexcep
             continue;
         }
 
-        // 번호 없는 형제는 Subtree 종류다(SR4 — 1단계가 이미 Unsupported로 멈췄다).
         const uint16* index = stateIndices_.Find(sibling);
         if (index == nullptr) {
             continue;
         }
 
-        const StateTreeState& state = *stateBuilds_[*index].source.object;
+        const StateTreeCompactState& state = template_->states_[*index];
         if (state.enabled && state.selectionBehavior != StateTreeStateSelectionBehavior::None) {
             return *index;
         }

@@ -25,7 +25,7 @@ StateTreeScheduledTick StateTreeExecutionContext::NextScheduledTick() const noex
     const StateTreeTemplate* const templ = data_.Template();
     const StateTreeExecutionState& state = data_.ExecutionState();
     if (templ == nullptr || state.treeRunStatus != StateTreeRunStatus::Running) {
-        return StateTreeScheduledTick::Sleep();
+        return StateTreeScheduledTick::Sleeping();
     }
 
     if (state.requestedStop != StateTreeRunStatus::Unset) {
@@ -46,12 +46,12 @@ StateTreeScheduledTick StateTreeExecutionContext::NextScheduledTick() const noex
     uint32 enabledTasks = 0;
     // 들어가기·나가기 도중에 끝난 다른 task는 hasPendingCompletedState에 남지 않는다(EnterState가
     // 자기 결과로 덮는다). 다음 Tick이 볼 완료 칸을 직접 본다.
-    StateTreeExecutionFrame& frame = data_.state_.frame;
-    bool hasCompleted =
-        state.hasPendingCompletedState || StateTreeGlobalTasksView(frame, *templ).IsCompleted();
+    bool hasCompleted = state.hasPendingCompletedState ||
+                        StateTreeGlobalTasksView(data_.frames_[0], *templ).IsCompleted();
     const Span<const StateTreeCompactState> states = templ->States();
-    for (const StateTreeActiveState& active : state.frame.activeStates.View()) {
-        const StateTreeCompactState& compact = states[active.state.index];
+    for (uint32 index = 0; index < state.activeStates.Num(); ++index) {
+        const StateTreeCompactState& compact = states[state.activeStates[index].state.index];
+        StateTreeExecutionFrame& frame = data_.frames_[state.activeStates.FrameOf(index)];
         enabledTasks += compact.enabledTasksNum;
         hasCompleted = hasCompleted || StateTreeStateTasksView(frame, compact).IsCompleted();
         if (compact.hasCustomTickRate) {

@@ -63,6 +63,19 @@ inline constexpr const char* NotSelectableTemplate =
 inline constexpr const char* DifferentSubtreeTemplate =
     "State Tree ({Asset}) {Where}: Target state '{Target}' is in different subtree. Verify that "
     "this is intentional.";
+inline constexpr const char* SubtreeTargetTemplate =
+    "State Tree ({Asset}) {Where}: Transitioning directly to a Subtree State '{Target}' is not "
+    "recommended, as it may have unexpected results. Subtree States should be used with Linked "
+    "States instead.";
+inline constexpr const char* LinkedChildrenTemplate =
+    "State Tree ({Asset}) state ({State}) is linked and can't have child states, they are ignored";
+inline constexpr const char* LinkUnresolvedTemplate =
+    "State Tree ({Asset}) state ({State}): Failed to resolve linked subtree '{Target}'";
+inline constexpr const char* LinkNotSubtreeTemplate =
+    "State Tree ({Asset}) state ({State}) is linked to '{Target}', which is not a subtree";
+inline constexpr const char* LinkLoopTemplate =
+    "State Tree ({Asset}) state ({State}) is linked to its parent subtree '{Target}', which would "
+    "create an infinite loop";
 inline constexpr const char* NoParentTemplate =
     "State Tree ({Asset}) {Where}: Failed to resolve transition, there's no selectable parent "
     "state.";

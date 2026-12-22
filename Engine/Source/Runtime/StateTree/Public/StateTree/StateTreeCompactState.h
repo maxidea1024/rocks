@@ -15,6 +15,8 @@ struct StateTreeCompactState {
     tags::Tag tag;
     // frame 안 부모다(frame 뿌리는 무효).
     StateTreeStateHandle parent;
+    // Linked 상태가 부르는 Subtree다(그 밖의 종류는 무효).
+    StateTreeStateHandle linkedState;
     // 자식 범위 [childrenBegin, childrenEnd)다(childrenEnd는 다음 형제 번호).
     uint16 childrenBegin = 0;
     uint16 childrenEnd = 0;

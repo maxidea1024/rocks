@@ -290,6 +290,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeState::linkedSubtree",
+      "id": "b9d13f0d9c3344b0bb0c0c7ef49f54de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeState::name",
       "id": "c73946b9118846718b542d06f1ae5e1b",
       "aliases": [],

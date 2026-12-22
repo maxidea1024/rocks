@@ -36,15 +36,15 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
         return StateTreeRunStatus::Failed;
     }
 
-    StateTreeExecutionFrame& frame = state_.frame;
+    StateTreeActiveStates& active = state_.activeStates;
     if (selection.newRoot) {
         // SRD22: 다른 맨 위 뿌리는 frame 뿌리만 바꾸고 전역은 둔다.
-        frame.rootState = selection.rootState;
+        state_.rootState = selection.states.Frames()[0].rootState;
     }
 
     // UE 3705: Start의 frame은 들어가기에서야 활성 목록에 오른다(그 전 요청은 frame 없음 —
     // 5.4절 3).
-    frame.listed = true;
+    state_.frameListed = true;
 
     ++state_.stateChangeCount;
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
@@ -57,7 +57,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
 
     StateTreeRunStatus result = StateTreeRunStatus::Running;
     // 나가기가 전역을 Sustained로 멈췄으면 첫 상태 전에 다시 시작한다(UE 3738–3748).
-    if (!frame.haveEntered) {
+    if (!GlobalFrame().haveEntered) {
         StateTreeTransitionResult globalTransition = transition;
         globalTransition.currentState = StateTreeStateHandle::Invalid();
         globalTransition.changeType = StateTreeStateChangeType::Sustained;
@@ -71,7 +71,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
     bool targetReached = false;
     for (uint32 index = 0; index < selection.states.Num(); ++index) {
         const StateTreeActiveState selected = selection.states[index];
-        const bool common = frame.activeStates.Contains(selected.id);
+        const bool common = active.Contains(selected.id);
         targetReached = targetReached || selected.id == selection.target.id;
         const bool sustained = common && targetReached;
         // 대상 위의 공통 조상은 다시 들어가지 않는다("replan from this state").
@@ -81,7 +81,12 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
 
         const StateTreeCompactState& state = StateOf(selected.state);
         if (!sustained) {
-            if (!frame.activeStates.Push(selected)) {
+            const uint32 frameIndex = selection.states.FrameOf(index);
+            if (frameIndex == active.Frames().Size()) {
+                OpenFrame(selection.states.Frames()[frameIndex].rootState);
+            }
+
+            if (!active.Push(selected)) {
                 platform::Fatal("StateTree active path is full");
             }
 
@@ -98,14 +103,14 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             }
 
             // SRD31: 다시 들어간 같은 상태가 앞 완료 bit를 보지 않게 한다.
-            StateTreeTasksCompletionStatus reset = StateTasksStatus(selected.state);
+            StateTreeTasksCompletionStatus reset = StateTasksStatus(active.Num() - 1);
             reset.ResetStatus();
         }
 
-        const uint32 activeIndex = frame.activeStates.IndexOfReverse(selected.id);
+        const uint32 activeIndex = active.IndexOfReverse(selected.id);
         // 9.7절: 유지되는 상태는 새로 고른 event가 있을 때만 바꾼다.
         if (!sustained || selection.events[index].Get() != nullptr) {
-            frame.stateEvents[activeIndex] = selection.events[index];
+            state_.stateEvents[activeIndex] = selection.events[index];
         }
 
         const uint32 depth = activeIndex + 1;
@@ -122,13 +127,14 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             // SRD34: condition이 하나도 불리지 않았다. 새 상태는 자리 실패처럼 활성에서 빼서 Enter
             // 없는 Exit가 없게 한다. Sustained면 그 event만 빠지고 task 들어가기는 이어 간다(task
             // 짝).
-            PopStateSlots(selected.state);
+            PopStateSlots();
             PopActiveState();
             result = StateTreeRunStatus::Failed;
             break;
         }
 
-        StateTreeTasksCompletionStatus status = StateTasksStatus(selected.state);
+        StateTreeExecutionFrame& frame = FrameOf(activeIndex);
+        StateTreeTasksCompletionStatus status = StateTasksStatus(activeIndex);
         for (uint32 offset = 0; offset < state.tasksNum; ++offset) {
             const uint32 nodeIndex = static_cast<uint32>(state.tasksBegin) + offset;
             const StateTreeRuntimeTask& task = TaskAt(nodeIndex);
@@ -187,11 +193,11 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
 
     // 7.8절: 나가기 처음에 활성 노드 전체를 복사한다(UE 3929).
     CopyAllBindingsOnExit();
-    StateTreeExecutionFrame& frame = state_.frame;
+    const StateTreeActiveStates& active = state_.activeStates;
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
         FixedStringBuilder path{Span<char>(storage)};
-        AppendPath(path, frame.activeStates.View());
+        AppendPath(path, active.View());
         Log::Debug(LogStateTree, "Exit state '{Path}' ({Count})", path.View(),
                    state_.stateChangeCount);
     }
@@ -200,17 +206,16 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
     uint32 commonCount = 0;
     bool targetRetained = false;
     if (selection != nullptr) {
-        while (commonCount < frame.activeStates.Num() && commonCount < selection->states.Num() &&
-               frame.activeStates[commonCount].id == selection->states[commonCount].id) {
-            targetRetained =
-                targetRetained || frame.activeStates[commonCount].id == selection->target.id;
+        while (commonCount < active.Num() && commonCount < selection->states.Num() &&
+               active[commonCount].id == selection->states[commonCount].id) {
+            targetRetained = targetRetained || active[commonCount].id == selection->target.id;
             ++commonCount;
         }
     }
 
     bool reachedEnd = true;
-    for (uint32 index = frame.activeStates.Num(); index != 0; --index) {
-        const StateTreeActiveState exiting = frame.activeStates[index - 1];
+    for (uint32 index = active.Num(); index != 0; --index) {
+        const StateTreeActiveState exiting = active[index - 1];
         const bool common = index - 1 < commonCount;
         if (common && !targetRetained) {
             reachedEnd = false;
@@ -225,6 +230,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
                    StateNameOf(exiting.state), ChangeTypeName(transition.changeType));
 
         // 들어가기를 부른 task만 역순으로 나간다.
+        StateTreeExecutionFrame& frame = FrameOf(index - 1);
         const uint32 tasksEnd = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
         const uint32 enteredEnd = StateTreeEnteredEnd(frame.activeNodeIndex);
         const uint32 end = enteredEnd < tasksEnd ? enteredEnd : tasksEnd;
@@ -250,7 +256,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
         }
 
         if (!common) {
-            PopStateSlots(exiting.state);
+            PopStateSlots();
             PopActiveState();
         }
 
@@ -284,23 +290,24 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
         return;
     }
 
-    StateTreeExecutionFrame& frame = state_.frame;
+    const StateTreeActiveStates& active = state_.activeStates;
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
         FixedStringBuilder path{Span<char>(storage)};
-        AppendPath(path, frame.activeStates.View());
+        AppendPath(path, active.View());
         Log::Debug(LogStateTree, "State completed '{Path}' ({Count})", path.View(),
                    state_.stateChangeCount);
     }
 
     const StateTreeRunStatus completion = state_.lastTickStatus;
     const StateTreeTransitionResult noTransition;
-    for (uint32 index = frame.activeStates.Num(); index != 0; --index) {
-        const StateTreeStateHandle handle = frame.activeStates[index - 1].state;
+    for (uint32 index = active.Num(); index != 0; --index) {
+        const StateTreeStateHandle handle = active[index - 1].state;
         const StateTreeCompactState& state = StateOf(handle);
+        const StateTreeExecutionFrame& frame = FrameOf(index - 1);
         for (uint32 nodeIndex = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
              nodeIndex > state.tasksBegin; --nodeIndex) {
-            if (!HasEntered(nodeIndex - 1)) {
+            if (!HasEntered(frame, nodeIndex - 1)) {
                 continue;
             }
 
@@ -310,7 +317,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
             }
 
             CallNode(handle, task, [&]() noexcept {
-                task.StateCompleted(context_, completion, frame.activeStates);
+                task.StateCompleted(context_, completion, state_.activeStates);
             });
         }
 
@@ -323,7 +330,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
 
 StateTreeRunStatus
 StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexcept {
-    StateTreeExecutionFrame& frame = state_.frame;
+    StateTreeExecutionFrame& frame = GlobalFrame();
     frame.haveEntered = true;
     StateTreeRunStatus result = StateTreeRunStatus::Running;
 
@@ -376,7 +383,7 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
 }
 
 void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) noexcept {
-    StateTreeExecutionFrame& frame = state_.frame;
+    StateTreeExecutionFrame& frame = GlobalFrame();
     if (!frame.haveEntered) {
         return;
     }
@@ -418,20 +425,36 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
     frame.haveEntered = false;
 }
 
+void StateTreeExecutionCore::OpenFrame(StateTreeStateHandle rootState) noexcept {
+    // 첫 frame의 실행 칸은 전역 노드와 함께 이미 있다.
+    const bool first = state_.activeStates.Frames().IsEmpty();
+    StateTreeExecutionFrame frame;
+    frame.slotsBegin = static_cast<uint32>(data_.slots_.Size());
+    // CreateFrame이 자리를 잡아 두었고 선택이 frame 수를 지켰으므로 실패하지 않는다.
+    if (!state_.activeStates.PushFrame(rootState) ||
+        (!first && !data_.frames_.TryPushBack(frame))) {
+        platform::Fatal("StateTree active path has too many frames");
+    }
+}
+
 void StateTreeExecutionCore::PopActiveState() noexcept {
-    StateTreeExecutionFrame& frame = state_.frame;
-    RemoveDelayedTransitionsOf(frame.activeStates.Last().id);
-    data_.listeners_.RemoveState(frame.activeStates.Last().id);
-    frame.activeStates.Pop();
-    frame.stateEvents[frame.activeStates.Num()] = nullptr;
+    StateTreeActiveStates& active = state_.activeStates;
+    RemoveDelayedTransitionsOf(active.Last().id);
+    data_.listeners_.RemoveState(active.Last().id);
+    active.Pop();
+    state_.stateEvents[active.Num()] = nullptr;
+    if (data_.frames_.Size() > 1 && data_.frames_.Size() > active.Frames().Size()) {
+        static_cast<void>(data_.frames_.TryPopBack());
+    }
 }
 
 Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& entering) noexcept {
     const StateTreeCompactState& state = StateOf(entering.state);
     Array<StateTreeInstanceValue>& slots = data_.slots_;
     const usize first = slots.Size();
-    // 활성 경로 자리는 0부터 연속이다(3.8절 — 상태 첫 자리 = 매개변수 자리).
-    if (first != state.parameterDataHandle.index) {
+    // 활성 경로 자리는 frame마다 연속이다(3.8절 — 상태 첫 자리 = 매개변수 자리).
+    const usize frameBegin = FrameOf(state_.activeStates.Num() - 1).slotsBegin;
+    if (first != frameBegin + state.parameterDataHandle.index) {
         platform::Fatal("StateTree active slots are out of order");
     }
 
@@ -476,7 +499,8 @@ Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& 
             continue;
         }
 
-        if (slot.index < first || slot.index >= slots.Size()) {
+        const usize index = frameBegin + slot.index;
+        if (index < first || index >= slots.Size()) {
             platform::Fatal("StateTree task slot is outside of its state");
         }
 
@@ -485,21 +509,23 @@ Result<void> StateTreeExecutionCore::PushStateSlots(const StateTreeActiveState& 
             return rollback(Result<void>::Failure(value.Error()));
         }
 
-        slots[slot.index] = Move(value.Value());
+        slots[index] = Move(value.Value());
     }
 
     return Result<void>::Success();
 }
 
-void StateTreeExecutionCore::PopStateSlots(StateTreeStateHandle handle) noexcept {
-    const StateTreeCompactState& state = StateOf(handle);
+void StateTreeExecutionCore::PopStateSlots() noexcept {
+    const uint32 last = state_.activeStates.Num() - 1;
+    const StateTreeCompactState& state = StateOf(state_.activeStates[last].state);
     Array<StateTreeInstanceValue>& slots = data_.slots_;
-    if (slots.Size() !=
-        static_cast<usize>(state.parameterDataHandle.index) + state.instanceDataNum) {
+    const usize first =
+        static_cast<usize>(FrameOf(last).slotsBegin) + state.parameterDataHandle.index;
+    if (slots.Size() != first + state.instanceDataNum) {
         platform::Fatal("StateTree active slots are out of order");
     }
 
-    static_cast<void>(slots.TryRemoveAt(state.parameterDataHandle.index, state.instanceDataNum));
+    static_cast<void>(slots.TryRemoveAt(first, state.instanceDataNum));
 }
 
 } // namespace rocks

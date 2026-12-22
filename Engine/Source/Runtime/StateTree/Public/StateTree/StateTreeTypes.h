@@ -8,9 +8,14 @@ namespace rocks {
 // StateTree 공용 enum·handle이다(Docs/Design/StateTree 3.3절). enum 값과 순서는 UE 그대로이고 UE
 // deprecated 값은 들이지 않는다.
 
-// 활성 경로에 동시에 설 수 있는 상태 수다(UE FStateTreeActiveStates::MaxStates). 깊이가 이 값
+// frame 하나에 동시에 설 수 있는 상태 수다(UE FStateTreeActiveStates::MaxStates). 깊이가 이 값
 // 이상인 상태는 컴파일 Error다.
 inline constexpr uint32 StateTreeMaxActiveStates = 8;
+
+// 활성 경로(이어진 모든 frame)의 상태 수와 frame 수 상한이다(Docs/Design/StateTree 10.9절 —
+// SRD82). 넘는 선택은 Error 뒤 실패한다.
+inline constexpr uint32 StateTreeMaxActivePathStates = 32;
+inline constexpr uint32 StateTreeMaxActiveFrames = 8;
 
 // condition·consideration 식 들여쓰기 상한이다(UE UE::StateTree::MaxExpressionIndent).
 inline constexpr uint32 StateTreeMaxExpressionIndent = 4;

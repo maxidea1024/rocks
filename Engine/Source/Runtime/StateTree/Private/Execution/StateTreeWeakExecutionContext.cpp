@@ -72,7 +72,9 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
         return false;
     }
 
-    if (stateId_ != 0 && !state.frame.activeStates.Contains(stateId_)) {
+    const StateTreeActiveStates& active = state.activeStates;
+    const uint32 activeIndex = stateId_ != 0 ? active.IndexOfReverse(stateId_) : 0;
+    if (stateId_ != 0 && activeIndex == active.Num()) {
         return false;
     }
 
@@ -81,7 +83,8 @@ bool StateTreeWeakExecutionContext::IsNodeActive(const StateTreeInstanceData& da
         return true;
     }
 
-    const StateTreeIndex16 entered = state.frame.activeNodeIndex;
+    const uint32 frame = stateId_ != 0 ? active.FrameOf(activeIndex) : 0;
+    const StateTreeIndex16 entered = data.frames_[frame].activeNodeIndex;
     return entered.IsValid() && node_.value <= entered.value;
 }
 
@@ -99,7 +102,7 @@ bool StateTreeWeakExecutionContext::RunTarget(RunFunction function, void* target
         context.currentNode_ = &data.Template()->Node(node_.value);
         context.afterEvaluation_ = true;
         if (stateId_ != 0) {
-            const StateTreeActiveStates& active = data.ExecutionState().frame.activeStates;
+            const StateTreeActiveStates& active = data.ExecutionState().activeStates;
             context.currentState_ = active[active.IndexOfReverse(stateId_)].state;
         }
     }

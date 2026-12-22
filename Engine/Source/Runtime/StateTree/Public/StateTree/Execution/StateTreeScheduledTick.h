@@ -17,7 +17,7 @@ public:
     constexpr StateTreeScheduledTick() noexcept = default;
 
     // 밖의 일이 깨울 때까지 돌지 않는다(UE MakeSleep).
-    static constexpr StateTreeScheduledTick Sleep() noexcept {
+    static constexpr StateTreeScheduledTick Sleeping() noexcept {
         return StateTreeScheduledTick();
     }
 

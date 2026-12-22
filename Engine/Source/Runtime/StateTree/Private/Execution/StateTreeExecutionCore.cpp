@@ -101,9 +101,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
         state_.treeRunStatus = StateTreeRunStatus::Running;
         state_.lastTickStatus = StateTreeRunStatus::Unset;
 
-        SelectArgs args;
-        args.active = state_.frame.activeStates.View();
-        args.activeRoot = state_.frame.rootState;
+        SelectArgs args{state_.activeStates};
         args.target = startTarget;
         StateTreeSelectionResult selection;
         if (SelectState(args, selection)) {
@@ -116,7 +114,7 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
                 StateCompleted();
             }
 
-            if (state_.frame.activeStates.IsEmpty()) {
+            if (state_.activeStates.IsEmpty()) {
                 Log::Error(LogStateTree,
                            "State Tree ({Asset}) failed to enter the initial state. Check that the "
                            "State Tree logic can always select a state at start.",
@@ -370,15 +368,7 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
 
     type = TypeId{};
     const StateTreeDataHandle handle = node.InstanceDataHandle();
-    const StateTreeInstanceValue* slot = nullptr;
-    switch (handle.source) {
-    case StateTreeDataSourceType::GlobalInstanceData:
-        slot = handle.index < data_.globals_.Size() ? &data_.globals_[handle.index] : nullptr;
-        break;
-    case StateTreeDataSourceType::ActiveInstanceData:
-        slot = handle.index < data_.slots_.Size() ? &data_.slots_[handle.index] : nullptr;
-        break;
-    case StateTreeDataSourceType::EvaluationScopeInstanceData:
+    if (handle.source == StateTreeDataSourceType::EvaluationScopeInstanceData) {
         // 평가 범위 instance는 그 목록을 평가하는 동안만 산다.
         if (context_.afterEvaluation_) {
             return nullptr;
@@ -386,10 +376,9 @@ void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
 
         type = templ_.InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
         return ScopeOf(node) + node.EvaluationScopeOffset();
-    default:
-        return nullptr;
     }
 
+    const StateTreeInstanceValue* const slot = data_.Slot(handle);
     if (slot == nullptr || slot->IsEmpty()) {
         return nullptr;
     }
@@ -422,7 +411,7 @@ uint32 StateTreeExecutionCore::NextStateId() noexcept {
 uint32 StateTreeExecutionCore::CurrentStateId() const noexcept {
     const uint32 selected =
         selection_ != nullptr ? selection_->states.IdOfReverse(context_.currentState_) : 0;
-    return selected != 0 ? selected : state_.frame.activeStates.IdOfReverse(context_.currentState_);
+    return selected != 0 ? selected : state_.activeStates.IdOfReverse(context_.currentState_);
 }
 
 void StateTreeExecutionCore::RequestStop(StateTreeRunStatus status) noexcept {
@@ -432,12 +421,26 @@ void StateTreeExecutionCore::RequestStop(StateTreeRunStatus status) noexcept {
 }
 
 StateTreeTasksCompletionStatus StateTreeExecutionCore::GlobalTasksStatus() noexcept {
-    return StateTreeGlobalTasksView(state_.frame, templ_);
+    return StateTreeGlobalTasksView(GlobalFrame(), templ_);
 }
 
 StateTreeTasksCompletionStatus
-StateTreeExecutionCore::StateTasksStatus(StateTreeStateHandle state) noexcept {
-    return StateTreeStateTasksView(state_.frame, StateOf(state));
+StateTreeExecutionCore::StateTasksStatus(uint32 activeIndex) noexcept {
+    return StateTreeStateTasksView(FrameOf(activeIndex),
+                                   StateOf(state_.activeStates[activeIndex].state));
+}
+
+bool StateTreeExecutionCore::IsActiveCompleted(const StateTreeActiveState& state) noexcept {
+    const uint32 activeIndex = state_.activeStates.IndexOfReverse(state.id);
+    return activeIndex < state_.activeStates.Num() && StateTasksStatus(activeIndex).IsCompleted();
+}
+
+StateTreeExecutionFrame& StateTreeExecutionCore::FrameOf(uint32 activeIndex) noexcept {
+    return data_.frames_[state_.activeStates.FrameOf(activeIndex)];
+}
+
+StateTreeExecutionFrame& StateTreeExecutionCore::GlobalFrame() noexcept {
+    return data_.frames_[0];
 }
 
 const StateTreeCompactState&
@@ -489,9 +492,9 @@ StateTreeExecutionCore::EvaluatorAt(uint32 nodeIndex) const noexcept {
     return static_cast<const StateTreeRuntimeEvaluator&>(node);
 }
 
-bool StateTreeExecutionCore::HasEntered(uint32 nodeIndex) const noexcept {
-    const StateTreeIndex16 active = state_.frame.activeNodeIndex;
-    return active.IsValid() && nodeIndex <= active.value;
+bool StateTreeExecutionCore::HasEntered(const StateTreeExecutionFrame& frame,
+                                        uint32 nodeIndex) noexcept {
+    return frame.activeNodeIndex.IsValid() && nodeIndex <= frame.activeNodeIndex.value;
 }
 
 StringView StateTreeExecutionCore::StateNameOf(StateTreeStateHandle state) const noexcept {

@@ -123,7 +123,7 @@ void StateTreeExecutionCore::RequestTransitionFromContext(
 
     Log::Debug(LogStateTree, "Request transition to '{Target}' at priority {Priority}",
                StateNameOf(request.targetState), StateTreeRequestPriorityName(request.priority));
-    const uint32 sourceStateId = state_.frame.activeStates.IdOfReverse(context_.currentState_);
+    const uint32 sourceStateId = state_.activeStates.IdOfReverse(context_.currentState_);
     static_cast<void>(RequestTransition(sourceStateId, request.targetState, request.priority,
                                         request.fallback,
                                         StateTreeTransitionChangeTypeRules::Default));
@@ -131,7 +131,7 @@ void StateTreeExecutionCore::RequestTransitionFromContext(
 
 void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& request) noexcept {
     // 5.4절 3. Start가 첫 상태에 들어가기 전에는 frame이 활성 목록에 없다(UE 2236–2240).
-    if (!state_.hasFrame || !state_.frame.listed) {
+    if (!state_.hasFrame || !state_.frameListed) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) can't request a transition without an active frame. "
                      "Start() must be called before requesting a transition.",
@@ -139,7 +139,7 @@ void StateTreeExecutionCore::QueueRequest(const StateTreeTransitionRequest& requ
         return;
     }
 
-    const StateTreeActiveStates& active = state_.frame.activeStates;
+    const StateTreeActiveStates& active = state_.activeStates;
     if (active.IsEmpty()) {
         Log::Warning(LogStateTree,
                      "State Tree ({Asset}) can't request a transition without an active state. "
@@ -177,7 +177,7 @@ void StateTreeExecutionCore::ConsumePendingRequests() noexcept {
     const uint32 count = state_.pendingRequestCount;
     for (uint32 index = 0; index < count; ++index) {
         const StateTreePendingTransitionRequest& pending = state_.pendingRequests[index];
-        if (!state_.frame.activeStates.Contains(pending.sourceStateId)) {
+        if (!state_.activeStates.Contains(pending.sourceStateId)) {
             continue;
         }
 
@@ -211,7 +211,9 @@ void StateTreeExecutionCore::FinishTask(const StateTreeRuntimeTask& task,
     const uint32 nodeIndex = task.NodeIndex();
     if (context_.currentState_.IsValid()) {
         const StateTreeCompactState& state = StateOf(context_.currentState_);
-        StateTreeTasksCompletionStatus view = StateTasksStatus(context_.currentState_);
+        const StateTreeActiveStates& active = state_.activeStates;
+        StateTreeTasksCompletionStatus view =
+            StateTasksStatus(active.IndexOfReverse(active.IdOfReverse(context_.currentState_)));
         const uint32 offset = nodeIndex - state.tasksBegin;
         const StateTreeTaskStatus previous = view.Status(offset);
         const StateTreeTaskStatus kept = view.SetStatusWithPriority(offset, status);
