@@ -687,8 +687,15 @@ internal static class GameProjectTests
             "the Editor variant is exported for Debug and Development (no shipping editor)");
         string[] arguments = SdkExportCommand.VariantBuildArguments(new(StringComparer.Ordinal)
         {
-            ["root"] = "R", ["target"] = "Engine", ["destination"] = "D", ["register"] = "on", ["variants"] = "Game+Editor", ["jobs"] = "4",
-            ["editor-target"] = "RocksStrata", ["server-target"] = "EngineServer", ["output"] = "out/x"
+            ["root"] = "R",
+            ["target"] = "Engine",
+            ["destination"] = "D",
+            ["register"] = "on",
+            ["variants"] = "Game+Editor",
+            ["jobs"] = "4",
+            ["editor-target"] = "RocksStrata",
+            ["server-target"] = "EngineServer",
+            ["output"] = "out/x"
         }, "RocksStrata", NativeConfiguration.Development);
         Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--target", "RocksStrata", "--configuration", "Development", "--output",
             "out/x-rocksstrata"]), "Editor variant build arguments: " + string.Join(" ", arguments));
