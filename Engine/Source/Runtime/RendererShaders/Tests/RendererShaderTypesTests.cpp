@@ -147,8 +147,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // (머티리얼 — 52.12절 TLV6c2)가 더해졌다. voxel 구 시각화 VS·PS(52.12절 TLV7a)가 더해졌다.
     // 셰이더 print 타입 일곱(TLV7b1)과 볼륨 debug CS 둘(TLV7b2)이 더해졌다.
     // illuminance 노출 CS 둘(PP1f4)이 더해졌다. DOF setup·flatten·dilate·축소 둘 CS(51.5.5절
-    // PP2a1)가 더해졌다.
-    REQUIRE(types.Size() == 253);
+    // PP2a1)가 더해졌다. DOF 입력 시간 필터 CS(51.5.6절 PP2a2)가 더해졌다.
+    REQUIRE(types.Size() == 254);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -553,9 +553,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize PostChainTypeCount = 25;
         // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
         constexpr usize DebugPrintTypeCount = 7;
-        // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷
-        // 퍼뮤테이션이다.
-        constexpr usize DepthOfFieldTypeCount = 15;
+        // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,
+        // 입력 시간 필터 여덟(51.5.6절 PP2a2) 퍼뮤테이션이다.
+        constexpr usize DepthOfFieldTypeCount = 23;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;

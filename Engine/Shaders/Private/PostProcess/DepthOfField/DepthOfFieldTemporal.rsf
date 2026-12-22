@@ -1,0 +1,250 @@
+// DOF 입력(half setup, divisor 1이면 전체 setup)을 이전 프레임 이력과 섞는 CS다(엔진 셰이더 타입
+// DepthOfFieldTemporalCompute — Docs/Design/Renderer 51.5.6절 PP2a2, UE TemporalAA.usf TAA_PASS_CONFIG 5·6). 결과가
+// preprocess 입력이자 다음 프레임 이력이다. 출력 텍스처 내용은 원점부터다.
+// 퍼뮤테이션:
+//   DEPTH_OF_FIELD_TEMPORAL_UPSAMPLE: 1이면 출력이 TAA 출력 view 크기 ÷ divisor다(0이면 입력과 같다).
+//   DEPTH_OF_FIELD_TEMPORAL_QUALITY: 1이면 YCoCg와 Catmull-Rom 이력, 0이면 RGB와 (upsampling이 아니면) bilinear 이력이다.
+//   DEPTH_OF_FIELD_ALPHA: 1이면 색 rgba와 CoC가 다른 텍스처다. 0이면 색 알파가 CoC다.
+// root 상수는 DepthOfFieldTemporalRoot(C++ DepthOfFieldTemporalConstants)다. CPU 짝은 Sandbox
+// DepthOfFieldTemporalSelfTest다 — 식을 바꾸면 둘 다 바꾼다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldTemporalParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldTemporalConstants.rsh"
+#include "/Engine/Private/PostProcess/TemporalAACommon.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+
+#define DEPTH_OF_FIELD_TEMPORAL_BICUBIC (DEPTH_OF_FIELD_TEMPORAL_QUALITY || DEPTH_OF_FIELD_TEMPORAL_UPSAMPLE)
+
+// 표지 bit(temporalOptions.y)다: 이력 없음, 노출 텍스처 있음, velocity 없음.
+static const uint DepthOfFieldTemporalCut = 1u;
+static const uint DepthOfFieldTemporalExposure = 2u;
+static const uint DepthOfFieldTemporalNoVelocity = 4u;
+// 가장 가까운 깊이를 찾는 대각 거리(전체 해상도 texel — UE AA_CROSS 4)다.
+static const int DepthOfFieldTemporalCross = 4;
+// 품질 0이 중심 색을 되돌리는 대비 배율(UE LumaContrastFactor)이다.
+static const float DepthOfFieldTemporalContrast = 32.0;
+// 이보다 크면 불투명·투과 끝값으로 본다(UE 0.995).
+static const float DepthOfFieldTemporalAlphaSnap = 0.995;
+
+// + 모양 이웃이다(가운데가 2번).
+static const int2 DepthOfFieldTemporalOffsets[5] = {int2(0, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(0, 1)};
+
+// 색을 자르고 섞는 공간으로 바꾼다(알파는 그대로).
+float4 DepthOfFieldTemporalToWorking(float4 color) {
+#if DEPTH_OF_FIELD_TEMPORAL_QUALITY
+    return float4(TemporalRgbToYCoCg(color.rgb), color.a);
+#else
+    return color;
+#endif
+}
+
+float3 DepthOfFieldTemporalFromWorking(float3 color) {
+#if DEPTH_OF_FIELD_TEMPORAL_QUALITY
+    return TemporalYCoCgToRgb(color);
+#else
+    return color;
+#endif
+}
+
+// 휘도 × 4(r + 2g + b)다. 두 공간에서 같은 값이다.
+float DepthOfFieldTemporalLuma(float3 color) {
+#if DEPTH_OF_FIELD_TEMPORAL_QUALITY
+    return color.x;
+#else
+    return color.r + 2.0 * color.g + color.b;
+#endif
+}
+
+// 기준 CoC와 difference만큼 다른 CoC가 같은 물체일 정도다(1이면 같음).
+float DepthOfFieldTemporalSimilarity(float reference, float difference) {
+    const float scale = abs(reference) > 1.0 ? 1.0 / abs(reference) : 1.0;
+    return TemporalSaturate(1.0 - difference * scale);
+}
+
+// 깊이·velocity texel이다(view 사각형 안으로 자름).
+int3 DepthOfFieldTemporalSceneTexel(int2 texel) {
+    const int2 rectMin = DepthOfFieldTemporalRoot.temporalSceneRect.xy;
+    return int3(clamp(texel, rectMin, rectMin + DepthOfFieldTemporalRoot.temporalSceneRect.zw - 1), 0);
+}
+
+// center와 대각 넷 중 가장 가까운 자리와 그 깊이(xy = center부터의 offset, z = device Z)다.
+float3 DepthOfFieldTemporalClosest(int2 center) {
+    float3 closest = float3(0.0, 0.0, dofTemporalDepth.Load(DepthOfFieldTemporalSceneTexel(center)));
+    [unroll] for (uint index = 0; index < 4; ++index) {
+        const int2 corner = int2(int(index & 1u) * 2 - 1, int(index >> 1) * 2 - 1) * DepthOfFieldTemporalCross;
+        const float depth = dofTemporalDepth.Load(DepthOfFieldTemporalSceneTexel(center + corner));
+        closest = depth > closest.z ? float3(float2(corner), depth) : closest;
+    }
+
+    return closest;
+}
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldTemporalCompute(uint3 id : SV_DispatchThreadID) {
+    const int divisor = int(DepthOfFieldTemporalRoot.temporalOptions.w);
+    // divisor가 1·2라 올림 나눗셈이 (크기 + shift) >> shift다.
+    const int shift = divisor - 1;
+    const int2 sceneSize = DepthOfFieldTemporalRoot.temporalSceneRect.zw;
+    const int2 outputView = DepthOfFieldTemporalRoot.temporalViews.xy;
+    const int2 historyView = DepthOfFieldTemporalRoot.temporalViews.zw;
+    const int2 inputSize = (sceneSize + shift) >> shift;
+    const int2 outputSize = (outputView + shift) >> shift;
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < outputSize)) {
+        const float rcpDivisor = 1.0 / float(divisor);
+        const uint flags = uint(DepthOfFieldTemporalRoot.temporalOptions.y);
+        const bool cut = (flags & DepthOfFieldTemporalCut) != 0u;
+        const float2 jitter = DepthOfFieldTemporalRoot.temporalJitter.xy * rcpDivisor;
+        const float exposureLookup =
+            (flags & DepthOfFieldTemporalExposure) != 0u ? dofTemporalExposure.Load(int3(0, 0, 0)).x : 1.0;
+        const float exposure = exposureLookup * DepthOfFieldTemporalRoot.temporalJitter.w;
+
+        // 출력 픽셀의 view UV와 가장 가까운 입력 픽셀이다. 홀수 크기의 마지막 열·행은 마지막 전체 픽셀 중심이다.
+        const float2 viewportUv = min((float2(pixel) + 0.5) / (float2(outputView) * rcpDivisor),
+                                      (float2(outputView) - 0.5) / float2(outputView));
+        const float2 screenPos = float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
+#if DEPTH_OF_FIELD_TEMPORAL_UPSAMPLE
+        const float2 inputPosition = viewportUv * (float2(sceneSize) * rcpDivisor) + jitter;
+        const int2 nearest = int2(floor(inputPosition));
+        const float2 dko = inputPosition - (floor(inputPosition) + 0.5);
+#else
+        const int2 nearest = pixel;
+#endif
+
+        // 재투영: 가장 가까운 깊이의 카메라 이동 또는 동적 velocity((이전 − 현재) viewport UV)다.
+        const int2 sceneTexel = DepthOfFieldTemporalRoot.temporalSceneRect.xy + nearest * divisor + shift;
+        const float3 closest = DepthOfFieldTemporalClosest(sceneTexel);
+        const float4 prevClip =
+            mul(float4(screenPos, closest.z, 1.0), DepthOfFieldTemporalRoot.temporalClipToPrevClip);
+        float2 backN = screenPos - prevClip.xy / prevClip.w;
+        const float4 encoded = dofTemporalVelocity.Load(DepthOfFieldTemporalSceneTexel(sceneTexel + int2(closest.xy)));
+        if ((flags & DepthOfFieldTemporalNoVelocity) == 0u && encoded.x < VelocityNotWrittenMarker) {
+            backN = float2(-2.0 * encoded.x, 2.0 * encoded.y);
+        }
+
+        const float2 motion = backN * float2(outputSize);
+        const float velocity = sqrt(dot(motion, motion));
+        const float2 historyScreen = screenPos - backN;
+        const bool offScreen = max(abs(historyScreen.x), abs(historyScreen.y)) >= 1.0;
+        const bool ignoreHistory = offScreen || cut;
+
+        // 이웃 다섯과 그 범위다.
+        float4 colors[5];
+        float coc[5];
+        [unroll] for (uint tap = 0; tap < 5; ++tap) {
+            const int3 at = int3(clamp(nearest + DepthOfFieldTemporalOffsets[tap], int2(0, 0), inputSize - 1), 0);
+            colors[tap] = DepthOfFieldTemporalToWorking(dofTemporalColor.Load(at));
+#if DEPTH_OF_FIELD_ALPHA
+            coc[tap] = dofTemporalCoc.Load(at).r;
+#else
+            coc[tap] = colors[tap].a;
+#endif
+        }
+
+        float4 colorMin = colors[2];
+        float4 colorMax = colors[2];
+        float cocMin = coc[2];
+        float cocMax = coc[2];
+        [unroll] for (uint neighbor = 0; neighbor < 5; ++neighbor) {
+            colorMin = min(colorMin, colors[neighbor]);
+            colorMax = max(colorMax, colors[neighbor]);
+            cocMin = min(cocMin, coc[neighbor]);
+            cocMax = max(cocMax, coc[neighbor]);
+        }
+
+        // 이력이다. 텍스처 크기는 그 프레임 view 크기 ÷ divisor 올림이다.
+        const float2 historySize = float2((historyView + shift) >> shift);
+        const float2 historyRcp = 1.0 / historySize;
+        const float2 historyUv =
+            (historyScreen * float2(0.5, -0.5) + 0.5) * (float2(historyView) * rcpDivisor) * historyRcp;
+        const float2 uvMin = 0.5 * historyRcp;
+        const float2 uvMax = (historySize - 0.5) * historyRcp;
+#if DEPTH_OF_FIELD_TEMPORAL_BICUBIC
+        const float4 rawHistory = TemporalSampleHistory(dofTemporalHistory, historySize, historyUv, uvMin, uvMax);
+#else
+        const float4 rawHistory = PostLoadBilinear(dofTemporalHistory, historySize, clamp(historyUv, uvMin, uvMax));
+#endif
+#if DEPTH_OF_FIELD_ALPHA
+        const float rawCoc = PostLoadBilinear(dofTemporalHistoryCoc, historySize, clamp(historyUv, uvMin, uvMax)).r;
+#else
+        const float rawCoc = rawHistory.a;
+#endif
+        float4 history = DepthOfFieldTemporalToWorking(
+            float4(rawHistory.rgb * DepthOfFieldTemporalRoot.temporalJitter.z, rawHistory.a));
+        const float lumaHistory = DepthOfFieldTemporalLuma(history.rgb);
+        history = clamp(history, colorMin, colorMax);
+        // CoC는 만든 프레임의 폭 기준이라 이번 폭으로 바꾼 뒤 자른다.
+        float historyCoc = clamp(rawCoc * (float(outputSize.x) * historyRcp.x), cocMin, cocMax);
+
+        // 이번 입력의 필터다.
+        float temporalWeight = 1.0;
+#if DEPTH_OF_FIELD_TEMPORAL_UPSAMPLE
+        const float upscaleFactor = float(outputView.x) / float(sceneSize.x);
+        const bool downsample = any(sceneSize > outputView);
+        const float slowdown = velocity * upscaleFactor * TemporalVelocityFilterScale;
+        const float filterScale = max((ignoreHistory ? 0.0 : 1.0) - slowdown, 1.0 / upscaleFactor);
+        const float u2 = upscaleFactor * upscaleFactor * (downsample ? 1.0 : filterScale * filterScale);
+        temporalWeight = TemporalKernel(u2, dko) * (downsample ? 1.0 : u2);
+#endif
+        float4 colorSum = float4(0.0, 0.0, 0.0, 0.0);
+        float weightSum = 0.0;
+        [unroll] for (uint sampleIndex = 0; sampleIndex < 5; ++sampleIndex) {
+            const float2 offset = float2(DepthOfFieldTemporalOffsets[sampleIndex]);
+#if DEPTH_OF_FIELD_TEMPORAL_UPSAMPLE
+            float weight = TemporalKernel(u2, offset - dko);
+#else
+            float weight = exp(-TemporalMainGaussianScale * dot(offset - jitter, offset - jitter));
+#endif
+#if !DEPTH_OF_FIELD_ALPHA
+            weight *= DepthOfFieldTemporalSimilarity(coc[2], coc[2] - coc[sampleIndex]);
+#endif
+            colorSum += weight * colors[sampleIndex];
+            weightSum += weight;
+        }
+
+        // 가운데 표본의 가중이 늘 양수라 0으로 나누지 않는다.
+        float4 filtered = colorSum * (1.0 / weightSum);
+        const float filteredCoc = coc[2];
+#if !DEPTH_OF_FIELD_TEMPORAL_BICUBIC
+        // bilinear 이력이 흐린 만큼 중심 색을 되돌린다.
+        const float historyBlur = TemporalSaturate(2.0 * abs(motion.x) + 2.0 * abs(motion.y));
+        const float contrast = DepthOfFieldTemporalLuma(colorMax.rgb) - DepthOfFieldTemporalLuma(colorMin.rgb);
+        const float sharpen =
+            TemporalSaturate(historyBlur * 0.5 + 1.0 / (1.0 + contrast * DepthOfFieldTemporalContrast));
+        filtered = lerp(filtered, colors[2], sharpen);
+#endif
+
+        // 섞는 비율이다.
+        const float lumaFiltered = DepthOfFieldTemporalLuma(filtered.rgb);
+        float blend = lerp(temporalWeight * TemporalCurrentFrameWeight, TemporalVelocityBlend,
+                           TemporalSaturate(velocity / TemporalVelocityBlendRange));
+        blend = max(blend, TemporalSaturate(TemporalMinContribution * lumaHistory / abs(lumaFiltered - lumaHistory)));
+        const float similarity = DepthOfFieldTemporalSimilarity(filteredCoc, abs(filteredCoc - historyCoc));
+        blend = lerp(blend, 1.0, (1.0 - similarity) * DepthOfFieldTemporalRoot.temporalOptions.x);
+        if (ignoreHistory) {
+            history = filtered;
+            historyCoc = filteredCoc;
+        }
+
+        // 밝은 값 하나가 이력을 끌고 가지 않게 HDR 가중으로 섞는다.
+        const float historyWeight =
+            (1.0 - blend) * TemporalHdrWeight(DepthOfFieldTemporalLuma(history.rgb), exposure);
+        const float filteredWeight = blend * TemporalHdrWeight(DepthOfFieldTemporalLuma(filtered.rgb), exposure);
+        const float ratio = filteredWeight / (historyWeight + filteredWeight);
+        const float4 blended = history * (1.0 - ratio) + filtered * ratio;
+        const float blendedCoc = historyCoc * (1.0 - ratio) + filteredCoc * ratio;
+
+        // NaN은 색·CoC 모두 0이다(bit로 본다 — 최적화가 isnan을 지우지 못하게).
+        const float outputCoc = (asuint(blendedCoc) & 0x7FFFFFFFu) > 0x7F800000u ? 0.0 : blendedCoc;
+        float3 outputColor = min(TemporalPositive(DepthOfFieldTemporalFromWorking(blended.rgb)),
+                                 float3(TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf));
+        outputColor = TemporalQuantize(outputColor, pixel, int(DepthOfFieldTemporalRoot.temporalOptions.z));
+#if DEPTH_OF_FIELD_ALPHA
+        const float alpha = blended.a > DepthOfFieldTemporalAlphaSnap ? 1.0 : (blended.a > 0.0 ? blended.a : 0.0);
+        dofTemporalTarget[pixel] = float4(outputColor, alpha);
+        dofTemporalCocTarget[pixel] = outputCoc;
+#else
+        dofTemporalTarget[pixel] = float4(outputColor, outputCoc);
+#endif
+    }
+}

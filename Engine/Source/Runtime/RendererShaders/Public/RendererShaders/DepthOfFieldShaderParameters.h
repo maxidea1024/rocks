@@ -91,6 +91,41 @@ struct alignas(16) DepthOfFieldCocDilateConstants {
     shader::ShaderFloat4 dilateScale;
 };
 
+// setup TAA CS의 자원이다(51.5.6절 PP2a2 — 엔진 타입 DepthOfFieldTemporalCompute): 이번 입력(색,
+// 알파 view CoC), 장면 깊이·velocity(전체 해상도), 이전 결과(색, 알파 view CoC), 노출 1 × 1과
+// 결과다. 없는 velocity·이력·노출 자리에는 입력 색을 묶고 표지 bit로 알린다.
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldTemporal")
+struct alignas(16) DepthOfFieldTemporalParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofTemporalColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofTemporalCoc;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> dofTemporalDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofTemporalVelocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofTemporalHistory;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofTemporalHistoryCoc;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dofTemporalExposure;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        dofTemporalTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        dofTemporalCocTarget;
+};
+
+// setup TAA CS의 dispatch별 상수다(128 byte — 셰이더는 DepthOfFieldTemporalRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldTemporalRoot", RootConstants)
+struct alignas(16) DepthOfFieldTemporalConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M)이다.
+    shader::ShaderFloat4x4 temporalClipToPrevClip;
+    // 장면 깊이의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 temporalSceneRect;
+    // 출력과 이력의 view 폭·높이(divisor로 나누기 전)다.
+    shader::ShaderInt4 temporalViews;
+    // jitter x·y(render 픽셀), 이력 노출 보정(이번 ÷ 이력 preExposure), 1 ÷ preExposure다.
+    shader::ShaderFloat4 temporalJitter;
+    // CoC bilateral 세기, 표지 bit(1 이력 없음, 2 노출 있음, 4 velocity 없음), 프레임 번호 mod 8,
+    // divisor(1·2)다.
+    shader::ShaderFloat4 temporalOptions;
+};
+
 // 이웃 비교용 축소 CS의 자원이다(51.5.5절 PP2a1 — 엔진 타입 DepthOfFieldDownsampleCompute):
 // 색(알파 view가 아니면 a = CoC)·CoC(알파 view)와 그 짝 대상이다.
 ROCKS_SHADER_PARAMETERS(Name = "DepthOfFieldDownsample")

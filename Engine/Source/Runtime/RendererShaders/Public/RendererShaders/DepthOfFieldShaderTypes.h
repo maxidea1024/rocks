@@ -15,6 +15,8 @@ namespace rocks::render {
 
 // 전체·half 해상도 입력(색 + CoC) CS다.
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldSetupComputeType, "DepthOfFieldSetupCompute");
+// half 입력을 이전 프레임과 섞는(시간 필터) CS다.
+ROCKS_SHADER_TYPE_NAME(DepthOfFieldTemporalComputeType, "DepthOfFieldTemporalCompute");
 // CoC 타일을 만들고(8 × 8 gather 픽셀마다) 넓히는 CS 둘이다.
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldCocFlattenComputeType, "DepthOfFieldCocFlattenCompute");
 ROCKS_SHADER_TYPE_NAME(DepthOfFieldCocDilateComputeType, "DepthOfFieldCocDilateCompute");
@@ -41,6 +43,17 @@ constexpr uint32 DepthOfFieldSetupPermutation(bool full, bool half, bool alpha) 
     }
 
     return half ? 2u : 1u;
+}
+
+// setup TAA 차원이다: 출력 크기로 키우는가, 높은 품질(YCoCg·Catmull-Rom)인가. 셋째는 알파다.
+inline constexpr char DepthOfFieldTemporalUpsampleDimension[] = "DEPTH_OF_FIELD_TEMPORAL_UPSAMPLE";
+inline constexpr char DepthOfFieldTemporalQualityDimension[] = "DEPTH_OF_FIELD_TEMPORAL_QUALITY";
+inline constexpr uint32 DepthOfFieldTemporalPermutationCount = 8;
+
+// setup TAA 퍼뮤테이션 번호다(차원 순서 UPSAMPLE, QUALITY, ALPHA).
+constexpr uint32 DepthOfFieldTemporalPermutation(bool upsampling, bool highQuality,
+                                                 bool alpha) noexcept {
+    return (upsampling ? 1u : 0u) | (highQuality ? 2u : 0u) | (alpha ? 4u : 0u);
 }
 
 // dilate 방식 차원이다.

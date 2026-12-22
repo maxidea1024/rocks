@@ -269,9 +269,10 @@ DepthOfFieldPlan PlanDepthOfField(const RenderView& view,
     plan.divisor = settings.gatherResolutionDivisor >= 2 ? 2 : 1;
     plan.fullSize = view.renderSize;
     plan.gatherSize = DivideRoundUp(view.renderSize, plan.divisor);
-    plan.preprocessSize = view.temporalAA && view.temporalUpsampling
-                              ? DivideRoundUp(view.outputSize, plan.divisor)
-                              : plan.gatherSize;
+    plan.temporal = view.temporalAA;
+    plan.temporalUpsampling = view.temporalAA && view.temporalUpsampling;
+    plan.preprocessViewSize = plan.temporalUpsampling ? view.outputSize : view.renderSize;
+    plan.preprocessSize = DivideRoundUp(plan.preprocessViewSize, plan.divisor);
     plan.gatherBasis = static_cast<float>(plan.gatherSize.x);
     plan.encodedBasis = static_cast<float>(plan.preprocessSize.x);
     plan.maxBackgroundRadius = DepthOfFieldMaxBackgroundRadius(model, plan.gatherBasis);

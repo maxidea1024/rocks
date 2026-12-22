@@ -239,6 +239,8 @@ TEST(Renderer_PostDepthOfFieldPlanSizesAndLayers) {
     CHECK(plan.fullSize == IntVec2(1920, 1080));
     CHECK(plan.gatherSize == IntVec2(960, 540) && plan.preprocessSize == IntVec2(960, 540));
     CHECK(plan.EncodedToGather() == 1.0f);
+    CHECK(!plan.temporal && !plan.temporalUpsampling);
+    CHECK(plan.preprocessViewSize == IntVec2(1920, 1080));
     CHECK(plan.TileCount() == IntVec2(120, 68));
     CHECK(Near(plan.maxBackgroundRadius, infinity * 960.0));
     CHECK(Near(plan.maxForegroundRadius, 24.0));
@@ -286,6 +288,45 @@ TEST(Renderer_PostDepthOfFieldPlanSizesAndLayers) {
     desc.depthOfFieldSettings.recombineQuality = 0;
     desc.depthOfFieldSettings.maxForegroundRadius = 0.0f;
     CHECK(!PlanOf(desc).enabled);
+}
+
+// temporal AA view는 입력을 이력과 섞고, upsampling이면 출력 크기 기준으로 키운다. 크기를 바꾸지
+// 않는 temporal AA view의 입력은 gather 크기 그대로다.
+TEST(Renderer_PostDepthOfFieldPlanTemporal) {
+    render::RenderView view = MakeView(ShallowView());
+    const auto planOf = [&view]() noexcept {
+        return render::PlanDepthOfField(view, render::MakeDepthOfFieldCocModel(view));
+    };
+    view.outputSize = IntVec2(2561, 1441);
+    view.temporalAA = true;
+    view.temporalUpsampling = true;
+    render::DepthOfFieldPlan plan = planOf();
+    CHECK(plan.temporal && plan.temporalUpsampling);
+    CHECK(plan.preprocessViewSize == IntVec2(2561, 1441));
+    CHECK(plan.preprocessSize == IntVec2(1281, 721) && plan.gatherSize == IntVec2(960, 540));
+    CHECK(plan.encodedBasis == 1281.0f && plan.EncodedToGather() == 960.0f / 1281.0f);
+
+    view.temporalUpsampling = false;
+    plan = planOf();
+    CHECK(plan.temporal && !plan.temporalUpsampling);
+    CHECK(plan.preprocessViewSize == IntVec2(1920, 1080));
+    CHECK(plan.preprocessSize == plan.gatherSize);
+
+    // temporal AA가 꺼지면 upsampling 표시는 뜻이 없다.
+    view.temporalAA = false;
+    view.temporalUpsampling = true;
+    plan = planOf();
+    CHECK(!plan.temporal && !plan.temporalUpsampling && plan.preprocessSize == plan.gatherSize);
+}
+
+// 시간 필터 퍼뮤테이션 번호는 차원 순서(UPSAMPLE, QUALITY, ALPHA)와 같다.
+TEST(Renderer_PostDepthOfFieldTemporalPermutation) {
+    CHECK(render::DepthOfFieldTemporalPermutation(false, false, false) == 0u);
+    CHECK(render::DepthOfFieldTemporalPermutation(true, false, false) == 1u);
+    CHECK(render::DepthOfFieldTemporalPermutation(false, true, false) == 2u);
+    CHECK(render::DepthOfFieldTemporalPermutation(false, false, true) == 4u);
+    CHECK(render::DepthOfFieldTemporalPermutation(true, true, true) + 1u ==
+          render::DepthOfFieldTemporalPermutationCount);
 }
 
 // 설정·렌즈 값의 범위 검사다.

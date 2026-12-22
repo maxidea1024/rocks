@@ -8,26 +8,41 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/GraphParameterCollector.h>
 #include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/DepthOfFieldShaderParameters.h>
 #include <RendererShaders/DepthOfFieldShaderParameters.shaderparams.h>
 
-// DOF 입력 준비 pass(Docs/Design/Renderer 51.5.5절 PP2a1)다.
+// DOF 입력 준비 pass(Docs/Design/Renderer 51.5.5·51.5.6절 PP2a)다.
 namespace rocks::render {
 
 namespace {
 
 TraceScopeName DepthOfFieldSetupPassName("Renderer.DepthOfFieldSetup");
+TraceScopeName DepthOfFieldTemporalPassName("Renderer.DepthOfFieldTemporal");
 TraceScopeName DepthOfFieldFlattenPassName("Renderer.DepthOfFieldCocFlatten");
 TraceScopeName DepthOfFieldDilatePassName("Renderer.DepthOfFieldCocDilate");
 TraceScopeName DepthOfFieldDownsamplePassName("Renderer.DepthOfFieldDownsample");
 TraceScopeName DepthOfFieldReducePassName("Renderer.DepthOfFieldReduce");
+
+// DepthOfFieldTemporal.rsf의 표지 bit와 양자화 프레임 주기다.
+constexpr uint32 TemporalFlagCut = 1;
+constexpr uint32 TemporalFlagExposure = 2;
+constexpr uint32 TemporalFlagNoVelocity = 4;
+constexpr uint32 TemporalQuantizationPeriod = 8;
 
 graphics::PipelineBindingNames SetupBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "dofFullTarget";
     names.writableTextures[1] = "dofHalfTarget";
     names.writableTextures[2] = "dofCocTarget";
+    return names;
+}
+
+graphics::PipelineBindingNames TemporalBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "dofTemporalTarget";
+    names.writableTextures[1] = "dofTemporalCocTarget";
     return names;
 }
 
@@ -225,6 +240,14 @@ Result<void> OpenDepthOfField(Allocator& allocator, ShaderSet& shaders,
         return setup;
     }
 
+    if (auto temporal =
+            OpenPasses(allocator, shaders, DepthOfFieldTemporalComputeType,
+                       shader::ShaderParameterLayoutOf<DepthOfFieldTemporalParameters>(),
+                       TemporalBindingNames(), opened.temporal);
+        !temporal) {
+        return temporal;
+    }
+
     auto flatten = OpenPass(allocator, shaders, DepthOfFieldCocFlattenComputeType, 0,
                             shader::ShaderParameterLayoutOf<DepthOfFieldCocFlattenParameters>(),
                             TileBindingNames());
@@ -317,6 +340,79 @@ AddDepthOfFieldSetupPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
     textures.half.color = halfTarget.Value().texture;
     (half ? textures.half : textures.full).coc = cocTarget.Value().texture;
     return ResultType::Success(textures);
+}
+
+Result<DepthOfFieldTexture>
+AddDepthOfFieldTemporalPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                            const DepthOfFieldShaders& opened,
+                            const DepthOfFieldTemporalInputs& inputs) noexcept {
+    using ResultType = Result<DepthOfFieldTexture>;
+    const DepthOfFieldHistory& previous = inputs.history;
+    if (inputs.plan == nullptr || !ValidPreprocess(opened, *inputs.plan, inputs.setup) ||
+        !inputs.plan->temporal || inputs.sceneDepth.IsNull() || !(inputs.preExposure > 0.0f) ||
+        inputs.viewRectMin.x < 0 || inputs.viewRectMin.y < 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const DepthOfFieldPlan& plan = *inputs.plan;
+    const bool history = !inputs.reset && !previous.texture.color.IsNull() &&
+                         previous.texture.coc.IsNull() != plan.alpha &&
+                         previous.divisor == plan.divisor && previous.viewSize.x > 0 &&
+                         previous.viewSize.y > 0 && previous.preExposure > 0.0f;
+    auto color = CreateTarget(graph, true, plan.preprocessSize, DepthOfFieldColorFormat,
+                              "DepthOfFieldTemporalColor");
+    auto coc = CreateTarget(graph, plan.alpha, plan.preprocessSize, DepthOfFieldCocFormat,
+                            "DepthOfFieldTemporalCoc");
+    auto* parameters = graph.AllocateParameters<DepthOfFieldTemporalParameters>();
+    if (!color || !coc || parameters == nullptr) {
+        return ResultType::Failure(!color ? color.Error()
+                                   : !coc ? coc.Error()
+                                          : ErrorCode::OutOfMemory);
+    }
+
+    // 없는 자리에는 입력을 묶는다. 표지 bit 때문에 결과에 들어가지 않는다.
+    const GraphTexture none = inputs.setup.color;
+    parameters->dofTemporalColor.texture = inputs.setup.color;
+    parameters->dofTemporalCoc.texture = inputs.setup.coc;
+    parameters->dofTemporalDepth.texture = inputs.sceneDepth;
+    parameters->dofTemporalVelocity.texture = inputs.velocity.IsNull() ? none : inputs.velocity;
+    parameters->dofTemporalHistory.texture = history ? previous.texture.color : none;
+    parameters->dofTemporalHistoryCoc.texture = history ? previous.texture.coc : inputs.setup.coc;
+    parameters->dofTemporalExposure.texture = inputs.exposure.IsNull() ? none : inputs.exposure;
+    parameters->dofTemporalTarget.view = color.Value().write;
+    parameters->dofTemporalCocTarget.view = coc.Value().write;
+    const uint32 flags = (history ? 0u : TemporalFlagCut) |
+                         (inputs.exposure.IsNull() ? 0u : TemporalFlagExposure) |
+                         (inputs.velocity.IsNull() ? TemporalFlagNoVelocity : 0u);
+    const IntVec2 historyView = history ? previous.viewSize : plan.fullSize;
+    DepthOfFieldTemporalConstants constants{};
+    constants.temporalClipToPrevClip =
+        ToShaderMatrix(history ? inputs.clipToPrevClip : Mat4d::Identity());
+    constants.temporalSceneRect = {inputs.viewRectMin.x, inputs.viewRectMin.y, plan.fullSize.x,
+                                   plan.fullSize.y};
+    constants.temporalViews = {plan.preprocessViewSize.x, plan.preprocessViewSize.y, historyView.x,
+                               historyView.y};
+    constants.temporalJitter = {inputs.jitter.x, inputs.jitter.y,
+                                history ? inputs.preExposure / previous.preExposure : 1.0f,
+                                1.0f / inputs.preExposure};
+    constants.temporalOptions = {math::Clamp(inputs.cocBilateralStrength, 0.0f, 1.0f),
+                                 static_cast<float>(flags),
+                                 static_cast<float>(inputs.frameIndex % TemporalQuantizationPeriod),
+                                 static_cast<float>(plan.divisor)};
+    const DepthOfFieldShaders::Pass& pass = opened.temporal[DepthOfFieldTemporalPermutation(
+        plan.temporalUpsampling, inputs.quality > 0, plan.alpha)];
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, pass.entry, *pass.map, TemporalBindingNames(), parameters,
+            &constants, GroupsOf(plan.preprocessSize), DepthOfFieldTemporalPassName,
+            "depth of field temporal");
+        !added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    DepthOfFieldTexture result;
+    result.color = color.Value().texture;
+    result.coc = coc.Value().texture;
+    return ResultType::Success(result);
 }
 
 Result<DepthOfFieldTileSet>

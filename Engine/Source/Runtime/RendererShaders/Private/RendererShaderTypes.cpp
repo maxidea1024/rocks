@@ -2947,6 +2947,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SimpleElementCompositePixelDesc,
     // DOF(51.5절 PP2a1)다.
     &depth_of_field::SetupComputeDesc,
+    &depth_of_field::TemporalComputeDesc,
     &depth_of_field::CocFlattenComputeDesc,
     &depth_of_field::CocDilateComputeDesc,
     &depth_of_field::DownsampleComputeDesc,

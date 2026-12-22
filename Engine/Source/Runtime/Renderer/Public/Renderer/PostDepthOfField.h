@@ -155,6 +155,11 @@ struct DepthOfFieldPlan {
     IntVec2 fullSize;
     IntVec2 gatherSize;
     IntVec2 preprocessSize;
+    // preprocess가 덮는 view 크기(divisor로 나누기 전)다: TAA upsampling view는 출력 크기다.
+    IntVec2 preprocessViewSize;
+    // 입력을 이전 프레임과 섞는가(temporal AA view), 섞으면서 출력 크기로 키우는가다.
+    bool temporal = false;
+    bool temporalUpsampling = false;
     // CoC를 적는 기준 폭과 gather 폭이다.
     float encodedBasis = 0.0f;
     float gatherBasis = 0.0f;

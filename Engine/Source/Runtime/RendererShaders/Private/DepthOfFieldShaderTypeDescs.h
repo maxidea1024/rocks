@@ -15,6 +15,8 @@ namespace rocks::render::depth_of_field {
 
 inline constexpr char SetupSource[] =
     "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldSetup.rsf";
+inline constexpr char TemporalSource[] =
+    "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldTemporal.rsf";
 inline constexpr char CocFlattenSource[] =
     "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCocFlatten.rsf";
 inline constexpr char CocDilateSource[] =
@@ -27,6 +29,9 @@ inline constexpr char ReduceSource[] =
 inline constexpr shader::ShaderParameterLayout SetupLayouts[] = {
     shader::ShaderParameterLayoutOf<DepthOfFieldSetupParameters>(),
     shader::ShaderParameterLayoutOf<DepthOfFieldSetupConstants>()};
+inline constexpr shader::ShaderParameterLayout TemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<DepthOfFieldTemporalParameters>(),
+    shader::ShaderParameterLayoutOf<DepthOfFieldTemporalConstants>()};
 inline constexpr shader::ShaderParameterLayout CocFlattenLayouts[] = {
     shader::ShaderParameterLayoutOf<DepthOfFieldCocFlattenParameters>(),
     shader::ShaderParameterLayoutOf<DepthOfFieldCocFlattenConstants>()};
@@ -43,6 +48,10 @@ inline constexpr shader::ShaderParameterLayout ReduceLayouts[] = {
 inline constexpr shader::ShaderPermutationDimension SetupDimensions[] = {
     shader::ShaderPermutationDimension::IntRange(DepthOfFieldSetupOutputDimension, 0,
                                                  DepthOfFieldSetupOutputCount)};
+inline constexpr shader::ShaderPermutationDimension TemporalDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldTemporalUpsampleDimension),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldTemporalQualityDimension),
+    shader::ShaderPermutationDimension::Bool(DepthOfFieldAlphaDimension)};
 inline constexpr shader::ShaderPermutationDimension CocDilateDimensions[] = {
     shader::ShaderPermutationDimension::IntRange(DepthOfFieldDilateModeDimension, 0,
                                                  DepthOfFieldDilateModeCount)};
@@ -65,6 +74,8 @@ MakeCompute(shader::ShaderTypeName name, StringView source,
 
 inline constexpr shader::ShaderTypeDesc SetupComputeDesc =
     MakeCompute(DepthOfFieldSetupComputeType, SetupSource, SetupLayouts, SetupDimensions);
+inline constexpr shader::ShaderTypeDesc TemporalComputeDesc = MakeCompute(
+    DepthOfFieldTemporalComputeType, TemporalSource, TemporalLayouts, TemporalDimensions);
 inline constexpr shader::ShaderTypeDesc CocFlattenComputeDesc =
     MakeCompute(DepthOfFieldCocFlattenComputeType, CocFlattenSource, CocFlattenLayouts,
                 Span<const shader::ShaderPermutationDimension>());

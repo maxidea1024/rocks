@@ -22,7 +22,7 @@
 - [51.4.4 PP1d — exposure fusion 지역 노출](51.04d-PP1d.ko.md)
 - [51.4.5 PP1e — 노출 가시화](51.04e-PP1e.ko.md)
 - [51.4.6 PP1f — 노출 나머지 UE 항목](51.04f-PP1f.ko.md)
-- [51.5 PP2 — DOF(상세, 개정 605)](51.05-PP2-DepthOfField.ko.md)
+- [51.5 PP2 — DOF(상세, 개정 605·607·608)](51.05-PP2-DepthOfField.ko.md)
 - [51.6 PP3 — motion blur(범위)](51.06-PP3-MotionBlur.ko.md)
 - [51.7 PP4 — 렌즈·필름(범위)](51.07-PP4-LensFilm.ko.md)
 - [51.8 PP5 — 색 보정·bloom 확장·HDR 출력(범위)](51.08-PP5-ColorBloomHdr.ko.md)
