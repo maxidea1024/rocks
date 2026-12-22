@@ -6,12 +6,14 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
+#include <UiCore/StackLayout.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Numeric/NumericKind.h>
 #include <UiFramework/Numeric/NumericUnitOptions.h>
 
 namespace rocks::ui {
 class Button;
+class Element;
 class TextShaper;
 } // namespace rocks::ui
 
@@ -36,6 +38,18 @@ Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
                                                   const SharedPtr<ui::TextShaper>& shaper,
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept;
+
+// 값 칸 단추가 지금 켜졌는지다(다시 보이기마다 묻는다).
+using InspectorButtonEnabled = bool (*)(const FieldHandle& handle) noexcept;
+
+// 안쪽 칸 inside(비면 없음 — 남은 폭을 채운다) 뒤에 단추 button을 둔 줄이다. 다시 보이기는 안쪽 칸
+// 위임을 부르고, enabled가 있으면 단추 켜짐을 다시 정한다(만들 때도 정한다 — null이면 부르는 쪽
+// 몫). alignment는 단추의 세로 자리다. 오류: 할당·배치 실패.
+Result<InspectorValueCell> MakeButtonRow(const InspectorValueArgs& args,
+                                         InspectorValueCell&& inside,
+                                         const SharedPtr<ui::Element>& button,
+                                         ui::StackAlignment alignment,
+                                         InspectorButtonEnabled enabled) noexcept;
 
 // 콤보 비우기·빈 값 항목 글이다(UE 클래스·struct·참조 고르기와 SCulturePicker의 LOCTEXT "None").
 inline constexpr TextLiteral InspectorComboNoneText = Loc("Inspector.Combo.None", "None");

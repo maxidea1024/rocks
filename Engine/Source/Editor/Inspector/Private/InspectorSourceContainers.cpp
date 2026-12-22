@@ -212,7 +212,7 @@ Result<CommandResult> InspectorSource::EditContainer(uint64 key, ContainerOp op)
 
     // 명령은 표를 다시 짓지 않으므로(ReadValues는 바뀜만 표시한다) node는 이 호출 동안 유효하다.
     const CommandResult result = commands_->EditContainer(
-        Header(readRevision_, 0), TargetsOf(*node), table_.PathOf(*node), op);
+        Header(readRevision_, 0), TargetsOf(*node), table_.FieldPathOf(*node), op);
     AfterCommand(*node, result, ContainerAction(op));
     return Result<CommandResult>::Success(result);
 }

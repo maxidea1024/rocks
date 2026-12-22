@@ -30,9 +30,11 @@ StringView ToolNameOf(const FieldSchema& field) noexcept {
     return StringView(name.Data(), name.Size());
 }
 
-// 필드 마디인지다(편집 조건을 가진 자리 — 원소 행·범주·남은 수·Set 키 행이 아님).
+// 필드 마디인지다(편집 조건을 가진 자리 — 원소 행·범주·남은 수·Set 키 행·플랫폼 덮어쓰기 행이
+// 아님).
 bool IsFieldNode(const InspectorNode& node) noexcept {
-    if (node.field == nullptr || node.element != InspectorNoElement || node.pathCount == 0) {
+    if (node.field == nullptr || node.element != InspectorNoElement || node.pathCount == 0 ||
+        node.platformOverride) {
         return false;
     }
 
@@ -138,7 +140,7 @@ PropertyPath InspectorSource::ShowOwnerPath(const ShowCheck& check) const noexce
 }
 
 PropertyPath InspectorSource::OwnerPathOf(const InspectorNode& node) const noexcept {
-    const PropertyPath path = table_.PathOf(node);
+    const PropertyPath path = table_.FieldPathOf(node);
     const usize steps = path.steps.Size() - 1;
     // 끝 단계가 Key 선택자면 그 키는 주인 경로에 들지 않는다(필드 마디는 선택자가 없다).
     const usize keys = path.steps[steps].selector == PathSelector::Key && !path.keys.IsEmpty()

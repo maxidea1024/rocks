@@ -214,6 +214,19 @@ void InspectorSource::ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept {
     }
 
     applyingAdvanced_ = false;
+    // 덮어쓰기를 더한 머리 행을 펼친다(29장 ST6d8 — UE RequestExpandItem, 사용자가 펼친 것처럼
+    // 기억한다).
+    const uint64 expanded = expandPlatform_;
+    expandPlatform_ = 0;
+    if (table_.Find(expanded) == nullptr) {
+        return;
+    }
+
+    if (auto set = grid.SetExpanded(expanded, true); !set) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not expand the platform overrides of {Field} ({Error})",
+                     table_.Find(expanded)->persistId.View(), ErrorCodeName(set.Error()));
+    }
 }
 
 const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) const noexcept {

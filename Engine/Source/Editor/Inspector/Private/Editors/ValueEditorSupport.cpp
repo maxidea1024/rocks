@@ -9,6 +9,7 @@
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::editor {
@@ -37,6 +38,28 @@ static_assert(SameUnitOrder(DisplayUnit::PixelsPerInch, ui::NumericUnit::PixelsP
 static_assert(SameUnitOrder(DisplayUnit::GigaPascals, ui::NumericUnit::GigaPascals));
 static_assert(static_cast<uint32>(ui::NumericUnit::GigaPascals) + 1 ==
               static_cast<uint32>(ui::NumericUnit::Unspecified));
+
+// 단추 줄의 다시 보이기 상태다(칸 위임이 함께 쥔다).
+struct ButtonRowSync {
+    InspectorValueSync inner;
+    InspectorButtonEnabled enabled = nullptr;
+};
+
+// 줄의 첫 자식이 안쪽 칸, 마지막 자식이 단추다(지어진 뒤 바뀌지 않는다).
+Result<void> SyncButtonRow(const ButtonRowSync& state, ui::Element& element,
+                           const InspectorValueArgs& next) noexcept {
+    auto* row = ui::ElementCast<ui::HorizontalStack>(&element);
+    if (row == nullptr || row->ChildCount() == 0) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (state.enabled != nullptr) {
+        row->ChildAt(row->ChildCount() - 1)->SetEnabled(state.enabled(next.handle));
+    }
+
+    return state.inner.IsBound() ? state.inner.Execute(*row->ChildAt(0), next)
+                                 : Result<void>::Success();
+}
 
 } // namespace
 
@@ -284,6 +307,61 @@ Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
     }
 
     return Result<SharedPtr<ui::Button>>::Success(button.Value());
+}
+
+Result<InspectorValueCell> MakeButtonRow(const InspectorValueArgs& args,
+                                         InspectorValueCell&& inside,
+                                         const SharedPtr<ui::Element>& button,
+                                         ui::StackAlignment alignment,
+                                         InspectorButtonEnabled enabled) noexcept {
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(args.allocator, args.allocator);
+    if (!row) {
+        return Result<InspectorValueCell>::Failure(row.Error());
+    }
+
+    if (inside.element) {
+        if (auto added = row.Value()->TryAddChild(inside.element); !added) {
+            return Result<InspectorValueCell>::Failure(added.Error());
+        }
+
+        if (auto filled = row.Value()->SetSlotLayout(
+                *inside.element, ui::StackSlot{.rule = ui::StackSizeRule::Fill});
+            !filled) {
+            return Result<InspectorValueCell>::Failure(filled.Error());
+        }
+    }
+
+    if (auto added = row.Value()->TryAddChild(button); !added) {
+        return Result<InspectorValueCell>::Failure(added.Error());
+    }
+
+    const ui::StackSlot slot{.before = inside.element ? InspectorValueButtonGap : 0.0f,
+                             .alignment = alignment};
+    if (auto placed = row.Value()->SetSlotLayout(*button, slot); !placed) {
+        return Result<InspectorValueCell>::Failure(placed.Error());
+    }
+
+    if (enabled != nullptr) {
+        button->SetEnabled(enabled(args.handle));
+    }
+
+    if (!inside.sync.IsBound() && enabled == nullptr) {
+        return Result<InspectorValueCell>::Success(InspectorValueCell{.element = row.Value()});
+    }
+
+    auto state = SharedPtr<ButtonRowSync>::TryMake(
+        args.allocator, ButtonRowSync{.inner = Move(inside.sync), .enabled = enabled});
+    if (!state) {
+        return Result<InspectorValueCell>::Failure(state.Error());
+    }
+
+    const SharedPtr<ButtonRowSync> shared = state.Value();
+    return Result<InspectorValueCell>::Success(InspectorValueCell{
+        .element = row.Value(),
+        .sync = InspectorValueSync::CreateLambda(
+            [shared](ui::Element& element, const InspectorValueArgs& next) noexcept {
+                return SyncButtonRow(*shared, element, next);
+            })});
 }
 
 void InspectorNumericEdit::BeginDrag() noexcept {

@@ -34,6 +34,9 @@ namespace {
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
 // 객체 구획 행 쓰기 범위 이름 앞이다(UE FComponentTransformDetails "Set Location").
 constexpr StringView InspectorSetTitlePrefix = "Set ";
+// 플랫폼별 값 머리 행의 값 칸 폭이다(UE FPerPlatformPropertyCustomization MinDesiredWidth 125 +
+// 28).
+constexpr ui::PropertyGridValueWidth InspectorPlatformHeaderWidth{153.0f, 153.0f};
 // PropertyBag 요약 검색 글자의 내장 byte 수다("PropertyBag (n)").
 constexpr usize InspectorBagSummaryInlineBytes = 32;
 // 요약 문구의 서술 수 자리다.
@@ -66,6 +69,15 @@ Result<void> AppendInspectorBagSummary(StringBuilder<InspectorBagSummaryInlineBy
 // 없는 struct는 값 없는 머리 — UE SPropertyEditor struct 0·130).
 Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
                                                   bool hasEditor) noexcept {
+    // 플랫폼별 값(29장 ST6d8): 머리 행은 기본값 칸과 더하기 단추, 덮어쓰기 행은 행 기본이다.
+    if (node.platformHeader) {
+        return InspectorPlatformHeaderWidth;
+    }
+
+    if (node.platformOverride) {
+        return {};
+    }
+
     switch (node.kind) {
     case InspectorNodeKind::Key:
         return ui::PropertyGridTextValueWidth;
@@ -189,7 +201,7 @@ InspectorSource::InspectorSource(Allocator& allocator) noexcept
       warnedLayout_(allocator), customShown_(allocator), customOff_(allocator),
       warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
       warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
-      showKeys_(allocator) {
+      showKeys_(allocator), platformList_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -234,6 +246,8 @@ void InspectorSource::ClearTargets() noexcept {
     showChecks_.Clear();
     showSteps_.Clear();
     showKeys_.Clear();
+    platformList_.Clear();
+    platformListState_ = PlatformList::Unknown;
     refreshRequested_ = false;
     ReleaseCustoms();
 }
@@ -305,6 +319,7 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
                                                   .shape = &QueryShape,
                                                   .shown = &QueryShown,
                                                   .array = &QueryArray,
+                                                  .platforms = &QueryPlatforms,
                                                   .user = this});
         // 클래스 배치(29장 ST6d 세부 2)를 짓기 전에 부른다. 배치 기록은 짓기 동안만 산다. 객체
         // 구획은 묶음으로 확인한다(세부 3).
@@ -484,6 +499,7 @@ void InspectorSource::ReadValues() noexcept {
     }
 
     ReadFlatShapes();
+    ReadPlatformHeaders();
 
     // 편집 조건과 ShowIf다(29장 ST6c1 세부 4 — ShowIf가 바뀌면 구조 바뀜).
     ReadConditions();
@@ -505,13 +521,21 @@ void InspectorSource::ReadValues() noexcept {
             continue;
         }
 
+        // 일부 대상에만 있는 플랫폼 덮어쓰기는 값을 읽지 않는다("Multiple Values" — 29장 ST6d8).
+        if (node.platformPartial) {
+            node.valueText.Clear();
+            node.undetermined = true;
+            node.unreadable = false;
+            continue;
+        }
+
         const bool bag = node.value.kind == ValueKind::PropertyBag;
         if (bag) {
             node.valueText.Clear();
         }
 
         auto read = bag ? ReadBagNode(node) : ReadNode(node, value);
-        node.unreadable = !read;
+        node.unreadable = !read || node.platformUnreadable;
         node.undetermined = read && read.Value() == InspectorValueState::Multiple;
         if (!bag) {
             node.valueText.Clear();
@@ -670,9 +694,10 @@ uint64 InspectorSource::FindTopFieldRow(StringView field) const noexcept {
     }
 
     for (const InspectorNode& node : table_.nodes) {
-        // 기준 타입의 직접 필드 행이다(멤버·원소·구획·필드 경로 행이 아니다).
-        if (node.field == nullptr || node.pathCount != 1 || node.group != 0 ||
-            node.element != InspectorNoElement || node.pathCustom != InspectorNoCustom) {
+        // 기준 타입의 직접 필드 행이다(멤버·원소·구획·필드 경로·플랫폼 덮어쓰기 행이 아니다).
+        if (node.field == nullptr || node.group != 0 || node.element != InspectorNoElement ||
+            node.pathCustom != InspectorNoCustom || node.platformOverride ||
+            table_.FieldPathOf(node).steps.Size() != 1) {
             continue;
         }
 
@@ -692,7 +717,8 @@ uint64 InspectorSource::FindTopFieldRow(StringView field) const noexcept {
 }
 
 InspectorValueFactory InspectorSource::FieldFactoryOf(const InspectorNode& node) const noexcept {
-    if (editors_ == nullptr || node.field == nullptr || node.element != InspectorNoElement) {
+    if (editors_ == nullptr || node.field == nullptr || node.element != InspectorNoElement ||
+        node.platformOverride) {
         return nullptr;
     }
 
@@ -731,6 +757,11 @@ Result<InspectorValueState> InspectorSource::ReadField(uint64 key, FieldValue& o
         return Result<InspectorValueState>::Failure(ErrorCode::NotReady);
     }
 
+    // 일부 대상에만 있는 플랫폼 덮어쓰기는 값이 없다(29장 ST6d8).
+    if (node->platformPartial) {
+        return Result<InspectorValueState>::Success(InspectorValueState::Multiple);
+    }
+
     return ReadNode(*node, out);
 }
 
@@ -740,7 +771,7 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
     FieldValue value(allocator_);
     node.valueText.Clear();
     auto read = bag ? ReadBagNode(node) : ReadNode(node, value);
-    node.unreadable = !read;
+    node.unreadable = !read || node.platformUnreadable;
     node.undetermined = read && read.Value() == InspectorValueState::Multiple;
     if (!bag && read && !node.undetermined) {
         FormatValueText(node, value);
@@ -783,6 +814,11 @@ CommandHeader InspectorSource::Header(uint64 expectedRevision, uint64 transactio
 }
 
 Result<void> InspectorSource::EditTitle(const InspectorNode& node, String& out) const noexcept {
+    // 플랫폼 덮어쓰기 행은 머리 행 이름이다(행 이름은 플랫폼뿐이다 — 29장 ST6d8).
+    if (node.platformOverride) {
+        return EditTitle(table_.nodes[node.parent], out);
+    }
+
     // 구획 행(과 그 성분 행)은 "Set {이름}"이다(UE "Set Location" — 29장 ST6d 세부 3).
     auto section = SectionTitle(node, InspectorSetTitlePrefix, out);
     if (!section) {
@@ -805,6 +841,11 @@ Result<void> InspectorSource::EditTitle(const InspectorNode& node, String& out) 
 
 void InspectorSource::AfterCommand(const InspectorNode& node, const CommandResult& result,
                                    StringView action) noexcept {
+    AfterCommand(node.persistId.View(), result, action);
+}
+
+void InspectorSource::AfterCommand(StringView field, const CommandResult& result,
+                                   StringView action) noexcept {
     switch (result.status) {
     case CommandStatus::Success:
         break;
@@ -813,16 +854,15 @@ void InspectorSource::AfterCommand(const InspectorNode& node, const CommandResul
         Log::Warning(LogInspector,
                      "The value of {Field} changed while editing; the Inspector shows the current "
                      "value",
-                     node.persistId.View());
+                     field);
         break;
     case CommandStatus::Rejected:
         Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Issue}, {Error})",
-                     action, node.persistId.View(), CommandIssueName(result.issue),
-                     ErrorCodeName(result.error));
+                     action, field, CommandIssueName(result.issue), ErrorCodeName(result.error));
         break;
     case CommandStatus::Failed:
         Log::Warning(LogInspector, "The Inspector failed to {Action} {Field} ({Error})", action,
-                     node.persistId.View(), ErrorCodeName(result.error));
+                     field, ErrorCodeName(result.error));
         break;
     }
 
@@ -1176,6 +1216,10 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
 }
 
 void InspectorSource::CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept {
+    CancelMembers(node.persistId.View(), transactionId);
+}
+
+void InspectorSource::CancelMembers(StringView field, uint64 transactionId) noexcept {
     const CommandResult cancelled =
         commands_->CancelTransaction(Header(AnyRevision, transactionId));
     if (!cancelled.IsSuccess()) {
@@ -1184,15 +1228,15 @@ void InspectorSource::CancelMembers(const InspectorNode& node, uint64 transactio
         Log::Warning(LogInspector,
                      "The Inspector could not cancel the partial edit of {Field} ({Status}, "
                      "{Issue}, {Error}); the written members stay in the open transaction",
-                     node.persistId.View(), CommandStatusName(cancelled.status),
-                     CommandIssueName(cancelled.issue), ErrorCodeName(cancelled.error));
+                     field, CommandStatusName(cancelled.status), CommandIssueName(cancelled.issue),
+                     ErrorCodeName(cancelled.error));
         const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transactionId));
         if (!ended.IsSuccess()) {
             Log::Warning(LogInspector,
                          "The Inspector could not close the edit range of {Field} ({Status}, "
                          "{Issue}, {Error})",
-                         node.persistId.View(), CommandStatusName(ended.status),
-                         CommandIssueName(ended.issue), ErrorCodeName(ended.error));
+                         field, CommandStatusName(ended.status), CommandIssueName(ended.issue),
+                         ErrorCodeName(ended.error));
         }
     }
 
@@ -1426,7 +1470,20 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
 
     // Optional 칸은 모양이 원본 몫이라 여기서 짓는다(안쪽 칸만 등록부 공장 — 29장 ST6b3c 세부 3).
     if (node->kind == InspectorNodeKind::Optional) {
-        auto cell = MakeOptionalValue(args, node->shape, factory);
+        auto cell = MakeOptionalValue(args, node->shape, factory, node->platformHeader);
+        if (!cell) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        return KeepCell(item.key, Move(cell.Value()));
+    }
+
+    // 플랫폼별 값은 값 칸 뒤에 더하기(머리)·지우기(덮어쓰기) 단추가 있다(29장 ST6d8).
+    if (factory != nullptr && (node->platformHeader || node->platformOverride)) {
+        auto cell = node->platformHeader
+                        ? MakePlatformHeaderValue(args, factory)
+                        : MakePlatformOverrideValue(args, factory, node->platformPartial,
+                                                    node->displayName.View());
         if (!cell) {
             return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
         }

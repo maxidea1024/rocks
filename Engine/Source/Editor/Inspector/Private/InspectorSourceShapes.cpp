@@ -105,9 +105,11 @@ void InspectorSource::ReadShapeNode(InspectorNode& node) noexcept {
     TypeLease lease;
     ErrorCode error = ErrorCode::None;
     const bool instanced = node.kind == InspectorNodeKind::Instanced;
-    ReadShape(node.group, table_.PathOf(node),
+    // 플랫폼별 값이 든 Optional은 값 형식이 기본값이지만 안쪽은 struct다(29장 ST6d8).
+    const bool structInner = node.value.kind == ValueKind::Struct || node.platformHeader;
+    ReadShape(node.group, table_.FieldPathOf(node),
               instanced ? ValueKind::InstancedStruct : ValueKind::Optional,
-              !instanced && node.value.kind == ValueKind::Struct, shape, lease, error);
+              !instanced && structInner, shape, lease, error);
     // 모양이 지을 때와 다르면(set·unset·담긴 형이 바뀜 — 자식·값 행이 바뀐다) 다시 짓는다(STD113).
     if (shape.state != node.shape.state || shape.set != node.shape.set ||
         shape.type != node.shape.type) {
@@ -187,8 +189,8 @@ Result<CommandResult> InspectorSource::SetOptional(uint64 key, bool set) noexcep
             CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
     }
 
-    const CommandResult result =
-        commands_->SetOptional(Header(readRevision_, 0), TargetsOf(node), table_.PathOf(node), set);
+    const CommandResult result = commands_->SetOptional(Header(readRevision_, 0), TargetsOf(node),
+                                                        table_.FieldPathOf(node), set);
     AfterCommand(node, result, set ? "set" : "clear");
     return Result<CommandResult>::Success(result);
 }

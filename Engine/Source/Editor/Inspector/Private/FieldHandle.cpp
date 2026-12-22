@@ -52,6 +52,31 @@ Result<CommandResult> FieldHandle::SetInstancedType(TypeId type) const noexcept 
     return source_ != nullptr ? source_->SetInstancedType(key_, type) : NoSource();
 }
 
+Result<void> FieldHandle::PlatformChoices(Array<String>& out) const noexcept {
+    if (source_ == nullptr) {
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->PlatformChoices(key_, out);
+}
+
+bool FieldHandle::CanAddPlatform() const noexcept {
+    return source_ != nullptr && source_->CanAddPlatform(key_);
+}
+
+bool FieldHandle::CanRemovePlatform() const noexcept {
+    return source_ != nullptr && source_->CanRemovePlatform(key_);
+}
+
+Result<CommandResult> FieldHandle::AddPlatform(StringView platform) const noexcept {
+    return source_ != nullptr ? source_->AddPlatform(key_, platform) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::RemovePlatform() const noexcept {
+    return source_ != nullptr ? source_->RemovePlatform(key_) : NoSource();
+}
+
 Result<void> FieldHandle::StructChoices(Array<InspectorTypeChoice>& out) const noexcept {
     if (source_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);

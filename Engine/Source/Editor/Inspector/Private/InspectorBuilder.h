@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InspectorNode.h"
+#include "InspectorPlatformValue.h"
 
 #include <Core/Containers/HashSet.h>
 #include <Core/Optional.h>
@@ -52,14 +53,21 @@ struct InspectorArrayCounts {
 using InspectorArrayFunction = void (*)(void* user, uint32 group, PropertyPath path,
                                         InspectorArrayCounts& out) noexcept;
 
+// 플랫폼별 값의 덮어쓰기 이름 질의다(29장 ST6d8 — mapPath는 덮어쓰기 Map 필드까지): 대상마다 읽어
+// 합집합과 해시를 out에 두고 참이다. 읽지 못한 대상이 있으면 거짓이다(덮어쓰기 행이 없다).
+using InspectorPlatformFunction = bool (*)(void* user, uint32 group, PropertyPath mapPath,
+                                           InspectorPlatformNames& out) noexcept;
+
 // 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다,
-// 보임 — 없으면 노출 규칙만 본다, 배열 — 없으면 배열을 지나는 필드 경로 행이 없다). group은 묻는
-// 마디의 대상 묶음이다(0은 원본 대상, 경로는 그 묶음 객체 기준 — 29장 ST6d 세부 3).
+// 보임 — 없으면 노출 규칙만 본다, 배열 — 없으면 배열을 지나는 필드 경로 행이 없다, 플랫폼 — 없으면
+// 플랫폼별 값이 보통 struct 행이다). group은 묻는 마디의 대상 묶음이다(0은 원본 대상, 경로는 그
+// 묶음 객체 기준 — 29장 ST6d 세부 3).
 struct InspectorQueries {
     InspectorCountFunction count = nullptr;
     InspectorShapeFunction shape = nullptr;
     InspectorShownFunction shown = nullptr;
     InspectorArrayFunction array = nullptr;
+    InspectorPlatformFunction platforms = nullptr;
     void* user = nullptr;
 };
 
@@ -114,7 +122,8 @@ struct InspectorBuildCustom {
 // 담긴 struct 멤버가 자식이다(표가 그 lease를 쥔다 — ST6b3c3). 고급(Advanced)은 범주에 놓이는
 // 필드만 본다(struct 멤버 행은 고급이어도 보인다 — UE와 같다, ST6c1 세부 9). InlineToggle bool은
 // 행이 없고 짝 필드 행이 토글 행이다(마디 toggle — ST6c1 세부 5), 편집 위치·ShowIf는 queries가
-// 답한다(세부 3).
+// 답한다(세부 3). 플랫폼별 값 struct(필드·배열 원소·Map 값·Optional 안)는 기본값을 값으로 갖는
+// Value(Optional은 Optional) 마디이고 덮어쓰기 이름마다 Value 자식이 있다(ST6d8).
 class InspectorBuilder {
 public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
@@ -260,9 +269,18 @@ private:
     // Instanced 마디 index의 모양을 묻고, 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버를
     // 짓는다.
     Result<void> AddInstanced(uint32 index, Frame& frame) noexcept;
-    // Optional 마디 index의 모양을 묻고, 모든 대상이 set이고 안쪽이 값 struct면 멤버를 짓는다.
+    // Optional 마디 index의 모양을 묻고, 모든 대상이 set이고 안쪽이 값 struct면 멤버를
+    // 짓는다(seed는 그 마디 키 씨앗).
     Result<void> AddOptional(const FieldSchema& field, StructView innerStruct, uint32 index,
-                             Frame& frame) noexcept;
+                             uint64 seed, Frame& frame) noexcept;
+    // 채운 마디 index(플랫폼별 값 struct 자리 — frame은 그 값까지)를 머리 행으로 바꾸고 덮어쓰기
+    // 행을 짓는다(29장 ST6d8 — seed는 머리 키 씨앗).
+    Result<void> AddPlatforms(uint32 index, const InspectorPlatformFields& fields, uint64 seed,
+                              Frame& frame) noexcept;
+    // 머리 head 아래 덮어쓰기 행 하나다(frame은 그 이름의 Map 키 단계까지, name은 그 이름). 마디
+    // 상한이면 거짓이다.
+    Result<bool> AddPlatformOverride(uint32 head, const FieldSchema& map, StringView name,
+                                     bool partial, uint64 seed, const Frame& frame) noexcept;
     // 컨테이너 머리 container 아래 원소 마디를 짓는다(seed는 머리 키 씨앗).
     Result<void> AddElements(const FieldSchema& field, StructView elementStruct, uint32 container,
                              uint64 seed, Frame& frame) noexcept;

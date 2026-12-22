@@ -146,6 +146,18 @@ struct InspectorNode {
     // pathStale은 경로가 지나는 배열의 원소 수가 지을 때와 달라 다시 짓기를 기다림.
     bool rowOff = false;
     bool pathStale = false;
+    // 플랫폼별 값(PerPlatformFloat·Int32·Bool) 머리 행이다(29장 ST6d8): 경로는 그 struct의
+    // defaultValue까지라 단일 값 행으로 읽고 쓰고(값 자리의 경로는 InspectorTable::FieldPathOf),
+    // 덮어쓰기 행이 자식이다. platformMap은 덮어쓰기 Map 필드, platformNames는 지을 때의 대상별
+    // 이름 목록 해시(0은 읽지 못함), platformUnreadable은 마지막 읽기에서 목록을 읽지 못했는지다.
+    bool platformHeader = false;
+    const FieldSchema* platformMap = nullptr;
+    uint64 platformNames = 0;
+    bool platformUnreadable = false;
+    // 플랫폼 덮어쓰기 행이다(경로는 머리 struct의 perPlatform[이름]). platformPartial은 그 이름이
+    // 일부 대상에만 있는지다 — 값은 읽지도 쓰지도 않고 지우기만 된다.
+    bool platformOverride = false;
+    bool platformPartial = false;
     // 범주 마디의 고급 펼침이다(29장 ST6d7 InspectorLayoutBuilder::SetShowAdvanced — 없으면 값
     // 없음).
     Optional<bool> showAdvanced{};
@@ -158,9 +170,9 @@ inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
 }
 
 // 행이 쓰기를 거절하는지다: 읽기 전용이거나 필드 경로 행이 꺼졌거나 다시 짓기를 기다린다(29장
-// ST6d7).
+// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8).
 inline bool RefusesWrite(const InspectorNode& node) noexcept {
-    return IsReadOnlyNode(node) || node.rowOff || node.pathStale;
+    return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial;
 }
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
@@ -252,6 +264,20 @@ struct InspectorTable {
     PropertyPath PathOf(const InspectorNode& node) const noexcept {
         return PropertyPath{Span<const PathStep>(steps.Data() + node.pathStart, node.pathCount),
                             Span<const PathKey>(keys.Data() + node.keyStart, node.keyCount)};
+    }
+
+    // node가 보이는 필드·원소 값의 경로다: 플랫폼별 값 행(29장 ST6d8 — 머리·덮어쓰기)은 그 struct
+    // 값까지(끝 단계와 덮어쓰기의 키를 뗀다), 다른 행은 PathOf와 같다. 기본값 비교·되돌리기·행
+    // hook·모양·컨테이너 명령·편집 조건처럼 필드 하나를 단위로 보는 곳이 쓴다.
+    PropertyPath FieldPathOf(const InspectorNode& node) const noexcept {
+        const PropertyPath path = PathOf(node);
+        if (!node.platformHeader && !node.platformOverride) {
+            return path;
+        }
+
+        const usize keys = path.keys.Size() - (node.platformOverride ? 1 : 0);
+        return PropertyPath{Span<const PathStep>(path.steps.Data(), path.steps.Size() - 1),
+                            Span<const PathKey>(path.keys.Data(), keys)};
     }
 
     PropertyPath PathOf(const InspectorFlatShape& flat) const noexcept {

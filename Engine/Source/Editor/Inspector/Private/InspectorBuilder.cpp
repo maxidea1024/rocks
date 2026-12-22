@@ -1459,10 +1459,16 @@ Result<void> InspectorBuilder::AddField(const FieldSchema& field, const TypeSche
             }
         }
 
+        // 플랫폼별 값은 기본값 칸과 덮어쓰기 행이다(29장 ST6d8 — Default·perPlatform 멤버 행을
+        // 만들지 않는다).
+        InspectorPlatformFields platforms;
+        const bool platformField = structField && queries_.platforms != nullptr &&
+                                   FindPlatformFields(field.value, fieldStruct, platforms);
         const bool arrayField = IsContainerField(field);
         const bool optionalField = field.value.kind == ValueKind::Optional;
         const bool instancedField = field.value.kind == ValueKind::InstancedStruct;
-        const InspectorNodeKind kind = structField      ? InspectorNodeKind::Struct
+        const InspectorNodeKind kind = platformField    ? InspectorNodeKind::Value
+                                       : structField    ? InspectorNodeKind::Struct
                                        : arrayField     ? InspectorNodeKind::Container
                                        : optionalField  ? InspectorNodeKind::Optional
                                        : instancedField ? InspectorNodeKind::Instanced
@@ -1472,12 +1478,14 @@ Result<void> InspectorBuilder::AddField(const FieldSchema& field, const TypeSche
             done = Result<void>::Failure(added.Error());
         } else if (added.Value() != InspectorNoNode) {
             done = FillFieldNode(added.Value(), field, owner, frame, topLevel);
-            if (done && structField) {
+            if (done && platformField) {
+                done = AddPlatforms(added.Value(), platforms, seed, frame);
+            } else if (done && structField) {
                 done = AddMembers(fieldStruct, added.Value(), frame);
             } else if (done && arrayField) {
                 done = AddElements(field, fieldStruct, added.Value(), seed, frame);
             } else if (done && optionalField) {
-                done = AddOptional(field, fieldStruct, added.Value(), frame);
+                done = AddOptional(field, fieldStruct, added.Value(), seed, frame);
             } else if (done && instancedField) {
                 done = AddInstanced(added.Value(), frame);
             }
@@ -1574,7 +1582,7 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
 }
 
 Result<void> InspectorBuilder::AddOptional(const FieldSchema& field, StructView innerStruct,
-                                           uint32 index, Frame& frame) noexcept {
+                                           uint32 index, uint64 seed, Frame& frame) noexcept {
     // 행 값 형식은 안쪽 형식이다(모든 대상이 set이면 단일 값은 이 마디로 읽고 쓴다 — PathRead의
     // present).
     const bool structInner = field.element.kind == ValueKind::Struct;
@@ -1592,7 +1600,119 @@ Result<void> InspectorBuilder::AddOptional(const FieldSchema& field, StructView 
         return Result<void>::Success();
     }
 
+    // 안쪽 플랫폼별 값은 기본값이 이 마디의 값이다(29장 ST6d8).
+    InspectorPlatformFields platforms;
+    if (queries_.platforms != nullptr &&
+        FindPlatformFields(field.element, innerStruct, platforms)) {
+        return AddPlatforms(index, platforms, seed, frame);
+    }
+
     return AddMembers(innerStruct, index, frame);
+}
+
+Result<void> InspectorBuilder::AddPlatforms(uint32 index, const InspectorPlatformFields& fields,
+                                            uint64 seed, Frame& frame) noexcept {
+    if (frame.depth >= MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const uint32 last = frame.depth++;
+    const uint32 savedKeys = frame.keyCount;
+    frame.steps[last] = PathStep{.fieldId = fields.overrides->id};
+    InspectorPlatformNames overrides(allocator_);
+    const PropertyPath mapPath{Span<const PathStep>(frame.steps, frame.depth),
+                               Span<const PathKey>(frame.keys, frame.keyCount)};
+    const bool known = queries_.platforms(queries_.user, frame.group, mapPath, overrides);
+    if (!known) {
+        overrides.names.Clear();
+    }
+
+    // 행의 값은 기본값이다(메타 — 범위·단위·도움말 — 와 이름·persistId는 바깥 필드 것 그대로).
+    frame.steps[last] = PathStep{.fieldId = fields.defaultValue->id};
+    InspectorNode& head = table_.nodes[index];
+    Result<void> done = StorePath(head, frame);
+    head.value = fields.defaultValue->value;
+    head.platformHeader = true;
+    head.platformMap = fields.overrides;
+    head.platformNames = known ? overrides.hash : 0;
+    if (done && !overrides.names.IsEmpty() && savedKeys >= MaxPropertyPathSteps) {
+        done = Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (InspectorPlatformName& entry : overrides.names) {
+        if (!done) {
+            break;
+        }
+
+        // 표가 키 wire를 쥔다(바깥 배열이 자라도 안쪽 버퍼 주소는 그대로다).
+        done = table_.keyWires.TryPushBack(Move(entry.wire));
+        if (!done) {
+            break;
+        }
+
+        const Array<uint8>& wire = table_.keyWires[table_.keyWires.Size() - 1];
+        frame.keys[savedKeys] = PathKey{.kind = ValueKind::Name, .wire = wire.View()};
+        frame.keyCount = savedKeys + 1;
+        frame.steps[last] = PathStep{
+            .fieldId = fields.overrides->id, .index = savedKeys, .selector = PathSelector::Key};
+        auto name = ReadPathKey(frame.keys[savedKeys]);
+        if (!name) {
+            done = Result<void>::Failure(name.Error());
+            break;
+        }
+
+        const StringView text = name.Value().text.IsEmpty() ? NoneKeyText : name.Value().text;
+        auto added =
+            AddPlatformOverride(index, *fields.overrides, text, entry.partial, seed, frame);
+        if (!added) {
+            done = Result<void>::Failure(added.Error());
+        } else if (!added.Value()) {
+            break;
+        }
+    }
+
+    frame.keyCount = savedKeys;
+    --frame.depth;
+    return done;
+}
+
+Result<bool> InspectorBuilder::AddPlatformOverride(uint32 head, const FieldSchema& map,
+                                                   StringView name, bool partial, uint64 seed,
+                                                   const Frame& frame) noexcept {
+    auto added = AddNode(InspectorNodeKind::Value, head,
+                         HashCombine(seed, HashStringBytesIgnoringAsciiCase(name)));
+    if (!added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    if (added.Value() == InspectorNoNode) {
+        return Result<bool>::Success(false);
+    }
+
+    const InspectorNode& owner = table_.nodes[head];
+    InspectorNode& node = table_.nodes[added.Value()];
+    auto done = StorePath(node, frame);
+    node.field = owner.field;
+    node.value = map.element;
+    node.readOnly = owner.readOnly;
+    node.platformOverride = true;
+    node.platformPartial = partial;
+    if (done) {
+        done = node.displayName.TryAssign(name);
+    }
+
+    if (done) {
+        done = AssignJoined(node.persistId, owner.persistId.View(), PersistSeparator, name);
+    }
+
+    if (!done) {
+        return Result<bool>::Failure(done.Error());
+    }
+
+    // 이름은 TargetProfile id다(번역하지 않는다).
+    node.nameText = Text::FromValue(name);
+    return node.nameText.IsValid() ? Result<bool>::Success(true)
+                                   : Result<bool>::Failure(ErrorCode::OutOfMemory);
 }
 
 Result<void> InspectorBuilder::AddInstanced(uint32 index, Frame& frame) noexcept {
@@ -1657,7 +1777,11 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
 
     // Set 원소는 키뿐이라 Key 마디, Map 값·배열 원소는 값 종류대로다.
     const ValueType keyType = set ? field.element : field.key;
-    const bool structElement = field.element.kind == ValueKind::Struct;
+    // 플랫폼별 값 원소·Map 값은 기본값이 그 행의 값이다(29장 ST6d8).
+    InspectorPlatformFields platforms;
+    const bool platformElement = !set && queries_.platforms != nullptr &&
+                                 FindPlatformFields(field.element, elementStruct, platforms);
+    const bool structElement = field.element.kind == ValueKind::Struct && !platformElement;
     const bool instancedElement = field.element.kind == ValueKind::InstancedStruct;
     const InspectorNodeKind kind = set                ? InspectorNodeKind::Key
                                    : structElement    ? InspectorNodeKind::Struct
@@ -1684,7 +1808,8 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
                 PathStep{.fieldId = field.id, .index = index, .selector = PathSelector::Index};
         }
 
-        auto added = AddNode(kind, container, HashCombine(seed, static_cast<uint64>(index)));
+        const uint64 elementSeed = HashCombine(seed, static_cast<uint64>(index));
+        auto added = AddNode(kind, container, elementSeed);
         if (!added) {
             done = Result<void>::Failure(added.Error());
             break;
@@ -1713,7 +1838,9 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
             }
         }
 
-        if (done && structElement) {
+        if (done && platformElement) {
+            done = AddPlatforms(added.Value(), platforms, elementSeed, frame);
+        } else if (done && structElement) {
             done = AddMembers(elementStruct, added.Value(), frame);
         } else if (done && instancedElement) {
             done = AddInstanced(added.Value(), frame);

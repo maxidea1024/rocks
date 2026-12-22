@@ -57,12 +57,14 @@ void InspectorSource::MarkResettable() noexcept {
             node.kind == InspectorNodeKind::Value || node.kind == InspectorNodeKind::Struct ||
             node.kind == InspectorNodeKind::Container || node.kind == InspectorNodeKind::Optional ||
             node.kind == InspectorNodeKind::Instanced;
-        if (!kindOk || node.field == nullptr || node.element != InspectorNoElement) {
+        // 플랫폼 덮어쓰기 행은 되돌리기가 없다(머리 행이 덮어쓰기까지 되돌린다 — 29장 ST6d8).
+        if (!kindOk || node.field == nullptr || node.element != InspectorNoElement ||
+            node.platformOverride) {
             continue;
         }
 
         // 저장 차이 단위다: 선택자 없는 필드 단계이고 조상 필드가 모두 비Atomic 단일 struct다.
-        const PropertyPath path = table_.PathOf(node);
+        const PropertyPath path = table_.FieldPathOf(node);
         bool unit = !node.insideAtomic;
         for (const PathStep& step : path.steps) {
             unit = unit && step.selector == PathSelector::None;
@@ -111,7 +113,7 @@ void InspectorSource::ReadEditGate() noexcept {
                     continue;
                 }
 
-                InspectorEditState state = editGate_->EditState(target, table_.PathOf(node));
+                InspectorEditState state = editGate_->EditState(target, table_.FieldPathOf(node));
                 node.gateReadOnly = node.gateReadOnly || state.readOnly;
                 if (node.gateNote.IsEmpty() && !state.note.IsEmpty()) {
                     node.gateNote = Move(state.note);
@@ -138,7 +140,7 @@ void InspectorSource::ReadDefaults() noexcept {
             for (const ObjectHandle target : TargetsOf(group)) {
                 for (InspectorNode& node : table_.nodes) {
                     if (node.group == group && node.resettable && !node.differs) {
-                        node.differs = defaults_->Differs(target, table_.PathOf(node));
+                        node.differs = defaults_->Differs(target, table_.FieldPathOf(node));
                     }
                 }
             }
@@ -179,7 +181,7 @@ void InspectorSource::ReadDefaults() noexcept {
 
             for (InspectorNode& node : table_.nodes) {
                 if (node.group == group && node.resettable && !node.differs) {
-                    node.differs = ChangedFieldsTouch(changed.View(), table_.PathOf(node));
+                    node.differs = ChangedFieldsTouch(changed.View(), table_.FieldPathOf(node));
                 }
             }
         }
@@ -212,7 +214,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         }
 
         // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다.
-        if (auto reset = defaults_->Reset(TargetsOf(*node), table_.PathOf(*node)); !reset) {
+        if (auto reset = defaults_->Reset(TargetsOf(*node), table_.FieldPathOf(*node)); !reset) {
             Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                          node->persistId.View(), ErrorCodeName(reset.Error()));
         }
@@ -242,7 +244,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     }
 
     const CommandResult result = commands_->ResetToDefault(
-        Header(readRevision_, 0), TargetsOf(*node), table_.PathOf(*node), title.View());
+        Header(readRevision_, 0), TargetsOf(*node), table_.FieldPathOf(*node), title.View());
     // 다시 읽기(AfterCommand)는 표를 다시 짓지 않아 node가 유효하다 — 원소 수·모양이 바뀌었으면
     // 그 뒤에 짓는다(격자가 hook 뒤 Refresh한다).
     AfterCommand(*node, result, "reset");

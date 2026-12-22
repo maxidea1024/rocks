@@ -214,6 +214,13 @@ public:
     Result<CommandResult> StepRotationDrag(uint64 key, InspectorRotationAxis axis, double degrees,
                                            bool commit) noexcept;
 
+    // 플랫폼별 값 행의 몫이다(29장 ST6d8 — 규칙은 FieldHandle 주석).
+    Result<void> PlatformChoices(uint64 key, Array<String>& out) const noexcept;
+    bool CanAddPlatform(uint64 key) const noexcept;
+    bool CanRemovePlatform(uint64 key) const noexcept;
+    Result<CommandResult> AddPlatform(uint64 key, StringView platform) noexcept;
+    Result<CommandResult> RemovePlatform(uint64 key) noexcept;
+
     Result<TypeLease> AcquireEnum(uint64 key) const noexcept;
     Result<Name> MakeName(uint64 key, StringView text) const noexcept;
     Result<void> NameText(uint64 key, Name name, String& out) const noexcept;
@@ -500,6 +507,22 @@ private:
     // FlattenStruct InstancedStruct 필드의 모양을 다시 읽어 지을 때와 다르면 구조 바뀜이다(31장
     // ST5g2).
     void ReadFlatShapes() noexcept;
+    // 덮어쓰기 Map mapPath의 대상별 이름을 읽는다(29장 ST6d8 — 합집합과 해시). 오류는 첫 실패
+    // 대상의 PathReadKeys·키 wire 오류다.
+    Result<void> ReadPlatformNames(uint32 group, PropertyPath mapPath,
+                                   InspectorPlatformNames& out) const noexcept;
+    // InspectorQueries 플랫폼 질의다(user는 원본).
+    static bool QueryPlatforms(void* user, uint32 group, PropertyPath mapPath,
+                               InspectorPlatformNames& out) noexcept;
+    // 머리 행마다 이름 목록을 다시 읽어 구조 바뀜·읽기 실패를 고친다.
+    void ReadPlatformHeaders() noexcept;
+    // 플랫폼별 값 행의 더하기·지우기를 할 수 있는지다(일부 대상에만 있는 덮어쓰기도 지운다).
+    bool CanEditPlatforms(const InspectorNode& node) const noexcept;
+    // 더하기·지우기를 받을 마디다(오류: 없는 키 NotFound, header와 다른 행 Unsupported, 쓸 수 없음
+    // PermissionDenied, 끌기 중 Busy).
+    Result<const InspectorNode*> PlatformCommandNode(uint64 key, bool header) const noexcept;
+    // 지은 표에서 플랫폼 이름 목록을 한 번 읽어 둔다(더하기 단추를 켤지 — 메뉴는 늘 새로 읽는다).
+    void LoadPlatformList() const noexcept;
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
     Result<void> TypeChoices(uint64 key, ValueKind kind,
                              Array<InspectorTypeChoice>& out) const noexcept;
@@ -542,6 +565,9 @@ private:
     // 명령 결과를 알리고(Success 말고는 Warning) 값을 다시 읽는다(29.4절 5).
     void AfterCommand(const InspectorNode& node, const CommandResult& result,
                       StringView action) noexcept;
+    // 행의 persistId field로 알린다. 명령이 문서 구독자를 부르는 동안 표가 다시 지어질 수
+    // 있으면(원소 수를 바꾸는 여러 명령 — 화면에 붙지 않은 보기는 바로 다시 짓는다) 이 꼴을 쓴다.
+    void AfterCommand(StringView field, const CommandResult& result, StringView action) noexcept;
     // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
     void AbandonDrag() noexcept;
     // 확정(Commit·End)이 거부·실패한 끌기를 시작 값으로 되돌리고 지운 뒤 값을 다시 읽는다(끌기에
@@ -550,6 +576,7 @@ private:
     void DropFailedDrag() noexcept;
     // 멤버 쓰기 Transaction을 취소한다(멤버 쓰기가 Success가 아닐 때 — 실패는 Warning).
     void CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept;
+    void CancelMembers(StringView field, uint64 transactionId) noexcept;
 
     // quaternion 행과 그 멤버 마디(x·y·z·w 순)다(29장 ST6d2b).
     struct RotationRow {
@@ -625,6 +652,17 @@ private:
     uint64 requestId_ = 0;
     // 마지막 ReadValues가 원소 수 바뀜을 보았다(StructureChanged).
     bool structureChanged_ = false;
+    // 이 표에서 읽은 플랫폼 이름 목록이다(29장 ST6d8 — 다시 지으면 잊는다): 아직 읽지 않음, 읽음,
+    // 등록이 없음, 읽기 실패.
+    enum class PlatformList : uint8 {
+        Unknown,
+        Ready,
+        Missing,
+        Failed,
+    };
+    mutable PlatformList platformListState_ = PlatformList::Unknown;
+    // 덮어쓰기를 더한 머리 행 키다(다시 지은 뒤 펼친다 — ApplyShowAdvanced, 없으면 0).
+    uint64 expandPlatform_ = 0;
     // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;
@@ -677,6 +715,7 @@ private:
     Array<ShowCheck> showChecks_;
     Array<PathStep> showSteps_;
     Array<PathKey> showKeys_;
+    mutable Array<String> platformList_;
     InspectorViewState* state_ = nullptr;
     ui::Platform platform_{};
     // 기준 비교 실패 Warning을 한 번만 내려고 기억한 오류다(대상을 바꾸면 지운다).
