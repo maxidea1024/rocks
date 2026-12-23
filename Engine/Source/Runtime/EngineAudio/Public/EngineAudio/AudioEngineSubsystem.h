@@ -303,8 +303,8 @@ public:
                                   soundgraph::SoundGraphReplaceMode::Restart) noexcept;
 
     // 보낸 ReplaceGraph가 끝나지 않았는지다: 교차 페이드가 끝나거나 실패한 것을 다음 프레임이 알 때
-    // 거짓이 된다. 재생이 일시정지면 페이드도 멈춰 참인 채다. 모르는 handle이면 거짓이다. 예(편집기
-    // — 연속 편집은 마지막 것만 보낸다):
+    // 거짓이 된다. 재생이 일시정지면 페이드도 멈춰 참인 채다. 끝난 재생과 모르는 handle은 거짓이다.
+    // 예(편집기 — 연속 편집은 마지막 것만 보낸다):
     //   if (!audio->IsReplacingGraph(handle)) { (void)audio->ReplaceGraph(handle, latest, 0.02f); }
     bool IsReplacingGraph(PlaybackHandle handle) const noexcept;
 

@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 211(2026-12-24): 3.35.9절 종료 — 장치를 닫아도 믹서는 장치 객체가 사라질 때까지 산다. 버스 send가 있는 재생이 남은 채 종료하면 이미 사라진 믹서에서 버스를 놓으려다 멈추던 것을 고친다. `IsReplacingGraph`는 끝난 재생에 거짓이다(3.60b.3절).
 - 개정 210(2026-12-23): 3.62.7절 AU9e3 구현 — iOS 오디오 세션(범주, 인터럽션, 미디어 서버 재시작)과 iOS 마이크. 교체 사유 `SessionChanged`와 `Interrupted`는 두지 않고 있는 길(`Rerouted`, `DeviceLost`, `Retry`)을 쓴다. `AudioFocusGained`가 장치 재시도를 앞당긴다. OS 알림은 Rocks만 듣고 miniaudio의 iOS 알림 처리는 패치로 끈다(닫는 장치와의 경쟁).
 - 개정 209(2026-12-23): 3.62.6절 AU9e2 구현 — Android 오디오 포커스(`audio.otherapps.interrupt`, `AudioFocusApi`), 모듈의 Java 소스를 APK의 `classes.dex`로 묶는 `AndroidJavaDirectory`. 설정을 enum에서 CVar로 바꿈.
 - 개정 208(2026-12-23): 3.62절 AU9e 설계(e1 앱 수명, e2 Android 오디오 포커스, e3 iOS 오디오 세션)와 AU9e1 구현 — 앱 수명 큐(`<Platform/AppLifecycle.h>`, PR9), 뒤로 간 동안 게임 루프를 세우는 `AppLifecyclePump`, 프레임 시간에서 빼는 `Engine::ExcludeElapsedTime`, 출력 장치와 마이크의 멈춤과 재개, GameInstance와 그 Subsystem의 `OnAppLifecycleEvent`. 7장 차이 셋.

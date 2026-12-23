@@ -265,6 +265,7 @@ TEST(EngineAudio_InspectionActivities) {
     PlayOptions onBeat;
     BeatPlay beat;
     beat.clock = clock.Value();
+    beat.boundary.quantization = audio::BeatQuantization::Bar;
     onBeat.beat = Move(beat);
     auto waiting = fixture.audio->Play2D(Sound(fixture.allocator, Looping(1)), Move(onBeat));
     auto playing = fixture.audio->Play2D(Sound(fixture.allocator, Looping(2)));
@@ -680,7 +681,7 @@ TEST(EngineAudio_InspectionConsoleCommandsReturn) {
     const auto mute = [&](uint64 asset) noexcept {
         StringBuilder<> line(first.allocator);
         return line.TryAppendFormat("audio.mute {}", FixedAsset(asset)) &&
-               context.ExecuteConsoleLine(line.View(), transcript).IsOk();
+               context.ExecuteConsoleLine(line.View(), transcript) && context.Sync();
     };
 
     // 호스트 옵션은 한 번만 등록할 수 있어 두 번째 엔진은 첫 엔진의 것을 쓴다.

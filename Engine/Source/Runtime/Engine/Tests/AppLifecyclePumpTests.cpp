@@ -4,6 +4,11 @@
 #include <Platform/Clock.h>
 #include <TestSupport/Test.h>
 
+// 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
+namespace rocks::test {
+ModuleLoader& ProcessModules() noexcept;
+} // namespace rocks::test
+
 // 앱 수명 이벤트의 전달과 뒤로 간 동안의 기다림이다(Docs/Design/AudioSystem 3.62.4, 3.62.5절).
 // 이벤트는 시험용 큐에 직접 넣고, 호스트의 기다림은 다음 이벤트를 넣는 것으로 대신한다(sleep 없음).
 using namespace rocks;
@@ -96,6 +101,7 @@ struct Rig {
     Rig() noexcept : engine(allocator) {
         recorded = Notes{};
         EngineConfig config;
+        config.modules = &test::ProcessModules();
         config.subsystems = Span<const EngineSubsystemType>(&type, 1);
         config.hooks = &host;
         config.client = &client;

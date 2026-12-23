@@ -394,9 +394,11 @@ TEST(Audio_SignalBusMeter) {
     AudioBusMeter meter = mixer.SignalBusMeter(bus);
     CHECK(meter.peak == 1.0f);
     CHECK(math::Abs(meter.rms - math::Sqrt(0.5f)) < MeterTolerance);
+    // mono는 stereo 버스의 두 칸에 0.5씩 간다(3.50.4절).
+    constexpr float QuietPeak = 0.125f;
     meter = mixer.SignalBusMeter(quiet);
-    CHECK(meter.peak == 0.25f);
-    CHECK(math::Abs(meter.rms - 0.25f * math::Sqrt(0.5f)) < MeterTolerance);
+    CHECK(meter.peak == QuietPeak);
+    CHECK(math::Abs(meter.rms - QuietPeak * math::Sqrt(0.5f)) < MeterTolerance);
 
     mixer.ResetBusMeters();
     (void)Render(rig, 1, allocator);

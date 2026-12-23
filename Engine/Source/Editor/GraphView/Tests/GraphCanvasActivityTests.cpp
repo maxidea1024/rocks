@@ -119,7 +119,10 @@ TEST(GraphView_CanvasPinToolTips) {
     TestEnv& env = bench.env;
     REQUIRE(bench.Start());
     GraphCanvas& canvas = *bench.canvas;
-    const Vec2 output = PinPoint(canvas, SampleParamA, PinDirection::Output, env.pinValue);
+    // 겹치지 않는 노드 하나를 크게 본다.
+    REQUIRE(canvas.JumpToNode(SampleAdd));
+    REQUIRE(bench.Frame(0.0));
+    const Vec2 output = PinPoint(canvas, SampleAdd, PinDirection::Output, env.pinResult);
     const Vec2 input = PinPoint(canvas, SampleAdd, PinDirection::Input, env.pinA);
     REQUIRE(output.x >= 0 && input.x >= 0);
     CHECK(!canvas.HasToolTip());

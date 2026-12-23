@@ -174,7 +174,8 @@ public abstract class TestsModule : ModuleRules
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
-        ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "LevelAssetsEditor"],
+        // The create menu test (Docs/Design/RocksStrata section 33.12 item 9) shapes menu labels with the GraphView test shaper.
+        ["AssetBrowser"] = ["AssetTestFixtures", "Curves", "GraphView", "LevelAssetsEditor"],
         ["AssetCommandlets"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         // The two-AssetManager tests (Docs/Design/AssetSystem section 22.4.1 AS5e3) build each AssetManager with CreateEngineAssetManager, the

@@ -327,6 +327,7 @@ TEST(EngineAudio_VisualizationOverlappingAreas) {
     PlayOptions onBeat;
     BeatPlay beat;
     beat.clock = clock.Value();
+    beat.boundary.quantization = audio::BeatQuantization::Bar;
     onBeat.beat = Move(beat);
     REQUIRE(audio->PlayAt(sound, position, Move(onBeat)));
     REQUIRE(scene.Run({"audio.visualize 1", "audio.visualize.attenuation 1"}));

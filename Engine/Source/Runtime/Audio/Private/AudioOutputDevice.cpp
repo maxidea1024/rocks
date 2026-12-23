@@ -306,7 +306,7 @@ void AudioOutputDevice::CloseActive() noexcept {
     active_->Close();
     render_.Shutdown();
     ring_.Shutdown();
-    mixer_ = NullOpt;
+    // 믹서는 남긴다. 제어 쪽이 닫은 뒤에 버스·생성기를 놓는다(3.60.4a절 종료).
     active_ = nullptr;
     started_ = false;
 }

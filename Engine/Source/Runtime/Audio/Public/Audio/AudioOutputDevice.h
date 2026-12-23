@@ -132,7 +132,8 @@ public:
     AudioOutputDevice(const AudioOutputDevice&) = delete;
     AudioOutputDevice& operator=(const AudioOutputDevice&) = delete;
 
-    // 장치를 닫는다. 두 번 불러도 된다.
+    // 장치를 닫는다. 두 번 불러도 된다. 믹서는 렌더만 멈추고 이 객체가 사라질 때까지 산다 — 제어
+    // 쪽이 닫은 뒤에 잡은 칸과 생성기를 놓는다.
     void Close() noexcept;
 
     // 믹서다. 제어 쪽 메서드만 부른다(렌더 쪽은 AudioRT가 쓴다).

@@ -1574,7 +1574,8 @@ Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const Sou
 
 bool AudioEngineSubsystem::IsReplacingGraph(PlaybackHandle handle) const noexcept {
     const GamePlayback* playback = FindLive(handle);
-    return playback != nullptr && playback->graphReplacing;
+    return playback != nullptr && playback->status != PlaybackStatus::Finished &&
+           playback->graphReplacing;
 }
 
 bool AudioEngineSubsystem::HasGraphReplaceFailed(PlaybackHandle handle) const noexcept {

@@ -198,6 +198,10 @@ struct MixScene : EditorScene {
     // id 문서의 field를 편집기처럼 명령으로 고친다. fill은 바꾼 값을 쓴다.
     template <class T, class Fill>
     bool Edit(uint64 id, StringView field, const Fill& fill) noexcept {
+        if (Packages().Find(FixedId(id)) == nullptr && !Packages().Open(FixedId(id))) {
+            return false;
+        }
+
         auto document = editing.OpenDocument(FixedId(id));
         if (!document) {
             return false;
