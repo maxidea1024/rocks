@@ -32,13 +32,20 @@
 //   다르거나 로드·Validate가 실패하면 Warning 뒤 올리지 않는다(그 Level은 미구움으로 그린다).
 // - 내리기: Removing에서 Unregistering을 알린 뒤 사본·lease·요청을 놓는다. Deinitialize는 알리지
 //   않고 모두 놓는다.
+// - 다시 굽기: LightingDataChanged에서 Unregistering을 알리고 옛 자료를 놓은 뒤, 옛 판이 상주에서
+//   내려가면 새 판을 읽어 Registered를 알린다. 그동안 그 Level은 미구움으로 그린다. AssetManager는
+//   쥔 곳이 있는 에셋을 바꾸지 않으므로 다른 곳이 모두 놓을 때까지 기다린다(14.16.3절).
+// - 스트리밍 셀: 셀 Level은 자료가 없고 주 Level의 본문을 나눈 것이다. 라이트맵과 광원은 키로
+// 찾아지고
+//   볼륨은 주 Level의 것이다. 알림은 Level 인스턴스와 같이 받는다.
 // - Level 인스턴스: 라이트맵·광원 항목은 주 Level 자료에 있고(키가 인스턴스마다 다르다) 볼륨은
 //   인스턴스 Guid로 찾는다(결정 IGD27). 자료를 올리고 내릴 때 편입된 인스턴스 Level 전부에 알린다.
 // - 찾기는 올린 순서대로다. 결과는 그 결과를 가진 자료의 Unregistering까지 유효하다.
 //
 // 호스트가 World Subsystem 목록에 넣는다(모듈은 World subsystem catalog에 올린다):
 //   config.worldSubsystems.TryPushBack(LevelLightingRegistry::Type());
-// 엔진 목록에 EngineAssetsSubsystem이 있으면 그 AssetManager에 묶인다. 없으면 BindManager로
+// 엔진 목록에 EngineAssetsSubsystem이 있으면 그 AssetManager에, 없으면 World 바깥 조회 창의
+// SubsystemKeyOf<AssetManager>()에 묶인다(에디터 편집 World). 둘 다 없으면 BindManager로
 // 묶는다(도구·시험).
 //
 // 사용 예(렌더러 — RS7e):
@@ -89,12 +96,12 @@ public:
     LightBakeLightFound FindLight(const LightBakeKey& key) const noexcept;
 
     // level 몫 볼륨 라이트맵이다(단독 Level은 자기 자료의 빈 Guid 항목, 인스턴스 Level은 올린
-    // 자료에서 그 인스턴스 Guid 항목).
+    // 자료에서 그 인스턴스 Guid 항목, 스트리밍 셀은 주 Level의 것이고 isBase는 거짓이다).
     VolumeLightmapFound FindVolume(ObjectHandle level) const noexcept;
 
     // World에 있는 Level마다 찾은 볼륨을 visitor(const VolumeLightmapFound&)로 넘긴다(올린 자료의
-    // Level 먼저 올린 순서로, 다음 인스턴스 Level 편입 순서로). visitor 안에서 등록부를 바꾸지
-    // 않는다.
+    // Level 먼저 올린 순서로, 다음 인스턴스 Level 편입 순서로). 스트리밍 셀은 주 Level과 같은
+    // 볼륨이라 넘기지 않는다. visitor 안에서 등록부를 바꾸지 않는다.
     template <class Visitor>
     void ForEachVolume(Visitor&& visitor) const noexcept {
         for (usize index = 0; index < data_.Size(); ++index) {
@@ -109,6 +116,10 @@ public:
         }
 
         for (usize index = 0; index < instanceLevels_.Size(); ++index) {
+            if (instanceLevels_[index].isCell) {
+                continue;
+            }
+
             const VolumeLightmapFound found = FindVolume(instanceLevels_[index].level);
             if (found.IsFound()) {
                 visitor(found);
@@ -157,6 +168,8 @@ private:
     enum class DataState : uint8 {
         // manager가 묶이기를 기다린다.
         Unbound,
+        // 다시 구운 자료다. 옛 판이 상주에서 내려가기를 기다린다.
+        Draining,
         // 요청해 준비 callback을 기다린다.
         Requested,
         // 올렸다(찾기 대상).
@@ -190,6 +203,8 @@ private:
         AssetId asset;
         AssetId levelAsset;
         DataState state = DataState::Unbound;
+        // 묶이기 전에 다시 구웠다. 묶이면 상주한 옛 판을 쓰지 않고 새로 읽는다.
+        bool needsFresh = false;
         uint64 serial = 0;
         LoadTicket ticket;
         AssetLease lease;
@@ -205,10 +220,12 @@ private:
 #endif
     };
 
-    // 편입된 Level 인스턴스 Level이다(볼륨은 이 Guid로 찾는다).
+    // 자기 자료가 없는 Level이다. 다른 Level의 자료에서 찾는다.
     struct InstanceLevel {
         ObjectHandle level;
+        // Level 인스턴스의 Guid다. 볼륨을 이것으로 찾는다. 스트리밍 셀이면 비어 있다.
         Guid guid;
+        bool isCell = false;
     };
 
     struct ChangeListenerEntry {
@@ -221,8 +238,22 @@ private:
     void Track(ObjectHandle level) noexcept;
     // 파괴 요청된 Level을 놓는다.
     void Untrack(ObjectHandle level) noexcept;
-    // 자료를 얻기 시작한다(상주면 바로 올리고, 아니면 요청).
+    // 자료를 놓고 다시 읽는다(LightingDataChanged).
+    void Reload(ObjectHandle level) noexcept;
+    // 자기 자료가 없는 Level을 맡는다.
+    void TrackInstance(const InstanceLevel& instance) noexcept;
+    // level의 자료를 새로 만든다. 자료가 없거나 만들지 못하면 null이다.
+    LevelData* AddData(ObjectHandle level) noexcept;
+    // 자료를 얻기 시작한다(상주면 바로 올리고, 아니면 요청). 새 판을 기다리는 곳이 있으면
+    // StartFresh와 같다.
     void Start(LevelData& data) noexcept;
+    // 상주한 판은 옛것이므로, 내려가기를 기다려 요청한다.
+    void StartFresh(LevelData& data) noexcept;
+    void Request(LevelData& data) noexcept;
+    void OnReplaceable(ObjectHandle level, uint64 serial) noexcept;
+    // data가 기다리는 상태를 벗어난다. 기다리는 수를 고친다.
+    void LeaveWaiting(const LevelData& data) noexcept;
+    static bool IsWaiting(DataState state) noexcept;
     // lease의 자료를 읽어 올린다(실패면 Warning, Failed).
     void Register(LevelData& data, AssetLease lease) noexcept;
     // 준비 callback이다(inbox가 열려 있을 때 owner가 부른다).
@@ -259,6 +290,8 @@ private:
                               const LightBakeKey& light) noexcept;
     // table을 구울 때 있던 Level이 모두 World에 있는지다.
     bool AreBakedLevelsPresent(const LightingValidityTable& table) noexcept;
+    // World에 없는 광원이 내려간 스트리밍 셀의 것일 수 있는지다.
+    bool CanLightBeUnloaded() const noexcept;
     // table을 구울 때 있던 Level 인스턴스가 모두 World에 있는지다.
     bool AreBakedInstancesPresent(const LightingValidityTable& table) const noexcept;
     // 기억한 광원 답을 다시 계산하고, 뒤집힌 광원의 항목을 가졌거나 쓰는 자료에 표시한다.

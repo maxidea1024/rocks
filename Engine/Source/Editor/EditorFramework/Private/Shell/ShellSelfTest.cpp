@@ -3127,6 +3127,8 @@ void CheckLightingValidity(ui::UiWindowSet& windows, World& world, const auto& e
         return;
     }
 
+    expect(registry->Manager() != nullptr,
+           "the baked lighting registry of the editing World uses the shell asset source");
     const uint64 before = registry->Stats().validityUpdates;
     expect(DrawShellFrames(windows) && registry->Stats().validityUpdates > before,
            "shell frames update the baked lighting validity of the editing World");
