@@ -1752,7 +1752,8 @@ public:
     //   (void)world.SpawnLevelPlacements(adopted.Value().level);
     //   auto finished = world.FinishLevelScript(adopted.Value().level);
     //
-    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, hook 안 Busy, 모르는 Level
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, 편입할 수 없는 자리
+    // (CanAdoptLevelNow가 거짓 — LevelStreaming 단계 밖의 hook·Tick 안) Busy, 모르는 Level
     // StaleHandle, 파괴 대기 Level Destroyed, FinishSpawning의 오류.
     Result<void> FinishLevelScript(ObjectHandle level) noexcept;
 
