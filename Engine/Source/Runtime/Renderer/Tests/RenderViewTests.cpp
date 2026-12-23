@@ -508,18 +508,17 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.viewFlags == 0u);
-    // Deferred 표지(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 1이다.
-    CHECK(constants.deferredShading == 0u);
+    // Deferred bit(34.2절 RS10f — 반투명 머티리얼 contact shadow)도 Deferred view만 켠다.
+    CHECK((constants.viewFlags & render::ViewFlagDeferred) == 0u);
     desc.renderPath = render::RenderPath::Deferred;
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.viewFlags ==
-          (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
-    CHECK(constants.deferredShading == 1u);
+    CHECK(constants.viewFlags == (render::SubsurfaceViewDualSpecular |
+                                  render::SubsurfaceViewScattering | render::ViewFlagDeferred));
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.viewFlags == render::SubsurfaceViewDualSpecular);
+    CHECK(constants.viewFlags == (render::SubsurfaceViewDualSpecular | render::ViewFlagDeferred));
     desc.subsurfaceEnable = true;
     desc.subsurfaceScale = 0.0f;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
@@ -553,12 +552,13 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
 
 // 시험 5d: 공유 slot 등록 — 빈 테이블에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight·
 // ForwardScreenSpaceReflections·VoxelMaterial·VolumetricCloud·VolumetricCloudShadow·
-// CloudShadowSampling·CloudSkyAoSampling·TranslucencyLightingVolume·TranslucencyVolumeMark 열넷
-// (26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a·44.5b절 VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절
-// TLV1·52.11절 TLV5b2), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 테이블은 실패, 같은
+// CloudShadowSampling·CloudSkyAoSampling·TranslucencyLightingVolume·TranslucencyVolumeMark·
+// TranslucentShadowDepth·PostMaterial 열여섯(26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a·44.5b절
+// VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절 TLV1·52.11절 TLV5b2·52.12절 TLV6c2·51.9.6절 PP6c), 다시
+// 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 테이블은 실패, 같은
 // 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 14;
+    constexpr usize RendererSlotCount = 16;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);
@@ -1046,6 +1046,14 @@ TEST(RenderView_FillsEyeAdaptationOptions) {
     desc.exposureSettings.curveLutSamples = 16;
     desc.exposureSettings.curveLutMinX = -5.0f;
     desc.exposureSettings.curveLutMaxX = 15.0f;
+    desc.exposureSettings.ignoreMaterials = true;
+    desc.exposureSettings.ignoreMaterialsReconstruct = false;
+    desc.exposureSettings.ignoreMaterialsPositionBias = 25.0f;
+    desc.exposureSettings.ignoreMaterialsLuminanceScale = 0.5f;
+    desc.exposureSettings.ignoreMaterialsMinBaseColorLuminance = 0.25f;
+    desc.exposureSettings.ignoreMaterialsPrecalculated = false;
+    desc.exposureSettings.ignoreMaterialsDownscaleFactor = 4;
+    desc.exposureSettings.ignoreMaterialsDebug = true;
     view = render::MakeRenderView(desc).Value();
     CHECK(view.post.exposureMethod == render::AutoExposureMethod::Basic);
     CHECK(view.eyeAdaptation.methodOverride == render::ExposureOverrideBasic);
@@ -1056,6 +1064,11 @@ TEST(RenderView_FillsEyeAdaptationOptions) {
     CHECK(view.eyeAdaptation.luminanceMethod == render::ExposureLuminanceMethodNtsc);
     CHECK(!view.eyeAdaptation.curveLut && view.eyeAdaptation.curveLutSamples == 16);
     CHECK(view.eyeAdaptation.curveLutMinX == -5.0 && view.eyeAdaptation.curveLutMaxX == 15.0);
+    const render::ExposureIlluminanceOptions& illuminance = view.eyeAdaptation.illuminance;
+    CHECK(illuminance.ignoreMaterials && !illuminance.reconstructFromSceneColor);
+    CHECK(illuminance.evaluationPositionBias == 25.0f && illuminance.luminanceScale == 0.5f);
+    CHECK(illuminance.minBaseColorLuminance == 0.25f && !illuminance.usePrecalculatedIlluminance);
+    CHECK(illuminance.downscaleFactor == 4 && illuminance.debugOutput);
     // PostProcessing 끔(Unlit)은 override가 있어도 수동이다(리뷰 S3-1).
     desc.viewMode = render::RenderViewMode::Unlit;
     view = render::MakeRenderView(desc).Value();
@@ -1078,6 +1091,37 @@ TEST(RenderView_FillsEyeAdaptationOptions) {
     CHECK(rejects([](render::ViewExposureSettings& s) noexcept {
         s.curveLutMaxX = NumericLimits<float>::Max() * 2.0f;
     }));
+    CHECK(rejects(
+        [](render::ViewExposureSettings& s) noexcept { s.ignoreMaterialsPositionBias = -1.0f; }));
+    CHECK(rejects(
+        [](render::ViewExposureSettings& s) noexcept { s.ignoreMaterialsLuminanceScale = -0.1f; }));
+    CHECK(rejects([](render::ViewExposureSettings& s) noexcept {
+        s.ignoreMaterialsMinBaseColorLuminance = NumericLimits<float>::Max() * 2.0f;
+    }));
+    CHECK(rejects(
+        [](render::ViewExposureSettings& s) noexcept { s.ignoreMaterialsDownscaleFactor = 0; }));
+    CHECK(rejects(
+        [](render::ViewExposureSettings& s) noexcept { s.ignoreMaterialsDownscaleFactor = 17; }));
+}
+
+// DOF 선택(51.5.2절 PP2)은 그대로 옮기고 범위 밖 설정은 거부한다(값 규칙은
+// Renderer_PostDepthOfFieldValidation).
+TEST(RenderView_CopiesDepthOfFieldSettings) {
+    ViewDesc desc = PerspectiveView();
+    RenderView view = render::MakeRenderView(desc).Value();
+    CHECK(view.depthOfField && !view.visualizeDepthOfField);
+    CHECK(view.depthOfFieldSettings == render::ViewDepthOfFieldSettings{});
+    desc.depthOfField = false;
+    desc.visualizeDepthOfField = true;
+    desc.depthOfFieldSettings.gatherRingCount = 3;
+    desc.depthOfFieldSettings.maxBackgroundRadius = 0.05f;
+    desc.post.depthOfField.focalDistance = 300.0f;
+    view = render::MakeRenderView(desc).Value();
+    CHECK(!view.depthOfField && view.visualizeDepthOfField);
+    CHECK(view.depthOfFieldSettings == desc.depthOfFieldSettings);
+    CHECK(view.post.depthOfField.focalDistance == 300.0f);
+    desc.depthOfFieldSettings.gatherRingCount = 6;
+    CHECK(!render::MakeRenderView(desc));
 }
 
 // 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는

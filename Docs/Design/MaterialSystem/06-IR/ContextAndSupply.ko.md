@@ -208,7 +208,7 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | SkyAtmosphereViewLuminance | (WorldDirection, 연결 없으면 (−1, −1, −1) × CameraVector) | HT:12366–12380 |
 | SkyLightEnvironmentSample | (Direction 기본 (0, 0, 1), Roughness 기본 0), 영역 Surface(표) | ME:21911–21920, HT:12395–12412 |
 | EyeAdaptationInverse | LightValue(기본 (1, 1, 1)) × EyeAdaptationInverse(Alpha, 기본 1). LightValue가 float이 아니면 V1("EyeAdaptationInverse expects a float numeric type for LightValue"), Alpha가 Float1이 아니면 V1("… expects a float type for Alpha"). 결과는 LightValue 타입 | HT:14731–14764 |
-| DepthOfFieldFunction | (Depth, 연결 없으면 PixelDepth 값, functionValue UInt) | HT:11922–11932 |
+| DepthOfFieldFunction | (Depth, 연결 없으면 PixelDepth 값, functionValue UInt). 공급 기능은 `view`다(View 상수만 읽는다 — Renderer 51.5.9절 PP2d) | HT:11922–11932 |
 | PostProcessVolumeFlagTest | (BitIndex, 연결 없으면 핀 기본 0) | HT:11934–11944 |
 | DistanceToNearestSurface·DistanceFieldGradient | (위치 기본값을 Float3로 — UE도 float3 인자, LWC는 낮춘 overload) | HT:12169–12230 |
 | DistanceFieldApproxAo | N = clamp(numSteps, 1, 4), S = max(stepScaleDefault, 1). N = 1이면 step 0·bias Base·max Base, 아니면 step = (Radius − Base) / (S^(N−1) − 1)·bias = Base − step·max = Radius(IR로 계산 — Radius는 N ≠ 1일 때만 번역). 인자 (위치 Float3, Normal(기본 VertexNormal) Float3, Float4(step, S, bias, max), N UInt) | HT:12232–12264(검사는 자른 뒤의 N — IR 경로의 결함 MIR:4211–4289은 따르지 않는다) |

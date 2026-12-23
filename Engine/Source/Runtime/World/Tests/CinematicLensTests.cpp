@@ -263,53 +263,57 @@ TEST(CinematicLens_UpdateLensView) {
     setup.aperture = 4.0;
 
     CinematicFocusState state;
-    CameraLensView view;
+    PostProcessSettings view;
     setup.exposureMethod = CameraExposureMethod::DoNotOverride;
     setup.focus.focusMethod = CameraFocusMethod::DoNotOverride;
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
-    CHECK(!view.overrideFstop && !view.overrideMinFstop && !view.overrideBladeCount);
-    CHECK(!view.overrideFocalDistance && !view.overrideSensorWidth && !view.overrideSqueezeFactor);
+    CHECK(!view.overrideDepthOfFieldFstop && !view.overrideDepthOfFieldMinFstop &&
+          !view.overrideDepthOfFieldBladeCount);
+    CHECK(!view.overrideDepthOfFieldFocalDistance && !view.overrideDepthOfFieldSensorWidth &&
+          !view.overrideDepthOfFieldSqueezeFactor);
 
     setup.exposureMethod = CameraExposureMethod::Enabled;
     view = {};
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
-    CHECK(view.overrideFstop && view.fstop == 4.0);
-    CHECK(!view.overrideFocalDistance && !view.overrideMinFstop);
+    CHECK(view.overrideDepthOfFieldFstop && view.depthOfFieldFstop == 4.0);
+    CHECK(!view.overrideDepthOfFieldFocalDistance && !view.overrideDepthOfFieldMinFstop);
 
     setup.focus.focusMethod = CameraFocusMethod::Disable;
     view = {};
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
-    CHECK(view.overrideFstop && view.overrideFocalDistance && view.focalDistance == 0.0);
-    CHECK(!view.overrideMinFstop && !view.overrideSensorWidth);
+    CHECK(view.overrideDepthOfFieldFstop && view.overrideDepthOfFieldFocalDistance &&
+          view.depthOfFieldFocalDistance == 0.0);
+    CHECK(!view.overrideDepthOfFieldMinFstop && !view.overrideDepthOfFieldSensorWidth);
 
     setup.focus.focusMethod = CameraFocusMethod::Manual;
     setup.focus.manualFocusDistance = 300.0;
     view = {};
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
-    CHECK(view.overrideFstop && view.fstop == 4.0);
-    CHECK(view.overrideMinFstop && view.minFstop == 1.2);
-    CHECK(view.overrideBladeCount && view.bladeCount == 7);
-    CHECK(view.overrideFocalDistance && view.focalDistance == 300.0);
-    CHECK(view.overrideSensorWidth && view.sensorWidth == DigitalFilmWidth);
-    CHECK(view.overrideSqueezeFactor && view.squeezeFactor == 1.5);
-    CHECK(view.overrideAspectRatioScalar && view.aspectRatioScalar == 1.0);
+    CHECK(view.overrideDepthOfFieldFstop && view.depthOfFieldFstop == 4.0);
+    CHECK(view.overrideDepthOfFieldMinFstop && view.depthOfFieldMinFstop == 1.2f);
+    CHECK(view.overrideDepthOfFieldBladeCount && view.depthOfFieldBladeCount == 7);
+    CHECK(view.overrideDepthOfFieldFocalDistance && view.depthOfFieldFocalDistance == 300.0);
+    CHECK(view.overrideDepthOfFieldSensorWidth &&
+          view.depthOfFieldSensorWidth == static_cast<float>(DigitalFilmWidth));
+    CHECK(view.overrideDepthOfFieldSqueezeFactor && view.depthOfFieldSqueezeFactor == 1.5);
+    CHECK(view.overrideDepthOfFieldAspectRatioScalar && view.depthOfFieldAspectRatioScalar == 1.0);
     CHECK(state.currentFocusDistance == 300.0 && state.lastFocusDistance == 300.0);
 
     // 최소 초점 하한(15 mm = 1.5 cm).
     setup.focus.manualFocusDistance = 0.5;
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
-    CHECK(Near(view.focalDistance, 1.5));
+    CHECK(view.depthOfFieldFocalDistance == 1.5f);
 
     // 보간: 재설정이 서 있으면 바로, 내리면 FInterpTo.
     setup.focus.smoothFocusChanges = true;
     setup.focus.manualFocusDistance = 1000.0;
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
-    CHECK(view.focalDistance == 1000.0);
+    CHECK(view.depthOfFieldFocalDistance == 1000.0);
     state.resetInterpolation = false;
     setup.focus.manualFocusDistance = 2000.0;
     CinematicLens::UpdateLensView(setup, state, 0.1, location, forward, nullptr, view);
     const double expected = math::FInterpTo(1000.0, 2000.0, 0.1, 8.0);
-    CHECK(Near(view.focalDistance, expected));
+    CHECK(view.depthOfFieldFocalDistance == static_cast<float>(expected));
     CHECK(Near(state.lastFocusDistance, expected));
     CHECK(!state.resetInterpolation);
 }

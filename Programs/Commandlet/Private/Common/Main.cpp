@@ -1,5 +1,6 @@
 #include "CommandletHost.h"
 
+#include <IgnisCommandlets/BakeLightingCommandlet.h>
 #include <Launch/EntryPoint.h>
 
 // RocksCommandlet 진입점이다(Launch 공통 실행 계층, Docs/Design/CrashHandlingAndLaunch.ko.md 16절).
@@ -38,11 +39,23 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     return commandlet_host::Run(arguments, output, context.DefaultAllocator(), context.Modules());
 }
 
+// 굽기는 Ctrl-C에서 worker를 멈추고 저장하다 만 것을 치운 뒤 끝난다(Docs/Design/ProgressReporting
+// 15절 12항). 다른 명령은 OS 기본 동작으로 바로 끝난다.
+void Configure(rocks::Span<const rocks::StringView> arguments,
+               rocks::launch::ApplicationSettings& settings) noexcept {
+    for (const rocks::StringView argument : arguments) {
+        if (argument == rocks::commandlet_host::BakeLightingName) {
+            settings.handleTerminationRequests = true;
+        }
+    }
+}
+
 const rocks::launch::ApplicationDescription& Describe() noexcept {
     static constexpr rocks::launch::ApplicationDescription Description{
         .name = "RocksCommandlet",
         .kind = rocks::launch::ApplicationKind::Tool,
         .settings = {.toolLogging = rocks::launch::ToolLogging::Stderr},
+        .configure = &Configure,
         .run = &Run,
         .commandLineFailureExitCode = UsageExitCode};
     return Description;

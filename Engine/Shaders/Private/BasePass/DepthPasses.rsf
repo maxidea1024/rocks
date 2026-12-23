@@ -1,17 +1,22 @@
 // 머티리얼 depth pass다(머티리얼 셰이더 타입 DepthPassVertex·DepthPassPixel — Docs/Design/Renderer 21.3·
 // 21.4절, UE DepthOnlyVertexShader.usf·DepthOnlyPixelShader.usf). WPO·PDO·마스크를 쓰는 머티리얼과 엔진
-// 기본 머티리얼만 컴파일된다(나머지는 PositionOnlyDepth.rsf). 경로를 가리지 않는 pass라 렌더 경로 조건은
+// 기본 머티리얼, custom depth에 쓰는 반투명 머티리얼(51.9.5절 PP6b)만 컴파일된다(나머지는
+// PositionOnlyDepth.rsf). 경로를 가리지 않는 pass라 렌더 경로 조건은
 // 둘 다 거짓이다(Default 입력 — MaterialSystem 6.9절 3항). 깊이에 닿는 진입점(WPO·마스크·PDO)은 머티리얼
 // 검증 V15가 렌더 경로 조건을 막으므로 base pass와 깊이가 같다(21.6.1절).
 //
-// 픽셀 셰이더가 머티리얼 값을 읽는 것은 마스크·PDO뿐이다. 둘 다 없으면 VS는 위치만 내고 PS는 비어 있다
+// 픽셀 셰이더가 머티리얼 값을 읽는 것은 마스크·PDO·반투명뿐이다. 모두 없으면 VS는 위치만 내고 PS는 비어 있다
 // (UE TDepthOnlyVS의 위치 전용 출력·null PS와 같은 일).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 
-#define DEPTH_PASS_PIXEL_READS_MATERIAL (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET)
+// 반투명은 불투명도로 버린다(UE MATERIALBLENDING_TRANSLUCENT — Additive·Modulate는 버리지 않는다).
+#define DEPTH_PASS_CLIPS_OPACITY                                                                    \
+    (MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_ALPHA_COMPOSITE || MATERIAL_BLEND_ALPHA_HOLDOUT)
+#define DEPTH_PASS_PIXEL_READS_MATERIAL                                                             \
+    (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET || DEPTH_PASS_CLIPS_OPACITY)
 
 #if DEPTH_PASS_PIXEL_READS_MATERIAL
 VertexInputVaryings DepthPassVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
@@ -31,7 +36,9 @@ void DepthPassPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontF
 #endif
 ) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
-#if MATERIAL_USE_ALPHA_TO_COVERAGE
+#if DEPTH_PASS_CLIPS_OPACITY
+    clip(EvaluateMaterialOpacity(inputs) - MATERIAL_OPACITY_MASK_CLIP);
+#elif MATERIAL_USE_ALPHA_TO_COVERAGE
     coverage = MeshPassMaskedCoverage(inputs);
 #else
     MeshPassClipMask(inputs);

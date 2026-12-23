@@ -219,6 +219,7 @@ TEST(TranslucentShadows_PackedRowsMatchProjection) {
         REQUIRE(render::MakeTranslucentShadowProjection(light, center, 80.0, setup));
         setup.innerResolution = 120;
         setup.fadeAlpha = 0.5f;
+        setup.gpuRow = directional ? 7u : render::NoGpuSceneRow;
         REQUIRE(render::PackTranslucentShadowAtlases(Allocator_(),
                                                      Span<TranslucentShadowSetup>(&setup, 1), 512));
         REQUIRE(setup.placed);
@@ -246,16 +247,38 @@ TEST(TranslucentShadows_PackedRowsMatchProjection) {
         });
         CHECK(same);
         CHECK(rows[6].w == (directional ? 1.0f : 0.0f));
+        CHECK(Near(rows[6].x, -light.direction.x, 1e-6) &&
+              Near(rows[6].y, -light.direction.y, 1e-6) &&
+              Near(rows[6].z, -light.direction.z, 1e-6));
+        CHECK(rows[8].w == (directional ? 7.0f : -1.0f));
         CHECK(Near(rows[7].w, 0.5) &&
               Near(rows[7].x, light.color.x * 0.5 / 3.14159265358979323846, 1e-6));
-        // 마지막 행은 드리우는 물체다: 인스턴스 행과 0, 지형이면 지형 행과 1.
+        // 마지막 행의 z는 드리우는 물체의 행이다(지형이면 지형 행). w는 어느 쪽이든 GPU Scene
+        // 행이다.
         setup.instanceRow = 5;
         render::PackTranslucentShadowData(setup, light, camera, 512, rows);
-        CHECK(rows[8].z == 5.0f && rows[8].w == 0.0f);
+        CHECK(rows[8].z == 5.0f && rows[8].w == (directional ? 7.0f : -1.0f));
         setup.terrainRow = 7;
         render::PackTranslucentShadowData(setup, light, camera, 512, rows);
-        CHECK(rows[8].z == 7.0f && rows[8].w == 1.0f);
+        CHECK(rows[8].z == 7.0f && rows[8].w == (directional ? 7.0f : -1.0f));
     }
+}
+
+TEST(TranslucentShadows_StartOffsetScaleUsesMaxAxis) {
+    // UE: StartOffset × LocalToWorld.GetScaleVector().GetMax() ÷ (MaxSubjectZ − MinSubjectZ).
+    Mat4d localToWorld = Mat4d::Identity();
+    localToWorld.m[0] = 2.0;
+    localToWorld.m[5] = -5.0;
+    localToWorld.m[10] = 0.5;
+    const double largest = render::TranslucentShadowMaxAxisScale(localToWorld);
+    CHECK(Near(largest, 5.0, 1e-12));
+    CHECK(Near(render::TranslucentShadowMaxAxisScale(Mat4d::Identity()), 1.0, 1e-12));
+
+    TranslucentShadowSetup setup;
+    setup.minSubjectZ = -40.0;
+    setup.maxSubjectZ = 60.0;
+    setup.maxAxisScale = largest;
+    CHECK(Near(render::TranslucentShadowStartOffsetScale(setup), 0.05, 1e-12));
 }
 
 TEST(TranslucentShadows_FourierRoundTrip) {

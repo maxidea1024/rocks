@@ -55,6 +55,22 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         state.colorFormats[0] = TranslucencyVolumeMarkTargetFormat;
         state.blend[0].writeMask = graphics::ColorWriteMask::None;
         state.depthStencil = graphics::DepthStencilState{};
+    } else if (desc.pass == MeshPass::TranslucentShadowDepth) {
+        // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE 덧셈 blend·깊이 없음): RGBA16F 둘
+        // (Fourier 계수)에 One·One 가산이다.
+        graphics::ColorTargetBlend additive;
+        additive.enable = true;
+        additive.sourceColor = graphics::BlendFactor::One;
+        additive.destinationColor = graphics::BlendFactor::One;
+        additive.sourceAlpha = graphics::BlendFactor::One;
+        additive.destinationAlpha = graphics::BlendFactor::One;
+        state.colorTargetCount = TranslucentShadowSurfaceCount;
+        for (uint32 target = 0; target < TranslucentShadowSurfaceCount; ++target) {
+            state.colorFormats[target] = TranslucentShadowAtlasFormat;
+            state.blend[target] = additive;
+        }
+
+        state.depthStencil = graphics::DepthStencilState{};
     } else if (desc.pass == MeshPass::SingleLayerWater) {
         // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D
         // 없음), 깊이 쓰기(UE depth prepass 없는 갈래 — DepthWrite).
@@ -103,6 +119,10 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         }
 
         state.depthStencil = graphics::DepthStencilState{};
+    } else if (desc.pass == MeshPass::CustomDepth) {
+        // custom depth(51.9.5절 PP6b): 색 없음, 따로 지운 1표본 깊이·스텐실이다.
+        state.colorTargetCount = 0;
+        state.depthStencil = CustomDepthStencilState(desc.customDepthStencil);
     } else {
         state.colorTargetCount = 0;
         state.depthStencil = DepthReadWrite();
@@ -112,14 +132,17 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
                         : desc.pass == MeshPass::Distortion ||
                                 desc.pass == MeshPass::VoxelMaterial ||
                                 desc.pass == MeshPass::TranslucencyVolumeMark ||
+                                desc.pass == MeshPass::TranslucentShadowDepth ||
                                 (desc.pass == MeshPass::Translucent && desc.withoutDepth)
                             ? graphics::PixelFormat::Unknown
                             : desc.sceneDepthFormat;
-    state.sampleCount =
-        desc.pass == MeshPass::ShadowMaterial || desc.pass == MeshPass::VoxelMaterial ||
-                desc.pass == MeshPass::TranslucencyVolumeMark || IsEditorMeshPass(desc.pass)
-            ? 1u
-            : desc.viewSamples;
+    state.sampleCount = desc.pass == MeshPass::ShadowMaterial ||
+                                desc.pass == MeshPass::VoxelMaterial ||
+                                desc.pass == MeshPass::TranslucencyVolumeMark ||
+                                desc.pass == MeshPass::TranslucentShadowDepth ||
+                                desc.pass == MeshPass::CustomDepth || IsEditorMeshPass(desc.pass)
+                            ? 1u
+                            : desc.viewSamples;
     // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
     state.raster =
         RasterFor(desc.pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : desc.cull);
@@ -136,7 +159,8 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
 }
 
 bool MaterialPassReadsViewSamples(MeshPass pass) noexcept {
-    return pass != MeshPass::ShadowMaterial && pass != MeshPass::VoxelMaterial;
+    return pass != MeshPass::ShadowMaterial && pass != MeshPass::VoxelMaterial &&
+           pass != MeshPass::TranslucentShadowDepth;
 }
 
 } // namespace rocks::render

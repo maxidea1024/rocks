@@ -19,6 +19,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
@@ -67,6 +68,28 @@ struct ViewportPanelTryout final : ShellTryoutState {
     }
 
     bool inProgress = false;
+};
+
+// 다시 구울 물체 수를 시험이 정하는 조명 상태다.
+struct ViewportPanelLighting final : ShellLightingState {
+    explicit ViewportPanelLighting(Allocator& allocator) noexcept : changed(allocator) {
+    }
+
+    usize UnbuiltCount() const noexcept override {
+        return count;
+    }
+
+    MulticastDelegate<void()>& OnUnbuiltCountChanged() noexcept override {
+        return changed;
+    }
+
+    void Set(usize value) noexcept {
+        count = value;
+        changed.Broadcast();
+    }
+
+    usize count = 0;
+    MulticastDelegate<void()> changed;
 };
 
 // 키 F 누름을 패널에 보낸다(실제 키 경로 — 패널 OnKeyEvent).
@@ -295,6 +318,18 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(commands->Execute(EditorViewportToggleGridCommand));
         CHECK(panel.Viewport().IsGridVisible());
 
+        // 노출은 게임 설정으로 시작하고 토글이 고정·해제한다(렌더러 51.4.6절 PP1f5). EV100은 토글에
+        // 남고, 범위 밖 값은 거부한다.
+        CHECK(commands->IsChecked(EditorViewportToggleGameExposureCommand));
+        CHECK(!panel.Viewport().Exposure().fixed);
+        CHECK(commands->Execute(EditorViewportToggleGameExposureCommand));
+        CHECK(panel.Viewport().Exposure().fixed);
+        CHECK(!commands->IsChecked(EditorViewportToggleGameExposureCommand));
+        REQUIRE(panel.Viewport().SetExposure({.fixed = true, .ev100 = 6.0f}));
+        CHECK(commands->Execute(EditorViewportToggleGameExposureCommand));
+        CHECK(panel.Viewport().Exposure() ==
+              (EditorViewportExposure{.fixed = false, .ev100 = 6.0f}));
+
         // 레벨이 없으면 F가 켜지지 않는다.
         CHECK(!panel.CanFrameSelection());
         CHECK(!PressViewportPanelFrameKey(panel).IsHandled());
@@ -353,6 +388,38 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     CHECK(scene.tracker.Size() == 0);
     CHECK(!scene.tracker.CurrentCamera().HasValue());
     REQUIRE(scene.levels->Close(true));
+}
+
+// 다시 구울 물체가 있으면 왼쪽 위에 알린다(Docs/Design/Ignis 14.16.7절).
+TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelLighting lighting(env.allocator);
+    lighting.count = 3;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .lighting = &lighting,
+                                      .tracker = &scene.tracker};
+    {
+        auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                           *scene.levels, shaper.Value(), args);
+        REQUIRE(made);
+        LevelViewportPanel& panel = *made.Value();
+        REQUIRE(panel.Initialize());
+        CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (3 unbuilt objects)");
+        lighting.Set(12);
+        CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (12 unbuilt objects)");
+        lighting.Set(0);
+        CHECK(panel.LightingNoticeText().IsEmpty());
+    }
+
+    // 패널이 사라진 뒤의 알림은 아무도 받지 않는다.
+    lighting.Set(1);
 }
 
 // Outliner Actor 줄 더블클릭의 길이다(37.15절 3 — UE MoveViewportCamerasToActor, 모든 viewport):

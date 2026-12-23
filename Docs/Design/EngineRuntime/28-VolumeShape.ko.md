@@ -78,13 +78,14 @@
 
 UE는 `FSceneView::StartFinalPostprocessSettings`가 기본값에서 시작해 카메라 후처리와 볼륨(`AddPostProcessingSettings` — 카메라 위치)을 차례로 덮고, 그 결과(`FinalPostProcessSettings`)를 렌더러가 읽는다(`E/Private/SceneView.cpp`). Rocks는 World 설정(`PostProcessSettings` — override 표지가 있는 UE 모양)과 렌더 설정(`render::PostSettings` — 렌더러가 쓰는 값만)이 다르므로 옮기는 단계를 둔다.
 
-- `WorldIntegration/Rendering/PostProcessView.h`: `ApplyPostProcessToView(const PostProcessSettings& settings, render::PostSettings& post) → PostProcessViewApply { uint32 applied; uint32 unsupported; const char* firstUnsupported; }`.
-  - override 표지가 켜진 필드만 옮긴다(꺼진 필드는 `post`의 호스트 값을 그대로 둔다 — 혼합 결과의 꺼진 필드는 World 기본값이고, 호스트 설정이 우선이다). 혼합 결과의 표지는 `BlendPostProcessVolumes`의 표지 합(28.4절)이 켠다. 표지가 켜진 필드는 볼륨이 호스트 값보다 우선하고, 부분 가중(weight < 1) 혼합의 출발값은 호스트 값이 아니라 World 기본값(`PostProcessSettings{}`)이다. 지금 옮기는 필드는 World 기본값과 렌더 기본값이 같아 차이가 없다. 호스트가 이 필드를 CVar로 채우게 되면 혼합 출발값을 호스트 값으로 바꾼다(경계에서 값이 튀지 않게).
+- `WorldIntegration/Rendering/PostProcessView.h`: `ApplyPostProcessToView(const PostProcessSettings& settings, render::PostSettings& post) → PostProcessViewApply { uint32 applied; }`.
+  - override 표지가 켜진 필드만 옮긴다(꺼진 필드는 `post`의 호스트 값을 그대로 둔다 — 혼합 결과의 꺼진 필드는 World 기본값이고, 호스트 설정이 우선이다). 혼합 결과의 표지는 `BlendPostProcessVolumes`의 표지 합(28.4절)이 켠다. 표지가 켜진 필드는 볼륨이 호스트 값보다 우선하고, 부분 가중(weight < 1) 혼합의 출발값은 프로젝트 기본값(`render.default.*` — Renderer 51.9.4절)이다. 경계에서 값이 튀지 않는다.
   - 옮기는 필드(렌더러가 쓰는 것): 노출(method — Histogram·Manual, bias, min·max brightness → `exposureMinEv100`·`exposureMaxEv100`, speed up·down, low·high percent, apply physical camera exposure, shutter speed, ISO, `depthOfFieldFstop` → `cameraFstop` — UE도 수동 노출에 DOF 조리개를 쓴다), filmic 곡선(slope·toe·shoulder·black clip·white clip), bloom(intensity·threshold·size scale, method Standard), vignette, AO(intensity·radius).
-  - 렌더러에 대응이 없는 override(흰색 균형·색 보정 다섯·톤 매핑 Standard ACES·scene fringe·bloom Convolution·노출 Basic·lens flare·film grain·DOF 초점 거리·센서 폭·motion blur 넷)는 옮기지 않고 `unsupported`에 세며 첫 필드 이름(UE 속성 이름)을 `firstUnsupported`에 둔다. 조용히 버리지 않는다 — 호출자가 경고로 알린다. 톤 매핑 Filmic·bloom Standard·노출 Histogram·Manual override는 렌더러 기본과 같은 방식이라 옮긴 것으로 센다.
-- 장면 view 공급(Sandbox `ScreenHost::SceneViewOf` — 지금 유일한 월드 view 공급)이 카메라 위치로 `BlendPostProcessVolumes`(World 기본값에서 시작)를 부르고 `ApplyPostProcessToView`로 `ViewDesc::post`를 채운다. 혼합이 실패하면(OutOfMemory·비유한 위치) Error 로그를 남기고 이번 프레임은 볼륨 없이 그린다(실패가 바뀔 때만 다시 알린다). 옮기지 못한 override가 있으면 그 수·첫 이름이 바뀔 때 Warning 한 번이다.
-- 카메라 컴포넌트 후처리(UE `CameraComponent::PostProcessSettings`·`PostProcessBlendWeight`)와 camera modifier 후처리는 CM15 몫으로 남는다(37.7절 2항).
-- 시험: World `PostProcessVolume_BlendMergesOverrides`(적용한 볼륨의 표지만 결과에 켜지고, 가중치 0인 볼륨 표지는 켜지지 않는다), `ApplyPostProcessToView` 단위 시험(필드마다 옮김, 꺼진 필드는 호스트 값 유지, 대응 없는 필드 수·첫 이름, 노출 Basic·ACES·Convolution은 unsupported)과, 머티리얼 쇼케이스 터널 노출 화면 시험(MaterialSystem 20.14절 — 볼륨이 실제 view 노출을 바꾸는지 끝에서 끝까지).
+  - 표지가 켜진 필드는 하나도 빠짐없이 옮긴다(리플렉션으로 표지를 모두 켜는 시험이 수를 대조한다 — PP6a1). World는 받지만 렌더러가 거부하는 값은 받는 가장 가까운 값으로 자른다(Renderer 51.9.2절).
+  - World의 모든 필드에 렌더러 대응이 있다(흰색 균형·색 보정·톤 매핑 방식은 Renderer 51.8절 PP5, bloom Convolution은 51.8.11절 PP5c, 노출 Basic은 51.4.2절, DOF는 51.5절, motion blur는 51.6절, 색수차·lens flare·film grain은 51.7절). 그래서 대응 없는 필드를 세던 `unsupported`·`firstUnsupported`는 없앴다.
+- 장면 view 공급(Sandbox `ScreenHost::SceneViewOf` — 지금 유일한 월드 view 공급)이 카메라 위치로 `ApplyWorldPostProcess`(Renderer 51.9.3절)를 불러 `ViewDesc::post`를 채운다. 이 함수가 `BlendPostProcessVolumes`와 같은 섞기(World 기본값에서 시작)와 `ApplyPostProcessToView`, 텍스처·커브 싣기를 한다. 혼합이 실패하면(OutOfMemory·비유한 위치) Error 로그를 남기고 이번 프레임은 볼륨 없이 그린다(실패가 바뀔 때만 다시 알린다).
+- 카메라 컴포넌트 후처리와 camera modifier 후처리는 볼륨 다음에 섞는 층이다(`PostProcessLayer::settings`가 숫자 값, `source`가 에셋 소스 — 37.4.1절). 화면 호스트는 `ApplyWorldPostProcessToView`에 `CameraDirector::CollectPostProcessLayers` 결과를 넘긴다.
+- 시험: World `PostProcessVolume_BlendMergesOverrides`(적용한 볼륨의 표지만 결과에 켜지고, 가중치 0인 볼륨 표지는 켜지지 않는다), `ApplyPostProcessToView` 단위 시험(필드마다 옮김, 꺼진 필드는 호스트 값 유지)과, 머티리얼 쇼케이스 터널 노출 화면 시험(MaterialSystem 20.14절 — 볼륨이 실제 view 노출을 바꾸는지 끝에서 끝까지).
 
 ### 28.5 결정·시험
 

@@ -101,8 +101,9 @@ public:
     // 영어 이유를 둔다: 표가 생성 표가 아니거나 규칙 위반(ValidateShaderParameterLayout), 단계가
     // 읽는 텍스처·샘플러·버퍼 view가 이 구조체의 멤버가 아님(공유 샘플러 제외), 같은 멤버 오프셋의
     // 다른 종류, 버퍼 view·쓰기 자원이 이름 표에 없음, 세 단계 이상. 할당 실패는 OutOfMemory다.
-    // 표는 지도보다 오래 산다. external이 있으면 구조체 멤버가 아니고 external이 참인 단계 자원은
-    // 지도 밖이다(오류가 아니다 — 호출자가 묶는다).
+    // layout은 값으로 복사하고, layout이 가리키는 멤버 표는 지도보다 오래 산다. external이 있으면
+    // 구조체 멤버가 아니고 external이 참인 단계 자원은 지도 밖이다(오류가 아니다 — 호출자가
+    // 묶는다).
     //
     // 사용 예:
     //   const shader::ShaderBindingLayout* stages[] = {set.BindingLayout(vs),
@@ -125,7 +126,7 @@ public:
 
     // 생성 표로 만든 지도의 표다(손으로 쓴 표 지도는 null).
     const shader::ShaderParameterLayout* Layout() const noexcept {
-        return layout_;
+        return layout_.structId != 0 ? &layout_ : nullptr;
     }
 
     // 표 항목 parameter(0 – Table().Size()-1)의 자리들이다(단계 순서).
@@ -145,7 +146,8 @@ private:
                       const graphics::PipelineBindingNames& names) noexcept;
 
     Span<const ResourceParameter> table_;
-    const shader::ShaderParameterLayout* layout_ = nullptr;
+    // structId가 0이면 손으로 쓴 표 지도다.
+    shader::ShaderParameterLayout layout_;
     // 생성 표 지도가 만든 항목이다(table_이 가리킨다).
     Array<ResourceParameter> entries_;
     // 항목 i의 자리는 placements_[i * MaxResourcePlacements, + counts_[i])다.

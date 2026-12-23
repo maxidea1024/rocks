@@ -105,6 +105,9 @@ struct EngineHostOptions {
     bool graphicsValidation = false;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
+    // 창을 화면에 띄우지 않는다(`--hidden-window` — 그리기·capture는 그대로 돌고 시작 화면도 없다).
+    // 자체 검사의 자식 실행이 쓴다.
+    bool hiddenWindow = false;
     // 화면 capture PNG 경로다(`--capture <path>`, Docs/Design/Renderer 23.7절 RS0b4e — 창 렌더
     // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
     // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).

@@ -66,7 +66,8 @@
 //                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
 //                                  없이 창만 연다 (Docs/Design/RenderBase 18.5절). 창 모드는 엔진이
 //                                  설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
-//                                  (Docs/Design/SplashScreen 4절)
+//                                  (Docs/Design/SplashScreen 4절). --hidden-window는 창과 시작
+//                                  화면을 화면에 띄우지 않고 같은 일을 한다(자동 시험·캡처)
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
@@ -171,8 +172,8 @@ int Usage() noexcept {
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
-            "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
-            "[--inventory] [--hud-only] "
+            "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--fixed-frame-delta] "
+            "[--hud] [--inventory] [--hud-only] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
@@ -387,6 +388,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--window")) {
             options.window = true;
         } else if (Is(argument, "--no-splash")) {
+            options.noSplash = true;
+        } else if (Is(argument, "--hidden-window")) {
+            options.hiddenWindow = true;
             options.noSplash = true;
         } else if (Is(argument, "--ignore-input")) {
             options.ignoreInput = true;

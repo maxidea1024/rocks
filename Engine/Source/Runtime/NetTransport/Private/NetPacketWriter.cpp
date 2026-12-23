@@ -5,6 +5,18 @@
 #include "NetWire.h"
 
 namespace rocks::net {
+namespace {
+
+// 종류를 뺀 Ack 하나의 최대다: 번호 16, 늦은 수 4, mask 수 2, 지연 40, mask 4 × 64 bit.
+constexpr usize MaxAckContentBytes = 40;
+constexpr usize FrameKindBytes = NetFrameKindBits / NetBitsPerByte;
+constexpr usize MaxLeadingBytes = FrameKindBytes + MaxAckContentBytes + FrameKindBytes +
+                                  (NetReceiverIndexBits + NetProtocolVersionBits) / NetBitsPerByte +
+                                  FrameKindBytes + NetPingNonceBits / NetBitsPerByte;
+
+static_assert(MaxLeadingBytes + NetFrameHeaderBytes + NetGuaranteedContentBytes <= NetMaxBodyBytes);
+
+} // namespace
 
 NetBitWriter& NetPacketWriter::BeginFrame(NetFrameKind kind) noexcept {
     ROCKS_ASSERT(openKind_ == NetFrameKind::Padding && kind != NetFrameKind::Padding);

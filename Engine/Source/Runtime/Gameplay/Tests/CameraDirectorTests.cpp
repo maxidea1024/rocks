@@ -17,6 +17,8 @@
 #include <Gameplay/PlayerController.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Camera/CameraComponent.generated.h>
+#include <World/Camera/CameraComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <stdio.h>
@@ -345,6 +347,8 @@ private:
 struct ScriptShake {
     Vec3d offset;
     uint8 flags = 0;
+    PostProcessSettings post;
+    float postWeight = 0.0f;
     int updates = 0;
     bool finished = false;
     // 갱신 중 할 일: 이 handle을 즉시 정지하고, 참이면 새 사용자 shake를 시작한다.
@@ -444,6 +448,8 @@ void ScriptPattern::Update(const CameraShakePatternUpdateParams&,
     ++script_->updates;
     result.location = script_->offset;
     result.flags = script_->flags;
+    result.postProcessSettings = script_->post;
+    result.postProcessBlendWeight = script_->postWeight;
     if (script_->director == nullptr) {
         return;
     }
@@ -645,9 +651,9 @@ TEST(CameraDirector_BlendViewAndFunctions) {
     b.constrainAspectRatio = true;
     b.offCenterProjectionOffset = Vec2d(0.2, -0.4);
     b.perspectiveNearClipPlane = 9.0;
-    b.lens.overrideFocalDistance = true;
-    b.lens.focalDistance = 300.0;
-    CHECK(a.perspectiveNearClipPlane == -1.0 && !a.lens.overrideFstop);
+    b.postProcessSettings.overrideDepthOfFieldFocalDistance = true;
+    b.postProcessSettings.depthOfFieldFocalDistance = 300.0f;
+    CHECK(a.perspectiveNearClipPlane == -1.0 && !a.postProcessSettings.overrideDepthOfFieldFstop);
     a.Blend(b, 0.5);
     CHECK(a.location == Vec3d(50.0, -25.0, 10.0));
     CHECK(a.rotation.yaw == 180.0);
@@ -655,10 +661,10 @@ TEST(CameraDirector_BlendViewAndFunctions) {
     CHECK(a.fov == 75.0);
     CHECK(a.constrainAspectRatio);
     CHECK(a.projection == CameraProjection::Perspective);
-    // 37.11.6절: off-center 오프셋·near clip은 선형, 렌즈 값은 나가는 쪽.
+    // 37.11.6절: off-center 오프셋·near clip은 선형, 후처리는 나가는 쪽(37.4.1절).
     CHECK(a.offCenterProjectionOffset == Vec2d(0.1, -0.2));
     CHECK(a.perspectiveNearClipPlane == 4.0);
-    CHECK(!a.lens.overrideFocalDistance);
+    CHECK(!a.postProcessSettings.overrideDepthOfFieldFocalDistance);
 
     ViewTargetBlend blend;
     blend.blendFunction = ViewTargetBlendFunction::Linear;
@@ -1781,6 +1787,151 @@ TEST(CameraDirector_ShakeSourceLifetime) {
         CHECK(lost.updates == 0 && lost.stops == 0 && lost.teardowns == 1);
         CHECK(camera.ShakeModifier()->ActiveCount() == 0);
         CHECK(!camera.IsCameraShakeActive(started.Value()));
+    }));
+}
+
+namespace {
+
+// Base 층(bloom, 가중치 0.25)을 hook으로, Override 층(노출 보정)을 직접 내는 modifier다.
+class PostModifier final : public CameraModifier {
+protected:
+    bool OnModifyCamera(double, CameraView&) noexcept override {
+        PostProcessSettings settings;
+        settings.overrideAutoExposureBias = true;
+        settings.autoExposureBias = 3.0f;
+        CHECK(GetWorld()->With<CameraDirector>(
+            Director(), [&settings](CameraDirector& director) noexcept {
+                CHECK(director.AddPostProcessLayer(settings, 4.0f, PostProcessLayerOrder::Override)
+                          .IsOk());
+                // 가중치 0·음수는 층이 아니다.
+                CHECK(director.AddPostProcessLayer(settings, 0.0f).IsOk());
+                CHECK(director.AddPostProcessLayer(settings, -1.0f).IsOk());
+            }));
+        return false;
+    }
+
+    void OnModifyPostProcess(double, float& weight,
+                             PostProcessSettings& settings) noexcept override {
+        settings.overrideBloomIntensity = true;
+        settings.bloomIntensity = 5.0f;
+        weight = 0.25f;
+    }
+};
+
+// marker에 vignette 값을 가진 카메라를 단다.
+ObjectHandle AddPostCamera(World& world, ObjectHandle marker, float vignette,
+                           float weight) noexcept {
+    auto camera = world.AddComponent<CameraComponent>(marker);
+    if (!camera) {
+        return {};
+    }
+
+    CHECK(world.With<CameraComponent>(camera.Value(), [&](CameraComponent& value) noexcept {
+        PostProcessSettings settings;
+        settings.overrideVignetteIntensity = true;
+        settings.vignetteIntensity = vignette;
+        CHECK(value.SetPostProcess(settings));
+        CHECK(value.SetPostProcessBlendWeight(weight));
+    }));
+    return camera.Value();
+}
+
+} // namespace
+
+// 37.4.1절: 층 순서는 Base → 카메라 → Override다. 전환 중 들어오는 카메라는 가중치 × 비율의
+// Override 층이고, 층은 갱신마다 새로 모은다.
+TEST(CameraDirector_PostProcessLayers) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    const ObjectHandle b = fixture.SpawnMarker(100.0);
+    const ObjectHandle cameraA = AddPostCamera(world, a, 0.2f, 1.0f);
+    const ObjectHandle cameraB = AddPostCamera(world, b, 1.0f, 0.5f);
+    REQUIRE(!cameraA.IsNull() && !cameraB.IsNull());
+    CHECK(fixture.Camera(director, [](CameraDirector& camera) noexcept {
+        CHECK(camera.AddNewCameraModifier<PostModifier>().IsOk());
+    }));
+
+    fixture.Target(director, a);
+    for (int pass = 0; pass < 2; ++pass) {
+        (void)fixture.Update(director, Step);
+        CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+            Array<PostProcessLayer> layers(fixture.allocator);
+            REQUIRE(camera.CollectPostProcessLayers(layers));
+            REQUIRE(layers.Size() == 3);
+            CHECK(layers[0].source.IsNull() && layers[0].weight == 0.25f);
+            CHECK(layers[0].settings->bloomIntensity == 5.0f);
+            CHECK(layers[1].source == cameraA && layers[1].weight == 1.0f);
+            CHECK(layers[1].settings->vignetteIntensity == 0.2f);
+            // 1을 넘는 가중치는 1이다.
+            CHECK(layers[2].source.IsNull() && layers[2].weight == 1.0f);
+            CHECK(layers[2].settings->autoExposureBias == 3.0f);
+        }));
+    }
+
+    fixture.Target(director, b, LinearBlend(1.0));
+    (void)fixture.Update(director, 0.5);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        // 나가는 카메라 설정은 그대로고 들어오는 쪽이 0.5(비율) × 0.5(가중치)로 맨 위다.
+        CHECK(camera.View().postProcessSettings.vignetteIntensity == 0.2f);
+        Array<PostProcessLayer> layers(fixture.allocator);
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        REQUIRE(layers.Size() == 4);
+        CHECK(layers[1].source == cameraA && layers[1].weight == 1.0f);
+        CHECK(layers[3].source == cameraB && layers[3].weight == 0.25f);
+        CHECK(layers[3].settings->vignetteIntensity == 1.0f);
+    }));
+
+    // 전환이 끝나면 들어온 카메라가 카메라 층이다. 가중치 0이면 층이 없다.
+    (void)fixture.Update(director, 0.6);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        Array<PostProcessLayer> layers(fixture.allocator);
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        REQUIRE(layers.Size() == 3);
+        CHECK(layers[1].source == cameraB && layers[1].weight == 0.5f);
+    }));
+    CHECK(world.With<CameraComponent>(cameraB, [](CameraComponent& value) noexcept {
+        CHECK(value.SetPostProcessBlendWeight(0.0f));
+    }));
+    (void)fixture.Update(director, Step);
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        Array<PostProcessLayer> layers(fixture.allocator);
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        CHECK(layers.Size() == 2);
+    }));
+}
+
+// 37.8.3절: shake 후처리는 배율을 곱한 Override 층이다.
+TEST(CameraDirector_ShakePostProcess) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle director = fixture.SpawnDirector();
+    const ObjectHandle a = fixture.SpawnMarker(0.0);
+    fixture.Target(director, a);
+    ScriptShake script;
+    script.post.overrideVignetteIntensity = true;
+    script.post.vignetteIntensity = 0.9f;
+    script.postWeight = 0.5f;
+    CHECK(fixture.Camera(director, [&](CameraDirector& camera) noexcept {
+        CameraShakeStartParams params;
+        params.scale = 0.5;
+        REQUIRE(StartScript(camera, script, fixture.allocator, params));
+        camera.UpdateCamera(Step);
+        Array<PostProcessLayer> layers(fixture.allocator);
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        REQUIRE(layers.Size() == 2);
+        CHECK(!layers[0].settings->overrideVignetteIntensity);
+        CHECK(layers[1].weight == 0.25f);
+        CHECK(layers[1].settings->vignetteIntensity == 0.9f);
+        // view의 카메라 설정은 바뀌지 않는다.
+        CHECK(!camera.View().postProcessSettings.overrideVignetteIntensity);
+        camera.StopAllCameraShakes();
+        camera.UpdateCamera(Step);
+        layers.Clear();
+        REQUIRE(camera.CollectPostProcessLayers(layers));
+        CHECK(layers.Size() == 1);
     }));
 }
 

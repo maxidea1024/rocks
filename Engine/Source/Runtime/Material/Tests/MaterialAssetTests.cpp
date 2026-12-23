@@ -22,6 +22,7 @@
 #include <Material/MaterialLightBakeResolve.h>
 #include <Material/MaterialModule.h>
 #include <Material/MaterialPhysicalMaterial.h>
+#include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
@@ -1679,6 +1680,106 @@ TEST(Material_PhysicalMaterialChain) {
     REQUIRE(rootCopy != nullptr);
     CHECK(rootCopy->physicalMaterial.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
+// 후처리 속성 사슬(Renderer 51.9.7절 PP6d, UE GetBlendableLocation·GetBlendablePriority·
+// GetUserSceneTextureOverride): 가장 가까운 인스턴스의 값이 이긴다. ReplacingTonemapper로는 바꿀
+// 수도, 거기서 벗어날 수도 없다. PostProcess 영역이 아니면 거짓이다.
+TEST(Material_PostProcessChain) {
+    using material::BlendableLocation;
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    NamePool names(env.allocator);
+    REQUIRE(names.Initialize());
+    const auto name = [&names](StringView text) noexcept {
+        auto interned = names.TryIntern(text);
+        return interned ? interned.Value() : Name{};
+    };
+    const Name heat = name("Heat");
+    const Name cold = name("Cold");
+    const Name warm = name("Warm");
+    const Name mask = name("Mask");
+    RootRef<Package> packages[6];
+    ObjectHandle materials[6];
+    for (usize index = 0; index < 6; ++index) {
+        const uint64 id = 0x6c0 + index;
+        materials[index] = index < 3 ? MakeAsset<Material>(env, id, packages[index])
+                                     : MakeAsset<MaterialInstance>(env, id, packages[index]);
+        REQUIRE(!materials[index].IsNull());
+    }
+
+    const ObjectHandle root = materials[0];
+    const ObjectHandle replacing = materials[1];
+    const ObjectHandle surface = materials[2];
+    const ObjectHandle parent = materials[3];
+    const ObjectHandle leaf = materials[4];
+    const ObjectHandle locked = materials[5];
+    const auto edit = [&](ObjectHandle target, BlendableLocation location) noexcept {
+        return asset_test::WithBorrow<Material>(source, target, [&](Material& value) noexcept {
+            value.traits.domain = MaterialDomain::PostProcess;
+            value.traits.postProcess.location = location;
+            value.traits.postProcess.priority = 4;
+            value.traits.postProcess.outputAlpha = true;
+            return true;
+        });
+    };
+    REQUIRE(edit(root, BlendableLocation::SceneColorBeforeBloom));
+    REQUIRE(edit(replacing, BlendableLocation::ReplacingTonemapper));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, parent, [&](MaterialInstance& value) noexcept {
+            value.traitOverrides.blendableLocation = BlendableLocation::SceneColorAfterDepthOfField;
+            value.traitOverrides.blendablePriority = -3;
+            return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
+                   value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
+                   source.SetReference(access, parent, value.parent, root).IsOk();
+        }));
+    // 잎의 자리는 들어갈 수 없는 자리라 부모 값이 남고, None 이름은 건너뛴다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            value.traitOverrides.blendableLocation = BlendableLocation::ReplacingTonemapper;
+            return value.userSceneTextureOverrides.TryPushBack({heat, warm}).IsOk() &&
+                   value.userSceneTextureOverrides.TryPushBack({mask, Name{}}).IsOk() &&
+                   source.SetReference(access, leaf, value.parent, parent).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, locked, [&](MaterialInstance& value) noexcept {
+            value.traitOverrides.blendableLocation = BlendableLocation::SceneColorBeforeBloom;
+            return source.SetReference(access, locked, value.parent, replacing).IsOk();
+        }));
+
+    material::MaterialPostProcessTraits traits;
+    Array<UserSceneTextureOverride> overrides(env.allocator);
+    const auto resolve = [&](ObjectHandle target) noexcept {
+        auto resolved = ResolveMaterialPostProcess(source, access, target, traits, overrides);
+        return resolved && resolved.Value();
+    };
+    CHECK(resolve(root));
+    CHECK(traits.location == BlendableLocation::SceneColorBeforeBloom && traits.priority == 4 &&
+          traits.outputAlpha && overrides.IsEmpty());
+    CHECK(resolve(parent));
+    CHECK(traits.location == BlendableLocation::SceneColorAfterDepthOfField &&
+          traits.priority == -3 && overrides.Size() == 2);
+    CHECK(resolve(leaf));
+    CHECK(traits.location == BlendableLocation::SceneColorAfterDepthOfField &&
+          traits.priority == -3 && traits.outputAlpha);
+    REQUIRE(overrides.Size() == 2);
+    CHECK(overrides[0].key == heat && overrides[0].value == warm);
+    CHECK(overrides[1].key == mask && overrides[1].value == heat);
+    CHECK(resolve(locked));
+    CHECK(traits.location == BlendableLocation::ReplacingTonemapper && traits.priority == 4);
+    auto other = ResolveMaterialPostProcess(source, access, surface, traits, overrides);
+    CHECK(other && !other.Value());
+    CHECK(ResolveMaterialPostProcess(source, access, ObjectHandle{}, traits, overrides).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, parent, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, parent, value.parent, leaf).IsOk();
+        }));
+    CHECK(ResolveMaterialPostProcess(source, access, leaf, traits, overrides).Error() ==
+          ErrorCode::CorruptData);
 }
 
 // subsurface profile 에셋(Renderer 32.6.5절): settings 왕복, Material::subsurfaceProfiles는 Hard

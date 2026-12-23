@@ -51,8 +51,9 @@ struct DrawBatch {
     bool indirect = false;
     GraphBuffer indirectArgs;
     uint32 firstArg = 0;
-    // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0).
-    // 스텐실을 쓰지 않는 파이프라인은 무시한다.
+    // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0.
+    // custom depth pass — 물체의 스텐실 값, 51.9.5절 PP6b). 스텐실을 쓰지 않는 파이프라인은
+    // 무시한다.
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;

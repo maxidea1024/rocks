@@ -1,0 +1,54 @@
+// 타일의 움직임 범위를 그 움직임이 닿는 타일까지 그려서 넓히는 VS·PS다(엔진 셰이더 타입 MotionBlurTileScatterVertex·
+// MotionBlurTileScatterPixel — Docs/Design/Renderer 51.6.5절 PP3b, UE MotionBlurTileScatter.usf). 3 타일보다 긴 흐림에
+// 쓴다. 타일마다 사각형 하나를 두 번 그린다: 처음은 가장 짧은 움직임이 이기고(깊이 Less), 다음은 가장 긴 움직임이
+// 이긴다(깊이 Greater, 긴 쪽 채널만). 정점은 번호로 만든다(index 버퍼는 사각형 16개).
+// root 상수는 MotionBlurTileScatterRoot(C++ MotionBlurTileScatterConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurTileScatterConstants.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurTileScatterParameters.rsh"
+#include "/Engine/Private/PostProcess/MotionBlur/MotionBlurTileSweep.rsh"
+
+// instance 하나의 사각형 수(C++ MotionBlurTilesPerInstance와 같다)다.
+static const uint MotionBlurTilesPerInstance = 16u;
+// 움직이지 않는 타일의 깊이와 가장 긴 움직임의 깊이다(깊이 지우기 값 0·1과 겹치지 않는다).
+static const float MotionBlurMinScatterDepth = 0.0002;
+static const float MotionBlurMaxScatterDepth = 0.999;
+
+struct MotionBlurTileScatterVaryings {
+    float4 position : SV_Position;
+    nointerpolation float4 range : TEXCOORD0;
+};
+
+#if defined(ROCKS_VERTEX_SHADER)
+MotionBlurTileScatterVaryings MotionBlurTileScatterVertex(uint vertexId : SV_VertexID,
+                                                          uint instanceId : SV_InstanceID) {
+    const int2 tileCount = MotionBlurTileScatterRoot.scatterTileCount.xy;
+    const uint index = instanceId * MotionBlurTilesPerInstance + vertexId / 4u;
+    const int2 tile = int2(uint2(index % uint(tileCount.x), index / uint(tileCount.x)));
+    const bool inside = tile.y < tileCount.y;
+    const float4 range = inside ? motionBlurScatterRange.Load(int3(tile, 0)) : float4(0.0, 0.0, 0.0, 0.0);
+    const float scaling = MotionBlurTileScatterRoot.scatterScale.x;
+    const MotionBlurSweep sweep = MotionBlurTileSweep(range.zw * scaling);
+    // 이웃 타일에 닿지 않는 짧은 움직임(반 픽셀)은 자기 타일만 덮는다.
+    const bool still = sweep.reach * 16.0 <= 0.5;
+    const float2 corner = float2(float(vertexId & 1u), float((vertexId >> 1u) & 1u)) * 2.0 - 1.0;
+    const float2 along = sweep.direction * (corner.x * sweep.extent.x);
+    const float2 across = float2(-sweep.direction.y, sweep.direction.x) * (corner.y * sweep.extent.y);
+    const float2 offset = still ? corner * 0.5 : along + across;
+    // 빈 사각형(마지막 instance의 남는 자리)은 넓이가 없다.
+    const float2 place = (float2(tile) + 0.5 + (inside ? offset : float2(0.0, 0.0))) / float2(tileCount);
+    const float reach = MotionBlurTileScatterRoot.scatterTileCount.z != 0 ? sweep.reach : length(range.xy) * scaling;
+    const float order = clamp(reach / float(tileCount.x), MotionBlurMinScatterDepth, MotionBlurMaxScatterDepth);
+    MotionBlurTileScatterVaryings output;
+    output.position =
+        float4(place.x * 2.0 - 1.0, 1.0 - place.y * 2.0, still ? MotionBlurMinScatterDepth : order, 1.0);
+    output.range = range;
+    return output;
+}
+#endif
+
+#if defined(ROCKS_PIXEL_SHADER)
+float4 MotionBlurTileScatterPixel(MotionBlurTileScatterVaryings input) : SV_Target0 {
+    return input.range;
+}
+#endif

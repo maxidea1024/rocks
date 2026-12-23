@@ -13,6 +13,7 @@
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/DebugPrint.h>
 #include <Renderer/EditorPickPlan.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
@@ -22,6 +23,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/PostMotionBlur.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeVoxelGrid.h>
@@ -31,6 +33,7 @@
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/PostChainSettings.h>
 #include <Renderer/PostExposureReadback.h>
+#include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -208,7 +211,8 @@ struct RendererDesc {
     // UE r.Deferred.SupportPrimitiveAlphaHoldout, 기본 끔)이다.
     bool supportPrimitiveAlphaHoldout = false;
     // 반사 capture(30.3절 RS7b2): 장면 상한(UE 341), cube 크기(2의 거듭제곱으로 올림, [16, 1024] —
-    // 벗어나면 Warning 한 번), 프레임마다 찍는 수(0 = 대기 전부)다.
+    // 벗어나면 Warning 한 번), 프레임마다 찍는 수(0 = 대기 전부 — 첫 적재분은 이 값과 상관없이
+    // 한 프레임에 모두 찍는다, 개정 628)다.
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
     uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
@@ -227,6 +231,8 @@ struct RendererDesc {
     // 반투명 조명 볼륨 설정(52.5절 TLV1·52.6절 TLV2 — TranslucencyLightingVolumeSettingsFromCVars를
     // 게임 lane에서 부른다, 렌더 lane은 CVar를 읽지 않는다)이다.
     TranslucencyLightingVolumeSettings translucencyLightingVolume{};
+    // 셰이더 print 설정(52.12절 TLV7b1 — DebugPrintSettingsFromCVars를 게임 lane에서 부른다)이다.
+    DebugPrintSettings debugPrint{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -279,13 +285,24 @@ struct ShadowFrame {
 };
 
 // 장면 하나의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 마지막 ApplyFrame).
+// 반투명 그림자 하나의 깊이 pass 묶음 범위(TranslucentShadowFrame::batches 안)다(52.12절 TLV6c2).
+struct TranslucentShadowBatches {
+    uint32 offset = 0;
+    uint32 count = 0;
+};
+
 struct TranslucentShadowFrame {
-    explicit TranslucentShadowFrame(Allocator& allocator) noexcept : shadows(allocator) {
+    explicit TranslucentShadowFrame(Allocator& allocator) noexcept
+        : shadows(allocator), batches(allocator), ranges(allocator) {
     }
 
     // 광원 순(그림자 directional → 그림자 local 행 순)·인스턴스 행 순이다. placed가 거짓이면
     // atlas에 못 들어가 그 그림자를 뺀다.
     Array<TranslucentShadowSetup> shadows;
+    // 깊이 pass 묶음(그 인스턴스의 Translucent 항목 — offset은 Renderer::InstanceIndices() 안)과
+    // 그림자마다의 범위(shadows와 같은 번호 — 배치되지 않은 그림자는 비었다)다(52.12절 TLV6c2).
+    Array<InstanceBatch> batches;
+    Array<TranslucentShadowBatches> ranges;
     // 쓴 atlas 수와 한 변이다.
     uint32 atlasCount = 0;
     uint32 atlasSize = 0;
@@ -301,11 +318,12 @@ struct RenderViewResult {
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
-          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), terrainCullRows(allocator), terrainLods(allocator),
-          terrainDraws(allocator), terrainBatchDraws(allocator) {
+          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
+          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
+          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
+          hitProxyElements(allocator), visibleTerrain(allocator), terrainCullRows(allocator),
+          terrainLods(allocator), terrainDraws(allocator), terrainBatchDraws(allocator),
+          postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -314,6 +332,12 @@ struct RenderViewResult {
     bool historyReset = true;
     // TAA 재투영 행렬(현재 → 이전 jitter 없는 clip — 29.9절, historyReset이면 항등)이다.
     Mat4d clipToPrevClip = Mat4d::Identity();
+    // motion blur 흐림 길이를 목표 프레임 시간에 맞추는 상태다(51.6.3절 PP3 — view 이력에서
+    // 잇는다).
+    MotionBlurTimeState motionBlurTime;
+    // motion blur 가시화 글자에 보일 이전 프레임 view 행렬의 VisualizedViewHash다(51.6.8절 PP3d —
+    // historyReset이면 지금 값, MotionBlurVisualized가 아닌 view는 0).
+    uint32 previousViewHash = 0;
     // CPU가 아는 occlusion 허용 조건(27.5절 — 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
@@ -400,6 +424,9 @@ struct RenderViewResult {
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
     // 다른 pass 묶음을 만들지 않는다.
     Array<InstanceBatch> wireframeBatches;
+    // custom depth 묶음(51.9.5절 PP6b — 켠 행만, 간추리기 없음)이다. mode 0과 Wireframe view는
+    // 비었다.
+    Array<InstanceBatch> customDepthBatches;
     // 볼륨 머티리얼 voxel화 묶음(40.5i절 VF5 — 볼륨 안개를 그리는 view만)이다.
     Array<InstanceBatch> volumetricFogVoxelizeBatches;
     // 편집 picking(49.4절 SP-RN2a): 이 view에 Ok 요청이 있는가와 hit proxy 묶음(HitProxy·허용이면
@@ -449,6 +476,11 @@ struct RenderViewResult {
     uint32 terrainWaiting = 0;
     // 머티리얼을 기다려 그리지 못한 지형 편집 표시의 수다(45.2.14절 — 편집 view가 아니면 0).
     uint32 terrainDisplaysWaiting = 0;
+    // 그릴 후처리 머티리얼(51.9.6절 PP6c — SortPostMaterials 순)이다. 후처리를 끈 view, gamma만
+    // 하는 view, capture view는 비었다.
+    Array<PostMaterialItem> postMaterials;
+    // 값을 바꾼 후처리 머티리얼의 상수다(PostMaterialItem::constantOffset — 51.9.7절 PP6d).
+    Array<float> postMaterialConstants;
 };
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
@@ -478,6 +510,14 @@ public:
     // AlreadyExists 계약 위반이 된다). view 단계의 할당 실패는 장면 변경이 적용된 뒤라 프레임
     // 번호를 올리고 실패를 돌려준다(view 결과 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
+
+    // InstanceIndices 목록 전체 상한(장치 texelBufferElements)을 바꾼다. 다음 ApplyFrame부터 쓴다.
+    // 0이면 무시한다. 반사 캡처를 한 프레임에 여럿 찍으면 그림자 묶음까지 최소 보장 65536을 넘는다.
+    void SetMaxInstanceIndices(uint32 entries) noexcept {
+        if (entries != 0) {
+            maxInstanceIndices_ = entries;
+        }
+    }
 
     // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
     // ApplyFrame부터 쓴다. 0이면 무시한다.
@@ -776,6 +816,11 @@ public:
         return translucencyLightingVolume_;
     }
 
+    // 셰이더 print 설정이다(RendererDesc::debugPrint — 글자 크기는 1 이상으로 자른 값).
+    const DebugPrintSettings& GetDebugPrintSettings() const noexcept {
+        return debugPrint_;
+    }
+
     // 이번 장면 렌더의 voxel 격자다(47.5f절 HV7b1 — 격자 그림자 pipeline이 아니면 빈 격자,
     // BuildHeterogeneousVolumeShadows가 정한다). RendererGpu가 GPU 격자를 만든다.
     const HeterogeneousVolumeVoxelGrid& GetHeterogeneousVolumeVoxelGrid() const noexcept {
@@ -851,6 +896,7 @@ private:
         RenderView previous;
         // 이 view가 마지막으로 온 장면 적용 번호(RenderScene::ApplyCount)다.
         uint64 sceneFrame = 0;
+        MotionBlurTimeState motionBlurTime;
     };
 
     Result<usize> FindOrCreateScene(RenderSceneId id) noexcept;
@@ -895,7 +941,11 @@ private:
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
-    Result<void> BuildTranslucentShadows(const RenderScene& scene) noexcept;
+    Result<void> BuildTranslucentShadows(const RenderScene& scene,
+                                         const GpuScene& gpuScene) noexcept;
+    // view마다 반투명 그림자 표를 광원 데이터 뒤에 붙이고 View 상수·광원 칸 10.z·w를 적는다
+    // (52.12절 TLV6c3·c4 — BuildTranslucentShadows 끝).
+    Result<void> AppendTranslucentShadowTables(const RenderLightTable& lights) noexcept;
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
@@ -928,6 +978,8 @@ private:
     // 거리 순, 같은 머티리얼 공유, 호환 아닌·그릴 수 없는 머티리얼은 머티리얼마다 Warning 한 번).
     Result<void> BuildLightFunctionAtlas(const RendererFramePacket& packet,
                                          const RenderScene& scene) noexcept;
+    // view의 후처리 머티리얼을 모아 정렬한다(51.9.6절 PP6c). 그릴 수 없는 것은 한 번 알리고 뺀다.
+    Result<void> GatherPostMaterials(const ViewDesc& desc, RenderViewResult& result) noexcept;
     // 머티리얼 id를 한 번만 알린다(이미 알렸으면 false).
     bool FirstLightFunctionReport(RenderMaterialId material) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
@@ -982,6 +1034,7 @@ private:
     LocalFogVolumeSettings localFogVolume_;
     HeterogeneousVolumeSettings heterogeneousVolume_;
     TranslucencyLightingVolumeSettings translucencyLightingVolume_;
+    DebugPrintSettings debugPrint_;
     // Forward+ view에 이종 볼륨이 있어 그리지 않음을 알렸는가(Warning 한 번 — 47.5b절)다.
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;
@@ -1043,6 +1096,8 @@ private:
     TranslucentShadowFrame translucentShadows_;
     // 반투명 그림자 atlas 넘침 수(바뀔 때 Warning 한 번)다.
     uint32 lastTranslucentShadowDropped_ = 0;
+    // 반투명 그림자 표가 광원 데이터 상한을 넘은 view 수(바뀔 때 Warning 한 번)다.
+    uint32 lastTranslucentShadowOverLimit_ = 0;
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
@@ -1070,6 +1125,7 @@ private:
     Array<uint32> lightFunctionSlotOfRow_;
     Array<LightFunctionCandidate> lightFunctionCandidates_;
     Array<RenderMaterialId> lightFunctionReported_;
+    Array<RenderMaterialId> postMaterialReported_;
     bool lightFunctionOverflowReported_ = false;
     bool lightFunctionOverLimitReported_ = false;
     uint32 maxReflectionCaptures_;

@@ -4,9 +4,11 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Graphics/PipelineState.h>
+#include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/TerrainBatchSource.h>
@@ -77,19 +79,35 @@ struct InstanceBatch {
     uint32 terrainLodBlock = 0;
     // 삼각형 모서리만 그리는 지형 편집 덧그리기다(TerrainDrawItem::wireframe).
     bool terrainWireframe = false;
+    // 투명·굴절·물 묶음의 카메라 → world bounds 중심(cm)이다. DOF view가 초점 뒤로 먼 AfterDOF
+    // 반투명을 고를 때 읽는다(51.5.9절 PP2d). 다른 pass는 0이다.
+    Vec3d cameraToBounds{};
+    // custom depth 묶음의 스텐실 값과 쓰기 방식(51.9.5절 PP6b — 묶음 키에 들어간다)이다. 다른
+    // pass는 기본값이다.
+    uint8 customStencilValue = 0;
+    RenderStencilMask customStencilMask = RenderStencilMask::Default;
+};
+
+// 화면에서 너무 작은 인스턴스를 묶음에서 빼는 한도다(51.6.7절 PP3c — velocity pass, UE
+// PrimitiveHasVelocityForView). world bounds 구의 화면 반경²(ComputeBoundsScreenRadiusSquared)이
+// minScreenRadiusSquared보다 작은 행을 넣지 않는다.
+struct InstanceScreenSizeLimit {
+    Vec3d viewOrigin{};
+    Mat4d viewToClip = Mat4d::Identity();
+    float minScreenRadiusSquared = 0.0f;
 };
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.
 // maxIndices는 indices 전체 상한(texelBufferElements)이다. 성공 값은 상한 때문에 건너뛴 묶음 수다.
 // scratch는 정렬용 임시 목록을 할당한다. movingOnly면 IsInstanceMoving인 행만 넣는다(velocity pass
 // — 22.9절). candidates가 있으면 indices에 붙인 항목마다 (visibleRows 안 번호 | candidateGroup)을
-// 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). 오류: 할당 실패.
-ROCKS_RENDERER_API Result<uint32>
-AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
-                      Span<const uint32> visibleRows, MeshPass pass, usize maxIndices,
-                      Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
-                      bool movingOnly = false, Array<uint32>* candidates = nullptr,
-                      uint32 candidateGroup = 0) noexcept;
+// 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서 그보다 작은 행을
+// 뺀다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<uint32> AppendInstanceBatches(
+    const RenderScene& scene, const GpuScene& gpuScene, Span<const uint32> visibleRows,
+    MeshPass pass, usize maxIndices, Allocator& scratch, Array<uint32>& indices,
+    Array<InstanceBatch>& batches, bool movingOnly = false, Array<uint32>* candidates = nullptr,
+    uint32 candidateGroup = 0, const InstanceScreenSizeLimit* sizeLimit = nullptr) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
 // 묶음 하나(인스턴스 1)를 정렬해 indices·batches 끝에 붙인다. 지형 항목(terrain — 같은 pass만)을 한

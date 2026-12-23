@@ -167,6 +167,37 @@ struct TestWorld {
     ObjectHandle level;
 };
 
+// 머티리얼 번역 대상이다: 프로필 backend 하나 → 형식 하나, 그 형식 사실(14.9.1절).
+inline bool BuildTestShaderProfile(Allocator& allocator, TargetProfile& profile,
+                                   shader::ShaderFormatFacts& facts) noexcept {
+    String backend(allocator);
+    String key(allocator);
+    String format(allocator);
+    ShaderFormatList list(allocator);
+    if (!backend.TryAssign(TestBackend) || !key.TryAssign(TestBackend) ||
+        !format.TryAssign(TestFormat) || !list.formats.TryPushBack(Move(format)) ||
+        !profile.graphicsBackends.TryPushBack(Move(backend)) ||
+        !profile.shaderFormats.FindOrAdd(Move(key), Move(list))) {
+        return false;
+    }
+
+    facts.platformClasses = shader::ShaderPlatformClassPc;
+    facts.limits.samplers = TestFormatSamplers;
+    return shader::SetShaderFormatFactsId(facts, TestFormat);
+}
+
+// Cornell box 색 머티리얼 셋과 빈 슬롯의 엔진 기본 머티리얼 대역이다.
+inline bool MakeCornellMaterials(EditorPackageSet& set) noexcept {
+    return MakeConstantLitMaterial(set, Materials.white, "/Game/Ignis/M_White", CornellWhite)
+               .IsOk() &&
+           MakeConstantLitMaterial(set, Materials.red, "/Game/Ignis/M_Red", CornellRed).IsOk() &&
+           MakeConstantLitMaterial(set, Materials.green, "/Game/Ignis/M_Green", CornellGreen)
+               .IsOk() &&
+           MakeConstantLitMaterial(set, EngineDefaultSurfaceMaterialId, DefaultMaterialPath,
+                                   CornellWhite)
+               .IsOk();
+}
+
 // 시험 환경이다: 에셋·World 타입, 메모리 프로젝트(disk가 있으면 그 루트 — 저장 시험), 빈 hook
 // 테이블로 연 에디터 패키지 집합, 편집 World 하나.
 struct Fixture {
@@ -179,39 +210,8 @@ struct Fixture {
           scene(env, 1), profile(env.allocator) {
         ready = env.Ready() && registered && project.ready && project.files.Ready() &&
                 project.Rebuild() && set.Initialize().IsOk() && scene.Ready() &&
-                profile.id.TryAssign(HostProfileId).IsOk() && BuildShaderProfile() &&
-                MakeMaterials();
-    }
-
-    // 머티리얼 번역 대상이다: 프로필 backend 하나 → 형식 하나, 그 형식 사실(14.9.1절).
-    bool BuildShaderProfile() noexcept {
-        String backend(env.allocator);
-        String key(env.allocator);
-        String format(env.allocator);
-        ShaderFormatList list(env.allocator);
-        if (!backend.TryAssign(TestBackend) || !key.TryAssign(TestBackend) ||
-            !format.TryAssign(TestFormat) || !list.formats.TryPushBack(Move(format)) ||
-            !profile.graphicsBackends.TryPushBack(Move(backend)) ||
-            !profile.shaderFormats.FindOrAdd(Move(key), Move(list))) {
-            return false;
-        }
-
-        facts.platformClasses = shader::ShaderPlatformClassPc;
-        facts.limits.samplers = TestFormatSamplers;
-        return shader::SetShaderFormatFactsId(facts, TestFormat);
-    }
-
-    // Cornell box 색 머티리얼 셋과 빈 슬롯의 엔진 기본 머티리얼 대역이다.
-    bool MakeMaterials() noexcept {
-        return MakeConstantLitMaterial(set, Materials.white, "/Game/Ignis/M_White", CornellWhite)
-                   .IsOk() &&
-               MakeConstantLitMaterial(set, Materials.red, "/Game/Ignis/M_Red", CornellRed)
-                   .IsOk() &&
-               MakeConstantLitMaterial(set, Materials.green, "/Game/Ignis/M_Green", CornellGreen)
-                   .IsOk() &&
-               MakeConstantLitMaterial(set, EngineDefaultSurfaceMaterialId, DefaultMaterialPath,
-                                       CornellWhite)
-                   .IsOk();
+                profile.id.TryAssign(HostProfileId).IsOk() &&
+                BuildTestShaderProfile(env.allocator, profile, facts) && MakeCornellMaterials(set);
     }
 
     Span<const shader::ShaderFormatFacts> Formats() const noexcept {

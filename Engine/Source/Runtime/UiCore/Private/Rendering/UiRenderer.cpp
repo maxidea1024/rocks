@@ -52,6 +52,64 @@ WeakPtr<UiRendererLifetime> UiRenderer::LifetimeToken() const noexcept {
     return {};
 }
 
+Result<void> UiRenderer::SetColorVision(const ColorVisionSettings& settings) noexcept {
+    auto normalized = NormalizeColorVision(settings);
+    if (!normalized) {
+        return Result<void>::Failure(normalized.Error());
+    }
+
+    if (normalized.Value() == colorVision_) {
+        return Result<void>::Success();
+    }
+
+    if (auto applied = ApplyColorVision(normalized.Value()); !applied) {
+        return applied;
+    }
+
+    colorVision_ = normalized.Value();
+    ++outputRevision_;
+    return Result<void>::Success();
+}
+
+const ColorVisionSettings& UiRenderer::ColorVision() const noexcept {
+    return colorVision_;
+}
+
+Result<void> UiRenderer::SetHdrOutput(const UiHdrOutputSettings& settings) noexcept {
+    auto normalized = NormalizeUiHdrOutput(settings);
+    if (!normalized) {
+        return Result<void>::Failure(normalized.Error());
+    }
+
+    if (normalized.Value() == hdrOutput_) {
+        return Result<void>::Success();
+    }
+
+    if (auto applied = ApplyHdrOutput(normalized.Value()); !applied) {
+        return applied;
+    }
+
+    hdrOutput_ = normalized.Value();
+    ++outputRevision_;
+    return Result<void>::Success();
+}
+
+const UiHdrOutputSettings& UiRenderer::HdrOutput() const noexcept {
+    return hdrOutput_;
+}
+
+uint64 UiRenderer::OutputRevision() const noexcept {
+    return outputRevision_;
+}
+
+Result<void> UiRenderer::ApplyColorVision(const ColorVisionSettings&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> UiRenderer::ApplyHdrOutput(const UiHdrOutputSettings&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<UiTextureId> UiRenderer::CreateRenderTarget(uint32 width, uint32 height,
                                                    UiTextureSampling sampling,
                                                    UiTargetBlendSpace blendSpace) noexcept {

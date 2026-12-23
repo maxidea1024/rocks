@@ -376,7 +376,7 @@ void CinematicCameraComponent::GetCameraView(double deltaSeconds, CameraViewInfo
     Transform tracked;
     const bool hasTracked = ResolveTrackedTransform(tracked);
     CinematicLens::UpdateLensView(setup, focusState_, deltaSeconds, out.location, forward,
-                                  hasTracked ? &tracked : nullptr, out.lens);
+                                  hasTracked ? &tracked : nullptr, out.postProcessSettings);
     out.perspectiveNearClipPlane = overrideCustomNearClippingPlane_
                                        ? customNearClippingPlane_
                                        : CameraViewInfo::DefaultPerspectiveNearClipPlane;

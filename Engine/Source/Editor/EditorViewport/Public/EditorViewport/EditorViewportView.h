@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportExposure.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/EditorViewportRedraw.h>
@@ -55,6 +56,7 @@ class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element {
 public:
     using RealtimeChangedHandler = Delegate<void(bool)>;
     using ViewChangedHandler = Delegate<void()>;
+    using ExposureCommittedHandler = Delegate<void()>;
 
     // Realtime 초깃값은 UE 기본이다(원근 켬·직교 끔 — STD197).
     EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
@@ -100,6 +102,22 @@ public:
     // 지금 보기 종류의 보기 모드를 바꾼다(같으면 아무 일도 없다). 값이 렌더러 보기 모드 밖이면
     // InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
     Result<void> SetViewMode(render::RenderViewMode mode) noexcept;
+
+    // 노출 덮어쓰기다(렌더러 51.4.6절 PP1f5 — UE FEditorViewportClient::ExposureSettings, 기본 게임
+    // 설정). 저장은 레벨 viewport가 한다.
+    const EditorViewportExposure& Exposure() const noexcept {
+        return exposure_;
+    }
+
+    // 노출 덮어쓰기를 바꾼다(같으면 아무 일도 없다). ev100이 유한하지 않거나
+    // [EditorViewportMinFixedEv100, EditorViewportMaxFixedEv100] 밖이면 InvalidArgument(바꾸지
+    // 않는다). 바뀌면 다시 그린다.
+    Result<void> SetExposure(const EditorViewportExposure& exposure) noexcept;
+    // 사용자가 노출을 정했음을 알린다(노출 토글, EV100 칸의 확정 — 끌기 중 값마다 부르지 않는다).
+    // SetOnExposureCommitted 처리기를 부른다.
+    void CommitExposure() noexcept;
+    // 노출이 확정되면 부른다(레벨 viewport가 저장한다). 빈 처리기는 뗀다.
+    void SetOnExposureCommitted(ExposureCommittedHandler&& handler) noexcept;
 
     // bounds(중심·반 크기, cm)에 카메라를 맞춘다(37.12절 4 — UE F, 직교 확대도 맞춘다). 다음
     // view는 cut이다. 유한하지 않은 값이면 InvalidArgument다(카메라 그대로).
@@ -240,10 +258,12 @@ private:
     ShellSceneRendering* scenes_ = nullptr;
     EditorViewportNavigation navigation_{};
     RealtimeChangedHandler onRealtimeChanged_{};
+    ExposureCommittedHandler onExposureCommitted_{};
     ViewChangedHandler onViewChanged_{};
     // 원근·직교 보기 모드다.
     render::RenderViewMode perspectiveViewMode_ = render::RenderViewMode::Lit;
     render::RenderViewMode orthoViewMode_ = render::RenderViewMode::Lit;
+    EditorViewportExposure exposure_{};
     SharedPtr<ui::UiTimer> timer_{};
     ui::UiTextureId target_{};
     IntVec2 targetSize_{};

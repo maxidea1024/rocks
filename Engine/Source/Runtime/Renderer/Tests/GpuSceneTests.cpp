@@ -319,6 +319,45 @@ TEST(GpuScene_InstanceBatchesGroupByKey) {
     CHECK(batches.Size() == 3 && indices.Size() == 3);
 }
 
+// 크기 한도가 있으면 화면 반경²이 한도보다 작은 행을 뺀다(51.6.7절 PP3c). 후보 번호는 visibleRows
+// 안 번호 그대로다. 정사영은 거리와 상관없이 크기만 본다.
+TEST(GpuScene_InstanceBatchesSkipSmallRows) {
+    Bench bench;
+    // local bounds는 중심 (1, 2, 3), 반지름 40이다. 카메라(원점)에서 100·1000·100 cm다.
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), InstanceAt(Mat4d::Translation(Vec3d(-1.0, -2.0, 97.0)))},
+        {Instance(1), InstanceAt(Mat4d::Translation(Vec3d(-1.0, -2.0, 997.0)))},
+        {Instance(2), InstanceAt(Mat4d::Translation(Vec3d(-1.0, 98.0, -3.0)))}};
+    REQUIRE(bench.Add(adds));
+    const uint32 visible[] = {0, 1, 2};
+    render::InstanceScreenSizeLimit limit;
+    limit.viewToClip = Mat4d::Identity();
+    limit.viewToClip.At(2, 3) = 1.0;
+    limit.viewToClip.At(3, 3) = 0.0;
+    // 화면 반경 = 0.5 × 40 ÷ 거리: 0.2, 0.02, 0.2다.
+    limit.minScreenRadiusSquared = 0.1f * 0.1f;
+
+    Array<uint32> indices(bench.allocator);
+    Array<uint32> candidates(bench.allocator);
+    Array<render::InstanceBatch> batches(bench.allocator);
+    REQUIRE(render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
+                                          render::MeshPass::PositionDepth, 64, bench.allocator,
+                                          indices, batches, false, &candidates, 0, &limit)
+                .IsOk());
+    REQUIRE(indices.Size() == 2 && candidates.Size() == 2);
+    CHECK(indices[0] == bench.gpu.GpuRowOf(0) && indices[1] == bench.gpu.GpuRowOf(2));
+    CHECK(candidates[0] == 0 && candidates[1] == 2);
+
+    limit.viewToClip = Mat4d::Identity();
+    indices.Clear();
+    batches.Clear();
+    REQUIRE(render::AppendInstanceBatches(bench.scene, bench.gpu, visible,
+                                          render::MeshPass::PositionDepth, 64, bench.allocator,
+                                          indices, batches, false, nullptr, 0, &limit)
+                .IsOk());
+    CHECK(indices.Size() == 3);
+}
+
 // 시험 6: 매 프레임 제거가 이어져도 격리 목록은 프레임 slot 수 안의 항목만 남는다(누적 제거 수만큼
 // 자라지 않는다). 해제 항목은 11 float4가 모두 0이고 표시 비트만 Free다.
 TEST(GpuScene_QuarantineStaysBoundedUnderContinuousRemoval) {
