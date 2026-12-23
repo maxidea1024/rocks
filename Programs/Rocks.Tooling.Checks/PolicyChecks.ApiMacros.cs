@@ -84,6 +84,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PlatformWindow/Private/Common/TextInputSession.h",
         // 시험이 Embree 질의를 추정식 없이 직접 돌린다(Ignis IG5d — 14.10.11절).
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",

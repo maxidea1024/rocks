@@ -18,6 +18,8 @@
 // 기록은 둘 중 하나다:
 //   - 소유 기록(owner = 자기 패키지 id): 임포터·원본·옵션·출력 전체. 다중 출력 임포트(예: 메시와
 //     머티리얼 여러 개)는 출력 하나가 기록을 소유한다.
+//     원본이 하나도 없으면 도구가 만든 에셋이다(구운 조명 자료 등 — IsGenerated). 다시 임포트하지
+//     않고, 만든 도구는 importerId·importerName이 알린다.
 //   - 참조 기록(owner ≠ 자기): 소유 패키지만 가리킨다. 그 패키지의 Dependencies에 owner를 가리키는
 //     ImportOwner 항목이 하나 있어 소유자 삭제를 막는다(CheckImportOwner).
 //
@@ -25,7 +27,7 @@
 // 내용):
 //   Record(ImportRecordSchema){ 1 importerId Guid, 2 importerName String, 3 importerVersion U32,
 //     4 sources RecordList[Record(ImportSourceSchema){ 1 role String, 2 root String,
-//       3 relativePath String, 4 hash Bytes(32), 5 bytes U64 }],
+//       3 relativePath String, 4 hash Bytes(32), 5 bytes U64 }](원본이 있을 때만),
 //     5 options Record(임포터 스키마), 6 outputs RecordList[Record(ImportOutputSchema){
 //       1 outputKey String, 2 assetId Guid, 3 typeId Guid }], 7 ownerAssetId Guid,
 //     8 tags RecordList[Record(ImportTagSchema){ 1 key String, 2 value String }] (소유 기록, 태그가
@@ -82,9 +84,13 @@ inline constexpr usize MaxImportRoleBytes = 128;
 inline constexpr usize MaxImportRootBytes = 256;
 inline constexpr usize MaxImportRelativePathBytes = 1024;
 inline constexpr usize MaxImportOutputKeyBytes = 64;
-// 소유 기록의 원본·출력 개수 상한이다(하한은 둘 다 1).
+// 소유 기록의 원본·출력 개수 상한이다(하한은 원본 0, 출력 1).
 inline constexpr usize MaxImportSources = 256;
-inline constexpr usize MaxImportOutputs = 1024;
+// 출력 상한은 큰 레벨의 라이트맵 텍스처 수로 정했다(Docs/Design/Ignis 14.16.2절).
+inline constexpr usize MaxImportOutputs = 8192;
+// 임포터 하나가 한 번에 만드는 출력의 상한이다(주 출력 포함). 임포트는 출력마다 앞의 출력을 모두
+// 훑으므로 기록의 상한보다 작게 둔다.
+inline constexpr usize MaxImporterOutputs = 1024;
 // 소유 기록의 임포터 태그 개수 상한이다(하한 0 — A2f3a UXR8).
 inline constexpr usize MaxImportTags = 256;
 
@@ -195,6 +201,11 @@ struct ImportRecord {
     bool OwnedBy(AssetId self) const noexcept {
         return owner == self;
     }
+
+    // 도구가 원본 파일 없이 만든 패키지의 소유 기록인지다. 참조 기록은 거짓이다.
+    bool IsGenerated() const noexcept {
+        return !(importerId == Guid{}) && sources.IsEmpty();
+    }
 };
 
 // 원본 위치(root·relativePath)가 기록 규칙에 맞는지다(쓰기·읽기와 같은 판정 — AS 4.5절, 7.1절
@@ -214,7 +225,7 @@ ROCKS_ASSETDATABASE_API bool IsValidImportTag(StringView prefix, StringView key,
 // self 패키지의 ImportRecord byte를 쓴다(PackageWriteOptions::importRecord에 넘긴다). outputs는
 // outputKey byte 순으로 정렬해 쓰고 sources는 준 순서대로 쓴다.
 // 오류: self·owner가 null이거나 스펙 규칙(AS 7.1절 15 — 소유 기록: importerId·importerName 있음,
-// 원본 1–256개·role 유일, 출력 1–1024개·outputKey 유일·asset 유일·null 아님·type null 아님·self
+// 원본 0–256개·role 유일, 출력 1–8192개·outputKey 유일·asset 유일·null 아님·type null 아님·self
 // 포함, 문자열 상한·UTF-8·NUL 없음, relativePath 형태(IsValidImportSourceLocation), root에 `/`·`\`
 // 없음, options는 Record envelope, 태그 0–256개·(key, value) 쌍 유일·IsValidImportTag(접두는
 // tagPrefix, 비면 importerName), tagPrefix는 비거나 1–MaxImporterNameBytes byte·UTF-8. 참조 기록:
