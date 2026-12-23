@@ -90,7 +90,7 @@ enum class EndPlayReason : uint8 {
     TryoutEnded
 };
 
-const char* EndPlayReasonName(EndPlayReason reason) noexcept;
+ROCKS_WORLD_API const char* EndPlayReasonName(EndPlayReason reason) noexcept;
 
 // World 종류다(UE EWorldType — Game·Editor·PIE·EditorPreview·GamePreview·Inactive, Preview가
 // EditorPreview·GamePreview를 합친다). Subsystem 생성 판정(16.3절 ERD9)과 GameDirector
