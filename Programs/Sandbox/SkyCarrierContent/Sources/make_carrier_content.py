@@ -38,7 +38,7 @@ MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTu
 # Jet flames: one generated mesh, imported once per look. core and edge colour, brightness, shock diamonds per length.
 FLAMES = {"Ship": ((0.55, 0.85, 1.0), (0.05, 0.24, 1.0), 9.0, 5.0), "Fighter": ((1.0, 0.86, 0.66), (0.95, 0.26, 0.05), 11.0, 7.0)}
 # Heat haze behind each nozzle: how far (metres) the strongest eddies shift what is behind them.
-HAZE = {"Ship": 6.0, "Fighter": 1.2}
+HAZE = {"Ship": 4.0, "Fighter": 0.8}
 # Turning lift fans: the blades are smeared into a disc. pitch hand of each rotor, as in stage_airframe.py rotor().
 SPINS = {"Upper": 1, "Lower": -1}
 ROTOR_RADIUS, ROTOR_HUB = 7.0, 7.0 * .28
@@ -446,23 +446,44 @@ def m_flame(g):
 
 def m_haze(g):
     """Hot air behind a nozzle: draws nothing itself, only bends the picture behind it."""
+    def view(name, pin="Property"):
+        return g.add("Material.ViewProperty", "ViewPropertyProperties", {"property": name})[pin]
+    def depth_at(offset):
+        node = g.add("Material.SceneDepth", "SceneDepthProperties", {"inputMode": "OffsetFraction"})
+        g.link(offset, node, "Input")
+        return node["Result"]
     u = g.mask(g.uv(), "r")
-    facing = g.saturate(g.one_minus(g.fresnel(1.0, 0.0)))
+    # The square starts softly at the outline of the plume, where the wall turns away as a square root: a plain cosine draws the
+    # outline as a hard line. The quotient keeps most of the push when the camera looks along the plume.
+    square = g.power(g.saturate(g.one_minus(g.fresnel(1.0, 0.0))), 2.0)
+    facing = g.div(g.mul(square, 1.5), g.add_(square, 0.5))
     amount = g.mul(g.mul(facing, g.saturate(g.one_minus(u))), g.smoothstep(0.0, 0.12, u))
-    # Eddies carried away from the nozzle: R holds the wide rolls, B the fine shimmer on them. Two samples far apart push
-    # sideways and up. The push stays below the length of its own waves, otherwise the picture tears into bits.
+    # Eddies carried away from the nozzle: R is smooth noise, wide for the rolls and finer for the shimmer on them (the cells
+    # in B have creases, which show as cuts). Two samples far apart push sideways and up. The push stays below the length of
+    # its own waves, otherwise the picture tears into bits.
     def eddies(channel, scale, speed, away):
         at = g.add_(g.mul(g.uv(), scale), g.mul(g.time(), speed))
         return g.append(g.texture("T_CloudWeather", at, "Masks")[channel], g.texture("T_CloudWeather", g.add_(at, away), "Masks")[channel])
-    big, small = eddies("R", (3.5, 2.0), (-5.0, 0.11), (0.37, 0.61)), eddies("B", (1.3, 1.0), (-2.3, -0.07), (0.53, 0.29))
+    big, small = eddies("R", (2.0, 1.0), (-2.9, 0.06), (0.37, 0.61)), eddies("R", (3.4, 2.0), (-4.6, -0.07), (0.53, 0.29))
     push = g.add_(g.sub(big, 0.5), g.mul(g.sub(small, 0.5), 0.15))
-    # The offset pin counts in screen fractions, so the same air bends the picture less from farther away. 1.1 turns metres
-    # at one metre distance into the unit of the distortion pass (UE's 0.00023 per pixel at 1920 pixels).
-    metres = g.mul(g.op("Material.PixelDepth"), 0.01)
-    reach = g.div(g.mul(g.scalar_param("Shift", 0.9), 1.1), g.max_(metres, 1.0))
+    # The offset pin counts in 0.00023 screen widths per output pixel (UE), and the same air bends the picture less from farther
+    # away. 2174 / output width turns metres at one metre distance into that unit at every resolution.
+    metres = g.max_(g.mul(g.op("Material.PixelDepth"), 0.01), 1.0)
+    shift = g.scalar_param("Shift", 0.9)
+    unit = g.div(g.mul(view("ResolutionFraction"), 2174.0), g.mask(view("ViewSize"), "r"))
+    reach = g.div(g.mul(shift, unit), metres)
     g.surface("Unlit", EmissiveColor=(0.0, 0.0, 0.0), Opacity=0.0)
     # Air bends what is far behind it, not the aircraft around the nozzle: nothing up to 30 m behind the plume, all of it 30 m later.
-    behind = g.saturate(g.mul(g.sub(g.sub(g.op("Material.SceneDepth", "SceneDepthProperties", {}), g.op("Material.PixelDepth")), 3000.0), 1.0 / 3000.0))
+    # Two nozzles with two walls each push one after another, and the engine tests each push alone. So the picture is also tested
+    # at the distance all of them reach together (and at half of it, for a softer end): near things there stop the push here.
+    def clear(depth):
+        return g.saturate(g.mul(g.sub(g.sub(depth, g.op("Material.PixelDepth")), 3000.0), 1.0 / 3000.0))
+    around = g.mul(view("TanHalfFieldOfView", "InvProperty"), g.div(g.mul(shift, 0.5), metres))
+    def ring(size):
+        near = [clear(depth_at(g.mul(around, (x * size, y * size)))) for x, y in ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))]
+        return g.min_(g.min_(near[0], near[1]), g.min_(near[2], near[3]))
+    inner = ring(0.5)
+    behind = g.mul(g.min_(clear(g.op("Material.SceneDepth", "SceneDepthProperties", {})), inner), g.add_(g.mul(ring(1.0), 0.5), 0.5))
     g.out(Refraction=g.append(g.mul(push, g.mul(g.mul(amount, behind), reach)), 0.0))
     return "heat haze behind a jet nozzle", {"traits.blendMode": "Translucent", "traits.twoSided": True, "traits.usesDistortion": True, "traits.refractionMethod": "Offset2D",
             "traits.refractionDepthBias": 80.0}  # a pixel is never pushed onto something nearer than 80 * 80 / 2 cm behind the air
