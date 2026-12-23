@@ -1,0 +1,714 @@
+#include <EnginePlume/EffectComponent.h>
+
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EngineAssets/ComponentAssetSlots.h>
+#include <EnginePlume/EffectComponent.generated.h>
+#include <EnginePlume/PlumeEffectOwner.h>
+#include <EnginePlume/PlumeWorldSubsystem.h>
+#include <Meta/GeneratedType.h>
+#include <Platform/Atomics.h>
+#include <Plume/PlumeBounds.h>
+#include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumeInstanceSimSettings.h>
+#include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeSystem.generated.h>
+#include <Plume/PlumeSystemInstance.h>
+#include <World/Component.generated.h>
+#include <World/World.h>
+
+#include "EnginePlumeLog.h"
+
+namespace rocks {
+
+namespace {
+
+// 미룬 필드 경고 bit다(PUD170 — 필드마다 한 번).
+enum DeferredField : uint32 {
+    DeferredRendering = 1u << 0,
+    DeferredForceUpdateTransform = 1u << 1,
+    DeferredOcclusion = 1u << 2,
+    DeferredScalability = 1u << 3,
+    DeferredLocalPlayer = 1u << 4,
+    DeferredPreviewLod = 1u << 5,
+};
+
+// 인스턴스 warmup override "시스템 값"이다(PlumeSystemInstance::SetWarmupOverride).
+constexpr int32 SystemWarmupTickCount = -1;
+
+// 컴포넌트 tick phase에 대응하는 Plume phase다(UseComponentTickGroup — Physics면 PostPhysics).
+uint32 PhaseOfTick(TickPhase phase) noexcept {
+    switch (phase) {
+    case TickPhase::PrePhysics:
+        return PlumePrePhysicsPhase;
+    case TickPhase::Physics:
+    case TickPhase::PostPhysics:
+        return PlumePostPhysicsPhase;
+    case TickPhase::LateUpdate:
+        return PlumeLateUpdatePhase;
+    case TickPhase::PreRender:
+        return PlumePreRenderPhase;
+    case TickPhase::Count:
+        break;
+    }
+
+    return PlumePrePhysicsPhase;
+}
+
+// 선행 phase보다 늦은 첫 Plume phase다(끝을 넘으면 PreRender — UE clamp, 8.22.6절).
+uint32 NextPhaseAfter(TickPhase prerequisite) noexcept {
+    for (uint32 phase = PlumePrePhysicsPhase; phase < PlumePhaseCount; ++phase) {
+        if (static_cast<uint32>(PlumePhaseTickPhase(phase)) > static_cast<uint32>(prerequisite)) {
+            return phase;
+        }
+    }
+
+    return PlumePreRenderPhase;
+}
+
+// 인스턴스가 받는 warmup override인가(PlumeSystemInstance::SetWarmupOverride·AddInstance 조건).
+bool IsUsableWarmup(const EffectWarmupOverride& warmup) noexcept {
+    return warmup.tickCount >= 0 && math::IsFinite(warmup.tickDelta);
+}
+
+PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
+    if (!stored.HasValue()) {
+        return PlumeBounds{};
+    }
+
+    return PlumeBounds::FromMinMax(stored.Value().min, stored.Value().max);
+}
+
+} // namespace
+
+EffectComponent::EffectComponent(Allocator& allocator) noexcept
+    : SceneComponent(allocator), parameterOverrides(allocator), systemFinished(allocator),
+      system_(allocator) {
+}
+
+Result<void> EffectComponent::SetSystem(const SoftObjectRef<PlumeSystem>& system,
+                                        bool resetOverrides) noexcept {
+    if (system == system_) {
+        return Result<void>::Success();
+    }
+
+    const bool wasActive = WasRequestedActive();
+    if (auto assigned = system_.TryAssign(system); !assigned) {
+        return assigned;
+    }
+
+    ChangeSystem(wasActive, resetOverrides);
+    return Result<void>::Success();
+}
+
+bool EffectComponent::WasRequestedActive() const noexcept {
+    // 실행 요청 상태로 이전 활성을 본다(UE SetAsset bWasActive). 준비 대기도 활성 요청이다.
+    const PlumeSystemInstance* instance = Instance();
+    return awaitingReady_ || (instance != nullptr &&
+                              instance->RequestedExecutionState() == PlumeExecutionState::Active);
+}
+
+void EffectComponent::ChangeSystem(bool wasActive, bool resetOverrides) noexcept {
+    // 옛 인스턴스·요청을 놓는다(완료 알림, 파괴 요청 없음 — PUD173).
+    DestroyInstance();
+    ReleaseSystem();
+    data_ = SharedPtr<const PlumeSystemRuntimeData>();
+    awaitingReady_ = false;
+    awaitingReset_ = false;
+    loadFailed_ = false;
+    // 빈 참조면 여기서 끝낸다(UE SetAsset의 if (Asset) — PUD174).
+    if (system_.asset.IsNull()) {
+        return;
+    }
+
+    if (resetOverrides) {
+        parameterOverrides.Clear();
+    }
+
+    if (IsRegistered()) {
+        RequestSystem();
+        if (autoActivate || wasActive) {
+            Activate(false);
+        }
+    }
+}
+
+Result<void>
+EffectComponent::ApplyLoadedSystem(AssetId requested,
+                                   SharedPtr<const PlumeSystemRuntimeData> data) noexcept {
+    // 늦게 끝난 옛 요청이 바뀐 참조 자리에 들어가지 않게 대조한다(ERD64).
+    if (requested.IsNull() || !data || system_.asset != requested ||
+        system_.objectPath.ByteCount() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    data_ = Move(data);
+    loadFailed_ = false;
+    if (awaitingReady_) {
+        const bool reset = awaitingReset_;
+        awaitingReady_ = false;
+        awaitingReset_ = false;
+        Activate(reset);
+    }
+
+    return Result<void>::Success();
+}
+
+void EffectComponent::Activate(bool reset) noexcept {
+    // 1) 자산이 없으면 인스턴스를 지우고 끝낸다(UE NC 1311–1319).
+    if (system_.asset.IsNull()) {
+        DestroyInstance();
+        Log::Warning(LogEnginePlume, "Effect component was not activated: it has no Plume system");
+        return;
+    }
+
+    // 2) 그릴 수 없는 World(subsystem 없음·정리됨)면 끝낸다. 자동 파괴면 그대로 두면 끝나지
+    //    않으므로 파괴한다(UE NC 1324–1333).
+    PlumeWorldSubsystem* subsystem = Subsystem();
+    if (subsystem == nullptr || subsystem->IsCleanedUp()) {
+        if (autoDestroy && HasWorld()) {
+            if (auto destroyed = Destroy(); !destroyed) {
+                Log::Warning(LogEnginePlume,
+                             "Effect component that can not activate was not destroyed ({Error})",
+                             ErrorCodeName(destroyed.Error()));
+            }
+        }
+
+        return;
+    }
+
+    // 3) 등록 전이면 끝낸다.
+    if (!IsRegistered()) {
+        return;
+    }
+
+    // 4) 인스턴스가 다른 공유 값(바뀐 자산)으로 돌면 외부 완료로 처리하고 지운다(UE NC 1347–1352).
+    if (!effect_.IsNull() && (Instance() == nullptr || effectData_ != data_.Get())) {
+        DestroyInstance();
+    }
+
+    // 5) 로드가 실패했으면 경고하고 끝낸다(PUD175). 준비 전이면 준비 뒤로 미룬다(UE NC 1369–1376).
+    if (!data_ && loadFailed_) {
+        Log::Warning(LogEnginePlume,
+                     "Effect component was not activated: Plume system {Asset} failed to load",
+                     system_.asset);
+        return;
+    }
+
+    if (!data_) {
+        awaitingReady_ = true;
+        awaitingReset_ = reset;
+        return;
+    }
+
+    awaitingReady_ = false;
+    awaitingReset_ = false;
+    PlumeSystemInstance* instance = Instance();
+    // 6) reset이 아니고 컴포넌트·인스턴스가 이미 돌면 끝낸다(UE NC 1464–1474).
+    if (!reset && active_ && instance != nullptr &&
+        instance->RequestedExecutionState() == PlumeExecutionState::Active &&
+        instance->ActualExecutionState() == PlumeExecutionState::Active) {
+        return;
+    }
+
+    // 7) 일시정지를 풀고 활성 플래그를 켠다(UE SetPausedInternal(false)·SetActiveFlag).
+    paused_ = false;
+    if (instance != nullptr) {
+        (void)instance->SetPaused(false);
+    }
+
+    active_ = true;
+    WarnDeferredFields();
+    fullyComplete_ = false;
+    // 8) 인스턴스를 더하거나 재설정한다. 활성 호출 안의 알림은 무시하고 돌아온 뒤 완료를 본다
+    //    (PUD171 — UE NC 1540–1544).
+    const bool useWarmup = UseWarmupOverride();
+    if (instance == nullptr) {
+        PlumeInstanceSimSettings settings;
+        settings.randomSeedOffset = randomSeedOffset;
+        if (useWarmup) {
+            settings.warmupTickCount = warmupOverride.Value().tickCount;
+            settings.warmupTickDelta = warmupOverride.Value().tickDelta;
+        }
+
+        if (auto transform = TryWorldTransform()) {
+            settings.transform = transform.Value();
+        } else {
+            // 단위 변환으로 시작한다(첫 phase 항목이 소유자 변환을 다시 넣는다 — PUD176).
+            Log::Warning(LogEnginePlume,
+                         "Effect of {System} starts at the identity transform: the component world "
+                         "transform is not usable ({Error})",
+                         data_->name.View(), ErrorCodeName(transform.Error()));
+        }
+
+        PlumeEffectOwner owner;
+        owner.component = Handle();
+        owner.onComplete = &EffectComponent::OnEffectComplete;
+        activating_ = true;
+        auto added = subsystem->AddEffect(data_, CalculatePhase(), owner, settings);
+        activating_ = false;
+        if (!added) {
+            // 인스턴스 없는 활성은 완료다(UE 인스턴스 없음 → OnSystemComplete(true) — PUD176).
+            Log::Warning(LogEnginePlume, "Effect of {System} was not added ({Error})",
+                         data_->name.View(), ErrorCodeName(added.Error()));
+            Complete();
+            return;
+        }
+
+        effect_ = added.Value();
+        effectData_ = data_.Get();
+        // 더하기가 활성 1이다(PlumeWorldSubsystem::AddEffect).
+        activation_ = 1;
+        instance = Instance();
+        if (instance != nullptr && fixedBounds.HasValue()) {
+            ApplyInstanceValues(*instance, useWarmup);
+        }
+    } else {
+        auto begun = subsystem->BeginEffectActivation(effect_);
+        if (!begun) {
+            Log::Warning(LogEnginePlume, "Effect of {System} was not activated ({Error})",
+                         data_->name.View(), ErrorCodeName(begun.Error()));
+            Complete();
+            return;
+        }
+
+        activation_ = begun.Value();
+        ApplyInstanceValues(*instance, useWarmup);
+        activating_ = true;
+        auto activated = instance->Activate(PlumeResetMode::ResetSystem);
+        activating_ = false;
+        if (!activated) {
+            Log::Warning(LogEnginePlume, "Effect of {System} was not reset ({Error})",
+                         data_->name.View(), ErrorCodeName(activated.Error()));
+        }
+    }
+
+    instance = Instance();
+    if (instance == nullptr || instance->IsComplete()) {
+        Complete();
+    }
+}
+
+void EffectComponent::Deactivate() noexcept {
+    awaitingReady_ = false;
+    awaitingReset_ = false;
+    paused_ = false;
+    PlumeSystemInstance* instance = Instance();
+    if (instance != nullptr) {
+        (void)instance->SetPaused(false);
+    }
+
+    if (!active_ || instance == nullptr) {
+        active_ = false;
+        return;
+    }
+
+    // 완료(입자 0)까지 활성으로 남는다(UE NC 1600–1606). 완료 알림이 동기로 오면 그 안에서 플래그가
+    // 꺼진다.
+    instance->Deactivate(false);
+    instance = Instance();
+    if (instance == nullptr || instance->IsComplete()) {
+        active_ = false;
+    }
+}
+
+void EffectComponent::DeactivateImmediate() noexcept {
+    awaitingReady_ = false;
+    awaitingReset_ = false;
+    active_ = false;
+    if (PlumeSystemInstance* instance = Instance()) {
+        instance->Deactivate(true);
+    }
+
+    // 완료 알림이 오지 않은 흐름도 완료를 한 번 보장한다(UE NC 1676–1679).
+    Complete();
+}
+
+void EffectComponent::ResetSystem() noexcept {
+    Activate(true);
+}
+
+void EffectComponent::ReinitializeSystem() noexcept {
+    DestroyInstance();
+    Activate(true);
+}
+
+Result<void> EffectComponent::SetPaused(bool paused) noexcept {
+    paused_ = paused;
+    if (PlumeSystemInstance* instance = Instance()) {
+        return instance->SetPaused(paused);
+    }
+
+    return Result<void>::Success();
+}
+
+bool EffectComponent::IsComplete() const noexcept {
+    const PlumeSystemInstance* instance = Instance();
+    return instance == nullptr || instance->IsComplete();
+}
+
+PlumeSystemInstance* EffectComponent::Instance() const noexcept {
+    if (effect_.IsNull()) {
+        return nullptr;
+    }
+
+    const PlumeWorldSubsystem* subsystem = Subsystem();
+    return subsystem != nullptr ? subsystem->FindInstance(effect_) : nullptr;
+}
+
+Result<void> EffectComponent::SetRenderingEnabled(bool enabled) noexcept {
+    static_cast<void>(enabled);
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> EffectComponent::SetAllowScalability(bool allow) noexcept {
+    static_cast<void>(allow);
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+uint32 EffectComponent::CalculatePhase() const noexcept {
+    // 이번 프레임 데이터가 필요 없는 시스템은 맨 앞이다(UE SI 168–171).
+    if (data_ && !data_->requireCurrentFrameData) {
+        return PlumePrePhysicsPhase;
+    }
+
+    switch (tickBehavior) {
+    case EffectTickBehavior::ForceFirst:
+        return PlumePrePhysicsPhase;
+    case EffectTickBehavior::ForceLast:
+        return PlumePreRenderPhase;
+    case EffectTickBehavior::UseComponentTickGroup:
+        return PhaseOfTick(GetTickSettings().phase);
+    case EffectTickBehavior::UsePrerequisites:
+        break;
+    }
+
+    // 선행은 부착 부모 주 tick 설정이다(등록·사용 여부와 관계없이 설정 값 — UE
+    // max(TickGroup, EndTickGroup), Late hook이면 LateUpdate와 비교).
+    const ObjectHandle parent = Parent();
+    if (parent.IsNull() || !HasWorld()) {
+        return PlumePrePhysicsPhase;
+    }
+
+    TickPhase prerequisite = TickPhase::PrePhysics;
+    auto read = GetWorld().With<Component>(parent, [&prerequisite](Component& component) noexcept {
+        const TickSettings& settings = component.GetTickSettings();
+        prerequisite = settings.phase;
+        if (settings.lateTick &&
+            static_cast<uint32>(TickPhase::LateUpdate) > static_cast<uint32>(prerequisite)) {
+            prerequisite = TickPhase::LateUpdate;
+        }
+
+        return Result<void>::Success();
+    });
+    if (!read) {
+        Log::Warning(LogEnginePlume,
+                     "Effect phase uses PrePhysics: the attach parent tick settings were not read "
+                     "({Error})",
+                     ErrorCodeName(read.Error()));
+        return PlumePrePhysicsPhase;
+    }
+
+    return NextPhaseAfter(prerequisite);
+}
+
+bool EffectComponent::IsReadyToStart() const noexcept {
+    if (!HasWorld() || !IsRegistered()) {
+        return SceneComponent::IsReadyToStart();
+    }
+
+    const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    const bool pending =
+        loader != nullptr && loader->IsPending(Handle(), ComponentPlumeSystemAssetSlot);
+    return !pending && SceneComponent::IsReadyToStart();
+}
+
+void EffectComponent::OnStart() noexcept {
+    SceneComponent::OnStart();
+    if (autoActivate) {
+        Activate(false);
+    }
+}
+
+void EffectComponent::OnDisable() noexcept {
+    Deactivate();
+    SceneComponent::OnDisable();
+}
+
+Result<void> EffectComponent::OnRegister() noexcept {
+    if (auto registered = SceneComponent::OnRegister(); !registered) {
+        return registered;
+    }
+
+    RequestSystem();
+    return Result<void>::Success();
+}
+
+void EffectComponent::OnUnregister() noexcept {
+    // 바로 끝내고 지운다(UE NC 2175–2196 — 풀이 없으므로 늘 지운다). 완료 알림은 보내되 파괴
+    // 요청은 하지 않는다.
+    DestroyInstance();
+    ReleaseSystem();
+    data_ = SharedPtr<const PlumeSystemRuntimeData>();
+    awaitingReady_ = false;
+    awaitingReset_ = false;
+    SceneComponent::OnUnregister();
+}
+
+PlumeWorldSubsystem* EffectComponent::Subsystem() const noexcept {
+    if (!HasWorld()) {
+        return nullptr;
+    }
+
+    return GetWorld().GetSubsystem<PlumeWorldSubsystem>();
+}
+
+void EffectComponent::OnEffectComplete(World& world, ObjectHandle component,
+                                       PlumeEffectHandle effect, uint64 activation) noexcept {
+    (void)world.With<EffectComponent>(component, [&](EffectComponent& owner) noexcept {
+        owner.HandleNotice(effect, activation);
+        return Result<void>::Success();
+    });
+}
+
+void EffectComponent::HandleNotice(PlumeEffectHandle effect, uint64 activation) noexcept {
+    // 활성 호출 안의 알림은 무시한다(돌아온 뒤 완료를 본다 — PUD171). 다른 인스턴스·지난 활성의
+    // 늦은 알림도 버린다(8.22.7절 중복 막기).
+    if (activating_ || !(effect == effect_) || activation != activation_) {
+        return;
+    }
+
+    Complete();
+}
+
+void EffectComponent::Complete() noexcept {
+    if (fullyComplete_) {
+        return;
+    }
+
+    // UE OnSystemComplete 차례(NC 1827–1886): 플래그 끄기 → 알림 → 자동 파괴.
+    fullyComplete_ = true;
+    active_ = false;
+    if (!HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    systemFinished.Broadcast({world.Objects(), world.Access(), self},
+                             WeakObjectRef<EffectComponent>(self));
+    if (!autoDestroy || suppressDestroy_) {
+        return;
+    }
+
+    // 받는 함수가 이미 파괴했을 수 있다(World 장부로 다시 본다).
+    (void)world.With<EffectComponent>(self, [](EffectComponent& component) noexcept {
+        if (auto destroyed = component.Destroy(); !destroyed) {
+            Log::Warning(LogEnginePlume, "Completed effect component was not destroyed ({Error})",
+                         ErrorCodeName(destroyed.Error()));
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+void EffectComponent::DestroyInstance() noexcept {
+    active_ = false;
+    if (effect_.IsNull()) {
+        return;
+    }
+
+    // 인스턴스를 컴포넌트에서 먼저 떼어 낸다: 그 인스턴스의 알림은 handle이 달라 버려지고, 완료
+    // 받는 함수가 다시 활성하면 새 인스턴스를 만든다(그 인스턴스는 남는다 — PUD177).
+    const PlumeEffectHandle effect = effect_;
+    effect_ = PlumeEffectHandle{};
+    effectData_ = nullptr;
+    activation_ = 0;
+    // 바로 끝내 완료를 알린 뒤(파괴 요청은 막는다 — UE DestroyInstanceNotComponent, PUD173) 지운다.
+    const bool suppressed = suppressDestroy_;
+    suppressDestroy_ = true;
+    if (PlumeWorldSubsystem* subsystem = Subsystem()) {
+        if (PlumeSystemInstance* instance = subsystem->FindInstance(effect)) {
+            instance->Deactivate(true);
+        }
+    }
+
+    Complete();
+    suppressDestroy_ = suppressed;
+    if (PlumeWorldSubsystem* subsystem = Subsystem()) {
+        if (auto removed = subsystem->RemoveEffect(effect);
+            !removed && removed.Error() != ErrorCode::StaleHandle) {
+            Log::Warning(LogEnginePlume, "Effect instance was not removed ({Error})",
+                         ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
+void EffectComponent::RequestSystem() noexcept {
+    if (system_.asset.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
+    if (loader == nullptr || loader->Manager() == nullptr) {
+        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
+        static uint32 reported = 0;
+        if (platform::AtomicExchange(&reported, 1u) == 0) {
+            Log::Warning(LogEnginePlume,
+                         "Plume system {Asset} is not loaded: the world has no "
+                         "ComponentAssetLoader bound to an AssetManager",
+                         system_.asset);
+        }
+
+        return;
+    }
+
+    if (system_.objectPath.ByteCount() != 0) {
+        Log::Warning(LogEnginePlume,
+                     "Plume system {Asset} is not loaded: sub-object paths are not supported",
+                     system_.asset);
+        return;
+    }
+
+    auto requested =
+        loader->Request(Handle(), ComponentPlumeSystemAssetSlot, system_.asset,
+                        GeneratedType<PlumeSystem>::Id(), &EffectComponent::OnSystemReady);
+    if (!requested) {
+        Log::Warning(LogEnginePlume, "Plume system {Asset} could not be requested: {Error}",
+                     system_.asset, ErrorCodeName(requested.Error()));
+    }
+}
+
+void EffectComponent::ReleaseSystem() noexcept {
+    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다(33.3절 4).
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
+        loader->Release(Handle(), ComponentPlumeSystemAssetSlot);
+    }
+}
+
+void EffectComponent::RestartSystemLoad() noexcept {
+    // 리플렉션 쓰기·undo다: 옛 요청·인스턴스를 놓고 등록된 동안 새로 요청한다(33.3절 1). 활성
+    // 중이었으면 준비 뒤 다시 활성한다.
+    // override는 비우지 않는다(undo가 따로 되돌린다 — PUD174).
+    ChangeSystem(WasRequestedActive(), false);
+}
+
+void EffectComponent::OnSystemReady(const ComponentAssetReady& ready) noexcept {
+    // 1) 에셋 범위에서 공유 값을 찾거나 만든다(33.4절 — 실패는 함수가 원인을 남긴다).
+    ErrorCode error = ready.error;
+    SharedPtr<const PlumeSystemRuntimeData> data;
+    if (error == ErrorCode::None) {
+        auto read = ReadPlumeSystemRuntimeData(ready);
+        if (read) {
+            data = Move(read.Value());
+        } else {
+            error = read.Error();
+        }
+    }
+
+    // 2) World 범위에서 넣는다. 컴포넌트가 사라졌으면 With가 실패한다(무동작).
+    (void)ready.world->With<EffectComponent>(
+        ready.component, [&](EffectComponent& component) noexcept {
+            if (error != ErrorCode::None) {
+                // 늦게 끝난 옛 요청이면 버린다(ERD64).
+                if (component.system_.asset != ready.asset) {
+                    return Result<void>::Success();
+                }
+
+                // 공유 값 없이 실패 표지를 둔다(실패도 준비 — 대기 중 활성은 경고로 끝난다,
+                // PUD175).
+                Log::Warning(LogEnginePlume, "Plume system {Asset} failed to load: {Error}",
+                             ready.asset, ErrorCodeName(error));
+                component.loadFailed_ = true;
+                if (component.awaitingReady_) {
+                    component.awaitingReady_ = false;
+                    component.awaitingReset_ = false;
+                    component.Activate(false);
+                }
+
+                return Result<void>::Success();
+            }
+
+            (void)component.ApplyLoadedSystem(ready.asset, Move(data));
+            return Result<void>::Success();
+        });
+}
+
+void EffectComponent::ApplyInstanceValues(PlumeSystemInstance& instance, bool useWarmup) noexcept {
+    instance.SetRandomSeedOffset(randomSeedOffset);
+    // 없거나 쓸 수 없는 override는 시스템 값(수 −1)이다.
+    if (useWarmup) {
+        (void)instance.SetWarmupOverride(warmupOverride.Value().tickCount,
+                                         warmupOverride.Value().tickDelta);
+    } else {
+        (void)instance.SetWarmupOverride(SystemWarmupTickCount, 0.0f);
+    }
+
+    if (auto bounds = instance.SetSystemFixedBounds(ToBounds(fixedBounds)); !bounds) {
+        // 앞 활성의 값이 남지 않게 덮기를 지운다(PUD176).
+        Log::Warning(
+            LogEnginePlume,
+            "Effect fixed bounds were not used ({Error}): they are not finite or min > max",
+            ErrorCodeName(bounds.Error()));
+        (void)instance.SetSystemFixedBounds(PlumeBounds{});
+    }
+}
+
+bool EffectComponent::UseWarmupOverride() noexcept {
+    if (!warmupOverride.HasValue()) {
+        return false;
+    }
+
+    if (IsUsableWarmup(warmupOverride.Value())) {
+        return true;
+    }
+
+    Log::Warning(LogEnginePlume,
+                 "Effect warmup override ({Count} ticks of {Delta} s) is not usable; the system "
+                 "warmup runs instead",
+                 warmupOverride.Value().tickCount, warmupOverride.Value().tickDelta);
+    return false;
+}
+
+void EffectComponent::WarnDeferredFields() noexcept {
+    struct Check {
+        bool changed;
+        uint32 bit;
+        const char* field;
+        const char* stage;
+    };
+
+    const Check checks[] = {
+        {!renderingEnabled, DeferredRendering, "renderingEnabled", "PU6"},
+        {maxTimeBeforeForceUpdateTransform != EffectDefaultMaxTimeBeforeForceUpdateTransform,
+         DeferredForceUpdateTransform, "maxTimeBeforeForceUpdateTransform", "PU6"},
+        {occlusionQueryMode != EffectOcclusionQueryMode::Default, DeferredOcclusion,
+         "occlusionQueryMode", "PU6"},
+        {!allowScalability, DeferredScalability, "allowScalability", "PU12"},
+        {forceLocalPlayerEffect, DeferredLocalPlayer, "forceLocalPlayerEffect", "PU12"},
+#if ROCKS_WITH_EDITOR_DATA
+        {previewLodDistance != 0.0f, DeferredPreviewLod, "previewLodDistance", "PU12"},
+#endif
+    };
+    for (const Check& check : checks) {
+        if (!check.changed || (deferredWarned_ & check.bit) != 0) {
+            continue;
+        }
+
+        deferredWarned_ |= check.bit;
+        Log::Warning(LogEnginePlume,
+                     "Effect component field {Field} is not used yet (stage {Stage}); its value "
+                     "has no effect",
+                     StringView(check.field), StringView(check.stage));
+    }
+}
+
+} // namespace rocks
