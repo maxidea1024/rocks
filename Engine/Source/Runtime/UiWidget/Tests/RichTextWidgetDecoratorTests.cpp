@@ -4,6 +4,8 @@
 #include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/RichText/RichText.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
@@ -63,10 +65,18 @@ public:
 
     void OnDestruct() noexcept override {
         ++destructs;
+        ++totalDestructs;
+        // 한 번만 부른다(hook이 화면을 다시 만든다).
+        Delegate<void()> hook = Move(onDestruct);
+        hook.ExecuteIfBound();
     }
+
+    // 모든 화면을 합친 해체 수다(만들기에 실패해 handle을 얻지 못한 화면까지 센다).
+    static inline uint32 totalDestructs = 0;
 
     uint32 constructs = 0;
     uint32 destructs = 0;
+    Delegate<void()> onDestruct;
 };
 
 // <probe/>를 InlineProbe로 바꾼다. 만든 handle을 순서대로 남긴다. fail이 켜져 있으면 IoError다.
@@ -172,8 +182,8 @@ struct InlineBench {
     }
 
     // 살아 있지 않으면 null이다.
-    const InlineProbe* Probe(ObjectHandle handle) noexcept {
-        auto probe = Objects().Resolve<InlineProbe>(Objects().OwnerAccess(), handle);
+    InlineProbe* Probe(ObjectHandle handle) noexcept {
+        auto probe = Objects().ResolveForWrite<InlineProbe>(Objects().OwnerAccess(), handle);
         return probe ? probe.Value().Get().Value() : nullptr;
     }
 
@@ -361,6 +371,106 @@ TEST(UiWidget_RichTextInlineWidgetToolTipCopyAndDroppedTree) {
     }
 
     app.Shutdown();
+    CHECK(warnings.UiWarnings() == 0);
+}
+
+// 글자 사이 그림 Widget의 자리는 누름을 받지 않는다. 뒤에 놓인 요소가 눌린다.
+TEST(UiWidget_RichTextInlineWidgetLetsPointersThrough) {
+    InlineBench bench;
+    REQUIRE(bench.Build(24, "ab<probe/>c"));
+    ObjectRegistry& objects = bench.Objects();
+    ObjectAccessScope scope(objects.OwnerAccess());
+    RichTextBlockWidget* text = bench.Text();
+    REQUIRE(text);
+    REQUIRE(text->SetDecoratorClasses(ProbeClasses));
+    Allocator& allocator = bench.rich.allocator;
+    Application app(allocator);
+    auto element = text->TakeElement(objects);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto behind = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(element && root && behind);
+    behind.Value()->SetDesiredSize(InlineViewport.size);
+    REQUIRE(root.Value()->TryAddChild(behind.Value()));
+    REQUIRE(root.Value()->TryAddChild(element.Value()));
+    app.SetRoot(root.Value());
+    REQUIRE(app.PrepareLayout(InlineViewport, 1));
+    const Optional<Box2<float>> bounds =
+        StaticElementCast<RichText>(*element.Value()).ObjectBounds(0);
+    REQUIRE(bounds);
+    CHECK(app.HitTest((bounds->min + bounds->max) * 0.5f) == behind.Value().Get());
+    text->ReleaseElements();
+    app.SetRoot({});
+    app.Shutdown();
+}
+
+// 해체 hook이 같은 글자 위젯을 다시 만들면 새 화면의 데코레이터와 Widget은 놓이지 않는다.
+TEST(UiWidget_RichTextInlineWidgetTeardownMayRebuild) {
+    InlineBench bench;
+    REQUIRE(bench.Build(25, "a<probe/>b"));
+    ObjectRegistry& objects = bench.Objects();
+    ObjectAccessScope scope(objects.OwnerAccess());
+    RichTextBlockWidget* text = bench.Text();
+    REQUIRE(text);
+    const ClassRef<RichTextBlockDecorator> classes[] = {
+        ClassRef<RichTextBlockDecorator>(ObjectTypeIdOf<ProbeDecorator>()),
+        ClassRef<RichTextBlockDecorator>(ObjectTypeIdOf<RedTagDecorator>())};
+    REQUIRE(text->SetDecoratorClasses(classes));
+    SharedPtr<Element> rebuilt;
+    {
+        auto element = text->TakeElement(objects);
+        REQUIRE(element);
+        const ProbeDecorator* decorator = bench.Decorator();
+        REQUIRE(decorator && decorator->made.Size() == 1);
+        InlineProbe* probe = bench.Probe(decorator->made[0]);
+        REQUIRE(probe);
+        probe->onDestruct = Delegate<void()>::CreateLambda([&objects, &rebuilt, text]() noexcept {
+            if (auto again = text->TakeElement(objects)) {
+                rebuilt = Move(again.Value());
+            }
+        });
+        text->ReleaseElements();
+    }
+
+    REQUIRE(rebuilt);
+    CHECK(text->CachedElement() == rebuilt);
+    const ProbeDecorator* decorator = bench.Decorator();
+    REQUIRE(decorator && decorator->made.Size() == 1);
+    REQUIRE(bench.Probe(decorator->made[0]));
+    CHECK(bench.Probe(decorator->made[0])->destructs == 0);
+    CHECK(!text->FindDecorator(objects, ObjectTypeIdOf<RedTagDecorator>()).IsNull());
+    text->ReleaseElements();
+    CHECK(text->FindDecorator(objects, ObjectTypeIdOf<ProbeDecorator>()).IsNull());
+}
+
+// 앱에 붙기 전에 버려진 인라인 Widget도 해체된다: 글자를 바꾸면 다음에 만들 때, 첫 만들기가
+// 실패하면 바로.
+TEST(UiWidget_RichTextInlineWidgetDroppedBeforeAttachIsReleased) {
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    InlineBench bench;
+    REQUIRE(bench.Build(26, "a<probe/>b"));
+    ObjectRegistry& objects = bench.Objects();
+    ObjectAccessScope scope(objects.OwnerAccess());
+    RichTextBlockWidget* text = bench.Text();
+    REQUIRE(text);
+    REQUIRE(text->SetDecoratorClasses(ProbeClasses));
+    InlineProbe::totalDestructs = 0;
+    // 처음 셰이핑은 Initialize의 빈 글자가 아니라 본문이다.
+    bench.rich.shaper->failNext = true;
+    CHECK(text->TakeElement(objects).Error() == ErrorCode::IoError);
+    CHECK(InlineProbe::totalDestructs == 1);
+
+    {
+        auto element = text->TakeElement(objects);
+        REQUIRE(element);
+        REQUIRE(text->SetText(Text::FromValue("<probe/>c")));
+        CHECK(InlineProbe::totalDestructs == 1);
+        REQUIRE(text->SetText(Text::FromValue("<probe/>d")));
+        CHECK(InlineProbe::totalDestructs == 2);
+        text->ReleaseElements();
+        CHECK(InlineProbe::totalDestructs == 4);
+    }
+
     CHECK(warnings.UiWarnings() == 0);
 }
 

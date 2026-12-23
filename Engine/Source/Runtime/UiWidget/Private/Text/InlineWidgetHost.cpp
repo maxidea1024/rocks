@@ -11,10 +11,20 @@ constexpr LogCategory LogInlineWidget{"UiWidget.InlineWidget"};
 
 } // namespace
 
+void InlineWidgetRemains::ReleaseAll(ObjectRegistry& objects) noexcept {
+    const Array<Item> released = Move(items);
+    for (const Item& item : released) {
+        InlineWidgetHost::ReleaseWidget(objects, item.widget.Handle());
+    }
+}
+
 InlineWidgetHost::InlineWidgetHost(Allocator& allocator, ObjectRegistry& objects,
-                                   RootRef<Widget> widget,
-                                   WeakPtr<UiHostServices> services) noexcept
-    : Overlay(allocator), objects_(objects), widget_(Move(widget)), services_(Move(services)) {
+                                   RootRef<Widget> widget, WeakPtr<UiHostServices> services,
+                                   WeakPtr<InlineWidgetRemains> remains) noexcept
+    : Overlay(allocator), objects_(objects), widget_(Move(widget)), services_(Move(services)),
+      remains_(Move(remains)) {
+    // 자리 자체는 누름을 받지 않는다(안쪽 Widget만 받는다 — 글자 위젯의 기본과 같다).
+    SetVisibility(Visibility::SelfHitTestInvisible);
 }
 
 InlineWidgetHost::~InlineWidgetHost() noexcept {
@@ -29,7 +39,18 @@ InlineWidgetHost::~InlineWidgetHost() noexcept {
 
     auto services = services_.Lock();
     if (!services) {
-        // 해체를 미룰 앱이 없다. 안쪽 UserWidget은 자기 Element가 버려질 때 스스로 경고한다.
+        // 해체를 미룰 앱이 없다. 데코레이터가 다음에 부를 때 해체한다. 그마저 없으면 안쪽
+        // UserWidget이 자기 Element가 버려질 때 스스로 경고한다.
+        if (const SharedPtr<InlineWidgetRemains> remains = remains_.Lock()) {
+            auto kept = remains->items.TryPushBack({Move(widget_), Move(content)});
+            if (!kept) {
+                Log::Warning(LogInlineWidget,
+                             "Could not keep an inline widget for teardown ({Error}); it is "
+                             "dropped",
+                             ErrorCodeName(kept.Error()));
+            }
+        }
+
         return;
     }
 

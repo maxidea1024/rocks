@@ -8,8 +8,8 @@
 // RichTextWidgetDecoratorTests).
 namespace rocks::ui::test {
 
-// 테스트 셰이퍼는 ASCII와 인라인 객체만 처리한다(글자 폭 4, 높이 8 상자). 실제 GPU 없이도 아틀라스
-// 선택과 색을 검증한다. 리치 텍스트는 ShapeRuns로 오므로 run대로 클러스터를 만든다.
+// 테스트 셰이퍼는 코드 포인트마다 한 클러스터를 만든다(글자 폭 4, 높이 8 상자). 실제 GPU 없이도
+// 아틀라스 선택과 색을 검증한다. 리치 텍스트는 ShapeRuns로 오므로 run대로 클러스터를 만든다.
 class RunShaper final : public TextShaper {
 public:
     explicit RunShaper(Allocator& allocator) noexcept
@@ -66,6 +66,12 @@ public:
             }
 
             for (usize byte = start; byte < run.byteEnd; ++byte) {
+                // 말줄임표처럼 여러 byte인 글자는 한 클러스터다(이어지는 byte 10xxxxxx).
+                while (byte + 1 < run.byteEnd &&
+                       (static_cast<uint8>(plain.Data()[byte + 1]) & 0xC0) == 0x80) {
+                    ++byte;
+                }
+
                 auto added =
                     clusters.TryPushBack({.byteEnd = byte + 1, .advance = 4, .breakAfter = true});
                 if (added) {

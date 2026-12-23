@@ -85,7 +85,9 @@ TEST(UiFramework_RichTextRevealHidesLinksAndObjects) {
     REQUIRE(bench.Build());
     RichText& rich = *bench.rich.rich;
     REQUIRE(rich.ClusterCount() == RevealTestClusters && !rich.RevealedClusters());
+    // 첫 측정부터 인라인 Element 폭이 들어 있다.
     const Vec2 size = rich.GetDesiredSize();
+    CHECK(size.x == 40);
     const usize lines = rich.Label()->Layout().Lines().Size();
     String full(bench.allocator);
     REQUIRE(full.TryAssign(rich.DefaultAccessibleText().SourcePattern()));
@@ -138,6 +140,25 @@ TEST(UiFramework_RichTextRevealClearsHoverAndKeepsCount) {
     REQUIRE(rich.SetRevealedClusters(1));
     CHECK(rich.HoveredLink() == MaxSize);
 
+    uint32 clicks = 0;
+    rich.SetOnLinkClicked(
+        RichText::LinkClickedHandler::CreateLambda([&clicks](const RichTextLink&) noexcept {
+            ++clicks;
+            return true;
+        }));
+    // 누른 링크를 숨겼다가 다시 드러내도 놓을 때 열리지 않는다.
+    REQUIRE(rich.SetRevealedClusters({}));
+    REQUIRE(bench.Update());
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Down, {12, 5}}));
+    REQUIRE(bench.Reveal(1));
+    REQUIRE(bench.Reveal({}));
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Up, {12, 5}}));
+    CHECK(clicks == 0);
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Down, {12, 5}}));
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Up, {12, 5}}));
+    CHECK(clicks == 1);
+
+    REQUIRE(bench.Reveal(1));
     REQUIRE(bench.rich.Set("<a href=\"https://example.com/\">xyz</>"));
     REQUIRE(bench.Update());
     CHECK(rich.RevealedClusters() == Optional<usize>(1) && rich.ClusterCount() == 3);

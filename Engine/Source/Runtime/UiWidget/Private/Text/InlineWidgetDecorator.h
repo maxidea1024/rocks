@@ -29,6 +29,8 @@ private:
     ObjectHandle decorator_;
     ObjectHandle owner_;
     Array<WeakPtr<InlineWidgetHost>> hosts_;
+    // 앱에 붙기 전에 버려진 인라인 Widget이다(첫 Decorate가 만든다).
+    SharedPtr<InlineWidgetRemains> remains_;
     bool closed_ = false;
 };
 

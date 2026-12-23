@@ -164,6 +164,8 @@ private:
     ObjectRefArray<RichTextBlockDecorator> decoratorInstances_;
     // decoratorInstances_가 만든 데코레이터다(클래스 순).
     ROCKS_NATIVE() Array<SharedPtr<RichTextDecorator>> classDecorators_;
+    // 데코레이터 객체를 만들 때마다 오른다(ReleaseDecorators가 놓는 중에 다시 만든 것을 안다).
+    ROCKS_NATIVE() uint64 decoratorGeneration_ = 0;
     ROCKS_NATIVE() ObjectRegistry* registry_ = nullptr;
     // styleSheet_ 에셋의 자료이거나 코드가 준 시트다.
     ROCKS_NATIVE() SharedPtr<const RichTextStyleSheetData> sheet_;

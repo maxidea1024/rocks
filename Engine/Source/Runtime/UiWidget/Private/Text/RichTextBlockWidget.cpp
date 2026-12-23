@@ -419,6 +419,7 @@ void RichTextBlockWidget::ReleaseElements() noexcept {
 }
 
 Result<void> RichTextBlockWidget::CreateDecorators(ObjectRegistry& objects) noexcept {
+    ++decoratorGeneration_;
     const auto access = objects.OwnerAccess();
     Result<void> created = Result<void>::Success();
     for (const ClassRef<RichTextBlockDecorator>& entry : decoratorClasses_) {
@@ -482,8 +483,10 @@ Result<void> RichTextBlockWidget::CreateDecorators(ObjectRegistry& objects) noex
 
 void RichTextBlockWidget::ReleaseDecorators() noexcept {
     classDecorators_.Clear();
-    // 해체 hook이 이 위젯을 다시 만들면 새 객체가 뒤에 붙는다 — 지금 있던 것만 앞에서부터 놓는다.
-    for (usize left = decoratorInstances_.View().Size(); left > 0; --left) {
+    // 해체 hook이 이 위젯을 다시 만들면 그쪽이 남은 객체를 먼저 놓고 새 객체를 만든다. 세대가
+    // 바뀌었으면 남은 것은 새 화면의 것이다.
+    const uint64 generation = decoratorGeneration_;
+    while (generation == decoratorGeneration_ && !decoratorInstances_.IsEmpty()) {
         const auto access = registry_->OwnerAccess();
         const ObjectHandle instance = decoratorInstances_.View()[0];
         auto pinned = registry_->TryPin<RichTextBlockDecorator>(access, instance);

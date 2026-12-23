@@ -27,7 +27,7 @@ class RichTextLinkTarget;
 // 바뀌는 곳에서만 run을 나눠 TextShaper::ShapeRuns로 셰이핑하고, 색·밑줄·취소선·바탕은 클러스터
 // 장식으로 입힌다. 인라인 객체(Element·아이콘·이미지)는 U+FFFC 클러스터 자리에 놓는다 —
 // 아이콘·이미지는 글자 위에 그리고, Element는 자식으로 입력을 받는다. 말줄임으로 숨은 객체는 크기
-// 0·HitTestInvisible로 놓는다(Tab에서도 빠진다). 툴팁 칸은 링크 href, 링크 밖이고 잘렸으면 전체
+// 0·Hidden으로 놓는다(Tab에서도 빠진다). 툴팁 칸은 링크 href, 링크 밖이고 잘렸으면 전체
 // 글자다(27.7·27.9절).
 //
 // 링크(27.7절 — <a href="…" id="…">): 보통 점선, hover·초점 실선 밑줄, 커서 Hand, href 툴팁. 왼쪽

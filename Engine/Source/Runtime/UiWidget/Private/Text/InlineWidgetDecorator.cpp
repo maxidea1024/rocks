@@ -29,6 +29,22 @@ Result<RichTextDecoration> InlineWidgetDecorator::Decorate(Allocator& allocator,
                                                            const RichTextTagView& tag,
                                                            const FontStyle&) noexcept {
     using Made = Result<RichTextDecoration>;
+    if (!remains_) {
+        auto remains = SharedPtr<InlineWidgetRemains>::TryMake(allocator, allocator);
+        if (!remains) {
+            return Made::Failure(remains.Error());
+        }
+
+        remains_ = Move(remains.Value());
+    }
+
+    // 붙기 전에 글자를 바꿔 버려진 앞 Widget이 쌓이지 않게 한다. hook이 이 데코레이터를 닫았을 수
+    // 있다.
+    remains_->ReleaseAll(objects_);
+    if (closed_) {
+        return Made::Failure(ErrorCode::Destroyed);
+    }
+
     // 죽은 항목을 먼저 치운다(다시 만들 때마다 앞 Element가 사라진다).
     for (usize i = hosts_.Size(); i > 0; --i) {
         if (!hosts_[i - 1].Lock()) {
@@ -70,7 +86,8 @@ Result<RichTextDecoration> InlineWidgetDecorator::Decorate(Allocator& allocator,
     }
 
     auto host = SharedPtr<InlineWidgetHost>::TryMake(allocator, allocator, objects_,
-                                                     Move(made.Value()), Move(services));
+                                                     Move(made.Value()), Move(services),
+                                                     WeakPtr<InlineWidgetRemains>(remains_));
     if (!host) {
         widget.ReleaseElements();
         return Made::Failure(host.Error());
@@ -79,11 +96,6 @@ Result<RichTextDecoration> InlineWidgetDecorator::Decorate(Allocator& allocator,
     auto attached = host.Value()->TryAddChild(content.Value());
     if (attached) {
         attached = hosts_.TryPushBack(WeakPtr<InlineWidgetHost>(host.Value()));
-    }
-
-    if (attached) {
-        // 첫 배치의 줄 폭을 맞추려고 먼저 잰다(트리에 붙으면 그 배율로 다시 잰다).
-        attached = host.Value()->Prepass(1);
     }
 
     if (!attached) {
@@ -110,6 +122,10 @@ void InlineWidgetDecorator::Close() noexcept {
         if (const SharedPtr<InlineWidgetHost> host = weak.Lock()) {
             host->Release();
         }
+    }
+
+    if (const SharedPtr<InlineWidgetRemains> remains = remains_) {
+        remains->ReleaseAll(objects_);
     }
 }
 

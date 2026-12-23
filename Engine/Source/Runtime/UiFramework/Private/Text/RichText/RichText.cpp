@@ -249,6 +249,10 @@ Result<void> RichText::SetRevealedClusters(Optional<usize> count) noexcept {
         SetHoveredLink(MaxSize);
     }
 
+    if (pressedLink_ != MaxSize && !LinkBounds(pressedLink_)) {
+        pressedLink_ = MaxSize;
+    }
+
     return Result<void>::Success();
 }
 
@@ -621,6 +625,16 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
                                  view.Name());
                 } else {
                     const RichTextDecoration& value = decoration.Value();
+                    if (value.kind == RichTextObjectKind::Element) {
+                        // 첫 배치의 줄 폭에 들어가도록 먼저 잰다(UE FSlateWidgetRun의
+                        // SlatePrepass). 붙은 뒤 크기가 달라지면 Arrange가 고친다.
+                        const float scale =
+                            MeasuredLayoutScale() > 0 ? MeasuredLayoutScale() : 1.0f;
+                        if (auto measured = value.element->Prepass(scale); !measured) {
+                            return measured;
+                        }
+                    }
+
                     ObjectRecord object;
                     object.kind = value.kind;
                     object.element = value.element;
