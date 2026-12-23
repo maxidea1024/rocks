@@ -5,6 +5,7 @@
 #include "Components/SkinnedMeshSettings.h"
 #include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
+#include "Rendering/PostProcessDefaultSettings.h"
 
 namespace rocks {
 
@@ -164,34 +165,96 @@ constinit CVar<bool> RagdollEnabledVar =
 
 } // namespace ragdoll_settings
 
+namespace post_process_default_settings {
+
+constinit CVar<bool> BloomVar =
+    cvar::Var("render.default.bloom", true)
+        .Help("Project default of bloom; false sets its intensity to 0, volumes, cameras and "
+              "camera modifiers still override it (UE r.DefaultFeature.Bloom).");
+
+constinit CVar<bool> AmbientOcclusionVar =
+    cvar::Var("render.default.ambient_occlusion", true)
+        .Help(
+            "Project default of ambient occlusion; false sets its intensity to 0, volumes, cameras "
+            "and camera modifiers still override it (UE r.DefaultFeature.AmbientOcclusion).");
+
+constinit CVar<bool> AutoExposureVar =
+    cvar::Var("render.default.auto_exposure", true)
+        .Help("Project default of auto exposure; false fixes the exposure by giving the same "
+              "minimum and maximum brightness, volumes, cameras and camera modifiers still "
+              "override it (UE r.DefaultFeature.AutoExposure).");
+
+constinit CVar<int32> AutoExposureMethodVar =
+    cvar::Var("render.default.auto_exposure.method", 0)
+        .Help("Project default auto exposure method: 0 histogram, 1 basic, 2 manual; volumes, "
+              "cameras and camera modifiers still override it (UE "
+              "r.DefaultFeature.AutoExposure.Method).")
+        .Range(0, 2);
+
+constinit CVar<float> AutoExposureBiasVar =
+    cvar::Var("render.default.auto_exposure.bias", 1.0f)
+        .Help("Project default exposure compensation in stops; volumes, cameras and camera "
+              "modifiers still override it (UE r.DefaultFeature.AutoExposure.Bias).");
+
+constinit CVar<bool> MotionBlurVar =
+    cvar::Var("render.default.motion_blur", true)
+        .Help("Project default of motion blur; false sets its amount to 0, volumes, cameras and "
+              "camera modifiers still override it (UE r.DefaultFeature.MotionBlur).");
+
+constinit CVar<bool> LensFlareVar =
+    cvar::Var("render.default.lens_flare", false)
+        .Help("Project default of lens flares; false sets their intensity to 0, volumes, cameras "
+              "and camera modifiers still override it (UE r.DefaultFeature.LensFlare).");
+
+constinit CVar<float> LocalExposureHighlightContrastVar =
+    cvar::Var("render.default.local_exposure.highlight_contrast", 1.0f)
+        .Help("Project default highlight contrast scale of local exposure, clamped to 0..1; "
+              "volumes, cameras and camera modifiers still override it (UE "
+              "r.DefaultFeature.LocalExposure.HighlightContrastScale).");
+
+constinit CVar<float> LocalExposureShadowContrastVar =
+    cvar::Var("render.default.local_exposure.shadow_contrast", 1.0f)
+        .Help("Project default shadow contrast scale of local exposure, clamped to 0..1; volumes, "
+              "cameras and camera modifiers still override it (UE "
+              "r.DefaultFeature.LocalExposure.ShadowContrastScale).");
+
+} // namespace post_process_default_settings
+
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
-    return context.Register(skinned_mesh_settings::LodBiasVar,
-                            skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
-                            render_lod_settings::ForceLodVar, ragdoll_settings::RagdollEnabledVar,
-                            skeletal_mesh_cloth_settings::ClothEnabledVar,
-                            skeletal_mesh_cloth_settings::LodThresholdVar,
-                            skeletal_mesh_cloth_settings::UseWorkerThreadVar,
-                            skeletal_mesh_cloth_settings::WaitForTaskVar,
-                            skeletal_mesh_cloth_settings::TransformTeleportVar,
-                            skeletal_mesh_cloth_settings::TeleportOverrideVar,
-                            skeletal_mesh_cloth_settings::ResetAfterTeleportVar,
-                            skeletal_mesh_cloth_settings::TeleportDistanceThresholdVar,
-                            skeletal_mesh_cloth_settings::TeleportRotationThresholdVar,
-                            skeletal_mesh_cloth_settings::MaxDeltaTimeTeleportMultiplierVar,
-                            skeletal_mesh_cloth_settings::MaxVelocityScaleVar,
-                            skeletal_mesh_cloth_settings::DisableTimeDependentIterationsVar,
-                            skeletal_mesh_cloth_settings::GravityMultiplierVar,
-                            skeletal_mesh_cloth_settings::MaxVelocityVar,
-                            skeletal_mesh_cloth_settings::LegacyDisablesAccurateWindVar,
-                            skeletal_mesh_cloth_settings::TriangleIntersectionMaxDeltaVar,
-                            skeletal_mesh_cloth_settings::TimeStepSmoothingVar,
-                            skeletal_mesh_cloth_settings::GlobalMaxLinearVelocityVar,
-                            skeletal_mesh_cloth_settings::GlobalMaxLinearAccelerationVar,
-                            skeletal_mesh_cloth_settings::GlobalMaxAngularVelocityVar,
-                            skeletal_mesh_cloth_settings::GlobalMaxAngularAccelerationVar,
-                            skeletal_mesh_cloth_settings::EnvironmentPaddingVar,
-                            skeletal_mesh_cloth_settings::EnvironmentThicknessVar,
-                            skeletal_mesh_cloth_settings::EnvironmentMaxShapesVar);
+    return context.Register(
+        skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
+        render_lod_settings::ForceLodVar, ragdoll_settings::RagdollEnabledVar,
+        skeletal_mesh_cloth_settings::ClothEnabledVar,
+        skeletal_mesh_cloth_settings::LodThresholdVar,
+        skeletal_mesh_cloth_settings::UseWorkerThreadVar,
+        skeletal_mesh_cloth_settings::WaitForTaskVar,
+        skeletal_mesh_cloth_settings::TransformTeleportVar,
+        skeletal_mesh_cloth_settings::TeleportOverrideVar,
+        skeletal_mesh_cloth_settings::ResetAfterTeleportVar,
+        skeletal_mesh_cloth_settings::TeleportDistanceThresholdVar,
+        skeletal_mesh_cloth_settings::TeleportRotationThresholdVar,
+        skeletal_mesh_cloth_settings::MaxDeltaTimeTeleportMultiplierVar,
+        skeletal_mesh_cloth_settings::MaxVelocityScaleVar,
+        skeletal_mesh_cloth_settings::DisableTimeDependentIterationsVar,
+        skeletal_mesh_cloth_settings::GravityMultiplierVar,
+        skeletal_mesh_cloth_settings::MaxVelocityVar,
+        skeletal_mesh_cloth_settings::LegacyDisablesAccurateWindVar,
+        skeletal_mesh_cloth_settings::TriangleIntersectionMaxDeltaVar,
+        skeletal_mesh_cloth_settings::TimeStepSmoothingVar,
+        skeletal_mesh_cloth_settings::GlobalMaxLinearVelocityVar,
+        skeletal_mesh_cloth_settings::GlobalMaxLinearAccelerationVar,
+        skeletal_mesh_cloth_settings::GlobalMaxAngularVelocityVar,
+        skeletal_mesh_cloth_settings::GlobalMaxAngularAccelerationVar,
+        skeletal_mesh_cloth_settings::EnvironmentPaddingVar,
+        skeletal_mesh_cloth_settings::EnvironmentThicknessVar,
+        skeletal_mesh_cloth_settings::EnvironmentMaxShapesVar,
+        post_process_default_settings::BloomVar, post_process_default_settings::AmbientOcclusionVar,
+        post_process_default_settings::AutoExposureVar,
+        post_process_default_settings::AutoExposureMethodVar,
+        post_process_default_settings::AutoExposureBiasVar,
+        post_process_default_settings::MotionBlurVar, post_process_default_settings::LensFlareVar,
+        post_process_default_settings::LocalExposureHighlightContrastVar,
+        post_process_default_settings::LocalExposureShadowContrastVar);
 }
 
 } // namespace rocks

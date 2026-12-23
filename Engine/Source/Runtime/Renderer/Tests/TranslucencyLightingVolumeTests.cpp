@@ -818,6 +818,51 @@ TEST(Renderer_TranslucencyLightingVolumeClampSettings) {
     settings.historyWeight = platform::PlatformMath::QuietNaN<float>();
     CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
     CHECK(settings.historyWeight == 0.0f);
+
+    settings.visualizeRadiusScale = -1.0f;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.visualizeRadiusScale == 0.0f);
+    settings.visualizeCascadeIndex = 5;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.visualizeCascadeIndex == 1);
+    settings.visualizeCascadeIndex = -7;
+    CHECK(render::ClampTranslucencyLightingVolumeSettings(settings));
+    CHECK(settings.visualizeCascadeIndex == render::TranslucencyLightingVolumeVisualizeAllCascades);
+    CHECK(!render::ClampTranslucencyLightingVolumeSettings(settings));
+}
+
+// voxel 구 시각화(52.12절 TLV7a): −1은 두 cascade, 0·1은 그 cascade만 그린다. 반지름은 배율 ×
+// (cascade + 1)이고, 구 중심은 볼륨 UV로 바꾸면 그 voxel texel 중심이다.
+TEST(Renderer_TranslucencyLightingVolumeVisualize) {
+    render::TranslucencyLightingVolumeSettings settings;
+    CHECK(render::TranslucencyVolumeVisualizesCascade(settings, 0));
+    CHECK(render::TranslucencyVolumeVisualizesCascade(settings, 1));
+    CHECK(!render::TranslucencyVolumeVisualizesCascade(settings, 2));
+    settings.visualizeCascadeIndex = 0;
+    CHECK(render::TranslucencyVolumeVisualizesCascade(settings, 0));
+    CHECK(!render::TranslucencyVolumeVisualizesCascade(settings, 1));
+    settings.visualizeCascadeIndex = 1;
+    CHECK(!render::TranslucencyVolumeVisualizesCascade(settings, 0));
+    CHECK(render::TranslucencyVolumeVisualizesCascade(settings, 1));
+    CHECK(render::TranslucencyVolumeProbeRadius(settings, 0) == 2.0f);
+    CHECK(render::TranslucencyVolumeProbeRadius(settings, 1) == 4.0f);
+
+    settings.dim = 32;
+    const render::RenderView view = MakeVolumeView(Vec3d(500.0, -40.0, 90.0), 30.0, 320, 180);
+    render::TranslucencyLightingVolumeBounds bounds;
+    render::ComputeTranslucencyLightingVolumeBounds(view, settings, nullptr, bounds);
+    render::TranslucencyLightingVolumeConstants space{};
+    render::FillTranslucencyLightingVolumeConstants(view, bounds, settings, space);
+    const IntVec3 coord(3, 17, 31);
+    for (uint32 cascade = 0; cascade < render::TranslucencyLightingVolumeCascadeCount; ++cascade) {
+        const Vec3d center = render::TranslucencyVolumeProbeCenter(space, cascade, coord);
+        const render::TranslucencyVolumeUvs uvs =
+            render::ComputeTranslucencyVolumeUvs(space, center, Vec3d(0.0, 0.0, 0.0));
+        const Vec3d uv = cascade == 0 ? uvs.inner : uvs.outer;
+        CHECK(math::Abs(uv.x * 32.0 - 3.5) < 1.0e-3);
+        CHECK(math::Abs(uv.y * 32.0 - 17.5) < 1.0e-3);
+        CHECK(math::Abs(uv.z * 32.0 - 31.5) < 1.0e-3);
+    }
 }
 
 // 공간 blur(52.9절 TLV4a): 여덟 trilinear 표본 평균은 축마다 [¼, ½, ¼](clamp) 커널과 같다 — 안쪽

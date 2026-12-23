@@ -2,12 +2,22 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/ViewBloomSettings.h>
+#include <RenderData/ViewColorSettings.h>
+#include <RenderData/ViewDepthOfFieldSettings.h>
+#include <RenderData/ViewDisplayOutput.h>
+#include <RenderData/ViewLensSettings.h>
+#include <RenderData/ViewCustomDepthSettings.h>
+#include <RenderData/ViewPostMaterialSettings.h>
+#include <RenderData/ViewMotionBlurSettings.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
 // — translated world = world − 카메라, view 공간 +X 오른쪽·+Y 위·+Z 전방, reversed-Z).
@@ -104,6 +114,32 @@ struct ViewExposureSettings {
     int32 curveLutSamples = 64;
     float curveLutMinX = -10.0f;
     float curveLutMaxX = 20.0f;
+    // illuminance 노출(Renderer 51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials와 그 아래
+    // ReconstructFromSceneColor·EvaluationPositionBias·LuminanceScale·MinBaseColorLuminance·
+    // UsePrecalculatedIlluminance·DownscaleFactor·Debug, 뜻은
+    // render::ExposureIlluminanceOptions)다.
+    bool ignoreMaterials = false;
+    bool ignoreMaterialsReconstruct = true;
+    float ignoreMaterialsPositionBias = 10.0f;
+    float ignoreMaterialsLuminanceScale = 0.18f;
+    float ignoreMaterialsMinBaseColorLuminance = 0.01f;
+    bool ignoreMaterialsPrecalculated = true;
+    int32 ignoreMaterialsDownscaleFactor = 2;
+    bool ignoreMaterialsDebug = false;
+};
+
+// view에 거는 후처리 머티리얼 하나다(Renderer 51.9.6·51.9.7절). material은 같은 packet까지 추가된
+// PostProcess 영역 머티리얼이다.
+//
+// parameterValues가 비면 머티리얼 자신의 값으로 그린다. 있으면 이 view에서만 그 숫자 값으로
+// 그린다(섞은 인스턴스 값) — 머티리얼의 parameters 표(RenderMaterialDesc)와 같은 순서·길이다.
+// 텍스처는 늘 머티리얼의 것이다.
+//
+// 사용 예(볼륨 없이 게임 코드가 거는 머티리얼):
+//   view.postMaterials = Span<const ViewPostMaterial>(entries, entryCount);   // {id, {}}
+struct ViewPostMaterial {
+    RenderMaterialId material;
+    Span<const Vec4d> parameterValues;
 };
 
 struct ViewDesc {
@@ -133,11 +169,11 @@ struct ViewDesc {
     IntVec2 outputSize;
     // view 출력 대상이다(Renderer 41.6a절 RS14a — UE FSceneViewport의 별도 렌더 타깃). 비어 있지
     // 않으면 후처리 사슬과 단순 요소 합성이 스왑체인·일시 표시 텍스처 대신 이 텍스처
-    // (RendererDisplayFormat 렌더 타깃 — UI 렌더 타깃)의 출력 사각형에 쓰고, 그래프 끝에 셰이더
-    // 읽기 상태로 둔다. outputTargetSize는 그 텍스처 크기(호출자가 안다 — 장치에 desc 조회가
-    // 없다)이고 출력 사각형이 그 안이어야 한다(아니면 view를 버리고 Error). 한 프레임에 같은 대상에
-    // 처음 쓰는 view가 outputClear로 지우고, 뒤 view는 이어 쓴다(분할 viewport). 예(에디터
-    // viewport): view.outputTarget = RenderTextureRef{laneUi.HandleOf(id).slot};
+    // (render::DisplayOutputFormat(displayOutput) 렌더 타깃 — UI 렌더 타깃)의 출력 사각형에 쓰고,
+    // 그래프 끝에 셰이더 읽기 상태로 둔다. outputTargetSize는 그 텍스처 크기(호출자가 안다 — 장치에
+    // desc 조회가 없다)이고 출력 사각형이 그 안이어야 한다(아니면 view를 버리고 Error). 한 프레임에
+    // 같은 대상에 처음 쓰는 view가 outputClear로 지우고, 뒤 view는 이어 쓴다(분할 viewport).
+    // 예(에디터 viewport): view.outputTarget = RenderTextureRef{laneUi.HandleOf(id).slot};
     //                      view.outputTargetSize = IntVec2(width, height);
     RenderTextureRef outputTarget;
     IntVec2 outputTargetSize;
@@ -146,6 +182,10 @@ struct ViewDesc {
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    // 게임 시간 배율과 멈춤을 빼고 잰 프레임 간격(초 — UE RealDeltaTime, motion blur가 흐림 길이를
+    // 맞추는 데 쓴다)과 월드가 멈췄는가(UE bWorldIsPaused)다. 0 이상이고 유한해야 한다.
+    float realDeltaTime = 0.0f;
+    bool worldPaused = false;
     // 호스트가 view마다 늘리는 프레임 번호(UE ViewState 프레임 번호 — 양자화 dither grain, RS6d
     // jitter)다.
     uint32 frameIndex = 0;
@@ -224,6 +264,67 @@ struct ViewDesc {
     // 노출 설정(CVar 값 — 호스트가 render::FillViewExposureSettings로 채운다, 51.4.6절 개정
     // 549)이다.
     ViewExposureSettings exposureSettings;
+    // 피사계 심도(UE show flag DepthOfField — Renderer 51.5.2절 PP2)다. 끄면 post.depthOfField와
+    // 상관없이 그리지 않는다.
+    bool depthOfField = true;
+    // DOF 가시화(UE show flag VisualizeDOF — PP2f)다. 켜면 그 view는 DOF를 그리지 않는다.
+    bool visualizeDepthOfField = false;
+    // 초점 거리부터 이 거리(cm)까지의 배경을 초점이 맞은 것으로 본다(0이면 끔 — UE
+    // View.InFocusDistance). 그보다 먼 배경은 이 거리에서 0으로 시작해 원래 흐림으로 이어지고,
+    // 전경 흐림은 없어진다. LED 벽을 촬영하는 view가 벽까지의 거리를 넣는다.
+    float depthOfFieldInFocusDistance = 0.0f;
+    // DOF 품질·방식(CVar 값 — 호스트가 render::FillViewDepthOfFieldSettings로 채운다)이다.
+    ViewDepthOfFieldSettings depthOfFieldSettings;
+    // 화면이 매 프레임 이어서 갱신되는가(UE FSceneViewFamily::bRealtimeUpdate — Renderer 51.6.2절
+    // PP3)다. 거짓이면 motion blur를 그리지 않는다. 게임 화면과 realtime viewport가 켠다.
+    bool realtimeUpdate = false;
+    // motion blur(UE show flag MotionBlur)다. 끄면 post.motionBlur와 상관없이 그리지 않는다.
+    bool motionBlur = true;
+    // motion blur 가시화(UE show flag VisualizeMotionBlur — PP3d)다. 켜면 그 view는 motion blur를
+    // 그리지 않는다.
+    bool visualizeMotionBlur = false;
+    // 이전 프레임 재투영 가시화(UE show flag VisualizeReprojection — PP3e)다.
+    bool visualizeReprojection = false;
+    // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
+    // 카메라 몫을 뺀다.
+    bool cameraMotionBlur = true;
+    // motion blur 품질·방식(CVar 값 — 호스트가 render::FillViewMotionBlurSettings로 채운다)이다.
+    ViewMotionBlurSettings motionBlurSettings;
+    // custom depth(CVar 값 — 호스트가 render::FillViewCustomDepthSettings로 채운다, Renderer
+    // 51.9.5절 PP6b)다.
+    ViewCustomDepthSettings customDepthSettings;
+    // 후처리 머티리얼(Renderer 51.9.6절 PP6c — UE FSceneView::FinalPostProcessSettings의
+    // blendable)이다. 한 자리 안에서는 priority 오름차순(같으면 이 순서)으로 그린다. 그릴 수 없는
+    // 것은 한 번 알리고 뺀다. packet arena다(RenderSceneConnection::BuildFrame은 view를 채우는
+    // 쪽이 준 목록을 arena에 복사한다).
+    Span<const ViewPostMaterial> postMaterials;
+    // 후처리 머티리얼 설정(CVar 값 — 호스트가 render::FillViewPostMaterialSettings로 채운다)이다.
+    ViewPostMaterialSettings postMaterialSettings;
+    // 렌즈·필름 효과(UE show flag Vignette·SceneColorFringe·Grain·LensFlares·LensDistortion —
+    // Renderer 51.7.2절 PP4)다. 끄면 post의 세기와 상관없이 그 효과가 없다.
+    bool vignette = true;
+    bool sceneColorFringe = true;
+    bool filmGrain = true;
+    bool lensFlares = true;
+    bool lensDistortion = true;
+    // 렌즈·필름 품질과 왜곡(CVar 값 — 호스트가 render::FillViewLensSettings로 채운다)이다.
+    ViewLensSettings lensSettings;
+    // convolution bloom 품질(CVar 값 — 호스트가 render::FillViewBloomSettings로 채운다, Renderer
+    // 51.8.11절 PP5c)이다.
+    ViewBloomSettings bloomSettings;
+    // 색 보정(UE show flag ColorGrading — Renderer 51.8.2절 PP5a)이다. 끄면 post.color와 film* 값
+    // 대신 기본값을 쓴다.
+    bool colorGrading = true;
+    // 톤 매핑 LUT 설정(CVar 값 — 호스트가 render::FillViewColorSettings로 채운다)과 화면 fade다.
+    ViewColorSettings colorSettings;
+    ViewFade fade;
+    // 화면 값의 종류다(HDR 화면·감마·선형 — PP5d1). 호스트가 render::FillViewDisplayOutput으로
+    // 채운다. outputTarget의 형식은 호출자가 render::DisplayOutputFormat에 맞춘다. 스왑체인의
+    // 형식이 다르면 그 view를 버리고 Error를 남긴다.
+    ViewDisplayOutput displayOutput;
+    // 색 보정 가시화(UE show flag VisualizeColorGrading — PP5b)다. 화면 구석에 색 분포 그림 셋을
+    // 겹치고 편집·디버그 요소 합성과 선택 외곽선을 그리지 않는다.
+    bool visualizeColorGrading = false;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
@@ -250,6 +351,11 @@ struct ViewDesc {
     // r.SeparateTranslucency, 기본 켬). 거짓이면 모든 반투명을 한 묶음으로 장면색에 그린다(28.4.1절
     // 분리도 하지 않는다). 호스트가 설정 render.translucency.separate를 준다.
     bool translucencySeparate = true;
+    // DOF view에서 AfterDOF 반투명을 DOF 앞에 그려 배경과 함께 흐리는 문턱이다(Docs/Design/Renderer
+    // 51.5.9절 PP2d — UE r.Translucency.AutoBeforeDOF, 기본 0.5). 물체 중심의 view 깊이가 초점 거리
+    // ÷ clamp(1 − 값, 0.01, 1)보다 멀면 옮긴다. 음수는 끔, 유한해야 한다(ValidateViewDesc).
+    // 호스트가 설정 render.translucency.auto_before_depth_of_field를 준다.
+    float translucencyAutoBeforeDepthOfField = 0.5f;
     // 출력 알파를 뒤집는가다(Docs/Design/Renderer 46.4절 HO1 — UE show flag AlphaInvert, 기본 끔).
     // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때만 뜻이 있고, 후처리 사슬의 마지막 단이
     // a = 1 − a를 쓴다.

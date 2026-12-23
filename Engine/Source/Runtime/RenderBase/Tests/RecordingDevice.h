@@ -23,6 +23,8 @@ public:
     enum class Op : uint8 {
         CreateSwapChain,
         ResizeSwapChain,
+        // value는 SwapChainColorSpace 번호다. 거부된 호출과 같은 값은 넣지 않는다.
+        SetSwapChainColorSpace,
         CreateBuffer,
         CreateTexture,
         CreatePipeline,
@@ -294,6 +296,28 @@ public:
         return failedResizes_;
     }
 
+    // QuerySwapChainDisplay가 돌려줄 화면과, 창이 HDR 색 공간을 받는지를 정한다. 처음에는 SDR
+    // 화면이고 받지 않는다. display.hdr과 acceptsHdr이 다르면 화면은 HDR인데 스왑체인이 거절하는
+    // 경우다.
+    void SetDisplay(const graphics::SwapChainDisplay& display, bool acceptsHdr) noexcept {
+        display_ = display;
+        acceptsHdr_ = acceptsHdr;
+    }
+
+    // None이 아니면 QuerySwapChainDisplay가 이 오류로 실패한다(창이 화면 밖이면 NotFound).
+    void SetDisplayQueryError(ErrorCode error) noexcept {
+        displayQueryError_ = error;
+    }
+
+    // QuerySwapChainDisplay를 부른 횟수다(실패 포함).
+    uint64 DisplayQueries() const noexcept {
+        return displayQueries_;
+    }
+
+    // 스왑체인의 색 공간이다. stale handle은 Srgb다.
+    graphics::SwapChainColorSpace
+    SwapChainColorSpaceOf(graphics::SwapChainHandle swapChain) const noexcept;
+
     // false면 timestamp·clock calibration을 지원하지 않는 장치로 공개한다(GLES 확장 없음과 같은
     // "없음" 공개 시험). 기본은 true다. 장치를 쓰기 전에 부른다.
     void SetTimestampsSupported(bool supported) noexcept {
@@ -335,6 +359,10 @@ public:
     CreateSwapChain(const graphics::SwapChainDesc& desc) noexcept override;
     Result<void> ResizeSwapChain(graphics::SwapChainHandle swapChain, uint32 width,
                                  uint32 height) noexcept override;
+    Result<void> SetSwapChainColorSpace(graphics::SwapChainHandle swapChain,
+                                        graphics::SwapChainColorSpace colorSpace) noexcept override;
+    Result<graphics::SwapChainDisplay>
+    QuerySwapChainDisplay(graphics::SwapChainHandle swapChain) noexcept override;
     Result<graphics::BufferHandle> CreateBuffer(const graphics::BufferDesc& desc,
                                                 Span<const uint8> initial) noexcept override;
     Result<graphics::TextureSubresources>
@@ -662,6 +690,9 @@ private:
         graphics::SubresourceStates<graphics::ResourceAccess> states;
         // attachment subresource 계산용 차원이다(3D는 mip 하나가 subresource 하나).
         graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+        // 원 텍스처의 mip 0 크기다.
+        uint32 width = 0;
+        uint32 height = 0;
         bool view = false;
         SlotHandle source;
         graphics::ResolvedSubresourceRange range;
@@ -852,8 +883,17 @@ private:
     uint32 stencilReference_ = 0;
     // 묶인 파이프라인이다(stale·null이면 SetDrawConstants가 거부한다).
     graphics::PipelineHandle boundPipeline_;
-    // 스왑체인마다 그리는 중인 프레임이 있으면 1이다(SwapChainPassDesc 규칙).
-    SlotArray<uint8> swapChains_;
+    struct SwapChainState {
+        // 그리는 중인 프레임이 있다(SwapChainPassDesc 규칙).
+        bool frameOpen = false;
+        graphics::SwapChainColorSpace colorSpace = graphics::SwapChainColorSpace::Srgb;
+    };
+
+    SlotArray<SwapChainState> swapChains_;
+    graphics::SwapChainDisplay display_;
+    bool acceptsHdr_ = false;
+    ErrorCode displayQueryError_ = ErrorCode::None;
+    uint64 displayQueries_ = 0;
     // 장치 셰이더(단계)다. shaderGate_가 지킨다.
     platform::Mutex shaderGate_;
     SlotArray<uint8> shaders_;

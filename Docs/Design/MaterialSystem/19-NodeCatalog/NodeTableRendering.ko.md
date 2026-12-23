@@ -73,7 +73,7 @@
 |---|---|---|---|---|---|
 | `UMaterialExpressionEyeAdaptation` | `Material.EyeAdaptation` | 구현 | MS2b | `post` |  |
 | `UMaterialExpressionEyeAdaptationInverse` | `Material.EyeAdaptationInverse` | 구현 | MS2b | `post` |  |
-| `UMaterialExpressionDepthOfFieldFunction` | `Material.DepthOfFieldFunction` | 구현 | MS2b | `post` |  |
+| `UMaterialExpressionDepthOfFieldFunction` | `Material.DepthOfFieldFunction` | 구현 | MS2b | `view` |  |
 | `UMaterialExpressionPostVolumeUserFlagTest` | `Material.PostProcessVolumeFlagTest` | 구현 | MS2b | `post` |  |
 
 ### 19.6.18 distance field(3)

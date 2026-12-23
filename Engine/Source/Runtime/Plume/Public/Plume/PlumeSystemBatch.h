@@ -5,6 +5,7 @@
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Plume/ParticleSet.h>
@@ -20,6 +21,7 @@
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeSystemSimSettings.h>
+#include <Plume/PlumeTimeSource.h>
 #include <PlumeVm/PlumeVmProgram.h>
 
 namespace rocks {
@@ -66,8 +68,13 @@ public:
     // 인스턴스를 만들어 활성한다(UE Init → Reset(ReInit) — 8.17.4절: PendingSpawn, 다음 Tick에
     // 생성). stream은 호스트 난수다(8.16.4절 — 이미터 InstanceSeed를 slot 차례로, 그다음 인스턴스
     // 시드). 인스턴스가 기억해 다시 활성할 때도 쓰므로 인스턴스보다 오래 살아야 한다. 모든 이미터가
-    // Disabled면 곧바로 Complete이고 묶음 밖(None)이다. 오류: 묶음 Disabled WrongContext, User
-    // 기본값 크기가 타입과 다름 InvalidArgument, OutOfMemory(모두 인스턴스를 만들지 않는다).
+    // Disabled면 곧바로 Complete이고 묶음 밖(None)이다. 인스턴스 설정의 처음 변환·User 값·warmup
+    // override는 활성 전에 둔다(PUD153). 쓸 warmup이 있으면 활성 안에서 warmup하므로 돌아올 때
+    // Running·나이 0·tick 수 0이다(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절).
+    // 오류: 묶음 Disabled·solo 묶음 WrongContext, 호스트 없는 묶음에 쓸 warmup이 있음
+    // WrongContext, 인스턴스 설정(User 이름·형식·크기, warmup 수 −1 미만·간격 비유한, 변환
+    // 비유한)이 틀림 InvalidArgument, User 기본값 크기가 타입과 다름 InvalidArgument,
+    // OutOfMemory, warmup 옮기기 오류(모두 인스턴스를 만들지 않는다).
     Result<PlumeSystemInstance*> AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                                              RandomStream& stream) noexcept;
 
@@ -78,26 +85,37 @@ public:
     AddInstance(const PlumeInstanceSimSettings& instanceSettings) noexcept;
 
     // 인스턴스를 지운다(Running이면 데이터셋 행을 마지막 행과 바꿔 지운다). 알리지 않고, 대기 중인
-    // 알림도 빠진다. 완료 알림 안에서 부르면 객체 소멸은 알림이 끝난 뒤다(포인터는 곧바로 무효로
-    // 본다). 행 지우기가 실패하면 묶음 Disabled(경고 한 번 — 다른 인스턴스는 마무리·알림)이고
-    // 인스턴스는 그래도 지운다(8.17.8절). 오류: 이 묶음 것이 아님·이미 지움 NotFound.
+    // 알림도 빠진다. 완료 알림·묶음 프레임 도중·전진 중에 부르면 객체 소멸은 그 끝 뒤다(포인터는
+    // 곧바로 무효로 본다). solo 인스턴스는 instance->Batch()로 지운다(home은 NotFound). 행 지우기가
+    // 실패하면 묶음 Disabled(경고 한 번 — 다른 인스턴스는 마무리·알림)이고 인스턴스는 그래도
+    // 지운다(8.17.8절). 오류: 이 묶음 것이 아님·이미 지움 NotFound.
     Result<void> RemoveInstance(PlumeSystemInstance* instance) noexcept;
 
-    // 프레임 하나를 돈다. 완료 처리는 앞 행부터 보고, 끝난 행 자리로 마지막 행을 옮겨 같은 번호로
-    // 다시 본다(인스턴스의 행 번호가 바뀐다). 실제 상태가 Complete·Disabled이거나 이미터가 모두
+    // 프레임 하나를 돈다(UE Tick_GameThread — Docs/Design/Plume/08-Simulation/
+    // 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2절). 고정 틱 시스템은 budget(지난 남은 시간 + dt)을
+    // 고정 간격 step으로 나눠(상한 maxTickSubsteps) 돌고, 아니면 step 하나다(최대 dt로 clamp). step
+    // 마다 완료 처리는 앞 행부터 보고, 끝난 행 자리로 마지막 행을 옮겨 같은 번호로 다시
+    // 본다(인스턴스의 행 번호가 바뀐다). 실제 상태가 Complete·Disabled이거나 이미터가 모두
     // Complete·Disabled인 인스턴스가 끝난다(실제·요청 Complete, 이미터 강제 완료, 묶음 밖).
-    // 상태를 다 바꾼 뒤 완료 알림을 생긴 차례로 부른다(8.17.6절).
-    // 오류: deltaTime·worldDeltaTime이 음수·NaN·무한 InvalidArgument(아무것도 바꾸지 않는다), 완료
-    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음) WrongContext. 실행 실패는 오류가
-    // 아니라 묶음 Disabled로 알린다.
+    // step마다 상태를 다 바꾼 뒤 완료 알림을 생긴 차례로 부른다(8.17.6절).
+    //   PlumeBatchTickArgs args;
+    //   args.deltaTime = args.worldDeltaTime = 1.0f / 60.0f;
+    //   (void)batch->Tick(args);
+    // 오류: args가 PlumeBatchTickArgsValid를 어김 InvalidArgument(아무것도 바꾸지 않는다), 완료
+    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음)·solo 묶음(호스트 ManualTick으로
+    // 돈다) WrongContext. 실행 실패는 오류가 아니라 묶음 Disabled로 알린다.
     Result<void> Tick(const PlumeBatchTickArgs& args) noexcept;
 
     // 실행 실패로 묶음이 꺼졌는가(그 뒤 Tick은 아무것도 하지 않고 AddInstance는 WrongContext다.
     // 다시 켜는 길은 없다 — 새 묶음을 만든다).
     bool IsDisabled() const noexcept;
 
-    // 이 묶음이 돈 프레임 수다(인스턴스가 있어 시스템 스크립트를 돈 프레임 — 시스템 VM seed).
+    // 이 묶음이 돈 step 수다(인스턴스가 있어 시스템 스크립트를 돈 step — 시스템 VM seed. 고정 틱
+    // substep마다 1, solo 묶음은 0부터 — 8.20.2절).
     uint32 TickCount() const noexcept;
+
+    // solo 묶음인가(PlumeSimulationHost::SetSolo·전진이 만든 인스턴스 하나짜리 쌍 — 8.20.3절).
+    bool IsSolo() const noexcept;
 
     // Running 인스턴스(데이터셋 행 차례)와 PendingSpawn 수다. Running(row)의 전제: row <
     // RunningCount()(행 번호는 완료 처리·RemoveInstance가 바꾼다 — Tick이나 RemoveInstance 뒤에
@@ -124,6 +142,9 @@ public:
     // 만들 때 받은 컴파일 결과다(settings.compiled — 묶음보다 오래 산다).
     const PlumeCompiledSystemData& Compiled() const noexcept;
 
+    // 고정 틱 간격이다(settings.fixedTick — 없으면 프레임 dt로 돈다, 8.20.2절).
+    const Optional<float>& FixedTick() const noexcept;
+
 private:
     friend class PlumeSimulationHost;
     friend class PlumeSystemInstance;
@@ -132,8 +153,13 @@ private:
     Result<void> InitializeUsers(PlumeSystemInstance& instance) noexcept;
     Result<void> BuildEmitters(PlumeSystemInstance& instance) noexcept;
     Result<void> ActivateInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
-    // ActivateInstance의 상태 부분이다(알림을 돌리지 않는다 — tick 안 tile 재설정이 쓴다).
+    // ActivateInstance의 상태 부분이다(이 묶음 알림은 돌리지 않는다 — warmup은 solo 묶음 알림을
+    // 돌린다). 쓸 warmup이 있으면 solo 묶음을 먼저
+    // 만들고 재설정 뒤 내부 전진으로 warmup한다(8.20.3절 — 처리기가 인스턴스를 지우면 돌아온 뒤
+    // instance는 없을 수 있다).
     Result<void> ResetInstance(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
+    // warmup 없는 재설정 본체다(8.17.4절 1–7단계 — tile 재설정은 판정 패스 뒤 warmup을 따로 한다).
+    Result<void> ResetInstanceCore(PlumeSystemInstance& instance, PlumeResetMode mode) noexcept;
     void DeactivateInstance(PlumeSystemInstance& instance, bool immediate) noexcept;
     void RequestInstanceState(PlumeSystemInstance& instance, PlumeExecutionState state) noexcept;
     Result<void> PauseInstance(PlumeSystemInstance& instance, bool paused) noexcept;
@@ -155,9 +181,14 @@ private:
                     PlumeSystemInstanceState next = PlumeSystemInstanceState::None) noexcept;
     // 묶음 목록에서 뺀다(None으로). 행 지우기가 실패하면 묶음 Disabled로 두고 거짓이다.
     bool LeaveLists(PlumeSystemInstance& instance) noexcept;
+    // 한 프레임이다(TickFrameBody를 TickFrame 깊이로 감싼다 — 깊이 동안 이 묶음의 Tick은 거절,
+    // 알림·소멸은 TickStep 끝으로 미룬다, 8.20.3절).
     void TickFrame(const PlumeBatchTickArgs& args) noexcept;
+    void TickFrameBody(const PlumeBatchTickArgs& args) noexcept;
+    // 인스턴스 하나의 이번 프레임 값을 모은다. stamp는 이 프레임 표지다(tile 재설정 warmup 뒤 아직
+    // 모으지 않은 인스턴스를 가린다).
     Result<void> GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
-                             int32 runningBefore) noexcept;
+                             int32 runningBefore, uint32 stamp) noexcept;
     // 공간 값(PlumeSystemBatchSpace.cpp — Docs/Design/Plume/08-Simulation/
     // 08.19-Pu5eSpaceAndBounds.ko.md). 모으기의 소유자 부분(첫 모으기 tile 포함, 8.19.2절).
     // 오류는 ShiftTile 오류다(묶음 Disabled로 둔다).
@@ -168,7 +199,8 @@ private:
     // 입자 position 열, tile ← newTile). 읽기 참조가 있는 버퍼는 먼저 새 버퍼로 바꾼다.
     // 오류: ParticleSet::MakeCurrentWritable 오류(이때는 아무것도 옮기지 않는다).
     Result<void> ShiftTile(PlumeSystemInstance& instance, const Vec3& newTile) noexcept;
-    // Running 인스턴스의 tile 판정 패스와 그 뒤 재설정(8.19.3절).
+    // Running 인스턴스의 tile 판정 패스와 그 뒤 재설정·warmup(8.19.3절, 8.20.3절 — warmup으로
+    // Running이 된 인스턴스는 TickFrame이 이어서 모은다).
     void RecacheTiles(const PlumeBatchTickArgs& args) noexcept;
     // 인스턴스 tick 끝 시스템 경계(8.19.4절).
     void UpdateSystemBounds(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args) noexcept;
@@ -195,6 +227,49 @@ private:
     // 없앤다.
     void DispatchNotifications() noexcept;
     void Disable(StringView reason, ErrorCode error) noexcept;
+    // 시스템 프로그램·입력 계획·매개변수 열·데이터셋·uniform을 compiled_에서 만든다(Initialize와
+    // CreateSolo가 같이 쓴다).
+    Result<void> InitializeSystemScripts() noexcept;
+
+    // 묶음 시간(PlumeSystemBatchTime.cpp — 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2절). step
+    // 하나의 엔진 dt·시스템 dt·번호·수·비율이다(UE FNiagaraTickInfo).
+    struct TickStepInfo {
+        float engineDeltaTime = 0.0f;
+        float systemDeltaTime = 0.0f;
+        int32 number = 0;
+        int32 count = 1;
+        float fraction = 1.0f;
+    };
+    // 검사 없는 Tick 본체다(UE Tick_GameThread — 고정 틱 budget·step). Tick·호스트 ManualTick·
+    // warmup이 부른다(warmup은 알림 안·다른 묶음 TickFrame 안에서도 — 8.20.3절).
+    void TickInternal(const PlumeBatchTickArgs& args) noexcept;
+    // UE MultiTick_GameThread 본체다(전제: ticks > 0, deltaPerTick > 0). 끝까지 못 돌았으면 참이다.
+    bool MultiTickInternal(const PlumeBatchTickArgs& args, int32 ticks, float deltaPerTick,
+                           float maxSimTime, const PlumeTimeSource& timeSource) noexcept;
+    // UE Tick_GameThread_Internal: 빈 묶음·건너뛰기·최대 dt clamp 뒤 TickFrame과 알림이다.
+    void TickStep(const PlumeBatchTickArgs& args, const TickStepInfo& step) noexcept;
+    // 최대 dt가 있는가(limitDeltaTime ∧ enabled 컴파일 이미터가 하나라도 있음 — UE MaxDeltaTime).
+    bool HasMaxDeltaTime(const PlumeBatchTickArgs& args) const noexcept;
+
+    // solo·옮기기·warmup(PlumeSystemBatchSolo.cpp — 8.20.3절). home 상태를 복사한 solo 쌍을
+    // 만든다(이미터 스크립트는 빌려 쓴다 — home보다 오래 살 수 없다).
+    static Result<UniquePtr<PlumeSystemBatch>> CreateSolo(PlumeSystemBatch& home) noexcept;
+    // instance를 지금 묶음(instance.batch_)에서 이 묶음으로 옮긴다(UE TransferInstance — 상태
+    // 다섯). 오류: 행 붙이기·지우기·목록 늘리기 실패(아무것도 바꾸지 않는다 — 붙인 행은 되돌린다).
+    Result<void> TransferInstance(PlumeSystemInstance& instance) noexcept;
+    // 이미터 index의 입자 스크립트다(solo는 home 것 — Active로 시작하지 않는 이미터는 nullptr).
+    const PlumeEmitterScripts* EmitterScripts(usize index) const noexcept;
+    // instance가 활성할 때 쓸 warmup이다(인스턴스 override −1이면 시스템 값). 돌 warmup이 있으면
+    // 참이다(수 > 0 ∧ 간격 > 1e-8 — UE ActivateInternal 조건).
+    bool ResolveWarmup(const PlumeSystemInstance& instance, int32& ticks,
+                       float& deltaTime) const noexcept;
+    // AddInstance의 처음 변환·User 값을 인스턴스에 둔다(PUD153). 오류: InvalidArgument.
+    static Result<void> ApplyInstanceSettings(PlumeSystemInstance& instance,
+                                              const PlumeInstanceSimSettings& settings) noexcept;
+    // 붙잡기가 풀린 뒤 지운 인스턴스(removed_)를 없앤다(알림·전진 중이면 아무것도 하지 않는다).
+    void DestroyRemovedInstances() noexcept;
+    // 알림 대기열 끝에 넣는다(이미 있으면 그대로).
+    void QueueNotification(PlumeSystemInstance& instance) noexcept;
 
     const PlumeCompiledSystemData* compiled_ = nullptr;
     bool determinism_ = false;
@@ -236,12 +311,30 @@ private:
     WorkerScheduler* scheduler_ = nullptr;
     // 호스트 난수 stream이다(호스트가 만든 묶음 — 호스트가 묶음보다 오래 산다).
     RandomStream* hostRandom_ = nullptr;
-    // 이 묶음을 가진 호스트다(호스트가 만든 묶음 — 호스트 Tick 중 다른 묶음의 Tick을 막는다).
-    const PlumeSimulationHost* host_ = nullptr;
+    // 이 묶음을 가진 호스트다(호스트가 만든 묶음 — 호스트 Tick 중 다른 묶음의 Tick을 막고, solo·
+    // warmup을 만든다).
+    PlumeSimulationHost* host_ = nullptr;
     PlumeSystemInstance* notifyHead_ = nullptr; // 알림 대기열(인스턴스를 잇는 이중 연결 목록)
     PlumeSystemInstance* notifyTail_ = nullptr;
     bool dispatching_ = false;
     usize removedCount_ = 0; // 알림 중 지워 소멸을 미룬 인스턴스 수
+    // 묶음 시간(8.20.2절): 고정 틱 간격, 고정 틱 누적(UE FixedDeltaTickAge — 지우지 않는다),
+    // enabled 컴파일 이미터 있음(최대 dt), 지금 step 값(모으기가 Engine.System 시간 단계 값으로
+    // 쓴다).
+    Optional<float> fixedTick_;
+    float fixedTickAge_ = 0.0f;
+    bool hasEnabledEmitter_ = false;
+    TickStepInfo step_;
+    // warmup 시스템 값(8.20.3절).
+    int32 warmupTickCount_ = 0;
+    float warmupTickDelta_ = 0.0f;
+    // solo 묶음의 home이다(없으면 home 묶음).
+    PlumeSystemBatch* home_ = nullptr;
+    // 호스트 ManualTick·MultiTick·전진이 이 묶음을 쥐고 있는 깊이다(RemoveSystem·Tick이 거절한다).
+    int32 advancing_ = 0;
+    // TickFrame 깊이와 프레임 표지다(8.20.3절 — 깊이 동안 Tick 거절, 알림·소멸은 미룬다).
+    int32 frameDepth_ = 0;
+    uint32 frameStamp_ = 0;
 };
 
 } // namespace rocks

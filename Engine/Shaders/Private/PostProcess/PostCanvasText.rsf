@@ -61,7 +61,7 @@ float4 PostCanvasTextPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
         color = lerp(color, fontColor, glyph * lineAlpha);
     }
 
-    const float3 written = PostCanvasText.area.w != 0 ? SrgbToLinear(saturate(color)) : color;
+    const float3 written = PostCanvasText.area.w != 0 ? SrgbToLinearExtended(color) : color;
     float alpha = 1.0;
     if (PostCanvasText.alpha.x != 0) {
         alpha = PostCanvasText.alpha.y != 0 ? 1.0 - input.a : input.a;

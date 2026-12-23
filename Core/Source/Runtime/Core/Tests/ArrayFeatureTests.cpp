@@ -19,28 +19,34 @@ struct Value {
         ++live;
         ++constructed;
     }
+
     explicit Value(int number) noexcept : value(number) {
         ++live;
         ++constructed;
     }
+
     Value(const Value& other) noexcept : value(other.value) {
         ++live;
         ++constructed;
     }
+
     Value(Value&& other) noexcept : value(other.value) {
         other.value = -1;
         ++live;
         ++constructed;
     }
+
     Value& operator=(const Value&) = delete;
     Value& operator=(Value&&) = delete;
     ~Value() noexcept {
         --live;
         ++destroyed;
     }
+
     bool operator==(const Value& other) const noexcept {
         return value == other.value;
     }
+
     static void ResetCounts() noexcept {
         live = 0;
         constructed = 0;
@@ -52,12 +58,14 @@ struct MoveOnly {
     int value;
     explicit MoveOnly(int number) noexcept : value(number) {
     }
+
     MoveOnly(const MoveOnly&) = delete;
     MoveOnly& operator=(const MoveOnly&) = delete;
     MoveOnly& operator=(MoveOnly&&) = delete;
     MoveOnly(MoveOnly&& other) noexcept : value(other.value) {
         other.value = -1;
     }
+
     ~MoveOnly() noexcept = default;
 };
 
@@ -89,6 +97,7 @@ TEST(ArrayInsertAliasedValuesWithAndWithoutGrowth) {
               values[3].value == 20 && values[4].value == 30);
         CHECK(Value::live == static_cast<int>(values.Size()));
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(allocator.Stats().liveAllocations == 0);
 }
@@ -116,6 +125,7 @@ TEST(ArrayInsertFailureLeavesAliasedMoveSourceAndCapacity) {
         REQUIRE(values.TryInsert(Move(values[0]), 1));
         CHECK(values[0].value == -1 && values[1].value == 5 && values[2].value == 8);
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(backing.Stats().liveAllocations == 0);
 }
@@ -148,9 +158,11 @@ TEST(ArrayAppendSelfAndBorrowedPartialRanges) {
         for (usize i = 0; i < 5; ++i) {
             CHECK(values[i].value == values[i + 5].value);
         }
+
         CHECK(!values.TryAppend(Move(values)));
         CHECK(values.Size() == 10);
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(backing.Stats().liveAllocations == 0);
 }
@@ -179,6 +191,7 @@ TEST(ArrayMoveAppendPreservesBothArraysOnFailure) {
         CHECK(destination.Size() == 3);
         CHECK(destination[0].value == 3 && destination[1].value == 7 && destination[2].value == 9);
     }
+
     CHECK(backing.Stats().liveAllocations == 0);
 }
 
@@ -241,6 +254,7 @@ TEST(ArrayResizeShrinkRemovePopAndFindContracts) {
         auto overflow = values.TryResize(MaxSize);
         CHECK(!overflow && overflow.Error() == ErrorCode::Overflow);
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(backing.Stats().liveAllocations == 0);
 }
@@ -254,15 +268,18 @@ TEST(ArrayRemoveAtSwapEveryRangeMatchesIndependentModel) {
                 for (usize i = 0; i < size; ++i) {
                     REQUIRE(values.TryPushBack(static_cast<int32>(i)));
                 }
+
                 int32 expected[16]{};
                 for (usize i = 0; i < size; ++i) {
                     expected[i] = static_cast<int32>(i);
                 }
+
                 const usize trailing = size - first - count;
                 const usize moved = trailing < count ? trailing : count;
                 for (usize i = 0; i < moved; ++i) {
                     expected[first + i] = static_cast<int32>(size - moved + i);
                 }
+
                 REQUIRE(values.TryRemoveAtSwap(first, count));
                 CHECK(values.Size() == size - count);
                 for (usize i = 0; i < values.Size(); ++i) {
@@ -271,6 +288,7 @@ TEST(ArrayRemoveAtSwapEveryRangeMatchesIndependentModel) {
             }
         }
     }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
@@ -285,6 +303,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
         if (count >= 96) {
             op = 2;
         }
+
         if (op == 0) {
             const int32 value = static_cast<int32>(Next(random) % 10000);
             REQUIRE(actual.TryPushBack(value));
@@ -296,6 +315,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = count; i > position; --i) {
                 expected[i] = expected[i - 1];
             }
+
             expected[position] = value;
             ++count;
         } else if (op == 2 && count != 0) {
@@ -305,6 +325,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = position; i + remove < count; ++i) {
                 expected[i] = expected[i + remove];
             }
+
             count -= remove;
         } else if (op == 3 && count != 0) {
             const usize position = Next(random) % count;
@@ -314,6 +335,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = 0; i < moved; ++i) {
                 expected[position + i] = expected[count - moved + i];
             }
+
             REQUIRE(actual.TryRemoveAtSwap(position, remove));
             count -= remove;
         } else if (op == 4) {
@@ -322,8 +344,10 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = count; i < newCount; ++i) {
                 expected[i] = 0;
             }
+
             count = newCount;
         }
+
         CHECK(actual.Size() == count);
         for (usize i = 0; i < count; ++i) {
             CHECK(actual[i] == expected[i]);
@@ -388,6 +412,23 @@ TEST(ArrayAppendUninitializedGrowsWithoutConstructing) {
         values.Clear();
         CHECK(values.IsEmpty() && values.Capacity() == grownCapacity);
     }
+
     CHECK(backing.Stats().liveAllocations == 0);
+}
+
+// 같음은 길이와 원소만 본다.
+TEST(ArrayEqualityComparesElements) {
+    SystemAllocator allocator;
+    Array<uint32> left(allocator);
+    Array<uint32> right(allocator);
+    CHECK(left == right);
+    REQUIRE(left.TryPushBack(1u));
+    CHECK(left != right);
+    REQUIRE(right.TryReserve(16));
+    REQUIRE(right.TryPushBack(1u));
+    CHECK(left == right);
+    REQUIRE(left.TryPushBack(2u));
+    REQUIRE(right.TryPushBack(3u));
+    CHECK(left != right);
 }
 } // namespace array_feature_tests_file

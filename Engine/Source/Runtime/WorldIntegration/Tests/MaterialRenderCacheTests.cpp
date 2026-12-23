@@ -42,6 +42,8 @@ constexpr uint64 ProfileB = 0x52;
 constexpr uint64 RootMaterial = 0x61;
 constexpr uint64 BrokenMaterial = 0x62;
 constexpr uint64 OverrideInstance = 0x63;
+constexpr uint64 PostMaterial = 0x64;
+constexpr uint64 PostInstance = 0x65;
 // SVT 시험의 에셋이다(같은 순서 규칙).
 constexpr uint64 VolumeA = 0x71;
 constexpr uint64 VolumeB = 0x72;
@@ -185,6 +187,52 @@ struct MaterialCacheRig {
                            .IsOk();
             });
         return linked && Publish(id, Move(package.Value()), instance);
+    }
+
+    // PostProcess 영역 머티리얼(파라미터 하나 — 값 base)과, 값·자리·priority·사용자 텍스처 이름을
+    // 바꾼 그 인스턴스 패키지다.
+    bool AddPostMaterials(double base, float own) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto heat = names.TryIntern("Heat");
+        auto cold = names.TryIntern("Cold");
+        auto package = NewPackage(registry, access, FixedId(PostMaterial), PackageKind::Cooked);
+        auto instancePackage =
+            NewPackage(registry, access, FixedId(PostInstance), PackageKind::Cooked);
+        if (!heat || !cold || !package || !instancePackage) {
+            return false;
+        }
+
+        const Guid parameterId{0x4d5243504f5354ull, 1};
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), instancePackage.Value().Handle(), "");
+        const bool filled =
+            WithBorrow<Material>(registry, material,
+                                 [&](Material& value) {
+                                     value.traits.domain = MaterialDomain::PostProcess;
+                                     value.traits.postProcess.location =
+                                         material::BlendableLocation::SceneColorBeforeBloom;
+                                     material::MaterialParameterInfo parameter(allocator);
+                                     parameter.key.parameterId = parameterId;
+                                     parameter.defaults[0] = base;
+                                     return value.parameters.TryPushBack(Move(parameter)).IsOk();
+                                 }) &&
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                material::ScalarParameterOverride scalar(allocator);
+                scalar.key.parameterId = parameterId;
+                scalar.value = own;
+                value.traitOverrides.blendableLocation =
+                    material::BlendableLocation::SceneColorAfterDepthOfField;
+                value.traitOverrides.blendablePriority = 7;
+                return value.scalarOverrides.TryPushBack(Move(scalar)).IsOk() &&
+                       value.userSceneTextureOverrides.TryPushBack({heat.Value(), cold.Value()})
+                           .IsOk() &&
+                       registry.SetReference(access, instance, value.parent, material).IsOk();
+            });
+        return filled && Publish(PostMaterial, Move(package.Value()), material) &&
+               Publish(PostInstance, Move(instancePackage.Value()), instance);
     }
 
     // 프레임 없는 SVT 패키지다(머티리얼 캐시는 에셋 id만 본다).
@@ -456,6 +504,53 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(rig.materials->Release(FixedId(RootMaterial)));
     CHECK(rig.materials->Release(FixedId(OverrideInstance)));
     CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
+}
+
+// PostProcess 영역 머티리얼은 사슬로 푼 후처리 속성과 이름 바꾸기, 섞기에 쓸 기반 값을
+// 준다(Renderer 51.9.7절 PP6d). 다른 영역은 비어 있다.
+TEST(WorldIntegration_MaterialRenderCachePostProcess) {
+    constexpr double Base = 0.25;
+    constexpr float Own = 3.0f;
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddProfile(ProfileA, DistanceA));
+    REQUIRE(rig.AddProfile(ProfileB, DistanceB));
+    const uint64 slots[2] = {ProfileA, ProfileB};
+    REQUIRE(rig.AddMaterial(RootMaterial, slots));
+    REQUIRE(rig.AddPostMaterials(Base, Own));
+    REQUIRE(rig.Start());
+
+    const uint64 ids[] = {RootMaterial, PostMaterial, PostInstance};
+    MaterialRenderInfo infos[3];
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(rig.materials->Acquire(FixedId(ids[index])));
+        REQUIRE(rig.Run(FixedId(ids[index]), infos[index]));
+        REQUIRE(infos[index].state == MaterialRenderState::Ready && infos[index].desc != nullptr);
+    }
+
+    CHECK(infos[0].desc->postProcess == nullptr && infos[0].baseValues.IsEmpty());
+    const MaterialRenderInfo& post = infos[1];
+    REQUIRE(post.desc->postProcess != nullptr);
+    CHECK(post.desc->postProcess->location == material::BlendableLocation::SceneColorBeforeBloom);
+    CHECK(post.desc->userSceneTextureOverrides.IsEmpty());
+    CHECK(!post.desc->sceneColorTextureName.IsNone());
+    CHECK(!post.isInstance && post.rootMaterial == FixedId(PostMaterial));
+    REQUIRE(post.baseValues.Size() == 1 && post.baseValues[0].x == Base);
+
+    const MaterialRenderInfo& instance = infos[2];
+    REQUIRE(instance.desc->postProcess != nullptr);
+    CHECK(instance.desc->postProcess->location ==
+              material::BlendableLocation::SceneColorAfterDepthOfField &&
+          instance.desc->postProcess->priority == 7);
+    REQUIRE(instance.desc->userSceneTextureOverrides.Size() == 1);
+    CHECK(!instance.desc->userSceneTextureOverrides[0].value.IsNone());
+    CHECK(instance.isInstance && instance.rootMaterial == FixedId(PostMaterial));
+    REQUIRE(instance.desc->parameters.Size() == 1 && instance.baseValues.Size() == 1);
+    CHECK(instance.desc->parameters[0].defaults[0] == static_cast<double>(Own));
+    CHECK(instance.baseValues[0].x == Base);
+    for (const uint64 id : ids) {
+        CHECK(rig.materials->Release(FixedId(id)));
+    }
 }
 
 // SVT 머티리얼은 SVT를 기다리지 않고 Ready가 되며 정보에 SVT 표 칸마다 에셋 id가 실린다. desc는

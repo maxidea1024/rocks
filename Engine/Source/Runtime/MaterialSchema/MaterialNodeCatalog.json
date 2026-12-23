@@ -2615,7 +2615,7 @@
       "status": "Implemented",
       "stage": "MS2b",
       "category": "PostProcess",
-      "supply": "post",
+      "supply": "view",
       "source": "",
       "prerequisite": "",
       "propertyPrerequisites": []

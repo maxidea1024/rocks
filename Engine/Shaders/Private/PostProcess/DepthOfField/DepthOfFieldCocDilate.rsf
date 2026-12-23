@@ -1,0 +1,129 @@
+// CoC 타일 값을 이웃으로 넓히는 CS다(엔진 셰이더 타입 DepthOfFieldCocDilateCompute — Docs/Design/Renderer 51.5.5절 PP2a1,
+// UE DOFCocTileDilate.usf). 큰 흐림 원은 옆 타일의 픽셀까지 덮으므로, 타일마다 자기를 덮을 수 있는 가장 큰 반경과 그
+// 반경 안에서 만나는 가장 작은 반경을 구한다. 방식(DEPTH_OF_FIELD_DILATE_MODE):
+//   0 한 pass가 모두 구한다
+//   1 전경 최소·배경 최대만 넓힌다(나머지는 0)
+//   2 1의 최종 결과를 받아 나머지 넷을 넓힌다
+// 표본은 고리(ring) k = 1..반경의 정사각 둘레 타일이고 간격은 multiplier다. CoC → 타일 거리 배율은 gather 커널 중심의
+// 무작위 이동 오차를 포함한다. 표본 거리 식은 간격을 두 번 곱한다(UE와 같다 — 보수 거리가 커지는 쪽이다).
+// root 상수는 DepthOfFieldCocDilateRoot(C++ DepthOfFieldCocDilateConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldCocDilateParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldCocDilateConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+#define DOF_DILATE_MAX_RADIUS 3
+
+// 타일 하나다: 전경 최소·최대, 배경 최대·최소·교차 최소·보수 거리(flatten 출력의 채널 순서)다.
+struct DepthOfFieldTile {
+    float2 foreground;
+    float4 background;
+};
+
+DepthOfFieldTile LoadDepthOfFieldTile(int2 tile) {
+    DepthOfFieldTile result;
+    result.foreground = dofTileForeground.Load(int3(tile, 0)).xy;
+    result.background = dofTileBackground.Load(int3(tile, 0));
+    return result;
+}
+
+// ring 고리의 index번째(0 .. 4 × ring − 1) 자리다. 둘레의 반이고 나머지 반은 부호를 바꾼 자리다.
+int2 DepthOfFieldRingOffset(int ring, int index) {
+    int2 offset = int2(-ring, ring - (index - ring * 3));
+    if (index < ring) {
+        offset = int2(ring, index);
+    } else if (index < ring * 3) {
+        offset = int2(ring - (index - ring), ring);
+    }
+
+    return offset;
+}
+
+// 고리 하나의 타일들을 모은다. 사각형 밖 타일은 뺀다.
+DepthOfFieldTile GatherDepthOfFieldRing(int2 center, int ring, int multiplier, int2 tileCount, float distanceToCoc) {
+    DepthOfFieldTile bucket;
+    bucket.foreground = float2(0.0, -DepthOfFieldUnreachable);
+    bucket.background =
+        float4(0.0, DepthOfFieldUnreachable, DepthOfFieldUnreachable, DepthOfFieldUnreachable);
+    for (int index = 0; index < ring * 8; ++index) {
+        const int pair = index >> 1;
+        const int2 offset = DepthOfFieldRingOffset(ring, pair) * ((index & 1) == 0 ? multiplier : -multiplier);
+        const int2 at = center + offset;
+        if (all(at >= int2(0, 0)) && all(at < tileCount)) {
+            const float2 gap =
+                max(float(multiplier * DepthOfFieldTileSide) * abs(float2(offset)) - float(DepthOfFieldTileSide), 0.0);
+            const float closest = length(gap) * distanceToCoc;
+            const DepthOfFieldTile neighbor = LoadDepthOfFieldTile(at);
+            bucket.foreground = float2(min(bucket.foreground.x, neighbor.foreground.x),
+                                       max(bucket.foreground.y, neighbor.foreground.y));
+            bucket.background = float4(max(bucket.background.x, neighbor.background.x),
+                                       min(bucket.background.y, neighbor.background.y),
+                                       min(bucket.background.z, neighbor.background.z + closest),
+                                       min(bucket.background.w, neighbor.background.w + closest));
+        }
+    }
+
+    return bucket;
+}
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldCocDilateCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 tileCount = DepthOfFieldCocDilateRoot.dilateTiles.xy;
+    const int radius = DepthOfFieldCocDilateRoot.dilateTiles.z;
+    const int multiplier = DepthOfFieldCocDilateRoot.dilateTiles.w;
+    const float cocToDistance = DepthOfFieldCocDilateRoot.dilateScale.x;
+    const float distanceToCoc = DepthOfFieldCocDilateRoot.dilateScale.y;
+    const int2 tile = int2(id.xy);
+    if (all(tile < tileCount)) {
+        DepthOfFieldTile buckets[DOF_DILATE_MAX_RADIUS];
+        float bucketDistance[DOF_DILATE_MAX_RADIUS];
+        [unroll] for (int first = 0; first < DOF_DILATE_MAX_RADIUS; ++first) {
+            // 쓰지 않는 고리는 이웃이 없는 bucket이라 아래 min·max를 바꾸지 않는다.
+            buckets[first].foreground = float2(0.0, -DepthOfFieldUnreachable);
+            buckets[first].background =
+                float4(0.0, DepthOfFieldUnreachable, DepthOfFieldUnreachable, DepthOfFieldUnreachable);
+            bucketDistance[first] = float(multiplier * (first + 1) * DepthOfFieldTileSide - DepthOfFieldTileSide);
+            if (first < radius) {
+                buckets[first] = GatherDepthOfFieldRing(tile, first + 1, multiplier, tileCount, distanceToCoc);
+            }
+        }
+
+        DepthOfFieldTile result = LoadDepthOfFieldTile(tile);
+#if DEPTH_OF_FIELD_DILATE_MODE == 2
+        result.foreground.x = dofMinMaxForeground.Load(int3(tile, 0)).x;
+        result.background.x = dofMinMaxBackground.Load(int3(tile, 0)).x;
+#else
+        // 이 타일에 닿는 고리의 가장 큰 반경을 고른다.
+        [unroll] for (int largest = 0; largest < DOF_DILATE_MAX_RADIUS; ++largest) {
+            if (-buckets[largest].foreground.x * cocToDistance > bucketDistance[largest]) {
+                result.foreground.x = min(result.foreground.x, buckets[largest].foreground.x);
+            }
+
+            if (buckets[largest].background.x * cocToDistance > bucketDistance[largest]) {
+                result.background.x = max(result.background.x, buckets[largest].background.x);
+            }
+        }
+#endif
+
+#if DEPTH_OF_FIELD_DILATE_MODE == 1
+        result.foreground.y = 0.0;
+        result.background.yzw = float3(0.0, 0.0, 0.0);
+#else
+        // 정한 가장 큰 반경이 닿는 고리에서 가장 작은 반경을 고른다. 보수 거리는 모든 고리다.
+        [unroll] for (int smallest = 0; smallest < DOF_DILATE_MAX_RADIUS; ++smallest) {
+            if (-result.foreground.x * cocToDistance > bucketDistance[smallest]) {
+                result.foreground.y = max(result.foreground.y, buckets[smallest].foreground.y);
+            }
+
+            if (result.background.x * cocToDistance > bucketDistance[smallest]) {
+                result.background.yz = min(result.background.yz, buckets[smallest].background.yz);
+            }
+
+            result.background.w = min(result.background.w, buckets[smallest].background.w);
+        }
+#endif
+
+        dofTileForegroundTarget[tile] = float4(result.foreground, 0.0, 0.0);
+        dofTileBackgroundTarget[tile] = result.background;
+    }
+}

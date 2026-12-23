@@ -1,0 +1,41 @@
+// 반투명 조명 볼륨의 보이는 voxel 수 CS다(엔진 셰이더 타입 TranslucencyVolumeFrustumCullCompute —
+// Docs/Design/Renderer 52.12절 TLV7b2, UE FrustumCullVoxelsCS). voxel 상자가 frustum 평면 다섯 안쪽과 겹치면 그
+// cascade의 수(uint 원소 0 inner·1 outer — C++ graph clear가 0으로 둔다)를 올린다.
+//
+// root 상수 TranslucencyVolumeFrustumCullRoot(C++ TranslucencyVolumeFrustumCullConstants):
+//   - cullPlane0–4: translated world 평면(n, d) — n·P + d가 투영 반 크기보다 크면 밖,
+//   - cullMinInner·cullMinOuter: (cascade translated min, voxel 크기 cm),
+//   - cullControl: (Dim, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeFrustumCullConstants.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeFrustumCullParameters.rsh"
+
+bool FrustumCullInside(float4 plane, float3 center, float extent) {
+    return dot(plane, float4(center, 1.0)) <= dot(float3(extent, extent, extent), abs(plane.xyz));
+}
+
+bool FrustumCullVoxel(float4 volumeMin, uint3 coord) {
+    const float3 center = volumeMin.xyz + (float3(coord) + 0.5) * volumeMin.w;
+    const float extent = volumeMin.w * 0.5;
+    return FrustumCullInside(TranslucencyVolumeFrustumCullRoot.cullPlane0, center, extent) &&
+           FrustumCullInside(TranslucencyVolumeFrustumCullRoot.cullPlane1, center, extent) &&
+           FrustumCullInside(TranslucencyVolumeFrustumCullRoot.cullPlane2, center, extent) &&
+           FrustumCullInside(TranslucencyVolumeFrustumCullRoot.cullPlane3, center, extent) &&
+           FrustumCullInside(TranslucencyVolumeFrustumCullRoot.cullPlane4, center, extent);
+}
+
+[numthreads(4, 4, 4)]
+void TranslucencyVolumeFrustumCullCompute(uint3 coord : SV_DispatchThreadID) {
+    if (any(coord >= TranslucencyVolumeFrustumCullRoot.cullControl.xxx)) {
+        return;
+    }
+
+    uint previous;
+    if (FrustumCullVoxel(TranslucencyVolumeFrustumCullRoot.cullMinInner, coord)) {
+        cullVisibleCounts.InterlockedAdd(0u, 1u, previous);
+    }
+
+    if (FrustumCullVoxel(TranslucencyVolumeFrustumCullRoot.cullMinOuter, coord)) {
+        cullVisibleCounts.InterlockedAdd(4u, 1u, previous);
+    }
+}

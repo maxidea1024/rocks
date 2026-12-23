@@ -58,7 +58,7 @@
   - **CPU 참조**: 같은 추적·적용을 readback 깊이·GBuffer로 한다(경계 표지 — 시작 깊이 정확 비교·허용 경계·texel 경계).
 - **반투명 contact shadow(RS10f).** UE `MATERIAL_CONTACT_SHADOWS`(반투명 머티리얼 `bContactShadows` — Deferred 렌더러의 반투명 forward 조명에서 0.2 × 화면 배율)를 머티리얼 traits 칸으로 옮긴다. 세부(UE MaterialShared.cpp:2886, ForwardLightingCommon.ush:8, DeferredLightingCommon.ush:183–185, LightData.ush:570–640·730–760):
   - **번역**: traits `contactShadows`(이미 있는 칸 — 편집 Translucency) ∧ 반투명 blend(UE IsTranslucentBlendMode)면 번역이 `MATERIAL_CONTACT_SHADOWS 1`을 정의한다(그 밖은 정의하지 않고 엔진 셰이더 기본 0 — 다른 머티리얼 원문·쿠킹 키는 그대로).
-  - **view 표지**: 반투명 pass 셰이더는 Forward+·Deferred view가 같이 쓰므로 UE `!FORWARD_SHADING`을 View 상수 새 칸 `deferredShading`(Deferred view 1)으로 가른다. Forward+ view의 반투명은 contact가 없다(UE).
+  - **view 표지**: 반투명 pass 셰이더는 Forward+·Deferred view가 같이 쓰므로 UE `!FORWARD_SHADING`을 View 상수 `viewFlags`의 `ViewFlagDeferred` bit(개정 611 전에는 새 칸 `deferredShading`)으로 가른다. Forward+ view의 반투명은 contact가 없다(UE).
   - **셰이더**: 반투명 pass(`TranslucentPass.rsf`)가 `MATERIAL_CONTACT_SHADOWS`면 `DIRECT_LIGHTING_CONTACT_SHADOWS`와 머티리얼 규칙 `DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS`를 켜고 장면 공급 자원(`sceneDepth`·`sceneGBufferA`·`sceneGBufferB` — Deferred view의 불투명 깊이·GBuffer)을 contact 자원으로 쓴다. 머티리얼 규칙은 모든 광원(평가 대상 표지·동적 그림자·광원 길이와 무관 — UE forward 경로는 광원별 pass 구분이 없다)에 길이 0.2 × 화면 배율(Eye 0.5보다 뒤 — UE 순서)이고, 추적 시작 깊이는 반투명 픽셀 뒤 불투명 깊이다(UE LookupDeviceZ). 직교 판정은 `CONTACT_SHADOW_ORTHOGRAPHIC()`로 받는다.
   - **세기(UE와 다름 — 결정)**: UE 5.8 forward 광원 데이터 변환(ConvertToDeferredLight)은 `(FDeferredLightData)0`에서 시작하고 contact 세기를 채우지 않아 시전·비시전 세기가 0이다 — 반투명 `bContactShadows`는 추적만 하고 화면에 효과가 없다. Rocks 광원 데이터는 칸 9에 세기를 실으므로 Deferred 조명과 같은 광원 세기를 쓴다(설정의 의도 — UE 결과와 다르다는 것을 주의로 둔다).
   - **CPU 참조**: `ComputeContactShadowReference`에 머티리얼 규칙 표지와 픽셀 위치 입력(반투명 표면 — 깊이에서 다시 만들지 않는다)을 더한다.
@@ -78,7 +78,7 @@
 | RS10d3 | 시간 AA가 아닌 view의 장면 색 history 추출(Forward SSR 추적 색) |
 | RS10e1 | contact shadow 자료(광원 컴포넌트·렌더 desc 세기 칸, GPU 광원 데이터 열째 float4·평가 대상, per-object 비트·GBuffer A.a, 설정) — 셰이더 평가 없음 |
 | RS10e2 | Deferred 조명 PS 평가(길이·추적·적용·모델별), CPU 참조, 장면 T |
-| RS10f | 반투명 머티리얼 contact shadow(번역 정의, View `deferredShading`, 반투명 pass 셰이더, CPU 참조 머티리얼 규칙·위치 입력, 장면 T 반투명 판) |
+| RS10f | 반투명 머티리얼 contact shadow(번역 정의, View `ViewFlagDeferred`, 반투명 pass 셰이더, CPU 참조 머티리얼 규칙·위치 입력, 장면 T 반투명 판) |
 
 ### 34.4 완료 기준
 
@@ -169,7 +169,7 @@
 **RS10f(2026-12-13, 개정 293).**
 
 - **번역·traits**: 번역이 traits `contactShadows` ∧ 반투명 blend면 `MATERIAL_CONTACT_SHADOWS 1`을 정의하고(`MaterialTranslation::contactShadows`) 셰이더 traits 버전 10에 칸(48번 byte)을 더했다 — 렌더러가 반투명 pass에 장면 깊이·GBuffer를 묶을지 정한다(장면 공급은 읽는 머티리얼이 있을 때만 실제 자원을 묶고 아니면 1×1 대체 — 34.2절에 없던 사실, 첫 확인에서 GPU가 추적하지 못했다). 다른 머티리얼은 원문이 같지만 traits 버전이 올라 모든 머티리얼을 다시 쿠킹한다.
-- **View**: `ViewConstants::deferredShading`(Deferred view 1).
+- **View**: `viewFlags`의 `ViewFlagDeferred` bit(개정 611 전에는 칸 `deferredShading`).
 - **셰이더**: `TranslucentPass.rsf`가 `MATERIAL_CONTACT_SHADOWS`면 contact 자원을 장면 공급 이름으로 정의하고 `ContactShadows.rsh`가 머티리얼 규칙(Forward+ view는 0, 평가 대상 무시, 0.2 × 화면 배율 — Eye 뒤)을 갖는다. 직교 판정은 `CONTACT_SHADOW_ORTHOGRAPHIC()`(Deferred 조명은 `DeferredIsOrthographicView`, 반투명은 `MaterialPassIsOrthographicView`).
 - **CPU 참조**: `ContactShadowReferenceInputs::positions`(반투명 표면 — 비면 깊이에서 다시 만든다)·`materialRule`.
 - **장면 T 반투명 판**: 시험 머티리얼 `M_TranslucentContact`·`M_TranslucentContactOff`(DefaultLit Additive, base 0.6, opacity 0.5 — `asset-import`로 만든 TestContent 에셋). 반투명 판들은 따로 꾸몄다: 바닥 둘·뒤 벽·그림자 맵 없는 선반 위에 카메라를 보는 세로 판(장면 T 기본 directional은 먼 쪽이라 카메라 쪽 면이 어둡고, 바닥 위 가로 판은 화면에서 38픽셀뿐이었다), directional은 카메라 쪽 위(−0.5, 0.2, 0.84). 판은 배경·광원 끈 배경·끈 머티리얼·광원 끈 + 끈 머티리얼·켬 머티리얼 다섯이고 장면 T 모든 판에서 point 배율 0이다.

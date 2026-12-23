@@ -15,12 +15,29 @@
 #include "RenderLaneSelfTest.h"
 #include "RenderUtilitySelfTest.h"
 #include "InstanceCullingSelfTest.h"
+#include "LensDistortionSelfTest.h"
 #include "LightGridSelfTest.h"
 #include "TranslucencyLightingVolumeSelfTest.h"
 #include "AmbientCubemapSelfTest.h"
+#include "DepthOfFieldGatherSelfTest.h"
+#include "DepthOfFieldRecombineSelfTest.h"
+#include "DepthOfFieldScatterSelfTest.h"
+#include "DepthOfFieldSelfTest.h"
+#include "DepthOfFieldTemporalSelfTest.h"
+#include "DisplayOutputSelfTest.h"
+#include "HdrCompositeSelfTest.h"
+#include "ExposureIlluminanceSelfTest.h"
+#include "MotionBlurSelfTest.h"
+#include "PostChainMotionBlurSelfTest.h"
 #include "PostChainSelfTest.h"
+#include "ColorScopeSelfTest.h"
+#include "ConvolutionBloomSelfTest.h"
+#include "PostColorSelfTest.h"
+#include "PostLensFlareSelfTest.h"
+#include "PostLensSelfTest.h"
 #include "SkyLightSelfTest.h"
 #include "TemporalAASelfTest.h"
+#include "SparseVolumeTextureSelfTest.h"
 #include "SubsurfaceScatterSelfTest.h"
 #include "MsaaResolveSelfTest.h"
 #include "MaterialSceneSelfTest.h"
@@ -37,6 +54,7 @@
 #include "SliceAttachmentSelfTest.h"
 #include "StorageTargetSelfTest.h"
 #include "PixelStorageSelfTest.h"
+#include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
 #include "TextureViewSelfTest.h"
@@ -61,6 +79,7 @@
 #include "SampleRenderer.h"
 #include "SandboxShaders.h"
 #include "SelfTestEnvironment.h"
+#include "VisualizeMotionSelfTest.h"
 #include <stdio.h>
 #include <Platform/Memory.h>
 
@@ -608,12 +627,30 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     if (rendererOnly) {
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
+        failures += RunSparseVolumeTextureChecks(name, device, result.triangle.GetAllocator());
         // TLV5b 표지 pass가 기대는 PS storage image 쓰기(52.11절 TLV5b1)다.
         failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
         failures +=
             RunTranslucencyLightingVolumeChecks(name, device, result.triangle.GetAllocator());
         failures += RunAmbientCubemapChecks(name, device, result.triangle.GetAllocator());
+        failures += RunExposureIlluminanceChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDepthOfFieldChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDepthOfFieldTemporalChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDepthOfFieldGatherChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDepthOfFieldScatterChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDepthOfFieldRecombineChecks(name, device, result.triangle.GetAllocator());
+        failures += RunMotionBlurChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPostChainMotionBlurChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVisualizeMotionChecks(name, device, result.triangle.GetAllocator());
         failures += RunPostChainChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPostColorChecks(name, device, result.triangle.GetAllocator());
+        failures += RunDisplayOutputChecks(name, device, result.triangle.GetAllocator());
+        failures += RunHdrCompositeChecks(name, device, result.triangle.GetAllocator());
+        failures += RunConvolutionBloomChecks(name, device, result.triangle.GetAllocator());
+        failures += RunColorScopeChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPostLensChecks(name, device, result.triangle.GetAllocator());
+        failures += RunPostLensFlareChecks(name, device, result.triangle.GetAllocator());
+        failures += RunLensDistortionChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunMsaaResolveChecks(name, device, result.triangle.GetAllocator());
@@ -909,6 +946,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunRenderGraphChecks(name, device, renderer, result.triangle.GetAllocator());
     // 스왑체인 공유: 한 그래프의 스왑체인 pass 둘이 백버퍼 하나에 그리고 present는 하나다.
     failures += RunSwapChainShareChecks(name, device, result.triangle.GetAllocator());
+    // 스왑체인 색 공간(Renderer 51.8.16절): sRGB·HDR10·scRGB 백버퍼의 값과 화면 조회.
+    failures += RunSwapChainColorSpaceChecks(name, device, result.triangle.GetAllocator());
     // 렌더 쪽 compute(GX3·GX4 compute 연결): 파이프라인 캐시·그래프 버퍼 view·직접·간접 dispatch.
     failures += RunComputeChecks(name, device, result.triangle.GetAllocator());
     // 상수 버퍼 묶기(GX6, RenderBase 9.11절): handle 두 수명·기록 명령·갱신 순서·D3D12 root 예산.

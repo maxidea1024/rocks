@@ -26,14 +26,45 @@ TEST(TranslucencyComposition_BucketFollowsPass) {
           TranslucencyBucket::Standard);
 }
 
-// AfterMotionBlur는 1표본 TAA view만 후처리 TAA 뒤에서 합성한다.
+// 초점보다 충분히 먼 AfterDOF 반투명은 DOF 앞(Standard)에 그린다(51.5.9절 PP2d — UE
+// r.Translucency.AutoBeforeDOF).
+TEST(TranslucencyComposition_AutoBeforeDepthOfField) {
+    using material::TranslucencyPass;
+    using render::TranslucencyBucket;
+    CHECK(render::TranslucencyDepthOfFieldBoundary(true, 200.0f, 0.5f) == 400.0f);
+    CHECK(render::TranslucencyDepthOfFieldBoundary(true, 200.0f, 0.0f) == 200.0f);
+    // 비율은 0.99에서 멈춘다.
+    const float farthest = render::TranslucencyDepthOfFieldBoundary(true, 200.0f, 5.0f);
+    CHECK(farthest > 19999.0f && farthest < 20001.0f);
+    CHECK(render::TranslucencyDepthOfFieldBoundary(true, 200.0f, -1.0f) == 0.0f);
+    CHECK(render::TranslucencyDepthOfFieldBoundary(false, 200.0f, 0.5f) == 0.0f);
+
+    const auto bucketOf = [](TranslucencyPass pass, float distance, float boundary) noexcept {
+        return render::TranslucencyBucketOf(pass, true, distance, boundary);
+    };
+    CHECK(bucketOf(TranslucencyPass::AfterDepthOfField, 401.0f, 400.0f) ==
+          TranslucencyBucket::Standard);
+    CHECK(bucketOf(TranslucencyPass::AfterDepthOfField, 400.0f, 400.0f) ==
+          TranslucencyBucket::AfterDepthOfField);
+    CHECK(bucketOf(TranslucencyPass::AfterDepthOfField, 1000.0f, 0.0f) ==
+          TranslucencyBucket::AfterDepthOfField);
+    CHECK(bucketOf(TranslucencyPass::AfterMotionBlur, 1000.0f, 400.0f) ==
+          TranslucencyBucket::AfterMotionBlur);
+    CHECK(bucketOf(TranslucencyPass::BeforeDepthOfField, 100.0f, 400.0f) ==
+          TranslucencyBucket::Standard);
+}
+
+// AfterMotionBlur는 1표본이고 TAA나 motion blur가 있는 view만 후처리에서 합성한다.
 TEST(TranslucencyComposition_AfterMotionBlurPlacement) {
     using render::AntiAliasingMethod;
-    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::TemporalAA));
-    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::None));
-    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::Fxaa));
-    CHECK(!render::AfterMotionBlurComposedInPost(2, AntiAliasingMethod::TemporalAA));
-    CHECK(!render::AfterMotionBlurComposedInPost(4, AntiAliasingMethod::TemporalAA));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::TemporalAA, false));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::TemporalAA, true));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::None, true));
+    CHECK(render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::Fxaa, true));
+    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::None, false));
+    CHECK(!render::AfterMotionBlurComposedInPost(1, AntiAliasingMethod::Fxaa, false));
+    CHECK(!render::AfterMotionBlurComposedInPost(2, AntiAliasingMethod::TemporalAA, true));
+    CHECK(!render::AfterMotionBlurComposedInPost(4, AntiAliasingMethod::TemporalAA, false));
 }
 
 // ThinTranslucent 블렌드(Renderer 32.12절 RS9d2 — UE

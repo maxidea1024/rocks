@@ -28,7 +28,9 @@ enum class UiShader {
     BlurResample,
     BlurUpsample,
     Glass,
-    PresentCopy
+    PresentCopy,
+    ColorVision,
+    HdrComposite
 };
 
 // 그리기별 상수 byte 수다(UiElements.rsf UiDrawConstants·UiBackdropBlur.rsf UiBlurConstants·
@@ -36,6 +38,10 @@ enum class UiShader {
 constexpr uint32 UiDrawConstantBytes = 16;
 constexpr uint32 UiBlurConstantBytes = 64;
 constexpr uint32 UiBlurPassConstantBytes = 64;
+// UiColorVision.rsf UiColorVisionConstants다(행렬 세 행과 옵션).
+constexpr uint32 UiColorVisionConstantBytes = 64;
+// UiHdrComposite.rsf UiHdrCompositeConstants다(행렬 세 행, 옵션, 층 유무).
+constexpr uint32 UiHdrCompositeConstantBytes = 80;
 // UiGlass.rsf UiGlassConstants다(GlassShading.h GlassShaderConstants).
 constexpr uint32 UiGlassConstantBytes = 112;
 // UiLines.rsf UiLineConstants(화면·params)다.
@@ -83,9 +89,10 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                                 graphics::PixelFormat format, UiShader shader,
                                                 const UiPipelineStencil& stencil = {}) noexcept {
     // 흐림 합성은 위치·위젯 안 위치(색 칸)만 읽고, 사슬 pass는 정점 버퍼가 없다(전체화면 삼각형).
-    // 복사도 전체화면 삼각형이다.
+    // 복사·색각·층 합성도 전체화면 삼각형이다.
     const bool chain = shader == UiShader::BlurResample || shader == UiShader::BlurUpsample ||
-                       shader == UiShader::PresentCopy;
+                       shader == UiShader::PresentCopy || shader == UiShader::ColorVision ||
+                       shader == UiShader::HdrComposite;
     const bool textured =
         shader != UiShader::Solid && shader != UiShader::Blur && shader != UiShader::Glass;
     const graphics::VertexAttribute attributes[] = {
@@ -102,12 +109,14 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     }
 
     // 복사 셰이더는 그리기별 상수를 읽지 않는다.
-    desc.drawConstantBytes = shader == UiShader::PresentCopy  ? 0
-                             : chain                          ? UiBlurPassConstantBytes
-                             : shader == UiShader::Blur       ? UiBlurConstantBytes
-                             : shader == UiShader::Glass      ? UiGlassConstantBytes
-                             : shader == UiShader::RoundedBox ? UiRoundedBoxConstantBytes
-                             : shader == UiShader::Line       ? UiLineConstantBytes
+    desc.drawConstantBytes = shader == UiShader::PresentCopy    ? 0
+                             : shader == UiShader::ColorVision  ? UiColorVisionConstantBytes
+                             : shader == UiShader::HdrComposite ? UiHdrCompositeConstantBytes
+                             : chain                            ? UiBlurPassConstantBytes
+                             : shader == UiShader::Blur         ? UiBlurConstantBytes
+                             : shader == UiShader::Glass        ? UiGlassConstantBytes
+                             : shader == UiShader::RoundedBox   ? UiRoundedBoxConstantBytes
+                             : shader == UiShader::Line         ? UiLineConstantBytes
                              : shader == UiShader::SdfText || shader == UiShader::MsdfText
                                  ? UiDistanceFieldConstantBytes
                                  : UiDrawConstantBytes;
@@ -170,6 +179,12 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     case UiShader::PresentCopy:
         return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
                                 render::CopyTexturePixelType, desc);
+    case UiShader::ColorVision:
+        return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
+                                UiColorVisionPixelType, desc);
+    case UiShader::HdrComposite:
+        return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
+                                UiHdrCompositePixelType, desc);
     }
 
     return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
@@ -287,6 +302,20 @@ DrawBatchRenderer::CreatePresentCopyPipeline(graphics::Device& device, render::S
                                              graphics::PixelFormat format,
                                              const UiPipelineStencil& stencil) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::PresentCopy, stencil);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateColorVisionPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                             graphics::PixelFormat format,
+                                             const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::ColorVision, stencil);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateHdrCompositePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                              graphics::PixelFormat format,
+                                              const UiPipelineStencil& stencil) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::HdrComposite, stencil);
 }
 
 void DrawBatchRenderer::ApplyStencil(const UiPipelineStencil& stencil,

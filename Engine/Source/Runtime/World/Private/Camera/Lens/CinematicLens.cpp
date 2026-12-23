@@ -176,36 +176,36 @@ double CinematicLens::DesiredFocusDistance(const CinematicLensSetup& setup,
 void CinematicLens::UpdateLensView(const CinematicLensSetup& setup, CinematicFocusState& state,
                                    double deltaSeconds, const Vec3d& viewLocation,
                                    const Vec3d& forward, const Transform* trackedActor,
-                                   CameraLensView& out) noexcept {
+                                   PostProcessSettings& out) noexcept {
     const CameraFocusMethod method = setup.focus.focusMethod;
     if (setup.exposureMethod == CameraExposureMethod::DoNotOverride &&
         method == CameraFocusMethod::DoNotOverride) {
-        out.overrideFstop = false;
+        out.overrideDepthOfFieldFstop = false;
     } else {
-        out.overrideFstop = true;
-        out.fstop = setup.aperture;
+        out.overrideDepthOfFieldFstop = true;
+        out.depthOfFieldFstop = static_cast<float>(setup.aperture);
     }
 
     if (method == CameraFocusMethod::DoNotOverride) {
-        out.overrideMinFstop = false;
-        out.overrideBladeCount = false;
-        out.overrideFocalDistance = false;
-        out.overrideSensorWidth = false;
-        out.overrideSqueezeFactor = false;
+        out.overrideDepthOfFieldMinFstop = false;
+        out.overrideDepthOfFieldBladeCount = false;
+        out.overrideDepthOfFieldFocalDistance = false;
+        out.overrideDepthOfFieldSensorWidth = false;
+        out.overrideDepthOfFieldSqueezeFactor = false;
         return;
     }
 
     if (method == CameraFocusMethod::Disable) {
         // 장면 후처리의 DOF를 끈다(초점 거리 0).
-        out.overrideFocalDistance = true;
-        out.focalDistance = 0.0;
+        out.overrideDepthOfFieldFocalDistance = true;
+        out.depthOfFieldFocalDistance = 0.0f;
         return;
     }
 
-    out.overrideMinFstop = true;
-    out.minFstop = setup.lens.minFStop;
-    out.overrideBladeCount = true;
-    out.bladeCount = setup.lens.diaphragmBladeCount;
+    out.overrideDepthOfFieldMinFstop = true;
+    out.depthOfFieldMinFstop = static_cast<float>(setup.lens.minFStop);
+    out.overrideDepthOfFieldBladeCount = true;
+    out.depthOfFieldBladeCount = setup.lens.diaphragmBladeCount;
 
     double distance = math::Max(DesiredFocusDistance(setup, viewLocation, forward, trackedActor),
                                 MinimumFocusDistance(setup.lens));
@@ -216,15 +216,15 @@ void CinematicLens::UpdateLensView(const CinematicLensSetup& setup, CinematicFoc
 
     state.currentFocusDistance = distance;
     state.lastFocusDistance = distance;
-    out.overrideFocalDistance = true;
-    out.focalDistance = distance;
+    out.overrideDepthOfFieldFocalDistance = true;
+    out.depthOfFieldFocalDistance = static_cast<float>(distance);
     // overscan이 없어 배율은 1이다(37.7절 24항).
-    out.overrideSensorWidth = true;
-    out.sensorWidth = setup.filmback.sensorWidth;
-    out.overrideSqueezeFactor = true;
-    out.squeezeFactor = setup.lens.squeezeFactor;
-    out.overrideAspectRatioScalar = true;
-    out.aspectRatioScalar = 1.0;
+    out.overrideDepthOfFieldSensorWidth = true;
+    out.depthOfFieldSensorWidth = static_cast<float>(setup.filmback.sensorWidth);
+    out.overrideDepthOfFieldSqueezeFactor = true;
+    out.depthOfFieldSqueezeFactor = static_cast<float>(setup.lens.squeezeFactor);
+    out.overrideDepthOfFieldAspectRatioScalar = true;
+    out.depthOfFieldAspectRatioScalar = 1.0f;
 }
 
 } // namespace rocks

@@ -34,6 +34,20 @@ enum class TranslucencyBucket : uint8 {
 ROCKS_RENDERER_API TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
                                                            bool separateAllowed) noexcept;
 
+// DOF view에서 AfterDOF 반투명을 DOF 앞에 그리기 시작하는 view 깊이(cm)다(51.5.9절 PP2d — UE
+// AutoBeforeDOFTranslucencyBoundary): focalDistance ÷ clamp(1 − autoBefore, 0.01, 1). DOF를 넣지
+// 않거나 autoBefore가 음수면 0(옮기지 않는다)이다.
+//
+// 예: 초점 200 cm, autoBefore 0.5 → 400 cm보다 먼 AfterDOF 반투명은 배경과 함께 흐려진다.
+ROCKS_RENDERER_API float TranslucencyDepthOfFieldBoundary(bool depthOfField, float focalDistance,
+                                                          float autoBefore) noexcept;
+
+// 위 판정에 DOF 경계를 더한다: boundary가 0보다 크고 viewDistance(물체 중심의 view 깊이)가 그보다
+// 멀면 AfterDOF가 Standard로 바뀐다. 다른 묶음은 그대로다(UE ShouldDraw — BasePassRendering.cpp).
+ROCKS_RENDERER_API TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
+                                                           bool separateAllowed, float viewDistance,
+                                                           float boundary) noexcept;
+
 // ThinTranslucent 블렌드 방식이다(Renderer 32.12절 RS9d2 — UE IsDualBlendingEnabled).
 enum class ThinTranslucentBlend : uint8 {
     // ThinTranslucent가 아니다(머티리얼 블렌드 모드의 블렌드).
@@ -53,8 +67,9 @@ enum class TranslucentBlendPass : uint8 {
     Separated = 1,
     // StandardModulate·AfterDOFModulate 투과 — dual은 색 (Zero, Src1Color)·α 그대로.
     Modulate = 2,
-    // 반투명 holdout 누적(46.7절 HO4 — UE TPT_TranslucencyHoldout): 모든 블렌드 모드·ThinTranslucent가
-    // 색 (One, SrcAlpha)·α (Zero, SrcAlpha)다(rgb 배경 가시도, α 경로 투과 — UE와 달리 Additive도).
+    // 반투명 holdout 누적(46.7절 HO4 — UE TPT_TranslucencyHoldout): 모든 블렌드
+    // 모드·ThinTranslucent가 색 (One, SrcAlpha)·α (Zero, SrcAlpha)다(rgb 배경 가시도, α 경로 투과 —
+    // UE와 달리 Additive도).
     Holdout = 3
 };
 
@@ -76,9 +91,11 @@ TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin, TranslucentBlendP
 ROCKS_RENDERER_API bool DrawsInTranslucentModulatePass(BlendMode mode,
                                                        ThinTranslucentBlend thin) noexcept;
 
-// AfterMotionBlur 분리 색을 후처리 사슬의 TAA 바로 뒤에서 합성하는지다(1표본 TAA view만 — 그 밖은
-// AfterDOF 합성 바로 뒤, 28.4.2절). sampleCount는 view 표본 수다.
+// AfterMotionBlur 분리 색을 후처리 사슬의 TAA·motion blur 바로 뒤에서 합성하는지다(1표본이고 둘
+// 가운데 하나라도 있는 view만 — 그 밖은 AfterDOF 합성 바로 뒤, 28.4.2·51.6.7절). sampleCount는 view
+// 표본 수, motionBlur는 그 view에 motion blur를 그리는가다.
 ROCKS_RENDERER_API bool AfterMotionBlurComposedInPost(uint32 sampleCount,
-                                                      AntiAliasingMethod antiAliasing) noexcept;
+                                                      AntiAliasingMethod antiAliasing,
+                                                      bool motionBlur) noexcept;
 
 } // namespace rocks::render

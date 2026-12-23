@@ -1,8 +1,8 @@
 // HDR 가시화 PS다(엔진 셰이더 타입 VisualizeHdrPixel — Docs/Design/Renderer 51.4.5절 PP1e3, UE PostProcessVisualizeHDR.usf
 // MainPS). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 가운데 휘도 계(21 × 21 평균, NIT·EV100 숫자),
 // illuminance 계(VisualizeHdr.area.w — PP1e4 stamp 자리), 방식(VisualizeHdr.area.z — UE VisualizeDebugType: 0 LDR,
-// 1 histogram 백분위, 2 휘도 × 배율, 그 밖 검정)과 histogram 차트(테두리·영역·막대·tone 곡선·평균·노출 선·EV100
-// 숫자)를 LDR 중간(부호화 값)에 쓴다. 표본 규칙은 VisualizeLocalExposure.rsf와 같다: UV = 출력 사각형 UV, LDR(원점
+// 1 histogram 백분위, 2 휘도 × 배율 — illuminance 노출 view는 그 휘도, 그 밖 검정)과 histogram 차트(테두리·영역·막대·
+// tone 곡선·평균·노출 선·EV100 숫자)를 LDR 중간(부호화 값)에 쓴다. 표본 규칙은 VisualizeLocalExposure.rsf와 같다: UV = 출력 사각형 UV, LDR(원점
 // 사각형)은 그 UV, HDR은 view 사각형 min + UV × 크기 위치를 view 사각형 안쪽 bilinear 경계로 잘라 읽는다. Histogram은 축소 histogram
 // (R32Float 64 × 1 — PostHistogramReduce.rsf), Exposure는 노출 텍스처(x 노출, z 평균 장면 휘도, w 보정 — UE
 // EyeAdaptationBuffer[0])다. 알파는 UE처럼 LDR 표본 a를 지나고(1·2 방식도 — UE 미정 값 대신), 계 안은 1, 차트 선의
@@ -17,6 +17,8 @@ Texture2D<float4> SceneColorTexture;
 Texture2D<float4> HDRSceneColorTexture;
 Texture2D<float4> Exposure;
 Texture2D<float> Histogram;
+// illuminance 노출의 휘도(51.4.6절 PP1f4 — 쓰지 않으면 빈 1×1)다.
+Texture2D<float> IlluminanceTexture;
 
 // UE HISTOGRAM_SIZE다.
 static const uint VisualizeHdrHistogramSize = 64u;
@@ -162,7 +164,7 @@ void VisualizeHdrPrintChannel(int2 pixelPos, inout float3 outColor, float3 fontC
 }
 
 float4 VisualizeHdrPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
-    const int2 outputMin = VisualizeHdr.area.xy;
+    const int2 outputMin = int2(0, 0);
     const float2 outputSize = VisualizeHdr.target.xy;
     const int2 outputMax = outputMin + int2(outputSize);
     const float2 uv = (position.xy - float2(outputMin)) / outputSize;
@@ -170,7 +172,7 @@ float4 VisualizeHdrPixel(float4 position : SV_Position, float2 texcoord : TEXCOO
     const float2 sceneMin = float2(VisualizeHdr.scene.xy);
     const float2 sceneSize = float2(VisualizeHdr.scene.zw);
     const float2 hdrExtent = VisualizeHdr.extents.xy;
-    const float2 ldrSize = VisualizeHdr.extents.zw;
+    const float2 ldrSize = outputSize;
     const float2 ldrExtentInverse = 1.0 / ldrSize;
     const float oneOverPreExposure = VisualizeHdr.target.z;
 
@@ -311,7 +313,17 @@ float4 VisualizeHdrPixel(float4 position : SV_Position, float2 texcoord : TEXCOO
                            (sceneMin + uv * sceneSize) / hdrExtent)
                 .rgb *
             oneOverPreExposure;
-        const float luminance = max(dot(hdr, VisualizeHdr.tone.yzw), VisualizeHdr.luminance.x);
+        float luminance = max(dot(hdr, VisualizeHdr.tone.yzw), VisualizeHdr.luminance.x);
+        // illuminance 노출 view는 histogram이 센 illuminance 휘도를 보인다(UE — point 표본, 가중·하한 없음). 텍스처를
+        // 만들지 않은 view(크기 음수)는 0이다.
+        const float2 illuminanceSize = VisualizeHdr.extents.zw;
+        if (illuminanceSize.x < 0.0) {
+            luminance = 0.0;
+        } else if (illuminanceSize.x > 0.0) {
+            const int2 texel = VisualizeHdr.area.xy + min(int2(uv * illuminanceSize), int2(illuminanceSize) - 1);
+            luminance = IlluminanceTexture.Load(int3(texel, 0)) * oneOverPreExposure;
+        }
+
         outColor.rgb = luminance * VisualizeHdr.target.www;
     } else if (debugType != 0) {
         outColor.rgb = float3(0.0, 0.0, 0.0);

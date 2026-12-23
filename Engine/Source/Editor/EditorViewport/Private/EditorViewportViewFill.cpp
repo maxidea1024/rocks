@@ -32,6 +32,9 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
     view.id = input.id;
     view.editorView = input.editorView;
     view.viewMode = input.viewMode;
+    // 고정 노출은 편집 view만이다(UE FEditorViewportClient가 자기 ViewFamily에만 싣는다).
+    view.fixedExposure = input.editorView && input.exposure.fixed;
+    view.fixedExposureEv100 = input.exposure.ev100;
     view.cameraRotation = camera.ViewRotation();
     if (camera.IsPerspective()) {
         view.projection = render::ViewProjection::Perspective;

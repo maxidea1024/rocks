@@ -98,8 +98,13 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     const graphics::SamplerDesc tile = SparseVolumeTileSamplerDesc();
     for (uint32 index = 0; index < material.sparseVolumeCount; ++index) {
         const MaterialSparseVolumeBinding& binding = material.sparseVolumes[index];
-        if (binding.samplerSlot != NoMaterialBindingSlot &&
-            !commands.SetSampler(binding.stage, binding.samplerSlot, &tile)) {
+        if (binding.tileASamplerSlot != NoMaterialBindingSlot &&
+            !commands.SetSampler(binding.stage, binding.tileASamplerSlot, &tile)) {
+            return false;
+        }
+
+        if (binding.tileBSamplerSlot != NoMaterialBindingSlot &&
+            !commands.SetSampler(binding.stage, binding.tileBSamplerSlot, &tile)) {
             return false;
         }
 
@@ -119,8 +124,12 @@ void FindMaterialSparseVolumeSlots(const shader::ShaderBindingLayout& layout, ui
         layout, material::MaterialTextureName(slot, material::SparseVolumeTileASuffix, name)));
     out[MaterialSparseVolumeTileBSlot] = SlotOrNone(graphics::FindTextureSlot(
         layout, material::MaterialTextureName(slot, material::SparseVolumeTileBSuffix, name)));
-    out[MaterialSparseVolumeSamplerSlot] = SlotOrNone(graphics::FindSamplerSlot(
-        layout, material::MaterialTextureName(slot, material::MaterialSamplerSuffix, name)));
+    out[MaterialSparseVolumeTileASamplerSlot] = SlotOrNone(graphics::FindSamplerSlot(
+        layout,
+        material::MaterialTextureName(slot, material::SparseVolumeTileASamplerSuffix, name)));
+    out[MaterialSparseVolumeTileBSamplerSlot] = SlotOrNone(graphics::FindSamplerSlot(
+        layout,
+        material::MaterialTextureName(slot, material::SparseVolumeTileBSamplerSuffix, name)));
     out[MaterialSparseVolumeUniformsSlot] = SlotOrNone(graphics::FindConstantBufferSlot(
         layout, material::MaterialTextureName(slot, material::SparseVolumeUniformsSuffix, name)));
 }
@@ -152,6 +161,40 @@ Result<GraphBuffer> ImportBufferOnce(RenderGraph& graph, Array<ImportedBuffer>& 
     }
 
     return buffer;
+}
+
+Result<SettingTexture> ImportSettingTexture(graphics::Device& device,
+                                            const RenderHandleTable& handles, RenderGraph& graph,
+                                            Array<ImportedTexture>& imported,
+                                            RenderTextureRef texture) noexcept {
+    using ResultType = Result<SettingTexture>;
+    SettingTexture result;
+    const RenderHandle handle{texture.slot};
+    auto state = handles.State(handle);
+    auto resource = handles.Texture(handle);
+    if (!state || state.Value() != RenderResourceState::Ready || !resource) {
+        result.reason = "is not a ready texture";
+        return ResultType::Success(result);
+    }
+
+    if (auto shape = device.GetTextureSubresources(resource.Value()); shape) {
+        if (shape.Value().slices != 1) {
+            result.reason = "is not a 2D texture";
+            return ResultType::Success(result);
+        }
+
+        result.size = IntVec2(static_cast<int32>(shape.Value().width),
+                              static_cast<int32>(shape.Value().height));
+        result.mips = shape.Value().mipLevels;
+    }
+
+    auto importedTexture = ImportTextureOnce(device, handles, graph, imported, handle);
+    if (!importedTexture) {
+        return ResultType::Failure(importedTexture.Error());
+    }
+
+    result.texture = importedTexture.Value();
+    return ResultType::Success(result);
 }
 
 Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,

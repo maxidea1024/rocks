@@ -5,6 +5,7 @@
 #include <GraphicsTypes/Sampler.h>
 #include <RenderData/PostSettings.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/DebugPrint.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/LightGrid.h>
@@ -112,6 +113,41 @@
 //   UE r.AutoExposure.LuminanceMethod·r.EyeAdaptation.ExposureCompensationCurveLUT·NumSamples·
 //   MinX·MaxX). 위 열한 값은 호스트가 FillViewExposureSettings로 ViewDesc::exposureSettings에
 //   준다(렌더러는 view 만들기에서 CVar를 읽지 않는다).
+// - render.auto_exposure.ignore_materials(실행 중 변경, 0·1, 기본 0)과 그 아래
+//   .reconstruct_from_scene_color(0·1, 기본 1)·.evaluation_position_bias(cm, 기본 10)·
+//   .luminance_scale(기본 0.18)·.min_base_color_luminance(기본 0.01)·
+//   .use_precalculated_illuminance(0·1, 기본 1)·.downscale_factor(기본 2, [1, 16])·.debug(0·1, 기본
+//   0): illuminance 노출이다(51.4.6절 PP1f4 — UE r.AutoExposure.IgnoreMaterials와 그 아래 일곱).
+//   같은 FillViewExposureSettings가 준다.
+// - render.depth_of_field.*(실행 중 변경): 피사계 심도의 품질·방식 스물다섯이다(51.5.2절 PP2 — UE
+//   r.DepthOfFieldQuality·r.DepthOfField.DepthBlur.*·r.DOF.*, 이름·기본·범위는
+//   Private/PostDepthOfFieldCVars.cpp). 호스트가 FillViewDepthOfFieldSettings로
+//   ViewDesc::depthOfFieldSettings에 준다.
+// - render.motion_blur.*(실행 중 변경): motion blur의 품질·방식·덮어쓰기·가시화 열하나다(51.6.2절
+//   PP3 — UE r.MotionBlurQuality·r.MotionBlur.*, 이름·기본·범위는 Private/PostMotionBlurCVars.cpp).
+//   호스트가 FillViewMotionBlurSettings로 ViewDesc::motionBlurSettings에 준다.
+// - render.custom_depth·.order·.temporal_aa_jitter(실행 중 변경): custom depth의 끔·깊이·스텐실,
+//   base pass 앞뒤, TAA jitter다(51.9.5절 PP6b — UE r.CustomDepth*, 이름·기본·범위는
+//   Private/CustomDepthCVars.cpp). 호스트가 FillViewCustomDepthSettings로
+//   ViewDesc::customDepthSettings에 준다.
+// - render.post_materials·.stencil_test·.blend_modes(실행 중 변경): 후처리 머티리얼을 그리는가,
+//   스텐실 시험과 blend mode를 쓰는가다(51.9.6절 PP6c — UE r.PostProcessing.DisableMaterials 등,
+//   Private/PostMaterialCVars.cpp). 호스트가 FillViewPostMaterialSettings로
+//   ViewDesc::postMaterialSettings에 준다.
+// - render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.*(실행 중 변경): 렌즈·
+//   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
+//   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
+//   FillViewLensSettings로 ViewDesc::lensSettings에 준다.
+// - render.bloom.screen_percentage(실행 중 변경, 10–100, 기본 100)·cache_kernel(0·1, 기본 1):
+//   convolution bloom의 해상도와 커널 캐시다(51.8.11절 PP5c — UE r.Bloom.ScreenPercentage·
+//   CacheKernel). 호스트가 FillViewBloomSettings로 ViewDesc::bloomSettings에 준다.
+// - render.color.*·lut.*·hdr.aces.*(실행 중 변경): 색 보정 켬, 표시 색 이차식, 톤 매핑 LUT, ACES
+//   설정 열둘이다(51.8.2절 PP5a — UE r.Color.*·r.LUT.*·r.HDR.Aces.*, 이름·기본·범위는
+//   Private/PostColorCVars.cpp). 호스트가 FillViewColorSettings로 ViewDesc::colorSettings에 준다.
+// - render.display.*·render.hdr.*(실행 중 변경): 화면 값의 종류·색역·감마와 HDR 화면의 휘도
+//   열이다(51.8.15절 PP5d1 — UE r.HDR.*·r.TonemapperGamma, 이름·기본·범위는
+//   Private/DisplayOutputCVars.cpp). 호스트가 FillViewDisplayOutput으로 ViewDesc::displayOutput에
+//   준다.
 // - render.eye_adaptation.visualize_debug_type(실행 중 변경, int, 기본 0 — 0·1·2 밖은 검정)·
 //   render.eye_adaptation.visualize_luminance_scale(실행 중 변경, float, 기본 1): HDR 가시화 view의
 //   방식(0 LDR, 1 histogram 백분위, 2 휘도 × 배율)이다(51.4.5절 PP1e3 — UE r.EyeAdaptation.
@@ -138,6 +174,10 @@
 // - render.translucency.separate(실행 중 변경, 0·1, 기본 1): AfterDOF·AfterMotionBlur 반투명을 분리
 //   버퍼에 그려 굴절 뒤·TAA 뒤에 합성한다(28.4.2절 RS5c3 — UE r.SeparateTranslucency). 0이면 모든
 //   반투명을 한 묶음으로 장면색에 그린다. 호스트가 ViewDesc::translucencySeparate에 준다.
+// - render.translucency.auto_before_depth_of_field(실행 중 변경, 기본 0.5): DOF view에서 초점
+//   거리 ÷ (1 − 값)보다 먼 AfterDOF 반투명을 DOF 앞에 그려 배경과 함께 흐린다. 음수는 끔(51.5.9절
+//   PP2d — UE r.Translucency.AutoBeforeDOF). 호스트가
+//   ViewDesc::translucencyAutoBeforeDepthOfField에 준다.
 // - render.max_anisotropy(실행 중 변경, 1–16, 기본 4): 샘플러 maxAnisotropy 0(쿠킹 텍스처의
 //   "전역 값"·머티리얼 공유 샘플러)이 쓰는 장치 기본 이방성이다(33장 — UE r.MaxAnisotropy).
 //   호스트가 게임 lane에서 읽어 RendererLaneScenes::SetMaxAnisotropy에 주고(렌더 lane은 설정을
@@ -305,6 +345,43 @@ ROCKS_RENDERER_API double EyeAdaptationCurveLutMaxXSetting() noexcept;
 // view 만들기에서 CVar를 읽지 않는다, 51.4.6절 개정 549).
 ROCKS_RENDERER_API void FillViewExposureSettings(ViewExposureSettings& out) noexcept;
 
+// 설정 render.depth_of_field.* 값을 view DOF 설정에 담는다(51.5.2절 PP2 — 호스트가
+// ViewDesc::depthOfFieldSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewDepthOfFieldSettings(ViewDepthOfFieldSettings& out) noexcept;
+
+// 설정 render.motion_blur.* 값을 view motion blur 설정에 담는다(51.6.2절 PP3 — 호스트가
+// ViewDesc::motionBlurSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewMotionBlurSettings(ViewMotionBlurSettings& out) noexcept;
+
+// 설정 render.custom_depth* 값을 view custom depth 설정에 담는다(51.9.5절 PP6b — 호스트가
+// ViewDesc::customDepthSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewCustomDepthSettings(ViewCustomDepthSettings& out) noexcept;
+
+// 설정 render.post_materials* 값을 view 후처리 머티리얼 설정에 담는다(51.9.6절 PP6c — 호스트가
+// ViewDesc::postMaterialSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewPostMaterialSettings(ViewPostMaterialSettings& out) noexcept;
+
+// 설정 render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.* 값을 view 렌즈
+// 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewLensSettings(ViewLensSettings& out) noexcept;
+
+// 설정 render.bloom.screen_percentage·cache_kernel 값을 view convolution bloom 설정에 담는다
+// (51.8.11절 PP5c — 호스트가 ViewDesc::bloomSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewBloomSettings(ViewBloomSettings& out) noexcept;
+
+// 설정 render.color.*·lut.*·hdr.aces.* 값을 view 톤 매핑 LUT 설정에 담는다(51.8.2절 PP5a — 호스트가
+// ViewDesc::colorSettings를 채운다. 등록 전이면 기본값이다).
+ROCKS_RENDERER_API void FillViewColorSettings(ViewColorSettings& out) noexcept;
+
+// 설정 render.display.*·render.hdr.* 값을 view 표시 출력에 담는다(51.8.15절 PP5d1). display는 창이
+// 놓인 화면이고, null이면 HDR 출력을 자동으로 고르지 않는다.
+ROCKS_RENDERER_API void FillViewDisplayOutput(ViewDisplayOutput& out,
+                                              const graphics::SwapChainDisplay* display) noexcept;
+// 설정 render.hdr.enable 값이다. 호스트가 창의 스왑체인을 HDR로 바꿀지 정한다.
+ROCKS_RENDERER_API bool HdrOutputSetting() noexcept;
+// 설정 render.hdr.paper_white 값(nit)이다. 창 합성의 장면 흰색이다(51.8.17절).
+ROCKS_RENDERER_API float HdrPaperWhiteSetting() noexcept;
+
 // 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
 // 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에
 // 준다.
@@ -335,6 +412,10 @@ ROCKS_RENDERER_API bool TranslucencyStandardSeparatedSetting() noexcept;
 // 호스트가 ViewDesc::translucencySeparate에 준다.
 ROCKS_RENDERER_API bool TranslucencySeparateSetting() noexcept;
 
+// 설정 render.translucency.auto_before_depth_of_field(기본 0.5 — 51.5.9절 PP2d) 값이다(등록 전이면
+// 기본값). 호스트가 ViewDesc::translucencyAutoBeforeDepthOfField에 준다.
+ROCKS_RENDERER_API float TranslucencyAutoBeforeDepthOfFieldSetting() noexcept;
+
 // 설정 render.subsurface.profile.sampling_channel 값이다(등록 전이면 기본값 — MFP 최대 채널).
 // 호스트가 Renderer::SetSubsurfaceSamplingChannel에 준다.
 ROCKS_RENDERER_API SubsurfaceSamplingChannel SubsurfaceSamplingChannelSetting() noexcept;
@@ -359,6 +440,9 @@ ROCKS_RENDERER_API LightShaftSettings LightShaftSettingsFromCVars() noexcept;
 // 읽는다.
 ROCKS_RENDERER_API TranslucencyLightingVolumeSettings
 TranslucencyLightingVolumeSettingsFromCVars() noexcept;
+
+// 셰이더 print 설정(render.debug_print.* — 52.12절 TLV7b1)이다.
+ROCKS_RENDERER_API DebugPrintSettings DebugPrintSettingsFromCVars() noexcept;
 
 // 설정 render.sky_atmosphere.sample_light_shadowmap(0·1, 기본 1 — Renderer 44.5d절 VC4b2) 값이다
 // (등록 전이면 기본값). 호스트가 RendererDesc::shadows.atmosphereSampleLightShadowmap에 준다.

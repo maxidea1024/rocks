@@ -1,6 +1,9 @@
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Math/MathUtility.h>
+#include <Graphics/DeviceTypes.h>
+#include <Renderer/DisplayOutput.h>
 #include <Platform/Thread.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/PostChainGpu.h>
@@ -499,6 +502,8 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(render::EyeAdaptationCurveLutSamplesSetting() == 64);
         CHECK(render::EyeAdaptationCurveLutMinXSetting() == -10.0);
         CHECK(render::EyeAdaptationCurveLutMaxXSetting() == 20.0);
+        // PP1f4: illuminance 노출 여덟은 view 설정으로만 읽는다(UE r.AutoExposure.IgnoreMaterials
+        // 기본 — 아래 filled 대조가 ViewDesc 기본과 같음을 본다).
         // 기본 설정의 view 노출 설정은 ViewDesc 기본과 같다.
         render::ViewExposureSettings filled;
         filled.quality = 0;
@@ -515,6 +520,19 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(filled.curveLutSamples == defaults.curveLutSamples);
         CHECK(filled.curveLutMinX == defaults.curveLutMinX);
         CHECK(filled.curveLutMaxX == defaults.curveLutMaxX);
+        CHECK(!filled.ignoreMaterials && filled.ignoreMaterialsReconstruct);
+        CHECK(filled.ignoreMaterialsPositionBias == 10.0f);
+        CHECK(filled.ignoreMaterialsLuminanceScale == 0.18f);
+        CHECK(filled.ignoreMaterialsMinBaseColorLuminance == 0.01f);
+        CHECK(filled.ignoreMaterialsPrecalculated && filled.ignoreMaterialsDownscaleFactor == 2);
+        CHECK(!filled.ignoreMaterialsDebug);
+        CHECK(!defaults.ignoreMaterials && defaults.ignoreMaterialsReconstruct);
+        CHECK(filled.ignoreMaterialsPositionBias == defaults.ignoreMaterialsPositionBias);
+        CHECK(filled.ignoreMaterialsLuminanceScale == defaults.ignoreMaterialsLuminanceScale);
+        CHECK(filled.ignoreMaterialsMinBaseColorLuminance ==
+              defaults.ignoreMaterialsMinBaseColorLuminance);
+        CHECK(defaults.ignoreMaterialsPrecalculated && !defaults.ignoreMaterialsDebug);
+        CHECK(filled.ignoreMaterialsDownscaleFactor == defaults.ignoreMaterialsDownscaleFactor);
     }
 
     {
@@ -532,7 +550,15 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
             {"render.eye_adaptation.exposure_compensation_curve_lut", "0"},
             {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "16"},
             {"render.eye_adaptation.exposure_compensation_curve_lut.min_x", "-5"},
-            {"render.eye_adaptation.exposure_compensation_curve_lut.max_x", "15"}};
+            {"render.eye_adaptation.exposure_compensation_curve_lut.max_x", "15"},
+            {"render.auto_exposure.ignore_materials", "1"},
+            {"render.auto_exposure.ignore_materials.reconstruct_from_scene_color", "0"},
+            {"render.auto_exposure.ignore_materials.evaluation_position_bias", "25"},
+            {"render.auto_exposure.ignore_materials.luminance_scale", "0.5"},
+            {"render.auto_exposure.ignore_materials.min_base_color_luminance", "0.25"},
+            {"render.auto_exposure.ignore_materials.use_precalculated_illuminance", "0"},
+            {"render.auto_exposure.ignore_materials.downscale_factor", "4"},
+            {"render.auto_exposure.ignore_materials.debug", "1"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -553,6 +579,12 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         CHECK(filled.exponentialTransitionDistance == 2.0f && !filled.extendLuminanceRange);
         CHECK(filled.luminanceMethod == 2 && !filled.curveLut && filled.curveLutSamples == 16);
         CHECK(filled.curveLutMinX == -5.0f && filled.curveLutMaxX == 15.0f);
+        CHECK(filled.ignoreMaterials && !filled.ignoreMaterialsReconstruct);
+        CHECK(filled.ignoreMaterialsPositionBias == 25.0f);
+        CHECK(filled.ignoreMaterialsLuminanceScale == 0.5f);
+        CHECK(filled.ignoreMaterialsMinBaseColorLuminance == 0.25f);
+        CHECK(!filled.ignoreMaterialsPrecalculated && filled.ignoreMaterialsDownscaleFactor == 4);
+        CHECK(filled.ignoreMaterialsDebug);
     }
 
     const char* const rejected[][2] = {
@@ -565,11 +597,539 @@ TEST(RendererSettings_EyeAdaptationOptionsDefaultsAndRange) {
         {"render.auto_exposure.extend_default_luminance_range", "2"},
         {"render.auto_exposure.luminance_method", "3"},
         {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "0"},
-        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "4097"}};
+        {"render.eye_adaptation.exposure_compensation_curve_lut.num_samples", "4097"},
+        {"render.auto_exposure.ignore_materials", "2"},
+        {"render.auto_exposure.ignore_materials.reconstruct_from_scene_color", "-1"},
+        {"render.auto_exposure.ignore_materials.evaluation_position_bias", "-1"},
+        {"render.auto_exposure.ignore_materials.luminance_scale", "-0.1"},
+        {"render.auto_exposure.ignore_materials.min_base_color_luminance", "-0.1"},
+        {"render.auto_exposure.ignore_materials.use_precalculated_illuminance", "2"},
+        {"render.auto_exposure.ignore_materials.downscale_factor", "0"},
+        {"render.auto_exposure.ignore_materials.downscale_factor", "17"},
+        {"render.auto_exposure.ignore_materials.debug", "2"}};
     for (const auto& assignment : rejected) {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();
         REQUIRE(render::RegisterRendererSettings(context));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// 후처리 머티리얼 설정 셋은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 0·1만 받는다(51.9.6절
+// PP6c).
+TEST(RendererSettings_PostMaterialDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewPostMaterialSettings filled;
+        filled.enabled = false;
+        filled.stencilTest = false;
+        filled.blendModes = false;
+        render::FillViewPostMaterialSettings(filled);
+        CHECK(filled == render::ViewPostMaterialSettings{});
+        CHECK(filled.enabled && filled.stencilTest && filled.blendModes);
+    }
+
+    const char* const names[] = {"render.post_materials", "render.post_materials.stencil_test",
+                                 "render.post_materials.blend_modes"};
+    for (uint32 off = 0; off < 3; ++off) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", names[off], "0"));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", names[off], "2"));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", names[off], "-1"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewPostMaterialSettings filled;
+        render::FillViewPostMaterialSettings(filled);
+        CHECK(filled.enabled == (off != 0));
+        CHECK(filled.stencilTest == (off != 1));
+        CHECK(filled.blendModes == (off != 2));
+    }
+}
+
+// custom depth 설정 셋은 ViewDesc 기본과 같고, 범위를 지킨다(51.9.5절 PP6b).
+TEST(RendererSettings_CustomDepthDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewCustomDepthSettings filled;
+        filled.mode = 3;
+        filled.temporalAaJitter = false;
+        render::FillViewCustomDepthSettings(filled);
+        CHECK(filled == render::ViewCustomDepthSettings{});
+        CHECK(filled.mode == 1 && filled.order == 2 && filled.temporalAaJitter);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {{"render.custom_depth", "3"},
+                                              {"render.custom_depth.order", "0"},
+                                              {"render.custom_depth.temporal_aa_jitter", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewCustomDepthSettings filled;
+        render::FillViewCustomDepthSettings(filled);
+        CHECK(filled.mode == 3 && filled.order == 0 && !filled.temporalAaJitter);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {{"render.custom_depth", "4"},
+                                       {"render.custom_depth", "-1"},
+                                       {"render.custom_depth.order", "3"},
+                                       {"render.custom_depth.temporal_aa_jitter", "2"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// motion blur 설정 열하나는 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.6.2절
+// PP3).
+TEST(RendererSettings_MotionBlurDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewMotionBlurSettings filled;
+        filled.quality = 0;
+        filled.visualizeDebugInformation = false;
+        render::FillViewMotionBlurSettings(filled);
+        CHECK(filled == render::ViewMotionBlurSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.motion_blur.quality", "2"},
+            {"render.motion_blur.scale", "0.5"},
+            {"render.motion_blur.amount", "0.25"},
+            {"render.motion_blur.max", "10"},
+            {"render.motion_blur.target_fps", "0"},
+            {"render.motion_blur.directions", "2"},
+            {"render.motion_blur.separable", "1"},
+            {"render.motion_blur.scatter", "1"},
+            {"render.motion_blur.half_res_gather", "0"},
+            {"render.motion_blur.visualize", "2"},
+            {"render.motion_blur.visualize_debug_information", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewMotionBlurSettings expected;
+        expected.quality = 2;
+        expected.scale = 0.5f;
+        expected.amount = 0.25f;
+        expected.max = 10.0f;
+        expected.targetFps = 0;
+        expected.directions = 2;
+        expected.separable = true;
+        expected.scatter = true;
+        expected.halfResGather = false;
+        expected.visualizeMode = 2;
+        expected.visualizeDebugInformation = false;
+        render::ViewMotionBlurSettings filled;
+        render::FillViewMotionBlurSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {
+        {"render.motion_blur.quality", "5"},      {"render.motion_blur.scale", "51"},
+        {"render.motion_blur.amount", "1.5"},     {"render.motion_blur.max", "101"},
+        {"render.motion_blur.target_fps", "121"}, {"render.motion_blur.directions", "0"},
+        {"render.motion_blur.directions", "3"},   {"render.motion_blur.visualize", "3"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// convolution bloom 설정은 ViewDesc 기본과 같고 대입이 필드를 바꾼다(51.8.11절 PP5c).
+TEST(RendererSettings_BloomDefaultsAndRange) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::ViewBloomSettings filled;
+    filled.screenPercentage = 20.0f;
+    filled.cacheKernel = false;
+    render::FillViewBloomSettings(filled);
+    CHECK(filled.screenPercentage == 100.0f && filled.cacheKernel);
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.bloom.screen_percentage", "50"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.bloom.cache_kernel",
+                                  "0"));
+    REQUIRE(context.Sync());
+    render::FillViewBloomSettings(filled);
+    CHECK(filled.screenPercentage == 50.0f && !filled.cacheKernel);
+}
+
+// 톤 매핑 LUT 설정은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.8.2절 PP5a).
+TEST(RendererSettings_ColorDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewColorSettings filled;
+        filled.grading = false;
+        filled.lutSize = 16;
+        render::FillViewColorSettings(filled);
+        CHECK(filled == render::ViewColorSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {{"render.color.grading", "0"},
+                                              {"render.color.min", "-0.5"},
+                                              {"render.color.mid", "0.25"},
+                                              {"render.color.max", "2"},
+                                              {"render.lut.size", "48"},
+                                              {"render.lut.inner_size", "96"},
+                                              {"render.lut.shaper", "1"},
+                                              {"render.lut.tonemapping_method", "1"},
+                                              {"render.lut.sdr_inverse_eotf", "0"},
+                                              {"render.hdr.aces.version", "1"},
+                                              {"render.hdr.aces.scene_color_multiplier", "2.5"},
+                                              {"render.hdr.aces.gamut_compression", "0.75"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewColorSettings expected;
+        expected.grading = false;
+        expected.colorMin = -0.5f;
+        expected.colorMid = 0.25f;
+        expected.colorMax = 2.0f;
+        expected.lutSize = 48;
+        expected.innerLutSize = 96;
+        expected.lutShaper = 1;
+        expected.tonemappingMethod = 1;
+        expected.sdrInverseEotf = 0;
+        expected.acesVersion = 1;
+        expected.acesSceneColorMultiplier = 2.5f;
+        expected.acesGamutCompression = 0.75f;
+        render::ViewColorSettings filled;
+        render::FillViewColorSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {{"render.color.grading", "2"},
+                                       {"render.color.max", "11"},
+                                       {"render.lut.size", "65"},
+                                       {"render.lut.inner_size", "8"},
+                                       {"render.lut.shaper", "2"},
+                                       {"render.lut.tonemapping_method", "2"},
+                                       {"render.lut.sdr_inverse_eotf", "-2"},
+                                       {"render.hdr.aces.version", "0"},
+                                       {"render.hdr.aces.scene_color_multiplier", "0"},
+                                       {"render.hdr.aces.gamut_compression", "1.5"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// 표시 출력 설정은 화면 정보와 합쳐 ViewDesc::displayOutput이 된다(51.8.15절 PP5d1).
+TEST(RendererSettings_DisplayOutputSelection) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const auto assign = [&context](const char* name, const char* value) noexcept {
+        return context.AddAssignment(config::ConfigLayer::Session, "test", name, value).IsOk() &&
+               context.Sync().IsOk();
+    };
+    render::ViewDisplayOutput filled;
+    filled.displayGamma = 1.0f;
+    render::FillViewDisplayOutput(filled, nullptr);
+    CHECK(math::Abs(filled.minNits - render::ViewDisplayOutput{}.minNits) < 1.0e-9f);
+    filled.minNits = render::ViewDisplayOutput{}.minNits;
+    CHECK(filled == render::ViewDisplayOutput{});
+    CHECK(!render::HdrOutputSetting());
+
+    // HDR 화면이어도 설정을 켜야 쓴다.
+    graphics::SwapChainDisplay display;
+    display.hdr = true;
+    display.maxNits = 600.0f;
+    display.red[0] = 0.7f;
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Srgb);
+    REQUIRE(assign("render.hdr.enable", "1"));
+    CHECK(render::HdrOutputSetting());
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Hdr);
+    CHECK(filled.peakNits == 600.0f);
+    CHECK(filled.limiting.red[0] == static_cast<double>(display.red[0]));
+    render::FillViewDisplayOutput(filled, nullptr);
+    CHECK(filled.encoding == render::DisplayEncoding::Srgb);
+    display.hdr = false;
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Srgb);
+
+    // 화면이 알린 휘도가 먼저고, override를 켜면 설정이 먼저다.
+    display.hdr = true;
+    REQUIRE(assign("render.hdr.max_nits", "2000"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.peakNits == 600.0f);
+    REQUIRE(assign("render.hdr.override_max_nits", "1"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.peakNits == 2000.0f);
+    REQUIRE(assign("render.hdr.override_max_nits", "0"));
+    display.maxNits = 0.0f;
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.peakNits == 2000.0f);
+
+    // 자동 선택보다 고른 값이 먼저다.
+    REQUIRE(assign("render.display.encoding", "5"));
+    REQUIRE(assign("render.display.gamut", "1"));
+    REQUIRE(assign("render.display.gamma", "2.5"));
+    REQUIRE(assign("render.hdr.paper_white", "300"));
+    REQUIRE(assign("render.hdr.middle_nits", "20"));
+    REQUIRE(assign("render.hdr.min_nits_log10", "-2"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::LinearWithToneCurve);
+    CHECK(filled.gamut == render::ColorGamut::DisplayP3);
+    CHECK(filled.displayGamma == 2.5f);
+    CHECK(filled.paperWhiteNits == 300.0f);
+    CHECK(filled.middleNits == 20.0f);
+    CHECK(math::Abs(filled.minNits - 0.01f) < 1.0e-6f);
+    REQUIRE(assign("render.display.encoding", "-1"));
+    REQUIRE(assign("render.hdr.enable", "0"));
+    REQUIRE(assign("render.display.tonemapper_gamma", "1.8"));
+    render::FillViewDisplayOutput(filled, &display);
+    CHECK(filled.encoding == render::DisplayEncoding::Gamma);
+    CHECK(filled.encodingGamma == 1.8f);
+    CHECK(render::ValidateDisplayOutput(filled) == nullptr);
+    const char* const rejected[][2] = {{"render.hdr.enable", "2"},
+                                       {"render.display.encoding", "6"},
+                                       {"render.display.gamut", "3"},
+                                       {"render.display.gamma", "0.25"},
+                                       {"render.display.tonemapper_gamma", "5.5"},
+                                       {"render.hdr.min_nits_log10", "1"},
+                                       {"render.hdr.middle_nits", "1"},
+                                       {"render.hdr.max_nits", "10001"},
+                                       {"render.hdr.paper_white", "79"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// 렌즈·필름 설정 열은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.7.2절 PP4).
+TEST(RendererSettings_LensDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewLensSettings filled;
+        filled.fringeQuality = 0;
+        filled.paniniDistance = 1.0f;
+        render::FillViewLensSettings(filled);
+        CHECK(filled == render::ViewLensSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.scene_color_fringe.quality", "0"},
+            {"render.scene_color_fringe.max", "3"},
+            {"render.film_grain.enable", "0"},
+            {"render.film_grain.sequence_length", "8"},
+            {"render.lens_flare.quality", "3"},
+            {"render.lens_distortion.lut_screen_percentage", "12.5"},
+            {"render.lens_distortion.affect_screen_percentage", "0.5"},
+            {"render.lens_distortion.panini_d", "1"},
+            {"render.lens_distortion.panini_s", "-0.25"},
+            {"render.lens_distortion.panini_screen_fit", "0.75"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewLensSettings expected;
+        expected.fringeQuality = 0;
+        expected.fringeMax = 3.0f;
+        expected.filmGrain = false;
+        expected.filmGrainSequenceLength = 8;
+        expected.lensFlareQuality = 3;
+        expected.distortionLutPercentage = 12.5f;
+        expected.distortionAffectsScreenPercentage = 0.5f;
+        expected.paniniDistance = 1.0f;
+        expected.paniniVerticalCompression = -0.25f;
+        expected.paniniScreenFit = 0.75f;
+        render::ViewLensSettings filled;
+        render::FillViewLensSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {{"render.scene_color_fringe.quality", "2"},
+                                       {"render.scene_color_fringe.max", "101"},
+                                       {"render.film_grain.sequence_length", "0"},
+                                       {"render.lens_flare.quality", "4"},
+                                       {"render.lens_distortion.lut_screen_percentage", "0.1"},
+                                       {"render.lens_distortion.affect_screen_percentage", "2"},
+                                       {"render.lens_distortion.panini_d", "-1"},
+                                       {"render.lens_distortion.panini_s", "11"},
+                                       {"render.lens_distortion.panini_screen_fit", "-0.5"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
+// DOF 설정 스물다섯은 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.5.2절 PP2).
+TEST(RendererSettings_DepthOfFieldDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewDepthOfFieldSettings filled;
+        filled.quality = 0;
+        filled.maxBackgroundRadius = 1.0f;
+        render::FillViewDepthOfFieldSettings(filled);
+        CHECK(filled == render::ViewDepthOfFieldSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.depth_of_field.quality", "4"},
+            {"render.depth_of_field.depth_blur.amount", "-2"},
+            {"render.depth_of_field.depth_blur.scale", "0.5"},
+            {"render.depth_of_field.depth_blur.resolution_scale", "2"},
+            {"render.depth_of_field.gather.resolution_divisor", "1"},
+            {"render.depth_of_field.gather.accumulator_quality", "2"},
+            {"render.depth_of_field.gather.distinction_limit", "3"},
+            {"render.depth_of_field.gather.bokeh", "0"},
+            {"render.depth_of_field.gather.postfilter_method", "2"},
+            {"render.depth_of_field.gather.ring_count", "3"},
+            {"render.depth_of_field.gather.max_mip_count", "2"},
+            {"render.depth_of_field.scatter.foreground_compositing", "0"},
+            {"render.depth_of_field.scatter.background_compositing", "1"},
+            {"render.depth_of_field.scatter.bokeh", "0"},
+            {"render.depth_of_field.scatter.min_coc_radius", "4"},
+            {"render.depth_of_field.scatter.max_sprite_ratio", "0.25"},
+            {"render.depth_of_field.scatter.neighbor_compare_max_color", "20"},
+            {"render.depth_of_field.recombine.bokeh", "0"},
+            {"render.depth_of_field.recombine.quality", "1"},
+            {"render.depth_of_field.recombine.min_fullres_blur_radius", "0.5"},
+            {"render.depth_of_field.temporal_aa.quality", "0"},
+            {"render.depth_of_field.temporal_aa.coc_bilateral_filter_strength", "0.75"},
+            {"render.depth_of_field.temporal_aa.slight_out_of_focus_history_rejection_boost", "1"},
+            {"render.depth_of_field.kernel.max_foreground_radius", "0.125"},
+            {"render.depth_of_field.kernel.max_background_radius", "0.0625"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewDepthOfFieldSettings expected;
+        expected.quality = 4;
+        expected.depthBlurAmount = -2.0f;
+        expected.depthBlurScale = 0.5f;
+        expected.depthBlurResolutionScale = 2.0f;
+        expected.gatherResolutionDivisor = 1;
+        expected.gatherAccumulatorQuality = 2;
+        expected.gatherDistinctionLimit = 3.0f;
+        expected.gatherBokeh = false;
+        expected.gatherPostfilterMethod = 2;
+        expected.gatherRingCount = 3;
+        expected.gatherMaxMipCount = 2;
+        expected.scatterForegroundCompositing = 0;
+        expected.scatterBackgroundCompositing = 1;
+        expected.scatterBokeh = false;
+        expected.scatterMinCocRadius = 4.0f;
+        expected.scatterMaxSpriteRatio = 0.25f;
+        expected.scatterNeighborCompareMaxColor = 20.0f;
+        expected.recombineBokeh = false;
+        expected.recombineQuality = 1;
+        expected.recombineMinFullresBlurRadius = 0.5f;
+        expected.temporalAAQuality = 0;
+        expected.temporalAACocBilateralFilterStrength = 0.75f;
+        expected.slightOutOfFocusHistoryRejectionBoost = 1.0f;
+        expected.maxForegroundRadius = 0.125f;
+        expected.maxBackgroundRadius = 0.0625f;
+        render::ViewDepthOfFieldSettings filled;
+        render::FillViewDepthOfFieldSettings(filled);
+        CHECK(filled == expected);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {
+        {"render.depth_of_field.quality", "5"},
+        {"render.depth_of_field.gather.resolution_divisor", "0"},
+        {"render.depth_of_field.gather.resolution_divisor", "3"},
+        {"render.depth_of_field.gather.accumulator_quality", "3"},
+        {"render.depth_of_field.gather.postfilter_method", "3"},
+        {"render.depth_of_field.gather.ring_count", "2"},
+        {"render.depth_of_field.gather.ring_count", "6"},
+        {"render.depth_of_field.gather.max_mip_count", "5"},
+        {"render.depth_of_field.scatter.foreground_compositing", "2"},
+        {"render.depth_of_field.scatter.background_compositing", "3"},
+        {"render.depth_of_field.scatter.min_coc_radius", "2.5"},
+        {"render.depth_of_field.scatter.max_sprite_ratio", "1.5"},
+        {"render.depth_of_field.recombine.quality", "3"},
+        {"render.depth_of_field.temporal_aa.quality", "2"},
+        {"render.depth_of_field.temporal_aa.coc_bilateral_filter_strength", "-0.5"},
+        {"render.depth_of_field.kernel.max_foreground_radius", "1.5"},
+        {"render.depth_of_field.kernel.max_background_radius", "-0.1"}};
+    for (const auto& assignment : rejected) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
     }
@@ -674,6 +1234,29 @@ TEST(RendererSettings_TranslucencySeparateRegisteredAndDefaultsOn) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(render::TranslucencySeparateSetting());
+}
+
+// render.translucency.auto_before_depth_of_field(51.5.9절 PP2d — UE r.Translucency.AutoBeforeDOF)는
+// 기본 0.5이고 view 기본값과 같으며, 음수(끔)도 받는다.
+TEST(RendererSettings_TranslucencyAutoBeforeDepthOfField) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::TranslucencyAutoBeforeDepthOfFieldSetting() == 0.5f);
+        CHECK(render::ViewDesc{}.translucencyAutoBeforeDepthOfField == 0.5f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.translucency.auto_before_depth_of_field", "-1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::TranslucencyAutoBeforeDepthOfFieldSetting() == -1.0f);
 }
 
 // 출력 알파 전파(46.4절 HO1 — UE r.PostProcessing.PropagateAlpha)는 기본 끔이고 1로 켜며, 범위 밖
@@ -909,6 +1492,9 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(volume.blur);
         CHECK(!volume.temporal && volume.historyWeight == 0.9f);
         CHECK(!volume.markVoxels);
+        CHECK(!volume.visualize && volume.visualizeRadiusScale == 2.0f &&
+              volume.visualizeCascadeIndex == -1);
+        CHECK(!volume.debug);
     }
 
     {
@@ -931,7 +1517,11 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
             {"render.translucency_lighting_volume.blur", "0"},
             {"render.translucency_lighting_volume.temporal", "1"},
             {"render.translucency_lighting_volume.temporal.history_weight", "0.5"},
-            {"render.translucency_lighting_volume.mark_voxels", "1"}};
+            {"render.translucency_lighting_volume.mark_voxels", "1"},
+            {"render.translucency_lighting_volume.visualize", "1"},
+            {"render.translucency_lighting_volume.visualize.radius_scale", "3.5"},
+            {"render.translucency_lighting_volume.visualize_cascade_index", "1"},
+            {"render.translucency_lighting_volume.debug", "1"}};
         for (const auto& assignment : assignments) {
             REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                           assignment[1]));
@@ -950,6 +1540,9 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
         CHECK(!volume.blur);
         CHECK(volume.temporal && volume.historyWeight == 0.5f);
         CHECK(volume.markVoxels);
+        CHECK(volume.visualize && volume.visualizeRadiusScale == 3.5f &&
+              volume.visualizeCascadeIndex == 1);
+        CHECK(volume.debug);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -980,6 +1573,75 @@ TEST(RendererSettings_TranslucencyLightingVolumeDefaultsAndRange) {
                                  "1.5"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
                                  "render.translucency_lighting_volume.mark_voxels", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize", "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize.radius_scale",
+                                 "-1"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize_cascade_index",
+                                 "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.visualize_cascade_index",
+                                 "-2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency_lighting_volume.debug", "2"));
+}
+
+// 셰이더 print(52.12절 TLV7b1)는 기본값(글자 8·간격 0·8·문자 2048·선 1024·삼각형 1024·가려진 선
+// 그림)이고 값을 따르며 범위 밖 값은 받지 않는다.
+TEST(RendererSettings_DebugPrintDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::DebugPrintSettings print = render::DebugPrintSettingsFromCVars();
+        CHECK(print.fontSize == 8 && print.fontSpacingX == 0 && print.fontSpacingY == 8);
+        CHECK(print.maxCharacters == 2048 && print.maxLines == 1024 && print.maxTriangles == 1024);
+        CHECK(print.drawOccludedLines);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {{"render.debug_print.font_size", "16"},
+                                              {"render.debug_print.font_spacing_x", "1"},
+                                              {"render.debug_print.font_spacing_y", "2"},
+                                              {"render.debug_print.max_characters", "100"},
+                                              {"render.debug_print.max_lines", "200"},
+                                              {"render.debug_print.max_triangles", "300"},
+                                              {"render.debug_print.draw_occluded_lines", "0"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const render::DebugPrintSettings print = render::DebugPrintSettingsFromCVars();
+        CHECK(print.fontSize == 16 && print.fontSpacingX == 1 && print.fontSpacingY == 2);
+        CHECK(print.maxCharacters == 100 && print.maxLines == 200 && print.maxTriangles == 300);
+        CHECK(!print.drawOccludedLines);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const invalid[][2] = {{"render.debug_print.font_size", "0"},
+                                      {"render.debug_print.font_size", "65"},
+                                      {"render.debug_print.font_spacing_x", "-1"},
+                                      {"render.debug_print.font_spacing_y", "65"},
+                                      {"render.debug_print.max_characters", "65537"},
+                                      {"render.debug_print.max_lines", "1048577"},
+                                      {"render.debug_print.max_triangles", "-1"},
+                                      {"render.debug_print.draw_occluded_lines", "2"}};
+    for (const auto& assignment : invalid) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
 }
 
 } // namespace renderer_settings_tests_file

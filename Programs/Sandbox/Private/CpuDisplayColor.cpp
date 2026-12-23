@@ -218,12 +218,9 @@ Color3 FilmToneMap(const Color3& colorAP1, const render::TonemapConstants& const
     return tone;
 }
 
-Color3 FilmicDisplayColor(const Color3& linearSrgb,
-                          const render::TonemapConstants& constants) noexcept {
+Color3 ExpandGamut(const Color3& linearSrgb, const render::TonemapConstants& constants) noexcept {
     const Matrix3 srgbToAP1 = Multiply(XyzToAP1, Multiply(D65ToD60, SrgbToXyz));
     const Matrix3 ap1ToSrgb = Multiply(XyzToSrgb, Multiply(D60ToD65, AP1ToXyz));
-    const Matrix3 ap1ToAP0 = Multiply(XyzToAP0, AP1ToXyz);
-    const Matrix3 ap0ToAP1 = Multiply(XyzToAP1, AP0ToXyz);
     Color3 colorAP1 = Apply(srgbToAP1, linearSrgb);
     const double luma = Dot(colorAP1, AP1ToY);
     if (luma > 0.0) {
@@ -239,6 +236,13 @@ Color3 FilmicDisplayColor(const Color3& linearSrgb,
         colorAP1 = Lerp(colorAP1, Apply(expand, colorAP1), amount);
     }
 
+    return colorAP1;
+}
+
+Color3 FilmicDisplayAP1(Color3 colorAP1, const render::TonemapConstants& constants) noexcept {
+    const Matrix3 ap1ToSrgb = Multiply(XyzToSrgb, Multiply(D60ToD65, AP1ToXyz));
+    const Matrix3 ap1ToAP0 = Multiply(XyzToAP0, AP1ToXyz);
+    const Matrix3 ap0ToAP1 = Multiply(XyzToAP1, AP0ToXyz);
     const Matrix3 blue = Multiply(ap0ToAP1, Multiply(BlueCorrect, ap1ToAP0));
     const Matrix3 blueInverse = Multiply(ap0ToAP1, Multiply(BlueCorrectInverse, ap1ToAP0));
     const double blueAmount = constants.exposure[1];
@@ -251,6 +255,11 @@ Color3 FilmicDisplayColor(const Color3& linearSrgb,
     }
 
     return out;
+}
+
+Color3 FilmicDisplayColor(const Color3& linearSrgb,
+                          const render::TonemapConstants& constants) noexcept {
+    return FilmicDisplayAP1(ExpandGamut(linearSrgb, constants), constants);
 }
 
 double ApplySwizzleSource(const float (&texel)[4], graphics::SwizzleSource source) noexcept {
@@ -286,6 +295,22 @@ int EncodeSrgb8(double linear) noexcept {
 void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,
                          double (&display)[3]) noexcept {
     const Color3 out = FilmicDisplayColor(Color3{{linear[0], linear[1], linear[2]}}, constants);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        display[channel] = out.c[channel];
+    }
+}
+
+void ExpandGamutToAP1(const double (&linear)[3], const render::TonemapConstants& constants,
+                      double (&colorAP1)[3]) noexcept {
+    const Color3 out = ExpandGamut(Color3{{linear[0], linear[1], linear[2]}}, constants);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        colorAP1[channel] = out.c[channel];
+    }
+}
+
+void FilmicDisplayFromAP1(const double (&colorAP1)[3], const render::TonemapConstants& constants,
+                          double (&display)[3]) noexcept {
+    const Color3 out = FilmicDisplayAP1(Color3{{colorAP1[0], colorAP1[1], colorAP1[2]}}, constants);
     for (uint32 channel = 0; channel < 3; ++channel) {
         display[channel] = out.c[channel];
     }
@@ -358,7 +383,6 @@ DisplayPixel ExpectedInspectorPixel(const screen::InspectorTexture& texture,
         return DisplayPixel{
             {EncodeSrgb8(display.c[0]), EncodeSrgb8(display.c[1]), EncodeSrgb8(display.c[2])}};
     }
-
     case render::TextureInspectorDisplay::Depth:
         return DisplayPixel{{EncodeSrgb8(value[0]), EncodeSrgb8(value[0]), EncodeSrgb8(value[0])}};
     case render::TextureInspectorDisplay::Normal: {
@@ -370,7 +394,6 @@ DisplayPixel ExpectedInspectorPixel(const screen::InspectorTexture& texture,
         return DisplayPixel{
             {EncodeSrgb8(x * 0.5 + 0.5), EncodeSrgb8(y * 0.5 + 0.5), EncodeSrgb8(z * 0.5 + 0.5)}};
     }
-
     case render::TextureInspectorDisplay::Ldr:
         break;
     }

@@ -238,6 +238,14 @@ bool SceneTexturesReadAmbientOcclusion(uint32 usedSceneTextures) noexcept {
     return SceneSupplyInMask(usedSceneTextures, SceneTextureIdAmbientOcclusion);
 }
 
+bool SceneTexturesReadCustomDepth(uint32 usedSceneTextures) noexcept {
+    return SceneSupplyInMask(usedSceneTextures, SceneTextureIdCustomDepth);
+}
+
+bool SceneTexturesReadCustomStencil(uint32 usedSceneTextures) noexcept {
+    return SceneSupplyInMask(usedSceneTextures, SceneTextureIdCustomStencil);
+}
+
 Vec4d SceneGBufferLookupValue(uint32 sceneTextureId, const SceneGBufferSample& sample) noexcept {
     const Vec3d normal(sample.a.x * 2.0 - 1.0, sample.a.y * 2.0 - 1.0, sample.a.z * 2.0 - 1.0);
     const uint32 shadingModel =
@@ -312,6 +320,10 @@ Vec4d SceneTextureLookupValue(uint32 sceneTextureId,
 
     if (sceneTextureId == SceneTextureIdCustomDepth) {
         return SceneSupplySplat(inputs.customDepth);
+    }
+
+    if (sceneTextureId == SceneTextureIdCustomStencil) {
+        return SceneSupplySplat(inputs.customStencil);
     }
 
     if (sceneTextureId == SceneTextureIdAmbientOcclusion) {

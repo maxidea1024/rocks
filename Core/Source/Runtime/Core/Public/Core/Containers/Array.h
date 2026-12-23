@@ -776,6 +776,24 @@ private:
         }
     }
 
+    // 길이가 같고 같은 자리의 원소가 모두 같은지다(allocator와 용량은 보지 않는다). 원소에
+    // operator==가 있어야 한다.
+    friend bool operator==(const Array& left, const Array& right) noexcept
+        requires requires(const T& value) { static_cast<bool>(value == value); }
+    {
+        if (left.size_ != right.size_) {
+            return false;
+        }
+
+        for (usize index = 0; index < left.size_; ++index) {
+            if (!(left.data_[index] == right.data_[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // trivial 이동은 byte 복사로 새 수명을 시작하고, 그 밖에는 이동 생성한다.
     // replacement의 충분한 공간과 비중첩은 이 함수를 호출하는 할당 경로가 보장한다.
     void RelocateTo(T* replacement) noexcept {

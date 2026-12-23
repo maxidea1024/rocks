@@ -10,6 +10,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::fixedEv100",
+      "id": "2ea7e9865ecf4d6ab33d6dec0ec53561",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::fixedExposure",
+      "id": "c4e17424025942fcaf1b177b4fb47ec3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LevelViewportInstanceSettings::realtime",
       "id": "c23610cbe7814380ac9b2c19ad999385",
       "aliases": [],

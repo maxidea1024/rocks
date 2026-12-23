@@ -197,3 +197,6 @@
 - [24.85 PU5d 생성 세부 구현 리뷰](24-Revisions/24.85-Pu5dImplementationReview.ko.md)
 - [24.86 PU5e 공간·경계 설계 리뷰](24-Revisions/24.86-Pu5eDesignReview.ko.md)
 - [24.87 PU5e 공간·경계 구현 리뷰](24-Revisions/24.87-Pu5eImplementationReview.ko.md)
+- [24.88 PU5f 시간·결정성 설계 리뷰](24-Revisions/24.88-Pu5fDesignReview.ko.md)
+- [24.89 PU5f 시간·결정성 구현 리뷰](24-Revisions/24.89-Pu5fImplementationReview.ko.md)
+- [24.90 PU5g 이벤트 설계 리뷰](24-Revisions/24.90-Pu5gDesignReview.ko.md)

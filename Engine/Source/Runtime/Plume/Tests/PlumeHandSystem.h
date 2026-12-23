@@ -654,9 +654,11 @@ inline PlumeSystemInstance* Add(PlumeSystemBatch& batch, RandomStream& stream,
     return instance.Value();
 }
 
+// 묶음 한 프레임이다(최대 dt clamp는 끈다 — dt를 그대로 쓰는 시험이 있다, 8.20.2절).
 inline void Tick(PlumeSystemBatch& batch, float deltaTime, float& time) noexcept {
     time += deltaTime;
     PlumeBatchTickArgs args;
+    args.limitDeltaTime = false;
     args.worldDeltaTime = deltaTime;
     args.deltaTime = deltaTime;
     args.time = time;

@@ -139,8 +139,11 @@ Result<CommandContext*> MetalDevice::BeginFrame(const SwapChainPassDesc& desc) n
         record->broken = false;
     }
 
-    // Raw는 같은 drawable을 부호화 없이 쓰는 view에 그린다.
-    if (desc.encoding == SwapChainEncoding::Raw && !record->rawView) {
+    // Raw는 같은 drawable을 부호화 없이 쓰는 view에 그린다. HDR 색 공간은 layer 형식이 이미
+    // 부호화하지 않으므로 drawable에 바로 그린다.
+    const bool rawView =
+        desc.encoding == SwapChainEncoding::Raw && record->colorSpace == SwapChainColorSpace::Srgb;
+    if (rawView && !record->rawView) {
         @autoreleasepool {
             record->rawView = ObjRef<id<MTLTexture>>::Adopt([[record->drawable.Get() texture]
                 newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm]);
@@ -155,15 +158,13 @@ Result<CommandContext*> MetalDevice::BeginFrame(const SwapChainPassDesc& desc) n
     target.width = record->width;
     target.height = record->height;
     target.colorCount = 1;
-    target.format = SwapChainPassFormat(desc.encoding);
+    target.format = SwapChainPassFormat(desc.encoding, record->colorSpace);
     target.swapChain = true;
     @autoreleasepool {
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         MTLRenderPassColorAttachmentDescriptor* color =
             [[pass colorAttachments] objectAtIndexedSubscript:0];
-        [color setTexture:desc.encoding == SwapChainEncoding::Raw
-                              ? record->rawView.Get()
-                              : [record->drawable.Get() texture]];
+        [color setTexture:rawView ? record->rawView.Get() : [record->drawable.Get() texture]];
         [color setLoadAction:LoadOf(desc.load)];
         [color setStoreAction:MTLStoreActionStore];
         [color setClearColor:MTLClearColorMake(desc.clear.r, desc.clear.g, desc.clear.b,
@@ -1486,7 +1487,7 @@ id<MTLRenderPipelineState> MetalDevice::CopyPipelineFor(MTLPixelFormat format) n
     }
 }
 
-// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 BGRA8이라 그리기로 옮긴다
+// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 대상과 형식이 달라(Srgb는 BGRA8) 그리기로 옮긴다
 // (CopyPipelineFor).
 Result<void> MetalDevice::CopyPassTarget(TextureHandle destination) noexcept {
     platform::LockGuard lock(gate_);

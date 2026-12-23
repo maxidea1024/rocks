@@ -1115,7 +1115,7 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
     const uint64 validationBefore = device.ValidationErrorCount();
     {
         TaaRig rig(device, allocator);
-        TaaCheck(render::OpenPostChain(*set, rig.cache, rig.post).IsOk(),
+        TaaCheck(render::OpenPostChain(allocator, *set, rig.cache, rig.post).IsOk(),
                  "the post chain (TAA) opens with the engine shader set");
         const IntVec2 Size(64, 48);
         TaaImage scene(allocator);

@@ -212,6 +212,7 @@ Result<void> RenderLane::Start(const RenderLaneConfig& config) noexcept {
         markerPosted_ = 0;
         markerReached_ = 0;
         stats_ = {};
+        retiresDrained_ = 0;
         failure_ = ErrorCode::None;
         startupError_ = ErrorCode::None;
         startupDone_ = false;
@@ -1131,12 +1132,6 @@ Result<uint64> RenderLane::DrainRetires() noexcept {
         return Result<uint64>::Success(0);
     }
 
-    uint64 before = 0;
-    {
-        platform::LockGuard lock(gate_);
-        before = stats_.retiresCompleted;
-    }
-
     // 지금까지 게시한 Retire 작업을 lane이 모두 처리(장치 Retire·fence 통지 등록)하게 한 뒤 그 GPU
     // 완료와 회수를 기다린다.
     auto marker = PostMarker();
@@ -1155,7 +1150,9 @@ Result<uint64> RenderLane::DrainRetires() noexcept {
     }
 
     platform::LockGuard lock(gate_);
-    return Result<uint64>::Success(stats_.retiresCompleted - before);
+    const uint64 count = stats_.retiresCompleted - retiresDrained_;
+    retiresDrained_ = stats_.retiresCompleted;
+    return Result<uint64>::Success(count);
 }
 
 Result<void> RenderLane::CloseResources() noexcept {

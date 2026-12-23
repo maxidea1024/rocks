@@ -1,0 +1,135 @@
+// 셰이더 print의 문자·숫자 항목을 glyph로 펼치는 CS다(엔진 셰이더 타입 DebugPrintExpandCompute —
+// Docs/Design/Renderer 52.12절 TLV7b1, UE BuildSymbolBufferCS). 숫자 하나가 글자 여럿이 된다. CPU 참조는
+// Renderer/DebugPrint.h DebugPrintFormatUint·DebugPrintFormatFloat다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Debug/DebugPrintCommon.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintExpandParameters.rsh"
+
+// 숫자·부호 글자(ASCII)다.
+static const uint ExpandDigitZero = 48u;
+static const uint ExpandMinus = 45u;
+static const uint ExpandDot = 46u;
+static const uint ExpandUpperA = 65u;
+static const uint ExpandUpperF = 70u;
+static const uint ExpandUpperI = 73u;
+static const uint ExpandUpperN = 78u;
+static const uint ExpandUpperX = 88u;
+// float 지수·가수 bit다(fast-math가 지울 수 있는 isnan·isinf 대신 bit로 본다).
+static const uint ExpandExponentBits = 0x7F800000u;
+static const uint ExpandMagnitudeBits = 0x7FFFFFFFu;
+// 정수부로 바꿀 수 있는 float 상한이다(2^31 바로 아래).
+static const float ExpandMaxInteger = 2147483520.0;
+
+struct ExpandCursor {
+    float2 position;
+    float spacing;
+    uint typeColor;
+    uint glyphBase;
+    uint maxGlyphs;
+};
+
+void ExpandAppend(inout ExpandCursor cursor, uint code) {
+    uint index;
+    printExpandEntries.InterlockedAdd(DebugPrintGlyphCountWord * 4u, 1u, index);
+    if (index < cursor.maxGlyphs) {
+        printExpandEntries.Store4((cursor.glyphBase + index * DebugPrintCharacterWords) * 4u,
+                                  uint4(DebugPrintPackPosition(cursor.position), code, cursor.typeColor, 0u));
+    }
+
+    cursor.position.x += cursor.spacing;
+}
+
+void ExpandUint(inout ExpandCursor cursor, uint value) {
+    uint count = 1u;
+    uint divisor = 1u;
+    for (uint rest = value / 10u; rest > 0u && count < 10u; rest /= 10u) {
+        ++count;
+        divisor *= 10u;
+    }
+
+    for (uint index = 0u; index < count; ++index) {
+        const uint digit = value / divisor;
+        ExpandAppend(cursor, ExpandDigitZero + min(digit, 9u));
+        value -= digit * divisor;
+        divisor /= 10u;
+    }
+}
+
+void ExpandInt(inout ExpandCursor cursor, uint bits) {
+    if ((bits >> 31u) != 0u) {
+        ExpandAppend(cursor, ExpandMinus);
+        bits = ~bits + 1u;
+    }
+
+    ExpandUint(cursor, bits);
+}
+
+void ExpandFloat(inout ExpandCursor cursor, uint bits, uint decimals) {
+    const uint magnitude = bits & ExpandMagnitudeBits;
+    if (magnitude == ExpandExponentBits) {
+        ExpandAppend(cursor, ExpandUpperI);
+        ExpandAppend(cursor, ExpandUpperN);
+        ExpandAppend(cursor, ExpandUpperF);
+    } else if (magnitude > ExpandExponentBits) {
+        ExpandAppend(cursor, ExpandUpperN);
+        ExpandAppend(cursor, ExpandUpperA);
+        ExpandAppend(cursor, ExpandUpperN);
+    } else {
+        // −0은 부호 없이 0이다(UE Value < 0).
+        if (bits != magnitude && magnitude != 0u) {
+            ExpandAppend(cursor, ExpandMinus);
+        }
+
+        float value = asfloat(magnitude);
+        ExpandUint(cursor, uint(min(value, ExpandMaxInteger)));
+        ExpandAppend(cursor, ExpandDot);
+        // 남은 소수가 0이 되면 자리를 더 쓰지 않는다(UE).
+        const uint count = min(decimals, DebugPrintMaxDecimals);
+        for (uint index = 0u; index < count; ++index) {
+            value = frac(value);
+            if (value > 0.0) {
+                value *= 10.0;
+                ExpandAppend(cursor, ExpandDigitZero + min(uint(value), 9u));
+            }
+        }
+    }
+}
+
+void ExpandHex(inout ExpandCursor cursor, uint value) {
+    ExpandAppend(cursor, ExpandDigitZero);
+    ExpandAppend(cursor, ExpandUpperX);
+    for (uint index = 0u; index < 8u; ++index) {
+        const uint digit = (value >> (28u - index * 4u)) & 0xFu;
+        ExpandAppend(cursor, digit < 10u ? ExpandDigitZero + digit : ExpandUpperA + digit - 10u);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void DebugPrintExpandCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint3 limits = printExpandEntries.Load3(DebugPrintMaxCharactersWord * 4u);
+    const uint count = min(limits.x, printExpandEntries.Load(DebugPrintCharacterCountWord * 4u));
+    if (threadId.x >= count) {
+        return;
+    }
+
+    const uint4 packed =
+        printExpandEntries.Load4((DebugPrintCharacterBase() + threadId.x * DebugPrintCharacterWords) * 4u);
+    ExpandCursor cursor;
+    cursor.position = DebugPrintUnpackPosition(packed.x);
+    cursor.spacing = asfloat(printExpandEntries.Load(DebugPrintFontSpacingWord * 4u));
+    cursor.typeColor = packed.z & ~0xFFu;
+    cursor.glyphBase = DebugPrintGlyphBase(limits.x, limits.y, limits.z);
+    cursor.maxGlyphs = printExpandEntries.Load(DebugPrintMaxGlyphsWord * 4u);
+    const uint type = packed.z & 0xFFu;
+    if (type == DebugPrintTypeFloat) {
+        ExpandFloat(cursor, packed.y, packed.w);
+    } else if (type == DebugPrintTypeInt) {
+        ExpandInt(cursor, packed.y);
+    } else if (type == DebugPrintTypeUint) {
+        ExpandUint(cursor, packed.y);
+    } else if (type == DebugPrintTypeHex) {
+        ExpandHex(cursor, packed.y);
+    } else {
+        ExpandAppend(cursor, packed.y);
+    }
+}

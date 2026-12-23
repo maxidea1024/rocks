@@ -113,6 +113,18 @@ modifier 안(`UpdateCamera`·`ProcessViewRotation` 중)에서 부르면 상태�
 - modifier는 `Director()`로 소유 `CameraDirector`의 핸들을, `GetWorld()`로 그 World를(추가 전에는 null 핸들·null), `ViewTarget()`으로 `CameraDirector::ViewTarget()`(도착 대상 우선)을 본다. Director 본체는 `GetWorld()->With<CameraDirector>(Director(), …)`로 빌려 쓴다. modifier는 `ROCKS_NATIVE` 목록(`modifiers_`)이 값으로 담으므로 Object 파생 포인터를 들 수 없다(RMC2205 — GC가 추적하지 않는 강한 참조). 그래서 소유자를 날 포인터 대신 핸들로 들고, World(Object 아님)는 빌린 포인터로 든다.
 - 수명: modifier는 World 객체가 아니다. `CameraDirector`의 EndPlay에서 목록을 비우며 파괴되고(제거와 같이 hook 없음), 소멸자에서는 World를 부르지 않는다.
 
+#### 37.4.1 후처리 층(UE `PostProcessBlendCache`)
+
+view 하나의 후처리는 볼륨 다음에 카메라 쪽 층을 쌓아 정한다(Renderer 51.9.4절). `CameraDirector`가 그 층을 갖는다.
+
+- **카메라 층.** `CameraView`가 view target 카메라의 숫자 설정·가중치·에셋 소스 handle을 나른다. `CameraView::Blend`는 이 셋을 건드리지 않는다(나가는 쪽 값 — UE).
+- **추가 층.** `AddPostProcessLayer(settings, weight, order = Base, assetSource = {})`(UE `AddCachedPPBlend`). `order`는 카메라 앞(`Base`)·뒤(`Override`)다. 가중치가 0 이하이거나 유한하지 않으면 넣지 않고, 1을 넘으면 1이다. 메모리가 없으면 넣지 않고 한 번 경고한다.
+- **순서.** `CollectPostProcessLayers(out)`는 `Base` 층 → 카메라 → `Override` 층을 넣은 순서대로 준다. 돌려준 포인터는 다음 `UpdateCamera`까지 유효하다.
+- **비우는 때.** 추가 층은 `UpdateCamera`가 modifier를 적용하기 직전에 비운다(UE `ClearCachedPPBlends`). 한 프레임짜리이므로 계속 쓰려면 매 프레임 넣는다.
+- **modifier.** `OnModifyPostProcess(dt, weight, settings)`(UE `ModifyPostProcess`)를 재정의하면 `Base` 층이 된다. `weight`는 0으로 시작하고, 0보다 크게 써야 층이 된다. alpha는 재정의가 직접 곱한다(UE).
+- **전환.** 들어오는 카메라는 가중치 × 전환 비율의 `Override` 층이다(UE `PCM:954`). 나가는 카메라는 자기 가중치 그대로다.
+- **shake.** 37.8.3절.
+
 ### 37.5 시점 입력·시점 제한·fade
 
 **시점 입력**(UE `AddYawInput` 등 — `PC:6080–6093`·`1033–1064`): PlayerController에 `AddPitchInput`·`AddYawInput`·`AddRollInput(value)`(도)를 둔다. 시점 입력 무시 수가 0보다 크면 더하지 않는다(Controller `SetIgnoreLookInput`·`ResetIgnoreLookInput`·`IsLookInputIgnored` — 이동 입력 무시와 같은 셈, UE `IgnoreLookInput`). UE legacy 배율(`InputYawScale_DEPRECATED`)은 없다.
@@ -143,7 +155,7 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 ### 37.7 UE와 다른 점
 
 1. modifier는 UObject가 아니라 소유되는 C++ 객체다. `FindCameraModifierByClass`·기본 modifier 목록(`DefaultModifiers` 클래스 배열)은 없다 — 추가가 돌려준 포인터를 호출자가 지닌다. 스크립트 modifier는 Sparks 클래스 확장(EI) 때 리플렉션 객체로 넓힌다(ERD98).
-2. modifier 후처리(`ModifyPostProcess`·`AddCachedPPBlend`)와 view target 후처리 blend는 없다 — 후처리 값이 view에 들어올 때(RS6 후처리·CM15) 더한다.
+2. (해소 — 37.4.1절) modifier 후처리와 view target 후처리 blend가 있다.
 3. 네트워크(client side camera update·`ClientSetViewTarget`·서버 view 보고), 관전 PlayerState 따라가기, photography mode, 색 배율 보간(`ColorScale`), anim camera, `LockedFOV`(`SetFOV`·`GetFOVAngle`), 전역 view target 변경 알림(`ViewTargetChangedDelegate`), 카메라 Component 자동 활성(`AutoActivateForPlayer`), 디버그 표시는 없다. 네트워크·관전은 전용 서버 단계, 자동 활성은 플레이어 여럿(split-screen) 때다.
 4. fade는 값만 둔다. 화면에 색을 덮는 것은 렌더러 연결 때다(지금 렌더 세션 요청 없음).
 5. `fadeAudio`는 이벤트만 낸다. 오디오 장치 음량(UE `FAudioDevice::SetTransientPrimaryVolume`)은 오디오 세션과 엮을 때다.
@@ -167,7 +179,7 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 23. 렌즈 값은 double이다(UE float). 센서 종횡비는 저장하지 않고 계산한다(UE `SensorAspectRatio`는 저장된 파생 값 — `RecalcSensorAspectRatio`).
 24. 렌즈 계산에 overscan(UE `Overscan`·`AsymmetricOverscan`·`bCropOverscan`)이 없다 — `CameraComponent`에 overscan이 생길 때 더한다(지금은 배율 1과 같다).
 25. mm → cm는 0.1 고정이다(Rocks 단위는 cm 고정 — UE는 WorldSettings `WorldToMeters`로 바꿀 수 있다). 프리셋에 표시 이름(UE `FNamedFilmbackPreset::DisplayName`)이 없다 — 편집기 프리셋 고르기(Strata)가 생길 때 `Text`로 더한다. 추적 초점 대상은 같은 World의 `WeakObjectRef<Actor>`다(UE `TSoftObjectPtr`). 초점 디버그 그리기(초점 면·추적 점)는 디버그 그리기 때다.
-26. 전환 blend는 렌즈 값을 섞지 않는다(나가는 쪽 값 — 2항 후처리 blend와 함께 더한다). 렌즈 값의 후처리 가중치(UE Manual·Tracking 분기의 `PostProcessBlendWeight` — `CCC:720`)도 그때 더한다(지금은 늘 1). UE는 렌즈 값이 후처리 설정이라 캐시된 후처리 blend 목록으로 섞인다(`PCM:954`).
+26. (해소 — 37.4.1절) 렌즈 값은 카메라 후처리 설정이고, 전환 중에는 후처리 층으로 섞인다.
 27. 초점 보간 재설정의 처음 값은 참이다(생성·로드 모두 첫 view에서 바로 맞춘다). UE는 실행 중 생성한 카메라만 0에서 보간해 끌려온다.
 28. shake 원천에 single instance 정의를 넣어도 거부하지 않는다(재시작이 원천을 옮긴다 — UE 실행 중과 같다). UE 편집기는 넣는 순간 되돌린다(`PostEditChangeProperty`) — 편집 검사는 Strata 편집 메타 때.
 29. shake 원천의 정의는 Component 안 값이다(종류 = 그 Component 필드 주소 — ERD102). UE는 shake 클래스라 원천 둘이 같은 클래스면 같은 종류다. 에셋 형식이 생기면 에셋 참조로 바꾼다.
@@ -191,7 +203,7 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 
 #### 37.8.2 패턴 실행(native 다형 클래스)
 
-- `CameraShakePattern`(UE `UCameraShakePattern`): `Info()`(길이 종류 Fixed·Infinite·Custom과 초, blend in·out — UE `FCameraShakeInfo`), `Start(params)`(재시작 여부, 길이 덮어쓰기, 난수 — UE `FCameraShakePatternStartParams`), `Update(params, result)`(dt, 배율, 지금 view, 재생 공간 — UE `FCameraShakePatternUpdateParams`), `Scrub(params, result)`(절대 시간), `IsFinished()`, `Stop(immediately)`, `Teardown()`. 결과(UE `FCameraShakePatternUpdateResult`)는 위치·회전·fov 오프셋과 표지(`ApplyAsAbsolute`·`SkipAutoScale`·`SkipAutoPlaySpace`)다. 사용자 패턴은 이 클래스를 상속해 `StartCameraShakePattern`으로 넘긴다(UE 사용자 패턴 클래스·`Initializer` 경로 — 37.8.5).
+- `CameraShakePattern`(UE `UCameraShakePattern`): `Info()`(길이 종류 Fixed·Infinite·Custom과 초, blend in·out — UE `FCameraShakeInfo`), `Start(params)`(재시작 여부, 길이 덮어쓰기, 난수 — UE `FCameraShakePatternStartParams`), `Update(params, result)`(dt, 배율, 지금 view, 재생 공간, 후처리 층을 받을 `director` — UE `FCameraShakePatternUpdateParams`), `Scrub(params, result)`(절대 시간), `IsFinished()`, `Stop(immediately)`, `Teardown()`. 결과(UE `FCameraShakePatternUpdateResult`)는 위치·회전·fov 오프셋과 표지(`ApplyAsAbsolute`·`SkipAutoScale`·`SkipAutoPlaySpace`)다. 사용자 패턴은 이 클래스를 상속해 `StartCameraShakePattern`으로 넘긴다(UE 사용자 패턴 클래스·`Initializer` 경로 — 37.8.5).
 - `CameraShakeState`(UE `FCameraShakeState` — `CSB:58–200`): 시작·blend·길이 상태. `Start(info, 길이 덮어쓰기)`: 길이 덮어쓰기는 늘 Fixed 길이다(무한 패턴도 유한이 되고 0 이하면 첫 갱신에서 끝난다 — UE `CSB:73–76`). 재생 중 재시작이면 세 경우다 — blend out 중이었으면 빠진 비율만큼 blend in을 앞당기고(`BlendIn × (1 − 지난 out / BlendOut)`), 앞 shake에 blend out이 없었으면 blend in을 건너뛰고(바로 1), blend out이 있지만 아직 그 단계 전이었으면(전체 가중치·blend in 중) blend in을 0부터 다시 한다(가중치가 한 번 떨어진다 — UE와 같다). `Update(dt)`는 가중치를 돌려준다: 경과 시간이 Fixed 길이 이상이면 끝(0), 남은 시간이 BlendOut보다 짧아지면 blend out 시작(지난 out 시간 = `BlendOut − 남은 시간`), blend in 중이면 `in / BlendIn`, blend out 중이면 `1 − out / BlendOut`(다 빠지면 끝 0)을 곱한다. `Stop(immediately)`: 바로이거나 blend out이 없으면 끝, 이미 blend out 중이면 그대로, 아니면 blend out을 0부터 시작. `Scrub(t)`는 처음부터 `t`만큼 한 번에 Update한다. Custom 길이는 경과 시간으로 끝내지 않는다(UE `HasDuration`은 Fixed만).
 - `OscillatorCameraShakePattern`(UE Wave·Perlin 패턴 — `EC/WaveOscillatorCameraShakePattern.cpp`·`PerlinNoiseCameraShakePattern.cpp`, 바탕 `SimpleCameraShakePattern.cpp`): 설정 하나로 만든다. `Info`: duration > 0이면 Fixed, 아니면 Infinite. `Start`: 상태 시작, 재시작이 아니면 처음 offset을 정한다 — Wave는 진동자마다 `initialOffset` Random이면 `[0, 2π)` 난수·Zero면 0, Perlin은 모든 진동자 `[0, 254]` 정수 난수(UE `RandHelper(255)`). `Update`: 진동자마다 `진폭 × 배율`이 0이 아니면 offset을 `dt × 주파수 × 주파수 배율`(Wave는 `× 2π`)만큼 나아가 `진폭 × 배율 × sin(offset)`(Perlin은 `PerlinNoise1D(offset)`) — 0이면 offset도 멈추고 0. fov 진동자는 배율 1. 결과에 상태 가중치를 곱한다. `Scrub`: offset을 처음 값으로 되돌리고 절대 시간으로 Update. `IsFinished`는 상태가 끝났는지, `Teardown`은 상태 초기화다.
 - `CompositeCameraShakePattern`(UE `UCompositeCameraShakePattern` — `EC/CompositeCameraShakePattern.cpp`): 자식 패턴 목록. `Info`: 자식 가운데 Infinite가 있으면 Infinite, 아니면 가장 긴 길이(Custom이 있으면 Custom). `Update`: 끝나지 않은 자식마다 지금 작업 view로 Update하고, 그 뒤에도 끝나지 않았으면 결과를 작업 view에 적용한다(37.8.3 — 배율·pitch 제한·재생 공간 모두 자식마다). 결과는 작업 view 값의 절대 적용이다. `Scrub`은 끝난 자식도 부르고 자식에게는 원래 view를 넘긴다(UE와 같다). 모든 자식이 끝나면 끝, `Stop`·`Teardown`은 모든 자식에게 넘긴다.
@@ -204,6 +216,7 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 - `UpdateAndApply(dt, alpha, view)`(UE `UpdateAndApplyCameraShake`): 활성이 아니면 아무것도 하지 않는다. 배율 = `shakeScale × alpha`로 root를 Update하고, 그 뒤 끝나지 않았으면 결과를 적용한다. `ScrubAndApply(t, alpha, view)`는 같은 흐름의 Scrub이다(UE 공개 API — 부르는 곳은 Sequencer·편집기 미리보기 때 생긴다).
 - 결과 적용(UE `ApplyResult` — `CSB:420–470`): 절대 표지가 없으면 (1) `SkipAutoScale`이 없을 때 위치·회전·fov에 배율을 곱하고, (2) pitch 제한 — `ClampAngle(NormalizeAxis(view pitch) + NormalizeAxis(오프셋 pitch), −89.9, 89.9) − NormalizeAxis(view pitch)`, (3) `SkipAutoPlaySpace`가 없을 때 재생 공간을 적용해 절대 값으로 바꾼다. 절대면 view 위치·회전·fov를 결과로 바꾸고, 아니면 더한다.
 - 재생 공간(UE `ApplyPlaySpace`·`FCameraAnimationHelper::ApplyOffset`): CameraLocal은 위치 = view 위치 + view 회전으로 돌린 오프셋, 회전 = view 회전 · 오프셋 회전(카메라 로컬에서 먼저 돈다 — UE `OffsetRot * CameraRot`). World·UserDefined는 공간 회전 `U`(World는 단위)로 위치 = view 위치 + `U`로 돌린 오프셋, 회전 = `U · 오프셋 · U⁻¹ · view 회전`(오프셋을 공간 축에서 월드에 건다 — UE 행렬식과 같다). fov = view fov + 오프셋 fov. 곱은 `Quaternion` 곱(오른쪽이 먼저 — `Rotator::ToQuaternion`으로 바꿔 곱하고 `TryFromQuaternion`으로 되돌린다)이다. 회전 오프셋이 0이어도 view 회전이 왕복하므로 각 표기가 바뀔 수 있다(yaw 270 → −90 — UE 행렬 왕복과 같다). 되돌리기가 실패하면(단위 회전의 곱이라 일어나지 않는다) 회전 오프셋만 버리고 Warning이다.
+- **후처리**(UE `FCameraShakeUpdateResult::PostProcessSettings`): 결과의 `postProcessBlendWeight`(기본 0)가 0보다 크면 배율을 곱해 `CameraDirector`의 `Override` 층으로 넣는다. director 없이 부르면(단독 미리보기) view의 후처리 자리에 넣는다. Composite는 자식에게 director를 그대로 넘긴다. UE의 Composite `Scrub`은 카메라 관리자를 넘기지 않아 자식 후처리가 사라진다 — Rocks는 `Update`와 `Scrub`이 같은 결과를 낸다(이름 붙인 차이).
 - `Stop(immediately)`(UE `StopShake`)는 root에 넘긴다. `Teardown`은 root를 정리하고 활성을 끈다. `IsFinished`는 root가 끝났는지다.
 
 #### 37.8.4 shake modifier(`CameraShakeModifier` — UE `UCameraModifier_CameraShake`)
@@ -236,7 +249,6 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 #### 37.8.8 뒤 단계
 
 - shake 원천은 CM15a(37.12절)다.
-- shake 결과의 후처리 값(UE `PostProcessSettings`·`PostProcessBlendWeight`)은 view 후처리가 들어올 때(37.7절 2항).
 - 시퀀스 shake(UE `UCameraAnimationCameraShakePattern`·`USequenceCameraShakePattern` — Sequencer)와 옛 Matinee shake(`UMatineeCameraShake`·`ULegacyCameraShake`)는 Sequencer 도입 때. 디버그 그래프(`r.CameraShakeDebug`)는 디버그 그리기 때.
 - shake 정의 에셋 형식은 정의 struct를 에셋으로 감쌀 때 정하고, 그때 종류 비교를 에셋 참조로 바꾼다(ERD102). 그 전에는 정의가 먼저 사라지고 같은 주소에 다른 정의가 생기면 옛 shake가 새 정의의 종류로 비교된다(계약 위반 — 알아챌 수단이 없다).
 
@@ -318,7 +330,7 @@ enum `CameraFocusMethod`: `DoNotOverride`(덮지 않음 — 장면 후처리 값
 - `MinimumFocusDistance(lens)` = `minimumFocusDistance × 0.1`(mm → cm — UE `WorldToMeters / 1000`, Rocks 1 m = 100 cm).
 - `ClampToLens(setup)`(UE `RecalcDerivedData`의 검사 부분): `maxFocalLength = max(min, max)`, 초점 거리를 [min, max]로, 조리개를 [minFStop, maxFStop]로(UE `Clamp` 식 그대로 — min > max면 값 < min일 때 min, 아니면 max), `manualFocusDistance = max(그것, MinimumFocusDistance)`.
 - `DesiredFocusDistance(setup, viewLocation, forward, trackedActor)`(UE `GetDesiredFocusDistance`): Manual이면 수동 값, Tracking이면 초점 점(`trackedActor`가 있으면 그 Transform으로 `relativeOffset`을 옮긴 점, null이면 `relativeOffset` 그대로)이 카메라 뒤(`dot(forward, 점 − 위치) < 0`)면 0, 아니면 앞 방향 직선 위 가장 가까운 점까지 거리(`dot`). 나머지 방법은 0. 끝에 `focusOffset`을 더한다. `trackedActor`는 호출자가 `actorToTrack`을 풀어 넘긴다(없거나 파괴 대기면 null — UE `Get()`이 null인 경우와 같다).
-- `UpdateLensView(setup, focusState, deltaSeconds, viewLocation, forward, trackedActor, CameraLensView& out)`(UE `UpdateCameraLens`):
+- `UpdateLensView(setup, focusState, deltaSeconds, viewLocation, forward, trackedActor, PostProcessSettings& out)`(UE `UpdateCameraLens`):
   - 노출·초점 둘 다 DoNotOverride면 조리개 덮기 끔, 아니면 `fstop = aperture`로 덮는다.
   - 초점 DoNotOverride면 나머지 덮기를 끈다. Disable이면 초점 거리를 0으로 덮는다(나머지는 그대로).
   - 그 밖(Manual·Tracking)이면 `minFstop = minFStop`, `bladeCount = diaphragmBladeCount`, 초점 거리 = `max(DesiredFocusDistance, MinimumFocusDistance)`. `smoothFocusChanges`이고 `resetInterpolation`이 거짓이면 `FInterpTo(last, 그것, dt, focusSmoothingInterpSpeed)`. `last = current = 그 값`. `sensorWidth = 센서 폭`, `squeezeFactor = squeeze`, `aspectRatioScalar = 1`을 덮는다(overscan 1).
@@ -335,7 +347,7 @@ enum `CameraFocusMethod`: `DoNotOverride`(덮지 않음 — 장면 후처리 값
 
 #### 37.11.5 view 값
 
-`CameraLensView`(UE `FPostProcessSettings`의 DOF 덮기 일곱): `overrideFstop`·`fstop`, `overrideMinFstop`·`minFstop`, `overrideBladeCount`·`bladeCount`, `overrideFocalDistance`·`focalDistance`, `overrideSensorWidth`·`sensorWidth`, `overrideSqueezeFactor`·`squeezeFactor`, `overrideAspectRatioScalar`·`aspectRatioScalar`(덮기는 모두 거짓). `CameraViewInfo`(World)와 `CameraView`(Gameplay)에 `lens`, `offCenterProjectionOffset`(Vec2d, 0 — UE `OffCenterProjectionOffset`), `perspectiveNearClipPlane`(−1 = 전역 값 — UE `PerspectiveNearClipPlane`)을 더한다. `CameraDirector`가 `CameraViewInfo`에서 옮긴다. `CameraView::Blend`는 오프셋·near clip을 선형 보간하고(UE `BlendViewInfo`) `lens`는 바꾸지 않는다(37.7절 26항). 렌더러가 읽는 것(off-center 투영·near clip·DOF 그리기 A24)은 렌더 세션 몫이다.
+렌즈 값은 `PostProcessSettings`의 DOF 필드 일곱(조리개·최소 조리개·날 수·초점 거리·센서 폭·squeeze·종횡비 배율과 그 덮기 표지)에 쓴다. 따로 된 렌즈 타입은 없다. `CameraViewInfo`(World)와 `CameraView`(Gameplay)에 후처리 셋(37.4.1절), `offCenterProjectionOffset`(Vec2d, 0 — UE `OffCenterProjectionOffset`), `perspectiveNearClipPlane`(−1 = 전역 값 — UE `PerspectiveNearClipPlane`)을 더한다. `CameraDirector`가 `CameraViewInfo`에서 옮긴다. `CameraView::Blend`는 오프셋·near clip을 선형 보간하고(UE `BlendViewInfo`) 후처리는 바꾸지 않는다(37.4.1절). 렌더러가 읽는 것(off-center 투영·near clip·DOF 그리기 A24)은 렌더 세션 몫이다.
 
 #### 37.11.6 시험(`World/Tests/CinematicLensTests.cpp`, CameraView는 `CameraDirectorTests.cpp`)
 
@@ -347,7 +359,7 @@ enum `CameraFocusMethod`: `DoNotOverride`(덮지 않음 — 장면 후처리 값
 - `DesiredFocusDistance`: 수동 + 오프셋, 추적(대상 Transform 안 오프셋, 앞 방향 투영 거리 — 옆으로 비킨 점도 앞 성분만), 카메라 뒤 → 0 + 오프셋, 대상 null → 월드 점, Disable·DoNotOverride → 오프셋만.
 - `UpdateLensView`: 둘 다 DoNotOverride → 덮기 없음, 노출만 → 조리개만, Disable → 초점 거리 0만(+조리개), Manual → 일곱 값, 최소 초점 하한, 보간(`FInterpTo` 값), `resetInterpolation`이면 보간 없음.
 - 설정: `Engine.json5`의 `CinematicCamera` 섹션을 읽어 프리셋 수·기본 이름·값(Universal Zoom 4–1000 mm), 찾기·이름 찾기(없으면 null·빈 뷰).
-- `CameraView`: 새 필드 기본값(오프셋 0·near clip −1·덮기 없음), Blend가 오프셋·near clip을 보간하고 lens는 나가는 쪽. `CameraViewInfo` → `CameraView` 옮김은 CM15 시네마틱 카메라 시험이 본다.
+- `CameraView`: 새 필드 기본값(오프셋 0·near clip −1·덮기 없음), Blend가 오프셋·near clip을 보간하고 후처리는 나가는 쪽. `CameraViewInfo` → `CameraView` 옮김은 CM15 시네마틱 카메라 시험이 본다.
 
 ### 37.12 shake 원천(CM15a — `CameraShakeSourceComponent`)
 
@@ -414,4 +426,4 @@ UE `UCineCameraComponent`(`CCC`)다. World 모듈 `World/Camera/CinematicCameraC
 - `GetCameraView`: 16:9 Digital Film·35 mm의 fov·종횡비, 투영 오프셋, near clip 덮기, 렌즈 값(수동 초점), 추적 초점(대상 Actor root 위치 — 앞 성분), 자기 Actor 추적, 보간과 `NotifyCameraCut`(재설정 뒤 바로 맞춤), 잘못된 값이 속성으로 들어오면 Error 한 번·기본 view, 고치면 정상 view, 다시 잘못되면 Error 한 번 더.
 - control rotation: `usePawnControlRotation` 카메라에 입력이 있으면 view 회전이 그 값이고, 시네마틱 추적 초점의 앞 방향도 그 값이다(Component 회전과 다르게 둔다).
 - 프리셋: 설정 문맥이 있으면 이름으로 걸기·이름 읽기, 걸기 뒤 되쓰기(렌즈 프리셋 12 mm Prime → 초점 거리 12), 없는 이름 NotFound, 문맥 없으면 WrongContext, `ApplyDefaultPresets`(바꾼 기본 이름이 걸림, 없는 이름은 Warning·그 칸 그대로).
-- Director: view target의 시네마틱 카메라 값이 `CameraView`로 옮겨진다(fov·종횡비·오프셋·near clip·lens). Pawn view target의 `usePawnControlRotation` 시네마틱 카메라가 control rotation 기준으로 추적 초점을 잰다.
+- Director: view target의 시네마틱 카메라 값이 `CameraView`로 옮겨진다(fov·종횡비·오프셋·near clip·후처리 설정). Pawn view target의 `usePawnControlRotation` 시네마틱 카메라가 control rotation 기준으로 추적 초점을 잰다.

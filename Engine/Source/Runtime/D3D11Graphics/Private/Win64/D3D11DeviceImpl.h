@@ -8,6 +8,7 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <DxgiGraphics/DxgiSwapChain.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
@@ -150,6 +151,9 @@ struct SwapChainRecord {
     uint32 width = 0;
     uint32 height = 0;
     bool vsync = true;
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
+    // SetColorSpace1을 부른 적이 있다. 없으면 DXGI 기본값(sRGB)이다.
+    bool colorSpaceSet = false;
     // ResizeBuffers·버퍼 재취득이 실패해 버퍼가 없는 상태다. 다음 Resize가 성공할 때까지
     // BeginFrame은 DependencyFailed다.
     bool broken = false;
@@ -275,6 +279,9 @@ public:
     Result<SwapChainHandle> CreateSwapChain(const SwapChainDesc& desc) noexcept override;
     Result<void> ResizeSwapChain(SwapChainHandle swapChain, uint32 width,
                                  uint32 height) noexcept override;
+    Result<void> SetSwapChainColorSpace(SwapChainHandle swapChain,
+                                        SwapChainColorSpace colorSpace) noexcept override;
+    Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
@@ -580,6 +587,13 @@ private:
     bool BufferViewsBound() const noexcept;
     Result<void> CheckVertexFormats(const VertexLayout& layout) noexcept;
     Result<void> CreateSwapChainView(SwapChainRecord& record) noexcept;
+    // 버퍼를 놓고 새 크기와 색 공간으로 다시 만든다. GPU가 버퍼를 다 쓴 뒤에 부른다. 실패하면
+    // record는 broken이고 크기와 색 공간은 앞 값이다.
+    Result<void> RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                  SwapChainColorSpace colorSpace) noexcept;
+    // record의 스왑체인에 색 공간을 알린다. 창이나 화면이 받지 않으면 Unsupported다.
+    Result<void> ApplySwapChainColorSpace(SwapChainRecord& record,
+                                          SwapChainColorSpace colorSpace) noexcept;
     // 2D SRV를 만든다. 비디오 형식은 PlaneSlice로, 깊이·스텐실은 view 형식으로 plane을 고른다.
     HRESULT CreatePlaneView(const TextureRecord& record, DXGI_FORMAT format, uint32 plane,
                             const ResolvedSubresourceRange& range, bool planar,
@@ -668,6 +682,7 @@ private:
     // AnisotropicPoint를 AnisotropicLinear로 만든 일을 로그에 남겼다(한 번만).
     bool anisotropicPointReported_ = false;
     ComRef<IDXGIFactory4> factory_;
+    dxgi::DisplayQuery displays_;
     ComRef<ID3D11Device5> device_;
     ComRef<ID3D11DeviceContext4> immediate_;
     // 프레임 기록 context다(소유 스레드 전용).

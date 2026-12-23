@@ -215,6 +215,13 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 시간 설정(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2·8.20.3절): 고정 틱은 유한(0 이하는
+    // 받는다), warmup 수 0 이상·간격 유한.
+    if ((settings.fixedTick.HasValue() && !math::IsFinite(settings.fixedTick.Value())) ||
+        settings.warmupTickCount < 0 || !math::IsFinite(settings.warmupTickDelta)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (const PlumeEmitterSimSettings& emitter : settings.emitters) {
         if (!emitter.fixedBounds.IsWellFormed()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -228,86 +235,23 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
     lwcTileUpdateMode_ = settings.lwcTileUpdateMode;
     initialOwnerVelocityFromActor_ = settings.initialOwnerVelocityFromActor;
     systemFixedBounds_ = settings.fixedBounds;
+    fixedTick_ = settings.fixedTick;
+    warmupTickCount_ = settings.warmupTickCount;
+    warmupTickDelta_ = settings.warmupTickDelta;
     if (auto named = name_.TryAssign(settings.name); !named) {
         return named;
     }
 
+    if (auto scripts = InitializeSystemScripts(); !scripts) {
+        return scripts;
+    }
+
     const PlumeCompiledSystemData& data = *compiled_;
-    if (auto loaded = LoadSystemProgram(data.systemSpawn, data.instanceLayout, spawnProgram_);
-        !loaded) {
-        return loaded;
-    }
-
-    if (auto loaded = LoadSystemProgram(data.systemUpdate, data.instanceLayout, updateProgram_);
-        !loaded) {
-        return loaded;
-    }
-
-    if (!ControlColumnsValid(data)) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
-    }
-
-    const PlumeCompiledScriptData* const scripts[] = {&data.systemSpawn, &data.systemUpdate};
-    for (const PlumeCompiledScriptData* script : scripts) {
-        auto plan = PlumeScriptInputPlan::Build(*script, data, SystemScriptEmitter);
-        if (!plan) {
-            return Result<void>::Failure(plan.Error());
-        }
-
-        if (auto pushed = plans_.TryPushBack(Move(plan.Value())); !pushed) {
-            return pushed;
-        }
-    }
-
-    if (auto initialized = spawnParameters_.Init(data.systemSpawn.parameterLayout); !initialized) {
-        return initialized;
-    }
-
-    if (auto initialized = updateParameters_.Init(data.systemUpdate.parameterLayout);
-        !initialized) {
-        return initialized;
-    }
-
-    if (auto initialized = instanceData_.Init(data.instanceLayout); !initialized) {
-        return initialized;
-    }
-
-    if (auto initialized = pausedData_.Init(data.instanceLayout); !initialized) {
-        return initialized;
-    }
-
-    const usize spawnSlots = plans_[SpawnPlan].UniformCount();
-    const usize updateSlots = plans_[UpdatePlan].UniformCount();
-    if (auto resized = spawnUniforms_.TryResize(spawnSlots); !resized) {
-        return resized;
-    }
-
-    if (auto resized = updateUniforms_.TryResize(updateSlots); !resized) {
-        return resized;
-    }
-
-    if (auto resized = shortUniforms_.TryResize(updateSlots); !resized) {
-        return resized;
-    }
-
-    for (uint32& slot : spawnUniforms_) {
-        slot = 0;
-    }
-
-    for (uint32& slot : updateUniforms_) {
-        slot = 0;
-    }
-
-    for (uint32& slot : shortUniforms_) {
-        slot = 0;
-    }
-
-    plans_[SpawnPlan].FillConstants(spawnUniforms_.View());
-    plans_[UpdatePlan].FillConstants(updateUniforms_.View());
-    plans_[UpdatePlan].FillConstants(shortUniforms_.View());
     for (usize index = 0; index < settings.emitters.Size(); ++index) {
         const PlumeEmitterSimSettings& emitter = settings.emitters[index];
         const PlumeCompiledEmitterData& compiledEmitter = data.emitters[index];
+        // UE MaxDeltaTime은 켜진 이미터(실행 때 Disabled되는 GPU 이미터 포함)가 있으면 둔다.
+        hasEnabledEmitter_ = hasEnabledEmitter_ || compiledEmitter.enabled;
         PlumeExecutionState state = PlumeExecutionState::Active;
         if (!compiledEmitter.enabled) {
             state = PlumeExecutionState::Disabled;
@@ -392,6 +336,83 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
     return Result<void>::Success();
 }
 
+Result<void> PlumeSystemBatch::InitializeSystemScripts() noexcept {
+    const PlumeCompiledSystemData& data = *compiled_;
+    if (auto loaded = LoadSystemProgram(data.systemSpawn, data.instanceLayout, spawnProgram_);
+        !loaded) {
+        return loaded;
+    }
+
+    if (auto loaded = LoadSystemProgram(data.systemUpdate, data.instanceLayout, updateProgram_);
+        !loaded) {
+        return loaded;
+    }
+
+    if (!ControlColumnsValid(data)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const PlumeCompiledScriptData* const scripts[] = {&data.systemSpawn, &data.systemUpdate};
+    for (const PlumeCompiledScriptData* script : scripts) {
+        auto plan = PlumeScriptInputPlan::Build(*script, data, SystemScriptEmitter);
+        if (!plan) {
+            return Result<void>::Failure(plan.Error());
+        }
+
+        if (auto pushed = plans_.TryPushBack(Move(plan.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto initialized = spawnParameters_.Init(data.systemSpawn.parameterLayout); !initialized) {
+        return initialized;
+    }
+
+    if (auto initialized = updateParameters_.Init(data.systemUpdate.parameterLayout);
+        !initialized) {
+        return initialized;
+    }
+
+    if (auto initialized = instanceData_.Init(data.instanceLayout); !initialized) {
+        return initialized;
+    }
+
+    if (auto initialized = pausedData_.Init(data.instanceLayout); !initialized) {
+        return initialized;
+    }
+
+    const usize spawnSlots = plans_[SpawnPlan].UniformCount();
+    const usize updateSlots = plans_[UpdatePlan].UniformCount();
+    if (auto resized = spawnUniforms_.TryResize(spawnSlots); !resized) {
+        return resized;
+    }
+
+    if (auto resized = updateUniforms_.TryResize(updateSlots); !resized) {
+        return resized;
+    }
+
+    if (auto resized = shortUniforms_.TryResize(updateSlots); !resized) {
+        return resized;
+    }
+
+    for (uint32& slot : spawnUniforms_) {
+        slot = 0;
+    }
+
+    for (uint32& slot : updateUniforms_) {
+        slot = 0;
+    }
+
+    for (uint32& slot : shortUniforms_) {
+        slot = 0;
+    }
+
+    plans_[SpawnPlan].FillConstants(spawnUniforms_.View());
+    plans_[UpdatePlan].FillConstants(updateUniforms_.View());
+    plans_[UpdatePlan].FillConstants(shortUniforms_.View());
+    return Result<void>::Success();
+}
+
 Result<void> PlumeSystemBatch::InitializeUsers(PlumeSystemInstance& instance) noexcept {
     PlumeParameterStore& users = instance.users_;
     for (usize index = 0; index < userNames_.Size(); ++index) {
@@ -445,7 +466,8 @@ Result<PlumeSystemInstance*>
 PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                               RandomStream& stream) noexcept {
     using InstanceResult = Result<PlumeSystemInstance*>;
-    if (disabled_) {
+    // solo 묶음은 호스트가 옮겨 오는 인스턴스만 갖는다(8.20.3절).
+    if (disabled_ || home_ != nullptr) {
         return InstanceResult::Failure(ErrorCode::WrongContext);
     }
 
@@ -468,6 +490,11 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
         return InstanceResult::Failure(resized.Error());
     }
 
+    // 처음 변환·User 값·warmup override는 활성 전에 둔다(PUD153 — 첫 warmup이 그 값으로 돈다).
+    if (auto applied = ApplyInstanceSettings(instance, instanceSettings); !applied) {
+        return InstanceResult::Failure(applied.Error());
+    }
+
     if (auto reserved = instances_.TryReserve(instances_.Size() + 1); !reserved) {
         return InstanceResult::Failure(reserved.Error());
     }
@@ -476,7 +503,9 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
     PlumeSystemInstance* result = made.Value().Get();
     (void)instances_.TryPushBack(Move(made.Value())); // 위에서 자리를 잡았다
     if (auto activated = ActivateInstance(*result, PlumeResetMode::ReInit); !activated) {
-        (void)instances_.TryRemoveAtSwap(instances_.Size() - 1);
+        // warmup이 옮기다 실패하면 인스턴스가 다른 묶음(solo)이나 다른 자리에 있을 수
+        // 있다(8.20.3절).
+        (void)result->batch_->RemoveInstance(result);
         return InstanceResult::Failure(activated.Error());
     }
 
@@ -514,9 +543,8 @@ Result<void> PlumeSystemBatch::BuildEmitters(PlumeSystemInstance& instance) noex
             return reset;
         }
 
-        if (emitterScripts_[index].Get() != nullptr) {
-            if (auto particles = emitter.Value()->InitializeParticles(*emitterScripts_[index]);
-                !particles) {
+        if (const PlumeEmitterScripts* scripts = EmitterScripts(index); scripts != nullptr) {
+            if (auto particles = emitter.Value()->InitializeParticles(*scripts); !particles) {
                 return particles;
             }
         }
@@ -554,6 +582,48 @@ Result<void> PlumeSystemBatch::ResetInstance(PlumeSystemInstance& instance,
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // warmup(UE Reset 끝 — 8.20.3절): solo 묶음은 무엇이든 바꾸기 전에 만든다. 호스트 없는 묶음은
+    // solo를 만들 수 없으므로 거절한다(아무것도 바꾸지 않는다).
+    int32 warmupTicks = 0;
+    float warmupDelta = 0.0f;
+    const bool warmup = ResolveWarmup(instance, warmupTicks, warmupDelta);
+    PlumeSystemBatch* prepared = nullptr;
+    if (warmup) {
+        if (host_ == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        // 전진 인자(호스트 설정)도 재설정 전에 본다(뒤에서 실패하면 시드를 이미 뽑았다).
+        if (!PlumeBatchTickArgsValid(
+                host_->MakeTickArgs(warmupDelta, host_->time_, host_->realTime_))) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!instance.IsSolo()) {
+            auto made = host_->MakeSolo(*this);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            prepared = made.Value();
+        }
+    }
+
+    Result<void> reset = ResetInstanceCore(instance, mode);
+    if (!reset || !warmup || instance.state_ != PlumeSystemInstanceState::PendingSpawn) {
+        if (prepared != nullptr) {
+            host_->DiscardSolo(prepared);
+        }
+
+        return reset;
+    }
+
+    // 내부 전진 뒤 나이 0·tick 수 0이다(전진이 둔다 — 처리기가 지운 인스턴스는 전진이 없앤다).
+    return host_->AdvanceInternal(instance, warmupTicks, warmupDelta, prepared, true);
+}
+
+Result<void> PlumeSystemBatch::ResetInstanceCore(PlumeSystemInstance& instance,
+                                                 PlumeResetMode mode) noexcept {
     if (auto reserved = pending_.TryReserve(pending_.Size() + 1); !reserved) {
         return reserved;
     }
@@ -628,7 +698,7 @@ Result<void> PlumeSystemBatch::ResetInstance(PlumeSystemInstance& instance,
         instance.previousValid_ = false;
     }
 
-    // tile은 다음 모으기에서 정한다(PUD147 — AddInstance는 SetTransform보다 먼저 활성한다).
+    // tile은 다음 모으기에서 정한다(PUD147 — 활성 뒤 SetTransform이 와도 첫 모으기가 정한다).
     instance.tilePending_ = true;
 
     instance.SetRequestedRaw(PlumeExecutionState::Active);
@@ -849,8 +919,9 @@ Result<void> PlumeSystemBatch::RemoveInstance(PlumeSystemInstance* instance) noe
     (void)LeaveLists(*instance);
     // 지운 인스턴스는 알리지 않는다(UE 컴포넌트 소멸은 delegate를 먼저 푼다).
     CancelNotification(*instance);
-    if (dispatching_) {
-        // 알림 중이면 지금 도는 delegate를 지우지 않게 객체 소멸을 알림 뒤로 미룬다.
+    if (dispatching_ || frameDepth_ > 0 || instance->pinned_ > 0) {
+        // 알림 중이면 지금 도는 delegate를 지우지 않게, TickFrame 도중이면 그 프레임이 쥔 포인터가
+        // 남게, 전진·처리기가 붙잡고 있으면 그 끝까지 객체 소멸을 미룬다(8.20.3절).
         instance->removed_ = true;
         ++removedCount_;
         return Result<void>::Success();
@@ -881,20 +952,7 @@ void PlumeSystemBatch::FinishInstance(PlumeSystemInstance& instance, bool extern
 
     instance.notifyOnCompletion_ = false;
     instance.notifyExternal_ = external;
-    if (instance.notifyQueued_) {
-        return;
-    }
-
-    instance.notifyQueued_ = true;
-    instance.notifyPrevious_ = notifyTail_;
-    instance.notifyNext_ = nullptr;
-    if (notifyTail_ != nullptr) {
-        notifyTail_->notifyNext_ = &instance;
-    } else {
-        notifyHead_ = &instance;
-    }
-
-    notifyTail_ = &instance;
+    QueueNotification(instance);
 }
 
 void PlumeSystemBatch::CancelNotification(PlumeSystemInstance& instance) noexcept {
@@ -921,38 +979,53 @@ void PlumeSystemBatch::CancelNotification(PlumeSystemInstance& instance) noexcep
 
 void PlumeSystemBatch::DispatchNotifications() noexcept {
     // 알림 대기열(PUD140): 생긴 차례로 알린다. 알림 안 API가 넣은 알림은 이 반복이 이어서 알린다.
-    if (dispatching_) {
+    // TickFrame 도중(tile 재설정 warmup의 처리기가 부른 API)이면 TickStep 끝 알림으로 미룬다
+    // (8.17.6절 — 알림은 Tick이 상태를 다 바꾼 뒤).
+    if (dispatching_ || frameDepth_ > 0) {
         return;
     }
 
     dispatching_ = true;
-    while (notifyHead_ != nullptr) {
-        PlumeSystemInstance& instance = *notifyHead_;
+    for (;;) {
+        // 자기 처리기가 도는 인스턴스의 알림(처리기 안 warmup이 낸 것)은 처리기가 끝날 때까지
+        // 대기열에 둔다(PUD150 — 같은 처리기를 겹쳐 부르지 않는다).
+        PlumeSystemInstance* next = notifyHead_;
+        while (next != nullptr && next->handlerRunning_) {
+            next = next->notifyNext_;
+        }
+
+        if (next == nullptr) {
+            break;
+        }
+
+        PlumeSystemInstance& instance = *next;
         CancelNotification(instance);
         if (!instance.completionHandler_.IsBound()) {
             continue;
         }
 
-        // 처리기가 자기 처리기를 바꿔도 지금 도는 delegate가 지워지지 않게 옮겨 부른다.
+        // 처리기가 자기 처리기를 바꿔도 지금 도는 delegate가 지워지지 않게 옮겨 부른다. 처리기
+        // 동안 인스턴스를 붙잡는다(처리기 안 warmup이 다른 묶음에서 인스턴스를 지워도 남는다).
         PlumeCompletionHandler handler = Move(instance.completionHandler_);
         instance.handlerChanged_ = false;
+        instance.handlerRunning_ = true;
+        ++instance.pinned_;
         handler.Execute(instance, instance.notifyExternal_);
+        --instance.pinned_;
+        instance.handlerRunning_ = false;
         if (!instance.removed_ && !instance.handlerChanged_) {
             instance.completionHandler_ = Move(handler);
+        }
+
+        // 처리기 안 warmup이 인스턴스를 다른 묶음에 둔 채 지웠으면 그 묶음이 없앤다(이 묶음 것은
+        // 아래에서).
+        if (instance.removed_ && instance.batch_ != this) {
+            instance.batch_->DestroyRemovedInstances();
         }
     }
 
     dispatching_ = false;
-    // 알림 중 지운 인스턴스를 없앤다(없으면 훑지 않는다 — 공개 API마다 부르므로).
-    for (usize index = 0; removedCount_ > 0 && index < instances_.Size();) {
-        if (instances_[index]->removed_) {
-            (void)instances_.TryRemoveAtSwap(index);
-            --removedCount_;
-            continue;
-        }
-
-        ++index;
-    }
+    DestroyRemovedInstances();
 }
 
 void PlumeSystemBatch::SetInstanceState(PlumeSystemInstance& instance,
@@ -995,29 +1068,30 @@ bool PlumeBatchTickArgsValid(const PlumeBatchTickArgs& args) noexcept {
     return nonNegative(args.deltaTime) && nonNegative(args.worldDeltaTime) &&
            math::IsFinite(args.lwcTileRecache) && args.lwcMaxTilesBeforeReset >= 0 &&
            nonNegative(args.boundsDynamicSnap) && nonNegative(args.boundsDynamicExpand) &&
-           nonNegative(args.boundsFixedExpand);
-}
-
-Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
-    if (!PlumeBatchTickArgsValid(args)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 알림 안 Tick은 막는다(8.17.6절 — 알림은 Tick이 상태를 다 바꾼 뒤다). 호스트 묶음은 호스트가
-    // 다른 묶음을 도는 동안(그 알림 안) 따로 돌 수 없다(한 프레임 두 번 돎).
-    if (dispatching_ || (host_ != nullptr && host_->ticking_ && host_->tickingBatch_ != this)) {
-        return Result<void>::Failure(ErrorCode::WrongContext);
-    }
-
-    TickFrame(args);
-    DispatchNotifications();
-    return Result<void>::Success();
+           nonNegative(args.boundsFixedExpand) && math::IsFinite(args.maxDeltaTimePerTick) &&
+           args.maxDeltaTimePerTick > 0.0f && args.maxTickSubsteps >= 0 &&
+           nonNegative(args.skipTickDeltaTime);
 }
 
 void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
+    ++frameDepth_;
+    TickFrameBody(args);
+    --frameDepth_;
+}
+
+void PlumeSystemBatch::TickFrameBody(const PlumeBatchTickArgs& args) noexcept {
     if (disabled_) {
         return;
     }
+
+    // 표지는 줄지 않는다(겹친 프레임이 늘려도 이 프레임 값은 지역에 둔다). 0은 모은 적 없음이다.
+    ++frameStamp_;
+    if (frameStamp_ == 0) {
+        ++frameStamp_;
+    }
+
+    const uint32 stamp = frameStamp_;
+    const TickStepInfo step = step_;
 
     vmOptions_ = args.vmOptions;
     scheduler_ = args.scheduler;
@@ -1032,7 +1106,7 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
     }
 
     for (PlumeSystemInstance* instance : running_) {
-        if (auto gathered = GatherFrame(*instance, args, runningBefore); !gathered) {
+        if (auto gathered = GatherFrame(*instance, args, runningBefore, stamp); !gathered) {
             Disable("could not gather the instance owner values", gathered.Error());
             return;
         }
@@ -1045,10 +1119,31 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
         return;
     }
 
+    // tile 재설정 warmup(같은 solo 묶음을 다시 tick할 수 있다)이 step 값을 바꿨으면 되돌린다.
+    // warmup·그 처리기가 Running 목록에 붙인 인스턴스는 아직 이 프레임 값이 없으니 모은다(UE
+    // Running 루프가 끝에 붙은 인스턴스까지 도는 것과 같다 — 8.20.3절).
+    step_ = step;
+    if (auto reserved = running_.TryReserve(running_.Size() + pending_.Size()); !reserved) {
+        Disable("could not grow the instance list", reserved.Error());
+        return;
+    }
+
+    for (usize index = 0; index < running_.Size(); ++index) {
+        PlumeSystemInstance& instance = *running_[index];
+        if (instance.gatherStamp_ == stamp) {
+            continue;
+        }
+
+        if (auto gathered = GatherFrame(instance, args, runningBefore, stamp); !gathered) {
+            Disable("could not gather the instance owner values", gathered.Error());
+            return;
+        }
+    }
+
     const int32 existing = static_cast<int32>(running_.Size());
     const int32 spawnCount = static_cast<int32>(pending_.Size());
     for (PlumeSystemInstance* instance : pending_) {
-        if (auto gathered = GatherFrame(*instance, args, runningBefore); !gathered) {
+        if (auto gathered = GatherFrame(*instance, args, runningBefore, stamp); !gathered) {
             Disable("could not gather the instance owner values", gathered.Error());
             return;
         }
@@ -1100,8 +1195,9 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
 }
 
 Result<void> PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance,
-                                           const PlumeBatchTickArgs& args,
-                                           int32 runningBefore) noexcept {
+                                           const PlumeBatchTickArgs& args, int32 runningBefore,
+                                           uint32 stamp) noexcept {
+    instance.gatherStamp_ = stamp;
     // 소유자 변환·속도·tile(8.19.2절 — 나이를 늘리기 전, UE TickInstanceParameters_GameThread).
     if (auto owner = GatherOwner(instance, args.deltaTime); !owner) {
         return owner;
@@ -1119,6 +1215,10 @@ Result<void> PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance,
     frame.systemAge = instance.age_;
     frame.systemTickCount = instance.tickCount_;
     frame.systemRandomSeed = PlumeSeedWithOffset(instance.randomSeed_, instance.randomSeedOffset_);
+    // 시간 단계 값(UE TickInfo — 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2절).
+    frame.systemCurrentTimeStep = step_.number;
+    frame.systemNumTimeSteps = step_.count;
+    frame.systemTimeStepFraction = step_.fraction;
     int32 particles = 0;
     int32 alive = 0;
     for (usize index = 0; index < instance.emitters_.Size(); ++index) {

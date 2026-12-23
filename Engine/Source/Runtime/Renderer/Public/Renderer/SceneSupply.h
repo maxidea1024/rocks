@@ -88,6 +88,8 @@ struct SceneTextureLookupInputs {
     double sceneDepth = 0.0;
     // custom depth(없으면 먼 깊이 ConvertFromDeviceZ(0))다.
     double customDepth = 0.0;
+    // custom stencil의 정수 값(0–255, 없으면 0)이다.
+    double customStencil = 0.0;
     // 화면 AO의 r이다(AO가 없는 view는 1 — UE 흰 텍스처).
     double ambientOcclusion = 1.0;
     // GBuffer 표본이다(Forward+ view는 0 — 검정 해독, 28.7.1절).
@@ -113,6 +115,11 @@ ROCKS_RENDERER_API bool SceneTexturesReadGBuffer(uint32 usedSceneTextures) noexc
 // 고른다(28.7.1절 — 읽지 않으면 흰 1×1). 예: 1 << 24 → 참, 1 << 8 → 거짓.
 ROCKS_RENDERER_API bool SceneTexturesReadAmbientOcclusion(uint32 usedSceneTextures) noexcept;
 
+// 같은 집합에 CustomDepth id(13)·CustomStencil id(25)가 있는가다. 렌더러가 custom depth 자원을
+// scene 공급 pass에 묶을지 고른다(51.9.5절 PP6b — 읽지 않으면 0인 1×1).
+ROCKS_RENDERER_API bool SceneTexturesReadCustomDepth(uint32 usedSceneTextures) noexcept;
+ROCKS_RENDERER_API bool SceneTexturesReadCustomStencil(uint32 usedSceneTextures) noexcept;
+
 // GBuffer id의 값이다(UE DecodeGBufferData(bGetNormalizedNormal 거짓)와 SceneTextureLookup
 // 비-Substrate 갈래 — 28.7.1절): 법선은 A.rgb × 2 − 1(정규화 안 함), GBufferAO = C.a, customData는
 // D 모델만, Eye는 metallic 0, specularColor = lerp(0.08 × specular, baseColor, metallic),
@@ -122,9 +129,9 @@ ROCKS_RENDERER_API bool SceneTexturesReadAmbientOcclusion(uint32 usedSceneTextur
 ROCKS_RENDERER_API Vec4d SceneGBufferLookupValue(uint32 sceneTextureId,
                                                  const SceneGBufferSample& sample) noexcept;
 
-// SceneTextureLookup 값이다: SceneDepth·CustomDepth·AmbientOcclusion id는 그 값 복제,
+// SceneTextureLookup 값이다: SceneDepth·CustomDepth·CustomStencil·AmbientOcclusion id는 그 값 복제,
 // SeparateTranslucency id는 1(UE "todo" 값), GBuffer id는 SceneGBufferLookupValue(inputs.gbuffer),
-// CustomStencil·나머지는 0이다.
+// 나머지는 0이다.
 ROCKS_RENDERER_API Vec4d SceneTextureLookupValue(uint32 sceneTextureId,
                                                  const SceneTextureLookupInputs& inputs) noexcept;
 

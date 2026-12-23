@@ -19,7 +19,7 @@ static_assert(sizeof(EditorViewportGizmoSpaceCommands) /
                   sizeof(EditorViewportGizmoSpaceCommands[0]) ==
               static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
-                  3 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
+                  4 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 +
                   static_cast<size_t>(EditorViewportGizmoSpace::Parent) + 1 + 2 ==
               EditorViewportCommandCount);
 
@@ -69,6 +69,13 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
     if (auto added =
             AddViewportCommand(set, EditorViewportToggleGridCommand, EditorViewportGridLabelText,
                                EditorViewportGridDescriptionText, ui::KeyChord{});
+        !added) {
+        return added;
+    }
+
+    if (auto added = AddViewportCommand(set, EditorViewportToggleGameExposureCommand,
+                                        EditorViewportGameExposureLabelText,
+                                        EditorViewportGameExposureDescriptionText, ui::KeyChord{});
         !added) {
         return added;
     }

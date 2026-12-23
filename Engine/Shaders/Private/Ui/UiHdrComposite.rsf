@@ -1,0 +1,109 @@
+// 창의 장면 층과 UI 층을 합치는 PS다(Docs/Design/Renderer 51.8.17절 — UE CompositeUIPixelShader.usf).
+// RenderBase FullscreenTriangleVertex와 짝이고 대상 전체를 덮는다. 색은 nit 단위 Rec.2020에서 섞어
+// 스왑체인 부호화와 상관없이 결과가 같다.
+//
+// 텍스처(둘 다 대상 크기, Load로 읽는다):
+//   UiHdrScene: 선형 sRGB 원색, 1.0 = paper white. 1보다 밝거나 음수일 수 있다.
+//   UiHdrLayer: sRGB로 부호화한 값끼리 섞고 알파를 미리 곱한 UI다(UiToolkit 53.8절 감마 대상).
+//
+// 그리기 상수:
+//   row0–row2: xyz는 색각 행렬의 행이다. w는 차례로 장면 1.0의 nit, UI 1.0의 nit, UI 신호의 곡선(1이면
+//     sRGB, 0이면 2.4제곱)이다.
+//   options: x가 1이면 선형에서 섞는다. y는 부호화(0 SDR, 1 HDR10, 2 scRGB), z가 1이면 색각 행렬을 건다.
+//     w가 1이면 SDR 대상이 부호화한 값을 그대로 담는다.
+//   sources: x·y는 장면·UI 층이 있으면 1이다.
+
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
+
+struct UiHdrCompositeConstants {
+    float4 row0;
+    float4 row1;
+    float4 row2;
+    float4 options;
+    float4 sources;
+};
+
+ROCKS_ROOT_CONSTANTS(UiHdrCompositeConstants, Draw);
+
+Texture2D UiHdrScene;
+Texture2D UiHdrLayer;
+
+static const float UiSignalGamma = 2.4;
+static const float UiEncodingHdr10 = 1.0;
+static const float UiScRgbWhiteNits = 80.0;
+static const float UiHdr10Steps = 1023.0;
+// Rec.2020 휘도 가중이다(UE와 같다).
+static const float3 UiRec2020Luminance = float3(0.2627, 0.678, 0.0593);
+static const float UiMinimumNits = 0.001;
+
+// 선형 sRGB 색의 sRGB 신호에 색각 행렬을 건다. 1 위와 음수는 자르지 않는다.
+float3 UiApplyColorVision(float3 color) {
+    const float3 signal = LinearToSrgbExtended(color);
+    const float3 seen =
+        float3(dot(Draw.row0.xyz, signal), dot(Draw.row1.xyz, signal), dot(Draw.row2.xyz, signal));
+    return SrgbToLinearExtended(seen);
+}
+
+// 장면 위에 UI를 얹는다. 둘 다 Rec.2020 nit이고 ui.a가 덮는 정도다.
+float3 UiBlendNits(float3 scene, float4 ui) {
+    float3 result = scene;
+    if (ui.a >= 1.0) {
+        result = ui.rgb;
+    } else if (ui.a > 0.0) {
+        if (Draw.options.x > 0.5) {
+            const float3 behind = max(scene, 0.0);
+            const float relative = dot(behind, UiRec2020Luminance) / max(Draw.row1.w, UiMinimumNits);
+            result = lerp(behind * lerp(1.0, 1.0 / (relative + 1.0), ui.a), ui.rgb, ui.a);
+        } else {
+            const float3 behind = LinearToGamma(saturate(scene / PqMaxNits), UiSignalGamma);
+            const float3 front = LinearToGamma(saturate(ui.rgb / PqMaxNits), UiSignalGamma);
+            result = GammaToLinear(lerp(behind, front, ui.a), UiSignalGamma) * PqMaxNits;
+        }
+    }
+
+    return result;
+}
+
+// 두 층을 0–1에서 덮은 SDR 색이다. 부호화한 값끼리 섞어 SDR 창에 그린 것과 같다.
+float3 UiCompositeSdr(float3 scene, float4 layer) {
+    float3 color = LinearToSrgb(saturate(scene)) * (1.0 - layer.a) + layer.rgb;
+    if (Draw.options.z > 0.5) {
+        color = float3(dot(Draw.row0.xyz, color), dot(Draw.row1.xyz, color), dot(Draw.row2.xyz, color));
+    }
+
+    color = saturate(color);
+    return lerp(SrgbToLinear(color), color, Draw.options.w);
+}
+
+float3 UiCompositeHdr(float2 pixel, float3 scene, float4 layer) {
+    const float inverseAlpha = layer.a > 0.0 ? 1.0 / layer.a : 0.0;
+    const float3 straight = saturate(layer.rgb * inverseAlpha);
+    const float3 light = lerp(PowPositive(straight, UiSignalGamma), SrgbToLinear(straight), Draw.row2.w);
+    const float4 ui = float4(mul(Rec709ToRec2020, light) * Draw.row1.w, layer.a);
+    float3 nits = UiBlendNits(mul(Rec709ToRec2020, scene) * Draw.row0.w, ui);
+    if (Draw.options.z > 0.5) {
+        const float3 relative = mul(Rec2020ToRec709, nits) / Draw.row0.w;
+        nits = mul(Rec709ToRec2020, UiApplyColorVision(relative)) * Draw.row0.w;
+    }
+
+    const float dither = (ScreenRayInterleavedGradientNoise(pixel, 0u) - 0.5) / UiHdr10Steps;
+    const float3 hdr10 = saturate(LinearToPq(nits) + dither);
+    const float3 scRgb = mul(Rec2020ToRec709, nits) / UiScRgbWhiteNits;
+    return lerp(scRgb, hdr10, Draw.options.y == UiEncodingHdr10 ? 1.0 : 0.0);
+}
+
+float4 UiHdrCompositePixel(float4 position : SV_Position) : SV_Target0 {
+    const int3 texel = int3(int2(position.xy), 0);
+    const float3 scene = UiHdrScene.Load(texel).rgb * Draw.sources.x;
+    const float4 layer = UiHdrLayer.Load(texel) * Draw.sources.y;
+    float3 color;
+    if (Draw.options.y < 0.5) {
+        color = UiCompositeSdr(scene, layer);
+    } else {
+        color = UiCompositeHdr(position.xy, scene, layer);
+    }
+
+    return float4(color, 1.0);
+}

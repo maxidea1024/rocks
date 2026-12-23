@@ -265,6 +265,7 @@ struct MaterialInputs {
 #define MaterialContextPixelPosition(c) MaterialPassPixelPosition(c)
 #define MaterialContextReflectionVector(c) ((c).reflectionVector)
 #define MaterialContextScalarBlueNoise(c) MaterialPassScalarBlueNoise(c)
+#define MaterialContextDepthOfFieldFunction(c, a0, a1) MaterialPassDepthOfFieldFunction(c, a0, a1)
 #define MaterialContextViewportUv(c) MaterialPassViewportUv(c)
 #define MaterialContextLightBakePass(c) MaterialPassLightBakePass(c)
 #define MaterialContextVirtualizedGeometryPass(c) MaterialPassVirtualizedGeometryPass(c)
@@ -351,6 +352,7 @@ struct MaterialInputs {
 #define MaterialContextPixelPosition(c) float2(0.0, 0.0)
 #define MaterialContextReflectionVector(c) float3(0.0, 0.0, 0.0)
 #define MaterialContextScalarBlueNoise(c) (0.0)
+#define MaterialContextDepthOfFieldFunction(c, a0, a1) (0.0)
 #define MaterialContextViewportUv(c) float2(0.0, 0.0)
 #define MaterialContextLightBakePass(c) (false)
 #define MaterialContextVirtualizedGeometryPass(c) (false)
@@ -672,11 +674,9 @@ struct MaterialInputs {
 #if MATERIAL_SUPPLY_POST_PROCESS
 #define MaterialContextEyeAdaptation(c) MaterialPassEyeAdaptation(c)
 #define MaterialContextEyeAdaptationInverse(c, a0) MaterialPassEyeAdaptationInverse(c, a0)
-#define MaterialContextDepthOfFieldFunction(c, a0, a1) MaterialPassDepthOfFieldFunction(c, a0, a1)
 #else
 #define MaterialContextEyeAdaptation(c) (0.0)
 #define MaterialContextEyeAdaptationInverse(c, a0) (0.0)
-#define MaterialContextDepthOfFieldFunction(c, a0, a1) (0.0)
 #endif
 
 #if MATERIAL_SUPPLY_SCENE

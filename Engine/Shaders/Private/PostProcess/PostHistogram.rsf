@@ -3,7 +3,8 @@
 // 자기 histogram(groupshared, 2^19 고정소수 uint — 정수 합이라 결정적)에 더한 뒤 bucket마다 group 합 ÷ view 넓이를
 // HistogramTarget(R32Float, 폭 64, 행 = group x + y × group 수 x)에 쓴다. quad 왼쪽 위가 view 끝 − 1보다 작을
 // 때만 센다(홀수 끝 행·열 제외 — UE와 같다). 미터링 mask가 켜져 있으면 quad마다 왼쪽 위 texel의 UV((texel − min) ÷
-// 크기)로 한 번 표본해 두 bucket 가중에 곱한다(51.4.2절 PP1b3 — UE PostProcessHistogram.usf:139–141). CPU 참조는
+// 크기)로 한 번 표본해 두 bucket 가중에 곱한다(51.4.2절 PP1b3 — UE PostProcessHistogram.usf:139–141). illuminance
+// 노출 view(51.4.6절 PP1f4)는 SceneColor 자리에 illuminance 텍스처(휘도 하나)를 가중 (1, 0, 0)으로 준다. CPU 참조는
 // Renderer/PostExposure.h AccumulateHistogram·MeterMaskWeight다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostHistogramConstants.rsh"
@@ -21,6 +22,10 @@ static const float PostHistogramFixedScale = 524288.0;
 Texture2D<float4> SceneColor;
 Texture2D<float4> MeterMask;
 ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HistogramTarget;
+#if POST_HISTOGRAM_DEBUG_OUTPUT
+// 센 휘도(사각형 원점 기준 texel — 51.4.6절 PP1f4, UE EyeAdaptation_DebugOutput)다. GPU capture로 본다.
+ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HistogramDebugTarget;
+#endif
 
 // [bucket][thread] 순 thread별 histogram이다(8 KiB).
 groupshared uint PostHistogramShared[POST_HISTOGRAM_SIZE * POST_HISTOGRAM_THREADS];
@@ -33,6 +38,9 @@ void PostHistogramAdd(uint bucket, uint thread, float weight) {
 void PostHistogramTexel(int2 texel, uint thread, float screenWeight) {
     const float3 color = SceneColor.Load(int3(texel, 0)).rgb * PostHistogram.histogram.w;
     const float luminance = max(dot(color, PostHistogram.weights.xyz), PostHistogram.histogram.z);
+#if POST_HISTOGRAM_DEBUG_OUTPUT
+    HistogramDebugTarget[texel - PostHistogram.rect.xy] = luminance;
+#endif
     const float position =
         saturate(log2(luminance) * PostHistogram.histogram.x + PostHistogram.histogram.y) * (POST_HISTOGRAM_SIZE - 1);
     const uint bucket0 = min((uint)position, (uint)(POST_HISTOGRAM_SIZE - 1));

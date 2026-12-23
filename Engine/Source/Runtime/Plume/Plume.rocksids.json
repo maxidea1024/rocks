@@ -1193,6 +1193,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeAgeUpdateMode",
+      "id": "c87666168b5b478f91ac5dded6009a9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeAssetVersion",
       "id": "2a7e3607ca43404899c4f4bd44f88979",
       "aliases": [],

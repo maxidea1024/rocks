@@ -58,6 +58,20 @@ ObjectHandle CameraModifier::ViewTarget() const noexcept {
 bool CameraModifier::ModifyCamera(double deltaSeconds, CameraView& view) noexcept {
     UpdateAlpha(deltaSeconds);
     const bool stop = OnModifyCamera(deltaSeconds, view);
+    // 후처리 층(UE CameraModifier.cpp:37–48 — 카메라 설정 아래인 Base다).
+    if (world_ != nullptr) {
+        float weight = 0.0f;
+        PostProcessSettings settings;
+        OnModifyPostProcess(deltaSeconds, weight, settings);
+        if (weight > 0.0f) {
+            (void)world_->With<CameraDirector>(
+                director_, [&settings, weight](CameraDirector& director) noexcept {
+                    // 할당 실패는 Director가 알린다.
+                    (void)director.AddPostProcessLayer(settings, weight);
+                });
+        }
+    }
+
     // 꺼짐 대기이고 다 빠졌으면 정말 끈다(UE CameraModifier.cpp — ModifyCamera 끝).
     if (pendingDisable_ && alpha_ <= 0.0) {
         DisableModifier(true);
@@ -80,6 +94,13 @@ bool CameraModifier::OnModifyCamera(double deltaSeconds, CameraView& view) noexc
     (void)deltaSeconds;
     (void)view;
     return false;
+}
+
+void CameraModifier::OnModifyPostProcess(double deltaSeconds, float& weight,
+                                         PostProcessSettings& settings) noexcept {
+    (void)deltaSeconds;
+    (void)weight;
+    (void)settings;
 }
 
 double CameraModifier::TargetAlpha() const noexcept {

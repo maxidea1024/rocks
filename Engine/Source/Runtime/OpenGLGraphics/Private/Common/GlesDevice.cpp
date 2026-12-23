@@ -331,8 +331,14 @@ Result<SwapChainHandle> GlesDevice::CreateSwapChain(const SwapChainDesc& desc) n
         return Result<SwapChainHandle>::Failure(owner.Error());
     }
 
-    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0) {
+    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
+        !IsValidSwapChainColorSpace(desc.colorSpace)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // EGL·WGL 창 표면은 SDR만 쓴다.
+    if (desc.colorSpace != SwapChainColorSpace::Srgb) {
+        return Result<SwapChainHandle>::Failure(ErrorCode::Unsupported);
     }
 
     if (!MakeCurrentForResources()) {
@@ -410,6 +416,39 @@ Result<void> GlesDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> GlesDevice::SetSwapChainColorSpace(SwapChainHandle handle,
+                                                SwapChainColorSpace colorSpace) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    if (swapChains_.Find(handle.slot) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || !IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    }
+
+    return colorSpace == SwapChainColorSpace::Srgb ? Result<void>::Success()
+                                                   : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+// 창 표면이 SDR뿐이라 화면도 SDR로 알린다.
+Result<SwapChainDisplay> GlesDevice::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<SwapChainDisplay>::Failure(owner.Error());
+    }
+
+    if (swapChains_.Find(handle.slot) == nullptr) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<SwapChainDisplay>::Success(SwapChainDisplay{});
 }
 
 Result<BufferHandle> GlesDevice::CreateBuffer(const BufferDesc& desc,
@@ -1798,7 +1837,7 @@ GlesDevice::GetTextureSubresources(TextureHandle texture) const noexcept {
     }
 
     return Result<TextureSubresources>::Success(
-        TextureSubresources{record->mipLevels, record->slices});
+        TextureSubresources{record->mipLevels, record->slices, record->width, record->height});
 }
 
 Result<TextureViewInfo> GlesDevice::GetTextureViewInfo(TextureHandle texture) noexcept {

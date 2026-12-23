@@ -66,8 +66,13 @@ public:
     // 뽑기·PendingSpawn(다음 Tick에 생성), 없으면 곧바로 완료(알림 external 참)다. User 값·변환·
     // 시드 offset·완료 처리기는 남는다. ReInit은 이미터 객체를 새로 만든다(Emitter(i) 참조 무효).
     // 오류: 묶음 Disabled·알림 안에서 지운 인스턴스 WrongContext(None 모드는 묶음 Disabled에도
-    // 성공), ReInit 이미터 만들기 OutOfMemory
-    // (인스턴스는 실제·요청 Disabled로 남는다). 행 지우기 실패는 묶음 Disabled로 알리고 성공이다.
+    // 성공), ReInit 이미터 만들기 OutOfMemory(인스턴스는 실제·요청 Disabled로 남는다). 행 지우기
+    // 실패는 묶음 Disabled로 알리고 성공이다.
+    // warmup(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절): 쓸 warmup이 있으면 재설정 뒤 잠시 solo
+    // 묶음에서 그 수만큼 tick하고(그동안 Batch()가 바뀐다) 나이·tick 수를 0으로 둔다. 호스트 없는
+    // 묶음이면 WrongContext(아무것도 바꾸지 않는다), 호스트 설정이 tick 인자 조건을 어기면
+    // InvalidArgument, solo 만들기·옮기기 오류(옮기기 실패면 인스턴스는 solo에 남는다). warmup 중
+    // 처리기가 인스턴스를 지우면 돌아온 뒤 이 객체는 없을 수 있다.
     Result<void> Activate(PlumeResetMode mode) noexcept;
 
     // 비활성한다(UE Deactivate — 8.17.5절). immediate면 완료하지 않은 인스턴스를 곧바로 완료하고
@@ -151,6 +156,15 @@ public:
     int32 RandomSeed() const noexcept;
     int32 RandomSeedOffset() const noexcept;
 
+    // 지금 묶음이다(solo면 solo 묶음 — 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절. 옮기기가
+    // 바꾼다).
+    PlumeSystemBatch* Batch() const noexcept;
+
+    // solo 묶음에 있는가(PlumeSimulationHost::SetSolo·전진 중). IsForcedSolo는 SetSolo(참)로 둔
+    // 오래 가는 solo다(UE bForceSolo — ReInit 뒤에도 남는다).
+    bool IsSolo() const noexcept;
+    bool IsForcedSolo() const noexcept;
+
     // 마지막으로 모은 프레임 값이다(엔진 값 공급이 읽은 값 — 시험·디버거용).
     const PlumeEngineFrame& Frame() const noexcept;
     // 이전 프레임 값이다(보간 생성 엔진 이전 값 — 08.18.4절). 묶음 tick이 이 인스턴스의 이미터
@@ -160,6 +174,7 @@ public:
     const PlumeEngineFrame& PreviousFrame() const noexcept;
 
 private:
+    friend class PlumeSimulationHost;
     friend class PlumeSystemBatch;
 
     // UE SetActualExecutionState: Disabled면 바꾸지 않고, Active로 바뀌는 순간 Disabled 아닌
@@ -214,6 +229,13 @@ private:
     int32 randomSeed_ = 0;
     int32 randomSeedOffset_ = 0;
     int32 row_ = -1;
+    // warmup override(8.20.3절 — 수 −1이면 시스템 값).
+    int32 warmupTickCount_ = -1;
+    float warmupTickDelta_ = 0.0f;
+    bool forcedSolo_ = false;     // SetSolo(참)
+    int32 pinned_ = 0;            // 전진이 붙잡은 깊이(지워도 소멸을 미룬다)
+    bool handlerRunning_ = false; // 완료 처리기가 도는 중(그 동안 난 알림은 뒤로 미룬다)
+    uint32 gatherStamp_ = 0;      // 마지막으로 모은 묶음 프레임 표지(0 = 모은 적 없음)
 };
 
 } // namespace rocks

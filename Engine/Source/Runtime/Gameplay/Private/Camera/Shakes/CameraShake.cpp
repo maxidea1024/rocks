@@ -34,7 +34,8 @@ void CameraShake::Start(const CameraShakeStartParams& params, RandomStream& rand
     root_->Start(start);
 }
 
-void CameraShake::Apply(bool scrub, double seconds, double alpha, CameraView& view) noexcept {
+void CameraShake::Apply(bool scrub, double seconds, double alpha, CameraView& view,
+                        CameraDirector* director) noexcept {
     if (!active_) {
         return;
     }
@@ -45,6 +46,7 @@ void CameraShake::Apply(bool scrub, double seconds, double alpha, CameraView& vi
     params.dynamicScale = alpha;
     params.playSpace = playSpace_;
     params.userPlaySpaceRotation = userPlaySpaceRotation_;
+    params.director = director;
     CameraShakePatternUpdateResult result;
     if (scrub) {
         root_->Scrub(params, result);
@@ -53,16 +55,19 @@ void CameraShake::Apply(bool scrub, double seconds, double alpha, CameraView& vi
     }
 
     if (!root_->IsFinished()) {
-        ApplyResult(params.TotalScale(), playSpace_, userPlaySpaceRotation_, result, view);
+        ApplyResult(params.TotalScale(), playSpace_, userPlaySpaceRotation_, result, view,
+                    director);
     }
 }
 
-void CameraShake::UpdateAndApply(double deltaSeconds, double alpha, CameraView& view) noexcept {
-    Apply(false, deltaSeconds, alpha, view);
+void CameraShake::UpdateAndApply(double deltaSeconds, double alpha, CameraView& view,
+                                 CameraDirector* director) noexcept {
+    Apply(false, deltaSeconds, alpha, view, director);
 }
 
-void CameraShake::ScrubAndApply(double absoluteSeconds, double alpha, CameraView& view) noexcept {
-    Apply(true, absoluteSeconds, alpha, view);
+void CameraShake::ScrubAndApply(double absoluteSeconds, double alpha, CameraView& view,
+                                CameraDirector* director) noexcept {
+    Apply(true, absoluteSeconds, alpha, view, director);
 }
 
 void CameraShake::Stop(bool immediately) noexcept {
@@ -82,8 +87,8 @@ bool CameraShake::IsFinished() const noexcept {
 
 void CameraShake::ApplyResult(double scale, CameraShakePlaySpace playSpace,
                               const Rotator<double>& userPlaySpaceRotation,
-                              const CameraShakePatternUpdateResult& result,
-                              CameraView& view) noexcept {
+                              const CameraShakePatternUpdateResult& result, CameraView& view,
+                              CameraDirector* director) noexcept {
     // UE ApplyResult(CameraShakeBase.cpp:420–470).
     CameraShakePatternUpdateResult applied = result;
     if ((applied.flags & CameraShakeResultFlags::ApplyAsAbsolute) == 0) {
@@ -139,6 +144,19 @@ void CameraShake::ApplyResult(double scale, CameraShakePlaySpace playSpace,
                                         view.rotation.yaw + applied.rotation.yaw,
                                         view.rotation.roll + applied.rotation.roll);
         view.fov += applied.fov;
+    }
+
+    if (applied.postProcessBlendWeight > 0.0f) {
+        if (director != nullptr) {
+            // UE r.CameraShake.LegacyPostProcessBlending 0(기본)과 같다. 할당 실패는 Director가
+            // 알린다.
+            (void)director->AddPostProcessLayer(applied.postProcessSettings,
+                                                applied.postProcessBlendWeight,
+                                                PostProcessLayerOrder::Override);
+        } else {
+            view.postProcessSettings = applied.postProcessSettings;
+            view.postProcessBlendWeight = applied.postProcessBlendWeight;
+        }
     }
 }
 

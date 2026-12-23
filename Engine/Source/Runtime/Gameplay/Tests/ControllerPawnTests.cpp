@@ -1097,9 +1097,11 @@ TEST(ControllerPawn_CameraDirectorCinematicCamera) {
     REQUIRE(rootTransform);
     const Vec3d point = rootTransform.Value().TransformPoint(Vec3d(0.0, TrackedSide, 0.0));
     const double expected = point.y - seen.location.y;
-    CHECK(seen.lens.overrideFocalDistance);
-    CHECK(seen.lens.focalDistance > expected - 1.0e-6 &&
-          seen.lens.focalDistance < expected + 1.0e-6);
-    CHECK(seen.lens.overrideFstop && seen.lens.fstop == 2.8);
+    const PostProcessSettings& post = seen.postProcessSettings;
+    CHECK(seen.postProcessBlendWeight == 1.0f && seen.postProcessSource == camera.Value());
+    CHECK(post.overrideDepthOfFieldFocalDistance);
+    CHECK(post.depthOfFieldFocalDistance > expected - 1.0e-3 &&
+          post.depthOfFieldFocalDistance < expected + 1.0e-3);
+    CHECK(post.overrideDepthOfFieldFstop && post.depthOfFieldFstop == 2.8f);
 }
 } // namespace gameplay_controller_pawn_tests_file

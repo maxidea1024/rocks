@@ -40,6 +40,13 @@ float2 Hammersley(uint index, uint count) {
     return float2((float)index / (float)count, RadicalInverseBase2(index));
 }
 
+// 16 bit 난수(HashPcg3D16)로 흔든 Hammersley 점이다(UE Hammersley16). x는 옮기고 y는 bit를 뒤섞는다.
+float2 Hammersley16(uint index, uint count, uint2 random) {
+    const float x = frac((float)index / (float)count + (float)random.x * (1.0 / 65536.0));
+    const float y = (float)((reversebits(index) >> 16u) ^ random.y) * (1.0 / 65536.0);
+    return float2(x, y);
+}
+
 // 2진 Halton(= vdC)이다.
 float Halton2(uint index) {
     return RadicalInverseBase2(index);

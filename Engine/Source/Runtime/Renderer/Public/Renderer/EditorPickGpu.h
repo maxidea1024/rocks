@@ -13,6 +13,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/DisplayOutput.h>
 #include <Renderer/EditorPickPlan.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -93,6 +94,7 @@ struct SelectionOutlineInputs {
     // 표시 대상(스왑체인 또는 텍스처 하나)과 지우는가·지울 색이다(후처리 사슬이 쓸 값 그대로).
     graphics::SwapChainHandle swapChain;
     GraphTexture outputTexture;
+    graphics::PixelFormat outputFormat = RendererDisplayFormat;
     bool clearOutput = false;
     graphics::ClearColor clear;
     IntVec2 outputRectMin;

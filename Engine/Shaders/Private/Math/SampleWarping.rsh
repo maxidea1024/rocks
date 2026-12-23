@@ -24,6 +24,16 @@ float2 ConcentricSquareToDisk(float2 u) {
     return radius * float2(cos(phi), sin(phi));
 }
 
+// ConcentricSquareToDisk를 삼각 함수 없이 어림한 것이다(UE UniformSampleDiskConcentricApprox). 고리는 고리로 옮기고
+// 고리 안 각도만 조금 다르다.
+float2 ConcentricSquareToDiskApprox(float2 u) {
+    const float2 square = u * 1.41421356237 - 0.70710678119;
+    const float2 squared = square * square;
+    const float major = sqrt(2.0 * max(squared.x, squared.y) - min(squared.x, squared.y));
+    return squared.x > squared.y ? float2(square.x > 0.0 ? major : -major, square.y)
+                                 : float2(square.x, square.y > 0.0 ? major : -major);
+}
+
 // 구 전체 균일 방향이다. pdf = 1/(4π).
 float3 UniformSphere(float2 u) {
     const float z = 1.0 - 2.0 * u.x;

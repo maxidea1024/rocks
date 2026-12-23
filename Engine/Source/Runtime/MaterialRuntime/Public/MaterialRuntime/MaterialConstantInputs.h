@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector4.h>
 #include <MaterialRuntime/MaterialTextureExtent.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 
@@ -23,6 +24,9 @@ struct MaterialConstantInputs {
     // 머티리얼에 profile이 없을 때(DefaultSubsurfaceProfileReference)의 행이다(override 행 또는 0 —
     // 기본 skin).
     uint32 defaultSubsurfaceProfileRow = 0;
+    // 비지 않으면 parameters의 숫자 값(defaults) 대신 쓴다(Renderer 51.9.7절 — view만의 값으로
+    // 그리는 후처리 머티리얼). 수가 parameters와 같아야 한다(다르면 평가 실패).
+    Span<const Vec4d> parameterValues = {};
 };
 
 } // namespace rocks::material

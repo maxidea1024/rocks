@@ -11,15 +11,15 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
     }
     platform::LockGuard lock(gate_);
 
-    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0) {
+    if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
+        !IsValidSwapChainColorSpace(desc.colorSpace)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     DXGI_SWAP_CHAIN_DESC1 swapDesc = {};
     swapDesc.Width = desc.width;
     swapDesc.Height = desc.height;
-    // flip-model 버퍼는 _SRGB 형식을 쓸 수 없다. RTV를 sRGB로 만들어 쓰기 시 인코딩한다.
-    swapDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    swapDesc.Format = MappingOf(SwapChainBufferFormat(desc.colorSpace)).rtv;
     swapDesc.SampleDesc.Count = 1;
     swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     swapDesc.BufferCount = SwapChainBufferCount;
@@ -40,6 +40,12 @@ Result<SwapChainHandle> D3D12Device::CreateSwapChain(const SwapChainDesc& desc) 
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    auto colored = ApplySwapChainColorSpace(record, desc.colorSpace);
+    if (!colored) {
+        return Result<SwapChainHandle>::Failure(colored.Error());
+    }
+
+    record.colorSpace = desc.colorSpace;
     auto reserved = ReserveRetireCapacity(SwapChainRetireEntries);
     if (!reserved) {
         return Result<SwapChainHandle>::Failure(reserved.Error());
@@ -101,28 +107,112 @@ Result<void> D3D12Device::ResizeSwapChain(SwapChainHandle handle, uint32 width,
     if (!idle) {
         return idle;
     }
-    for (ComRef<ID3D12Resource>& buffer : record->buffers) {
+
+    return RebuildSwapChain(*record, width, height, record->colorSpace);
+}
+
+Result<void> D3D12Device::RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                           SwapChainColorSpace colorSpace) noexcept {
+    for (ComRef<ID3D12Resource>& buffer : record.buffers) {
         buffer.Reset();
     }
     // 이 시점부터 버퍼가 없으므로 성공할 때까지 그리기를 막는다. 그리는 중인 프레임도 버린다.
-    record->broken = true;
-    record->frameOpen = false;
-    const HRESULT resized = record->swapChain->ResizeBuffers(SwapChainBufferCount, width, height,
-                                                             DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    record.broken = true;
+    record.frameOpen = false;
+    const HRESULT resized = record.swapChain->ResizeBuffers(
+        SwapChainBufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
     if (FAILED(resized)) {
         return Fail("IDXGISwapChain::ResizeBuffers", resized);
     }
-    auto views = CreateSwapChainViews(*record);
+
+    auto colored = ApplySwapChainColorSpace(record, colorSpace);
+    if (!colored) {
+        return colored;
+    }
+
+    const SwapChainColorSpace previous = record.colorSpace;
+    record.colorSpace = colorSpace;
+    auto views = CreateSwapChainViews(record);
     if (!views) {
-        for (ComRef<ID3D12Resource>& buffer : record->buffers) {
+        record.colorSpace = previous;
+        for (ComRef<ID3D12Resource>& buffer : record.buffers) {
             buffer.Reset();
         }
         return views;
     }
-    record->width = width;
-    record->height = height;
-    record->broken = false;
+
+    record.width = width;
+    record.height = height;
+    record.broken = false;
     return Result<void>::Success();
+}
+
+Result<void> D3D12Device::ApplySwapChainColorSpace(SwapChainRecord& record,
+                                                   SwapChainColorSpace colorSpace) noexcept {
+    if (colorSpace == SwapChainColorSpace::Srgb && !record.colorSpaceSet) {
+        return Result<void>::Success();
+    }
+
+    record.colorSpaceSet = true;
+    auto applied = dxgi::ApplyColorSpace(record.swapChain.Get(), colorSpace);
+    if (applied) {
+        return applied;
+    }
+
+    return FailCode<void>(applied.Error(), "the window does not accept the swap chain color space");
+}
+
+Result<void> D3D12Device::SetSwapChainColorSpace(SwapChainHandle handle,
+                                                 SwapChainColorSpace colorSpace) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_ || !IsValidSwapChainColorSpace(colorSpace)) {
+        return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
+    }
+
+    if (record->colorSpace == colorSpace) {
+        return Result<void>::Success();
+    }
+
+    auto idle = WaitIdleLocked();
+    record = swapChains_.Find(handle.slot);
+    if (!idle) {
+        return idle;
+    }
+
+    auto changed = RebuildSwapChain(*record, record->width, record->height, colorSpace);
+    if (!changed) {
+        // 되돌리지 못하면 broken이 남아 다음 ResizeSwapChain이 다시 만든다.
+        auto restored =
+            RebuildSwapChain(*record, record->width, record->height, record->colorSpace);
+        (void)restored;
+    }
+
+    return changed;
+}
+
+Result<SwapChainDisplay> D3D12Device::QuerySwapChainDisplay(SwapChainHandle handle) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<SwapChainDisplay>::Failure(owner.Error());
+    }
+
+    platform::LockGuard lock(gate_);
+    const SwapChainRecord* record = swapChains_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<SwapChainDisplay>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return displays_.Query(record->swapChain.Get());
 }
 
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 초기 데이터는 업로드 ring에 쓰고
@@ -1077,11 +1167,12 @@ Result<uint32> D3D12Device::SamplerFor(const SamplerDesc& requested) noexcept {
 
 Result<void> D3D12Device::CreateSwapChainViews(SwapChainRecord& record) noexcept {
     D3D12_RENDER_TARGET_VIEW_DESC view = {};
-    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    // flip model 버퍼는 _SRGB 형식을 쓸 수 없다. Srgb는 sRGB view가 쓸 때 부호화한다.
+    view.Format = MappingOf(SwapChainFormat(record.colorSpace)).rtv;
     view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
     // 이미 부호화된 값을 그대로 쓰는 view다(SwapChainEncoding::Raw).
     D3D12_RENDER_TARGET_VIEW_DESC rawView = view;
-    rawView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rawView.Format = MappingOf(SwapChainBufferFormat(record.colorSpace)).rtv;
     for (uint32 index = 0; index < SwapChainBufferCount; ++index) {
         if (FAILED(record.swapChain->GetBuffer(index, IID_PPV_ARGS(record.buffers[index].Out())))) {
             return Fail("swap chain GetBuffer failed");
@@ -1103,7 +1194,7 @@ D3D12Device::GetTextureSubresources(TextureHandle texture) const noexcept {
     }
 
     return Result<TextureSubresources>::Success(
-        TextureSubresources{record->mipLevels, record->slices});
+        TextureSubresources{record->mipLevels, record->slices, record->width, record->height});
 }
 
 Result<TextureViewInfo> D3D12Device::GetTextureViewInfo(TextureHandle texture) noexcept {

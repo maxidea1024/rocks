@@ -472,12 +472,34 @@ public:
     }
 
     // 창 표면에 스왑체인을 만든다. 크기 0이나 빈 표면은 InvalidArgument, OS·API 실패는
-    // DependencyFailed다.
+    // DependencyFailed, 창이 desc.colorSpace를 받지 않으면 Unsupported다.
     virtual Result<SwapChainHandle> CreateSwapChain(const SwapChainDesc& desc) noexcept = 0;
 
     // 창 크기에 맞춰 버퍼를 다시 만든다. 0 크기는 InvalidArgument(최소화 중에는 호출하지 않는다).
     virtual Result<void> ResizeSwapChain(SwapChainHandle swapChain, uint32 width,
                                          uint32 height) noexcept = 0;
+
+    // 스왑체인의 색 공간을 바꾼다(Renderer 51.8.16절). 버퍼를 다시 만들므로 호출 규칙은
+    // ResizeSwapChain과 같고 내용은 정의되지 않는다. 그 뒤 스왑체인 패스의 색 형식은
+    // SwapChainFormat(colorSpace)다. 지금과 같은 값이면 아무것도 하지 않고 성공이다.
+    // 실패: 없는 값 InvalidArgument, 기록 중 Busy, stale handle StaleHandle, 창이나 화면이 받지
+    // 않으면 Unsupported. 실패하면 앞 색 공간을 그대로 쓴다.
+    //
+    // 사용 예:
+    //   if (auto display = device.QuerySwapChainDisplay(swapChain); display && display.Value().hdr)
+    //   {
+    //       auto changed = device.SetSwapChainColorSpace(swapChain, SwapChainColorSpace::Hdr10);
+    //       ... Unsupported면 SDR로 계속 그린다 ...
+    //   }
+    virtual Result<void> SetSwapChainColorSpace(SwapChainHandle swapChain,
+                                                SwapChainColorSpace colorSpace) noexcept = 0;
+
+    // 창이 가장 많이 걸친 화면이다. 창을 옮기거나 OS 설정에서 HDR을 켜고 끄면 값이 바뀌므로
+    // 다시 묻는다. 소유 스레드에서 부르고 기록 중에도 된다. 화면의 휘도와 원색은 D3D만 안다.
+    // Vulkan은 표면이 HDR10을 받는지만 알리고 나머지는 기본값이다.
+    // 실패: stale handle StaleHandle, 창이 어느 화면에도 없으면(최소화) NotFound, OS 질의 실패
+    // DependencyFailed.
+    virtual Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept = 0;
 
     // 버퍼를 만들고 initial을 복사한다(BufferDesc·BufferUsage). 실패: 설정 규칙 위반
     // (ValidateBufferDesc)·initial 크기가 desc.size와 다름 InvalidArgument, 크기가
@@ -636,7 +658,8 @@ public:
         return Result<TextureHandle>::Failure(ErrorCode::Unsupported);
     }
 
-    // 텍스처의 mip 수와 slice 수다(subresource 구성, 상태 추적 단위). view면 원 텍스처의 값이다.
+    // 텍스처의 mip 수와 slice 수(subresource 구성, 상태 추적 단위), mip 0의 폭과 높이다. view면 원
+    // 텍스처의 값이다(형식이 다른 평면 view의 크기는 그 평면의 크기다).
     // 렌더 그래프 import가 선언한 구성(GraphImportOptions)과 대조한다. 실패: 모르는 handle
     // StaleHandle, 지원하지 않는 장치 Unsupported. 소유 스레드가 부른다(장치 잠금 안에서 기록을
     // 읽는다).

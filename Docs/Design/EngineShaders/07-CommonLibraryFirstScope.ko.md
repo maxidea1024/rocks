@@ -43,11 +43,11 @@ SL1로 옮긴 CS 전용 API(참고): `Common/ComputeDispatch.rsh`(`LinearThreadI
 | `Math/UnitVectorEncoding.rsh` | `EncodeOctahedral`·`DecodeOctahedral`(float2 [-1,1]), 반구 팔면체, `QuantizeOctahedral(bits)`(가장 가까운 격자점 탐색 포함 정밀 버전), `ReconstructNormalZ` | 무작위 방향 2²⁰개(1024×1024 배치) 최대 각 오차 ≤ 격자별 상한(Cigolle 2014 표), 왕복 각 오차 |
 | `Math/DitheredQuantization.rsh` | `QuantizeWithDither(color, bits, noise)`(선형·sRGB 영역) | 평균 오차 기대값 0(통계), 결정적 잡음 입력 golden |
 | `Math/MortonOrder.rsh` | `MortonEncode2D/3D`·`MortonDecode2D/3D`(16·10 bit 성분) | 전 범위 왕복(2D는 2¹⁶×2¹⁶ 중 표본·경계 전부) |
-| `Math/IntegerHash.rsh` | `HashPcg`·`HashPcg2D/3D/4D`, `HashMix32`(finalizer), `HashCombine` | golden 표(입력 0–255·경계값)를 CPU 구현과 bit 대조 |
+| `Math/IntegerHash.rsh` | `HashPcg`·`HashPcg2D/3D/4D`, `HashPcg3D16`, `HashMix32`(finalizer), `HashCombine` | golden 표(입력 0–255·경계값)를 CPU 구현과 bit 대조 |
 | `Math/RandomNumbers.rsh` | `UintToUnitFloat`(상위 24 bit → [0,1)), 상태 있는 PCG 수열 | [0,1) 범위·1−ulp 상한, χ² 균일성(2²⁰ 표본을 1024×1024 2D 배치로, seed·유의 수준 고정) |
 | `Math/ScreenNoise.rsh` | `InterleavedGradientNoise(pixel, frame)`, 프레임 회전, 파란 잡음 텍스처 좌표 | golden 값, 주파수 특성은 측정만 |
-| `Math/LowDiscrepancy.rsh` | `RadicalInverseBase2`(bit 뒤집기), `Hammersley`, `Halton2`·`Halton3`, `SobolOwen`(Burley 2020), `R2Sequence` | 정수부 bit 대조, 2D 별 불일치(star discrepancy) 상한 — CPU에서 계산한 같은 수열과 동일 |
-| `Math/SampleWarping.rsh` | `ConcentricSquareToDisk`, `UniformSphere`, `UniformHemisphere`, `CosineHemisphere`, `UniformCone`, `SampleGgxVisibleNormal`(Heitz 2018)과 각 pdf | pdf 적분 = 1(수치), 표본 히스토그램 χ²(pdf 대비), 사상 경계 연속성 |
+| `Math/LowDiscrepancy.rsh` | `RadicalInverseBase2`(bit 뒤집기), `Hammersley`, `Hammersley16`, `Halton2`·`Halton3`, `SobolOwen`(Burley 2020), `R2Sequence` | 정수부 bit 대조, 2D 별 불일치(star discrepancy) 상한 — CPU에서 계산한 같은 수열과 동일 |
+| `Math/SampleWarping.rsh` | `ConcentricSquareToDisk`, `ConcentricSquareToDiskApprox`, `UniformSphere`, `UniformHemisphere`, `CosineHemisphere`, `UniformCone`, `SampleGgxVisibleNormal`(Heitz 2018)과 각 pdf | pdf 적분 = 1(수치), 표본 히스토그램 χ²(pdf 대비), 사상 경계 연속성 |
 | `Math/SphericalHarmonics.rsh` | 2·3차 기저 평가, 방향 투영, `ConvolveCosineLobe`(Ramamoorthi 계수), 조도 평가, 창 함수(ringing 억제) | 해석 입력(상수·한 방향 광원)의 조도 = 해석해, 직교성 |
 | `Math/RayIntersection.rsh` | 광선–평면·구·AABB(slab)·원뿔·원기둥·삼각형(watertight) | CPU double 참조 대조, 경계 스침 광선 무작위 2¹⁶개(256×256 배치)에서 watertight 성질(공유 모서리 누락 0) |
 

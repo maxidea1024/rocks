@@ -31,6 +31,7 @@ namespace level_viewport_preferences_tests_file {
 
 using namespace rocks;
 using editor::LevelViewportDefaultKey;
+using editor::LevelViewportInstanceSettings;
 using editor::LevelViewportPreferences;
 using editor::LevelViewportUserSettings;
 
@@ -141,8 +142,17 @@ struct ViewportPrefsFixture {
 // key viewport의 저장된 Realtime이 expected인지다(값이 없으면 거짓).
 bool RealtimeIs(const LevelViewportPreferences& preferences, StringView key,
                 bool expected) noexcept {
-    const Optional<bool> value = preferences.Realtime(key);
-    return value.HasValue() && value.Value() == expected;
+    const Optional<LevelViewportInstanceSettings> value = preferences.Viewport(key);
+    return value.HasValue() && value.Value().realtime == expected;
+}
+
+// key viewport의 Realtime만 바꾼다(다른 값은 저장값, 없으면 기본값).
+Result<void> SetRealtime(LevelViewportPreferences& preferences, StringView key,
+                         bool realtime) noexcept {
+    LevelViewportInstanceSettings value =
+        preferences.Viewport(key).ValueOr(LevelViewportInstanceSettings());
+    value.realtime = realtime;
+    return preferences.SetViewport(key, value);
 }
 
 } // namespace
@@ -152,17 +162,17 @@ TEST(LevelViewportPreferences_DetachedKeepsOwnValue) {
     LevelViewportPreferences preferences(allocator);
     CHECK(!preferences.IsAttached());
     // 저장값이 없으면 비어 있다(패널이 원근·원격 세션으로 정한다).
-    CHECK(!preferences.Realtime(LevelViewportDefaultKey).HasValue());
-    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    CHECK(!preferences.Viewport(LevelViewportDefaultKey).HasValue());
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, false));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
-    REQUIRE(preferences.SetRealtime(ViewportPrefsSecondKey, true));
+    REQUIRE(SetRealtime(preferences, ViewportPrefsSecondKey, true));
     CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
-    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, true));
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, true));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, true));
     CHECK(preferences.Values().viewports.Count() == 2);
 
-    auto empty = preferences.SetRealtime({}, true);
+    auto empty = SetRealtime(preferences, {}, true);
     REQUIRE(!empty);
     CHECK(empty.Error() == ErrorCode::InvalidArgument);
 }
@@ -172,10 +182,10 @@ TEST(LevelViewportPreferences_AttachedWritesUserLayerAndReloads) {
     LevelViewportPreferences preferences(fixture.allocator);
     REQUIRE(preferences.Attach(*fixture.config, platform::PhysicalFileSystem()));
     CHECK(preferences.IsAttached());
-    CHECK(!preferences.Realtime(LevelViewportDefaultKey).HasValue());
+    CHECK(!preferences.Viewport(LevelViewportDefaultKey).HasValue());
 
     // 쓰기는 config 값을 바꾸고 사용자 파일에 저장한다.
-    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, false));
     const editor::LevelViewportInstanceSettings* written =
         fixture.config->Get<LevelViewportUserSettings>().viewports.Find(LevelViewportDefaultKey);
     REQUIRE(written != nullptr);
@@ -187,9 +197,11 @@ TEST(LevelViewportPreferences_AttachedWritesUserLayerAndReloads) {
     CHECK(saved.View().Contains("\"viewports\""));
     CHECK(saved.View().Contains("\"LevelViewport0\""));
     CHECK(saved.View().Contains("\"realtime\""));
+    CHECK(saved.View().Contains("\"fixedExposure\""));
+    CHECK(saved.View().Contains("\"fixedEv100\""));
 
     // 다른 viewport를 써도 앞 viewport 값이 남는다(입력은 지금 viewport 값 전부다).
-    REQUIRE(preferences.SetRealtime(ViewportPrefsSecondKey, true));
+    REQUIRE(SetRealtime(preferences, ViewportPrefsSecondKey, true));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
     CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
     const String both = fixture.UserEditorFile(existed);
@@ -217,14 +229,55 @@ TEST(LevelViewportPreferences_AttachedWritesUserLayerAndReloads) {
     CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
 }
 
+// 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)는 Realtime과 같은 항목에 저장되고 되살아난다.
+TEST(LevelViewportPreferences_ExposureRoundTrips) {
+    ViewportPrefsFixture fixture("exposure", true);
+    LevelViewportPreferences preferences(fixture.allocator);
+    REQUIRE(preferences.Attach(*fixture.config, platform::PhysicalFileSystem()));
+    LevelViewportInstanceSettings value;
+    value.realtime = false;
+    value.fixedExposure = true;
+    value.fixedEv100 = -2.5f;
+    REQUIRE(preferences.SetViewport(LevelViewportDefaultKey, value));
+    // Realtime을 바꿔도 노출이 남는다.
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, true));
+    bool existed = false;
+    const String saved = fixture.UserEditorFile(existed);
+    REQUIRE(existed);
+
+    {
+        ViewportPrefsFixture reload("exposure-reload", true);
+        REQUIRE(config::AddUserFileText(*reload.config, config::UserChangeTag, "Editor", "<saved>",
+                                        saved.View()));
+        REQUIRE(reload.config->Sync());
+        LevelViewportPreferences reloaded(reload.allocator);
+        REQUIRE(reloaded.Attach(*reload.config, platform::PhysicalFileSystem()));
+        const Optional<LevelViewportInstanceSettings> read =
+            reloaded.Viewport(LevelViewportDefaultKey);
+        REQUIRE(read.HasValue());
+        CHECK(read.Value().realtime);
+        CHECK(read.Value().fixedExposure);
+        CHECK(read.Value().fixedEv100 == -2.5f);
+        reloaded.Release();
+    }
+
+    // 놓은 뒤에도 자기 값으로 남는다.
+    preferences.Release();
+    const Optional<LevelViewportInstanceSettings> kept =
+        preferences.Viewport(LevelViewportDefaultKey);
+    REQUIRE(kept.HasValue());
+    CHECK(kept.Value().fixedExposure);
+    CHECK(kept.Value().fixedEv100 == -2.5f);
+}
+
 TEST(LevelViewportPreferences_NoUserFolderKeepsMemoryValue) {
     ViewportPrefsFixture fixture("nouser", true, false);
     LevelViewportPreferences preferences(fixture.allocator);
     REQUIRE(preferences.Attach(*fixture.config, platform::PhysicalFileSystem()));
     // 저장할 곳이 없으면 메모리 값만 두고 성공이다(Info 한 번).
-    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, false));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
-    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, true));
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, true));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, true));
     preferences.Release();
 }
@@ -236,7 +289,7 @@ TEST(LevelViewportPreferences_AttachNeedsRegisteredSettings) {
     REQUIRE(!attached);
     CHECK(attached.Error() == ErrorCode::NotFound);
     CHECK(!preferences.IsAttached());
-    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    REQUIRE(SetRealtime(preferences, LevelViewportDefaultKey, false));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
 }
 
