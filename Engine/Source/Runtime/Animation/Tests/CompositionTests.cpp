@@ -355,6 +355,7 @@ TEST(AnimationComposition_InitializeAllocationFailures) {
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         NamePool names(failing);
+        REQUIRE(names.Initialize());
         AnimationComposition composition(failing);
         failing.FailOnAttempt(attempt);
         auto initialized = InitializeAnimationComposition(composition, names);
@@ -363,7 +364,7 @@ TEST(AnimationComposition_InitializeAllocationFailures) {
             break;
         }
 
-        CHECK(initialized.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(initialized.Error() == ErrorCode::OutOfMemory);
         CHECK(composition.slotTracks.IsEmpty() && composition.sections.IsEmpty());
         CHECK(InitializeAnimationComposition(composition, names));
         ++failures;
@@ -417,7 +418,7 @@ TEST(AnimationComposition_AddClipAllocationFailures) {
             break;
         }
 
-        CHECK(added.Error() == ErrorCode::OutOfMemory && value->clips.IsEmpty());
+        REQUIRE(added.Error() == ErrorCode::OutOfMemory && value->clips.IsEmpty());
         ++failures;
     }
 
@@ -578,7 +579,7 @@ TEST(AnimationComposition_ValidateAllocationFailures) {
             break;
         }
 
-        CHECK(valid.Error() == ErrorCode::OutOfMemory && failure.error == ErrorCode::OutOfMemory);
+        REQUIRE(valid.Error() == ErrorCode::OutOfMemory && failure.error == ErrorCode::OutOfMemory);
         CHECK(failure.code == AssetDiagnosticCode::None && failure.issue == Issue::None);
         ++failures;
     }
