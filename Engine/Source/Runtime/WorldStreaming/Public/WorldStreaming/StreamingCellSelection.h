@@ -4,12 +4,16 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Base/NumericLimits.h>
 #include <Core/Result.h>
 #include <World/Streaming/StreamingSource.h>
 #include <WorldStreaming/StreamingCellIndex.h>
 #include <WorldStreaming/StreamingCellTarget.h>
 
 namespace rocks {
+
+// 소스와의 거리를 재지 않은 셀의 비율이다.
+inline constexpr double NoStreamingRatio = NumericLimits<double>::Max();
 
 // 이번 판정이 셀 하나에 바라는 것이다(Docs/Design/WorldStreaming 4.4.2·4.5절).
 struct StreamingCellDemand {
@@ -19,6 +23,10 @@ struct StreamingCellDemand {
     // 고른 범위에 대한 거리와 방향 값의 최솟값이다. 0(범위의 가운데·앞쪽)부터 1까지이고 작을수록
     // 먼저다.
     double spatialOrder = 1.0;
+    // 소스에서 셀 내용까지의 거리를 고른 범위의 반지름으로 나눈 값의 최솟값이다. blockingRatio는
+    // blockOnSlowLoading인 소스만 본다. 거리로 고르지 않은 셀은 NoStreamingRatio다.
+    double ratio = NoStreamingRatio;
+    double blockingRatio = NoStreamingRatio;
 };
 
 // 스트리밍 소스가 고른 셀과 그 순서다(UE FWorldPartitionStreamingPolicy의 판정 결과). 같은 객체를
@@ -39,6 +47,11 @@ public:
     //   }
     Result<void> Select(const StreamingCellIndex& index, Span<const StreamingSource> sources,
                         Span<const StreamingCellTarget> layerTargets) noexcept;
+
+    // 소스와 무관하게 모든 셀을 층 상태만큼 바란다(WorldStreamingMode::AllCells). 순서는 위치와
+    // 무관한 셀을 고를 때와 같다. 오류는 Select와 같다.
+    Result<void> SelectAll(const StreamingCellIndex& index,
+                           Span<const StreamingCellTarget> layerTargets) noexcept;
 
     // 셀 번호마다 바라는 것이다.
     Span<const StreamingCellDemand> Demands() const noexcept {

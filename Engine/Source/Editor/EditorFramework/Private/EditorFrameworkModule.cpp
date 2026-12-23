@@ -82,6 +82,8 @@
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
@@ -1797,6 +1799,16 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 조명 굽기의 품질·알림(Docs/Design/Ignis 14.16.7절)이다.
     if (auto registered = context.RegisterSettings<LightingBuildUserSettings>(); !registered) {
+        return registered;
+    }
+
+    // Tryout(콘솔 이름 tryout.*)이다.
+    if (auto region = context.RegisterConsoleRegion(TryoutSettingRegion);
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
+    if (auto registered = context.RegisterSettings<TryoutPlaySettings>(); !registered) {
         return registered;
     }
 

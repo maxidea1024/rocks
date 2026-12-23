@@ -309,7 +309,8 @@ public abstract class TestsModule : ModuleRules
         ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor", "WorldStreaming", "WorldTestFixtures"],
         // The level editor tests reuse the editor package set scenes of the AssetDatabase tests (Docs/Design/LevelPackage 3.2).
         // The level travel tests put saved levels in a GameInstanceClient world (Docs/Design/WorldStreaming 4.3.1).
-        ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Gameplay",
+        // The cell engine tests stream a cooked map through a real engine asset manager (Docs/Design/WorldStreaming 4.7.3).
+        ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
             "WorldStreaming", "WorldTestFixtures"],
         ["Material"] = ["AssetTestFixtures", "ContentHashing"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
@@ -506,7 +507,8 @@ public abstract class TestsModule : ModuleRules
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
         ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],
         // The world streaming tests adopt cells whose actor calls a test hook when it wakes (PrefabHookActor).
-        ["WorldStreaming"] = ["WorldTestFixtures"],
+        // The blocking tests change the world_streaming.* CVars in a Config test fixture context (Docs/Design/WorldStreaming 4.7.4).
+        ["WorldStreaming"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The texture render cache tests load cooked texture packages through the AssetRuntime loader test rig (Docs/Design/RenderBase section
         // 18.5 item 8). The static mesh collision tests load meshes into a world with a physics scene (Docs/Design/PhysicsModule section 7.1.26).
         ["WorldIntegration"] = ["AssetTestFixtures", "Physics"]
