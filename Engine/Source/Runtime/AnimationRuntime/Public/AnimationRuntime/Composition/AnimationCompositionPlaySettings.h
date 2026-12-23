@@ -10,7 +10,7 @@
 namespace rocks {
 
 // 이미 진행 중인 재생을 이어받을 때의 상태다(Docs/Design/AnimationComposition 6.1절).
-struct AnimationCompositionPlaybackResume {
+struct AnimationCompositionPlayResume {
     bool paused = false;
     AnimationCompositionBlendPhase phase = AnimationCompositionBlendPhase::In;
     // 마지막으로 시작한 블렌드다. easing이 Custom인데 customCurve가 비어 있으면 에셋의 같은 방향
@@ -25,7 +25,7 @@ struct AnimationCompositionPlaybackResume {
 };
 
 // AnimationCompositionPlayer::Play의 설정이다.
-struct AnimationCompositionPlaybackSettings {
+struct AnimationCompositionPlaySettings {
     // 재생 배율이다. 음수면 역재생이다.
     float playRate = 1.0f;
     // 비어 있으면 startPosition이 있는 섹션, 둘 다 없으면 첫 섹션이다.
@@ -36,7 +36,7 @@ struct AnimationCompositionPlaybackSettings {
     bool stopOthersInGroup = true;
     // 없으면 에셋의 블렌드 인이다. resume이 있으면 비워야 한다.
     Optional<AnimationCompositionBlend> blendIn;
-    Optional<AnimationCompositionPlaybackResume> resume;
+    Optional<AnimationCompositionPlayResume> resume;
 };
 
 } // namespace rocks

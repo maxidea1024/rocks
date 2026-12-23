@@ -7,9 +7,9 @@
 #include <AnimationRuntime/Composition/AnimationCompositionEvent.h>
 #include <AnimationRuntime/Composition/AnimationCompositionEventHit.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNoticeQueue.h>
-#include <AnimationRuntime/Composition/AnimationCompositionPlaybackSettings.h>
-#include <AnimationRuntime/Composition/AnimationCompositionPlaybackSource.h>
-#include <AnimationRuntime/Composition/AnimationCompositionPlaybackStatus.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlayStatus.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPosition.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRange.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
@@ -21,6 +21,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Optional.h>
+#include <Core/Result.h>
 
 namespace rocks {
 
@@ -38,6 +39,9 @@ inline constexpr uint32 MaxAnimationCompositionRanges = 1024;
 // 즉시 이벤트의 처리기가 한 프레임에 위치를 옮길 수 있는 횟수다(6.6절).
 inline constexpr uint32 MaxAnimationCompositionMoves = 8;
 
+// 재생기가 시간을 흘리지 않고 이어서 즉시 이벤트를 처리할 수 있는 횟수다(6.6절).
+inline constexpr uint32 MaxAnimationCompositionStationarySteps = 256;
+
 // 블렌드의 시간과 커브가 쓸 수 있는 값인지다.
 bool IsValidAnimationCompositionBlend(const AnimationCompositionBlend& blend) noexcept;
 
@@ -46,14 +50,14 @@ bool IsValidAnimationCompositionBlend(const AnimationCompositionBlend& blend) no
 //
 // 진행: FindMoment로 다음 즉시 이벤트의 시각을 찾고, 재생기가 고른 시각까지 AdvanceTo나 Arrive로
 // 간다. 그래서 처리기를 부를 때 모든 재생이 같은 시각에 있다.
-class AnimationCompositionPlayback {
+class AnimationCompositionInstance {
 public:
-    AnimationCompositionPlayback(Allocator& allocator, AnimationCompositionHandle handle,
-                                 const AnimationCompositionPlaybackSource& source,
+    AnimationCompositionInstance(Allocator& allocator, AnimationCompositionHandle handle,
+                                 const AnimationCompositionPlaySource& source,
                                  AnimationCompositionNoticeQueue& notices) noexcept;
 
     // 설정을 검사하고 시각 now에서 시작한다. 통지는 내지 않는다.
-    Result<void> Start(const AnimationCompositionPlaybackSettings& settings, double now) noexcept;
+    Result<void> Start(const AnimationCompositionPlaySettings& settings, double now) noexcept;
 
     AnimationCompositionHandle Handle() const noexcept {
         return handle_;
@@ -63,7 +67,7 @@ public:
         return *source_.data;
     }
 
-    const AnimationCompositionPlaybackSource& Source() const noexcept {
+    const AnimationCompositionPlaySource& Source() const noexcept {
         return source_;
     }
 
@@ -90,7 +94,7 @@ public:
     AnimationCompositionPosition Position() const noexcept;
     // 위치가 지금 섹션의 끝과 같은지다(7.1절 atSectionEnd).
     bool IsAtSectionEnd(const AnimationCompositionPosition& position) const noexcept;
-    AnimationCompositionPlaybackStatus Status(double now) const noexcept;
+    AnimationCompositionPlayStatus Status(double now) const noexcept;
     Result<void> CopyLinkOverrides(Array<AnimationCompositionLink>& out) const noexcept;
 
     // 조작이다. now는 이 재생이 와 있는 시각이다. 부르는 쪽이 통지 두 자리를 미리 잡는다.
@@ -109,9 +113,13 @@ public:
         return hasMoment_;
     }
 
+    // 찾은 즉시 이벤트의 시각이다. FindMoment의 limit을 넘지 않는다.
     double MomentTime() const noexcept {
-        return baseTime_ + moment_.elapsed;
+        return moment_.time;
     }
+
+    // 이번 프레임의 남은 시간에는 위치를 움직이지 않는다. 찾은 즉시 이벤트는 버린다.
+    void Freeze() noexcept;
 
     // 즉시 이벤트의 처리기가 돌아왔다.
     void FinishHandling() noexcept {
@@ -120,8 +128,9 @@ public:
 
     // 즉시 이벤트를 만나지 않고 time까지 간다. 블렌드가 끝나면 재생도 끝난다.
     Result<void> AdvanceTo(double time) noexcept;
-    // 찾은 즉시 이벤트의 자리로 가서 그 자리를 새 시작점으로 삼는다. 부를 이벤트는 PopFire가 준다.
-    Result<void> Arrive() noexcept;
+    // 찾은 즉시 이벤트의 자리로 가서 그 자리와 시각 time을 새 시작점으로 삼는다. 부를 이벤트는
+    // PopFire가 준다.
+    Result<void> Arrive(double time) noexcept;
     // 진행 중인 즉시 구간 이벤트마다 Ticked를 부르게 한다.
     void QueueTicks() noexcept;
     bool PopFire(AnimationCompositionEvent& out) noexcept;
@@ -138,11 +147,45 @@ public:
     Transform3f RootMotion() const noexcept;
 
 private:
+    // 한 위치에서 일어나는 일의 차례다. 시간을 그 위치에서 나눠도 차례가 같다.
+    enum class PointOrder : uint8 {
+        // 그 위치에 닿으면 난다.
+        Reach,
+        // 세그먼트나 반복이 구간 이벤트의 중간에서 끝나거나 시작한다.
+        Cut,
+        // 그 위치를 막 지나면 난다(AnimationCompositionEventHit::afterPosition).
+        Leave
+    };
+
+    struct EventPoint {
+        float position = 0.0f;
+        PointOrder order = PointOrder::Reach;
+
+        bool operator==(const EventPoint&) const noexcept = default;
+
+        // 진행 방향에서 other보다 먼저 닿는지다.
+        bool IsBefore(const EventPoint& other, bool forward) const noexcept {
+            return position == other.position ? order < other.order
+                                              : forward == (position < other.position);
+        }
+    };
+
+    static EventPoint BeginPoint(const AnimationCompositionEventHit& hit) noexcept;
+
+    // 진행 중인 즉시 구간 이벤트가 끝나는 자리다.
+    struct StateEnd {
+        EventPoint point;
+        bool reachedEnd = false;
+    };
+
     // 즉시 이벤트를 만나는 자리다.
     struct Moment {
         uint32 section = 0;
-        float position = 0.0f;
+        EventPoint point;
+        bool forward = true;
         double elapsed = 0.0;
+        // 만나는 시각이다. 위치의 반올림 때문에 찾은 범위의 끝을 넘지 않게 맞춘 값이다.
+        double time = 0.0;
         // 만난 범위에 들어온 경과 시간이다. 같은 범위인지 가릴 때 쓴다.
         double enteredAt = 0.0;
         // 그 범위가 새로 들어간 섹션인지다.
@@ -168,14 +211,21 @@ private:
     };
 
     // 시작
-    Result<void> ReadBlend(const AnimationCompositionPlaybackSettings& settings,
-                           double now) noexcept;
-    Result<void> ReadStart(const AnimationCompositionPlaybackSettings& settings) noexcept;
+    Result<void> ReadBlend(const AnimationCompositionPlaySettings& settings, double now) noexcept;
+    Result<void> ReadStart(const AnimationCompositionPlaySettings& settings) noexcept;
 
     // 위치
     float Speed() const noexcept;
+    // 시작점의 즉시 이벤트를 처리하는 중이거나 아직 부를 것이 남았는지다. 그동안은 이벤트가 속한
+    // 섹션에 있는 것으로 본다(8.2절).
+    bool IsHandlingStart() const noexcept {
+        const bool hasFires = !hasMoment_ && nextFire_ < fires_.Size();
+        return elapsed_ == 0.0 && (handling_ || hasFires);
+    }
+
     // 지금 자리를 새 시작점으로 삼는다.
     void Rebase() noexcept;
+    // 시작점을 옮긴다. 아직 알리지 않은 섹션이 있으면 먼저 알린다.
     void MoveStart(uint32 section, float position, double now) noexcept;
     void ResetStartTime(double time) noexcept;
     // 위치를 그대로 두고 시각만 time으로 옮긴다.
@@ -187,6 +237,8 @@ private:
     // 스스로 블렌드 아웃 중이면 다시 블렌드 인한다.
     void Reactivate(double now) noexcept;
     bool IsFresh(const AnimationCompositionRange& range) const noexcept;
+    // 시작점의 섹션에 들어온 것을 아직 알리지 않았으면 알린다.
+    void ReportEntry() noexcept;
 
     // 블렌드
     void SetSpan(const AnimationCompositionBlend& blend, float from, float to,
@@ -212,20 +264,22 @@ private:
     void DropMoment() noexcept;
     Result<bool> FindMomentIn(const AnimationCompositionRange& range) noexcept;
     ImmediateState* FindState(uint32 clip, uint32 eventIndex) noexcept;
-    // found_에서 같은 구간 이벤트가 모두 끝에 닿았으면 가장 늦게 닿는 위치다. 두 트랙이 같은 클립을
-    // 쓰면 여럿일 수 있다.
-    Optional<float> FindStateEnd(uint32 clip, uint32 eventIndex, bool forward) const noexcept;
+    // range의 시작에서 진행 중인 구간 이벤트가 found_ 안에서 끝나는 자리다. 끝나지 않으면 비어
+    // 있다. 두 트랙이 같은 클립을 써서 겹치면 가장 늦은 끝이다. 떨어져 있거나 끝에서 다시 시작하는
+    // 것은 세지 않는다.
+    Optional<StateEnd> FindStateEnd(uint32 clip, uint32 eventIndex,
+                                    const AnimationCompositionRange& range) const noexcept;
     Result<void> QueueFire(AnimationCompositionEventPhase phase, uint32 clip, uint32 eventIndex,
                            bool reachedEnd) noexcept;
     void QueueImmediateEnds() noexcept;
-    // 진행 중인 일반 구간 이벤트를 모두 끝낸다.
+    // 진행 중인 일반 구간 이벤트를 모두 끝낸다. 자리는 EndFrame이 미리 잡으므로 실패하지 않는다.
     void EndStates() noexcept;
 
     const ClipEvent& EventAt(uint32 clip, uint32 eventIndex) const noexcept;
     void Notify(AnimationCompositionNoticeKind kind, Name section = {}) noexcept;
 
     AnimationCompositionHandle handle_;
-    AnimationCompositionPlaybackSource source_;
+    AnimationCompositionPlaySource source_;
     AnimationCompositionNoticeQueue& notices_;
     AnimationCompositionTimeline timeline_;
 
@@ -269,8 +323,10 @@ private:
     bool hasImmediateEvents_ = false;
     bool hasMoment_ = false;
     Moment moment_;
-    // 시작점에 놓인 즉시 이벤트를 이미 불렀다.
-    bool firedAtStart_ = false;
+    // 시작점의 바로 앞, 바로 뒤에 놓인 즉시 이벤트를 이미 불렀다. 앞뒤는 타임라인 순서라 배율의
+    // 부호가 바뀌어도 뜻이 같다.
+    bool firedBeforeStart_ = false;
+    bool firedAfterStart_ = false;
     // 위치를 옮긴 뒤 아직 즉시 구간 이벤트를 맞춰 보지 않았다.
     bool positionChanged_ = true;
     // 지금 즉시 이벤트를 처리하는 중이다.
@@ -292,6 +348,8 @@ private:
     // PopEvent가 꺼내는 자리다.
     uint32 eventList_ = 0;
     usize eventIndex_ = 0;
+    // 이번 프레임에 통지를 넣지 못한 오류다. EndFrame이 돌려준다.
+    ErrorCode noticeFailure_ = ErrorCode::None;
 };
 
 } // namespace animation_composition_detail

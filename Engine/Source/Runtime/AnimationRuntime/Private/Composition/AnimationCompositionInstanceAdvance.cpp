@@ -1,4 +1,4 @@
-#include "AnimationCompositionPlayback.h"
+#include "AnimationCompositionInstance.h"
 
 #include <AnimationRuntime/ClipEventQueue.h>
 #include <AnimationRuntime/Composition/AnimationCompositionExtraction.h>
@@ -15,7 +15,7 @@ constexpr LogCategory LogAnimationCompositionAdvance{"AnimationRuntime.Compositi
 // PopEvent가 처리 목록을 보는 순서의 개수다(일반, 끝, 시작, 진행, 재생이 끝나며 끝난 것).
 constexpr uint32 AnimationCompositionEventLists = 5;
 
-void AnimationCompositionPlayback::BeginFrame(double now,
+void AnimationCompositionInstance::BeginFrame(double now,
                                               AnimationCompositionRootMotionScope scope) noexcept {
     scope_ = scope;
     rootMotion_.Reset();
@@ -24,13 +24,14 @@ void AnimationCompositionPlayback::BeginFrame(double now,
     frameMoves_ = 0;
     frozen_ = false;
     rangesDropped_ = false;
+    noticeFailure_ = ErrorCode::None;
     dispatch_.Clear();
     endDispatch_.Clear();
     eventList_ = 0;
     eventIndex_ = 0;
 }
 
-AnimationCompositionRange AnimationCompositionPlayback::StillRange() const noexcept {
+AnimationCompositionRange AnimationCompositionInstance::StillRange() const noexcept {
     const AnimationCompositionPosition position = Position();
     AnimationCompositionRange range;
     range.section = position.section;
@@ -43,7 +44,7 @@ AnimationCompositionRange AnimationCompositionPlayback::StillRange() const noexc
     return range;
 }
 
-bool AnimationCompositionPlayback::IsFresh(const AnimationCompositionRange& range) const noexcept {
+bool AnimationCompositionInstance::IsFresh(const AnimationCompositionRange& range) const noexcept {
     if (range.elapsedAtBegin != range.enteredAt) {
         return false;
     }
@@ -52,10 +53,23 @@ bool AnimationCompositionPlayback::IsFresh(const AnimationCompositionRange& rang
     // 시작하면 들어온 위치가 다르다.
     const bool isStart = range.enteredAt == 0.0 && range.section == start_.section &&
                          range.enteredPosition == start_.position;
-    return !isStart || entryPending_;
+    return !isStart;
 }
 
-Result<void> AnimationCompositionPlayback::FindMoment(double limit) noexcept {
+AnimationCompositionInstance::EventPoint
+AnimationCompositionInstance::BeginPoint(const AnimationCompositionEventHit& hit) noexcept {
+    EventPoint point;
+    point.position = hit.position;
+    if (hit.inProgress) {
+        point.order = PointOrder::Cut;
+    } else if (hit.afterPosition) {
+        point.order = PointOrder::Leave;
+    }
+
+    return point;
+}
+
+Result<void> AnimationCompositionInstance::FindMoment(double limit) noexcept {
     DropMoment();
     if (!hasImmediateEvents_ || ended_ || IsInterrupted()) {
         return Result<void>::Success();
@@ -87,7 +101,8 @@ Result<void> AnimationCompositionPlayback::FindMoment(double limit) noexcept {
         }
     }
 
-    if (ranges_.IsEmpty()) {
+    const bool still = ranges_.IsEmpty();
+    if (still) {
         // 움직일 수 없는 재생은 위치를 옮긴 뒤 한 번만 맞춰 본다.
         if (!positionChanged_ || (start_.rate != 0.0f && !Position().reachedEnd)) {
             return Result<void>::Success();
@@ -99,6 +114,11 @@ Result<void> AnimationCompositionPlayback::FindMoment(double limit) noexcept {
     }
 
     for (const AnimationCompositionRange& range : ranges_) {
+        // 위치가 바뀌지 않을 만큼 짧은 범위에는 방향이 없다. 시간이 더 흐른 뒤에 본다.
+        if (!still && range.begin == range.end) {
+            continue;
+        }
+
         const auto found = FindMomentIn(range);
         if (!found) {
             fires_.Clear();
@@ -107,6 +127,9 @@ Result<void> AnimationCompositionPlayback::FindMoment(double limit) noexcept {
 
         if (found.Value()) {
             hasMoment_ = true;
+            // 닿았는지는 float 위치로 정하므로 시각은 이 범위의 끝을 조금 넘을 수 있다(6.8절).
+            moment_.elapsed = math::Clamp(moment_.elapsed, elapsed_, target);
+            moment_.time = math::Min(baseTime_ + moment_.elapsed, limit);
             return Result<void>::Success();
         }
     }
@@ -119,7 +142,7 @@ Result<void> AnimationCompositionPlayback::FindMoment(double limit) noexcept {
 }
 
 Result<bool>
-AnimationCompositionPlayback::FindMomentIn(const AnimationCompositionRange& range) noexcept {
+AnimationCompositionInstance::FindMomentIn(const AnimationCompositionRange& range) noexcept {
     found_.Clear();
     if (auto extracted = ExtractAnimationCompositionEvents(
             Data(), start_, Span<const AnimationCompositionRange>(&range, 1), found_);
@@ -131,52 +154,59 @@ AnimationCompositionPlayback::FindMomentIn(const AnimationCompositionRange& rang
     moment_.enteredAt = range.enteredAt;
     moment_.fresh = IsFresh(range);
     const bool forward = range.begin <= range.end;
-    const bool atStart = firedAtStart_ && range.section == start_.section &&
-                         range.enteredAt <= 0.0 && range.begin == start_.position;
+    moment_.forward = forward;
+    // 범위의 시작에 놓인 이벤트 가운데 남은 것은 진행 방향의 뒤쪽뿐이다. 그쪽을 이미 불렀는지다.
+    const bool firedAtBegin = (forward ? firedAfterStart_ : firedBeforeStart_) &&
+                              range.section == start_.section && range.enteredAt <= 0.0 &&
+                              range.begin == start_.position;
 
-    // 시작점에서 이미 부른 것은 뺀다.
+    // 시작점에서 이미 부른 것은 뺀다. 구간 이벤트는 그 자리에서 이미 끝난 것이다.
     const auto isFired = [&](const AnimationCompositionEventHit& hit, bool isState) noexcept {
-        return atStart && (isState ? hit.reachedEnd && hit.endPosition == start_.position
-                                   : hit.afterPosition && hit.position == start_.position);
+        return firedAtBegin && (isState ? hit.reachedEnd && hit.endPosition == range.begin
+                                        : hit.position == range.begin);
     };
 
-    // 위치를 옮겨 벗어난 구간 이벤트는 다른 것보다 먼저 끝난다.
     for (ImmediateState& state : immediateStates_) {
         state.present = false;
     }
 
-    bool found = false;
-    float position = 0.0f;
-    bool afterPosition = false;
-    const auto consider = [&](float candidate, bool after) noexcept {
-        const bool sooner =
-            candidate == position ? afterPosition && !after : forward == (candidate < position);
-        if (!found || sooner) {
-            found = true;
-            position = candidate;
-            afterPosition = after;
+    Optional<EventPoint> next;
+    const auto consider = [&](const EventPoint& point) noexcept {
+        if (!next || point.IsBefore(*next, forward)) {
+            next = point;
         }
     };
 
     for (const AnimationCompositionEventHit& hit : found_) {
         const ClipEvent& event = EventAt(hit.clip, hit.eventIndex);
         const bool isState = event.duration > 0.0f;
-        if (!event.immediate || isFired(hit, isState)) {
+        if (!event.immediate) {
             continue;
         }
 
         ImmediateState* state = isState ? FindState(hit.clip, hit.eventIndex) : nullptr;
         if (state == nullptr) {
-            consider(hit.position, hit.afterPosition);
+            if (!isFired(hit, isState)) {
+                consider(BeginPoint(hit));
+            }
+
+            continue;
+        }
+
+        // 범위의 시작에 걸친 것만 진행 중인 구간이다. 뒤에 나오거나 아직 부르지 않은 바로 뒤의 것은
+        // 다음 반복이다. 진행 중인 것이 끝난 뒤에 새로 시작한다.
+        const bool covers = hit.position == range.begin && (hit.inProgress || firedAtBegin);
+        if (state->present || !covers) {
             continue;
         }
 
         state->present = true;
-        if (const auto end = FindStateEnd(hit.clip, hit.eventIndex, forward)) {
-            consider(*end, false);
+        if (const auto end = FindStateEnd(hit.clip, hit.eventIndex, range)) {
+            consider(end->point);
         }
     }
 
+    // 위치를 옮겨 벗어난 구간 이벤트는 다른 것보다 먼저 끝난다.
     for (const ImmediateState& state : immediateStates_) {
         if (state.present) {
             continue;
@@ -191,24 +221,24 @@ AnimationCompositionPlayback::FindMomentIn(const AnimationCompositionRange& rang
 
     moment_.reachesEvents = fires_.IsEmpty();
     if (!fires_.IsEmpty()) {
-        moment_.position = range.begin;
+        moment_.point = EventPoint{range.begin, PointOrder::Cut};
         moment_.elapsed = range.elapsedAtBegin;
         return Result<bool>::Success(true);
     }
 
-    if (!found) {
+    if (!next) {
         return Result<bool>::Success(false);
     }
 
     // 같은 자리에서는 끝을 먼저, 나머지는 이벤트 순서대로 부른다.
     for (const ImmediateState& state : immediateStates_) {
-        const auto end = FindStateEnd(state.clip, state.eventIndex, forward);
-        if (afterPosition || !end || *end != position) {
+        const auto end = FindStateEnd(state.clip, state.eventIndex, range);
+        if (!end || !(end->point == *next)) {
             continue;
         }
 
         if (auto queued = QueueFire(AnimationCompositionEventPhase::Ended, state.clip,
-                                    state.eventIndex, true);
+                                    state.eventIndex, end->reachedEnd);
             !queued) {
             return Result<bool>::Failure(queued.Error());
         }
@@ -217,8 +247,8 @@ AnimationCompositionPlayback::FindMomentIn(const AnimationCompositionRange& rang
     for (const AnimationCompositionEventHit& hit : found_) {
         const ClipEvent& event = EventAt(hit.clip, hit.eventIndex);
         const bool isState = event.duration > 0.0f;
-        if (!event.immediate || isFired(hit, isState) || hit.position != position ||
-            hit.afterPosition != afterPosition ||
+        // 이 자리에서 끝나고 다시 시작하는 구간 이벤트의 시작은 끝을 부른 뒤에 다시 찾는다.
+        if (!event.immediate || isFired(hit, isState) || !(BeginPoint(hit) == *next) ||
             (isState && FindState(hit.clip, hit.eventIndex) != nullptr)) {
             continue;
         }
@@ -231,17 +261,16 @@ AnimationCompositionPlayback::FindMomentIn(const AnimationCompositionRange& rang
         }
     }
 
-    moment_.position = position;
+    const bool atBegin = next->position == range.begin;
+    moment_.point = *next;
     // 범위의 시작이면 배율로 나누지 않은 정확한 시간을 쓴다.
-    moment_.elapsed = position == range.begin
-                          ? range.elapsedAtBegin
-                          : FindAnimationCompositionElapsed(range, start_, position);
-    moment_.elapsed = math::Max(moment_.elapsed, elapsed_);
+    moment_.elapsed = atBegin ? range.elapsedAtBegin
+                              : FindAnimationCompositionElapsed(range, start_, next->position);
     return Result<bool>::Success(true);
 }
 
-AnimationCompositionPlayback::ImmediateState*
-AnimationCompositionPlayback::FindState(uint32 clip, uint32 eventIndex) noexcept {
+AnimationCompositionInstance::ImmediateState*
+AnimationCompositionInstance::FindState(uint32 clip, uint32 eventIndex) noexcept {
     for (ImmediateState& state : immediateStates_) {
         if (state.clip == clip && state.eventIndex == eventIndex) {
             return &state;
@@ -251,27 +280,49 @@ AnimationCompositionPlayback::FindState(uint32 clip, uint32 eventIndex) noexcept
     return nullptr;
 }
 
-Optional<float> AnimationCompositionPlayback::FindStateEnd(uint32 clip, uint32 eventIndex,
-                                                           bool forward) const noexcept {
-    Optional<float> last;
+Optional<AnimationCompositionInstance::StateEnd>
+AnimationCompositionInstance::FindStateEnd(uint32 clip, uint32 eventIndex,
+                                           const AnimationCompositionRange& range) const noexcept {
+    const bool forward = range.begin <= range.end;
+    Optional<StateEnd> last;
+    // found_는 시작하는 순서다. 앞의 것이 끝나기 전에 시작한 것만 이어진 구간이다.
     for (const AnimationCompositionEventHit& hit : found_) {
         if (hit.clip != clip || hit.eventIndex != eventIndex) {
             continue;
         }
 
-        if (!hit.reachedEnd) {
+        // 잘린 자리에서 다음 반복이 구간의 중간부터 시작하면 이어진 것이다.
+        const EventPoint begin = BeginPoint(hit);
+        const bool resumes = last && !last->reachedEnd && begin == last->point;
+        const bool continues =
+            last ? resumes || begin.IsBefore(last->point, forward) : hit.position == range.begin;
+        if (!continues) {
+            break;
+        }
+
+        if (!hit.reachedEnd && hit.endPosition == range.end) {
             return NullOpt;
         }
 
-        if (!last || forward == (hit.endPosition > *last)) {
-            last = hit.endPosition;
+        StateEnd end;
+        end.point.position = hit.endPosition;
+        end.reachedEnd = hit.reachedEnd;
+        // 끝에 닿지 못했는데 범위의 끝도 아니면 세그먼트나 반복이 구간을 자른 자리다.
+        if (!hit.reachedEnd) {
+            end.point.order = PointOrder::Cut;
+        } else if (hit.endAfterPosition) {
+            end.point.order = PointOrder::Leave;
+        }
+
+        if (!last || last->point.IsBefore(end.point, forward)) {
+            last = end;
         }
     }
 
     return last;
 }
 
-Result<void> AnimationCompositionPlayback::QueueFire(AnimationCompositionEventPhase phase,
+Result<void> AnimationCompositionInstance::QueueFire(AnimationCompositionEventPhase phase,
                                                      uint32 clip, uint32 eventIndex,
                                                      bool reachedEnd) noexcept {
     if (phase == AnimationCompositionEventPhase::Began) {
@@ -302,7 +353,7 @@ Result<void> AnimationCompositionPlayback::QueueFire(AnimationCompositionEventPh
     return fires_.TryPushBack(fire);
 }
 
-void AnimationCompositionPlayback::QueueImmediateEnds() noexcept {
+void AnimationCompositionInstance::QueueImmediateEnds() noexcept {
     fires_.Clear();
     nextFire_ = 0;
     for (const ImmediateState& state : immediateStates_) {
@@ -312,7 +363,7 @@ void AnimationCompositionPlayback::QueueImmediateEnds() noexcept {
     }
 }
 
-void AnimationCompositionPlayback::QueueTicks() noexcept {
+void AnimationCompositionInstance::QueueTicks() noexcept {
     if (ended_ || IsInterrupted()) {
         return;
     }
@@ -325,7 +376,7 @@ void AnimationCompositionPlayback::QueueTicks() noexcept {
     }
 }
 
-bool AnimationCompositionPlayback::PopFire(AnimationCompositionEvent& out) noexcept {
+bool AnimationCompositionInstance::PopFire(AnimationCompositionEvent& out) noexcept {
     // 자리를 찾기만 하고 부르지 않은 이벤트는 Arrive 뒤에 꺼낸다.
     if (hasMoment_ || nextFire_ >= fires_.Size()) {
         return false;
@@ -368,7 +419,7 @@ bool AnimationCompositionPlayback::PopFire(AnimationCompositionEvent& out) noexc
     return true;
 }
 
-Result<void> AnimationCompositionPlayback::AdvanceTo(double time) noexcept {
+Result<void> AnimationCompositionInstance::AdvanceTo(double time) noexcept {
     if (ended_) {
         return Result<void>::Success();
     }
@@ -401,16 +452,15 @@ Result<void> AnimationCompositionPlayback::AdvanceTo(double time) noexcept {
     return moved;
 }
 
-void AnimationCompositionPlayback::ResetFrozenTime(double time) noexcept {
+void AnimationCompositionInstance::ResetFrozenTime(double time) noexcept {
     Rebase();
     baseTime_ = math::Max(baseTime_, time);
     UpdateBlendOutTime();
 }
 
-Result<void> AnimationCompositionPlayback::Arrive() noexcept {
+Result<void> AnimationCompositionInstance::Arrive(double time) noexcept {
     ROCKS_ASSERT(hasMoment_ && !ended_);
     const Moment moment = moment_;
-    const double time = MomentTime();
     Result<void> result = Result<void>::Success();
     if (blendOutAt_ <= time) {
         // 같은 시각이면 블렌드 아웃이 먼저다. UE와 같다.
@@ -420,14 +470,29 @@ Result<void> AnimationCompositionPlayback::Arrive() noexcept {
     }
 
     auto moved = Travel(moment.elapsed, &moment);
+    // 처리기가 이 섹션을 바로 떠나도 통지가 빠지지 않게 지금 알린다.
+    ReportEntry();
     if (moment.fresh && lastEnteredAt_ != moment.enteredAt) {
-        entryPending_ = true;
+        Notify(AnimationCompositionNoticeKind::SectionChanged,
+               timeline_.Section(moment.section).name);
     }
 
-    const bool sameStart = start_.section == moment.section && start_.position == moment.position;
-    firedAtStart_ = moment.reachesEvents || (firedAtStart_ && sameStart);
+    // 한 바퀴를 돌아 같은 자리에 왔으면 그 자리의 이벤트를 다시 부른다.
+    const bool stayed = moment.enteredAt <= 0.0 && start_.section == moment.section &&
+                        start_.position == moment.point.position;
+    firedBeforeStart_ = firedBeforeStart_ && stayed;
+    firedAfterStart_ = firedAfterStart_ && stayed;
+    if (moment.point.order != PointOrder::Cut) {
+        const bool leaves = moment.point.order == PointOrder::Leave;
+        bool& fired = leaves == moment.forward ? firedAfterStart_ : firedBeforeStart_;
+        fired = true;
+    }
+
     start_.section = moment.section;
-    start_.position = moment.position;
+    start_.position = moment.point.position;
+    // 새 자리에 걸친 구간 이벤트까지 불렀으면 맞춰 볼 것이 남지 않는다. 처리기가 바로 일시정지해도
+    // 방금 시작한 구간 이벤트가 끝나지 않는다.
+    positionChanged_ = !moment.reachesEvents;
     ResetStartTime(time);
     hasMoment_ = false;
     UpdateBlendOutTime();
@@ -439,7 +504,7 @@ Result<void> AnimationCompositionPlayback::Arrive() noexcept {
     return moved;
 }
 
-Result<void> AnimationCompositionPlayback::Travel(double elapsed, const Moment* cut) noexcept {
+Result<void> AnimationCompositionInstance::Travel(double elapsed, const Moment* cut) noexcept {
     // 시각을 경과 시간으로 바꾸며 생긴 반올림으로 되돌아가지 않게 한다.
     if (!(elapsed > elapsed_)) {
         return Result<void>::Success();
@@ -472,11 +537,13 @@ Result<void> AnimationCompositionPlayback::Travel(double elapsed, const Moment* 
         return Result<void>::Success();
     }
 
+    ReportEntry();
     frameRanges_ += static_cast<uint32>(ranges_.Size());
-    positionChanged_ = false;
     AnimationCompositionRange& last = ranges_.Last();
+    // 위치가 바뀌지 않을 만큼 짧은 범위는 FindMoment가 보지 않았다.
+    positionChanged_ = positionChanged_ && ranges_.Size() == 1 && last.begin == last.end;
     if (cut != nullptr && last.section == cut->section && last.enteredAt == cut->enteredAt) {
-        last.end = cut->position;
+        last.end = cut->point.position;
     }
 
     if (collected.Value()) {
@@ -494,9 +561,8 @@ Result<void> AnimationCompositionPlayback::Travel(double elapsed, const Moment* 
     return result;
 }
 
-Result<void> AnimationCompositionPlayback::Commit(const AnimationCompositionRange& range) noexcept {
+Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRange& range) noexcept {
     if (IsFresh(range)) {
-        entryPending_ = false;
         Notify(AnimationCompositionNoticeKind::SectionChanged,
                timeline_.Section(range.section).name);
     }
@@ -524,7 +590,7 @@ Result<void> AnimationCompositionPlayback::Commit(const AnimationCompositionRang
     return AcceptHits(true);
 }
 
-Result<void> AnimationCompositionPlayback::AcceptHits(bool includeStates) noexcept {
+Result<void> AnimationCompositionInstance::AcceptHits(bool includeStates) noexcept {
     for (const AnimationCompositionEventHit& hit : found_) {
         const ClipEvent& event = EventAt(hit.clip, hit.eventIndex);
         const bool isState = event.duration > 0.0f;
@@ -554,7 +620,7 @@ Result<void> AnimationCompositionPlayback::AcceptHits(bool includeStates) noexce
     return Result<void>::Success();
 }
 
-Result<void> AnimationCompositionPlayback::EndFrame(const ClipEventFilterContext& context,
+Result<void> AnimationCompositionInstance::EndFrame(const ClipEventFilterContext& context,
                                                     double now, RandomStream& random) noexcept {
     ClipEventFilterContext filter = context;
     filter.instanceWeight = math::Max(peakWeight_, ended_ ? endWeight_ : WeightAt(now));
@@ -594,6 +660,11 @@ Result<void> AnimationCompositionPlayback::EndFrame(const ClipEventFilterContext
             }
         }
 
+        // 이번에 시작하거나 이어지는 구간 이벤트의 끝을 낼 자리를 먼저 잡는다.
+        if (auto reserved = endDispatch_.ended.TryEnsureCapacity(queue_.Size()); !reserved) {
+            return reserved;
+        }
+
         return tracker_.Update(queue_.View(), dispatch_);
     };
 
@@ -607,40 +678,40 @@ Result<void> AnimationCompositionPlayback::EndFrame(const ClipEventFilterContext
         EndStates();
     }
 
+    if (built && noticeFailure_ != ErrorCode::None) {
+        return Result<void>::Failure(noticeFailure_);
+    }
+
     return built;
 }
 
-void AnimationCompositionPlayback::EndStates() noexcept {
+void AnimationCompositionInstance::EndStates() noexcept {
     if (tracker_.Active().IsEmpty()) {
         return;
     }
 
-    if (auto ended = tracker_.EndAll(endDispatch_); !ended) {
-        Log::Error(LogAnimationCompositionAdvance,
-                   "Animation composition {Asset} could not end its active event states: {Error}",
-                   source_.asset, ErrorCodeName(ended.Error()));
-        endDispatch_.Clear();
-        tracker_.Reset();
-    }
+    // EndFrame이 자리를 잡았다.
+    const auto ended = tracker_.EndAll(endDispatch_);
+    ROCKS_ASSERT(ended.IsOk());
 }
 
-void AnimationCompositionPlayback::EndNow(double now) noexcept {
+void AnimationCompositionInstance::EndNow(double now) noexcept {
     // 아직 꺼내 가지 않은 시작과 끝은 짝이 맞게 남긴다.
     hits_.Clear();
     dispatch_.triggered.Clear();
     dispatch_.ticked.Clear();
-    if (ended_) {
-        return;
+    if (!ended_) {
+        phase_ = AnimationCompositionBlendPhase::Stopped;
+        End(now);
     }
 
-    phase_ = AnimationCompositionBlendPhase::Stopped;
-    End(now);
+    // 이번 프레임에 이미 끝난 재생도 EndFrame을 거치지 않았으면 구간 이벤트가 남아 있다.
     EndStates();
     // 앞 목록을 이미 다 꺼내 갔으면 새로 끝난 목록부터 이어 간다.
     eventList_ = math::Min(eventList_, AnimationCompositionEventLists - 1);
 }
 
-bool AnimationCompositionPlayback::PopEvent(AnimationCompositionEvent& out) noexcept {
+bool AnimationCompositionInstance::PopEvent(AnimationCompositionEvent& out) noexcept {
     // UE TriggerAnimNotifies의 차례다.
     const Array<DispatchedClipEvent>* lists[AnimationCompositionEventLists] = {
         &dispatch_.triggered, &dispatch_.ended, &dispatch_.began, &dispatch_.ticked,
@@ -673,11 +744,11 @@ bool AnimationCompositionPlayback::PopEvent(AnimationCompositionEvent& out) noex
     return true;
 }
 
-Transform3f AnimationCompositionPlayback::RootMotion() const noexcept {
+Transform3f AnimationCompositionInstance::RootMotion() const noexcept {
     return rootMotion_.HasRootMotion() ? rootMotion_.Transform() : Transform3f::Identity();
 }
 
-const ClipEvent& AnimationCompositionPlayback::EventAt(uint32 clip,
+const ClipEvent& AnimationCompositionInstance::EventAt(uint32 clip,
                                                        uint32 eventIndex) const noexcept {
     return clip == AnimationCompositionNoClip ? Data().events[eventIndex]
                                               : Data().clips[clip].data.events[eventIndex];

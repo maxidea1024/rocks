@@ -44,7 +44,7 @@
 | 구간 | 구간 이벤트(지속 시간이 있는 클립 이벤트) | 이 문서에서 "구간"은 구간 이벤트에만 쓴다. 섹션은 구간이라 부르지 않는다 |
 | 이벤트 | 클립 이벤트와 재생 시작, 끝 알림 | "이벤트"는 클립 이벤트, 재생 상태를 알리는 것은 "통지"다 |
 | 슬롯 | 머티리얼, 저장, UI 슬롯 | 이 문서의 슬롯은 모두 애니메이션 슬롯이다. 타입은 `AnimationSlot…`이다 |
-| 재생(playback) | `ClipPlayback`은 쿠킹 데이터다 | `AnimationCompositionPlayback`이라는 이름을 만들지 않는다 |
+| 재생(playback) | `ClipPlayback`은 쿠킹 데이터다 | `AnimationCompositionPlayback`으로 시작하는 이름을 만들지 않는다. 재생기 안의 재생 하나는 `AnimationCompositionInstance`(비공개), 재생할 때 넘기는 값은 `AnimationCompositionPlaySettings`다 |
 | 가지, 분기 | 본 가지 마스크(`BranchFilter`), 행동 트리 분기 | Branching Point를 "분기점"으로 옮기지 않고 "즉시 이벤트"라 한다 |
 | 블렌드 | UiToolkit 대응표가 BlendSpace를 `AnimationBlend`로 정했다 | `AnimationBlend…`로 시작하는 이름을 만들지 않는다. 곡선 종류는 `BlendEasing`이다 |
 

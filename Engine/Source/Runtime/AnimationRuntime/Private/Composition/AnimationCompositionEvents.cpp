@@ -264,7 +264,9 @@ Result<void> AnimationCompositionEventCollector::AddIfHit(
     const bool startsHere = travel.IsAhead(first);
     hit.position = startsHere ? first.position : travel.begin;
     hit.endPosition = hit.reachedEnd ? last.position : travel.end;
+    hit.endAfterPosition = hit.reachedEnd && travel.IsAfterPosition(last);
     hit.afterPosition = startsHere && travel.IsAfterPosition(first);
+    hit.inProgress = !startsHere;
     // 이미 진행 중이던 구간 이벤트는 이 범위가 시작하는 시간이다.
     hit.elapsed = !startsHere && hit.position == range_.begin
                       ? range_.elapsedAtBegin

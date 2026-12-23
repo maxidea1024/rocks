@@ -6,9 +6,9 @@
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNotice.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNoticeQueue.h>
-#include <AnimationRuntime/Composition/AnimationCompositionPlaybackSettings.h>
-#include <AnimationRuntime/Composition/AnimationCompositionPlaybackSource.h>
-#include <AnimationRuntime/Composition/AnimationCompositionPlaybackStatus.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlayStatus.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
 #include <Core/Containers/Array.h>
@@ -23,7 +23,7 @@ class RandomStream;
 
 namespace animation_composition_detail {
 
-class AnimationCompositionPlayback;
+class AnimationCompositionInstance;
 
 } // namespace animation_composition_detail
 
@@ -58,10 +58,9 @@ public:
     // 내려간다. handle은 미리 만들어 둔 핸들이고 비어 있으면 새로 만든다.
     //
     // 계약(ROCKS_ASSERT): source의 data와 binding은 비어 있지 않고, handle은 이 재생기에 없다.
-    Result<AnimationCompositionHandle>
-    Play(const AnimationCompositionPlaybackSource& source,
-         const AnimationCompositionPlaybackSettings& settings = {},
-         AnimationCompositionHandle handle = {}) noexcept;
+    Result<AnimationCompositionHandle> Play(const AnimationCompositionPlaySource& source,
+                                            const AnimationCompositionPlaySettings& settings = {},
+                                            AnimationCompositionHandle handle = {}) noexcept;
 
     // 재생을 끊는다(6.4절). blendOut이 없으면 에셋의 블렌드 아웃이다.
     Result<void> Stop(AnimationCompositionHandle handle,
@@ -83,8 +82,7 @@ public:
     Result<void> SetPaused(AnimationCompositionHandle handle, bool paused) noexcept;
 
     // 재생의 지금 상태다. 끝난 재생이면 비어 있다.
-    Optional<AnimationCompositionPlaybackStatus>
-    Find(AnimationCompositionHandle handle) const noexcept;
+    Optional<AnimationCompositionPlayStatus> Find(AnimationCompositionHandle handle) const noexcept;
     // 재생 중에 바꾼 연결을 섹션 순서로 out에 담는다. 에셋과 같아진 연결은 빠진다.
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
@@ -125,10 +123,10 @@ public:
     void EndAll() noexcept;
 
 private:
-    using Playback = animation_composition_detail::AnimationCompositionPlayback;
+    using Instance = animation_composition_detail::AnimationCompositionInstance;
 
     // 끝나지 않은 재생이다. 없으면 nullptr이다.
-    Playback* FindLive(AnimationCompositionHandle handle) const noexcept;
+    Instance* FindLive(AnimationCompositionHandle handle) const noexcept;
     Result<void> StopMatching(const Optional<Name>& slotGroup,
                               const Optional<AnimationCompositionBlend>& blendOut) noexcept;
     // 다음 즉시 이벤트까지, 없으면 프레임 끝까지 모든 재생을 진행한다.
@@ -142,11 +140,13 @@ private:
     };
 
     Allocator& allocator_;
-    Array<UniquePtr<Playback>> playbacks_;
+    Array<UniquePtr<Instance>> instances_;
     animation_composition_detail::AnimationCompositionNoticeQueue notices_;
     // 지금까지 진행한 시각과 이번 프레임이 끝나는 시각(초)이다.
     double now_ = 0.0;
     double frameEnd_ = 0.0;
+    // 시각이 흐르지 않은 채 이어서 즉시 이벤트를 만난 횟수다(6.6절).
+    uint32 stationarySteps_ = 0;
     Stage stage_ = Stage::Idle;
     AnimationCompositionRootMotionScope scope_ = AnimationCompositionRootMotionScope::None;
     ErrorCode failure_ = ErrorCode::None;

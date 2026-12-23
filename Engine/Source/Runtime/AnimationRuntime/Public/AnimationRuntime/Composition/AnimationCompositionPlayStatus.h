@@ -8,7 +8,7 @@
 namespace rocks {
 
 // 재생 하나의 지금 상태다(Docs/Design/AnimationComposition 6.1절).
-struct AnimationCompositionPlaybackStatus {
+struct AnimationCompositionPlayStatus {
     AssetId asset;
     Name section;
     // 타임라인 위치(초)다.
@@ -20,7 +20,7 @@ struct AnimationCompositionPlaybackStatus {
     bool reachedEnd = false;
     float weight = 0.0f;
 
-    // 아래는 마지막으로 시작한 블렌드다. AnimationCompositionPlaybackResume으로 옮기면 같은 가중이
+    // 아래는 마지막으로 시작한 블렌드다. AnimationCompositionPlayResume으로 옮기면 같은 가중이
     // 나온다.
     AnimationCompositionBlendPhase phase = AnimationCompositionBlendPhase::In;
     float blendFrom = 0.0f;
