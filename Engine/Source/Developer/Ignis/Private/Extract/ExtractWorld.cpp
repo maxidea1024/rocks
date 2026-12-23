@@ -716,7 +716,18 @@ Result<void> CollectLevel(ExtractState& state, const LevelScope& scope) noexcept
 Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLevels) noexcept {
     World& world = state.world;
     for (const ObjectHandle level : buildLevels) {
-        if (!world.HasLevel(level)) {
+        // 영구 Level은 패키지가 없어 결과를 둘 곳이 없다.
+        if (!world.HasLevel(level) || level == world.PersistentLevel()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 인스턴스의 결과는 주 Level 자료에 있어 따로 구울 수 없다.
+        auto instance = world.GetLevelInstanceGuid(level);
+        if (!instance) {
+            return Result<void>::Failure(instance.Error());
+        }
+
+        if (!(instance.Value() == Guid{})) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -746,7 +757,6 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
 
         extract_world::LevelScope scope;
         scope.level = level;
-        scope.inBuildSet = extract_world::InBuildSet(buildLevels, level);
         auto asset = world.GetLevelAsset(level);
         auto instance = world.GetLevelInstanceGuid(level);
         if (!asset || !instance) {
@@ -755,7 +765,11 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
 
         scope.target.level = asset.Value();
         scope.target.levelInstance = instance.Value();
-        const TargetLevelRecord record{scope.target, level == world.MainLevel()};
+        const bool isInstance = !(scope.target.levelInstance == Guid{});
+        scope.inBuildSet =
+            level != world.PersistentLevel() &&
+            extract_world::InBuildSet(buildLevels, isInstance ? world.MainLevel() : level);
+        const TargetLevelRecord record{scope.target, level == world.MainLevel(), scope.inBuildSet};
         if (auto pushed = state.levels.TryPushBack(record); !pushed) {
             return pushed;
         }

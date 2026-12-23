@@ -66,6 +66,11 @@ public:
     // 있으면 AlreadyExists, 이름이 비었거나 콜론이 있으면 InvalidArgument, 그리고 OutOfMemory.
     Result<void> TryAdd(StringView name, NetEndpoint& endpoint) noexcept;
 
+    // 캡처 파일 머리에 적는 tick rate를 바꾼다(접속한 뒤에야 아는 클라이언트).
+    void SetTickRate(uint32 tickRate) noexcept {
+        tickRate_ = tickRate;
+    }
+
     // 끝점을 없애기 전에 부른다. 그 끝점의 연속 캡처는 파일로 쓰고 끝낸다.
     void Remove(NetEndpoint& endpoint) noexcept;
 

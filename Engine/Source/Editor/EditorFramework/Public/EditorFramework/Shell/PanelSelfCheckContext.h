@@ -54,6 +54,10 @@ struct PanelSelfCheckContext {
     // 창 그림이 바뀐 몫이다(Docs/Design/TextureEditor.ko.md 7.4절 — 값을 바꾸면 GPU 그림이 정말
     // 바뀌는지 본다). 비어 있으면 그 검사를 하지 않는다.
     PanelSelfCheckImageChange imageChange{};
+    // 참이면 셸 검사가 self-test 프로젝트에 시험 에셋(사운드 clip·그래프, 메시)을 만든 뒤 다시 부른
+    // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
+    // Docs/Design/AudioSystem 3.60.5절).
+    bool sampleAssets = false;
 };
 
 } // namespace rocks::editor

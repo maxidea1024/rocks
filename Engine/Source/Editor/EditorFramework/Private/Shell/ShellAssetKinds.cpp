@@ -42,19 +42,6 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/AnimationClip"), ui::ThemeSlot::AccentPink, AssetCategory::Animation},
     {"PrefabAsset", Loc("AssetKind.PrefabAsset", "Prefab"), KindIcon("AssetBrowser/Prefab"),
      ui::ThemeSlot::AccentBlue, AssetCategory::Basic},
-    {"SoundClip", Loc("AssetKind.SoundClip", "Sound Clip"), KindIcon("AssetBrowser/Sound"),
-     ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"SoundGraph", Loc("AssetKind.SoundGraph", "Sound Graph"), KindIcon("AssetBrowser/SoundEvent"),
-     ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"SoundGraphPatch", Loc("AssetKind.SoundGraphPatch", "Sound Graph Patch"),
-     KindIcon("AssetBrowser/SoundEvent"), ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"AttenuationSettings", Loc("AssetKind.AttenuationSettings", "Sound Attenuation"),
-     KindIcon("AssetBrowser/AttenuationSettings"), ui::ThemeSlot::AccentPurple,
-     AssetCategory::Audio},
-    {"DialogueLine", Loc("AssetKind.DialogueLine", "Dialogue Line"), KindIcon("AssetBrowser/Sound"),
-     ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
-    {"DialogueVoice", Loc("AssetKind.DialogueVoice", "Dialogue Voice"),
-     KindIcon("AssetBrowser/Sound"), ui::ThemeSlot::AccentPurple, AssetCategory::Audio},
     {"FloatCurveAsset", Loc("AssetKind.FloatCurveAsset", "Float Curve"),
      KindIcon("AssetBrowser/Curve"), ui::ThemeSlot::AccentYellow, AssetCategory::Misc},
     {"VectorCurveAsset", Loc("AssetKind.VectorCurveAsset", "Vector Curve"),
@@ -136,7 +123,7 @@ Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& t
             continue;
         }
 
-        // 칸은 위에서 표 크기만큼 잡았다.
+        // 칸은 위에서 테이블 크기만큼 잡았다.
         (void)tokens_.TryPushBack(Move(token.Value()));
     }
 

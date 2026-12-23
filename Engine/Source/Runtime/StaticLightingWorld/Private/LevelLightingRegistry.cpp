@@ -18,6 +18,8 @@
 #include <World/Actor.h>
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponent.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include "LevelLightingCopy.h"
 #include "LightingValiditySerial.h"
 
@@ -127,6 +129,10 @@ Result<void> LevelLightingRegistry::Initialize(World& world) noexcept {
     world_ = &world;
     if (auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
         manager_ = &assets->Manager();
+    } else {
+        // 에디터 편집 World의 에셋 원천은 바깥 조회 창에 있다(EngineRuntime 33장).
+        manager_ =
+            static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
     }
 
     if (auto added = world.AddLevelListener(&LevelLightingRegistry::OnLevel, this); !added) {
@@ -165,6 +171,7 @@ void LevelLightingRegistry::Deinitialize(World& world) noexcept {
 #endif
     stats_.registered = 0;
     stats_.pending = 0;
+    stats_.draining = 0;
 }
 
 Result<void> LevelLightingRegistry::BindManager(AssetManager& manager) noexcept {
@@ -271,6 +278,16 @@ VolumeLightmapFound LevelLightingRegistry::FindVolume(ObjectHandle level) const 
 
     const usize instance = FindInstanceLevelIndex(level);
     if (instance == LevelLightingNoIndex) {
+        return found;
+    }
+
+    if (instanceLevels_[instance].isCell) {
+        found = world_ != nullptr ? FindVolume(world_->MainLevel()) : found;
+        if (found.IsFound()) {
+            found.level = level;
+            found.isBase = false;
+        }
+
         return found;
     }
 
@@ -456,8 +473,22 @@ bool LevelLightingRegistry::IsRegistered(ObjectHandle level) const noexcept {
 
 bool LevelLightingRegistry::IsPending(ObjectHandle level) const noexcept {
     const LevelData* data = FindData(level);
-    return data != nullptr &&
-           (data->state == DataState::Unbound || data->state == DataState::Requested);
+    return data != nullptr && IsWaiting(data->state);
+}
+
+bool LevelLightingRegistry::IsWaiting(DataState state) noexcept {
+    return state == DataState::Unbound || state == DataState::Draining ||
+           state == DataState::Requested;
+}
+
+void LevelLightingRegistry::LeaveWaiting(const LevelData& data) noexcept {
+    if (IsWaiting(data.state)) {
+        --stats_.pending;
+    }
+
+    if (data.state == DataState::Draining) {
+        --stats_.draining;
+    }
 }
 
 LevelLightingRegistryStats LevelLightingRegistry::Stats() const noexcept {
@@ -472,10 +503,16 @@ void LevelLightingRegistry::OnLevel(void* owner, World& world, ObjectHandle leve
     // 자료가 없는 Level도 광원과 bakedLevels 판정에 든다.
     registry->levelsChanged_ = true;
 #endif
-    if (change == LevelChange::Adopted) {
+    switch (change) {
+    case LevelChange::Adopted:
         registry->Track(level);
-    } else {
+        break;
+    case LevelChange::Removing:
         registry->Untrack(level);
+        break;
+    case LevelChange::LightingDataChanged:
+        registry->Reload(level);
+        break;
     }
 }
 
@@ -489,25 +526,43 @@ void LevelLightingRegistry::Track(ObjectHandle level) noexcept {
         return;
     }
 
-    // Level 인스턴스는 자료를 요청하지 않는다 — 결과는 주 Level 자료에 있다(9.6절).
-    if (!(instance.Value() == Guid{})) {
-        if (!instanceLevels_.TryPushBack(InstanceLevel{level, instance.Value()})) {
-            Log::Warning(LogLevelLightingRegistry,
-                         "Level instance {Level} could not be tracked for lighting: {Error}",
-                         instance.Value(), ErrorCodeName(ErrorCode::OutOfMemory));
-            return;
-        }
-
-        if (HasRegistered()) {
-            Notify(level, LevelLightingChange::Registered);
-        }
-
+    // Level 인스턴스와 스트리밍 셀은 자료를 요청하지 않는다. 결과는 주 Level 자료에 있다(9.6절).
+    const auto cell = world_->GetLevelStreamingCell(level);
+    const bool isCell = cell && cell.Value() != NoStreamingCell;
+    if (isCell || !(instance.Value() == Guid{})) {
+        TrackInstance(InstanceLevel{level, instance.Value(), isCell});
         return;
     }
 
-    auto lighting = world_->GetLevelLightingData(level);
-    if (!lighting || lighting.Value().IsNull() || FindData(level) != nullptr) {
+    if (FindData(level) != nullptr) {
         return;
+    }
+
+    if (LevelData* data = AddData(level); data != nullptr) {
+        Start(*data);
+    }
+}
+
+void LevelLightingRegistry::TrackInstance(const InstanceLevel& instance) noexcept {
+    if (!instanceLevels_.TryPushBack(instance)) {
+        const auto levelAsset = world_->GetLevelAsset(instance.level);
+        Log::Warning(LogLevelLightingRegistry,
+                     "Level {Level} (instance {Instance}) could not be tracked for lighting: "
+                     "{Error}",
+                     levelAsset ? levelAsset.Value().value : Guid{}, instance.guid,
+                     ErrorCodeName(ErrorCode::OutOfMemory));
+        return;
+    }
+
+    if (HasRegistered()) {
+        Notify(instance.level, LevelLightingChange::Registered);
+    }
+}
+
+LevelLightingRegistry::LevelData* LevelLightingRegistry::AddData(ObjectHandle level) noexcept {
+    auto lighting = world_->GetLevelLightingData(level);
+    if (!lighting || lighting.Value().IsNull()) {
+        return nullptr;
     }
 
     auto levelAsset = world_->GetLevelAsset(level);
@@ -519,7 +574,7 @@ void LevelLightingRegistry::Track(ObjectHandle level) noexcept {
                      lighting.Value().value, levelAsset ? levelAsset.Value().value : Guid{},
                      ErrorCodeName(made.Error()));
         ++stats_.failed;
-        return;
+        return nullptr;
     }
 
     LevelData& data = *made.Value();
@@ -532,11 +587,25 @@ void LevelLightingRegistry::Track(ObjectHandle level) noexcept {
                      "level is drawn unbuilt",
                      lighting.Value().value, data.levelAsset.value, ErrorCodeName(pushed.Error()));
         ++stats_.failed;
-        return;
+        return nullptr;
     }
 
     ++stats_.pending;
-    Start(*data_[data_.Size() - 1]);
+    return data_[data_.Size() - 1].Get();
+}
+
+void LevelLightingRegistry::Reload(ObjectHandle level) noexcept {
+    if (closed_ || world_ == nullptr) {
+        return;
+    }
+
+    if (const usize index = FindDataIndex(level); index != LevelLightingNoIndex) {
+        Release(index);
+    }
+
+    if (LevelData* data = AddData(level); data != nullptr) {
+        StartFresh(*data);
+    }
 }
 
 void LevelLightingRegistry::Untrack(ObjectHandle level) noexcept {
@@ -560,6 +629,18 @@ void LevelLightingRegistry::Start(LevelData& data) noexcept {
         return;
     }
 
+    // 다시 구운 뒤 옛 판이 내려가기를 기다리는 곳이 있으면 상주한 것은 옛 판이다.
+    const auto replacing = manager_->IsReplacementPending(data.asset);
+    if (!replacing) {
+        Drop(data, replacing.Error());
+        return;
+    }
+
+    if (data.needsFresh || replacing.Value()) {
+        StartFresh(data);
+        return;
+    }
+
     // 게임 편입은 로더가 미리 읽어 상주다(14.6.7절). 형은 Register가 본다.
     auto resident = manager_->AcquireResidentLease(data.asset);
     if (resident) {
@@ -572,6 +653,63 @@ void LevelLightingRegistry::Start(LevelData& data) noexcept {
         return;
     }
 
+    Request(data);
+}
+
+void LevelLightingRegistry::StartFresh(LevelData& data) noexcept {
+    if (manager_ == nullptr) {
+        data.state = DataState::Unbound;
+        data.needsFresh = true;
+        return;
+    }
+
+    const auto replaceable = manager_->IsReplaceable(data.asset);
+    if (!replaceable) {
+        Drop(data, replaceable.Error());
+        return;
+    }
+
+    if (replaceable.Value()) {
+        Request(data);
+        return;
+    }
+
+    data.serial = nextSerial_++;
+    auto callback = AssetReplaceableCallback::TryCreate(
+        allocator_, [inbox = inbox_, level = data.level, serial = data.serial]() noexcept {
+            if (inbox->owner != nullptr) {
+                inbox->owner->OnReplaceable(level, serial);
+            }
+        });
+    if (!callback) {
+        Drop(data, callback.Error());
+        return;
+    }
+
+    if (auto waiting = manager_->NotifyWhenReplaceable(data.asset, Move(callback.Value()));
+        !waiting) {
+        Drop(data, waiting.Error());
+        return;
+    }
+
+    data.state = DataState::Draining;
+    ++stats_.draining;
+}
+
+void LevelLightingRegistry::OnReplaceable(ObjectHandle level, uint64 serial) noexcept {
+    // 기다리는 동안 Level이 내려갔거나 또 바뀌었다.
+    LevelData* data = FindData(level);
+    if (data == nullptr || data->serial != serial || data->state != DataState::Draining) {
+        ++stats_.staleNotices;
+        return;
+    }
+
+    --stats_.draining;
+    data->state = DataState::Unbound;
+    Request(*data);
+}
+
+void LevelLightingRegistry::Request(LevelData& data) noexcept {
     AssetRequest request;
     request.id = data.asset;
     request.expectedType = GeneratedType<LevelLightingData>::Id();
@@ -742,9 +880,9 @@ void LevelLightingRegistry::Release(usize index) noexcept {
         Notify(data.level, LevelLightingChange::Unregistering);
         NotifyInstanceLevels(LevelLightingChange::Unregistering);
         --stats_.registered;
-    } else if (data.state == DataState::Unbound || data.state == DataState::Requested) {
-        --stats_.pending;
     }
+
+    LeaveWaiting(data);
 
     // 알림 안에서는 등록부가 바뀌지 않으므로 index가 그대로다. 티켓을 놓으면 다음 Pump의
     // Cancelled는 serial 확인에서 버려진다.
@@ -760,10 +898,7 @@ void LevelLightingRegistry::Drop(LevelData& data, ErrorCode error) noexcept {
                  "Lighting data {Asset} of level {Level} could not be loaded: {Error}; the level "
                  "is drawn unbuilt",
                  data.asset.value, data.levelAsset.value, ErrorCodeName(error));
-    if (data.state == DataState::Unbound || data.state == DataState::Requested) {
-        --stats_.pending;
-    }
-
+    LeaveWaiting(data);
     data.state = DataState::Failed;
 #if ROCKS_WITH_EDITOR_DATA
     // 이 자료를 기다리느라 유효로 본 관련 광원이 있을 수 있다.
@@ -911,8 +1046,9 @@ LevelLightingRegistry::JudgeLight(LightingValidityProvider& provider, const Leve
     // 항목이 올라 있으면 그 Level은 열려 있다. 구울 때 있던 Level 인스턴스까지 다 있으면 지워진
     // 광원이고(11.3절), 아니면 빠진 인스턴스의 광원일 수 있다.
     if (component.IsNull()) {
-        return table != nullptr && AreBakedInstancesPresent(*table) ? LightAnswer::Invalid
-                                                                    : LightAnswer::Unknown;
+        const bool isDeleted =
+            table != nullptr && !CanLightBeUnloaded() && AreBakedInstancesPresent(*table);
+        return isDeleted ? LightAnswer::Invalid : LightAnswer::Unknown;
     }
 
     const LightBakeLightEntry* judged = table != nullptr ? table->FindLight(key) : nullptr;
@@ -965,7 +1101,19 @@ bool LevelLightingRegistry::IsRelevantLightValid(LightingValidityProvider& provi
         return true;
     }
 
-    return component.IsNull() && !AreBakedLevelsPresent(asking);
+    return component.IsNull() && (CanLightBeUnloaded() || !AreBakedLevelsPresent(asking));
+}
+
+bool LevelLightingRegistry::CanLightBeUnloaded() const noexcept {
+    // 편집 World는 셀로 나누지 않고 모두 편입한다.
+    if (world_->Kind() == WorldKind::Editor) {
+        return false;
+    }
+
+    const auto isStreaming = world_->With<WorldSettings>(
+        world_->LevelWorldSettings(world_->MainLevel()),
+        [](const WorldSettings& settings) noexcept { return settings.streaming.enabled; });
+    return isStreaming && isStreaming.Value();
 }
 
 bool LevelLightingRegistry::AreBakedLevelsPresent(const LightingValidityTable& table) noexcept {
@@ -975,9 +1123,12 @@ bool LevelLightingRegistry::AreBakedLevelsPresent(const LightingValidityTable& t
             const auto pending = world_->IsLevelPendingDestroy(level);
             const auto instance = world_->GetLevelInstanceGuid(level);
             const auto asset = world_->GetLevelAsset(level);
-            present =
-                present || (pending && !pending.Value() && instance && instance.Value() == Guid{} &&
-                            asset && asset.Value().value == baked);
+            // 셀은 주 Level의 일부라 Level로 세지 않는다.
+            const auto cell = world_->GetLevelStreamingCell(level);
+            const bool isWhole = pending && !pending.Value() && instance &&
+                                 instance.Value() == Guid{} && cell &&
+                                 cell.Value() == NoStreamingCell;
+            present = present || (isWhole && asset && asset.Value().value == baked);
         });
         if (!present) {
             return false;

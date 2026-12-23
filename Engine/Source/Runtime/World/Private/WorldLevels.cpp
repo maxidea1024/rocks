@@ -283,6 +283,30 @@ Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept {
     return Result<AssetId>::Success(record->lightingData);
 }
 
+Result<void> World::SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept {
+    LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->pendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (!record->announced || !(record->instanceGuid == Guid{}) ||
+        record->streamingCell != NoStreamingCell) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    record->lightingData = lightingData;
+    NotifyLevelListeners(level, LevelChange::LightingDataChanged);
+    return Result<void>::Success();
+}
+
 Result<bool> World::IsLevelPendingDestroy(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {

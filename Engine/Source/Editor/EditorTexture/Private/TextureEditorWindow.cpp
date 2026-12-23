@@ -31,6 +31,7 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -52,26 +53,6 @@ constexpr double TexturePreviewReadySeconds = 300.0;
 // 채널 하나를 껐을 때 바뀌어야 하는 창 그림의 몫이다(툴바 단추 하나보다 훨씬 크고 맞춤으로 놓은
 // 텍스처의 넓이보다 작다).
 constexpr float TextureImageMinimumShare = 0.05f;
-
-// 탭 하나의 생성기다: 헤더는 탭 이름, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소). lease는
-// 내용 코드를 독 영역이 사는 동안 보존한다(세부 — Inspector).
-Result<ui::DockTabSpawner> MakeTextureTabSpawner(Allocator& allocator,
-                                                 SharedPtr<ui::TextShaper> shaper,
-                                                 TextLiteral title, SharedPtr<ui::Element> content,
-                                                 ModuleLease lease = {}) noexcept {
-    return ui::DockTabSpawner::TryCreateLambda(
-        allocator,
-        [shaper = Move(shaper), title, content = Move(content),
-         lease = Move(lease)](Allocator& tabAllocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(tabAllocator, shaper, Text(title), ui::FontStyle{});
-            if (!header) {
-                return Result<ui::DockTabViews>::Failure(header.Error());
-            }
-
-            return Result<ui::DockTabViews>::Success(
-                {.header = SharedPtr<ui::Element>(header.Value()), .content = content});
-        });
-}
 
 // self-check 실패를 Error 로그로 남긴다.
 void TextureSelfExpect(bool condition, StringView what, bool& passed) noexcept {
@@ -225,10 +206,10 @@ Result<void> TextureEditorWindow::BuildDocks() noexcept {
 
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper_);
-    auto viewportSpawner = MakeTextureTabSpawner(allocator_, shaper_, TextureEditorViewportText,
-                                                 SharedPtr<ui::Element>(panel_));
-    auto detailsSpawner = MakeTextureTabSpawner(allocator_, shaper_, TextureEditorDetailsText,
-                                                details_.element, details_.lease);
+    auto viewportSpawner = ui::MakeDockTabSpawner(allocator_, shaper_, TextureEditorViewportText,
+                                                  SharedPtr<ui::Element>(panel_));
+    auto detailsSpawner = ui::MakeDockTabSpawner(allocator_, shaper_, TextureEditorDetailsText,
+                                                 details_.element, details_.lease);
     if (!viewportSpawner || !detailsSpawner) {
         return Result<void>::Failure(!viewportSpawner ? viewportSpawner.Error()
                                                       : detailsSpawner.Error());

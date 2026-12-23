@@ -928,6 +928,7 @@ bool GraphCanvas::JumpToNode(Guid node) noexcept {
     const Guid only[] = {node};
     SetSelection(only);
     fitPending_ = false;
+    fitSelectionPending_ = false;
     const Vec2 size = GetGeometry().size;
     const Optional<Box2<float>> bounds = NodeBounds(node);
     if (!bounds || size.x <= 0.0f || size.y <= 0.0f) {

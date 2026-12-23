@@ -4,6 +4,7 @@
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
+#include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Worker/BakeWorkerExit.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -24,7 +25,7 @@ bool IsWorkerExit(const platform::ProcessExit& exit, ignis::BakeWorkerExit code)
 }
 
 // path의 끝 BakeUnitFileMinBytes byte를 읽는다. 읽지 못했거나 파일이 그보다 작으면 false다.
-bool ReadUnitTail(StringView path, uint8 (&tail)[ignis::BakeUnitFileMinBytes]) noexcept {
+bool ReadFileTail(StringView path, uint8 (&tail)[ignis::BakeUnitFileMinBytes]) noexcept {
     platform::File file;
     uint64 position = 0;
     return file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
@@ -257,9 +258,7 @@ ErrorCode BakeWorkerProcess::CheckResult() noexcept {
 
     bool matches = false;
     if (file.Value().sceneRevision == desc_.sceneRevision) {
-        if (const ErrorCode error =
-                CheckUnits(file.Value().unitCount, file.Value().checksum, matches);
-            error != ErrorCode::None) {
+        if (const ErrorCode error = CheckFiles(file.Value(), matches); error != ErrorCode::None) {
             return error;
         }
     }
@@ -276,13 +275,35 @@ ErrorCode BakeWorkerProcess::CheckResult() noexcept {
     return out_.diagnostics.TryPushBack(diagnostic) ? ErrorCode::None : ErrorCode::OutOfMemory;
 }
 
-ErrorCode BakeWorkerProcess::CheckUnits(uint32 unitCount, const ContentHash& checksum,
-                                        bool& matches) noexcept {
-    Array<ContentHash> hashes(allocator_);
-    for (uint32 unit = 0; unit < unitCount; ++unit) {
+ErrorCode BakeWorkerProcess::CheckFiles(const ignis::BakeResultFile& file, bool& matches) noexcept {
+    Array<ContentHash> units(allocator_);
+    Array<ContentHash> allocations(allocator_);
+    bool areRead = false;
+    if (const ErrorCode error = ReadHashes(ignis::BakeUnitFolderName, file.unitCount,
+                                           &ignis::BakeUnitFileName, units, areRead);
+        error != ErrorCode::None || !areRead) {
+        return error;
+    }
+
+    if (const ErrorCode error = ReadHashes(ignis::BakeAllocationFolderName,
+                                           static_cast<uint32>(file.allocations.Size()),
+                                           &ignis::BakeAllocationFileName, allocations, areRead);
+        error != ErrorCode::None || !areRead) {
+        return error;
+    }
+
+    matches = ignis::HashBakeResult(units.View(), allocations.View()) == file.checksum;
+    return ErrorCode::None;
+}
+
+ErrorCode BakeWorkerProcess::ReadHashes(StringView folder, uint32 count,
+                                        Result<String> (*nameOf)(uint32, Allocator&) noexcept,
+                                        Array<ContentHash>& hashes, bool& areRead) noexcept {
+    areRead = false;
+    for (uint32 index = 0; index < count; ++index) {
         ContentHash hash;
         bool isRead = false;
-        if (const ErrorCode error = ReadUnitHash(unit, hash, isRead);
+        if (const ErrorCode error = ReadTailHash(folder, nameOf(index, allocator_), hash, isRead);
             error != ErrorCode::None || !isRead) {
             return error;
         }
@@ -292,29 +313,30 @@ ErrorCode BakeWorkerProcess::CheckUnits(uint32 unitCount, const ContentHash& che
         }
     }
 
-    matches = ignis::HashBakeUnits(hashes.View()) == checksum;
+    areRead = true;
     return ErrorCode::None;
 }
 
-ErrorCode BakeWorkerProcess::ReadUnitHash(uint32 unit, ContentHash& hash, bool& isRead) noexcept {
+ErrorCode BakeWorkerProcess::ReadTailHash(StringView folder, const Result<String>& name,
+                                          ContentHash& hash, bool& isRead) noexcept {
     isRead = false;
-    auto name = ignis::BakeUnitFileName(unit, allocator_);
     if (!name) {
         return name.Error();
     }
 
-    auto path = TryFormat(allocator_, "{}/{}/{}", desc_.outDirectory, ignis::BakeUnitFolderName,
-                          name.Value().View());
+    auto path = TryFormat(allocator_, "{}/{}/{}", desc_.outDirectory, folder, name.Value().View());
     if (!path) {
         return path.Error();
     }
 
+    // 할당 파일의 가장 작은 크기는 단위 파일보다 크다.
+    static_assert(ignis::BakedAllocationFileMinBytes >= ignis::BakeUnitFileMinBytes);
     uint8 tail[ignis::BakeUnitFileMinBytes];
-    if (!BakeWorkerProcess_cpp::ReadUnitTail(path.Value().View(), tail)) {
+    if (!BakeWorkerProcess_cpp::ReadFileTail(path.Value().View(), tail)) {
         return ErrorCode::None;
     }
 
-    // 파일의 내용까지 푸는 일은 읽는 쪽(후처리)이 한다. 여기서는 worker가 말한 파일들인지만 본다.
+    // 파일의 내용까지 푸는 일은 읽는 쪽(게시)이 한다. 여기서는 worker가 말한 파일들인지만 본다.
     auto read = ignis::ReadBakeUnitFileHash({tail, ignis::BakeUnitFileMinBytes});
     if (read) {
         hash = read.Value();

@@ -328,6 +328,10 @@
       "source": "Signal Buses",
       "context": "rocks::SoundGraph::signalBuses DisplayName"
     },
+    "cd8b02ca-6582-6252-81ed-85a5a5d59c6d": {
+      "source": "Default Value",
+      "context": "rocks::soundgraph::SoundPatchPin::defaultValue DisplayName"
+    },
     "d2d5f1be-4268-815d-3912-718ee5bc713d": {
       "source": "String Value",
       "context": "rocks::soundgraph::SoundArrayElementValue::stringValue DisplayName"

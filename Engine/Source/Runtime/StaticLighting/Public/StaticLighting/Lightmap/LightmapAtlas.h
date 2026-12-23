@@ -12,10 +12,10 @@ namespace rocks {
 // null이다(LQ를 뺀 쿠킹, Stationary sky light 없음, 정적 그림자 없음). AO material mask는 IG11이
 // 더한다.
 //
-// - hqCoefficients·lqCoefficients: 너비 X × 높이 2Y BGRA8, 위 절반 계수 0(색), 아래 절반 계수
+// - hqCoefficients·lqCoefficients: 너비 X × 높이 2Y RGBA8, 위 절반 계수 0(색), 아래 절반 계수
 //   1(방향 — LQ는 2·3).
-// - skyOcclusion: BGRA8, rgb = bent normal × 0.5 + 0.5, a = √가림.
-// - staticShadow: 채널 하나면 G8, 여럿이면 BGRA8 signed distance(압축 없음).
+// - skyOcclusion: RGBA8, rgb = bent normal × 0.5 + 0.5, a = √가림.
+// - staticShadow: 채널 하나면 G8, 여럿이면 RGBA8 signed distance(압축 없음).
 //
 // LevelLightingData::atlases(StructRefArray)의 원소다. 참조 쓰기는 ObjectRegistry
 // SetElementReference로 한다.
@@ -24,21 +24,21 @@ struct LightmapAtlas {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lightmap",
-                   Help = "High quality directional lightmap coefficients (BGRA8, color on top, "
+                   Help = "High quality directional lightmap coefficients (RGBA8, color on top, "
                           "direction below).")
     ObjectRef<Texture2D> hqCoefficients;
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lightmap",
-                   Help = "Low quality directional lightmap coefficients (BGRA8, color on top, "
+                   Help = "Low quality directional lightmap coefficients (RGBA8, color on top, "
                           "direction below).")
     ObjectRef<Texture2D> lqCoefficients;
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lightmap",
-                   Help = "Stationary sky light bent normal and occlusion (BGRA8).")
+                   Help = "Stationary sky light bent normal and occlusion (RGBA8).")
     ObjectRef<Texture2D> skyOcclusion;
 
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lightmap",
-                   Help = "Stationary light signed distance field shadows (G8 or BGRA8).")
+                   Help = "Stationary light signed distance field shadows (G8 or RGBA8).")
     ObjectRef<Texture2D> staticShadow;
 };
 
