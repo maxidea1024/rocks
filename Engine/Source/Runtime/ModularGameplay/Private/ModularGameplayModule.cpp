@@ -3,6 +3,8 @@
 #include <Core/Module/ModuleEntry.h>
 #include <Gameplay/GameInstanceSubsystemCatalog.h>
 #include <ModularGameplay/ActorExtensionSubsystem.h>
+#include <ModularGameplay/ModularGameplay.module.generated.h>
+#include <ModularGameplay/ModularGameplayModule.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <World/SubsystemCatalogOffer.h>
@@ -33,6 +35,11 @@ private:
 };
 
 } // namespace
+
+Result<void> RegisterModularGameplayTypes(ModuleRegistration& registration) noexcept {
+    return generated::ModularGameplay::RegisterModuleTypes(registration);
+}
+
 } // namespace rocks
 
 ROCKS_IMPLEMENT_MODULE(rocks::ModularGameplayModule, ModularGameplay)

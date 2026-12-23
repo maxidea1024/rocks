@@ -1,5 +1,7 @@
 #include "ActorExtensionCommands.h"
 #include "ActorExtensionState.h"
+#include "ActorInitStates.h"
+#include "AttachedExtensions.h"
 #include "ModularGameplayLog.h"
 
 #include <Config/ConfigContext.h>
@@ -7,6 +9,9 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <ModularGameplay/ActorExtensionReceiver.h>
 #include <ModularGameplay/ActorExtensionSubsystem.h>
+#include <ModularGameplay/IInitStateParticipant.generated.h>
+#include <ModularGameplay/IInitStateParticipant.h>
+#include <Object/Interface.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
@@ -28,7 +33,16 @@ Result<void> ActorExtensionSubsystem::Initialize(GameInstance& game) noexcept {
         return Result<void>::Failure(made.Error());
     }
 
+    auto states = SharedPtr<detail::ActorInitStates>::TryMake(engine.GetAllocator(), engine.Types(),
+                                                              engine.GetAllocator());
+    if (!states) {
+        return Result<void>::Failure(states.Error());
+    }
+
+    allocator_ = &engine.GetAllocator();
+    tags_ = &engine.Tags();
     state_ = Move(made.Value());
+    initStates_ = Move(states.Value());
     if (config::ConfigContext* settings = engine.Settings()) {
         // 명령을 등록하지 않은 문맥일 수 있다. 명령이 없어도 게임은 된다.
         if (auto bound = settings->BindCommand(detail::ActorExtensionDumpCommand(), *this);
@@ -50,15 +64,27 @@ void ActorExtensionSubsystem::Deinitialize(GameInstance& game) noexcept {
 
     // 처리기가 쥔 handle은 상태가 사라지는 동안 이미 빈 것이다.
     state_.Reset();
+    initStates_.Reset();
 }
 
 Result<void> ActorExtensionSubsystem::OnWorldOpening(GameInstance&, World& world,
                                                      const MapDesc&) noexcept {
-    return state_->OpenWorld(world);
+    if (auto opened = initStates_->OpenWorld(world); !opened) {
+        return opened;
+    }
+
+    auto opened = state_->OpenWorld(world);
+    if (!opened) {
+        initStates_->CloseWorld(world);
+    }
+
+    return opened;
 }
 
 void ActorExtensionSubsystem::OnWorldClosing(GameInstance&, World& world) noexcept {
+    // 수신 끝을 듣는 처리기가 아직 상태를 물을 수 있다.
     state_->CloseWorld(world);
+    initStates_->CloseWorld(world);
 }
 
 void ActorExtensionSubsystem::OnInstanceTick(GameInstance&) noexcept {
@@ -74,7 +100,15 @@ Result<void> ActorExtensionSubsystem::AddReceiver(World& world, ObjectHandle act
 }
 
 Result<void> ActorExtensionSubsystem::RemoveReceiver(World& world, ObjectHandle actor) noexcept {
-    return state_->RemoveReceiver(world, actor);
+    if (auto removed = state_->RemoveReceiver(world, actor); !removed) {
+        return removed;
+    }
+
+    // 끝 알림 안에서 World가 닫혔거나 다시 수신을 시작했으면 지울 것이 없다. 재생성으로 끝나는
+    // Actor는 새 Actor로 옮겨진다.
+    return IsAttachedTo(world) && !state_->IsReceiver(actor) && !world.IsEndedForRegeneration(actor)
+               ? initStates_->RemoveActor(world, actor)
+               : Result<void>::Success();
 }
 
 bool ActorExtensionSubsystem::IsReceiver(ObjectHandle actor) const noexcept {
@@ -116,31 +150,162 @@ Result<void> ActorExtensionSubsystem::SendExtensionEvent(World& world, ObjectHan
 }
 
 Result<void> ActorExtensionSubsystem::Describe(StringBuilderBase& text) const noexcept {
-    return state_->Describe(text);
+    if (auto described = state_->Describe(text); !described) {
+        return described;
+    }
+
+    return initStates_->Describe(text, *tags_);
+}
+
+// --- 초기화 상태 ---
+
+Result<void> ActorExtensionSubsystem::RegisterInitState(tags::TagId state,
+                                                        InitStatePlacement placement,
+                                                        tags::TagId relativeTo) noexcept {
+    return initStates_->RegisterState(state, placement, relativeTo);
+}
+
+bool ActorExtensionSubsystem::IsInitStateAtOrAfter(tags::TagId state,
+                                                   tags::TagId relative) const noexcept {
+    return initStates_->IsAtOrAfter(state, relative);
+}
+
+Result<void>
+ActorExtensionSubsystem::RegisterFeatureImplementer(World& world, ObjectHandle actor, Name feature,
+                                                    ObjectHandle implementer) noexcept {
+    return initStates_->RegisterFeature(world, actor, feature, implementer);
+}
+
+Result<void> ActorExtensionSubsystem::ChangeFeatureInitState(World& world, ObjectHandle actor,
+                                                             Name feature, ObjectHandle implementer,
+                                                             tags::TagId state) noexcept {
+    return initStates_->ChangeState(world, actor, feature, implementer, state);
+}
+
+Result<void> ActorExtensionSubsystem::RemoveFeatureImplementer(World& world, ObjectHandle actor,
+                                                               ObjectHandle implementer) noexcept {
+    return initStates_->RemoveImplementer(world, actor, implementer);
+}
+
+Result<void> ActorExtensionSubsystem::RemoveActorFeatures(World& world,
+                                                          ObjectHandle actor) noexcept {
+    return initStates_->RemoveActor(world, actor);
+}
+
+tags::TagId ActorExtensionSubsystem::InitStateOf(ObjectHandle actor, Name feature) const noexcept {
+    return initStates_->StateOf(actor, feature);
+}
+
+bool ActorExtensionSubsystem::HasFeatureReachedInitState(ObjectHandle actor, Name feature,
+                                                         tags::TagId state) const noexcept {
+    return initStates_->IsAtOrAfter(initStates_->StateOf(actor, feature), state);
+}
+
+bool ActorExtensionSubsystem::HaveAllFeaturesReachedInitState(ObjectHandle actor, tags::TagId state,
+                                                              Name excluding) const noexcept {
+    return initStates_->HaveAllReached(actor, state, excluding);
+}
+
+ObjectHandle ActorExtensionSubsystem::ImplementerOf(ObjectHandle actor, Name feature,
+                                                    tags::TagId required) const noexcept {
+    return initStates_->ImplementerOf(actor, feature, required);
+}
+
+Result<void> ActorExtensionSubsystem::FeatureImplementers(ObjectHandle actor, tags::TagId required,
+                                                          Name excluding,
+                                                          Array<ObjectHandle>& out) const noexcept {
+    return initStates_->CollectImplementers(actor, required, excluding, out);
+}
+
+Result<void> ActorExtensionSubsystem::CheckInitStateParticipants(World& world, ObjectHandle actor,
+                                                                 Name excluding) noexcept {
+    if (!IsAttachedTo(world)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<ObjectHandle> implementers(*allocator_);
+    if (auto collected = initStates_->CollectImplementers(actor, {}, excluding, implementers);
+        !collected) {
+        return collected;
+    }
+
+    // 참여자가 서로를 부르면 끝나지 않으므로 안쪽 부름은 무시한다.
+    const uint64 checking = initStates_->BeginCheckingOthers(actor);
+    if (checking == 0) {
+        return Result<void>::Success();
+    }
+
+    for (const ObjectHandle implementer : implementers) {
+        // 앞의 참여자가 World를 닫았으면 남은 객체를 볼 수 없다.
+        if (!IsAttachedTo(world)) {
+            break;
+        }
+
+        // 앞의 참여자가 지웠거나, interface를 구현하지 않은 객체(스크립트)일 수 있다.
+        if (world.GetOwningActor(implementer).IsNull() || world.IsPendingDestroy(implementer)) {
+            continue;
+        }
+
+        auto borrow = world.Resolve<Object>(implementer);
+        if (!borrow) {
+            continue;
+        }
+
+        if (auto participant = ObjectCast<IInitStateParticipant>(borrow.Value());
+            participant && participant.Value() != nullptr) {
+            participant.Value()->CheckDefaultInitialization();
+        }
+    }
+
+    initStates_->EndCheckingOthers(actor, checking);
+    return Result<void>::Success();
+}
+
+Result<InitStateWatchHandle>
+ActorExtensionSubsystem::MakeHandle(Result<SharedPtr<detail::InitStateWatch>>&& watch) noexcept {
+    if (!watch) {
+        return Result<InitStateWatchHandle>::Failure(watch.Error());
+    }
+
+    InitStateWatchHandle handle;
+    handle.states_ = initStates_;
+    handle.watch_ = watch.Value();
+    return Result<InitStateWatchHandle>::Success(Move(handle));
+}
+
+Result<InitStateWatchHandle>
+ActorExtensionSubsystem::WatchActorInitState(World& world, ObjectHandle actor, Name feature,
+                                             tags::TagId required, InitStateHandler&& handler,
+                                             bool callIfReached) noexcept {
+    return MakeHandle(
+        initStates_->WatchActor(world, actor, feature, required, Move(handler), callIfReached));
+}
+
+Result<InitStateWatchHandle>
+ActorExtensionSubsystem::WatchClassInitState(TypeId actorClass, Name feature, tags::TagId required,
+                                             InitStateHandler&& handler,
+                                             bool callIfReached) noexcept {
+    return MakeHandle(
+        initStates_->WatchClass(actorClass, feature, required, Move(handler), callIfReached));
 }
 
 // --- Actor 쪽 도우미 ---
 
-namespace {
-
-// actor의 World가 확장을 받는 게임 World면 그 관리자다. 아니면(미리보기 등) null이다.
-ActorExtensionSubsystem* FindExtensions(World& world) noexcept {
+ActorExtensionSubsystem* detail::FindAttachedExtensions(World& world) noexcept {
     auto* extensions = GetGameInstanceSubsystem<ActorExtensionSubsystem>(world);
     return extensions != nullptr && extensions->IsAttachedTo(world) ? extensions : nullptr;
 }
 
-} // namespace
-
 Result<void> AddExtensionReceiver(Actor& actor) noexcept {
     World& world = actor.GetWorld();
-    auto* extensions = FindExtensions(world);
+    auto* extensions = detail::FindAttachedExtensions(world);
     return extensions != nullptr ? extensions->AddReceiver(world, actor.Handle())
                                  : Result<void>::Success();
 }
 
 Result<void> RemoveExtensionReceiver(Actor& actor) noexcept {
     World& world = actor.GetWorld();
-    auto* extensions = FindExtensions(world);
+    auto* extensions = detail::FindAttachedExtensions(world);
     return extensions != nullptr ? extensions->RemoveReceiver(world, actor.Handle())
                                  : Result<void>::Success();
 }

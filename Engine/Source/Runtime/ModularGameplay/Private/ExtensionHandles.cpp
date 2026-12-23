@@ -1,7 +1,9 @@
 #include "ActorExtensionState.h"
+#include "ActorInitStates.h"
 
 #include <ModularGameplay/ComponentRequestHandle.h>
 #include <ModularGameplay/ExtensionHandlerHandle.h>
+#include <ModularGameplay/InitStateWatchHandle.h>
 
 namespace rocks {
 
@@ -74,6 +76,41 @@ void ExtensionHandlerHandle::Reset() noexcept {
     state_.Reset();
     if (state) {
         state->ReleaseHandler(receiverClass, serial);
+    }
+}
+
+// --- InitStateWatchHandle ---
+
+InitStateWatchHandle::~InitStateWatchHandle() {
+    Reset();
+}
+
+InitStateWatchHandle::InitStateWatchHandle(InitStateWatchHandle&& other) noexcept
+    : states_(Move(other.states_)), watch_(Move(other.watch_)) {
+}
+
+InitStateWatchHandle& InitStateWatchHandle::operator=(InitStateWatchHandle&& other) noexcept {
+    if (this != &other) {
+        InitStateWatchHandle previous(Move(*this));
+        states_ = Move(other.states_);
+        watch_ = Move(other.watch_);
+    }
+
+    return *this;
+}
+
+bool InitStateWatchHandle::IsValid() const noexcept {
+    const SharedPtr<detail::InitStateWatch> watch = watch_.Lock();
+    return watch && !watch->removed && !states_.IsExpired();
+}
+
+void InitStateWatchHandle::Reset() noexcept {
+    const SharedPtr<detail::ActorInitStates> states = states_.Lock();
+    const SharedPtr<detail::InitStateWatch> watch = watch_.Lock();
+    states_.Reset();
+    watch_.Reset();
+    if (states && watch) {
+        states->Release(watch);
     }
 }
 

@@ -1,9 +1,8 @@
-#include "ActorExtensionTestSupport.h"
+#include "ActorRegenerationTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <ModularGameplay/ActorExtensionTags.h>
 #include <World/Actor.generated.h>
-#include <World/ActorRegeneration.h>
 #include <World/Component.generated.h>
 
 // 타입을 다시 읽어 Actor와 컴포넌트가 새 객체가 될 때다(Docs/Design/ModularGameplay 3.4절, MG2).
@@ -11,71 +10,6 @@
 namespace rocks::test::extension_regeneration_tests_file {
 
 using namespace actor_extension;
-
-namespace {
-
-struct HandleMoves {
-    ObjectHandle from[2];
-    ObjectHandle to[2];
-};
-
-ObjectHandle RemapMoves(void* user, ObjectHandle old) noexcept {
-    const auto& moves = *static_cast<const HandleMoves*>(user);
-    for (uint32 index = 0; index < 2; ++index) {
-        if (old == moves.from[index] && !old.IsNull()) {
-            return moves.to[index];
-        }
-    }
-
-    return old;
-}
-
-// actor와 그 part를 새 객체로 바꾼다. actor의 다른 컴포넌트는 만들지 못한 것이 된다. meanwhile은 옛
-// 객체가 끝나고 새 객체가 생기기 전에 부른다.
-template <class Callable>
-Result<ObjectHandle> Regenerate(ExtensionGame& game, ObjectHandle old, ObjectHandle oldPart,
-                                Callable&& meanwhile) noexcept {
-    using Output = Result<ObjectHandle>;
-    World& world = game.Current();
-    ActorRegenerationRecord record(game.allocator);
-    ComponentRegenerationRecord partRecord(game.allocator);
-    if (auto captured = world.CaptureActorRegeneration(old, record); !captured) {
-        return Output::Failure(captured.Error());
-    }
-
-    if (auto captured = world.CaptureComponentRegeneration(oldPart, partRecord); !captured) {
-        return Output::Failure(captured.Error());
-    }
-
-    const ObjectHandle ended[] = {old};
-    if (auto end = world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)); !end) {
-        return Output::Failure(end.Error());
-    }
-
-    meanwhile();
-    auto fresh = world.SpawnActorForRegeneration(record.type, record);
-    if (!fresh) {
-        return fresh;
-    }
-
-    auto freshPart = world.AddComponentForRegeneration(fresh.Value(), partRecord.type, partRecord);
-    if (!freshPart) {
-        return freshPart;
-    }
-
-    HandleMoves moves{{old, oldPart}, {fresh.Value(), freshPart.Value()}};
-    CHECK(world.RestoreActorRegeneration(fresh.Value(), record, &RemapMoves, &moves).IsOk());
-    CHECK(world.RestoreComponentRegeneration(freshPart.Value(), partRecord, &RemapMoves, &moves)
-              .IsOk());
-    CHECK(world.RemapRegeneratedHandles(&RemapMoves, &moves).IsOk());
-    if (auto finished = world.FinishSpawning(fresh.Value()); !finished) {
-        return Output::Failure(finished.Error());
-    }
-
-    return fresh;
-}
-
-} // namespace
 
 // 재생성한 Actor는 컴포넌트를 이어받는다: 둘로 늘지 않고, event가 다시 오지 않고, 요청을 놓으면
 // 사라진다. 그 사이 놓인 요청의 것은 사라지고 새 요청의 것은 붙는다.

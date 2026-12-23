@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ActorClassChain.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/TypeHash.h>
@@ -50,14 +52,6 @@ struct ReceiverClass {
 
     Array<ComponentRequest> requests;
     Array<SharedPtr<ExtensionHandlerEntry>> handlers;
-};
-
-// Actor 클래스부터 Actor 바로 아래까지의 클래스다(파생 먼저). 도는 쪽이 함께 쥔다.
-struct ActorClassChain {
-    explicit ActorClassChain(Allocator& allocator) noexcept : classes(allocator) {
-    }
-
-    Array<TypeId> classes;
 };
 
 // 도는 동안 한 수신 Actor를 가리킨다.
@@ -181,7 +175,6 @@ private:
 
     // --- 수신 Actor(ActorExtensionState.cpp) ---
 
-    Result<SharedPtr<ActorClassChain>> ReadClassChain(TypeId actorClass) const noexcept;
     // actorClass의 목록이다. 없으면 만든다.
     Result<ActorClassGroup*> FindOrAddGroup(TypeId actorClass) noexcept;
     // 목록의 자리를 비운다. 모아 없애기는 CompactGroup이 한다.

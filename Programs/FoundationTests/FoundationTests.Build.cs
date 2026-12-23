@@ -364,8 +364,8 @@ public abstract class TestsModule : ModuleRules
         ["NetSession"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input"],
         // The component request tests (Docs/Design/ModularGameplay section 3.8, MG2) run a game with the engine and the dump command in a
-        // settings context.
-        ["ModularGameplay"] = ["Config", "ConfigTestFixtures", "Engine"],
+        // settings context. The init state tests (section 4.8, MG3) use the participants of the fixture module.
+        ["ModularGameplay"] = ["Config", "ConfigTestFixtures", "Engine", "ModularGameplayTestFixtures"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
@@ -688,7 +688,8 @@ public abstract class TestsModule : ModuleRules
         // (GameplayStateTreeTestFixtures: AI and World nodes, Docs/Design/StateTree chapter 12) and the SaveGame fixture
         // (SaveGameTestFixtures: save classes the tests store and load, Docs/Design/SaveGame section 9 SV2) and the world condition and smart object
         // fixtures (WorldConditionsTestFixtures, SmartObjectsTestFixtures: test conditions and slot behaviors, Docs/Design/SmartObject sections 2.7
-        // and 3.7) and the script world fixture (ScriptWorldTestFixtures: World.System test classes, Docs/Design/ScriptRuntime section 19.16).
+        // and 3.7) and the script world fixture (ScriptWorldTestFixtures: World.System test classes, Docs/Design/ScriptRuntime section 19.16) and the
+        // modular gameplay fixture (ModularGameplayTestFixtures: init state participants, Docs/Design/ModularGameplay section 4.8).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -698,7 +699,8 @@ public abstract class TestsModule : ModuleRules
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
-                "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures"]
+                "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures",
+                "ModularGameplayTestFixtures"]
         };
         return new()
         {

@@ -5,10 +5,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <ModularGameplay/ActorExtensionTags.h>
-#include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/TypeRegistry.h>
-#include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
@@ -148,39 +145,13 @@ void ActorExtensionState::Settle() noexcept {
 
 // --- 수신 Actor ---
 
-Result<SharedPtr<ActorClassChain>>
-ActorExtensionState::ReadClassChain(TypeId actorClass) const noexcept {
-    using Output = Result<SharedPtr<ActorClassChain>>;
-    auto made = SharedPtr<ActorClassChain>::TryMake(allocator_, allocator_);
-    if (!made) {
-        return made;
-    }
-
-    const TypeId root = ObjectTypeIdOf<Actor>();
-    TypeId current = actorClass;
-    while (current != TypeId{} && current != root) {
-        auto lease = types_.Acquire(current);
-        if (!lease) {
-            return Output::Failure(lease.Error());
-        }
-
-        if (auto pushed = made.Value()->classes.TryPushBack(current); !pushed) {
-            return Output::Failure(pushed.Error());
-        }
-
-        current = lease.Value().Schema().baseType;
-    }
-
-    return made;
-}
-
 Result<ActorClassGroup*> ActorExtensionState::FindOrAddGroup(TypeId actorClass) noexcept {
     using Output = Result<ActorClassGroup*>;
     if (const SharedPtr<ActorClassGroup>* known = groups_.Find(actorClass)) {
         return Output::Success(known->Get());
     }
 
-    auto chain = ReadClassChain(actorClass);
+    auto chain = ReadActorClassChain(types_, allocator_, actorClass);
     if (!chain) {
         return Output::Failure(chain.Error());
     }
@@ -517,7 +488,7 @@ uint32 ActorExtensionState::Remap(World& world, ActorRegenerationRemap remap, vo
 void ActorExtensionState::RefreshClassChains() noexcept {
     // 다시 읽은 클래스는 부모가 달라졌을 수 있다.
     for (auto [actorClass, group] : groups_) {
-        auto chain = ReadClassChain(actorClass);
+        auto chain = ReadActorClassChain(types_, allocator_, actorClass);
         if (chain) {
             group->chain = Move(chain.Value());
             continue;
