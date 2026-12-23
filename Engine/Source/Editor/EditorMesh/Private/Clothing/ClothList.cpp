@@ -354,6 +354,16 @@ void ClothList::RunPendingRename() noexcept {
     if (row != nullptr) {
         const uint32 user = pendingUser_;
         StopPendingRename();
+        // 이름 칸은 끝날 때 초점을 앞 요소로 되돌린다. 더하기 단추가 아니라 목록으로 돌아와야
+        // Delete·F2가 이 항목에 이어진다.
+        if (ui::Application* application = ui::Application::Find(*this); application != nullptr) {
+            if (auto focused = application->SetFocus(user, *list_, ui::FocusCause::Direct);
+                !focused) {
+                Log::Warning(LogEditorMesh, "A clothing list could not take the focus: {Error}",
+                             ErrorCodeName(focused.Error()));
+            }
+        }
+
         row->Editor()->EnterEditingMode(user);
         return;
     }

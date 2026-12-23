@@ -43,6 +43,7 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -168,6 +169,26 @@ ui::ComboButton* FindSelfCheckCombo(ui::Element* root, StringView text = {}) noe
     for (usize index = 0; index < root->ChildCount(); ++index) {
         if (ui::ComboButton* found = FindSelfCheckCombo(root->ChildAt(index), text);
             found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// root 아래에서 글이 text인 툴바 콤보다(없으면 null).
+ui::ToolBarComboButton* FindSelfCheckToolCombo(ui::Element* root, StringView text) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(root);
+        combo != nullptr && ShowsSelfCheckText(combo, text)) {
+        return combo;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (auto* found = FindSelfCheckToolCombo(root->ChildAt(index), text); found != nullptr) {
             return found;
         }
     }
@@ -531,7 +552,7 @@ bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) no
         return passed;
     }
 
-    ui::ComboButton* combo = FindSelfCheckCombo(viewport_.Get(), "LOD Auto");
+    ui::ToolBarComboButton* combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
     MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
                              combo->IsOpen(),
                          "the preview LOD menu opens", passed);
@@ -540,7 +561,7 @@ bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) no
                                                      : StaticPreviewLodMenuCaptureName),
                          "the preview LOD menu capture is written", passed);
     // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
-    combo = FindSelfCheckCombo(viewport_.Get(), "LOD Auto");
+    combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
     if (combo != nullptr) {
         combo->Close();
     }
@@ -549,11 +570,11 @@ bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) no
     const Optional<int32> shown =
         context.drawFrames.Execute() ? preview_->ShownLod() : Optional<int32>();
     MeshEditorSelfExpect(shown.HasValue() && shown.Value() == 0 &&
-                             FindSelfCheckCombo(viewport_.Get(), "LOD 0") != nullptr,
+                             FindSelfCheckToolCombo(viewport_.Get(), "LOD 0") != nullptr,
                          "the preview tool bar names the chosen LOD", passed);
     previewState_.SetLod(MeshPreviewState::AutoLod);
     MeshEditorSelfExpect(context.drawFrames.Execute() &&
-                             FindSelfCheckCombo(viewport_.Get(), "LOD Auto") != nullptr,
+                             FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto") != nullptr,
                          "the preview returns to the automatic LOD", passed);
     return passed;
 }

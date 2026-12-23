@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
@@ -16,7 +17,7 @@ class SettingsSectionEditing;
 class PreviewProfileLayout {
 public:
     PreviewProfileLayout(Allocator& allocator, SettingsSectionEditing& editing) noexcept
-        : allocator_(allocator), editing_(editing) {
+        : allocator_(allocator), editing_(editing), layouts_{MakeLayout()} {
     }
 
     PreviewProfileLayout(const PreviewProfileLayout&) = delete;
@@ -25,16 +26,20 @@ public:
     // 고른 프로필 번호를 알린다. 지난번과 다르면 보기를 다시 짓게 한다.
     void NoteProfile(usize index) noexcept;
 
-    // Inspector 보기에 걸 배치다(이 객체를 가리킨다).
-    InspectorInstanceLayout MakeLayout() noexcept;
+    // Inspector 보기에 걸 배치 목록이다. 보기가 빌리므로 이 객체가 들고 있다.
+    Span<const InspectorInstanceLayout> Layouts() const noexcept {
+        return layouts_;
+    }
 
 private:
+    InspectorInstanceLayout MakeLayout() noexcept;
     Result<void> Customize(InspectorLayoutBuilder& layout) noexcept;
 
     Allocator& allocator_;
     SettingsSectionEditing& editing_;
     usize noted_ = 0;
     InspectorRefreshRequest refresh_{};
+    InspectorInstanceLayout layouts_[1];
 };
 
 } // namespace rocks::editor

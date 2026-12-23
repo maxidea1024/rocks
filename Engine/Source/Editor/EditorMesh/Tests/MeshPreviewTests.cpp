@@ -18,9 +18,13 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 
+#include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
@@ -38,6 +42,7 @@
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 메시 편집기 미리보기 시험이다(Docs/Design/MeshEditor 13.9절 MX5a — 셸 렌더 없이): 창 상태 규칙,
@@ -118,6 +123,41 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
     usize clientLimit = 8;
     bool registered = false;
     bool ready = true;
+};
+
+// 스킨 메시가 LOD를 고를 때 읽는 CVar의 설정 문맥이다.
+struct PreviewConfig {
+    explicit PreviewConfig(PreviewWorlds& worlds) noexcept
+        : names(worlds.allocator),
+          objects(worlds.allocator, worlds.types, {0x4D45534843464721ull, 1}, Named(names)) {
+        ready = names.Initialize(NamePoolConfig{}).IsOk();
+        config::ConfigContextOptions options;
+        options.releaseRules = false;
+        auto created = UniquePtr<config::ConfigContext>::TryMake(worlds.allocator, worlds.allocator,
+                                                                 objects, options);
+        ready = ready && created.IsOk();
+        if (created) {
+            context = Move(created.Value());
+            ready = ready && context->Initialize().IsOk() &&
+                    RegisterWorldIntegrationSettings(*context).IsOk() && context->Sync().IsOk();
+        }
+    }
+
+    ~PreviewConfig() {
+        context.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    static RegistryOptions Named(NamePool& pool) noexcept {
+        RegistryOptions options;
+        options.names = &pool;
+        return options;
+    }
+
+    NamePool names;
+    ObjectRegistry objects;
+    UniquePtr<config::ConfigContext> context;
+    bool ready = false;
 };
 
 // 창 하나다(세부는 빈 요소).
@@ -365,6 +405,8 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
     REQUIRE(scene.ready);
     PreviewWorlds worlds;
     REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
     PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
     REQUIRE(bench.window && bench.window->Preview()->HasScene());
     REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, LodCount));

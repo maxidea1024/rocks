@@ -162,12 +162,11 @@ Result<void> PreviewSceneSettings::BuildParts(const PreviewSceneSettingsSetup& s
     }
 
     layout_ = Move(layout.Value());
-    const InspectorInstanceLayout instanceLayouts[] = {layout_->MakeLayout()};
     if (auto ready = inspector.Value()->Initialize({.editors = setup.editors,
                                                     .viewId = PreviewSettingsViewId,
                                                     .layouts = setup.layouts,
                                                     .editGate = &editing_->EditGate(),
-                                                    .instanceLayouts = instanceLayouts});
+                                                    .instanceLayouts = layout_->Layouts()});
         !ready) {
         return ready;
     }
