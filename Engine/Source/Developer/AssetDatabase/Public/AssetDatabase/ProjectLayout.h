@@ -130,6 +130,9 @@ public:
         return MountOwner(mount) == AssetMountOwner::Engine;
     }
 
+    // 게임 기능 플러그인의 마운트인지다(기술자의 `gameFeature`). 모르는 번호면 거짓이다.
+    bool IsGameFeature(AssetMount mount) const noexcept;
+
     // from의 패키지가 to의 패키지를 참조해도 되는지다(4.8절 5). 같은 마운트는 늘 되고, `/Engine`은
     // 자기만 본다. 엔진 플러그인은 `/Engine`과 기술자에 적은 플러그인을, `/Game`은 `/Engine`과 게임
     // 기능이 아닌 플러그인을, 프로젝트 플러그인은 `/Engine`·`/Game`과 기술자에 적은 플러그인을

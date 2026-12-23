@@ -153,6 +153,17 @@ TEST(AssetManager_LoadPrimaryAssetErrors) {
             .Error() == ErrorCode::NotFound);
     CHECK(failure.asset == FixedId(1));
     CHECK(rig.manager->LoadPrimaryAsset(FixedId(99), {}).Error() == ErrorCode::NotFound);
+
+    // HasBundle은 있는 이름(caseless — 구성원 없는 Empty도)을 참, 없는 이름을 거짓으로 답하고,
+    // 항목의 오류는 LoadPrimaryAsset과 같다. 로드하지 않는다.
+    auto hasVisual = rig.manager->HasBundle(FixedId(1), "vISUAL");
+    auto hasEmpty = rig.manager->HasBundle(FixedId(1), "Empty");
+    auto hasAudio = rig.manager->HasBundle(FixedId(1), "Audio");
+    CHECK(hasVisual && hasVisual.Value() && hasEmpty && hasEmpty.Value());
+    CHECK(hasAudio && !hasAudio.Value());
+    CHECK(rig.manager->HasBundle(FixedId(3), "Visual").Error() == ErrorCode::InvalidArgument);
+    CHECK(rig.manager->HasBundle(FixedId(99), "Visual").Error() == ErrorCode::NotFound);
+    CHECK(!rig.IsLoaded(1));
     PrimaryRecord record(env.allocator);
     PrimaryRecord spare(env.allocator);
     auto ticket = rig.manager->LoadPrimaryAsset(FixedId(1), {});
@@ -195,6 +206,112 @@ TEST(AssetManager_LoadPrimaryAssetFirstFailure) {
     REQUIRE(rig.Pump());
     REQUIRE(rig.Pump());
     CHECK(!rig.IsLoaded(1) && !rig.IsLoaded(3));
+}
+
+// 기다려 읽는 묶음(11.7절 10): bundle 구성원까지 메모리에 두고 대표 → 구성원 순의 lease를 준다.
+// 이미 상주한 것도 같고, 놓으면 모두 내려간다.
+TEST(AssetManager_LoadPrimaryBlocking) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    REQUIRE(CookPrimaryScene(rig));
+    REQUIRE(rig.Start());
+    const StringView names[] = {"visual", "Gameplay"};
+    for (uint32 round = 0; round < 2; ++round) {
+        AssetLease resident;
+        if (round == 1) {
+            auto lease = rig.manager->LoadBlocking(RequestOf(1), "ManagerPrimaryTests.Resident");
+            REQUIRE(lease);
+            resident = Move(lease.Value());
+        }
+
+        AssetDiagnostic failure;
+        auto loaded =
+            rig.manager->LoadPrimaryBlocking(FixedId(1), names, "ManagerPrimaryTests", &failure);
+        REQUIRE(loaded);
+        CHECK(failure.code == AssetDiagnosticCode::None);
+        Array<AssetId> assets(env.allocator);
+        for (const AssetLease& one : loaded.Value().Leases()) {
+            CHECK(one.IsValid());
+            REQUIRE(assets.TryPushBack(one.Asset()));
+        }
+
+        const uint64 expected[] = {1, 2, 3};
+        CHECK(SameAssets(assets, expected));
+        CHECK(rig.IsLoaded(1) && rig.IsLoaded(2) && rig.IsLoaded(3));
+        // 티켓은 남지 않는다. 묶음 lease만 붙잡는다.
+        AssetManagerSnapshot snapshot(env.allocator);
+        REQUIRE(rig.manager->Describe(snapshot));
+        CHECK(snapshot.liveTickets == 0);
+        REQUIRE(rig.Pump());
+        CHECK(rig.IsLoaded(2));
+        loaded.Value() = PrimaryAssetLease(env.allocator);
+        resident = AssetLease();
+        REQUIRE(rig.Pump());
+        REQUIRE(rig.Pump());
+        CHECK(!rig.IsLoaded(1) && !rig.IsLoaded(2) && !rig.IsLoaded(3));
+    }
+
+    // bundle 없이는 대표와 그 Hard 의존만이다.
+    auto bare = rig.manager->LoadPrimaryBlocking(FixedId(1), {}, "ManagerPrimaryTests.Bare");
+    REQUIRE(bare);
+    CHECK(bare.Value().Leases().Size() == 1 && rig.IsLoaded(3) && !rig.IsLoaded(2));
+}
+
+// 기다려 읽는 묶음의 오류(11.7절 10): 인자 오류는 LoadPrimaryAsset과 같고, 구성원이 손상이면 그
+// 오류와 진단을 준다. 실패하면 아무것도 붙잡지 않는다. 자리 오류는 LoadBlocking과 같다.
+TEST(AssetManager_LoadPrimaryBlockingErrors) {
+    constexpr const char* Site = "ManagerPrimaryTests.Errors";
+    const StringView visual[] = {"Visual"};
+    const StringView unknown[] = {"Audio"};
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    {
+        ManagerRig rig(env);
+        REQUIRE(CookPrimaryScene(rig));
+        rig.scene.FileOf(2)[CorruptOffset] ^= 0x01;
+        auto idle = UniquePtr<AssetManager>::TryMake(env.allocator, rig.config);
+        REQUIRE(idle);
+        CHECK(idle.Value()->LoadPrimaryBlocking(FixedId(1), {}, Site).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(rig.Start());
+        CHECK(rig.manager->LoadPrimaryBlocking(FixedId(3), {}, Site).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(rig.manager->LoadPrimaryBlocking(FixedId(99), {}, Site).Error() ==
+              ErrorCode::NotFound);
+        AssetDiagnostic failure;
+        CHECK(rig.manager->LoadPrimaryBlocking(FixedId(1), unknown, Site, &failure).Error() ==
+              ErrorCode::NotFound);
+        CHECK(failure.asset == FixedId(1));
+        CHECK(rig.manager->LoadPrimaryBlocking(FixedId(1), visual, Site, &failure).Error() ==
+              ErrorCode::CorruptData);
+        CHECK(failure.code == AssetDiagnosticCode::CorruptPackage && failure.asset == FixedId(2));
+        REQUIRE(rig.Pump());
+        REQUIRE(rig.Pump());
+        CHECK(!rig.IsLoaded(1) && !rig.IsLoaded(3));
+
+        // 준비 callback 안에서는 기다리지 못한다.
+        ErrorCode inside = ErrorCode::None;
+        LoadTicket other = rig.Request(3);
+        auto callback = AssetReadyCallback::TryCreate(
+            env.allocator, [&](Result<AssetLease>, const AssetDiagnostic&) noexcept {
+                inside = rig.manager->LoadPrimaryBlocking(FixedId(1), {}, Site).Error();
+            });
+        REQUIRE(callback);
+        REQUIRE(rig.manager->OnReady(other, TaskLane::Game, Move(callback.Value())));
+        REQUIRE(rig.Settle());
+        CHECK(inside == ErrorCode::WrongContext);
+        REQUIRE(rig.manager->Shutdown());
+        CHECK(rig.manager->LoadPrimaryBlocking(FixedId(1), {}, Site).Error() ==
+              ErrorCode::ShuttingDown);
+    }
+
+    ManagerRig framed(env);
+    REQUIRE(CookPrimaryScene(framed));
+    framed.config.loader.inFrame = [](void*) noexcept { return true; };
+    REQUIRE(framed.Start());
+    CHECK(framed.manager->LoadPrimaryBlocking(FixedId(1), {}, Site).Error() ==
+          ErrorCode::WrongContext);
 }
 
 // 먼저 놓은 묶음 티켓과 scope Revoke(11.7절 7·10): 끝나기 전에 놓으면 Cancelled, scope Revoke면

@@ -133,8 +133,18 @@ struct PluginEditScene {
         return out;
     }
 
+    // 파일을 넣는다. 없는 상위 폴더도 만든다(폴더가 없으면 훑기가 그 파일을 만나지 못한다).
     bool Put(StringView path, const Array<uint8>& bytes) noexcept {
-        return files.AddFile(FileOf(path).View(), bytes.View());
+        const String file = FileOf(path);
+        const StringView name = file.View();
+        for (usize at = 1; at < name.ByteCount(); ++at) {
+            const StringView folder = name.SliceBytes(0, at);
+            if (name.Data()[at] == '/' && !files.Has(folder) && !files.AddDirectory(folder)) {
+                return false;
+            }
+        }
+
+        return files.AddFile(name, bytes.View());
     }
 
     bool Has(StringView path) noexcept {

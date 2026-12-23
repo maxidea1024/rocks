@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureActionAddComponents::components",
+      "id": "ebf6e643efdf424ab8b804b42dfe2cf5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureActionAddInputContexts::contexts",
+      "id": "95ef2d5e1efd4f869c670157a01358f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureActionAddScripts::scripts",
+      "id": "090bc14386624f41a08cd0adfe75f827",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureComponentEntry::actorClass",
+      "id": "c9c3067889ef45e494f4484d649d3a27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureComponentEntry::componentClass",
+      "id": "3c8aeb5cf09a41149729dc160b9a2563",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureComponentEntry::flags",
+      "id": "37dc46ffabaa48e6b60ab764391935a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureComponentEntry::onClient",
+      "id": "362f0554759a496c9c2b466105578333",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureComponentEntry::onServer",
+      "id": "4eb03d15485f4cca81b6c140b35b7671",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::actions",
+      "id": "aaa4056392384d18b76429962c102a71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::clientPreload",
+      "id": "4fb6761403b84d0293d324a43c6ce879",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::preload",
+      "id": "fac330c139cd46f082bca6df40ca006b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureData::serverPreload",
+      "id": "00cc29b7ff7b41038825af0be19ef789",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureInputContextEntry::context",
+      "id": "4683ff5bb3174f3ca35ae02a23f4c59e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureInputContextEntry::priority",
+      "id": "ec99985d67684e08aba264b6db6776ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureInputContextEntry::registerWithSettings",
+      "id": "874f5bf7a0464866b6caa7bddf57c40e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureScriptEntry::onClient",
+      "id": "e03e27538db744f4b4ee2c3be3a260a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureScriptEntry::onServer",
+      "id": "0d1825538e6a47edbb4881685be8e72c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureScriptEntry::scriptClass",
+      "id": "bd0fbdb5282242abb4ff113031e58521",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureSystem::failed",
+      "id": "f434f8e0b6674acb8f07f00c698f7fe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureSystem::stateChanged",
+      "id": "c0162e593dff45d698841150fffbccf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::GameFeatureSystem::IsActive",
+      "id": "333128784a6c4ba2a1f7252d0dee2e3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::GameFeatureSystem::SetTargetState",
+      "id": "cbb157efc13d42f8959cc0f7e4ace2e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::GameFeatureSystem::StateOf",
+      "id": "12ed596bf83140b39879b76939939517",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureAction",
+      "id": "3b139d3eaea545f0a6ef7bd47851dd50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureActionAddComponents",
+      "id": "77010ad7b9fe49cc8fbbd8b78b71914e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureActionAddInputContexts",
+      "id": "3adbe28c0e9b422eab8e6c06b72acd93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureActionAddScripts",
+      "id": "6a2b41661467468dbc4d538d0b91a002",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureComponentEntry",
+      "id": "3b922548190e4284b4b0e3237f51711b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureData",
+      "id": "8113429d43384cb3b25b7de982c422bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureInputContextEntry",
+      "id": "506bf6990a214788aab42e15899a96ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureScript",
+      "id": "d2b45cc207974f3cbeaed3334733305d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureScriptEntry",
+      "id": "a183dbe09514411298aab03a2ec3fc92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureState",
+      "id": "c2619359992e42e4a1c958acdb440642",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureSystem",
+      "id": "2b8a7b2983b245caa19d9331dfe6db6a",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

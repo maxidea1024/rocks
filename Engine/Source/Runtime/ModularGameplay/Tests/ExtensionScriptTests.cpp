@@ -404,6 +404,8 @@ TEST(ExtensionScript_HandlersMayChangeStates) {
     REQUIRE(script.Begin());
     InitGame& game = script.game;
     const ObjectHandle hero = game.Spawn<HeroActor>();
+    // 스크립트가 수신을 끝내므로 끝날 때 다시 끝내지 않는다.
+    HeroActor::forgetsToRemove = true;
     const ObjectHandle system = script.System();
     const ObjectHandle reactor = script.Spawn("Reactor", [&](ObjectHandle actor) noexcept {
         return script.SetObject(actor, "Reactor.Source", system);
@@ -491,12 +493,13 @@ TEST(ExtensionScript_WorldsCloseWhileScriptsWait) {
     CHECK(logs.Took(0));
 }
 
-// 확장을 받지 않는 World의 객체는 처음 한 번 알리고 빈 답을 준다.
-TEST(ExtensionScript_PreviewWorldsWarnOnce) {
+// 확장을 받지 않는 World의 객체는 처음 한 번 알리고 빈 답을 준다(미리보기 World에는 스크립트가
+// 없으므로 편집 World로 본다).
+TEST(ExtensionScript_EditingWorldsWarnOnce) {
     ExtensionLogs logs;
     ScriptGame script;
     REQUIRE(script.Begin());
-    REQUIRE(script.game.OpenAnotherWorld(WorldKind::Preview));
+    REQUIRE(script.game.OpenAnotherWorld(WorldKind::Editor));
     CHECK(logs.Took(0));
     const ObjectHandle rock = script.game.Spawn<RockActor>();
     const ObjectHandle system = script.System();

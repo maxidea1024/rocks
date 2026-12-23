@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Function.h>
+#include <Meta/Annotations.h>
 #include <Object/ObjectHandle.h>
 #include <Tags/TagId.h>
 
@@ -12,6 +13,7 @@ class World;
 // 컴포넌트 요청이 이미 있는 컴포넌트를 어떻게 보는지다(UE EGameFrameworkAddComponentFlags —
 // Docs/Design/ModularGameplay 3.3.2절). 파괴 대기 컴포넌트는 없는 것으로 본다. 만들지 않은 Actor는
 // 기억하지 않는다 — 먼저 있던 컴포넌트가 나중에 사라져도 다시 만들지 않는다.
+ROCKS_ENUM(Flags)
 enum class ComponentRequestFlags : uint8 {
     // 늘 만든다.
     None = 0,

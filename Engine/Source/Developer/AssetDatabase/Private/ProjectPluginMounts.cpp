@@ -1,18 +1,18 @@
 #include <AssetDatabase/ProjectPluginMounts.h>
 
-#include "ProjectPluginSet.h"
+#include "PluginContent.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetDatabase/ToolPlugins.h>
 
 namespace rocks {
 
 namespace {
 
+using asset_database_detail::CopyPluginError;
+using asset_database_detail::FailWithPath;
 using asset_database_detail::HasPluginContent;
-using asset_database_detail::PluginFolder;
-using asset_database_detail::ProjectPluginSet;
-using asset_database_detail::ToolPluginContext;
 
 // name이 콘텐츠 마운트 이름이 될 수 있는지다(4.2절 구성 요소 규칙 — `/<name>`이 논리 경로의
 // 앞부분으로 읽히는지로 본다). 오류: 할당 실패.
@@ -39,30 +39,17 @@ ProjectPluginMounts::ProjectPluginMounts(Allocator& allocator) noexcept
 }
 
 Result<void> ProjectPluginMounts::CollectEntries(const ProjectLayout& layout) noexcept {
-    ProjectPluginSet plugins(*allocator_);
-    const auto fail = [&](const Result<void>& step) noexcept {
-        if (auto copied = error_.TryAssign(plugins.ErrorText()); !copied) {
-            return copied;
-        }
-
-        return Result<void>::Failure(step.Error());
-    };
-    EnabledPluginSet enabled;
-    Result<void> resolved = plugins.Load(layout);
-    if (resolved) {
-        resolved = plugins.Resolve(ToolPluginContext, enabled);
+    ProjectPluginSet plugins;
+    if (auto resolved = ResolveToolPlugins(layout, plugins); !resolved) {
+        return CopyPluginError(resolved.Error(), plugins, error_);
     }
 
-    if (!resolved) {
-        return fail(resolved);
-    }
-
-    for (usize index = 0; index < enabled.Count(); ++index) {
-        const PluginDescriptor& plugin = enabled.At(index);
-        const StringView folder = PluginFolder(plugin);
+    for (usize index = 0; index < plugins.Count(); ++index) {
+        const PluginDescriptor& plugin = plugins.At(index);
+        const StringView folder = plugin.Directory();
         auto content = HasPluginContent(*allocator_, folder);
         if (!content) {
-            return fail(plugins.Fail(content.Error(), folder, "cannot read the plugin folder"));
+            return FailWithPath(error_, content.Error(), folder, "cannot read the plugin folder");
         }
 
         if (!content.Value()) {
@@ -75,21 +62,19 @@ Result<void> ProjectPluginMounts::CollectEntries(const ProjectLayout& layout) no
         }
 
         if (!named.Value()) {
-            return fail(plugins.Fail(ErrorCode::InvalidArgument, plugin.FilePath(),
-                                     "the plugin has a Content folder, but its name cannot be a "
-                                     "content path component; rename the plugin"));
+            return FailWithPath(error_, ErrorCode::InvalidArgument, plugin.FilePath(),
+                                "the plugin has a Content folder, but its name cannot be a "
+                                "content path component; rename the plugin");
         }
 
         if (entries_.Size() == MaxPluginMounts) {
-            return fail(plugins.Fail(ErrorCode::CapacityExceeded, plugin.FilePath(),
-                                     "too many plugins with a Content folder are enabled"));
+            return FailWithPath(error_, ErrorCode::CapacityExceeded, plugin.FilePath(),
+                                "too many plugins with a Content folder are enabled");
         }
 
         Entry entry(*allocator_);
-        entry.owner =
-            plugins.Catalog().OriginAt(enabled.CatalogIndex(index)) == PluginOrigin::Engine
-                ? AssetMountOwner::Engine
-                : AssetMountOwner::Project;
+        entry.owner = plugins.OriginAt(index) == PluginOrigin::Engine ? AssetMountOwner::Engine
+                                                                      : AssetMountOwner::Project;
         entry.gameFeature = plugin.IsGameFeature();
         Result<void> copied = entry.name.TryAssign(plugin.Name());
         if (copied) {

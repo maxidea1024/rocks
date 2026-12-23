@@ -61,6 +61,16 @@ const PluginReference& PluginDescriptor::Dependency(usize index) const noexcept 
     return dependencies_[index];
 }
 
+StringView PluginDescriptor::Directory() const noexcept {
+    const StringView path = FilePath();
+    usize end = path.ByteCount();
+    while (end != 0 && path.Data()[end - 1] != '/' && path.Data()[end - 1] != '\\') {
+        --end;
+    }
+
+    return path.SliceBytes(0, end == 0 ? 0 : end - 1);
+}
+
 StringView PluginDescriptor::ErrorText() const noexcept {
     return StringView(error_);
 }

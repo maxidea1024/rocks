@@ -1,6 +1,6 @@
 #include <AssetDatabase/ProjectCookPluginMounts.h>
 
-#include "ProjectPluginSet.h"
+#include "PluginContent.h"
 
 #include <AssetDatabase/ProjectLayout.h>
 #include <Core/Text/StringBuilder.h>
@@ -9,10 +9,10 @@ namespace rocks {
 
 namespace {
 
+using asset_database_detail::CopyPluginError;
+using asset_database_detail::FailWithPath;
 using asset_database_detail::HasPluginContent;
-using asset_database_detail::PluginFolder;
-using asset_database_detail::ProjectPluginSet;
-using asset_database_detail::ToolPluginContext;
+using asset_database_detail::LoadLayoutPlugins;
 
 // 이유 문장의 inline byte 수다(넘으면 allocator로 자란다).
 constexpr usize ReasonBytes = 256;
@@ -51,16 +51,9 @@ ProjectCookPluginMounts::ProjectCookPluginMounts(Allocator& allocator) noexcept
 
 Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layout,
                                                       StringView profileId) noexcept {
-    ProjectPluginSet plugins(*allocator_);
-    const auto fail = [&](const Result<void>& step) noexcept {
-        if (auto copied = error_.TryAssign(plugins.ErrorText()); !copied) {
-            return copied;
-        }
-
-        return Result<void>::Failure(step.Error());
-    };
-    if (auto loaded = plugins.Load(layout); !loaded) {
-        return fail(loaded);
+    ProjectPluginSet plugins;
+    if (auto loaded = LoadLayoutPlugins(layout, plugins); !loaded) {
+        return CopyPluginError(loaded.Error(), plugins, error_);
     }
 
     const PluginCatalog& catalog = plugins.Catalog();
@@ -70,9 +63,9 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
 
     const ProfilePlatform* profile = FindProfilePlatform(profileId);
     if (profile == nullptr) {
-        return fail(plugins.Fail(ErrorCode::Unsupported, profileId,
-                                 "the target profile has no plugin platform, so the plugins of the "
-                                 "game cannot be resolved"));
+        return FailWithPath(error_, ErrorCode::Unsupported, profileId,
+                            "the target profile has no plugin platform, so the plugins of the "
+                            "game cannot be resolved");
     }
 
     // 카탈로그 순서로, 대상에서 켜지는지다.
@@ -92,13 +85,12 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
                                            .platform = profile->platform,
                                            .configuration = configuration,
                                            .hostTool = true};
-        EnabledPluginSet enabled;
-        if (auto resolved = plugins.Resolve(context, enabled); !resolved) {
-            return fail(resolved);
+        if (auto resolved = plugins.Resolve(context); !resolved) {
+            return CopyPluginError(resolved.Error(), plugins, error_);
         }
 
-        for (usize index = 0; index < enabled.Count(); ++index) {
-            enabledInGame[enabled.CatalogIndex(index)] = true;
+        for (usize index = 0; index < plugins.Count(); ++index) {
+            enabledInGame[plugins.Enabled().CatalogIndex(index)] = true;
         }
     }
 
@@ -129,27 +121,41 @@ Result<void> ProjectCookPluginMounts::CollectDisabled(const ProjectLayout& layou
             continue;
         }
 
-        auto content = HasPluginContent(*allocator_, PluginFolder(plugin));
+        auto content = HasPluginContent(*allocator_, plugin.Directory());
         if (!content) {
-            return fail(plugins.Fail(content.Error(), PluginFolder(plugin),
-                                     "cannot read the plugin folder"));
+            return FailWithPath(error_, content.Error(), plugin.Directory(),
+                                "cannot read the plugin folder");
         }
 
         if (content.Value()) {
+            constexpr PluginResolveContext Tool = MakeToolPluginContext();
             StringBuilder<ReasonBytes> reason(*allocator_);
             if (auto made = reason.TryAppendFormat(
                     "the plugin has a Content folder and is on for the {} game, but it is off in "
                     "the {} editor on {}, so its content cannot be cooked; enable it for the "
                     "Editor target, that configuration and that platform too",
-                    profileId,
-                    DescriptorConfigurationNames[static_cast<usize>(
-                        ToolPluginContext.configuration)],
-                    DescriptorPlatformNames[static_cast<usize>(ToolPluginContext.platform)]);
+                    profileId, DescriptorConfigurationNames[static_cast<usize>(Tool.configuration)],
+                    DescriptorPlatformNames[static_cast<usize>(Tool.platform)]);
                 !made) {
                 return made;
             }
 
-            return fail(plugins.Fail(ErrorCode::InvalidArgument, plugin.FilePath(), reason.View()));
+            return FailWithPath(error_, ErrorCode::InvalidArgument, plugin.FilePath(),
+                                reason.View());
+        }
+
+        if (plugin.IsGameFeature()) {
+            StringBuilder<ReasonBytes> reason(*allocator_);
+            if (auto made = reason.TryAppendFormat(
+                    "the plugin is a game feature but has no Content folder, so its data asset "
+                    "/{}/{} is missing",
+                    plugin.Name(), plugin.Name());
+                !made) {
+                return made;
+            }
+
+            return FailWithPath(error_, ErrorCode::InvalidArgument, plugin.FilePath(),
+                                reason.View());
         }
     }
 

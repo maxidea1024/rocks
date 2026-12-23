@@ -176,11 +176,12 @@ TEST(AssetBrowserModel_PluginRoots) {
     CHECK(IsAssetBrowserWritablePath(scene.session.Layout(), "/Fishing/Tools") &&
           !IsAssetBrowserWritablePath(scene.session.Layout(), "/Missing/Tools"));
 
-    // 엔진 플러그인은 두 설정을 모두 켜야 보인다.
+    // 목록은 뿌리도 이름 순이다. 엔진 플러그인은 두 설정을 모두 켜야 보인다.
+    const StringView sorted[] = {"Content", "Engine", "Fishing", "Racing", "Water"};
     const StringView noEngine[] = {"Content", "Fishing", "Racing"};
     const StringView noPlugins[] = {"Content", "Engine"};
     const StringView gameOnly[] = {"Content"};
-    CHECK(ShowsRoots(model, env.allocator, true, true, all));
+    CHECK(ShowsRoots(model, env.allocator, true, true, sorted));
     CHECK(ShowsRoots(model, env.allocator, false, true, noEngine));
     CHECK(ShowsRoots(model, env.allocator, true, false, noPlugins));
     CHECK(ShowsRoots(model, env.allocator, false, false, gameOnly));

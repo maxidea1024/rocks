@@ -99,6 +99,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterGameFeatureDataCookProcessor(&processors.gameFeatureData, table);
+        !registered) {
+        return registered;
+    }
+
     // 레벨 쿠킹이 prefab 배치 기록을 쿠킹 prefab에 맞춘다(처리기 상태 — 등록이 한 번뿐이라 한 번
     // 건다).
     if (auto linked = RegisterPrefabPlacementCooker(processors.level, processors.prefab); !linked) {

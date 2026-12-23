@@ -50,6 +50,21 @@ public:
     virtual void OnWorldClosing(GameInstance&, World&) noexcept {
     }
 
+    // 플레이어(로컬이거나 접속한 사람)가 게임 World의 PlayerController와 이어졌다. Player와
+    // PlayerState가 모두 이어지고 컴포넌트가 ControllerComponent::OnReceivedPlayer를 받은 바로
+    // 뒤이며, Pawn은 아직 없다(GameDirector::PostLogin이 만든다). 초기화 순서로 부른다. 나갈 때의
+    // 짝은 없다. PlayerController가 World에서 사라진다(Docs/Design/EngineRuntime 44.4절).
+    //
+    // 사용 예:
+    //   void OnPlayerJoined(GameInstance&, World& world, ObjectHandle controller) noexcept override
+    //   {
+    //       (void)world.With<PlayerController>(controller, [](PlayerController& player) noexcept {
+    //           if (player.IsLocalController()) { ... }
+    //       });
+    //   }
+    virtual void OnPlayerJoined(GameInstance&, World&, ObjectHandle) noexcept {
+    }
+
     // 엔진 프레임마다 World Tick 앞에 부른다(OnEngineTick — 미룬 OpenWorld보다 앞). World가 없을
     // 때도 돈다. 이 안의 OpenWorld는 바로 실행된다.
     //

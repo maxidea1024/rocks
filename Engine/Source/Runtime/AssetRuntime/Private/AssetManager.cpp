@@ -433,18 +433,7 @@ Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const
     }
 
     const uint32 index = started.Value();
-    if (impl.tickets[index].preparing) {
-        impl.WaitForPrepared(index);
-    }
-
-    if (!impl.tickets[index].done) {
-        auto waited = impl.loader->WaitFor(impl.tickets[index].loaderHandle, site);
-        if (!waited) {
-            impl.EndTicket(index, waited.Error());
-        } else {
-            impl.FinishTicketResult(index, waited.Value());
-        }
-    }
+    impl.WaitForTicket(index, site);
 
     ManagerTicket& ticket = impl.tickets[index];
     Result<AssetLease> result = Result<AssetLease>::Failure(ticket.error);

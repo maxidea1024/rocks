@@ -34,8 +34,9 @@ public:
     // Windows·Mac·Android· IOS·IOSSimulator)로 다시 채운다. 엔진 전용 배치와 플러그인이 하나도 없는
     // 프로젝트는 빈 목록이다. 오류: 플러그인이 있는데 profileId의 플랫폼을 모름 Unsupported,
     // 대상에서만 켜진 플러그인에 `Content` 폴더가 있음 InvalidArgument(그 콘텐츠는 배치에 없어
-    // 쿠킹할 수 없다 — 조용히 빼지 않는다), 그 밖은 ProjectPluginMounts::Collect와 같다. 실패하면
-    // 목록은 비고 ErrorText()가 이유다.
+    // 쿠킹할 수 없다 — 조용히 빼지 않는다), 대상에서 켜진 게임 기능에 `Content` 폴더가 없음
+    // InvalidArgument(데이터 에셋이 없다, Docs/Design/ModularGameplay 6.3절), 그 밖은
+    // ProjectPluginMounts::Collect와 같다. 실패하면 목록은 비고 ErrorText()가 이유다.
     Result<void> Collect(const ProjectLayout& layout, StringView profileId) noexcept;
 
     // 대상에서 꺼지는 마운트다(번호 순서). 다음 Collect나 소멸까지 유효하다.

@@ -299,8 +299,10 @@ TEST(ProjectLayout_ReferenceRules) {
 }
 
 // 디스크에서 모으기(4.8절 1): 켠 것만, `Content`가 있는 것만, 소유자·게임 기능·의존 이름. 엔진 전용
-// 배치는 비고, 틀린 기술자·모르는 플러그인·콘텐츠 이름이 될 수 없는 이름은 이유를 적은 오류이며
-// 목록이 빈다. MountProjectPlugins는 모아 바로 건다.
+// 배치는 비고, 틀린 기술자·모르는 플러그인은 이유를 적은 오류이며 목록이 빈다.
+// MountProjectPlugins는 모아 바로 건다. 콘텐츠 이름이 될 수 없는 플러그인 이름은 Windows 장치
+// 이름뿐이라 디스크에 만들지 못하므로 여기서 보지 않는다(글자가 아닌 것으로 시작하는 이름은
+// 기술자가 먼저 거부한다).
 TEST(ProjectPluginMounts_Collect) {
     SystemAllocator allocator;
     PluginDisk disk(allocator, "plugin-mount-collect");
@@ -308,6 +310,14 @@ TEST(ProjectPluginMounts_Collect) {
     ProjectPluginMounts plugins(allocator);
     REQUIRE(plugins.Collect(disk.layout));
     CHECK(plugins.Mounts().IsEmpty() && plugins.ErrorText().IsEmpty());
+
+    // 프로젝트 안쪽 폴더로 연 배치는 위쪽 프로젝트를 찾아 쓰지 않는다.
+    auto inside = TryFormat(allocator, "{}/Inside", disk.layout.Root());
+    ProjectLayout nested(allocator);
+    REQUIRE(inside && disk.MakeFolder("Project/Inside"));
+    REQUIRE(nested.Initialize(inside.Value().View(), disk.layout.EngineDirectory()));
+    CHECK(plugins.Collect(nested).Error() == ErrorCode::NotFound);
+    CHECK(plugins.ErrorText().Contains("Inside", StringComparison::CaseSensitive));
 
     REQUIRE(disk.WritePlugin("Engine", "Water", true));
     REQUIRE(disk.WritePlugin("Project", "Racing", true, ", \"enabledByDefault\": true"));
@@ -345,17 +355,6 @@ TEST(ProjectPluginMounts_Collect) {
     REQUIRE(engineOnly.Initialize(StringView(), disk.layout.EngineDirectory()));
     REQUIRE(MountProjectPlugins(engineOnly, error));
     CHECK(engineOnly.MountCount() == AssetMountIndex(AssetMount::FirstPlugin));
-
-    // 콘텐츠 이름이 될 수 없는 플러그인 이름("_"로 시작)은 Content가 있을 때만 오류다.
-    REQUIRE(disk.WritePlugin("Project", "_Tools", false, ", \"enabledByDefault\": true"));
-    CHECK(plugins.Collect(disk.layout));
-    REQUIRE(disk.WritePlugin("Project", "_Tools", true, ", \"enabledByDefault\": true"));
-    auto named = plugins.Collect(disk.layout);
-    CHECK(!named && named.Error() == ErrorCode::InvalidArgument && plugins.Mounts().IsEmpty());
-    CHECK(plugins.ErrorText().Contains("_Tools.rocksplugin") &&
-          plugins.ErrorText().Contains("its name cannot be a content path component"));
-    REQUIRE(disk.WritePlugin("Project", "_Tools", true));
-    REQUIRE(plugins.Collect(disk.layout));
 
     // 모르는 플러그인을 켜면 해석 오류다. 실패한 MountProjectPlugins는 배치를 바꾸지 않는다.
     REQUIRE(disk.WriteProject("{ \"name\": \"NoSuchPlugin\", \"enabled\": true }"));
@@ -417,12 +416,19 @@ TEST(ProjectCookPluginMounts_Disabled) {
     CHECK(!gameOnly && gameOnly.Error() == ErrorCode::InvalidArgument);
     CHECK(cook.ErrorText().Contains("Rain.rocksplugin") &&
           cook.ErrorText().Contains("enable it for the Editor target"));
-    // Content가 없으면 쿠킹할 것이 없으니 된다.
+    // Content가 없으면 쿠킹할 것이 없으니 된다. 게임 기능은 데이터 에셋이 있어야 하므로 오류다.
     REQUIRE(disk.WritePlugin("Project", "Mist", false));
     REQUIRE(
         disk.WriteProject("{ \"name\": \"Mist\", \"enabled\": true, \"targets\": [\"Game\"] }"));
     REQUIRE(MountProjectPlugins(disk.layout, error));
     CHECK(cook.Collect(disk.layout, "Windows") && cook.Disabled().IsEmpty());
+    REQUIRE(disk.WritePlugin("Project", "Mist", false,
+                             ", \"gameFeature\": { \"initialState\": \"Registered\" }"));
+    REQUIRE(disk.WriteProject("{ \"name\": \"Mist\", \"enabled\": true }"));
+    REQUIRE(MountProjectPlugins(disk.layout, error));
+    auto feature = cook.Collect(disk.layout, "Windows");
+    CHECK(!feature && feature.Error() == ErrorCode::InvalidArgument &&
+          cook.ErrorText().Contains("/Mist/Mist"));
 }
 
 // 색인(4.8절 6): 모든 플러그인 마운트를 훑고 조회·목록·한 파일 갱신이 그 마운트만 본다. 마운트를

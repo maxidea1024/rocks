@@ -134,6 +134,12 @@ public:
     }
 };
 
+// 위의 Actor와 컴포넌트를 등록한다(UnregisteredPart 제외).
+Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept;
+
+// world의 actor에 있는 type(파생 포함)의 컴포넌트 수다(파괴를 요청한 것 제외).
+uint32 CountComponents(World& world, ObjectHandle actor, TypeId type) noexcept;
+
 // 모든 범주의 Error와 Warning을 센다.
 class ExtensionLogSink final : public RuntimeLogSink {
 public:

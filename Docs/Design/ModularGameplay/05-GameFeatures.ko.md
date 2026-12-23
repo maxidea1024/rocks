@@ -63,7 +63,8 @@ public:
     Optional<GameFeatureState> StateOf(StringView feature) const noexcept;
     bool IsActive(StringView feature) const noexcept;
     StringView LastError(StringView feature) const noexcept;
-    Span<const GameFeatureInfo> Features() const noexcept;
+    usize Count() const noexcept;
+    GameFeatureInfo At(usize index) const noexcept;
 };
 ```
 
@@ -124,9 +125,9 @@ bundle은 `Client`·`Server` 둘이다. 데이터 에셋의 PrimaryAsset bundle�
 
 | action | 하는 일 |
 |---|---|
-| `GameFeatureActionAddInputContext` | 켜진 동안 로컬 플레이어마다 입력 컨텍스트 에셋을 우선순위와 함께 더한다. 이미 있는 플레이어와 나중에 로그인한 플레이어를 모두 받으려고 `GameInstanceSubsystem`에 로그인·로그아웃 hook을 더한다. PlayerController가 확장 event를 보내게 하지 않는 까닭은 `Gameplay`가 `ModularGameplay`를 모르기 때문이다 |
-| 설정 층 | action이 아니라 Registered의 일이다. 플러그인 `Config/<Branch>.json5`를 `ConfigLayer::Feature`에 태그 = 기능 이름으로 넣고, 나올 때 `Unset`한다 |
-| `GameFeatureActionScript` | Sparks 클래스가 `OnActivating`·`OnDeactivating`을 구현한다 |
+| `GameFeatureActionAddInputContexts` | 켜진 동안 로컬 플레이어마다 입력 컨텍스트 에셋을 우선순위와 함께 더한다. 이미 있는 플레이어와 나중에 들어온 플레이어를 모두 받는다(7.2·7.3절) |
+| 설정 층 | action이 아니라 Registered의 일이다. 플러그인 `Config/<Branch>.json5`를 `ConfigLayer::Feature`에 태그 = 기능 이름으로 넣고, 나올 때 뺀다(7.1절) |
+| `GameFeatureActionAddScripts` | 켜진 동안 World마다 Sparks 클래스의 객체 하나를 둔다(7.4절) |
 
 UI 더하기는 화면 층을 관리하는 UI 쪽이 자기 action을 만든다. 태그 사전은 빌드 때 모든 켜진 플러그인의 것을 합치므로 action이 필요 없다.
 

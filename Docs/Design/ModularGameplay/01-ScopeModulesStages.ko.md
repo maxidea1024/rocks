@@ -30,6 +30,7 @@
 | `Gameplay`(있음) | 프레임워크 컴포넌트 다섯(2장) | 그대로 |
 | `ModularGameplay` | `ActorExtensionSubsystem`, 초기화 상태, 참여 interface, 스크립트 함수(3·4장) | Gameplay, World, Tags, ScriptRuntime |
 | `GameFeatures` | 기능 데이터, 상태 기계, action(5장) | ModularGameplay, Gameplay, AssetRuntime, EngineAssets, InputActions, Projects, Config |
+| `GameFeaturesCook`(`Engine/Source/Developer/`) | 기능 데이터의 쿠킹 처리기(6.3절) | GameFeatures, AssetCooker |
 
 프레임워크 컴포넌트를 `Gameplay`에 두는 까닭은 MGD2다. `ModularGameplay`는 Game Feature를 모른다. 기능 없이 게임 코드가 요청을 직접 넣어도 된다.
 
@@ -63,7 +64,7 @@
 | MG4 | 스크립트 함수와 event | 4.7 | MG2, MG3 |
 | MG5 | 플러그인 콘텐츠 마운트(에셋 4.8절 — a 목록·색인, b 편집·참조 규칙·쿠킹, c 에디터·문구) | 5.2 | — |
 | MG6 | `GameFeatures` 모듈: 기능 데이터, 상태 기계, 의존, 컴포넌트 action(MG6a–d) | 5.1–5.7, 6 | MG2, MG5 |
-| MG7 | 입력 컨텍스트 action, 설정 층 action, 스크립트 action | 5.8 | MG6 |
+| MG7 | 설정 층, 입력 컨텍스트 action, 스크립트 action | 5.8, 7장 | MG6 |
 
 MG5를 앞에 두는 까닭은 기능의 데이터 에셋과 콘텐츠가 플러그인 폴더에 있어야 하기 때문이다. `/Game` 아래에 임시로 두지 않는다.
 
@@ -88,6 +89,12 @@ MG5를 앞에 두는 까닭은 기능의 데이터 에셋과 콘텐츠가 플러
 
 ### 1.7 개정 이력
 
+- 개정 16(2026-12-24): MG7 구현. 7.2절 — `OnWorldAdded` 실패의 되돌리기, 직접 없앤 World, AI의 Controller. 7.3절 — 등록 방식의 판정, 나간 플레이어. 7.4절 — action 이름을 `GameFeatureActionAddScripts`로, 두 번 적은 클래스는 쪽이 달라도 오류, 다시 읽힌 클래스.
+- 개정 15(2026-12-24): MG7 세부 설계(7장). 설정 파일의 층·때·실패, World와 플레이어 hook, 입력 컨텍스트의 겹침 규칙, World마다 사는 스크립트 객체. 5.8절의 로그아웃 hook과 `OnActivating` 스크립트를 이것으로 바꿨다.
+- 개정 14(2026-12-24): MG6d 구현. 6.7절 — 나가는 순서, 끄는 중에 온 게임, 게임이 끝나는 동안의 `GetSubsystem`, Tryout. 6.8절 — 항목의 데이터 검사. 6.9절 — 스크립트 객체의 수명과 Warning, 연결과 전체 흐름의 시험.
+- 개정 13(2026-12-24): MG6c 구현. 6.4절 — 실패와 낮추기의 규칙(기대는 기능의 목표를 실패한 기능이 머문 상태로 낮춤), 되돌리는 끄기도 붙잡힘, 시작 상태로 가는 `EnterInitialStates`와 그 부르는 때, 타깃 종류마다의 bundle, 조회 `Count`·`At`. 6.6절 — 정책의 거절은 바로 `Unsupported`, `game.features`의 겹친 항목은 오류, `game.setfeature`는 치트.
+- 개정 12(2026-12-24): MG6b 구현. 6.2절 — action의 데이터 검사 `Validate`, 쿠킹에서 빠지는 클래스의 action, 태그를 모으는 객체의 범위. 6.3절 — 쿠킹 처리기 `GameFeaturesCook`, 데이터 에셋이 없을 때의 규칙(전체 쿠킹만), `Content` 폴더가 없는 기능.
+- 개정 11(2026-12-24): MG6a 구현. 6.1절 — 정확한 프로젝트 폴더, 타깃 규칙으로만 켠 플러그인의 빌드 검사, 셸의 목록 하나, Sparks 사전의 소스 폴더.
 - 개정 10(2026-12-24): MG6 세부 설계(6장). 목록의 정본, 첫 GameInstance의 순서, 실행 객체 `GameFeatureActionRun`, 하위 객체의 bundle, 쿠킹의 저절로 뿌리, CVar와 콘솔 명령 이름. 5장을 여기에 맞췄다.
 - 개정 9(2026-12-24): MG5 구현. 세부는 에셋 4.8절에 있다. 5.1절의 기술자 예를 실제 형식으로 고쳤다.
 - 개정 8(2026-12-24): MG4 리뷰 반영. 3장 — event 처리기를 `Actor` 자신에 달 수 있다(요청은 그대로 막는다). 4.7절 — `WaitForInitState`와 `InitStateWait`, `InitStateChanged`의 `implementer`, World 전체 event의 비용, UE Blueprint에 없는 함수의 구분, 묶지 못한 객체를 주지 않는 규칙.

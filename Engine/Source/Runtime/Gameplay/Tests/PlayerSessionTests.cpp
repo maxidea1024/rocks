@@ -164,6 +164,23 @@ public:
         }
     }
 
+    void OnPlayerJoined(GameInstance& game, World& world,
+                        ObjectHandle controller) noexcept override {
+        Record(Index == 0 ? "a.joined" : "b.joined");
+        CHECK(game.CurrentWorld() == &world);
+        // 이을 것은 모두 이어졌고 Pawn은 아직 없다.
+        auto linked =
+            world.With<PlayerController>(controller, [](PlayerController& value) noexcept {
+                return !value.PlayerHandle().IsNull() && !value.PlayerStateHandle().IsNull() &&
+                       value.PawnHandle().IsNull();
+            });
+        CHECK(linked && linked.Value());
+        if (leaveOnJoin) {
+            leaveOnJoin = false;
+            REQUIRE(world.DestroyActor(controller));
+        }
+    }
+
     void OnInstanceTick(GameInstance& game) noexcept override {
         ++ticks;
         if (openOnTick) {
@@ -180,6 +197,7 @@ public:
     static inline bool failOpen = false;
     static inline bool openOnTick = false;
     static inline bool switchOnClose = false;
+    static inline bool leaveOnJoin = false;
     static inline uint32 ticks = 0;
 };
 
@@ -285,6 +303,7 @@ struct Fixture {
         HookB::failOpen = false;
         HookA::openOnTick = false;
         HookA::switchOnClose = false;
+        HookB::leaveOnJoin = false;
         SessionDirector::onInit = nullptr;
         SessionDirector::onPostLogin = nullptr;
         StartActor::reopen = false;
@@ -908,6 +927,36 @@ TEST(PlayerSession_WorldHooksPairForEveryWorld) {
     eventCount = 0;
     REQUIRE(fixture.engine->Shutdown());
     CHECK(TookEvents(closed));
+}
+
+// OnPlayerJoined는 Player를 이은 뒤 PostLogin 앞에 초기화 순서로 부르고, 거절당한 로그인에는
+// 부르지 않는다. hook이 PlayerController를 없애도 견딘다.
+TEST(PlayerSession_JoinHookRunsBeforePostLogin) {
+    Fixture fixture;
+    fixture.game.subsystems = hookSubsystems;
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.Join("acct-1", "Mina");
+    REQUIRE(!player.IsNull());
+    eventCount = 0;
+    REQUIRE(fixture.Login(player));
+    const char* const joined[] = {"init", "a.joined", "b.joined", "postlogin:named"};
+    CHECK(TookEvents(joined));
+
+    const ObjectHandle refused = fixture.Join("acct-2", "Joon");
+    REQUIRE(!refused.IsNull());
+    SessionDirector::failInit = true;
+    CHECK(!fixture.Login(refused));
+    const char* const failed[] = {"init"};
+    CHECK(TookEvents(failed));
+    SessionDirector::failInit = false;
+
+    const ObjectHandle leaving = fixture.Join("acct-3", "Sora");
+    REQUIRE(!leaving.IsNull());
+    HookB::leaveOnJoin = true;
+    (void)fixture.Login(leaving);
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(fixture.ActiveCount() == 1);
 }
 
 // OnInstanceTick은 World가 없어도 돌고, 그 안의 OpenWorld는 미루지 않는다.

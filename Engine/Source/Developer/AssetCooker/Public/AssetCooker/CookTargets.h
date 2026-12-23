@@ -161,6 +161,10 @@ struct CookTargetSet {
 // alwaysCook·인자로 명시하면 경고지만, 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(`/Engine/`)이
 // 품은 에디터 콘텐츠는 진단 없이 뺀다. 부분 쿠킹 인자의 제외 대상은 자신은 넣지 않고 역방향
 // Build만 넓힌다.
+// 게임 기능(Docs/Design/ModularGameplay 6.3절): 게임 기능 마운트의 데이터 에셋 `/<기능>/<기능>`은
+// 늘 PrimaryAsset이라 전체 쿠킹의 뿌리다. 전체 쿠킹에서 없으면 오류 MissingDependency(asset은 null,
+// setting = 마운트 번호), 제외 대상이면 오류 NeverCookReferenced다(둘 다 Log Error 한 줄). 부분
+// 쿠킹과 EditorSource는 표시만 하고, disabledMounts는 보지 않는다.
 // 참조 방향(AssetSystem 4.8절 5): 쿠킹하는 에셋의 Hard·Soft 의존과 bundle 구성원이
 // ProjectLayout::CanReference를 어기거나 disabledMounts를 가리키면 오류 CrossMountReference(asset =
 // 참조하는 에셋, related = 대상)와 영어 Log Error 한 줄이고 그 의존은 따라가지 않는다(판정 처리기가
@@ -212,7 +216,8 @@ ROCKS_ASSETCOOKER_API bool CookDependencyFollowed(const CookProcessor* classifie
 ROCKS_ASSETCOOKER_API Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept;
 
 // PrimaryAsset 판정기다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부"). Initialize가 settings의
-// 모든 규칙 타입과 디렉터리 판정을 미리 만들고, Judge는 할당 없이 판정한다 — 에디터 원천이
+// 모든 규칙 타입과 디렉터리 판정, 게임 기능의 데이터 에셋 키(`/<기능>/<기능>` —
+// Docs/Design/ModularGameplay 6.3절)를 미리 만들고, Judge는 할당 없이 판정한다 — 에디터 원천이
 // Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천 수명 동안 고정). 판정은
 // IsCookPrimaryAsset·대상 계산의 PrimaryAsset 표시와 같다. 한 스레드에서 쓴다. 예:
 //   CookPrimaryAssetJudge judge(allocator);
@@ -231,9 +236,9 @@ public:
     Result<void> Initialize(const ProjectLayout& layout, TypeRegistry& types,
                             const CookSettings& settings) noexcept;
 
-    // entry가 어느 규칙(타입 또는 등록된 파생, 디렉터리 아래)에 맞는지다(규칙 순으로 보고 처음
-    // 맞으면 참). 오류: Initialize 전 InvalidArgument, IsA의 NotFound·TypeMismatch 밖 오류(종료 뒤
-    // ShuttingDown 등).
+    // entry가 게임 기능의 데이터 에셋이거나 어느 규칙(타입 또는 등록된 파생, 디렉터리 아래)에
+    // 맞는지다(규칙 순으로 보고 처음 맞으면 참). 오류: Initialize 전 InvalidArgument, IsA의
+    // NotFound·TypeMismatch 밖 오류(종료 뒤 ShuttingDown 등).
     Result<bool> Judge(const AssetIndexEntry& entry) const noexcept;
 
 private:
@@ -245,6 +250,8 @@ private:
     // 디렉터리 판정마다 비교 키와 종류다(에셋은 일치, 그 밖은 접두).
     Array<String> keys_;
     Array<CookPathKind> kinds_;
+    // 게임 기능 마운트마다 데이터 에셋의 비교 키다.
+    Array<String> featureKeys_;
     bool ready_ = false;
 };
 

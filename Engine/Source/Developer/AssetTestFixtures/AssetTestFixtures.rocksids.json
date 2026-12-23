@@ -136,6 +136,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::BundlePart::art",
+      "id": "721f7160955c4c72bcad6796f38f2d97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::BundlePart::sound",
+      "id": "3252e89a82364764a6af758483653367",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::BundleSlot::any",
       "id": "e8ca86832ffa429ba94b02713a355100",
       "aliases": [],
@@ -2614,6 +2628,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::EditorBundlePart::art",
+      "id": "bcbea587e4204895b84aa24a3329ec1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::EditorNote::value",
       "id": "f3bc1d0a47ef43b3a1d7dd83afc43268",
       "aliases": [],
@@ -3552,6 +3573,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::asset_fixture::BundlePart",
+      "id": "192852c068c648519f753bb6c3a62463",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::asset_fixture::BundleSlot",
       "id": "759e8f3259644a4296d961d6eaa172f6",
       "aliases": [],
@@ -3918,6 +3946,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::EditableLinkAsset",
       "id": "7d0caa6e93ff490a9296361bfeb82653",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditorBundlePart",
+      "id": "98000aa59c3143d6a566b28348b6ae2f",
       "aliases": [],
       "retired": false
     },

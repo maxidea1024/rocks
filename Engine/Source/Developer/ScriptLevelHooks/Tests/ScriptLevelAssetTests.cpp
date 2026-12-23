@@ -2,6 +2,7 @@
 
 #include <AssetTestFixtures/ScriptSoftAssets.generated.h>
 #include <AssetTestFixtures/ScriptSoftAssets.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 
 // 에셋 값을 가진 Sparks Actor 레벨의 끝단 시험이다(Docs/Design/ScriptRuntime/51-EditAssets.ko.md
@@ -118,7 +119,8 @@ TEST(ScriptLevelAssets_HardFieldLoadsInGame) {
     {
         ScriptCookScripts scripts(allocator);
         REQUIRE(scripts.Start(program.ListPath(), scene.root.Root(), StringView(),
-                              scene.project.index, types.env.types, nullptr, scene.hooks));
+                              ProjectPluginSet(), scene.project.index, types.env.types, nullptr,
+                              scene.hooks));
         REQUIRE(scripts.Host() != nullptr);
         cook.processor.SetScriptClassKeySource(scripts.KeySource());
         auto done = scene.Cook(cook.processor, SparksLevelId, cooked);

@@ -204,6 +204,39 @@ void AssetManager::Impl::ReleasePrimary(uint32 index) noexcept {
     }
 }
 
+// 구성 요청이 모두 끝난 묶음의 결과다. 실패면 처음 실패(대표 → 구성원 순)의 오류와 진단이다.
+Result<PrimaryAssetLease>
+AssetManager::Impl::TakePrimaryResult(uint32 index, AssetDiagnostic& diagnostic) noexcept {
+    ManagerPrimary& record = primaries[index];
+    if (record.stop != ErrorCode::None) {
+        return Result<PrimaryAssetLease>::Failure(record.stop);
+    }
+
+    for (const uint32 member : record.tickets) {
+        const ManagerTicket& ticket = tickets[member];
+        if (ticket.error != ErrorCode::None) {
+            diagnostic = ticket.diagnostic;
+            return Result<PrimaryAssetLease>::Failure(ticket.error);
+        }
+    }
+
+    PrimaryAssetLease lease(allocator);
+    if (auto reserved = lease.leases_.TryReserve(record.tickets.Size()); !reserved) {
+        return Result<PrimaryAssetLease>::Failure(reserved.Error());
+    }
+
+    for (const uint32 member : record.tickets) {
+        auto one = MakeLease(tickets[member].heldPackage, record.scope);
+        if (!one) {
+            return Result<PrimaryAssetLease>::Failure(one.Error());
+        }
+
+        (void)lease.leases_.TryPushBack(Move(one.Value()));
+    }
+
+    return Result<PrimaryAssetLease>::Success(Move(lease));
+}
+
 // 끝난 묶음의 callback을 부른다(11.7절 4 단계 8). 처음 실패는 대표 → 구성원 순이다.
 uint32 AssetManager::Impl::DeliverPrimary() noexcept {
     deliver.Clear();
@@ -233,39 +266,7 @@ uint32 AssetManager::Impl::DeliverPrimary() noexcept {
         PrimaryReadyCallback callback = Move(primaries[index].callback);
         primaries[index].callbackDelivered = true;
         AssetDiagnostic diagnostic;
-        ErrorCode error = primaries[index].stop;
-        for (usize member = 0; error == ErrorCode::None && member < primaries[index].tickets.Size();
-             ++member) {
-            const ManagerTicket& ticket = tickets[primaries[index].tickets[member]];
-            if (ticket.error != ErrorCode::None) {
-                error = ticket.error;
-                diagnostic = ticket.diagnostic;
-            }
-        }
-
-        Result<PrimaryAssetLease> result = Result<PrimaryAssetLease>::Failure(error);
-        if (error == ErrorCode::None) {
-            PrimaryAssetLease lease(allocator);
-            if (auto reserved = lease.leases_.TryReserve(primaries[index].tickets.Size());
-                !reserved) {
-                result = Result<PrimaryAssetLease>::Failure(reserved.Error());
-            } else {
-                ErrorCode made = ErrorCode::None;
-                for (uint32 ticket : primaries[index].tickets) {
-                    auto one = MakeLease(tickets[ticket].heldPackage, primaries[index].scope);
-                    if (!one) {
-                        made = one.Error();
-                        break;
-                    }
-
-                    (void)lease.leases_.TryPushBack(Move(one.Value()));
-                }
-
-                result = made == ErrorCode::None ? Result<PrimaryAssetLease>::Success(Move(lease))
-                                                 : Result<PrimaryAssetLease>::Failure(made);
-            }
-        }
-
+        Result<PrimaryAssetLease> result = TakePrimaryResult(index, diagnostic);
         inCallback = true;
         callback(Move(result), diagnostic);
         inCallback = false;
@@ -276,6 +277,35 @@ uint32 AssetManager::Impl::DeliverPrimary() noexcept {
     }
 
     return delivered;
+}
+
+Result<bool> AssetManager::HasBundle(AssetId asset, StringView name) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<bool>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<bool>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    // 항목의 오류를 먼저 가른다. 그 뒤의 NotFound는 bundle이 없다는 뜻뿐이다.
+    Array<AssetId> members(impl.allocator);
+    if (auto primary = impl.ResolvePrimary(asset, {}, members, nullptr); !primary) {
+        return Result<bool>::Failure(primary.Error());
+    }
+
+    const StringView names[] = {name};
+    auto found = impl.ResolvePrimary(asset, names, members, nullptr);
+    if (!found && found.Error() != ErrorCode::NotFound) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    return Result<bool>::Success(static_cast<bool>(found));
 }
 
 Result<PrimaryAssetTicket> AssetManager::LoadPrimaryAsset(AssetId asset,
@@ -351,6 +381,36 @@ Result<PrimaryAssetTicket> AssetManager::LoadPrimaryAsset(AssetId asset,
     handle.scope = made.scope;
     return Result<PrimaryAssetTicket>::Success(
         PrimaryAssetTicket(this, slot.Value(), handle.generation));
+}
+
+Result<PrimaryAssetLease> AssetManager::LoadPrimaryBlocking(AssetId asset,
+                                                            Span<const StringView> bundles,
+                                                            const char* site,
+                                                            AssetDiagnostic* failure) noexcept {
+    if (auto allowed = CheckBlocking(); !allowed) {
+        return Result<PrimaryAssetLease>::Failure(allowed.Error());
+    }
+
+    // 기다리는 요청이므로 다른 로드보다 앞에 둔다. 티켓은 돌아갈 때 놓는다(보유는 lease가 잇는다).
+    auto ticket = LoadPrimaryAsset(asset, bundles, LoadPriority::High, nullptr, failure);
+    if (!ticket) {
+        return Result<PrimaryAssetLease>::Failure(ticket.Error());
+    }
+
+    Impl& impl = *impl_;
+    const uint32 index = impl.Slot(ticket.Value().slot_).record;
+    // 기다리는 동안 PostLoad 같은 콜백이 요청을 더해 묶음 표가 자랄 수 있으므로 색인으로 돈다.
+    for (usize member = 0; member < impl.primaries[index].tickets.Size(); ++member) {
+        impl.WaitForTicket(impl.primaries[index].tickets[member], site);
+    }
+
+    AssetDiagnostic diagnostic;
+    auto result = impl.TakePrimaryResult(index, diagnostic);
+    if (!result && failure != nullptr) {
+        *failure = diagnostic;
+    }
+
+    return result;
 }
 
 Result<void> AssetManager::OnReady(PrimaryAssetTicket& ticket, TaskLane lane,

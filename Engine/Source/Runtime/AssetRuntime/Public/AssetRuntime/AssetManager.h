@@ -497,6 +497,18 @@ public:
     Result<DeferredCommand> RunWhenReady(AssetId asset, NotReadyPolicy policy, AssetScope* scope,
                                          DeferredRun&& run, DeferredFail&& fail) noexcept;
 
+    // PrimaryAsset asset에 name bundle이 있는지다(이름은 caseless). 구성원이 없는 bundle은 쿠킹
+    // 매니페스트에 남지 않으므로, 어느 이름이 있을지 모르면 LoadPrimaryAsset 전에 이것으로 고른다.
+    // 이미 메모리에 있는지는 보지 않는다.
+    //
+    // 예:
+    //   auto client = manager.HasBundle(feature, "Client");
+    //   if (client && client.Value()) { /* bundles에 "Client"를 넣는다 */ }
+    //
+    // 오류: PrimaryAsset이 아닌 항목 InvalidArgument, 매니페스트(준비자가 있으면 색인)에 없는 id
+    // NotFound, 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
+    Result<bool> HasBundle(AssetId asset, StringView name) const noexcept;
+
     // PrimaryAsset과 지정 bundle 구성원을 요청한다(11.7절 10, UE UAssetManager::LoadPrimaryAsset).
     // bundle 이름은 caseless로 찾고 bundle 사이 구성원 중복은 한 번만 요청한다. 오류:
     // PrimaryAsset이 아닌 항목 InvalidArgument, 없는 bundle 이름 NotFound(진단 asset = 대표),
@@ -505,6 +517,19 @@ public:
                                                 LoadPriority priority = LoadPriority::Normal,
                                                 AssetScope* scope = nullptr,
                                                 AssetDiagnostic* failure = nullptr) noexcept;
+
+    // LoadPrimaryAsset의 결과가 나올 때까지 기다려 묶음 lease를 준다(시작·도구·시험 전용 —
+    // LoadBlocking과 같은 자리에서만 된다). site는 동기 대기 기록에 남는 정적 문자열이다.
+    //
+    // 사용 예:
+    //   const StringView bundles[] = {"Client"};
+    //   auto lease = manager.LoadPrimaryBlocking(feature, bundles, "GameFeatures.Start");
+    //
+    // 오류: LoadBlocking의 자리 오류(WrongThread·WrongContext·ShuttingDown), LoadPrimaryAsset의
+    // 인자 오류, 구성원의 처음 로드 실패(오류·진단 — 대표 먼저, 그다음 AssetId 순).
+    Result<PrimaryAssetLease> LoadPrimaryBlocking(AssetId asset, Span<const StringView> bundles,
+                                                  const char* site,
+                                                  AssetDiagnostic* failure = nullptr) noexcept;
 
     // 묶음 티켓의 준비 callback이다(구성 요청이 모두 끝나면 다음 Pump에서 한 번). 오류는 티켓
     // OnReady와 같다.
