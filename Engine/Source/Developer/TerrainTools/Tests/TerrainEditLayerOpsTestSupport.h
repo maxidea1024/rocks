@@ -719,11 +719,11 @@ inline void OpsApplyEntries(World& world, const OpsRecordingSink& sink, bool und
     }
 }
 
-// 칠 layer 섞기 값 테이블이다(grass·rock은 섞기 없음, 구멍 layer).
+// 칠 layer 섞기 값 테이블이다(grass·rock·sand는 섞기 없음, 구멍 layer).
 class OpsPaintTable final : public TerrainPaintLayerSource {
 public:
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
-        if (layerInfo != OpsGrass && layerInfo != OpsRock &&
+        if (layerInfo != OpsGrass && layerInfo != OpsRock && layerInfo != OpsSand &&
             layerInfo != EngineTerrainHoleLayerId) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }

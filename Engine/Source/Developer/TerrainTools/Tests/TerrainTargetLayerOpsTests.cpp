@@ -19,7 +19,11 @@ namespace {
 
 constexpr IntVec2 LeftKey(0, 0);
 constexpr IntVec2 RightKey(1, 0);
-constexpr AssetId NewInfo{Guid{0x55, 0x66}};
+// 왼쪽 component만 쓰는 정점이다.
+constexpr TerrainVertexRect LeftOnly{IntVec2(0, 0), IntVec2(PartsQuads - 1, PartsQuads)};
+// 병합의 섞기 테이블(OpsPaintTable)이 아는 layer info라 이것으로 칠하고 병합할 수 있다.
+constexpr AssetId NewInfo = OpsSand;
+constexpr AssetId OtherInfo{Guid{0x55, 0x66}};
 
 // 목록의 이름과 layer info를 순서대로 읽는다.
 bool ReadList(PaintScene& scene, Array<TerrainCreateTargetLayer>& out) noexcept {
@@ -66,10 +70,10 @@ int32 LayerPlaneAt(PaintScene& scene, IntVec2 key, const Guid& layer,
     return value;
 }
 
-bool IsSubtractive(PaintScene& scene, const AssetId& layerInfo) noexcept {
+bool IsSubtractive(PaintScene& scene, const AssetId& layerInfo, usize editLayer = 0) noexcept {
     bool isFound = false;
     auto read = scene.GetWorld().With<Terrain>(
-        scene.owner, [&](Terrain& value) noexcept { return value.editLayers[0]; });
+        scene.owner, [&](Terrain& value) noexcept { return value.editLayers[editLayer]; });
     CHECK(read);
     CHECK(read &&
           scene.GetWorld()
@@ -83,6 +87,33 @@ bool IsSubtractive(PaintScene& scene, const AssetId& layerInfo) noexcept {
               .IsOk());
     return isFound;
 }
+
+// 평면 기록을 accepted개까지만 받는 sink다.
+class FailingPlaneSink final : public TerrainChangeSink {
+public:
+    explicit FailingPlaneSink(uint32 accepted) noexcept : accepted_(accepted) {
+    }
+
+    Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
+        (void)change;
+        return Result<void>::Success();
+    }
+
+    Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override {
+        (void)entry;
+        return Result<void>::Success();
+    }
+
+    Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& record) noexcept override {
+        (void)record;
+        return used_++ < accepted_ ? Result<void>::Success()
+                                   : Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+private:
+    uint32 accepted_ = 0;
+    uint32 used_ = 0;
+};
 
 template <typename T>
 bool Refused(const Result<T>& result, ErrorCode expected) noexcept {
@@ -140,7 +171,7 @@ TEST(Terrain_TargetLayerAdd) {
     const TerrainCreateTargetLayer refused[][2] = {
         {{moss, AssetId{}}, {Name{}, AssetId{}}}, {{moss, AssetId{}}, {hole, AssetId{}}},
         {{moss, AssetId{}}, {grass, AssetId{}}},  {{moss, AssetId{}}, {moss, AssetId{}}},
-        {{moss, NewInfo}, {hole, NewInfo}},       {{moss, AssetId{}}, {snow, NewInfo}},
+        {{moss, OtherInfo}, {hole, OtherInfo}},   {{moss, AssetId{}}, {snow, OtherInfo}},
         {{moss, EngineTerrainHoleLayerId}, {}},   {{moss, OpsSand}, {}},
     };
     uint32 warnings = scene.logs.Warnings();
@@ -161,7 +192,8 @@ TEST(Terrain_TargetLayerRemove) {
     REQUIRE(top != Guid{});
     REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 100));
     REQUIRE(scene.Fill(scene.base, OpsGrass, scene.Whole(), 50));
-    REQUIRE(scene.Fill(top, OpsRock, scene.Cell(LeftKey), 200));
+    // 두 component가 함께 쓰는 정점 줄(x = 7)은 뺀다. 넣으면 오른쪽에도 평면이 생긴다.
+    REQUIRE(scene.Fill(top, OpsRock, LeftOnly, 200));
     REQUIRE(SetTerrainEditLayerSubtractive(world, scene.owner, scene.base, OpsRock, true));
     REQUIRE(SetTerrainEditLayerLocked(world, scene.owner, top, true));
     const ObjectHandle left[] = {PartsComponent(world, scene.guid, LeftKey)};
@@ -256,6 +288,124 @@ TEST(Terrain_TargetLayerInfoAddsToExisting) {
     CHECK(scene.PlaneAt(RightKey, OpsRock, IntVec2(3, 3)) == 100);
 }
 
+// 빼기 표시는 옮긴 칠을 따른다. 새 layer info에 남아 있던 표시가 더하기 칠을 빼기로 바꾸지 않는다.
+TEST(Terrain_TargetLayerInfoSubtractive) {
+    struct Case {
+        bool hasTo;
+        bool isFrom;
+        bool isTo;
+        bool expected;
+    };
+
+    for (const Case& test : {Case{false, false, true, false}, Case{false, true, false, true},
+                             Case{true, false, true, true}, Case{true, true, false, true},
+                             Case{true, false, false, false}}) {
+        PaintScene scene(1, 1);
+        REQUIRE(scene.ready);
+        World& world = scene.GetWorld();
+        REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 30));
+        if (test.hasTo) {
+            REQUIRE(scene.Fill(scene.base, NewInfo, scene.Whole(), 40));
+        }
+
+        REQUIRE(
+            SetTerrainEditLayerSubtractive(world, scene.owner, scene.base, OpsRock, test.isFrom));
+        REQUIRE(SetTerrainEditLayerSubtractive(world, scene.owner, scene.base, NewInfo, test.isTo));
+        TerrainDiscardChangeSink sink;
+        REQUIRE(SetTerrainTargetLayerInfo(world, scene.owner, scene.fixture.Intern("Rock"), NewInfo,
+                                          sink));
+        CHECK(IsSubtractive(scene, NewInfo) == test.expected);
+        CHECK(!IsSubtractive(scene, OpsRock));
+        CHECK(scene.PlaneAt(LeftKey, NewInfo, IntVec2(1, 1)) == (test.hasTo ? 70 : 30));
+    }
+}
+
+// 모든 edit layer에 미친다. 잠근 layer도 그렇다. 허용 목록에 이미 새 layer info가 있으면 하나만
+// 남는다.
+TEST(Terrain_TargetLayerInfoAllEditLayers) {
+    PaintScene scene(2, 1);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Name rock = scene.fixture.Intern("Rock");
+    const Guid top = scene.AddLayer(1.0f);
+    REQUIRE(top != Guid{});
+    REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 100));
+    REQUIRE(scene.Fill(top, OpsRock, LeftOnly, 200));
+    REQUIRE(SetTerrainEditLayerLocked(world, scene.owner, top, true));
+    REQUIRE(SetTerrainEditLayerSubtractive(world, scene.owner, scene.base, OpsRock, true));
+    const ObjectHandle left[] = {PartsComponent(world, scene.guid, LeftKey)};
+    TerrainDiscardChangeSink discard;
+    for (const AssetId& info : {OpsRock, NewInfo}) {
+        REQUIRE(ChangeTerrainLayerAllowList(world, scene.guid, left, info, true, Guid{}, discard));
+    }
+
+    REQUIRE(scene.AllowCount(LeftKey) == 2);
+    UndoSink sink;
+    REQUIRE(SetTerrainTargetLayerInfo(world, scene.owner, rock, NewInfo, sink));
+    CHECK(LayerPlaneAt(scene, LeftKey, top, NewInfo) == 200);
+    CHECK(LayerPlaneAt(scene, LeftKey, top, OpsRock) == -1);
+    CHECK(LayerPlaneAt(scene, RightKey, top, NewInfo) == -1);
+    CHECK(LayerPlaneAt(scene, RightKey, scene.base, NewInfo) == 100);
+    CHECK(IsSubtractive(scene, NewInfo) && !IsSubtractive(scene, NewInfo, 1));
+    CHECK(scene.AllowCount(LeftKey) == 1);
+    CHECK(sink.records.Size() == 3);
+    sink.Undo(world);
+    CHECK(LayerPlaneAt(scene, LeftKey, top, OpsRock) == 200);
+    CHECK(LayerPlaneAt(scene, RightKey, scene.base, OpsRock) == 100);
+    CHECK(LayerPlaneAt(scene, LeftKey, top, NewInfo) == -1);
+}
+
+// 두 칠 layer가 한 layer info를 함께 쓰던 지형이면 하나를 지우거나 바꿔도 칠이 남는다.
+TEST(Terrain_TargetLayerSharedInfoKeepsPaint) {
+    PaintScene scene(1, 1);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Name rock = scene.fixture.Intern("Rock");
+    const Name twin = scene.fixture.Intern("Twin");
+    REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 100));
+    const auto share = [&]() noexcept {
+        return world.With<TerrainProxy>(scene.owner, [&](TerrainProxy& proxy) noexcept {
+            TerrainTargetLayerSettings settings(proxy.targetLayers.GetAllocator());
+            return settings.layerInfo.TryAssign(OpsRock, StringView()).IsOk() &&
+                   proxy.targetLayers.Insert(twin, Move(settings)).IsOk();
+        });
+    };
+    auto shared = share();
+    REQUIRE(shared && shared.Value());
+    TerrainDiscardChangeSink sink;
+    REQUIRE(RemoveTerrainTargetLayer(world, scene.owner, twin, sink));
+    CHECK(scene.PlaneAt(LeftKey, OpsRock, IntVec2(1, 1)) == 100);
+    shared = share();
+    REQUIRE(shared && shared.Value());
+    REQUIRE(SetTerrainTargetLayerInfo(world, scene.owner, rock, NewInfo, sink));
+    CHECK(scene.PlaneAt(LeftKey, OpsRock, IntVec2(1, 1)) == 100);
+    CHECK(!scene.HasPlane(LeftKey, NewInfo));
+}
+
+// sink가 중간에 실패하면 weight를 하나도 바꾸지 않는다. 평면 기록을 받지 않는 sink도 그렇다.
+TEST(Terrain_TargetLayerSinkFails) {
+    PaintScene scene(2, 1);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Name rock = scene.fixture.Intern("Rock");
+    REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 100));
+    for (uint32 accepted = 0; accepted < 2; ++accepted) {
+        FailingPlaneSink sink(accepted);
+        CHECK(Refused(SetTerrainTargetLayerInfo(world, scene.owner, rock, NewInfo, sink),
+                      ErrorCode::OutOfMemory));
+        CHECK(Refused(RemoveTerrainTargetLayer(world, scene.owner, rock, sink),
+                      ErrorCode::OutOfMemory));
+        for (const IntVec2 key : {LeftKey, RightKey}) {
+            CHECK(scene.PlaneAt(key, OpsRock, IntVec2(1, 1)) == 100);
+            CHECK(!scene.HasPlane(key, NewInfo));
+        }
+    }
+
+    const TerrainCreateTargetLayer kept[] = {{scene.fixture.Intern("Grass"), OpsGrass},
+                                             {rock, OpsRock}};
+    CHECK(ListIs(scene, kept));
+}
+
 // null이면 칠을 지운다. 비어 있던 칸을 채우면 남아 있던 칠이 이어진다.
 TEST(Terrain_TargetLayerInfoNullAndRefusals) {
     PaintScene scene(1, 1);
@@ -306,6 +456,13 @@ TEST(Terrain_TargetLayerRename) {
     CHECK(PartsInfo(world, scene.guid)->FindLayer(grass) == nullptr);
     CHECK(scene.PlaneAt(LeftKey, OpsGrass, IntVec2(1, 1)) == 100);
 
+    // 떼어 낸 layer info를 다시 고르면 칠이 이어진다.
+    TerrainDiscardChangeSink sink;
+    REQUIRE(SetTerrainTargetLayerInfo(world, scene.owner, moss, OpsGrass, sink));
+    CHECK(scene.PlaneAt(LeftKey, OpsGrass, IntVec2(1, 1)) == 100);
+    REQUIRE(RenameTerrainTargetLayer(world, scene.owner, moss, grass));
+    REQUIRE(RenameTerrainTargetLayer(world, scene.owner, grass, moss));
+
     // 대소문자만 다른 이름은 같은 이름이라 layer info를 떼지 않는다.
     renamed = RenameTerrainTargetLayer(world, scene.owner, rock, scene.fixture.Intern("ROCK"));
     REQUIRE(renamed);
@@ -327,7 +484,7 @@ TEST(Terrain_FillPaintLayer) {
     World& world = scene.GetWorld();
     const Guid top = scene.AddLayer(1.0f);
     REQUIRE(top != Guid{});
-    REQUIRE(scene.Fill(top, OpsRock, scene.Cell(LeftKey), 40));
+    REQUIRE(scene.Fill(top, OpsRock, LeftOnly, 40));
     REQUIRE(scene.Fill(top, OpsGrass, scene.Whole(), 60));
     UndoSink sink;
     auto filled = FillTerrainEditLayerPaintLayer(world, scene.owner, top, OpsRock, sink);

@@ -21,12 +21,15 @@
 #include <Object/PropertyPath.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainTargetLayerOps.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -189,6 +192,33 @@ EditWrite TargetLayerWriteList(void* user, ObjectHandle object, uint32 objectInd
     return result;
 }
 
+// 지금 목록을 바꿀 수 있는지다: 진행 중 편집은 Busy, 타입 hook의 거부는 Unsupported와 Warning이다.
+// 칠을 바꾸기 전에 불러, 목록에서 거부되어 칠만 바뀐 채 남지 않게 한다.
+Result<void> TargetLayerCheckEdit(World& world, ObjectHandle terrain, const Guid& terrainGuid,
+                                  StringView operation) noexcept {
+    if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
+        return entered;
+    }
+
+    const PathStep steps[] = {{TargetLayerField()}};
+    const ObjectHandle objects[] = {terrain};
+    auto refused =
+        CanEditTargets(world.Objects(), world.Access(), Span<const ObjectHandle>(objects),
+                       PropertyPath{Span<const PathStep>(steps)}, EditOrigin::Tool);
+    if (!refused) {
+        return Result<void>::Failure(refused.Error());
+    }
+
+    if (refused.Value() != NoTargetIndex) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} refuses to change its target layer list ({Operation})",
+                     terrainGuid, operation);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<void>::Success();
+}
+
 // 목록을 편집 한 번으로 바꾼다. 실패는 원인을 적은 Error다.
 template <class Change>
 Result<void> TargetLayerEdit(World& world, ObjectHandle terrain, const Guid& terrainGuid,
@@ -224,45 +254,91 @@ Result<void> TargetLayerEdit(World& world, ObjectHandle terrain, const Guid& ter
     return Result<void>::Failure(error);
 }
 
-// from의 칠을 to로 옮긴다(null이면 지운다): weight 평면, 빼기 표시, 허용 목록.
+// edit layer가 layerInfo를 빼기로 섞는지다.
+Result<bool> TargetLayerIsSubtractive(World& world, ObjectHandle editLayer,
+                                      const AssetId& layerInfo) noexcept {
+    return world.With<TerrainEditLayer>(editLayer, [&](TerrainEditLayer& layer) noexcept {
+        for (const SoftObjectRef<TerrainLayerInfo>& entry : layer.subtractiveLayers) {
+            if (entry.asset == layerInfo) {
+                return true;
+            }
+        }
+
+        return false;
+    });
+}
+
+// edit layer 하나에 두 layer info의 weight 평면이 있는지다.
+struct TargetLayerPainted {
+    bool hasFrom = false;
+    bool hasTo = false;
+};
+
+// 옮기기 전에 edit layer마다 어느 쪽이 칠해졌는지 센다(stack.guids 차례).
+Result<void> TargetLayerFindPainted(World& world, const TerrainLayerOpsStack& stack,
+                                    const AssetId& from, const AssetId& to, TerrainChangeSink& sink,
+                                    StringView operation, Array<TargetLayerPainted>& out) noexcept {
+    if (auto sized = out.TryResize(stack.layers.Size()); !sized) {
+        return sized;
+    }
+
+    auto opened = TerrainLayerOpsOpenEdit(world, stack, operation, sink);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    TerrainWorldEdit& edit = opened.Value();
+    for (usize component = 0; component < edit.ComponentCount(); ++component) {
+        const TerrainComponentEditData& data = edit.EditData(component);
+        for (usize layer = 0; layer < data.layers.Size(); ++layer) {
+            out[layer].hasFrom = out[layer].hasFrom || data.layers[layer].FindWeights(from);
+            out[layer].hasTo =
+                out[layer].hasTo || (!to.IsNull() && data.layers[layer].FindWeights(to));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// from의 칠을 to로 옮긴다(null이면 지운다): weight 평면, 빼기 표시, 허용 목록. edit layer에 to의
+// 칠이 없었으면 빼기 표시는 from의 것이다. to에 앞서 남은 표시가 옮긴 칠의 부호를 바꾸지 않는다. 둘
+// 다 칠했으면 한 평면이 되므로 어느 쪽이든 빼기면 빼기다(UE ReplaceLayer).
 Result<void> TargetLayerMovePaint(World& world, ObjectHandle terrain,
                                   const TerrainLayerOpsStack& stack, const AssetId& from,
                                   const AssetId& to, TerrainChangeSink& sink,
                                   StringView operation) noexcept {
+    Array<TargetLayerPainted> painted(TerrainAllocator());
+    if (auto found = TargetLayerFindPainted(world, stack, from, to, sink, operation, painted);
+        !found) {
+        return found;
+    }
+
     if (auto moved = TerrainMoveWeightPlanes(world, stack, from, to, sink, operation); !moved) {
         return Result<void>::Failure(moved.Error());
     }
 
     for (usize index = 0; index < stack.layers.Size(); ++index) {
-        auto listed = world.With<TerrainEditLayer>(
-            stack.layers[index], [&](TerrainEditLayer& layer) noexcept {
-                for (const SoftObjectRef<TerrainLayerInfo>& entry : layer.subtractiveLayers) {
-                    if (entry.asset == from) {
-                        return true;
-                    }
-                }
-
-                return false;
-            });
-        if (!listed) {
-            return Result<void>::Failure(listed.Error());
-        }
-
-        if (!listed.Value()) {
-            continue;
+        auto fromMarked = TargetLayerIsSubtractive(world, stack.layers[index], from);
+        if (!fromMarked) {
+            return Result<void>::Failure(fromMarked.Error());
         }
 
         const Guid& layer = stack.guids[index];
-        if (auto cleared = SetTerrainEditLayerSubtractive(world, terrain, layer, from, false);
-            !cleared) {
-            return Result<void>::Failure(cleared.Error());
+        const bool isMarked = fromMarked.Value();
+        if (isMarked) {
+            if (auto cleared = SetTerrainEditLayerSubtractive(world, terrain, layer, from, false);
+                !cleared) {
+                return Result<void>::Failure(cleared.Error());
+            }
         }
 
-        if (to.IsNull()) {
+        // from이 이 edit layer에 남긴 것이 없으면 to의 표시도 그대로다.
+        if (to.IsNull() || (!isMarked && (painted[index].hasTo || !painted[index].hasFrom))) {
             continue;
         }
 
-        if (auto marked = SetTerrainEditLayerSubtractive(world, terrain, layer, to, true);
+        // 이미 그 값이면 아무것도 하지 않는다.
+        if (auto marked = SetTerrainEditLayerSubtractive(world, terrain, layer, to, isMarked);
             !marked) {
             return Result<void>::Failure(marked.Error());
         }
@@ -361,8 +437,9 @@ Result<void> AddTerrainTargetLayers(World& world, ObjectHandle terrain,
         }
     }
 
-    if (layers.IsEmpty()) {
-        return Result<void>::Success();
+    if (auto editable = TargetLayerCheckEdit(world, terrain, stack.terrainGuid, operation);
+        !editable || layers.IsEmpty()) {
+        return editable;
     }
 
     auto write = [&](TargetLayerMap& map) noexcept -> Result<void> {
@@ -417,6 +494,11 @@ Result<void> RemoveTerrainTargetLayer(World& world, ObjectHandle terrain, Name n
                                                        TerrainTargetLayerRefusal::ReservedName));
     }
 
+    if (auto editable = TargetLayerCheckEdit(world, terrain, stack.terrainGuid, operation);
+        !editable) {
+        return editable;
+    }
+
     const AssetId layerInfo = found->layerInfo;
     const bool isShared =
         TargetLayerInfoRefusal(list.View(), layerInfo, name) != TerrainTargetLayerRefusal::None;
@@ -462,8 +544,9 @@ Result<bool> SetTerrainTargetLayerInfo(World& world, ObjectHandle terrain, Name 
             TargetLayerRefuse(world, stack.terrainGuid, operation, name, refusal));
     }
 
-    if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
-        return Result<bool>::Failure(entered.Error());
+    if (auto editable = TargetLayerCheckEdit(world, terrain, stack.terrainGuid, operation);
+        !editable) {
+        return Result<bool>::Failure(editable.Error());
     }
 
     const AssetId previous = found->layerInfo;
@@ -521,8 +604,9 @@ Result<bool> RenameTerrainTargetLayer(World& world, ObjectHandle terrain, Name n
             TargetLayerRefuse(world, stack.terrainGuid, operation, name, refusal));
     }
 
-    if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
-        return Result<bool>::Failure(entered.Error());
+    if (auto editable = TargetLayerCheckEdit(world, terrain, stack.terrainGuid, operation);
+        !editable) {
+        return Result<bool>::Failure(editable.Error());
     }
 
     // 이름 토큰은 대소문자를 가리지 않는다. 같은 토큰이면 바꿀 것이 없다.

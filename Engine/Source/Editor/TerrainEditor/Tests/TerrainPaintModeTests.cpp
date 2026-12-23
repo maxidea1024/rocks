@@ -399,8 +399,8 @@ TEST(TerrainPaintMode_OtherTools) {
                              Case{TerrainToolKind::PaintNoise, "Terrain Editing: Noise"}}) {
         REQUIRE(scene.Mode()->SetTool(test.kind));
         const usize undo = scene.Level().UndoCount();
-        // 칠한 자리의 가장자리다.
-        scene.Click(scene.At(IntVec2(1, 0)));
+        // 칠한 자리의 가장자리다. 붓이 칠한 정점과 겹친다.
+        scene.Click(scene.At(IntVec2(0, 0), Vec2d(0.9, 0.5)));
         CHECK(scene.Level().UndoCount() == undo + 1);
         CHECK(scene.Level().NextUndoTitle() == test.title);
     }

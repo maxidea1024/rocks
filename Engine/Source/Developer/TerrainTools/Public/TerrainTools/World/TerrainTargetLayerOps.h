@@ -27,7 +27,9 @@ class World;
 // - 목록과 표시는 EditObjects(출처 Tool)로 바꾸고 weight는 sink가 기록하므로, 모두 열린 Transaction
 //   하나에 담긴다. 실패하면 일부만 바뀌었을 수 있으므로 부르는 쪽이 Transaction을 되돌린다.
 // - 거부 값(TerrainTargetLayerRefusal)이 있는 입력은 InvalidArgument와 Warning 하나이고 아무것도
-//   바꾸지 않는다. World의 다른 편집이 진행 중이면 Busy다.
+//   바꾸지 않는다. World의 다른 편집이 진행 중이면 Busy, 지형 타입이 목록 바꾸기를 막으면
+//   Unsupported다. 이 셋은 칠을 건드리기 전에 본다.
+// - 스트리밍으로 내려간 구역의 component는 보지 않는다. 그 칠은 옛 layer info로 남는다(UE와 같다).
 // - weight를 바꾸는 조작은 모든 edit layer에 미친다. 숨기거나 잠근 edit layer도 바꾼다(UE). 바뀌면
 //   지형 전체의 weight 병합을 예약한다.
 //
@@ -41,8 +43,8 @@ class World;
 
 // text를 칠 layer 이름으로 쓸 수 있는지다. 이름을 pool에 넣지 않으므로 글자를 칠 때마다 불러도
 // 된다. current는 이름을 바꾸는 layer다 — 그 이름 그대로(대소문자만 바꾸는 것 포함)는 받는다. 새
-// layer면 Name{}이다. 오류: World에 이름 pool이 없으면 NotFound, 이름 규칙(길이, UTF-8)에 어긋난
-// text는 NamePool::TryFind의 오류.
+// layer면 Name{}이다. 오류: World에 이름 pool이 없으면 NotFound, UTF-8이 아닌 text는
+// NamePool::TryFind의 오류.
 ROCKS_TERRAINTOOLS_API Result<TerrainTargetLayerRefusal>
 CheckTerrainTargetLayerName(World& world, ObjectHandle terrain, StringView text,
                             Name current) noexcept;
@@ -76,6 +78,8 @@ ROCKS_TERRAINTOOLS_API Result<void> RemoveTerrainTargetLayer(World& world, Objec
 // 이미
 //   새 layer info의 평면이 있으면 두 weight를 더해 255에서 자른다(UE ReplaceLayer). 그 평면의
 //   alpha는 그대로 둔다.
+// - 빼기 표시는 edit layer마다 옮긴 칠을 따른다. 새 layer info의 칠이 이미 있던 edit layer에서는 둘
+//   가운데 하나라도 빼기면 빼기다.
 // - layerInfo가 null이면 옛 layer info의 칠을 모두 지운다. 목록에는 이름만 남는다.
 // - 지금 layer info가 없으면 목록의 칸만 채운다. 그 layer info로 칠한 값이 지형에 남아 있으면 다시
 //   이 layer의 것이 된다.

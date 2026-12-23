@@ -165,12 +165,14 @@ TN8c1은 조작, TN8c2는 layer info 만들기다.
 | --- | --- |
 | 더하기 | 주인 `targetLayers`에 이름을 더한다. 빈 이름, 구멍 layer 이름, 이미 있는 이름은 거부한다. 새 이름의 기본은 `Layer_<수>`다 |
 | 지우기 | 목록에서 빼고 모든 edit layer에서 그 layer info의 weight와 빼기 표시를 없앤다. component의 `layerAllowList`에서도 뺀다. UE의 `DeleteLayer`는 고른 edit layer에서만 지워 나머지에 쓸 수 없는 칠이 남는다 |
-| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 두 weight를 더해 255에서 자른다(UE `ReplaceLayer`). 그 평면의 alpha는 그대로다. null이면 weight를 없앤다. 지금 layer info가 없으면 목록의 칸만 채운다. `layerAllowList`의 옛 layer info도 새 것으로 바꾼다(null이면 뺀다) |
+| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 두 weight를 더해 255에서 자른다(UE `ReplaceLayer`). 그 평면의 alpha는 그대로다. null이면 weight를 없앤다. 빼기 표시는 edit layer마다 옮긴 칠을 따르고, 새 것의 칠이 이미 있던 edit layer에서는 하나라도 빼기면 빼기다. 지금 layer info가 없으면 목록의 칸만 채운다. `layerAllowList`의 옛 layer info도 새 것으로 바꾼다(null이면 뺀다) |
 | 이름 바꾸기 | 목록의 자리는 그대로고 layer info를 떼어 낸다(UE). layer info가 자기 이름을 갖기 때문이다. 떼어 낸 layer info로 칠한 값은 지형에 남고, 그 layer info를 다시 고르면 이어진다. 대소문자만 바꾸면 같은 이름이다 |
 | 채우기 | `FillTerrainEditLayerPaintLayer`(`TerrainEditLayerOps.h`). 고른 edit layer에서 그 layer를 모두 255로 쓴다. 다른 칠 layer와 칠 제한은 보지 않는다. 거부는 비우기와 같다 |
 | 비우기 | `ClearTerrainEditLayerPaintLayer`가 이미 있다 |
 
 - 지우기와 layer info 바꾸기는 숨기거나 잠근 edit layer도 바꾼다(UE).
+- 진행 중 편집과 목록 바꾸기를 막는 타입은 칠을 건드리기 전에 본다.
+- 스트리밍으로 내려간 구역의 component는 보지 않는다. 그 칠은 옛 layer info로 남는다(UE와 같다).
 - 구멍 layer의 이름과 layer info, 다른 칠 layer가 쓰는 layer info는 거부한다. 이미 두 칠 layer가 한 layer info를 함께 쓰는 지형이면 지우기와 바꾸기가 그 칠을 건드리지 않는다.
 - layer info 안의 이름과 목록의 이름이 같은지는 편집기가 고를 때 본다("Can't use this layer info because the layer name does not match"). TerrainTools는 에셋을 열지 않는다.
 - undo 기록은 평면을 옮기면 두 주인만(`TerrainWeightPlaneRecord`), 빼면 평면의 사본을 쥔다. 큰 지형에서 layer info를 바꿔도 기록이 작다.
