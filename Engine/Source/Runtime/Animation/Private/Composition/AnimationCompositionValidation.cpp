@@ -181,7 +181,9 @@ Result<void> CheckTracks(const AnimationComposition& composition, const Skeleton
     return Result<void>::Success();
 }
 
-Result<void> CheckSections(Span<const AnimationCompositionSection> sections, double length,
+// length는 재생이 쓰는 float 길이다. double 길이와 비교하면 내림 때문에 길이가 0인 섹션이 통과할 수
+// 있다.
+Result<void> CheckSections(Span<const AnimationCompositionSection> sections, float length,
                            AnimationCompositionDiagnostic* failure) noexcept {
     if (sections.IsEmpty()) {
         return Invalid(failure, Issue::NoSections);
@@ -202,7 +204,7 @@ Result<void> CheckSections(Span<const AnimationCompositionSection> sections, dou
         // 비교 방향 덕분에 NaN도 걸린다.
         const bool ordered = index == 0 ? section.startTime == 0.0f
                                         : section.startTime > sections[index - 1].startTime;
-        if (!ordered || !(static_cast<double>(section.startTime) < length)) {
+        if (!ordered || !(section.startTime < length)) {
             return Invalid(failure, Issue::SectionTime, index);
         }
     }
@@ -303,7 +305,9 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
     }
 
     // 3. 섹션, 이벤트, 커브.
-    if (auto checked = CheckSections(composition.sections.View(), length, failure); !checked) {
+    if (auto checked =
+            CheckSections(composition.sections.View(), static_cast<float>(length), failure);
+        !checked) {
         return checked;
     }
 

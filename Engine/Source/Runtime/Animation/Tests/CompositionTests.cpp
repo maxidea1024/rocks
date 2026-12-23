@@ -214,6 +214,19 @@ constexpr BrokenRule BrokenRules[] = {
      },
      Issue::SectionTime, 1},
     {[](CompositionScene& s) noexcept {
+         // 길이가 double로는 1.5보다 조금 크고 float로 바꾸면 1.5다.
+         constexpr float ClipEnd = 0.3f;
+         constexpr uint32 Loops = 5;
+         static_assert(static_cast<double>(ClipEnd) * Loops > 1.5 &&
+                       static_cast<float>(static_cast<double>(ClipEnd) * Loops) == 1.5f);
+         AnimationComposition& value = *s.Value();
+         value.slotTracks[0].segments[0] = s.Segment(0, 0.0f, ClipEnd, 1.0f, Loops);
+         value.sections[2].startTime = 1.5f;
+         return value.slotTracks[0].segments.TryRemoveAt(1).IsOk() &&
+                value.slotTracks[1].segments.TryPushBack(s.Segment(1, 0.0f, 0.5f, 1.0f, 1)).IsOk();
+     },
+     Issue::SectionTime, 2},
+    {[](CompositionScene& s) noexcept {
          s.Value()->sections[0].nextSection = s.N("Finish");
          return true;
      },

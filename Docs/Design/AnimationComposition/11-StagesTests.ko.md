@@ -5,9 +5,10 @@
 | 단계 | 내용 | 앞서 필요한 것 |
 |---|---|---|
 | ACM1 | 에셋 타입, 검증, 리플렉션 ID, 저장·쿠킹(쿠킹 처리기와 Build 의존), 항상 있는 기본 슬롯, `ClipEvent::immediate`, `AnimationSlotGroup` 이름 바꾸기. `Animation`이 `CurveAssets`를 참조하게 한다 | 없음 |
-| ACM2 | 재생 자료(4.5절)와 타임라인: 위치, 시간 범위, 끝에 닿는 시간, 재생 가중 | ACM1 |
-| ACM3 | 이벤트와 root motion 뽑기 | ACM2 |
-| ACM4 | 슬롯 블렌드 | ACM2 |
+| ACM2a | 타임라인(5장): 위치, 시간 범위, 끝에 닿는 시간, 재생 가중 | ACM1 |
+| ACM2b | 재생 자료(4.5절) | ACM2a |
+| ACM3 | 이벤트와 root motion 뽑기 | ACM2b |
+| ACM4 | 슬롯 블렌드 | ACM2b |
 | ACM5 | `AnimationCompositionPlayer`: 그룹 규칙, 정지, 이동, 즉시 이벤트, 통지 순서 | ACM3, ACM4 |
 | ACM6 | `SkeletalMeshComponent` 연결: API, 로드, 슬롯 레이어, `PlayClipInSlot`, 전용 서버(8.4절), 2.4절 이름 바꾸기, Sparks 노출 | ACM5 |
 | ACM7 | `RootMotionMode`와 `CharacterMovement` | ACM6 |
@@ -15,7 +16,7 @@
 | ACM9 | UnrealExchange로 UE montage와 스켈레톤의 슬롯 그룹 가져오기 | ACM1 |
 | ACM10 | Strata 편집기 | ACM6, 레벨 밖 미리 보기 화면 |
 | ACM11a | 관성 블렌드, 본별 블렌드(Blend Profile) | ACM6 |
-| ACM11b | 시간 늘이기(Time Stretch Curve) | ACM2 |
+| ACM11b | 시간 늘이기(Time Stretch Curve) | ACM2b |
 | ACM11c | 동기 그룹과 마커, 컴포지션끼리 맞추기 | 애니메이션 그래프의 동기 그룹 |
 | ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |
 
