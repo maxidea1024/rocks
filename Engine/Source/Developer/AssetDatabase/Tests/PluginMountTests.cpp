@@ -299,8 +299,10 @@ TEST(ProjectLayout_ReferenceRules) {
 }
 
 // 디스크에서 모으기(4.8절 1): 켠 것만, `Content`가 있는 것만, 소유자·게임 기능·의존 이름. 엔진 전용
-// 배치는 비고, 틀린 기술자·모르는 플러그인·콘텐츠 이름이 될 수 없는 이름은 이유를 적은 오류이며
-// 목록이 빈다. MountProjectPlugins는 모아 바로 건다.
+// 배치는 비고, 틀린 기술자·모르는 플러그인은 이유를 적은 오류이며 목록이 빈다.
+// MountProjectPlugins는 모아 바로 건다. 콘텐츠 이름이 될 수 없는 플러그인 이름은 Windows 장치
+// 이름뿐이라 디스크에 만들지 못하므로 여기서 보지 않는다(글자가 아닌 것으로 시작하는 이름은
+// 기술자가 먼저 거부한다).
 TEST(ProjectPluginMounts_Collect) {
     SystemAllocator allocator;
     PluginDisk disk(allocator, "plugin-mount-collect");
@@ -353,17 +355,6 @@ TEST(ProjectPluginMounts_Collect) {
     REQUIRE(engineOnly.Initialize(StringView(), disk.layout.EngineDirectory()));
     REQUIRE(MountProjectPlugins(engineOnly, error));
     CHECK(engineOnly.MountCount() == AssetMountIndex(AssetMount::FirstPlugin));
-
-    // 콘텐츠 이름이 될 수 없는 플러그인 이름("_"로 시작)은 Content가 있을 때만 오류다.
-    REQUIRE(disk.WritePlugin("Project", "_Tools", false, ", \"enabledByDefault\": true"));
-    CHECK(plugins.Collect(disk.layout));
-    REQUIRE(disk.WritePlugin("Project", "_Tools", true, ", \"enabledByDefault\": true"));
-    auto named = plugins.Collect(disk.layout);
-    CHECK(!named && named.Error() == ErrorCode::InvalidArgument && plugins.Mounts().IsEmpty());
-    CHECK(plugins.ErrorText().Contains("_Tools.rocksplugin") &&
-          plugins.ErrorText().Contains("its name cannot be a content path component"));
-    REQUIRE(disk.WritePlugin("Project", "_Tools", true));
-    REQUIRE(plugins.Collect(disk.layout));
 
     // 모르는 플러그인을 켜면 해석 오류다. 실패한 MountProjectPlugins는 배치를 바꾸지 않는다.
     REQUIRE(disk.WriteProject("{ \"name\": \"NoSuchPlugin\", \"enabled\": true }"));
