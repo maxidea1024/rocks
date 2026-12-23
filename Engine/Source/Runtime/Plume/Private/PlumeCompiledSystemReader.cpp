@@ -762,7 +762,12 @@ Result<bool> CompiledReadEventHandlers(CompiledReadCursor& cursor,
             return Result<bool>::Success(false);
         }
 
-        // 처리기와 처리기 스크립트는 차례로 짝이다(비활성 이미터는 둘 다 0).
+        // 비활성 이미터는 처리기가 없다(스크립트 수 비교보다 먼저 — 원인을 따로 알린다).
+        if (!emitter.enabled && handlers != 0) {
+            return Result<bool>::Success(cursor.Fail("a disabled emitter has event handlers"));
+        }
+
+        // 처리기와 처리기 스크립트는 차례로 짝이다.
         if (handlers != emitter.eventHandlerScripts.Size()) {
             return Result<bool>::Success(
                 cursor.Fail("the event handler count differs from the handler scripts"));

@@ -1,9 +1,13 @@
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Guid.h>
 #include <Core/Move.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeExecutionState.h>
+#include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <TestSupport/Test.h>
 
 // PU5g2 이벤트 합성 시험이다(Docs/Design/Plume/08-Simulation/08.21-Pu5gEvents.ko.md 8.21.3·
@@ -160,6 +164,76 @@ void SystemEventWriteMany(SystemEmitterDoc& emitter, Guid output, StringView pre
     emitter.doc.Connect(source, sourcePin, output, "Source");
 }
 
+// 처리기 하나가 결과 형식을 지나도 같은가(id·mode·수·표지·원천).
+bool SystemEventSameHandler(const PlumeCompiledEventHandler& want,
+                            const PlumeCompiledEventHandlerData& got) noexcept {
+    return got.id == want.id && got.mode == want.mode && got.spawnNumber == want.spawnNumber &&
+           got.maxEventsPerFrame == want.maxEventsPerFrame &&
+           got.minSpawnNumber == want.minSpawnNumber &&
+           got.randomSpawnNumber == want.randomSpawnNumber &&
+           got.updateInitialValues == want.updateInitialValues &&
+           got.sourceEmitter == want.sourceEmitter && got.sourceGenerator == want.sourceGenerator;
+}
+
+// 컴파일 결과를 결과 형식으로 쓰고 읽으면 이미터마다 생성기(이름·layout 이름·타입·생성·갱신
+// 데이터셋 번호)·처리기·처리기 스크립트 byte·uniform 수가 같은가(형식 6 왕복 — 생성 쪽·공유
+// 생성기·자기·비활성 원천, PU5g3 구현 리뷰).
+bool SystemEventRoundTrip(const PlumeCompiledSystem& compiled) noexcept {
+    Array<uint8> bytes(TestAllocator());
+    PlumeCompiledSystemData data;
+    if (!WritePlumeCompiledSystemData(compiled, bytes) ||
+        !ReadPlumeCompiledSystemData(bytes.View(), data) ||
+        data.emitters.Size() != compiled.emitters.Size()) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < data.emitters.Size(); ++slot) {
+        const Array<PlumeCompiledEventGenerator>& expected =
+            compiled.emitters[slot].eventGenerators;
+        const Array<PlumeCompiledEventGeneratorData>& read = data.emitters[slot].eventGenerators;
+        if (read.Size() != expected.Size()) {
+            return false;
+        }
+
+        const PlumeCompiledEmitter& wantEmitter = compiled.emitters[slot];
+        const PlumeCompiledEmitterData& gotEmitter = data.emitters[slot];
+        if (gotEmitter.eventHandlers.Size() != wantEmitter.eventHandlers.Size() ||
+            gotEmitter.eventHandlerScripts.Size() != wantEmitter.eventHandlerScripts.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < gotEmitter.eventHandlers.Size(); ++index) {
+            const PlumeCompiledScript& wantScript = wantEmitter.eventHandlerScripts[index];
+            const PlumeCompiledScriptData& gotScript = gotEmitter.eventHandlerScripts[index];
+            if (!SystemEventSameHandler(wantEmitter.eventHandlers[index],
+                                        gotEmitter.eventHandlers[index]) ||
+                !SystemSameBytes(gotScript.bytecode, wantScript.vm.bytecode) ||
+                gotScript.uniforms.Size() != wantScript.uniforms.Size()) {
+                return false;
+            }
+        }
+
+        for (usize index = 0; index < read.Size(); ++index) {
+            const PlumeCompiledEventGenerator& want = expected[index];
+            const PlumeCompiledEventGeneratorData& got = read[index];
+            if (got.name.View() != want.name.View() || got.spawnDataSet != want.spawnDataSet ||
+                got.updateDataSet != want.updateDataSet ||
+                got.layout.VariableCount() != want.layout.VariableCount()) {
+                return false;
+            }
+
+            for (int32 variable = 0; variable < got.layout.VariableCount(); ++variable) {
+                if (got.layout.Variable(variable).name != want.layout.Variable(variable).name ||
+                    got.layout.Variable(variable).type != want.layout.Variable(variable).type) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 bool SystemEventOrderIs(const PlumeCompiledSystem& compiled,
                         std::initializer_list<int32> order) noexcept {
     if (compiled.emitterOrder.Size() != order.size()) {
@@ -246,6 +320,8 @@ TEST(PlumeCompiler_SystemEventGenerators) {
     CHECK(compiled.emitters[0].eventHandlers.IsEmpty());
     CHECK(compiled.emitters[0].eventHandlerScripts.IsEmpty());
     CHECK(SystemEventOrderIs(compiled, {0}));
+    // 생성기 둘(생성·갱신 공유 하나)이 결과 형식을 지나도 같다.
+    CHECK(SystemEventRoundTrip(compiled));
 }
 
 TEST(PlumeCompiler_SystemEventGeneratorLayoutMismatch) {
@@ -339,6 +415,8 @@ TEST(PlumeCompiler_SystemEventHandlerSelfAndDisabled) {
         CHECK(compiled.emitters[0].eventHandlers[0].sourceEmitter == 0);
         CHECK(compiled.emitters[0].eventHandlers[0].sourceGenerator == 0);
         CHECK(SystemEventOrderIs(compiled, {0}));
+        // 자기 원천 처리기도 결과 형식을 지나 같다.
+        CHECK(SystemEventRoundTrip(compiled));
     }
 
     {
@@ -361,6 +439,8 @@ TEST(PlumeCompiler_SystemEventHandlerSelfAndDisabled) {
         CHECK(compiled.emitters[1].eventHandlers[0].sourceEmitter == -1);
         CHECK(compiled.emitters[1].eventHandlers[0].sourceGenerator == -1);
         CHECK(SystemEventOrderIs(compiled, {1}));
+        // 비활성 원천(-1·-1)도 결과 형식을 지나 같다.
+        CHECK(SystemEventRoundTrip(compiled));
     }
 }
 
@@ -438,6 +518,8 @@ TEST(PlumeCompiler_SystemEventInterpolated) {
         CHECK(a.eventGenerators[0].updateDataSet == -1);
         CHECK(a.eventGenerators[1].spawnDataSet == 2);
         CHECK(a.eventGenerators[1].updateDataSet == 1);
+        // 보간 link의 생성 쪽 번호(Hit 생성 2·갱신 1)도 결과 형식을 지나 같다.
+        CHECK(SystemEventRoundTrip(compiled));
         // link 스크립트 실행: 데이터셋 1·2 모두 모든 행이 payload를 쓴다.
         ScriptRun run(a.particleSpawn, SystemEventRows);
         CHECK(run.program.DataSetCount() == SystemEventLinkDataSets);

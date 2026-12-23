@@ -9,6 +9,7 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeExecutionState.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
+#include <PlumeVm/PlumeVmProgram.h>
 #include <TestSupport/Test.h>
 
 // PU5g3 결과 형식 6 이벤트 시험이다(Docs/Design/Plume/08-Simulation/08.21-Pu5gEvents.ko.md
@@ -36,10 +37,39 @@ constexpr uint32 EventReaderUnknownFlag = 1u << 2;
 constexpr uint32 EventReaderSingleParticle = 2;
 constexpr uint32 EventReaderUnknownMode = 3;
 constexpr int32 EventReaderNone = -1;
+// -1(없음)도 아닌 음수다.
+constexpr int32 EventReaderBelowNone = -2;
 constexpr int32 EventReaderFarSlot = 7;
+// 형식의 mode 값이다(EveryParticle 0·SpawnedParticles 1).
+constexpr uint32 EventReaderEveryParticle = 0;
+constexpr uint32 EventReaderSpawned = 1;
+// B의 처리기 수·실행 순서 길이(A·B)·생성기 하나·둘이다.
+constexpr uint32 EventReaderHandlerCount = 2;
+constexpr uint32 EventReaderOrderCount = 2;
+constexpr uint32 EventReaderOneGenerator = 1;
+constexpr uint32 EventReaderTwoGenerators = 2;
+// 원천 A·받는 B·비활성 C slot이다.
+constexpr int32 EventReaderSourceSlot = 0;
+constexpr int32 EventReaderReceiverSlot = 1;
+constexpr int32 EventReaderDisabledSlot = 2;
+// 데이터셋 번호 범위 끝(PlumeVmMaxDataSets — 범위 밖 첫 값)이다.
+constexpr int32 EventReaderPastDataSets = static_cast<int32>(PlumeVmMaxDataSets);
+// 첫째·둘째 이벤트 데이터셋 번호(0은 입자 데이터셋)·입자 데이터셋 번호다.
+constexpr int32 EventReaderFirstDataSet = 1;
+constexpr int32 EventReaderSecondDataSet = 2;
+constexpr int32 EventReaderParticleDataSet = 0;
+// 생성기 0번(Hit)이다.
+constexpr int32 EventReaderFirstGenerator = 0;
+// B의 첫 처리기 스크립트 번호(입자 생성·갱신 다음)다.
+constexpr uint32 EventReaderFirstHandlerScript = 2;
+// uint32 한 칸의 bit 수·byte bit 수다.
+constexpr uint32 EventReaderWordBits = 32;
+constexpr uint32 EventReaderByteBits = 8;
 constexpr int32 EventReaderUntouched = 77;
 constexpr usize EventReaderTextAlignment = 4;
 constexpr usize EventReaderCodeAlignment = 8;
+// 잘림 결함이 구역 끝에서 빼는 byte 수(int32 칸 반)다.
+constexpr usize EventReaderCutBytes = 2;
 // 이미터 머리의 id 칸(uint64 둘) byte 수다.
 constexpr usize EventReaderIdBytes = 16;
 
@@ -62,6 +92,12 @@ enum class EventReaderFault : uint32 {
     GeneratorDataSetRange,
     GeneratorDataSetGap,
     GeneratorDataSetTwice,
+    // 갱신 데이터셋 0(입자)·-2·생성 쪽 범위 밖·틈·겹침이다.
+    GeneratorDataSetZero,
+    GeneratorDataSetNegative,
+    GeneratorSpawnRange,
+    GeneratorSpawnGap,
+    GeneratorSpawnTwice,
     GeneratorDisabled,
     HandlerEmitterCount,
     HandlerCountMismatch,
@@ -70,26 +106,38 @@ enum class EventReaderFault : uint32 {
     HandlerSingleParticle,
     HandlerUnknownMode,
     HandlerNegative,
+    HandlerNegativeMax,
+    HandlerNegativeMin,
     HandlerFlags,
     HandlerSourceRange,
+    HandlerSourceNegative,
     HandlerSourceDisabled,
     HandlerNoneWithGenerator,
     HandlerGeneratorRange,
     HandlerGeneratorMissing,
+    HandlerGeneratorNegative,
     OrderCount,
     OrderDisabled,
     OrderTwice,
     OrderRange,
+    OrderNegative,
     MissingGenerators,
     MissingHandlers,
     MissingOrder,
     HandlerScriptRole,
+    // 새 구역 끝 값이 잘림(뒤 byte 둘을 뺌)·남는 byte(0 넷을 더함)다.
+    GeneratorsTruncated,
+    HandlersTruncated,
+    OrderTruncated,
+    GeneratorsTrailing,
+    HandlersTrailing,
+    OrderTrailing,
 };
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
 struct EventReaderSection {
     void U32(uint32 value) noexcept {
-        for (uint32 shift = 0; shift < 32; shift += 8) {
+        for (uint32 shift = 0; shift < EventReaderWordBits; shift += EventReaderByteBits) {
             Need(static_cast<bool>(bytes.TryPushBack(static_cast<uint8>(value >> shift))),
                  "event reader byte push failed");
         }
@@ -101,7 +149,7 @@ struct EventReaderSection {
 
     void U64(uint64 value) noexcept {
         U32(static_cast<uint32>(value));
-        U32(static_cast<uint32>(value >> 32));
+        U32(static_cast<uint32>(value >> EventReaderWordBits));
     }
 
     void Text(StringView text) noexcept {
@@ -239,9 +287,11 @@ usize EventReaderHandlerRoleOffset(Span<const uint8> section) noexcept {
         at += sizeof(uint32);
         return value;
     };
+
     const auto align = [&](usize alignment) noexcept {
         at += (alignment - at % alignment) % alignment;
     };
+
     const uint32 emitters = u32();
     for (uint32 emitter = 0; emitter < emitters; ++emitter) {
         at += EventReaderIdBytes;
@@ -252,7 +302,8 @@ usize EventReaderHandlerRoleOffset(Span<const uint8> section) noexcept {
         for (uint32 script = 0; script < scripts; ++script) {
             const usize role = at;
             u32();
-            if (emitter == 1 && script == 2) {
+            if (emitter == static_cast<uint32>(EventReaderReceiverSlot) &&
+                script == EventReaderFirstHandlerScript) {
                 return role;
             }
 
@@ -276,35 +327,47 @@ Array<uint8> EventReaderBuild(const Array<uint8>& base, EventReaderFault fault) 
     // EventGenerators: A는 Hit(갱신 1), B·C는 없음.
     EventReaderSection generators;
     generators.U32(is(F::GeneratorEmitterCount) ? EventReaderEmitters - 1 : EventReaderEmitters);
-    if (is(F::GeneratorOrder) || is(F::GeneratorTwice) || is(F::GeneratorDataSetTwice)) {
-        generators.U32(2);
+    if (is(F::GeneratorSpawnTwice)) {
+        // Alpha(생성 1)·Hit(생성 1·갱신 1) — 생성 쪽 번호 겹침.
+        generators.U32(EventReaderTwoGenerators);
+        generators.Generator("Alpha", {{"Value", "float"}}, EventReaderFirstDataSet,
+                             EventReaderNone);
+        generators.Generator("Hit", {{"Value", "float"}}, EventReaderFirstDataSet,
+                             EventReaderFirstDataSet);
+    } else if (is(F::GeneratorOrder) || is(F::GeneratorTwice) || is(F::GeneratorDataSetTwice)) {
+        generators.U32(EventReaderTwoGenerators);
         generators.Generator(is(F::GeneratorOrder)   ? "Hit"
                              : is(F::GeneratorTwice) ? "Hit"
                                                      : "Alpha",
-                             {{"Value", "float"}}, EventReaderNone, 1);
-        generators.Generator(is(F::GeneratorOrder) ? "Alpha" : "Hit", {{"Value", "float"}},
-                             EventReaderNone, is(F::GeneratorDataSetTwice) ? 1 : 2);
+                             {{"Value", "float"}}, EventReaderNone, EventReaderFirstDataSet);
+        generators.Generator(
+            is(F::GeneratorOrder) ? "Alpha" : "Hit", {{"Value", "float"}}, EventReaderNone,
+            is(F::GeneratorDataSetTwice) ? EventReaderFirstDataSet : EventReaderSecondDataSet);
     } else {
-        generators.U32(1);
-        const int32 update = is(F::GeneratorUnused)         ? EventReaderNone
-                             : is(F::GeneratorDataSetRange) ? EventReaderFarSlot + 1
-                             : is(F::GeneratorDataSetGap)   ? 2
-                                                            : 1;
+        generators.U32(EventReaderOneGenerator);
+        const int32 update = is(F::GeneratorUnused)            ? EventReaderNone
+                             : is(F::GeneratorDataSetRange)    ? EventReaderPastDataSets
+                             : is(F::GeneratorDataSetGap)      ? EventReaderSecondDataSet
+                             : is(F::GeneratorDataSetZero)     ? EventReaderParticleDataSet
+                             : is(F::GeneratorDataSetNegative) ? EventReaderBelowNone
+                                                               : EventReaderFirstDataSet;
+        const int32 spawn = is(F::GeneratorSpawnRange) ? EventReaderPastDataSets
+                            : is(F::GeneratorSpawnGap) ? EventReaderSecondDataSet
+                                                       : EventReaderNone;
         const StringView name = is(F::GeneratorEmptyName) ? StringView() : StringView("Hit");
         if (is(F::GeneratorEmptyLayout)) {
-            generators.Generator(name, {}, EventReaderNone, update);
+            generators.Generator(name, {}, spawn, update);
         } else if (is(F::GeneratorBadLayout)) {
-            generators.Generator(name, {{"Value", "float"}, {"Value", "float"}}, EventReaderNone,
-                                 update);
+            generators.Generator(name, {{"Value", "float"}, {"Value", "float"}}, spawn, update);
         } else {
-            generators.Generator(name, {{"Value", "float"}}, EventReaderNone, update);
+            generators.Generator(name, {{"Value", "float"}}, spawn, update);
         }
     }
 
     generators.U32(0);
     if (is(F::GeneratorDisabled)) {
-        generators.U32(1);
-        generators.Generator("Hit", {{"Value", "float"}}, EventReaderNone, 1);
+        generators.U32(EventReaderOneGenerator);
+        generators.Generator("Hit", {{"Value", "float"}}, EventReaderNone, EventReaderFirstDataSet);
     } else {
         generators.U32(0);
     }
@@ -312,45 +375,78 @@ Array<uint8> EventReaderBuild(const Array<uint8>& base, EventReaderFault fault) 
     // EventHandlers: A 없음, B 둘(요청 차례), C 없음.
     EventReaderSection handlers;
     handlers.U32(is(F::HandlerEmitterCount) ? EventReaderEmitters - 1 : EventReaderEmitters);
+    // 결함 이미터(A·C)에 넣는 처리기 한 줄이다.
+    const auto stray = [&handlers]() noexcept {
+        handlers.Handler(EventReaderFirstLow, EventReaderEveryParticle, 0, 0, 0,
+                         EventReaderUpdateInitialFlag, EventReaderSourceSlot,
+                         EventReaderFirstGenerator);
+    };
+
     handlers.U32(is(F::HandlerCountMismatch) ? 1 : 0);
     if (is(F::HandlerCountMismatch)) {
-        handlers.Handler(EventReaderFirstLow, 0, 0, 0, 0, EventReaderUpdateInitialFlag, 0, 0);
+        stray();
     }
 
-    handlers.U32(2);
+    handlers.U32(EventReaderHandlerCount);
     const int32 firstSource = is(F::HandlerSourceRange)         ? EventReaderFarSlot
-                              : is(F::HandlerSourceDisabled)    ? 2
+                              : is(F::HandlerSourceDisabled)    ? EventReaderDisabledSlot
                               : is(F::HandlerNoneWithGenerator) ? EventReaderNone
-                                                                : 0;
-    const int32 firstGenerator = is(F::HandlerGeneratorRange)     ? 1
-                                 : is(F::HandlerGeneratorMissing) ? EventReaderNone
-                                                                  : 0;
+                              : is(F::HandlerSourceNegative)    ? EventReaderBelowNone
+                                                                : EventReaderSourceSlot;
+    const int32 firstGenerator = is(F::HandlerGeneratorRange)      ? EventReaderFirstGenerator + 1
+                                 : is(F::HandlerGeneratorMissing)  ? EventReaderNone
+                                 : is(F::HandlerGeneratorNegative) ? EventReaderBelowNone
+                                                                   : EventReaderFirstGenerator;
     handlers.Handler(EventReaderFirstLow,
                      is(F::HandlerSingleParticle) ? EventReaderSingleParticle
                      : is(F::HandlerUnknownMode)  ? EventReaderUnknownMode
-                                                  : 0,
-                     is(F::HandlerNegative) ? -1 : 0, 0, 0,
+                                                  : EventReaderEveryParticle,
+                     is(F::HandlerNegative) ? EventReaderNone : 0,
+                     is(F::HandlerNegativeMax) ? EventReaderNone : 0,
+                     is(F::HandlerNegativeMin) ? EventReaderNone : 0,
                      EventReaderUpdateInitialFlag |
                          (is(F::HandlerFlags) ? EventReaderUnknownFlag : 0),
                      firstSource, firstGenerator);
-    handlers.Handler(is(F::HandlerTwice) ? EventReaderFirstLow : EventReaderSecondLow, 1,
-                     EventReaderSpawnNumber, EventReaderMaxEvents, EventReaderMinSpawn,
-                     EventReaderRandomFlag, is(F::SourceNone) ? EventReaderNone : 0,
-                     is(F::SourceNone) ? EventReaderNone : 0);
+    handlers.Handler(is(F::HandlerTwice) ? EventReaderFirstLow : EventReaderSecondLow,
+                     EventReaderSpawned, EventReaderSpawnNumber, EventReaderMaxEvents,
+                     EventReaderMinSpawn, EventReaderRandomFlag,
+                     is(F::SourceNone) ? EventReaderNone : EventReaderSourceSlot,
+                     is(F::SourceNone) ? EventReaderNone : EventReaderFirstGenerator);
     handlers.U32(is(F::HandlerOnDisabled) ? 1 : 0);
     if (is(F::HandlerOnDisabled)) {
-        handlers.Handler(EventReaderFirstLow, 0, 0, 0, 0, EventReaderUpdateInitialFlag, 0, 0);
+        stray();
     }
 
     // EmitterOrder: A 다음 B.
     EventReaderSection order;
-    order.U32(is(F::OrderCount) ? 1 : 2);
-    order.I32(0);
+    order.U32(is(F::OrderCount) ? EventReaderOrderCount - 1 : EventReaderOrderCount);
+    order.I32(EventReaderSourceSlot);
     if (!is(F::OrderCount)) {
-        order.I32(is(F::OrderDisabled) ? 2
-                  : is(F::OrderTwice)  ? 0
-                  : is(F::OrderRange)  ? EventReaderFarSlot
-                                       : 1);
+        order.I32(is(F::OrderDisabled)   ? EventReaderDisabledSlot
+                  : is(F::OrderTwice)    ? EventReaderSourceSlot
+                  : is(F::OrderRange)    ? EventReaderFarSlot
+                  : is(F::OrderNegative) ? EventReaderNone
+                                         : EventReaderReceiverSlot);
+    }
+
+    // 잘림은 마지막 int32를 반만 남기고, 남는 byte는 0 칸 하나를 더한다.
+    const auto cut = [](EventReaderSection& section) noexcept {
+        Need(static_cast<bool>(section.bytes.TryResize(section.bytes.Size() - EventReaderCutBytes)),
+             "event reader cut failed");
+    };
+
+    if (is(F::GeneratorsTruncated)) {
+        cut(generators);
+    } else if (is(F::HandlersTruncated)) {
+        cut(handlers);
+    } else if (is(F::OrderTruncated)) {
+        cut(order);
+    } else if (is(F::GeneratorsTrailing)) {
+        generators.U32(0);
+    } else if (is(F::HandlersTrailing)) {
+        handlers.U32(0);
+    } else if (is(F::OrderTrailing)) {
+        order.U32(0);
     }
 
     PlumeCompiledSections read;
@@ -429,20 +525,27 @@ TEST(PlumeCompiler_CompiledEventFormatRoundTrip) {
     CHECK(a.eventGenerators[0].name.View() == "Hit");
     CHECK(SystemLayoutIs(a.eventGenerators[0].layout, {"Value"}));
     CHECK(a.eventGenerators[0].spawnDataSet == EventReaderNone);
-    CHECK(a.eventGenerators[0].updateDataSet == 1);
+    CHECK(a.eventGenerators[0].updateDataSet == EventReaderFirstDataSet);
     CHECK(a.eventHandlers.IsEmpty());
     CHECK(a.eventHandlerScripts.IsEmpty());
 
     const PlumeCompiledEmitterData& b = data.emitters[1];
     CHECK(b.eventGenerators.IsEmpty());
-    REQUIRE(b.eventHandlerScripts.Size() == 2);
-    REQUIRE(b.eventHandlers.Size() == 2);
-    for (usize index = 0; index < 2; ++index) {
+    REQUIRE(b.eventHandlerScripts.Size() == EventReaderHandlerCount);
+    REQUIRE(b.eventHandlers.Size() == EventReaderHandlerCount);
+    for (usize index = 0; index < EventReaderHandlerCount; ++index) {
         const PlumeCompiledScriptData& script = b.eventHandlerScripts[index];
+        const PlumeCompiledScript& expected = compiled.emitters[1].eventHandlerScripts[index];
         CHECK(script.role == PlumeScriptRole::ParticleEvent);
-        CHECK(script.bytecode.Size() ==
-              compiled.emitters[1].eventHandlerScripts[index].vm.bytecode.Size());
+        // 바이트 코드 내용·uniform(이름·타입·slot)이 같다.
+        CHECK(SystemSameBytes(script.bytecode, expected.vm.bytecode));
         CHECK(script.stats.bytecodeBytes == script.bytecode.Size());
+        REQUIRE(script.uniforms.Size() == expected.uniforms.Size());
+        for (usize uniform = 0; uniform < script.uniforms.Size(); ++uniform) {
+            CHECK(script.uniforms[uniform].name.View() == expected.uniforms[uniform].name.View());
+            CHECK(script.uniforms[uniform].firstSlot == expected.uniforms[uniform].firstSlot);
+            CHECK(script.uniforms[uniform].slotCount == expected.uniforms[uniform].slotCount);
+        }
     }
 
     const PlumeCompiledEventHandlerData& first = b.eventHandlers[0];
@@ -450,8 +553,8 @@ TEST(PlumeCompiler_CompiledEventFormatRoundTrip) {
     CHECK(first.mode == PlumeScriptExecutionMode::EveryParticle);
     CHECK(first.updateInitialValues);
     CHECK(!first.randomSpawnNumber);
-    CHECK(first.sourceEmitter == 0);
-    CHECK(first.sourceGenerator == 0);
+    CHECK(first.sourceEmitter == EventReaderSourceSlot);
+    CHECK(first.sourceGenerator == EventReaderFirstGenerator);
     const PlumeCompiledEventHandlerData& second = b.eventHandlers[1];
     CHECK(second.id == EventReaderId(EventReaderSecondLow));
     CHECK(second.mode == PlumeScriptExecutionMode::SpawnedParticles);
@@ -460,13 +563,15 @@ TEST(PlumeCompiler_CompiledEventFormatRoundTrip) {
     CHECK(second.minSpawnNumber == EventReaderMinSpawn);
     CHECK(second.randomSpawnNumber);
     CHECK(!second.updateInitialValues);
+    CHECK(second.sourceEmitter == EventReaderSourceSlot);
+    CHECK(second.sourceGenerator == EventReaderFirstGenerator);
 
     const PlumeCompiledEmitterData& c = data.emitters[2];
     CHECK(!c.enabled);
     CHECK(c.eventGenerators.IsEmpty() && c.eventHandlers.IsEmpty());
-    REQUIRE(data.emitterOrder.Size() == 2);
-    CHECK(data.emitterOrder[0] == 0);
-    CHECK(data.emitterOrder[1] == 1);
+    REQUIRE(data.emitterOrder.Size() == EventReaderOrderCount);
+    CHECK(data.emitterOrder[0] == EventReaderSourceSlot);
+    CHECK(data.emitterOrder[1] == EventReaderReceiverSlot);
 
     // 비활성 원천(-1·-1) 처리기는 받는다.
     PlumeCompiledSystemData sourceNone;
@@ -506,34 +611,53 @@ TEST(PlumeCompiler_CompiledEventReaderRejects) {
     CHECK(EventReaderRejects(base, F::GeneratorDataSetRange, "EventGenerators", DataSets));
     CHECK(EventReaderRejects(base, F::GeneratorDataSetGap, "EventGenerators", DataSets));
     CHECK(EventReaderRejects(base, F::GeneratorDataSetTwice, "EventGenerators", DataSets));
+    CHECK(EventReaderRejects(base, F::GeneratorDataSetZero, "EventGenerators", DataSets));
+    CHECK(EventReaderRejects(base, F::GeneratorDataSetNegative, "EventGenerators", DataSets));
+    CHECK(EventReaderRejects(base, F::GeneratorSpawnRange, "EventGenerators", DataSets));
+    CHECK(EventReaderRejects(base, F::GeneratorSpawnGap, "EventGenerators", DataSets));
+    CHECK(EventReaderRejects(base, F::GeneratorSpawnTwice, "EventGenerators", DataSets));
     CHECK(EventReaderRejects(base, F::GeneratorDisabled, "EventGenerators",
                              "a disabled emitter has event generators"));
     CHECK(EventReaderRejects(base, F::HandlerEmitterCount, "EventHandlers", Emitters));
     CHECK(EventReaderRejects(base, F::HandlerCountMismatch, "EventHandlers", Count));
-    CHECK(EventReaderRejects(base, F::HandlerOnDisabled, "EventHandlers", Count));
+    CHECK(EventReaderRejects(base, F::HandlerOnDisabled, "EventHandlers",
+                             "a disabled emitter has event handlers"));
     CHECK(EventReaderRejects(base, F::HandlerTwice, "EventHandlers",
                              "an event handler id appears twice"));
     CHECK(EventReaderRejects(base, F::HandlerSingleParticle, "EventHandlers", Mode));
     CHECK(EventReaderRejects(base, F::HandlerUnknownMode, "EventHandlers", Mode));
-    CHECK(EventReaderRejects(base, F::HandlerNegative, "EventHandlers",
-                             "an event handler count is negative"));
+    for (const F negative : {F::HandlerNegative, F::HandlerNegativeMax, F::HandlerNegativeMin}) {
+        CHECK(EventReaderRejects(base, negative, "EventHandlers",
+                                 "an event handler count is negative"));
+    }
     CHECK(EventReaderRejects(base, F::HandlerFlags, "EventHandlers",
                              "event handler flags have unknown bits"));
     CHECK(EventReaderRejects(base, F::HandlerSourceRange, "EventHandlers", Source));
     CHECK(EventReaderRejects(base, F::HandlerSourceDisabled, "EventHandlers", Source));
+    CHECK(EventReaderRejects(base, F::HandlerSourceNegative, "EventHandlers", Source));
     CHECK(EventReaderRejects(base, F::HandlerNoneWithGenerator, "EventHandlers",
                              "a disabled event source has a generator"));
     CHECK(EventReaderRejects(base, F::HandlerGeneratorRange, "EventHandlers", Generator));
     CHECK(EventReaderRejects(base, F::HandlerGeneratorMissing, "EventHandlers", Generator));
+    CHECK(EventReaderRejects(base, F::HandlerGeneratorNegative, "EventHandlers", Generator));
     CHECK(EventReaderRejects(base, F::OrderCount, "EmitterOrder", Order));
     CHECK(EventReaderRejects(base, F::OrderDisabled, "EmitterOrder", Order));
     CHECK(EventReaderRejects(base, F::OrderTwice, "EmitterOrder", Order));
     CHECK(EventReaderRejects(base, F::OrderRange, "EmitterOrder", Order));
+    CHECK(EventReaderRejects(base, F::OrderNegative, "EmitterOrder", Order));
     CHECK(EventReaderRejects(base, F::MissingGenerators, "EventGenerators", Missing));
     CHECK(EventReaderRejects(base, F::MissingHandlers, "EventHandlers", Missing));
     CHECK(EventReaderRejects(base, F::MissingOrder, "EmitterOrder", Missing));
     CHECK(EventReaderRejects(base, F::HandlerScriptRole, "EmitterScripts",
                              "script roles are out of order"));
+    constexpr StringView Past = "a value runs past the section";
+    constexpr StringView LeftOver = "the section has bytes left over";
+    CHECK(EventReaderRejects(base, F::GeneratorsTruncated, "EventGenerators", Past));
+    CHECK(EventReaderRejects(base, F::HandlersTruncated, "EventHandlers", Past));
+    CHECK(EventReaderRejects(base, F::OrderTruncated, "EmitterOrder", Past));
+    CHECK(EventReaderRejects(base, F::GeneratorsTrailing, "EventGenerators", LeftOver));
+    CHECK(EventReaderRejects(base, F::HandlersTrailing, "EventHandlers", LeftOver));
+    CHECK(EventReaderRejects(base, F::OrderTrailing, "EmitterOrder", LeftOver));
 }
 
 } // namespace rocks::plume_compiler_test::event_reader_test

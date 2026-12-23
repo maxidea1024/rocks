@@ -55,8 +55,9 @@ ROCKS_PLUME_API Result<void> ReadPlumeCompiledSystem(Span<const uint8> bytes,
 //
 // 오류: 틀 오류는 ReadPlumeCompiledSystem과 같다. 구역 내용 오류(길이가 구역 밖·남는 byte·채움
 // byte·UTF-8·모르는 role·kind·flags·순서·타입·layout·이미터 겹침·이름 꼴·uniform·근원 범위·엔진
-// 이름·즉시 상수 크기·필수 구역 없음 — 06.12.11 PU4e3 읽기 검사)는 구역과 원인을 담은 Error 로그와
-// CorruptData, 할당 실패는 OutOfMemory다. 실패하면 out은 그대로다.
+// 이름·즉시 상수 크기·필수 구역 없음 — 06.12.11 PU4e3 읽기 검사, 이벤트 생성기 이름·layout·데이터셋
+// 번호·처리기 수·mode·원천 범위·비활성 이미터의 생성기·처리기·실행 순서 순열 — 08.21.4절)는 구역과
+// 원인을 담은 Error 로그와 CorruptData, 할당 실패는 OutOfMemory다. 실패하면 out은 그대로다.
 ROCKS_PLUME_API Result<void> ReadPlumeCompiledSystemData(Span<const uint8> bytes,
                                                          PlumeCompiledSystemData& out) noexcept;
 
