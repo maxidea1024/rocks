@@ -803,11 +803,12 @@ TEST(PlayerSession_DestroyedWorldForgetsItsPlayers) {
 // 상한 16개를 넘으면 가장 먼저 나간 것부터, LifeSpan 300초가 지나면 저절로 없어진다.
 TEST(PlayerSession_InactiveStatesAreCappedAndExpire) {
     Fixture fixture;
-    // 프레임 하나가 20초다(300초를 짧게 돈다).
-    fixture.game.timeStep = {10.0, 20.0, 8};
-    fixture.config.fixedFrameDeltaSeconds = 20.0;
+    // World가 한 프레임을 0.4초로 자르므로 배율 50을 곱해 프레임 하나가 게임 시간 20초다.
+    fixture.game.timeStep = {1.0, 1.0, 32};
+    fixture.config.fixedFrameDeltaSeconds = 1.0;
     REQUIRE(fixture.Start());
     World& world = *fixture.Current();
+    REQUIRE(world.Clock().SetTimeScale(50.0));
     ObjectHandle states[18];
     for (uint32 index = 0; index < 18; ++index) {
         const char account[] = {'a', static_cast<char>('a' + index), '\0'};
@@ -824,10 +825,13 @@ TEST(PlayerSession_InactiveStatesAreCappedAndExpire) {
     CHECK(!world.HasActor(states[0]) && !world.HasActor(states[1]));
     CHECK(world.HasActor(states[2]) && world.HasActor(states[17]));
 
+    const double before = world.Clock().GameTimeSeconds();
     for (uint32 frame = 0; frame < 10; ++frame) {
         REQUIRE(fixture.engine->RunFrame());
     }
 
+    const double passed = world.Clock().GameTimeSeconds() - before;
+    CHECK(passed > 199.0 && passed < 201.0);
     CHECK(fixture.InactiveCount() == GameDirector::MaxInactivePlayerStates);
     for (uint32 frame = 0; frame < 8; ++frame) {
         REQUIRE(fixture.engine->RunFrame());

@@ -24,4 +24,23 @@ inline constexpr usize NetMaxHostNameBytes = 253;
 ROCKS_NETSOCKET_API Result<uint32> TryResolveNetHost(StringView host, uint16 port,
                                                      Span<NetAddress> addresses) noexcept;
 
+struct NetTarget {
+    StringView host;
+    uint16 port = 0;
+};
+
+// 호스트 이름 글("play.example.com:7777")을 풀지 않고 나눈다. 포트가 없으면 defaultPort다. 막히지
+// 않으므로 TryResolveNetHost를 다른 스레드에 맡기기 전에 틀린 글을 거르는 데 쓴다. host는 text를
+// 가리킨다. 오류: 이름이 TryResolveNetHost가 받지 않는 것이거나 포트가 틀리면 InvalidArgument.
+ROCKS_NETSOCKET_API Result<NetTarget> TrySplitNetTarget(StringView text,
+                                                        uint16 defaultPort) noexcept;
+
+// 사람이 적은 서버 글("203.0.113.7:7777", "[2001:db8::1]", "play.example.com:7777")을 주소로
+// 바꾼다. IP 주소면 풀지 않고 바로 돌아온다. 포트가 없으면 defaultPort다. 이름이면 막히는 호출이고
+// 오류도 TryResolveNetHost와 같다. 포트가 틀리면 InvalidArgument다.
+//
+// 막히는지 먼저 알려면 NetAddress::TryParse(text, defaultPort)를 본다.
+ROCKS_NETSOCKET_API Result<uint32> TryResolveNetTarget(StringView text, uint16 defaultPort,
+                                                       Span<NetAddress> addresses) noexcept;
+
 } // namespace rocks::net
