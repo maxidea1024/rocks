@@ -106,7 +106,9 @@ struct InspectorRowMenuItem {
 // 경로 글(ParsePropertyPath 문법)이 가리키는 필드의 보통 행을 이 자리에 짓는다: 값 칸·되돌리기·
 // 복사·편집 조건·자식 행·Transaction 제목이 필드 행과 같다. name이 비면 필드 표시 이름이고,
 // filterText가 비면 이름을 바꾼 행도 필드 표시 이름으로 찾는다. enabled가 거짓이면 행과 자식이
-// 꺼지고 쓰기를 거절한다. 칸 공장·복사·붙여넣기·되돌리기·메뉴 항목은 함께 줄 수 없다. 경로는 필드와
+// 꺼지고 쓰기를 거절한다. makeValue를 주면 값 칸만 그 요소로 바뀌고 나머지는 필드 행 그대로다(UE
+// IDetailPropertyRow::CustomWidget의 ValueContent). 그 칸의 쓰기와 다시 보이기는 배치 주인 몫이다.
+// 다른 칸 공장·복사·붙여넣기·되돌리기·메뉴 항목은 함께 줄 수 없다. 경로는 필드와
 // 배열 번호만 지난다(Set·Map 키, Optional·InstancedStruct 안은 안 된다). 없는 필드·번호나 노출되지
 // 않은 필드면 행이 없고 Warning이다. 지나는 배열의 원소 수가 바뀌면 다시 짓는다.
 //

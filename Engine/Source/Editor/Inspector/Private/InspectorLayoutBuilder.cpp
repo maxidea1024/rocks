@@ -337,9 +337,9 @@ Result<void> InspectorLayoutBuilder::SortedCategories(Array<StringView>& out) co
 }
 
 Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row) noexcept {
-    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7).
-    const bool factories =
-        row.makeName.IsBound() || row.makeValue.IsBound() || row.makeWholeRow.IsBound();
+    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7). 값 칸만 바꿀 수
+    // 있다.
+    const bool factories = row.makeName.IsBound() || row.makeWholeRow.IsBound();
     const bool copies = row.copy.IsBound() || row.canCopy.IsBound();
     const bool pastes = row.paste.IsBound() || row.canPaste.IsBound();
     const bool resets = row.reset.IsBound() || row.resetVisible.IsBound();

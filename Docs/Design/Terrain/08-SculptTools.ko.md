@@ -105,7 +105,7 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 | --- | --- |
 | TN7b1 | 설정 값과 저장, 도구 모드와 도구 종류, 누름(`TerrainBrushStroke`), 쓰는 edit layer, 쓸 수 없는 까닭, 붓 표시, 키와 끌기, 시험 |
 | TN7b2 | 패널: Manage와 Sculpt 탭, 도구 단추와 아이콘, 붓 모양 단추, 도구마다 보이는 줄, 화면 시험 |
-| TN7b3 | Flatten 목표 높이: viewport에서 고르는 eyedropper, 미리보기 평면(`bShowFlattenTargetPreview`), 값에 따라 넓어지는 끌기 범위(UE `LandscapeEditorDetailCustomization_MiscTools.cpp:70–120`, PT:1375–1550) |
+| TN7b3 | Flatten 목표 높이: viewport에서 고르는 eyedropper, 미리보기 평면(`bShowFlattenTargetPreview`), 지형에 맞춘 끌기 범위(UE `LandscapeEditorDetailCustomization_MiscTools.cpp:70–120`, PT:1375–1550) |
 
 **도구 모드.** 탭 Manage와 Sculpt를 보인다. 모드마다 마지막에 쓴 도구를 기억한다(UE `FLandscapeToolMode::CurrentToolName`). 도구 막대, `,`와 `.`, 설명은 지금 모드의 도구만 본다. 지형이 없으면 Sculpt 탭은 꺼져 있다. 새 지형을 만들면 UE처럼 Sculpt의 Sculpt 도구가 된다(UE `OnCreateButtonClicked` — 7.9.6절).
 
@@ -132,7 +132,7 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 | Terrain Editor | Brush Falloff: 감쇠 모양 단추 넷(Smooth, Linear, Spherical, Tip) | 모두 |
 | Tool Settings | Tool Strength | 모두 |
 | | Combined Layers Operation | Smooth, Flatten |
-| | Flatten Mode, Use Slope Flatten, Pick Value Per Apply, Flatten Target. 고급: Terrace Interval, Terrace Smoothing | Flatten |
+| | Flatten Mode, Use Slope Flatten, Pick Value Per Apply, Flatten Target. 고급: Show Preview Grid, Terrace Interval, Terrace Smoothing | Flatten |
 | | Filter Kernel Radius, Detail Smooth | Smooth |
 | | Noise Mode, Noise Scale | Noise |
 | Brush Settings | Brush Size, Brush Falloff | 모두 |
@@ -145,6 +145,19 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 - Brush Size는 자기 줄이다. 범위가 프로젝트 설정에서 오기 때문이다: 끌기는 1에서 `brushSizeUiMax`, 입력은 1에서 `brushSizeClampMax`까지다. 소수는 두 자리까지 보인다. 끌기 하나가 undo 하나다.
 - 편집할 수 없을 때 UE는 설정 줄을 모두 감춘다. Rocks는 까닭만 위에 더하고 줄은 남긴다. 잠긴 layer에서도 붓을 미리 맞춰 둘 수 있다.
 - 아이콘은 SVG다: `Terrain/Sculpt`, `Erase`, `Smooth`, `Flatten`, `Noise`, `FalloffSmooth`, `FalloffLinear`, `FalloffSpherical`, `FalloffTip`.
+
+**Flatten 목표 높이(TN7b3).** `usesFlattenHeight`가 켜졌을 때 쓰는 `flattenHeight`를 viewport에서 고르고, 그 높이를 격자로 보인다(PT:1375–1550, `LandscapeEditorDetailCustomization_MiscTools.cpp:66–127, 595–730`, `SFlattenHeightEyeDropperButton.cpp`).
+
+- **고르기.** Flatten Target 칸 오른쪽의 스포이드 단추가 켜고 끈다. 켜는 때의 값은 지금 목표다. 켜진 동안 포인터 아래 지형의 높이를 높이맵이 담을 수 있는 값으로 맞춰 World Z로 보인다. 지형을 벗어나면 마지막 값이 남는다. 칸은 고르는 중인 값을 보이고, 설정은 정할 때 한 번 바뀐다(undo 하나).
+- **끝.** viewport를 왼쪽으로 누르면 정한다. 그 누름은 도구를 쓰지 않는다. 단추를 다시 누르거나, Esc를 누르거나, viewport 밖을 왼쪽으로 누르면 취소다. 도구나 지형을 바꾸거나, 모드를 나가거나, 편집할 수 없게 되어도 취소다. 카메라는 고르는 동안에도 움직인다.
+- UE는 단추를 다시 누르면 완료로 알리지만, 포인터가 viewport 밖이라 결과는 취소와 같다.
+- 단추는 켜진 동안 아이콘이 어두워지고 그 위에 "Esc"를 보인다. Esc와 바깥 누름은 단추가 붙은 창의 입력 전처리기(`InputPreprocessorStage::Editor`)로 본다. 다른 창에 있는 viewport의 Esc는 모드의 `OnKey`가 받는다. 색을 고르는 `EyeDropperButton`은 포인터를 붙잡고 화면 색을 읽으므로 쓰지 않는다. 커서는 `MouseCursor::EyeDropper`다.
+- **격자.** `usesFlattenHeight`와 `showsFlattenPreview`(Show Preview Grid, 고급 줄, 기본 참)가 켜졌으면 보인다. 가운데는 포인터 아래의 가장 가까운 정점이고, 포인터가 떠나면 그 자리에 남는다. 높이는 목표(고르는 중이면 그 값)를 높이 한 단계로 맞추고 0.1단계 내린 것이다. 장면에 가려지는 선으로 그려 지형이 목표보다 높은 곳에서는 숨는다.
+- UE 격자의 크기와 모양은 메시 에셋에 있어 알 수 없다. Rocks는 16×16칸이고, 한 칸은 1 quad에서 시작해 격자가 붓을 덮을 때까지 두 배씩 커진다.
+- **칸의 범위.** Flatten Target의 끌기 범위는 높이맵 값 0과 65535의 World Z이고, 가운데 값의 World Z를 중립으로 한 지수 5다. Terrace Interval은 1에서 그 범위의 길이까지이고 지수 5다. 손으로 넣는 값은 Terrace Interval의 최소 1 말고는 자르지 않는다.
+- 두 칸은 필드 줄의 값 칸만 바꾼 것이다(Strata 29.8절 ST6d7). 체크 상자, 되돌리기, 복사는 그대로다.
+- `showsFlattenPreview`는 `TerrainSculptValues`의 필드다. 계산은 이 값을 보지 않는다. 편집 조건이 같은 struct의 `usesFlattenHeight`라 여기 둔다.
+- 시험: 고르는 값이 높이 한 단계에 맞음, 지형 밖에서 마지막 값, 정하기의 undo 하나와 도구가 듣지 않음, Esc와 도구 바꾸기와 편집 불가의 취소, 커서, 단추와 전처리기(안쪽 누름, 바깥 누름, Esc), 격자의 자리와 높이와 칸 크기, 격자를 끄는 두 설정, 두 칸의 범위.
 
 **키와 끌기**(EM:1840–1950, 990–1030, `LandscapeEditorCommands.cpp:134–147`).
 
