@@ -41,6 +41,7 @@ UE 5.8 원본: `SOM/Public/Annotations/`, `SOM/Private/Annotations/`, `SOM/Priva
 | `selection` | `First`(또는 `NearestToSearchLocation`과 `searchLocation`) |
 | `projectNavigation`·`traceGround`·`checkTransition`·`checkEntranceOverlap`·`checkSlotOverlap` | 참 |
 | `useSlotLocationAsFallback`·`keepUpright` | 거짓 |
+| `ignoredActor` | 비어 있음. trace와 겹침에서 뺀다 |
 
 결과 `SmartObjectEntranceResult`: `location`(`NavLocation`), `rotation`, `tags`, `entrance`(`SmartObjectEntranceHandle` = 자리 handle + 입구 번호, 또는 자리 자신), `valid`.
 
@@ -48,19 +49,22 @@ UE 5.8 원본: `SOM/Public/Annotations/`, `SOM/Private/Annotations/`, `SOM/Priva
 |---|---|
 | `FindEntrance(slot, request)` | 첫 유효한 입구. 없으면 `NotFound` |
 | `UpdateEntrance(entrance, request)` | 앞에서 받은 그 입구를 다시 확인한다 |
-| `QueryEntrances(world, template, transform, request, out)` | 등록하지 않은 정의의 모든 입구와 유효 여부. 편집기와 배치 도구가 쓴다 |
+| `QueryEntrances(world, template, transform, request, out)` | 등록하지 않은 정의의 모든 입구와 유효 여부. 편집기와 배치 도구가 쓴다. 이미 놓은 객체를 검사할 때 `ignoredActor`에 그 Actor를 준다 |
 
 ### 5.4 순서
 
 준비에서 실패하면 `NotFound`가 아니라 그 오류다: 겹침 확인에 쓸 캡슐을 알 수 없음, 내비 투영을 요청했는데 navmesh가 없음. UE는 모두 거짓이라 까닭을 알 수 없다.
 
-캡슐은 요청 값 → filter 값 순서다. `useNavigationCapsuleSize`면 요청의 캡슐, 없으면 사용자 nav agent의 반경·높이와 그 navmesh 설정의 계단 높이다.
+캡슐(UE와 같다): filter의 `useNavigationCapsuleSize`가 꺼졌으면 filter의 `userCapsule`이다. 켜졌으면 요청의 `userCapsule`, 없으면 사용자 nav agent의 반경·높이와 그 navmesh 설정의 계단 높이다.
 
 1. 후보: `locationType`에 맞는 표지(`isEntry` 또는 `isExit`)가 켜진 입구. UE의 식(`bIsEntry == 요청 || bIsExit == 요청`)은 둘 다 꺼진 입구도 받는다. Rocks는 받지 않는다.
 2. 후보가 없고 `useSlotLocationAsFallback`이거나 handle이 자리 자신이면 자리 위치가 후보다.
 3. 정렬: 우선순위 높은 것 먼저. 같으면 `First`는 적힌 순서, `NearestToSearchLocation`은 가까운 것 먼저다. 거리도 같으면 적힌 순서다.
 4. 사용자 충돌(`SmartObjectSlotUserCollision`)이 자리에서 막히면 모든 후보가 무효다.
 5. 후보마다: navmesh 투영(찾은 점이 탐색 상자 안이어야 한다) → 바닥 trace(반지름 1cm 구를 상자 위에서 아래로) → 그 자리의 캡슐 겹침 → 자리까지 가는 길의 캡슐 겹침.
+   - 겹침 셋(자리, 입구, 길)은 모두 `transitionTrace` 값을 쓴다. 바닥만 `groundTrace`다.
+   - 길은 입구의 `checkTransitionTrajectory`가 켜졌을 때만 본다. 투영과 바닥 보정을 하기 전의 입구 위치에서 시작한다.
+   - 자리 위치 후보(2)는 바닥을 trace하고 길은 보지 않는다.
 6. 나갈 때는 방향을 180° 돌린다. `keepUpright`면 yaw만 남긴다.
 
 겹침은 막는 것만 본다(`OverlapBlocking`). Smart Object 주인 Actor와 사용자 Actor는 뺀다.
@@ -73,5 +77,5 @@ nav agent 값은 Ai 모듈의 `EqsNavAgentOf`를 공개 함수로 올려 같이 
 - 정렬: 우선순위가 거리보다 먼저다. 같은 우선순위·거리는 적힌 순서다.
 - 확인마다 하나씩 막힌 장면: navmesh 밖, 바닥 없음, 입구에 상자, 길 가운데 벽, 자리에 상자. 확인을 끄면 통과한다.
 - 주인 Actor와 사용자 Actor의 충돌은 막지 않는다.
-- 준비 실패의 오류 종류. filter를 고르는 순서 셋.
+- 준비 실패의 오류 종류. 캡슐: `useNavigationCapsuleSize` 둘 × 요청 유무 둘. `ignoredActor`. filter를 고르는 순서 셋.
 - 기울어진 객체, 크기 2배 객체의 입구 위치(고정 값과 견준다).

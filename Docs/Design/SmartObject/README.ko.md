@@ -1,12 +1,12 @@
 # Rocks Smart Object 상세 설계
 
-기준일: 2026-12-23, 개정 1(첫 설계).
+기준일: 2026-12-23, 개정 2(독립 검토 반영).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR47(Smart Object)의 상세 설계다. CR47은 묶음 CM26(StateTree·Smart Object 컴포넌트)의 선행이다. 예: 벤치에 "앉기" 자리 셋을 두면, AI가 빈자리를 찾아 예약하고, 자리로 걸어가 앉는 StateTree를 돌리고, 끝나면 자리를 비운다.
 
 근거 문서:
 
-- [전체 구현 계획](../EngineImplementationPlan.ko.md) 24.2절("SmartObject는 interaction definition·slot·예약 token·접근 경로·중단 사유를 정의한다. slot owner가 unload되면 예약·AI task를 취소한다").
+- [전체 구현 계획](../EngineImplementationPlan.ko.md) 24.3절("SmartObject는 interaction definition·slot·예약 token·접근 경로·중단 사유를 정의한다. slot owner가 unload되면 예약·AI task를 취소한다").
 - [StateTree](../StateTree/README.ko.md) 12장(World 접근·스키마·AI task), [AI 런타임](../AiRuntime/README.ko.md) 7장(AI task)·11–13장(EQS).
 - [태그 사전](../TagDictionary.ko.md) 8절(태그 질의), [공간 색인](../SpatialIndex.ko.md).
 - UE 5.8 원본(로컬 클론). 경로 약어: `WC/` = `Engine/Plugins/Runtime/WorldConditions/Source/WorldConditions/`, `SOM/` = `Engine/Plugins/Runtime/SmartObjects/Source/SmartObjectsModule/`, `GI/` = `Engine/Plugins/Runtime/GameplayInteractions/Source/GameplayInteractionsModule/`, `GBS/` = `Engine/Plugins/Runtime/GameplayBehaviorSmartObjects/Source/GameplayBehaviorSmartObjectsModule/`.

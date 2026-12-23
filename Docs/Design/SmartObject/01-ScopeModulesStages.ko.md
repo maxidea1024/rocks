@@ -21,6 +21,9 @@
 | Mass 사용자(`FSmartObjectMassHandle` 등) | 군중 기반 CR52를 기다린다 |
 | 그리기 컴포넌트 넷과 gameplay debugger | CR23(디버그 그리기)을 기다린다 |
 | 에디터 정의 편집기 | Strata 몫이다. 편집에 쓸 데이터와 검사는 이 묶음이 준다 |
+| 네트워크 복제 | 네트워킹 단계 몫이다. subsystem은 서버와 싱글 플레이에만 있고, 클라이언트 World에는 만들지 않는다(UE와 같다). 정의 참조와 handle의 복제는 그때 더한다 |
+| 비운 Actor를 다시 만들기(`ETrySpawnActorIfDehydrated`·`FSmartObjectActorOwnerData`) | Mass 군중의 기능이라 CR52를 기다린다 |
+| 디버그 콘솔 명령과 시험용 Actor(`ASmartObjectTestingActor`) | 디버그 그리기와 함께 CR23 뒤에 한다 |
 | montage 재생·contextual animation 노드 | 애니메이션 기반(CR42)을 기다린다 |
 
 ### 1.3 모듈
@@ -28,8 +31,10 @@
 | 모듈(`Engine/Source/Runtime/`) | 하는 일 | 의존 |
 |---|---|---|
 | `WorldConditions` | 조건 식(UE `WorldConditions`) | ObjectRuntime |
-| `SmartObjects` | 정의·subsystem·컴포넌트·입구·EQS(UE `SmartObjectsModule`) | WorldConditions, World, Tags, Gameplay, Ai, SpatialIndex, AssetRuntime, EngineAssets |
-| `GameplayInteractions` | StateTree로 상호작용하기(UE `GameplayInteractionsModule`과 `GameplayBehaviorSmartObjectsModule`의 task) | SmartObjects, StateTree, GameplayStateTree, Ai |
+| `SmartObjects` | 정의·subsystem·컴포넌트·입구·EQS(UE `SmartObjectsModule`) | WorldConditions, World, Tags, Gameplay, Ai, SpatialIndex, AssetRuntime, EngineAssets. SMO8에서 PropertyBinding과 WorldStreaming이 더해진다 |
+| `GameplayInteractions` | StateTree로 상호작용하기(UE `GameplayInteractionsModule`과 `GameplayBehaviorSmartObjectsModule`의 task), 스크립트 함수와 스크립트 조건(7.2절) | SmartObjects, StateTree, GameplayStateTree, Ai, ScriptRuntime |
+
+스크립트 묶음은 `GameplayInteractions`에 둔다. `UseSmartObject`가 이 모듈의 AI task를 쓰므로 `SmartObjects`에 두면 순환이 된다. `WorldConditions`도 스크립트를 모른다.
 
 `WorldConditions`는 World를 모른다. World·subsystem은 쓰는 쪽이 서비스로 준다(2.4절). StateTree의 객체 접근과 같은 길이다.
 
@@ -85,11 +90,14 @@
 | SMOD5 | 조건 활성화가 실패하면 식은 거짓이고 다음 평가 때 다시 시도한다 | UE는 실패한 상태를 비워 조건 수가 0이 되고, 그 뒤로 조건이 없는 것처럼 통과한다 |
 | SMOD6 | 공간 색인은 `SpatialIndex`의 `LooseOctree`를 쓴다. UE의 선택 가능한 분할 클래스는 두지 않는다 | 이미 있는 모듈이다. 색인을 바꿔 끼울 요구가 없다 |
 | SMOD7 | 찾은 결과의 순서는 등록 순서, 그다음 자리 번호다. 하나만 찾기는 첫 결과다 | UE는 격자 순서이고 마지막 것을 준다. 실행마다 같은 결과가 나와야 한다 |
-| SMOD8 | 끄는 까닭 태그의 테이블은 World마다 둔다. 16개를 넘으면 오류다 | UE는 전역 테이블이고 넘치면 멈춘다 |
-| SMOD9 | AI task는 자리에 입구가 있으면 입구로 간다. 없으면 자리로 간다 | UE는 자리 위치로만 가서, 입구는 노드가 따로 찾아야 한다. EIP 24.2절이 접근 경로를 정의에 넣으라고 한다 |
+| SMOD8 | 끄는 까닭 태그의 테이블은 World마다 둔다. 16개를 넘으면 오류다 | UE는 전역 테이블이다. 17번째 까닭은 mask가 0이 되어 조용히 무시되고 18번째에서 멈춘다 |
+| SMOD9 | AI task는 자리에 입구가 있으면 입구로 간다. 없으면 자리로 간다 | UE는 자리 위치로만 가서, 입구는 노드가 따로 찾아야 한다. EIP 24.3절이 접근 경로를 정의에 넣으라고 한다 |
+| SMOD10 | 모음 객체의 레벨이 언로드되면 점유한 자리는 중단하고 예약만 한 자리는 남긴다 | EIP 24.3절은 언로드 때 예약을 취소하라고 한다. 모음은 언로드된 객체를 미리 예약하려고 두는 것이라 예약만 예외로 한다. 상대 Actor가 없는 상호작용은 이어 갈 수 없다 |
+| SMOD11 | 자리는 struct가 아니라 정의의 하위 객체다 | 자리마다 조건과 행동의 참조 배열이 있다. Rocks 리플렉션은 참조 배열을 든 struct의 배열을 받지 않는다(RMC2304) |
 
 ### 1.7 개정 이력
 
 | 개정 | 내용 |
 |---|---|
 | 1 | 첫 설계(2026-12-23) |
+| 2 | 독립 검토와 SMO1 구현 준비를 반영했다(2026-12-23). 조건의 연산·깊이·뒤집기를 조건 객체로 옮김(2.1절), 문맥 layout(2.2절), 평가 중 무효화(2.6절). 자리는 하위 객체(3.2절, SMOD11). 없애기·중단·점유의 순서와 되부르기 규칙(4.3–4.8절), World 시작과 끝(4.2절), 묶음이 바뀔 때의 조건(4.10절), 캡슐 규칙(5.4절), AI task가 끝나는 순서(6.3절), 노드 규칙(6.5절), 언로드·파괴·World 끝의 구분(7.4절, SMOD10), 스크립트 모듈(1.3절) |

@@ -14,7 +14,7 @@ UE 5.8 원본: `SOM/Public/SmartObjectDefinition.h`, `SOM/Private/SmartObjectDef
 
 | 필드 | 뜻 |
 |---|---|
-| `slots` | 자리 목록(3.2절) |
+| `slots`(`ObjectRefArray<SmartObjectSlotDefinition>`) | 자리 목록(3.2절) |
 | `defaultBehaviors` | 자리에 행동이 없을 때 쓰는 행동 정의 목록 |
 | `preconditions`(`WorldConditionQuery`) | 객체 전체의 선택 조건 |
 | `userTagFilter`(`TagQuery`) | 사용자 태그가 맞아야 할 질의. 비면 누구나 |
@@ -24,25 +24,23 @@ UE 5.8 원본: `SOM/Public/SmartObjectDefinition.h`, `SOM/Private/SmartObjectDef
 | `worldConditionSchema`(`SmartObjectConditionSchema`) | 조건 식의 스키마 클래스 |
 | `definitionData` | 객체 단위 자유 값 `InstancedStruct<>` 목록 |
 
-설정값은 `SmartObjectSettings`(DeveloperSettings)의 `defaultUserTagsFilteringPolicy`(Override)·`defaultActivityTagsMergingPolicy`(Override)다. 새 에셋을 만드는 쪽이 채운다. 클래스 기본값은 UE 설정의 기본과 같은 Override 둘이다.
+설정값은 `SmartObjectSettings`(DeveloperSettings)의 `defaultUserTagsFilteringPolicy`(Override)·`defaultActivityTagsMergingPolicy`(Override)다. 새 에셋을 만드는 쪽이 채운다. `defaultWorldConditionSchema`(기본 `SmartObjectConditionSchema`)도 같다. 클래스 기본값은 UE 설정의 기본과 같은 Override 둘이다.
 
 ### 3.2 자리
 
-`SmartObjectSlotDefinition`(ROCKS_STRUCT):
+`SmartObjectSlotDefinition`(`ROCKS_CLASS`, 정의의 하위 객체 — SMOD11):
 
 | 필드 | 뜻 |
 |---|---|
 | `id`(Guid) | 에셋 안에서 겹치지 않는 id. 자리 연결과 매개변수가 가리킨다 |
 | `name`(에디터 전용) | 편집기 표시 이름 |
-| `offset`(`Vec3f`)·`rotation`(`Rotatorf`) | 객체 기준 위치와 방향 |
+| `offset`(`Vec3d`)·`rotation`(`Rotator`) | 객체 기준 위치와 방향 |
 | `enabled`(참) | 시작할 때 켜져 있는지 |
 | `userTagFilter`·`activityTags` | 자리 단위. 객체 값과 3.4절 규칙으로 합친다 |
 | `runtimeTags`(`TagSet`) | 실행 상태의 자리 태그 시작값 |
 | `selectionConditions`(`WorldConditionQuery`) | 자리의 선택 조건 |
 | `behaviors` | 행동 정의 목록 |
 | `definitionData` | 자리 단위 값. 입구·연결·사용자 충돌(5.1절)과 게임이 만든 struct |
-
-`offset`·`rotation`의 형식이 리플렉션에 없으면 `Vec3d`·`Rotator`로 둔다. 저장 크기보다 새 형식을 만들지 않는 것이 낫다.
 
 ### 3.3 행동 정의
 
@@ -59,15 +57,15 @@ UE 5.8 원본: `SOM/Public/SmartObjectDefinition.h`, `SOM/Private/SmartObjectDef
 
 `BuildSmartObjectTemplate(ObjectRegistry&, access, ObjectHandle definition, const TagDictionary&, Allocator&)` → `Result<SharedPtr<const SmartObjectTemplate>>`. 레벨의 객체들은 에셋 하나의 사본 하나를 같이 쓴다. 컴포넌트 에셋 로드의 공유 값(EngineRuntime 33장)으로 둔다.
 
-사본이 가지는 것: 자리마다 위치·방향·켜짐, 합친 활동 태그(`TagIdSet`), 사용자 질의 하나 또는 둘, 시작 태그, 조건 template, 행동 목록(클래스 lease와 실행 객체), 정의 값 사본, 그리고 경계 상자다. 활동 태그와 질의는 만들 때 미리 합친다. UE는 찾을 때마다 합친다.
+사본이 가지는 것: 자리마다 위치·방향·켜짐, 합친 활동 태그와 자리 자신의 활동 태그(`TagIdSet` — 자리 것은 6.5절 `FindSlotTask`가 본다), 사용자 질의 하나 또는 둘, 시작 태그, 조건 template, 행동 목록(클래스 lease와 실행 객체), 정의 값 사본, 그리고 경계 상자다. 활동 태그와 질의는 만들 때 미리 합친다. UE는 찾을 때마다 합친다.
 
-경계 상자는 자리마다 위치 ± `SmartObjectSlotExtent`((40, 40, 90)cm — UE `DefaultSlotSize`)를 모두 담는 상자다.
+경계 상자는 자리마다 위치 ± `SmartObjectSlotExtent`((40, 40, 90)cm — UE `DefaultSlotSize`)와 객체 원점을 모두 담는 상자다. 원점을 넣는 까닭은 찾기가 원점으로 거르기 때문이다(4.7절). UE는 자리만 담아서, 자리가 원점에서 멀면 원점이 상자 안이어도 찾지 못한다.
 
 ### 3.6 검사
 
 만들기 Error(`InvalidArgument`)이고, 로그는 `Smart Object ({Asset})`로 시작한다. 한 번에 모두 알린다.
 
-- 자리가 없다.
+- 자리가 없다. 자리 목록에 빈 참조가 있거나 같은 자리가 두 번 있다.
 - 행동 목록에 빈 참조가 있다.
 - 기본 행동이 없는데 행동이 없는 자리가 있다.
 - 자리 id가 비었거나 겹친다. 자리 연결(5.1절)이 없는 id를 가리킨다.
