@@ -1,6 +1,7 @@
 #include "../Charts/PowerOfTen.h"
 #include "../Editing/EditPaint.h"
 #include "../Editing/LabelPool.h"
+#include "../Time/TimePaint.h"
 #include "CurveCommandBinding.h"
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
@@ -270,6 +271,10 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
 
     for (usize i = 0; painted && i < tracks_.Size(); ++i) {
         painted = PaintKeys(list, *tracks_[i], layer);
+    }
+
+    if (painted && timeScale_) {
+        painted = PaintOutsidePlayRange(list, geometry, *timeScale_, layer);
     }
 
     if (!painted || gesture_ != Gesture::Marquee) {

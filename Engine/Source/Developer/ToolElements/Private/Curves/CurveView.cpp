@@ -498,6 +498,8 @@ void CurveView::OnTimeScaleChanged(TimeScaleChange change) noexcept {
         currentTime_ = timeScale_->CurrentTime();
         break;
     case TimeScaleChange::PlayRange:
+        InvalidatePaint();
+        break;
     case TimeScaleChange::SelectionRange:
         break;
     }
