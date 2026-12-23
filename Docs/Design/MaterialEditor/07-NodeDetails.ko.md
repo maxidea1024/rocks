@@ -1,0 +1,66 @@
+# 머티리얼 에디터 — 7. 노드 속성(ME2 상세 설계)
+
+[목차](README.ko.md)
+
+## 7. 노드 속성
+
+그래프에서 고른 노드의 속성을 Details 탭에서 보고 고친다(MED6). 상수 값, 텍스처, 파라미터 이름이 모두 여기서 바뀐다.
+
+상태: 개정 1(2026-12-23 — 설계).
+
+### 7.1 확인한 사실
+
+| 사실 | 근거 |
+|---|---|
+| UE는 고른 식 객체를 모두 Details에 넘긴다. 선택이 없거나 결과 노드면 머티리얼이다 | `MaterialEditor.cpp` `OnSelectedNodesChanged` |
+| Details 탭이 뒤에 있으면 눈길만 끈다(`DrawAttention`) — 앞으로 오고 반짝이지만 키보드 초점은 그래프에 남는다 | `MaterialEditor.cpp` 8891행 `FocusDetailsPanel` |
+| 이름 줄은 숨긴다(`HideNameArea`) | `MaterialEditor.cpp` 1685행 |
+| `Desc`를 고치면 그래프 노드 말풍선 글이 같이 바뀐다 | `MaterialExpressions.cpp` 1712행 |
+| Rocks 노드 속성은 struct Record 바이트다(`GraphNode::properties`). struct에는 이미 `Edit`·분류·편집 조건이 있다 | `MaterialSchema/Nodes/**/*Properties.h` |
+| Record와 struct 값은 `SaveStructRecord`·`LoadStructRecord`가 서로 바꾼다 | `ObjectSerialization/StructRecord.h` |
+| Inspector는 `FlattenStruct`인 `InstancedStruct`의 멤버를 자기 분류에 보인다. 대상마다 담긴 형이 다르면 그 행이 없다 | `InspectorInstanced_FlattenRows` 시험, 설정 화면(Strata 31장 STD129) |
+
+### 7.2 결정
+
+- **MED19 대리 객체로 보인다.** 개정 2가 적은 "Inspector struct 값 대상"은 만들지 않는다. 노드마다 대리 객체 `GraphNodeObject` 하나를 두고 Inspector에는 보통 객체로 넘긴다. 설정 화면이 STD129에서 같은 까닭으로 고른 길이다: Inspector의 읽기·쓰기·끌기·묶음 편집이 한 벌로 남는다.
+- **MED20 대리 객체의 필드는 둘이다.** `properties`(InstancedStruct, `FlattenStruct`)와 `description`(String — `NodeLayout::bubble`)이다. 섞인 선택의 규칙이 여기서 저절로 나온다: 형이 같으면 그 속성이 모두 보이고, 다르면 `description`만 남는다. 속성이 없는 노드(Multiply 등)도 `description`은 보인다.
+- **MED21 undo는 에셋 기록 하나다.** 대리 문서의 편집 기록은 쓰지 않는다. 대리 값이 확정될 때마다 바뀐 노드를 모아 그래프 명령 하나로 보내고, 되돌리기는 에셋 문서가 한다. 여러 노드를 한 번에 고쳐도 undo 하나다.
+- **MED22 끄는 동안 노드가 따라 바뀐다.** 숫자를 끌면 그래프 명령의 bracket(`BeginInteraction`…`CommitInteraction`)으로 바로 반영하고, 놓을 때 undo 하나가 남는다. Esc로 끌기를 취소하면 bracket도 취소한다.
+- **MED23 되돌리기 화살표의 기준은 새 노드의 값이다.** `WriteNewNodeProperties`(식별자 없이)가 쓴 값과 견준다. 새로 만든 노드에는 화살표가 없다. 클래스 기본값과 견주면 `properties`가 비어 있어 모든 행에 화살표가 생긴다.
+- **MED24 에셋 참조는 에셋 칸 하나다.** `MaterialAssetReference`는 멤버 둘(에셋, 기대 형)인 struct라 그대로 두면 펼쳐야 고를 수 있다. 다른 에셋 칸과 같은 칸(썸네일·선택기·끌어 놓기)으로 보이고, 노드 정의가 선언한 역할(`MaterialAssetReferenceRole`)에 맞는 에셋만 고르게 한다. 머티리얼 에셋 자신의 `MaterialAssetReference` 필드도 같은 칸을 쓴다.
+- **MED25 쓰지 못하면 값을 되돌리고 알린다.** 그래프 명령이 거절하면(읽기 전용, 다른 끌기 중, 바이트 상한) 대리 값을 문서의 값으로 다시 읽고 Error 로그와 셸 알림을 낸다. 화면에만 바뀐 값이 남지 않는다.
+
+### 7.3 구조
+
+1. **`GraphNodeObject`**(EditorBackend, 리플렉션 클래스). MED20의 필드 둘이다. 저장하지 않는다.
+2. **`GraphNodeDocument`**(EditorBackend, `EditDocument` 파생). 자기 `ObjectRegistry` 위의 문서다. 형 등록부와 Name pool은 에셋 Registry의 것을 쓴다(값 안의 Name이 같은 pool이어야 Record가 맞는다). 읽기 전용은 그래프의 에셋 문서를 따른다. 노드 값 통째 바꾸기(담긴 형 바꾸기)는 `PermissionDenied`다.
+3. **`GraphNodeEditing`**(EditorBackend). 문서·`EditDocuments`·`EditCommands`를 갖고 그래프 세션과 잇는다. 머티리얼을 모르므로 다른 그래프 편집기(Plume, StateTree)도 쓴다.
+   - `Show(graph, nodes)`: 노드마다 대리 객체를 만든다. 같은 노드 목록이면 아무것도 하지 않는다. 대리 객체는 다음 `Show`까지 산다.
+   - `Targets()`: 문서, 명령, 대리 객체(선택 순서)다.
+   - 노드마다 마지막으로 맞춘 바이트를 기억한다. 확정 통지에서 대리 값을 Record로 쓰고 그 바이트와 다를 때만 명령에 넣는다.
+   - 그래프 통지(`OnGraphEdited`)가 보이는 노드를 바꿨고 바이트가 기억한 것과 다르면 대리 값을 다시 읽는다. 자기가 쓴 변경은 바이트가 같으므로 다시 읽지 않는다.
+   - 기록부 통지 중에는 대리 기록을 비울 수 없다(Busy). 미룬 일이 있으면 `SetOnPending`으로 알리고, 창이 다음 프레임에 `Flush`를 부른다.
+   - 세션이 닫히면 대리 객체를 비우고 닫힌 상태가 된다.
+   - `Differs`·`Reset`: MED23의 기준과 견주고 되돌린다. 단위는 Record 필드다(중첩 struct는 안쪽 필드까지 내려간다). 되돌리기는 기준 Record의 필드를 옮긴 바이트로 그래프 명령 하나를 보낸다.
+4. **Inspector 대상의 기준.** `InspectorTargets`에 `defaults`(`InspectorDefaultsProvider`)를 더한다. 있으면 보기의 기준 대신 쓴다. 한 보기가 머티리얼(클래스 기본값)과 노드(MED23)를 오가기 때문이다.
+5. **세부 내용의 대상 바꾸기.** 셸 세부 공장이 주는 `AssetDetailsContent`에 `retarget`(`Delegate<Result<void>(const AssetDetailsTargets&)>`)을 더한다. `AssetDetailsTargets`는 문서·명령·객체 목록·기준이다. 비우면 처음 대상(에셋)으로 돌아간다.
+6. **머티리얼 창.** 캔버스의 선택 통지마다:
+   - 선택이 없거나, 결과 노드가 들어 있거나, 읽지 못하면 머티리얼 객체를 보인다.
+   - 그 밖은 고른 노드를 보인다.
+   - Details 탭이 앞에 없으면 `ActivateTab` 뒤 `FlashTab`이다. 닫혀 있으면 열지 않는다. 초점은 옮기지 않는다.
+   - 몸짓(테두리 고르기) 중에는 바꾸지 않고 끝날 때 한 번 바꾼다. 캔버스가 확정된 선택만 알리므로 따로 막지 않는다.
+
+### 7.4 분류 순서
+
+노드 속성 분류가 앞, `description`이 든 분류가 뒤다. UE에서는 `Desc`가 "Material Expression" 분류에 있다. Rocks는 공용 객체라 분류 이름이 "Node"다. 표시 이름은 "Description"이다.
+
+### 7.5 하위 단계
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| ME2a | `GraphNodeObject`·`GraphNodeDocument`·`GraphNodeEditing`(보이기, 확정 쓰기, 다시 읽기, 거절 때 되돌리기) | 화면 없는 시험: 값 하나 → 명령 하나·undo 하나, 여러 노드 → undo 하나, undo 뒤 대리 값, 거절 뒤 대리 값 |
+| ME2b | `InspectorTargets::defaults`, `retarget`, 머티리얼 창 고르기 규칙, 기준값·되돌리기 | 창 시험과 self-test: Constant3을 고르고 Details에서 색을 바꾸면 문서와 노드가 바뀌고 undo 하나로 돌아간다. 섞인 선택은 Description만 |
+| ME2c | 에셋 참조 칸(MED24) | Texture Sample의 텍스처를 고르기·끌어 놓기, 다른 형 거절 |
+| ME2d | 끄는 동안 반영(MED22) | 끄는 동안 노드 표시가 바뀌고 놓으면 undo 하나, 취소하면 그대로 |
+
+주석 상자 속성은 NG6b, 파라미터 묶음(`group`) 후보 목록은 ME7이다.

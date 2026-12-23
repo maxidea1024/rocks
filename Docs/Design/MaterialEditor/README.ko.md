@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-23, 개정 25. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-23, 개정 28. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -18,6 +18,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
 | [05-ME1Details](05-ME1Details/README.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 | [06-Preview](06-Preview.ko.md) | 3D 미리보기: 도형과 고른 메시, 처음 도형, 안내 글, 툴바 묶음, 설정 |
+| [07-NodeDetails](07-NodeDetails.ko.md) | 노드 속성(ME2): 대리 객체, undo, 기준값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 |
 
 ## 요약
 
@@ -69,3 +70,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 25 | 2026-12-23 | 편집기 등록 하나를 여러 타입이 나눠 쓴다(5.7절 세부 2 — 텍스처 편집기): `RegisterAssetEditor(Span<const TypeId>, …)`, 등록이 빠질 때 알림은 등록마다 한 번이고 타입 목록을 받는다 |
 | 26 | 2026-12-23 | 6장 미리보기(AP5 — Strata 48.8절): 쿠킹한 에셋을 그대로 그림, 도형은 사용자 설정, 처음 도형은 `preview.mesh`, 그릴 수 없으면 까닭 글, 도형 콤보 |
 | 27 | 2026-12-23 | 5.4절: 저장하지 않고 쓰는 쪽이 부르는 `AssetEditing::PrepareWrite`(앞검사와 hook — Strata 50장 개정 3) |
+| 28 | 2026-12-23 | 7장 노드 속성(ME2 세부) — Inspector struct 값 대상 대신 대리 객체(MED19, Strata STD129와 같은 길), 기준값은 새 노드의 값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 ME2a–ME2d. MED6·4장 ME2 줄을 맞춤 |

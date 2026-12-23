@@ -10,7 +10,7 @@
 |---|---|---|---|
 | ME0 | 그래프 화면 시각 정돈(3장 — MEG1–MEG8, 3.3절 새 필드·그리기·배치·노드 hover, 3.4절 NodeGraph 결정 개정) | — | GraphView 시험 통과(기대값을 상수에서 계산), 갤러리 캡처를 레퍼런스와 나란히 직접 확인 |
 | ME1 | 편집기 틀: `EditorMaterial` 모듈과 종류 등록(MED1), 공개 에셋 편집기 host(MED1a), GraphEditing 소유(MED1b), 창(MED2)·창 메뉴 막대(MED2a), 독 영역 기본 배치와 탭 줄 숨김(MED3 — 이 단계의 탭은 Viewport·Details·Graph), 창 상태 표시줄(4.4절), 툴바(Save·Browse·Home·Auto Arrange·연결선 모양), Graph 탭(MED5), Details(머티리얼 에셋 객체), Viewport 막힘 글(MED10), 저장과 참조 맞춤(MED11 — `AssetEditing` 저장 전 hook 표), 열기 실패(MED12), 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트(편집기 전용 콘텐츠 — 게임 쿠킹 제외) | — (ME0과 나란히 할 수 있다) | Asset Browser에서 머티리얼을 두 번 누르거나 Edit 메뉴로 열면 이 창이 열린다. 새로 만들기로 결과 노드 하나짜리 머티리얼이 생긴다. `/Game`에서 그래프를 고치고 Save → 창 닫기 → 다시 열기에서 같다. undo 하나. Window 메뉴로 닫은 탭을 다시 연다. 2.2절 시험. 캡처 직접 확인 |
-| ME2 | Inspector struct 값 대상(타입 + 바이트 + 고침 대리자), Details 고르기 규칙(MED6 — 노드·같은 종류 여럿·섞인 여럿·결과 노드, 고를 때 Details 앞으로)과 노드 속성 고치기(`SetNodeProperties` 명령 하나) | ME1 | Details에서 상수 값을 바꾸면 노드 핀 표시·문서가 바뀌고 undo 하나로 돌아간다. 섞인 선택은 Desc만 보인다 |
+| ME2 | 노드 대리 객체(7장 — ME2a–ME2d), Details 고르기 규칙(MED6 — 노드·같은 종류 여럿·섞인 여럿·결과 노드, 고를 때 Details 앞으로)과 노드 속성 고치기(`SetNodeProperties` 명령 하나) | ME1 | Details에서 상수 값을 바꾸면 노드 핀 표시·문서가 바뀌고 undo 하나로 돌아간다. 섞인 선택은 Desc만 보인다 |
 | NG6b | 주석(NodeGraph 11.4.9절) — C 키·크기 조절·묶음 이동·이름 바꾸기, Details에서 주석 속성 | ME2 | NodeGraph NG6b 시험, 머티리얼 창에서 주석 만들기·색 바꾸기 캡처 |
 | ME3 | 옆줄 탭(UE `SSidebar` — UiToolkit·DockManager에 먼저 더함), Palette 옆줄 탭(MED7 — 분류 콤보, NodeGraph NG6e를 여기서 한다), 새 노드 초기 배열 원소(MaterialSystem E15), 키 눌러 노드 만들기(1.4절), Paste Here | NG6b | 분류·검색·끌어 놓기·키 누름으로 노드가 생기고 undo 하나. Custom·Operator·Switch 노드의 첫 배열 원소가 UE와 같다 |
 | ME4 | Find Results 탭과 Search(Ctrl+F — MED9), 숫자 키 보기 북마크(NodeGraph NG6d 북마크·찾기를 여기서 한다) | ME3 | 제목·주석·값 검색, 결과를 고르면 그 노드로 건너뜀, 북마크 저장·건너뛰기 |
@@ -36,7 +36,7 @@
   - `AssetEditing::Save` 타입별 저장 전 hook 표(MED11)
   - 에셋 편집기 창 상태 표시줄(4.4절)
   - `/Engine` 시험 머티리얼 콘텐츠 쿠킹
-- **ME2 선행:** Inspector struct 값 대상이다.
+- **ME2 선행:** 없다. Inspector struct 값 대상 대신 대리 객체를 쓴다(7장 MED19).
 - **ME3 선행:** 옆줄 탭(sidebar)과 MaterialSystem E15다.
 - **MS5**(CompileCoordinator·PreviewSession)는 MaterialSystem 단계다. ME5 착수 때 MS5 세부를 MaterialSystem 문서에 먼저 쓴다.
 - **Strata ST9b**(`EditorViewport` — 장면 그리기)는 렌더 세션 몫이다(SP-RN1·SP-RN3).
