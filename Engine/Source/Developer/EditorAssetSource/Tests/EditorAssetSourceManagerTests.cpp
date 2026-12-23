@@ -221,6 +221,27 @@ struct ManagerSourceRig {
         return !IsLoaded(id);
     }
 
+    // 지난 판이 모두 내려갈 때까지 Pump한다(놓은 간선은 Pump마다 한 층씩 반영된다).
+    bool DrainSuperseded() noexcept {
+        for (uint32 round = 0; round < DriveRounds; ++round) {
+            const AssetManagerSnapshot snapshot = Snapshot();
+            uint32 superseded = 0;
+            for (const AssetManagerUnitInfo& unit : snapshot.units) {
+                superseded += unit.supersededCount;
+            }
+
+            if (superseded == 0) {
+                return true;
+            }
+
+            if (!manager->Pump()) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     bool IsLoaded(uint64 id) noexcept {
         return manager->Loader().FindPackage(FixedId(id)).IsOk();
     }
@@ -425,14 +446,8 @@ TEST(EditorAssetSource_ManagerRefreshLoadsSavedVersion) {
     first.Value() = AssetLease();
     second.leases.Clear();
     REQUIRE(rig.manager->Pump());
-    REQUIRE(rig.manager->Pump());
+    CHECK(rig.DrainSuperseded());
     CHECK(rig.IsLoaded(VillainId) && rig.IsLoaded(BaseId));
-    uint32 superseded = 0;
-    for (const AssetManagerUnitInfo& unit : rig.Snapshot().units) {
-        superseded += unit.supersededCount;
-    }
-
-    CHECK(superseded == 0);
 }
 
 // 지난 판이 상주하는 동안 listener는 그 항목을 계속 보유로 센다(셰이더 묶음 구독자가 아직 그리는 옛
