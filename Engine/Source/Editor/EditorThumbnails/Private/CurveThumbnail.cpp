@@ -27,10 +27,13 @@ constexpr usize CurveImageChannels = 4;
 constexpr double CurveMargin = 0.1;
 // 타일로 줄여도 선이 흐려지지 않는 두께(픽셀)다. UE는 1.5다.
 constexpr double CurveLineThickness = 3.0;
+// 값 범위(0–1) 밖으로 나간 선을 자르는 높이다. 둘 다 그림 밖이다.
+constexpr double CurveLowestHeight = -1.0;
+constexpr double CurveHighestHeight = 2.0;
 constexpr Color CurveBackground{0, 0, 0};
 constexpr Color CurveSingleColor{180, 180, 180};
-// X·Y·Z 채널의 색이다(UE CurveThumbnailRenderer의 벡터 커브).
-constexpr Color CurveChannelColors[] = {Color(255, 0, 0), Color(0, 255, 0), Color(51, 51, 255)};
+// X·Y·Z 채널의 색이다(UE CurveThumbnailRenderer의 벡터 커브 — 선형 0.2는 sRGB 124다).
+constexpr Color CurveChannelColors[] = {Color(255, 0, 0), Color(0, 255, 0), Color(124, 124, 255)};
 constexpr usize CurveChannelColorCount = sizeof(CurveChannelColors) / sizeof(CurveChannelColors[0]);
 
 void PutPixel(raster::RasterImage& image, usize at, Color color) noexcept {
@@ -74,19 +77,27 @@ CurvePlot PlotOf(const raster::RasterImage& image) noexcept {
             .bottom = height * (1.0 - CurveMargin)};
 }
 
-// curve의 선을 가로 한 픽셀마다 평가해 line에 더한다.
-void AddCurve(const TangentCurve& curve, Interval<float> time, Interval<float> value,
-              const CurvePlot& plot, ThumbnailLineMask& line) noexcept {
+// curve의 선을 가로 한 픽셀마다 평가해 line에 더한다. 다른 채널의 시간까지 이어지는 외삽은 값
+// 범위를 벗어날 수 있다. 그때는 선이 그림 밖으로 나간다(UE와 같다). 오류: 값이 유한하지 않음
+// InvalidArgument.
+Result<void> AddCurve(const TangentCurve& curve, Interval<float> time, Interval<float> value,
+                      const CurvePlot& plot, ThumbnailLineMask& line) noexcept {
     const double lowest = value.min;
     const double range = static_cast<double>(value.max) - lowest;
     const double duration = static_cast<double>(time.max) - time.min;
+    bool isFinite = true;
     const auto pointAt = [&](double along) noexcept {
         const double at = time.min + duration * along;
+        const float sampled = curve.Evaluate(static_cast<float>(at));
+        if (!math::IsFinite(sampled)) {
+            isFinite = false;
+        }
+
         double y = plot.Middle();
-        if (range > 0.0) {
-            const double sampled = curve.Evaluate(static_cast<float>(at));
-            // 순서 안의 반올림 차이만 자른다(값 범위가 모든 표본을 담는다).
-            const double height = math::Clamp((sampled - lowest) / range, 0.0, 1.0);
+        if (isFinite && range > 0.0) {
+            // 그림 밖으로 충분히 나간 값은 더 멀리 두지 않는다.
+            const double height =
+                math::Clamp((sampled - lowest) / range, CurveLowestHeight, CurveHighestHeight);
             y = plot.bottom - (plot.bottom - plot.top) * height;
         }
 
@@ -101,6 +112,8 @@ void AddCurve(const TangentCurve& curve, Interval<float> time, Interval<float> v
         line.AddSegment(from, to, CurveLineThickness);
         from = to;
     }
+
+    return isFinite ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 class CurveThumbnailJob final : public AssetThumbnailPixelJob {
@@ -193,7 +206,10 @@ Result<void> PaintCurveLines(const CurveAsset& curve, raster::RasterImage& image
             return started;
         }
 
-        AddCurve(one, time.Value(), value.Value(), plot, line);
+        if (auto added = AddCurve(one, time.Value(), value.Value(), plot, line); !added) {
+            return added;
+        }
+
         line.Blend(ChannelColor(channel, channels), image);
     }
 

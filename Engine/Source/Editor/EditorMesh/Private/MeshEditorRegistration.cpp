@@ -44,10 +44,7 @@ constexpr TextLiteral SkeletalMeshEditorDisplayText =
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
 constexpr uint32 MeshEditorLayoutVersion = 1;
-// 메시 썸네일의 카메라 방향(도 — UE 궤도 −11.25·−157.5)과 그리는 법의 판이다(그림이 달라지게
-// 고치면 올린다).
-constexpr double MeshThumbnailPitch = -11.25;
-constexpr double MeshThumbnailYaw = -112.5;
+// 메시 썸네일을 그리는 법의 판이다(그림이 달라지게 고치면 올린다).
 constexpr uint32 MeshThumbnailVersion = 1;
 
 // 종류별 등록 값이다.
@@ -224,10 +221,7 @@ Result<void> MeshEditorRegistration::RegisterThumbnail(const Shell& shell,
             Span<const TypeId>(types),
             {.make =
                  AssetThumbnailMaker::CreateLambda([kind](const AssetThumbnailArgs& args) noexcept {
-                     return MakeMeshThumbnail(args, {.mesh = args.asset,
-                                                     .kind = kind,
-                                                     .pitch = MeshThumbnailPitch,
-                                                     .yaw = MeshThumbnailYaw});
+                     return MakeMeshThumbnail(args, {.mesh = args.asset, .kind = kind});
                  }),
              .version = MeshThumbnailVersion,
              .lease = lease});

@@ -44,6 +44,7 @@ ShellThumbnails::ShellThumbnails(Allocator& allocator, const Sources& sources) n
                 .preview = sources.preview,
                 .assets = AssetThumbnailService::AssetManagerFinder::CreateLambda(
                     [this]() noexcept { return sceneConnection_.Manager(); }),
+                .packages = &sources.packages,
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return CanPaint(); }),
                 .editVersion = AssetThumbnailService::EditVersion::CreateLambda(
@@ -72,6 +73,15 @@ void ShellThumbnails::Start(StringView intermediate) noexcept {
                      "The asset thumbnail folder could not be opened ({Error}); thumbnails are "
                      "made again each time the editor starts",
                      ErrorCodeName(started.Error()));
+    }
+}
+
+void ShellThumbnails::RefreshLevel(AssetId level) noexcept {
+    if (auto refreshed = service_.Refresh(level); !refreshed) {
+        Log::Warning(LogEditorFramework,
+                     "The thumbnail of level {Level} could not be taken ({Error}); the last one "
+                     "stays",
+                     level, ErrorCodeName(refreshed.Error()));
     }
 }
 

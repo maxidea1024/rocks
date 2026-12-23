@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Core/Function.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
@@ -10,11 +11,14 @@
 #include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
+#include <Task/WorkerScheduler.h>
 #include <UiCore/Rendering/UiTexture.h>
 
 namespace rocks {
 
+class AssetIndex;
 class AssetManager;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -50,16 +54,29 @@ public:
 // 없거나 장면 재료가 서지 않음 NotReady, 만들기의 오류.
 using AssetThumbnailStageLender = Delegate<Result<AssetThumbnailStage*>()>;
 
+// 일감의 오래 걸리는 계산을 썸네일 워커에 맡기는 함수다(52.4절 7). 맡긴 함수는 일감보다 오래 살 수
+// 있으므로 일감을 가리키지 않고 필요한 것을 나누어 쥔다(SharedPtr). 일감은 부서질 때 돌려받은
+// 핸들에 취소를 요청하고 기다리지 않는다. 등록한 모듈의 코드는 맡긴 함수가 끝날 때까지 남는다.
+// 오류: 워커 시작의 오류, WorkerScheduler::Submit의 오류, 할당 실패.
+using AssetThumbnailWork = Delegate<Result<WorkerTaskHandle>(Function<void(WorkerTaskContext&)>&&)>;
+
 // 일감의 재료다. preview의 서비스들은 일감보다 오래 산다.
 struct AssetThumbnailArgs {
     Allocator& allocator;
     AssetId asset;
     // 색인이 아는 에셋 타입이다(등록한 타입의 파생일 수 있다).
     TypeId type;
+    // 대신 놓을 에셋이다(AssetThumbnailExtension::findSubject의 답 — 등록하지 않았으면 빈다).
+    AssetId subject{};
     AssetEditorPreviewArgs preview{};
     // 에셋 객체를 로드하는 viewport AssetManager다(없으면 null). 저장하지 않은 변경이 있으면 그
     // 모습을 준다. 일감보다 오래 산다.
     AssetManager* assets = nullptr;
+    // 에셋의 원본을 읽는 편집 패키지다(없으면 null). 잠깐 연 패키지는 같은 호출 안에서 닫는다.
+    // 일감보다 오래 산다.
+    EditorPackageSet* packages = nullptr;
+    // 오래 걸리는 계산을 맡긴다(만드는 함수 안에서 부른다).
+    AssetThumbnailWork work{};
     // 장면으로 그리는 일감이 쓰는 무대다(만드는 함수 안에서 부른다).
     AssetThumbnailStageLender stage{};
     // 그림 긴 변의 최대 픽셀 수다.
@@ -68,6 +85,11 @@ struct AssetThumbnailArgs {
 
 using AssetThumbnailMaker =
     Delegate<Result<UniquePtr<AssetThumbnailJob>>(const AssetThumbnailArgs&)>;
+
+// asset을 보이려고 대신 놓을 에셋을 색인에서 찾는다(애니메이션을 입힐 메시 — 52.4절 14). 빈 id면
+// 놓을 것이 없다는 뜻이고 그림도 없다. 색인이 바뀔 때마다 다시 부르므로 파일을 읽지 않는다.
+using AssetThumbnailSubjectFinder =
+    Delegate<Result<AssetId>(const AssetIndex& index, AssetId asset)>;
 
 // 에셋 타입의 썸네일 등록이다(ShellExtensions::RegisterAssetThumbnail — 52장 STD344). version은
 // 그리는 법의 판이다. 같은 에셋의 그림이 달라지게 고치면 올린다 — 저장된 그림을 새로 만든다.
@@ -81,6 +103,15 @@ using AssetThumbnailMaker =
 //               .lease = context.Lease()});
 struct AssetThumbnailExtension {
     AssetThumbnailMaker make{};
+    // 비워도 된다. 찾은 에셋과 그 의존도 열쇠에 들어간다.
+    AssetThumbnailSubjectFinder findSubject{};
+    // 참이면 대상과, 닿은 에셋 가운데 대상과 같은 타입인 것의 Soft 의존도 열쇠에 넣는다(늦게
+    // 로드하는 메시 필드를 담은 Prefab).
+    bool followsSoftDependencies = false;
+    // 참이면 그림은 찍어 둔 한 장이다(레벨 — 52.4절 16). 에셋 내용이 바뀌어도 그대로 두고,
+    // AssetThumbnailService::Refresh를 부를 때만 새로 만든다. findSubject·followsSoftDependencies는
+    // 쓰지 않는다.
+    bool isSnapshot = false;
     uint32 version = 1;
     ModuleLease lease{};
 };

@@ -46,6 +46,8 @@ public:
         const ShellTryout& tryout;
         const ShellSceneConnection& sceneConnection;
         const ShellUnsavedEdits& unsavedEdits;
+        // 원본을 읽는 일감이 쓰는 편집 패키지다.
+        EditorPackageSet& packages;
     };
 
     ShellThumbnails(Allocator& allocator, const Sources& sources) noexcept;
@@ -66,6 +68,10 @@ public:
     void Tick(double now) noexcept {
         service_.Tick(now);
     }
+
+    // level의 그림을 지금 viewport의 모습으로 새로 찍는다(52.4절 16). 실패하면 Warning을 남기고
+    // 앞의 그림이 남는다.
+    void RefreshLevel(AssetId level) noexcept;
 
     // 읽거나 만들 것이 남았는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept {

@@ -125,6 +125,11 @@ public:
         thumbnails_ = thumbnails;
     }
 
+    // 건 썸네일 서비스다(없으면 null).
+    AssetThumbnailService* Thumbnails() const noexcept {
+        return thumbnails_;
+    }
+
     // OS 창 공장을 바꾼다(Attach 전 — 비우면 platform::Window::Create).
     void SetWindowMaker(WindowMaker&& maker) noexcept {
         makeWindow_ = Move(maker);

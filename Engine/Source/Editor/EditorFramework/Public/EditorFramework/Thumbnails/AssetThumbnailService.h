@@ -7,6 +7,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Function.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
@@ -14,12 +15,14 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <Task/WorkerScheduler.h>
 #include <UiCore/Rendering/UiTexture.h>
 
 namespace rocks {
 
 class AssetIndex;
 class AssetManager;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -97,8 +100,8 @@ public:
     // 지금의 viewport AssetManager를 찾는다(아직 서지 않았으면 null).
     using AssetManagerFinder = Delegate<AssetManager*()>;
 
-    // canPaint는 비워도 된다(막지 않음). assets도 비워도 된다(에셋을 로드하는 일감은 실패한다).
-    // editVersion·editRevision은 함께 비워도 된다(편집본 없음). 나머지는 있어야 한다.
+    // canPaint는 비워도 된다(막지 않음). assets·packages도 비워도 된다(그것을 쓰는 일감은
+    // 실패한다). editVersion·editRevision은 함께 비워도 된다(편집본 없음). 나머지는 있어야 한다.
     struct Sources {
         const AssetIndex& index;
         const AssetKindRegistry& kinds;
@@ -109,6 +112,8 @@ public:
         TargetRelease releaseTarget{};
         AssetEditorPreviewArgs preview{};
         AssetManagerFinder assets{};
+        // 원본을 읽는 일감이 쓰는 편집 패키지다.
+        EditorPackageSet* packages = nullptr;
         PaintGate canPaint{};
         EditVersion editVersion{};
         EditRevision editRevision{};
@@ -124,6 +129,11 @@ public:
     // 바뀐 Tick의 끝에 한 번 부른다(그 안에서 요청하거나 토큰을 놓지 않는다). 오류: 빈 id
     // InvalidArgument, 할당 실패.
     Result<AssetThumbnailToken> Request(AssetId asset, ChangeHandler&& onChanged = {}) noexcept;
+    // asset의 그림을 지금 모습으로 새로 만든다(찍어 두는 그림 — AssetThumbnailExtension::
+    // isSnapshot). 쥔 쪽이 없어도 끝까지 만들어 파일에 둔다. 만들 때까지, 그리고 만들지 못하면
+    // 앞의 그림이 남는다. 오류: 빈 id InvalidArgument, 할당 실패.
+    //   (void)thumbnails.Refresh(level);   // 레벨을 저장한 뒤
+    Result<void> Refresh(AssetId asset) noexcept;
     // 지금 보일 그림이다. 요청한 적이 없는 에셋은 Unavailable이다.
     AssetThumbnailView Find(AssetId asset) const noexcept;
 
@@ -168,16 +178,26 @@ private:
         // 마지막으로 쥔 쪽이 놓은 순서다(메모리에서 버릴 차례).
         uint64 released = 0;
         Stage stage = Stage::Settled;
+        // 대신 놓는 에셋이다(찾는 함수가 없으면 빈다).
+        AssetId subject{};
         // 지금 내용의 열쇠다. 없으면(hasKey 거짓) 그림이 없는 에셋이다.
         ContentHash key{};
         bool hasKey = false;
         bool isKeyStale = true;
+        // 찍어 두는 그림이다(Refresh 없이는 만들지 않는다).
+        bool isSnapshot = false;
+        // Refresh가 새로 만들라고 했고 아직 끝나지 않았다.
+        bool isRefreshing = false;
         // key가 저장하지 않은 변경의 것이다(파일을 읽지도 쓰지도 않는다 — STD345).
         bool isUnsaved = false;
         ContentHash readKey{};
         // 만들지 못한 열쇠다(STD346).
         ContentHash failedKey{};
         bool hasFailed = false;
+        // 읽던 파일이 옮겨지거나 바뀌어 실패했을 수 있다. 그때의 색인 판(failedRevision)이 바뀌면
+        // 같은 열쇠라도 다시 해 본다.
+        bool isFailureRetriable = false;
+        uint64 failedRevision = 0;
         // 오래 걸려 다음 것에 차례를 넘긴 적이 있다(로그는 처음 한 번만).
         bool hasYielded = false;
         ui::UiTextureId texture{};
@@ -206,13 +226,28 @@ private:
         uint64 capture = 0;
         // 시작한 뒤 지난 Tick 수다(STD348).
         uint32 ticks = 0;
+        // 시작할 때의 색인 판이다.
+        uint64 indexRevision = 0;
         bool usesStage = false;
+        // 워커에 계산을 맡겼다.
+        bool usesWork = false;
+        // 저장하지 않은 변경이 있는 패키지에서 만든다(파일에 쓰지 않는다).
+        bool isUnsaved = false;
         bool isDrawing = false;
         // capture를 걸었고 아직 가져가지 않았다.
         bool isCapturing = false;
     };
 
     void Release(uint64 handle) noexcept;
+    // asset의 항목이다. 없으면 만든다.
+    Result<Entry*> EnsureEntry(AssetId asset) noexcept;
+    // 그림을 준비할 까닭이 있는가다.
+    static bool IsWanted(const Entry& entry) noexcept {
+        return entry.holders > 0 || entry.isRefreshing;
+    }
+
+    // 파일에 그림이 없는 항목의 다음 단계를 정한다.
+    void NoteMissing(Entry& entry) noexcept;
     // 토큰을 다 놓은 에셋도 메모리에 그림이 남아 있으면 항목이 있다.
     Entry* FindEntry(AssetId asset) noexcept;
     const Entry* FindEntry(AssetId asset) const noexcept;
@@ -221,8 +256,10 @@ private:
     // 색인·등록이 바뀌었으면 모든 열쇠를 다시 셈하게 한다.
     void NoteChanges() noexcept;
     void UpdateKey(Entry& entry) noexcept;
-    // 지금 열쇠가 만들지 못한 열쇠인가다(STD346).
-    static bool HasFailedKey(const Entry& entry) noexcept;
+    // entry의 열쇠를 셈하고 대신 놓을 에셋을 찾는다. 놓을 것이 없으면 NotFound다.
+    Result<ContentHash> MakeKey(Entry& entry, const AssetThumbnailExtension& extension) noexcept;
+    // 지금 열쇠가 만들지 못한 열쇠이고 다시 해 볼 까닭도 없는가다(STD346).
+    bool HasFailedKey(const Entry& entry) const noexcept;
     void AdvanceReads() noexcept;
     void StartReads() noexcept;
     void AdvancePainting() noexcept;
@@ -241,6 +278,13 @@ private:
     void DropPainting() noexcept;
     // 버린 그림의 읽기 결과를 렌더러에서 거둔다.
     void CollectAbandoned() noexcept;
+    // 일감이 맡긴 계산을 워커에 건다(처음이면 워커를 띄운다). lease는 body가 부서질 때까지 쥔다.
+    Result<WorkerTaskHandle> SubmitWork(const ModuleLease& lease,
+                                        Function<void(WorkerTaskContext&)>&& body) noexcept;
+    // 끝나지 않은 계산이 있는가다. 끝난 것의 핸들은 놓는다.
+    bool HasUnfinishedWork() noexcept;
+    // 맡긴 계산을 모두 취소하고 끝나기를 기다린다. 만들던 것은 버리고 다음 Tick에 다시 시작한다.
+    void StopWork() noexcept;
     // 일감에 무대를 빌려준다(없으면 만든다).
     Result<AssetThumbnailStage*> LendStage() noexcept;
     // 만들던 일감이 무대를 쓰지 않고 쉰 지 오래면 놓는다.
@@ -274,6 +318,11 @@ private:
     UniquePtr<Painting> painting_;
     // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
     Array<AssetId> closure_;
+    // 일감의 계산을 돌린다. 소멸자가 멈춘 뒤에 나머지가 부서진다.
+    WorkerScheduler workers_;
+    bool hasWorkers_ = false;
+    // 맡긴 계산 가운데 끝났는지 아직 보지 않은 것이다.
+    Array<WorkerTaskHandle> work_;
     // 읽기를 건 채 버린 그림의 읽기 번호다.
     Array<uint64> abandoned_;
     uint64 indexRevision_ = 0;
