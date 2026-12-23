@@ -40,6 +40,7 @@
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <TerrainTools/World/TerrainCreate.h>
+#include <World/Actor.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -92,6 +93,10 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
 
     if (params.scale.x == 0.0 || params.scale.y == 0.0 || params.scale.z == 0.0) {
         return TerrainCreateRefuse("the scale has a zero axis");
+    }
+
+    if (params.label.ByteCount() > Actor::MaxLabelBytes) {
+        return TerrainCreateRefuse("the label is too long");
     }
 
     for (usize index = 0; index < params.targetLayers.Size(); ++index) {
@@ -175,6 +180,10 @@ private:
             owner.componentSizeQuads = sizing.ComponentSizeQuads();
             owner.subsectionSizeQuads = sizing.subsectionSizeQuads;
             owner.numSubsections = sizing.numSubsections;
+            if (auto named = owner.SetLabel(params->label); !named) {
+                return named;
+            }
+
             if (auto assigned = owner.terrainMaterial.TryAssign(params->material, StringView());
                 !assigned) {
                 return assigned;

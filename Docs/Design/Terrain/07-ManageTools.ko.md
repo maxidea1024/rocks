@@ -2,7 +2,7 @@
 
 [7장](07-EditorMode.ko.md)의 이어지는 절이다. 절 번호는 7.9 그대로다.
 
-### 7.9 TN6b 세부 — 편집 모드, 패널, Manage 도구(2026-12-23, 개정 157)
+### 7.9 TN6b 세부 — 편집 모드, 패널, Manage 도구(2026-12-23, 개정 158)
 
 지형 편집 모드를 켜고, 새 지형을 만들거나 높이 파일에서 가져오고, component를 고르고 더하고 지우는 데까지 만든다. 모드의 틀(`EditorMode`)은 [Strata 51장](../RocksStrata/51-EditorModes.ko.md)이 갖고 있다. 이 단계의 코드는 틀의 계약만 쓰므로 레벨 편집기 연결(TNR11b·c)과 따로 만들고 시험할 수 있다.
 
@@ -160,27 +160,67 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 #### 7.9.6 TN6b4 — 패널
 
+둘로 나눈다. **b4a**는 화면이 없는 부분이다: 크기 계산, 설정 문서의 새 함수, 머티리얼의 칠 layer 이름, 겹치지 않는 label, 지형 만들기와 가져오기. **b4b**는 패널과 아이콘이다.
+
 위에서 아래로 UE 순서다.
 
-1. 편집할 수 없는 까닭(있을 때만).
+1. 편집할 수 없는 까닭(있을 때만, `NoticeBox`).
 2. 도구 모드 탭(`SegmentedControl`. 하나뿐이면 보이지 않는다).
 3. 도구 막대: 아이콘과 이름. New, Select, Add, Delete. New 말고는 대상 지형이 없으면 꺼진다.
 4. 도구 설명 한 줄.
 5. 대상 지형 콤보(지형이 둘 이상이고 New가 아닐 때).
-6. 설정(`InspectorView`, 자기 배치). 도구가 바뀌면 `RefreshRequest`로 묶음을 다시 정한다.
+6. 설정(`InspectorView`, 자기 배치). 도구나 만드는 방식이 바뀌면 `RefreshRequest`로 묶음을 다시 정한다.
 
-**New의 묶음 "New Terrain"**(UE 순서): Create New / Import from File 전환 → (가져오기) Heightmap File(글 칸, 찾기 단추, 오류 표시), Heightmap Resolution, Flip Y Axis(타일일 때) → Material → Location, Rotation(yaw), Scale → Section Size, Sections Per Component, Number of Components, Overall Resolution, Total Components → Fill World, Create 또는 Import.
+**New의 묶음 "New Terrain"**(UE 순서):
 
-- Overall Resolution을 고치면 component 수를 거꾸로 구한다. 상한을 넘으면 자르고 까닭을 보인다.
-- 0인 scale은 ±1로 바꾼다. X와 Y는 함께 바뀐다.
-- 칠 layer 목록과 Auto-Fill, Layer Alphamap Type은 layer info를 만드는 TN8이 더한다. 이 단계에서 만든 지형도 머티리얼의 layer 이름으로 `targetLayers`를 채운다. layer info는 비어 있다.
-- World Partition 격자와 영역 크기는 TN12b다.
-- Fill World는 자리를 0으로 하고 월드 크기를 덮는 수를 넣은 뒤 상한으로 자른다.
-- Create는 `CreateTerrain`을 부른다. Transaction은 "Creating New Terrain", 가져오기면 "Creating and Importing New Terrain"이다. label은 겹치지 않는 "Terrain"이다. 만든 지형을 대상으로 하고 고른다.
+| 줄 | 내용 |
+| --- | --- |
+| 방식 | Create New / Import from File 전환. 모드의 상태이고 undo에 남지 않는다. 모드를 다시 켜도 남고 저장하지 않는다(UE `NewLandscapePreviewMode`) |
+| Heightmap File | 가져오기만. 오류 표시, 글 칸(빈 때의 글 "(Please specify a heightmap)", 툴팁은 전체 경로), "..." 단추 |
+| Heightmap Resolution | 가져오기만. 파일의 크기 후보 콤보 "너비×높이". 읽지 못했으면 "(invalid)" |
+| Flip Y Axis | 가져오기이고 타일 파일일 때만 |
+| Material | 경로 줄 |
+| Location, Rotation, Scale | Rotation은 yaw 하나다 |
+| Section Size | 콤보 "63×63 Quads" |
+| Sections Per Component | 콤보 "1×1 Section", "2×2 Sections" |
+| Number of Components | 수 칸 둘. 상한은 지금 section 크기가 정한다 |
+| Overall Resolution | 수 칸 둘(1–8192) |
+| Total Components | 읽기만 하는 글 |
+| 단추 | 오른쪽 맞춤. 새로 만들기: Fill World, Create. 가져오기: Fit To Data, Import |
+| 알림 | 만들지 못한 까닭(있을 때만) |
+
+- **section 크기**가 바뀌면 component 수를 새 상한으로 자른다. undo 하나다.
+- **Overall Resolution**은 component 수를 바꾼다: 해상도 ÷ component의 quad 수(버림)를 1과 상한 사이로 자른 값이다. 수가 그대로면 기록하지 않는다. 끄는 동안은 undo 하나다.
+- **Scale**은 0을 받지 않는다. 0을 넣으면 앞 값이 음수일 때 −1, 아니면 1이다. X와 Y는 함께 바뀐다. undo 하나다.
+- **Fill World**는 자리를 원점으로 하고, 월드 한 변(2 × `HalfWorldMax`)을 덮는 component 수를 상한으로 잘라 넣는다. UE는 int32로 바꾼 뒤 자르므로 작은 section에서 값이 넘친다. Rocks는 실수로 자르고, 음수 scale은 크기만 본다.
+- **Fit To Data**는 파일에 맞는 배치를 다시 고른다(`TerrainImportSizing::Choose`).
+- 칠 layer 목록과 Auto-Fill, Layer Alphamap Type은 layer info를 만드는 TN8이 더한다. World Partition 격자와 영역 크기는 TN12b다. 다시 가져올 파일 경로를 지형에 적는 것은 기존 지형에 가져오는 TN7이다.
+
+**만들기.** `TerrainEditMode::CreateNewTerrain()` 하나가 두 단추를 받는다.
+
+1. 도구가 New이고 편집할 수 있을 때만이다. 도구 문서에서 끌기가 열려 있으면 하지 않는다.
+2. 가져오기면 읽은 파일이 있어야 한다. 읽은 뒤에 파일이 바뀌었으면 다시 읽고, 끝나면 이어서 만든다. 다시 읽은 크기가 다르면 만들지 않는다: 배치를 다시 고르고(undo 하나) 까닭을 알린다. 다시 읽지 못했으면 줄의 오류가 까닭이다.
+3. 높이를 지금 배치에 맞춘다(`TerrainImportSizing::Fit`).
+4. 머티리얼의 칠 layer 이름을 모아 `targetLayers`를 채운다. layer info는 비어 있다. 머티리얼을 읽지 못하면 Warning을 남기고 layer 없이 만든다. 머티리얼 참조는 그대로 넣는다.
+5. label은 겹치지 않는 "Terrain"이다. 두 번째는 "Terrain2"다.
+6. 레벨의 Transaction 하나로 만들고 병합까지 끝낸다. 제목은 "Creating New Terrain", 가져오면 "Creating and Importing New Terrain"이다. 실패하면 모두 되돌리고 까닭을 알린다.
+7. 만든 Actor를 고르고, 그 지형을 대상으로 Select 도구가 된다. undo하면 지형이 사라져 다시 New다. redo하면 다시 Select다.
+
+알림은 다음 만들기, 방식 바꾸기, 파일 고르기에서 지워진다.
+
+**머티리얼의 칠 layer 이름**은 `CollectTerrainMaterialLayers`(TerrainMaterial)가 모은다. UE `GetLayersFromMaterial`처럼 연결하지 않은 노드도 센다. 루트 그래프와, 그 그래프가 쓰는 함수와 머티리얼 layer 함수를 모두 본다. LayerBlend의 layer와 LayerWeight, LayerSample, LayerSwitch의 이름이다. 빈 이름은 건너뛰고, 대소문자만 다른 이름은 하나다. 순서는 처음 나온 차례다.
+
+**겹치지 않는 label**은 Outliner가 쓰던 함수를 EditorBackend로 옮겨 함께 쓴다(`MakeUniqueActorLabel`). `TerrainCreateParams::label`이 생성 기록 안에서 label을 쓰므로 redo한 지형도 같은 이름이다.
+
+**파일 고르기.** "..." 단추는 OS 파일 창을 연다. 형식 목록은 등록된 높이 형식이고, 마지막에 고른 폴더에서 시작한다. 이름이 타일 꼴이면 "Use '{이름}' Tiled Image?"를 묻는다(Yes는 타일 전체, No는 그 파일 하나).
+
+**Inspector 배치.** 설정 객체의 모든 필드를 숨기고 위의 줄을 차례로 더한다. Material, Location, Rotation, Flip Y Axis는 경로 줄이라 값 편집기, 되돌리기, 복사가 그대로 붙는다. 나머지는 자기 줄이고 설정 문서의 함수로 바꾼다.
+
+**패널의 수명.** 모드는 만든 패널을 약하게 쥔다. 모드가 끝날 때 패널의 Inspector에서 대상을 떼고 문서를 부순다. 도구 문서의 revision이 오르면 viewport를 다시 그린다. 패널에서 값을 끄는 동안 미리보기가 따라온다.
 
 **Select와 Delete의 묶음**: Brush Size, 고른 component 수, Clear Component Selection(고른 것이 있을 때만 켜진다). UE는 고른 component의 필드(`forcedLod`, 머티리얼 등)를 Details 탭에 보인다. Rocks도 레벨 문서의 객체로 Details에 넘긴다. 넘기는 길은 LevelEditor에 있으므로 TNR11b가 연결한다.
 
-**아이콘.** `Engine/Content/Editor/Icons/Terrain/`에 SVG로 둔다: `Terrain`(모드), `New`, `Select`, `Add`, `Delete`. 한 색 16 × 16이고 테마 색을 받는다.
+**아이콘.** `Engine/Content/Editor/Icons/Terrain/`에 SVG로 둔다: `Mode`, `New`, `Select`, `Add`, `Delete`. 한 색 16 × 16이고 테마 색을 받는다.
 
 #### 7.9.7 TN6b5 — layer 썸네일과 보기 메뉴
 
@@ -207,7 +247,11 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | `TerrainFiles_*` | PNG(16 bit, 8 bit, 색), R16과 json(bpp와 크기 틀림), 정사각형이 아닌 R16, json 없는 RAW, 타일(0부터와 1부터, 음수, 빠짐, 너비만 다름, 세로 뒤집기, 이름 바꾸기), 손상된 파일, 바뀐 파일(크기 파일이 생기고 바뀌고 사라짐 포함), 형식과 모듈 lease를 놓는 순서 |
 | `TerrainImportSizing_*` | 모든 경계의 배치 고르기(8192 포함), 채우기와 자르기 |
 | `TerrainToolSettings_*` | 저장과 읽기(저장하지 않는 필드 포함), 범위 밖 값 |
-| `TerrainEditorPanel_*` | 도구마다 보이는 묶음과 줄, 해상도와 component 수의 왕복, scale 0, 오류 글, Create와 Import의 결과 |
+| `TerrainMaterialLayers_*` | 네 노드의 이름, 연결하지 않은 노드, 함수 안의 노드, instance와 덮은 머티리얼 layer, 빈 이름과 겹치는 이름, 머티리얼이 아닌 객체 |
+| `TerrainNewSizing_*` | 자르기, 해상도와 component 수의 왕복, Fill World(작은 section과 음수 scale), scale 0과 X = Y |
+| `TerrainNewCreate_*` | 설정대로 만든 지형, label과 redo 뒤의 label, 칠 layer, 가져온 높이, 바뀐 파일(크기 그대로와 다름, 사라짐), 만들 수 없는 때, undo와 redo 뒤의 도구, 실패했을 때 남는 것 없음 |
+| `ActorLabels_*` | Outliner에서 옮긴 이름 규칙 |
+| `TerrainEditorPanel_*` | 도구와 방식마다 보이는 줄, 콤보와 수 칸이 바꾸는 값과 undo 수, 오류 글, 단추가 켜지는 때, 모드가 끝난 뒤의 패널 |
 | 화면 | `--snapshot`으로 도구마다 패널을, TNR11c 뒤 실제 편집기에서 새 지형 → 끌기 → 만들기 → Add → Select → Delete → undo 전체를 내가 눌러 확인한다 |
 
 #### 7.9.9 이 단계에 없는 것
