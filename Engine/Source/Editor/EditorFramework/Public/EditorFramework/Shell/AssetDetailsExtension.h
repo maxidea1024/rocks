@@ -28,6 +28,7 @@ class AssetKindRegistry;
 class AssetThumbnailService;
 class EditDocument;
 class EditorAssetSession;
+class InspectorDefaultsProvider;
 class ShellAssetBrowsing;
 
 // 일반 에셋 창 내용을 만들 재료다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.10절 3).
@@ -50,14 +51,35 @@ struct AssetDetailsArgs {
     Span<const InspectorInstanceLayout> instanceLayouts{};
 };
 
+// 창 내용이 보일 대상이다(AssetDetailsContent::retarget). objects는 document가 담은 객체이고 부르는
+// 동안만 유효하면 된다. document·commands·defaults는 다음 retarget이나 release까지 산다. defaults는
+// 되돌리기 화살표의 기준이다(null이면 객체의 기본값과 견준다). document가 null이면 처음 대상
+// (AssetDetailsArgs::object)이다.
+struct AssetDetailsTargets {
+    EditDocument* document = nullptr;
+    EditCommands* commands = nullptr;
+    Span<const ObjectHandle> objects{};
+    InspectorDefaultsProvider* defaults = nullptr;
+};
+
 // 공장이 만든 창 내용이다. element는 창 루트로 들어간다(창이 쥐므로 문서보다 오래 살 수 있다).
 // release는 셸이 문서를 닫기 전에 한 번 부른다(창 닫기·패키지 닫기·셸 끝) — 내용은 그 뒤
 // 문서·명령·객체를 쓰지 않는다(문서 구독을 푼다). 비어 있으면 부르지 않는다. lease는 공장이 아니라
 // ShellExtensions::MakeAssetDetails가 채운다(확장의 lease 사본 — 창이 내용을 놓을 때까지 내용
 // 코드를 보존한다).
+//
+// retarget은 같은 창 내용이 다른 대상을 보이게 한다(Docs/Design/MaterialEditor 7.3절 5 — 그래프에서
+// 고른 노드). 내용이 대상 바꾸기를 못 하면 비어 있다. release 뒤에는 WrongContext다. 배치·통지
+// 안에서는 부르지 않는다(행을 다시 짓는다).
+//
+// 사용 예:
+//   (void)details.retarget.Execute({.document = &nodes.Document(), .commands = &nodes.Commands(),
+//                                   .objects = nodes.Targets(), .defaults = &nodes});
+//   (void)details.retarget.Execute({});   // 다시 에셋
 struct AssetDetailsContent {
     SharedPtr<ui::Element> element{};
     Delegate<void()> release{};
+    Delegate<Result<void>(const AssetDetailsTargets&)> retarget{};
     ModuleLease lease{};
 };
 

@@ -8,7 +8,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
-#include <Inspector/InspectorDefaultsProvider.h>
+#include <EditorBackend/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorPreferences.h>
@@ -354,6 +354,11 @@ public:
     }
 
 private:
+    // 다름·되돌리기를 정하는 hook이다(null이면 기준 객체와 견준다).
+    InspectorDefaultsProvider* Defaults() const noexcept {
+        return targetDefaults_ != nullptr ? targetDefaults_ : defaults_;
+    }
+
     // 사용자 정의 행 기록을 배치들에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
     // 묻는다). layouts의 번호가 뷰의 source다.
     Result<void> TakeCustoms(Span<InspectorLayoutBuilder* const> layouts,
@@ -709,7 +714,9 @@ private:
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
     InspectorPreferences* preferences_ = nullptr;
+    // 보기의 기준과 지금 대상이 준 기준이다(대상의 것이 먼저다 — Defaults).
     InspectorDefaultsProvider* defaults_ = nullptr;
+    InspectorDefaultsProvider* targetDefaults_ = nullptr;
     InspectorEditGate* editGate_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;

@@ -135,12 +135,12 @@ void InspectorSource::ReadDefaults() noexcept {
     }
 
     // hook이 있으면 기준은 hook이 정한다(31장 STD132 — 설정 화면은 아래 설정 층 값).
-    if (defaults_ != nullptr) {
+    if (InspectorDefaultsProvider* defaults = Defaults(); defaults != nullptr) {
         for (uint32 group = 0; group <= groups_.Size(); ++group) {
             for (const ObjectHandle target : TargetsOf(group)) {
                 for (InspectorNode& node : table_.nodes) {
                     if (node.group == group && node.resettable && !node.differs) {
-                        node.differs = defaults_->Differs(target, table_.FieldPathOf(node));
+                        node.differs = defaults->Differs(target, table_.FieldPathOf(node));
                     }
                 }
             }
@@ -208,13 +208,14 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (defaults_ != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
+    if (InspectorDefaultsProvider* defaults = Defaults();
+        defaults != nullptr && !RefusesWrite(*node) && !node->unreadable && dragKey_ == 0) {
         if (!node->differs) {
             return;
         }
 
         // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다.
-        if (auto reset = defaults_->Reset(TargetsOf(*node), table_.FieldPathOf(*node)); !reset) {
+        if (auto reset = defaults->Reset(TargetsOf(*node), table_.FieldPathOf(*node)); !reset) {
             Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                          node->persistId.View(), ErrorCodeName(reset.Error()));
         }

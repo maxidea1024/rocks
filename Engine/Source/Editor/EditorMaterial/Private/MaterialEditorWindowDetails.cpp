@@ -1,0 +1,301 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "MaterialEditorWindow.h"
+
+#include <EditorMaterial/MaterialEditorIds.h>
+
+#include "EditorMaterialLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/GraphEditing/GraphNodeEditing.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <GraphView/GraphActionMenu.h>
+#include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphSessionModel.h>
+#include <NodeGraph/GraphDocument.h>
+#include <Object/PropertyPath.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Application/Application.h>
+
+// 머티리얼 편집기 창의 Details 대상이다(Docs/Design/MaterialEditor 7.3절 6 — ME2b): 그래프에서 고른
+// 노드를 보이고, 고른 것이 없거나 결과 노드면 머티리얼을 보인다.
+namespace rocks::editor {
+
+namespace {
+
+// self-check가 고치는 값이다: Constant3의 빨강(대리 객체의 필드 경로)과 새 값.
+constexpr StringView MaterialDetailsSelfCheckNode = "Constant3";
+constexpr StringView MaterialDetailsSelfCheckField = "properties.constant.r";
+constexpr float MaterialDetailsSelfCheckValue = 0.75f;
+constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails";
+
+} // namespace
+
+Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept {
+    if (!details_.retarget.IsBound()) {
+        // 대상을 바꾸지 못하는 세부 내용이면 늘 머티리얼을 보인다.
+        Log::Warning(LogEditorMaterial,
+                     "The asset details cannot change their target; the material editor shows no "
+                     "node properties");
+        return Result<void>::Success();
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    auto nodes = UniquePtr<GraphNodeEditing>::TryMake(allocator_, allocator_, *editor.graphs,
+                                                      *editor.graphCommands);
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
+    if (auto started = nodes.Value()->Start(editor.details.document->Id(), editor.details.object);
+        !started) {
+        return started;
+    }
+
+    nodes_ = Move(nodes.Value());
+    nodes_->SetOnPending(
+        GraphNodeEditing::PendingHandler::CreateLambda([this]() noexcept { ScheduleDetails(); }));
+    canvas_->SetOnSelectionChanged(
+        GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {
+            selectionPending_ = true;
+            ScheduleDetails();
+        }));
+    return Result<void>::Success();
+}
+
+void MaterialEditorWindow::ScheduleDetails() noexcept {
+    if (detailsTimer_ || !docks_) {
+        return;
+    }
+
+    // 통지는 배치나 편집 기록 안에서 올 수 있어 다음 프레임에 한다. 화면 트리에 붙지 않은
+    // 창(시험)은 프레임이 없으므로 FlushDetails를 기다린다.
+    ui::Application* app = ui::Application::Find(*docks_);
+    if (app == nullptr) {
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(SharedPtr<ui::Element>(docks_),
+                                      Delegate<void(double)>::CreateLambda([this](double) noexcept {
+                                          FlushDetails();
+                                          // 콜백 안에서 놓아도 된다(다음 프레임부터 멈춘다).
+                                          if (!selectionPending_ && !nodes_->HasPending()) {
+                                              detailsTimer_.Reset();
+                                          }
+                                      }));
+    if (!timer) {
+        Log::Error(LogEditorMaterial, "The material node details could not be updated ({Error})",
+                   ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    detailsTimer_ = Move(timer.Value());
+}
+
+void MaterialEditorWindow::FlushDetails() noexcept {
+    if (!nodes_) {
+        return;
+    }
+
+    if (selectionPending_) {
+        auto shown = ShowSelection();
+        if (!shown && shown.Error() == ErrorCode::Busy) {
+            // 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡고 있다. 다음 프레임에 다시 한다.
+            return;
+        }
+
+        selectionPending_ = false;
+        if (!shown) {
+            Log::Error(LogEditorMaterial,
+                       "The selected material nodes could not be shown in Details ({Error})",
+                       ErrorCodeName(shown.Error()));
+            if (auto material = ShowMaterial(); !material) {
+                Log::Error(LogEditorMaterial,
+                           "The material could not be shown in Details ({Error})",
+                           ErrorCodeName(material.Error()));
+            }
+        }
+    }
+
+    nodes_->Flush();
+}
+
+Result<void> MaterialEditorWindow::ShowSelection() noexcept {
+    Array<Guid> chosen(allocator_);
+    for (const Guid node : canvas_->Selection()) {
+        if (auto added = chosen.TryPushBack(node); !added) {
+            return added;
+        }
+    }
+
+    // 결과 노드가 들어 있으면 머티리얼이다(결과 노드의 속성이 머티리얼 자신이다).
+    if (!chosen.IsEmpty()) {
+        auto read = canvas_->Model()->Read();
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        const nodegraph::GraphReadView view = read.Value().View();
+        const nodegraph::Graph* graph = view.FindGraph(canvas_->Graph());
+        for (const Guid node : chosen) {
+            const nodegraph::GraphNode* found =
+                graph != nullptr ? view.FindNode(*graph, node) : nullptr;
+            if (found != nullptr && found->type == outputType_) {
+                chosen.Clear();
+                break;
+            }
+        }
+    }
+
+    if (chosen.IsEmpty()) {
+        if (auto shown = ShowMaterial(); !shown) {
+            return shown;
+        }
+
+        RevealDetails();
+        return Result<void>::Success();
+    }
+
+    if (auto shown = nodes_->Show(canvas_->Graph(), chosen.View()); !shown) {
+        return shown;
+    }
+
+    // 앞 대리 객체는 이미 사라졌다. 대상 바꾸기가 실패해도 다음에는 머티리얼로 돌아가야 한다.
+    showingNodes_ = true;
+    if (nodes_->Targets().IsEmpty()) {
+        return ShowMaterial();
+    }
+
+    if (auto shown = details_.retarget.Execute({.document = &nodes_->Document(),
+                                                .commands = &nodes_->Commands(),
+                                                .objects = nodes_->Targets(),
+                                                .defaults = nodes_.Get()});
+        !shown) {
+        return shown;
+    }
+
+    RevealDetails();
+    return Result<void>::Success();
+}
+
+Result<void> MaterialEditorWindow::ShowMaterial() noexcept {
+    if (!showingNodes_) {
+        return Result<void>::Success();
+    }
+
+    if (auto shown = details_.retarget.Execute({}); !shown) {
+        return shown;
+    }
+
+    showingNodes_ = false;
+    // Inspector가 손을 뗀 뒤 대리 객체를 놓는다.
+    return nodes_->Show(canvas_->Graph(), {});
+}
+
+void MaterialEditorWindow::RevealDetails() noexcept {
+    // 닫힌 탭은 열지 않는다. 키보드 초점은 그래프에 둔다(UE FocusDetailsPanel).
+    if (!docks_->IsOpen(MaterialEditorDetailsTab) || docks_->IsActive(MaterialEditorDetailsTab)) {
+        return;
+    }
+
+    if (auto activated = docks_->ActivateTab(MaterialEditorDetailsTab); !activated) {
+        Log::Warning(LogEditorMaterial, "The Details tab could not be shown ({Error})",
+                     ErrorCodeName(activated.Error()));
+        return;
+    }
+
+    (void)docks_->FlashTab(MaterialEditorDetailsTab);
+}
+
+void MaterialEditorWindow::StopDetails() noexcept {
+    detailsTimer_.Reset();
+    selectionPending_ = false;
+    if (canvas_) {
+        canvas_->SetOnSelectionChanged({});
+    }
+}
+
+bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorMaterial, "Material node details self check failed: {Check}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+    canvas_->ClearSelection();
+    if (!expect(nodes_ && AddNodeFromMenu({}, MaterialDetailsSelfCheckNode),
+                "a Constant3 node can be added to the material graph")) {
+        return false;
+    }
+
+    // 새 노드 하나가 골라져 있다: Details는 그 노드의 속성이고 되돌리기 화살표가 없다.
+    FlushDetails();
+    const ObjectHandle target =
+        nodes_->Targets().Size() == 1 ? nodes_->Targets()[0] : ObjectHandle{};
+    EditDocument& document = nodes_->Document();
+    ObjectRegistry& objects = document.History().Registry();
+    PropertyPathBuffer path;
+    const bool shown = showingNodes_ && !target.IsNull() &&
+                       ParsePropertyPath(objects, objects.OwnerAccess(), target,
+                                         MaterialDetailsSelfCheckField, path);
+    if (expect(shown, "Details shows the selected Constant3 node")) {
+        expect(!nodes_->Differs(target, path.View()),
+               "a new Constant3 node has its default colour");
+
+        // 색을 바꾸면 undo 하나가 남고 되돌리기가 기준값으로 돌린다(역시 undo 하나).
+        FieldValue value(allocator_);
+        value.kind = ValueKind::Float32;
+        value.float32 = MaterialDetailsSelfCheckValue;
+        CommandHeader header;
+        header.document = document.Id();
+        header.expectedRevision = AnyRevision;
+        const ObjectHandle targets[] = {target};
+        const bool written =
+            nodes_->Commands().SetProperty(header, targets, path.View(), value).IsSuccess();
+        if (expect(written && nodes_->Differs(target, path.View()),
+                   "the Constant3 colour can be changed in Details")) {
+            if (context.drawFrames.IsBound() && context.capture.IsBound()) {
+                expect(context.drawFrames.Execute() &&
+                           context.capture.Execute(MaterialDetailsSelfCheckCapture),
+                       "the node details can be captured");
+            }
+
+            const bool reset = nodes_->Reset(targets, path.View()).IsOk();
+            if (expect(reset && !nodes_->Differs(target, path.View()),
+                       "Reset to Default restores the new node colour")) {
+                expect(canvas_->UndoEdit(), "the reset is one undo step");
+                nodes_->Flush();
+                expect(nodes_->Differs(target, path.View()),
+                       "undo brings the changed colour back to Details");
+            }
+
+            expect(canvas_->UndoEdit(), "the colour change is one undo step");
+            nodes_->Flush();
+            expect(!nodes_->Differs(target, path.View()),
+                   "undo brings the default colour back to Details");
+        }
+    }
+
+    expect(canvas_->UndoEdit(), "one undo removes the Constant3 node of the details check");
+
+    // 결과 노드가 든 선택과 빈 선택은 머티리얼이다.
+    canvas_->SelectAll();
+    FlushDetails();
+    expect(!showingNodes_ && nodes_->Targets().IsEmpty(),
+           "Details shows the material while the result node is selected");
+    canvas_->ClearSelection();
+    FlushDetails();
+    expect(!showingNodes_, "Details shows the material while nothing is selected");
+    return passed;
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

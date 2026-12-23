@@ -38,6 +38,7 @@ constexpr int32 StoredLevel = 3;
 constexpr int32 EditedLevel = 9;
 constexpr int32 OutsideLevel = 20;
 constexpr int32 DefaultLevel = 1;
+constexpr int32 NewNodeLevel = 6;
 constexpr uint32 NewerVersion = 99;
 constexpr StringView NodeTitle = "Edit Level";
 constexpr StringView NodeNote = "Base layer";
@@ -362,6 +363,82 @@ TEST(GraphNodeEditing_EditIsOneUndo) {
     REQUIRE(scene.SetLevel(scene.editing->Targets(), DefaultLevel).IsSuccess());
     CHECK(scene.Stored(EditNodeA).level == DefaultLevel);
     CHECK(scene.scene.History().UndoCount() == 2);
+}
+
+// 되돌리기 기준은 새 노드의 값이다(MED23): 기준과 같은 값은 다르지 않고, 되돌리기는 고른 멤버만
+// 기준으로 바꾸며 다른 노드만 undo 하나로 쓴다. 저장 값이 빈 바이트(struct 기본값)여도 기준과
+// 견준다.
+TEST(GraphNodeEditing_ResetToNewNode) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Array<uint8> defaults = scene.Record(NewNodeLevel);
+    scene.scene.nodes.schema.newNodeStruct = GeneratedType<EditableNodeProperties>::Id();
+    scene.scene.nodes.schema.newNodeProperties = defaults.View();
+    const Guid nodes[] = {EditNodeA, EditNodeB, WeightNode};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    const TypeSchema& schema = GeneratedType<EditableNodeProperties>::Schema();
+    const NodePath level(schema, "level");
+    const NodePath tag(schema, "tag");
+    const NodePath whole("properties");
+    const NodePath description("description");
+    const Span<const ObjectHandle> targets = scene.editing->Targets();
+    GraphNodeEditing& editing = *scene.editing;
+    CHECK(editing.Differs(targets[0], level.View()) && editing.Differs(targets[0], tag.View()));
+    CHECK(editing.Differs(targets[1], level.View()) && !editing.Differs(targets[1], tag.View()));
+    // 속성 전체는 한꺼번에 되돌리지 않는다. 기준을 쓰지 못하는 종류는 화살표가 없다.
+    CHECK(!editing.Differs(targets[0], whole.View()));
+    const NodePath weight(GeneratedType<EditableNodeWeight>::Schema(), "weight");
+    CHECK(!editing.Differs(targets[2], weight.View()));
+
+    const Span<const ObjectHandle> both = targets.Left(2);
+    REQUIRE(editing.Reset(both, level.View()));
+    CHECK(scene.scene.History().UndoCount() == 1);
+    CHECK(scene.scene.History().NextUndoTitle() == StringView("Reset to Default"));
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
+    CHECK(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinA);
+    CHECK(scene.Stored(EditNodeB).level == NewNodeLevel);
+    // 돌아오면 대리 값도 바뀌어 있다.
+    CHECK(!editing.HasPending() && scene.ProxyLevel(0) == NewNodeLevel);
+    CHECK(!editing.Differs(targets[0], level.View()) && editing.Differs(targets[0], tag.View()));
+
+    // 모두 기준과 같으면 쓰지 않는다.
+    REQUIRE(editing.Reset(both, level.View()));
+    CHECK(scene.scene.History().UndoCount() == 1);
+
+    // 설명의 기준은 빈 글이고 말풍선도 꺼진다.
+    CHECK(!editing.Differs(targets[0], description.View()));
+    REQUIRE(scene.SetDescription(targets.Left(1), NodeNote).IsSuccess());
+    CHECK(editing.Differs(targets[0], description.View()));
+    REQUIRE(editing.Reset(both, description.View()));
+    CHECK(scene.StoredLayout(EditNodeA).bubble.IsEmpty());
+    CHECK(!scene.StoredLayout(EditNodeA).bubbleVisible);
+    CHECK(!editing.Differs(targets[0], description.View()));
+
+    // undo 뒤에는 다시 다르다.
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    editing.Flush();
+    CHECK(scene.ProxyLevel(0) == StoredLevel && editing.Differs(targets[0], level.View()));
+
+    // 거절: 보이지 않는 객체, 다른 끌기가 열림(통지도 온다), 읽기 전용.
+    uint32 rejected = 0;
+    editing.SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
+        [&rejected](StringView, const CommandResult&) noexcept { ++rejected; }));
+    const ObjectHandle unknown[] = {scene.object};
+    CHECK(editing.Reset(unknown, level.View()).Error() == ErrorCode::NotFound);
+    const CommandResult begun = scene.scene.graphCommands->BeginInteraction(
+        scene.scene.Header(*scene.document), scene.object);
+    REQUIRE(begun.IsSuccess());
+    CHECK(!editing.Reset(both, level.View()) && rejected == 1);
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel && scene.ProxyLevel(0) == StoredLevel);
+    REQUIRE(scene.scene.graphCommands
+                ->CancelInteraction(scene.scene.Header(*scene.document, begun.transactionId))
+                .IsSuccess());
+    scene.document->SetReadOnly(true);
+    CHECK(editing.Reset(both, level.View()).Error() == ErrorCode::PermissionDenied);
 }
 
 // 여러 노드를 한 번에 고쳐도 undo 하나다. 이미 그 값인 노드는 쓰지 않는다(빈 바이트가 남는다).

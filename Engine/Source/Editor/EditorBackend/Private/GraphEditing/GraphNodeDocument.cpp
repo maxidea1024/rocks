@@ -1,5 +1,7 @@
 #include "GraphNodeDocument.h"
 
+#include "GraphNodeRecord.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/EditorBackendLog.h>
@@ -11,6 +13,29 @@
 #include <ObjectSerialization/StructRecord.h>
 
 namespace rocks::editor::detail {
+
+namespace {
+
+constexpr StringView GraphNodePropertiesField = "properties";
+constexpr StringView GraphNodeDescriptionField = "description";
+
+// path의 첫 단계가 대리 객체의 field 필드인지다.
+bool StartsAtGraphNodeField(PropertyPath path, StringView field) noexcept {
+    if (path.steps.IsEmpty()) {
+        return false;
+    }
+
+    for (const FieldSchema& candidate : GeneratedType<GraphNodeObject>::Schema().fields) {
+        if (candidate.id == path.steps[0].fieldId) {
+            const Span<const char> name = EffectiveToolName(candidate);
+            return StringView(name.Data(), name.Size()) == field;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
 
 bool SameGraphNodeBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
@@ -184,10 +209,13 @@ Result<void> GraphNodeDocument::Reload(Entry& entry, const GraphNodeValue& value
 
     target.Value()->properties = Move(properties);
     target.Value()->description = Move(description);
+    entry.nodeType = value.nodeType;
     entry.type = value.type;
     entry.stored = Move(stored);
     entry.canonical = Move(canonical);
     entry.description = Move(matched);
+    entry.baseline.Clear();
+    entry.baselineReady = false;
     entry.stale = false;
     return Result<void>::Success();
 }
@@ -262,6 +290,71 @@ Result<void> GraphNodeDocument::Save(const Entry& entry, Array<uint8>& propertie
 
     properties = Move(saved.Value());
     return Result<void>::Success();
+}
+
+Result<void> GraphNodeDocument::SetBaseline(Entry& entry,
+                                            Span<const uint8> properties) const noexcept {
+    entry.baseline.Clear();
+    entry.baselineReady = true;
+    GraphNodeValue defaults;
+    defaults.type = entry.type;
+    defaults.properties = properties;
+    InstancedStruct<> value;
+    Array<uint8> canonical(allocator_);
+    if (auto read = ReadProperties(defaults, value, canonical); !read) {
+        return read;
+    }
+
+    entry.baseline = Move(canonical);
+    return Result<void>::Success();
+}
+
+Result<bool> GraphNodeDocument::Differs(const Entry& entry, PropertyPath path) const noexcept {
+    if (IsDescription(path)) {
+        return Result<bool>::Success(!entry.description.IsEmpty());
+    }
+
+    if (!StartsAtGraphNodeField(path, GraphNodePropertiesField)) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    // 새로 만든 노드는 대개 바이트가 통째로 같다.
+    if (path.steps.Size() < 2 || entry.canonical.IsEmpty() || entry.baseline.IsEmpty() ||
+        SameGraphNodeBytes(entry.canonical.View(), entry.baseline.View())) {
+        return Result<bool>::Success(false);
+    }
+
+    auto same = SameGraphNodeField(allocator_, entry.canonical.View(), entry.baseline.View(),
+                                   path.steps.Mid(1));
+    return same ? Result<bool>::Success(!same.Value()) : Result<bool>::Failure(same.Error());
+}
+
+Result<void> GraphNodeDocument::MakeReset(const Entry& entry, PropertyPath path,
+                                          Array<uint8>& out) const noexcept {
+    if (entry.canonical.IsEmpty() || entry.baseline.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!StartsAtGraphNodeField(path, GraphNodePropertiesField)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return CopyGraphNodeField(allocator_, entry.canonical.View(), entry.baseline.View(),
+                              path.steps.Mid(1), out);
+}
+
+bool GraphNodeDocument::IsDescription(PropertyPath path) noexcept {
+    return path.steps.Size() == 1 && StartsAtGraphNodeField(path, GraphNodeDescriptionField);
+}
+
+GraphNodeDocument::Entry* GraphNodeDocument::Find(ObjectHandle handle) noexcept {
+    for (usize index = 0; index < handles_.Size(); ++index) {
+        if (handles_[index] == handle) {
+            return &entries_[index];
+        }
+    }
+
+    return nullptr;
 }
 
 void GraphNodeDocument::Reclaim() noexcept {

@@ -239,6 +239,7 @@ void InspectorSource::ClearTargets() noexcept {
     groups_.Clear();
     document_ = nullptr;
     commands_ = nullptr;
+    targetDefaults_ = nullptr;
     readRevision_ = 0;
     warnedReads_.Clear();
     warnedDefaults_ = ErrorCode::None;
@@ -300,8 +301,10 @@ Result<void> InspectorSource::DropMissingTargets() noexcept {
         }
     }
 
-    const InspectorTargets targets{
-        .document = document_, .commands = commands_, .objects = kept.View()};
+    const InspectorTargets targets{.document = document_,
+                                   .commands = commands_,
+                                   .objects = kept.View(),
+                                   .defaults = targetDefaults_};
     return SetTargets(targets);
 }
 
@@ -409,6 +412,7 @@ Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noe
 
     document_ = targets.document;
     commands_ = targets.commands;
+    targetDefaults_ = targets.defaults;
     ObjectRegistry& registry = Registry();
     const ObjectAccessContext& access = Access();
     HashSet<ObjectHandle> seen(allocator_);

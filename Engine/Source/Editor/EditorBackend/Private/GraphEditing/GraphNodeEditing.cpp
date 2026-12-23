@@ -3,6 +3,7 @@
 #include "GraphNodeDocument.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -57,6 +58,24 @@ bool ReadGraphNodeValue(const GraphSessionRead& read, Guid graph, Guid node,
         .properties = found->properties.bytes.View(),
         .description = layout != nullptr ? layout->bubble.View() : StringView()};
     return true;
+}
+
+// 기준값 되돌리기의 undo 이름이다(다른 객체의 되돌리기와 같다).
+constexpr StringView GraphNodeResetTitle = "Reset to Default";
+
+// 새 nodeType 노드의 속성 바이트를 out에 쓴다(노드 안 식별자는 빈 값이다). 오류: 종류나 schema가
+// 없음 NotFound, schema의 오류.
+Result<void> WriteGraphNodeDefaults(const GraphSessionRead& read, Name nodeType,
+                                    Allocator& allocator, Array<uint8>& out) noexcept {
+    const nodegraph::GraphReadView view = read.View();
+    const Name domain = read.Document().domain;
+    const nodegraph::RegisteredNodeType* type = view.Registry().FindNodeType(domain, nodeType);
+    const nodegraph::GraphSchema* schema = view.Registry().FindSchema(domain);
+    if (type == nullptr || schema == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return schema->WriteNewNodeProperties(view, type->descriptor, nullptr, allocator, out);
 }
 
 // 문서에 쓸 노드 하나다.
@@ -277,10 +296,153 @@ Result<void> GraphNodeEditing::Show(Guid graph, Span<const Guid> nodes) noexcept
         return replaced;
     }
 
+    ReadBaselines(read.Value());
     graph_ = graph;
     nodes_ = Move(shown);
     // 모두 방금 읽은 값이다.
     pending_ = false;
+    return Result<void>::Success();
+}
+
+void GraphNodeEditing::ReadBaselines(const GraphSessionRead& read) noexcept {
+    const Span<detail::GraphNodeDocument::Entry> entries = document_->Entries();
+    for (usize index = 0; index < entries.Size(); ++index) {
+        detail::GraphNodeDocument::Entry& entry = entries[index];
+        // 보일 속성이 없으면 기준도 없다.
+        if (entry.baselineReady || entry.canonical.IsEmpty()) {
+            continue;
+        }
+
+        // 같은 종류의 앞 노드가 이미 정했으면 그대로 쓴다(여러 노드를 골라도 종류마다 한 번이다).
+        const detail::GraphNodeDocument::Entry* same = nullptr;
+        for (usize before = 0; before < entries.Size() && same == nullptr; ++before) {
+            const detail::GraphNodeDocument::Entry& candidate = entries[before];
+            if (candidate.baselineReady && candidate.nodeType == entry.nodeType &&
+                candidate.type == entry.type) {
+                same = &candidate;
+            }
+        }
+
+        Result<void> made = Result<void>::Success();
+        if (same != nullptr) {
+            entry.baselineReady = true;
+            made = nodegraph::CloneBytes(same->baseline, entry.baseline);
+        } else {
+            Array<uint8> defaults(allocator_);
+            entry.baselineReady = true;
+            made = WriteGraphNodeDefaults(read, entry.nodeType, allocator_, defaults);
+            if (made) {
+                made = document_->SetBaseline(entry, defaults.View());
+            }
+        }
+
+        if (!made) {
+            const auto name = objects_->Names()->Acquire(entry.nodeType);
+            Log::Warning(LogEditorBackend,
+                         "The default properties of a {NodeType} node could not be read ({Error}); "
+                         "its rows show no reset",
+                         name ? name.Value().View() : StringView("unnamed"),
+                         ErrorCodeName(made.Error()));
+        }
+    }
+}
+
+bool GraphNodeEditing::Differs(ObjectHandle target, const PropertyPath& path) noexcept {
+    const detail::GraphNodeDocument::Entry* entry =
+        document_ != nullptr ? document_->Find(target) : nullptr;
+    if (entry == nullptr) {
+        return false;
+    }
+
+    auto differs = document_->Differs(*entry, path);
+    if (!differs) {
+        Log::Warning(LogEditorBackend,
+                     "A graph node value could not be compared with its default ({Error})",
+                     ErrorCodeName(differs.Error()));
+        return false;
+    }
+
+    return differs.Value();
+}
+
+Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
+                                     const PropertyPath& path) noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (document_->IsReadOnly()) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    // 문서 값에서 시작한다.
+    Flush();
+    if (pending_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    usize changed = 0;
+    {
+        auto read = session_->Read();
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (const ObjectHandle target : targets) {
+            const detail::GraphNodeDocument::Entry* entry = document_->Find(target);
+            if (entry == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            auto differs = document_->Differs(*entry, path);
+            if (!differs) {
+                return Result<void>::Failure(differs.Error());
+            }
+
+            if (!differs.Value()) {
+                continue;
+            }
+
+            Result<void> appended = Result<void>::Success();
+            if (detail::GraphNodeDocument::IsDescription(path)) {
+                const nodegraph::NodeLayout* layout =
+                    FindGraphNodeLayout(read.Value().Layout(), graph_, entry->node);
+                appended = layout != nullptr ? AppendGraphNodeDescription(allocator_, list, *layout,
+                                                                          graph_, StringView())
+                                             : Result<void>::Failure(ErrorCode::NotFound);
+            } else {
+                Array<uint8> properties(allocator_);
+                appended = document_->MakeReset(*entry, path, properties);
+                if (appended) {
+                    appended = list.SetNodeProperties(graph_, entry->node, properties.View());
+                }
+            }
+
+            if (!appended) {
+                return appended;
+            }
+
+            ++changed;
+        }
+    }
+
+    if (changed == 0) {
+        return Result<void>::Success();
+    }
+
+    CommandHeader header;
+    header.document = owner_;
+    header.expectedRevision = AnyRevision;
+    const CommandResult result = commands_.Execute(header, object_, list, GraphNodeResetTitle);
+    if (!result.IsSuccess()) {
+        Reject(GraphNodeResetTitle, result);
+        return Result<void>::Failure(result.error != ErrorCode::None ? result.error
+                                                                     : ErrorCode::PermissionDenied);
+    }
+
+    // 그래프 통지가 다시 읽기를 걸었다. 부른 쪽이 바로 값을 읽으므로 지금 맞춘다.
+    Flush();
     return Result<void>::Success();
 }
 
@@ -516,6 +678,7 @@ void GraphNodeEditing::Flush() noexcept {
         reloaded = true;
     }
 
+    ReadBaselines(read.Value());
     if (!reloaded) {
         return;
     }

@@ -34,10 +34,11 @@ public:
     // 노드 하나의 대리 객체와, 마지막으로 그래프 문서와 맞춘 값이다.
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept
-            : stored(allocator), canonical(allocator), description(allocator) {
+            : stored(allocator), canonical(allocator), description(allocator), baseline(allocator) {
         }
 
         Guid node;
+        Name nodeType;
         TypeId type{};
         RootRef<GraphNodeObject> root;
         // 그래프 문서의 속성 바이트다(다른 쪽 변경을 알아본다).
@@ -46,6 +47,11 @@ public:
         // 버전). 대리 값이 바뀌었는지는 이것과 견준다. 속성 값이 없으면 비어 있다.
         Array<uint8> canonical;
         String description;
+        // 새 노드의 속성을 대리 값으로 읽고 다시 쓴 바이트다(되돌리기 기준 — MED23). 기준이 없으면
+        // 비어 있다.
+        Array<uint8> baseline;
+        // baseline을 정했다(없음으로 정한 것도 참이다). Reload가 거짓으로 돌린다.
+        bool baselineReady = false;
         // 문서에 쓰지 못한 값을 쥐고 있다(다음 Reload가 바이트가 같아도 다시 읽는다).
         bool stale = false;
     };
@@ -84,6 +90,25 @@ public:
     // 오류: 담긴 형이 노드 종류의 형이 아님 TypeMismatch, 접근·Record 쓰기 오류.
     Result<void> Save(const Entry& entry, Array<uint8>& properties,
                       String& description) const noexcept;
+
+    // entry의 되돌리기 기준을 새 노드의 속성 바이트로 정한다. 오류: 읽지 못하는 Record의 오류,
+    // 할당 실패(기준은 없음이 된다).
+    Result<void> SetBaseline(Entry& entry, Span<const uint8> properties) const noexcept;
+
+    // entry의 path 값이 기준과 다른지다. 설명의 기준은 빈 글이다. 기준이 없거나 속성 전체 경로면
+    // 거짓이다(노드 안 식별자까지 한꺼번에 되돌리지 않는다). 오류: 모르는 필드 NotFound, 그 밖은
+    // SameGraphNodeField와 같다.
+    Result<bool> Differs(const Entry& entry, PropertyPath path) const noexcept;
+
+    // entry의 path 값만 기준으로 바꾼 속성 바이트를 out에 쓴다(path는 속성 struct의 멤버다 —
+    // IsDescription이 거짓인 경로). 오류: 기준 없음 NotReady, 그 밖은 CopyGraphNodeField와 같다.
+    Result<void> MakeReset(const Entry& entry, PropertyPath path, Array<uint8>& out) const noexcept;
+
+    // path가 설명 필드인지다.
+    static bool IsDescription(PropertyPath path) noexcept;
+
+    // handle의 entry다(없으면 null).
+    Entry* Find(ObjectHandle handle) noexcept;
 
     Span<Entry> Entries() noexcept {
         return entries_.View();

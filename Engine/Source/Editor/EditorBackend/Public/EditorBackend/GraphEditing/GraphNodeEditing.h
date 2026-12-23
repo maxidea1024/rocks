@@ -11,6 +11,7 @@
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/GraphEditing/GraphEditingListener.h>
+#include <EditorBackend/InspectorDefaultsProvider.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Object/ObjectRegistry.h>
 
@@ -34,6 +35,8 @@ struct GraphNodeValue;
 //     알린다. 부른 쪽이 다음 프레임에 Flush를 부른다.
 //   - 문서가 명령을 거절하면(읽기 전용·끌기 중·한도) Error 로그와 SetOnRejected 통지를 내고 대리
 //     값을 문서 값으로 되돌린다(MED25 — 화면에만 바뀐 값이 남지 않는다).
+//   - 되돌리기 화살표의 기준은 새 노드의 값이다(MED23 — InspectorDefaultsProvider). 도메인 schema의
+//     WriteNewNodeProperties가 쓴다. 쓰지 못하는 종류는 화살표가 없고 Warning을 남긴다.
 //
 // 세션이 닫히면(패키지 닫기) 대리 객체를 비우고 IsOpen이 거짓이 된다. 다시 열린 세션에는 새로
 // 만든다.
@@ -44,10 +47,12 @@ struct GraphNodeValue;
 //   GraphNodeEditing nodes(allocator, graphs, graphCommands);
 //   if (auto started = nodes.Start(document.Id(), material); !started) { return started; }
 //   if (auto shown = nodes.Show(graphId, selectedNodes); shown) {
-//       (void)inspector.SetTargets(nodes.Document(), nodes.Commands(), nodes.Targets());
+//       (void)view.SetTargets({.document = &nodes.Document(), .commands = &nodes.Commands(),
+//                              .objects = nodes.Targets(), .defaults = &nodes});
 //   }
 //   ... 프레임마다 nodes.Flush();
-class ROCKS_EDITORBACKEND_API GraphNodeEditing final : private TransactionListener,
+class ROCKS_EDITORBACKEND_API GraphNodeEditing final : public InspectorDefaultsProvider,
+                                                       private TransactionListener,
                                                        private GraphEditListener,
                                                        private GraphEditingListener {
 public:
@@ -56,7 +61,7 @@ public:
     using RejectedHandler = Delegate<void(StringView title, const CommandResult& result)>;
 
     GraphNodeEditing(Allocator& allocator, GraphEditing& graphs, GraphCommands& commands) noexcept;
-    ~GraphNodeEditing() noexcept;
+    ~GraphNodeEditing() noexcept override;
 
     GraphNodeEditing(const GraphNodeEditing&) = delete;
     GraphNodeEditing& operator=(const GraphNodeEditing&) = delete;
@@ -109,12 +114,25 @@ public:
         onRejected_ = Move(handler);
     }
 
+    // target의 path 값이 새 노드의 값과 다른지다. 설명은 비어 있지 않으면 다르다. 보이지 않는
+    // 객체거나 기준이 없으면 거짓이다.
+    bool Differs(ObjectHandle target, const PropertyPath& path) noexcept override;
+
+    // targets의 path 값을 새 노드의 값으로 되돌린다(다른 노드만 — 그래프 명령 하나, undo 하나).
+    // 돌아오면 대리 값도 바뀌어 있다. 오류: 세션이 없음 NotReady, 읽기 전용 PermissionDenied, 대리
+    // 편집 중(끌기·통지) Busy, 보이지 않는 객체·모르는 필드 NotFound, 그래프 명령의 거절(통지도
+    // 한다).
+    Result<void> Reset(Span<const ObjectHandle> targets,
+                       const PropertyPath& path) noexcept override;
+
 private:
     void OnTransactionEvent(const TransactionEvent& event) noexcept override;
     void OnGraphEdited(const GraphEditSession& session,
                        const nodegraph::GraphChangeBatch& batch) noexcept override;
     void OnSessionClosing(GraphEditSession& session) noexcept override;
 
+    // 되돌리기 기준을 정하지 않은 노드의 기준을 읽는다.
+    void ReadBaselines(const GraphSessionRead& read) noexcept;
     // 바뀐 대리 값을 그래프 명령 하나로 쓴다.
     void WriteChanged(StringView title) noexcept;
     // 쓰지 못한 편집을 알린다. 대리 값은 stale로 표시한 뒤 다시 읽기에 맡긴다.

@@ -6,7 +6,7 @@
 
 그래프에서 고른 노드의 속성을 Details 탭에서 보고 고친다(MED6). 상수 값, 텍스처, 파라미터 이름이 모두 여기서 바뀐다.
 
-상태: 개정 2(2026-12-23 — ME2a 구현, MED26).
+상태: 개정 3(2026-12-23 — ME2a·ME2b 구현, MED26).
 
 ### 7.1 확인한 사실
 
@@ -44,13 +44,16 @@
    - 읽지 못하는 속성(새 버전 등)은 비워 보이고 문서의 바이트는 건드리지 않는다. 설명은 고칠 수 있다.
    - 거절은 `SetOnRejected`로 알린다(MED25의 셸 알림).
    - 세션이 닫히면 대리 객체를 비우고 닫힌 상태가 된다. 대리 객체를 바꿀 때마다 옛 객체를 바로 회수한다(struct 형의 등록을 붙잡고 있으면 편집기 모듈을 내릴 수 없다).
-   - `Differs`·`Reset`: MED23의 기준과 견주고 되돌린다. 단위는 Record 필드다(중첩 struct는 안쪽 필드까지 내려간다). 되돌리기는 기준 Record의 필드를 옮긴 바이트로 그래프 명령 하나를 보낸다.
-4. **Inspector 대상의 기준.** `InspectorTargets`에 `defaults`(`InspectorDefaultsProvider`)를 더한다. 있으면 보기의 기준 대신 쓴다. 한 보기가 머티리얼(클래스 기본값)과 노드(MED23)를 오가기 때문이다.
-5. **세부 내용의 대상 바꾸기.** 셸 세부 공장이 주는 `AssetDetailsContent`에 `retarget`(`Delegate<Result<void>(const AssetDetailsTargets&)>`)을 더한다. `AssetDetailsTargets`는 문서·명령·객체 목록·기준이다. 비우면 처음 대상(에셋)으로 돌아간다.
+   - `Differs`·`Reset`(`InspectorDefaultsProvider`): MED23의 기준과 견주고 되돌린다. 단위는 Record 필드다(중첩 struct는 안쪽 필드까지 내려간다). 되돌리기는 기준 Record의 필드를 옮긴 바이트로 그래프 명령 하나를 보내고, 돌아오기 전에 대리 값을 맞춘다. 속성 전체는 한꺼번에 되돌리지 않는다(`parameterId` 같은 식별자가 지워진다). 설명의 기준은 빈 글이다.
+   - 기준은 노드 종류마다 한 번 읽는다. 도메인 schema가 새 노드의 속성을 쓰지 못하면 화살표가 없고 Warning을 남긴다.
+4. **Inspector 대상의 기준.** `InspectorTargets`에 `defaults`(`InspectorDefaultsProvider`)를 더한다. 있으면 보기의 기준 대신 쓴다. 한 보기가 머티리얼(클래스 기본값)과 노드(MED23)를 오가기 때문이다. `InspectorDefaultsProvider`는 EditorBackend로 옮긴다(`GraphNodeEditing`이 구현한다).
+5. **세부 내용의 대상 바꾸기.** 셸 세부 공장이 주는 `AssetDetailsContent`에 `retarget`(`Delegate<Result<void>(const AssetDetailsTargets&)>`)을 더한다. `AssetDetailsTargets`는 문서·명령·객체 목록·기준이다. 비우면 처음 대상(에셋)으로 돌아간다. release 뒤에는 `WrongContext`다.
 6. **머티리얼 창.** 캔버스의 선택 통지마다:
    - 선택이 없거나, 결과 노드가 들어 있거나, 읽지 못하면 머티리얼 객체를 보인다.
    - 그 밖은 고른 노드를 보인다.
    - Details 탭이 앞에 없으면 `ActivateTab` 뒤 `FlashTab`이다. 닫혀 있으면 열지 않는다. 초점은 옮기지 않는다.
+   - 선택 통지는 배치 안에서도 온다. 그래서 다음 프레임에 바꾼다. 같은 프레임의 통지는 한 번으로 합친다. 대리 값을 끄는 중이면(Busy) 끝날 때까지 미룬다.
+   - 거절 알림은 지금 Error 로그까지다. 셸 알림은 에셋 창 서비스(`AssetEditorWindow`)에 알림이 생기면 잇는다(Physics MX2d3가 `Notify`를 더한다).
    - 몸짓(테두리 고르기) 중에는 바꾸지 않고 끝날 때 한 번 바꾼다. 캔버스가 확정된 선택만 알리므로 따로 막지 않는다.
 
 ### 7.4 분류 순서
