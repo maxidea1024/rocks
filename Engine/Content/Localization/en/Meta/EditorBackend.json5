@@ -76,6 +76,14 @@
       "source": "Interaction Delay in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds DisplayName"
     },
+    "5ea9e6ad-36f2-5ed5-4cb3-6bf980863a5a": {
+      "source": "World Streaming",
+      "context": "Category World Streaming"
+    },
+    "5fae25ec-0547-7772-4538-796ae80ceb8e": {
+      "source": "Load the cells of a streaming level around the player, as the cooked game does. When off, Tryout loads the whole level at once.",
+      "context": "rocks::editor::TryoutPlaySettings::worldStreaming Help"
+    },
     "68b095e0-757a-e562-0a8e-9d566de3637a": {
       "source": "Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the source language.",
       "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage Help"
@@ -144,9 +152,21 @@
       "source": "Visual Studio",
       "context": "rocks::editor::SourceCodeEditor::VisualStudio DisplayName"
     },
+    "be104304-17ba-2f40-fa39-56e0e00dca72": {
+      "source": "How the editor plays the open level.",
+      "context": "rocks::editor::TryoutPlaySettings Help"
+    },
+    "c64d8b0e-9321-2995-b44c-4c3985677371": {
+      "source": "Stream Cells",
+      "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
+    },
     "cc9d3330-e2df-cd75-6dfe-551975661732": {
       "source": "Loading & Saving",
       "context": "rocks::editor::LoadingSavingSettings DisplayName"
+    },
+    "dc6d7511-6eb0-b24d-510f-d9ca1c56eb1d": {
+      "source": "Tryout",
+      "context": "rocks::editor::TryoutPlaySettings DisplayName"
     },
     "dce29e58-4f91-0c57-c06c-d06586a52733": {
       "source": "The number of seconds of warning before an autosave.",

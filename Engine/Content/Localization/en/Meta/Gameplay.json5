@@ -632,10 +632,6 @@
       "source": "Path Following",
       "context": "rocks::PathFollowingComponent DisplayName"
     },
-    "5ea9e6ad-36f2-5ed5-4cb3-6bf980863a5a": {
-      "source": "World Streaming",
-      "context": "Category World Streaming"
-    },
     "5ed70028-5641-cb1a-74ce-37aeb89f2bcc": {
       "source": "Keep",
       "context": "rocks::PathFollowingVelocityMode::Keep DisplayName"
