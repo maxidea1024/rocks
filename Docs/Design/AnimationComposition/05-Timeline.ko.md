@@ -34,6 +34,7 @@ AnimationCompositionPosition LocateAnimationComposition(
 - 정방향은 섹션 끝에서 `nextSection`의 시작으로 간다. 역방향은 섹션 시작에서 이전 섹션의 끝으로 간다.
 - 이전 섹션은 자신을 `nextSection`으로 가리키는 섹션이다. 둘 이상이면 뒤에 놓인 섹션을 고른다. 연결을 바꾼 순서는 영향을 주지 않는다.
 - 섹션이 끝나는 순간에는 이미 다음 섹션에 들어간 것으로 본다. 이어질 섹션이 없으면 끝 위치에 머문다.
+- 섹션 이름은 겹치지 않아야 한다. 연결을 이름으로 찾기 때문이다. 겹치면 타임라인을 만들지 못한다.
 - 배율이 0이면 위치가 그대로이고 끝에 닿지 않는다. 일시정지는 위치 계산에서 배율 0과 같다.
 - 배율, 위치, 섹션 연결을 바꾸면 그 순간의 섹션과 위치를 새 `AnimationCompositionStart`로 삼는다. 배율의 부호가 바뀌어도 같다.
 - 섹션을 따라가다 반복에 들어가면 한 바퀴 길이로 나눈 나머지만 계산한다. 반복이 아무리 많아도 섹션 수에 비례하는 만큼만 걷는다.
@@ -45,18 +46,29 @@ AnimationCompositionPosition LocateAnimationComposition(
 struct AnimationCompositionRange {
     uint32 section = 0;
     float begin = 0.0f, end = 0.0f;  // 타임라인 위치. 역재생이면 begin > end
-    double elapsedAtBegin = 0.0;     // 이 범위에 들어온 경과 시간
+    double elapsedAtBegin = 0.0;     // begin에 있던 경과 시간
+    // 아래 셋은 섹션을 지나는 동안 바뀌지 않는다. 어떻게 나눠 불러도 같다.
+    double enteredAt = 0.0;          // 이 섹션에 들어온 경과 시간. 시작점의 섹션이면 0
+    float enteredPosition = 0.0f;    // 그때의 위치
+    double leavesAt = 0.0;           // 이 섹션을 떠나는 경과 시간
 };
 
 // 모두 담았으면 참, maxRanges에서 잘렸으면 거짓이다.
 Result<bool> CollectAnimationCompositionRanges(
     const AnimationCompositionTimeline& timeline, const AnimationCompositionStart& start,
     double from, double to, uint32 maxRanges, Array<AnimationCompositionRange>& out) noexcept;
+
+// range 안의 위치에 닿는 경과 시간이다.
+double FindAnimationCompositionElapsed(const AnimationCompositionRange& range,
+                                       const AnimationCompositionStart& start,
+                                       float position) noexcept;
 ```
 
 경과 시간 `from`부터 `to`까지 지나간 부분을 섹션 경계에서 나눠 순서대로 낸다. 이벤트와 root motion은 모두 이 목록에서 뽑는다. 범위가 `maxRanges`보다 많으면 앞에서부터 그만큼만 담고 거짓을 돌려준다.
 
-`from`은 넣고 `to`는 뺀다. `to`에 섹션이 끝나면 다음 섹션의 범위는 다음 호출에서 나온다. 그래서 섹션에 들어가는 순간은 어떻게 나눠 불러도 한 번만 나온다. 배율이 0이거나 이미 끝에 닿았으면 범위가 없다.
+`from`은 넣고 `to`는 뺀다. `to`에 섹션이 끝나면 다음 섹션의 범위는 다음 호출에서 나온다. 그래서 섹션에 들어가는 순간은 어떻게 나눠 불러도 한 번만 나온다. 배율이 0이거나 이미 끝에 닿았으면 범위가 없다. 이것은 섹션에 들어가는 순간의 규칙이다. 이벤트가 범위의 양 끝에 놓였을 때의 규칙은 8.1절에 따로 있다.
+
+`begin`은 나눈 자리에서 float로 반올림한 위치라서, 여기서부터 시간을 재면 나눈 방법에 따라 결과가 달라진다. 그래서 위치에 닿는 시간은 `FindAnimationCompositionElapsed`로만 구한다. 섹션에 들어온 시간과 위치에서 재고 `leavesAt`을 넘지 않게 하므로, 나눈 방법과 무관하고 섹션 끝의 이벤트가 다음 섹션보다 늦어지지 않는다. `elapsedAtBegin`이 `enteredAt`과 같으면 그 섹션에 막 들어온 것이다. 같은 섹션을 되풀이할 때도 이것으로 구분한다.
 
 ## 5.3 끝나는 시간과 자동 블렌드 아웃
 
@@ -75,7 +87,7 @@ Result<bool> CollectAnimationCompositionRanges(
 struct AnimationCompositionWeightSpan {
     double startTime = 0.0;          // 이 변화가 시작한 경과 시간
     float from = 0.0f, to = 1.0f;
-    float blendTime = 0.0f;          // 초
+    double blendTime = 0.0;          // 초
     BlendEasing easing = BlendEasing::Hermite;
     const TangentCurve* customCurve = nullptr;   // 재생 자료가 소유한다
 };

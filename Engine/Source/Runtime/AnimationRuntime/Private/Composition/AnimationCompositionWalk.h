@@ -31,6 +31,11 @@ public:
         return endDistance_ / speed_;
     }
 
+    // 지금 섹션에 들어온 위치다. 시작점의 섹션이면 시작 위치다.
+    float BeginPosition() const noexcept {
+        return beginPosition_;
+    }
+
     // 지금 섹션을 떠나는 위치다(역재생이면 섹션의 시작).
     float EndPosition() const noexcept;
 

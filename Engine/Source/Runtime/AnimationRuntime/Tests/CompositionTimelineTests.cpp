@@ -1,6 +1,7 @@
 #include <Animation/Composition/AnimationCompositionSection.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/PlatformMath.h>
@@ -105,16 +106,23 @@ bool SameRange(const AnimationCompositionRange& range, uint32 section, float beg
            range.elapsedAtBegin == elapsed;
 }
 
-// total초를 parts번으로 나눠 모은 범위를 out에 이어 붙인다. 나눈 자리에서 이어지는 두 범위는 하나로
-// 합친다. 나눈 자리마다 위치가 앞 범위의 끝과 같은지도 본다.
-bool CollectInParts(const AnimationCompositionTimeline& timeline,
-                    const AnimationCompositionStart& start, double total, uint32 parts,
-                    Array<AnimationCompositionRange>& out) noexcept {
+// 섹션을 지나는 동안 바뀌지 않는 값이 모두 같은지다.
+bool SameVisit(const AnimationCompositionRange& left,
+               const AnimationCompositionRange& right) noexcept {
+    return left.section == right.section && left.enteredAt == right.enteredAt &&
+           left.enteredPosition == right.enteredPosition && left.leavesAt == right.leavesAt;
+}
+
+// 0초부터 total초까지를 cuts에서 나눠 모은 범위를 out에 담는다. 한 섹션을 지나는 중에 나뉜 범위는
+// 하나로 합친다. 나눈 자리마다 Locate의 결과가 다음 범위의 시작과 정확히 같은지도 본다.
+bool CollectWithCuts(const AnimationCompositionTimeline& timeline,
+                     const AnimationCompositionStart& start, Span<const double> cuts, double total,
+                     Array<AnimationCompositionRange>& out) noexcept {
     Array<AnimationCompositionRange> part(out.GetAllocator());
     out.Clear();
     double from = 0.0;
-    for (uint32 index = 1; index <= parts; ++index) {
-        const double to = index == parts ? total : total * index / parts;
+    for (usize index = 0; index <= cuts.Size(); ++index) {
+        const double to = index < cuts.Size() ? cuts[index] : total;
         part.Clear();
         auto collected =
             CollectAnimationCompositionRanges(timeline, start, from, to, ManyRanges, part);
@@ -122,27 +130,86 @@ bool CollectInParts(const AnimationCompositionTimeline& timeline,
             return false;
         }
 
-        for (usize entry = 0; entry < part.Size(); ++entry) {
-            const AnimationCompositionRange& range = part[entry];
-            const bool continues = entry == 0 && !out.IsEmpty() &&
-                                   out.Last().section == range.section &&
-                                   out.Last().end == range.begin;
-            if (continues) {
-                out.Last().end = range.end;
-            } else if (!out.TryPushBack(range)) {
-                return false;
-            }
-        }
-
-        const auto now = LocateAnimationComposition(timeline, start, to);
-        // to가 섹션의 끝이면 위치는 이미 다음 섹션이다.
-        if (!out.IsEmpty() && now.section == out.Last().section && !now.reachedEnd &&
-            now.position != out.Last().end && now.position != timeline.Section(now.section).start &&
-            now.position != timeline.Section(now.section).end) {
+        const auto now = LocateAnimationComposition(timeline, start, from);
+        if (now.reachedEnd != part.IsEmpty()) {
             return false;
         }
 
+        if (!part.IsEmpty() && (part[0].section != now.section || part[0].begin != now.position ||
+                                part[0].elapsedAtBegin != from)) {
+            return false;
+        }
+
+        for (usize entry = 0; entry < part.Size(); ++entry) {
+            const AnimationCompositionRange& range = part[entry];
+            // 섹션에 막 들어온 범위는 반드시 새 범위다.
+            const bool entered = range.elapsedAtBegin == range.enteredAt;
+            if (entered) {
+                if (!out.TryPushBack(range)) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (entry != 0 || out.IsEmpty() || !SameVisit(out.Last(), range) ||
+                out.Last().end != range.begin) {
+                return false;
+            }
+
+            out.Last().end = range.end;
+        }
+
         from = to;
+    }
+
+    return true;
+}
+
+// total초를 같은 길이 parts개로 나누는 자리다.
+bool EvenCuts(double total, uint32 parts, Array<double>& out) noexcept {
+    out.Clear();
+    for (uint32 index = 1; index < parts; ++index) {
+        if (!out.TryPushBack(total * index / parts)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 섹션에 들어가는 시간마다 바로 앞, 그 시간, 바로 뒤에서 나누는 자리다.
+bool BoundaryCuts(const Array<AnimationCompositionRange>& whole, Array<double>& out) noexcept {
+    out.Clear();
+    for (usize index = 1; index < whole.Size(); ++index) {
+        const double entered = whole[index].enteredAt;
+        if (!out.TryPushBack(math::NextDown(entered)) || !out.TryPushBack(entered) ||
+            !out.TryPushBack(math::NextUp(entered))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 범위마다 양 끝과 가운데에 닿는 시간을 구해, 그 시간의 위치가 다시 그 자리인지 본다.
+bool ElapsedMatchesLocate(const AnimationCompositionTimeline& timeline,
+                          const AnimationCompositionStart& start,
+                          const Array<AnimationCompositionRange>& ranges) noexcept {
+    for (const AnimationCompositionRange& range : ranges) {
+        const float middle = range.begin + (range.end - range.begin) * 0.5f;
+        const double atBegin = FindAnimationCompositionElapsed(range, start, range.begin);
+        const double atMiddle = FindAnimationCompositionElapsed(range, start, middle);
+        const double atEnd = FindAnimationCompositionElapsed(range, start, range.end);
+        if (atBegin != range.enteredAt || !(atBegin < atMiddle && atMiddle < atEnd) ||
+            atEnd > range.leavesAt) {
+            return false;
+        }
+
+        const auto found = LocateAnimationComposition(timeline, start, atMiddle);
+        if (found.section != range.section || found.position != middle) {
+            return false;
+        }
     }
 
     return true;
@@ -156,17 +223,14 @@ bool SameRanges(const Array<AnimationCompositionRange>& left,
 
     for (usize index = 0; index < left.Size(); ++index) {
         if (!SameRange(left[index], right[index].section, right[index].begin, right[index].end,
-                       right[index].elapsedAtBegin)) {
+                       right[index].elapsedAtBegin) ||
+            !SameVisit(left[index], right[index])) {
             return false;
         }
     }
 
     return true;
 }
-
-} // namespace composition_timeline_tests_file
-
-using namespace composition_timeline_tests_file;
 
 TEST(CompositionTimeline_Build) {
     TimelineFixture fixture;
@@ -208,7 +272,11 @@ TEST(CompositionTimeline_BuildRejects) {
                            ErrorCode error) noexcept {
         const auto built = fixture.Build(texts, length);
         // 실패하면 앞에 만든 타임라인이 그대로다.
-        return !built && built.Error() == error && fixture.timeline.SectionCount() == 3;
+        const AnimationCompositionTimeline& timeline = fixture.timeline;
+        return !built && built.Error() == error && timeline.SectionCount() == 3 &&
+               timeline.Section(Intro).name == fixture.N("Intro") &&
+               timeline.Section(Loop).start == 0.5f && timeline.Section(Loop).next == Loop &&
+               timeline.Length() == Length;
     };
     CHECK(fails({}, 1.0f, ErrorCode::InvalidArgument));
     CHECK(fails({{"A", 0.25f, ""}}, 1.0f, ErrorCode::InvalidArgument));
@@ -221,6 +289,7 @@ TEST(CompositionTimeline_BuildRejects) {
     CHECK(fails({{"A", 0.0f, ""}, {"B", 0.5f, ""}, {"C", 0.25f, ""}}, 1.0f,
                 ErrorCode::InvalidArgument));
     CHECK(fails({{"A", 0.0f, ""}, {"B", 1.0f, ""}}, 1.0f, ErrorCode::InvalidArgument));
+    CHECK(fails({{"A", 0.0f, ""}, {"A", 0.5f, ""}}, 1.0f, ErrorCode::InvalidArgument));
     CHECK(fails({{"A", 0.0f, "Missing"}}, 1.0f, ErrorCode::NotFound));
 }
 
@@ -318,6 +387,21 @@ TEST(CompositionTimeline_LocateStill) {
     CHECK(fixture.IsAt(StartAt(turned.section, turned.position, -1.0f), 0.5, Intro, 0.25f));
 }
 
+TEST(CompositionTimeline_LocateExtremes) {
+    TimelineFixture fixture;
+    REQUIRE(fixture.BuildCombo());
+    // 1초의 차이가 사라질 만큼 큰 시간에도 계산이 끝나고 위치는 섹션 안이다.
+    constexpr double HugeTime = 1.0e17;
+    auto found = LocateAnimationComposition(fixture.timeline, StartAt(Intro, 0.0f, 1.0f), HugeTime);
+    CHECK(!found.reachedEnd && found.section == Loop);
+    CHECK(found.position >= 0.5f && found.position <= 1.25f);
+
+    // 아주 느린 재생은 큰 시간에도 거의 그 자리다.
+    constexpr float TinyRate = 1.0e-30f;
+    found = LocateAnimationComposition(fixture.timeline, StartAt(Loop, 0.75f, TinyRate), HugeTime);
+    CHECK(!found.reachedEnd && found.section == Loop && found.position == 0.75f);
+}
+
 TEST(CompositionTimeline_Ranges) {
     TimelineFixture fixture;
     REQUIRE(fixture.BuildCombo());
@@ -353,6 +437,17 @@ TEST(CompositionTimeline_Ranges) {
     collected = CollectAnimationCompositionRanges(fixture.timeline, start, 0.25, 2.25, 4, ranges);
     CHECK(collected && collected.Value() && ranges.Size() == 4);
 
+    // 하나도 담지 못하면 거짓이고 비어 있다.
+    ranges.Clear();
+    collected = CollectAnimationCompositionRanges(fixture.timeline, start, 0.25, 2.25, 0, ranges);
+    CHECK(collected && !collected.Value() && ranges.IsEmpty());
+
+    // 섹션 끝에서 시작하면 다음 섹션부터 나온다.
+    REQUIRE(CollectAnimationCompositionRanges(fixture.timeline, StartAt(Intro, 0.5f, 1.0f), 0.0,
+                                              0.25, ManyRanges, ranges));
+    REQUIRE(ranges.Size() == 1);
+    CHECK(SameRange(ranges[0], Loop, 0.5f, 0.75f, 0.0));
+
     // 지나간 시간이나 움직임이 없으면 범위가 없다.
     ranges.Clear();
     CHECK(CollectAnimationCompositionRanges(fixture.timeline, start, 1.0, 1.0, ManyRanges, ranges));
@@ -372,6 +467,45 @@ TEST(CompositionTimeline_Ranges) {
     CHECK(SameRange(ranges[2], Intro, 0.5f, 0.0f, 1.0));
 }
 
+TEST(CompositionTimeline_RangeVisits) {
+    TimelineFixture fixture;
+    REQUIRE(fixture.BuildCombo());
+    Array<AnimationCompositionRange>& ranges = fixture.ranges;
+    const AnimationCompositionStart start = StartAt(Intro, 0.25f, 0.5f);
+    REQUIRE(
+        CollectAnimationCompositionRanges(fixture.timeline, start, 0.25, 2.5, ManyRanges, ranges));
+    REQUIRE(ranges.Size() == 3);
+    // 시작점의 섹션은 0초에 시작 위치로 들어온 것으로 본다. 0.25초에는 이미 섹션 안이다.
+    CHECK(ranges[0].enteredAt == 0.0 && ranges[0].enteredPosition == 0.25f);
+    CHECK(ranges[0].elapsedAtBegin == 0.25 && ranges[0].leavesAt == 0.5);
+    // 같은 섹션을 되풀이해도 막 들어온 범위인지 구분된다.
+    CHECK(ranges[1].enteredAt == 0.5 && ranges[1].elapsedAtBegin == 0.5);
+    CHECK(ranges[1].enteredPosition == 0.5f && ranges[1].leavesAt == 2.0);
+    CHECK(ranges[2].section == Loop && ranges[2].enteredAt == 2.0);
+    CHECK(ranges[2].elapsedAtBegin == 2.0 && ranges[2].leavesAt == 3.5);
+
+    CHECK(FindAnimationCompositionElapsed(ranges[0], start, 0.375f) == 0.25);
+    CHECK(FindAnimationCompositionElapsed(ranges[1], start, 1.0f) == 1.5);
+    CHECK(FindAnimationCompositionElapsed(ranges[1], start, 1.25f) == 2.0);
+    CHECK(FindAnimationCompositionElapsed(ranges[2], start, 0.625f) == 2.25);
+
+    // 나눈 자리의 위치가 float로 반올림돼도 이벤트에 닿는 시간은 같다.
+    constexpr double Cut = 0.3000001;
+    constexpr float EventAt = 0.1f;
+    REQUIRE(fixture.Build({{"Long", 0.0f, ""}}, 100.0f));
+    const AnimationCompositionStart reverse = StartAt(0, 100.0f, -1.0f);
+    ranges.Clear();
+    REQUIRE(CollectAnimationCompositionRanges(fixture.timeline, reverse, 0.0, 100.0, ManyRanges,
+                                              ranges));
+    REQUIRE(CollectAnimationCompositionRanges(fixture.timeline, reverse, Cut, 100.0, ManyRanges,
+                                              ranges));
+    REQUIRE(ranges.Size() == 2);
+    CHECK(ranges[1].elapsedAtBegin == Cut && ranges[1].enteredAt == 0.0);
+    const double whole = FindAnimationCompositionElapsed(ranges[0], reverse, EventAt);
+    CHECK(FindAnimationCompositionElapsed(ranges[1], reverse, EventAt) == whole);
+    CHECK(LocateAnimationComposition(fixture.timeline, reverse, whole).position == EventAt);
+}
+
 TEST(CompositionTimeline_SplitsAgree) {
     constexpr double Total = 97.3;
     constexpr uint32 SplitCounts[] = {7, 1000};
@@ -381,6 +515,11 @@ TEST(CompositionTimeline_SplitsAgree) {
     REQUIRE(fixture.ready);
     Array<AnimationCompositionRange>& whole = fixture.ranges;
     Array<AnimationCompositionRange> split(fixture.allocator);
+    Array<double> cuts(fixture.allocator);
+    const auto sameWhenCut = [&](const AnimationCompositionStart& start) noexcept {
+        return CollectWithCuts(fixture.timeline, start, cuts.View(), Total, split) &&
+               SameRanges(whole, split);
+    };
     const auto agrees = [&]() noexcept {
         for (const float rate : Rates) {
             for (uint32 section = 0; section < fixture.timeline.SectionCount(); ++section) {
@@ -388,15 +527,24 @@ TEST(CompositionTimeline_SplitsAgree) {
                     fixture.timeline.Section(section);
                 const AnimationCompositionStart start =
                     StartAt(section, value.start + (value.end - value.start) * 0.5f, rate);
-                if (!CollectInParts(fixture.timeline, start, Total, 1, whole) || whole.IsEmpty()) {
+                if (!CollectWithCuts(fixture.timeline, start, {}, Total, whole) ||
+                    whole.IsEmpty()) {
                     return false;
                 }
 
                 for (const uint32 parts : SplitCounts) {
-                    if (!CollectInParts(fixture.timeline, start, Total, parts, split) ||
-                        !SameRanges(whole, split)) {
+                    if (!EvenCuts(Total, parts, cuts) || !sameWhenCut(start)) {
                         return false;
                     }
+                }
+
+                if (!BoundaryCuts(whole, cuts) || !sameWhenCut(start)) {
+                    return false;
+                }
+
+                // 마지막 범위는 Total에서 잘릴 수 있지만 그 안의 위치는 그대로 맞아야 한다.
+                if (!ElapsedMatchesLocate(fixture.timeline, start, whole)) {
+                    return false;
                 }
             }
         }
@@ -434,6 +582,13 @@ TEST(CompositionTimeline_End) {
     REQUIRE(end);
     CHECK(end->endedAt == 1.5 && end->lastSectionAt == 1.0);
     CHECK(!FindAnimationCompositionEnd(fixture.timeline, StartAt(End, 1.375f, 0.0f)));
+    // 섹션 끝에서 시작하면 바로 다음 섹션이고, 마지막 섹션이면 바로 끝이다.
+    end = FindAnimationCompositionEnd(fixture.timeline, StartAt(Loop, 1.25f, 1.0f));
+    REQUIRE(end);
+    CHECK(end->endedAt == 0.25 && end->lastSectionAt == 0.0);
+    end = FindAnimationCompositionEnd(fixture.timeline, StartAt(End, Length, 1.0f));
+    REQUIRE(end);
+    CHECK(end->endedAt == 0.0 && end->lastSectionAt == 0.0);
 
     // 반올림이 있어도 구한 시간에 위치를 구하면 끝에 닿아 있다.
     REQUIRE(fixture.Build({{"A", 0.0f, "C"}, {"B", 0.3f, ""}, {"C", 0.71f, "B"}}, 1.13f));
@@ -492,4 +647,5 @@ TEST(CompositionTimeline_AllocationFailures) {
     CHECK(!collected && collected.Error() == ErrorCode::OutOfMemory);
 }
 
+} // namespace composition_timeline_tests_file
 } // namespace rocks::test

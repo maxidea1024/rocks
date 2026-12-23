@@ -86,6 +86,11 @@ Result<void> BuildAnimationCompositionTimeline(Span<const AnimationCompositionSe
     for (usize index = 0; index < sections.Size(); ++index) {
         AnimationCompositionTimelineSection section;
         section.name = sections[index].name;
+        // 연결을 이름으로 찾으므로 이름이 겹치면 엉뚱한 섹션에 이어진다.
+        if (built.FindSection(section.name) != AnimationCompositionNoSection) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         section.start = sections[index].startTime;
         section.end = index + 1 < sections.Size() ? sections[index + 1].startTime : length;
         // 길이가 0인 섹션을 허용하면 반복 한 바퀴의 길이가 0이 될 수 있다. NaN도 걸린다.

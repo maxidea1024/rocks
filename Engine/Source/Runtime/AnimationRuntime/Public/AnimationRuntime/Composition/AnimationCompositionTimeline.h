@@ -13,8 +13,8 @@ struct AnimationCompositionSection;
 
 // 섹션 목록과 덮어쓴 연결로 타임라인을 out에 만든다(Docs/Design/AnimationComposition 5.1절).
 //
-// 인자: sections는 시작 시간 순서이고 첫 섹션은 0초다. length는 컴포지션 길이(초)다. links는
-// 앞에서부터 적용한다. 같은 섹션이 여러 번 나오면 마지막 것을 쓴다.
+// 인자: sections는 시작 시간 순서이고 첫 섹션은 0초다. 이름은 겹치지 않는다. length는 컴포지션
+// 길이(초)다. links는 앞에서부터 적용한다. 같은 섹션이 여러 번 나오면 마지막 것을 쓴다.
 //
 // 사용 예:
 //   AnimationCompositionTimeline timeline(allocator);
@@ -22,8 +22,8 @@ struct AnimationCompositionSection;
 //       return built;
 //   }
 //
-// 오류: 섹션이 없거나 시간이 규칙에 어긋나면 InvalidArgument, nextSection이나 links가 없는 섹션을
-// 가리키면 NotFound, 할당 실패는 그 오류다. 실패하면 out은 그대로다.
+// 오류: 섹션이 없거나 시간이나 이름이 규칙에 어긋나면 InvalidArgument, nextSection이나 links가 없는
+// 섹션을 가리키면 NotFound, 할당 실패는 그 오류다. 실패하면 out은 그대로다.
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 BuildAnimationCompositionTimeline(Span<const AnimationCompositionSection> sections, float length,
                                   Span<const AnimationCompositionLink> links,
@@ -64,6 +64,9 @@ public:
     uint32 SectionAt(float position) const noexcept;
 
     // 연결 하나를 바꾸고 이전 섹션을 다시 정한다. 할당하지 않는다.
+    //
+    // 재생 중에 바꾸면 그 순간의 섹션과 위치로 AnimationCompositionStart를 새로 만들어야 한다. 옛
+    // 시작점을 그대로 쓰면 지나온 길까지 새 연결로 다시 계산해 위치가 튄다.
     //
     // 오류: 두 이름 중 하나가 없는 섹션이면 NotFound다(nextSection은 비어 있어도 된다). 실패하면
     // 그대로다.

@@ -15,7 +15,7 @@ struct AnimationCompositionWeightSpan {
     float from = 0.0f;
     float to = 1.0f;
     // 걸리는 시간(초, 0 이상)이다. 0이면 바로 to다.
-    float blendTime = 0.0f;
+    double blendTime = 0.0;
     BlendEasing easing = BlendEasing::Hermite;
     // easing이 Custom일 때 쓰는 커브다(키가 하나 이상). 재생 자료가 소유한다.
     const TangentCurve* customCurve = nullptr;

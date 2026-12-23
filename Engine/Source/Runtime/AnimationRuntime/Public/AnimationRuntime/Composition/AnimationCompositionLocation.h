@@ -31,7 +31,8 @@ LocateAnimationComposition(const AnimationCompositionTimeline& timeline,
                            const AnimationCompositionStart& start, double elapsed) noexcept;
 
 // 경과 시간 from(포함)부터 to(제외)까지 지나간 부분을 섹션 경계에서 나눠 순서대로 out 뒤에
-// 덧붙인다. 배율이 0이거나 이미 끝에 닿았으면 덧붙이지 않는다.
+// 덧붙인다. 배율이 0이거나 이미 끝에 닿았으면 덧붙이지 않는다. from은 to 이하여야
+// 한다(ROCKS_ASSERT).
 //
 // 결과: 모두 담았으면 참, maxRanges개에서 잘렸으면 거짓이다. 할당 실패는 그 오류이고 out 내용은
 // 정하지 않는다.
@@ -39,6 +40,16 @@ ROCKS_ANIMATIONRUNTIME_API Result<bool>
 CollectAnimationCompositionRanges(const AnimationCompositionTimeline& timeline,
                                   const AnimationCompositionStart& start, double from, double to,
                                   uint32 maxRanges, Array<AnimationCompositionRange>& out) noexcept;
+
+// range를 구한 재생이 position에 닿는 경과 시간(초)이다. 섹션에 들어온 시간과 위치에서 재므로
+// 경과 시간을 어떻게 나눠 불러도 같고, 섹션을 떠나는 시간을 넘지 않는다. range.begin에서 직접 재면
+// 반올림 때문에 나눈 방법에 따라 달라진다.
+//
+// 계약(ROCKS_ASSERT): start는 range를 구할 때 쓴 값이고 position은 range의 양 끝 사이(양 끝
+// 포함)다.
+ROCKS_ANIMATIONRUNTIME_API double
+FindAnimationCompositionElapsed(const AnimationCompositionRange& range,
+                                const AnimationCompositionStart& start, float position) noexcept;
 
 // start에서 재생하면 끝에 닿는 시간이다. 반복에 들어가거나 배율이 0이면 없다. 할당하지 않는다.
 ROCKS_ANIMATIONRUNTIME_API Optional<AnimationCompositionEnd>

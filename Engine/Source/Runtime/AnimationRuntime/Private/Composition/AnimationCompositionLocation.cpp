@@ -52,7 +52,8 @@ Result<bool> CollectAnimationCompositionRanges(const AnimationCompositionTimelin
     animation_composition_detail::CheckAnimationCompositionStart(timeline, start);
     animation_composition_detail::CheckAnimationCompositionElapsed(start, from);
     animation_composition_detail::CheckAnimationCompositionElapsed(start, to);
-    if (start.rate == 0.0f || !(from < to)) {
+    ROCKS_ASSERT(from <= to);
+    if (start.rate == 0.0f || from == to) {
         return Result<bool>::Success(true);
     }
 
@@ -68,6 +69,9 @@ Result<bool> CollectAnimationCompositionRanges(const AnimationCompositionTimelin
         range.begin = walk.PositionAt(begin);
         range.end = walk.PositionAt(to);
         range.elapsedAtBegin = begin;
+        range.enteredAt = walk.BeginTime();
+        range.enteredPosition = walk.BeginPosition();
+        range.leavesAt = walk.EndTime();
         if (auto pushed = out.TryPushBack(range); !pushed) {
             return Result<bool>::Failure(pushed.Error());
         }
@@ -81,6 +85,18 @@ Result<bool> CollectAnimationCompositionRanges(const AnimationCompositionTimelin
     }
 
     return Result<bool>::Success(false);
+}
+
+double FindAnimationCompositionElapsed(const AnimationCompositionRange& range,
+                                       const AnimationCompositionStart& start,
+                                       float position) noexcept {
+    ROCKS_ASSERT(math::IsFinite(start.rate) && start.rate != 0.0f);
+    ROCKS_ASSERT(position >= math::Min(range.begin, range.end) &&
+                 position <= math::Max(range.begin, range.end));
+    const double moved =
+        math::Abs(static_cast<double>(position) - static_cast<double>(range.enteredPosition));
+    const double speed = math::Abs(static_cast<double>(start.rate));
+    return math::Min(range.enteredAt + moved / speed, range.leavesAt);
 }
 
 Optional<AnimationCompositionEnd>

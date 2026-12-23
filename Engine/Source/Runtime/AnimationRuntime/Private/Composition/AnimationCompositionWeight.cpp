@@ -70,13 +70,12 @@ float EvaluateBlendEasing(BlendEasing easing, float alpha,
 
 float EvaluateAnimationCompositionWeight(const AnimationCompositionWeightSpan& span,
                                          double time) noexcept {
-    ROCKS_ASSERT(span.blendTime >= 0.0f);
-    if (span.blendTime == 0.0f) {
+    ROCKS_ASSERT(span.blendTime >= 0.0);
+    if (span.blendTime == 0.0) {
         return span.to;
     }
 
-    const double alpha =
-        math::Clamp((time - span.startTime) / static_cast<double>(span.blendTime), 0.0, 1.0);
+    const double alpha = math::Clamp((time - span.startTime) / span.blendTime, 0.0, 1.0);
     return span.from + (span.to - span.from) * EvaluateBlendEasing(span.easing,
                                                                    static_cast<float>(alpha),
                                                                    span.customCurve);

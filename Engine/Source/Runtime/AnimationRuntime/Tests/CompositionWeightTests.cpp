@@ -1,3 +1,4 @@
+#include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeight.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Curves/TangentCurve.h>
@@ -33,10 +34,6 @@ constexpr EasingCase EasingCases[] = {
     {BlendEasing::ExponentialOut, 0.8232233f, 0.9944757f},
     {BlendEasing::ExponentialInOut, 0.015625f, 0.984375f},
 };
-
-} // namespace composition_weight_tests_file
-
-using namespace composition_weight_tests_file;
 
 TEST(CompositionWeight_Easing) {
     // Custom을 뺀 모든 곡선이다.
@@ -81,7 +78,7 @@ TEST(CompositionWeight_CustomCurve) {
 TEST(CompositionWeight_Span) {
     AnimationCompositionWeightSpan blendIn;
     blendIn.startTime = 10.0;
-    blendIn.blendTime = 0.5f;
+    blendIn.blendTime = 0.5;
     blendIn.easing = BlendEasing::Linear;
     CHECK(EvaluateAnimationCompositionWeight(blendIn, 9.0) == 0.0f);
     CHECK(EvaluateAnimationCompositionWeight(blendIn, 10.0) == 0.0f);
@@ -99,8 +96,37 @@ TEST(CompositionWeight_Span) {
     CHECK(EvaluateAnimationCompositionWeight(stop, 10.75) == 0.0f);
 
     // 블렌드 시간이 0이면 바로 끝 값이다.
-    stop.blendTime = 0.0f;
+    stop.blendTime = 0.0;
     CHECK(EvaluateAnimationCompositionWeight(stop, 10.25) == 0.0f);
+
+    // 중간 가중에서 시작하는 변화도 곡선을 따른다. Hermite의 0.25는 0.15625다.
+    AnimationCompositionWeightSpan partial;
+    partial.from = 0.75f;
+    partial.to = 0.25f;
+    partial.blendTime = 1.0;
+    CHECK(Near(EvaluateAnimationCompositionWeight(partial, 0.25), 0.75f - 0.5f * 0.15625f,
+               Tolerance));
 }
 
+TEST(CompositionWeight_AutoBlendOutReachesZero) {
+    constexpr float BlendTimes[] = {0.05f, 0.1f, 0.25f, 0.3f, 10.0f};
+    // 이진 소수가 아닌 끝 시간이다. 앞은 블렌드가 마지막 섹션에 들어가고, 뒤는 들어가지 않는다.
+    constexpr AnimationCompositionEnd Ends[] = {{0.71 / 3.3 + 0.42 / 3.3, 0.71 / 3.3},
+                                                {97.3, 90.1}};
+    for (const AnimationCompositionEnd& end : Ends) {
+        for (const float blendTime : BlendTimes) {
+            const auto blendOut = FindAnimationCompositionBlendOut(end, blendTime, -1.0f);
+            AnimationCompositionWeightSpan span;
+            span.startTime = blendOut.startTime;
+            span.from = 1.0f;
+            span.to = 0.0f;
+            span.blendTime = blendOut.duration;
+            span.easing = BlendEasing::Linear;
+            CHECK(EvaluateAnimationCompositionWeight(span, blendOut.startTime) == 1.0f);
+            CHECK(EvaluateAnimationCompositionWeight(span, end.endedAt) == 0.0f);
+        }
+    }
+}
+
+} // namespace composition_weight_tests_file
 } // namespace rocks::test
