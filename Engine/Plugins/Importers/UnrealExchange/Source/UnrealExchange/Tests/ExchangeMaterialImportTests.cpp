@@ -1,3 +1,4 @@
+#include "../Private/ExchangeMaterialResult.h"
 #include "ExchangeImportTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
@@ -38,6 +39,10 @@ usize CountText(StringView haystack, StringView text) noexcept {
 }
 
 constexpr StringView BakedFallbackCode = "MaterialBakedFallback";
+constexpr StringView ResultChangedCode = "MaterialResultChanged";
+constexpr StringView OrphanedOutputWarning = "OrphanedOutput";
+// 결과 2번의 보조 텍스처 수다(8.9절 10번 UX6b2 2).
+constexpr usize BakedOutputCount = 9;
 
 } // namespace
 
@@ -458,6 +463,98 @@ TEST(UnrealExchangeMaterial_Baked) {
             scene.project.View()};
         CHECK(tool.Unreal(occupant) == 0);
         CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 재임포트 결과 변화(8.9절 10번 UX6b3): 결과가 바뀔 때만 MaterialResultChanged 하나이고, 결과
+// 2번에서 바뀌면 보조 출력 9개가 고아다. 2번으로 돌아오면 그 보조 출력을 다시 쓴다.
+TEST(UnrealExchangeMaterial_ResultChanged) {
+    constexpr StringView Created =
+        "asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped";
+    constexpr StringView Reimported =
+        "asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped";
+    constexpr StringView BakedPackage = "Content/Unreal/Game/RxBaked/M_Baked.rasset";
+    constexpr StringView NullPackage = "Content/Unreal/Game/RxBaked/M_BakedNull.rasset";
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux6b3-changed");
+        REQUIRE(scene.ready);
+        StringBuilder<512> bundle(allocator);
+        StringBuilder<512> changed(allocator);
+        REQUIRE((FixtureSourcePath("Baked.rxbundle", bundle) &&
+                 FixtureSourcePath("BakedChanged.rxbundle", changed)));
+        Tool tool(allocator);
+        // 묶음 from에서 only 하나를 임포트하고 요약 줄, 결과 변화 수, 고아 수를 본다.
+        const auto run = [&](StringView from, StringView only, StringView summary, usize changes,
+                             usize orphans) noexcept {
+            const StringView args[] = {from, only, scene.project.View()};
+            const bool matches =
+                tool.Unreal(args) == 0 && tool.Out(summary) &&
+                CountText(tool.captured.error.View(), ResultChangedCode) == changes &&
+                CountText(tool.captured.error.View(), OrphanedOutputWarning) == orphans;
+            if (!matches) {
+                tool.Print("result changed");
+            }
+
+            return matches;
+        };
+        constexpr StringView Baked = "--only=/Game/RxBaked/M_Baked.M_Baked";
+        constexpr StringView Null = "--only=/Game/RxBaked/M_BakedNull.M_BakedNull";
+
+        // 새 임포트와 같은 결과(2 → 2)는 알리지 않는다.
+        CHECK(run(bundle.View(), Baked, Created, 0, 0));
+        CHECK(run(bundle.View(), Baked, Reimported, 0, 0));
+        // 2 → 3이다.
+        CHECK(run(changed.View(), Baked, Reimported, 1, BakedOutputCount));
+        CHECK((scene.FileContains(BakedPackage, exchange_detail::MaterialResultDefault) &&
+               !scene.FileContains(BakedPackage, "Baked_BaseColor")));
+        // 3 → 2는 남아 있던 보조 출력을 다시 쓴다.
+        CHECK(run(bundle.View(), Baked, Reimported, 1, 0));
+        CHECK(scene.FileContains(BakedPackage, "Baked_BaseColor"));
+
+        // 3 → 1이고, 다시 임포트하면(1 → 1) 알리지 않는다.
+        CHECK(run(bundle.View(), Null, Created, 0, 0));
+        CHECK(run(changed.View(), Null, Reimported, 1, 0));
+        CHECK(scene.FileContains(NullPackage, exchange_detail::MaterialResultTranslated));
+        CHECK(run(changed.View(), Null, Reimported, 0, 0));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// detail은 옛 번호 << 32 | 새 번호이고 모르는 값은 0이다.
+TEST(UnrealExchangeMaterial_ResultChangedDetail) {
+    using exchange_detail::MaterialResultChangedDetail;
+    CHECK(MaterialResultChangedDetail("Baked", "Default") == 0x0000000200000003ull);
+    CHECK(MaterialResultChangedDetail("Default", "Translated") == 0x0000000300000001ull);
+    CHECK(MaterialResultChangedDetail("Unknown", "Baked") == 0x0000000000000002ull);
+}
+
+// 옛 태그가 없거나 값이 같으면 변화가 아니고, 모르는 옛 값은 변화다.
+TEST(UnrealExchangeMaterial_ResultChangedDecision) {
+    using exchange_detail::FindChangedMaterialResult;
+    SystemAllocator allocator;
+    {
+        Array<ImportTag> tags(allocator);
+        CHECK(FindChangedMaterialResult(tags.View(), "Baked") == nullptr);
+
+        const auto add = [&](StringView key, StringView value) noexcept {
+            ImportTag tag(allocator);
+            return tag.key.TryAssign(key) && tag.value.TryAssign(value) &&
+                   tags.TryPushBack(Move(tag));
+        };
+        // 다른 키는 값이 달라도 보지 않는다.
+        REQUIRE(add("UnrealExchange.Other", "Default"));
+        CHECK(FindChangedMaterialResult(tags.View(), "Baked") == nullptr);
+
+        REQUIRE(add(exchange_detail::MaterialResultTag, "Retired"));
+        const ImportTag* found = FindChangedMaterialResult(tags.View(), "Baked");
+        REQUIRE(found != nullptr);
+        CHECK(found->value.View() == "Retired");
+        CHECK(FindChangedMaterialResult(tags.View(), "Retired") == nullptr);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
