@@ -8,6 +8,7 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Extensions/UserWidgetExtension.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
@@ -22,12 +23,19 @@ constexpr LogCategory LogWidgetTemplate{"UiWidget.Template"};
 
 WidgetTemplate::WidgetTemplate(Allocator& allocator) noexcept
     : animations_(allocator), graph_(allocator), bindings_(allocator), events_(allocator),
-      animationEvents_(allocator), extensions_(allocator), entryAssets_(allocator) {
+      animationEvents_(allocator), extensions_(allocator), entryAssets_(allocator),
+      styleSheets_(allocator) {
 }
 
-bool WidgetTemplate::HasUnresolvedEntries() const noexcept {
+bool WidgetTemplate::HasUnresolvedAssets() const noexcept {
     for (const auto& entry : entryAssets_) {
         if (!entry.resolved) {
+            return true;
+        }
+    }
+
+    for (const auto& sheet : styleSheets_) {
+        if (!sheet.resolved) {
             return true;
         }
     }
@@ -78,12 +86,13 @@ Result<Span<const TypeId>> WidgetTemplate::FindListItemTypes(usize node) const n
 Result<RootRef<UserWidget>>
 WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringView name,
                             const WidgetEventCatalog* events) const noexcept {
-    // 엔트리 에셋은 라이브러리가 푼다 — 엔트리 없는 목록을 조용히 만들지 않는다(53.7.3절 2항).
-    if (HasUnresolvedEntries()) {
+    // 함께 쓰는 에셋은 라이브러리가 푼다 — 엔트리 없는 목록이나 스타일 없는 글자를 조용히 만들지
+    // 않는다(53.7.3절 2항·53.9.2절 3항).
+    if (HasUnresolvedAssets()) {
         Log::Error(LogWidgetTemplate,
-                   "The widget template has list entry assets that are not resolved; compile it "
-                   "through WidgetTemplateLibrary ({Count} entries)",
-                   entryAssets_.Size());
+                   "The widget template has assets that are not resolved; compile it through "
+                   "WidgetTemplateLibrary ({Entries} list entries, {Sheets} style sheets)",
+                   entryAssets_.Size(), styleSheets_.Size());
         return Result<RootRef<UserWidget>>::Failure(ErrorCode::NotReady);
     }
 
@@ -258,6 +267,18 @@ WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringV
         }
 
         if (auto set = list.Value()->SetEntryTemplate(entry.resolved); !set) {
+            return Result<RootRef<UserWidget>>::Failure(set.Error());
+        }
+    }
+
+    // 스타일 시트도 공개하기 전에 싣는다(첫 화면부터 시트로 그린다).
+    for (const auto& sheet : styleSheets_) {
+        auto rich = transaction.GetForWrite<RichTextBlockWidget>(graph.Nodes()[sheet.nodeIndex]);
+        if (!rich) {
+            return Result<RootRef<UserWidget>>::Failure(rich.Error());
+        }
+
+        if (auto set = rich.Value()->SetStyleSheet(sheet.resolved); !set) {
             return Result<RootRef<UserWidget>>::Failure(set.Error());
         }
     }

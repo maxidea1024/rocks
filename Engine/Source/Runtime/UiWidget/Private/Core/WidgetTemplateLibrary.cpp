@@ -3,6 +3,7 @@
 #include <UiWidget/Core/WidgetAsset.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetAssetSource.h>
+#include <UiWidget/Text/RichTextStyleSheet.generated.h>
 
 namespace rocks::ui {
 
@@ -41,6 +42,15 @@ void WriteEntryViewModelFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode e
     }
 }
 
+// 스타일 시트 위반을 서식 텍스트 노드의 RUI1022로 쓴다.
+void WriteStyleSheetFailure(WidgetCompileDiagnostic* diagnostic, ErrorCode error,
+                            Guid widget) noexcept {
+    WriteEntryFailure(diagnostic, error, widget);
+    if (diagnostic != nullptr && diagnostic->code != WidgetCompileDiagnosticCode::None) {
+        diagnostic->code = WidgetCompileDiagnosticCode::TextStyleSheetInvalid;
+    }
+}
+
 // 화면 template의 목록 items 원소 클래스 사슬에 엔트리 ViewModel 정의 클래스가 있는지 본다(53.7.4절
 // 6항 d). items 결합이 없으면 검사하지 않는다. 빈 사슬(원소가 Object)은 어떤 정의 클래스와도 맞지
 // 않는다.
@@ -71,7 +81,7 @@ Result<void> CheckEntryItemType(const WidgetTemplate& screen, const WidgetTempla
 WidgetTemplateLibrary::WidgetTemplateLibrary(WidgetAssetSource& source, Allocator& allocator,
                                              const WidgetEventCatalog* events) noexcept
     : source_(source), allocator_(allocator), events_(events), cache_(allocator),
-      compiling_(allocator) {
+      sheets_(allocator), compiling_(allocator) {
 }
 
 Result<SharedPtr<const WidgetTemplate>>
@@ -113,7 +123,9 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
             widgetAsset.Value().Get().Value()->Compile(objects, allocator_, events_, diagnostic);
         return compiled ? Result<void>::Success() : Result<void>::Failure(compiled.Error());
     };
-    if (auto opened = source_.WithAsset(asset, WidgetAssetSource::Visit(compile)); !opened) {
+    if (auto opened = source_.WithAsset(asset, GeneratedType<WidgetAsset>::Id(),
+                                        WidgetAssetSource::Visit(compile));
+        !opened) {
         return Made::Failure(opened.Error());
     }
 
@@ -169,6 +181,16 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
         entry.resolved = Move(resolved.Value());
     }
 
+    for (auto& sheet : made.styleSheets_) {
+        auto resolved = FindOrLoadStyleSheet(sheet.asset);
+        if (!resolved) {
+            WriteStyleSheetFailure(diagnostic, resolved.Error(), sheet.widget);
+            return Made::Failure(resolved.Error());
+        }
+
+        sheet.resolved = Move(resolved.Value());
+    }
+
     auto shared = SharedPtr<WidgetTemplate>::TryMake(allocator_, Move(made));
     if (!shared) {
         return Made::Failure(shared.Error());
@@ -180,6 +202,45 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
     }
 
     return Made::Success(Move(result));
+}
+
+Result<SharedPtr<const RichTextStyleSheetData>>
+WidgetTemplateLibrary::FindOrLoadStyleSheet(AssetId asset) noexcept {
+    using Loaded = Result<SharedPtr<const RichTextStyleSheetData>>;
+    if (const auto* cached = sheets_.Find(asset)) {
+        return Loaded::Success(*cached);
+    }
+
+    Loaded data = Loaded::Failure(ErrorCode::NotReady);
+    auto load = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
+        auto sheet = objects.Resolve<RichTextStyleSheet>(objects.OwnerAccess(), object);
+        if (!sheet) {
+            return Result<void>::Failure(sheet.Error());
+        }
+
+        data = sheet.Value().Get().Value()->CreateData(allocator_);
+        return data ? Result<void>::Success() : Result<void>::Failure(data.Error());
+    };
+    auto opened = source_.WithAsset(asset, GeneratedType<RichTextStyleSheet>::Id(),
+                                    WidgetAssetSource::Visit(load));
+    if (!opened) {
+        return Loaded::Failure(opened.Error());
+    }
+
+    // 소스가 visit을 부르지 않고 성공을 돌려주면 계약 위반이다.
+    if (!data) {
+        Log::Error(LogWidgetTemplateLibrary,
+                   "A widget asset source reported success without visiting the style sheet "
+                   "({Error})",
+                   ErrorCodeName(data.Error()));
+        return data;
+    }
+
+    if (auto cached = sheets_.InsertOrAssign(asset, data.Value()); !cached) {
+        return Loaded::Failure(cached.Error());
+    }
+
+    return data;
 }
 
 bool WidgetTemplateLibrary::IsCompiling(AssetId asset) const noexcept {
@@ -194,10 +255,12 @@ bool WidgetTemplateLibrary::IsCompiling(AssetId asset) const noexcept {
 
 void WidgetTemplateLibrary::Invalidate(AssetId asset) noexcept {
     (void)cache_.Erase(asset);
+    (void)sheets_.Erase(asset);
 }
 
 void WidgetTemplateLibrary::InvalidateAll() noexcept {
     cache_.Clear();
+    sheets_.Clear();
 }
 
 usize WidgetTemplateLibrary::CachedCount() const noexcept {

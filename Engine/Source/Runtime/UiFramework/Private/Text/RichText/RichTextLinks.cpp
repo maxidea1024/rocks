@@ -363,6 +363,9 @@ Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
     TextStyle style = style_;
     style.color = tipStyle.text.color;
     auto made = full.Initialize(style);
+    // 태그 없는 글자는 툴팁 글자색이다(위 style과 같다).
+    full.baseRun_ = baseRun_;
+    full.baseRun_.color = {};
     if (made) {
         full.Styles().Clear();
         made = full.Styles().AddAll(styles_);

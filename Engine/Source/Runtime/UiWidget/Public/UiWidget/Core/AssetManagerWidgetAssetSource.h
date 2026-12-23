@@ -24,7 +24,7 @@ public:
 
     // 오류: LoadBlocking의 오류(없는 에셋 NotFound, 다른 타입 TypeMismatch, 문맥 WrongContext 등),
     // With의 오류, visit의 오류.
-    Result<void> WithAsset(AssetId asset, Visit visit) noexcept override;
+    Result<void> WithAsset(AssetId asset, TypeId type, Visit visit) noexcept override;
 
 private:
     AssetManager& manager_;

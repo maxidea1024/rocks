@@ -1418,8 +1418,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextBlockWidget::overrideDefaultStyle_",
+      "id": "acc82eb523c94c0983962bc945cc77d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextBlockWidget::selectable_",
       "id": "4250bc56bce94e4483ac329977987140",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextBlockWidget::styleSheet_",
+      "id": "bd19577f6d874608bb5d859e4ae241a3",
       "aliases": [],
       "retired": false
     },
@@ -1446,8 +1460,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextStyle::fontSize",
+      "id": "24aa6c8a50c44de9b6720528c07ef5db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyle::italic",
+      "id": "5d1bb07e7c064fe2a4fb45d27b9bff89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextStyle::name",
       "id": "ac43928116ad4324b1798fbfc6b9901b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyle::overrideFontSize",
+      "id": "f7eb3ab09dc04d459938224411f8cec9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyle::overrideItalic",
+      "id": "08d0034b19f1441196c2c742a54e39d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyle::overrideTint",
+      "id": "4ee2494a9a7144d19f03e26df49aad0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyle::overrideTypeface",
+      "id": "156e80916b40469daf11ee2bab62a516",
       "aliases": [],
       "retired": false
     },
@@ -1467,8 +1523,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextStyle::typeface",
+      "id": "a80609e4a2484421b2be471d2f9ea2c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextStyle::underline",
       "id": "e85e1fabc68f4c8790562b6a5a8810e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyleSheet::styles",
+      "id": "4b874d91cc454ffd80a86f3cfc1e9da7",
       "aliases": [],
       "retired": false
     },
@@ -4134,6 +4204,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::RichTextStyleSheet",
+      "id": "f84fe54373d9467db3947527eb6618b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::SafeZoneWidget",
       "id": "50d5832390a84a239a4cc6719d515553",
       "aliases": [],
@@ -4819,6 +4896,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetTree",
       "id": "3eda7d5189cb435b9972e901acdd912f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetTypeface",
+      "id": "dc5525447d514067912ce0accd0a8824",
       "aliases": [],
       "retired": false
     },

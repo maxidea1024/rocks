@@ -125,6 +125,10 @@ Result<void> RichText::SetTextStyle(const TextStyle& style) noexcept {
     return Refresh();
 }
 
+void RichText::SetBaseRun(const RichTextRunStyle& style) noexcept {
+    baseRun_ = style;
+}
+
 RichTextStyleSet& RichText::Styles() noexcept {
     return styles_;
 }
@@ -369,7 +373,7 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     for (usize i = 0; i < tags.Size(); ++i) {
         const RichTextMarkup::Tag& tag = tags[i];
         const bool hasParent = tag.parent != RichTextMarkup::NoParent;
-        const RichTextRunStyle parent = hasParent ? composed[tag.parent] : RichTextRunStyle{};
+        const RichTextRunStyle parent = hasParent ? composed[tag.parent] : baseRun_;
         const bool hidden =
             hasParent && (modes[tag.parent] == RichTagMode::Object || insideObject[tag.parent]);
         RichTagMode mode = RichTagMode::Unknown;
@@ -557,8 +561,8 @@ Result<void> RichText::BuildFrom(StringView source, bool& labelTouched) noexcept
     // 태그 번호(없으면 tags.Size() — 바깥)의 해석 스타일 번호다.
     const auto styleIndex = [&](usize tag) noexcept -> Result<usize> {
         if (tagResolved[tag] == MaxSize) {
-            auto added = resolved.TryPushBack(
-                Resolve(tag == tags.Size() ? RichTextRunStyle{} : composed[tag]));
+            auto added =
+                resolved.TryPushBack(Resolve(tag == tags.Size() ? baseRun_ : composed[tag]));
             if (!added) {
                 return Result<usize>::Failure(added.Error());
             }

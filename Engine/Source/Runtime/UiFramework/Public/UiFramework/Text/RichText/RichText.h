@@ -64,6 +64,15 @@ public:
     // 태그를 벗긴 원문이다(인라인 객체 자리는 U+FFFC).
     StringView GetPlainText() const noexcept;
     Result<void> SetTextStyle(const TextStyle& style) noexcept;
+    // 태그 없는 글자의 run 스타일이다(Docs/Design/UiToolkit 53.9.2절 5항). 값 있는 항목이
+    // TextStyle을 덮고, 태그 스타일은 이 스타일 안에 중첩된 것처럼 이것을 덮는다. 빈 글자의 줄
+    // 높이는 TextStyle 글꼴이 정하므로 크기는 TextStyle에도 같은 값을 준다. 바꾼 뒤 Refresh를
+    // 부른다.
+    //
+    // 사용 예(태그 없는 글자를 굵은 기울임·밑줄로):
+    //   rich.SetBaseRun({.typeface = Typeface::Bold, .italic = true, .underline = true});
+    //   (void)rich.Refresh();
+    void SetBaseRun(const RichTextRunStyle& style) noexcept;
     // 스타일 집합이다. 바꾼 뒤 Refresh를 부른다.
     RichTextStyleSet& Styles() noexcept;
     // 앱 데코레이터를 더한다(기본 데코레이터보다 먼저 본다 — 등록 순서). 다음 Refresh부터 쓴다.
@@ -271,6 +280,8 @@ private:
     Text text_;
     TextStyle style_{};
     RichTextStyleSet styles_;
+    // 태그 밖 run 스타일이다(SetBaseRun).
+    RichTextRunStyle baseRun_{};
     Array<SharedPtr<RichTextDecorator>> decorators_;
     SharedPtr<RichTextIconDecorator> iconDecorator_;
     SharedPtr<RichTextLinkDecorator> linkDecorator_;
