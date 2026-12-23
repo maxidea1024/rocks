@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorNameArea.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <UiFramework/Application/Application.h>

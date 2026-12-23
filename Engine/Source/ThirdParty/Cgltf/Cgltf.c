@@ -1,15 +1,12 @@
 #include <stdio.h>
 #include <string.h>
 
-// The importer provides buffer bytes directly and never invokes the default file reader.
-// Keep the upstream entry point compilable on supported CRTs without suppressing warnings.
+// The importer always provides buffer bytes directly, so the default file reader is never used. Opening a file through it
+// fails instead of reading outside the declared import sources.
 static FILE* RocksCgltfOpen(const char* path, const char* mode) {
-#if defined(_WIN32)
-    FILE* file = NULL;
-    return fopen_s(&file, path, mode) == 0 ? file : NULL;
-#else
-    return fopen(path, mode);
-#endif
+    (void)path;
+    (void)mode;
+    return NULL;
 }
 
 // Preserve the C string functions' padding and termination semantics.

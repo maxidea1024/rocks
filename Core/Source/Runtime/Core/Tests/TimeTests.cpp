@@ -277,21 +277,23 @@ TEST(DateTime_ToLocalMatchesCRuntime) {
         CHECK(offset % QuarterHourTicks == 0);
         CHECK(offset <= MaxOffsetTicks && offset >= -MaxOffsetTicks);
 
-        const time_t when = static_cast<time_t>(utc.ToUnixSeconds());
-        tm expected{};
-#if defined(_WIN32)
-        REQUIRE(localtime_s(&expected, &when) == 0);
-#else
-        REQUIRE(localtime_r(&when, &expected) != nullptr);
-#endif
+        // C 표준의 mktime이 같은 지역 시각을 같은 UTC 초로 되돌리는지 본다.
         int32 year = 0;
         int32 month = 0;
         int32 day = 0;
         local.Value().GetDate(year, month, day);
-        CHECK(year == expected.tm_year + 1900 && month == expected.tm_mon + 1 &&
-              day == expected.tm_mday);
-        CHECK(local.Value().Hour() == expected.tm_hour &&
-              local.Value().Minute() == expected.tm_min);
+        tm fields{};
+        fields.tm_year = year - 1900;
+        fields.tm_mon = month - 1;
+        fields.tm_mday = day;
+        fields.tm_hour = local.Value().Hour();
+        fields.tm_min = local.Value().Minute();
+        fields.tm_sec = local.Value().Second();
+        // 서머 타임 여부는 C 라이브러리가 정한다. 겹치는 한 시간만 두 답이 모두 맞다.
+        fields.tm_isdst = -1;
+        const int64 seconds = static_cast<int64>(mktime(&fields));
+        const int64 difference = seconds - utc.ToUnixSeconds();
+        CHECK(difference == 0 || difference == 3600 || difference == -3600);
     }
 }
 

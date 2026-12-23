@@ -102,7 +102,11 @@ public static partial class PolicyChecks
         // 시험이 매개변수 묶음 복사의 종류 판정과 값 쓰기를 직접 부른다(StateTree SR2c1 — 8.8절).
         "Engine/Source/Runtime/StateTree/Private/StateTreeCopyRules.h",
         "Engine/Source/Runtime/StateTree/Private/StateTreeCopyValues.h",
-        "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h"
+        "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
+        // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h"
     ];
 
     /// <summary>

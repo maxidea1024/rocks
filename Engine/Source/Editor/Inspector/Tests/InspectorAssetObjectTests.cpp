@@ -4,6 +4,7 @@
 #include "../Private/Editors/InspectorAssetCombo.h"
 #include "../Private/InspectorBuilder.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>

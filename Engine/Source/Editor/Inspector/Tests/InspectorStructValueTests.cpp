@@ -3,6 +3,7 @@
 #include "../Private/Editors/InspectorColorEdit.h"
 #include "../Private/Editors/InspectorComponentEdits.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/Quaternion.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
