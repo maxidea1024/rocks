@@ -76,54 +76,7 @@ bool IsArgumentName(StringView name) noexcept {
     return true;
 }
 
-} // namespace rocks::detail
-
-namespace rocks {
 namespace {
-
-// 노드 하나를 문구 allocator에 만든다. 기본 문구 allocator는 실패하면 Fatal이므로, 실패는 시험이
-// ScopedTextAllocatorOverride로 바꾼 동안에만 돌아온다.
-Result<detail::TextNode*> NewNode(detail::TextKind kind) noexcept {
-    Allocator& allocator = detail::CurrentTextAllocator();
-    auto memory = allocator.Allocate(sizeof(detail::TextNode), alignof(detail::TextNode));
-    if (!memory) {
-        return Result<detail::TextNode*>::Failure(memory.Error());
-    }
-    if (!memory.Value()) {
-        platform::Fatal("Allocator returned null Text node");
-    }
-    detail::NoteTextObjectCreated(allocator);
-    return Result<detail::TextNode*>::Success(
-        InitializeAt<detail::TextNode>(memory.Value(), allocator, kind));
-}
-
-Result<void> CheckSource(StringView source, TextCreateLimits limits) noexcept {
-    if (limits.maxSourceBytes > MaxTextSourceBytes || limits.maxArguments > MaxTextArguments) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-    if (source.ByteCount() > limits.maxSourceBytes) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-    return source.ValidateUtf8();
-}
-
-// 원문을 가진 노드를 만든다. source는 검사를 마친 값이다. 실패(시험 override 동안의 할당 실패)는
-// 그 오류다.
-Result<detail::TextNode*> NewSourceNode(detail::TextKind kind, StringView source) noexcept {
-    auto allocation = NewNode(kind);
-    if (!allocation) {
-        return allocation;
-    }
-
-    detail::TextNode* node = allocation.Value();
-    auto copied = node->source.TryAssign(source);
-    if (!copied) {
-        detail::ReleaseText(node);
-        return Result<detail::TextNode*>::Failure(copied.Error());
-    }
-
-    return Result<detail::TextNode*>::Success(node);
-}
 
 // 부호 없는 정수의 10진 표기를 buffer 끝에서부터 쓰고 시작 위치를 돌려준다.
 constexpr usize DecimalBufferBytes = 21;
@@ -141,53 +94,104 @@ usize WriteDecimal(char (&buffer)[DecimalBufferBytes], uint64 magnitude, bool ne
     return offset;
 }
 
+// 실수 표기의 최대 byte 수다(StringBuilder 기본 실수 표기 — 최단 왕복 표기의 가장 긴 형태보다
+// 넉넉함).
+constexpr usize RealTextBytes = 64;
+
+} // namespace
+
+// 노드 하나를 문구 allocator에 만든다. 기본 문구 allocator는 실패하면 Fatal이므로, 실패는 시험이
+// ScopedTextAllocatorOverride로 바꾼 동안에만 돌아온다.
+Result<TextNode*> NewTextNode(TextKind kind) noexcept {
+    Allocator& allocator = CurrentTextAllocator();
+    auto memory = allocator.Allocate(sizeof(TextNode), alignof(TextNode));
+    if (!memory) {
+        return Result<TextNode*>::Failure(memory.Error());
+    }
+    if (!memory.Value()) {
+        platform::Fatal("Allocator returned null Text node");
+    }
+    NoteTextObjectCreated(allocator);
+    return Result<TextNode*>::Success(InitializeAt<TextNode>(memory.Value(), allocator, kind));
+}
+
+// 원문을 가진 노드를 만든다. source는 검사를 마친 값이다. 실패(시험 override 동안의 할당 실패)는
+// 그 오류다.
+Result<TextNode*> NewTextSourceNode(TextKind kind, StringView source) noexcept {
+    auto allocation = NewTextNode(kind);
+    if (!allocation) {
+        return allocation;
+    }
+
+    TextNode* node = allocation.Value();
+    auto copied = node->source.TryAssign(source);
+    if (!copied) {
+        ReleaseText(node);
+        return Result<TextNode*>::Failure(copied.Error());
+    }
+
+    return Result<TextNode*>::Success(node);
+}
+
 // kind는 Integer(Text::Integer — ASCII 표기) 또는 Number(서식 숫자 인자)다.
-Result<detail::TextNode*> NewSignedNode(int64 value, detail::TextKind kind) noexcept {
+Result<TextNode*> NewSignedTextNode(int64 value, TextKind kind) noexcept {
     char buffer[DecimalBufferBytes];
     // 최소 음수에 직접 부호를 반전하지 않아 signed overflow를 피한다.
     const uint64 magnitude =
         value < 0 ? static_cast<uint64>(-(value + 1)) + 1 : static_cast<uint64>(value);
     const usize offset = WriteDecimal(buffer, magnitude, value < 0);
-    auto created = NewSourceNode(kind, StringView(buffer + offset, DecimalBufferBytes - offset));
+    auto created =
+        NewTextSourceNode(kind, StringView(buffer + offset, DecimalBufferBytes - offset));
     if (created) {
-        created.Value()->numberKind = detail::TextNumberKind::Signed;
+        created.Value()->numberKind = TextNumberKind::Signed;
         created.Value()->signedValue = value;
     }
 
     return created;
 }
 
-Result<detail::TextNode*> NewUnsignedNode(uint64 value) noexcept {
+Result<TextNode*> NewUnsignedTextNode(uint64 value) noexcept {
     char buffer[DecimalBufferBytes];
     const usize offset = WriteDecimal(buffer, value, false);
-    auto created = NewSourceNode(detail::TextKind::Number,
-                                 StringView(buffer + offset, DecimalBufferBytes - offset));
+    auto created = NewTextSourceNode(TextKind::Number,
+                                     StringView(buffer + offset, DecimalBufferBytes - offset));
     if (created) {
-        created.Value()->numberKind = detail::TextNumberKind::Unsigned;
+        created.Value()->numberKind = TextNumberKind::Unsigned;
         created.Value()->unsignedValue = value;
     }
 
     return created;
 }
 
-// 실수 표기의 최대 byte 수다(StringBuilder 기본 실수 표기 — 최단 왕복 표기의 가장 긴 형태보다
-// 넉넉함).
-constexpr usize RealTextBytes = 64;
-
-Result<detail::TextNode*> NewRealNode(double value) noexcept {
+Result<TextNode*> NewRealTextNode(double value) noexcept {
     char storage[RealTextBytes];
     FixedStringBuilder text{Span<char>(storage)};
     if (auto formatted = text.TryAppendFormat("{}", value); !formatted) {
         platform::Fatal("Text real argument could not be formatted");
     }
 
-    auto created = NewSourceNode(detail::TextKind::Number, text.View());
+    auto created = NewTextSourceNode(TextKind::Number, text.View());
     if (created) {
-        created.Value()->numberKind = detail::TextNumberKind::Real;
+        created.Value()->numberKind = TextNumberKind::Real;
         created.Value()->realValue = value;
     }
 
     return created;
+}
+
+} // namespace rocks::detail
+
+namespace rocks {
+namespace {
+
+Result<void> CheckSource(StringView source, TextCreateLimits limits) noexcept {
+    if (limits.maxSourceBytes > MaxTextSourceBytes || limits.maxArguments > MaxTextArguments) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+    if (source.ByteCount() > limits.maxSourceBytes) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+    return source.ValidateUtf8();
 }
 
 } // namespace
@@ -241,7 +245,7 @@ Text Text::FromValue(StringView value) noexcept {
         platform::Fatal("Text::FromValue received invalid UTF-8");
     }
 
-    auto created = NewSourceNode(detail::TextKind::Invariant, value);
+    auto created = detail::NewTextSourceNode(detail::TextKind::Invariant, value);
     return created ? Text(created.Value()) : Text();
 }
 
@@ -256,7 +260,7 @@ Result<Text> Text::Localized(TextId id, uint64 sourceRevision, StringView fallba
         return Result<Text>::Failure(valid.Error());
     }
 
-    auto created = NewSourceNode(detail::TextKind::Localized, fallback);
+    auto created = detail::NewTextSourceNode(detail::TextKind::Localized, fallback);
     if (!created) {
         return Result<Text>::Failure(created.Error());
     }
@@ -277,7 +281,7 @@ Result<Text> Text::Metadata(TextId id, StringView source) noexcept {
         return Result<Text>::Failure(valid.Error());
     }
 
-    auto created = NewSourceNode(detail::TextKind::Localized, source);
+    auto created = detail::NewTextSourceNode(detail::TextKind::Localized, source);
     if (!created) {
         return Result<Text>::Failure(created.Error());
     }
@@ -324,7 +328,7 @@ Result<Text> Text::CodeLiteral(StringView key, StringView storedSource,
 }
 
 Result<Text> Text::NewCodeText(StringView key, StringView source) noexcept {
-    auto created = NewSourceNode(detail::TextKind::Localized, source);
+    auto created = detail::NewTextSourceNode(detail::TextKind::Localized, source);
     if (!created) {
         return Result<Text>::Failure(created.Error());
     }
@@ -380,7 +384,7 @@ Result<Text> Text::FindCodeText(StringView key) noexcept {
 }
 
 Text Text::Integer(int64 value) noexcept {
-    auto created = NewSignedNode(value, detail::TextKind::Integer);
+    auto created = detail::NewSignedTextNode(value, detail::TextKind::Integer);
     return created ? Text(created.Value()) : Text();
 }
 
@@ -428,7 +432,7 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
         return pattern.Clone();
     }
 
-    auto allocation = NewNode(detail::TextKind::Format);
+    auto allocation = detail::NewTextNode(detail::TextKind::Format);
     if (!allocation) {
         return Text();
     }
@@ -469,11 +473,12 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
 
             value = argument.value.text_->node_;
         } else {
-            auto made = argument.value.kind_ == TextArgumentValue::Kind::SignedInteger
-                            ? NewSignedNode(argument.value.signed_, detail::TextKind::Number)
-                        : argument.value.kind_ == TextArgumentValue::Kind::UnsignedInteger
-                            ? NewUnsignedNode(argument.value.unsigned_)
-                            : NewRealNode(argument.value.real_);
+            auto made =
+                argument.value.kind_ == TextArgumentValue::Kind::SignedInteger
+                    ? detail::NewSignedTextNode(argument.value.signed_, detail::TextKind::Number)
+                : argument.value.kind_ == TextArgumentValue::Kind::UnsignedInteger
+                    ? detail::NewUnsignedTextNode(argument.value.unsigned_)
+                    : detail::NewRealTextNode(argument.value.real_);
             if (!made) {
                 return Text();
             }

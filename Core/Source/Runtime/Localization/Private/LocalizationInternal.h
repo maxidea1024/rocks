@@ -209,6 +209,17 @@ uint64 InternedLiteralAddressCapacity() noexcept;
 // allocator다(실패를 돌려준다).
 Allocator& CurrentTextAllocator() noexcept;
 
+// 노드 하나(참조 1)를 지금 문구 allocator에 만든다. 기본 문구 allocator는 실패하면 Fatal이므로
+// 실패는 시험이 ScopedTextAllocatorOverride로 바꾼 동안에만 돌아온다(아래 만들기 함수들도 같다).
+Result<TextNode*> NewTextNode(TextKind kind) noexcept;
+// 원문을 가진 노드다. source는 검사(UTF-8·한도)를 마친 값이다.
+Result<TextNode*> NewTextSourceNode(TextKind kind, StringView source) noexcept;
+// kind는 Integer(Text::Integer — ASCII 표기) 또는 Number(서식 숫자 인자)다.
+Result<TextNode*> NewSignedTextNode(int64 value, TextKind kind) noexcept;
+// 부호 없는 정수·실수의 서식 숫자 인자(Number)다.
+Result<TextNode*> NewUnsignedTextNode(uint64 value) noexcept;
+Result<TextNode*> NewRealTextNode(double value) noexcept;
+
 Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;
 Result<void> RetainCatalog(CatalogData*) noexcept;

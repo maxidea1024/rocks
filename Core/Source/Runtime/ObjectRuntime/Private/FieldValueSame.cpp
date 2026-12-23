@@ -1,4 +1,5 @@
 #include <Object/FieldValueSame.h>
+#include <Localization/TextHistory.h>
 
 // 단일 값 비교(Object/FieldValueSame.h)다.
 namespace rocks {
@@ -60,8 +61,13 @@ bool SameFieldValue(const FieldValue& left, const FieldValue& right) noexcept {
     case ValueKind::Name:
         return left.name == right.name;
     case ValueKind::Text: {
-        // 같음은 저장 형태 byte다(리플렉션 B9l — 13절). 저장할 수 없는 이력(Format·Integer)은
+        // 같음은 저장 형태 byte다(리플렉션 B9l — 13절). 조합 문구는 이력 구조로
+        // 견준다(Docs/Design/Localization 4.9절 "LZ7 구현 규칙"). 저장할 수 없는 메타데이터 문구는
         // 같다고 보지 않는다.
+        if (IsComposedText(left.text)) {
+            return left.text.IsIdentical(right.text);
+        }
+
         TextPersistentView first;
         TextPersistentView second;
         return left.text.TryGetPersistentForm(first) && right.text.TryGetPersistentForm(second) &&

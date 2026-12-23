@@ -80,7 +80,7 @@ Map 키 대상: 지금 등록·lease·codec frame은 필드당 대상 하나다(
 | Set | 15 | u32 원소 wire, u32 count, 원소 payload × count |
 | Map | 16 | u32 키 wire, u32 값 wire, u32 count, (키 payload, 값 payload) × count. 값이 Record면 u64 길이 + Record. 값이 InstancedStruct면 u64 길이 + (0이면 비어 있음, 아니면 Record) |
 | InstancedStruct | 17 | 필드 값으로는 빈 payload(0 byte) = 비어 있음, 아니면 Record(schema = 실제 struct ID, version = 저장 당시 struct 버전). ValueArray 원소·Map 값 자리에서는 u64 길이 + 같은 내용 |
-| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절). 그 밖은 CorruptData |
+| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절), 4 = Composed(U64 길이 + 이력 byte, 비지 않음 — Format·Integer 조합 이력, 현지화 LZ7). 그 밖은 CorruptData |
 
 - ValueArray·Set·Map 원소·키·값으로 받는 tag는 Bool·U32·U64·I64·F32·F64·Guid·String·Bytes·SoftObjectReference(지금, RF 5.4절)와 InstancedStruct(17)·Text(18)이고, 자리마다 1.3절 성질 표로 좁힌다(B9a3 — 아래 "구현(B9a3)에서 정한 점"의 자리 표): Set 원소·Map 키는 실수·InstancedStruct·Text를 받지 않고, Map 값은 Record(값 struct)도 받는다. Record·RecordList·ValueArray·Optional·Set·Map은 원소·키 tag가 아니다. struct 원소 배열은 지금처럼 RecordList다.
 - reader는 tag가 schema 종류의 wire와 같은지 보고, count를 할당 전에 schema 종류의 최소 크기(InstancedStruct 8, Map 값 Record 52 = u64 길이 + Record header 44, Text 1, 그 밖은 RF 5.4절)로 남은 byte와 비교하며, count만큼 work를 먼저 청구한다.
@@ -1091,6 +1091,8 @@ public:
 - 시험: ObjectSerialization `StructInheritance_SchemaFlattensBaseFields`·`StructInheritance_RegistrationChainAndTraits`·`StructInheritance_RegisterStructChecksBase`·`StructInheritanceGraph_RoundTrip`·`StructInheritancePath_BaseMembersAndInstancedBase`·`StructInheritanceGraph_InstancedBaseDecode`, ReflectionText `TextInstanced_BaseRestrictsTypes`, ToolTests `Meta.StructInheritanceFlattensBaseFields`(파생이 아닌 `Emplace<S>` static_assert 포함)·`Meta.StructBaseMustBePublicNonvirtual`·`Meta.StructHasOneReflectedBase`·`Meta.StructNonReflectedBaseMustBeEmpty`·`Meta.StructCannotDeriveFromClass`·`Meta.StructCannotHaveVirtualFunctions`·`Meta.BindsMirrorAndInheritanceAreExclusive`·`Meta.StructInheritedToolNamesAreUnique`·`Meta.InstancedStructBaseMustBeHoldableStruct`(옛 `Meta.StructCannotInherit`는 지웠다), fixture ReflectionTestFixtures/StructInheritanceFixture.h(같은 타입의 빈 base 하위 객체 둘이 주소를 나눠 갖게 해 모든 ABI에서 base 하위 객체 offset이 0이 아니다).
 
 ## 13. Text(B9l)
+
+> 현지화 LZ7(2026-12-23, [현지화](Localization/README.ko.md) 4.9절 "LZ7 구현 규칙") 이후: Format·Integer 이력도 저장한다. wire Text(18)의 형태 4 Composed가 이력 byte(Localization `TextHistory.h`)를 담는다. encode는 `WriteTextHistory`, decode 1단계는 `CheckTextHistory`, 2단계는 `ReadTextHistory`다. 같음은 `Text::IsIdentical`이다. JSON·명령행 표기는 여전히 Unsupported다. 아래의 "Format·Integer는 Unsupported" 서술은 B9l 당시 기록이다.
 
 > 현지화 LZ1d(2026-12-05, [현지화](Localization/README.ko.md) 4.9절) 이후: wire Text(18)에 형태 3 CodeLiteral(String 키 + String 저장 당시 원문 — 코드 문구 참조, textId·revision은 키에서 파생)이 있다. Loc으로 만든 값은 이 형태로 저장되고 읽을 때 키로 지금 원문을 찾는다. JSON은 `{"key", "source"}` 객체다.
 

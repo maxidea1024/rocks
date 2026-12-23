@@ -24,7 +24,7 @@ void CheckResolves(const Text& text, StringView expected) noexcept {
 } // namespace
 
 // 비어 있음·Invariant·Localized는 형태와 내용을 돌려주고 Format·Integer는 Unsupported다(out은
-// 그대로).
+// 그대로 — 조합 문구는 TextHistory.h가 싣는다, TextHistoryTests).
 TEST(TextPersist_FormsAndUnsupportedHistories) {
     SystemAllocator allocator;
     {

@@ -3,6 +3,8 @@
 #include <Localization/CodeTextRegistry.h>
 #include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
+#include <Localization/TextHistory.h>
+#include <Object/FieldValueSame.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
@@ -16,9 +18,10 @@
 // 리플렉션 B9l Text PROPERTY 시험이다(Docs/Design/ReflectionExtensions.ko.md 13절, 17절 B9l 항목,
 // fixture ReflectionTestFixtures/TextFieldFixture.h): 세 형태(비어 있음·Invariant·Localized)의
 // 필드·Array 원소·정적 배열 원소·Map 값·struct 멤버 왕복과 다시 저장한 byte 같음, Text::Localized
-// 거부 집합과 ReadTextWire·WriteTextWire 거부 집합의 대조, Format·Integer encode Unsupported, 원문
-// 한도, 2단계 할당 실패 rollback, FieldValue 읽기·Registry 사이 복사의 노드 공유(원래 allocator
-// 해제 뒤에도 유효), 경로 쓰기.
+// 거부 집합과 ReadTextWire·WriteTextWire 거부 집합의 대조, 조합 문구(Format·Integer — Docs/Design/
+// Localization 4.9절 LZ7) 왕복, 메타데이터 문구 encode Unsupported, 원문 한도, 2단계 할당 실패
+// rollback, FieldValue 읽기·Registry 사이 복사의 노드 공유(원래 allocator 해제 뒤에도 유효), 경로
+// 쓰기.
 using namespace rocks;
 namespace text_graph_tests_file {
 
@@ -567,9 +570,145 @@ TEST(TextGraph_LocalizedRejectionMatchesWireRules) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// Format·Integer 이력은 저장하지 않는다(encode Unsupported). 원문 한도(1 MiB)를 넘는 Text는
-// 저장도(CapacityExceeded) 복원도(CapacityExceeded) 하지 않는다.
-TEST(TextGraph_UnsupportedHistoriesAndSourceLimit) {
+// 조합 문구(Format·Integer 이력)는 모든 자리에서 이력째 왕복하고 다시 저장한 byte가 같다. 이력 안
+// 에셋 문구의 id는 저장 hook이 바꾸지 않는다(다른 자리 문구의 참조다).
+TEST(TextGraph_ComposedTextsRoundTripInEveryPosition) {
+    struct CountingHooks final : FieldCodecHooks {
+        Result<Guid> SubstituteTextId(Guid) noexcept override {
+            ++calls;
+            return Result<Guid>::Success(NewTitleId);
+        }
+
+        uint32 calls = 0;
+    };
+
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry source(allocator, types, {0x5447, 12});
+        ObjectRegistry target(allocator, types, {0x5447, 13});
+        {
+            const Text pattern = Loc("GraphTest.Joined", "{Player} joined ({Count, number})");
+            const Text player = MakeLocalized(allocator, TitleId, 3, "Player One");
+            const Text joined = Text::Format(pattern, {{"Player", player}, {"Count", 1200}});
+            RootRef<TextFieldHolder> holder = New(source);
+            With(source, holder.Handle(), [&](TextFieldHolder& value) noexcept {
+                value.title = joined.Clone();
+                value.note = Text::Integer(-7);
+                REQUIRE(value.lines.TryPushBack(MakeInvariant(allocator, "a")));
+                REQUIRE(value.lines.TryPushBack(joined.Clone()));
+                value.fixed[1] = joined.Clone();
+                REQUIRE(value.byKey.Insert(1u, joined.Clone()));
+                value.caption.label = joined.Clone();
+            });
+            CountingHooks hooks;
+            ObjectGraphSaveOptions options;
+            options.hooks = &hooks;
+            auto saved =
+                SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), options);
+            REQUIRE(saved);
+            CHECK(hooks.calls == 0u);
+            auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                          saved.Value().View());
+            REQUIRE(loaded);
+            With(target, loaded.Value().Handle(), [&](TextFieldHolder& value) noexcept {
+                CHECK(value.title.IsIdentical(joined));
+                CHECK(value.note.IsIdentical(Text::Integer(-7)));
+                REQUIRE(value.lines.Size() == 2);
+                CHECK(HasForm(value.lines[0], TextPersistentForm::Invariant, "a"));
+                CHECK(value.lines[1].IsIdentical(joined));
+                CHECK(value.fixed[1].IsIdentical(joined));
+                REQUIRE(value.byKey.Find(1u) != nullptr);
+                CHECK(value.byKey.Find(1u)->IsIdentical(joined));
+                CHECK(value.caption.label.IsIdentical(joined));
+            });
+            auto again =
+                SaveObjectGraph(allocator, target, target.OwnerAccess(), loaded.Value().Handle());
+            REQUIRE(again);
+            CHECK(test::graph::SameBytes(saved.Value().View(), again.Value().View()));
+        }
+
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// wire가 받는 이력(길이만 본다)이라도 안이 손상됐으면 복원 1단계가 CorruptData로 거부하고 객체를
+// 남기지 않는다. 손상되지 않은 이력의 2단계 할당 실패는 그래프 전체를 되돌린다.
+TEST(TextGraph_ComposedHistoryIsCheckedBeforeApplying) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry target(allocator, types, {0x5447, 14});
+        const uint8 leafRoot[] = {1, 0, 0, 0, 0};
+        const uint8 trailing[] = {5, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        const Span<const uint8> damaged[] = {leafRoot, trailing};
+        const auto graphOf = [&](Span<const uint8> history) noexcept {
+            ArchiveWriter content(allocator);
+            TextWireValue wire;
+            wire.form = TextWireForm::Composed;
+            wire.history = history;
+            REQUIRE(WriteTextWire(content, wire));
+            return TitleGraph(allocator, content.View());
+        };
+        for (const Span<const uint8> history : damaged) {
+            const Array<uint8> graph = graphOf(history);
+            auto loaded =
+                LoadObjectGraph(allocator, target, types, target.OwnerAccess(), graph.View());
+            CHECK(!loaded && loaded.Error() == ErrorCode::CorruptData);
+            CHECK(target.Stats().liveObjects == 0);
+        }
+
+        const Text pattern = MakeInvariant(allocator, "{N} and {M}");
+        Array<uint8> history(allocator);
+        REQUIRE(WriteTextHistory(Text::Format(pattern, {{"N", 1}, {"M", 2}}), history));
+        const Array<uint8> graph = graphOf(history.View());
+        SystemAllocator textBacking;
+        test::NFailAllocator textFailing(textBacking);
+        bool succeeded = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; attempt <= 256 && !succeeded; ++attempt) {
+            ScopedTextAllocatorOverride scope(textFailing);
+            textFailing.FailOnAttempt(attempt);
+            auto loaded =
+                LoadObjectGraph(allocator, target, types, target.OwnerAccess(), graph.View());
+            textFailing.DisableFailure();
+            if (loaded) {
+                succeeded = true;
+            } else {
+                ++failures;
+                CHECK(loaded.Error() == ErrorCode::OutOfMemory);
+                CHECK(target.Stats().liveObjects == 0);
+            }
+        }
+
+        CHECK(succeeded && failures > 0);
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// 단일 값 비교(대입 묶음의 바뀜 없음 판정)는 조합 문구를 이력 구조로 견준다.
+TEST(TextGraph_SameFieldValueComparesComposedHistories) {
+    SystemAllocator allocator;
+    const Text pattern = MakeInvariant(allocator, "{N}");
+    const FieldValue one = TextValue(allocator, Text::Format(pattern, {{"N", 1}}));
+    const FieldValue oneAgain = TextValue(allocator, Text::Format(pattern, {{"N", 1}}));
+    const FieldValue two = TextValue(allocator, Text::Format(pattern, {{"N", 2}}));
+    const FieldValue leaf = TextValue(allocator, MakeInvariant(allocator, "{N}"));
+    CHECK(SameFieldValue(one, oneAgain));
+    CHECK(!SameFieldValue(one, two));
+    CHECK(!SameFieldValue(one, leaf) && !SameFieldValue(leaf, one));
+}
+
+// 메타데이터 문구는 단독으로도 조합 문구 안에서도 저장하지 않는다(encode Unsupported). 원문 한도
+// (1 MiB)를 넘는 Text는 저장도(CapacityExceeded) 복원도(CapacityExceeded) 하지 않는다.
+TEST(TextGraph_MetadataTextsAndSourceLimit) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     REQUIRE(RegisterFixture(types));
@@ -577,26 +716,22 @@ TEST(TextGraph_UnsupportedHistoriesAndSourceLimit) {
         ObjectRegistry objects(allocator, types, {0x5447, 3});
         {
             RootRef<TextFieldHolder> holder = New(objects);
-            Allocator& owner = objects.ObjectAllocator();
-            With(objects, holder.Handle(), [&](TextFieldHolder& value) noexcept {
-                Text number = Text::Integer(7);
-                value.title = Move(number);
-            });
-            auto integer =
+            auto metadata = Text::Metadata(TitleId, "Health");
+            REQUIRE(metadata);
+            With(objects, holder.Handle(),
+                 [&](TextFieldHolder& value) noexcept { value.title = metadata.Value().Clone(); });
+            auto alone =
                 SaveObjectGraph(allocator, objects, objects.OwnerAccess(), holder.Handle());
-            CHECK(!integer && integer.Error() == ErrorCode::Unsupported);
+            CHECK(!alone && alone.Error() == ErrorCode::Unsupported);
 
             With(objects, holder.Handle(), [&](TextFieldHolder& value) noexcept {
-                Text pattern = MakeInvariant(owner, "{N}");
-                Text argument = MakeInvariant(owner, "x");
-                const TextArgument arguments[] = {{"N", argument}};
-                Text formatted = Text::Format(pattern, arguments);
+                const Text pattern = MakeInvariant(allocator, "{N}");
                 value.title.Reset();
-                REQUIRE(value.lines.TryPushBack(Move(formatted)));
+                REQUIRE(value.lines.TryPushBack(Text::Format(pattern, {{"N", metadata.Value()}})));
             });
-            auto format =
+            auto inside =
                 SaveObjectGraph(allocator, objects, objects.OwnerAccess(), holder.Handle());
-            CHECK(!format && format.Error() == ErrorCode::Unsupported);
+            CHECK(!inside && inside.Error() == ErrorCode::Unsupported);
 
             // 저장 한도(TextCreateLimits 기본값)를 넘는 값이다. FromValue는 MaxTextSourceBytes까지
             // 받는다.
