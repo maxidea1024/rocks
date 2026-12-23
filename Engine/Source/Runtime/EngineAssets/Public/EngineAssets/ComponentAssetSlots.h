@@ -31,6 +31,12 @@ inline constexpr uint32 ComponentBodyOverrideSlotFirst =
     ComponentMaterialSlotFirst + ComponentMaterialSlotCount;
 inline constexpr uint32 ComponentBodyOverrideSlotCount = 64;
 
+// SkeletalMeshComponent가 재생하는 애니메이션 컴포지션의 slot 범위다(서로 다른 에셋 i → 시작 + i —
+// Docs/Design/AnimationComposition 6.9절).
+inline constexpr uint32 ComponentAnimationCompositionSlotFirst =
+    ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
+inline constexpr uint32 ComponentAnimationCompositionSlotCount = 32;
+
 static_assert(ComponentMaterialSlotFirst > ComponentBehaviorTreeAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
