@@ -137,6 +137,43 @@ TEST(PlumeCompiler_SystemUniformSources) {
     CHECK(BindSourceIs(a.particleUpdate, "A.Age", Kind::Engine, BindEngineIndex("Emitter.Age"), 0));
 }
 
+TEST(PlumeCompiler_SystemHandlerUniformSources) {
+    // 처리기 스크립트도 자기 uniform 근원을 가진다(08.21.3절): Engine.ExecutionCount(실행마다
+    // 바꾸는 값)·이미터 별칭 Emitter.SpawnGroup(처리기에서 런타임이 0을 넣는다)·User 값은 갱신과
+    // 같은 근원 규칙이다.
+    constexpr uint64 HandlerHigh = 0xB1D0;
+    constexpr uint64 HandlerLow = 1;
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    SystemEventChains(emitterA, "Hit", BindValue);
+    const Guid handlerId{HandlerHigh, HandlerLow};
+    const Guid output = emitterA.doc.Output(PlumeScriptRole::ParticleEvent, handlerId);
+    SystemReads(emitterA, output,
+                {{"Engine.ExecutionCount", "int", "Particles.R1"},
+                 {"Emitter.SpawnGroup", "int", "Particles.R2"},
+                 {"User.Scale", "float", "Particles.R3"}});
+    PlumeSystemCompileEventHandler handlers[1];
+    handlers[0].id = handlerId;
+    handlers[0].output = output;
+    handlers[0].sourceEventName = env.Intern("Hit");
+    SystemDoc system(env);
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.Scale"), PlumeTypes::Float}};
+    system.userParameters = users;
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    emitters[0].eventHandlers = handlers;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    REQUIRE(compiled.emitters[0].eventHandlerScripts.Size() == 1);
+    const PlumeCompiledScript& handler = compiled.emitters[0].eventHandlerScripts[0];
+    using Kind = PlumeUniformSourceKind;
+    CHECK(BindSourceIs(handler, "Engine.ExecutionCount", Kind::Engine,
+                       BindEngineIndex("Engine.ExecutionCount"), 0));
+    CHECK(BindSourceIs(handler, "A.SpawnGroup", Kind::Engine, BindEngineIndex("Emitter.SpawnGroup"),
+                       0));
+    CHECK(BindSourceIs(handler, "User.Scale", Kind::User, 0, 0));
+}
+
 TEST(PlumeCompiler_SystemUniformTypeMismatch) {
     // User 매개변수 타입이 읽기와 다르거나(User.Typed int ← float 읽기) 인스턴스 열 타입이 입자
     // 단계 읽기와 다르면(A.P1 float ← int 읽기) TypeMismatch 오류다(UE는 조용히 0).

@@ -97,7 +97,7 @@ BakePublisher::~BakePublisher() {
 Result<void> BakePublisher::Begin(const BakePublishDesc& desc) noexcept {
     if (state_.Get() != nullptr || desc.assets == nullptr || desc.lock == nullptr ||
         desc.extracted == nullptr || desc.result == nullptr ||
-        desc.extracted->status != BakeExtractStatus::Ok ||
+        desc.extracted->status == BakeExtractStatus::Blocked ||
         desc.entries.Size() != desc.extracted->scene.allocations.Size() ||
         desc.assets->Packages().Index() == nullptr ||
         !desc.lock->IsHeldFor(desc.assets->Packages().Index()->Layout())) {
@@ -438,7 +438,7 @@ Result<void> BakePublisher::State::AddDiagnostic(IgnisDiagnosticSeverity severit
     return diagnostics.TryPushBack(Move(diagnostic));
 }
 
-void BakePublisher::Discard() noexcept {
+void BakePublisher::Discard(ErrorCode reason) noexcept {
     State* state = state_.Get();
     if (state == nullptr) {
         return;
@@ -448,7 +448,7 @@ void BakePublisher::Discard() noexcept {
         if (!state->levels[level].isFinished) {
             state->DeleteNewTextures(state->levels[level]);
             state->levels[level].isFinished = true;
-            state->results[level].error = ErrorCode::Cancelled;
+            state->results[level].error = reason;
         }
     }
 }

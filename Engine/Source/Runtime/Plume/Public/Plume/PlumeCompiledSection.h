@@ -15,10 +15,15 @@ enum class PlumeCompiledSection : uint32 {
     PortBindings = 6,
     LiveConstants = 7,
     RendererBindings = 8,
-    Stats = 9
+    Stats = 9,
+    // 이벤트 생성기·처리기·이미터 실행 순서다(형식 6 — Docs/Design/Plume/08-Simulation/
+    // 08.21-Pu5gEvents.ko.md 8.21.4절).
+    EventGenerators = 10,
+    EventHandlers = 11,
+    EmitterOrder = 12
 };
 
 // 구역 종류 수다(값 1..PlumeCompiledSectionCount).
-inline constexpr uint32 PlumeCompiledSectionCount = 9;
+inline constexpr uint32 PlumeCompiledSectionCount = 12;
 
 } // namespace rocks

@@ -1,6 +1,7 @@
 #include "BakeWorkerProcess.h"
 
-#include <Core/CompanionProgram.h>
+#include "FindBakeWorker.h"
+
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
@@ -9,14 +10,11 @@
 #include <IgnisCore/Worker/BakeWorkerExit.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <Progress/ChildProgressReader.h>
-#include <string.h>
 
 namespace rocks {
 
 namespace BakeWorkerProcess_cpp {
 
-constexpr StringView WorkerName = "IgnisWorker";
-constexpr usize PathBytes = 1024;
 // 진단과 결과 파일의 상한이다.
 constexpr uint64 MaxOutputFileBytes = uint64{256} << 20;
 
@@ -131,13 +129,8 @@ ErrorCode BakeWorkerProcess::RemoveOldOutputs(bool& isRemoved) noexcept {
 }
 
 ErrorCode BakeWorkerProcess::Start(platform::Process& process, bool& isStarted) noexcept {
-    using namespace BakeWorkerProcess_cpp;
-    char found[PathBytes] = {};
-    StringView worker = desc_.workerPath;
-    if (worker.IsEmpty() && FindCompanionProgram(WorkerName, found, sizeof(found))) {
-        worker = StringView(found, strlen(found));
-    }
-
+    bake_worker::BakeWorkerPath path;
+    const StringView worker = bake_worker::FindBakeWorker(desc_.workerPath, path);
     if (worker.IsEmpty()) {
         return Fail(ignis::BakeWorkerFailure::NotStarted, 0);
     }

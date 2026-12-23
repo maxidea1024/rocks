@@ -3229,6 +3229,21 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
             discard();
             return fail(AssetDiagnosticCode::None, applied.Error());
         }
+
+        // 태그와 Build 의존은 사본이 실제로 담는 칸 값에서 나와야 한다(복제가 바꾼 에셋 id 등).
+        if (duplicateBulk.Fields() != nullptr) {
+            plan.tags.Clear();
+            plan.extra.Clear();
+            if (auto planned = PlanHookOutputs(info, duplicate->id, {}, duplicate->importRecord,
+                                               plan, diagnostic);
+                !planned) {
+                discard();
+                return planned;
+            }
+
+            write.tags = plan.tags.View();
+            write.extraDependencies = plan.extra.View();
+        }
     }
 
     // 제자리 재발급은 type hook이 값 그래프 본문·칸의 고른 id를, writer가 리플렉션 그래프의 고른

@@ -1,0 +1,99 @@
+#pragma once
+
+#include <NetReplication/NetQuantize.h>
+#include <NetReplication/NetValueShape.h>
+
+// NetSchema 안에서 값 하나를 다루는 방법이다. 만드는 것은 NetSchema뿐이고, 밖에서는 진단이 읽는다.
+namespace rocks::net {
+
+// 직렬화기 번호다. schema 해시에 들어가므로 값을 바꾸지 않고 새 것은 끝에 붙인다.
+enum class NetValueForm : uint8 {
+    None,
+    Bool,
+    Integer,       // 타입 폭의 가변 길이
+    RangedInteger, // 최솟값에서 떨어진 거리
+    Enumeration,
+    Real,
+    Vector,
+    Rotation, // Quat
+    Angles,   // Rotator
+    Guid,
+    Name,
+    String,
+    Text,
+    Object,
+    Asset,
+    Class,
+    SoftObject,
+    Struct,
+    List, // Array
+    Set,
+    Map,
+    Optional,
+    FixedArray,
+    KeyedMap, // NetMap, 그리고 원소 ID를 키로 하는 NetArray·NetList. 바뀐 키만 보낼 수 있다
+    KeyedSet, // NetSet
+};
+
+constexpr bool IsKeyedForm(NetValueForm form) noexcept {
+    return form == NetValueForm::KeyedMap || form == NetValueForm::KeyedSet;
+}
+
+// 실수·벡터·회전을 정수로 바꾸는 방식이다. schema 해시에 들어간다.
+enum class NetEncodingKind : uint8 {
+    Full,      // 성분을 그대로
+    Fixed,     // 범위와 단위(range)
+    Step,      // 단위(precision)의 정수
+    Direction, // octahedral, 성분마다 bits
+    Smallest,  // smallest-three, 성분마다 bits
+    Short,     // 축마다 16 bit 각도
+};
+
+struct NetEncoding {
+    NetEncodingKind kind = NetEncodingKind::Full;
+    uint32 bits = 0;
+    double precision = 0.0;
+    NetFixedRange range{};
+
+    bool SameAs(const NetEncoding& other) const noexcept {
+        return kind == other.kind && bits == other.bits && precision == other.precision &&
+               range.minimum == other.range.minimum && range.maximum == other.range.maximum &&
+               range.precision == other.range.precision;
+    }
+};
+
+struct NetValueNode {
+    NetValueForm form = NetValueForm::None;
+    NetMathType math = NetMathType::None;
+    ValueKind kind = ValueKind::Opaque;
+    // 상태나 그 안의 값이 상태 밖 블록을 가질 수 있다. 아니면 byte 비교·복사로 다룬다.
+    bool hasBlocks = false;
+    // 필드 지정자가 하나도 없는 벡터다(net.schema가 표시한다).
+    bool unreduced = false;
+    // 부모 상태 안의 위치, 크기, 정렬이다. 컨테이너 원소의 위치는 원소 칸 안의 위치다.
+    uint32 stateOffset = 0;
+    uint32 stateSize = 0;
+    uint32 stateAlignment = 1;
+    // 가장 많이 쓸 때의 bit 수다. 참조는 NetMaxReferenceBits로 센다. 토큰 표가 차서 글자를 싣는
+    // 참조가 있으면 넘을 수 있으므로 패킷 조립은 이 값을 절대 상한으로 쓰지 않는다.
+    uint64 maxBits = 0;
+    // 상태에 담는 방식과 조종하지 않는 연결에 보내는 방식이다. Predicted 필드만 둘이 다르다.
+    NetEncoding stored{};
+    NetEncoding observed{};
+    // RangedInteger·Enumeration: 가장 작은 값의 bit와 폭이다.
+    uint64 minimum = 0;
+    uint64 span = 0;
+    // 컨테이너·문자열의 상한이다. FixedArray는 원소 수다.
+    uint32 maxCount = 0;
+    // 컨테이너 원소 칸 하나의 크기다(Map·KeyedMap은 키와 값).
+    uint32 entrySize = 0;
+    uint32 firstChild = 0;
+    uint32 childCount = 0;
+    Guid id{};
+    TypeId type{};
+    const EnumSchema* enumeration = nullptr;
+    const RuntimeContainerOps* container = nullptr;
+    void* (*address)(void* structValue) noexcept = nullptr;
+};
+
+} // namespace rocks::net

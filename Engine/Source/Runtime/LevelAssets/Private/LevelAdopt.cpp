@@ -6,6 +6,8 @@
 #include <World/LevelSaveChecks.h>
 #include <World/WorldCreationPermit.h>
 
+#include "LevelBlockingSection.h"
+
 // 해석한 레벨 본문의 World 편입이다(Docs/Design/LevelPackage 3.3절 5단계).
 namespace rocks {
 
@@ -158,6 +160,10 @@ void PreparedLevel::ReleaseReservation() noexcept {
 Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared) noexcept {
     if (!prepared.IsValid() || prepared.world_ != &world) {
         return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsInBlockingSection(world)) {
+        return Result<LevelAdoption>::Failure(ErrorCode::WrongContext);
     }
 
     const LevelBodyAdoptChecks checks = prepared.checks_;

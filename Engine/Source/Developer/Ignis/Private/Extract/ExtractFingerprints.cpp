@@ -251,6 +251,10 @@ public:
             return finished;
         }
 
+        if (auto finished = FinishBake(); !finished) {
+            return finished;
+        }
+
         return ListInstances();
     }
 
@@ -595,6 +599,27 @@ private:
             }
         }
 
+        return Result<void>::Success();
+    }
+
+    // 모든 Level의 지문을 하나로 합친다. 한 Level의 빛은 다른 Level의 물체와 광원에도 달렸다.
+    // Level 인스턴스는 주 Level의 지문에 들어 있다.
+    Result<void> FinishBake() noexcept {
+        NuggetKeyWriter writer;
+        WriteFingerprintHead(writer, FingerprintKind::Bake);
+        writer.WriteBool(state_.settings.supportLowQualityLightmaps);
+        writer.WriteList(out_.levelFingerprints.Size());
+        for (const BakeLevelFingerprint& level : out_.levelFingerprints) {
+            writer.WriteGuid(level.level.value);
+            writer.WriteU64(level.fingerprint);
+        }
+
+        auto fingerprint = FinishFingerprint(writer);
+        if (!fingerprint) {
+            return Result<void>::Failure(fingerprint.Error());
+        }
+
+        out_.bakeFingerprint = fingerprint.Value();
         return Result<void>::Success();
     }
 

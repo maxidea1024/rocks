@@ -17,12 +17,6 @@ namespace rocks::render {
 
 namespace {
 
-using depth_of_field::BilinearSampler;
-using depth_of_field::CreateMipView;
-using depth_of_field::GroupsOf;
-using depth_of_field::OpenPass;
-using depth_of_field::OpenPasses;
-
 TraceScopeName DepthOfFieldScatterSelectPassName("Renderer.DepthOfFieldScatterSelect");
 TraceScopeName DepthOfFieldScatterPackPassName("Renderer.DepthOfFieldScatterPack");
 TraceScopeName DepthOfFieldScatterPassName("Renderer.DepthOfFieldScatter");
@@ -233,7 +227,8 @@ Result<void> AddScatterPass(RenderGraph& graph, PipelineCache& cache, ShaderSet&
     parameters->dofScatterList.view = inputs.list.entriesRead;
     if (shaped) {
         parameters->dofScatterBokehLut.texture = inputs.luts.edgeFactor;
-        parameters->dofScatterBokehLut.sampler = BilinearSampler(graphics::AddressMode::Wrap);
+        parameters->dofScatterBokehLut.sampler =
+            depth_of_field::BilinearSampler(graphics::AddressMode::Wrap);
     }
 
     parameters->dofScatterOcclusion.texture = layer.occlusion;
@@ -275,17 +270,17 @@ namespace depth_of_field {
 
 Result<void> OpenScatter(Allocator& allocator, ShaderSet& shaders,
                          DepthOfFieldShaders& out) noexcept {
-    if (auto select =
-            OpenPasses(allocator, shaders, DepthOfFieldScatterSelectComputeType,
-                       shader::ShaderParameterLayoutOf<DepthOfFieldScatterSelectParameters>(),
-                       SelectBindingNames(), out.scatterSelect);
+    if (auto select = depth_of_field::OpenPasses(
+            allocator, shaders, DepthOfFieldScatterSelectComputeType,
+            shader::ShaderParameterLayoutOf<DepthOfFieldScatterSelectParameters>(),
+            SelectBindingNames(), out.scatterSelect);
         !select) {
         return select;
     }
 
-    auto pack = OpenPass(allocator, shaders, DepthOfFieldScatterPackComputeType, 0,
-                         shader::ShaderParameterLayoutOf<DepthOfFieldScatterPackParameters>(),
-                         PackBindingNames());
+    auto pack = depth_of_field::OpenPass(
+        allocator, shaders, DepthOfFieldScatterPackComputeType, 0,
+        shader::ShaderParameterLayoutOf<DepthOfFieldScatterPackParameters>(), PackBindingNames());
     if (!pack) {
         return Result<void>::Failure(pack.Error());
     }
@@ -303,7 +298,7 @@ Result<void> OpenScatter(Allocator& allocator, ShaderSet& shaders,
     }
 
     for (uint32 permutation = 0; permutation < DepthOfFieldScatterPermutationCount; ++permutation) {
-        auto pixel = OpenPass(
+        auto pixel = depth_of_field::OpenPass(
             allocator, shaders, DepthOfFieldScatterPixelType, permutation,
             shader::ShaderParameterLayoutOf<DepthOfFieldScatterParameters>(), ScatterBindingNames(),
             out.scatterVertexEntries[DepthOfFieldScatterVertexPermutation(permutation)]);
@@ -375,8 +370,8 @@ Result<DepthOfFieldScatterSelection> AddDepthOfFieldScatterSelectPasses(
         return ResultType::Failure(!reduced ? reduced.Error() : buffers.Error());
     }
 
-    auto colorWrite =
-        CreateMipView(graph, reduced.Value().color, 0, graphics::ViewAccess::ReadWrite);
+    auto colorWrite = depth_of_field::CreateMipView(graph, reduced.Value().color, 0,
+                                                    graphics::ViewAccess::ReadWrite);
     auto* select = graph.AllocateParameters<DepthOfFieldScatterSelectParameters>();
     auto* pack = graph.AllocateParameters<DepthOfFieldScatterPackParameters>();
     if (!colorWrite || select == nullptr || pack == nullptr) {
@@ -391,8 +386,8 @@ Result<DepthOfFieldScatterSelection> AddDepthOfFieldScatterSelectPasses(
     select->dofSelectList.view = buffers.Value().entriesWrite;
     select->dofSelectColorTarget.view = colorWrite.Value();
     if (plan.alpha) {
-        auto cocWrite =
-            CreateMipView(graph, reduced.Value().coc, 0, graphics::ViewAccess::ReadWrite);
+        auto cocWrite = depth_of_field::CreateMipView(graph, reduced.Value().coc, 0,
+                                                      graphics::ViewAccess::ReadWrite);
         if (!cocWrite) {
             return ResultType::Failure(cocWrite.Error());
         }
@@ -417,7 +412,7 @@ Result<DepthOfFieldScatterSelection> AddDepthOfFieldScatterSelectPasses(
     // 스레드 하나가 2 × 2 픽셀을 맡는다.
     if (auto added = AddComputeParametersPass(
             graph, cache, shaders, selectPass.entry, *selectPass.map, SelectBindingNames(), select,
-            &constants, GroupsOf(IntVec2(size.x / 2, size.y / 2)),
+            &constants, depth_of_field::GroupsOf(IntVec2(size.x / 2, size.y / 2)),
             DepthOfFieldScatterSelectPassName, "depth of field scatter select");
         !added) {
         return ResultType::Failure(added.Error());

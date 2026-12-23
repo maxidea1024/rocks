@@ -41,7 +41,7 @@ bool Positive(float value) noexcept {
     return value >= 0.0f && math::IsFinite(value);
 }
 
-int32 CeilToInt(double value) noexcept {
+int32 CeilBloomSize(double value) noexcept {
     return static_cast<int32>(math::Ceil(value));
 }
 
@@ -129,7 +129,7 @@ bool PlanConvolutionBloom(IntVec2 renderSize, const PostSettings& settings,
     const int32 longSide = math::Max(renderSize.x, renderSize.y);
     double fraction =
         math::Clamp(static_cast<double>(view.screenPercentage) * ScreenPercentToFraction, 0.0, 1.0);
-    int32 longImage = CeilToInt(static_cast<double>(longSide) * fraction);
+    int32 longImage = CeilBloomSize(static_cast<double>(longSide) * fraction);
     if (longImage >= maxLength) {
         // 여백까지 한 번에 변환할 수 있는 크기로 줄인다.
         longImage =
@@ -137,18 +137,18 @@ bool PlanConvolutionBloom(IntVec2 renderSize, const PostSettings& settings,
         fraction = static_cast<double>(longImage) / static_cast<double>(longSide);
     }
 
-    out.imageSize =
-        IntVec2(math::Clamp(CeilToInt(static_cast<double>(renderSize.x) * fraction), 1, longImage),
-                math::Clamp(CeilToInt(static_cast<double>(renderSize.y) * fraction), 1, longImage));
+    out.imageSize = IntVec2(
+        math::Clamp(CeilBloomSize(static_cast<double>(renderSize.x) * fraction), 1, longImage),
+        math::Clamp(CeilBloomSize(static_cast<double>(renderSize.y) * fraction), 1, longImage));
     longImage = math::Max(out.imageSize.x, out.imageSize.y);
     while (out.sourceExponent < MaxSourceExponent &&
            fraction * static_cast<double>(2u << out.sourceExponent) <= 1.0) {
         ++out.sourceExponent;
     }
 
-    const int32 border =
-        math::Min(CeilToInt(margin * static_cast<double>(out.imageSize.x)), maxLength - longImage);
-    const int32 kernelSide = CeilToInt(support * static_cast<double>(longImage));
+    const int32 border = math::Min(CeilBloomSize(margin * static_cast<double>(out.imageSize.x)),
+                                   maxLength - longImage);
+    const int32 kernelSide = CeilBloomSize(support * static_cast<double>(longImage));
     const IntVec2 padded(math::Max(out.imageSize.x + border, kernelSide),
                          math::Max(out.imageSize.y + border, kernelSide));
     out.frequencySize = IntVec2(TransformLength(padded.x), TransformLength(padded.y));
@@ -163,7 +163,7 @@ BloomKernelSurvey SurveyBloomKernel(IntVec2 kernelSize, float kernelPixels) noex
     BloomKernelSurvey survey;
     const double ratio = static_cast<double>(kernelSize.x) / static_cast<double>(kernelPixels);
     survey.diameter = static_cast<float>(math::Max(ratio, 1.0));
-    const int32 reach = CeilToInt(static_cast<double>(survey.diameter)) + RingMargin + 1;
+    const int32 reach = CeilBloomSize(static_cast<double>(survey.diameter)) + RingMargin + 1;
     survey.windowTiles = 2 * ((reach + BloomReduceSide - 1) / BloomReduceSide);
     const int32 half = survey.windowTiles * BloomReduceSide / 2;
     survey.wrap = IntVec2((half + kernelSize.x - 1) / kernelSize.x * kernelSize.x,

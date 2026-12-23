@@ -114,6 +114,25 @@ TEST(LevelCellStreaming_StreamsCookedCells) {
     CHECK(map.scene.rig.IsLoaded(BaseId));
 }
 
+// 층 종류는 쿠킹한 레벨이 싣는다. 런타임은 층 에셋을 읽지 않는다.
+TEST(LevelCellStreaming_FollowsCookedLayer) {
+    CellSceneOptions options = StreamingOptions();
+    options.nightLayer = true;
+    StreamedMap map("cell-streaming-layer", options);
+    REQUIRE(map.ready);
+    REQUIRE(map.RunUntil(map.first, StreamingCellState::Activated));
+    const AssetId night = FixedId(NightId);
+    auto state = map.streaming->GetEffectiveLayerState(night);
+    CHECK(state && state.Value() == WorldLayerState::Unloaded);
+    map.source.location = BarePlace;
+    REQUIRE(map.scene.world->Tick(TickSeconds));
+    CHECK(map.streaming->CellTarget(map.bare) == StreamingCellTarget::Unloaded);
+
+    REQUIRE(map.streaming->SetLayerState(night, WorldLayerState::Activated, false));
+    CHECK(map.RunUntil(map.bare, StreamingCellState::Activated));
+    CHECK(!map.scene.rig.IsLoaded(NightId));
+}
+
 TEST(LevelCellStreaming_CancelsCookedPrepare) {
     StreamedMap map("cell-streaming-cancel", StreamingOptions());
     REQUIRE(map.ready);
@@ -138,6 +157,34 @@ TEST(LevelCellStreaming_ReportsMissingAsset) {
     // 에셋이 없는 셀은 읽는다.
     map.source.location = BarePlace;
     CHECK(map.RunUntil(map.bare, StreamingCellState::Activated));
+}
+
+// 맵을 연 자리에서 바로 기다리면 에셋까지 읽은 셀이 들어온다. 없는 에셋의 셀은 실패로 끝난다.
+TEST(LevelCellStreaming_BlocksForCookedCells) {
+    StreamedMap map("cell-streaming-block", StreamingOptions());
+    REQUIRE(map.ready);
+    REQUIRE(map.scene.world->BlockTillStreamed(StreamingBlockScope::AllCells));
+    CHECK(map.streaming->CellState(map.first) == StreamingCellState::Activated);
+    CHECK(map.scene.rig.IsLoaded(BaseId));
+
+    CellSceneOptions options = StreamingOptions();
+    options.withBase = false;
+    StreamedMap missing("cell-streaming-block-missing", options);
+    REQUIRE(missing.ready);
+    REQUIRE(missing.scene.world->BlockTillStreamed(StreamingBlockScope::AllCells));
+    CHECK(missing.streaming->CellState(missing.first) == StreamingCellState::Failed);
+    CHECK(missing.streaming->CellError(missing.first) == ErrorCode::NotFound);
+}
+
+// 동기 구간을 열 엔진이 없는데 프레임 안이면 기다리지 못한다. 셀은 이어서 들어온다.
+TEST(LevelCellStreaming_KeepsCellWhenItCannotWait) {
+    StreamedMap map("cell-streaming-frame", StreamingOptions());
+    REQUIRE(map.ready);
+    map.scene.inFrame = true;
+    REQUIRE(map.scene.world->BlockTillStreamed(StreamingBlockScope::AllCells));
+    CHECK(map.streaming->CellState(map.first) == StreamingCellState::Loading);
+    REQUIRE(map.RunUntil(map.first, StreamingCellState::Activated));
+    CHECK(map.streaming->Stats().startedPrepares == 1);
 }
 
 TEST(LevelCellStreaming_ReleasesMapAsset) {

@@ -8,6 +8,7 @@
 #include <LevelAssets/LevelLoader.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Level.generated.h>
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <World/World.h>
@@ -21,11 +22,13 @@
 namespace rocks::streaming_world_test {
 
 inline constexpr AssetId MapAsset{Guid{0x57534d4150ull, 1}};
+inline constexpr AssetId LayerAsset{Guid{0x57534c41ull, 1}};
 inline constexpr int32 CellSize = 1000;
 inline constexpr int32 LoadingRange = 2000;
 // 셀 사이가 로드 범위보다 넓어 소스 하나가 한 셀만 고른다.
 inline constexpr double CellSpacing = 10000.0;
 inline constexpr double CellExtent = 100.0;
+inline constexpr double TallCellHeight = 1.0e6;
 inline constexpr double FrameSeconds = 1.0 / 60.0;
 inline constexpr uint32 MaxCells = 8;
 
@@ -53,6 +56,7 @@ public:
             source.targetState =
                 index == 0 && firstLoads ? StreamingSourceTargetState::Loaded : targetState;
             source.priority = priority;
+            source.blockOnSlowLoading = blockOnSlowLoading;
             if (auto added = out.TryPushBack(Move(source)); !added) {
                 return added;
             }
@@ -74,6 +78,7 @@ public:
     // 참이면 첫 소스는 targetState와 무관하게 Loaded를 바란다.
     bool firstLoads = false;
     uint8 priority = StreamingSourcePriority::Normal;
+    bool blockOnSlowLoading = false;
     ErrorCode error = ErrorCode::None;
 };
 
@@ -99,6 +104,13 @@ struct CellControl {
     int32 numberOffset = 0;
     // 참이면 모든 셀이 첫 셀의 본문을 읽는다. Actor의 Entity ID가 겹쳐 둘째 셀부터 편입에 실패한다.
     bool sharedBody = false;
+    // 막고 기다리기가 끝낸 준비의 수와, None이 아니면 기다리기가 내는 오류다.
+    uint32 finishes = 0;
+    ErrorCode finishError = ErrorCode::None;
+    // 층의 디버그 색이다.
+    Optional<Color> layerColor;
+    // 참이면 막고 기다리기가 결과 없이 끝났다고 한다.
+    bool finishesWithoutResult = false;
     uint64 budget = 0;
     uint64 lastPrepare = 0;
     uint32 sources = 0;
@@ -121,10 +133,13 @@ public:
     explicit TestCellSource(StreamingScene& scene) noexcept;
     ~TestCellSource() override;
     Result<Array<StreamingCellInfo>> MakeCells(Allocator& allocator) noexcept override;
+    Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept override;
+    Optional<Color> DebugLayerColor(uint16 layer) const noexcept override;
     Result<void> StartPrepare(uint32 cell, LoadPriority priority) noexcept override;
     void SetPreparePriority(uint32 cell, LoadPriority priority) noexcept override;
     void CancelPrepare(uint32 cell) noexcept override;
     bool TakePrepared(uint32 cell, Result<PreparedLevel>& out) noexcept override;
+    Result<void> FinishPrepare(uint32 cell) noexcept override;
     void SetPrepareBudget(uint64 nanoseconds) noexcept override;
     uint64 LastPrepareNanoseconds() const noexcept override;
 
@@ -149,6 +164,20 @@ struct SceneOptions {
     // 참이면 마지막 셀이 층 하나에 든다.
     bool layered = false;
     WorldLayerState layerState = WorldLayerState::Unloaded;
+    WorldLayerType layerType = WorldLayerType::Runtime;
+    // 참이면 공급자가 층 종류를 주지 않는다(맵의 층 수와 다르다).
+    bool missingLayerType = false;
+    // 참이면 마지막 셀이 clientOnlyVisible 격자의 셀이다.
+    bool clientOnly = false;
+    // 참이면 마지막 셀이 blockOnSlowStreaming 격자의 셀이다.
+    bool blocking = false;
+    WorldStreamingMode mode = WorldStreamingMode::BySources;
+    // 참이면 칸 상자의 높이가 2D 격자의 쿠킹 셀처럼 내용보다 훨씬 크다.
+    bool tallCells = false;
+    // 참이면 World에 디버그 선을 받을 LineBatchSubsystem도 둔다.
+    bool debugLines = false;
+    // 있으면 World가 쓰는 설정 문맥이다.
+    config::ConfigContext* settings = nullptr;
 };
 
 struct StreamingScene {
@@ -208,6 +237,10 @@ struct StreamingScene {
                         settings.streaming.mainGrid.loadingRange = LoadingRange;
                         WorldLayerEntry layer(allocator);
                         layer.initialState = options.layerState;
+                        if (auto named = layer.layer.TryAssign(LayerAsset, ""); !named) {
+                            return named;
+                        }
+
                         return options.layered ? settings.streaming.layers.TryPushBack(Move(layer))
                                                : Result<void>::Success();
                     })
@@ -243,13 +276,16 @@ struct StreamingScene {
         }
 
         WorldDesc desc = Desc(names, WorldKind::Game);
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 2);
+        subsystems[2] = LineBatchSubsystem::Type();
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, options.debugLines ? 3 : 2);
+        desc.settings = options.settings;
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!made || !made.Value()->Initialize()) {
             return false;
         }
 
         world = Move(made.Value());
+        world->SetStreamingMode(options.mode);
         streaming = world->GetSubsystem<WorldStreamingSubsystem>();
         if (streaming == nullptr) {
             return false;
@@ -343,10 +379,31 @@ struct StreamingScene {
     Array<LevelBodyEncodeResult> cellBodies;
     TestSources provider;
     CellControl control;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
     UniquePtr<World> world;
     WorldStreamingSubsystem* streaming = nullptr;
     bool ready = false;
+};
+
+// 셀의 Actor가 깰 때 주 Level을 내린다.
+struct MapRemover {
+    explicit MapRemover(World& owner) noexcept : world(owner) {
+        world_fixture::PrefabHookActor::SetAwakeHook(&OnActorAwake, this);
+    }
+
+    ~MapRemover() {
+        world_fixture::PrefabHookActor::SetAwakeHook(nullptr, nullptr);
+    }
+
+    static void OnActorAwake(world_fixture::PrefabHookActor&, void* user) noexcept {
+        MapRemover& self = *static_cast<MapRemover*>(user);
+        ++self.awakes;
+        self.removed = self.world.DestroyLevel(self.world.MainLevel()).IsOk();
+    }
+
+    World& world;
+    uint32 awakes = 0;
+    bool removed = false;
 };
 
 inline TestCellSource::TestCellSource(StreamingScene& scene) noexcept : scene_(scene) {
@@ -378,6 +435,13 @@ inline Result<Array<StreamingCellInfo>> TestCellSource::MakeCells(Allocator& all
         cell.cellBounds =
             Box<double>(Vec3d(x, 0.0, 0.0), Vec3d(x + CellExtent, CellExtent, CellExtent));
         cell.contentBounds = cell.cellBounds;
+        if (options.tallCells) {
+            cell.cellBounds.min.z = -TallCellHeight;
+            cell.cellBounds.max.z = TallCellHeight;
+        }
+
+        cell.clientOnlyVisible = options.clientOnly && index + 1 == options.cells;
+        cell.blockOnSlowStreaming = options.blocking && index + 1 == options.cells;
         if (options.layered && index + 1 == options.cells && !cell.layers.TryPushBack(uint16{0})) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
@@ -388,6 +452,22 @@ inline Result<Array<StreamingCellInfo>> TestCellSource::MakeCells(Allocator& all
     }
 
     return Out::Success(Move(cells));
+}
+
+inline Result<Array<WorldLayerType>> TestCellSource::MakeLayerTypes(Allocator& allocator) noexcept {
+    using Out = Result<Array<WorldLayerType>>;
+    Array<WorldLayerType> types(allocator);
+    if (scene_.options.layered && !scene_.options.missingLayerType) {
+        if (auto added = types.TryPushBack(scene_.options.layerType); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(Move(types));
+}
+
+inline Optional<Color> TestCellSource::DebugLayerColor(uint16 layer) const noexcept {
+    return layer == 0 ? scene_.control.layerColor : Optional<Color>();
 }
 
 inline Result<void> TestCellSource::StartPrepare(uint32 cell, LoadPriority priority) noexcept {
@@ -440,6 +520,18 @@ inline bool TestCellSource::TakePrepared(uint32 cell, Result<PreparedLevel>& out
     adopt.streamingCell = static_cast<int32>(cell) + scene_.control.numberOffset;
     out = scene_.Prepare(scene_.cellBodies[scene_.control.sharedBody ? 0 : cell], Move(adopt));
     return true;
+}
+
+inline Result<void> TestCellSource::FinishPrepare(uint32 cell) noexcept {
+    CellControl& control = scene_.control;
+    if (control.finishError != ErrorCode::None) {
+        return Result<void>::Failure(control.finishError);
+    }
+
+    CHECK(control.cells[cell].pending);
+    control.cells[cell].ready = !control.finishesWithoutResult;
+    ++control.finishes;
+    return Result<void>::Success();
 }
 
 inline void TestCellSource::SetPrepareBudget(uint64 nanoseconds) noexcept {

@@ -11,6 +11,7 @@
 #include <Ignis/IgnisValidityProvider.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -62,6 +63,8 @@ struct IgnisValidityProvider::AssetState {
     // 마지막으로 읽은 내용의 표식이다.
     bake_validity::AssetStamp stamp;
     ContentHash shapeKey{};
+    // 제약을 적용한 메시 라이트맵 해상도다.
+    int32 lightmapResolution = 0;
     UniquePtr<LightingValidityTable> table;
 };
 
@@ -112,6 +115,15 @@ void IgnisValidityProvider::Update(uint32 reads, uint32 checks) noexcept {
 
 usize IgnisValidityProvider::PendingCount() const noexcept {
     return queue_.Size() - queueHead_;
+}
+
+Optional<int32> IgnisValidityProvider::FindLightmapResolution(AssetId mesh) noexcept {
+    const AssetState* state = Ask(mesh, AssetKind::Mesh);
+    if (state == nullptr || !state->known || state->error != ErrorCode::None) {
+        return {};
+    }
+
+    return state->lightmapResolution;
 }
 
 uint32 IgnisValidityProvider::FingerprintVersion() const noexcept {
@@ -220,6 +232,7 @@ bool IgnisValidityProvider::Read(AssetState& state) noexcept {
     const bool known = state.known;
     const ErrorCode oldError = state.error;
     const ContentHash oldKey = state.shapeKey;
+    const int32 oldResolution = state.lightmapResolution;
     const bool hadTable = state.table.Get() != nullptr;
     // 읽기 전의 표식이다. 읽는 사이에 바뀌었으면 다음에 다시 읽는다.
     const bake_validity::AssetStamp stamp = bake_validity::ReadAssetStamp(packages_, state.id);
@@ -257,7 +270,9 @@ bool IgnisValidityProvider::Read(AssetState& state) noexcept {
     }
 
     const bool wasFailed = oldError != ErrorCode::None;
-    return !known || wasFailed != !read || (read && !(oldKey == state.shapeKey));
+    const bool isDifferent =
+        !(oldKey == state.shapeKey) || oldResolution != state.lightmapResolution;
+    return !known || wasFailed != !read || (read && isDifferent);
 }
 
 Result<void> IgnisValidityProvider::ReadValue(AssetState& state) noexcept {
@@ -312,7 +327,15 @@ Result<void> IgnisValidityProvider::ReadPackage(AssetState& state, ObjectHandle 
             return Result<void>::Failure(key.Error());
         }
 
+        NamePool* names = registry.Names();
+        if (names == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
         state.shapeKey = key.Value();
+        state.lightmapResolution =
+            EnforceStaticMeshLightmapRestrictionsFromSource(*value.Value(), *names)
+                .lightMapResolution;
         return Result<void>::Success();
     }
 

@@ -69,8 +69,9 @@ struct IlluminanceTarget {
     GraphTextureView write;
 };
 
-Result<IlluminanceTarget> CreateTarget(RenderGraph& graph, const ExposureIlluminanceInputs& inputs,
-                                       const char* name) noexcept {
+Result<IlluminanceTarget> CreateIlluminanceTarget(RenderGraph& graph,
+                                                  const ExposureIlluminanceInputs& inputs,
+                                                  const char* name) noexcept {
     using ResultType = Result<IlluminanceTarget>;
     const IntVec2 extent =
         ExposureIlluminanceExtent(inputs.sceneExtent, inputs.options.downscaleFactor);
@@ -97,12 +98,12 @@ Result<IlluminanceTarget> CreateTarget(RenderGraph& graph, const ExposureIllumin
     return ResultType::Success(target);
 }
 
-ExposureIlluminanceRect RectOf(const ExposureIlluminanceInputs& inputs) noexcept {
+ExposureIlluminanceRect IlluminanceRectOf(const ExposureIlluminanceInputs& inputs) noexcept {
     return ExposureIlluminanceViewRect(inputs.viewRectMin, inputs.renderSize,
                                        inputs.options.downscaleFactor);
 }
 
-ComputeGroupCount GroupsOf(const ExposureIlluminanceRect& rect) noexcept {
+ComputeGroupCount IlluminanceGroupsOf(const ExposureIlluminanceRect& rect) noexcept {
     return GroupCountFor(static_cast<uint32>(rect.size.x), static_cast<uint32>(rect.size.y),
                          ExposureIlluminanceGroupSide, ExposureIlluminanceGroupSide);
 }
@@ -125,7 +126,7 @@ Result<GraphTexture> AddLuminancePass(RenderGraph& graph, PipelineCache& cache, 
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = CreateTarget(graph, inputs, texture);
+    auto target = CreateIlluminanceTarget(graph, inputs, texture);
     if (!target) {
         return ResultType::Failure(target.Error());
     }
@@ -137,16 +138,17 @@ Result<GraphTexture> AddLuminancePass(RenderGraph& graph, PipelineCache& cache, 
 
     parameters->illuminanceSceneColor.texture = inputs.sceneColor;
     parameters->illuminanceSetupTarget.view = target.Value().write;
-    const ExposureIlluminanceRect rect = RectOf(inputs);
+    const ExposureIlluminanceRect rect = IlluminanceRectOf(inputs);
     ExposureIlluminanceSetupConstants constants{};
     constants.illuminanceRect = {rect.min.x, rect.min.y, rect.size.x, rect.size.y};
     constants.illuminanceSceneRect = {inputs.viewRectMin.x, inputs.viewRectMin.y,
                                       inputs.renderSize.x, inputs.renderSize.y};
     constants.illuminanceWeights = WeightsOf(*inputs.exposure);
     constants.illuminanceScales = {colorScale, luminanceScale, clamped ? 1.0f : 0.0f, 0.0f};
-    if (auto added = AddComputeParametersPass(
-            graph, cache, shaders, opened.setupEntry, *opened.setupMap,
-            IlluminanceSetupBindingNames(), parameters, &constants, GroupsOf(rect), pass, texture);
+    if (auto added =
+            AddComputeParametersPass(graph, cache, shaders, opened.setupEntry, *opened.setupMap,
+                                     IlluminanceSetupBindingNames(), parameters, &constants,
+                                     IlluminanceGroupsOf(rect), pass, texture);
         !added) {
         return ResultType::Failure(added.Error());
     }
@@ -286,7 +288,7 @@ AddExposureIlluminancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         return ResultType::Failure(pipeline.Error());
     }
 
-    auto target = CreateTarget(graph, inputs, "ExposureIlluminance");
+    auto target = CreateIlluminanceTarget(graph, inputs, "ExposureIlluminance");
     if (!target) {
         return ResultType::Failure(target.Error());
     }
@@ -315,7 +317,7 @@ AddExposureIlluminancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         return ResultType::Failure(collected.Error());
     }
 
-    const ExposureIlluminanceRect rect = RectOf(inputs);
+    const ExposureIlluminanceRect rect = IlluminanceRectOf(inputs);
     ExposureIlluminanceRecord record(*surface.bindings);
     record.slotMap = opened.calculateSlotMap;
     record.resourceMap = opened.calculateMap.Get();
@@ -331,7 +333,7 @@ AddExposureIlluminancePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
                                             inputs.options.reconstructFromSceneColor ? 1.0f : 0.0f};
     record.constants.illuminanceScales = {inputs.preExposure, 1.0f / inputs.preExposure, 0.0f,
                                           0.0f};
-    record.groups = GroupsOf(rect);
+    record.groups = IlluminanceGroupsOf(rect);
     auto added = graph.AddPass(
         ExposureIlluminancePassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept {

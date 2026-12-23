@@ -164,6 +164,9 @@ internal sealed record PropertySpec(bool Transient, bool ReadOnly, string Catego
 
     public bool HasBinding => BindInput || BindOutput || BindContext || BindOptional;
 
+    // 복제 지정자다(Docs/Design/GameNetworking 6.2절 — Replicated·NetCondition …).
+    public NetFieldSpec Net { get; init; } = NetFieldSpec.None;
+
     // 이벤트 필드 인자 이름 목록 Params="a,b"(Docs/Design/EventReflection.ko.md ED14·ED18 — Event<…> 필드 전용, 쓰지 않았으면 null)다.
     // 이름 규칙과 수는 SchemaValidator(RMC2803)가 본다.
     public string? Params { get; init; }
@@ -460,6 +463,10 @@ internal static class Specifiers
             bool editorFlag = EditorSpecifiers.IsFlagKey(key);
             bool editorText = EditorSpecifiers.IsTextKey(key);
             bool editorNumber = EditorSpecifiers.NumberKeys.Contains(key);
+            // 복제 지정자(Docs/Design/GameNetworking 6.2절)도 값 모양만 여기서 본다(규칙은 NetSpecifiers).
+            flag = flag || NetSpecifiers.IsFlagKey(key);
+            label = label || NetSpecifiers.IsTextKey(key);
+            editorNumber = editorNumber || NetSpecifiers.IsNumberKey(key);
             if ((!flag && !label && !number && !editorFlag && !editorText && !editorNumber) || ((flag || editorFlag) && value is not null) ||
                 ((label || editorText) && value?.Text is null) || (number && value?.Number is null) || (editorNumber && value?.Literal is null))
             {
@@ -484,6 +491,12 @@ internal static class Specifiers
             values.Where(pair => EditorSpecifiers.IsTextKey(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value?.Text),
             values.Where(pair => EditorSpecifiers.NumberKeys.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value?.Literal),
             values.Keys.Where(EditorSpecifiers.IsFlagKey).ToHashSet(StringComparer.Ordinal), symbol);
+
+        NetFieldSpec net = NetSpecifiers.Parse(
+            values.Keys.Where(NetSpecifiers.IsFlagKey).ToHashSet(StringComparer.Ordinal),
+            values.Where(pair => NetSpecifiers.IsTextKey(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value!.Text!, StringComparer.Ordinal),
+            values.Where(pair => NetSpecifiers.IsNumberKey(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value!.Literal!, StringComparer.Ordinal),
+            symbol);
 
         string toolName = values.GetValueOrDefault("Name")?.Text ?? "";
         if (values.ContainsKey("Name") && !IsAsciiIdentifier(toolName))
@@ -588,6 +601,7 @@ internal static class Specifiers
             values.GetValueOrDefault("Category")?.Text ?? "", values.GetValueOrDefault("DisplayName")?.Text ?? "")
         {
             Editor = editor,
+            Net = net,
             Subobject = subobject,
             SubobjectRoot = values.ContainsKey("Root"),
             AttachParent = attachParent,

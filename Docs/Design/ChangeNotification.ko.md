@@ -2,6 +2,7 @@
 
 이 문서는 UiToolkit Core 계약 CU5(7절 표 — UE 5.8 `PreEditChange`·`PostEditChangeChainProperty`·`EPropertyChangeType`과 `INotifyFieldValueChanged`·`FFieldId` 대응)를 정한다. 세 부분이다: 실행 중 필드 변경 통지(3.1절 — 객체 필드가 바뀌었을 수 있음을 구독자에게 알린다), 생성 setter(3.2절 — UiToolkit UD7, 비교 → 대입 → 반영 → 통지), 편집 통지(3.3절 — 편집기·도구가 필드를 바꾸기 전·후에 타입 hook과 편집 관찰자에 변경 종류·경로·출처를 알린다). 이 세션이 맡는다(사용자 결정 2026-11-28 — 설계 교차 검증·단계마다 리뷰 필수).
 
+- 개정 28(2026-12-23, [게임 네트워킹](GameNetworking/README.ko.md) NW5c): CN-D10의 통지 지점이 복제 필드의 변경 표시도 세운다(`Notify`가 없는 복제 필드 포함 — 게임 네트워킹 6.16절). 표시는 구독자·통지 묶음·통지의 Busy와 무관하게 바로 선다. 통지의 동작은 바뀌지 않는다.
 - 개정 27(2026-12-18, 엔진 런타임 43장 CM6a1 리뷰): CN-D16 `EditItem`·`EditChange`에 원소 번호 `elementIndex`(UE `FPropertyChangedEvent::GetArrayIndex` — 넣기는 새 원소, 지우기는 지운 원소, 복제는 원본, 끝에 더하기·값 편집·keyed 컨테이너는 `NoEditElement`). 원소 편집의 항목 경로는 컨테이너 경로라 hook이 번호를 알 수 없었다(ISM이 custom data 묶음을 번호대로 맞춘다 — [엔진 런타임](EngineRuntime/43-InstancedStaticMesh.ko.md) ERD162). 컨테이너 명령(EditorBackend `EditContainer`)이 채운다.
 - 개정 26(2026-12-16, Strata RM1a 리뷰): CN-D32 값 연산 표는 내용으로 비교하고(Sparks 클래스는 struct 필드 값 연산 사본을 revision마다 새로 만든다) 묶을 때 새 표를 쥔다, 최상위 기록 상자만 받는다, 참조 기록도 필드 모양·형식(단일 기대 타입·원소·키)과 Array 사본 연산 표를 본다, InstancedStruct 값 안 lease 한계.
 - 개정 25(2026-12-16, Strata RM1 교차검증): CN-D32 다시 묶기는 값 형 레코드(값 연산·enum·struct 레코드, 원소·키 포함, Map 연산 표)가 같을 때만 — TypeId만 같은 새 revision은 TypeMismatch, 상자 플래그 갱신, 값 상자 안 handle 교체 `ReplaceUndoValueHandles`.

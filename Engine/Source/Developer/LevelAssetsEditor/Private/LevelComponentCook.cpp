@@ -251,12 +251,14 @@ Result<void> RunComponentCooker(CookContext& context, const ComponentRowLabel& l
 // 행 하나를 쿠킹해 state.cooked 끝에 둔다(쿠킹 byte가 비면 두지 않는다). 너겟 캐시가 있으면 행
 // 너겟을 먼저 찾는다(7.5절 — 적중이면 쿠커를 부르지 않는다, verify면 다시 쿠킹해 대조한다).
 Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& registry,
-                              const ObjectAccessContext& access, ObjectHandle node, usize index,
+                              const ObjectAccessContext& access, ObjectHandle node, usize position,
                               TypeId nodeType, StringView typeName,
                               const LevelComponentDataCooker& cooker, TypeId cookerType) noexcept {
-    CookContext& context = *state.context;
+    const LevelComponentRowOwner owner = state.owners[position];
+    CookContext& context = *owner.context;
+    const usize index = owner.rowIndex;
     Allocator& allocator = *context.allocator;
-    const LevelComponentCookRow& row = state.rows[index];
+    const LevelComponentCookRow& row = state.rows[position];
     LevelComponentCookInput input;
     input.row = &row;
     input.rowIndex = index;
@@ -319,9 +321,9 @@ Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& re
 
     // 미적중이면 쿠킹 패키지를 다 쓴 뒤 넣는다(StoreLevelComponentNuggets — byte를 옮긴다).
     const bool store = context.nuggets != nullptr && !hit;
-    LevelComponentNuggetPut put{key, LevelComponentNoCooked, index};
+    LevelComponentNuggetPut put{key, LevelComponentNoCooked, owner};
     if (!cooked.bytes.IsEmpty()) {
-        cooked.rowIndex = index;
+        cooked.owner = owner;
         cooked.row.entity = row.entity;
         cooked.row.type = nodeType;
         cooked.row.hash = ContentHasher::Hash(cooked.bytes.View());
@@ -380,6 +382,11 @@ Result<void> ReadLevelComponentCookRows(LevelComponentCookState& state,
                                 LevelComponentDataNoRow);
     }
 
+    if (auto reserved = state.owners.TryReserve(state.pending.Size()); !reserved) {
+        return FailComponentRow(context, AssetDiagnosticCode::None, reserved.Error(),
+                                LevelComponentDataNoRow);
+    }
+
     if (auto reserved = state.nodes.TryReserve(state.pending.Size()); !reserved) {
         return FailComponentRow(context, AssetDiagnosticCode::None, reserved.Error(),
                                 LevelComponentDataNoRow);
@@ -394,6 +401,10 @@ Result<void> ReadLevelComponentCookRows(LevelComponentCookState& state,
                        CookedLevelId(context).value, pending.key.entity.high,
                        pending.key.entity.low, pending.key.subPath.View(), index,
                        ErrorCodeName(pending.readError));
+            if (state.skipsBadRows && pending.readError != ErrorCode::OutOfMemory) {
+                continue;
+            }
+
             return FailComponentRow(context, AssetDiagnosticCode::CorruptPackage, pending.readError,
                                     index);
         }
@@ -405,6 +416,7 @@ Result<void> ReadLevelComponentCookRows(LevelComponentCookState& state,
         row.bytes = pending.bytes.View();
         row.hash = table[index].hash;
         (void)state.rows.TryPushBack(row);
+        (void)state.owners.TryPushBack(LevelComponentRowOwner{&context, index});
     }
 
     return Result<void>::Success();
@@ -432,7 +444,8 @@ Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAcce
                                 LevelComponentDataNoRow);
     }
 
-    for (usize index = 0; index < state.pending.Size(); ++index) {
+    for (usize position = 0; position < state.rows.Size();) {
+        const usize index = state.owners[position].rowIndex;
         const LevelComponentPending& pending = state.pending[index];
         const ObjectHandle node = FindLevelEntityNode(registry, access, table.View(), pending.key);
         // 고아 행이다(entity가 레벨에 없음·경로가 풀리지 않음 — 에디터 열기는 읽기 전용으로
@@ -444,11 +457,48 @@ Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAcce
                        "--mismatched",
                        CookedLevelId(context).value, pending.key.entity.high,
                        pending.key.entity.low, pending.key.subPath.View(), index);
-            return FailComponentRow(context, AssetDiagnosticCode::CorruptPackage,
-                                    ErrorCode::CorruptData, index);
+            if (!state.skipsBadRows) {
+                return FailComponentRow(context, AssetDiagnosticCode::CorruptPackage,
+                                        ErrorCode::CorruptData, index);
+            }
+
+            (void)state.rows.TryRemoveAt(position);
+            (void)state.owners.TryRemoveAt(position);
+            continue;
         }
 
         (void)state.nodes.TryPushBack(node);
+        ++position;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SortLevelComponentRows(LevelComponentCookState& state) noexcept {
+    struct Entry {
+        LevelComponentCookRow row;
+        ObjectHandle node;
+        LevelComponentRowOwner owner;
+    };
+
+    Array<Entry> entries(state.rows.GetAllocator());
+    if (auto reserved = entries.TryReserve(state.rows.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < state.rows.Size(); ++index) {
+        (void)entries.TryPushBack(
+            Entry{state.rows[index], state.nodes[index], state.owners[index]});
+    }
+
+    algo::Sort(entries.View(), [](const Entry& left, const Entry& right) noexcept {
+        return CompareLevelComponentKey(left.row.entity, left.row.subPath, right.row.entity,
+                                        right.row.subPath) < 0;
+    });
+    for (usize index = 0; index < entries.Size(); ++index) {
+        state.rows[index] = entries[index].row;
+        state.nodes[index] = entries[index].node;
+        state.owners[index] = entries[index].owner;
     }
 
     return Result<void>::Success();
@@ -474,9 +524,11 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
     algo::Sort(carried.View(), &ObjectHandleLess);
     TypeRegistry& types = registry.Types();
     uint64 dropped = 0;
-    for (usize index = 0; index < state.rows.Size(); ++index) {
-        const LevelComponentCookRow& row = state.rows[index];
-        const ObjectHandle node = state.nodes[index];
+    for (usize position = 0; position < state.rows.Size(); ++position) {
+        CookContext& owner = *state.owners[position].context;
+        const usize index = state.owners[position].rowIndex;
+        const LevelComponentCookRow& row = state.rows[position];
+        const ObjectHandle node = state.nodes[position];
         const usize at = algo::LowerBound(carried.View(), node, &ObjectHandleLess);
         // Strip이 뺀 EditorOnly 클래스 객체와 EditorOnly 필드로만 닿아 실리지 않은 객체의 행이다
         // (형이 달라도 버린다).
@@ -490,9 +542,9 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
             Log::Error(LogLevelComponentCook,
                        "Level {Level} component data at entity {High}:{Low} path '{Path}' (row "
                        "{Row}) could not look up the type of its object: {Error}",
-                       CookedLevelId(context).value, row.entity.high, row.entity.low, row.subPath,
+                       CookedLevelId(owner).value, row.entity.high, row.entity.low, row.subPath,
                        index, ErrorCodeName(lease.Error()));
-            return FailComponentRow(context, AssetDiagnosticCode::None, lease.Error(), index);
+            return FailComponentRow(owner, AssetDiagnosticCode::None, lease.Error(), index);
         }
 
         const TypeId nodeType = lease.Value().Schema().id;
@@ -502,9 +554,9 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
                        "Level {Level} component data at entity {High}:{Low} path '{Path}' (row "
                        "{Row}) was saved for type {Saved} but the object is {Type}; remove the row "
                        "with level-data-drop --mismatched",
-                       CookedLevelId(context).value, row.entity.high, row.entity.low, row.subPath,
+                       CookedLevelId(owner).value, row.entity.high, row.entity.low, row.subPath,
                        index, row.type, typeName);
-            return FailComponentRow(context, AssetDiagnosticCode::CorruptPackage,
+            return FailComponentRow(owner, AssetDiagnosticCode::CorruptPackage,
                                     ErrorCode::CorruptData, index);
         }
 
@@ -514,15 +566,14 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
             Log::Error(LogLevelComponentCook,
                        "Level {Level} component data of {Type} (row {Row}) could not find its "
                        "cooker along the base types: {Error}",
-                       CookedLevelId(context).value, typeName, index,
-                       ErrorCodeName(cooker.Error()));
-            return FailComponentRow(context, AssetDiagnosticCode::None, cooker.Error(), index);
+                       CookedLevelId(owner).value, typeName, index, ErrorCodeName(cooker.Error()));
+            return FailComponentRow(owner, AssetDiagnosticCode::None, cooker.Error(), index);
         }
 
         if (cooker.Value() == nullptr) {
             if (!ContainsType(uncooked.View(), nodeType)) {
                 if (auto pushed = uncooked.TryPushBack(nodeType); !pushed) {
-                    return FailComponentRow(context, AssetDiagnosticCode::None, pushed.Error(),
+                    return FailComponentRow(owner, AssetDiagnosticCode::None, pushed.Error(),
                                             index);
                 }
             }
@@ -536,22 +587,21 @@ Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccess
             Log::Error(LogLevelComponentCook,
                        "Level {Level} component data of {Type} (row {Row}) could not check the "
                        "cooked data hook: {Error}",
-                       CookedLevelId(context).value, typeName, index,
-                       ErrorCodeName(hooked.Error()));
-            return FailComponentRow(context, AssetDiagnosticCode::None, hooked.Error(), index);
+                       CookedLevelId(owner).value, typeName, index, ErrorCodeName(hooked.Error()));
+            return FailComponentRow(owner, AssetDiagnosticCode::None, hooked.Error(), index);
         }
 
         if (!hooked.Value()) {
             Log::Error(LogLevelComponentCook,
                        "Level {Level} component data of {Type} (row {Row}) has a cooker but the "
                        "type has no ReadCookedLevelData hook; a cooked game could never read it",
-                       CookedLevelId(context).value, typeName, index);
-            return FailComponentRow(context, AssetDiagnosticCode::None, ErrorCode::Unsupported,
+                       CookedLevelId(owner).value, typeName, index);
+            return FailComponentRow(owner, AssetDiagnosticCode::None, ErrorCode::Unsupported,
                                     index);
         }
 
-        if (auto done = CookComponentRow(state, registry, access, node, index, nodeType, typeName,
-                                         *cooker.Value(), cookerType);
+        if (auto done = CookComponentRow(state, registry, access, node, position, nodeType,
+                                         typeName, *cooker.Value(), cookerType);
             !done) {
             return done;
         }
@@ -612,10 +662,12 @@ Result<void> PlaceLevelComponentRows(LevelComponentCookState& state, bool packBu
                 Log::Error(LogLevelComponentCook,
                            "Level {Level} cooked component data (row {Row}) could not be placed "
                            "in the cooked package: {Error}",
-                           CookedLevelId(context).value, cooked.rowIndex, ErrorCodeName(error));
+                           CookedLevelId(*cooked.owner.context).value, cooked.owner.rowIndex,
+                           ErrorCodeName(error));
             }
 
-            return FailComponentRow(context, AssetDiagnosticCode::None, error, cooked.rowIndex);
+            return FailComponentRow(*cooked.owner.context, AssetDiagnosticCode::None, error,
+                                    cooked.owner.rowIndex);
         }
 
         (void)out.TryPushBack(Move(cooked.row));
@@ -632,6 +684,7 @@ Result<void> StoreLevelComponentNuggets(LevelComponentCookState& state) noexcept
 
     Allocator& allocator = *context.allocator;
     for (const LevelComponentNuggetPut& pending : state.puts) {
+        CookContext& owner = *pending.owner.context;
         NuggetValue value(allocator);
         if (pending.cooked != LevelComponentNoCooked) {
             value.bytes = Move(state.cooked[pending.cooked].bytes);
@@ -648,22 +701,22 @@ Result<void> StoreLevelComponentNuggets(LevelComponentCookState& state) noexcept
                 Log::Error(LogLevelComponentCook,
                            "Level {Level} component data (row {Row}): the nugget conflicts with a "
                            "different value under the same key",
-                           CookedLevelId(context).value, pending.rowIndex);
-                return FailComponentRow(context, AssetDiagnosticCode::NuggetMismatch,
-                                        ErrorCode::InvalidArgument, pending.rowIndex);
+                           CookedLevelId(owner).value, pending.owner.rowIndex);
+                return FailComponentRow(owner, AssetDiagnosticCode::NuggetMismatch,
+                                        ErrorCode::InvalidArgument, pending.owner.rowIndex);
             }
 
             Log::Warning(LogLevelComponentCook,
                          "Level {Level} component data (row {Row}): the nugget conflicts with a "
                          "different value under the same key; the cooker is not deterministic or "
                          "its key misses an input",
-                         CookedLevelId(context).value, pending.rowIndex);
+                         CookedLevelId(owner).value, pending.owner.rowIndex);
             continue;
         }
 
         if (stored.failed) {
             if (auto failed =
-                    ComponentNuggetFailed(context, pending.rowIndex, "storing", stored.error);
+                    ComponentNuggetFailed(owner, pending.owner.rowIndex, "storing", stored.error);
                 !failed) {
                 return failed;
             }

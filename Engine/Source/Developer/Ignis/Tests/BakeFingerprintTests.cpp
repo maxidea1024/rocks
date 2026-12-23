@@ -3,9 +3,9 @@
 // 막힌 추출의 빈 지문, 부분 굽기, Level 인스턴스와 bakedLevels.
 #include "../Private/Extract/LightValues.h"
 #include "../Private/Fingerprint/BakeFingerprints.h"
+#include "AdoptLevelCopy.h"
 #include "IgnisMaterialExtractFixture.h"
 
-#include <ObjectSerialization/ObjectGraph.h>
 #include <Texture/TextureLightProfile.generated.h>
 #include <Texture/TextureLightProfile.h>
 #include <World/Level.generated.h>
@@ -18,7 +18,6 @@
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.h>
-#include <World/WorldCreationPermit.h>
 
 using namespace rocks;
 namespace bake_fingerprint_tests_file {
@@ -126,42 +125,6 @@ struct ChangeChain {
     BakeExtractResult last;
     bool ready = false;
 };
-
-// source의 Level을 target에 편입한다(asset·instance·main은 편입 옵션이다). 실패하면 null이다.
-ObjectHandle AdoptCopy(AssetEnv& env, TestWorld& source, World& target, AssetId asset,
-                       const Guid& instance, bool main) noexcept {
-    auto bytes = SaveObjectGraph(env.allocator, source.world->Objects(), source.world->Access(),
-                                 source.level);
-    if (!bytes) {
-        return {};
-    }
-
-    Result<RootRef<Object>> loaded = Result<RootRef<Object>>::Failure(ErrorCode::NotFound);
-    {
-        // 바깥 생성 허가는 읽는 동안만 쥔다(편입은 World API다).
-        auto permit = target.BeginExternalCreation();
-        if (!permit) {
-            return {};
-        }
-
-        ObjectGraphLoadOptions load;
-        load.worldOnlyCreationKey = permit.Value().CreationKey();
-        loaded = LoadObjectGraph(env.allocator, target.Objects(), env.types, target.Access(),
-                                 bytes.Value().View(), load);
-    }
-
-    if (!loaded) {
-        return {};
-    }
-
-    const ObjectHandle level = loaded.Value().Handle();
-    LevelAdoptOptions options;
-    options.levelAsset = asset;
-    options.levelInstanceGuid = instance;
-    options.main = main;
-    auto adopted = target.AdoptLevel(Move(loaded.Value()), Move(options));
-    return adopted ? level : ObjectHandle{};
-}
 
 const BakeLevelFingerprint* FindLevel(const BakeExtractResult& result, AssetId level) noexcept {
     for (const BakeLevelFingerprint& entry : result.levelFingerprints) {
@@ -794,6 +757,17 @@ TEST(BakeFingerprint_LevelInstances) {
     CHECK(FindLevel(two, SubLevelAsset)->fingerprint == subAlone->fingerprint);
     REQUIRE(two.bakedLevelInstances.Size() == 2);
     CHECK(GuidLess(two.bakedLevelInstances[0], two.bakedLevelInstances[1]));
+    CHECK((one.bakeFingerprint != 0 && one.bakeFingerprint != alone.bakeFingerprint));
+    CHECK(two.bakeFingerprint != one.bakeFingerprint);
+
+    // 저품질 라이트맵 여부는 Level마다의 지문에는 없고 굽기 지문에만 있다.
+    BakeExtractOptions extractOptions = fixture.Options();
+    extractOptions.evaluateSurfaces = false;
+    extractOptions.supportLowQualityLightmaps = !extractOptions.supportLowQualityLightmaps;
+    BakeExtractResult other;
+    REQUIRE(ExtractBakeScene(world, extractOptions, other));
+    CHECK(SameLevels(two, other));
+    CHECK(two.bakeFingerprint != other.bakeFingerprint);
 }
 
 // 게시할 Level은 굽기 집합의 Level이다. Level 인스턴스는 주 Level과 함께 굽는다.

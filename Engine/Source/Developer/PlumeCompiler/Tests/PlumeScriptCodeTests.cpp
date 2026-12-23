@@ -143,8 +143,9 @@ constexpr int32 LowerEnumMiddle = 5;
 constexpr int32 LowerEnumHigh = 9;
 constexpr int32 LowerStaticInput = 7;
 // Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation,
-// InvalidWriteNamespace, DuplicateOutputNode, 결합 넷, DefaultPinLinkIgnored).
-constexpr uint32 LowerWarningCodes = 18;
+// InvalidWriteNamespace, DuplicateOutputNode, 결합 넷, DefaultPinLinkIgnored, EventSourceDisabled,
+// EmitterOrderCycle).
+constexpr uint32 LowerWarningCodes = 20;
 constexpr usize LowerVectorComponents = 3;
 constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;
@@ -1564,7 +1565,7 @@ TEST(PlumeCompiler_CodeRandomErrors) {
 TEST(PlumeCompiler_CodeMessageTable) {
     // 모든 code에 영어 문구가 있고, Warning은 StaticSwitchOutOfRange·위치 검사 아홉·
     // CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode·결합 넷·
-    // DefaultPinLinkIgnored뿐이다.
+    // DefaultPinLinkIgnored·EventSourceDisabled·EmitterOrderCycle뿐이다.
     uint32 warnings = 0;
     for (uint32 index = 0; index < PlumeCompileMessageCodeCount; ++index) {
         const auto code = static_cast<PlumeCompileMessageCode>(index);
@@ -1580,14 +1581,16 @@ TEST(PlumeCompiler_CodeMessageTable) {
     for (const Code code :
          {Code::StaticSwitchOutOfRange, Code::PositionOperand, Code::ComparePositions,
           Code::CodeImplicitTruncation, Code::InvalidWriteNamespace, Code::DuplicateOutputNode,
-          Code::DefaultPinLinkIgnored}) {
+          Code::DefaultPinLinkIgnored, Code::EventSourceDisabled, Code::EmitterOrderCycle}) {
         CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Warning);
     }
 
-    for (const Code code : {Code::ScriptTooLarge, Code::InternalError, Code::CodeSyntax,
-                            Code::CodeGpuOnly, Code::CustomHlslDynamicInputMissingInputs,
-                            Code::InvalidDefaultPinMapSource, Code::BeginDefaultsOutsideDefault,
-                            Code::DefaultPinLinkNotCustom, Code::BeginDefaultsShared}) {
+    for (const Code code :
+         {Code::ScriptTooLarge, Code::InternalError, Code::CodeSyntax, Code::CodeGpuOnly,
+          Code::CustomHlslDynamicInputMissingInputs, Code::InvalidDefaultPinMapSource,
+          Code::BeginDefaultsOutsideDefault, Code::DefaultPinLinkNotCustom,
+          Code::BeginDefaultsShared, Code::EventNotFound, Code::DuplicateEventWrite,
+          Code::InvalidEventUse, Code::DuplicateEventRead, Code::EventLayoutMismatch}) {
         CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Error);
     }
 

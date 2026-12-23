@@ -240,7 +240,8 @@ internal static partial class ModuleMetaTests
                     ["bitfield"] = false,
                     ["assetBundles"] = "",
                     ["scriptName"] = "",
-                    ["editor"] = DefaultFieldEditor()
+                    ["editor"] = DefaultFieldEditor(),
+                    ["net"] = null
                 });
             });
             await Reject(layout.RunArrayModuleAsync("Upper", [layout.Descriptor("Lower"), nested]), "RMC1000", "holds a reference array");
@@ -266,7 +267,8 @@ internal static partial class ModuleMetaTests
                     ["bitfield"] = false,
                     ["assetBundles"] = "",
                     ["scriptName"] = "",
-                    ["editor"] = DefaultFieldEditor()
+                    ["editor"] = DefaultFieldEditor(),
+                    ["net"] = null
                 }));
                 await Reject(layout.RunArrayModuleAsync("Upper", [layout.Descriptor("Lower"), cycle]), "RMC2302", "cycle");
             }

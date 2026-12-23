@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHandSystem.h>
+
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -11,7 +13,6 @@
 #include <TestSupport/Test.h>
 
 #include "../Private/PlumeTickMath.h"
-#include "PlumeHandSystem.h"
 
 // PU5f1 묶음 시간 시험이다(Docs/Design/Plume/08-Simulation/08.20-Pu5fTimeAndDeterminism.ko.md
 // 8.20.2·8.20.5절). 고정 틱 budget·substep·상한, 최대 dt clamp와 비율, 건너뛰기, step 값(모으기가

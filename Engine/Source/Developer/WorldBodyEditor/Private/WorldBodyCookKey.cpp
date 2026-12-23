@@ -66,6 +66,11 @@ Result<void> WorldBodyCookKeyRows::Write(NuggetKeyWriter& writer,
         }
     }
 
+    // 부른 쪽이 이어서 타입마다 키를 쓴다. 겹친 꼬리를 남기지 않는다.
+    if (auto trimmed = types.TryRemoveAt(unique, types.Size() - unique); !trimmed) {
+        return trimmed;
+    }
+
     writer.WriteList(unique);
     for (usize at = 0; at < unique; ++at) {
         auto cached = Find(types[at]);

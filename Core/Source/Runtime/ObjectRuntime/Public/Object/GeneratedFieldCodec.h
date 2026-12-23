@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/TypeTraits.h>
+#include <Object/ContainerValueOps.h>
 #include <Object/StaticArrayFieldCodec.h>
 #include <Object/ValueCopy.h>
 
@@ -255,6 +256,7 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
     ops.path = path;
     ops.address = &StructMemberAddress<Owner, MemberPointer>;
     ops.value = CopyableValueOps<Member>();
+    ops.container = ContainerOpsOf<Member>();
     if constexpr (InstancedStructField<Member>::Supported) {
         ops.instancedContent = &InstancedContentAddress<Member>;
     }
@@ -430,7 +432,8 @@ Result<void> DecodeGeneratedField(ConstructionContext* construction, ObjectHandl
         // Map·Set 필드(리플렉션 B9f2): 1단계는 항목 없이 검증(키 중복 판정 포함), 2단계는 새 객체
         // 안의 컨테이너를 비우고 파일 순서대로 채운다(할당 말고는 실패하지 않는다).
         if (!construction) {
-            return DecodeMapField<Member>(nullptr, handle, nullptr, field, context);
+            return DecodeMapField<PlainContainerOf<Member>>(nullptr, handle, nullptr, field,
+                                                            context);
         }
 
         auto owner = construction->GetForWrite<Owner>(handle);
@@ -438,7 +441,8 @@ Result<void> DecodeGeneratedField(ConstructionContext* construction, ObjectHandl
             return Result<void>::Failure(owner.Error());
         }
 
-        return DecodeMapField(construction, handle, &(owner.Value()->*member), field, context);
+        return DecodeMapField(construction, handle, &PlainContainer(owner.Value()->*member), field,
+                              context);
     } else if constexpr (InstancedStructField<Member>::Supported) {
         // InstancedStruct 필드(리플렉션 B9j): 1단계는 값 없이 검증(담긴 struct 판정 기록), 2단계는
         // 새 객체 안의 자리를 1단계 판정대로 바꾸고 해석한다(할당 말고는 실패하지 않는다).

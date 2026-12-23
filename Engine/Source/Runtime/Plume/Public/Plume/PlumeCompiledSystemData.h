@@ -16,6 +16,7 @@
 // - emitters: 시스템 slot 순서의 이미터다.
 // - userNames: uniform 근원 User가 가리키는 User 매개변수 이름이다(처음 나온 순서).
 // - liveConstants: 즉시 상수 값이다(rapidIteration 컴파일에서만 있다).
+// - emitterOrder: 활성 이미터 slot의 실행 차례다(이벤트·의존 — 08.21.4절 EmitterOrder 구역).
 //
 // 사용 예:
 //   PlumeCompiledSystemData data;
@@ -38,6 +39,7 @@ struct ROCKS_PLUME_API PlumeCompiledSystemData {
     Array<PlumeCompiledEmitterData> emitters;
     Array<String> userNames;
     Array<PlumeLiveConstant> liveConstants;
+    Array<int32> emitterOrder;
 };
 
 } // namespace rocks

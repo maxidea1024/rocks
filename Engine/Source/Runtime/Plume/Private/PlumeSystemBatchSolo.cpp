@@ -48,6 +48,7 @@ Result<UniquePtr<PlumeSystemBatch>> PlumeSystemBatch::CreateSolo(PlumeSystemBatc
     solo.fixedTick_ = home.fixedTick_;
     solo.hasEnabledEmitter_ = home.hasEnabledEmitter_;
     solo.warmupTickCount_ = home.warmupTickCount_;
+    solo.tickGroup_ = home.tickGroup_;
     solo.warmupTickDelta_ = home.warmupTickDelta_;
     solo.host_ = home.host_;
     solo.hostRandom_ = home.hostRandom_;
@@ -175,6 +176,9 @@ Result<void> PlumeSystemBatch::TransferInstance(PlumeSystemInstance& instance) n
         (void)to.TryPushBack(&instance); // 위에서 자리를 잡았다
     }
 
+    // 모으기 표지는 묶음마다 센 값이라 새 묶음에서 뜻이 없다(우연히 같으면 그 프레임 모으기를
+    // 건너뛴다). 0은 모은 적 없음이다.
+    instance.gatherStamp_ = 0;
     // 대기 중 완료 알림은 새 묶음 대기열 끝으로 옮긴다(8.20.3절).
     const bool queued = instance.notifyQueued_;
     source.CancelNotification(instance);
@@ -197,6 +201,16 @@ Result<void> PlumeSystemBatch::TransferInstance(PlumeSystemInstance& instance) n
     }
 
     return Result<void>::Success();
+}
+
+void PlumeSystemBatch::RebindEmitterScripts(PlumeSystemInstance& instance) noexcept {
+    // 스크립트 유무는 옮기기 전에 같음을 확인했다(MoveInstance). 스크립트가 없는 이미터는 입자
+    // 스크립트를 묶은 적이 없다.
+    for (usize index = 0; index < instance.emitters_.Size(); ++index) {
+        if (const PlumeEmitterScripts* scripts = EmitterScripts(index); scripts != nullptr) {
+            instance.emitters_[index]->RebindScripts(*scripts);
+        }
+    }
 }
 
 bool PlumeSystemBatch::ResolveWarmup(const PlumeSystemInstance& instance, int32& ticks,

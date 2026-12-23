@@ -137,6 +137,13 @@ public:
         tryout_ = tryout;
     }
 
+    // 레벨을 닫을 수 없는 일이 도는지 묻는 함수를 건다(조명 굽기 — Docs/Design/Ignis 14.16.7절).
+    // 참을 돌려주면 다른 레벨 열기와 New Level을 Busy로 거부한다. 까닭은 그 함수가 알린다. 빈
+    // delegate는 뗀다.
+    void SetCloseBlocker(Delegate<bool()>&& blocker) noexcept {
+        closeBlocker_ = Move(blocker);
+    }
+
     // Tryout 세션이나 시작 요청이 있는지다(ShellTryout::NeedsFrames).
     bool IsTryoutRunning() const noexcept;
 
@@ -213,10 +220,19 @@ public:
         return assets_.Hooks();
     }
 
+    // 레벨과 에셋을 여는 셸 패키지 집합이다.
+    EditorPackageSet& Packages() noexcept {
+        return assets_.Session().Packages();
+    }
+
     // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다(창 제목·Tryout 맵 이름).
     Result<void> LevelName(String& out) const noexcept;
 
 private:
+    bool IsCloseBlocked() noexcept {
+        return closeBlocker_.IsBound() && closeBlocker_.Execute();
+    }
+
     void HandlePromptClosed(int32 result) noexcept;
     // 오류 대화상자를 띄운다(띄우지 못하면 Warning — 원인은 호출자가 이미 Error로 남겼다).
     void ShowError(const Text& message) noexcept;
@@ -254,6 +270,7 @@ private:
     SharedPtr<ui::CustomDialog> prompt_;
     SharedPtr<ui::MessageDialog> message_;
     Continuation pending_;
+    Delegate<bool()> closeBlocker_;
     // 지금 창 제목과 그것을 만든 상태(세대·dirty)다.
     String title_;
     uint64 titleGeneration_ = 0;

@@ -216,6 +216,18 @@ struct ValueCopy<OrderedSet<K, Hasher, KeyEqual>> {
     }
 };
 
+template <class E>
+struct ValueCopy<NetArray<E>> : ValueCopy<Array<E>> {};
+
+template <class E>
+struct ValueCopy<NetList<E>> : ValueCopy<Array<E>> {};
+
+template <class K, class V>
+struct ValueCopy<NetMap<K, V>> : ValueCopy<OrderedMap<K, V>> {};
+
+template <class K>
+struct ValueCopy<NetSet<K>> : ValueCopy<OrderedSet<K>> {};
+
 template <class T>
 struct ValueCopy<Optional<T>> {
     static constexpr bool Supported = ValueCopy<T>::Supported;
@@ -401,6 +413,18 @@ struct ValueValidate<OrderedSet<K, Hasher, KeyEqual>> {
                         : Result<void>::Success();
     }
 };
+
+template <class E>
+struct ValueValidate<NetArray<E>> : ValueValidate<Array<E>> {};
+
+template <class E>
+struct ValueValidate<NetList<E>> : ValueValidate<Array<E>> {};
+
+template <class K, class V>
+struct ValueValidate<NetMap<K, V>> : ValueValidate<OrderedMap<K, V>> {};
+
+template <class K>
+struct ValueValidate<NetSet<K>> : ValueValidate<OrderedSet<K>> {};
 
 template <class T>
 struct ValueValidate<Optional<T>> {

@@ -187,6 +187,28 @@ struct SetterAccess<M C::*> {
         return object.NotifySelf(GeneratedType<C>::template NotifyId<Member>());
     }
 
+    // 복제 필드의 ID다. 아니면 빈 값이다. 복제 필드가 있는 클래스만 생성 헤더에 NetId가 있다.
+    template <M C::* Member>
+    static consteval Guid NetIdOf() noexcept {
+        if constexpr (requires { GeneratedType<C>::template NetId<Member>(); }) {
+            return GeneratedType<C>::template NetId<Member>();
+        } else {
+            return Guid{};
+        }
+    }
+
+    template <M C::* Member>
+    static consteval bool IsNetField() noexcept {
+        return NetIdOf<Member>() != Guid{};
+    }
+
+    // 복제 필드 Member가 바뀌었음을 표시한다(Notify가 없는 필드의 생성 setter와
+    // Object::MarkNetDirty). Notify 필드는 통지가 함께 표시한다.
+    template <M C::* Member>
+    static void MarkNet(Object& object) noexcept {
+        object.MarkNetSelf(NetIdOf<Member>());
+    }
+
     // 통지할 쓰기의 대입 전 검사다(접근 문맥·스레드·종료 — Registry가 없으면 Success). 생성
     // setter의 Notify 필드와 SetAndNotify가 대입 전에 부른다.
     static Result<void> Prepare(const Object& object) noexcept {

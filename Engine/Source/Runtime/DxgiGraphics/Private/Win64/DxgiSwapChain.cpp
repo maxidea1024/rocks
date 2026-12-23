@@ -7,6 +7,8 @@
 
 #include <Platform/Win64/WindowsHeadersEnd.h>
 
+#include <Platform/Win64/ComRef.h>
+
 namespace rocks::graphics::dxgi {
 
 using platform::windows::ComRef;
@@ -91,7 +93,12 @@ Result<void> ApplyColorSpace(IDXGISwapChain1* swapChain, SwapChainColorSpace col
 }
 
 DisplayQuery::DisplayQuery() noexcept = default;
-DisplayQuery::~DisplayQuery() = default;
+
+DisplayQuery::~DisplayQuery() {
+    if (factory_ != nullptr) {
+        factory_->Release();
+    }
+}
 
 Result<SwapChainDisplay> DisplayQuery::Query(IDXGISwapChain1* swapChain) noexcept {
     HWND window = nullptr;
@@ -101,9 +108,13 @@ Result<SwapChainDisplay> DisplayQuery::Query(IDXGISwapChain1* swapChain) noexcep
         return Result<SwapChainDisplay>::Failure(ErrorCode::DependencyFailed);
     }
 
-    if (!factory_ || factory_->IsCurrent() == FALSE) {
-        factory_.Reset();
-        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory_.Out())))) {
+    if (factory_ == nullptr || factory_->IsCurrent() == FALSE) {
+        if (factory_ != nullptr) {
+            factory_->Release();
+            factory_ = nullptr;
+        }
+
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory_)))) {
             return Result<SwapChainDisplay>::Failure(ErrorCode::DependencyFailed);
         }
     }

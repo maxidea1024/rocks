@@ -52,6 +52,7 @@ class MenuRegistry;
 class SceneViewRegistry;
 class ShellMenuToolBar;
 class ShellSceneRendering;
+class ShellLightingState;
 class ShellTryoutState;
 struct PanelSelfCheckContext;
 
@@ -68,6 +69,8 @@ struct LevelViewportPanelArgs {
     MenuRegistry* menus = nullptr;
     // 셸 Tryout 상태다(null이면 Tryout이 없는 것으로 본다).
     const ShellTryoutState* tryout = nullptr;
+    // 구운 조명 상태다(null이면 다시 구우라는 알림이 없다). 패널보다 오래 산다.
+    ShellLightingState* lighting = nullptr;
     // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
     LevelViewportTracker* tracker = nullptr;
     // viewport 값 저장이다(Realtime·노출 — null이면 저장하지 않고 UE 기본값으로 시작한다).
@@ -142,6 +145,9 @@ public:
 
     // 보이는 안내 글이다(숨었으면 빈 Text — 시험·self-check).
     Text HintText() const noexcept;
+
+    // 보이는 다시 구우라는 알림이다(숨었으면 빈 글 — 시험).
+    StringView LightingNoticeText() const noexcept;
 
     // view를 쥐고 있는지다(시험).
     bool HasSceneView() const noexcept {
@@ -230,6 +236,8 @@ private:
     // gizmo 모드·좌표계가 바뀌었다(툴바 Transform 묶음을 다시 짓는다 — 좌표계 아이콘).
     void OnGizmoChanged() noexcept;
     void UpdateHint() noexcept;
+    // 왼쪽 위의 "LIGHTING NEEDS TO BE REBUILT"를 맞춘다(Docs/Design/Ignis 14.16.7절).
+    void UpdateLightingNotice() noexcept;
     void OnViewChanged() noexcept;
     // 저장된 viewport 값을 넣는다(처리기를 달기 전 — 시작 값을 다시 저장하지 않는다).
     void ApplySavedSettings() noexcept;
@@ -264,10 +272,13 @@ private:
     LevelSelectionOutline outline_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
+    SharedPtr<ui::TextLabel> lightingNotice_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
     // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
     DelegateHandle synced_{};
+    // 다시 구울 물체 수가 바뀐 알림 구독이다(args_.lighting이 있을 때).
+    DelegateHandle unbuiltChanged_{};
     // 보이는 안내 글이다(null이면 숨음).
     const TextLiteral* hintShown_ = nullptr;
     bool initialized_ = false;

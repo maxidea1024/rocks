@@ -7,6 +7,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <Plume/PlumeInterpolatedSpawnMode.h>
 #include <Plume/PlumeSimTarget.h>
+#include <PlumeCompiler/PlumeSystemCompileEventHandler.h>
 
 // 시스템 합성 요청의 이미터 slot 하나다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e2 요청). 이미터 그래프 하나가 이미터 생성·갱신과 입자 생성·갱신
@@ -22,9 +23,9 @@
 //   sparks.particleSpawnOutput = particleSpawnOut;
 //   sparks.particleUpdateOutput = particleUpdateOut;
 //
-// 수명: name·document·attributesToPreserve·rendererAttributes는 CompilePlumeSystem 호출 동안 살아
-// 있고 바뀌지 않는다. document는 정규 순서이고 요청 등록표의 이름 pool을 쓴다. 비활성 이미터는
-// document가 null이어도 된다.
+// 수명: name·document·attributesToPreserve·rendererAttributes·eventHandlers·emitterDependencies는
+// CompilePlumeSystem 호출 동안 살아 있고 바뀌지 않는다. document는 정규 순서이고 요청 등록표의 이름
+// pool을 쓴다. 비활성 이미터는 document가 null이어도 된다.
 namespace rocks {
 
 struct PlumeSystemCompileEmitter {
@@ -52,6 +53,10 @@ struct PlumeSystemCompileEmitter {
     Span<const Name> attributesToPreserve;
     // 활성 렌더러가 묶은 입자 속성 이름이다(UE GetBoundAttributes — PU6부터 채운다).
     Span<const Name> rendererAttributes;
+    // 이벤트 처리기다(8.21.2절 — 이미터 버전 eventHandlers 차례가 처리기 스크립트 차례다).
+    Span<const PlumeSystemCompileEventHandler> eventHandlers;
+    // 포트가 읽는 다른 이미터 자리 id다(이미터 버전 emitterDependencies — 실행 순서 계산에만 쓴다).
+    Span<const Guid> emitterDependencies;
 };
 
 } // namespace rocks

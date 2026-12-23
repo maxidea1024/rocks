@@ -61,8 +61,8 @@ public:
     // OutOfMemory.
     Result<void> PublishLevel(uint32 level) noexcept;
 
-    // 확정하지 않은 Level의 새 텍스처를 지운다. 그 Level은 Cancelled로 끝난다.
-    void Discard() noexcept;
+    // 확정하지 않은 Level의 새 텍스처를 지운다. 그 Level은 reason으로 끝난다.
+    void Discard(ErrorCode reason = ErrorCode::Cancelled) noexcept;
 
     // BakeExtractResult::publishLevels와 같은 순서·길이다.
     Span<const BakePublishLevelResult> Levels() const noexcept;

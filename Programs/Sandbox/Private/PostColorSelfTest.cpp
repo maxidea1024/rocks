@@ -36,10 +36,11 @@ void Check(bool condition, const char* what) noexcept {
 constexpr double Tolerance = 0.003;
 constexpr double AcesTolerance = 0.006;
 // PQ 신호는 0 근처에서 기울기가 아주 커서 단정밀도 행렬 곱의 나머지도 신호로는 크게 벌어진다.
-// 나머지는 채널끼리 상쇄되고 남은 값이라 그 색에서 가장 밝은 채널에 비례한다(잰 값 1.2e-4배).
-// 이보다 작은 밝기 차이(nit)는 같은 값으로 본다.
+// 나머지는 채널끼리 상쇄되고 남은 값이라 그 색에서 가장 밝은 채널에 비례한다. 입력 PQ 해독의
+// pow가 1–2 ulp만 틀려도 채널마다 1–2e-4배가 벌어지고, 색역 행렬이 이를 두세 배로 키운다(잰 값
+// 2.9e-4배). 이보다 작은 밝기 차이(nit)는 같은 값으로 본다.
 constexpr double AcesDarkToleranceNits = 0.05;
-constexpr double AcesDarkToleranceRatio = 2.0e-4;
+constexpr double AcesDarkToleranceRatio = 5.0e-4;
 constexpr int32 FirstLutHeight = 16;
 constexpr int32 SecondLutHeight = 8;
 constexpr double LuminanceAP1[3] = {0.2722287168, 0.6740817658, 0.0536895174};

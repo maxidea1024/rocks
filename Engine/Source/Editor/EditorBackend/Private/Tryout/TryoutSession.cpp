@@ -6,7 +6,11 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Platform/Fatal.h>
+#include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
+#include <WorldStreaming/WorldStreamingSubsystem.h>
+
+#include "TryoutCellSource.h"
 
 // Tryout 세션이다(Docs/Design/RocksStrata/35-Tryout.ko.md 35.4·35.5절 — ST10b2).
 namespace rocks::editor {
@@ -182,8 +186,40 @@ Result<PreparedLevel> TryoutSession::PrepareTryoutWorld(World& world, void* cont
     // 없으면 Get()이 null이고 Sparks 클래스 노드는 WrongContext로 편입 실패다. 다시 쓰기는 이 호출
     // 안에서 묶고 풀므로 binder는 지역 수명이다.
     ScriptWorldRegistryBinder binder(session->allocator_, world);
-    return PrepareTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
-                              session->adoption_, &session->diagnostic_);
+    if (!session->body_.streaming.enabled) {
+        return PrepareTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
+                                  session->adoption_, &session->diagnostic_);
+    }
+
+    auto* streaming = world.GetSubsystem<WorldStreamingSubsystem>();
+    if (streaming == nullptr) {
+        Log::Warning(LogEditorBackend,
+                     "Tryout session {Id} has no world streaming subsystem; the whole level is "
+                     "loaded at once",
+                     session->sessionId_);
+        return PrepareTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
+                                  session->adoption_, &session->diagnostic_);
+    }
+
+    TryoutLevelCells cells(session->allocator_);
+    auto prepared =
+        PrepareTryoutStreamingLevel(session->allocator_, world, session->body_, binder.Get(), cells,
+                                    session->adoption_, &session->diagnostic_);
+    if (!prepared) {
+        return prepared;
+    }
+
+    auto source = TryoutCellSource::Create(session->allocator_, world, session->body_, Move(cells));
+    auto used = source ? streaming->UseCellSource(Move(source.Value()))
+                       : Result<void>::Failure(source.Error());
+    if (!used) {
+        Log::Error(LogEditorBackend,
+                   "Tryout session {Id} could not start streaming its level: {Error}",
+                   session->sessionId_, ErrorCodeName(used.Error()));
+        return Result<PreparedLevel>::Failure(used.Error());
+    }
+
+    return prepared;
 }
 
 Result<void> TryoutSession::PopulateTryoutWorld(World& world, PreparedLevel* prepared,

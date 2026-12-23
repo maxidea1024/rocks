@@ -4,11 +4,10 @@
 #include "../Lightmap/FindPublishLevel.h"
 #include "LevelLightingValues.h"
 
-#include <Core/Text/StringBuilder.h>
 #include <Ignis/BakeExtractResult.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
-#include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationLayers.h>
+#include <IgnisCore/Worker/FormatBakeVersion.h>
 
 namespace rocks::bake_publish {
 
@@ -28,20 +27,24 @@ Result<void> FillHeader(const LevelLightingInput& input, LevelLightingValues& ou
     out.bakedQuality = settings.quality;
     out.bakedSettings = LightBakeWorldSettingsFrom(settings);
     out.fingerprintVersion = bake_extract::BakeFingerprintVersion;
+    out.bakeFingerprint = extracted.bakeFingerprint;
     for (const BakeLevelFingerprint& fingerprint : extracted.levelFingerprints) {
         if (fingerprint.level == extracted.publishLevels[input.level]) {
             out.levelFingerprint = fingerprint.fingerprint;
         }
     }
 
-    auto version =
-        TryFormat(out.backendVersion.GetAllocator(), "{} {}, post {}, {}", isGpu ? "gpu" : "cpu",
-                  result.backendVersion, ignis::BakePostProcessVersion, result.denoiser.View());
-    if (!version) {
-        return Result<void>::Failure(version.Error());
+    // 굽지 않는 레벨의 빈 자료에는 판이 없다.
+    if (extracted.status == BakeExtractStatus::Ok) {
+        auto version = ignis::FormatBakeVersion(out.backendVersion.GetAllocator(), result.backend,
+                                                result.backendVersion, result.denoiser.View());
+        if (!version) {
+            return Result<void>::Failure(version.Error());
+        }
+
+        out.backendVersion = Move(version.Value());
     }
 
-    out.backendVersion = Move(version.Value());
     if (auto reserved = out.bakedLevels.TryReserve(extracted.bakedLevels.Size()); !reserved) {
         return reserved;
     }

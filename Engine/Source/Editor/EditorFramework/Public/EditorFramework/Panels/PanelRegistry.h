@@ -62,6 +62,7 @@ struct PanelServices {
     EditorCommands* commands = nullptr;
     SharedPtr<const ui::CommandList> mainFrameCommands{};
     const ShellTryoutState* tryout = nullptr;
+    ShellLightingState* lighting = nullptr;
     EditorNotifications* notifications = nullptr;
     ShellAssetBrowsing* assetBrowsing = nullptr;
     ShellContentSaving* saving = nullptr;

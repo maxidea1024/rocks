@@ -1,0 +1,94 @@
+#include <NetReplication/NetReplicationStats.h>
+
+#include <NetBase/NetStatRegistry.h>
+
+namespace rocks::net {
+
+constinit NetStat StatQuantizeClamped{
+    "net.quantize.clamped", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,          NetStatUnit::Count,   "Replicated values cut to their range"};
+constinit NetStat StatQuantizeRejected{
+    "net.quantize.rejected", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count,   "Replicated values not sent, over their limit"};
+
+constinit NetStat StatReplObjects{"net.repl.objects", NetStatKind::Gauge,
+                                  NetStatScope::Host, NetStatAlways,
+                                  NetStatUnit::Count, "Objects in the replication state store"};
+constinit NetStat StatReplDirtyObjects{
+    "net.repl.dirty_objects", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Objects with written fields, per send pass"};
+constinit NetStat StatReplQuantized{"net.repl.quantized", NetStatKind::Counter,
+                                    NetStatScope::Host,   NetStatAlways,
+                                    NetStatUnit::Count,   "Written fields quantized"};
+constinit NetStat StatReplUnchanged{"net.repl.unchanged_after_quantize",
+                                    NetStatKind::Counter,
+                                    NetStatScope::Host,
+                                    NetStatAlways,
+                                    NetStatUnit::Count,
+                                    "Written fields whose quantized value did not change"};
+
+constinit NetStat StatReplMissedDirty{
+    "net.repl.missed_dirty", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count,   "Fields found changed without being marked"};
+
+constinit NetStat StatReplRecordsSent{
+    "net.repl.records_sent", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count,   "Object records sent, all connections"};
+
+constinit NetStat StatReplOversize{
+    "net.repl.oversize", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a packet"};
+
+constinit NetStat StatReplSlotsAwaitingReuse{"net.repl.slots_awaiting_reuse",
+                                             NetStatKind::Gauge,
+                                             NetStatScope::Host,
+                                             NetStatAlways,
+                                             NetStatUnit::Count,
+                                             "Destroyed objects some connection has not confirmed"};
+
+constinit NetStat StatReplCreated{"net.repl.created", NetStatKind::Counter,
+                                  NetStatScope::Host, NetStatAlways,
+                                  NetStatUnit::Count, "Objects created from received records"};
+
+constinit NetStat StatReplDestroyed{"net.repl.destroyed", NetStatKind::Counter,
+                                    NetStatScope::Host,   NetStatAlways,
+                                    NetStatUnit::Count,   "Objects destroyed by received records"};
+
+constinit NetStat StatReplCreateReplaced{
+    "net.repl.create_replaced", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Received creates that replaced a live object"};
+
+constinit NetStat StatReplDestroyUnknown{
+    "net.repl.destroy_unknown", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Received destroys of objects that do not exist"};
+
+constinit NetStat StatReplEpochSkipped{
+    "net.repl.epoch_skipped", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "State frames skipped, sent for another world"};
+
+constinit NetStat StatReplApplyRetry{
+    "net.repl.apply_retry", NetStatKind::Counter,
+    NetStatScope::Host,     NetStatAlways,
+    NetStatUnit::Count,     "Objects whose received values are written again later"};
+
+constinit NetStat StatReplApplyRejected{
+    "net.repl.apply_rejected", NetStatKind::Counter,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Received values the object did not take"};
+
+Result<void> TryRegisterNetReplicationStats() noexcept {
+    NetStat* const stats[] = {
+        &StatQuantizeClamped,        &StatQuantizeRejected,   &StatReplObjects,
+        &StatReplDirtyObjects,       &StatReplQuantized,      &StatReplUnchanged,
+        &StatReplMissedDirty,        &StatReplRecordsSent,    &StatReplOversize,
+        &StatReplSlotsAwaitingReuse, &StatReplCreated,        &StatReplDestroyed,
+        &StatReplCreateReplaced,     &StatReplDestroyUnknown, &StatReplEpochSkipped,
+        &StatReplApplyRetry,         &StatReplApplyRejected};
+    return NetStatRegistry::TryRegister(stats);
+}
+
+} // namespace rocks::net

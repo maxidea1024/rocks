@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHandSystem.h>
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
 #include <Plume/ParticleAllocationEstimate.h>
@@ -8,8 +10,6 @@
 #include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHandSystem.h"
 
 // PU5b3 이미터 tick 시험이다(Docs/Design/Plume/08-Simulation/08.16-Pu5bSimulationCore.ko.md 8.16.8·
 // 8.16.9절). 손으로 조립한 시스템(PlumeHandSystem.h — 시스템 스크립트가 User.SpawnCount·

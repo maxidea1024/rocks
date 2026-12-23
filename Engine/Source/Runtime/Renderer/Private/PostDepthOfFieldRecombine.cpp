@@ -13,11 +13,6 @@ namespace rocks::render {
 
 namespace {
 
-using depth_of_field::BilinearSampler;
-using depth_of_field::CreateTarget;
-using depth_of_field::GroupsOf;
-using depth_of_field::OpenPass;
-
 TraceScopeName DepthOfFieldRecombineClearPassName("Renderer.DepthOfFieldRecombineClear");
 TraceScopeName DepthOfFieldRecombinePassName("Renderer.DepthOfFieldRecombine");
 
@@ -49,9 +44,10 @@ Result<void> depth_of_field::OpenRecombine(Allocator& allocator, ShaderSet& shad
             continue;
         }
 
-        auto pass = OpenPass(allocator, shaders, DepthOfFieldRecombineComputeType, permutation,
-                             shader::ShaderParameterLayoutOf<DepthOfFieldRecombineParameters>(),
-                             RecombineBindingNames());
+        auto pass = depth_of_field::OpenPass(
+            allocator, shaders, DepthOfFieldRecombineComputeType, permutation,
+            shader::ShaderParameterLayoutOf<DepthOfFieldRecombineParameters>(),
+            RecombineBindingNames());
         if (!pass) {
             return Result<void>::Failure(pass.Error());
         }
@@ -125,8 +121,8 @@ AddDepthOfFieldRecombinePass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     }
 
     // 뒤에서 광선 축 bloom·가시화가 이 색에 그린다.
-    auto target = CreateTarget(graph, true, inputs.bufferSize, DepthOfFieldColorFormat,
-                               "SceneColorDepthOfField", true);
+    auto target = depth_of_field::CreateTarget(
+        graph, true, inputs.bufferSize, DepthOfFieldColorFormat, "SceneColorDepthOfField", true);
     auto* parameters = graph.AllocateParameters<DepthOfFieldRecombineParameters>();
     if (!target || parameters == nullptr) {
         return ResultType::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
@@ -148,7 +144,7 @@ AddDepthOfFieldRecombinePass(RenderGraph& graph, PipelineCache& cache, ShaderSet
     }
 
     const bool bokeh = plan.recombineBokeh && !inputs.luts.pixelToCoc.IsNull();
-    const SamplerOverride bilinear = BilinearSampler(graphics::AddressMode::Clamp);
+    const SamplerOverride bilinear = depth_of_field::BilinearSampler(graphics::AddressMode::Clamp);
     parameters->dofRecombineColor.texture =
         ReadsSetupFull(plan) ? inputs.setupFull : inputs.sceneColor;
     parameters->dofRecombineDepth.texture = inputs.sceneDepth;
@@ -173,7 +169,7 @@ AddDepthOfFieldRecombinePass(RenderGraph& graph, PipelineCache& cache, ShaderSet
         bokeh, plan.alpha)];
     if (auto added = AddComputeParametersPass(
             graph, cache, shaders, pass.entry, *pass.map, RecombineBindingNames(), parameters,
-            &constants, GroupsOf(plan.fullSize), DepthOfFieldRecombinePassName,
+            &constants, depth_of_field::GroupsOf(plan.fullSize), DepthOfFieldRecombinePassName,
             "depth of field recombine");
         !added) {
         return ResultType::Failure(added.Error());

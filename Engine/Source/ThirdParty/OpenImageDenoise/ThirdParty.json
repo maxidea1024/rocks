@@ -125,8 +125,8 @@
     "core/conv.cpp": "1de979ead5489bca2f28f361a605fb39dcce764f119f8bf6dfe2441e651ee6c3",
     "core/conv.h": "14390f777de012aa9c6160b840cf5a06cad8d48d99797f987b9ba5fb0dcabc18",
     "core/data.h": "7b6af90a5c15d782ff4e2815b25a713687cbf36a818f4af46619c2f72e0a34d3",
-    "core/device.cpp": "d521deb6f96d37024e511719c648f8f9b6b81ae20ae5d97b43d7b47123a35449",
-    "core/device.h": "e76f9fc0a998519c61d9eeeebce1237ae4982211020080c5a56999cb5c1e2981",
+    "core/device.cpp": "7d7547f3ad65ce731a56da6ed833f1a16001c063df06bfa67310662122c64430",
+    "core/device.h": "c81c82f8187fd8bec36785c867dbc2ed42fe06c395e4f2a4fae96956d9b38e70",
     "core/device_factory.h": "bc9134ba3862a0c15344fead820f4cb60f30130caf6995a0102ab1e9199579bd",
     "core/engine.cpp": "0899520326b9ecc1ea652a110c2173672bdd570ef3bd2731a2b8b2b6f931dd51",
     "core/engine.h": "f8d69700af0941fc74f226f0642367310f92e2ec1050a31954d04e2674ca2c6c",
@@ -370,12 +370,12 @@
     {
       "file": "core/device.cpp",
       "upstreamSha256": "bc364dc4d056e0685a233abcb9e10932db0b5ee6748dafd30a136ee1d384cef7",
-      "reason": "Add the parallel loop entry of the device and remove the RT filter, whose weights are not imported."
+      "reason": "Add the parallel loop entry of the device and remove the RT filter, whose weights are not imported. Create the per-thread error state on the first use, so that threads that never use OIDN allocate nothing."
     },
     {
       "file": "core/device.h",
       "upstreamSha256": "5520f89c41fa3ede24d8cade0b5e259f56b8befbcf68c5b1b128c733fa7ff984",
-      "reason": "Declare the parallel loop entry of the device and comment out the name of an unused parameter (unused-parameter warning)."
+      "reason": "Declare the parallel loop entry of the device and comment out the name of an unused parameter (unused-parameter warning). Replace the per-thread error state with a function that creates it on the first use."
     },
     {
       "file": "core/engine.cpp",

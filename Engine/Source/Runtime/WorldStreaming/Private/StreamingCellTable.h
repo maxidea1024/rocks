@@ -1,5 +1,7 @@
 #pragma once
 
+#include "StreamingCellCounts.h"
+
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -12,6 +14,7 @@
 #include <WorldStreaming/StreamingCellSelection.h>
 #include <WorldStreaming/StreamingCellSource.h>
 #include <WorldStreaming/StreamingCellState.h>
+#include <WorldStreaming/StreamingPerformance.h>
 #include <WorldStreaming/WorldStreamingStats.h>
 
 namespace rocks::detail {
@@ -58,11 +61,30 @@ public:
     void Adopt(World& world, const StreamingCellSelection& wanted, const AdoptBudget& budget,
                const bool& cancelled) noexcept;
 
-    // 준비 중이거나 준비한 셀을 모두 Unloaded로 되돌린다. 그런 셀이 있었으면 참이다.
+    // scope에 드는 바라는 셀을 모두 기다려 준비하고 편입한다(한도 없음). 옛 Level이 남은 셀이
+    // 있으면 World를 정리한다. World의 hook을 불러 바라는 셀이 달라졌을 수 있으면 참이다.
+    // cancelled의 뜻은 Adopt와 같다. canSettle이 거짓이면 정리하지 않고, 정리가 실패하면 거짓으로
+    // 바꾼다.
+    bool Block(World& world, const StreamingCellSelection& wanted, StreamingBlockScope scope,
+               bool& canSettle, const bool& cancelled) noexcept;
+
+    // 편입을 바라지만 아직 없는 셀 가운데 가장 나쁜 등급이다. 하나라도 기다려야 하면 blocks가
+    // 참이다. Failed인 셀은 기다려도 오지 않으므로 보지 않는다.
+    StreamingPerformanceRating Rate(const StreamingCellSelection& wanted,
+                                    const StreamingPerformanceLimits& limits) const noexcept;
+
+    // 준비 중이거나 준비한 셀을 모두 Unloaded로 되돌린다. 그런 셀이 있었으면 참이다. Failed인 셀도
+    // 되돌려 다음 판정이 다시 읽게 한다(놓은 것이 없으므로 돌려주는 값에는 들지 않는다).
     bool DropAllPrepared() noexcept;
 
     // 레벨 알림이다. 편입하는 셀의 Level을 적고, 밖에서 내린 셀 Level은 놓는다.
     void OnLevelChanged(World& world, ObjectHandle level, LevelChange change) noexcept;
+
+    StreamingCellCounts Counts() const noexcept;
+    // 앞 보고 뒤에 바뀐 셀 수를 Trace 계수에 더한다.
+    void ReportCounts() noexcept;
+    // 앞에 부른 뒤로 편입에 쓴 시간(실패한 편입 포함)이다. 부르면 0이 된다.
+    uint64 TakeAdoptNanoseconds() noexcept;
 
     StreamingCellState State(uint32 cell) const noexcept;
     ErrorCode Error(uint32 cell) const noexcept;
@@ -93,6 +115,9 @@ private:
 
     static LoadPriority PriorityOf(const StreamingCellDemand& demand) noexcept;
     void StartCell(uint32 cell, LoadPriority priority) noexcept;
+    // 준비 중인 cell의 결과를 받는다. 아직이면 거짓이다.
+    bool TakeCell(uint32 cell) noexcept;
+    void FinishCell(uint32 cell) noexcept;
     void Fail(uint32 cell, ErrorCode error, const char* step) noexcept;
     // cell의 준비를 거두거나 준비한 것을 놓는다.
     void DropPrepared(uint32 cell) noexcept;
@@ -109,6 +134,9 @@ private:
     Array<uint32> tracked_;
     Array<PreparedCell> prepared_;
     uint32 loading_ = 0;
+    // Trace 계수에 이미 더한 이 표의 셀 수다.
+    StreamingCellCounts reported_;
+    uint64 adoptNanoseconds_ = 0;
     // 편입하고 있는 셀이다.
     uint32 adopting_ = NoCell;
     // 앞 맵이 내린 셀 Level이 World에 남아 있을 수 있다.

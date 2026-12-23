@@ -314,6 +314,24 @@ public:
     // 통지 번호의 대상 ID다. index가 NotifyCount() 이상이면 Fatal이다.
     Guid NotifyTarget(uint32 index) const noexcept;
 
+    // Class lease의 복제 필드(FieldSchema::net) 수다(Docs/Design/GameNetworking 6.16절 — 상속 필드
+    // 포함). 복제 번호는 0부터 이 값 미만이고 기반 클래스의 필드가 앞, 자기 필드가 선언 순서로
+    // 뒤다(기반과 파생에서 같은 필드는 같은 번호다). Class가 아닌 lease는 0이다. 빈 lease는
+    // Fatal이다.
+    uint32 NetFieldCount() const noexcept;
+
+    // 필드 ID의 복제 번호다. 복제 필드가 아니면 NetFieldIndexNone이다. 빈 lease는 Fatal이다.
+    uint32 NetFieldIndex(Guid fieldId) const noexcept;
+
+    // 복제 번호의 스키마 위치(Schema().fields의 index)다. number가 NetFieldCount() 이상이면
+    // Fatal이다.
+    //
+    // 사용 예:
+    //   for (uint32 number = 0; number < lease.NetFieldCount(); ++number) {
+    //       const FieldSchema& field = lease.Schema().fields[lease.NetFieldAt(number)];
+    //   }
+    usize NetFieldAt(uint32 number) const noexcept;
+
     // Class·Struct lease에서 필드 ID의 스키마 위치다(필드 ID 정렬 색인의 이진 탐색 — 상속 필드도
     // 파생 스키마의 같은 ID로 찾는다). 없으면 NoField다(Enum lease는 필드가 없어 항상 NoField). 빈
     // lease는 Fatal이다.

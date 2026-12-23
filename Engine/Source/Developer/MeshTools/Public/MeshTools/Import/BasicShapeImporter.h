@@ -17,7 +17,7 @@
 namespace rocks {
 
 inline constexpr StringView BasicShapeImporterName = "basic_shape";
-inline constexpr uint32 BasicShapeImporterVersion = 1;
+inline constexpr uint32 BasicShapeImporterVersion = 2;
 // 원본 형식 이름과 버전이다.
 inline constexpr StringView BasicShapeSourceFormat = "rocks.basic-shape";
 inline constexpr uint32 BasicShapeSourceFormatVersion = 1;

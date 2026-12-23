@@ -142,6 +142,8 @@ struct ObjectStats {
     uint32 droppedNotifications = 0;
     // 회수 관찰 표지가 켜진 객체 수다(Docs/Design/ReclaimObserver.ko.md RO-D2).
     uint32 reclaimWatchedObjects = 0;
+    // 복제 필드의 변경을 알리는 객체 수다(ObjectRegistry::WatchNetDirty).
+    uint32 netWatchedObjects = 0;
     // GC 타입 표의 항목 수다(같은 C++ 저장 배치의 타입·revision은 한 항목 — Docs/Design/
     // TypeRevision.ko.md TR-D13).
     uint32 gcTypes = 0;

@@ -36,6 +36,9 @@ struct PlumeCompiledSystemData;
 // - warmupTickCount·warmupTickDelta: 활성할 때 미리 돌 tick 수(0 이상)와 간격(유한 — UE
 //   WarmupTickCount·WarmupTickDelta, 8.20.3절). 수 > 0이고 간격 > 1e-8이면 warmup한다. 어기면
 //   InvalidArgument. 자산 warmup.time → 수 변환은 넘기는 쪽 몫이다.
+// - tickGroup: 호스트 무리 번호(08.22-Pu5hWorldAndComponent.ko.md 8.22.2절 — 기본 0). 호스트는
+//   해석하지 않고 PlumeSimulationHost::TickGroup이 같은 번호 묶음만 돈다. World 연결은 Plume
+//   phase 번호를 넣는다.
 //
 // 사용 예:
 //   const PlumeEmitterSimSettings emitters[] = {PlumeEmitterSimSettings{}};
@@ -59,6 +62,7 @@ struct PlumeSystemSimSettings {
     Optional<float> fixedTick;
     int32 warmupTickCount = 0;
     float warmupTickDelta = 0.0f;
+    uint32 tickGroup = 0;
 };
 
 } // namespace rocks

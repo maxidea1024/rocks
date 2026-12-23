@@ -65,8 +65,11 @@ struct PrefabInstanceRecord {
     // 저장하는 값, Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2). 노드 Entity는
     // PrefabInstanceEntity(instanceGuid, entityFrame, e)다.
     Array<Guid> entityFrame;
-    // World 안 열쇠다(PrefabInstanceKey(Level의 레벨 인스턴스 Guid, instanceGuid) — PrefabWorld
-    // 안에서 하나, FindInstanceByGuid의 값).
+    // 구운 레벨 인스턴스 Guid다(SpawnPrefabParams::levelInstanceGuid의 사본 — 보통 빈 값,
+    // Docs/Design/WorldStreaming 3.8절 9).
+    Guid levelInstanceGuid;
+    // World 안 열쇠다(PrefabInstanceKey(levelInstanceGuid 또는 Level의 레벨 인스턴스 Guid,
+    // instanceGuid) — PrefabWorld 안에서 하나, FindInstanceByGuid의 값).
     Guid key;
     // 원형 에셋과 해석 키다.
     AssetId asset{};

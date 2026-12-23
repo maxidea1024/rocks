@@ -105,6 +105,7 @@ void CheckHeader(const LevelLightingData& data, const PublishBake& bake, uint32 
     CHECK(data.checksum == bake.result.checksum);
     CHECK(data.seed == bake.version);
     CHECK(data.levelFingerprint == bake.Value(700 + level));
+    CHECK(data.bakeFingerprint == bake.Value(750));
     CHECK(data.bakedBackend == LightBakeBackend::Cpu);
     CHECK(data.bakedQuality == bake.extracted.scene.settings.quality);
     CHECK(data.bakedSettings == LightBakeWorldSettingsFrom(bake.extracted.scene.settings));

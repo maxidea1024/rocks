@@ -1,15 +1,10 @@
 #pragma once
 
-#include <Base/Compiler.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 
-// D3D11·D3D12 스왑체인의 색 공간과 화면 조회다(Renderer 51.8.16절 PP5d2). Windows 전용이다. 다른
-// 플랫폼에서는 선언이 없다.
-#if ROCKS_PLATFORM_WINDOWS
-
-#include <Platform/Win64/ComRef.h>
-
+// D3D11·D3D12 스왑체인의 색 공간과 화면 조회다(Renderer 51.8.16절 PP5d2). Windows 빌드에만 정의가
+// 있다(Private/Win64).
 struct IDXGIFactory1;
 struct IDXGISwapChain1;
 
@@ -42,9 +37,8 @@ public:
     Result<SwapChainDisplay> Query(IDXGISwapChain1* swapChain) noexcept;
 
 private:
-    platform::windows::ComRef<IDXGIFactory1> factory_;
+    // 소유한다(Windows 헤더 없이 읽히도록 COM 참조 타입 대신 포인터다).
+    IDXGIFactory1* factory_ = nullptr;
 };
 
 } // namespace rocks::graphics::dxgi
-
-#endif

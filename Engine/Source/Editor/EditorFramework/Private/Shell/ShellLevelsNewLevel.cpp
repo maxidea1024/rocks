@@ -129,6 +129,10 @@ Result<void> ShellLevels::NewLevelDialog() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    if (IsCloseBlocked()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     String folder(allocator_);
     String name(allocator_);
     if (auto defaults = NewLevelDefaults(folder, name); !defaults) {

@@ -703,6 +703,34 @@ Result<void> CopyValueFields(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
+constexpr StringView CopiedTagKey = "Copied";
+
+// value가 사본 값인지를 태그로 적는다.
+Result<void> TagCopiedValue(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    const TestAsset* value = Pointer<TestAsset>(context.registry, context.object);
+    if (value == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return sink.Add(CopiedTagKey, value->value == duplicate_fields_state::CopiedValue ? "1" : "0");
+}
+
+// id의 색인 항목에 적힌 CopiedTagKey 값이다(없으면 빈 문자열).
+StringView CopiedTagOf(const AssetIndex& index, AssetId id) noexcept {
+    auto entry = index.FindById(id);
+    if (!entry) {
+        return StringView();
+    }
+
+    for (const PackageTag& tag : entry.Value()->tags) {
+        if (tag.key.View() == CopiedTagKey) {
+            return tag.value.View();
+        }
+    }
+
+    return StringView();
+}
+
 TEST(AssetDuplicate_ReplaceFieldsWritesCopyOnly) {
     using namespace duplicate_fields_state;
     AssetEnv env;
@@ -715,6 +743,7 @@ TEST(AssetDuplicate_ReplaceFieldsWritesCopyOnly) {
     REQUIRE(service.Initialize());
     AssetTypeHooks hooks;
     hooks.duplicate = &CopyValueFields;
+    hooks.tags = &TagCopiedValue;
     auto registration = scene.hooks.Register(IdOf<TestAsset>(), hooks);
     REQUIRE(registration);
     String out(env.allocator);
@@ -746,6 +775,8 @@ TEST(AssetDuplicate_ReplaceFieldsWritesCopyOnly) {
     TestAsset* copy = Representative(service.Packages(), result.id);
     REQUIRE(copy != nullptr);
     CHECK(copy->value == CopiedValue);
+    // 태그는 사본이 담는 값에서 나온다.
+    CHECK(CopiedTagOf(service.Index(), result.id) == "1");
     CHECK(Matches(env, scene, service.Index()));
 
     failWrite = true;

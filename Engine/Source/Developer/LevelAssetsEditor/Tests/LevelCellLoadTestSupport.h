@@ -120,6 +120,8 @@ struct CellSceneOptions {
     int32 loadingRange = 0;
     // 참이면 World가 WorldStreamingSubsystem도 갖는다.
     bool streaming = false;
+    // 참이면 에셋 없는 셀의 Actor가 맵 층 Night(꺼진 채 시작한다)에 든다.
+    bool nightLayer = false;
 };
 
 inline bool FrameFlag(void* context) noexcept {
@@ -172,6 +174,12 @@ struct CellLoadScene {
         }
 
         if (options.payload && !AddPayload(source, bare, CellPayload)) {
+            return false;
+        }
+
+        const uint64 night[] = {NightId};
+        if (options.nightLayer &&
+            (!AddMapLayer(source, NightId, 0) || !SetLayers(source, bare, night))) {
             return false;
         }
 

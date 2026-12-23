@@ -1,5 +1,6 @@
 #include "ExtractParallel.h"
 #include "ExtractState.h"
+#include "MakeStepCounter.h"
 #include "SkyMaterialRow.h"
 #include "SkyMaterials.h"
 #include "SkyMedium.h"
@@ -28,8 +29,6 @@ namespace {
 
 // cube texel 값의 상한이다(half float의 가장 큰 값 — UE의 scratch cube).
 constexpr float MaxTexel = 65504.0f;
-// IGN038 detail이다(1은 ExtractMaterials.cpp).
-constexpr uint64 CloudIgnoresOpaqueShadow = 2;
 // 표본열 seed의 몫이다: texel 안의 위치와 먼 표면의 반사광.
 constexpr uint32 JitterStream = 0;
 constexpr uint32 ReflectionStream = 1;
@@ -235,17 +234,21 @@ private:
 
     // 구름 기둥이 한 면의 것만 있으므로 면을 차례로 한다.
     Result<void> ComputeFaces(Array<LinearColor>& faces, ignis::BakeBackend* backend) noexcept {
+        ProgressScope progress(bake_texture::BakeCubeFaces);
         for (uint32 face = 0; face < bake_texture::BakeCubeFaces; ++face) {
+            progress.EnterStep();
             if (auto begun = medium_.BeginFace(face, backend != nullptr);
                 !begun || HasError(state_)) {
                 return begun;
             }
 
             materials_.SetView(medium_.Air().Camera(), medium_.Air());
+            ProgressCounter counter = MakeStepCounter(progress, resolution_);
             auto computed = RunExtractTasks(state_, resolution_, [&](usize y) noexcept {
                 const usize row = static_cast<usize>(face) * resolution_ + y;
                 const Span<LinearColor> texels(faces.Data() + row * resolution_, resolution_);
                 rowErrors_[y] = ComputeRow(static_cast<uint32>(row), texels, backend);
+                counter.Add();
                 return rowErrors_[y];
             });
             if (!computed) {

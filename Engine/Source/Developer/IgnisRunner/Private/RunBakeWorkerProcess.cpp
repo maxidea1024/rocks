@@ -31,6 +31,7 @@ ProgressOutcome OutcomeOf(BakeWorkerExit exit) noexcept {
         return ProgressOutcome::Cancelled;
     case BakeWorkerExit::BadInput:
     case BakeWorkerExit::Failed:
+    case BakeWorkerExit::Unsupported:
         break;
     }
 

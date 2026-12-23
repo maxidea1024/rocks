@@ -290,6 +290,8 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
     // callback이 owner를 파괴 요청했으면 통지는 Success로 아무도 부르지 않는다).
     if (written && notify && !unchanged) {
         (void)registry.NotifyChecked(access, handle, fieldId_, NotifyIndexNone);
+    } else if (written && !notify && actual->value.kind != ValueKind::ObjectReference) {
+        registry.MarkNetWritten(handle, fieldId_);
     }
 
     return written;

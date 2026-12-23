@@ -12,11 +12,6 @@ namespace extract_sky_media {
 
 namespace {
 
-// IGN037 detail이다.
-constexpr uint64 AtmosphereMedium = 1;
-constexpr uint64 FogMedium = 2;
-constexpr uint64 CloudMedium = 3;
-
 // 키가 가장 작은 것이다. 비었으면 null이다. 나머지마다 IGN037을 낸다(렌더러는 등록 순서로 고르지만
 // 그 순서는 결정적이지 않다 — 결정 IGD35와 같은 규칙).
 template <typename Record>

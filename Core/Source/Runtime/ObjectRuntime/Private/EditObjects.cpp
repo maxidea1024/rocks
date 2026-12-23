@@ -652,12 +652,13 @@ void ApplyFields(ObjectRegistry& registry, const ObjectAccessContext& access, Ob
                    StringView(ErrorCodeName(failed)));
     }
 
-    if (!notify) {
-        return;
-    }
-
     for (const Guid& field : fields) {
-        (void)registry.NotifyIfTarget(access, object, field);
+        // 통지하지 않는 되쓰기도 값은 바뀌었으므로 복제 표시는 세운다.
+        if (notify) {
+            (void)registry.NotifyIfTarget(access, object, field);
+        } else {
+            (void)registry.MarkNetDirty(access, object, field);
+        }
     }
 }
 

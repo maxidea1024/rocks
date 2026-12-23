@@ -30,10 +30,9 @@
 // −User.SpawnCount)를 더한다. PU5b2 묶음 시험과 PU5b3 이미터·호스트 시험이 함께 쓴다.
 namespace rocks::plume_hand_test {
 
-inline Allocator& TestAllocator() noexcept {
-    static SystemAllocator allocator;
-    return allocator;
-}
+// 손 조립 시험이 함께 쓰는 allocator다(모듈 소스 하나 — 헤더 static은 공유 라이브러리마다 따로
+// 생긴다).
+ROCKS_PLUMETESTFIXTURES_API Allocator& TestAllocator() noexcept;
 
 inline void Need(bool condition, const char* message) noexcept {
     if (!condition) {
@@ -536,6 +535,10 @@ inline void AddEmitter(PlumeCompiledSystemData& data, StringView name, bool enab
     emitter.Value()->executionState = stateColumn;
     if (enabled) {
         FillParticles(*emitter.Value(), options);
+        // 실행 순서는 켜진 이미터의 순열이다(묶음 Initialize 계약 — 08.21.4절). slot 차례로 둔다.
+        Need(static_cast<bool>(
+                 data.emitterOrder.TryPushBack(static_cast<int32>(data.emitters.Size() - 1))),
+             "emitter order failed");
     }
 }
 

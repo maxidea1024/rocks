@@ -15,6 +15,15 @@ StreamingCellTarget LowerOf(StreamingCellTarget left, StreamingCellTarget right)
     return left < right ? left : right;
 }
 
+// 소스의 위치와 무관하게 바라는 셀이다.
+StreamingCellDemand AlwaysWanted(StreamingCellTarget target) noexcept {
+    StreamingCellDemand demand;
+    demand.target = target;
+    demand.sourcePriority = StreamingSourcePriority::Normal;
+    demand.spatialOrder = 0.0;
+    return demand;
+}
+
 // 셀 정렬에 쓰는 소스의 앞쪽이다. 속도가 있으면 움직이는 쪽으로 기운다.
 Vec3d SortAxis(const StreamingSource& source, const StreamingVolume& volume) noexcept {
     if (source.velocity == Vec3d{}) {
@@ -48,6 +57,21 @@ double SpatialOrder(const StreamingVolume& volume, const Vec3d& axis,
     return distance * math::Clamp(cosine * 0.5 + 0.5, 0.0, 1.0);
 }
 
+// 범위의 가운데에서 셀 내용까지의 거리를 반지름으로 나눈 값이다.
+double DistanceRatio(const StreamingVolume& volume, const Box<double>& bounds) noexcept {
+    auto closest = TryClosestPoint(bounds, volume.center);
+    if (!closest) {
+        return NoStreamingRatio;
+    }
+
+    Vec3d toSource = volume.center - closest.Value();
+    if (volume.ignoresHeight) {
+        toSource.z = 0.0;
+    }
+
+    return math::Sqrt(toSource.LengthSquared()) / volume.radius;
+}
+
 } // namespace
 
 StreamingCellSelection::StreamingCellSelection(Allocator& allocator) noexcept
@@ -76,6 +100,30 @@ Result<void> StreamingCellSelection::Select(const StreamingCellIndex& index,
     return selected;
 }
 
+Result<void>
+StreamingCellSelection::SelectAll(const StreamingCellIndex& index,
+                                  Span<const StreamingCellTarget> layerTargets) noexcept {
+    Clear();
+    if (layerTargets.Size() != index.Cells().Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto selected = demands_.TryResize(layerTargets.Size());
+    if (selected) {
+        for (usize cell = 0; cell < layerTargets.Size(); ++cell) {
+            demands_[cell] = AlwaysWanted(layerTargets[cell]);
+        }
+
+        selected = SortOrder(index);
+    }
+
+    if (!selected) {
+        Clear();
+    }
+
+    return selected;
+}
+
 Result<void> StreamingCellSelection::Run(const StreamingCellIndex& index,
                                          Span<const StreamingSource> sources,
                                          Span<const StreamingCellTarget> layerTargets) noexcept {
@@ -84,7 +132,7 @@ Result<void> StreamingCellSelection::Run(const StreamingCellIndex& index,
     }
 
     for (const uint32 cell : index.NonSpatialCells()) {
-        demands_[cell] = {layerTargets[cell], StreamingSourcePriority::Normal, 0.0};
+        demands_[cell] = AlwaysWanted(layerTargets[cell]);
     }
 
     for (const StreamingSource& source : sources) {
@@ -127,6 +175,13 @@ StreamingCellSelection::AddSource(const StreamingCellIndex& index, const Streami
                 StreamingCellDemand& demand = demands_[cell];
                 if (demand.target < target) {
                     demand.target = target;
+                }
+
+                const double ratio =
+                    DistanceRatio(volume.Value(), index.Cells()[cell].contentBounds);
+                demand.ratio = math::Min(demand.ratio, ratio);
+                if (source.blockOnSlowLoading) {
+                    demand.blockingRatio = math::Min(demand.blockingRatio, ratio);
                 }
 
                 demand.sourcePriority = math::Min(demand.sourcePriority, source.priority);

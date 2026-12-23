@@ -1,7 +1,11 @@
 #include "StreamingCellTable.h"
+#include "WorldStreamingTrace.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Platform/Clock.h>
+#include <TraceCapture/TraceCpuScope.h>
+#include <TraceCapture/TraceMark.h>
 #include <World/Streaming/StreamingSourcePriority.h>
 
 namespace rocks::detail {
@@ -48,6 +52,7 @@ void StreamingCellTable::Abandon() noexcept {
     infos_ = {};
     loading_ = 0;
     source_ = nullptr;
+    ReportCounts();
 }
 
 void StreamingCellTable::Stop(World& world) noexcept {
@@ -94,6 +99,7 @@ void StreamingCellTable::StartCell(uint32 cell, LoadPriority priority) noexcept 
     cells_[cell].state = StreamingCellState::Loading;
     ++loading_;
     ++stats_.startedPrepares;
+    ROCKS_TRACE_MARK("Streaming cell {} starts loading", infos_[cell].name.View());
 }
 
 void StreamingCellTable::DropPrepared(uint32 cell) noexcept {
@@ -124,6 +130,9 @@ bool StreamingCellTable::DropAllPrepared() noexcept {
             // 끝난 결과를 공급자가 아직 쥐고 있을 수 있어 준비 중인 셀도 센다.
             DropPrepared(cell);
             dropped = true;
+        } else if (cells_[cell].state == StreamingCellState::Failed) {
+            cells_[cell].state = StreamingCellState::Unloaded;
+            cells_[cell].error = ErrorCode::None;
         }
     }
 
@@ -137,6 +146,7 @@ void StreamingCellTable::RemoveLevel(World& world, uint32 cell) noexcept {
     cells_[cell].leaving = level;
     cells_[cell].state = StreamingCellState::Unloaded;
     ++stats_.deactivatedCells;
+    ROCKS_TRACE_MARK("Streaming cell {} is removed", infos_[cell].name.View());
     if (auto destroyed = world.DestroyLevel(level); !destroyed) {
         Log::Error(LogStreamingCells, "Streaming cell {Cell} could not be removed: {Error}",
                    infos_[cell].name.View(), ErrorCodeName(destroyed.Error()));
@@ -203,32 +213,36 @@ void StreamingCellTable::Collect() noexcept {
     }
 
     for (const uint32 cell : tracked_) {
-        if (cells_[cell].state != StreamingCellState::Loading) {
-            continue;
+        if (cells_[cell].state == StreamingCellState::Loading) {
+            (void)TakeCell(cell);
         }
-
-        auto result = Result<PreparedLevel>::Failure(ErrorCode::NotReady);
-        if (!source_->TakePrepared(cell, result)) {
-            continue;
-        }
-
-        --loading_;
-        if (result && result.Value().StreamingCell() != static_cast<int32>(cell)) {
-            result = Result<PreparedLevel>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (!result) {
-            Fail(cell, result.Error(), "loaded");
-            continue;
-        }
-
-        if (auto kept = prepared_.TryEmplaceBack(cell, Move(result.Value())); !kept) {
-            Fail(cell, kept.Error(), "loaded");
-            continue;
-        }
-
-        cells_[cell].state = StreamingCellState::Loaded;
     }
+}
+
+bool StreamingCellTable::TakeCell(uint32 cell) noexcept {
+    auto result = Result<PreparedLevel>::Failure(ErrorCode::NotReady);
+    if (!source_->TakePrepared(cell, result)) {
+        return false;
+    }
+
+    --loading_;
+    if (result && result.Value().StreamingCell() != static_cast<int32>(cell)) {
+        result = Result<PreparedLevel>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!result) {
+        Fail(cell, result.Error(), "loaded");
+        return true;
+    }
+
+    if (auto kept = prepared_.TryEmplaceBack(cell, Move(result.Value())); !kept) {
+        Fail(cell, kept.Error(), "loaded");
+        return true;
+    }
+
+    cells_[cell].state = StreamingCellState::Loaded;
+    ROCKS_TRACE_MARK("Streaming cell {} is loaded", infos_[cell].name.View());
+    return true;
 }
 
 bool StreamingCellTable::WaitsForOldLevel(World& world, uint32 cell) noexcept {
@@ -281,10 +295,13 @@ void StreamingCellTable::AdoptCell(World& world, uint32 cell) noexcept {
         ++index;
     }
 
+    ROCKS_TRACE_CPU_SCOPE("WorldStreaming.AdoptCell");
     PreparedLevel prepared = Move(prepared_[index].level);
     (void)prepared_.TryRemoveAt(index);
     adopting_ = cell;
+    const uint64 started = platform::MonotonicNanoseconds();
     auto adopted = AdoptPreparedLevel(world, Move(prepared));
+    adoptNanoseconds_ += platform::MonotonicNanoseconds() - started;
     adopting_ = NoCell;
     if (!adopted) {
         if (!cells_[cell].level.IsNull()) {
@@ -296,6 +313,7 @@ void StreamingCellTable::AdoptCell(World& world, uint32 cell) noexcept {
     }
 
     ++stats_.activatedCells;
+    ROCKS_TRACE_MARK("Streaming cell {} is activated", infos_[cell].name.View());
 }
 
 void StreamingCellTable::Adopt(World& world, const StreamingCellSelection& wanted,
@@ -326,6 +344,110 @@ void StreamingCellTable::Adopt(World& world, const StreamingCellSelection& wante
     }
 }
 
+void StreamingCellTable::FinishCell(uint32 cell) noexcept {
+    if (auto finished = source_->FinishPrepare(cell); !finished) {
+        // 준비는 걸린 채 다음 프레임에 이어진다.
+        Log::Error(LogStreamingCells, "Streaming cell {Cell} could not be waited for: {Error}",
+                   infos_[cell].name.View(), ErrorCodeName(finished.Error()));
+        return;
+    }
+
+    if (!TakeCell(cell)) {
+        source_->CancelPrepare(cell);
+        --loading_;
+        Fail(cell, ErrorCode::NotReady, "loaded");
+    }
+}
+
+bool StreamingCellTable::Block(World& world, const StreamingCellSelection& wanted,
+                               StreamingBlockScope scope, bool& canSettle,
+                               const bool& cancelled) noexcept {
+    const auto waits = [this, scope](uint32 cell) noexcept {
+        return scope == StreamingBlockScope::AllCells || infos_[cell].blockOnSlowStreaming;
+    };
+    // 읽기가 겹치게 모두 건 다음 차례로 끝낸다.
+    for (const uint32 cell : wanted.Order()) {
+        if (!waits(cell)) {
+            continue;
+        }
+
+        if (cells_[cell].state == StreamingCellState::Unloaded) {
+            StartCell(cell, LoadPriority::Critical);
+        } else if (cells_[cell].state == StreamingCellState::Loading) {
+            source_->SetPreparePriority(cell, LoadPriority::Critical);
+        }
+    }
+
+    bool settle = false;
+    for (const uint32 cell : wanted.Order()) {
+        if (!waits(cell)) {
+            continue;
+        }
+
+        if (cells_[cell].state == StreamingCellState::Loading) {
+            FinishCell(cell);
+        }
+
+        settle = settle || (cells_[cell].state == StreamingCellState::Loaded &&
+                            wanted.Demands()[cell].target == StreamingCellTarget::Activated &&
+                            WaitsForOldLevel(world, cell));
+    }
+
+    settle = settle && canSettle;
+    if (settle) {
+        // World Tick 밖이라 옛 Level이 저절로 정리되지 않는다. 한 번 실패하면 이번 기다리기에서는
+        // 다시 하지 않고, 남은 셀은 다음 프레임에 들어온다.
+        if (auto settled = world.Settle(); !settled) {
+            canSettle = false;
+            settle = false;
+            Log::Error(LogStreamingCells,
+                       "Streaming cells wait for the next frame because {World} could not clean "
+                       "up their old levels: {Error}",
+                       world.Name(), ErrorCodeName(settled.Error()));
+        }
+    }
+
+    bool changed = settle;
+    for (const uint32 cell : wanted.Order()) {
+        if (cancelled || wanted.Demands()[cell].target != StreamingCellTarget::Activated) {
+            break;
+        }
+
+        if (waits(cell) && cells_[cell].state == StreamingCellState::Loaded &&
+            !WaitsForOldLevel(world, cell)) {
+            AdoptCell(world, cell);
+            changed = true;
+        }
+    }
+
+    return changed;
+}
+
+StreamingPerformanceRating
+StreamingCellTable::Rate(const StreamingCellSelection& wanted,
+                         const StreamingPerformanceLimits& limits) const noexcept {
+    StreamingPerformanceRating worst;
+    for (const uint32 cell : wanted.Order()) {
+        const StreamingCellDemand& demand = wanted.Demands()[cell];
+        if (demand.target != StreamingCellTarget::Activated) {
+            break;
+        }
+
+        if (cells_[cell].state == StreamingCellState::Activated ||
+            cells_[cell].state == StreamingCellState::Failed) {
+            continue;
+        }
+
+        const StreamingPerformanceRating rating = RateStreamingCell(infos_[cell], demand, limits);
+        worst.blocks = worst.blocks || rating.blocks;
+        if (worst.performance < rating.performance) {
+            worst.performance = rating.performance;
+        }
+    }
+
+    return worst;
+}
+
 void StreamingCellTable::OnLevelChanged(World& world, ObjectHandle level,
                                         LevelChange change) noexcept {
     const auto streamed = world.GetLevelStreamingCell(level);
@@ -349,6 +471,31 @@ void StreamingCellTable::OnLevelChanged(World& world, ObjectHandle level,
         cell.state = StreamingCellState::Unloaded;
         ++stats_.deactivatedCells;
     }
+}
+
+StreamingCellCounts StreamingCellTable::Counts() const noexcept {
+    StreamingCellCounts counts;
+    for (const uint32 cell : tracked_) {
+        const StreamingCellState state = cells_[cell].state;
+        counts.loading += state == StreamingCellState::Loading ? 1u : 0u;
+        counts.loaded += state == StreamingCellState::Loaded ? 1u : 0u;
+        counts.activated += state == StreamingCellState::Activated ? 1u : 0u;
+        counts.failed += state == StreamingCellState::Failed ? 1u : 0u;
+    }
+
+    return counts;
+}
+
+void StreamingCellTable::ReportCounts() noexcept {
+    const StreamingCellCounts counts = Counts();
+    TraceStreamingCellCounts(reported_, counts);
+    reported_ = counts;
+}
+
+uint64 StreamingCellTable::TakeAdoptNanoseconds() noexcept {
+    const uint64 spent = adoptNanoseconds_;
+    adoptNanoseconds_ = 0;
+    return spent;
 }
 
 StreamingCellState StreamingCellTable::State(uint32 cell) const noexcept {

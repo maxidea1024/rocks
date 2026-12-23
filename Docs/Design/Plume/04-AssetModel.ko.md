@@ -207,7 +207,7 @@ PU3은 둘로 나눈다. PU3a는 이 장의 자산 클래스와 저장 형식이
 
 `PlumeSystem.compiled` bulk는 `PlumeCompiledFormat`이 읽고 쓴다. 이 단계는 틀만 정하고 각 구역 내용은 PU4(CPU)·PU9(GPU)가 채운다.
 - 머리: magic `PLMC`(4 byte), `formatVersion: uint32`(PU3a 1, 구역 내용을 정한 PU4e3부터 2 — 바뀌면 TestContent 재쿠킹), 구역 수 `uint32`, 그다음 구역 표(구역마다 `kind: uint32`·`offset: uint64`·`size: uint64`), 그다음 구역 본문(각 8 byte 정렬). 모두 little-endian.
-- 구역 종류(4.6절 표와 같은 순서): `SystemScripts = 1`·`EmitterScripts`·`ParticleLayouts`·`SystemLayout`·`ParameterLayouts`·`PortBindings`·`LiveConstants`·`RendererBindings`·`Stats`.
+- 구역 종류(4.6절 표와 같은 순서): `SystemScripts = 1`·`EmitterScripts`·`ParticleLayouts`·`SystemLayout`·`ParameterLayouts`·`PortBindings`·`LiveConstants`·`RendererBindings`·`Stats`(9), PU5g3(형식 6)의 `EventGenerators` 10·`EventHandlers` 11·`EmitterOrder` 12(08.21.4절 — `PlumeCompiledSectionCount` 12).
 - 머리 마지막 `uint32`는 예약 칸이고 0이다.
 - 읽기 검사: 머리 크기 부족·magic 다름·예약 칸이 0 아님·구역 표가 파일 밖·구역이 파일 밖이거나 겹침·크기 0 구역(빈 구역은 표에 넣지 않는다)·같은 종류 둘 → `CorruptData`, 버전 다름 → `Unsupported`(SoundGraph 프로그램 형식과 같은 관례), 모르는 종류 → `CorruptData`. 오류는 원인 칸을 담은 Error 로그(쿠킹 결과를 읽지 못하면 시스템은 활성되지 않는다 — 조용한 대체 없음).
 - 쓰기: 구역을 종류 순으로 쓰고 빈 구역은 표에 넣지 않는다. 모르는 종류·같은 종류 둘은 Error 로그와 `InvalidArgument`다. `PlumeCompiledSections::Get`은 알려진 종류만 받는다(assert). 같은 입력은 같은 byte다(쿠킹 결정성).

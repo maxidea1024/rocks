@@ -40,10 +40,6 @@ bool Near(double actual, double expected, double tolerance = 1.0e-6) noexcept {
 
 } // namespace
 
-} // namespace post_convolution_bloom_tests_file
-
-using namespace post_convolution_bloom_tests_file;
-
 TEST(Renderer_ConvolutionBloomEnabledNeedsMethodAndIntensities) {
     render::PostSettings settings = Convolution();
     CHECK(render::ConvolutionBloomEnabled(settings));
@@ -258,3 +254,5 @@ TEST(Renderer_ViewValidatesAndCopiesBloomSettings) {
     bad.post.bloomMethod = static_cast<render::BloomMethod>(9);
     CHECK(!render::MakeRenderView(bad));
 }
+
+} // namespace post_convolution_bloom_tests_file

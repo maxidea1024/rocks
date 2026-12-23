@@ -13,7 +13,8 @@ namespace rocks::level_detail {
 // 저장할 스트리밍 정보다.
 struct LevelStreamingDraft {
     explicit LevelStreamingDraft(Allocator& allocator) noexcept
-        : descriptors(allocator), layers(allocator) {
+        : descriptors(allocator), layers(allocator), embeddedLevels(allocator),
+          standaloneLevels(allocator) {
     }
 
     // WorldSettings::streaming.enabled다(LevelAsset::streaming).
@@ -22,6 +23,10 @@ struct LevelStreamingDraft {
     Array<StreamingActorDescriptor> descriptors;
     // 맵 설정과 Actor가 가리키는 층 에셋 id다((high, low) 순·중복 없음).
     Array<AssetId> layers;
+    // 굽는 레벨 인스턴스 행이다(entity 순).
+    Array<LevelInstanceRow> embeddedLevels;
+    // 따로 읽는 레벨 인스턴스 행이다(StandaloneLevelRowLess 순).
+    Array<LevelInstanceRow> standaloneLevels;
 };
 
 // level(편집 World의 안전 지점 — 배치 동기화와 저장 검증을 지난 뒤)의 스트리밍 정보를 out에

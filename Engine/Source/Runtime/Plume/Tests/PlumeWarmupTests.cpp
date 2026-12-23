@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHostTimeSupport.h>
+
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
@@ -9,8 +11,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHostTimeSupport.h"
 
 // PU5f2 warmup 시험이다(Docs/Design/Plume/08-Simulation/08.20-Pu5fTimeAndDeterminism.ko.md
 // 8.20.3·8.20.5절). 활성 뒤 나이 0·tick 수 0·입자 = 같은 수 전진 결과(bit), AddInstance 처음 값,

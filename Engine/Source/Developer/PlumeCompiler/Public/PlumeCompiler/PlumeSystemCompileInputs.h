@@ -18,9 +18,9 @@
 
 // 자산에서 만든 시스템 합성 입력이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e2d, BuildPlumeSystemCompileRequest가 채운다). 요청이 가리키는
-// 배열(이미터 원소·이름 글·User 선언·static 값·즉시 상수 이름·값 byte)과 자산 객체 Borrow(시스템·
-// 이미터·이미터 버전·단계 스크립트)를 함께 갖는다. Borrow를 쥔 동안 자산 객체는 살아 있고 Registry
-// GC는 기다린다.
+// 배열(이미터 원소·이름 글·처리기·User 선언·static 값·즉시 상수 이름·값 byte)과 자산 객체
+// Borrow(시스템·이미터·이미터 버전·단계 스크립트)를 함께 갖는다. Borrow를 쥔 동안 자산 객체는
+// 살아 있고 Registry GC는 기다린다.
 //
 // 사용 예:
 //   PlumeSystemCompileInputs inputs(registry);
@@ -31,7 +31,8 @@
 //
 // 수명: 옮길 수 있고 복사할 수 없다(옮겨도 요청의 가리킴은 그대로다). 자산 Registry보다 먼저
 // 없앤다. Registry의 소유 스레드 전용이다. 요청은 자산 필드(시스템·이미터 버전 그래프, 보존 속성
-// 목록)를 직접 가리키고 Borrow는 GC만 막으므로, 입력이 살아 있는 동안 그 자산을 고치지 않는다.
+// 목록·emitterDependencies)를 직접 가리키고 Borrow는 GC만 막으므로, 입력이 살아 있는 동안 그 자산을
+// 고치지 않는다.
 namespace rocks {
 
 struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
@@ -53,6 +54,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     Guid updateOutput;
     Array<PlumeSystemCompileEmitter> emitters;
     Array<String> emitterNames;
+    // 이미터마다 처리기 요청이다(emitters[i].eventHandlers가 가리킨다 — 08.21.2절).
+    Array<Array<PlumeSystemCompileEventHandler>> eventHandlers;
     Array<PlumeUserParameterDecl> userParameters;
     Array<PlumeStaticValue> staticValues;
     Array<PlumeCompileConstant> rapidIterationValues;

@@ -158,6 +158,11 @@ public:
         return *manager_;
     }
 
+    // 이 Subsystem을 쥔 Engine이다(EngineBlockingSection을 여는 쪽이 쓴다). Initialize 뒤에 부른다.
+    Engine& OwnerEngine() const noexcept {
+        return *engine_;
+    }
+
     // 결정된 쿠킹 루트와 실행 프로파일이다(초기화 뒤).
     StringView CookedRoot() const noexcept {
         return cookedRoot_.View();

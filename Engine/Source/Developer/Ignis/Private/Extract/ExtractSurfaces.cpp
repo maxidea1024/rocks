@@ -12,6 +12,7 @@
 #include "ExtractSurfaceKeys.h"
 #include "ExtractSurfaceNuggets.h"
 #include "ExtractSurfaceTextures.h"
+#include "MakeStepCounter.h"
 
 #include <AssetNugget/NuggetCache.h>
 #include <Core/Algorithms.h>
@@ -425,6 +426,7 @@ private:
                           : planner.Place(combos_[jobs_[index].combo].sources.View()));
         }
 
+        ProgressScope progress(static_cast<double>(jobs_.Size()));
         for (usize first = 0; first < jobs_.Size();) {
             usize last = first;
             while (last < jobs_.Size() && batches[last] == batches[first]) {
@@ -432,6 +434,7 @@ private:
             }
 
             const Span<const SurfaceJob> jobs = jobs_.View().Slice(first, last - first);
+            progress.EnterStep(static_cast<double>(jobs.Size()));
             if (auto loaded = LoadTextures(jobs); !loaded) {
                 return loaded;
             }
@@ -522,6 +525,7 @@ private:
 
     // 텍스처 묶음 하나의 표면을 작업 자료 상한 안에서 이어 평가한다.
     Result<void> EvaluateTextureBatch(Span<const SurfaceJob> jobs) noexcept {
+        ProgressScope progress(static_cast<double>(jobs.Size()));
         for (usize first = 0; first < jobs.Size();) {
             uint64 bytes = 0;
             usize last = first;
@@ -535,6 +539,7 @@ private:
                 bytes += added;
             }
 
+            progress.EnterStep(static_cast<double>(last - first));
             if (auto evaluated = EvaluateGroup(jobs.Slice(first, last - first)); !evaluated) {
                 return evaluated;
             }
@@ -709,6 +714,9 @@ private:
             }
         }
 
+        ProgressScope progress(1.0);
+        progress.EnterStep();
+        ProgressCounter counter = MakeStepCounter(progress, tasks.Size());
         auto evaluated = RunExtractTasks(state_, tasks.Size(), [&](usize index) noexcept {
             EvaluateTask& task = tasks[index];
             auto failure = bake_surface::EvaluateBakeSurfaceBatches(
@@ -720,6 +728,7 @@ private:
 
             // 평가 실패는 오류로 돌려주지 않는다(남은 작업이 돌지 않으면 고르는 실패가 달라진다).
             task.failure = Move(failure.Value());
+            counter.Add();
             return ErrorCode::None;
         });
         if (!evaluated) {

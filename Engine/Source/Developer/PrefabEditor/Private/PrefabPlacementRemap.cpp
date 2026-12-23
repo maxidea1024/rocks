@@ -9,6 +9,7 @@
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
+#include <World/LevelTransform.h>
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabPlacementEntities.h"
 
@@ -172,9 +173,12 @@ struct RemapWalk {
 // 걷기 일 하나(item)의 PrefabAsset을 읽어 그 층의 주소 Entity를 더하고 자식 일을 쌓는다(variant면
 // 기준을 같은 접두로, 아니면 본문 Object 노드와 nested마다 접두 + [N]). 원형이 없으면 Warning 뒤
 // 성공(더하지 않는다). 배치 prefab 자신(뿌리 일)의 조회 오류는 실패이고, 기준·중첩 가지의 조회
-// 오류는 그 가지만 Warning 뒤 건너뛴다(15.27절 — 해석의 PrefabMissingNested와 같은 범위).
+// 오류는 그 가지만 Warning 뒤 건너뛴다(15.27절 — 해석의 PrefabMissingNested와 같은 범위). 사본 안
+// 묶음 prefab 층이면 더하지 않고 recorded를 참으로 준다 — 기록은 자기 임시 Registry를 열므로 부르는
+// 쪽이 여기서 연 scope 밖에서 더한다.
 Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem& item,
-                           RemapWalk& walk) noexcept {
+                           RemapWalk& walk, bool& recorded) noexcept {
+    recorded = false;
     const PrefabPlacement& placement = walk.placement;
     const AssetId prefab = item.prefab;
     const bool root = item.depth == 0 && item.baseDepth == 0;
@@ -264,6 +268,9 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 원형은 assets의 Registry에 있다. 다시 매기는 본문의 임시 Registry scope 안에서 불러도(레벨
+    // 굽기) 그 문맥으로 읽는다.
+    ObjectAccessScope scope(*assets->access);
     auto asset = assets->registry->Resolve<PrefabAsset>(*assets->access, found.Value());
     if (!asset) {
         if (!root) {
@@ -307,7 +314,8 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
 
     // 사본 안 묶음 prefab 층은 기록이 덮는다(그 아래로 걷지 않는다).
     if (copiedLayer) {
-        return walk.AddRecord(prefab, prefix);
+        recorded = true;
+        return Result<void>::Success();
     }
 
     for (const PrefabNodeInfo& info : read.nodeInfo) {
@@ -406,8 +414,15 @@ Result<void> AddExpandedEntities(const EntityRemapAssets* assets, AssetDuplicate
             continue;
         }
 
-        if (auto stepped = AddPrefabStep(assets, item, walk); !stepped) {
+        bool recorded = false;
+        if (auto stepped = AddPrefabStep(assets, item, walk, recorded); !stepped) {
             return stepped;
+        }
+
+        if (recorded) {
+            if (auto added = walk.AddRecord(item.prefab, item.prefix.View()); !added) {
+                return added;
+            }
         }
     }
 
@@ -474,6 +489,8 @@ Result<const EntityRemapAssets*> MakePlacementPrefabs(Allocator& allocator,
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 닫힘도 원형을 읽는다(AddPrefabStep과 같은 문맥).
+    ObjectAccessScope scope(*assets->access);
     if (auto collected = prefab_editor_detail::CollectPrefabCopyAssets(
             allocator, *assets->registry, *assets->access, roots.View(), out.closure);
         !collected) {
@@ -693,7 +710,41 @@ Result<usize> ReissueTexts(Allocator& scratch, InstancedStruct<>& element, Asset
     return RewritePrefabOverrideTextIds(scratch, placement->overrides, owner, chosen);
 }
 
-constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply, &ReissueTexts};
+// 레벨 인스턴스 굽기다(Docs/Design/WorldStreaming 3.8절 9): instanceGuid와 파생 틀은 그대로 두어
+// spawn이 별도 Level로 편입했을 때와 같은 펼친 값을 내게 하고, 레벨 인스턴스 Guid를 적는다.
+Result<void> Embed(Allocator& scratch, InstancedStruct<>& element, const EntityRemapEmbed& embed,
+                   Span<const EntityRemap> table) noexcept {
+    PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 이미 구운 배치는 저장 레벨에 없다(쿠커만 적는다).
+    if (placement->levelInstanceGuid != Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
+            scratch, placement->overrides, table);
+        !remapped) {
+        return remapped;
+    }
+
+    placement->levelInstanceGuid = embed.levelInstance;
+    placement->transform = ApplyLevelTransformTo(embed.levelTransform, placement->transform,
+                                                 LevelTransformParts::All());
+    return Result<void>::Success();
+}
+
+// 구운 배치의 레벨 인스턴스다.
+Result<Guid> EmbeddedIn(const InstancedStruct<>& element) noexcept {
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    return placement != nullptr ? Result<Guid>::Success(placement->levelInstanceGuid)
+                                : Result<Guid>::Failure(ErrorCode::TypeMismatch);
+}
+
+constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance,     &Derive, &Apply,
+                                                      &ReissueTexts, &Embed,  &EmbeddedIn};
 
 // 걷기 쌍 정렬 차례다(from, 같으면 to).
 bool EntityPairLess(const EntityRemap& left, const EntityRemap& right) noexcept {

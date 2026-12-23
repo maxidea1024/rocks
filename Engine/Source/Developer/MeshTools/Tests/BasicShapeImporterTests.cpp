@@ -210,6 +210,8 @@ TEST(BasicShapeImporter_ImportsEveryShape) {
         REQUIRE(mesh != nullptr);
         CHECK(mesh->sourceLods.Size() == 1);
         CHECK(mesh->materialSlots.Size() == 1);
+        CHECK(mesh->lightMapCoordinateIndex == 1);
+        CHECK(mesh->lightMapResolution == StaticMeshDefaultLightMapResolution);
         CHECK(mesh->simpleCollision.ElementCount() == 1);
         const bool round = item.shape == StringView("Cylinder") || item.shape == StringView("Cone");
         CHECK((mesh->simpleCollision.convexes.Size() == 1) == round);

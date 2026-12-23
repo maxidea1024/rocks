@@ -17,6 +17,8 @@ namespace rocks {
 // - diagnostics: (code, objectKey, detail) 순이다(object가 없는 진단이 앞).
 // - instanceLevels·lightLevels·volumeLevels: scene의 인스턴스·광원·볼륨(중요도 다음 밀도)과 같은
 //   순서·같은 길이의 대상 Level이다. BakeScene에는 넣지 않는다(worker가 쓰지 않는다).
+// - status가 Disabled면 scene.settings와 mainLevel·publishLevels·bakedLevels·bakedLevelInstances만
+//   채운다. 게시할 때 빈 자료를 만드는 데 쓴다.
 // - surfaceStats: 머티리얼 표면을 몇 개 평가하고 몇 개를 캐시에서 읽었는지다.
 // - instanceFingerprints·lightFingerprints: scene의 인스턴스·광원과 같은 순서의 항목 지문이다
 //   (14.9.10절 — 게시가 결과 항목의 inputFingerprint에 넣는다). 라이트맵 할당이 없는 인스턴스는
@@ -26,6 +28,8 @@ namespace rocks {
 //   안의 번호다. worker의 진단을 객체로 바꾸는 데 쓴다(MergeBakeRunDiagnostics).
 // - bakedLevels: 추출 때 World에 있던 Level의 에셋 id다(id 순, 저장하지 않은 Level과 Level
 //   인스턴스는 뺀다).
+// - bakeFingerprint: 모든 Level의 지문과 저품질 라이트맵 여부를 합친 지문이다. 지문을 내지 않았으면
+//   0이다(LevelLightingData::bakeFingerprint).
 // - bakedLevelInstances: 추출 때 World에 있던 Level 인스턴스의 Guid다(GuidLess 순).
 // - mainLevel: 주 Level의 에셋 id다. Level 인스턴스의 결과는 이 Level의 자료에 넣는다(9.6절).
 // - publishLevels: 결과를 게시할 Level의 에셋 id다(id 순). 굽기 집합에 든 Level이고 Level
@@ -50,6 +54,7 @@ struct ROCKS_IGNIS_API BakeExtractResult {
     Array<uint64> instanceFingerprints;
     Array<uint64> lightFingerprints;
     Array<BakeLevelFingerprint> levelFingerprints;
+    uint64 bakeFingerprint = 0;
     Array<EntityRef> bakedObjects;
     Array<uint32> allocationObjects;
     Array<AssetId> bakedLevels;

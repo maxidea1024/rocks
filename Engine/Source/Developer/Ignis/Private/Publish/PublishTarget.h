@@ -43,6 +43,9 @@ struct PublishTarget {
 Result<void> ResolvePublishTarget(EditorPackageSet& packages, AssetId level,
                                   PublishTarget& out) noexcept;
 
+// level의 LevelAsset.lightingData다. level이 열려 있으면 저장하지 않은 값을 본다. 없으면 빈 id다.
+AssetId FindLinkedData(EditorPackageSet& packages, AssetId level) noexcept;
+
 // target의 자료가 만든 텍스처 가운데 지금 쓰지 않는 것의 경로를 out에 담는다. 도중에 멈춘 게시가
 // 남긴 것과, 자료를 바꾼 뒤의 옛 텍스처다. 실패: OutOfMemory.
 Result<void> ListStaleTextures(const EditorPackageSet& packages, const PublishTarget& target,

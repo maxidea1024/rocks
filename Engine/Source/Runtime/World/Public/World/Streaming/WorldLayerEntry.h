@@ -21,8 +21,9 @@ struct WorldLayerEntry {
     }
 
     // 층 에셋(WorldLayerAsset — LevelAssets 모듈)이다. World는 에셋 타입을 모르므로 형은
-    // Object이고 레벨 저장이 타입을 검사한다.
-    ROCKS_PROPERTY(Edit, Category = "World Layers", Help = "World layer asset.")
+    // Object이고 레벨 저장이 타입을 검사한다. 런타임은 층을 id로만 다루므로 레벨과 함께 읽지
+    // 않는다(Soft 의존).
+    ROCKS_PROPERTY(Edit, LazyLoad, Category = "World Layers", Help = "World layer asset.")
     SoftObjectRef<Object> layer;
     // 게임을 시작할 때의 상태다.
     ROCKS_PROPERTY(Edit, Category = "World Layers",

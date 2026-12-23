@@ -63,6 +63,11 @@ ui::StackSlot MessageLogPaddedSlot() noexcept {
             .crossAfter = MessageLogBarPadding.z};
 }
 
+// 메시지의 위치를 열 수 있는지다(listing이 여는 물체·에셋이거나 파일).
+bool CanOpenMessage(const MessageLogListing& listing, usize message) noexcept {
+    return listing.CanOpen(message) || listing.At(message).location.HasPath();
+}
+
 } // namespace
 
 MessageLogView::MessageLogView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
@@ -458,7 +463,7 @@ bool MessageLogView::CanOpenSelectedSource() const noexcept {
     }
 
     for (usize row = 0; row < visible_.Size(); ++row) {
-        if (messages_->IsSelected(KeyOf(row)) && listing->At(visible_[row]).location.HasPath()) {
+        if (messages_->IsSelected(KeyOf(row)) && CanOpenMessage(*listing, visible_[row])) {
             return true;
         }
     }
@@ -477,7 +482,7 @@ void MessageLogView::OpenSelectedSource() noexcept {
     }
 
     for (usize row = 0; row < visible_.Size(); ++row) {
-        if (messages_->IsSelected(KeyOf(row)) && listing->At(visible_[row]).location.HasPath()) {
+        if (messages_->IsSelected(KeyOf(row)) && CanOpenMessage(*listing, visible_[row])) {
             OpenMessageSource(visible_[row]);
             return;
         }
@@ -485,8 +490,13 @@ void MessageLogView::OpenSelectedSource() noexcept {
 }
 
 void MessageLogView::OpenMessageSource(usize message) noexcept {
-    const MessageLogListing* listing = SelectedListingObject();
+    MessageLogListing* listing = SelectedListingObject();
     if (listing == nullptr || !IsCurrent() || message >= listing->Count()) {
+        return;
+    }
+
+    if (listing->CanOpen(message)) {
+        listing->Open(message);
         return;
     }
 
@@ -549,13 +559,14 @@ Result<SharedPtr<ui::Element>> MessageLogView::MakeRowMenu() noexcept {
          .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
              return self->IsCurrent() && !self->messages_->SelectedKeys().IsEmpty();
          })});
-    menu.AddEntry(Text(MessageLogOpenSourceText),
+    MessageLogListing* listing = SelectedListingObject();
+    Text openLabel = listing != nullptr ? listing->OpenLabel() : Text();
+    menu.AddEntry(openLabel.IsValid() ? Move(openLabel) : Text(MessageLogOpenSourceText),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self]() noexcept { self->OpenSelectedSource(); }),
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [self]() noexcept { return self->CanOpenSelectedSource(); })});
     // listing 항목(예: Retire ID)은 고른 메시지가 있을 때 뒤에 단다(d3-D1).
-    MessageLogListing* listing = SelectedListingObject();
     Array<usize> selected(allocator_);
     if (listing != nullptr && SelectedMessages(selected) && !selected.IsEmpty()) {
         listing->AddRowMenuEntries(menu, selected.View());
