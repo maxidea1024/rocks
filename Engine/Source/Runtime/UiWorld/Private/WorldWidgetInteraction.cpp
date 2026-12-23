@@ -45,7 +45,7 @@ Result<bool> WorldWidgetInteraction::Route(World& world, Span<const ObjectHandle
                 continue;
             }
 
-            const auto p = point.Value(), size = component->DrawSize(), pivot = component->Pivot();
+            const auto p = point.Value(), size = component->CurrentDrawSize(), pivot = component->Pivot();
             if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) {
                 continue;
             }

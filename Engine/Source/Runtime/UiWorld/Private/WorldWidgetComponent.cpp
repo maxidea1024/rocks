@@ -1,16 +1,49 @@
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/UiWorld.module.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <World/World.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogWorldWidget{"UiWorld.WorldWidget"};
+
+// 충돌 상자의 로컬 x 반폭과 중심이다(UE UpdateBodySetup — 두께 0.01 cm, 중심 0.5 cm).
+constexpr double WidgetBodyHalfDepth = 0.005;
+constexpr double WidgetBodyCenterX = 0.5;
+// bounds의 로컬 x 반폭이다(UE CalcBounds).
+constexpr double WidgetBoundsHalfDepth = 1.0;
+constexpr float MinimumArcAngle = 1.0f;
+constexpr float MaximumArcAngle = 180.0f;
+
+// 원통 조각의 값이다. 원의 중심은 로컬 x = apothem이고 호는 x ≤ 0 쪽으로 휜다.
+struct CylinderArc {
+    double angle = 0.0;
+    double radius = 0.0;
+    double apothem = 0.0;
+    double chord = 0.0;
+};
+
+CylinderArc MakeCylinderArc(double arcLength, double degrees) noexcept {
+    CylinderArc arc;
+    arc.angle = math::DegreesToRadians(degrees);
+    arc.radius = arcLength / arc.angle;
+    arc.apothem = arc.radius * math::Cos(arc.angle * 0.5);
+    arc.chord = 2.0 * arc.radius * math::Sin(arc.angle * 0.5);
+    return arc;
+}
+
+} // namespace
 
 Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept {
     return generated::UiWorld::RegisterModuleTypes(registration);
 }
 
 WorldWidgetComponent::WorldWidgetComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator), window_(allocator) {
+    : MeshComponent(allocator), window_(allocator) {
 }
 
 ObjectHandle WorldWidgetComponent::GetWidget() const noexcept {
@@ -65,7 +98,182 @@ Result<void> WorldWidgetComponent::SetDrawSize(Vec2 pixels) noexcept {
     }
 
     drawSize_ = pixels;
+    if (!drawAtDesiredSize_) {
+        ApplyDrawSize(drawSize_);
+    }
+
     return Result<void>::Success();
+}
+
+Vec2 WorldWidgetComponent::CurrentDrawSize() const noexcept {
+    return currentDrawSize_;
+}
+
+void WorldWidgetComponent::SetDrawAtDesiredSize(bool enabled) noexcept {
+    if (drawAtDesiredSize_ == enabled) {
+        return;
+    }
+
+    drawAtDesiredSize_ = enabled;
+    // 켜면 다음 배치가 크기를 정한다.
+    if (!enabled) {
+        ApplyDrawSize(drawSize_);
+    }
+}
+
+bool WorldWidgetComponent::DrawsAtDesiredSize() const noexcept {
+    return drawAtDesiredSize_;
+}
+
+void WorldWidgetComponent::SetGeometryMode(WidgetGeometryMode mode) noexcept {
+    if (geometryMode_ != mode) {
+        geometryMode_ = mode;
+        RefreshShape();
+    }
+}
+
+WidgetGeometryMode WorldWidgetComponent::GeometryMode() const noexcept {
+    return geometryMode_;
+}
+
+Result<void> WorldWidgetComponent::SetCylinderArcAngle(float degrees) noexcept {
+    if (!math::IsFinite(degrees) || degrees < MinimumArcAngle || degrees > MaximumArcAngle) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (cylinderArcAngle_ != degrees) {
+        cylinderArcAngle_ = degrees;
+        if (geometryMode_ == WidgetGeometryMode::Cylinder) {
+            RefreshShape();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+float WorldWidgetComponent::CylinderArcAngle() const noexcept {
+    return cylinderArcAngle_;
+}
+
+void WorldWidgetComponent::ApplyDrawSize(Vec2 size) noexcept {
+    if (currentDrawSize_ != size) {
+        currentDrawSize_ = size;
+        RefreshShape();
+    }
+}
+
+void WorldWidgetComponent::RefreshShape() noexcept {
+    InvalidateBounds();
+    if (!IsRegistered()) {
+        return;
+    }
+
+    MarkRenderStateDirtyIfPresent();
+    // 상자가 생기거나 없어지면 물리 상태를 만들거나 지운다(실패는 그 함수가 Warning으로 남긴다).
+    if (WantsSystemState(SystemStateKind::Physics) != HasSystemState(SystemStateKind::Physics)) {
+        (void)RecreateSystemStateNow(SystemStateKind::Physics);
+    } else {
+        UpdateBodyGeometry();
+    }
+}
+
+double WorldWidgetComponent::PlaneWidth() const noexcept {
+    return geometryMode_ == WidgetGeometryMode::Cylinder
+               ? MakeCylinderArc(currentDrawSize_.x, cylinderArcAngle_).chord
+               : static_cast<double>(currentDrawSize_.x);
+}
+
+Result<void> WorldWidgetComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {
+    if (IsScreenSpace() || currentDrawSize_.x <= 0 || currentDrawSize_.y <= 0) {
+        return Result<void>::Success();
+    }
+
+    const double width = PlaneWidth(), height = currentDrawSize_.y;
+    BodyShapeElement box = BodyShapeElement::Box({WidgetBodyHalfDepth, width * 0.5, height * 0.5});
+    box.center = {WidgetBodyCenterX, width * (pivot_.x - 0.5), height * (pivot_.y - 0.5)};
+    return geometry.Add(box);
+}
+
+CollisionShape WorldWidgetComponent::GetCollisionShape(double inflation) const noexcept {
+    if (IsScreenSpace()) {
+        return CollisionShape::Box(Vec3d::Zero());
+    }
+
+    const Vec3d half(WidgetBodyHalfDepth, PlaneWidth() * 0.5, currentDrawSize_.y * 0.5);
+    return CollisionShape::Box(half * WorldScale3D()).Inflate(inflation);
+}
+
+bool WorldWidgetComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
+    local = ComponentBounds{};
+    if (IsScreenSpace()) {
+        return true;
+    }
+
+    // 원통은 호가 휜 깊이만큼 뒤로 늘린다(UE는 평면 깊이만 본다 — 가장자리가 일찍 잘린다).
+    double back = 0.0;
+    if (geometryMode_ == WidgetGeometryMode::Cylinder) {
+        const CylinderArc arc = MakeCylinderArc(currentDrawSize_.x, cylinderArcAngle_);
+        back = arc.radius - arc.apothem;
+    }
+
+    const double width = PlaneWidth(), height = currentDrawSize_.y;
+    local.origin = {WidgetBodyCenterX - back * 0.5, width * (pivot_.x - 0.5),
+                    height * (pivot_.y - 0.5)};
+    local.boxExtent = {WidgetBoundsHalfDepth + back * 0.5, width * 0.5, height * 0.5};
+    local.sphereRadius = local.boxExtent.Length();
+    return true;
+}
+
+Result<void> WorldWidgetComponent::OnRegister() noexcept {
+    // 역직렬화는 setter를 거치지 않는다. 물리 상태를 만들기 전에 크기를 맞춘다.
+    currentDrawSize_ = drawAtDesiredSize_ ? Vec2{} : drawSize_;
+    InvalidateBounds();
+    return MeshComponent::OnRegister();
+}
+
+void WorldWidgetComponent::OnStart() noexcept {
+    MeshComponent::OnStart();
+    started_ = true;
+    if (auto created = CreateWidgetFromClass(); !created) {
+        Log::Error(LogWorldWidget,
+                   "World widget component #{Slot} could not create its widget: {Error}",
+                   Handle().slot, ErrorCodeName(created.Error()));
+    }
+}
+
+Result<void> WorldWidgetComponent::SetWidgetClass(ClassRef<UserWidget> type) noexcept {
+    widgetClass_ = type;
+    return started_ ? CreateWidgetFromClass() : Result<void>::Success();
+}
+
+ClassRef<UserWidget> WorldWidgetComponent::WidgetClass() const noexcept {
+    return widgetClass_;
+}
+
+Result<void> WorldWidgetComponent::CreateWidgetFromClass() noexcept {
+    if (widgetClass_.IsNull() || !widget_.Handle().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto& objects = GetWorld().Objects();
+    const auto access = objects.OwnerAccess();
+    auto made = objects.NewObject<UserWidget>(access, widgetClass_.Id());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    {
+        auto widget = objects.ResolveForWrite<UserWidget>(access, made.Value().Handle());
+        if (!widget) {
+            return Result<void>::Failure(widget.Error());
+        }
+
+        if (auto ready = widget.Value().Get().Value()->Initialize(objects); !ready) {
+            return ready;
+        }
+    }
+
+    return SetWidget(made.Value().Handle());
 }
 
 Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
@@ -73,7 +281,11 @@ Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    pivot_ = pivot;
+    if (pivot_ != pivot) {
+        pivot_ = pivot;
+        RefreshShape();
+    }
+
     return Result<void>::Success();
 }
 
@@ -94,6 +306,8 @@ void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcep
         if (!enabled && root_) {
             window_.SetRoot(root_);
         }
+
+        RefreshShape();
     }
 }
 
@@ -139,7 +353,24 @@ Result<void> WorldWidgetComponent::PrepareWindow() noexcept {
         return root;
     }
 
-    return window_.PrepareLayout(Geometry::Root(drawSize_, {}), 1);
+    if (!drawAtDesiredSize_) {
+        return window_.PrepareLayout(Geometry::Root(currentDrawSize_, {}), 1);
+    }
+
+    // 지금 크기로 재고, 원하는 크기가 다르면 그 크기로 다시 배치한다.
+    if (auto measured = window_.PrepareLayout(Geometry::Root(currentDrawSize_, {}), 1); !measured) {
+        return measured;
+    }
+
+    const Vec2 desired = root_->GetDesiredSize();
+    const Vec2 size(math::Round(desired.x), math::Round(desired.y));
+    if (size == currentDrawSize_) {
+        return Result<void>::Success();
+    }
+
+    // 한 축이라도 0이면 보일 것이 없다.
+    ApplyDrawSize(size.x > 0 && size.y > 0 ? size : Vec2{});
+    return window_.PrepareLayout(Geometry::Root(currentDrawSize_, {}), 1);
 }
 
 void WorldWidgetComponent::ResetWindow(ObjectHandle owner) noexcept {
@@ -167,10 +398,11 @@ void WorldWidgetComponent::OnDestroy(EndPlayReason) noexcept {
 void WorldWidgetComponent::PlaneCorners(Vec3d& topLeft, Vec3d& topRight,
                                         Vec3d& bottomLeft) const noexcept {
     const Mat4d transform = WorldMatrix();
-    const double y = double(pivot_.x) * drawSize_.x, z = double(pivot_.y) * drawSize_.y;
+    const Vec2 size = currentDrawSize_;
+    const double y = double(pivot_.x) * size.x, z = double(pivot_.y) * size.y;
     topLeft = transform.TransformPoint({0, y, z});
-    topRight = transform.TransformPoint({0, y - drawSize_.x, z});
-    bottomLeft = transform.TransformPoint({0, y, z - drawSize_.y});
+    topRight = transform.TransformPoint({0, y - size.x, z});
+    bottomLeft = transform.TransformPoint({0, y, z - size.y});
 }
 
 Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction) const noexcept {
@@ -185,6 +417,10 @@ Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction) con
 
     const auto at = inverse.Value().TransformPoint(origin);
     const auto ray = inverse.Value().TransformVector(direction);
+    if (geometryMode_ == WidgetGeometryMode::Cylinder) {
+        return CylinderRayToLocal(at, ray);
+    }
+
     if (ray.x == 0) {
         return Result<Vec2>::Failure(ErrorCode::NotFound);
     }
@@ -195,13 +431,63 @@ Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction) con
     }
 
     const auto hit = at + ray * distance;
-    Vec2 local{static_cast<float>(double(pivot_.x) * drawSize_.x - hit.y),
-               static_cast<float>(double(pivot_.y) * drawSize_.y - hit.z)};
+    Vec2 local{static_cast<float>(double(pivot_.x) * currentDrawSize_.x - hit.y),
+               static_cast<float>(double(pivot_.y) * currentDrawSize_.y - hit.z)};
     if (!local.IsFinite()) {
         return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Result<Vec2>::Success(local);
+}
+
+Result<Vec2> WorldWidgetComponent::CylinderRayToLocal(const Vec3d& at,
+                                                      const Vec3d& ray) const noexcept {
+    if (currentDrawSize_.x <= 0) {
+        return Result<Vec2>::Failure(ErrorCode::NotFound);
+    }
+
+    // 원 공간은 중심이 0이고 x가 -X, y가 UI 오른쪽(-Y)이다. 호는 각 -angle/2(왼쪽)부터
+    // +angle/2까지다.
+    const CylinderArc arc = MakeCylinderArc(currentDrawSize_.x, cylinderArcAngle_);
+    const double pivotOffset = arc.chord * (0.5 - pivot_.x);
+    const double x = arc.apothem - at.x, y = -at.y - pivotOffset;
+    const double a = ray.x * ray.x + ray.y * ray.y;
+    const double halfB = -(x * ray.x + y * ray.y);
+    const double discriminant = halfB * halfB - a * (x * x + y * y - arc.radius * arc.radius);
+    if (a == 0 || !(discriminant >= 0)) {
+        return Result<Vec2>::Failure(ErrorCode::NotFound);
+    }
+
+    const double root = math::Sqrt(discriminant);
+    const double distances[] = {(-halfB + root) / a, (-halfB - root) / a};
+    bool found = false;
+    Vec2 local;
+    for (const double distance : distances) {
+        if (distance < 0 || !math::IsFinite(distance)) {
+            continue;
+        }
+
+        const double angle = math::Atan2(y - ray.y * distance, x - ray.x * distance);
+        const double ratio = angle / arc.angle + 0.5;
+        const Vec2 candidate(
+            static_cast<float>(ratio * currentDrawSize_.x),
+            static_cast<float>(double(pivot_.y) * currentDrawSize_.y - at.z - ray.z * distance));
+        if (!found || (ratio >= 0 && ratio <= 1)) {
+            local = candidate;
+            found = true;
+            // 먼 교점이 호 위면 가까운 교점은 원의 열린 쪽이거나, 180도 원통의 반대쪽 끝이다.
+            if (ratio >= 0 && ratio <= 1) {
+                break;
+            }
+        }
+    }
+
+    if (!found) {
+        return Result<Vec2>::Failure(ErrorCode::NotFound);
+    }
+
+    return local.IsFinite() ? Result<Vec2>::Success(local)
+                            : Result<Vec2>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<bool> WorldWidgetComponent::RoutePointerRay(Vec3d origin, Vec3d direction,
@@ -275,6 +561,7 @@ Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId, const Mat4d&
     CanvasSlot slot;
     slot.offset = {x, y, drawSize_.x, drawSize_.y};
     slot.alignment = pivot_;
+    slot.autoSize = drawAtDesiredSize_;
     if (layer_.Lock().Get() != layer.Get()) {
         DetachLayer();
     }

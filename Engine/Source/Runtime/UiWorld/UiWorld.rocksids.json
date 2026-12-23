@@ -94,8 +94,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_",
+      "id": "f65cb18d70f44f8a95aaf0e17031456b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_",
+      "id": "4dd17bd7ebe1439b8c9fcf174f0f1da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::drawSize_",
       "id": "79e3d3eb2d4d45e5831c48f8a1b1b6da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::geometryMode_",
+      "id": "dc29b9563a51430ea95d7432dcf540a0",
       "aliases": [],
       "retired": false
     },
@@ -124,6 +145,13 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::space_",
       "id": "602bb7fe0c62485f80a4f21059ea034b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widgetClass_",
+      "id": "812d5c9d3f0045b79ad74d79b1d27bb4",
       "aliases": [],
       "retired": false
     },
@@ -159,6 +187,13 @@
       "kind": "type",
       "name": "rocks::InputIconSettings",
       "id": "4a9786753bbd4acbb63ef219f7f6661c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetGeometryMode",
+      "id": "d68af186782243aa999e37bbe9b8a302",
       "aliases": [],
       "retired": false
     },

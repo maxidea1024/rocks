@@ -49,10 +49,15 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     }
 
     const auto root = component.WindowRoot();
-    const Vec2 size = component.DrawSize();
+    const Vec2 size = component.CurrentDrawSize();
     const uint32 width = static_cast<uint32>(size.x), height = static_cast<uint32>(size.y);
-    if (!root || width == 0 || height == 0) {
+    if (!root) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원하는 크기가 0인 위젯은 그릴 것이 없다(DrawAtDesiredSize).
+    if (width == 0 || height == 0) {
+        return Result<bool>::Success(false);
     }
 
     const usize pendingBefore = buffer.PendingPassCount();
@@ -125,7 +130,7 @@ WorldWidgetPresenter::Project(const WorldWidgetComponent& component,
                               const Mat4d& viewProjection) const noexcept {
     const auto root = component.WindowRoot();
     if (!component.IsEnabled() || component.IsScreenSpace() || !root || surface_.IsNull() ||
-        root_.Lock().Get() != root.Get() || size_ != component.DrawSize()) {
+        root_.Lock().Get() != root.Get() || size_ != component.CurrentDrawSize()) {
         return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
     }
 

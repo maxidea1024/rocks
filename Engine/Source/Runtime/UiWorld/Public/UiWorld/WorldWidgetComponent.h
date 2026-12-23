@@ -1,25 +1,61 @@
 #pragma once
 
-#include <UiWidget/Core/UserWidget.h>
-#include <UiWorld/WidgetSpace.h>
+#include <Object/ClassRef.h>
 #include <UiFramework/Application/Application.h>
-#include <World/SceneComponent.h>
+#include <UiWidget/Core/UserWidget.h>
+#include <UiWorld/WidgetGeometryMode.h>
+#include <UiWorld/WidgetSpace.h>
+#include <WorldIntegration/Components/MeshComponent.h>
 
 namespace rocks::ui {
 
-// X축 앞쪽에서 보는 YZ 평면이다. UI의 오른쪽은 로컬 -Y, 아래쪽은 -Z이며 한 픽셀은 로컬 1cm다.
+// 위젯 하나를 월드의 면이나 플레이어 화면에 보이는 컴포넌트다(UE UWidgetComponent —
+// Docs/Design/UiToolkit 53.11.3절). 면은 +X 앞쪽에서 보고, UI의 오른쪽은 로컬 -Y, 아래쪽은 -Z이며
+// 한 픽셀은 로컬 1 cm다.
+//
+// 충돌: 월드 공간이면 지금 그리기 크기의 얇은 상자 하나이고 기본 프로필은 UI다. World 질의
+// (LineTraceAll)로 찾은 뒤 RayToLocal로 위젯 좌표를 얻는다. 화면 공간이면 충돌과 bounds가 없다.
+//
+// 크기: DrawAtDesiredSize가 꺼져 있으면 CurrentDrawSize는 DrawSize다. 켜져 있으면 배치한 위젯이
+// 원하는 크기(정수로 반올림)이고, 첫 배치 전과 원하는 크기가 0인 동안은 0이라 충돌도 그림도 없다.
+//
+// 사용 예:
+//   auto panel = world.AddComponent<WorldWidgetComponent>(actor);
+//   world.With<WorldWidgetComponent>(panel.Value(), [](WorldWidgetComponent& widget) noexcept {
+//       (void)widget.SetDrawSize({400, 200});
+//       return widget.SetWidgetClass(ClassRef<UserWidget>::Of<DoorPanel>());   // 시작할 때 만든다
+//   });
+//
 // 입력과 화면 투영은 호출자가 전달한 플레이어의 레이·뷰를 사용한다. GPU 장치를 소유하지 않는다.
+// 스레드: World의 게임 lane 전용이다.
 ROCKS_CLASS(DisplayName = "World Widget", Category = "User Interface")
-class ROCKS_UIWORLD_API WorldWidgetComponent final : public SceneComponent {
+class ROCKS_UIWORLD_API WorldWidgetComponent final : public MeshComponent {
     ROCKS_GENERATED_BODY()
 public:
     explicit WorldWidgetComponent(Allocator& allocator) noexcept;
+
+    // 보일 위젯을 직접 정한다. null이면 비운다. 오류: World 밖(WrongContext), UserWidget이 아닌
+    // handle.
     Result<void> SetWidget(ObjectHandle widget) noexcept;
     ObjectHandle GetWidget() const noexcept;
+    // 게임 World에서 시작할 때(이미 시작했으면 지금) 위젯이 없으면 만들 클래스다(UE InitWidget).
+    // 이미 있는 위젯은 바꾸지 않는다. 오류: 위젯 만들기 실패(클래스 값은 바뀐 채 남는다).
+    Result<void> SetWidgetClass(ClassRef<UserWidget> type) noexcept;
+    ClassRef<UserWidget> WidgetClass() const noexcept;
+
     Result<void> SetDrawSize(Vec2 pixels) noexcept;
     Vec2 DrawSize() const noexcept;
+    // 지금 그리는 크기다(위 설명). 좌표·충돌·표면은 모두 이 값을 쓴다.
+    Vec2 CurrentDrawSize() const noexcept;
+    void SetDrawAtDesiredSize(bool enabled) noexcept;
+    bool DrawsAtDesiredSize() const noexcept;
     Result<void> SetPivot(Vec2 pivot) noexcept;
     Vec2 Pivot() const noexcept;
+    void SetGeometryMode(WidgetGeometryMode mode) noexcept;
+    WidgetGeometryMode GeometryMode() const noexcept;
+    // 원통이 도는 각이다. 오류: 1–180도 밖(InvalidArgument).
+    Result<void> SetCylinderArcAngle(float degrees) noexcept;
+    float CylinderArcAngle() const noexcept;
     void SetScreenSpace(bool enabled, uint32 playerId = 0) noexcept;
     bool IsScreenSpace() const noexcept;
 
@@ -29,7 +65,8 @@ public:
     Application& WindowApplication() noexcept;
     SharedPtr<Element> WindowRoot() const noexcept;
 
-    // 양방향 레이를 평면에 투사한다. 평행·후방이면 NotFound. 경계 밖 좌표는 capture에 쓰인다.
+    // 양방향 레이를 면에 투사한다. 평행·후방이거나 원통에 닿지 않으면 NotFound다. 경계 밖 좌표는
+    // capture에 쓰인다. 원통이면 두 교점 가운데 호 위의 것을 고르고, 둘 다 밖이면 먼 쪽이다.
     Result<Vec2> RayToLocal(Vec3d origin, Vec3d direction) const noexcept;
     Result<bool> RoutePointerRay(Vec3d origin, Vec3d direction, PointerEvent event) noexcept;
     Result<bool> RouteVirtualKey(uint32 userId, const input::InputEvent& event) noexcept;
@@ -37,12 +74,33 @@ public:
     // 지정된 로컬 플레이어의 canvas에만 부착한다. clip 공간 -w..w와 깊이 0..w 밖에선 숨긴다.
     Result<bool> ProjectToPlayer(uint32 playerId, const Mat4d& viewProjection, Vec2 viewportSize,
                                  const SharedPtr<AnchorCanvas>& layer) noexcept;
-    // 좌상·우상·좌하 순서다. 역변환 hit와 같은 피벗·크기·WorldMatrix를 쓴다.
+    // 평면의 좌상·우상·좌하 순서다. 역변환 hit와 같은 피벗·크기·WorldMatrix를 쓴다.
     void PlaneCorners(Vec3d& topLeft, Vec3d& topRight, Vec3d& bottomLeft) const noexcept;
+
+    StringView DefaultCollisionProfileName() const noexcept override {
+        return "UI";
+    }
+
+    // 지금 크기의 상자다(UE UpdateBodySetup). 화면 공간이거나 크기가 0이면 비어 있다.
+    Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
+    CollisionShape GetCollisionShape(double inflation) const noexcept override;
+    void OnStart() noexcept override;
     void OnDisable() noexcept override;
     void OnDestroy(EndPlayReason reason) noexcept override;
 
+protected:
+    Result<void> OnRegister() noexcept override;
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+
 private:
+    // widgetClass_의 위젯을 만들어 넣는다. 클래스가 없거나 위젯이 이미 있으면 아무것도 하지 않는다.
+    Result<void> CreateWidgetFromClass() noexcept;
+    // 지금 크기를 바꾸고, 바뀌었으면 충돌과 bounds를 맞춘다.
+    void ApplyDrawSize(Vec2 size) noexcept;
+    void RefreshShape() noexcept;
+    // 면의 로컬 y 너비다(원통이면 현의 길이 — UE ComputeComponentWidth).
+    double PlaneWidth() const noexcept;
+    Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray) const noexcept;
     Result<void> EnsureRoot() noexcept;
     void DetachLayer() noexcept;
     // 창을 비운다. 가져온 Element는 owner 위젯의 명시 ReleaseElements로 푼다(UE
@@ -50,8 +108,14 @@ private:
     void ResetWindow(ObjectHandle owner) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "widget", Edit, Category = "User Interface")
     ObjectRef<UserWidget> widget_;
+    ROCKS_PROPERTY(ReadOnly, Name = "widgetClass", Edit, Category = "User Interface",
+                   Help = "Widget class created when the game starts and no widget is set.")
+    ClassRef<UserWidget> widgetClass_;
     ROCKS_PROPERTY(ReadOnly, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
     Vec2 drawSize_{500, 500};
+    ROCKS_PROPERTY(ReadOnly, Name = "drawAtDesiredSize", Edit, Category = "User Interface",
+                   Help = "Draw at the size the widget asks for instead of the draw size.")
+    bool drawAtDesiredSize_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "pivot", Edit, Category = "User Interface", Min = 0, Max = 1)
     Vec2 pivot_{0.5f, 0.5f};
     ROCKS_PROPERTY(ReadOnly, Name = "space", Edit, Category = "User Interface")
@@ -60,6 +124,17 @@ private:
                    EnableIf = "space == WidgetSpace::Screen",
                    Help = "Local player whose screen draws the widget in screen space.")
     uint32 playerId_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "geometryMode", Edit, Category = "User Interface",
+                   EnableIf = "space == WidgetSpace::World",
+                   Help = "Shape of the surface the widget is drawn on.")
+    WidgetGeometryMode geometryMode_ = WidgetGeometryMode::Plane;
+    ROCKS_PROPERTY(ReadOnly, Name = "cylinderArcAngle", Edit, Category = "User Interface", Min = 1,
+                   Max = 180, Units = "Degrees",
+                   EnableIf = "geometryMode == WidgetGeometryMode::Cylinder",
+                   Help = "Angle the cylinder surface covers.")
+    float cylinderArcAngle_ = 180.0f;
+    ROCKS_NATIVE() Vec2 currentDrawSize_ {};
+    ROCKS_NATIVE() bool started_ = false;
     ROCKS_NATIVE() Application window_;
     ROCKS_NATIVE() SharedPtr<Element> root_;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> layer_;
