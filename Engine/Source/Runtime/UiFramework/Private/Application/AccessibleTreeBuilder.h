@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AccessibleClip.h"
+
 #include <Core/Containers/Array.h>
 #include <UiFramework/Application/AccessibleNode.h>
 
@@ -29,6 +31,8 @@ private:
         bool named = false;
         // 안쪽 편집 칸에 이름을 물려줄 틀이다(EditableTextBox·SpinBox 등). 없으면 null이다.
         const Element* frame = nullptr;
+        // 이 요소가 들어온 조상 clip이다.
+        AccessibleClip clip{};
     };
 
     Result<void> Visit(const Pending& current) noexcept;

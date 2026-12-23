@@ -35,8 +35,6 @@ enum class AccessibleRole : uint8 {
     TabList,
     Menu,
     ToolTip,
-    // 앱 창 안에 뜨는 대화 상자다.
-    Dialog,
     Separator
 };
 

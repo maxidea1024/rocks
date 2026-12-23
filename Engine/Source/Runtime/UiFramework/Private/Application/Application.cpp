@@ -144,6 +144,7 @@ Application::~Application() noexcept {
         host_->SetCursorService({});
         host_->SetScreenColorService({});
         host_->SetLinkService({});
+        host_->SetAnnouncementService({});
         host_->SetWindowAttentionService({});
         host_->SetModalWindowService({});
         // 이 Application보다 오래 사는 요소가 catalog를 붙잡지 않게 한다.
@@ -484,6 +485,16 @@ Result<void> Application::SetLinkService(SharedPtr<LinkService> service) noexcep
     }
 
     host->SetLinkService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetAnnouncementService(Move(service));
     return Result<void>::Success();
 }
 

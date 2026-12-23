@@ -234,6 +234,10 @@ void UiWindowSet::SyncHangulWrapping() noexcept {
     }
 }
 
+void UiWindowSet::SetAccessibilityEnabledSource(Delegate<bool()>&& source) noexcept {
+    accessibilityEnabled_ = Move(source);
+}
+
 void UiWindowSet::PumpFontDistanceFields() noexcept {
     if (font_ == nullptr) {
         return;
@@ -573,6 +577,10 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     // 복제는 할당하지 않는다(같은 노드를 공유한다).
     host.title_ = title.Clone();
+    if (host.accessibility_) {
+        host.accessibility_->SetDialog(modal);
+    }
+
     if (auto chromed = AttachChrome(host, modal, makeMenu); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
     }
@@ -748,6 +756,13 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
     // 프레임 시각을 입력 처리 전에 정한다(Docs/Design/UiToolkit 20.3절).
     host.app_.BeginFrame();
     host.stats_.Begin();
+    // 판독기가 부탁한 동작은 사용자 입력과 같은 자리에서, 먼저 온 것으로 처리한다(53.14.5절).
+    if (host.accessibility_) {
+        host.accessibility_->SetEnabled(!accessibilityEnabled_.IsBound() ||
+                                        accessibilityEnabled_.Execute());
+        host.accessibility_->RunRequests(IsInputBlocked(host));
+    }
+
     auto routed =
         host.adapter_.RouteBatch(events, host.consumed_.View(), host.queue_.DroppedCount());
     host.queue_.Clear();
@@ -1020,6 +1035,11 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     repaint = DrawsChangedTexture(host) || repaint;
     host.statistics_.PublishFrame(host.app_, &host.surfaces_, host.batch_);
     published = true;
+    // 배치가 끝난 트리를 판독기에 낸다(도구가 없으면 아무 일도 하지 않는다 — 53.14.5절).
+    if (host.accessibility_) {
+        host.accessibility_->Publish(IsInputBlocked(host));
+    }
+
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
     if (frameSamples_) {
@@ -1337,8 +1357,15 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         hostActions = hostActions || window->app_.HasPendingHostActions();
     }
 
-    const uint32 cap =
-        backgroundPending_ || hostActions ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
+    // 간격 때문에 미룬 접근성 발행이 있으면 그 간격 안에 깬다(53.14.5절).
+    uint32 idleCap = MaxIdleWaitMilliseconds;
+    for (const auto& window : windows_) {
+        if (window->accessibility_ && window->accessibility_->IsPublishPending()) {
+            idleCap = WindowAccessibility::PublishIntervalMilliseconds;
+        }
+    }
+
+    const uint32 cap = backgroundPending_ || hostActions ? BackgroundUpdateMilliseconds : idleCap;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
 

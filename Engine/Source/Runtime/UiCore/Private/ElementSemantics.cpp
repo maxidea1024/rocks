@@ -366,6 +366,8 @@ Result<void> Element::SetAccessibility(const Text& name, const Text& summary,
     semantics_->behavior = behavior;
     semantics_->summaryBehavior = summaryBehavior;
     semantics_->allowChildren = allowChildren;
+    // 화면은 그대로여도 접근성 스냅샷을 다시 만들게 한다(그리기 revision이 신호다 — 53.14.5절).
+    InvalidatePaint();
     return Result<void>::Success();
 }
 

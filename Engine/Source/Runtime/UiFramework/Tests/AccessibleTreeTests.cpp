@@ -2,6 +2,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Layout/Separator.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/TreeView.h>
 
@@ -262,6 +263,49 @@ TEST(UiFramework_AccessibleTreeRowsExpand) {
     CHECK(bench.app.PerformAccessibleAction(rows[0].native.Lock(), AccessibleAction::Collapse));
     CHECK(!view.Value()->IsExpanded(1) && notices == 2);
     CHECK(!bench.app.PerformAccessibleAction(rows[3].native.Lock(), AccessibleAction::Expand));
+}
+
+// 조상 clip에 가려진 노드는 화면 밖이고, 걸친 노드는 보이는 만큼이다. clip을 벗어나 그리는 것은
+// 그대로 보인다(hit 판정과 같은 규칙 — 48.2.4절·48.3절).
+TEST(UiFramework_AccessibleTreeClipsBounds) {
+    BasicsBench bench;
+    auto stack = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(stack);
+    SharedPtr<Button> rows[3];
+    for (SharedPtr<Button>& row : rows) {
+        auto made = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+        auto face = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+        REQUIRE(made && face && face.Value()->SetHeightOverride(40.0f));
+        REQUIRE(made.Value()->TryAddChild(face.Value()));
+        REQUIRE(stack.Value()->TryAddSlot(made.Value(), {}));
+        row = made.Value();
+    }
+
+    // 묶음의 높이는 창(100)이다. 40씩 세 줄이라 셋째가 걸친다.
+    stack.Value()->SetClipToBounds(true);
+    REQUIRE(bench.Make(stack.Value()));
+    const auto node = [&](const SharedPtr<Button>& row) noexcept -> AccessibleNode {
+        auto tree = bench.app.AccessibleTree();
+        CHECK(tree);
+        for (AccessibleNode& candidate : tree.Value()) {
+            if (candidate.native.Lock().Get() == row.Get()) {
+                return Move(candidate);
+            }
+        }
+
+        CHECK(false);
+        return AccessibleNode(bench.allocator);
+    };
+    const AccessibleNode last = node(rows[2]);
+    CHECK(!last.offscreen && last.visibleBounds.max.y == EditorBasicsViewport.y);
+    CHECK(last.bounds.max.y > EditorBasicsViewport.y);
+    // 둘째 줄이 창을 벗어나게 첫 줄을 키우면 셋째는 보이지 않는다.
+    REQUIRE(ElementCast<SizeBox>(rows[0]->ChildAt(0))->SetHeightOverride(200.0f));
+    REQUIRE(bench.Frame());
+    CHECK(!node(rows[0]).offscreen && node(rows[1]).offscreen && node(rows[2]).offscreen);
+    // 창 그리기 끝으로 미룬 요소는 조상이 자르지 않는다.
+    rows[2]->SetPaintDeferral(PaintDeferral::Content);
+    CHECK(!node(rows[2]).offscreen);
 }
 
 } // namespace rocks::ui::accessible_tree_tests

@@ -8,6 +8,7 @@
 #include <UiCore/CursorService.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/HitGrid.h>
+#include <UiCore/AnnouncementService.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/SystemModalService.h>
@@ -137,6 +138,9 @@ public:
     // 링크 열기 서비스를 단다(Docs/Design/UiToolkit 27.10절 — 빈 포인터면 뗀다). 리치 텍스트 링크가
     // 클릭 콜백이 처리하지 않은 href를 연다.
     Result<void> SetLinkService(SharedPtr<LinkService> service) noexcept;
+    // 화면 판독기 알림 서비스를 단다(Docs/Design/UiToolkit 53.14.5절 — 빈 포인터면 뗀다).
+    // Announce가 쓴다.
+    Result<void> SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept;
     // 창 주의 서비스를 단다(Docs/Design/UiToolkit 39.1절 — 빈 포인터면 뗀다). FlashWindow·
     // DrawWindowAttention이 쓴다.
     Result<void> SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
@@ -299,6 +303,13 @@ public:
     // 안의 글자는 빠지고 그 자식은 위 노드에 붙는다(Docs/Design/UiToolkit 53.14.3절). 그래서 맨 위
     // 노드(parent가 IndexNone)는 여럿일 수 있다. focused는 user의 초점이다.
     Result<Array<AccessibleNode>> AccessibleTree(uint32 user = 0) const noexcept;
+    // 화면 판독기가 text를 읽게 한다. 초점이 가지 않아 판독기가 모르는 변화(알림, 저장 끝남)에
+    // 쓴다. NotificationList는 새 알림마다 스스로 부른다. 문구는 이 창의 언어로 푼다. 듣는 도구나
+    // 서비스가 없으면 아무 일도 하지 않는다.
+    //
+    // 사용 예:
+    //   app.Announce(Loc("Editor.Saved", "All assets saved"));
+    void Announce(const Text& text) const noexcept;
     // 판독기나 자동화 도구가 부탁한 동작을 한다. 사람이 조작한 것과 같은 알림이 온다. 했으면
     // 참이다. 요소가 이 창의 트리에 없거나, 숨었거나, 꺼졌거나(ScrollIntoView는 꺼져도 한다), 그
     // 동작을 받지 않으면 아무것도 하지 않고 거짓이다. 입력 처리와 같은 때(프레임 시작)에 부른다.

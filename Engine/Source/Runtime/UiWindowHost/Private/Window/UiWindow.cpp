@@ -96,6 +96,17 @@ UiWindow::UiWindow(Allocator& allocator, UiRenderer& renderer, UniquePtr<platfor
                      "flashing is disabled",
                      ErrorCodeName(attended.Error()));
     }
+
+    // 화면 판독기와 UI 자동화 도구에 이 창을 내준다(53.14.5절).
+    auto accessibility = WindowAccessibility::Attach(allocator, app_, *window_);
+    if (accessibility) {
+        accessibility_ = Move(accessibility.Value());
+    } else {
+        Log::Warning(LogUiWindowHost,
+                     "The accessibility service could not be attached ({Error}); screen readers "
+                     "cannot read the window",
+                     ErrorCodeName(accessibility.Error()));
+    }
 }
 
 UiWindow::~UiWindow() noexcept {
@@ -130,6 +141,10 @@ UiWindow::~UiWindow() noexcept {
 
     if (attention_) {
         attention_->Detach();
+    }
+
+    if (accessibility_) {
+        accessibility_->Detach();
     }
 
     // 루트를 떼고 미룬 해체 통지를 돌린다(Docs/Design/UiToolkit 21.4절 — Application 소멸 전).

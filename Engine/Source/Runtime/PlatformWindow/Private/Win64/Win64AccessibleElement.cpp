@@ -60,7 +60,9 @@ VARIANT EmptyVariant() noexcept {
 VARIANT PropertyOf(const AccessibilityNode& node, PROPERTYID property) noexcept {
     switch (property) {
     case UIA_ControlTypePropertyId:
-        return MakeAutomationVariant(static_cast<long>(AutomationControlType(node.role)));
+        // 창 노드는 모달 창(Dialog)이어도 OS 창이다. 대화상자임은 IsDialog가 알린다.
+        return MakeAutomationVariant(static_cast<long>(
+            node.parent == IndexNone ? UIA_WindowControlTypeId : AutomationControlType(node.role)));
     case UIA_NamePropertyId:
         // 창 이름은 비어 있으면 답하지 않는다(OS 창 provider가 제목을 준다).
         return node.name.IsEmpty() && node.parent == IndexNone

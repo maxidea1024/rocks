@@ -16,9 +16,16 @@ struct AccessibleNode {
 
     String name;
     String summary;
+    // 요소 전체의 창 좌표다(잘리지 않은 자리).
     Box2<float> bounds{};
+    // 그 가운데 조상 clip이 남긴 부분이다. offscreen이면 뜻이 없다.
+    Box2<float> visibleBounds{};
+    // 스크롤이나 clip에 모두 가려 보이지 않는지다(넓이가 없는 요소 포함). 창 밖인지는 보지 않는다.
+    bool offscreen = false;
     WeakPtr<Element> native;
     usize parent = IndexNone;
+    // 진단 도구에 보일 형식 이름이다(ROCKS_UI_ELEMENT의 이름 — 프로그램이 끝날 때까지 산다).
+    StringView className{};
     AccessibleRole role = AccessibleRole::Group;
     AccessibleState state{};
     AccessibleValue value;

@@ -1,10 +1,14 @@
 #include "AccessibleTreeBuilder.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
 #include <UiFramework/Application/Application.h>
 
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogUiAccessibility{"UiFramework.Accessibility"};
 
 // 요소와 조상이 포인터 입력을 받는지다(HitTestInvisible이면 눌러 쓸 수 없는 요소다).
 bool IsPointerReachable(const Element& element) noexcept {
@@ -27,6 +31,25 @@ Result<Array<AccessibleNode>> Application::AccessibleTree(uint32 user) const noe
     }
 
     return Result<Array<AccessibleNode>>::Success(Move(builder.Nodes()));
+}
+
+void Application::Announce(const Text& text) const noexcept {
+    const SharedPtr<AnnouncementService> service =
+        host_ ? host_->Announcements() : SharedPtr<AnnouncementService>{};
+    if (!service || !text.IsValid()) {
+        return;
+    }
+
+    auto resolved = ResolveText(text, host_->TextContext());
+    if (!resolved) {
+        Log::Error(LogUiAccessibility, "An announcement could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return;
+    }
+
+    if (const StringView shown = resolved.Value().value.View(); !shown.IsEmpty()) {
+        service->Announce(shown);
+    }
 }
 
 bool Application::PerformAccessibleAction(const SharedPtr<Element>& element,

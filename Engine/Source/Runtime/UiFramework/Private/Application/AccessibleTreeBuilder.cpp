@@ -41,7 +41,6 @@ bool IsStructural(AccessibleRole role) noexcept {
     case AccessibleRole::RadioGroup:
     case AccessibleRole::TabList:
     case AccessibleRole::TabItem:
-    case AccessibleRole::Dialog:
     case AccessibleRole::ToolTip:
     case AccessibleRole::Separator:
         return true;
@@ -150,6 +149,14 @@ Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
     below.interactive = current.interactive && visibility != Visibility::HitTestInvisible;
     below.named = current.named;
     below.frame = current.frame;
+    // 팝업과 지연 장식은 조상 clip 밖 창 위에 그려진다(48.3절).
+    const AccessibleClip clip = element.IsPaintDeferred() ? AccessibleClip{} : current.clip;
+    auto clipped = clip.Below(element);
+    if (!clipped) {
+        return Result<void>::Failure(clipped.Error());
+    }
+
+    below.clip = clipped.Value();
     if (!element.IsAccessible()) {
         return PushChildren(element, below);
     }
@@ -212,7 +219,9 @@ Result<void> AccessibleTreeBuilder::Visit(const Pending& current) noexcept {
     node.enabled = below.enabled;
     node.focused = focus_ == &element;
     node.bounds = bounds.Value();
+    node.offscreen = !clip.Cut(node.bounds, node.visibleBounds);
     node.native = WeakPtr<Element>(current.element);
+    node.className = element.GetType().name;
     below.parent = nodes_.Size();
     below.named = IsNamedByContent(node.role) && !KeepsPartsBelow(node.role);
     // 숫자 칸과 콤보 상자 안의 편집 칸도 그 이름을 이어받는다. 다른 노드를 지나면 끊긴다.
