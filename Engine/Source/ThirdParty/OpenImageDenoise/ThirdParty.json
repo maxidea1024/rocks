@@ -1,0 +1,537 @@
+{
+  "schema": 1,
+  "name": "OpenImageDenoise",
+  "version": "2.5.1",
+  "upstreamDirectory": "oidn-2.5.1",
+  "globalState": true,
+  "rtti": true,
+  "exceptions": true,
+  "source": {
+    "url": "https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.src.tar.gz",
+    "sha256": "e71fd043a70f1cc80e301d1b90df6c1f536098c4dd94baa612742f6db3369c36",
+    "verification": "Source archive of the v2.5.1 release, downloaded on 2026-12-23 and compared with the SHA-256 the GitHub release lists. Imported files are LICENSE.txt, the API, common, core and CPU device sources, the public headers and the two RTLightmap weight files. GPU devices, the bundled oneTBB, the generic RT filter and its weights, the AMX and half precision kernels, training code, applications and build scripts are not imported."
+  },
+  "licenses": [
+    {
+      "spdx": "Apache-2.0",
+      "upstreamExpression": "LICENSE.txt (Apache License 2.0); every source file carries SPDX-License-Identifier: Apache-2.0",
+      "file": "oidn-2.5.1/LICENSE.txt",
+      "binaryNoticeRequired": true
+    },
+    {
+      "spdx": "Apache-2.0",
+      "upstreamExpression": "weights/LICENSE.txt (Apache License 2.0) of the trained filter weights",
+      "file": "oidn-2.5.1/weights/LICENSE.txt",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "translationUnits": [
+    "oidn-2.5.1/api/api.cpp",
+    "oidn-2.5.1/common/common.cpp",
+    "oidn-2.5.1/common/half.cpp",
+    "oidn-2.5.1/common/oidn_utils.cpp",
+    "oidn-2.5.1/common/platform.cpp",
+    "oidn-2.5.1/core/arena.cpp",
+    "oidn-2.5.1/core/arena_planner.cpp",
+    "oidn-2.5.1/core/buffer.cpp",
+    "oidn-2.5.1/core/color.cpp",
+    "oidn-2.5.1/core/concat_conv.cpp",
+    "oidn-2.5.1/core/context.cpp",
+    "oidn-2.5.1/core/conv.cpp",
+    "oidn-2.5.1/core/device.cpp",
+    "oidn-2.5.1/core/engine.cpp",
+    "oidn-2.5.1/core/exception.cpp",
+    "oidn-2.5.1/core/filter.cpp",
+    "oidn-2.5.1/core/graph.cpp",
+    "oidn-2.5.1/core/heap.cpp",
+    "oidn-2.5.1/core/image.cpp",
+    "oidn-2.5.1/core/input_process.cpp",
+    "oidn-2.5.1/core/op.cpp",
+    "oidn-2.5.1/core/output_process.cpp",
+    "oidn-2.5.1/core/pool.cpp",
+    "oidn-2.5.1/core/progress.cpp",
+    "oidn-2.5.1/core/rtlightmap_filter.cpp",
+    "oidn-2.5.1/core/subdevice.cpp",
+    "oidn-2.5.1/core/tensor.cpp",
+    "oidn-2.5.1/core/tensor_reorder.cpp",
+    "oidn-2.5.1/core/tza.cpp",
+    "oidn-2.5.1/core/unet_filter.cpp",
+    "oidn-2.5.1/core/upsample.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_autoexposure.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_common.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_conv.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_device.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_engine.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_image_copy.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_input_process.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_module.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_output_process.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_pool.cpp",
+    "oidn-2.5.1/devices/cpu/cpu_upsample.cpp",
+    "oidn-2.5.1/devices/cpu/tasking.cpp",
+    "oidn-2.5.1/weights/rtlightmap_dir.cpp",
+    "oidn-2.5.1/weights/rtlightmap_hdr.cpp"
+  ],
+  "ispcUnits": [
+    "oidn-2.5.1/devices/cpu/color.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_autoexposure.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_conv.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_image_copy.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_input_process_f32.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_output_process_f32.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_pool_f32.ispc",
+    "oidn-2.5.1/devices/cpu/cpu_upsample_f32.ispc",
+    "oidn-2.5.1/devices/cpu/platform.ispc"
+  ],
+  "ispc": {
+    "width": 8,
+    "addressing": 64
+  },
+  "includeDirectories": [
+    "oidn-2.5.1/include"
+  ],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "oidn-2.5.1/include/OpenImageDenoise/config.h",
+    "oidn-2.5.1/include/OpenImageDenoise/oidn.h"
+  ],
+  "files": {
+    "LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "api/api.cpp": "9d231dfcecfa15ffbb5c08c3ea70c3344c5378eb1024a55c3c0180b46c7406fa",
+    "common/common.cpp": "476a6bd938dae98d6388142fd113f51383758d71b0d4a0409fef7fd2d23901d9",
+    "common/common.h": "608e6de97dc8b09fda452f66c59dcd65f541e20dda8f38fbe3ef2e3e340796f6",
+    "common/half.cpp": "08306156a41b4276b48938a69dac903d8daa4828ec4274cafc40b6d29adafde0",
+    "common/half.h": "eef1466b7d9359364d1e12d345382292fd0a886d9f730c9020bcac165fb0f6e1",
+    "common/oidn_utils.cpp": "3282d08a1f8b764453cc471c0e9c0786fc490adce16a6db3c5e9efa063a6e3c3",
+    "common/oidn_utils.h": "ac397f73fac57af1560a815130841b42fb832f73dbebb99d6605f4f4a50fc3b5",
+    "common/platform.cpp": "80f23107555565464bad7f3b4996e4c564ee78620ea7a31cbfb5ae881b4e54cc",
+    "common/platform.h": "1ed26a1524ca2a9461885f3ad313147f0d2444c11064c1d4537667aba27453fe",
+    "common/timer.h": "fead7201247a33f22446fd640447627e38333a4db644730cf472e9e5219fe3fa",
+    "core/arena.cpp": "ae8c0c6bf0faf00fa496543e0bae83ddac04ae3b84309f5aceca4ad0f67ff9d1",
+    "core/arena.h": "dc344b822a32b33aa579b81c229f535ba8b22a23f9197af05f3203277bdb0d0d",
+    "core/arena_planner.cpp": "0ec95338d5c99707dd80db67f7478ab792930a8a6a8e23a85b51351507a07f7f",
+    "core/arena_planner.h": "14d692f518c7f80d4493c07f172258bf3bce7740c4f4c70cdbfa0e6d34a2cc3b",
+    "core/autoexposure.h": "84306dc6adb5a2e3b47d665c6c6b9f1161d01a3c513b187e69e6c506b2581068",
+    "core/buffer.cpp": "45df0027eefc04dd2a53610faeaf0bd970a1d04fd532d6ce7d3cc7285609fdb7",
+    "core/buffer.h": "91d60a86b3132f7168351fb4d84f9a0834018c41569a7bb7c9a5a59dfd6a1164",
+    "core/color.cpp": "c254deff7a3d9ea580ce5894bcc9ff1254447bf3b782427d0da6c84e9d3c88d2",
+    "core/color.h": "3da1f12ec3b02cd21d088e895333a431bcdfcd0bbb611cc6d0b8c5e78f14c842",
+    "core/concat_conv.cpp": "637285e9065683a5612026416b5eebc833fcc74695d7e0552a6c49fabf30339c",
+    "core/concat_conv.h": "2b5c4fbb2370cad4325bb3662b129565c3b3ed4d2c8d75977b1ccf1edafd7f61",
+    "core/context.cpp": "d994276c0ee05fb862f525a01e636e7f1c4b0d502ab7e4794b6608a8cc272676",
+    "core/context.h": "d0ac7b1e8fd3ee7536617d8b8dddad169bb70c4cb42b17a4e5ead4db39e07808",
+    "core/conv.cpp": "1de979ead5489bca2f28f361a605fb39dcce764f119f8bf6dfe2441e651ee6c3",
+    "core/conv.h": "14390f777de012aa9c6160b840cf5a06cad8d48d99797f987b9ba5fb0dcabc18",
+    "core/data.h": "7b6af90a5c15d782ff4e2815b25a713687cbf36a818f4af46619c2f72e0a34d3",
+    "core/device.cpp": "d521deb6f96d37024e511719c648f8f9b6b81ae20ae5d97b43d7b47123a35449",
+    "core/device.h": "e76f9fc0a998519c61d9eeeebce1237ae4982211020080c5a56999cb5c1e2981",
+    "core/device_factory.h": "bc9134ba3862a0c15344fead820f4cb60f30130caf6995a0102ab1e9199579bd",
+    "core/engine.cpp": "0899520326b9ecc1ea652a110c2173672bdd570ef3bd2731a2b8b2b6f931dd51",
+    "core/engine.h": "f8d69700af0941fc74f226f0642367310f92e2ec1050a31954d04e2674ca2c6c",
+    "core/exception.cpp": "46646aebde80940b25adb8958262b3b7a55d9ff87e0e729f0f9bdf5ac87b5f59",
+    "core/exception.h": "bfb0d574b570243366ebb7602f891e307563788c6aa66ead57ed99b5f08cc007",
+    "core/filter.cpp": "5b1ed5b84ff1b1f5a0589ce9e1134d8e4cc6de9d4a79796da1aa045043f7535d",
+    "core/filter.h": "bbfdef8bc852a01bce83a129daf3b1b0026c05e1e6706c06ea7d81bbcab50f07",
+    "core/graph.cpp": "4c1cf4f582251525d7cd337464e31f93738679be2e5abaf2185691792ff61bf6",
+    "core/graph.h": "203b11dfebf4c59bb6db7215e7f9e2ce6fd678995eb70240e27aedf0d78ae510",
+    "core/heap.cpp": "52ab1f33454f04036b5801407dc0077c11db0729883be5ce866ae685ab2b4062",
+    "core/heap.h": "64c9f0efdf95aa91975219ba147a9beb35a0040ea4c3d00edaba20ed9a2bb218",
+    "core/image.cpp": "ef31d099242bcbbd7ee511bbd4a3b8995ec5f512b935e15a4b56e71a93ba26d2",
+    "core/image.h": "4822f7992a924f61cade7d048e2ad13668a35c4cc4ff19342fb014cca468c457",
+    "core/image_accessor.h": "08197ab871bbb343ee5303f2b99ec6bea5ae890c9c7b1904a37fe691e5e50edd",
+    "core/image_copy.h": "23d47db9dc3bd10e0f0ff96f8827d4b50de31c9085498d525b36cd1023694e91",
+    "core/input_process.cpp": "40190996f06c4893e35a9ccac7471318b0ad3b33e646e40503e21a17a2eb98d3",
+    "core/input_process.h": "b4facbd9e74f77e71baa9c057a038168649a62369a83939f402efc9c7a074174",
+    "core/kernel.h": "a6925148133277288ebc20f1a552ba06d8e5efae2e5f32b1eb96a330265cad95",
+    "core/math.h": "b631ee2cf578d570fbcbe3ca7d86a990d82c90c5a76b4353cbd3a0ed939f35ad",
+    "core/module.h": "cc7fcbc2bfb0011bede6a8ff4b39c456e365641ffa8701c8c51c63c6a59b4fb6",
+    "core/op.cpp": "70e3a24d32cc903d7772eb330af20eda983c05c04cdcc9f5ee65148a888a07ca",
+    "core/op.h": "ca9a8266b486a699bb44f18a43bb052ab57955ccabeff698b73c32649a668e26",
+    "core/output_process.cpp": "00942d3586224f16e8b1abda0f800ed883516124e581fc3d9aec536bea319f6f",
+    "core/output_process.h": "6741f11dab8458fb2d2e64a3ea5c4e0ac1b165bdfe3e327f94192c4672bed8f4",
+    "core/pool.cpp": "7d2b206afa2665ddef42c83c190759639fd2b412ea0aab8049cf53a9a7b0e2b2",
+    "core/pool.h": "96ab15877f0197087da73d7324933dc4e0ecb86e20241872ff3e15498335443b",
+    "core/progress.cpp": "bf780f1000ba8c7f2fe42ad95cb47041592525b1669a89dba848e3b7d38fa16c",
+    "core/progress.h": "d2f07824ff0594d3c5761ed9e2ea473ddbd58a268fecd0274574f9b0648c90e0",
+    "core/record.h": "2dd64f18bd01bbe46d09dd445be750e9e17c4ea4f127ba10c7b5b020ac778fc3",
+    "core/ref.h": "77bdfb0218b06cddd15214af35602ce6fcbcd8d41f045137ecd8d4ec2c22f49e",
+    "core/rtlightmap_filter.cpp": "bf33e766dfea395f619dc4dc4f31b6514f7f152acd709b4085208e9d90730517",
+    "core/rtlightmap_filter.h": "19f4d562143246ba13c93705d50ed2c2785e6ef1355dbe6d1d1166707f93d28f",
+    "core/semaphore.h": "3c85e449787e0f827caad13fc4e6f7c75e890071e3c4dfebd80e4775a5abce35",
+    "core/subdevice.cpp": "a7ea2b4c89e59ea6c26669efa549ceb0fef5bd47bec7d18c8f6964f5cd46ff18",
+    "core/subdevice.h": "9f92e29d1aa2872d4aa92a3b16ec017862b119e1b77e2e7d201dcc3275c70cf3",
+    "core/tensor.cpp": "cd25de3f01de41f8f119536443c7ca6ad5c93d5f00c8b114ad5f90b93a1cbd6b",
+    "core/tensor.h": "c1e956cd59cbc5ad67bc63c673973a022564ad0f848b5b6bd1f1581cd043da8e",
+    "core/tensor_accessor.h": "8b8554d5494596f4238de74c51e946262b63c69c5aa14afe91041718bbe3d769",
+    "core/tensor_desc.h": "5701897332d1d777388482aedaeed176b0e2e3067b3ae80a3fce1f57808e12b7",
+    "core/tensor_layout.h": "42348ea78b0a4697c2aeb9256a7f04b26a473876dedbd771d186b86496926708",
+    "core/tensor_reorder.cpp": "6442d546342a4c834c19d21cba8a5349f9895c51928b21576349020120edf360",
+    "core/tensor_reorder.h": "11cab9f4e3b01000a59fc7aac1c2f8bd1fcd3707e7185addde10ae49ff079331",
+    "core/thread.h": "3bbd43c7789c8d791d5887214e673076c7a466daa721d2730c7eaeae8cdb1824",
+    "core/tile.h": "b9eb96f92ad98828dd1ed53cdb91e8e64c7ca1d0a91381bcd52e4cdc3b99176d",
+    "core/tza.cpp": "402c0ad780606f49f285451953ca969a2ce726da5646e414f0ee652ee05c4dc7",
+    "core/tza.h": "bf00824ac8214059e05a9d19270f0dfa7da3792f9d3c7b0dd51f290d85bcc254",
+    "core/unet_filter.cpp": "4b55e6a000c177702de515cadf291c5aebed963045ef8fe7f91d41368f04dd67",
+    "core/unet_filter.h": "b6fe444233681ee715c0f7c68831779ba6fe79d59a8f3a70a4689560d84db90e",
+    "core/upsample.cpp": "9112feff84481c42fe765610b5f2d7cd029a02ae8196f3fb69f918088a26a411",
+    "core/upsample.h": "8202a31d59a88d03127af0a4e15512566b3dfa75d6557318601ab190f583cefe",
+    "core/vec.h": "f0bb2550b305e062d0618dda3b1d55addf46da34f478262909196eb357333428",
+    "core/verbose.h": "439ca65de7334c87dca32699e7cb50e7d1bf2b8729e545cac02057d563f47a98",
+    "devices/cpu/color.ispc": "7564600afdaf5a6826aec0e4da9cb7e9c94403b3a195bc3ef20c5cd38fcd36de",
+    "devices/cpu/color.isph": "7fcc70167eb938f4e8d460ec612df57c7d25d71eb68be936343572cf4e2e5557",
+    "devices/cpu/cpu_autoexposure.cpp": "5f40d5373738b48c0d4d642715b2f643a1b9a8af34bbdb886d2b92b463ba8449",
+    "devices/cpu/cpu_autoexposure.h": "59d0bfacdd22be19ae4cb3aaf122467c6739e0ce32b7c9558dd48a3a0871059c",
+    "devices/cpu/cpu_autoexposure.ispc": "cdcfe3c4764379b398c1b637066f40f37f827cb86114055f5d439a5ffd44fdf8",
+    "devices/cpu/cpu_common.cpp": "ef9d979196f19c501cc61ddd269d15b36a6c99dc6c96b2aaa38cb6bfb9d7f80c",
+    "devices/cpu/cpu_common.h": "a1cb134037c4b7a77edc3e633ea2e650b6c18d21b093b9ad5f1a3179dc4e9578",
+    "devices/cpu/cpu_conv.cpp": "8abb21ff86f281733640fcd7414d976d0802a7fef7996a738cb3144be61eab98",
+    "devices/cpu/cpu_conv.h": "afad33778a992b9d7af31ad423ef61da2d3bdb3db053227b08f64406379f090b",
+    "devices/cpu/cpu_conv.ispc": "d247cbe7bea7e2c888be670ae768b8e68fa13c94c00c16d304f6ac8472c584ef",
+    "devices/cpu/cpu_device.cpp": "28608d2cbcf57d8eea26f823f68df88bdf272c09018d8637206b52732a736d3a",
+    "devices/cpu/cpu_device.h": "3323b3216ccb42d83b862fddabed9cca152a607cd8df9166b6b7aa6be91d30b9",
+    "devices/cpu/cpu_engine.cpp": "20cbc513060cf9b88fffae2207c4599372c3ac0a3d686ab1a179259939ccc1dd",
+    "devices/cpu/cpu_engine.h": "085e5334bdab7a547ad24445ead6175015adbbe7c8af424bd29412509dc9e8df",
+    "devices/cpu/cpu_image_copy.cpp": "d4ded861b622f250dc39abdb1bf84ccad3845258376813faab35d5a74b0678f0",
+    "devices/cpu/cpu_image_copy.h": "0486cf234c8d4976893330ff3c014ff611184aa776a902b59ed26be3212ddbd7",
+    "devices/cpu/cpu_image_copy.ispc": "246a0dc2c3d68abb4edee801390a6c0b4f399978d47862666fdeada98bdc0066",
+    "devices/cpu/cpu_input_process.cpp": "eaf131dec024b67f3dae21e44fdac760b0ad5480fb9eaf3c6b8bf4fc04ac1a7d",
+    "devices/cpu/cpu_input_process.h": "3dcf82ad3c820371bceb87f6031082a6f8962a00b9951004cd03a1eaeffcc8ef",
+    "devices/cpu/cpu_input_process.isph": "2eab25bb4fd26ddd01030132722b99d78794f70eb8fed31c1b62bd2e1d9bc00f",
+    "devices/cpu/cpu_input_process_f32.ispc": "4cfd6bffc65cfb7afe1f1fb09084ee0b79cb86c9e8f4f4ec3ee5b72b55af2e28",
+    "devices/cpu/cpu_module.cpp": "432684d8583959582ea575b76e5f9fe43c0535e35a2b5e44db4bd9bf9080622e",
+    "devices/cpu/cpu_output_process.cpp": "edf58b8978cf946849e08c24a686465dbe4f03849d5779771341f9ec008f6d6a",
+    "devices/cpu/cpu_output_process.h": "9bdbdb7208ebccaf13165cc3e7c1dc93aa71f61287561b0189f16262b0bee352",
+    "devices/cpu/cpu_output_process.isph": "eedefc04d56b20ba7cd20da52598d7190830436734cb0309463414259262b3c9",
+    "devices/cpu/cpu_output_process_f32.ispc": "568d0e820a9f4854bb6ba0c375c243c615e6ee379ff9025dbf3a4a70285dcb67",
+    "devices/cpu/cpu_pool.cpp": "6730b76edf833b023ab58606d3cfcea96a99f1b2e17273e0b57f185264c346a9",
+    "devices/cpu/cpu_pool.h": "466e085f505082faa2b9ab5fb9d3e17934855d57601af6cdbc0fef810e672fd0",
+    "devices/cpu/cpu_pool.isph": "4d47e7ac4898cded21add14143a95ebfbfae0b27f59fed81c902a022d54f1ba7",
+    "devices/cpu/cpu_pool_f32.ispc": "56426e6a1a7447283e8863443d5c5ee1c5e8307f3e322d8be5bf659472b059d2",
+    "devices/cpu/cpu_upsample.cpp": "146c08a703c7792edb7ab7782103e8d3012d8ddd49d2ed820efca57aa7017ebf",
+    "devices/cpu/cpu_upsample.h": "e061bff2a8d9feb456ced25d435dc4bd4705cca60465c0b6645b913c73f65b13",
+    "devices/cpu/cpu_upsample.isph": "2b2e3de2fcc074d12227ecf868562e20cecf3997901440df6aba6b5a81bd1547",
+    "devices/cpu/cpu_upsample_f32.ispc": "5a83815d0354b362a91b9127db5c1a8eed3f1d1404472c3f1f758cd291ddda13",
+    "devices/cpu/image_accessor.isph": "90d2e97f8e433d806a5945d7fbae28e26a6b224108e899f6524dfe91efdb7469",
+    "devices/cpu/math.isph": "e08c998b5c28329bbf28c179a01602af49c99987c61185da0784d3780f2f6e29",
+    "devices/cpu/platform.ispc": "7c1347c74f9f7d6272b6d89d5b1394676d02e6573ec800bd0579b5bf64690e51",
+    "devices/cpu/platform.isph": "f148c8d01c398a65477ca72e6dd3561fac4c62c745dad20769b872c940ca1aaa",
+    "devices/cpu/tasking.cpp": "80cb04fc813c8c6cf11b14f6c6c226def9ccd92b86427f92c902c095ca51e857",
+    "devices/cpu/tasking.h": "62fb1f7b293c91e00cbf0c85c66b57bb2e727dcb71beb3bc01bba580136665dc",
+    "devices/cpu/tensor_accessor.isph": "af888cc46f42ad7d588a19158d0008e66bcc8859c61eec7ea44fdfa79545fc83",
+    "devices/cpu/tile.isph": "50e3eeee9fc64c13e526a7739ef7979685ac9a7ea51c704c5d66a7434d37413d",
+    "devices/cpu/vec.isph": "894e6588635d32043916a0cd3c829d92889ee0a3ee021a5d4845668befacbc24",
+    "include/OpenImageDenoise/config.h": "a05b61f51e90c8a9ec3d9bce6b29125c4c938ae3d97ab43469825b382837ec27",
+    "include/OpenImageDenoise/oidn.h": "ddc1d15aac1ae3632e1d101976799d7ef62eafcdff46ee2387e1c57a8ce26354",
+    "include/OpenImageDenoise/oidn.hpp": "5bb445d4600b32a204115b80d0d27a58033cac8386a1a7df245c5db6727beeed",
+    "weights/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "weights/rtlightmap_dir.cpp": "99d4a1467bdab63c6c4796e334310493fd0bd7730cf9c59d6452ad48f6428ff8",
+    "weights/rtlightmap_dir.h": "de1d98d00631ddcc2d3c4df148e3695dd03be82a37c4c116ce315d493ed40a73",
+    "weights/rtlightmap_dir.tza": "3fa8be25ea8ef4db87d2db5b85df63cfb251ca736d1075b787c56a6cc9c8541c",
+    "weights/rtlightmap_hdr.cpp": "1e2ebc6d2025e5035da79e06bfedbe5ec4306ea5051970e7de7611d5ec24c5a9",
+    "weights/rtlightmap_hdr.h": "630622f60bc4adca70ee2b83e24a02c6b367433343c76a2496fe56acff779c02",
+    "weights/rtlightmap_hdr.tza": "5f9757cb6a3d6c966cbd50dcd0cbffef88fe78f80cb7bf45ca99bcbd4ff1292d"
+  },
+  "pragmaDirectives": [
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 38,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 41,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 48,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 51,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 57,
+      "text": "#pragma nounroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 60,
+      "text": "#pragma nounroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 63,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 66,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 72,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 88,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 91,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 97,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "line": 100,
+      "text": "#pragma unroll"
+    },
+    {
+      "file": "devices/cpu/cpu_upsample.cpp",
+      "line": 64,
+      "text": "#pragma unroll(16)"
+    },
+    {
+      "file": "weights/rtlightmap_dir.cpp",
+      "line": 11,
+      "text": "#pragma clang diagnostic push"
+    },
+    {
+      "file": "weights/rtlightmap_dir.cpp",
+      "line": 12,
+      "text": "#pragma clang diagnostic ignored \"-Wc23-extensions\""
+    },
+    {
+      "file": "weights/rtlightmap_dir.cpp",
+      "line": 16,
+      "text": "#pragma clang diagnostic pop"
+    },
+    {
+      "file": "weights/rtlightmap_hdr.cpp",
+      "line": 11,
+      "text": "#pragma clang diagnostic push"
+    },
+    {
+      "file": "weights/rtlightmap_hdr.cpp",
+      "line": 12,
+      "text": "#pragma clang diagnostic ignored \"-Wc23-extensions\""
+    },
+    {
+      "file": "weights/rtlightmap_hdr.cpp",
+      "line": 16,
+      "text": "#pragma clang diagnostic pop"
+    }
+  ],
+  "notes": [
+    "Denoiser of the static lighting baker (Docs/Design/Ignis sections 14.15.5 and 14.15.6), the one UE GPU Lightmass uses. Only IgnisRunner calls it, so it is linked into the worker program and the tests.",
+    "One instruction set per architecture (SSE4.2 or NEON) and vector width 8, so the result does not depend on the CPU or the thread count. The convolution assumes a vector width equal to the channel block (8) and adds negative offsets, so ispc asks for width 8 and 64 bit addressing (Docs/Design/BuildTargets section 3.12). The caller checks SSE4.2 before the first call.",
+    "Every exception is caught at the C API: the library has no threads of its own and runs the work on the calling thread or in the caller's parallel loop.",
+    "weights/*.cpp embed the .tza files with #embed, which clang supports in C++23 as an extension; the pragmas of those two files allow it."
+  ],
+  "modifications": [
+    {
+      "file": "api/api.cpp",
+      "upstreamSha256": "373d962cf62a94e4f2bcd1be97ca095bb1280539e54287bbacfd3185bc72cd7c",
+      "reason": "Add oidnSetDeviceParallelFor, the caller's parallel loop."
+    },
+    {
+      "file": "common/platform.h",
+      "upstreamSha256": "7024f4c648fb93d7e8d98d629123b681fa75642b3225adf88e033bd2354bf3f0",
+      "reason": "Do not read environment variables; the user's environment must not change the results."
+    },
+    {
+      "file": "core/buffer.cpp",
+      "upstreamSha256": "b0dbda9e25017f76184cfae487fe04d01f181c4618644491361c3f383f1a8419",
+      "reason": "Comment out the names of unused parameters (unused-parameter warning)."
+    },
+    {
+      "file": "core/color.cpp",
+      "upstreamSha256": "8319f8992f9f4c82b65dfc3daede4e5e6d35115727c1d5b866ce4f3b0d8422fb",
+      "reason": "Write the logarithm of the transfer function normalization as a value, because C run-time results differ between CPUs, and reject the curves RTLightmap does not use."
+    },
+    {
+      "file": "core/context.h",
+      "upstreamSha256": "e8600ff7d97583a42fef4ada77015e7d81bb67641371b276894c6366347cd076",
+      "reason": "Remove the loading of device modules from files; the CPU device is registered statically."
+    },
+    {
+      "file": "core/device.cpp",
+      "upstreamSha256": "bc364dc4d056e0685a233abcb9e10932db0b5ee6748dafd30a136ee1d384cef7",
+      "reason": "Add the parallel loop entry of the device and remove the RT filter, whose weights are not imported."
+    },
+    {
+      "file": "core/device.h",
+      "upstreamSha256": "5520f89c41fa3ede24d8cade0b5e259f56b8befbcf68c5b1b128c733fa7ff984",
+      "reason": "Declare the parallel loop entry of the device and comment out the name of an unused parameter (unused-parameter warning)."
+    },
+    {
+      "file": "core/engine.cpp",
+      "upstreamSha256": "739ba7492a7cbcaeb1418715bcf45032eaedce1f6eadca083ceaa7eca7d2afc3",
+      "reason": "Comment out the names of unused parameters (unused-parameter warning)."
+    },
+    {
+      "file": "core/engine.h",
+      "upstreamSha256": "5ddd48d84033315c824de287fc0db14dbafa87b833dfee1208e444f2afcc18e5",
+      "reason": "Comment out the names of unused parameters (unused-parameter warning)."
+    },
+    {
+      "file": "core/graph.cpp",
+      "upstreamSha256": "699396a97941cf8c878a1fb20029084b6a2024de8d4f8e6b8b6aa0917b9170af",
+      "reason": "Capture this explicitly (deprecated-this-capture warning)."
+    },
+    {
+      "file": "core/module.h",
+      "upstreamSha256": "e7f7012b4c2bdd750d23209a136bc8a471cdee1318bc071379e4012741ae4798",
+      "reason": "Remove the loading of device modules from files; the CPU device is registered statically."
+    },
+    {
+      "file": "core/op.h",
+      "upstreamSha256": "9848c729ed83bf48de1b4d08ec269caa21b46ec9793c471ef4baf239ef525adb",
+      "reason": "Comment out the names of unused parameters (unused-parameter warning)."
+    },
+    {
+      "file": "core/tensor.cpp",
+      "upstreamSha256": "ceff109b76cb2d0557bb0895347566d79b0e4f04b07858f49de8c6ff79add5de",
+      "reason": "Comment out the names of unused parameters (unused-parameter warning)."
+    },
+    {
+      "file": "core/tensor.h",
+      "upstreamSha256": "ef7c5e6e0b81dcc97005cb4bbb79aa7f3c5a869378701ae11d44957873c5e311",
+      "reason": "Remove the accessor of the AMX kernels, which are not imported."
+    },
+    {
+      "file": "core/tensor_layout.h",
+      "upstreamSha256": "cf57b283e9d53f3c8c965b3e78d4a7d2ad41e3f254c98412193f77d9a1d950cd",
+      "reason": "Comment out the names of unused parameters (unused-parameter warning)."
+    },
+    {
+      "file": "core/unet_filter.cpp",
+      "upstreamSha256": "26bf2973826854e5f15bd1d2c7ee2cb3a68b2da4679628113f932932d5e72828",
+      "reason": "Report the memory of the committed filter as the integer parameter memoryMB; upstream only prints it."
+    },
+    {
+      "file": "core/unet_filter.h",
+      "upstreamSha256": "5da1e1a310e0827b1fba2bd2955acaf69e97f31cf75df48420e65e90af6e6194",
+      "reason": "Report the memory of the committed filter as the integer parameter memoryMB; upstream only prints it."
+    },
+    {
+      "file": "devices/cpu/cpu_autoexposure.cpp",
+      "upstreamSha256": "f1e97cd04c36b0f8a7bd504ce5d4ccd80fb27dc9bfc341b60937dcfba7f14bed",
+      "reason": "Sum the log luminance per row of bins and add the rows in order, so the split across threads does not matter, and take the logarithm and exponential from ISPC."
+    },
+    {
+      "file": "devices/cpu/cpu_autoexposure.ispc",
+      "upstreamSha256": "52038032be9110ee55958b11ec9a23bd4b0168e3e5076fff94cf953c329a6b67",
+      "reason": "Add the logarithm and exponential of the ISPC math library, because the C run time picks an implementation by CPU."
+    },
+    {
+      "file": "devices/cpu/cpu_common.cpp",
+      "upstreamSha256": "ceef5e08b9717cce11cfdd1b9d8aa5f363ec916c7a80efc9bf7e568bba5531b9",
+      "reason": "Remove the accessor of the AMX kernels, which are not imported."
+    },
+    {
+      "file": "devices/cpu/cpu_conv.cpp",
+      "upstreamSha256": "b9002a9758428401d28fef1f1d171efe894f8422cab162e036c7794e0c270485",
+      "reason": "Choose the number of output chunks by the cache size only, not by the thread count, and capture this explicitly (deprecated-this-capture warning)."
+    },
+    {
+      "file": "devices/cpu/cpu_conv.ispc",
+      "upstreamSha256": "2aab8695be8778191a18a000c97b07cd435e24789c5c0600c2cd69426d060181",
+      "reason": "Give the ambiguous max call a float literal (ISPC warning)."
+    },
+    {
+      "file": "devices/cpu/cpu_device.cpp",
+      "upstreamSha256": "79eebe7d5f4ef36bbf73b04eaf7d569bfd716d26bb197286fa57efb49be0effb",
+      "reason": "Remove the thread settings, the AMX checks and TBB, and store the caller's parallel loop."
+    },
+    {
+      "file": "devices/cpu/cpu_device.h",
+      "upstreamSha256": "e0b766fd59f55bf8b8760a43f6268f46eec26cf70862a933960e8b72ea664f33",
+      "reason": "Remove the thread settings and store the caller's parallel loop."
+    },
+    {
+      "file": "devices/cpu/cpu_engine.cpp",
+      "upstreamSha256": "4f2446cb300b8bc3f8bf8856d840a1fcf5061e43fe5d0e8ce70bcd909a294d54",
+      "reason": "Remove TBB, the thread affinity, the queue thread and the AMX and half precision kernels; the work runs on the calling thread."
+    },
+    {
+      "file": "devices/cpu/cpu_engine.h",
+      "upstreamSha256": "5ae652c46ce4a304991317154c981c80d361ed12a78e9b0428478947706611f3",
+      "reason": "Remove TBB, the thread affinity and the queue thread; the work runs on the calling thread."
+    },
+    {
+      "file": "devices/cpu/cpu_input_process.cpp",
+      "upstreamSha256": "3a99a789591c70b5906078a910de9932f2e1fdd91c5d5db3b36fe05d3e051ab4",
+      "reason": "Remove the half precision kernel, which needs a vector width of 16."
+    },
+    {
+      "file": "devices/cpu/cpu_output_process.cpp",
+      "upstreamSha256": "35d0e2d134e5bfc1200a705ffa45d8d40aba70e757a696deb50170f0eeddd5a5",
+      "reason": "Remove the half precision kernel, which needs a vector width of 16."
+    },
+    {
+      "file": "devices/cpu/cpu_pool.cpp",
+      "upstreamSha256": "2d44a6a118dd954b394b0494536c8c0e286afa91f8a16534273835a26dddd84a",
+      "reason": "Remove the half precision kernel, which needs a vector width of 16."
+    },
+    {
+      "file": "devices/cpu/cpu_upsample.cpp",
+      "upstreamSha256": "f1c7f37ab972d44c000cf6eb6f8091d0f8452d52cbcaf82671f658a0a67faf78",
+      "reason": "Remove the half precision kernel, which needs a vector width of 16."
+    },
+    {
+      "file": "devices/cpu/tasking.cpp",
+      "upstreamSha256": "113d54350ef1f8105b0507c956b3a147e8c45cc0b529bc8b79ea7852988ed0e7",
+      "reason": "Replace the TBB arena with a parallel loop that calls the caller's function, keeps the first exception and rethrows it after the loop."
+    },
+    {
+      "file": "devices/cpu/tasking.h",
+      "upstreamSha256": "9369d8ef928790de3a9a3b62b7ba2fc5521d712e99be25973dfd5b4cc32b8cbb",
+      "reason": "Replace the TBB arena with a parallel loop that calls the caller's function, keeps the first exception and rethrows it after the loop."
+    },
+    {
+      "file": "include/OpenImageDenoise/config.h",
+      "upstreamSha256": null,
+      "reason": "Added file: the header the upstream CMake build generates, written for a static library with the CPU device and the RTLightmap filter only."
+    },
+    {
+      "file": "include/OpenImageDenoise/oidn.h",
+      "upstreamSha256": "f59758986a79ed60739a9a7a13a39a99cc6c4b35a04d9135769480124fa1f0af",
+      "reason": "Declare oidnSetDeviceParallelFor, the caller's parallel loop."
+    },
+    {
+      "file": "weights/rtlightmap_dir.cpp",
+      "upstreamSha256": null,
+      "reason": "Added file: embeds rtlightmap_dir.tza in place of the array source the upstream build generates."
+    },
+    {
+      "file": "weights/rtlightmap_dir.h",
+      "upstreamSha256": null,
+      "reason": "Added file: declares the embedded weights."
+    },
+    {
+      "file": "weights/rtlightmap_hdr.cpp",
+      "upstreamSha256": null,
+      "reason": "Added file: embeds rtlightmap_hdr.tza in place of the array source the upstream build generates."
+    },
+    {
+      "file": "weights/rtlightmap_hdr.h",
+      "upstreamSha256": null,
+      "reason": "Added file: declares the embedded weights."
+    }
+  ],
+  "patch": "Rocks.patch"
+}
