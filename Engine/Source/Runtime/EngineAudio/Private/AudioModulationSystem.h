@@ -20,6 +20,10 @@ public:
         void* context = nullptr;
         uint32 (*acquire)(void* context,
                           const ControlEnvelopeFollowerValue& follower) noexcept = nullptr;
+        // 잡은 칸의 설정(버스 포함)을 envelope을 이은 채 바꾼다. 새 버스를 잡지 못하면 칸은
+        // 그대로다.
+        void (*update)(void* context, uint32 slot,
+                       const ControlEnvelopeFollowerValue& follower) noexcept = nullptr;
         void (*release)(void* context, uint32 slot) noexcept = nullptr;
         float (*value)(void* context, uint32 slot) noexcept = nullptr;
     };
@@ -48,7 +52,8 @@ public:
     void Update(uint64 mixFrame) noexcept;
 
     // 참조를 하나 더한다(칸이 없으면 만들고 하위 참조도 잡는다, 더 새 serial이면 설정을 바꾼다).
-    // 표가 차면 InvalidModulatorEntry이고 Dropped가 오른다.
+    // 표가 차면 InvalidModulatorEntry이고 Dropped가 오른다. 바꿔 둔 스냅숏(OverrideModulator)이
+    // 있는 키는 준 것 대신 그것을 쓴다.
     uint32 Acquire(const ControlModulatorRef& modulator) noexcept;
     void Release(uint32 entry) noexcept;
 
@@ -76,7 +81,7 @@ public:
         return nonFinite_;
     }
 
-    // 값이 바뀐 갱신마다 오르는 번호다(대상 dirty 판정).
+    // 값이나 bypass가 바뀔 때마다 오르는 번호다(대상 dirty 판정).
     uint64 ValuesVersion() const noexcept {
         return valuesVersion_;
     }
@@ -141,6 +146,10 @@ private:
     void AcquireChildren(const ControlModulatorData& data, uint32* children,
                          uint32& count) noexcept;
     void ReplaceData(uint32 index, const ControlModulatorRef& modulator) noexcept;
+    ControlModulatorRef* FindOverride(uint64 key) noexcept;
+    void UpdateModulator(const ControlModulatorRef& modulator) noexcept;
+    void OverrideModulator(const ControlModulatorRef& modulator) noexcept;
+    void ClearOverride(uint64 key) noexcept;
     float BusDefault(uint32 entry) const noexcept;
     float BusStartValue(uint32 entry) const noexcept;
     Mix* FindMix(uint64 key, bool global) noexcept;
@@ -160,11 +169,15 @@ private:
     void UpdatePatch(uint32 index) noexcept;
     void NoteDropped(const char* what) noexcept;
     uint32 AcquireFollower(const ControlModulatorData& data) noexcept;
+    void UpdateFollower(uint32 slot, const ControlModulatorData& data) noexcept;
     void ReleaseFollower(uint32 slot) noexcept;
 
     Array<Entry> entries_;
     Array<Mix> mixes_;
     Retained retained_[MaxRetainedModulators];
+    // 앞 overrideCount_개만 쓴다.
+    ControlModulatorRef overrides_[MaxModulatorOverrides];
+    uint32 overrideCount_ = 0;
     Array<ModulationMixEnded> ended_;
     ModulationSettings settings_;
     FollowerHooks followerHooks_;

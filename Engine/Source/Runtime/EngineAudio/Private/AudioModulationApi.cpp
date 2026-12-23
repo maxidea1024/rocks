@@ -448,6 +448,87 @@ Result<void> AudioEngineSubsystem::ReleaseControlModulator(uint64 modulatorKey) 
     return Result<void>::Success();
 }
 
+Result<void>
+AudioEngineSubsystem::UpdateControlModulator(const ControlModulatorRef& modulator) noexcept {
+    if (!modulator) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateControlModulatorData(*modulator); !valid) {
+        return valid;
+    }
+
+    engine_audio_detail::ModulationCommand command;
+    command.type = engine_audio_detail::ModulationCommandType::UpdateModulator;
+    command.modulator = modulator;
+    return PushModulationCommand(command);
+}
+
+Result<void>
+AudioEngineSubsystem::OverrideControlModulator(const ControlModulatorRef& modulator) noexcept {
+    if (!modulator) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateControlModulatorData(*modulator); !valid) {
+        return valid;
+    }
+
+    if (auto started = StartModulationState(); !started) {
+        return started;
+    }
+
+    uint64* slot = nullptr;
+    for (uint64& key : modulation_->overrides) {
+        if (key == modulator->key) {
+            slot = &key;
+            break;
+        }
+
+        if (key == 0 && slot == nullptr) {
+            slot = &key;
+        }
+    }
+
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    engine_audio_detail::ModulationCommand command;
+    command.type = engine_audio_detail::ModulationCommandType::OverrideModulator;
+    command.modulator = modulator;
+    if (auto pushed = PushModulationCommand(command); !pushed) {
+        return pushed;
+    }
+
+    *slot = modulator->key;
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::ClearControlModulatorOverride(uint64 modulatorKey) noexcept {
+    if (modulation_ == nullptr || modulatorKey == 0) {
+        return Result<void>::Success();
+    }
+
+    for (uint64& key : modulation_->overrides) {
+        if (key != modulatorKey) {
+            continue;
+        }
+
+        engine_audio_detail::ModulationCommand command;
+        command.type = engine_audio_detail::ModulationCommandType::ClearModulatorOverride;
+        command.key = modulatorKey;
+        if (auto pushed = PushModulationCommand(command); !pushed) {
+            return pushed;
+        }
+
+        key = 0;
+        break;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AudioEngineSubsystem::PushModulationRouting(PlaybackHandle handle,
                                                          audio::ControlDestination destination,
                                                          Span<const ControlModulatorRef> modulators,

@@ -868,6 +868,8 @@ private:
     void ApplySignalBusCommand(const ControlCommand& command, ControlBatch& batch) noexcept;
     static uint32 AcquireFollowerHook(void* context,
                                       const ControlEnvelopeFollowerValue& follower) noexcept;
+    static void UpdateFollowerHook(void* context, uint32 slot,
+                                   const ControlEnvelopeFollowerValue& follower) noexcept;
     static void ReleaseFollowerHook(void* context, uint32 slot) noexcept;
     static float FollowerValueHook(void* context, uint32 slot) noexcept;
     void ApplySetModulationRouting(const ControlCommand& command) noexcept;

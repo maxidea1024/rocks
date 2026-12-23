@@ -175,6 +175,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     engine_audio_detail::ModulationSystem::FollowerHooks hooks;
     hooks.context = this;
     hooks.acquire = &AcquireFollowerHook;
+    hooks.update = &UpdateFollowerHook;
     hooks.release = &ReleaseFollowerHook;
     hooks.value = &FollowerValueHook;
     modulation_.SetFollowerHooks(hooks);

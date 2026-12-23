@@ -245,6 +245,11 @@ public:
     // 없으면 CapacityExceeded.
     Result<AudioSignalFollowerHandle>
     AcquireSignalFollower(const AudioSignalFollowerSettings& settings) noexcept;
+    // 잡은 follower의 설정(버스 포함)을 envelope을 이은 채 바꾼다(UE FEnvelopeFollowerGenerator::
+    // UpdateGenerator). 다음 블록부터 쓴다. 이전 generation·잡지 않은 버스는 StaleHandle, 범위 밖
+    // 설정은 InvalidArgument다(그때 설정은 그대로다).
+    Result<void> UpdateSignalFollower(AudioSignalFollowerHandle follower,
+                                      const AudioSignalFollowerSettings& settings) noexcept;
     Result<void> ReleaseSignalFollower(AudioSignalFollowerHandle follower) noexcept;
     // RT가 마지막 블록 끝에 게시한 값(채널 최댓값, ≥ 0)이다. 다른 generation·첫 블록 전은 0이다.
     float SignalFollowerValue(AudioSignalFollowerHandle follower) const noexcept;
@@ -493,7 +498,9 @@ private:
         AudioSignalPatchRing* ring = nullptr;
     };
 
-    // follower 설정 word(제어가 generation보다 먼저 쓴다)와 RT가 게시하는 값이다.
+    // follower 설정 word(잡을 때는 제어가 generation보다 먼저 쓴다)와 RT가 게시하는 값이다. RT는
+    // 블록마다 설정을 다시 읽는다. 바꾸는 중의 블록은 옛 word와 새 word가 섞일 수 있다. 그때
+    // 버스는 옛 버스나 새 버스이고, 색인과 generation이 어긋나면 그 블록은 값을 그대로 둔다.
     struct SharedFollower {
         uint32 generation = 0;
         uint32 busIndex = 0;
@@ -506,10 +513,8 @@ private:
 
     struct RtFollower {
         uint32 generation = 0;
-        AudioSignalBusHandle bus;
-        float attack = 0.0f;
-        float release = 0.0f;
-        float gain = 1.0f;
+        // 마지막 블록의 채널 수다. 바뀌면 envelope을 처음부터 잰다(UE SetNumChannels).
+        uint32 channels = 0;
         float envelope[MaxSignalBusChannels] = {};
     };
 
@@ -817,6 +822,8 @@ private:
     void AdvanceSignalSends(VoiceSlot& slot, uint32 frames) noexcept;
     bool ResolveSignalBus(AudioSignalBusHandle bus) noexcept;
     void ProcessSignalFollowers() noexcept;
+    Result<void> ValidateSignalFollower(const AudioSignalFollowerSettings& settings) const noexcept;
+    void PublishSignalFollower(uint32 index, const AudioSignalFollowerSettings& settings) noexcept;
     void ProcessSignalPatches() noexcept;
     // post·pre는 pan한 출력 레이아웃, foaPost·foaPre는 앰비소닉 버스용 FOA 인코드다(그 지점의
     // 앰비소닉 send가 없으면 null — 3.55.3절).

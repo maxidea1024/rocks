@@ -666,6 +666,22 @@ public:
     // CapacityExceeded.
     Result<void> RetainControlModulator(const ControlModulatorRef& modulator) noexcept;
     Result<void> ReleaseControlModulator(uint64 modulatorKey) noexcept;
+    // 도는 모듈레이터의 설정을 새 스냅숏으로 바꾼다(UE UpdateModulator). 재생, 믹스, 상위
+    // 모듈레이터가 쓰는 같은 키에 닿고 버스 값·LFO 위상·envelope은 잇는다. 쓰는 곳이 없거나 더 옛
+    // 스냅숏이면 아무 일도 없다. 스냅숏에 든 하위 모듈레이터(버스의 생성기, Patch의 버스)도 더
+    // 새것이면 함께 바뀐다(UE는 하위를 따로 갱신한다). 그 뒤의 재생은 에셋으로 새로 만든 스냅숏을
+    // 쓴다. 오류: null·잘못된 값 InvalidArgument, 한 묶음의 명령 상한(128) CapacityExceeded.
+    Result<void> UpdateControlModulator(const ControlModulatorRef& modulator) noexcept;
+    // 이 키를 쓰는 곳이 모두 준 스냅숏을 쓰게 바꿔 둔다(지금 도는 것과 앞으로의 재생 — 재생이
+    // 에셋으로 만든 스냅숏을 가린다). 편집기가 저장하지 않은 값을 Tryout에 들려줄 때 쓴다. 바꿔 둔
+    // 동안 UpdateControlModulator는 이 키에 닿지 않는다. 하위 모듈레이터의 키도 이 엔진이 쓰는
+    // 객체의 키여야 한다(다른 키면 따로 도는 모듈레이터가 된다). 오류: null·잘못된 값
+    // InvalidArgument, 이미 MaxModulatorOverrides(64)개를 바꿔 두었는데 새 키이거나 한 묶음의 명령
+    // 상한(128)이면 CapacityExceeded.
+    Result<void> OverrideControlModulator(const ControlModulatorRef& modulator) noexcept;
+    // 바꿔 둔 것을 푼다. 도는 값은 다음 재생이나 UpdateControlModulator가 새 스냅숏을 줄 때 바뀐다.
+    // 바꿔 두지 않은 키는 성공(아무 일 없음)이다.
+    Result<void> ClearControlModulatorOverride(uint64 modulatorKey) noexcept;
     // 재생 중 모듈레이션 routing이다(UE UAudioComponent::SetModulationRouting·AddModulationRouting·
     // RemoveModulationRouting — 3.53.4절). Set은 그 대상의 모듈레이터와 routing을 바꾸고, Add는
     // 덧붙이고 Union으로, Remove는 빼고 routing은 둔다. 끝난 재생은 성공(아무 일 없음)이다. 오류:

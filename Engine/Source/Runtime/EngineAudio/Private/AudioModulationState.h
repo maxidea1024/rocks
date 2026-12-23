@@ -33,6 +33,8 @@ struct AudioEngineSubsystem::ModulationState {
     ActiveMix mixes[engine_audio_detail::MaxControlMixes];
     GlobalValue globals[engine_audio_detail::MaxGlobalBusValues];
     Retained retained[engine_audio_detail::MaxRetainedModulators];
+    // 스냅숏을 바꿔 둔 모듈레이터 키다(0 = 빈 칸).
+    uint64 overrides[engine_audio_detail::MaxModulatorOverrides] = {};
     // 지난 묶음의 조회 값이다(키 순서 아님 — 칸 순서).
     Array<engine_audio_detail::ModulationValueRecord> values;
     // 진단 이름·종류용 스냅숏(키마다 최신 — 조회 값에 없는 키는 묶음마다 뺀다)이다.

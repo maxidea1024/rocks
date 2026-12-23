@@ -85,7 +85,8 @@ SoundSourceRef SourceWithSend(AudioEngine& fixture, float level, bool enable) no
     return made ? made.Value() : SoundSourceRef{};
 }
 
-ControlModulatorRef Follower(Allocator& allocator, uint64 key, bool invert) noexcept {
+ControlModulatorRef Follower(Allocator& allocator, uint64 key, bool invert,
+                             uint64 busKey = SignalKey) noexcept {
     auto made = SharedPtr<ControlModulatorData>::TryMake(allocator);
     if (!made) {
         return {};
@@ -95,7 +96,7 @@ ControlModulatorRef Follower(Allocator& allocator, uint64 key, bool invert) noex
     data.key = key;
     data.serial = NextControlModulationSerial();
     data.kind = ControlModulatorKind::EnvelopeFollower;
-    data.follower.bus = Target();
+    data.follower.bus = SignalBusTarget{busKey, 1};
     data.follower.invert = invert;
     return ControlModulatorRef(Move(made.Value()));
 }
@@ -301,6 +302,66 @@ TEST(EngineAudio_SignalBusFollowerTracksBus) {
     REQUIRE(fixture.Frames(2));
     CHECK(fixture.audio->ControlStats().signalBusFollowers == 0);
     CHECK(fixture.audio->ControlStats().signalBuses == 0);
+}
+
+// 도는 envelope follower를 고치면 envelope을 이은 채 새 설정으로 간다(3.60c.4절): invert는 바로
+// 1 − 값이고 0으로 떨어졌다 오르는 묶음이 없다. 버스를 바꾸면 값이 이어서 내려가고 앞 버스 칸은
+// 그것을 쓰는 재생이 끝날 때 빠진다.
+TEST(EngineAudio_SignalBusFollowerUpdate) {
+    constexpr uint64 QuietSignalKey = 0x5349474e414c3032ull;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->RetainControlModulator(Follower(fixture.allocator, FollowerKey, false)));
+    auto source = fixture.audio->Play2D(Source(fixture), SendOptions());
+    REQUIRE(source);
+    REQUIRE(fixture.Frames(SettleFrames));
+    REQUIRE(Near(ValueOr(fixture, FollowerKey), SourceLevel, FollowerTolerance));
+
+    REQUIRE(fixture.audio->UpdateControlModulator(Follower(fixture.allocator, FollowerKey, true)));
+    for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+        REQUIRE(fixture.Frame());
+        const float value = ValueOr(fixture, FollowerKey);
+        CHECK(Near(value, SourceLevel, FollowerTolerance) ||
+              Near(value, 1.0f - SourceLevel, FollowerTolerance));
+    }
+
+    CHECK(Near(ValueOr(fixture, FollowerKey), 1.0f - SourceLevel, FollowerTolerance));
+    CHECK(fixture.audio->ControlStats().signalBuses == 1);
+    CHECK(fixture.audio->ControlStats().signalBusFollowers == 1);
+
+    // 바꿔 두기도 같은 칸을 이어서 고친다.
+    REQUIRE(
+        fixture.audio->OverrideControlModulator(Follower(fixture.allocator, FollowerKey, false)));
+    for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+        REQUIRE(fixture.Frame());
+        CHECK(ValueOr(fixture, FollowerKey) > SourceLevel - FollowerTolerance);
+    }
+
+    CHECK(Near(ValueOr(fixture, FollowerKey), SourceLevel, FollowerTolerance));
+    CHECK(fixture.audio->ControlStats().signalBusFollowers == 1);
+    REQUIRE(fixture.audio->ClearControlModulatorOverride(FollowerKey));
+
+    // 소리 없는 버스로: release를 따라 단조로 내려간다.
+    REQUIRE(fixture.audio->UpdateControlModulator(
+        Follower(fixture.allocator, FollowerKey, false, QuietSignalKey)));
+    REQUIRE(fixture.Frames(2));
+    float previous = ValueOr(fixture, FollowerKey);
+    CHECK(previous > 0.0f && previous < SourceLevel + FollowerTolerance);
+    for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+        REQUIRE(fixture.Frame());
+        const float value = ValueOr(fixture, FollowerKey);
+        CHECK(value <= previous);
+        previous = value;
+    }
+
+    // 옛 버스를 계속 들으면 SourceLevel에 머문다.
+    CHECK(previous < 0.7f * SourceLevel);
+    CHECK(fixture.audio->ControlStats().signalBuses == 2);
+    REQUIRE(fixture.audio->Stop(source.Value(), 0));
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(fixture.audio->ControlStats().signalBuses == 1);
+    CHECK(fixture.audio->ControlStats().signalBusFollowers == 1);
 }
 
 // 입력 오류: 잘못된 대상(키 0·채널 9)·음수 level·지점 밖·send 수 초과.

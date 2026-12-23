@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 
 // 제어 쪽 모듈레이션 갱신이다(Docs/Design/AudioSystem 3.53.3·3.53.5·3.53.6절 AU10b3).
 namespace rocks::engine_audio_detail {
@@ -77,11 +78,14 @@ void ModulationSystem::AcquireChildren(const ControlModulatorData& data, uint32*
     }
 }
 
-uint32 ModulationSystem::Acquire(const ControlModulatorRef& modulator) noexcept {
-    if (!modulator) {
+uint32 ModulationSystem::Acquire(const ControlModulatorRef& requested) noexcept {
+    if (!requested) {
         return InvalidModulatorEntry;
     }
 
+    // 바꿔 둔 스냅숏이 있으면 그것을 쓴다(재생마다 새로 만드는 스냅숏이 되돌리지 않게).
+    const ControlModulatorRef* overridden = FindOverride(requested->key);
+    const ControlModulatorRef& modulator = overridden != nullptr ? *overridden : requested;
     const uint32 found = FindEntry(modulator->key);
     if (found != InvalidModulatorEntry) {
         ++entries_[found].refs;
@@ -150,15 +154,26 @@ void ModulationSystem::ReplaceData(uint32 index, const ControlModulatorRef& modu
         oldChildren[child] = entry.children[child];
     }
 
-    // envelope follower는 설정이 바뀌면 믹서 칸을 새로 잡는다.
+    // envelope follower는 믹서 칸을 envelope을 이은 채 고친다. 새 버스를 잡지 못하면 옛 버스를 계속
+    // 듣는다(hook이 Warning을 남긴다). 버스를 떼거나 새로 달 때만 칸을 놓거나 잡는다.
     if (modulator->kind == ControlModulatorKind::EnvelopeFollower) {
-        const uint32 renewed = AcquireFollower(*modulator);
-        ReleaseFollower(entry.follower);
-        entry.follower = renewed;
+        if (entry.follower == InvalidModulatorEntry) {
+            entry.follower = AcquireFollower(*modulator);
+        } else if (modulator->follower.bus.IsValid()) {
+            UpdateFollower(entry.follower, *modulator);
+        } else {
+            ReleaseFollower(entry.follower);
+            entry.follower = InvalidModulatorEntry;
+        }
     }
 
     const bool loopingChanged = modulator->kind == ControlModulatorKind::Lfo &&
                                 entry.data->lfo.looping != modulator->lfo.looping;
+    // bypass는 값이 같아도 대상을 바꾼다. 나머지는 값이 바뀔 때 Update가 올린다.
+    if (entry.data->bypass != modulator->bypass) {
+        ++valuesVersion_;
+    }
+
     entry.data = modulator;
     entry.childCount = count;
     for (uint32 child = 0; child < count; ++child) {
@@ -175,6 +190,65 @@ void ModulationSystem::ReplaceData(uint32 index, const ControlModulatorRef& modu
     for (uint32 child = 0; child < oldCount; ++child) {
         Release(oldChildren[child]);
     }
+}
+
+ControlModulatorRef* ModulationSystem::FindOverride(uint64 key) noexcept {
+    for (uint32 index = 0; index < overrideCount_; ++index) {
+        if (overrides_[index]->key == key) {
+            return &overrides_[index];
+        }
+    }
+
+    return nullptr;
+}
+
+void ModulationSystem::UpdateModulator(const ControlModulatorRef& modulator) noexcept {
+    // 쓰는 곳이 없으면 할 일이 없다(UE UpdateModulator). 바꿔 둔 스냅숏이 있으면 그것이 이긴다.
+    if (!modulator || FindOverride(modulator->key) != nullptr) {
+        return;
+    }
+
+    const uint32 index = FindEntry(modulator->key);
+    if (index != InvalidModulatorEntry && modulator->serial > entries_[index].data->serial) {
+        ReplaceData(index, modulator);
+    }
+}
+
+void ModulationSystem::OverrideModulator(const ControlModulatorRef& modulator) noexcept {
+    if (!modulator) {
+        return;
+    }
+
+    ControlModulatorRef* slot = FindOverride(modulator->key);
+    if (slot == nullptr) {
+        // 게임 쪽이 같은 상한으로 먼저 거른다.
+        if (overrideCount_ >= MaxModulatorOverrides) {
+            return;
+        }
+
+        slot = &overrides_[overrideCount_++];
+    }
+
+    *slot = modulator;
+    // 도는 칸은 생성 번호와 상관없이 바꾼다(재생이 만든 스냅숏이 더 새것일 수 있다).
+    const uint32 index = FindEntry(modulator->key);
+    if (index != InvalidModulatorEntry) {
+        ReplaceData(index, modulator);
+    }
+}
+
+void ModulationSystem::ClearOverride(uint64 key) noexcept {
+    ControlModulatorRef* slot = FindOverride(key);
+    if (slot == nullptr) {
+        return;
+    }
+
+    ControlModulatorRef& last = overrides_[--overrideCount_];
+    if (slot != &last) {
+        *slot = Move(last);
+    }
+
+    last = ControlModulatorRef{};
 }
 
 void ModulationSystem::Release(uint32 index) noexcept {
@@ -637,6 +711,15 @@ void ModulationSystem::Apply(const ModulationCommand& command) noexcept {
     case ModulationCommandType::Release:
         ReleaseRetained(command.key);
         break;
+    case ModulationCommandType::UpdateModulator:
+        UpdateModulator(command.modulator);
+        break;
+    case ModulationCommandType::OverrideModulator:
+        OverrideModulator(command.modulator);
+        break;
+    case ModulationCommandType::ClearModulatorOverride:
+        ClearOverride(command.key);
+        break;
     }
 }
 
@@ -866,6 +949,12 @@ uint32 ModulationSystem::AcquireFollower(const ControlModulatorData& data) noexc
     }
 
     return followerHooks_.acquire(followerHooks_.context, data.follower);
+}
+
+void ModulationSystem::UpdateFollower(uint32 slot, const ControlModulatorData& data) noexcept {
+    if (followerHooks_.update != nullptr) {
+        followerHooks_.update(followerHooks_.context, slot, data.follower);
+    }
 }
 
 void ModulationSystem::ReleaseFollower(uint32 slot) noexcept {
