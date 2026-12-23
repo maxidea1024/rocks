@@ -485,3 +485,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::LevelLoader, ROCKS_LEVELASSETS_API)

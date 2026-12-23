@@ -83,3 +83,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::PrefabSubsystem, ROCKS_PREFAB_API)

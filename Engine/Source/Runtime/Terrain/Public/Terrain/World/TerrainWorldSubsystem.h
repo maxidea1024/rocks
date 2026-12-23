@@ -310,3 +310,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::TerrainWorldSubsystem, ROCKS_TERRAIN_API)

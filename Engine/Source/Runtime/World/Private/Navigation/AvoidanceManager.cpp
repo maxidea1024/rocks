@@ -19,6 +19,8 @@
 #include <World/Subsystem.h>
 #include <World/WorldLog.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AvoidanceManager)
+
 namespace rocks {
 
 namespace avoidance_settings {
