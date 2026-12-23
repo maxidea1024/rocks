@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestMoveOnlyData::price",
+      "id": "cc99a13cfd664a079e6cfba3f9bd6fff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior::failCreate",
+      "id": "fd73378b81e347f8ad03d441d8808465",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior::marker",
+      "id": "d3b442b672da4175b470dfb87d6bddac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior::returnNull",
+      "id": "27ad14a61ede43c0b7b8a13d5ffec667",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotData::handle",
+      "id": "ff8b4b45f1b2463aa26b3eb820371adb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::smart_object_fixture::TestSlotData::price",
+      "id": "f15c9b4bb96e4edea19ba8741471545f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestMoveOnlyData",
+      "id": "df093a2de23f4b33b98378dd0893be41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestOtherBehavior",
+      "id": "efaa210efb1d4d19aabad8c8172c1b9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSitBehavior",
+      "id": "cadee61ad1d44651969be82f50bf8404",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSlotBehavior",
+      "id": "7e996f75a1e64c9ebe07c6e616643b47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestSlotData",
+      "id": "36ac48291e624321a3ba368d3b184cc4",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

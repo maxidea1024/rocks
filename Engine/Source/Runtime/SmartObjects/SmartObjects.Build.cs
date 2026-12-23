@@ -1,0 +1,21 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Smart object module (Docs/Design/SmartObject chapters 3 to 5, CR47): the UE SmartObjectsModule counterpart. SMO2 holds the definition asset
+// (slots, tag policies, behavior definitions, selection conditions) and the immutable SmartObjectTemplate built from it. Generated headers are
+// <SmartObjects/*.generated.h>, module registration is rocks::generated::SmartObjects::RegisterModuleTypes (called by RegisterSmartObjectsTypes),
+// and the identity spec is SmartObjects.rocksids.json.
+public sealed class SmartObjects : EngineModuleRules
+{
+    protected override string ModuleName => "SmartObjects";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    // ObjectRuntime and CoreTypeBindings: the reflected asset and slot classes (Vec3d, Rotator). AssetRuntime: the Asset base. Tags: tag sets and
+    // queries. World: the Actor context data of the selection conditions. WorldConditions: the condition expressions.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Tags", "World", "WorldConditions"];
+
+    // Config: the default policies of new definitions.
+    protected override string[] PrivateDependencies => ["Config"];
+}
