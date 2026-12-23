@@ -64,13 +64,14 @@ public:
                                            SoftObjectRef<Object>& out) const noexcept;
 
     // object의 필드를 view로 빌린다. 객체가 없는 것으로 볼지는 부르는 쪽이 IsValid로 먼저 묻는다.
-    // 오류는 ObjectFieldView::Open과 같다.
+    // expected와 오류는 ObjectFieldView::Open과 같다.
     //
     // 사용 예:
     //   ObjectFieldView view(allocator);
     //   if (objects.IsValid(actor) && objects.OpenField(view, actor, classType, field)) { ... }
     Result<void> OpenField(ObjectFieldView& view, ObjectHandle object, TypeId classType,
-                           const Guid& field) const noexcept;
+                           const Guid& field,
+                           const ObjectFieldShape* expected = nullptr) const noexcept;
 
     // 파생 클래스가 더 주는 것이다(없으면 nullptr — Docs/Design/StateTree 12.2절). 노드가
     // StateTreeBuildContext::RequireObjectService<T>로 바라면 그것이 없는 실행은 시작하지 못한다.

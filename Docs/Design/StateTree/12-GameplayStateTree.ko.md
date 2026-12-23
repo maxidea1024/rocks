@@ -356,9 +356,9 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 - `WeakObjectRef` → `SoftObjectRef`는 전처럼 맞지 않는 형식이다. `ObjectRef` → `WeakObjectRef`·`SoftObjectRef`는 된다.
 - 문맥 struct의 `ObjectRef`에 쓰는 출력도 맞지 않는 형식이다. 강한 참조는 `ObjectRegistry::SetReference`로만 바뀐다.
 - 문맥 data의 형식이 interface면 그 객체의 필드로 들어가지 못한다. interface에는 필드가 없다. 경로를 풀지 못했다는 Error다.
-- 생성 코드 대신 표로 읽는 필드(Sparks host 형식의 필드)와 `ObjectRefArray`처럼 참조 칸으로 든 필드의 원소는 SR7이다. 지금은 경로를 풀지 못했다는 Error다.
+- Sparks 필드와 `ObjectRefArray` 원소는 13.2절이 더한다. `ObjectRefMap`의 값과 `StructRefArray`의 원소는 경로를 풀지 못했다는 Error다.
 
-**컴파일**: 경로를 객체 참조마다 끊는다. 객체 하나가 단계 하나(`StateTreeObjectHop`)다. 단계에는 앞 값에서 참조까지의 자리, 참조 종류, 객체의 클래스, 여는 필드가 있다. 복사의 소스 끝은 마지막 필드의 값에서 시작한다. 단계는 `StateTreeTemplate::ObjectHops()`에 모으고, 하나라도 있거나 `ObjectSoft`가 있으면 `NeedsObjectAccess()`가 참이다.
+**컴파일**: 경로를 객체 참조마다 끊는다. 객체 하나가 단계 하나(`StateTreeObjectHop`)다. 단계에는 앞 값에서 참조까지의 자리, 참조 종류, 객체의 클래스, 여는 필드와 그 형식(13.2절)이 있다. 복사의 소스 끝은 마지막 필드의 값에서 시작한다. 단계는 `StateTreeTemplate::ObjectHops()`에 모으고, 하나라도 있거나 `ObjectSoft`가 있으면 `NeedsObjectAccess()`가 참이다.
 
 **실행**
 

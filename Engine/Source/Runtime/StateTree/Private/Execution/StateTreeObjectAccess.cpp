@@ -85,9 +85,10 @@ Result<void> StateTreeObjectAccess::MakeSoftReference(ObjectHandle object,
 }
 
 Result<void> StateTreeObjectAccess::OpenField(ObjectFieldView& view, ObjectHandle object,
-                                              TypeId classType, const Guid& field) const noexcept {
+                                              TypeId classType, const Guid& field,
+                                              const ObjectFieldShape* expected) const noexcept {
     const StateTreeObjectHome home = HomeOf(object);
-    return view.Open(*home.registry, home.access, object, classType, field);
+    return view.Open(*home.registry, home.access, object, classType, field, expected);
 }
 
 } // namespace rocks

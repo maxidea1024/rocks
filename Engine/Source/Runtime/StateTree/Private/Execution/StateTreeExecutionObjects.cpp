@@ -53,7 +53,8 @@ StateTreeCopyBatchResult StateTreeExecutionCore::CopyFromObject(uint32 index, vo
             break;
         }
 
-        if (auto opened = objects->OpenField(view, object, hop.classType, hop.field); !opened) {
+        if (auto opened = objects->OpenField(view, object, hop.classType, hop.field, &hop.shape);
+            !opened) {
             code = opened.Error();
             break;
         }

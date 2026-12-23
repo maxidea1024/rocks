@@ -96,7 +96,7 @@ struct ValueSlotAccess {
 - 끝 값 정보에 `SlotAccess()`·`ElementSlotAccess()`와 `ErasedCopy()`(형식 지움 상자 사이의 복사 함수 — 그 밖은 null)를 더한다. `ErasedCopy()`가 있는지가 "형식 지움 컨테이너" 표시도 겸한다(`EndType::erased`). `BagContainer` 복사는 대상 끝의 이 함수를 부른다.
 - 배치 사이 상자 복사(`CopyErasedArrayValue`·`CopyErasedMapValue`)는 묶음 옮기기(2.13절)의 것을 파일로 떼어 같이 쓴다. 값 자리 쪽은 struct 연산을 배치에서 찾지 않고 대상 상자가 쥔 것(`ErasedArray::Inner()`·`ErasedMapShape::valueInner`)을 넘긴다. 묶음의 상자는 늘 자기 배치의 연산을 쥐므로 같은 것이다.
 - `String`·Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
-- 묶음 멤버를 고르는 단계는 root가 묶음일 때의 첫 단계와 `Bag` 단계 다음이다(`ValueLocationBag::ResolveStep`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 root가 묶음이면 `Flags()`의 시작 값은 0이다.
+- 묶음 멤버를 고르는 단계는 root가 묶음일 때의 첫 단계와 `Bag` 단계 다음이다. 13.2절부터는 모든 런타임 struct의 멤버를 같은 규칙으로 푼다(`DescribeRuntimeMember`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 root가 묶음이면 `Flags()`의 시작 값은 0이다.
 - 객체 소스 → 묶음 weak 멤버(`ObjectHandle`)도 칸 접근 표로 쓴다.
 - 끝 값의 형식 정보를 만드는 함수는 `StateTreeCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
 

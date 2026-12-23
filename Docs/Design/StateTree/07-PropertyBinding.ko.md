@@ -39,7 +39,7 @@ UE는 경로를 `FProperty` offset 사슬로 풀어 실행 중 `base + offset`�
 |---|---|---|
 | `void* (*address)(void* structValue) noexcept` | struct 값 안 그 멤버의 주소(`&static_cast<Owner*>(v)->*Member`) | `detail::StructFieldOps<Owner, Member>`(생성 코드·수동 시험 공용 — MetaCompiler 변경 없음) |
 | `const RuntimeValueOps* value` | 멤버 형식의 값 연산 표(`detail::ValueOpsOf<Member>()` — 크기·정렬·생성·소멸·복사·교환). 깊은 복사와 무할당 교환이 모두 되는 형식만이고 그 밖은 null이다(경로 Detach와 같은 조건 — 강한 참조·Registry 컨테이너를 담은 형식) | 같은 곳 |
-| `void* (*element)(void* arrayValue, usize index) noexcept` | `Array<E>`·정적 배열 멤버의 원소 주소(범위 밖은 nullptr) | 같은 곳 — Registry 컨테이너(`ObjectRefArray`·`StructRefArray`)는 비운다 |
+| `void* (*element)(void* arrayValue, usize index) noexcept` | `Array<E>`·정적 배열 멤버의 원소 주소(범위 밖은 nullptr) | 같은 곳 — `ObjectRefArray`의 원소는 읽기만 하는 참조 칸이고(13.2절) `StructRefArray`는 비운다 |
 | `const RuntimeValueOps* elementValue` | 원소 형식의 값 연산 표(`value`와 같은 조건) | 같은 곳 — 배열 멤버만 |
 | `void* (*instancedContent)(void* instancedValue, const TypeLease*& type) noexcept` | InstancedStruct 멤버(또는 원소가 InstancedStruct인 배열 멤버의 원소) 값의 담긴 struct 값 주소와 형식 lease(비면 nullptr) | 같은 곳 — InstancedStruct 멤버·원소만 |
 | `bool (*readBit)(const void*) noexcept`·`void (*writeBit)(void*, bool) noexcept` | bit 멤버(`uint8 x : 1`)의 읽기·쓰기 | `detail::BitfieldStructFieldOps`(이미 받는 Get·Set 함수) |

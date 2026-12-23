@@ -134,6 +134,11 @@ public:
         return paused_;
     }
 
+    // 노드 콜백 안이거나 약한 실행 문맥이 일하는 중인지다. 그동안은 tree를 바꾸거나 시작할 수 없다.
+    bool IsUpdating() const noexcept {
+        return data_.ExecutionState().phase != StateTreeUpdatePhase::Unset;
+    }
+
     // 메시지가 오면 다음 frame에 처리하게 깨운다. 도는 중이 아니면 듣는 노드가 없으므로 버린다.
     void HandleMessage(const AiMessage& message) noexcept override;
 
@@ -219,11 +224,6 @@ private:
     // Tick이 할 일이 있는지다.
     bool NeedsTick() const noexcept {
         return stopPending_ || (running_ && !paused_);
-    }
-
-    // 노드 콜백 안이거나 약한 실행 문맥이 일하는 중인지다.
-    bool IsUpdating() const noexcept {
-        return data_.ExecutionState().phase != StateTreeUpdatePhase::Unset;
     }
 
     // 도는 중이 아닌지다. 도는 중이면 Warning을 남긴다.

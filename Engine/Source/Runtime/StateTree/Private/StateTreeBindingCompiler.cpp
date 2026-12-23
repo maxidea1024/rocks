@@ -60,13 +60,6 @@ bool SameTargetPath(Span<const StateTreeBindingSegment> left,
     return true;
 }
 
-void ClearArrayPromotion(StateTreeCopyEnd& end) noexcept {
-    end.elementAddress = nullptr;
-    end.elementOps = nullptr;
-    end.elementSlotAccess = nullptr;
-    end.arrayResize = nullptr;
-}
-
 } // namespace
 
 Result<void> StateTreeBindingCompiler::InstancedTypes::InstancedType(PropertyPath prefix,
@@ -642,21 +635,9 @@ Result<void> StateTreeBindingCompiler::CompileBinding(const BindingInput& bindin
         return Result<void>::Success();
     }
 
-    // 배열 승격 칸은 PromoteArray만 쓴다(그 밖은 비운다 — 7.7절). 길이 함수는 복사 방향의 대상
-    // 배열 것만 남긴다.
-    if (decision.kind != StateTreeCopyKind::PromoteArray) {
-        ClearArrayPromotion(pending.copy.source);
-        ClearArrayPromotion(pending.copy.target);
-    } else {
-        (output ? pending.copy.target : pending.copy.source).arrayResize = nullptr;
-    }
-
-    // 상자 복사 함수는 BagContainer의 복사 방향 대상 것만 남긴다.
-    (output ? pending.copy.target : pending.copy.source).erasedCopy = nullptr;
-    if (decision.kind != StateTreeCopyKind::BagContainer) {
-        (output ? pending.copy.source : pending.copy.target).erasedCopy = nullptr;
-    }
-
+    StateTreeCopyRules::KeepUsedColumns(decision.kind,
+                                        output ? pending.copy.target : pending.copy.source,
+                                        output ? pending.copy.source : pending.copy.target);
     return (output ? outputs : inputs).TryPushBack(pending);
 }
 
@@ -1174,16 +1155,8 @@ Result<bool> StateTreeBindingCompiler::AppendEnd(Side& side, StateTreeCopyEnd& e
         return appended;
     }
 
-    end.whole = side.object || location.IsWholeValue();
-    end.ops = location.Ops();
-    end.readBit = location.ReadBit();
-    end.writeBit = location.WriteBit();
-    end.elementAddress = location.ElementAddress();
-    end.elementOps = location.ElementOps();
-    end.elementSlotAccess = location.ElementSlotAccess();
-    end.slotAccess = location.SlotAccess();
-    end.erasedCopy = location.ErasedCopy();
-    end.arrayResize = location.ArrayResize();
+    StateTreeCopyRules::DescribeEnd(location, end);
+    end.whole = end.whole || side.object;
 
     auto held = HoldTypes(side);
     return held ? Result<bool>::Success(true) : Result<bool>::Failure(held.Error());

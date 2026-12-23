@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Guid.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectFieldShape.h>
 
 namespace rocks {
 
@@ -27,8 +28,10 @@ struct StateTreeObjectHop {
     const ValueSlotAccess* slotAccess = nullptr;
     // 객체가 이 클래스나 그 파생이어야 한다.
     TypeId classType{};
-    // 여는 필드의 id다.
+    // 여는 필드의 id와, 풀 때의 형식이다. 스크립트 클래스가 다시 등록되며 그 필드의 형식이 바뀌면
+    // 이 복사는 Warning을 남기고 건너뛴다(13.2절).
     Guid field{};
+    ObjectFieldShape shape{};
 };
 
 } // namespace rocks

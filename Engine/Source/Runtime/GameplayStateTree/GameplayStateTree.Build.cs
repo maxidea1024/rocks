@@ -3,7 +3,7 @@ using Rocks.Build.Rules;
 
 // Gameplay state tree module (Docs/Design/StateTree chapter 12, SR6): the UE GameplayStateTree counterpart. It connects the StateTree module,
 // which does not know the World, to actors: the object access that sees the World, the component schemas with their context data, the external
-// data collector and the nodes that touch actors. It also has the components that run a tree on an actor, load its asset, and the AI tasks. Generated headers are
+// data collector and the nodes that touch actors. It also has the components that run a tree on an actor, load its asset, the AI tasks, and the nodes driven by Sparks classes (chapter 13). Generated headers are
 // <GameplayStateTree/**/*.generated.h>, module registration is rocks::generated::GameplayStateTree::RegisterModuleTypes (called by
 // RegisterGameplayStateTreeTypes), and the identity spec is GameplayStateTree.rocksids.json.
 public sealed class GameplayStateTree : EngineModuleRules

@@ -136,6 +136,16 @@ StateTreeBuildContext::RequireObjectService(const StateTreeObjectService& servic
 }
 
 Result<bool> StateTreeBuildContext::HasBinding(StringView member) const noexcept {
+    return FindBinding(member, nullptr);
+}
+
+Result<bool> StateTreeBuildContext::HasBinding(StringView member,
+                                               const Guid& property) const noexcept {
+    return FindBinding(member, &property);
+}
+
+Result<bool> StateTreeBuildContext::FindBinding(StringView member,
+                                                const Guid* property) const noexcept {
     if (node_ == nullptr) {
         return Result<bool>::Failure(ErrorCode::NotReady);
     }
@@ -159,8 +169,13 @@ Result<bool> StateTreeBuildContext::HasBinding(StringView member) const noexcept
 
     for (const StateTreePropertyBinding& binding : bindings_) {
         const StateTreeBindingPath& target = binding.target;
-        if (target.structId == node_->id && !target.segments.IsEmpty() &&
-            target.segments[0].field == found->id) {
+        if (target.structId != node_->id || target.segments.IsEmpty() ||
+            target.segments[0].field != found->id) {
+            continue;
+        }
+
+        if (property == nullptr || target.segments.Size() == 1 ||
+            target.segments[1].field == *property) {
             return Result<bool>::Success(true);
         }
     }

@@ -64,6 +64,7 @@ Result<bool> StateTreeBindingCompiler::ResolveSource(const BindingInput& binding
         if (inObject) {
             hop.classType = side.root.Id();
             hop.field = side.steps[0].fieldId;
+            hop.shape = ObjectFieldShape::Of(side.root, side.root.FieldIndex(hop.field));
             auto appended = AppendObjectHop(side, hop);
             if (!appended || !appended.Value()) {
                 return appended;

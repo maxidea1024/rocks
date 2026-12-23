@@ -161,7 +161,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b). SR4a–SR4e로 나눈다(10.1절) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
 | SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
-| SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. **함수 리플렉션 FR3을 기다린다**(AI7과 같은 선행 — Sparks 연동 EI10) | SR6, EI10 |
+| SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. 선행(함수 리플렉션 FR3, Sparks 연동 EI10)은 끝났다. SR7a–SR7c로 나눈다(13.1절) | SR6, EI10 |
 | SR8 | debugger trace·실행 기록(TraceSystem 위)과 실행 중 검증. 편집기 표시는 Strata, 화면 디버그 그리기는 CR23 | SR6, [trace 시스템](../TraceSystem.ko.md)(T 단계 — 기록 채널·분석) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
@@ -186,6 +186,9 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 60(2026-12-23): SR7c — 13.8절(이름표 셋, `ResolveStateLink`, `outputs`를 먼저 읽기 SRD135, C++ `RunStateTree`), property ref는 SR7d로 나눔.
+- 개정 59(2026-12-23): SR7b — 13.4–13.7절(값 옮기기의 기반 `ObjectFieldEdit`·`StateTreeObjectValueLink`, 다시 적용한 클래스 다시 잇기, 실행 상태를 되돌리는 때), 13.10절 시험.
+- 개정 58(2026-12-23): SR7 — 13장(스크립트 노드 설계 SRD129–SRD134, SR7a Sparks 필드와 `ObjectRefArray` 원소를 읽는 binding 구현), 7·8·12장 문구.
 - 개정 56(2026-12-23): SR6f — 12.10절(객체의 멤버를 읽는 binding, Core `ObjectFieldView`·`ResolveObjectValueLocation`, 객체 → Soft — SRD126–SRD128), 7장·11장 문구, SRD55 갱신, 시험 테이블.
 - 개정 55(2026-12-23): SR6e — 12.9절(behavior tree task 둘, `StateTreeTickScheduler::OnExternalRunFinished` — SRD124·SRD125), 시험 테이블.
 - 개정 54(2026-12-23): SR6d — 12.8절(MoveTo·RunEnvQuery task, `StateTreeBuildContext::HasBinding`, `World::FindComponent`의 interface 형식 — SRD122·SRD123), 시험 테이블.

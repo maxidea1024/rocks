@@ -46,6 +46,14 @@ public:
     // location 끝 값의 형식 정보다(enum의 underlying은 types에서 연다 — 열지 못하면 Opaque).
     static EndType EndTypeOf(TypeRegistry& types, const ValueLocation& location) noexcept;
 
+    // location의 끝 값을 읽고 쓰는 함수들을 end에 채운다. 단계(stepsBegin·stepsCount)는 부르는 쪽이
+    // 둔다.
+    static void DescribeEnd(const ValueLocation& location, StateTreeCopyEnd& end) noexcept;
+
+    // kind 복사가 쓰지 않는 칸을 비운다. from·to는 복사 방향의 끝이다(7.7절).
+    static void KeepUsedColumns(StateTreeCopyKind kind, StateTreeCopyEnd& from,
+                                StateTreeCopyEnd& to) noexcept;
+
     // from → to 복사를 판정한다. 참조 파생(Weak·Soft)은 types에서 형식을 열어 본다(열지 못하면
     // 호환되지 않는다).
     static Decision Decide(TypeRegistry& types, const EndType& from, const EndType& to) noexcept;

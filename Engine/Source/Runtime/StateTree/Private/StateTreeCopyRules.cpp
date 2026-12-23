@@ -69,6 +69,13 @@ StateTreeCopyRules::Decision Make(StateTreeCopyKind kind, ValueKind from = Value
     return decision;
 }
 
+void ClearArrayPromotion(StateTreeCopyEnd& end) noexcept {
+    end.elementAddress = nullptr;
+    end.elementOps = nullptr;
+    end.elementSlotAccess = nullptr;
+    end.arrayResize = nullptr;
+}
+
 ValueKind EnumUnderlying(TypeRegistry& types, TypeId type) noexcept {
     auto lease = types.AcquireValueType(type, TypeKind::Enum);
     return lease ? lease.Value().Enum().underlying : ValueKind::Opaque;
@@ -98,6 +105,36 @@ StateTreeCopyRules::EndType StateTreeCopyRules::EndTypeOf(TypeRegistry& types,
     }
 
     return type;
+}
+
+void StateTreeCopyRules::DescribeEnd(const ValueLocation& location,
+                                     StateTreeCopyEnd& end) noexcept {
+    end.whole = location.IsWholeValue();
+    end.ops = location.Ops();
+    end.readBit = location.ReadBit();
+    end.writeBit = location.WriteBit();
+    end.elementAddress = location.ElementAddress();
+    end.elementOps = location.ElementOps();
+    end.elementSlotAccess = location.ElementSlotAccess();
+    end.slotAccess = location.SlotAccess();
+    end.erasedCopy = location.ErasedCopy();
+    end.arrayResize = location.ArrayResize();
+}
+
+void StateTreeCopyRules::KeepUsedColumns(StateTreeCopyKind kind, StateTreeCopyEnd& from,
+                                         StateTreeCopyEnd& to) noexcept {
+    // 배열 승격 칸은 PromoteArray만 쓴다. 길이 함수는 대상 배열 것만 쓴다.
+    if (kind != StateTreeCopyKind::PromoteArray) {
+        ClearArrayPromotion(from);
+        ClearArrayPromotion(to);
+    }
+
+    from.arrayResize = nullptr;
+    // 상자 복사 함수는 BagContainer의 대상 것만 쓴다.
+    from.erasedCopy = nullptr;
+    if (kind != StateTreeCopyKind::BagContainer) {
+        to.erasedCopy = nullptr;
+    }
 }
 
 bool StateTreeCopyRules::CanPromote(ValueKind from, ValueKind to) noexcept {

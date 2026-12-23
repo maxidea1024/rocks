@@ -171,9 +171,10 @@ public abstract class TestsModule : ModuleRules
         ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],
         // The gameplay state tree tests (Docs/Design/StateTree chapter 12) build trees with the StateTree test scene and run them on actors.
         // The component asset tests load cooked trees into a world and read a cooked level body back. The AI task tests move an agent on a
-        // navigation mesh and run environment queries.
+        // navigation mesh and run environment queries. The script node tests (section 13.10) compile Sparks classes (test only, SR-D1) with the
+        // script runtime and script world test support and run them in a world with the ScriptWorldSubsystem.
         ["GameplayStateTree"] = ["GameplayStateTreeTestFixtures", "StateTreeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing",
-            "EngineAssets", "LevelAssets", "WorldBody", "AiTestFixtures", "Navigation"],
+            "EngineAssets", "LevelAssets", "WorldBody", "AiTestFixtures", "Navigation", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
         ["AnimationTools"] = ["AssetTestFixtures"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.

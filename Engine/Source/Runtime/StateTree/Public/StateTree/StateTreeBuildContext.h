@@ -9,15 +9,18 @@
 #include <Core/TypeKey.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
 #include <StateTree/StateTreeObjectService.h>
+#include <StateTree/StateTreeStateTarget.h>
 
 namespace rocks {
 
 struct ObjectAccessContext;
 class ObjectRegistry;
+class StateTreeCompiler;
 class StateTreeLinker;
 class StateTreeNode;
 class TypeRegistry;
 struct StateTreePropertyBinding;
+struct StateTreeStateLink;
 
 // 에셋 노드가 실행 노드를 만들 때 받는 값이다(Docs/Design/StateTree 3.6절). 컴파일이 노드마다
 // 준다. 컴파일 동안만 산다(보관하지 않는다).
@@ -82,6 +85,24 @@ public:
     //   return context.MakeNode<MyMoveRuntime>(bound.Value());
     Result<bool> HasBinding(StringView member) const noexcept;
 
+    // 매개변수 묶음 멤버 member의 속성 property에(또는 그 안에, 또는 묶음 통째에) 에셋 binding이
+    // 걸렸는지다. 오류는 위와 같다. property가 묶음에 있는지는 보지 않는다.
+    //
+    // 사용 예:
+    //   auto bound = context.HasBinding("inputs", instance.inputs.FindDescByName("Speed")->id);
+    Result<bool> HasBinding(StringView member, const Guid& property) const noexcept;
+
+    // 노드가 요청할 전환의 대상 link를 푼다(13.8절). 전환의 대상과 규칙이 같고, 기준은 노드가 놓인
+    // 상태다(전환 condition이면 전환을 가진 상태). 오류: 대상이 없거나 선택할 수 없으면 Error 뒤
+    // InvalidArgument(evaluator와 전역 task의 Parent·Next*도 그렇다), 노드를 만드는 동안이 아니면
+    // NotReady.
+    //
+    // 사용 예:
+    //   auto target = context.ResolveStateLink(retreat);
+    //   if (!target) { return Result<UniquePtr<StateTreeRuntimeNode>>::Failure(target.Error()); }
+    //   return context.MakeNode<MyGuardRuntime>(target.Value());
+    Result<StateTreeStateTarget> ResolveStateLink(const StateTreeStateLink& link) const noexcept;
+
     // 지금 만드는 노드가 외부 data를 거는 linker다(6.4절). 핸들은 실행 노드에 보관한다.
     // 실패를 무시하고 실행 노드를 돌려주면 컴파일 Error다(6.4절).
     //
@@ -130,11 +151,15 @@ private:
         : assets_(assets), access_(access), allocator_(allocator) {
     }
 
+    // property가 비면 member 어디든이다.
+    Result<bool> FindBinding(StringView member, const Guid* property) const noexcept;
+
     ObjectRegistry& assets_;
     const ObjectAccessContext& access_;
     Allocator& allocator_;
     StringView treeName_;
     StringView nodeName_;
+    StateTreeCompiler* compiler_ = nullptr;
     StateTreeLinker* linker_ = nullptr;
     // 지금 만드는 노드와, 에셋의 binding 목록이다.
     const StateTreeNode* node_ = nullptr;

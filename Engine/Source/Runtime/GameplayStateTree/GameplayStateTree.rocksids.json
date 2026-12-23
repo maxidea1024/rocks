@@ -248,6 +248,237 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StateTreeScriptConditionNode::instance",
+      "id": "adc5dd656c5c4d15bbed6ba217bef448",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptConditionNode::scriptClass",
+      "id": "80bbc41a5fb34c8ea720c5146df85ca2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptConditionNode::stateLinks",
+      "id": "7134ee7afa16464c83c491834df599ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptConsiderationNode::instance",
+      "id": "c4e894517852485b832b8e735c38201f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptConsiderationNode::scriptClass",
+      "id": "184a5635be9e40cb97ce4b90de6c7ee1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptConsiderationNode::stateLinks",
+      "id": "73ebf29962f74f8f861ddb406abbc36c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptDispatcher::dispatcher",
+      "id": "d63945581d414ba69dbecfcbc3cd7d1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptDispatcher::name",
+      "id": "20ef778dbcf944a08bb72ce33a7e37bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptEvaluatorNode::instance",
+      "id": "d44762b3e33540bbbbc62bd9ab5655ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptEvaluatorNode::scriptClass",
+      "id": "edc1b175da7e4d81aa59366696570309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptEvaluatorNode::stateLinks",
+      "id": "65dccc5f6efc4927be44eae8b1848290",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptListener::listener",
+      "id": "e2d3c286aedb45ba89040ccc5db311dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptListener::name",
+      "id": "c82c62c59b7d41ea8ed999199ef3eb97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptNodeInstanceData::inputs",
+      "id": "13d2480d3174446e9f46a432c4f6f362",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptNodeInstanceData::outputs",
+      "id": "5d2768f87523469f8bb14267e6b2906a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptStateLink::link",
+      "id": "62b633340fbd4f7c867b9919adaeccce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptStateLink::name",
+      "id": "6e1c96fb7de54b9083d820f88a03376c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskInstanceData::dispatchers",
+      "id": "06aaae1dc3c34aba87a636f9cd0efd02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskInstanceData::inputs",
+      "id": "ee91bfb2836d430ba7d52e09a3d519de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskInstanceData::listeners",
+      "id": "94875016892d4339b39b037fbc50df65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskInstanceData::outputs",
+      "id": "5b98b4ce68b34316ae887cdc7c5b5d28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::instance",
+      "id": "3245b583ae914400aac29530185d2ec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::scriptClass",
+      "id": "5119974cf1c54a5abd133f6558eb20e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::shouldCallTick",
+      "id": "1fedc60280994f24bcc174b355c001fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::shouldCallTickOnlyOnEvents",
+      "id": "c209247a12434589909cca3431717bd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::shouldCopyBoundPropertiesOnExitState",
+      "id": "e09883e036bc474f94cb02d8262863ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::shouldCopyBoundPropertiesOnTick",
+      "id": "2426b3741ab2464c826081fdcd0dee50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::shouldStateChangeOnReselect",
+      "id": "8fddeb0964944d3e92bf6835a78e6e66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTaskNode::stateLinks",
+      "id": "1d8038e448cc4329ae284c4173dfbc66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTestInstanceData::inputs",
+      "id": "06355fa0774b4762a12a6062def449a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTransition::changeType",
+      "id": "21a8ca8ce065414eabb02934ac2000c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTransition::currentRunStatus",
+      "id": "da4ec088f18e428f84fe214e9b7a72d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeScriptTransition::priority",
+      "id": "aa32da63a0a948e3b6d014b8ea7aebd7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeSoftReference::asset",
       "id": "bbcbec9961b84e75bcdaf282be1e2e35",
       "aliases": [],
@@ -278,6 +509,125 @@
       "kind": "field",
       "name": "rocks::StateTreeSoftReferenceOverride::stateTag",
       "id": "c7d7fb9716bf464293039c7a333a39cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptCondition::ReceiveTestCondition",
+      "id": "8f4d68b9ac7544fe89efda53cb131537",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptConsideration::ReceiveGetScore",
+      "id": "551d7cc8a0c34a7e9aefa48b53371d12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptEvaluator::ReceiveTick",
+      "id": "3d70e6d0f67943eeb2a6f7fb485203f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptEvaluator::ReceiveTreeStart",
+      "id": "ddc423fd57914aa88b607781e8c1a4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptEvaluator::ReceiveTreeStop",
+      "id": "3d67f68341164d768b1c04a6b9cc9901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::OwnerActor",
+      "id": "85ee4f842eb34073a8dc41cb76c1a172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::OwnerController",
+      "id": "3f907acfded348e5b2fe580fbd2bf614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::RequestTransition",
+      "id": "963e5c98d5d6466d98cc29694f53033f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::SendEvent",
+      "id": "2012995a4f5c4e6294f962c1c1fcda93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptNodeBase::SendEventWithOrigin",
+      "id": "4004931ab8e74b208b398461977d22ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::BroadcastDelegate",
+      "id": "a963bebacf1f49e9ab45a429d184681d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::FinishTask",
+      "id": "56bdf67b304e4384a3861db674812c4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::ReceiveDelegate",
+      "id": "959a9d8d33af4e6db63d8f9fbab0f356",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::ReceiveEnterState",
+      "id": "bdbd87f15d684d60804005f88dc214b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::ReceiveExitState",
+      "id": "e2e59cea9ea14e3c8869e7d0920e0a85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::ReceiveStateCompleted",
+      "id": "bc30153484494bddaa9d45df9d1d7424",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::StateTreeScriptTask::ReceiveTick",
+      "id": "09c527b306f94bbe8747031733f01e2e",
       "aliases": [],
       "retired": false
     },
@@ -390,6 +740,125 @@
       "kind": "type",
       "name": "rocks::StateTreeScheduledTickPolicy",
       "id": "b0fd653f1a414cb0a2dd7c1941621713",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptCondition",
+      "id": "ccec6d5f552e4e3aa0d7cdcd4738492d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptConditionNode",
+      "id": "09bff1e39bad45b2964ffe5ee0f4172e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptConsideration",
+      "id": "e5f93e70a64d40f4968fce33c7d021cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptConsiderationNode",
+      "id": "6da34d1c24244f148b8fd3b36dd8385d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptDispatcher",
+      "id": "80142059853f4eb59be77747559871de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptEvaluator",
+      "id": "3a1186cf8d33484d8c92092d9125cf5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptEvaluatorNode",
+      "id": "86f8aa69d22245ed885929179ae60f1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptListener",
+      "id": "20559e0a5ec844268d66bee2a212ce81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptNodeBase",
+      "id": "1036e339bc2844058c679d913c55ebda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptNodeInstanceData",
+      "id": "ebdb779c4f65462492283d067d51c14b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptStateLink",
+      "id": "e5e66687ae65458190be4ab33fa076b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptTask",
+      "id": "cb5bfa239fa84ef7a5a998be7871cb1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptTaskInstanceData",
+      "id": "6e1b9dc4d7b146ffada09a9b5224f977",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptTaskNode",
+      "id": "bf47266481bd481ba111e03cb16e4f2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptTestInstanceData",
+      "id": "2b6857dcac4e4e36a367a5139cb9ba59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptTestRuntimeData",
+      "id": "e42566c9fd2a45b8812c67db8bc7438d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeScriptTransition",
+      "id": "9e691d8abbfb4c93b09fb5cb0d02e2d7",
       "aliases": [],
       "retired": false
     },
