@@ -69,4 +69,21 @@ void TestFeatureRun::OnInstanceNetModeChanged(GameFeatureInstance& instance) noe
                                  label_.View(), {.instance = &instance});
 }
 
+Result<void> TestFeatureRun::OnWorldAdded(GameFeatureInstance& instance, World& world) noexcept {
+    return NotifyTestFeatureProbe(TestFeatureHook::WorldAdded, feature_.View(), label_.View(),
+                                  {.instance = &instance, .world = &world});
+}
+
+void TestFeatureRun::OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::WorldRemoved, feature_.View(), label_.View(),
+                                 {.instance = &instance, .world = &world});
+}
+
+void TestFeatureRun::OnPlayerJoined(GameFeatureInstance& instance, World& world,
+                                    ObjectHandle playerController) noexcept {
+    (void)NotifyTestFeatureProbe(
+        TestFeatureHook::PlayerJoined, feature_.View(), label_.View(),
+        {.instance = &instance, .world = &world, .playerController = playerController});
+}
+
 } // namespace rocks::game_feature_fixture

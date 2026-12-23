@@ -104,7 +104,9 @@ private:
 
     // 게임이 들고 날 때다(GameFeatureInstance만 부른다 — detail::GameFeatureMachine).
     Result<void> AddInstance(GameFeatureInstance& instance) noexcept;
-    void ChangeInstanceNetMode(GameFeatureInstance& instance) noexcept;
+    Result<void> OpenInstanceWorld(GameFeatureInstance& instance, bool netModeChanged) noexcept;
+    void CloseInstanceWorld(GameFeatureInstance& instance) noexcept;
+    void JoinInstancePlayer(GameFeatureInstance& instance, ObjectHandle playerController) noexcept;
     void RemoveInstance(GameFeatureInstance& instance) noexcept;
 
     Allocator& allocator_;

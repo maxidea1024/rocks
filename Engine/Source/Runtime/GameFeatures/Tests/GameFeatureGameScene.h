@@ -7,7 +7,9 @@
 #include <EngineAssets/Tests/EngineAssetsTestSupport.h>
 #include <GameFeatures/GameFeatureComponentEntry.h>
 #include <GameFeatures/GameFeatureHold.h>
+#include <GameFeatures/GameFeatureInputContextEntry.h>
 #include <GameFeatures/GameFeaturePolicy.h>
+#include <GameFeatures/GameFeatureScriptEntry.h>
 #include <GameFeatures/GameFeatureSubsystem.h>
 #include <GameFeaturesTestFixtures/TestFeatureProbe.h>
 #include <Gameplay/GameInstanceClient.h>
@@ -25,6 +27,8 @@ namespace rocks::game_feature_test {
 //   Fish=Active  상태가 바뀌었다
 //   Fish!Active:NotFound  Active로 가지 못했다
 //   Fish.a+join:Client  Client 모드의 게임에 들어갔다(-join은 나왔다, ~net은 모드가 바뀌었다)
+//   Fish.a+world:Harbor  그 이름의 World가 열렸다(-world는 끝났다). worlds를 켰을 때만 적는다
+//   Fish.a+player  플레이어가 들어왔다. worlds를 켰을 때만 적는다
 //   up:ok        Answer("up")으로 만든 답이 성공이다(up:Cancelled는 그 오류다)
 class FeatureLog final : public game_feature_fixture::TestFeatureProbe {
 public:
@@ -67,6 +71,11 @@ public:
     // 끄는 hook에서 붙잡을 action이다(`Fish.a`, 모두면 `*`). 비면 붙잡지 않는다. 이유는 그
     // 이름이다.
     StringView holdAt;
+    // 참이면 World와 플레이어의 hook도 적는다. 거짓이면 그 hook에서는 아무 일도 하지 않는다.
+    bool worlds = false;
+    // 마지막에 적은 World·플레이어 hook의 것이다.
+    World* lastWorld = nullptr;
+    ObjectHandle lastPlayer{};
     // hook을 적은 뒤 부른다.
     Function<void(Hook, StringView)> onHook;
     Array<GameFeatureHold> holds;
@@ -120,6 +129,21 @@ public:
     bool Bundle(StringView name, StringView bundle, Span<const uint64> ids) noexcept;
     // name의 데이터에 컴포넌트를 붙이는 action을 더한다(Start 전).
     bool AddComponents(StringView name, Span<const GameFeatureComponentEntry> entries) noexcept;
+    // 입력 컨텍스트 에셋을 만든다(Start 전). id는 FirstInputContextId부터 오름차순이고 실효 id도 그
+    // 에셋의 id다. counted면 넣은 횟수를 센다.
+    bool AddInputContext(uint64 id, bool counted = false) noexcept;
+    // name의 데이터에 입력 컨텍스트를 주는 action을 더하고 Client bundle에 넣는다(Start 전).
+    struct InputEntry {
+        uint64 context = 0;
+        int32 priority = 0;
+        bool registerWithSettings = true;
+    };
+
+    bool AddInputContexts(StringView name, Span<const InputEntry> entries) noexcept;
+    // name의 데이터에 Sparks 객체를 두는 action을 더한다(Start 전).
+    bool AddScripts(StringView name, Span<const GameFeatureScriptEntry> entries) noexcept;
+    // 플러그인 폴더의 파일이다(Start 전). path는 그 폴더 기준이다.
+    bool AddFile(StringView plugin, StringView path, StringView text) noexcept;
     // index번째 action이다.
     game_feature_fixture::TestFeatureAction* Action(GameFeatureData& data, usize index) noexcept;
 
@@ -168,6 +192,8 @@ public:
     // 장면의 에셋 id가 메모리에 있는지다(미리 올려 두지 않은 게임에서만 뜻이 있다).
     bool IsAssetLoaded(uint64 id) noexcept;
 
+    static constexpr uint64 FirstInputContextId = 500;
+
     engine_assets_test::DiskScene disk;
     FeatureLog log;
     GameFeatureSubsystem* features = nullptr;
@@ -206,6 +232,24 @@ private:
         Array<BundleOf> bundles;
     };
 
+    struct PluginFile {
+        explicit PluginFile(Allocator& allocator) noexcept : path(allocator), text(allocator) {
+        }
+
+        // 프로젝트의 부모 폴더 기준이다.
+        String path;
+        String text;
+    };
+
+    struct InputContextAsset {
+        explicit InputContextAsset(Allocator& allocator) noexcept : cooked(allocator) {
+        }
+
+        uint64 id = 0;
+        RootRef<Package> package;
+        Array<uint8> cooked;
+    };
+
     Definition* AddDefinition(StringView name, StringView needs) noexcept;
     Definition* FindDefinition(StringView name) noexcept;
     // definition의 데이터에 action을 잇는다.
@@ -215,6 +259,8 @@ private:
     bool PrepareSettings(const FeatureGameOptions& options) noexcept;
 
     Array<Definition> definitions_;
+    Array<PluginFile> files_;
+    Array<InputContextAsset> inputContexts_;
     Array<AssetLease> warm_;
     projects_test::ProjectTestTree tree_;
     ProjectPluginSet plugins_;

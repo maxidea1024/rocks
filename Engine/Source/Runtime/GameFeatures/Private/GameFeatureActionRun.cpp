@@ -38,4 +38,23 @@ void GameFeatureActionRun::OnInstanceNetModeChanged(GameFeatureInstance& instanc
     (void)instance;
 }
 
+Result<void> GameFeatureActionRun::OnWorldAdded(GameFeatureInstance& instance,
+                                                World& world) noexcept {
+    (void)instance;
+    (void)world;
+    return Result<void>::Success();
+}
+
+void GameFeatureActionRun::OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept {
+    (void)instance;
+    (void)world;
+}
+
+void GameFeatureActionRun::OnPlayerJoined(GameFeatureInstance& instance, World& world,
+                                          ObjectHandle playerController) noexcept {
+    (void)instance;
+    (void)world;
+    (void)playerController;
+}
+
 } // namespace rocks

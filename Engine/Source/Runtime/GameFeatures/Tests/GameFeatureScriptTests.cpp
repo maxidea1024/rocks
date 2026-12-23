@@ -1,21 +1,18 @@
 #include "../../ModularGameplay/Tests/ActorExtensionTestSupport.h"
-#include "GameFeatureGameScene.h"
 #include "GameFeatureLogCapture.h"
+#include "GameFeatureScriptGame.h"
 
 #include <Base/InitializerList.h>
 #include <GameFeatures/Script/GameFeatureSystem.generated.h>
 #include <GameFeatures/Script/GameFeatureSystem.h>
-#include <GameplayInteractions/Tests/InteractionScriptSession.h>
 #include <Object/PropertyPath.h>
-#include <ScriptRuntime/Tests/NamedProgramTestSupport.h>
-#include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <TestSupport/Test.h>
-#include <World/World.h>
 
 // Sparks가 쓰는 GameFeatureSystem의 시험이다(Docs/Design/ModularGameplay 6.9절).
 namespace rocks::test::game_feature_script_tests_file {
 
 using game_feature_test::FeatureGame;
+using game_feature_test::FeatureScriptGame;
 using game_feature_test::GameFeatureLogs;
 using interaction_test::InteractionScriptSession;
 using State = GameFeatureState;
@@ -124,31 +121,9 @@ constexpr StringView ScriptNames[] = {
 
 constexpr script_runtime::NamedProgram Program{ScriptText, ScriptNames};
 
-// 기능을 가진 게임에 프로그램을 붙인 것이다. 컴파일한 모듈은 게임보다 오래 산다.
-struct FeatureScripts {
-    explicit FeatureScripts(const char* tag) noexcept : compiled(allocator), game(tag) {
-        static const WorldSubsystemType worldTypes[] = {ScriptWorldSubsystem::Type()};
-        game.game.worldSubsystems = worldTypes;
-    }
-
-    bool Begin(GameFeaturePolicy* policy = nullptr) noexcept {
-        static const EngineSubsystemType engineTypes[] = {
-            MakeSubsystemType<EngineSubsystem, InteractionScriptSession>("FeatureScripts")};
-        if (!game.Start({.policy = policy, .play = true, .subsystems = engineTypes})) {
-            return false;
-        }
-
-        const sparks::BytecodeModule* const module = script_runtime::CompileProgram(
-            game.Current().Objects().Types(), allocator, compiled, Program, FeatureScriptSchema,
-            Span<const script_runtime::NamedTypeId>());
-        auto* const scripts = game.engine->GetSubsystem<InteractionScriptSession>();
-        if (module == nullptr || scripts == nullptr) {
-            return false;
-        }
-
-        StringBuilder<256> reason(allocator);
-        return scripts->Session().AddModule(*module, reason) ||
-               script_runtime::FailWith("module", reason.View());
+struct FeatureScripts : FeatureScriptGame {
+    explicit FeatureScripts(const char* tag) noexcept
+        : FeatureScriptGame(tag, Program, FeatureScriptSchema) {
     }
 
     // 이 World의 GameFeatureSystem이다.
@@ -174,22 +149,12 @@ struct FeatureScripts {
         return made.Value();
     }
 
-    bool IntIs(ObjectHandle object, StringView name, int64 expected) noexcept {
-        World& world = game.Current();
-        return script_runtime::IntFieldIs(world.Objects(), world.Access(), allocator, object,
-                                          Program.IdOf(name), expected);
-    }
-
     // Checker 파생 className이 확인 checks개를 모두 하고 모두 맞았는지다.
     bool Passes(StringView className, int32 checks) noexcept {
         const auto actor = game.Current().SpawnActor(Program.ClassId(className));
         return actor && game.Frame() && IntIs(actor.Value(), "Checker.Failed", 0) &&
                IntIs(actor.Value(), "Checker.Checks", checks);
     }
-
-    SystemAllocator allocator;
-    script_runtime::Compiled compiled;
-    FeatureGame game;
 };
 
 // Fish만 거절한다.

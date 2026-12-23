@@ -2,11 +2,13 @@
 
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
 class GameFeatureDeactivation;
 class GameFeatureInstance;
+class World;
 
 namespace game_feature_fixture {
 
@@ -22,6 +24,9 @@ enum class TestFeatureHook : uint8 {
     InstanceAdded,
     InstanceRemoved,
     InstanceNetModeChanged,
+    WorldAdded,
+    WorldRemoved,
+    PlayerJoined,
     // 실행 객체가 사라졌다.
     Gone
 };
@@ -43,12 +48,16 @@ public:
     struct Context {
         // Deactivating에서만 있다.
         GameFeatureDeactivation* deactivation = nullptr;
-        // Instance로 시작하는 hook에서만 있다.
+        // Instance·World·Player로 시작하는 hook에서만 있다.
         GameFeatureInstance* instance = nullptr;
+        // World·Player로 시작하는 hook에서만 있다.
+        World* world = nullptr;
+        // PlayerJoined에서만 있다.
+        ObjectHandle playerController{};
     };
 
     // feature의 action label이 hook에 왔다. 들어가는 hook(Create·Registering·Loading·Activating·
-    // InstanceAdded)의 실패는 그대로 기능에 돌려준다. 나머지의 결과는 버린다.
+    // InstanceAdded·WorldAdded)의 실패는 그대로 기능에 돌려준다. 나머지의 결과는 버린다.
     virtual Result<void> OnFeatureHook(TestFeatureHook hook, StringView feature, StringView label,
                                        const Context& context) noexcept = 0;
 };

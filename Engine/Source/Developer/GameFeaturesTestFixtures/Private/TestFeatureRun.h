@@ -30,6 +30,10 @@ public:
     Result<void> OnInstanceAdded(GameFeatureInstance& instance) noexcept override;
     void OnInstanceRemoved(GameFeatureInstance& instance) noexcept override;
     void OnInstanceNetModeChanged(GameFeatureInstance& instance) noexcept override;
+    Result<void> OnWorldAdded(GameFeatureInstance& instance, World& world) noexcept override;
+    void OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept override;
+    void OnPlayerJoined(GameFeatureInstance& instance, World& world,
+                        ObjectHandle playerController) noexcept override;
 
 private:
     String feature_;

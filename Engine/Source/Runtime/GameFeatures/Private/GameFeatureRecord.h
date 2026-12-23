@@ -15,14 +15,16 @@ namespace rocks::detail {
 // 기능 하나의 상태와 그 상태가 쥔 것이다(Docs/Design/ModularGameplay 6.4절).
 struct GameFeatureRecord {
     explicit GameFeatureRecord(Allocator& allocator) noexcept
-        : name(allocator), dataPath(allocator), dependencies(allocator), extraTickets(allocator),
-          assets(allocator), extras(allocator), runs(allocator), instances(allocator),
-          lastError(allocator) {
+        : name(allocator), dataPath(allocator), directory(allocator), dependencies(allocator),
+          extraTickets(allocator), assets(allocator), extras(allocator), runs(allocator),
+          instances(allocator), lastError(allocator) {
     }
 
     String name;
     // 기능 데이터의 경로다(`/<기능>/<기능>`).
     String dataPath;
+    // 플러그인 폴더다(Config 폴더를 찾는다).
+    String directory;
     // 직접 기대는 기능의 번호다(모두 자기 번호보다 작다).
     Array<uint32> dependencies;
 
@@ -48,6 +50,8 @@ struct GameFeatureRecord {
     PrimaryAssetTicket assetsTicket;
     Array<LoadTicket> extraTickets;
 
+    // 설정 파일을 넣어 두었다(Registered부터).
+    bool configured = false;
     // Registered부터 쥔다.
     AssetLease data;
     // Loaded부터 쥔다.

@@ -10,14 +10,15 @@
 // 기능 시스템이 남긴 로그를 모으는 시험 도구다(Docs/Design/ModularGameplay 6.9절).
 namespace rocks::game_feature_test {
 
-// GameFeatures 분류의 로그를 `Warning: 글` 줄로 모은다.
+// GameFeatures 분류와 other 분류의 로그를 `Warning: 글` 줄로 모은다.
 class GameFeatureLogText final : public RuntimeLogSink {
 public:
-    explicit GameFeatureLogText(Allocator& allocator) noexcept : text_(allocator) {
+    explicit GameFeatureLogText(Allocator& allocator, StringView other = "") noexcept
+        : other_(other), text_(allocator) {
     }
 
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.category != "GameFeatures") {
+        if (event.category != "GameFeatures" && (other_.IsEmpty() || event.category != other_)) {
             return Result<void>::Success();
         }
 
@@ -56,14 +57,16 @@ public:
     }
 
 private:
+    StringView other_;
     String text_;
 };
 
 // 로그를 손으로 내보내는 LogSystem이다. 만든 동안 설치된다. Pump 뒤에 text를 본다. 엔진보다 먼저
-// 만든다.
+// 만든다. other는 함께 모을 분류이고 문자열 상수다.
 struct GameFeatureLogs {
-    GameFeatureLogs() noexcept
-        : text(allocator), system(allocator, MakeConfig()), started(Begin()), installed(system) {
+    explicit GameFeatureLogs(StringView other = "") noexcept
+        : text(allocator, other), system(allocator, MakeConfig()), started(Begin()),
+          installed(system) {
     }
 
     static LogSystemConfig MakeConfig() noexcept {

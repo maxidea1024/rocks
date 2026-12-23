@@ -378,7 +378,7 @@ public abstract class TestsModule : ModuleRules
         // The state machine tests (MG6c) run an engine with the feature subsystem on cooked data packages, a project descriptor and a settings context.
         // The game instance tests (MG6d) run a game with the actors and the script session of the ModularGameplay and GameplayInteractions tests.
         ["GameFeatures"] = ["AssetDatabase", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "GameFeaturesTestFixtures",
-            "GameplayInteractions", "ModuleLoader", "Projects", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
+            "GameplayInteractions", "InputActions", "ModuleLoader", "Projects", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
         // The cooked game test (MG6d) cooks a plugin with the AssetCooker project scene and plays it with the GameFeatures game scene.
         ["GameFeaturesCook"] = ["AssetDatabase", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Engine", "EngineAssets",
             "GameFeatures", "GameFeaturesTestFixtures", "Gameplay", "ModularGameplay", "Projects", "TargetProfiles", "World"],

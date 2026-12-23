@@ -2,11 +2,13 @@
 
 #include <GameFeatures/GameFeaturesModule.h>
 #include <GameFeaturesTestFixtures/GameFeaturesTestFixtures.module.generated.h>
+#include <InputActions/InputActionsModule.h>
 
 namespace rocks::game_feature_test {
 
 FeatureScene::FeatureScene() noexcept {
-    if (!env.Ready() || !RegisterGameFeaturesTypes(env.modules) ||
+    if (!env.Ready() || !input::RegisterInputActionsTypes(env.modules) ||
+        !RegisterGameFeaturesTypes(env.modules) ||
         !generated::GameFeaturesTestFixtures::RegisterModuleTypes(env.modules)) {
         return;
     }

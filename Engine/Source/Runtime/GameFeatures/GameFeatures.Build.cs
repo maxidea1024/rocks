@@ -13,9 +13,9 @@ public sealed class GameFeatures : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // AssetRuntime: the asset base of the data asset. Engine: GameFeatureSubsystem is an engine subsystem. Gameplay: GameFeatureInstance is a game
-    // instance subsystem. ModularGameplay and World: the entries of the action that adds components. ScriptWorld: the base of the World object that
-    // Sparks calls (section 6.9).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Engine", "Gameplay", "ModularGameplay", "ScriptWorld", "World"];
+    // instance subsystem. InputActions, ModularGameplay and World: the entries of the actions that add input contexts and components. ScriptWorld:
+    // the base of the World object that Sparks calls (section 6.9).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Engine", "Gameplay", "InputActions", "ModularGameplay", "ScriptWorld", "World"];
 
     // Projects: the enabled plugins the host lists. EngineAssets: the asset manager. ModuleLoader: the host services.
     protected override string[] PrivateDependencies => ["Config", "EngineAssets", "ModuleLoader", "Projects"];

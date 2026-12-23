@@ -1,3 +1,4 @@
+#include "GameFeatureConfig.h"
 #include "GameFeatureMachine.h"
 #include "GameFeaturesLog.h"
 
@@ -376,6 +377,20 @@ void GameFeatureMachine::EnterRegistered(usize index) noexcept {
         return;
     }
 
+    // action은 등록할 때부터 기능의 설정 값을 본다. 설정 문맥이 없는 엔진은 읽을 곳이 없다.
+    if (config::ConfigContext* const settings = engine_.Settings(); settings != nullptr) {
+        auto applied =
+            ApplyGameFeatureConfig(*settings, record.name.View(), record.directory.View());
+        if (!applied) {
+            ReleaseData(record);
+            Fail(index, GameFeatureState::Registered, applied.Error(),
+                 "its settings files could not be applied");
+            return;
+        }
+
+        record.configured = applied.Value();
+    }
+
     for (usize at = 0; at < record.runs.Size(); ++at) {
         if (auto entered = record.runs[at]->OnRegistering(); !entered) {
             Unregister(record, at);
@@ -469,6 +484,11 @@ void GameFeatureMachine::Unregister(GameFeatureRecord& record, usize count) noex
     // 만든 역순으로 없앤다.
     while (!record.runs.IsEmpty()) {
         (void)record.runs.TryPopBack();
+    }
+
+    if (record.configured) {
+        record.configured = false;
+        RemoveGameFeatureConfig(*engine_.Settings(), record.name.View());
     }
 }
 

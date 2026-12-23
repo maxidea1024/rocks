@@ -1,20 +1,22 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
 class GameFeatureActivation;
 class GameFeatureDeactivation;
 class GameFeatureInstance;
+class World;
 
 // 켜져 있는 기능의 action 하나가 갖는 실행 상태다(Docs/Design/ModularGameplay 6.2절). 에셋의
 // GameFeatureAction은 읽기 전용이라 등록한 것, 얻은 handle 같은 값은 모두 여기에 둔다. 기능이
 // Registered에 들어갈 때 만들고, Installed로 내려가면 없앤다.
 //
-// 들어가는 hook(OnRegistering·OnLoading·OnActivating·OnInstanceAdded)이 실패하면 기능은 앞 상태로
-// 되돌아간다. 이미 성공한 action에는 짝이 되는 나오는 hook을 역순으로 부른다. 실패한 action 자신의
-// 나오는 hook은 부르지 않으므로, 실패를 돌려주기 전에 자기가 한 일을 되돌린다.
+// 들어가는 hook(OnRegistering·OnLoading·OnActivating·OnInstanceAdded·OnWorldAdded)이 실패하면
+// 기능은 앞 상태로 되돌아간다. 이미 성공한 action에는 짝이 되는 나오는 hook을 역순으로 부른다.
+// 실패한 action 자신의 나오는 hook은 부르지 않으므로, 실패를 돌려주기 전에 자기가 한 일을 되돌린다.
 //
 // 사용 예:
 //   class FishingWeatherRun final : public GameFeatureActionRun {
@@ -53,6 +55,20 @@ public:
 
     // instance가 앞과 다른 네트워크 모드의 World를 열 때다. 그 World의 Actor는 아직 없다.
     virtual void OnInstanceNetModeChanged(GameFeatureInstance& instance) noexcept;
+
+    // instance가 게임 World를 열 때마다(맵의 Actor가 놓이기 전), 그리고 켤 때 이미 연 World에
+    // 부른다. OnInstanceAdded와 OnInstanceNetModeChanged 뒤다. 켤 때 실패하면 켜기가 실패하고,
+    // 나중에 연 World에서 실패하면 그 게임에서만 이 기능이 빠진다.
+    virtual Result<void> OnWorldAdded(GameFeatureInstance& instance, World& world) noexcept;
+    // 끌 때와 그 World가 끝난 뒤다(OnInstanceRemoved 앞). 끝난 World의 Actor는 이미 없고, 누가
+    // World를 직접 없앴으면 저장소만 남아 있다. world 참조를 여기서 놓는다.
+    virtual void OnWorldRemoved(GameFeatureInstance& instance, World& world) noexcept;
+
+    // 플레이어가 PlayerController와 이어진 뒤, Pawn을 만들기 전이다. 접속한 사람도 온다. 켤 때 이미
+    // 있는 플레이어에는 OnWorldAdded 뒤에 부른다. 나갈 때의 hook은 없다. PlayerController가
+    // World에서 사라진다.
+    virtual void OnPlayerJoined(GameFeatureInstance& instance, World& world,
+                                ObjectHandle playerController) noexcept;
 };
 
 } // namespace rocks

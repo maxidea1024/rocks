@@ -11,7 +11,8 @@ class GameFeatureSubsystem;
 // 링크만 하면 된다. 엔진에 GameFeatureSubsystem이 없으면 만들지 않는다.
 //
 // 게임 World를 처음 열 때, 맵의 Actor가 생기기 전에 모든 기능을 시작 상태까지 올린다. 그다음 켜진
-// 기능의 action마다 GameFeatureActionRun::OnInstanceAdded를 부른다.
+// 기능의 action마다 GameFeatureActionRun::OnInstanceAdded와 OnWorldAdded를 부른다. 플레이어가
+// 들어오면 OnPlayerJoined를 부른다.
 //
 // 사용 예(action의 실행 객체):
 //   Result<void> OnInstanceAdded(GameFeatureInstance& instance) noexcept override {
@@ -49,10 +50,18 @@ public:
         return netMode_;
     }
 
+    // 지금 연 게임 World다. World가 없는 동안(맵 사이, 게임이 끝나는 중)은 null이다.
+    World* CurrentWorld() const noexcept {
+        return world_;
+    }
+
     Result<void> Initialize(GameInstance& game) noexcept override;
     void Deinitialize(GameInstance& game) noexcept override;
     Result<void> OnWorldOpening(GameInstance& game, World& world,
                                 const MapDesc& map) noexcept override;
+    void OnWorldClosing(GameInstance& game, World& world) noexcept override;
+    void OnPlayerJoined(GameInstance& game, World& world,
+                        ObjectHandle playerController) noexcept override;
 
 private:
     void* FindSubsystem(SubsystemKey key) const noexcept;
@@ -60,6 +69,7 @@ private:
     GameFeatureSubsystem* features_ = nullptr;
     // GameInstance를 빌리지 않고 그 Subsystem을 읽는 창이다.
     OuterSubsystemLookup lookup_;
+    World* world_ = nullptr;
     NetMode netMode_ = NetMode::Standalone;
     // 게임 World를 열어 기능에 들어갔다.
     bool joined_ = false;

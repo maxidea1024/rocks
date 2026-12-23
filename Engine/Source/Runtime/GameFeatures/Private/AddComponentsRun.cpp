@@ -1,4 +1,5 @@
 #include "AddComponentsRun.h"
+#include "GameFeatureSides.h"
 #include "GameFeaturesLog.h"
 
 #include <Core/Error.h>
@@ -8,10 +9,9 @@
 namespace rocks::detail {
 namespace {
 
-// 이 모드의 게임에 항목을 붙이는지다. Standalone과 ListenServer는 양쪽이다.
+// 이 모드의 게임에 항목을 붙이는지다.
 bool AppliesTo(const GameFeatureComponentEntry& entry, NetMode mode) noexcept {
-    return (entry.onClient && mode != NetMode::DedicatedServer) ||
-           (entry.onServer && mode != NetMode::Client);
+    return AppliesToNetMode(entry.onClient, entry.onServer, mode);
 }
 
 } // namespace

@@ -77,6 +77,10 @@ Result<void> GameFeatureMachine::AddFeature(const ProjectPluginSet& plugins, usi
         return named;
     }
 
+    if (auto placed = record.directory.TryAssign(plugin.Directory()); !placed) {
+        return placed;
+    }
+
     for (const StringView part : {StringView("/"), plugin.Name(), StringView("/"), plugin.Name()}) {
         if (auto written = record.dataPath.TryAppend(part); !written) {
             return written;

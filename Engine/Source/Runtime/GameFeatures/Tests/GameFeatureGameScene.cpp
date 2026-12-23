@@ -8,11 +8,17 @@
 #include <Core/Error.h>
 #include <GameFeatures/GameFeatureActionAddComponents.generated.h>
 #include <GameFeatures/GameFeatureActionAddComponents.h>
+#include <GameFeatures/GameFeatureActionAddInputContexts.generated.h>
+#include <GameFeatures/GameFeatureActionAddInputContexts.h>
+#include <GameFeatures/GameFeatureActionAddScripts.generated.h>
+#include <GameFeatures/GameFeatureActionAddScripts.h>
 #include <GameFeatures/GameFeatureDeactivation.h>
 #include <GameFeatures/GameFeatureInstance.h>
 #include <GameFeatures/GameFeaturesModule.h>
 #include <GameFeaturesTestFixtures/GameFeaturesTestFixtures.module.generated.h>
 #include <Gameplay/GameInstance.generated.h>
+#include <InputActions/InputActionsModule.h>
+#include <InputActions/InputContext.generated.h>
 #include <ModularGameplay/ActorExtensionSubsystem.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Thread.h>
@@ -54,6 +60,12 @@ StringView HookWord(FeatureLog::Hook hook) noexcept {
         return "-join:";
     case FeatureLog::Hook::InstanceNetModeChanged:
         return "~net:";
+    case FeatureLog::Hook::WorldAdded:
+        return "+world:";
+    case FeatureLog::Hook::WorldRemoved:
+        return "-world:";
+    case FeatureLog::Hook::PlayerJoined:
+        return "+player";
     default:
         return "-make";
     }
@@ -78,12 +90,27 @@ void FeatureLog::Add(StringView word) noexcept {
 
 Result<void> FeatureLog::OnFeatureHook(Hook hook, StringView feature, StringView label,
                                        const Context& context) noexcept {
+    if (context.world != nullptr) {
+        CHECK(context.instance->CurrentWorld() == context.world);
+        if (!worlds) {
+            return Result<void>::Success();
+        }
+
+        lastWorld = context.world;
+        lastPlayer = context.playerController;
+    }
+
+    StringView detail;
+    if (hook == Hook::WorldAdded || hook == Hook::WorldRemoved) {
+        detail = context.world->Name();
+    } else if (context.instance != nullptr && context.world == nullptr) {
+        detail = NetModeName(context.instance->GetNetMode());
+    }
+
     StringBuilder<> who(allocator_);
     StringBuilder<> word(allocator_);
     CHECK(who.TryAppendFormat("{}.{}", feature, label));
-    CHECK(word.TryAppendFormat(
-        "{}{}{}", who.View(), HookWord(hook),
-        context.instance != nullptr ? NetModeName(context.instance->GetNetMode()) : ""));
+    CHECK(word.TryAppendFormat("{}{}{}", who.View(), HookWord(hook), detail));
     Add(word.View());
     if (hook == Hook::Deactivating) {
         CHECK(context.deactivation->Feature() == feature);
@@ -130,8 +157,10 @@ GameFeatureCallback FeatureLog::Answer(StringView tag) noexcept {
 
 FeatureGame::FeatureGame(const char* tag) noexcept
     : disk(tag), log(disk.env.allocator), settings(test::config::DevelopmentRules()),
-      definitions_(disk.env.allocator), warm_(disk.env.allocator) {
-    typesReady_ = disk.env.Ready() && RegisterGameFeaturesTypes(disk.env.modules) &&
+      definitions_(disk.env.allocator), files_(disk.env.allocator),
+      inputContexts_(disk.env.allocator), warm_(disk.env.allocator) {
+    typesReady_ = disk.env.Ready() && input::RegisterInputActionsTypes(disk.env.modules) &&
+                  RegisterGameFeaturesTypes(disk.env.modules) &&
                   generated::GameFeaturesTestFixtures::RegisterModuleTypes(disk.env.modules) &&
                   test::actor_extension::RegisterExtensionTypes(disk.env.types);
     static const GameInstanceSubsystemType subsystems[] = {ActorExtensionSubsystem::Type(),
@@ -249,6 +278,93 @@ bool FeatureGame::AddComponents(StringView name,
            Link(*definition, action);
 }
 
+bool FeatureGame::AddInputContext(uint64 id, bool counted) noexcept {
+    ObjectRegistry& registry = *disk.env.target;
+    auto package =
+        NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(id), PackageKind::Cooked);
+    auto added = inputContexts_.TryEmplaceBack(disk.env.allocator);
+    if (id < FirstInputContextId || !package || !added) {
+        return false;
+    }
+
+    added.Value()->id = id;
+    added.Value()->package = Move(package.Value());
+    const ObjectHandle asset = asset_test::Make<input::InputContext>(
+        registry, TypeIdOf<input::InputContext>(), added.Value()->package.Handle(), "");
+    return !asset.IsNull() &&
+           asset_test::WithBorrow<input::InputContext>(
+               registry, asset, [counted](input::InputContext& value) noexcept {
+                   if (counted) {
+                       value.data.registrationTracking =
+                           input::ContextRegistrationTracking::CountRegistrations;
+                   }
+
+                   return true;
+               });
+}
+
+bool FeatureGame::AddInputContexts(StringView name, Span<const InputEntry> entries) noexcept {
+    using Action = GameFeatureActionAddInputContexts;
+    ObjectRegistry& registry = *disk.env.target;
+    Definition* const definition = FindDefinition(name);
+    if (definition == nullptr) {
+        return false;
+    }
+
+    const ObjectHandle action =
+        asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, "Input");
+    if (action.IsNull()) {
+        return false;
+    }
+
+    Array<uint64> ids(disk.env.allocator);
+    const bool filled =
+        asset_test::WithBorrow<Action>(registry, action, [&](Action& value) noexcept {
+            for (const InputEntry& entry : entries) {
+                GameFeatureInputContextEntry made(disk.env.allocator);
+                made.priority = entry.priority;
+                made.registerWithSettings = entry.registerWithSettings;
+                if (!made.context.TryAssign(asset_test::FixedId(entry.context), "") ||
+                    !value.contexts.TryPushBack(Move(made)) || !ids.TryPushBack(entry.context)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    return filled && Bundle(name, "Client", ids.View()) && Link(*definition, action);
+}
+
+bool FeatureGame::AddScripts(StringView name, Span<const GameFeatureScriptEntry> entries) noexcept {
+    using Action = GameFeatureActionAddScripts;
+    ObjectRegistry& registry = *disk.env.target;
+    Definition* const definition = FindDefinition(name);
+    if (definition == nullptr) {
+        return false;
+    }
+
+    const ObjectHandle action =
+        asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, "Scripts");
+    return !action.IsNull() &&
+           asset_test::WithBorrow<Action>(registry, action,
+                                          [&](Action& value) noexcept {
+                                              return static_cast<bool>(
+                                                  value.scripts.TryAppend(entries));
+                                          }) &&
+           Link(*definition, action);
+}
+
+bool FeatureGame::AddFile(StringView plugin, StringView path, StringView text) noexcept {
+    auto added = files_.TryEmplaceBack(disk.env.allocator);
+    for (const StringView part : {StringView("Shop/Plugins/"), plugin, StringView("/"), path}) {
+        if (!added || !added.Value()->path.TryAppend(part)) {
+            return false;
+        }
+    }
+
+    return added.Value()->text.TryAssign(text).IsOk();
+}
+
 void FeatureGame::OmitData(StringView name) noexcept {
     for (Definition& definition : definitions_) {
         definition.hasData = definition.hasData && definition.name.View() != name;
@@ -320,6 +436,16 @@ bool FeatureGame::WriteProject() noexcept {
         }
     }
 
+    for (const PluginFile& file : files_) {
+        StringView folder;
+        StringView name;
+        if (!file.path.View().Split("/", folder, name, StringComparison::CaseSensitive,
+                                    StringSearchDirection::FromEnd) ||
+            !tree_.MakeDirectory(folder) || !tree_.Write(file.path.View(), file.text.View())) {
+            return false;
+        }
+    }
+
     return project.TryAppend("] }") && tree_.Write("Shop/Shop.rocksproject", project.View());
 }
 
@@ -339,8 +465,22 @@ bool FeatureGame::WriteAssets() noexcept {
         disk.scene.Add(definition.id).cookedPackage = definition.cooked.View();
     }
 
+    for (InputContextAsset& context : inputContexts_) {
+        context.cooked = asset_test::Write(allocator, *disk.env.target, context.package.Handle(),
+                                           asset_test::CookedOptions());
+        if (context.cooked.IsEmpty()) {
+            return false;
+        }
+
+        disk.scene.Add(context.id).cookedPackage = context.cooked.View();
+    }
+
     if (!disk.Write(false)) {
         return false;
+    }
+
+    for (const InputContextAsset& context : inputContexts_) {
+        disk.scene.EntryOf(context.id).type = TypeIdOf<input::InputContext>();
     }
 
     for (const Definition& definition : definitions_) {

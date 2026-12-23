@@ -127,7 +127,7 @@ bundle은 `Client`·`Server` 둘이다. 데이터 에셋의 PrimaryAsset bundle�
 |---|---|
 | `GameFeatureActionAddInputContexts` | 켜진 동안 로컬 플레이어마다 입력 컨텍스트 에셋을 우선순위와 함께 더한다. 이미 있는 플레이어와 나중에 들어온 플레이어를 모두 받는다(7.2·7.3절) |
 | 설정 층 | action이 아니라 Registered의 일이다. 플러그인 `Config/<Branch>.json5`를 `ConfigLayer::Feature`에 태그 = 기능 이름으로 넣고, 나올 때 뺀다(7.1절) |
-| `GameFeatureActionScript` | 켜진 동안 World마다 Sparks 클래스의 객체 하나를 둔다(7.4절) |
+| `GameFeatureActionAddScripts` | 켜진 동안 World마다 Sparks 클래스의 객체 하나를 둔다(7.4절) |
 
 UI 더하기는 화면 층을 관리하는 UI 쪽이 자기 action을 만든다. 태그 사전은 빌드 때 모든 켜진 플러그인의 것을 합치므로 action이 필요 없다.
 

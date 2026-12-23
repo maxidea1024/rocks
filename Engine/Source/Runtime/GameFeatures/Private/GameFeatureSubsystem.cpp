@@ -100,8 +100,18 @@ Result<void> GameFeatureSubsystem::AddInstance(GameFeatureInstance& instance) no
     return machine_->AddInstance(instance);
 }
 
-void GameFeatureSubsystem::ChangeInstanceNetMode(GameFeatureInstance& instance) noexcept {
-    machine_->ChangeInstanceNetMode(instance);
+Result<void> GameFeatureSubsystem::OpenInstanceWorld(GameFeatureInstance& instance,
+                                                     bool netModeChanged) noexcept {
+    return machine_->OpenWorld(instance, netModeChanged);
+}
+
+void GameFeatureSubsystem::CloseInstanceWorld(GameFeatureInstance& instance) noexcept {
+    machine_->CloseWorld(instance);
+}
+
+void GameFeatureSubsystem::JoinInstancePlayer(GameFeatureInstance& instance,
+                                              ObjectHandle playerController) noexcept {
+    machine_->JoinPlayer(instance, playerController);
 }
 
 void GameFeatureSubsystem::RemoveInstance(GameFeatureInstance& instance) noexcept {

@@ -58,26 +58,37 @@ void GameFeatureInstance::Deinitialize(GameInstance&) noexcept {
     }
 }
 
-Result<void> GameFeatureInstance::OnWorldOpening(GameInstance& game, World&,
+Result<void> GameFeatureInstance::OnWorldOpening(GameInstance& game, World& world,
                                                  const MapDesc&) noexcept {
-    const NetMode mode = game.GetNetMode();
+    // hook이 새 World와 모드를 보게 먼저 바꾼다.
+    const NetMode previous = netMode_;
+    netMode_ = game.GetNetMode();
+    world_ = &world;
+    Result<void> opened = Result<void>::Success();
     if (joined_) {
-        if (mode != netMode_) {
-            netMode_ = mode;
-            features_->ChangeInstanceNetMode(*this);
-        }
-
-        return Result<void>::Success();
+        opened = features_->OpenInstanceWorld(*this, netMode_ != previous);
+    } else {
+        features_->EnterInitialStates();
+        opened = features_->AddInstance(*this);
+        joined_ = opened.IsOk();
     }
 
-    netMode_ = mode;
-    features_->EnterInitialStates();
-    if (auto added = features_->AddInstance(*this); !added) {
-        return added;
+    if (!opened) {
+        netMode_ = previous;
+        world_ = nullptr;
     }
 
-    joined_ = true;
-    return Result<void>::Success();
+    return opened;
+}
+
+void GameFeatureInstance::OnWorldClosing(GameInstance&, World&) noexcept {
+    features_->CloseInstanceWorld(*this);
+    world_ = nullptr;
+}
+
+void GameFeatureInstance::OnPlayerJoined(GameInstance&, World&,
+                                         ObjectHandle playerController) noexcept {
+    features_->JoinInstancePlayer(*this, playerController);
 }
 
 void* GameFeatureInstance::FindSubsystem(SubsystemKey key) const noexcept {
