@@ -1,3 +1,5 @@
+#include <PlumeTestFixtures/PlumeHostTimeSupport.h>
+
 #include <Core/Diagnostics/LogSystem.h>
 #include <Plume/PlumeBatchTickArgs.h>
 #include <Plume/PlumeResetMode.h>
@@ -7,8 +9,6 @@
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
-
-#include "PlumeHostTimeSupport.h"
 
 // PU5h1 호스트 무리 tick·인스턴스 옮기기·인스턴스 setter 시험이다(Docs/Design/Plume/
 // 08-Simulation/08.22-Pu5hWorldAndComponent.ko.md 8.22.2절). 무리 tick이 Tick과 bit로 같음, 열린
