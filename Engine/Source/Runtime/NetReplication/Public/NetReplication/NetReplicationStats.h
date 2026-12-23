@@ -17,6 +17,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplMissedDirty;
 // 보내는 쪽이다.
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplRecordsSent;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplOversize;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLargeRecords;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSlotsAwaitingReuse;
 
 // 받는 쪽이다.
@@ -27,6 +28,8 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyUnknown;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplEpochSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyRetry;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyRejected;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetached;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;
 
 // 모듈이 시작할 때 한 번 부른다. 오류는 NetStatRegistry::TryRegister와 같다.
 ROCKS_NETREPLICATION_API Result<void> TryRegisterNetReplicationStats() noexcept;

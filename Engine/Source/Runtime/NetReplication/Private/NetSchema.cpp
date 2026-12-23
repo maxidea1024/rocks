@@ -173,6 +173,14 @@ void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, N
     }
 }
 
+void NetSchema::ResendWhole(usize field, Span<uint8> state, uint32 revision) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    if (IsKeyedForm(node.form)) {
+        NetValueOps::RaiseFloor(state.Data() + node.stateOffset, revision);
+    }
+}
+
 Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> state,
                              NetAudience audience, const NetValueContext& context) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);

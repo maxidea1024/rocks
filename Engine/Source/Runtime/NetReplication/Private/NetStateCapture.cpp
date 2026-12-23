@@ -219,7 +219,10 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
         }
 
         ++result.objects;
-        CaptureObject(ref, *object.Value(), stamped, result);
+        if (CaptureObject(ref, *object.Value(), stamped, result) && !changed_.TryPushBack(ref)) {
+            platform::Fatal("Reserved net capture push failed");
+        }
+
         return true;
     });
 
@@ -234,7 +237,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
                                      : Result<NetCaptureResult>::Failure(failed);
 }
 
-void NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
+bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
                                     const NetValueContext& context,
                                     NetCaptureResult& result) noexcept {
     const uint32 revision = context.revision;
@@ -272,7 +275,7 @@ void NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
     // 새 객체는 모든 필드를 담은 다음에야 내보낸다. 일부만 담으면 받는 쪽이 틀린 값으로 만든다.
     if (created && !remaining.IsEmpty()) {
         store_->KeepDirty(ref, dirty);
-        return;
+        return false;
     }
 
     store_->KeepDirty(ref, remaining);
@@ -280,9 +283,39 @@ void NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
         store_->SetCreation(ref, revision);
     }
 
-    if (changed && !changed_.TryPushBack(ref)) {
-        platform::Fatal("Reserved net capture push failed");
+    return changed;
+}
+
+NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
+                                    const NetValueContext& context) noexcept {
+    const NetStateRef ref = Find(object);
+    if (!ref.IsValid()) {
+        return ref;
     }
+
+    NetValueContext stamped = context;
+    stamped.revision = revision;
+    NetCaptureResult result;
+    auto borrowed = registry_->Resolve<Object>(access_, object);
+    auto live = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+    if (live && store_->IsDirty(ref)) {
+        (void)CaptureObject(ref, *live.Value(), stamped, result);
+    }
+
+    if (result.deferred != 0) {
+        Log::Error(LogNetRepl, "{Count} last values of a {Type} were not read, out of memory",
+                   result.deferred, store_->Type(ref)->Schema().Name());
+    }
+
+    if (IsAttached()) {
+        (void)registry_->UnwatchNetDirty(access_, object);
+    }
+
+    refs_[object.slot] = NetStateRef{};
+    DropChanged(ref);
+    store_->KeepDirty(ref, NetFieldMask{});
+    store_->SetObject(ref, ObjectHandle{});
+    return ref;
 }
 
 Result<uint32> NetStateCapture::VerifyDirty(uint32 portion,

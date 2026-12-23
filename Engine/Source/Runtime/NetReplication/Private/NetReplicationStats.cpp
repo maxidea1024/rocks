@@ -38,7 +38,7 @@ constinit NetStat StatReplRecordsSent{
 
 constinit NetStat StatReplOversize{
     "net.repl.oversize", NetStatKind::Counter, NetStatScope::Host,
-    NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a packet"};
+    NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a message"};
 
 constinit NetStat StatReplSlotsAwaitingReuse{"net.repl.slots_awaiting_reuse",
                                              NetStatKind::Gauge,
@@ -80,14 +80,29 @@ constinit NetStat StatReplApplyRejected{
     NetStatScope::Host,        NetStatAlways,
     NetStatUnit::Count,        "Received values the object did not take"};
 
+constinit NetStat StatReplLargeRecords{
+    "net.repl.large_records", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Object records sent as a reliable message, larger than a packet"};
+
+constinit NetStat StatReplDetached{
+    "net.repl.detached", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Objects kept after their replication stopped"};
+
+constinit NetStat StatReplChecksumMismatch{
+    "net.repl.checksum_mismatch", NetStatKind::Counter,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "Objects whose received state differs from the sent state"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
     NetStat* const stats[] = {
-        &StatQuantizeClamped,        &StatQuantizeRejected,   &StatReplObjects,
-        &StatReplDirtyObjects,       &StatReplQuantized,      &StatReplUnchanged,
-        &StatReplMissedDirty,        &StatReplRecordsSent,    &StatReplOversize,
-        &StatReplSlotsAwaitingReuse, &StatReplCreated,        &StatReplDestroyed,
-        &StatReplCreateReplaced,     &StatReplDestroyUnknown, &StatReplEpochSkipped,
-        &StatReplApplyRetry,         &StatReplApplyRejected};
+        &StatQuantizeClamped,        &StatQuantizeRejected,    &StatReplObjects,
+        &StatReplDirtyObjects,       &StatReplQuantized,       &StatReplUnchanged,
+        &StatReplMissedDirty,        &StatReplRecordsSent,     &StatReplOversize,
+        &StatReplSlotsAwaitingReuse, &StatReplCreated,         &StatReplDestroyed,
+        &StatReplCreateReplaced,     &StatReplDestroyUnknown,  &StatReplEpochSkipped,
+        &StatReplApplyRetry,         &StatReplApplyRejected,   &StatReplLargeRecords,
+        &StatReplDetached,           &StatReplChecksumMismatch};
     return NetStatRegistry::TryRegister(stats);
 }
 

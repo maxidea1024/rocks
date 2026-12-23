@@ -51,7 +51,7 @@ enum class NetViolation : uint8 {
 // 닫기 frame에 싣는 문구의 최대 byte 수다(UTF-8 경계에서 자른다).
 inline constexpr usize NetMaxCloseTextBytes = 120;
 
-// 위 계층이 받은 frame 하나를 어떻게 했는지다.
+// 위 계층이 받은 frame이나 메시지 하나를 어떻게 했는지다.
 enum class NetFrameOutcome : uint8 {
     Accepted,
     Rejected, // 틀린 내용이다. 위반으로 센다
@@ -78,13 +78,14 @@ public:
     }
 
     // 상대가 TrySendMessage로 보낸 메시지다. 보낸 순서대로 하나도 빠짐없이 온다. message는 이
-    // 호출 동안만 유효하다. 거짓이면 위반으로 센다.
-    virtual bool OnMessage(NetConnection&, Span<const uint8>) noexcept {
-        return false;
+    // 호출 동안만 유효하다. Retry면 상대가 다시 보낼 때 같은 메시지가 다시 오고, 그때까지 뒤의
+    // 메시지도 기다린다.
+    virtual NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept {
+        return NetFrameOutcome::Rejected;
     }
 
-    // 보낸 메시지가 상대에게 도착했다. sequence는 TrySendMessage가 돌려준 값이다. 도착한 차례로
-    // 불리므로 순번 순서가 아닐 수 있다. 연결이 끊기면 불리지 않는다.
+    // 보낸 메시지를 상대가 받아 처리했다. sequence는 TrySendMessage가 돌려준 값이고 보낸 순서로
+    // 온다(뒤의 것이 먼저 도착해도 앞의 것을 기다린다). 연결이 끊기면 불리지 않는다.
     virtual void OnMessageDelivered(NetConnection&, uint32) noexcept {
     }
 

@@ -53,6 +53,8 @@ public:
     Result<bool> AdoptKeyed(const NetValueNode& node, uint8* cell, uint8* fresh) noexcept;
     void WriteKeyed(const NetValueNode& node, const uint8* cell, uint32 since, NetBitWriter& writer,
                     NetAudience audience) noexcept;
+    // 순번이 revision보다 앞선 상대에게는 전체를 싣게 한다.
+    static void RaiseFloor(uint8* cell, uint32 revision) noexcept;
     // 전체나 delta를 읽어 cell을 바꾼다. 결과는 바뀌었는지다. 틀린 bit면 reader가 실패가 되고,
     // 실패하면 cell은 그대로다.
     Result<bool> ReadKeyed(const NetValueNode& node, NetBitReader& reader, uint8* cell,

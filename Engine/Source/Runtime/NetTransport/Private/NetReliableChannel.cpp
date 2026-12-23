@@ -213,7 +213,7 @@ bool NetReliableChannel::WriteNext(NetPacketWriter& packet, NetStatBlock& stats)
     return true;
 }
 
-bool NetReliableChannel::OnFragmentFate(const NetPacketItem& item, bool delivered) noexcept {
+uint32 NetReliableChannel::OnFragmentFate(const NetPacketItem& item, bool delivered) noexcept {
     const uint32 sequence = item.first;
     const uint32 fragment = item.id;
     UniquePtr<Outgoing>& slot = sending_[sequence % desc_.window];
@@ -226,19 +226,20 @@ bool NetReliableChannel::OnFragmentFate(const NetPacketItem& item, bool delivere
         entry.lowestPending = fragment < entry.lowestPending ? fragment : entry.lowestPending;
         // 순번이 한 바퀴 돌아도 맞도록 가장 오래된 것에서의 거리로 견준다.
         firstPending_ = sequence - oldest_ < firstPending_ - oldest_ ? sequence : firstPending_;
-        return false;
+        return 0;
     }
 
     entry.delivered.Add(fragment);
     if (++entry.deliveredCount != entry.fragmentCount) {
-        return false;
+        return 0;
     }
 
     queuedBytes_ -= entry.bytes.Size() + MessageOverheadBytes;
     // 자리는 앞의 것이 모두 도착할 때까지 남는다. 받는 쪽도 그때까지 붙잡고 있다.
     entry.bytes = Array<uint8>(NetAllocator());
+    const uint32 before = oldest_;
     DropDelivered();
-    return true;
+    return oldest_ - before;
 }
 
 void NetReliableChannel::DropDelivered() noexcept {
@@ -341,20 +342,22 @@ void NetReliableChannel::SetReceiveLimits(usize maxMessageBytes, uint32 maxHeldM
     receiveWindow_ = receiveWindow_ != 0 ? receiveWindow_ : 1;
 }
 
-Array<uint8> NetReliableChannel::TakeReady() noexcept {
-    UniquePtr<Incoming>& slot = receiving_[nextDelivery_ % NetReliableWindow];
-    if (!slot || !slot->IsComplete()) {
-        return Array<uint8>(NetAllocator());
-    }
+Span<const uint8> NetReliableChannel::PeekReady() const noexcept {
+    const UniquePtr<Incoming>& slot = receiving_[nextDelivery_ % NetReliableWindow];
+    return slot && slot->IsComplete()
+               ? Span<const uint8>(slot->bytes.Data(),
+                                   (slot->fragmentCount - 1) * NetReliableFragmentBytes +
+                                       slot->lastBytes)
+               : Span<const uint8>();
+}
 
-    Array<uint8> bytes = Move(slot->bytes);
-    // 줄이는 것은 할당하지 않는다.
-    (void)bytes.TryResize((slot->fragmentCount - 1) * NetReliableFragmentBytes + slot->lastBytes);
+void NetReliableChannel::PopReady() noexcept {
+    UniquePtr<Incoming>& slot = receiving_[nextDelivery_ % NetReliableWindow];
+    ROCKS_ASSERT(slot && slot->IsComplete());
     receivingBytes_ -= slot->cost;
     slot.Reset();
     --heldCount_;
     ++nextDelivery_;
-    return bytes;
 }
 
 } // namespace rocks::net

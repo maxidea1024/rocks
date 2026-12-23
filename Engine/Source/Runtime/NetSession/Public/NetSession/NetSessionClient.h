@@ -72,8 +72,8 @@ public:
         return false;
     }
 
-    virtual bool OnMessage(NetConnection&, Span<const uint8>) noexcept {
-        return false;
+    virtual NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept {
+        return NetFrameOutcome::Rejected;
     }
 
     virtual void OnMessageDelivered(NetConnection&, uint32) noexcept {
@@ -160,13 +160,15 @@ private:
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
-    bool OnMessage(NetConnection& connection, Span<const uint8> message) noexcept override;
+    NetFrameOutcome OnMessage(NetConnection& connection,
+                              Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
     void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override;
     void OnStabilityChanged(NetConnection& connection, bool unstable) noexcept override;
 
     void SendJoinRequest(NetConnection& connection) noexcept;
+    bool HandleSessionMessage(NetConnection& connection, Span<const uint8> message) noexcept;
     bool HandleRejected(NetConnection& connection, Span<const uint8> message) noexcept;
     bool HandleAccepted(NetConnection& connection, Span<const uint8> message) noexcept;
     bool HandlePlayerStart(Span<const uint8> message) noexcept;

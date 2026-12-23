@@ -46,7 +46,7 @@ enum class NetReliableOutcome : uint8 {
 //
 // 보내는 쪽: TryQueue로 넣고, 패킷을 만들 때 WriteNext를 되풀이해 싣고, 장부가 정한 결말을
 // OnFragmentFate로 넣는다.
-// 받는 쪽: Receive에 frame 내용을 넣고, TakeReady가 빌 때까지 순서대로 꺼낸다.
+// 받는 쪽: Receive에 frame 내용을 넣고, PeekReady가 빌 때까지 차례로 읽고 PopReady로 뺀다.
 class ROCKS_NETTRANSPORT_API NetReliableChannel {
 public:
     NetReliableChannel() noexcept;
@@ -71,14 +71,24 @@ public:
     // 자리에 들어가지 않으면 거짓이다.
     bool WriteNext(NetPacketWriter& packet, NetStatBlock& stats) noexcept;
 
-    // 조각의 결말이다. 이것으로 메시지 하나가 모두 도착했으면 참이다(순번은 item.first).
-    bool OnFragmentFate(const NetPacketItem& item, bool delivered) noexcept;
+    // 조각의 결말이다. 이것으로 상대가 처리한 것이 된 메시지의 수다. 순번은 부르기 전의
+    // OldestUnconfirmed()부터다. 앞의 메시지가 도착하지 않았으면 뒤의 것은 도착했어도 세지 않는다.
+    // 받는 쪽이 순서를 기다리며 붙잡고 있기 때문이다.
+    uint32 OnFragmentFate(const NetPacketItem& item, bool delivered) noexcept;
+
+    uint32 OldestUnconfirmed() const noexcept {
+        return oldest_;
+    }
 
     // 받은 Message frame의 내용이다. 이미 받은 것은 Accepted이고 아무 일도 없다.
     NetReliableOutcome Receive(NetBitReader& reader) noexcept;
 
-    // 다음 순번의 메시지가 다 왔으면 꺼낸다. 없으면 빈 배열이다(빈 메시지는 없다).
-    Array<uint8> TakeReady() noexcept;
+    // 다음 순번의 메시지가 다 왔으면 그 내용이다. 없으면 비어 있다(빈 메시지는 없다). PopReady까지
+    // 유효하다.
+    Span<const uint8> PeekReady() const noexcept;
+
+    // PeekReady가 준 메시지를 뺀다. 빼지 않으면 다음에 같은 것을 다시 준다.
+    void PopReady() noexcept;
 
     // 받을 메시지의 최대 크기와 순서를 기다리며 붙잡아 둘 수를 바꾼다(인증 전에는 작게). 상수의
     // 상한으로 자른다.

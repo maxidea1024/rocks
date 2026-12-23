@@ -17,10 +17,13 @@ ReplicationTypes::ReplicationTypes() noexcept : types(allocator), bindings(types
     REQUIRE(child);
     childToken = child.Value();
     REQUIRE(GeneratedType<ReplicatedInventory>::Register(types));
-    SharedPtr<const NetTypeSchema> found[4];
+    REQUIRE(GeneratedType<ReplicatedModelChild>::Register(types));
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(), TypeIdOf<ReplicatedWriter>(),
-                          TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>()};
-    for (usize index = 0; index < 4; ++index) {
+                          TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
+                          TypeIdOf<ReplicatedModelChild>()};
+    constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
+    SharedPtr<const NetTypeSchema> found[Count];
+    for (usize index = 0; index < Count; ++index) {
         auto lease = types.Acquire(ids[index]);
         REQUIRE(lease);
         auto schema = schemas.Find(lease.Value());
@@ -59,13 +62,106 @@ Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
     }
 
     made.root = parts[0];
+    made.role = request.role;
+    made.owned = request.owned;
     lastOwned = request.owned;
+    lastRole = request.role;
     ++spawned;
     return made_.TryPushBack(Move(made));
 }
 
-void RegistryHost::FinishSpawn(NetObjectId, ObjectHandle) noexcept {
+void RegistryHost::FinishSpawn(NetObjectId, ObjectHandle root) noexcept {
     ++finished;
+    Made* made = FindMade(root);
+    CHECK(made != nullptr && !made->finished);
+    if (made != nullptr) {
+        made->finished = true;
+    }
+}
+
+RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) noexcept {
+    for (Made& made : made_) {
+        if (made.root == root) {
+            return &made;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId, ObjectHandle root,
+                                                  TypeId type) noexcept {
+    if (subobjectError != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(subobjectError);
+    }
+
+    Made* made = FindMade(root);
+    if (made == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::StaleHandle);
+    }
+
+    auto created = registry.NewObject<Object>(access, type, {}, {});
+    if (!created) {
+        return Result<ObjectHandle>::Failure(created.Error());
+    }
+
+    const ObjectHandle handle = created.Value().Handle();
+    if (auto pushed = made->parts.TryPushBack(Move(created.Value())); !pushed) {
+        return Result<ObjectHandle>::Failure(pushed.Error());
+    }
+
+    ++subobjectsMade;
+    return Result<ObjectHandle>::Success(handle);
+}
+
+void RegistryHost::FinishSubobject(NetObjectId, ObjectHandle root, ObjectHandle object) noexcept {
+    ++subobjectsFinished;
+    const Made* made = FindMade(root);
+    CHECK((made != nullptr && made->finished && !object.IsNull()));
+}
+
+void RegistryHost::DestroySubobject(NetObjectId, ObjectHandle root, ObjectHandle object) noexcept {
+    ++subobjectsDestroyed;
+    Made* made = FindMade(root);
+    for (usize part = 1; made != nullptr && part < made->parts.Size(); ++part) {
+        if (made->parts[part].Handle() == object) {
+            CHECK(made->parts.TryRemoveAt(part));
+            CHECK(registry.Collect(access));
+            return;
+        }
+    }
+
+    CHECK(made == nullptr); // 게임이 루트를 먼저 없앴을 때만 없다
+}
+
+void RegistryHost::Detach(NetObjectId, ObjectHandle root) noexcept {
+    ++detached;
+    lastDetached = root;
+    if (Made* made = FindMade(root); made != nullptr) {
+        CHECK((made->finished && !made->detached));
+        made->detached = true;
+    }
+}
+
+void RegistryHost::OnRoleChanged(NetObjectId, ObjectHandle root, NetRole role,
+                                 bool owned) noexcept {
+    ++roleChanges;
+    if (Made* made = FindMade(root); made != nullptr) {
+        CHECK((made->role != role || made->owned != owned));
+        made->role = role;
+        made->owned = owned;
+    }
+}
+
+bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept {
+    for (const Made& made : made_) {
+        if (made.root == root) {
+            return made.finished && !made.detached && made.role == role && made.owned == owned &&
+                   made.parts.Size() == parts;
+        }
+    }
+
+    return false;
 }
 
 void RegistryHost::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason reason) noexcept {
@@ -98,16 +194,21 @@ void ServerSide::Pass() noexcept {
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {
+    CHECK(registry.MarkNetDirty(access, object, FieldId(object, field)));
+}
+
+Guid ServerSide::FieldId(ObjectHandle object, StringView field) noexcept {
     auto lease = registry.AcquireType(access, object);
-    REQUIRE(lease);
-    for (const FieldSchema& candidate : lease.Value().Schema().fields) {
+    CHECK(lease);
+    for (usize index = 0; lease && index < lease.Value().Schema().fields.Size(); ++index) {
+        const FieldSchema& candidate = lease.Value().Schema().fields[index];
         if (StringView(candidate.name.Data(), candidate.name.Size()) == field) {
-            CHECK(registry.MarkNetDirty(access, object, candidate.id));
-            return;
+            return candidate.id;
         }
     }
 
     CHECK(false);
+    return Guid{};
 }
 
 ClientSide::ClientSide(ReplicationTypes& types, const NetClientReplicationDesc& desc,
@@ -159,78 +260,190 @@ void Resolve(ServerSide& server, uint32 connection, const TestPacket& packet,
     server.replication.OnPacketFate(connection, fate);
 }
 
+Result<uint32> TestMessages::TrySendMessage(Span<const uint8> message) noexcept {
+    if (failure != ErrorCode::None) {
+        return Result<uint32>::Failure(failure);
+    }
+
+    Message copy(allocator_);
+    CHECK(copy.bytes.TryAppend(message));
+    // 다른 계층의 메시지가 섞이므로 순번은 이어지지 않는다.
+    next_ += 3;
+    copy.sequence = next_;
+    CHECK(queue_.TryPushBack(Move(copy)));
+    return Result<uint32>::Success(next_);
+}
+
+bool TestMessages::DeliverNext(ServerSide& server, ClientSide& client, uint32 connection) noexcept {
+    if (queue_.IsEmpty()) {
+        return false;
+    }
+
+    auto read = client.replication.ReadMessage(Front(), client.context);
+    error = read ? ErrorCode::None : read.Error();
+    if (!read) {
+        return false;
+    }
+
+    server.replication.OnMessageDelivered(connection, FrontSequence());
+    Pop();
+    return true;
+}
+
 uint32 Deliver(ServerSide& server, ClientSide& client, uint32 connection, usize capacity) noexcept {
     uint32 count = 0;
+    TestMessages messages(server.registry.ObjectAllocator());
     TestPacket packet;
     do {
-        WritePacket(server, connection, packet, capacity);
-        if (packet.bytes == 0) {
-            break;
+        do {
+            WritePacket(server, connection, packet, capacity);
+            if (packet.bytes == 0) {
+                break;
+            }
+
+            CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+            Resolve(server, connection, packet, true);
+            ++count;
+        } while (packet.more && count < 10'000);
+
+        (void)server.replication.SendLargeRecords(connection, messages, server.context);
+        packet.more = messages.Count() != 0;
+        while (messages.DeliverNext(server, client, connection)) {
         }
 
-        CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
-        Resolve(server, connection, packet, true);
-        ++count;
+        CHECK(messages.Count() == 0);
     } while (packet.more && count < 10'000);
 
     return count;
 }
 
-bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
-                  Span<const NetObjectId> objects, Span<const bool> ownerOnly) noexcept {
-    uint32 expected = 0;
+namespace {
+
+// 받는 쪽은 받은 정밀도로만 안다. 그 정밀도로 쓴 bit가 같아야 한다.
+bool IsSameFor(const NetSchema& schema, usize field, Span<const uint8> mine,
+               Span<const uint8> theirs, NetAudience audience,
+               const NetValueContext& context) noexcept {
+    if (!schema.Fields()[field].predicted || audience == NetAudience::Controller) {
+        return schema.IsSame(field, mine, theirs);
+    }
+
+    uint8 left[64]{};
+    uint8 right[64]{};
+    NetBitWriter leftWriter(left);
+    NetBitWriter rightWriter(right);
+    schema.Write(field, mine, leftWriter, audience, context);
+    schema.Write(field, theirs, rightWriter, audience, context);
+    CHECK((!leftWriter.HasOverflowed() && !rightWriter.HasOverflowed()));
+    bool same = leftWriter.BitPosition() == rightWriter.BitPosition();
+    for (usize byte = 0; byte < sizeof(left); ++byte) {
+        same = same && left[byte] == right[byte];
+    }
+
+    return same;
+}
+
+bool HasPartConverged(ServerSide& server, ClientSide& client, NetStateRef mine, NetStateRef theirs,
+                      const NetFieldMask& visible, NetAudience audience) noexcept {
+    const NetTypeSchema& type = *server.replication.Store().Type(mine);
+    const NetSchema& schema = type.Schema();
+    auto borrow = client.registry.Resolve<Object>(client.host.access,
+                                                  client.replication.Store().Object(theirs));
+    if (!borrow) {
+        return false;
+    }
+
+    const Object& object = *borrow.Value().Get().Value();
     bool same = true;
-    for (usize index = 0; index < objects.Size(); ++index) {
-        const NetObjectId id = objects[index];
-        const bool owner = server.replication.OwnerOf(id) == connection;
-        const bool inScope = ownerOnly.IsEmpty() || !ownerOnly[index] || owner;
-        if (server.replication.RecordState(connection, id) !=
-            (inScope ? NetRecordState::Present : NetRecordState::None)) {
-            return false;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!visible.Test(field)) {
+            continue;
         }
 
+        same =
+            same && IsSameFor(schema, field, server.replication.Store().State(mine),
+                              client.replication.Store().State(theirs), audience, server.context);
+        // 객체에 쓴 값도 다시 양자화하면 같다.
+        auto matches = schema.Matches(field, type.Value(object, field),
+                                      client.replication.Store().State(theirs), client.context);
+        same = same && matches && matches.Value();
+    }
+
+    return same;
+}
+
+} // namespace
+
+bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
+                  Span<const NetObjectId> objects, Span<const TestScope> scopes) noexcept {
+    const NetGroupSet& groups = server.replication.Groups();
+    uint32 expected = 0;
+    for (usize index = 0; index < objects.Size(); ++index) {
+        const NetObjectId id = objects[index];
+        const TestScope scope = scopes.IsEmpty() ? TestScope{} : scopes[index];
+        const bool owner = server.replication.OwnerOf(id) == connection;
+        const bool controller = server.replication.ControllerOf(id) == connection;
+        const bool inScope = (!scope.ownerOnly || owner) &&
+                             (scope.group.IsNull() || groups.IsMember(scope.group, connection));
+        const NetRecordState state = server.replication.RecordState(connection, id);
         if (!inScope) {
+            if (state != NetRecordState::None && !(scope.keep && state == NetRecordState::Paused)) {
+                return false;
+            }
+
+            // 생성이 사라진 채 멈췄으면 받는 쪽에는 없다. 다시 들어오면 생성부터 보낸다.
+            expected += state == NetRecordState::Paused && client.replication.PartCount(id) != 0;
             continue;
         }
 
         ++expected;
         const Span<const NetObjectPart> parts = server.replication.Parts(id);
+        if (state != NetRecordState::Present || client.replication.PartCount(id) != parts.Size()) {
+            return false;
+        }
+
+        usize live = 0;
         for (usize part = 0; part < parts.Size(); ++part) {
-            const NetStateRef mine = server.replication.Capture().Find(parts[part].object);
             const NetStateRef theirs = client.replication.StateOf(id, part);
-            if (!mine.IsValid() || !theirs.IsValid()) {
+            if (parts[part].object.IsNull() != !theirs.IsValid()) {
                 return false;
             }
 
-            const NetTypeSchema& type = *server.replication.Store().Type(mine);
-            const NetSchema& schema = type.Schema();
-            for (usize field = 0; field < schema.Fields().Size(); ++field) {
-                const bool visible =
-                    (owner ? schema.OwnerFields() : schema.OtherFields()).Test(field) &&
-                    schema.Fields()[field].group == NetSchemaField::NoGroup;
-                if (!visible) {
-                    continue;
-                }
-
-                same = same && schema.IsSame(field, server.replication.Store().State(mine),
-                                             client.replication.Store().State(theirs));
-                // 객체에 쓴 값도 다시 양자화하면 같다.
-                auto borrow = client.registry.Resolve<Object>(
-                    client.host.access, client.replication.Store().Object(theirs));
-                if (!borrow) {
-                    return false;
-                }
-
-                const Object& object = *borrow.Value().Get().Value();
-                auto matches =
-                    schema.Matches(field, type.Value(object, field),
-                                   client.replication.Store().State(theirs), client.context);
-                same = same && matches && matches.Value();
+            if (parts[part].object.IsNull()) {
+                continue;
             }
+
+            ++live;
+            const NetStateRef mine = server.replication.Capture().Find(parts[part].object);
+            if (!mine.IsValid() || server.replication.Store().Type(mine)->Type().Id() !=
+                                       client.replication.Store().Type(theirs)->Type().Id()) {
+                return false;
+            }
+
+            const NetSchema& schema = server.replication.Store().Type(mine)->Schema();
+            NetFieldMask visible = owner ? schema.OwnerFields() : schema.OtherFields();
+            for (usize field = 0; field < schema.Fields().Size(); ++field) {
+                const NetSchemaField& entry = schema.Fields()[field];
+                if ((entry.group != NetSchemaField::NoGroup &&
+                     !groups.IsMember(scope.allies, connection)) ||
+                    (part == 0 && entry.name == scope.closed)) {
+                    visible.Clear(field);
+                }
+            }
+
+            if (!HasPartConverged(server, client, mine, theirs, visible,
+                                  controller ? NetAudience::Controller : NetAudience::Observer)) {
+                return false;
+            }
+        }
+
+        const NetRole role = controller ? NetRole::Controlling : NetRole::Observing;
+        if (client.replication.RoleOf(id) != role || client.replication.IsOwned(id) != owner ||
+            !client.host.Knows(client.replication.Find(id), role, owner, live)) {
+            return false;
         }
     }
 
-    return same && client.replication.ObjectCount() == expected;
+    return client.replication.ObjectCount() == expected;
 }
 
 } // namespace rocks::net::test

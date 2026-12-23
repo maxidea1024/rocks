@@ -1,7 +1,9 @@
 #include "NetStateWire.h"
 
 #include <Core/Assert.h>
+#include <Core/Hash/Crc32.h>
 #include <NetBase/NetBits.h>
+#include <NetBase/NetMemory.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::net {
@@ -14,7 +16,7 @@ constexpr uint32 TickBits = 32;
 constexpr uint32 IndexWidthBits = 5;
 
 constexpr uint32 RawMaskFields = 8;
-constexpr uint32 GuardLengthBits = 16;
+constexpr uint32 GuardLengthBits = 24; // 메시지 하나(256 KiB)의 bit 수를 담는다
 constexpr uint32 GuardMarkBits = 8;
 constexpr uint64 GuardMark = 0xA5;
 
@@ -138,6 +140,50 @@ NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept {
     }
 
     return reader.HasFailed() ? NetFieldMask{} : mask;
+}
+
+Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
+                         const NetFieldMask& fields, NetAudience audience,
+                         const NetValueContext& context, Array<uint8>& scratch) noexcept {
+    // 대개는 작은 자리로 된다. writer가 자리를 모두 지우므로 큰 자리는 넘칠 때만 쓴다.
+    constexpr usize SmallBytes = 2048;
+    // 필드 하나의 상한(NetMaxKeyedBits)에 문자열로 실리는 참조까지 넉넉히 담는다. 그래도 넘치면
+    // 넘쳤다는 것만 더한다. 양쪽이 같은 bit를 쓰므로 함께 넘친다.
+    constexpr usize LargeBytes = NetMaxKeyedBits / NetBitsPerByte * 2;
+    constexpr uint8 Overflowed[] = {0xFF, 0x00, 0xFF};
+    if (scratch.Size() < SmallBytes) {
+        if (auto sized = scratch.TryResize(SmallBytes); !sized) {
+            return Result<uint32>::Failure(sized.Error());
+        }
+    }
+
+    NetBitWriter writer(Span<uint8>(scratch.Data(), SmallBytes));
+    const NetBitMark start = writer.Mark();
+    uint32 sum = 0;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!fields.Test(field)) {
+            continue;
+        }
+
+        schema.Write(field, state, writer, audience, context);
+        if (!writer.HasOverflowed()) {
+            sum = Crc32(writer.View(), sum);
+            writer.RollBack(start);
+            continue;
+        }
+
+        writer.RollBack(start);
+        Array<uint8> space(NetAllocator());
+        if (auto sized = space.TryResize(LargeBytes); !sized) {
+            return Result<uint32>::Failure(sized.Error());
+        }
+
+        NetBitWriter large(Span<uint8>(space.Data(), space.Size()));
+        schema.Write(field, state, large, audience, context);
+        sum = Crc32(large.HasOverflowed() ? Span<const uint8>(Overflowed) : large.View(), sum);
+    }
+
+    return Result<uint32>::Success(sum);
 }
 
 NetRecordGuardWriter::NetRecordGuardWriter(NetBitWriter& writer, bool enabled) noexcept

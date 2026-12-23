@@ -154,22 +154,25 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 
 ```text
 State    := worldEpoch(4) rev(32) serverTick(32) indexBits(5) inputAck? record* (End 또는 frame 끝)
-record   := kind(3: End 0·Destroy 1·Create 2·Update 3·Role 4) index body
-Destroy  := reason(1)
-Create   := generation(8) ownerFlag partCount schema* spawnInfo role inputLayout? fields(전체, 부분마다) sub* rpc*
-Role     := role inputLayout?
+record   := kind(2: End 0·Destroy 1·Create 2·Update 3) index body
+Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2)
+Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpc* tail
+role     := owned(1) controlling(1)
+structure:= hasRemoved(1) removedMask? count (serial(16) schema)*   (실행 중에 더하고 뺀 부분 — 6.7절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
-Update   := [NetDelta: sinceRevs baselineRef] [부분이 둘 이상이면 partMask] (fieldMask fields)* sub* rpc*
-sub      := subIndex subKind(Create·Update·Destroy) [schema spawnInfo] fieldMask fields
+Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
+            [부분이 둘 이상이면 partMask] (fieldMask fields)* rpc* tail
+tail     := net.debug.checksum을 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]   (10.11절)
 rpc      := rpcIndex flags(reliable, seq) args            (8.3절)
 fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 2 bit로 번호 목록·bitmap·전부 중 가장 짧은 것
 inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4절)
 ```
 
 - 파괴를 따로 모으지 않고 레코드의 한 종류로 싣는다. 개수를 앞에 적을 필요가 없어 패킷이 차는 자리에서 그냥 멈추면 된다. End가 0이라 byte 끝을 채우는 0이 곧 끝이다. 보내는 쪽은 파괴를 가장 먼저 쓴다.
-- 부분은 루트와 기본 subobject다(루트가 0번). 생성이 부분의 수와 부분마다의 schema 번호를 싣는다. 받는 쪽이 그 객체를 만들지 못해도 레코드를 끝까지 읽을 수 있다. 갱신은 생성 때 알린 수를 쓴다.
+- 부분은 루트와 기본 subobject다(루트가 0번). 생성이 부분의 수와 부분마다의 schema 번호를 싣는다. 받는 쪽이 그 객체를 만들지 못해도 레코드를 끝까지 읽을 수 있다. 갱신은 생성이나 마지막으로 받은 구성의 수를 쓴다. 구성이 바뀐 갱신은 그 구성을 앞에 싣는다.
+- 역할과 구성은 레코드의 종류로 두지 않는다. 따로 보내면 둘 중 하나만 도착한 때의 순서를 다뤄야 한다. 바뀌지 않은 평소의 갱신은 `extra` 1 bit만 쓴다.
 - 레코드에 길이를 싣지 않는다. 받는 쪽은 그 객체의 schema로 끝을 안다. schema를 모르는 레코드가 오지 않도록 보내는 순서를 보장한다: 동적 객체의 갱신은 생성이 확정된 뒤에만 가고, 레벨 배치 객체의 레코드는 `LevelBlock`이 확정된 뒤에만 가며(6.1절), 클라이언트는 내린 block의 표를 서버 확인까지 남긴다(7.4절). 파괴 레코드는 길이가 고정이라 모르는 index여도 건너뛴다. 이 규칙 아래에서 모르는 index의 생성·갱신 레코드는 구현 오류이거나 변조다.
-- **레코드 경계 표식**(개발): `net.debug.record_guards 1`(접속 때 합의)이면 레코드마다 bit 길이 16 bit와 표식 8 bit를 더한다. 읽은 길이가 다르면 타입 이름과 함께 오류를 낸다. 직렬화기의 쓰기·읽기 비대칭을 잡는 도구다(10.11절).
+- **레코드 경계 표식**(개발): `net.debug.record_guards 1`(접속 때 합의)이면 레코드마다 bit 길이 24 bit와 표식 8 bit를 더한다. 읽은 길이가 다르면 타입 이름과 함께 오류를 낸다. 직렬화기의 쓰기·읽기 비대칭을 잡는 도구다(10.11절).
 
 ## 7.10 확정과 손실
 

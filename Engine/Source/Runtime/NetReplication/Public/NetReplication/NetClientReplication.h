@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <NetBase/NetBitReader.h>
 #include <NetReplication/NetObjectId.h>
+#include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateStore.h>
 #include <Object/ObjectAccessContext.h>
@@ -25,6 +26,8 @@ struct NetSpawnRequest {
     TypeId type{};
     // 이 연결이 소유한다.
     bool owned = false;
+    // Controlling이나 Observing이다.
+    NetRole role = NetRole::Observing;
 };
 
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17절). 게임에서는 World가,
@@ -41,8 +44,29 @@ public:
     // 처음 상태를 다 썼다. 같은 frame에 온 다른 객체도 모두 만들어져 있다.
     virtual void FinishSpawn(NetObjectId id, ObjectHandle root) noexcept = 0;
 
-    // FinishSpawn이 오지 않은 객체에도 올 수 있다. 게임이 이미 없앤 객체일 수도 있다.
+    // FinishSpawn이 오지 않은 객체에도 올 수 있다. 게임이 이미 없앤 객체일 수도 있다. subobject도
+    // 함께 없앤다.
     virtual void Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept = 0;
+
+    // 권한 쪽이 실행 중에 더한 subobject를 만든다. 루트의 FinishSpawn 앞에 올 수도 있다. 오류의
+    // 뜻은 Spawn과 같다.
+    virtual Result<ObjectHandle> SpawnSubobject(NetObjectId id, ObjectHandle root,
+                                                TypeId type) noexcept = 0;
+
+    // SpawnSubobject로 만든 것에 처음 상태를 다 썼다. 루트의 FinishSpawn 뒤에 온다.
+    virtual void FinishSubobject(NetObjectId id, ObjectHandle root,
+                                 ObjectHandle object) noexcept = 0;
+
+    // 권한 쪽이 subobject를 뺐다. 기본 subobject일 수도 있다.
+    virtual void DestroySubobject(NetObjectId id, ObjectHandle root,
+                                  ObjectHandle object) noexcept = 0;
+
+    // 이제 이 객체의 상태가 오지 않는다. 객체는 남기고 이쪽이 관리한다(UE TornOff).
+    virtual void Detach(NetObjectId id, ObjectHandle root) noexcept = 0;
+
+    // 소유나 조종이 바뀌었다. 같은 frame의 값을 다 쓴 뒤에 온다. 처음 값은 Spawn에 있다.
+    virtual void OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
+                               bool owned) noexcept = 0;
 
 protected:
     ~NetObjectHost() = default;
@@ -51,6 +75,8 @@ protected:
 struct NetClientReplicationDesc {
     // 보내는 쪽의 recordGuards와 같아야 한다.
     bool recordGuards = false;
+    // 보내는 쪽의 checksumInterval이 0이 아니면 켠다.
+    bool checksum = false;
     // 이보다 큰 객체 번호는 위반이다. 상대가 보낸 번호로 이쪽 메모리를 끝없이 잡지 못하게 한다.
     // 보내는 쪽의 maxObjects 이상이어야 한다.
     uint32 maxObjects = 1'048'576;
@@ -68,6 +94,9 @@ struct NetClientReplicationDesc {
 //       return read.Error() == ErrorCode::OutOfMemory ? NetFrameOutcome::Retry
 //                                                     : NetFrameOutcome::Rejected;
 //   }
+//   ...
+//   // NetConnectionClient::OnMessage에서 종류가 NetLargeRecordMessageKind면
+//   replication.ReadMessage(message, context); // 결과는 ReadState와 같이 다룬다
 //   ...
 //   // 패킷이 없던 수신 단계에도
 //   replication.ApplyPending(context);
@@ -89,6 +118,11 @@ public:
     ROCKS_NETREPLICATION_API Result<void> ReadState(NetBitReader& reader,
                                                     const NetValueContext& context) noexcept;
 
+    // NetLargeRecordMessageKind 메시지 하나를 읽고 객체에 쓴다. message는 종류까지다. 오류와 다른
+    // 월드의 처리는 ReadState와 같다. OutOfMemory면 같은 메시지를 다음에 다시 넣는다.
+    ROCKS_NETREPLICATION_API Result<void> ReadMessage(Span<const uint8> message,
+                                                      const NetValueContext& context) noexcept;
+
     // 메모리가 없어 만들지 못한 객체와 쓰지 못한 값을 다시 시도한다. 남은 객체의 수를 돌려준다.
     ROCKS_NETREPLICATION_API usize ApplyPending(const NetValueContext& context) noexcept;
 
@@ -103,7 +137,22 @@ public:
     // 이 번호의 루트다. 없거나 만들지 못했으면 null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
 
-    // 이 번호의 상태다. part 0이 루트다. 없으면 IsValid()가 거짓이다.
+    // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
+    ROCKS_NETREPLICATION_API NetRole RoleOf(NetObjectId id) const noexcept;
+
+    // 이 연결이 소유하는지다. 없는 객체면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsOwned(NetObjectId id) const noexcept;
+
+    // 루트를 포함한 부분의 수다. 빠진 기본 subobject의 자리도 센다. 없는 객체면 0이다.
+    ROCKS_NETREPLICATION_API usize PartCount(NetObjectId id) const noexcept;
+
+    // 상태의 합이 서버와 달랐던 객체를 하나 꺼낸다. 없으면 null이다. 서버에
+    // NetServerReplication::Resend를 부탁하면 다음 전체 상태에서 다른 필드를 로그로 남긴다.
+    // 그때까지 같은 객체를 다시 알리지 않는다.
+    ROCKS_NETREPLICATION_API NetObjectId TakeMismatch() noexcept;
+
+    // 이 번호의 상태다. part 0이 루트이고 순서는 NetServerReplication::Parts와 같다. 없거나 빠진
+    // 자리면 IsValid()가 거짓이다.
     ROCKS_NETREPLICATION_API NetStateRef StateOf(NetObjectId id, usize part = 0) const noexcept;
 
     uint32 ObjectCount() const noexcept {
@@ -123,18 +172,46 @@ public:
     }
 
 private:
+    struct Part {
+        NetStateRef ref{}; // 빠진 기본 subobject면 비어 있다
+        uint32 serial = 0; // 실행 중에 더한 것의 번호. 기본은 0
+        // 처음 상태를 다 받았다. 그 전에는 만들지 않는다.
+        bool received = false;
+        bool made = false; // host가 만든 객체가 있다
+        bool finished = false;
+        // 만들지 못했다. 값은 상태에만 쌓는다.
+        bool discarded = false;
+    };
+
+    // 처음 상태까지 받았지만 아직 만들지 못한 부분이다.
+    static bool IsUnmade(const Part& part) noexcept {
+        return part.received && !part.made && !part.discarded;
+    }
+
     struct Slot {
         Slot() noexcept;
 
-        Array<NetStateRef> parts; // 비었으면 없는 객체다
+        Array<Part> parts; // 비었으면 없는 객체다
+        // 이 순번까지는 빠짐없이 받았다. 합을 견줄 수 있는지를 정한다.
+        uint32 complete = 0;
+        uint16 baseParts = 0;
         uint8 generation = 0;
         bool owned = false;
+        bool controlling = false;
+        // host에 마지막으로 알린 값이다.
+        bool toldOwned = false;
+        bool toldControlling = false;
         bool queued = false;
         bool spawned = false;
         bool finished = false;
         // 만들지 못했다. 레코드는 상태에만 쌓는다.
         bool discarded = false;
+        // 합이 달랐고 전체 상태를 기다린다.
+        bool mismatched = false;
     };
+
+    // 레코드에 실린 구성이다(NetStateWire.h의 structure).
+    struct Structure;
 
     static constexpr uint32 PageSlots = 256;
 
@@ -145,21 +222,35 @@ private:
     const Slot* FindSlot(uint32 index) const noexcept;
     Slot* FindSlot(uint32 index) noexcept;
     Result<Slot*> TrySlot(uint32 index) noexcept;
-    Result<void> ReadRecords(NetBitReader& reader, uint32 indexBits,
-                             const NetValueContext& context) noexcept;
+    // 다른 월드의 것이면 거짓이다. 순번이 oldest보다 앞서면 틀린 것이다.
+    Result<bool> OpenState(NetBitReader& reader, uint32 oldest,
+                           const NetValueContext& context) noexcept;
+    Result<void> ReadRecords(NetBitReader& reader, const NetValueContext& context) noexcept;
+    Result<void> ReadObject(NetBitReader& reader, uint32 index, bool create,
+                            const NetValueContext& context) noexcept;
     Result<void> ReadCreate(NetBitReader& reader, uint32 index,
                             const NetValueContext& context) noexcept;
     Result<void> ReadUpdate(NetBitReader& reader, uint32 index,
                             const NetValueContext& context) noexcept;
-    Result<void> ReadFields(NetBitReader& reader, NetStateRef ref,
-                            const NetValueContext& context) noexcept;
-    void ReadDestroy(uint32 index, NetDestroyReason reason,
-                     const NetValueContext& context) noexcept;
+    Result<void> ReadStructure(NetBitReader& reader, uint32 baseParts,
+                               Structure& structure) const noexcept;
+    Result<void> ApplyStructure(NetBitReader& reader, uint32 index, Slot& slot,
+                                const Structure& structure) noexcept;
+    Result<void> ReadFields(NetBitReader& reader, uint32 index, Slot& slot, NetStateRef ref,
+                            bool whole, const NetValueContext& context) noexcept;
+    Result<void> ReadSums(NetBitReader& reader, uint32 index, Slot& slot, uint32 from,
+                          const NetValueContext& context) noexcept;
+    Result<void> ReadDestroy(NetBitReader& reader, uint32 index,
+                             const NetValueContext& context) noexcept;
     void Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept;
-    void RemoveParts(Slot& slot) noexcept;
+    void RemovePart(uint32 index, const Slot& slot, const Part& part) noexcept;
+    void ResetSlot(Slot& slot) noexcept;
     void SpawnObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    void SpawnParts(uint32 index, Slot& slot) noexcept;
+    bool IsMade(NetStateRef ref, ObjectHandle object) const noexcept;
     void ApplyObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
-    bool IsDirty(const Slot& slot) const noexcept;
+    void FinishObject(uint32 index, Slot& slot) noexcept;
+    bool IsWaiting(const Slot& slot) const noexcept;
 
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -169,13 +260,19 @@ private:
     Array<UniquePtr<Page>> pages_;
     // 객체에 옮길 것이 있는 자리다. 실린 순서다.
     Array<uint32> queue_;
+    // 합이 달랐던 객체다.
+    Array<NetObjectId> mismatches_;
+    Array<uint8> sumScratch_;
     uint32 liveCount_ = 0;
     uint32 lastRevision_ = 0;
+    // 지금 읽는 레코드의 순번이다. 메시지는 lastRevision_보다 앞설 수 있다.
+    uint32 readRevision_ = 0;
     uint32 lastServerTick_ = 0;
     uint32 maxObjects_;
     uint32 indexBits_ = 0; // 첫 frame에서 정해진다
     uint8 worldEpoch_ = 0;
     bool recordGuards_ = false;
+    bool checksum_ = false;
 };
 
 } // namespace rocks::net

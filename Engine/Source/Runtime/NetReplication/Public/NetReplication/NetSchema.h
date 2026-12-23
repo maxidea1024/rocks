@@ -40,6 +40,10 @@ struct NetFieldMask {
         words[field / WordBits] |= uint64{1} << (field % WordBits);
     }
 
+    void Clear(usize field) noexcept {
+        words[field / WordBits] &= ~(uint64{1} << (field % WordBits));
+    }
+
     bool Test(usize field) const noexcept {
         return (words[field / WordBits] >> (field % WordBits) & 1) != 0;
     }
@@ -223,6 +227,12 @@ public:
     ROCKS_NETREPLICATION_API void WriteSince(usize field, Span<const uint8> state, uint32 since,
                                              NetBitWriter& writer, NetAudience audience,
                                              const NetValueContext& context) const noexcept;
+
+    // revision보다 앞선 상대에게는 WriteSince가 이 필드를 전체로 싣게 한다. 한동안 보내지 않던
+    // 필드를 다시 보낼 때 쓴다. 원소 단위 컨테이너가 아니면 할 일이 없다. 이력이 있는 상태여야 한다
+    // (순번을 주고 양자화한 상태).
+    ROCKS_NETREPLICATION_API void ResendWhole(usize field, Span<uint8> state,
+                                              uint32 revision) const noexcept;
 
     // 상대가 보낸 값을 상태에 넣는다. 결과는 상태가 바뀌었는지다. 실패하면 상태는 그대로이고
     // reader는 언제나 실패가 된다(값 중간에 멈췄으므로 뒤 필드를 읽을 수 없다). 오류: 틀린 bit는

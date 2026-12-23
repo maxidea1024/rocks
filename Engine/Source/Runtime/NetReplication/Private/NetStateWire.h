@@ -7,8 +7,17 @@
 
 // State frame의 문법이다(Docs/Design/GameNetworking 7.9절). 쓰는 쪽과 읽는 쪽이 함께 쓴다.
 //
-//   State  := header record* (End 또는 frame 끝)
-//   record := kind(3) index body
+//   State     := header record* (End 또는 frame 끝)
+//   record    := kind(2) index body
+//   Destroy   := reason(2)
+//   Create    := generation(8) owned controlling baseParts schema* [structure] fields* tail
+//   Update    := extra(1) [hasRole(1) [owned controlling] hasStructure(1) [structure]]
+//                [partMask] fields* tail
+//   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema)*
+//   fields    := fieldMask value*
+//   tail      := 검사를 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]
+//
+// 한 패킷에 들어가지 않는 레코드는 신뢰 메시지 하나로 간다: 종류(1 byte) header record(3.7절).
 namespace rocks::net {
 
 enum class NetRecordKind : uint8 {
@@ -18,7 +27,18 @@ enum class NetRecordKind : uint8 {
     Update = 3,
 };
 
-inline constexpr uint32 NetRecordKindBits = 3;
+inline constexpr uint32 NetRecordKindBits = 2;
+
+// 파괴 레코드의 까닭이다.
+enum class NetRecordEnd : uint8 {
+    Destroyed = 0,
+    OutOfScope = 1,
+    Detached = 2, // 갱신만 끊는다. 받는 쪽 객체는 남는다
+};
+
+inline constexpr uint32 NetRecordEndBits = 2;
+inline constexpr uint32 NetPartSerialBits = 16;
+inline constexpr uint32 NetRecordSumBits = 32;
 
 // 한 루트에 딸린 부분(루트 포함)의 상한이다.
 inline constexpr uint32 NetMaxObjectParts = 256;
@@ -38,6 +58,12 @@ NetStateHeader ReadStateHeader(NetBitReader& reader) noexcept;
 // 목록·bit 그대로 가운데 하나. count는 1–256이다.
 void WriteFieldMask(NetBitWriter& writer, const NetFieldMask& mask, uint32 count) noexcept;
 NetFieldMask ReadFieldMask(NetBitReader& reader, uint32 count) noexcept;
+
+// fields에 든 필드를 이 상대에게 보낼 bit로 써서 합을 낸다(net.debug.checksum). 같은 상태면
+// 양쪽이 같다. scratch는 처음 부를 때 잡고 다시 쓴다. 오류: OutOfMemory.
+Result<uint32> SumFields(const NetSchema& schema, Span<const uint8> state,
+                         const NetFieldMask& fields, NetAudience audience,
+                         const NetValueContext& context, Array<uint8>& scratch) noexcept;
 
 // 레코드 앞뒤의 표식이다(net.debug.record_guards). 쓰기와 읽기가 어긋난 자리를 그 레코드에서
 // 잡는다.

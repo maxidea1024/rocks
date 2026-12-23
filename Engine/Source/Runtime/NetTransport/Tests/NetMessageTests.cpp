@@ -36,7 +36,12 @@ struct Peer final : public NetConnectionClient {
         return true;
     }
 
-    bool OnMessage(NetConnection&, Span<const uint8> message) noexcept override {
+    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8> message) noexcept override {
+        if (retryMessages != 0) {
+            --retryMessages;
+            return NetFrameOutcome::Retry;
+        }
+
         intact = intact && message.Size() == SizeOf(received);
         for (usize index = 0; index < message.Size(); ++index) {
             intact = intact && message[index] == static_cast<uint8>(received + index);
@@ -44,10 +49,11 @@ struct Peer final : public NetConnectionClient {
 
         ++received;
         receivedBytes += message.Size();
-        return !rejectMessages;
+        return rejectMessages ? NetFrameOutcome::Rejected : NetFrameOutcome::Accepted;
     }
 
-    void OnMessageDelivered(NetConnection& connection, uint32) noexcept override {
+    void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override {
+        intact = intact && sequence == confirmed;
         ++confirmed;
         if (closeOnDelivered) {
             connection.Close(NetCloseReason::Timeout);
@@ -73,6 +79,7 @@ struct Peer final : public NetConnectionClient {
     }
 
     uint64 streamedBytes = 0;
+    uint32 retryMessages = 0;
     uint64 receivedBytes = 0;
     uint32 received = 0;
     uint32 confirmed = 0;
@@ -164,6 +171,28 @@ TEST(NetMessage_SurviveABadNetwork) {
     REQUIRE(pair.ServerSide() != nullptr);
     CHECK(pair.ServerSide()->Stats().Total(StatReliableResent) > 0);
     CHECK(pair.ServerSide()->Stats().Total(StatConnViolations) == 0);
+}
+
+TEST(NetMessage_RetriedMessagesComeAgain) {
+    Pair pair;
+    REQUIRE(pair.Open());
+    pair.client.retryMessages = 4;
+    for (uint32 number = 0; number < 20; ++number) {
+        REQUIRE(Send(*pair.ServerSide(), number));
+    }
+
+    // 받지 않은 동안에는 뒤의 것도 오지 않고, 보낸 쪽에 처리했다고 알리지 않는다.
+    CHECK(pair.bed.RunUntil(
+        [&]() noexcept {
+            const bool waiting = pair.client.retryMessages != 0;
+            CHECK((!waiting || (pair.client.received == 0 && pair.server.confirmed == 0)));
+            return pair.server.confirmed == 20;
+        },
+        30 * TicksPerSecond));
+    CHECK((pair.client.retryMessages == 0 && pair.client.received == 20));
+    CHECK((pair.client.intact && pair.server.intact));
+    CHECK(pair.ServerSide()->Stats().Total(StatReliableResent) > 0);
+    CHECK(pair.bed.ClientConnection(0)->Stats().Total(StatConnViolations) == 0);
 }
 
 TEST(NetMessage_RateFollowsTheNetwork) {
@@ -261,17 +290,17 @@ TEST(NetMessage_RejectedOrOversizedIsAViolation) {
     pair.server.rejectMessages = true;
     REQUIRE(Send(*pair.bed.ClientConnection(0), 1));
     pair.bed.Run(TicksPerSecond);
-    CHECK(pair.server.received == 1);
-    CHECK(pair.ServerSide()->Stats().Total(StatConnViolations) == 1);
-    // 한 번 전달한 것은 다시 오지 않고, 다시 온 조각은 ACK한다.
-    CHECK(pair.client.confirmed == 1);
-
-    pair.server.rejectMessages = false;
-    pair.ServerSide()->SetReceiveLimits(4096, 8);
-    REQUIRE(Send(*pair.bed.ClientConnection(0), 10));
-    pair.bed.Run(10 * TicksPerSecond);
-    CHECK(pair.server.received == 1);
+    // 거절한 메시지는 건너뛸 수 없으므로 바로 닫는다. 보낸 쪽은 처리됐다고 듣지 않는다.
+    CHECK(pair.server.received == 1 && pair.client.confirmed == 0);
     CHECK(pair.server.closed == 1 && pair.server.reason == NetCloseReason::ProtocolViolation);
+
+    Pair limited;
+    REQUIRE(limited.Open());
+    limited.ServerSide()->SetReceiveLimits(4096, 8);
+    REQUIRE(Send(*limited.bed.ClientConnection(0), 10));
+    limited.bed.Run(10 * TicksPerSecond);
+    CHECK(limited.server.received == 0);
+    CHECK(limited.server.closed == 1 && limited.server.reason == NetCloseReason::ProtocolViolation);
 }
 
 TEST(NetMessage_ClosingInACallbackStaysConsistent) {

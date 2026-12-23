@@ -453,17 +453,27 @@ bool NetConnection::HandleMessage(Span<const uint8> content) noexcept {
     }
 
     while (state_ == NetConnectionState::Open) {
-        const Array<uint8> message = reliable_.TakeReady();
+        const Span<const uint8> message = reliable_.PeekReady();
         if (message.IsEmpty()) {
             break;
         }
 
-        stats_.Add(StatReliableDelivered);
-        if (!client_->OnMessage(*this, message.View())) {
-            ReportViolation(NetViolation::ClientRejected,
-                            static_cast<uint32>(NetFrameKind::Message));
+        const NetFrameOutcome taken = client_->OnMessage(*this, message);
+        if (taken == NetFrameOutcome::Retry) {
+            // 이 패킷을 ACK하지 않으므로 상대가 조각을 다시 보내고, 그때 다시 준다.
             return false;
         }
+
+        if (taken == NetFrameOutcome::Rejected) {
+            // 순서가 있는 흐름이라 건너뛸 수 없고, 다시 받아도 같다.
+            ReportViolation(NetViolation::ClientRejected,
+                            static_cast<uint32>(NetFrameKind::Message));
+            Close(NetCloseReason::ProtocolViolation);
+            return false;
+        }
+
+        reliable_.PopReady();
+        stats_.Add(StatReliableDelivered);
     }
 
     return true;
@@ -621,9 +631,14 @@ void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
 
     for (const NetPacketItem& item : fate.items) {
         // 닫는 중이면 다시 보낼 일도 알릴 일도 없다.
-        if (item.kind == NetPacketItemMessage && !dropping_ &&
-            reliable_.OnFragmentFate(item, fate.delivered)) {
-            client_->OnMessageDelivered(*this, item.first);
+        if (item.kind != NetPacketItemMessage || dropping_) {
+            continue;
+        }
+
+        uint32 sequence = reliable_.OldestUnconfirmed();
+        for (uint32 left = reliable_.OnFragmentFate(item, fate.delivered); left != 0 && !dropping_;
+             --left) {
+            client_->OnMessageDelivered(*this, sequence++);
         }
     }
 }

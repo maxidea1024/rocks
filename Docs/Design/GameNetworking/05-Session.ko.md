@@ -18,7 +18,7 @@
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
 
-- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
+- 첫 byte가 종류다: 1 `JoinRequest`, 2 `JoinRejected`, 3 `JoinAccepted`, 4 `WorldReady`, 5 `PlayerStart`, 6 `TravelBegin`, 7 `TravelReady`. 16 이상은 위 계층(복제·셀 보고·큰 상태)의 것이고 참가한 연결(`WorldReady` 뒤)에서만 오간다. 나머지는 `NetBitWriter`로 쓴다. 모르는 종류, 잘리거나 남는 내용, 방향이나 순서가 틀린 메시지는 위반이고 연결을 닫는다. 클라이언트의 위 계층 frame은 `WorldReady`가 도착한 것을 확인한 뒤부터 나간다. frame은 신뢰 메시지를 앞지를 수 있어, 먼저 닿으면 서버가 위반으로 센다.
 - 길이 상한: 빌드 ID 64, 이름 64, 승인 토큰 1,024, 옵션 16개(key 32, value 256, 합계 1,536), 월드 이름 256, 월드 옵션 1,024, 거절 문구 512, 거절 상세 1,024 byte. `JoinRequest`는 어떤 값으로도 참가 전 상한(4 KiB)을 넘지 않는다.
 - 프로토콜 번호는 싣지 않는다. handshake의 version 칸과 `Open` frame이 이미 본다(3.3절). 정적 토큰 테이블 해시도 싣지 않는다. 콘텐츠 manifest 해시에 들어 있다(5.2절).
 - 정상 종료를 미리 알리는 메시지는 두지 않는다. `Close` frame이 사유와 함께 세 번 나가므로 같은 일을 두 번 하는 셈이다. 상대가 `Close`를 보냈으면 정상 종료다. 세 번을 모두 잃으면 timeout으로 닫히고 재접속을 기다리는 시간만 헛돈다.
@@ -86,6 +86,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 4. 서버가 `OpenWorld`로 새 World를 연다. 연결과 `NetPlayer`는 유지된다. 복제 객체 등록부와 동적 토큰 표를 비운다. slot의 generation은 0으로 되돌리지 않고 이어 간다(6.1절).
 5. 클라이언트는 `TravelBegin`을 받으면 새 월드를 로드하고 `TravelReady`를 보낸다. 서버는 그 연결에 대해 5.3절의 Login부터 다시 한다(이어받은 PlayerState를 붙인다).
 
+- 연결마다의 복제 기록도 새로 시작한다. 건너뛴 frame과 메시지도 ACK되므로, 옛 기록을 이어 쓰면 서버만 확정된 것으로 안다. 전환과 엇갈린 `WorldReady`·`TravelReady`는 위반으로 치지 않고 버린다.
 - 전환 중 timeout은 로드 timeout(3.9절)을 쓴다.
 - tick 번호는 전환해도 이어진다.
 - UE의 seamless travel처럼 중간 월드를 거치지 않는다. 연결을 유지한 채 월드만 바꾼다.
@@ -121,7 +122,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 | 8 | `ServerFull` | 인원 초과 |
 | 9 | `Rejected` | 게임 규칙이 거절(문구 포함) |
 | 10 | `Kicked`·11 `Banned` | 운영 조치 |
-| 12 | `ProtocolViolation` | 형식 위반 누적(2.8절) |
+| 12 | `ProtocolViolation` | 형식 위반 누적, 받을 수 없는 신뢰 메시지(2.8절) |
 | 13 | `Flood` | 수신 한도 초과 지속(3.12절) |
 | 14 | `ReliableOverflow` | 신뢰 대기열 넘침(3.6절) |
 | 15 | `RpcValidationFailed`·16 `RpcFlood` | RPC 검증 실패·빈도 한도(8.5절) |

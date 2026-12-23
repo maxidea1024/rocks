@@ -3,7 +3,8 @@
 #include <Core/Diagnostics/Log.h>
 
 // 수렴 불변식이다(Docs/Design/GameNetworking 11.4절): 임의의 변경과 임의의 망 조건 뒤에 변경을
-// 멈추고 충분히 주고받으면, 받는 쪽의 상태가 권한 쪽의 그 연결 몫과 같다.
+// 멈추고 충분히 주고받으면, 받는 쪽의 상태가 권한 쪽의 그 연결 몫과 같다. 값뿐 아니라 소유, 조종,
+// 그룹, 필드 문, subobject의 구성, 멈춤, 복제 끝내기도 함께 바꾼다.
 namespace rocks::net::test {
 namespace net_replication_convergence_tests_file {
 
@@ -12,13 +13,23 @@ using namespace reflection_fixture;
 constexpr usize MaxObjects = 24;
 constexpr usize MaxFlying = 48;
 constexpr uint32 ConnectionCount = 2;
+constexpr usize GroupCount = 3;
+constexpr usize MaxExtras = 3;
 
 struct Entry {
     RootRef<ReplicatedModel> model;
     RootRef<ReplicatedInventory> inventory;
     RootRef<ReplicatedWriter> part;
+    // 실행 중에 더한 것이다.
+    RootRef<ReplicatedWriter> extras[MaxExtras];
     NetObjectId id{};
-    bool ownerOnly = false;
+    TestScope scope{};
+    bool partRemoved = false;
+};
+
+struct FlyingMessage {
+    uint32 arrivesAt = 0;
+    uint64 number = 0; // 마지막 조각이 실린 패킷이다
 };
 
 struct Flying {
@@ -33,8 +44,9 @@ struct Flying {
 };
 
 struct Link {
-    explicit Link(ReplicationTypes& types, bool guards) noexcept
-        : client(types, {.recordGuards = guards}) {
+    explicit Link(ReplicationTypes& types, bool guards, bool checksum) noexcept
+        : client(types, {.recordGuards = guards, .checksum = checksum}), messages(types.allocator),
+          flyingMessages(types.allocator) {
     }
 
     ClientSide client;
@@ -42,15 +54,27 @@ struct Link {
     uint64 nextNumber = 1;
     uint64 lastReceived = 0;
     Flying flying[MaxFlying];
+    TestMessages messages;
+    // messages와 나란하다.
+    Array<FlyingMessage> flyingMessages;
 };
 
 class Simulation {
 public:
     Simulation(ReplicationTypes& types, uint64 seed) noexcept
-        : types_(types), random_(seed), guards_(seed % 2 == 0),
-          server_(types, {.maxObjects = 40, .recordGuards = guards_}) {
+        : types_(types), random_(seed), guards_(seed % 2 == 0), checksum_(seed % 3 == 0),
+          server_(types, {.maxObjects = 40,
+                          .recordGuards = guards_,
+                          .checksumInterval = checksum_ ? 2u : 0u}) {
+        constexpr StringView Names[GroupCount] = {"Red", "Blue", "Watchers"};
+        for (usize index = 0; index < GroupCount; ++index) {
+            auto added = server_.replication.AddGroup(Names[index]);
+            REQUIRE(added);
+            groups_[index] = added.Value();
+        }
+
         for (UniquePtr<Link>& link : links_) {
-            auto made = UniquePtr<Link>::TryMake(types.allocator, types, guards_);
+            auto made = UniquePtr<Link>::TryMake(types.allocator, types, guards_, checksum_);
             REQUIRE(made);
             link = Move(made.Value());
             auto connection = server_.replication.AddConnection();
@@ -76,11 +100,11 @@ public:
         }
 
         NetObjectId ids[MaxObjects];
-        bool ownerOnly[MaxObjects];
+        TestScope scopes[MaxObjects];
         usize count = 0;
         for (const Entry& entry : entries_) {
             if (!entry.id.IsNull()) {
-                ownerOnly[count] = entry.ownerOnly;
+                scopes[count] = entry.scope;
                 ids[count++] = entry.id;
             }
         }
@@ -91,14 +115,36 @@ public:
             settled = settled && server_.replication.IsSettled(link->connection) &&
                       HasConverged(server_, link->client, link->connection,
                                    Span<const NetObjectId>(ids, count),
-                                   Span<const bool>(ownerOnly, count)) &&
-                      link->client.stats.Total(StatReplCreateReplaced) == 0;
+                                   Span<const TestScope>(scopes, count)) &&
+                      link->client.stats.Total(StatReplCreateReplaced) == 0 &&
+                      link->client.stats.Total(StatReplChecksumMismatch) == 0;
+            seen_.large += server_.stats.Total(StatReplLargeRecords);
+            seen_.detached += link->client.host.detached;
+            seen_.roles += link->client.host.roleChanges;
+            seen_.subobjects += link->client.host.subobjectsMade;
         }
 
         return settled;
     }
 
+    struct Seen {
+        double large = 0.0;
+        uint32 detached = 0;
+        uint32 roles = 0;
+        uint32 subobjects = 0;
+    };
+
+    // 넣으려던 일이 실제로 있었는지 본다.
+    const Seen& Observed() const noexcept {
+        return seen_;
+    }
+
 private:
+    NetGroupId AnyGroup() noexcept {
+        const uint32 pick = random_.NextUInt32Below(GroupCount * 2);
+        return pick < GroupCount ? groups_[pick] : NetGroupId{};
+    }
+
     uint32 AnyConnection() noexcept {
         const uint32 pick = random_.NextUInt32Below(ConnectionCount + 1);
         return pick == ConnectionCount ? 0 : links_[pick]->connection;
@@ -110,7 +156,13 @@ private:
         desc.required = random_.NextUInt32Below(4) == 0;
         desc.filter =
             random_.NextUInt32Below(3) == 0 ? NetObjectFilter::OwnerOnly : NetObjectFilter::Always;
-        entry.ownerOnly = desc.filter == NetObjectFilter::OwnerOnly;
+        desc.keepWhenOutOfScope = random_.NextUInt32Below(3) == 0;
+        desc.controller = AnyConnection();
+        desc.group = AnyGroup();
+        entry.scope = TestScope{.ownerOnly = desc.filter == NetObjectFilter::OwnerOnly,
+                                .keep = desc.keepWhenOutOfScope,
+                                .group = desc.group};
+        entry.partRemoved = false;
         ObjectHandle subobjects[1];
         if (random_.NextUInt32Below(2) == 0) {
             entry.model = server_.Make<ReplicatedModel>();
@@ -133,37 +185,117 @@ private:
     }
 
     void Drop(Entry& entry) noexcept {
-        server_.replication.Unregister(entry.id);
+        if (random_.NextUInt32Below(3) == 0) {
+            server_.replication.StopReplication(entry.id, server_.context);
+        } else {
+            server_.replication.Unregister(entry.id);
+        }
+
         entry.id = NetObjectId{};
         entry.model.Reset();
         entry.inventory.Reset();
         entry.part.Reset();
+        for (RootRef<ReplicatedWriter>& extra : entry.extras) {
+            extra.Reset();
+        }
+
         CHECK(server_.registry.Collect(server_.access));
     }
 
     void Mutate() noexcept {
+        if (random_.NextUInt32Below(12) == 0) {
+            CHECK(server_.replication.SetGroupMember(
+                groups_[random_.NextUInt32Below(GroupCount)],
+                links_[random_.NextUInt32Below(ConnectionCount)]->connection,
+                random_.NextUInt32Below(2) == 0));
+            return;
+        }
+
         Entry& entry = entries_[random_.NextUInt32Below(MaxObjects)];
         if (entry.id.IsNull()) {
             Spawn(entry);
             return;
         }
 
-        const uint32 pick = random_.NextUInt32Below(12);
+        const uint32 pick = random_.NextUInt32Below(18);
         const auto value = static_cast<int32>(random_.NextUInt32Below(200));
-        if (pick == 0) {
+        switch (pick) {
+        case 0:
             Drop(entry);
-        } else if (pick == 1) {
+            return;
+        case 1:
             CHECK(server_.replication.SetOwner(entry.id, AnyConnection()));
-        } else if (!entry.model.Handle().IsNull()) {
+            return;
+        case 2:
+            CHECK(server_.replication.SetController(entry.id, AnyConnection()));
+            return;
+        case 3:
+            entry.scope.group = AnyGroup();
+            CHECK(server_.replication.SetObjectGroup(entry.id, entry.scope.group));
+            return;
+        case 4:
+            ToggleField(entry);
+            return;
+        case 5:
+            ChangeParts(entry, value);
+            return;
+        case 6:
+            server_.replication.Resend(AnyConnection(), entry.id);
+            return;
+        default:
+            break;
+        }
+
+        if (!entry.model.Handle().IsNull()) {
             ChangeModel(entry, pick, value);
         } else {
             ChangeInventory(entry, pick, value);
         }
     }
 
+    void ToggleField(Entry& entry) noexcept {
+        const bool model = !entry.model.Handle().IsNull();
+        const ObjectHandle root = model ? entry.model.Handle() : entry.inventory.Handle();
+        const bool closed = !entry.scope.closed.IsEmpty();
+        const StringView field = closed                ? entry.scope.closed
+                                 : model               ? StringView("health")
+                                 : ++toggles_ % 2 == 0 ? StringView("order")
+                                                       : StringView("tags");
+        CHECK(server_.replication.SetFieldReplicated(root, server_.FieldId(root, field), closed));
+        entry.scope.closed = closed ? StringView() : field;
+    }
+
+    void ChangeParts(Entry& entry, int32 value) noexcept {
+        if (value % 8 == 0 && !entry.inventory.Handle().IsNull() && !entry.partRemoved) {
+            CHECK(server_.replication.RemoveSubobject(entry.part.Handle()));
+            entry.partRemoved = true;
+            entry.part.Reset();
+            return;
+        }
+
+        RootRef<ReplicatedWriter>& extra = entry.extras[static_cast<usize>(value) % MaxExtras];
+        if (!extra.Handle().IsNull()) {
+            CHECK(server_.replication.RemoveSubobject(extra.Handle()));
+            extra.Reset();
+            return;
+        }
+
+        extra = server_.Make<ReplicatedWriter>();
+        CHECK(server_.Get(extra).SetSpeed(value));
+        CHECK(server_.replication.AddSubobject(entry.id, extra.Handle(), server_.context));
+    }
+
+    void ChangeExtra(Entry& entry, int32 value) noexcept {
+        for (RootRef<ReplicatedWriter>& extra : entry.extras) {
+            if (!extra.Handle().IsNull()) {
+                CHECK(server_.Get(extra).SetGold(value));
+            }
+        }
+    }
+
     void ChangeModel(Entry& entry, uint32 pick, int32 value) noexcept {
         ReplicatedModel& model = server_.Get(entry.model);
-        switch (pick % 5) {
+        switch (pick % 8) {
         case 0:
             model.health = value;
             server_.Mark(entry.model.Handle(), "health");
@@ -185,6 +317,18 @@ private:
             CHECK(model.scores.TryPushBack(value % 11));
             server_.Mark(entry.model.Handle(), "scores");
             break;
+        case 4:
+            model.velocity = Vec3d(value * 0.0137, -value * 0.51, 3.0);
+            server_.Mark(entry.model.Handle(), "velocity");
+            break;
+        case 5:
+            model.alertness = static_cast<float>(value) / 200.0f;
+            server_.Mark(entry.model.Handle(), "alertness");
+            break;
+        case 6:
+            entry.scope.allies = AnyGroup();
+            CHECK(server_.replication.SetFieldGroup(entry.id, "Allies", entry.scope.allies));
+            break;
         default:
             model.splitHit.damage = value;
             server_.Mark(entry.model.Handle(), "splitHit");
@@ -194,31 +338,40 @@ private:
 
     void ChangeInventory(Entry& entry, uint32 pick, int32 value) noexcept {
         ReplicatedInventory& inventory = server_.Get(entry.inventory);
-        switch (pick % 6) {
+        switch (pick % 7) {
         case 0:
-            if (inventory.order.Size() < 20) {
+            if (value % 10 == 0 && inventory.order.Size() < 20) {
+                for (int32 entry = 0; entry < 400; ++entry) {
+                    CHECK(inventory.order.TryPushBack(entry));
+                }
+            } else if (inventory.order.Size() < 20) {
                 const usize at = static_cast<usize>(value) % (inventory.order.Size() + 1);
                 CHECK(inventory.order.TryInsert(value, at));
             }
 
             break;
         case 1:
-            if (!inventory.order.IsEmpty()) {
+            if (inventory.order.Size() > 20 && value % 3 == 0) {
+                inventory.order.Clear();
+            } else if (!inventory.order.IsEmpty()) {
                 CHECK(inventory.order.TryRemoveAt(static_cast<usize>(value) %
                                                   inventory.order.Size()));
             }
 
             break;
         case 2:
-            if (inventory.tags.Contains(value % 16)) {
-                CHECK(inventory.tags.Erase(value % 16));
+            if (inventory.tags.Contains(value % 40)) {
+                CHECK(inventory.tags.Erase(value % 40));
             } else {
-                CHECK(inventory.tags.Add(value % 16));
+                CHECK(inventory.tags.Add(value % 40));
             }
 
             break;
         case 3:
-            CHECK(server_.Get(entry.part).SetSpeed(value));
+            if (!entry.partRemoved) {
+                CHECK(server_.Get(entry.part).SetSpeed(value));
+            }
+
             break;
         case 4:
             if (inventory.hits.Size() < 6) {
@@ -227,6 +380,9 @@ private:
                 CHECK(inventory.hits.TryRemoveAt(static_cast<usize>(value) % 6));
             }
 
+            break;
+        case 5:
+            ChangeExtra(entry, value);
             break;
         default:
             inventory.coins = value;
@@ -243,8 +399,10 @@ private:
         }
 
         for (UniquePtr<Link>& link : links_) {
+            SendMessages(*link, rough);
             Send(*link, rough);
             Receive(*link);
+            ReceiveMessages(*link);
             ResolveDue(*link);
         }
     }
@@ -260,7 +418,9 @@ private:
                 return;
             }
 
-            WritePacket(server_, link.connection, free->packet, rough ? 260 : 600);
+            // 큰 패킷이어야 어느 패킷에도 들어가지 않는 레코드를 가려낸다.
+            const bool small = rough && random_.NextUInt32Below(3) != 0;
+            WritePacket(server_, link.connection, free->packet, small ? 260 : NetMaxBodyBytes);
             if (free->packet.bytes == 0) {
                 return;
             }
@@ -277,6 +437,28 @@ private:
             if (!more) {
                 return;
             }
+        }
+    }
+
+    void SendMessages(Link& link, bool rough) noexcept {
+        const usize before = link.messages.Count();
+        const usize sent =
+            server_.replication.SendLargeRecords(link.connection, link.messages, server_.context);
+        CHECK(link.messages.Count() == before + sent);
+        for (usize message = 0; message < sent; ++message) {
+            CHECK(link.flyingMessages.TryPushBack(
+                FlyingMessage{.arrivesAt = now_ + (rough ? random_.NextUInt32Below(10) : 0),
+                              .number = link.nextNumber++}));
+        }
+    }
+
+    void ReceiveMessages(Link& link) noexcept {
+        while (!link.flyingMessages.IsEmpty() && link.flyingMessages[0].arrivesAt <= now_) {
+            // 앞서 보낸 패킷은 이제 늦은 것이다.
+            const uint64 number = link.flyingMessages[0].number;
+            link.lastReceived = number > link.lastReceived ? number : link.lastReceived;
+            CHECK(link.messages.DeliverNext(server_, link.client, link.connection));
+            CHECK(link.flyingMessages.TryRemoveAt(0));
         }
     }
 
@@ -320,14 +502,19 @@ private:
     ReplicationTypes& types_;
     RandomStream random_;
     bool guards_;
+    bool checksum_;
+    NetGroupId groups_[GroupCount];
+    Seen seen_;
     ServerSide server_;
     UniquePtr<Link> links_[ConnectionCount];
     Entry entries_[MaxObjects];
     uint32 now_ = 0;
+    uint32 toggles_ = 0;
 };
 
 TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
     ReplicationTypes types;
+    Simulation::Seen total;
     for (uint64 seed = 1; seed <= 60; ++seed) {
         auto simulation = UniquePtr<Simulation>::TryMake(types.allocator, types, seed);
         REQUIRE(simulation);
@@ -340,7 +527,16 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
                 return;
             }
         }
+
+        const Simulation::Seen& seen = simulation.Value()->Observed();
+        total.large += seen.large;
+        total.detached += seen.detached;
+        total.roles += seen.roles;
+        total.subobjects += seen.subobjects;
     }
+
+    CHECK((total.large > 100.0 && total.detached > 100));
+    CHECK((total.roles > 100 && total.subobjects > 100));
 }
 
 } // namespace net_replication_convergence_tests_file

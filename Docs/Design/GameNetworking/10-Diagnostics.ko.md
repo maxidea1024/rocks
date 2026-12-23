@@ -72,7 +72,7 @@ public:
 | 주소 이동 | `path.migrated`(같은 종류에서 주소만 바뀜), `path.probe_failed` | C·0 |
 | 경로·NAT | `path.kind.<종류>`(연결 수), `path.switch.up`·`down`, `nat.type.<종류>`, `nat.punch.success`·`timeout`·`skipped_symmetric`·`no_candidate`, `nat.punch.time_ms`, `relay.bytes_in`·`bytes_out`, `relay.slot_dropped` | H·0, P·0 |
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.ms`·`bytes`·`objects`, `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
-| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.oversize`, `repl.apply_retry`·`apply_rejected`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped`·`rejected` | H·0, C·0 |
+| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`, `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_block_pending`(gauge), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.large_records`(메시지로 보낸 레코드), `repl.oversize`(메시지에도 들어가지 않아 보내지 않은 것), `repl.detached`, `repl.checksum_mismatch`, `repl.apply_retry`·`apply_rejected`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`·`token_unresolved`, `repl.local_replicated_class`, `repl.unresolved_refs`, `quantize.clamped`·`rejected` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심 | `interest.scope_size`(gauge), `interest.entered`·`left`·`leave_pending`, `interest.candidates`, `interest.refine_checks`, `interest.cell_moves`, `filter.<이름>.checks`·`ns` | C·0, F·1 |
 | 우선순위 | `priority.pending`(gauge), `priority.starved`(gauge), `priority.max_wait_ticks`, `priority.eval_capped`, `lod.skipped` | C·0 |
@@ -258,9 +258,15 @@ Door_12 (id 4821) -> conn 3
 | --- | --- | --- |
 | `net.debug.verify_dirty N` | 놓친 변경 통지 | 6.4절. tick마다 객체의 1/N을 다시 양자화해 비교 |
 | `net.debug.record_guards 1` | 직렬화기 쓰기·읽기 비대칭 | 7.9절. 레코드 길이와 표식 |
-| `net.debug.checksum N` | 양쪽 상태 불일치(delta 기준 오류, 적용 순서 오류) | 켜져 있는 동안 모든 갱신 레코드가 `sinceRevs`를 싣는다(빠짐없이 받았는지 알기 위해). 서버가 레코드의 1/N에 그 객체 전체 양자화 상태(그 연결에 보이는 필드)의 32 bit 해시를 덧붙인다. 클라이언트는 빠짐없이 받은 객체에 한해 자기 저장소와 비교하고, 다르면 서버에 전체 상태를 요청해 필드별 diff를 로그로 낸다 |
+| `net.debug.checksum N` | 양쪽 상태 불일치(delta 기준 오류, 적용 순서 오류) | 서버가 갱신마다 어느 순번 뒤의 변경인지(from)를 싣고, 레코드 N개마다 하나에 부분마다의 합을 싣는다. 아래 설명 |
 | `net.debug.warn_client_write 1` | 클라이언트가 권한 없는 필드를 씀 | 6.4절 |
 | `net.debug.dump_state <파일>` | 수동 비교 | 저장소 전체를 텍스트로 쓴다. 서버·클라이언트 dump를 diff한다 |
+
+`checksum`의 규칙:
+
+- 합은 이 연결에 보이는 필드를 이 연결에 보낼 bit로 써서 이은 CRC32다. 합을 낸 필드의 mask를 함께 싣는다. `InitialOnly` 필드는 처음 뒤의 변경이 가지 않으므로 뺀다.
+- 받는 쪽은 from이 자기가 가진 순번 이하일 때만 이어 받은 것으로 보고, 이어 받은 객체만 견준다. 켜 둔 동안 서버는 실을 필드가 없는 갱신도 보낸다. 보이지 않는 필드만 바뀐 패스 뒤에도 순번이 이어지게 하려는 것이다.
+- 다르면 `net.repl.checksum_mismatch`로 세고 그 객체의 전체 상태를 서버에 청한다(`TakeMismatch` → `NetServerReplication::Resend`). 전체가 오면 전에 갖고 있던 값과 필드마다 견주어 다른 필드의 이름을 로그로 남긴다. 그 뒤로는 다시 견준다.
 
 검증 CVar는 접속 때 양쪽이 합의한다(wire가 달라지는 것은 `record_guards`·`checksum`).
 
