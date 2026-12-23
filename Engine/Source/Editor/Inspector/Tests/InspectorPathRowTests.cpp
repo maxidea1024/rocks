@@ -1,6 +1,7 @@
 #include "InspectorTestFixture.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
@@ -8,6 +9,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Inspector/InspectorViewState.h>
+#include <Object/InstancedStruct.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -18,7 +20,7 @@
 // Inspector 필드 경로 행·고급 펼침 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 9 ST6d7): 배열
 // 원소 멤버·struct 경로 행의 읽기·쓰기·되돌리기·복사·실행 취소, 묶음 안 순서와 이름·검색 글, 숨긴
 // 필드, enabled와 EnableIf·ShowIf, 키와 persistId, 대상마다 다른 원소 수, 원소 수가 바뀔 때, 오류와
-// Warning, SetShowAdvanced.
+// Warning, InstancedStruct 안(ST6d9), SetShowAdvanced.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -41,6 +43,7 @@ using inspector_test_fixture::Fixture;
 using inspector_test_fixture::InspectorTestShaper;
 using world_fixture::InspectorPathEntry;
 using world_fixture::InspectorPathProbeComponent;
+using world_fixture::InspectorProbeRange;
 
 namespace {
 
@@ -309,6 +312,23 @@ struct Editors {
 };
 
 } // namespace
+
+// boxed와 boxedShown에 원소 하나짜리 steps가 있는 InspectorPathEntry를 담는다.
+void FillBoxes(Fixture& fixture, ObjectHandle probe) noexcept {
+    WithPaths(fixture, probe, [&](InspectorPathProbeComponent& value) noexcept {
+        for (InstancedStruct<>* box : {&value.boxed, &value.boxedShown}) {
+            REQUIRE(box->Emplace<InspectorPathEntry>(fixture.types, fixture.allocator).IsOk());
+            CHECK(box->Get<InspectorPathEntry>()->steps.TryPushBack(InspectorProbeRange{}).IsOk());
+        }
+    });
+}
+
+// boxed에 InspectorProbeRange를 담는다(다른 형).
+void FillOtherBox(Fixture& fixture, ObjectHandle probe) noexcept {
+    WithPaths(fixture, probe, [&](InspectorPathProbeComponent& value) noexcept {
+        CHECK(value.boxed.Emplace<InspectorProbeRange>(fixture.types, fixture.allocator).IsOk());
+    });
+}
 
 // 배열 원소 멤버·struct 멤버 경로 행은 보통 필드 행처럼 읽고 쓰고 되돌린다. Transaction 제목은 필드
 // 이름이고 자식 행이 이어진다. 기본 행과 키·persistId가 다르다.
@@ -701,6 +721,123 @@ TEST(InspectorPathRow_InvalidPaths) {
     const ObjectHandle targets[] = {probe};
     REQUIRE(setup.source.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(setup.source.ChildCount(RowKey(setup.source, "LOD/Group")) == 1u);
+}
+
+// ST6d9: InstancedStruct 필드를 지나는 경로는 지금 담긴 struct의 멤버로 풀린다. 그 안의 struct
+// 멤버와 배열 원소 멤버도 보통 행처럼 읽고 쓰고 실행 취소한다. 바깥 필드를 숨겨도 행은 보이고, 바깥
+// 필드가 보기 전용이면 행도 그렇다.
+TEST(InspectorPathRow_InstancedMembers) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    FillBoxes(fixture, probe);
+    const RowSpec rows[] = {{.tag = "Size", .field = "boxed.size"},
+                            {.tag = "Low", .field = "boxed.limits.low"},
+                            {.tag = "Step", .field = "boxed.steps[0].low"},
+                            {.tag = "Steps", .field = "boxed.steps"},
+                            {.tag = "Shown", .field = "boxedShown.size"}};
+    PathLayout layout{.rows = rows, .hidden = "boxed"};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {probe};
+    WarningCapture logs;
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(logs.Take() == 0u);
+    CHECK(RowKey(source, "Paths/boxed") == 0u);
+
+    const uint64 size = RowKey(source, "LOD/Size");
+    const uint64 step = RowKey(source, "LOD/Step");
+    REQUIRE(size != 0u && step != 0u);
+    CHECK(Describe(source, size).displayName.text.SourcePattern() == StringView("Size"));
+    CHECK(source.CanWrite(size));
+    REQUIRE(source.Handle(size).Set(FloatValue(fixture.allocator, 3.0f)).IsOk());
+    REQUIRE(source.Handle(step).Set(Int32Value(fixture.allocator, 8)).IsOk());
+    REQUIRE(source.Handle(RowKey(source, "LOD/Low")).Set(Int32Value(fixture.allocator, 4)).IsOk());
+    const auto matches = [&](float wantedSize, int32 wantedStep, int32 wantedLow) noexcept {
+        bool same = false;
+        WithPaths(fixture, probe, [&](InspectorPathProbeComponent& value) noexcept {
+            const InspectorPathEntry* entry = value.boxed.Get<InspectorPathEntry>();
+            same = entry != nullptr && entry->size == wantedSize && entry->steps.Size() == 1 &&
+                   entry->steps[0].low == wantedStep && entry->limits.low == wantedLow;
+        });
+        return same;
+    };
+    CHECK(matches(3.0f, 8, 4));
+    source.ReadValues();
+    CHECK(!source.StructureChanged());
+    for (uint32 undo = 0; undo < 3; ++undo) {
+        REQUIRE(fixture.commands.Undo(UndoHeader(fixture)).IsSuccess());
+    }
+
+    CHECK(matches(1.0f, 0, 0));
+    source.ReadValues();
+    FieldValue read(fixture.allocator);
+    REQUIRE(source.ReadField(size, read).IsOk());
+    CHECK(read.float32 == 1.0f);
+
+    const uint64 shown = RowKey(source, "LOD/Shown");
+    REQUIRE(shown != 0u);
+    CHECK(Describe(source, shown).readOnly && !source.CanWrite(shown));
+
+    // 담긴 struct 안 배열의 원소 수가 바뀌면 다시 짓는다.
+    REQUIRE(source.Handle(RowKey(source, "LOD/Steps")).EditContainer(ContainerOp::Clear).IsOk());
+    source.ReadValues();
+    CHECK(source.StructureChanged());
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(RowKey(source, "LOD/Step") == 0u);
+    CHECK(RowKey(source, "LOD/Size") == size);
+}
+
+// ST6d9: 비었거나 담긴 형이 대상마다 다르면 알리지 않고 행이 없다. 형이 바뀌면 다시 짓고, 담긴
+// struct에 없는 이름은 Warning이다.
+TEST(InspectorPathRow_InstancedTypeChanges) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.MakeProbe<InspectorPathProbeComponent>();
+    const ObjectHandle second = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    const RowSpec rows[] = {{.tag = "Size", .field = "boxed.size"},
+                            {.tag = "Plain", .field = "plain"}};
+    PathLayout layout{.rows = rows};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {first, second};
+    WarningCapture logs;
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const auto rebuilt = [&]() noexcept {
+        source.ReadValues();
+        return source.StructureChanged() && source.Rebuild().IsOk();
+    };
+    CHECK(RowKey(source, "LOD/Size") == 0u && RowKey(source, "LOD/Plain") != 0u);
+
+    // 한 대상만 차 있으면 형이 다르다.
+    FillBoxes(fixture, first);
+    CHECK(rebuilt());
+    CHECK(RowKey(source, "LOD/Size") == 0u);
+    CHECK(logs.Take() == 0u);
+    FillBoxes(fixture, second);
+    CHECK(rebuilt());
+    const uint64 size = RowKey(source, "LOD/Size");
+    REQUIRE(size != 0u);
+    REQUIRE(source.Handle(size).Set(FloatValue(fixture.allocator, 6.0f)).IsOk());
+    for (const ObjectHandle target : targets) {
+        WithPaths(fixture, target, [](InspectorPathProbeComponent& value) noexcept {
+            const InspectorPathEntry* entry = value.boxed.Get<InspectorPathEntry>();
+            CHECK(entry != nullptr && entry->size == 6.0f);
+        });
+    }
+
+    CHECK(logs.Take() == 0u);
+    FillOtherBox(fixture, first);
+    CHECK(rebuilt());
+    CHECK(RowKey(source, "LOD/Size") == 0u);
+    CHECK(logs.Take() == 0u);
+    // 모두 다른 형이면 그 형에 없는 이름이다.
+    FillOtherBox(fixture, second);
+    CHECK(rebuilt());
+    CHECK(RowKey(source, "LOD/Size") == 0u);
+    CHECK(logs.Take() == 1u);
 }
 
 // 작성기 규칙: 경로 행은 이름·칸 공장 없이 되고, 필드 행의 동작을 다시 정하면 InvalidArgument다.

@@ -1053,6 +1053,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::boxed",
+      "id": "05233af228d04f9b99fe28252d9ccad6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::boxedShown",
+      "id": "996bc21e684044bc9f4715423f3e3157",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorPathProbeComponent::entries",
       "id": "6747b3cf102e42c095527447955472fc",
       "aliases": [],
