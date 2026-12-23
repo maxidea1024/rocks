@@ -16,4 +16,7 @@ public sealed class WorldStreaming : EngineModuleRules
     // World: the settings, the sources and the layer states. LevelAssets: the cooked cell records and the cell limits. ObjectRuntime and
     // CoreTypeBindings: the reflected component and its Name fields.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "CoreTypeBindings", "World", "LevelAssets"];
+    // Engine: the blocking section around cells that are finished on the game thread. EngineAssets: finds that engine from a world.
+    // TraceCapture: the streaming scopes, marks and counters.
+    protected override string[] PrivateDependencies => ["Engine", "EngineAssets", "TraceCapture"];
 }

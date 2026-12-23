@@ -85,7 +85,7 @@ UE `URuntimePartitionLHGrid`에 해당한다(1.2.1·1.2.2절).
 
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
-| `layer` | `SoftObjectRef<WorldLayerAsset>` | null | 층 에셋 |
+| `layer` | `SoftObjectRef<WorldLayerAsset>` | null | 층 에셋. `LazyLoad` 칸이라 레벨의 Soft 의존이다(런타임은 층을 id로만 다룬다 — 3.6절) |
 | `initialState` | `WorldLayerState` | `Unloaded` | 게임 시작 상태(UE `InitialRuntimeState` 기본 Unloaded — `DataLayerInstance.cpp:34`) |
 | `parent` | `int32` | −1 | 부모 층 번호(이 목록의 앞 원소). 실효 상태 = 부모 사슬 최솟값 |
 | `priority` | `int32` | 0 | 셀 정렬에 더하는 값(UE 층 우선순위 — `...HashSetStreamingGeneration.cpp:167-168`) |
@@ -121,7 +121,7 @@ bounds 규칙:
 3. root Component도 없거나 위치가 유한하지 않으면 `spatiallyLoaded`를 거짓으로 적는다(위치가 없다). 펼친 Actor가 없는 배치(원형을 못 찾음)나 펼친 Actor가 모두 EditorOnly인 배치도 같다. 저장마다 한 줄로 모아 알린다(Actor 수와 첫 Actor, 배치 수). 스트리밍을 켠 레벨은 Warning, 끈 레벨은 Info다.
 4. 다른 Transform으로 편입한 레벨(편집 중인 레벨 인스턴스)은 Component의 월드 Transform에서 레벨 Transform을 뺀 값으로 `CalcBounds`를 부른다(회전한 월드 상자를 다시 돌려 넓어지지 않게).
 
-`Standalone` 레벨 인스턴스의 `LevelInstanceActor`는 편집 World에서 안쪽 레벨이 다른 Level이라 자기 root 위치의 점만 가진다. `Embedded` 인스턴스는 쿠킹이 안쪽 행으로 바꾸므로(3.8절) 이 점을 쓰지 않는다. `Standalone` 인스턴스는 쿠킹이 이 행의 bounds를 안쪽 레벨 행 bounds의 합(인스턴스 Transform 적용)으로 바꾼다(WS7).
+`Standalone` 레벨 인스턴스의 `LevelInstanceActor`는 편집 World에서 안쪽 레벨이 다른 Level이라 자기 root 위치의 점만 가진다. `Embedded` 인스턴스는 쿠킹이 안쪽 행으로 바꾸므로(3.8절) 이 점을 쓰지 않는다. `Standalone` 인스턴스는 쿠킹이 이 행의 bounds를 안쪽 레벨 행 bounds의 합(인스턴스 Transform 적용)으로 바꾼다(3.10절).
 
 펼친 Actor를 배치에 잇는 길은 `World::GetPlacementMember`(배치 hook `memberOf`)다. 참조는 `CollectActorReferences`(World — 저장 검사와 같은 수집기)가 모은다. Actor마다 그래프를 한 번 더 인코딩하므로 아주 큰 레벨의 저장 시간에 든다 — LevelBench로 재고(WS5 측정), 크면 저장 검사와 한 번에 모은다.
 

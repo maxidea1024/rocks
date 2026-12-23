@@ -51,7 +51,7 @@
 | WS4 | 기반: `EngineBlockingSection`과 실행 중 맵 이동 고침, `RequestPreparedLevel`·`FinishRequest`·셀 요청, 우선순위 바꾸기 API, 준비 시간 한도, `LevelStreamingDriver`, `LevelAdoptOptions::streamingCell` | WS3 |
 | WS5 | 런타임: World 제공자 목록, `StreamingSource`, `PlayerController` 제공자, `WorldStreamingSubsystem`(판정·정렬·예산·편입·내림·실패·재생성·끝), 측정 | WS4 |
 | WS6 | 층 상태 API·완료 질의·막고 기다리기·느린 스트리밍 판정·서버 방식·진단·Tryout | WS5 |
-| WS7 | 레벨 인스턴스 굽기(Prefab PF9d) | WS3 |
+| WS7 | 레벨 인스턴스 굽기(Prefab PF9d). WS7a: `runtimeBehavior`, 배치의 `levelInstanceGuid`와 spawn 유도(3.8절 1·9). WS7b: 색인 태그·쿠킹 대상·쿠킹 키(7). WS7c: 안쪽 레벨 합치기(2–6·8·10). WS7d: Tryout 셀(11). WS7e: `Standalone` 인스턴스의 레벨도 쿠킹 대상에 넣기(지금은 Soft 참조라 기본 설정에서 빠지고 실행 때 `NotFound`다 — PF9b부터 있던 결함)와, 그 인스턴스 행의 상자를 안쪽 레벨 행의 합으로 바꾸기(2.5절) | WS3, WS6d(나누기 코드를 함께 쓴다) |
 | WS8 | 소비자 맞춤: 셀별 navigation·조명 자료, 지형 region, `StreamingSourceComponent`, Sparks EI4e. 각 문서의 세션이 구현하고 이 문서는 셀 쪽 자리를 준다 | WS5·WS6 |
 
 ## 5.4 다른 문서 개정과 요청
@@ -74,7 +74,7 @@
 | --- | --- | --- |
 | Components | CM11 `StreamingSourceComponent`를 2.6.4절 모양으로(WS5 뒤) | 아니오 |
 | Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
-| Navigation | 셀별 tile 자료를 셀 표에 둘지, 주 Level 자료를 셀 편입에 맞춰 붙일지 정하기(ND22·WS8). 그때까지 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
+| Navigation | 셀별 tile 자료를 셀 표에 둔다. 설계는 [내비게이션](../Navigation/08-StreamingCells.ko.md) 8장(NV9a–d), 셀 쪽 자리는 3.11절이다. 나눠 싣는 쿠킹과 셀 읽기는 NV9b에서 함께 켠다. 그 전에는 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
 | Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 조회는 끝났다(Ignis IG7d1 — `LevelLightingRegistry`, 볼륨 조회 포함). 셀별 나누기는 WS8에 남는다 | WS5 전에 필요 |
 | Physics | region 격자가 `World::WithWorldSettings`로 `streaming.mainGrid`·`additionalGrids`의 셀 크기를 읽기(2.2절) | 아니오 |
 | Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession::ApplyPendingReload`에 넣는다(자리는 Sparks와 정함). EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
@@ -98,7 +98,7 @@
 | WS3 | 모든 Actor가 주 본문이나 셀 하나에 정확히 한 번, 셀 의존이 주 Hard 의존에 없음, 행 나누기, 낡은 기술자 `CorruptData`(Actor·배치·참조·`streaming` 칸마다), 셀 밖 Actor가 본문에 딸려 들어가면 실패, 셀 본문 검증(WorldSettings·레벨 스크립트가 있으면 거절), 셀 `assets`가 쿠킹 대상 밖이면 실패, 모르는 격자·층 Warning, 두 번 쿠킹 byte 동일, sidecar·패키지 안 bulk 두 프로필, 의존 에셋이 쿠킹 대상에 듦 |
 | WS4 | 맵 이동 재현(프레임 안 `OpenWorld` + 레벨 패키지 맵), 동기 구간 겹침·World Tick 안 거절, 구간 안 `IsInFrame()` 그대로, 편입 hook의 `OpenWorld`(미뤄짐)·`LoadBlocking`(`WrongContext`), 셀 본문이 WorldSettings 없이 준비됨, 우선순위 바꾸기(단계마다·끝난 요청), 준비 시간 한도(한 프레임에 여러 셀이 끝남·적어도 하나·`main` 제외), 준비만 하기·취소(단계마다)·동기로 끝내기, 셀 의존 하나 실패, 번호 밖, 함께 쓸 수 없는 옵션, lease가 셀 Level과 함께 놓임 |
 | WS5 | 구·부채꼴·상대 위치·2D/3D 교차, 격자 고르기(Include·Exclude·빈 목록), 여러 소스 합치기, 정렬 규칙 하나마다(공간 밖 셀 포함), 셀 칸 밖으로 나간 내용의 선택, 예산(걸린 수·활성 먼저), 상태 이동 표 행마다, 내리는 중 다시 원함(prefab 배치가 든 셀 포함 — `AlreadyExists` 없음), 실패와 재시도, 시간 예산(가짜 시계 — 준비와 편입 나눠 쓰기), 스크립트 Actor가 든 준비된 셀이 있을 때 reload 성공과 셀 다시 준비, 거부된 reload 뒤 셀 다시 준비, pause, 건너뛰기(양자화 안·밖), 모으기 실패, 할당 실패, 주 Level 제거, World 종료(상태마다) |
-| WS6 | 층 상태·부모 사슬·재귀·알림 중 변경, `Or`·`And`, 완료 질의(공간 밖·Loaded 목표·실패 셀), 막고 기다리기(편입이 소스를 더함·되풀이 상한·요청 표시·블록 안에서 내리는 중인 셀을 다시 원함), 느린 판정 경계값(막지 않는 소스가 더 가까움 포함), 서버 방식 셋, BeginPlay 앞 편입, Tryout과 쿠킹 게임의 셀 표 일치, 덤프 |
+| WS6 | 층 상태·부모 사슬·재귀·알림 중 변경, `Or`·`And`, 완료 질의(공간 밖·Loaded 목표·실패 셀), 막고 기다리기(편입이 소스를 더함·되풀이 상한·요청 표시·블록 안에서 내리는 중인 셀을 다시 원함), 느린 판정 경계값(막지 않는 소스가 더 가까움 포함), 서버 방식 셋, BeginPlay 앞 편입, Tryout과 쿠킹 게임의 셀 표 일치, Tryout의 층 읽기·native 데이터·시작한 뒤의 편집·reload·끄기·쿠킹과 같은 거절, 덤프 |
 | WS7 | 안쪽 Actor와 안쪽 prefab 노드의 Entity ID가 `Standalone`과 같음, 같은 레벨 인스턴스 둘 + 안쪽 prefab 배치, 다시 쓰는 자리마다(`SoftEntityId`·배치 payload·componentData 행·참조 행), Transform·층·공간 여부 합치기, 격자 상속(인스턴스 격자 있음·없음·중첩), 스트리밍을 켜지 않은 안쪽 레벨을 기본값으로 놓기, 안쪽 레벨만 쓰는 에셋이 쿠킹 대상에 듦, 색인 태그와 본문이 다름, 중첩, 순환, 낡거나 없는 안쪽 기술자, 안쪽 레벨 변경이 바깥 재쿠킹을 부름, 스트리밍 아닌 바깥 레벨은 그대로 |
 
 측정(WS5): 셀 하나의 준비·편입 시간, 경계 왕복 때 셀 이동 수, 셀 1만 개 판정 시간. 결과는 이 장에 적는다.
@@ -145,5 +145,10 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 5(2026-12-22): WS3 구현에 맞춤. 대조 규칙을 쿠킹이 볼 수 있는 것으로 정함(3.1절 2 — 펼친 노드 참조는 배치 행이 있는지만), 셀 표 칸을 저장할 수 있는 형으로(3.6절 — 칸 번호 셋·상자 모서리 넷), 나누는 순서와 셀에 넣지 않는 Actor, 셀 본문 검증 지점 `CookedCell`, componentData 행을 쿠킹 뒤에 나눔(3.7절).
 - 개정 6(2026-12-22): WS4 구현에 맞춤. `FinishRequest`가 거절하는 자리와 결과, `AssetManager::CheckBlocking`, 우선순위가 닿는 곳(셀 에셋·본문 읽기·쿠킹 준비), `budgetStops`, 정책을 달고 떼는 규칙(4.3절). 실패 결과도 편입할 수 있는 자리에서 오고, 준비 중 hook의 재진입을 막으며, 준비·편입 중에 놓은 티켓의 레벨을 남기지 않는다(4.3.1절). 동기 구간 안에서는 `Engine::Run`도 `Busy`다(4.7.2절).
 - 개정 7(2026-12-22): WS5 구현에 맞춤. 공급자가 셀 표를 만들어 넘기고 순서 대신 `LoadPriority`를 받음(4.1.1절), 쓸 수 없는 소스와 모양·건너뛰기의 비교 상대·2D와 부채꼴의 교차 규칙(4.4.2절), 낮출 때의 다시 준비는 상한 밖(4.5절), 재생성 준비 알림에서 회수까지 끝냄(4.6절), 공급자 없는 Tryout(4.1.2절).
-- 개정 8(2026-12-23): 조명 등록부의 셀 조회가 끝남(Ignis IG7d1), `LevelChange::LightingDataChanged`에 스트리밍이 반응하지 않음(4.10절).
-- 개정 9(2026-12-23): CM11 `StreamingSourceComponent` 구현에 맞춤. 모듈 자리, 자리·등록 규칙, 편집, 뒤에 하는 것(2.6.4절).
+- 개정 8(2026-12-22): WS6 구현에 맞춤. 층 종류를 쿠킹 레벨에 적음(3.6절 `streamingLayerTypes`), 시작 대기 중 층 API는 `NotReady`(4.4.4절), 완료 질의가 `Result<bool>`(4.7.1절), 막고 기다리기의 범위 `StreamingBlockScope`(4.7.3절), 실패한 셀은 느린 판정에서 뺌(4.7.4절), Tryout의 뜨기·나누기·읽기·reload 규칙(4.12절), 계수 이름과 그리기 단계(4.13절 — 정렬 값 글자는 글자 그리기가 생길 때).
+- 개정 9(2026-12-23): WS7 구현에 맞춤(3.8절 세부, 3.10절 따로 읽는 레벨 인스턴스). 층 칸은 `LazyLoad`라 레벨의 Soft 의존이다(2.4.2절 — 전에는 구현이 Hard로 저장해 런타임이 쓰지 않는 층 에셋을 레벨과 함께 읽었다). 레벨 복제는 안쪽 레벨 태그를 사본 값으로 만든다([Prefab](../Prefab/26-Pf7fDuplicate.ko.md) 16.34.2절 D7 정정).
+- 개정 10(2026-12-23): 조명 등록부의 셀 조회가 끝남(Ignis IG7d1), `LevelChange::LightingDataChanged`에 스트리밍이 반응하지 않음(4.10절).
+- 개정 11(2026-12-23): 서버의 시작을 기다리는 클라이언트 World는 셀 기다리기도 시작할 때 한다(4.7.3절 — 엔진 런타임 44.12절과 맞춤).
+- 개정 12(2026-12-23): WS8 가운데 셀별 navigation 자료의 셀 쪽 자리를 정함 — 공간 자료(3.11절). 나머지는 내비게이션 8장이다.
+- 개정 13(2026-12-23): 공간 자료 issue의 번호 칸 `region`(3.11절 5), 셀의 navigation 자료를 읽는 때(4.3.1·4.10절 — NV9b).
+- 개정 14(2026-12-23): CM11 `StreamingSourceComponent` 구현에 맞춤. 모듈 자리, 자리·등록 규칙, 편집, 뒤에 하는 것(2.6.4절).

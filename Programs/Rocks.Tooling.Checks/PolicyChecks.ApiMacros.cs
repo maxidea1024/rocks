@@ -101,7 +101,12 @@ public static partial class PolicyChecks
         // 시험이 디테일 격자 행의 편집 조건·되돌리기 단추를 직접 누른다(UW4d3).
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h",
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
-        "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h"
+        // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
+        "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
+        "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
+        // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
+        "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
+        "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"
     ];
 
     /// <summary>

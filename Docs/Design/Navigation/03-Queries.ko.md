@@ -107,6 +107,6 @@ AI 런타임 12장(EQS 내비·물리)이 쓰는 질의 넷이다. 모두 `Navig
 #### 3.7.6 리뷰 반영(개정 86)
 
 - **ND55 navmesh 있음 질의**: `virtual bool NavigationSystem::HasNavMesh(agent = {})`(기본 구현 거짓, `NavigationWorldSubsystem`은 고른 agent navmesh의 `IsValid()`). UE `GetNavDataForProps`가 null인 경우를 질의 전에 가르는 쪽(EQS — AI 런타임 12.3절)이 쓴다. NotReady·Warning 없이 묻는다.
-- **넘어갈 수 있는 높이**(개정 95): `virtual Result<float> NavigationSystem::AgentStepHeight(agent = {})`(기본 구현 `NotReady`, `NavigationWorldSubsystem`은 고른 agent 설정의 `maxStepHeight`, 그 navmesh가 없으면 `NotReady`). Smart Object 입구 찾기가 사용자의 캡슐을 만들 때 쓴다(UE는 `ANavigationData::GetConfig().AgentStepHeight`).
+- **넘어갈 수 있는 높이**(개정 97): `virtual Result<float> NavigationSystem::AgentStepHeight(agent = {})`(기본 구현 `NotReady`, `NavigationWorldSubsystem`은 고른 agent 설정의 `maxStepHeight`, 그 navmesh가 없으면 `NotReady`). Smart Object 입구 찾기가 사용자의 캡슐을 만들 때 쓴다(UE는 `ANavigationData::GetConfig().AgentStepHeight`).
 - 펼치지 않은 node 위치는 가장 작은 거절 거리를 낸 시도의 portal 가운데다(3.7.2절 — 거리와 위치가 같은 시도에서 온다).
 - 시험: 거리를 넓혀 가며 펼치지 않은 node마다 Detour 이웃(펼친 node, 원에 닿는 portal)의 후보 = 이웃 거리 + |이웃 위치 − portal 가운데|를 다시 계산해 가장 작은 후보와 그 위치가 결과와 같은지 본다. 시험 파일은 Navigation 내부(NavMeshState)를 보므로 BD29 예외 목록(`FoundationTests.Build.cs` GlobalStateDirectSources)에 있다.

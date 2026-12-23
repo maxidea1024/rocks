@@ -993,13 +993,21 @@ TEST(PlayerSession_NetModeSwitchAndMapNames) {
     CHECK(found && found.Value());
 }
 
-// 44.6절: 클라이언트 World는 서버의 시작을 받은 다음 프레임에 한 번 시작한다. 시작 전에도 World를
-// 바꾸거나 엔진을 끝낼 수 있다.
+// 셀을 기다리는 자리에 불린 것을 적는다(WorldStreamingSubsystem 대신).
+void RecordStreamingBlock(void*, World& world, StreamingBlockScope scope) noexcept {
+    Record(scope != StreamingBlockScope::AllCells     ? "streaming:slow"
+           : world.State() == WorldState::Initialized ? "streaming"
+                                                      : "streaming:late");
+}
+
+// 44.6절: 클라이언트 World는 서버의 시작을 받은 다음 프레임에 셀을 기다리고 한 번 시작한다. 시작
+// 전에도 World를 바꾸거나 엔진을 끝낼 수 있다.
 TEST(PlayerSession_ClientWorldWaitsForTheServerToBeginPlay) {
     Fixture fixture;
     fixture.game.netMode = NetMode::Client;
     fixture.game.defaultMap.populate = &PopulateStart;
     REQUIRE(fixture.Start());
+    REQUIRE(fixture.Current()->SetStreamingBlocker(&RecordStreamingBlock, nullptr));
     for (uint32 frame = 0; frame < 3; ++frame) {
         REQUIRE(fixture.engine->RunFrame());
     }
@@ -1014,7 +1022,7 @@ TEST(PlayerSession_ClientWorldWaitsForTheServerToBeginPlay) {
     fixture.Gameplay()->RequestReplicatedBeginPlay();
     CHECK(fixture.Current()->State() == WorldState::Initialized);
     REQUIRE(fixture.engine->RunFrame());
-    const char* const started[] = {"start"};
+    const char* const started[] = {"streaming", "start"};
     CHECK(TookEvents(started));
     CHECK(fixture.Current()->State() == WorldState::Playing);
     CHECK(fixture.Gameplay()->ReplicatedBeginPlay() == ReplicatedBeginPlayState::Started);
