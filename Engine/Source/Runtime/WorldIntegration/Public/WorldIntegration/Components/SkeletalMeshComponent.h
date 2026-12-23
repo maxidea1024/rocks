@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Animation/AnimationClip.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
@@ -109,7 +110,7 @@ public:
     }
 
     void SetInitialLooping(bool looping) noexcept {
-        Change(initialLooping_, looping);
+        StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
     }
 
     bool InitialPlaying() const noexcept {
@@ -117,7 +118,7 @@ public:
     }
 
     void SetInitialPlaying(bool playing) noexcept {
-        Change(initialPlaying_, playing);
+        StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
     }
 
     // 시작 위치(초)다. 오류: 비유한(길이로 자르기는 재생 시작 때 — UE ValidatePosition).
@@ -146,7 +147,7 @@ public:
     }
 
     void SetPauseAnims(bool value) noexcept {
-        Change(pauseAnims_, value);
+        ChangeField(&SkeletalMeshComponent::AssignPauseAnims, value);
     }
 
     bool EnablesAnimation() const noexcept {
@@ -162,7 +163,7 @@ public:
     }
 
     void SetUseRefPoseOnInitAnim(bool value) noexcept {
-        Change(useRefPoseOnInitAnim_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUseRefPoseOnInitAnim, value);
     }
 
     bool AllowsAnimCurveEvaluation() const noexcept {
@@ -170,7 +171,7 @@ public:
     }
 
     void SetAllowAnimCurveEvaluation(bool value) noexcept {
-        Change(allowAnimCurveEvaluation_, value);
+        ChangeField(&SkeletalMeshComponent::AssignAllowAnimCurveEvaluation, value);
     }
 
     bool PropagatesCurvesToFollowers() const noexcept {
@@ -178,7 +179,7 @@ public:
     }
 
     void SetPropagateCurvesToFollowers(bool value) noexcept {
-        Change(propagateCurvesToFollowers_, value);
+        ChangeField(&SkeletalMeshComponent::AssignPropagateCurvesToFollowers, value);
     }
 
     bool SuppressesNotifyEventDispatch() const noexcept {
@@ -186,7 +187,7 @@ public:
     }
 
     void SetSuppressNotifyEventDispatch(bool value) noexcept {
-        Change(suppressNotifyEventDispatch_, value);
+        ChangeField(&SkeletalMeshComponent::AssignSuppressNotifyEventDispatch, value);
     }
 
     bool SkipsSkeletonUpdate() const noexcept {
@@ -194,7 +195,7 @@ public:
     }
 
     void SetNoSkeletonUpdate(bool value) noexcept {
-        Change(noSkeletonUpdate_, value);
+        ChangeField(&SkeletalMeshComponent::AssignNoSkeletonUpdate, value);
     }
 
     bool ForcesRefPose() const noexcept {
@@ -202,7 +203,7 @@ public:
     }
 
     void SetForceRefPose(bool value) noexcept {
-        Change(forceRefPose_, value);
+        ChangeField(&SkeletalMeshComponent::AssignForceRefPose, value);
     }
 
     // --- 물리(38.9절 — 데이터만, 적용 CR16) ---
@@ -212,7 +213,7 @@ public:
     }
 
     void SetKinematicBonesUpdateType(rocks::KinematicBonesUpdateToPhysics type) noexcept {
-        Change(kinematicBonesUpdateType_, type);
+        ChangeField(&SkeletalMeshComponent::AssignKinematicBonesUpdateType, type);
     }
 
     rocks::PhysicsTransformUpdateMode PhysicsTransformUpdateMode() const noexcept {
@@ -220,7 +221,7 @@ public:
     }
 
     void SetPhysicsTransformUpdateMode(rocks::PhysicsTransformUpdateMode mode) noexcept {
-        Change(physicsTransformUpdateMode_, mode);
+        ChangeField(&SkeletalMeshComponent::AssignPhysicsTransformUpdateMode, mode);
     }
 
     bool UpdatesOverlapsOnAnimationFinalize() const noexcept {
@@ -228,7 +229,7 @@ public:
     }
 
     void SetUpdateOverlapsOnAnimationFinalize(bool value) noexcept {
-        Change(updateOverlapsOnAnimationFinalize_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUpdateOverlapsOnAnimationFinalize, value);
     }
 
     bool EnablesPhysicsOnDedicatedServer() const noexcept {
@@ -236,7 +237,7 @@ public:
     }
 
     void SetEnablePhysicsOnDedicatedServer(bool value) noexcept {
-        Change(enablePhysicsOnDedicatedServer_, value);
+        ChangeField(&SkeletalMeshComponent::AssignEnablePhysicsOnDedicatedServer, value);
     }
 
     bool UpdatesMeshWhenKinematic() const noexcept {
@@ -244,7 +245,7 @@ public:
     }
 
     void SetUpdateMeshWhenKinematic(bool value) noexcept {
-        Change(updateMeshWhenKinematic_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUpdateMeshWhenKinematic, value);
     }
 
     bool UpdatesJointsFromAnimation() const noexcept {
@@ -252,7 +253,7 @@ public:
     }
 
     void SetUpdateJointsFromAnimation(bool value) noexcept {
-        Change(updateJointsFromAnimation_, value);
+        ChangeField(&SkeletalMeshComponent::AssignUpdateJointsFromAnimation, value);
     }
 
     bool DisablesRigidBodyAnimNode() const noexcept {
@@ -260,7 +261,7 @@ public:
     }
 
     void SetDisableRigidBodyAnimNode(bool value) noexcept {
-        Change(disableRigidBodyAnimNode_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDisableRigidBodyAnimNode, value);
     }
 
     bool DisablesAnimDynamicsAnimNode() const noexcept {
@@ -268,7 +269,7 @@ public:
     }
 
     void SetDisableAnimDynamicsAnimNode(bool value) noexcept {
-        Change(disableAnimDynamicsAnimNode_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDisableAnimDynamicsAnimNode, value);
     }
 
     bool DefersKinematicBoneUpdate() const noexcept {
@@ -276,7 +277,7 @@ public:
     }
 
     void SetDeferKinematicBoneUpdate(bool value) noexcept {
-        Change(deferKinematicBoneUpdate_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDeferKinematicBoneUpdate, value);
     }
 
     bool EnablesPerPolyCollision() const noexcept {
@@ -296,7 +297,7 @@ public:
     }
 
     void SetSkipKinematicUpdateWhenInterpolating(bool value) noexcept {
-        Change(skipKinematicUpdateWhenInterpolating_, value);
+        ChangeField(&SkeletalMeshComponent::AssignSkipKinematicUpdateWhenInterpolating, value);
     }
 
     bool SkipsBoundsUpdateWhenInterpolating() const noexcept {
@@ -304,7 +305,7 @@ public:
     }
 
     void SetSkipBoundsUpdateWhenInterpolating(bool value) noexcept {
-        Change(skipBoundsUpdateWhenInterpolating_, value);
+        ChangeField(&SkeletalMeshComponent::AssignSkipBoundsUpdateWhenInterpolating, value);
     }
 
     // --- 천(Docs/Design/ClothSimulation 4장·13.3절 — CX7b1b1) ---
@@ -316,7 +317,7 @@ public:
     }
 
     void SetAllowClothActors(bool allow) noexcept {
-        Change(allowClothActors_, allow);
+        StoreOnly(clothRecreateWaits_, &SkeletalMeshComponent::AssignAllowClothActors, allow);
     }
 
     // 천 진행을 끈다(UE bDisableClothSimulation — 천 항목은 돌지만 진행하지 않는다).
@@ -325,7 +326,7 @@ public:
     }
 
     void SetDisableClothSimulation(bool value) noexcept {
-        Change(disableClothSimulation_, value);
+        ChangeField(&SkeletalMeshComponent::AssignDisableClothSimulation, value);
     }
 
     // 주변 정적 충돌을 천 외부 충돌로 모은다(UE bCollideWithEnvironment — 모으기는 CX7c).
@@ -334,7 +335,7 @@ public:
     }
 
     void SetCollideWithEnvironment(bool value) noexcept {
-        Change(collideWithEnvironment_, value);
+        ChangeField(&SkeletalMeshComponent::AssignCollideWithEnvironment, value);
     }
 
     // 외부 충돌을 프레임마다 다시 모은다(UE bForceCollisionUpdate — CX7c).
@@ -343,7 +344,7 @@ public:
     }
 
     void SetForceCollisionUpdate(bool value) noexcept {
-        Change(forceCollisionUpdate_, value);
+        ChangeField(&SkeletalMeshComponent::AssignForceCollisionUpdate, value);
     }
 
     // 컴포넌트 이동 속도를 천에 넘기는 비율이다(UE ClothVelocityScale, 0–1). 오류: 비유한·범위 밖
@@ -360,7 +361,7 @@ public:
     }
 
     void SetResetAfterTeleport(bool value) noexcept {
-        Change(resetAfterTeleport_, value);
+        ChangeField(&SkeletalMeshComponent::AssignResetAfterTeleport, value);
     }
 
     // 렌더 섞기 무게다(UE ClothBlendWeight — 1 = 시뮬레이션만, 0 = skin만). 오류: 비유한.
@@ -376,7 +377,7 @@ public:
     }
 
     void SetWaitForParallelClothTask(bool value) noexcept {
-        Change(waitForParallelClothTask_, value);
+        ChangeField(&SkeletalMeshComponent::AssignWaitForParallelClothTask, value);
     }
 
     // 최대 거리 배율이다(UE ClothMaxDistanceScale — 저장하지 않는 실행 값, 0–MaxClothScale).
@@ -1232,6 +1233,13 @@ protected:
     void OnTickEnabledChanged(bool enabled) noexcept override;
     // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
     void OnPhysicsAssetChanged() noexcept override;
+    // 편집과 undo 뒤 단일 노드·천을 지금 값으로 맞춘다(38.15절).
+    void ApplyEditEffects(uint8 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
@@ -1503,6 +1511,25 @@ private:
     bool WantsSingleNode() const noexcept;
     // 등록된 동안 조건에 맞게 단일 노드를 시작·끝낸다(enableAnimation 끄기는 끝내지 않는다).
     void RefreshSingleNode() noexcept;
+    // 필드 Apply다(38.15절). 단일 노드·천·물리를 부르는 일은 편집 효과로 미룬다.
+    void OnAnimationFieldAssigned() noexcept;
+    void OnStartValueAssigned() noexcept;
+    void OnInitialPositionAssigned() noexcept;
+    void OnClothFieldAssigned() noexcept;
+    // 편집한 시작 값을 활성 단일 노드에 옮긴다.
+    void ApplyEditedStartValues() noexcept;
+    // 단일 노드를 끝내고 저장 값으로 다시 시작한다. Ended 처리기가 모드를 바꿨으면 끝난 채로 둔다.
+    void RestartSingleNode() noexcept;
+
+    // 저장 값만 쓴다. Apply가 세우는 표지는 쓰기 전으로 되돌린다.
+    template <typename Param, typename Value>
+    void StoreOnly(bool& waits, Result<void> (SkeletalMeshComponent::*assign)(Param) noexcept,
+                   const Value& value) noexcept {
+        const bool before = waits;
+        ChangeFieldNow(EditEffect::Rebuild, assign, value);
+        waits = before;
+    }
+
     // currentClip = animationToPlay로 잡고 클립을 요청한다.
     void StartSingleNode() noexcept;
     // 클립 요청·사본·binding을 놓고 currentClip을 비운다.
@@ -1544,120 +1571,191 @@ private:
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
                                     float& maxWeight, bool& hasMaxWeight) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "animationMode", Edit, Category = "Animation")
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAnimationFieldAssigned", Name = "animationMode",
+                   Edit, Category = "Animation", EnableIf = "enableAnimation")
     rocks::AnimationMode animationMode_ = rocks::AnimationMode::AnimationBlueprint;
-    ROCKS_PROPERTY(ReadOnly, Name = "animationToPlay", Edit, Category = "Animation")
+    ROCKS_SETTER(AssignAnimationMode, animationMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "animationToPlay", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation")
     SoftObjectRef<AnimationAsset> animationToPlay_;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialLooping", Edit, Category = "Animation")
+    ROCKS_SETTER(AssignAnimationToPlay, animationToPlay_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialLooping", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation")
     bool initialLooping_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialPlaying", Edit, Category = "Animation")
+    ROCKS_SETTER(AssignInitialLooping, initialLooping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialPlaying", Edit,
+                   Category = "Animation", EnableIf = "enableAnimation")
     bool initialPlaying_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialPosition", Edit, Category = "Animation",
-                   Units = "Seconds")
+    ROCKS_SETTER(AssignInitialPlaying, initialPlaying_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnInitialPositionAssigned", Name = "initialPosition",
+                   Edit, Category = "Animation", EnableIf = "enableAnimation", Units = "Seconds")
     float initialPosition_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "initialPlayRate", Edit, Advanced, Category = "Animation")
+    ROCKS_SETTER(AssignInitialPosition, initialPosition_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnStartValueAssigned", Name = "initialPlayRate", Edit,
+                   Advanced, Category = "Animation", EnableIf = "enableAnimation")
     float initialPlayRate_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
-                   Min = 0, Help = "Speed scale of every animation on this mesh.")
+    ROCKS_SETTER(AssignInitialPlayRate, initialPlayRate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
+                   EnableIf = "enableAnimation", Min = 0,
+                   Help = "Speed scale of every animation on this mesh.")
     float globalAnimRateScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "pauseAnims", Edit, Advanced, Category = "Animation")
+    ROCKS_SETTER(AssignGlobalAnimRateScale, globalAnimRateScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "pauseAnims",
+                   Edit, Advanced, Category = "Animation", EnableIf = "enableAnimation")
     bool pauseAnims_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "enableAnimation", Edit, Advanced, Category = "Animation",
+    ROCKS_SETTER(AssignPauseAnims, pauseAnims_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAnimationFieldAssigned", Name = "enableAnimation",
+                   Edit, Advanced, Category = "Animation",
                    Help = "Runs the built-in animation when the component ticks. Off means another "
                           "system poses the mesh.")
     bool enableAnimation_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "useRefPoseOnInitAnim", Edit, Advanced, Category = "Animation")
+    ROCKS_SETTER(AssignEnableAnimation, enableAnimation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "useRefPoseOnInitAnim", Edit, Advanced, Category = "Animation",
+                   EnableIf = "enableAnimation")
     bool useRefPoseOnInitAnim_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowAnimCurveEvaluation", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignUseRefPoseOnInitAnim, useRefPoseOnInitAnim_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "allowAnimCurveEvaluation", Edit, Advanced, Category = "Skeletal Mesh")
     bool allowAnimCurveEvaluation_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "propagateCurvesToFollowers", Edit,
-                   Category = "Leader Pose Component")
+    ROCKS_SETTER(AssignAllowAnimCurveEvaluation, allowAnimCurveEvaluation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "propagateCurvesToFollowers", Edit, Category = "Leader Pose Component")
     bool propagateCurvesToFollowers_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "suppressNotifyEventDispatch", Edit, Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignPropagateCurvesToFollowers, propagateCurvesToFollowers_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "suppressNotifyEventDispatch", Edit, Category = "Skeletal Mesh")
     bool suppressNotifyEventDispatch_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "noSkeletonUpdate", Edit, Advanced, Category = "Skeletal Mesh",
+    ROCKS_SETTER(AssignSuppressNotifyEventDispatch, suppressNotifyEventDispatch_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "noSkeletonUpdate", Edit, Advanced, Category = "Skeletal Mesh",
                    Help = "Skips ticking and bone refresh.")
     bool noSkeletonUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceRefPose")
+    ROCKS_SETTER(AssignNoSkeletonUpdate, noSkeletonUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "forceRefPose")
     bool forceRefPose_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "kinematicBonesUpdateType", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignForceRefPose, forceRefPose_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "kinematicBonesUpdateType", Edit, Advanced, Category = "Skeletal Mesh")
     rocks::KinematicBonesUpdateToPhysics kinematicBonesUpdateType_ =
         rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones;
-    ROCKS_PROPERTY(ReadOnly, Name = "physicsTransformUpdateMode", Edit, Category = "Physics")
+    ROCKS_SETTER(AssignKinematicBonesUpdateType, kinematicBonesUpdateType_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "physicsTransformUpdateMode", Edit, Category = "Physics")
     rocks::PhysicsTransformUpdateMode physicsTransformUpdateMode_ =
         rocks::PhysicsTransformUpdateMode::SimulationUpdatesComponentTransform;
-    ROCKS_PROPERTY(ReadOnly, Name = "updateOverlapsOnAnimationFinalize", Edit, Advanced,
-                   Category = "Physics")
+    ROCKS_SETTER(AssignPhysicsTransformUpdateMode, physicsTransformUpdateMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "updateOverlapsOnAnimationFinalize", Edit, Advanced, Category = "Physics")
     bool updateOverlapsOnAnimationFinalize_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "enablePhysicsOnDedicatedServer", Edit, Advanced,
+    ROCKS_SETTER(AssignUpdateOverlapsOnAnimationFinalize, updateOverlapsOnAnimationFinalize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "enablePhysicsOnDedicatedServer", Edit, Advanced,
                    Category = "Skeletal Mesh")
     bool enablePhysicsOnDedicatedServer_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "updateMeshWhenKinematic", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignEnablePhysicsOnDedicatedServer, enablePhysicsOnDedicatedServer_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "updateMeshWhenKinematic", Edit, Advanced, Category = "Skeletal Mesh")
     bool updateMeshWhenKinematic_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "updateJointsFromAnimation", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignUpdateMeshWhenKinematic, updateMeshWhenKinematic_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "updateJointsFromAnimation", Edit, Advanced, Category = "Skeletal Mesh")
     bool updateJointsFromAnimation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableRigidBodyAnimNode", Edit, Category = "Physics")
+    ROCKS_SETTER(AssignUpdateJointsFromAnimation, updateJointsFromAnimation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableRigidBodyAnimNode", Edit, Category = "Physics")
     bool disableRigidBodyAnimNode_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableAnimDynamicsAnimNode", Edit, Category = "Physics")
+    ROCKS_SETTER(AssignDisableRigidBodyAnimNode, disableRigidBodyAnimNode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableAnimDynamicsAnimNode", Edit, Category = "Physics")
     bool disableAnimDynamicsAnimNode_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "deferKinematicBoneUpdate", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignDisableAnimDynamicsAnimNode, disableAnimDynamicsAnimNode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "deferKinematicBoneUpdate", Edit, Advanced, Category = "Skeletal Mesh")
     bool deferKinematicBoneUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "enablePerPolyCollision", Edit, Advanced,
-                   Category = "Skeletal Mesh")
+    ROCKS_SETTER(AssignDeferKinematicBoneUpdate, deferKinematicBoneUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPhysicsFieldAssigned",
+                   Name = "enablePerPolyCollision", Edit, Advanced, Category = "Skeletal Mesh")
     bool enablePerPolyCollision_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "skipKinematicUpdateWhenInterpolating", Edit, Advanced,
+    ROCKS_SETTER(AssignEnablePerPolyCollision, enablePerPolyCollision_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "skipKinematicUpdateWhenInterpolating", Edit, Advanced,
                    Category = "Optimization")
     bool skipKinematicUpdateWhenInterpolating_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "skipBoundsUpdateWhenInterpolating", Edit, Advanced,
+    ROCKS_SETTER(AssignSkipKinematicUpdateWhenInterpolating, skipKinematicUpdateWhenInterpolating_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "skipBoundsUpdateWhenInterpolating", Edit, Advanced,
                    Category = "Optimization")
     bool skipBoundsUpdateWhenInterpolating_ = false;
+    ROCKS_SETTER(AssignSkipBoundsUpdateWhenInterpolating, skipBoundsUpdateWhenInterpolating_)
 
-    ROCKS_PROPERTY(ReadOnly, Name = "allowClothActors", Edit, Category = "Clothing",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnClothFieldAssigned", Name = "allowClothActors",
+                   Edit, Category = "Clothing",
                    Help = "Creates cloth simulation for the mesh clothing.")
     bool allowClothActors_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "disableClothSimulation", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignAllowClothActors, allowClothActors_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "disableClothSimulation", Edit, Category = "Clothing",
                    Help = "Keeps the cloth at its skinned pose without simulating.")
     bool disableClothSimulation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "collideWithEnvironment", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignDisableClothSimulation, disableClothSimulation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "collideWithEnvironment", Edit, Category = "Clothing",
                    Help = "Collides the cloth with nearby static geometry.")
     bool collideWithEnvironment_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceCollisionUpdate", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignCollideWithEnvironment, collideWithEnvironment_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "forceCollisionUpdate", Edit, Category = "Clothing",
                    Help = "Gathers external cloth collision every frame.")
     bool forceCollisionUpdate_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clothVelocityScale", Edit, Category = "Clothing", Min = 0,
-                   Max = 1, Help = "Share of the component velocity the cloth inherits.")
+    ROCKS_SETTER(AssignForceCollisionUpdate, forceCollisionUpdate_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "clothVelocityScale", Edit, Category = "Clothing", Min = 0, Max = 1,
+                   Help = "Share of the component velocity the cloth inherits.")
     float clothVelocityScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "resetAfterTeleport", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignClothVelocityScale, clothVelocityScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "resetAfterTeleport", Edit, Category = "Clothing",
                    Help = "Resets the cloth when a teleport threshold is crossed.")
     bool resetAfterTeleport_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "clothBlendWeight", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignResetAfterTeleport, resetAfterTeleport_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "clothBlendWeight", Edit, Category = "Clothing",
                    Help = "Render blend between simulated (1) and skinned (0) cloth.")
     float clothBlendWeight_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "waitForParallelClothTask", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignClothBlendWeight, clothBlendWeight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "waitForParallelClothTask", Edit, Category = "Clothing",
                    Help = "Waits for the cloth task in PostPhysics so game code sees current "
                           "cloth data.")
     bool waitForParallelClothTask_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clothGeometryScale", Edit, Category = "Clothing", Min = 0,
-                   Max = 10000,
+    ROCKS_SETTER(AssignWaitForParallelClothTask, waitForParallelClothTask_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnClothFieldAssigned", Name = "clothGeometryScale",
+                   Edit, Category = "Clothing", Min = 0, Max = 10000,
                    Help = "Scale applied to the cloth mesh and collision when the "
                           "cloth is created.")
     float clothGeometryScale_ = 1.0f;
+    ROCKS_SETTER(AssignClothGeometryScale, clothGeometryScale_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "teleportDistanceThreshold", Edit, Category = "Clothing",
-        Units = "Centimeters",
+        ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+        Name = "teleportDistanceThreshold", Edit, Category = "Clothing", Units = "Centimeters",
         Help = "Root bone move that counts as a cloth teleport. Zero or less disables it.")
     float teleportDistanceThreshold_ = 300.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "teleportRotationThreshold", Edit, Category = "Clothing",
+    ROCKS_SETTER(AssignTeleportDistanceThreshold, teleportDistanceThreshold_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "teleportRotationThreshold", Edit, Category = "Clothing",
                    Units = "Degrees",
                    Help = "Root bone rotation that counts as a cloth teleport. Zero or less "
                           "disables it.")
     float teleportRotationThreshold_ = 0.0f;
+    ROCKS_SETTER(AssignTeleportRotationThreshold, teleportRotationThreshold_)
 
+    // 편집이 쓴 뒤 아직 맞추지 않은 값이다(38.15절): 시작 값(클립·반복·재생·속도), 시작 위치, 천
+    // 만들기 값.
+    ROCKS_NATIVE() bool startValuesWait_ = false;
+    ROCKS_NATIVE() bool initialPositionWaits_ = false;
+    ROCKS_NATIVE() bool clothRecreateWaits_ = false;
     // 단일 노드 실행 상태(38.10절 — 저장하지 않는다)다.
     ROCKS_NATIVE() SoftObjectRef<AnimationAsset> currentClip_;
     ROCKS_NATIVE() SharedPtr<const AnimationClipShared> loadedClip_;

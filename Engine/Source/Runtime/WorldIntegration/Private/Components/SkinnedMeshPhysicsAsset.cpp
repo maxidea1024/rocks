@@ -49,27 +49,43 @@ Result<void> SkinnedMeshComponent::SetPhysicsAsset(const SoftObjectRef<PhysicsAs
         return valid;
     }
 
-    if (physicsAssetOverride_ == asset && !forceReInit) {
+    if (physicsAssetOverride_ == asset && !forceReInit && !physicsAssetReloadWaits_) {
         return Result<void>::Success();
     }
 
-    if (!(physicsAssetOverride_ == asset)) {
-        if (auto assigned = physicsAssetOverride_.TryAssign(asset); !assigned) {
-            return assigned;
-        }
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
 
-        // 옛 요청을 놓고 사본을 지운 뒤 새 에셋을 요청한다(등록된 동안만 — 메시와 같다).
-        ReleasePhysicsAssetLoad();
-        loadedPhysicsAsset_.Reset();
-        if (IsRegistered()) {
-            RequestPhysicsAssetLoad();
-        }
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignPhysicsAssetOverride(asset);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    if (!(physicsAssetOverride_ == asset)) {
+        // 사본 할당에 실패해 값이 그대로다.
+        return assigned;
+    }
+
+    if (physicsAssetReloadWaits_) {
+        RestartPhysicsAssetLoad();
     }
 
     // UE SetPhysicsAsset: 물리 상태를 다시 만든다(override 로드를 기다리는 동안은 원하지 않는다 —
     // 값이 오면 ApplyLoadedPhysicsAsset이 다시 만든다).
     RecreatePhysicsForAsset();
-    return Result<void>::Success();
+    return assigned;
+}
+
+void SkinnedMeshComponent::RestartPhysicsAssetLoad() noexcept {
+    // 옛 요청을 놓고 사본을 지운 뒤 새 에셋을 요청한다(등록된 동안만 — 메시와 같다).
+    physicsAssetReloadWaits_ = false;
+    ReleasePhysicsAssetLoad();
+    loadedPhysicsAsset_.Reset();
+    if (IsRegistered()) {
+        RequestPhysicsAssetLoad();
+    }
 }
 
 const PhysicsAssetShared* SkinnedMeshComponent::GetPhysicsAsset() const noexcept {

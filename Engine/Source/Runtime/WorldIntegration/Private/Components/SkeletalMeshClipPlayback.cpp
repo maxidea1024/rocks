@@ -210,21 +210,28 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
         return Result<void>::Success();
     }
 
-    if (auto set = SetAnimationToPlay(clip); !set) {
+    // 쓰기 전에 실패하면 아무것도 바꾸지 않는다. 클립을 쓴 뒤의 통지 오류는 나머지를 마치고
+    // 돌려준다.
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    auto set = SetAnimationToPlay(clip);
+    if (!(animationToPlay_ == clip)) {
         return set;
     }
 
-    Change(initialLooping_, looping);
-    Change(initialPlaying_, playing);
-    Change(initialPosition_, position);
-    Change(initialPlayRate_, rate);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
+    StoreOnly(initialPositionWaits_, &SkeletalMeshComponent::AssignInitialPosition, position);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlayRate, rate);
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
         EvaluateSingleNodePose();
     }
 
-    return Result<void>::Success();
+    return set;
 }
 
 void SkeletalMeshComponent::ClampClipTime() noexcept {
