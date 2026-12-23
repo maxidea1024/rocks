@@ -7,6 +7,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/TranslucentShadows.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 

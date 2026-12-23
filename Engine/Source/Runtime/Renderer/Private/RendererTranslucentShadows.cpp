@@ -34,7 +34,7 @@ bool HasTranslucentDraw(const RenderScene& scene, uint32 row) noexcept {
 struct TranslucentShadowCaster {
     const BoxSphereBounds<double>* bounds = nullptr;
     uint32 instanceRow = 0;
-    TerrainDrawItem terrain{.row = NoTerrainRow};
+    TerrainDrawItem terrain{.row = NoTerrainRow, .material = {}};
     uint32 lodBlock = 0;
 
     bool IsTerrain() const noexcept {
