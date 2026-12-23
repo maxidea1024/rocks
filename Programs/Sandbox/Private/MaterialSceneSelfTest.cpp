@@ -4042,6 +4042,8 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     views[MsaaSceneTemporalView] = forward;
     views[MsaaSceneTemporalView].id = render::ViewId{SlotHandle{MsaaSceneTemporalView, 1}};
     views[MsaaSceneTemporalView].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    views[MsaaSceneTemporalView].realtimeUpdate = true;
+    views[MsaaSceneTemporalView].motionBlur = false;
     const render::RenderSceneId sceneId{3, 3, 0};
     double timedNanoseconds[2] = {};
     for (uint64 frame = FirstFrame; frame <= MsaaSceneExportFrame; ++frame) {
@@ -8117,6 +8119,8 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     view.bufferSize = out.size;
     view.post.antiAliasing =
         temporal ? render::AntiAliasingMethod::TemporalAA : render::AntiAliasingMethod::None;
+    view.realtimeUpdate = temporal;
+    view.motionBlur = false;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
     if (mode == LightShaftSceneMode::Unlit) {
@@ -10180,6 +10184,8 @@ void RunIlluminanceMeterScene(graphics::Device& device, Allocator& allocator,
         views[IlluminanceMeterSceneTemporal].renderSize;
     views[IlluminanceMeterSceneTemporal].outputSize = out.size;
     views[IlluminanceMeterSceneTemporal].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    views[IlluminanceMeterSceneTemporal].realtimeUpdate = true;
+    views[IlluminanceMeterSceneTemporal].motionBlur = false;
     views[IlluminanceMeterSceneTemporal].post.temporalUpsampling = true;
     for (uint32 index = 0; index < IlluminanceMeterSceneViewCount; ++index) {
         views[index].id = render::ViewId{SlotHandle{index, 1}};
@@ -20116,6 +20122,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         views[ShadingModelDeferredView].post.antiAliasing =
             out.ssrTemporalView ? render::AntiAliasingMethod::None
                                 : render::AntiAliasingMethod::TemporalAA;
+        views[ShadingModelDeferredView].realtimeUpdate = !out.ssrTemporalView;
+        views[ShadingModelDeferredView].motionBlur = false;
         views[ShadingModelDeferredView].post.screenSpaceReflectionQuality = out.ssrPostQuality;
         // Forward+ SSR 판(34.4절 RS10d2)은 Forward+ view도 TAA다(추적 색이 그 view의 TAA history).
         // AA 없는 변형(RS10d3)은 장면 색 추출을 추적한다.
@@ -20123,6 +20131,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             views[ShadingModelForwardView].post.antiAliasing =
                 out.ssrForwardTemporalAA ? render::AntiAliasingMethod::TemporalAA
                                          : render::AntiAliasingMethod::None;
+            views[ShadingModelForwardView].realtimeUpdate = out.ssrForwardTemporalAA;
+            views[ShadingModelForwardView].motionBlur = false;
         }
     }
 

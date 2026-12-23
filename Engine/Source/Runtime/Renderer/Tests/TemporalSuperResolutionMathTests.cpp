@@ -299,7 +299,72 @@ TEST(TemporalSuperResolution_RotationalClipToPrevClip) {
     CHECK(math::Abs(mapped.w - expected.w) <= 1.0e-6);
 }
 
-// render.tsr.* 기본값은 PostSuperResolutionSettings의 기본값이고, 준 값이 그대로 들어간다.
+// 품질 묶음(54.10절 TS5e): 기본 등급은 3(Epic)이고, 묶음이 정하지 않는 값은
+// PostSuperResolutionSettings의 기본값이다. 직접 준 값이 묶음보다 강하다.
+TEST(RendererSettings_AntiAliasingQualityGroup) {
+    struct Level {
+        bool compact;
+        float percentage;
+        uint32 update;
+        bool flickering;
+        uint32 antiAliasing;
+        bool field;
+        bool resurrection;
+    };
+    // UE BaseScalability.ini [AntiAliasingQuality@0..Cine]이다.
+    const Level levels[render::AntiAliasingQualityLevels] = {
+        {true, 100.0f, 0, false, 0, false, false},
+        {true, 100.0f, 1, false, 1, false, true},
+        {true, 100.0f, 2, true, 1, true, true},
+        {true, 200.0f, 3, true, 2, true, true},
+        {false, 200.0f, 3, true, 2, true, true}};
+    // −1은 등급을 주지 않는다.
+    for (int32 level = -1; level < render::AntiAliasingQualityLevels; ++level) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        if (level >= 0) {
+            const char value[2] = {static_cast<char>('0' + level), '\0'};
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "quality.anti_aliasing", value));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const Level& expected = levels[level < 0 ? render::DefaultAntiAliasingQualityLevel : level];
+        render::PostSuperResolutionSettings wanted;
+        wanted.historyR11G11B10 = expected.compact;
+        wanted.historyScreenPercentage = expected.percentage;
+        wanted.historyUpdateQuality = expected.update;
+        wanted.flickering = expected.flickering;
+        wanted.rejectionAntiAliasingQuality = expected.antiAliasing;
+        wanted.reprojectionField = expected.field;
+        wanted.resurrection = expected.resurrection;
+        render::PostSettings filled;
+        render::FillPostAntiAliasingSettings(filled);
+        CHECK(filled.superResolution == wanted);
+        CHECK(render::IsValidSuperResolutionSettings(filled.superResolution));
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(
+        !context.AddAssignment(config::ConfigLayer::Session, "test", "quality.anti_aliasing", "5"));
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "quality.anti_aliasing", "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.tsr.history.screen_percentage", "150"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::PostSettings filled;
+    render::FillPostAntiAliasingSettings(filled);
+    CHECK(filled.superResolution.historyScreenPercentage == 150.0f);
+    CHECK(filled.superResolution.historyUpdateQuality == 0u);
+}
+
+// 묶음이 정하지 않는 render.tsr.* 값의 기본은 PostSuperResolutionSettings의 기본값이고, 준 값이
+// 그대로 들어간다.
 TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
     const render::PostSuperResolutionSettings defaults;
     {
@@ -310,19 +375,15 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         REQUIRE(context.CompleteStartup());
         render::PostSettings filled;
         filled.superResolution.historySampleCount = 9.0f;
-        filled.superResolution.flickering = false;
-        filled.superResolution.resurrection = true;
-        filled.superResolution.reprojectionField = true;
         filled.superResolution.thinGeometry = true;
         filled.superResolution.thinGeometryMaxRelaxation = 1.0f;
         filled.superResolution.rejectionMode = render::SuperResolutionRejectionMode::Responsive;
         render::FillPostAntiAliasingSettings(filled);
         CHECK(filled.superResolution.historySampleCount == defaults.historySampleCount);
-        CHECK(filled.superResolution.flickering == defaults.flickering);
         CHECK(filled.superResolution.rejectionMode == defaults.rejectionMode);
-        CHECK(filled.superResolution.resurrection == defaults.resurrection);
-        CHECK(filled.superResolution.reprojectionField == defaults.reprojectionField);
-        CHECK(filled.superResolution == defaults);
+        CHECK(filled.superResolution.thinGeometry == defaults.thinGeometry);
+        CHECK(filled.superResolution.thinGeometryMaxRelaxation ==
+              defaults.thinGeometryMaxRelaxation);
         CHECK(render::IsValidSuperResolutionSettings(filled.superResolution));
     }
 

@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md)
 
-상태: 렌더러 개정 674(2026-12-24 — TS1–TS4와 TS5a–TS5d 구현. 빌드·시험 전).
+상태: 렌더러 개정 675(2026-12-24 — TS1–TS5 구현. 빌드·시험 전).
 
 내장 temporal 업스케일러의 상위 방식이다(UE 5.8 Temporal Super Resolution — `r.AntiAliasingMethod` 4). 낮은 해상도의 장면 색을 여러 프레임 모아 출력 해상도로 만든다. 내장 TAA(29.9절)보다 잔상과 깜박임이 적고, 화면 비율 50%에서도 가는 선과 텍스처를 유지한다. 단계 코드 TS1–TS5는 이 장 안에서만 쓴다(TextureStreaming·RocksStrata의 TS 번호와 다르다).
 
@@ -18,3 +18,4 @@
 - [54.7 TS5b — 머티리얼 motion vector offset](54.07-TS5b-MotionVectorOffset.ko.md)
 - [54.8 TS5c — 렌즈 왜곡을 이력 갱신에서](54.08-TS5c-LensDistortion.ko.md)
 - [54.9 TS5d — 가시화](54.09-TS5d-Visualization.ko.md)
+- [54.10 TS5e — 기본 방식과 품질 묶음](54.10-TS5e-Defaults.ko.md)

@@ -1,7 +1,9 @@
 #include "PostSuperResolutionCVars.h"
 
 #include <Config/CVar.h>
+#include <Config/CVarGroup.h>
 #include <RenderData/PostSuperResolutionSettings.h>
+#include <Renderer/RendererSettings.h>
 
 // temporal super resolution 설정이다(Docs/Design/Renderer 54.1절 TS1 — UE r.TSR.*). 범위 밖 대입은
 // 거부한다.
@@ -234,6 +236,48 @@ constinit CVar<int32> VisualizationModeVar =
               "jacobian; 14 field dilated jacobian; 15 thin geometry.")
         .Range(FirstSuperResolutionVisualizationMode, LastSuperResolutionVisualizationMode);
 
+// anti-aliasing 품질 묶음이다(54.10절 TS5e — UE BaseScalability.ini [AntiAliasingQuality@0..Cine]의
+// r.TSR.*). 등급은 Low·Medium·High·Epic·Cine이다.
+constinit cvar::CVarGroup AntiAliasingQualityGroup =
+    cvar::Group("quality.anti_aliasing", DefaultAntiAliasingQualityLevel)
+        .Help("Anti-aliasing scalability: 0 low, 1 medium, 2 high, 3 epic, 4 cinematic (UE "
+              "AntiAliasingQuality)")
+        .Level(0, {{R11G11B10Var, true},
+                   {ScreenPercentageVar, 100.0f},
+                   {UpdateQualityVar, 0},
+                   {FlickeringVar, false},
+                   {RejectionAntiAliasingQualityVar, 0},
+                   {ReprojectionFieldVar, false},
+                   {ResurrectionVar, false}})
+        .Level(1, {{R11G11B10Var, true},
+                   {ScreenPercentageVar, 100.0f},
+                   {UpdateQualityVar, 1},
+                   {FlickeringVar, false},
+                   {RejectionAntiAliasingQualityVar, 1},
+                   {ReprojectionFieldVar, false},
+                   {ResurrectionVar, true}})
+        .Level(2, {{R11G11B10Var, true},
+                   {ScreenPercentageVar, 100.0f},
+                   {UpdateQualityVar, 2},
+                   {FlickeringVar, true},
+                   {RejectionAntiAliasingQualityVar, 1},
+                   {ReprojectionFieldVar, true},
+                   {ResurrectionVar, true}})
+        .Level(3, {{R11G11B10Var, true},
+                   {ScreenPercentageVar, 200.0f},
+                   {UpdateQualityVar, 3},
+                   {FlickeringVar, true},
+                   {RejectionAntiAliasingQualityVar, 2},
+                   {ReprojectionFieldVar, true},
+                   {ResurrectionVar, true}})
+        .Level(4, {{R11G11B10Var, false},
+                   {ScreenPercentageVar, 200.0f},
+                   {UpdateQualityVar, 3},
+                   {FlickeringVar, true},
+                   {RejectionAntiAliasingQualityVar, 2},
+                   {ReprojectionFieldVar, true},
+                   {ResurrectionVar, true}});
+
 } // namespace post_super_resolution_cvars_detail
 
 Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexcept {
@@ -251,7 +295,7 @@ Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexce
         cvars::ThinMaxRelaxationVar, cvars::ThinMinLineContrastVar, cvars::ThinLineFadeRateVar,
         cvars::ThinLineFadeRateInsideVar, cvars::ThinLineWeightVar, cvars::ThinTrimRelaxationVar,
         cvars::ThinErrorMultiplierVar, cvars::ThinAffectFlickeringVar, cvars::ThinTranslucencyVar,
-        cvars::VisualizationModeVar);
+        cvars::VisualizationModeVar, cvars::AntiAliasingQualityGroup);
 }
 
 void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {

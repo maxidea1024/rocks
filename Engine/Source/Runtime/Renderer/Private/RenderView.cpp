@@ -368,6 +368,12 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.lighting =
         desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
     view.postProcessing = view.lighting;
+    // 이어서 갱신하지 않는 view는 표본을 쌓을 프레임이 없다(UE
+    // FSceneView::SetupAntiAliasingMethod).
+    if (!desc.realtimeUpdate && IsTemporalAntiAliasing(view.post.antiAliasing)) {
+        view.post.antiAliasing = AntiAliasingMethod::Fxaa;
+    }
+
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;

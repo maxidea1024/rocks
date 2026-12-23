@@ -285,7 +285,8 @@ struct ViewDesc {
     // DOF 품질·방식(CVar 값 — 호스트가 render::FillViewDepthOfFieldSettings로 채운다)이다.
     ViewDepthOfFieldSettings depthOfFieldSettings;
     // 화면이 매 프레임 이어서 갱신되는가(UE FSceneViewFamily::bRealtimeUpdate — Renderer 51.6.2절
-    // PP3)다. 거짓이면 motion blur를 그리지 않는다. 게임 화면과 realtime viewport가 켠다.
+    // PP3)다. 거짓이면 motion blur를 그리지 않고, 이력을 쌓는 anti-aliasing 대신 FXAA를 쓴다
+    // (54.10절). 게임 화면과 realtime viewport가 켠다.
     bool realtimeUpdate = false;
     // motion blur(UE show flag MotionBlur)다. 끄면 post.motionBlur와 상관없이 그리지 않는다.
     bool motionBlur = true;

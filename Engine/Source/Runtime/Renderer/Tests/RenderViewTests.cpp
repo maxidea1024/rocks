@@ -1196,6 +1196,29 @@ TEST(RenderView_CopiesDepthOfFieldSettings) {
     CHECK(!render::MakeRenderView(desc));
 }
 
+// 이력을 쌓는 방식은 이어서 갱신하는 view만 쓴다(54.10절 TS5e). 공간 방식은 그대로다.
+TEST(RenderView_TemporalAntiAliasingNeedsRealtimeUpdate) {
+    using Method = render::AntiAliasingMethod;
+    CHECK(render::PostSettings{}.antiAliasing == Method::TemporalSuperResolution);
+    struct Row {
+        Method wanted;
+        Method still;
+    };
+    const Row rows[] = {{Method::None, Method::None},
+                        {Method::Fxaa, Method::Fxaa},
+                        {Method::Smaa, Method::Smaa},
+                        {Method::TemporalAA, Method::Fxaa},
+                        {Method::TemporalSuperResolution, Method::Fxaa}};
+    for (const Row& row : rows) {
+        ViewDesc desc = PerspectiveView();
+        desc.post.antiAliasing = row.wanted;
+        desc.realtimeUpdate = true;
+        CHECK(render::MakeRenderView(desc).Value().post.antiAliasing == row.wanted);
+        desc.realtimeUpdate = false;
+        CHECK(render::MakeRenderView(desc).Value().post.antiAliasing == row.still);
+    }
+}
+
 // 시험 10b(42.5a절 RN6a): 보기 모드의 파생값이다. Lit·DetailLighting·LightingOnly·Reflections는
 // lighting·postProcessing 켬이고 post를 바꾸지 않는다. Unlit·Wireframe은 둘 다 끄고 AO·SSR·GI와
 // AA·bloom·sharpen·vignette·dither·자동 노출·물리 카메라 노출을 끈다. 모르는 값은 거부하고 View
@@ -1205,6 +1228,7 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
     desc.post.ambientOcclusionIntensity = 0.5f;
     desc.post.screenSpaceReflectionIntensity = 1.0f;
     desc.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::VoxelConeTracing;
+    desc.realtimeUpdate = true;
     desc.post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
     desc.post.bloomIntensity = 0.675f;
     desc.post.sharpen = 0.5f;

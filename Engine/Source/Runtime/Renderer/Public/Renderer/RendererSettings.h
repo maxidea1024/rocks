@@ -194,6 +194,8 @@
 // - quality.texture(품질 묶음, 등급 0–4, 기본 3): 텍스처 품질 등급이다(UE TextureQuality —
 //   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
 //   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다).
+// - quality.anti_aliasing(품질 묶음, 등급 0–4, 기본 3): super resolution의 이력 크기·형식·갱신
+//   품질·깜박임 판정·재투영 field·이력 되살리기를 정한다(54.10절 TS5e — UE AntiAliasingQuality).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -216,6 +218,11 @@ ROCKS_RENDERER_API Result<void> RegisterRendererSettings(config::ConfigContext& 
 // Low·Medium·High·Epic·Cine).
 inline constexpr int32 TextureQualityLevels = 5;
 inline constexpr int32 DefaultTextureQualityLevel = 3;
+
+// anti-aliasing 품질 묶음(quality.anti_aliasing)의 등급 수와 기본 등급이다(54.10절 — UE
+// AntiAliasingQuality Low·Medium·High·Epic·Cine).
+inline constexpr int32 AntiAliasingQualityLevels = 5;
+inline constexpr int32 DefaultAntiAliasingQualityLevel = 3;
 
 // 설정 render.max_anisotropy 값이다(1–16, 등록 전이면 기본값 4). 게임 lane에서 읽어
 // RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).

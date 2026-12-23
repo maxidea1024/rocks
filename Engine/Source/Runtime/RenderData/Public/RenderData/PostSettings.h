@@ -277,9 +277,9 @@ struct PostSettings {
     float vignetteIntensity = DefaultVignetteIntensity;
     // 렌즈·필름 효과(51.7절 PP4)다. 기본은 모두 꺼져 있다.
     PostLensSettings lens;
-    // anti-aliasing 방식이다(29.9절 RS6d — UE r.AntiAliasingMethod 2. UE 기본 TSR이 없으므로 TAA가
-    // 기본이고 FXAA는 29.8절 공간 방식이다).
-    AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalAA;
+    // anti-aliasing 방식이다(54.10절 TS5e — UE r.AntiAliasingMethod 4). 이력을 쌓는 방식은
+    // ViewDesc::realtimeUpdate인 view만 쓰고, 아닌 view는 FXAA다.
+    AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalSuperResolution;
     // TAA가 MainUpsampling인가(29.9절 RS6d2 — UE r.TemporalAA.Upsampling 1, 화면 비율과 무관하게
     // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
     // 호스트는 CVar render.temporal_aa.upsampling을 준다.
