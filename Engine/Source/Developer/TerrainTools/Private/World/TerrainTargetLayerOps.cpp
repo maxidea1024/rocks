@@ -380,6 +380,30 @@ Result<TerrainTargetLayerRefusal> CheckTerrainTargetLayerName(World& world, Obje
         TargetLayerNameRefusal(list.View(), hole.Value(), name.Value(), current));
 }
 
+Result<TerrainTargetLayerRefusal> CheckTerrainTargetLayerInfo(World& world, ObjectHandle terrain,
+                                                              Name name,
+                                                              const AssetId& layerInfo) noexcept {
+    using CheckResult = Result<TerrainTargetLayerRefusal>;
+    TerrainLayerOpsStack stack;
+    TargetLayerList list(TerrainAllocator());
+    if (auto read = TargetLayerRead(world, terrain, stack, list); !read) {
+        return CheckResult::Failure(read.Error());
+    }
+
+    auto hole = TargetLayerHoleName(world);
+    if (!hole) {
+        return CheckResult::Failure(hole.Error());
+    }
+
+    if (TargetLayerFind(list.View(), name) == nullptr) {
+        return CheckResult::Failure(ErrorCode::NotFound);
+    }
+
+    return CheckResult::Success(name == hole.Value()
+                                    ? TerrainTargetLayerRefusal::ReservedName
+                                    : TargetLayerInfoRefusal(list.View(), layerInfo, name));
+}
+
 Result<Name> MakeTerrainTargetLayerName(World& world, ObjectHandle terrain) noexcept {
     TerrainLayerOpsStack stack;
     TargetLayerList list(TerrainAllocator());

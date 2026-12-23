@@ -94,11 +94,11 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
 
     World& world = *levels->GetWorld();
     editor::WorldDocument& level = *levels->Document();
-    const AssetIndex* index = services.assets != nullptr && services.assets->IsOpen()
-                                  ? &services.assets->Service().Index()
-                                  : nullptr;
+    AssetService* assets = services.assets != nullptr && services.assets->IsOpen()
+                               ? &services.assets->Service()
+                               : nullptr;
     auto preferences = UniquePtr<TerrainToolPreferences>::TryMake(
-        allocator_, services.settings, platform::PhysicalFileSystem(), index, world.Objects());
+        allocator_, services.settings, platform::PhysicalFileSystem(), assets, world.Objects());
     if (!preferences) {
         return Result<void>::Failure(preferences.Error());
     }
@@ -563,7 +563,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .applyWithoutMovingPaint = value.applyWithoutMovingPaint};
 }
 
-TerrainEditBlock TerrainEditMode::Block() const noexcept {
+TerrainEditBlock TerrainEditMode::ModeBlock() const noexcept {
     switch (modes_.Block()) {
     case editor::EditorModeBlock::NoLevel:
         return TerrainEditBlock::NoLevel;
@@ -571,6 +571,14 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return TerrainEditBlock::Tryout;
     case editor::EditorModeBlock::None:
         break;
+    }
+
+    return TerrainEditBlock::None;
+}
+
+TerrainEditBlock TerrainEditMode::Block() const noexcept {
+    if (const TerrainEditBlock mode = ModeBlock(); mode != TerrainEditBlock::None) {
+        return mode;
     }
 
     if (kind_ == TerrainToolKind::New) {

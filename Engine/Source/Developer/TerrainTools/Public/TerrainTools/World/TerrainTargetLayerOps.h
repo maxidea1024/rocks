@@ -49,6 +49,12 @@ ROCKS_TERRAINTOOLS_API Result<TerrainTargetLayerRefusal>
 CheckTerrainTargetLayerName(World& world, ObjectHandle terrain, StringView text,
                             Name current) noexcept;
 
+// layerInfo를 name의 layer info로 쓸 수 있는지다(null은 늘 된다). SetTerrainTargetLayerInfo가
+// 거부하는 까닭과 같다. 오류: 목록에 없는 이름은 NotFound, 할당 실패.
+ROCKS_TERRAINTOOLS_API Result<TerrainTargetLayerRefusal>
+CheckTerrainTargetLayerInfo(World& world, ObjectHandle terrain, Name name,
+                            const AssetId& layerInfo) noexcept;
+
 // 새 칠 layer의 기본 이름이다. `Layer_<수>`이고 수는 목록의 개수부터 안 쓰는 첫 수다(UE
 // GenerateUniqueTargetLayerName). 오류: 이름 pool이 없으면 NotFound, 할당 실패.
 ROCKS_TERRAINTOOLS_API Result<Name> MakeTerrainTargetLayerName(World& world,

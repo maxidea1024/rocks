@@ -21,8 +21,9 @@ class EditorAssetSession;
 
 // 편집기의 layer info 에셋을 만들고 찾는다(Docs/Design/Terrain 8.10.4절 — UE
 // UE::Landscape::CreateTargetLayerInfo, FindOrCreateTargetLayerInfo). 에셋을 만든 일은 에셋 기록에
-// 남고 레벨의 Transaction에는 들지 않는다. 이름은 에셋 태그(TerrainLayerInfoNameTag)로 보므로
-// 찾을 때 에셋을 열지 않는다. 이름의 비교는 ASCII 대소문자를 가리지 않는다.
+// 남고 레벨의 Transaction에는 들지 않는다. 이름은 에셋 태그(TerrainLayerInfoNameTag)로 본다.
+// 태그가 없는 에셋만 열어서 읽는다(태그가 생기기 전에 저장한 것, 이름이 없는 것). 이름의 비교는
+// ASCII 대소문자를 가리지 않는다.
 //
 // 사용 예:
 //   const TerrainLayerInfoAssets assets(session, preferences.ProjectSettings());
@@ -51,11 +52,16 @@ public:
     // 세지 않는다. 없으면 null이다. 오류: folder가 폴더 경로가 아니면 InvalidArgument, 할당 실패.
     Result<AssetId> Find(StringView layerName, StringView folder) const noexcept;
 
+    // asset이 프로젝트에 있는지다. 지운 에셋을 가리키는 layer는 layer info가 없는 것으로 본다(UE).
+    bool Exists(const AssetId& asset) const noexcept;
+
     // asset이 layerName의 layer info인지다. 오류: 색인에 없으면 NotFound, layer info가 아니면
-    // InvalidArgument.
+    // InvalidArgument, 태그 없는 에셋을 열거나 읽지 못한 오류.
     Result<bool> IsNamed(const AssetId& asset, StringView layerName) const noexcept;
 
 private:
+    // 열어서 읽은 이름이 layerName인지다. 태그가 없을 때 쓴다.
+    Result<bool> ReadIsNamed(const AssetId& asset, StringView layerName) const noexcept;
     // 새 에셋을 만들 첫 빈 경로다.
     Result<void> FindFreePath(StringView layerName, StringView folder, String& out) const noexcept;
     // 사본의 원본으로 쓸 수 있는 프로젝트 설정의 경로다. 없으면 비어 있다.

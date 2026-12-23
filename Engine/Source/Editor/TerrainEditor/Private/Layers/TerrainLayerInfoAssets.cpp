@@ -9,6 +9,7 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -37,15 +38,24 @@ bool LayerInfoIs(const AssetIndexEntry& entry) noexcept {
     return entry.type == GeneratedType<TerrainLayerInfo>::Id();
 }
 
-bool LayerInfoHasName(const AssetIndexEntry& entry, StringView layerName) noexcept {
+// 태그의 이름이다. 태그가 없으면 비어 있다(빈 이름은 태그로 남지 않는다).
+StringView LayerInfoTagName(const AssetIndexEntry& entry) noexcept {
     for (const PackageTag& tag : entry.tags) {
         if (tag.key.View() == TerrainLayerInfoNameTag) {
-            return EqualsIgnoringAsciiCase(tag.value.View(), layerName);
+            return tag.value.View();
         }
     }
 
-    return false;
+    return {};
 }
+
+// 이름을 찾을 layer info 하나다. 에셋을 여는 동안 색인의 항목을 빌리지 않는다.
+struct LayerInfoCandidate {
+    AssetId id{};
+    usize folderBytes = 0;
+    // 태그의 이름이 맞다. 거짓이면 열어 봐야 안다.
+    bool isNamed = false;
+};
 
 // path에서 마지막 이름을 뺀 길이다.
 usize LayerInfoFolderBytes(StringView path) noexcept {
@@ -95,7 +105,7 @@ StringView TerrainLayerInfoAssets::DefaultSource() const noexcept {
     }
 
     auto parsed = ParseLogicalPath(TerrainAllocator(), source);
-    auto entry = parsed ? session_.Service().Index().FindByPath(parsed.Value())
+    auto entry = parsed ? session_.Service().FindEntry(parsed.Value())
                         : Result<const AssetIndexEntry*>::Failure(parsed.Error());
     if (entry && LayerInfoIs(*entry.Value())) {
         return source;
@@ -181,20 +191,56 @@ Result<AssetId> TerrainLayerInfoAssets::Find(StringView layerName,
         return Found::Failure(listed.Error());
     }
 
-    const AssetIndexEntry* nearest = nullptr;
+    Array<LayerInfoCandidate> candidates(TerrainAllocator());
     for (const AssetIndexEntry* entry : entries) {
-        if (entry->duplicateId || entry->id == EngineTerrainHoleLayerId || !LayerInfoIs(*entry) ||
-            !LayerInfoHasName(*entry, layerName)) {
+        if (entry->duplicateId || entry->id == EngineTerrainHoleLayerId || !LayerInfoIs(*entry)) {
             continue;
         }
 
-        if (nearest == nullptr ||
-            LayerInfoFolderBytes(entry->path.View()) < LayerInfoFolderBytes(nearest->path.View())) {
-            nearest = entry;
+        const StringView name = LayerInfoTagName(*entry);
+        const bool isNamed = EqualsIgnoringAsciiCase(name, layerName);
+        if (!isNamed && !name.IsEmpty()) {
+            continue;
+        }
+
+        if (auto kept =
+                candidates.TryPushBack({.id = entry->id,
+                                        .folderBytes = LayerInfoFolderBytes(entry->path.View()),
+                                        .isNamed = isNamed});
+            !kept) {
+            return Found::Failure(kept.Error());
         }
     }
 
+    const LayerInfoCandidate* nearest = nullptr;
+    for (const LayerInfoCandidate& candidate : candidates) {
+        if (nearest != nullptr && candidate.folderBytes >= nearest->folderBytes) {
+            continue;
+        }
+
+        if (!candidate.isNamed) {
+            // 읽지 못하는 에셋 하나가 나머지를 찾는 것을 막지 않는다.
+            auto isNamed = ReadIsNamed(candidate.id, layerName);
+            if (!isNamed) {
+                Log::Warning(LogTerrainEditor,
+                             "The layer name of layer info {Asset} could not be read: {Error}",
+                             candidate.id, ErrorCodeName(isNamed.Error()));
+            }
+
+            if (!isNamed || !isNamed.Value()) {
+                continue;
+            }
+        }
+
+        nearest = &candidate;
+    }
+
     return Found::Success(nearest != nullptr ? nearest->id : AssetId{});
+}
+
+bool TerrainLayerInfoAssets::Exists(const AssetId& asset) const noexcept {
+    auto entry = session_.Service().Index().FindById(asset);
+    return entry || entry.Error() != ErrorCode::NotFound;
 }
 
 Result<bool> TerrainLayerInfoAssets::IsNamed(const AssetId& asset,
@@ -204,9 +250,46 @@ Result<bool> TerrainLayerInfoAssets::IsNamed(const AssetId& asset,
         return Result<bool>::Failure(entry.Error());
     }
 
-    return LayerInfoIs(*entry.Value())
-               ? Result<bool>::Success(LayerInfoHasName(*entry.Value(), layerName))
-               : Result<bool>::Failure(ErrorCode::InvalidArgument);
+    if (!LayerInfoIs(*entry.Value())) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView name = LayerInfoTagName(*entry.Value());
+    return name.IsEmpty() ? ReadIsNamed(asset, layerName)
+                          : Result<bool>::Success(EqualsIgnoringAsciiCase(name, layerName));
+}
+
+Result<bool> TerrainLayerInfoAssets::ReadIsNamed(const AssetId& asset,
+                                                 StringView layerName) const noexcept {
+    using Read = Result<bool>;
+    EditorPackageSet& packages = session_.Packages();
+    ObjectRegistry& registry = packages.Registry();
+    NamePool* names = registry.Names();
+    auto package = packages.Open(asset);
+    if (!package || names == nullptr) {
+        return Read::Failure(package ? ErrorCode::NotReady : package.Error());
+    }
+
+    // 대표 에셋은 이름이 빈 자식이다.
+    auto object = registry.FindChild(packages.Access(), package.Value(), StringView());
+    if (!object) {
+        return Read::Failure(object.Error());
+    }
+
+    auto borrowed = registry.Resolve<TerrainLayerInfo>(packages.Access(), object.Value());
+    auto layer =
+        borrowed ? borrowed.Value().Get() : Result<TerrainLayerInfo*>::Failure(borrowed.Error());
+    if (!layer) {
+        return Read::Failure(layer.Error());
+    }
+
+    if (layer.Value()->layerName.IsNone()) {
+        return Read::Success(false);
+    }
+
+    auto lease = names->Acquire(layer.Value()->layerName);
+    return lease ? Read::Success(EqualsIgnoringAsciiCase(lease.Value().View(), layerName))
+                 : Read::Failure(lease.Error());
 }
 
 } // namespace rocks

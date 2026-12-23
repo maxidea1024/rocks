@@ -8,6 +8,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
 #include <Material/Material.generated.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
@@ -281,7 +283,17 @@ TEST(TerrainPaintLayers_CreateCopiesDefault) {
     REQUIRE(scene.WithInfo(
         OpsRock, [](TerrainLayerInfo& info) noexcept { CHECK(info.layerName.IsNone()); }));
 
+    // 기본 에셋의 이름을 바꿔도 설정의 옛 경로로 찾는다.
     const uint32 warnings = scene.tools.setup.EditorWarnings();
+    editor::AssetOperationReport report(env.allocator);
+    REQUIRE(scene.Session().Rename(ServiceRockPath, "Boulder", report));
+    auto renamed = assets.Create("Fern", LayersOtherFolder);
+    REQUIRE(renamed);
+    REQUIRE(scene.WithInfo(renamed.Value(), [](TerrainLayerInfo& info) noexcept {
+        CHECK(info.hardness == ServiceLayerHardness);
+    }));
+    CHECK(scene.tools.setup.EditorWarnings() == warnings);
+
     const StringView unusable[] = {"/Game/Layers/Missing", MainLevelPath, "not a path"};
     for (const StringView path : unusable) {
         REQUIRE(settings.defaultLayerInfoObject.TryAssign(path));
@@ -325,6 +337,8 @@ TEST(TerrainPaintLayers_AddRenameRemove) {
     }
 
     CHECK(layers.NameProblem("CLIFF", scene.Layer("Cliff")).IsEmpty());
+    // 대소문자만 바꾸면 같은 이름이다. 바뀐 것이 없고 알릴 것도 없다.
+    CHECK(!layers.Rename(scene.Layer("Cliff"), "CLIFF") && !layers.Notice());
     CHECK(!layers.Rename(scene.Layer("Missing"), "Any") && layers.Notice());
     CHECK(scene.Level().UndoCount() == undo + 3);
 
@@ -393,10 +407,79 @@ TEST(TerrainPaintLayers_FillClearAndBlock) {
     CHECK(!layers.Clear(scene.Layer("Missing")) && scene.HasNotice(ui::NoticeKind::Error));
 
     scene.block = EditorModeBlock::Tryout;
-    CHECK(!layers.Add() && !layers.Clear(rock) && !layers.Remove(rock));
+    CHECK(!layers.Add() && scene.HasNotice(ui::NoticeKind::Warning));
+    CHECK(!layers.Clear(rock) && !layers.Remove(rock));
     CHECK(layers.CreateLayerInfo(scene.Layer("Bare")).IsNull());
     CHECK(scene.Info().LayerCount() == 3 && scene.Level().UndoCount() == undo + 1);
     CHECK(scene.PathOf(scene.InfoOf("Bare")).IsEmpty());
+
+    // 다른 편집이 열려 있으면 에셋도 만들지 않는다.
+    scene.block = EditorModeBlock::None;
+    {
+        editor::TransactionScope other(scene.tools.setup.History(), "Other");
+        REQUIRE(other.IsOpen());
+        CHECK(layers.CreateLayerInfo(scene.Layer("Bare")).IsNull());
+        CHECK(scene.HasNotice(ui::NoticeKind::Warning));
+        CHECK(!layers.AutoFill({.createsMissing = true}));
+    }
+
+    auto made = TerrainLayerInfoAssets(scene.Session(), nullptr).Find("Bare", "/Game");
+    REQUIRE(made);
+    CHECK(made.Value().IsNull());
+}
+
+// 태그가 없는 옛 layer info도 이름으로 찾고 고른다.
+TEST(TerrainPaintLayers_InfoWithoutTag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    TerrainPaintLayerEditing& layers = scene.Layers();
+    const TerrainLayerInfoAssets assets(scene.Session(), nullptr);
+    // 저장하지 않고 이름만 적으면 색인에는 태그가 없다.
+    REQUIRE(scene.WithInfo(
+        OpsRock, [&](TerrainLayerInfo& info) noexcept { info.layerName = scene.Layer("Bare"); }));
+    auto named = assets.IsNamed(OpsRock, "bare");
+    auto other = assets.IsNamed(OpsRock, "Rock");
+    auto unnamed = assets.IsNamed(OpsGrass, "Grass");
+    REQUIRE(named && other && unnamed);
+    CHECK(named.Value() && !other.Value() && !unnamed.Value());
+    auto found = assets.Find("Bare", "/Game");
+    REQUIRE(found);
+    CHECK(found.Value() == OpsRock);
+
+    // 바위가 쓰는 것이라 넣지는 못한다. 까닭은 이름이 아니다.
+    CHECK(!layers.Assign(scene.Layer("Bare"), OpsRock) && scene.HasNotice(ui::NoticeKind::Warning));
+    CHECK(layers.Assign(scene.Layer("Rock"), AssetId{}));
+    CHECK(layers.Assign(scene.Layer("Bare"), OpsRock) && scene.InfoOf("Bare") == OpsRock);
+}
+
+// 지워진 layer info를 가리키는 layer는 빈 것으로 본다. 새로 만들면 칠이 이어진다.
+TEST(TerrainPaintLayers_RepairDeletedInfo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    TerrainPaintLayerEditing& layers = scene.Layers();
+    const Name bare = scene.Layer("Bare");
+    const AssetId first = layers.CreateLayerInfo(bare);
+    REQUIRE(!first.IsNull());
+    REQUIRE(layers.Fill(bare));
+    CHECK(scene.Weight(first) == 255);
+
+    editor::AssetOperationReport report(env.allocator);
+    REQUIRE(scene.Session().Delete(LayersBareInfoPath, editor::AssetDeleteMode::Force, report));
+    CHECK(!TerrainLayerInfoAssets(scene.Session(), nullptr).Exists(first));
+    const AssetId second = layers.CreateLayerInfo(bare);
+    REQUIRE(!second.IsNull());
+    CHECK(second != first && scene.InfoOf("Bare") == second && scene.Weight(second) == 255);
+
+    REQUIRE(scene.Session().Delete(scene.PathOf(second), editor::AssetDeleteMode::Force, report));
+    CHECK(layers.AutoFill({.createsMissing = true}) && !layers.Notice());
+    const AssetId third = scene.InfoOf("Bare");
+    CHECK(third != second && !scene.PathOf(third).IsEmpty() && scene.Weight(third) == 255);
+    // 다 채워졌다.
+    CHECK(!layers.AutoFill({}) && scene.HasNotice(ui::NoticeKind::Info));
 }
 
 // 자동으로 채우기는 폴더에서 찾은 것을 넣고, 고르면 없는 것을 만든다. undo는 하나다.

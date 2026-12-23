@@ -21,7 +21,7 @@
 
 namespace rocks {
 
-class AssetIndex;
+class AssetService;
 class ObjectRegistry;
 struct TerrainPaintRules;
 struct TerrainSettings;
@@ -72,15 +72,15 @@ public:
         friend bool operator==(const Values&, const Values&) noexcept = default;
     };
 
-    // config와 index는 null일 수 있다. objects는 struct 값을 글자로 쓸 때 타입을 찾는
+    // config와 assets는 null일 수 있다. objects는 struct 값을 글자로 쓸 때 타입을 찾는
     // Registry다(TerrainTools 타입이 등록돼 있다). 넷 다 이 객체보다 오래 산다.
     TerrainToolPreferences(config::ConfigContext* config, platform::FileSystem& files,
-                           const AssetIndex* index, ObjectRegistry& objects) noexcept;
+                           AssetService* assets, ObjectRegistry& objects) noexcept;
 
     // 저장된 값이다. 머티리얼 경로가 비었으면 프로젝트 설정 defaultTerrainMaterial이고, 붓 텍스처
-    // 경로가 비었으면 엔진의 기본 텍스처다. 색인에 없는 경로는 Warning을 남기고 비운다. 수는 범위로
-    // 자른다. Sculpt 값, Paint 값, 붓 그림 값에 유한하지 않은 수가 있으면 Warning을 남기고 그
-    // 묶음을 모두 기본값으로 한다.
+    // 경로가 비었으면 엔진의 기본 텍스처다. 찾지 못한 경로는 Warning을 남기고 비운다(옮긴 에셋의 옛
+    // 경로는 찾는다). 수는 범위로 자른다. Sculpt 값, Paint 값, 붓 그림 값에 유한하지 않은 수가
+    // 있으면 Warning을 남기고 그 묶음을 모두 기본값으로 한다.
     Values Load() noexcept;
 
     // Load가 읽은 layer info 폴더 설정이다. Save가 바꾼 값을 따른다.
@@ -116,7 +116,7 @@ public:
     const TerrainSettings* ProjectSettings() const noexcept;
 
 private:
-    // path의 에셋이다. what은 못 찾았을 때 로그에 적을 이름이다.
+    // path의 에셋이다. 옮긴 에셋의 옛 경로도 찾는다. what은 못 찾았을 때 로그에 적을 이름이다.
     AssetId FindAsset(StringView path, StringView what) const noexcept;
     // asset의 패키지 경로다. null이면 비어 있다. 색인에 없으면 Warning을 남기고 비운다. what은
     // 로그에 적을 이름이다. 오류: 색인을 읽지 못한 그 밖의 오류.
@@ -127,7 +127,7 @@ private:
 
     config::ConfigContext* config_;
     platform::FileSystem& files_;
-    const AssetIndex* index_;
+    AssetService* assets_;
     ObjectRegistry& objects_;
     Values loaded_;
     TerrainLayerInfoFolder folder_;

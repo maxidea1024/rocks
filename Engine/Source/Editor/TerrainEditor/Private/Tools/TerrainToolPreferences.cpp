@@ -7,6 +7,7 @@
 #include "TerrainToolPreferences.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
@@ -108,9 +109,9 @@ Struct ToolPreferencesCheck(const Struct& value, StringView what) noexcept {
 } // namespace
 
 TerrainToolPreferences::TerrainToolPreferences(config::ConfigContext* config,
-                                               platform::FileSystem& files, const AssetIndex* index,
+                                               platform::FileSystem& files, AssetService* assets,
                                                ObjectRegistry& objects) noexcept
-    : config_(config), files_(files), index_(index), objects_(objects),
+    : config_(config), files_(files), assets_(assets), objects_(objects),
       folder_(TerrainAllocator()) {
 }
 
@@ -310,11 +311,11 @@ TerrainPaintRules TerrainToolPreferences::PaintRules() const noexcept {
 
 Result<StringView> TerrainToolPreferences::PathOf(const AssetId& asset,
                                                   StringView what) const noexcept {
-    if (asset.IsNull() || index_ == nullptr) {
+    if (asset.IsNull() || assets_ == nullptr) {
         return Result<StringView>::Success(StringView());
     }
 
-    auto entry = index_->FindById(asset);
+    auto entry = assets_->Index().FindById(asset);
     if (entry) {
         return Result<StringView>::Success(entry.Value()->path.View());
     }
@@ -331,13 +332,13 @@ Result<StringView> TerrainToolPreferences::PathOf(const AssetId& asset,
 }
 
 AssetId TerrainToolPreferences::FindAsset(StringView path, StringView what) const noexcept {
-    if (path.IsEmpty() || index_ == nullptr) {
+    if (path.IsEmpty() || assets_ == nullptr) {
         return AssetId{};
     }
 
     auto parsed = ParseLogicalPath(TerrainAllocator(), path);
     if (parsed) {
-        if (auto entry = index_->FindByPath(parsed.Value())) {
+        if (auto entry = assets_->FindEntry(parsed.Value())) {
             return entry.Value()->id;
         }
     }

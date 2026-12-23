@@ -111,6 +111,11 @@ constexpr TextLiteral LayerNoMaterials =
 constexpr TextLiteral LayerAutoFillNothing =
     Loc("TerrainEditor.Layers.AutoFillNothing",
         "{Folder} has no other layer info assets for these target layers.");
+constexpr TextLiteral LayerAutoFillAssigned = Loc(
+    "TerrainEditor.Layers.AutoFillAssigned", "Every target layer already has a layer info asset.");
+constexpr TextLiteral LayerBusy =
+    Loc("TerrainEditor.Layers.Busy",
+        "Another edit is still in progress. Finish it before changing the target layers.");
 constexpr TextLiteral LayerAutoFillPartial =
     Loc("TerrainEditor.Layers.AutoFillPartial",
         "Some target layers could not be filled. The Output Log has the details.");
@@ -447,6 +452,14 @@ Text TerrainNoMaterialLayersText() noexcept {
 
 Text TerrainAutoFillNothingText(StringView folder) noexcept {
     return LayerAutoFillNothing.Format({{"Folder", Text::FromValue(folder)}});
+}
+
+Text TerrainAutoFillAssignedText() noexcept {
+    return Text(LayerAutoFillAssigned);
+}
+
+Text TerrainLayerBusyText() noexcept {
+    return Text(LayerBusy);
 }
 
 Text TerrainAutoFillPartialText() noexcept {

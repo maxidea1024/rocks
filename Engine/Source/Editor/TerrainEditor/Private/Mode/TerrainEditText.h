@@ -64,6 +64,10 @@ Text TerrainLayerInfoMismatchText() noexcept;
 Text TerrainNoMaterialLayersText() noexcept;
 // 자동으로 채울 layer info가 folder에 없다.
 Text TerrainAutoFillNothingText(StringView folder) noexcept;
+// 자동으로 채울 layer가 없다. 모두 layer info가 있다.
+Text TerrainAutoFillAssignedText() noexcept;
+// 다른 편집이 끝나지 않아 칠 layer 목록을 바꿀 수 없다.
+Text TerrainLayerBusyText() noexcept;
 // 자동으로 채우다가 일부 layer를 채우지 못했다.
 Text TerrainAutoFillPartialText() noexcept;
 

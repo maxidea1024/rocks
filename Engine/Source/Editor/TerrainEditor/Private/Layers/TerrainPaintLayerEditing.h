@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Mode/TerrainEditBlock.h"
 #include "../Mode/TerrainEditNotice.h"
 #include "../Tools/TerrainToolTransaction.h"
 #include "TerrainAutoFillOptions.h"
@@ -45,8 +46,8 @@ class EditorLevelSession;
 // - 이름(layer)은 대상 지형의 목록에 있는 World의 이름이다. 목록에 없으면 실패다.
 //
 // 사용 예:
-//   if (TerrainPaintLayerEditing* layers = mode.PaintLayers(); layers->Add()) {
-//       layers->CreateLayerInfo(mode.PaintLayer());
+//   if (TerrainPaintLayerEditing& layers = mode.PaintLayers(); layers.Add()) {
+//       layers.CreateLayerInfo(mode.PaintLayer());
 //   }
 //
 // 수명: 빌린 것이 모두 더 오래 산다. 게임 스레드 전용이다.
@@ -54,8 +55,9 @@ class TerrainPaintLayerEditing final {
 public:
     // 명령을 시작하고 끝내는 쪽(편집 모드)이다.
     struct Calls {
-        // 하던 누름을 끝낸다. 지금 편집할 수 없으면 거짓이고 명령은 아무 일도 하지 않는다.
-        Delegate<bool()> begin;
+        // 하던 누름을 끝낸다. 결과는 지금 편집할 수 없는 까닭이다. None이 아니면 명령은 그 까닭을
+        // 알리고 아무 일도 하지 않는다.
+        Delegate<TerrainEditBlock()> begin;
         // 명령이 끝났다. 화면을 다시 그린다.
         Delegate<void()> end;
     };
@@ -76,8 +78,8 @@ public:
     // AddFromMaterials가 더할 이름을 out에 담는다(앞 내용은 지운다). 읽지 못한 머티리얼은 Warning을
     // 남기고 건너뛴다. 머티리얼 패키지를 연다. 오류: 할당 실패.
     Result<void> CollectMaterialNames(Array<Name>& out) const noexcept;
-    // 폴더에서 찾은 layer info를 넣는다. 에셋을 모두 찾고 만든 뒤에 목록을 바꾼다. 한 layer가
-    // 거부되어도 나머지는 채운다.
+    // 폴더에서 찾은 layer info를 넣는다. 지워진 에셋을 가리키는 layer는 빈 것으로 본다. 에셋을 모두
+    // 찾고 만든 뒤에 목록을 바꾼다. 한 layer가 거부되어도 나머지는 채운다.
     bool AutoFill(const TerrainAutoFillOptions& options) noexcept;
     // 이름을 바꾸고 layer info를 떼어 낸다(대소문자만 바꾸면 떼지 않는다). 칠할 layer였으면 새
     // 이름을 따른다.
@@ -87,7 +89,8 @@ public:
     bool Clear(Name layer) noexcept;
     // layer info를 바꾼다. 에셋 안의 이름이 layer와 다르면 거부한다. null이면 떼고 그 칠을 지운다.
     bool Assign(Name layer, const AssetId& layerInfo) noexcept;
-    // layer info가 없는 layer에 새 에셋을 만들어 넣는다. 결과는 만든 에셋이고, 하지 못했으면
+    // layer info가 없거나 그 에셋이 지워진 layer에 새 에셋을 만들어 넣는다. 지워진 것으로 칠한 값은
+    // 새 에셋으로 옮긴다. 결과는 만든 에셋이고, 하지 못했으면
     // null이다.
     AssetId CreateLayerInfo(Name layer) noexcept;
     // 목록에서 빼고 모든 edit layer에서 그 칠을 지운다. 묻지 않는다.
@@ -128,6 +131,9 @@ private:
     ObjectHandle Owner() const noexcept;
     // 목록의 layer다. 구멍 layer와 없는 이름은 null이다.
     const TerrainInfoLayer* Find(Name layer) const noexcept;
+    // layer에 새 layer info를 만들어도 되는지다. 오류: 목록에 없으면 NotFound, 이미 있으면
+    // AlreadyExists. 에셋 세션이 열려 있어야 한다.
+    Result<void> CheckNoInfo(Name layer) const noexcept;
     // World 이름의 글자를 out에 담는다.
     Result<void> ReadName(Name name, String& out) const noexcept;
     // 지형과 component가 쓰는 머티리얼을 겹치지 않게 담는다.

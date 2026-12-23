@@ -427,6 +427,21 @@ TEST(Terrain_TargetLayerInfoNullAndRefusals) {
         ErrorCode::NotFound));
     CHECK(scene.HasPlane(LeftKey, OpsRock));
 
+    // 묻기만 하는 쪽도 같은 까닭이다. 로그는 남기지 않는다.
+    const auto refusal = [&](Name name, const AssetId& layerInfo) noexcept {
+        auto checked = CheckTerrainTargetLayerInfo(world, scene.owner, name, layerInfo);
+        CHECK(checked);
+        return checked ? checked.Value() : TerrainTargetLayerRefusal::EmptyName;
+    };
+    CHECK(refusal(rock, OpsGrass) == TerrainTargetLayerRefusal::LayerInfoInUse);
+    CHECK(refusal(rock, EngineTerrainHoleLayerId) == TerrainTargetLayerRefusal::ReservedLayerInfo);
+    CHECK(refusal(rock, OpsRock) == TerrainTargetLayerRefusal::None);
+    CHECK(refusal(rock, NewInfo) == TerrainTargetLayerRefusal::None);
+    CHECK(refusal(rock, AssetId{}) == TerrainTargetLayerRefusal::None);
+    CHECK(CheckTerrainTargetLayerInfo(world, scene.owner, scene.fixture.Intern("None1"), NewInfo)
+              .Error() == ErrorCode::NotFound);
+    CHECK(scene.logs.Warnings() == warnings + 2);
+
     REQUIRE(SetTerrainTargetLayerInfo(world, scene.owner, rock, AssetId{}, sink));
     const TerrainCreateTargetLayer empty[] = {{grass, OpsGrass}, {rock, AssetId{}}};
     CHECK(ListIs(scene, empty));

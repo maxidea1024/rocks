@@ -19,6 +19,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
@@ -71,6 +72,13 @@ Result<void> LayerAddMaterials(Array<AssetId>& out, const SoftObjectRef<Material
     }
 
     return added;
+}
+
+// 겹치거나 엔진이 쓰는 layer info라 넣지 못한 layer를 알린다.
+void LayerWarnSkipped(StringView layer, const AssetId& layerInfo) noexcept {
+    Log::Warning(LogTerrainEditor,
+                 "Auto-fill skipped target layer {Layer}: layer info {Asset} cannot be used for it",
+                 layer, layerInfo);
 }
 
 Result<void> LayerDone(const Result<bool>& changed) noexcept {
@@ -159,11 +167,13 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
     }
 
     // 에셋을 만드는 동안 색인을 빌리지 않도록 먼저 모은다.
+    const TerrainLayerInfoAssets assets(*assets_, preferences_.ProjectSettings());
     Array<LayerInfoChange> layers(TerrainAllocator());
     const TerrainInfo& info = *target_.Info();
     for (usize index = 0; index < info.LayerCount(); ++index) {
         const TerrainInfoLayer& layer = info.LayerAt(index);
-        const bool isTaken = !options.includesAssigned && !layer.layerInfo.IsNull();
+        const bool isTaken = !options.includesAssigned && !layer.layerInfo.IsNull() &&
+                             assets.Exists(layer.layerInfo);
         if (isTaken || Find(layer.layerName) == nullptr) {
             continue;
         }
@@ -175,7 +185,6 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
         }
     }
 
-    const TerrainLayerInfoAssets assets(*assets_, preferences_.ProjectSettings());
     Array<LayerInfoChange> changes(TerrainAllocator());
     bool hasFailed = false;
     for (const LayerInfoChange& layer : layers) {
@@ -199,17 +208,30 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
     bool changed = false;
     if (!changes.IsEmpty()) {
         const auto edit = [&](TerrainChangeSink& sink) noexcept -> Result<void> {
+            World& world = target_.GetWorld();
             for (const LayerInfoChange& change : changes) {
-                auto assigned = SetTerrainTargetLayerInfo(target_.GetWorld(), Owner(), change.layer,
-                                                          change.layerInfo, sink);
-                if (assigned) {
-                    changed = changed || assigned.Value();
-                } else if (assigned.Error() == ErrorCode::InvalidArgument) {
-                    // 거부는 아무것도 바꾸지 않고 까닭을 로그에 남긴다.
+                // 앞의 layer가 바뀌면 달라지므로 넣기 바로 전에 본다.
+                auto refusal =
+                    CheckTerrainTargetLayerInfo(world, Owner(), change.layer, change.layerInfo);
+                if (!refusal) {
+                    return Result<void>::Failure(refusal.Error());
+                }
+
+                if (refusal.Value() != TerrainTargetLayerRefusal::None) {
+                    String name(TerrainAllocator());
+                    (void)ReadName(change.layer, name);
+                    LayerWarnSkipped(name.View(), change.layerInfo);
                     hasFailed = true;
-                } else {
+                    continue;
+                }
+
+                auto assigned =
+                    SetTerrainTargetLayerInfo(world, Owner(), change.layer, change.layerInfo, sink);
+                if (!assigned) {
                     return Result<void>::Failure(assigned.Error());
                 }
+
+                changed = changed || assigned.Value();
             }
 
             return Result<void>::Success();
@@ -221,9 +243,11 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
 
     if (hasFailed) {
         (void)Refuse(TerrainAutoFillPartialText());
-    } else if (changes.IsEmpty() && !layers.IsEmpty()) {
+    } else if (changes.IsEmpty()) {
         notice_ = TerrainEditNotice{.kind = ui::NoticeKind::Info,
-                                    .message = TerrainAutoFillNothingText(folder.View())};
+                                    .message = layers.IsEmpty()
+                                                   ? TerrainAutoFillAssignedText()
+                                                   : TerrainAutoFillNothingText(folder.View())};
     }
 
     return End(changed);
@@ -247,6 +271,7 @@ bool TerrainPaintLayerEditing::Rename(Name layer, StringView newName) noexcept {
     const bool isCurrent =
         target_.PaintLayer() != nullptr && target_.PaintLayer()->layerName == layer;
     Name renamed{};
+    bool changed = false;
     const auto edit = [&](TerrainChangeSink&) noexcept -> Result<void> {
         // 검사가 이름 pool이 있음을 보았다.
         auto name = world.Objects().Names()->TryIntern(newName);
@@ -255,9 +280,11 @@ bool TerrainPaintLayerEditing::Rename(Name layer, StringView newName) noexcept {
         }
 
         renamed = name.Value();
-        return LayerDone(RenameTerrainTargetLayer(world, Owner(), layer, renamed));
+        auto done = RenameTerrainTargetLayer(world, Owner(), layer, renamed);
+        changed = done && done.Value();
+        return LayerDone(done);
     };
-    const bool changed = Run(LayerRenameTitle, TerrainToolTransaction::Edit::CreateLambda(edit));
+    changed = Run(LayerRenameTitle, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
     if (changed && isCurrent) {
         target_.SetPaintLayer(renamed);
     }
@@ -317,19 +344,15 @@ AssetId TerrainPaintLayerEditing::CreateLayerInfo(Name layer) noexcept {
         return {};
     }
 
-    const TerrainInfoLayer* current = Find(layer);
-    if (current == nullptr || !current->layerInfo.IsNull()) {
-        (void)End(Fail(LayerCreateInfoTitle,
-                       current == nullptr ? ErrorCode::NotFound : ErrorCode::AlreadyExists,
-                       TerrainLayerInfoFailedText()));
-        return {};
-    }
-
     String name(TerrainAllocator());
     String folder(TerrainAllocator());
     Result<void> ready = assets_ != nullptr && assets_->IsOpen()
-                             ? ReadName(layer, name)
+                             ? CheckNoInfo(layer)
                              : Result<void>::Failure(ErrorCode::NotReady);
+    if (ready) {
+        ready = ReadName(layer, name);
+    }
+
     if (ready) {
         ready = ReadFolder(folder);
     }
@@ -488,6 +511,18 @@ Result<AssetId> TerrainPaintLayerEditing::Prepare(const TerrainLayerInfoAssets& 
                                                     : Move(found);
 }
 
+Result<void> TerrainPaintLayerEditing::CheckNoInfo(Name layer) const noexcept {
+    const TerrainInfoLayer* current = Find(layer);
+    if (current == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const TerrainLayerInfoAssets assets(*assets_, preferences_.ProjectSettings());
+    return current->layerInfo.IsNull() || !assets.Exists(current->layerInfo)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
 ObjectHandle TerrainPaintLayerEditing::Owner() const noexcept {
     const TerrainInfo* info = target_.Info();
     return info != nullptr ? info->Owner() : ObjectHandle{};
@@ -510,8 +545,13 @@ Result<void> TerrainPaintLayerEditing::ReadName(Name name, String& out) const no
 
 bool TerrainPaintLayerEditing::Begin() noexcept {
     notice_ = {};
-    if (!calls_.begin.Execute()) {
-        return false;
+    if (const TerrainEditBlock block = calls_.begin.Execute(); block != TerrainEditBlock::None) {
+        return End(Refuse(TerrainEditBlockText(block)));
+    }
+
+    // 에셋을 만들기 전에 본다. 그러지 않으면 넣지 못한 에셋이 남는다.
+    if (target_.History().IsOpen()) {
+        return End(Refuse(TerrainLayerBusyText()));
     }
 
     if (!target_.HasOwner()) {
@@ -541,6 +581,15 @@ bool TerrainPaintLayerEditing::Run(StringView title,
 
 bool TerrainPaintLayerEditing::RunAssign(StringView title, Name layer,
                                          const AssetId& layerInfo) noexcept {
+    auto refusal = CheckTerrainTargetLayerInfo(target_.GetWorld(), Owner(), layer, layerInfo);
+    if (!refusal) {
+        return Fail(title, refusal.Error(), TerrainLayerFailedText());
+    }
+
+    if (refusal.Value() != TerrainTargetLayerRefusal::None) {
+        return Refuse(TerrainTargetLayerRefusalText(refusal.Value()));
+    }
+
     bool changed = false;
     const auto edit = [&](TerrainChangeSink& sink) noexcept -> Result<void> {
         auto assigned =

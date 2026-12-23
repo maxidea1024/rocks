@@ -188,10 +188,10 @@ TN8c1은 조작, TN8c2는 layer info 만들기다.
 
 - 폴더는 사용자 설정 "Target Layer Asset File Path"를 켰고 비어 있지 않으면 그 폴더, 아니면 레벨 옆의 `<레벨 경로>_sharedassets`다. 우리 레벨은 늘 경로가 있으므로 UE가 저장하지 않은 레벨에 쓰는 마지막 폴더 규칙은 없다. 설정은 `TerrainToolSettings`의 `usesLayerInfoFolder`와 `layerInfoFolder`이고, 다른 도구 값처럼 사용자 층에 저장한다.
 - 파일 이름은 `<layer>_LayerInfo`, 있으면 `_LayerInfo_1`부터 붙인다. 에셋 이름에 쓸 수 없는 문자는 `_`로 바꾸고, 이름 구성 요소의 상한(64 byte)을 넘는 layer 이름은 글자 경계에서 자른다.
-- `TerrainSettings::defaultLayerInfoObject`가 있으면 그 에셋의 사본이고 아니면 새 에셋이다. 설정한 에셋이 없거나 layer info가 아니면 Warning을 남기고 새 에셋을 만든다. 이름과 기본값은 `ApplyNewLayerInfoDefaults`, `ApplyCopiedLayerInfoDefaults`가 채운다(2.6절).
+- `TerrainSettings::defaultLayerInfoObject`가 있으면 그 에셋의 사본이고 아니면 새 에셋이다. 옮기거나 이름을 바꾼 에셋은 옛 경로로도 찾는다(`AssetService::FindEntry`). 설정한 에셋이 없거나 layer info가 아니면 Warning을 남기고 새 에셋을 만든다. 이름과 기본값은 `ApplyNewLayerInfoDefaults`, `ApplyCopiedLayerInfoDefaults`가 채운다(2.6절).
 - 사본으로 만드는 길은 Strata의 `EditorAssetSession::CreateAssetFrom`이다. 복제하고, 채우고, 저장하는 일이 한 쓰기 구간이고 기록은 만들기 하나다. 필드를 하나씩 옮기지 않으므로 layer info에 필드가 늘어도 빠지지 않는다.
 - 에셋 만들기는 에셋 기록에 남고 레벨 Transaction에는 들지 않는다. 레벨의 undo는 layer info를 고른 것만 되돌리고 에셋은 남긴다(UE).
-- 에셋 태그 `layerName`을 낸다(`RegisterTerrainLayerInfoTags`). layer info를 고르는 칸은 이 태그로 같은 이름의 에셋만 보인다. 이름 비교는 이름 토큰처럼 ASCII 대소문자를 가리지 않는다. 구멍 layer의 layer info는 이름이 있어도 찾기에서 뺀다.
+- 에셋 태그 `layerName`을 낸다(`RegisterTerrainLayerInfoTags`). layer info를 고르는 칸은 이 태그로 같은 이름의 에셋만 보인다. 태그가 없는 에셋(태그가 생기기 전에 저장한 것)은 열어서 이름을 읽는다(UE). 이름 비교는 이름 토큰처럼 ASCII 대소문자를 가리지 않는다. 구멍 layer의 layer info는 이름이 있어도 찾기에서 뺀다.
 - UE에는 layer info를 일반 메뉴로 만드는 길이 없다. 우리도 `TerrainLayerInfo` 에셋 종류에 만들기를 두지 않는다.
 - 찾기는 정한 폴더와 그 아래 폴더에서 같은 이름의 에셋을 찾는다. 여럿이면 정한 폴더에 가장 가까운(경로가 가장 짧은) 것이다. UE는 폴더 경로의 편집 거리로 고르는데, 아래 폴더끼리는 결과가 같다.
 
@@ -207,15 +207,107 @@ TN8c1은 조작, TN8c2는 layer info 만들기다.
 | layer info 만들기 | 빈 layer에 새 에셋을 만들어 넣는다 | Creating New Terrain Layer |
 | 지우기 | 위 조작과 같다. 묻는 일은 패널이 한다 | Delete Layer |
 
-- 명령은 진행 중인 붓을 끝내고 시작한다. 편집을 막은 동안(Tryout 등)에는 하지 않는다.
+- 명령은 진행 중인 붓을 끝내고 시작한다. 편집을 막은 동안(Tryout 등)이나 다른 편집이 열려 있으면 까닭을 알리고 하지 않는다. 에셋을 만들기 전에 본다.
+- 지워진 에셋을 가리키는 layer는 layer info가 없는 것으로 본다(UE). 만들기와 자동으로 채우기가 새 것을 넣으면 옛 것으로 칠한 값이 새 것으로 옮겨진다.
+- 이름 바꾸기를 undo하면 칠할 layer는 첫 layer가 된다. 고른 것은 undo에 들지 않는다(UE).
 - 자동으로 채우기는 에셋을 모두 찾고 만든 뒤에 Transaction을 연다. 한 layer가 거부되어도(다른 layer가 쓰는 layer info) 나머지는 채운다.
 
 #### 8.10.5 TN8d — Target Layers 묶음
 
-UE의 자리와 흐름을 그대로 따른다(TL). 줄마다 끌 손잡이, 사용 표시 색, 썸네일(섞기 묶음의 색과 올림/내림 표시), 이름(그 자리에서 고친다), 섞기 방식, layer info 칸과 만들기 단추, 지우기, 빼기 표시(Subtractive Blend)다. 헤더에는 수와 단추 셋(Create Layer, Create Layers From Assigned Materials, Auto-Fill Target Layer Assets), 차례 메뉴(머티리얼 순서, 이름순, 섞기 방식순, 직접. 오름과 내림), 쓰지 않는 layer 보이기, 거르기 칸이 있다. 오른쪽 메뉴는 Import From File, Export To File, Rebuild Materials, Rename Layer, Fill Layer, Clear Layer다. 비어 있거나 layer info가 없거나 모두 걸러졌을 때 안내를 보인다.
+UE의 자리와 흐름을 그대로 따른다(TL). 세 단계다.
 
-- 썸네일은 그 layer의 weight만 1인 조합 머티리얼이다(14.2절). Strata 썸네일(RocksStrata 52장)의 World에 그린다. layer info에 직접 정한 썸네일이 있으면 그것이다.
-- 직접 정한 차례와 차례 방식은 지형에 저장한다(UE `TargetDisplayOrder`, `TargetDisplayOrderList`).
+| 단계 | 내용 |
+| --- | --- |
+| TN8d1 | 목록의 값: 차례, 거르기, 줄마다의 값, 더할 명령 |
+| TN8d2 | 화면: 헤더, 줄, 메뉴, 끌기, 대화상자, 안내 |
+| TN8d3 | 썸네일. Strata의 썸네일 World(RocksStrata 52장 ST8b2)가 있어야 한다. 그때까지는 종류 그림이다 |
+
+**어디에 보이나.** Sculpt 탭과 Paint 탭의 Mask를 뺀 모든 도구다. 도구가 고치는 대상의 줄만 보인다.
+
+| 도구 | 줄 |
+| --- | --- |
+| Visibility | "Visibility" 하나 |
+| Sculpt 탭의 다른 도구 | "Heightmap" 하나 |
+| Paint, Smooth, Flatten, Noise(Paint 탭) | 칠 layer마다 하나 |
+
+**묶음의 차례.**
+
+1. Painting Restriction(칠 도구와 Visibility), Exclusive Paint Mode(Paint).
+2. Default Layer Asset Path: 이름 앞의 체크 상자로 켜고, 값은 읽기 전용 경로 칸과 폴더 단추다. 단추는 폴더 선택 창("Set Target Layer Asset File Path")을 연다. 끄면 레벨 옆 폴더의 경로가 흐리게 보인다.
+3. 구멍을 보일 수 없다는 주의.
+4. "Layers" 헤더 줄. 칠 도구면 수("3 Target Layers")와 단추 셋이 있다.
+5. 목록 줄. 칠 도구면 위에 차례 메뉴, 쓰지 않는 layer 메뉴, 거르기 칸이 있다.
+6. 안내. 해당하는 것 하나만 보인다.
+7. 마지막 명령을 하지 못한 까닭(`TerrainPaintLayerEditing::Notice`).
+
+| 안내 | 때 |
+| --- | --- |
+| There are currently no target layers assigned to this terrain. … | 칠 layer가 없다 |
+| There are target layers with no layer info asset assigned. … | layer info가 없는 layer가 있다(Warning) |
+| All target layers assigned to this terrain are currently filtered. … | 모두 걸러졌다. 앞의 주의와 함께 보일 수 있다 |
+
+**헤더의 단추.** Create Layer는 더하고 고른 뒤 바로 이름을 고치게 한다. Create Layers From Assigned Materials는 더할 이름이 없으면 꺼진다. Auto-Fill Target Layer Assets는 묻는 창을 연다: 폴더를 알리는 글, "Create new assets in the default folder if none are found."(처음은 꺼짐), 단추 Unassigned Layers Only, All Layers, Cancel.
+
+**칠 layer 줄.** 왼쪽부터 끌 손잡이, 그림 48, 두세 줄의 값이다.
+
+| 칸 | 내용 |
+| --- | --- |
+| 그림 | TN8d3 전에는 종류 그림이다. 지형의 머티리얼이 그 layer를 쓰지 않으면 물음표 그림이다. 두 번 누르면 layer info 편집기를 연다. Layer Usage 보기에서는 layer info의 표시 색이다 |
+| 그림 아래쪽 띠 | 섞기 묶음의 색이다. 방식과 묶음 이름의 해시로 정하므로 늘 같다. 방식이 None이면 없다 |
+| 그림 오른쪽 아래 | 지금 도구가 그 layer에 하는 일(올림, 내림)이다. 누른 Shift와 Ctrl을 따른다 |
+| 이름 | 굵은 글이고 그 자리에서 고친다 |
+| 섞기 방식 | 이름 오른쪽의 글이다. 이름 있는 묶음이면 묶음 이름을 덧붙인다 |
+| layer info | 이름이 같은 에셋만 고를 수 있는 에셋 칸, 만들기(없을 때만 켜짐), 지우기 |
+| Subtractive Blend | 고른 edit layer에서 빼기로 섞는지다. layer info가 있을 때만 보인다 |
+| None, R, G, B | Layer Debug 보기에서만 보인다. 한 채널은 한 layer만 갖는다 |
+
+- 누르면 칠할 layer가 된다. 단추나 칸을 누른 것은 줄을 고르지 않는다.
+- 그림의 툴팁은 이름, Blend Method, Blend Group(색과 이름)이다. layer info가 없으면 없다.
+- 만들기는 에셋 경로 창("Create New Terrain Layer Info")을 정한 폴더와 `<layer>_LayerInfo`로 연다. 만든 에셋은 Asset Browser에 보인다.
+- 지우기는 "Are you sure you want to delete this layer?"를 묻는다.
+
+**오른쪽 메뉴**("Layer Actions").
+
+| 항목 | 줄 | 하는 일 |
+| --- | --- | --- |
+| Import From/Export To File... | 모두 | Import/Export 도구로 옮긴다 |
+| Rename Layer | 칠 layer | 이름을 고치기 시작한다 |
+| Fill Layer | 칠 layer | layer info가 있을 때만 켜진다 |
+| Clear Heightmap Layer, Clear Weightmap Layer, Clear Visibility Layer | 줄마다 하나 | 고른 edit layer에서 그 대상을 비운다. 할 수 없으면 꺼지고 툴팁이 까닭이다 |
+
+UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로 이름을 정하는 파생 에셋이라(14.4절) 소스가 바뀌면 스스로 다시 만들어진다. 다시 만들 것이 남는 때가 없다.
+
+**차례.** 지형에 저장한다(`Terrain`의 EditorOnly 필드). 바꾸면 레벨의 undo 하나다. UE는 undo에 남기지 않고 레벨을 저장할 것으로 표시하지도 않아, 정한 차례를 잃을 수 있다.
+
+| `TerrainTargetLayerOrder` | 메뉴 이름 | 차례 |
+| --- | --- | --- |
+| `Default` | Default | 목록에 더한 차례 |
+| `Alphabetical` | Alphabetical | 이름. ASCII 대소문자를 가리지 않는다 |
+| `BlendMethod` | By Blend Method | Premultiplied Alpha, Final Weight, None, layer info 없음. 같으면 이름 없는 묶음이 먼저, 묶음 이름, layer 이름 |
+| `Custom` | Custom | `targetLayerCustomOrder`. 거기에 없는 layer는 뒤에 목록 차례로 |
+
+- `isTargetLayerOrderDescending`은 거꾸로다. Custom에서는 고를 수 없고 듣지 않는다.
+- 줄을 끌어 놓으면 지금 보이는 차례에서 옮긴 결과를 `targetLayerCustomOrder`에 쓰고 Custom이 된다. 걸러져 보이지 않는 layer도 차례를 지킨다. 처음 Custom을 고르면 지금 보이는 차례가 그대로 저장된다.
+- 이름 바꾸기는 저장한 차례의 이름도 바꾸고, 지우기는 뺀다.
+
+**거르기.** 빈칸으로 나눈 낱말이 모두 들어 있는 이름만 보인다. ASCII 대소문자는 가리지 않는다. 글은 모드가 기억하고 저장하지 않는다. "Hide unused layers"(도구 설정 `showsUnusedLayers`, 사용자 층에 저장)면 layer info가 없거나 병합 결과에 칠이 없는 layer를 숨긴다. 쓰는지는 component의 weightmap 자리로 안다.
+
+**코드.**
+
+| 곳 | 하는 일 |
+| --- | --- |
+| `TerrainTargetLayerOps` | `SetTerrainTargetLayerOrder`(차례와 방향), `SetTerrainTargetLayerCustomOrder`(이름 목록. Custom이 된다) |
+| `TerrainLayerOrdering`(`Private/Layers`) | 차례와 거르기의 규칙. World도 에셋도 모른다 |
+| `TerrainLayerList`(`Private/Layers`) | 대상 지형에서 줄의 값(`TerrainLayerEntry`)을 모은다. 머티리얼의 layer 이름은 머티리얼 목록이나 에셋 패키지가 바뀔 때만 다시 읽는다 |
+| `TerrainPaintLayerEditing` | 더하는 명령: `SetOrder`, `Move`, `SetSubtractive`, `CreateLayerInfoAt`, `ClearHeights`, `ClearHoles` |
+| `TerrainEditMode` | `LayerAction(layer)`: 지금 도구와 누른 수식키로 정한 올림, 내림, 없음 |
+| `Private/Panel/Layers/` | 목록과 줄의 요소, 메뉴, 끌기, 대화상자 |
+| Inspector | `InspectorAssetEntryArgs::filter`: 고를 수 있는 에셋을 더 거른다. 고르기, 붙여넣기, Use Selected에 모두 듣는다 |
+
+- 줄의 요소는 이름이 같으면 다시 쓴다. 값만 바뀐 때 요소를 새로 만들면 고치던 이름이 사라진다.
+- 수식키가 바뀌면 모드가 패널에 알린다. viewport가 키를 받는 동안만 안다. UE는 창 어디에 초점이 있어도 안다.
+
+**썸네일(TN8d3).** 그 layer의 weight만 1인 조합 머티리얼이다(14.2절). Strata 썸네일 World에 그린다. layer info에 직접 정한 썸네일이 있으면 그것이다.
 
 #### 8.10.6 TN8e — weight 파일
 
@@ -236,4 +328,6 @@ UE의 자리와 흐름을 그대로 따른다(TL). 줄마다 끌 손잡이, 사�
 | 섞기 묶음 | 방식과 이름으로 나눔, 읽지 못한 layer info, 구멍 layer |
 | 편집 모드 | 탭마다의 도구 기억, 누를 수 없는 까닭, `=`과 `-`, Ctrl과 Shift를 누른 채 시작, 세기와 크기의 키가 지금 탭의 값을 고침, 끄는 동안 새 layer의 배치가 바뀜, undo 한 번 |
 | 조작 | 이름 규칙, 지우기와 바꾸기의 모든 edit layer(잠근 것 포함), 있는 평면에 더하기와 자르기, 빼기 표시, 허용 목록, 이름 바꾸기의 자리와 남은 칠, 채우기, 거부는 아무것도 바꾸지 않음, undo와 redo |
+| 목록 | 네 차례와 거꾸로, 목록에 없는 이름과 사라진 이름, 끌어 옮기기(앞, 뒤, 걸러진 줄 너머), 이름 바꾸기와 지우기 뒤의 차례, 낱말 거르기, 쓰지 않는 layer, undo |
+| 화면 | 도구마다의 줄, 줄을 다시 쓰는지, 고르기, 이름 고치기의 까닭, 메뉴의 켜짐, 만들기와 지우기의 창, 안내 셋, 수식키와 올림/내림 표시, 보기 모드마다의 칸 |
 | 파일 | 형식마다 왕복, 가져오기 네 방식, 고르지 않은 layer는 그대로 |

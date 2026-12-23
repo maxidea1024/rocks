@@ -165,7 +165,7 @@ struct ToolPreferencesScene {
 
     TerrainToolPreferences Preferences() noexcept {
         return TerrainToolPreferences(config.Get(), platform::PhysicalFileSystem(),
-                                      &assets.session.Service().Index(), objects);
+                                      &assets.session.Service(), objects);
     }
 
     // 사용자 층의 설정 값 하나를 바꾼다(설정 화면의 변경과 같은 길).

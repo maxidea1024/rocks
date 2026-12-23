@@ -462,6 +462,8 @@ private:
     }
     // 대상의 edit layer를 고칠 수 없는 까닭이다.
     TerrainEditBlock LayerBlock() const noexcept;
+    // 도구와 상관없이 레벨을 고칠 수 없는 까닭이다(NoLevel, Tryout).
+    TerrainEditBlock ModeBlock() const noexcept;
     // 칠하는 도구인데 칠할 layer나 그 layer info가 없는 까닭이다. 다른 도구는 늘 None이다.
     TerrainEditBlock PaintLayerBlock() const noexcept;
     // 지금 붓의 그림이 없으면 NoBrushImage다.

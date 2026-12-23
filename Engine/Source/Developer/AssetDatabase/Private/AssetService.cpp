@@ -1401,6 +1401,17 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
     return Result<void>::Success();
 }
 
+Result<const AssetIndexEntry*> AssetService::FindEntry(const LogicalPath& path) noexcept {
+    auto entry = Index().FindByPath(path);
+    if (entry || entry.Error() != ErrorCode::NotFound) {
+        return entry;
+    }
+
+    auto aliased = ResolveAliasPath(path, nullptr, nullptr);
+    return aliased ? Index().FindById(aliased.Value())
+                   : Result<const AssetIndexEntry*>::Failure(aliased.Error());
+}
+
 Result<AssetAliasTable*> AssetService::Aliases(AssetMount mount,
                                                AssetDiagnostic* failure) noexcept {
     if (!initialized_) {
