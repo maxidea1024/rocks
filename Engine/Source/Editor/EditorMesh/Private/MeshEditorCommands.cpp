@@ -5,6 +5,7 @@
 #include "MeshEditorCommands.h"
 
 #include "EditorMeshLog.h"
+#include "MeshLodImport.h"
 
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
@@ -25,6 +26,8 @@ namespace {
 constexpr StringView MeshEditorMenuOwnerName = "EditorMesh";
 constexpr StringView ReimportMeshEntry = "ReimportMesh";
 constexpr StringView ReimportMeshNewFileEntry = "ReimportMeshWithNewFile";
+constexpr StringView ReimportLodsEntry = "ReimportAllMesh";
+constexpr StringView ReimportLodsNewFileEntry = "ReimportAllMeshWithNewFile";
 constexpr StringView ReimportOptionsEntry = "ReimportOptions";
 
 // 명령 글이다(UE StaticMeshEditorActions.cpp 29·31행, SkeletalMeshEditorCommands.cpp — 같은 글).
@@ -40,6 +43,20 @@ constexpr TextLiteral ReimportMeshNewFileText =
 constexpr TextLiteral ReimportMeshNewFileToolTip =
     Loc("MeshEditor.Commands.ReimportMeshNewFileToolTip",
         "Reimport the base mesh using a new source file.");
+constexpr TextLiteral ReimportLodsText =
+    Loc("MeshEditor.Commands.ReimportLods", "Reimport Mesh + LODs");
+constexpr TextLiteral ReimportLodsToolTip = Loc("MeshEditor.Commands.ReimportLodsToolTip",
+                                                "Reimport the base mesh and all the custom LODs.");
+constexpr TextLiteral ReimportLodsNewFileText =
+    Loc("MeshEditor.Commands.ReimportLodsNewFile", "Reimport Mesh + LODs With New File");
+constexpr TextLiteral StaticReimportLodsNewFileToolTip =
+    Loc("StaticMeshEditor.Commands.ReimportLodsNewFileToolTip",
+        "Reimport the base mesh using a new source file and all the custom LODs (No new source "
+        "file for the custom LODs).");
+constexpr TextLiteral SkeletalReimportLodsNewFileToolTip =
+    Loc("SkeletalMeshEditor.Commands.ReimportLodsNewFileToolTip",
+        "Reimport the base mesh using a new source file and all the custom LODs (No new source "
+        "file for LODs).");
 constexpr TextLiteral ReimportOptionsText =
     Loc("MeshEditor.ToolBar.ReimportOptions", "Reimport Options");
 constexpr ui::VectorImageKey ReimportMeshIcon = ui::VectorImageKey::FromPath("MeshEditor/Reimport");
@@ -48,17 +65,32 @@ constexpr ui::VectorImageKey ReimportMeshIcon = ui::VectorImageKey::FromPath("Me
 struct MeshEditorCommandNames {
     Guid reimport;
     Guid reimportNewFile;
+    Guid reimportLods;
+    Guid reimportLodsNewFile;
+    TextLiteral lodsNewFileToolTip;
     TextLiteral category;
     StringView toolBar;
     StringView reimportMenu;
 };
 
-constexpr MeshEditorCommandNames StaticNames{
-    StaticMeshReimportCommand, StaticMeshReimportNewFileCommand, StaticCommandCategory,
-    StaticMeshEditorToolBarName, StaticMeshEditorReimportMenuName};
+constexpr MeshEditorCommandNames StaticNames{.reimport = StaticMeshReimportCommand,
+                                             .reimportNewFile = StaticMeshReimportNewFileCommand,
+                                             .reimportLods = StaticMeshReimportLodsCommand,
+                                             .reimportLodsNewFile =
+                                                 StaticMeshReimportLodsNewFileCommand,
+                                             .lodsNewFileToolTip = StaticReimportLodsNewFileToolTip,
+                                             .category = StaticCommandCategory,
+                                             .toolBar = StaticMeshEditorToolBarName,
+                                             .reimportMenu = StaticMeshEditorReimportMenuName};
 constexpr MeshEditorCommandNames SkeletalNames{
-    SkeletalMeshReimportCommand, SkeletalMeshReimportNewFileCommand, SkeletalCommandCategory,
-    SkeletalMeshEditorToolBarName, SkeletalMeshEditorReimportMenuName};
+    .reimport = SkeletalMeshReimportCommand,
+    .reimportNewFile = SkeletalMeshReimportNewFileCommand,
+    .reimportLods = SkeletalMeshReimportLodsCommand,
+    .reimportLodsNewFile = SkeletalMeshReimportLodsNewFileCommand,
+    .lodsNewFileToolTip = SkeletalReimportLodsNewFileToolTip,
+    .category = SkeletalCommandCategory,
+    .toolBar = SkeletalMeshEditorToolBarName,
+    .reimportMenu = SkeletalMeshEditorReimportMenuName};
 
 constexpr const MeshEditorCommandNames& NamesOf(MeshEditorKind kind) noexcept {
     return kind == MeshEditorKind::Skeletal ? SkeletalNames : StaticNames;
@@ -70,14 +102,34 @@ AssetWindowReimport* ReimportOf(const WeakPtr<MeshEditorWindow>& weak) noexcept 
     return window ? window->Reimport() : nullptr;
 }
 
-void RequestReimport(const WeakPtr<MeshEditorWindow>& weak, AssetReimportMode mode) noexcept {
+// 창이 살아 있고 내용을 놓지 않았으면 그 LOD 임포트다.
+MeshLodImport* LodImportOf(const WeakPtr<MeshEditorWindow>& weak) noexcept {
+    const SharedPtr<MeshEditorWindow> window = weak.Lock();
+    return window ? window->LodImport() : nullptr;
+}
+
+// 기본 메시를 재임포트한다. withLods면 성공한 뒤 따로 넣은 LOD를 모두 다시 임포트한다.
+void RequestReimport(const WeakPtr<MeshEditorWindow>& weak, AssetReimportMode mode,
+                     bool withLods) noexcept {
     AssetWindowReimport* reimport = ReimportOf(weak);
     if (reimport == nullptr) {
         return;
     }
 
     // 시작한 뒤의 실패는 host가 창으로 알린다. 여기 오는 것은 시작하지 못한 까닭이다.
-    if (auto requested = reimport->Request(mode); !requested) {
+    AssetWindowReimport::DoneCallback done;
+    if (withLods) {
+        done = AssetWindowReimport::DoneCallback::CreateLambda([weak](bool reimported) noexcept {
+            MeshLodImport* lods = reimported ? LodImportOf(weak) : nullptr;
+            auto started = lods != nullptr ? lods->ImportCustomLods() : Result<void>::Success();
+            if (!started) {
+                Log::Warning(LogEditorMesh, "The custom LODs could not be reimported ({Error})",
+                             ErrorCodeName(started.Error()));
+            }
+        });
+    }
+
+    if (auto requested = reimport->Request(mode, Move(done)); !requested) {
         Log::Warning(LogEditorMesh, "The mesh reimport could not start ({Error})",
                      ErrorCodeName(requested.Error()));
     }
@@ -111,14 +163,23 @@ Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner,
                                 .settingsCombo = true});
     }
 
-    if (added) {
-        added = menus.AddEntry(owner, names.reimportMenu, MeshEditorReimportSection,
-                               command(ReimportMeshEntry, names.reimport));
-    }
+    // 펼침의 차례다(UE StaticMeshEditor.cpp 960–963행).
+    struct Row {
+        StringView name;
+        Guid id;
+    };
 
-    if (added) {
-        added = menus.AddEntry(owner, names.reimportMenu, MeshEditorReimportSection,
-                               command(ReimportMeshNewFileEntry, names.reimportNewFile));
+    const Row rows[] = {
+        {ReimportMeshEntry, names.reimport},
+        {ReimportMeshNewFileEntry, names.reimportNewFile},
+        {ReimportLodsEntry, names.reimportLods},
+        {ReimportLodsNewFileEntry, names.reimportLodsNewFile},
+    };
+    for (const Row& row : rows) {
+        if (added) {
+            added = menus.AddEntry(owner, names.reimportMenu, MeshEditorReimportSection,
+                                   command(row.name, row.id));
+        }
     }
 
     return added;
@@ -137,6 +198,8 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
     const Row rows[] = {
         {names.reimport, ReimportMeshText, ReimportMeshToolTip},
         {names.reimportNewFile, ReimportMeshNewFileText, ReimportMeshNewFileToolTip},
+        {names.reimportLods, ReimportLodsText, ReimportLodsToolTip},
+        {names.reimportLodsNewFile, ReimportLodsNewFileText, names.lodsNewFileToolTip},
     };
     for (const Row& row : rows) {
         if (set.Find(row.id) != nullptr) {
@@ -187,20 +250,37 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
 
     const MeshEditorCommandNames& names = NamesOf(kind);
     const WeakPtr<MeshEditorWindow> weak(window);
-    const auto action = [&weak, &set](AssetReimportMode mode) noexcept {
-        // canExecute가 셋을 쥔다(목록은 셋을 참조로 쥔다 — 목록이 부서질 때 함께 놓는다).
-        return ui::CommandAction{.execute = Delegate<void()>::CreateLambda(
-                                     [weak, mode]() noexcept { RequestReimport(weak, mode); }),
-                                 .canExecute =
-                                     Delegate<bool()>::CreateLambda([weak, set]() noexcept {
-                                         const AssetWindowReimport* reimport = ReimportOf(weak);
-                                         return reimport != nullptr && reimport->CanReimport();
-                                     })};
+    struct Row {
+        Guid id;
+        AssetReimportMode mode;
+        bool withLods;
     };
 
-    Result<void> mapped = made.Value()->Map(names.reimport, action(AssetReimportMode::Recorded));
-    if (mapped) {
-        mapped = made.Value()->Map(names.reimportNewFile, action(AssetReimportMode::NewFile));
+    const Row rows[] = {
+        {names.reimport, AssetReimportMode::Recorded, false},
+        {names.reimportNewFile, AssetReimportMode::NewFile, false},
+        {names.reimportLods, AssetReimportMode::Recorded, true},
+        {names.reimportLodsNewFile, AssetReimportMode::NewFile, true},
+    };
+    Result<void> mapped = Result<void>::Success();
+    for (const Row& row : rows) {
+        if (!mapped) {
+            break;
+        }
+
+        // canExecute가 셋을 쥔다(목록은 셋을 참조로 쥔다 — 목록이 부서질 때 함께 놓는다).
+        mapped = made.Value()->Map(
+            row.id, {.execute = Delegate<void()>::CreateLambda(
+                         [weak, mode = row.mode, withLods = row.withLods]() noexcept {
+                             RequestReimport(weak, mode, withLods);
+                         }),
+                     .canExecute = Delegate<bool()>::CreateLambda(
+                         [weak, set, withLods = row.withLods]() noexcept {
+                             const AssetWindowReimport* reimport = ReimportOf(weak);
+                             const MeshLodImport* lods = LodImportOf(weak);
+                             return reimport != nullptr && reimport->CanReimport() &&
+                                    (!withLods || (lods != nullptr && lods->CanImport()));
+                         })});
     }
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))

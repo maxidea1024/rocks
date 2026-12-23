@@ -58,7 +58,7 @@ public:
     void Release() noexcept;
 
     bool CanReimport() const noexcept override;
-    Result<void> Request(AssetReimportMode mode) noexcept override;
+    Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override;
 
 private:
     // 도는 중이거나 파일을 묻는 중이다.
@@ -69,11 +69,13 @@ private:
     const AssetImportSourceStatus* MainSource(const AssetImportStatus& status) const noexcept;
     Result<void> EnsureDialog() noexcept;
     // 새 파일을 묻는다. directory는 처음 보일 폴더(모르면 빈 문자열), fileName은 기록된 원본의
-    // 이름이다. missing이면 원본이 없어 묻는 것이다. 여는 데 실패하면 실패 창이다.
-    void AskFile(StringView directory, StringView fileName, bool missing) noexcept;
+    // 이름이다. missing이면 원본이 없어 묻는 것이다. 여는 데 실패하면 실패 창이고 거짓이다.
+    bool AskFile(StringView directory, StringView fileName, bool missing) noexcept;
     void OnPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
-    // 재임포트한다. newSource가 비면 기록된 원본이다.
-    void Run(StringView newSource) noexcept;
+    // 재임포트한다. newSource가 비면 기록된 원본이다. 고쳤으면 참이다.
+    bool Run(StringView newSource) noexcept;
+    // 청한 쪽에 끝났음을 알린다. 콜백이 창을 닫을 수 있으므로 부른 뒤에는 이 객체를 쓰지 않는다.
+    void Finish(bool reimported) noexcept;
     void NotifySuccess(usize warnings) noexcept;
     void ShowFailure(const Text& reason) noexcept;
     // 지금 에셋 이름이다(논리 경로의 마지막 구성 요소 — 다음 색인 변경까지).
@@ -90,6 +92,8 @@ private:
     TypeId type_{};
     ErrorPresenter showError_;
     ImportFileDialog::Presenter presenter_;
+    // 도는 재임포트를 청한 쪽의 끝 알림이다.
+    DoneCallback done_;
     WeakPtr<ui::Element> element_;
     SharedPtr<ImportFileDialog> dialog_;
     SharedPtr<Link> link_;

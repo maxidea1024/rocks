@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Delegate.h>
 #include <Core/Result.h>
 
 namespace rocks::editor {
@@ -25,15 +26,26 @@ enum class AssetReimportMode : uint8 {
 //    }),
 //    .canExecute = Delegate<bool()>::CreateLambda(
 //        [reimport]() noexcept { return reimport->CanReimport(); })}
+//
+// 사용 예(끝난 뒤 이어서 할 일):
+//   (void)reimport->Request(AssetReimportMode::Recorded,
+//                           AssetWindowReimport::DoneCallback::CreateLambda(
+//                               [weak](bool reimported) noexcept { /* 참이면 이어 간다 */ }));
 class AssetWindowReimport {
 public:
+    // 재임포트가 끝났음을 알린다: 고쳤으면 참, 실패했거나 파일을 고르지 않았으면 거짓이다.
+    using DoneCallback = Delegate<void(bool reimported)>;
+
     // 지금 시작할 수 있는지다: 임포트할 수 있는 세션이고, 이 에셋이 자기 임포트 기록을 가졌고, 읽기
     // 전용이 아니고, 앞 재임포트가 끝났다. 매 프레임 물어도 된다.
     virtual bool CanReimport() const noexcept = 0;
     // 재임포트를 시작한다. 원본이 있으면 돌아오기 전에 끝나고, 파일을 물으면 고른 뒤에 한다. 시작한
     // 뒤의 실패는 창으로 알리고 여기서는 성공이다. 오류: release 뒤 NotReady, 앞 재임포트가 안 끝남
     // Busy, 그 밖에 CanReimport가 거짓인 까닭 InvalidArgument, 할당 실패.
-    virtual Result<void> Request(AssetReimportMode mode) noexcept = 0;
+    //
+    // done은 시작한 재임포트가 끝난 뒤(알림이나 실패 창 다음) 한 번 부른다. 그 안에서 다시 청해도
+    // 된다. 오류를 돌려주었거나 끝나기 전에 창 내용을 놓았으면 부르지 않는다.
+    virtual Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept = 0;
 
 protected:
     ~AssetWindowReimport() = default;

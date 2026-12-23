@@ -107,7 +107,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 1);
     }
 
-    // 명령 셋 둘에는 재임포트 둘씩이 있고 부모가 없다(6.6절·10.13절).
+    // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7).
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -116,16 +116,20 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(skeletalSet != nullptr);
     CHECK(staticSet == registration.StaticCommandSet());
     CHECK(skeletalSet == registration.SkeletalCommandSet());
-    CHECK(staticSet->Commands().Size() == 2 &&
+    CHECK(staticSet->Commands().Size() == 4 &&
           staticSet->Find(editor::StaticMeshReimportCommand) != nullptr &&
-          staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 2 &&
+          staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
+          staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
+    CHECK(skeletalSet->Commands().Size() == 4 &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
-          skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr);
+          skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportLodsCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshReimportLodsNewFileCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
-    // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있고, 펼침에는 명령 둘이 있다(10.13절 7).
+    // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있고, 펼침에는 명령 넷이 있다(10.13절 7).
     struct ToolBarRow {
         StringView toolBar;
         StringView menu;
@@ -144,9 +148,13 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
               outline[2].entry == editor::MenuEntryKind::SubMenu && outline[2].subMenu == row.menu);
         Array<editor::MenuOutlineItem> options(allocator);
         REQUIRE(shell.menus.Outline(row.menu, options));
-        REQUIRE(options.Size() == 3);
-        CHECK(options[1].entry == editor::MenuEntryKind::Command &&
-              options[2].entry == editor::MenuEntryKind::Command);
+        REQUIRE(options.Size() == 5);
+        const StringView names[] = {"ReimportMesh", "ReimportMeshWithNewFile", "ReimportAllMesh",
+                                    "ReimportAllMeshWithNewFile"};
+        for (usize at = 0; at < 4; ++at) {
+            CHECK(options[at + 1].entry == editor::MenuEntryKind::Command &&
+                  options[at + 1].name == names[at]);
+        }
     }
 
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.

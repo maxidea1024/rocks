@@ -34,6 +34,11 @@ inline constexpr Guid StaticMeshReimportCommand{StaticMeshEditorCommandDomain, 1
 inline constexpr Guid StaticMeshReimportNewFileCommand{StaticMeshEditorCommandDomain, 2};
 inline constexpr Guid SkeletalMeshReimportCommand{SkeletalMeshEditorCommandDomain, 1};
 inline constexpr Guid SkeletalMeshReimportNewFileCommand{SkeletalMeshEditorCommandDomain, 2};
+// 기본 메시와 따로 넣은 LOD의 재임포트다(10.14절 7 — 새 파일은 기본 메시에만 쓴다).
+inline constexpr Guid StaticMeshReimportLodsCommand{StaticMeshEditorCommandDomain, 3};
+inline constexpr Guid StaticMeshReimportLodsNewFileCommand{StaticMeshEditorCommandDomain, 4};
+inline constexpr Guid SkeletalMeshReimportLodsCommand{SkeletalMeshEditorCommandDomain, 3};
+inline constexpr Guid SkeletalMeshReimportLodsNewFileCommand{SkeletalMeshEditorCommandDomain, 4};
 
 // 툴바와 그 Mesh 묶음, 재임포트 펼침 메뉴와 그 묶음이다(UE "Mesh"·"Reimport").
 inline constexpr StringView StaticMeshEditorToolBarName = "AssetEditor.StaticMeshEditor.ToolBar";

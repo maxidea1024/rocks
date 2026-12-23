@@ -356,6 +356,66 @@ TEST(ShellAssetReimport_Availability) {
               ErrorCode::InvalidArgument);
 }
 
+// 끝 알림은 시작한 재임포트마다 한 번이다: 고쳤으면 참, 실패·취소·대화상자 오류면 거짓이고, 그
+// 안에서 다시 청할 수 있다. 시작하지 못했거나 놓았으면 부르지 않는다.
+TEST(ShellAssetReimport_Done) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-done-project", "shell-reimport-done-engine");
+    REQUIRE(bench.ready);
+    int succeeded = 0;
+    int failed = 0;
+    const auto count = [&]() noexcept {
+        return ShellAssetReimport::DoneCallback::CreateLambda(
+            [&succeeded, &failed](bool reimported) noexcept {
+                ++(reimported ? succeeded : failed);
+            });
+    };
+    REQUIRE(bench.scene.PutSource("Rock.trock", "value=5\noutputs=extra\n"));
+    REQUIRE(bench.reimport->Request(AssetReimportMode::Recorded, count()));
+    CHECK(succeeded == 1 && failed == 0 && bench.Value() == 5);
+
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile, count()));
+    CHECK(succeeded == 1 && failed == 0);
+    CHECK(ErrorOf(bench.reimport->Request(AssetReimportMode::Recorded, count())) ==
+          ErrorCode::Busy);
+    REQUIRE(bench.Pick({}));
+    CHECK(succeeded == 1 && failed == 1);
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile, count()));
+    REQUIRE(bench.Pick("Rock.trock"));
+    CHECK(succeeded == 2 && failed == 1);
+
+    bench.script.fail = ErrorCode::IoError;
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile, count()));
+    REQUIRE(bench.Pick({}));
+    bench.script.fail = ErrorCode::None;
+    bench.modal->fail = ErrorCode::OutOfMemory;
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile, count()));
+    bench.modal->fail = ErrorCode::None;
+    CHECK(succeeded == 2 && failed == 3);
+
+    editor::TransactionHistory& history = bench.editing->Editing().History();
+    auto open = history.Begin("Drag");
+    REQUIRE(open);
+    REQUIRE(bench.reimport->Request(AssetReimportMode::Recorded, count()));
+    CHECK(succeeded == 2 && failed == 4);
+    REQUIRE(history.Cancel(open.Value()));
+
+    // 끝 알림 안에서는 앞 재임포트가 끝나 있다.
+    ShellAssetReimport* reimport = bench.reimport.Get();
+    REQUIRE(reimport->Request(
+        AssetReimportMode::Recorded,
+        ShellAssetReimport::DoneCallback::CreateLambda([reimport, &count](bool) noexcept {
+            CHECK(reimport->Request(AssetReimportMode::Recorded, count()));
+        })));
+    CHECK(succeeded == 3 && failed == 4);
+
+    REQUIRE(reimport->Request(AssetReimportMode::NewFile, count()));
+    reimport->Release();
+    REQUIRE(bench.Pick("Rock.trock"));
+    CHECK(succeeded == 3 && failed == 4);
+}
+
 TEST(ShellAssetReimport_Release) {
     AssetEnv env;
     REQUIRE(env.Ready());

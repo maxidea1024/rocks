@@ -53,6 +53,8 @@ constexpr TextLiteral FileFilterText = Loc("MeshEditor.LodImport.FileFilter", "A
 // 결과 글이다(성공은 UE FbxMeshUtils.cpp LODImportSuccessful — UE 실패 까닭은 로그에만 있다).
 constexpr TextLiteral SucceededText =
     Loc("MeshEditor.LodImport.Succeeded", "Mesh for LOD {Lod} imported successfully!");
+constexpr TextLiteral ManySucceededText =
+    Loc("MeshEditor.LodImport.ManySucceeded", "Meshes for {Count} LODs imported successfully!");
 constexpr TextLiteral FailedTitleText = Loc("MeshEditor.LodImport.FailedTitle", "LOD Import");
 constexpr TextLiteral RecordFailedText = Loc(
     "MeshEditor.LodImport.RecordFailed", "Failed to set the source file of LOD{Lod}: {Reason}.");
@@ -74,6 +76,8 @@ constexpr TextLiteral BoneParentText =
 constexpr TextLiteral SocketBoneText =
     Loc("MeshEditor.LodImport.SocketBone",
         "the file has no bone ''{Bone}'', which the socket ''{Socket}'' uses");
+// 실패한 LOD마다 한 줄이다.
+constexpr TextLiteral NextLineText = Invariant("{Lines}\n{Line}");
 constexpr TextLiteral UnnamedText = Loc("MeshEditor.LodImport.NoName", "None");
 // 성공 알림이 머무는 시간이다(UE FbxMeshUtils.cpp ExpireDuration 5초).
 constexpr float ImportNoticeSeconds = 5.0f;
@@ -167,17 +171,22 @@ void MeshLodImport::Release() noexcept {
     readers_ = nullptr;
     window_ = nullptr;
     dialog_.Reset();
+    batch_ = Batch{};
 }
 
 // ---- 상태 ----
 
 bool MeshLodImport::IsBusy() const noexcept {
-    return running_ || (dialog_ && dialog_->IsPending());
+    return running_ || batch_.active || (dialog_ && dialog_->IsPending());
+}
+
+bool MeshLodImport::CanWrite() const noexcept {
+    return target_.CanEdit() && assets_ != nullptr && assets_->CanImport() && readers_ != nullptr &&
+           !readers_->Readers().IsEmpty();
 }
 
 bool MeshLodImport::CanImport() const noexcept {
-    return target_.CanEdit() && !IsBusy() && assets_ != nullptr && assets_->CanImport() &&
-           readers_ != nullptr && !readers_->Readers().IsEmpty();
+    return !IsBusy() && CanWrite();
 }
 
 uint32 MeshLodImport::MaxLods() const noexcept {
@@ -388,6 +397,13 @@ void MeshLodImport::OnPicked(const Result<bool>& chosen, Span<const String> file
         return;
     }
 
+    UsePicked(chosen, files);
+    if (batch_.active) {
+        ContinueBatch();
+    }
+}
+
+void MeshLodImport::UsePicked(const Result<bool>& chosen, Span<const String> files) noexcept {
     const uint32 lod = askedLod_;
     if (!chosen) {
         Log::Warning(LogEditorMesh, "The file dialog for LOD {Lod} failed ({Error})", lod,
@@ -404,7 +420,7 @@ void MeshLodImport::OnPicked(const Result<bool>& chosen, Span<const String> file
 
     // 고르는 동안 읽기 전용이 되거나 LOD가 늘고 줄었을 수 있다(그 번호가 다른 LOD다).
     auto count = LodCount();
-    if (!CanImport() || !count) {
+    if (!CanWrite() || !count) {
         const ErrorCode error = count ? ErrorCode::InvalidArgument : count.Error();
         Log::Warning(LogEditorMesh, "LOD {Lod} can no longer be changed ({Error})", lod,
                      ErrorCodeName(error));
@@ -418,6 +434,8 @@ void MeshLodImport::OnPicked(const Result<bool>& chosen, Span<const String> file
                      "changed while it was being chosen",
                      lod);
         ShowQuestionFailure(lod, Text(LodsChangedText));
+        // 남은 번호도 다른 LOD를 가리킬 수 있다.
+        batch_.next = batch_.count;
         return;
     }
 
@@ -477,6 +495,106 @@ Result<void> MeshLodImport::WriteSourceFile(uint32 lod, StringView path) noexcep
                        ? Result<bool>::Success(true)
                        : Result<bool>::Failure(ErrorCode::OutOfMemory);
         }));
+}
+
+// ---- 따로 넣은 LOD 모두 ----
+
+Result<bool> MeshLodImport::IsCustomLod(uint32 lod) const noexcept {
+    return target_.Visit(
+        false, MeshVisitor::CreateLambda([lod](const MeshView& view) noexcept -> Result<bool> {
+            if (lod >= LodCountOf(view)) {
+                return Result<bool>::Success(false);
+            }
+
+            if (view.staticMesh != nullptr) {
+                const StaticMeshSourceLod& source = view.staticMesh->sourceLods[lod];
+                return Result<bool>::Success(!source.importedWithBase &&
+                                             !IsStaticMeshLodGenerated(source));
+            }
+
+            const SkeletalMeshSourceLod& source = view.skeletalMesh->sourceLods[lod];
+            return Result<bool>::Success(
+                !source.importedWithBase &&
+                !IsSkeletalMeshLodGenerated(source, static_cast<int32>(lod)));
+        }));
+}
+
+Result<void> MeshLodImport::ImportCustomLods() noexcept {
+    if (!target_.IsSet()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (IsBusy()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!CanWrite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto count = LodCount();
+    if (!count) {
+        return Result<void>::Failure(count.Error());
+    }
+
+    if (auto made = EnsureDialog(); !made) {
+        return made;
+    }
+
+    batch_ = Batch{};
+    batch_.active = true;
+    batch_.count = count.Value();
+    ContinueBatch();
+    return Result<void>::Success();
+}
+
+void MeshLodImport::ContinueBatch() noexcept {
+    while (batch_.next < batch_.count) {
+        const uint32 lod = batch_.next++;
+        String recorded(allocator_);
+        bool exists = false;
+        auto custom = IsCustomLod(lod);
+        auto found = custom && custom.Value() ? FindRecorded(lod, recorded, &exists)
+                                              : Result<void>::Success();
+        if (!custom || !found) {
+            const ErrorCode error = custom ? found.Error() : custom.Error();
+            Log::Error(LogEditorMesh, "LOD {Lod} could not be reimported ({Error})", lod,
+                       ErrorCodeName(error));
+            ShowFailure(lod, ImportFailureReasonText(error, AssetDiagnosticCode::None));
+            continue;
+        }
+
+        if (!custom.Value()) {
+            continue;
+        }
+
+        if (exists) {
+            Run(lod, recorded.View());
+            continue;
+        }
+
+        // 답이 오면 OnPicked가 이어 간다. 열지 못했으면 까닭을 모아 두고 다음으로 간다.
+        AskFile(Question::Import, lod, batch_.count, recorded.View());
+        if (dialog_->IsPending()) {
+            return;
+        }
+    }
+
+    FinishBatch();
+}
+
+void MeshLodImport::FinishBatch() noexcept {
+    const Batch done = Move(batch_);
+    batch_ = Batch{};
+    if (done.imported == 1) {
+        PostSuccess(SucceededText.Format({{"Lod", done.lastImported}}), done.warnings);
+    } else if (done.imported > 1) {
+        PostSuccess(ManySucceededText.Format({{"Count", done.imported}}), done.warnings);
+    }
+
+    if (!done.failures.IsEmpty() && window_ != nullptr) {
+        window_->ShowError(Text(FailedTitleText), done.failures);
+    }
 }
 
 // ---- 임포트 ----
@@ -837,12 +955,23 @@ void MeshLodImport::WarnDropped(uint32 lod, Span<const Name> profiles,
 }
 
 void MeshLodImport::NotifySuccess(uint32 lod, usize warnings) noexcept {
+    if (batch_.active) {
+        ++batch_.imported;
+        batch_.lastImported = lod;
+        batch_.warnings += warnings;
+        return;
+    }
+
+    PostSuccess(SucceededText.Format({{"Lod", lod}}), warnings);
+}
+
+void MeshLodImport::PostSuccess(Text&& text, usize warnings) noexcept {
     if (window_ == nullptr) {
         return;
     }
 
     ui::NotificationInfo notice(allocator_);
-    notice.text = SucceededText.Format({{"Lod", lod}});
+    notice.text = Move(text);
     notice.expireDuration = ImportNoticeSeconds;
     notice.defaultState = ui::NotificationCompletionState::Success;
     if (warnings != 0) {
@@ -853,9 +982,16 @@ void MeshLodImport::NotifySuccess(uint32 lod, usize warnings) noexcept {
 }
 
 void MeshLodImport::ShowFailure(uint32 lod, const Text& reason) noexcept {
+    Text line = FailedText.Format({{"Lod", lod}, {"Reason", reason}});
+    if (batch_.active) {
+        batch_.failures = batch_.failures.IsEmpty()
+                              ? Move(line)
+                              : NextLineText.Format({{"Lines", batch_.failures}, {"Line", line}});
+        return;
+    }
+
     if (window_ != nullptr) {
-        window_->ShowError(Text(FailedTitleText),
-                           FailedText.Format({{"Lod", lod}, {"Reason", reason}}));
+        window_->ShowError(Text(FailedTitleText), line);
     }
 }
 

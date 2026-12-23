@@ -2490,7 +2490,7 @@ void CheckMeshCloseQuestion(Allocator& allocator, ui::UiWindowSet& windows,
 
 // 메시 창 툴바의 재임포트 펼침 검사다(MeshEditor 10.13절 7): 펼침을 열면 메뉴가 그려진다(캡처
 // StaticMeshReimport.ppm — 단추 아이콘과 펼침 화살표를 눈으로 본다). self-test 메시에는 임포트
-// 기록이 없어 두 명령은 꺼져 있다.
+// 기록이 없어 네 명령은 꺼져 있다.
 void CheckMeshReimportMenu(Allocator& allocator, ui::UiWindowSet& windows,
                            ShellAssetEditors& assetEditors, ui::UiWindow& window, AssetId id,
                            const auto& expect) noexcept {

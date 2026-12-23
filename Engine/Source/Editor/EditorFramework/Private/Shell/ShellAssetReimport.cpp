@@ -96,6 +96,7 @@ void ShellAssetReimport::Release() noexcept {
     // 대화상자가 떠 있으면 그 task가 대화상자를 쥔 채 끝내고, 결과는 끊긴 고리가 버린다.
     link_.Reset();
     dialog_.Reset();
+    done_.Unbind();
 }
 
 bool ShellAssetReimport::IsBusy() const noexcept {
@@ -180,7 +181,7 @@ Result<void> ShellAssetReimport::EnsureDialog() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ShellAssetReimport::Request(AssetReimportMode mode) noexcept {
+Result<void> ShellAssetReimport::Request(AssetReimportMode mode, DoneCallback&& done) noexcept {
     if (released_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -197,6 +198,7 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode) noexcept {
         return ready;
     }
 
+    done_ = Move(done);
     AssetOperationReport report(allocator_);
     AssetImportStatus status(allocator_);
     if (auto shown = editing_.Assets().ReimportStatus(editing_.PathOf(id_), status, report);
@@ -206,6 +208,7 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode) noexcept {
                      editing_.PathOf(id_), ErrorCodeName(shown.Error()),
                      StringView(AssetDiagnosticName(report.diagnostic.code)));
         ShowFailure(ImportFailureReasonText(shown.Error(), report.diagnostic.code));
+        Finish(false);
         return Result<void>::Success();
     }
 
@@ -219,19 +222,22 @@ Result<void> ShellAssetReimport::Request(AssetReimportMode mode) noexcept {
             source != nullptr ? DirectoryOf(source->path.View()) : StringView();
         const StringView fileName =
             source != nullptr ? LeafOf(source->relative.View()) : StringView();
-        AskFile(directory, fileName, mode == AssetReimportMode::Recorded);
+        if (!AskFile(directory, fileName, mode == AssetReimportMode::Recorded)) {
+            Finish(false);
+        }
+
         return Result<void>::Success();
     }
 
-    Run(StringView());
+    Finish(Run(StringView()));
     return Result<void>::Success();
 }
 
-void ShellAssetReimport::AskFile(StringView directory, StringView fileName, bool missing) noexcept {
+bool ShellAssetReimport::AskFile(StringView directory, StringView fileName, bool missing) noexcept {
     const SharedPtr<ui::Element> element = element_.Lock();
     if (!element) {
         ShowFailure(ImportFailureReasonText(ErrorCode::NotReady, AssetDiagnosticCode::None));
-        return;
+        return false;
     }
 
     const Text name = Text::FromValue(AssetName());
@@ -247,7 +253,10 @@ void ShellAssetReimport::AskFile(StringView directory, StringView fileName, bool
                      "The file dialog to reimport '{Path}' could not open ({Error})",
                      editing_.PathOf(id_), ErrorCodeName(opened.Error()));
         ShowFailure(ImportFailureReasonText(opened.Error(), AssetDiagnosticCode::None));
+        return false;
     }
+
+    return true;
 }
 
 void ShellAssetReimport::OnPicked(const Result<bool>& chosen, Span<const String> files) noexcept {
@@ -255,24 +264,27 @@ void ShellAssetReimport::OnPicked(const Result<bool>& chosen, Span<const String>
         Log::Warning(LogEditorFramework, "The file dialog to reimport '{Path}' failed ({Error})",
                      editing_.PathOf(id_), ErrorCodeName(chosen.Error()));
         ShowFailure(ImportFailureReasonText(chosen.Error(), AssetDiagnosticCode::None));
+        Finish(false);
         return;
     }
 
     // 취소는 아무것도 하지 않는다.
     if (!chosen.Value() || files.IsEmpty()) {
+        Finish(false);
         return;
     }
 
     // 파일을 고르는 동안 읽기 전용이 되는 등 조건이 바뀌었을 수 있다.
     if (!CanReimport()) {
         ShowFailure(ImportFailureReasonText(ErrorCode::InvalidArgument, AssetDiagnosticCode::None));
+        Finish(false);
         return;
     }
 
-    Run(files[0].View());
+    Finish(Run(files[0].View()));
 }
 
-void ShellAssetReimport::Run(StringView newSource) noexcept {
+bool ShellAssetReimport::Run(StringView newSource) noexcept {
     running_ = true;
     ROCKS_ON_SCOPE_EXIT {
         running_ = false;
@@ -285,7 +297,7 @@ void ShellAssetReimport::Run(StringView newSource) noexcept {
                      "'{Path}' was not reimported because another edit is in progress",
                      editing_.PathOf(id_));
         ShowFailure(ImportEditOpenReasonText());
-        return;
+        return false;
     }
 
     AssetOperationReport report(allocator_);
@@ -306,11 +318,18 @@ void ShellAssetReimport::Run(StringView newSource) noexcept {
             done.Error() == ErrorCode::Busy && report.diagnostic.code == AssetDiagnosticCode::None;
         ShowFailure(locked ? ImportLockedReasonText()
                            : ImportFailureReasonText(done.Error(), report.diagnostic.code));
-        return;
+        return false;
     }
 
     Log::Info(LogEditorFramework, "'{Path}' was reimported", editing_.PathOf(id_));
     NotifySuccess(warnings);
+    return true;
+}
+
+void ShellAssetReimport::Finish(bool reimported) noexcept {
+    // 콜백이 다시 청해도 되게 꺼낸 뒤 부른다.
+    const DoneCallback done = Move(done_);
+    (void)done.ExecuteIfBound(reimported);
 }
 
 void ShellAssetReimport::NotifySuccess(usize warnings) noexcept {

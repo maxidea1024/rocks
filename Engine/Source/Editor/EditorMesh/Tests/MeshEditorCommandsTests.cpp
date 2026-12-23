@@ -11,6 +11,8 @@
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <MeshTools/Import/InterchangeMesh.h>
+#include <MeshTools/Import/MeshFileReaderRegistry.h>
 
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -35,14 +37,18 @@ public:
         return enabled;
     }
 
-    Result<void> Request(AssetReimportMode mode) noexcept override {
+    Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override {
         ++(mode == AssetReimportMode::Recorded ? recorded : newFile);
+        waitsForDone = done.IsBound();
+        (void)done.ExecuteIfBound(true);
         return Result<void>::Success();
     }
 
     bool enabled = true;
     int recorded = 0;
     int newFile = 0;
+    // 마지막 요청이 끝 알림을 주었는지다.
+    bool waitsForDone = false;
 };
 
 // 세부 내용 대신 빈 요소를 주는 세부 공장이다.
@@ -65,7 +71,9 @@ editor::AssetDetailsExtension EmptyDetails(Allocator& allocator) noexcept {
 
 // 창 하나와 그 명령 목록이다.
 struct CommandBench {
-    CommandBench(Scene& scene, MeshEditorKind kind, editor::AssetWindowReimport* reimport) noexcept
+    // readers를 주면 LOD도 임포트할 수 있다.
+    CommandBench(Scene& scene, MeshEditorKind kind, editor::AssetWindowReimport* reimport,
+                 const MeshFileReaderRegistry* readers = nullptr) noexcept
         : extensions(scene.allocator), bindings(scene.allocator) {
         auto details = extensions.RegisterAssetDetails(EmptyDetails(scene.allocator));
         auto madeSet = SharedPtr<ui::CommandSet>::TryMake(scene.allocator, scene.allocator);
@@ -83,10 +91,11 @@ struct CommandBench {
         args.details.commands = &scene.commands;
         args.details.object = skeletal ? scene.body : scene.box;
         args.details.shaper = scene.shaper;
+        args.details.assets = &scene.assets.session;
         args.bindings = &bindings;
         args.reimport = reimport;
         if (!madeWindow.Value()->Build(
-                {.kind = kind, .editor = &args, .extensions = &extensions})) {
+                {.kind = kind, .editor = &args, .extensions = &extensions, .readers = readers})) {
             return;
         }
 
@@ -148,6 +157,53 @@ TEST(MeshEditorCommands_Reimport) {
     REQUIRE(without.list);
     CHECK(!without.list->IsEnabled(editor::StaticMeshReimportCommand) &&
           !without.list->IsEnabled(editor::StaticMeshReimportNewFileCommand));
+}
+
+// "+ LODs" 두 명령은 재임포트에 끝 알림을 주어 LOD로 이어 간다. LOD를 읽을 형식이 없으면 꺼지고,
+// 기본 메시만의 두 명령은 그대로 켜져 있다.
+TEST(MeshEditorCommands_ReimportLods) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshFileReaderRegistry readers(scene.allocator);
+    constexpr StringView extensions[] = {"tlod"};
+    REQUIRE(readers.Add(
+        {.name = "Lod",
+         .extensions = extensions,
+         .read = [](Span<const AssetImportSource>, mesh_import::InterchangeMesh&) noexcept {
+             return Result<void>::Failure(ErrorCode::Unsupported);
+         }}));
+    struct Row {
+        MeshEditorKind kind;
+        Guid reimport;
+        Guid lods;
+        Guid lodsNewFile;
+    };
+
+    const Row rows[] = {
+        {MeshEditorKind::Static, editor::StaticMeshReimportCommand,
+         editor::StaticMeshReimportLodsCommand, editor::StaticMeshReimportLodsNewFileCommand},
+        {MeshEditorKind::Skeletal, editor::SkeletalMeshReimportCommand,
+         editor::SkeletalMeshReimportLodsCommand, editor::SkeletalMeshReimportLodsNewFileCommand},
+    };
+    for (const Row& row : rows) {
+        CountingReimport reimport;
+        CommandBench bench(scene, row.kind, &reimport, &readers);
+        REQUIRE(bench.list);
+        CHECK(bench.list->IsEnabled(row.lods) && bench.list->IsEnabled(row.lodsNewFile));
+        CHECK(bench.list->Execute(row.lods) && reimport.recorded == 1 && reimport.waitsForDone);
+        CHECK(bench.list->Execute(row.lodsNewFile) && reimport.newFile == 1 &&
+              reimport.waitsForDone);
+        CHECK(bench.list->Execute(row.reimport) && reimport.recorded == 2 &&
+              !reimport.waitsForDone);
+        reimport.enabled = false;
+        CHECK(!bench.list->IsEnabled(row.lods) && !bench.list->IsEnabled(row.lodsNewFile));
+
+        reimport.enabled = true;
+        CommandBench unread(scene, row.kind, &reimport);
+        REQUIRE(unread.list);
+        CHECK(unread.list->IsEnabled(row.reimport) && !unread.list->IsEnabled(row.lods) &&
+              !unread.list->IsEnabled(row.lodsNewFile));
+    }
 }
 
 } // namespace mesh_editor_commands_tests_file

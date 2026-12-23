@@ -194,6 +194,22 @@ struct Flow {
         return name.IsEmpty() || script.pick.TryAssign(PathOf(name).View()).IsOk();
     }
 
+    // 따로 넣은 LOD를 모두 다시 가져온다. 묻는 LOD마다 answers의 파일을 차례로 고른다(빈 이름은
+    // 취소, 모자라면 마지막 답).
+    ErrorCode ImportAll(Span<const StringView> answers = {}) noexcept {
+        auto started = import->ImportCustomLods();
+        for (usize at = 0; modal->Count() != 0; ++at) {
+            CHECK(!import->CanImport());
+            if (!answers.IsEmpty()) {
+                CHECK(Pick(answers[at < answers.Size() ? at : answers.Size() - 1]));
+            }
+
+            modal->RunAll();
+        }
+
+        return started ? ErrorCode::None : started.Error();
+    }
+
     // LOD lod를 가져온다(물으면 답까지).
     ErrorCode Import(uint32 lod, MeshLodImportMode mode = MeshLodImportMode::Recorded) noexcept {
         auto started = import->Import(lod, mode);
@@ -527,6 +543,108 @@ TEST(MeshLodImportFlow_ChangesWhileAsking) {
     CHECK(!released && released.Error() == ErrorCode::NotReady);
 }
 
+// "+ LODs"(10.14절 7): 따로 넣은 LOD만 차례로 다시 가져오고, 기본 메시와 함께 온 것과 생성 LOD는
+// 그대로다. 실행 취소는 LOD마다 하나이고 알림은 하나다.
+TEST(MeshLodImportFlow_CustomLods) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene, MeshEditorKind::Static);
+    REQUIRE(flow.ready && flow.Put(RockFile, "rock") && flow.Pick(RockFile));
+
+    // 대상이 없으면 아무 일도 없다.
+    CHECK(flow.ImportAll() == ErrorCode::None);
+    CHECK(flow.window.notices == 0u && flow.window.errors == 0u && flow.import->CanImport());
+
+    REQUIRE(flow.Import(1) == ErrorCode::None && flow.Import(2) == ErrorCode::None &&
+            flow.Import(3) == ErrorCode::None);
+    // LOD 2는 기본 메시와 함께 온 것으로, 끝의 LOD 4는 원본 없는 생성 LOD로 둔다.
+    REQUIRE(scene.EditBox(LodFields, [&](StaticMesh& mesh) noexcept {
+        mesh.sourceLods[2].importedWithBase = true;
+        CHECK(mesh.sourceLods.TryPushBack(StaticMeshSourceLod(scene.allocator)));
+    }));
+    const int shown = flow.script.shown;
+    const uint32 notices = flow.window.notices;
+    const usize undos = flow.History().UndoCount();
+    CHECK(flow.ImportAll() == ErrorCode::None);
+    CHECK(flow.script.shown == shown && flow.Lods() == 5u);
+    CHECK(flow.History().UndoCount() == undos + 2 &&
+          flow.History().NextUndoTitle() == StringView("Import LOD 3"));
+    CHECK(flow.window.errors == 0u && flow.window.notices == notices + 1);
+    CHECK(flow.window.notice.View() == "Meshes for 2 LODs imported successfully!");
+    CHECK(scene.ReadBox([](const StaticMesh& mesh) noexcept {
+        CHECK(mesh.sourceLods[2].importedWithBase && !mesh.sourceLods[4].hasSource);
+        return true;
+    }));
+
+    // 하나뿐이면 LOD 하나를 가져온 글이고, 경고를 센다.
+    REQUIRE(scene.EditBox(
+        LodFields, [](StaticMesh& mesh) noexcept { mesh.sourceLods[1].importedWithBase = true; }));
+    REQUIRE(flow.Put(RockFile, "lossy"));
+    CHECK(flow.ImportAll() == ErrorCode::None);
+    CHECK(flow.window.notice.View() == "Mesh for LOD 3 imported successfully!" &&
+          flow.window.detail.View() == "1 warning. See the log." && flow.window.logLink);
+}
+
+// 파일이 없는 LOD는 하나씩 묻고, 취소한 것과 실패한 것만 건너뛴다. 실패는 창 하나에 모은다. 묻는
+// 동안 LOD 수가 바뀌면 멈추고, 놓으면 남은 것을 버린다.
+TEST(MeshLodImportFlow_CustomLodsAskAndFail) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene, MeshEditorKind::Static);
+    REQUIRE(flow.ready && flow.Put(RockFile, "rock") && flow.Put("Bad.trock", "empty"));
+    for (uint32 lod = 1; lod <= 4; ++lod) {
+        REQUIRE(flow.Pick(RockFile) && flow.Import(lod) == ErrorCode::None);
+    }
+
+    // 기록된 파일을 없애면 넷 다 묻는다.
+    REQUIRE(flow.Put("Other.trock", "rock") && flow.Remove(RockFile));
+    int shown = flow.script.shown;
+    uint32 notices = flow.window.notices;
+    const StringView answers[] = {"Other.trock", "", "Bad.trock", "Bad.trock"};
+    CHECK(flow.ImportAll(answers) == ErrorCode::None);
+    CHECK(flow.script.shown == shown + 4 &&
+          flow.script.title.View() == "Choose a file to import a custom LOD for LOD4");
+    CHECK(flow.window.notices == notices + 1 &&
+          flow.window.notice.View() == "Mesh for LOD 1 imported successfully!");
+    CHECK(flow.window.errors == 1u && flow.window.message.View() ==
+                                          "Failed to import LOD3: the file has no triangles.\n"
+                                          "Failed to import LOD4: the file has no triangles.");
+    CHECK(flow.Records(1, "SourceArt/Other.trock") || flow.Records(1, "Other.trock"));
+    CHECK(flow.import->CanImport());
+
+    // 파일 물음을 열지 못해도 다음 LOD로 간다(LOD 1은 기록된 파일이 있다).
+    flow.modal->fail = ErrorCode::OutOfMemory;
+    notices = flow.window.notices;
+    CHECK(flow.ImportAll() == ErrorCode::None);
+    CHECK(flow.window.notices == notices + 1 && flow.window.errors == 2u &&
+          flow.import->CanImport());
+    flow.modal->fail = ErrorCode::None;
+
+    // 묻는 동안 LOD 수가 바뀌면 남은 LOD는 묻지 않는다.
+    shown = flow.script.shown;
+    REQUIRE(flow.import->ImportCustomLods());
+    auto second = flow.import->ImportCustomLods();
+    CHECK(!second && second.Error() == ErrorCode::Busy);
+    REQUIRE(scene.EditBox(LodFields, [&](StaticMesh& mesh) noexcept {
+        CHECK(mesh.sourceLods.TryPushBack(StaticMeshSourceLod(scene.allocator)));
+    }));
+    REQUIRE(flow.Pick("Other.trock"));
+    flow.modal->RunAll();
+    CHECK(flow.script.shown == shown + 1 && flow.modal->Count() == 0 && flow.window.errors == 3u &&
+          flow.import->CanImport());
+    CHECK(flow.window.message.View() ==
+          "Failed to import LOD2: the LODs of the mesh changed while choosing the file.");
+
+    // 묻는 동안 창 내용을 놓으면 끝이다.
+    notices = flow.window.notices;
+    REQUIRE(flow.import->ImportCustomLods());
+    flow.import->Release();
+    flow.modal->RunAll();
+    CHECK(flow.modal->Count() == 0 && flow.window.notices == notices && flow.window.errors == 3u);
+    auto released = flow.import->ImportCustomLods();
+    CHECK(!released && released.Error() == ErrorCode::NotReady);
+}
+
 // 시작할 수 없는 것: LOD 0, 끝을 넘는 번호, 읽는 형식이 없음, 읽기 전용 문서, 열린 편집.
 TEST(MeshLodImportFlow_Refusals) {
     Scene scene;
@@ -557,6 +675,7 @@ TEST(MeshLodImportFlow_Refusals) {
     Flow none(scene, MeshEditorKind::Static, false);
     REQUIRE(none.ready);
     CHECK(!none.import->CanImport() && none.Import(1) == ErrorCode::InvalidArgument);
+    CHECK(none.ImportAll() == ErrorCode::InvalidArgument);
 }
 
 // 스킨 메시: 본이 맞는 파일은 LOD가 되고, 다른 뿌리 본이면 두 이름을 알리고 그대로다.
