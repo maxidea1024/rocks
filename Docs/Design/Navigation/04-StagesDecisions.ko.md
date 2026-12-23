@@ -487,3 +487,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 90(2026-12-15): CM16a2b 세부 — 수집 Warning 종류 `OwnerElement`·`Source`(2.7.1절), spline 통지 자리 `FinishEdit(false)`(2.7.3절).
 - 개정 89(2026-12-15): CM16a2a 구현 리뷰 반영 — 전체 빌드 뒤 구독 맞추기, component 안 주인 Primitive·원소 실패 격리와 Warning(문맥 `warnings`), 수집 거부는 OutOfMemory 아닌 모든 오류, 차이 28(agent 높이 넓힘 순서).
 - 개정 95(2026-12-23): NV9 상세(8장 08-StreamingCells.ko.md) — 월드 스트리밍 셀의 navigation 데이터. tile 묶음을 쿠킹이 셀에 나눠 실음(ND61–ND63), 주 데이터는 좌표 목록만(ND64), 셀 오르내림 통지(ND68), 층에 든 Actor(ND69), Tryout(ND70), 차이 60–63.
+- 개정 96(2026-12-23): NV9 설계 리뷰 반영 — 8.7절을 "바뀐 좌표" 집합으로 다시 씀(셀 재로드 뒤에도 실행 중 바뀜 유지, 옆 셀 형상이 나중에 오면 다시 짓기), 저장 셀 표지 `baseNavigation`을 쿠킹이 계산, 주 맵 교체와 좌표별 job 버리기(8.6절), 나눠 싣는 쿠킹과 셀 읽기를 NV9b에 함께 둠, 층 판정은 묶음이 확정한 층 가운데 하나라도.

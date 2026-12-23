@@ -194,5 +194,5 @@ Actor는 아니지만 자리가 있어 셀에 나눠 실을 자료다. 첫 사�
 2. 공간 자료는 행과 묶지 않는다. 하나씩 주 격자에 3.3절 규칙으로 놓는다. 층이 없고 공간 로드다.
 3. 같은 열쇠의 셀이 있으면 그 셀에 들어가고 없으면 새 셀을 만든다. 셀 내용 상자에 `content`를 합친다. `StreamingCellPlan::regions`가 든 자료의 입력 번호를 오름차순으로 가진다.
 4. 공간 자료만 든 셀은 Actor가 없다. 본문은 빈 `Level`이고 편입·내림은 보통 셀과 같다. "빈 셀은 없다"는 규칙은 행도 공간 자료도 없는 셀이 없다는 뜻이 된다.
-5. 상자가 유효하지 않거나 격자에 놓을 수 없으면 issue(`InvalidRegion`·`RegionOutOfRange`)를 남기고 `InvalidArgument`다.
+5. 상자가 유효하지 않거나 격자에 놓을 수 없으면 issue(`InvalidRegion`·`RegionOutOfRange`)를 남기고 `InvalidArgument`다. issue는 행 번호(`row`)가 아니라 새 칸 `region`에 자료 번호를 적는다. 진단을 만드는 쪽은 기술자 행을 읽기 전에 이 둘을 가른다.
 6. 자료의 byte는 공간 자료를 넣은 기능이 셀마다 만들어 `StreamingCellRecord`의 자기 칸에 둔다. 셀 나누기는 내용을 모른다.

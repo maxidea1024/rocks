@@ -92,7 +92,7 @@ Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept;
 - `LevelLoadOptions`에 `int32 streamingCell = NoStreamingCell(−1)`을 더한다. 셀 요청은 `main`·`levelInstanceGuid`·항등이 아닌 `levelTransform`과 함께 쓸 수 없다(`InvalidArgument`). 번호가 셀 표 밖이면 `InvalidArgument`(callback으로 온다).
 - 단계는 지금 상태 기계 그대로다: 에셋 준비 → 본문 읽기 → 해석 → worker 검증 → `PrepareLevelBody`. 셀 요청은 에셋 준비 단계에서 레벨 lease 뒤에 셀 `assets`를 모두 요청하고 다 준비될 때까지 기다린다. 하나라도 실패하면 셀 실패다(주 본문의 Hard 의존 실패와 같다).
 - `PreparedLevel`의 keepAlive는 레벨 lease와 셀 `assets` lease 모두를 쥔다. 셀 Level이 World에서 지워질 때 함께 놓인다.
-- 셀 요청은 조명 자료·navigation 자료를 읽지 않는다(3.6절 규칙 5 — 주 Level이 가진다).
+- 셀 요청은 조명 자료를 읽지 않는다(3.6절 규칙 5 — 주 Level이 가진다). navigation 자료는 NV9b부터 셀 칸의 것을 본문과 함께 읽는다([내비게이션](../Navigation/08-StreamingCells.ko.md) 8.5절). 그 전에는 주 Level이 가진다.
 - `RequestLevel`은 `RequestPreparedLevel`의 준비 결과를 그 자리에서 편입하는 것과 같게 다시 짠다(길 하나).
 - 스트리밍 레벨을 `main` 없이 요청하면 `Unsupported`다(2.1절 규칙 1 — `LevelAsset::streaming` 칸으로 안다). 셀 요청은 예외다.
 - 셀이 있는 레벨을 스트리밍 driver(4.3.2절)가 없는 World에서 `main`으로 요청하면 `Unsupported`다. 셀을 읽을 쪽이 없어 셀 Actor가 조용히 빠진 맵이 열리기 때문이다. 호스트는 World Subsystem 목록에 `WorldStreamingSubsystem::Type()`을 넣는다. 셀 요청은 driver 없이도 된다(셀을 직접 다루는 도구).
@@ -354,7 +354,7 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 ## 4.10 다른 기능이 보는 셀 Level
 
 - `Loaded` 셀은 World에 편입하지 않으므로 `ForEachLevel`, Actor 찾기, 태그 찾기(엔진 런타임 31.5절)에 나오지 않는다. 그래서 31.5절이 미뤄 둔 "보이지 않는 Level 거르기"는 따로 더할 것이 없다. 파괴 대기 Actor는 이미 뺀다.
-- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 조명 등록부는 그렇게 한다(Ignis IG7d1 — 14.16.3절). 내비게이션은 5.4절의 요청이다.
+- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`가 비어 있다. 조명 등록부는 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾는다(Ignis IG7d1 — 14.16.3절). 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. navigation 자료는 NV9b부터 셀마다 있고, 그 전에는 비어 있다.
 - 조명을 다시 구우면 주 Level이 `LevelChange::LightingDataChanged`를 받는다. 스트리밍은 이것에 반응하지 않는다. 멈추는 것은 `Removing`에서만이다.
 
 ## 4.11 끝
