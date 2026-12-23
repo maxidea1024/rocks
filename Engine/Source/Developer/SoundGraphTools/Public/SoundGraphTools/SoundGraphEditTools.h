@@ -84,6 +84,18 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<void> RefreshSoundGraphPatchNodes(
     const ObjectAccessContext& access, Allocator& allocator, nodegraph::GraphCommandList& list,
     SoundPatchRefreshResult& result) noexcept;
 
+// node가 Patch 노드면 참이고 patch에 부르는 SoundGraphPatch 에셋 id를 둔다(고르지 않았거나 속성을
+// 읽을 수 없으면 0). 다른 노드면 거짓이고 patch는 0이다. 오류: 할당 실패.
+//
+// 사용 예:
+//   Guid patch{};
+//   auto called = ReadSoundPatchNode(node, nodes.Catalog(), allocator, patch);
+//   if (called && called.Value()) { OpenAsset(AssetId{patch}); }
+ROCKS_SOUNDGRAPHTOOLS_API Result<bool> ReadSoundPatchNode(const nodegraph::GraphNode& node,
+                                                          const SoundGraphCatalog& catalog,
+                                                          Allocator& allocator,
+                                                          Guid& patch) noexcept;
+
 // Randomizer 문서의 clip 하나다(SoundClip 에셋 id와 채널 수).
 struct SoundRandomizerClip {
     Guid clip{};

@@ -169,6 +169,9 @@ struct CommandAction {
     Delegate<bool()> isChecked{};
     Delegate<bool()> isVisible{};
     bool repeat = false;
+    // 지금 상태를 말하는 툴팁 글이다(예: 꺼진 까닭). 툴팁을 열 때마다 부른다. 묶지 않거나 빈 Text를
+    // 돌려주면 명령 설명을 보인다.
+    Delegate<Text()> describe{};
 };
 
 class ROCKS_UIFRAMEWORK_API CommandList {
@@ -190,6 +193,13 @@ public:
     // 체크 질의(CommandAction::isChecked)가 묶인 명령이면 true다 — 툴바는 토글 버튼, 메뉴는 체크
     // 항목으로 만든다(Docs/Design/UiToolkit 32.3절). 매핑되지 않은 id는 false다.
     bool IsCheckable(Guid id) const noexcept;
+    // 동작이 말하는 지금 툴팁 글이다(CommandAction::describe). 매핑되지 않았거나 말이 없으면 빈
+    // Text다. 부르는 쪽이 명령 설명을 대신 쓴다.
+    //
+    // 사용 예:
+    //   const Text now = list.Describe(PlayId);
+    //   const Text& shown = now.IsEmpty() ? info->description : now;
+    Text Describe(Guid id) const noexcept;
     // 생성자에 준 명령 정의·바인딩이다(빌더가 이름·설명·단축키를 찾는다 — 32.3절).
     const CommandSet& Definitions() const noexcept;
     const BindingManager& Bindings() const noexcept;

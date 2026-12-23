@@ -15,8 +15,8 @@
 | `NetMatchClient` | 매치메이킹 메시지, 연결을 구동하는 `MatchClient`·`MatchHostAgent`, 승인 토큰 검증 함수(12장). 엔진 타입을 모른다 | NetTransport, Crypto |
 | `NetReplication` | 복제 객체 등록부, schema, 상태 저장소, 변경 통지, 필터, 우선순위, delta, RPC 전달 | NetSession, ObjectRuntime, MetaSchema, SpatialIndex |
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
-| `NetGame` | `NetHost`, 세션과 GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
-| `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 dump, 지표 내보내기, 예측 디버거 데이터. NW2에는 `NetTransport`에만 의존하고 `NetGame`은 NW4에서 더한다 | NetGame |
+| `NetGame` | `NetHost`, 세션과 GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, NetDiagnostics, Engine, Gameplay, LevelAssets |
+| `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 dump, 지표 내보내기, 예측 디버거 데이터. `NetGame`이 끝점을 넣고 명령을 묶으므로 거꾸로 의존하지 않는다 | NetTransport |
 | `DedicatedServer` | 전용 서버 실행 파일의 frame 박자·루프·부트(2.5절, [BuildTargets](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절 BS7c). 종류 `ServerOnly` | Engine, Gameplay, Launch, HostConfig, LogHost, NetSession(CVar `net.tick.rate`) |
 | `ScriptNet` | Sparks `@net`·`@rpc` 실행부 | NetGame, ScriptRuntime |
 

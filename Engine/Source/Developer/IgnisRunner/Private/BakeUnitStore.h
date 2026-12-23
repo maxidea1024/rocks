@@ -6,16 +6,19 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <IgnisCore/Backend/BakeUnitFileHeader.h>
+#include <IgnisCore/Lightmap/BakedAllocationKey.h>
+#include <IgnisCore/Worker/BakeNumberedFileMatch.h>
 #include <IgnisCore/Worker/BakeRunDiagnostic.h>
 #include <Platform/File.h>
 
+#include "FinishedAllocation.h"
 #include "StoredBakeUnit.h"
 
 namespace rocks::ignis {
 
 // 결과 폴더를 읽고 쓴다(Docs/Design/Ignis 14.10.12절).
 //
-// 스레드: Load와 Write는 단위가 다르면 함께 부른다.
+// 스레드: Load·Read·Write는 단위나 할당이 다르면 함께 부른다.
 class BakeUnitStore {
 public:
     BakeUnitStore(platform::FileSystem& files, StringView directory) noexcept
@@ -25,14 +28,26 @@ public:
     // 폴더를 만들고 옛 result.rigr과 diagnostics.json, 그 둘을 쓰다 만 임시 파일을 지운다.
     ErrorCode Open(Allocator& scratch) noexcept;
 
-    // 장면에 없는 번호의 단위 파일과 쓰다 만 임시 파일을 지운다. 우리가 만들지 않은 이름의 파일은
-    // 그대로 둔다.
-    ErrorCode RemoveStale(uint32 unitCount, Allocator& scratch) noexcept;
+    // 장면에 없는 번호의 단위 파일과 할당 파일, 쓰다 만 임시 파일을 지운다. 우리가 만들지 않은
+    // 이름의 파일은 그대로 둔다.
+    ErrorCode RemoveStale(uint32 unitCount, uint32 allocationCount, Allocator& scratch) noexcept;
 
     // expected와 조건이 같은 단위 파일을 찾는다. lightCount는 장면의 광원 수다. 메모리가 모자란
     // 때만 실패한다. 읽을 수 없는 파일은 손상된 것으로 본다.
     ErrorCode Load(const BakeUnitFileHeader& expected, uint32 lightCount, StoredBakeUnit& out,
                    Allocator& scratch) noexcept;
+
+    // 단위 파일을 통째로 읽는다. 파일이 없거나 읽을 수 없거나 maxBytes보다 크면 CorruptData다.
+    ErrorCode ReadUnit(uint32 unit, uint64 maxBytes, Array<uint8>& bytes,
+                       Allocator& scratch) noexcept;
+
+    // 조건이 key와 같고 내용이 온전한 할당 파일이 있으면 isReusable을 참으로 하고 out을 채운다.
+    // 메모리가 모자란 때만 실패한다.
+    ErrorCode LoadAllocation(const BakedAllocationKey& key, uint32 lightCount,
+                             FinishedAllocation& out, bool& isReusable,
+                             Allocator& scratch) noexcept;
+    ErrorCode WriteAllocation(uint32 allocation, Span<const uint8> bytes,
+                              Allocator& scratch) noexcept;
 
     ErrorCode WriteUnit(uint32 unit, Span<const uint8> bytes, Allocator& scratch) noexcept;
     ErrorCode WriteResult(Span<const uint8> bytes, Allocator& scratch) noexcept;
@@ -43,6 +58,10 @@ private:
     // 상한보다 커서 통째로 읽지 않은 파일이 expected와 어긋난 항목이다. 앞부분만 읽는다.
     BakeUnitFileField MismatchOfLarge(StringView path, const BakeUnitFileHeader& expected) noexcept;
     ErrorCode Remove(StringView path) noexcept;
+    ErrorCode MakeFolder(StringView folder, Allocator& scratch) noexcept;
+    // folder에서 match가 아는 이름 가운데 번호가 count 이상이거나 임시인 파일을 지운다.
+    ErrorCode RemoveStaleIn(StringView folder, BakeNumberedFileMatch (*match)(StringView) noexcept,
+                            uint32 count, Allocator& scratch) noexcept;
     ErrorCode RemoveNamed(StringView name, Allocator& scratch) noexcept;
     ErrorCode RemoveTemporaryOutputs(Allocator& scratch) noexcept;
 

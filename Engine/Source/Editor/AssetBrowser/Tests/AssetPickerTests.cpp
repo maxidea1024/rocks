@@ -1,13 +1,16 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Picker/AssetPicker.h"
+#include "../Private/Views/AssetPreviewOverlay.h"
 
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <AssetTestFixtures/ValueAssets.generated.h>
 #include <AssetTestFixtures/ValueAssets.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -191,6 +194,89 @@ TEST(AssetPicker_FiltersByTypeChain) {
                                [engineRock](AssetId id) noexcept { return id != engineRock; })});
     REQUIRE(filtered);
     CHECK(Shows(*filtered, {PebbleId, RockId}));
+}
+
+// 타일 재생·정지 단추다(Docs/Design/AudioSystem 3.60.5절): 미리듣기가 있는 종류에만 보이고,
+// 마우스가 위에 있으면 재생, 재생 중이면 마우스와 상관없이 정지 단추다. 누르면 그 에셋을
+// toggle한다.
+TEST(AssetPreviewOverlay_ShowsAndToggles) {
+    AssetEnv env;
+    PickerScene scene(env);
+    REQUIRE(scene.ready);
+    AssetId playing{};
+    AssetId* out = &playing;
+    editor::AssetKindRegistry kinds(env.allocator, &env.types);
+    editor::AssetPreview preview;
+    preview.toggle = Delegate<void(AssetId)>::CreateLambda(
+        [out](AssetId id) noexcept { *out = *out == id ? AssetId{} : id; });
+    preview.isPlaying =
+        Delegate<bool(AssetId)>::CreateLambda([out](AssetId id) noexcept { return *out == id; });
+    auto kind = kinds.Register({.type = GeneratedType<EditableAsset>::Id(),
+                                .displayName = Text::FromValue("Editable"),
+                                .preview = Move(preview)});
+    REQUIRE(kind);
+    auto picker = SharedPtr<AssetPicker>::TryMake(env.allocator, env.allocator, scene.scene.session,
+                                                  &env.types, &kinds, scene.shaper);
+    REQUIRE(picker);
+    REQUIRE(picker.Value()->Initialize({}));
+    uint64 rock = 0;
+    uint64 stone = 0;
+    for (const uint64 key : picker.Value()->Shown()) {
+        const AssetId id = picker.Value()->AssetIdOf(key);
+        rock = id == FixedId(RockId) ? key : rock;
+        stone = id == FixedId(StoneId) ? key : stone;
+    }
+
+    REQUIRE(rock != 0 && stone != 0);
+    auto made = SharedPtr<editor::AssetPreviewOverlay>::TryMake(env.allocator, env.allocator,
+                                                                *picker.Value());
+    REQUIRE(made);
+    editor::AssetPreviewOverlay& overlay = *made.Value();
+    REQUIRE(overlay.Initialize());
+    CHECK(overlay.Initialize().Error() == ErrorCode::AlreadyExists);
+    CHECK(overlay.GetVisibility() == ui::Visibility::Collapsed);
+    overlay.Bind(stone);
+    CHECK(overlay.GetVisibility() == ui::Visibility::Collapsed);
+
+    overlay.Bind(rock);
+    REQUIRE(overlay.GetVisibility() == ui::Visibility::Visible);
+    ui::Button* play = overlay.PlayButton();
+    ui::Button* stop = overlay.StopButton();
+    REQUIRE(play != nullptr && stop != nullptr);
+    const auto shows = [&](bool playShown, bool stopShown) noexcept {
+        overlay.UpdateBoundAttributes();
+        return (play->GetVisibility() == ui::Visibility::Visible) == playShown &&
+               (stop->GetVisibility() == ui::Visibility::Visible) == stopShown;
+    };
+    CHECK(shows(false, false));
+    overlay.OnMouseEnter(0);
+    CHECK(shows(true, false));
+
+    const auto press = [](ui::Button& button) noexcept {
+        ui::Geometry box;
+        box.size = {40, 40};
+        return button.Arrange(box).IsOk() &&
+               button.OnPointerEvent({ui::PointerEventType::Down, {5, 5}}).handled &&
+               button.OnPointerEvent({ui::PointerEventType::Up, {5, 5}}).handled;
+    };
+    REQUIRE(press(*play));
+    CHECK(playing == FixedId(RockId));
+    CHECK(shows(false, true));
+    overlay.OnMouseLeave(0);
+    CHECK(shows(false, true));
+    REQUIRE(press(*stop));
+    CHECK(playing.IsNull());
+    CHECK(shows(false, false));
+
+    // 다른 항목으로 다시 쓰면 앞 에셋의 상태를 잇지 않는다. 종류가 빠지면 접힌다.
+    playing = FixedId(RockId);
+    overlay.Bind(stone);
+    CHECK(overlay.GetVisibility() == ui::Visibility::Collapsed);
+    overlay.Bind(rock);
+    CHECK(shows(false, true));
+    kind.Value().Reset();
+    overlay.Bind(rock);
+    CHECK(overlay.GetVisibility() == ui::Visibility::Collapsed);
 }
 
 TEST(AssetPicker_SearchAndInitialSelection) {

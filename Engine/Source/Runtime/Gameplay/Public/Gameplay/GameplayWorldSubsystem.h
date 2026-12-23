@@ -1,12 +1,41 @@
 #pragma once
 
 #include <Object/AssetId.h>
+#include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <Gameplay/GameplayTypes.h>
 
 namespace rocks {
 
 class AssetManager;
+
+// 네트워크 클라이언트 World의 시작 상태다(Docs/Design/EngineRuntime 44.6절).
+enum class ReplicatedBeginPlayState : uint8 {
+    None,      // 서버의 시작을 기다린다
+    Requested, // 다음 OnEngineTick이 시작한다
+    Started,
+    Failed, // BeginPlay가 실패했다. 다시 시도하지 않는다
+};
+
+namespace detail {
+
+// 재생성으로 끝난 PlayerState의 값이다. 새 PlayerState가 옛 handle로 찾아 가져간다.
+struct PlayerStateRecord {
+    explicit PlayerStateRecord(Allocator& allocator) noexcept
+        : playerName(allocator), accountId(allocator) {
+    }
+
+    ObjectHandle object;
+    String playerName;
+    String accountId;
+    int32 playerId = 0;
+    bool isSpectator = false;
+    bool isBot = false;
+    bool inactive = false;
+};
+
+} // namespace detail
 
 // 게임 World와 게임플레이 프레임워크를 잇는 WorldSubsystem이다(Docs/Design/EngineRuntime 19.5절).
 // GameInstance OpenWorld가 만드는 World에만 생긴다(World 종류만으로 기본 생성하지 않는다 —
@@ -23,7 +52,8 @@ class ROCKS_GAMEPLAY_API GameplayWorldSubsystem final : public WorldSubsystem,
                                                         public BeginPlayDispatcher {
 public:
     // allocator는 Controller 목록용이다(묶음 allocator — Type()이 넘긴다).
-    explicit GameplayWorldSubsystem(Allocator& allocator) noexcept : controllers_(allocator) {
+    explicit GameplayWorldSubsystem(Allocator& allocator) noexcept
+        : controllers_(allocator), regeneratedStates_(allocator) {
     }
 
     // World Subsystem 목록에 넣을 생성 정보다(GameInstance OpenWorld가 더한다). 묶음 allocator를
@@ -40,6 +70,19 @@ public:
     // OpenWorld가 정한다(GameInstance 없이 만든 World에는 이 Subsystem이 없다).
     bool HasAuthority() const noexcept {
         return hasAuthority_;
+    }
+
+    // 서버의 게임이 시작했으니 이 클라이언트 World도 시작해 달라고 남긴다. BeginPlay는 World Tick
+    // 안에서 부를 수 없어 다음 OnEngineTick이 부른다. 되풀이해도 한 번이고, 서버의 시작을
+    // 기다리는 클라이언트의 게임 World가 아니면 무시한다.
+    void RequestReplicatedBeginPlay() noexcept {
+        if (waitsForServer_ && replicatedBeginPlay_ == ReplicatedBeginPlayState::None) {
+            replicatedBeginPlay_ = ReplicatedBeginPlayState::Requested;
+        }
+    }
+
+    ReplicatedBeginPlayState ReplicatedBeginPlay() const noexcept {
+        return replicatedBeginPlay_;
     }
 
     // OpenWorld가 맵 배치(populate)를 실행하는 중인지다(Pawn 배치 판정 — 20.8절).
@@ -81,16 +124,25 @@ private:
     friend class GameDirector;
     friend class GameInstance;
     friend class GameState;
+    friend class PlayerState;
 
     // 엔진 단계 CameraUpdate 콜백이다.
     static Result<void> UpdateCameras(World& world, const TickContext& context,
                                       void* user) noexcept;
 
     Array<ObjectHandle> controllers_;
+    // 재생성 한 묶음 동안만 찬다(GameInstance의 재생성 listener가 비운다).
+    Array<detail::PlayerStateRecord> regeneratedStates_;
     ObjectHandle director_;
     ObjectHandle gameState_;
     bool hasAuthority_ = true;
+    // 클라이언트의 게임 World라 서버의 시작을 기다린다.
+    bool waitsForServer_ = false;
     bool populating_ = false;
+    // GameInstance가 World를 끝내려고 플레이어를 정리하는 중이다. 나가는 PlayerState를 간직하지
+    // 않는다.
+    bool closing_ = false;
+    ReplicatedBeginPlayState replicatedBeginPlay_ = ReplicatedBeginPlayState::None;
 };
 
 } // namespace rocks

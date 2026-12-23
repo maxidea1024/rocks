@@ -674,6 +674,9 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                     block->kind == ToolBarBlockKind::Toggle ? MenuCheckKind::Check : block->check,
                 .icon = block->icon,
                 .toolTip = block->toolTip.Clone(),
+                .describe = Delegate<Text()>::CreateLambda([shared]() noexcept {
+                    return shared->describe.IsBound() ? shared->describe.Execute() : Text();
+                }),
                 .overlayIcon = block->overlayIcon,
                 .overlayColor = block->overlayColor};
             menu.AddEntry(block->label, Move(action));

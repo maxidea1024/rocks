@@ -75,7 +75,7 @@
 | Components | CM11 `StreamingSourceComponent`를 2.6.4절 모양으로(WS5 뒤) | 아니오 |
 | Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
 | Navigation | 셀별 tile 자료를 셀 표에 둘지, 주 Level 자료를 셀 편입에 맞춰 붙일지 정하기(ND22·WS8). 그때까지 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
-| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 그때까지 셀 Actor는 구움 자료를 못 찾는다. Ignis가 `LevelLightingRegistry`에서 고친다(볼륨 조회 포함) — WS4 push 커밋을 알린다 | WS5 전에 필요 |
+| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 조회는 끝났다(Ignis IG7d1 — `LevelLightingRegistry`, 볼륨 조회 포함). 셀별 나누기는 WS8에 남는다 | WS5 전에 필요 |
 | Physics | region 격자가 `World::WithWorldSettings`로 `streaming.mainGrid`·`additionalGrids`의 셀 크기를 읽기(2.2절) | 아니오 |
 | Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession::ApplyPendingReload`에 넣는다(자리는 Sparks와 정함). EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
 | Strata | `streaming` 설정·Actor 칸은 Inspector에 그대로 나온다. 층 창·셀 보기는 후속 | 아니오 |
@@ -145,3 +145,4 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 5(2026-12-22): WS3 구현에 맞춤. 대조 규칙을 쿠킹이 볼 수 있는 것으로 정함(3.1절 2 — 펼친 노드 참조는 배치 행이 있는지만), 셀 표 칸을 저장할 수 있는 형으로(3.6절 — 칸 번호 셋·상자 모서리 넷), 나누는 순서와 셀에 넣지 않는 Actor, 셀 본문 검증 지점 `CookedCell`, componentData 행을 쿠킹 뒤에 나눔(3.7절).
 - 개정 6(2026-12-22): WS4 구현에 맞춤. `FinishRequest`가 거절하는 자리와 결과, `AssetManager::CheckBlocking`, 우선순위가 닿는 곳(셀 에셋·본문 읽기·쿠킹 준비), `budgetStops`, 정책을 달고 떼는 규칙(4.3절). 실패 결과도 편입할 수 있는 자리에서 오고, 준비 중 hook의 재진입을 막으며, 준비·편입 중에 놓은 티켓의 레벨을 남기지 않는다(4.3.1절). 동기 구간 안에서는 `Engine::Run`도 `Busy`다(4.7.2절).
 - 개정 7(2026-12-22): WS5 구현에 맞춤. 공급자가 셀 표를 만들어 넘기고 순서 대신 `LoadPriority`를 받음(4.1.1절), 쓸 수 없는 소스와 모양·건너뛰기의 비교 상대·2D와 부채꼴의 교차 규칙(4.4.2절), 낮출 때의 다시 준비는 상한 밖(4.5절), 재생성 준비 알림에서 회수까지 끝냄(4.6절), 공급자 없는 Tryout(4.1.2절).
+- 개정 8(2026-12-23): 조명 등록부의 셀 조회가 끝남(Ignis IG7d1), `LevelChange::LightingDataChanged`에 스트리밍이 반응하지 않음(4.10절).

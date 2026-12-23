@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphSchema.h>
 
 // SoundGraph 문서 도메인 `Sound`의 schema다(Docs/Design/AudioSystem 3.57.17절).
@@ -10,6 +11,11 @@
 //   노드(`Sound.Convert.<From>To<To>`)를 넣어 잇고(MakeWithConversion), wildcard(Reroute)는 공통
 //   규칙, 그 밖은 거부(사유 TypeMismatch)다. 순환을 만들면 거부한다(사유 Cycle).
 // - 기본 노드: 새 주 그래프에 `Sound.OnPlay`·`Sound.Output.Mono`(UE 새 MetaSound Source).
+// - 새 노드 속성(3.60a.6절): 속성 struct의 기본값이다. 입력·값 출력·변수는 겹치지 않는 이름을 받고,
+//   변수 노드는 이을 변수가 있으면 그 속성을 복사한다.
+// - 핀 값: Float·Int·Bool·Time·String 입력이다(저장은 SoundPinValue). 칸의 기본값은 컴파일러가 쓰는
+//   값과 같다.
+// - 제목: 입력·값 출력은 그 이름, 변수는 `Get`·`Set`·`Get Delayed`와 이름이다.
 //
 // SoundGraphCatalog가 만들고 등록한다(직접 만들지 않는다).
 //
@@ -31,6 +37,21 @@ public:
     Result<void> CreateDefaultNodes(nodegraph::GraphRole role, Guid graph,
                                     nodegraph::GraphIdSource& ids,
                                     nodegraph::GraphCommandList& out) const noexcept override;
+    Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
+                                        const nodegraph::NodeTypeDescriptor& type,
+                                        nodegraph::GraphIdSource* ids, Allocator& allocator,
+                                        Array<uint8>& out) const noexcept override;
+    Result<void> DescribeNodeTitle(const nodegraph::GraphNode& node, Allocator& allocator,
+                                   String& out) const noexcept override;
+    Result<void> DescribePinValue(const nodegraph::GraphPinValueQuery& query,
+                                  nodegraph::GraphPinValueInfo& out) const noexcept override;
+    Result<void> DecodePinValue(const nodegraph::GraphPinValueQuery& query,
+                                Span<const uint8> record,
+                                nodegraph::GraphPinValue& out) const noexcept override;
+    Result<void> EncodePinValue(const nodegraph::GraphPinValueQuery& query,
+                                const nodegraph::GraphPinValue& value, Array<uint8>& out,
+                                nodegraph::GraphPinValueReject& reject) const noexcept override;
+    StringView PinValueRejectMessage(uint32 reasonCode) const noexcept override;
 
 private:
     const SoundGraphCatalog& catalog_;

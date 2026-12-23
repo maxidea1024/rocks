@@ -341,7 +341,8 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 ## 4.10 다른 기능이 보는 셀 Level
 
 - `Loaded` 셀은 World에 편입하지 않으므로 `ForEachLevel`, Actor 찾기, 태그 찾기(엔진 런타임 31.5절)에 나오지 않는다. 그래서 31.5절이 미뤄 둔 "보이지 않는 Level 거르기"는 따로 더할 것이 없다. 파괴 대기 Actor는 이미 뺀다.
-- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 바꿀 자리는 5.4절에 요청으로 적는다.
+- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`·navigation 자료가 비어 있다. 조명 등록부와 내비게이션은 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾아야 한다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. 조명 등록부는 그렇게 한다(Ignis IG7d1 — 14.16.3절). 내비게이션은 5.4절의 요청이다.
+- 조명을 다시 구우면 주 Level이 `LevelChange::LightingDataChanged`를 받는다. 스트리밍은 이것에 반응하지 않는다. 멈추는 것은 `Removing`에서만이다.
 
 ## 4.11 끝
 

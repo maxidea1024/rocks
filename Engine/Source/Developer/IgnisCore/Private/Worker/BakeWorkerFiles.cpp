@@ -7,7 +7,7 @@ namespace rocks::ignis {
 
 namespace BakeWorkerFiles_cpp {
 
-constexpr usize UnitDigits = 8;
+constexpr usize NumberDigits = 8;
 constexpr uint32 BitsPerDigit = 4;
 constexpr uint32 LetterDigitBase = 10;
 
@@ -26,36 +26,46 @@ bool ReadDigit(char character, uint32& out) noexcept {
     return false;
 }
 
+BakeNumberedFileMatch MatchName(StringView name, StringView extension) noexcept {
+    BakeNumberedFileMatch out;
+    const usize baseBytes = NumberDigits + extension.ByteCount();
+    if (name.ByteCount() < baseBytes ||
+        StringView(name.Data() + NumberDigits, extension.ByteCount()) != extension) {
+        return out;
+    }
+
+    for (usize index = 0; index < NumberDigits; ++index) {
+        uint32 digit = 0;
+        if (!ReadDigit(name.Data()[index], digit)) {
+            return out;
+        }
+
+        out.number = (out.number << BitsPerDigit) | digit;
+    }
+
+    // 임시 파일은 "<이름>.<Guid>.tmp"다.
+    const StringView rest(name.Data() + baseBytes, name.ByteCount() - baseBytes);
+    out.isTemporary = !rest.IsEmpty();
+    out.isMatch = rest.IsEmpty() || (rest.Data()[0] == '.' && rest.EndsWith(AtomicTempSuffix));
+    return out;
+}
+
 } // namespace BakeWorkerFiles_cpp
 
 Result<String> BakeUnitFileName(uint32 unit, Allocator& allocator) noexcept {
     return TryFormat(allocator, "{:08x}{}", unit, BakeUnitFileExtension);
 }
 
-BakeUnitFileMatch MatchBakeUnitFileName(StringView name) noexcept {
-    using namespace BakeWorkerFiles_cpp;
-    BakeUnitFileMatch out;
-    const usize baseBytes = UnitDigits + BakeUnitFileExtension.ByteCount();
-    if (name.ByteCount() < baseBytes ||
-        StringView(name.Data() + UnitDigits, BakeUnitFileExtension.ByteCount()) !=
-            BakeUnitFileExtension) {
-        return out;
-    }
+Result<String> BakeAllocationFileName(uint32 allocation, Allocator& allocator) noexcept {
+    return TryFormat(allocator, "{:08x}{}", allocation, BakeAllocationFileExtension);
+}
 
-    for (usize index = 0; index < UnitDigits; ++index) {
-        uint32 digit = 0;
-        if (!ReadDigit(name.Data()[index], digit)) {
-            return out;
-        }
+BakeNumberedFileMatch MatchBakeUnitFileName(StringView name) noexcept {
+    return BakeWorkerFiles_cpp::MatchName(name, BakeUnitFileExtension);
+}
 
-        out.unit = (out.unit << BitsPerDigit) | digit;
-    }
-
-    // 임시 파일은 "<이름>.<Guid>.tmp"다.
-    const StringView rest(name.Data() + baseBytes, name.ByteCount() - baseBytes);
-    out.isTemporary = !rest.IsEmpty();
-    out.isUnitFile = rest.IsEmpty() || (rest.Data()[0] == '.' && rest.EndsWith(AtomicTempSuffix));
-    return out;
+BakeNumberedFileMatch MatchBakeAllocationFileName(StringView name) noexcept {
+    return BakeWorkerFiles_cpp::MatchName(name, BakeAllocationFileExtension);
 }
 
 bool IsBakeOutputTemporary(StringView name) noexcept {
