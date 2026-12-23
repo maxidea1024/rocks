@@ -15,6 +15,7 @@
 #include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellBoot.h"
+#include "Shell/ShellCommandletRun.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellSettingsSync.h"
@@ -1687,6 +1688,21 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
 
     // 지역·언어(에디터 UI 언어·게임 미리보기 언어 — Localization 8.4절 LZ3f3·LZ5e2·LZ5e5a2)다.
     return RegisterPreviewCultureSetting(context);
+}
+
+Result<void> EditorFrameworkModule::CollectCommandlets(Array<StringView>& out) const noexcept {
+    for (usize index = 0; index < extensions_.CommandletCount(); ++index) {
+        if (auto added = out.TryPushBack(extensions_.CommandletNameAt(index)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<int32> EditorFrameworkModule::RunCommandlet(const ShellCommandletArgs& args,
+                                                   CommandletOutput& output) noexcept {
+    return RunShellCommandlet(args, output, extensions_, notifications_, worldServices_);
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {

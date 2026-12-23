@@ -1,6 +1,10 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <EditorShellApi/ShellCommandletArgs.h>
+
+#include <Core/Commandlet/Commandlet.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -241,6 +245,23 @@ public:
     // 붙일 일을 started·ended 짝으로 등록하고(토큰) Shutdown에서 토큰을 놓는다. 셸 레벨 세션이 편집
     // World를 열고 놓을 때 부른다. 셸 모듈이 살아 있는 동안 유효하다.
     virtual EditorWorldServices& WorldServices() noexcept = 0;
+
+    // 기능 모듈이 등록한 명령의 이름을 등록 순서로 out 끝에 더한다(Docs/Design/RocksStrata 53장).
+    // 이름은 그 모듈이 등록을 놓을 때까지 산다. 오류: 할당 실패.
+    virtual Result<void> CollectCommandlets(Array<StringView>& out) const noexcept = 0;
+
+    // 명령 하나를 창, 장치, 주 루프 없이 돌린다(53.3절 — 호스트의 `--run=<명령>`). 프로젝트의 에셋
+    // 세션과 레벨 세션을 열어 명령에 주고, 끝나면 열린 레벨을 버리고 닫는다. 결과는 명령의 종료
+    // 코드다. 프로젝트를 열지 못하면 Error 로그와 1이다. 오류: 할당자나 모듈 로더가 없으면
+    // InvalidArgument, 등록되지 않은 이름 NotFound, 그 밖은 명령의 오류.
+    //
+    // 사용 예(호스트):
+    //   auto code = shell->RunCommandlet({.allocator = &allocator, .modules = &modules,
+    //                                     .settings = &settings, .name = "terrain-export",
+    //                                     .arguments = arguments, .projectDirectory = directory,
+    //                                     .projectName = name}, output);
+    virtual Result<int32> RunCommandlet(const ShellCommandletArgs& args,
+                                        CommandletOutput& output) noexcept = 0;
 };
 
 } // namespace rocks::editor

@@ -1,5 +1,7 @@
 #include "ShellLevels.h"
 
+#include "ShellLevelConfig.h"
+
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Commands/HistoryMenuText.h>
@@ -74,18 +76,12 @@ ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
                          EditorWorldEndHook worldEnded, EditorWorldServices* worldServices,
                          const tags::TagDictionary* tags) noexcept
     : allocator_(allocator), assets_(assets), shaper_(Move(shaper)), tags_(tags),
-      session_(allocator,
-               {.assets = &assets.Session(),
-                .types = &assets.Types(),
-                .names = &assets.Names(),
-                .tags = tags,
-                .subsystemCatalog = subsystemCatalog,
-                .settings = settings,
-                .outerSubsystems = outerSubsystems,
-                .worldEnded = worldEnded,
-                .worldServices = worldServices,
-                // 프로젝트 WorldSettings 클래스다(41.3절 4 — ShellAssets::Open이 풀었다).
-                .worldSettingsType = assets.WorldSettingsClass().Type()}),
+      session_(allocator, MakeShellLevelConfig(assets, {.subsystemCatalog = subsystemCatalog,
+                                                        .settings = settings,
+                                                        .outerSubsystems = outerSubsystems,
+                                                        .worldEnded = worldEnded,
+                                                        .worldServices = worldServices,
+                                                        .tags = tags})),
       title_(allocator), newLevelPath_(allocator) {
     // 에셋 흐름(삭제·이름 바꾸기·임포트 교체)이 열린 레벨 패키지를 세션 쪽으로 닫는다(24.4절).
     assets_.Session().SetPackageCloser(&session_);

@@ -7,6 +7,7 @@
 #include <EditorFramework/Shell/AssetEditorListener.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
+#include <EditorFramework/Shell/CommandletExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
@@ -375,6 +376,25 @@ public:
         return preSaveHooks_;
     }
 
+    // 창 없이 부를 명령을 등록한다(Docs/Design/RocksStrata 53장 — `--run=<이름>`). 토큰을 놓으면
+    // 명령(그 lease)을 놓는다. 오류: 이름 규칙 위반이나 함수 없음 InvalidArgument, 같은 이름
+    // AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterCommandlet(CommandletExtension&& extension) noexcept;
+
+    bool HasCommandlet(StringView name) const noexcept;
+
+    usize CommandletCount() const noexcept {
+        return commandlets_.Size();
+    }
+
+    // index번째 명령의 이름이다(등록 순서 — 범위 밖이면 빈 값).
+    StringView CommandletNameAt(usize index) const noexcept;
+
+    // name 명령을 부른다. 오류: 없는 이름 NotFound, 그 밖은 명령의 오류. 명령 안에서 명령을
+    // 등록하거나 놓지 않는다.
+    Result<int32> RunCommandlet(StringView name, ShellCommandletContext& context,
+                                Span<const StringView> arguments) noexcept;
+
 private:
     friend class ShellExtensionToken;
 
@@ -424,7 +444,15 @@ private:
         AssetPreSaveToken token;
     };
 
+    // 명령 등록 하나다.
+    struct CommandletEntry {
+        uint64 handle = 0;
+        CommandletExtension extension;
+    };
+
     void Release(uint64 handle) noexcept;
+    // handle이 명령 등록이면 놓고 참이다(ShellExtensionsCommandlets.cpp).
+    bool ReleaseCommandlet(uint64 handle) noexcept;
     // handle이 창 명령이면 창에서 떼고 놓은 뒤 참이다.
     bool ReleaseWindowCommands(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
@@ -487,6 +515,7 @@ private:
     // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;
+    Array<CommandletEntry> commandlets_;
     uint64 nextHandle_ = 1;
 };
 
