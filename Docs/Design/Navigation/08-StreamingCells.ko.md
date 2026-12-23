@@ -36,6 +36,8 @@
 | ND68 | 셀 통지 | `DynamicModifiersOnly`에서 agent마다 "바뀐 좌표" 집합을 둔다. 실행 중 바뀜이 닿은 좌표가 들어가고, 셀이 내려가도 남는다. 셀이 오르내려 생긴 등록·해제는 저장 navmesh에 든 요소면 바뀐 좌표만 다시 짓는다. 바뀐 좌표의 tile을 붙이면 다시 짓는다 | 저장한 그대로인 tile을 다시 짓지 않는 것은 UE와 같다. 바뀐 좌표를 다시 짓는 것은 다르다(차이 60): Rocks는 tile cache layer 대신 World 형상으로 다시 지으므로, 옆 셀이 없을 때 다시 지은 tile은 그 셀이 올라오면 고쳐야 한다 |
 | ND69 | 층에 든 Actor | 저장 navmesh에는 층이 없는 Actor와 `WorldStreamingSettings::baseNavigationLayers`의 층에 하나라도 든 Actor만 넣는다. 층은 셀 나누기의 묶음이 확정한 값이다(층이 섞인 묶음은 층이 없다). `Editor` 종류 층은 층이 없는 것으로 본다(쿠킹이 뺀다) | UE `BaseNavmeshDataLayers`(하나라도 들면 넣는다 — `IsInBaseNavmesh`). 셀과 다른 층 값을 쓰면 늘 올라오는 셀의 Actor가 저장 navmesh에서 빠질 수 있다. 지금 저장은 편집 World의 모든 Actor로 지은 navmesh를 내보내므로, 켜지 않은 층의 벽도 길을 막는다 |
 | ND70 | Tryout | 스트리밍을 켠 Tryout은 편집 World에서 내보낸 데이터를 나눠 쓴다. 편집 World가 navmesh를 짓지 않았으면 레벨 에셋에 저장된 데이터를 쓴다. 둘 다 없으면 ND67이다 | 형상으로 지으면 시작할 때 올라온 셀 밖에는 navmesh가 없다. 쿠킹한 게임과 결과도 다르다 |
+| ND71 | 나눠 붙이기 | 셀의 tile은 한 Tick에 정한 수까지만 붙이고 뗀다(NV9e). 시간이 아니라 수로 자른다. 아직 붙지 않은 좌표는 미상주 집합에 남아 `needsStreaming`으로 알린다. 주 데이터와 `Whole`은 지금처럼 한 번에 붙인다 | 기본 묶음의 붙이기가 한 프레임을 넘는다. 수로 자르면 기계와 부하에 상관없이 같은 Tick에 같은 tile이 붙는다. UE는 묶음을 한 번에 붙인다 |
+| ND72 | 자리 키우기 | tile의 데이터와 이음을 옮기지 않고 자리 배열만 새로 잡는다(NV9e). 자리 번호와 salt가 그대로라 tile ref도 그대로다. vendoring한 Detour에 함수를 하나 더한다(`Rocks.patch`) | 키우는 시간의 대부분이 tile 복사와 다시 잇기다 |
 
 `Dynamic` World와 활성 tile 모드(invoker)는 지금처럼 저장 데이터를 쓰지 않고 올라온 형상으로 짓는다(차이 27). 셀 데이터도 Debug 로그만 남기고 쓰지 않는다.
 
@@ -141,7 +143,19 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 - 주 Level이 아닌 `Level`에 `Main`이나 `Cell`이 오거나, 셀 Level에 `Whole`·`Main`이 오면 Warning을 내고 쓰지 않는다. `Main`을 받은 주 Level이 아닌 레벨은 그 뒤 데이터가 없는 레벨로 다룬다. 셀 Level도 주 Level도 아닌 레벨(따로 편입한 레벨 인스턴스)의 `Whole`은 5.5절대로 붙인다.
 - 옮긴 레벨(레벨 Transform)은 스트리밍 레벨이 될 수 없으므로 여기서 다루지 않는다.
 
-비용: 셀 하나를 붙이는 일은 편입 한 번 안에서 끝난다(시간 예산은 셀 단위다 — 월드 스트리밍 4.6절). 기본값이면 묶음 하나에 tile이 최대 약 10,500개(1,024 m 칸, 10 m tile)라 한 프레임에 붙이기에 클 수 있다. tile 자리를 키우는 프레임은 지금 tile을 모두 옮기므로 더 크다. NV9b와 NV9c를 함께 처음 빌드할 때 둘 다 재고, push 전에 이 절에 적는다. 한 프레임 예산을 크게 넘으면 묶음을 여러 프레임에 나눠 붙이는 단계를 더한다.
+### 비용(2026-12-24 측정)
+
+셀 하나를 붙이는 일은 편입 한 번 안에서 끝난다(시간 예산은 셀 단위다 — 월드 스트리밍 4.6절). `StreamingBench`가 2,048 m 바닥(tile 43,264개, 폭 988 cm)을 묶음 크기 셋으로 나눠 모두 올렸다 내린다. Development, i5-13600KF, 네 번 잰 범위이고 다른 빌드가 함께 돌고 있었다. 붙이기와 떼기는 평균, 자리 키우기는 평균과 가장 긴 값이다.
+
+| 묶음 | tile 최대 | 붙이기 | 자리 키우기가 든 붙이기 | 떼기 | 다음 프레임 |
+|---|---|---|---|---|---|
+| 256 m | 676 | 1.3–1.7 ms | 45–72 ms, 최대 64–110 ms | 0.8–1.0 ms | 0.02 ms |
+| 512 m | 2,704 | 5.4–9.6 ms | 44–51 ms, 최대 57–64 ms | 2.9–3.4 ms | 0.02–0.05 ms |
+| 1,024 m(기본) | 10,816 | 22.5–25.3 ms | 55–95 ms, 최대 71–151 ms | 12–25 ms | 0.04–0.08 ms |
+
+- navigation 데이터가 없는 셀의 편입은 0.003 ms 이하다. 위 시간은 모두 tile 몫이고 tile 하나에 약 2.1 µs다.
+- 자리는 16,384개에서 65,536개까지 두 번 키웠다. 키우는 프레임은 묶음 크기와 상관없이 길다. 지금 tile을 모두 복사하고 이웃을 다시 잇기 때문이다.
+- 기본 묶음은 한 프레임(60 Hz에서 16.7 ms)을 넘고, 자리 키우기는 몇 배를 넘는다. 그래서 여러 프레임에 나눠 붙이는 NV9e를 더한다. 그 전까지는 `navigationChunkSize`를 줄이면 붙이기는 짧아지지만 자리 키우기는 그대로다.
 
 ## 8.7 `DynamicModifiersOnly`(NV9c)
 
@@ -223,6 +237,7 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 | NV9b | `navigationChunkSize`, 쿠킹이 나눠 싣기, 셀 칸 읽기, `Main`·`Cell` 붙이기와 떼기, 살아 있는 좌표(8.6절), Tryout. 붙이는 시간은 NV9c와 함께 처음 빌드할 때 재서 push 전에 8.6절에 적는다 | NV9a |
 | NV9c | `baseNavigation` 칸, `DynamicModifiersOnly`(8.7절) | NV9b |
 | NV9d | `baseNavigationLayers`(8.8절) | NV9c |
+| NV9e | 셀 tile을 여러 프레임에 나눠 붙이고 떼기, tile을 다시 잇지 않는 자리 키우기(ND71·ND72, 8.6절 비용). 상세 규칙은 단계를 시작할 때 이 장에 적는다 | NV9d |
 
 나눠 쓰는 쿠킹과 읽는 로더를 같은 단계에 둔다. 따로 두면 그 사이에 쿠킹한 스트리밍 맵에는 navmesh가 없다. NV9b만 있으면 `DynamicModifiersOnly` 맵에서 셀이 오를 때 옆 tile을 불필요하게, 또는 형상이 모자란 채 다시 지으므로 NV9b와 NV9c는 한 번에 push한다.
 
