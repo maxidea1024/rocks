@@ -21,10 +21,20 @@ constinit CVar<int32> DistanceFieldLevelVar =
         .Help("Distance field resolution level of font faces: 1 low, 2 medium, 3 high (UE "
               "UI.SlateSDFText.ResolutionLevel).");
 
+// UE Localization.HangulTextWrappingMethod의 PerSyllable 값이다(나머지 값은 모두 단어 단위다).
+constexpr int32 HangulWrappingPerSyllable = 0;
+constexpr int32 HangulWrappingPerWord = 1;
+
+constinit CVar<int32> HangulWrappingVar =
+    cvar::Var("ui.text.hangul_wrapping", HangulWrappingPerWord)
+        .Help("How Hangul text wraps: 0 between any two syllables, 1 only between words (UE "
+              "Localization.HangulTextWrappingMethod).");
+
 } // namespace
 
 Result<void> RegisterUiFontSettings(config::ConfigContext& context) noexcept {
-    return context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar);
+    return context.Register(DistanceFieldEnableVar, DistanceFieldModeVar, DistanceFieldLevelVar,
+                            HangulWrappingVar);
 }
 
 text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
@@ -33,6 +43,11 @@ text::FontRasterPolicy ReadUiFontRasterPolicy() noexcept {
     policy.mode = DistanceFieldModeVar.Get();
     policy.level = DistanceFieldLevelVar.Get();
     return policy;
+}
+
+text::HangulWrapping ReadUiHangulWrapping() noexcept {
+    return HangulWrappingVar.Get() == HangulWrappingPerSyllable ? text::HangulWrapping::Syllable
+                                                                : text::HangulWrapping::Word;
 }
 
 } // namespace rocks::ui

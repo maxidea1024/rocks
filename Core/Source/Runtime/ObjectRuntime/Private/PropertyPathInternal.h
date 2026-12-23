@@ -197,6 +197,11 @@ struct PathRunner {
         cursor.keys_ = &out;
     }
 
+    // PathReadReferences의 출력 목록을 건다(리플렉션 B9i4).
+    static void BindReferences(PathCursor& cursor, Array<ObjectHandle>& out) noexcept {
+        cursor.references_ = &out;
+    }
+
     // PathPrepareStructElements의 출력 준비물을 건다(리플렉션 B9i3c4).
     static void BindElements(PathCursor& cursor, PreparedStructElements& out) noexcept {
         cursor.elements_ = &out;

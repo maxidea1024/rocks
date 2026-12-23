@@ -146,7 +146,7 @@ bool RunGpuTestFrames(Allocator& allocator, const GpuTestOptions& options, Trace
 
     // 장치는 lane 시작 전과 종료 뒤에만 이 스레드 것이다(Thread lane) — 렌더러는 그때 열고 닫는다.
     // 셰이더 집합은 렌더러를 닫은 뒤에 부서진다(lease — 아래 끝에서).
-    if (!bench.laneRenderer.Open(bench.device, shaders.set, testing::BgraWindow)) {
+    if (!bench.laneRenderer.Open(bench.device, shaders.set, testing::LinearWindow)) {
         return false;
     }
 

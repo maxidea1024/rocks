@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -109,9 +110,47 @@ TEST(UiRender_MaterialPassTypeDescs) {
     CHECK(vertex->materialShouldCompile == &ui::UiMaterialPassShouldCompile);
     CHECK(pixel->materialShouldCompile == &ui::UiMaterialPassShouldCompile);
     CHECK(vertex->permutation.dimensions.IsEmpty());
-    REQUIRE(pixel->permutation.dimensions.Size() == 1);
-    CHECK(shader::ShaderPermutationValueCount(pixel->permutation.dimensions[0]) ==
-          ui::UiMaterialShapeCount);
+    // 모양 × 대상 공간이고(53.8절 4항), 순열 id 함수가 도메인 부호화와 같다.
+    REQUIRE(pixel->permutation.dimensions.Size() == 2);
+    CHECK(shader::ValidateShaderPermutationDomain(pixel->permutation).Value() ==
+          ui::UiMaterialPixelPermutationCount);
+    for (const ui::UiMaterialShape shape :
+         {ui::UiMaterialShape::Default, ui::UiMaterialShape::RoundedBox}) {
+        for (const bool gamma : {false, true}) {
+            const uint32 values[] = {static_cast<uint32>(shape), gamma ? 1u : 0u};
+            CHECK(shader::EncodeShaderPermutation(pixel->permutation, values).Value() ==
+                  ui::UiMaterialPixelPermutation(shape, gamma));
+        }
+    }
+}
+
+// 이미지·보관 픽셀 셰이더는 대상과 원본의 공간을, 나머지 그림 셰이더는 대상 공간만 순열로 갖는다.
+// UiPixelPermutation이 두 도메인 부호화와 같다(53.8절 4항).
+TEST(UiRender_PixelPermutationsFollowTheBlendSpace) {
+    for (const shader::ShaderTypeName& name : {ui::UiImagePixelType, ui::UiRetainedPixelType}) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        REQUIRE(type->permutation.dimensions.Size() == 2);
+        for (const bool output : {false, true}) {
+            for (const bool source : {false, true}) {
+                const uint32 values[] = {output ? 1u : 0u, source ? 1u : 0u};
+                CHECK(shader::EncodeShaderPermutation(type->permutation, values).Value() ==
+                      ui::UiPixelPermutation(output, source));
+            }
+        }
+    }
+
+    for (const shader::ShaderTypeName& name :
+         {ui::UiSolidPixelType, ui::UiMaskPixelType, ui::UiAlphaMaskPixelType,
+          ui::UiRoundedBoxPixelType, ui::UiLinePixelType, ui::UiSdfTextPixelType,
+          ui::UiMsdfTextPixelType}) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        REQUIRE(type->permutation.dimensions.Size() == 1);
+        const uint32 gamma[] = {1u};
+        CHECK(shader::EncodeShaderPermutation(type->permutation, gamma).Value() ==
+              ui::UiPixelPermutation(true));
+    }
 }
 
 TEST(UiRender_MaterialPassEnumeration) {
@@ -138,17 +177,17 @@ TEST(UiRender_MaterialPassEnumeration) {
         return matching;
     };
 
-    // UserInterface 머티리얼은 정점 하나·픽셀 순열 둘이다.
+    // UserInterface 머티리얼은 정점 하나·픽셀 순열 넷(모양 × 대상 공간)이다.
     usize total = 0;
     CHECK(count({}, ui::UiMaterialVertexType, total) == 1);
-    CHECK(count({}, ui::UiMaterialPixelType, total) == ui::UiMaterialShapeCount);
-    CHECK(total == 1 + ui::UiMaterialShapeCount);
+    CHECK(count({}, ui::UiMaterialPixelType, total) == ui::UiMaterialPixelPermutationCount);
+    CHECK(total == 1 + ui::UiMaterialPixelPermutationCount);
     // Surface 머티리얼에는 UI pass가 없다.
     CHECK(count({.domain = MaterialDomain::Surface}, ui::UiMaterialPixelType, total) == 0);
     CHECK(total == 0);
     // 엔진 기본 머티리얼은 UI pass도 컴파일한다.
     CHECK(count({.domain = MaterialDomain::Surface, .engineDefaultMaterial = true},
-                ui::UiMaterialPixelType, total) == ui::UiMaterialShapeCount);
+                ui::UiMaterialPixelType, total) == ui::UiMaterialPixelPermutationCount);
 }
 
 } // namespace ui_material_shader_types_tests_file

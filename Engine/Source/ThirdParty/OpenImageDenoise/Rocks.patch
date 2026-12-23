@@ -1,0 +1,1642 @@
+diff --git a/api/api.cpp b/api/api.cpp
+index 34c1894..d8ffd5e 100644
+--- a/api/api.cpp
++++ b/api/api.cpp
+@@ -541,6 +541,17 @@ OIDN_API_NAMESPACE_BEGIN
+     return OIDN_ERROR_UNKNOWN;
+   }
+ 
++  // Rocks: parallel-for function of the CPU device
++  OIDN_API void oidnSetDeviceParallelFor(OIDNDevice deviceC, OIDNParallelForFunction function, void* userPtr)
++  {
++    Device* device = reinterpret_cast<Device*>(deviceC);
++    OIDN_TRY
++      checkHandle(deviceC);
++      OIDN_LOCK_DEVICE(device);
++      device->setParallelFor(function, userPtr);
++    OIDN_CATCH_DEVICE(device)
++  }
++
+   OIDN_API void oidnCommitDevice(OIDNDevice deviceC)
+   {
+     Device* device = reinterpret_cast<Device*>(deviceC);
+diff --git a/common/platform.h b/common/platform.h
+index 2cd55e4..8b43cd0 100644
+--- a/common/platform.h
++++ b/common/platform.h
+@@ -338,20 +338,16 @@ OIDN_NAMESPACE_BEGIN
+   }
+ #endif
+ 
+-  inline bool isEnvVar(const std::string& name)
++  // Rocks: environment variables of the user must not change the results, so none is read
++  inline bool isEnvVar(const std::string&)
+   {
+-    auto* str = getenv(name.c_str());
+-    return (str != nullptr);
++    return false;
+   }
+ 
+   template<typename T>
+-  inline bool getEnvVar(const std::string& name, T& value)
++  inline bool getEnvVar(const std::string&, T&)
+   {
+-    auto* str = getenv(name.c_str());
+-    bool found = (str != nullptr);
+-    if (found)
+-      value = fromString<T>(str);
+-    return found;
++    return false;
+   }
+ 
+   template<typename T>
+diff --git a/core/buffer.cpp b/core/buffer.cpp
+index c8ca2f8..f254c4a 100644
+--- a/core/buffer.cpp
++++ b/core/buffer.cpp
+@@ -32,12 +32,12 @@ OIDN_NAMESPACE_BEGIN
+     return getEngine()->getDevice();
+   }
+ 
+-  void Buffer::read(size_t byteOffset, size_t byteSize, void* dstHostPtr, SyncMode sync)
++  void Buffer::read(size_t /*byteOffset*/, size_t /*byteSize*/, void* /*dstHostPtr*/, SyncMode /*sync*/)
+   {
+     throw Exception(Error::InvalidOperation, "reading the buffer is not supported");
+   }
+ 
+-  void Buffer::write(size_t byteOffset, size_t byteSize, const void* srcHostPtr, SyncMode sync)
++  void Buffer::write(size_t /*byteOffset*/, size_t /*byteSize*/, const void* /*srcHostPtr*/, SyncMode /*sync*/)
+   {
+     throw Exception(Error::InvalidOperation, "writing the buffer is not supported");
+   }
+diff --git a/core/color.cpp b/core/color.cpp
+index 43b3ed0..aed3f50 100644
+--- a/core/color.cpp
++++ b/core/color.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ #include "color.h"
++#include "exception.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+@@ -10,7 +11,11 @@ OIDN_NAMESPACE_BEGIN
+   TransferFunction::TransferFunction(Type type)
+     : type(type)
+   {
+-    const float xMax = math::reduce_max(forward(vec3f(yMax)));
++    // Rocks: the C runtime logarithm depends on the CPU, so the value of log(yMax + 1) is written out. The other curves
++    // belong to the RT filter, which is not imported.
++    if (type != Type::Linear && type != Type::Log)
++      throw Exception(Error::InvalidArgument, "unsupported transfer function");
++    const float xMax = type == Type::Log ? 11.0898818f : yMax;
+     normScale    = 1./xMax;
+     rcpNormScale = xMax;
+   }
+diff --git a/core/context.h b/core/context.h
+index 8b99deb..6d3d88e 100644
+--- a/core/context.h
++++ b/core/context.h
+@@ -17,11 +17,9 @@ OIDN_NAMESPACE_BEGIN
+ 
+   #define OIDN_INIT_STATIC_MODULE(name) init_##name()
+ #else
+-  #define OIDN_INIT_STATIC_MODULE(name) modules.load(#name)
++  #error "Rocks builds only the static library"
+ #endif
+ 
+-#define OIDN_INIT_MODULE(name) modules.load(#name)
+-
+   // Global library context
+   class Context : public Verbose
+   {
+@@ -117,7 +115,6 @@ OIDN_NAMESPACE_BEGIN
+     std::mutex mutex;
+     bool fullyInited = false;
+     std::set<DeviceType> initedDeviceTypes;
+-    ModuleLoader modules;
+     std::map<DeviceType, std::unique_ptr<DeviceFactory>> deviceFactories;
+     std::vector<Ref<PhysicalDevice>> physicalDevices;
+   };
+diff --git a/core/device.cpp b/core/device.cpp
+index 9b7b04f..a489b0c 100644
+--- a/core/device.cpp
++++ b/core/device.cpp
+@@ -5,7 +5,6 @@
+ #include "subdevice.h"
+ #include "engine.h"
+ #include "context.h"
+-#include "rt_filter.h"
+ #include "rtlightmap_filter.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -308,6 +307,11 @@ OIDN_NAMESPACE_BEGIN
+     getEngine()->submitWaitSemaphores(semaphores, values, timeoutsMs, numSemaphores);
+   }
+ 
++  void Device::setParallelFor(OIDNParallelForFunction, void*)
++  {
++    throw Exception(Error::InvalidOperation, "the device has no parallel-for function");
++  }
++
+   Ref<Filter> Device::newFilter(const std::string& type)
+   {
+     if (isVerbose(2))
+@@ -315,9 +319,8 @@ OIDN_NAMESPACE_BEGIN
+ 
+     Ref<Filter> filter;
+ 
+-    if (type == "RT")
+-      filter = makeRef<RTFilter>(this);
+-    else if (type == "RTLightmap")
++    // Rocks: the RT filter is not imported
++    if (type == "RTLightmap")
+       filter = makeRef<RTLightmapFilter>(this);
+     else
+       throw Exception(Error::InvalidArgument, "unknown filter type: '" + type + "'");
+diff --git a/core/device.h b/core/device.h
+index f65f88f..7259bd1 100644
+--- a/core/device.h
++++ b/core/device.h
+@@ -57,6 +57,10 @@ OIDN_NAMESPACE_BEGIN
+     static Error getError(Device* device, const char** outMessage);
+ 
+     void setAsyncError(Error code, const std::string& message);
++
++    // Rocks: parallel-for function of the caller (CPU device only)
++    virtual void setParallelFor(OIDNParallelForFunction function, void* userPtr);
++
+     void setErrorFunction(ErrorFunction func, void* userPtr);
+ 
+     // Some devices (e.g. CUDA, HIP) need to change some per-thread state, which must be later restored
+@@ -105,7 +109,7 @@ OIDN_NAMESPACE_BEGIN
+     virtual bool needWeightAndBiasOnDevice() const { return true; }
+ 
+     // Memory
+-    virtual Storage getPtrStorage(const void* ptr) { return Storage::Undefined; }
++    virtual Storage getPtrStorage(const void* /*ptr*/) { return Storage::Undefined; }
+     bool isSystemMemorySupported()  const { return systemMemorySupported; }
+     bool isManagedMemorySupported() const { return managedMemorySupported; }
+     ExternalMemoryTypeFlags getExternalMemoryTypes() const { return externalMemoryTypes; }
+diff --git a/core/engine.cpp b/core/engine.cpp
+index bd318db..b9e25b4 100644
+--- a/core/engine.cpp
++++ b/core/engine.cpp
+@@ -19,7 +19,7 @@ OIDN_NAMESPACE_BEGIN
+   }
+ 
+   // Returns the actual size and required alignment of a buffer allocated from a heap/arena
+-  SizeAndAlignment Engine::getBufferByteSizeAndAlignment(size_t byteSize, Storage storage)
++  SizeAndAlignment Engine::getBufferByteSizeAndAlignment(size_t byteSize, Storage /*storage*/)
+   {
+     return {byteSize, memoryAlignment};
+   }
+@@ -39,52 +39,52 @@ OIDN_NAMESPACE_BEGIN
+     return makeRef<USMBuffer>(arena, byteSize, byteOffset);
+   }
+ 
+-  Ref<Buffer> Engine::newNativeBuffer(void* handle)
++  Ref<Buffer> Engine::newNativeBuffer(void* /*handle*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "creating a shared buffer from a native handle is not supported by the device");
+   }
+ 
+-  Ref<Buffer> Engine::newExternalBuffer(ExternalMemoryTypeFlags fdType,
+-                                        int fd, size_t byteSize)
++  Ref<Buffer> Engine::newExternalBuffer(ExternalMemoryTypeFlags /*fdType*/,
++                                        int /*fd*/, size_t /*byteSize*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "creating a shared buffer from a POSIX file descriptor is not supported by the device");
+   }
+ 
+-  Ref<Buffer> Engine::newExternalBuffer(ExternalMemoryTypeFlags handleType,
+-                                        void* handle, const void* name, size_t byteSize)
++  Ref<Buffer> Engine::newExternalBuffer(ExternalMemoryTypeFlags /*handleType*/,
++                                        void* /*handle*/, const void* /*name*/, size_t /*byteSize*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "creating a shared buffer from a Win32 handle is not supported by the device");
+   }
+ 
+-  Ref<Semaphore> Engine::newExternalSemaphore(ExternalSemaphoreTypeFlags fdType,
+-                                              int fd)
++  Ref<Semaphore> Engine::newExternalSemaphore(ExternalSemaphoreTypeFlags /*fdType*/,
++                                              int /*fd*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "creating a shared semaphore from a POSIX file descriptor is not supported by the device");
+   }
+ 
+-  Ref<Semaphore> Engine::newExternalSemaphore(ExternalSemaphoreTypeFlags handleType,
+-                                              void* handle, const void* name)
++  Ref<Semaphore> Engine::newExternalSemaphore(ExternalSemaphoreTypeFlags /*handleType*/,
++                                              void* /*handle*/, const void* /*name*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "creating a shared semaphore from a Win32 handle is not supported by the device");
+   }
+ 
+-  void Engine::submitSignalSemaphores(Semaphore* const* semaphores,
+-                                      const uint64_t* values,
+-                                      int numSemaphores)
++  void Engine::submitSignalSemaphores(Semaphore* const* /*semaphores*/,
++                                      const uint64_t* /*values*/,
++                                      int /*numSemaphores*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "signaling semaphores is not supported by the device");
+   }
+ 
+-  void Engine::submitWaitSemaphores(Semaphore* const* semaphores,
+-                                    const uint64_t* values,
+-                                    const uint32_t* timeoutsMs,
+-                                    int numSemaphores)
++  void Engine::submitWaitSemaphores(Semaphore* const* /*semaphores*/,
++                                    const uint64_t* /*values*/,
++                                    const uint32_t* /*timeoutsMs*/,
++                                    int /*numSemaphores*/)
+   {
+     throw Exception(Error::InvalidOperation,
+       "waiting on semaphores is not supported by the device");
+@@ -119,32 +119,32 @@ OIDN_NAMESPACE_BEGIN
+     return fusion == Fusion::None;
+   }
+ 
+-  Ref<ConcatConv> Engine::newConcatConv(const ConcatConvDesc& desc)
++  Ref<ConcatConv> Engine::newConcatConv(const ConcatConvDesc& /*desc*/)
+   {
+     throw std::logic_error("concat+conv operation is not implemented");
+   }
+ 
+-  Ref<ConcatConv2> Engine::newConcatConv2(const ConcatConvDesc& desc)
++  Ref<ConcatConv2> Engine::newConcatConv2(const ConcatConvDesc& /*desc*/)
+   {
+     throw std::logic_error("concat+conv operation is not implemented");
+   }
+ 
+-  void* Engine::usmAlloc(size_t byteSize, Storage storage)
++  void* Engine::usmAlloc(size_t /*byteSize*/, Storage /*storage*/)
+   {
+     throw std::logic_error("USM is not supported by the device");
+   }
+ 
+-  void Engine::usmFree(void* ptr, Storage storage)
++  void Engine::usmFree(void* /*ptr*/, Storage /*storage*/)
+   {
+     throw std::logic_error("USM is not supported by the device");
+   }
+ 
+-  void Engine::usmCopy(void* dstPtr, const void* srcPtr, size_t byteSize)
++  void Engine::usmCopy(void* /*dstPtr*/, const void* /*srcPtr*/, size_t /*byteSize*/)
+   {
+     throw std::logic_error("USM is not supported by the device");
+   }
+ 
+-  void Engine::submitUSMCopy(void* dstPtr, const void* srcPtr, size_t byteSize)
++  void Engine::submitUSMCopy(void* /*dstPtr*/, const void* /*srcPtr*/, size_t /*byteSize*/)
+   {
+     throw std::logic_error("USM is not supported by the device");
+   }
+diff --git a/core/engine.h b/core/engine.h
+index eef47f5..600080f 100644
+--- a/core/engine.h
++++ b/core/engine.h
+@@ -83,8 +83,8 @@ OIDN_NAMESPACE_BEGIN
+ 
+     // Ops
+     virtual bool isConvSupported(Fusion fusion) const;
+-    virtual bool isConcatConvSupported(Fusion fusion) const { return false; }
+-    virtual bool isConcatConv2Supported(Fusion fusion) const { return false; }
++    virtual bool isConcatConvSupported(Fusion /*fusion*/) const { return false; }
++    virtual bool isConcatConv2Supported(Fusion /*fusion*/) const { return false; }
+ 
+     virtual Ref<Conv> newConv(const ConvDesc& desc) = 0;
+     virtual Ref<ConcatConv> newConcatConv(const ConcatConvDesc& desc);
+diff --git a/core/graph.cpp b/core/graph.cpp
+index 346219e..b66d057 100644
+--- a/core/graph.cpp
++++ b/core/graph.cpp
+@@ -125,7 +125,7 @@ OIDN_NAMESPACE_BEGIN
+     conv->setName(name);
+     auto dstAlloc = addOp(conv, {srcOp}, conv->getDstDesc());
+ 
+-    lazyInits.push_back([=]()
++    lazyInits.push_back([=, this]()
+     {
+       conv->setSrc(srcAlloc->tensor);
+       conv->setDst(dstAlloc->tensor);
+@@ -219,7 +219,7 @@ OIDN_NAMESPACE_BEGIN
+       auto dstAlloc = addOp(concatConv, {src0Op, src1Op}, concatConv->getDstDesc(),
+                             concatConv->isPreConcatConv());
+ 
+-      lazyInits.push_back([=]()
++      lazyInits.push_back([=, this]()
+       {
+         concatConv->setSrc(src0Alloc->tensor, src1Alloc->tensor);
+         concatConv->setDst(dstAlloc->tensor);
+@@ -264,7 +264,7 @@ OIDN_NAMESPACE_BEGIN
+       concatConv->setName(name);
+       auto dstAlloc = addOp(concatConv, {src0Op, src1Op}, concatConv->getDstDesc());
+ 
+-      lazyInits.push_back([=]()
++      lazyInits.push_back([=, this]()
+       {
+         concatConv->setSrc(src0Alloc->tensor, src1Alloc->tensor);
+         concatConv->setDst(dstAlloc->tensor);
+diff --git a/core/module.h b/core/module.h
+index df5859d..54f8cb9 100644
+--- a/core/module.h
++++ b/core/module.h
+@@ -4,7 +4,6 @@
+ #pragma once
+ 
+ #include "common/common.h"
+-#include <unordered_set>
+ 
+ #if defined(_WIN32)
+   #define OIDN_MODULE_EXPORT extern "C" __declspec(dllexport)
+@@ -21,33 +20,4 @@
+   #define OIDN_DECLARE_INIT_STATIC_MODULE(name) OIDN_DECLARE_INIT_MODULE(name)
+ #endif
+ 
+-OIDN_NAMESPACE_BEGIN
+-
+-  class ModuleLoader
+-  {
+-  public:
+-    ModuleLoader();
+-
+-    bool load(const std::string& name);
+-
+-  private:
+-  #if defined(_WIN32)
+-    using Path = std::wstring;
+-    static constexpr const wchar_t* pathSeps = L"/\\";
+-  #else
+-    using Path = std::string;
+-    static constexpr const char* pathSeps = "/\\";
+-  #endif
+-
+-    static void* getSymbolAddress(void* module, const std::string& name);
+-    static void closeModule(void* module);
+-
+-    // Returns the absolute path of the module that contains the given address
+-    // If address is nullptr, returns the path of this module
+-    static Path getModulePath(void* address = nullptr);
+-
+-    Path modulePathPrefix; // absolute path of the module directory with trailing path separator
+-    std::unordered_set<std::string> modules; // loaded module names
+-  };
+-
+-OIDN_NAMESPACE_END
+\ No newline at end of file
++// Rocks: no module is loaded from a file; the CPU device is registered statically
+diff --git a/core/op.h b/core/op.h
+index 2643cee..360b0ad 100644
+--- a/core/op.h
++++ b/core/op.h
+@@ -21,7 +21,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+     // Scratch memory
+     virtual size_t getScratchByteSize() { return 0; }
+-    virtual void setScratch(const Ref<Buffer>& scratch) {}
++    virtual void setScratch(const Ref<Buffer>& /*scratch*/) {}
+ 
+     // Finalization is required before submission
+     virtual void finalize() {}
+diff --git a/core/tensor.cpp b/core/tensor.cpp
+index a8ee783..4cbbf03 100644
+--- a/core/tensor.cpp
++++ b/core/tensor.cpp
+@@ -39,7 +39,7 @@ OIDN_NAMESPACE_BEGIN
+       throw std::invalid_argument("invalid tensor descriptor");
+   }
+ 
+-  Ref<Tensor> Tensor::toDevice(Engine* engine, Storage storage)
++  Ref<Tensor> Tensor::toDevice(Engine* /*engine*/, Storage /*storage*/)
+   {
+     return this;
+   }
+diff --git a/core/tensor.h b/core/tensor.h
+index 65238f5..be5ca93 100644
+--- a/core/tensor.h
++++ b/core/tensor.h
+@@ -65,7 +65,6 @@ OIDN_NAMESPACE_BEGIN
+     operator ispc::TensorAccessor3D_chw();
+     operator ispc::TensorAccessor3D_ChwBc();
+     operator ispc::TensorAccessor4D_IOhwBiBo();
+-    operator ispc::TensorAccessor4D_OIhwPoQiRoSi();
+ 
+     virtual Ref<Tensor> toDevice(Engine* engine, Storage storage = Storage::Device);
+ 
+diff --git a/core/tensor_layout.h b/core/tensor_layout.h
+index cf284c9..c215179 100644
+--- a/core/tensor_layout.h
++++ b/core/tensor_layout.h
+@@ -66,7 +66,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+       ByteOffset() = default;
+ 
+-      oidn_host_device_inline ByteOffset(int C, int H, int W)
++      oidn_host_device_inline ByteOffset(int /*C*/, int H, int W)
+       {
+         hByteStride = uint32_t(W) * wByteStride;
+         cByteStride = uint32_t(H) * hByteStride;
+@@ -93,7 +93,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+       ByteOffset() = default;
+ 
+-      oidn_host_device_inline ByteOffset(int C, int H, int W)
++      oidn_host_device_inline ByteOffset(int C, int /*H*/, int W)
+       {
+         wByteStride = uint32_t(C) * cByteStride;
+         hByteStride = uint32_t(W) * wByteStride;
+@@ -126,7 +126,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+     TensorByteOffsetChwBc() = default;
+ 
+-    oidn_host_device_inline TensorByteOffsetChwBc(int C, int H, int W)
++    oidn_host_device_inline TensorByteOffsetChwBc(int /*C*/, int H, int W)
+     {
+       hByteStride = uint32_t(W) * wByteStride;
+       CByteStride = round_up(uint32_t(H) * hByteStride, TensorLayoutTraitsChwBc::CByteAlignment);
+@@ -175,7 +175,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+       ByteOffset() = default;
+ 
+-      oidn_host_device_inline ByteOffset(int O, int I, int H, int W)
++      oidn_host_device_inline ByteOffset(int /*O*/, int I, int H, int W)
+       {
+         hByteStride = uint32_t(W) * wByteStride;
+         iByteStride = uint32_t(H) * hByteStride;
+@@ -206,7 +206,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+     TensorByteOffsetOIhwBiBo() = default;
+ 
+-    oidn_host_device_inline TensorByteOffsetOIhwBiBo(int O, int I, int H, int W)
++    oidn_host_device_inline TensorByteOffsetOIhwBiBo(int /*O*/, int I, int H, int W)
+     {
+       hByteStride = uint32_t(W)     * wByteStride;
+       IByteStride = uint32_t(H)     * hByteStride;
+@@ -252,7 +252,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+     TensorByteOffsetIOhwBiBo() = default;
+ 
+-    oidn_host_device_inline TensorByteOffsetIOhwBiBo(int O, int I, int H, int W)
++    oidn_host_device_inline TensorByteOffsetIOhwBiBo(int O, int /*I*/, int H, int W)
+     {
+       hByteStride = uint32_t(W)     * wByteStride;
+       OByteStride = uint32_t(H)     * hByteStride;
+@@ -303,7 +303,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+     TensorByteOffsetOIhwPoQiRoSi() = default;
+ 
+-    oidn_host_device_inline TensorByteOffsetOIhwPoQiRoSi(int O, int I, int H, int W)
++    oidn_host_device_inline TensorByteOffsetOIhwPoQiRoSi(int /*O*/, int I, int H, int W)
+     {
+       hByteStride = uint32_t(W)     * wByteStride;
+       IByteStride = uint32_t(H)     * hByteStride;
+@@ -357,7 +357,7 @@ OIDN_NAMESPACE_BEGIN
+ 
+       ByteOffset() = default;
+ 
+-      oidn_host_device_inline ByteOffset(int O, int I, int H, int W)
++      oidn_host_device_inline ByteOffset(int /*O*/, int I, int H, int W)
+       {
+         wByteStride = uint32_t(I) * iByteStride;
+         hByteStride = uint32_t(W) * wByteStride;
+diff --git a/core/unet_filter.cpp b/core/unet_filter.cpp
+index b3a7c83..eeb929a 100644
+--- a/core/unet_filter.cpp
++++ b/core/unet_filter.cpp
+@@ -66,6 +66,9 @@ OIDN_NAMESPACE_BEGIN
+       return static_cast<int>(quality);
+     else if (name == "maxMemoryMB")
+       return maxMemoryMB;
++    // Rocks: the memory that the committed filter uses, in MBs rounded up. Upstream only prints it.
++    else if (name == "memoryMB")
++      return static_cast<int>((memoryByteSize + 1024*1024 - 1) / (1024*1024));
+     else if (name == "tileAlignment")
+       return tileAlignment;
+     else if (name == "alignment")
+@@ -668,6 +671,8 @@ OIDN_NAMESPACE_BEGIN
+     }
+ 
+     // Print statistics
++    memoryByteSize = totalMemoryByteSize;
++
+     if (device->isVerbose(2))
+       std::cout << "Memory usage: " << totalMemoryByteSize << std::endl;
+ 
+diff --git a/core/unet_filter.h b/core/unet_filter.h
+index 37bc1e3..1bb0198 100644
+--- a/core/unet_filter.h
++++ b/core/unet_filter.h
+@@ -55,6 +55,7 @@ OIDN_NAMESPACE_BEGIN
+     bool directional = false;
+     float inputScale = std::numeric_limits<float>::quiet_NaN();
+     bool cleanAux = false;
++    size_t memoryByteSize = 0; // memory usage of the built model
+     int maxMemoryMB = -1;     // maximum memory usage limit in MBs, disabled if < 0
+     int prevMaxMemoryMB = -1; // maximum memory usage limit in MBs from the previous commit
+ 
+diff --git a/devices/cpu/cpu_autoexposure.cpp b/devices/cpu/cpu_autoexposure.cpp
+index 7589698..b587fb3 100644
+--- a/devices/cpu/cpu_autoexposure.cpp
++++ b/devices/cpu/cpu_autoexposure.cpp
+@@ -23,45 +23,43 @@ OIDN_NAMESPACE_BEGIN
+     ispc::ImageAccessor srcAcc = *src;
+     float* dstPtr = getDstPtr();
+ 
+-    engine->submitFunc([=]()
++    engine->submitFunc([=, this]()
+     {
+       // Compute the average log luminance of the downsampled image
++      // Rocks: one sum per row of bins, added in row order, so the split across threads does not matter
+       using Sum = std::pair<float, int>;
++      std::vector<Sum> rowSums(numBinsH, Sum(0.f, 0));
+ 
+-      Sum sum =
+-        tbb::parallel_deterministic_reduce(
+-          tbb::blocked_range2d<int>(0, numBinsH, 0, numBinsW),
+-          Sum(0.f, 0),
+-          [&](const tbb::blocked_range2d<int>& r, Sum sum) -> Sum
+-          {
+-            // Iterate over bins
+-            for (int i = r.rows().begin(); i != r.rows().end(); ++i)
+-            {
+-              for (int j = r.cols().begin(); j != r.cols().end(); ++j)
+-              {
+-                // Compute the average luminance in the current bin
+-                const int beginH = int(ptrdiff_t(i)   * srcAcc.H / numBinsH);
+-                const int beginW = int(ptrdiff_t(j)   * srcAcc.W / numBinsW);
+-                const int endH   = int(ptrdiff_t(i+1) * srcAcc.H / numBinsH);
+-                const int endW   = int(ptrdiff_t(j+1) * srcAcc.W / numBinsW);
++      parallel_for(numBinsH, [&](int i)
++      {
++        Sum& sum = rowSums[i];
++        for (int j = 0; j < numBinsW; ++j)
++        {
++          // Compute the average luminance in the current bin
++          const int beginH = int(ptrdiff_t(i)   * srcAcc.H / numBinsH);
++          const int beginW = int(ptrdiff_t(j)   * srcAcc.W / numBinsW);
++          const int endH   = int(ptrdiff_t(i+1) * srcAcc.H / numBinsH);
++          const int endW   = int(ptrdiff_t(j+1) * srcAcc.W / numBinsW);
+ 
+-                const float L = ispc::autoexposureDownsample(srcAcc, beginH, endH, beginW, endW);
++          const float L = ispc::autoexposureDownsample(srcAcc, beginH, endH, beginW, endW);
+ 
+-                // Accumulate the log luminance
+-                if (L > eps)
+-                {
+-                  sum.first += math::log2(L);
+-                  sum.second++;
+-                }
+-              }
+-            }
++          // Accumulate the log luminance
++          if (L > eps)
++          {
++            sum.first += ispc::autoexposureLog(L);
++            sum.second++;
++          }
++        }
++      });
+ 
+-            return sum;
+-          },
+-          [](Sum a, Sum b) -> Sum { return Sum(a.first+b.first, a.second+b.second); }
+-        );
++      Sum sum(0.f, 0);
++      for (const Sum& rowSum : rowSums)
++      {
++        sum.first  += rowSum.first;
++        sum.second += rowSum.second;
++      }
+ 
+-      *dstPtr = (sum.second > 0) ? (key / math::exp2(sum.first / float(sum.second))) : 1.f;
++      *dstPtr = (sum.second > 0) ? (key / ispc::autoexposureExp(sum.first / float(sum.second))) : 1.f;
+     }, ct);
+   }
+ 
+diff --git a/devices/cpu/cpu_autoexposure.ispc b/devices/cpu/cpu_autoexposure.ispc
+index 06e3391..e9fc2d2 100644
+--- a/devices/cpu/cpu_autoexposure.ispc
++++ b/devices/cpu/cpu_autoexposure.ispc
+@@ -23,3 +23,14 @@ export uniform float autoexposureDownsample(const uniform ImageAccessor& color,
+ 
+   return reduce_add(L) / ((endH - beginH) * (endW - beginW));
+ }
++
++// Rocks: natural logarithm and exponential of this library. The C runtime picks an implementation by CPU.
++export uniform float autoexposureLog(uniform float x)
++{
++  return log(x);
++}
++
++export uniform float autoexposureExp(uniform float x)
++{
++  return exp(x);
++}
+diff --git a/devices/cpu/cpu_common.cpp b/devices/cpu/cpu_common.cpp
+index 06decc1..c1349fd 100644
+--- a/devices/cpu/cpu_common.cpp
++++ b/devices/cpu/cpu_common.cpp
+@@ -4,9 +4,6 @@
+ #include "cpu_common.h"
+ #if !defined(OIDN_BNNS)
+   #include "cpu_conv_ispc.h"
+-  #if defined(OIDN_ARCH_X64) && !defined(__APPLE__)
+-    #include "cpu_conv_amx_ispc.h"
+-  #endif
+ #endif
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -124,34 +121,6 @@ OIDN_NAMESPACE_BEGIN
+ 
+     return acc;
+   }
+-
+-#if defined(OIDN_ARCH_X64) && !defined(__APPLE__)
+-  Tensor::operator ispc::TensorAccessor4D_OIhwPoQiRoSi()
+-  {
+-    if (getRank() != 4 || layout != TensorLayout::OIhw2o16i16o2i)
+-      throw std::logic_error("incompatible tensor accessor");
+-
+-    ispc::TensorAccessor4D_OIhwPoQiRoSi acc;
+-    acc.ptr = static_cast<int8_t*>(getPtr());
+-
+-    const int B = getTensorLayoutInfo(layout).blockC;
+-    const int P = 2;
+-    const int Q = 16;
+-    const int R = 16;
+-    const int S = 2;
+-
+-    const uint32_t SiByteStride = uint32_t(getDataTypeSize(dataType));
+-    const uint32_t RoByteStride = uint32_t(S * SiByteStride);
+-    const uint32_t QiByteStride = uint32_t(R * RoByteStride);
+-    const uint32_t PoByteStride = uint32_t(Q * QiByteStride);
+-    const uint32_t wByteStride  = uint32_t(P * PoByteStride);
+-    const uint32_t hByteStride = uint32_t(getW()) * wByteStride;
+-    const uint32_t IByteStride = uint32_t(getH()) * hByteStride;
+-    acc.OByteStride = uint32_t(getPaddedI() / B) * IByteStride;
+-
+-    return acc;
+-  }
+-#endif
+ #endif
+ 
+   ispc::Tile toISPC(const Tile& tile)
+diff --git a/devices/cpu/cpu_conv.cpp b/devices/cpu/cpu_conv.cpp
+index 7e45c5e..e1a7d54 100644
+--- a/devices/cpu/cpu_conv.cpp
++++ b/devices/cpu/cpu_conv.cpp
+@@ -25,7 +25,6 @@ OIDN_NAMESPACE_BEGIN
+     const int blockC = getTensorLayoutInfo(dstDesc.layout).blockC;
+     const int IC = srcDesc.getPaddedC(); // input channels
+     const int OC = dstDesc.getPaddedC(); // output channels
+-    const int OH = dstDesc.getH();       // output height
+     const int OW = dstDesc.getW();       // output width
+ 
+     const int OCB = OC / blockC; // number of output channel blocks
+@@ -48,21 +47,7 @@ OIDN_NAMESPACE_BEGIN
+     const int maxOWC = max(OW / (2*blockOW), 1); // max number of output width chunks
+     OWC = min(ceil_div(OW, chunkOW), maxOWC);    // number of output width chunks
+ 
+-    // Tweak the number of output width chunks to maximize threading efficiency
+-    const int numThreads = engine->getNumThreads();
+-    double bestThreadEff = 0;
+-    for (int curOWC = OWC; curOWC < maxOWC; ++curOWC)
+-    {
+-      const size_t N = size_t(OCBB) * OH * curOWC; // work amount
+-      const double threadEff = 1. - double(N % numThreads) / N;
+-      if (threadEff > bestThreadEff)
+-      {
+-        OWC = curOWC;
+-        bestThreadEff = threadEff;
+-        if (threadEff >= 0.99)
+-          break;
+-      }
+-    }
++    // Rocks: upstream also raises the number of chunks to fit the number of threads. The work must not depend on it.
+   }
+ 
+   void CPUConv::submitKernels(const Ref<CancellationToken>& ct)
+@@ -77,7 +62,7 @@ OIDN_NAMESPACE_BEGIN
+     kernel.dst    = *dst;
+     kernel.relu   = activation == Activation::ReLU;
+ 
+-    engine->submitFunc([=]
++    engine->submitFunc([=, this]
+     {
+       const int OH = kernel.dst.H; // output height
+       const int OW = kernel.dst.W; // output width
+diff --git a/devices/cpu/cpu_conv.ispc b/devices/cpu/cpu_conv.ispc
+index 6b7d312..04ba013 100644
+--- a/devices/cpu/cpu_conv.ispc
++++ b/devices/cpu/cpu_conv.ispc
+@@ -90,7 +90,7 @@ inline unmasked void CPUConvKernel_computeBlock(
+     {
+       #pragma unroll
+       for (uniform size_t bow = 0; bow < blockOW; ++bow)
+-        accumRow[bocb][bow] = max(accumRow[bocb][bow], 0);
++        accumRow[bocb][bow] = max(accumRow[bocb][bow], 0.f);
+     }
+   }
+ 
+diff --git a/devices/cpu/cpu_device.cpp b/devices/cpu/cpu_device.cpp
+index 8963307..0b91b9e 100644
+--- a/devices/cpu/cpu_device.cpp
++++ b/devices/cpu/cpu_device.cpp
+@@ -19,11 +19,6 @@
+     #include <sys/syscall.h>
+   #endif
+ 
+-  // AMX feature control
+-  #define ARCH_GET_XCOMP_PERM 0x1022
+-  #define ARCH_REQ_XCOMP_PERM 0x1023
+-  #define XFEATURE_XTILECFG   17
+-  #define XFEATURE_XTILEDATA  18
+ #endif
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -112,10 +107,6 @@ OIDN_NAMESPACE_BEGIN
+   {
+     systemMemorySupported  = true;
+     managedMemorySupported = true;
+-
+-    // Get default values from environment variables
+-    getEnvVar("OIDN_NUM_THREADS", numThreads);
+-    getEnvVar("OIDN_SET_AFFINITY", setAffinity);
+   }
+ 
+   void CPUDevice::init()
+@@ -124,32 +115,6 @@ OIDN_NAMESPACE_BEGIN
+     if (physicalDevice->arch == CPUArch::Unknown)
+     {
+       physicalDevice->arch = getNativeArch();
+-
+-    #if defined(OIDN_ARCH_X64)
+-      if (physicalDevice->arch == CPUArch::AVX512_AMXFP16)
+-      {
+-      #if defined(_WIN32)
+-        // Check whether AMX is enabled by Windows
+-        const DWORD64 features = GetEnabledXStateFeatures();
+-        if ((features & (1 << XFEATURE_XTILECFG))  == 0 ||
+-            (features & (1 << XFEATURE_XTILEDATA)) == 0)
+-        {
+-          printWarning("AMX not enabled by the OS");
+-          physicalDevice->arch = CPUArch::AVX512; // fallback to plain AVX-512
+-        }
+-      #elif defined(__linux__)
+-        // We must request permission to use AMX on Linux
+-        if (syscall(SYS_arch_prctl, ARCH_REQ_XCOMP_PERM, XFEATURE_XTILEDATA))
+-        {
+-          printWarning("failed to get AMX enabled by the OS");
+-          physicalDevice->arch = CPUArch::AVX512; // fallback to plain AVX-512
+-        }
+-      #else
+-        // We don't support AMX on other OSes
+-        physicalDevice->arch = CPUArch::AVX512; // fallback to plain AVX-512
+-      #endif
+-      }
+-    #endif
+     }
+ 
+     arch = physicalDevice->arch;
+@@ -165,7 +130,7 @@ OIDN_NAMESPACE_BEGIN
+     weightLayout = TensorLayout::oihw;
+     tensorBlockC = 1;
+ 
+-    engine.reset(new BNNSEngine(this, numThreads));
++    engine.reset(new BNNSEngine(this));
+   #else
+     if (arch == CPUArch::AVX512)
+     {
+@@ -188,12 +153,9 @@ OIDN_NAMESPACE_BEGIN
+       tensorBlockC = 8;
+     }
+ 
+-    engine.reset(new CPUEngine(this, numThreads));
++    engine.reset(new CPUEngine(this));
+   #endif
+ 
+-    numThreads = engine->arena->max_concurrency();
+-    setAffinity = bool(engine->affinity);
+-
+     subdevices.emplace_back(new Subdevice(std::move(engine)));
+ 
+     if (isVerbose())
+@@ -213,55 +175,30 @@ OIDN_NAMESPACE_BEGIN
+       }
+       std::cout << std::endl;
+ 
+-      std::cout << "  Tasking   :";
+-      std::cout << " TBB" << TBB_VERSION_MAJOR << "." << TBB_VERSION_MINOR;
+-    #if TBB_INTERFACE_VERSION >= 12002
+-      std::cout << " TBB_header_interface_" << TBB_INTERFACE_VERSION << " TBB_lib_interface_" << TBB_runtime_interface_version();
+-    #else
+-      std::cout << " TBB_header_interface_" << TBB_INTERFACE_VERSION << " TBB_lib_interface_" << tbb::TBB_runtime_interface_version();
+-    #endif
+-      std::cout << std::endl;
+-      std::cout << "    Threads : " << numThreads << " (" << (setAffinity ? "affinitized" : "non-affinitized") << ")" << std::endl;
+     }
+   }
+ 
+-  Storage CPUDevice::getPtrStorage(const void* ptr)
++  Storage CPUDevice::getPtrStorage(const void* /*ptr*/)
+   {
+     return Storage::Host;
+   }
+ 
+   int CPUDevice::getInt(const std::string& name)
+   {
+-    if (name == "numThreads")
+-      return numThreads;
+-    else if (name == "setAffinity")
+-      return setAffinity;
+-    else
+-      return Device::getInt(name);
++    return Device::getInt(name);
+   }
+ 
+   void CPUDevice::setInt(const std::string& name, int value)
+   {
+-    if (name == "numThreads")
+-    {
+-      if (!isEnvVar("OIDN_NUM_THREADS"))
+-        numThreads = value;
+-      else if (numThreads != value)
+-        printWarning("OIDN_NUM_THREADS environment variable overrides device parameter");
+-    }
+-    else if (name == "setAffinity")
+-    {
+-      if (!isEnvVar("OIDN_SET_AFFINITY"))
+-        setAffinity = value;
+-      else if (setAffinity != bool(value))
+-        printWarning("OIDN_SET_AFFINITY environment variable overrides device parameter");
+-    }
+-    else
+-      Device::setInt(name, value);
+-
++    Device::setInt(name, value);
+     dirty = true;
+   }
+ 
++  void CPUDevice::setParallelFor(OIDNParallelForFunction function, void* userPtr)
++  {
++    tasking = {function, userPtr};
++  }
++
+   void CPUDevice::wait()
+   {
+     for (auto& subdevice : subdevices)
+diff --git a/devices/cpu/cpu_device.h b/devices/cpu/cpu_device.h
+index 8d8ac17..0d85507 100644
+--- a/devices/cpu/cpu_device.h
++++ b/devices/cpu/cpu_device.h
+@@ -48,6 +48,9 @@ OIDN_NAMESPACE_BEGIN
+ 
+     int getInt(const std::string& name) override;
+     void setInt(const std::string& name, int value) override;
++    void setParallelFor(OIDNParallelForFunction function, void* userPtr) override;
++
++    const Tasking& getTasking() const { return tasking; }
+ 
+     void wait() override;
+ 
+@@ -59,8 +62,7 @@ OIDN_NAMESPACE_BEGIN
+   private:
+     CPUArch arch = CPUArch::Unknown;
+ 
+-    int numThreads = 0; // autodetect by default
+-    bool setAffinity = true;
++    Tasking tasking;
+ 
+     // Used only for initialization
+     Ref<CPUPhysicalDevice> physicalDevice;
+diff --git a/devices/cpu/cpu_engine.cpp b/devices/cpu/cpu_engine.cpp
+index 338c054..548cba0 100644
+--- a/devices/cpu/cpu_engine.cpp
++++ b/devices/cpu/cpu_engine.cpp
+@@ -6,9 +6,6 @@
+ #include "cpu_engine.h"
+ #if !defined(OIDN_BNNS)
+   #include "cpu_conv.h"
+-  #if defined(OIDN_ARCH_X64) && !defined(__APPLE__)
+-    #include "cpu_conv_amx.h"
+-  #endif
+ #endif
+ #include "cpu_pool.h"
+ #include "cpu_upsample.h"
+@@ -19,94 +16,29 @@
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+-  CPUEngine::CPUEngine(CPUDevice* device, int numThreads)
++  CPUEngine::CPUEngine(CPUDevice* device)
+     : device(device)
+-  {
+-    // Get the thread affinities for one thread per core on non-hybrid CPUs with SMT
+-  #if !(defined(__APPLE__) && defined(OIDN_ARCH_ARM64))
+-    if (device->setAffinity
+-      #if TBB_INTERFACE_VERSION >= 12020 // oneTBB 2021.2 or later
+-        && tbb::info::core_types().size() <= 1 // non-hybrid cores
+-      #endif
+-       )
+-    {
+-      affinity = std::make_shared<ThreadAffinity>(1, device->verbose);
+-      if (affinity->getNumThreads() == 0 ||                                           // detection failed
+-          tbb::this_task_arena::max_concurrency() == affinity->getNumThreads() ||     // no SMT
+-          (tbb::this_task_arena::max_concurrency() % affinity->getNumThreads()) != 0) // hybrid SMT
+-        affinity.reset(); // disable affinitization
+-    }
+-  #endif
+-
+-    // Create the task arena
+-    const int maxNumThreads = affinity ? affinity->getNumThreads() : tbb::this_task_arena::max_concurrency();
+-    numThreads = (numThreads > 0) ? min(numThreads, maxNumThreads) : maxNumThreads;
+-    arena = std::make_shared<tbb::task_arena>(numThreads);
+-
+-    // Automatically set the thread affinities
+-    if (affinity)
+-      observer = std::make_shared<PinningObserver>(affinity, *arena);
+-
+-    // Start the queue processing thread
+-    queueThread = std::thread([&]() { processQueue(); });
+-  }
+-
+-  CPUEngine::~CPUEngine()
+-  {
+-    {
+-      std::lock_guard<std::mutex> lock(queueMutex);
+-      queueShutdown = true;
+-    }
+-    queueCond.notify_all();
+-    queueThread.join();
+-
+-    if (observer)
+-      observer.reset();
+-  }
++  {}
+ 
+   bool CPUEngine::isConvSupported(Fusion fusion) const
+   {
+-    if (device->getArch() == CPUArch::AVX512_AMXFP16)
+-    {
+-      return fusion == Fusion::None ||
+-             fusion == Fusion::UpsampleSrc0 ||
+-             fusion == Fusion::PoolDst;
+-    }
+-    else
+-      return fusion == Fusion::None;
++    return fusion == Fusion::None;
+   }
+ 
+   bool CPUEngine::isConcatConvSupported(Fusion fusion) const
+   {
+-    if (device->getArch() == CPUArch::AVX512_AMXFP16)
+-    {
+-      return fusion == Fusion::None ||
+-             fusion == Fusion::UpsampleSrc0 ||
+-             fusion == Fusion::PoolDst;
+-    }
+-    else
+-      return fusion == Fusion::None;
++    return fusion == Fusion::None;
+   }
+ 
+ #if !defined(OIDN_BNNS)
+   Ref<Conv> CPUEngine::newConv(const ConvDesc& desc)
+   {
+-  #if defined(OIDN_ARCH_X64) && !defined(__APPLE__)
+-    if (device->getArch() == CPUArch::AVX512_AMXFP16)
+-      return makeRef<CPUConvAMX>(this, desc);
+-    else
+-  #endif
+-      return makeRef<CPUConv>(this, desc);
++    return makeRef<CPUConv>(this, desc);
+   }
+ #endif
+ 
+   Ref<ConcatConv> CPUEngine::newConcatConv(const ConcatConvDesc& desc)
+   {
+-  #if defined(OIDN_ARCH_X64) && !defined(__APPLE__)
+-    if (device->getArch() == CPUArch::AVX512_AMXFP16)
+-      return makeRef<CPUConcatConvAMX>(this, desc);
+-    else
+-  #endif
+     return makeRef<PreConcatConvCHW>(this, desc);
+   }
+ 
+@@ -142,11 +74,14 @@ OIDN_NAMESPACE_BEGIN
+ 
+   void CPUEngine::submitFunc(std::function<void()>&& f, const Ref<CancellationToken>& ct)
+   {
++    if (ct && ct->isCancelled())
+     {
+-      std::lock_guard<std::mutex> lock(queueMutex);
+-      queue.push({std::move(f), ct});
++      device->setAsyncError(Error::Cancelled, "execution was cancelled");
++      return;
+     }
+-    queueCond.notify_all();
++
++    TaskingScope scope(device->getTasking());
++    f();
+   }
+ 
+   void CPUEngine::submitHostFunc(std::function<void()>&& f, const Ref<CancellationToken>& ct)
+@@ -154,13 +89,8 @@ OIDN_NAMESPACE_BEGIN
+     submitFunc(std::move(f), ct);
+   }
+ 
+-  void CPUEngine::wait()
+-  {
+-    {
+-      std::unique_lock<std::mutex> lock(queueMutex);
+-      queueCond.wait(lock, [&] { return queue.empty(); });
+-    }
+-  }
++  // Rocks: every function has already run when submitFunc returns
++  void CPUEngine::wait() {}
+ 
+   void* CPUEngine::usmAlloc(size_t byteSize, Storage storage)
+   {
+@@ -172,7 +102,7 @@ OIDN_NAMESPACE_BEGIN
+     return alignedMalloc(byteSize);
+   }
+ 
+-  void CPUEngine::usmFree(void* ptr, Storage storage)
++  void CPUEngine::usmFree(void* ptr, Storage /*storage*/)
+   {
+     if (ptr != nullptr)
+       alignedFree(ptr);
+@@ -189,45 +119,4 @@ OIDN_NAMESPACE_BEGIN
+     submitFunc([=] { std::memcpy(dstPtr, srcPtr, byteSize); });
+   }
+ 
+-  void CPUEngine::processQueue()
+-  {
+-    for (; ;)
+-    {
+-      Task task;
+-
+-      // Wait until a task is available in the queue
+-      {
+-        std::unique_lock<std::mutex> lock(queueMutex);
+-        queueCond.wait(lock, [&] { return !queue.empty() || queueShutdown; });
+-        if (queue.empty() && queueShutdown)
+-          return;
+-        task = std::move(queue.front());
+-      }
+-
+-      // Execute queued tasks in the arena until the queue gets empty
+-      arena->execute([&]
+-      {
+-        for (; ;)
+-        {
+-          if (task.ct && task.ct->isCancelled())
+-            device->setAsyncError(Error::Cancelled, "execution was cancelled");
+-          else
+-            task.func();
+-
+-          task = {};
+-
+-          {
+-            std::lock_guard<std::mutex> lock(queueMutex);
+-            queue.pop();
+-            if (queue.empty())
+-              break;
+-            task = std::move(queue.front());
+-          }
+-        }
+-
+-        queueCond.notify_all();
+-      });
+-    }
+-  }
+-
+ OIDN_NAMESPACE_END
+diff --git a/devices/cpu/cpu_engine.h b/devices/cpu/cpu_engine.h
+index 4fc5e43..46aff3e 100644
+--- a/devices/cpu/cpu_engine.h
++++ b/devices/cpu/cpu_engine.h
+@@ -5,9 +5,6 @@
+ 
+ #include "core/engine.h"
+ #include "cpu_device.h"
+-#include <queue>
+-#include <thread>
+-#include <condition_variable>
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+@@ -16,11 +13,9 @@ OIDN_NAMESPACE_BEGIN
+     friend class CPUDevice;
+ 
+   public:
+-    CPUEngine(CPUDevice* device, int numThreads);
+-    ~CPUEngine();
++    explicit CPUEngine(CPUDevice* device);
+ 
+     Device* getDevice() const override { return device; }
+-    int getNumThreads() const { return device->numThreads; }
+ 
+     // Ops
+     bool isConvSupported(Fusion fusion) const override;
+@@ -42,35 +37,16 @@ OIDN_NAMESPACE_BEGIN
+     void usmCopy(void* dstPtr, const void* srcPtr, size_t byteSize) override;
+     void submitUSMCopy(void* dstPtr, const void* srcPtr, size_t byteSize) override;
+ 
+-    // Enqueues a function
++    // Rocks: runs a function on the calling thread before it returns
+     void submitFunc(std::function<void()>&& f, const Ref<CancellationToken>& ct = nullptr);
+ 
+-    // Enqueues a host function
++    // Runs a host function in the same way
+     void submitHostFunc(std::function<void()>&& f, const Ref<CancellationToken>& ct) override;
+ 
+     void wait() override;
+ 
+   protected:
+-    struct Task
+-    {
+-      std::function<void()> func;
+-      Ref<CancellationToken> ct;
+-    };
+-
+-    void processQueue();
+-
+     CPUDevice* device;
+-
+-    // Queue for executing functions asynchronously
+-    std::queue<Task> queue;                    // queue of tasks to execute
+-    bool queueShutdown = false;                // flag to signal the queue thread to shutdown
+-    std::thread queueThread;                   // thread that processes the queue
+-    std::mutex queueMutex;                     // mutex for the queue
+-    std::condition_variable queueCond;         // condition variable for the queue
+-
+-    std::shared_ptr<tbb::task_arena> arena;    // task arena where the functions are executed
+-    std::shared_ptr<PinningObserver> observer; // task scheduler observer for pinning threads
+-    std::shared_ptr<ThreadAffinity> affinity;  // thread affinity manager for pinning threads
+   };
+ 
+ OIDN_NAMESPACE_END
+diff --git a/devices/cpu/cpu_input_process.cpp b/devices/cpu/cpu_input_process.cpp
+index ca19f0b..3b284b6 100644
+--- a/devices/cpu/cpu_input_process.cpp
++++ b/devices/cpu/cpu_input_process.cpp
+@@ -3,7 +3,6 @@
+ 
+ #include "cpu_input_process.h"
+ #include "cpu_input_process_f32_ispc.h"
+-#include "cpu_input_process_f16_ispc.h"
+ #include "cpu_common.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -32,9 +31,7 @@ OIDN_NAMESPACE_BEGIN
+     kernel.hdr   = hdr;
+     kernel.snorm = snorm;
+ 
+-    auto kernelFunc = (dst->getDataType() == DataType::Float16)
+-      ? ispc::CPUInputProcessKernel_run_f16
+-      : ispc::CPUInputProcessKernel_run_f32;
++    auto kernelFunc = ispc::CPUInputProcessKernel_run_f32;
+ 
+     engine->submitFunc([=]
+     {
+diff --git a/devices/cpu/cpu_output_process.cpp b/devices/cpu/cpu_output_process.cpp
+index 96d1057..4833b08 100644
+--- a/devices/cpu/cpu_output_process.cpp
++++ b/devices/cpu/cpu_output_process.cpp
+@@ -3,7 +3,6 @@
+ 
+ #include "cpu_output_process.h"
+ #include "cpu_output_process_f32_ispc.h"
+-#include "cpu_output_process_f16_ispc.h"
+ #include "cpu_common.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -29,9 +28,7 @@ OIDN_NAMESPACE_BEGIN
+     kernel.hdr = hdr;
+     kernel.snorm = snorm;
+ 
+-    auto kernelFunc = (src->getDataType() == DataType::Float16)
+-      ? ispc::CPUOutputProcessKernel_run_f16
+-      : ispc::CPUOutputProcessKernel_run_f32;
++    auto kernelFunc = ispc::CPUOutputProcessKernel_run_f32;
+ 
+     engine->submitFunc([=]
+     {
+diff --git a/devices/cpu/cpu_pool.cpp b/devices/cpu/cpu_pool.cpp
+index 52d1885..392d561 100644
+--- a/devices/cpu/cpu_pool.cpp
++++ b/devices/cpu/cpu_pool.cpp
+@@ -3,7 +3,6 @@
+ 
+ #include "cpu_pool.h"
+ #include "cpu_pool_f32_ispc.h"
+-#include "cpu_pool_f16_ispc.h"
+ #include "cpu_common.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -31,9 +30,7 @@ OIDN_NAMESPACE_BEGIN
+     kernel.src = *src;
+     kernel.dst = *dst;
+ 
+-    auto kernelFunc = (src->getDataType() == DataType::Float16)
+-      ? ispc::CPUPoolKernel_run_f16
+-      : ispc::CPUPoolKernel_run_f32;
++    auto kernelFunc = ispc::CPUPoolKernel_run_f32;
+ 
+     engine->submitFunc([=]
+     {
+diff --git a/devices/cpu/cpu_upsample.cpp b/devices/cpu/cpu_upsample.cpp
+index a187cf6..69ba9d3 100644
+--- a/devices/cpu/cpu_upsample.cpp
++++ b/devices/cpu/cpu_upsample.cpp
+@@ -3,7 +3,6 @@
+ 
+ #include "cpu_upsample.h"
+ #include "cpu_upsample_f32_ispc.h"
+-#include "cpu_upsample_f16_ispc.h"
+ #include "cpu_common.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+@@ -35,9 +34,7 @@ OIDN_NAMESPACE_BEGIN
+       kernel.src = *src;
+       kernel.dst = *dst;
+ 
+-      auto kernelFunc = (src->getDataType() == DataType::Float16)
+-        ? ispc::CPUUpsampleKernel_run_f16
+-        : ispc::CPUUpsampleKernel_run_f32;
++      auto kernelFunc = ispc::CPUUpsampleKernel_run_f32;
+ 
+       engine->submitFunc([=]
+       {
+diff --git a/devices/cpu/tasking.cpp b/devices/cpu/tasking.cpp
+index 5682e16..f0c068c 100644
+--- a/devices/cpu/tasking.cpp
++++ b/devices/cpu/tasking.cpp
+@@ -1,44 +1,59 @@
+-// Copyright 2018 Intel Corporation
++// Copyright 2009 Intel Corporation
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ #include "tasking.h"
++#include <exception>
++#include <mutex>
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+-  // -----------------------------------------------------------------------------------------------
+-  // PinningObserver
+-  // -----------------------------------------------------------------------------------------------
+-
+-  PinningObserver::PinningObserver(const std::shared_ptr<ThreadAffinity>& affinity)
+-    : affinity(affinity)
+-  {
+-    observe(true);
+-  }
+-
+-  PinningObserver::PinningObserver(const std::shared_ptr<ThreadAffinity>& affinity, tbb::task_arena& arena)
+-    : tbb::task_scheduler_observer(arena),
+-      affinity(affinity)
+-  {
+-    observe(true);
+-  }
+-
+-  PinningObserver::~PinningObserver()
++  namespace
+   {
+-    observe(false);
++    // Carries the first exception of a loop body across the caller's function, which must not see exceptions
++    struct GuardedBody
++    {
++      void* bodyPtr;
++      OIDNParallelForBody body;
++      std::mutex mutex;
++      std::exception_ptr error;
++
++      static void run(void* userPtr, size_t begin, size_t end)
++      {
++        GuardedBody& self = *static_cast<GuardedBody*>(userPtr);
++        try
++        {
++          self.body(self.bodyPtr, begin, end);
++        }
++        catch (...)
++        {
++          std::lock_guard<std::mutex> lock(self.mutex);
++          if (!self.error)
++            self.error = std::current_exception();
++        }
++      }
++    };
+   }
+ 
+-  void PinningObserver::on_scheduler_entry(bool isWorker)
++  const Tasking*& Tasking::current()
+   {
+-    const int threadIndex = tbb::this_task_arena::current_thread_index();
+-    if (threadIndex >= 0)
+-      affinity->set(threadIndex);
++    static thread_local const Tasking* tasking = nullptr;
++    return tasking;
+   }
+ 
+-  void PinningObserver::on_scheduler_exit(bool isWorker)
++  void parallel_for_range(size_t count, void* bodyPtr, OIDNParallelForBody body)
+   {
+-    const int threadIndex = tbb::this_task_arena::current_thread_index();
+-    if (threadIndex >= 0)
+-      affinity->restore(threadIndex);
++    const Tasking* tasking = Tasking::current();
++    if (count <= 1 || !tasking || !tasking->function)
++    {
++      if (count > 0)
++        body(bodyPtr, 0, count);
++      return;
++    }
++
++    GuardedBody guarded{bodyPtr, body, {}, {}};
++    tasking->function(tasking->userPtr, count, &guarded, &GuardedBody::run);
++    if (guarded.error)
++      std::rethrow_exception(guarded.error);
+   }
+ 
+ OIDN_NAMESPACE_END
+diff --git a/devices/cpu/tasking.h b/devices/cpu/tasking.h
+index d6323e3..6d0a8f6 100644
+--- a/devices/cpu/tasking.h
++++ b/devices/cpu/tasking.h
+@@ -1,84 +1,58 @@
+-// Copyright 2018 Intel Corporation
++// Copyright 2009 Intel Corporation
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-#pragma once
+-
+-#include "core/thread.h"
++// Rocks: the TBB backend is replaced by a parallel-for function of the caller (oidnSetDeviceParallelFor). Without one, every
++// loop runs on the calling thread. The split never affects the results: no loop body reads what another iteration writes.
+ 
+-#if defined(__clang__) && !defined(_LIBCPP_VERSION) && !defined(TBB_USE_GLIBCXX_VERSION)
+-  // TBB does not always detect the version of libstdc++ correctly when using
+-  // Clang, so we have to set it manually. This is required for some TBB
+-  // features (e.g. TBB_USE_CAPTURED_EXCEPTION=0).
+-  #if defined(_GLIBCXX_RELEASE)
+-    // This macro is available only in GCC 7.1 and later
+-    #define TBB_USE_GLIBCXX_VERSION (_GLIBCXX_RELEASE * 10000)
+-  #else
+-    // Try to detect some older GCC versions
+-    #if __has_include(<cuchar>)
+-      #define TBB_USE_GLIBCXX_VERSION 60000
+-    #elif __has_include(<codecvt>)
+-      #define TBB_USE_GLIBCXX_VERSION 50000
+-    #elif __has_include(<ext/cmath>)
+-      #define TBB_USE_GLIBCXX_VERSION 40800
+-    #endif
+-  #endif
+-#endif
+-
+-#define TBB_USE_CAPTURED_EXCEPTION 0
+-#define TBB_PREVIEW_LOCAL_OBSERVER 1
+-#define TBB_PREVIEW_TASK_ARENA_CONSTRAINTS_EXTENSION 1
++#pragma once
+ 
+-#include "tbb/task_scheduler_observer.h"
+-#include "tbb/task_arena.h"
+-#include "tbb/parallel_for.h"
+-#include "tbb/parallel_reduce.h"
+-#include "tbb/blocked_range.h"
+-#include "tbb/blocked_range2d.h"
++#include "common/common.h"
+ 
+ OIDN_NAMESPACE_BEGIN
+ 
+-  // -----------------------------------------------------------------------------------------------
+-  // PinningObserver
+-  // -----------------------------------------------------------------------------------------------
++  // Parallel-for function of a device
++  struct Tasking
++  {
++    OIDNParallelForFunction function = nullptr;
++    void* userPtr = nullptr;
++
++    // Tasking of the device whose operation runs on this thread
++    static const Tasking*& current();
++  };
+ 
+-  class PinningObserver : public tbb::task_scheduler_observer
++  // Makes the tasking of a device current while its operation runs
++  class TaskingScope
+   {
+   public:
+-    explicit PinningObserver(const std::shared_ptr<ThreadAffinity>& affinity);
+-    PinningObserver(const std::shared_ptr<ThreadAffinity>& affinity, tbb::task_arena& arena);
+-    ~PinningObserver();
++    explicit TaskingScope(const Tasking& tasking) : previous(Tasking::current()) { Tasking::current() = &tasking; }
++    ~TaskingScope() { Tasking::current() = previous; }
+ 
+-    void on_scheduler_entry(bool isWorker) override;
+-    void on_scheduler_exit(bool isWorker) override;
++    TaskingScope(const TaskingScope&) = delete;
++    TaskingScope& operator =(const TaskingScope&) = delete;
+ 
+   private:
+-    std::shared_ptr<ThreadAffinity> affinity;
++    const Tasking* previous;
+   };
+ 
+-  // -----------------------------------------------------------------------------------------------
+-  // parallel_for
+-  // -----------------------------------------------------------------------------------------------
++  void parallel_for_range(size_t count, void* bodyPtr, OIDNParallelForBody body);
+ 
+   template<typename T0, typename F>
+   oidn_inline void parallel_for(const T0& D0, const F& f)
+   {
+-    tbb::parallel_for(tbb::blocked_range<T0>(0, D0), [&](const tbb::blocked_range<T0>& r)
++    parallel_for_range(size_t(D0), const_cast<F*>(&f), [](void* bodyPtr, size_t begin, size_t end)
+     {
+-      for (T0 i = r.begin(); i != r.end(); ++i)
+-        f(i);
++      const F& func = *static_cast<const F*>(bodyPtr);
++      for (size_t i = begin; i < end; ++i)
++        func(T0(i));
+     });
+   }
+ 
+   template<typename T0, typename T1, typename F>
+   oidn_inline void parallel_for(const T0& D0, const T1& D1, const F& f)
+   {
+-    tbb::parallel_for(tbb::blocked_range2d<T0, T1>(0, D0, 0, D1), [&](const tbb::blocked_range2d<T0, T1>& r)
++    parallel_for(size_t(D0) * size_t(D1), [&](size_t i)
+     {
+-      for (T0 i = r.rows().begin(); i != r.rows().end(); ++i)
+-      {
+-        for (T1 j = r.cols().begin(); j != r.cols().end(); ++j)
+-          f(i, j);
+-      }
++      f(T0(i / size_t(D1)), T1(i % size_t(D1)));
+     });
+   }
+ 
+diff --git a/include/OpenImageDenoise/config.h b/include/OpenImageDenoise/config.h
+new file mode 100644
+index 0000000..ded2d50
+--- /dev/null
++++ b/include/OpenImageDenoise/config.h
+@@ -0,0 +1,42 @@
++// Copyright 2018 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++// Rocks: written by hand from config.h.in with the values of this import (static library, CPU device, RTLightmap weights only).
++
++#pragma once
++
++#define OIDN_VERSION_MAJOR 2
++#define OIDN_VERSION_MINOR 5
++#define OIDN_VERSION_PATCH 1
++#define OIDN_VERSION 20501
++#define OIDN_VERSION_STRING "2.5.1"
++#define OIDN_VERSION_STRING_SHORT "2.5.1"
++
++#define OIDN_STATIC_LIB
++
++#define OIDN_API_NAMESPACE_BEGIN
++#define OIDN_API_NAMESPACE_END
++#define OIDN_API_NAMESPACE_USING
++#if defined(__cplusplus)
++  #define OIDN_API_EXTERN_C extern "C"
++#else
++  #define OIDN_API_EXTERN_C
++#endif
++#define OIDN_NAMESPACE oidn
++#define OIDN_NAMESPACE_C oidn
++#define OIDN_NAMESPACE_BEGIN namespace oidn {
++#define OIDN_NAMESPACE_END }
++#define OIDN_NAMESPACE_USING using namespace OIDN_NAMESPACE;
++
++#define OIDN_API_IMPORT OIDN_API_EXTERN_C
++#define OIDN_API_EXPORT OIDN_API_EXTERN_C
++#define OIDN_API OIDN_API_IMPORT
++
++#if defined(_WIN32)
++  #define OIDN_DEPRECATED(msg) __declspec(deprecated(msg))
++#else
++  #define OIDN_DEPRECATED(msg) __attribute__((deprecated(msg)))
++#endif
++
++#define OIDN_DEVICE_CPU
++#define OIDN_FILTER_RTLIGHTMAP
+diff --git a/include/OpenImageDenoise/oidn.h b/include/OpenImageDenoise/oidn.h
+index 5f513f0..60d2e8a 100644
+--- a/include/OpenImageDenoise/oidn.h
++++ b/include/OpenImageDenoise/oidn.h
+@@ -226,6 +226,16 @@ OIDN_API void oidnSetDeviceErrorFunction(OIDNDevice device, OIDNErrorFunction fu
+ // physical device query has failed).
+ OIDN_API OIDNError oidnGetDeviceError(OIDNDevice device, const char** outMessage);
+ 
++// Rocks: loop body of a parallel-for function; runs the iterations [begin, end).
++typedef void (*OIDNParallelForBody)(void* bodyPtr, size_t begin, size_t end);
++
++// Rocks: runs the body over [0, count), split across threads in any way, and returns when all iterations are done. It must not throw.
++typedef void (*OIDNParallelForFunction)(void* userPtr, size_t count, void* bodyPtr, OIDNParallelForBody body);
++
++// Rocks: sets the parallel-for function of a CPU device. Must be called before the device is committed. Without a function the
++// device runs everything on the calling thread. It never creates threads.
++OIDN_API void oidnSetDeviceParallelFor(OIDNDevice device, OIDNParallelForFunction function, void* userPtr);
++
+ // Commits all previous changes to the device.
+ // Must be called before first using the device (e.g. creating filters).
+ OIDN_API void oidnCommitDevice(OIDNDevice device);
+diff --git a/weights/rtlightmap_dir.cpp b/weights/rtlightmap_dir.cpp
+new file mode 100644
+index 0000000..593382c
+--- /dev/null
++++ b/weights/rtlightmap_dir.cpp
+@@ -0,0 +1,18 @@
++// Copyright 2018 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++// Rocks: replaces the array source that scripts/blob_to_cpp.py generates from rtlightmap_dir.tza.
++
++#include "rtlightmap_dir.h"
++
++namespace oidn::blobs::weights {
++
++  // #embed is in C++26. clang supports it in C++23 as an extension.
++  #pragma clang diagnostic push
++  #pragma clang diagnostic ignored "-Wc23-extensions"
++  alignas(64) extern const unsigned char rtlightmap_dir[1830792] = {
++    #embed "rtlightmap_dir.tza"
++  };
++  #pragma clang diagnostic pop
++
++} // namespace oidn::blobs::weights
+diff --git a/weights/rtlightmap_dir.h b/weights/rtlightmap_dir.h
+new file mode 100644
+index 0000000..dff4e89
+--- /dev/null
++++ b/weights/rtlightmap_dir.h
+@@ -0,0 +1,12 @@
++// Copyright 2018 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++// Rocks: replaces the array source that scripts/blob_to_cpp.py generates from rtlightmap_dir.tza.
++
++#pragma once
++
++namespace oidn::blobs::weights {
++
++  extern const unsigned char rtlightmap_dir[1830792];
++
++} // namespace oidn::blobs::weights
+diff --git a/weights/rtlightmap_hdr.cpp b/weights/rtlightmap_hdr.cpp
+new file mode 100644
+index 0000000..cdb205d
+--- /dev/null
++++ b/weights/rtlightmap_hdr.cpp
+@@ -0,0 +1,18 @@
++// Copyright 2018 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++// Rocks: replaces the array source that scripts/blob_to_cpp.py generates from rtlightmap_hdr.tza.
++
++#include "rtlightmap_hdr.h"
++
++namespace oidn::blobs::weights {
++
++  // #embed is in C++26. clang supports it in C++23 as an extension.
++  #pragma clang diagnostic push
++  #pragma clang diagnostic ignored "-Wc23-extensions"
++  alignas(64) extern const unsigned char rtlightmap_hdr[1830792] = {
++    #embed "rtlightmap_hdr.tza"
++  };
++  #pragma clang diagnostic pop
++
++} // namespace oidn::blobs::weights
+diff --git a/weights/rtlightmap_hdr.h b/weights/rtlightmap_hdr.h
+new file mode 100644
+index 0000000..2a5bfab
+--- /dev/null
++++ b/weights/rtlightmap_hdr.h
+@@ -0,0 +1,12 @@
++// Copyright 2018 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++// Rocks: replaces the array source that scripts/blob_to_cpp.py generates from rtlightmap_hdr.tza.
++
++#pragma once
++
++namespace oidn::blobs::weights {
++
++  extern const unsigned char rtlightmap_hdr[1830792];
++
++} // namespace oidn::blobs::weights

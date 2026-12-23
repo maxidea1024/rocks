@@ -32,6 +32,9 @@ struct UiPipelineStencil {
 // 연다). 파이프라인은 DrawVertex의 position·uv·color와 16 byte 화면 변환 상수를 받는다. 셰이더는
 // 엔진 셰이더 집합(UiShaderTypes 등록, 9.1절 UW1a)의 UI 셰이더이고, 반환한 파이프라인은 호출자가
 // Retire한다. 집합이 Ready가 아니면 NotReady, UI 셰이더 타입이 없으면 NotFound다.
+//
+// format이 혼합 공간을 정한다(53.8절 1항): RGBA8Unorm이면 셰이더가 끝에서 sRGB로 부호화하고(감마
+// 공간 혼합), RGBA8UnormSrgb이면 선형 값을 낸다(장치가 부호화).
 class ROCKS_UIRENDER_API DrawBatchRenderer {
 public:
     // 단색 사각형용 파이프라인을 만든다.
@@ -44,11 +47,22 @@ public:
     CreateImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
                         graphics::PixelFormat format,
                         const UiPipelineStencil& stencil = {}) noexcept;
+    // 이미지 파이프라인과 같고 텍스처가 부호화된 값을 담은 감마 렌더 타깃이다(끌기 미리보기 등).
+    static Result<graphics::PipelineHandle>
+    CreateGammaImagePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                             graphics::PixelFormat format,
+                             const UiPipelineStencil& stencil = {}) noexcept;
     // 투명 바탕에 그린 하위 트리는 RGB에 알파가 이미 곱해져 있다.
     static Result<graphics::PipelineHandle>
     CreateRetainedPipeline(graphics::Device& device, render::ShaderSet& shaders,
                            graphics::PixelFormat format,
                            const UiPipelineStencil& stencil = {}) noexcept;
+    // 보관 파이프라인과 같고 표면이 부호화된 값을 담은 감마 렌더 타깃이다. 표면과 대상의 공간이
+    // 같으면 읽은 값을 그대로 섞는다(UE NoGamma).
+    static Result<graphics::PipelineHandle>
+    CreateGammaRetainedPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                graphics::PixelFormat format,
+                                const UiPipelineStencil& stencil = {}) noexcept;
     // R8 글리프의 R을 덮임률로 읽고 정점 색의 알파에 곱한다.
     static Result<graphics::PipelineHandle>
     CreateMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,

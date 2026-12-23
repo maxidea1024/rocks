@@ -258,6 +258,8 @@ using AssetReadyCallback = Function<void(Result<AssetLease>, const AssetDiagnost
 // PrimaryAsset 준비 callback이다. 실패면 처음 실패(대표 먼저, 그다음 구성원 AssetId 순)의 오류와
 // 진단이 온다.
 using PrimaryReadyCallback = Function<void(Result<PrimaryAssetLease>, const AssetDiagnostic&)>;
+// 에셋을 다시 요청해도 되는 때를 알리는 callback이다(AssetManager::NotifyWhenReplaceable).
+using AssetReplaceableCallback = Function<void()>;
 using DeferredRun = Function<void(const AssetLease&)>;
 using DeferredFail = Function<void(ErrorCode, const AssetDiagnostic&)>;
 
@@ -349,6 +351,9 @@ struct AssetManagerSnapshot {
     uint64 prepareWaits = 0;
     uint64 prepareWaitNanoseconds = 0;
 };
+
+// NotifyWhenReplaceable이 이만큼의 Pump를 넘게 기다리면 Warning을 남긴다(60 Hz에서 10초).
+inline constexpr uint32 ReplaceableWarningPumps = 600;
 
 // Discard 통지 관찰자 수 상한이다(11.7절 15 — 넘으면 AddDiscardObserver가 CapacityExceeded).
 inline constexpr uint32 MaxAssetDiscardObservers = 64;
@@ -556,6 +561,40 @@ public:
     // 오류: 시작 전 InvalidArgument, WrongThread, callback·관찰자 안 WrongContext, 없는(이미
     // 해제한) id NotFound.
     Result<void> RemoveDiscardObserver(AssetDiscardObserverId id) noexcept;
+
+    // asset을 지금 요청하면 에셋 원천이 새로 준비하는지다(AssetSystem 22.4절). 상주하거나 읽는
+    // 중이면 요청이 지금 있는 것을 돌려주므로 거짓이다. 같은 에셋을 준비 중인 티켓이 있어도 그
+    // 준비가 옛 내용일 수 있어 거짓이다(다른 에셋의 준비에 딸린 것은 알지 못한다). 파일을 바꿔
+    // 저장한 에셋을 다시 읽을 때 본다. 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤
+    // ShuttingDown.
+    Result<bool> IsReplaceable(AssetId asset) const noexcept;
+
+    // asset의 새 판을 기다리는 NotifyWhenReplaceable이 아직 남았는지다. 참이면 상주한 판은 곧
+    // 버릴 옛것이므로, 새로 쓰기 시작하는 쪽도 상주 lease를 얻지 말고 함께 기다린다.
+    //
+    // 예:
+    //   const auto pending = manager.IsReplacementPending(asset);
+    //   if (pending && pending.Value()) { return WaitForNewVersion(asset); }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown.
+    Result<bool> IsReplacementPending(AssetId asset) const noexcept;
+
+    // IsReplaceable(asset)이 참이 된 첫 Pump에서 callback을 한 번 부른다(지금 참이어도 다음
+    // Pump다). 쥔 쪽이 모두 lease를 놓을 때까지 기다린다. ReplaceableWarningPumps번을 넘기면
+    // Warning을 에셋마다 한 번 남긴다. 같은 에셋을 기다리던 callback은 같은 Pump에서 모두 불린다.
+    // callback 안에서 바로 요청하면 새 판이 온다. 그만 기다리는 방법은 없다. 쓸모없어진 callback은
+    // 스스로 무시한다. Shutdown은 부르지 않고 버린다. callback 안에서도 부를 수 있다.
+    //
+    // 예:
+    //   lease = AssetLease();   // 저장한 에셋의 옛 판을 놓는다
+    //   auto callback = AssetReplaceableCallback::TryCreate(allocator, [inbox]() noexcept {
+    //       if (inbox->owner != nullptr) { inbox->owner->RequestAgain(); }
+    //   });
+    //   (void)manager.NotifyWhenReplaceable(asset, Move(callback.Value()));
+    //
+    // 오류: 시작 전·빈 id·빈 callback InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당
+    // 실패.
+    Result<void> NotifyWhenReplaceable(AssetId asset, AssetReplaceableCallback&& callback) noexcept;
 
     // 11.7절 4의 순서로 한 단계 진행한다. 오류: WrongThread, callback 안 WrongContext, Shutdown 뒤
     // ShuttingDown, 초기화 전 InvalidArgument.

@@ -16,7 +16,7 @@ namespace rocks::ignis {
 // 예:
 //   BakeDistanceField field(context, texels, emitter, upsample);
 //   field.FindVisibility();
-//   if (field.IsRelevant()) { field.WriteTo(channel); }
+//   if (field.IsRelevant()) { field.WriteTo(channel, 1.0f); }
 class BakeDistanceField {
 public:
     // 인자는 모두 이 객체보다 오래 살아야 한다.
@@ -36,7 +36,8 @@ public:
     }
 
     // 비추는 texel 가운데 아직 값이 없는 칸(BakeShadowNotCovered)에 값을 쓴다.
-    ErrorCode WriteTo(Array<float>& channel) noexcept;
+    // gain은 채널의 폭에 맞춘 기울기다(SteepenBakeShadow).
+    ErrorCode WriteTo(Array<float>& channel, float gain) noexcept;
 
 private:
     static constexpr uint8 ReachedState = 1;
@@ -103,7 +104,7 @@ private:
     Edge EdgeOf(const Border& border, const BakeShadowCells& cells, usize slot,
                 uint32 cell) const noexcept;
     ErrorCode CollectEdges() noexcept;
-    ErrorCode SpreadRow(uint32 y, Array<float>& channel) const noexcept;
+    ErrorCode SpreadRow(uint32 y, Array<float>& channel, float gain) const noexcept;
 
     const BakeShadowContext* context_;
     const BakeShadowTexels* texels_;

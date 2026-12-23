@@ -1376,6 +1376,170 @@ TEST(PropertyPath_ObjectRefArrayElements) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 모든 할당이 OutOfMemory인 할당기다.
+class ReferenceReadFailingAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize, usize, uint32 = 0) noexcept override {
+        return Result<void*>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Result<void> Deallocate(void*) noexcept override {
+        return Result<void>::Success();
+    }
+};
+
+// 첫 할당 때 콜백을 한 번 부르는 할당기다(할당 중 재진입 시험).
+class ReferenceReadReentryAllocator final : public Allocator {
+public:
+    using Callback = void (*)(void* user) noexcept;
+
+    explicit ReferenceReadReentryAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    void Arm(Callback callback, void* user) noexcept {
+        callback_ = callback;
+        user_ = user;
+    }
+
+    Result<void*> Allocate(usize size, usize alignment, uint32 tag = 0) noexcept override {
+        if (Callback callback = callback_; callback != nullptr) {
+            callback_ = nullptr;
+            callback(user_);
+        }
+
+        return inner_.Allocate(size, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* memory) noexcept override {
+        return inner_.Deallocate(memory);
+    }
+
+private:
+    Allocator& inner_;
+    Callback callback_ = nullptr;
+    void* user_ = nullptr;
+};
+
+// 준비 사본을 읽는 할당 중에 같은 사본에 원소를 넣어 버퍼를 다시 잡게 한다.
+struct StageGrowth {
+    ObjectRegistry* objects = nullptr;
+    const PathTarget* staged = nullptr;
+    Allocator* allocator = nullptr;
+    uint32 inserts = 0;
+    bool ok = true;
+
+    static void Run(void* user) noexcept {
+        auto& self = *static_cast<StageGrowth*>(user);
+        const auto access = self.objects->OwnerAccess();
+        FieldValue null = Reference(*self.allocator, {});
+        for (uint32 index = 0; index < self.inserts; ++index) {
+            const PathStep front[] = {At(RefsId, 0)};
+            self.ok =
+                self.ok &&
+                PathInsertElement(*self.objects, access, *self.staged, PathOf(front), &null).IsOk();
+        }
+    }
+};
+
+// PathReadReferences는 ObjectRefArray의 원소를 순서대로(null 포함) 한 번에 읽고, 실패하면 out을
+// 그대로 둔다. 준비 사본이 걸리면 사본을 읽는다.
+TEST(PropertyPath_ReadReferencesReadsTheWholeArray) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        REQUIRE(RegisterAll(world.types));
+        ObjectRegistry& objects = world.objects;
+        const auto access = objects.OwnerAccess();
+        auto node = objects.NewObject<Node>(access, NodeId);
+        auto first = objects.NewObject<Node>(access, NodeId);
+        auto second = objects.NewObject<Node>(access, NodeId);
+        REQUIRE(node && first && second);
+        const ObjectHandle handle = node.Value().Handle();
+        const ObjectHandle expected[] = {first.Value().Handle(), {}, second.Value().Handle()};
+        const PathStep refs[] = {{RefsId}};
+        const PathStep holderRefs[] = {{HolderFieldId}, {HolderRefsId}};
+        Array<ObjectHandle> read(allocator);
+        // 빈 배열은 out을 비운다.
+        REQUIRE(read.TryPushBack(expected[0]));
+        REQUIRE(PathReadReferences(objects, access, handle, PathOf(refs), read));
+        CHECK(read.IsEmpty());
+        for (uint32 index = 0; index < 3; ++index) {
+            FieldValue value = Reference(allocator, expected[index]);
+            const PathStep at[] = {At(RefsId, index)};
+            const PathStep holderAt[] = {{HolderFieldId}, At(HolderRefsId, index)};
+            REQUIRE(PathInsertElement(objects, access, handle, PathOf(at), &value));
+            REQUIRE(PathInsertElement(objects, access, handle, PathOf(holderAt), &value));
+        }
+
+        const auto matches = [&](Span<const ObjectHandle> values) noexcept {
+            bool same = values.Size() == 3;
+            for (usize index = 0; same && index < 3; ++index) {
+                same = values[index] == expected[index];
+            }
+
+            return same;
+        };
+        REQUIRE(PathReadReferences(objects, access, handle, PathOf(refs), read));
+        CHECK(matches(read.View()));
+        read.Clear();
+        REQUIRE(PathReadReferences(objects, access, handle, PathOf(holderRefs), read));
+        CHECK(matches(read.View()));
+
+        // 준비 사본에서 뺀 원소는 사본 읽기에만 없다.
+        {
+            PreparedReferences stage(allocator);
+            const PathTarget staged = PathTarget(handle).WithReferences(stage);
+            const PathStep at1[] = {At(RefsId, 1)};
+            REQUIRE(PathRemoveElement(objects, access, staged, PathOf(at1)));
+            Array<ObjectHandle> copy(allocator);
+            REQUIRE(PathReadReferences(objects, access, staged, PathOf(refs), copy));
+            REQUIRE(copy.Size() == 2);
+            CHECK(copy[0] == expected[0] && copy[1] == expected[2]);
+            REQUIRE(PathReadReferences(objects, access, handle, PathOf(refs), copy));
+            CHECK(matches(copy.View()));
+
+            // 사본은 고정이 지키지 않는다: out 할당 중에 사본이 자라도 새 내용을 끝까지 읽는다.
+            constexpr uint32 StageGrowthInserts = 64;
+            StageGrowth growth{&objects, &staged, &allocator, StageGrowthInserts};
+            ReferenceReadReentryAllocator reentry(allocator);
+            Array<ObjectHandle> grown(reentry);
+            reentry.Arm(&StageGrowth::Run, &growth);
+            REQUIRE(PathReadReferences(objects, access, staged, PathOf(refs), grown));
+            CHECK(growth.ok);
+            REQUIRE(grown.Size() == StageGrowthInserts + 2);
+            CHECK(grown[0] == ObjectHandle{} && grown[StageGrowthInserts] == expected[0] &&
+                  grown[StageGrowthInserts + 1] == expected[2]);
+        }
+
+        // 실패하면 out은 그대로다.
+        PropertyPathFailure failure;
+        const PathStep ref0[] = {At(RefsId, 0)};
+        CHECK(ErrorOf(PathReadReferences(objects, access, handle, PathOf(ref0), read, &failure)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(failure.reason == PropertyPathError::IndexNotAllowed);
+        const PathStep target[] = {{HolderFieldId}, {TargetId}};
+        CHECK(ErrorOf(PathReadReferences(objects, access, handle, PathOf(target), read,
+                                         &failure)) == ErrorCode::TypeMismatch);
+        CHECK(failure.reason == PropertyPathError::NotArray);
+        CHECK(matches(read.View()));
+        ObjectHandle stale = handle;
+        stale.generation += 1;
+        CHECK(ErrorOf(PathReadReferences(objects, access, stale, PathOf(refs), read)) ==
+              ErrorCode::StaleHandle);
+        CHECK(matches(read.View()));
+        ReferenceReadFailingAllocator failing;
+        Array<ObjectHandle> none(failing);
+        CHECK(ErrorOf(PathReadReferences(objects, access, handle, PathOf(refs), none)) ==
+              ErrorCode::OutOfMemory);
+        CHECK(none.IsEmpty());
+        // 실패가 고정을 남기지 않는다.
+        FieldValue null = Reference(allocator, {});
+        CHECK(PathWrite(objects, access, handle, PathOf(ref0), null));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(PropertyPath_ReferenceInsertShadesDuringMarking) {
     SystemAllocator allocator;
     {

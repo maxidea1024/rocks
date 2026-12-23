@@ -15,6 +15,7 @@ public sealed class IgnisRunner : EngineModuleRules
     // IgnisCore: the backend kind and the exit codes in the public headers. Progress: the command progress options and the task handle.
     protected override string[] PublicDependencies => ["Core", "IgnisCore", "Progress"];
 
-    // IgnisCpu: the CPU backend. Task: the scheduler that splits the rows. Localization: the progress title.
-    protected override string[] PrivateDependencies => ["IgnisCpu", "Task", "Localization"];
+    // IgnisCpu: the CPU backend. Task: the scheduler that splits the rows. ContentHashing: the denoiser identity hash. Localization: the
+    // progress title. OpenImageDenoise: the default denoiser (section 14.15.6); only this module calls it.
+    protected override string[] PrivateDependencies => ["IgnisCpu", "Task", "ContentHashing", "Localization", "OpenImageDenoise"];
 }
