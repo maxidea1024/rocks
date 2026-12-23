@@ -130,6 +130,10 @@ const Transform& PlumeSystemInstance::GetTransform() const noexcept {
     return transform_;
 }
 
+bool PlumeSystemInstance::HasPreviousLocation() const noexcept {
+    return hasPreviousLocation_;
+}
+
 PlumeParameterStore& PlumeSystemInstance::Users() noexcept {
     return users_;
 }
