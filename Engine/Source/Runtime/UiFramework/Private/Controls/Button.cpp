@@ -304,6 +304,10 @@ bool Button::IsPressed() const noexcept {
     return pressed_ || keyPressed_;
 }
 
+bool Button::IsInteractable() const noexcept {
+    return IsEnabled();
+}
+
 bool Button::SupportsKeyboardFocus() const noexcept {
     return focusable_;
 }

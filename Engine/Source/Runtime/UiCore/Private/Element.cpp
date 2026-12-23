@@ -372,6 +372,10 @@ PointerReply Element::OnPointerEvent(const PointerEvent&) noexcept {
 void Element::OnPointerCaptureLost(PointerSource, uint32, uint32) noexcept {
 }
 
+bool Element::IsInteractable() const noexcept {
+    return false;
+}
+
 bool Element::SupportsKeyboardFocus() const noexcept {
     return false;
 }

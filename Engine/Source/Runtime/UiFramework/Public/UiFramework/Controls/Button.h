@@ -128,6 +128,7 @@ public:
     // SetForegroundColor로 정하지 않았으면(ColorSource::Style) 상태별 스타일 전경색이다.
     ColorRef GetForegroundColor() const noexcept override;
 
+    bool IsInteractable() const noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
 
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;

@@ -664,6 +664,10 @@ const StyleBrush* EditableText::FocusOutlineBrush() const noexcept {
     return nullptr;
 }
 
+bool EditableText::IsInteractable() const noexcept {
+    return IsEnabled();
+}
+
 bool EditableText::SupportsKeyboardFocus() const noexcept {
     return true;
 }

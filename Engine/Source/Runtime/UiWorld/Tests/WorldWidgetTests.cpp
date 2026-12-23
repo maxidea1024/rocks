@@ -7,7 +7,6 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <World/Actor.generated.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
-#include <UiWorld/WorldWidgetInteraction.h>
 #include <UiWorld/WorldWidgetPresenter.h>
 
 namespace rocks::ui {
@@ -59,14 +58,16 @@ TEST(UiWorld_WidgetRayUsesPivotPlayerCaptureAndProjectedPlayerLayer) {
         REQUIRE(
             button.Value().Get().Value()->OnClicked().TryAddLambda([&]() noexcept { ++clicked; }));
         REQUIRE(widget.SetWidget(owner.Value().Handle()));
-        const ObjectHandle hits[] = {added.Value()};
-        WorldWidgetInteraction pointer(2, 7), other(3, 7);
-        auto down = pointer.Route(world, hits, {6, 0, 0}, {-1, 0, 0}, PointerEventType::Down);
+        // 누른 포인터가 아닌 다른 사용자의 놓음은 누름을 끝내지 않는다.
+        const auto route = [&](uint32 user, PointerEventType type) noexcept {
+            return widget.RoutePointerRay({6, 0, 0}, {-1, 0, 0}, {type, {}, 7, user});
+        };
+        auto down = route(2, PointerEventType::Down);
         REQUIRE(down && down.Value());
-        auto stray = other.Route(world, hits, {6, 0, 0}, {-1, 0, 0}, PointerEventType::Up);
+        auto stray = route(3, PointerEventType::Up);
         REQUIRE(stray);
         CHECK(clicked == 0);
-        auto released = pointer.Route(world, {}, {6, 0, 0}, {-1, 0, 0}, PointerEventType::Up);
+        auto released = route(2, PointerEventType::Up);
         REQUIRE(released && released.Value());
         CHECK(clicked == 1);
         widget.SetScreenSpace(true, 2);

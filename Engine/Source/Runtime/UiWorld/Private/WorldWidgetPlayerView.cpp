@@ -33,4 +33,33 @@ bool WorldWidgetPlayerView::MightSee(const ComponentBounds& bounds) const noexce
     return !allLeft && !allRight && !allBelow && !allAbove && !allBehind;
 }
 
+bool WorldWidgetPlayerView::RayThrough(Vec2 pixel, Vec3d& start, Vec3d& direction) const noexcept {
+    // 방향을 재는 두 번째 점의 깊이다. 먼 면(0)은 무한히 멀 수 있다.
+    constexpr double MiddleDepth = 0.5;
+    auto inverse = viewProjection.TryInverse();
+    if (!inverse || !IsValid() || !pixel.IsFinite()) {
+        return false;
+    }
+
+    const double x = (double(pixel.x) - rectMin.x) / rectSize.x * 2.0 - 1.0;
+    const double y = 1.0 - (double(pixel.y) - rectMin.y) / rectSize.y * 2.0;
+    const auto front = inverse.Value().TransformVector4({x, y, 1.0, 1.0});
+    const auto middle = inverse.Value().TransformVector4({x, y, MiddleDepth, 1.0});
+    if (front.w == 0 || middle.w == 0) {
+        return false;
+    }
+
+    const Vec3d from(front.x / front.w, front.y / front.w, front.z / front.w);
+    const Vec3d through(middle.x / middle.w, middle.y / middle.w, middle.z / middle.w);
+    const Vec3d along = through - from;
+    auto unit = along.TryNormalize();
+    if (!unit) {
+        return false;
+    }
+
+    start = from;
+    direction = unit.Value();
+    return true;
+}
+
 } // namespace rocks::ui

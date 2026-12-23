@@ -51,6 +51,7 @@ public:
     void SetFillColor(LinearColor color) noexcept;
     void SetOnChanged(Delegate<void(float)>&& callback) noexcept;
 
+    bool IsInteractable() const noexcept override;
     bool SupportsKeyboardFocus() const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;

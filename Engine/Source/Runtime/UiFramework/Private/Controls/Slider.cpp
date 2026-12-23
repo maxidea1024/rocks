@@ -223,6 +223,10 @@ void Slider::SetOnChanged(Delegate<void(float)>&& callback) noexcept {
     onChanged_ = Move(callback);
 }
 
+bool Slider::IsInteractable() const noexcept {
+    return IsEnabled() && !locked_;
+}
+
 bool Slider::SupportsKeyboardFocus() const noexcept {
     return true;
 }

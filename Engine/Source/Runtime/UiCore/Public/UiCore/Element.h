@@ -416,6 +416,9 @@ public:
     // 된다(Application이 갱신을 다시 돈다).
     virtual void OnDropHintChanged(DropHintState state) noexcept;
 
+    // 포인터로 누르거나 끌어 쓰는 요소인지다(UE SWidget::IsInteractable — 버튼·슬라이더·입력 칸).
+    // 월드 위젯 포인터가 커서 모양을 고를 때 묻는다. 기본은 거짓이다.
+    virtual bool IsInteractable() const noexcept;
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;
     // Tab·방향(키·게임패드) 탐색의 정지인지다(SupportsKeyboardFocus가 참일 때만 뜻이 있다 — 기본

@@ -191,6 +191,62 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_",
+      "id": "adeda95529624d00b5871dac9fafad86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::hoveredWidgetChanged",
+      "id": "28567b5744ee412dac8490e160115ea5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::interactionDistance_",
+      "id": "c8b404ac8e594ea9bbedf583d1495838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::pointerIndex_",
+      "id": "87b1989df35144a8ae458b9f22a1d394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::showDebug_",
+      "id": "f15c82b8411f484caf9cc647e720127c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::source_",
+      "id": "54f48565c9bd4ad68714cbd89d88b391",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::traceChannel_",
+      "id": "ad9b36111c8d48debee319ef13d40170",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::virtualUserIndex_",
+      "id": "b0c578401edc4da2b0c156ef5227b10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ActionIconWidget",
       "id": "e780e217dcb94c058f0050e0abbeb615",
@@ -227,6 +283,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetInteractionSource",
+      "id": "2ebf669cea07421286505682ccdda013",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetSpace",
       "id": "c08f18a3800449b5b7b8cbeba3c18ed2",
       "aliases": [],
@@ -243,6 +306,13 @@
       "kind": "type",
       "name": "rocks::ui::WorldWidgetComponent",
       "id": "6b0cc10eadd245fab59aa9280ed33dd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WorldWidgetInteractionComponent",
+      "id": "053ae495e84c43c8b99d21f86d7061b9",
       "aliases": [],
       "retired": false
     }
