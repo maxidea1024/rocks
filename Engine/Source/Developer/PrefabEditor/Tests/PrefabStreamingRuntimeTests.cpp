@@ -1,21 +1,7 @@
-#include "../../../Runtime/AssetRuntime/Tests/GateStreamedIoTestSupport.h"
-#include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
-#include "PrefabLevelCookTestRig.h"
+#include "PrefabStreamingGameTestScene.h"
 
-#include <Base/InitializerList.h>
-#include <LevelAssets/LevelLoader.h>
-#include <Prefab/PrefabInstance.h>
-#include <Prefab/PrefabSubsystem.h>
-#include <World/Actor.generated.h>
-#include <World/Level.generated.h>
-#include <World/Streaming/StreamingSource.h>
-#include <World/Streaming/IStreamingSourceProvider.h>
-#include <World/WorldSettings.generated.h>
-#include <World/WorldSettings.h>
 #include <WorldSave/Private/SavedWorldFormat.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
-#include <WorldSave/WorldSaveSubsystem.h>
-#include <WorldStreaming/WorldStreamingSubsystem.h>
 #include <WorldTestFixtures/WorldSaveFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.h>
 
@@ -25,7 +11,7 @@
 // 7절 SV5a).
 namespace rocks::prefab_streaming_runtime_tests_file {
 
-using namespace prefab_level_cook_test;
+using namespace prefab_streaming_game_test;
 using world_fixture::WorldSaveDrop;
 
 namespace {
@@ -34,9 +20,6 @@ namespace {
 constexpr double DistantX = 1000000.0;
 // 게임이 만드는 인스턴스의 Guid다.
 constexpr Guid SpawnedInstance{0x535057ull, 1};
-constexpr double FrameSeconds = 1.0 / 60.0;
-// 에셋 읽기와 셀 준비를 끝까지 돌리는 횟수 상한이다.
-constexpr uint32 MaxRounds = 32;
 
 // 배치 둘이 있는 스트리밍 레벨을 저장한다.
 bool SavePlacedCells(PlacementScene& scene) noexcept {
@@ -102,186 +85,6 @@ struct PlainSave final : SaveData {
     using SaveData::SaveData;
 };
 
-class PointSource final : public IStreamingSourceProvider {
-public:
-    Result<void> AppendStreamingSources(Array<StreamingSource>& out) const noexcept override {
-        StreamingSource source(out.GetAllocator());
-        source.location = location;
-        return out.TryPushBack(Move(source));
-    }
-
-    ObjectHandle StreamingSourceOwner() const noexcept override {
-        return {};
-    }
-
-    Vec3d location{};
-};
-
-// 쿠킹한 레벨과 prefab을 올린 게임 World다.
-struct StreamedPrefabGame {
-    // plays가 거짓이면 맵을 연 채 Play 전에 멈춘다.
-    explicit StreamedPrefabGame(PlacementScene& owner, bool plays = true) noexcept
-        : scene(owner), level(owner.env.allocator), prefab(owner.env.allocator), rig(owner.env),
-          io(owner.env.allocator), beginsPlay(plays) {
-        ready = Start();
-    }
-
-    ~StreamedPrefabGame() {
-        if (world.Get() != nullptr) {
-            CHECK(world->Shutdown());
-        }
-
-        world.Reset();
-    }
-
-    bool Start() noexcept {
-        Allocator& allocator = scene.env.allocator;
-        CookRig cook(allocator, scene.env.types);
-        if (!cook.ready || !CookAsset(scene, cook.prefab, PrefabId, prefab) ||
-            !CookAsset(scene, cook.level, LevelId, level)) {
-            return false;
-        }
-
-        LoaderNode& levelNode = rig.scene.Add(LevelId);
-        levelNode.cookedPackage = level.sink.Bytes();
-        levelNode.cookedSidecar = level.sidecar.Bytes();
-        LoaderNode& prefabNode = rig.scene.Add(PrefabId);
-        prefabNode.cookedPackage = prefab.sink.Bytes();
-        prefabNode.cookedSidecar = prefab.sidecar.Bytes();
-        if (!rig.Cook()) {
-            return false;
-        }
-
-        for (usize index = 0; index < rig.scene.FileCount(); ++index) {
-            if (!rig.scene.SidecarAt(index).IsEmpty() &&
-                !io.Add(rig.scene.SidecarPathAt(index), rig.scene.SidecarAt(index).View())) {
-                return false;
-            }
-        }
-
-        rig.config.streamedIo = &io;
-        return rig.Start() && StartWorld() && OpenMap();
-    }
-
-    bool StartWorld() noexcept {
-        subsystems[0] = LevelLoader::Type();
-        subsystems[1] = PrefabSubsystem::Type();
-        subsystems[2] = WorldStreamingSubsystem::Type();
-        subsystems[3] = WorldSaveSubsystem::Type();
-        WorldDesc desc;
-        desc.name = "PrefabStreamingGame";
-        desc.kind = WorldKind::Game;
-        desc.context = {0x50535447ull, 1};
-        desc.objects.names = &scene.names;
-        desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 4);
-        desc.outerSubsystems = outer;
-        auto made = UniquePtr<World>::TryMake(scene.env.allocator, scene.env.allocator,
-                                              scene.env.types, desc);
-        if (!made || !made.Value()->Initialize()) {
-            return false;
-        }
-
-        world = Move(made.Value());
-        loader = world->GetSubsystem<LevelLoader>();
-        prefabs = world->GetSubsystem<PrefabSubsystem>();
-        streaming = world->GetSubsystem<WorldStreamingSubsystem>();
-        save = world->GetSubsystem<WorldSaveSubsystem>();
-        return loader != nullptr && prefabs != nullptr && streaming != nullptr && save != nullptr &&
-               loader->BindManager(*rig.manager) && prefabs->BindManager(*rig.manager) &&
-               world->AddStreamingSourceProvider(source);
-    }
-
-    // World를 끝내고 같은 맵을 새 World에서 연다.
-    bool Restart() noexcept {
-        if (!world->Shutdown()) {
-            return false;
-        }
-
-        world.Reset();
-        return StartWorld() && OpenMap();
-    }
-
-    // 게임이 prefab을 level에 만든다. lease는 남기지 않는다.
-    ObjectHandle SpawnInto(ObjectHandle target, const Guid& instance, const Vec3d& at) noexcept {
-        auto lease = rig.manager->AcquireResidentLease(FixedId(PrefabId));
-        if (!lease) {
-            return {};
-        }
-
-        SpawnPrefabParams params;
-        params.level = target;
-        params.transform = At(at.x, at.y, at.z);
-        params.instanceGuid = instance;
-        auto spawned = SpawnPrefab(*prefabs->Prefabs(), lease.Value(), params);
-        return spawned && spawned.Value().actors.Size() == 1 ? spawned.Value().actors[0]
-                                                             : ObjectHandle{};
-    }
-
-    bool OpenMap() noexcept {
-        SoftObjectRef<LevelAsset> map(scene.env.allocator);
-        if (!map.TryAssign(FixedId(LevelId), "")) {
-            return false;
-        }
-
-        LevelLoadOptions options;
-        options.main = true;
-        auto prepared = loader->PrepareLevelNow(map, options);
-        return prepared && AdoptPreparedLevel(*world, Move(prepared.Value())).IsOk() &&
-               (!beginsPlay || world->BeginPlay().IsOk());
-    }
-
-    // done이 참이 될 때까지 프레임을 진행한다.
-    template <class Done>
-    bool RunUntil(Done done) noexcept {
-        for (uint32 round = 0; round < MaxRounds; ++round) {
-            if (!rig.Settle() || !world->Tick(FrameSeconds)) {
-                return false;
-            }
-
-            if (done()) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // instance 배치가 펼친 Actor다(펼치지 않았으면 null).
-    ObjectHandle ExpandedOf(const Guid& instance) const noexcept {
-        PrefabWorld& owner = *prefabs->Prefabs();
-        const PrefabInstanceRecord* record =
-            owner.FindInstance(owner.FindInstanceByGuid(PrefabInstanceKey(Guid{}, instance)));
-        return record != nullptr && record->actors.Size() == 1 ? record->actors[0] : ObjectHandle{};
-    }
-
-    // World에 있는 스트리밍 셀 Level 수다.
-    uint32 CellCount() const noexcept {
-        uint32 count = 0;
-        world->ForEachLevel([&](ObjectHandle level) noexcept {
-            auto cell = world->GetLevelStreamingCell(level);
-            count += cell && cell.Value() != NoStreamingCell ? 1 : 0;
-        });
-        return count;
-    }
-
-    PlacementScene& scene;
-    CookOutput level;
-    CookOutput prefab;
-    asset_test::ManagerRig rig;
-    asset_test::GateStreamedIo io;
-    PointSource source;
-    WorldSubsystemType subsystems[4];
-    OuterSubsystemLookup outer;
-    UniquePtr<World> world;
-    LevelLoader* loader = nullptr;
-    PrefabSubsystem* prefabs = nullptr;
-    WorldStreamingSubsystem* streaming = nullptr;
-    WorldSaveSubsystem* save = nullptr;
-    bool beginsPlay = true;
-    bool ready = false;
-};
-
 // World를 담았을 때 게임이 만든 것의 기록 수다. 담지 못하면 -1이다.
 int32 CountCapturedSpawns(StreamedPrefabGame& game) noexcept {
     Allocator& allocator = game.scene.env.allocator;
@@ -302,11 +105,12 @@ int32 CountCapturedSpawns(StreamedPrefabGame& game) noexcept {
 TEST(PrefabStreaming_ReloadsPlacedCellWhileOldLevelLeaves) {
     PlacementScene scene("prefab-streaming-runtime");
     REQUIRE(scene.ready && SavePlacedCells(scene));
-    StreamedPrefabGame game(scene);
+    StreamedPrefabGame game(scene, {}, true);
     REQUIRE(game.ready);
-    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
-    CHECK(game.ExpandedOf(SecondInstance).IsNull());
-    const ObjectHandle first = game.ExpandedOf(FirstInstance);
+    REQUIRE(
+        game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance, Guid{}).IsNull(); }));
+    CHECK(game.ExpandedOf(SecondInstance, Guid{}).IsNull());
+    const ObjectHandle first = game.ExpandedOf(FirstInstance, Guid{});
     const Guid entity = game.world->GetEntityId(first);
     auto level = game.world->GetActorLevel(first);
     REQUIRE(level);
@@ -314,20 +118,23 @@ TEST(PrefabStreaming_ReloadsPlacedCellWhileOldLevelLeaves) {
     // 파괴를 기다리는 동안 다시 바란다.
     REQUIRE(game.world->DestroyLevel(level.Value()));
     REQUIRE(game.RunUntil([&]() noexcept {
-        const ObjectHandle again = game.ExpandedOf(FirstInstance);
+        const ObjectHandle again = game.ExpandedOf(FirstInstance, Guid{});
         return !again.IsNull() && again != first;
     }));
-    CHECK(game.world->GetEntityId(game.ExpandedOf(FirstInstance)) == entity);
+    CHECK(game.world->GetEntityId(game.ExpandedOf(FirstInstance, Guid{})) == entity);
     CHECK(!game.world->HasLevel(level.Value()));
     CHECK(game.streaming->Stats().failedCells == 0);
 
     // 멀리 갔다가 돌아와도 같다.
     game.source.location = Vec3d(DistantX, 0.0, 0.0);
-    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(SecondInstance).IsNull(); }));
-    REQUIRE(game.RunUntil([&]() noexcept { return game.ExpandedOf(FirstInstance).IsNull(); }));
+    REQUIRE(game.RunUntil(
+        [&]() noexcept { return !game.ExpandedOf(SecondInstance, Guid{}).IsNull(); }));
+    REQUIRE(
+        game.RunUntil([&]() noexcept { return game.ExpandedOf(FirstInstance, Guid{}).IsNull(); }));
     game.source.location = Vec3d{};
-    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
-    CHECK(game.world->GetEntityId(game.ExpandedOf(FirstInstance)) == entity);
+    REQUIRE(
+        game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance, Guid{}).IsNull(); }));
+    CHECK(game.world->GetEntityId(game.ExpandedOf(FirstInstance, Guid{})) == entity);
     CHECK(game.streaming->Stats().failedCells == 0);
 }
 
@@ -336,14 +143,16 @@ TEST(PrefabStreaming_ReloadsPlacedCellWhileOldLevelLeaves) {
 TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
     PlacementScene scene("prefab-streaming-save");
     REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
-    StreamedPrefabGame game(scene);
+    StreamedPrefabGame game(scene, {}, true);
     REQUIRE(game.ready);
     World& world = *game.world;
-    const auto firstShown = [&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); };
+    const auto firstShown = [&]() noexcept {
+        return !game.ExpandedOf(FirstInstance, Guid{}).IsNull();
+    };
     const auto leaveAndReturn = [&](auto returned) noexcept {
         game.source.location = Vec3d(DistantX, 0.0, 0.0);
         if (!game.RunUntil([&]() noexcept {
-                return !game.ExpandedOf(SecondInstance).IsNull() && !firstShown();
+                return !game.ExpandedOf(SecondInstance, Guid{}).IsNull() && !firstShown();
             })) {
             return false;
         }
@@ -352,20 +161,21 @@ TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
         return game.RunUntil(returned);
     };
     REQUIRE(game.RunUntil(firstShown));
-    const Guid entity = world.GetEntityId(game.ExpandedOf(FirstInstance));
+    const Guid entity = world.GetEntityId(game.ExpandedOf(FirstInstance, Guid{}));
     const Vec3d moved(FirstX + 25.0, 3.0, 0.0);
     const auto moveRoot = [&](SceneComponent& root) noexcept -> Result<void> {
         return root.SetWorldLocationAndRotation(moved, Quatd::Identity());
     };
-    CHECK(
-        world.With<WorldSaveDrop>(game.ExpandedOf(FirstInstance), [](WorldSaveDrop& drop) noexcept {
-            CHECK(drop.coins == 1);
-            drop.coins = 9;
-        }));
-    REQUIRE(world.With<SceneComponent>(RootOf(world, game.ExpandedOf(FirstInstance)), moveRoot));
+    CHECK(world.With<WorldSaveDrop>(game.ExpandedOf(FirstInstance, Guid{}),
+                                    [](WorldSaveDrop& drop) noexcept {
+                                        CHECK(drop.coins == 1);
+                                        drop.coins = 9;
+                                    }));
+    REQUIRE(world.With<SceneComponent>(RootOf(world, game.ExpandedOf(FirstInstance, Guid{})),
+                                       moveRoot));
 
     REQUIRE(leaveAndReturn(firstShown));
-    const ObjectHandle again = game.ExpandedOf(FirstInstance);
+    const ObjectHandle again = game.ExpandedOf(FirstInstance, Guid{});
     CHECK(world.GetEntityId(again) == entity);
     CHECK(world.With<WorldSaveDrop>(again, [](WorldSaveDrop& drop) noexcept {
         CHECK(drop.coins == 9 && drop.coinsAtAwake == 9);
@@ -382,7 +192,7 @@ TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
     CHECK(game.save->IsActorRemoved(entity));
     const uint32 loaded = game.CellCount();
     REQUIRE(leaveAndReturn([&]() noexcept {
-        return game.ExpandedOf(SecondInstance).IsNull() && game.CellCount() == loaded;
+        return game.ExpandedOf(SecondInstance, Guid{}).IsNull() && game.CellCount() == loaded;
     }));
     CHECK(world.FindActorByEntityId(entity).IsNull());
     CHECK(game.streaming->Stats().failedCells == 0);
@@ -393,14 +203,16 @@ TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
 TEST(PrefabStreaming_SpawnedPrefabReturnsWithItsCell) {
     PlacementScene scene("prefab-streaming-spawn");
     REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
-    StreamedPrefabGame game(scene);
+    StreamedPrefabGame game(scene, {}, true);
     REQUIRE(game.ready);
     World& world = *game.world;
-    const auto firstShown = [&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); };
+    const auto firstShown = [&]() noexcept {
+        return !game.ExpandedOf(FirstInstance, Guid{}).IsNull();
+    };
     const auto leaveAndReturn = [&]() noexcept {
         game.source.location = Vec3d(DistantX, 0.0, 0.0);
         if (!game.RunUntil([&]() noexcept {
-                return !game.ExpandedOf(SecondInstance).IsNull() && !firstShown();
+                return !game.ExpandedOf(SecondInstance, Guid{}).IsNull() && !firstShown();
             })) {
             return false;
         }
@@ -409,7 +221,7 @@ TEST(PrefabStreaming_SpawnedPrefabReturnsWithItsCell) {
         return game.RunUntil(firstShown);
     };
     REQUIRE(game.RunUntil(firstShown));
-    auto cell = world.GetActorLevel(game.ExpandedOf(FirstInstance));
+    auto cell = world.GetActorLevel(game.ExpandedOf(FirstInstance, Guid{}));
     REQUIRE(cell);
     const ObjectHandle spawned =
         game.SpawnInto(cell.Value(), SpawnedInstance, Vec3d(50.0, 0.0, 0.0));
@@ -434,10 +246,11 @@ TEST(PrefabStreaming_SpawnedPrefabReturnsWithItsCell) {
 TEST(PrefabStreaming_CaptureInsideASpawnHookKeepsTheInstance) {
     PlacementScene scene("prefab-streaming-hook");
     REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
-    StreamedPrefabGame game(scene);
+    StreamedPrefabGame game(scene, {}, true);
     REQUIRE(game.ready);
     // 셀이 올라와야 prefab도 상주한다.
-    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
+    REQUIRE(
+        game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance, Guid{}).IsNull(); }));
     struct HookCapture {
         PlainSave save;
         ErrorCode outcome = ErrorCode::NotReady;
@@ -473,11 +286,13 @@ TEST(PrefabStreaming_CaptureInsideASpawnHookKeepsTheInstance) {
 TEST(PrefabStreaming_SpawnedPrefabRestoresIntoTheNextWorld) {
     PlacementScene scene("prefab-streaming-restore");
     REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
-    StreamedPrefabGame game(scene);
+    StreamedPrefabGame game(scene, {}, true);
     REQUIRE(game.ready);
-    const auto firstShown = [&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); };
+    const auto firstShown = [&]() noexcept {
+        return !game.ExpandedOf(FirstInstance, Guid{}).IsNull();
+    };
     REQUIRE(game.RunUntil(firstShown));
-    auto cell = game.world->GetActorLevel(game.ExpandedOf(FirstInstance));
+    auto cell = game.world->GetActorLevel(game.ExpandedOf(FirstInstance, Guid{}));
     REQUIRE(cell);
     constexpr Guid persistentInstance{0x535057ull, 2};
     const ObjectHandle inCell = game.SpawnInto(cell.Value(), SpawnedInstance, Vec3d{});
@@ -537,10 +352,11 @@ TEST(PrefabStreaming_SpawnedPrefabRestoresIntoTheNextWorld) {
 TEST(PrefabStreaming_MapCodePrefabIsNotCaptured) {
     PlacementScene scene("prefab-streaming-map-code");
     REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
-    StreamedPrefabGame game(scene, false);
+    StreamedPrefabGame game(scene, {});
     REQUIRE(game.ready);
     // 셀이 올라와야 prefab도 상주한다.
-    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
+    REQUIRE(
+        game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance, Guid{}).IsNull(); }));
     const ObjectHandle persistent = game.world->PersistentLevel();
     REQUIRE(!game.SpawnInto(persistent, SpawnedInstance, Vec3d{}).IsNull());
     REQUIRE(game.world->BeginPlay());

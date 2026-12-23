@@ -22,6 +22,9 @@ struct WorldStreamingStats {
     uint64 failedCells = 0;
     // 편입 시간 한도 때문에 편입할 셀을 다음 프레임으로 남긴 횟수다.
     uint64 adoptBudgetStops = 0;
+    // 셀이 들어올 때까지 막고 기다린 횟수와, 되풀이 상한에 걸려 다 기다리지 못한 횟수다.
+    uint64 blocks = 0;
+    uint64 unfinishedBlocks = 0;
 };
 
 } // namespace rocks

@@ -61,7 +61,7 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 - Restore가 되돌리지 못하면 원본 메모리가 사본 값을 지닌 채 dirty도 아니어서, 다음 저장이 원본을 사본 값으로 덮는다. 그래서 구현은 이를 계약 위반으로 보고 `platform::Fatal`로 끝낸다. 같은 handle·접근으로 Write가 성공했으므로 정상 경로에서는 일어나지 않는다.
 - `AssetDuplicateSink::ReplaceFields(UniquePtr<AssetDuplicateFields>&& fields)`: 사본 대표 에셋에만 다른 칸을 준다. null이거나 두 번 부르면 `InvalidArgument`다.
 - `EditorPackageSet` 복제 쓰기는 hook 뒤, writer 전에 원본 대표 객체에 `Write`를 부른다. Write가 성공했으면 모든 출구에서 `Restore`를 부른다. `Write`가 실패하면 복제가 실패하고 아무것도 쓰지 않는다.
-- 태그·Build 의존 hook은 그 앞(쓰기 계획)에서 원본 값으로 불린다. 그래서 칸 쓰기는 그 hook이 보는 칸을 바꾸지 않아야 한다(계약). prefab 태그는 본문 타입이라 같다.
+- 태그·Build 의존 hook은 쓰기 계획에서 원본 값으로 한 번 불리고, 복제가 칸을 바꿨으면 `Write` 뒤에 사본 id로 다시 불린다(2026-12-23 정정). 그래서 사본의 태그는 사본이 담는 값과 같다. 처음에는 "그 hook이 보는 칸을 바꾸지 않는다"가 계약이었지만, 레벨 복제가 조명 자료·안쪽 레벨 id를 바꾸면서 사본 태그가 원본을 가리켰다. 제자리 문구 재발급은 다시 부르지 않으므로 옛 계약이 그대로다.
 - 메모리 원본은 쓰기 동안만 바뀌고 그 뒤 같다(`WriteCopy`와 같은 규칙). 원본의 dirty·변경 세대·지문은 그대로다.
 - ID 수정(`FixDuplicateId`)은 지금처럼 hook을 부르지 않는다. 밖에서 파일을 복사해 생긴 같은 id 둘 가운데 하나를 새 id로 바꿔도 NodeGuid는 원본과 같다. 본문·override payload의 에셋 문구 id(D10)도 같은 까닭으로 원본과 같다(패키지 그래프 Text만 새 id). 이것은 11.4절의 알려진 한계에 더한다(AssetDatabase 후속 — ID 수정이 복제 hook을 부름).
 

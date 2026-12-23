@@ -46,6 +46,11 @@ public:
     // ID)])).
     static constexpr const char* LevelInstanceDomain = "Rocks.LevelAssets.LevelInstance.v1";
 
+    // World 안 Entity ID가 entity인 LevelInstanceActor가 읽는 Level의 레벨 인스턴스 Guid다(I3).
+    // 쿠킹이 안쪽 레벨을 바깥 레벨에 구울 때도 이 값을 쓰므로, 안쪽 Actor의 Entity ID가 별도
+    // Level로 읽을 때와 같다(Docs/Design/WorldStreaming 3.8절 3).
+    static Guid DeriveLevelInstanceGuid(const Guid& entity) noexcept;
+
     explicit LevelInstanceSubsystem(Allocator& allocator) noexcept;
     ~LevelInstanceSubsystem() override;
     LevelInstanceSubsystem(const LevelInstanceSubsystem&) = delete;

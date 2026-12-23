@@ -104,7 +104,8 @@ public:
     // 프로그램을 다시 읽지 않고 parent 세대를 빌리며(같은 모듈 객체라 공유 객체 합류의 경로·
     // contentHash가 같다), bridge 넷은 새로 만든다(bridge 하나는 session 하나만 섬긴다). parent의
     // 합류 수를 올리고 Close가 내린다 — 합류가 있는 동안 parent Close는 Busy, Collect는 세대를
-    // 놓지 않는다. 실패(Error 로그): 두 번째 열기·parent 미열림·자기 자신 WrongContext, bridge
+    // 놓지 않는다. parent가 이미 적용한 reload는 Collect 전이라도 지금 세대로 친다.
+    // 실패(Error 로그): 두 번째 열기·parent 미열림·자기 자신 WrongContext, bridge
     // 설치·모듈 추가 거부는 그 오류. 수명: parent보다 먼저 닫는다.
     Result<void> OpenJoined(ScriptProgramHost& parent) noexcept;
 

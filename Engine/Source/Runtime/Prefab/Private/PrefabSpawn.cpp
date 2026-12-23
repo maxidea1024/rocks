@@ -76,6 +76,8 @@ struct InstanceRemap {
     Guid instance;
     // 파생 틀이다(비면 [instance] — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
     Span<const Guid> frame;
+    // 구운 레벨 인스턴스 Guid다(비면 레벨 지역 값 그대로 — SpawnPrefabParams::levelInstanceGuid).
+    Guid levelInstance;
     prefab_override_apply::OverrideApply* apply = nullptr;
     const PrefabArchetype* archetype = nullptr;
     Span<const ObjectHandle> nodes;
@@ -97,10 +99,19 @@ bool PrefabPathsHoldTransforms(const PrefabArchetype& archetype) noexcept {
     return false;
 }
 
+// 레벨 지역 Entity ID local을 레벨 인스턴스 levelInstance의 값으로 유도한다(비면 그대로 —
+// World::AdoptLevel이 레벨 인스턴스 Actor에 쓰는 식과 같다).
+Guid WrapLevelInstanceEntity(const Guid& levelInstance, const Guid& local) noexcept {
+    return levelInstance == Guid{}
+               ? local
+               : DeriveGuid(World::LevelInstanceEntityDomain, levelInstance, local);
+}
+
 // RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
-    return Result<Guid>::Success(PrefabInstanceEntity(remap.instance, remap.frame, old));
+    return Result<Guid>::Success(WrapLevelInstanceEntity(
+        remap.levelInstance, PrefabInstanceEntity(remap.instance, remap.frame, old)));
 }
 
 // 편집 놓기의 RemapEntities 새 값 콜백이다(값이 이미 원형 Entity라 그대로 둔다 — 지우기 대응만
@@ -677,12 +688,17 @@ struct PrefabSpawnAccess {
         }
 
         for (usize instance = 0; instance < count; ++instance) {
+            // 구운 레벨 인스턴스의 배치는 저장 값부터 유도한다(Docs/Design/WorldStreaming 3.8절 9 —
+            // 셀 Level에는 레벨 인스턴스 Guid가 없어 편입이 유도하지 않는다).
+            const Guid embedded = params[instance].levelInstanceGuid;
             for (usize k = 0; k < rootsOf(instance).Size(); ++k) {
                 const Guid node = rootGuidOf(instance, k);
                 (void)entityIds.TryPushBack(
-                    placed ? node
-                           : PrefabInstanceEntity(results[instance].instanceGuid,
-                                                  params[instance].entityFrame, node));
+                    placed
+                        ? node
+                        : WrapLevelInstanceEntity(
+                              embedded, PrefabInstanceEntity(results[instance].instanceGuid,
+                                                             params[instance].entityFrame, node)));
             }
 
             auto owner = world.GetLevelInstanceGuid(
@@ -691,13 +707,20 @@ struct PrefabSpawnAccess {
                 return SpawnFail<void>(failure, owner.Error(), asset);
             }
 
-            (void)keys.TryPushBack(
-                PrefabInstanceKey(owner.Value(), results[instance].instanceGuid));
+            // 두 번 유도하면 어느 쪽 Standalone 값과도 다르다. 편집 열기는 저장 값을 그대로 쓴다.
+            if (embedded != Guid{} && (placed || owner.Value() != Guid{})) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab {Prefab} instance {Instance} carries an embedded level instance "
+                           "id, but it is opened for editing or its level is already a level "
+                           "instance",
+                           asset.value, results[instance].instanceGuid);
+                return SpawnFail<void>(failure, ErrorCode::InvalidArgument, asset);
+            }
+
+            (void)keys.TryPushBack(PrefabInstanceKey(embedded != Guid{} ? embedded : owner.Value(),
+                                                     results[instance].instanceGuid));
             const Guid first = entityIds[rootStart[instance]];
-            const Guid worldFirst =
-                owner.Value() == Guid{}
-                    ? first
-                    : DeriveGuid(World::LevelInstanceEntityDomain, owner.Value(), first);
+            const Guid worldFirst = WrapLevelInstanceEntity(owner.Value(), first);
             if (!world.FindActorByEntityId(worldFirst).IsNull()) {
                 if (placed) {
                     Log::Error(LogPrefabSpawn,
@@ -985,6 +1008,7 @@ struct PrefabSpawnAccess {
                 InstanceRemap remap;
                 remap.instance = results[instance].instanceGuid;
                 remap.frame = params[instance].entityFrame;
+                remap.levelInstance = params[instance].levelInstanceGuid;
                 remap.nodes =
                     apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
                 remap.apply = apply;
@@ -1258,6 +1282,7 @@ struct PrefabSpawnAccess {
 
         PrefabInstanceRecord& record = *made.Value();
         record.instanceGuid = instanceGuid;
+        record.levelInstanceGuid = param.levelInstanceGuid;
         record.key = key;
         record.asset = shared->Asset();
         record.resolvedRevision = shared->ResolvedRevision();

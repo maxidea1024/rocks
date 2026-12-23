@@ -1276,8 +1276,9 @@ Result<void> Engine::RunFrame() noexcept {
     }
 
     worldTicking_ = false;
-    deferWorldDestroy_ = false;
     worldTickNanoseconds_ = platform::MonotonicNanoseconds() - worldStart;
+    BlockRequestedStreaming();
+    deferWorldDestroy_ = false;
 
     // 5) 지연 작업.
     inFrame_ = false;
@@ -1305,6 +1306,27 @@ Result<void> Engine::RunFrame() noexcept {
     }
 
     return outcome;
+}
+
+void Engine::BlockRequestedStreaming() noexcept {
+    // 편입 hook이 World를 더할 수 있어 index로 다시 읽는다.
+    for (usize index = 0; index < worlds_.Size(); ++index) {
+        if (worlds_[index].pendingDestroy) {
+            continue;
+        }
+
+        World* world = worlds_[index].world.Get();
+        const Optional<StreamingBlockScope> requested = world->RequestedStreamingBlock();
+        if (!requested) {
+            continue;
+        }
+
+        LogContextScope scope("World", world->Name());
+        if (auto blocked = world->BlockTillStreamed(requested.Value()); !blocked) {
+            Log::Warning(LogEngine, "World {World} could not wait for streaming cells: {Error}",
+                         world->Name(), ErrorCodeName(blocked.Error()));
+        }
+    }
 }
 
 Result<void> Engine::Run() noexcept {

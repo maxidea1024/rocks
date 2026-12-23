@@ -163,6 +163,8 @@ Result<void> ScriptProgramHost::OpenJoined(ScriptProgramHost& parent) noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // parent가 다시 읽기를 적용하고 아직 Collect하지 않은 프레임일 수 있다.
+    parent.SettlePending();
     opened_ = true;
     bridges_ = parent.bridges_;
     if (auto installed = InstallBridges(bridges_); !installed) {
