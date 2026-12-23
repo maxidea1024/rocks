@@ -10,6 +10,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::description",
+      "id": "4737d26d1d7d4f7d8260da6b2fbe5878",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::properties",
+      "id": "0d669a7fc64a42e6afd303fcb88822ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LoadingSavingSettings::assets",
       "id": "05f4010e3d5040c389017256958429e7",
       "aliases": [
@@ -115,6 +129,13 @@
       "kind": "type",
       "name": "rocks::editor::EditorStartupSettings",
       "id": "fae03e0951374d3c9cdc4d4668e404f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::GraphNodeObject",
+      "id": "066f103873d34738abead1c01636ef1e",
       "aliases": [],
       "retired": false
     },

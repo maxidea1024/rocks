@@ -1,0 +1,150 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/GraphEditing/GraphCommands.h>
+#include <EditorBackend/GraphEditing/GraphEditListener.h>
+#include <EditorBackend/GraphEditing/GraphEditSession.h>
+#include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorBackend/GraphEditing/GraphEditingListener.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks::editor {
+
+namespace detail {
+class GraphNodeDocument;
+struct GraphNodeValue;
+} // namespace detail
+
+// 그래프 노드의 속성과 설명을 객체처럼 편집하게 한다(Docs/Design/MaterialEditor 7장 ME2). 노드
+// 속성은 Record 바이트라 Inspector가 바로 볼 수 없다. 이 클래스는 보일 노드마다 대리
+// 객체(GraphNodeObject)를 자기 문서에 만들고 그래프 세션과 잇는다. 그래프 도메인을 모르므로 그래프
+// 편집기면 어디서나 쓴다.
+//
+// 흐름:
+//   - Show가 고른 노드의 대리 객체를 만든다. Inspector는 Document·Commands·Targets로 편집한다.
+//   - 대리 편집이 확정될 때마다 바뀐 노드를 모아 그래프 명령 하나로 쓴다. 되돌리기는 에셋 기록이
+//     한다(여러 노드를 한 번에 고쳐도 undo 하나 — MED21).
+//   - 그래프가 다른 길로 바뀌면(undo·redo·붙여넣기·캔버스) 다시 읽기를 미뤄 두고 SetOnPending으로
+//     알린다. 부른 쪽이 다음 프레임에 Flush를 부른다.
+//   - 문서가 명령을 거절하면(읽기 전용·끌기 중·한도) Error 로그와 SetOnRejected 통지를 내고 대리
+//     값을 문서 값으로 되돌린다(MED25 — 화면에만 바뀐 값이 남지 않는다).
+//
+// 세션이 닫히면(패키지 닫기) 대리 객체를 비우고 IsOpen이 거짓이 된다. 다시 열린 세션에는 새로
+// 만든다.
+//
+// 수명: graphs·commands보다 먼저 부순다(세션이 먼저 닫혔으면 순서가 없다). 소유 스레드 전용이다.
+//
+// 사용 예(그래프 창):
+//   GraphNodeEditing nodes(allocator, graphs, graphCommands);
+//   if (auto started = nodes.Start(document.Id(), material); !started) { return started; }
+//   if (auto shown = nodes.Show(graphId, selectedNodes); shown) {
+//       (void)inspector.SetTargets(nodes.Document(), nodes.Commands(), nodes.Targets());
+//   }
+//   ... 프레임마다 nodes.Flush();
+class ROCKS_EDITORBACKEND_API GraphNodeEditing final : private TransactionListener,
+                                                       private GraphEditListener,
+                                                       private GraphEditingListener {
+public:
+    using PendingHandler = Delegate<void()>;
+    // 거절된 편집의 이름과 그래프 명령의 결과다(통지 동안만 유효하다).
+    using RejectedHandler = Delegate<void(StringView title, const CommandResult& result)>;
+
+    GraphNodeEditing(Allocator& allocator, GraphEditing& graphs, GraphCommands& commands) noexcept;
+    ~GraphNodeEditing() noexcept;
+
+    GraphNodeEditing(const GraphNodeEditing&) = delete;
+    GraphNodeEditing& operator=(const GraphNodeEditing&) = delete;
+
+    // document(에셋 문서)의 object 세션에 잇는다(GraphEditing::Open으로 먼저 연다). 오류: 두 번째
+    // 호출 AlreadyExists, 문서나 세션이 없음 NotFound, 에셋 Registry에 Name pool이 없음
+    // InvalidArgument, 할당·구독 실패. 실패하면 시작하지 않은 상태다.
+    Result<void> Start(DocumentId document, ObjectHandle object) noexcept;
+
+    // 시작했고 세션이 살아 있는지다.
+    bool IsOpen() const noexcept {
+        return session_ != nullptr;
+    }
+
+    // graph의 nodes를 보인다(순서 그대로 대리 객체 하나씩 — 비우면 없앤다). 문서에 없는 노드는
+    // 건너뛴다. 지금 보이는 것과 같은 목록이면 아무것도 하지 않는다. 다른 목록이면 앞의 Targets는
+    // 사라진다.
+    //
+    // 오류: 세션이 없음 NotReady, 대리 편집 중(끌기·통지) Busy, 문서 읽기·할당 실패. 실패하면
+    // 지금 보이는 것이 그대로다.
+    Result<void> Show(Guid graph, Span<const Guid> nodes) noexcept;
+
+    // 보이는 노드의 대리 객체다(Show 순서). 다음 Show까지 유효하다.
+    Span<const ObjectHandle> Targets() const noexcept;
+
+    // 대리 객체의 문서다(Start 성공 뒤).
+    EditDocument& Document() const noexcept;
+
+    // 대리 객체를 고치는 명령이다(Start 성공 뒤).
+    EditCommands& Commands() const noexcept {
+        return *editCommands_;
+    }
+
+    // 미룬 다시 읽기를 한다: 문서와 달라진 노드의 대리 값을 문서 값으로 바꾸고 문서 revision을
+    // 올린다. 대리 편집 중(끌기·통지)이면 그대로 미룬다.
+    void Flush() noexcept;
+
+    // 미룬 다시 읽기가 있는지다.
+    bool HasPending() const noexcept {
+        return pending_;
+    }
+
+    // 다시 읽기가 새로 미뤄질 때 부른다(그래프·기록부 통지 안이다 — 거기서 Flush를 부르지 않는다).
+    void SetOnPending(PendingHandler&& handler) noexcept {
+        onPending_ = Move(handler);
+    }
+
+    // 문서가 편집을 거절했을 때 부른다(로그는 이미 남겼다 — 화면 알림용).
+    void SetOnRejected(RejectedHandler&& handler) noexcept {
+        onRejected_ = Move(handler);
+    }
+
+private:
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override;
+    void OnGraphEdited(const GraphEditSession& session,
+                       const nodegraph::GraphChangeBatch& batch) noexcept override;
+    void OnSessionClosing(GraphEditSession& session) noexcept override;
+
+    // 바뀐 대리 값을 그래프 명령 하나로 쓴다.
+    void WriteChanged(StringView title) noexcept;
+    // 쓰지 못한 편집을 알린다. 대리 값은 stale로 표시한 뒤 다시 읽기에 맡긴다.
+    void Reject(StringView title, const CommandResult& result) noexcept;
+    void MarkPending() noexcept;
+    // batch가 보이는 노드의 값이나 종류를 바꿨는지다.
+    bool Concerns(const nodegraph::GraphChangeBatch& batch) const noexcept;
+    bool IsShowing(Guid graph, Span<const Guid> nodes) const noexcept;
+    // 구독을 모두 뗀다.
+    void Detach() noexcept;
+    void Stop() noexcept;
+
+    Allocator& allocator_;
+    GraphEditing& graphs_;
+    GraphCommands& commands_;
+    DocumentId owner_{};
+    ObjectHandle object_{};
+    GraphEditSession* session_ = nullptr;
+    UniquePtr<ObjectRegistry> objects_;
+    UniquePtr<detail::GraphNodeDocument> document_;
+    UniquePtr<EditDocuments> documents_;
+    UniquePtr<EditCommands> editCommands_;
+    // 보이는 그래프와 부른 쪽이 준 노드 목록이다.
+    Guid graph_;
+    Array<Guid> nodes_;
+    // 자기 그래프 명령을 실행하는 중이다(그 통지는 다시 읽을 까닭이 아니다).
+    bool writing_ = false;
+    bool pending_ = false;
+    PendingHandler onPending_{};
+    RejectedHandler onRejected_{};
+};
+
+} // namespace rocks::editor

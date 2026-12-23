@@ -1,0 +1,568 @@
+#include "GraphEditingTestSupport.h"
+
+#include <Base/Compiler.h>
+#include <EditorBackend/EditorBackend.module.generated.h>
+#include <EditorBackend/GraphEditing/GraphNodeEditing.h>
+#include <EditorBackend/GraphEditing/GraphNodeObject.generated.h>
+#include <EditorBackend/GraphEditing/GraphNodeObject.h>
+#include <Meta/TypeSchema.h>
+#include <Object/ModuleRegistration.h>
+#include <ObjectSerialization/StructRecord.h>
+#include <TestSupport/Test.h>
+
+// 그래프 노드 대리 편집 시험이다(Docs/Design/MaterialEditor 7장 ME2a): 값 하나 → 명령 하나·undo
+// 하나, 여러 노드 → undo 하나, undo·다른 길의 변경 뒤 대리 값, 거절 뒤 대리 값, 형이 섞인 노드,
+// 설명과 말풍선, 읽지 못하는 속성, 세션 닫기.
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace graph_node_editing_tests_file {
+
+using namespace rocks::graph_editing_test;
+using asset_fixture::EditableNodeProperties;
+using asset_fixture::EditableNodeWeight;
+using editor::GraphNodeEditing;
+using editor::GraphNodeObject;
+
+namespace {
+
+// 시험이 더하는 노드다: 속성이 있는 노드 둘(Edit), 형이 다른 노드(Weight), 속성이 없는 노드(Add).
+constexpr Guid EditNodeA = Id(700);
+constexpr Guid EditNodeB = Id(701);
+constexpr Guid WeightNode = Id(702);
+constexpr Guid PlainNode = Id(703);
+// 문서에 없는 노드다.
+constexpr Guid AbsentNode = Id(799);
+constexpr int32 StoredLevel = 3;
+constexpr int32 EditedLevel = 9;
+constexpr int32 OutsideLevel = 20;
+constexpr int32 DefaultLevel = 1;
+constexpr uint32 NewerVersion = 99;
+constexpr StringView NodeTitle = "Edit Level";
+constexpr StringView NodeNote = "Base layer";
+
+Guid NodeMemberId(const TypeSchema& schema, StringView tool) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        const Span<const char> name = EffectiveToolName(field);
+        if (StringView(name.Data(), name.Size()) == tool) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// 대리 객체의 필드(member가 비면) 또는 속성 struct 멤버의 경로다.
+struct NodePath {
+    explicit NodePath(StringView field) noexcept {
+        steps[0].fieldId = NodeMemberId(GeneratedType<GraphNodeObject>::Schema(), field);
+        CHECK(steps[0].fieldId != Guid{});
+    }
+
+    NodePath(const TypeSchema& schema, StringView member) noexcept : NodePath("properties") {
+        steps[1].fieldId = NodeMemberId(schema, member);
+        CHECK(steps[1].fieldId != Guid{});
+        count = 2;
+    }
+
+    PropertyPath View() const noexcept {
+        return PropertyPath{Span<const PathStep>(steps, count)};
+    }
+
+    PathStep steps[2];
+    usize count = 1;
+};
+
+FieldValue TextValue(Allocator& allocator, StringView text) noexcept {
+    FieldValue field(allocator);
+    field.kind = ValueKind::Utf8String;
+    CHECK(field.string.TryAssign(text));
+    return field;
+}
+
+// 노드 속성 struct를 가진 노드 종류를 더한 그래프 장면과 노드 대리 편집이다.
+struct NodeScene {
+    explicit NodeScene(AssetEnv& env) noexcept
+        : registration(env.types, env.allocator), scene(env) {
+    }
+
+    ~NodeScene() {
+        editing = nullptr;
+    }
+
+    bool Start(AssetEnv& env) noexcept {
+        if (!generated::EditorBackend::RegisterModuleTypes(registration) || !scene.Start(env) ||
+            !scene.Seed(HeroGraphId)) {
+            return false;
+        }
+
+        editType = Intern("Test.Edit");
+        weightType = Intern("Test.Weight");
+        if (!RegisterNode(editType, GeneratedType<EditableNodeProperties>::Id()) ||
+            !RegisterNode(weightType, GeneratedType<EditableNodeWeight>::Id())) {
+            return false;
+        }
+
+        document = scene.Open(HeroGraphId);
+        object = scene.Representative(HeroGraphId);
+        session = document != nullptr ? scene.OpenSession(*document, HeroGraphId) : nullptr;
+        if (session == nullptr || !AddNodes() || !scene.History().Reset()) {
+            return false;
+        }
+
+        auto made = UniquePtr<GraphNodeEditing>::TryMake(scene.allocator, scene.allocator,
+                                                         *scene.graphs, *scene.graphCommands);
+        if (!made) {
+            return false;
+        }
+
+        editing = Move(made.Value());
+        return editing->Start(document->Id(), object).IsOk();
+    }
+
+    Name Intern(StringView text) noexcept {
+        auto name = scene.nodes.names.TryIntern(text);
+        return name ? name.Value() : Name();
+    }
+
+    bool RegisterNode(Name type, Guid properties) noexcept {
+        const PinDescriptor pins[] = {OutputPin(scene.nodes.pinValue, TestFloatType, "Value")};
+        NodeTypeDescriptor descriptor;
+        descriptor.type = type;
+        descriptor.propertiesStruct = properties;
+        descriptor.staticPins = pins;
+        return scene.nodes.Register(descriptor);
+    }
+
+    // level을 담은 Edit 노드의 Record다(에셋 Registry로 쓴다 — 실패하면 빈 바이트).
+    Array<uint8> Record(int32 level, Name tag = Name()) noexcept {
+        ObjectRegistry& objects = scene.set->Registry();
+        EditableNodeProperties value(scene.allocator);
+        value.level = level;
+        value.tag = tag;
+        auto lease = objects.Types().AcquireValueType(GeneratedType<EditableNodeProperties>::Id(),
+                                                      TypeKind::Struct);
+        CHECK(lease);
+        auto bytes = lease ? SaveStructRecord(scene.allocator, objects, objects.OwnerAccess(),
+                                              lease.Value(), &value)
+                           : Result<Array<uint8>>::Failure(lease.Error());
+        CHECK(bytes);
+        return bytes ? Move(bytes.Value()) : Array<uint8>(scene.allocator);
+    }
+
+    // 에셋 문서의 Edit 노드 속성이다(에셋 Registry로 읽는다 — 읽지 못하면 기본값).
+    EditableNodeProperties Stored(Guid node) noexcept {
+        ObjectRegistry& objects = scene.set->Registry();
+        EditableNodeProperties value(objects.ObjectAllocator());
+        const Array<uint8> bytes = StoredBytes(node);
+        auto lease = AcquireStructRecordType(objects.Types(), bytes.View());
+        CHECK(lease);
+        CHECK(lease && LoadStructRecord(scene.allocator, objects, objects.OwnerAccess(),
+                                        bytes.View(), lease.Value(), &value));
+        return value;
+    }
+
+    Array<uint8> StoredBytes(Guid node) noexcept {
+        Array<uint8> bytes(scene.allocator);
+        auto read = session->Read();
+        CHECK(read);
+        const Graph* main = read ? read.Value().View().FindGraph(SampleMain) : nullptr;
+        const GraphNode* found =
+            main != nullptr ? read.Value().View().FindNode(*main, node) : nullptr;
+        CHECK(found != nullptr && CloneBytes(found->properties.bytes, bytes));
+        return bytes;
+    }
+
+    NodeLayout StoredLayout(Guid node) noexcept {
+        NodeLayout out(scene.allocator);
+        auto read = session->Read();
+        CHECK(read);
+        for (const GraphLayout& graph : read.Value().Layout().graphs) {
+            for (const NodeLayout& layout : graph.nodes) {
+                if (graph.graph == SampleMain && layout.node == node) {
+                    CHECK(CloneNodeLayout(layout, out));
+                }
+            }
+        }
+
+        CHECK(out.node == node);
+        return out;
+    }
+
+    bool AddNodes() noexcept {
+        GraphCommandList list(scene.allocator);
+        // A는 저장된 값, B는 빈 바이트(기본값)다.
+        GraphNode first = MakeNode(scene.nodes, EditNodeA, editType);
+        first.properties.bytes = Record(StoredLevel, scene.nodes.pinA);
+        return list.AddNode(SampleMain, first, MakeLayout(scene.nodes, EditNodeA, 0, 0)).IsOk() &&
+               list.AddNode(SampleMain, MakeNode(scene.nodes, EditNodeB, editType),
+                            MakeLayout(scene.nodes, EditNodeB, 0, 0))
+                   .IsOk() &&
+               list.AddNode(SampleMain, MakeNode(scene.nodes, WeightNode, weightType),
+                            MakeLayout(scene.nodes, WeightNode, 0, 0))
+                   .IsOk() &&
+               list.AddNode(SampleMain, MakeNode(scene.nodes, PlainNode, scene.nodes.typeAdd),
+                            MakeLayout(scene.nodes, PlainNode, 0, 0))
+                   .IsOk() &&
+               Execute(list).IsSuccess();
+    }
+
+    CommandResult Execute(const GraphCommandList& list) noexcept {
+        return scene.graphCommands->Execute(scene.Header(*document), object, list, "Outside");
+    }
+
+    // 다른 길(캔버스·붙여넣기)로 node의 level을 바꾼다.
+    bool SetOutside(Guid node, int32 level) noexcept {
+        GraphCommandList list(scene.allocator);
+        return list.SetNodeProperties(SampleMain, node, Record(level).View()).IsOk() &&
+               Execute(list).IsSuccess();
+    }
+
+    CommandHeader Header() noexcept {
+        CommandHeader header;
+        header.requestId = ++requests;
+        header.document = editing->Document().Id();
+        header.expectedRevision = AnyRevision;
+        return header;
+    }
+
+    CommandResult Set(Span<const ObjectHandle> targets, const NodePath& path,
+                      const FieldValue& value, StringView title = NodeTitle) noexcept {
+        return editing->Commands().SetProperty(Header(), targets, path.View(), value, nullptr,
+                                               title);
+    }
+
+    CommandResult SetLevel(Span<const ObjectHandle> targets, int32 level) noexcept {
+        return Set(targets, NodePath(GeneratedType<EditableNodeProperties>::Schema(), "level"),
+                   Int32Value(scene.allocator, level));
+    }
+
+    CommandResult SetDescription(Span<const ObjectHandle> targets, StringView text) noexcept {
+        return Set(targets, NodePath("description"), TextValue(scene.allocator, text),
+                   "Edit Description");
+    }
+
+    // index번째 대리 객체의 값을 본다.
+    template <typename Look>
+    void WithProxy(usize index, Look&& look) noexcept {
+        REQUIRE(index < editing->Targets().Size());
+        ObjectRegistry& objects = editing->Document().History().Registry();
+        REQUIRE(WithBorrow<GraphNodeObject>(objects, editing->Targets()[index],
+                                            [&](GraphNodeObject& proxy) noexcept {
+                                                look(proxy);
+                                                return true;
+                                            }));
+    }
+
+    // index번째 대리 객체의 level이다(속성이 Edit struct가 아니면 -1).
+    int32 ProxyLevel(usize index) noexcept {
+        int32 level = -1;
+        WithProxy(index, [&](GraphNodeObject& proxy) noexcept {
+            const auto* value = proxy.properties.Get<EditableNodeProperties>();
+            level = value != nullptr ? value->level : -1;
+        });
+        return level;
+    }
+
+    // 편집기 모듈 타입의 등록이다(대리 Registry보다 오래 산다 — 먼저 선언한다).
+    ModuleRegistration registration;
+    Scene scene;
+    AssetDocument* document = nullptr;
+    GraphEditSession* session = nullptr;
+    ObjectHandle object{};
+    Name editType;
+    Name weightType;
+    UniquePtr<GraphNodeEditing> editing;
+    uint64 requests = 0;
+};
+
+} // namespace
+
+// 노드의 값과 설명이 대리 객체에 보인다. 빈 바이트는 기본값이고, 속성이 없는 노드는 설명만 있다.
+// 문서에 없는 노드는 건너뛴다. 같은 목록을 다시 보이면 객체가 그대로다. 비우면 모두 사라진다.
+TEST(GraphNodeEditing_ShowsNodes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    CHECK(scene.editing->IsOpen() && scene.editing->Targets().IsEmpty());
+    CHECK(scene.editing->Start(scene.document->Id(), scene.object).Error() ==
+          ErrorCode::AlreadyExists);
+
+    const Guid nodes[] = {EditNodeB, EditNodeA, AbsentNode, WeightNode, PlainNode};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    REQUIRE(scene.editing->Targets().Size() == 4);
+    CHECK(scene.ProxyLevel(0) == DefaultLevel);
+    CHECK(scene.ProxyLevel(1) == StoredLevel);
+    scene.WithProxy(1, [&](GraphNodeObject& proxy) noexcept {
+        // 에셋과 같은 Name pool이다.
+        CHECK(proxy.properties.Get<EditableNodeProperties>()->tag == scene.scene.nodes.pinA);
+        CHECK(proxy.description.IsEmpty());
+    });
+    scene.WithProxy(2, [](GraphNodeObject& proxy) noexcept {
+        CHECK(proxy.properties.Get<EditableNodeWeight>() != nullptr);
+    });
+    scene.WithProxy(3, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.properties.IsEmpty()); });
+
+    const ObjectHandle first = scene.editing->Targets()[0];
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    CHECK(scene.editing->Targets()[0] == first);
+    CHECK(scene.editing->Document().Contains(first));
+    CHECK(!scene.editing->HasPending());
+
+    REQUIRE(scene.editing->Show(SampleMain, {}));
+    CHECK(scene.editing->Targets().IsEmpty() && !scene.editing->Document().Contains(first));
+    // 옛 객체를 바로 회수해 struct 형의 등록을 놓는다.
+    ObjectRegistry& objects = scene.editing->Document().History().Registry();
+    CHECK(!objects.Resolve<GraphNodeObject>(objects.OwnerAccess(), first));
+    // 보이기만 해서는 에셋이 바뀌지 않는다.
+    CHECK(scene.scene.History().UndoCount() == 0);
+}
+
+// 값 하나를 고치면 문서가 바뀌고 undo 하나가 그 편집 이름으로 남는다. 자기가 쓴 변경은 다시 읽지
+// 않는다. undo·redo 뒤에는 다시 읽기가 미뤄지고 Flush가 대리 값과 문서 revision을 맞춘다.
+TEST(GraphNodeEditing_EditIsOneUndo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    uint32 notified = 0;
+    scene.editing->SetOnPending(
+        GraphNodeEditing::PendingHandler::CreateLambda([&notified]() noexcept { ++notified; }));
+
+    const uint64 before = scene.document->Revision();
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinA);
+    CHECK(scene.document->Revision() > before);
+    CHECK(scene.scene.History().UndoCount() == 1);
+    CHECK(scene.scene.History().NextUndoTitle() == NodeTitle);
+    CHECK(!scene.editing->HasPending() && notified == 0);
+
+    const ObjectHandle proxy = scene.editing->Targets()[0];
+    const uint64 shown = scene.editing->Document().Revision();
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    CHECK(scene.editing->HasPending() && notified == 1);
+    CHECK(scene.ProxyLevel(0) == EditedLevel);
+    scene.editing->Flush();
+    CHECK(!scene.editing->HasPending());
+    CHECK(scene.ProxyLevel(0) == StoredLevel);
+    CHECK(scene.editing->Document().Revision() > shown);
+    // 같은 객체라 Inspector 대상이 그대로다.
+    CHECK(scene.editing->Targets()[0] == proxy);
+
+    REQUIRE(scene.scene.commands.Redo(scene.scene.Header(*scene.document)).IsSuccess());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == EditedLevel);
+    // 다시 읽은 값에서 이어서 고친다.
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), DefaultLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == DefaultLevel);
+    CHECK(scene.scene.History().UndoCount() == 2);
+}
+
+// 여러 노드를 한 번에 고쳐도 undo 하나다. 이미 그 값인 노드는 쓰지 않는다(빈 바이트가 남는다).
+TEST(GraphNodeEditing_ManyNodesOneUndo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA, EditNodeB};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), DefaultLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == DefaultLevel);
+    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    CHECK(scene.scene.History().UndoCount() == 1);
+
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel);
+    CHECK(scene.Stored(EditNodeB).level == EditedLevel);
+    CHECK(scene.scene.History().UndoCount() == 2);
+
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == DefaultLevel);
+    CHECK(scene.StoredBytes(EditNodeB).IsEmpty());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == DefaultLevel && scene.ProxyLevel(1) == DefaultLevel);
+}
+
+// 설명은 배치의 말풍선 글이다. 빈 설명을 채우면 말풍선이 켜지고 비우면 꺼진다. 형이 섞인 노드도
+// 함께 고친다. 노드 자리는 그대로다.
+TEST(GraphNodeEditing_Description) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    GraphCommandList move(scene.scene.allocator);
+    REQUIRE(
+        move.SetLayout(SampleMain, PlainNode, MakeLayout(scene.scene.nodes, PlainNode, 30, 40)));
+    REQUIRE(scene.Execute(move).IsSuccess());
+    const Guid nodes[] = {EditNodeA, PlainNode};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+
+    const Array<uint8> properties = scene.StoredBytes(EditNodeA);
+    REQUIRE(scene.SetDescription(scene.editing->Targets(), NodeNote).IsSuccess());
+    for (const Guid node : nodes) {
+        const NodeLayout layout = scene.StoredLayout(node);
+        CHECK(layout.bubble.View() == NodeNote && layout.bubbleVisible);
+    }
+
+    CHECK(scene.StoredLayout(PlainNode).position == Vec2(30, 40));
+    CHECK(SameBytes(scene.StoredBytes(EditNodeA), properties));
+    CHECK(scene.scene.History().UndoCount() == 2);
+
+    const ObjectHandle second[] = {scene.editing->Targets()[1]};
+    REQUIRE(scene.SetDescription(second, "").IsSuccess());
+    CHECK(!scene.StoredLayout(PlainNode).bubbleVisible);
+    CHECK(scene.StoredLayout(EditNodeA).bubbleVisible);
+
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    scene.editing->Flush();
+    scene.WithProxy(
+        1, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.description.View() == NodeNote); });
+}
+
+// 다른 길로 바뀐 노드는 다시 읽는다. 다시 읽기 전에 고치면 문서가 이기고 그 편집은 버린다. 보이지
+// 않는 노드의 변경과 자리만 바뀐 변경은 대리 값과 문서 revision을 건드리지 않는다.
+TEST(GraphNodeEditing_OutsideChangeWins) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+
+    REQUIRE(scene.SetOutside(EditNodeB, OutsideLevel));
+    CHECK(!scene.editing->HasPending());
+
+    GraphCommandList move(scene.scene.allocator);
+    REQUIRE(move.SetLayout(SampleMain, EditNodeA, MakeLayout(scene.scene.nodes, EditNodeA, 7, 7)));
+    REQUIRE(scene.Execute(move).IsSuccess());
+    const uint64 shown = scene.editing->Document().Revision();
+    scene.editing->Flush();
+    CHECK(!scene.editing->HasPending() && scene.editing->Document().Revision() == shown);
+
+    REQUIRE(scene.SetOutside(EditNodeA, OutsideLevel));
+    CHECK(scene.editing->HasPending());
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == OutsideLevel);
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == OutsideLevel);
+}
+
+// 문서가 거절하면(다른 끌기가 열림) 통지가 오고 Flush가 대리 값을 문서 값으로 되돌린다. 다음 편집은
+// 된다. 담긴 형 바꾸기도 되돌린다. 읽기 전용 문서는 대리 편집 자체를 거절한다.
+TEST(GraphNodeEditing_RejectedEditReverts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    uint32 rejected = 0;
+    CommandIssue issue = CommandIssue::None;
+    scene.editing->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
+        [&rejected, &issue](StringView title, const CommandResult& result) noexcept {
+            CHECK(title == NodeTitle);
+            issue = result.issue;
+            ++rejected;
+        }));
+
+    const CommandResult begun = scene.scene.graphCommands->BeginInteraction(
+        scene.scene.Header(*scene.document), scene.object);
+    REQUIRE(begun.IsSuccess());
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(rejected == 1 && issue == CommandIssue::Busy);
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel);
+    CHECK(scene.ProxyLevel(0) == EditedLevel && scene.editing->HasPending());
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == StoredLevel);
+    REQUIRE(scene.scene.graphCommands
+                ->CancelInteraction(scene.scene.Header(*scene.document, begun.transactionId))
+                .IsSuccess());
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).level == EditedLevel && rejected == 1);
+
+    const uint32 undoCount = static_cast<uint32>(scene.scene.History().UndoCount());
+    REQUIRE(scene.editing->Commands()
+                .SetInstancedType(scene.Header(), scene.editing->Targets(),
+                                  NodePath("properties").View(),
+                                  GeneratedType<EditableNodeWeight>::Id())
+                .IsSuccess());
+    CHECK(scene.scene.History().UndoCount() == undoCount);
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == EditedLevel);
+
+    scene.document->SetReadOnly(true);
+    CHECK(scene.editing->Document().IsReadOnly());
+    CHECK(RejectedIssue(scene.SetLevel(scene.editing->Targets(), DefaultLevel)) ==
+          CommandIssue::ReadOnly);
+    CHECK(scene.ProxyLevel(0) == EditedLevel);
+}
+
+// 읽지 못하는 속성은 비어 보이고, 설명을 고쳐도 그 바이트는 그대로다. 문서가 다시 읽을 수 있는
+// 값이 되면 속성이 돌아온다.
+TEST(GraphNodeEditing_UnreadableProperties) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    // 이 빌드가 모르는 새 버전의 Record다.
+    Array<uint8> newer(scene.scene.allocator);
+    REQUIRE(FillRecord(newer, GeneratedType<EditableNodeProperties>::Id(), NewerVersion, 5));
+    GraphCommandList list(scene.scene.allocator);
+    REQUIRE(list.SetNodeProperties(SampleMain, EditNodeA, newer.View()));
+    REQUIRE(scene.Execute(list).IsSuccess());
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    scene.WithProxy(0, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.properties.IsEmpty()); });
+    REQUIRE(scene.SetDescription(scene.editing->Targets(), NodeNote).IsSuccess());
+    CHECK(SameBytes(scene.StoredBytes(EditNodeA), newer));
+    CHECK(scene.StoredLayout(EditNodeA).bubble.View() == NodeNote);
+
+    REQUIRE(scene.SetOutside(EditNodeA, OutsideLevel));
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == OutsideLevel);
+}
+
+// 패키지가 닫히면 대리 객체가 사라지고 닫힌 상태가 된다. 그 뒤의 호출은 안전하다.
+TEST(GraphNodeEditing_SessionCloses) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA, WeightNode};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    REQUIRE(scene.SetOutside(EditNodeA, OutsideLevel));
+    CHECK(scene.editing->HasPending());
+
+    REQUIRE(scene.scene.editing->ClosePackage(FixedId(HeroGraphId), true));
+    CHECK(!scene.editing->IsOpen() && !scene.editing->HasPending());
+    CHECK(scene.editing->Targets().IsEmpty());
+    CHECK(scene.editing->Document().IsReadOnly());
+    CHECK(scene.editing->Show(SampleMain, nodes).Error() == ErrorCode::NotReady);
+    scene.editing->Flush();
+}
+
+// 없는 세션에는 잇지 않는다.
+TEST(GraphNodeEditing_StartNeedsSession) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* other = scene.scene.Open(OtherGraphId);
+    REQUIRE(other != nullptr);
+    GraphNodeEditing editing(scene.scene.allocator, *scene.scene.graphs,
+                             *scene.scene.graphCommands);
+    CHECK(editing.Start(other->Id(), scene.scene.Representative(OtherGraphId)).Error() ==
+          ErrorCode::NotFound);
+    CHECK(!editing.IsOpen() && editing.Targets().IsEmpty());
+}
+
+} // namespace graph_node_editing_tests_file
+
+#endif
