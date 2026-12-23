@@ -187,6 +187,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 66(2026-12-23): Smart Object의 상호작용([SmartObject 6장](../SmartObject/06-Interaction.ko.md))이 쓰는 것을 더함 — 6.2절 `StateTreeNode::RequiredSchema`, 12.4절 `StateTreeActorContext::SetObject`, 12.7절 `BuildStateTreeTemplates` 공개.
 - 개정 65(2026-12-23): 값 복사 코드를 공용 모듈 `PropertyBinding`으로 뗌(1.2절 — [AiRuntime 14.9절](../AiRuntime/14-ScriptNodes.ko.md) AI7c1이 함께 쓴다). 이름은 `StateTreeCopy*` → `PropertyCopy*`, `StateTreeObjectValueLink` → `PropertyBagObjectLink`. `StateTreePropertyCopy`는 `PropertyCopy`에서 파생하고, property ref 형식 판정은 `StateTreePropertyRefType::Of`가 됐다. 동작은 같다.
 - 개정 64(2026-12-23): SR8c — 14.7절(`StateTreeDebugSubsystem`, 바로 기록하는 `StateTreeRecorder`와 중단점, 시간 이동 `StateTreeDebugger`, 사건·글·실행 수의 상한, SRD146–SRD149). SR8b 리뷰 반영 — `StateTree.Instance`를 활성 경로와 함께 되풀이, 도는 중에 켠 채널의 활성 경로, 어긋난 World 시각, `MissingDefinitions`, 깨진 글과 겹친 형 id, 값의 글을 `StateTreeDebugText`로 모음.
 - 개정 63(2026-12-23): SR8b — 14.5·14.6절(trace 기록기 `StateTreeTraceRecorder`, 채널 `state_tree`·`state_tree.data`, 새 모듈 `StateTreeDebug`, SRD144·SRD145), `StateTreeTemplate::Number`. SR8a 리뷰 반영 — 소비한 event의 사본, host를 먼저 알림. SR7 시험 정정으로 13장의 `$init` 시점 문구를 고침.

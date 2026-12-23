@@ -1,5 +1,4 @@
 #include "../GameplayStateTreeLog.h"
-#include "../StateTreeTemplateCollect.h"
 #include "BtRuntimeRunStateTree.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
@@ -12,8 +11,8 @@
 #include <GameplayStateTree/BehaviorTree/BtTaskRunStateTree.h>
 #include <GameplayStateTree/StateTreeComponentSchema.generated.h>
 #include <GameplayStateTree/StateTreeComponentSchema.h>
+#include <GameplayStateTree/StateTreeTemplateSet.h>
 #include <Object/ObjectRegistry.h>
-#include <StateTree/StateTreeCompiler.h>
 #include <StateTree/StateTreeGlobalParameters.h>
 
 // StateTree를 돌리는 behavior tree task의 에셋 노드다(UE BTTask_RunStateTree·
@@ -34,10 +33,8 @@ Result<SharedPtr<const BtStateTreeSetup>> BuildSetup(BtBuildContext& context,
     }
 
     BtStateTreeSetup& setup = *made.Value();
-    auto collected = CollectStateTreeTemplates(
-        node.stateTree.asset.Handle(), setup.linked, [&](ObjectHandle asset) noexcept {
-            return BuildStateTreeTemplate(context.Assets(), context.Access(), asset, allocator);
-        });
+    auto collected = BuildStateTreeTemplates(
+        context.Assets(), context.Access(), node.stateTree.asset.Handle(), allocator, setup.linked);
     if (!collected) {
         Log::Error(LogGameplayStateTree,
                    "Behavior tree ({Asset}) task ({Node}) can't build its state tree: {Error}",

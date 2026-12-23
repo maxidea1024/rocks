@@ -79,6 +79,11 @@ bool StateTreeActorContext::Apply(StateTreeExecutionContext& context, bool logEr
     return false;
 }
 
+bool StateTreeActorContext::SetObject(StateTreeExecutionContext& context, StringView name,
+                                      ObjectHandle object) noexcept {
+    return context.SetContextDataByName(name, ViewOf(object));
+}
+
 ObjectHandle StateTreeActorContext::PawnOf(ObjectHandle controller) const noexcept {
     const auto pawn = access_.GetWorld().With<AiController>(
         controller, [](const AiController& value) noexcept { return value.PawnHandle(); });

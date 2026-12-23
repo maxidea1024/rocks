@@ -319,6 +319,11 @@ bool SmartObjectSubsystem::HasTag(SmartObjectHandle object, const tags::Tag& tag
     return id.IsValid() && found->tags.Has(id);
 }
 
+const tags::TagIdSet* SmartObjectSubsystem::SlotTags(SmartObjectSlotHandle slot) const noexcept {
+    const SmartObjectSlotRuntime* const found = FindAnySlot(slot);
+    return found != nullptr ? &found->tags : nullptr;
+}
+
 bool SmartObjectSubsystem::HasSlotTag(SmartObjectSlotHandle slot,
                                       const tags::Tag& tag) const noexcept {
     const SmartObjectSlotRuntime* const found = FindAnySlot(slot);

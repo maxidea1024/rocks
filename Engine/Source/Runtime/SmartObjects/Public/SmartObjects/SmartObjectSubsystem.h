@@ -267,6 +267,24 @@ public:
         return ReadFirst<T>(SlotData(slot), fn);
     }
 
+    // 자리의 실행 태그로 fn(const tags::TagIdSet&)를 부른다. 오류: StaleHandle.
+    //
+    // 사용 예:
+    //   (void)objects.ReadSlotTags(slot, [&](const tags::TagIdSet& tags) noexcept {
+    //       busy = tags.HasAny(busyTags);
+    //   });
+    template <class Fn>
+    Result<void> ReadSlotTags(SmartObjectSlotHandle slot, Fn&& fn) const noexcept {
+        const tags::TagIdSet* const found = SlotTags(slot);
+        if (found == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        ReadScope reading(*this);
+        fn(*found);
+        return Result<void>::Success();
+    }
+
     // 정의의 자리 값(SmartObjectSlotDefinition::definitionData)을 같은 방식으로 읽는다.
     template <class T, class Fn>
     Result<void> ReadSlotDefinitionData(SmartObjectSlotHandle slot, Fn&& fn) const noexcept {
@@ -359,6 +377,8 @@ private:
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 옛 handle이면 nullptr이다.
+    const tags::TagIdSet* SlotTags(SmartObjectSlotHandle slot) const noexcept;
     Result<DataView> SlotData(SmartObjectSlotHandle slot) const noexcept;
     Result<DataView> SlotDefinitionData(SmartObjectSlotHandle slot) const noexcept;
     Result<DataView> SlotUser(SmartObjectSlotHandle slot) const noexcept;

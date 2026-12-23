@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/InlineArray.h>
+#include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
 #include <Object/TypeLease.h>
 #include <StateTree/Execution/StateTreeDataView.h>
@@ -38,6 +39,16 @@ public:
     // 뒤에 넣고 StateTreeExecutionContext::AreContextDataViewsValid를 다시 본다.
     // StateTreeWorldAccess::BeginExit 안이고 조종하던 Pawn을 놓았으면 그 Actor를 대신 준다.
     bool Apply(StateTreeExecutionContext& context, bool logErrors) noexcept;
+
+    // 이름의 문맥 data에 객체를 넣는다. 다른 문맥 data가 있는 스키마가 Apply 뒤에 쓴다. 빈
+    // handle이나 없어진 객체면 그 문맥 data를 지운다. 없는 이름이면 거짓이다.
+    //
+    // 사용 예:
+    //   static_cast<void>(actor.Apply(context, false));
+    //   static_cast<void>(actor.SetObject(context, "SmartObjectActor", bench));
+    //   if (context.AreContextDataViewsValid()) { context.Tick(deltaTime); }
+    bool SetObject(StateTreeExecutionContext& context, StringView name,
+                   ObjectHandle object) noexcept;
 
     // 이 판단이 움직이는 Actor다: AI Controller의 Pawn, AI Controller가 없으면 주인.
     ObjectHandle ControlledActor() const noexcept;

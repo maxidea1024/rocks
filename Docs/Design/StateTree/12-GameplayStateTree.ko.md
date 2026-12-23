@@ -68,7 +68,7 @@ if (actor.Apply(context, true)) { context.Tick(deltaTime); }
 3. `AiController`: 그 이름의 문맥 data가 있으면 AI Controller를 넣는다.
 4. 필수 문맥 data가 다 맞는지 돌려준다. 아니면 Error(`logErrors`일 때) `State Tree ({Asset}) is missing context data for actor {Owner} and will not update`다. `{Owner}`는 주인 Actor의 Entity GUID다.
 
-문맥 data를 더 두는 스키마는 컴포넌트를 파생해 `Apply` 뒤에 그 값을 넣고 `AreContextDataViewsValid`를 다시 본다.
+문맥 data를 더 두는 스키마는 `Apply` 뒤에 그 값을 넣고 `AreContextDataViewsValid`를 다시 본다. 객체는 `SetObject(context, name, object)`로 넣는다. 빈 handle이나 없어진 객체면 그 문맥 data를 지우고, 없는 이름이면 거짓이다. 이때 `Apply`는 다른 필수 값이 아직 없어 거짓일 수 있으므로 `logErrors`를 끄고 부른다(예: Smart Object의 `InteractionRunner`).
 
 외부 data는 형식마다 다음을 찾는다. 위에서 먼저 맞는 줄이다.
 
@@ -165,6 +165,7 @@ component.AddLinkedStateTreeOverride(combatTag, archer);
 - 요청이 끝날 때까지 `IsReadyToStart()`가 거짓이라 주인 Actor가 시작하지 않는다. 그동안 직접 부른 `StartLogic`은 Info `State Tree start of actor {Owner} waits for its assets` 뒤 로드가 끝나면 시작한다. 등록하기 전에 불러도 같다. 노드 콜백 안에서 부른 것은 로드 중이어도 거부한다(12.6절). `StopLogic`은 기다리던 시작도 그만둔다. 도는 중에 다시 시작하는 것은 기다리지 않고 지금 가진 것으로 한다.
 - 통지가 오면 그 에셋의 template과, `LinkedAssets()`를 따라 닿는 모든 에셋의 template을 만든다. 연결 에셋은 hard 참조라 이미 로드되어 있다. 연결 에셋 하나를 만들지 못하면 Warning을 남기고, 그 에셋을 부르는 상태만 선택되지 않는다(10.10절).
 - template은 에셋마다 하나다. 두 tree가 같은 에셋을 불러도 같은 것을 쓴다.
+- 컴포넌트가 아닌 쪽(behavior tree task, Smart Object의 행동)은 공개 함수 `BuildStateTreeTemplates(assets, access, root, allocator, out)`로 같은 묶음을 만든다. 0번이 root다. root를 만들지 못하면 그 오류로 실패하고, 연결 에셋의 실패는 위와 같이 Warning이다.
 - 로드에 실패하면 Warning 뒤 tree가 없는 것과 같다. 주인은 시작하고 아무 tree도 돌지 않는다. 스키마가 틀린 에셋은 `SetStateTree`와 같은 Error다.
 - 늦게 온 옛 요청의 통지는 버린다(ERD64).
 - 하위 객체 경로가 있는 참조는 Warning 뒤 로드하지 않는다.

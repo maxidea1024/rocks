@@ -36,6 +36,8 @@ inline constexpr const char* TransitionTwiceTemplate =
     "State Tree ({Asset}) transition ({Transition}) is used twice";
 inline constexpr const char* CantCreateTemplate =
     "State Tree ({Asset}) node ({Node}) can't be created: {Error}";
+inline constexpr const char* OtherSchemaTemplate =
+    "State Tree ({Asset}) node ({Node}) type {Type} can't be used with schema {Schema}";
 inline constexpr const char* OtherKindTemplate =
     "State Tree ({Asset}) node ({Node}) created a runtime node of another kind";
 inline constexpr const char* CantCopyTemplate =
