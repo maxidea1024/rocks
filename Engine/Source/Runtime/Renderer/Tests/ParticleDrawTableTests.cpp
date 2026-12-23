@@ -391,6 +391,28 @@ TEST(ParticleDrawTable_TranslucentVelocityFollowsTheMaterial) {
     CHECK(bench.Batches(render::MeshPass::MaterialVelocity).IsEmpty());
 }
 
+// motion vector offset 머티리얼(54.7절 TS5b)의 입자는 묶음이 velocity를 켰을 때만 그 pass로 간다.
+TEST(ParticleDrawTable_MotionVectorOffsetReplacesTheVelocityPass) {
+    Bench bench;
+    renderer_test::TestMaterialOptions options;
+    options.usesMotionVectorOffset = true;
+    const renderer_test::TestMaterial material(bench.allocator, options);
+    REQUIRE(material.ready);
+    REQUIRE(bench.materials.table.Add(Material(1), material.Desc()));
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+
+    const float values[6] = {};
+    RenderParticleBatch batch = PositionBatch(2);
+    batch.material = Material(1);
+    for (const bool velocity : {false, true}) {
+        batch.velocity = velocity;
+        REQUIRE(bench.Build(FrameOf(values, batch)));
+        CHECK(bench.Batches(render::MeshPass::MaterialVelocity).IsEmpty());
+        CHECK(bench.Batches(render::MeshPass::MotionVectorOffset).Size() == (velocity ? 1u : 0u));
+    }
+}
+
 // 상한을 넘은 값을 읽는 묶음만 버린다.
 TEST(ParticleDrawTable_ValueLimitDropsLaterBatches) {
     Bench bench;

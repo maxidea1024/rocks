@@ -130,6 +130,7 @@ TraceScopeName TranslucentHoldoutPassName("Renderer.TranslucentHoldout");
 constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
+TraceScopeName MotionVectorOffsetPassName("Renderer.MotionVectorOffset");
 TraceScopeName TranslucentVelocityPassName("Renderer.TranslucentVelocity");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
@@ -1564,6 +1565,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // motion vector offset 합치기(54.7절 TS5b)다.
+    MotionVectorOffsetShaders motionVectorOffset;
+    if (auto opened = OpenMotionVectorOffset(shaders, motionVectorOffset); !opened) {
+        return opened;
+    }
+
     // custom stencil 복사(51.9.5절 PP6b)는 texture view가 없는 장치만 쓴다(없으면 쓸 때 알린다).
     CustomStencilCopyShaders customStencilCopy;
     if (auto opened = OpenCustomStencilCopy(*allocator_, shaders, slots, customStencilCopy);
@@ -1681,6 +1688,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distortion_ = Move(distortion);
     roughRefraction_ = Move(roughRefraction);
     sceneColorCopy_ = Move(sceneColorCopy);
+    motionVectorOffset_ = motionVectorOffset;
     customStencilCopy_ = Move(customStencilCopy);
     customStencilCopyMissingReported_ = false;
     postMaterialCopyMissingReported_ = false;
@@ -3094,6 +3102,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     roughRefraction_ = RoughRefractionShaders{};
     roughRefractionUnsupportedReported_ = false;
     sceneColorCopy_ = SceneColorCopyShaders{};
+    motionVectorOffset_ = MotionVectorOffsetShaders{};
     customStencilCopy_ = CustomStencilCopyShaders{};
     shadowCacheCopy_ = FullscreenPixelShader{};
     shadowCacheCopyVertex_ = NoShaderSetEntry;
@@ -7290,7 +7299,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
                  !passes->hasDepth) ||
-                ((pass == MeshPass::MaterialVelocity || pass == MeshPass::TranslucentVelocity) &&
+                ((pass == MeshPass::MaterialVelocity || pass == MeshPass::MotionVectorOffset ||
+                  pass == MeshPass::TranslucentVelocity) &&
                  !passes->hasVelocity) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
@@ -7310,7 +7320,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 뺀다.
             bool writesGBufferD = false;
             const bool layered = gbuffer && layeredView;
-            if ((pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity) &&
+            if ((pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity ||
+                 pass == MeshPass::MotionVectorOffset) &&
                 gbuffer && !layered &&
                 GBufferDrawFailure(*passes, true, device.Caps().features) != 0) {
                 continue;
@@ -7328,6 +7339,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const MaterialPassShaders& shaders =
                 pass == MeshPass::ShadowMaterial        ? passes->shadow
                 : pass == MeshPass::MaterialVelocity    ? passes->velocity
+                : pass == MeshPass::MotionVectorOffset  ? passes->velocity
                 : pass == MeshPass::TranslucentVelocity ? passes->velocity
                 : pass == MeshPass::VoxelMaterial       ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
@@ -7561,6 +7573,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = sceneVelocityFormat_;
+                request.state.depthStencil = DepthRead();
+            } else if (pass == MeshPass::MotionVectorOffset) {
+                // motion vector offset(54.7절 TS5b): velocity 뒤에 offset 대상이 하나 더 있다.
+                request.state.colorTargetCount = 2;
+                request.state.colorFormats[0] = sceneVelocityFormat_;
+                request.state.colorFormats[1] = MotionVectorOffsetFormat;
                 request.state.depthStencil = DepthRead();
             } else if (pass == MeshPass::TranslucentVelocity) {
                 // 반투명 velocity(54.6절 TS5a): velocity를 덮어쓰고 깊이도 쓴다(1표본).
@@ -7803,7 +7821,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
             draw.selfShadowOnly = pass == MeshPass::BasePass && batch.selfShadowOnly;
             draw.pixelAnimation =
-                pass == MeshPass::MaterialVelocity && hasPixelAnimation(material->id);
+                (pass == MeshPass::MaterialVelocity || pass == MeshPass::MotionVectorOffset) &&
+                hasPixelAnimation(material->id);
             draw.velocityFromDepth =
                 pass == MeshPass::TranslucentVelocity && velocityFromDepth(material->id);
             draw.alphaHoldout =
@@ -9553,10 +9572,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         culling.entryCandidates = entryCandidates.Value();
         culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
         {
-            const Array<InstanceBatch>* lists[] = {
-                &view.batches,         &view.materialDepthBatches,
-                &view.velocityBatches, &view.materialVelocityBatches,
-                &view.baseBatches,     &view.skyBatches};
+            const Array<InstanceBatch>* lists[] = {&view.batches,
+                                                   &view.materialDepthBatches,
+                                                   &view.velocityBatches,
+                                                   &view.materialVelocityBatches,
+                                                   &view.motionVectorOffsetBatches,
+                                                   &view.baseBatches,
+                                                   &view.skyBatches};
             uint32 begin = culling.totalIndices;
             uint32 end = 0;
             for (const Array<InstanceBatch>* list : lists) {
@@ -11313,6 +11335,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
         // RA8). 마커로 지우고 움직였거나 켜진 WPO가 있는 인스턴스만 장면 깊이와 같은 표본에 쓴다.
         // 위치 전용 묶음 뒤에 머티리얼 묶음(마스크·WPO·PDO — 53.5절 FU5)을 그린다.
+        GraphTexture motionOffset;
+        GraphTexture motionOffsetMsaa;
+        graphics::TextureDesc mergedVelocityDesc;
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
             auto velocityDraws = recordDraws(MeshPass::Velocity, view.velocityBatches.View(),
@@ -11419,6 +11444,88 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.velocity = velocity.Value();
+            mergedVelocityDesc = velocityDesc;
+
+            // motion vector offset을 내는 section(54.7절 TS5b)은 velocity에 이어 그리며 offset도
+            // 쓴다. MSAA view는 offset도 MSAA다. 아래(깊이 resolve 뒤)에서 합친다.
+            if (materials && !view.motionVectorOffsetBatches.IsEmpty()) {
+                GraphPassAccesses offsetAccesses(graph);
+                auto offsetDraws = recordMaterialDraws(MeshPass::MotionVectorOffset,
+                                                       view.motionVectorOffsetBatches.View(),
+                                                       offsetAccesses, deferred);
+                if (!offsetDraws) {
+                    return Result<void>::Failure(offsetDraws.Error());
+                }
+
+                const usize offsetCount = offsetDraws.Value().Size();
+                auto offsetCopy = joinDraws(offsetDraws.Value(), Span<const DrawBatch>());
+                if (!offsetCopy) {
+                    return Result<void>::Failure(offsetCopy.Error());
+                }
+
+                auto offsetArgs = makeIndirect(offsetCopy.Value(), offsetCount, finalList.Value());
+                if (!offsetArgs) {
+                    return Result<void>::Failure(offsetArgs.Error());
+                }
+
+                graphics::TextureDesc offsetDesc;
+                offsetDesc.width = depthDesc.width;
+                offsetDesc.height = depthDesc.height;
+                offsetDesc.format = MotionVectorOffsetFormat;
+                offsetDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto offset = graph.CreateTexture(offsetDesc, "MotionVectorOffset");
+                if (!offset) {
+                    return Result<void>::Failure(offset.Error());
+                }
+
+                GraphTexture offsetTarget = offset.Value();
+                if (viewSamples > 1) {
+                    offsetDesc.sampleCount = viewSamples;
+                    auto msaaOffset = graph.CreateTexture(offsetDesc, "MotionVectorOffsetMsaa");
+                    if (!msaaOffset) {
+                        return Result<void>::Failure(msaaOffset.Error());
+                    }
+
+                    offsetTarget = msaaOffset.Value();
+                    motionOffsetMsaa = offsetTarget;
+                }
+
+                GraphColorTarget velocityLoad;
+                velocityLoad.texture = velocityTarget;
+                velocityLoad.load = GraphLoadAction::Load;
+                GraphColorTarget offsetClear;
+                offsetClear.texture = offsetTarget;
+                offsetClear.clear =
+                    graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
+                offsetAccesses.ColorTarget(velocityLoad)
+                    .ColorTarget(offsetClear)
+                    .DepthTarget(readDepth)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
+                if (!offsetArgs.Value().IsNull()) {
+                    offsetAccesses.Buffer(offsetArgs.Value(),
+                                          graphics::ResourceAccess::IndirectArgs);
+                }
+
+                MeshPassRecord offsetRecord = velocityRecord;
+                offsetRecord.draws = Span<const DrawBatch>(offsetCopy.Value(), offsetCount);
+                offsetRecord.passLabel = "motion vector offset pass";
+                if (auto added = graph.AddPass(MotionVectorOffsetPassName, GraphPassKind::Raster,
+                                               GraphPassFlags::None, offsetAccesses,
+                                               [offsetRecord](GraphPassContext& pass) noexcept {
+                                                   ExecuteMeshPass(pass, offsetRecord);
+                                               });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                motionOffset = offset.Value();
+            }
         }
 
         // 최종 깊이 HZB(22.9.1절 — 다음 프레임 직전 HZB)다. 불투명 깊이가 끝난 자리에서 만든다:
@@ -11448,6 +11555,54 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !resolved) {
                 return resolved;
             }
+
+            // offset도 같은 규칙(가장 가까운 표본)으로 resolve한다. 같이 나오는 깊이는 버린다.
+            if (!motionOffset.IsNull()) {
+                graphics::TextureDesc unusedDepthDesc = depthDesc;
+                unusedDepthDesc.sampleCount = 1;
+                auto unusedDepth = graph.CreateTexture(unusedDepthDesc, "MotionVectorOffsetDepth");
+                if (!unusedDepth) {
+                    return Result<void>::Failure(unusedDepth.Error());
+                }
+
+                MsaaResolveInputs resolve;
+                resolve.sampleCount = viewSamples;
+                resolve.viewRectMin = view.view.viewRectMin;
+                resolve.renderSize = view.view.renderSize;
+                resolve.depthSource = depthAttachment;
+                resolve.depthTarget = unusedDepth.Value();
+                resolve.depthFormat = sceneDepthFormat_;
+                resolve.velocitySource = motionOffsetMsaa;
+                resolve.velocityTarget = motionOffset;
+                resolve.velocityFormat = MotionVectorOffsetFormat;
+                if (auto resolved =
+                        AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                    !resolved) {
+                    return resolved;
+                }
+            }
+        }
+
+        // 뒤 pass는 모두 합친 velocity를 읽는다(54.7절).
+        if (!motionOffset.IsNull()) {
+            MotionVectorOffsetInputs offsetInputs;
+            offsetInputs.depth = depth.Value();
+            offsetInputs.velocity = output.velocity;
+            offsetInputs.offset = motionOffset;
+            offsetInputs.bufferSize = IntVec2(static_cast<int32>(mergedVelocityDesc.width),
+                                              static_cast<int32>(mergedVelocityDesc.height));
+            offsetInputs.viewRectMin = view.view.viewRectMin;
+            offsetInputs.renderSize = view.view.renderSize;
+            offsetInputs.format = mergedVelocityDesc.format;
+            offsetInputs.usage = mergedVelocityDesc.usage;
+            offsetInputs.clipToPrevClip = view.clipToPrevClip;
+            auto merged =
+                AddMotionVectorOffsetPass(graph, cache, motionVectorOffset_, offsetInputs);
+            if (!merged) {
+                return Result<void>::Failure(merged.Error());
+            }
+
+            output.velocity = merged.Value();
         }
 
         if (prepass) {

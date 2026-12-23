@@ -2362,6 +2362,16 @@ struct alignas(16) PostMaterialCopyConstants {
     shader::ShaderFloat4 transform;
 };
 
+// motion vector offset을 velocity에 합치는 PS의 그리기별 상수다(80 byte, Renderer 54.7절 TS5b —
+// 셰이더는 MotionVectorOffset.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "MotionVectorOffset", RootConstants)
+struct alignas(16) MotionVectorOffsetConstants {
+    // view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 viewRect;
+    // 현재 clip → 이전 clip(jitter 없음)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+};
+
 // custom stencil 복사 PS 파라미터 구조체다(Renderer 51.9.5절 PP6b — 엔진 타입
 // CustomStencilCopyPixel). 입력은 custom depth 텍스처의 스텐실 plane view다.
 ROCKS_SHADER_PARAMETERS(Name = "CustomStencilCopy")

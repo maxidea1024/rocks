@@ -944,9 +944,12 @@ TEST(Renderer_VelocityBatchesPrecedeTranslucentBatches) {
     const render::RenderViewResult& result = renderer.Views()[0];
     REQUIRE(!result.velocityBatches.IsEmpty());
     REQUIRE(!result.translucentBatches.IsEmpty());
-    const Array<render::InstanceBatch>* culled[] = {&result.batches, &result.materialDepthBatches,
-                                                    &result.baseBatches, &result.velocityBatches,
-                                                    &result.materialVelocityBatches};
+    const Array<render::InstanceBatch>* culled[] = {&result.batches,
+                                                    &result.materialDepthBatches,
+                                                    &result.baseBatches,
+                                                    &result.velocityBatches,
+                                                    &result.materialVelocityBatches,
+                                                    &result.motionVectorOffsetBatches};
     uint32 begin = ~0u;
     uint32 end = 0;
     uint32 covered = 0;

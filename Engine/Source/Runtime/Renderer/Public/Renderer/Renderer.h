@@ -359,10 +359,11 @@ struct RenderViewResult {
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialVelocityBatches(allocator), materialDepthBatches(allocator),
-          baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), translucentVelocityBatches(allocator),
-          waterBatches(allocator), wireframeBatches(allocator), customDepthBatches(allocator),
+          materialVelocityBatches(allocator), motionVectorOffsetBatches(allocator),
+          materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
+          translucentBatches(allocator), distortionBatches(allocator),
+          translucentVelocityBatches(allocator), waterBatches(allocator),
+          wireframeBatches(allocator), customDepthBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
           selectionBatches(allocator), lights(allocator), lightGrid(allocator),
           translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
@@ -467,6 +468,9 @@ struct RenderViewResult {
     // 머티리얼 velocity(53.5절 — 마스크·WPO·PDO section) 묶음이다. velocityBatches 바로 뒤에
     // 붙는다.
     Array<InstanceBatch> materialVelocityBatches;
+    // motion vector offset을 내는 section의 velocity 묶음(54.7절 TS5b)이다.
+    // materialVelocityBatches 바로 뒤에 붙는다.
+    Array<InstanceBatch> motionVectorOffsetBatches;
     // 머티리얼 depth 묶음(마스크·WPO·PDO section — 23.4절)이다. prepass를 끄면 GPU가 쓰지 않는다.
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.

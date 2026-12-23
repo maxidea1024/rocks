@@ -73,6 +73,7 @@
 #include <Renderer/LensDistortionGpu.h>
 #include <Renderer/LightGridFeedback.h>
 #include <Renderer/LightGridGpu.h>
+#include <Renderer/MotionVectorOffsetGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostDepthOfFieldGpu.h>
@@ -3111,6 +3112,8 @@ private:
     bool roughRefractionUnsupportedReported_ = false;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
+    // motion vector offset 합치기(54.7절 TS5b)다.
+    MotionVectorOffsetShaders motionVectorOffset_;
     // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.
     CustomStencilCopyShaders customStencilCopy_;
     bool customStencilCopyMissingReported_ = false;

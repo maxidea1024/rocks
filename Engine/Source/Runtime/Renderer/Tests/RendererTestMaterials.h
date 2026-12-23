@@ -45,6 +45,8 @@ struct TestMaterialOptions {
     bool velocityFromDepth = false;
     // 화소마다의 temporal 반응성을 낸다(54.6절 TS5a).
     bool usesTemporalResponsiveness = false;
+    // 화소마다의 motion vector offset을 낸다(54.7절 TS5b).
+    bool usesMotionVectorOffset = false;
     // 최대 WPO 변위(cm)다(0 = 제한 없음).
     float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
@@ -101,6 +103,7 @@ struct TestMaterial {
         traits.writesVelocity = options.writesVelocity;
         traits.velocityFromDepth = options.velocityFromDepth;
         traits.usesTemporalResponsiveness = options.usesTemporalResponsiveness;
+        traits.usesMotionVectorOffset = options.usesMotionVectorOffset;
         maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();

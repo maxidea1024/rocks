@@ -65,6 +65,7 @@ constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionA
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
+constexpr char MotionVectorOffsetSource[] = "/Engine/Private/BasePass/MotionVectorOffset.rsf";
 constexpr char CustomStencilCopySource[] = "/Engine/Private/Utility/CustomStencilCopy.rsf";
 constexpr char PostMaterialSource[] = "/Engine/Private/PostProcess/PostMaterial.rsf";
 constexpr char PostMaterialCopySource[] = "/Engine/Private/PostProcess/PostMaterialCopy.rsf";
@@ -2571,6 +2572,20 @@ constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
 constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
+// motion vector offset 합치기 PS(54.7절 TS5b — 정점 입력 축 없음, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout MotionVectorOffsetLayouts[] = {
+    shader::ShaderParameterLayoutOf<MotionVectorOffsetConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeMotionVectorOffsetPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        MotionVectorOffsetPixelType, MotionVectorOffsetSource, "MotionVectorOffsetPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = MotionVectorOffsetLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MotionVectorOffsetPixelDesc = MakeMotionVectorOffsetPixel();
+
 // custom stencil 복사 PS(51.9.5절 PP6b — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout CustomStencilCopyLayouts[] = {
     shader::ShaderParameterLayoutOf<CustomStencilCopyParameters>()};
@@ -3064,6 +3079,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DistortionApplyCompositePixelDesc,
     &SceneColorCopyPixelDesc,
     &CustomStencilCopyPixelDesc,
+    &MotionVectorOffsetPixelDesc,
     &SceneColorCopyMsaaPixelDesc,
     &DeferredDecalVertexDesc,
     &DeferredDecalPixelDesc,
@@ -3465,8 +3481,14 @@ bool TranslucentVelocityPassNeeded(const material::MaterialShaderTraitsFixed& tr
 
 bool OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return DepthPassVertexNeeded(traits) ||
-           (traits.usesTemporalResponsiveness && !TranslucentPassNeeded(traits) &&
-            !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits));
+           ((traits.usesTemporalResponsiveness || traits.usesMotionVectorOffset) &&
+            !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
+            !SkyPassNeeded(traits));
+}
+
+bool MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.usesMotionVectorOffset && OpaqueMaterialVelocityNeeded(traits) &&
+           !SkyPassNeeded(traits);
 }
 
 bool VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

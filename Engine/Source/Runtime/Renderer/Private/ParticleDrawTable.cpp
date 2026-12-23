@@ -327,7 +327,8 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
     add(MeshPass::MaterialDepth);
     add(MeshPass::BasePass);
     if (particle.batch->velocity) {
-        add(MeshPass::MaterialVelocity);
+        add(MotionVectorOffsetPassNeeded(traits) ? MeshPass::MotionVectorOffset
+                                                 : MeshPass::MaterialVelocity);
     }
 }
 

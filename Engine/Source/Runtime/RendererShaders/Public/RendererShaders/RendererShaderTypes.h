@@ -226,6 +226,13 @@ ROCKS_SHADER_TYPE_NAME(DistortionApplyCompositePixelType, "DistortionApplyCompos
 // resolve — 픽셀 빈도라 요구 기능 없음), Forward+만, 파라미터 SceneColorCopyMsaa다.
 ROCKS_SHADER_TYPE_NAME(SceneColorCopyPixelType, "SceneColorCopyPixel");
 ROCKS_SHADER_TYPE_NAME(SceneColorCopyMsaaPixelType, "SceneColorCopyMsaaPixel");
+// motion vector offset을 velocity에 합치는 PS(54.7절 TS5b, 원문
+// /Engine/Private/BasePass/MotionVectorOffset.rsf — 엔진 타입, 두 렌더 경로)다. VS는
+// FullscreenTriangleVertex, 상수는 MotionVectorOffsetConstants다.
+ROCKS_SHADER_TYPE_NAME(MotionVectorOffsetPixelType, "MotionVectorOffsetPixel");
+inline constexpr char MotionOffsetDepthName[] = "MotionOffsetDepthTexture";
+inline constexpr char MotionOffsetVelocityName[] = "MotionOffsetVelocityTexture";
+inline constexpr char MotionOffsetName[] = "MotionOffsetTexture";
 // custom stencil 복사 PS(51.9.5절 PP6b, 원문 /Engine/Private/Utility/CustomStencilCopy.rsf — 엔진
 // 타입)다. texture view가 없는 GLES 장치만 쓴다. VS는 FullscreenTriangleVertex, 파라미터는
 // CustomStencilCopy, 출력은 RG8Uint다.
@@ -1233,10 +1240,14 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 불투명·Masked section을 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)로
-// 그리는가다(53.5절 FU5): DepthPassVertexNeeded이거나 temporal 반응성을 낸다(54.6절 TS5a). 물과
-// 하늘은 velocity가 없다.
+// 그리는가다(53.5절 FU5): DepthPassVertexNeeded이거나 temporal 반응성(54.6절 TS5a) 또는 motion
+// vector offset(54.7절 TS5b)을 낸다. 물과 하늘은 velocity가 없다.
 ROCKS_RENDERERSHADERS_API bool
 OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 그 가운데 motion vector offset도 쓰는 pass(MeshPass::MotionVectorOffset — 54.7절 TS5b)에
+// 그리는가다.
+ROCKS_RENDERERSHADERS_API bool
+MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 반투명 velocity pass(깊이와 velocity를 함께 쓴다 — 54.6절 TS5a)에 그리는가다: 투명 블렌드이고
 // 머티리얼이 켰다(writesVelocity).
 ROCKS_RENDERERSHADERS_API bool

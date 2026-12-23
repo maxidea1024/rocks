@@ -1937,6 +1937,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.batches.Clear();
     result.velocityBatches.Clear();
     result.materialVelocityBatches.Clear();
+    result.motionVectorOffsetBatches.Clear();
     result.materialDepthBatches.Clear();
     result.baseBatches.Clear();
     result.skyBatches.Clear();
@@ -2034,13 +2035,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             return Result<void>::Failure(velocity.Error());
         }
 
-        // 머티리얼 velocity(53.5절)는 위치 전용 묶음 바로 뒤다.
+        // 머티리얼 velocity(53.5절)는 위치 전용 묶음 바로 뒤, motion vector offset(54.7절)은 그
+        // 뒤다.
         auto material = append(MeshPass::MaterialVelocity, result.materialVelocityBatches);
         if (!material) {
             return Result<void>::Failure(material.Error());
         }
 
-        skipped += velocity.Value() + material.Value();
+        auto offset = append(MeshPass::MotionVectorOffset, result.motionVectorOffsetBatches);
+        if (!offset) {
+            return Result<void>::Failure(offset.Error());
+        }
+
+        skipped += velocity.Value() + material.Value() + offset.Value();
     }
 
     // 투명(28.3절)은 view마다 뒤 → 앞이다.

@@ -7,8 +7,11 @@
 // velocity를 켠 반투명(54.6절 TS5a)도 이 셰이더로 그린다. 그 pass는 깊이와 velocity를 함께 쓰고, 불투명도가 낮은
 // 화소를 버린다. temporal 반응성을 내는 머티리얼은 화소마다 표시를 쓴다.
 //
-// 픽셀 셰이더가 머티리얼 값을 읽는 것은 마스크·PDO·반투명·temporal 반응성뿐이다. 모두 없으면(WPO만) VS가
-// 현재·이전 clip 위치만 낸다.
+// motion vector offset을 내는 불투명(54.7절 TS5b)은 두 번째 대상에 offset도 쓴다. MotionVectorOffset.rsf가 둘을
+// 합친다.
+//
+// 픽셀 셰이더가 머티리얼 값을 읽는 것은 마스크·PDO·반투명·temporal 반응성·motion vector offset뿐이다. 모두
+// 없으면(WPO만) VS가 현재·이전 clip 위치만 낸다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
@@ -24,9 +27,14 @@
 #else
 #define VELOCITY_PASS_RESPONSIVENESS 0
 #endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_MOTIONVECTORWORLDOFFSETOUTPUT0) && !VELOCITY_PASS_TRANSLUCENT
+#define VELOCITY_PASS_MOTION_OFFSET 1
+#else
+#define VELOCITY_PASS_MOTION_OFFSET 0
+#endif
 #define VELOCITY_PASS_PIXEL_READS_MATERIAL                                                                 \
     (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET || VELOCITY_PASS_TRANSLUCENT ||        \
-     VELOCITY_PASS_RESPONSIVENESS)
+     VELOCITY_PASS_RESPONSIVENESS || VELOCITY_PASS_MOTION_OFFSET)
 
 // 이전 프레임의 카메라 상대 위치다: 이전 변환의 위치에 이전 프레임 WPO를 더한다. 끄기와 최대 변위는 현재
 // 프레임의 판정을 쓴다(UE도 판정은 하나다).
@@ -92,6 +100,10 @@ float VelocityPixelFlags(MaterialInputs inputs) {
 // 값이다). 직교 투영은 화면 위치가 깊이와 무관해 그대로다.
 void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                            out float4 velocity : SV_Target0
+#if VELOCITY_PASS_MOTION_OFFSET
+                           ,
+                           out float2 motionOffset : SV_Target1
+#endif
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
                            ,
                            out float depth : SV_Depth
@@ -110,6 +122,11 @@ void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_I
     VelocityClipTranslucent(inputs);
     float4 currentClip = VelocityCurrentClip(varyings.translatedWorldPosition.xyz);
     float4 previousClip = VelocityPreviousClip(VertexInputGetPreviousPosition(varyings));
+#if VELOCITY_PASS_MOTION_OFFSET
+    float4 offsetClip =
+        VelocityCurrentClip(varyings.translatedWorldPosition.xyz +
+                            EvaluateMaterialCustomOutput_MotionVectorWorldOffsetOutput0(inputs).xyz);
+#endif
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     const float4 screenPosition = inputs.screenPosition;
     depth = MeshPassApplyPixelDepthOffset(inputs);
@@ -117,10 +134,16 @@ void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_I
         const float offset = screenPosition.z / depth - screenPosition.w;
         currentClip.w += offset;
         previousClip.w += offset;
+#if VELOCITY_PASS_MOTION_OFFSET
+        offsetClip.w += offset;
+#endif
     }
 
 #endif
     velocity = EncodeSceneVelocity(currentClip, previousClip, VelocityPixelFlags(inputs));
+#if VELOCITY_PASS_MOTION_OFFSET
+    motionOffset = EncodeVelocity(currentClip, offsetClip);
+#endif
 #if VELOCITY_PASS_TRANSLUCENT
     velocity = (MeshDraw.drawFlags & MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH) != 0u
                    ? float4(VelocityNotWrittenMarker, 0.0, 0.0, 0.0)

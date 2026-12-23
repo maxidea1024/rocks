@@ -543,6 +543,52 @@ TEST(RenderMaterial_TranslucentVelocityItems) {
           batches[0].section == 1 && batches[0].count == 1);
 }
 
+// motion vector offset(54.7절 TS5b): 내는 불투명 section은 MotionVectorOffset 항목 하나로
+// velocity를 쓰고 서 있어도 그린다. 깊이는 위치 전용 그대로다. 마스크 section도 같은 pass로 가고,
+// 반투명은 쓰지 않는다.
+TEST(RenderMaterial_MotionVectorOffsetItems) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions offsetOptions;
+    offsetOptions.usesMotionVectorOffset = true;
+    renderer_test::TestMaterialOptions maskedOptions = offsetOptions;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterialOptions glassOptions = offsetOptions;
+    glassOptions.blendMode = BlendMode::Translucent;
+    glassOptions.writesVelocity = true;
+    renderer_test::TestMaterial offset(bench.allocator, offsetOptions);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    renderer_test::TestMaterial glass(bench.allocator, glassOptions);
+    REQUIRE(bench.AddMaterial(Material(0), offset));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    REQUIRE(bench.AddMaterial(Material(2), glass));
+    const RenderMaterialId solid[] = {Material(0), Material(1)};
+    const RenderMaterialId translucent[] = {Material(2), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(solid)},
+                                      {Instance(1), InstanceWith(translucent)}};
+    REQUIRE(bench.Add(adds));
+    uint32 offsetItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.pass != MeshPass::Velocity && item.pass != MeshPass::MaterialVelocity);
+        if (item.pass == MeshPass::MotionVectorOffset) {
+            CHECK(item.material == Material(item.section));
+            ++offsetItems;
+        } else if (item.pass == MeshPass::PositionDepth) {
+            CHECK(item.section == 0);
+        }
+    }
+
+    CHECK(offsetItems == 2);
+    CHECK(bench.scene.HasPixelAnimation(0) && render::HasInstanceVelocity(bench.scene, 0));
+    CHECK(!render::IsInstanceMoving(bench.scene, 0));
+    for (const DrawItemKey& item : bench.scene.DrawItems(1)) {
+        CHECK(item.pass != MeshPass::MotionVectorOffset);
+    }
+
+    CHECK(!render::HasInstanceVelocity(bench.scene, 1));
+}
+
 // 최대 WPO 변위(53.5절 FU5): 켜진 WPO가 있으면 모든 section의 최댓값만큼 bounds가 늘고, 서 있어도
 // velocity를 쓴다. 평가를 끄면 둘 다 없지만 "늘 평가" 머티리얼은 켜진 채다. 켜진 WPO인데 제한이
 // 없으면 HZB occlusion에서 빠진다. 머티리얼의 제한이 바뀌면 GPU Scene 행을 다시 올린다.

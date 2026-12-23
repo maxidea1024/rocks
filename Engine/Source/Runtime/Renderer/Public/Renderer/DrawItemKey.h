@@ -74,10 +74,13 @@ enum class MeshPass : uint8 {
     MaterialVelocity = 19,
     // 반투명 velocity(54.6절 TS5a — 머티리얼이 켠 반투명 section만, UE
     // EMeshPass::TranslucentVelocity)다. 반투명 뒤에 깊이와 velocity를 함께 쓰고 서 있어도 그린다.
-    TranslucentVelocity = 20
+    TranslucentVelocity = 20,
+    // motion vector offset을 내는 불투명·Masked section(54.7절 TS5b)이다. MaterialVelocity 대신
+    // 그리고 velocity와 offset 텍스처를 함께 쓴다. 서 있어도 그린다.
+    MotionVectorOffset = 21
 };
 
-inline constexpr uint32 MeshPassCount = 21;
+inline constexpr uint32 MeshPassCount = 22;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

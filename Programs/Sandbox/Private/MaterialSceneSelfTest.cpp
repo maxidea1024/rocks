@@ -20,6 +20,7 @@
 #include "MaterialSceneVelocity.h"
 #include "SceneVelocityReadback.h"
 #include "MaterialSceneMotionBlur.h"
+#include "MaterialSceneMotionVectorOffset.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneMeshParticles.h"
@@ -355,6 +356,8 @@ enum class TestMaterial : uint8 {
     TranslucentVelocity,
     TranslucentVelocityFromDepth,
     TemporalResponsiveness,
+    // 장면 MV(motion vector offset — 54.7절 TS5b)가 쓴다.
+    MotionVectorOffset,
     Count
 };
 
@@ -499,7 +502,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PixelAnimation",
     "/Game/Materials/M_TranslucentVelocity",
     "/Game/Materials/M_TranslucentVelocityFromDepth",
-    "/Game/Materials/M_TemporalResponsiveness"};
+    "/Game/Materials/M_TemporalResponsiveness",
+    "/Game/Materials/M_MotionVectorOffset"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -535,7 +539,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f}};
+    {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
+    {0.25f, 0.5f, 0.75f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1671,9 +1676,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 124, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 125, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12312,8 +12318,8 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
-// velocity 장면(WV — 53.5절 FU5, TV — 54.6절 TS5a, MaterialSceneVelocity.h) 하나를 그리고 대조한다.
-// samples가 1보다 크면 Forward+ MSAA다.
+// velocity 장면(WV — 53.5절 FU5, TV — 54.6절 TS5a, MV — 54.7절 TS5b, MaterialSceneVelocity.h)
+// 하나를 그리고 대조한다. samples가 1보다 크면 Forward+ MSAA다.
 void RunVelocityScene(const VelocitySceneCase& scene,
                       Span<const render::RenderMaterialId> instanceMaterials,
                       graphics::Device& device, Allocator& allocator,
@@ -27678,6 +27684,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                {render::RenderPath::ForwardPlus, 4}};
                 for (const auto& run : translucentVelocityRuns) {
                     RunVelocityScene(TranslucentVelocitySceneCase(), translucentVelocityMaterials,
+                                     device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, run.path,
+                                     run.samples, removals);
+                }
+
+                // 장면 MV(motion vector offset — 54.7절 TS5b): 같은 세 view다.
+                const render::RenderMaterialId motionVectorOffsetMaterials[] = {
+                    MaterialIdOf(TestMaterial::MotionVectorOffset),
+                    MaterialIdOf(TestMaterial::UnlitConstant),
+                    MaterialIdOf(TestMaterial::MotionVectorOffset)};
+                for (const auto& run : translucentVelocityRuns) {
+                    RunVelocityScene(MotionVectorOffsetSceneCase(), motionVectorOffsetMaterials,
                                      device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, run.path,

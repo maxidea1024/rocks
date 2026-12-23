@@ -35,3 +35,4 @@
 - 개정 17(2026-12-23): Renderer 개정 667(54.2절 TS2) 반영 — A17에 `PostProcess/SuperResolution/`(compute 셰이더 일곱과 공용 파일 셋, 공유 상수 `Shared/SuperResolutionLayout.h`)을 더했다. probe는 `EngineShaderTests/PostProcess/SuperResolutionProbes.rsf`다. A24 요약에서 이미 들인 기능을 후속이라고 한 문장을 고쳤다.
 - 개정 18(2026-12-23): Renderer 개정 669(54.4절 TS4a) 반영 — `PostProcess/SuperResolution/`에 재투영 field의 순수 함수 `SuperResolutionField.rsh`와 공간 AA·field가 함께 쓰는 가장자리 탐색 `SuperResolutionEdge.rsh`를 더했다. field·되살리기 순열이 늘었다.
 - 개정 19(2026-12-23): Renderer 개정 670(54.5절 TS4b) 반영 — `PostProcess/SuperResolution/`에 가는 물체 판정 `SuperResolutionDetectThinGeometry.rsf`와 순수 함수 `SuperResolutionThinGeometry.rsh`를 더했다. 깜박임·음영 비교에 `SUPER_RESOLUTION_THIN` 순열이 늘었다.
+- 개정 20(2026-12-23): Renderer 개정 672(54.7절 TS5b) 반영 — A07에 `BasePass/MotionVectorOffset.rsf`(엔진 타입 `MotionVectorOffsetPixel`)를 더했다. `VelocityMaterialPass.rsf`는 motion vector offset을 내는 머티리얼에서 대상을 둘 쓴다.

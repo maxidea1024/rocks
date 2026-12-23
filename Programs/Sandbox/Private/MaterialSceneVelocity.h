@@ -34,7 +34,7 @@ struct VelocitySceneReadback {
     rocks::Array<rocks::uint8> depth[VelocitySceneFrames];
 };
 
-// velocity를 대조하는 장면(WV·TV) 하나다. RunVelocityScene이 두 프레임을 그리고 check에 넘긴다.
+// velocity를 대조하는 장면(WV·TV·MV) 하나다. RunVelocityScene이 두 프레임을 그리고 check에 넘긴다.
 struct VelocitySceneCase {
     // 시험 출력에 쓰는 이름이다.
     const char* name = "";

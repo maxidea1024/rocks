@@ -156,7 +156,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
     // 거친 굴절 타입 다섯(53.10절 FU10)과 sprite 입자 voxel화 VS·PS(53.13d절 FU13d)가 더해졌다.
     // temporal super resolution CS 여덟(54.2절 TS2·54.5절 TS4b)이 더해졌다.
-    REQUIRE(types.Size() == 319);
+    REQUIRE(types.Size() == 320);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -509,6 +509,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(customStencilCopy->stage == shader::ShaderStagePixel && customStencilCopy->flags == 0);
     CHECK(customStencilCopy->parameterLayouts.Size() == 1 &&
           customStencilCopy->permutation.dimensions.Size() == 0);
+    // motion vector offset 합치기 PS(54.7절 TS5b)도 같다.
+    const shader::ShaderTypeDesc* motionVectorOffset = FindType("MotionVectorOffsetPixel");
+    REQUIRE(motionVectorOffset != nullptr);
+    CHECK(motionVectorOffset->stage == shader::ShaderStagePixel && motionVectorOffset->flags == 0);
+    CHECK(motionVectorOffset->parameterLayouts.Size() == 1 &&
+          motionVectorOffset->permutation.dimensions.Size() == 0);
     for (const StringView name : ambientOcclusionTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -641,6 +647,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize PostChainTypeCount = 36;
         // custom stencil 복사 PS(51.9.5절 PP6b)다.
         constexpr usize CustomStencilCopyTypeCount = 1;
+        // motion vector offset 합치기 PS(54.7절 TS5b)다.
+        constexpr usize MotionVectorOffsetTypeCount = 1;
         // 셰이더 print 타입 일곱(52.12절 TLV7b1 — 모든 경로)이다.
         constexpr usize DebugPrintTypeCount = 7;
         // DOF CS(51.5.5절 PP2a1): setup 다섯, flatten 하나, dilate 셋, 이웃 비교용 축소 둘, 밉 넷,
@@ -730,7 +738,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
             expected.superResolutionCombinations + SkyCloudComposeTypeCount + EditorPickTypeCount +
             DebugPrintTypeCount + DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
-            ConvolutionBloomTypeCount + CustomStencilCopyTypeCount +
+            ConvolutionBloomTypeCount + CustomStencilCopyTypeCount + MotionVectorOffsetTypeCount +
             expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
             expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
@@ -1077,6 +1085,8 @@ TEST(RendererShaders_MaterialFilterTable) {
                             // 반투명 velocity와 temporal 반응성(54.6절)도 flags로 돌린다.
                             traits.writesVelocity = (flags & 2u) != 0;
                             traits.usesTemporalResponsiveness = (flags & 16u) != 0;
+                            // motion vector offset(54.7절)도 돌린다.
+                            traits.usesMotionVectorOffset = (flags & 8u) != 0;
                             // 반투명 조명 방식 여섯을 flags로 돌린다(52.12절 TLV6a).
                             traits.translucencyLightingMode =
                                 static_cast<TranslucencyLightingMode>(flags % 6u);
@@ -1153,13 +1163,17 @@ TEST(RendererShaders_MaterialFilterTable) {
                                  (translucent ? traits.writesVelocity
                                               : !water && (traits.usesWpo || traits.usesPdo ||
                                                            traits.usesOpacityMask ||
-                                                           traits.usesTemporalResponsiveness)));
+                                                           traits.usesTemporalResponsiveness ||
+                                                           traits.usesMotionVectorOffset)));
                             if (domain == MaterialDomain::Surface) {
                                 CHECK(render::TranslucentVelocityPassNeeded(fixed) ==
                                       (translucent && traits.writesVelocity));
                                 CHECK(render::VelocityMaterialNeeded(fixed) ==
                                       (render::TranslucentVelocityPassNeeded(fixed) ||
                                        render::OpaqueMaterialVelocityNeeded(fixed)));
+                                CHECK(render::MotionVectorOffsetPassNeeded(fixed) ==
+                                      (traits.usesMotionVectorOffset && !translucent && !water &&
+                                       !render::SkyPassNeeded(fixed)));
                             }
 
                             for (const shader::ShaderTypeDesc* velocity :
