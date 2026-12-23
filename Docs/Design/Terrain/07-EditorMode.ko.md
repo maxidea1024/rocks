@@ -245,7 +245,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | TN6a4 | `TerrainEditor` 연결(CVar, layer 색 소스) |
 | TN6a5 | 쇼케이스 `terrain-display`, 측정 |
 
-### 7.9 TN6b 세부 — 편집 모드, 패널, Manage 도구(2026-12-23, 개정 154)
+### 7.9 TN6b 세부 — 편집 모드, 패널, Manage 도구(2026-12-23, 개정 156)
 
 지형 편집 모드를 켜고, 새 지형을 만들거나 높이 파일에서 가져오고, component를 고르고 더하고 지우는 데까지 만든다. 모드의 틀(`EditorMode`)은 [Strata 51장](../RocksStrata/51-EditorModes.ko.md)이 갖고 있다. 이 단계의 코드는 틀의 계약만 쓰므로 레벨 편집기 연결(TNR11b·c)과 따로 만들고 시험할 수 있다.
 
@@ -257,6 +257,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | --- | --- |
 | 모드를 켜면 고른 지형, 없으면 첫 지형을 대상으로 한다. 지형이 없으면 Manage의 New다. 마지막 도구가 New였거나 없으면 Sculpt의 Sculpt, 아니면 마지막 도구로 돌아간다. 도구 모드마다 마지막 도구를 기억한다 | `LandscapeEdMode.cpp` Enter |
 | 대상 지형이 사라지면 목록의 첫 지형, 없으면 New다 | 같은 파일 `UpdateLandscapeList` |
+| 켤 때 Actor 선택을 비우고 대상 지형만 고른다. 끝낼 때도 비운다 | 같은 파일 460–470, 762 |
 | 켜져 있는 동안 지형, 복사 gizmo, blueprint brush만 고를 수 있다. 다른 지형을 고르면 대상이 바뀐다 | `IsSelectionAllowed`, `ActorSelectionChangeNotify` |
 | 편집할 수 없는 상태(실행 중, 지형 없음 등)면 입력을 받지 않아 카메라가 움직인다. New는 지형이 없어도 된다. 놓을 때 창으로 알리는 것은 edit layer를 바꾸는 도구가 대상 layer를 고칠 수 없을 때뿐이다 | `InputKey` 1952–2146, `GetEditingState` 4051 |
 | 왼쪽 누름이 지형을 맞히지 못하면 먹고 아무것도 하지 않는다. New만 넘겨서 카메라가 움직인다 | `InputKey` 1984–2071 |
@@ -356,19 +357,19 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 **`TerrainEditMode`**(`EditorMode`). 이름 "Terrain", 순서 300. 갖는 것은 대상(지형 GUID), 지금 도구, 도구 모드마다 마지막 도구, 설정 문서, 붓 자리다.
 
-- **대상.** 켤 때 고른 Actor가 지형이면 그것, 아니면 색인의 첫 지형이다. 문서의 선택을 구독해 다른 지형을 고르면 바꾼다. 대상이 사라지면(삭제, undo) 첫 지형, 없으면 New다. New를 보던 중에 지형이 생기면(만들기, undo) 그 지형의 Select다. 색인의 변화는 `Tick`이 아니라 기록부 알림과 입력 앞에서 본다. 그래서 가만히 있을 때 프레임을 돌리지 않는다.
+- **대상.** 켤 때 고른 Actor가 지형이면 그것, 아니면 색인의 첫 지형이다. 켤 때 선택에는 고른 지형만 남기고, 끝낼 때 비운다. 그러지 않으면 모드 안에서 누른 Delete 키가 앞서 고른 다른 Actor를 지운다. 문서의 선택을 구독해 다른 지형을 고르면 바꾼다. 대상이 사라지면(삭제, undo) 첫 지형, 없으면 New다. New를 보던 중에 지형이 생기면(만들기, undo) 그 지형의 Select다. 색인의 변화는 `Tick`이 아니라 기록부 알림과 입력 앞에서 본다. 그래서 가만히 있을 때 프레임을 돌리지 않는다.
 - **편집할 수 없는 까닭.** 어느 까닭이든 패널 위에 글로 보인다.
   - `EditorModeManager::Block()`(Tryout, 레벨 없음)과 지형 없음: 누름을 넘긴다. 카메라가 움직인다(UE와 같다). New는 지형 없음을 보지 않는다.
   - 주인 없음: Add와 Delete가 누름을 받되 바꾸지 않고, 놓을 때 창으로 까닭을 보인다. UE는 막지 않아 일부만 바뀐다. Select는 그대로 된다. region이 숨은 레벨에 있을 때도 같은 창으로 막아야 하지만, 지금 Strata에는 레벨을 숨기는 기능이 없다. region의 레벨 상태를 보는 TN12b가 더한다.
   - 대상 layer를 고칠 수 없음: TN7과 TN8이 같은 창으로 더한다.
-- **누르기.** 왼쪽 단추이고 Alt가 없으면 모드가 받는다. Ctrl 규칙은 `terrainEditorControlType`(기본 IgnoreCtrl)이다. 오른쪽과 가운데 단추, Alt 누름은 카메라로 넘긴다. 누르면 자리를 구하고, 자리가 있으면 도구를 시작한다. 자리가 없으면 Select, Add, Delete는 누름을 먹고 뗄 때까지 아무것도 하지 않는다(UE와 같다. 넘기면 picking까지 가서 Actor 선택이 바뀐다). New는 테두리를 잡지 못한 누름을 넘긴다. 끄는 도중에 막히면(Tryout 시작) 그 누름을 확정하고 뗄 때까지 버린다.
+- **누르기.** 왼쪽 단추이고 Alt가 없으면 모드가 받는다. Ctrl 규칙은 `terrainEditorControlType`(기본 IgnoreCtrl)이다. 오른쪽과 가운데 단추, Alt 누름은 카메라로 넘긴다. 누르면 자리를 구하고, 자리가 있으면 도구를 시작한다. 자리가 없으면 Select, Add, Delete는 누름을 먹고 뗄 때까지 아무것도 하지 않는다(UE와 같다. 넘기면 picking까지 가서 Actor 선택이 바뀐다). New는 테두리를 잡지 못한 누름을 넘긴다. 끄는 도중에 Tryout이 시작되면 셸이 열린 Transaction을 취소한다. 그 누름은 선택을 되돌리고 로그 없이 끝나며, 뗄 때까지의 입력은 버린다. `TransactionScope::Abandon()`으로 이미 닫힌 Transaction을 놓는다.
 - **Transaction.** 누름 하나가 하나다. 도구가 처음 바꿀 때 열고, 놓거나 누름을 잃으면 닫는다. 바뀐 것이 없으면 취소한다. 제목은 "Terrain Editing: {도구 이름}"이다.
-- **적용.** 누를 때 한 번, 끄는 동안은 `OnDrag`마다 모은 자리를 `Tick`이 적용한다. 놓을 때 남은 자리를 적용한다. 멈춘 채 계속 적용하는 것은 TN7이 더한다. 적용 하나의 순서는 sink `BeginOperation` → 7.9.3절 함수 → `EndOperation` → `TerrainEditorMerge::ProcessPending`이다(5.4절). 끝나면 새 칸의 높이가 병합돼 있어 다음 적용이 `TerrainAddCandidates`를 맞게 다시 만든다. Manage 도구는 같은 칸에 두 번 적용해도 결과가 같다. 붓이 칸을 건너뛰지 않도록 앞 자리와 지금 자리를 잇는 선분을 따라 붓이 덮는 칸을 모두 적용한다(`TerrainComponentStrokeKeys`). 간격을 두고 찍는 방법은 모서리를 스치는 칸을 놓치므로, 붓 칸이 바뀌는 자리를 계산해서 찾는다. 지형을 벗어난 자리는 건너뛰고, 다시 들어온 자리부터 새로 잇는다. UE는 받은 자리만 적용해 빨리 끌면 칸이 빈다.
+- **적용.** 누를 때 한 번, 끄는 동안은 `OnDrag`마다 모은 자리를 `Tick`이 적용한다. 놓을 때 남은 자리를 적용한다. 멈춘 채 계속 적용하는 것은 TN7이 더한다. 적용 하나의 순서는 sink `BeginOperation` → 7.9.3절 함수 → `EndOperation` → `TerrainEditorMerge::ProcessPending`이다(5.4절). 끝나면 새 칸의 높이가 병합돼 있어 다음 적용이 `TerrainAddCandidates`를 맞게 다시 만든다. Manage 도구는 같은 칸에 두 번 적용해도 결과가 같다. 붓이 칸을 건너뛰지 않도록 앞 자리와 지금 자리를 잇는 선분을 따라 붓이 덮는 칸을 모두 적용한다(`TerrainComponentStrokeKeys`). 간격을 두고 찍는 방법은 모서리를 스치는 칸을 놓치므로, 붓 칸이 바뀌는 자리를 계산해서 찾는다. 지형을 벗어난 자리는 건너뛰고, 다시 들어온 자리부터 새로 잇는다. ray의 자리는 앞에 모은 칸을 적용한 뒤에 찾는다. 한 프레임에 새 칸 둘을 지나도 둘째 칸이 첫째 칸의 이웃으로 더해지게 하기 위해서다. UE는 받은 자리만 적용해 빨리 끌면 칸이 빈다.
 - **키.** `,`와 `.`는 앞과 뒤 도구다(끝에서 멈춘다). `[`와 `]`는 붓 크기다. 명령은 `TerrainEditor` 묶음이고 `Commands()`로 준다. Esc는 하던 누름을 취소하고 뗄 때까지의 입력을 버린다. UE에는 없지만 Rocks의 gizmo와 marquee가 그렇게 한다. 명령 셋은 모듈이 등록하므로 단축키 설정 화면에 늘 보인다.
-- **gizmo와 선택.** Actor gizmo는 쓰지 않는다. New일 때만 자기 gizmo 대상을 준다. `AllowsSelection`은 `TerrainProxy`만 허락한다.
-- **표시.** 켜고 끌 때 `TerrainWorldDisplay::SetToolsActive`를 부른다. 도구마다 `TerrainToolDisplay`를 정한다. 카메라를 끄는 동안과 포인터가 viewport를 떠나면 붓을 지운다(7.8.7절). 휠처럼 누르지 않고 카메라를 움직이면 그리는 때에 알아채고 다음 `Tick`에 붓 자리를 다시 찾는다.
+- **gizmo와 선택.** Actor gizmo는 쓰지 않는다. New일 때만 자기 gizmo 대상을 준다. 이때는 gizmo가 테두리보다 먼저 누름을 받는다([51장](../RocksStrata/51-EditorModes.ko.md) STD335). `AllowsSelection`은 `TerrainProxy`만 허락한다.
+- **표시.** 켜고 끌 때 `TerrainWorldDisplay::SetToolsActive`를 부른다. 도구마다 `TerrainToolDisplay`를 정한다. 카메라를 끄는 동안과 포인터가 viewport를 떠나면 붓을 지운다(7.8.7절). 휠처럼 누르지 않고 카메라를 움직이면 그리는 때에 알아채고 다음 `Tick`에 붓 자리를 다시 찾는다. 이 비교는 포인터가 있는 viewport만 한다. viewport 밖에서 놓으면 붓을 지운다.
 - **편집 명령.** UE와 같다(`LandscapeEdMode.cpp:1494–1616`). Cut은 막고 나머지 넷은 넘긴다. 그래서 Delete 키는 고른 지형 Actor를 지운다. 도구가 먼저 받는 길(spline 점, 복사 영역)은 TN7과 TN10이 더한다.
-- **끝낼 때.** 하던 누름은 이미 끝나 있다. 설정을 저장하고 표시를 걷는다. component 선택은 남는다(UE와 같다).
+- **끝낼 때.** 하던 누름은 이미 끝나 있다. 설정을 저장하고 표시를 걷는다. component 선택은 남는다(UE와 같다). Actor 선택은 비운다.
 
 **선택 undo.** component 선택은 World 밖 값이라 필드 기록이 없다. `TerrainSelectionStep`(`StructuralStep`)이 앞과 뒤의 handle 목록을 갖고 되돌린다. `ChangesContent()`는 거짓이라 레벨을 고친 것으로 치지 않는다. 지워진 component의 handle은 적용할 때 건너뛴다. Delete 도구는 지우기 **전에** 이 단계를 기록한다. 그래서 undo하면 component가 먼저 되살아나고 선택도 돌아온다. 선택 영역을 비우는 것과 그 기록은 영역을 만드는 TN7이 같은 자리에 더한다.
 
@@ -376,7 +377,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 | 도구 | 자리 | 하는 일 | 표시 |
 | --- | --- | --- | --- |
-| New | 지형 없이 미리보기 평면과 ray | 테두리(변에서 바깥 칸의 1/3 안)를 끌면 그쪽 component 수가 바뀌고 반대쪽 변은 제자리다. 상한은 8.5절. gizmo는 자리, yaw, 크기(X = Y) | 모서리 (1, 0.5, 0), 변 (1, 1, 0), component (0, 0.85, 0), section (0, 0.4, 0). quad 선은 한 칸이 화면에서 4픽셀보다 큰 곳에만 그린다. 변 밖 8픽셀까지 잡힌다 |
+| New | 지형 없이 미리보기 평면과 ray | 테두리(변에서 바깥 칸의 1/3 안)를 끌면 그쪽 component 수가 바뀌고 반대쪽 변은 제자리다. 누른 자리와 변의 차이를 끄는 내내 빼므로 누르기만 해서는 바뀌지 않는다. 상한은 8.5절. gizmo는 자리, yaw, 크기(X = Y) | 모서리 (1, 0.5, 0), 변 (1, 1, 0), component (0, 0.85, 0), section (0, 0.4, 0). quad 선은 한 칸이 화면에서 4픽셀보다 큰 곳에만 그리고 장면에 가려진다. 변 밖 8픽셀까지 잡힌다 |
 | Select | `RayCast` | 포인터 아래 칸이 골라져 있었으면 빼고 아니면 더한다. 끄는 동안 그대로다 | 고른 component, 붓 |
 | Add | `TerrainAddCandidates::RayCast`와 `RayCast` 가운데 가까운 쪽 | 붓 칸 가운데 빈 칸을 더한다. 붓이 1보다 크면 이어진 칸만 | 초록 테두리. 주인이 없으면 빨강 |
 | Delete | `RayCast` | 누를 때 고른 것이 있으면 그것을 한 번 지우고 그 끌기에서는 더 지우지 않는다. 없으면 붓 아래를 지운다 | 고른 component, 붓 |
@@ -389,13 +390,16 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 #### 7.9.5 TN6b3 — 높이 파일
 
-- **`TerrainFileFormatRegistry`**(`TerrainTools/Files`). 형식 하나는 확장자들, 크기 후보 읽기, 값 읽기다. 이 단계의 형식은 PNG와 R16·RAW다. 내보내기와 칠 layer 형식은 TN7과 TN8이 같은 등록부에 더한다.
-- **PNG.** 16 bit 회색이 기준이다. 8 bit와 색이 있는 그림도 받되 Warning을 패널에 보인다(UE와 같다. 8 bit는 257을 곱해 16 bit로, 색은 회색으로 바꾼다).
+- **`TerrainFileFormatRegistry`**(`TerrainTools/Files`). 형식 하나는 확장자들, 크기 후보 읽기, 값 읽기다. 이 단계의 형식은 PNG와 R16·RAW다. 내보내기와 칠 layer 형식은 TN7과 TN8이 같은 등록부에 더한다. 등록부는 `TerrainEditorWorldService::FileFormats()`이고 다른 모듈도 형식을 더할 수 있다. 읽는 도중에 뺀 형식은 그 읽기가 끝날 때까지 산다.
+- **PNG.** 16 bit 회색이 기준이다. 8 bit와 색이 있는 그림도 받되 Warning을 패널에 보인다(UE와 같다. 8 bit는 257을 곱해 16 bit로 바꾸고, 색은 빨강 채널을 쓴다). 회색으로 섞으면 채널에 다른 값을 담은 그림의 높이가 달라진다.
 - **RAW 크기.** 같은 이름의 `.json`(`width`, `height`, `bpp`)이 있으면 그 값이다. `bpp`가 16이 아니거나 byte 수와 맞지 않으면 오류다. 없으면 `.r16`은 정사각형일 때만 받고, `.raw`는 byte 크기를 알 수 없어 오류다(UE `LandscapeFileFormatRaw.cpp:41–92`). 그래서 크기 후보는 늘 하나다. UE의 해상도 콤보는 형식 확장이 여럿을 낼 때를 위한 것이다. Rocks도 등록부는 목록을 돌려주고 화면은 콤보로 보인다.
-- **타일.** 파일 이름에 `<x>`와 `<y>`(0부터) 또는 `<u>`와 `<v>`(1부터)가 있으면 맞는 파일을 모두 찾아 하나로 붙인다. 정규식 대신 이름을 앞에서부터 견주는 자체 코드다. 음수 자리는 뺀다(UE와 같다). 타일의 크기는 모두 같아야 한다. UE는 너비와 높이가 둘 다 다를 때만 거부하는데(`LandscapeTiledImage.cpp:143`) 하나만 달라도 붙일 수 없어 고쳤다. 빠진 자리는 오류다. 0으로 채우면 256 m 구덩이가 된다. 고른 파일 이름이 `x0_y0` 꼴이고 이웃 타일이 있으면 자리 표시가 든 이름으로 바꾼다(UE `CheckTiledNamePath`). `flipYAxis`는 타일의 세로 순서를 뒤집는다.
-- **배치 고르기** `ChooseTerrainImportSizing(너비, 높이, 지금 값)`: 7.9.1절의 규칙으로 고른 뒤 component 수를 새 지형의 상한(8.5절)으로 자른다. 자르지 않으면 `CreateTerrain`이 거부하는 배치가 나온다. 예를 들어 8192 × 8192 파일은 255 quad × 2의 17칸이 되는데 상한은 16칸이다. 잘린 만큼은 파일의 가운데를 쓰고 패널에 알린다.
-- **채우기.** 배치의 정점 수가 파일보다 크면 파일을 가운데 두고 가장자리 값을 늘인다(UE `ExpandCentered`). 작으면 가운데를 자른다.
-- 파일은 `ReadWholeFile`로 읽고 크기 상한은 새 지형의 정점 상한에서 나온다. 손상된 파일은 `CorruptData`다. 큰 파일을 읽는 동안 화면이 멈추지 않도록 작업 스레드에서 읽고 결과를 다음 `Tick`에 받는다. 읽는 동안 `NeedsTick`은 참이다. 모드가 끝나면 결과를 버린다.
+- **타일.** 파일 이름에 `<x>`와 `<y>`(0부터) 또는 `<u>`와 `<v>`(1부터)가 있으면 맞는 파일을 모두 찾아 하나로 붙인다. 정규식 대신 이름을 앞에서부터 견주는 자체 코드다. 음수 자리는 뺀다(UE와 같다). 이름에는 두 축이 모두 있어야 한다. 타일의 크기는 모두 같아야 한다. UE는 너비와 높이가 둘 다 다를 때만 거부하는데(`LandscapeTiledImage.cpp:143`) 하나만 달라도 붙일 수 없어 고쳤다. 빠진 자리는 오류다. 0으로 채우면 256 m 구덩이가 된다. 고른 파일 이름이 `x0_y0` 꼴이고 이웃 타일이 있으면 자리 표시가 든 이름으로 바꾼다(UE `CheckTiledNamePath`). `flipYAxis`는 타일의 세로 순서를 뒤집는다.
+- **배치 고르기** `TerrainImportSizing::Choose(크기, 지금 값)`: 7.9.1절의 규칙으로 고른 뒤 component 수를 새 지형의 상한(8.5절)으로 자른다. 자르지 않으면 `CreateTerrain`이 거부하는 배치가 나온다. 예를 들어 8192 × 8192 파일은 255 quad × 2의 17칸이 되는데 상한은 16칸이다. 잘린 만큼은 파일의 가운데를 쓰고 패널에 알린다.
+- **채우기.** 배치의 정점 수가 파일보다 크면 파일을 가운데 두고 가장자리 값을 늘인다(UE `ExpandCentered`). 작으면 가운데를 자른다. `TerrainImportSizing::Fit`이 한다.
+- 파일은 `ReadWholeFile`로 읽는다. 한 변의 상한은 16384(`TerrainFileSize::MaxSide`)이고 붙인 전체에도 같다. 손상된 파일은 `CorruptData`다.
+- **읽기.** 큰 파일을 읽는 동안 화면이 멈추지 않도록 `TerrainHeightReader`가 작업 스레드에서 읽고 결과를 다음 `Tick`에 받는다. 읽는 동안 `NeedsTick`은 참이다. 새로 고르면 앞의 읽기를 버리고, 모드가 끝나도 버린다.
+- **고르기.** 파일을 고르면 읽기가 끝난 때에 경로, 뒤집기, 배치가 설정 문서의 undo 하나로 바뀐다. 읽지 못한 파일은 경로만 바뀌고 까닭이 보인다. undo와 redo로 경로가 바뀌면 다시 읽기만 하고 배치는 건드리지 않는다.
+- **바뀐 파일.** 연 때의 타일마다 크기와 고친 시각을 적어 둔다. Import를 누를 때 `HasChanged`가 참이면 다시 읽는다. 보인 배치와 다른 값으로 지형을 만들지 않기 위해서다.
 
 #### 7.9.6 TN6b4 — 패널
 
@@ -439,10 +443,12 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | `TerrainAddCandidates_*` | 칸 집합(구멍 난 배치 포함), 모서리 높이, ray가 가장 가까운 칸, 빗나감 |
 | `TerrainBrush_ComponentKeys` | 크기 1, 2, 3과 음수 자리, 칸 경계 |
 | `TerrainBrush_StrokeKeys*` | 가로, 세로, 대각선, 거꾸로 끌기, 칸 모서리를 스치는 선분, 짝수 크기, 움직이지 않음, 유한하지 않은 자리. 촘촘히 찍은 결과를 모두 포함하고 선분이 지나지 않는 칸은 없음 |
-| `TerrainEditMode_*` | 가짜 viewport로 켜기(지형 없음, 하나, 고른 것), 도구 바꾸기, 누르기와 끌기(크기 3 붓의 뒤집기, 구멍 지나기, 고른 것 지운 뒤 끌기), 허공 누름, 지형 없이 New, 누름 잃음, Esc, 막힌 까닭, 대상 삭제와 undo, 레벨 닫기, Transaction 수와 제목, 가만히 있을 때 `NeedsTick` 거짓 |
+| `TerrainEditMode_*` | 가짜 viewport로 켜기(지형 없음, 하나, 고른 것), 도구 바꾸기, 누르기와 끌기(크기 3 붓의 뒤집기, 구멍 지나기, 고른 것 지운 뒤 끌기), 허공 누름, 지형 없이 New, 누름 잃음, Esc, 막힌 까닭, 대상 삭제와 undo, 레벨 닫기, Transaction 수와 제목, 가만히 있을 때 `NeedsTick` 거짓. Tryout의 취소, 켜고 끌 때의 선택, Ctrl 규칙, viewport 둘, 밖에서 놓기, 파일 고르기(undo 하나, 오류, 다시 읽기, 끝낼 때 버림) |
+| `TerrainHeightReader_*` | gate로 멈춘 읽기: 새 읽기가 이김, 버리기, 읽는 중 소멸, 모르는 형식과 없는 파일 |
 | `TerrainSelectionStep_*` | undo와 redo, 지운 component 건너뜀, Delete undo 뒤 선택 복원, 레벨이 수정됨으로 바뀌지 않음 |
-| `TerrainNewTool_*` | 네 변과 네 모서리 끌기(회전한 지형 포함), 반대쪽 변이 제자리, 상한, gizmo |
-| `TerrainFiles_*` | PNG(16 bit, 8 bit, 색), R16과 json(bpp와 크기 틀림), 정사각형이 아닌 R16, json 없는 RAW, 타일(0부터와 1부터, 음수, 빠짐, 너비만 다름, 세로 뒤집기, 이름 바꾸기), 손상된 파일, 모든 경계의 배치 고르기(8192 포함), 채우기와 자르기 |
+| `TerrainNewTool_*` | 네 변과 네 모서리 끌기(회전, 음수이고 서로 다른 크기, 원근 카메라), 반대쪽 변이 제자리, 멀리서 누르기만 하면 그대로, 상한, gizmo |
+| `TerrainFiles_*` | PNG(16 bit, 8 bit, 색), R16과 json(bpp와 크기 틀림), 정사각형이 아닌 R16, json 없는 RAW, 타일(0부터와 1부터, 음수, 빠짐, 너비만 다름, 세로 뒤집기, 이름 바꾸기), 손상된 파일, 바뀐 파일 |
+| `TerrainImportSizing_*` | 모든 경계의 배치 고르기(8192 포함), 채우기와 자르기 |
 | `TerrainToolSettings_*` | 저장과 읽기(저장하지 않는 필드 포함), 범위 밖 값 |
 | `TerrainEditorPanel_*` | 도구마다 보이는 묶음과 줄, 해상도와 component 수의 왕복, scale 0, 오류 글, Create와 Import의 결과 |
 | 화면 | `--snapshot`으로 도구마다 패널을, TNR11c 뒤 실제 편집기에서 새 지형 → 끌기 → 만들기 → Add → Select → Delete → undo 전체를 내가 눌러 확인한다 |

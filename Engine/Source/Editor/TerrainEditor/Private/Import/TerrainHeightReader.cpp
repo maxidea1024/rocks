@@ -1,0 +1,129 @@
+// 높이 파일을 작업 스레드에서 읽기(Docs/Design/Terrain 7.9.5절).
+#include "TerrainHeightReader.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Function.h>
+#include <Core/Move.h>
+#include <Platform/File.h>
+#include <Terrain/TerrainAllocator.h>
+
+namespace rocks {
+
+TerrainHeightReader::TerrainHeightReader(platform::FileSystem& files) noexcept
+    : files_(files), scheduler_(TerrainAllocator()) {
+}
+
+TerrainHeightReader::~TerrainHeightReader() {
+    Clear();
+    if (isStarted_) {
+        if (auto stopped = scheduler_.Shutdown(WorkerShutdownMode::Cancel); !stopped) {
+            Log::Error(LogTerrainEditor, "The height file worker did not stop: {Error}",
+                       ErrorCodeName(stopped.Error()));
+        }
+    }
+}
+
+Result<void> TerrainHeightReader::StartScheduler() noexcept {
+    if (isStarted_) {
+        return Result<void>::Success();
+    }
+
+    auto started = scheduler_.Start({.workerCount = 1});
+    isStarted_ = started.IsOk();
+    return started;
+}
+
+Result<void> TerrainHeightReader::Start(StringView path, bool flipY,
+                                        SharedPtr<const TerrainHeightFileFormat> format) noexcept {
+    Clear();
+    if (auto started = StartScheduler(); !started) {
+        return started;
+    }
+
+    auto made = SharedPtr<TerrainHeightReading>::TryMake(TerrainAllocator());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    SharedPtr<TerrainHeightReading> reading = Move(made.Value());
+    if (auto copied = reading->path.TryAssign(path); !copied) {
+        return copied;
+    }
+
+    reading->flipY = flipY;
+    auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+        TerrainAllocator(), [&files = files_, reading,
+                             format = Move(format)](WorkerTaskContext& context) mutable noexcept {
+            if (context.IsCancellationRequested()) {
+                return;
+            }
+
+            TerrainHeightReading& result = *reading;
+            result.report = result.file.Open(files, result.path.View(), Move(format), result.flipY);
+            if (result.report.IsError() || context.IsCancellationRequested()) {
+                return;
+            }
+
+            // 형식이 크기를 여럿 내면 첫째다(지금 형식은 하나만 낸다).
+            result.size = result.file.Sizes()[0];
+            result.report.Merge(result.file.Read(files, 0, result.heights));
+        });
+    if (!body) {
+        return Result<void>::Failure(body.Error());
+    }
+
+    auto submitted = scheduler_.Submit(Move(body.Value()));
+    if (!submitted) {
+        return Result<void>::Failure(submitted.Error());
+    }
+
+    task_ = Move(submitted.Value());
+    reading_ = Move(reading);
+    return Result<void>::Success();
+}
+
+void TerrainHeightReader::Clear() noexcept {
+    if (task_.IsValid()) {
+        // 이미 읽는 중이면 끝까지 돌고, 그 결과는 작업 스레드가 놓는다.
+        (void)task_.RequestCancel();
+        task_.Reset();
+    }
+
+    reading_ = {};
+}
+
+bool TerrainHeightReader::Update() noexcept {
+    if (!task_.IsValid()) {
+        return false;
+    }
+
+    const auto status = task_.Status();
+    if (status) {
+        switch (status.Value().state) {
+        case WorkerTaskState::Pending:
+        case WorkerTaskState::Running:
+        case WorkerTaskState::Completing:
+            return false;
+        case WorkerTaskState::Succeeded:
+        case WorkerTaskState::Failed:
+        case WorkerTaskState::Cancelled:
+            break;
+        }
+    }
+
+    task_.Reset();
+    return true;
+}
+
+bool TerrainHeightReader::IsFor(StringView path, bool flipY) const noexcept {
+    return reading_ && reading_->flipY == flipY && reading_->path.View() == path;
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

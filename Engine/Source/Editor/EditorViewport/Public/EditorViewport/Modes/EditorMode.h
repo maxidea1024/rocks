@@ -61,7 +61,8 @@ public:
     virtual bool OnKey(EditorViewportView& view, const EditorViewportKey& key) noexcept;
 
     // 누름이다(pointer.button이 단추다). 받으면 참이고 그 누름의 끌기와 뗌도 여기로 온다. 받지
-    // 않으면 gizmo, 선택, 카메라 순서로 간다.
+    // 않으면 gizmo, 선택, 카메라 순서로 간다. GizmoTarget을 주는 동안 gizmo 위의 왼쪽 누름은 오지
+    // 않는다.
     virtual bool OnPress(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
     virtual void OnDrag(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
     virtual void OnRelease(EditorViewportView& view, const EditorViewportPointer& pointer) noexcept;
@@ -88,8 +89,8 @@ public:
 
     // 고른 Actor의 이동·회전·크기 gizmo를 그대로 쓰는가다. 거짓이면 그리지도 맞히지도 않는다.
     virtual bool UsesTransformGizmo() const noexcept;
-    // gizmo로 Actor 대신 움직일 대상이다. 있으면 UsesTransformGizmo와 무관하게 이것을 쓴다. 모드가
-    // 켜진 동안 산다.
+    // gizmo로 Actor 대신 움직일 대상이다. 있으면 UsesTransformGizmo와 무관하게 이것을 쓰고, 누름,
+    // hover, 커서를 모드보다 gizmo에 먼저 묻는다. 모드가 켜진 동안 산다.
     virtual EditorViewportGizmoTarget* GizmoTarget() noexcept;
     // actor를 새로 고를 수 있는가다. 거부한 까닭은 모드가 알린다. 고른 Actor를 따라 자기 대상을
     // 바꾸는 모드는 문서의 선택을 구독한다.

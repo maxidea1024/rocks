@@ -297,6 +297,51 @@ TEST(TerrainToolSettings_PlacementLimitsAndRefusals) {
     CHECK(restored.scale.z == TerrainToolSettings::DefaultScale);
 }
 
+TEST(TerrainToolSettings_ImportFileIsOneTransaction) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto holds = [&](StringView file, bool flipY, const TerrainSizing& sizing) noexcept {
+        auto borrow = document.Read();
+        REQUIRE(borrow);
+        auto settings = borrow.Value().Get();
+        REQUIRE(settings);
+        const TerrainSizing now = settings.Value()->Sizing();
+        CHECK(settings.Value()->heightmapFile.View() == file);
+        CHECK(settings.Value()->flipYAxis == flipY);
+        CHECK(now.subsectionSizeQuads == sizing.subsectionSizeQuads);
+        CHECK(now.numSubsections == sizing.numSubsections);
+        CHECK(now.componentCountX == sizing.componentCountX);
+        CHECK(now.componentCountY == sizing.componentCountY);
+    };
+
+    const TerrainSizing sizing{
+        .subsectionSizeQuads = 31, .numSubsections = 2, .componentCountX = 3, .componentCountY = 5};
+    REQUIRE(document.SetImport("Maps/Peak.png", true, &sizing));
+    holds("Maps/Peak.png", true, sizing);
+    CHECK(document.History().UndoCount() == 1);
+
+    // 같은 값은 기록이 없고, 크기 없이는 파일만 바뀐다.
+    REQUIRE(document.SetImport("Maps/Peak.png", true, &sizing));
+    REQUIRE(document.SetImport("Maps/Peak.png", true, nullptr));
+    CHECK(document.History().UndoCount() == 1);
+    REQUIRE(document.SetImport("", false, nullptr));
+    holds("", false, sizing);
+    CHECK(document.History().UndoCount() == 2);
+
+    TerrainSizing refused = sizing;
+    refused.subsectionSizeQuads = 30;
+    CHECK(document.SetImport("Other.png", false, &refused).Error() == ErrorCode::InvalidArgument);
+    holds("", false, sizing);
+    CHECK(document.History().UndoCount() == 2);
+
+    REQUIRE(document.History().Undo());
+    holds("Maps/Peak.png", true, sizing);
+    REQUIRE(document.History().Undo());
+    holds("", false, TerrainSizing());
+}
+
 TEST(TerrainToolSettings_DragIsOneTransaction) {
     AssetEnv env;
     REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));

@@ -7,6 +7,8 @@
 #include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/World/TerrainComponentOps.h>
 #include <TestSupport/Test.h>
 
 #include "../Private/Tools/TerrainAddTool.h"
@@ -242,6 +244,91 @@ TEST(TerrainEditorTools_StrokeSkipsGaps) {
     CHECK(stroke.HasPending());
     stroke.End();
     CHECK(scene.Selection().ComponentCount() == 2);
+}
+
+TEST(TerrainEditorTools_AddDoesNotDependOnFrames) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolScene scene(env);
+    REQUIRE(scene.Start(env));
+
+    // 한 프레임에 두 칸을 더 지난다. (5, 0)은 (4, 0)을 더한 뒤에야 더할 수 있는 칸이다.
+    TerrainAddTool tool;
+    TerrainToolStroke stroke(*scene.target);
+    const Optional<TerrainToolHit> hit =
+        tool.Locate(*scene.target, ToolScene::CellRay(IntVec2(3, 0)));
+    REQUIRE(hit && stroke.Begin(tool, *hit, 1));
+    stroke.AddRay(ToolScene::CellRay(IntVec2(4, 0)));
+    stroke.AddRay(ToolScene::CellRay(IntVec2(5, 0)));
+    stroke.End();
+    CHECK(scene.ComponentCount() == ToolSceneCount + 3);
+    CHECK(!scene.Component(IntVec2(5, 0)).IsNull());
+    REQUIRE(scene.setup.History().Undo());
+    CHECK(scene.ComponentCount() == ToolSceneCount);
+}
+
+TEST(TerrainEditorTools_CanceledElsewhereEndsQuietly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolScene scene(env);
+    REQUIRE(scene.Start(env));
+    TransactionHistory& history = scene.setup.History();
+    const usize undos = history.UndoCount();
+
+    // Tryout 시작처럼 다른 쪽이 열린 Transaction을 취소한다. 남은 자리는 버린다.
+    TerrainSelectTool select;
+    TerrainAddTool add;
+    TerrainTool* tools[] = {&select, &add};
+    const IntVec2 starts[] = {IntVec2(0, 0), IntVec2(3, 0)};
+    for (usize index = 0; index < 2; ++index) {
+        TerrainToolStroke stroke(*scene.target);
+        const Optional<TerrainToolHit> hit =
+            tools[index]->Locate(*scene.target, ToolScene::CellRay(starts[index]));
+        REQUIRE(hit && stroke.Begin(*tools[index], *hit, 1));
+        REQUIRE(history.IsOpen());
+        const uint64 id = history.OpenId();
+        REQUIRE(history.Cancel(id));
+        stroke.OnTransactionCanceled(id + 1);
+        CHECK(!stroke.HasPending());
+        stroke.OnTransactionCanceled(id);
+        CHECK(stroke.HasPending());
+        stroke.AddRay(ToolScene::CellRay(IntVec2(1, 0)));
+        stroke.Apply();
+        CHECK(!stroke.IsActive() && !stroke.HasPending());
+        CHECK(!history.IsOpen() && history.UndoCount() == undos);
+        CHECK(scene.Selection().ComponentCount() == 0);
+        CHECK(scene.ComponentCount() == ToolSceneCount);
+    }
+
+    CHECK(scene.setup.EditorErrors() == 0 && scene.setup.EditorWarnings() == 0);
+}
+
+TEST(TerrainSelectionStep_SkipsRemovedComponents) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolScene scene(env);
+    REQUIRE(scene.Start(env));
+    TransactionHistory& history = scene.setup.History();
+
+    TerrainSelectTool tool;
+    const IntVec2 path[] = {IntVec2(1, 0)};
+    REQUIRE(StrokeCells(scene, tool, IntVec2(0, 0), path));
+    REQUIRE(StrokeCells(scene, tool, IntVec2(2, 1), {}));
+    CHECK(scene.Selection().ComponentCount() == 3);
+    {
+        // 기록 없이 하나를 없앤다. 앞 단계의 목록에는 그 handle이 남는다.
+        auto scope = history.BeginUnrecorded();
+        REQUIRE(scope);
+        TerrainDiscardChangeSink sink;
+        const ObjectHandle removed[] = {scene.Component(IntVec2(0, 0))};
+        REQUIRE(RemoveTerrainComponents(scene.setup.GetWorld(), scene.guid, removed, sink));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(scene.Selection().ComponentCount() == 1 && scene.IsSelected(IntVec2(1, 0)));
+    REQUIRE(history.Redo());
+    CHECK(scene.Selection().ComponentCount() == 2 && scene.IsSelected(IntVec2(2, 1)));
+    CHECK(scene.setup.EditorErrors() == 0);
 }
 
 TEST(TerrainEditorTools_NothingChangedLeavesNoUndo) {

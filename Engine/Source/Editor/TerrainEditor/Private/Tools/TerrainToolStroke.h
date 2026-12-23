@@ -55,10 +55,14 @@ public:
     // 포인터가 지나간 자리를 모은다. 진행 중이 아니면 버린다.
     void AddRay(const Ray<double>& ray) noexcept;
 
-    // 적용할 자리가 남았는지다.
+    // Apply를 불러야 하는지다: 적용할 자리가 남았거나, 다른 쪽이 이 누름을 취소했다.
     bool HasPending() const noexcept {
-        return !rays_.IsEmpty();
+        return !rays_.IsEmpty() || isAbandoned_;
     }
+
+    // 기록부가 id Transaction을 취소했다(알림 안에서 부른다). 이 누름의 것이면 적어 두고, 다음
+    // Apply, End, Cancel이 고른 것을 되돌린 뒤 조용히 끝낸다.
+    void OnTransactionCanceled(uint64 id) noexcept;
 
     // 모은 자리를 적용한다.
     void Apply() noexcept;
@@ -68,8 +72,10 @@ public:
     void Cancel() noexcept;
 
 private:
-    // 모은 ray가 지나는 칸을 겹치지 않게 keys_에 담는다.
-    Result<void> GatherKeys() noexcept;
+    // 다른 쪽이 취소한 누름이면 끝내고 참이다.
+    bool FinishAbandoned() noexcept;
+    // keys_의 겹치는 칸을 빼고 적용한 뒤 비운다.
+    Result<void> ApplyKeys() noexcept;
     Result<void> AddSegment(const Vec2d& from, const Vec2d& to) noexcept;
     Result<void> ApplyPending() noexcept;
     void Fail(ErrorCode error) noexcept;
@@ -84,6 +90,7 @@ private:
     Optional<Vec2d> last_;
     Array<IntVec2> keys_{TerrainAllocator()};
     Array<IntVec2> segment_{TerrainAllocator()};
+    bool isAbandoned_ = false;
 };
 
 } // namespace rocks

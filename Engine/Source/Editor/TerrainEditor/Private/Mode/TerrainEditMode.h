@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainHeightReader.h"
+#include "../Import/TerrainHeightReading.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainNewTool.h"
@@ -90,6 +92,18 @@ public:
         return *document_;
     }
 
+    // 가져올 높이 파일을 고른다(7.9.5절). 작업 스레드에서 읽고, 읽기가 끝나면 도구 설정의 경로와
+    // 파일에 맞는 새 지형 크기가 undo 하나로 바뀐다. 읽지 못한 파일은 경로만 바뀌고 까닭이
+    // ImportReading에 남는다. 빈 path는 고른 것을 지운다. 끝나면 다시 그리라고 알린다.
+    void ChooseImportFile(StringView path, bool flipY) noexcept;
+    bool IsReadingImport() const noexcept {
+        return reader_.IsReading();
+    }
+    // 도구 설정의 파일을 읽은 결과다. 고르지 않았거나 읽는 중이면 null이다.
+    const TerrainHeightReading* ImportReading() const noexcept {
+        return reader_.Reading();
+    }
+
     // --- EditorMode
 
     bool OnKey(editor::EditorViewportView& view,
@@ -148,8 +162,17 @@ private:
     // Ctrl 규칙(TerrainEditorControlType)이 이 누름을 받는지다.
     bool AcceptsControl(bool control) const noexcept;
 
-    // 고른 Actor 가운데 마지막 지형이다. 없으면 null GUID다.
-    Guid SelectedTerrain() const noexcept;
+    // 도구 설정이 가리키는 파일을 읽었거나 읽고 있는지 보고, 아니면 읽는다(undo와 redo가 경로를
+    // 바꾼 때).
+    void RefreshImport() noexcept;
+    // 끝난 읽기를 받는다.
+    void UpdateImport() noexcept;
+    void StartReading(StringView path, bool flipY) noexcept;
+
+    // 고른 Actor 가운데 마지막 지형이다. 없으면 null handle이다.
+    ObjectHandle SelectedTerrainActor() const noexcept;
+    // 레벨 선택을 actor 하나로 바꾼다. null이면 비운다.
+    void SelectOnly(ObjectHandle actor) noexcept;
     Guid TerrainGuidOf(ObjectHandle actor) const noexcept;
     // 색인과 선택을 보고 대상을 맞춘다.
     void RefreshTarget() noexcept;
@@ -161,6 +184,8 @@ private:
     void FinishPress() noexcept;
     void CancelPress() noexcept;
 
+    // 다음 hover까지 붓을 찾지 않는다.
+    void ForgetHover() noexcept;
     // hoverPixel_의 ray를 view의 지금 카메라로 다시 만든다.
     void RefreshHover(const editor::EditorViewportView& view) noexcept;
     // 붓 아래를 다시 찾아 표시를 바꾼다.
@@ -201,12 +226,19 @@ private:
     // 포인터가 있는 픽셀과 그 ray다. viewport 밖이거나 카메라를 끄는 동안은 비어 있다.
     Optional<Vec2d> hoverPixel_;
     Optional<Ray<double>> hover_;
+    // hoverPixel_을 준 viewport다. 같은지 볼 때만 쓴다(viewport가 먼저 사라질 수 있다).
+    const editor::EditorViewportView* hoverView_ = nullptr;
     // 붓이 덮은 칸이다.
     Array<IntVec2> brushKeys_{TerrainAllocator()};
     Array<ObjectHandle> brushComponents_{TerrainAllocator()};
     bool isStale_ = false;
     // 고른 Actor가 바뀌었다(대상을 그 지형으로 바꾼다).
     bool isSelectionStale_ = false;
+
+    TerrainHeightReader reader_;
+    // 읽기가 끝나면 도구 설정을 바꾼다(ChooseImportFile). 아니면 설정에 있는 파일을 다시 읽는
+    // 것이다.
+    bool isChoosingImport_ = false;
 };
 
 // 지형 편집 모드를 modes에 등록한다. 토큰을 놓으면 모드가 끝나고 부서진다. 오류는

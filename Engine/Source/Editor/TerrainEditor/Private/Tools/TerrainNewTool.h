@@ -108,6 +108,8 @@ private:
     UniquePtr<editor::TransactionScope> scope_;
     State start_;
     Grab grab_;
+    // 누른 자리에서 잡은 변까지의 어긋남이다(component 단위). 멀리서 보면 한 칸보다 클 수 있다.
+    Vec2d grabOffset_;
 };
 
 } // namespace rocks

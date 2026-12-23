@@ -1,0 +1,489 @@
+// 지형 높이 파일의 형식과 타일(Docs/Design/Terrain 7.9.5절).
+#include <TestSupport/Test.h>
+
+#include "TerrainFileTestFolder.h"
+
+#include <Core/Move.h>
+#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
+#include <TerrainTools/Files/TerrainFileTiles.h>
+#include <TerrainTools/Files/TerrainHeightFile.h>
+
+using namespace rocks;
+namespace terrain_files_tests_file {
+
+using terrain_file_test::FileTestFolder;
+
+struct OpenedHeights {
+    explicit OpenedHeights(Allocator& allocator) noexcept : heights(allocator) {
+    }
+
+    TerrainFileReport report;
+    TerrainFileSize size;
+    bool isTiled = false;
+    Array<uint16> heights;
+};
+
+// 형식 등록부로 name을 열고 첫 크기로 읽는다.
+void OpenHeights(FileTestFolder& folder, StringView name, bool flipY, OpenedHeights& out) noexcept {
+    TerrainFileFormatRegistry formats;
+    REQUIRE(formats.AddDefaults());
+    TerrainHeightFile file;
+    const StringView path = folder.Path(name);
+    out.report = file.Open(FileTestFolder::Files(), path, formats.FindHeight(path), flipY);
+    if (out.report.IsError()) {
+        CHECK(file.Sizes().IsEmpty());
+        return;
+    }
+
+    REQUIRE(file.Sizes().Size() == 1);
+    out.size = file.Sizes()[0];
+    out.isTiled = file.IsTiled();
+    out.report.Merge(file.Read(FileTestFolder::Files(), 0, out.heights));
+    if (out.report.IsError()) {
+        CHECK(out.heights.IsEmpty());
+    }
+}
+
+bool HoldsHeights(const OpenedHeights& opened, int32 width, int32 height,
+                  Span<const uint16> expected) noexcept {
+    if (opened.size.width != width || opened.size.height != height ||
+        opened.heights.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < expected.Size(); ++index) {
+        if (opened.heights[index] != expected[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+TEST(TerrainFiles_ReadsSixteenBitPng) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    // 위아래 byte가 다른 값이라 순서가 바뀌면 걸린다.
+    const uint16 heights[] = {0, 1, 0x1234, 0x8000, 0xFF00, 0xFFFF};
+    REQUIRE(folder.WritePng("Peak.png", raster::PixelFormat::G16, 3, 2, heights));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Peak.png", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Success);
+    CHECK(!opened.isTiled);
+    CHECK(HoldsHeights(opened, 3, 2, heights));
+}
+
+TEST(TerrainFiles_WidensEightBitPng) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 values[] = {0, 1, 128, 255};
+    REQUIRE(folder.WritePng("Low.PNG", raster::PixelFormat::G8, 2, 2, values));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Low.PNG", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Warning);
+    CHECK(!opened.report.message.IsEmpty());
+    const uint16 expected[] = {0, 257, 128 * 257, 65535};
+    CHECK(HoldsHeights(opened, 2, 2, expected));
+}
+
+TEST(TerrainFiles_TakesRedOfColorPng) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 wide[] = {0x1234, 7, 8, 0xFFFF, 0x4321, 9, 10, 0xFFFF};
+    REQUIRE(folder.WritePng("Wide.png", raster::PixelFormat::RGBA16, 2, 1, wide));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Wide.png", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Warning);
+    const uint16 expectedWide[] = {0x1234, 0x4321};
+    CHECK(HoldsHeights(opened, 2, 1, expectedWide));
+
+    const uint16 narrow[] = {200, 7, 8, 255, 3, 9, 10, 255};
+    REQUIRE(folder.WritePng("Narrow.png", raster::PixelFormat::RGBA8, 1, 2, narrow));
+    OpenedHeights second(folder.allocator);
+    OpenHeights(folder, "Narrow.png", false, second);
+    CHECK(second.report.outcome == TerrainFileOutcome::Warning);
+    const uint16 expectedNarrow[] = {200 * 257, 3 * 257};
+    CHECK(HoldsHeights(second, 1, 2, expectedNarrow));
+}
+
+TEST(TerrainFiles_RefusesDamagedPng) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    REQUIRE(folder.WriteText("Text.png", "This is not a picture, and it is long enough."));
+    OpenedHeights text(folder.allocator);
+    OpenHeights(folder, "Text.png", false, text);
+    CHECK(text.report.error == ErrorCode::CorruptData);
+
+    REQUIRE(folder.WriteText("Short.png", "short"));
+    OpenedHeights shortFile(folder.allocator);
+    OpenHeights(folder, "Short.png", false, shortFile);
+    CHECK(shortFile.report.error == ErrorCode::CorruptData);
+
+    // 헤더는 온전하고 픽셀이 없는 파일이다. 크기는 보이고 읽기가 실패한다.
+    const uint8 cut[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I',
+                         'H',  'D', 'R', 0,   0,    0,    4,    0,    0, 0, 4, 16, 0};
+    REQUIRE(folder.Write("Cut.png", cut));
+    OpenedHeights truncated(folder.allocator);
+    OpenHeights(folder, "Cut.png", false, truncated);
+    CHECK(truncated.size == (TerrainFileSize{.width = 4, .height = 4}));
+    CHECK(truncated.report.error == ErrorCode::CorruptData);
+
+    // 한 변이 상한을 넘는 헤더는 풀기 전에 거부한다.
+    uint8 large[sizeof(cut)] = {};
+    platform::MemoryCopy(large, cut, sizeof(cut));
+    large[18] = 0x40;
+    large[19] = 0x01;
+    REQUIRE(folder.Write("Large.png", large));
+    OpenedHeights tooLarge(folder.allocator);
+    OpenHeights(folder, "Large.png", false, tooLarge);
+    CHECK(tooLarge.report.error == ErrorCode::CapacityExceeded);
+
+    OpenedHeights missing(folder.allocator);
+    OpenHeights(folder, "Missing.png", false, missing);
+    CHECK(missing.report.error == ErrorCode::NotFound);
+}
+
+TEST(TerrainFiles_ReadsSquareR16) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 heights[] = {0, 1, 0x1234, 0x8000, 0xFF00, 0xFFFF, 5, 6, 7};
+    REQUIRE(folder.WriteRaw("Square.r16", heights));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Square.r16", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Success);
+    CHECK(HoldsHeights(opened, 3, 3, heights));
+}
+
+TEST(TerrainFiles_ReadsRawSizeFile) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 heights[] = {10, 20, 30, 40, 50, 60};
+    REQUIRE(folder.WriteRaw("Wide.raw", heights));
+    // 실수로 적은 정수도 받는다.
+    REQUIRE(folder.WriteText("Wide.json", "{\"width\": 3.0, \"height\": 2, \"bpp\": 16}"));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Wide.raw", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Success);
+    CHECK(HoldsHeights(opened, 3, 2, heights));
+
+    REQUIRE(folder.WriteRaw("Tall.r16", heights));
+    REQUIRE(folder.WriteText("Tall.json", "{\"width\": 1, \"height\": 6, \"bpp\": 16}"));
+    OpenedHeights tall(folder.allocator);
+    OpenHeights(folder, "Tall.r16", false, tall);
+    CHECK(HoldsHeights(tall, 1, 6, heights));
+}
+
+TEST(TerrainFiles_RefusesUnknownRawSize) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 square[] = {1, 2, 3, 4};
+    const uint16 other[] = {1, 2, 3, 4, 5, 6};
+
+    // .raw는 정사각형이어도 크기 파일이 있어야 한다.
+    REQUIRE(folder.WriteRaw("NoSize.raw", square));
+    OpenedHeights noSize(folder.allocator);
+    OpenHeights(folder, "NoSize.raw", false, noSize);
+    CHECK(noSize.report.error == ErrorCode::NotFound);
+
+    REQUIRE(folder.WriteRaw("NotSquare.r16", other));
+    OpenedHeights notSquare(folder.allocator);
+    OpenHeights(folder, "NotSquare.r16", false, notSquare);
+    CHECK(notSquare.report.error == ErrorCode::InvalidArgument);
+
+    REQUIRE(folder.WriteText("Odd.r16", "123"));
+    OpenedHeights odd(folder.allocator);
+    OpenHeights(folder, "Odd.r16", false, odd);
+    CHECK(odd.report.error == ErrorCode::InvalidArgument);
+
+    REQUIRE(folder.WriteText("Empty.r16", ""));
+    OpenedHeights empty(folder.allocator);
+    OpenHeights(folder, "Empty.r16", false, empty);
+    CHECK(empty.report.error == ErrorCode::InvalidArgument);
+}
+
+TEST(TerrainFiles_RefusesWrongRawSizeFile) {
+    struct Case {
+        StringView json;
+        ErrorCode error;
+    };
+
+    const Case cases[] = {
+        {"{\"width\": 2, \"height\": 2, \"bpp\": 8}", ErrorCode::Unsupported},
+        {"{\"width\": 3, \"height\": 2, \"bpp\": 16}", ErrorCode::CorruptData},
+        {"{\"width\": 2, \"height\": 2}", ErrorCode::InvalidArgument},
+        {"{\"width\": 2.5, \"height\": 2, \"bpp\": 16}", ErrorCode::InvalidArgument},
+        {"{\"width\": \"2\", \"height\": 2, \"bpp\": 16}", ErrorCode::InvalidArgument},
+        {"{\"width\": 0, \"height\": 2, \"bpp\": 16}", ErrorCode::InvalidArgument},
+        {"{\"width\": 1e300, \"height\": 2, \"bpp\": 16}", ErrorCode::InvalidArgument},
+        {"{\"width\": 16385, \"height\": 1, \"bpp\": 16}", ErrorCode::CapacityExceeded},
+        {"[2, 2, 16]", ErrorCode::InvalidArgument},
+        {"{\"width\": 2,", ErrorCode::CorruptData},
+    };
+
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 heights[] = {1, 2, 3, 4};
+    REQUIRE(folder.WriteRaw("Case.r16", heights));
+    for (const Case& one : cases) {
+        REQUIRE(folder.WriteText("Case.json", one.json));
+        OpenedHeights opened(folder.allocator);
+        OpenHeights(folder, "Case.r16", false, opened);
+        CHECK(opened.report.error == one.error);
+        CHECK(!opened.report.message.IsEmpty());
+    }
+}
+
+// 자리마다 값이 다른 1 × 1 타일을 쓴다.
+bool WriteTile(FileTestFolder& folder, StringView name, uint16 height) noexcept {
+    return folder.WriteRaw(name, Span<const uint16>(&height, 1));
+}
+
+TEST(TerrainFiles_JoinsTilesFromZero) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    // 타일은 2 × 1이다. 세로와 가로를 바꾸거나 줄 간격을 틀리면 값이 어긋난다.
+    const uint16 tiles[][2] = {{1, 2}, {3, 4}, {5, 6}, {7, 8}, {9, 10}, {11, 12}};
+    const StringView names[] = {"Alps_x0_y0.r16", "Alps_x1_y0.r16", "Alps_x2_y0.r16",
+                                "Alps_x0_y1.r16", "Alps_x1_y1.r16", "Alps_x2_y1.r16"};
+    const StringView sizes[] = {"Alps_x0_y0.json", "Alps_x1_y0.json", "Alps_x2_y0.json",
+                                "Alps_x0_y1.json", "Alps_x1_y1.json", "Alps_x2_y1.json"};
+    for (usize index = 0; index < 6; ++index) {
+        REQUIRE(folder.WriteRaw(names[index], tiles[index]));
+        REQUIRE(folder.WriteText(sizes[index], "{\"width\": 2, \"height\": 1, \"bpp\": 16}"));
+    }
+
+    // 음수 자리와 이름이 다른 파일은 보지 않는다.
+    REQUIRE(WriteTile(folder, "Alps_x-1_y0.r16", 99));
+    REQUIRE(WriteTile(folder, "Alps_x0_y0_old.r16", 99));
+    REQUIRE(WriteTile(folder, "TheAlps_x7_y7.r16", 99));
+
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Alps_x<x>_y<y>.r16", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Success);
+    CHECK(opened.isTiled);
+    const uint16 expected[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    CHECK(HoldsHeights(opened, 6, 2, expected));
+
+    OpenedHeights flipped(folder.allocator);
+    OpenHeights(folder, "Alps_x<x>_y<y>.r16", true, flipped);
+    const uint16 expectedFlipped[] = {7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6};
+    CHECK(HoldsHeights(flipped, 6, 2, expectedFlipped));
+}
+
+TEST(TerrainFiles_JoinsTilesFromOne) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    // 행이 먼저 오는 이름이다. 두 자리 수는 글자 순서가 아니라 수로 놓인다.
+    REQUIRE(WriteTile(folder, "v1-u1.r16", 1));
+    REQUIRE(WriteTile(folder, "v1-u02.r16", 2));
+    REQUIRE(WriteTile(folder, "v2-u1.r16", 3));
+    REQUIRE(WriteTile(folder, "v2-u2.r16", 4));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "v<v>-u<u>.r16", false, opened);
+    const uint16 expected[] = {1, 2, 3, 4};
+    CHECK(HoldsHeights(opened, 2, 2, expected));
+
+    // 1부터 세는 이름의 0은 음수 자리다.
+    REQUIRE(WriteTile(folder, "v0-u0.r16", 9));
+    OpenedHeights again(folder.allocator);
+    OpenHeights(folder, "v<v>-u<u>.r16", false, again);
+    CHECK(HoldsHeights(again, 2, 2, expected));
+}
+
+TEST(TerrainFiles_RefusesBrokenTiles) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteTile(folder, "A_x0_y0.r16", 1));
+    REQUIRE(WriteTile(folder, "A_x1_y1.r16", 2));
+    REQUIRE(WriteTile(folder, "A_x0_y1.r16", 3));
+    OpenedHeights missing(folder.allocator);
+    OpenHeights(folder, "A_x<x>_y<y>.r16", false, missing);
+    CHECK(missing.report.error == ErrorCode::NotFound);
+
+    // 마지막 자리가 빈 경우다.
+    REQUIRE(WriteTile(folder, "B_x0_y0.r16", 1));
+    REQUIRE(WriteTile(folder, "B_x1_y0.r16", 2));
+    REQUIRE(WriteTile(folder, "B_x0_y1.r16", 3));
+    OpenedHeights missingLast(folder.allocator);
+    OpenHeights(folder, "B_x<x>_y<y>.r16", false, missingLast);
+    CHECK(missingLast.report.error == ErrorCode::NotFound);
+
+    REQUIRE(WriteTile(folder, "C_x0_y0.r16", 1));
+    REQUIRE(WriteTile(folder, "C_x00_y0.r16", 2));
+    OpenedHeights duplicate(folder.allocator);
+    OpenHeights(folder, "C_x<x>_y<y>.r16", false, duplicate);
+    CHECK(duplicate.report.error == ErrorCode::AlreadyExists);
+
+    REQUIRE(WriteTile(folder, "D_x999999999_y0.r16", 1));
+    OpenedHeights far(folder.allocator);
+    OpenHeights(folder, "D_x<x>_y<y>.r16", false, far);
+    CHECK(far.report.error == ErrorCode::CapacityExceeded);
+
+    OpenedHeights oneAxis(folder.allocator);
+    OpenHeights(folder, "A_x<x>_y0.r16", false, oneAxis);
+    CHECK(oneAxis.report.error == ErrorCode::InvalidArgument);
+
+    OpenedHeights none(folder.allocator);
+    OpenHeights(folder, "E_x<x>_y<y>.r16", false, none);
+    CHECK(none.report.error == ErrorCode::NotFound);
+}
+
+TEST(TerrainFiles_RefusesTilesOfOtherSize) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    // 너비만 다르다. UE는 둘 다 다를 때만 거부한다.
+    const uint16 values[] = {1, 2, 3, 4};
+    REQUIRE(folder.WritePng("T_x0_y0.png", raster::PixelFormat::G16, 2, 2, values));
+    REQUIRE(folder.WritePng("T_x1_y0.png", raster::PixelFormat::G16, 1, 2, {values, 2}));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "T_x<x>_y<y>.png", false, opened);
+    CHECK(opened.report.error == ErrorCode::InvalidArgument);
+}
+
+TEST(TerrainFiles_KeepsWarningOfTiles) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 values[] = {1, 2};
+    REQUIRE(folder.WritePng("T_x0_y0.png", raster::PixelFormat::G16, 1, 2, values));
+    REQUIRE(folder.WritePng("T_x1_y0.png", raster::PixelFormat::G8, 1, 2, values));
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "T_x<x>_y<y>.png", false, opened);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Warning);
+    const uint16 expected[] = {1, 257, 2, 514};
+    CHECK(HoldsHeights(opened, 2, 2, expected));
+}
+
+TEST(TerrainFiles_MakesPatternOfTile) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteTile(folder, "Max2_x0_y3.r16", 1));
+    REQUIRE(WriteTile(folder, "Max2_x1_y3.r16", 1));
+    REQUIRE(WriteTile(folder, "V1_U1.r16", 1));
+    REQUIRE(WriteTile(folder, "V2_U1.r16", 1));
+    REQUIRE(WriteTile(folder, "Alone_x0_y0.r16", 1));
+    REQUIRE(WriteTile(folder, "Plain.r16", 1));
+
+    struct Case {
+        StringView name;
+        StringView pattern;
+    };
+
+    const Case cases[] = {{"Max2_x0_y3.r16", "Max2_x<x>_y<y>.r16"},
+                          {"V1_U1.r16", "V<v>_U<u>.r16"},
+                          {"Alone_x0_y0.r16", ""},
+                          {"Plain.r16", ""}};
+    for (const Case& one : cases) {
+        String pattern(folder.allocator);
+        REQUIRE(
+            TerrainFileTiles::MakePattern(FileTestFolder::Files(), folder.Path(one.name), pattern));
+        if (one.pattern.IsEmpty()) {
+            CHECK(pattern.View().IsEmpty());
+            continue;
+        }
+
+        CHECK(pattern.View() == folder.Path(one.pattern));
+        CHECK(TerrainFileTiles::IsPattern(pattern.View()));
+    }
+
+    CHECK(!TerrainFileTiles::IsPattern("Maps<x>/Plain.png"));
+}
+
+class CountingHeightFormat final : public TerrainHeightFileFormat {
+public:
+    explicit CountingHeightFormat(Span<const StringView> extensions) noexcept
+        : extensions_(extensions) {
+    }
+
+    Text Description() const noexcept override {
+        return Text::FromValue("Test");
+    }
+
+    Span<const StringView> Extensions() const noexcept override {
+        return extensions_;
+    }
+
+    TerrainFileReport ReadSizes(platform::FileSystem&, StringView,
+                                Array<TerrainFileSize>&) const noexcept override {
+        return {};
+    }
+
+    TerrainFileReport ReadHeights(platform::FileSystem&, StringView, const TerrainFileSize&,
+                                  Array<uint16>&) const noexcept override {
+        return {};
+    }
+
+private:
+    Span<const StringView> extensions_;
+};
+
+TEST(TerrainFiles_RegistryHoldsFormats) {
+    SystemAllocator allocator;
+    TerrainFileFormatRegistry formats;
+    REQUIRE(formats.AddDefaults());
+    CHECK(formats.HeightFormats().Size() == 2);
+    CHECK(formats.AddDefaults().Error() == ErrorCode::AlreadyExists);
+    CHECK(formats.HeightFormats().Size() == 2);
+    CHECK(formats.FindHeight("Maps/A.PNG"));
+    CHECK(formats.FindHeight("A.r16") == formats.FindHeight("A.raw"));
+    CHECK(!formats.FindHeight("A.tif"));
+    CHECK(!formats.FindHeight("png"));
+    CHECK(!formats.FindHeight(""));
+
+    static constexpr StringView Taken[] = {"tif", "PNG"};
+    static constexpr StringView Free[] = {"tif"};
+    auto taken = SharedPtr<CountingHeightFormat>::TryMake(allocator, Span<const StringView>(Taken));
+    REQUIRE(taken);
+    CHECK(formats.AddHeight(Move(taken).Value()).Error() == ErrorCode::AlreadyExists);
+    CHECK(formats.AddHeight({}).Error() == ErrorCode::InvalidArgument);
+    auto none = SharedPtr<CountingHeightFormat>::TryMake(allocator, Span<const StringView>());
+    REQUIRE(none);
+    CHECK(formats.AddHeight(Move(none).Value()).Error() == ErrorCode::InvalidArgument);
+
+    auto made = SharedPtr<CountingHeightFormat>::TryMake(allocator, Span<const StringView>(Free));
+    REQUIRE(made);
+    const SharedPtr<const TerrainHeightFileFormat> own = made.Value();
+    REQUIRE(formats.AddHeight(own));
+    CHECK(formats.FindHeight("A.tif") == own);
+    formats.RemoveHeight(*own);
+    formats.RemoveHeight(*own);
+    CHECK(!formats.FindHeight("A.tif"));
+    CHECK(formats.HeightFormats().Size() == 2);
+}
+
+TEST(TerrainFiles_NoticesChangedTiles) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    const uint16 heights[] = {1, 2, 3, 4};
+    REQUIRE(folder.WriteRaw("T_x0_y0.r16", heights) && folder.WriteRaw("T_x1_y0.r16", heights));
+    TerrainFileFormatRegistry formats;
+    REQUIRE(formats.AddDefaults());
+    const StringView pattern = folder.Path("T_x<x>_y<y>.r16");
+    TerrainHeightFile file;
+    REQUIRE(
+        !file.Open(FileTestFolder::Files(), pattern, formats.FindHeight(pattern), false).IsError());
+    CHECK(!file.HasChanged(FileTestFolder::Files()));
+
+    const uint16 larger[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    REQUIRE(folder.WriteRaw("T_x1_y0.r16", larger));
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+
+    // 다시 열면 지금 모습을 기준으로 삼는다.
+    REQUIRE(folder.WriteRaw("T_x0_y0.r16", larger));
+    REQUIRE(!file.Open(FileTestFolder::Files(), folder.Path("T_x<x>_y<y>.r16"),
+                       formats.FindHeight("T.r16"), false)
+                 .IsError());
+    CHECK(!file.HasChanged(FileTestFolder::Files()));
+    const StringView removed = folder.Path("T_x0_y0.r16");
+    REQUIRE(FileTestFolder::Files().Delete(removed.Data(), removed.ByteCount()));
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+}
+
+TEST(TerrainFiles_RefusesUnknownFormat) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    OpenedHeights opened(folder.allocator);
+    OpenHeights(folder, "Peak.tif", false, opened);
+    CHECK(opened.report.error == ErrorCode::Unsupported);
+}
+
+} // namespace terrain_files_tests_file

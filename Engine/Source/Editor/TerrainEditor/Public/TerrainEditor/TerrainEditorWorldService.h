@@ -19,6 +19,7 @@
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
 #include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
+#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 
 namespace rocks {
 
@@ -71,8 +72,9 @@ public:
 
     // 생성자가 받은 목록에 이 객체를 서비스로 등록한다(lease는 등록한 모듈의 코드 lease — 시험은
     // 빈 lease). 편집 World가 열려 있으면 그 자리에서 처리기를 만들어 단다. 오류는
-    // EditorWorldServices::Add의 오류다(같은 World의 처리기가 이미 있음 InvalidArgument — 같은
-    // 객체를 두 번 등록한 경우, 처리기 Attach의 오류, 서비스 콜백 안 Busy, 할당 실패).
+    // 기본 파일 형식을 더하는 할당 실패와 EditorWorldServices::Add의 오류다(같은 World의 처리기가
+    // 이미 있음 InvalidArgument — 같은 객체를 두 번 등록한 경우, 처리기 Attach의 오류, 서비스 콜백
+    // 안 Busy, 할당 실패).
     Result<editor::EditorWorldServiceToken> Register(ModuleLease lease) noexcept;
 
     // world의 처리기다(없으면 nullptr — 시험과 저장 전 처리가 쓴다). 포인터는 그 World의
@@ -106,6 +108,11 @@ public:
         return paintLayers_;
     }
 
+    // 지형 파일 형식들이다(7.9.5절). Register가 기본 형식을 더한다. 편집 모드의 가져오기가 쓴다.
+    TerrainFileFormatRegistry& FileFormats() noexcept {
+        return fileFormats_;
+    }
+
     // 충돌 값 소스다(처리기가 빌린다).
     TerrainEditorCollisionSource& Collision() noexcept {
         return collision_;
@@ -135,6 +142,7 @@ private:
     TerrainEditorCollisionSource collision_;
     TerrainEditorHoleMaterials holeMaterials_;
     TerrainEditorLayerColors layerColors_;
+    TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     Delegate<void()> onInvisibleHoles_;
 };

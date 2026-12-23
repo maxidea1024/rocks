@@ -3,6 +3,9 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
+#include <Config/ConfigContext.h>
+#include <Config/UserConfig.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -19,16 +22,26 @@
 #include <EditorViewport/Modes/EditorModeListener.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Localization/Loc.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/Thread.h>
+#include <Terrain/TerrainSettings.generated.h>
+#include <Terrain/TerrainSettings.h>
+#include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainEditorUserSettings.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/Files/TerrainImportSizing.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 
 #include "../Private/Mode/TerrainEditCommands.h"
 #include "../Private/Mode/TerrainEditMode.h"
+#include "TerrainImportTestFolder.h"
 #include "TerrainToolTestSupport.h"
 
 namespace rocks::test::terrain_editor::edit_mode_tests_file {
@@ -223,6 +236,18 @@ struct ModeScene {
         return false;
     }
 
+    // 가져올 파일을 다 읽고 할 일이 없어질 때까지 프레임을 돌린다.
+    void FinishImport() noexcept {
+        while (Mode()->NeedsTick() || Mode()->IsReadingImport()) {
+            {
+                EditorModeCall call(modes);
+                call.Mode()->Tick(*view, 0.0);
+            }
+
+            platform::YieldThread();
+        }
+    }
+
     bool Select(Span<const ObjectHandle> actors) noexcept {
         auto& selection = tools.setup.level.levels->Document()->Selection();
         return selection.Apply({.mode = editor::SelectionMode::Replace, .handles = actors})
@@ -322,6 +347,305 @@ TEST(TerrainEditMode_BlockDuringDragEndsStroke) {
     scene.Drag(scene.At(IntVec2(1, 0)));
     scene.Release(scene.At(IntVec2(1, 0)));
     CHECK(scene.tools.Selection().ComponentCount() == 1);
+}
+
+TEST(TerrainEditMode_TryoutCancelsStroke) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Settle());
+    TransactionHistory& history = scene.tools.setup.History();
+    const TerrainToolKind kinds[] = {TerrainToolKind::Select, TerrainToolKind::Add};
+    const IntVec2 starts[] = {IntVec2(0, 0), IntVec2(3, 0)};
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(scene.Mode()->SetTool(kinds[index]));
+        REQUIRE(scene.Press(scene.At(starts[index])));
+        scene.Drag(scene.At(starts[index] + IntVec2(0, 1)));
+        REQUIRE(history.IsOpen());
+
+        // 셸은 Tryout을 시작하면서 열린 Transaction을 취소한다. 포인터가 멈춰 있어도 끝난다.
+        scene.block = EditorModeBlock::Tryout;
+        REQUIRE(history.Cancel(history.OpenId()));
+        CHECK(scene.Mode()->NeedsTick());
+        REQUIRE(scene.Settle());
+        CHECK(scene.tools.Selection().ComponentCount() == 0);
+        CHECK(scene.tools.ComponentCount() == ToolSceneCount);
+        CHECK(!history.IsOpen() && history.UndoCount() == 0);
+        scene.Drag(scene.At(IntVec2(1, 0)));
+        scene.Release(scene.At(IntVec2(1, 0)));
+        scene.block = EditorModeBlock::None;
+        CHECK(scene.tools.Selection().ComponentCount() == 0);
+        REQUIRE(scene.Settle());
+    }
+
+    CHECK(scene.tools.setup.EditorErrors() == 0 && scene.tools.setup.EditorWarnings() == 0);
+}
+
+TEST(TerrainEditMode_KeepsOnlyTerrainSelected) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    World& world = scene.tools.setup.GetWorld();
+    const Guid second = scene.tools.AddTerrain();
+    REQUIRE(!(second == Guid{}));
+    ObjectHandle other{};
+    {
+        auto scope = scene.tools.setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        auto spawned = world.SpawnActor<Actor>();
+        REQUIRE(spawned);
+        other = spawned.Value();
+    }
+
+    const ObjectHandle terrain = PartsInfo(world, second)->Owner();
+    const auto selection = [&]() noexcept {
+        return scene.tools.setup.level.levels->Document()->Selection().Elements();
+    };
+    const auto select = [&](Span<const ObjectHandle> actors) noexcept {
+        return scene.tools.setup.level.levels->Document()
+            ->Selection()
+            .Apply({.mode = editor::SelectionMode::Replace, .handles = actors})
+            .IsOk();
+    };
+
+    // 고른 지형이 대상이 되고 다른 Actor는 풀린다(Delete가 그 Actor를 지우지 않게).
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    const ObjectHandle both[] = {terrain, other};
+    REQUIRE(select(both));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    REQUIRE(selection().Size() == 1);
+    CHECK(selection()[0] == terrain);
+    CHECK(scene.Mode()->TerrainGuid() == second);
+
+    // 끝내면 비운다.
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(selection().IsEmpty());
+    const ObjectHandle only[] = {other};
+    REQUIRE(select(only));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    CHECK(selection().IsEmpty());
+    CHECK(scene.tools.setup.History().UndoCount() == 0 && !scene.tools.setup.LevelDirty());
+}
+
+TEST(TerrainEditMode_ControlRule) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    ObjectRegistry objects(env.allocator, env.types, ContextId{ModeTestCommandDomain, 2}, {});
+    {
+        config::ConfigContext settings(env.allocator, objects,
+                                       {.mode = config::ConfigMode::Standard});
+        scene.services.settings = &settings;
+        REQUIRE(scene.tools.Start(env));
+        REQUIRE(settings.Initialize());
+        REQUIRE(settings.RegisterSettings<TerrainSettings>());
+        REQUIRE(settings.RegisterSettings<TerrainEditorUserSettings>());
+        REQUIRE(settings.Sync());
+        REQUIRE(scene.MakeView(env.allocator) && scene.MakeCommands() && scene.RegisterMode());
+        REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+
+        const auto presses = [&](bool control) noexcept {
+            EditorViewportPointer pointer = scene.At(IntVec2(0, 0));
+            pointer.modifiers.control = control;
+            const bool isTaken = scene.Press(pointer);
+            if (isTaken) {
+                scene.Release(pointer);
+            }
+
+            return isTaken;
+        };
+        const auto rule = [&](StringView name) noexcept {
+            return settings
+                       .AddAssignment(config::ConfigLayer::User, config::UserChangeTag,
+                                      "Editor.TerrainEditor.terrainEditorControlType", name)
+                       .IsOk() &&
+                   settings.Sync().IsOk();
+        };
+        CHECK(presses(false) && presses(true));
+        REQUIRE(rule("RequireCtrl"));
+        CHECK(!presses(false) && presses(true));
+        REQUIRE(rule("RequireNoCtrl"));
+        CHECK(presses(false) && !presses(true));
+        REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+        scene.services.settings = nullptr;
+    }
+
+    CHECK(objects.Shutdown(objects.OwnerAccess()));
+}
+
+TEST(TerrainEditMode_BrushAndHoles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    TerrainEditMode& mode = *scene.Mode();
+
+    // 세 칸 붓은 덮은 칸을 한꺼번에 고르고, 고른 칸에서 다시 누르면 한꺼번에 뺀다.
+    REQUIRE(mode.Settings().SetBrushComponentSize(3));
+    REQUIRE(scene.Press(scene.At(IntVec2(1, 0))));
+    scene.Release(scene.At(IntVec2(1, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == ToolSceneCount);
+    REQUIRE(scene.Press(scene.At(IntVec2(1, 0))));
+    scene.Release(scene.At(IntVec2(1, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == 0);
+    REQUIRE(mode.Settings().SetBrushComponentSize(1));
+
+    // 구멍 난 칸 위를 지나도 이어진 칸만 고른다.
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
+    REQUIRE(scene.Press(scene.At(IntVec2(1, 0))));
+    scene.Release(scene.At(IntVec2(1, 0)));
+    REQUIRE(scene.tools.ComponentCount() == ToolSceneCount - 1);
+    REQUIRE(mode.SetTool(TerrainToolKind::Select));
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Drag(scene.At(IntVec2(1, 0)));
+    scene.Drag(scene.At(IntVec2(2, 0)));
+    scene.Release(scene.At(IntVec2(2, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == 2);
+
+    // 고른 것이 있으면 그것만 지우고, 이어서 끌어도 더 지우지 않는다.
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 1))));
+    scene.Drag(scene.At(IntVec2(2, 1)));
+    scene.Release(scene.At(IntVec2(2, 1)));
+    CHECK(scene.tools.ComponentCount() == ToolSceneCount - 3);
+    REQUIRE(scene.Settle());
+}
+
+TEST(TerrainEditMode_ImportFileFitsSizing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Settle());
+    import_support::ImportTestFolder folder;
+    constexpr int32 Side = 190;
+    REQUIRE(folder.created && folder.Write("Peak.r16", Side * Side * sizeof(uint16)));
+    TerrainEditMode& mode = *scene.Mode();
+    TransactionHistory& history = mode.Settings().History();
+    struct State {
+        bool isPeak = false;
+        bool isEmpty = false;
+        bool flipY = false;
+        TerrainSizing sizing;
+    };
+    const auto state = [&]() noexcept {
+        State found;
+        auto borrow = mode.Settings().Read();
+        CHECK(borrow);
+        if (borrow) {
+            if (auto settings = borrow.Value().Get()) {
+                const StringView file = settings.Value()->heightmapFile.View();
+                found = {.isPeak = file == folder.Path("Peak.r16"),
+                         .isEmpty = file.IsEmpty(),
+                         .flipY = settings.Value()->flipYAxis,
+                         .sizing = settings.Value()->Sizing()};
+            }
+        }
+
+        return found;
+    };
+    const auto isSame = [](const TerrainSizing& left, const TerrainSizing& right) noexcept {
+        return left.subsectionSizeQuads == right.subsectionSizeQuads &&
+               left.numSubsections == right.numSubsections &&
+               left.componentCountX == right.componentCountX &&
+               left.componentCountY == right.componentCountY;
+    };
+    const TerrainSizing before = state().sizing;
+    const TerrainSizing fitted =
+        TerrainImportSizing::Choose({.width = Side, .height = Side}, before);
+    REQUIRE(!isSame(before, fitted));
+
+    // 읽는 동안은 설정이 그대로이고, 끝나면 파일과 크기가 undo 하나로 바뀐다.
+    mode.ChooseImportFile(folder.Path("Peak.r16"), true);
+    CHECK(mode.IsReadingImport() && mode.NeedsTick() && mode.ImportReading() == nullptr);
+    CHECK(state().isEmpty && history.UndoCount() == 0);
+    scene.FinishImport();
+    CHECK(state().isPeak && state().flipY && isSame(state().sizing, fitted));
+    CHECK(history.UndoCount() == 1);
+    REQUIRE(mode.ImportReading() != nullptr);
+    CHECK((mode.ImportReading()->size == TerrainFileSize{.width = Side, .height = Side}));
+
+    // undo는 읽은 것을 버리고 redo는 다시 읽는다. 둘 다 기록을 늘리지 않는다.
+    REQUIRE(history.Undo());
+    scene.FinishImport();
+    CHECK(state().isEmpty && isSame(state().sizing, before) && mode.ImportReading() == nullptr);
+    REQUIRE(history.Redo());
+    scene.FinishImport();
+    CHECK(state().isPeak && isSame(state().sizing, fitted));
+    REQUIRE(mode.ImportReading() != nullptr);
+    CHECK(mode.ImportReading()->heights.Size() == static_cast<usize>(Side) * Side);
+    CHECK(history.UndoCount() == 1);
+
+    // 읽지 못한 파일은 경로만 바뀌고 까닭이 남는다.
+    mode.ChooseImportFile(folder.Path("Missing.r16"), false);
+    scene.FinishImport();
+    CHECK(!state().isPeak && !state().isEmpty && isSame(state().sizing, fitted));
+    REQUIRE(mode.ImportReading() != nullptr);
+    CHECK(mode.ImportReading()->report.IsError());
+    CHECK(history.UndoCount() == 2);
+
+    // 비우면 바로 지워진다.
+    mode.ChooseImportFile("", false);
+    CHECK(!mode.IsReadingImport() && state().isEmpty && history.UndoCount() == 3);
+    scene.FinishImport();
+    CHECK(mode.ImportReading() == nullptr);
+
+    // 읽는 도중에 모드를 끝내면 버린다.
+    mode.ChooseImportFile(folder.Path("Peak.r16"), false);
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    CHECK(!scene.Mode()->IsReadingImport() && scene.Mode()->ImportReading() == nullptr);
+    REQUIRE(scene.Settle());
+}
+
+TEST(TerrainEditMode_HoverBelongsToOneView) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Add));
+    REQUIRE(scene.Settle());
+    auto second = SharedPtr<EditorViewportView>::TryMake(env.allocator, env.allocator, nullptr,
+                                                         editor::EditorViewportType::Front);
+    REQUIRE(second);
+    REQUIRE(scene.host->TryAddChild(second.Value()));
+    scene.app.BeginFrame();
+    REQUIRE(scene.app.UpdatePaintCache(ui::Geometry::Root(ModeTestViewport, {}), 1));
+
+    // 다른 viewport가 같은 픽셀로 그려도 붓을 다시 찾지 않는다. 그래서 편집기가 쉴 수 있다.
+    scene.Hover(scene.At(IntVec2(3, 0)));
+    for (EditorViewportView* view : {second.Value().Get(), scene.view.Get()}) {
+        editor::SceneViewElements elements(env.allocator);
+        REQUIRE(scene.Mode()->AppendElements(*view, elements));
+        CHECK(!elements.IsEmpty());
+        CHECK(!scene.Mode()->NeedsTick());
+    }
+
+    // 지금 viewport가 다른 쪽이어도 붓은 포인터가 있는 자리에 남는다.
+    REQUIRE(scene.Mode()->Settings().SetBrushComponentSize(2));
+    REQUIRE(scene.Mode()->NeedsTick());
+    {
+        EditorModeCall call(scene.modes);
+        call.Mode()->Tick(*second.Value(), 0.0);
+    }
+
+    editor::SceneViewElements kept(env.allocator);
+    REQUIRE(scene.Mode()->AppendElements(*scene.view, kept));
+    CHECK(!kept.IsEmpty() && !scene.Mode()->NeedsTick());
+
+    // viewport 밖에서 놓으면 붓이 사라진다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Select));
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    EditorViewportPointer outside = scene.At(IntVec2(0, 0));
+    outside.pixel = Vec2d(-1.0, outside.pixel.y);
+    scene.Release(outside);
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Add));
+    REQUIRE(scene.Settle());
+    editor::SceneViewElements gone(env.allocator);
+    REQUIRE(scene.Mode()->AppendElements(*scene.view, gone));
+    CHECK(gone.IsEmpty());
 }
 
 TEST(TerrainEditMode_EscapeAndLostPress) {

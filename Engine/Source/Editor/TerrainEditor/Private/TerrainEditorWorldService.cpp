@@ -36,6 +36,12 @@ TerrainEditorWorldService::~TerrainEditorWorldService() {
 
 Result<editor::EditorWorldServiceToken>
 TerrainEditorWorldService::Register(ModuleLease lease) noexcept {
+    if (fileFormats_.HeightFormats().IsEmpty()) {
+        if (auto added = fileFormats_.AddDefaults(); !added) {
+            return Result<editor::EditorWorldServiceToken>::Failure(added.Error());
+        }
+    }
+
     return services_.Add({.name = ServiceName,
                           .started = &TerrainEditorWorldService::Started,
                           .ended = &TerrainEditorWorldService::Ended,

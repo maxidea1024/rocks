@@ -1,6 +1,7 @@
 // 새 지형 도구 시험이다(Docs/Design/Terrain 7.9.8절 — 에디터 데이터 빌드): 테두리 잡기, 변과 모서리
 // 끌기(반대쪽은 제자리, 상한, 하한), 취소와 undo, gizmo 끌기, 미리보기 선.
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -143,6 +144,119 @@ TEST(TerrainNewTool_DragEdgeKeepsOpposite) {
     CHECK(NearlyEqual(now.location.y, -0.5 * NewTestCell));
 }
 
+// 변이나 모서리 하나를 두 칸 밖으로 끌고, 반대쪽 모서리가 제자리인지 본다.
+void CheckGrabbedSide(NewToolScene& scene, int32 x, int32 y) noexcept {
+    const TerrainNewPlacement before = scene.Placement();
+    const Transform frame = TerrainNewPreview::Frame(before);
+    const double cell = 63.0;
+    const double halfX = 0.5 * before.componentCount.x;
+    const double halfY = 0.5 * before.componentCount.y;
+    const auto pixel = [&](double atX, double atY) noexcept {
+        const Optional<Vec2d> found = scene.projection->WorldToPixel(
+            frame.TransformPoint(Vec3d(atX * cell, atY * cell, 0.0)));
+        CHECK(found);
+        return found ? *found : Vec2d();
+    };
+
+    REQUIRE(scene.tool.Press(*scene.projection, pixel(x * (halfX - 0.1), y * (halfY - 0.1))));
+    scene.tool.Drag(*scene.projection, pixel(x * (halfX + 1.9), y * (halfY + 1.9)));
+    scene.tool.Release();
+    const TerrainNewPlacement after = scene.Placement();
+    CHECK(after.componentCount == IntVec2(before.componentCount.x + (x != 0 ? 2 : 0),
+                                          before.componentCount.y + (y != 0 ? 2 : 0)));
+    const Vec3d still = frame.TransformPoint(Vec3d(-x * halfX * cell, -y * halfY * cell, 0.0));
+    const Vec3d now = TerrainNewPreview::Frame(after).TransformPoint(Vec3d(
+        -0.5 * x * after.componentCount.x * cell, -0.5 * y * after.componentCount.y * cell, 0.0));
+    CHECK(math::Abs(still.x - now.x) < 1e-3 && math::Abs(still.y - now.y) < 1e-3);
+    REQUIRE(scene.document.History().Undo());
+}
+
+TEST(TerrainNewTool_DragEverySide) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NewToolScene scene(env);
+    REQUIRE(scene.ready);
+
+    // 곧은 것, 돌린 것, 음수이고 서로 다른 크기를 차례로 본다.
+    const TerrainNewPlacement placements[] = {{.componentCount = NewTestCount,
+                                               .location = Vec3d(),
+                                               .rotation = 0.0,
+                                               .scale = Vec3d(100.0, 100.0, 100.0)},
+                                              {.componentCount = NewTestCount,
+                                               .location = Vec3d(300.0, -200.0, 50.0),
+                                               .rotation = 30.0,
+                                               .scale = Vec3d(100.0, 100.0, 100.0)},
+                                              {.componentCount = NewTestCount,
+                                               .location = Vec3d(),
+                                               .rotation = -120.0,
+                                               .scale = Vec3d(-80.0, 60.0, 100.0)}};
+    for (const TerrainNewPlacement& placement : placements) {
+        REQUIRE(scene.document.SetPlacement(placement));
+        for (int32 y = -1; y <= 1; ++y) {
+            for (int32 x = -1; x <= 1; ++x) {
+                if (x != 0 || y != 0) {
+                    CheckGrabbedSide(scene, x, y);
+                }
+            }
+        }
+    }
+}
+
+TEST(TerrainNewTool_ClickFarAwayKeepsCount) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NewToolScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.document.SetPlacement({.componentCount = IntVec2(8, 8),
+                                         .location = {},
+                                         .rotation = 0.0,
+                                         .scale = Vec3d(100.0, 100.0, 100.0)}));
+    const usize undos = scene.document.History().UndoCount();
+
+    // component 하나가 10픽셀이다. 잡히는 여덟 픽셀이 반 칸보다 넓다.
+    EditorViewportCamera camera;
+    camera.type = editor::EditorViewportType::Top;
+    camera.orthoZoom = NewTestCell / 10.0 * editor::EditorViewportOrthoZoomDivisor;
+    scene.projection = EditorViewportProjection::Make(camera, NewTestPixels);
+    REQUIRE(scene.projection);
+    for (const double at : {3.3, 4.7}) {
+        REQUIRE(scene.tool.Press(*scene.projection, scene.Pixel(at, 0.0)));
+        scene.tool.Drag(*scene.projection, scene.Pixel(at, 0.0));
+        scene.tool.Release();
+        CHECK(scene.Placement().componentCount == IntVec2(8, 8));
+        CHECK(scene.document.History().UndoCount() == undos);
+        // 한 칸만큼 끌면 한 칸 바뀐다.
+        REQUIRE(scene.tool.Press(*scene.projection, scene.Pixel(at, 0.0)));
+        scene.tool.Drag(*scene.projection, scene.Pixel(at + 1.0, 0.0));
+        CHECK(scene.Placement().componentCount == IntVec2(9, 8));
+        scene.tool.Cancel();
+    }
+}
+
+TEST(TerrainNewTool_DragInPerspective) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NewToolScene scene(env);
+    REQUIRE(scene.ready);
+    EditorViewportCamera camera;
+    camera.type = editor::EditorViewportType::Perspective;
+    camera.perspective.location = Vec3d(-30000.0, 0.0, 25000.0);
+    camera.perspective.rotation = Rotator<double>(-40.0, 0.0, 0.0);
+    scene.projection = EditorViewportProjection::Make(camera, NewTestPixels);
+    REQUIRE(scene.projection);
+    CheckGrabbedSide(scene, 1, 0);
+    CheckGrabbedSide(scene, -1, 0);
+    CheckGrabbedSide(scene, 0, 1);
+
+    // 지평선 위로 끌면 앞 값을 지킨다.
+    REQUIRE(scene.tool.Press(*scene.projection, scene.Pixel(1.9, 0.0)));
+    scene.tool.Drag(*scene.projection, scene.Pixel(3.0, 0.0));
+    const IntVec2 count = scene.Placement().componentCount;
+    scene.tool.Drag(*scene.projection, Vec2d(0.5 * NewTestPixels.x, -5000.0));
+    CHECK(scene.Placement().componentCount == count);
+    scene.tool.Cancel();
+}
+
 TEST(TerrainNewTool_DragStopsAtLimit) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -241,6 +355,9 @@ TEST(TerrainNewTool_PreviewLines) {
     REQUIRE(close);
     editor::SceneViewElements near(env.allocator);
     REQUIRE(scene.tool.AppendElements(*close, near));
+    // quad 선만 장면에 가려진다.
+    CHECK(far.Lines(render::RenderDepthGroup::World).IsEmpty());
+    CHECK(!near.Lines(render::RenderDepthGroup::World).IsEmpty());
     const usize nearLines = near.Lines(render::RenderDepthGroup::World).Size() +
                             near.Lines(render::RenderDepthGroup::Foreground).Size();
     CHECK(nearLines > farLines);

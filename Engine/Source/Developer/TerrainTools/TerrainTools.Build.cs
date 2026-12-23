@@ -13,7 +13,8 @@ using Rocks.Build.Rules;
 // one paint layer plane at a time. Stage TN2d1 adds the World side (TerrainTools/World): TerrainWorldEdit fills TerrainEditData from
 // the terrain index of a World and TerrainWorldMerge processes the merge requests (heights, normals, bounds, weights, weightmap
 // allocations, query notification). Stage TN3b adds TerrainCollisionBuild (TerrainTools/Collision): the collision heights, dominant
-// layers, cell materials and material table of a terrain collision component. Later stages add the import formats.
+// layers, cell materials and material table of a terrain collision component. Stage TN6b3 adds the height file formats
+// (TerrainTools/Files): PNG, R16 and RAW, tiled files, and the terrain size that fits a file.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -26,10 +27,11 @@ public sealed class TerrainTools : EngineModuleRules
     // Terrain: the height codec and the size rules the merge follows. ObjectRuntime: the edit entry point (EditObjects) and the
     // borrows of the World edit bundle. World: the World whose terrain index the World edit bundle and merge processing read.
     // AssetRuntime: the type hook table that takes the level tag hooks (TerrainLevelTags — section 3.10.4).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Terrain", "World"];
+    // Localization: the messages of the height files (TerrainFileReport) are Text.
+    protected override string[] PublicDependencies => ["Core", "Localization", "ObjectRuntime", "AssetRuntime", "Terrain", "World"];
 
     // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5).
     // LevelAssetsEditor: the level node tag hook the terrain registers. RenderData: the height block layout of the terrain render values
-    // (Docs/Design/Renderer section 45.2.12).
-    protected override string[] PrivateDependencies => ["AssetDatabase", "LevelAssetsEditor", "RenderData"];
+    // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files.
+    protected override string[] PrivateDependencies => ["AssetDatabase", "LevelAssetsEditor", "RasterCodec", "RenderData"];
 }

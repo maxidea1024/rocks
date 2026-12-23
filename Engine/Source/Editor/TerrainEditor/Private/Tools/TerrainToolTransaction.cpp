@@ -80,11 +80,27 @@ void TerrainToolTransaction::Cancel() noexcept {
         return;
     }
 
+    isCancelling_ = true;
     if (auto cancelled = scope_->Cancel(); !cancelled) {
         Log::Error(LogTerrainEditor, "\"{Title}\" could not be cancelled: {Error}", title_,
                    ErrorCodeName(cancelled.Error()));
     }
 
+    isCancelling_ = false;
+    scope_.Reset();
+    ProcessMerge();
+}
+
+bool TerrainToolTransaction::IsTakenBy(uint64 canceledId) const noexcept {
+    return scope_ != nullptr && !isCancelling_ && scope_->Id() == canceledId;
+}
+
+void TerrainToolTransaction::Abandon() noexcept {
+    if (scope_ == nullptr) {
+        return;
+    }
+
+    scope_->Abandon();
     scope_.Reset();
     ProcessMerge();
 }

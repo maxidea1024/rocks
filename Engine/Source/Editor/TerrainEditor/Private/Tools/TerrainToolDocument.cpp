@@ -26,7 +26,8 @@ constexpr ContextId TerrainToolContext{0x54455252544f4f4c, 1};
 
 constexpr StringView TerrainToolBrushTitle("Change Brush Size");
 constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
-constexpr usize TerrainToolMaxFields = 4;
+constexpr StringView TerrainToolImportTitle("Change Heightmap File");
+constexpr usize TerrainToolMaxFields = 5;
 
 bool IsFiniteVector(const Vec3d& value) noexcept {
     return platform::PlatformMath::IsFinite(value.x) && platform::PlatformMath::IsFinite(value.y) &&
@@ -229,6 +230,43 @@ Result<void> TerrainToolDocument::SetPlacement(const TerrainNewPlacement& placem
                           settings.location = placement.location;
                           settings.rotation = placement.rotation;
                           settings.scale = placement.scale;
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetImport(StringView file, bool flipY,
+                                            const TerrainSizing* sizing) noexcept {
+    if (sizing != nullptr) {
+        if (auto valid = sizing->Validate(); !valid) {
+            return valid;
+        }
+    }
+
+    String path(allocator_);
+    if (auto copied = path.TryAssign(file); !copied) {
+        return copied;
+    }
+
+    const StringView names[] = {"heightmapFile", "flipYAxis", "quadsPerSection",
+                                "sectionsPerComponent", "componentCount"};
+    return Change(names, TerrainToolImportTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&path, flipY, sizing](TerrainToolSettings& settings) noexcept {
+                          const TerrainSizing now = settings.Sizing();
+                          const TerrainSizing& wanted = sizing != nullptr ? *sizing : now;
+                          const bool isChanged =
+                              !(settings.heightmapFile.View() == path.View()) ||
+                              settings.flipYAxis != flipY ||
+                              now.subsectionSizeQuads != wanted.subsectionSizeQuads ||
+                              now.numSubsections != wanted.numSubsections ||
+                              now.componentCountX != wanted.componentCountX ||
+                              now.componentCountY != wanted.componentCountY;
+                          settings.heightmapFile = Move(path);
+                          settings.flipYAxis = flipY;
+                          settings.quadsPerSection = wanted.subsectionSizeQuads;
+                          settings.sectionsPerComponent = wanted.numSubsections;
+                          settings.componentCount =
+                              IntVec2(wanted.componentCountX, wanted.componentCountY);
                           return isChanged;
                       }));
 }

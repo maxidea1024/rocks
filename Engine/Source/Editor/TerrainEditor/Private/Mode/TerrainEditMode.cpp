@@ -14,6 +14,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -34,6 +35,8 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
+#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
+#include <TerrainTools/Files/TerrainImportSizing.h>
 #include <UiFramework/Application/Commands.h>
 #include <World/World.h>
 
@@ -50,7 +53,8 @@ constexpr ui::VectorImageKey TerrainModeIcon = ui::VectorImageKey::FromPath("Ter
 TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService& service,
                                  editor::EditorModeManager& modes,
                                  UniquePtr<TerrainEditPrompter> prompter) noexcept
-    : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)) {
+    : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
+      reader_(platform::PhysicalFileSystem()) {
 }
 
 TerrainEditMode::~TerrainEditMode() {
@@ -141,6 +145,9 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         kind_ = TerrainToolKind::Select;
     }
 
+    // 지형 말고 고른 것은 놓는다(UE FEdModeLandscape::Enter). 그대로 두면 이 모드에서 고를 수 없는
+    // Actor가 Delete로 지워진다.
+    SelectOnly(SelectedTerrainActor());
     isSelectionStale_ = true;
     RefreshTarget();
     ChangeTool(kind_);
@@ -173,6 +180,8 @@ void TerrainEditMode::Exit() noexcept {
         (void)preferences_->Save(*values);
     }
 
+    // UE FEdModeLandscape::Exit와 같다. 지형의 이동 gizmo가 갑자기 나타나지 않는다.
+    SelectOnly({});
     Stop();
 }
 
@@ -212,8 +221,9 @@ void TerrainEditMode::Stop() noexcept {
     preferences_.Reset();
 
     press_ = Press::None;
-    hover_ = {};
-    hoverPixel_ = {};
+    ForgetHover();
+    reader_.Clear();
+    isChoosingImport_ = false;
     known_.Clear();
     brushKeys_.Clear();
     brushComponents_.Clear();
@@ -389,16 +399,25 @@ Guid TerrainEditMode::TerrainGuidOf(ObjectHandle actor) const noexcept {
     return guid ? guid.Value() : Guid{};
 }
 
-Guid TerrainEditMode::SelectedTerrain() const noexcept {
+ObjectHandle TerrainEditMode::SelectedTerrainActor() const noexcept {
     const Span<const ObjectHandle> selected = levelDocument_->Selection().Elements();
     for (usize index = selected.Size(); index > 0; --index) {
-        const Guid guid = TerrainGuidOf(selected[index - 1]);
-        if (!(guid == Guid{})) {
-            return guid;
+        if (!(TerrainGuidOf(selected[index - 1]) == Guid{})) {
+            return selected[index - 1];
         }
     }
 
-    return Guid{};
+    return {};
+}
+
+void TerrainEditMode::SelectOnly(ObjectHandle actor) noexcept {
+    const Span<const ObjectHandle> wanted(&actor, actor.IsNull() ? 0 : 1);
+    if (auto changed = levelDocument_->Selection().Apply(
+            {.mode = editor::SelectionMode::Replace, .handles = wanted});
+        !changed) {
+        Log::Warning(LogTerrainEditor, "The terrain mode could not change the selection: {Error}",
+                     ErrorCodeName(changed.Error()));
+    }
 }
 
 Guid TerrainEditMode::TakeNewTerrain() noexcept {
@@ -442,7 +461,7 @@ void TerrainEditMode::RefreshTarget() noexcept {
     }
 
     if (isPicking || target_->Info() == nullptr) {
-        const Guid picked = SelectedTerrain();
+        const Guid picked = TerrainGuidOf(SelectedTerrainActor());
         if (subsystem != nullptr && subsystem->FindInfo(picked) != nullptr) {
             target_->SetTerrain(picked);
         } else if (target_->Info() == nullptr) {
@@ -457,9 +476,104 @@ void TerrainEditMode::RefreshTarget() noexcept {
     }
 }
 
+// --- 가져오기
+
+void TerrainEditMode::StartReading(StringView path, bool flipY) noexcept {
+    if (path.IsEmpty()) {
+        reader_.Clear();
+        return;
+    }
+
+    if (auto started = reader_.Start(path, flipY, service_.FileFormats().FindHeight(path));
+        !started) {
+        Log::Error(LogTerrainEditor, "Reading the heightmap file {File} could not start: {Error}",
+                   path, ErrorCodeName(started.Error()));
+    }
+}
+
+void TerrainEditMode::ChooseImportFile(StringView path, bool flipY) noexcept {
+    StartReading(path, flipY);
+    isChoosingImport_ = reader_.IsReading();
+    if (!isChoosingImport_) {
+        // 비웠거나 시작하지 못했다. 실패는 문서가 로그로 남긴다.
+        (void)document_->SetImport(path, flipY, nullptr);
+    }
+
+    modes_.RequestUpdate();
+}
+
+void TerrainEditMode::UpdateImport() noexcept {
+    if (!reader_.Update()) {
+        return;
+    }
+
+    const TerrainHeightReading* reading = reader_.Reading();
+    const bool isChoosing = isChoosingImport_;
+    isChoosingImport_ = false;
+    if (!isChoosing || reading == nullptr) {
+        return;
+    }
+
+    Optional<TerrainSizing> sizing;
+    if (!reading->report.IsError()) {
+        if (auto borrow = document_->Read()) {
+            if (auto settings = borrow.Value().Get()) {
+                sizing = TerrainImportSizing::Choose(reading->size, settings.Value()->Sizing());
+            }
+        }
+    }
+
+    // 실패는 문서가 로그로 남긴다.
+    (void)document_->SetImport(reading->path.View(), reading->flipY, sizing ? &*sizing : nullptr);
+}
+
+void TerrainEditMode::RefreshImport() noexcept {
+    if (isChoosingImport_) {
+        return;
+    }
+
+    String path(allocator_);
+    bool flipY = false;
+    {
+        auto borrow = document_->Read();
+        if (!borrow) {
+            return;
+        }
+
+        auto settings = borrow.Value().Get();
+        if (!settings) {
+            return;
+        }
+
+        const StringView file = settings.Value()->heightmapFile.View();
+        flipY = settings.Value()->flipYAxis;
+        if (file.IsEmpty()) {
+            reader_.Clear();
+            return;
+        }
+
+        if (reader_.IsFor(file, flipY)) {
+            return;
+        }
+
+        if (auto copied = path.TryAssign(file); !copied) {
+            Log::Error(LogTerrainEditor, "The heightmap file could not be read again: {Error}",
+                       ErrorCodeName(copied.Error()));
+            return;
+        }
+    }
+
+    StartReading(path.View(), flipY);
+}
+
 // --- 알림
 
 void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    if (event.kind == editor::TransactionEventKind::Canceled) {
+        // Tryout이 시작하면서 끌던 편집을 취소했을 수 있다. 다음 Tick이 누름을 끝낸다.
+        stroke_->OnTransactionCanceled(event.id);
+    }
+
     switch (event.kind) {
     case editor::TransactionEventKind::Finalized:
     case editor::TransactionEventKind::Canceled:

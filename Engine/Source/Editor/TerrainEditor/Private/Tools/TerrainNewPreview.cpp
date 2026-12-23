@@ -34,17 +34,18 @@ public:
         : frame_(frame), elements_(elements) {
     }
 
-    // isAlongX면 x축과 나란한 선이다. across는 다른 축의 자리다.
-    void Add(bool isAlongX, double across, double from, double to, uint32 color) noexcept {
+    // isAlongX면 x축과 나란한 선이다. across는 다른 축의 자리다. quad 선은 장면에 가려지고 나머지는
+    // 위에 그린다(UE LandscapeEdModeComponentTools.cpp의 SDPG_World와 SDPG_Foreground).
+    void Add(bool isAlongX, double across, double from, double to, uint32 color,
+             render::RenderDepthGroup group = render::RenderDepthGroup::Foreground) noexcept {
         if (!status_ || !(from < to)) {
             return;
         }
 
         const Vec3d start = isAlongX ? Vec3d(from, across, 0.0) : Vec3d(across, from, 0.0);
         const Vec3d end = isAlongX ? Vec3d(to, across, 0.0) : Vec3d(across, to, 0.0);
-        status_ =
-            elements_.AddLine(render::RenderDepthGroup::Foreground,
-                              {frame_.TransformPoint(start), frame_.TransformPoint(end), color});
+        status_ = elements_.AddLine(
+            group, {frame_.TransformPoint(start), frame_.TransformPoint(end), color});
     }
 
     Result<void> TakeStatus() noexcept {
@@ -126,7 +127,8 @@ void AddQuadLines(NewPreviewLines& lines, bool isAlongX, double halfAlong, doubl
         const double offset = (across - centerAcross) / radiusAcross;
         const double chord = radiusAlong * math::Sqrt(math::Max(0.0, 1.0 - offset * offset));
         lines.Add(isAlongX, across, math::Max(-halfAlong, centerAlong - chord),
-                  math::Min(halfAlong, centerAlong + chord), NewPreviewQuadColor);
+                  math::Min(halfAlong, centerAlong + chord), NewPreviewQuadColor,
+                  render::RenderDepthGroup::World);
     }
 }
 

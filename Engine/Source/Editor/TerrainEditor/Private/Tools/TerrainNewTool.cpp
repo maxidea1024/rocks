@@ -153,6 +153,9 @@ bool TerrainNewTool::Press(const editor::EditorViewportProjection& projection,
     }
 
     grab_ = grab;
+    const IntVec2 count = start_.placement.componentCount;
+    const Optional<Vec2d> at = HitPlane(start_, projection, pixel);
+    grabOffset_ = at ? *at - Vec2d(0.5 * grab.x * count.x, 0.5 * grab.y * count.y) : Vec2d();
     return true;
 }
 
@@ -171,8 +174,9 @@ void TerrainNewTool::Drag(const editor::EditorViewportProjection& projection,
     const IntVec2 count = start_.placement.componentCount;
     const int32 most = TerrainSizing::MaxComponentCount(start_.componentQuads);
     TerrainNewPlacement placement = start_.placement;
-    placement.componentCount = IntVec2(DraggedCount(grab_.x, at->x, count.x, most),
-                                       DraggedCount(grab_.y, at->y, count.y, most));
+    const Vec2d edge = *at - grabOffset_;
+    placement.componentCount = IntVec2(DraggedCount(grab_.x, edge.x, count.x, most),
+                                       DraggedCount(grab_.y, edge.y, count.y, most));
     const double half = 0.5 * start_.componentQuads;
     placement.location =
         TerrainNewPreview::Frame(start_.placement)

@@ -15,6 +15,7 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
+#include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainNewPlacement.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 
@@ -75,6 +76,10 @@ public:
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).
     Result<void> SetPlacement(const TerrainNewPlacement& placement) noexcept;
+    // 가져올 높이 파일과 그에 맞는 새 지형 크기를 한 번에 바꾼다(undo 하나). sizing이 null이면
+    // 크기는 그대로다. 같으면 기록이 없다. 오류: 허용 범위 밖 sizing은 InvalidArgument, 편집 명령의
+    // 거부와 실패(Warning), 할당 실패 OutOfMemory.
+    Result<void> SetImport(StringView file, bool flipY, const TerrainSizing* sizing) noexcept;
 
 private:
     class SettingsDocument;

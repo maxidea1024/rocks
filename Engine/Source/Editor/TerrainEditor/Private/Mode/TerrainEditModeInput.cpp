@@ -52,8 +52,7 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
                         !pointer.modifiers.alt && AcceptsControl(pointer.modifiers.control);
     if (!projection || !isTool) {
         // 카메라를 끄는 동안 붓은 낡은 자리에 남는다.
-        hoverPixel_ = {};
-        hover_ = {};
+        ForgetHover();
         ClearBrush();
         view.RequestRedraw();
         return false;
@@ -90,6 +89,7 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     }
 
     hoverPixel_ = pointer.pixel;
+    hoverView_ = &view;
     hover_ = ray;
     RefreshBrush();
     view.RequestRedraw();
@@ -104,6 +104,7 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
     }
 
     hoverPixel_ = pointer.pixel;
+    hoverView_ = &view;
     hover_ = projection->PixelToRay(pointer.pixel);
     if (press_ != Press::None && press_ != Press::Blocked && Block() != TerrainEditBlock::None) {
         FinishPress();
@@ -133,6 +134,13 @@ void TerrainEditMode::OnRelease(editor::EditorViewportView& view,
 
     FinishPress();
     press_ = Press::None;
+    // viewport 밖에서 놓으면 떠났다는 hover가 따로 오지 않는다.
+    const Vec2d size(view.PixelSize().x, view.PixelSize().y);
+    const Vec2d& pixel = pointer.pixel;
+    if (pixel.x < 0.0 || pixel.y < 0.0 || pixel.x >= size.x || pixel.y >= size.y) {
+        ForgetHover();
+    }
+
     RefreshHover(view);
     RefreshBrush();
     view.RequestRedraw();
@@ -189,12 +197,19 @@ void TerrainEditMode::OnHover(editor::EditorViewportView& view,
                               const Optional<editor::EditorViewportPointer>& pointer) noexcept {
     const bool wasShown = !brushKeys_.IsEmpty();
     hoverPixel_ = pointer ? Optional<Vec2d>(pointer->pixel) : Optional<Vec2d>();
+    hoverView_ = &view;
     RefreshStale();
     RefreshHover(view);
     RefreshBrush();
     if (wasShown || !brushKeys_.IsEmpty()) {
         view.RequestRedraw();
     }
+}
+
+void TerrainEditMode::ForgetHover() noexcept {
+    hoverPixel_ = {};
+    hover_ = {};
+    hoverView_ = nullptr;
 }
 
 void TerrainEditMode::RefreshHover(const editor::EditorViewportView& view) noexcept {
@@ -275,9 +290,14 @@ void TerrainEditMode::RefreshStale() noexcept {
 
     isStale_ = false;
     RefreshTarget();
+    RefreshImport();
 }
 
 bool TerrainEditMode::NeedsTick() const noexcept {
+    if (reader_.IsReading()) {
+        return true;
+    }
+
     if (press_ == Press::Stroke) {
         return stroke_->HasPending();
     }
@@ -295,8 +315,17 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
         }
     }
 
+    // 테두리를 끄는 동안은 도구 문서의 undo가 열려 있다. 받는 일은 놓은 뒤로 미룬다.
+    if (press_ != Press::Border) {
+        UpdateImport();
+    }
+
     RefreshStale();
-    RefreshHover(view);
+    // 포인터는 다른 viewport에 있을 수 있다. 그때 ray는 그 viewport가 그릴 때 맞춘다.
+    if (hoverView_ == &view) {
+        RefreshHover(view);
+    }
+
     RefreshBrush();
     view.RequestRedraw();
 }
@@ -314,7 +343,7 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
 
     // 누르지 않고 카메라가 움직였으면(휠, 보기 맞춤) 붓이 앞 자리에 남아 있다. 다음 Tick이 다시
     // 찾는다.
-    if (hoverPixel_ && hover_ && press_ == Press::None) {
+    if (hoverView_ == &view && hoverPixel_ && hover_ && press_ == Press::None) {
         const Ray<double> ray = projection->PixelToRay(*hoverPixel_);
         if (!(ray.origin == hover_->origin) || !(ray.direction == hover_->direction)) {
             hover_ = ray;

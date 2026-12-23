@@ -48,7 +48,7 @@ bool TerrainToolStroke::Begin(TerrainTool& tool, const TerrainToolHit& hit,
     Result<void> applied = AddSegment(hit.position, hit.position);
     if (applied) {
         last_ = hit.position;
-        applied = tool_->Apply(target_, *transaction_, keys_.View());
+        applied = ApplyKeys();
     }
 
     if (!applied) {
@@ -78,20 +78,9 @@ Result<void> TerrainToolStroke::AddSegment(const Vec2d& from, const Vec2d& to) n
     return keys_.TryAppend(segment_.View());
 }
 
-Result<void> TerrainToolStroke::GatherKeys() noexcept {
-    keys_.Clear();
-    for (const Ray<double>& ray : rays_) {
-        const Optional<TerrainToolHit> hit = tool_->Locate(target_, ray);
-        if (!hit) {
-            last_.Reset();
-            continue;
-        }
-
-        if (auto added = AddSegment(last_ ? *last_ : hit->position, hit->position); !added) {
-            return added;
-        }
-
-        last_ = hit->position;
+Result<void> TerrainToolStroke::ApplyKeys() noexcept {
+    if (keys_.IsEmpty()) {
+        return Result<void>::Success();
     }
 
     // 선분마다 겹치는 칸을 뺀다(먼저 지나간 자리를 남긴다).
@@ -114,25 +103,59 @@ Result<void> TerrainToolStroke::GatherKeys() noexcept {
         keys_[kept++] = keys_[index];
     }
 
-    return keys_.TryResize(kept);
+    (void)keys_.TryResize(kept); // 줄이기는 실패하지 않는다
+    auto applied = tool_->Apply(target_, *transaction_, keys_.View());
+    keys_.Clear();
+    return applied;
 }
 
 Result<void> TerrainToolStroke::ApplyPending() noexcept {
-    if (rays_.IsEmpty()) {
-        return Result<void>::Success();
+    keys_.Clear();
+    for (const Ray<double>& ray : rays_) {
+        Optional<TerrainToolHit> hit = tool_->Locate(target_, ray);
+        if (!hit && !keys_.IsEmpty()) {
+            // 앞 자리를 적용해야 닿는 칸일 수 있다(Add에서 지형 끝을 한 프레임에 두 칸 넘게 지난
+            // 때). 결과가 프레임을 나누는 방식에 달리지 않게 먼저 적용하고 다시 찾는다.
+            if (auto applied = ApplyKeys(); !applied) {
+                return applied;
+            }
+
+            hit = tool_->Locate(target_, ray);
+        }
+
+        if (!hit) {
+            last_.Reset();
+            continue;
+        }
+
+        if (auto added = AddSegment(last_ ? *last_ : hit->position, hit->position); !added) {
+            return added;
+        }
+
+        last_ = hit->position;
     }
 
-    auto gathered = GatherKeys();
     rays_.Clear();
-    if (!gathered || keys_.IsEmpty()) {
-        return gathered;
+    return ApplyKeys();
+}
+
+void TerrainToolStroke::OnTransactionCanceled(uint64 id) noexcept {
+    isAbandoned_ = isAbandoned_ || (IsActive() && transaction_->IsTakenBy(id));
+}
+
+bool TerrainToolStroke::FinishAbandoned() noexcept {
+    if (!isAbandoned_) {
+        return false;
     }
 
-    return tool_->Apply(target_, *transaction_, keys_.View());
+    tool_->Cancel(target_);
+    transaction_->Abandon();
+    Clear();
+    return true;
 }
 
 void TerrainToolStroke::Apply() noexcept {
-    if (!IsActive()) {
+    if (!IsActive() || FinishAbandoned()) {
         return;
     }
 
@@ -142,7 +165,7 @@ void TerrainToolStroke::Apply() noexcept {
 }
 
 void TerrainToolStroke::End() noexcept {
-    if (!IsActive()) {
+    if (!IsActive() || FinishAbandoned()) {
         return;
     }
 
@@ -161,7 +184,7 @@ void TerrainToolStroke::End() noexcept {
 }
 
 void TerrainToolStroke::Cancel() noexcept {
-    if (!IsActive()) {
+    if (!IsActive() || FinishAbandoned()) {
         return;
     }
 
@@ -184,6 +207,7 @@ void TerrainToolStroke::Clear() noexcept {
     tool_ = nullptr;
     rays_.Clear();
     last_.Reset();
+    isAbandoned_ = false;
 }
 
 } // namespace rocks

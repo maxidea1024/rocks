@@ -1,0 +1,80 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringView.h>
+#include <TerrainTools/Files/TerrainFileReport.h>
+#include <TerrainTools/Files/TerrainFileSize.h>
+#include <TerrainTools/Files/TerrainFileTile.h>
+#include <TerrainTools/Files/TerrainHeightFileFormat.h>
+
+namespace rocks {
+
+namespace platform {
+
+class FileSystem;
+
+} // namespace platform
+
+// 가져올 높이 파일이다(Docs/Design/Terrain 7.9.5절 — UE FLandscapeImportHelper). 파일 하나나
+// 타일들을 열어 크기를 알아내고, 고른 크기로 읽어 하나로 붙인다.
+//
+// 사용 예:
+//   TerrainHeightFile file;
+//   TerrainFileReport report = file.Open(files, path, formats.FindHeight(path), false);
+//   Array<uint16> heights(allocator);
+//   if (!report.IsError()) {
+//       report.Merge(file.Read(files, 0, heights));   // file.Sizes()[0] 크기
+//   }
+//
+// 스레드: 한 번에 한 스레드가 쓴다. 작업 스레드에서 열고 읽어도 된다.
+class ROCKS_TERRAINTOOLS_API TerrainHeightFile final {
+public:
+    TerrainHeightFile() noexcept;
+
+    // path의 타일을 찾고 크기를 읽는다. format이 null이면 모르는 형식 Error다. flipY는 타일의 세로
+    // 순서를 뒤집는다(파일 하나면 뜻이 없다). 타일마다 크기 목록이 같아야 하고, 붙인 크기가
+    // TerrainFileSize의 상한을 넘으면 Error다. Error면 Sizes()는 비어 있다.
+    TerrainFileReport Open(platform::FileSystem& files, StringView path,
+                           SharedPtr<const TerrainHeightFileFormat> format, bool flipY) noexcept;
+
+    // 붙인 전체의 크기 후보다.
+    Span<const TerrainFileSize> Sizes() const noexcept {
+        return sizes_.View();
+    }
+
+    bool IsTiled() const noexcept {
+        return tileCount_.x * tileCount_.y > 1;
+    }
+
+    // Sizes()[index] 크기로 읽어 heights에 담는다(행 우선). index는 Sizes().Size()보다
+    // 작다(계약). Error면 heights는 비어 있다.
+    TerrainFileReport Read(platform::FileSystem& files, usize index,
+                           Array<uint16>& heights) const noexcept;
+
+    // 연 뒤에 파일이 바뀌었거나 사라졌는지다(타일마다 크기와 고친 시각을 본다). 읽은 값을 오래 쥐는
+    // 쪽이 쓰기 직전에 부른다.
+    bool HasChanged(platform::FileSystem& files) const noexcept;
+
+private:
+    // 파일 하나를 연 때의 모습이다.
+    struct Stamp {
+        uint64 bytes = 0;
+        int64 modifiedTicks = 0;
+    };
+
+    TerrainFileReport ReadStamps(platform::FileSystem& files) noexcept;
+    TerrainFileReport ReadSizes(platform::FileSystem& files, StringView path) noexcept;
+
+    SharedPtr<const TerrainHeightFileFormat> format_;
+    Array<TerrainFileTile> tiles_;
+    // tiles_와 차례가 같다.
+    Array<Stamp> stamps_;
+    IntVec2 tileCount_;
+    // 타일 하나의 크기 후보다. sizes_와 차례가 같다.
+    Array<TerrainFileSize> tileSizes_;
+    Array<TerrainFileSize> sizes_;
+};
+
+} // namespace rocks

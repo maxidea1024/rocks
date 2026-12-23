@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Types.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -60,6 +61,12 @@ public:
     // 이 누름이 바꾼 것을 모두 되돌린다. 열지 않았으면 아무 일도 없다.
     void Cancel() noexcept;
 
+    // 다른 쪽이 취소한 id가 이 누름의 Transaction인지다(Canceled 알림에서 묻는다). 스스로 취소하는
+    // 동안은 거짓이다.
+    bool IsTakenBy(uint64 canceledId) const noexcept;
+    // 다른 쪽이 이미 취소한 Transaction을 놓는다(값은 되돌아가 있다).
+    void Abandon() noexcept;
+
 private:
     // 남은 병합 예약을 처리한다(실패는 병합 처리기가 알리고 예약이 남는다).
     void ProcessMerge() noexcept;
@@ -67,6 +74,7 @@ private:
     TerrainToolTarget& target_;
     StringView title_;
     UniquePtr<editor::TransactionScope> scope_;
+    bool isCancelling_ = false;
 };
 
 } // namespace rocks
