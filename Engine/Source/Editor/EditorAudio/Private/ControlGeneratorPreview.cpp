@@ -53,8 +53,10 @@ Result<void> ControlGeneratorPreview::Initialize(const SharedPtr<ui::TextShaper>
     }
 
     ui::XYChart& chart = *made.Value();
-    if (auto ready = chart.Initialize(
-            {.xKind = ui::ChartAxisKind::Time, .title = Text(TitleText), .showLegend = false});
+    if (auto ready = chart.Initialize({.xKind = ui::ChartAxisKind::Time,
+                                       .title = Text(TitleText),
+                                       .showLegend = false,
+                                       .roundTimeTicks = true});
         !ready) {
         return ready;
     }

@@ -8,6 +8,7 @@
 #include "../Private/Analyzers/SoundVectorscopeView.h"
 #include "SoundGraphLiveTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Controls/Button.h>

@@ -48,7 +48,8 @@ void SoundGraphLiveUpdater::Stop() noexcept {
 }
 
 void SoundGraphLiveUpdater::OnModelChanged(const nodegraph::GraphChangeBatch&, bool) noexcept {
-    pending_ = true;
+    // 재생 중이 아니면 반영할 곳이 없다. 다음 재생이 지금 문서를 쓴다.
+    pending_ = args_.player->IsPlaying(args_.asset);
 }
 
 void SoundGraphLiveUpdater::OnModelClosed() noexcept {

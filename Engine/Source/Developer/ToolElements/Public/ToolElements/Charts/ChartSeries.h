@@ -35,7 +35,7 @@ public:
     ChartSeriesKind kind = ChartSeriesKind::Line;
     LinearColor color{1, 1, 1, 1};
     // 선 두께(로컬 단위)·안티에일리어싱(기본은 UE 그래프처럼 비AA 1 px)·점선(색만으로 구분하지
-    // 않게)이다.
+    // 않게)이다. 안티에일리어싱한 Line은 점을 화소로 옮기거나 줄이지 않는다(PlaceLine).
     float thickness = 1.0f;
     bool antialias = false;
     float dashLength = 0.0f;

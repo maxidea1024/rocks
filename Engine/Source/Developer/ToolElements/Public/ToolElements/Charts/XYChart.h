@@ -30,6 +30,8 @@ inline constexpr double XYChartKeyPanFraction = 0.05;
 inline constexpr double XYChartKeyZoom = 1.25;
 // y 축 눈금 최소 간격 배율이다(세로 글자 줄은 가로 글자보다 짧아 x 축 간격의 3/4).
 inline constexpr float XYChartYTickSpacingScale = 0.75f;
+// 좋은 수 시간 눈금의 최소 간격(px)이다. "500 ms" 같은 글자가 겹치지 않는다.
+inline constexpr float XYChartTimeTickSpacing = 60;
 // 자료가 없을 때 그림 영역 가운데 글자다. 창 언어를 따른다.
 inline constexpr TextLiteral XYChartNoDataText = Loc("ToolElements.XYChart.NoData", "No Data");
 
@@ -60,6 +62,10 @@ public:
         // 범례를 보일지다. 시리즈가 하나뿐인 작은 차트는 끈다. 이름은 판독 줄과 요약에 그대로
         // 나온다.
         bool showLegend = true;
+        // 시간 축의 큰 눈금을 좋은 수(1·2·5 × 10ⁿ초)에 둔다. 처음부터 끝까지 한 번에 보는 짧은
+        // 곡선에 쓴다. 끄면 UE 눈금자처럼 100 px마다다(값은 "358 ms"처럼 고르지 않다). 값 축은 늘
+        // 좋은 수다.
+        bool roundTimeTicks = false;
     };
 
     XYChart(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -170,6 +176,7 @@ private:
     Optional<double> fixedYMin_{};
     Optional<double> fixedYMax_{};
     bool showLegend_ = true;
+    bool roundTimeTicks_ = false;
     // y 축이 고정 범위나 자동 범위를 따라가는지다. 사용자가 세로로 옮기거나 확대하면 멈춘다.
     bool followY_ = true;
     bool fitted_ = false;

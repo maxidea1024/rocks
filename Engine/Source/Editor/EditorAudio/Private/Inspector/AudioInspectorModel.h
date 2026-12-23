@@ -3,6 +3,7 @@
 #include "AudioInspectorColumn.h"
 #include "AudioInspectorNames.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
@@ -72,7 +73,7 @@ struct AudioInspectorEvent {
 
 // 상태로 거르는 bit다(PlaybackActivity의 값 자리와 끝남).
 inline constexpr uint32 AudioInspectorEndedState = 1u << 8;
-inline constexpr uint32 AudioInspectorAllStates = 0xFFFFFFFFu;
+inline constexpr uint32 AudioInspectorAllStates = NumericLimits<uint32>::Max();
 
 constexpr uint32 AudioInspectorStateBit(PlaybackActivity activity) noexcept {
     return 1u << static_cast<uint32>(activity);

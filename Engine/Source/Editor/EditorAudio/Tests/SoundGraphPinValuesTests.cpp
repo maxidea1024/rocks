@@ -3,6 +3,7 @@
 #include "../Private/SoundGraphPinValues.h"
 #include "SoundGraphLiveTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>

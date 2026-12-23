@@ -587,7 +587,8 @@ TEST(EngineAudio_SoundGraphReplaceProgress) {
 
     REQUIRE(fixture.audio->ReplaceGraph(handle, halved, FadeSeconds));
     REQUIRE(fixture.audio->Stop(handle, 0));
-    REQUIRE(fixture.RunUntilIdle());
+    // 끝났다는 이벤트는 제어 쪽이 놓은 다음 프레임에 온다.
+    REQUIRE(fixture.RunUntilIdle() && fixture.Frames(1));
     CHECK(!fixture.audio->IsReplacingGraph(handle));
 }
 

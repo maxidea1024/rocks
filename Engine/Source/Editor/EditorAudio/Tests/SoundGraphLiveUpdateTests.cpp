@@ -1,5 +1,6 @@
 #include "SoundGraphLiveTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorAudio/SoundGraphEditorIds.h>
@@ -16,6 +17,13 @@ namespace sound_graph_live_update_tests_file {
 
 using namespace rocks;
 using namespace rocks::sound_graph_editor_test;
+
+namespace {
+
+constexpr StringView BrokenPath = "/Game/Sounds/Broken";
+constexpr uint64 BrokenId = 3698;
+
+} // namespace
 
 // 값을 바꾸고 되돌리면 재생이 이어진 채 소리만 바뀐다. 노드 이동은 교체가 아니다.
 TEST(EditorAudio_SoundGraphLiveValue) {
@@ -97,7 +105,7 @@ TEST(EditorAudio_SoundGraphLiveErrors) {
     REQUIRE(model.CommitInteraction(&scene).IsSuccess());
     scene.Frames(SettleFrames);
     CHECK(scene.Replacements() == 0 && scene.Player().Handle() == handle);
-    CHECK(!scene.registration.NeedsFrames());
+    CHECK(!scene.window->LiveUpdater().IsPending() && !scene.window->Checker().NeedsUpdate());
 
     // 잘못 만든 노드를 지우면 오류 중에 바꾼 이득까지 반영한다.
     nodegraph::GraphCommandList remove(scene.allocator);
@@ -154,7 +162,18 @@ TEST(EditorAudio_SoundGraphLiveRejected) {
 TEST(EditorAudio_SoundGraphLivePins) {
     LiveScene scene("sound-graph-live-pins", "sound-graph-live-pins-engine");
     REQUIRE(scene.ready && scene.Register() && scene.OpenRampGraph());
+    // 창이 거는 감시가 시험의 감시를 바꾸지 않게 한다.
+    scene.window->PinValues().Stop();
     SoundScene& sounds = scene.preview.sounds;
+    // 원본 소리가 없어 준비하지 못하는 clip이다. 색인에 있으므로 자동 검사는 지나간다.
+    REQUIRE(sounds.Make<SoundClip>(BrokenPath, BrokenId,
+                                   [](ObjectRegistry&, ObjectHandle, SoundClip& clip) noexcept {
+                                       clip.source.format = SoundSourceStorage::Int16;
+                                       clip.channelCount = 1;
+                                       clip.sampleRate = audio::DefaultMixSampleRate;
+                                       clip.frameCount = RampFrames;
+                                       return true;
+                                   }));
     editor::SoundPreviewPlayer& player = scene.Player();
     const editor::SoundPreviewPin pins[] = {{PlayerNode, sounds.Intern("Out 0")},
                                             {GainNode, sounds.Intern("Out")},
@@ -184,8 +203,8 @@ TEST(EditorAudio_SoundGraphLivePins) {
     const double after = read(0).number;
     CHECK(after > source && math::Abs(read(1).number - after * 0.5) < after * 0.01);
 
-    // 준비에 실패한 편집 뒤에도 도는 그래프의 값이 이어진다.
-    REQUIRE(scene.SetClip(MissingId));
+    // 준비에 실패한 편집 뒤에도 도는 그래프의 값이 이어진다. 알림은 한 번이다.
+    REQUIRE(scene.SetClip(BrokenId));
     scene.Frames(SettleFrames);
     player.WatchPins(scene.asset, pins);
     CHECK(scene.list->Count() == 1);
@@ -237,6 +256,8 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
                                         return sounds.Fill(graph.document, fill);
                                     }));
     REQUIRE(scene.OpenWindow(scene.asset, ObjectTypeIdOf<SoundGraph>()) && scene.Play());
+    // 창이 거는 감시가 시험의 감시를 바꾸지 않게 한다.
+    scene.window->PinValues().Stop();
     editor::SoundPreviewPlayer& player = scene.Player();
     const editor::SoundPreviewPin pins[] = {
         {Guid{SoundNodeHigh, 5}, sounds.Intern("Value")},

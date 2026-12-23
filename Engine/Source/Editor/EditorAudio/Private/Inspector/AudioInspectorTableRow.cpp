@@ -46,6 +46,12 @@ Result<void> AudioInspectorTableRow::Initialize(IconHandler&& onIcon) noexcept {
         return reserved;
     }
 
+    // 좁은 칸에서 잘린 값이 온전한 값으로 읽히지 않게 한다.
+    auto marker = ui::MakeEllipsisMarker(allocator_, shaper_, ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
     for (usize column = 0; column < count; ++column) {
         auto label = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
         if (!label) {
@@ -55,6 +61,8 @@ Result<void> AudioInspectorTableRow::Initialize(IconHandler&& onIcon) noexcept {
         // 누르기는 행이 받는다.
         label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
         label.Value()->SetClipToBounds(true);
+        label.Value()->SetEllipsisMarker(marker.Value());
+        label.Value()->SetOverflow(ui::TextOverflow::End);
         label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
         if (auto added = TryAddChild(label.Value()); !added) {
             return added;

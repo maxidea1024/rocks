@@ -69,10 +69,10 @@ constexpr uint32 SelfCheckClipFrames = 1024;
 // 재생 화면에 쓰는 발진기와 그 주파수(Hz), 출력 앞 이득(-40 dB)이다. 검사가 장치로 소리를 내지
 // 않게 들리지 않는 높이로 하고, 스피커가 크게 움직이지 않게 줄인다.
 constexpr StringView SelfCheckToneNode = "Sine (Wavetable)";
-constexpr StringView SelfCheckOutputType = "Sound.Output.Stereo";
+// 새 그래프의 기본 출력이다.
+constexpr StringView SelfCheckOutputType = "Sound.Output.Mono";
 constexpr double SelfCheckToneFrequency = 5.0;
 constexpr double SelfCheckToneGain = 0.01;
-constexpr uint32 SelfCheckToneChannels = 2;
 constexpr StringView SelfCheckPlayingCapture = "SoundGraphPlayingWindow.ppm";
 constexpr StringView SelfCheckAnalyzersCapture = "SoundGraphAnalyzersWindow.ppm";
 constexpr StringView SelfCheckMoreAnalyzersCapture = "SoundGraphMoreAnalyzersWindow.ppm";
@@ -611,12 +611,9 @@ bool SoundGraphEditorWindow::AddSelfCheckTone(nodegraph::GraphEdge& wire) noexce
         }
 
         wire = first.Value();
-        for (uint32 channel = 0; channel < SelfCheckToneChannels; ++channel) {
-            auto joined =
-                join(gain, "Out", output, soundgraph::SoundOutputChannelPinNames[channel]);
-            if (!joined) {
-                return Result<void>::Failure(joined.Error());
-            }
+        if (auto joined = join(gain, "Out", output, soundgraph::SoundOutputChannelPinNames[0]);
+            !joined) {
+            return Result<void>::Failure(joined.Error());
         }
 
         if (auto set = setFloat(tone, "Frequency", SelfCheckToneFrequency); !set) {
@@ -626,7 +623,7 @@ bool SoundGraphEditorWindow::AddSelfCheckTone(nodegraph::GraphEdge& wire) noexce
         return setFloat(gain, "Gain", SelfCheckToneGain);
     };
     return EditSoundGraph(EditTarget(), allocator_, "connect the self check tone",
-                          Text::FromValue("Connect Self Check Tone"),
+                          Text(Invariant("Connect Self Check Tone")),
                           SoundGraphEditBuilder::CreateLambda(connect));
 }
 
@@ -642,14 +639,18 @@ bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& 
         return Expect(false, "a sine is connected to the output for playback");
     }
 
-    // 노드를 펴고 다 보이게 해야 연결선이 그려진다.
-    const SharedPtr<ui::CommandList> graph = ElementCommands();
-    const bool arranged = graph && graph->Execute(GraphAutoArrangeCommand);
+    // 노드를 펴고 다 보이게 해야 연결선이 그려진다. 정렬은 고른 노드만 옮기고 잰 크기를 쓰므로,
+    // 선택을 풀고 새 노드를 먼저 배치한다.
     canvas_->ClearSelection();
+    const SharedPtr<ui::CommandList> graph = ElementCommands();
     const ui::CommandList& commands = *commands_;
-    bool passed = Expect(arranged && context.drawFrames.Execute() && canvas_->FitAll() &&
-                             commands.Execute(SoundGraphEditorPlayCommand),
-                         "the connected sound graph plays");
+    bool passed =
+        Expect(context.drawFrames.Execute() && graph && graph->Execute(GraphAutoArrangeCommand),
+               "the self check tone is arranged") &&
+        Expect(context.drawFrames.Execute() && canvas_->FitAll(),
+               "the arranged sound graph fits the view") &&
+        Expect(commands.Execute(SoundGraphEditorPlayCommand) && player_->IsPlaying(asset_),
+               "the connected sound graph plays");
     if (passed) {
         const uint64 start = platform::MonotonicTicks();
         const double limit =

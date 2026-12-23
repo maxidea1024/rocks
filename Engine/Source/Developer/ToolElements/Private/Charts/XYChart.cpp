@@ -157,6 +157,7 @@ Result<void> XYChart::Initialize(Args&& args) noexcept {
     fixedYMin_ = args.yMin;
     fixedYMax_ = args.yMax;
     showLegend_ = args.showLegend;
+    roundTimeTicks_ = args.roundTimeTicks;
     titleText_ = args.title.Clone();
     bool titleChanged = false;
     if (auto named = ResolveName(titleText_, titleShown_, titleChanged); !named) {
@@ -522,7 +523,8 @@ Result<void> XYChart::ReduceSeries(SeriesState& state) noexcept {
     const Span<const ChartPoint> points = series.Points();
     switch (series.kind) {
     case ChartSeriesKind::Line:
-        return ReduceLine(points, x_, y_, state.line);
+        return series.antialias ? PlaceLine(points, x_, y_, state.line)
+                                : ReduceLine(points, x_, y_, state.line);
     case ChartSeriesKind::Steps:
         return ReduceSteps(points, x_, y_, state.line);
     case ChartSeriesKind::Area: {
@@ -563,14 +565,13 @@ Result<void> XYChart::RebuildTickLabels() noexcept {
     const auto fill = [&](Array<SharedPtr<TextLabel>>& labels, Span<const ChartTick> ticks,
                           bool time, double step, float size, bool si) noexcept -> Result<void> {
         usize used = 0;
-        const double precision = time ? TimeTickPrecision(x_) : 0.0;
         for (const ChartTick& tick : ticks) {
             if (!HasTickLabel(tick, size)) {
                 continue;
             }
 
             scratch_.Clear();
-            auto formatted = time ? FormatChartTime(tick.value, precision, scratch_)
+            auto formatted = time ? FormatChartTime(tick.value, step, scratch_)
                                   : FormatChartValue(tick.value, step, si, scratch_);
             if (!formatted) {
                 return formatted;
@@ -612,13 +613,15 @@ Result<void> XYChart::RebuildTickLabels() noexcept {
 
     const bool time = x_.Kind() == ChartAxisKind::Time;
     double xStep = 0;
-    if (time) {
+    if (time && !roundTimeTicks_) {
         auto ticks = TimeTicks(x_, xTicks_);
         if (!ticks) {
             return ticks;
         }
+
+        xStep = TimeTickPrecision(x_);
     } else {
-        auto step = NiceTicks(x_, xTicks_);
+        auto step = NiceTicks(x_, xTicks_, time ? XYChartTimeTickSpacing : ChartNiceMinSpacing);
         if (!step) {
             return Result<void>::Failure(step.Error());
         }
@@ -910,13 +913,19 @@ Result<void> XYChart::Arrange(const Geometry& geometry) noexcept {
     }
 
     usize label = 0;
+    float previousRight = 0;
     for (const ChartTick& tick : xTicks_) {
         if (!arranged || !HasTickLabel(tick, x_.Size()) || label >= xLabels_.Size()) {
             continue;
         }
 
         TextLabel& text = *xLabels_[label++];
-        const float x = plot.min.x + tick.pixel - text.GetDesiredSize().x * 0.5f;
+        // 끝 눈금의 글자가 오른쪽 밖에서 잘리지 않게 한다. 앞 글자와 겹칠 자리면 옮기지 않는다.
+        const float width = text.GetDesiredSize().x;
+        const float centered = plot.min.x + tick.pixel - width * 0.5f;
+        const float inside = math::Min(centered, geometry.size.x - width);
+        const float x = inside >= previousRight ? inside : centered;
+        previousRight = x + width + style_.axisLabelGap;
         arranged = place(text, {x, plot.max.y + style_.axisLabelGap * 0.5f});
     }
 

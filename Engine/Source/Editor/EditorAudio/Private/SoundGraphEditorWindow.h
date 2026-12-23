@@ -138,8 +138,12 @@ public:
         return members_.Get();
     }
 
-    const SoundGraphPinValues& PinValues() const noexcept {
+    SoundGraphPinValues& PinValues() noexcept {
         return values_;
+    }
+
+    const SoundGraphLiveUpdater& LiveUpdater() const noexcept {
+        return live_;
     }
 
     const SoundGraphEditorChecker& Checker() const noexcept {
