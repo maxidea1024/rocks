@@ -64,10 +64,10 @@ public:
 
     // 재생을 끊는다(6.4절). blendOut이 없으면 에셋의 블렌드 아웃이다.
     Result<void> Stop(AnimationCompositionHandle handle,
-                      const Optional<AnimationCompositionBlend>& blendOut = {}) noexcept;
+                      const Optional<AnimationCompositionPlayBlend>& blendOut = {}) noexcept;
     Result<void> StopGroup(Name slotGroup,
-                           const Optional<AnimationCompositionBlend>& blendOut = {}) noexcept;
-    Result<void> StopAll(const Optional<AnimationCompositionBlend>& blendOut = {}) noexcept;
+                           const Optional<AnimationCompositionPlayBlend>& blendOut = {}) noexcept;
+    Result<void> StopAll(const Optional<AnimationCompositionPlayBlend>& blendOut = {}) noexcept;
 
     // 섹션의 시작(역재생이면 끝)으로 간다.
     Result<void> JumpToSection(AnimationCompositionHandle handle, Name section) noexcept;
@@ -128,7 +128,7 @@ private:
     // 끝나지 않은 재생이다. 없으면 nullptr이다.
     Instance* FindLive(AnimationCompositionHandle handle) const noexcept;
     Result<void> StopMatching(const Optional<Name>& slotGroup,
-                              const Optional<AnimationCompositionBlend>& blendOut) noexcept;
+                              const Optional<AnimationCompositionPlayBlend>& blendOut) noexcept;
     // 다음 즉시 이벤트까지, 없으면 프레임 끝까지 모든 재생을 진행한다.
     void Step() noexcept;
     void RecordFailure(const Result<void>& result) noexcept;

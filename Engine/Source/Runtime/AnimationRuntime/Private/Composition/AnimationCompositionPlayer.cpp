@@ -81,7 +81,7 @@ AnimationCompositionPlayer::Play(const AnimationCompositionPlaySource& source,
 
 Result<void>
 AnimationCompositionPlayer::Stop(AnimationCompositionHandle handle,
-                                 const Optional<AnimationCompositionBlend>& blendOut) noexcept {
+                                 const Optional<AnimationCompositionPlayBlend>& blendOut) noexcept {
     Instance* instance = FindLive(handle);
     if (instance == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -101,17 +101,18 @@ AnimationCompositionPlayer::Stop(AnimationCompositionHandle handle,
 }
 
 Result<void> AnimationCompositionPlayer::StopGroup(
-    Name slotGroup, const Optional<AnimationCompositionBlend>& blendOut) noexcept {
+    Name slotGroup, const Optional<AnimationCompositionPlayBlend>& blendOut) noexcept {
     return StopMatching(slotGroup, blendOut);
 }
 
-Result<void>
-AnimationCompositionPlayer::StopAll(const Optional<AnimationCompositionBlend>& blendOut) noexcept {
+Result<void> AnimationCompositionPlayer::StopAll(
+    const Optional<AnimationCompositionPlayBlend>& blendOut) noexcept {
     return StopMatching(NullOpt, blendOut);
 }
 
 Result<void> AnimationCompositionPlayer::StopMatching(
-    const Optional<Name>& slotGroup, const Optional<AnimationCompositionBlend>& blendOut) noexcept {
+    const Optional<Name>& slotGroup,
+    const Optional<AnimationCompositionPlayBlend>& blendOut) noexcept {
     if (blendOut && !animation_composition_detail::IsValidAnimationCompositionBlend(*blendOut)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

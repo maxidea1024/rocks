@@ -257,8 +257,8 @@ struct PlayerFixture {
     bool ready = false;
 };
 
-inline Optional<AnimationCompositionBlend> LinearBlend(float time) noexcept {
-    AnimationCompositionBlend blend;
+inline Optional<AnimationCompositionPlayBlend> LinearBlend(float time) noexcept {
+    AnimationCompositionPlayBlend blend;
     blend.time = time;
     blend.easing = BlendEasing::Linear;
     return blend;

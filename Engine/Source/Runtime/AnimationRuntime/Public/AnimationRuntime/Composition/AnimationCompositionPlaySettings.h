@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/Composition/AnimationCompositionBlend.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlayBlend.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBlendPhase.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <Core/Containers/Span.h>
@@ -15,7 +15,7 @@ struct AnimationCompositionPlayResume {
     AnimationCompositionBlendPhase phase = AnimationCompositionBlendPhase::In;
     // 마지막으로 시작한 블렌드다. easing이 Custom인데 customCurve가 비어 있으면 에셋의 같은 방향
     // 블렌드에 있는 커브를 쓴다. 에셋의 곡선도 Custom일 때만이고, 아니면 오류다.
-    AnimationCompositionBlend blend;
+    AnimationCompositionPlayBlend blend;
     // 그 블렌드를 시작한 가중(0~1)이다.
     float blendFrom = 0.0f;
     // 그 블렌드를 시작하고 지난 시간(초, 0 이상)이다.
@@ -35,7 +35,7 @@ struct AnimationCompositionPlaySettings {
     // 같은 슬롯 그룹의 다른 재생을 끊을지다.
     bool stopOthersInGroup = true;
     // 없으면 에셋의 블렌드 인이다. resume이 있으면 비워야 한다.
-    Optional<AnimationCompositionBlend> blendIn;
+    Optional<AnimationCompositionPlayBlend> blendIn;
     Optional<AnimationCompositionPlayResume> resume;
 };
 

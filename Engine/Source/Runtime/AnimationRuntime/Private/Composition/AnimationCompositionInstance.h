@@ -43,7 +43,7 @@ inline constexpr uint32 MaxAnimationCompositionMoves = 8;
 inline constexpr uint32 MaxAnimationCompositionStationarySteps = 256;
 
 // 블렌드의 시간과 커브가 쓸 수 있는 값인지다.
-bool IsValidAnimationCompositionBlend(const AnimationCompositionBlend& blend) noexcept;
+bool IsValidAnimationCompositionBlend(const AnimationCompositionPlayBlend& blend) noexcept;
 
 // 재생 중인 컴포지션 하나다(Docs/Design/AnimationComposition 6.8절). 시각은 재생기의 시각(초)이고,
 // 경과 시간은 시작점(start_)에 있던 시각(baseTime_)부터 잰다. 다른 재생을 모른다.
@@ -72,11 +72,11 @@ public:
     }
 
     // 마지막으로 시작한 블렌드다. 새로 시작한 재생이면 블렌드 인이다.
-    const AnimationCompositionBlend& CurrentBlend() const noexcept {
+    const AnimationCompositionPlayBlend& CurrentBlend() const noexcept {
         return blend_;
     }
 
-    AnimationCompositionBlend AssetBlendOut() const noexcept;
+    AnimationCompositionPlayBlend AssetBlendOut() const noexcept;
 
     bool IsEnded() const noexcept {
         return ended_;
@@ -99,7 +99,7 @@ public:
 
     // 조작이다. now는 이 재생이 와 있는 시각이다. 부르는 쪽이 통지 두 자리를 미리 잡는다.
     // Interrupt는 실패하지 않는다.
-    void Interrupt(const AnimationCompositionBlend& blend, double now) noexcept;
+    void Interrupt(const AnimationCompositionPlayBlend& blend, double now) noexcept;
     Result<void> JumpToSection(Name section, double now) noexcept;
     Result<void> SetNextSection(Name section, Name next, double now) noexcept;
     Result<void> SetPosition(float seconds, bool fireEvents, double now) noexcept;
@@ -241,7 +241,7 @@ private:
     void ReportEntry() noexcept;
 
     // 블렌드
-    void SetSpan(const AnimationCompositionBlend& blend, float from, float to,
+    void SetSpan(const AnimationCompositionPlayBlend& blend, float from, float to,
                  double startTime) noexcept;
     double BlendEndTime() const noexcept;
     void ReportBlendedIn(double time) noexcept;
@@ -300,7 +300,7 @@ private:
 
     AnimationCompositionBlendPhase phase_ = AnimationCompositionBlendPhase::In;
     // 마지막으로 시작한 블렌드와 그 가중 변화다. span_의 커브는 blend_가 쥔다.
-    AnimationCompositionBlend blend_;
+    AnimationCompositionPlayBlend blend_;
     AnimationCompositionWeightSpan span_;
     bool blendedInReported_ = false;
     // 자동 블렌드 아웃을 시작하는 시각과 걸리는 시간이다. 없으면 AnimationCompositionNever다.

@@ -7,7 +7,7 @@
 namespace rocks {
 
 // 재생기에 넘기는 블렌드 하나다(Docs/Design/AnimationComposition 6.1절).
-struct AnimationCompositionBlend {
+struct AnimationCompositionPlayBlend {
     // 걸리는 시간(초)이다. 0 이상이고 유한하다.
     float time = 0.0f;
     BlendEasing easing = BlendEasing::Hermite;

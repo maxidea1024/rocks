@@ -12,17 +12,17 @@ namespace rocks::animation_composition_detail {
 
 constexpr LogCategory LogAnimationCompositionInstance{"AnimationRuntime.CompositionInstance"};
 
-AnimationCompositionBlend
+AnimationCompositionPlayBlend
 AnimationCompositionAssetBlend(const SharedPtr<const AnimationCompositionData>& data,
                                const AnimationCompositionBlendData& source) noexcept {
-    AnimationCompositionBlend blend;
+    AnimationCompositionPlayBlend blend;
     blend.time = source.time;
     blend.easing = source.easing;
     blend.customCurve = SharedPtr<const TangentCurve>(data, &source.customCurve);
     return blend;
 }
 
-bool IsValidAnimationCompositionBlend(const AnimationCompositionBlend& blend) noexcept {
+bool IsValidAnimationCompositionBlend(const AnimationCompositionPlayBlend& blend) noexcept {
     const bool hasCurve = blend.customCurve && blend.customCurve->TryGetTimeRange().IsOk();
     return math::IsFinite(blend.time) && blend.time >= 0.0f &&
            (blend.easing != BlendEasing::Custom || hasCurve);
@@ -116,7 +116,7 @@ Result<void>
 AnimationCompositionInstance::ReadBlend(const AnimationCompositionPlaySettings& settings,
                                         double now) noexcept {
     if (!settings.resume) {
-        const AnimationCompositionBlend blend =
+        const AnimationCompositionPlayBlend blend =
             settings.blendIn ? *settings.blendIn
                              : AnimationCompositionAssetBlend(source_.data, Data().blendIn);
         if (!IsValidAnimationCompositionBlend(blend)) {
@@ -129,9 +129,9 @@ AnimationCompositionInstance::ReadBlend(const AnimationCompositionPlaySettings& 
 
     const AnimationCompositionPlayResume& resume = *settings.resume;
     const bool blendsIn = resume.phase == AnimationCompositionBlendPhase::In;
-    AnimationCompositionBlend blend = resume.blend;
+    AnimationCompositionPlayBlend blend = resume.blend;
     if (blend.easing == BlendEasing::Custom && !blend.customCurve) {
-        const AnimationCompositionBlend asset = AnimationCompositionAssetBlend(
+        const AnimationCompositionPlayBlend asset = AnimationCompositionAssetBlend(
             source_.data, blendsIn ? Data().blendIn : Data().blendOut);
         if (asset.easing != BlendEasing::Custom) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -215,7 +215,7 @@ Result<void> AnimationCompositionInstance::CopyLinkOverrides(
     return Result<void>::Success();
 }
 
-void AnimationCompositionInstance::Interrupt(const AnimationCompositionBlend& blend,
+void AnimationCompositionInstance::Interrupt(const AnimationCompositionPlayBlend& blend,
                                              double now) noexcept {
     const bool wasActive = phase_ == AnimationCompositionBlendPhase::In;
     const bool wasInterrupted = phase_ == AnimationCompositionBlendPhase::Stopped;
@@ -241,7 +241,7 @@ void AnimationCompositionInstance::Interrupt(const AnimationCompositionBlend& bl
     }
 }
 
-AnimationCompositionBlend AnimationCompositionInstance::AssetBlendOut() const noexcept {
+AnimationCompositionPlayBlend AnimationCompositionInstance::AssetBlendOut() const noexcept {
     return AnimationCompositionAssetBlend(source_.data, Data().blendOut);
 }
 
@@ -453,7 +453,7 @@ void AnimationCompositionInstance::Reactivate(double now) noexcept {
     UpdateBlendOutTime();
 }
 
-void AnimationCompositionInstance::SetSpan(const AnimationCompositionBlend& blend, float from,
+void AnimationCompositionInstance::SetSpan(const AnimationCompositionPlayBlend& blend, float from,
                                            float to, double startTime) noexcept {
     // 블렌드가 바뀌는 순간과 프레임의 앞뒤만 본다. Custom 곡선이 중간에 더 올라가는 것은 세지
     // 않는다.
