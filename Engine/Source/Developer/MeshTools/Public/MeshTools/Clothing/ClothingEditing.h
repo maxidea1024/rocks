@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
@@ -180,5 +181,19 @@ ROCKS_MESHTOOLS_API Result<void> CopyClothMask(SkeletalMesh& mesh, const ClothEd
                                                uint32 dataIndex, uint32 clothLod, uint32 from,
                                                uint32 to,
                                                MeshDiagnostic* failure = nullptr) noexcept;
+
+// 마스크 값을 통째로 바꾼다(칠하기 한 획의 결과 — MeshEditor 14.4절). values 길이는 그 천 LOD의
+// 시뮬레이션 정점 수다.
+//
+// 사용 예:
+//   SetClothMaskValues(mesh, context, cloth, clothLod, mask, painted.View(), &failure);
+//
+// 오류: 번호 밖 ClothEditTarget, 길이가 다르면 ClothEditVertexCount(index = 값 수), 유한하지 않은
+// 값은 ClothNonFinite(index = 정점 번호), 할당 실패.
+ROCKS_MESHTOOLS_API Result<void> SetClothMaskValues(SkeletalMesh& mesh,
+                                                    const ClothEditContext& context,
+                                                    uint32 dataIndex, uint32 clothLod, uint32 mask,
+                                                    Span<const float> values,
+                                                    MeshDiagnostic* failure = nullptr) noexcept;
 
 } // namespace rocks

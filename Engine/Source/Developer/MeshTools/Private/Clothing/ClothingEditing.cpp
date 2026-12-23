@@ -3,6 +3,7 @@
 #include <Animation/AnimationDiagnostic.h>
 #include <Animation/BoneHierarchy.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <MeshSource/MeshSource.h>
@@ -378,6 +379,24 @@ Result<void> RepushMasks(ClothingLod& lod, MeshDiagnostic* failure) noexcept {
 
     lod.simMesh.weightMaps = Move(pushed);
     lod.simMesh.fixedVertexCount = CountClothFixedVertices(lod.simMesh.weightMaps.View());
+    return Result<void>::Success();
+}
+
+// 마스크 값을 values로 바꾸고 다시 맞춘다. 실패하면 앞선 값이 남는다.
+Result<void> ReplaceMaskValues(ClothingLod& lod, ClothWeightMap& map, Span<const float> values,
+                               MeshDiagnostic* failure) noexcept {
+    Array<float> copied(map.values.GetAllocator());
+    if (auto appended = copied.TryAppend(values); !appended) {
+        return Result<void>::Failure(FailWith(failure, appended.Error()));
+    }
+
+    Array<float> previous = Move(map.values);
+    map.values = Move(copied);
+    if (auto done = RepushMasks(lod, failure); !done) {
+        map.values = Move(previous);
+        return done;
+    }
+
     return Result<void>::Success();
 }
 
@@ -939,20 +958,33 @@ Result<void> CopyClothMask(SkeletalMesh& mesh, const ClothEditContext& context, 
         return Result<void>::Success();
     }
 
-    ClothWeightMap& map = *target.Value();
-    Array<float> copied(map.values.GetAllocator());
-    if (auto appended = copied.TryAppend(source.Value()->values.View()); !appended) {
-        return Result<void>::Failure(FailWith(failure, appended.Error()));
+    return ReplaceMaskValues(*lod, *target.Value(), source.Value()->values.View(), failure);
+}
+
+Result<void> SetClothMaskValues(SkeletalMesh& mesh, const ClothEditContext& context,
+                                uint32 dataIndex, uint32 clothLod, uint32 mask,
+                                Span<const float> values, MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    (void)context;
+    ClothingLod* lod = nullptr;
+    auto found = FindClothMask(mesh, dataIndex, clothLod, mask, lod, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    Array<float> previous = Move(map.values);
-    map.values = Move(copied);
-    if (auto done = RepushMasks(*lod, failure); !done) {
-        map.values = Move(previous);
-        return done;
+    if (values.Size() != lod->simMesh.positions.Size()) {
+        return Result<void>::Failure(
+            Reject(failure, MeshIssue::ClothEditVertexCount, static_cast<uint32>(values.Size())));
     }
 
-    return Result<void>::Success();
+    for (usize vertex = 0; vertex < values.Size(); ++vertex) {
+        if (!math::IsFinite(values[vertex])) {
+            return Result<void>::Failure(
+                Reject(failure, MeshIssue::ClothNonFinite, static_cast<uint32>(vertex)));
+        }
+    }
+
+    return ReplaceMaskValues(*lod, *found.Value(), values, failure);
 }
 
 } // namespace rocks

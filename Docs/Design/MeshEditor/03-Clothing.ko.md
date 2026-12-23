@@ -92,14 +92,14 @@
   - H를 누르고 있는 동안은 시뮬레이션한다. J를 누르고 있는 동안은 가려진 정점도 보인다(UE와 같음).
   - 고른 천·LOD·마스크가 칠하기 대상이다. 셋 중 하나라도 없으면 brush를 그리지 않고 클릭은 아무것도 하지 않는다.
   - 끄면 선택 모드로 돌아가고 섹션 숨기기를 풀고 시뮬레이션 미리보기를 다시 켠다.
-- **MXC8 picking.** viewport 화면 점에서 ray를 만들고(EditorViewport 카메라) 고른 천 LOD 시뮬레이션 메시 삼각형과 가장 가까운 교점을 찾는다. 정점 위치는 미리보기 컴포넌트 본 변환으로 skin한 위치다(UE `FClothMeshPaintAdapter`). Ignore Back-Facing이면 뒷면을 건너뛴다. 교점이 없으면 brush를 그리지 않는다.
+- **MXC8 picking.** viewport 화면 점에서 ray를 만들고(EditorViewport 카메라) 고른 천 LOD 시뮬레이션 메시 삼각형과 가장 가까운 교점을 찾는다. 정점 위치는 미리보기 컴포넌트 본 변환으로 skin한 위치다(UE `FClothMeshPaintAdapter`). 앞뒤를 가리지 않는다. Ignore Back-Facing은 브러시 안 정점을 고를 때만 쓴다(14.3절 1·2). 교점이 없으면 brush를 그리지 않는다.
 - **MXC9 도구**(UE `ClothPaintTools.cpp` — 1.5절 4·5). 도구는 Brush·Gradient·Smooth·Fill이고 고르기는 Clothing 탭 칠하기 설정의 도구 콤보다. 설정 이름·기본값·범위·메타데이터는 UE 그대로다.
   - 브러시 공통: Radius 128·Strength 0.5·Falloff 0.5·Enable Brush Flow 참·Ignore Back-Facing **거짓**(천 칠하기가 덮어쓴 UE 값). 영향 정점은 교점에서 반경 안 정점이고, 세기는 UE MeshPaint 감쇠 식이다.
   - Brush: Paint Value(기본 100) 쪽으로 옮긴다. Flow면 누르고 있는 동안 프레임마다 적용한다.
   - Gradient: 시작 0·끝 100. Ctrl을 누르지 않은 동안은 시작 집합, 누르고 있는 동안은 끝 집합을 고른다. Use Regular Brush가 거짓이면 가장 가까운 정점 하나, 참이면 브러시 안 정점 전부다. 지우기 동작으로 집합에서 뺀다. Enter("Apply gradient")로 적용한다. 값 = `LerpStable(start, end, d시작² / (d시작² + d끝²))`(거리 제곱 비 — 1.5절 5).
   - Smooth: Strength(기본 0.2) 비율로 이웃 평균 쪽으로 옮긴다. "Smooth Mesh" 버튼은 고른 마스크 전체에 한 번 적용한다.
   - Fill: Threshold(기본 0)·Fill Value(기본 100). 누른 정점에서 변으로 이어진 정점 중 값 차이 ≤ Threshold인 것을 Fill Value로 채운다.
-  - 식은 MX6 세부에서 UE 함수(`FClothPaintTool_*::PaintAction`·`ApplyGradient`·`SmoothAction`·`FillAction`)를 그대로 옮겨 `ClothPaintOps`(MXC1)에 둔다. 칠하기 연산은 값 배열과 시뮬레이션 메시 위상을 받는 순수 함수라 화면 없이 시험한다.
+  - 식은 [14장](14-MX6ClothPaint.ko.md)이다. UE 함수(`FClothPaintTool_*::PaintAction`·`ApplyGradient`·`SmoothVertices`)를 옮겨 `ClothPaintOps`(MXC1)에 둔다. 칠하기 연산은 값 배열과 시뮬레이션 메시 위상을 받는 순수 함수라 화면 없이 시험한다.
   - 한 획(누름부터 뗌까지, Fill은 클릭 한 번)이 Transaction 하나다. Gradient는 Enter 한 번이 Transaction 하나다.
 - **MXC10 칠한 값 보기**(UE `UClothPainterSettings` — 1.5절 3·6).
   - 칠하기 모드에서 시뮬레이션 메시를 값 색으로 그린다. 값 = 0이면 magenta, 아니면 흰색 × (값을 `[ViewMin, ViewMax]`로 정규화한 것)이다. Auto View Range면 마스크의 최소·최대다. ViewMin은 1e-8 이상으로 자른다.
