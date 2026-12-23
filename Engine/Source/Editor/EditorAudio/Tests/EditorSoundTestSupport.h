@@ -109,6 +109,13 @@ struct SoundScene {
             if (!value || !fill(objects, asset, *value.Value())) {
                 return false;
             }
+
+            // 창은 노드마다 자리가 있는 문서만 연다.
+            if constexpr (requires { value.Value()->layout.graphs; }) {
+                if (!PlaceNodes(value.Value()->document, value.Value()->layout)) {
+                    return false;
+                }
+            }
         }
 
         return set.MarkDirty(FixedId(id)).IsOk();
@@ -213,6 +220,32 @@ struct SoundScene {
 
     Allocator& ObjectAllocator() noexcept {
         return Packages().Registry().ObjectAllocator();
+    }
+
+    // 모든 노드를 문서 순서대로 가로로 늘어놓는다.
+    static bool PlaceNodes(const nodegraph::GraphDocument& document,
+                           nodegraph::GraphDocumentLayout& layout) noexcept {
+        constexpr float NodeSpacing = 300.0f;
+        Allocator& allocator = layout.graphs.GetAllocator();
+        layout.graphs.Clear();
+        for (const nodegraph::Graph& graph : document.graphs) {
+            nodegraph::GraphLayout placed(allocator);
+            placed.graph = graph.id;
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                nodegraph::NodeLayout at(allocator);
+                at.node = node.id;
+                at.position = {static_cast<float>(placed.nodes.Size()) * NodeSpacing, 0.0f};
+                if (!placed.nodes.TryPushBack(rocks::Move(at))) {
+                    return false;
+                }
+            }
+
+            if (!layout.graphs.TryPushBack(rocks::Move(placed))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 문서를 주 그래프 하나(build가 노드·간선을 채운다)로 다시 만든다.
@@ -337,16 +370,19 @@ struct SoundScene {
         return made && CloseAll();
     }
 
-    // 직선 곡선 하나인 bank와 그 bank를 재생하는 그래프(1 OnPlay → 2 WaveTable Player → 3 출력)를
-    // 만든다. 구운 데이터는 저장하지 않는다(에디터 패키지에는 설정만 있다).
+    // 직선 곡선 하나인 bank다. 구운 데이터는 저장하지 않는다(에디터 패키지에는 설정만 있다).
+    bool MakeBank() noexcept {
+        return Make<WaveTableBank>(
+            BankPath, BankId,
+            [](ObjectRegistry& objects, ObjectHandle handle, WaveTableBank& bank) noexcept {
+                return static_cast<bool>(
+                    objects.AddElement(objects.OwnerAccess(), handle, bank.entries));
+            });
+    }
+
+    // bank와 그 bank를 재생하는 그래프(1 OnPlay → 2 WaveTable Player → 3 출력)를 만든다.
     bool MakeBankGraph() noexcept {
-        if (!Make<WaveTableBank>(
-                BankPath, BankId,
-                [](ObjectRegistry& objects, ObjectHandle handle, WaveTableBank& bank) noexcept {
-                    return static_cast<bool>(
-                        objects.AddElement(objects.OwnerAccess(), handle, bank.entries));
-                }) ||
-            !Packages().Open(FixedId(BankId))) {
+        if (!MakeBank() || !Packages().Open(FixedId(BankId))) {
             return false;
         }
 

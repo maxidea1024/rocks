@@ -219,6 +219,8 @@ constexpr float NewMaterialMovedX = 256.0f;
 constexpr float NewMaterialMovedY = -128.0f;
 // 편집 검사용 머티리얼 사본을 둘 폴더다(MaterialEditor 5.7절 ME1b4 세부 5 — self-test 프로젝트만).
 constexpr StringView MaterialWindowCopyDirectory = "/Game/Materials";
+// 만든 에셋을 다시 보는 패널이다(AssetBrowser 모듈의 패널 id — 그 모듈에 의존하지 않는다).
+constexpr StringView SampleAssetPanelId = "AssetBrowser";
 // 새 에셋을 만들어 그 편집기 창을 보는 검사의 대상이다(EditorMesh — MeshEditor 6.9절, EditorAudio의
 // SoundGraph 편집기 — AudioSystem 3.60a.4절). self-test 프로젝트의 /Game에 만든다. 도구 이름으로
 // 타입을 찾는다(EditorFramework는 그 모듈들에 의존하지 않는다).
@@ -2483,7 +2485,16 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             expect(false, "the asset editor window is captured");
         }
 
-        expect(extensions.RunAssetEditorSelfCheck(type, *content, {}),
+        // 검사가 바꾼 상태(오류 마커 등)를 그 창의 화면으로 남긴다.
+        PanelSelfCheckContext context;
+        context.scratchProject = true;
+        context.capture = PanelSelfCheckCapture::CreateLambda(
+            [&allocator, &windows, window](StringView fileName) noexcept {
+                ShellImage shown(allocator);
+                return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
+                       WriteShellCapture(allocator, shown, fileName);
+            });
+        expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
                "the asset editor checks its window content");
         // 다시 열면 열린 창을 앞으로 가져온다(UE 열린 편집기 — 새 창 없음).
         expect(kinds.Open(type, id).IsOk() && assetEditors->FindWindow(id) == window &&
@@ -2495,6 +2506,30 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
                    assets.Session().Packages().Find(id) != nullptr,
                "the asset editor window closes and keeps the package");
     }
+}
+
+// 만든 에셋을 에셋 브라우저에서 보는 검사다(AudioSystem 3.60.5절): 처음 패널 검사 때는 self-test
+// 프로젝트가 비어 있어 미리듣기 있는 에셋이 없다. CheckEditorWindows가 clip을 만든 뒤에 부른다.
+// 패널은 처음에 닫혀 있어 메뉴와 같은 길(등록부 Open)로 열어 보고 닫는다.
+void CheckSampleAssetPanels(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                            PanelRegistry& panels, ShellExtensions& extensions,
+                            const auto& expect) noexcept {
+    const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, fileName);
+    };
+    const auto opened = panels.Open(SampleAssetPanelId);
+    expect(opened.IsOk() && panels.IsOpen(SampleAssetPanelId) && DrawShellFrames(windows),
+           "the asset browser opens to check the made assets");
+    expect(extensions.RunSelfCheck(SampleAssetPanelId,
+                                   {.scratchProject = true,
+                                    .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                    .panels = &panels,
+                                    .sampleAssets = true}),
+           "the asset browser checks the made assets");
+    expect(panels.Close(SampleAssetPanelId).IsOk() && DrawShellFrames(windows),
+           "the asset browser closes after the made asset checks");
 }
 
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
@@ -3806,6 +3841,7 @@ int32 RunShellSelfTest(
         CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
                          expect);
         CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+        CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
     }
 
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);

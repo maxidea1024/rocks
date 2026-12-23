@@ -14,6 +14,7 @@
     {symbol: "Application::SetAppStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "AssetBrowsingProvider::ImportInto", name: "folder", reason: "path or URL, not translated"},
     {symbol: "AssetCreateArgs", name: "path", reason: "path or URL, not translated"},
+    {symbol: "AssetDragItem", name: "path", reason: "path or URL, not translated"},
     {symbol: "AssetEditorArgs", name: "mainMenu", reason: "menu registry name (identifier), not shown as text"},
     {symbol: "AssetEditorArgs", name: "toolBar", reason: "menu registry name (identifier), not shown as text"},
     {symbol: "AssetEditorDesc", name: "name", reason: "asset editor name (identifier for menu and layout file names), not shown as text"},

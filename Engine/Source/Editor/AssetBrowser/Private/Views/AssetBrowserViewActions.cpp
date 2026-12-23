@@ -5,7 +5,6 @@
 #include "../Model/AssetBrowserAssetLookup.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
-#include "AssetBrowserDragOperation.h"
 #include "AssetBrowserImportDialog.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
@@ -14,6 +13,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -1039,10 +1039,12 @@ bool AssetBrowserView::CheckActions() noexcept {
     // 끌기(22.5절 ST8a5c): 고른 에셋을 끌면 그 경로를 싣는다. 지금 폴더와 All은 거부, 조상 폴더는
     // 받는다. 놓지는 않는다(엔진 콘텐츠를 바꾸지 않는다).
     const ui::PointerReply drag = BeginAssetDrag(asset->viewKey, {});
-    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(drag.beginDrag.Get());
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(drag.beginDrag.Get());
     expect(drag.handled && operation != nullptr && operation->Paths().Size() == 1 &&
-               operation->Paths()[0] == asset->path.View(),
-           "dragging an asset carries its path");
+               operation->Paths()[0] == asset->path.View() &&
+               operation->Items()[0].asset == AssetIdOf(asset->viewKey) &&
+               operation->Items()[0].type == model_.Type(asset->type).id,
+           "dragging an asset carries its path, id and type");
     if (operation != nullptr) {
         const ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = drag.beginDrag};
         expect(DragOverFolder(folder.viewKey, event) == ui::DragOverReply::Reject &&

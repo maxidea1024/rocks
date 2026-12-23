@@ -30,6 +30,9 @@ constexpr StringView FiltersCaptureFileName = "AssetBrowserFilters.ppm";
 // 종류 에셋 항목 메뉴 캡처 파일과 메뉴를 여는 보기 안 자리다(33.14절 5).
 constexpr StringView ItemMenuCaptureFileName = "AssetBrowserItemMenu.ppm";
 constexpr Vec2 ItemMenuCaptureOffset{120.0f, 80.0f};
+// 미리듣기 재생 단추가 보이는 타일과 Playback 묶음이 있는 메뉴의 캡처 파일이다.
+constexpr StringView PreviewCaptureFileName = "AssetBrowserPreview.ppm";
+constexpr StringView PreviewMenuCaptureFileName = "AssetBrowserPreviewMenu.ppm";
 
 // root 아래에서 글자가 label인 메뉴 줄이다(없으면 null).
 const ui::MenuRow* FindKindsMenuRow(const ui::Element& root, StringView label) noexcept {
@@ -48,7 +51,7 @@ const ui::MenuRow* FindKindsMenuRow(const ui::Element& root, StringView label) n
 
 } // namespace
 
-bool AssetBrowserView::CheckPreview() noexcept {
+bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
         if (!condition) {
@@ -75,6 +78,11 @@ bool AssetBrowserView::CheckPreview() noexcept {
         sound = kinds_->Preview(model_.Type(item.type).id) != nullptr ? &item : nullptr;
     }
 
+    if (sound == nullptr && context.sampleAssets) {
+        expect(false, "a made sound asset can be previewed");
+        return passed;
+    }
+
     if (sound == nullptr) {
         Log::Info(LogAssetBrowser,
                   "The Asset Browser preview checks are skipped without a previewable asset");
@@ -83,6 +91,7 @@ bool AssetBrowserView::CheckPreview() noexcept {
 
     const uint64 key = sound->viewKey;
     const AssetBrowserViewMode previousMode = mode_;
+    const uint32 previousFolder = CurrentFolder();
     Navigate(sound->folder, true);
     SetViewMode(AssetBrowserViewMode::Tiles);
     view = AssetView();
@@ -119,6 +128,27 @@ bool AssetBrowserView::CheckPreview() noexcept {
     expect(row != nullptr && row->PreviewOverlay() != nullptr &&
                row->PreviewOverlay()->GetVisibility() == ui::Visibility::Visible,
            "a sound tile has the play button");
+    if (context.sampleAssets && context.capture.IsBound() && row != nullptr &&
+        row->PreviewOverlay() != nullptr) {
+        // 마우스가 썸네일 위에 있을 때의 모습이다.
+        row->PreviewOverlay()->OnMouseEnter(0);
+        expect(context.capture.Execute(PreviewCaptureFileName),
+               "the play button of a sound tile is captured");
+        row = AssetRowFor(key);
+        if (row != nullptr && row->PreviewOverlay() != nullptr) {
+            expect(row->PreviewOverlay()->PlayButton()->GetVisibility() == ui::Visibility::Visible,
+                   "a hovered sound tile shows the play button");
+            row->PreviewOverlay()->OnMouseLeave(0);
+        }
+
+        expect(OpenContextMenu(ItemMenuCaptureOffset, key, 0).IsOk() &&
+                   context.capture.Execute(PreviewMenuCaptureFileName),
+               "the context menu of a sound is captured");
+        contextMenu_->Close();
+        menuKey_ = 0;
+        view = AssetView();
+    }
+
     // 여럿을 고르면 보이는 차례로 처음 미리듣기가 있는 에셋이다.
     AssetId first{};
     for (const uint64 shown : shown_) {
@@ -134,6 +164,10 @@ bool AssetBrowserView::CheckPreview() noexcept {
            "the first previewable asset of a selection is previewed");
     view->ClearSelection();
     SetViewMode(previousMode);
+    if (context.sampleAssets) {
+        Navigate(previousFolder, false);
+    }
+
     return passed;
 }
 

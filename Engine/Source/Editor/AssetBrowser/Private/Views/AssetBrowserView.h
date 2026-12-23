@@ -537,8 +537,9 @@ private:
     // write to path …" — UE GetAddNewToolTipText).
     void UpdateAddToolTip() noexcept;
     // 미리듣기 검사다(Docs/Design/AudioSystem 3.60.5절): 명령과 기본 키, 미리듣기 없는 선택은
-    // 꺼짐, 미리듣기 있는 에셋이 있으면 타일 단추 부품과 메뉴 문맥이 있다. 재생하지는 않는다.
-    bool CheckPreview() noexcept;
+    // 꺼짐, 미리듣기 있는 에셋이 있으면 Space 재생·정지, 타일 단추 부품과 메뉴 문맥이다. 시험
+    // 에셋이 있는 검사(sampleAssets)면 재생 단추와 메뉴를 캡처하고, 그런 에셋이 없으면 실패다.
+    bool CheckPreview(const PanelSelfCheckContext& context) noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
 

@@ -1371,6 +1371,10 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
 }
 
 bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    if (context.sampleAssets) {
+        return CheckPreview(context);
+    }
+
     // 처음 상태를 적어 둔다(22.5절 ST8a4 12 — 끝에 되돌린다). 이력·필터는 옮겨 두고 빈 채로 본다.
     const AssetBrowserViewMode mode = mode_;
     const AssetBrowserSortColumn sortColumn = sortColumn_;
@@ -1401,7 +1405,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckContextMenus() && passed;
     passed = CheckBrowsing() && passed;
     passed = CheckKinds(context) && passed;
-    passed = CheckPreview() && passed;
+    passed = CheckPreview(context) && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewAsset() && passed;

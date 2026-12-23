@@ -391,8 +391,8 @@ public abstract class TestsModule : ModuleRules
         // The ShaderToolLoader tests drive the loaded tools through their C headers.
         ["ShaderToolLoader"] = ["SpirvCross", "SpirvTools"],
         // The SoundGraph compiler tests write node property and pin value records with the reflection codec (Docs/Design/AudioSystem
-        // section 3.57.17 AU10f3).
-        ["SoundGraphTools"] = ["ObjectSerialization"],
+        // section 3.57.17 AU10f3). The schema tests create every node type through the node menu (section 3.60a.6).
+        ["SoundGraphTools"] = ["ObjectSerialization", "NodeGraphTools"],
         // The SoundGraph clip stream tests encode PCM16 platform data for resident compressed clips (Docs/Design/AudioSystem section 3.57.34
         // AU10f5e2).
         ["SoundGraph"] = ["AudioTools"],

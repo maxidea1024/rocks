@@ -13,6 +13,7 @@ namespace rocks::editor {
 // 다르고, 창 내용과 명령 셋은 같다.
 inline constexpr StringView SoundGraphEditorName = "SoundGraphEditor";
 inline constexpr StringView SoundGraphPatchEditorName = "SoundGraphPatchEditor";
+inline constexpr StringView SoundGraphEditorMembersTab = "SoundGraphEditor.Members";
 inline constexpr StringView SoundGraphEditorDetailsTab = "SoundGraphEditor.Details";
 inline constexpr StringView SoundGraphEditorGraphTab = "SoundGraphEditor.Graph";
 
@@ -29,6 +30,8 @@ inline constexpr Guid SoundGraphEditorTogglePlaybackCommand{SoundGraphEditorComm
 inline constexpr Guid SoundGraphEditorHomeCommand{SoundGraphEditorCommandDomain, 4};
 inline constexpr Guid SoundGraphEditorCurveWiresCommand{SoundGraphEditorCommandDomain, 5};
 inline constexpr Guid SoundGraphEditorLineWiresCommand{SoundGraphEditorCommandDomain, 6};
+// Patch 노드의 핀을 부르는 Patch에 맞춘다.
+inline constexpr Guid SoundGraphEditorRefreshPatchNodesCommand{SoundGraphEditorCommandDomain, 7};
 
 inline constexpr StringView SoundGraphEditorToolBarName = "AssetEditor.SoundGraphEditor.ToolBar";
 inline constexpr StringView SoundGraphPatchEditorToolBarName =

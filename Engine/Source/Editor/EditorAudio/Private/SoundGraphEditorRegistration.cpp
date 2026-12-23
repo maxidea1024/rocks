@@ -57,7 +57,7 @@ constexpr TextLiteral PatchEditorText =
 constexpr uint32 WindowWidth = 1000;
 constexpr uint32 WindowHeight = 600;
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
-constexpr uint32 LayoutVersion = 1;
+constexpr uint32 LayoutVersion = 2;
 
 constexpr TextLiteral CommandCategoryText =
     Loc("SoundGraphEditor.Commands.Category", "Sound Graph Editor");
@@ -84,7 +84,14 @@ constexpr CommandRow CommandRows[] = {
      Loc("SoundGraphEditor.Commands.CurveWiresToolTip", "Draws wires as curves.")},
     {SoundGraphEditorLineWiresCommand, Loc("SoundGraphEditor.Commands.LineWires", "Line"),
      Loc("SoundGraphEditor.Commands.LineWiresToolTip",
-         "Draws wires as straight lines with rounded corners.")}};
+         "Draws wires as straight lines with rounded corners.")},
+    {SoundGraphEditorRefreshPatchNodesCommand,
+     Loc("SoundGraphEditor.Commands.RefreshPatchNodes", "Refresh Patch Nodes"),
+     Loc("SoundGraphEditor.Commands.RefreshPatchNodesToolTip",
+         "Updates the pins of patch nodes to match their patches.")}};
+
+constexpr ui::VectorImageKey RefreshPatchNodesIcon =
+    ui::VectorImageKey::FromPath("SoundGraphEditor/RefreshPatchNodes");
 
 constexpr TextLiteral WiresText = Loc("SoundGraphEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
@@ -152,6 +159,14 @@ Result<void> AddGraphSections(MenuRegistry& menus, const MenuOwnerToken& owner,
         return added;
     }
 
+    if (auto added = menus.AddEntry(owner, toolBar, SoundGraphEditorGraphSection,
+                                    CommandEntry("RefreshPatchNodes",
+                                                 SoundGraphEditorRefreshPatchNodesCommand,
+                                                 RefreshPatchNodesIcon));
+        !added) {
+        return added;
+    }
+
     return menus.AddEntry(
         owner, toolBar, SoundGraphEditorGraphSection,
         {.kind = MenuEntryKind::SubMenu,
@@ -203,6 +218,7 @@ Result<void> SoundGraphEditorRegistration::Register(const Shell& shell,
     }
 
     extensions_ = &shell.extensions;
+    kinds_ = &shell.kinds;
     commands_ = &shell.commands;
     notifications_ = &shell.notifications;
     player_ = &shell.player;
@@ -247,6 +263,7 @@ void SoundGraphEditorRegistration::Release() noexcept {
 
     ReleaseNodes();
     extensions_ = nullptr;
+    kinds_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
     player_ = nullptr;
@@ -346,8 +363,8 @@ Result<void> SoundGraphEditorRegistration::RegisterEditor(SoundGraphEditorKind k
          .windowHeight = WindowHeight,
          .layoutVersion = LayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
-             [self](ui::Element& content, const PanelSelfCheckContext&) noexcept {
-                 return self->SelfCheck(content);
+             [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return self->SelfCheck(content, context);
              }),
          .lease = lease});
     if (!editor) {
@@ -495,6 +512,8 @@ SoundGraphEditorRegistration::Make(SoundGraphEditorKind kind,
                                    .nodes = nodes_.Get(),
                                    .visuals = visuals_,
                                    .player = player_,
+                                   .kinds = kinds_,
+                                   .notifications = notifications_,
                                    .generic = commands_->FindSet(GenericCommandSetName),
                                    .graphEditor = commands_->FindSet(GraphEditorCommandSetName)});
         !built) {
@@ -537,12 +556,41 @@ SoundGraphEditorRegistration::KeepWindow(const SharedPtr<SoundGraphEditorWindow>
     return windows_.TryPushBack(WeakPtr<SoundGraphEditorWindow>(window));
 }
 
-bool SoundGraphEditorRegistration::SelfCheck(ui::Element& content) noexcept {
+void SoundGraphEditorRegistration::Tick() noexcept {
+    for (usize at = 0; at < windows_.Size(); ++at) {
+        if (const SharedPtr<SoundGraphEditorWindow> window = windows_[at].Lock()) {
+            window->Update();
+        }
+    }
+}
+
+bool SoundGraphEditorRegistration::NeedsFrames() const noexcept {
     for (const WeakPtr<SoundGraphEditorWindow>& weak : windows_) {
         const SharedPtr<SoundGraphEditorWindow> window = weak.Lock();
-        if (window && window->Docks().Get() == &content) {
-            return window->SelfCheck();
+        if (window && window->NeedsFrames()) {
+            return true;
         }
+    }
+
+    return false;
+}
+
+SharedPtr<SoundGraphEditorWindow>
+SoundGraphEditorRegistration::WindowOf(const ui::Element& content) const noexcept {
+    for (const WeakPtr<SoundGraphEditorWindow>& weak : windows_) {
+        SharedPtr<SoundGraphEditorWindow> window = weak.Lock();
+        if (window && window->Docks().Get() == &content) {
+            return window;
+        }
+    }
+
+    return {};
+}
+
+bool SoundGraphEditorRegistration::SelfCheck(ui::Element& content,
+                                             const PanelSelfCheckContext& context) noexcept {
+    if (const SharedPtr<SoundGraphEditorWindow> window = WindowOf(content)) {
+        return window->SelfCheck(context);
     }
 
     Log::Error(LogEditorAudio, "The sound graph editor self check got content it did not make");

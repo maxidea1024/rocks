@@ -18,7 +18,7 @@ class MenuRegistry;
 class ShellExtensions;
 
 // 오디오 에디터 모듈의 셸 등록이다(Docs/Design/AudioSystem 3.60.5절): 오디오 에셋 종류와 그
-// 미리듣기, 사운드 문맥 메뉴, 미리듣기 재생기의 프레임 확장, SoundGraph 편집기를 올리고 놓는다.
+// 미리듣기, 사운드 문맥 메뉴, 미리듣기와 편집기의 프레임 확장, SoundGraph 편집기를 올리고 놓는다.
 // 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):

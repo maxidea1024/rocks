@@ -34,9 +34,9 @@ constexpr Guid SecondSequence = Id(15);
 constexpr StringView ProbeWarningTemplate =
     "The node menu could not check {Count} node type(s) against the dragged pin (first '{Name}', "
     "{Error}); they are left out of the menu";
-constexpr StringView UnwiredInfoTemplate =
-    "The node menu adds '{Name}' without a wire to dragged pin {Index}: no pin on it accepts the "
-    "connection";
+constexpr StringView UnwiredInfoTemplate = "The new node '{Name}' is added without a wire to "
+                                           "dragged pin {Index}: no pin on it accepts the "
+                                           "connection";
 
 // "Menu" 도메인 schema다(도메인 항목 하나 — 끈 핀이 없을 때만).
 class MenuSchema final : public GraphSchema {

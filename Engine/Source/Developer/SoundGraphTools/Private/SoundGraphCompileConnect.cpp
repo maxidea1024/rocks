@@ -383,6 +383,32 @@ Result<void> SoundGraphCompilation::FeedSource(uint32 origin, const ValueSource&
     return Result<void>::Success();
 }
 
+// 그래프 출력은 노드 출력만 잇는다. 그래프 입력이나 고정 값이면 값을 그대로 내는 노드를 사이에
+// 넣는다. 거짓이면 진단했다.
+Result<bool> SoundGraphCompilation::PassThroughNode(uint32 origin, ValueSource& source) noexcept {
+    if (source.kind == ValueSourceKind::Node) {
+        return Result<bool>::Success(true);
+    }
+
+    SoundNodeSettings settings;
+    settings.ints[0] = static_cast<int32>(source.type);
+    auto store = AddBuilderNode(SoundVariableStoreRuntimeId, settings, origin);
+    if (!store || store.Value() == NoSoundSlot) {
+        return store ? Result<bool>::Success(false) : Result<bool>::Failure(store.Error());
+    }
+
+    if (auto fed = FeedSource(origin, source, store.Value(), 0); !fed) {
+        return Result<bool>::Failure(fed.Error());
+    }
+
+    const SoundPinType type = source.type;
+    source = ValueSource{};
+    source.kind = ValueSourceKind::Node;
+    source.type = type;
+    source.builderNode = store.Value();
+    return Result<bool>::Success(true);
+}
+
 Result<void> SoundGraphCompilation::ConnectResolved(uint32 origin, Name pin,
                                                     const ValueSource& source, uint32 toNode,
                                                     uint32 toPin, SoundPinType toType) noexcept {
@@ -618,27 +644,21 @@ Result<void> SoundGraphCompilation::ConnectOutput(uint32 index) noexcept {
             continue;
         }
 
-        if (from.kind != ValueSourceKind::Node) {
-            if (auto reported =
-                    Report(SoundGraphDiagnosticCode::UnsupportedSource, index, key.Value(),
-                           from.kind == ValueSourceKind::Input
-                               ? StringView("A graph input cannot feed the graph output")
-                               : StringView("A fixed value (a constant or a variable "
-                                            "without a set value) cannot feed the graph "
-                                            "output"));
-                !reported) {
-                return reported;
-            }
-
-            continue;
-        }
-
         const SoundPinType expected = finished ? SoundPinType::Trigger : SoundPinType::Audio;
         Result<void> linked = Result<void>::Success();
         if (from.type != expected) {
             linked = Report(SoundGraphDiagnosticCode::TypeMismatch, index, key.Value(),
                             "The graph output pin takes a different type");
         } else {
+            auto passed = PassThroughNode(index, from);
+            if (!passed) {
+                return Result<void>::Failure(passed.Error());
+            }
+
+            if (!passed.Value()) {
+                continue;
+            }
+
             linked = finished ? builder_.ConnectFinished(from.builderNode, from.pin)
                               : builder_.ConnectOutput(pin, from.builderNode, from.pin);
             if (!linked && linked.Error() != ErrorCode::OutOfMemory) {
@@ -655,7 +675,7 @@ Result<void> SoundGraphCompilation::ConnectOutput(uint32 index) noexcept {
 }
 
 // 값 출력 노드(이름 — SoundGraphOutputProperties)를 빌더 값 출력으로 더하고 Value 핀 출처를 잇는다
-// (3.57.44절 f7a1). 출처는 런타임 노드 출력이어야 한다(채널 출력과 같은 규칙).
+// (3.57.44절 f7a1).
 Result<void> SoundGraphCompilation::ConnectValueOutput(uint32 index) noexcept {
     const CompileNode& node = nodes_[index];
     auto reader =
@@ -701,14 +721,14 @@ Result<void> SoundGraphCompilation::ConnectValueOutput(uint32 index) noexcept {
         return Result<void>::Success();
     }
 
-    if (from.kind != ValueSourceKind::Node) {
-        return Report(SoundGraphDiagnosticCode::UnsupportedSource, index, key.Value(),
-                      "Only a node output can feed a graph value output");
-    }
-
     if (from.type != node.document->valueType) {
         return Report(SoundGraphDiagnosticCode::TypeMismatch, index, key.Value(),
                       "The graph value output takes a different type");
+    }
+
+    auto passed = PassThroughNode(index, from);
+    if (!passed || !passed.Value()) {
+        return passed ? Result<void>::Success() : Result<void>::Failure(passed.Error());
     }
 
     auto added = builder_.AddValueOutput(name.Value(), node.document->valueType);

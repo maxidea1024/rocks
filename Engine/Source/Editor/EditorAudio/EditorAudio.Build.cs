@@ -21,11 +21,12 @@ public sealed class EditorAudio : EngineModuleRules
     // extensions, asset kinds, notifications and the shell asset session. AssetDatabase, AssetRuntime, AssetCooker: the open editor packages,
     // their bulk data and the patch dependency opener. AudioAssets, SoundGraph, SoundGraphTools, NodeGraph: the sound assets and the graph
     // compiler. Engine, EngineAudio, Audio: the preview engine. Config, Tags: the shell context the preview engine borrows.
-    // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. ToolElements: the dock area of the editor window.
+    // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. Inspector: the asset field of clip and bank pins. ToolElements: the dock area of the editor window. PlatformWindow: the clipboard of the
+    // member name boxes.
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime",
-        "AssetCooker", "AudioAssets", "SoundGraph", "SoundGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "Engine", "EngineAudio", "Audio", "Config", "Tags",
-        "ToolElements", "UiFramework", "UiCore", "Localization"
+        "AssetCooker", "AudioAssets", "SoundGraph", "SoundGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "Inspector", "Engine", "EngineAudio", "Audio", "Config", "Tags",
+        "ToolElements", "PlatformWindow", "UiFramework", "UiCore", "Localization"
     ];
 }

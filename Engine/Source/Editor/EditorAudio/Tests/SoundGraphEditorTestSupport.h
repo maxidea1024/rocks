@@ -3,6 +3,7 @@
 #include "../../GraphView/Tests/GraphViewTestCommands.h"
 #include "../../GraphView/Tests/GraphViewTestShaper.h"
 #include "../Private/SoundGraphEditorRegistration.h"
+#include "../Private/SoundGraphEditorWindow.h"
 #include "SoundPreviewTestSupport.h"
 
 #include <Base/Compiler.h>
@@ -15,6 +16,10 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/AssetKindToken.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <Object/NativeClass.h>
@@ -40,11 +45,12 @@ inline constexpr Vec2 EditorArea{1000, 600};
 struct EditorScene {
     EditorScene(const char* projectTag, const char* engineTag) noexcept
         : preview(projectTag, engineTag), allocator(preview.sounds.env.allocator), sets(allocator),
-          commands(allocator), menus(allocator), documents(allocator), edits(allocator, documents),
+          commands(allocator), menus(allocator), kinds(allocator, &preview.sounds.env.types),
+          documents(allocator), edits(allocator, documents),
           editing(allocator, preview.sounds.Packages(), documents, editor::TransactionLimits{},
                   &preview.extensions.AssetPreSave()),
-          graphs(allocator, editing, documents), graphCommands(graphs), app(allocator),
-          registration(allocator) {
+          graphs(allocator, editing, documents), graphCommands(graphs), browsing(allocator),
+          app(allocator), registration(allocator) {
         ready = preview.ready && sets.ok && editing.Start() && graphs.Start() && StartCommands() &&
                 StartUi();
         preview.extensions.AttachGraphEditing(&graphs);
@@ -59,6 +65,7 @@ struct EditorScene {
 
     editor::SoundGraphEditorRegistration::Shell Shell() noexcept {
         return {.extensions = preview.extensions,
+                .kinds = kinds,
                 .commands = commands,
                 .menus = menus,
                 .notifications = preview.notifications,
@@ -109,6 +116,7 @@ struct EditorScene {
                                                        .commands = &edits,
                                                        .object = object.Value(),
                                                        .assets = &preview.sounds.scene.session,
+                                                       .browsing = &browsing,
                                                        .shaper = SharedPtr<ui::TextShaper>(shaper)},
                                            .graphs = withGraphs ? &graphs : nullptr,
                                            .graphCommands = withGraphs ? &graphCommands : nullptr,
@@ -171,11 +179,13 @@ struct EditorScene {
     editor::test::GraphViewTestCommands sets;
     editor::EditorCommands commands;
     editor::MenuRegistry menus;
+    editor::AssetKindRegistry kinds;
     editor::EditDocuments documents;
     editor::EditCommands edits;
     editor::AssetEditing editing;
     editor::GraphEditing graphs;
     editor::GraphCommands graphCommands;
+    editor::ShellAssetBrowsing browsing;
     ui::ManualClock clock;
     ui::Application app;
     SharedPtr<editor::test::GraphViewTestShaper> shaper;
@@ -239,6 +249,93 @@ private:
             {.element = SharedPtr<ui::Element>(element.Value()),
              .release = Delegate<void()>::CreateLambda([this]() noexcept { ++detailsReleased; })});
     }
+};
+
+// 창 하나를 연 장면이다. 끝나면 host처럼 내용을 놓는다.
+struct WindowScene : EditorScene {
+    using EditorScene::EditorScene;
+
+    ~WindowScene() noexcept {
+        if (content.release.IsBound()) {
+            content.release.Execute();
+        }
+    }
+
+    bool OpenWindow(AssetId id, TypeId type) noexcept {
+        auto made = MakeContent(id, type);
+        if (!made) {
+            return false;
+        }
+
+        content = Move(made.Value());
+        window = registration.WindowOf(*content.element);
+        return window && window->Canvas() != nullptr && Show(content);
+    }
+
+    // 새 에셋을 만들어 연다.
+    bool OpenNew(StringView path, TypeId type = ObjectTypeIdOf<SoundGraph>()) noexcept {
+        auto made = registration.Create({.path = path, .type = type});
+        if (!made) {
+            return false;
+        }
+
+        asset = made.Value();
+        return OpenWindow(asset, type);
+    }
+
+    editor::GraphCanvas& Canvas() noexcept {
+        return *window->Canvas();
+    }
+
+    // 밀린 일이 없을 때까지 프레임을 돌린다.
+    bool Settle() noexcept {
+        for (uint32 frame = 0; frame < 16; ++frame) {
+            registration.Tick();
+            if (!Paint()) {
+                return false;
+            }
+
+            if (!registration.NeedsFrames()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    usize NodeCount() noexcept {
+        auto read = Canvas().Model()->Read();
+        const nodegraph::Graph* graph =
+            read ? read.Value().View().FindGraph(Canvas().Graph()) : nullptr;
+        return graph != nullptr ? graph->nodes.Size() : 0;
+    }
+
+    usize EdgeCount() noexcept {
+        auto read = Canvas().Model()->Read();
+        const nodegraph::Graph* graph =
+            read ? read.Value().View().FindGraph(Canvas().Graph()) : nullptr;
+        return graph != nullptr ? graph->edges.Size() : 0;
+    }
+
+    // 노드 메뉴로 노드를 더한다.
+    bool AddFromMenu(StringView displayName) noexcept {
+        if (!Canvas().OpenActionMenu({400, 300}, {})) {
+            return false;
+        }
+
+        editor::GraphActionMenu* menu = Canvas().OpenedActionMenu();
+        for (usize at = 0; menu != nullptr && at < menu->EntryCount(); ++at) {
+            if (menu->EntryAt(at).displayName == displayName) {
+                return menu->ChooseEntry(at);
+            }
+        }
+
+        return false;
+    }
+
+    editor::AssetEditorContent content;
+    SharedPtr<editor::SoundGraphEditorWindow> window;
+    AssetId asset{};
 };
 
 } // namespace rocks::sound_graph_editor_test

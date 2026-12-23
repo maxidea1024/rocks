@@ -64,9 +64,12 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     SoundPreviewPlayer* player = &player_;
     auto frame = shell.extensions.RegisterFrameExtension(
         {.owner = "EditorAudio",
-         .update = Delegate<void()>::CreateLambda([player]() noexcept { player->Tick(); }),
-         .needsFrames =
-             Delegate<bool()>::CreateLambda([player]() noexcept { return player->NeedsFrames(); }),
+         .update = Delegate<void()>::CreateLambda([this]() noexcept {
+             player_.Tick();
+             editors_.Tick();
+         }),
+         .needsFrames = Delegate<bool()>::CreateLambda(
+             [this]() noexcept { return player_.NeedsFrames() || editors_.NeedsFrames(); }),
          .detach = Delegate<void()>::CreateLambda([player]() noexcept { player->CloseSession(); }),
          .lease = lease});
     if (!frame) {
@@ -78,6 +81,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
 
     frame_ = Move(frame.Value());
     if (auto editors = editors_.Register({.extensions = shell.extensions,
+                                          .kinds = shell.kinds,
                                           .commands = shell.commands,
                                           .menus = shell.menus,
                                           .notifications = shell.notifications,

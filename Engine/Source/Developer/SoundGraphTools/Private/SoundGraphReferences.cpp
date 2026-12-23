@@ -1,5 +1,7 @@
 #include <SoundGraphTools/SoundGraphReferences.h>
 
+#include "SoundGraphIndexedAssets.h"
+
 #include <Base/Compiler.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -17,6 +19,7 @@
 #include <SoundGraph/SoundGraphPatch.generated.h>
 #include <SoundGraph/SoundGraphPatch.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
+#include <SoundGraphTools/SoundGraphCheck.h>
 #include <SoundGraphTools/SoundGraphPatchTools.h>
 
 // SoundGraph 참조 테이블 맞춤이다(Docs/Design/AudioSystem 3.60a.3절).
@@ -198,23 +201,6 @@ Result<void> OpenTables(const SoundGraphReferenceContext& context,
     return OpenTable<SignalBus>(context, ids.signalBuses, out.signalBuses);
 }
 
-// id가 색인에 있고 T인지다. 아니면 다시 저장해도 배열에 들지 않는다.
-template <class T>
-Result<bool> IsIndexedAs(ObjectRegistry& registry, const AssetIndex& index,
-                         const Guid& id) noexcept {
-    auto entry = index.FindById(AssetId{id});
-    if (!entry) {
-        return Result<bool>::Success(false);
-    }
-
-    auto derived = registry.Types().IsA(entry.Value()->type, TypeIdOf<T>());
-    if (!derived && derived.Error() != ErrorCode::OutOfMemory) {
-        return Result<bool>::Success(false);
-    }
-
-    return derived;
-}
-
 // ids 가운데 배열에 들 수 있는 것(IsIndexedAs)을 out에 더한다.
 template <class T>
 Result<void> AppendIndexed(ObjectRegistry& registry, const AssetIndex& index,
@@ -383,19 +369,8 @@ Result<void> SyncSoundGraphReferences(const SoundGraphReferenceContext& context,
         return value ? run(value.Value()->document) : Result<void>::Failure(value.Error());
     };
 
-    // 패키지를 여는 동안 그래프를 빌리지 않는다.
-    Array<Guid> roots(allocator);
-    if (auto listed = document([&](const nodegraph::GraphDocument& source) noexcept {
-            return CollectSoundGraphPatchIds(source, allocator, roots);
-        });
-        !listed) {
-        return listed;
-    }
-
     SoundGraphPatchSources patches(allocator);
-    if (auto gathered = patches.Gather(roots.View(), *context.registry, context.access,
-                                       context.opener, context.index, context.failure);
-        !gathered) {
+    if (auto gathered = GatherSoundGraphPatches(context, graph, patches); !gathered) {
         return gathered;
     }
 
@@ -472,19 +447,8 @@ Result<void> FindSoundGraphsMissingPatchReferences(const SoundGraphReferenceCont
         return value ? run(value.Value()->document) : Result<void>::Failure(value.Error());
     };
 
-    // 패키지를 여는 동안 Patch를 빌리지 않는다.
-    Array<Guid> roots(allocator);
-    if (auto listed = document([&](const nodegraph::GraphDocument& source) noexcept {
-            return CollectSoundGraphPatchIds(source, allocator, roots);
-        });
-        !listed) {
-        return listed;
-    }
-
     SoundGraphPatchSources patches(allocator);
-    if (auto gathered = patches.Gather(roots.View(), registry, context.access, context.opener,
-                                       context.index, context.failure);
-        !gathered) {
+    if (auto gathered = GatherSoundGraphPatches(context, patch, patches); !gathered) {
         return gathered;
     }
 

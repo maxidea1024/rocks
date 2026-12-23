@@ -1,3 +1,4 @@
+#include "../Private/SoundGraphEditorChecker.h"
 #include "../Private/SoundGraphEditorCommands.h"
 #include "SoundGraphEditorTestSupport.h"
 
@@ -100,7 +101,7 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
 
     const ui::CommandSet* set = scene.commands.FindSet(editor::SoundGraphEditorCommandSetName);
     REQUIRE(set != nullptr);
-    CHECK(set->Parent() == &scene.sets.graphEditor && set->Commands().Size() == 6);
+    CHECK(set->Parent() == &scene.sets.graphEditor && set->Commands().Size() == 7);
     const ui::CommandInfo* toggle = set->Find(editor::SoundGraphEditorTogglePlaybackCommand);
     REQUIRE(toggle != nullptr);
     CHECK(toggle->defaults.primary == ui::KeyChord{.key = input::Key::Space});
@@ -115,9 +116,14 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
                                 "Home",
                                 editor::SoundGraphEditorGraphSection,
                                 "AutoArrange",
+                                "RefreshPatchNodes",
                                 "Wires"};
-    const StringView patch[] = {editor::SoundGraphEditorToolsSection, "Home",
-                                editor::SoundGraphEditorGraphSection, "AutoArrange", "Wires"};
+    const StringView patch[] = {editor::SoundGraphEditorToolsSection,
+                                "Home",
+                                editor::SoundGraphEditorGraphSection,
+                                "AutoArrange",
+                                "RefreshPatchNodes",
+                                "Wires"};
     const StringView wires[] = {editor::SoundGraphEditorWireShapeSection, "CurveWires",
                                 "LineWires"};
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorToolBarName, graph));
@@ -339,8 +345,11 @@ TEST(EditorAudio_SoundGraphWindowFailures) {
     auto set = SharedPtr<ui::CommandSet>::TryMake(scene.allocator, scene.allocator);
     REQUIRE(set);
     const Name output[] = {scene.preview.sounds.Intern("Sound.Output.Mono")};
-    const editor::SoundGraphEditorCommandArgs args{
-        .set = set.Value(), .bindings = &scene.commands.Bindings(), .outputTypes = output};
+    editor::SoundGraphEditorChecker checker(scene.allocator);
+    const editor::SoundGraphEditorCommandArgs args{.set = set.Value(),
+                                                   .bindings = &scene.commands.Bindings(),
+                                                   .outputTypes = output,
+                                                   .checker = &checker};
     editor::SoundGraphEditorCommandArgs wrong = args;
     wrong.set = {};
     CHECK(editor::MakeSoundGraphEditorCommandList(scene.allocator, wrong).Error() ==
@@ -349,6 +358,15 @@ TEST(EditorAudio_SoundGraphWindowFailures) {
     wrong.outputTypes = {};
     CHECK(editor::MakeSoundGraphEditorCommandList(scene.allocator, wrong).Error() ==
           ErrorCode::InvalidArgument);
+    wrong = args;
+    wrong.checker = nullptr;
+    CHECK(editor::MakeSoundGraphEditorCommandList(scene.allocator, wrong).Error() ==
+          ErrorCode::InvalidArgument);
+    // 시작하지 않은 검사기는 아무 일도 하지 않는다.
+    checker.Update();
+    CHECK(!checker.NeedsUpdate() && !checker.CanRefreshPatches());
+    CHECK(checker.CheckNow() == editor::SoundGraphCheckState::Unknown);
+    CHECK(checker.Start({}).Error() == ErrorCode::InvalidArgument);
     wrong = args;
     wrong.player = &scene.preview.player;
     CHECK(editor::MakeSoundGraphEditorCommandList(scene.allocator, wrong).Error() ==

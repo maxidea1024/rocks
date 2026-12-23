@@ -382,6 +382,7 @@ private:
     Result<bool> ResolveVariable(uint32 variable) noexcept;
     Result<bool> ConvertSource(uint32 origin, Name pin, ValueSource& source,
                                SoundPinType to) noexcept;
+    Result<bool> PassThroughNode(uint32 origin, ValueSource& source) noexcept;
     Result<void> FeedSource(uint32 origin, const ValueSource& source, uint32 toNode,
                             uint32 toPin) noexcept;
     Result<void> ConnectResolved(uint32 origin, Name pin, const ValueSource& source, uint32 toNode,

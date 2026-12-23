@@ -23,6 +23,7 @@ class NamePool;
 
 namespace rocks::editor {
 
+class AssetKindRegistry;
 class EditorNotifications;
 class GraphVisualRegistry;
 class MenuRegistry;
@@ -43,14 +44,16 @@ struct SoundGraphNodesDeleter {
 //
 // 사용 예:
 //   SoundGraphEditorRegistration editors(allocator);
-//   (void)editors.Register({.extensions = extensions, .commands = commands, .menus = menus,
-//                           .notifications = notifications, .player = player}, lease);
+//   (void)editors.Register({.extensions = extensions, .kinds = kinds, .commands = commands,
+//                           .menus = menus, .notifications = notifications, .player = player},
+//                           lease);
 //   editors.Release();
 class SoundGraphEditorRegistration final {
 public:
     // 셸 재료다. Release까지 산다.
     struct Shell {
         ShellExtensions& extensions;
+        AssetKindRegistry& kinds;
         EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
@@ -68,6 +71,14 @@ public:
 
     // 열린 편집기 창의 내용과 그래프 세션을 닫고 모두 놓는다. 올리지 않았으면 할 일이 없다.
     void Release() noexcept;
+
+    // 열린 창의 밀린 자동 검사를 한다(셸 프레임 확장이 부른다 — 3.60a.5절).
+    void Tick() noexcept;
+    // 검사할 것이 있어 다음 프레임이 필요한지다.
+    bool NeedsFrames() const noexcept;
+
+    // content를 내용으로 하는 창이다(없으면 빈 참조). self-test와 시험이 쓴다.
+    SharedPtr<SoundGraphEditorWindow> WindowOf(const ui::Element& content) const noexcept;
 
     // 새 SoundGraph나 SoundGraphPatch를 만들어 저장한다(종류 만들기 — 편집기는 열지 않는다).
     // 실패는 셸 알림으로도 띄운다. 오류: 등록 전이거나 열린 에셋 세션이 없음 NotReady,
@@ -94,10 +105,11 @@ private:
     Result<AssetEditorContent> Make(SoundGraphEditorKind kind,
                                     const AssetEditorArgs& args) noexcept;
     Result<void> KeepWindow(const SharedPtr<SoundGraphEditorWindow>& window) noexcept;
-    bool SelfCheck(ui::Element& content) noexcept;
+    bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     ShellExtensions* extensions_ = nullptr;
+    AssetKindRegistry* kinds_ = nullptr;
     EditorCommands* commands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
     SoundPreviewPlayer* player_ = nullptr;
@@ -105,7 +117,7 @@ private:
     SharedPtr<ui::CommandSet> commandSet_;
     UniquePtr<soundgraph::SoundGraphNodeRegistry, SoundGraphNodesDeleter> nodes_;
     SharedPtr<const GraphVisualRegistry> visuals_;
-    // 만든 창이다(self-test가 내용으로 찾는다). 닫힌 것은 다음 창을 만들 때 치운다.
+    // 만든 창이다(프레임 검사와 self-test가 돈다). 닫힌 것은 다음 창을 만들 때 치운다.
     Array<WeakPtr<SoundGraphEditorWindow>> windows_;
     CommandSetToken commandsToken_;
     MenuOwnerToken menuOwner_;

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "SoundGraphAssetDropTarget.h"
+#include "SoundGraphEditing.h"
+#include "SoundGraphEditorChecker.h"
+
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
@@ -8,10 +12,20 @@
 #include <Core/Text/Name.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <GraphView/GraphAssetField.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <Object/AssetId.h>
+#include <SoundGraphTools/SoundGraphPromote.h>
+
+namespace rocks {
+
+class EditorPackageSet;
+
+} // namespace rocks
 
 namespace rocks::nodegraph {
 
+struct GraphFragment;
 struct GraphTextContext;
 
 } // namespace rocks::nodegraph
@@ -28,16 +42,22 @@ class CommandList;
 class CommandSet;
 class DockManager;
 class Element;
+class MenuBuilder;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class AssetKindRegistry;
+class EditorNotifications;
 class GraphCanvas;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class ShellExtensions;
+class SoundGraphMembersView;
 class SoundPreviewPlayer;
+struct GraphContextMenuContext;
+struct PanelSelfCheckContext;
 
 // 창이 여는 문서의 종류다.
 enum class SoundGraphEditorKind : uint8 {
@@ -55,13 +75,17 @@ struct SoundGraphEditorWindowArgs {
     soundgraph::SoundGraphNodeRegistry* nodes = nullptr;
     SharedPtr<const GraphVisualRegistry> visuals;
     SoundPreviewPlayer* player = nullptr;
+    // Patch 노드의 에셋을 여는 셸 재료다.
+    AssetKindRegistry* kinds = nullptr;
+    EditorNotifications* notifications = nullptr;
     // 캔버스의 편집 명령 셋이다(셸의 Generic·GraphEditor).
     const ui::CommandSet* generic = nullptr;
     const ui::CommandSet* graphEditor = nullptr;
 };
 
-// SoundGraph·SoundGraphPatch 편집기의 창 내용이다(Docs/Design/AudioSystem 3.60a.4절): 왼쪽 Details,
-// 가운데 그래프다. 에셋의 재생은 에셋 목록과 같은 SoundPreviewPlayer가 맡는다.
+// SoundGraph·SoundGraphPatch 편집기의 창 내용이다(Docs/Design/AudioSystem 3.60a.4절): 왼쪽
+// 위 Members, 왼쪽 아래 Details, 가운데 그래프다. 에셋의 재생은 에셋 목록과 같은
+// SoundPreviewPlayer가 맡는다.
 //
 // 사용 예(편집기 공장):
 //   auto window = SharedPtr<SoundGraphEditorWindow>::TryMake(allocator, allocator);
@@ -87,6 +111,19 @@ public:
     // 이 에셋의 재생을 멈추고 그래프와 세부 패널을 놓는다. 두 번째부터는 할 일이 없다.
     void Release() noexcept;
 
+    // 밀린 자동 검사와 멤버 목록 갱신을 한다(셸 프레임마다 — 3.60a.5절).
+    void Update() noexcept;
+    bool NeedsFrames() const noexcept;
+
+    // Members 탭이다.
+    SoundGraphMembersView* Members() const noexcept {
+        return members_.Get();
+    }
+
+    const SoundGraphEditorChecker& Checker() const noexcept {
+        return checker_;
+    }
+
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
         return docks_;
     }
@@ -107,34 +144,79 @@ public:
     }
 
     // 셸 self-test의 내용 검사다: Home, 연결선 모양, 노드 메뉴, 복사·붙여넣기, Auto Arrange,
-    // 재생·멈춤을 창 명령으로 돌리고 편집은 되돌린다. 실패는 Error 로그와 거짓이다.
-    bool SelfCheck() noexcept;
+    // 멤버 만들기, clip 끌어 놓기, 재생·멈춤, 오류 마커를 창 명령으로 돌리고 편집은 되돌린다. 멤버,
+    // 끌어 놓기, 오류 마커의 화면은 context.capture로 남긴다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
     Result<void> BuildGraph(const SoundGraphEditorWindowArgs& args) noexcept;
+    Result<void> BuildMembers(const SoundGraphEditorWindowArgs& args) noexcept;
+    // 캔버스에 끌어 놓은 것을 Members 탭과 에셋 놓기로 나눈다.
+    Result<void> BuildDrop() noexcept;
+    SoundGraphEditTarget EditTarget() const noexcept;
+    // clip과 WaveTable bank 핀의 에셋 칸을 만든다.
+    Result<GraphAssetField> MakeAssetField(GraphAssetFieldArgs&& args) noexcept;
+    // 붙여 넣는 멤버의 겹치는 이름을 새로 짓고 남는 Set을 뺀다.
+    void PreparePaste(nodegraph::GraphFragment& fragment) noexcept;
+    // 캔버스의 핀·노드 문맥 메뉴에 핀 올리기를 더한다(3.60a.8절).
+    void ExtendGraphMenu(const GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept;
+    void AddPinPromotions(ui::MenuBuilder& menu) noexcept;
+    void AddNodePromotions(Guid graph, ui::MenuBuilder& menu) noexcept;
+    // 메뉴를 연 핀을 올리고 새 노드를 고르고 이름 편집을 연다.
+    void PromotePin(soundgraph::SoundGraphPromotion promotion) noexcept;
+    // 메뉴를 연 노드들의 이어지지 않은 입력을 올리고 새 노드를 고른다.
+    void PromoteNodeInputs(Guid graph, bool shared) noexcept;
     Result<void> BuildDocks(const SoundGraphEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const SoundGraphEditorWindowArgs& args) noexcept;
+    // 보이는 그래프의 node가 Patch 노드면 참이고 patch에 그 에셋 id를 둔다.
+    Result<bool> ReadShownPatch(Guid node, Guid& patch) noexcept;
+    // Patch 노드가 부르는 Patch의 편집기를 연다. 다른 노드면 할 일이 없다. 실패는 셸 알림이다.
+    void OpenNodeAsset(Guid node) noexcept;
+    void NoticeOpenFailed(StringView path, ErrorCode error) noexcept;
     bool SelfCheckView() noexcept;
     bool SelfCheckEdits() noexcept;
+    bool SelfCheckMembers(const PanelSelfCheckContext& context) noexcept;
+    // clip을 만들어 그래프에 끌어 놓고 노드 메뉴와 놓인 노드의 화면을 남긴다. self-test
+    // 프로젝트에서만 한다.
+    bool SelfCheckDrop(const PanelSelfCheckContext& context) noexcept;
     bool SelfCheckPlayback() noexcept;
+    bool SelfCheckDiagnostics(const PanelSelfCheckContext& context) noexcept;
     // 보이는 그래프의 노드 수다. 읽지 못하면 거짓이다.
     bool CountNodes(usize& count) const noexcept;
     bool ReadPositions(Array<Vec2>& positions) const noexcept;
     // 보기 가운데에서 노드 메뉴를 열어 displayName 항목을 고른다.
     bool AddNodeFromMenu(StringView displayName) noexcept;
+    // 열린 노드 메뉴에서 displayName 항목을 고른다. 없으면 메뉴를 닫고 거짓이다.
+    bool ChooseMenuNode(StringView displayName) noexcept;
+    // 모든 노드 아래의 빈 그래프 점이다.
+    Vec2 SelfCheckFreeSpot() const noexcept;
+    // clip을 빈 점에 놓는다. 노드 메뉴가 열리면 참이다.
+    bool SelfCheckDropClip(AssetId clip, bool setValue) noexcept;
 
     Allocator& allocator_;
     SoundPreviewPlayer* player_ = nullptr;
+    EditorPackageSet* packages_ = nullptr;
+    const soundgraph::SoundGraphNodeRegistry* nodes_ = nullptr;
+    AssetKindRegistry* kinds_ = nullptr;
+    InspectorAssetContext assetContext_{};
+    EditorNotifications* notifications_ = nullptr;
     SoundGraphEditorKind kind_ = SoundGraphEditorKind::Graph;
     AssetId asset_{};
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
+    SharedPtr<SoundGraphMembersView> members_;
     SharedPtr<ui::DockManager> docks_;
     SharedPtr<ui::CommandList> commands_;
     // 캔버스 클립보드가 쓰는 조각 글 문맥이다. 캔버스에서 뗀 뒤 놓는다.
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
     Array<Name> outputTypes_;
+    SoundGraphEditorChecker checker_;
+    SoundGraphAssetDropTarget assetDrop_;
+    // 문맥 메뉴를 연 핀, 고른 노드들, 사용자다. 메뉴 항목이 쓴다.
+    soundgraph::SoundGraphPinRef promotePin_;
+    Array<Guid> promoteNodes_;
+    uint32 promoteUser_ = 0;
     bool released_ = false;
 };
 
