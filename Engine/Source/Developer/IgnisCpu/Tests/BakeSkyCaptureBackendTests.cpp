@@ -41,7 +41,7 @@ public:
         sample_.transmittance = Vec3(transmittance, transmittance, transmittance);
     }
 
-    BakeMediumSample Evaluate(const Vec3&, float, uint32) const noexcept override {
+    BakeMediumSample Evaluate(const Vec3&, float) const noexcept override {
         return sample_;
     }
 
@@ -49,15 +49,32 @@ private:
     BakeMediumSample sample_;
 };
 
-// 받은 인자를 그대로 값으로 돌려주는 매질이다(거리와 조합 번호를 확인한다).
+// 받은 인자를 그대로 값으로 돌려주는 매질이다(방향과 거리를 확인한다).
 class EchoMedium final : public BakeSkyMedium {
 public:
-    BakeMediumSample Evaluate(const Vec3& direction, float distance,
-                              uint32 materialCombo) const noexcept override {
+    BakeMediumSample Evaluate(const Vec3& direction, float distance) const noexcept override {
         BakeMediumSample out;
-        out.scattering = Vec3(distance, static_cast<float>(materialCombo), direction.x);
+        out.scattering = Vec3(distance, direction.x, direction.y);
         return out;
     }
+};
+
+// 조합 하나를 하늘로 다루는 매질이다.
+class BackdropMedium final : public BakeSkyMedium {
+public:
+    explicit BackdropMedium(uint32 combo) noexcept : combo_(combo) {
+    }
+
+    BakeMediumSample Evaluate(const Vec3&, float) const noexcept override {
+        return {};
+    }
+
+    bool IsBackdrop(uint32 materialCombo) const noexcept override {
+        return materialCombo == combo_;
+    }
+
+private:
+    uint32 combo_;
 };
 
 bool NearColor(const Vec3& value, const Vec3& expected) noexcept {
@@ -79,7 +96,12 @@ bool NearColor(const Vec3& value, const Vec3& expected) noexcept {
 bool SameSample(const BakeSkySample& a, const BakeSkySample& b) noexcept {
     return platform::MemoryCompare(&a.radiance, &b.radiance, sizeof(Vec3)) == 0 &&
            platform::MemoryCompare(&a.transmittance, &b.transmittance, sizeof(Vec3)) == 0 &&
-           a.overflowRays == b.overflowRays && a.isValid == b.isValid;
+           a.overflowRays == b.overflowRays && a.isValid == b.isValid &&
+           a.backdrop.instance == b.backdrop.instance &&
+           a.backdrop.triangle == b.backdrop.triangle &&
+           a.backdrop.materialCombo == b.backdrop.materialCombo &&
+           a.backdrop.weightB == b.backdrop.weightB && a.backdrop.weightC == b.backdrop.weightC &&
+           a.backdrop.isFront == b.backdrop.isFront;
 }
 
 // 하늘 광선을 세 가지(Embree와 같은 식의 전수 교차, 스레드 없는 CPU 백엔드, 스레드 여럿인 CPU
@@ -214,7 +236,7 @@ TEST(BakeSkyCaptureBackend_NearPlane) {
     CHECK(NearColor(sample.transmittance, Vec3(1.0f, 1.0f, 1.0f)));
 }
 
-// 매질은 닿은 거리·방향·조합 번호를 받고, 표면 휘도는 (S + V × 휘도)로 덮인다.
+// 매질은 닿은 거리·방향을 받고, 표면 휘도는 (S + V × 휘도)로 덮인다.
 TEST(BakeSkyCaptureBackend_Medium) {
     SkyRig rig;
     (void)rig.Builder().AddMaterial({});
@@ -224,7 +246,39 @@ TEST(BakeSkyCaptureBackend_Medium) {
     CHECK(NearColor(rig.Trace(SkyRig::Forward(), ConstantMedium(scattering, 0.5f)).radiance,
                     scattering + color * 0.5f));
     CHECK(NearColor(rig.Trace(SkyRig::Forward(), EchoMedium()).radiance,
-                    color + Vec3(WallDistance, 1.0f, 1.0f)));
+                    color + Vec3(WallDistance, 1.0f, 0.0f)));
+}
+
+// 하늘로 다루는 조합에 닿으면 값 대신 자리를 알려 준다. 앞의 반투명 층은 그대로 쌓인다.
+TEST(BakeSkyCaptureBackend_Backdrop) {
+    constexpr float Opacity = 0.25f;
+    const Vec3 color(4.0f, 5.0f, 6.0f);
+    SkyRig rig;
+    BakeTestMaterial glass = Glowing(color);
+    glass.blendMode = BakeBlendMode::Translucent;
+    glass.opacity = Opacity;
+    const uint32 glassInstance = rig.AddWall(glass, WallDistance * 0.5f);
+    const uint32 wall = rig.AddWall(Glowing(color));
+    REQUIRE(glassInstance != wall);
+    const BakeSkyRay ray = SkyRig::Forward();
+
+    // 조합 번호는 재질을 더한 순서다.
+    const BakeSkySample plain = rig.Trace(ray, BackdropMedium(2));
+    CHECK((!plain.backdrop.IsHit() && NearColor(plain.transmittance, Vec3())));
+    CHECK(NearColor(plain.radiance, color));
+
+    const BakeSkySample sky = rig.Trace(ray, BackdropMedium(1));
+    CHECK(NearColor(sky.radiance, color * Opacity));
+    CHECK(NearColor(sky.transmittance, Vec3(1.0f, 1.0f, 1.0f) * (1.0f - Opacity)));
+    REQUIRE(sky.backdrop.IsHit());
+    CHECK((sky.backdrop.instance == wall && sky.backdrop.materialCombo == 1));
+    CHECK(sky.backdrop.isFront);
+    const float weightA = 1.0f - sky.backdrop.weightB - sky.backdrop.weightC;
+    CHECK((weightA >= 0.0f && sky.backdrop.weightB >= 0.0f && sky.backdrop.weightC >= 0.0f));
+
+    // 반투명 층은 하늘로 다루지 않는다.
+    const BakeSkySample layer = rig.Trace(ray, BackdropMedium(0));
+    CHECK((!layer.backdrop.IsHit() && NearColor(layer.radiance, color)));
 }
 
 // 14.12.5절 합성 테이블: 블렌드 모드마다 더하는 값과 배경 가중이다.
