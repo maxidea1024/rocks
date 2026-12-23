@@ -11,6 +11,111 @@
     "AssetKind.StaticMesh": {
       "source": "Static Mesh"
     },
+    "MeshEditor.Cloth.EditFailed": {
+      "source": "The clothing data could not be changed."
+    },
+    "MeshEditor.Cloth.LodMapped": {
+      "source": "Failed to bind clothing asset {Name} LOD{ClothLod} as LOD{ClothLod} is already mapped to mesh LOD{MeshLod}."
+    },
+    "MeshEditor.Cloth.LodMissing": {
+      "source": "Failed to bind clothing asset {Name} LOD{ClothLod} as LOD{ClothLod} does not exist."
+    },
+    "MeshEditor.Clothing.Data": {
+      "source": "Clothing Data"
+    },
+    "MeshEditor.Clothing.Data.DeleteLod": {
+      "source": "Delete LOD{ClothLod}"
+    },
+    "MeshEditor.Clothing.Data.Empty": {
+      "source": "No Assets Available"
+    },
+    "MeshEditor.Clothing.Data.NameEmpty": {
+      "source": "Clothing data must have a name."
+    },
+    "MeshEditor.Clothing.Data.NameNone": {
+      "source": "\"None\" cannot be used as a name."
+    },
+    "MeshEditor.Clothing.Deformer": {
+      "source": "Mesh Proxy Deformer"
+    },
+    "MeshEditor.Clothing.Deformer.MultipleInfluences": {
+      "source": "Use Multiple Influences"
+    },
+    "MeshEditor.Clothing.Deformer.MultipleInfluencesToolTip": {
+      "source": "When enabled, use multiple triangles from the simulation mesh to deform the render section, instead of a single one."
+    },
+    "MeshEditor.Clothing.Deformer.SearchRadius": {
+      "source": "Search Radius"
+    },
+    "MeshEditor.Clothing.Deformer.SearchRadiusToolTip": {
+      "source": "The search radius around the render section vertices to look for all the influencing simulation triangles."
+    },
+    "MeshEditor.Clothing.Deformer.SmoothTransition": {
+      "source": "Smooth Transition"
+    },
+    "MeshEditor.Clothing.Deformer.SmoothTransitionToolTip": {
+      "source": "Whether to enable smooth transitions between kinematic and dynamic simulation triangles deforming the render section."
+    },
+    "MeshEditor.Clothing.Lod": {
+      "source": "LOD{ClothLod}"
+    },
+    "MeshEditor.Clothing.Masks": {
+      "source": "Masks"
+    },
+    "MeshEditor.Clothing.Masks.Add": {
+      "source": "Add a Mask"
+    },
+    "MeshEditor.Clothing.Masks.CopyFrom": {
+      "source": "Copy From Mask"
+    },
+    "MeshEditor.Clothing.Masks.CopyFromToolTip": {
+      "source": "Replace this mask with values from another mask on this cloth"
+    },
+    "MeshEditor.Clothing.Masks.Empty": {
+      "source": "No masks available"
+    },
+    "MeshEditor.Clothing.Masks.EnabledToolTip": {
+      "source": "Sets whether this mask is enabled and can affect final parameters for its target parameter."
+    },
+    "MeshEditor.Clothing.Masks.Name": {
+      "source": "Name"
+    },
+    "MeshEditor.Clothing.Masks.NameEmpty": {
+      "source": "A mask must have a name."
+    },
+    "MeshEditor.Clothing.Masks.NameNone": {
+      "source": "\"None\" cannot be used as a name."
+    },
+    "MeshEditor.Clothing.Masks.SetTarget": {
+      "source": "Set Target"
+    },
+    "MeshEditor.Clothing.Masks.SetTargetToolTip": {
+      "source": "Choose the target for this mask"
+    },
+    "MeshEditor.Clothing.Masks.Sources": {
+      "source": "Masks"
+    },
+    "MeshEditor.Clothing.Masks.Target": {
+      "source": "Target"
+    },
+    "MeshEditor.Clothing.Masks.Targets": {
+      "source": "Targets"
+    },
+    "MeshEditor.Clothing.Menu.Actions": {
+      "source": "Actions"
+    },
+    "MeshEditor.Clothing.Menu.Delete": {
+      "source": "Delete"
+    },
+    "MeshEditor.Clothing.Menu.Rename": {
+      "source": "Rename"
+    },
+    "MeshEditor.Clothing.NoSelection": {
+      "source": "Select clothing data to edit its settings."
+    },
+    "MeshEditor.Clothing.SelectLod": {
+      "source": "Select LOD{ClothLod}"
+    },
     "MeshEditor.Commands.ReimportLods": {
       "source": "Reimport Mesh + LODs"
     },
@@ -94,6 +199,36 @@
     },
     "MeshEditor.Details.ApplyBeforeClose": {
       "source": "Would you like to apply level of detail changes to {Name}?\n\n(No will lose all changes!)"
+    },
+    "MeshEditor.Details.Cloth.BoneWeights": {
+      "source": "Bone Weights"
+    },
+    "MeshEditor.Details.Cloth.Entry": {
+      "source": "{Name} - LOD{ClothLod}"
+    },
+    "MeshEditor.Details.Cloth.FixedVertices": {
+      "source": "Fixed Verts"
+    },
+    "MeshEditor.Details.Cloth.Index": {
+      "source": "Index [ {Cloth} ]"
+    },
+    "MeshEditor.Details.Cloth.Lod": {
+      "source": "LOD {ClothLod}"
+    },
+    "MeshEditor.Details.Cloth.None": {
+      "source": "None"
+    },
+    "MeshEditor.Details.Cloth.SimulatedVertices": {
+      "source": "Simul Verts"
+    },
+    "MeshEditor.Details.Cloth.Stats": {
+      "source": "Statistics"
+    },
+    "MeshEditor.Details.Cloth.TooMany": {
+      "source": "Too much clothing data to show ({Count})"
+    },
+    "MeshEditor.Details.Cloth.Triangles": {
+      "source": "Sim Triangles"
     },
     "MeshEditor.Details.Lod.Build": {
       "source": "Build Settings"
@@ -311,6 +446,9 @@
     "MeshEditor.Details.Sections.CastShadows": {
       "source": "Cast Shadows"
     },
+    "MeshEditor.Details.Sections.Clothing": {
+      "source": "Clothing"
+    },
     "MeshEditor.Details.Sections.CollisionOffToolTip": {
       "source": "This LOD is not used for collision, see the LODForCollision setting."
     },
@@ -455,11 +593,29 @@
     "MeshEditor.Preview.LoadFailed": {
       "source": "The mesh could not be shown. See the Output Log for details."
     },
+    "MeshEditor.Preview.Lod.Auto": {
+      "source": "LOD Auto"
+    },
+    "MeshEditor.Preview.Lod.AutoToolTip": {
+      "source": "Automatically select the Level of Detail."
+    },
+    "MeshEditor.Preview.Lod.Heading": {
+      "source": "Preview LODs"
+    },
+    "MeshEditor.Preview.Lod.Number": {
+      "source": "LOD {Lod}"
+    },
+    "MeshEditor.Preview.Lod.NumberToolTip": {
+      "source": "Sets the Level of Detail to {Lod}"
+    },
+    "MeshEditor.Preview.Lod.ToolTip": {
+      "source": "Set the Level of Detail of the viewport."
+    },
+    "MeshEditor.Tab.PreviewScene": {
+      "source": "Preview Scene Settings"
+    },
     "MeshEditor.ToolBar.ReimportOptions": {
       "source": "Reimport Options"
-    },
-    "MeshEditor.Viewport.Hint": {
-      "source": "The preview viewport will appear here."
     },
     "SkeletalMeshEditor.Commands.Category": {
       "source": "Skeletal Mesh Editor"
@@ -502,6 +658,9 @@
     },
     "SkeletalMeshEditor.Tab.AssetDetails": {
       "source": "Asset Details"
+    },
+    "SkeletalMeshEditor.Tab.Clothing": {
+      "source": "Clothing"
     },
     "SkeletalMeshEditor.Tab.Viewport": {
       "source": "Viewport 1"
