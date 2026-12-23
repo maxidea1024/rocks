@@ -1,0 +1,121 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
+#include <NetGame/NetHostTypes.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+class GameInstance;
+class World;
+struct MapDesc;
+struct TickContext;
+} // namespace rocks
+
+namespace rocks::net {
+
+class NetClientHost;
+class NetClientJob;
+class NetServerHost;
+class NetSessionClient;
+class NetSessionServer;
+struct NetHostShared;
+
+// 게임 하나의 네트워크다(Docs/Design/GameNetworking 5.11절). GameInstance마다 하나이고 World를 넘어
+// 산다. NetInstanceSubsystem이 소유한다.
+//
+// - 전용 서버(NetMode::DedicatedServer)는 첫 World를 열 때 저절로 듣기 시작한다.
+// - 클라이언트는 TryConnect로 접속한다. 받아들여지면 서버의 월드를 열고, 끝나면 기본 맵으로
+//   돌아온다. 까닭은 LastEnd에 남는다.
+//
+// 사용 예(메뉴의 접속 단추):
+//   auto& host = game.GetSubsystem<net::NetInstanceSubsystem>()->Host();
+//   net::NetConnectDesc desc;
+//   desc.host = "play.example.com";
+//   desc.playerName = "Kim";
+//   if (auto started = host.TryConnect(desc); !started) { ShowError(started.Error()); }
+//   // 결과는 NetHostHandler::OnHostStateChanged로 온다.
+//
+// 게임 스레드에서 쓴다. 상태를 바꾸는 함수는 World Tick 안에서도 부를 수 있다. 실제 일은 다음
+// frame의 OnInstanceTick과 World의 NetReceive·NetSend 단계에서 한다.
+class ROCKS_NETGAME_API NetHost {
+public:
+    NetHost() noexcept;
+    ~NetHost() noexcept;
+
+    NetHost(const NetHost&) = delete;
+    NetHost& operator=(const NetHost&) = delete;
+
+    // 게임의 값을 정한다. GameInstance::OnPostInit에서 부른다. 오류: 세션이 있거나 준비 중이면
+    // Busy, 글이 길거나 제어 문자가 있거나 port가 65535를 넘으면 InvalidArgument, OutOfMemory.
+    Result<void> TryConfigure(NetHostDesc desc) noexcept;
+
+    // 서버에 접속하기 시작한다. 메뉴 World는 받아들여질 때까지 그대로 돈다. 오류: 전용 서버거나
+    // 주소, 이름, 옵션이 규칙에 어긋나거나 token과 password를 함께 주면 InvalidArgument, 이미
+    // 접속 중이거나 취소한 접속의 이름 풀기가 여럿 남아 있으면 Busy, 공개키가 없고 묻는 것도
+    // 금지됐으면 PermissionDenied, 소켓이나 스레드를 만들지 못한 오류, OutOfMemory. 그 뒤의 실패는
+    // OnHostStateChanged(Offline)와 LastEnd로 온다.
+    Result<void> TryConnect(const NetConnectDesc& desc) noexcept;
+
+    // 서버에 알리고 나간다(또는 준비를 그만둔다). 접속하지 않았으면 아무것도 하지 않는다.
+    void Disconnect() noexcept;
+
+    NetHostState State() const noexcept;
+
+    // 마지막 접속이 끝난 까닭이다. 다음 접속이 끝날 때까지 그대로다.
+    const NetHostEnd& LastEnd() const noexcept;
+
+    // 로그인한 접속자(NetPlayer)다. 들어온 차례다. 서버가 아니면 0이다.
+    uint32 PlayerCount() const noexcept;
+    // 범위 밖이면 null handle이다.
+    ObjectHandle PlayerAt(uint32 index) const noexcept;
+
+    // 접속자를 내보낸다. text는 그 사람에게 보이고 NetMaxCloseTextBytes까지만 간다. 로그아웃은 다음
+    // 수신 때 한다. 오류: 서버가 아니거나 그 번호의 참가한 사람이 없으면 NotFound.
+    Result<void> TryKick(uint32 connectionId, StringView text = {}) noexcept;
+
+    // 형태, 월드, 속도, 접속자를 여러 줄로 적는다(net.status). 오류: OutOfMemory.
+    Result<void> DescribeStatus(StringBuilderBase& out) noexcept;
+
+    // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
+    // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
+    void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;
+
+    // 지금 세션이다. 없으면 null이다. 포인터를 남기지 않는다.
+    NetSessionServer* ServerSession() noexcept;
+    NetSessionClient* ClientSession() noexcept;
+
+private:
+    friend class NetInstanceSubsystem;
+
+    Result<void> Initialize(GameInstance& game) noexcept;
+    void Deinitialize(GameInstance& game) noexcept;
+    Result<void> OpenWorld(GameInstance& game, World& world, const MapDesc& map) noexcept;
+    void CloseWorld(GameInstance& game, World& world) noexcept;
+    void Tick(GameInstance& game) noexcept;
+
+    static Result<void> RunReceive(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
+
+    void FinishClient(GameInstance& game) noexcept;
+    // net.connect가 있으면 접속한다. 기본 맵을 연 뒤 한 번이다.
+    void ConnectAtStart() noexcept;
+    void UnbindCommands() noexcept;
+    void NotifyState() noexcept;
+
+    UniquePtr<NetHostShared> shared_;
+    UniquePtr<NetServerHost> server_;
+    UniquePtr<NetClientHost> client_;
+    // 취소했지만 아직 이름 서버를 기다리는 일이다.
+    Array<UniquePtr<NetClientJob>> abandoned_{NetAllocator()};
+    // 엔진 단계를 등록한 World다.
+    World* world_ = nullptr;
+    NetHostState reportedState_ = NetHostState::Offline;
+    bool ticked_ = false;
+    // 접속이 끝났지만 아직 알리지 않았다.
+    bool clientEnded_ = false;
+};
+
+} // namespace rocks::net

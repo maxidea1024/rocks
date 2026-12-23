@@ -125,8 +125,8 @@ void OutlinerView::OnItemDoubleClicked(uint64 key) noexcept {
 
     // Actor 줄 → 모든 레벨 viewport가 선택에 맞춘다(37.15절 3 — UE FActorBrowsingMode::
     // OnItemDoubleClick의 MoveViewportCamerasToActor, 첫 누름이 이미 그 줄을 골랐다).
-    if (viewports_ != nullptr && model_.FindByKey(key) != OutlinerNoItem) {
-        viewports_->FrameSelectionInAll();
+    if (model_.FindByKey(key) != OutlinerNoItem) {
+        session_.RequestFrameSelection();
     }
 }
 

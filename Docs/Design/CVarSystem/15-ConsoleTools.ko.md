@@ -15,6 +15,7 @@
 | `cvar.dump` · `cvar.dump overrides` | 전체 값 / 기본값과 다른 값만(JSON) |
 | `<명령> <인자…>` | 명령 실행 |
 | 이름 접두 | 자동완성(`CompleteConsoleName`) |
+| 이름 속 글자 | 제안(`FindConsoleNames` — 그 글자로 시작하는 이름이 먼저, 에디터 콘솔 입력이 쓴다) |
 
 - **구현 규칙**(CVR6):
   - 값 표기는 ReflectionText 명령행 단일 값 표기 하나다. enum은 이름(대소문자 무시) 또는 수를 받는다 — 수는 Config가 그 enum 스키마의 열거자로 바꿔 넘긴다(ReflectionText enum 표기는 이름만이다. 수 입력은 CVar 값 규칙(4.4절)이라 Config 값 검사 한 곳에 둔다 — 콘솔·`--set`·파일이 같다). 표시는 `3 (High)`다.

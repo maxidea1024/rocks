@@ -11,6 +11,7 @@ struct TextNode;
 class TextResolver;
 class TextInterner;
 class TextKeyCollector;
+class TextHistoryCodec;
 } // namespace detail
 
 class Text;
@@ -107,8 +108,9 @@ struct TextResolveLimits {
 };
 
 // 저장할 수 있는 Text 형태다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절). 비어
-// 있음·Invariant·Localized 셋이고, Format·숫자 이력은 실행 중에 만든 조합 문구라 저장 대상이
-// 아니다. 값은 Serialization TextWireForm의 형태 byte와 같다(ObjectRuntime codec이 옮긴다).
+// 있음·Invariant·Localized·CodeLiteral인 잎 문구이고, 조합 문구(Format·숫자 이력)는
+// Localization/TextHistory.h가 이력째 싣는다. 값은 Serialization TextWireForm의 형태 byte와
+// 같다(ObjectRuntime codec이 옮긴다).
 enum class TextPersistentForm : uint8 {
     Empty = 0,
     Invariant = 1,
@@ -254,8 +256,9 @@ public:
 
     // 저장할 수 있는 형태와 내용을 out에 둔다(리플렉션 B9l). 비어 있음(기본 생성·Reset)은 Empty,
     // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. 코드 문구(Loc과 CodeLiteral로
-    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. Format·숫자 이력과 메타데이터
-    // 문구(Metadata — 저장하지 않는다)는 Unsupported이고 out은 그대로다. 할당하지 않는다.
+    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. 조합 문구(Format·숫자 이력 —
+    // Localization/TextHistory.h의 WriteTextHistory로 싣는다)와 메타데이터 문구(Metadata —
+    // 저장하지 않는다)는 Unsupported이고 out은 그대로다. 할당하지 않는다.
     // out.source는 이 Text의 노드를 빌린다(이 Text를 바꾸거나 해제하기 전까지 유효).
     //
     // 사용 예:
@@ -285,9 +288,10 @@ public:
     // other와 이력 구조가 같은지 본다(값 같음 — Docs/Design/ChangeNotification.ko.md CN-D15, UE
     // FText::IdenticalTo의 깊은 비교와 같은 자리). 같은 노드를 공유하면 바로 같다. 아니면
     // 형태·원문 byte·ID·source revision을 비교하고, Format은 패턴과 인자(이름 byte·값)를 순서대로
-    // 재귀 비교한다. 둘 다 비어 있으면 같고 하나만 비어 있으면 다르다. 같은 원문을 가진 Invariant와
-    // Localized는 다르다(저장 형태가 다르다). 패턴 표지도 비교한다(같은 id·원문의 메타데이터와 에셋
-    // Localized는 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
+    // 재귀 비교한다. 숫자 인자는 종류(정수·부호 없는 정수·실수)와 값(실수는 비트)도 같아야 한다
+    // (저장 이력과 같은 기준). 둘 다 비어 있으면 같고 하나만 비어 있으면 다르다. 같은 원문을 가진
+    // Invariant와 Localized는 다르다(저장 형태가 다르다). 패턴 표지도 비교한다(같은 id·원문의
+    // 메타데이터와 에셋 Localized는 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
     // + 비교 byte)를 넘으면, 그리고 maxDepth가 64를 넘으면 다르다로 본다(보수적 — 같은데 다르다고
     // 하면 한 번 더 알릴 뿐이다). 할당하지 않는다.
     //
@@ -307,6 +311,7 @@ private:
     friend class detail::TextResolver;
     friend class detail::TextInterner;
     friend class detail::TextKeyCollector;
+    friend class detail::TextHistoryCodec;
 };
 
 struct TextResolveDiagnostics {

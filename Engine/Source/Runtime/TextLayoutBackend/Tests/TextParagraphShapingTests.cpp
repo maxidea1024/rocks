@@ -257,5 +257,30 @@ TEST(TextLayoutBackend_ParagraphRunsKeepCrLfTogether) {
     CHECK(shaped.clusters[1].byteEnd == 3 && shaped.clusters[1].hardBreak);
 }
 
+// 문단 셰이퍼도 한글 줄바꿈 방식을 따른다(UiToolkit 20장): 기본은 단어 단위라 공백 뒤 클러스터만
+// 나눌 수 있고, 음절 단위면 한글 클러스터마다 나눌 수 있다. run 경계는 관계없다.
+TEST(TextLayoutBackend_ParagraphRunsFollowTheHangulWrapping) {
+    ParagraphFixture fixture;
+    REQUIRE(fixture.Create(ParagraphRobotoPath));
+    // 클러스터: 한·국·공백·바·꿈이다. 둘째 단어 가운데서 run이 바뀐다.
+    constexpr StringView Text = "한국 바꿈";
+    const text::ParagraphRun runs[] = {{.byteEnd = 10, .typeface = "Regular", .size = 10},
+                                       {.byteEnd = 13, .typeface = "Regular", .size = 20}};
+    text::ShapedParagraph shaped(fixture.allocator);
+    REQUIRE(fixture.Shape(Text, runs, shaped));
+    REQUIRE(shaped.clusters.Size() == 5);
+    CHECK(!shaped.clusters[0].breakAfter && !shaped.clusters[1].breakAfter);
+    CHECK(shaped.clusters[2].breakAfter && !shaped.clusters[3].breakAfter);
+
+    REQUIRE(text::ShapeParagraphRuns(*fixture.backend, *fixture.font, Text, runs,
+                                     {.defaultTypeface = "Regular",
+                                      .defaultSize = 10,
+                                      .hangulWrapping = text::HangulWrapping::Syllable},
+                                     shaped));
+    REQUIRE(shaped.clusters.Size() == 5);
+    CHECK(shaped.clusters[0].breakAfter && !shaped.clusters[1].breakAfter);
+    CHECK(shaped.clusters[2].breakAfter && shaped.clusters[3].breakAfter);
+}
+
 } // namespace text_paragraph_shaping_tests_file
 } // namespace rocks::test

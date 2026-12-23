@@ -52,7 +52,9 @@ public:
     Result<void> RemoveSystem(PlumeSystemBatch* batch) noexcept;
 
     // 시간 += dt 뒤 묶음마다 Tick(8.16.6절 1–7단계)을 더한 차례로 돈다. dt < 1e-8이면 이미터
-    // tick만 건너뛴다(시스템 스크립트·나이·tick 수는 돈다).
+    // tick만 건너뛴다(시스템 스크립트·나이·tick 수는 돈다). 묶음 인자의 LWC·경계 값은 호스트
+    // 설정에서 온다. 오류: dt나 호스트 설정 값이 PlumeBatchTickArgsValid를 어기면
+    // InvalidArgument(시간·묶음 그대로).
     Result<void> Tick(float deltaTime) noexcept;
 
     // 누적 시간이다(시작 0 — Tick마다 dt를 더한 뒤 묶음에 Engine.Time·Engine.RealTime으로 준다).

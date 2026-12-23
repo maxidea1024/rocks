@@ -84,6 +84,16 @@ inline constexpr uint16 ParticleInts = 2;
 inline constexpr uint16 ParticleIdInts = 2;
 // 입자 수명 기본값이다(갱신이 나이 ≥ 수명인 입자를 버린다).
 inline constexpr float HandLifetime = 1.0f;
+
+// positions 옵션의 position 열이다(인스턴스 System.Where·입자 Particles.Position — 생성이 이 값을
+// 쓰고 갱신은 그대로 옮긴다. tile rebase 시험이 옮겨진 값을 본다).
+inline constexpr uint16 HandPositionComponents = 3;
+// 입자 position 열 수다(Particles.Position·Particles.PreviousPosition — rebase가 position 타입 열을
+// 모두 옮기는지 본다).
+inline constexpr uint16 HandParticlePositionColumns = 2;
+inline constexpr uint16 HandParticlePositionFloats =
+    HandPositionComponents * HandParticlePositionColumns;
+inline constexpr float HandPosition[HandPositionComponents] = {10.0f, -20.0f, 30.0f};
 // ID 표 밖 ID다(ParticleFault::UpdateBadId).
 inline constexpr int32 BadParticleId = 1 << 20;
 
@@ -147,6 +157,7 @@ struct HandOptions {
     bool persistentIds = false;     // 입자 영속 ID(Particles.ID)
     ParticleFault particleFault = ParticleFault::None;
     float lifetime = HandLifetime;
+    bool positions = false; // position 열(인스턴스 System.Where·입자 Particles.Position)
 };
 
 inline int32 EngineIndex(StringView name) noexcept {
@@ -163,14 +174,16 @@ inline int32 EngineIndex(StringView name) noexcept {
 // 시스템 스크립트를 조립한다: 매개변수(시드·tick·인스턴스 수·User 상태 둘·나이(·생성 수·묶음))와
 // uniform 0(dt)을 인스턴스 열로 옮기고, 프레임 수 열은 생성 0·갱신 입력 + 1이다.
 inline void BuildScript(bool update, ScriptFault fault, bool external, uint16 spawnInfos,
-                        Array<uint8>& out) noexcept {
+                        bool positions, Array<uint8>& out) noexcept {
     const bool spawnInfo = spawnInfos > 0;
     PlumeVmProgramBuilder builder;
     if (external) {
         (void)builder.AddExternal(0, "BatchTestExternal", 0, 0);
     }
 
-    const uint16 floats = static_cast<uint16>(InstanceFloats + spawnInfos * SpawnInfoFloats);
+    const uint16 positionStart = static_cast<uint16>(InstanceFloats + spawnInfos * SpawnInfoFloats);
+    const uint16 floats =
+        static_cast<uint16>(positionStart + (positions ? HandPositionComponents : 0));
     const uint16 intCount = static_cast<uint16>(InstanceInts + spawnInfos * SpawnInfoInts);
     const uint16 parameterInts =
         static_cast<uint16>(spawnInfo ? ParameterInts + SpawnInfoInts : ParameterInts);
@@ -245,6 +258,20 @@ inline void BuildScript(bool update, ScriptFault fault, bool external, uint16 sp
                      {instances, static_cast<uint16>(intStart + 1), spawnGroup});
     }
 
+    // position 열: 생성은 HandPosition, 갱신은 입력을 그대로 옮긴다.
+    for (uint16 component = 0; positions && component < HandPositionComponents; ++component) {
+        const uint16 value = builder.AddRegister();
+        const uint16 column = static_cast<uint16>(positionStart + component);
+        if (update) {
+            builder.Emit(PlumeVmOp::InputDataFloat, {instances, column, value});
+        } else {
+            builder.Emit(PlumeVmOp::Add, {builder.LiteralFloat(HandPosition[component]),
+                                          builder.LiteralFloat(0.0f), value});
+        }
+
+        builder.Emit(PlumeVmOp::OutputDataFloat, {instances, column, value});
+    }
+
     builder.Emit(PlumeVmOp::Done, {});
     builder.SetUniformCount(1);
     Need(static_cast<bool>(builder.Finish(out)), "Plume hand test script was not assembled");
@@ -286,7 +313,8 @@ inline void FillScript(PlumeCompiledScriptData& script, PlumeScriptRole role, bo
     script.role = role;
     Array<uint8> bytes(TestAllocator());
     BuildScript(update, update ? options.updateFault : ScriptFault::None,
-                !update && options.spawnExternal, SpawnInfoCount(options), bytes);
+                !update && options.spawnExternal, SpawnInfoCount(options), options.positions,
+                bytes);
     if (!update && options.truncateSpawn) {
         Need(static_cast<bool>(bytes.TryResize(bytes.Size() / 2)), "truncate failed");
     }
@@ -330,10 +358,11 @@ inline void BuildParticleSpawn(const HandOptions& options,
     const bool ids = options.persistentIds;
     const uint16 ints = static_cast<uint16>(ids ? ParticleInts + ParticleIdInts : ParticleInts);
     const bool reads = options.particleFault == ParticleFault::SpawnReadsInput;
+    const uint16 floatCount =
+        static_cast<uint16>(ParticleFloats + (options.positions ? HandParticlePositionFloats : 0));
     PlumeVmProgramBuilder builder;
-    const uint16 particles =
-        builder.AddDataSet({{reads ? ParticleFloats : uint16(0), reads ? ints : uint16(0), 0},
-                            {ParticleFloats, ints, 0}});
+    const uint16 particles = builder.AddDataSet(
+        {{reads ? floatCount : uint16(0), reads ? ints : uint16(0), 0}, {floatCount, ints, 0}});
     const uint16 tag = builder.AddRegister();
     const uint16 group = builder.AddRegister();
     const uint16 emitterAge = builder.AddRegister();
@@ -372,6 +401,16 @@ inline void BuildParticleSpawn(const HandOptions& options,
     builder.Emit(PlumeVmOp::OutputDataFloat, {particles, ParticleAgeFloat, age});
     builder.Emit(PlumeVmOp::OutputDataFloat, {particles, ParticleEmitterAgeFloat, emitterAge});
     builder.Emit(PlumeVmOp::OutputDataFloat, {particles, ParticleNoiseFloat, noise});
+    for (uint16 component = 0; options.positions && component < HandParticlePositionFloats;
+         ++component) {
+        const uint16 value = builder.AddRegister();
+        builder.Emit(PlumeVmOp::Add,
+                     {builder.LiteralFloat(HandPosition[component % HandPositionComponents]),
+                      builder.LiteralFloat(0.0f), value});
+        builder.Emit(PlumeVmOp::OutputDataFloat,
+                     {particles, static_cast<uint16>(ParticleFloats + component), value});
+    }
+
     builder.Emit(PlumeVmOp::OutputDataInt32, {particles, ParticleTagInt, tag});
     builder.Emit(PlumeVmOp::OutputDataInt32, {particles, ParticleGroupInt, group});
     if (ids) {
@@ -404,10 +443,12 @@ inline void BuildParticleUpdate(const HandOptions& options,
         (void)builder.AddExternal(0, "ParticleTestExternal", 0, 0);
     }
 
+    const uint16 floatCount =
+        static_cast<uint16>(ParticleFloats + (options.positions ? HandParticlePositionFloats : 0));
     const uint16 particles =
-        builder.AddDataSet({{ParticleFloats, inputInts, 0}, {ParticleFloats, ints, 0}});
-    uint16 floats[ParticleFloats] = {};
-    for (uint16 component = 0; component < ParticleFloats; ++component) {
+        builder.AddDataSet({{floatCount, inputInts, 0}, {floatCount, ints, 0}});
+    uint16 floats[ParticleFloats + HandParticlePositionFloats] = {};
+    for (uint16 component = 0; component < floatCount; ++component) {
         floats[component] = builder.AddRegister();
         builder.Emit(PlumeVmOp::InputDataFloat, {particles, component, floats[component]});
     }
@@ -424,7 +465,7 @@ inline void BuildParticleUpdate(const HandOptions& options,
     builder.Emit(PlumeVmOp::CmpLt,
                  {floats[ParticleAgeFloat], builder.LiteralFloat(options.lifetime), keep});
     builder.Emit(PlumeVmOp::AcquireIndex, {particles, keep});
-    for (uint16 component = 0; component < ParticleFloats; ++component) {
+    for (uint16 component = 0; component < floatCount; ++component) {
         if (options.particleFault == ParticleFault::UpdateSkipsColumn &&
             component == ParticleNoiseFloat) {
             continue;
@@ -462,6 +503,13 @@ inline void FillParticles(PlumeCompiledEmitterData& emitter, const HandOptions& 
     PlumeDataSetLayout& layout = emitter.particleLayout;
     for (const StringView name : {"Particles.Age", "Particles.EmitterAge", "Particles.Noise"}) {
         Need(static_cast<bool>(layout.AddVariable(name, PlumeTypes::Float)), "particle layout");
+    }
+
+    if (options.positions) {
+        for (const StringView name : {"Particles.Position", "Particles.PreviousPosition"}) {
+            Need(static_cast<bool>(layout.AddVariable(name, PlumeTypes::Position)),
+                 "particle layout");
+        }
     }
 
     for (const StringView name : {"Particles.Tag", "Particles.Group"}) {
@@ -526,6 +574,12 @@ inline void MakeSystem(PlumeCompiledSystemData& data, const HandOptions& options
         auto added = data.instanceLayout.AddVariable("A.MirroredSpawnInfo", type.Value());
         Need(static_cast<bool>(added), "instance layout failed");
         mirroredVariable = added.Value();
+    }
+
+    if (options.positions) {
+        Need(static_cast<bool>(
+                 data.instanceLayout.AddVariable("System.Where", PlumeTypes::Position)),
+             "instance layout failed");
     }
 
     data.systemExecutionState = options.systemStateColumn;
