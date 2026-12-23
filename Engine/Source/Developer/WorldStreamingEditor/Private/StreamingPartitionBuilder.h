@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -17,7 +18,7 @@ public:
     Result<void> Build() noexcept;
 
 private:
-    static constexpr uint32 NoRegion = ~uint32{0};
+    static constexpr uint32 NoRegion = NumericLimits<uint32>::Max();
 
     // layerIndices_ 안의 구간이다.
     struct LayerRange {
