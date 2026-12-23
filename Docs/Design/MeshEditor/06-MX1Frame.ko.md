@@ -51,7 +51,7 @@ Slate는 형제 계수를 합으로 나눈다. 정적 메시 오른쪽 기둥의
 
 ### 6.5 편집기 등록(MXD2)
 
-1. `ShellExtensions::RegisterAssetEditor`로 둘을 올린다. 이름·표시 이름은 6.1절, 첫 창 크기 1000×600, `layoutVersion` 1이다.
+1. `ShellExtensions::RegisterAssetEditor`로 둘을 올린다. 이름·표시 이름은 6.1절, 첫 창 크기 1000×600, `layoutVersion` 1이다(MX5d에서 Preview Scene Settings 탭을 더해 지금은 2다).
 2. `selfCheck`는 창 내용 검사(6.8절)다.
 3. 등록 순서는 명령 셋 둘 → 종류 둘 → 편집기 둘이다. 하나라도 실패하면 올린 것을 모두 놓고 그 오류를 돌려준다(Error 로그). 두 번 Register는 AlreadyExists다. Release는 편집기 → 종류 → 명령 셋 순서로 놓는다(host가 열린 창 내용을 먼저 놓는다).
 
