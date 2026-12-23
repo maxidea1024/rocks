@@ -139,7 +139,8 @@ Result<IntRect> TerrainPaintStroke::Apply(World& world, const TerrainSculptValue
     }
 
     if (paint.restriction == TerrainPaintingRestriction::AllowList) {
-        if (auto kept = KeepTerrainLayerAllowed(world, terrainGuid_, changed.Value(), layerInfo_);
+        if (auto kept = KeepTerrainLayerAllowed(world, terrainGuid_, changed.Value(), layerGuid_,
+                                                layerInfo_);
             !kept) {
             return PaintFailed(terrainGuid_, "add the layer to the layer allow lists",
                                kept.Error());
@@ -213,15 +214,16 @@ Result<IntRect> TerrainPaintStroke::ApplyBrush(World& world, const TerrainSculpt
         }
     }
 
-    // 함께 내리는 layer는 막힌 component에 평면이 없어 이미 0이다. 고른 layer만 본다.
+    // 고른 layer가 막힌 component에서는 함께 내릴 layer도 그대로 둔다. 내리기만 하면 아무것도
+    // 칠하지 않은 채 있던 칠이 사라진다.
     auto blocked = TerrainPaintBlock::Find(world, edit, layerGuid_, layerInfo_, paint.restriction);
     if (!blocked) {
         return PaintFailed(terrainGuid_, "read the painting restriction", blocked.Error());
     }
 
-    blocked.Value().Restore(edit, layers[0]);
     IntRect changed;
-    for (const TerrainLayerWeights& layer : layers) {
+    for (TerrainLayerWeights& layer : layers) {
+        blocked.Value().Restore(edit, layer);
         auto written = layer.Write(edit);
         if (!written) {
             return PaintFailed(terrainGuid_, "write the new weights", written.Error());

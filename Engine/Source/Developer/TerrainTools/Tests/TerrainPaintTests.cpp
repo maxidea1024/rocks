@@ -58,6 +58,10 @@ TEST(Terrain_PaintApproachReachesTarget) {
         }
 
         CHECK(weight == target);
+        // float에 남지 않을 만큼 약해도 1은 움직이고, 0이면 그대로다.
+        const int32 step = start > target ? -1 : 1;
+        CHECK(TerrainPaint::Approach(200, step > 0 ? 255 : 0, 1.0e-9f) == 200 + step);
+        CHECK(TerrainPaint::Approach(start, target, 0.0f) == start);
     }
 
     CHECK(TerrainPaint::Approach(10, 200, 5.0f) == 200);

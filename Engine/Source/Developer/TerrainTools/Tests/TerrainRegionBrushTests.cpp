@@ -100,6 +100,18 @@ TEST(Terrain_RegionBrushAddsAndErases) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
+// 펜 압력은 세기에 곱한다.
+TEST(Terrain_RegionBrushPressure) {
+    RegionScene scene(2, 2);
+    REQUIRE(scene.ready);
+    const TerrainBrushPosition positions[] = {
+        {.position = Vec2d(7.0, 5.0), .isInverted = false, .pressure = 0.5f}};
+    REQUIRE(EvaluateTerrainRegion(scene.GetWorld(), scene.guid, RegionValues(0.4f),
+                                  TerrainStrokeBrush{}, positions, scene.change));
+    REQUIRE(scene.Write());
+    CHECK(IsRegionNear(scene.At(7, 5), 0.2f));
+}
+
 // 칠한 만큼 지우면 float의 오차가 남지 않고 영역이 없어진다.
 TEST(Terrain_RegionBrushErasesResidue) {
     constexpr int32 Strokes = 7;

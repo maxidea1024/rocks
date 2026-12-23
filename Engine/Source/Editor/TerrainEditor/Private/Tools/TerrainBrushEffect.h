@@ -18,7 +18,7 @@ class TerrainChangeSink;
 //
 // 사용 예:
 //   auto effect = UniquePtr<TerrainHoleEffect>::TryMake(allocator, target, masks);
-//   if (effect) { stroke.Begin(Move(effect.Value()), *hit, isShift, values, brush); }
+//   if (effect) { stroke.Begin(Move(effect.Value()), *hit, modifiers, values, paint, brush); }
 class TerrainBrushEffect {
 public:
     virtual ~TerrainBrushEffect() = default;

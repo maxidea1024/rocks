@@ -17,6 +17,8 @@ struct TerrainBrushPosition {
     bool isInverted = false;
     // 그때의 펜 압력(0–1)이다. 마우스는 1이다. 도구 세기에 곱한다.
     float pressure = 1.0f;
+    // 그때 Ctrl을 누르고 있었다(배타로 칠할지를 정한다 — TerrainPaintValues::IsExclusive).
+    bool isAlternate = false;
 };
 
 } // namespace rocks

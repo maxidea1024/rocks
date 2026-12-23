@@ -14,6 +14,7 @@
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <TerrainTools/World/TerrainLayerAllowList.h>
+#include <TerrainTools/World/TerrainPaintRestriction.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/World.h>
 
@@ -35,9 +36,10 @@ Result<usize> PaintBlockLayerLimit(World& world, ObjectHandle component) noexcep
     });
 }
 
-// 칠 layer의 평면이 없는 component를 restriction이 막는지다.
-Result<bool> PaintBlockIsBlocked(World& world, ObjectHandle component,
-                                 const TerrainEditLayerData* layer, const AssetId& layerInfo,
+// 칠 layer의 평면이 없는 component를 restriction이 막는지다. planeCount는 그 edit layer에 이미 있는
+// 평면의 수다.
+Result<bool> PaintBlockIsBlocked(World& world, ObjectHandle component, usize planeCount,
+                                 const AssetId& layerInfo,
                                  TerrainPaintingRestriction restriction) noexcept {
     using BlockResult = Result<bool>;
     switch (restriction) {
@@ -49,8 +51,7 @@ Result<bool> PaintBlockIsBlocked(World& world, ObjectHandle component,
             return BlockResult::Failure(limit.Error());
         }
 
-        return BlockResult::Success(limit.Value() > 0 && layer != nullptr &&
-                                    layer->weights.Size() >= limit.Value());
+        return BlockResult::Success(limit.Value() > 0 && planeCount >= limit.Value());
     }
     case TerrainPaintingRestriction::ExistingOnly:
         return BlockResult::Success(true);
@@ -80,8 +81,9 @@ Result<TerrainPaintBlock> TerrainPaintBlock::Find(World& world, const TerrainWor
             continue;
         }
 
+        const usize planeCount = layer != nullptr ? layer->weights.Size() : 0;
         auto blocked =
-            PaintBlockIsBlocked(world, edit.ComponentAt(index), layer, layerInfo, restriction);
+            PaintBlockIsBlocked(world, edit.ComponentAt(index), planeCount, layerInfo, restriction);
         if (!blocked) {
             return FindResult::Failure(blocked.Error());
         }
@@ -114,6 +116,47 @@ void TerrainPaintBlock::Restore(const TerrainWorldEdit& edit,
             }
         }
     }
+}
+
+Result<void> KeepTerrainPaintable(World& world, const Guid& layerGuid, const AssetId& layerInfo,
+                                  TerrainPaintingRestriction restriction,
+                                  Array<ObjectHandle>& components) noexcept {
+    if (restriction == TerrainPaintingRestriction::None) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = components.Size(); index > 0; --index) {
+        const ObjectHandle component = components[index - 1];
+        bool hasPlane = false;
+        usize planeCount = 0;
+        const auto read =
+            world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+                const TerrainComponentEditData* data = value.EditData();
+                const TerrainEditLayerData* layer =
+                    data != nullptr ? data->FindLayer(layerGuid) : nullptr;
+                hasPlane = layer != nullptr && layer->FindWeights(layerInfo) != nullptr;
+                planeCount = layer != nullptr ? layer->weights.Size() : 0;
+            });
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        if (hasPlane) {
+            continue;
+        }
+
+        const auto blocked =
+            PaintBlockIsBlocked(world, component, planeCount, layerInfo, restriction);
+        if (!blocked) {
+            return Result<void>::Failure(blocked.Error());
+        }
+
+        if (blocked.Value()) {
+            (void)components.TryRemoveAt(index - 1); // 있는 자리다
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

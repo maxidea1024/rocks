@@ -69,8 +69,10 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Erase:
         return ui::VectorImageKey::FromPath("Terrain/Erase");
     case TerrainToolKind::Smooth:
+    case TerrainToolKind::PaintSmooth:
         return ui::VectorImageKey::FromPath("Terrain/Smooth");
     case TerrainToolKind::Flatten:
+    case TerrainToolKind::PaintFlatten:
         return ui::VectorImageKey::FromPath("Terrain/Flatten");
     case TerrainToolKind::Ramp:
         return ui::VectorImageKey::FromPath("Terrain/Ramp");
@@ -79,6 +81,7 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
     case TerrainToolKind::HydroErosion:
         return ui::VectorImageKey::FromPath("Terrain/HydroErosion");
     case TerrainToolKind::Noise:
+    case TerrainToolKind::PaintNoise:
         return ui::VectorImageKey::FromPath("Terrain/Noise");
     case TerrainToolKind::Visibility:
         return ui::VectorImageKey::FromPath("Terrain/Visibility");
@@ -87,7 +90,10 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
     case TerrainToolKind::CopyPaste:
         return ui::VectorImageKey::FromPath("Terrain/CopyPaste");
     case TerrainToolKind::Mask:
+    case TerrainToolKind::PaintMask:
         return ui::VectorImageKey::FromPath("Terrain/Mask");
+    case TerrainToolKind::Paint:
+        return ui::VectorImageKey::FromPath("Terrain/Paint");
     }
 
     return {};
@@ -219,14 +225,14 @@ Result<void> TerrainEditorPanel::BuildToolModes() noexcept {
         return Result<void>::Failure(control.Error());
     }
 
-    constexpr TerrainToolMode Manage = TerrainToolMode::Manage;
-    constexpr TerrainToolMode Sculpt = TerrainToolMode::Sculpt;
-    const ui::SegmentOption options[] = {{.value = static_cast<uint64>(Manage),
-                                          .text = TerrainToolModeName(Manage),
-                                          .toolTip = TerrainToolModeDescription(Manage)},
-                                         {.value = static_cast<uint64>(Sculpt),
-                                          .text = TerrainToolModeName(Sculpt),
-                                          .toolTip = TerrainToolModeDescription(Sculpt)}};
+    ui::SegmentOption options[TerrainToolModeCount];
+    for (usize index = 0; index < TerrainToolModeCount; ++index) {
+        const TerrainToolMode mode = static_cast<TerrainToolMode>(index);
+        options[index].value = index;
+        options[index].text = TerrainToolModeName(mode);
+        options[index].toolTip = TerrainToolModeDescription(mode);
+    }
+
     if (auto made = control.Value()->Initialize({.options = options}); !made) {
         return made;
     }

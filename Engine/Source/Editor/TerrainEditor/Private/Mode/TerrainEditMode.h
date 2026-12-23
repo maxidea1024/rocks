@@ -10,6 +10,7 @@
 #include "../Import/TerrainRegionFile.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
+#include "../Tools/TerrainBrushModifiers.h"
 #include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainHeightRange.h"
@@ -45,6 +46,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -117,7 +119,8 @@ public:
 
     // 도구를 바꾼다. 하던 누름은 먼저 끝낸다. 지형이 없는데 New가 아니면 거짓이고 그대로다.
     bool SetTool(TerrainToolKind kind) noexcept;
-    // 탭을 바꾼다. 그 탭에서 마지막에 쓴 도구가 된다. 지형이 없는데 Sculpt면 거짓이고 그대로다.
+    // 탭을 바꾼다. 그 탭에서 마지막에 쓴 도구가 된다. 지형이 없는데 Manage가 아니면 거짓이고
+    // 그대로다.
     bool SetToolMode(TerrainToolMode mode) noexcept;
     // 지금 탭의 도구 막대에서 앞이나 뒤 도구로 옮긴다. 끝에서 멈춘다.
     void StepTool(int32 step) noexcept;
@@ -143,6 +146,14 @@ public:
 
     // 지금 도구를 쓸 수 없는 까닭이다.
     TerrainEditBlock Block() const noexcept;
+
+    // 칠할 layer의 이름이다. 지형에 칠할 layer가 없으면 빈 이름이다.
+    Name PaintLayer() const noexcept;
+    // 칠할 layer를 고른다. 하던 누름은 먼저 끝낸다. 지형에 없는 이름이면 목록의 첫 layer를 쓴다.
+    void SetPaintLayer(Name layerName) noexcept;
+    // 대상 지형이 component마다의 칠 layer 수를 제한하는지다(TerrainProxy의
+    // maxPaintedLayersPerComponent). 주인이 없어 알 수 없으면 참이다.
+    bool HasPaintLayerLimit() const noexcept;
 
     // 대상 지형이다. 없으면 null GUID다.
     const Guid& TerrainGuid() const noexcept;
@@ -438,12 +449,14 @@ private:
 
     // 지금 component 도구다. New, 경사로, 붓 도구면 null이다.
     TerrainTool* ActiveTool() noexcept;
-    // 붓을 고르는 도구인지다: 높이를 고치는 도구, Visibility, Mask.
+    // 붓을 고르는 도구인지다: 높이나 칠을 고치는 도구, Visibility, Mask.
     bool UsesBrush() const noexcept {
         return !TerrainBrushesOf(kind_).IsEmpty();
     }
     // 대상의 edit layer를 고칠 수 없는 까닭이다.
     TerrainEditBlock LayerBlock() const noexcept;
+    // 칠하는 도구인데 칠할 layer나 그 layer info가 없는 까닭이다. 다른 도구는 늘 None이다.
+    TerrainEditBlock PaintLayerBlock() const noexcept;
     // 지금 붓의 그림이 없으면 NoBrushImage다.
     TerrainEditBlock ImageBlock() const noexcept;
     // 사용자 층에 저장하는 도구 값의 지금 값이다. 읽지 못하면 Error 로그와 빈 값이다.
@@ -458,17 +471,36 @@ private:
     BrushImage(const TerrainToolPreferences::Values& values) const noexcept;
     // 지금 도구가 적용할 붓이다.
     TerrainStrokeBrush MakeBrush(const TerrainToolPreferences::Values& values) const noexcept;
-    // 지금 도구의 누름 하나가 고칠 것이다. 붓 도구일 때만 부른다. 오류: 할당 실패.
-    Result<UniquePtr<TerrainBrushEffect>> MakeBrushEffect() noexcept;
+    // 지금 도구의 누름 하나가 고칠 것이다. 붓 도구일 때만 부른다. 오류: 할당 실패, 칠할 layer가
+    // 사라졌으면 NotFound.
+    Result<UniquePtr<TerrainBrushEffect>>
+    MakeBrushEffect(const TerrainToolPreferences::Values& values) noexcept;
+    Result<UniquePtr<TerrainBrushEffect>>
+    MakePaintEffect(TerrainPaintTool tool, const TerrainToolPreferences::Values& values) noexcept;
+    // 지금 탭의 세기와 붓 크기, 감쇠를 넣은 값이다. 붓을 그리고 적용하는 쪽은 이것을 쓴다.
+    TerrainSculptValues ToolValues(const TerrainToolPreferences::Values& values) const noexcept;
+    // `=`이나 `-`를 누르고 있어 값 대신 component의 허용 목록을 고치는지다(8.10.3절).
+    bool EditsAllowList(const TerrainToolPreferences::Values& values) const noexcept;
+    // 허용 목록을 고치는 key면 누르고 있는지를 적고 참이다.
+    bool NoteAllowKey(const editor::EditorViewportKey& key) noexcept;
+    // components에서 지금 도구의 칠 제한이 막는 것을 뺀다. 제한을 보지 않는 도구면 그대로다.
+    Result<void> KeepPaintable(const TerrainToolPreferences::Values& values,
+                               Array<ObjectHandle>& components) const noexcept;
+    // hit에 댄 붓이 칠할 수 있는 component가 하나라도 있는지다.
+    Result<bool> HasPaintable(const TerrainToolHit& hit,
+                              const TerrainToolPreferences::Values& values) const noexcept;
     // hit에 붓을 댈 수 없는 까닭이다: Visibility가 구멍을 보일 수 없는 component를 덮으면
     // NoHoleMaterial, Copy/Paste에 복사한 영역이 없으면 NoCopiedRegion이다. 다른 도구는 늘
     // None이다. 오류는 TerrainHoleEffect::CanApply의 것이다.
     Result<TerrainEditBlock> PlaceBlock(const TerrainToolHit& hit,
                                         const TerrainToolPreferences::Values& values) noexcept;
-    // 포인터가 멈춰 있어도 이어서 적용하는지다. 구멍은 같은 자리에 또 내도 같고, Region 붓은 누름
-    // 하나에 한 번만 붙인다.
+    // 포인터가 멈춰 있어도 이어서 적용하는지다. 구멍과 허용 목록은 같은 자리에 또 적용해도 같고,
+    // Region 붓은 누름 하나에 한 번만 붙인다.
     bool AppliesWithoutMoving(const TerrainToolPreferences::Values& values) const noexcept {
-        return values.applyWithoutMovingSculpt && kind_ != TerrainToolKind::Visibility &&
+        const bool isWanted = ToolMode() == TerrainToolMode::Paint
+                                  ? values.applyWithoutMovingPaint
+                                  : values.applyWithoutMovingSculpt;
+        return isWanted && kind_ != TerrainToolKind::Visibility && !changesAllowList_ &&
                BrushKind() != TerrainBrushKind::Region;
     }
     // 포인터가 움직인 방향을 Alpha 붓의 각도로 적는다.
@@ -526,9 +558,13 @@ private:
     // Sculpt 도구의 값을 바꾼다. now와 같으면 아무 일도 없다.
     void SetSculptValues(const TerrainToolPreferences::Values& now, const TerrainSculptValues& next,
                          StringView title) noexcept;
+    // 지금 탭의 세기, 붓 크기, 감쇠를 바꾼다. next에서 그 셋만 본다(Sculpt 탭이면 모두 본다). now와
+    // 같으면 아무 일도 없다.
+    void SetBrushValues(const TerrainToolPreferences::Values& now, const TerrainSculptValues& next,
+                        StringView title) noexcept;
     // 붓 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다. 댈 수 없는 자리면 놓을 때
     // 까닭을 보인다.
-    void BeginBrush(const Ray<double>& ray, bool isShift) noexcept;
+    void BeginBrush(const Ray<double>& ray, const TerrainBrushModifiers& modifiers) noexcept;
     // 경사로의 점을 놓거나 고른다. 점도 지형도 맞히지 않았으면 누름은 버려진다.
     void BeginRamp(const editor::EditorViewportProjection& projection, const Vec2d& pixel) noexcept;
     // 점 위의 커서다. 점이 없는 자리면 비어 있다.
@@ -657,7 +693,10 @@ private:
                                 bool canPaint) noexcept;
     // hit에서 한 변이 size인 component 붓이 덮는 칸을 brushKeys_에 담는다.
     Result<void> FindBrushKeys(const TerrainToolHit& hit, int32 size) noexcept;
-    Result<void> ShowBrushKeys(bool canPaint) noexcept;
+    // brushKeys_의 component를 보인다. values가 있으면 칠 제한이 막은 것은 보이지 않고, 모두
+    // 막혔으면 칠할 수 없다고 보인다. Component 붓은 막힌 것을 건너뛰고 칠한다.
+    Result<void> ShowBrushKeys(bool canPaint,
+                               const TerrainToolPreferences::Values* values) noexcept;
     void ClearBrush() noexcept;
     bool IsBrushShown() const noexcept {
         return isRoundShown_ || !brushKeys_.IsEmpty();
@@ -701,8 +740,8 @@ private:
     TerrainDeleteTool delete_;
     TerrainToolKind kind_ = TerrainToolKind::Select;
     // 탭마다 마지막에 쓴 도구다. 모드를 껐다 켜도 남는다.
-    TerrainToolKind remembered_[TerrainToolModeCount] = {TerrainToolKind::Select,
-                                                         TerrainToolKind::Sculpt};
+    TerrainToolKind remembered_[TerrainToolModeCount] = {
+        TerrainToolKind::Select, TerrainToolKind::Sculpt, TerrainToolKind::Paint};
     // 도구마다 마지막에 쓴 붓이다. 모드를 껐다 켜도 남는다(저장하지 않는다).
     TerrainBrushKind brushKinds_[TerrainToolKindCount] = {};
     TerrainBrushDirection direction_;
@@ -718,6 +757,13 @@ private:
     Optional<Vec2d> flattenCenter_;
     // Press::Brush가 멈춘 채로도 적용하는지다.
     bool appliesWithoutMoving_ = false;
+    // `=`과 `-`를 누르고 있는지다(허용 목록 칠하기).
+    bool addsAllowed_ = false;
+    bool removesAllowed_ = false;
+    // Press::Brush가 값 대신 허용 목록을 고친다. 누를 때 정한다.
+    bool changesAllowList_ = false;
+    // 누름이 마지막으로 받은 펜 압력이다.
+    float brushPressure_ = 1.0f;
     // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).
     Array<Guid> known_{TerrainAllocator()};
 

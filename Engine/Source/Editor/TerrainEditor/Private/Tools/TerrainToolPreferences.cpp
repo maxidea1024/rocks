@@ -28,6 +28,8 @@
 #include <TerrainTools/Brush/TerrainBrushImageValues.generated.h>
 #include <TerrainTools/World/TerrainImportTransform.generated.h>
 #include <TerrainTools/World/TerrainMirrorValues.generated.h>
+#include <TerrainTools/World/TerrainPaintRules.h>
+#include <TerrainTools/World/TerrainPaintValues.generated.h>
 #include <TerrainTools/World/TerrainResizeMode.generated.h>
 #include <TerrainTools/World/TerrainSculptValues.generated.h>
 
@@ -44,11 +46,13 @@ constexpr StringView ToolPreferencesBorder = "brushComponentIncludesBorder";
 constexpr StringView ToolPreferencesTexture = "brushTexture";
 constexpr StringView ToolPreferencesImage = "brushImage";
 constexpr StringView ToolPreferencesSculpt = "sculpt";
+constexpr StringView ToolPreferencesPaint = "paint";
 constexpr StringView ToolPreferencesMirror = "mirror";
 constexpr StringView ToolPreferencesRegion = "region";
 constexpr StringView ToolPreferencesResizeMode = "resizeMode";
 constexpr StringView ToolPreferencesImportTransform = "importTransform";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
+constexpr StringView ToolPreferencesPaintWithoutMoving = "applyWithoutMovingPaint";
 // TerrainResizeMode의 값 차례로 적은 이름이다.
 constexpr StringView ToolPreferencesResizeModes[] = {"Expand", "Clip", "Resample"};
 // TerrainImportTransform의 값 차례로 적은 이름이다.
@@ -132,6 +136,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(ToolPreferencesWriteStruct(objects_, writer, values.brushImage));
     next(writer.Key(ToolPreferencesSculpt));
     next(ToolPreferencesWriteStruct(objects_, writer, values.sculpt));
+    next(writer.Key(ToolPreferencesPaint));
+    next(ToolPreferencesWriteStruct(objects_, writer, values.paint));
     next(writer.Key(ToolPreferencesMirror));
     next(ToolPreferencesWriteStruct(objects_, writer, values.mirror));
     next(writer.Key(ToolPreferencesRegion));
@@ -143,6 +149,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
         writer.String(ToolPreferencesImportTransforms[static_cast<usize>(values.importTransform)]));
     next(writer.Key(ToolPreferencesWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingSculpt));
+    next(writer.Key(ToolPreferencesPaintWithoutMoving));
+    next(writer.Bool(values.applyWithoutMovingPaint));
     next(writer.EndObject());
     next(writer.EndObject());
     next(writer.Finish());
@@ -165,9 +173,11 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
             math::Clamp(user->brushComponentSize, TerrainToolSettings::MinBrushComponentSize,
                         TerrainToolSettings::MaxBrushComponentSize);
         loaded_.applyWithoutMovingSculpt = user->applyWithoutMovingSculpt;
+        loaded_.applyWithoutMovingPaint = user->applyWithoutMovingPaint;
         loaded_.brushComponentIncludesBorder = user->brushComponentIncludesBorder;
         loaded_.brushImage = ToolPreferencesCheck(user->brushImage, "brush texture");
         loaded_.sculpt = ToolPreferencesCheck(user->sculpt, "sculpt");
+        loaded_.paint = ToolPreferencesCheck(user->paint, "paint");
         loaded_.mirror = ToolPreferencesCheck(user->mirror, "mirror");
         loaded_.region = ToolPreferencesCheck(user->region, "copy and paste");
         loaded_.resizeMode = user->resizeMode <= TerrainResizeMode::Resample
@@ -263,6 +273,14 @@ float TerrainToolPreferences::BrushSizeClampMax() const noexcept {
                ? TerrainSculptValues::MaxBrushRadius
                : math::Clamp(project->brushSizeClampMax, TerrainSculptValues::MinBrushRadius,
                              TerrainSculptValues::MaxBrushRadius);
+}
+
+TerrainPaintRules TerrainToolPreferences::PaintRules() const noexcept {
+    const TerrainSettings* project = ProjectSettings();
+    return project == nullptr
+               ? TerrainPaintRules{}
+               : TerrainPaintRules{.strengthGamma = project->paintStrengthGamma,
+                                   .slowsStart = !project->disablePaintingStartupSlowdown};
 }
 
 Result<StringView> TerrainToolPreferences::PathOf(const AssetId& asset,

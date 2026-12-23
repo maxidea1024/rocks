@@ -163,6 +163,34 @@ TEST(TerrainHoleMode_NeedsMaskNode) {
     CHECK(scene.HasNoLogs());
 }
 
+// 칠 제한이 막은 component에는 구멍을 내지 않고, 붓이 그것을 알린다.
+TEST(TerrainHoleMode_PaintingRestriction) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    HoleModeScene scene(env);
+    REQUIRE(scene.StartHoles(env));
+    const auto restrict = [&](TerrainPaintingRestriction restriction) noexcept {
+        return scene.SetPaint([restriction](TerrainPaintValues& values) noexcept {
+            values.restriction = restriction;
+        }) && scene.Settle();
+    };
+    REQUIRE(restrict(TerrainPaintingRestriction::ExistingOnly));
+    const usize undo = scene.Level().UndoCount();
+    scene.Hover(scene.At(IntVec2(0, 0)));
+    CHECK(!scene.CanPaint());
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(scene.Hole() == 0 && scene.Level().UndoCount() == undo && scene.blocks.IsEmpty());
+
+    REQUIRE(restrict(TerrainPaintingRestriction::None));
+    CHECK(scene.CanPaint());
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(scene.Hole() == HoleOpen);
+    REQUIRE(restrict(TerrainPaintingRestriction::ExistingOnly));
+    CHECK(scene.CanPaint());
+}
+
 TEST(TerrainHoleMode_MaterialOrder) {
     AssetEnv env;
     REQUIRE(env.Ready());

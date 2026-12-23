@@ -7,6 +7,7 @@
 #include "TerrainToolTarget.h"
 
 #include <TerrainEditor/TerrainEditorHoleMasks.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 
 namespace rocks {
 
@@ -38,7 +39,7 @@ Result<void> TerrainHoleEffect::Apply(const TerrainBrushInput& input,
         return Result<void>::Success();
     }
 
-    auto changed = stroke_.Apply(target_.GetWorld(), input.values, TerrainPaintingRestriction::None,
+    auto changed = stroke_.Apply(target_.GetWorld(), input.values, input.paint.restriction,
                                  input.brush, input.positions, sink);
     return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
 }

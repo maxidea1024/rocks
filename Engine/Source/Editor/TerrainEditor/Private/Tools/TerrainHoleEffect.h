@@ -17,7 +17,8 @@ class TerrainEditorHoleMasks;
 class TerrainToolTarget;
 
 // 구멍을 내고 메우는 붓이다(Docs/Design/Terrain 8.9.6절). 만들 때의 edit layer를 끝까지 쓴다.
-// 구멍을 보일 수 없는 component를 하나라도 덮은 적용은 건너뛴다(UE).
+// 구멍을 보일 수 없는 component를 하나라도 덮은 적용은 건너뛴다(UE). 칠 제한이 막은 component는
+// 그대로 둔다(8.10.2절).
 //
 // 수명: target과 masks를 빌린다. 게임 스레드 전용이다.
 class TerrainHoleEffect final : public TerrainBrushEffect {

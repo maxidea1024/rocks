@@ -104,6 +104,19 @@ TEST(Terrain_SculptStrokeRaises) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
+// 펜 압력은 도구 세기에 곱한다.
+TEST(Terrain_SculptStrokePressure) {
+    SculptScene scene(3, 3, false);
+    REQUIRE(scene.ready);
+    TerrainDiscardChangeSink sink;
+    TerrainSculptStroke stroke(TerrainSculptTool::Sculpt, scene.guid, scene.base);
+    const TerrainBrushPosition positions[] = {
+        {.position = Vec2d(7.0, 7.0), .isInverted = false, .pressure = 0.5f}};
+    REQUIRE(stroke.Apply(scene.GetWorld(), StrokeValues(), TerrainStrokeBrush{}, positions,
+                         StrokeSeconds, sink));
+    CHECK(scene.LayerHeight(scene.base, 7, 7) == StrokeNeutral + 38);
+}
+
 // 일곱 도구가 붓 안만 바꾸고 되돌리면 처음과 같다.
 TEST(Terrain_SculptStrokeEveryTool) {
     SculptScene scene(3, 3, true);

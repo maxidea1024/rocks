@@ -7,6 +7,7 @@
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainTools/World/TerrainHoleStroke.h>
 #include <TerrainTools/World/TerrainLayerAllowList.h>
+#include <TerrainTools/World/TerrainPaintRestriction.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainPaintWorldTestSupport.h"
@@ -122,6 +123,56 @@ TEST(Terrain_PaintRestrictionAllowList) {
     CHECK(PaintedBoth(scene));
 }
 
+// 막힌 칸에서는 배타 칠이 내리는 layer도 그대로다. 두 칸의 경계도 같다.
+TEST(Terrain_PaintRestrictionKeepsPeers) {
+    PaintScene scene(2, 1);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Fill(scene.base, OpsGrass, scene.Whole(), 200));
+    // 왼쪽 칸에만 바위의 평면이 있고 허용된다.
+    REQUIRE(scene.Fill(scene.base, OpsRock, {IntVec2(1, 1), IntVec2(1, 1)}, 9));
+    REQUIRE(SetLayerLimit(scene, 1));
+    const AssetId peers[] = {OpsGrass};
+    for (const TerrainPaintingRestriction restriction :
+         {TerrainPaintingRestriction::LayerCount, TerrainPaintingRestriction::ExistingOnly,
+          TerrainPaintingRestriction::AllowList}) {
+        TerrainPaintValues paint = PaintValues(1.0f);
+        paint.restriction = restriction;
+        TerrainPaintStroke stroke(TerrainPaintTool::Paint, scene.guid, scene.base, OpsRock);
+        REQUIRE(stroke.SetPeers(peers));
+        UndoSink sink;
+        REQUIRE(scene.Paint(stroke, paint, BorderCenter, false, true, sink));
+        CHECK(PaintedLeftOnly(scene));
+        CHECK(scene.PlaneAt(LeftKey, OpsGrass, IntVec2(PartsQuads - 1, BorderRow)) == 0);
+        CHECK(scene.PlaneAt(LeftKey, OpsGrass, IntVec2(PartsQuads, BorderRow)) == 200);
+        CHECK(scene.PlaneAt(RightKey, OpsGrass, IntVec2(0, BorderRow)) == 200);
+        CHECK(scene.PlaneAt(RightKey, OpsGrass, IntVec2(1, BorderRow)) == 200);
+        sink.Undo(scene.GetWorld());
+    }
+}
+
+// 병합 결과에 보이지 않는 edit layer에 칠한 것도 목록에 든다. 그래서 지운 뒤에도 칠한다.
+TEST(Terrain_PaintRestrictionKeepsHiddenPaint) {
+    PaintScene scene(2, 1);
+    REQUIRE(scene.ready);
+    const Guid clear = scene.AddLayer(1.0f);
+    REQUIRE(clear != Guid{});
+    REQUIRE(SetTerrainEditLayerAlpha(scene.GetWorld(), scene.owner, clear,
+                                     TerrainToolTargetType::Weightmap, 0.0f));
+    REQUIRE(scene.Fill(clear, OpsRock, {IntVec2(6, 4), IntVec2(6, 4)}, 40));
+    TerrainPaintValues paint = PaintValues(1.0f);
+    paint.restriction = TerrainPaintingRestriction::AllowList;
+    TerrainPaintStroke stroke(TerrainPaintTool::Paint, scene.guid, clear, OpsRock);
+    TerrainDiscardChangeSink sink;
+    REQUIRE(scene.Paint(stroke, paint, BorderCenter, false, false, sink));
+    REQUIRE(scene.MergeWeights());
+    CHECK(scene.MergedWeight(OpsRock, 6, 4) == 0);
+    CHECK(scene.AllowCount(LeftKey) == 1);
+    CHECK(scene.AllowCount(RightKey) == 0);
+    REQUIRE(scene.Fill(clear, OpsRock, scene.Whole(), 0));
+    REQUIRE(scene.Paint(stroke, paint, BorderCenter, false, false, sink));
+    CHECK(scene.LayerWeight(clear, OpsRock, 6, 4) == 255);
+}
+
 // 목록에 없어도 이미 보이는 layer는 칠하고, 칠하면 목록에 든다. 그래서 다 지운 뒤에도 칠한다.
 TEST(Terrain_PaintRestrictionKeepsShownLayer) {
     PaintScene scene(2, 1);
@@ -166,6 +217,43 @@ TEST(Terrain_PaintRestrictionAllowsErase) {
         CHECK(scene.PlaneAt(RightKey, OpsRock, IntVec2(0, BorderRow)) == 0);
         sink.Undo(scene.GetWorld());
     }
+}
+
+// 칠하기 전에 어디에 칠해지는지 묻는다. 차례는 그대로다.
+TEST(Terrain_PaintRestrictionPaintable) {
+    PaintScene scene(3, 1);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Fill(scene.base, OpsRock, {IntVec2(10, 1), IntVec2(10, 1)}, 9));
+    REQUIRE(AllowOn(scene, IntVec2(2, 0), OpsRock));
+    const auto keep = [&](TerrainPaintingRestriction restriction,
+                          Span<const int32> expected) noexcept {
+        Array<ObjectHandle> components(TerrainAllocator());
+        for (int32 x = 0; x < 3; ++x) {
+            CHECK(components.TryPushBack(
+                PartsComponent(scene.GetWorld(), scene.guid, IntVec2(x, 0))));
+        }
+
+        CHECK(KeepTerrainPaintable(scene.GetWorld(), scene.base, OpsRock, restriction, components));
+        bool isSame = components.Size() == expected.Size();
+        for (usize index = 0; isSame && index < expected.Size(); ++index) {
+            isSame = components[index] ==
+                     PartsComponent(scene.GetWorld(), scene.guid, IntVec2(expected[index], 0));
+        }
+
+        return isSame;
+    };
+    const int32 all[] = {0, 1, 2};
+    const int32 painted[] = {1};
+    const int32 allowed[] = {1, 2};
+    CHECK(keep(TerrainPaintingRestriction::None, all));
+    CHECK(keep(TerrainPaintingRestriction::LayerCount, all));
+    CHECK(keep(TerrainPaintingRestriction::ExistingOnly, painted));
+    CHECK(keep(TerrainPaintingRestriction::AllowList, allowed));
+
+    Array<ObjectHandle> stranger(TerrainAllocator());
+    REQUIRE(stranger.TryPushBack(scene.owner));
+    CHECK(!KeepTerrainPaintable(scene.GetWorld(), scene.base, OpsRock,
+                                TerrainPaintingRestriction::ExistingOnly, stranger));
 }
 
 // 구멍 붓도 같은 제한을 따른다.

@@ -17,7 +17,7 @@ enum class TerrainEditBlock : uint8 {
     // 지형의 주인 Terrain Actor가 열려 있지 않다. Select 말고는 쓸 수 없다.
     NoOwner,
 
-    // 아래는 Sculpt 탭의 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
+    // 아래는 Sculpt와 Paint 탭의 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
     // 경사로와 Mirror는 적용할 때 본다.
 
     // 고칠 edit layer가 없다.
@@ -28,6 +28,10 @@ enum class TerrainEditBlock : uint8 {
     LayerSplines,
     // 종류가 직접 고치는 것을 받지 않는다.
     LayerUnsupported,
+    // 지형에 칠할 layer가 하나도 없다. 칠하는 도구만의 까닭이다(8.10.3절).
+    NoPaintLayer,
+    // 고른 칠 layer에 layer info가 없다. 칠하는 도구만의 까닭이다.
+    NoLayerInfo,
     // Alpha나 Pattern 붓의 텍스처가 없거나 읽지 못했다(8.9.4절).
     NoBrushImage,
     // 경사로의 점이 둘이 아니거나 같은 자리다(8.9.5절).

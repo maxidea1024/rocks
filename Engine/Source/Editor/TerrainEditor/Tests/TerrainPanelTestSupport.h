@@ -190,6 +190,26 @@ struct PanelScene : ModeScene {
                    : StringView();
     }
 
+    // index번 범주가 name이고 그 줄이 tags와 같은 차례인지다.
+    bool HasCategory(uint32 index, StringView name, Span<const StringView> tags) noexcept {
+        if (!(CategoryName(index) == name)) {
+            return false;
+        }
+
+        const uint64 category = Rows().RootKey(index);
+        if (Rows().ChildCount(category) != tags.Size()) {
+            return false;
+        }
+
+        for (usize row = 0; row < tags.Size(); ++row) {
+            if (!IsRow(Rows().ChildKey(category, static_cast<uint32>(row)), tags[row])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // 하나뿐인 범주의 줄이 tags와 같은 차례인지다.
     bool HasRows(Span<const StringView> tags) noexcept {
         if (Rows().RootCount() != 1 || Rows().ChildCount(Rows().RootKey(0)) != tags.Size()) {

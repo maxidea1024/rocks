@@ -196,7 +196,7 @@ void TerrainEditMode::FitRegion() noexcept {
 // --- 복사본
 
 bool TerrainEditMode::UsesRegionCommands() const noexcept {
-    const bool isUsed = kind_ == TerrainToolKind::Select || kind_ == TerrainToolKind::Mask ||
+    const bool isUsed = kind_ == TerrainToolKind::Select || IsTerrainMaskTool(kind_) ||
                         kind_ == TerrainToolKind::CopyPaste;
     return isUsed && target_->Info() != nullptr;
 }
@@ -389,8 +389,12 @@ void TerrainEditMode::PasteRegion(const ui::Element& from) noexcept {
     brush.kind = TerrainBrushKind::Region;
     TerrainToolTransaction transaction(*target_, effect.Value()->Title());
     const auto paste = [&](TerrainChangeSink& sink) noexcept -> Result<void> {
-        return effect.Value()->Apply(
-            {.values = values->sculpt, .brush = brush, .positions = {}, .seconds = 0.0}, sink);
+        return effect.Value()->Apply({.values = values->sculpt,
+                                      .paint = values->paint,
+                                      .brush = brush,
+                                      .positions = {},
+                                      .seconds = 0.0},
+                                     sink);
     };
     if (auto pasted = transaction.Run(TerrainToolTransaction::Edit::CreateLambda(paste)); !pasted) {
         // 다른 편집에 막혀 열지 못한 것은 Transaction이 이미 알렸다.

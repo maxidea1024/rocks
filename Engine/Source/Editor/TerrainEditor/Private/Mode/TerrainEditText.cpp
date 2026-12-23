@@ -1,4 +1,4 @@
-// 지형 편집 모드의 화면 글(Docs/Design/Terrain 7.9.4절).
+// 지형 편집 모드의 화면 글(Docs/Design/Terrain 7.9.4절, 8.10.3절).
 #include "TerrainEditText.h"
 
 #include <Base/InitializerList.h>
@@ -31,6 +31,14 @@ constexpr TextLiteral EditBlockLayerSplines =
     Loc("TerrainEditor.Blocked.LayerSplines", "This layer is reserved for Terrain Splines.");
 constexpr TextLiteral EditBlockLayerUnsupported = Loc(
     "TerrainEditor.Blocked.LayerUnsupported", "This layer's type doesn't support direct editing.");
+
+constexpr TextLiteral EditBlockNoPaintLayer =
+    Loc("TerrainEditor.Blocked.NoPaintLayer",
+        "This terrain has no target layers. You must create a target layer before you can paint.");
+constexpr TextLiteral EditBlockNoLayerInfo =
+    Loc("TerrainEditor.Blocked.NoLayerInfo",
+        "This layer has no layer info assigned yet. You must create or assign a layer info before "
+        "you can paint this layer.");
 
 constexpr TextLiteral EditBlockNoBrushImage = Loc(
     "TerrainEditor.Blocked.NoBrushImage",
@@ -185,6 +193,20 @@ constexpr TextLiteral MaskToolTipText =
         "Select a region of the terrain to use as a mask for other tools. Shift+Click to remove "
         "from the region.");
 
+constexpr TextLiteral PaintToolNameText = Loc("TerrainEditor.Tool.Paint", "Paint");
+constexpr TextLiteral PaintToolTipText =
+    Loc("TerrainEditor.Tool.Paint.Description", "Paint weight data. Click to paint, Shift+Click to "
+                                                "erase.");
+constexpr TextLiteral PaintSmoothToolTipText =
+    Loc("TerrainEditor.Tool.PaintSmooth.Description",
+        "Smooth the weights of the selected target layer under the brush.");
+constexpr TextLiteral PaintFlattenToolTipText =
+    Loc("TerrainEditor.Tool.PaintFlatten.Description",
+        "Flatten the weights of the selected target layer to the weight of the clicked point.");
+constexpr TextLiteral PaintNoiseToolTipText =
+    Loc("TerrainEditor.Tool.PaintNoise.Description",
+        "Add noise to the weights of the selected target layer.");
+
 constexpr TextLiteral ManageModeNameText = Loc("TerrainEditor.ToolMode.Manage", "Manage");
 constexpr TextLiteral ManageModeTipText =
     Loc("TerrainEditor.ToolMode.Manage.Description",
@@ -192,6 +214,9 @@ constexpr TextLiteral ManageModeTipText =
 constexpr TextLiteral SculptModeNameText = Loc("TerrainEditor.ToolMode.Sculpt", "Sculpt");
 constexpr TextLiteral SculptModeTipText =
     Loc("TerrainEditor.ToolMode.Sculpt.Description", "Change the shape of the terrain.");
+constexpr TextLiteral PaintModeNameText = Loc("TerrainEditor.ToolMode.Paint", "Paint");
+constexpr TextLiteral PaintModeTipText =
+    Loc("TerrainEditor.ToolMode.Paint.Description", "Paint the target layers of the terrain.");
 
 } // namespace
 
@@ -215,6 +240,10 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockLayerSplines);
     case TerrainEditBlock::LayerUnsupported:
         return Text(EditBlockLayerUnsupported);
+    case TerrainEditBlock::NoPaintLayer:
+        return Text(EditBlockNoPaintLayer);
+    case TerrainEditBlock::NoLayerInfo:
+        return Text(EditBlockNoLayerInfo);
     case TerrainEditBlock::NoBrushImage:
         return Text(EditBlockNoBrushImage);
     case TerrainEditBlock::NoRampPoints:
@@ -327,11 +356,29 @@ Text TerrainImportSizeQuestion(const TerrainFileSize& file,
 }
 
 Text TerrainToolModeName(TerrainToolMode mode) noexcept {
-    return Text(mode == TerrainToolMode::Manage ? ManageModeNameText : SculptModeNameText);
+    switch (mode) {
+    case TerrainToolMode::Manage:
+        return Text(ManageModeNameText);
+    case TerrainToolMode::Sculpt:
+        return Text(SculptModeNameText);
+    case TerrainToolMode::Paint:
+        break;
+    }
+
+    return Text(PaintModeNameText);
 }
 
 Text TerrainToolModeDescription(TerrainToolMode mode) noexcept {
-    return Text(mode == TerrainToolMode::Manage ? ManageModeTipText : SculptModeTipText);
+    switch (mode) {
+    case TerrainToolMode::Manage:
+        return Text(ManageModeTipText);
+    case TerrainToolMode::Sculpt:
+        return Text(SculptModeTipText);
+    case TerrainToolMode::Paint:
+        break;
+    }
+
+    return Text(PaintModeTipText);
 }
 
 Text TerrainToolName(TerrainToolKind kind) noexcept {
@@ -371,6 +418,16 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
     case TerrainToolKind::CopyPaste:
         return Text(CopyPasteToolNameText);
     case TerrainToolKind::Mask:
+        return Text(MaskToolNameText);
+    case TerrainToolKind::Paint:
+        return Text(PaintToolNameText);
+    case TerrainToolKind::PaintSmooth:
+        return Text(SmoothToolNameText);
+    case TerrainToolKind::PaintFlatten:
+        return Text(FlattenToolNameText);
+    case TerrainToolKind::PaintNoise:
+        return Text(NoiseToolNameText);
+    case TerrainToolKind::PaintMask:
         return Text(MaskToolNameText);
     }
 
@@ -414,6 +471,16 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
     case TerrainToolKind::CopyPaste:
         return Text(CopyPasteToolTipText);
     case TerrainToolKind::Mask:
+        return Text(MaskToolTipText);
+    case TerrainToolKind::Paint:
+        return Text(PaintToolTipText);
+    case TerrainToolKind::PaintSmooth:
+        return Text(PaintSmoothToolTipText);
+    case TerrainToolKind::PaintFlatten:
+        return Text(PaintFlattenToolTipText);
+    case TerrainToolKind::PaintNoise:
+        return Text(PaintNoiseToolTipText);
+    case TerrainToolKind::PaintMask:
         return Text(MaskToolTipText);
     }
 

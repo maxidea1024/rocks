@@ -56,7 +56,7 @@ TN7f의 세부는 [8.9.7절](08-RegionTools.ko.md), TN7g의 세부는 [8.9.8절]
 - **C가 바뀐 정점만 쓴다.** UE는 사각형 전체를 다시 계산해 써서 alpha가 1이 아닌 layer는 건드리지 않은 정점도 반올림으로 달라질 수 있다. Rocks는 붓 밖의 값을 바꾸지 않는다(11장 UE와 다른 점).
 - Sculpt, Erase, Noise는 고른 layer의 값을 바로 읽고 쓴다(UE와 같다).
 
-**식**(`TerrainSculpt`). 세기 인자는 도구 세기와 펜 압력을 곱한 값이다. 펜 압력은 TNR12까지 1이다.
+**식**(`TerrainSculpt`). 세기 인자는 도구 세기와 펜 압력을 곱한 값이다. 펜 압력은 붓의 마지막 자리가 갖는다(`TerrainBrushPosition::pressure`). 입력이 주는 값은 TNR12까지 1이다.
 
 | 함수 | 식 |
 | --- | --- |
@@ -351,7 +351,7 @@ UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는�
 | | Visibility | Mask(화면 이름 Region Selection) |
 | --- | --- | --- |
 | 고치는 것 | 고른 edit layer의 구멍 layer weight | `TerrainSelection`의 영역 |
-| 식 | 붓 값(영역 mask를 곱한 뒤) > 0이면 255 | `값 + 붓 값 · 세기`, 1까지(펜 압력은 TNR12까지 1) |
+| 식 | 붓 값(영역 mask를 곱한 뒤) > 0이면 255 | `값 + 붓 값 · 세기 · 펜 압력`, 1까지 |
 | Shift | 0(메움) | 빼고 0까지. 1/512보다 작게 남으면 0이다 |
 | 세기 | 쓰지 않음 | `sculpt.strength` |
 | 영역을 mask로 | 쓴다. 다만 화면에 영역을 보이지 않는다 | 쓰지 않음(자기 값을 고친다) |

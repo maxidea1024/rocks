@@ -1,6 +1,6 @@
 // 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, component 붓 묶음. 새
 // 지형의 칸은 TerrainPanelNewCells.cpp, Import/Export의 줄은 TerrainPanelTransferCells.cpp, Sculpt
-// 탭의 줄은 TerrainPanelSculptRows.cpp다.
+// 탭과 Paint 탭의 줄은 TerrainPanelSculptRows.cpp다.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -53,6 +53,7 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "exportEditLayer",
                                       "brushComponentSize",
                                       "sculpt",
+                                      "paint",
                                       "mirrorPoint",
                                       "mirror",
                                       "region",
@@ -66,6 +67,7 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "resizeSectionsPerComponent",
                                       "resizeMode",
                                       "applyWithoutMovingSculpt",
+                                      "applyWithoutMovingPaint",
                                       "brushComponentIncludesBorder",
                                       "brushTexture",
                                       "brushImage"};
@@ -173,8 +175,8 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
         return AddResizeRows(layout);
     }
 
-    return TerrainToolModeOf(shape_.tool) == TerrainToolMode::Sculpt ? AddSculptRows(layout)
-                                                                     : AddBrushRows(layout);
+    return TerrainToolModeOf(shape_.tool) == TerrainToolMode::Manage ? AddBrushRows(layout)
+                                                                     : AddSculptRows(layout);
 }
 
 Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layout) noexcept {
@@ -407,17 +409,21 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool()};
     const bool isTransfer = shape.tool == TerrainToolKind::ImportExport;
     if (shape.tool != TerrainToolKind::New && !isTransfer) {
-        shape.showsMask = shape.tool == TerrainToolKind::Mask ||
+        shape.showsMask = IsTerrainMaskTool(shape.tool) ||
                           (ShowsTerrainRegionMask(shape.tool) && mode_->HasSelectedRegion());
         shape.hasHoleless =
             shape.tool == TerrainToolKind::Visibility && mode_->HasHolelessComponents();
         shape.brush = mode_->BrushKind();
-        if (shape.brush == TerrainBrushKind::Pattern) {
-            Read([&](const TerrainToolSettings& settings) noexcept {
-                shape.isWorldPattern = settings.brushImage.usesWorldSpace;
-            });
-        }
-
+        const bool isRestricted =
+            shape.tool == TerrainToolKind::Visibility || TerrainPaintToolOf(shape.tool);
+        bool limitsLayers = false;
+        Read([&](const TerrainToolSettings& settings) noexcept {
+            shape.isWorldPattern =
+                shape.brush == TerrainBrushKind::Pattern && settings.brushImage.usesWorldSpace;
+            limitsLayers = isRestricted &&
+                           settings.paint.restriction == TerrainPaintingRestriction::LayerCount;
+        });
+        shape.lacksLayerLimit = limitsLayers && !mode_->HasPaintLayerLimit();
         return shape;
     }
 

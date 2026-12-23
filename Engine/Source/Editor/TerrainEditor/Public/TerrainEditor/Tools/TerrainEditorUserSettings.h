@@ -8,6 +8,7 @@
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 #include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
@@ -53,6 +54,9 @@ struct TerrainEditorUserSettings {
     // Sculpt 도구들의 값이다(범위 밖 값은 읽을 때 자른다).
     ROCKS_PROPERTY(UserConfig) TerrainSculptValues sculpt;
 
+    // Paint 도구들의 값이다(범위 밖 값은 읽을 때 자른다).
+    ROCKS_PROPERTY(UserConfig) TerrainPaintValues paint;
+
     // Mirror 도구의 값이다(범위 밖 값은 읽을 때 자른다). 선의 자리는 저장하지 않는다.
     ROCKS_PROPERTY(UserConfig) TerrainMirrorValues mirror;
 
@@ -67,8 +71,11 @@ struct TerrainEditorUserSettings {
     ROCKS_PROPERTY(UserConfig)
     TerrainImportTransform importTransform = TerrainImportTransform::Expand;
 
-    // 누른 채 멈춰 있어도 이어서 적용한다.
+    // Sculpt 탭의 붓이 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingSculpt = true;
+
+    // Paint 탭의 것이다.
+    ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingPaint = true;
 };
 
 } // namespace rocks

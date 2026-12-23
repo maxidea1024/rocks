@@ -16,6 +16,7 @@
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.h>
 #include <Terrain/Query/TerrainRayHoles.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
@@ -38,6 +39,7 @@ void TerrainToolTarget::SetTerrain(const Guid& terrainGuid) noexcept {
 
     terrainGuid_ = terrainGuid;
     layerGuid_ = Guid{};
+    paintLayer_ = Name{};
     candidates_.Clear();
     candidatesReady_ = false;
 }
@@ -148,6 +150,26 @@ Result<TerrainEditLayerRefusal> TerrainToolTarget::CheckEditLayer() const noexce
     const Guid layer = EditLayer();
     return layer == Guid{} ? Result<TerrainEditLayerRefusal>::Failure(ErrorCode::NotFound)
                            : CheckTerrainToolLayer(world_, terrainGuid_, layer);
+}
+
+const TerrainInfoLayer* TerrainToolTarget::PaintLayer() const noexcept {
+    const TerrainInfo* info = Info();
+    const usize count = info != nullptr ? info->LayerCount() : 0;
+    const TerrainInfoLayer* first = nullptr;
+    for (usize index = 0; index < count; ++index) {
+        const TerrainInfoLayer& layer = info->LayerAt(index);
+        if (layer.layerInfo == EngineTerrainHoleLayerId) {
+            continue;
+        }
+
+        if (layer.layerName == paintLayer_) {
+            return &layer;
+        }
+
+        first = first == nullptr ? &layer : first;
+    }
+
+    return first;
 }
 
 Optional<TerrainToolHit> TerrainToolTarget::HitSurface(const Ray<double>& ray) noexcept {

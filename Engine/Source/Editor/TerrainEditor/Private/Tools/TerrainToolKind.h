@@ -4,8 +4,9 @@
 
 namespace rocks {
 
-// 지형 편집 모드의 도구다(Docs/Design/Terrain 7.9.4절과 8.9.3절 — UE FLandscapeTool). 도구가 드는
-// 모드와 도구 막대의 순서는 TerrainToolTable.h가 정한다.
+// 지형 편집 모드의 도구다(Docs/Design/Terrain 7.9.4절, 8.9.3절, 8.10.3절 — UE FLandscapeTool).
+// 탭마다 이어진 묶음이고, 화면 이름이 같은 도구도 탭이 다르면 다른 값이다. 도구 막대의 순서는
+// TerrainToolTable.h가 정한다.
 enum class TerrainToolKind : uint8 {
     // --- Manage
     New,
@@ -27,10 +28,17 @@ enum class TerrainToolKind : uint8 {
     Mirror,
     CopyPaste,
     // 화면 이름은 Region Selection이다.
-    Mask
+    Mask,
+    // --- Paint
+    Paint,
+    PaintSmooth,
+    PaintFlatten,
+    PaintNoise,
+    // Mask와 같은 일을 하지만 Paint 탭의 붓을 쓴다.
+    PaintMask
 };
 
 // 도구의 수다.
-inline constexpr usize TerrainToolKindCount = 18;
+inline constexpr usize TerrainToolKindCount = 23;
 
 } // namespace rocks

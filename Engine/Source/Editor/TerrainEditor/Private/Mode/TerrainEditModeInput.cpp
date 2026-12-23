@@ -23,6 +23,11 @@ TerrainModeProjection(const editor::EditorViewportView& view) noexcept {
     return editor::EditorViewportProjection::Make(view.Navigation().Camera(), view.PixelSize());
 }
 
+TerrainBrushModifiers TerrainModeModifiers(const editor::EditorViewportModifiers& held,
+                                           float pressure) noexcept {
+    return {.isShift = held.shift, .isControl = held.control, .pressure = pressure};
+}
+
 } // namespace
 
 // --- 누름
@@ -103,11 +108,12 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     hoverPixel_ = pointer.pixel;
     hoverView_ = &view;
     hover_ = ray;
+    brushPressure_ = pointer.pressure;
     TrackDirection(view);
     if (kind_ == TerrainToolKind::Ramp) {
         BeginRamp(*projection, pointer.pixel);
     } else if (TerrainTool* tool = ActiveTool(); tool == nullptr) {
-        BeginBrush(ray, pointer.modifiers.shift);
+        BeginBrush(ray, TerrainModeModifiers(pointer.modifiers, brushPressure_));
     } else if (const Optional<TerrainToolHit> hit = tool->Locate(*target_, ray);
                hit && stroke_->Begin(*tool, *hit, BrushSize())) {
         press_ = Press::Stroke;
@@ -140,11 +146,12 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
     hoverPixel_ = pointer.pixel;
     hoverView_ = &view;
     hover_ = projection->PixelToRay(pointer.pixel);
+    brushPressure_ = pointer.pressure;
     TrackDirection(view);
     if (press_ == Press::Stroke) {
         stroke_->AddRay(*hover_);
     } else if (press_ == Press::Brush) {
-        brush_->AddRay(*hover_, pointer.modifiers.shift);
+        brush_->AddRay(*hover_, TerrainModeModifiers(pointer.modifiers, brushPressure_));
         if (!NeedsTick()) {
             RefreshBrush(); // 다음 Tick이 없다(지형을 벗어났다)
         }
@@ -245,6 +252,11 @@ void TerrainEditMode::CancelPress() noexcept {
 
 bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
                             const editor::EditorViewportKey& key) noexcept {
+    if (NoteAllowKey(key)) {
+        view.RequestRedraw();
+        return true;
+    }
+
     if (!key.down) {
         return false;
     }
@@ -383,7 +395,8 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
         stroke_->Apply();
     } else if (press_ == Press::Brush) {
         UpdateBrushValues();
-        brush_->Tick(seconds, appliesWithoutMoving_, view.HeldModifiers().shift);
+        brush_->Tick(seconds, appliesWithoutMoving_,
+                     TerrainModeModifiers(view.HeldModifiers(), brushPressure_));
     }
 
     UpdateImport();

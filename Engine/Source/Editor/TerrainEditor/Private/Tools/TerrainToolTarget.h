@@ -16,6 +16,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/World/TerrainAddCandidates.h>
 #include <TerrainTools/World/TerrainEditLayerRefusal.h>
@@ -29,6 +30,7 @@ class TerrainSelection;
 class TerrainWorldDisplay;
 class TerrainWorldSubsystem;
 class World;
+struct TerrainInfoLayer;
 
 namespace editor {
 
@@ -51,7 +53,8 @@ public:
     TerrainToolTarget(World& world, TerrainEditorWorldService& service,
                       editor::TransactionHistory& history) noexcept;
 
-    // 대상을 바꾼다. null GUID는 대상 없음이다. 다른 지형이면 고른 edit layer를 잊는다.
+    // 대상을 바꾼다. null GUID는 대상 없음이다. 다른 지형이면 고른 edit layer와 칠
+    // layer를 잊는다.
     void SetTerrain(const Guid& terrainGuid) noexcept;
 
     const Guid& TerrainGuid() const noexcept {
@@ -101,6 +104,16 @@ public:
     // EditLayer()를 도구로 고칠 수 있는지다(CheckTerrainToolLayer). layer가 없으면 NotFound다.
     Result<TerrainEditLayerRefusal> CheckEditLayer() const noexcept;
 
+    // 칠할 layer다(TerrainInfo::LayerAt). 고른 이름이 지형에 없으면 목록의 첫 layer다. 구멍 layer는
+    // 세지 않는다. 칠할 layer가 없으면 null이다. layer info가 없는 이름도 준다. 포인터는
+    // TerrainInfo의 것이라 바로 쓰고 버린다.
+    const TerrainInfoLayer* PaintLayer() const noexcept;
+    // 칠할 layer를 이름으로 고른다. 지금 없는 이름도 기억한다: 지운 layer가 undo로 돌아오면 다시 그
+    // layer를 쓴다.
+    void SetPaintLayer(Name layerName) noexcept {
+        paintLayer_ = layerName;
+    }
+
     // ray가 처음 만나는 지형 표면의 자리다. 구멍도 표면이다.
     Optional<TerrainToolHit> HitSurface(const Ray<double>& ray) noexcept;
     // 지형 표면과 더할 수 있는 칸 가운데 가까운 쪽의 자리다. 앞에 있는 지형에 가린 칸은 맞지
@@ -127,6 +140,8 @@ private:
     Guid terrainGuid_{};
     // 고른 edit layer다. null이면 고르지 않았다.
     Guid layerGuid_{};
+    // 고른 칠 layer의 이름이다. 비어 있으면 고르지 않았다.
+    Name paintLayer_{};
     TerrainAddCandidates candidates_;
     // candidates_를 만든 색인의 번호다.
     uint64 candidatesSerial_ = 0;

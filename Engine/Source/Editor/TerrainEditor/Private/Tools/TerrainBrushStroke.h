@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainBrushEffect.h"
+#include "TerrainBrushModifiers.h"
 #include "TerrainToolHit.h"
 
 #include <Base/Types.h>
@@ -15,6 +16,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Brush/TerrainBrushPosition.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
 
@@ -31,9 +33,9 @@ class TerrainToolTransaction;
 //
 // 사용 예:
 //   TerrainBrushStroke stroke(target);
-//   if (stroke.Begin(Move(effect), *hit, isShift, values, brush)) {
-//       stroke.AddRay(ray, isShift);          // 포인터가 움직일 때마다
-//       stroke.Tick(seconds, true, isShift);  // 프레임마다
+//   if (stroke.Begin(Move(effect), *hit, modifiers, values, paint, brush)) {
+//       stroke.AddRay(ray, modifiers);          // 포인터가 움직일 때마다
+//       stroke.Tick(seconds, true, modifiers);  // 프레임마다
 //       stroke.End();                         // 놓을 때 — 남은 자리도 적용한다
 //   }
 //
@@ -53,21 +55,24 @@ public:
 
     // hit에서 시작하고 그 자리에 effect를 바로 적용한다. effect는 null이 아니다. 진행 중이 아닐
     // 때만 부른다(계약). 거짓이면 시작하지 못했다(Error 로그).
-    bool Begin(UniquePtr<TerrainBrushEffect> effect, const TerrainToolHit& hit, bool isShift,
-               const TerrainSculptValues& values, const TerrainStrokeBrush& brush) noexcept;
+    bool Begin(UniquePtr<TerrainBrushEffect> effect, const TerrainToolHit& hit,
+               const TerrainBrushModifiers& modifiers, const TerrainSculptValues& values,
+               const TerrainPaintValues& paint, const TerrainStrokeBrush& brush) noexcept;
 
     bool IsActive() const noexcept {
         return effect_ != nullptr;
     }
 
-    // 다음 적용부터 쓸 설정과 붓이다.
-    void SetValues(const TerrainSculptValues& values, const TerrainStrokeBrush& brush) noexcept {
+    // 다음 적용부터 쓸 설정과 붓이다(TerrainBrushInput).
+    void SetValues(const TerrainSculptValues& values, const TerrainPaintValues& paint,
+                   const TerrainStrokeBrush& brush) noexcept {
         values_ = values;
+        paint_ = paint;
         strokeBrush_ = brush;
     }
 
     // 포인터가 지나간 자리를 모은다. 진행 중이 아니면 버린다.
-    void AddRay(const Ray<double>& ray, bool isShift) noexcept;
+    void AddRay(const Ray<double>& ray, const TerrainBrushModifiers& modifiers) noexcept;
 
     // Tick이 할 일이 있는지다: 적용할 자리가 남았거나, 다른 쪽이 이 누름을 끝냈다.
     bool HasPending() const noexcept {
@@ -75,9 +80,10 @@ public:
     }
 
     // 모은 자리를 적용한다. 모은 것이 없고 appliesWithoutMoving이면, 포인터가 StillSeconds 넘게
-    // 멈춰 있을 때 마지막 자리에 적용한다. seconds는 앞 Tick에서 지난 시간이고 isShift는 지금
-    // Shift다.
-    void Tick(double seconds, bool appliesWithoutMoving, bool isShift) noexcept;
+    // 멈춰 있을 때 마지막 자리에 적용한다. seconds는 앞 Tick에서 지난 시간이고 modifiers는 지금
+    // 누르고 있는 키와 마지막 펜 압력이다.
+    void Tick(double seconds, bool appliesWithoutMoving,
+              const TerrainBrushModifiers& modifiers) noexcept;
 
     // 대상의 기록부가 id Transaction을 취소하거나 확정했다(알림 안에서 부른다). 이 누름의 것이고
     // 스스로 끝낸 것이 아니면 다음 Tick, End, Cancel이 조용히 끝낸다. id는 기록부마다 따로 세므로
@@ -91,7 +97,7 @@ public:
     void Cancel() noexcept;
 
 private:
-    void Add(const Vec2d& position, bool isShift) noexcept;
+    void Add(const Vec2d& position, const TerrainBrushModifiers& modifiers) noexcept;
     void Apply(double seconds) noexcept;
     // 다른 쪽이 끝낸 누름이면 치우고 참이다.
     bool FinishAbandoned() noexcept;
@@ -103,6 +109,7 @@ private:
     UniquePtr<TerrainBrushEffect> effect_;
     UniquePtr<TerrainToolTransaction> transaction_;
     TerrainSculptValues values_;
+    TerrainPaintValues paint_;
     TerrainStrokeBrush strokeBrush_;
     // 아직 적용하지 않은 자리다.
     Array<TerrainBrushPosition> positions_{TerrainAllocator()};

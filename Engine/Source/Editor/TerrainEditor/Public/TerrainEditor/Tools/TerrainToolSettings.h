@@ -15,6 +15,7 @@
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -162,9 +163,14 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Texture")
     TerrainBrushImageValues brushImage;
 
-    // Sculpt 도구들의 값이다.
+    // Sculpt 도구들의 값이다. 붓 모양, 선택 영역, 잡음, 평균 반경, Flatten 방식은 Paint 도구도
+    // 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Sculpt")
     TerrainSculptValues sculpt;
+
+    // Paint 도구들이 따로 갖는 값이다. 칠 제한은 Visibility도 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Paint")
+    TerrainPaintValues paint;
 
     // Mirror 도구의 선이 지나는 자리(정점 좌표)다. (0, 0)은 정하지 않음이다: 편집 모드가 도구를 켤
     // 때 지형 가운데로 옮긴다(UE). 지형마다 다른 값이라 저장하지 않는다.
@@ -228,11 +234,17 @@ public:
                           "terrain geometry.")
     TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
 
-    // 누른 채 멈춰 있어도 이어서 적용한다.
+    // Sculpt 탭의 붓이 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Apply Without Moving",
                    Help = "Apply the brush continuously while it is held stationary, after a small "
                           "delay.")
     bool applyWithoutMovingSculpt = true;
+
+    // Paint 탭의 붓이 누른 채 멈춰 있어도 이어서 적용한다.
+    ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Apply Without Moving",
+                   Help = "Apply the brush continuously while it is held stationary, after a small "
+                          "delay.")
+    bool applyWithoutMovingPaint = true;
 };
 
 } // namespace rocks

@@ -87,7 +87,7 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
 | --- | --- |
 | `ReadHeights(layer, rect, out uint16[])`·`WriteHeights(layer, rect, const uint16[])` | 지형 quad 사각형(양끝 포함). 걸친 component 모두에 쓰고 겹친 정점을 같게 둔다 |
 | `ReadCombinedHeights(layer, rect)` | 고른 layer와 그 아래 layer들의 합성 높이(합성 읽기 — 5.1절 10) |
-| `ReadWeights(layer, layerInfo, rect, out uint8[])`·`WriteWeights(…)` | 칠 layer 하나. 쓰기에 `normalizeOthers` 선택(5.6절) |
+| `ReadWeights(layer, layerInfo, rect, out uint8[])`·`WriteWeights(…)` | 칠 layer 하나. 다른 칠 layer는 바꾸지 않는다(5.6절) |
 | `ReadMergedHeights(rect)`·`ReadMergedWeights(layerInfo, rect)` | 병합 결과 |
 | `ReadHeightAlpha`·`WriteHeightAlpha` | alpha 섞기 layer |
 | `ComponentsInRect(rect)` | 걸친 component |

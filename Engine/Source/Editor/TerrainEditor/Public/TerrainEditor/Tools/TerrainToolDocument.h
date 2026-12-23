@@ -23,6 +23,7 @@
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/Region/TerrainRegionBox.h>
 #include <TerrainTools/Region/TerrainRegionHeightFit.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -87,6 +88,8 @@ public:
     //   values.brushRadius = 1000.0f;
     //   (void)document.SetSculpt(values, "Change Brush Size");
     Result<void> SetSculpt(const TerrainSculptValues& values, StringView title) noexcept;
+    // Paint 도구들의 값을 한 번에 바꾼다(undo 하나). 규칙과 오류는 SetSculpt와 같다.
+    Result<void> SetPaint(const TerrainPaintValues& values, StringView title) noexcept;
     // Alpha와 Pattern 붓이 그림을 놓는 값을 한 번에 바꾼다(undo 하나). 규칙과 오류는 SetSculpt와
     // 같다.
     Result<void> SetBrushImage(const TerrainBrushImageValues& values, StringView title) noexcept;

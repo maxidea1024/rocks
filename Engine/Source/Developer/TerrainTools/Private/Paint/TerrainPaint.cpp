@@ -55,7 +55,17 @@ uint8 TerrainPaint::TargetWeight(float targetValue) noexcept {
 uint8 TerrainPaint::Approach(uint8 current, uint8 target, float amount) noexcept {
     const float from = static_cast<float>(current);
     const float to = static_cast<float>(target);
-    const float moved = PaintLerp(from, to, math::Clamp(amount, 0.0f, 1.0f));
+    const float ratio = math::Clamp(amount, 0.0f, 1.0f);
+    if (current == target || !(ratio > 0.0f)) {
+        return current;
+    }
+
+    const float moved = PaintLerp(from, to, ratio);
+    if (moved == from) {
+        // 아주 약한 붓이다. float에 남지 않는 만큼도 1은 움직인다.
+        return static_cast<uint8>(from > to ? current - 1 : current + 1);
+    }
+
     return static_cast<uint8>(from > to ? math::Floor(moved) : math::Ceil(moved));
 }
 

@@ -13,12 +13,13 @@ namespace rocks {
 
 class World;
 
-// changed(max는 들지 않는다)의 정점을 가진 component 가운데, 병합 결과에 layerInfo가 이미 보이는데
-// 허용 목록에 없는 것의 목록에 더한다(Docs/Design/Terrain 8.10.2절). 다 지운 뒤에도 다시 칠할 수
+// changed(max는 들지 않는다)의 정점을 가진 component 가운데, 병합 결과나 고친 edit layer
+// layerGuid에 layerInfo가 있는데 허용 목록에 없는 것의 목록에 더한다(Docs/Design/Terrain 8.10.2절).
+// 병합 결과만 보면 alpha가 0인 edit layer에 칠한 layer를 놓친다. 다 지운 뒤에도 다시 칠할 수
 // 있게 하려고 칠 제한이 AllowList인 도구가 쓴 뒤, 병합하기 전에 부른다. 지형의 편집 묶음
 // (TerrainWorldEdit)을 놓은 뒤여야 한다. 오류: 지형이 없으면 NotFound, 할당 실패, 필드 편집의 오류.
 Result<void> KeepTerrainLayerAllowed(World& world, const Guid& terrainGuid, const IntRect& changed,
-                                     const AssetId& layerInfo) noexcept;
+                                     const Guid& layerGuid, const AssetId& layerInfo) noexcept;
 
 } // namespace rocks
 

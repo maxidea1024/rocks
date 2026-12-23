@@ -44,6 +44,14 @@ bool AllowListHas(const TerrainComponent& component, const AssetId& layerInfo) n
     return false;
 }
 
+// edit layer layerGuid에 layerInfo의 평면이 있는지다.
+bool AllowListPainted(const TerrainComponent& component, const Guid& layerGuid,
+                      const AssetId& layerInfo) noexcept {
+    const TerrainComponentEditData* data = component.EditData();
+    const TerrainEditLayerData* layer = data != nullptr ? data->FindLayer(layerGuid) : nullptr;
+    return layer != nullptr && layer->FindWeights(layerInfo) != nullptr;
+}
+
 bool AllowListShows(const TerrainComponent& component, const AssetId& layerInfo) noexcept {
     const TerrainComponentEditData* data = component.EditData();
     if (data == nullptr) {
@@ -324,7 +332,7 @@ Result<usize> ChangeTerrainLayerAllowList(World& world, const Guid& terrainGuid,
 }
 
 Result<void> KeepTerrainLayerAllowed(World& world, const Guid& terrainGuid, const IntRect& changed,
-                                     const AssetId& layerInfo) noexcept {
+                                     const Guid& layerGuid, const AssetId& layerInfo) noexcept {
     const TerrainInfo* info = AllowListInfo(world, terrainGuid);
     if (info == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -344,7 +352,9 @@ Result<void> KeepTerrainLayerAllowed(World& world, const Guid& terrainGuid, cons
 
             auto wanted =
                 world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-                    return AllowListShows(value, layerInfo) && !AllowListHas(value, layerInfo);
+                    return !AllowListHas(value, layerInfo) &&
+                           (AllowListShows(value, layerInfo) ||
+                            AllowListPainted(value, layerGuid, layerInfo));
                 });
             if (!wanted) {
                 return Result<void>::Failure(wanted.Error());

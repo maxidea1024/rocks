@@ -75,19 +75,23 @@ TEST(TerrainBrushSizing_RampWidth) {
 }
 
 TEST(TerrainBrushSizing_ToolTable) {
-    for (const TerrainToolMode mode : {TerrainToolMode::Manage, TerrainToolMode::Sculpt}) {
+    for (const TerrainToolMode mode :
+         {TerrainToolMode::Manage, TerrainToolMode::Sculpt, TerrainToolMode::Paint}) {
         const Span<const TerrainToolKind> tools = TerrainToolsOf(mode);
         CHECK(!tools.IsEmpty());
         for (const TerrainToolKind kind : tools) {
             CHECK(TerrainToolModeOf(kind) == mode);
             // 경사로는 점 둘로, Mirror는 선 하나로 만들어 붓이 없다.
-            const bool hasBrush = mode == TerrainToolMode::Sculpt &&
+            const bool hasBrush = mode != TerrainToolMode::Manage &&
                                   kind != TerrainToolKind::Ramp && kind != TerrainToolKind::Mirror;
             // 붙이기는 칠도 고친다.
-            const bool isHeight = hasBrush && kind != TerrainToolKind::Visibility &&
+            const bool isHeight = hasBrush && mode == TerrainToolMode::Sculpt &&
+                                  kind != TerrainToolKind::Visibility &&
                                   kind != TerrainToolKind::Mask &&
                                   kind != TerrainToolKind::CopyPaste;
             CHECK(TerrainSculptToolOf(kind).HasValue() == isHeight);
+            CHECK(TerrainPaintToolOf(kind).HasValue() ==
+                  (mode == TerrainToolMode::Paint && !IsTerrainMaskTool(kind)));
             // 구멍은 있거나 없으므로 세기가 없다.
             const bool hasStrength = hasBrush && kind != TerrainToolKind::Visibility;
             CHECK(UsesTerrainBrushStrength(kind) == hasStrength);
@@ -108,14 +112,18 @@ TEST(TerrainBrushSizing_ToolTable) {
     for (const TerrainToolKind kind :
          {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Erosion,
           TerrainToolKind::HydroErosion, TerrainToolKind::Noise, TerrainToolKind::Visibility,
-          TerrainToolKind::Mask}) {
+          TerrainToolKind::Mask, TerrainToolKind::PaintSmooth, TerrainToolKind::PaintFlatten,
+          TerrainToolKind::PaintNoise, TerrainToolKind::PaintMask}) {
         CHECK(TerrainBrushesOf(kind).Size() == 3);
         for (const TerrainBrushKind brush : TerrainBrushesOf(kind)) {
             CHECK(brush != TerrainBrushKind::Component);
         }
     }
 
+    CHECK(TerrainBrushesOf(TerrainToolKind::Paint).Size() == TerrainBrushKindCount - 1);
+    CHECK(*TerrainPaintToolOf(TerrainToolKind::PaintFlatten) == TerrainPaintTool::Flatten);
     CHECK(TerrainSculptTitle(TerrainSculptTool::Noise) == StringView("Terrain Editing: Noise"));
+    CHECK(TerrainPaintTitle(TerrainPaintTool::Paint) == StringView("Terrain Editing: Paint"));
 }
 
 } // namespace rocks::test::terrain_editor::brush_sizing_tests_file

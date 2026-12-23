@@ -98,8 +98,8 @@ Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues
     }
 
     if (restriction == TerrainPaintingRestriction::AllowList) {
-        if (auto kept =
-                KeepTerrainLayerAllowed(world, terrainGuid_, changed, EngineTerrainHoleLayerId);
+        if (auto kept = KeepTerrainLayerAllowed(world, terrainGuid_, changed, layerGuid_,
+                                                EngineTerrainHoleLayerId);
             !kept) {
             return HoleFailed(terrainGuid_, "add the holes to the layer allow lists", kept.Error());
         }

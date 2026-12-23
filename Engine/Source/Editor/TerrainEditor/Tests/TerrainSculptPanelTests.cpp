@@ -30,6 +30,7 @@ using namespace panel_support;
 namespace {
 
 constexpr usize SculptTab = static_cast<usize>(TerrainToolMode::Sculpt);
+constexpr usize PaintTab = static_cast<usize>(TerrainToolMode::Paint);
 
 struct SculptPanelScene : PanelScene {
     using PanelScene::PanelScene;
@@ -37,26 +38,6 @@ struct SculptPanelScene : PanelScene {
     bool StartSculpt(AssetEnv& env) noexcept {
         return Start(env) && MakePanel() && Mode()->SetToolMode(TerrainToolMode::Sculpt) &&
                Update();
-    }
-
-    // index번 범주가 name이고 그 줄이 tags와 같은 차례인지다.
-    bool HasCategory(uint32 index, StringView name, Span<const StringView> tags) noexcept {
-        if (!(CategoryName(index) == name)) {
-            return false;
-        }
-
-        const uint64 category = Rows().RootKey(index);
-        if (Rows().ChildCount(category) != tags.Size()) {
-            return false;
-        }
-
-        for (usize row = 0; row < tags.Size(); ++row) {
-            if (!IsRow(Rows().ChildKey(category, static_cast<uint32>(row)), tags[row])) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     TerrainSculptValues Values() noexcept {
@@ -92,6 +73,11 @@ TEST(TerrainSculptPanel_Tabs) {
     CHECK(tabs.HasValue(static_cast<uint64>(TerrainToolMode::Sculpt)));
     CHECK(!scene.IsToolBarShown(TerrainToolMode::Manage));
     CHECK(scene.IsToolBarShown(TerrainToolMode::Sculpt));
+    PressElement(*tabs.Segment(PaintTab));
+    CHECK(mode.Tool() == TerrainToolKind::Paint);
+    REQUIRE(scene.Update());
+    CHECK(scene.IsToolBarShown(TerrainToolMode::Paint));
+    CHECK(!scene.IsToolBarShown(TerrainToolMode::Sculpt));
 
     // 코드가 도구를 바꿔도 탭이 따라온다.
     REQUIRE(mode.SetTool(TerrainToolKind::Add) && scene.Update());
@@ -103,7 +89,7 @@ TEST(TerrainSculptPanel_Tabs) {
     CHECK(!tabs.Segment(0)->IsEnabled() && !tabs.Segment(SculptTab)->IsEnabled());
 }
 
-// 지형이 없으면 Sculpt 탭만 꺼진다.
+// 지형이 없으면 Manage 말고 모두 꺼진다.
 TEST(TerrainSculptPanel_TabsNeedTerrain) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -111,6 +97,7 @@ TEST(TerrainSculptPanel_TabsNeedTerrain) {
     REQUIRE(scene.Start(env, false) && scene.MakePanel() && scene.Update());
     ui::SegmentedControl& tabs = *scene.panel->ToolModes();
     CHECK(tabs.Segment(0)->IsEnabled() && !tabs.Segment(SculptTab)->IsEnabled());
+    CHECK(!tabs.Segment(PaintTab)->IsEnabled());
 }
 
 TEST(TerrainSculptPanel_RowsFollowTool) {
@@ -497,8 +484,8 @@ TEST(TerrainSculptPanel_HoleRows) {
     REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Visibility) && scene.Update());
     REQUIRE(scene.Rows().RootCount() == 3);
     CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
-    CHECK(scene.HasCategory(1, "Tool Settings", {{"HoleNotice"}}));
-    CHECK(scene.HasCategory(2, "Brush Settings", {{"BrushRadius", "brushFalloff"}}));
+    CHECK(scene.HasCategory(1, "Brush Settings", {{"BrushRadius", "brushFalloff"}}));
+    CHECK(scene.HasCategory(2, "Target Layers", {{"HoleNotice", "restriction"}}));
     CHECK(Part<ui::NoticeBox>(scene.MakeCell("HoleNotice")) != nullptr);
 
     const ObjectHandle owner = PartsInfo(setup.GetWorld(), scene.tools.guid)->Owner();
@@ -506,8 +493,7 @@ TEST(TerrainSculptPanel_HoleRows) {
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
     CHECK(scene.RowKey("HoleNotice") == 0);
-    // 주의 상자가 없으면 도구 설정이 비어 묶음도 없다.
-    CHECK(scene.Rows().RootCount() == 2);
+    CHECK(scene.HasCategory(2, "Target Layers", {{"restriction"}}));
 }
 
 TEST(TerrainSculptPanel_BrushShapeButtons) {

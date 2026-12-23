@@ -304,6 +304,35 @@ TEST(TerrainToolSettings_SculptValuesAreOneField) {
     CHECK(sculpt() == TerrainSculptValues{});
 }
 
+// Paint 값도 undo 하나로 바뀌고 범위를 자른다. Sculpt 값은 그대로다.
+TEST(TerrainToolSettings_PaintValuesAreOneField) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto check = [&](const TerrainPaintValues& expected) noexcept {
+        auto borrow = document.Read();
+        CHECK(borrow);
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        return settings && settings.Value()->paint == expected &&
+               settings.Value()->sculpt == TerrainSculptValues{};
+    };
+    CHECK(check(TerrainPaintValues{}));
+    TerrainPaintValues wanted;
+    wanted.strength = 99.0f;
+    wanted.brushFalloff = 2.0f;
+    wanted.restriction = TerrainPaintingRestriction::AllowList;
+    REQUIRE(document.SetPaint(wanted, "Change Paint"));
+    CHECK(check(wanted.Clamped()) && !(wanted.Clamped() == wanted));
+    REQUIRE(document.SetPaint(wanted, "Change Paint"));
+    CHECK(document.History().UndoCount() == 1);
+    wanted.targetValue = platform::PlatformMath::QuietNaN<float>();
+    CHECK(document.SetPaint(wanted, "Change Paint").Error() == ErrorCode::InvalidArgument);
+    REQUIRE(document.History().Undo());
+    CHECK(check(TerrainPaintValues{}));
+}
+
 TEST(TerrainToolSettings_PlacementLimitsAndRefusals) {
     AssetEnv env;
     REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
@@ -537,6 +566,12 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     values.sculpt.smoothRadius = 9;
     values.sculpt.usesRegion = false;
     values.applyWithoutMovingSculpt = false;
+    CHECK(values.paint == TerrainPaintValues{} && values.applyWithoutMovingPaint);
+    values.paint.targetValue = 0.75f;
+    values.paint.usesTargetValue = true;
+    values.paint.restriction = TerrainPaintingRestriction::ExistingOnly;
+    values.paint.exclusiveMode = TerrainExclusivePaintMode::Never;
+    values.applyWithoutMovingPaint = false;
     REQUIRE(preferences.Save(values));
     const String saved = scene.UserFile();
 
@@ -551,6 +586,9 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     REQUIRE(scene.Assign("Editor.TerrainEditor.sculpt.strength", "50"));
     CHECK(reloaded.Load().sculpt.strength == TerrainSculptValues::MaxStrength);
     CHECK(reloaded.Load().sculpt.smoothRadius == 9);
+    REQUIRE(scene.Assign("Editor.TerrainEditor.paint.brushRadius", "-3"));
+    CHECK((reloaded.Load().paint.brushRadius ==
+           TerrainPaintValues{.brushRadius = -3.0f}.Clamped().brushRadius));
     CHECK(scene.Warnings() == 0);
     REQUIRE(scene.Assign("Editor.TerrainEditor.sculpt.flattenHeight", "nan"));
     CHECK(reloaded.Load().sculpt == TerrainSculptValues{});

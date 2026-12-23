@@ -71,7 +71,7 @@ TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다
 
 높이와 같은 식은 `TerrainSculpt`의 함수를 그대로 쓴다. weight를 `TerrainHeightGrid`의 16 bit 자리에 담아 넘기고 0–255로 되돌린다. 식이 하나이므로 두 대상이 갈라지지 않는다. Paint와 weight 잡음의 식은 `TerrainPaint`(`TerrainTools/Paint`)에 둔다.
 
-**칠 제한**(`TerrainPaintingRestriction`, EI:2106–2376). component마다 정한다. 막힌 component의 정점은 그대로 둔다. Paint와 weight용 Smooth, Flatten, Noise, 그리고 Visibility에 듣는다. 배타 칠이 내리는 layer에도 듣는다.
+**칠 제한**(`TerrainPaintingRestriction`, EI:2106–2376). component마다 정한다. 막힌 component의 정점은 그대로 둔다. Paint와 weight용 Smooth, Flatten, Noise, 그리고 Visibility에 듣는다. 막힌 component에서는 배타 칠이 내리는 layer도 그대로 둔다. 내리기만 하면 새 칠 없이 있던 칠만 사라진다. UE의 붓은 덮은 component 하나라도 막히면 적용을 통째로 버린다(`LandscapeEdModeBrushes.cpp:111–164`, `:355–362`). 그러면 막힌 component 옆에서는 붓 반경만큼 칠할 수 없으므로, Rocks는 막힌 component만 뺀다.
 
 | 값 | 화면 이름 | 막히는 component |
 | --- | --- | --- |
@@ -80,16 +80,17 @@ TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다
 | `ExistingOnly` | Existing Layers Only | 그 edit layer에 이 칠 layer의 평면이 없음 |
 | `AllowList` | Component Allow List | 그 edit layer에 이 칠 layer의 평면이 없고, 허용되지도 않음 |
 
-- 허용: component의 `layerAllowList`에 있거나, 병합 결과에 그 칠 layer가 이미 있다. UE는 도구를 켜거나 설정을 바꿀 때 지형의 모든 component를 돌며 칠해진 layer를 목록에 적는다(`UpdateComponentLayerAllowList`, undo할 수 없다). Rocks는 도구를 켜는 것만으로 레벨을 고치지 않는다. 대신 칠할 때, 고치는 component가 그 layer를 이미 보이고 있는데 목록에 없으면 같은 Transaction에서 목록에 더한다. 그래서 다 지운 뒤에도 다시 칠할 수 있다.
+- 허용: component의 `layerAllowList`에 있거나, 병합 결과에 그 칠 layer가 이미 있다. UE는 도구를 켜거나 설정을 바꿀 때 지형의 모든 component를 돌며 칠해진 layer를 목록에 적는다(`UpdateComponentLayerAllowList`, undo할 수 없다). Rocks는 도구를 켜는 것만으로 레벨을 고치지 않는다. 대신 칠할 때, 고치는 component가 그 layer를 이미 보이고 있거나 고친 edit layer에 그 평면이 있는데 목록에 없으면 같은 Transaction에서 목록에 더한다. 그래서 다 지운 뒤에도 다시 칠할 수 있다.
 - 경계: 막힌 component가 하나라도 가진 정점은 읽은 값으로 되돌린다. 막힌 component에는 평면이 없으므로 그 값은 0이다. 그래서 세 제한 모두 경계에서 값이 갈라지지 않는다. UE는 허용 목록에서만 이렇게 하고(`IsLayerAllowed`), 다른 둘은 경계 정점의 값이 두 component에서 달라진다. Rocks에서 그런 상태는 레벨을 열 때 고칠 오류다(5.5절).
 - 처음 칠한 layer의 평면을 만드는 것과 모두 0이 된 평면을 없애는 것은 `WriteWeights`가 이미 한다(5.5절).
-- 쓰기: `TerrainPaintBlock`(`TerrainTools` 안쪽)이 막힌 component를 찾고, 계산이 끝난 `TerrainLayerWeights`에서 그 정점들을 되돌린 뒤 쓴다. 0만 받는 component에는 `WriteWeights`가 평면을 만들지 않으므로 쓰기는 바꾸지 않는다. 배타 칠이 내리는 layer는 막힌 component에 평면이 없어 이미 0이다. 따로 보지 않는다.
+- 쓰기: `TerrainPaintBlock`(`TerrainTools` 안쪽)이 막힌 component를 찾고, 계산이 끝난 `TerrainLayerWeights`에서 그 정점들을 되돌린 뒤 쓴다. 0만 받는 component에는 `WriteWeights`가 평면을 만들지 않으므로 쓰기는 바꾸지 않는다. 배타 칠이 내리는 layer도 같은 정점을 되돌린다.
 
 **허용 목록.** `TerrainComponent::layerAllowList`(`Array<SoftObjectRef<TerrainLayerInfo>>`, EditorOnly, 세부 창의 고급)다. UE 같은 이름의 배열이다.
 
-- `ChangeTerrainLayerAllowList(world, terrainGuid, components, layerInfo, isAllowed, layerGuid, sink)`: 목록에 더하거나 뺀다. 뺄 때는 고른 edit layer에서 그 칠 layer의 평면도 없앤다(UE `DeleteLayer`는 지금 편집하는 edit layer만 본다). 이웃이 함께 가진 경계의 정점도 0이 된다. 이미 그대로인 component는 건드리지 않는다. 결과는 바뀐 component의 수다.
+- `ChangeTerrainLayerAllowList(world, terrainGuid, components, layerInfo, isAllowed, layerGuid, sink)`: 목록에 더하거나 뺀다. 뺄 때는 고른 edit layer에서 그 칠 layer의 평면도 없앤다(UE `DeleteLayer`는 지금 편집하는 edit layer만 본다). 이웃이 함께 가진 경계의 정점도 0이 된다. 목록이 이미 그대로인 component의 목록은 건드리지 않는다. 결과는 목록이 바뀐 component의 수다. 목록에 없던 component의 칠을 지운 것은 세지 않는다(기록은 sink에 남는다).
 - 다른 edit layer가 그 칠 layer를 보이고 있으면 뺀 뒤에도 허용이다(위 규칙).
 - 필드는 `EditObjects`(출처 Tool)로 바꾸므로 열린 Transaction에 기록된다.
+- 구멍은 칠 layer 목록에서 고르지 않으므로, 아직 구멍이 없는 component의 허용은 세부 창의 `layerAllowList`에서만 더한다(UE와 같다).
 
 **`TerrainPaintStroke`**(`TerrainTools/World`). 누름 하나를 갖는다.
 
@@ -115,7 +116,7 @@ TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다
 
 **지금 칠 layer.** `TerrainToolTarget::PaintLayer()`는 고른 칠 layer의 이름이다. 고른 것이 지형에 없으면 목록의 첫 layer다(구멍 layer는 빼고). 지형을 바꾸면 잊는다. 지운 layer가 undo로 돌아오면 다시 그 layer를 쓴다(edit layer와 같은 규칙).
 
-누를 수 없는 까닭은 지금처럼 놓을 때 창으로 보인다(`TerrainEditBlock`).
+누를 수 없는 까닭은 지금처럼 놓을 때 창으로 보인다(`TerrainEditBlock`). edit layer의 까닭을 먼저 본다(UE `CanEditTargetLayer`).
 
 | 까닭 | 때 |
 | --- | --- |
@@ -125,13 +126,15 @@ TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다
 
 PaintMask는 보지 않는다.
 
-**누름.** `TerrainPaintEffect`가 `TerrainPaintStroke`를 갖는다. 만들 때 묶음의 다른 layer를 모은다. Ctrl은 적용마다 모은 자리의 마지막 것을 본다(`TerrainBrushPosition`에 `isAlternate`를 더한다 — UE `bAlternateModifierPressed`). Shift는 지금의 `isInverted`다. Paint 탭의 붓은 Ctrl을 누른 채로도 시작한다. Sculpt의 규칙은 바꾸지 않는다.
+**누름.** `TerrainPaintEffect`가 `TerrainPaintStroke`를 갖는다. 만들 때 묶음의 다른 layer를 모은다. Ctrl은 적용마다 모은 자리의 마지막 것을 본다(`TerrainBrushPosition`에 `isAlternate`를 더한다 — UE `bAlternateModifierPressed`). Shift는 지금의 `isInverted`다. Ctrl을 누른 채 시작할 수 있는지는 Sculpt와 같이 편집기의 조작 설정을 따른다(UE `LandscapeEdMode.cpp:2036–2040`).
 
-**허용 목록 칠하기.** 칠 제한이 Component Allow List이고 도구가 Paint일 때, `=`이나 `-`를 누른 채 누르면 값을 칠하지 않고 붓 아래 component의 목록을 고친다. `=`은 더하고 `-`는 뺀다. 어느 쪽인지는 누를 때 정한다(PT:170–172). Transaction 제목은 "Terrain Editing: Paint"다. `=`과 `-`의 다른 뜻이 이 도구에 있는지는 명령 테이블로 확인하고, 있으면 누른 채인지만 본다.
+**허용 목록 칠하기.** 칠 제한이 Component Allow List이고 도구가 Paint일 때, `=`이나 `-`를 누른 채 누르면 값을 칠하지 않고 붓 아래 component의 목록을 고친다. `=`은 더하고 `-`는 뺀다. 어느 쪽인지는 누를 때 정한다(PT:170–172). Transaction 제목은 "Terrain Editing: Paint"다. 이 도구가 아니거나 제한이 다르면 두 key는 먹지 않고 다음 처리기로 넘긴다. 이 누름은 멈춘 채 다시 적용하지 않는다(목록은 한 번이면 끝난다).
+
+**칠할 수 없는 자리의 표시.** 붓을 올린 자리에 칠 제한이 막지 않은 component가 하나도 없으면 둥근 붓을 칠할 수 없는 색으로 그린다. Component 붓은 칠할 수 있는 component만 표시하고, 모두 막혔으면 붓 아래 전부를 칠할 수 없는 색으로 표시한다. `=`을 누른 동안에는 목록을 고칠 수 있는 자리이므로 보통 색이다. 표시는 `KeepTerrainPaintable`로 정한다. 칠하기가 쓰는 규칙과 같은 함수다.
 
 **새 layer가 바로 보이기.** 배치가 바뀌는 병합은 Inspector의 끌기처럼 닫히지 않은 필드 편집이 있을 때만 미룬다(5.7절 TN2d4c2). 붓은 그런 편집을 열지 않으므로 누르는 동안에도 배치와 조합 머티리얼이 바뀌고 그 필드는 같은 Transaction에 기록된다. 새 조합의 셰이더가 준비될 때까지는 옛 조합으로 그린다(14.4절). 시험으로 고정한다.
 
-**설정.** `TerrainToolSettings`에 `paint`(`TerrainPaintValues`)와 `applyWithoutMovingPaint`(참)를 더하고 사용자 설정(`TerrainEditorUserSettings`)에 저장한다. 세기와 크기를 바꾸는 키, 끌어서 크기 바꾸기는 지금 탭의 값을 고친다.
+**설정.** `TerrainToolSettings`에 `paint`(`TerrainPaintValues`)와 `applyWithoutMovingPaint`(참)를 더하고 사용자 설정(`TerrainEditorUserSettings`)에 저장한다. 세기와 크기를 바꾸는 키, 끌어서 크기 바꾸기는 지금 탭의 값을 고친다. Flatten Mode와 Smooth, Noise의 줄은 Sculpt 탭과 한 값을 함께 쓴다. 높이에만 있는 Flatten 방식이 골라져 있으면 Paint 탭은 Both로 보이고 그렇게 칠한다.
 
 **줄.**
 
@@ -159,8 +162,8 @@ Limit Layer Count이고 지형의 `maxPaintedLayersPerComponent`가 0이면 제�
 | 함수 | 하는 일 |
 | --- | --- |
 | 더하기 | 주인 `targetLayers`에 이름을 더한다. 빈 이름, 구멍 layer 이름, 이미 있는 이름은 거부한다. 새 이름의 기본은 `Layer_<수>`다 |
-| 지우기 | 목록에서 빼고 모든 edit layer에서 그 layer info의 weight와 빼기 표시를 없앤다 |
-| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 옮기지 않고 거부한다. null이면 weight를 없앤다 |
+| 지우기 | 목록에서 빼고 모든 edit layer에서 그 layer info의 weight와 빼기 표시를 없앤다. component의 `layerAllowList`에서도 뺀다 |
+| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 옮기지 않고 거부한다. null이면 weight를 없앤다. `layerAllowList`의 옛 layer info도 새 것으로 바꾼다(null이면 뺀다) |
 | 이름 바꾸기 | UE는 이름을 바꾸면 layer info를 떼어 낸다. layer info가 자기 이름을 갖기 때문이다 |
 | 채우기 | 고른 edit layer에서 그 layer를 모두 255로 쓴다. 칠 제한은 보지 않는다 |
 | 비우기 | `ClearTerrainEditLayerPaintLayer`가 이미 있다 |

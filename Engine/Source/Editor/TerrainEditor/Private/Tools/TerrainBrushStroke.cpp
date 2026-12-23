@@ -24,7 +24,8 @@ TerrainBrushStroke::~TerrainBrushStroke() {
 }
 
 bool TerrainBrushStroke::Begin(UniquePtr<TerrainBrushEffect> effect, const TerrainToolHit& hit,
-                               bool isShift, const TerrainSculptValues& values,
+                               const TerrainBrushModifiers& modifiers,
+                               const TerrainSculptValues& values, const TerrainPaintValues& paint,
                                const TerrainStrokeBrush& brush) noexcept {
     ROCKS_ASSERT(!IsActive() && effect != nullptr);
     auto transaction =
@@ -37,14 +38,15 @@ bool TerrainBrushStroke::Begin(UniquePtr<TerrainBrushEffect> effect, const Terra
 
     transaction_ = Move(transaction.Value());
     effect_ = Move(effect);
-    SetValues(values, brush);
+    SetValues(values, paint, brush);
     stillSeconds_ = 0.0;
-    Add(hit.position, isShift);
+    Add(hit.position, modifiers);
     Apply(PressSeconds);
     return true;
 }
 
-void TerrainBrushStroke::AddRay(const Ray<double>& ray, bool isShift) noexcept {
+void TerrainBrushStroke::AddRay(const Ray<double>& ray,
+                                const TerrainBrushModifiers& modifiers) noexcept {
     if (!IsActive()) {
         return;
     }
@@ -56,15 +58,19 @@ void TerrainBrushStroke::AddRay(const Ray<double>& ray, bool isShift) noexcept {
 
     // 같은 자리라도 앞의 것을 이미 적용했으면 다시 받는다(UE).
     if (positions_.IsEmpty() || !(hit->position == last_)) {
-        Add(hit->position, isShift);
+        Add(hit->position, modifiers);
     }
 
     stillSeconds_ = 0.0;
 }
 
-void TerrainBrushStroke::Add(const Vec2d& position, bool isShift) noexcept {
+void TerrainBrushStroke::Add(const Vec2d& position,
+                             const TerrainBrushModifiers& modifiers) noexcept {
     last_ = position;
-    if (auto added = positions_.TryPushBack({.position = position, .isInverted = isShift});
+    if (auto added = positions_.TryPushBack({.position = position,
+                                             .isInverted = modifiers.isShift,
+                                             .pressure = modifiers.pressure,
+                                             .isAlternate = modifiers.isControl});
         !added) {
         Fail(added.Error());
     }
@@ -77,6 +83,7 @@ void TerrainBrushStroke::Apply(double seconds) noexcept {
 
     const auto edit = [this, seconds](TerrainChangeSink& sink) noexcept -> Result<void> {
         return effect_->Apply({.values = values_,
+                               .paint = paint_,
                                .brush = strokeBrush_,
                                .positions = positions_.View(),
                                .seconds = seconds},
@@ -90,13 +97,14 @@ void TerrainBrushStroke::Apply(double seconds) noexcept {
     }
 }
 
-void TerrainBrushStroke::Tick(double seconds, bool appliesWithoutMoving, bool isShift) noexcept {
+void TerrainBrushStroke::Tick(double seconds, bool appliesWithoutMoving,
+                              const TerrainBrushModifiers& modifiers) noexcept {
     if (!IsActive() || FinishAbandoned()) {
         return;
     }
 
     if (positions_.IsEmpty() && appliesWithoutMoving && stillSeconds_ >= StillSeconds) {
-        Add(last_, isShift);
+        Add(last_, modifiers);
     }
 
     Apply(seconds);

@@ -227,6 +227,38 @@ TEST(Terrain_PaintStrokeSlowStart) {
     CHECK(weight == TerrainPaint::MaxWeight);
 }
 
+// 느린 시작은 layer마다 센다. 함께 내리는 layer도 자기 처음 값에서 다가간다.
+TEST(Terrain_PaintStrokeSlowStartPeers) {
+    PaintScene scene(2, 2);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Fill(scene.base, OpsGrass, scene.Whole(), 200));
+    const TerrainPaintValues paint = PaintValues(0.5f);
+    const float strength = TerrainPaint::Strength(0.5f, TerrainPaintRules{}.strengthGamma);
+    const int32 step = TerrainPaint::Amount(1.0f, strength);
+    TerrainPaintStroke stroke = PaintStrokeOf(scene, TerrainPaintTool::Paint);
+    stroke.SetRules(TerrainPaintRules{.slowsStart = true});
+    const AssetId peers[] = {OpsGrass};
+    REQUIRE(stroke.SetPeers(peers));
+    TerrainDiscardChangeSink sink;
+    float influence = 0.0f;
+    int32 raised = 0;
+    int32 lowered = 200;
+    for (int32 apply = 0; apply < 30; ++apply) {
+        REQUIRE(scene.Paint(stroke, paint, Vec2d(7.0, 7.0), false, true, sink));
+        const float amount = math::Min(influence * 0.05f, 1.0f);
+        const int32 raiseFrom = static_cast<int32>(amount * static_cast<float>(raised));
+        const int32 lowerFrom =
+            static_cast<int32>(200.0f + amount * static_cast<float>(lowered - 200));
+        raised = math::Min(math::Max(raiseFrom + step, raised), TerrainPaint::MaxWeight);
+        lowered = math::Max(math::Min(lowerFrom - step, lowered), 0);
+        influence += 1.0f;
+        CHECK(scene.LayerWeight(scene.base, OpsRock, 7, 7) == raised);
+        CHECK(scene.LayerWeight(scene.base, OpsGrass, 7, 7) == lowered);
+    }
+
+    CHECK(lowered == 0);
+}
+
 // 배타로 칠하면 묶음의 다른 layer가 같은 양만큼 내려간다. Shift와 배타가 아닐 때는 그대로다.
 TEST(Terrain_PaintStrokeExclusive) {
     PaintScene scene(2, 2);

@@ -59,11 +59,13 @@ Result<void> EvaluateTerrainRegion(World& world, const Guid& terrainGuid,
         return read;
     }
 
-    const bool isErasing = positions[positions.Size() - 1].isInverted;
+    const TerrainBrushPosition& latest = positions[positions.Size() - 1];
+    const bool isErasing = latest.isInverted;
+    const float strength = values.strength * latest.pressure;
     IntRect changed;
     for (int32 y = amounts.bounds.min.y; y < amounts.bounds.max.y; ++y) {
         for (int32 x = amounts.bounds.min.x; x < amounts.bounds.max.x; ++x) {
-            const float amount = amounts.At(x, y) * values.strength;
+            const float amount = amounts.At(x, y) * strength;
             float& value = region[amounts.IndexOf(x, y)];
             if (amount <= 0.0f) {
                 continue;

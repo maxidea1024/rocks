@@ -61,8 +61,27 @@ struct ToolScene {
 
     Guid AddTerrain() noexcept {
         auto scope = setup.History().BeginUnrecorded();
-        return scope ? PartsCreatePattern(setup.GetWorld(), ToolSceneCountX, ToolSceneCountY)
-                     : Guid{};
+        if (!scope) {
+            return Guid{};
+        }
+
+        World& world = setup.GetWorld();
+        if (!withPaintLayers) {
+            return PartsCreatePattern(world, ToolSceneCountX, ToolSceneCountY);
+        }
+
+        const auto intern = [&](StringView name) noexcept {
+            auto made = world.Objects().Names()->TryIntern(name);
+            CHECK(made);
+            return made ? made.Value() : Name{};
+        };
+        const TerrainCreateTargetLayer layers[] = {
+            {intern("Grass"), OpsGrass}, {intern("Rock"), OpsRock}, {intern("Bare"), AssetId{}}};
+        TerrainCreateParams params = PartsParams(ToolSceneCountX, ToolSceneCountY);
+        params.targetLayers = Span<const TerrainCreateTargetLayer>(layers, withBareLayer ? 3 : 2);
+        Array<uint16> heights(TerrainAllocator());
+        return PartsHeights(params.sizing, heights) ? PartsCreate(world, params, heights.View())
+                                                    : Guid{};
     }
 
     // key 칸 안의 월드 자리다. fraction은 칸 안의 비율이다.
@@ -97,6 +116,10 @@ struct ToolScene {
     ServiceTerrainScene setup;
     // 구멍 layer의 엔진 패키지를 함께 둔다. Start 전에 정한다.
     bool withHoleLayer = false;
+    // 지형의 칠 layer 목록에 풀(OpsGrass)과 바위(OpsRock)를 넣는다. withBareLayer면 layer info가
+    // 없는 layer "Bare"도 넣는다. AddTerrain 전에 정한다.
+    bool withPaintLayers = false;
+    bool withBareLayer = false;
     Guid guid{};
     UniquePtr<TerrainToolTarget> target;
 };

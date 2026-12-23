@@ -116,6 +116,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.brushTexture.asset = stored.brushTexture;
         settings.brushImage = stored.brushImage;
         settings.sculpt = stored.sculpt;
+        settings.paint = stored.paint;
         settings.mirror = stored.mirror;
         settings.region = stored.region;
         settings.resizeMode = stored.resizeMode;
@@ -130,6 +131,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         }
 
         settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
+        settings.applyWithoutMovingPaint = stored.applyWithoutMovingPaint;
     };
     if (auto started = document.Value()->Start(*levels->Types(), world.Objects().Names(),
                                                TerrainToolDocument::Fill::CreateLambda(fill));
@@ -344,6 +346,8 @@ void TerrainEditMode::Stop() noexcept {
     preferences_.Reset();
 
     press_ = Press::None;
+    addsAllowed_ = false;
+    removesAllowed_ = false;
     pickedFlatten_ = {};
     flattenCenter_ = {};
     direction_ = {};
@@ -446,6 +450,11 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Mirror:
     case TerrainToolKind::CopyPaste:
     case TerrainToolKind::Mask:
+    case TerrainToolKind::Paint:
+    case TerrainToolKind::PaintSmooth:
+    case TerrainToolKind::PaintFlatten:
+    case TerrainToolKind::PaintNoise:
+    case TerrainToolKind::PaintMask:
         break;
     }
 
@@ -532,11 +541,13 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .brushTexture = value.brushTexture.asset,
         .brushImage = value.brushImage,
         .sculpt = value.sculpt,
+        .paint = value.paint,
         .mirror = value.mirror,
         .region = value.region,
         .resizeMode = value.resizeMode,
         .importTransform = value.importTransform,
-        .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt};
+        .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt,
+        .applyWithoutMovingPaint = value.applyWithoutMovingPaint};
 }
 
 TerrainEditBlock TerrainEditMode::Block() const noexcept {
@@ -562,7 +573,7 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
     }
 
     // 선택 영역은 지형 자료가 아니다. 주인이 없거나 layer가 잠겨도 칠한다.
-    if (kind_ == TerrainToolKind::Mask) {
+    if (IsTerrainMaskTool(kind_)) {
         return ImageBlock();
     }
 
@@ -574,8 +585,12 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return TerrainEditBlock::None;
     }
 
-    const TerrainEditBlock layer = LayerBlock();
-    return layer != TerrainEditBlock::None ? layer : ImageBlock();
+    if (const TerrainEditBlock layer = LayerBlock(); layer != TerrainEditBlock::None) {
+        return layer;
+    }
+
+    const TerrainEditBlock paint = PaintLayerBlock();
+    return paint != TerrainEditBlock::None ? paint : ImageBlock();
 }
 
 TerrainEditBlock TerrainEditMode::ImageBlock() const noexcept {

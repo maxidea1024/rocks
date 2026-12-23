@@ -7,12 +7,13 @@
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
+#include <TerrainTools/Paint/TerrainPaintTool.h>
 #include <TerrainTools/World/TerrainSculptTool.h>
 
 namespace rocks {
 
 // 도구가 드는 탭과 순서, 높이를 고치는 도구의 종류, 그리고 도구가 쓸 수 있는 붓이다(Docs/Design/
-// Terrain 8.9.3–8.9.7절).
+// Terrain 8.9.3–8.9.7절, 8.10.3절).
 //
 // 사용 예:
 //   for (const TerrainToolKind kind : TerrainToolsOf(TerrainToolMode::Sculpt)) { ... 단추 하나 ...
@@ -27,6 +28,14 @@ Span<const TerrainToolKind> TerrainToolsOf(TerrainToolMode mode) noexcept;
 // 붓으로 높이를 고치는 도구면 그 종류다. 아니면 비어 있다(경사로와 Mirror는
 // 붓을 쓰지 않고, Visibility와 Mask는 높이를 고치지 않고, Copy/Paste는 칠도 고친다).
 Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept;
+
+// 칠 layer의 weight를 고치는 도구면 그 종류다. 아니면 비어 있다(PaintMask는 선택 영역만 고친다).
+Optional<TerrainPaintTool> TerrainPaintToolOf(TerrainToolKind kind) noexcept;
+
+// 선택 영역을 칠하는 도구인지다. 두 탭에 하나씩 있다.
+constexpr bool IsTerrainMaskTool(TerrainToolKind kind) noexcept {
+    return kind == TerrainToolKind::Mask || kind == TerrainToolKind::PaintMask;
+}
 
 // kind가 쓸 수 있는 붓을 단추 순서로 준다(UE ValidBrushes). 첫 붓이 처음 붓이다. 비어 있으면
 // 붓 도구가 아니다: component 도구의 붓은 하나뿐이고 고르지 않는다.
@@ -43,5 +52,8 @@ bool ShowsTerrainRegionMask(TerrainToolKind kind) noexcept;
 
 // 높이를 고치는 도구가 undo 메뉴에 남기는 이름이다(문자열 상수).
 StringView TerrainSculptTitle(TerrainSculptTool tool) noexcept;
+
+// 칠하는 도구가 undo 메뉴에 남기는 이름이다(문자열 상수).
+StringView TerrainPaintTitle(TerrainPaintTool tool) noexcept;
 
 } // namespace rocks

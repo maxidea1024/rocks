@@ -1,5 +1,5 @@
-// 지형 패널의 Sculpt 탭 줄(Docs/Design/Terrain 8.9.3–8.9.7절): 도구와 붓마다 보이는 설정, 붓
-// 종류와 감쇠 모양 단추, 붓 크기 칸, 선택 영역을 비우는 단추.
+// 지형 패널의 Sculpt 탭과 Paint 탭 줄(Docs/Design/Terrain 8.9.3–8.9.7절, 8.10.3절): 도구와 붓마다
+// 보이는 설정, 붓 종류와 감쇠 모양 단추, 붓 크기 칸, 선택 영역을 비우는 단추.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -14,8 +14,8 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/Display/TerrainBrushShape.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
-#include <ToolElements/Controls/NoticeBox.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Controls/SegmentOption.h>
 #include <UiFramework/Controls/SegmentedControl.h>
@@ -29,14 +29,17 @@ constexpr StringView SculptEditorCategory("Terrain Editor");
 constexpr StringView SculptToolCategory("Tool Settings");
 constexpr StringView SculptBrushCategory("Brush Settings");
 constexpr StringView SculptMaskCategory("Select Mask");
-constexpr usize SculptCategoryCount = 4;
+constexpr StringView SculptLayerCategory("Target Layers");
+constexpr usize SculptCategoryCount = 5;
 constexpr StringView SculptCategoryOrder[SculptCategoryCount] = {
-    SculptEditorCategory, SculptToolCategory, SculptBrushCategory, SculptMaskCategory};
+    SculptEditorCategory, SculptToolCategory, SculptBrushCategory, SculptMaskCategory,
+    SculptLayerCategory};
 constexpr TextLiteral SculptCategoryTexts[SculptCategoryCount] = {
     Loc("TerrainEditor.Panel.Category.Editor", "Terrain Editor"),
     Loc("TerrainEditor.Panel.Category.Tool", "Tool Settings"),
     Loc("TerrainEditor.Panel.Category.Brush", "Brush Settings"),
-    Loc("TerrainEditor.Panel.Category.Mask", "Select Mask")};
+    Loc("TerrainEditor.Panel.Category.Mask", "Select Mask"),
+    Loc("TerrainEditor.Panel.Category.Layers", "Target Layers")};
 
 constexpr TextLiteral SculptKindText = Loc("TerrainEditor.Panel.BrushKind", "Brush Type");
 constexpr TextLiteral SculptKindTip =
@@ -60,7 +63,7 @@ constexpr TextLiteral SculptShapeTip = Loc("TerrainEditor.Panel.BrushShape.ToolT
 constexpr TextLiteral SculptRadiusText = Loc("TerrainEditor.Panel.BrushRadius", "Brush Size");
 constexpr TextLiteral SculptRadiusTip =
     Loc("TerrainEditor.Panel.BrushRadius.ToolTip",
-        "Radius of the sculpt brush. The maximum slider and input values can be set in the Terrain "
+        "Radius of the brush. The maximum slider and input values can be set in the Terrain "
         "project settings.");
 constexpr TextLiteral SculptSmoothTip =
     Loc("TerrainEditor.Panel.BrushShape.Smooth", "Smooth falloff");
@@ -74,10 +77,8 @@ constexpr TextLiteral SculptTipTip = Loc("TerrainEditor.Panel.BrushShape.Tip",
 
 constexpr TextLiteral SculptHolelessName =
     Loc("TerrainEditor.Panel.Holeless.Name", "Terrain Visibility Mask");
-constexpr TextLiteral SculptHolelessText =
-    Loc("TerrainEditor.Panel.Holeless",
-        "Some areas cannot show holes because their component or terrain material has no Terrain "
-        "Visibility Mask node.");
+constexpr TextLiteral SculptNoLimitName =
+    Loc("TerrainEditor.Panel.NoLayerLimit.Name", "Max Painted Layers Per Component");
 constexpr TextLiteral SculptClearRegionText =
     Loc("TerrainEditor.Panel.ClearRegion", "Clear Region Selection");
 constexpr TextLiteral SculptClearRegionTip =
@@ -102,6 +103,14 @@ constexpr uint32 SculptEveryBrushTool = ~(SculptRampOnly | SculptToolBit(Terrain
 // 구멍은 있거나 없으므로 정도와 되풀이를 정하는 줄이 없다.
 constexpr uint32 SculptRepeatingTool =
     SculptEveryBrushTool & ~SculptToolBit(TerrainToolKind::Visibility);
+constexpr uint32 SculptPaintSmooth = SculptToolBit(TerrainToolKind::PaintSmooth);
+constexpr uint32 SculptPaintFlatten = SculptToolBit(TerrainToolKind::PaintFlatten);
+constexpr uint32 SculptPaintNoise = SculptToolBit(TerrainToolKind::PaintNoise);
+constexpr uint32 SculptPaintOnly = SculptToolBit(TerrainToolKind::Paint);
+// 칠 layer의 weight를 고치는 도구와, 그것에 영역을 칠하는 도구를 더한 Paint 탭 전체다.
+constexpr uint32 SculptWeightTool =
+    SculptPaintOnly | SculptPaintSmooth | SculptPaintFlatten | SculptPaintNoise;
+constexpr uint32 SculptPaintTab = SculptWeightTool | SculptToolBit(TerrainToolKind::PaintMask);
 constexpr uint32 SculptFlattenOnly = SculptToolBit(TerrainToolKind::Flatten);
 constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainToolKind::Smooth);
 constexpr uint32 SculptErosionOnly = SculptToolBit(TerrainToolKind::Erosion);
@@ -156,6 +165,7 @@ enum class SculptCell : uint8 {
     Default,
     FlattenHeight,
     TerraceInterval,
+    PaintFlatten,
     RegionSnap
 };
 
@@ -173,13 +183,21 @@ struct SculptFieldRow {
 constexpr SculptFieldRow SculptToolFields[] = {
     {.tag = "strength",
      .field = "sculpt.strength",
-     .tools = SculptRepeatingTool,
+     .tools = SculptRepeatingTool & ~SculptPaintTab,
      .brushes = SculptEveryBrush & ~SculptRegion},
+    {.tag = "paintStrength", .field = "paint.strength", .tools = SculptPaintTab},
+    {.tag = "targetValue",
+     .field = "paint.targetValue",
+     .tools = SculptPaintOnly | SculptPaintNoise},
     {.tag = "combinesLayers",
      .field = "sculpt.combinesLayers",
      .tools = SculptSmoothOnly | SculptFlattenOnly | SculptErosionOnly | SculptHydroOnly |
               SculptRampOnly},
     {.tag = "flattenMode", .field = "sculpt.flattenMode", .tools = SculptFlattenOnly},
+    {.tag = "paintFlattenMode",
+     .field = "sculpt.flattenMode",
+     .tools = SculptPaintFlatten,
+     .cell = SculptCell::PaintFlatten},
     {.tag = "followsSlope", .field = "sculpt.followsSlope", .tools = SculptFlattenOnly},
     {.tag = "picksEachTime", .field = "sculpt.picksEachTime", .tools = SculptFlattenOnly},
     {.tag = "flattenHeight",
@@ -201,8 +219,12 @@ constexpr SculptFieldRow SculptToolFields[] = {
      .isAdvanced = true},
     {.tag = "rampWidth", .field = "sculpt.rampWidth", .tools = SculptRampOnly},
     {.tag = "rampSideFalloff", .field = "sculpt.rampSideFalloff", .tools = SculptRampOnly},
-    {.tag = "smoothRadius", .field = "sculpt.smoothRadius", .tools = SculptSmoothOnly},
-    {.tag = "detailScale", .field = "sculpt.detailScale", .tools = SculptSmoothOnly},
+    {.tag = "smoothRadius",
+     .field = "sculpt.smoothRadius",
+     .tools = SculptSmoothOnly | SculptPaintSmooth},
+    {.tag = "detailScale",
+     .field = "sculpt.detailScale",
+     .tools = SculptSmoothOnly | SculptPaintSmooth},
     {.tag = "erosionThreshold", .field = "sculpt.erosionThreshold", .tools = SculptErosionOnly},
     {.tag = "erosionIterations", .field = "sculpt.erosionIterations", .tools = SculptErosionOnly},
     {.tag = "erosionNoiseMode", .field = "sculpt.erosionNoiseMode", .tools = SculptErosionOnly},
@@ -214,8 +236,10 @@ constexpr SculptFieldRow SculptToolFields[] = {
     {.tag = "rainMode", .field = "sculpt.rainMode", .tools = SculptHydroOnly},
     {.tag = "rainScale", .field = "sculpt.rainScale", .tools = SculptHydroOnly},
     {.tag = "hydroDetailScale", .field = "sculpt.hydroDetailScale", .tools = SculptHydroOnly},
-    {.tag = "noiseMode", .field = "sculpt.noiseMode", .tools = SculptNoiseOnly},
-    {.tag = "noiseScale", .field = "sculpt.noiseScale", .tools = SculptNoiseOnly},
+    {.tag = "noiseMode", .field = "sculpt.noiseMode", .tools = SculptNoiseOnly | SculptPaintNoise},
+    {.tag = "noiseScale",
+     .field = "sculpt.noiseScale",
+     .tools = SculptNoiseOnly | SculptPaintNoise},
     {.tag = "pasteMode", .field = "region.pasteMode", .tools = SculptPasteOnly},
     {.tag = "copiesAllLayers", .field = "region.copiesAllLayers", .tools = SculptPasteOnly},
     {.tag = "regionLocation", .field = "regionLocation", .tools = SculptPasteOnly},
@@ -232,15 +256,21 @@ constexpr SculptFieldRow SculptBrushFields[] = {
     {.tag = "includesBorder", .field = "brushComponentIncludesBorder", .brushes = SculptComponent},
     {.tag = "brushFalloff",
      .field = "sculpt.brushFalloff",
+     .tools = SculptEveryBrushTool & ~SculptPaintTab,
      .brushes = SculptCircle | SculptPattern | SculptRegion},
+    {.tag = "paintFalloff",
+     .field = "paint.brushFalloff",
+     .tools = SculptPaintTab,
+     .brushes = SculptCircle | SculptPattern},
     {.tag = "usesClay",
      .field = "sculpt.usesClay",
      .tools = SculptToolBit(TerrainToolKind::Sculpt),
      .brushes = SculptRound},
     {.tag = "applyWithoutMoving",
      .field = "applyWithoutMovingSculpt",
-     .tools = SculptRepeatingTool,
+     .tools = SculptRepeatingTool & ~SculptPaintTab,
      .brushes = SculptEveryBrush & ~SculptRegion},
+    {.tag = "paintWithoutMoving", .field = "applyWithoutMovingPaint", .tools = SculptPaintTab},
     // 그림 설정의 차례는 UE FLandscapeEditorDetailCustomization_AlphaBrush와 같다.
     {.tag = "brushTexture", .field = "brushTexture", .brushes = SculptAlpha | SculptPattern},
     {.tag = "channel", .field = "brushImage.channel", .brushes = SculptAlpha | SculptPattern},
@@ -262,6 +292,20 @@ constexpr SculptFieldRow SculptBrushFields[] = {
 constexpr SculptFieldRow SculptMaskFields[] = {
     {.tag = "usesRegion", .field = "sculpt.usesRegion"},
     {.tag = "invertsRegion", .field = "sculpt.invertsRegion"}};
+
+constexpr SculptFieldRow SculptLayerFields[] = {
+    {.tag = "restriction",
+     .field = "paint.restriction",
+     .tools = SculptWeightTool | SculptToolBit(TerrainToolKind::Visibility)},
+    {.tag = "exclusiveMode", .field = "paint.exclusiveMode", .tools = SculptPaintOnly}};
+
+bool SculptIsBrushRadiusDefault(const TerrainToolSettings& settings) noexcept {
+    return settings.sculpt.brushRadius == TerrainSculptValues{}.brushRadius;
+}
+
+bool SculptIsPaintRadiusDefault(const TerrainToolSettings& settings) noexcept {
+    return settings.paint.brushRadius == TerrainPaintValues{}.brushRadius;
+}
 
 // tool과 brush의 bit가 모두 켜진 줄만 더한다. makeCell(SculptCell)은 그 칸의 InspectorRowFactory를
 // 준다. Default면 비어 있다.
@@ -338,21 +382,14 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
         }
     }
 
-    if (added && shape_.hasHoleless) {
-        added = AddRow(layout, SculptToolCategory,
-                       {.tag = "HoleNotice",
-                        .name = Text(SculptHolelessName),
-                        .toolTip = {},
-                        .make = &TerrainPanelLayout::MakeHoleNotice,
-                        .isWhole = true});
-    }
-
     const auto makeCell = [this](SculptCell cell) noexcept {
         switch (cell) {
         case SculptCell::FlattenHeight:
             return MakeFactory(&TerrainPanelLayout::MakeFlattenHeightCell);
         case SculptCell::TerraceInterval:
             return MakeFactory(&TerrainPanelLayout::MakeTerraceIntervalCell);
+        case SculptCell::PaintFlatten:
+            return MakeFactory(&TerrainPanelLayout::MakePaintFlattenCell);
         case SculptCell::RegionSnap:
             return MakeFactory(&TerrainPanelLayout::MakeRegionSnapCell);
         case SculptCell::Default:
@@ -367,15 +404,16 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
     }
 
     if (added && hasBrush && (brush & SculptRound) != 0) {
-        added = AddRow(layout, SculptBrushCategory,
-                       {.tag = "BrushRadius",
-                        .name = Text(SculptRadiusText),
-                        .toolTip = Text(SculptRadiusTip),
-                        .make = &TerrainPanelLayout::MakeBrushRadiusCell,
-                        .reset = &TerrainPanelLayout::ResetBrushRadius,
-                        .isDefault = [](const TerrainToolSettings& settings) noexcept {
-                            return settings.sculpt.brushRadius == TerrainSculptValues{}.brushRadius;
-                        }});
+        const bool isPaint = IsPaintTab();
+        added = AddRow(
+            layout, SculptBrushCategory,
+            {.tag = "BrushRadius",
+             .name = Text(SculptRadiusText),
+             .toolTip = Text(SculptRadiusTip),
+             .make = &TerrainPanelLayout::MakeBrushRadiusCell,
+             .reset = isPaint ? &TerrainPanelLayout::ResetPaintRadius
+                              : &TerrainPanelLayout::ResetBrushRadius,
+             .isDefault = isPaint ? &SculptIsPaintRadiusDefault : &SculptIsBrushRadiusDefault});
     }
 
     if (added) {
@@ -397,23 +435,33 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
             AddSculptFields(layout, SculptMaskCategory, tool, brush, SculptMaskFields, makeCell);
     }
 
+    if (added && shape_.hasHoleless) {
+        added = AddRow(layout, SculptLayerCategory,
+                       {.tag = "HoleNotice",
+                        .name = Text(SculptHolelessName),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeHoleNotice,
+                        .isWhole = true});
+    }
+
+    if (added) {
+        added =
+            AddSculptFields(layout, SculptLayerCategory, tool, brush, SculptLayerFields, makeCell);
+    }
+
+    if (added && shape_.lacksLayerLimit) {
+        added = AddRow(layout, SculptLayerCategory,
+                       {.tag = "NoLimitNotice",
+                        .name = Text(SculptNoLimitName),
+                        .toolTip = {},
+                        .make = &TerrainPanelLayout::MakeNoLimitNotice,
+                        .isWhole = true});
+    }
+
     return added;
 }
 
 // --- 칸
-
-TerrainPanelLayout::ElementResult
-TerrainPanelLayout::MakeHoleNotice(Allocator& allocator) noexcept {
-    auto box = SharedPtr<ui::NoticeBox>::TryMake(allocator, allocator, rowUi_.shaper);
-    if (!box) {
-        return ElementResult::Failure(box.Error());
-    }
-
-    auto made = box.Value()->Initialize({.kind = ui::NoticeKind::Warning,
-                                         .message = Text(SculptHolelessText),
-                                         .fontSize = rowUi_.fontSize});
-    return made ? ElementResult::Success(box.Value()) : ElementResult::Failure(made.Error());
-}
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeClearRegion(Allocator& allocator) noexcept {
@@ -532,9 +580,11 @@ TerrainPanelLayout::MakeBrushRadiusCell(Allocator& allocator) noexcept {
     }
 
     HookNumber(box.Value(), SculptRadiusTitle, [](TerrainPanelLayout& self, double value) noexcept {
-        self.ChangeSculpt(SculptRadiusTitle, [value](TerrainSculptValues& values) noexcept {
+        const auto change = [value](auto& values) noexcept {
             values.brushRadius = static_cast<float>(value);
-        });
+        };
+        self.IsPaintTab() ? self.ChangePaint(SculptRadiusTitle, change)
+                          : self.ChangeSculpt(SculptRadiusTitle, change);
     });
     return Keep(box.Value(),
                 Delegate<void(const TerrainToolSettings&)>::CreateLambda(
@@ -551,7 +601,8 @@ TerrainPanelLayout::MakeBrushRadiusCell(Allocator& allocator) noexcept {
                         }
 
                         if (shown) {
-                            shown = ShowNumber(*target, settings.sculpt.brushRadius);
+                            shown = ShowNumber(*target, IsPaintTab() ? settings.paint.brushRadius
+                                                                     : settings.sculpt.brushRadius);
                         }
 
                         LogSync(shown);

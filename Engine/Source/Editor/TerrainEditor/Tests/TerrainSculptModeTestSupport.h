@@ -69,6 +69,22 @@ struct SculptModeScene : ModeScene {
         return settings ? settings.Value()->sculpt : TerrainSculptValues{};
     }
 
+    TerrainPaintValues PaintValues() noexcept {
+        auto borrow = Mode()->Settings().Read();
+        CHECK(borrow);
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        CHECK(settings);
+        return settings ? settings.Value()->paint : TerrainPaintValues{};
+    }
+
+    template <class Change>
+    bool SetPaint(Change&& change) noexcept {
+        TerrainPaintValues values = PaintValues();
+        change(values);
+        return Mode()->Settings().SetPaint(values, "Test").IsOk();
+    }
+
     int32 ComponentBrush() noexcept {
         auto borrow = Mode()->Settings().Read();
         CHECK(borrow);

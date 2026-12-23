@@ -107,6 +107,28 @@ TEST(Terrain_LayerAllowListRemovesPaint) {
     CHECK(scene.PlaneAt(LeftKey, OpsRock, IntVec2(PartsQuads, 3)) == 200);
 }
 
+// 다른 edit layer가 보이는 칠 layer는 목록에서 빼도 칠할 수 있다.
+TEST(Terrain_LayerAllowListShownElsewhere) {
+    PaintScene scene(2, 1);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Guid upper = scene.AddLayer(1.0f);
+    REQUIRE(upper != Guid{});
+    REQUIRE(scene.Fill(upper, OpsRock, scene.Whole(), 60));
+    REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 200));
+    const ObjectHandle left[] = {PartsComponent(world, scene.guid, LeftKey)};
+    TerrainDiscardChangeSink sink;
+    REQUIRE(ChangeTerrainLayerAllowList(world, scene.guid, left, OpsRock, true, scene.base, sink));
+    REQUIRE(ChangeTerrainLayerAllowList(world, scene.guid, left, OpsRock, false, scene.base, sink));
+    REQUIRE(scene.MergeWeights());
+    CHECK(scene.AllowCount(LeftKey) == 0);
+    CHECK(!scene.HasPlane(LeftKey, OpsRock));
+    auto allowed = world.With<TerrainComponent>(left[0], [](TerrainComponent& value) noexcept {
+        return IsTerrainLayerAllowed(value, OpsRock);
+    });
+    CHECK(allowed && allowed.Value());
+}
+
 TEST(Terrain_LayerAllowListRefusals) {
     PaintScene scene(2, 1);
     REQUIRE(scene.ready);

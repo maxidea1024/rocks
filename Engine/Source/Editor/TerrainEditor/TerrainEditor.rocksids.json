@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::applyWithoutMovingPaint",
+      "id": "4451bc5f5dd14da48ce6dbb607e0e7ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::applyWithoutMovingSculpt",
       "id": "a42d490794f04fbd8c693d3cef71f992",
       "aliases": [],
@@ -59,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::paint",
+      "id": "67c04dc03fd84249862b5258de9c7bd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::region",
       "id": "fd7ffd31679b42ce9b5f8b5811ac473f",
       "aliases": [],
@@ -110,6 +124,13 @@
       "kind": "field",
       "name": "rocks::TerrainRegionToolValues::snap",
       "id": "16cc9296d5f546a5afee110db9875373",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::applyWithoutMovingPaint",
+      "id": "49d35818d95f4cb4a94929ce33df5c56",
       "aliases": [],
       "retired": false
     },
@@ -222,6 +243,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::mirrorPoint",
       "id": "19dd4bbc30bd411ba2f3088620e32cbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::paint",
+      "id": "8322d0bc70bb4a8dabd5072faddaa07d",
       "aliases": [],
       "retired": false
     },

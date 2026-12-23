@@ -7,6 +7,8 @@
 #include "../Mode/TerrainEditMode.h"
 #include "../Mode/TerrainEditNotice.h"
 #include "../Tools/TerrainToolKind.h"
+#include "../Tools/TerrainToolMode.h"
+#include "../Tools/TerrainToolTable.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -27,7 +29,9 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
+#include <TerrainTools/World/TerrainPaintValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
+#include <UiFramework/Controls/NoticeKind.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SpinCommitReason.h>
 
@@ -148,6 +152,8 @@ private:
         // Visibility 도구인데 구멍을 보일 수 없는 component가 있다. 주의 상자가 보인다.
         bool hasHoleless = false;
         TerrainBrushKind brush = TerrainBrushKind::Circle;
+        // 칠 제한이 Limit Layer Count인데 지형에 상한이 없다. 안내 상자가 보인다.
+        bool lacksLayerLimit = false;
         // Pattern 붓의 그림이 World 자리에 있다.
         bool isWorldPattern = false;
 
@@ -287,7 +293,11 @@ private:
                                  void (TerrainPanelLayout::*press)() noexcept,
                                  bool (*isEnabled)(const TerrainEditMode&) noexcept) noexcept;
     ElementResult MakeClearRegion(Allocator& allocator) noexcept;
+    ElementResult MakeNoticeBox(Allocator& allocator, ui::NoticeKind kind, Text&& message) noexcept;
     ElementResult MakeHoleNotice(Allocator& allocator) noexcept;
+    ElementResult MakeNoLimitNotice(Allocator& allocator) noexcept;
+    // 칠할 때의 Flatten 방식 셋이다. 높이만의 방식이 골라져 있으면 Both로 보인다.
+    ElementResult MakePaintFlattenCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushKindCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushShapeCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushRadiusCell(Allocator& allocator) noexcept;
@@ -359,6 +369,11 @@ private:
         return drag_ != nullptr;
     }
 
+    // 지금 줄이 Paint 탭의 도구 것인지다.
+    bool IsPaintTab() const noexcept {
+        return TerrainToolModeOf(shape_.tool) == TerrainToolMode::Paint;
+    }
+
     void ApplyPair(Pair pair, int32 axis, double value) noexcept;
     void ApplyScale(int32 axis, double value) noexcept;
     void ApplySectionSize(int32 quads) noexcept;
@@ -368,6 +383,9 @@ private:
     // Sculpt 값을 change(TerrainSculptValues&)로 바꾼다(undo 하나). 실패는 문서가 로그로 남긴다.
     template <typename Change>
     void ChangeSculpt(StringView title, const Change& change) noexcept;
+    // Paint 값을 change(TerrainPaintValues&)로 바꾼다(undo 하나).
+    template <typename Change>
+    void ChangePaint(StringView title, const Change& change) noexcept;
     // 파일 칸의 글을 가져올 파일로 정한다. isForced가 아니면 설정과 같은 경로는 다시 읽지 않는다.
     void ApplyFile(StringView path, bool isForced) noexcept;
     void ApplyFileSize(usize index) noexcept;
@@ -383,6 +401,7 @@ private:
     void ResetSectionCount() noexcept;
     void ResetCount() noexcept;
     void ResetBrushRadius() noexcept;
+    void ResetPaintRadius() noexcept;
     void PressFillWorld() noexcept;
     void PressFit() noexcept;
     void PressCreate() noexcept;
@@ -442,6 +461,16 @@ void TerrainPanelLayout::ChangeSculpt(StringView title, const Change& change) no
     if (values) {
         change(*values);
         (void)mode_->Settings().SetSculpt(*values, title);
+    }
+}
+
+template <typename Change>
+void TerrainPanelLayout::ChangePaint(StringView title, const Change& change) noexcept {
+    Optional<TerrainPaintValues> values;
+    Read([&](const TerrainToolSettings& settings) noexcept { values = settings.paint; });
+    if (values) {
+        change(*values);
+        (void)mode_->Settings().SetPaint(*values, title);
     }
 }
 

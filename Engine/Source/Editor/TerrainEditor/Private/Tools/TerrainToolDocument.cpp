@@ -296,6 +296,23 @@ Result<void> TerrainToolDocument::SetSculpt(const TerrainSculptValues& values,
                       }));
 }
 
+Result<void> TerrainToolDocument::SetPaint(const TerrainPaintValues& values,
+                                           StringView title) noexcept {
+    const TerrainPaintValues wanted = values.Clamped();
+    if (!wanted.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"paint"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&wanted](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = !(settings.paint == wanted);
+                          settings.paint = wanted;
+                          return isChanged;
+                      }));
+}
+
 Result<void> TerrainToolDocument::SetBrushImage(const TerrainBrushImageValues& values,
                                                 StringView title) noexcept {
     const TerrainBrushImageValues wanted = values.Clamped();
