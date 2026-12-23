@@ -197,13 +197,15 @@ void* StructMemberAddress(void* structValue) noexcept {
 }
 
 // Array<E>·정적 배열 값의 index 원소 주소다(범위 밖은 nullptr — RuntimeStructFieldOps::element).
+// NetArray·NetList는 codec처럼 기반 Array로 다룬다(원소 ID는 컨테이너가 다음에 고칠 때 맞춘다).
 template <class Container>
 void* ContainerElementAddress(void* arrayValue, usize index) noexcept {
     Container& container = *static_cast<Container*>(arrayValue);
     if constexpr (StaticArrayField<Container>::Supported) {
         return index < StaticArrayField<Container>::Count ? &container[index] : nullptr;
     } else {
-        return index < container.Size() ? &container[index] : nullptr;
+        Array<typename ArrayField<Container>::Element>& elements = container;
+        return index < elements.Size() ? &elements[index] : nullptr;
     }
 }
 
@@ -219,7 +221,8 @@ void* ReferenceElementAddress(void* arrayValue, usize index) noexcept {
 // 배열만 채운다).
 template <class Container>
 Result<void> ArrayResizeValue(void* arrayValue, usize count) noexcept {
-    return static_cast<Container*>(arrayValue)->TryResize(count);
+    Array<typename ArrayField<Container>::Element>& elements = *static_cast<Container*>(arrayValue);
+    return elements.TryResize(count);
 }
 
 // InstancedStruct 값의 담긴 struct 값 주소와 형식이다(비어 있으면 nullptr —

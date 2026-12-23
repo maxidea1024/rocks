@@ -269,7 +269,6 @@ TEST(InitState_WatchesChangeInsideTheirFirstCall) {
         ExtensionLogs logs;
         InitGame game;
         REQUIRE(game.Begin());
-        chain.Read();
         World& world = game.Current();
         const ObjectHandle rock = game.Spawn<RockActor>();
         REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
