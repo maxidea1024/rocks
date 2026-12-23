@@ -45,6 +45,11 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
         return true;
     }
 
+    if (PressFlattenPick(view, pointer)) {
+        view.RequestRedraw();
+        return true;
+    }
+
     const Optional<editor::EditorViewportProjection> projection = TerrainModeProjection(view);
     const bool isTool = pointer.button == editor::EditorViewportButton::Left &&
                         !pointer.modifiers.alt && AcceptsControl(pointer.modifiers.control);
@@ -219,12 +224,18 @@ void TerrainEditMode::CancelPress() noexcept {
 
 bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
                             const editor::EditorViewportKey& key) noexcept {
-    const bool isPressing = IsChanging() || press_ == Press::Blocked;
-    if (key.key != input::Key::Escape || !key.down || !isPressing) {
+    if (key.key != input::Key::Escape || !key.down) {
         return false;
     }
 
-    CancelPress();
+    if (IsChanging() || press_ == Press::Blocked) {
+        CancelPress();
+    } else if (pickedFlatten_) {
+        EndFlattenPick(false);
+    } else {
+        return false;
+    }
+
     RefreshBrush();
     view.RequestRedraw();
     return true;
@@ -291,10 +302,18 @@ bool TerrainEditMode::NeedsTick() const noexcept {
         return brush_->HasPending() || (appliesWithoutMoving_ && brush_->IsActive());
     }
 
+    if (pickedFlatten_ && !CanPickFlattenHeight()) {
+        return true;
+    }
+
     return isStale_ && !IsChanging();
 }
 
 void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noexcept {
+    if (pickedFlatten_ && !CanPickFlattenHeight()) {
+        EndFlattenPick(false);
+    }
+
     if (IsPressStopped()) {
         FinishPress();
     } else if (press_ == Press::Stroke) {
@@ -345,6 +364,10 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return new_->AppendElements(*projection, elements);
     }
 
+    if (kind_ == TerrainToolKind::Flatten) {
+        return AppendFlattenPreview(elements);
+    }
+
     // 원형 붓은 지형 표시가 그린다.
     TerrainTool* tool = ActiveTool();
     return tool == nullptr || brushKeys_.IsEmpty()
@@ -357,6 +380,10 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
 Optional<input::MouseCursor>
 TerrainEditMode::Cursor(const editor::EditorViewportView& view,
                         const editor::EditorViewportPointer& pointer) const noexcept {
+    if (pickedFlatten_ && CanPickFlattenHeight()) {
+        return input::MouseCursor::EyeDropper;
+    }
+
     if (kind_ != TerrainToolKind::New || !modes_.CanEdit()) {
         return {};
     }

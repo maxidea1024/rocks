@@ -25,6 +25,7 @@
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
 #include <UiFramework/Controls/NoticeKind.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SpinCommitReason.h>
@@ -168,6 +169,9 @@ private:
     static void LogSync(const Result<void>& shown) noexcept;
     TerrainSizing Sizing() const noexcept;
 
+    // 칸을 만드는 함수다. 모드를 놓은 뒤에 불리면 NotReady다.
+    editor::InspectorRowFactory
+        MakeFactory(ElementResult (TerrainPanelLayout::*make)(Allocator&) noexcept) noexcept;
     Result<void> HideFields(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
                         Row&& row) noexcept;
@@ -179,8 +183,6 @@ private:
     Result<void> AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
-    Result<void> AddSculptToolRows(editor::InspectorLayoutBuilder& layout) noexcept;
-    Result<void> AddSculptBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
 
     // 만든 칸을 기억하고 지금 값을 넣는다.
     ElementResult Keep(const SharedPtr<ui::Element>& element,
@@ -203,6 +205,13 @@ private:
     ElementResult MakeClearSelection(Allocator& allocator) noexcept;
     ElementResult MakeBrushShapeCell(Allocator& allocator) noexcept;
     ElementResult MakeBrushRadiusCell(Allocator& allocator) noexcept;
+    ElementResult MakeFlattenHeightCell(Allocator& allocator) noexcept;
+    ElementResult MakeFlattenDropper(Allocator& allocator) noexcept;
+    ElementResult MakeTerraceIntervalCell(Allocator& allocator) noexcept;
+    Result<void> SyncFlattenHeight(const TerrainSculptValues& sculpt,
+                                   ui::NumericEntryBox& box) noexcept;
+    // cm를 끌거나 치는 칸이다. 큰 값은 m나 km로 보인다.
+    Result<SharedPtr<ui::NumericEntryBox>> MakeLengthEntry(Allocator& allocator) noexcept;
 
     ElementResult MakePairCell(Allocator& allocator, Pair pair) noexcept;
     Result<SharedPtr<ui::NumericEntryBox>> MakePairEntry(Allocator& allocator, Pair pair,
@@ -273,6 +282,16 @@ private:
     // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
     String shownPath_{TerrainAllocator()};
 };
+
+template <typename Change>
+void TerrainPanelLayout::ChangeSculpt(StringView title, const Change& change) noexcept {
+    Optional<TerrainSculptValues> values;
+    Read([&](const TerrainToolSettings& settings) noexcept { values = settings.sculpt; });
+    if (values) {
+        change(*values);
+        (void)mode_->Settings().SetSculpt(*values, title);
+    }
+}
 
 template <typename Apply>
 void TerrainPanelLayout::HookNumber(const SharedPtr<ui::NumericEntryBox>& box, StringView title,

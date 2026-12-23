@@ -69,6 +69,12 @@ struct ROCKS_TERRAINTOOLS_API TerrainSculptValues {
                    Units = "Centimeters", Help = "Target height to flatten towards.")
     float flattenHeight = 0.0f;
 
+    // 목표 높이를 격자로 보인다. 편집 화면만 쓰고 계산은 보지 않는다.
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Tool Settings", DisplayName = "Show Preview Grid",
+                   EnableIf = "usesFlattenHeight", NoInlineToggle,
+                   Help = "Whether to show the preview grid for the flatten target height.")
+    bool showsFlattenPreview = true;
+
     // 계단 사이의 World 높이(cm)와 모서리를 둥글리는 정도다.
     ROCKS_PROPERTY(Edit, Advanced, Category = "Tool Settings", DisplayName = "Terrace Interval",
                    SliderMin = 1, SliderMax = 32768, Units = "Centimeters",

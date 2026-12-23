@@ -17,8 +17,6 @@
 #include <UiFramework/Controls/SegmentOption.h>
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/SpinBox.h>
-#include <UiFramework/Numeric/NumericUnit.h>
-#include <UiFramework/Numeric/NumericUnitOptions.h>
 
 namespace rocks {
 
@@ -73,12 +71,20 @@ constexpr uint32 SculptFlattenOnly = SculptToolBit(TerrainSculptTool::Flatten);
 constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainSculptTool::Smooth);
 constexpr uint32 SculptNoiseOnly = SculptToolBit(TerrainSculptTool::Noise);
 
+// 필드의 값 편집기 대신 쓰는 칸이다.
+enum class SculptCell : uint8 {
+    Default,
+    FlattenHeight,
+    TerraceInterval
+};
+
 struct SculptFieldRow {
     StringView tag;
     // TerrainToolSettings에서 시작하는 경로다.
     StringView field;
     uint32 tools = SculptEveryTool;
     bool isAdvanced = false;
+    SculptCell cell = SculptCell::Default;
 };
 
 // 차례는 UE ULandscapeEditorObject의 선언 순서다.
@@ -90,11 +96,19 @@ constexpr SculptFieldRow SculptToolFields[] = {
     {.tag = "flattenMode", .field = "sculpt.flattenMode", .tools = SculptFlattenOnly},
     {.tag = "followsSlope", .field = "sculpt.followsSlope", .tools = SculptFlattenOnly},
     {.tag = "picksEachTime", .field = "sculpt.picksEachTime", .tools = SculptFlattenOnly},
-    {.tag = "flattenHeight", .field = "sculpt.flattenHeight", .tools = SculptFlattenOnly},
+    {.tag = "flattenHeight",
+     .field = "sculpt.flattenHeight",
+     .tools = SculptFlattenOnly,
+     .cell = SculptCell::FlattenHeight},
+    {.tag = "showsFlattenPreview",
+     .field = "sculpt.showsFlattenPreview",
+     .tools = SculptFlattenOnly,
+     .isAdvanced = true},
     {.tag = "terraceInterval",
      .field = "sculpt.terraceInterval",
      .tools = SculptFlattenOnly,
-     .isAdvanced = true},
+     .isAdvanced = true,
+     .cell = SculptCell::TerraceInterval},
     {.tag = "terraceSmoothness",
      .field = "sculpt.terraceSmoothness",
      .tools = SculptFlattenOnly,
@@ -115,8 +129,11 @@ constexpr SculptFieldRow SculptMaskFields[] = {
     {.tag = "usesRegion", .field = "sculpt.usesRegion"},
     {.tag = "invertsRegion", .field = "sculpt.invertsRegion"}};
 
+// makeCell(SculptCell)은 그 칸의 InspectorRowFactory를 준다. Default면 비어 있다.
+template <typename MakeCell>
 Result<void> AddSculptFields(editor::InspectorLayoutBuilder& layout, StringView category,
-                             TerrainSculptTool tool, Span<const SculptFieldRow> fields) noexcept {
+                             TerrainSculptTool tool, Span<const SculptFieldRow> fields,
+                             const MakeCell& makeCell) noexcept {
     for (const SculptFieldRow& field : fields) {
         if ((field.tools & SculptToolBit(tool)) == 0) {
             continue;
@@ -126,6 +143,7 @@ Result<void> AddSculptFields(editor::InspectorLayoutBuilder& layout, StringView 
         row.tag = field.tag;
         row.field = field.field;
         row.advanced = field.isAdvanced;
+        row.makeValue = makeCell(field.cell);
         if (auto added = layout.AddCustomRow(category, Move(row)); !added) {
             return added;
         }
@@ -159,8 +177,20 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
     }
 
     const TerrainSculptTool tool = *TerrainSculptToolOf(shape_.tool);
+    const auto makeCell = [this](SculptCell cell) noexcept {
+        switch (cell) {
+        case SculptCell::FlattenHeight:
+            return MakeFactory(&TerrainPanelLayout::MakeFlattenHeightCell);
+        case SculptCell::TerraceInterval:
+            return MakeFactory(&TerrainPanelLayout::MakeTerraceIntervalCell);
+        case SculptCell::Default:
+            break;
+        }
+
+        return editor::InspectorRowFactory();
+    };
     if (added) {
-        added = AddSculptFields(layout, SculptToolCategory, tool, SculptToolFields);
+        added = AddSculptFields(layout, SculptToolCategory, tool, SculptToolFields, makeCell);
     }
 
     if (added) {
@@ -176,27 +206,17 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
     }
 
     if (added) {
-        added = AddSculptFields(layout, SculptBrushCategory, tool, SculptBrushFields);
+        added = AddSculptFields(layout, SculptBrushCategory, tool, SculptBrushFields, makeCell);
     }
 
     if (added && shape_.hasRegion) {
-        added = AddSculptFields(layout, SculptMaskCategory, tool, SculptMaskFields);
+        added = AddSculptFields(layout, SculptMaskCategory, tool, SculptMaskFields, makeCell);
     }
 
     return added;
 }
 
 // --- 칸
-
-template <typename Change>
-void TerrainPanelLayout::ChangeSculpt(StringView title, const Change& change) noexcept {
-    Optional<TerrainSculptValues> values;
-    Read([&](const TerrainToolSettings& settings) noexcept { values = settings.sculpt; });
-    if (values) {
-        change(*values);
-        (void)mode_->Settings().SetSculpt(*values, title);
-    }
-}
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeBrushShapeCell(Allocator& allocator) noexcept {
@@ -245,26 +265,13 @@ TerrainPanelLayout::MakeBrushShapeCell(Allocator& allocator) noexcept {
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeBrushRadiusCell(Allocator& allocator) noexcept {
-    auto box = SharedPtr<ui::NumericEntryBox>::TryMake(allocator, allocator, rowUi_.shaper,
-                                                       rowUi_.platform);
+    auto box = MakeLengthEntry(allocator);
     if (!box) {
         return ElementResult::Failure(box.Error());
     }
 
     ui::NumericEntryBox& entry = *box.Value();
-    auto made = entry.Initialize(rowUi_.fontSize, true);
-    if (made) {
-        made = entry.SetNumericKind(ui::NumericKind::Float);
-    }
-
-    if (made) {
-        made = entry.SetFractionalDigits(SculptRadiusMinDigits, SculptRadiusMaxDigits);
-    }
-
-    if (made) {
-        made = entry.SetUnits({.underlying = ui::NumericUnit::Centimeters, .bestFit = true});
-    }
-
+    auto made = entry.SetFractionalDigits(SculptRadiusMinDigits, SculptRadiusMaxDigits);
     if (made) {
         made = entry.Spin()->SetSliderExponent(SculptRadiusExponent);
     }

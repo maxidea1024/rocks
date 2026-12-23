@@ -9,8 +9,10 @@
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
+#include "../Tools/TerrainHeightRange.h"
 #include "../Tools/TerrainNewTool.h"
 #include "../Tools/TerrainSelectTool.h"
+#include "../Tools/TerrainToolHit.h"
 #include "../Tools/TerrainToolKind.h"
 #include "../Tools/TerrainToolMode.h"
 #include "../Tools/TerrainToolPreferences.h"
@@ -120,6 +122,26 @@ public:
 
     // 대상 지형에 선택 영역(0이 아닌 mask)이 있는지다.
     bool HasSelectedRegion() const noexcept;
+
+    // --- Flatten 목표 높이(8.9.3절)
+
+    // 대상 지형의 높이맵이 담을 수 있는 World Z의 범위다. 대상이 없으면 비어 있다.
+    Optional<TerrainHeightRange> HeightRange() const noexcept {
+        return target_->HeightRange();
+    }
+    // 목표 높이를 viewport에서 고르기 시작한다. Flatten 도구가 아니거나 편집할 수 없으면 아무 일도
+    // 없다. viewport를 왼쪽으로 누르면 그 높이로 끝난다. Esc와 도구 바꾸기는 취소다.
+    void BeginFlattenPick() noexcept;
+    // 고르기를 끝낸다. isKept면 고른 높이가 도구 설정이 된다(undo 하나).
+    void EndFlattenPick(bool isKept) noexcept;
+    // 고르는 중인 높이(World Z)다. 고르지 않으면 비어 있다.
+    const Optional<float>& PickedFlattenHeight() const noexcept {
+        return pickedFlatten_;
+    }
+    // 포인터가 편집 viewport 위에 있는지다.
+    bool IsHovering() const noexcept {
+        return hoverPixel_.HasValue();
+    }
 
     TerrainToolDocument& Settings() noexcept {
         return *document_;
@@ -316,6 +338,13 @@ private:
     void BeginBrush(const Ray<double>& ray, bool isShift) noexcept;
     // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.
     void UpdateBrushValues() noexcept;
+    bool CanPickFlattenHeight() const noexcept;
+    // 목표 높이를 고르는 누름이면 끝내고 참이다.
+    bool PressFlattenPick(const editor::EditorViewportView& view,
+                          const editor::EditorViewportPointer& pointer) noexcept;
+    // 포인터 아래의 자리를 찾았다. 격자를 옮기고 고르는 중이면 그 높이를 본다.
+    void NoteFlattenHover(const TerrainToolHit& hit) noexcept;
+    Result<void> AppendFlattenPreview(editor::SceneViewElements& elements) noexcept;
     // 붓 크기 끌기를 받을 누름이면 시작하고 참이다.
     bool PressSizing(const editor::EditorViewportView& view,
                      const editor::EditorViewportPointer& pointer) noexcept;
@@ -380,6 +409,10 @@ private:
     TerrainEditBlock blocked_ = TerrainEditBlock::None;
     // 붓 크기 끌기가 마지막으로 본 픽셀이다.
     Vec2d sizingPixel_{};
+    // 고르는 중인 Flatten 목표 높이다.
+    Optional<float> pickedFlatten_;
+    // 목표 높이 격자의 가운데(지형 좌표)다. 포인터가 지형을 벗어나도 남는다.
+    Vec2d flattenCenter_{};
     // Press::Brush가 멈춘 채로도 적용하는지다.
     bool appliesWithoutMoving_ = false;
     // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).

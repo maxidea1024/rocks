@@ -263,6 +263,8 @@ void TerrainEditMode::Stop() noexcept {
     preferences_.Reset();
 
     press_ = Press::None;
+    pickedFlatten_ = {};
+    flattenCenter_ = {};
     ForgetHover();
     reader_.Clear();
     isChoosingImport_ = false;
@@ -378,6 +380,7 @@ bool TerrainEditMode::SetToolMode(TerrainToolMode mode) noexcept {
 
 void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     ClearBrush();
+    pickedFlatten_ = {};
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     isCreatingAfterRead_ = false;
@@ -477,6 +480,7 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
     }
 
     FinishPress();
+    pickedFlatten_ = {};
     ClearBrush();
     target_->SetTerrain(terrainGuid);
     ShowSelectedComponents(false);

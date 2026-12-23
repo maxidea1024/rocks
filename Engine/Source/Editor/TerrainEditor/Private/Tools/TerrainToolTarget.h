@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainHeightRange.h"
 #include "TerrainToolHit.h"
 
 #include <Base/Guid.h>
@@ -12,6 +13,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Transform.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
@@ -78,6 +80,13 @@ public:
 
     // component 한 변의 quad 수다. 대상이 없으면 0이다.
     int32 ComponentSizeQuads() const noexcept;
+    // 지형 정점 좌표(높이는 cm)에서 World로 가는 변환이다. 대상이 없으면 비어 있다.
+    Optional<Transform> Frame() const noexcept;
+    // 높이맵이 담을 수 있는 World Z의 범위다. 대상이 없으면 비어 있다.
+    Optional<TerrainHeightRange> HeightRange() const noexcept;
+    // worldHeight를 높이맵이 담을 수 있는 가장 가까운 값의 World Z로 바꾼다. 대상이 없거나 Z
+    // scale이 0이면 비어 있다.
+    Optional<double> StoredHeight(double worldHeight) const noexcept;
     // 정점 사이의 World 길이(cm)다. 대상이 없으면 0이다. 붓 반경을 정점 단위로 바꿀 때 쓴다.
     double VertexSpacing() const noexcept;
 

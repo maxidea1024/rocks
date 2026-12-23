@@ -264,6 +264,7 @@ void TerrainEditMode::RefreshCircleBrush() noexcept {
         return;
     }
 
+    NoteFlattenHover(*hit);
     const TerrainSculptValues& sculpt = values->sculpt;
     const TerrainBrushDisplay brush{
         .center = Vec2(static_cast<float>(hit->position.x), static_cast<float>(hit->position.y)),

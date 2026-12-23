@@ -63,7 +63,7 @@ struct SculptPanelScene : PanelScene {
 
 } // namespace
 
-// 탭은 도구 막대를 바꾸고, 지형이 없거나 편집할 수 없으면 꺼진다.
+// 탭은 도구 막대를 바꾸고, 편집할 수 없으면 꺼진다.
 TEST(TerrainSculptPanel_Tabs) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -91,11 +91,16 @@ TEST(TerrainSculptPanel_Tabs) {
     scene.modes.RequestUpdate();
     REQUIRE(scene.Update());
     CHECK(!tabs.Segment(0)->IsEnabled() && !tabs.Segment(SculptTab)->IsEnabled());
+}
 
-    PanelScene empty(env);
-    REQUIRE(empty.Start(env, false) && empty.MakePanel() && empty.Update());
-    ui::SegmentedControl& emptyTabs = *empty.panel->ToolModes();
-    CHECK(emptyTabs.Segment(0)->IsEnabled() && !emptyTabs.Segment(SculptTab)->IsEnabled());
+// 지형이 없으면 Sculpt 탭만 꺼진다.
+TEST(TerrainSculptPanel_TabsNeedTerrain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelScene scene(env);
+    REQUIRE(scene.Start(env, false) && scene.MakePanel() && scene.Update());
+    ui::SegmentedControl& tabs = *scene.panel->ToolModes();
+    CHECK(tabs.Segment(0)->IsEnabled() && !tabs.Segment(SculptTab)->IsEnabled());
 }
 
 TEST(TerrainSculptPanel_RowsFollowTool) {
@@ -123,12 +128,15 @@ TEST(TerrainSculptPanel_RowsFollowTool) {
     CHECK(scene.HasCategory(
         1, "Tool Settings",
         {{"strength", "combinesLayers", "flattenMode", "followsSlope", "picksEachTime",
-          "flattenHeight", "terraceInterval", "terraceSmoothness"}}));
+          "flattenHeight", "showsFlattenPreview", "terraceInterval", "terraceSmoothness"}}));
     // 켜는 체크 상자는 그 줄 앞에 있고, 계단 줄은 고급이다.
     ui::PropertyGridItem item;
     REQUIRE(scene.Rows().Describe(scene.RowKey("flattenHeight"), item));
     CHECK(item.editConditionToggle == Optional<ui::CheckState>(ui::CheckState::Unchecked));
     CHECK(!item.advanced);
+    // 같은 체크 상자를 따르는 격자 줄에는 상자가 없다.
+    REQUIRE(scene.Rows().Describe(scene.RowKey("showsFlattenPreview"), item));
+    CHECK(item.advanced && !item.editConditionToggle);
     REQUIRE(scene.Rows().Describe(scene.RowKey("terraceInterval"), item));
     CHECK(item.advanced);
 

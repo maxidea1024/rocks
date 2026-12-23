@@ -144,20 +144,25 @@ Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layo
     return Result<void>::Success();
 }
 
-Result<void> TerrainPanelLayout::AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
-                                        Row&& row) noexcept {
-    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
-    auto make = editor::InspectorRowFactory::CreateLambda(
-        [weak, make = row.make](Allocator& allocator) noexcept -> ElementResult {
+editor::InspectorRowFactory TerrainPanelLayout::MakeFactory(
+    ElementResult (TerrainPanelLayout::*make)(Allocator&) noexcept) noexcept {
+    return editor::InspectorRowFactory::CreateLambda(
+        [weak = WeakPtr<TerrainPanelLayout>(WeakFromThis()),
+         make](Allocator& allocator) noexcept -> ElementResult {
             const SharedPtr<TerrainPanelLayout> self = weak.Lock();
             return self && self->mode_ != nullptr ? (self.Get()->*make)(allocator)
                                                   : ElementResult::Failure(ErrorCode::NotReady);
         });
+}
+
+Result<void> TerrainPanelLayout::AddRow(editor::InspectorLayoutBuilder& layout, StringView category,
+                                        Row&& row) noexcept {
+    const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
     editor::InspectorCustomRow custom;
     custom.tag = row.tag;
     custom.name = Move(row.name);
     custom.toolTip = Move(row.toolTip);
-    (row.isWhole ? custom.makeWholeRow : custom.makeValue) = Move(make);
+    (row.isWhole ? custom.makeWholeRow : custom.makeValue) = MakeFactory(row.make);
     if (row.reset != nullptr) {
         custom.reset = Delegate<void()>::CreateLambda([weak, reset = row.reset]() noexcept {
             if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();

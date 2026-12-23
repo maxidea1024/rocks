@@ -15,6 +15,7 @@
 #include <Terrain/Actors/Terrain.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.h>
+#include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -75,10 +76,40 @@ int32 TerrainToolTarget::ComponentSizeQuads() const noexcept {
     return info != nullptr ? info->ComponentSizeQuads() : 0;
 }
 
-double TerrainToolTarget::VertexSpacing() const noexcept {
+Optional<Transform> TerrainToolTarget::Frame() const noexcept {
     TerrainWorldSubsystem* subsystem = Subsystem();
-    const Optional<Transform> frame =
-        Info() != nullptr ? subsystem->TerrainToWorld(terrainGuid_) : Optional<Transform>();
+    return Info() != nullptr ? subsystem->TerrainToWorld(terrainGuid_) : Optional<Transform>();
+}
+
+Optional<TerrainHeightRange> TerrainToolTarget::HeightRange() const noexcept {
+    const Optional<Transform> frame = Frame();
+    if (!frame) {
+        return {};
+    }
+
+    const auto heightOf = [&frame](uint16 stored) noexcept {
+        return frame->TransformPoint(Vec3d(0.0, 0.0, TerrainHeightCodec::ToLocalHeight(stored))).z;
+    };
+    const double low = heightOf(0);
+    const double high = heightOf(static_cast<uint16>(TerrainHeightCodec::MaxValue));
+    return TerrainHeightRange{.least = math::Min(low, high),
+                              .middle = heightOf(static_cast<uint16>(TerrainHeightCodec::MidValue)),
+                              .most = math::Max(low, high)};
+}
+
+Optional<double> TerrainToolTarget::StoredHeight(double worldHeight) const noexcept {
+    const Optional<Transform> frame = Frame();
+    if (!frame || frame->scale.z == 0.0) {
+        return {};
+    }
+
+    const double local = (worldHeight - frame->translation.z) / frame->scale.z;
+    const uint16 stored = TerrainHeightCodec::FromLocalHeight(static_cast<float>(local));
+    return frame->TransformPoint(Vec3d(0.0, 0.0, TerrainHeightCodec::ToLocalHeight(stored))).z;
+}
+
+double TerrainToolTarget::VertexSpacing() const noexcept {
+    const Optional<Transform> frame = Frame();
     return frame ? math::Abs(frame->scale.x) : 0.0;
 }
 

@@ -39,7 +39,7 @@ constexpr StringView ToolPreferencesSculpt = "sculpt";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
 // 사용자 층 입력의 출처 이름이다(진단에 보인다).
 constexpr StringView ToolPreferencesSource = "<Terrain Tools>";
-// 입력 글의 처음 칸이다. 경로 상한(256 byte)과 Sculpt 값의 필드 스무 개가 들어간다.
+// 입력 글의 처음 칸이다. 경로 상한(256 byte)과 Sculpt 값의 필드들이 들어간다.
 constexpr usize ToolPreferencesTextBytes = 1024;
 // 설정 문맥이 없을 때(시험)의 BrushSizeUiMax다. TerrainSettings::brushSizeUiMax의 기본값이다.
 constexpr float ToolPreferencesBrushSizeUiMax = 8192.0f;

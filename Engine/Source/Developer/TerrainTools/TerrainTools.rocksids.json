@@ -87,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSculptValues::showsFlattenPreview",
+      "id": "e41a6bb71a724faf957a6ddfcc7d9e0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSculptValues::smoothRadius",
       "id": "38844a9845b0447b8d82e3e44e3461ad",
       "aliases": [],
