@@ -250,6 +250,52 @@ Result<void> RunStopCapture(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+// 소리 하나의 끄기나 solo를 뒤집는다(3.61.3절).
+Result<void> ToggleAudition(cvar::CommandContext& context, StringView sound, bool solo) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto resolved = audio->ResolveSoundAsset(sound);
+    if (!resolved) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    const AssetId asset = resolved.Value();
+    const bool enable = solo ? !audio->Audition().IsSolo(asset) : !audio->Audition().IsMuted(asset);
+    if (auto changed =
+            solo ? audio->SetSoundSolo(asset, enable) : audio->SetSoundMuted(asset, enable);
+        !changed) {
+        return changed;
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppendFormat("{} {} for sound {}\n", solo ? "Solo" : "Mute",
+                               enable ? "on" : "off", asset);
+    return Report(context, text);
+}
+
+Result<void> RunMute(cvar::CommandContext& context, StringView sound) noexcept {
+    return ToggleAudition(context, sound, false);
+}
+
+Result<void> RunSolo(cvar::CommandContext& context, StringView sound) noexcept {
+    return ToggleAudition(context, sound, true);
+}
+
+Result<void> RunClearMutes(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    audio->ClearMutesAndSolos();
+    StringBuilder<> text(context.GetAllocator());
+    (void)text.TryAppend("Cleared sound mutes and solos\n");
+    return Report(context, text);
+}
+
 // 장치 목록 줄 수 상한이다(콘솔 audio.devices).
 constexpr usize ConsoleDeviceListLimit = 32;
 
@@ -359,13 +405,27 @@ constinit cvar::ConsoleCommand AudioDeviceCommand =
     cvar::Command<&RunDevice>("audio.device")
         .Help("Swap the audio output device: audio.device 2, or -1 for the default device");
 
+constinit cvar::ConsoleCommand AudioMuteCommand =
+    cvar::Command<&RunMute>("audio.mute")
+        .Help("Toggle mute for one sound asset: audio.mute /Game/Sounds/Step, or its asset id")
+        .Cheat();
+constinit cvar::ConsoleCommand AudioSoloCommand =
+    cvar::Command<&RunSolo>("audio.solo")
+        .Help("Toggle solo for one sound asset: audio.solo /Game/Sounds/Step, or its asset id")
+        .Cheat();
+constinit cvar::ConsoleCommand AudioClearMutesCommand =
+    cvar::Command<&RunClearMutes>("audio.clearmutes")
+        .Help("Clear every sound mute and solo")
+        .Cheat();
+
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
         &AudioStatsCommand,      &AudioPlaybacksCommand,   &AudioPlaybackCommand,
         &AudioBusesCommand,      &AudioCaptureCommand,     &AudioStopCaptureCommand,
         &AudioDevicesCommand,    &AudioDeviceCommand,      &AudioBeatClocksCommand,
         &AudioModulationCommand, &AudioSignalBusesCommand, &AudioGraphsCommand,
-        &AudioInputsCommand};
+        &AudioInputsCommand,     &AudioMuteCommand,        &AudioSoloCommand,
+        &AudioClearMutesCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 

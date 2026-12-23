@@ -80,6 +80,9 @@ extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;
 extern cvar::ConsoleCommand AudioCaptureCommand;
 extern cvar::ConsoleCommand AudioStopCaptureCommand;
+extern cvar::ConsoleCommand AudioMuteCommand;
+extern cvar::ConsoleCommand AudioSoloCommand;
+extern cvar::ConsoleCommand AudioClearMutesCommand;
 // 위 진단 명령 전부다(서브시스템이 묶고 푼다).
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept;
 extern cvar::BootCVar<int32> StreamRingFramesVar;

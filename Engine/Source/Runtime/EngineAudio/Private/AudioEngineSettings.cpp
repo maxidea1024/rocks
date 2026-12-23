@@ -349,7 +349,8 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar,
         ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar,
         GraphSeedVar, GraphBudgetPercentVar, GraphBudgetBlocksVar, SubtitlesEnabledVar,
-        AudioGraphsCommand, AudioInputsCommand);
+        AudioGraphsCommand, AudioInputsCommand, AudioMuteCommand, AudioSoloCommand,
+        AudioClearMutesCommand);
 }
 
 uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {

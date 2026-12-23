@@ -274,6 +274,12 @@ public:
     AudioBusMeter BusMeter(AudioBusHandle bus) const noexcept;
     // meter 누적을 새로 시작하게 한다(RT가 다음 블록에 0부터 다시 쌓는다 — 제어 쪽이 읽은 뒤).
     void ResetBusMeters() noexcept;
+    // voice 크기 재기를 켜고 끈다(기본 꺼짐 — 3.61.3절). 켜면 RT가 voice마다 필터와 감쇠까지 끝낸
+    // 소리(패닝·버스 앞)의 가장 큰 표본을 기록한다.
+    void SetVoiceMetering(bool enabled) noexcept;
+    // 앞 호출 뒤로 그 voice가 낸 가장 큰 표본이다. 읽으면 0부터 다시 잰다. 이전 generation·소리를
+    // 내지 않은 voice는 0이다. 읽는 순간 렌더한 블록의 값은 다음 호출에 한 번 더 보일 수 있다.
+    float TakeVoicePeak(AudioVoiceHandle voice) noexcept;
 
     // 최종 출력(limiter·clip 뒤 interleaved)을 samples에 이어 쓰기 시작한다(3.49.4절). samples는
     // CaptureSamplesWritten이 sampleCount가 될 때까지(또는 RT가 멈춘 뒤까지) 살아 있어야 한다.
@@ -609,6 +615,9 @@ private:
         uint64 endMixFrame = UnsetMixFrame;
         uint64 releaseMixFrame = UnsetMixFrame;
         uint64 terminal = 0;
+        // 앞서 읽은 뒤의 최대 표본 {generation:32, float bit:32}이다(RT가 올리고 제어가 0으로
+        // 바꾼다 — 3.61.3절).
+        uint64 peak = 0;
         // 읽지 않은 누적 frame seqlock(3.44.5절 — RT가 쓰고 제어가 읽는다): version(홀수 = 쓰는
         // 중)과 generation·Paused 마커·누적·기준 frame.
         uint32 unreadVersion = 0;
@@ -884,6 +893,7 @@ private:
                              bool& processed) noexcept;
     void PublishBusTail(uint32 slot, const BusPlan& plan, RtBus& bus) noexcept;
     void PublishBusMeter(uint32 slot, const RtBus& bus, const PlanarView* output) noexcept;
+    void MeterVoice(uint32 index, uint32 generation, const PlanarView& voice) noexcept;
     void WriteCapture(Span<const float> interleaved) noexcept;
 
     AudioMixerConfig config_;
@@ -925,6 +935,7 @@ private:
     Array<uint32> busMeterWords_;
     // meter 켜기·누적 epoch(제어 쪽이 올림)와 RT 누적(칸마다 최대 peak·제곱합·frame 수)이다.
     uint32 busMetering_ = 0;
+    uint32 voiceMetering_ = 0;
     uint64 busMeterEpoch_ = 0;
     uint64 rtMeterEpoch_ = 0;
     Array<float> rtMeterPeak_;

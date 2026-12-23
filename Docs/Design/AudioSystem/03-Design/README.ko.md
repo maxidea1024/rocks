@@ -69,3 +69,4 @@
 - [3.60a AU10h3 — SoundGraph 편집기(개정 194–197)](03.60a-Au10h3GraphEditor.ko.md)
 - [3.60b AU10h4 — 재생 중 고치기와 핀 값 감시(개정 198)](03.60b-Au10h4LiveEdit.ko.md)
 - [3.60c AU10h5 — 모듈레이션 미리듣기, Tryout 소리, 분석기(개정 199)](03.60c-Au10h5ModulationPreview.ko.md)
+- [3.61 AU8b — 재생 들여다보기, 월드 표시, AudioInspector(개정 204)](03.61-Au8bVisualization.ko.md)

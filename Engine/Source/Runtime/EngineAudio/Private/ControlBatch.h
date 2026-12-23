@@ -12,6 +12,7 @@
 #include <Core/Math/Vector3.h>
 #include <EngineAudio/AudioAttenuation.h>
 #include <EngineAudio/AudioControlStats.h>
+#include <EngineAudio/AudioInspection.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioSpatialization.h>
 #include <AudioAssets/BusEffectTypes.h>
@@ -342,7 +343,7 @@ struct ControlBatch {
           subtitleStarts(allocator), occlusionRequests(allocator), beatCommands(allocator),
           beatEvents(allocator), modulationCommands(allocator), modulationValues(allocator),
           modulationNames(allocator), modulationMixEnded(allocator), graphWatches(allocator),
-          graphReplaced(allocator) {
+          graphReplaced(allocator), playbackSnapshots(allocator), listenerSnapshots(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -410,6 +411,13 @@ struct ControlBatch {
     Array<GraphWatchRecord> graphWatches;
     // 끝난 그래프 교체다(재생마다 많아야 하나 — 끝나기 전의 ReplaceGraph는 Busy다).
     Array<GraphReplaceRecord> graphReplaced;
+    // 들여다보기(3.61.3절): 켰는지와 바뀐 끄기·solo(게임 → 제어), 재생·듣는 자리(제어 → 게임 —
+    // 켠 묶음은 게임이 용량을 미리 잡는다)다.
+    bool inspecting = false;
+    bool auditionChanged = false;
+    SoundAudition audition;
+    Array<AudioPlaybackSnapshot> playbackSnapshots;
+    Array<AudioListenerSnapshot> listenerSnapshots;
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
     void Recycle() noexcept {
@@ -440,6 +448,10 @@ struct ControlBatch {
         graphWatches.Clear();
         graphReplaced.Clear();
         subtitleStarts.Clear();
+        inspecting = false;
+        auditionChanged = false;
+        playbackSnapshots.Clear();
+        listenerSnapshots.Clear();
     }
 };
 

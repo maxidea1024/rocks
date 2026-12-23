@@ -203,6 +203,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         activeVoiceLimit_ =
             batch.voiceLimit > maxActiveVoices_ ? maxActiveVoices_ : batch.voiceLimit;
     }
+    ApplyAudition(batch);
     ApplySnapshots(batch);
     ApplyBusSettings(batch);
     reverbMultichannel_ = batch.reverbMultichannel;
@@ -373,6 +374,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     // 진단 meter·캡처(3.49절).
     mixer_.SetBusMetering(batch.busMetering);
     FillDiagnostics(batch);
+    FillInspection(batch, now);
     PublishRoutes();
     PublishParams(now);
     // Inline 서비스는 묶음마다 이 자리에서 링을 채운다(엔진 Inline 시험이 훅 없이 결정적
@@ -875,6 +877,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     const uint64 now = mixer_.CompletedMixFrame();
     record.generation = command.handle.generation;
     record.sound = Move(command.sound);
+    record.silenced = audition_.Silences(playable.asset);
     // fade-in은 0에서 옵션 volume까지의 사용자 ramp다(3.35.6절).
     if (command.fadeInFrames != 0) {
         record.volume.StartFrom(0.0f, command.volume, now, command.fadeInFrames);
@@ -1597,6 +1600,11 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
         ClampGain(record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
                   record.modulation.volume * record.focus.volume * record.resume.At(at) *
                   record.concurrencyScale * record.stealFader.At(frame) * record.interiorVolume);
+    // 끈 소리다. voice 배정은 추정 크기를 보므로 바뀌지 않는다(3.61.3절).
+    if (record.silenced) {
+        params.gain = 0.0f;
+    }
+
     // 거리 감쇠 × 차폐 볼륨은 필터 뒤에 건다(UE GetDistanceAndOcclusionAttenuation — 3.45.5절).
     params.attenuationGain =
         math::Clamp(record.spatial.attenuationGain * record.occlusionVolume.At(at), 0.0f,

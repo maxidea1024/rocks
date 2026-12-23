@@ -94,7 +94,8 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
       playbacks_(allocator), freeSlots_(allocator), ignored_(allocator), delivering_(allocator),
       scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator), readyTickets_(allocator),
       freeReadyTickets_(allocator), busModifiers_(allocator), manualSignalBuses_(allocator),
-      reverbZones_(allocator), busMeters_(allocator), capturePath_(allocator),
+      reverbZones_(allocator), busMeters_(allocator), playbackSnapshots_(allocator),
+      listenerSnapshots_(allocator), playbackEnds_(allocator), capturePath_(allocator),
       activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
       pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
 }
@@ -182,18 +183,30 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
 
     // 진단 명령(3.49.5절)을 이 서브시스템에 묶는다(설정 문맥이 있을 때만).
     if (config::ConfigContext* settings = engine.Settings()) {
-        for (const cvar::ConsoleCommand* command : engine_audio_detail::AudioDiagnosticCommands()) {
-            if (auto bound = settings->BindCommand(*command, *this); !bound) {
-                Log::Warning(LogEngineAudio, "Audio console command could not be bound ({Error})",
-                             ErrorCodeName(bound.Error()));
-            }
-        }
-
         boundSettings_ = settings;
+        BindConsoleCommands();
     }
 
+    assets_ = engine.GetSubsystem<EngineAssetsSubsystem>();
     accepting_ = true;
     return Result<void>::Success();
+}
+
+void AudioEngineSubsystem::BindConsoleCommands() noexcept {
+    if (boundSettings_ == nullptr) {
+        return;
+    }
+
+    for (const cvar::ConsoleCommand* command : engine_audio_detail::AudioDiagnosticCommands()) {
+        if (auto bound = boundSettings_->BindCommand(*command, *this); !bound) {
+            Log::Warning(LogEngineAudio, "Audio console command could not be bound ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+    }
+}
+
+void AudioEngineSubsystem::SetSoundPathResolver(SoundPathResolver resolver) noexcept {
+    soundPathResolver_ = Move(resolver);
 }
 
 UniquePtr<audio::AudioOutputBackend> AudioEngineSubsystem::CreateBackend(Engine& engine) noexcept {
@@ -569,6 +582,7 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
 
             lastControlStats_ = batch->stats;
             CollectDiagnostics(*batch);
+            CollectInspection(*batch);
 
             batch->Recycle();
             (void)freeBatches_.TryPushBack(batch);
@@ -634,6 +648,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
 
     current_->masterGain = MasterGainTarget(engine);
     current_->busMetering = busMetering_;
+    PrepareInspection(*current_);
     // 실효 voice 상한(3.50.9절): 설정 문맥이 없으면 audio.voices.max 그대로다.
     current_->voiceLimit =
         engine.Settings() != nullptr
@@ -729,6 +744,7 @@ void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
         boundSettings_ = nullptr;
     }
 
+    assets_ = nullptr;
     preparedAssets_.Clear();
     // 게임이 쥔 stream이 backend 모듈보다 오래 살아도 backend를 부르지 않게 먼저 닫는다.
     ShutdownCaptures();
@@ -2538,6 +2554,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
     playback.onEvent = Move(options.onEvent);
     playback.asset = sound.Get()->asset;
     playback.revision = sound.Get()->revision;
+    playback.order = nextPlaybackOrder_++;
     soundgraph::SoundGraphGeneratorFactory* graphFactory =
         sound.Get()->generator ? sound.Get()->generator.Get()->AsSoundGraph() : nullptr;
     playback.graph = graphFactory != nullptr ? graphFactory->Program()
@@ -2619,6 +2636,7 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         return;
     }
 
+    RecordPlaybackEnd(*playback, event);
     NotifySubtitlesEnded(event.handle);
     playback->status = PlaybackStatus::Finished;
     // 콜백이 같은 슬롯을 건드려도 되도록 먼저 꺼낸다. 슬롯은 콜백이 돌아온 뒤 놓는다.

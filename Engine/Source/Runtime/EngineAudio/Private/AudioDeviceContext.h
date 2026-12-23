@@ -481,6 +481,10 @@ private:
         // 그대로 다시 쓴다 — UE AVL 339–352)이다.
         uint64 virtualCheckFrame = 0;
         uint64 virtualInterval = 0;
+        // 가상이 된 mix frame이다(들여다보기 — 3.61.3절).
+        uint64 virtualStartFrame = 0;
+        // 끄기·solo 때문에 나가는 크기를 0으로 한다(배정과 상태는 그대로 — 3.61.3절).
+        bool silenced = false;
         // 장면 일시정지(3.44.2·3.44.3절): 일시정지됐는지와 걸린 mix frame이다. 일시정지 동안 record
         // 시계 항목(사용자·resume·차폐 ramp, focus·차폐 검사 frame, 재생 시간, voice 없는 커서)은
         // pauseStartMixFrame에서 멈추고, 풀 때 멈춘 길이만큼 민다(그래서 필드는 모두 mix frame
@@ -967,6 +971,9 @@ private:
     void CullConcurrencyGroup(uint32 group, ControlBatch& batch, uint64 now) noexcept;
     void RankConcurrencyGroup(uint32 group, uint64 now) noexcept;
     double ListenerDistanceSquared(const Record& record) const noexcept;
+    // 재생의 지금 자리다(emitter 재생이면 emitter의 것 — NonSpatial이면 뜻이 없다). rotation은
+    // null이면 쓰지 않는다.
+    Vec3d SourcePositionOf(const Record& record, Quatd* rotation = nullptr) const noexcept;
     uint32 SecondsToMixFrames(double seconds) const noexcept;
     bool ConcurrencyRamping(const Record& record, uint64 now) const noexcept;
 
@@ -1206,6 +1213,10 @@ private:
     void ApplyStartCapture(const ControlCommand& command, ControlBatch& batch) noexcept;
     void ApplyStopCapture() noexcept;
     void FillDiagnostics(ControlBatch& batch) noexcept;
+    // 들여다보기(AudioInspection.cpp — 3.61.3절).
+    void ApplyAudition(const ControlBatch& batch) noexcept;
+    static PlaybackActivity ActivityOf(const Record& record) noexcept;
+    void FillInspection(ControlBatch& batch, uint64 now) noexcept;
     void ApplyListenerInterior(ControlScene& scene, const ZoneInteriorSettings& settings,
                                uint64 now) noexcept;
     void UpdateInterior(uint64 now) noexcept;
@@ -1547,6 +1558,9 @@ private:
     SharedPtr<AudioCaptureBuffer> captureBuffer_;
     bool captureStopping_ = false;
     usize captureStopSamples_ = 0;
+    SoundAudition audition_;
+    // 앞 묶음에서 들여다보기를 켰는지다.
+    bool inspectedLastBatch_ = false;
     AudioControlStats stats_;
 };
 

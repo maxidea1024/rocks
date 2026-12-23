@@ -17,6 +17,7 @@
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -29,6 +30,7 @@
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
+#include <EngineAudio/AudioInspection.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
 #include <EngineAudio/SignalBusListener.h>
@@ -68,6 +70,7 @@ class ConfigContext;
 
 class AssetLease;
 class AssetManager;
+class EngineAssetsSubsystem;
 class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
@@ -447,6 +450,64 @@ public:
 
     Result<void> StopOutputCapture() noexcept;
     bool IsOutputCaptureActive() const noexcept;
+
+    // 들여다보기(3.61.3절 AU8b1): 살아 있는 재생마다의 상태와 값, 듣는 자리, 끝난 재생이다. 게임
+    // 스레드 전용이다. 켠 동안만 비용이 든다(재생마다 값을 싣고 RT가 voice의 크기를 잰다).
+    // - BeginInspection·EndInspection: 부른 수를 센다. 여럿이 함께 켤 수 있고 마지막이 끄면 값을
+    //   비운다. 오류: 할당 실패 OutOfMemory(그때는 켜지지 않는다 — EndInspection을 부르지 않는다).
+    // - PlaybackSnapshots·ListenerSnapshots: 마지막으로 돌아온 묶음의 값이다(한 프레임 늦다). 다음
+    //   프레임까지 유효하다.
+    // - PlaybackEnds: 켠 뒤 끝난 재생이다(오래된 것부터, MaxPlaybackEnds까지). 한 프레임 안에서
+    //   시작하고 끝난 재생도 있다. 새것은 serial로 가린다.
+    // 예:
+    //   if (audio->BeginInspection()) { ... }
+    //   for (const AudioPlaybackSnapshot& playback : audio->PlaybackSnapshots()) { ... }
+    //   audio->EndInspection();
+    Result<void> BeginInspection() noexcept;
+    void EndInspection() noexcept;
+    bool IsInspecting() const noexcept {
+        return inspections_ != 0;
+    }
+
+    Span<const AudioPlaybackSnapshot> PlaybackSnapshots() const noexcept {
+        return playbackSnapshots_.View();
+    }
+
+    Span<const AudioListenerSnapshot> ListenerSnapshots() const noexcept {
+        return listenerSnapshots_.View();
+    }
+
+    Span<const AudioPlaybackEnd> PlaybackEnds() const noexcept {
+        return playbackEnds_.View();
+    }
+
+    // 소리를 끄거나 그것만 듣는다(UE au.Debug.SoundWaveMute·Solo 대응, 콘솔 audio.mute·solo·
+    // clearmutes). 단위는 사운드 에셋이라 다시 재생해도 그대로다. solo가 하나라도 있으면 나머지를
+    // 끈다. 나가는 크기만 0으로 한다(voice 배정과 상태는 그대로). PreEffect 신호 버스 send는 크기
+    // 앞에서 갈라져 그대로 나간다. 저장하지 않는다.
+    // 오류: null 에셋 InvalidArgument, MaxAuditionSounds를 넘으면 CapacityExceeded, 에디터가 아닌
+    // Release 빌드 Unsupported.
+    Result<void> SetSoundMuted(AssetId sound, bool muted) noexcept;
+    Result<void> SetSoundSolo(AssetId sound, bool solo) noexcept;
+    void ClearMutesAndSolos() noexcept;
+    const SoundAudition& Audition() const noexcept {
+        return audition_;
+    }
+
+    // 콘솔이 받은 글자(에셋 id 또는 "/Game/..." 경로)를 에셋으로 바꾼다. 경로는 resolver가 있으면
+    // 그것이, 없으면 엔진의 에셋이 찾는다. 오류: 없는 경로 NotFound, 둘 다 없으면 NotReady.
+    Result<AssetId> ResolveSoundAsset(StringView text) const noexcept;
+
+    // 에셋 서브시스템 없이 도는 엔진(에디터의 미리듣기)에 경로를 찾는 길을 준다. 게임 스레드에서
+    // 부른다. 빈 Delegate면 지운다. resolver가 쓰는 객체는 이 서브시스템보다 오래 살아야 한다.
+    using SoundPathResolver = Delegate<Result<AssetId>(StringView)>;
+    void SetSoundPathResolver(SoundPathResolver resolver) noexcept;
+
+    // audio.* 콘솔 명령을 이 엔진이 받게 한다. 처음 시작할 때 한 번 한다. 설정 문맥 하나를 엔진
+    // 여럿이 나눠 쓰면 마지막에 부른 엔진이 받는다. 그 엔진이 끝나면 명령을 받는 엔진이 없으므로
+    // 남은 엔진에서 다시 부른다(에디터의 Tryout이 끝난 뒤 미리듣기). 설정 문맥이 없으면 아무 일도
+    // 하지 않는다.
+    void BindConsoleCommands() noexcept;
 
     // 마이크 입력(3.57.45.6절 — UE AudioCapture). 게임 스레드 전용이다.
     // - MicrophonePermission: 지금 권한 상태다(backend가 없으면 Denied가 아니라 NotDetermined —
@@ -845,6 +906,8 @@ private:
         // 진단(3.49절): 원본 에셋·revision과 마지막 결과 이벤트다.
         AssetId asset;
         uint64 revision = 0;
+        // 이 엔진에서 몇 번째로 재생했는지다(들여다보기 — 3.61.3절).
+        uint64 order = 0;
         bool hasEvent = false;
         PlaybackEventKind lastKind = PlaybackEventKind::Started;
         PlaybackEndReason lastReason = PlaybackEndReason::None;
@@ -1147,6 +1210,22 @@ private:
     Span<const float> CapturedSamples(usize count) const noexcept;
     Array<AudioBusMeterSample> busMeters_;
     bool busMetering_ = false;
+    // 들여다보기(3.61.3절 — AudioInspection.cpp): 켠 수, 마지막 값, 끝난 재생, 끄기·solo와 그것을
+    // 아직 제어에 보내지 않았는지다.
+    void PrepareInspection(ControlBatch& batch) noexcept;
+    void CollectInspection(ControlBatch& batch) noexcept;
+    void RecordPlaybackEnd(const GamePlayback& playback, const PlaybackEvent& event) noexcept;
+    uint32 inspections_ = 0;
+    Array<AudioPlaybackSnapshot> playbackSnapshots_;
+    Array<AudioListenerSnapshot> listenerSnapshots_;
+    Array<AudioPlaybackEnd> playbackEnds_;
+    uint64 nextPlaybackEndSerial_ = 1;
+    uint64 nextPlaybackOrder_ = 1;
+    SoundAudition audition_;
+    bool auditionDirty_ = false;
+    // 콘솔의 경로 조회에 쓴다(에셋이 없는 실행이면 null). 오디오보다 뒤에 정리된다.
+    EngineAssetsSubsystem* assets_ = nullptr;
+    SoundPathResolver soundPathResolver_;
     // 연 때의 audio.voices.max다(실효 상한의 위 끝 — 3.50.9절).
     uint32 maxVoices_ = 0;
     SharedPtr<AudioCaptureBuffer> capture_;
