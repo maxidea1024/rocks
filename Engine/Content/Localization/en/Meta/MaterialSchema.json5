@@ -1620,10 +1620,6 @@
       "source": "View Property",
       "context": "Category View Property"
     },
-    "46b85353-79e8-05a3-d25d-84c847076231": {
-      "source": "Parameter",
-      "context": "Category Parameter"
-    },
     "46cb5680-3b79-f368-d908-da15a70d2e86": {
       "source": "Blend Input Relevance",
       "context": "rocks::material::BlendInputRelevance DisplayName"

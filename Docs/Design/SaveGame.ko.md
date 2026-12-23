@@ -1,6 +1,6 @@
 # 세이브 게임
 
-상태: 개정 3(2026-12-23) — SV1–SV3 구현, SV4·SV5는 설계.
+상태: 개정 4(2026-12-23) — SV1–SV4 구현, SV5는 뼈대.
 
 게임 진행을 슬롯 파일에 저장하고 읽는 엔진 계층이다. Sparks의 `@save`([SL 15장](SparksLanguage/15-SaveAndData.ko.md), 연동 단계 EI7)와 C++ 게임이 함께 쓴다. [전체 계획](EngineImplementationPlan.ko.md) 10.3절의 SaveGame 항목을 구체화하며, 다르면 이 문서가 이긴다.
 
@@ -138,6 +138,8 @@ loading_ = saves->Load(registry, SaveSlot{"Main"}, {}, Move(onLoaded)).Value(); 
 class HeroSave : SaveData {
     @save var Coins = 0;
     @save var OpenedChests: Set<string>;
+
+    fn AddCoins(amount: int) { Coins += amount; }
 }
 
 class Progress : WorldService {
@@ -147,17 +149,69 @@ class Progress : WorldService {
         Data = try await Saves.LoadOrNew<HeroSave>("Main");
     }
 
-    @skipWhileBusy on Autosave() {
+    async fn Autosave() {
         let data = Data ?? return;
         try await Saves.Save(data, "Main");
+    }
+
+    on Disable() {
+        if (let data = Data) {
+            Saves.SaveAndForget(data, "Main");      // 기다릴 수 없는 곳의 마지막 저장
+        }
     }
 }
 ~~~
 
-- `Saves`는 `Assets`와 같은 언어 이름이다. `Load<T>`는 슬롯이 없으면 `NotFound`다. `LoadOrNew<T>`는 슬롯이 없을 때만 새 객체를 만들고, 저장이 깨졌으면 오류를 돌려준다. 그래서 가장 짧은 코드가 깨진 저장을 새 저장으로 덮지 않는다.
-- Sparks 객체는 World의 Registry에만 있다(ScriptRuntime 40장 e10-D14). 레벨을 옮기면 객체는 사라지므로 새 World의 service가 다시 읽는다. 저장이 읽기보다 먼저 줄에 섰으면 읽기는 그 저장의 내용을 본다(SV-D5의 순서 보장).
-- 요청은 기존 로드 요청(`LoadRequest<T>`)의 길을 쓴다. 저장의 결과 타입과 새 언어 이름의 규칙은 SV4를 시작할 때 SL 7장과 부록 B에 먼저 적는다.
-- `@save`의 클래스 필드 표시는 World 상태 저장(7절)과 `SaveData` 양쪽에서 같은 뜻이다.
+### 8.1 API
+
+~~~text
+namespace Saves {
+    fn New<T>(): T
+    fn Load<T>(slot: string): LoadRequest<T>
+    fn LoadOrNew<T>(slot: string): LoadRequest<T>
+    fn Save(data: SaveData, slot: string): LoadRequest<void>
+    fn SaveAndForget(data: SaveData, slot: string)
+    fn Exists(slot: string): LoadRequest<bool>
+    fn Delete(slot: string): LoadRequest<void>
+    fn List(): LoadRequest<Array<string>>
+}
+~~~
+
+| 함수 | 뜻 |
+|---|---|
+| `New` | 저장과 관계없이 새 객체를 만든다. "새 게임"에 쓴다 |
+| `Load` | 읽는다. 저장이 없으면 `NotFound`다 |
+| `LoadOrNew` | 저장이 없을 때만 새 객체를 만든다. 저장이 깨졌으면 오류다. 그래서 가장 짧은 코드가 깨진 저장을 새 저장으로 덮지 않는다 |
+| `Save` | 부른 순간의 값을 저장하고 결과를 기다릴 수 있다 |
+| `SaveAndForget` | 부른 순간의 값을 저장하고 결과를 받지 않는다. 실패는 Error 로그에 남는다. 기다릴 수 없는 `on Disable`·`on Destroy`에서 쓴다 |
+| `Exists` | 저장이 있는지. 깨진 저장도 있는 것이다 |
+| `Delete` | 저장과 백업을 지운다. 없으면 할 일 없이 성공이다 |
+| `List` | 슬롯 이름 목록(소문자 이름 순). 읽을 수 없는 슬롯도 나온다 |
+
+UE Blueprint의 `CreateSaveGameObject`, `LoadGameFromSlot`, `SaveGameToSlot`, `DoesSaveGameExist`, `DeleteGameInSlot`에 해당하고, `List`는 저장 고르기 화면을 위해 더했다. 저장 시각은 언어에 날짜 타입이 생길 때, 사용자 번호는 로컬 플레이어를 고르는 API가 생길 때 더한다. 그때까지 사용자 0을 쓴다.
+
+### 8.2 결정
+
+- **SV-D15 요청은 `LoadRequest<T>`다.** 담는 자리, 한 번만 꺼내기, `IsDone`, `Race`의 규칙이 모두 같으므로 새 타입을 만들지 않는다. 값이 없는 요청은 `LoadRequest<void>`이고 결과는 `Result<void>`다. `Progress`는 끝나기 전 0, 끝나면 1이다. 요청 handle을 놓으면 결과만 받지 않는다. 저장과 지우기는 끝까지 한다(SV-D13).
+- **SV-D16 문맥.** 모든 `Saves` 함수에 저장 효과가 있다(SL 3.13절). 로드나 입출력을 막는 문맥은 저장도 막는다. 그래서 `on Tick`과 `on Awake`에서는 쓸 수 없고, `on Disable`과 `on Destroy`에서는 쓸 수 있다(기다릴 수 없으므로 `SaveAndForget`). 값을 주는 요청의 `await`는 준비 대기라 `on Start`에서 쓸 수 있다. `LoadRequest<void>`의 `await`는 준비가 아니라 그 밖의 대기다(저장이 끝나기를 기다리며 시작을 미루지 않는다).
+- **SV-D17 타입 규칙.** `Load`의 T는 `SaveData`이거나 그 파생 클래스다. `New`와 `LoadOrNew`의 T는 만들 수 있어야 하므로 `SaveData` 자신은 안 된다(S0411). `Save`의 `data`는 `SaveData`를 상속해야 한다(인자 타입 불일치). T는 `?`일 수 없다. 추상 C++ 클래스는 schema에 표시가 없어 `New`와 `LoadOrNew`의 링크가 이유와 함께 거부한다.
+- **SV-D18 오류.** 슬롯 이름이 규칙에 어긋나면 `InvalidArgument`다. 이름은 플레이어 입력일 수 있으므로 fault가 아니다. 이름이 아닌 까닭의 실패는 이 코드로 알리지 않는다(게임이 이름을 다시 묻게 된다). 저장이 없으면 `NotFound`, 새 엔진의 형식이면 `Unsupported`, 그 밖의 읽기 실패는 `LoadFailed`, 쓰기·지우기·목록 실패는 `Failed`다. 원인은 Warning 로그에 슬롯 이름과 함께 남긴다. `Error`에 새 case는 더하지 않는다.
+- **SV-D19 객체의 수명.** 스크립트의 객체 필드는 약한 참조다(XF-D5). Actor는 World가 쥐지만 저장 객체는 쥐는 쪽이 없다. 그래서 bridge가 만든 객체를 루트로 쥐고, 에셋 bridge와 같은 표시 회수(60프레임마다 `VisitRefValues`)로 스크립트 값에 더 없는 객체를 놓는다. 저장 객체끼리 서로 가리키면 World가 끝날 때 회수된다. C++이 받은 객체를 오래 쓰려면 스스로 강한 참조를 쥔다.
+- **SV-D20 범위 보정.** `@edit(Min, Max)`가 있는 필드를 읽은 값이 범위 밖이면 가까운 경계로 고친다. 필드를 모두 채운 뒤, `OnLoaded` 전에 한다. 범위는 bytecode에 있으므로 ScriptRuntime이 고치는 함수를 주고 bridge가 `SaveDataLoadOptions`의 자리에 건다. 고친 수는 Warning 로그 한 줄이다. 클래스와 Sparks 기반이 직접 선언한 수 필드만 고친다. 수가 아닌 값(NaN)은 여기까지 오지 않는다. 스크립트의 실수 필드는 유한한 값만 받으므로 그런 저장은 읽기가 실패한다. struct 멤버와 컨테이너 원소의 범위는 편집기 입력에만 쓴다. C++ 필드의 편집 범위는 Release에 없으므로 고치지 않는다(UE와 같다).
+- **SV-D21 재정의.** Sparks 클래스는 `override fn DataVersion(): uint32`와 `override fn OnLoaded(storedVersion: uint32)`로 데이터 버전을 다룬다(6절의 C++ 함수와 같은 뜻). 재정의가 fault로 끝나면 성공으로 알리지 않는다. `OnLoaded`가 실패한 읽기는 `LoadFailed`다. 옮기다 만 값을 게임이 다시 저장하면 새 버전으로 적혀 되돌릴 수 없기 때문이다. `DataVersion`이 실패한 저장은 `Failed`이고 파일을 쓰지 않는다. 기본값 0을 적으면 다음 읽기가 값을 한 번 더 옮긴다. 이 확인은 Sparks의 `Saves`에만 있다.
+- **SV-D22 subsystem이 없을 때.** `SaveGameSubsystem`이 없는 실행(쿠킹, 레벨 편집, 도구)에서도 모듈은 링크된다. 부르면 요청이 바로 실패한 요청이고(`Failed`), Error 로그를 한 번 남긴다. `New`는 subsystem 없이도 된다.
+- **SV-D23 World가 끝날 때.** bridge는 World의 EndPlay가 끝난 뒤, Registry를 닫기 전에 루트를 놓는다(남은 루트가 있으면 Registry를 닫지 못한다). ScriptWorldSubsystem의 Deinitialize가 `ScriptRuntime::NotifyWorldEnding`으로 알린다. 끝나지 않은 읽기는 `SaveGameSubsystem`이 취소하고, 티켓은 handle을 놓을 때나 runtime이 닫힐 때 놓는다. 받아 둔 저장은 엔진이 끝까지 쓴다. 레벨을 옮기면 객체는 사라지므로 새 World의 service가 다시 읽는다. 저장이 읽기보다 먼저 줄에 섰으면 읽기는 그 내용을 본다(SV-D5).
+
+### 8.3 구현 자리
+
+| 모듈 | 하는 일 |
+|---|---|
+| SparksCompiler | 언어 이름 `Saves`, 함수 표, SV-D16·D17 판정 |
+| SparksVm | 요청 결과에 값 없음과 Scalar 1칸을 더함(`VmLoadOutcome::kind`), host 함수 이름 |
+| ScriptRuntime | host 값 종류 `SaveRequest`, `ScriptHostValueOps::progress`(`LoadRequest.Progress`를 종류에 나눠 묻는다), `ClampEditRanges(object)`, World가 끝난다는 통지(`ScriptRuntimeListener::worldEnding`) |
+| 새 `Engine/Source/Runtime/ScriptSave` | `ScriptSaveBridge` — 요청 테이블, 객체 테이블, 언어 함수 여덟 개 |
+| ScriptGame·호스트 | `ScriptProgramBridges::saves`, `ScriptGameSubsystem`의 선택 의존, Tryout 엔진에 `SaveGameSubsystem` 추가(Sandbox는 Sparks 프로그램을 돌리지 않는다) |
+| SparksTestHost | 메모리 저장소로 같은 규칙을 흉내 내 언어 시험을 돌린다 |
 
 ## 9. 단계
 
@@ -173,6 +227,7 @@ SV1–SV4가 EI7의 `@save`를 끝낸다. SV5는 그 다음이고, 셀 단위 �
 
 ## 10. 개정
 
+- 개정 4(2026-12-23): SV4 확정 — `Saves`의 함수 여덟 개와 규칙(SV-D15–D23), 저장 객체의 수명, 범위 보정의 자리.
 - 개정 3(2026-12-23): SV3 리뷰 반영 — 끝나는 Registry로의 읽기 거부, 종료 때 남은 읽기는 늘 Cancelled, NotFound는 "저장이 없음"에만, 저장 표시를 뺀 필드는 건너뜀(`TransientFieldPolicy`), 마이그레이션 없이 올린 버전은 DependencyFailed, 파일 시스템의 Unsupported를 모든 연산에서 IoError로 바꿈.
 - 개정 2(2026-12-22): SV1·SV2 리뷰 반영 — 새 엔진의 저장은 덮지 않음(SV-D14), 미등록 클래스는 DependencyFailed. SV3 세부 — 결과는 티켓과 콜백으로 전달(SV-D13), 저장소 상태 로그(SV-D12), subsystem 전용 IO 스레드, 종료 전 마지막 저장, `save.directory`.
 - 개정 1(2026-12-22): 첫 설계.

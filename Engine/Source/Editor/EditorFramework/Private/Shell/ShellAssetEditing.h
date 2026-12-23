@@ -19,6 +19,7 @@ class AutosaveService;
 class EditCommands;
 class EditorAssetSession;
 class EditorLevelSession;
+class EditorNotifications;
 
 // 셸 에셋 편집 세션이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md STD151·33.10절 2). 에셋 세션
 // 집합의 편집 기반(AssetEditing)을 쥐고 레벨 세션의 문서 표에 에셋 문서를 등록한다 — 레벨 세션의
@@ -65,10 +66,36 @@ public:
     // 명령이 따른다).
     Result<AssetDocument*> Open(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
 
-    // id 패키지를 저장한다(에셋 세션 쓰기 구간 안). 성공하면 자동 저장 기록을 지운다. 오류(진단은
-    // failure): 시작 전 NotReady, 쓰기 구간의 오류(다른 프로세스 잠금 Busy), AssetEditing::Save의
-    // 오류.
-    Result<void> Save(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
+    // id 패키지를 저장한다(에셋 세션 쓰기 구간 안). 저장한 패키지의 자동 저장 기록을 지운다.
+    // 재임포트가 id보다 먼저 저장하라고 한 패키지도 함께 저장하고 그 id를 alsoSaved에 둔다(실패해도
+    // 이미 저장한 것은 저장된 채이고 거기 있다 — Docs/Design/MeshEditor 10.11절 4). 부르는 쪽은
+    // 사용자가 고르지 않은 것을 ReportAlsoSaved로 알린다. 오류(진단은 failure): 시작 전 NotReady,
+    // 쓰기 구간의 오류(다른 프로세스 잠금 Busy), AssetEditing::Save의 오류.
+    //
+    // 사용 예:
+    //   Array<AssetId> also(allocator);
+    //   auto saved = editing.Save(id, &failure, &also);
+    //   editing.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
+    Result<void> Save(AssetId id, AssetDiagnostic* failure = nullptr,
+                      Array<AssetId>* alsoSaved = nullptr) noexcept;
+
+    // 사용자가 고른 id와 함께 저장된 다른 패키지를 알린다: 경로마다 Info 로그 한 줄, id도
+    // 저장됐으면 알림 하나("Saved Rock and 2 other assets"). also가 비면 아무것도 하지 않는다.
+    // 알림을 띄우지 못해도(목록 없음·할당 실패) 로그는 남는다.
+    void ReportAlsoSaved(AssetId id, Span<const AssetId> also, bool saved) noexcept;
+
+    // 함께 저장 알림을 띄울 곳이다(null이면 로그만). 이 객체보다 오래 살거나 null로 뗀다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
+    // 열린 패키지 id의 지금 논리 경로다(색인 경로가 먼저 — 이동·이름 바꾸기를 따른다, 저장하지 않은
+    // 새 패키지는 집합의 첫 저장 경로). 열리지 않았고 색인에도 없으면 빈 view다. 다음 색인·집합
+    // 변경까지 산다.
+    StringView PathOf(AssetId id) const noexcept;
+    // id를 저장하다 먼저 저장할 다른 에셋(saveFirst)이 실패했으면 그 에셋의 논리 경로다. id 자신의
+    // 실패면 빈 view다. 실패 문구가 사용자가 고를 파일을 잘못 가리키지 않게 한다.
+    StringView FailedFirstPath(AssetId id, const AssetDiagnostic& failure) const noexcept;
 
     // 문서를 닫는다(패키지는 열린 채 — 창 닫기). 셸의 유일한 문서 닫기 경로다: 그 문서의 열린
     // 그래프 bracket을 먼저 취소한다(GraphCommands::CancelDocumentInteractions). 오류: 취소 실패(그
@@ -106,6 +133,9 @@ public:
     }
 
 private:
+    // 저장한 id의 자동 저장 기록을 지운다(실패는 Warning — 다음 자동 저장이 지운다).
+    void ForgetAutosave(AssetId id) noexcept;
+
     // 그래프 기반을 만들고 시작한다(Start가 AssetEditing 뒤에 부른다). 실패하면 둘 다 null이다.
     Result<void> StartGraphs() noexcept;
 
@@ -117,6 +147,7 @@ private:
     UniquePtr<GraphEditing> graphs_;
     UniquePtr<GraphCommands> graphCommands_;
     AutosaveService* autosave_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
 };
 
 } // namespace rocks::editor

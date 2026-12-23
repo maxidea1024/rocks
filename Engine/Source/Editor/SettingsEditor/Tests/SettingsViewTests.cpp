@@ -52,8 +52,7 @@ struct ViewScene {
           editors(fixture.allocator) {
         REQUIRE(session.Start());
         REQUIRE(RegisterDefaultValueEditors(editors));
-        auto shaper =
-            SharedPtr<SettingsViewTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+        auto shaper = SharedPtr<SettingsTestShaper>::TryMake(fixture.allocator, fixture.allocator);
         REQUIRE(shaper);
         auto made = SharedPtr<SettingsView>::TryMake(fixture.allocator, fixture.allocator,
                                                      shaper.Value(), ui::Platform{});

@@ -1,5 +1,6 @@
 #include "PlumeAllocator.h"
 
+#include <Core/Move.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeScriptInputSources.h>
@@ -24,6 +25,42 @@ PlumeExecutionState PlumeSystemInstance::ActualExecutionState() const noexcept {
 
 PlumeExecutionState PlumeSystemInstance::RequestedExecutionState() const noexcept {
     return requested_;
+}
+
+bool PlumeSystemInstance::IsComplete() const noexcept {
+    return actual_ == PlumeExecutionState::Complete || actual_ == PlumeExecutionState::Disabled;
+}
+
+Result<void> PlumeSystemInstance::Activate(PlumeResetMode mode) noexcept {
+    return batch_->ActivateInstance(*this, mode);
+}
+
+void PlumeSystemInstance::Deactivate(bool immediate) noexcept {
+    batch_->DeactivateInstance(*this, immediate);
+}
+
+Result<void> PlumeSystemInstance::SetPaused(bool paused) noexcept {
+    return batch_->PauseInstance(*this, paused);
+}
+
+bool PlumeSystemInstance::IsPaused() const noexcept {
+    return state_ == PlumeSystemInstanceState::Paused ||
+           state_ == PlumeSystemInstanceState::PendingSpawnPaused;
+}
+
+void PlumeSystemInstance::SetRequestedExecutionState(PlumeExecutionState state) noexcept {
+    batch_->RequestInstanceState(*this, state);
+}
+
+void PlumeSystemInstance::SetCompletionHandler(PlumeCompletionHandler handler) noexcept {
+    completionHandler_ = Move(handler);
+    handlerChanged_ = true;
+}
+
+void PlumeSystemInstance::SetRequestedRaw(PlumeExecutionState state) noexcept {
+    if (requested_ != PlumeExecutionState::Disabled) {
+        requested_ = state;
+    }
 }
 
 void PlumeSystemInstance::SetTransform(const Transform& transform) noexcept {
@@ -87,6 +124,8 @@ void PlumeSystemInstance::SetActualExecutionState(PlumeExecutionState state) noe
         return;
     }
 
+    // 활성 뒤 완료는 한 번 알린다(UE bNotifyOnCompletion).
+    notifyOnCompletion_ = true;
     for (UniquePtr<PlumeEmitterInstance>& emitter : emitters_) {
         emitter->SetExecutionState(PlumeExecutionState::Active);
     }

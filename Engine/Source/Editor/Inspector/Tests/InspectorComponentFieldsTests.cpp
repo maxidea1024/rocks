@@ -25,6 +25,8 @@ namespace inspector_component_fields_tests_file {
 
 using editor::FieldHandle;
 using editor::InspectorClassLayouts;
+using editor::InspectorCustomGroup;
+using editor::InspectorCustomRow;
 using editor::InspectorLayoutBuilder;
 using editor::InspectorObjectFields;
 using editor::InspectorSource;
@@ -101,6 +103,29 @@ Result<void> LayoutLightHidingRendering(InspectorLayoutBuilder& layout) noexcept
     }
 
     return layout.HideCategory("Rendering");
+}
+
+// 컴포넌트 배치가 필드 경로 행을 만든다(29장 ST6d7). 경로는 컴포넌트 타입에서 푼다.
+Result<void> LayoutLightPathRows(InspectorLayoutBuilder& layout) noexcept {
+    InspectorCustomRow row;
+    row.tag = "Shown";
+    row.field = "visible";
+    if (auto added = layout.AddCustomRow("Light", Move(row)); !added) {
+        return added;
+    }
+
+    InspectorCustomRow members[1];
+    members[0].tag = "Radius";
+    members[0].field = "sourceRadius";
+    InspectorCustomGroup group;
+    group.tag = "Shape";
+    group.name = Text::FromValue("Shape");
+    group.rows = Span<InspectorCustomRow>(members, 1);
+    if (auto added = layout.AddCustomGroup("Light", Move(group)); !added) {
+        return added;
+    }
+
+    return layout.SetShowAdvanced("Light", true);
 }
 
 } // namespace
@@ -337,6 +362,48 @@ TEST(InspectorComponentFields_ComponentLayoutStaysInItsInstance) {
     CHECK(instanceCalls == 1u);
     CHECK(directCalls == 1u);
     CHECK(RootIndexOf(source, "Rendering") == editor::InspectorMaxNodes);
+}
+
+TEST(InspectorComponentFields_ComponentLayoutPathRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto light = fixture.world->SpawnActor<PointLight>();
+    REQUIRE(light.IsOk());
+
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultClassLayouts(layouts).IsOk());
+    REQUIRE(layouts
+                .Register(GeneratedType<PointLightComponent>::Id(), ComponentFieldsOwner,
+                          &LayoutLightPathRows)
+                .IsOk());
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle actors[] = {light.Value()};
+    REQUIRE(source.SetTargets(fixture.Targets(actors)).IsOk());
+
+    // 행과 묶음 자식의 자리 이름에 컴포넌트 필드 이름이 들어간다.
+    const uint64 shown = source.FindKey("PointLight/Light/pointLightComponent/Shown");
+    REQUIRE(shown != 0u);
+    CHECK(source.FindKey("PointLight/Light/pointLightComponent/Shape/Radius") != 0u);
+    const uint32 root = RootIndexOf(source, "Light");
+    REQUIRE(root < source.RootCount());
+    CHECK(HasChild(source, source.RootKey(root), shown));
+
+    // 읽기·쓰기는 Actor가 아니라 컴포넌트에 간다.
+    const ObjectHandle component = LightComponentOf(fixture, light.Value());
+    auto set = source.Handle(shown).Set(BoolValue(fixture.allocator, false));
+    REQUIRE(set.IsOk());
+    REQUIRE(set.Value().IsSuccess());
+    CHECK(!IsShown(fixture, component));
+    CHECK(Describe(source, shown).differsFromDefault);
+    CHECK(Describe(source, source.FindKey(VisibleRow)).differsFromDefault);
+    source.OnResetToDefault(shown);
+    CHECK(IsShown(fixture, component));
+
+    // 컴포넌트 배치가 정한 고급 펼침이 합쳐진 범주에 적용된다.
+    const ui::PropertyGridItem category{.key = source.RootKey(root)};
+    CHECK(source.InitialExpansion(category, true, false));
+    CHECK(!source.InitialExpansion(category, false, false));
 }
 
 TEST(InspectorComponentFields_PickedComponentShowsTransformRows) {

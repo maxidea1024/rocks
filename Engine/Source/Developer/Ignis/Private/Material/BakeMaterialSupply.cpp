@@ -145,6 +145,7 @@ Result<void> BakeMaterialSupply::Extern(const material::IrValue& value,
         return FillView(state_, rule.field, value, batch, out);
     case BakeContextSource::Evaluator:
     case BakeContextSource::Unsupported:
+    case BakeContextSource::Cloud:
         break;
     }
 
@@ -158,33 +159,7 @@ Span<const float> BakeMaterialSupply::Constants() const noexcept {
 
 Result<void> BakeMaterialSupply::Collection(const material::IrValue& value,
                                             BakeMaterialSlot out) noexcept {
-    if (out.width != EvalWidth(value.type)) {
-        return Result<void>::Failure(ErrorCode::TypeMismatch);
-    }
-
-    const Guid asset{value.immediate[0], value.immediate[1]};
-    const uint64 index = value.immediate[2];
-    for (const BakeMaterialCollection& collection : values_.collections) {
-        if (!(collection.asset == asset)) {
-            continue;
-        }
-
-        if (index >= collection.vectorCount) {
-            break;
-        }
-
-        const Vec4& vector =
-            values_.collectionVectors[collection.firstVector + static_cast<usize>(index)];
-        const float components[] = {vector.x, vector.y, vector.z, vector.w};
-        uint32* words = out.Lane(0);
-        for (uint32 component = 0; component < value.type.components; ++component) {
-            words[component] = EvalBits(components[component]);
-        }
-
-        return Result<void>::Success();
-    }
-
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
+    return FillCollection(values_, value, out);
 }
 
 } // namespace rocks::bake_material

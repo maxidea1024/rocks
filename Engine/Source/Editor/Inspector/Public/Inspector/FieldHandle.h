@@ -132,6 +132,13 @@ public:
     // 잎 필드 스키마다(없는 행·범주 행은 null). 원본이 다시 지을 때까지 유효하다.
     const FieldSchema* Field() const noexcept;
 
+    // 행 값의 경로에 있는 필드들의 편집 메타다(바깥부터 — struct 행 안의 멤버면 바깥 struct 필드의
+    // 메타가 먼저). struct 필드의 범위는 안의 모든 숫자에 적용되므로(EditorMetadata 2.3절 5) 숫자
+    // 칸은 Field()의 메타만이 아니라 이것을 모두 본다. out을 비우고 채운다. 포인터는 원본이 다시
+    // 지을 때까지 유효하다. 오류: 없는 행·대상 없음 NotFound, 경로를 풀 수 없음(그 오류), 할당
+    // 실패.
+    Result<void> PathMetas(Array<const FieldEditorMeta*>& out) const noexcept;
+
     // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
     // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
     // 필드다(메타 — 범위·단위·노출).
@@ -177,6 +184,38 @@ public:
     // 사용 예(형 콤보에서 고름):
     //   auto set = handle.SetInstancedType(choices[index].type);
     Result<CommandResult> SetInstancedType(TypeId type) const noexcept;
+
+    // 플랫폼별 값(PerPlatformFloat·PerPlatformInt32·PerPlatformBool) 머리 행에 더할 수 있는 플랫폼
+    // 이름이다(29장 ST6d8 — 등록부 SetPlatformNames 목록에서 이미 덮어쓴 이름을 뺀 것, byte 순서).
+    // 부를 때마다 목록을 새로 읽는다. out은 먼저 비운다. 오류: 없는 행 NotFound, 머리 행이 아님
+    // Unsupported, 목록 등록이 없음 NotReady, 목록 함수의 오류, 할당 실패.
+    //
+    // 사용 예(더하기 메뉴):
+    //   Array<String> platforms(allocator);
+    //   if (auto listed = handle.PlatformChoices(platforms); !listed) { ... }
+    Result<void> PlatformChoices(Array<String>& out) const noexcept;
+
+    // 머리 행에 덮어쓰기를 더할 수 있는지다: 쓸 수 있는 행이고 더할 이름이 남았다(목록은 행을 지은
+    // 뒤 한 번 읽는다). 목록을 읽지 못했으면 참이다(PlatformChoices가 까닭을 준다).
+    bool CanAddPlatform() const noexcept;
+    // 덮어쓰기 행을 지울 수 있는지다(일부 대상에만 있는 이름도 지운다).
+    bool CanRemovePlatform() const noexcept;
+
+    // 머리 행에 플랫폼 platform의 덮어쓰기를 더한다(제목 "Add Platform Override"). 이름이 없는
+    // 대상마다 그 대상의 기본값을 복사하고, 이미 있는 대상은 그대로 둔다. 모든 대상에 있으면 명령
+    // 없이 성공이다. 성공하면 원본 StructureChanged가 켜지고 다시 지은 뒤 머리 행이 펼쳐진다. 오류:
+    // 빈 이름 InvalidArgument, 없는 행 NotFound, 머리 행이 아님 Unsupported, 읽기 전용·꺼짐·읽지
+    // 못함·명령 없음 PermissionDenied, 끌기 중 Busy, 대상 읽기 오류. 명령 거부·실패는 결과로
+    // 돌려준다 (Warning은 Set과 같다).
+    //
+    // 사용 예:
+    //   auto added = handle.AddPlatform("Android");
+    Result<CommandResult> AddPlatform(StringView platform) const noexcept;
+
+    // 덮어쓰기 행을 이름이 있는 모든 대상에서 지운다(제목 "Remove Platform Override"). 성공하면
+    // 원본 StructureChanged가 켜진다. 오류: 덮어쓰기 행이 아님 Unsupported, 나머지는 AddPlatform과
+    // 같다.
+    Result<CommandResult> RemovePlatform() const noexcept;
 
     // InstancedStruct 행에 담을 수 있는 struct 후보를 원문 표시 이름(displayName.SourcePattern())의
     // byte 순(같으면 TypeId 순)으로 out에

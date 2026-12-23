@@ -301,6 +301,23 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
     return Result<AssetPrepareHandle>::Success(AssetPrepareHandle{handleIndex, generation});
 }
 
+Result<void> SetEditorPreparePriority(EditorAssetSource::Impl& impl,
+                                      const EditorAssetSourceClient& client,
+                                      AssetPrepareHandle handle, LoadPriority priority) noexcept {
+    const uint32 recordIndex = RequirePrepareHandle(impl, client, handle).record;
+    if (impl.inListener) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (static_cast<uint32>(priority) >= LoadPriorityCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    impl.handles[handle.index].priority = priority;
+    RecomputePreparePriority(impl, recordIndex);
+    return Result<void>::Success();
+}
+
 AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
                                        const EditorAssetSourceClient& client,
                                        AssetPrepareHandle handle) noexcept {

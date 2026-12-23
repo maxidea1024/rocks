@@ -1239,6 +1239,28 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "LightmapUvPackFailed";
     case AssetDiagnosticCode::LightmapSettingAdjusted:
         return "LightmapSettingAdjusted";
+    case AssetDiagnosticCode::InvalidStreamingSettings:
+        return "InvalidStreamingSettings";
+    case AssetDiagnosticCode::StreamingDescriptorsStale:
+        return "StreamingDescriptorsStale";
+    case AssetDiagnosticCode::StreamingCellTooLarge:
+        return "StreamingCellTooLarge";
+    case AssetDiagnosticCode::StreamingClusterFixed:
+        return "StreamingClusterFixed";
+    case AssetDiagnosticCode::StreamingPlacementStale:
+        return "StreamingPlacementStale";
+    case AssetDiagnosticCode::StreamingUnknownGrid:
+        return "StreamingUnknownGrid";
+    case AssetDiagnosticCode::StreamingUnknownLayer:
+        return "StreamingUnknownLayer";
+    case AssetDiagnosticCode::ImportedLodReplaced:
+        return "ImportedLodReplaced";
+    case AssetDiagnosticCode::KeptLodDropped:
+        return "KeptLodDropped";
+    case AssetDiagnosticCode::MissingSourceIgnored:
+        return "MissingSourceIgnored";
+    case AssetDiagnosticCode::RecordedSourceUsed:
+        return "RecordedSourceUsed";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1451,6 +1473,14 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::StaleIndexTags:
     case AssetDiagnosticCode::LightmapUvPackFailed:
     case AssetDiagnosticCode::LightmapSettingAdjusted:
+    case AssetDiagnosticCode::StreamingClusterFixed:
+    case AssetDiagnosticCode::StreamingPlacementStale:
+    case AssetDiagnosticCode::StreamingUnknownGrid:
+    case AssetDiagnosticCode::StreamingUnknownLayer:
+    case AssetDiagnosticCode::ImportedLodReplaced:
+    case AssetDiagnosticCode::KeptLodDropped:
+    case AssetDiagnosticCode::MissingSourceIgnored:
+    case AssetDiagnosticCode::RecordedSourceUsed:
         return true;
     default:
         return false;

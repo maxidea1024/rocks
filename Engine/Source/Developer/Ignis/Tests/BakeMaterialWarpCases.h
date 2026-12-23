@@ -79,6 +79,9 @@ struct WarpCase {
     // 텍스처 경우의 텍스처와 표본 방식이다. 모듈의 모든 텍스처 slot이 이 텍스처를 읽는다.
     const WarpTexture* texture = nullptr;
     material::IrTextureSampleDesc sample = {};
+    // 참이면 구름 용도다: 픽셀 칸이 볼륨 표본점이고(BakeMaterialWarpInputs.h), CPU는
+    // BakeCloudSupply, GPU는 IgnisCloudEvalPass.rsf다.
+    bool cloud = false;
 };
 
 // 묶음마다의 경우 표다(BakeMaterialWarp<묶음>Cases.cpp).
@@ -91,6 +94,8 @@ Span<const WarpCase> WarpDoubleCases() noexcept;
 Span<const WarpCase> WarpLibraryCases() noexcept;
 Span<const WarpCase> WarpConstantCases() noexcept;
 Span<const WarpCase> WarpTextureCases() noexcept;
+// 구름 용도의 공급 경우다. 연산을 덮는 경우가 아니므로 덮기 표에 넣지 않는다.
+Span<const WarpCase> WarpCloudCases() noexcept;
 
 // 덮어야 할 (연산, 스칼라 종류) 쌍 표다(BakeMaterialWarpCoverage.cpp — 14.9.2절 IG4a2c "덮기").
 Span<const WarpCoverage> WarpRequiredCoverage() noexcept;

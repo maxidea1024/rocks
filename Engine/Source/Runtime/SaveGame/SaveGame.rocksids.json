@@ -2,6 +2,20 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "function",
+      "name": "rocks::SaveData::DataVersion",
+      "id": "0cafad9eae4e430087cd96b6a46e2424",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SaveData::OnLoaded",
+      "id": "1f061b3a5e794f7e8fe3687d4fc91cfa",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::SaveData",
       "id": "f09bf7077f6d4079b391104edf526883",

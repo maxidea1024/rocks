@@ -55,6 +55,9 @@ struct MemoryFaults {
     // 다시 열 때).
     platform::FileStatus openRead{};
     const char* readSuffix = nullptr;
+    // FileExists의 실패다 — 경로가 existsSuffix로 끝날 때만(예: 꺼진 서버·권한 없는 파일).
+    platform::FileStatus exists{};
+    const char* existsSuffix = nullptr;
     // 읽기가 이 위치(byte)를 넘어 읽으려 하면 실패한다(MemoryNoReadLimit은 끔) — 앞쪽(머리·표)은
     // 읽히고 뒤쪽(값 byte)만 실패하는 파일. 모든 핸들에 적용된다.
     uint64 readFailFrom = MemoryNoReadLimit;
@@ -64,6 +67,8 @@ struct MemoryFaults {
     platform::FileStatus move{};
     platform::FileStatus stat{};
     const char* statPath = nullptr;
+    // 이 경로(statPath와 같은 형식)의 Stat가 읽기 전용 파일로 답한다.
+    const char* readOnlyPath = nullptr;
     // SyncDirectory의 결과다(NotDurable은 성공처럼 세고 그 상태를 돌려준다).
     platform::FileStatus sync{};
 };
@@ -345,7 +350,13 @@ public:
 
     platform::FileStatus FileExists(const char* path, usize pathBytes,
                                     bool& exists) noexcept override {
-        exists = Find(StringView(path, pathBytes)) != nullptr;
+        const StringView target(path, pathBytes);
+        if (!faults.exists && faults.existsSuffix != nullptr &&
+            target.EndsWith(StringView(faults.existsSuffix), StringComparison::CaseSensitive)) {
+            return faults.exists;
+        }
+
+        exists = Find(target) != nullptr;
         return {};
     }
 
@@ -392,6 +403,8 @@ public:
         info.isLink = node->isLink;
         info.size = node->content.Get() != nullptr ? node->content.Get()->Size() : 0;
         info.modifiedTicks = static_cast<int64>(info.size) + 1 + modifiedShift;
+        info.readOnly =
+            faults.readOnlyPath != nullptr && RelativeOf(target) == StringView(faults.readOnlyPath);
         return {};
     }
 

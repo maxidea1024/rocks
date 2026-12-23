@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BakeContextTable.h"
 #include "BakeMaterialBatch.h"
 #include "BakeMaterialEvaluatorOptions.h"
 #include "BakeMaterialInputs.h"
@@ -36,7 +37,7 @@ class IrModule;
 //   BakeMaterialEvaluator evaluator(allocator);
 //   const IrValueId roots[] = {baseColor, emissive};
 //   // 평가 작업마다 한 번 준비한다.
-//   if (auto prepared = evaluator.Prepare(module, roots, options); !prepared) { ... }
+//   if (auto prepared = evaluator.Prepare(module, roots, table, options); !prepared) { ... }
 //   for (each batch) {
 //       if (auto done = evaluator.Evaluate(batch, inputs); !done) {
 //           /* IGN033 detail 3 등 — evaluator.FailedValue()가 그 값 */
@@ -62,13 +63,15 @@ public:
     BakeMaterialEvaluator& operator=(const BakeMaterialEvaluator&) = delete;
 
     // module의 roots에서 단계마다 닿는 값을 표시하고 칸을 잡는다(할당은 여기서만). 앞 준비를
-    // 지운다.
-    // 오류: 할당 실패, 계약 위반(InvalidArgument — 범위 밖 뿌리·결과, 값보다 뒤 번호인
-    // 피연산자·피연산자 수 초과(닿지 않은 값도 본다), 정점 닿음의 빈도 Pixel 값, CustomizedUv 결과
-    // 번호가 0..N−1 연속이 아니거나 형이 Float2가 아님, Normal 결과 형이 Float3가 아님.
-    // FailedValue가 그 값, 뿌리·결과 목록이면 NoIrValue), 형 계약 위반(TypeMismatch — Library
-    // 서명).
+    // 지운다. table은 이 평가의 용도로 채운 규칙이고 부르는 동안만 읽는다. 공급도 같은 규칙을
+    // 써야 한다.
+    // 오류: table이 비었음(InvalidArgument), 할당 실패, 계약 위반(InvalidArgument — 범위 밖
+    // 뿌리·결과, 값보다 뒤 번호인 피연산자·피연산자 수 초과(닿지 않은 값도 본다), 정점 닿음의 빈도
+    // Pixel 값, CustomizedUv 결과 번호가 0..N−1 연속이 아니거나 형이 Float2가 아님, Normal 결과
+    // 형이 Float3가 아님. FailedValue가 그 값, 뿌리·결과 목록이면 NoIrValue), 형 계약
+    // 위반(TypeMismatch — Library 서명).
     Result<void> Prepare(const material::IrModule& module, Span<const material::IrValueId> roots,
+                         const BakeContextTable& table,
                          const BakeMaterialEvaluatorOptions& options = {}) noexcept;
 
     // 묶음 하나를 평가한다. batch.laneCount는 1–64다. 정점 단계가 있는 격자 묶음은 barycentrics가
@@ -100,7 +103,7 @@ private:
     Result<void> FindConstantBlock(const material::IrModule& module) noexcept;
     Result<void> MarkStages(const material::IrModule& module,
                             Span<const material::IrValueId> roots) noexcept;
-    Result<void> AllocateSlots() noexcept;
+    Result<void> AllocateSlots(const BakeContextTable& table) noexcept;
     Result<void> AllocateStageSlots() noexcept;
     void EvaluateAll() noexcept;
     Result<void> EvaluateVertexStage() noexcept;
@@ -143,6 +146,9 @@ private:
     // 깊이 우선 평가의 쌓기 칸이다(Prepare가 최대 깊이만큼 잡는다 — Evaluate는 할당하지 않는다).
     Array<Frame> stack_;
     BakeMaterialEvaluatorOptions options_;
+    // 평가기가 Normal 결과로 채우는 PixelNormal 문맥 값의 번호다. 규칙이 PixelNormal을 공급에
+    // 맡기면(구름) NoContextIndex다.
+    uint32 pixelNormalContext_ = NoContextIndex;
     BakeMaterialStageResults results_;
     BakeMaterialStageState stage_;
     // 대표 노멀 단계가 평가하는 Normal 결과다(PixelNormal이 닿지 않거나 결과가 없으면 NoIrValue).

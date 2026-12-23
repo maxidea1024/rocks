@@ -75,9 +75,20 @@ public:
         return warnings.TryPushBack(texture_import_test::SeenWarning{code, detail});
     }
 
+    Result<void> BeforeWrite() noexcept override {
+        ++beforeWrites;
+        return beforeWriteError == ErrorCode::None ? Result<void>::Success()
+                                                   : Result<void>::Failure(beforeWriteError);
+    }
+
     void MarkRebuilt() noexcept override {
+        // 쓰기 전에 알렸어야 한다(열린 채 재임포트가 옛 값을 기록한다).
+        CHECK(beforeWrites > rebuilds);
         ++rebuilds;
     }
+
+    usize beforeWrites = 0;
+    ErrorCode beforeWriteError = ErrorCode::None;
 
     MemoryBulkSource bulk;
     Array<texture_import_test::SeenWarning> warnings;
@@ -278,6 +289,11 @@ TEST(TextureSourceRebuild_ArrayConcat) {
         texture.lodGroup = TextureGroup::Skybox;
         return true;
     }));
+    // 쓰기를 거부하면 그 오류 그대로이고 배열을 쓰지 않는다.
+    sink.beforeWriteError = ErrorCode::PermissionDenied;
+    CHECK(scene.Rebuild(array, fields, sink).Error() == ErrorCode::PermissionDenied);
+    CHECK(sink.rebuilds == 0 && sink.beforeWrites == 1 && scene.Read(array)->source.numSlices != 2);
+    sink.beforeWriteError = ErrorCode::None;
     REQUIRE(scene.Rebuild(array, fields, sink));
     const Texture* made = scene.Read(array);
     REQUIRE(made != nullptr);

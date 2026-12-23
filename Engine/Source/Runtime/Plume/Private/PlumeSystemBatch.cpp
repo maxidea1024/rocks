@@ -12,6 +12,7 @@
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeScriptInputSources.h>
 #include <Plume/PlumeSimSeeds.h>
+#include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeVm/PlumeVmExecution.h>
@@ -178,10 +179,16 @@ PlumeSystemBatch::PlumeSystemBatch() noexcept
       spawnUniforms_(detail::PlumeAllocator()), updateUniforms_(detail::PlumeAllocator()),
       shortUniforms_(detail::PlumeAllocator()), emitterScripts_(detail::PlumeAllocator()),
       instances_(detail::PlumeAllocator()), running_(detail::PlumeAllocator()),
-      pending_(detail::PlumeAllocator()) {
+      pending_(detail::PlumeAllocator()), paused_(detail::PlumeAllocator()),
+      pendingPaused_(detail::PlumeAllocator()) {
 }
 
-PlumeSystemBatch::~PlumeSystemBatch() noexcept = default;
+PlumeSystemBatch::~PlumeSystemBatch() noexcept {
+    // 알림 처리기 안에서 묶음을 없애면 지금 도는 처리기와 대기열이 사라진다(8.17.6절 — 계약 위반).
+    if (dispatching_) {
+        platform::Fatal("Plume system batch was destroyed inside its completion notification");
+    }
+}
 
 Result<UniquePtr<PlumeSystemBatch>>
 PlumeSystemBatch::Create(const PlumeSystemSimSettings& settings) noexcept {
@@ -244,6 +251,10 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
     }
 
     if (auto initialized = instanceData_.Init(data.instanceLayout); !initialized) {
+        return initialized;
+    }
+
+    if (auto initialized = pausedData_.Init(data.instanceLayout); !initialized) {
         return initialized;
     }
 
@@ -420,89 +431,215 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
 
     PlumeSystemInstance& instance = *made.Value();
     instance.batch_ = this;
+    instance.stream_ = &stream;
+    instance.randomSeedOffset_ = instanceSettings.randomSeedOffset;
     if (auto users = InitializeUsers(instance); !users) {
         return InstanceResult::Failure(users.Error());
-    }
-
-    const usize emitterCount = compiled_->emitters.Size();
-    if (auto resized = instance.emitterFrames_.TryResize(emitterCount); !resized) {
-        return InstanceResult::Failure(resized.Error());
-    }
-
-    Array<int32> seeds(detail::PlumeAllocator());
-    if (auto resized = seeds.TryResize(emitterCount); !resized) {
-        return InstanceResult::Failure(resized.Error());
-    }
-
-    bool hasActiveEmitters = false;
-    for (usize index = 0; index < emitterCount; ++index) {
-        auto emitter = UniquePtr<PlumeEmitterInstance>::TryMake(detail::PlumeAllocator());
-        if (!emitter) {
-            return InstanceResult::Failure(emitter.Error());
-        }
-
-        const PlumeEmitterSimSettings& settings = emitterSettings_[index];
-        emitter.Value()->InitializeState(emitterInitialStates_[index]);
-        hasActiveEmitters =
-            hasActiveEmitters || emitterInitialStates_[index] != PlumeExecutionState::Disabled;
-        if (auto reset =
-                emitter.Value()->ResetSpawnRequests(compiled_->emitters[index].spawnInfos.Size());
-            !reset) {
-            return InstanceResult::Failure(reset.Error());
-        }
-
-        if (emitterScripts_[index].Get() != nullptr) {
-            if (auto particles = emitter.Value()->InitializeParticles(*emitterScripts_[index]);
-                !particles) {
-                return InstanceResult::Failure(particles.Error());
-            }
-        }
-
-        PlumeEngineEmitterFrame& frame = emitter.Value()->MutableFrame();
-        frame.id = static_cast<int32>(index);
-        frame.randomSeed =
-            PlumeSeedWithOffset(settings.randomSeed, instanceSettings.randomSeedOffset);
-        frame.localSpace = settings.localSpace;
-        frame.determinism = settings.determinism;
-        if (auto pushed = instance.emitters_.TryPushBack(Move(emitter.Value())); !pushed) {
-            return InstanceResult::Failure(pushed.Error());
-        }
     }
 
     if (auto reserved = instances_.TryReserve(instances_.Size() + 1); !reserved) {
         return InstanceResult::Failure(reserved.Error());
     }
 
-    if (auto reserved = pending_.TryReserve(pending_.Size() + 1); !reserved) {
-        return InstanceResult::Failure(reserved.Error());
+    // UE Init → Reset(ReInit): 처음 활성이다. 실패하면 인스턴스를 만들지 않는다.
+    PlumeSystemInstance* result = made.Value().Get();
+    (void)instances_.TryPushBack(Move(made.Value())); // 위에서 자리를 잡았다
+    if (auto activated = ActivateInstance(*result, PlumeResetMode::ReInit); !activated) {
+        (void)instances_.TryRemoveAtSwap(instances_.Size() - 1);
+        return InstanceResult::Failure(activated.Error());
     }
 
+    return InstanceResult::Success(result);
+}
+
+Result<void> PlumeSystemBatch::BuildEmitters(PlumeSystemInstance& instance) noexcept {
+    // UE ReInitInternal → InitEmitters: 옛 이미터를 없애고(할당 추정 Forget) 컴파일 결과로 새로
+    // 만든다(처음 실행 상태·입자 없음·생성 요청 0).
+    instance.emitters_.Clear();
+    const usize emitterCount = compiled_->emitters.Size();
+    if (auto resized = instance.emitterFrames_.TryResize(emitterCount); !resized) {
+        return resized;
+    }
+
+    if (auto reserved = instance.emitters_.TryReserve(emitterCount); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < emitterCount; ++index) {
+        auto emitter = UniquePtr<PlumeEmitterInstance>::TryMake(detail::PlumeAllocator());
+        if (!emitter) {
+            return Result<void>::Failure(emitter.Error());
+        }
+
+        const PlumeEmitterSimSettings& settings = emitterSettings_[index];
+        emitter.Value()->InitializeState(emitterInitialStates_[index]);
+        if (auto reset =
+                emitter.Value()->ResetSpawnRequests(compiled_->emitters[index].spawnInfos.Size());
+            !reset) {
+            return reset;
+        }
+
+        if (emitterScripts_[index].Get() != nullptr) {
+            if (auto particles = emitter.Value()->InitializeParticles(*emitterScripts_[index]);
+                !particles) {
+                return particles;
+            }
+        }
+
+        PlumeEngineEmitterFrame& frame = emitter.Value()->MutableFrame();
+        frame.id = static_cast<int32>(index);
+        frame.randomSeed = PlumeSeedWithOffset(settings.randomSeed, instance.randomSeedOffset_);
+        frame.localSpace = settings.localSpace;
+        frame.determinism = settings.determinism;
+        (void)instance.emitters_.TryPushBack(Move(emitter.Value())); // 위에서 자리를 잡았다
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
+                                                PlumeResetMode mode) noexcept {
+    // UE Activate → Reset(mode) — 8.17.4절. 알림 안에서 지운 인스턴스는 다시 쓸 수 없다.
+    if (instance.removed_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (mode == PlumeResetMode::None) {
+        return Result<void>::Success();
+    }
+
+    if (disabled_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (auto reserved = pending_.TryReserve(pending_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    const usize emitterCount = compiled_->emitters.Size();
+    Array<int32> seeds(detail::PlumeAllocator());
+    if (auto resized = seeds.TryResize(emitterCount); !resized) {
+        return resized;
+    }
+
+    if (!LeaveLists(instance)) {
+        DispatchNotifications(); // 행 지우기 실패 — 묶음 Disabled로 알렸다
+        return Result<void>::Success();
+    }
+
+    // 알리기 전에 다시 활성하면 그 알림은 빠진다(UE에서도 그 프레임에 완료되지 않는다).
+    CancelNotification(instance);
+    if (instance.actual_ == PlumeExecutionState::Disabled) {
+        mode = PlumeResetMode::ReInit;
+    }
+
+    instance.age_ = 0.0f;
+    instance.tickCount_ = 0;
+    bool hasActiveEmitters = false;
+    if (mode == PlumeResetMode::ReInit) {
+        // 상태 규칙을 건너뛴다(UE ReInitInternal — Disabled도 푼다).
+        instance.actual_ = PlumeExecutionState::Inactive;
+        instance.requested_ = PlumeExecutionState::Inactive;
+        if (auto built = BuildEmitters(instance); !built) {
+            instance.emitters_.Clear();
+            instance.actual_ = PlumeExecutionState::Disabled;
+            instance.requested_ = PlumeExecutionState::Disabled;
+            return built;
+        }
+
+        for (const UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+            hasActiveEmitters = hasActiveEmitters || !emitter->IsComplete();
+        }
+    } else {
+        // ResetSimulation은 Disabled 아닌 이미터를 Active로 둔다.
+        for (const UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+            hasActiveEmitters =
+                hasActiveEmitters || emitter->ExecutionState() != PlumeExecutionState::Disabled;
+        }
+    }
+
+    // 시드: 이미터 slot 차례로 한 번씩(PUD139), 그다음 인스턴스 시드(8.16.4절).
     PlumeSystemSimSettings settings;
     settings.compiled = compiled_;
     settings.determinism = determinism_;
     settings.randomSeed = randomSeed_;
     settings.emitters = emitterSettings_.View();
     instance.randomSeed_ =
-        PlumeDrawInstanceSeeds(settings, stream, seeds.View(), hasActiveEmitters);
-    instance.randomSeedOffset_ = instanceSettings.randomSeedOffset;
+        PlumeDrawInstanceSeeds(settings, *instance.stream_, seeds.View(), hasActiveEmitters);
     for (usize index = 0; index < emitterCount; ++index) {
-        instance.emitters_[index]->MutableFrame().instanceSeed = seeds[index];
+        PlumeEmitterInstance& emitter = *instance.emitters_[index];
+        if (mode == PlumeResetMode::ReInit) {
+            emitter.MutableFrame().instanceSeed = seeds[index];
+        } else {
+            emitter.ResetSimulation(mode == PlumeResetMode::ResetAll, seeds[index]);
+        }
     }
 
-    PlumeSystemInstance* result = made.Value().Get();
+    instance.SetRequestedRaw(PlumeExecutionState::Active);
     if (hasActiveEmitters) {
-        instance.state_ = PlumeSystemInstanceState::PendingSpawn;
-        instance.actual_ = PlumeExecutionState::Active;
-        (void)pending_.TryPushBack(result); // 위에서 자리를 잡았다
+        instance.SetActualExecutionState(PlumeExecutionState::Active);
+        SetInstanceState(instance, PlumeSystemInstanceState::PendingSpawn);
+        (void)pending_.TryPushBack(&instance); // 위에서 자리를 잡았다
     } else {
-        // UE Activate → Complete(true): 실제·요청 상태 모두 Complete다.
-        instance.state_ = PlumeSystemInstanceState::None;
-        instance.actual_ = PlumeExecutionState::Complete;
-        instance.requested_ = PlumeExecutionState::Complete;
+        // UE Reset → Complete(true): 돌 이미터가 없다.
+        instance.SetActualExecutionState(PlumeExecutionState::Complete);
+        FinishInstance(instance, true);
     }
 
-    (void)instances_.TryPushBack(Move(made.Value())); // 위에서 자리를 잡았다
-    return InstanceResult::Success(result);
+    DispatchNotifications();
+    return Result<void>::Success();
+}
+
+void PlumeSystemBatch::DeactivateInstance(PlumeSystemInstance& instance, bool immediate) noexcept {
+    // UE Deactivate — 8.17.5절.
+    if (disabled_ || instance.removed_) {
+        return;
+    }
+
+    if (!immediate) {
+        instance.SetRequestedRaw(PlumeExecutionState::Inactive);
+        return;
+    }
+
+    if (instance.IsComplete()) {
+        return;
+    }
+
+    if (LeaveLists(instance)) {
+        FinishInstance(instance, true);
+    }
+
+    DispatchNotifications();
+}
+
+void PlumeSystemBatch::RequestInstanceState(PlumeSystemInstance& instance,
+                                            PlumeExecutionState state) noexcept {
+    // UE SetRequestedExecutionState — 8.17.3절.
+    if (disabled_ || instance.removed_ || instance.requested_ == state ||
+        instance.requested_ == PlumeExecutionState::Disabled) {
+        return;
+    }
+
+    if (state != PlumeExecutionState::Disabled) {
+        instance.requested_ = state;
+        return;
+    }
+
+    // UE Cleanup: 곧바로 빼고 알리지 않는다. 이미터 객체는 남겨 입자를 비운다(PUD138).
+    if (!LeaveLists(instance)) {
+        DispatchNotifications(); // 행 지우기 실패 — 묶음 Disabled로 알렸다
+        return;
+    }
+
+    // 아직 알리지 않은 완료 알림도 빠진다(UE Cleanup은 그 프레임 완료 전에 인스턴스를 뺀다).
+    CancelNotification(instance);
+    instance.actual_ = PlumeExecutionState::Disabled;
+    instance.requested_ = PlumeExecutionState::Disabled;
+    for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+        emitter->DisableAndClear();
+    }
+
+    DispatchNotifications();
 }
 
 Result<PlumeSystemInstance*>
@@ -514,10 +651,135 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings) 
     return AddInstance(instanceSettings, *hostRandom_);
 }
 
+PlumeSystemInstance* PlumeSystemBatch::RemoveListRow(Array<PlumeSystemInstance*>& rows,
+                                                     usize index) noexcept {
+    const usize last = rows.Size() - 1;
+    PlumeSystemInstance* leaving = rows[index];
+    if (index != last) {
+        rows[index] = rows[last];
+        rows[index]->row_ = static_cast<int32>(index);
+    }
+
+    (void)rows.TryRemoveAt(last);
+    return leaving;
+}
+
+void PlumeSystemBatch::RemoveFromList(Array<PlumeSystemInstance*>& list,
+                                      const PlumeSystemInstance& instance) noexcept {
+    // UE RemoveFromInstanceList(RemoveAtSwap): 마지막 원소가 그 자리로 온다(대기 목록의 생성 차례가
+    // 바뀐다 — 8.17.2절).
+    for (usize index = 0; index < list.Size(); ++index) {
+        if (list[index] == &instance) {
+            list[index] = list[list.Size() - 1];
+            (void)list.TryRemoveAt(list.Size() - 1);
+            return;
+        }
+    }
+}
+
+Result<void> PlumeSystemBatch::RemoveRunningRow(usize index,
+                                                PlumeSystemInstanceState next) noexcept {
+    if (auto removed = instanceData_.RemoveRowSwap(static_cast<int32>(index)); !removed) {
+        return removed;
+    }
+
+    PlumeSystemInstance* leaving = RemoveListRow(running_, index);
+    SetInstanceState(*leaving, next);
+    leaving->row_ = -1;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemBatch::RemovePausedRow(usize index,
+                                               PlumeSystemInstanceState next) noexcept {
+    if (auto removed = pausedData_.RemoveRowSwap(static_cast<int32>(index)); !removed) {
+        return removed;
+    }
+
+    PlumeSystemInstance* leaving = RemoveListRow(paused_, index);
+    SetInstanceState(*leaving, next);
+    leaving->row_ = -1;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemBatch::PauseInstance(PlumeSystemInstance& instance, bool paused) noexcept {
+    // UE SetPaused → PauseInstance·UnpauseInstance — 8.17.7절.
+    using State = PlumeSystemInstanceState;
+    if (instance.removed_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (disabled_ || paused == instance.IsPaused() || instance.state_ == State::None) {
+        return Result<void>::Success();
+    }
+
+    if (instance.state_ == State::PendingSpawn || instance.state_ == State::PendingSpawnPaused) {
+        Array<PlumeSystemInstance*>& from = paused ? pending_ : pendingPaused_;
+        Array<PlumeSystemInstance*>& to = paused ? pendingPaused_ : pending_;
+        if (auto reserved = to.TryReserve(to.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        RemoveFromList(from, instance);
+        (void)to.TryPushBack(&instance); // 위에서 자리를 잡았다
+        SetInstanceState(instance, paused ? State::PendingSpawnPaused : State::PendingSpawn);
+        return Result<void>::Success();
+    }
+
+    // Running ↔ Paused: 행을 다른 셋 끝에 붙인 뒤 원래 셋에서 바꿔 지운다(UE TransferInstance).
+    ParticleSet& fromData = paused ? instanceData_ : pausedData_;
+    ParticleSet& toData = paused ? pausedData_ : instanceData_;
+    Array<PlumeSystemInstance*>& to = paused ? paused_ : running_;
+    if (auto reserved = to.TryReserve(to.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    auto appended = toData.AppendRow(*fromData.CurrentData(), instance.row_);
+    if (!appended) {
+        return Result<void>::Failure(appended.Error());
+    }
+
+    const usize row = static_cast<usize>(instance.row_);
+    const State next = paused ? State::Paused : State::Running;
+    auto removed = paused ? RemoveRunningRow(row, next) : RemovePausedRow(row, next);
+    if (!removed) {
+        // 붙인 행은 Disable이 두 셋을 비울 때 같이 사라진다.
+        Disable("could not move an instance row", removed.Error());
+        DispatchNotifications();
+        return Result<void>::Success();
+    }
+
+    instance.row_ = appended.Value();
+    (void)to.TryPushBack(&instance); // 위에서 자리를 잡았다
+    return Result<void>::Success();
+}
+
+bool PlumeSystemBatch::LeaveLists(PlumeSystemInstance& instance) noexcept {
+    // UE RemoveInstance → SetInstanceState(None) — 8.17.2절.
+    if (instance.state_ == PlumeSystemInstanceState::Running) {
+        if (auto removed = RemoveRunningRow(static_cast<usize>(instance.row_)); !removed) {
+            Disable("could not remove an instance row", removed.Error());
+            return false;
+        }
+    } else if (instance.state_ == PlumeSystemInstanceState::Paused) {
+        if (auto removed = RemovePausedRow(static_cast<usize>(instance.row_)); !removed) {
+            Disable("could not remove an instance row", removed.Error());
+            return false;
+        }
+    } else if (instance.state_ == PlumeSystemInstanceState::PendingSpawn ||
+               instance.state_ == PlumeSystemInstanceState::PendingSpawnPaused) {
+        Array<PlumeSystemInstance*>& list =
+            instance.state_ == PlumeSystemInstanceState::PendingSpawn ? pending_ : pendingPaused_;
+        RemoveFromList(list, instance);
+        SetInstanceState(instance, PlumeSystemInstanceState::None);
+    }
+
+    return true;
+}
+
 Result<void> PlumeSystemBatch::RemoveInstance(PlumeSystemInstance* instance) noexcept {
     usize owned = instances_.Size();
     for (usize index = 0; index < instances_.Size(); ++index) {
-        if (instances_[index].Get() == instance) {
+        if (instances_[index].Get() == instance && !instance->removed_) {
             owned = index;
             break;
         }
@@ -527,30 +789,147 @@ Result<void> PlumeSystemBatch::RemoveInstance(PlumeSystemInstance* instance) noe
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (instance->state_ == PlumeSystemInstanceState::Running) {
-        const int32 row = instance->row_;
-        if (auto removed = instanceData_.RemoveRowSwap(row); !removed) {
-            return removed;
+    // 행 지우기가 실패하면 묶음이 Disabled가 되어 모든 인스턴스를 마무리한다(8.17.8절 — 그래도
+    // 이 인스턴스는 지운다). 그 마무리가 이 인스턴스 알림을 넣을 수 있으므로 알림 취소는 그 뒤다.
+    (void)LeaveLists(*instance);
+    // 지운 인스턴스는 알리지 않는다(UE 컴포넌트 소멸은 delegate를 먼저 푼다).
+    CancelNotification(*instance);
+    if (dispatching_) {
+        // 알림 중이면 지금 도는 delegate를 지우지 않게 객체 소멸을 알림 뒤로 미룬다.
+        instance->removed_ = true;
+        ++removedCount_;
+        return Result<void>::Success();
+    }
+
+    auto removed = instances_.TryRemoveAtSwap(owned);
+    DispatchNotifications(); // 묶음 Disabled가 넣은 다른 인스턴스 알림
+    return removed;
+}
+
+void PlumeSystemBatch::FinishInstance(PlumeSystemInstance& instance, bool external) noexcept {
+    // UE Complete(external) — 8.17.6절(목록에서는 이미 뺐다): 실제·요청 상태 Complete(Disabled면
+    // 그대로), 이미터 강제 완료, 알림 표시가 켜져 있으면 끄고 대기열에 넣는다.
+    instance.SetActualExecutionState(PlumeExecutionState::Complete);
+    instance.SetRequestedRaw(PlumeExecutionState::Complete);
+    for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
+        emitter->HandleCompletion();
+    }
+
+    if (instance.state_ != PlumeSystemInstanceState::None) {
+        SetInstanceState(instance, PlumeSystemInstanceState::None);
+    }
+
+    instance.row_ = -1;
+    if (!instance.notifyOnCompletion_) {
+        return;
+    }
+
+    instance.notifyOnCompletion_ = false;
+    instance.notifyExternal_ = external;
+    if (instance.notifyQueued_) {
+        return;
+    }
+
+    instance.notifyQueued_ = true;
+    instance.notifyPrevious_ = notifyTail_;
+    instance.notifyNext_ = nullptr;
+    if (notifyTail_ != nullptr) {
+        notifyTail_->notifyNext_ = &instance;
+    } else {
+        notifyHead_ = &instance;
+    }
+
+    notifyTail_ = &instance;
+}
+
+void PlumeSystemBatch::CancelNotification(PlumeSystemInstance& instance) noexcept {
+    if (!instance.notifyQueued_) {
+        return;
+    }
+
+    if (instance.notifyPrevious_ != nullptr) {
+        instance.notifyPrevious_->notifyNext_ = instance.notifyNext_;
+    } else {
+        notifyHead_ = instance.notifyNext_;
+    }
+
+    if (instance.notifyNext_ != nullptr) {
+        instance.notifyNext_->notifyPrevious_ = instance.notifyPrevious_;
+    } else {
+        notifyTail_ = instance.notifyPrevious_;
+    }
+
+    instance.notifyQueued_ = false;
+    instance.notifyPrevious_ = nullptr;
+    instance.notifyNext_ = nullptr;
+}
+
+void PlumeSystemBatch::DispatchNotifications() noexcept {
+    // 알림 대기열(PUD140): 생긴 차례로 알린다. 알림 안 API가 넣은 알림은 이 반복이 이어서 알린다.
+    if (dispatching_) {
+        return;
+    }
+
+    dispatching_ = true;
+    while (notifyHead_ != nullptr) {
+        PlumeSystemInstance& instance = *notifyHead_;
+        CancelNotification(instance);
+        if (!instance.completionHandler_.IsBound()) {
+            continue;
         }
 
-        const usize last = running_.Size() - 1;
-        const usize index = static_cast<usize>(row);
-        if (index != last) {
-            running_[index] = running_[last];
-            running_[index]->row_ = row;
-        }
-
-        (void)running_.TryRemoveAt(last);
-    } else if (instance->state_ == PlumeSystemInstanceState::PendingSpawn) {
-        for (usize index = 0; index < pending_.Size(); ++index) {
-            if (pending_[index] == instance) {
-                (void)pending_.TryRemoveAt(index);
-                break;
-            }
+        // 처리기가 자기 처리기를 바꿔도 지금 도는 delegate가 지워지지 않게 옮겨 부른다.
+        PlumeCompletionHandler handler = Move(instance.completionHandler_);
+        instance.handlerChanged_ = false;
+        handler.Execute(instance, instance.notifyExternal_);
+        if (!instance.removed_ && !instance.handlerChanged_) {
+            instance.completionHandler_ = Move(handler);
         }
     }
 
-    return instances_.TryRemoveAtSwap(owned);
+    dispatching_ = false;
+    // 알림 중 지운 인스턴스를 없앤다(없으면 훑지 않는다 — 공개 API마다 부르므로).
+    for (usize index = 0; removedCount_ > 0 && index < instances_.Size();) {
+        if (instances_[index]->removed_) {
+            (void)instances_.TryRemoveAtSwap(index);
+            --removedCount_;
+            continue;
+        }
+
+        ++index;
+    }
+}
+
+void PlumeSystemBatch::SetInstanceState(PlumeSystemInstance& instance,
+                                        PlumeSystemInstanceState state) noexcept {
+    // 8.17.2절 전이 표다(일시정지 줄은 PU5c2가 쓴다).
+    using State = PlumeSystemInstanceState;
+    const State from = instance.state_;
+    bool allowed = false;
+    switch (from) {
+    case State::None:
+        allowed = state == State::PendingSpawn;
+        break;
+    case State::PendingSpawn:
+        allowed =
+            state == State::None || state == State::PendingSpawnPaused || state == State::Running;
+        break;
+    case State::PendingSpawnPaused:
+        allowed = state == State::None || state == State::PendingSpawn;
+        break;
+    case State::Running:
+        allowed = state == State::None || state == State::Paused;
+        break;
+    case State::Paused:
+        allowed = state == State::None || state == State::Running;
+        break;
+    }
+
+    if (!allowed) {
+        platform::Fatal("Plume system instance state change is outside the transition table");
+    }
+
+    instance.state_ = state;
 }
 
 Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
@@ -559,8 +938,20 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 알림 안 Tick은 막는다(8.17.6절 — 알림은 Tick이 상태를 다 바꾼 뒤다). 호스트 묶음은 호스트가
+    // 다른 묶음을 도는 동안(그 알림 안) 따로 돌 수 없다(한 프레임 두 번 돎).
+    if (dispatching_ || (host_ != nullptr && host_->ticking_ && host_->tickingBatch_ != this)) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    TickFrame(args);
+    DispatchNotifications();
+    return Result<void>::Success();
+}
+
+void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
     if (disabled_) {
-        return Result<void>::Success();
+        return;
     }
 
     vmOptions_ = args.vmOptions;
@@ -568,12 +959,12 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
     const int32 existing = static_cast<int32>(running_.Size());
     const int32 spawnCount = static_cast<int32>(pending_.Size());
     if (existing + spawnCount == 0) {
-        return Result<void>::Success();
+        return;
     }
 
     if (auto reserved = running_.TryReserve(running_.Size() + pending_.Size()); !reserved) {
         Disable("could not grow the instance list", reserved.Error());
-        return Result<void>::Success();
+        return;
     }
 
     for (PlumeSystemInstance* instance : running_) {
@@ -582,7 +973,7 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
 
     for (PlumeSystemInstance* instance : pending_) {
         GatherFrame(*instance, args, existing);
-        instance->state_ = PlumeSystemInstanceState::Running;
+        SetInstanceState(*instance, PlumeSystemInstanceState::Running);
         instance->row_ = static_cast<int32>(running_.Size());
         (void)running_.TryPushBack(instance); // 위에서 자리를 잡았다
     }
@@ -590,24 +981,24 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
     pending_.Clear();
     if (auto filled = FillParameters(); !filled) {
         Disable("could not fill the instance parameters", filled.Error());
-        return Result<void>::Success();
+        return;
     }
 
     if (spawnCount > 0) {
         if (auto spawned = RunSpawn(existing, spawnCount); !spawned) {
             Disable("the system spawn script failed", spawned.Error());
-            return Result<void>::Success();
+            return;
         }
     }
 
     if (auto updated = RunUpdate(existing, spawnCount); !updated) {
         Disable("the system update script failed", updated.Error());
-        return Result<void>::Success();
+        return;
     }
 
     TransferResults();
     if (disabled_) {
-        return Result<void>::Success();
+        return;
     }
 
     if (args.deltaTime >= EmitterTickMinDeltaTime) {
@@ -616,11 +1007,10 @@ Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
 
     if (auto completed = CompleteInstances(); !completed) {
         Disable("could not remove completed instances", completed.Error());
-        return Result<void>::Success();
+        return;
     }
 
     ++tickCount_;
-    return Result<void>::Success();
 }
 
 void PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
@@ -890,18 +1280,11 @@ Result<void> PlumeSystemBatch::CompleteInstances() noexcept {
             continue;
         }
 
-        if (auto removed = instanceData_.RemoveRowSwap(static_cast<int32>(index)); !removed) {
+        if (auto removed = RemoveRunningRow(index); !removed) {
             return removed;
         }
 
-        const usize last = running_.Size() - 1;
-        if (index != last) {
-            running_[index] = running_[last];
-            running_[index]->row_ = static_cast<int32>(index);
-        }
-
-        (void)running_.TryRemoveAt(last);
-        FinishInstance(instance);
+        FinishInstance(instance, false);
     }
 
     return Result<void>::Success();
@@ -924,18 +1307,6 @@ bool PlumeSystemBatch::InstanceFinished(const PlumeSystemInstance& instance) noe
     return true;
 }
 
-void PlumeSystemBatch::FinishInstance(PlumeSystemInstance& instance) noexcept {
-    // UE Complete(): 실제·요청 상태를 Complete로(실제 Disabled는 그대로), 이미터는 강제 완료.
-    instance.SetActualExecutionState(PlumeExecutionState::Complete);
-    instance.requested_ = PlumeExecutionState::Complete;
-    for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
-        emitter->HandleCompletion();
-    }
-
-    instance.state_ = PlumeSystemInstanceState::None;
-    instance.row_ = -1;
-}
-
 void PlumeSystemBatch::Disable(StringView reason, ErrorCode error) noexcept {
     if (disabled_) {
         return;
@@ -945,20 +1316,46 @@ void PlumeSystemBatch::Disable(StringView reason, ErrorCode error) noexcept {
     Log::Warning(LogPlume, "System batch disabled: {Reason} ({Error})", reason,
                  StringView(ErrorCodeName(error)));
     // 완료 처리와 같은 마무리다: 실제 Disabled, 요청 Complete, 이미터 강제 완료, 행 비움.
+    // 알림은 external 거짓이다(UE는 Disabled 인스턴스를 다음 FinalizeTick의 HandleCompletion으로
+    // 끝낸다). 대기열은 Tick·공개 API가 돌아가기 전에 비운다.
     for (PlumeSystemInstance* instance : running_) {
         instance->actual_ = PlumeExecutionState::Disabled;
-        FinishInstance(*instance);
+        FinishInstance(*instance, false);
     }
 
     for (PlumeSystemInstance* instance : pending_) {
         instance->actual_ = PlumeExecutionState::Disabled;
-        FinishInstance(*instance);
+        FinishInstance(*instance, false);
+    }
+
+    // 일시정지 인스턴스도 같다(UE는 Paused 인스턴스도 시뮬레이션과 함께 끝낸다).
+    for (PlumeSystemInstance* instance : paused_) {
+        instance->actual_ = PlumeExecutionState::Disabled;
+        FinishInstance(*instance, false);
+    }
+
+    for (PlumeSystemInstance* instance : pendingPaused_) {
+        instance->actual_ = PlumeExecutionState::Disabled;
+        FinishInstance(*instance, false);
     }
 
     running_.Clear();
     pending_.Clear();
+    paused_.Clear();
+    pendingPaused_.Clear();
+    if (auto reset = pausedData_.ResetBuffers(); !reset) {
+        Log::Warning(LogPlume,
+                     "System batch could not prepare empty paused rows ({Error}); it keeps no "
+                     "paused buffer",
+                     StringView(ErrorCodeName(reset.Error())));
+    }
+    // 읽는 쪽이 버퍼를 다 쥐었으면 빈 버퍼를 잡지 못한다: 현재 버퍼 없이 둔다(Disabled 묶음은 행을
+    // 다시 쓰지 않는다 — 8.17.8절).
     if (auto reset = instanceData_.ResetBuffers(); !reset) {
-        platform::Fatal("Plume system batch could not clear its instance rows");
+        Log::Warning(LogPlume,
+                     "System batch could not prepare empty instance rows ({Error}); it keeps no "
+                     "instance buffer",
+                     StringView(ErrorCodeName(reset.Error())));
     }
 }
 
@@ -980,6 +1377,14 @@ PlumeSystemInstance* PlumeSystemBatch::Running(usize row) const noexcept {
 
 usize PlumeSystemBatch::PendingCount() const noexcept {
     return pending_.Size();
+}
+
+usize PlumeSystemBatch::PausedCount() const noexcept {
+    return paused_.Size() + pendingPaused_.Size();
+}
+
+const ParticleSet& PlumeSystemBatch::PausedData() const noexcept {
+    return pausedData_;
 }
 
 const ParticleSet& PlumeSystemBatch::InstanceData() const noexcept {

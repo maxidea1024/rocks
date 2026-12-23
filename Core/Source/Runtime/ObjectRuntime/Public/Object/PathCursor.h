@@ -221,6 +221,11 @@ public:
     Result<void> DetachExternal() noexcept;
     Result<void> AttachExternal() noexcept;
 
+    // 강한 참조를 담아 상자에 담을 수 없는 struct 필드의 Detach 끝 지점이다: 자리 찾기(undo의
+    // struct 기록 — PathRunner::BindPlace)면 value 자리를 출력에 두고 성공한다(값을 복사하지
+    // 않는다). 아니면 Unsupported(NotCopyable)다.
+    Result<void> LocateStruct(void* value) noexcept;
+
     // PathPrepareReference(리플렉션 B9i3c2)인지다: 참조 쓰기 끝 지점이 값을 바꾸지 않고 자리를
     // 찾는다(Write 연산 — 검증은 PathWrite와 같다).
     bool LocatesReference() const noexcept {
@@ -503,6 +508,8 @@ private:
     // Detach의 출력 상자·Attach의 입력 상자와 Attach의 출력 자리다.
     DetachedValue* box_ = nullptr;
     PreparedAttach* attach_ = nullptr;
+    // 강한 참조를 담은 struct 필드의 자리를 받을 출력이다(있으면 Detach가 상자 없이 자리만 찾는다).
+    void** place_ = nullptr;
     // Attach가 상자 값 트리의 검증 hook을 부르는지다(PathPrepareAttach의 validateHooks).
     bool validateHooks_ = true;
     // PathPrepareReference의 출력 자리다(리플렉션 B9i3c2).
