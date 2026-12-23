@@ -43,7 +43,7 @@
 - **struct(LC5b3):** `NEWS A Bx`는 TYPE의 struct 배치(bank별 slot 수)로 모든 slot이 0·null인 버퍼를 만든다(기본값은 컴파일러가 `SETSF`로 채운다 — SparksBytecode 5절 TYPE 구역). TYPE이 없는 Type 참조(엔진 schema struct·`TagSet` — host 배치, LC5d)의 `NEWS`는 `ContractViolation` 자리표시다. `GETSF A B C`는 struct B의 필드를 A로(Buf는 참조 +1), `SETSF A B C`는 struct A의 필드를 B로 바꾼다(COW — 공유된 struct는 먼저 복제). null struct(`T?`의 없음)에 대한 필드 명령은 `ContractViolation`이다(컴파일러는 꺼낸 뒤에만 낸다).
 - **Buf `Result`(LC5b3):** `Result<T>`의 T가 Scalar 밖(Buf·Ref)이면 버퍼 하나다: slot 0이 오류 코드(0 성공, 아니면 `Error` case + 1), 그 뒤가 값(값 bank·slot은 버퍼 머리 — Buf 값은 원소 버퍼). `OK A B`는 값 B로 성공, `ERR A B`는 Scalar B의 `Error` case로 실패(값 없음), `TRY.B`는 성공이면 값을 A로 아니면 실패 블록, `RETERR.B`·`RETERR.S`는 받은 오류를 이 함수의 반환 모양(Scalar Result 묶음이나 Buf Result)으로 돌려주고, `ENDEXEC.B`는 오류 코드로 실행을 끝낸다.
 - **경로 쓰기의 원소(컴파일러):** 원소 읽기는 `T?`라 검사기가 원소를 거친 경로 쓰기(`m[k].X = 1`·`grid[i][j] = v`)를 S0412로, 원소의 복합 대입을 S0406으로 막는다 — 코드는 `if (let row = grid[i]) { … grid[i] = changed; }`로 쓴다. IR은 그래도 쓰기 경로로 원소를 읽으면 있음 검사와 실패 블록의 `FAULT 3`(`IndexOutOfRange` — SL §4 "복합 대입과 경로 쓰기는 키가 없으면 fault")을 낸다(규칙이 넓어져도 0 값이 끼어들지 않는 안전장치, SparksBytecode 3.1a절).
-- 컨테이너·struct의 `==`는 언어에 없다(SL §3.3 — 오류). `EQ.B`·`NE.B`는 문자열만 만나며 그 밖의 종류는 `ContractViolation`이다.
+- 컨테이너·struct의 `==`는 언어에 없다(SL §3.3 — 오류). `EQ.B`·`NE.B`는 문자열만 만나며 그 밖의 종류는 `ContractViolation`이다. 컨테이너·struct `T?`와 `null`의 비교는 언어에 있다(SL §3.10). 컴파일러가 비교 대신 `ISSOME.B`로 내린다(corpus `Run/NullComparison`).
 
 ### 2.3 실행 문맥과 frame
 

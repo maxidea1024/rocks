@@ -1,0 +1,13 @@
+# A struct, container or string optional compared with null: only its presence counts, not its value.
+PairIsNull(true) -> false (0 steps)
+PairIsNull(false) -> true (0 steps)
+PairIsSome(true) -> true (0 steps)
+PairIsSome(false) -> false (0 steps)
+PairBranch(true) -> 1 (0 steps)
+PairBranch(false) -> 0 (0 steps)
+ListIsNull(true) -> false (0 steps)
+ListIsNull(false) -> true (0 steps)
+ListIsSome(true) -> true (0 steps)
+ListIsSome(false) -> false (0 steps)
+TextIsNull(true) -> false (0 steps)
+TextIsNull(false) -> true (0 steps)
