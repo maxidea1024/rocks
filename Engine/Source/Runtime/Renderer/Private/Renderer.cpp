@@ -61,8 +61,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
       lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
       postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0),
-      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
+      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
@@ -120,6 +120,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     debugPrint_ = settings.debugPrint;
     voxelConeTracing_ = settings.voxelConeTracing;
     reflectionCapturesPerFrame_ = settings.reflectionCapturesPerFrame;
+    reflectionCaptureUpdate_ = settings.reflectionCaptureUpdate;
     skyLightTimeSlice_ = settings.skyLightTimeSlice;
     lightAtlases_ = settings.lightAtlases;
     lightDistance_ = settings.lightDistance;
@@ -267,7 +268,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
     scene.Lights().Apply(packet.changes);
     scene.SetPendingLoads(packet.changes.pendingLoads);
-    // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체)다.
+    // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체 → 다시 찍기 요청)다.
     scene.ReflectionCaptures().Apply(packet.changes);
     // decal(30.5절 RS7d — 제거 → 추가 → 값 교체)이다.
     scene.Decals().Apply(packet.changes);
@@ -296,7 +297,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 반사 capture view 앞에 덧붙는다)이다.
     BuildSkyLightFrame(scene);
     // 반사 capture 계획(30.3절 RS7b2 — capture view가 BuildViews에서 덧붙는다)이다.
-    if (auto planned = PlanReflectionCaptures(scene); !planned) {
+    if (auto planned = PlanReflectionCaptures(scene, packet.views); !planned) {
         viewCount_ = 0;
         return planned;
     }
@@ -1444,8 +1445,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     const Span<const RenderReflectionCaptureDesc> captures =
         reflectionCapture ? Span<const RenderReflectionCaptureDesc>()
                           : reflectionCaptures_.shadingDescs.View();
-    const Span<const uint32> captureSlots =
-        reflectionCapture ? Span<const uint32>() : reflectionCaptures_.shadingSlots.View();
+    const Span<const ReflectionCaptureSlotUse> captureSlots =
+        reflectionCapture ? Span<const ReflectionCaptureSlotUse>()
+                          : reflectionCaptures_.shadingSlots.View();
     if (auto grid =
             BuildViewLightGrid(result.view, result.lights, scene.Lights(), captures, captureSlots,
                                lightGrid_, maxLightGridEntries_, result.lightGrid);
@@ -2557,7 +2559,8 @@ Result<void> Renderer::BuildLightFunctionAtlas(const RendererFramePacket& packet
     return Result<void>::Success();
 }
 
-Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
+Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
+                                              Span<const ViewDesc> views) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     ReflectionCaptureTable& table = scene.ReflectionCaptures();
     // 머티리얼을 기다리는 section이 있으면 찍기를 미룬다(UE는 적재가 끝난 장면을 찍는다 — 30.3절
@@ -2573,10 +2576,30 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
     }
 
     capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
-    if (auto planned =
-            table.PlanCaptures(sky.present, sky.skyDistanceThreshold, maxReflectionCaptures_,
-                               reflectionCapturesPerFrame_, sceneReady, capturePlan_);
-        !planned) {
+    ReflectionCapturePlanInputs inputs;
+    inputs.skyLightPresent = sky.present;
+    inputs.skyDistanceThreshold = sky.skyDistanceThreshold;
+    inputs.limit = maxReflectionCaptures_;
+    inputs.capturesPerFrame = reflectionCapturesPerFrame_;
+    inputs.allowCapture = sceneReady;
+    inputs.continuous = reflectionCaptureUpdate_.continuous;
+    inputs.fadeInSeconds = reflectionCaptureUpdate_.fadeInTime;
+    inputs.smoothBlendSeconds = reflectionCaptureUpdate_.smoothBlendTime;
+    if (!views.IsEmpty()) {
+        inputs.hasViewOrigin = true;
+        inputs.viewOrigin = views[0].cameraLocation;
+    }
+
+    // 시간은 첫 실시간 view의 실제 프레임 간격이다(53.9절).
+    for (const ViewDesc& view : views) {
+        if (view.realtimeUpdate) {
+            inputs.animate = true;
+            inputs.deltaSeconds = view.realDeltaTime;
+            break;
+        }
+    }
+
+    if (auto planned = table.PlanCaptures(inputs, capturePlan_); !planned) {
         return planned;
     }
 
@@ -2596,7 +2619,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
 
     for (const uint32 row : capturePlan_.shadingRows) {
         (void)out.shadingDescs.TryPushBack(table.Desc(row));
-        (void)out.shadingSlots.TryPushBack(table.Slot(row));
+        (void)out.shadingSlots.TryPushBack(table.SlotUse(row));
     }
 
     for (const ReflectionCaptureJob& job : capturePlan_.captures) {
@@ -2609,6 +2632,12 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {
         frameJob.cubemap = desc.cubemap;
         frameJob.cubemapMips = desc.cubemapMips;
         frameJob.sourceCubemapAngle = desc.sourceCubemapAngle;
+        if (desc.runtimeCapture) {
+            frameJob.skyLightScale = desc.runtimeSkyLightScale;
+            frameJob.maxViewDistance = desc.maxViewDistance;
+            frameJob.finiteFarPlane = desc.finiteFarPlane;
+        }
+
         (void)out.jobs.TryPushBack(frameJob);
     }
 
@@ -2703,6 +2732,8 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
             desc.cameraLocation = job.capturePosition;
             desc.horizontalFov = math::HalfPi<double>;
             desc.nearPlane = ReflectionCaptureNearPlane;
+            desc.maxViewDistance = job.maxViewDistance;
+            desc.finiteFarPlane = job.finiteFarPlane;
             desc.renderSize = IntVec2(size, size);
             desc.bufferSize = IntVec2(size, size);
             desc.outputSize = IntVec2(size, size);

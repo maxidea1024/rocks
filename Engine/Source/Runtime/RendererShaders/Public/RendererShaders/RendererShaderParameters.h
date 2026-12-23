@@ -2176,16 +2176,17 @@ struct alignas(16) SkyAtmosphereLutParameters {
 // SkyLightPass.<멤버>, 한 타입에 root 상수 테이블은 하나라 네 CS가 같은 테이블을 쓴다).
 ROCKS_SHADER_PARAMETERS(Name = "SkyLightPass", RootConstants)
 struct alignas(16) SkyLightPassConstants {
-    // capture: (cube 크기, capture 노출, 안개 있음 1·0, 대기 있음 1·0)다.
+    // capture: (cube 크기, capture 노출, 안개 있음 1·0, 대기 있음 1·0)다. 반사 capture face
+    // 옮기기는 z가 깊이 이동(ReflectionCaptureFaceInputs::depthOffset — 53.9절)이다.
     shader::ShaderFloat4 capture;
     // capture: 아래 반구 색(rgb — 노출 전)과 덮는 비율(a — 음수면 덮지 않는다)이다.
     shader::ShaderFloat4 lowerHemisphere;
     // 축소·필터·SH: (쓰는 mip, cube mip 수, 쓰는 mip 크기, 원본 view의 기준 mip —
     // TextureViewBaseMip)다. SH는 x가 읽는 mip이다. 반사 capture 배열 복사는 z가 mip 크기다.
     shader::ShaderUint4 mip;
-    // 반사 capture face 옮기기(30.3절 RS7b2): (face, capture view near(cm), sky light 있음 1·0, sky
-    // 문턱 거리(cm))다. 실시간 capture 구름 합성 PS(44.5f절 VC6d1)는 (face, 구름 텍스처 있음 1·0,
-    // 0, 0)이다.
+    // 반사 capture face 옮기기(30.3절 RS7b2): (face, 깊이 계수 depthScale(cm), sky light 있음 1·0,
+    // sky 문턱 거리(cm))다. 실시간 capture 구름 합성 PS(44.5f절 VC6d1)는 (face, 구름 텍스처 있음
+    // 1·0, 0, 0)이다.
     shader::ShaderFloat4 reflection;
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).

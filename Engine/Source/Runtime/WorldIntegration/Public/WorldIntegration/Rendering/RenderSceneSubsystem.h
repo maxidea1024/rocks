@@ -185,6 +185,16 @@ public:
     void RemoveLight(SlotHandle light) noexcept override;
     void MarkLightTransformDirty(SlotHandle light) noexcept override;
     void MarkLightValuesDirty(SlotHandle light) noexcept override;
+    void RefreshReflectionCapture(SlotHandle capture, bool immediate,
+                                  bool smoothBlend) noexcept override;
+
+    // 장면의 반사 capture를 모두 다시 찍게 한다(Renderer 53.9절 — UE Build Reflection Captures).
+    // 메시나 조명을 바꾼 뒤 에디터 명령이 부른다. 인자는 ReflectionCaptureComponent::
+    // RefreshCapture와 같다.
+    //
+    // 사용 예(에디터 명령):
+    //   scene->RefreshReflectionCaptures();
+    void RefreshReflectionCaptures(bool immediate = false, bool smoothBlend = false) noexcept;
 
     // --- 지형(RenderTerrainScene — 지형 component가 부른다, Renderer 45.2.1절 TNR1) ---
     // 머티리얼은 에셋만 받는다(렌더 머티리얼 캐시 키 — 하위 객체·동적 instance는 TNR1c). 머티리얼이
@@ -359,6 +369,19 @@ private:
         bool reported = false;
     };
 
+    // 반사 capture 다시 찍기 요청이다.
+    struct CaptureRefresh {
+        bool requested = false;
+        bool immediate = false;
+        bool smoothBlend = false;
+
+        void Merge(const CaptureRefresh& other) noexcept {
+            requested = requested || other.requested;
+            immediate = immediate || other.immediate;
+            smoothBlend = smoothBlend || other.smoothBlend;
+        }
+    };
+
     // 광원 하나다(역할은 송신 때 정한다).
     struct Light {
         bool live = false;
@@ -375,6 +398,9 @@ private:
         bool transformInFlight = false;
         bool valuesDirty = false;
         bool valuesInFlight = false;
+        // 반사 capture 다시 찍기 요청과 이번 packet에 실은 것이다(Renderer 53.9절).
+        CaptureRefresh refresh;
+        CaptureRefresh refreshInFlight;
         // 컴포넌트를 읽지 못함을 알렸다(한 번).
         bool readReported = false;
         // 텍스처 자리(LightTextureSlot 순)와 Prepare가 이번 값을 읽었는지다.
@@ -404,6 +430,8 @@ private:
     void ResolveLights() noexcept;
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 렌더러가 받은 capture의 다시 찍기 요청을 싣는다(Renderer 53.9절).
+    Result<void> BuildCaptureRefreshes(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 지역 안개 볼륨 추가·교체·제거다(Renderer 40.5e절 LFV1 — capture와 같은 규칙, 텍스처 없음).
     Result<void> BuildLocalFogVolumeChanges(FrameArena& arena,
                                             render::SceneChangeList& out) noexcept;

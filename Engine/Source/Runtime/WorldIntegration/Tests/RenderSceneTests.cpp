@@ -1293,8 +1293,8 @@ TEST(WorldIntegration_RenderSceneLightDescDetailsAndReattach) {
 
 // 반사 capture(Renderer 30.3절 RS7b1): Sphere·Box는 광원 목록이 아니라 capture 목록으로 UE
 // FReflectionCaptureProxy 값(위치·offset·영향 반경·밝기, Box는 이동 없는 변환의 역·scale·전환
-// 거리)을 보내고, 움직이면 값 교체(받아들여지지 않으면 다음 packet에 다시), 빼면 제거다. Plane은
-// 보내지 않는다(RS-T18).
+// 거리)과 실행 중 capture 값을 보내고, 움직이거나 값이 바뀌면 값 교체(받아들여지지 않으면 다음
+// packet에 다시), 빼면 제거다. 다시 찍기 요청은 따로 간다(53.9절). Plane은 보내지 않는다.
 TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -1308,6 +1308,12 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
                    value.SetCaptureOffset(Vec3d(0.0, 0.0, 50.0)).IsOk() &&
                    value.SetBrightness(2.0f).IsOk();
         }));
+    // 렌더러가 아직 모르는 capture의 다시 찍기 요청은 버린다(들어가면 어차피 찍는다).
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            value.RefreshCapture();
+            return true;
+        }));
     REQUIRE(rig.world->With<BoxReflectionCaptureComponent>(
         box, [](BoxReflectionCaptureComponent& value) noexcept {
             return value.SetRelativeScale(Vec3d(300.0, 100.0, 50.0)).IsOk() &&
@@ -1318,6 +1324,7 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     const render::SceneChangeList& added = frame.packets[0].changes;
     CHECK(added.lightAdds.IsEmpty());
     REQUIRE(added.reflectionCaptureAdds.Size() == 2);
+    CHECK(added.reflectionCaptureRefreshes.IsEmpty());
     const render::RenderReflectionCaptureDesc* sphereDesc = nullptr;
     const render::RenderReflectionCaptureDesc* boxDesc = nullptr;
     for (const render::RenderReflectionCaptureAdd& entry : added.reflectionCaptureAdds) {
@@ -1357,6 +1364,47 @@ TEST(WorldIntegration_RenderSceneReflectionCaptures) {
     rig.connection->Commit(false);
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    rig.connection->Commit(true);
+
+    // 값 setter도 값 교체다. 항목을 지우고 다시 넣으면 반사가 잠깐 사라진다.
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            return value.SetBrightness(3.0f).IsOk();
+        }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureAdds.IsEmpty() &&
+          frame.packets[0].changes.reflectionCaptureRemoves.IsEmpty() &&
+          frame.packets[0].changes.reflectionCaptureRefreshes.IsEmpty());
+    REQUIRE(frame.packets[0].changes.reflectionCaptureUpdates.Size() == 1);
+    CHECK(Near(frame.packets[0].changes.reflectionCaptureUpdates[0].desc.brightness, 3.0));
+    rig.connection->Commit(true);
+
+    // 다시 찍기 요청은 한 번 가고, 거부되면 다음 packet에 다시 간다. 그 사이의 요청은 합친다.
+    REQUIRE(rig.world->With<SphereReflectionCaptureComponent>(
+        sphere, [](SphereReflectionCaptureComponent& value) noexcept {
+            value.RefreshCapture(false, true);
+            return true;
+        }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureRefreshes.Size() == 1);
+    CHECK(frame.packets[0].changes.reflectionCaptureRefreshes[0].smoothBlend &&
+          !frame.packets[0].changes.reflectionCaptureRefreshes[0].immediate);
+    CHECK(frame.packets[0].changes.reflectionCaptureUpdates.IsEmpty());
+    rig.connection->Commit(false);
+    rig.scene->RefreshReflectionCaptures(true);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.reflectionCaptureRefreshes.Size() == 2);
+    uint32 smooth = 0;
+    for (const render::RenderReflectionCaptureRefresh& refresh :
+         frame.packets[0].changes.reflectionCaptureRefreshes) {
+        CHECK(refresh.immediate);
+        smooth += refresh.smoothBlend ? 1u : 0u;
+    }
+
+    CHECK(smooth == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.reflectionCaptureRefreshes.IsEmpty());
     rig.connection->Commit(true);
 
     // 빼면 capture 제거다(광원 제거 목록이 아니다).

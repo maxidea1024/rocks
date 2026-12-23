@@ -245,12 +245,14 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
                                    ForwardLightNoHeterogeneousVolumeShadow, 0.0f, 0.0f};
 }
 
-void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 slot,
-                               const Vec3d& cameraLocation, shader::ShaderFloat4* out) noexcept {
+void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc,
+                               const ReflectionCaptureSlotUse& use, const Vec3d& cameraLocation,
+                               shader::ShaderFloat4* out) noexcept {
     const Vec3d position = desc.position - cameraLocation;
     out[0] = Float4(position.x, position.y, position.z, desc.influenceRadius);
-    out[1] = Float4(desc.brightness, static_cast<double>(slot),
-                    static_cast<double>(static_cast<uint32>(desc.shape)), 1.0);
+    out[1] =
+        Float4(desc.brightness, static_cast<double>(use.slot),
+               static_cast<double>(static_cast<uint32>(desc.shape)), static_cast<double>(use.fade));
     for (int row = 0; row < 3; ++row) {
         const Vector4<double> values = desc.worldToBox.Row(row);
         out[2 + row] = Float4(values.x, values.y, values.z, 0.0);
@@ -258,21 +260,29 @@ void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc, uint32 s
 
     out[5] =
         Float4(desc.boxScales.x, desc.boxScales.y, desc.boxScales.z, desc.boxTransitionDistance);
-    out[6] = Float4(desc.captureOffset.x, desc.captureOffset.y, desc.captureOffset.z, 0.0);
+    // 비율은 1보다 작아 옛 slot과 겹치지 않는다(slot 341까지 소수 14 bit가 남는다).
+    const double blend =
+        use.blendSlot == ReflectionCaptureNoSlot
+            ? 0.0
+            : static_cast<double>(use.blendSlot) + 1.0 +
+                  math::Clamp(static_cast<double>(use.blend), 0.0, ReflectionCaptureMaxPackedBlend);
+    out[6] = Float4(desc.captureOffset.x, desc.captureOffset.y, desc.captureOffset.z, blend);
 }
 
 Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,
                                 const RenderLightTable& table, const LightGridSettings& settings,
                                 uint32 texelBufferElements, ViewLightGrid& out) noexcept {
     return BuildViewLightGrid(view, lights, table, Span<const RenderReflectionCaptureDesc>(),
-                              Span<const uint32>(), settings, texelBufferElements, out);
+                              Span<const ReflectionCaptureSlotUse>(), settings, texelBufferElements,
+                              out);
 }
 
 Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,
                                 const RenderLightTable& table,
                                 Span<const RenderReflectionCaptureDesc> captures,
-                                Span<const uint32> captureSlots, const LightGridSettings& settings,
-                                uint32 texelBufferElements, ViewLightGrid& out) noexcept {
+                                Span<const ReflectionCaptureSlotUse> captureSlots,
+                                const LightGridSettings& settings, uint32 texelBufferElements,
+                                ViewLightGrid& out) noexcept {
     out.forwardLightData.Clear();
     out.localCulling.Clear();
     out.localLights.Clear();

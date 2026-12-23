@@ -1,6 +1,6 @@
 # 53. 후속 묶음 설계(FU1–FU12)
 
-상태: 렌더러 개정 655(2026-12-23 — FU1–FU8 구현. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 656(2026-12-23 — FU1–FU9 구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -16,13 +16,13 @@
 | FU6 | RS-T13 | 대기 불투명 그림자, 화소별 투과율, 직교 보정, 재질의 대기 노드 값 공급, 인스턴스 fade 노드의 기본값. holdout은 46.6절에서 끝났다 |
 | FU7 | RS-T23·T24 | decal의 SceneTexture 공급, OpenGL 계열 깊이 사본, 굴절 누적 대조 |
 | FU8 | RS-T15·T16·T17(TSR 제외) | 나머지 upscale 필터, SMAA, responsive AA, 색 있는 AA 대조 |
-| FU9 | RS-T18 | plane reflection capture, 실행 중 capture 갱신과 fade-in |
+| FU9 | RS-T18 | 실행 중 반사 capture 갱신, fade-in, 부드러운 교체. plane reflection capture는 두지 않는다 |
 | FU10 | RS-T12 | 거친 굴절(rough refraction)과 coverage 합성 |
 | FU11 | RS7e | 구운 조명 소비(라이트맵·볼륨 라이트맵 — Ignis 계약) |
 | FU12 | RS-T7·T20·T25·T26 | 남은 GPU 시험 |
 
 - **이미 끝난 항목.** RS-T14는 51.4.1절(PP1a), RS-T21은 30.3절(RenderBase 개정 78)에서 끝났다. RS-T3은 문서에 정의가 남아 있지 않아 비운다.
-- **최적화 단계로 보내는 항목.** RS-T8(공간 색인 컬링), RS-T9의 directional VS 깊이, RS-T11의 그림자 GPU culling·multi-draw·인스턴스 query, RS-T22(pass 단위 GPU 시간)다. 결과 화면을 바꾸지 않는다.
+- **최적화 단계로 보내는 항목.** RS-T8(공간 색인 컬링), RS-T9의 directional VS 깊이, RS-T11의 그림자 GPU culling·multi-draw·인스턴스 query, RS-T22(pass 단위 GPU 시간), 반사 capture의 face 나눠 찍기와 활성 capture 수 제한(53.9절)이다. 결과 화면을 바꾸지 않는다.
 - **TSR**은 그 뒤 TS1–TS5다.
 
 ## 53.1 FU1 — 렌더 설정의 호스트 연결
@@ -387,3 +387,54 @@
 - **UE와 다른 점(FUD16).** UE의 Lanczos는 첫 가중만 다른 다섯의 절반 배율이라 좌우가 다르고, 출력 화소가 입력 texel 중심에 오면 0으로 나눈다. Rocks는 여섯 가중에 같은 식을 쓴다.
 
 **시험.** 단위: 넓이 테이블의 byte 합과 표본, 필터 가중(합 1, 손 계산), 설정의 CVar 전달과 범위 거부, 출력 사각형 검사, responsive bit를 쓰는 조건. 화면: 마무리 프레임 시험에 색 있는 가장자리 장면을 더해 여섯 필터, 선명화, FXAA, SMAA(품질 넷, 색·휘도)를 CPU 참조와 대조한다. TAA 시험은 bit가 켜진 영역의 비율이 CPU 참조와 같은지 본다. 장면 RA는 두 렌더 경로에서 반투명 판 넷(DOF 앞·뒤 × 켬·끔)을 그려, TAA view의 stencil bit가 켠 판이 보이는 화소에만 있고 AA가 없는 view에는 없는지 본다.
+
+## 53.9 FU9 — 실행 중 반사 capture 갱신(개정 656)
+
+**지금.** 반사 capture는 장면에 들어오거나 값이 바뀔 때만 찍는다(30.3절). 다시 찍으라고 요청할 수 없고, 나중에 찍힌 capture와 다시 찍은 capture가 한 프레임 만에 바뀐다. 컴포넌트의 실행 중 capture 값(`runtimeCapture`, `runtimeSkylightScale`, `maxViewDistance`, `finiteFarPlane`)은 렌더러에 가지 않는다.
+
+**다시 찍는 조건.** 찍는 위치, 소스(장면 또는 지정 cube), 지정 cube와 각도, 실행 중 capture 값이 바뀌면 다시 찍는다. 밝기, 영향 반경, 상자 크기만 바뀌면 셰이딩 값만 바꾼다. 컴포넌트의 값 setter는 항목을 지우고 다시 만들지 않고 값 교체를 보낸다.
+
+**다시 찍기 요청.** 게임은 `ReflectionCaptureComponent::RefreshCapture(immediate, smoothBlend)`를 부른다. 장면 전체는 `RenderSceneSubsystem::RefreshReflectionCaptures()`다(에디터 명령용 — UE `Build Reflection Captures`). 요청은 장면 변경 목록의 `reflectionCaptureRefreshes`로 간다.
+
+- `immediate`는 프레임 예산과 상관없이 다음 준비된 프레임에 찍고 fade-in을 하지 않는다.
+- `smoothBlend`는 옛 내용에서 새 내용으로 `render.reflection_capture.smooth_blend_time`(기본 0.5초, 0이면 바로 바꿈) 동안 섞는다.
+
+**찍는 순서.** 첫 적재분은 지금처럼 한 프레임에 모두 찍는다. 그 뒤 대기는 immediate, 다시 찍기 요청, 첫 view에 가까운 것, 먼저 바뀐 것 순이다. 프레임마다 `render.reflection_capture.captures_per_frame`개를 찍고 immediate는 이 수에 넣지 않는다.
+
+**계속 찍기.** `render.reflection_capture.runtime_mode`가 0이면 대기가 없는 프레임에 `runtimeCapture`를 켠 capture를 가장 오래된 것부터 다시 찍는다. 1(기본)이면 바뀌거나 요청할 때만 찍는다. 실시간 갱신이 꺼진 view만 있는 프레임(`ViewDesc::realtimeUpdate`)에는 계속 찍지 않는다.
+
+**fade-in.** 첫 적재가 끝난 뒤 처음 셰이딩에 드는 capture는 `render.reflection_capture.fade_in_time`(기본 0.5초, 0이면 바로) 동안 0에서 1로 올라온다. 합성의 거리 알파에 곱하므로 모자란 몫은 아래 capture나 sky light가 채운다.
+
+**부드러운 교체.** 새 내용은 새 slot에 찍고 옛 slot은 섞기가 끝날 때 놓는다. 셰이더는 두 slot을 읽어 선형으로 섞는다. 빈 slot이 한도 안에 없으면 그 자리에 바로 찍는다. 섞는 중인 capture에 다시 온 부드러운 요청은 섞기가 끝날 때까지 기다린다. 새 내용을 찍다가 준비 안 된 메시를 건너뛰었으면 옛 slot으로 되돌리고 다음 프레임에 다시 찍는다.
+
+- 시간은 packet의 첫 실시간 view의 `realDeltaTime`(초)을 더한다. 게임 시간 배율과 멈춤의 영향을 받지 않는다. 실시간 view가 없으면 진행 중인 fade와 섞기를 바로 끝낸다. 갱신하지 않는 화면에 중간 상태가 남지 않는다.
+
+| 셰이딩 데이터 칸(30.3절) | 전 | 뒤 |
+|---|---|---|
+| 1.w | 1 | fade [0, 1] |
+| 6.w | 0 | 0 = 섞지 않음, 아니면 (옛 slot + 1) + 새 내용 비율 [0, 1) |
+
+**실행 중 capture 값.** `runtimeCapture`를 켠 capture에만 쓴다(UE의 구운 capture에는 없는 값이다).
+
+- `runtimeSkylightScale`(기본 0.1)은 capture view의 sky light 색에 곱한다. 실내에 하늘빛이 새는 양이다.
+- `maxViewDistance`가 0보다 크면 capture view의 frustum에 그 거리의 먼 평면을 더한다. 넘은 물체를 고르지 않는다.
+- `finiteFarPlane`까지 켜면 투영의 먼 평면도 그 거리다. 걸친 물체의 먼 화소가 잘리고 그 자리는 하늘로 남는다.
+
+| CVar | 기본 | UE |
+|---|---|---|
+| `render.reflection_capture.runtime_mode` | 1 | `r.ReflectionCapture.Runtime.Mode`(0 계속, 1 한 번) |
+| `render.reflection_capture.fade_in_time` | 0.5 | `r.ReflectionCapture.Runtime.FadeInTime` |
+| `render.reflection_capture.smooth_blend_time` | 0.5 | `r.ReflectionCapture.Runtime.SmoothBlendTime` |
+
+- **plane 모양은 두지 않는다(FUD17).** UE 5.8의 plane reflection capture는 셰이더에 식이 없다. 상자 갈래로 떨어지고 상자 크기가 0이라 올바른 반사가 나오지 않으며, 실행 중 capture 대상에서도 빠진다. Rocks는 컴포넌트를 데이터로만 받고 Warning으로 box나 sphere capture를 쓰라고 알린다. 거울 반사는 장면 capture(CR15)의 PlanarReflection이 맡는다.
+- **UE와 다른 점(FUD18).** UE의 `RefreshCapture`는 `bRuntimeCapture`인 것만 다시 찍는다. Rocks는 구운 capture가 없고 모두 실행 중에 찍으므로 모두 다시 찍는다.
+- **UE와 다른 점(FUD19).** UE의 계속 찍기는 언제나 가까운 것을 먼저 골라 먼 것이 갱신되지 않을 수 있다. Rocks는 가장 오래된 것부터 돈다.
+- **UE와 다른 점(FUD20).** UE는 섞기용 slot 수를 `SmoothBlendSlots`로 미리 잡고 옛 내용을 복사한다. Rocks는 새 slot에 찍으므로 복사도 미리 잡는 slot도 없다.
+- **UE와 다른 점(FUD21).** UE 5.8의 실행 중 capture는 재질 하나(`PostProcessMaterial`)를 cube에 입힐 수 있다. Rocks 컴포넌트에는 이 속성이 없고, 쓰는 곳이 생기면 더한다.
+- face를 여러 프레임에 나눠 찍는 것과 활성 capture 수 제한은 최적화 단계에서 한다.
+
+**시험.** 단위: 요청 순서와 예산, fade와 섞기의 시간 진행, slot 수명(섞기·제거·한도·되돌리기), 계속 찍기의 순환, 셰이딩만 바뀌는 값, 먼 평면(유한·무한 투영의 frustum과 깊이 복원), 셰이딩 데이터 칸, CPU 합성의 fade와 섞기, 설정 전달, 컴포넌트에서 변경 목록까지. 화면: 장면 RC(벽이 카메라 뒤의 발광판을 capture로만 비춘다)를 Forward+와 Deferred로 그린다.
+
+- 섞기 0.25와 fade 0.5 프레임의 색은 양 끝 프레임의 색을 그 비율로 섞은 색과 같다(합성은 둘에 선형이다).
+- 유한한 먼 평면이 자른 발광판의 반사는 그 거리에서 끝나는 발광판의 반사와 같다.
+- sky light 배율 2가 더한 색은 배율 1이 더한 색의 두 배다.

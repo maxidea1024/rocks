@@ -70,6 +70,8 @@ struct RendererSystemSettings {
     VoxelConeTracingSettings voxelConeTracing;
     // 장면 적재 뒤에 더한 반사 capture를 프레임마다 찍는 수다(0이면 전부).
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
+    // render.reflection_capture.runtime_mode·fade_in_time·smooth_blend_time이다(53.9절).
+    ReflectionCaptureUpdateSettings reflectionCaptureUpdate;
     // UE r.SSR.Quality·r.SSR.Temporal·r.Mobile.ScreenSpaceReflections.Intensity다.
     uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
     bool screenSpaceReflectionTemporal = false;

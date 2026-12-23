@@ -1243,6 +1243,22 @@ void RenderSceneSubsystem::MarkLightValuesDirty(SlotHandle handle) noexcept {
     }
 }
 
+void RenderSceneSubsystem::RefreshReflectionCapture(SlotHandle handle, bool immediate,
+                                                    bool smoothBlend) noexcept {
+    // 역할은 송신 때 정하므로 여기서는 기록만 한다. capture가 아니면 싣지 않는다.
+    if (Light* light = FindLight(handle); light != nullptr) {
+        light->refresh.Merge(CaptureRefresh{true, immediate, smoothBlend});
+    }
+}
+
+void RenderSceneSubsystem::RefreshReflectionCaptures(bool immediate, bool smoothBlend) noexcept {
+    for (Light& light : lights_) {
+        if (light.live && light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture)) {
+            light.refresh.Merge(CaptureRefresh{true, immediate, smoothBlend});
+        }
+    }
+}
+
 Result<render::RenderLightId> RenderSceneSubsystem::AllocateLightId() noexcept {
     uint32 index = 0;
     if (!freeLightIds_.IsEmpty()) {
@@ -1310,11 +1326,11 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
-    // 지금 받지 않는 것은 plane 반사 capture뿐이다(rect light는 Renderer 32.14절 RS9e2b).
+    // 받지 않는 것은 plane 반사 capture뿐이다(Renderer 53.9절 FUD17).
     if (read.planeReflectionCapture && !planeCaptureReported_) {
         planeCaptureReported_ = true;
-        Log::Warning(LogRenderScene, "Plane reflection captures are not rendered yet (RS-T18); "
-                                     "they are ignored by the render scene");
+        Log::Warning(LogRenderScene, "Plane reflection captures are not rendered; use a box or "
+                                     "sphere reflection capture instead");
     }
 }
 
@@ -1712,8 +1728,10 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
         primary.hasInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
+            // 새 capture는 어차피 찍는다 — 밀린 요청은 버린다.
             adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, desc};
             light.addInFlight = true;
+            light.refresh = CaptureRefresh{};
         } else {
             updates.Value()[update++] = render::RenderReflectionCaptureUpdate{id, desc};
             light.valuesInFlight = light.valuesDirty;
@@ -1730,6 +1748,40 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
     out.reflectionCaptureUpdates =
         Span<const render::RenderReflectionCaptureUpdate>(updates.Value().Data(), update);
     out.reflectionCaptureRemoves = removes.Value();
+    return BuildCaptureRefreshes(arena, out);
+}
+
+Result<void> RenderSceneSubsystem::BuildCaptureRefreshes(FrameArena& arena,
+                                                         render::SceneChangeList& out) noexcept {
+    const auto sends = [](const Light& light) noexcept {
+        return light.live && light.addSent && light.refresh.requested &&
+               light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
+    };
+    usize count = 0;
+    for (const Light& light : lights_) {
+        count += sends(light) ? 1u : 0u;
+    }
+
+    auto refreshes = arena.TryNewArray<render::RenderReflectionCaptureRefresh>(count);
+    if (!refreshes) {
+        return Result<void>::Failure(refreshes.Error());
+    }
+
+    usize written = 0;
+    for (Light& light : lights_) {
+        if (!sends(light)) {
+            continue;
+        }
+
+        refreshes.Value()[written++] = render::RenderReflectionCaptureRefresh{
+            render::RenderReflectionCaptureId{light.id.slot}, light.refresh.immediate,
+            light.refresh.smoothBlend};
+        light.refreshInFlight = light.refresh;
+        light.refresh = CaptureRefresh{};
+    }
+
+    out.reflectionCaptureRefreshes =
+        Span<const render::RenderReflectionCaptureRefresh>(refreshes.Value().Data(), written);
     return Result<void>::Success();
 }
 
@@ -2184,7 +2236,10 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         if (!accepted) {
             light.valuesDirty = light.valuesDirty || light.valuesInFlight;
             light.transformDirty = light.transformDirty || light.transformInFlight;
+            light.refresh.Merge(light.refreshInFlight);
         }
+
+        light.refreshInFlight = CaptureRefresh{};
 
         light.addInFlight = false;
         light.valuesInFlight = false;

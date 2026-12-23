@@ -73,6 +73,10 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.translucencyLightingVolume.dim == desc.translucencyLightingVolume.dim);
     CHECK(system.debugPrint.maxCharacters == desc.debugPrint.maxCharacters);
     CHECK(system.reflectionCapturesPerFrame == desc.reflectionCapturesPerFrame);
+    CHECK(system.reflectionCaptureUpdate.continuous == desc.reflectionCaptureUpdate.continuous);
+    CHECK(system.reflectionCaptureUpdate.fadeInTime == desc.reflectionCaptureUpdate.fadeInTime);
+    CHECK(system.reflectionCaptureUpdate.smoothBlendTime ==
+          desc.reflectionCaptureUpdate.smoothBlendTime);
     CHECK(system.skyLightTimeSlice.enabled == gpuDesc.skyLightTimeSlice.enabled);
     CHECK(system.skyLightTimeSlice.facesPerFrame == gpuDesc.skyLightTimeSlice.facesPerFrame);
     CHECK(system.voxelConeTracing.levels == gpuDesc.voxelConeTracing.levels);
@@ -131,6 +135,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.ssr.forward_intensity", "0"));
     REQUIRE(Assign(context, "render.reflection_capture.captures_per_frame", "0"));
     REQUIRE(Assign(context, "render.reflection_capture.resolution", "256"));
+    REQUIRE(Assign(context, "render.reflection_capture.runtime_mode", "0"));
+    REQUIRE(Assign(context, "render.reflection_capture.fade_in_time", "2"));
+    REQUIRE(Assign(context, "render.reflection_capture.smooth_blend_time", "0"));
     REQUIRE(Assign(context, "render.ies_atlas.resolution", "512"));
     REQUIRE(Assign(context, "render.ies_atlas.max_profile_count", "4"));
     REQUIRE(Assign(context, "render.rect_light_atlas.max_resolution", "1024"));
@@ -153,6 +160,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.screenSpaceReflectionQuality == 1 && system.screenSpaceReflectionTemporal);
     CHECK(system.forwardScreenSpaceReflectionIntensity == 0.0f);
     CHECK(system.reflectionCapturesPerFrame == 0);
+    CHECK(system.reflectionCaptureUpdate.continuous);
+    CHECK(system.reflectionCaptureUpdate.fadeInTime == 2.0f);
+    CHECK(system.reflectionCaptureUpdate.smoothBlendTime == 0.0f);
     CHECK(system.lightAtlases.profileResolution == 512 && system.lightAtlases.maxProfiles == 4);
     CHECK(system.lightAtlases.rectLightMaxResolution == 1024);
     CHECK(system.lightDistance.minScreenRadius == 0.5f);

@@ -2043,6 +2043,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.captureSkyLightConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.translucencyVolumeMarkViewConstants) {
         block->Release(device);
     }
@@ -2682,7 +2686,7 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
     inputs.scratch = scratch;
     inputs.face = view.captureFace;
     inputs.size = frame.resolution;
-    inputs.nearPlane = static_cast<float>(view.view.nearPlane);
+    SetReflectionCaptureDepth(view.view.viewToClip, inputs);
     inputs.skyLightPresent = frame.skyLightPresent;
     inputs.skyDistanceThreshold = static_cast<float>(frame.skyDistanceThreshold);
     if (auto added = AddReflectionCaptureFacePass(graph, cache, *shaders_, skyLight_, inputs);
@@ -2766,7 +2770,7 @@ Result<void> RendererGpu::AddSkyLightCaptureFace(
     inputs.scratch = sky.sceneCapture;
     inputs.face = view.captureFace;
     inputs.size = frame.resolution;
-    inputs.nearPlane = static_cast<float>(view.view.nearPlane);
+    SetReflectionCaptureDepth(view.view.viewToClip, inputs);
     // α 1(거리 fade 없음)·아래 반구 덮기다(UE CopySceneColorToCubeFaceColorPS의 sky light 몫).
     inputs.skyLightPresent = false;
     inputs.lowerHemisphere = SkyLowerHemisphere(frame.desc);
@@ -3419,6 +3423,50 @@ Result<ConstantBlock*> RendererGpu::SkyLightConstantBlock(SceneBuffers& scene) n
     }
 
     return Result<ConstantBlock*>::Success(scene.skyLightConstants.Get());
+}
+
+Result<ConstantBlock*>
+RendererGpu::ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& scene,
+                                       const RenderViewResult& view,
+                                       const SkyLightGraphResources& sky) noexcept {
+    if (!view.reflectionCapture || view.skyLightCapture) {
+        return Result<ConstantBlock*>::Success(sky.constants);
+    }
+
+    const Vec3 scale = renderer_->ReflectionCaptures().jobs[view.captureJob].skyLightScale;
+    if (scale == Vec3(1.0f, 1.0f, 1.0f)) {
+        return Result<ConstantBlock*>::Success(sky.constants);
+    }
+
+    while (scene.captureSkyLightConstants.Size() <= view.captureJob) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::SkyLightConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.captureSkyLightConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    ConstantBlock* block = scene.captureSkyLightConstants[view.captureJob].Get();
+    if (view.captureFace != 0) {
+        return Result<ConstantBlock*>::Success(block);
+    }
+
+    // 색만 곱한다. w(sky light 있음)는 그대로다(UE SceneRendering.cpp:2101 — SkylightScale).
+    SkyLightConstants constants = sky.values;
+    constants.skyLightColor.x *= scale.x;
+    constants.skyLightColor.y *= scale.y;
+    constants.skyLightColor.z *= scale.z;
+    if (auto set = block->SetStruct(constants); !set) {
+        return Result<ConstantBlock*>::Failure(set.Error());
+    }
+
+    if (auto committed = block->Commit(device); !committed) {
+        return Result<ConstantBlock*>::Failure(committed.Error());
+    }
+
+    return Result<ConstantBlock*>::Success(block);
 }
 
 Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept {
@@ -5564,6 +5612,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         }
     }
 
+    out.values = constants;
     if (auto set = buffers.skyLightConstants->SetStruct(constants); !set) {
         return set;
     }
@@ -8576,10 +8625,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        auto skyLightBlock = ViewSkyLightConstantBlock(device, buffers, view, sky);
+        if (!skyLightBlock) {
+            return Result<void>::Failure(skyLightBlock.Error());
+        }
+
         SharedConstantBindings bindings(*slots_);
         if (!bindings.Bind("View", viewBlock.Value()) ||
             !bindings.Bind("Scene", buffers.sceneConstants.Get()) ||
-            !bindings.Bind("SkyLight", sky.constants)) {
+            !bindings.Bind("SkyLight", skyLightBlock.Value())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

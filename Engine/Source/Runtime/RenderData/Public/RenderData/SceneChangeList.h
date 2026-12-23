@@ -195,11 +195,12 @@ struct SceneChangeList {
     Span<const RenderLightAdd> lightAdds;
     Span<const RenderLightUpdate> lightUpdates;
     Span<const RenderLightTransform> lightTransforms;
-    // 반사 capture(Docs/Design/Renderer 30.3절 RS7b — 광원 다음에 제거 → 추가 → 값 교체 순으로
-    // 적용)다.
+    // 반사 capture(Docs/Design/Renderer 30.3절 RS7b — 광원 다음에 제거 → 추가 → 값 교체 → 다시
+    // 찍기 요청(53.9절) 순으로 적용)다.
     Span<const RenderReflectionCaptureId> reflectionCaptureRemoves;
     Span<const RenderReflectionCaptureAdd> reflectionCaptureAdds;
     Span<const RenderReflectionCaptureUpdate> reflectionCaptureUpdates;
+    Span<const RenderReflectionCaptureRefresh> reflectionCaptureRefreshes;
     // decal(Docs/Design/Renderer 30.5절 RS7d — 반사 capture 다음에 제거 → 추가 → 값 교체 순으로
     // 적용)이다.
     Span<const RenderDecalId> decalRemoves;
@@ -271,7 +272,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
         !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
         !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
         !changes.localFogVolumeUpdates.IsEmpty() || !changes.heterogeneousVolumeRemoves.IsEmpty() ||

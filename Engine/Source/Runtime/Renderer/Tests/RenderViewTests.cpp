@@ -178,6 +178,38 @@ TEST(RenderView_PerspectiveFollowsUeConventions) {
     CHECK(identity.Equals(Mat4d::Identity(), 1e-9));
 }
 
+// 먼 거리(Renderer 53.9절 FU9): maxViewDistance는 frustum에 먼 평면을 더하고 투영은 그대로다.
+// finiteFarPlane이면 투영의 먼 평면도 그 거리라 NDC z가 0이 되고 깊이 복원이 따라간다.
+TEST(RenderView_MaxViewDistanceAndFiniteFarPlane) {
+    constexpr double Far = 2000.0;
+    ViewDesc desc = PerspectiveView();
+    desc.maxViewDistance = Far;
+    const RenderView culled = render::MakeRenderView(desc).Value();
+    CHECK(culled.frustum.planeCount == render::PerspectiveFrustumPlanes + 1);
+    CHECK(Near(ToNdc(culled, Vec3d(Far, 0.0, 0.0)).z, desc.nearPlane / Far));
+
+    desc.finiteFarPlane = true;
+    const RenderView finite = render::MakeRenderView(desc).Value();
+    CHECK(finite.frustum.planeCount == render::PerspectiveFrustumPlanes + 1);
+    CHECK(Near(ToNdc(finite, Vec3d(desc.nearPlane, 0.0, 0.0)).z, 1.0));
+    CHECK(Near(ToNdc(finite, Vec3d(Far, 0.0, 0.0)).z, 0.0));
+    CHECK(ToNdc(finite, Vec3d(Far * 1.01, 0.0, 0.0)).z < 0.0);
+    const double middleDepth = ToNdc(finite, Vec3d(500.0, 0.0, 0.0)).z;
+    const Vec4 restore = render::ComputeInvDeviceZToWorldZTransform(finite.viewToClip);
+    const double middle =
+        middleDepth * restore.x + restore.y + 1.0 / (middleDepth * restore.z - restore.w);
+    CHECK(math::Abs(middle - 500.0) < 0.05);
+
+    // near보다 멀지 않은 거리는 유한한 투영이 되지 않는다.
+    desc.maxViewDistance = desc.nearPlane;
+    const RenderView tooNear = render::MakeRenderView(desc).Value();
+    CHECK(Near(ToNdc(tooNear, Vec3d(500.0, 0.0, 0.0)).z, desc.nearPlane / 500.0));
+    desc.maxViewDistance = -1.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.maxViewDistance = NumericLimits<double>::Max() * 2.0;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+}
+
 // 시험 2: 직교 view — 폭 1000, 정사각 100×100이면 view x 500이 NDC 1, far 평면이 있다(평면 여섯),
 // FOV는 0· tan 1이다.
 TEST(RenderView_OrthographicFollowsUeConventions) {

@@ -4,6 +4,7 @@
 #include "MaterialSceneAmbientOcclusion.h"
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecalSupply.h"
+#include "MaterialSceneCaptureRefresh.h"
 #include "MaterialSceneResponsive.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
@@ -2067,7 +2068,7 @@ struct SceneRun {
     // 장면 E sky light 프레임의 반사 capture 둘(30.3절 RS7b3 — 셰이딩 순서 desc·slot)과 cube array
     // 전체 mip readback(mip마다 cube × 6면), cube 수·크기다.
     render::RenderReflectionCaptureDesc sceneECaptures[2];
-    uint32 sceneECaptureSlots[2] = {};
+    render::ReflectionCaptureSlotUse sceneECaptureSlots[2];
     uint32 sceneECaptureCount = 0;
     Array<uint8> sceneECaptureArray;
     uint32 sceneECaptureCubes = 0;
@@ -2932,8 +2933,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             render::RenderDecalId{SlotHandle{captureDecalAdds[index].id.slot.index, 2}};
     }
 
-    const render::RenderReflectionCaptureUpdate captureDecalUpdate{sceneECaptureAdds[0].id,
-                                                                   sceneECaptureAdds[0].desc};
+    const render::RenderReflectionCaptureRefresh captureDecalRefresh{sceneECaptureAdds[0].id, true,
+                                                                     false};
 
     for (uint64 frame = FirstFrame; frame <= captureDecalFrame; ++frame) {
         uint32 aoIndex = AmbientOcclusionFrameCount;
@@ -3020,8 +3021,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 packetE.changes.decalAdds = captureDecalAdds;
             }
 
-            packetE.changes.reflectionCaptureUpdates =
-                Span<const render::RenderReflectionCaptureUpdate>(&captureDecalUpdate, 1);
+            packetE.changes.reflectionCaptureRefreshes =
+                Span<const render::RenderReflectionCaptureRefresh>(&captureDecalRefresh, 1);
         } else if (frame == ambientOcclusionDecalFrame) {
             packetE.changes.decalAdds =
                 Span<const render::RenderDecalAdd>(&ambientOcclusionDecalAdd, 1);
@@ -12379,6 +12380,184 @@ void RunDecalSupplyScene(graphics::Device& device, Allocator& allocator,
     close();
     if (complete) {
         CheckDecalSupplyScene(frames[0], frames[1], distortion, &Check);
+    }
+}
+
+// 장면 RC(실행 중 반사 capture 갱신 — 53.9절 FU9, MaterialSceneCaptureRefresh.h)를 그리고 대조한다.
+constexpr render::RenderSceneId CaptureRefreshSceneId{63, 1, 0};
+
+// 이 프레임의 변경을 packet에 싣는다. 모든 storage는 packet보다 오래 산다.
+struct CaptureRefreshChanges {
+    render::RenderReflectionCaptureId id;
+    render::RenderReflectionCaptureAdd add;
+    render::RenderReflectionCaptureUpdate update;
+    render::RenderReflectionCaptureRefresh refresh;
+    render::RenderInstanceTransform emitter;
+
+    void Fill(CaptureRefreshFrame frame, render::SceneChangeList& out) noexcept {
+        const render::RenderReflectionCaptureDesc desc = CaptureRefreshCapture(frame);
+        const CaptureRefreshObject object = CaptureRefreshObject::Emitter;
+        emitter.id = render::RenderInstanceId{SlotHandle{static_cast<uint32>(object), 1}};
+        emitter.localToWorld = CaptureRefreshTransform(object, frame);
+        emitter.actorWorldPosition = emitter.localToWorld.GetTranslation();
+        emitter.teleport = true;
+        if (frame == CaptureRefreshFrame::BlendStarted ||
+            frame == CaptureRefreshFrame::CutEmitter) {
+            out.transforms = Span<const render::RenderInstanceTransform>(&emitter, 1);
+        }
+
+        if (frame == CaptureRefreshFrame::Loaded || frame == CaptureRefreshFrame::FadeStarted) {
+            // 지운 번호를 다시 쓰므로 generation을 올린다.
+            id = render::RenderReflectionCaptureId{SlotHandle{0, id.slot.generation + 1}};
+            add = render::RenderReflectionCaptureAdd{id, desc};
+            out.reflectionCaptureAdds = Span<const render::RenderReflectionCaptureAdd>(&add, 1);
+        } else if (frame == CaptureRefreshFrame::BlendStarted) {
+            refresh = render::RenderReflectionCaptureRefresh{id, false, true};
+            out.reflectionCaptureRefreshes =
+                Span<const render::RenderReflectionCaptureRefresh>(&refresh, 1);
+        } else if (frame == CaptureRefreshFrame::Removed) {
+            out.reflectionCaptureRemoves = Span<const render::RenderReflectionCaptureId>(&id, 1);
+        } else if (frame >= CaptureRefreshFrame::FarPlane) {
+            update = render::RenderReflectionCaptureUpdate{id, desc};
+            out.reflectionCaptureUpdates =
+                Span<const render::RenderReflectionCaptureUpdate>(&update, 1);
+        }
+    }
+};
+
+void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, render::RenderPath path,
+                            Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.reflectionCaptureUpdate.fadeInTime = CaptureRefreshSeconds;
+    desc.reflectionCaptureUpdate.smoothBlendTime = CaptureRefreshSeconds;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RC renderer opens with its material context");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId instanceMaterials[CaptureRefreshObjectCount] = {
+        MaterialIdOf(TestMaterial::LitConstant), MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::LitConstant)};
+    render::RenderInstanceAdd instances[CaptureRefreshObjectCount];
+    for (uint32 index = 0; index < CaptureRefreshObjectCount; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = CaptureRefreshTransform(
+            static_cast<CaptureRefreshObject>(index), CaptureRefreshFrame::Loaded);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    Array<Array<uint8>> images(allocator);
+    CaptureRefreshChanges changes;
+    bool complete = opened;
+    for (uint32 step = 0; complete && step < CaptureRefreshFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const CaptureRefreshFrame kind = static_cast<CaptureRefreshFrame>(step);
+        const render::ViewDesc view = MakeCaptureRefreshView(path, kind);
+        render::RendererFramePacket packet;
+        packet.scene = CaptureRefreshSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (kind == CaptureRefreshFrame::Loaded) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, CaptureRefreshObjectCount);
+        } else if (kind == CaptureRefreshFrame::SkyWarm) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = SceneESkyLight();
+        }
+
+        changes.Fill(kind, packet.changes);
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, CaptureRefreshSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, CaptureRefreshSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene RC applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene RC graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RC frame");
+        if (ok) {
+            const usize bytes = static_cast<usize>(CaptureRefreshSceneSize.x) *
+                                static_cast<usize>(CaptureRefreshSceneSize.y) * 8;
+            Array<uint8> pixels(allocator);
+            ok = ReadExported(device, handles, exported, bytes, pixels) &&
+                 images.TryPushBack(Move(pixels)).IsOk();
+            Check(ok, "scene RC scene color reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    if (complete) {
+        printf("    scene RC %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
+        CheckCaptureRefreshScene(images, &Check);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
     }
 }
 
@@ -26357,6 +26536,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        *resources.ProjectShaders(),
                                        cooked.Host().SharedConstantSlots(), content, cube,
                                        responsivePath, removals);
+                }
+
+                // 장면 RC(실행 중 반사 capture 갱신 — 53.9절 FU9): 같은 두 렌더 경로다.
+                for (const render::RenderPath refreshPath : skyPaths) {
+                    RunCaptureRefreshScene(device, allocator, handles, *resources.Shaders(),
+                                           *resources.ProjectShaders(),
+                                           cooked.Host().SharedConstantSlots(), content, cube,
+                                           refreshPath, removals);
                 }
 
                 // 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3): 같은 두 렌더 경로다.

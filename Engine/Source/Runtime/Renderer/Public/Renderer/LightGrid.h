@@ -8,6 +8,7 @@
 #include <Core/Containers/Span.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <Renderer/ReflectionCaptureSlot.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -216,21 +217,24 @@ ROCKS_RENDERER_API Result<void> BuildViewLightGrid(const RenderView& view, const
                                                    uint32 texelBufferElements,
                                                    ViewLightGrid& out) noexcept;
 
-// 반사 capture를 함께 담는다(30.3절 RS7b3): captures·slots는 셰이딩 순서(정렬 — 먼저가 위, 같은
-// 길이)다. capture 데이터(7 float4 — PackReflectionCaptureData)를 local 광원 데이터 뒤에 붙이고,
-// 판정 구를 local 판정 뒤에 붙이며, capture가 있으면 머리를 두 벌로 하고 grid 먼 평면에 capture
-// 거리(UE FurthestReflectionCaptureDistance)를 넣는다. 장치 typed buffer 한도를 넘는 capture는
-// 뒤에서 뺀다.
+// 반사 capture를 함께 담는다(30.3절 RS7b3): captures·captureSlots(slot과 fade — 53.9절)는 셰이딩
+// 순서(정렬 — 먼저가 위, 같은 길이)다. capture 데이터(7 float4 — PackReflectionCaptureData)를 local
+// 광원 데이터 뒤에 붙이고, 판정 구를 local 판정 뒤에 붙이며, capture가 있으면 머리를 두 벌로 하고
+// grid 먼 평면에 capture 거리(UE FurthestReflectionCaptureDistance)를 넣는다. 장치 typed buffer
+// 한도를 넘는 capture는 뒤에서 뺀다.
 ROCKS_RENDERER_API Result<void>
 BuildViewLightGrid(const RenderView& view, const ViewLights& lights, const RenderLightTable& table,
                    Span<const RenderReflectionCaptureDesc> captures,
-                   Span<const uint32> captureSlots, const LightGridSettings& settings,
-                   uint32 texelBufferElements, ViewLightGrid& out) noexcept;
+                   Span<const ReflectionCaptureSlotUse> captureSlots,
+                   const LightGridSettings& settings, uint32 texelBufferElements,
+                   ViewLightGrid& out) noexcept;
 
-// capture 셰이딩 데이터 7 float4다(30.3절): (카메라 상대 위치, 반경), (밝기, slot, shape, fade 1),
-// worldToBox 세 행(xyz, 0), (boxScales, 전환 거리), (captureOffset, 0).
+// capture 셰이딩 데이터 7 float4다(30.3절): (카메라 상대 위치, 반경), (밝기, slot, shape, fade),
+// worldToBox 세 행(xyz, 0), (boxScales, 전환 거리), (captureOffset, 섞기). 섞기는 0 = 없음, 아니면
+// (옛 slot + 1) + 새 내용 비율이다(53.9절).
 ROCKS_RENDERER_API void PackReflectionCaptureData(const RenderReflectionCaptureDesc& desc,
-                                                  uint32 slot, const Vec3d& cameraLocation,
+                                                  const ReflectionCaptureSlotUse& use,
+                                                  const Vec3d& cameraLocation,
                                                   shader::ShaderFloat4* out) noexcept;
 
 // GPU 셀 bounds 투영 계수다(24.4절 — 축마다 view = ndc·(z·a + b) + (z·c + d), 행 벡터 viewToClip

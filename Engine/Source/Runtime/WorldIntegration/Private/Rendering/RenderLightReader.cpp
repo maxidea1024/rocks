@@ -165,6 +165,14 @@ void FillReflectionCapture(const ReflectionCaptureComponent& capture,
         // 0 scale이다 — 반경 0으로 보내 렌더러가 거부하게 한다(계약 위반 Error 로그).
         desc.influenceRadius = 0.0;
     }
+
+    // 실행 중 capture 값(Renderer 53.9절)이다. 음수 배율·거리는 UE UIMin 0에 맞춰 0으로 본다.
+    const LinearColor& skyScale = capture.RuntimeSkylightScale();
+    desc.runtimeCapture = capture.UsesRuntimeCapture();
+    desc.runtimeSkyLightScale =
+        Vec3(math::Max(skyScale.r, 0.0f), math::Max(skyScale.g, 0.0f), math::Max(skyScale.b, 0.0f));
+    desc.maxViewDistance = static_cast<double>(math::Max(capture.MaxViewDistance(), 0.0f));
+    desc.finiteFarPlane = capture.HasFiniteFarPlane();
 }
 
 } // namespace
@@ -422,7 +430,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
     }
 
     // 반사 capture(Renderer 30.3절 RS7b — UE FReflectionCaptureProxy,
-    // ReflectionCaptureComponent.cpp: 1403–1470). Plane은 별도 평면 식이 필요해 RS-T18이다.
+    // ReflectionCaptureComponent.cpp: 1403–1470). Plane은 받지 않는다(53.9절 FUD17).
     if (TryRead<PlaneReflectionCaptureComponent>(world, component,
                                                  [&](PlaneReflectionCaptureComponent&) noexcept {
                                                      read.role = RenderLightRole::Unsupported;

@@ -138,10 +138,10 @@ ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                   const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;
 
-// 실시간 capture 구름 합성 PS 하나를 넣는다(44.5f절 VC6d1): capture cube face mip 0에 rgb = out.rgb +
-// dst × out.a(UE ApplyLowerHemisphereColorPS — 알파는 쓰지 않는다). 구름도 아래 반구도 없으면 넣지
-// 않는다(UE :976). 실패: bindings null·capture null·face 6 이상·크기 범위 밖 InvalidArgument(Log
-// Error), 그래프·파이프라인 오류.
+// 실시간 capture 구름 합성 PS 하나를 넣는다(44.5f절 VC6d1): capture cube face mip 0에 rgb = out.rgb
+// + dst × out.a(UE ApplyLowerHemisphereColorPS — 알파는 쓰지 않는다). 구름도 아래 반구도 없으면
+// 넣지 않는다(UE :976). 실패: bindings null·capture null·face 6 이상·크기 범위 밖
+// InvalidArgument(Log Error), 그래프·파이프라인 오류.
 //
 // 사용 예(face마다 — 구름 추적 결과를 합성):
 //   render::SkyCloudComposeInputs compose;
@@ -232,13 +232,20 @@ struct ReflectionCaptureFaceInputs {
     GraphTexture scratch{};
     uint32 face = 0;
     uint32 size = 0;
-    float nearPlane = 0.0f;
+    // device z → view z 계수다(z = depthScale ÷ (device + depthOffset)). 무한 원평면은 (near,
+    // 0)이고 먼 평면을 준 view(53.9절)는 투영 행렬 값이다 — SetReflectionCaptureDepth가 채운다.
+    float depthScale = 0.0f;
+    float depthOffset = 0.0f;
     bool skyLightPresent = false;
     float skyDistanceThreshold = 0.0f;
     // 아래 반구 색(rgb)과 덮는 비율(w — 음수면 덮지 않음)이다. 장면 capture sky(30.3절 RS7b5c2 —
     // UE CopySceneColorToCubeFaceColorPS의 sky light 몫)만 쓰고, 반사 capture는 −1이다.
     Vec4 lowerHemisphere{0.0f, 0.0f, 0.0f, -1.0f};
 };
+
+// face view의 투영(행 벡터 viewToClip)에서 깊이 계수를 채운다.
+ROCKS_RENDERER_API void SetReflectionCaptureDepth(const Mat4d& viewToClip,
+                                                  ReflectionCaptureFaceInputs& inputs) noexcept;
 
 // 1층 검은 cube array(1×1, mip 하나, 0으로 올림 — capture가 없을 때 셰이딩 자리, 30.3절 RS7b3)를
 // 만든다.

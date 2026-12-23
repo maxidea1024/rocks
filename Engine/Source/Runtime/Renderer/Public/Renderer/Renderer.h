@@ -158,6 +158,11 @@ struct ReflectionCaptureFrameJob {
     uint32 slot = 0;
     // capture 시점(world cm — position + captureOffset)이다.
     Vec3d capturePosition;
+    // face view의 sky light 색 배율과 먼 거리(ViewDesc::maxViewDistance·finiteFarPlane)다. 실행 중
+    // capture만 1·0이 아니다(53.9절).
+    Vec3 skyLightScale{1.0f, 1.0f, 1.0f};
+    double maxViewDistance = 0.0;
+    bool finiteFarPlane = false;
     // 첫 face view 번호다(지정 cube capture는 face view가 없다).
     uint32 firstView = 0;
     // 지정 cube capture면 원본 cube·그 GPU mip 수·Z축 회전(도)이다(30.3절 RS7b5c — RendererGpu가
@@ -181,11 +186,11 @@ struct ReflectionCaptureFrame {
         : shadingDescs(allocator), shadingSlots(allocator), jobs(allocator) {
     }
 
-    // 셰이딩 순서(정렬 — 먼저가 위) capture 값과 cube array slot이다(찍힌 것만).
+    // 셰이딩 순서(정렬 — 먼저가 위) capture 값과 cube array slot·fade다(찍힌 것만).
     Array<RenderReflectionCaptureDesc> shadingDescs;
-    Array<uint32> shadingSlots;
+    Array<ReflectionCaptureSlotUse> shadingSlots;
     Array<ReflectionCaptureFrameJob> jobs;
-    // 필요한 cube 수(가장 큰 slot + 1)와 cube 크기(RendererDesc 값을 맞춘 것)다.
+    // 필요한 cube 수(섞는 옛 slot까지 가장 큰 slot + 1)와 cube 크기(RendererDesc 값을 맞춘 것)다.
     uint32 slotCount = 0;
     uint32 resolution = 0;
     // capture α(30.3절 — sky light가 있으면 문턱 거리에서 0으로)다.
@@ -222,6 +227,7 @@ struct RendererDesc {
     uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
     uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
     uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
+    ReflectionCaptureUpdateSettings reflectionCaptureUpdate{};
     // view당 단순 요소 정점 상한(39.5a절 RS13a — 넘으면 뒤 요소를 빼고 Warning 한 번)이다.
     uint32 maxSimpleElementVertices = DefaultMaxSimpleElementVertices;
     // 볼륨 안개 설정(40.5a절 VF1 — VolumetricFogSettingsFromCVars)이다.
@@ -1028,7 +1034,7 @@ private:
                                const RenderView& previous, ViewCaptureKind capture,
                                uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
-    Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
+    Result<void> PlanReflectionCaptures(RenderScene& scene, Span<const ViewDesc> views) noexcept;
     // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 테이블을 만든다(32.14.5절
     // RS9e2c).
     Result<void> BuildRectLightAtlas(const RenderScene& scene) noexcept;
@@ -1194,6 +1200,7 @@ private:
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;
+    ReflectionCaptureUpdateSettings reflectionCaptureUpdate_;
     // 하늘 메시 실시간 capture의 주기를 정한다(53.2절 FU2 — RendererGpu와 같은 값).
     SkyLightTimeSliceSettings skyLightTimeSlice_{};
     // capture 한도 넘침을 알린 직전 수(바뀔 때 Warning 한 번)다.

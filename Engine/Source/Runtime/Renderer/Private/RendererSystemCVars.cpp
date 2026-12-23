@@ -236,6 +236,26 @@ constinit CVar<int32> ReflectionCapturesPerFrameVar =
               "all of them at once.")
         .Range(0, 341);
 
+constinit CVar<int32> ReflectionCaptureRuntimeModeVar =
+    cvar::Var("render.reflection_capture.runtime_mode", 1)
+        .Help("How captures marked as runtime captures update after the first capture; 0 renders "
+              "them again all the time, oldest first, 1 only when they change or are refreshed "
+              "(UE r.ReflectionCapture.Runtime.Mode).")
+        .Range(0, 1);
+
+constinit CVar<float> ReflectionCaptureFadeInTimeVar =
+    cvar::Var("render.reflection_capture.fade_in_time", DefaultReflectionCaptureFadeInTime)
+        .Help("Seconds over which a reflection capture rendered after the scene has loaded fades "
+              "in; 0 shows it at once (UE r.ReflectionCapture.Runtime.FadeInTime).")
+        .Range(0.0f, 60.0f);
+
+constinit CVar<float> ReflectionCaptureSmoothBlendTimeVar =
+    cvar::Var("render.reflection_capture.smooth_blend_time",
+              DefaultReflectionCaptureSmoothBlendTime)
+        .Help("Seconds over which a smooth refresh blends from the old reflection to the new one; "
+              "0 switches at once (UE r.ReflectionCapture.Runtime.SmoothBlendTime).")
+        .Range(0.0f, 60.0f);
+
 constinit CVar<int32> SsrQualityVar =
     cvar::Var("render.ssr.quality", static_cast<int32>(DefaultScreenSpaceReflectionQuality))
         .Help("Highest screen space reflection quality, 0 turns it off (UE r.SSR.Quality).")
@@ -357,11 +377,13 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
         cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
         cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
-        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
-        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
-        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
-        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
-        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar);
+        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
+        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
+        cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
+        cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
+        cvars::ViewDistanceScaleVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -380,6 +402,10 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.voxelConeTracing = VoxelConeTracingSettingsFromCVars();
     settings.reflectionCapturesPerFrame =
         static_cast<uint32>(cvars::ReflectionCapturesPerFrameVar.Get());
+    settings.reflectionCaptureUpdate.continuous = cvars::ReflectionCaptureRuntimeModeVar.Get() == 0;
+    settings.reflectionCaptureUpdate.fadeInTime = cvars::ReflectionCaptureFadeInTimeVar.Get();
+    settings.reflectionCaptureUpdate.smoothBlendTime =
+        cvars::ReflectionCaptureSmoothBlendTimeVar.Get();
     settings.screenSpaceReflectionQuality = static_cast<uint32>(cvars::SsrQualityVar.Get());
     settings.screenSpaceReflectionTemporal = cvars::SsrTemporalVar.Get() != 0;
     settings.forwardScreenSpaceReflectionIntensity = cvars::SsrForwardIntensityVar.Get();

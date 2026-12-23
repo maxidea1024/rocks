@@ -1335,9 +1335,10 @@ private:
               shadowCache(allocator), voxelMaterialConstants(allocator),
               postMaterialConstants(allocator), postMaterialOverrides(allocator),
               fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1396,6 +1397,8 @@ private:
         // view 순번마다 Forward+ screen-space 반사 상수 블록이다(34.2절 RS10d — 설정이 켜진
         // Forward+ view만 채운다).
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
+        // sky light 색 배율을 준 반사 capture의 상수 블록(job마다 하나 — 53.9절)이다.
+        Array<UniquePtr<ConstantBlock>> captureSkyLightConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
         // 구름 맵 추적 상수(44.5d절 VC4·44.5e절 VC5b — view × 맵 칸(VolumetricCloudMapSlots)마다)와
@@ -1546,6 +1549,8 @@ private:
         // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 테이블, 1부터 IES)다.
         GraphTexture lightProfileAtlas;
         ConstantBlock* constants = nullptr;
+        // constants 블록의 값이다(배율을 준 capture view가 색만 바꿔 쓴다 — 53.9절).
+        SkyLightConstants values;
         // 이번 프레임에 sky face view가 채우는 장면 capture cube다(30.3절 RS7b5c2 — 그동안 cube·
         // irradiance는 검은 자원이고, 마지막 face가 필터 결과로 바꾼 뒤 null로 둔다).
         GraphTexture sceneCapture;
@@ -2561,6 +2566,11 @@ private:
 
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
+    // view가 묶을 SkyLight 블록이다: sky light 색 배율을 준 반사 capture view(53.9절)면 job의
+    // 블록을 배율을 곱한 값으로 채우고(첫 face에서 한 번), 아니면 장면 블록이다.
+    Result<ConstantBlock*> ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& scene,
+                                                     const RenderViewResult& view,
+                                                     const SkyLightGraphResources& sky) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
