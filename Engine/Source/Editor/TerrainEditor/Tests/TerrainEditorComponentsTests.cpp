@@ -172,9 +172,14 @@ TEST(TerrainEditorComponents_UndoAdd) {
 
     CHECK(setup.editor.History().UndoCount() == undoBefore + 1);
     CHECK(setup.Info().ComponentCount() == ComponentsCount + 2);
-    // 닫을 때 병합해 한 번에 만든 지형과 같다.
-    CHECK(PartsMatchesFresh(setup.editor.GetWorld(), setup.guid, ComponentsCountX + 1,
-                            ComponentsCountY));
+    {
+        // 닫을 때 병합해 한 번에 만든 지형과 같다. 견줄 지형은 기록 없이 만든다.
+        auto unrecorded = setup.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        CHECK(PartsMatchesFresh(setup.editor.GetWorld(), setup.guid, ComponentsCountX + 1,
+                                ComponentsCountY));
+    }
+
     ComponentsUndoRounds(setup);
     setup.CheckQuiet();
 }
