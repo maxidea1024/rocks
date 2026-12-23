@@ -200,6 +200,15 @@ bool LiveValuesPlace(const PlumeCompiledSystemData& data, uint32 element,
                 return true;
             }
         }
+
+        // 처리기 스크립트도 즉시 상수를 읽는다(형식 6 — 08.21.4절).
+        for (const PlumeCompiledScriptData& script : emitter.eventHandlerScripts) {
+            if (LiveValuesReads(script, element)) {
+                message.role = script.role;
+                message.emitter = emitter.id;
+                return true;
+            }
+        }
     }
 
     return false;

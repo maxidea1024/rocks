@@ -95,6 +95,22 @@ bool EventCheckHasNegativeCount(const PlumeSystemCompileEventHandler& handler) n
 
 } // namespace
 
+int32 PlumeEventSourceSlot(const PlumeSystemCompileRequest& request, usize emitterIndex,
+                           const PlumeSystemCompileEventHandler& handler) noexcept {
+    if (handler.sourceEmitterId == Guid()) {
+        return static_cast<int32>(emitterIndex);
+    }
+
+    for (usize slot = 0; slot < request.emitters.Size(); ++slot) {
+        if (request.emitters[slot].id == handler.sourceEmitterId) {
+            return request.emitters[slot].enabled ? static_cast<int32>(slot)
+                                                  : PlumeEventSourceDisabled;
+        }
+    }
+
+    return PlumeEventSourceMissing;
+}
+
 Result<void> PlumeCheckEventHandlers(const PlumeSystemCompileRequest& request, usize emitterIndex,
                                      PlumeCompiledSystem& result, bool& valid) noexcept {
     const PlumeSystemCompileEmitter& emitter = request.emitters[emitterIndex];
@@ -154,28 +170,34 @@ Result<void> PlumeCheckEventHandlers(const PlumeSystemCompileRequest& request, u
             }
         }
 
-        if (handler.sourceEmitterId == Guid()) {
-            continue;
-        }
-
-        const PlumeSystemCompileEmitter* source = nullptr;
-        for (const PlumeSystemCompileEmitter& candidate : request.emitters) {
-            if (candidate.id == handler.sourceEmitterId) {
-                source = &candidate;
-                break;
-            }
-        }
-
-        if (source == nullptr) {
+        const int32 source = PlumeEventSourceSlot(request, emitterIndex, handler);
+        if (source == PlumeEventSourceMissing) {
             valid = false;
             auto added = EventCheckAddIdMessage(result, PlumeCompileMessageCode::EmitterNotFound,
                                                 handler.sourceEmitterId, emitter.id);
             if (!added) {
                 return added;
             }
-        } else if (!source->enabled) {
+        } else if (source == PlumeEventSourceDisabled) {
             auto added = EventCheckAddIdMessage(
                 result, PlumeCompileMessageCode::EventSourceDisabled, handler.id, emitter.id);
+            if (!added) {
+                return added;
+            }
+        }
+    }
+
+    // 순서 의존 id는 시스템의 이미터여야 한다(낡은 id를 조용히 버리지 않는다 — 8.21.3절).
+    for (const Guid id : emitter.emitterDependencies) {
+        bool found = id == Guid();
+        for (usize slot = 0; !found && slot < request.emitters.Size(); ++slot) {
+            found = request.emitters[slot].id == id;
+        }
+
+        if (!found) {
+            valid = false;
+            auto added = EventCheckAddIdMessage(result, PlumeCompileMessageCode::EmitterNotFound,
+                                                id, emitter.id);
             if (!added) {
                 return added;
             }

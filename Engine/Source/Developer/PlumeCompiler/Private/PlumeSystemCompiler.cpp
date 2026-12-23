@@ -5,6 +5,7 @@
 #include "PlumeInterpolatedSpawnLink.h"
 #include "PlumeSystemBindings.h"
 #include "PlumeSystemEventChecks.h"
+#include "PlumeSystemEvents.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -54,6 +55,12 @@ constexpr StringView SystemCompileHalfExceptions[] = {
     "Engine.Emitter.InstanceSeed",
     "Particles.Lifetime",
 };
+// 시스템 모으기의 단계 수(생성·갱신)와 입자 단계 번호다(처리기는 SystemCompileFirstHandler부터 —
+// 08.21.3절).
+constexpr usize SystemCompileInstanceStages = 2;
+constexpr usize SystemCompileSpawnStage = 0;
+constexpr usize SystemCompileUpdateStage = 1;
+constexpr usize SystemCompileFirstHandler = 2;
 // 다듬기 판정 실패(컴파일러 결함) 메시지의 subject다.
 constexpr StringView SystemCompileTrimSubject = "attribute trimming";
 
@@ -92,14 +99,10 @@ bool SystemCompileLinkMessage(PlumeCompiledSystem& result, PlumeCompileMessageCo
            result.messages.TryPushBack(Move(message));
 }
 
-// link 실패 오류의 메시지다(한도 초과는 스크립트 크기, 이벤트 데이터셋은 미지원, 나머지는 결함).
+// link 실패 오류의 메시지다(한도 초과는 스크립트 크기, 나머지는 link 입력 결함).
 PlumeCompileMessageCode SystemCompileLinkFailureCode(ErrorCode error) noexcept {
-    if (error == ErrorCode::CapacityExceeded) {
-        return PlumeCompileMessageCode::ScriptTooLarge;
-    }
-
-    return error == ErrorCode::Unsupported ? PlumeCompileMessageCode::UnsupportedFeature
-                                           : PlumeCompileMessageCode::InternalError;
+    return error == ErrorCode::CapacityExceeded ? PlumeCompileMessageCode::ScriptTooLarge
+                                                : PlumeCompileMessageCode::InternalError;
 }
 
 // 단계 결과 메시지를 시스템 결과 끝에 복사한다. 입자 단계는 emitter에 그 이미터 id를 넣는다
@@ -669,10 +672,22 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
         }
     }
 
-    const PlumeIrScript* scripts[] = {&slot.particleSpawn.ir, &slot.particleUpdate.ir};
+    // 처리기 스크립트의 읽기·쓰기도 남길 속성을 정한다(08.21.3절 속성 합치기).
+    Array<const PlumeIrScript*> scripts(detail::PlumeCompilerAllocator());
+    if (!scripts.TryPushBack(&slot.particleSpawn.ir) ||
+        !scripts.TryPushBack(&slot.particleUpdate.ir)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
+        if (!scripts.TryPushBack(&handler.ir)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     bool grew = true;
     while (grew) {
-        if (auto marked = MarkPlumeIrAttributeDependencies(scripts, layout, flags.View());
+        if (auto marked = MarkPlumeIrAttributeDependencies(scripts.View(), layout, flags.View());
             !marked) {
             return Result<bool>::Failure(marked.Error());
         }
@@ -695,24 +710,25 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
     return Result<bool>::Success(trimmed);
 }
 
-// 두 단계(생성·갱신)를 지금까지 모은 attributes로 컴파일해 쓴 속성을 더하고, 더 늘지 않을 때까지
-// 되풀이한 뒤 이름 순으로 정렬한다(PU4e2 순서 2·3 — 메시지는 버린다). 한 번만 모으면 갱신이 읽는
-// 생성 쓰기 속성(예: Previous.Age의 원본 Age)이 없어 그 읽기가 오류 값이 되고, 그 값에 매인 다른
-// 쓰기가 빠진다(UE는 모든 스크립트의 맵 이력 쓰기를 모은다). attributes는 늘기만 하므로 끝난다.
-// missing이 있으면 입자 모으기다(갱신만 읽는 속성도 모은다 — 6.12.13절 PU4f1b). makeRequest의
-// 셋째 인자는 같은 바퀴 생성 컴파일의 사슬 쓰기 속성이다(갱신 요청 spawnWrittenAttributes —
-// 06.12.20절 PUD116 규칙 7).
+// 단계들(0 생성, 1 갱신, 입자면 2부터 처리기 — 08.21.3절)을 지금까지 모은 attributes로 컴파일해
+// 쓴 속성을 더하고, 더 늘지 않을 때까지 되풀이한 뒤 이름 순으로 정렬한다(PU4e2 순서 2·3 —
+// 메시지는 버린다). 한 번만 모으면 갱신이 읽는 생성 쓰기 속성(예: Previous.Age의 원본 Age)이 없어
+// 그 읽기가 오류 값이 되고, 그 값에 매인 다른 쓰기가 빠진다(UE는 모든 스크립트의 맵 이력 쓰기를
+// 모은다). attributes는 늘기만 하므로 끝난다. missing이 있으면 입자 모으기다(갱신·처리기만 읽는
+// 속성도 모은다 — 6.12.13절 PU4f1b). makeRequest의 셋째 인자는 같은 바퀴 생성 컴파일의 사슬 쓰기
+// 속성이다(갱신·처리기 요청 spawnWrittenAttributes — 06.12.20절 PUD116 규칙 7).
 template <typename MakeRequest>
-Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest,
+Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest, usize stages,
                                  Array<PlumeScriptAttribute>& attributes,
                                  Array<PlumeMissingAttribute>* missing,
                                  PlumeCompiledSystem& result) noexcept {
     Array<Name> chained(detail::PlumeCompilerAllocator());
     while (true) {
         const usize before = attributes.Size();
-        for (const bool spawn : {true, false}) {
+        for (usize stage = 0; stage < stages; ++stage) {
+            const bool spawn = stage == 0;
             auto gathered =
-                CompilePlumeScript(makeRequest(spawn, attributes.View(), chained.View()));
+                CompilePlumeScript(makeRequest(stage, attributes.View(), chained.View()));
             if (!gathered) {
                 return Result<void>::Failure(gathered.Error());
             }
@@ -798,9 +814,9 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     };
     if (auto gathered = SystemCompileGather(
             names,
-            [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
-                Span<const Name>) noexcept { return systemRequest(spawn, attributes, false); },
-            instance, nullptr, result);
+            [&](usize stage, Span<const PlumeScriptAttribute> attributes,
+                Span<const Name>) noexcept { return systemRequest(stage == 0, attributes, false); },
+            SystemCompileInstanceStages, instance, nullptr, result);
         !gathered) {
         return Out::Failure(gathered.Error());
     }
@@ -838,18 +854,35 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
         // 갱신만 읽는 속성의 기본값이다(모으기가 채우고 입자 생성 커밋이 쓴다 — 6.12.13절 PU4f1b).
         Array<PlumeMissingAttribute> missing(allocator);
-        // 갱신 요청은 생성 컴파일의 사슬 쓰기 속성을 받는다(06.12.20절 PUD116 규칙 7).
-        const auto particleRequest = [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
+        // 단계 번호는 0 생성, 1 갱신, 2부터 처리기(요청 차례 — 08.21.3절)다. 갱신·처리기 요청은
+        // 생성 컴파일의 사슬 쓰기 속성을 받는다(06.12.20절 PUD116 규칙 7).
+        const usize stages = SystemCompileFirstHandler + emitter.eventHandlers.Size();
+        const auto particleRequest = [&](usize stageIndex,
+                                         Span<const PlumeScriptAttribute> attributes,
                                          Span<const PlumeScriptAttribute> discarded,
                                          Span<const Name> spawnWritten, bool optimize) noexcept {
+            const bool spawn = stageIndex == SystemCompileSpawnStage;
+            const PlumeSystemCompileEventHandler* handler =
+                stageIndex >= SystemCompileFirstHandler
+                    ? &emitter.eventHandlers[stageIndex - SystemCompileFirstHandler]
+                    : nullptr;
+            const Guid output = handler != nullptr ? handler->output
+                                : spawn            ? emitter.particleSpawnOutput
+                                                   : emitter.particleUpdateOutput;
+            const PlumeScriptRole role = handler != nullptr ? PlumeScriptRole::ParticleEvent
+                                         : spawn            ? PlumeScriptRole::ParticleSpawn
+                                                            : PlumeScriptRole::ParticleUpdate;
             PlumeScriptCompileRequest stage = SystemCompileParticleRequest(
-                request, emitter,
-                spawn ? emitter.particleSpawnOutput : emitter.particleUpdateOutput,
-                spawn ? PlumeScriptRole::ParticleSpawn : PlumeScriptRole::ParticleUpdate,
-                attributes, discarded, optimize);
+                request, emitter, output, role, attributes, discarded, optimize);
             stage.missingDefaults = missing.View();
             if (!spawn) {
                 stage.spawnWrittenAttributes = spawnWritten;
+            }
+
+            if (handler != nullptr) {
+                stage.eventSpawn = handler->mode == PlumeScriptExecutionMode::SpawnedParticles;
+                stage.updateInitialValues = handler->updateInitialValues;
+                stage.eventName = handler->sourceEventName;
             }
 
             return stage;
@@ -873,44 +906,63 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
         if (auto gathered = SystemCompileGather(
                 names,
-                [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
+                [&](usize stageIndex, Span<const PlumeScriptAttribute> attributes,
                     Span<const Name> spawnWritten) noexcept {
-                    PlumeScriptCompileRequest stage = particleRequest(
-                        spawn, attributes, Span<const PlumeScriptAttribute>(), spawnWritten, false);
+                    PlumeScriptCompileRequest stage =
+                        particleRequest(stageIndex, attributes, Span<const PlumeScriptAttribute>(),
+                                        spawnWritten, false);
                     stage.deferMissingAttributes = true;
                     return stage;
                 },
-                particles, &missing, result);
+                stages, particles, &missing, result);
             !gathered) {
             return Out::Failure(gathered.Error());
         }
 
         PlumeCompiledEmitter& slot = result.emitters[index];
+        slot.eventHandlerScripts.Clear();
+        if (!slot.eventHandlerScripts.TryResize(emitter.eventHandlers.Size())) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
         const auto compileParticles =
             [&](Span<const PlumeScriptAttribute> discarded) noexcept -> Result<void> {
-            for (const bool spawn : {true, false}) {
-                // 생성이 먼저라 갱신은 생성 결과의 사슬 쓰기 속성을 받는다.
+            for (usize stageIndex = 0; stageIndex < stages; ++stageIndex) {
+                // 생성이 먼저라 갱신·처리기는 생성 결과의 사슬 쓰기 속성을 받는다.
                 auto compiled = CompilePlumeScript(particleRequest(
-                    spawn, particles.View(), discarded,
+                    stageIndex, particles.View(), discarded,
                     slot.particleSpawn.attributesChainWritten.View(), request.optimize));
                 if (!compiled) {
                     return Result<void>::Failure(compiled.Error());
                 }
 
-                (spawn ? slot.particleSpawn : slot.particleUpdate) = Move(compiled.Value());
+                PlumeCompiledScript& target =
+                    stageIndex == SystemCompileSpawnStage ? slot.particleSpawn
+                    : stageIndex == SystemCompileUpdateStage
+                        ? slot.particleUpdate
+                        : slot.eventHandlerScripts[stageIndex - SystemCompileFirstHandler];
+                target = Move(compiled.Value());
             }
 
             return Result<void>::Success();
+        };
+        // 입자 단계가 모두 성공했는가(다듬기·압축은 그때만 — 오류가 있으면 그대로).
+        const auto particlesSucceeded = [&]() noexcept {
+            bool succeeded = slot.particleSpawn.succeeded && slot.particleUpdate.succeeded;
+            for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
+                succeeded = succeeded && handler.succeeded;
+            }
+
+            return succeeded;
         };
         if (auto compiled = compileParticles(Span<const PlumeScriptAttribute>()); !compiled) {
             return Out::Failure(compiled.Error());
         }
 
-        // 다듬기(두 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
+        // 다듬기(입자 생성·갱신·처리기 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
         bool recompile = false;
         Array<PlumeScriptAttribute> discarded(allocator);
-        if (request.trimAttributes && slot.particleSpawn.succeeded &&
-            slot.particleUpdate.succeeded) {
+        if (request.trimAttributes && particlesSucceeded()) {
             Array<PlumeScriptAttribute> kept(allocator);
             auto trimmed =
                 SystemCompileTrim(names, emitter, slot, particles.View(), kept, discarded);
@@ -938,9 +990,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             }
         }
 
-        // 압축(다듬은 뒤, 두 스크립트가 모두 성공했을 때만).
-        if (request.compressAttributes && slot.particleSpawn.succeeded &&
-            slot.particleUpdate.succeeded) {
+        // 압축(다듬은 뒤, 입자 생성·갱신·처리기 스크립트가 모두 성공했을 때만).
+        if (request.compressAttributes && particlesSucceeded()) {
             auto compressed = SystemCompileCompress(names, particles);
             if (!compressed) {
                 return Out::Failure(compressed.Error());
@@ -959,11 +1010,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         // 컴파일한다. Spawn 문맥 생성이 slot 입자 생성(과 그 메시지)을 대신하고, Update 문맥
         // 갱신의 메시지는 버린다(None 갱신과 성공 여부가 다르면 link 자리 결함).
         if (emitter.interpolatedSpawn != PlumeInterpolatedSpawnMode::NoInterpolation) {
-            PlumeScriptCompileRequest spawnStage = particleRequest(
-                true, particles.View(), discarded.View(), Span<const Name>(), request.optimize);
+            PlumeScriptCompileRequest spawnStage =
+                particleRequest(SystemCompileSpawnStage, particles.View(), discarded.View(),
+                                Span<const Name>(), request.optimize);
             spawnStage.spawnLink = PlumeSpawnLink::Spawn;
             PlumeScriptCompileRequest updateStage =
-                particleRequest(false, particles.View(), discarded.View(),
+                particleRequest(SystemCompileUpdateStage, particles.View(), discarded.View(),
                                 slot.particleSpawn.attributesChainWritten.View(), request.optimize);
             updateStage.spawnLink = PlumeSpawnLink::Update;
             auto linkSpawn = CompilePlumeScript(spawnStage);
@@ -982,6 +1034,14 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 return Out::Failure(ErrorCode::OutOfMemory);
             }
 
+            // 생성·갱신이 같은 이벤트를 쓰면 link 전에 막는다(08.21.3절 — Error라 결과가 실패해
+            // 아래 link 차례가 돌지 않는다).
+            if (auto checked = detail::PlumeCheckLinkEventWrites(
+                    names, linkSpawn.Value(), linkUpdate.Value(), emitter.id, result);
+                !checked) {
+                return Out::Failure(checked.Error());
+            }
+
             slot.particleSpawn = Move(linkSpawn.Value());
             linkUpdates[index] = Move(linkUpdate.Value());
         }
@@ -989,6 +1049,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         if (!SystemCompileCopyMessages(slot.particleSpawn, result, emitter.id) ||
             !SystemCompileCopyMessages(slot.particleUpdate, result, emitter.id)) {
             return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const PlumeCompiledScript& handler : slot.eventHandlerScripts) {
+            if (!SystemCompileCopyMessages(handler, result, emitter.id)) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         slot.particleLayout.SetRequiresPersistentIds(emitter.persistentIds);
@@ -1040,6 +1106,42 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 }
             }
         }
+    }
+
+    // 이벤트 합치기(08.21.3절): 입자 단계가 성공한 이미터의 생성기(보간 생성은 link 결과 번호 —
+    // link하지 못했으면 건너뛴다), 처리기 원천·layout, 이미터 실행 순서.
+    Array<uint8> composed(allocator);
+    if (!composed.TryResize(request.emitters.Size())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < request.emitters.Size(); ++index) {
+        composed[index] = 0;
+        const PlumeSystemCompileEmitter& emitter = request.emitters[index];
+        const PlumeCompiledEmitter& slot = result.emitters[index];
+        const bool linked =
+            emitter.interpolatedSpawn == PlumeInterpolatedSpawnMode::NoInterpolation ||
+            slot.particleSpawn.role == PlumeScriptRole::ParticleSpawnInterpolated;
+        if (!emitter.enabled || !slot.particleSpawn.succeeded || !slot.particleUpdate.succeeded ||
+            !linked) {
+            continue;
+        }
+
+        if (auto generators = detail::PlumeComposeEventGenerators(names, index, result);
+            !generators) {
+            return Out::Failure(generators.Error());
+        }
+
+        composed[index] = 1;
+    }
+
+    if (auto handlers = detail::PlumeComposeEventHandlers(request, composed.View(), result);
+        !handlers) {
+        return Out::Failure(handlers.Error());
+    }
+
+    if (auto ordered = detail::PlumeComputeEmitterOrder(request, result); !ordered) {
+        return Out::Failure(ordered.Error());
     }
 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).

@@ -201,3 +201,4 @@
 - [24.89 PU5f 시간·결정성 구현 리뷰](24-Revisions/24.89-Pu5fImplementationReview.ko.md)
 - [24.90 PU5g 이벤트 설계 리뷰](24-Revisions/24.90-Pu5gDesignReview.ko.md)
 - [24.91 PU5g1 이벤트 처리기 요청 구현 리뷰](24-Revisions/24.91-Pu5g1ImplementationReview.ko.md)
+- [24.92 PU5g2 이벤트 번역·합성 구현 리뷰](24-Revisions/24.92-Pu5g2ImplementationReview.ko.md)

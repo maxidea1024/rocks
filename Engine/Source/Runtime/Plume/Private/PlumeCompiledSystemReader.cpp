@@ -13,6 +13,7 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeVm/PlumeVmProgram.h>
 
 namespace rocks {
 
@@ -25,8 +26,17 @@ constexpr usize CompiledReadBytecodeAlignment = 8;
 constexpr uint32 CompiledReadEnabledFlag = 1u << 0;
 constexpr uint32 CompiledReadPersistentIdsFlag = 1u << 1;
 constexpr uint32 CompiledReadKnownFlags = CompiledReadEnabledFlag | CompiledReadPersistentIdsFlag;
-// 활성 이미터의 스크립트 수다(입자 생성·갱신).
+// 활성 이미터의 기본 스크립트 수다(입자 생성·갱신 — 처리기 스크립트가 그 뒤에 온다).
 constexpr uint32 CompiledReadEmitterScripts = 2;
+// 처리기 표지 bit다(08.21.4절).
+constexpr uint32 CompiledReadRandomSpawnFlag = 1u << 0;
+constexpr uint32 CompiledReadUpdateInitialFlag = 1u << 1;
+constexpr uint32 CompiledReadKnownHandlerFlags =
+    CompiledReadRandomSpawnFlag | CompiledReadUpdateInitialFlag;
+// 처리기 mode 상한이다(EveryParticle·SpawnedParticles — SingleParticle은 컴파일이 막는다).
+constexpr uint32 CompiledReadHandlerModes = 2;
+// 이벤트 데이터셋 번호의 시작이다(0은 입자 데이터셋).
+constexpr int32 CompiledReadFirstEventDataSet = 1;
 // 근원 없음 번호다.
 constexpr int32 CompiledReadNone = -1;
 // 이름 표 첫 마디다: 엔진 상수 표 이름은 Engine.·Emitter.(이미터가 주는 값)로 시작한다.
@@ -39,7 +49,8 @@ constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
 // 구역 이름이다(로그 원인 칸).
 constexpr const char* CompiledReadSectionNames[PlumeCompiledSectionCount] = {
     "SystemScripts", "EmitterScripts", "ParticleLayouts",  "SystemLayout", "ParameterLayouts",
-    "PortBindings",  "LiveConstants",  "RendererBindings", "Stats"};
+    "PortBindings",  "LiveConstants",  "RendererBindings", "Stats",        "EventGenerators",
+    "EventHandlers", "EmitterOrder"};
 
 Result<void> CompiledReadCorrupt(PlumeCompiledSection section, const char* cause) noexcept {
     Log::Error(LogPlume, "Compiled Plume system data is corrupt in {Section}: {Cause}",
@@ -330,7 +341,8 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
         return Result<bool>::Success(cursor.Fail("a disabled emitter has the persistent id flag"));
     }
 
-    if (scripts != (emitter.enabled ? CompiledReadEmitterScripts : 0)) {
+    // 활성 이미터는 입자 생성·갱신 다음 처리기 스크립트다(처리기 수는 EventHandlers가 맞춘다).
+    if (emitter.enabled ? scripts < CompiledReadEmitterScripts : scripts != 0) {
         return Result<bool>::Success(
             cursor.Fail("the emitter script count does not match its enabled flag"));
     }
@@ -346,6 +358,18 @@ Result<bool> CompiledReadEmitter(CompiledReadCursor& cursor, PlumeCompiledSystem
             CompiledReadScript(cursor, PlumeScriptRole::ParticleUpdate, emitter.particleUpdate);
         if (!update || !update.Value()) {
             return update;
+        }
+
+        for (uint32 index = CompiledReadEmitterScripts; index < scripts; ++index) {
+            PlumeCompiledScriptData handler;
+            auto read = CompiledReadScript(cursor, PlumeScriptRole::ParticleEvent, handler);
+            if (!read || !read.Value()) {
+                return read;
+            }
+
+            if (!emitter.eventHandlerScripts.TryPushBack(Move(handler))) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
         }
     }
 
@@ -531,7 +555,7 @@ Result<bool> CompiledReadLiveConstants(CompiledReadCursor& cursor,
     return Result<bool>::Success(true);
 }
 
-// 스크립트 순서다(시스템 생성·갱신, 활성 이미터 slot 순서로 입자 생성·갱신).
+// 스크립트 순서다(시스템 생성·갱신, 활성 이미터 slot 순서로 입자 생성·갱신·처리기 스크립트).
 Result<void> CompiledReadScriptOrder(PlumeCompiledSystemData& data,
                                      Array<PlumeCompiledScriptData*>& scripts) noexcept {
     if (!scripts.TryPushBack(&data.systemSpawn) || !scripts.TryPushBack(&data.systemUpdate)) {
@@ -543,9 +567,264 @@ Result<void> CompiledReadScriptOrder(PlumeCompiledSystemData& data,
                                 !scripts.TryPushBack(&emitter.particleUpdate))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
+        for (PlumeCompiledScriptData& handler : emitter.eventHandlerScripts) {
+            if (!scripts.TryPushBack(&handler)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
     }
 
     return Result<void>::Success();
+}
+
+// 한 스크립트의 생성기 데이터셋 번호(-1 뺌)가 1..n을 한 번씩 쓰는가(n = 그 스크립트를 쓰는 생성기
+// 수 — 프로그램 데이터셋 수 1 + n은 런타임 로드가 본다, 08.21.4절).
+bool CompiledReadDenseDataSets(Span<const PlumeCompiledEventGeneratorData> generators,
+                               bool spawn) noexcept {
+    bool seen[PlumeVmMaxDataSets] = {};
+    int32 count = 0;
+    for (const PlumeCompiledEventGeneratorData& generator : generators) {
+        const int32 dataSet = spawn ? generator.spawnDataSet : generator.updateDataSet;
+        if (dataSet == CompiledReadNone) {
+            continue;
+        }
+
+        if (dataSet < CompiledReadFirstEventDataSet ||
+            dataSet >= static_cast<int32>(PlumeVmMaxDataSets) || seen[dataSet]) {
+            return false;
+        }
+
+        seen[dataSet] = true;
+        ++count;
+    }
+
+    for (int32 dataSet = CompiledReadFirstEventDataSet; dataSet <= count; ++dataSet) {
+        if (!seen[dataSet]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 이미터 하나의 생성기들이다(이름 바이트 차례 — 겹침·빈 이름 없음).
+Result<bool> CompiledReadGenerators(CompiledReadCursor& cursor,
+                                    PlumeCompiledEmitterData& emitter) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!emitter.enabled && count != 0) {
+        return Result<bool>::Success(cursor.Fail("a disabled emitter has event generators"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        PlumeCompiledEventGeneratorData generator;
+        StringView name;
+        if (!cursor.Text(name)) {
+            return Result<bool>::Success(false);
+        }
+
+        const bool ordered =
+            emitter.eventGenerators.IsEmpty() ||
+            StringView::CompareBytes(emitter.eventGenerators.Last().name.View(), name) < 0;
+        if (name.IsEmpty() || !ordered) {
+            return Result<bool>::Success(
+                cursor.Fail("event generator names are empty, repeated or out of order"));
+        }
+
+        if (!generator.name.TryAppend(name)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto layout = CompiledReadLayout(cursor, generator.layout);
+        if (!layout || !layout.Value()) {
+            return layout;
+        }
+
+        if (generator.layout.VariableCount() == 0) {
+            return Result<bool>::Success(cursor.Fail("an event generator layout is empty"));
+        }
+
+        if (!cursor.I32(generator.spawnDataSet) || !cursor.I32(generator.updateDataSet)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (generator.spawnDataSet == CompiledReadNone &&
+            generator.updateDataSet == CompiledReadNone) {
+            return Result<bool>::Success(cursor.Fail("an event generator is used by no script"));
+        }
+
+        if (!emitter.eventGenerators.TryPushBack(Move(generator))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const Span<const PlumeCompiledEventGeneratorData> generators = emitter.eventGenerators.View();
+    return Result<bool>::Success(
+        (CompiledReadDenseDataSets(generators, true) &&
+         CompiledReadDenseDataSets(generators, false)) ||
+        cursor.Fail("event dataset numbers are out of range or not dense"));
+}
+
+Result<bool> CompiledReadEventGenerators(CompiledReadCursor& cursor,
+                                         PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != data.emitters.Size()) {
+        return Result<bool>::Success(cursor.Fail("the emitter count differs from EmitterScripts"));
+    }
+
+    for (PlumeCompiledEmitterData& emitter : data.emitters) {
+        auto read = CompiledReadGenerators(cursor, emitter);
+        if (!read || !read.Value()) {
+            return read;
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 처리기 하나다(원천은 생성기를 읽은 뒤라 모든 이미터의 생성기를 본다).
+Result<bool> CompiledReadHandler(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
+                                 const PlumeCompiledEmitterData& emitter,
+                                 PlumeCompiledEventHandlerData& handler) noexcept {
+    uint32 mode = 0;
+    uint32 flags = 0;
+    if (!cursor.U64(handler.id.high) || !cursor.U64(handler.id.low) || !cursor.U32(mode) ||
+        !cursor.I32(handler.spawnNumber) || !cursor.I32(handler.maxEventsPerFrame) ||
+        !cursor.I32(handler.minSpawnNumber) || !cursor.U32(flags) ||
+        !cursor.I32(handler.sourceEmitter) || !cursor.I32(handler.sourceGenerator)) {
+        return Result<bool>::Success(false);
+    }
+
+    for (const PlumeCompiledEventHandlerData& earlier : emitter.eventHandlers) {
+        if (earlier.id == handler.id) {
+            return Result<bool>::Success(cursor.Fail("an event handler id appears twice"));
+        }
+    }
+
+    if (mode >= CompiledReadHandlerModes) {
+        return Result<bool>::Success(
+            cursor.Fail("an event handler mode is unknown or SingleParticle"));
+    }
+
+    if (handler.spawnNumber < 0 || handler.maxEventsPerFrame < 0 || handler.minSpawnNumber < 0) {
+        return Result<bool>::Success(cursor.Fail("an event handler count is negative"));
+    }
+
+    if ((flags & ~CompiledReadKnownHandlerFlags) != 0) {
+        return Result<bool>::Success(cursor.Fail("event handler flags have unknown bits"));
+    }
+
+    handler.mode = static_cast<PlumeScriptExecutionMode>(mode);
+    handler.randomSpawnNumber = (flags & CompiledReadRandomSpawnFlag) != 0;
+    handler.updateInitialValues = (flags & CompiledReadUpdateInitialFlag) != 0;
+    if (handler.sourceEmitter == CompiledReadNone) {
+        return Result<bool>::Success(handler.sourceGenerator == CompiledReadNone ||
+                                     cursor.Fail("a disabled event source has a generator"));
+    }
+
+    if (handler.sourceEmitter < 0 ||
+        static_cast<usize>(handler.sourceEmitter) >= data.emitters.Size() ||
+        !data.emitters[static_cast<usize>(handler.sourceEmitter)].enabled) {
+        return Result<bool>::Success(
+            cursor.Fail("an event handler source emitter is out of range or disabled"));
+    }
+
+    const PlumeCompiledEmitterData& source =
+        data.emitters[static_cast<usize>(handler.sourceEmitter)];
+    return Result<bool>::Success(
+        (handler.sourceGenerator >= 0 &&
+         static_cast<usize>(handler.sourceGenerator) < source.eventGenerators.Size()) ||
+        cursor.Fail("an event handler source generator is out of range"));
+}
+
+Result<bool> CompiledReadEventHandlers(CompiledReadCursor& cursor,
+                                       PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (count != data.emitters.Size()) {
+        return Result<bool>::Success(cursor.Fail("the emitter count differs from EmitterScripts"));
+    }
+
+    for (PlumeCompiledEmitterData& emitter : data.emitters) {
+        uint32 handlers = 0;
+        if (!cursor.U32(handlers)) {
+            return Result<bool>::Success(false);
+        }
+
+        // 처리기와 처리기 스크립트는 차례로 짝이다(비활성 이미터는 둘 다 0).
+        if (handlers != emitter.eventHandlerScripts.Size()) {
+            return Result<bool>::Success(
+                cursor.Fail("the event handler count differs from the handler scripts"));
+        }
+
+        for (uint32 index = 0; index < handlers; ++index) {
+            PlumeCompiledEventHandlerData handler;
+            auto read = CompiledReadHandler(cursor, data, emitter, handler);
+            if (!read || !read.Value()) {
+                return read;
+            }
+
+            if (!emitter.eventHandlers.TryPushBack(handler)) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// 실행 순서는 활성 이미터 slot의 순열이다.
+Result<bool> CompiledReadEmitterOrder(CompiledReadCursor& cursor,
+                                      PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    usize enabled = 0;
+    for (const PlumeCompiledEmitterData& emitter : data.emitters) {
+        enabled += emitter.enabled ? 1 : 0;
+    }
+
+    if (count != enabled) {
+        return Result<bool>::Success(
+            cursor.Fail("the emitter order is not a permutation of the enabled emitters"));
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        int32 slot = 0;
+        if (!cursor.I32(slot)) {
+            return Result<bool>::Success(false);
+        }
+
+        bool valid = slot >= 0 && static_cast<usize>(slot) < data.emitters.Size() &&
+                     data.emitters[static_cast<usize>(slot)].enabled;
+        for (usize earlier = 0; valid && earlier < data.emitterOrder.Size(); ++earlier) {
+            valid = data.emitterOrder[earlier] != slot;
+        }
+
+        if (!valid) {
+            return Result<bool>::Success(
+                cursor.Fail("the emitter order is not a permutation of the enabled emitters"));
+        }
+
+        if (!data.emitterOrder.TryPushBack(slot)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<bool>::Success(true);
 }
 
 // 타입의 uniform slot 수다(float·int32·half 성분).
@@ -1010,7 +1289,9 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
     const PlumeCompiledSection required[] = {
         PlumeCompiledSection::SystemScripts,    PlumeCompiledSection::EmitterScripts,
         PlumeCompiledSection::ParticleLayouts,  PlumeCompiledSection::SystemLayout,
-        PlumeCompiledSection::ParameterLayouts, PlumeCompiledSection::Stats};
+        PlumeCompiledSection::ParameterLayouts, PlumeCompiledSection::Stats,
+        PlumeCompiledSection::EventGenerators,  PlumeCompiledSection::EventHandlers,
+        PlumeCompiledSection::EmitterOrder};
     for (const PlumeCompiledSection kind : required) {
         if (sections.Get(kind).IsEmpty()) {
             return CompiledReadCorrupt(kind, "a required section is missing");
@@ -1039,6 +1320,26 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
                                  sections.Get(PlumeCompiledSection::ParticleLayouts));
     if (auto read = CompiledReadFinish(CompiledReadParticleLayouts(particles, data), particles);
         !read) {
+        return read;
+    }
+
+    CompiledReadCursor generators(PlumeCompiledSection::EventGenerators,
+                                  sections.Get(PlumeCompiledSection::EventGenerators));
+    if (auto read = CompiledReadFinish(CompiledReadEventGenerators(generators, data), generators);
+        !read) {
+        return read;
+    }
+
+    CompiledReadCursor handlers(PlumeCompiledSection::EventHandlers,
+                                sections.Get(PlumeCompiledSection::EventHandlers));
+    if (auto read = CompiledReadFinish(CompiledReadEventHandlers(handlers, data), handlers);
+        !read) {
+        return read;
+    }
+
+    CompiledReadCursor order(PlumeCompiledSection::EmitterOrder,
+                             sections.Get(PlumeCompiledSection::EmitterOrder));
+    if (auto read = CompiledReadFinish(CompiledReadEmitterOrder(order, data), order); !read) {
         return read;
     }
 

@@ -15,6 +15,7 @@
 #include <PlumeCompiler/PlumeIrBuilder.h>
 #include <PlumeCompiler/PlumeIrOptimize.h>
 #include <PlumeCompiler/PlumeVmBackend.h>
+#include <PlumeVm/PlumeVmProgram.h>
 
 // 보간 생성 link다(Docs/Design/Plume/08-Simulation/08.18-Pu5dSpawnDetails.ko.md 8.18.3절 link
 // 1–5). 생성 IR 다음에 갱신 IR을 이어 한 IR을 짓는다(값 번호를 다시 매겨 옮긴다 — 최적화기 다시
@@ -86,6 +87,9 @@ struct LinkSide {
     Array<uint32> scopes;
     // 입력 명령 번호 → 결과 값.
     Array<PlumeIrValue> values;
+    // 이벤트 데이터셋(1 이상) 번호에 더할 값이다(생성 0, 갱신은 생성 이벤트 데이터셋 수 —
+    // 08.21.3절 보간 생성 link).
+    uint16 eventDataSetOffset = 0;
 };
 
 // 행 값이다(8.18.3절 link 2).
@@ -562,11 +566,18 @@ PlumeIrValue LinkInterpolated(LinkState& state, uint32 merged, uint32 component)
          ir.Compute(PlumeVmOp::Mul, {scale1, LinkUniformValue(state, merged, component)})});
 }
 
+// 입력 데이터셋 번호의 결과 번호다(0은 그대로, 이벤트 데이터셋은 그 쪽 offset을 더한다).
+uint16 LinkDataSet(const LinkSide& side, uint16 dataSet) noexcept {
+    return dataSet == LinkParticleDataSet ? dataSet
+                                          : static_cast<uint16>(dataSet + side.eventDataSetOffset);
+}
+
 // 일반 명령 하나를 옮긴다(피연산자는 옮긴 값 — 최적화기 OptimizeCopy와 같은 꼴). 효과 명령의
-// 데이터셋 0 처리·Uniform·Input은 호출자가 먼저 한다.
+// 데이터셋 0 처리·Uniform·Input은 호출자가 먼저 한다. 이벤트 데이터셋 효과는 번호만 바꿔 옮긴다.
 PlumeIrValue LinkCopy(LinkState& state, const LinkSide& side,
                       const PlumeIrInstruction& instruction) noexcept {
     PlumeIrBuilder& ir = state.builder;
+    const uint16 dataSet = LinkDataSet(side, instruction.dataSet);
     const Span<const PlumeIrValue> source = side.script.ir.Operands(instruction);
     PlumeIrValue mapped[PlumeIrMaxExternalArity];
     for (usize operand = 0; operand < source.Size() && operand < PlumeIrMaxExternalArity;
@@ -586,18 +597,18 @@ PlumeIrValue LinkCopy(LinkState& state, const LinkSide& side,
         return ir.ExternalCall(side.externals[instruction.immediate],
                                Span<const PlumeIrValue>(mapped, source.Size()));
     case PlumeIrKind::AcquireId:
-        return ir.AcquireId(instruction.dataSet);
+        return ir.AcquireId(dataSet);
     case PlumeIrKind::Project:
         return ir.Project(first, instruction.immediate);
     case PlumeIrKind::AcquireIndex:
-        ir.AcquireIndex(instruction.dataSet, first);
+        ir.AcquireIndex(dataSet, first);
         return {};
     case PlumeIrKind::Output:
-        ir.Output(instruction.dataSet, instruction.componentKind,
-                  static_cast<uint16>(instruction.immediate), first);
+        ir.Output(dataSet, instruction.componentKind, static_cast<uint16>(instruction.immediate),
+                  first);
         return {};
     case PlumeIrKind::UpdateId:
-        ir.UpdateId(instruction.dataSet, first);
+        ir.UpdateId(dataSet, first);
         return {};
     case PlumeIrKind::EnterStat:
         ir.EnterStat(side.scopes[instruction.immediate]);
@@ -653,10 +664,16 @@ Result<void> LinkSpawn(LinkState& state, LinkSide& side) noexcept {
             // 생성은 데이터셋 0을 읽지 않는다(binding 입력이 없다).
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         case PlumeIrKind::Output: {
+            // 이벤트 출력은 버리지 않고 차례대로 둔다(데이터셋 0 효과만 갱신 부분으로 넘긴다 —
+            // 08.21.3절).
+            if (instruction.dataSet != LinkParticleDataSet) {
+                value = LinkCopy(state, side, instruction);
+                break;
+            }
+
             PlumeIrValue* output =
                 LinkOutput(state, instruction.componentKind, instruction.immediate);
-            if (instruction.dataSet != LinkParticleDataSet || output == nullptr ||
-                operands.Size() != 1) {
+            if (output == nullptr || operands.Size() != 1) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -664,6 +681,11 @@ Result<void> LinkSpawn(LinkState& state, LinkSide& side) noexcept {
             break;
         }
         case PlumeIrKind::AcquireIndex:
+            if (instruction.dataSet != LinkParticleDataSet) {
+                value = LinkCopy(state, side, instruction);
+                break;
+            }
+
             if (operands.Size() != 1) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
@@ -743,15 +765,20 @@ Result<void> LinkUpdate(LinkState& state, LinkSide& side) noexcept {
     return Result<void>::Success();
 }
 
-// 두 입력의 데이터셋 0 layout을 확인하고 결과 데이터셋을 선언한다(입력 열 없음).
-Result<void> LinkDeclareDataSet(LinkState& state, const PlumeIrScript& spawn,
-                                const PlumeIrScript& update) noexcept {
-    if (spawn.DataSets().Size() > 1 || update.DataSets().Size() > 1) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+// 두 입력의 데이터셋 0 layout을 확인하고 결과 데이터셋을 선언한다(입력 열 없음). 이어서 생성
+// 이벤트 데이터셋 1..a를 그대로, 갱신 이벤트 데이터셋 k를 a + k로 선언한다(08.21.3절 — 이벤트
+// 데이터셋은 출력만 있다). 합이 PlumeVmMaxDataSets를 넘으면 CapacityExceeded다.
+Result<void> LinkDeclareDataSet(LinkState& state, LinkSide& spawnSide,
+                                LinkSide& updateSide) noexcept {
+    const PlumeIrScript& spawn = spawnSide.script.ir;
+    const PlumeIrScript& update = updateSide.script.ir;
+    if (spawn.DataSets().IsEmpty() || update.DataSets().IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (spawn.DataSets().Size() != 1 || update.DataSets().Size() != 1) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    const usize events = (spawn.DataSets().Size() - 1) + (update.DataSets().Size() - 1);
+    if (events + 1 > PlumeVmMaxDataSets) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     const PlumeVmDataSetLayout& left = spawn.DataSets()[0];
@@ -775,6 +802,20 @@ Result<void> LinkDeclareDataSet(LinkState& state, const PlumeIrScript& spawn,
     }
 
     state.builder.AddDataSet(layout);
+    updateSide.eventDataSetOffset = static_cast<uint16>(spawn.DataSets().Size() - 1);
+    for (const PlumeIrScript* script : {&spawn, &update}) {
+        for (usize dataSet = 1; dataSet < script->DataSets().Size(); ++dataSet) {
+            const PlumeVmDataSetLayout& event = script->DataSets()[dataSet];
+            for (usize kind = 0; kind < LinkComponentKinds; ++kind) {
+                if (event.inputs[kind] != 0) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
+            state.builder.AddDataSet(event);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -796,7 +837,7 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
     state.inverseDeltaTimeIndex = LinkEngineIndex(LinkInverseDeltaTimeName);
     LinkSide spawnSide(spawn, allocator);
     LinkSide updateSide(update, allocator);
-    if (auto declared = LinkDeclareDataSet(state, spawn.ir, update.ir); !declared) {
+    if (auto declared = LinkDeclareDataSet(state, spawnSide, updateSide); !declared) {
         return declared;
     }
 
@@ -857,6 +898,24 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
         return Out::Failure(vm.Error());
     }
 
+    // 갱신 쪽 이벤트를 다시 매긴 번호로 붙인다(생성 쪽은 그대로 — 08.21.3절).
+    Array<PlumeCompiledScriptEvent> events(allocator);
+    for (const PlumeCompiledScript* side : {&spawn, &update}) {
+        for (const PlumeCompiledScriptEvent& event : side->eventsWritten) {
+            PlumeCompiledScriptEvent copy(allocator);
+            copy.name = event.name;
+            copy.node = event.node;
+            copy.dataSet = side == &spawn
+                               ? event.dataSet
+                               : static_cast<uint16>(event.dataSet + updateSide.eventDataSetOffset);
+            if (!copy.variables.TryAppend(event.variables.View()) ||
+                !events.TryPushBack(Move(copy))) {
+                return Out::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    spawn.eventsWritten = Move(events);
     spawn.ir = Move(script.Value());
     spawn.vm = Move(vm.Value());
     spawn.optimizeStats = stats;

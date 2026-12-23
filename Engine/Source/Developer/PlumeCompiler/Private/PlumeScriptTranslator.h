@@ -24,6 +24,7 @@
 #include "PlumeFrontDefaultUse.h"
 #include "PlumeFrontEmitterFlag.h"
 #include "PlumeFrontEntryTable.h"
+#include "PlumeFrontEventWrite.h"
 #include "PlumeFrontWalkStep.h"
 #include "PlumeFrontWalkTouch.h"
 #include "PlumeFrontSeedCounter.h"
@@ -49,6 +50,7 @@
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompiledParameter.h>
+#include <PlumeCompiler/PlumeCompiledScriptEvent.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeIrBuilder.h>
 #include <PlumeCompiler/PlumeScriptCompileRequest.h>
@@ -115,6 +117,15 @@ public:
     // 입자 생성 단계가 맵 사슬 쓰기로 커밋한 속성이다(중복 없음, 순서 없음 — 06.12.20절 PUD116).
     Span<const Name> ChainWritten() const noexcept {
         return chainWritten_.View();
+    }
+
+    // 이 스크립트가 쓴 이벤트(데이터셋 번호 차례)와 읽은 이벤트(0개 또는 1개)다(08.21.3절).
+    Array<PlumeCompiledScriptEvent>& EventsWritten() noexcept {
+        return eventsWritten_;
+    }
+
+    Array<PlumeCompiledScriptEvent>& EventsRead() noexcept {
+        return eventsRead_;
     }
 
     // 컴파일 태그다(OutputTag 노드 — 06.12.20절 PUD118). editorOnly 노드의 태그는 따로다.
@@ -258,6 +269,8 @@ private:
     // false다.
     bool FindStoredValue(uint32 node, Name pin, Span<const uint8>& bytes, bool& valid) noexcept;
     PlumeTypeId LinkedType(uint32 node, Name pin) noexcept;
+    // 연결·저장 값이 없는 입력 핀의 노드 표 기본값이다(Op 표 기본값, WriteEvent Condition은 참 —
+    // 08.21.3절). 없으면 FrontNone이다.
     uint32 OpPinDefault(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     uint32 FindOutput(uint32 node, Name pin) const noexcept;
     bool AddOutput(uint32 node, Name pin, uint32 value) noexcept;
@@ -458,6 +471,27 @@ private:
     const PlumeScriptAttribute* FindDiscarded(Name name) const noexcept;
     bool Commit(uint32 head, Guid node) noexcept;
 
+    // 이벤트(PlumeScriptTranslatorEvents.cpp — 08.21.3절 PU5g2).
+    // 입자 생성·갱신의 Plume.WriteEvent다: 조건·payload 값을 기억하고 이벤트 데이터셋을 선언한다
+    // (출력은 CommitEvents). 맵은 그대로 넘긴다.
+    bool LowerWriteEvent(uint32 node) noexcept;
+    // 처리기의 Plume.ReadEvent다: payload 출력마다 데이터셋 1 noadvance 입력이다.
+    bool LowerReadEvent(uint32 node) noexcept;
+    // 이벤트 노드 속성(eventType·variables)을 읽어 eventType 글과 payload 이름(핀 key — 등록표
+    // pool)·타입을 둔다. direction은 payload 핀 방향(쓰기 입력, 읽기 출력)이다. 속성을 읽지
+    // 못함·빈 eventType·빈 이름·겹친 이름·핀과 어긋남은 InvalidNodeProperties, 데이터셋 타입이
+    // 아닌 payload(static 포함)는 UnsupportedType을 남기고 false다(할당 실패도 false —
+    // outOfMemory_).
+    bool ReadEventNode(uint32 node, nodegraph::PinDirection direction, String& eventType,
+                       Array<PlumeScriptAttribute>& variables) noexcept;
+    // payload 변수의 이벤트 데이터셋 layout이다(선언 타입 그대로 — 압축 없음). 할당 실패면
+    // false다.
+    bool EventLayout(Span<const PlumeScriptAttribute> variables,
+                     PlumeDataSetLayout& layout) noexcept;
+    // 기억한 이벤트 쓰기마다 acquireindex(데이터셋, 조건)와 payload 출력이다(커밋의 데이터셋 0
+    // 앞).
+    void CommitEvents() noexcept;
+
     // 수식 속성(PlumeScriptTranslatorModifiers.cpp — 6.12.9절 PU4d2).
     // text가 Particles.<Initial|Previous>.<꼬리>면 수식어를 돌려주고 source에 원본 이름
     // (Particles.<꼬리>)을 둔다. 원본 이름을 만들지 못하면 메시지를 남기고 source는 None이다.
@@ -465,6 +499,9 @@ private:
     // 엔진이 값을 정하는 속성 이름인가(수식 속성 Particles.Initial.·Previous., Particles.ID·
     // UniqueID — 기본값 모드·입구 평가가 다루지 않는다, PUD108).
     bool EngineManagedAttribute(StringView text) const noexcept;
+    // 처리기 스크립트가 끝에 이 수식 열을 덮어쓰는가(Previous는 eventSpawn, Initial은 eventSpawn과
+    // updateInitialValues — 08.21.3절).
+    bool EventOverwritesModifier(FrontModifier modifier) const noexcept;
     // 읽은 속성 목록(attributesRead)에 name을 더한다(이미 있으면 그대로). 할당 실패면 false.
     bool NoteRead(Name name) noexcept;
     // 이 단계가 커밋하는 속성 목록(written_ — layout 모으기·attributesWritten)에 더한다.
@@ -473,7 +510,7 @@ private:
     // 무효 타입).
     PlumeTypeId ModifierSourceType(Name source, StringView sourceText, uint32 head) const noexcept;
     // 수식 속성 읽기다(생성은 그 시점 원본 읽기 — defaultValue는 그 원본 읽기의 기본값 입력,
-    // 갱신 Previous는 원본 입력, Initial은 자기 입력).
+    // 갱신 Previous는 원본 입력, Initial은 자기 입력, 처리기는 둘 다 자기 입력 — 08.21.3절).
     uint32 ReadModified(Name name, StringView text, FrontModifier modifier, Name source,
                         PlumeTypeId type, uint32 head, uint32 defaultValue, Guid node,
                         Name pin) noexcept;
@@ -911,6 +948,8 @@ private:
     bool spawn_ = false;
     // 시스템·이미터 단계(데이터셋 0이 인스턴스 데이터셋 — 06.12.11 PU4e1)다.
     bool instance_ = false;
+    // 처리기 스크립트(ParticleEvent — 갱신을 바탕으로 한다, 08.21.3절)다.
+    bool event_ = false;
     // 만난 모듈 이름(호출·Assignment 별칭 첫 마디 — 이미터 경계 가리기)이다.
     Array<Name> calledNames_;
     // 이 단계에서 낮춘 이미터 slot이다(DuplicateEmitterRef·EmitterRefMissing).
@@ -947,6 +986,16 @@ private:
     // 컴파일 태그(같은 이름·타입은 마지막 값 — PUD118)다.
     Array<PlumeCompileTag> compileTags_;
     Array<PlumeCompileTag> compileTagsEditorOnly_;
+    // 이벤트 쓰기·읽기(08.21.3절)다. eventWrites_는 eventsWritten_와 같은 차례이고 eventValues_가
+    // payload 값 번호를 차례로 가진다. eventWriteNames_는 값 결함으로 남기지 않은 쓰기까지 본
+    // 이름이다(DuplicateEventWrite를 값 결함과 따로 알린다). readEventNode_는 처음 본 ReadEvent
+    // 노드(전역 번호 — 속성이 틀려도 둔다, 없으면 FrontNone)다.
+    Array<PlumeCompiledScriptEvent> eventsWritten_;
+    Array<Name> eventWriteNames_;
+    Array<PlumeCompiledScriptEvent> eventsRead_;
+    Array<FrontEventWrite> eventWrites_;
+    Array<uint32> eventValues_;
+    uint32 readEventNode_ = FrontNone;
     // 입자 생성 단계가 처음 닿은 속성 이름(처음 닿음이 쓰기·binding 안쪽 읽기·떨어진 값 기록이
     // 있는 읽기면 남기지 않는다)과 그중 첫 읽기가 UE 미룸 묶음인 것이다(PUD116 규칙 5 — 연결된
     // 기본값 핀, 그래프 모드 Binding·FailIfPreviouslyNotSet).

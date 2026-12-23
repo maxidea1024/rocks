@@ -25,6 +25,7 @@
 #include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
+#include <PlumeSchema/PlumeEventNodeProperties.generated.h>
 #include <PlumeSchema/PlumeGraphPin.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
 #include <PlumeSchema/PlumeNodeKind.h>
@@ -191,9 +192,10 @@ struct ScriptDoc {
         return id;
     }
 
-    Guid Output(PlumeScriptRole role) noexcept {
+    Guid Output(PlumeScriptRole role, Guid stageId = Guid()) noexcept {
         PlumeOutputNodeProperties properties(env.allocator);
         properties.role = role;
+        properties.stageId = stageId;
         return Add(PlumeNodeKind::Output, properties);
     }
 
@@ -221,6 +223,15 @@ struct ScriptDoc {
         }
 
         return Add(PlumeNodeKind::Input, properties);
+    }
+
+    // 이벤트 쓰기·읽기 노드다(eventType·payload 핀 — PU5g2, 08.21.3절).
+    Guid Event(PlumeNodeKind kind, StringView eventType,
+               std::initializer_list<ScriptPin> variables) noexcept {
+        PlumeEventNodeProperties properties(env.allocator);
+        properties.eventType = env.Intern(eventType);
+        env.Pins(properties.variables, variables);
+        return Add(kind, properties);
     }
 
     Guid Op(StringView name) noexcept {
@@ -308,6 +319,9 @@ struct ScriptDoc {
         request.missingDefaults = missingDefaults;
         request.spawnWrittenAttributes = spawnWrittenAttributes;
         request.variables = variables;
+        request.eventSpawn = eventSpawn;
+        request.updateInitialValues = updateInitialValues;
+        request.eventName = eventName;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
         if (optimize) {
@@ -341,6 +355,10 @@ struct ScriptDoc {
     Span<const Name> spawnWrittenAttributes;
     // 이 그래프의 스크립트 변수 기본값 모드다(PU4f2c1 — 06.12.16절 요청 더함).
     Span<const PlumeCompileVariable> variables;
+    // 처리기 스크립트 옵션이다(PU5g2 — 08.21.3절 요청 더함).
+    bool eventSpawn = false;
+    bool updateInitialValues = true;
+    Name eventName;
 };
 
 // 메시지 수다(code가 같은 것).
@@ -471,6 +489,38 @@ struct VmRun {
             data.AddParameterIntIn();
         }
 
+        // 매개변수가 없는데 데이터셋이 더 있으면 이벤트 데이터셋이다(08.21.3절 — 프로그램 선언
+        // 열 수대로, 열마다 rows행).
+        if (parameterLayout.VariableCount() == 0) {
+            for (uint32 set = 1; set < program.DataSetCount(); ++set) {
+                const PlumeVmDataSetLayout& declared = program.DataSet(set);
+                RunEventSet event;
+                const auto add = [&](Array<Column>& columns, uint16 count) noexcept {
+                    for (uint16 index = 0; index < count; ++index) {
+                        Need(columns.TryPushBack(MakeColumn(rows)).IsOk(), "event column failed");
+                    }
+                };
+                const auto addHalf = [&](Array<HalfColumn>& columns, uint16 count) noexcept {
+                    for (uint16 index = 0; index < count; ++index) {
+                        Need(columns.TryPushBack(MakeHalfColumn(rows)).IsOk(),
+                             "event column failed");
+                    }
+                };
+                add(event.floatIn,
+                    declared.inputs[static_cast<usize>(PlumeVmComponentKind::Float)]);
+                add(event.intIn, declared.inputs[static_cast<usize>(PlumeVmComponentKind::Int32)]);
+                addHalf(event.halfIn,
+                        declared.inputs[static_cast<usize>(PlumeVmComponentKind::Half)]);
+                add(event.floatOut,
+                    declared.outputs[static_cast<usize>(PlumeVmComponentKind::Float)]);
+                add(event.intOut,
+                    declared.outputs[static_cast<usize>(PlumeVmComponentKind::Int32)]);
+                addHalf(event.halfOut,
+                        declared.outputs[static_cast<usize>(PlumeVmComponentKind::Half)]);
+                Need(data.eventSets.TryPushBack(Move(event)).IsOk(), "event set failed");
+            }
+        }
+
         Need(static_cast<bool>(uniforms.TryResize(program.UniformCount())), "uniforms failed");
         for (uint32& slot : uniforms) {
             slot = 0;
@@ -539,6 +589,31 @@ struct VmRun {
 
     int32 OutInt(StringView name, uint32 component, usize row) noexcept {
         return static_cast<int32>(data.intOut[Variable(name).int32Start + component][row]);
+    }
+
+    // 이벤트 데이터셋 set(1부터)의 열이다(08.21.3절 — 출력은 남긴 행 차례, 입력은 noadvance가
+    // inputOffset 행을 읽는다).
+    RunEventSet& Event(uint32 set) noexcept {
+        Need(set >= 1 && set <= data.eventSets.Size(), "Plume script test event set is missing");
+        return data.eventSets[set - 1];
+    }
+
+    float EventOutFloat(uint32 set, uint32 column, usize row) noexcept {
+        float value = 0.0f;
+        platform::MemoryCopy(&value, &Event(set).floatOut[column][row], sizeof(value));
+        return value;
+    }
+
+    int32 EventOutInt(uint32 set, uint32 column, usize row) noexcept {
+        return static_cast<int32>(Event(set).intOut[column][row]);
+    }
+
+    void SetEventFloat(uint32 set, uint32 column, usize row, float value) noexcept {
+        Event(set).floatIn[column][row] = FloatBits(value);
+    }
+
+    void SetEventInt(uint32 set, uint32 column, usize row, int32 value) noexcept {
+        Event(set).intIn[column][row] = static_cast<uint32>(value);
     }
 
     const PlumeDataSetLayout& layout;
@@ -713,6 +788,29 @@ inline PlumeVmExecutionReport OptimizeCheckExecute(ScriptRun& run) noexcept {
         }
     }
 
+    // 이벤트 입력 열(처리기 ReadEvent — noadvance라 inputOffset 행만 읽힌다)이다. 행·열마다 다른
+    // 값이 되는 무늬다.
+    constexpr float EventFloatRowStep = 0.625f;
+    constexpr float EventFloatColumnStep = 2.5f;
+    constexpr float EventFloatBase = -1.0f;
+    constexpr int32 EventIntRowStep = 4;
+    for (RunEventSet& set : run.data.eventSets) {
+        for (usize column = 0; column < set.floatIn.Size(); ++column) {
+            for (usize row = 0; row < run.data.rowCount; ++row) {
+                set.floatIn[column][row] =
+                    FloatBits(static_cast<float>(row) * EventFloatRowStep +
+                              static_cast<float>(column) * EventFloatColumnStep + EventFloatBase);
+            }
+        }
+
+        for (usize column = 0; column < set.intIn.Size(); ++column) {
+            for (usize row = 0; row < run.data.rowCount; ++row) {
+                set.intIn[column][row] = static_cast<uint32>(
+                    static_cast<int32>(row) * EventIntRowStep + static_cast<int32>(column));
+            }
+        }
+    }
+
     return run.Execute();
 }
 
@@ -734,10 +832,24 @@ inline bool OptimizeCheckSameColumns(const Array<Column>& first,
     return true;
 }
 
-// 두 실행의 출력 열이 bit까지 같은지다.
+// 두 실행의 출력 열이 bit까지 같은지다(이벤트 데이터셋 출력 포함 — 08.21.3절).
 inline bool OptimizeCheckSameOutputs(const ScriptRun& first, const ScriptRun& second) noexcept {
-    return OptimizeCheckSameColumns(first.data.floatOut, second.data.floatOut) &&
-           OptimizeCheckSameColumns(first.data.intOut, second.data.intOut);
+    if (!OptimizeCheckSameColumns(first.data.floatOut, second.data.floatOut) ||
+        !OptimizeCheckSameColumns(first.data.intOut, second.data.intOut) ||
+        first.data.eventSets.Size() != second.data.eventSets.Size()) {
+        return false;
+    }
+
+    for (usize set = 0; set < first.data.eventSets.Size(); ++set) {
+        if (!OptimizeCheckSameColumns(first.data.eventSets[set].floatOut,
+                                      second.data.eventSets[set].floatOut) ||
+            !OptimizeCheckSameColumns(first.data.eventSets[set].intOut,
+                                      second.data.eventSets[set].intOut)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // 다듬기를 끈 컴파일과 결과(성공·메시지 수·실행 출력)가 같은지 판정으로 보고한다(시험 대상 —
@@ -762,8 +874,12 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
     ScriptRun second(plain.Value(), OptimizeCheckRows);
     const PlumeVmExecutionReport firstReport = OptimizeCheckExecute(first);
     const PlumeVmExecutionReport secondReport = OptimizeCheckExecute(second);
-    Expect(firstReport.outputCount[0] == secondReport.outputCount[0] &&
-               OptimizeCheckSameOutputs(first, second),
+    bool sameCounts = true;
+    for (usize set = 0; set < PlumeVmMaxDataSets; ++set) {
+        sameCounts = sameCounts && firstReport.outputCount[set] == secondReport.outputCount[set];
+    }
+
+    Expect(sameCounts && OptimizeCheckSameOutputs(first, second),
            "Plume optimize changed the run results", __FILE__, __LINE__);
 }
 

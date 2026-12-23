@@ -26,6 +26,8 @@ constexpr StringView EventRequestEventName = "LocationEvent";
 constexpr uint8 EventRequestCorruptByte = 0xFF;
 constexpr uint64 EventRequestDisabledLow = 0x5003;
 constexpr uint64 EventRequestCorruptLow = 0x5004;
+// 이미터 A 입자 갱신이 쓰는 이벤트 payload다(처리기 원천 — PU5g2부터 원천 생성기 검사).
+constexpr float EventRequestPayload = 3.0f;
 
 Guid EventRequestId(uint64 low) noexcept {
     return Guid{EventRequestHigh, low};
@@ -70,7 +72,7 @@ bool EventRequestOnly(const PlumeCompiledSystem& compiled, PlumeCompileMessageCo
 TEST(PlumeCompiler_SystemEventHandlerChecks) {
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
-    SystemDefaultChains(emitterA);
+    SystemEventChains(emitterA, EventRequestEventName, EventRequestPayload);
     const Guid handlerId = EventRequestId(EventRequestHandlerLow);
     const Guid otherId = EventRequestId(EventRequestOtherHandlerLow);
     const Guid eventOutput = EventRequestOutput(env, emitterA, handlerId);
@@ -104,7 +106,7 @@ TEST(PlumeCompiler_SystemEventHandlerChecks) {
         return system.Compile(env, emitters);
     };
 
-    // 맞는 처리기 둘(다른 stageId)은 메시지 없이 지난다(처리기 스크립트 번역은 PU5g2).
+    // 맞는 처리기 둘(다른 stageId)은 메시지 없이 지난다(출력 노드 겹침 Warning도 없다).
     {
         const PlumeSystemCompileEventHandler handlers[] = {
             good, EventRequestHandler(env, otherId, otherOutput)};

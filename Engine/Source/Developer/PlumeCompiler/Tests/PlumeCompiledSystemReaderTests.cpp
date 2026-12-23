@@ -493,6 +493,20 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
              "reader test resize failed");
     }
 
+    // 이벤트 구역(형식 6 — 08.21.4절): A·B 모두 생성기·처리기 없음, 실행 순서는 A 하나다. 결함은
+    // 이벤트 읽기 시험(PlumeCompiledEventReaderTests)이 넣는다.
+    ReaderSection generators;
+    generators.U32(2);
+    generators.U32(0);
+    generators.U32(0);
+    ReaderSection handlers;
+    handlers.U32(2);
+    handlers.U32(0);
+    handlers.U32(0);
+    ReaderSection order;
+    order.U32(1);
+    order.I32(0);
+
     const auto view = [](bool missing, const ReaderSection& section) noexcept {
         return missing ? Span<const uint8>() : section.bytes.View();
     };
@@ -504,6 +518,9 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
         {PlumeCompiledSection::ParameterLayouts, view(is(F::MissingParameterLayouts), parameters)},
         {PlumeCompiledSection::LiveConstants, constants.bytes.View()},
         {PlumeCompiledSection::Stats, view(is(F::MissingStats), stats)},
+        {PlumeCompiledSection::EventGenerators, generators.bytes.View()},
+        {PlumeCompiledSection::EventHandlers, handlers.bytes.View()},
+        {PlumeCompiledSection::EmitterOrder, order.bytes.View()},
     };
     Array<uint8> bytes(TestAllocator());
     Need(static_cast<bool>(WritePlumeCompiledSystem(sections, bytes)), "reader test write failed");

@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
+#include <Core/Text/Name.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Plume/PlumeScriptRole.h>
@@ -41,8 +42,9 @@ struct PlumeScriptCompileRequest {
     const nodegraph::NodeTypeRegistry& registry;
     // 단계 Plume.Output 노드 id(주 그래프 안)다.
     Guid outputNode;
-    // ParticleSpawn·ParticleUpdate(입자 데이터셋), SystemSpawn·SystemUpdate·EmitterSpawn·
-    // EmitterUpdate(인스턴스 데이터셋 — 06.12.11 PU4e1)를 받는다. 다른 역할은 UnsupportedRole이다.
+    // ParticleSpawn·ParticleUpdate·ParticleEvent(입자 데이터셋 — 처리기는 08.21.3절),
+    // SystemSpawn·SystemUpdate·EmitterSpawn·EmitterUpdate(인스턴스 데이터셋 — 06.12.11 PU4e1)를
+    // 받는다. 다른 역할은 UnsupportedRole이다.
     PlumeScriptRole role = PlumeScriptRole::ParticleUpdate;
     // Cpu만 받는다(Gpu는 PU9까지 UnsupportedTarget).
     PlumeSimTarget target = PlumeSimTarget::Cpu;
@@ -54,9 +56,10 @@ struct PlumeScriptCompileRequest {
     // 생성 단계 읽기는 그대로다(쓴 값·기본값). 타입은 코드 노드 맵 이름의 타입 근원이다(코드가
     // 버린 속성을 읽어도 이름을 안다 — 다듬지 않은 컴파일과 같은 근원).
     Span<const PlumeScriptAttribute> discardedAttributes;
-    // 참이면 갱신 단계(ParticleUpdate)가 attributes에 없고 앞서 쓰지도 않은 Particles. 속성을
-    // 읽을 때 AttributeNotWritten 대신 결과 attributesMissing에 남기고 그 읽기는 기본값이다
-    // (6.12.13절 PU4f1b — 시스템 합성의 모으기 컴파일). 다른 단계는 쓰지 않는다.
+    // 참이면 갱신 단계(ParticleUpdate)·처리기(ParticleEvent — 08.21.3절)가 attributes에 없고 앞서
+    // 쓰지도 않은 Particles. 속성을 읽을 때 AttributeNotWritten 대신 결과 attributesMissing에
+    // 남기고 그 읽기는 기본값이다(6.12.13절 PU4f1b — 시스템 합성의 모으기 컴파일). 다른 단계는
+    // 쓰지 않는다.
     bool deferMissingAttributes = false;
     // 입자 생성 단계 커밋이 쓰지 않은 속성에 쓰는 기본값이다(떨어진 값 기록 다음 — 06.12.20절
     // PUD116 규칙 5·6). 타입이 속성과 다르면 TypeMismatch, 크기가 다르면 InvalidPinValue다. 다른
@@ -89,6 +92,13 @@ struct PlumeScriptCompileRequest {
     // 보간 생성 link 문맥이다(08.18.3절 — 시스템 합성이 보간 이미터의 link 입력 컴파일에만 준다).
     // 입자 단계가 아니면 None이어야 한다(아니면 UnsupportedRole).
     PlumeSpawnLink spawnLink = PlumeSpawnLink::None;
+    // 처리기 스크립트(ParticleEvent) 옵션이다(08.21.3절 — 다른 단계는 쓰지 않는다).
+    // - eventSpawn: 처리기 mode가 SpawnedParticles다(끝에 쓰는 Previous 열마다 Previous.X = X).
+    // - updateInitialValues: eventSpawn이면 끝에 모든 Initial 열을 Initial.X = X로 덮어쓴다.
+    // - eventName: 처리기 sourceEventName이다(Plume.ReadEvent의 eventType과 다르면 EventNotFound).
+    bool eventSpawn = false;
+    bool updateInitialValues = true;
+    Name eventName;
     // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;
