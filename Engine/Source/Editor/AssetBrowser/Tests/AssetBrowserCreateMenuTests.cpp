@@ -9,6 +9,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // Add 메뉴의 범주 내용 시험이다(Docs/Design/RocksStrata 33.12절 9): createMenu가 같은 종류는 하위
@@ -25,7 +26,7 @@ using editor::AssetKindDesc;
 struct KindRow {
     uint64 type;
     TextLiteral name;
-    TextLiteral menu;
+    Text menu;
     AssetCategory category;
     bool create;
 };
@@ -51,11 +52,11 @@ TEST(AssetBrowser_CreateMenuGroupsKinds) {
                 });
         }
 
-        auto token = kinds.Register({.type = TypeId{{77, row.type}},
+        auto token = kinds.Register({.type = TypeId{77, row.type},
                                      .displayName = Text(row.name),
                                      .categories = AssetCategoryBit(row.category),
                                      .create = Move(create),
-                                     .createMenu = Text(row.menu)});
+                                     .createMenu = row.menu.Clone()});
         REQUIRE(token);
         tokens[count++] = Move(token.Value());
     }

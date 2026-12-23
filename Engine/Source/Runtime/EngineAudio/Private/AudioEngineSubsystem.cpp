@@ -95,10 +95,10 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
       scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator), readyTickets_(allocator),
       freeReadyTickets_(allocator), busModifiers_(allocator), manualSignalBuses_(allocator),
       reverbZones_(allocator), busMeters_(allocator), signalBusMeters_(allocator),
-      playbackSnapshots_(allocator), listenerSnapshots_(allocator), playbackEnds_(allocator),
-      capturePath_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
-      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator),
-      captures_(allocator) {
+      playbackSnapshots_(allocator), listenerSnapshots_(allocator), controlMixSnapshots_(allocator),
+      playbackEnds_(allocator), capturePath_(allocator), activeReverbs_(allocator),
+      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+      pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {

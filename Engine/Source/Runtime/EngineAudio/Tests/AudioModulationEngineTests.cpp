@@ -630,7 +630,9 @@ TEST(EngineAudio_ModulationMixesSettle) {
     const auto settle = [&fixture]() noexcept {
         uint32 frames = 0;
         for (; frames < MaxTestFrames && !fixture.audio->AreControlMixesSettled(); ++frames) {
-            REQUIRE(fixture.Frame());
+            if (!fixture.Frame()) {
+                break;
+            }
         }
 
         CHECK(fixture.audio->AreControlMixesSettled());

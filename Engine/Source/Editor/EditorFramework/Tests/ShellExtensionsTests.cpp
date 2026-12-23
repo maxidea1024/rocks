@@ -1401,7 +1401,9 @@ TEST(ShellExtensions_TryoutExtensions) {
     CHECK(!idle && idle.Error() == ErrorCode::InvalidArgument);
 
     static int key = 0;
-    const EngineSubsystemType type{.key = &key, .name = "Probe"};
+    EngineSubsystemType type;
+    type.key = &key;
+    type.name = "Probe";
     auto first = extensions.RegisterTryoutExtension({.owner = "A", .subsystem = type});
     REQUIRE(first);
     auto again = extensions.RegisterTryoutExtension({.owner = "B", .subsystem = type});

@@ -22,6 +22,12 @@ int firstKey = 0;
 int secondKey = 0;
 int shellKey = 0;
 
+EngineSubsystemType TypeOf(SubsystemKey key) noexcept {
+    EngineSubsystemType type;
+    type.key = key;
+    return type;
+}
+
 // 알림을 온 순서로 적는다.
 struct NoticeLog {
     explicit NoticeLog(Allocator& allocator) noexcept : calls(allocator) {
@@ -34,7 +40,7 @@ struct NoticeLog {
             REQUIRE(out->calls.TryAppend(what));
         };
         return {.owner = owner,
-                .subsystem = {.key = key},
+                .subsystem = TypeOf(key),
                 .started =
                     Delegate<void(Engine&)>::CreateLambda([note](Engine&) noexcept { note("+ "); }),
                 .ending =
@@ -52,8 +58,8 @@ struct LeaseCounter {
         auto lease = ModuleLease::Acquire(
             this, [](void* self) noexcept { ++static_cast<LeaseCounter*>(self)->held; },
             [](void* self) noexcept { --static_cast<LeaseCounter*>(self)->held; });
-        REQUIRE(lease);
-        return Move(lease.Value());
+        CHECK(lease);
+        return lease ? Move(lease.Value()) : ModuleLease{};
     }
 };
 
@@ -71,7 +77,7 @@ TEST(ShellTryoutExtensions_CollectAndNotify) {
     Engine engine(allocator);
     ShellTryoutExtensions session(allocator, registry);
     Array<EngineSubsystemType> subsystems(allocator);
-    REQUIRE(subsystems.TryPushBack({.key = &shellKey}));
+    REQUIRE(subsystems.TryPushBack(TypeOf(&shellKey)));
     REQUIRE(session.Collect(subsystems));
     REQUIRE(subsystems.Size() == 3 && session.Size() == 3);
     CHECK(subsystems[1].key == &firstKey && subsystems[2].key == &secondKey);
@@ -166,7 +172,7 @@ TEST(ShellTryoutExtensions_RejectsShellSubsystem) {
     REQUIRE(clash);
     ShellTryoutExtensions session(allocator, registry);
     Array<EngineSubsystemType> subsystems(allocator);
-    REQUIRE(subsystems.TryPushBack({.key = &shellKey}));
+    REQUIRE(subsystems.TryPushBack(TypeOf(&shellKey)));
     CHECK(session.Collect(subsystems).Error() == ErrorCode::AlreadyExists);
     CHECK(session.Size() == 0);
 }

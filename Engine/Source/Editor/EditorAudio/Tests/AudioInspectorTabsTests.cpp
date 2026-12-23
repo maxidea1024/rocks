@@ -399,9 +399,9 @@ TEST(EditorAudio_AudioInspectorModulationFollowsEngine) {
     REQUIRE(bus);
     bus.Value()->key = BusKey;
     bus.Value()->serial = NextControlModulationSerial();
-    bus.Value()->nameBytes = static_cast<uint32>(BusName.Size());
-    for (usize index = 0; index < BusName.Size(); ++index) {
-        bus.Value()->name[index] = BusName[index];
+    bus.Value()->nameBytes = static_cast<uint32>(BusName.ByteCount());
+    for (usize index = 0; index < BusName.ByteCount(); ++index) {
+        bus.Value()->name[index] = BusName.Data()[index];
     }
 
     REQUIRE(scene.tryout.Audio()->SetGlobalControlBusValue(bus.Value(), BusValue, 0.0f));

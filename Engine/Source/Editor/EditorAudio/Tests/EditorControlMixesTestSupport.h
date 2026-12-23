@@ -7,6 +7,7 @@
 #include <AudioAssets/AudioObjectKey.h>
 #include <AudioAssets/Modulation/ControlBus.generated.h>
 #include <AudioAssets/Modulation/ControlBus.h>
+#include <AudioAssets/Modulation/ControlGenerator.generated.h>
 #include <AudioAssets/Modulation/ControlLfo.generated.h>
 #include <AudioAssets/Modulation/ControlLfo.h>
 #include <AudioAssets/Modulation/ControlMix.generated.h>

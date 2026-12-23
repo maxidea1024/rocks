@@ -131,8 +131,8 @@ Result<void> FillSampleOutput(SoundAnalyzers& analyzers) noexcept {
     float* const targets[Channels] = {samples[0], samples[1]};
     for (uint32 block = 0; block < BlockCount; ++block) {
         for (uint32 frame = 0; frame < BlockFrames; ++frame) {
-            const double seconds =
-                static_cast<double>(block * BlockFrames + frame) / static_cast<double>(SampleRate);
+            const double seconds = static_cast<double>(block * BlockFrames + frame) /
+                                   static_cast<double>(SampleOutputRate);
             const auto wave =
                 static_cast<float>(math::Sin(math::TwoPi<double> * Frequency * seconds));
             for (uint32 channel = 0; channel < Channels; ++channel) {

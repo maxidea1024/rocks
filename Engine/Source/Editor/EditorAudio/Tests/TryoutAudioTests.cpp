@@ -126,7 +126,7 @@ TEST(EditorAudio_TryoutAudioAppliesPreferences) {
     REQUIRE(chunk.TryResize(PumpFrames * 2 * 4));
     const auto peak = [&]() noexcept {
         session.audio->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
-        REQUIRE(session.Frames(4));
+        CHECK(session.Frames(4));
         return MaxAbs(Span<const float>(chunk.Data(), chunk.Size()));
     };
     CHECK(peak() == 0.0f);
