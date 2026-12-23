@@ -88,13 +88,20 @@ public:
         desc.subsystems = Span<const WorldSubsystemType>(subsystems_);
         desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(memory, memory, types, desc);
-        if (created && created.Value()->Initialize()) {
+        if (!created) {
+            ready_ = Result<void>::Failure(created.Error());
+            return;
+        }
+
+        ready_ = created.Value()->Initialize();
+        if (ready_) {
             world_ = Move(created.Value());
         }
     }
 
-    bool IsReady() const noexcept {
-        return static_cast<bool>(world_);
+    // World를 만들고 초기화한 결과다. 성공이어야 다른 함수를 부를 수 있다.
+    const Result<void>& Ready() const noexcept {
+        return ready_;
     }
 
     World& Get() noexcept {
@@ -105,21 +112,30 @@ public:
         return *world_->GetSubsystem<NavigationWorldSubsystem>();
     }
 
-    bool AddBox(const Vec3d& location, const Vec3d& half) noexcept {
+    Result<void> AddBox(const Vec3d& location, const Vec3d& half) noexcept {
         auto actor = world_->SpawnActor<Actor>();
         if (!actor) {
-            return false;
+            return Result<void>::Failure(actor.Error());
         }
 
         auto box = world_->AddComponentDeferred<BoxComponent>(actor.Value());
         if (!box) {
-            return false;
+            return Result<void>::Failure(box.Error());
         }
 
-        auto placed = world_->With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
-            return value.SetRelativeLocation(location).IsOk() && value.SetBoxExtent(half).IsOk();
-        });
-        return placed && placed.Value() && world_->FinishAddingComponent(box.Value()).IsOk();
+        auto placed = world_->With<BoxComponent>(
+            box.Value(), [&](BoxComponent& value) noexcept -> Result<void> {
+                if (auto moved = value.SetRelativeLocation(location); !moved) {
+                    return moved;
+                }
+
+                return value.SetBoxExtent(half);
+            });
+        if (!placed) {
+            return placed;
+        }
+
+        return world_->FinishAddingComponent(box.Value());
     }
 
     // 주 Level과 셀로 되풀이해 읽을 Level을 저장해 둔다. 원본은 지운다.
@@ -210,45 +226,58 @@ private:
     Array<uint8> empty_;
     Array<uint8> main_;
     WorldSubsystemType subsystems_[1];
+    Result<void> ready_ = Result<void>::Success();
     UniquePtr<World> world_;
 };
 
+// 바닥을 짓다가 실패한 단계를 알리고 빈 데이터를 돌려준다.
+Array<uint8> FloorFailed(const char* step, ErrorCode error) noexcept {
+    printf("navigation floor failed: %s (%s)\n", step, ErrorCodeName(error));
+    return Array<uint8>(NavigationAllocator());
+}
+
 // 바닥 전체의 레벨 navigation 데이터를 짓는다. 실패하면 비어 있다.
 Array<uint8> BuildWhole(Allocator& memory, TypeRegistry& types, NamePool& names) noexcept {
-    Array<uint8> none(NavigationAllocator());
     WorkerScheduler scheduler(memory);
     const uint32 processors = platform::LogicalProcessorCount();
     WorkerSchedulerConfig config;
     config.workerCount = processors > 1 ? processors - 1 : 1;
-    if (!scheduler.Start(config)) {
-        return none;
+    if (auto started = scheduler.Start(config); !started) {
+        return FloorFailed("worker start", started.Error());
     }
 
     NavigationScene scene(memory, types, names, 1, &scheduler);
-    if (!scene.IsReady() || !scene.AddBox(Vec3d(0.0, 0.0, -FloorHalfHeight),
-                                          Vec3d(FloorHalf, FloorHalf, FloorHalfHeight))) {
-        return none;
+    if (!scene.Ready()) {
+        return FloorFailed("world", scene.Ready().Error());
+    }
+
+    if (auto added = scene.AddBox(Vec3d(0.0, 0.0, -FloorHalfHeight),
+                                  Vec3d(FloorHalf, FloorHalf, FloorHalfHeight));
+        !added) {
+        return FloorFailed("floor", added.Error());
     }
 
     for (double y = -FloorHalf + ObstacleHalf; y < FloorHalf; y += ObstacleSpacing) {
         for (double x = -FloorHalf + ObstacleHalf; x < FloorHalf; x += ObstacleSpacing) {
-            if (!scene.AddBox(Vec3d(x, y, ObstacleHalf),
-                              Vec3d(ObstacleHalf, ObstacleHalf, ObstacleHalf))) {
-                return none;
+            auto added = scene.AddBox(Vec3d(x, y, ObstacleHalf),
+                                      Vec3d(ObstacleHalf, ObstacleHalf, ObstacleHalf));
+            if (!added) {
+                return FloorFailed("obstacles", added.Error());
             }
         }
     }
 
     const Vec3d scale(FloorHalf / VolumeHalf, FloorHalf / VolumeHalf,
                       BoundsHalfHeight / VolumeHalf);
-    if (!scene.Get().SpawnActor<NavMeshBoundsVolume>(
-            SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), scale), {}))) {
-        return none;
+    auto volume = scene.Get().SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), scale), {}));
+    if (!volume) {
+        return FloorFailed("bounds volume", volume.Error());
     }
 
     const uint64 started = platform::MonotonicNanoseconds();
-    if (!scene.Get().BeginPlay()) {
-        return none;
+    if (auto began = scene.Get().BeginPlay(); !began) {
+        return FloorFailed("begin play", began.Error());
     }
 
     const NavMesh& mesh = scene.Navigation().AgentNavMesh(0);
@@ -257,12 +286,20 @@ Array<uint8> BuildWhole(Allocator& memory, TypeRegistry& types, NamePool& names)
     const Box<double> boxes[] = {Box<double>(Vec3d(-FloorHalf, -FloorHalf, -BoundsHalfHeight),
                                              Vec3d(FloorHalf, FloorHalf, BoundsHalfHeight))};
     NavLevelDataWriter writer;
-    if (!writer.AddAgent(mesh, {}, boxes, &names)) {
-        return none;
+    if (auto added = writer.AddAgent(mesh, {}, boxes, &names); !added) {
+        return FloorFailed("level data agent", added.Error());
     }
 
     Result<Array<uint8>> bytes = writer.Finish();
-    return bytes && scene.Get().Shutdown() ? Move(bytes.Value()) : Move(none);
+    if (!bytes) {
+        return FloorFailed("level data", bytes.Error());
+    }
+
+    if (auto stopped = scene.Get().Shutdown(); !stopped) {
+        return FloorFailed("shutdown", stopped.Error());
+    }
+
+    return Move(bytes.Value());
 }
 
 // 셀을 모두 올렸다가 모두 내린다. 내린 뒤 tile이 남으면 거짓이다.
@@ -276,7 +313,7 @@ bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
     Result<Array<uint8>> main = WriteNavMainData(whole);
     NavigationScene scene(memory, types, names, 2, nullptr);
     uint64 mainTime = 0;
-    if (!main || !scene.IsReady() || !scene.PrepareLevels() ||
+    if (!main || !scene.Ready() || !scene.PrepareLevels() ||
         scene.AdoptMain(main.Value().View(), mainTime).IsNull() || !scene.Get().BeginPlay()) {
         return false;
     }
@@ -393,7 +430,7 @@ bool MeasureNavigation(ModuleLoader& modules) noexcept {
 
         {
             NamePool names(memory);
-            measured = Run(memory, types, names);
+            measured = names.Initialize().IsOk() && Run(memory, types, names);
             measured = names.Shutdown().IsOk() && measured;
         }
 
