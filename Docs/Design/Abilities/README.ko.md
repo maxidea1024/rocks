@@ -1,6 +1,6 @@
 # Rocks 능력 체계 상세 설계
 
-기준일: 2026-12-24, 개정 1. 상태: 설계.
+기준일: 2026-12-24, 개정 2. 상태: 설계.
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR45(능력 체계)의 상세 설계다. CR45는 묶음 CM25(`AbilitySystemComponent`)의 선행이다. UE의 Gameplay Ability System에 해당한다.
 
@@ -16,7 +16,7 @@
 |---|---|
 | [1. 범위·모듈·단계·결정](01-ScopeModulesStages.ko.md) | 용어, 모듈, 이름 대응, 단계 AB0–AB10, 결정 ABD1–, 개정 이력 |
 | [2. 수치와 합산](02-Attributes.ko.md) | AB1 — `AttributeSet`, 바탕값과 지금 값, 합산식, 태그 횟수 |
-| [3. 효과 에셋](03-EffectAsset.ko.md) | AB2 — `AbilityEffect`, 크기 넷, 실행 사본 |
+| [3. 효과 에셋](03-EffectAsset.ko.md) | AB2 — `AbilityEffect`, 크기 넷, 실행 사본과 그것을 읽는 길 |
 | [4. 효과의 적용과 수명](04-ActiveEffects.ko.md) | AB2 — 적용 순서, 시간, 쌓기, 잡아 둔 값, 지우기 |
 | [5. 효과 규칙](05-EffectRules.ko.md) | AB3 — 면역, 태그 조건, 이어지는 효과, 능력 주기, 질의 |
 | [6. 능력](06-Abilities.ko.md) | AB4 — `AbilityDefinition`과 `Ability`, 부여, 시작, 비용, 재사용 대기, 끝내기 |

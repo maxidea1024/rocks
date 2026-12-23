@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-AB6의 범위다. UE 원본은 `GA/Private/GameplayCueManager.cpp`, `GA/Public/GameplayCueNotify_Actor.h`, `GameplayCueNotify_Burst.h`·`BurstLatent.h`·`Looping.h`다.
+AB6의 범위다. 신호의 타입, 효과의 `cues` 칸, 보내는 길(8.2·8.3절)은 효과가 쓰므로 AB2에서 만든다. AB6 전에는 받는 곳이 없다. UE 원본은 `GA/Private/GameplayCueManager.cpp`, `GA/Public/GameplayCueNotify_Actor.h`, `GameplayCueNotify_Burst.h`·`BurstLatent.h`·`Looping.h`다.
 
 ## 8.1 나누는 까닭
 

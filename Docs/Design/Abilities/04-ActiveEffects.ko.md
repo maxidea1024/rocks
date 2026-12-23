@@ -12,21 +12,23 @@ spec.Value().SetCallerValue(tags::DamageAmount, 25.0f);
 AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 ```
 
-돌려주는 것은 `AbilityEffectApplied{outcome, effect, refusal}`이다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
+돌려주는 것은 `AbilityEffectApplied{outcome, effect, refusal, skippedModifiers}`이다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
 
 순서는 UE와 같다.
 
 1. 권한 검사. 서버이거나 예측 스텝이어야 한다(10장).
-2. 면역. 붙어 있는 효과의 `Immunity` 규칙이 막으면 `Immune`이다. 막은 효과와 막힌 효과를 알린다.
+2. 면역. 붙어 있는 효과의 `Immunity` 규칙이 막으면 `Immune`이다. 억제된 효과의 면역은 듣지 않는다. 막은 효과와 막힌 효과를 알린다.
 3. 규칙마다 `CanApply`. 확률·태그 조건·직접 짠 조건이다.
-4. 모든 변경의 수치가 대상에 있는지. 하나라도 없으면 `MissingAttribute`다. UE는 이때도 거절하고 로그가 없다. Rocks는 Verbose로 남긴다. 나무 상자에 회복 효과를 쓰는 일은 흔해서 Warning이 아니다.
-5. 즉시 효과면 4.2절, 아니면 4.3절.
-6. 규칙마다 `OnApplied`. 이어지는 효과가 여기서 간다.
+4. 즉시 효과면 4.2절, 아니면 4.3절.
+5. 규칙마다 `OnApplied`. 이어지는 효과와 `RemoveOther`가 여기서 간다.
+6. `executeOnApply`인 주기 효과를 처음 한 번 실행한다. 새로 붙은 것만이고 쌓은 것은 아니다. UE는 다음 Tick에 한다. 같은 순서로 두되 프레임을 넘기지 않는다. 다른 효과를 지우는 규칙이 첫 피해보다 먼저인 것은 같다.
 7. 양쪽에 알린다: 대상의 `EffectApplied`, 원본의 `EffectAppliedToTarget`.
+
+**대상에 없는 수치.** 변경의 수치가 대상에 없으면 그 변경만 건너뛴다(ABD14). 나머지 변경, 태그, 규칙, 연출은 그대로다. `skippedModifiers`가 몇 개인지 말하고, 이름은 Verbose 로그와 진단(11장)에 있다. 붙어 있는 동안 그 수치의 묶음이 생기면 그때부터 듣는다(2.2절). 변경이 모두 건너뛰어도 효과는 붙는다. 태그만 주는 효과와 같다.
 
 적용 중 또 적용하는 깊이는 16까지다. 넘으면 Error 뒤 거절한다.
 
-거절은 흔한 일이라 오류가 아니다. `refusal`은 `Immune`·`Rule`·`MissingAttribute`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error 로그가 있다.
+거절은 흔한 일이라 오류가 아니다. `refusal`은 `NotReady`·`Immune`·`Rule`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error, `NotReady`만 Warning 로그가 있다.
 
 ## 4.2 실행
 
@@ -44,29 +46,38 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 대상에 같은 에셋의 효과가 이미 있고 쌓기가 켜져 있으면 새로 붙이지 않고 쌓는다. `BySource`는 원본 컴포넌트도 같아야 한다.
 
 - 새 수 = 옛 수 + 새 수. 한도를 넘으면 한도까지다.
-- 한도에 있는데 또 오면 넘침이다. `overflowEffects`를 적용한다. `denyOverflow`면 여기서 거절하고(기간도 새로 하지 않는다), `clearOnOverflow`면 붙은 것도 지운다.
+- 옛 수와 새 수의 합이 한도를 넘으면 넘침이다. 한도 5에 3개가 있고 4개가 오면 넘친 것이다. 처음 붙을 때부터 한도를 넘어도 같다. UE 5.8의 지금 기본 동작이다(옛 동작은 이미 한도에 있을 때만이다).
+  - `overflowEffects`를 한 번 적용한다.
+  - `denyOverflow`가 아니면 한도까지 채우고 기간과 적용 값을 새로 한다.
+  - `denyOverflow`이고 이미 한도였으면 거절이다. 기간도 새로 하지 않는다. 한도 아래였으면 한도까지 채운다.
+  - `denyOverflow`와 `clearOnOverflow`가 모두 켜져 있으면 붙어 있던 것까지 지우고 거절이다.
 - 적용 값은 새 것으로 바뀐다. 레벨이 다른 효과가 와도 새 레벨로 센다. UE와 같다. 규칙이 이미 준 능력은 그대로 잇는다.
-- 기간: `Refresh`는 처음부터, `Keep`은 그대로, `Extend`는 남은 시간에 더한다. 주기: `Restart`는 처음부터, `Keep`은 그대로다.
-- 크기는 쌓인 수를 곱한다. 더하기는 `크기 × 수`, 곱하기와 나누기는 `1 + (크기 − 1) × 수`, `MultiplyCompound`는 `크기^수`, `Override`는 그대로다.
+- 바꾸는 방법: 옛 적용 값이 준 것(태그, 막기, 변경)을 모두 빼고 새 적용 값의 것을 넣은 뒤, 태그와 수치의 알림을 한꺼번에 한다. 둘 다 준 태그는 사라졌다 생기지 않는다. 그래서 이번만 더한 태그(`grantedTags`)가 다르거나 에셋을 고쳐 사본이 바뀌었어도 빼는 것과 넣은 것이 짝이 맞는다. UE는 이 경우를 아직 처리하지 못한다고 적고 `ensure`로 알린다.
+- 기간: `Refresh`는 처음부터, `Keep`은 그대로, `Extend`는 남은 시간에 더한다. `maxDuration`이 있으면 그것을 넘지 않는다. 주기: `Restart`는 처음부터, `Keep`은 그대로다.
+- `scaleByStacks`면 크기는 쌓인 수를 곱한다. 더하기는 `크기 × 수`, 곱하기와 나누기는 `1 + (크기 − 1) × 수`, `MultiplyCompound`는 `크기^수`, `Override`는 그대로다.
 
 붙이는 순서는 이렇다.
 
 1. 대상 태그와 수치를 잡고 크기를 셈한다. 실패하면 거절이다. 붙은 것이 없다.
-2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 넷을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 0 이하면 거절이다(ABD9).
+2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 둘을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 0 이하면 거절이다(ABD9).
 3. 칸에 넣고 억제된 상태로 시작한다. `serial`을 준다.
-4. `ongoing` 태그 조건이 맞으면 억제를 푼다. 그때 변경을 합산에 넣고, 태그와 능력 막기를 걸고, 연출 신호를 켠다.
-5. `executeOnApply`인 주기 효과는 바로 한 번 실행한다.
+4. `ongoing` 태그 조건이 맞으면 억제를 푼다. 그때 변경을 합산에 넣고(주기 효과의 변경은 넣지 않는다 — 실행 때 바탕값을 바꾼다), 태그와 능력 막기를 걸고, 연출 신호를 켠다.
+
+처음 억제를 푸는 것은 붙이기의 일부다. `periodInhibition`(4.4절)은 그 뒤에 다시 억제됐다 풀릴 때부터 듣는다. 그래서 `executeOnApply`와 `ExecuteAndRestart`를 함께 켜도 처음에 두 번 실행하지 않는다. 억제된 채 붙은 `executeOnApply` 효과는 처음 풀릴 때 한 번 실행한다.
+
+**붙은 뒤의 계산 실패.** 살아 있는 값이 바뀌어 크기를 다시 셈하다 실패하면 앞의 크기를 그대로 쓰고 Error를 남긴다. 효과마다 실패가 이어지는 동안 한 번이다. 떼지 않는다. 주기 실행에서 실패하면 그 실행만 건너뛴다.
 
 `AbilityEffectHandle{ObjectHandle component, uint64 serial}`이다. 세대가 있어 지난 handle은 아무것도 가리키지 않는다.
 
 ## 4.4 시간
 
-컴포넌트의 일정이 `(시각, serial, 종류)`를 시각 순으로 갖는다(ABD6). 매 프레임 지난 시각까지의 일을 차례로 한다.
+World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴포넌트, serial)`을 시각 순으로 갖는다(ABD6). 매 프레임 지난 시각까지의 일을 차례로 한다. 자리는 World timer 다음이다(LateUpdate의 `TickableSubsystems`, [엔진 런타임](../EngineRuntime/15-TickDependencies.ko.md) 15장).
 
 - 같은 시각이면 주기가 끝남보다 먼저다. 5초짜리 1초 주기 효과는 다섯 번(적용할 때 실행하면 여섯 번) 돈다. 화면이 멈췄다 한꺼번에 돌아도 같다.
-- 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 따라잡는 횟수에 한도를 두지 않는다. 다만 주기의 하한은 1ms이고, 그보다 짧으면 데이터 오류다. 끝나지 않는 반복을 데이터에서 막는다.
+- 일을 하는 동안 능력 체계의 지금은 프레임의 시각이 아니라 그 일의 시각이다. 1.0초의 끝남이 건 3초짜리 효과는 프레임이 1.2초에 돌았어도 4.0초에 끝난다. 다른 컴포넌트에 건 것도 같다. 처리 밖에서 부른 적용은 World 시간을 쓴다.
+- 일을 하는 동안 새로 생긴 일도 지난 시각이면 이번에 한다. 따라잡는 횟수에 한도를 두지 않는다. 대신 시간이 언제나 앞으로 가게 한다. 주기와 기간의 하한은 1ms다. 데이터의 값이 짧으면 데이터 오류, 계산한 값이나 호출자가 준 값이 짧으면 `InvalidDuration`이나 `InvalidArgument`로 거절한다.
 - 시각은 World 게임 시간이다. pause와 시간 배율을 따른다.
-- 일정이 비면 컴포넌트는 Tick하지 않는다.
+- 일정이 비면 하는 일이 없다.
 - 억제된 동안 기간은 흐르고 주기는 실행하지 않는다. 풀릴 때 `periodInhibition`이 정한다: `Continue`는 원래 박자, `Restart`는 풀린 때부터 다시, `ExecuteAndRestart`는 바로 한 번 하고 다시다.
 
 끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. `Refresh`면 빼지 않고 기간만 새로 한다. 게임이 `EffectExpired`에서 스스로 지울 때 쓴다.
@@ -86,7 +97,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 `RemoveEffect(handle, stacks = 전부)`, `RemoveEffects(query)`, `RemoveEffectsWithTags(tags)`다.
 
 - 일부만 빼면 수와 크기만 바뀐다. 주기와 기간은 그대로다.
-- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`ComponentLeft`)와 알림을 부른다.
+- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 일정에서 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`ComponentLeft`)와 알림을 부른다.
 - 목록을 도는 가운데면 표시만 하고 실제 칸은 바깥 순회가 끝날 때 비운다(ABD7). 표시한 효과는 어떤 조회에도 나오지 않는다.
 
 ## 4.7 조회와 알림

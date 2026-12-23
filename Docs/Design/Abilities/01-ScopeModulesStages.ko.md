@@ -30,6 +30,8 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | 옛 형식 읽기(효과의 옛 태그 칸, 자기 자신을 능력으로 쓰는 배열) | 옮길 자료가 없다 |
 | 컴포지션 재생 task(`PlayMontageAndWait`) | `AnimationComposition` 재생이 들어온 뒤 AB5b에서 만든다 |
 | root motion 힘 task 다섯(`ApplyRootMotion…`) | 캐릭터 이동에 root motion 소스가 아직 없다([엔진 런타임](../EngineRuntime/35-CharacterMovement.ko.md) 35장). 그것과 함께 만든다 |
+| 연출의 애니메이션 notify와 시퀀서 트랙 | 애니메이션 notify는 AnimationComposition 재생과 함께 AB5b에서, 시퀀서 트랙은 시퀀서가 생길 때 만든다 |
+| 실행 계산에 넘기는 태그와 임시 변수(`PassedInTags`, transient aggregator) | 계산이 받는 문맥과 넣은 값(3.5절)으로 같은 일을 한다. |
 | 입력 번호(`InputID`) | Rocks는 입력 액션과 태그를 쓴다(6.7절) |
 | 효과 자체의 화면 표시(`UIData`) | 폐기 중인 형식이다. 화면용 값은 규칙 객체로 더할 수 있다(5장) |
 
@@ -60,6 +62,8 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | `FActiveGameplayEffectsContainer`·`FAggregator` | 안쪽 타입 `ActiveEffectList`·`AttributeAggregate` |
 | `FGameplayEffectQuery` | `AbilityEffectQuery` |
 | `FGameplayTagCountContainer` | `TagCountMap` |
+| `UGameplayTagReponseTable` | `TagEffectTable`(5.7절) |
+| `IAbilitySystemInterface` | `IAbilitySystemOwner`(2.7절) |
 | `UGameplayAbility`(클래스 하나) | `AbilityDefinition` 에셋과 `Ability` 객체 둘(ABD2) |
 | `FGameplayAbilitySpec`·`FGameplayAbilitySpecHandle` | `GrantedAbility`·`AbilityHandle` |
 | `FGameplayEventData` | `AbilityEventData` |
@@ -72,16 +76,16 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | 단계 | 내용 | 장 | 선행 |
 |---|---|---|---|
 | AB0 | 이 설계 | 전체 | — |
-| AB1 | `Abilities` 모듈, 태그 횟수, 수치와 합산, 컴포넌트의 뼈대 | 2 | — |
-| AB2 | 효과 에셋과 실행 사본, 크기 넷, 적용·시간·쌓기 | 3, 4 | AB1 |
-| AB3 | 효과 규칙 열하나, 질의, 직접 짠 계산 | 5 | AB2 |
-| AB4 | 능력: 정의, 부여, 시작과 끝, 비용, 재사용 대기, 이벤트·태그·입력으로 시작 | 6 | AB3 |
+| AB1 | `Abilities` 모듈, 태그 횟수, 수치와 합산, 컴포넌트의 뼈대, Actor에서 컴포넌트와 태그 찾기 | 2 | — |
+| AB2 | 효과 에셋과 실행 사본, 사본 읽기, 크기 넷, 적용·시간·쌓기, 연출 신호의 타입과 받는 인터페이스(`EffectCue`, `IAbilityCueSink`) | 3, 4, 8.2–8.3 | AB1 |
+| AB3 | 효과 규칙 여덟(능력을 다루는 셋 제외), 질의, 직접 짠 계산, 태그가 거는 효과 | 5 | AB2 |
+| AB4 | 능력: 정의, 부여, 시작과 끝, 비용, 재사용 대기, 이벤트·태그·입력으로 시작. 규칙 `EffectGrantAbilities`·`EffectBlockAbilities`·`EffectCancelAbilities`. 대상 자료의 타입(`AbilityTargetData`) | 6, 5.2, 7.3 | AB3 |
 | AB5a | 능력 task와 조준 | 7 | AB4 |
-| AB5b | 컴포지션 재생 task, root motion task | 7.5 | AnimationComposition 재생, CharacterMovement root motion |
-| AB6 | 연출 신호와 `AbilityCues` 모듈 | 8 | AB3 |
+| AB5b | 컴포지션 재생 task, root motion task, 연출의 애니메이션 notify | 7.5 | AnimationComposition 재생, CharacterMovement root motion |
+| AB6 | `AbilityCues` 모듈: 연출 에셋과 재생 | 8 | AB3 |
 | AB7 | Sparks 능력·수치·계산, 기다리기 | 9 | AB4, AB5a |
 | AB8 | 상태 저장과 복구 | 10.1–10.3 | AB4 |
-| AB9 | 네트워크 복제와 예측 | 10.4– | NW6, NW7, NW11 |
+| AB9 | 네트워크 복제와 예측 | 10.4– | NW6, NW7, NW11(필드 밖 예측 상태의 되돌리기 포함 — 10.6절) |
 | AB10 | 진단, 콘솔, Game Feature action 둘 | 11 | AB4 |
 
 ### 1.6 결정
@@ -93,7 +97,7 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | ABD3 | 실행은 에셋 객체가 아니라 읽기 전용 사본(`AbilityTemplateSet`)을 쓴다 | World 객체를 빌린 동안 에셋 Registry를 풀 수 없다. 사본은 커브 값과 태그를 미리 풀어 두므로 적용할 때마다 찾지 않는다. StateTree와 Smart Object도 이렇게 한다 |
 | ABD4 | "같은 효과"는 에셋 id로 판정한다 | 사본은 뿌리 에셋마다 따로 있을 수 있다. 쌓기와 질의가 사본 주소에 기대면 안 된다 |
 | ABD5 | 수치의 정본은 컴포넌트의 배열이고, `AttributeSet`의 필드는 그 사본이다 | 합산은 매우 자주 돈다. Sparks 필드는 객체 밖 상자에 있어 직접 읽고 쓰기가 비싸다. 쓰는 길을 컴포넌트 하나로 두면 둘이 어긋나지 않는다 |
-| ABD6 | 기간과 주기는 World timer가 아니라 컴포넌트의 일정이 센다 | 한 프레임에 여러 일이 겹치면 시각 순서대로 처리해야 결과가 프레임 속도에 매이지 않는다. 예측의 고정 스텝에서도 같은 코드를 쓴다 |
+| ABD6 | 기간과 주기는 World 하나의 일정(`AbilityWorldSubsystem`)이 시각 순서로 센다. 컴포넌트마다 두지 않는다 | 한 프레임에 여러 일이 겹치면 시각 순서대로 처리해야 결과가 프레임 속도에 매이지 않는다. 일정이 컴포넌트마다 있으면 A의 1.0초 일과 B의 0.9초 일의 순서가 프레임에 따라 바뀐다. UE도 World 하나의 timer가 센다. 예측하는 컴포넌트만 자기 일정을 따로 돌린다(10.6절) |
 | ABD7 | 살아 있는 효과는 주소가 바뀌지 않는 칸에 두고, 도는 동안 지운 것은 표시만 한다 | 적용이 다른 적용을 부르는 일이 흔하다. UE는 배열이 옮겨질까 봐 잠긴 동안 온 효과를 연결 목록에 따로 둔다 |
 | ABD8 | 실패한 크기 계산은 0으로 두지 않고 적용을 거절한다 | UE는 Warning 뒤 0을 쓴다. 비용 계산이 실패하면 공짜가 된다. 조용한 대체를 두지 않는다 |
 | ABD9 | 정한 시간 효과의 기간이 0 이하로 계산되면 적용을 거절한다 | UE는 Error 뒤 0.1초로 바꾼다. 까닭은 ABD8과 같다 |
@@ -101,7 +105,10 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | ABD11 | 직접 짠 계산은 클래스가 아니라 에셋 안의 하위 객체다 | UE는 클래스 기본값이라 값만 바꾸려 해도 클래스를 새로 만들어야 한다 |
 | ABD12 | 네트워크 예측은 예측 번호(prediction key)가 아니라 네트워킹의 예측 스텝을 쓴다 | [게임 네트워킹](../GameNetworking/09-Prediction.ko.md) 9장이 입력·재실행·한 번만 내는 효과를 이미 정했다. 두 방식을 함께 두면 되돌리기가 둘이 된다 |
 | ABD13 | 시작 실패의 이유는 엔진이 정한 태그다 | UE는 프로젝트가 태그를 정하지 않으면 이유가 빈다 |
+| ABD14 | 수치 하나가 대상에 없으면 그 변경만 건너뛴다. 효과는 붙는다 | UE와 같다. 갑옷 수치가 없는 상자도 같은 공격에 체력이 줄고 기절 태그를 받아야 한다. 건너뛴 것은 결과에 적는다 |
+| ABD15 | 에셋은 `SoftObjectRef`로 가리키고, 아직 읽지 않은 효과의 적용은 `NotReady`로 거절한다 | World 객체는 에셋을 강하게 가리킬 수 없다(ERD60). 게임이 멈춰 읽거나 나중에 몰래 적용하지 않는다. 처음 목록과 능력에 적은 효과는 엔진이 미리 읽으므로 보통은 볼 일이 없다 |
 
 ### 1.7 개정 이력
 
 - 개정 1(2026-12-24): 처음 씀.
+- 개정 2(2026-12-24): 설계 리뷰 반영. 없는 수치는 그 변경만 건너뜀(ABD14), 에셋을 읽는 길과 `NotReady`(3.4절, ABD15), 단계 순서(능력을 다루는 규칙 셋은 AB4, 연출 신호 타입은 AB2), 일정을 World 하나로(ABD6), 합산의 의존 순서와 고리(2.4절), Actor에서 컴포넌트와 태그 찾기(2.7절), 넘침을 UE 5.8의 지금 동작으로(4.3절), 쌓을 때 옛 몫을 빼고 새로 넣기, `Commit`을 한 번에 되거나 안 되게(6.5절), 끝난 뒤 이어지는 스크립트(6.8절), 복구 순서(10.3절), 예측이 필드 밖 상태를 되돌려야 함(10.6절). 최대 기간·쌓인 수를 곱할지·이어지는 효과를 함께 지우기·태그가 거는 효과·시작 막기를 더함.

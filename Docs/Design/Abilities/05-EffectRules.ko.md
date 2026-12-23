@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-AB3의 범위다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 클래스와 `GA/Private/GameplayEffect.cpp`의 `FGameplayEffectQuery`다.
+AB3의 범위다. 능력을 다루는 규칙 셋(`EffectGrantAbilities`·`EffectBlockAbilities`·`EffectCancelAbilities`)은 능력이 생기는 AB4에서 만든다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 클래스와 `GA/Private/GameplayEffect.cpp`의 `FGameplayEffectQuery`다.
 
 ## 5.1 `EffectRule`
 
@@ -26,10 +26,10 @@ AB3의 범위다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 �
 | `EffectTagConditions` | `TargetTagRequirements` | `application`(적용 조건), `ongoing`(맞지 않으면 억제), `removal`(맞으면 지움). 셋 모두 `TagRequirements`다 |
 | `EffectChance` | `ChanceToApply` | `LeveledValue` 확률. 1 이상이면 늘, 0 이하면 결코 |
 | `EffectCustomCondition` | `CustomCanApply` | 직접 짠 `EffectCondition` 하위 객체들. 모두 참이어야 한다 |
-| `EffectImmunity` | `Immunity` | 질의 여럿. 붙어 있는 동안 맞는 효과의 적용을 막는다 |
+| `EffectImmunity` | `Immunity` | 질의 여럿. 붙어 있고 억제되지 않은 동안 맞는 효과의 적용을 막는다 |
 | `EffectRemoveOther` | `RemoveOther` | 적용할 때 질의에 맞는 다른 효과를 지운다. 같은 에셋의 효과는 지우지 않는다 |
-| `EffectAdditional` | `AdditionalEffects` | `onApplied`(원본 태그 조건이 있다), `onCompleteAlways`·`onExpired`·`onRemovedEarly` |
-| `EffectGrantAbilities` | `Abilities` | 붙어 있는 동안 능력을 준다. 레벨은 `LeveledValue`, 빼는 방법은 `Cancel`·`WhenEnded`·`Keep`이다 |
+| `EffectAdditional` | `AdditionalEffects` | `onApplied`, `onCompleteAlways`·`onExpired`·`onRemovedEarly`. `onApplied`의 항목은 하위 객체 `EffectLink{effect, requiredSourceTags, endWithOwner, stacksToRemove}`다. `endWithOwner`면 이 효과가 떨어질 때 함께 떨어진다. `copyCallerData`면 넣은 값과 더한 태그를 이어지는 효과에 넘긴다 |
+| `EffectGrantAbilities` | `Abilities` | 붙어 있는 동안 능력을 준다. 항목은 하위 객체다(정의, 입력 태그, 레벨). 레벨은 `LeveledValue`, 빼는 방법은 `Cancel`·`WhenEnded`·`Keep`이다 |
 | `EffectBlockAbilities` | `BlockAbilityTags` | 붙어 있는 동안 이 태그의 능력을 막는다 |
 | `EffectCancelAbilities` | `CancelAbilityTags` | 맞는 능력을 취소한다. 적용할 때나 실행할 때마다 |
 
@@ -42,7 +42,7 @@ AB3의 범위다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 �
 
 `ongoing`·`removal`이 보는 태그만 컴포넌트가 감시한다. 태그가 바뀌면 그 효과만 다시 본다. 처리 순서는 태그 알림의 순서(2.5절)다.
 
-한 효과가 준 태그가 자기 `ongoing`을 깨면 켜짐과 꺼짐이 되풀이된다. 데이터 검사가 자기 태그와의 충돌을 잡고, 둘 이상이 엮인 고리는 2.5절의 한도가 끊는다. Error는 되풀이한 효과의 이름을 적는다.
+한 효과가 준 태그가 자기 `ongoing`을 깨면 켜짐과 꺼짐이 되풀이된다. 데이터 검사가 자기 태그와의 충돌을 잡고, 둘 이상이 엮인 고리는 2.5절의 되풀이 한도가 끊는다. 끊긴 효과는 억제된 채 남고, 고리에 든 태그가 다음에 바뀔 때 다시 본다. Error는 되풀이한 효과의 이름을 적는다.
 
 ## 5.4 질의
 
@@ -74,3 +74,9 @@ AB3의 범위다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 �
 - 실패하면 낸 결과를 모두 버린다. 피해만 들어가고 흡혈이 빠지는 반쪽 결과를 두지 않는다.
 - 항목만의 변경은 잡은 수치의 합산 사본에 더해 센다. 대상에 붙지 않는다.
 - 즉시와 주기 효과에만 있다.
+
+## 5.7 태그가 거는 효과 — `TagEffectTable`
+
+UE `UGameplayTagReponseTable`이다. 에셋의 항목은 `{태그, 효과 목록, 반대 태그, 효과 목록, 수의 한도}`다. 컴포넌트의 `tagEffects`(Edit, `SoftObjectRef`)로 고른다. UE는 프로젝트 전역 설정 하나다.
+
+- 두 태그의 수를 뺀 값이 양이면 앞의 효과를, 음이면 뒤의 효과를 그 수만큼의 레벨로 붙인다. 0이면 뗀다. "빨라짐 3, 느려짐 2면 빨라짐 1"이 데이터로 된다.

@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-AB5의 범위다. UE 원본은 `GA/Public/Abilities/Tasks/`와 `GA/Public/Abilities/GameplayAbilityTargetTypes.h`, `GameplayAbilityTargetActor*.h`다.
+AB5의 범위다. 대상 자료의 타입(7.3절)은 이벤트가 싣고 다니므로 AB4에서 먼저 만든다. UE 원본은 `GA/Public/Abilities/Tasks/`와 `GA/Public/Abilities/GameplayAbilityTargetTypes.h`, `GameplayAbilityTargetActor*.h`다.
 
 ## 7.1 `AbilityTask`
 
@@ -55,7 +55,7 @@ task의 자식 task(`GameplayTask` 7장이 CR45로 미룬 것)를 여기서 더�
 
 - `StartTargeting(ability)`, `ConfirmTargeting()`, `CancelTargeting()`, event `targetReady`·`cancelled`.
 - 확인 방식은 `Instant`(바로), `UserConfirmed`(확인을 기다림), `Custom`(Actor가 정함), `CustomMulti`(여러 번)다.
-- 엔진이 주는 것: `TargetTraceActor`(선·구 추적, 조준점에서 시작점으로 다시 추적하는 UE의 두 단계), `TargetGroundActor`(바닥에 놓기. 기울기와 겹침 검사), `TargetRadiusActor`(반지름 안의 모든 Actor), `TargetPlacementActor`(놓을 물체의 미리보기). UE의 여덟 클래스 가운데 중간 기반 셋을 뺀 것이다.
+- 엔진이 주는 것: `TargetTraceActor`(선·구 추적, 조준점에서 시작점으로 다시 추적하는 UE의 두 단계), `TargetGroundActor`(바닥에 놓기. 기울기와 겹침 검사), `TargetRadiusActor`(반지름 안의 모든 Actor), `TargetPlacementActor`(놓을 물체의 미리보기). UE의 여섯 파생 클래스 가운데 중간 기반(`_Trace`, `_ActorPlacement`의 기반 등)을 합친 것이다.
 - 추적은 물리 질의와 콜리전 프로필을 쓴다. 가늠쇠(`TargetReticle`)는 조준 Actor에 붙는 Actor로, 유효한지와 대상을 받는다.
 - `WaitTargets`는 클래스로 새로 만들거나 이미 만든 조준 Actor를 받는다. 새로 만든 것은 task가 끝날 때 없앤다. 받은 것은 부른 쪽의 것이다.
 

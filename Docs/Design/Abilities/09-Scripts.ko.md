@@ -18,15 +18,19 @@ class Fireball : Ability {
     }
 
     async fn Cast() {
-        let aim = WaitTargets(AimActor) ?? return;
+        let aim = WaitTargets(AimActor);
         await aim.Finished;
         if (!(aim?.IsConfirmed() ?? false) || !Commit()) {
             Cancel();
             return;
         }
 
-        let bolt = SpawnProjectile(AvatarActor(), Speed) ?? return;
-        // …
+        // 어느 길로 나가든 End나 Cancel을 부른다. 그냥 return하면 능력이 켜진 채 남는다.
+        if (!ThrowBolt(aim)) {
+            Cancel();
+            return;
+        }
+
         End();
     }
 
@@ -35,7 +39,7 @@ class Fireball : Ability {
 ```
 
 - Actor나 컴포넌트가 아닌 Sparks 객체에는 `on` 수명 hook이 없다. 그래서 재정의 함수를 쓴다. 재정의 함수는 바로 돌아와야 하므로 기다리는 일은 `Launch`로 시작한다.
-- 능력이 끝나면 그 객체를 `this`로 기다리던 실행을 모두 취소한다(`CancelPendingScriptCalls`). `End()`를 부른 조각은 끝까지 돈다. 끝난 뒤 남은 줄이 `ApplyEffect` 같은 것을 부르면 Warning 뒤 아무 일도 하지 않는다.
+- 능력이 끝나면 그 객체를 `this`로 기다리던 실행을 모두 취소한다(`CancelPendingScriptCalls`). `End()`를 부른 조각은 끝까지 돌고, 그 뒤에 또 기다리면 그것도 취소한다(6.8절). 끝난 뒤 남은 줄이 `ApplyEffect` 같은 것을 부르면 Warning 뒤 아무 일도 하지 않는다.
 - 스크립트 안의 오류로 `ReceiveActivate`가 끝나면 능력을 취소한다. 오류 난 능력이 켜진 채 남아 다른 능력을 막지 않는다.
 - 클래스를 다시 읽으면 도는 능력은 끝까지 가고, 필드는 Sparks 다시 읽기의 규칙으로 옮긴다. 조건을 묻는 객체는 새 본문을 쓴다.
 
@@ -43,7 +47,8 @@ class Fireball : Ability {
 
 7.2절의 task마다 능력 함수 하나가 있고 `AbilityWait`(또는 결과를 가진 파생)을 준다. `InitStateWait`와 같은 모양이다.
 
-- `Finished` event가 한 번 온다. 능력이 끝나 취소됐으면 오지 않는다. 기다리던 실행도 취소되므로 볼 사람이 없다.
+- `Finished` event가 언제나 한 번 온다. 능력이 먼저 끝났으면 `WasCancelled()`가 참이다. 능력 자신이 기다리던 실행은 이미 취소돼 보지 못하지만, 다른 객체가 기다릴 수 있다. `InitStateWait`의 약속과 같다.
+- 기다리기를 만드는 함수는 언제나 객체를 준다. 시작하지 못했으면(대상이 없음 등) Warning 뒤 다음 단계에 취소로 끝난다. 부르는 쪽이 `?? return`으로 빠져나가며 능력을 끝내지 않는 실수를 만들지 않는다.
 - 바로 끝나는 기다리기도 다음 스크립트 단계에 알린다. `await` 앞에 끝나 놓치는 일이 없다.
 - 여러 번 오는 것(`Repeat`, 계속 듣는 `WaitEvent`)은 `Next` event와 결과 함수를 쓴다.
 - 결과는 `await` 직후에 읽는다. 그 뒤에는 객체가 사라졌을 수 있다. Sparks가 `T?`로 바꿔 이것을 강제한다.
@@ -76,7 +81,7 @@ class WarriorSet : AttributeSet {
 
 ## 9.5 부르는 쪽
 
-- 컴포넌트의 함수와 event가 모두 스크립트에 보인다: `GiveAbility`, `TryActivateByTags`, `ApplyEffect(effect, level)`, `MakeSpec(effect, level)` → `AbilityEffectSpecBox`, `Attribute(...)`, `HasTag(...)`, `on Abilities.EffectApplied(...)`.
+- 컴포넌트의 함수와 event가 모두 스크립트에 보인다: `GiveAbility`, `TryActivateByTags`, `Preload(effect)`, `ApplyEffect(effect, level)`, `MakeSpec(effect, level)` → `AbilityEffectSpecBox`, `Attribute(...)`, `HasTag(...)`, `on Abilities.EffectApplied(...)`.
 - 적용 값은 크고 복사 규칙이 있어(3.5절) 객체로 감싼다. `SetCallerValue(tag, value)`를 부르고 `ApplyTo(target)`한다. `ApplyTo`는 복사해 쓰므로 여러 번 부를 수 있다.
 - 수치 감시는 `WatchAttribute(name)`이 주는 `AttributeWatchObject`의 `Changed(old, now)` event다.
 
