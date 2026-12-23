@@ -312,8 +312,11 @@ TEST(WorldIntegration_RuntimeMaterialSceneTerrain) {
     materials.ReleaseRuntimeMaterial(brush.Value());
     const auto removesBrush = [&]() noexcept {
         bool removed = false;
-        for (const render::RenderMaterialId material : frame.packets[0].changes.materialRemoves) {
-            removed = removed || material == brushId;
+        // 제거는 마지막 World의 packet에 실린다.
+        for (const render::RendererFramePacket& packet : frame.packets) {
+            for (const render::RenderMaterialId material : packet.changes.materialRemoves) {
+                removed = removed || material == brushId;
+            }
         }
 
         return removed;
