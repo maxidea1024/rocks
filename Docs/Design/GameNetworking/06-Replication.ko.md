@@ -132,7 +132,7 @@ schema 내용:
 - 위치: Actor의 월드 transform이 바뀌면 씬의 transform 변경 전파가 복제 dirty와 공간 dirty를 함께 세운다. 권한 측 이동 코드는 따로 할 일이 없다.
 - 클라이언트가 받은 값을 객체에 쓰는 경로는 7.11절이 정한다(setter의 검증과 dirty 표시를 거치지 않는다).
 
-**놓친 통지 찾기**(개발 도구, 10.11절): `net.debug.verify_dirty N`을 켜면 tick마다 등록 객체의 1/N을 돌아가며 다시 양자화해서 상태 저장소와 비교한다. dirty 표시 없이 값이 달라진 필드를 찾으면 타입·필드·객체 이름과 함께 오류를 낸다. 이 검사는 복제를 구동하지 않고 진단만 한다.
+**놓친 통지 찾기**(개발 도구, 10.11절): `net.debug.verify_dirty N`을 켜면 tick마다 등록 객체의 1/N을 돌아가며 다시 양자화해서 상태 저장소와 비교한다. dirty 표시 없이 값이 달라진 필드를 찾으면 타입·필드·객체와 함께 오류를 낸다(같은 타입의 같은 필드는 한 번, 횟수는 `net.repl.missed_dirty`가 센다). 이 검사는 복제를 구동하지 않고 진단만 한다. 값도 dirty도 바꾸지 않는다.
 
 ## 6.5 상태 저장소
 
@@ -231,14 +231,14 @@ schema 내용:
 
 | 타입 | 동작 | 참고 |
 | --- | --- | --- |
-| `NetArray<T>` | 원소마다 안정 ID와 변경 순번을 갖는다. 추가·삭제·변경을 원소 단위로 보낸다. 순서는 보장하지 않는다(정렬 키를 원소에 둔다). 원소별 `OnAdded`·`OnChanged`·`OnRemoved` | UE Fast Array |
-| `NetList<T>` | 순서 있는 배열. 뒤에 붙이기·빼기·한 칸 쓰기·비우기를 연산으로 보내고, 받는 쪽이 연산 순번에 공백을 보면 전체를 다시 받는다 | FishNet SyncList |
-| `NetMap<K, V>`·`NetSet<T>` | 키 단위 변경 순번 | FishNet SyncDictionary·SyncHashSet |
+| `NetArray<T>` | 원소마다 안정 ID를 갖는다. 추가·삭제·변경을 원소 단위로 보낸다. 순서는 보장하지 않는다(정렬 키를 원소에 둔다). 빼기는 마지막 원소와 바꾼다. 원소별 `OnAdded`·`OnChanged`·`OnRemoved` | UE Fast Array |
+| `NetList<T>` | 순서 있는 배열. ID가 순서대로 커지고 받는 쪽은 ID 순으로 놓는다. 뒤에 붙이기·빼기·한 칸 쓰기는 그 원소만 보낸다. 중간 삽입은 뒤 원소들이 새 ID를 받아 다시 나간다 | FishNet SyncList(연산 기록 방식은 쓰지 않는다 — 6.16절) |
+| `NetMap<K, V>`·`NetSet<T>` | 키가 곧 ID다 | FishNet SyncDictionary·SyncHashSet |
 | `NetTimer` | 시작 tick·길이·멈춤 여부만 복제한다. 남은 시간은 양쪽이 tick 시계로 계산한다 | FishNet SyncTimer |
 | `NetStopwatch` | 시작 tick·멈춘 시점 | FishNet SyncStopwatch |
 | `NetTransform` | 위치·회전·(선택) 속도·붙은 부모와 상대 transform. Actor의 `replicateTransform`이 켜지면 루트에 자동으로 붙는다 | UE ReplicatedMovement |
 
-- 컨테이너의 변경 bit는 필드 하나지만 내부에 원소 단위 변경 순번이 있어 연결마다 `sentRev` 뒤에 바뀐 원소만 보낸다. 원소 상한은 `NetMaxCount`(기본 1,024)다.
+- 컨테이너의 변경 bit는 필드 하나지만 상태 저장소가 원소마다 변경 순번을 두어 연결마다 `sentRev` 뒤에 바뀐 원소만 보낸다. 원소 상한은 `NetMaxCount`(기본 1,024)다. 구조와 규칙은 6.16절에 있다.
 - **보통 컨테이너 필드**(`Array<T>`·`Map<K, V>`·`Set<T>`에 `Replicated`를 단 것)는 필드 전체 직렬화기를 쓴다: 원소 수 + 원소들. 원소 하나만 바뀌어도 필드 전체를 다시 보낸다. `Map`·`Set`은 키의 양자화 값 순서로 정렬해서 쓴다(양쪽의 양자화 상태가 같은 byte가 되어 비교와 `checksum` 검사가 성립한다). 받는 쪽 컨테이너의 순회 순서는 그 컨테이너의 규칙을 따른다. 원소 상한의 기본은 64다(`NetMaxCount`로 바꾼다). 원소에는 필드의 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`가 적용되고, 원소가 문자열이면 그 상한은 문자열의 기본값이다(다르게 하려면 struct 멤버로 감싼다). 필드의 최대 직렬화 크기(`NetMaxCount` × 원소 최대 bit. 토큰은 번호 크기로 센다)가 16,384 bit(2 KiB, 고정)를 넘으면 schema 생성이 오류를 낸다(상한을 줄이거나 위 표의 타입을 쓴다). 여러 필드가 함께 바뀌어 레코드가 패킷을 넘으면 3.7절의 길로 간다. 제자리에서 고친 뒤에는 `ROCKS_NET_DIRTY`가 필요하다(6.4절). 작은 목록에 쓰고, 크거나 자주 바뀌는 목록은 위 표의 타입을 쓴다.
 - `NetTimer`류는 값이 흐르는 동안 대역을 쓰지 않는다. 연산(시작·멈춤·재개)이 있을 때만 필드가 바뀐다.
 
@@ -288,7 +288,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 | NW5a | 모듈 `NetReplication`. 필드 직렬화기(6.3절 표), 양자화 상태, `NetSchema`와 해시. schema는 시험이 손으로 만든 서술에서 만든다 | `net.quantize.clamped` 계수와 경고 |
 | NW5b | 메타 컴파일러 지정자(6.2절 표)와 `FieldSchema::net`, 등록된 타입에서 `NetSchema` 만들기, 타입 지정자 | `net.schema [타입]` |
 | NW5c | 변경 표시(6.4절)와 `NetStateStore`(6.5절), 양자화 패스(한 스레드 — 병렬은 NW9) | `net.repl.*`의 dirty·양자화 계수 |
-| NW5d | 놓친 표시 찾기, 표준 타입 가운데 저장소만으로 되는 `NetArray`·`NetList`·`NetMap`·`NetSet` | `net.debug.verify_dirty` |
+| NW5d | 놓친 표시 찾기(d1), 표준 타입 가운데 저장소만으로 되는 `NetArray`·`NetList`·`NetMap`·`NetSet`의 컨테이너와 메타 컴파일러(d2), 키 단위 상태와 delta(d3) | `net.repl.missed_dirty` |
 
 `NetTimer`·`NetStopwatch`는 tick 시계가 생기는 NW11, `NetTransform`은 객체 등록부가 생기는 NW6에서 한다. RPC 표는 NW7에서 schema에 더한다.
 
@@ -331,6 +331,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 | RMC3503 | 함께 쓸 수 없는 지정자(`Predicted`와 `SkipOwner` 등, `NetSplit`과 값 지정자), `Vec3`·`Transform` 같은 수학 타입의 `NetSplit`(값 하나로 줄이므로 멤버로 나누지 않는다) |
 | RMC3504 | `OnReplicated` 함수의 모양. 이전 값을 값으로 받는 모양은 복사할 수 있는 타입에만 쓴다(`String`·컨테이너는 `const T&`) |
 | RMC3505 | 클래스의 복제 필드 수(기반 포함)가 256을 넘음, 그룹이 8개를 넘음 |
+| RMC3506 | `NetArray`·`NetList`·`NetMap`·`NetSet`의 자리: `Replicated` 클래스 필드의 최상위에만 쓴다. struct 멤버, 다른 컨테이너·`Optional`·정적 배열의 원소, `Replicated`가 없는 필드, 원소가 강한 참조인 것은 거부 |
 
 - 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`·`NetMaxCount`·`NetMaxElementBytes`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
 - `EditorOnly`·이벤트·bitfield·`Digest256`·`InstancedStruct`·`PropertyBag` 필드에는 쓸 수 없다. `Transient`와는 함께 쓸 수 있다(저장하지 않지만 복제하는 값).
@@ -358,9 +359,31 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 타입 revision이 바뀐 객체는 새 schema의 칸으로 옮기고 새로 생긴 객체처럼 다룬다(모든 필드가 다음 패스에서 바뀐 것이 된다). 새 schema를 만들 수 없으면 등록을 풀고 오류를 남긴다.
 - 계수: `net.repl.objects`(gauge), `net.repl.dirty_objects`, `net.repl.quantized`(양자화한 필드), `net.repl.unchanged_after_quantize`.
 
-**놓친 표시 찾기**는 6.4절대로다. 양자화한 결과를 비교하므로 정밀도보다 작은 차이는 알리지 않는다.
+**놓친 표시 찾기**(NW5d1). 양자화한 결과를 비교하므로 정밀도보다 작은 차이는 알리지 않는다.
 
-**시험**: 형식마다 경계값·왕복·범위 밖 비트 거부·잘린 입력, 같은 값의 byte가 항상 같음, 정밀도별 최대 오차, schema 해시의 바뀌는 조건과 바뀌지 않는 조건 전부, 지정자 규칙마다 통과·거부, 쓰기 경로마다 표시(등록 전·후, 같은 값, 실패한 쓰기), 저장소의 칸 재사용과 순번, 할당 실패 때 이전 상태 유지, `verify_dirty`가 직접 대입을 찾음.
+- `NetStateCapture::VerifyDirty(portion, context)`가 등록 객체의 1/portion을 살피고 다음 호출은 그 뒤를 잇는다. `Capture` 다음에 부른다. dirty로 남은 필드(할당 실패로 미룬 것), 첫 패스를 기다리는 객체, 파괴 요청된 객체, 지금 값을 양자화할 수 없는 필드는 건너뛴다.
+- 비교는 `NetSchema::Matches`가 한다. 상태를 바꾸지 않고 잘림·거절 계수와 경고도 내지 않는다.
+- CVar `net.debug.verify_dirty`는 이 함수를 tick마다 부르는 송신 단계와 함께 NW6에서 등록한다. 그전에는 시험이 직접 부른다.
+
+**원소 단위 컨테이너**(NW5d2). `<Object/NetContainers.h>`(ObjectRuntime)에 둔다. 게임 모듈이 `NetReplication`에 의존하지 않게 하는 것이다(NWD15).
+
+- 저장·편집·경로·Details는 보통 컨테이너와 같다. 각각 `Array<T>`·`OrderedMap<K, V>`·`OrderedSet<T>`에서 파생해 기존 codec을 그대로 쓰고, 리플렉션 종류도 `Array`·`Map`·`Set`이다. ID는 저장하지 않는다.
+- 파생 타입은 기반의 쓰는 함수를 가리고, 고치는 연산이 스스로 변경을 표시한다. 원소를 제자리에서 고칠 때는 `Modify(자리, 함수)`를 쓴다. 읽기는 `const` 원소만 준다.
+- 표시할 곳(Registry, handle, 필드 ID)은 `WatchNetDirty`가 `RuntimeContainerOps::bind`로 묶는다. 묶이지 않은 컨테이너(복제하지 않는 객체, 지역 변수)의 연산은 표시 없이 동작한다. 표시는 `MarkNetWritten`을 거치므로 `netWatched`와 스레드 검사가 같다.
+- `NetArray`·`NetList`는 원소와 나란한 `uint32` ID 배열을 갖는다. codec·편집이 기반 `Array`를 통해 내용을 통째로 바꿔 개수가 어긋나면 다음에 쓰거나 읽을 때 ID를 맞춘다. 이 경로는 리플렉션 쓰기라 필드 표시는 이미 섰다. ID를 다 쓰면 전체에 새 번호를 준다.
+
+**키 단위 상태**(NW5d3).
+
+- 직렬화기 `KeyedMap`(`NetMap`과, ID를 키로 하는 `NetArray`·`NetList`)과 `KeyedSet`을 더한다. 칸은 원소 블록(보통 `Map`·`Set`과 같은 배치, 키 순 정렬)과 이력 블록 둘이다. 이력은 원소마다의 변경 순번, 지운 키의 묘비와 순번, 바닥 순번이다. 이력은 권한 쪽만 갖고 상태 비교·`checksum`에 들지 않는다.
+- 양자화는 새 원소 블록을 만든 뒤 옛 것과 키 순으로 합친다. 새 키와 값이 달라진 키는 이번 패스의 순번을 받고, 사라진 키는 묘비가 된다. 다시 생긴 키의 묘비는 지운다. 필요한 할당을 모두 마친 뒤에 바꾸므로 실패하면 이전 상태와 이력이 남는다. 순번은 `NetValueContext::revision`으로 받는다.
+- 묘비가 max(16, 원소 수)를 넘으면 오래된 절반을 버리고 바닥 순번을 버린 것 가운데 가장 큰 순번으로 올린다.
+- `NetSchema::WriteSince(필드, 상태, since)`: 앞 bit가 전체와 delta를 가른다. `since`가 0이거나 바닥 순번보다 작으면 전체, 아니면 순번이 `since`보다 큰 원소와 묘비만 싣는다. delta가 전체보다 크면 전체를 싣는다. 보통 형식에는 `Write`와 같은 bit이다.
+- delta는 원소를 통째로 싣고 여러 번 적용해도 결과가 같다. 모르는 키의 묘비는 무시한다. 그래서 FishNet식 연산 순번과, 공백을 봤을 때 전체를 다시 달라는 요청이 필요 없다. 잃은 레코드는 `sentRev`를 되돌리는 보통 규칙(6.5·7.9절)이 다시 보낸다.
+- 받은 원소 수가 상한을 넘거나 키 순서가 틀리면 CorruptData다. delta를 적용한 결과가 상한을 넘어도 같다.
+- 원소 하나의 상한은 16,384 bit, 필드 전체의 상한은 2,097,152 bit(256 KiB)다. 패킷을 넘는 것은 3.7절의 길로 간다.
+- 원소별 `OnAdded`·`OnChanged`·`OnRemoved`는 받은 값을 객체에 쓰는 NW6(7.11절)에서 한다.
+
+**시험**: 형식마다 경계값·왕복·범위 밖 비트 거부·잘린 입력, 같은 값의 byte가 항상 같음, 정밀도별 최대 오차, schema 해시의 바뀌는 조건과 바뀌지 않는 조건 전부, 지정자 규칙마다 통과·거부, 쓰기 경로마다 표시(등록 전·후, 같은 값, 실패한 쓰기), 저장소의 칸 재사용과 순번, 할당 실패 때 이전 상태 유지, `VerifyDirty`가 직접 대입을 찾음, 원소 단위 컨테이너의 연산마다 표시, 임의의 연산 열과 임의의 `since`에서 delta를 적용한 상태가 전체를 받은 상태와 같음(묘비를 버린 뒤 포함).
 
 **받은 Text 읽기**(Localization LZ7c, c7f8fced4, `<Localization/ReceivedText.h>`, Localization 04장 4.9절).
 
