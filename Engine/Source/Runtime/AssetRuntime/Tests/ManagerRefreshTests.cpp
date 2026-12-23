@@ -74,11 +74,23 @@ struct RefreshRig {
             return false;
         }
 
-        // 표에는 첫 id만 있다(나머지는 준비자가 넘긴다).
+        // 표에는 첫 id만 있다(나머지는 준비자가 넘긴다). 표의 Hard 의존 대상은 모두 표에 있어야
+        // 하므로 첫 id가 Hard로 가리키는 것이 있으면 표를 비우고 첫 id도 준비자가 넘긴다.
         FillManifestHeader(initial);
-        auto added = initial.entries.TryEmplaceBack(initial.entries.GetAllocator());
-        if (!added || !CopyCookedManifestEntry(rig.scene.EntryOf(*ids.begin()), *added.Value()) ||
-            !ValidateCookedManifest(initial, initial.entries.GetAllocator()).IsOk()) {
+        const CookedManifestEntry& first = rig.scene.EntryOf(*ids.begin());
+        bool hasHard = false;
+        for (const CookedManifestDependency& dependency : first.dependencies) {
+            hasHard = hasHard || dependency.kind == PackageDependencyKind::Hard;
+        }
+
+        if (!hasHard) {
+            auto added = initial.entries.TryEmplaceBack(initial.entries.GetAllocator());
+            if (!added || !CopyCookedManifestEntry(first, *added.Value())) {
+                return false;
+            }
+        }
+
+        if (!ValidateCookedManifest(initial, initial.entries.GetAllocator()).IsOk()) {
             return false;
         }
 

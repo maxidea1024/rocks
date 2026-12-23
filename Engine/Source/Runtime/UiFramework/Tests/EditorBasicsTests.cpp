@@ -1374,7 +1374,10 @@ TEST(UiFramework_SuggestionTextBoxScrollsLongLists) {
                      }
                  }
              })}));
-    REQUIRE(bench.Make(box.Value()));
+    // 상자를 세로 스택에 두어 아래에 목록 자리를 남긴다(그대로 두면 상자가 viewport를 채운다).
+    auto column = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(column && column.Value()->TryAddSlot(box.Value(), Auto));
+    REQUIRE(bench.Make(column.Value()));
     REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
     REQUIRE(PressKey(bench, input::Key::Up));
     REQUIRE(bench.Frame() && box.Value()->Suggestions().Size() == Count);

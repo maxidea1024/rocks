@@ -86,6 +86,7 @@ struct ReplaceRig : SceneRig {
             return false;
         }
 
+        resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
         component = AddMeshTo(*secondWorld, actor, MaterialAsset);
         RenderSceneFrame frame;
         if (component.IsNull() || !Frame(frame) || frame.packets.Size() != 2 ||
