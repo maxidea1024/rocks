@@ -14,13 +14,13 @@ namespace rocks {
 
 namespace {
 
-using NodeData = StateTreeScriptNodeInstanceData;
+using EvaluatorNodeData = StateTreeScriptNodeInstanceData;
 
 constexpr StringView EvaluatorFunctionNames[] = {"ReceiveTreeStart", "ReceiveTreeStop",
                                                  "ReceiveTick"};
 
 // EvaluatorFunctionNames의 순서와 같다.
-enum class Function : uint8 {
+enum class EvaluatorFunction : uint8 {
     TreeStart,
     TreeStop,
     Tick
@@ -32,7 +32,7 @@ public:
     }
 
     void TreeStart(StateTreeExecutionContext& context) const noexcept override {
-        auto& data = *context.InstanceDataAs<NodeData>(*this);
+        auto& data = *context.InstanceDataAs<EvaluatorNodeData>(*this);
         if (data.object) {
             // 뿌리로 되돌아가 전역 노드를 다시 시작했다. 객체의 나머지 값은 그대로 둔다.
             static_cast<void>(data.object->WriteInputs(context, *this, data.inputs, &setup_));
@@ -45,36 +45,40 @@ public:
         }
 
         data.object->Bind(context, *this, *this);
-        Call(context, data, Function::TreeStart, [](StateTreeScriptEvaluator& object) noexcept {
-            return GeneratedType<StateTreeScriptEvaluator>::RocksScriptCall_ReceiveTreeStart(
-                object);
-        });
+        Call(context, data, EvaluatorFunction::TreeStart,
+             [](StateTreeScriptEvaluator& object) noexcept {
+                 return GeneratedType<StateTreeScriptEvaluator>::RocksScriptCall_ReceiveTreeStart(
+                     object);
+             });
     }
 
     void Tick(StateTreeExecutionContext& context, float deltaTime) const noexcept override {
-        auto& data = *context.InstanceDataAs<NodeData>(*this);
+        auto& data = *context.InstanceDataAs<EvaluatorNodeData>(*this);
         if (!data.object) {
             return;
         }
 
         static_cast<void>(data.object->WriteInputs(context, *this, data.inputs, &setup_));
-        Call(context, data, Function::Tick, [&](StateTreeScriptEvaluator& object) noexcept {
-            return GeneratedType<StateTreeScriptEvaluator>::RocksScriptCall_ReceiveTick(object,
-                                                                                        deltaTime);
-        });
+        Call(context, data, EvaluatorFunction::Tick,
+             [&](StateTreeScriptEvaluator& object) noexcept {
+                 return GeneratedType<StateTreeScriptEvaluator>::RocksScriptCall_ReceiveTick(
+                     object, deltaTime);
+             });
     }
 
     void TreeStop(StateTreeExecutionContext& context) const noexcept override {
-        auto& data = *context.InstanceDataAs<NodeData>(*this);
+        auto& data = *context.InstanceDataAs<EvaluatorNodeData>(*this);
         const SharedPtr<StateTreeScriptInstance> object = data.object;
         if (!object) {
             return;
         }
 
         static_cast<void>(object->WriteInputs(context, *this, data.inputs, &setup_));
-        Call(context, data, Function::TreeStop, [](StateTreeScriptEvaluator& value) noexcept {
-            return GeneratedType<StateTreeScriptEvaluator>::RocksScriptCall_ReceiveTreeStop(value);
-        });
+        Call(context, data, EvaluatorFunction::TreeStop,
+             [](StateTreeScriptEvaluator& value) noexcept {
+                 return GeneratedType<StateTreeScriptEvaluator>::RocksScriptCall_ReceiveTreeStop(
+                     value);
+             });
         object->CancelPending();
         object->Unbind();
     }
@@ -84,7 +88,7 @@ public:
     }
 
     void PullOutputs(StateTreeExecutionContext& context) const noexcept override {
-        auto& data = *context.InstanceDataAs<NodeData>(*this);
+        auto& data = *context.InstanceDataAs<EvaluatorNodeData>(*this);
         if (data.object) {
             data.object->ReadOutputs(context, *this, data.outputs);
             // 건너뛴 복사는 실행기가 알린다.
@@ -94,8 +98,8 @@ public:
 
 private:
     template <class Invoke>
-    void Call(StateTreeExecutionContext& context, NodeData& data, Function function,
-              Invoke&& invoke) const noexcept {
+    void Call(StateTreeExecutionContext& context, EvaluatorNodeData& data,
+              EvaluatorFunction function, Invoke&& invoke) const noexcept {
         const SharedPtr<StateTreeScriptInstance> object = data.object;
         const usize index = static_cast<usize>(function);
         static_cast<void>(object->Call<StateTreeScriptEvaluator>(

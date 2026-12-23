@@ -16,15 +16,15 @@ namespace rocks {
 
 namespace {
 
-using NodeData = StateTreeScriptTaskInstanceData;
-using Function = StateTreeScriptRuntimeTask::Function;
+using TaskNodeData = StateTreeScriptTaskInstanceData;
+using TaskFunction = StateTreeScriptRuntimeTask::Function;
 
-// Function의 순서와 같다.
+// TaskFunction의 순서와 같다.
 constexpr StringView TaskFunctionNames[] = {"ReceiveEnterState", "ReceiveExitState",
                                             "ReceiveStateCompleted", "ReceiveTick",
                                             "ReceiveDelegate"};
 
-constexpr usize IndexOf(Function function) noexcept {
+constexpr usize TaskFunctionIndex(TaskFunction function) noexcept {
     return static_cast<usize>(function);
 }
 
@@ -86,15 +86,15 @@ Span<const StringView> StateTreeScriptRuntimeTask::FunctionNames() noexcept {
 }
 
 template <class Invoke>
-StateTreeRunStatus StateTreeScriptRuntimeTask::CallForStatus(StateTreeExecutionContext& context,
-                                                             NodeData& data, Function function,
-                                                             Invoke&& invoke) const noexcept {
+StateTreeRunStatus
+StateTreeScriptRuntimeTask::CallForStatus(StateTreeExecutionContext& context, TaskNodeData& data,
+                                          TaskFunction function, Invoke&& invoke) const noexcept {
     // 부르는 동안 놓이지 않게 붙잡는다.
     const SharedPtr<StateTreeScriptInstance> object = data.object;
     StateTreeRunStatus status = StateTreeRunStatus::Running;
     const StateTreeScriptCall called = object->Call<StateTreeScriptTask>(
-        context, *this, setup_, IndexOf(function), TaskFunctionNames[IndexOf(function)],
-        [&](StateTreeScriptTask& task) noexcept {
+        context, *this, setup_, TaskFunctionIndex(function),
+        TaskFunctionNames[TaskFunctionIndex(function)], [&](StateTreeScriptTask& task) noexcept {
             StateTreeScriptCallState& call = task.CallState();
             call.collectsStatus = true;
             const auto outcome = invoke(task);
@@ -109,7 +109,7 @@ StateTreeRunStatus StateTreeScriptRuntimeTask::CallForStatus(StateTreeExecutionC
 StateTreeRunStatus
 StateTreeScriptRuntimeTask::EnterState(StateTreeExecutionContext& context,
                                        const StateTreeTransitionResult& transition) const noexcept {
-    auto& data = *context.InstanceDataAs<NodeData>(*this);
+    auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
     if (data.object) {
         // 유지 전환으로 다시 들어왔다. 스크립트가 바꾼 나머지 값은 그대로 둔다.
         static_cast<void>(data.object->WriteInputs(context, *this, data.inputs, &setup_));
@@ -130,7 +130,7 @@ StateTreeScriptRuntimeTask::EnterState(StateTreeExecutionContext& context,
     }
 
     return CallForStatus(
-        context, data, Function::EnterState, [&](StateTreeScriptTask& task) noexcept {
+        context, data, TaskFunction::EnterState, [&](StateTreeScriptTask& task) noexcept {
             return GeneratedType<StateTreeScriptTask>::RocksScriptCall_ReceiveEnterState(
                 task, ToScript(transition));
         });
@@ -138,7 +138,7 @@ StateTreeScriptRuntimeTask::EnterState(StateTreeExecutionContext& context,
 
 StateTreeRunStatus StateTreeScriptRuntimeTask::Tick(StateTreeExecutionContext& context,
                                                     float deltaTime) const noexcept {
-    auto& data = *context.InstanceDataAs<NodeData>(*this);
+    auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
     if (!data.object) {
         return StateTreeRunStatus::Failed;
     }
@@ -147,23 +147,24 @@ StateTreeRunStatus StateTreeScriptRuntimeTask::Tick(StateTreeExecutionContext& c
         static_cast<void>(data.object->WriteInputs(context, *this, data.inputs, &setup_));
     }
 
-    return CallForStatus(context, data, Function::Tick, [&](StateTreeScriptTask& task) noexcept {
-        return GeneratedType<StateTreeScriptTask>::RocksScriptCall_ReceiveTick(task, deltaTime);
-    });
+    return CallForStatus(
+        context, data, TaskFunction::Tick, [&](StateTreeScriptTask& task) noexcept {
+            return GeneratedType<StateTreeScriptTask>::RocksScriptCall_ReceiveTick(task, deltaTime);
+        });
 }
 
 void StateTreeScriptRuntimeTask::StateCompleted(StateTreeExecutionContext& context,
                                                 StateTreeRunStatus completionStatus,
                                                 const StateTreeActiveStates&) const noexcept {
-    auto& data = *context.InstanceDataAs<NodeData>(*this);
+    auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
     const SharedPtr<StateTreeScriptInstance> object = data.object;
     if (!object) {
         return;
     }
 
     static_cast<void>(object->Call<StateTreeScriptTask>(
-        context, *this, setup_, IndexOf(Function::StateCompleted),
-        TaskFunctionNames[IndexOf(Function::StateCompleted)],
+        context, *this, setup_, TaskFunctionIndex(TaskFunction::StateCompleted),
+        TaskFunctionNames[TaskFunctionIndex(TaskFunction::StateCompleted)],
         [&](StateTreeScriptTask& task) noexcept {
             return GeneratedType<StateTreeScriptTask>::RocksScriptCall_ReceiveStateCompleted(
                 task, completionStatus);
@@ -174,7 +175,7 @@ void StateTreeScriptRuntimeTask::StateCompleted(StateTreeExecutionContext& conte
 void StateTreeScriptRuntimeTask::ExitState(
     StateTreeExecutionContext& context,
     const StateTreeTransitionResult& transition) const noexcept {
-    auto& data = *context.InstanceDataAs<NodeData>(*this);
+    auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
     const SharedPtr<StateTreeScriptInstance> object = data.object;
     if (!object) {
         return;
@@ -185,8 +186,9 @@ void StateTreeScriptRuntimeTask::ExitState(
     }
 
     static_cast<void>(object->Call<StateTreeScriptTask>(
-        context, *this, setup_, IndexOf(Function::ExitState),
-        TaskFunctionNames[IndexOf(Function::ExitState)], [&](StateTreeScriptTask& task) noexcept {
+        context, *this, setup_, TaskFunctionIndex(TaskFunction::ExitState),
+        TaskFunctionNames[TaskFunctionIndex(TaskFunction::ExitState)],
+        [&](StateTreeScriptTask& task) noexcept {
             return GeneratedType<StateTreeScriptTask>::RocksScriptCall_ReceiveExitState(
                 task, ToScript(transition));
         }));
@@ -196,7 +198,7 @@ void StateTreeScriptRuntimeTask::ExitState(
 }
 
 void StateTreeScriptRuntimeTask::PullOutputs(StateTreeExecutionContext& context) const noexcept {
-    auto& data = *context.InstanceDataAs<NodeData>(*this);
+    auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
     if (data.object) {
         data.object->ReadOutputs(context, *this, data.outputs);
         // 실행기는 들어가기·tick·나가기 뒤에만 복사한다. 건너뛴 복사는 실행기가 알린다.
@@ -205,7 +207,7 @@ void StateTreeScriptRuntimeTask::PullOutputs(StateTreeExecutionContext& context)
 }
 
 bool StateTreeScriptRuntimeTask::Listen(StateTreeExecutionContext& context,
-                                        const NodeData& data) const noexcept {
+                                        const TaskNodeData& data) const noexcept {
     for (usize index = 0; index < data.listeners.Size(); ++index) {
         const StateTreeScriptListener& entry = data.listeners[index];
         const Result<void> bound = context.BindDelegate(
@@ -228,7 +230,7 @@ bool StateTreeScriptRuntimeTask::Listen(StateTreeExecutionContext& context,
 
 void StateTreeScriptRuntimeTask::OnDelegate(StateTreeExecutionContext& context,
                                             usize index) const noexcept {
-    auto& data = *context.InstanceDataAs<NodeData>(*this);
+    auto& data = *context.InstanceDataAs<TaskNodeData>(*this);
     // 부르는 동안 놓이지 않게 붙잡는다.
     const SharedPtr<StateTreeScriptInstance> object = data.object;
     if (!object) {
@@ -237,8 +239,9 @@ void StateTreeScriptRuntimeTask::OnDelegate(StateTreeExecutionContext& context,
 
     const StringView name = data.listeners[index].name.View();
     static_cast<void>(object->Call<StateTreeScriptTask>(
-        context, *this, setup_, IndexOf(Function::Delegate),
-        TaskFunctionNames[IndexOf(Function::Delegate)], [&](StateTreeScriptTask& task) noexcept {
+        context, *this, setup_, TaskFunctionIndex(TaskFunction::Delegate),
+        TaskFunctionNames[TaskFunctionIndex(TaskFunction::Delegate)],
+        [&](StateTreeScriptTask& task) noexcept {
             return GeneratedType<StateTreeScriptTask>::RocksScriptCall_ReceiveDelegate(task, name);
         }));
     PullOutputs(context);
