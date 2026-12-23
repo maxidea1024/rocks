@@ -487,8 +487,10 @@ Transform OwnerTransform() noexcept {
     return transform;
 }
 
+// 최대 dt clamp는 끈다(BoundsDelta 0.25를 그대로 쓴다 — 8.20.2절).
 PlumeBatchTickArgs BoundsArgs() noexcept {
     PlumeBatchTickArgs args;
+    args.limitDeltaTime = false;
     return args;
 }
 
