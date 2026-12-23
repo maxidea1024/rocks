@@ -45,7 +45,7 @@ using test::script_world::Logs;
 
 // WorldDesc::context의 앞 칸이다. 뒤 칸은 World마다 늘려 살아 있는 World끼리 겹치지 않는다.
 inline constexpr uint64 ScriptSceneContext = 0x53545343ull;
-inline constexpr usize ScriptSchemaBytes = 16384;
+inline constexpr usize ScriptSchemaBytes = 20480;
 inline constexpr usize ScriptManifestBytes = 16384;
 // 클래스와 필드의 안정 ID는 이름표의 순서로 준다.
 inline constexpr uint64 FirstScriptId = 0xc01;
@@ -55,6 +55,7 @@ inline constexpr StringView ScriptNodeSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "AiController", "id": @{AiController}, "kind": "object" },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "StateTreeRunStatus", "id": @{StateTreeRunStatus}, "kind": "enum", "cases": [ "Running", "Stopped", "Succeeded", "Failed", "Unset" ] },
 { "name": "StateTreeStateChangeType", "id": @{StateTreeStateChangeType}, "kind": "enum", "cases": [ "None", "Changed", "Sustained" ] },
 { "name": "StateTreeTransitionPriority", "id": @{StateTreeTransitionPriority}, "kind": "enum", "cases": [ "None", "Low", "Normal", "Medium", "High", "Critical" ] },
@@ -90,6 +91,9 @@ inline constexpr StringView ScriptNodeSchema =
 struct ScriptProgram {
     StringView text;
     Span<const StringView> names;
+    // 만들지 못할 클래스다. 비었으면 없다. 필드 초기화를 그 클래스의 함수 Boom으로 바꾼다. 필드
+    // 초기값은 상수뿐이라 Sparks 소스로는 실패시킬 수 없다.
+    StringView faulty{};
 
     // name(클래스나 필드)의 안정 ID다. 없으면 빈 ID다.
     Guid IdOf(StringView name) const noexcept {
@@ -180,6 +184,14 @@ struct ScriptScene {
         module = CompileScript(types, allocator, compiled, program);
         if (module == nullptr) {
             return false;
+        }
+
+        if (!program.faulty.IsEmpty()) {
+            StringBuilder<64> boom(allocator);
+            boom.Append(program.faulty).Append(".Boom");
+            auto& classes = const_cast<sparks::BytecodeModule*>(module)->classes;
+            classes[test::script_runtime::ClassNamed(*module, program.faulty)].initializer =
+                test::script_runtime::FunctionNamed(*module, boom.View());
         }
 
         if (!session.AddModule(*module, reason)) {

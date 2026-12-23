@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Object/EditCondition.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
@@ -104,7 +105,8 @@ struct ComponentEditTarget {
         return Edit(field, value);
     }
 
-    // 사용자가 field를 편집할 수 있는지다.
+    // 사용자가 field를 편집할 수 있는지다. 타입의 CanEdit과 경로 마디마다의 EnableIf를 본다(편집
+    // 명령의 검증과 같다).
     bool CanEdit(StringView field) noexcept {
         PropertyPathBuffer path;
         if (!PathOf(field, path)) {
@@ -112,8 +114,38 @@ struct ComponentEditTarget {
         }
 
         const ObjectHandle targets[] = {component};
-        auto refused = CanEditTargets(world->Objects(), world->Access(), targets, path.View());
-        return refused && refused.Value() == NoTargetIndex;
+        const ObjectAccessContext access = world->Access();
+        auto refused = CanEditTargets(world->Objects(), access, targets, path.View());
+        PathFieldChain chain;
+        if (!refused || refused.Value() != NoTargetIndex ||
+            !ResolvePathFields(world->Objects(), access, PathTarget(component), path.View(),
+                               chain)) {
+            return false;
+        }
+
+        for (usize step = 0; step < chain.count; ++step) {
+            const FieldEditorMeta* const meta = chain.fields[step]->editor;
+            if (meta == nullptr || meta->enableIf.ops.IsEmpty()) {
+                continue;
+            }
+
+            const PropertyPath prefix{Span<const PathStep>(path.View().steps.Data(), step),
+                                      path.View().keys};
+            const EditConditionOwner owners[] = {{PathTarget(component), prefix}};
+            const EditConditionTarget condition{&world->Objects(),
+                                                &access,
+                                                &world->Objects().Types(),
+                                                allocator,
+                                                owners,
+                                                chain.owners[step],
+                                                chain.fields[step]->id};
+            auto enabled = EvaluateEditCondition(condition, meta->enableIf);
+            if (enabled && enabled.Value() == EditConditionResult::False) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     World* world = nullptr;

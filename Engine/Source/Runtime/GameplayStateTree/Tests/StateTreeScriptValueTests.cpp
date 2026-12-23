@@ -15,15 +15,12 @@ using state_tree_fixture::TestTaskInstanceData;
 constexpr StringView ProgramText = R"(class Mover : StateTreeScriptTask {
     var Speed: int32 = 1;
     var Label: int32 = 2;
-    var AtAwake: int32 = 0;
+    var AtEnter: int32 = 0;
     var Total: int32 = 0;
     var Word: string = "";
 
-    on Awake() {
-        AtAwake = Speed;
-    }
-
     override fn ReceiveEnterState(_: StateTreeScriptTransition) {
+        AtEnter = Speed;
         Label = Label + 1;
         Total = Speed * 10;
     }
@@ -61,7 +58,7 @@ class Leaver : StateTreeScriptTask {
 constexpr StringView ChangedText = R"(class Mover : StateTreeScriptTask {
     var Speed: string = "fast";
     var Label: int32 = 2;
-    var AtAwake: int32 = 0;
+    var AtEnter: int32 = 0;
     var Total: int32 = 0;
     var Word: string = "";
 }
@@ -71,12 +68,14 @@ class Leaver : StateTreeScriptTask {
 }
 )";
 
-constexpr StringView Names[] = {"Mover",       "Mover.Speed", "Mover.Label", "Mover.AtAwake",
+constexpr StringView Names[] = {"Mover",       "Mover.Speed", "Mover.Label", "Mover.AtEnter",
                                 "Mover.Total", "Mover.Word",  "Leaver",      "Leaver.Given"};
 constexpr ScriptProgram Program{ProgramText, Names};
 constexpr int SettleTicks = 3;
 constexpr int32 FirstSpeed = 5;
 constexpr int32 NextSpeed = 8;
+// Reader(ProbeTask)는 Tick마다 받은 값에 1을 더한다.
+constexpr int32 ReaderStep = 1;
 
 // inputs{Speed ← 전역 Value, Label}, outputs{Total → 다음 task Reader의 value}인 tree다.
 struct MoverTree : ScriptTaskTree {
@@ -146,7 +145,7 @@ bool Break(ScriptTaskTree& tree, BadValue bad) noexcept {
 
 } // namespace
 
-// 만들 때는 모든 inputs가 Awake 전에 들어가고, 그 뒤에는 이어진 것만 다시 쓴다. outputs는 부른
+// 만들 때는 모든 inputs가 첫 호출 전에 들어가고, 그 뒤에는 이어진 것만 다시 쓴다. outputs는 부른
 // 뒤마다 다음 노드가 읽을 수 있다.
 TEST(StateTreeScriptTask_MovesValues) {
     Logs logs;
@@ -157,7 +156,7 @@ TEST(StateTreeScriptTask_MovesValues) {
     ScriptRun run(tree.Build(), scene);
     REQUIRE(run.Start() == StateTreeRunStatus::Running);
     const ObjectHandle object = run.ObjectOf(tree.task->id);
-    CHECK(scene.IntIs(object, "Mover.AtAwake", FirstSpeed));
+    CHECK(scene.IntIs(object, "Mover.AtEnter", FirstSpeed));
     CHECK(scene.IntIs(object, "Mover.Label", 8));
     CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == FirstSpeed * 10);
 
@@ -165,7 +164,7 @@ TEST(StateTreeScriptTask_MovesValues) {
     run.Ticks(1);
     CHECK(scene.IntIs(object, "Mover.Speed", NextSpeed));
     CHECK(scene.IntIs(object, "Mover.Label", 8));
-    CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == NextSpeed * 10);
+    CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == NextSpeed * 10 + ReaderStep);
     CHECK(logs.Warnings() == 0);
 
     // Tick의 복사를 끄면 들어갈 때의 값이 남는다.
@@ -254,7 +253,7 @@ TEST(StateTreeScriptTask_ReappliedClass) {
     REQUIRE(scene.Reapply(ProgramText));
     REQUIRE(run.SetValue(tree, NextSpeed));
     run.Ticks(1);
-    CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == NextSpeed * 10);
+    CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == NextSpeed * 10 + ReaderStep);
     CHECK(!logs.Contains("could not copy"));
 
     REQUIRE(scene.Reapply(ChangedText));
@@ -262,7 +261,7 @@ TEST(StateTreeScriptTask_ReappliedClass) {
     run.Ticks(SettleTicks);
     CHECK(run.exec.ActiveIs("Root.Act"));
     CHECK(scene.IntIs(run.ObjectOf(tree.task->id), "Mover.Label", FirstSpeed));
-    CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == NextSpeed * 10);
+    CHECK(run.DataOf<TestTaskInstanceData>(tree.reader)->value == NextSpeed * 10 + ReaderStep);
     CHECK(logs.Contains("script node Subject could not copy Speed: TypeMismatch"));
     CHECK(logs.Warnings() == 1);
 }

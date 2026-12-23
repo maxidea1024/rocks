@@ -110,9 +110,10 @@ class Clingy : StateTreeScriptTask {
     }
 }
 
-// Awake가 실패해 객체를 만들지 못한다.
+// 필드 초기화를 Boom으로 바꿔 객체를 만들지 못한다(ScriptProgram::faulty).
 class Unborn : StateTreeScriptTask {
-    on Awake() {
+    fn Boom() {
+        Log.Info("boom");
         Assert(false, "unborn");
     }
 }
@@ -129,7 +130,7 @@ constexpr StringView Names[] = {"Recorder",      "Idle",          "Quick",      
                                 "Later.Resumed", "Later.Entered", "Brief",          "Brief.Entered",
                                 "Brief.Ticks",   "Clingy",        "Unborn",         "Idle.Copied"};
 
-constexpr ScriptProgram Program{ProgramText, Names};
+constexpr ScriptProgram Program{ProgramText, Names, "Unborn"};
 // 한 상태가 끝나고 다음 상태로 가기에 넉넉한 Tick 수다.
 constexpr int SettleTicks = 3;
 // 할당 실패를 옮겨 보는 상한이다.
@@ -330,7 +331,7 @@ TEST(StateTreeScriptTask_CallFailure) {
     CHECK(CountLogs(logs, "script node Subject could not run ReceiveTick") == 1);
 }
 
-// 클래스가 없거나 Awake가 실패하면 객체를 만들지 못하고 task가 실패한다.
+// 클래스가 없거나 필드 초기화가 실패하면 객체를 만들지 못하고 task가 실패한다.
 TEST(StateTreeScriptTask_CreateFailure) {
     Logs logs;
     ScriptTaskTree tree(Program, "Idle");

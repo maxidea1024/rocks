@@ -56,13 +56,14 @@ TEST(StateTreeObjectBinding_ReadsScriptFields) {
     CHECK(run.DataOf<TestTaskInstanceData>(reader)->value == 30);
     REQUIRE(scene.SetInt(hero.Value(), "Hero.Health", 40));
     run.Ticks(1);
-    CHECK(run.DataOf<TestTaskInstanceData>(reader)->value == 40);
+    // 읽은 뒤 ProbeTask의 Tick이 1을 더한다.
+    CHECK(run.DataOf<TestTaskInstanceData>(reader)->value == 41);
     CHECK(logs.Warnings() == 0);
 
     REQUIRE(scene.Reapply(ChangedText));
     CHECK(logs.Warnings() == 0);
     run.Ticks(1);
-    CHECK(run.DataOf<TestTaskInstanceData>(reader)->value == 40);
+    CHECK(run.DataOf<TestTaskInstanceData>(reader)->value == 42);
     CHECK(logs.Warnings() != 0 && logs.Errors() == 0);
 }
 

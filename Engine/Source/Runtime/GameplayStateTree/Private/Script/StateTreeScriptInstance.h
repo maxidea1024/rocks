@@ -34,8 +34,8 @@ enum class StateTreeScriptCall : uint8 {
 // 스레드: World 게임 스레드 전용이다. World보다 먼저 없어진다.
 class StateTreeScriptInstance {
 public:
-    // inputs를 모두 쓴 객체를 만든다(Awake 전에 쓴다). 실패하면 null이고, report가 참이면 Error를
-    // 남긴다. outputs는 없으면 null이다.
+    // inputs를 모두 쓴 객체를 만든다(필드 초기값 뒤, 첫 호출 전에 쓴다). 실패하면 null이고,
+    // report가 참이면 Error를 남긴다. outputs는 없으면 null이다.
     static SharedPtr<StateTreeScriptInstance>
     Make(const StateTreeExecutionContext& context, const StateTreeRuntimeNode& node,
          const StateTreeScriptNodeSetup& setup, const PropertyBag& inputs,

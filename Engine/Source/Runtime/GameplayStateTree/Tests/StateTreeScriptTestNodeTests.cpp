@@ -42,11 +42,12 @@ class Silent : StateTreeScriptCondition {
     var Health: int32 = 0;
 }
 
-// Awake가 실패해 객체를 만들지 못한다.
+// 필드 초기화를 Boom으로 바꿔 객체를 만들지 못한다(ScriptProgram::faulty).
 class Unborn : StateTreeScriptCondition {
     var Health: int32 = 0;
 
-    on Awake() {
+    fn Boom() {
+        Log.Info("boom");
         Assert(false, "unborn");
     }
 }
@@ -112,7 +113,7 @@ constexpr StringView Names[] = {"IsHurt",        "Silent",        "AtLeast",    
                                 "AtLeast.Value", "AtLeast.Goal",  "Hunger.Percent", "Sense.Step",
                                 "Sense.Count",   "Unborn",        "Unborn.Health",  "Counter",
                                 "Counter.Starts"};
-constexpr ScriptProgram Program{ProgramText, Names};
+constexpr ScriptProgram Program{ProgramText, Names, "Unborn"};
 constexpr int32 Hurt = 10;
 constexpr int32 Healthy = 90;
 constexpr int32 Unknown = -1;

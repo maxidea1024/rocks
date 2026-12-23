@@ -75,7 +75,7 @@ Sparks 객체는 World 안에만 있고, 에셋을 컴파일할 때는 Sparks �
 
 | 묶음 | 용도 | 옮기는 때 |
 |---|---|---|
-| `inputs` | binding 대상, 노드별 설정 | 만들 때 모두 쓴다(Awake 전). 그 뒤에는 binding이 걸린 멤버만 부르기 직전에 쓴다 |
+| `inputs` | binding 대상, 노드별 설정 | 만들 때 모두 쓴다(필드 초기값 뒤, 첫 호출 전). 그 뒤에는 binding이 걸린 멤버만 부르기 직전에 쓴다 |
 | `outputs`(`BindOutput`) | 다른 노드가 읽는 값 | 부른 뒤와, 호출 밖에서 `FinishTask`를 부를 때 객체에서 읽어 온다 |
 
 - 멤버 이름과 같은 이름의 Sparks 필드를 찾는다. 대소문자를 가린다. 종류와 형식이 같아야 하고 수를 승격하지 않는다. 참조는 받는 쪽 클래스의 파생이면 된다. 묶음의 Set 가운데 옮길 수 있는 것은 Name 원소뿐이다(13.2절).
@@ -96,7 +96,7 @@ Sparks 객체는 World 안에만 있고, 에셋을 컴파일할 때는 Sparks �
 
 - UE는 condition을 평가할 때마다 객체를 복제한다(`StateTreeEvaluationScopeInstanceContainer.cpp` `Add`). Rocks는 실행마다 하나를 두고 다시 쓴다. 객체 만들기는 수명 hook과 파괴를 거치므로 Tick마다 하기에 비싸다. 평가 전에 `inputs`를 모두 다시 쓰므로 설정과 binding 값은 UE와 같고, 스크립트가 따로 둔 필드만 평가 사이에 남는다.
 - outer는 tree를 돌리는 컴포넌트의 주인 Actor다.
-- 만들기에 실패하면 Error `State Tree ({Asset}) could not create script node {Node} ({Code})` 뒤 task는 `Failed`, condition은 거짓, 점수는 0, evaluator는 아무 일도 하지 않는다. condition과 consideration은 클래스의 revision이 바뀔 때까지 다시 만들어 보지 않는다. 평가마다 만들면 실패한 Awake가 Tick마다 돌고 World도 매번 Error를 남긴다.
+- 만들기에 실패하면 Error `State Tree ({Asset}) could not create script node {Node} ({Code})` 뒤 task는 `Failed`, condition은 거짓, 점수는 0, evaluator는 아무 일도 하지 않는다. condition과 consideration은 클래스의 revision이 바뀔 때까지 다시 만들어 보지 않는다. 평가마다 만들면 실패하는 초기화가 Tick마다 돌고 World도 매번 Error를 남긴다.
 - 유지 전환(Sustained)으로 다시 들어온 task와, 뿌리로 되돌아가 다시 시작한 전역 task·evaluator는 같은 객체를 쓴다. 자리가 남아 있기 때문이다.
 - World가 먼저 끝나는 일은 없다. 컴포넌트가 World를 떠날 때 tree를 멈추고 자리를 비운다(12.6절).
 
@@ -200,7 +200,7 @@ Sparks 객체는 World 안에만 있고, 에셋을 컴파일할 때는 Sparks �
 | `StateTreeScriptTask_RunsOverrides` | 들어가기·tick·완료·나가기의 순서와 인자, 재정의가 없으면 `Running` |
 | `StateTreeScriptTask_Finishes` | 호출 안과 밖의 `FinishTask`, 성공과 실패, 나간 뒤의 `FinishTask`는 Warning |
 | `StateTreeScriptTask_ObjectLifetime` | 상태마다 새 객체, 유지 전환은 같은 객체, 나간 뒤와 멈춘 뒤 파괴, 누수 없음 |
-| `StateTreeScriptTask_MovesValues` | Awake 전의 `inputs`, binding이 걸린 멤버만 다시 쓰기, `outputs`를 읽는 다음 노드 |
+| `StateTreeScriptTask_MovesValues` | 첫 호출 전의 `inputs`, binding이 걸린 멤버만 다시 쓰기, `outputs`를 읽는 다음 노드 |
 | `StateTreeScriptTask_RejectsBadValues` | 없는 이름, 다른 형식, 겹친 이름. 등록 전과 뒤 |
 | `StateTreeScriptTask_TickFlag` | `shouldCallTick`을 끈 task |
 | `StateTreeScriptTask_ReentersAfterFinish`·`_FinishesWhileExiting` | 끝난 뒤 유지 전환으로 다시 들어가기, 나가는 동안의 `FinishTask` |

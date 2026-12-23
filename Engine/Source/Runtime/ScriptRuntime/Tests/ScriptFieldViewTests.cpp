@@ -57,7 +57,7 @@ class Box : CallTarget {
     var Count: int32 = 7;
     var Tiny: uint8 = 200;
     var Ready = true;
-    var Label = "box";
+    var Caption = "box";
     var Title: Text = Loc("ScriptFieldView.Box", "Box title");
     var Feel: Mood = Mood.Wild;
     var Spot = vec3(1.0, 2.0, 3.0);
@@ -85,7 +85,7 @@ constexpr StringView CaseNames[] = {"Mood.Calm", "Mood.Wild"};
 constexpr StringView FieldNames[] = {
     "Gem.Shine",   "Gem.Small",     "Gem.Ratio",      "Gem.Name",   "Gem.Feel",  "Gem.Spot",
     "Gem.Marks",   "Gem.Moods",     "Gem.Title",      "Gem.Buddy",  "Box.Count", "Box.Tiny",
-    "Box.Ready",   "Box.Label",     "Box.Title",      "Box.Feel",   "Box.Spot",  "Box.Stone",
+    "Box.Ready",   "Box.Caption",   "Box.Title",      "Box.Feel",   "Box.Spot",  "Box.Stone",
     "Box.Numbers", "Box.Words",     "Box.Moods",      "Box.Stones", "Box.Named", "Box.Kinds",
     "Box.Maybe",   "Box.MaybeFeel", "Box.MaybeStone", "Box.Buddy"};
 
@@ -290,7 +290,7 @@ TEST(ScriptFieldView_ReadsFields) {
         CHECK(Holds(scene.ValueAt<int32>(view, "Count"), 7));
         CHECK(Holds(scene.ValueAt<uint8>(view, "Tiny"), uint8{200}));
         CHECK(Holds(scene.ValueAt<bool>(view, "Ready"), true));
-        const String* const label = scene.ValueAt<String>(view, "Label");
+        const String* const label = scene.ValueAt<String>(view, "Caption");
         CHECK(label != nullptr && label->View() == "box");
         const Text* const title = scene.ValueAt<Text>(view, "Title");
         CHECK(title != nullptr && !title->IsEmpty());
@@ -349,7 +349,7 @@ TEST(ScriptFieldView_ReadsStructMembers) {
         ObjectFieldView view(scene.allocator);
         CHECK(Holds(scene.SlotAt<int32>(view, "Stone.Shine"), 11));
         CHECK(Holds(scene.SlotAt<int8>(view, "Stone.Small"), int8{-4}));
-        CHECK(Holds(scene.SlotAt<float>(view, "Stone.Ratio"), 0.5f));
+        CHECK(Holds(scene.SlotAt<double>(view, "Stone.Ratio"), 0.5));
         const String* const name = scene.ValueAt<String>(view, "Stone.Name");
         CHECK(name != nullptr && name->View() == "gem");
         const Text* const title = scene.ValueAt<Text>(view, "Stone.Title");
@@ -461,7 +461,7 @@ TEST(ScriptFieldView_WritesFields) {
         CHECK(*member == 11);
         *member = 12;
         REQUIRE(edit.Commit());
-        CHECK(Holds(scene.ValueAt<int32>(view, "Stone.Shine"), 12));
+        CHECK(Holds(scene.SlotAt<int32>(view, "Stone.Shine"), 12));
 
         ValueLocation feel;
         REQUIRE(scene.Resolve("Feel", feel));

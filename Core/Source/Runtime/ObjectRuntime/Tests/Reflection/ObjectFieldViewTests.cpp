@@ -206,10 +206,15 @@ TEST(ObjectFieldView_ReadsReferenceElements) {
     auto target = fixture.Make<AssignTarget>();
     AssignHolder* holder = fixture.Get(root);
     REQUIRE(holder && fixture.Get(target));
-    REQUIRE(fixture.registry.AddReference(fixture.access, root.Handle(), holder->group,
-                                          ObjectHandle{}));
-    REQUIRE(fixture.registry.AddReference(fixture.access, root.Handle(), holder->group,
-                                          target.Handle()));
+    {
+        // 배열을 바꾸는 동안 owner를 빌려야 한다.
+        auto borrowed = fixture.registry.Resolve<AssignHolder>(fixture.access, root.Handle());
+        REQUIRE(borrowed);
+        REQUIRE(fixture.registry.AddReference(fixture.access, root.Handle(), holder->group,
+                                              ObjectHandle{}));
+        REQUIRE(fixture.registry.AddReference(fixture.access, root.Handle(), holder->group,
+                                              target.Handle()));
+    }
 
     ValueLocation location;
     REQUIRE(fixture.Resolve<AssignHolder>("group[1]", location));

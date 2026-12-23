@@ -24,6 +24,8 @@ namespace {
 constexpr AssetId RagdollAsset{Guid{0x5048595300000000ull, 1}};
 constexpr AssetId OtherRagdollAsset{Guid{0x5048595300000000ull, 2}};
 constexpr uint32 EditLods = 3;
+// SkinnedAssets 메시의 최소 LOD다. 강제한 LOD도 이보다 낮아지지 않는다.
+constexpr int32 MeshMinLod = 1;
 // MakeAnimatedClip의 arm 본은 1초에 x가 10에서 40으로 간다.
 constexpr double ArmStart = 10.0;
 constexpr double ArmPerSecond = 30.0;
@@ -223,9 +225,9 @@ TEST(SkinnedFieldEdit_LodIsPickedAfterTheFlush) {
     CHECK(rig.Lod() == static_cast<int32>(EditLods) - 1);
     REQUIRE(rig.target.Edit("forcedLodModel", 1));
     rig.Flush();
-    CHECK(rig.Lod() == 0);
+    CHECK(rig.Lod() == MeshMinLod);
     REQUIRE(recorder.Undo());
-    CHECK(rig.Lod() == 0);
+    CHECK(rig.Lod() == MeshMinLod);
     rig.Flush();
     CHECK(rig.Lod() == static_cast<int32>(EditLods) - 1);
 }
@@ -257,7 +259,7 @@ TEST(SkinnedFieldEdit_FollowersSeeTheEdit) {
     REQUIRE(rig.target.Edit("ignoreLeaderPoseComponentLod", true) &&
             rig.target.Edit("forcedLodModel", 1));
     rig.Flush();
-    CHECK(followerLod() == 0);
+    CHECK(followerLod() == MeshMinLod);
     REQUIRE(rig.target.Edit("forcedLodModel", 0) &&
             rig.target.Edit("ignoreLeaderPoseComponentLod", false));
     rig.Flush();
@@ -407,6 +409,10 @@ TEST(SkinnedFieldEdit_DisabledAnimationWaits) {
     constexpr const char* AnimationFields[] = {"animationToPlay", "initialPosition",
                                                "initialLooping",  "initialPlaying",
                                                "initialPlayRate", "animationMode"};
+    for (const char* field : AnimationFields) {
+        CHECK(rig.target.CanEdit(field));
+    }
+
     REQUIRE(enable(false));
     for (const char* field : AnimationFields) {
         CHECK(!rig.target.CanEdit(field));
