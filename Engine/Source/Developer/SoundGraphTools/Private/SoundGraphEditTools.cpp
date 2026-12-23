@@ -1,3 +1,6 @@
+#include "SoundPatchPinDefault.h"
+#include "SoundValueRecord.h"
+
 #include <SoundGraphTools/SoundGraphEditTools.h>
 
 #include <Audio/AudioFormat.h>
@@ -118,25 +121,6 @@ Result<Guid> ReadPatchId(const nodegraph::GraphNode& node, Allocator& allocator)
     return patch;
 }
 
-// interface 핀 목록에서 사본 속성(patch, inputs·outputs — interface 순서)을 채운다.
-Result<void> FillPatchProperties(Span<const SoundPatchInterfacePin> pins, Allocator& objects,
-                                 SoundPatchProperties& properties) noexcept {
-    for (const SoundPatchInterfacePin& pin : pins) {
-        SoundPatchPin copy(objects);
-        copy.type = static_cast<int32>(pin.type);
-        if (auto assigned = copy.name.TryAssign(pin.name); !assigned) {
-            return assigned;
-        }
-
-        Array<SoundPatchPin>& out = pin.output ? properties.outputs : properties.inputs;
-        if (auto pushed = out.TryPushBack(Move(copy)); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 // interface 핀의 호출 노드 핀 방향이다.
 nodegraph::PinDirection PatchPinDirection(const SoundPatchInterfacePin& pin) noexcept {
     return pin.output ? nodegraph::PinDirection::Output : nodegraph::PinDirection::Input;
@@ -158,6 +142,45 @@ bool SamePatchPins(const nodegraph::PinList& current,
     }
 
     return true;
+}
+
+// 사본 입력의 기본값이 defaults(interface 순서)와 같은가(핀은 이미 같다 — SamePatchPins). 읽을 수
+// 없는 사본은 다르다. 오류: 할당 실패.
+Result<bool> SamePatchDefaults(const nodegraph::GraphNode& node, Span<const Array<uint8>> defaults,
+                               Allocator& allocator) noexcept {
+    const auto differs = [](ErrorCode error) noexcept {
+        return error == ErrorCode::OutOfMemory ? Result<bool>::Failure(error)
+                                               : Result<bool>::Success(false);
+    };
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator, node.properties.bytes.View(), GeneratedType<SoundPatchProperties>::Schema());
+    if (!reader) {
+        return differs(reader.Error());
+    }
+
+    auto copies = reader.Value().OpenStructArray("inputs", GeneratedType<SoundPatchPin>::Schema());
+    if (!copies) {
+        return differs(copies.Error());
+    }
+
+    // interface 순서는 입력이 먼저다.
+    for (usize at = 0; at < copies.Value().Count() && at < defaults.Size(); ++at) {
+        auto copy = copies.Value().Element(at);
+        if (!copy) {
+            return differs(copy.Error());
+        }
+
+        auto bytes = copy.Value().ReadBytes("defaultValue");
+        if (!bytes) {
+            return differs(bytes.Error());
+        }
+
+        if (!SameSoundRecord(bytes.Value(), defaults[at].View())) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    return Result<bool>::Success(true);
 }
 
 // Refresh 정리 명령(개정 155): 키는 같고 방향·타입이 바뀐 지금 핀의 간선(입력이면 기본값도)과, 새
@@ -412,6 +435,23 @@ Result<uint32> ConnectSoundGraphFormats(const nodegraph::GraphReadView& view, Gu
     return Result<uint32>::Success(added);
 }
 
+Result<bool> ReadSoundPatchNode(const nodegraph::GraphNode& node, const SoundGraphCatalog& catalog,
+                                Allocator& allocator, Guid& patch) noexcept {
+    patch = Guid{};
+    const SoundDocumentNodeType* type = catalog.Find(node.type);
+    if (type == nullptr || type->role != SoundDocumentRole::Patch) {
+        return Result<bool>::Success(false);
+    }
+
+    auto called = ReadPatchId(node, allocator);
+    if (!called) {
+        return Result<bool>::Failure(called.Error());
+    }
+
+    patch = called.Value();
+    return Result<bool>::Success(true);
+}
+
 Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
                                          const SoundGraphPatchProvider& provider,
                                          const SoundGraphCatalog& catalog, NamePool& names,
@@ -425,9 +465,9 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
         return Result<void>::Failure(patchName.Error());
     }
 
-    Optional<TypeLease> lease;
     Array<SoundPatchInterfacePin> pins(allocator);
     Array<SoundPatchInterfaceProblem> problems(allocator);
+    Array<Array<uint8>> defaults(allocator);
     nodegraph::PinList current(allocator);
     for (const nodegraph::Graph& graph : view.Document().graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
@@ -458,6 +498,12 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
                 continue;
             }
 
+            if (auto copied =
+                    CollectPatchPinDefaults(pins.View(), registry, access, allocator, defaults);
+                !copied) {
+                return copied;
+            }
+
             // 같음은 뜻으로 본다: 지금 핀(사본 순서)이 interface와 같으면 그대로다(다른 writer의
             // byte 차이로 갱신·undo 항목을 만들지 않는다). 핀을 만들 수 없는 사본은 다르다.
             current.Clear();
@@ -469,8 +515,15 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
             if (!listed) {
                 current.Clear();
             } else if (SamePatchPins(current, pins.View())) {
-                ++result.unchanged;
-                continue;
+                auto same = SamePatchDefaults(node, defaults.View(), allocator);
+                if (!same) {
+                    return Result<void>::Failure(same.Error());
+                }
+
+                if (same.Value()) {
+                    ++result.unchanged;
+                    continue;
+                }
             }
 
             if (auto cleaned =
@@ -479,25 +532,8 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
                 return cleaned;
             }
 
-            if (!lease.HasValue()) {
-                auto acquired = registry.Types().AcquireValueType(
-                    GeneratedType<SoundPatchProperties>::Id(), TypeKind::Struct);
-                if (!acquired) {
-                    return Result<void>::Failure(acquired.Error());
-                }
-
-                lease.Emplace(Move(acquired.Value()));
-            }
-
-            SoundPatchProperties properties(registry.ObjectAllocator());
-            properties.patch = patch.Value();
-            if (auto filled =
-                    FillPatchProperties(pins.View(), registry.ObjectAllocator(), properties);
-                !filled) {
-                return filled;
-            }
-
-            auto saved = SaveStructRecord(allocator, registry, access, *lease, &properties);
+            auto saved = SavePatchCallProperties(patch.Value(), pins.View(), defaults.View(),
+                                                 registry, access, allocator);
             if (!saved) {
                 return Result<void>::Failure(saved.Error());
             }

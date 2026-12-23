@@ -446,7 +446,7 @@ public:
             return Out::Success(made.asset);
         }
 
-        if (outputs_.Size() >= MaxImportOutputs) {
+        if (outputs_.Size() >= MaxImporterOutputs) {
             return invalid(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
         }
 
@@ -2019,9 +2019,9 @@ Result<void> AssetService::CheckRequestedIds(const ImportRun& run, const Logical
                                              AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
     const AssetImportIds& ids = run.member->ids;
-    // 출력 항목 규칙: 상한(MaxImportOutputs는 주 출력을 포함한다), 키 규칙, 0 id, 대소문자만 다른
+    // 출력 항목 규칙: 상한(MaxImporterOutputs는 주 출력을 포함한다), 키 규칙, 0 id, 대소문자만 다른
     // 키(출력 경로가 겹친다).
-    constexpr usize MaxRequestedOutputs = MaxImportOutputs - 1;
+    constexpr usize MaxRequestedOutputs = MaxImporterOutputs - 1;
     if (ids.outputs.Size() > MaxRequestedOutputs) {
         return FailImport<void>(failure, AssetDiagnosticCode::InvalidImportOption,
                                 ErrorCode::InvalidArgument, {}, MaxRequestedOutputs);
@@ -3020,7 +3020,7 @@ Result<void> AssetService::JudgeIndexedReimport(const AssetIndexEntry& main,
                                                 AssetImporter*& importer,
                                                 AssetDiagnostic* failure) noexcept {
     const AssetId mainId = main.id;
-    if (!main.importRecord.present || main.importRecord.owner != mainId) {
+    if (!main.importRecord.CanReimport(mainId)) {
         if (failure != nullptr) {
             *failure = AssetDiagnostic{};
             failure->error = ErrorCode::InvalidArgument;
@@ -3430,7 +3430,7 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
 
         // 기록 출력과 입양 출력의 합은 출력 상한 안이다(넘으면 기록 쓰기가 실패한다 — 그 전에
         // 거부한다, 한계: 고아를 asset-orphans-delete로 지운 뒤 다시 실행).
-        if (run.existing.Size() >= MaxImportOutputs) {
+        if (run.existing.Size() >= MaxImporterOutputs) {
             return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::CapacityExceeded,
                                     candidate.id);
         }
@@ -3477,7 +3477,7 @@ Result<void> AssetService::AddOpenOutput(ImportRun& run, StringView key, AssetId
                                          Array<EditorWarning>* warnings,
                                          AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
-    if (run.existing.Size() >= MaxImportOutputs) {
+    if (run.existing.Size() >= MaxImporterOutputs) {
         return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::CapacityExceeded,
                                 id);
     }

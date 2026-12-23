@@ -37,5 +37,7 @@ inline constexpr StringView AssetBrowserCommandSetName = "Strata.AssetBrowser";
 inline constexpr uint64 AssetBrowserCommandDomain = 0x5354524141534252ull;
 // Reference Viewer...(Shift+Alt+R — UE ViewReferences)다.
 inline constexpr Guid AssetBrowserReferenceViewerCommand{AssetBrowserCommandDomain, 1};
+// Preview Assets(Space — UE FContentBrowserCommands::PreviewAssets)다.
+inline constexpr Guid AssetBrowserPreviewAssetsCommand{AssetBrowserCommandDomain, 2};
 
 } // namespace rocks::editor

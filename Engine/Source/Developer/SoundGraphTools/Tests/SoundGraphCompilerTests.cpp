@@ -4,9 +4,9 @@
 #include <SoundGraph/SoundGraphInstance.h>
 #include <SoundGraph/SoundGraphProgramFormat.h>
 
-// AU10f3 SoundGraph 문서 등록·컴파일 시험이다(Docs/Design/AudioSystem 3.57.17절): 종류 표 등록과
-// schema 판정, 문서 → 프로그램(빌더로 직접 만든 프로그램과 같은 출력), Reroute·Collapsed 평탄화,
-// 자동 변환, 가지치기, 결정성, 문서 오류 진단.
+// AU10f3 SoundGraph 문서 등록·컴파일 시험이다(Docs/Design/AudioSystem 3.57.17절): 종류 테이블
+// 등록과 schema 판정, 문서 → 프로그램(빌더로 직접 만든 프로그램과 같은 출력), Reroute·Collapsed
+// 평탄화, 자동 변환, 가지치기, 결정성, 문서 오류 진단.
 namespace sound_graph_compiler_tests_file {
 
 using namespace sound_graph_tools_test_env;
@@ -120,7 +120,7 @@ bool HasRuntimeNode(const SoundGraphProgram& program, StringView id) noexcept {
 
 } // namespace
 
-// 등록: 종류 표 전체가 등록되고 핀은 런타임 설명과 같다(Audio·Trigger 입력은 값 숨김). schema는
+// 등록: 종류 테이블 전체가 등록되고 핀은 런타임 설명과 같다(Audio·Trigger 입력은 값 숨김). schema는
 // 같은 타입 연결, 변환 쌍 MakeWithConversion, 그 밖 거부(TypeMismatch)다.
 TEST(SoundGraphTools_CatalogRegistersDocumentTypes) {
     SoundToolsEnv env;
@@ -181,8 +181,8 @@ TEST(SoundGraphTools_CatalogRegistersDocumentTypes) {
     CHECK(!SoundConvertNodeType(SoundPinType::Audio, SoundPinType::Float).IsEmpty());
 }
 
-// 컴파일: 문서 프로그램은 빌더로 직접 만든 프로그램과 출력·OnFinished frame이 같고 파라미터 표가
-// 같다. 같은 문서를 두 번 컴파일하면 같은 byte다. clip은 에셋마다 한 번 푼다.
+// 컴파일: 문서 프로그램은 빌더로 직접 만든 프로그램과 출력·OnFinished frame이 같고 파라미터
+// 테이블이 같다. 같은 문서를 두 번 컴파일하면 같은 byte다. clip은 에셋마다 한 번 푼다.
 TEST(SoundGraphTools_CompileMatchesBuilderProgram) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
@@ -334,8 +334,34 @@ TEST(SoundGraphTools_CompileInsertsConversionsAndPrunes) {
                         nodegraph::GraphDiagnosticSeverity::Warning));
     REQUIRE(diagnostics.items.Size() == 1);
     CHECK(diagnostics.items[0].node == unused);
-    // 쓰이지 않는 Volume 입력도 파라미터 표에 남는다(인터페이스).
+    // 쓰이지 않는 Volume 입력도 파라미터 테이블에 남는다(인터페이스).
     CHECK(compiled.Value()->FindInput("Volume") != NoSoundSlot);
+}
+
+// 연결하지 않은 출력 채널은 무음이고 진단이 없다(새 SoundGraph의 기본 노드 둘이 이 모양이다).
+TEST(SoundGraphTools_CompileUnconnectedOutput) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    (void)document.Add("Sound.OnPlay");
+    (void)document.Add("Sound.Output.Stereo");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = document.Compile(diagnostics, {});
+    REQUIRE(compiled);
+    CHECK(diagnostics.items.IsEmpty());
+    CHECK(compiled.Value()->Nodes().IsEmpty());
+    auto made =
+        SoundGraphInstance::TryCreate(compiled.Value(), SoundNodeEnvironment{}, env.allocator);
+    REQUIRE(made);
+    made.Value()->RenderBlock();
+    bool silent = true;
+    for (uint32 frame = 0; frame < SoundGraphBlockFrames; ++frame) {
+        silent = silent && made.Value()->Output(0)[frame] == 0.0f &&
+                 made.Value()->Output(1)[frame] == 0.0f;
+    }
+
+    CHECK(silent && made.Value()->FinishedFrame() == NoSoundSlot);
 }
 
 // 문서 오류: 출력 없음·출력 둘·모르는 종류·버전 다름·타입 불일치·순환·입력 이름(빈·예약·중복)·
@@ -370,14 +396,6 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
         (void)BuildPlayerDocument(document);
         (void)document.Add("Sound.NotANode");
         CHECK(expect(document, SoundGraphDiagnosticCode::UnknownNodeType, Span<const Guid>(clips)));
-    }
-
-    {
-        // 출력 채널 하나가 비었다(Build MissingOutput).
-        SoundDocument document(env);
-        (void)document.Add("Sound.OnPlay");
-        (void)document.Add("Sound.Output.Mono");
-        CHECK(expect(document, SoundGraphDiagnosticCode::MissingOutput, Span<const Guid>(clips)));
     }
 
     {

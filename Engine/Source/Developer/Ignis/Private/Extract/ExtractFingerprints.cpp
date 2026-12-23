@@ -26,6 +26,7 @@ constexpr uint32 SkyCaptureVersion = 3;
 struct LevelGroup {
     BakeTargetLevel target;
     bool main = false;
+    bool inBuildSet = false;
     NuggetKeyWriter writer;
     ContentHash digest{};
 };
@@ -263,6 +264,7 @@ private:
         for (const TargetLevelRecord& level : state_.levels) {
             if (!groups_.IsEmpty() && groups_[groups_.Size() - 1]->target == level.target) {
                 groups_[groups_.Size() - 1]->main |= level.main;
+                groups_[groups_.Size() - 1]->inBuildSet |= level.inBuildSet;
                 continue;
             }
 
@@ -273,6 +275,7 @@ private:
 
             made.Value()->target = level.target;
             made.Value()->main = level.main;
+            made.Value()->inBuildSet = level.inBuildSet;
             if (auto pushed = groups_.TryPushBack(Move(made.Value())); !pushed) {
                 return pushed;
             }
@@ -566,6 +569,16 @@ private:
             auto fingerprint = FinishFingerprint(writer);
             if (!fingerprint) {
                 return Result<void>::Failure(fingerprint.Error());
+            }
+
+            if (group->main) {
+                out_.mainLevel = group->target.level;
+            }
+
+            if (group->inBuildSet) {
+                if (auto pushed = out_.publishLevels.TryPushBack(group->target.level); !pushed) {
+                    return pushed;
+                }
             }
 
             const BakeLevelFingerprint made{group->target.level, fingerprint.Value()};

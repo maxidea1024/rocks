@@ -166,6 +166,14 @@ struct GestureBench {
         return bench.Pointer(PointerEventType::Down, at, input::MouseButton::Left);
     }
 
+    // clicks번째 누름과 뗌이다.
+    bool RepeatedClick(Vec2 at, uint8 clicks) noexcept {
+        ui::PointerEvent event{PointerEventType::Down, at};
+        event.button = input::MouseButton::Left;
+        event.clickCount = clicks;
+        return static_cast<bool>(bench.app.RoutePointer(event)) && Up(at);
+    }
+
     bool Move(Vec2 at) noexcept {
         return bench.Pointer(PointerEventType::Move, at, input::MouseButton::Left);
     }
@@ -334,6 +342,48 @@ TEST(GraphView_CanvasGestureClick) {
     REQUIRE(gesture.Up(grab));
     CHECK(gesture.SelectionIs({SampleParamA, SampleParamB}));
     CHECK(gesture.At(SampleParamA, PlaceA));
+}
+
+// 노드 두 번 누르기: 두 번째 누름에 한 번 부르고 선택과 문서는 그대로다. 핀·빈 곳·세 번째 누름은
+// 부르지 않는다.
+TEST(GraphView_CanvasGestureNodeDoubleClick) {
+    GestureBench gesture;
+    REQUIRE(gesture.ok);
+    GraphCanvas& canvas = gesture.Canvas();
+    const Vec2 grab = gesture.Grab(SampleParamA);
+
+    // 처리기가 없으면 여느 클릭이다.
+    REQUIRE(gesture.RepeatedClick(grab, 1) && gesture.RepeatedClick(grab, 2));
+    CHECK(gesture.SelectionIs({SampleParamA}));
+
+    uint32 calls = 0;
+    Guid opened{};
+    canvas.SetOnNodeDoubleClicked(
+        GraphCanvas::NodeDoubleClickedHandler::CreateLambda([&](Guid node) noexcept {
+            ++calls;
+            opened = node;
+        }));
+    REQUIRE(gesture.RepeatedClick(grab, 1));
+    CHECK(calls == 0);
+    REQUIRE(gesture.RepeatedClick(grab, 2));
+    CHECK(calls == 1 && opened == SampleParamA && gesture.SelectionIs({SampleParamA}));
+    REQUIRE(gesture.RepeatedClick(grab, 3));
+    CHECK(calls == 1);
+
+    // 두 번째 누름에서 끌어도 옮기지 않는다.
+    ui::PointerEvent press{PointerEventType::Down, grab};
+    press.button = input::MouseButton::Left;
+    press.clickCount = 2;
+    REQUIRE(gesture.bench.app.RoutePointer(press));
+    REQUIRE(gesture.Move(grab + Vec2{64, 0}) && gesture.Up(grab + Vec2{64, 0}));
+    CHECK(calls == 2 && gesture.At(SampleParamA, PlaceA) && !gesture.bench.model->CanUndo());
+
+    REQUIRE(gesture.RepeatedClick(gesture.FirstInputPin(SampleAdd), 2));
+    REQUIRE(gesture.RepeatedClick(EmptyPoint, 2));
+    CHECK(calls == 2);
+    canvas.SetOnNodeDoubleClicked({});
+    REQUIRE(gesture.RepeatedClick(gesture.Grab(SampleParamB), 2));
+    CHECK(calls == 2 && gesture.SelectionIs({SampleParamB}));
 }
 
 TEST(GraphView_CanvasGestureNodeDrag) {

@@ -12,7 +12,9 @@ CommandDelegates MakeCommandAction(const CommandList& commands, Guid id) noexcep
         .isChecked =
             Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsChecked(id); }),
         .isVisible =
-            Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsVisible(id); })};
+            Delegate<bool()>::CreateLambda([list, id]() noexcept { return list->IsVisible(id); }),
+        .describe =
+            Delegate<Text()>::CreateLambda([list, id]() noexcept { return list->Describe(id); })};
 }
 
 } // namespace rocks::ui
