@@ -107,10 +107,15 @@ Result<void> RichTextBlockWidget::Apply(RichText& rich, const Look& look) noexce
     }
 
     // 태그가 Default 행 안에 중첩된 것처럼 덮게 한다(기울임과 굵기를 따로 넘긴다). 크기와 색은
-    // BaseStyle에 있다.
+    // BaseStyle에 있다. BaseStyle의 typeface는 기울임을 합성한 값이라, 행이 typeface를 덮지 않아도
+    // 합성 전 값을 넘긴다(italic을 끈 태그가 곧게 돌아온다).
     RichTextRunStyle baseRun;
     if (const RichTextStyle* row = DefaultRow(look)) {
         baseRun = ToRunStyle(*row, look.tint);
+        if (!baseRun.typeface) {
+            baseRun.typeface = FontStyle{}.typeface;
+        }
+
         baseRun.size = {};
         baseRun.color = {};
     }
@@ -220,6 +225,10 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
         ready = element.SetText(text_);
     }
 
+    if (ready) {
+        ready = element.SetRevealedClusters(revealed_);
+    }
+
     if (!ready) {
         shaper_.Reset();
         ReleaseDecorators();
@@ -246,6 +255,27 @@ Result<void> RichTextBlockWidget::SetText(const Text& value) noexcept {
     text_ = Move(copy);
     LogNotifyFailure(NotifyChanged<&RichTextBlockWidget::text_>(), "text");
     return Result<void>::Success();
+}
+
+Result<void> RichTextBlockWidget::SetRevealedClusters(Optional<usize> count) noexcept {
+    if (auto live = CachedElement()) {
+        auto shown = StaticElementCast<RichText>(*live).SetRevealedClusters(count);
+        if (!shown) {
+            return shown;
+        }
+    }
+
+    revealed_ = count;
+    return Result<void>::Success();
+}
+
+Optional<usize> RichTextBlockWidget::RevealedClusters() const noexcept {
+    return revealed_;
+}
+
+usize RichTextBlockWidget::ClusterCount() const noexcept {
+    auto live = CachedElement();
+    return live ? StaticElementCast<RichText>(*live).ClusterCount() : 0;
 }
 
 Result<void> RichTextBlockWidget::SetStyles(Span<const RichTextStyle> styles) noexcept {

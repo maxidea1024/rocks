@@ -291,14 +291,74 @@ TEST(UiWidget_RichTextStyleSheetRejectsInvalidStyles) {
     rows[0].overrideFontSize = true;
     CHECK(rejects(rows.View(), ErrorCode::InvalidArgument));
     rows[0].fontSize = 1;
-    rows[0].tint.r = PlatformMath::QuietNaN<float>();
+    rows[0].tint.r = platform::PlatformMath::QuietNaN<float>();
     CHECK(rejects(rows.View(), ErrorCode::InvalidArgument));
+    rows[0].overrideTint = false;
+    CHECK(RichTextStyleSheetData::TryCreate(rows.View(), bench.allocator).IsOk());
+    rows[0].overrideTint = true;
     rows[0].tint.r = 1;
     REQUIRE(rows.TryEmplaceBack(bench.allocator));
     REQUIRE(rows[1].name.TryAssign("a"));
     CHECK(rejects(rows.View(), ErrorCode::AlreadyExists));
     REQUIRE(rows[1].name.TryAssign("b"));
     CHECK(RichTextStyleSheetData::TryCreate(rows.View(), bench.allocator).IsOk());
+}
+
+// Default 행이 기울임만 켜도 italic을 끈 태그는 곧다(행이 typeface를 덮지 않은 경우).
+TEST(UiWidget_RichTextStyleSheetUprightTagInsideItalicDefault) {
+    RichBench bench;
+    REQUIRE(bench.Build(4, "A<upright>B</>"));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = bench.objects->ResolveForWrite<RichTextBlockWidget>(access, bench.handle);
+    REQUIRE(borrowed);
+    RichTextBlockWidget& widget = *borrowed.Value().Get().Value();
+    Array<RichTextStyle> rows(bench.allocator);
+    REQUIRE(rows.TryEmplaceBack(bench.allocator) && rows.TryEmplaceBack(bench.allocator));
+    REQUIRE(rows[0].name.TryAssign(RichTextStyleSheetData::DefaultStyleName));
+    rows[0].overrideItalic = true;
+    rows[0].italic = true;
+    REQUIRE(rows[1].name.TryAssign("upright"));
+    rows[1].overrideItalic = true;
+    rows[1].italic = false;
+    auto sheet = RichTextStyleSheetData::TryCreate(rows.View(), bench.allocator);
+    REQUIRE(sheet && widget.SetStyleSheet(sheet.Value()));
+    REQUIRE(widget.TakeElement(*bench.objects));
+    const auto& runs = bench.shaper->shapedRuns;
+    REQUIRE(runs.Size() == 2);
+    CHECK(runs[0].font.typeface == Typeface::Italic);
+    CHECK(runs[1].font.typeface == Typeface::Regular);
+    widget.ReleaseElements();
+}
+
+// 글자 드러내기(53.9.4절): Element를 만들기 전에 준 수도 쓰고, SetText는 수를 바꾸지 않는다.
+// 스타일을 바꿔 다시 만들어도 그대로다.
+TEST(UiWidget_RichTextRevealSurvivesTextAndStyleChanges) {
+    RichBench bench;
+    REQUIRE(bench.Build(5, "ABC"));
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = bench.objects->ResolveForWrite<RichTextBlockWidget>(access, bench.handle);
+    REQUIRE(borrowed);
+    RichTextBlockWidget& widget = *borrowed.Value().Get().Value();
+    CHECK(widget.ClusterCount() == 0 && !widget.RevealedClusters());
+    REQUIRE(widget.SetRevealedClusters(1));
+    auto element = widget.TakeElement(*bench.objects);
+    REQUIRE(element);
+    CHECK(widget.ClusterCount() == 3);
+    CHECK(PaintedColors(bench.allocator, *element.Value()).Size() == 1);
+
+    const Text longer = Text::FromValue("ABCDE");
+    REQUIRE(longer.IsValid() && widget.SetText(longer));
+    CHECK(widget.RevealedClusters() == Optional<usize>(1) && widget.ClusterCount() == 5);
+    REQUIRE(widget.SetTint({1, 0, 0, 1}));
+    CHECK(PaintedColors(bench.allocator, *element.Value()).Size() == 1);
+    REQUIRE(widget.SetRevealedClusters(4));
+    CHECK(PaintedColors(bench.allocator, *element.Value()).Size() == 4);
+    REQUIRE(widget.SetRevealedClusters({}));
+    CHECK(PaintedColors(bench.allocator, *element.Value()).Size() == 5);
+    widget.ReleaseElements();
+    CHECK(widget.ClusterCount() == 0);
 }
 
 } // namespace rocks::ui

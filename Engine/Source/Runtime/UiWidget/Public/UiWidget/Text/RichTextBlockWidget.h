@@ -30,6 +30,22 @@ public:
 
     const Text& GetText() const noexcept;
     Result<void> SetText(const Text& markup) noexcept;
+    // 앞에서부터 count개 클러스터(한글 음절·이모지 묶음·인라인 객체 하나씩)만 보인다. 비면
+    // 모두다(기본). 크기와 줄바꿈은 전체 글자 그대로라 대사가 나오는 동안 줄이 바뀌지 않는다
+    // (Docs/Design/UiToolkit 53.9.4절 — RichText::SetRevealedClusters 규칙). SetText는 이 수를
+    // 바꾸지 않는다. 저장하지 않는다. 시간은 재지 않는다 — 부르는 쪽이 속도를 정한다. 오류는
+    // RichText와 같다.
+    //
+    // 사용 예(대사 하나를 처음부터):
+    //   (void)body->SetRevealedClusters(0);
+    //   (void)body->SetText(line);
+    //   ...                                              // Tick마다
+    //   (void)body->SetRevealedClusters(shown);
+    //   const bool finished = shown >= body->ClusterCount();
+    Result<void> SetRevealedClusters(Optional<usize> count) noexcept;
+    Optional<usize> RevealedClusters() const noexcept;
+    // 화면에 있는 글자의 클러스터 수다(Element가 없으면 0). 언어를 바꾸면 달라진다.
+    usize ClusterCount() const noexcept;
     // 위젯만의 스타일이다. 오류: 잘못된 항목 InvalidArgument, 같은 이름 둘 AlreadyExists
     // (RichTextStyleSheetData::TryCreate 규칙). 실패하면 앞 스타일과 화면을 유지한다.
     Result<void> SetStyles(Span<const RichTextStyle> styles) noexcept;
@@ -152,6 +168,8 @@ private:
     // styleSheet_ 에셋의 자료이거나 코드가 준 시트다.
     ROCKS_NATIVE() SharedPtr<const RichTextStyleSheetData> sheet_;
     ROCKS_NATIVE() bool missingSheetWarned_ = false;
+    // 보이는 클러스터 수다(비면 모두).
+    ROCKS_NATIVE() Optional<usize> revealed_ {};
     ROCKS_NATIVE() SharedPtr<TextShaper> shaper_;
 };
 

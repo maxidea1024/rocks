@@ -88,8 +88,24 @@ public:
     // 아닌데 셰이퍼가 없으면 NotReady다.
     Result<void> SetOverflow(TextOverflow overflow) noexcept;
     TextLabel* Label() const noexcept;
+    // 앞에서부터 count개 클러스터만 보인다(TextLabel::SetRevealedClusters 규칙 — 비면 모두, 크기와
+    // 줄은 그대로, SetText는 수를 바꾸지 않는다). 인라인 객체도 클러스터 하나다. 아직 드러나지 않은
+    // 인라인 Element는 Hidden이고(그리지도 누르지도 않고 Tab에서 빠진다), 링크는 드러난 글자만
+    // 누를 수 있다(한 글자도 없으면 Tab에서 빠진다). 접근성 글자는 처음부터 전체다. Initialize
+    // 전이면 NotReady다.
+    //
+    // 사용 예(새 대사를 처음부터):
+    //   (void)rich.SetRevealedClusters(0);
+    //   (void)rich.SetText(line);
+    //   ...                       // 시간이 흐를 때마다 수를 늘린다
+    //   (void)rich.SetRevealedClusters(shown);
+    Result<void> SetRevealedClusters(Optional<usize> count) noexcept;
+    Optional<usize> RevealedClusters() const noexcept;
+    // 지금 글자의 클러스터 수다(다 드러났는지 볼 때). 글자·언어·데코레이터가 바뀌면 달라진다.
+    usize ClusterCount() const noexcept;
 
-    // 시험·배치 확인: 인라인 객체 수·종류·지금 상자(이 요소 로컬, 말줄임으로 숨었으면 비어 있다).
+    // 시험·배치 확인: 인라인 객체 수·종류·지금 상자(이 요소 로컬, 말줄임으로 숨었거나 아직 드러나지
+    // 않았으면 비어 있다).
     usize ObjectCount() const noexcept;
     RichTextObjectKind ObjectKind(usize index) const noexcept;
     Optional<Box2<float>> ObjectBounds(usize index) const noexcept;
@@ -104,7 +120,8 @@ public:
     usize LinkCount() const noexcept;
     // index번 링크 값이다(다음 SetText·Refresh까지 유효). 범위 밖이면 빈 링크다.
     RichTextLink Link(usize index) const noexcept;
-    // 링크의 첫 보이는 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었으면 비어 있다.
+    // 링크의 첫 보이는 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었거나 아직 드러나지
+    // 않았으면 비어 있다.
     Optional<Box2<float>> LinkBounds(usize index) const noexcept;
     // 마우스가 올라간 링크 번호다. 없으면 MaxSize다.
     usize HoveredLink() const noexcept;
@@ -210,7 +227,7 @@ private:
         Optional<ColorRef> textColor{};
         // 그리기 실패(등록되지 않은 아이콘 키 등)를 이미 경고했는지다.
         mutable bool paintWarned = false;
-        // 말줄임으로 숨겨 HitTestInvisible로 바꾸기 전의 보이기 값이다(숨긴 동안만 있다).
+        // 숨겨(말줄임·드러내기) Hidden으로 바꾸기 전의 보이기 값이다(숨긴 동안만 있다).
         Optional<Visibility> hiddenVisibility{};
     };
 
@@ -251,7 +268,7 @@ private:
     Result<void> InstallToolTip() noexcept;
     Result<SharedPtr<Element>> MakeLinkToolTip() noexcept;
     // 잘렸을 때의 전체 글자 툴팁이다(같은 마크업·스타일·데코레이터의 새 RichText — 27.9절).
-    // 잘리지 않았으면 NotFound다.
+    // 잘리지 않았거나 아직 드러내는 중이면 NotFound다.
     Result<SharedPtr<Element>> MakeFullTextToolTip() noexcept;
     // 보이는 클러스터를 시각 순서로 돈다: visit(클러스터 번호, 줄 높이 상자) — 거짓이면 멈춘다.
     template <typename Visit>

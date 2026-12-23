@@ -117,6 +117,18 @@ Result<void> RichText::SetTextStyle(const TextStyle& style) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 말줄임 표지는 기본 글꼴 크기로 만든다 — 크기가 바뀌면 표지도 새로 만든다.
+    SharedPtr<TextLabel> marker;
+    if (label_ && shaper_ && overflow_ != TextOverflow::Clip &&
+        style.font.size != style_.font.size) {
+        auto shaped = MakeEllipsisMarker(allocator_, shaper_, style.font.size);
+        if (!shaped) {
+            return Result<void>::Failure(shaped.Error());
+        }
+
+        marker = Move(shaped.Value());
+    }
+
     const TextStyle previous = style_;
     style_ = style;
     if (label_) {
@@ -129,6 +141,8 @@ Result<void> RichText::SetTextStyle(const TextStyle& style) noexcept {
         if (label_) {
             label_->SetColor(previous.color);
         }
+    } else if (marker) {
+        label_->SetEllipsisMarker(Move(marker));
     }
 
     return refreshed;
@@ -193,6 +207,57 @@ Result<void> RichText::SetOverflow(TextOverflow overflow) noexcept {
 
 TextLabel* RichText::Label() const noexcept {
     return label_.Get();
+}
+
+Result<void> RichText::SetRevealedClusters(Optional<usize> count) noexcept {
+    if (!label_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const usize total = ClusterCount();
+    const auto shown = [total](Optional<usize> value) noexcept {
+        return value ? math::Min(*value, total) : total;
+    };
+    const usize before = shown(label_->RevealedClusters());
+    const usize after = shown(count);
+    label_->SetRevealedClusters(count);
+    if (before == after) {
+        return Result<void>::Success();
+    }
+
+    // 인라인 Element의 보이기와 링크 초점 자식의 자리는 배치에서 정한다. 바뀐 범위에 객체나 링크가
+    // 있을 때만 다시 배치한다(보통 글자는 레이블만 다시 그린다).
+    const usize begin = math::Min(before, after);
+    const usize end = math::Max(before, after);
+    bool affected = false;
+    for (usize i = 0; i < objects_.Size() && !affected; ++i) {
+        affected = objects_[i].cluster >= begin && objects_[i].cluster < end;
+    }
+
+    if (!links_.IsEmpty()) {
+        for (usize c = begin; c < end && c < clusterLinks_.Size() && !affected; ++c) {
+            affected = clusterLinks_[c] != MaxSize;
+        }
+    }
+
+    if (affected) {
+        InvalidateArrangement();
+    }
+
+    // 다시 숨은 링크에 hover·누름이 남지 않게 한다(툴팁도 닫힌다).
+    if (hoveredLink_ != MaxSize && !LinkBounds(hoveredLink_)) {
+        SetHoveredLink(MaxSize);
+    }
+
+    return Result<void>::Success();
+}
+
+Optional<usize> RichText::RevealedClusters() const noexcept {
+    return label_ ? label_->RevealedClusters() : Optional<usize>{};
+}
+
+usize RichText::ClusterCount() const noexcept {
+    return label_ ? label_->ShapedClusters().Size() : 0;
 }
 
 usize RichText::ObjectCount() const noexcept {
@@ -944,7 +1009,7 @@ Optional<Box2<float>> RichText::ObjectBounds(usize index) const noexcept {
 
     const ObjectRecord& object = objects_[index];
     const auto clusters = label_->ShapedClusters();
-    if (object.cluster >= clusters.Size()) {
+    if (object.cluster >= clusters.Size() || !label_->IsClusterRevealed(object.cluster)) {
         return {};
     }
 
@@ -1041,12 +1106,13 @@ Result<void> RichText::Arrange(const Geometry& geometry) noexcept {
             continue;
         }
 
-        // 숨은 객체(말줄임)는 크기 0으로 놓고 HitTestInvisible로 둔다 — 그리지도 누르지도 않고
-        // Tab 수집에서도 빠진다(27.9절). 다시 보이면 원래 보이기 값으로 되돌린다.
+        // 숨은 객체(말줄임·아직 드러나지 않음)는 크기 0으로 놓고 Hidden으로 둔다 — 그리지도
+        // 누르지도 않고 Tab 수집에서도 빠진다(27.9절). 크기만 0이면 안쪽 글자가 원점에 그려진다.
+        // 다시 보이면 원래 보이기 값으로 되돌린다.
         const Optional<Box2<float>> bounds = ObjectBounds(i);
         if (!bounds && !object.hiddenVisibility) {
             object.hiddenVisibility = object.element->GetVisibility();
-            object.element->SetVisibility(Visibility::HitTestInvisible);
+            object.element->SetVisibility(Visibility::Hidden);
         } else if (bounds && object.hiddenVisibility) {
             object.element->SetVisibility(*object.hiddenVisibility);
             object.hiddenVisibility = Optional<Visibility>{};
