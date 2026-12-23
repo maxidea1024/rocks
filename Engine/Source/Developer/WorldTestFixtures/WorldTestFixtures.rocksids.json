@@ -332,6 +332,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeAssetLink::asset",
+      "id": "b0eb97eaba40440d8ef7aa3ecce72233",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeAssetLink::typeName",
+      "id": "715baf6e0aee4bff917b0f86768f075c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandShapeBase::power",
       "id": "e1a7bf2c4b9d41e29cd4345672f2eca7",
       "aliases": [],
@@ -397,6 +411,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::kindList",
       "id": "eb11ef605ae84ef985b5553609ca37a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::link",
+      "id": "c2525ddb97a441d38f0aaf885e913442",
       "aliases": [],
       "retired": false
     },
@@ -2569,6 +2590,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandProbeSettings",
       "id": "927c45d6970e43bd956b594ecf02d2c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandShapeAssetLink",
+      "id": "d6dcc78410b54faa8421ab99d1307f50",
       "aliases": [],
       "retired": false
     },

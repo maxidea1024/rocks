@@ -6,7 +6,7 @@
 
 그래프에서 고른 노드의 속성을 Details 탭에서 보고 고친다(MED6). 상수 값, 텍스처, 파라미터 이름이 모두 여기서 바뀐다.
 
-상태: 개정 3(2026-12-23 — ME2a·ME2b 구현, MED26).
+상태: 개정 4(2026-12-23 — ME2c 구현, ME2a·ME2b 리뷰 반영).
 
 ### 7.1 확인한 사실
 
@@ -26,8 +26,8 @@
 - **MED20 대리 객체의 필드는 둘이다.** `properties`(InstancedStruct, `FlattenStruct`)와 `description`(String — `NodeLayout::bubble`)이다. 섞인 선택의 규칙이 여기서 저절로 나온다: 형이 같으면 그 속성이 모두 보이고, 다르면 `description`만 남는다. 속성이 없는 노드(Multiply 등)도 `description`은 보인다.
 - **MED21 undo는 에셋 기록 하나다.** 대리 문서의 편집 기록은 쓰지 않는다. 대리 값이 확정될 때마다 바뀐 노드를 모아 그래프 명령 하나로 보내고, 되돌리기는 에셋 문서가 한다. 여러 노드를 한 번에 고쳐도 undo 하나다.
 - **MED22 끄는 동안 노드가 따라 바뀐다.** 숫자를 끌면 그래프 명령의 bracket(`BeginInteraction`…`CommitInteraction`)으로 바로 반영하고, 놓을 때 undo 하나가 남는다. Esc로 끌기를 취소하면 bracket도 취소한다.
-- **MED23 되돌리기 화살표의 기준은 새 노드의 값이다.** `WriteNewNodeProperties`(식별자 없이)가 쓴 값과 견준다. 새로 만든 노드에는 화살표가 없다. 클래스 기본값과 견주면 `properties`가 비어 있어 모든 행에 화살표가 생긴다.
-- **MED24 에셋 참조는 에셋 칸 하나다.** `MaterialAssetReference`는 멤버 둘(에셋, 기대 형)인 struct라 그대로 두면 펼쳐야 고를 수 있다. 다른 에셋 칸과 같은 칸(썸네일·선택기·끌어 놓기)으로 보이고, 노드 정의가 선언한 역할(`MaterialAssetReferenceRole`)에 맞는 에셋만 고르게 한다. 머티리얼 에셋 자신의 `MaterialAssetReference` 필드도 같은 칸을 쓴다.
+- **MED23 되돌리기 화살표의 기준은 새 노드의 값이다.** `WriteNewNodeProperties`(식별자 없이)가 쓴 값과 견준다. 새로 만든 노드에는 화살표가 없다. 클래스 기본값과 견주면 `properties`가 비어 있어 모든 행에 화살표가 생긴다. 노드마다 따로 정하는 필드(파라미터 이름·id, 함수 입출력 id)에는 화살표가 늘 없다. 새 노드의 값도 노드마다 달라 견줄 기준이 없고, 되돌리면 이름과 연결이 지워진다. 그 필드 목록은 도메인이 안다(`GraphSchema::NodeIdentityFields`).
+- **MED24 에셋 참조는 에셋 칸 하나다.** `MaterialAssetReference`는 멤버 둘(에셋, 기대 형)인 struct라 그대로 두면 펼쳐야 고를 수 있다. 다른 에셋 칸과 같은 칸(썸네일·선택기·끌어 놓기)으로 보이고, 노드 정의가 선언한 역할(`MaterialAssetReferenceRole`)에 맞는 에셋만 고르게 한다. 머티리얼 에셋 자신의 `MaterialAssetReference` 필드도 같은 칸을 쓴다. 칸이 고른 에셋의 형 이름을 `expectedClass`에 함께 쓰므로 그 멤버는 `DisplayOnly`가 아니라 `Edit`다(멤버 행은 숨긴다). 받을 에셋 형이 아직 없는 필드(specular profile 등)는 읽기 전용 칸이다.
 - **MED25 쓰지 못하면 값을 되돌리고 알린다.** 그래프 명령이 거절하면(읽기 전용, 다른 끌기 중, 바이트 상한) 대리 값을 문서의 값으로 다시 읽고 Error 로그와 셸 알림을 낸다. 화면에만 바뀐 값이 남지 않는다.
 - **MED26 설명을 쓰면 말풍선이 켜진다.** 빈 설명을 채우면 `bubbleVisible`을 켜고, 비우면 끈다. 그 밖의 편집은 켜진 상태를 바꾸지 않는다. UE는 노드 위 단추로 말풍선을 켜고 끄지만 Rocks 그래프에는 아직 그 단추가 없다. 켜지 않으면 쓴 글이 어디에도 보이지 않는다.
 
@@ -45,8 +45,9 @@
    - 거절은 `SetOnRejected`로 알린다(MED25의 셸 알림).
    - 세션이 닫히면 대리 객체를 비우고 닫힌 상태가 된다. 대리 객체를 바꿀 때마다 옛 객체를 바로 회수한다(struct 형의 등록을 붙잡고 있으면 편집기 모듈을 내릴 수 없다).
    - `Differs`·`Reset`(`InspectorDefaultsProvider`): MED23의 기준과 견주고 되돌린다. 단위는 Record 필드다(중첩 struct는 안쪽 필드까지 내려간다). 되돌리기는 기준 Record의 필드를 옮긴 바이트로 그래프 명령 하나를 보내고, 돌아오기 전에 대리 값을 맞춘다. 속성 전체는 한꺼번에 되돌리지 않는다(`parameterId` 같은 식별자가 지워진다). 설명의 기준은 빈 글이다.
+   - `Reset`은 대리 값을 끄는 중이거나 기록부 통지 중이면 `Busy`다. 끌기가 쓸 값과 섞이지 않는다.
    - 기준은 노드 종류마다 한 번 읽는다. 도메인 schema가 새 노드의 속성을 쓰지 못하면 화살표가 없고 Warning을 남긴다.
-4. **Inspector 대상의 기준.** `InspectorTargets`에 `defaults`(`InspectorDefaultsProvider`)를 더한다. 있으면 보기의 기준 대신 쓴다. 한 보기가 머티리얼(클래스 기본값)과 노드(MED23)를 오가기 때문이다. `InspectorDefaultsProvider`는 EditorBackend로 옮긴다(`GraphNodeEditing`이 구현한다).
+4. **Inspector 대상의 기준.** `InspectorTargets`에 `defaults`(`InspectorDefaultsProvider`)를 더한다. 있으면 보기의 기준 대신 쓴다. 한 보기가 머티리얼(클래스 기본값)과 노드(MED23)를 오가기 때문이다. 되돌리는 동안 오는 문서 통지로 행을 다시 만들지 않고, 끝난 뒤 한 번 다시 읽는다. `InspectorDefaultsProvider`는 EditorBackend로 옮긴다(`GraphNodeEditing`이 구현한다).
 5. **세부 내용의 대상 바꾸기.** 셸 세부 공장이 주는 `AssetDetailsContent`에 `retarget`(`Delegate<Result<void>(const AssetDetailsTargets&)>`)을 더한다. `AssetDetailsTargets`는 문서·명령·객체 목록·기준이다. 비우면 처음 대상(에셋)으로 돌아간다. release 뒤에는 `WrongContext`다.
 6. **머티리얼 창.** 캔버스의 선택 통지마다:
    - 선택이 없거나, 결과 노드가 들어 있거나, 읽지 못하면 머티리얼 객체를 보인다.
@@ -55,6 +56,8 @@
    - 선택 통지는 배치 안에서도 온다. 그래서 다음 프레임에 바꾼다. 같은 프레임의 통지는 한 번으로 합친다. 대리 값을 끄는 중이면(Busy) 끝날 때까지 미룬다.
    - 거절 알림은 지금 Error 로그까지다. 셸 알림은 에셋 창 서비스(`AssetEditorWindow`)에 알림이 생기면 잇는다(Physics MX2d3가 `Notify`를 더한다).
    - 몸짓(테두리 고르기) 중에는 바꾸지 않고 끝날 때 한 번 바꾼다. 캔버스가 확정된 선택만 알리므로 따로 막지 않는다.
+
+7. **에셋 참조 칸.** 모듈이 시작할 때 `MaterialAssetReference`의 struct 칸(`MakeAssetReferenceCell` — Strata 33.13절 11)을 등록하고 끝날 때 뗀다. 받을 형은 필드 id로 정한다(`MaterialReferenceType`): 노드 속성은 노드 정의의 역할에서, 머티리얼 에셋 필드는 표에서 온다.
 
 ### 7.4 분류 순서
 
@@ -65,7 +68,7 @@
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ME2a | `GraphNodeObject`·`GraphNodeDocument`·`GraphNodeEditing`(보이기, 확정 쓰기, 다시 읽기, 거절 때 되돌리기) | 화면 없는 시험: 값 하나 → 명령 하나·undo 하나, 여러 노드 → undo 하나, undo 뒤 대리 값, 거절 뒤 대리 값 |
-| ME2b | `InspectorTargets::defaults`, `retarget`, 머티리얼 창 고르기 규칙, 기준값·되돌리기 | 창 시험과 self-test: Constant3을 고르고 Details에서 색을 바꾸면 문서와 노드가 바뀌고 undo 하나로 돌아간다. 섞인 선택은 Description만 |
+| ME2b | `InspectorTargets::defaults`, `retarget`, 머티리얼 창 고르기 규칙, 기준값·되돌리기 | 시험은 `GraphNodeEditing`·Inspector까지다. 머티리얼 창은 단위 시험에서 열 수 없어 self-test(`SelfCheckNodeDetails`)가 확인한다: Constant3을 고르고 Details에서 색을 바꾸면 문서와 노드가 바뀌고 undo 하나로 돌아간다. Constant3과 Multiply를 함께 고르면 대상이 둘이고 함께 갖는 필드는 설명뿐이다 |
 | ME2c | 에셋 참조 칸(MED24) | Texture Sample의 텍스처를 고르기·끌어 놓기, 다른 형 거절 |
 | ME2d | 끄는 동안 반영(MED22) | 끄는 동안 노드 표시가 바뀌고 놓으면 undo 하나, 취소하면 그대로 |
 

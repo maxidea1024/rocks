@@ -2,8 +2,10 @@
 
 #include "ValueEditorSupport.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorAssetReferenceCell.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks::ui {
@@ -84,6 +86,12 @@ public:
                                                           const ui::Platform& platform,
                                                           bool readOnly) noexcept;
 
+    // struct 행 연결 메뉴다(InspectorAssetReferenceCell — 에셋 멤버와 형식 이름 멤버를 함께 쓴다).
+    // 오류: 에셋 멤버가 없는 행 NotFound, 에셋 id가 아닌 멤버 TypeMismatch, 할당 실패.
+    static Result<SharedPtr<InspectorAssetMenu>>
+    ForStruct(Allocator& allocator, const FieldHandle& handle, const ui::Platform& platform,
+              bool readOnly, const InspectorAssetReferenceArgs& reference) noexcept;
+
     bool IsReadOnly() const noexcept {
         return value_->IsReadOnly();
     }
@@ -125,6 +133,11 @@ public:
     // asset을 쓴다(값 연결 Write).
     void Pick(AssetId asset) noexcept;
     void UseSelected() noexcept;
+
+    // 끌어 온 논리 경로들(보기 순서)에서 이 칸에 놓을 에셋이다. 첫 항목만 본다(UE
+    // SPropertyEditorAsset::OnAssetDraggedOver). 오류: 경로 없음 InvalidArgument, 읽기 전용
+    // PermissionDenied, 에셋이 아님(폴더) NotFound, 맞지 않는 형식 TypeMismatch.
+    Result<AssetId> DroppedAsset(Span<const StringView> paths) const noexcept;
     void Browse() const noexcept;
     // 찾아가기는 모든 대상이 같은 비어 있지 않은 값을 가리킬 때만 켠다.
     bool CanBrowse() const noexcept;

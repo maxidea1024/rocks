@@ -5,12 +5,14 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorRegistration.h"
+#include "MaterialReferenceCell.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -39,20 +41,50 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return registration_.Register({.extensions = shell->Extensions(),
-                                       .kinds = shell->AssetKinds(),
-                                       .commands = shell->Commands(),
-                                       .menus = shell->Menus(),
-                                       .notifications = &shell->Notifications()},
-                                      context.Lease());
+        inspector_ = context.Loader().Find<InspectorModuleApi>(InspectorModuleApi::ModuleName);
+        if (inspector_ == nullptr) {
+            Log::Error(LogEditorMaterial, "The material editor needs the Inspector module {Module}",
+                       StringView(InspectorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto cell = RegisterMaterialReferenceCell(inspector_->ValueEditors()); !cell) {
+            inspector_ = nullptr;
+            Log::Error(LogEditorMaterial,
+                       "The material editor could not register its asset reference cell ({Error})",
+                       ErrorCodeName(cell.Error()));
+            return cell;
+        }
+
+        auto registered = registration_.Register({.extensions = shell->Extensions(),
+                                                  .kinds = shell->AssetKinds(),
+                                                  .commands = shell->Commands(),
+                                                  .menus = shell->Menus(),
+                                                  .notifications = &shell->Notifications()},
+                                                 context.Lease());
+        if (!registered) {
+            ReleaseCell();
+        }
+
+        return registered;
     }
 
     void Shutdown() noexcept override {
+        // 창(세부 보기)을 먼저 놓는다 — 살아 있는 칸이 이 모듈의 코드를 부른다.
         registration_.Release();
+        ReleaseCell();
     }
 
 private:
+    void ReleaseCell() noexcept {
+        if (inspector_ != nullptr) {
+            (void)inspector_->ValueEditors().UnregisterOwner(MaterialReferenceCellOwner);
+            inspector_ = nullptr;
+        }
+    }
+
     SystemAllocator allocator_;
+    InspectorModuleApi* inspector_ = nullptr;
     MaterialEditorRegistration registration_;
 };
 

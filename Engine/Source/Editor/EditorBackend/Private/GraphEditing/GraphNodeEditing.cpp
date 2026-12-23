@@ -63,10 +63,11 @@ bool ReadGraphNodeValue(const GraphSessionRead& read, Guid graph, Guid node,
 // 기준값 되돌리기의 undo 이름이다(다른 객체의 되돌리기와 같다).
 constexpr StringView GraphNodeResetTitle = "Reset to Default";
 
-// 새 nodeType 노드의 속성 바이트를 out에 쓴다(노드 안 식별자는 빈 값이다). 오류: 종류나 schema가
-// 없음 NotFound, schema의 오류.
+// 새 nodeType 노드의 속성 바이트를 out에 쓰고(노드 안 식별자는 빈 값이다) 노드마다 따로 정하는 필드
+// 이름을 identity에 둔다. 오류: 종류나 schema가 없음 NotFound, schema의 오류.
 Result<void> WriteGraphNodeDefaults(const GraphSessionRead& read, Name nodeType,
-                                    Allocator& allocator, Array<uint8>& out) noexcept {
+                                    Allocator& allocator, Array<uint8>& out,
+                                    Span<const StringView>& identity) noexcept {
     const nodegraph::GraphReadView view = read.View();
     const Name domain = read.Document().domain;
     const nodegraph::RegisteredNodeType* type = view.Registry().FindNodeType(domain, nodeType);
@@ -75,6 +76,7 @@ Result<void> WriteGraphNodeDefaults(const GraphSessionRead& read, Name nodeType,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    identity = schema->NodeIdentityFields(type->descriptor);
     return schema->WriteNewNodeProperties(view, type->descriptor, nullptr, allocator, out);
 }
 
@@ -327,16 +329,26 @@ void GraphNodeEditing::ReadBaselines(const GraphSessionRead& read) noexcept {
         if (same != nullptr) {
             entry.baselineReady = true;
             made = nodegraph::CloneBytes(same->baseline, entry.baseline);
+            if (made) {
+                made = entry.identity.TryAppend(same->identity.View());
+            }
         } else {
             Array<uint8> defaults(allocator_);
             entry.baselineReady = true;
-            made = WriteGraphNodeDefaults(read, entry.nodeType, allocator_, defaults);
+            Span<const StringView> identity;
+            made = WriteGraphNodeDefaults(read, entry.nodeType, allocator_, defaults, identity);
             if (made) {
                 made = document_->SetBaseline(entry, defaults.View());
+            }
+
+            if (made) {
+                made = document_->SetIdentity(entry, identity);
             }
         }
 
         if (!made) {
+            // 반만 정한 기준은 쓰지 않는다.
+            entry.baseline.Clear();
             const auto name = objects_->Names()->Acquire(entry.nodeType);
             Log::Warning(LogEditorBackend,
                          "The default properties of a {NodeType} node could not be read ({Error}); "
@@ -375,9 +387,9 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
         return Result<void>::Failure(ErrorCode::PermissionDenied);
     }
 
-    // 문서 값에서 시작한다.
+    // 문서 값에서 시작한다. 끌기 중이면 대리 값이 문서보다 앞서 있어 되돌릴 수 없다.
     Flush();
-    if (pending_) {
+    if (pending_ || !document_->History().CheckIdle() || document_->OpenDrags() != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -595,10 +607,7 @@ void GraphNodeEditing::Reject(StringView title, const CommandResult& result) noe
 }
 
 void GraphNodeEditing::MarkPending() noexcept {
-    if (pending_) {
-        return;
-    }
-
+    // 이미 미뤘어도 알린다(앞 예약이 실패했을 수 있다 — 겹친 예약은 부른 쪽이 거른다).
     pending_ = true;
     (void)onPending_.ExecuteIfBound();
 }

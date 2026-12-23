@@ -272,6 +272,14 @@ public:
         return out.TryAppend(newNodeProperties);
     }
 
+    // newNodeStruct 종류의 식별 필드다(시험이 배열을 쥔다).
+    Span<const StringView>
+    NodeIdentityFields(const NodeTypeDescriptor& type) const noexcept override {
+        return newNodeStruct != Guid{} && type.propertiesStruct == newNodeStruct
+                   ? identityFields
+                   : Span<const StringView>();
+    }
+
     // 붙여넣기 판정(NG2c): deniedPasteType 종류의 노드는 거부한다.
     PasteDecision CanPasteNode(const GraphReadView& view,
                                const GraphNode& node) const noexcept override {
@@ -308,6 +316,7 @@ public:
     // 새 노드의 속성이다(시험이 바이트를 쥔다).
     Guid newNodeStruct;
     Span<const uint8> newNodeProperties;
+    Span<const StringView> identityFields;
     // 붙여넣기 판정 시험용이다(기본은 거부 없음·바깥 간선 끊기).
     Name deniedPasteType;
     bool reconnectExternal = false;

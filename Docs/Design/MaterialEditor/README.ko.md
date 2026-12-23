@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-23, 개정 30. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-23, 개정 31. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -73,3 +73,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 28 | 2026-12-23 | 7장 노드 속성(ME2 세부) — Inspector struct 값 대상 대신 대리 객체(MED19, Strata STD129와 같은 길), 기준값은 새 노드의 값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 ME2a–ME2d. MED6·4장 ME2 줄을 맞춤 |
 | 29 | 2026-12-23 | ME2a 구현(7장 개정 2): `GraphNodeEditing`이 노드마다 문서 바이트와 다시 쓴 바이트를 따로 기억함, 거절 통지 `SetOnRejected`, MED26(설명을 쓰면 말풍선이 켜짐) |
 | 30 | 2026-12-23 | ME2b 구현(7장 개정 3): 새 노드 기준값과 되돌리기, `InspectorTargets::defaults`, `AssetDetailsContent::retarget`, 그래프 선택을 Details가 따라감, self-check `MaterialNodeDetails` |
+| 31 | 2026-12-23 | ME2c 구현(7장 개정 4): 에셋 참조 칸(형은 노드 정의의 역할이 정함, `expectedClass`는 `Edit`). ME2a·ME2b 리뷰 반영: 파라미터 이름처럼 노드마다 따로 정하는 필드는 되돌리기 화살표가 없음(`NodeIdentityFields`), 끌기 중 되돌리기는 `Busy`, 섞인 선택은 self-check로 확인 |

@@ -4,12 +4,12 @@
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
-#include "AssetBrowserDragOperation.h"
 #include "AssetBrowserImportDialog.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -989,7 +989,7 @@ bool AssetBrowserView::CheckActions() noexcept {
     // 끌기(22.5절 ST8a5c): 고른 에셋을 끌면 그 경로를 싣는다. 지금 폴더와 All은 거부, 조상 폴더는
     // 받는다. 놓지는 않는다(엔진 콘텐츠를 바꾸지 않는다).
     const ui::PointerReply drag = BeginAssetDrag(asset->viewKey, {});
-    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(drag.beginDrag.Get());
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(drag.beginDrag.Get());
     expect(drag.handled && operation != nullptr && operation->Paths().Size() == 1 &&
                operation->Paths()[0] == asset->path.View(),
            "dragging an asset carries its path");

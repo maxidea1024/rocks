@@ -4,6 +4,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <EditorFramework/DragDrop/EditorDropHint.h>
 #include <UiFramework/Layout/StackPanel.h>
 
 namespace rocks::ui {
@@ -21,7 +22,8 @@ class InspectorAssetThumbnail;
 // 에셋 칸이다(Docs/Design/RocksStrata 33.13절 5·52.4절 10 — UE SPropertyEditorAsset의 에셋 모양:
 // 썸네일, 메뉴 콤보, Use Selected Asset, Browse to Asset). 필드 행 값 칸과 공개 에셋 칸(29장
 // ST6d5)이 같이 쓴다. 썸네일 서비스가 있으면 왼쪽이 썸네일이고 단추는 콤보 아래 줄이다. 없으면
-// 콤보와 단추가 한 줄이다.
+// 콤보와 단추가 한 줄이다. Asset Browser에서 끌어 온 에셋을 칸 어디에나 놓을 수 있다(33.13절 11 —
+// UE SAssetDropTarget).
 //
 // 사용 예(값 칸 공장):
 //   auto line = InspectorAssetLine::Make(allocator, menu, shaper, fontSize);
@@ -59,6 +61,12 @@ public:
         return thumbnail_.Get();
     }
 
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+    void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
+
 private:
     Result<void> Build(Allocator& allocator, const SharedPtr<InspectorAssetMenu>& menu,
                        const SharedPtr<ui::TextShaper>& shaper, float fontSize) noexcept;
@@ -75,6 +83,8 @@ private:
     SharedPtr<ui::Button> browse_;
     // 썸네일 오른쪽의 세로 줄이다.
     SharedPtr<ui::StackPanel> side_;
+    // 놓을 수 있는지를 칸에 겹쳐 보인다.
+    EditorDropHint hint_;
 };
 
 } // namespace rocks::editor

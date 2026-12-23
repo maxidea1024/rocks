@@ -214,13 +214,18 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
             return;
         }
 
-        // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다.
-        if (auto reset = defaults->Reset(TargetsOf(*node), table_.FieldPathOf(*node)); !reset) {
+        // hook이 값을 되돌리고(편집 기록 밖일 수 있다) 원본은 값을 다시 읽는다. 문서 통지가 도는
+        // 동안 보기가 표를 다시 지으면 이 행이 사라지므로 끝날 때까지 막는다(IsResetting).
+        resetting_ = true;
+        const auto reset = defaults->Reset(TargetsOf(*node), table_.FieldPathOf(*node));
+        resetting_ = false;
+        if (!reset) {
             Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                          node->persistId.View(), ErrorCodeName(reset.Error()));
         }
 
         ReadValues();
+        RebuildIfChanged();
         return;
     }
 
@@ -249,11 +254,17 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     // 다시 읽기(AfterCommand)는 표를 다시 짓지 않아 node가 유효하다 — 원소 수·모양이 바뀌었으면
     // 그 뒤에 짓는다(격자가 hook 뒤 Refresh한다).
     AfterCommand(*node, result, "reset");
-    if (structureChanged_) {
-        if (auto rebuilt = Rebuild(); !rebuilt) {
-            Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
-                         ErrorCodeName(rebuilt.Error()));
-        }
+    RebuildIfChanged();
+}
+
+void InspectorSource::RebuildIfChanged() noexcept {
+    if (!structureChanged_) {
+        return;
+    }
+
+    if (auto rebuilt = Rebuild(); !rebuilt) {
+        Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
+                     ErrorCodeName(rebuilt.Error()));
     }
 }
 

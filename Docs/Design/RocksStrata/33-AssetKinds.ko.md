@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
+상태: 개정 20(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -122,6 +122,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 20 | 2026-12-23 | 33.13절 10·11(구현): Inspector의 모든 에셋 칸이 Asset Browser에서 끌어 온 에셋을 받는다. 끌기 연산은 EditorFramework 공개 `AssetDragOperation`으로 옮김. struct 에셋 칸 `MakeAssetReferenceCell`과 `InspectorStructCellOptions`(MaterialEditor ME2c) |
 | 19 | 2026-12-22 | 33.15절(구현): 에셋 창을 닫거나 에디터를 끝내기 전에 창 내용이 묻는다(`AssetEditorContent::hasUnapplied`·`confirmClose`), 끝내기 사슬은 에셋 창 → 레벨 → Save Content, 저장만 묻는 `ConfirmSave`를 나눔(MeshEditor 9.7절 요청 MXR13) |
 | 18 | 2026-12-17 | STD150·33.10절 4·6: 일반 에셋 창이 공개 에셋 편집기 host(`ShellAssetEditors`)의 기본 공장 `GenericAssetEditor`로 옮겨 가고 메뉴 막대·툴바·상태 표시줄이 생김(MaterialEditor 5.7절 ME1b2) |
 | 17 | 2026-12-12 | 교차 검증 반영: 33.3절 이름 정정(`ShellAssetWindows`·`AssetPicker` private·`AssetPickerDialogArgs`·`AssetCategoryText`·Save All 없음), 토큰 수명 문구, 33.4절 2(없는 형식 Info·종류별 Error 건너뜀)·3(닫을 때 묻지 않음, 닫는 중 창 되살리기)·10(글 표지, 메뉴 AssetId, 뿌리 기억), STD156(여러 뿌리·EditorOnly 켬), 33.5절 시험 틈, 33.6절 주의 넷 |
@@ -356,6 +357,14 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 테마 이름 인자 `SetThemeComboStyle`은 `ComboButton`으로 옮겨 현지화 허용 목록 항목도 옮겼다. 새 공개 문자열 인자(`AssetDisplayName`·`AssetReference`의 out, `ParseAsset`의 text)는 허용 목록에 이유와 함께 올렸다.
    - self-test 캡처는 `InspectorAssetMenu.ppm` 대신 `AssetFieldMenu.ppm`이다: 에셋 창(M_DefaultSurface) 속성 표를 "Asset"으로 거르고 펼쳐 첫 에셋 칸 메뉴를 연다(Current Asset·Browse 구역이 그려졌는지 본 뒤 닫는다). 레벨 Inspector에는 에셋 칸이 있는 기본 액터가 없다.
    - 시험: EngineTests `UiFramework_ComboButtonOpensItsMenuWithComboLook`, EditorTests `InspectorAssetRef_Menu`(AcceptsAsset·참조 글·ParseAsset 경우·Copy/Clear/Paste·종류 등록부 Edit·가짜 공장 선택기), 기존 `InspectorAssetRef_*`·`InspectorAssetObject_*`는 메뉴 콤보로 고쳤다.
+10. **끌어 놓기**(개정 20 — 2026-12-23): Asset Browser에서 끌어 온 에셋을 Inspector 에셋 칸에 놓는다.
+   - 끌기 연산은 EditorFramework 공개 `DragDrop/AssetDragOperation`이다(Asset Browser의 `AssetBrowserDragOperation`을 옮기고 이름을 바꿨다 — 다른 패널도 받는다).
+   - 여럿을 끌면 첫 항목만 본다(UE와 같다). 칸이 받는 형이면 놓을 곳 테두리를, 아니면 거부 테두리를 보인다(`EditorDropHint`). 거부한 놓기는 값을 바꾸지 않는다. 읽기 전용 칸은 받지 않는다.
+   - 놓기는 Transaction 하나다. AssetId·Soft·에셋 객체 참조·struct 에셋 칸이 모두 같다.
+11. **struct 에셋 칸**(개정 20): 에셋 id와 형 이름을 담은 struct(`MaterialAssetReference` 등)를 에셋 칸 하나로 보인다.
+   - 공개 `Inspector/InspectorAssetReferenceCell.h`의 `MakeAssetReferenceCell`이 칸을 만들고, 두 멤버를 Transaction 하나로 쓴다. 에셋을 지우면 형 이름도 None이다.
+   - `InspectorValueEditors::RegisterStruct`에 선택 인자 `InspectorStructCellOptions`를 더했다: `showMembers`(거짓이면 펼칠 멤버 행이 없다)와 `valueWidth`(비우면 struct 기본 폭)다.
+   - 시험: `InspectorAssetRef_Drop`, `InspectorAssetRef_StructCell`, `MaterialReferenceCell_*`.
 
 ### 33.14 ST8d6 세부(Reference Viewer, 개정 14)
 

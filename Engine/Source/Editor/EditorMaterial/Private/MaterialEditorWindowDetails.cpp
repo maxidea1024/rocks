@@ -29,6 +29,9 @@ namespace {
 
 // self-check가 고치는 값이다: Constant3의 빨강(대리 객체의 필드 경로)과 새 값.
 constexpr StringView MaterialDetailsSelfCheckNode = "Constant3";
+// 섞인 선택에 더하는 속성 없는 노드다. 두 노드가 함께 갖는 필드는 설명뿐이다.
+constexpr StringView MaterialDetailsSelfCheckOther = "Multiply";
+constexpr StringView MaterialDetailsSelfCheckShared = "description";
 constexpr StringView MaterialDetailsSelfCheckField = "properties.constant.r";
 constexpr float MaterialDetailsSelfCheckValue = 0.75f;
 constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails";
@@ -79,14 +82,15 @@ void MaterialEditorWindow::ScheduleDetails() noexcept {
         return;
     }
 
-    auto timer = app->StartFrameTimer(SharedPtr<ui::Element>(docks_),
-                                      Delegate<void(double)>::CreateLambda([this](double) noexcept {
-                                          FlushDetails();
-                                          // 콜백 안에서 놓아도 된다(다음 프레임부터 멈춘다).
-                                          if (!selectionPending_ && !nodes_->HasPending()) {
-                                              detailsTimer_.Reset();
-                                          }
-                                      }));
+    auto timer =
+        app->StartFrameTimer(SharedPtr<ui::Element>(docks_),
+                             Delegate<void(double)>::CreateLambda([this](double) noexcept {
+                                 FlushDetails();
+                                 // 콜백 안에서 놓아도 된다(다음 프레임부터 멈춘다).
+                                 if (!nodes_ || (!selectionPending_ && !nodes_->HasPending())) {
+                                     detailsTimer_.Reset();
+                                 }
+                             }));
     if (!timer) {
         Log::Error(LogEditorMaterial, "The material node details could not be updated ({Error})",
                    ErrorCodeName(timer.Error()));
@@ -217,6 +221,11 @@ void MaterialEditorWindow::StopDetails() noexcept {
     if (canvas_) {
         canvas_->SetOnSelectionChanged({});
     }
+
+    if (nodes_) {
+        // 세부 보기가 열린 끌기를 닫으며 낼 통지가 새 예약을 걸지 않게 한다.
+        nodes_->SetOnPending({});
+    }
 }
 
 bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept {
@@ -281,6 +290,38 @@ bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& con
             expect(!nodes_->Differs(target, path.View()),
                    "undo brings the default colour back to Details");
         }
+    }
+
+    // 종류가 다른 노드를 함께 고르면 대상은 둘이고 함께 갖는 필드는 설명뿐이다.
+    const OrderedSet<Guid>& selection = canvas_->Selection();
+    const Guid first = selection.Count() == 1 ? *selection.begin() : Guid{};
+    if (expect(AddNodeFromMenu({}, MaterialDetailsSelfCheckOther) && selection.Count() == 1,
+               "a Multiply node can be added to the material graph")) {
+        const Guid mixed[] = {first, *selection.begin()};
+        canvas_->SetSelection(mixed);
+        FlushDetails();
+        const Span<const ObjectHandle> both = nodes_->Targets();
+        if (expect(showingNodes_ && both.Size() == 2, "Details shows both selected nodes")) {
+            usize described = 0;
+            usize coloured = 0;
+            for (const ObjectHandle node : both) {
+                PropertyPathBuffer shared;
+                described += ParsePropertyPath(objects, objects.OwnerAccess(), node,
+                                               MaterialDetailsSelfCheckShared, shared)
+                                 ? 1u
+                                 : 0u;
+                PropertyPathBuffer own;
+                coloured += ParsePropertyPath(objects, objects.OwnerAccess(), node,
+                                              MaterialDetailsSelfCheckField, own)
+                                ? 1u
+                                : 0u;
+            }
+
+            expect(described == both.Size() && coloured == 1,
+                   "different nodes share only the description");
+        }
+
+        expect(canvas_->UndoEdit(), "one undo removes the Multiply node of the details check");
     }
 
     expect(canvas_->UndoEdit(), "one undo removes the Constant3 node of the details check");

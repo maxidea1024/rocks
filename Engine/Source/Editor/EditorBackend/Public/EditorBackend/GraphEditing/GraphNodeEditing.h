@@ -104,7 +104,8 @@ public:
         return pending_;
     }
 
-    // 다시 읽기가 새로 미뤄질 때 부른다(그래프·기록부 통지 안이다 — 거기서 Flush를 부르지 않는다).
+    // 다시 읽기가 미뤄질 때마다 부른다. 이미 미룬 것이 있어도 부르므로 부른 쪽이 겹친 예약을
+    // 거른다. 그래프·기록부 통지 안이다 — 거기서 Flush를 부르지 않는다.
     void SetOnPending(PendingHandler&& handler) noexcept {
         onPending_ = Move(handler);
     }
@@ -115,7 +116,7 @@ public:
     }
 
     // target의 path 값이 새 노드의 값과 다른지다. 설명은 비어 있지 않으면 다르다. 보이지 않는
-    // 객체거나 기준이 없으면 거짓이다.
+    // 객체거나 기준이 없거나 노드마다 따로 정하는 필드(GraphSchema::NodeIdentityFields)면 거짓이다.
     bool Differs(ObjectHandle target, const PropertyPath& path) noexcept override;
 
     // targets의 path 값을 새 노드의 값으로 되돌린다(다른 노드만 — 그래프 명령 하나, undo 하나).

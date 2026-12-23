@@ -209,13 +209,18 @@ Result<void> GraphNodeDocument::Reload(Entry& entry, const GraphNodeValue& value
 
     target.Value()->properties = Move(properties);
     target.Value()->description = Move(description);
+    // 기준은 노드 종류가 정한다. 같은 종류면 다시 만들지 않는다.
+    if (entry.nodeType != value.nodeType || entry.type != value.type) {
+        entry.baseline.Clear();
+        entry.identity.Clear();
+        entry.baselineReady = false;
+    }
+
     entry.nodeType = value.nodeType;
     entry.type = value.type;
     entry.stored = Move(stored);
     entry.canonical = Move(canonical);
     entry.description = Move(matched);
-    entry.baseline.Clear();
-    entry.baselineReady = false;
     entry.stale = false;
     return Result<void>::Success();
 }
@@ -309,6 +314,40 @@ Result<void> GraphNodeDocument::SetBaseline(Entry& entry,
     return Result<void>::Success();
 }
 
+Result<void> GraphNodeDocument::SetIdentity(Entry& entry,
+                                            Span<const StringView> fields) const noexcept {
+    entry.identity.Clear();
+    if (fields.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto type = objects_.Types().AcquireValueType(entry.type, TypeKind::Struct);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    for (const StringView name : fields) {
+        const FieldSchema* found = nullptr;
+        for (const FieldSchema& field : type.Value().Schema().fields) {
+            const Span<const char> tool = EffectiveToolName(field);
+            if (StringView(tool.Data(), tool.Size()) == name) {
+                found = &field;
+                break;
+            }
+        }
+
+        if (found == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto added = entry.identity.TryPushBack(found->id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> GraphNodeDocument::Differs(const Entry& entry, PropertyPath path) const noexcept {
     if (IsDescription(path)) {
         return Result<bool>::Success(!entry.description.IsEmpty());
@@ -320,6 +359,7 @@ Result<bool> GraphNodeDocument::Differs(const Entry& entry, PropertyPath path) c
 
     // 새로 만든 노드는 대개 바이트가 통째로 같다.
     if (path.steps.Size() < 2 || entry.canonical.IsEmpty() || entry.baseline.IsEmpty() ||
+        entry.identity.Contains(path.steps[1].fieldId) ||
         SameGraphNodeBytes(entry.canonical.View(), entry.baseline.View())) {
         return Result<bool>::Success(false);
     }

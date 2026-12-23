@@ -23,6 +23,10 @@ public:
                                                 GraphIdSource* ids, Allocator&,
                                                 Array<uint8>& out) const;
 
+    // 노드마다 따로 정하는 속성의 최상위 필드 도구 이름(파라미터 이름·id 등 — 개정 41). 세부 보기가
+    // 이 필드에는 되돌리기 화살표를 내지 않는다. 기본: 없음
+    virtual Span<const StringView> NodeIdentityFields(const NodeTypeDescriptor&) const;
+
     // 붙여넣기 허용·대체(문서당 하나인 노드 등), 바깥 간선 유지 허용
     virtual PasteDecision CanPasteNode(const GraphReadView&, const GraphNode&) const;
     virtual bool AllowExternalEdgeReconnect() const { return false; }
@@ -44,7 +48,8 @@ public:
 
 // NG0은 Domain·PinTypes·NormalizeSemanticNode만 둔다. 나머지는 쓰는 단계에서 더한다
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
-// CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40).
+// CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
+// NodeIdentityFields — 개정 41).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,

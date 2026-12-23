@@ -1,0 +1,88 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Private/MaterialReferenceCell.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialPreviewSettings.generated.h>
+#include <Material/MaterialPreviewSettings.h>
+#include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialAssetReference.h>
+#include <MaterialSchema/MaterialSchemaModule.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Meta/TypeSchema.h>
+#include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
+
+// 머티리얼 에셋 참조 칸의 형식 표와 등록 시험이다(Docs/Design/MaterialEditor MED24). 칸의
+// 읽기·쓰기· 끌어 놓기는 Inspector 시험(InspectorAssetRef_StructCell·_Drop)이 본다.
+namespace material_reference_cell_tests_file {
+
+using namespace rocks;
+using editor::MaterialReferenceType;
+
+Guid FieldId(const TypeSchema& schema, StringView name) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// 노드 정의가 선언한 참조 필드는 모두 형식이 있다. 머티리얼 에셋의 필드는 표를 따르고, 대상 형식이
+// 아직 없는 필드와 모르는 필드는 빈 값이다.
+TEST(MaterialReferenceCell_Types) {
+    usize references = 0;
+    for (const Span<const material::MaterialNodeDefinition> group :
+         material::BuiltinMaterialNodeGroups()) {
+        for (const material::MaterialNodeDefinition& definition : group) {
+            for (const material::MaterialAssetReferenceField& reference :
+                 definition.assetReferences) {
+                const Optional<TypeId> type =
+                    MaterialReferenceType(FieldId(definition.propertiesSchema(), reference.field));
+                CHECK(type && type.Value() != TypeId{});
+                if (reference.role == material::MaterialAssetReferenceRole::Texture) {
+                    CHECK(type && type.Value() == GeneratedType<Texture>::Id());
+                }
+
+                ++references;
+            }
+        }
+    }
+
+    CHECK(references > 0);
+    const Optional<TypeId> mesh =
+        MaterialReferenceType(FieldId(GeneratedType<MaterialPreviewSettings>::Schema(), "mesh"));
+    CHECK(mesh && mesh.Value() == GeneratedType<StaticMesh>::Id());
+    CHECK(
+        !MaterialReferenceType(FieldId(GeneratedType<Material>::Schema(), "physicalMaterialMask")));
+    CHECK(!MaterialReferenceType(Guid{}));
+}
+
+// 등록하면 MaterialAssetReference 행은 멤버 행이 없는 에셋 칸이다. 두 번은 AlreadyRegistered다.
+TEST(MaterialReferenceCell_Registers) {
+    SystemAllocator allocator;
+    editor::InspectorValueEditors editors(allocator);
+    const TypeId type = GeneratedType<material::MaterialAssetReference>::Id();
+    CHECK(editors.StructOptions(type).showMembers);
+    REQUIRE(editor::RegisterMaterialReferenceCell(editors).IsOk());
+    CHECK(!editors.StructOptions(type).showMembers);
+    CHECK(editors.StructOptions(type).valueWidth == ui::PropertyGridAssetValueWidth);
+    CHECK(editors.Find(ValueType{.kind = ValueKind::Struct, .type = type}) != nullptr);
+    CHECK(editor::RegisterMaterialReferenceCell(editors).Error() == ErrorCode::AlreadyRegistered);
+    CHECK(editors.UnregisterOwner(editor::MaterialReferenceCellOwner) == 1);
+    CHECK(editors.StructOptions(type).showMembers);
+}
+
+} // namespace material_reference_cell_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

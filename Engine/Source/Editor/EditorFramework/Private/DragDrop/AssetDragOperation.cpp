@@ -1,17 +1,16 @@
-#include "AssetBrowserDragOperation.h"
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 
 namespace rocks::editor {
 
-AssetBrowserDragOperation::AssetBrowserDragOperation(Allocator& allocator,
-                                                     SharedPtr<ui::TextShaper> shaper) noexcept
+AssetDragOperation::AssetDragOperation(Allocator& allocator,
+                                       SharedPtr<ui::TextShaper> shaper) noexcept
     : EditorDragOperation(Move(shaper)), allocator_(allocator), paths_(allocator),
       views_(allocator) {
 }
 
-AssetBrowserDragOperation::~AssetBrowserDragOperation() noexcept = default;
+AssetDragOperation::~AssetDragOperation() noexcept = default;
 
-Result<void> AssetBrowserDragOperation::Initialize(Span<const StringView> paths,
-                                                   Text label) noexcept {
+Result<void> AssetDragOperation::Initialize(Span<const StringView> paths, Text label) noexcept {
     if (!paths_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -43,7 +42,7 @@ Result<void> AssetBrowserDragOperation::Initialize(Span<const StringView> paths,
     return Result<void>::Success();
 }
 
-Span<const StringView> AssetBrowserDragOperation::Paths() const noexcept {
+Span<const StringView> AssetDragOperation::Paths() const noexcept {
     return Span<const StringView>(views_.Data(), views_.Size());
 }
 

@@ -3,10 +3,10 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../Actions/AssetBrowserDropVerdict.h"
 #include "../AssetBrowserLog.h"
-#include "AssetBrowserDragOperation.h"
 #include "AssetBrowserScrollPanel.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/OsFileDragOperation.h>
@@ -95,7 +95,7 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
         paths.Size() == 1
             ? Text::FromValue(name)
             : Text::Format(DragItemsText, {{"Count", static_cast<int64>(paths.Size())}});
-    auto operation = SharedPtr<AssetBrowserDragOperation>::TryMake(allocator_, allocator_, shaper_);
+    auto operation = SharedPtr<AssetDragOperation>::TryMake(allocator_, allocator_, shaper_);
     auto ready = operation ? operation.Value()->Initialize(paths.View(), label.Clone())
                            : Result<void>::Failure(operation.Error());
     if (!ready) {
@@ -131,7 +131,7 @@ ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
         return DragFilesOver(folder, *files);
     }
 
-    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
     if (!operation) {
         return ui::DragOverReply::Unhandled;
     }
@@ -158,7 +158,7 @@ ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
 }
 
 void AssetBrowserView::LeaveFolder(const ui::DragEvent& event) noexcept {
-    if (auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get())) {
+    if (auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get())) {
         operation->SetVerdict(ui::DragOverReply::Unhandled);
     }
 
@@ -172,7 +172,7 @@ bool AssetBrowserView::DropOnFolder(uint64 key, const ui::DragEvent& event) noex
         return !asset && DropFiles(folder, event);
     }
 
-    auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
     if (!operation || DragOverFolder(key, event) != ui::DragOverReply::Accept) {
         return false;
     }

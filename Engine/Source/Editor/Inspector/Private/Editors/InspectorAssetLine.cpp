@@ -4,6 +4,8 @@
 #include "InspectorAssetThumbnail.h"
 #include "ValueEditorSupport.h"
 
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -167,6 +169,50 @@ void InspectorAssetLine::SyncEnabled() noexcept {
     combo_->SetEnabled(!menu_->IsReadOnly());
     use_->SetEnabled(!menu_->IsReadOnly());
     browse_->SetEnabled(menu_->CanBrowse());
+}
+
+ui::DragOverReply InspectorAssetLine::OnDragOver(const ui::DragEvent& event) noexcept {
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    if (operation == nullptr || !menu_) {
+        return ui::DragOverReply::Unhandled;
+    }
+
+    const ui::DragOverReply verdict = menu_->DroppedAsset(operation->Paths())
+                                          ? ui::DragOverReply::Accept
+                                          : ui::DragOverReply::Reject;
+    operation->SetVerdict(verdict);
+    return hint_.Set(*this, verdict);
+}
+
+void InspectorAssetLine::OnDragLeave(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    if (auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get())) {
+        operation->SetVerdict(ui::DragOverReply::Unhandled);
+    }
+}
+
+bool InspectorAssetLine::OnDrop(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    if (operation == nullptr || !menu_) {
+        return false;
+    }
+
+    auto asset = menu_->DroppedAsset(operation->Paths());
+    if (!asset) {
+        return false;
+    }
+
+    menu_->Pick(asset.Value());
+    return true;
+}
+
+void InspectorAssetLine::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    hint_.ApplyStyles(host);
+}
+
+Result<void> InspectorAssetLine::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
+    return hint_.Paint(list, layer, GetGeometry());
 }
 
 Result<void> InspectorAssetLine::Refresh() noexcept {

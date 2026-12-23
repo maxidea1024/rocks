@@ -1,0 +1,30 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
+
+namespace rocks::editor {
+
+class InspectorValueEditors;
+
+// 머티리얼 에셋 참조 칸의 등록 주인 이름이다(InspectorValueEditors::UnregisterOwner).
+inline constexpr StringView MaterialReferenceCellOwner = "EditorMaterial";
+
+// MaterialAssetReference 필드 field가 받는 에셋 형식이다(Docs/Design/MaterialEditor MED24). 노드
+// 속성은 노드 정의의 참조 선언(MaterialAssetReferenceField)이, 머티리얼 에셋 필드는 여기의 표가
+// 정한다. 대상 에셋 형식이 아직 없는 필드(specular profile 등)는 빈 값이다 — 칸은 읽기 전용이다.
+Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept;
+
+// MaterialAssetReference 행을 에셋 칸 하나로 보이게 등록한다(썸네일·선택기·끌어 놓기, 멤버 행
+// 없음). 오류: InspectorValueEditors::RegisterStruct의 오류.
+//
+// 사용 예(모듈 Startup·Shutdown):
+//   (void)RegisterMaterialReferenceCell(inspector->ValueEditors());
+//   ...
+//   inspector->ValueEditors().UnregisterOwner(MaterialReferenceCellOwner);
+Result<void> RegisterMaterialReferenceCell(InspectorValueEditors& editors) noexcept;
+
+} // namespace rocks::editor

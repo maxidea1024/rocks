@@ -147,7 +147,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridVectorValueWidth(components);
     }
 
-    // 사용자 struct 공장은 격자 기본 폭이다(공장이 폭을 고르는 것은 후속 — 35.16절).
+    // 사용자 struct 공장은 격자 기본 폭이다(등록이 폭을 정했으면 Describe가 덮는다 — 35.16절).
     if (hasEditor) {
         return {};
     }
@@ -1376,14 +1376,22 @@ uint64 InspectorSource::RootKey(uint32 index) const noexcept {
     return index < table_.roots.Size() ? table_.nodes[table_.roots[index]].key : 0;
 }
 
+bool InspectorSource::HidesMembers(const InspectorNode& node) const noexcept {
+    const bool structRow =
+        node.kind == InspectorNodeKind::Struct ||
+        (node.kind == InspectorNodeKind::Optional && node.value.kind == ValueKind::Struct);
+    return structRow && editors_ != nullptr && FieldFactoryOf(node) == nullptr &&
+           !editors_->StructOptions(node.value.type).showMembers;
+}
+
 uint32 InspectorSource::ChildCount(uint64 parent) const noexcept {
     const InspectorNode* node = table_.Find(parent);
-    return node != nullptr ? static_cast<uint32>(node->children.Size()) : 0;
+    return node != nullptr && !HidesMembers(*node) ? static_cast<uint32>(node->children.Size()) : 0;
 }
 
 uint64 InspectorSource::ChildKey(uint64 parent, uint32 index) const noexcept {
     const InspectorNode* node = table_.Find(parent);
-    if (node == nullptr || index >= node->children.Size()) {
+    if (node == nullptr || index >= node->children.Size() || HidesMembers(*node)) {
         return 0;
     }
 
@@ -1459,6 +1467,13 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
     out.readOnly = IsReadOnlyNode(*node) || node->unreadable || !CanEdit();
     out.valueWidth = ValueWidthOf(*node, FactoryOf(*node) != nullptr);
+    if (node->kind == InspectorNodeKind::Struct && editors_ != nullptr &&
+        FieldFactoryOf(*node) == nullptr) {
+        if (const auto width = editors_->StructOptions(node->value.type).valueWidth; width) {
+            out.valueWidth = width;
+        }
+    }
+
     DescribeCustom(*node, out);
     return true;
 }

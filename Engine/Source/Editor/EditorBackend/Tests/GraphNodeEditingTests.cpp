@@ -441,6 +441,68 @@ TEST(GraphNodeEditing_ResetToNewNode) {
     CHECK(editing.Reset(both, level.View()).Error() == ErrorCode::PermissionDenied);
 }
 
+// 노드마다 따로 정하는 필드(파라미터 이름 등)는 새 노드의 값이라는 기준이 없어 다르다고 하지 않고
+// 되돌리지도 않는다. 같은 종류의 다른 필드는 그대로 견준다. 다시 읽어도(undo) 기준이 남는다.
+TEST(GraphNodeEditing_IdentityHasNoReset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Array<uint8> defaults = scene.Record(NewNodeLevel);
+    const StringView identity[] = {"tag"};
+    scene.scene.nodes.schema.newNodeStruct = GeneratedType<EditableNodeProperties>::Id();
+    scene.scene.nodes.schema.newNodeProperties = defaults.View();
+    scene.scene.nodes.schema.identityFields = identity;
+    const Guid nodes[] = {EditNodeA, EditNodeB};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    const TypeSchema& schema = GeneratedType<EditableNodeProperties>::Schema();
+    const NodePath level(schema, "level");
+    const NodePath tag(schema, "tag");
+    GraphNodeEditing& editing = *scene.editing;
+    for (const ObjectHandle target : editing.Targets()) {
+        CHECK(editing.Differs(target, level.View()) && !editing.Differs(target, tag.View()));
+    }
+
+    REQUIRE(editing.Reset(editing.Targets(), tag.View()));
+    CHECK(scene.scene.History().UndoCount() == 0);
+    CHECK(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinA);
+
+    REQUIRE(editing.Reset(editing.Targets(), level.View()));
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
+    CHECK(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinA);
+    REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    editing.Flush();
+    CHECK(editing.Differs(editing.Targets()[0], level.View()) &&
+          !editing.Differs(editing.Targets()[0], tag.View()));
+}
+
+// 대리 값을 끄는 동안은 되돌리지 않는다(Busy). 끌기가 끝나면 된다.
+TEST(GraphNodeEditing_ResetWaitsForDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Array<uint8> defaults = scene.Record(NewNodeLevel);
+    scene.scene.nodes.schema.newNodeStruct = GeneratedType<EditableNodeProperties>::Id();
+    scene.scene.nodes.schema.newNodeProperties = defaults.View();
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    const NodePath level(GeneratedType<EditableNodeProperties>::Schema(), "level");
+    GraphNodeEditing& editing = *scene.editing;
+
+    const CommandResult begun =
+        editing.Commands().BeginInteractive(scene.Header(), editing.Targets(), level.View());
+    REQUIRE(begun.IsSuccess());
+    CHECK(editing.Reset(editing.Targets(), level.View()).Error() == ErrorCode::Busy);
+    CHECK(scene.Stored(EditNodeA).level == StoredLevel && scene.ProxyLevel(0) == StoredLevel);
+
+    CommandHeader cancel = scene.Header();
+    cancel.transactionId = begun.transactionId;
+    REQUIRE(editing.Commands().CancelInteractive(cancel).IsSuccess());
+    REQUIRE(editing.Reset(editing.Targets(), level.View()));
+    CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
+}
+
 // 여러 노드를 한 번에 고쳐도 undo 하나다. 이미 그 값인 노드는 쓰지 않는다(빈 바이트가 남는다).
 TEST(GraphNodeEditing_ManyNodesOneUndo) {
     AssetEnv env;

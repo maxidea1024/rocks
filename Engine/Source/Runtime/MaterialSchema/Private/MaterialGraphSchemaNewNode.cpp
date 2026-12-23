@@ -41,8 +41,9 @@ constexpr MaterialNewNodeBool NewNodeBools[] = {
     {"Material.StaticComponentMaskParameter", "defaultR"},
 };
 
-// 남은 후속(머티리얼 에디터 5.8절 ME1e 세부 3): UE는 TransformPosition을 Local → World로 만든다. enum 칸이라
-// NodePropertyWriter에 enum 쓰기가 생기면 넣는다. 머티리얼 층 TODO 표기는 MPQ 선행 전용이라(19.2.1절) 산문으로 둔다.
+// 남은 후속(머티리얼 에디터 5.8절 ME1e 세부 3): UE는 TransformPosition을 Local → World로 만든다.
+// enum 칸이라 NodePropertyWriter에 enum 쓰기가 생기면 넣는다. 머티리얼 층 TODO 표기는 MPQ 선행
+// 전용이라(19.2.1절) 산문으로 둔다.
 
 // 같은 종류가 아니어도 이름이 겹치는 파라미터 짝이다(UE HasClassAndNameCollision 재정의 —
 // ScalarParameter는 아틀라스 위치로 쓰는 CurveAtlasRowParameter와, VectorParameter는 채널
@@ -242,6 +243,24 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
 
     out = Move(bytes.Value());
     return Result<void>::Success();
+}
+
+Span<const StringView>
+MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    // WriteNewNodeProperties가 ids로 정하는 필드다.
+    static constexpr StringView ParameterFields[] = {ParameterNameField, ParameterIdField};
+    static constexpr StringView FunctionFields[] = {FunctionIdField};
+    const MaterialNodeDefinition* definition = catalog_.Find(type.type);
+    if (definition == nullptr || definition->propertiesSchema == nullptr) {
+        return {};
+    }
+
+    if (HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter)) {
+        return ParameterFields;
+    }
+
+    return IsFunctionIdType(definition->type) ? Span<const StringView>(FunctionFields)
+                                              : Span<const StringView>();
 }
 
 } // namespace rocks::material
