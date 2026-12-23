@@ -3,10 +3,14 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Move.h>
+#include <Object/FieldCodecHooks.h>
+#include <Object/ObjectSlotHold.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/World/TerrainSelection.h>
@@ -151,6 +155,18 @@ struct ShowScene {
         return *display.value;
     }
 
+    // 렌더 장면이 연결을 붙이며 모든 component를 다시 표시한다(RenderSceneSubsystem).
+    void Connect() noexcept {
+        rig.scene.Connect();
+        for (const ObjectHandle component : components) {
+            SendMust(rig.On(component, [](TerrainComponent& value) noexcept {
+                return value.MarkSystemStateDirty(SystemStateKind::Render);
+            }));
+        }
+
+        SendMust(rig.GetWorld().Tick(SendStep));
+    }
+
     TerrainSelection& Selection() noexcept {
         return *rig.fixture.Subsystem()->FindSelection(ShowGuid);
     }
@@ -272,6 +288,46 @@ void ShowEdit(ShowScene& scene, usize index) noexcept {
 
                               return component.SetEditData(Move(data.Value()));
                           }));
+}
+
+// 스냅샷의 외부 참조는 모두 import로 쓴다(에디터의 삭제 undo와 같다 — RocksStrata 17.5절).
+struct ShowImportAll final : FieldCodecHooks {
+    Result<ExternalAdmission>
+    AdmitExternalReference(const ExternalReferenceInfo&) noexcept override {
+        return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
+    }
+};
+
+// 지형을 지웠다가 같은 handle로 되살린다(Update는 부르지 않는다).
+void ShowDeleteAndUndo(ShowScene& scene) noexcept {
+    World& world = scene.rig.GetWorld();
+    Array<ObjectHandle> nodes(TerrainAllocator());
+    SendMust(world.CollectSubtree(scene.terrain, nodes));
+    ShowImportAll hooks;
+    ObjectGraphSaveOptions options;
+    options.externals = GraphExternalPolicy::Admit;
+    options.weakExternals = GraphWeakExternalPolicy::Import;
+    options.writeNodeTable = true;
+    options.unsaveable = UnsaveablePolicy::Keep;
+    options.hooks = &hooks;
+    auto saved = SaveObjectGraphSet(TerrainAllocator(), world.Objects(), world.Access(),
+                                    nodes.View(), options);
+    SendMust(saved);
+    Array<ObjectHandle> imports(TerrainAllocator());
+    for (const GraphExternal& external : saved.Value().Externals()) {
+        SendMust(imports.TryPushBack(external.target));
+    }
+
+    ObjectSlotHold hold;
+    SendMust(world.DestroyActor(scene.terrain, hold));
+    SendMust(world.Settle());
+    SendMust(world.Objects().Collect(world.Access()));
+    // 0번은 WorldSettings다.
+    auto restored =
+        world.RestoreActor(world.PersistentLevel(), saved.Value().Bytes(), imports.View(), hold, 1);
+    SendMust(restored);
+    CHECK(restored.Value() == scene.terrain);
+    hold.Release();
 }
 
 void ShowSetHeight(ShowScene& scene, usize index, usize vertex, uint16 height) noexcept {
@@ -556,6 +612,35 @@ TEST(TerrainWorldDisplay_Brush) {
     CHECK(scene.rig.logs.ToolErrors() == 0);
 }
 
+TEST(TerrainWorldDisplay_BrushKind) {
+    // 같은 component에서 붓의 종류가 바뀐다. 사이에 지우든 바로 바꾸든 한 프레임이면 같다.
+    ShowScene scene(IntVec2(0, 0));
+    TerrainWorldDisplay& display = scene.Show();
+    display.SetToolsActive(true);
+    const ObjectHandle pointed[] = {scene.components[ShowCenter]};
+    for (const bool clears : {false, true}) {
+        REQUIRE(display.SetBrush(ShowGuid, ShowBrush(10.5f, 10.5f, 2.0f)));
+        scene.Update();
+        REQUIRE(scene.Item(ShowCenter).overlayCount == 1);
+        CHECK(scene.Is(scene.Item(ShowCenter).overlays[0].material, TerrainDisplayMaterial::Brush));
+        CHECK(scene.rig.materials.LiveCount() == 1);
+        if (clears) {
+            display.ClearBrush();
+        }
+
+        REQUIRE(display.SetComponentBrush(ShowGuid, pointed));
+        scene.Update();
+        REQUIRE(scene.Item(ShowCenter).overlayCount == 1);
+        CHECK(scene.Is(scene.Item(ShowCenter).overlays[0].material,
+                       TerrainDisplayMaterial::SelectedComponent));
+        CHECK(scene.Sent() == 1);
+        CHECK(scene.rig.materials.LiveCount() == 1);
+        if (clears) {
+            display.ClearBrush();
+        }
+    }
+}
+
 TEST(TerrainWorldDisplay_ToolsInactive) {
     ShowScene scene;
     TerrainWorldDisplay& display = scene.Show();
@@ -743,8 +828,7 @@ TEST(TerrainWorldDisplay_Reconnect) {
     CHECK(scene.rig.scene.callCount == 0 && scene.rig.materials.createdCount == 0);
     CHECK(scene.rig.logs.ToolErrors() == 0);
 
-    scene.rig.scene.Connect();
-    REQUIRE(scene.rig.Tick());
+    scene.Connect();
     scene.Update();
     REQUIRE(scene.Item(0).overlayCount == 1);
     const SceneMaterialRef region = scene.Item(0).overlays[0].material;
@@ -753,8 +837,7 @@ TEST(TerrainWorldDisplay_Reconnect) {
     scene.rig.scene.Disconnect();
     scene.Update();
     CHECK(scene.rig.scene.callCount == 0);
-    scene.rig.scene.Connect();
-    REQUIRE(scene.rig.Tick());
+    scene.Connect();
     scene.Update();
     const SendFakeScene::Item& item = scene.Item(0);
     REQUIRE(item.baseCount == 1 && item.overlayCount == 1);
@@ -785,7 +868,7 @@ TEST(TerrainWorldDisplay_Components) {
     CHECK(scene.Item(0).baseCount == 1);
 
     // 같은 자리에 새 component가 오면 붓까지 보인다.
-    auto added = world.AddComponent<TerrainComponent>(scene.terrain);
+    auto added = world.AddComponentDeferred<TerrainComponent>(scene.terrain);
     REQUIRE(added);
     const IntVec2 base = scene.Base(ShowCenter);
     REQUIRE(world.With<TerrainComponent>(added.Value(), [&](TerrainComponent& value) noexcept {
@@ -796,11 +879,24 @@ TEST(TerrainWorldDisplay_Components) {
         return value.SetRelativeTransform(Transform(
             Quatd::Identity(), TerrainComponent::ExpectedRelativeLocation(base, {}), Vec3d::One()));
     }));
+    REQUIRE(world.FinishAddingComponent(added.Value()));
     REQUIRE(scene.rig.Tick());
     scene.components[ShowCenter] = added.Value();
     scene.Draw();
     scene.Update();
     REQUIRE(scene.Item(ShowCenter).baseCount == 1 && scene.Item(ShowCenter).overlayCount == 1);
+
+    // 지우고 되돌리면 색인은 새것인데 handle은 같다. 옛 색인의 몫을 걷다가 새 표시를 지우지 않는다.
+    ShowDeleteAndUndo(scene);
+    scene.Update();
+    CHECK(scene.rig.materials.LiveCount() == 2);
+    for (const ObjectHandle component : scene.components) {
+        auto shown = scene.rig.On(component, [](TerrainComponent& value) noexcept {
+            return value.EditorDisplay().baseMaterials.Size();
+        });
+        REQUIRE(shown);
+        CHECK(shown.Value() == 1);
+    }
 
     // 지형이 사라지면 모두 놓고, 같은 GUID로 다시 만든 지형에 다시 보인다.
     REQUIRE(world.DestroyActor(scene.terrain));
@@ -857,18 +953,20 @@ TEST(TerrainWorldDisplay_Failures) {
     scene.SelectVertex(IntVec2(2, 2), 1.0f);
     scene.rig.scene.failAddTexture = true;
     scene.Update();
-    CHECK(scene.Item(0).overlayCount == 0);
+    CHECK(scene.Item(0).overlayCount == 0 && scene.Item(0).baseMaterials[0] == before);
     CHECK(scene.rig.logs.ToolErrors() == ++errors);
     scene.rig.scene.failAddTexture = false;
     scene.rig.materials.failSetTexture = true;
     display.SetToolDisplay({.showRegion = true, .showComponents = true});
     scene.Update();
-    CHECK(scene.Item(0).overlayCount == 0 && scene.rig.materials.LiveCount() == 0);
+    // 실패한 component 0만 앞 표시(LayerDensity)를 쥐고 있다.
+    CHECK(scene.Item(0).overlayCount == 0 && scene.Item(0).baseMaterials[0] == before);
+    CHECK(scene.rig.materials.LiveCount() == 1);
     CHECK(scene.rig.logs.ToolErrors() == ++errors);
     scene.rig.materials.failSetTexture = false;
     scene.SelectVertex(IntVec2(3, 3), 1.0f);
     scene.Update();
-    CHECK(scene.Item(0).overlayCount == 1);
+    CHECK(scene.Item(0).overlayCount == 1 && scene.Item(0).baseCount == 0);
 
     // 모르는 layer 색은 자홍이고 Warning은 한 번이다.
     scene.colors.fail = true;
@@ -883,6 +981,53 @@ TEST(TerrainWorldDisplay_Failures) {
     scene.Update();
     CHECK(*scene.Vector(scene.Item(0).baseMaterials[0], "Color1") == ShowColors::ColorOf(1));
     CHECK(scene.rig.logs.ToolErrors() == errors);
+}
+
+TEST(TerrainWorldDisplay_BrushFailures) {
+    ShowScene scene(IntVec2(0, 0));
+    TerrainWorldDisplay& display = scene.Show();
+    display.SetToolsActive(true);
+
+    // 붓 머티리얼을 만들지 못하면 붓이 없다. 멈춰 있으면 다시 하지 않고, 움직이며 거듭 실패해도
+    // 알림은 한 번이다.
+    scene.rig.materials.failCreate = true;
+    REQUIRE(display.SetBrush(ShowGuid, ShowBrush(10.5f, 10.5f, 2.0f)));
+    scene.Update();
+    CHECK(scene.Item(ShowCenter).overlayCount == 0);
+    CHECK(scene.rig.logs.ToolErrors() == 1);
+    scene.Update();
+    CHECK(scene.rig.scene.callCount == 0);
+    REQUIRE(display.SetBrush(ShowGuid, ShowBrush(11.0f, 10.5f, 2.0f)));
+    scene.Update();
+    CHECK(scene.rig.scene.Count(SendCall::CreateMaterial) == 1);
+    CHECK(scene.rig.logs.ToolErrors() == 1);
+
+    // 붓이 그대로여도 다른 입력이 바뀌면 다시 한다.
+    scene.rig.materials.failCreate = false;
+    display.SetToolDisplay({.showComponents = true});
+    scene.Update();
+    CHECK(scene.Item(ShowCenter).overlayCount == 1);
+    display.ClearBrush();
+    scene.Update();
+    REQUIRE(scene.rig.materials.LiveCount() == 0);
+
+    // 붓을 보이지 못한 component를 다른 까닭으로 다시 보냈다. 붓이 떠나면 그 component도 비운다.
+    display.SetViewMode(TerrainViewMode::LayerDensity);
+    scene.Update();
+    scene.rig.scene.failEditorDisplay = true;
+    REQUIRE(display.SetBrush(ShowGuid, ShowBrush(10.5f, 10.5f, 2.0f)));
+    scene.Update();
+    CHECK(scene.Item(ShowCenter).overlayCount == 0);
+    CHECK(scene.rig.logs.ToolErrors() == 2);
+    scene.rig.scene.failEditorDisplay = false;
+    scene.Paint(ShowCenter, 1);
+    scene.Update();
+    CHECK(scene.Item(ShowCenter).overlayCount == 1);
+    REQUIRE(display.SetBrush(ShowGuid, ShowBrush(17.5f, 17.5f, 2.0f)));
+    scene.Update();
+    CHECK(scene.Item(ShowCenter).overlayCount == 0 && scene.Item(8).overlayCount == 1);
+    display.Clear();
+    CHECK(scene.rig.materials.LiveCount() == 0);
 }
 
 } // namespace rocks::test::terrain_world_display_tests_file

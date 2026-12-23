@@ -31,6 +31,7 @@ class RenderMaterialScene;
 class RenderTerrainScene;
 class TerrainComponent;
 class TerrainInfo;
+class TerrainWorldSubsystem;
 
 } // namespace rocks
 
@@ -73,7 +74,11 @@ private:
         // 원형 붓이 걸친 칸(양 끝 포함)이다. 걸친 칸이 없으면 min > max다.
         IntVec2 brushMin{0, 0};
         IntVec2 brushMax{-1, -1};
+        // 색인이 아직 있는지와, 이번 Update()에 모든 component를 다시 정할지다.
         bool found = false;
+        bool refresh = false;
+        // component 목록을 맞추지 못했는지다. 입력이 바뀌면 다시 한다.
+        bool syncFailed = false;
     };
 
     // 한 Update() 동안의 값이다.
@@ -85,6 +90,9 @@ private:
         uint64 connection = 0;
         // 편집 모드가 꺼져 있을 때를 반영한 보기 모드다.
         TerrainViewMode mode = TerrainViewMode::Normal;
+        // 앞 Update()와 견준 결과다: 모두 다시 정할지, 붓이 바뀌었는지.
+        bool refresh = false;
+        bool brushChanged = false;
     };
 
     // 새로 정한 표시다. 보내고 나면 component의 기록으로 옮기고, 실패하면 놓는다.
@@ -99,8 +107,11 @@ private:
 
     // 언제 다시 정하는지다(TerrainDisplayScene.cpp).
     void UpdateBrushMaterial(const Frame& frame) noexcept;
-    void UpdateTerrain(const Frame& frame, const TerrainInfo& info) noexcept;
-    TerrainState* FindOrAdd(const TerrainInfo& info) noexcept;
+    // 색인에서 사라진 지형과 component의 표시를 걷고 새것의 자리를 만든다.
+    void SyncTerrains(const Frame& frame, const TerrainWorldSubsystem& subsystem) noexcept;
+    void ShowTerrain(const Frame& frame, TerrainState& terrain, const TerrainInfo& info) noexcept;
+    TerrainState* Find(const TerrainInfo& info) noexcept;
+    Result<TerrainState*> Add(const TerrainInfo& info) noexcept;
     Result<void> SyncComponents(const Frame& frame, TerrainState& terrain,
                                 const TerrainInfo& info) noexcept;
     void PlaceBrush(const Frame& frame, TerrainState& terrain,
@@ -113,6 +124,9 @@ private:
     void ShowStale(const Frame& frame, TerrainState& terrain, const TerrainInfo& info,
                    bool selectionChanged) noexcept;
     void ShowBrush(const Frame& frame, TerrainState& terrain, const TerrainInfo& info) noexcept;
+    // Show를 부르고 붓을 보이는 component의 목록(TerrainState::brushed)을 맞춘다.
+    void ShowTracked(const Frame& frame, TerrainState& terrain, const TerrainInfo& info,
+                     uint32 index) noexcept;
     void Drop(RenderTerrainScene* scene, RenderMaterialScene* materials,
               TerrainDisplayComponent& entry) noexcept;
     void NoteFailure(ErrorCode error) noexcept;
@@ -153,6 +167,11 @@ private:
     // 원형 붓의 머티리얼이다. 붓이 움직이면 값만 바꾼다.
     RuntimeMaterialId brushMaterial_;
     usize brushMaterialUsers_ = 0;
+    // 붓 머티리얼의 값을 정하지 못했는지다. 입력이나 연결이 바뀌면 다시 한다.
+    bool brushFailed_ = false;
+    // 자리를 만들지 못한 지형과 그때의 상태 번호다(프레임마다 다시 하지 않는다).
+    uint64 addFailedSerial_ = 0;
+    uint64 addFailedState_ = 0;
     // 앞 Update()가 본 번호다.
     uint64 connection_ = 0;
     uint64 stateRevision_ = 0;
@@ -161,7 +180,8 @@ private:
     HashMap<Guid, LinearColor> layerColors_{TerrainAllocator()};
     bool warnedManyLayers_ = false;
     bool warnedLayerColor_ = false;
-    // 이번 Update()의 실패와, 이미 알렸는지다.
+    // 이번 Update()가 다시 정한 component 수와 실패, 그리고 이미 알렸는지다.
+    usize shown_ = 0;
     usize failures_ = 0;
     ErrorCode firstFailure_ = ErrorCode::None;
     bool reported_ = false;

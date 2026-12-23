@@ -182,10 +182,10 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 #### 7.8.4 갱신과 수명
 
-- 견주는 번호는 다섯이다: 입력을 바꿀 때마다 오르는 상태 번호, 장면의 `ConnectionSerial`, 지형마다 `TerrainInfo::Serial()`(색인을 새로 만들 때마다 World에서 다른 값 — 같은 GUID로 다시 생긴 지형을 가른다), `TerrainInfo::ComponentsRevision()`(component를 더하고 뺄 때 오름), 선택 번호.
+- 견주는 번호는 다섯이다: 입력을 바꿀 때마다 오르는 상태 번호(붓과 layer 색은 번호가 따로 있고, 색 번호는 LayerUsage일 때만 본다), 장면의 `ConnectionSerial`, 지형마다 `TerrainInfo::Serial()`(색인을 새로 만들 때마다 World에서 다른 값 — 같은 GUID로 다시 생긴 지형을 가른다), `TerrainInfo::ComponentsRevision()`(component를 더하고 뺄 때 오름), 선택 번호.
 - 표시할 것이 없고 앞 프레임에도 없었으면 바로 끝난다. 번호가 모두 같으면 붓만 보거나 끝난다. 붓만 움직였으면 붓 상자의 앞뒤 차이에 든 component만 본다.
 - LayerDebug, LayerDensity, LayerUsage, Lod, LayerContribution은 켜져 있는 동안 프레임마다 component를 훑어 값(`TerrainWeightmaps`, `forcedLod`, 편집 번호)을 견준다. 이 값은 병합, 필드 편집, undo처럼 여러 길로 바뀌어 하나씩 알리면 빠진 길이 생긴다. 보기 모드를 켠 동안만 드는 비용이다.
-- 기여는 `TerrainInfo::EditRevision(component)`이 바뀐 component만 다시 만든다. 병합 예약(`RequestMerge`, `RequestFullMerge`)이 올리는 번호다. 편집 소스를 바꾼 길은 모두 병합을 예약한다. 기여는 병합 결과가 아니라 edit layer 값이므로 병합을 기다리지 않는다.
+- 기여는 `TerrainInfo::EditRevision(component)`이 바뀐 component만 다시 만든다. 병합 예약(`RequestMerge`, `RequestFullMerge`)이 올리는 번호다. 편집 소스를 바꾼 길은 병합을 예약하고, 편집 소스를 통째로 바꾸는 길(`SetEditData`, undo로 읽기)은 병합 예약이 없어도 스스로 번호를 올린다. 기여는 병합 결과가 아니라 edit layer 값이므로 병합을 기다리지 않는다.
 - 보낼 때는 **앞에 보낸 값과 다를 때만** `SetEditorDisplay`를 부른다.
 - 런타임 머티리얼은 값이 같으면 나눠 쓴다. 키는 (머티리얼, 파라미터 값, 텍스처)다. Density는 색 수만큼, LayerUsage는 component마다(시작 정점이 다르다), 붓은 하나다. 텍스처가 component마다 다른 것(LayerDebug, 영역, mask, 기여)도 component마다 있다.
 - LayerDebug는 weightmap 텍스처를 스스로 `Acquire`하고 `Release`한다. component를 숨기면 component가 텍스처를 놓았다가 다시 만드는데, 표시도 쓰고 있으면 같은 텍스처가 남는다. 배치가 바뀌었는지는 쥐고 있는 `TerrainWeightmaps`의 포인터로 안다. 만든 뒤 바뀌지 않는 값이고, 쥐고 있어 주소가 되풀이되지 않는다. 놓는 것은 머티리얼 값을 바꾼 뒤다.
@@ -193,8 +193,10 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 - layer 색은 `TerrainPaintLayerSource`가 아니라 새 접점 `TerrainLayerColorSource`(id → 색)가 답한다. 섞기 값과 쓰는 때가 달라 병합 접점에 넣지 않는다. 에디터 구현은 `TerrainEditorPaintLayers`와 같은 패키지 길이고, layer 에셋이 바뀐 알림(`PackagesChanged`)에서 다시 묻는다. 답하지 못하면 자홍 (1, 0, 1)과 Warning 한 번이다.
 - 렌더 연결이 없으면(번호 0) 기다린다. 실패가 아니므로 로그가 없고, 번호가 생기면 전체를 다시 정한다. 편집 World는 연결보다 먼저 생긴다.
 - 렌더 연결이 바뀌면 삽입 텍스처 값이 지워지므로 텍스처를 쓰는 머티리얼에 다시 정한다.
+- 한 번의 `Update()`는 두 단계다. 모든 지형의 옛 표시를 걷고 component 목록을 맞춘 다음에 보인다. 지형을 지웠다가 undo하면 색인은 새것인데 component의 handle은 같고, component가 다른 지형으로 옮겨 갈 수도 있어, 보인 뒤에 걷으면 새 표시까지 지워진다.
+- 원형 붓과 component 붓은 머티리얼이 다르다. 붓에 그대로 걸친 component라도 종류가 바뀌었으면 다시 보인다.
 - 색인에서 빠진 component가 아직 있으면 머티리얼을 놓기 전에 표시를 비운다(`SetEditorDisplay({}, {})`). 다시 등록돼도 놓은 머티리얼을 보내지 않는다.
-- 실패(할당, 머티리얼 만들기)는 그 component를 앞 표시로 두고 Error를 한 번 남긴 뒤 다음 상태 변화 때 다시 한다. 프레임마다 되풀이하지 않는다.
+- 실패(할당, 머티리얼 만들기)는 그 component를 앞 표시로 두고 Error를 한 번 남긴 뒤 다음 상태 변화 때 다시 한다. 프레임마다 되풀이하지 않는다. 붓 머티리얼, 지형의 자리, component 목록의 실패도 같다. 그 뒤 한 번이라도 성공하면 다음 실패는 새로 알린다.
 - 게임 World와 장면이 없는 World(전용 서버, 명령줄)에서는 아무것도 하지 않는다.
 - 저장하지 않는다. component 필드도, 수정됨 마커도, undo 기록도 바꾸지 않는다.
 
@@ -210,13 +212,15 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | `TerrainSelection_*` | 집합 연산, component 해제 때 빠짐, 타일 경계를 걸친 읽기·쓰기, 음수 정점, 지형 끝 줄, 0 타일 지우기, 번호 오름, 할당 실패 때 그대로 |
 | `TerrainWorldDisplay_ViewModes` | 모드마다 바탕과 덧그리기의 수, 머티리얼, 색(Density 0·1·9·10 layer, LOD 여덟, 강제 LOD), LayerDebug의 겹친 색과 빈 색, LayerUsage의 layer 0·17개와 음수 `sectionBase` |
 | `TerrainWorldDisplay_Order` | 모두 켰을 때 순서, mask를 쓰면 영역 표시가 빠짐, 영역 없는 component의 mask, 반전 |
-| `TerrainWorldDisplay_Brush` | 붓 상자에 걸친 component만(가장자리가 경계 정점에 닿는 붓 포함), 움직이면 떠난 component가 비워짐, 멈춰 있으면 호출 0, 회전한 지형, 지형 밖 |
+| `TerrainWorldDisplay_Brush` | 붓 상자에 걸친 component만(가장자리가 경계 정점에 닿는 붓 포함), 움직이면 떠난 component가 비워짐, 멈춰 있으면 호출 0, 지형 밖(회전한 지형은 화면이라 `terrain-display`가 본다) |
+| `TerrainWorldDisplay_BrushKind` | 같은 component에서 원형 붓과 component 붓을 한 프레임에 바꿈(사이에 지우든 아니든) |
 | `TerrainWorldDisplay_ToolsInactive` | 모드를 끄면 도구 표시가 사라지고 LayerDebug·LayerContribution이 Normal, 다시 켜면 복원 |
 | `TerrainWorldDisplay_Sharing` | 같은 값의 머티리얼을 나눔, 표시를 끄면 만든 머티리얼과 텍스처가 모두 놓임, 놓는 순서 |
 | `TerrainWorldDisplay_Reconnect` | 연결 번호가 바뀌면 텍스처와 값을 다시 만듦, 연결 없이 시작했다가 나중에 연결(Error 0) |
-| `TerrainWorldDisplay_Components` | 표시를 켠 채 component 추가·제거, `forcedLod` 변경, 숨겼다 보인 component의 LayerDebug 텍스처, 같은 GUID로 지형 다시 만들기 |
+| `TerrainWorldDisplay_Components` | 표시를 켠 채 component 추가·제거, `forcedLod` 변경, 숨겼다 보인 component의 LayerDebug 텍스처, 같은 GUID로 지형 다시 만들기, 지형 삭제 undo(같은 handle) |
 | `TerrainWorldDisplay_Contribution` | 높이 식(0, 끝값), weight, 없는 edit layer, 편집한 component만 다시, 영역 경계 줄과 지우기 |
-| `TerrainWorldDisplay_Failures` | N번째 할당 실패마다 앞 표시 유지, 새는 머티리얼 0 |
+| `TerrainWorldDisplay_Failures` | 가짜 장면과 머티리얼 접점이 실패할 때(만들기, 값, 텍스처, 보내기) 앞 표시 유지, 새는 머티리얼 0, 알림 한 번. `TerrainAllocator()`에는 실패를 넣을 수 없어 할당 실패는 보지 않는다 |
+| `TerrainWorldDisplay_BrushFailures` | 붓 머티리얼을 만들지 못하면 멈춘 동안 다시 하지 않음, 다른 입력이 바뀌면 다시 함, 붓을 보이지 못한 component가 나중에 붓을 받아도 떠날 때 비워짐 |
 | `TerrainEditor_ViewModeCVar` | CVar 값이 표시에 닿음, 없는 값(1) 거부, World 끝에 걷힘 |
 | `TerrainDisplayMaterials_EngineAssets` | id와 저장소 에셋, 사용 대상, 파라미터 이름과 종류 |
 | Sandbox 장면 TD(SandboxSource, 모든 장치) | 3 × 3 component 지형에서 보기 모드 여섯과 붓, 선택, mask를 칸으로 나눠 그린다. 칸마다 기대 색을 확인하고, 그림을 직접 본다. 붓은 반경 안쪽, 감쇠 가운데, 바깥의 세 점을 8.1절 식과 견준다(`Falloff` 0인 붓도). 실제 에셋을 읽는 소스 모드 장면이고, 편집 view이며 노출을 고정한다. wireframe 채우기가 없는 GL ES에서 그 칸은 NOT RUN이다 |

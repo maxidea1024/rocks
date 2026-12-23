@@ -61,13 +61,16 @@ void TerrainDisplayScene::Update(const TerrainWorldDisplay::Inputs& inputs,
                       .materials = materials,
                       .names = *world_.Objects().Names(),
                       .connection = scene.ConnectionSerial(),
-                      .mode = DisplayShownMode(inputs)};
+                      .mode = DisplayShownMode(inputs),
+                      .refresh = connection_ != scene.ConnectionSerial() ||
+                                 stateRevision_ != inputs.stateRevision ||
+                                 (inputs.viewMode == TerrainViewMode::LayerUsage &&
+                                  colorRevision_ != inputs.colorRevision),
+                      .brushChanged = brushRevision_ != inputs.brushRevision};
     ROCKS_ASSERT(frame.connection != 0);
+    shown_ = 0;
     failures_ = 0;
-    if (stateRevision_ != inputs.stateRevision) {
-        reported_ = false;
-    }
-
+    reported_ = reported_ && !frame.refresh;
     if (colorRevision_ != inputs.colorRevision) {
         layerColors_.Clear();
         warnedLayerColor_ = false;
@@ -75,26 +78,14 @@ void TerrainDisplayScene::Update(const TerrainWorldDisplay::Inputs& inputs,
     }
 
     UpdateBrushMaterial(frame);
-    for (TerrainState& terrain : terrains_) {
-        terrain.found = false;
-    }
-
+    // 걷는 것이 먼저다. component가 다른 지형으로 옮겨 갔거나 undo로 같은 handle이 돌아왔으면 뒤에
+    // 걷을 때 새 표시까지 지워진다.
+    SyncTerrains(frame, *subsystem);
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
-        UpdateTerrain(frame, subsystem->InfoAt(index));
-    }
-
-    // 색인이 사라진 지형이다.
-    for (usize index = terrains_.Size(); index > 0; --index) {
-        TerrainState& terrain = terrains_[index - 1];
-        if (terrain.found) {
-            continue;
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        if (TerrainState* terrain = Find(info)) {
+            ShowTerrain(frame, *terrain, info);
         }
-
-        for (TerrainDisplayComponent& entry : terrain.components) {
-            Drop(&scene, &materials, entry);
-        }
-
-        (void)terrains_.TryRemoveAt(index - 1);
     }
 
     if (!(inputs.toolsActive && inputs.circle.HasValue()) && brushMaterialUsers_ == 0 &&
@@ -110,6 +101,8 @@ void TerrainDisplayScene::Update(const TerrainWorldDisplay::Inputs& inputs,
 }
 
 void TerrainDisplayScene::Clear() noexcept {
+    failures_ = 0;
+    reported_ = false;
     RenderTerrainScene* scene = world_.GetRenderTerrainScene();
     RenderMaterialScene* materials = world_.GetRenderMaterialScene();
     for (TerrainState& terrain : terrains_) {
@@ -124,6 +117,7 @@ void TerrainDisplayScene::Clear() noexcept {
     }
 
     brushMaterial_ = RuntimeMaterialId{};
+    ReportFailures();
 }
 
 void TerrainDisplayScene::UpdateBrushMaterial(const Frame& frame) noexcept {
@@ -131,7 +125,8 @@ void TerrainDisplayScene::UpdateBrushMaterial(const Frame& frame) noexcept {
         return;
     }
 
-    if (!brushMaterial_.IsNull() && brushRevision_ == frame.inputs.brushRevision) {
+    const bool settled = brushFailed_ ? !frame.refresh : !brushMaterial_.IsNull();
+    if (settled && !frame.brushChanged) {
         return;
     }
 
@@ -145,46 +140,91 @@ void TerrainDisplayScene::UpdateBrushMaterial(const Frame& frame) noexcept {
     key.scalars[1] = brush.falloff;
     key.scalars[2] = static_cast<float>(brush.shape);
     key.scalars[3] = brush.canPaint ? 1.0f : 0.0f;
-    if (auto applied =
-            TerrainDisplayMaterialCache::Apply(frame.materials, frame.names, key, brushMaterial_);
-        !applied) {
+    auto applied =
+        TerrainDisplayMaterialCache::Apply(frame.materials, frame.names, key, brushMaterial_);
+    brushFailed_ = !applied;
+    if (!applied) {
         NoteFailure(applied.Error());
     }
 }
 
-void TerrainDisplayScene::UpdateTerrain(const Frame& frame, const TerrainInfo& info) noexcept {
-    TerrainState* found = FindOrAdd(info);
-    if (found == nullptr) {
-        return;
+void TerrainDisplayScene::SyncTerrains(const Frame& frame,
+                                       const TerrainWorldSubsystem& subsystem) noexcept {
+    for (TerrainState& terrain : terrains_) {
+        terrain.found = false;
     }
 
-    TerrainState& terrain = *found;
-    terrain.found = true;
-    const uint64 selection = info.Selection().Revision();
-    const bool selectionChanged = terrain.selectionRevision != selection;
-    const bool brushChanged = brushRevision_ != frame.inputs.brushRevision;
-    bool all = connection_ != frame.connection || stateRevision_ != frame.inputs.stateRevision;
-    if (terrain.componentsRevision != info.ComponentsRevision()) {
-        // 실패해도 번호는 적는다. 같은 색인으로 프레임마다 다시 하지 않는다.
-        terrain.componentsRevision = info.ComponentsRevision();
-        if (auto synced = SyncComponents(frame, terrain, info); !synced) {
-            NoteFailure(synced.Error());
+    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
+        if (TerrainState* terrain = Find(subsystem.InfoAt(index))) {
+            terrain->found = true;
+        }
+    }
+
+    for (usize index = terrains_.Size(); index > 0; --index) {
+        TerrainState& terrain = terrains_[index - 1];
+        if (terrain.found) {
+            continue;
         }
 
-        all = true;
+        for (TerrainDisplayComponent& entry : terrain.components) {
+            Drop(&frame.scene, &frame.materials, entry);
+        }
+
+        (void)terrains_.TryRemoveAt(index - 1);
     }
 
+    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem.InfoAt(index);
+        TerrainState* terrain = Find(info);
+        if (terrain == nullptr) {
+            if (addFailedSerial_ == info.Serial() &&
+                addFailedState_ == frame.inputs.stateRevision) {
+                continue;
+            }
+
+            auto added = Add(info);
+            if (!added) {
+                addFailedSerial_ = info.Serial();
+                addFailedState_ = frame.inputs.stateRevision;
+                NoteFailure(added.Error());
+                continue;
+            }
+
+            terrain = added.Value();
+        }
+
+        terrain->refresh = frame.refresh;
+        if (terrain->componentsRevision == info.ComponentsRevision() &&
+            !(terrain->syncFailed && frame.refresh)) {
+            continue;
+        }
+
+        // 실패해도 번호는 적는다. 같은 입력으로 프레임마다 다시 하지 않는다.
+        terrain->componentsRevision = info.ComponentsRevision();
+        terrain->refresh = true;
+        auto synced = SyncComponents(frame, *terrain, info);
+        terrain->syncFailed = !synced;
+        if (!synced) {
+            NoteFailure(synced.Error());
+        }
+    }
+}
+
+void TerrainDisplayScene::ShowTerrain(const Frame& frame, TerrainState& terrain,
+                                      const TerrainInfo& info) noexcept {
+    const uint64 selection = info.Selection().Revision();
+    const bool selectionChanged = terrain.selectionRevision != selection;
     terrain.selectionRevision = selection;
-    if (all || brushChanged) {
+    if (terrain.refresh || frame.brushChanged) {
         PlaceBrush(frame, terrain, info);
     }
 
-    if (all) {
+    if (terrain.refresh) {
         ShowAll(frame, terrain, info);
         return;
     }
 
-    if (brushChanged) {
+    if (frame.brushChanged) {
         ShowBrush(frame, terrain, info);
     }
 
@@ -195,19 +235,22 @@ void TerrainDisplayScene::UpdateTerrain(const Frame& frame, const TerrainInfo& i
     }
 }
 
-TerrainDisplayScene::TerrainState*
-TerrainDisplayScene::FindOrAdd(const TerrainInfo& info) noexcept {
-    // 같은 GUID라도 색인이 다시 만들어졌으면 다른 지형이다(옛 항목은 이번 Update()가 걷는다).
+TerrainDisplayScene::TerrainState* TerrainDisplayScene::Find(const TerrainInfo& info) noexcept {
+    // 같은 GUID라도 색인이 다시 만들어졌으면 다른 지형이다.
     for (TerrainState& terrain : terrains_) {
         if (terrain.serial == info.Serial()) {
             return &terrain;
         }
     }
 
+    return nullptr;
+}
+
+Result<TerrainDisplayScene::TerrainState*>
+TerrainDisplayScene::Add(const TerrainInfo& info) noexcept {
     auto texels = TerrainComponentTexels::Create(info.SubsectionSizeQuads(), info.NumSubsections());
     if (!texels) {
-        NoteFailure(texels.Error());
-        return nullptr;
+        return Result<TerrainState*>::Failure(texels.Error());
     }
 
     TerrainState added;
@@ -215,11 +258,10 @@ TerrainDisplayScene::FindOrAdd(const TerrainInfo& info) noexcept {
     added.serial = info.Serial();
     added.texels = texels.Value();
     if (auto pushed = terrains_.TryPushBack(Move(added)); !pushed) {
-        NoteFailure(pushed.Error());
-        return nullptr;
+        return Result<TerrainState*>::Failure(pushed.Error());
     }
 
-    return &terrains_.Last();
+    return Result<TerrainState*>::Success(&terrains_.Last());
 }
 
 Result<void> TerrainDisplayScene::SyncComponents(const Frame& frame, TerrainState& terrain,
@@ -356,9 +398,33 @@ void TerrainDisplayScene::ShowAll(const Frame& frame, TerrainState& terrain,
 
 void TerrainDisplayScene::ShowStale(const Frame& frame, TerrainState& terrain,
                                     const TerrainInfo& info, bool selectionChanged) noexcept {
-    for (TerrainDisplayComponent& entry : terrain.components) {
-        if (IsStale(frame, entry, info, selectionChanged)) {
-            Show(frame, terrain, info, entry);
+    for (usize index = 0; index < terrain.components.Size(); ++index) {
+        if (IsStale(frame, terrain.components[index], info, selectionChanged)) {
+            ShowTracked(frame, terrain, info, static_cast<uint32>(index));
+        }
+    }
+}
+
+void TerrainDisplayScene::ShowTracked(const Frame& frame, TerrainState& terrain,
+                                      const TerrainInfo& info, uint32 index) noexcept {
+    TerrainDisplayComponent& entry = terrain.components[index];
+    const bool listed = entry.brushed;
+    Show(frame, terrain, info, entry);
+    if (entry.brushed == listed) {
+        return;
+    }
+
+    if (entry.brushed) {
+        // 한 번씩만 들어가므로 component 수를 넘지 않는다(자리는 SyncComponents가 잡았다).
+        const bool pushed = terrain.brushed.TryPushBack(index).IsOk();
+        ROCKS_ASSERT(pushed);
+        return;
+    }
+
+    for (usize at = 0; at < terrain.brushed.Size(); ++at) {
+        if (terrain.brushed[at] == index) {
+            (void)terrain.brushed.TryRemoveAt(at);
+            return;
         }
     }
 }
@@ -396,12 +462,13 @@ void TerrainDisplayScene::ShowBrush(const Frame& frame, TerrainState& terrain,
     }
 
     // 떠난 component를 지우고, 새로 걸친 component에 보인다. 그대로 걸친 component는 머티리얼의
-    // 값만 바뀌었으므로 손대지 않는다.
+    // 값만 바뀌었으므로 손대지 않는다. 단, 원형 붓과 component 붓은 머티리얼이 다르다.
     usize kept = 0;
     for (usize at = 0; at < terrain.brushed.Size(); ++at) {
         const uint32 index = terrain.brushed[at];
         TerrainDisplayComponent& entry = terrain.components[index];
-        if (!IsUnderBrush(frame, terrain, entry)) {
+        if (!IsUnderBrush(frame, terrain, entry) ||
+            entry.usesBrushMaterial != frame.inputs.circle.HasValue()) {
             Show(frame, terrain, info, entry);
         }
 
@@ -412,16 +479,9 @@ void TerrainDisplayScene::ShowBrush(const Frame& frame, TerrainState& terrain,
 
     (void)terrain.brushed.TryResize(kept);
     for (const uint32 index : brushNext_) {
-        TerrainDisplayComponent& entry = terrain.components[index];
-        if (entry.brushed || !IsUnderBrush(frame, terrain, entry)) {
-            continue;
-        }
-
-        Show(frame, terrain, info, entry);
-        if (entry.brushed) {
-            // 한 번씩만 들어가므로 component 수를 넘지 않는다(자리는 SyncComponents가 잡았다).
-            const bool pushed = terrain.brushed.TryPushBack(index).IsOk();
-            ROCKS_ASSERT(pushed);
+        const TerrainDisplayComponent& entry = terrain.components[index];
+        if (!entry.brushed && IsUnderBrush(frame, terrain, entry)) {
+            ShowTracked(frame, terrain, info, index);
         }
     }
 }
@@ -455,6 +515,8 @@ void TerrainDisplayScene::NoteFailure(ErrorCode error) noexcept {
 
 void TerrainDisplayScene::ReportFailures() noexcept {
     if (failures_ == 0) {
+        // 한 번이라도 성공했으면 다음 실패는 새 일이다.
+        reported_ = reported_ && shown_ == 0;
         return;
     }
 

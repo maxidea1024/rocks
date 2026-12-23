@@ -113,6 +113,7 @@ void TerrainWorldSubsystem::ComponentEditDataReplaced(TerrainComponent& componen
     TerrainInfo* info = FindMutableInfo(entry->guid);
     if (info != nullptr && info->componentKeys_.Find(component.Handle()) != nullptr) {
         info->DiscardHeightQuery();
+        info->NoteEdited(component.Handle());
         ReserveRenderData(*info, component.GetOwner());
     }
 }

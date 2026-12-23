@@ -62,12 +62,7 @@ Result<void> TerrainWorldDisplay::SetBrush(const Guid& terrainGuid,
         return Result<void>::Success();
     }
 
-    // component 붓과는 머티리얼이 다르므로 모두 다시 정한다.
-    if (inputs_.brushTerrain != Guid{} && !inputs_.circle.HasValue()) {
-        inputs_.brushComponents.Clear();
-        ++inputs_.stateRevision;
-    }
-
+    inputs_.brushComponents.Clear();
     inputs_.brushTerrain = terrainGuid;
     inputs_.circle = brush;
     ++inputs_.brushRevision;
@@ -102,11 +97,7 @@ Result<void> TerrainWorldDisplay::SetComponentBrush(const Guid& terrainGuid,
         return Result<void>::Success();
     }
 
-    if (inputs_.circle.HasValue()) {
-        inputs_.circle = NullOpt;
-        ++inputs_.stateRevision;
-    }
-
+    inputs_.circle = NullOpt;
     inputs_.brushTerrain = terrainGuid;
     inputs_.brushComponents = Move(next);
     ++inputs_.brushRevision;
@@ -178,7 +169,6 @@ void TerrainWorldDisplay::SetContribution(const Guid& terrainGuid,
 
 void TerrainWorldDisplay::LayerColorsChanged() noexcept {
     ++inputs_.colorRevision;
-    ++inputs_.stateRevision;
 }
 
 bool TerrainWorldDisplay::WantsDisplay() const noexcept {

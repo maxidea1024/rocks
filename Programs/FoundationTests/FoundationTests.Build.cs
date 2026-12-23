@@ -350,7 +350,7 @@ public abstract class TestsModule : ModuleRules
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support; TN3c3 traces the copied
         // collision pairs in both Worlds with the physics subsystem. The editor display tests (section 7.8.6, TN6a3) draw a terrain with
         // the render send fixture of the Terrain tests, which registers the terrain console variables through a config fixture.
-        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "LevelAssetsEditor", "Physics"],
+        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "LevelAssetsEditor", "ObjectSerialization", "Physics"],
         // The lighting data asset tests (Docs/Design/Ignis section 14.6, IG1a) save and read LevelLightingData and its atlas texture
         // packages with the asset test support, which includes ContentHashing.
         ["StaticLighting"] = ["AssetTestFixtures", "ContentHashing", "ObjectSerialization"],

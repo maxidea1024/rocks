@@ -53,6 +53,7 @@ bool DisplaySameItems(Span<const T> left, Span<const T> right) noexcept {
 
 void TerrainDisplayScene::Show(const Frame& frame, const TerrainState& terrain,
                                const TerrainInfo& info, TerrainDisplayComponent& entry) noexcept {
+    ++shown_;
     // 사라진 component는 건너뛴다(색인이 다음에 정리한다).
     Result<void> shown = Result<void>::Success();
     (void)world_.With<TerrainComponent>(entry.component, [&](TerrainComponent& component) noexcept {

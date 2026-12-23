@@ -16,6 +16,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainSizing.h>
@@ -978,6 +979,18 @@ TEST(Terrain_InfoRevisions) {
     CHECK(info->EditRevision(components[0]) > second);
     CHECK(info->EditRevision(components[0]) == info->EditRevision(components[1]));
     CHECK(info->ComponentsRevision() == componentsBefore);
+
+    // 편집 소스를 통째로 바꾸면 병합 예약 없이도 그 component가 오른다.
+    const uint64 beforeData = info->EditRevision(components[1]);
+    auto data = TerrainComponentEditData::TryCreate(TerrainIndexQuads);
+    REQUIRE(data);
+    auto replaced =
+        world.With<TerrainComponent>(components[0], [&](TerrainComponent& component) noexcept {
+            return component.SetEditData(Move(data.Value()));
+        });
+    REQUIRE(replaced);
+    CHECK(info->EditRevision(components[0]) > beforeData);
+    CHECK(info->EditRevision(components[1]) == beforeData);
 
     REQUIRE(world.DestroyComponent(components[1]));
     REQUIRE(world.Tick(TerrainIndexStep));
