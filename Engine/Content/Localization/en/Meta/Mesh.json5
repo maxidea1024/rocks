@@ -40,6 +40,10 @@
       "source": "Cloth Tether",
       "context": "rocks::ClothTether DisplayName"
     },
+    "046f0a9b-4433-de74-3552-7b15cc3bf59f": {
+      "source": "Recompute Tangents Vertex Mask Channel",
+      "context": "rocks::MeshRenderSection::recomputeTangentsVertexMaskChannel DisplayName"
+    },
     "04b28cf9-12b3-9f10-e807-75814b1c67b9": {
       "source": "Area Stiffness",
       "context": "rocks::ClothConfig::areaStiffnessWeighted DisplayName"
@@ -75,6 +79,10 @@
     "0b720e4e-71fe-12e7-78c5-82831bcaf749": {
       "source": "Velocity Scale Space",
       "context": "rocks::ClothConfig::velocityScaleSpace DisplayName"
+    },
+    "0ba3f89f-8e54-54cf-24cc-b7c1c01bee62": {
+      "source": "Imported with Base",
+      "context": "rocks::StaticMeshSourceLod::importedWithBase DisplayName"
     },
     "0c114d2e-ca74-5045-960c-940233f14352": {
       "source": "Uniform Mass",
@@ -183,6 +191,10 @@
     "1a5d0c95-1b1c-d266-e623-7c89431ce2fb": {
       "source": "Use Full Precision UVs",
       "context": "rocks::MeshBuildSettings::useFullPrecisionUVs DisplayName"
+    },
+    "1bba3f0d-3b22-6ef2-1960-f139e83f1da7": {
+      "source": "Blue",
+      "context": "rocks::SkinVertexColorChannel::Blue DisplayName"
     },
     "1bc2ad2a-819f-5885-753e-2dafd6e94278": {
       "source": "Outer Lift",
@@ -332,6 +344,10 @@
       "source": "Angular Velocity Scale",
       "context": "rocks::ClothConfig::angularVelocityScale DisplayName"
     },
+    "2bc27929-19ea-626d-d727-b64677a1eaf3": {
+      "source": "Red",
+      "context": "rocks::SkinVertexColorChannel::Red DisplayName"
+    },
     "2bd0f0ba-9537-21f1-8672-60514f127579": {
       "source": "Cloth Bindings",
       "context": "rocks::SkeletalMeshSourceLod::clothBindings DisplayName"
@@ -428,6 +444,10 @@
       "source": "Data",
       "context": "rocks::SkinnedRenderLod::data DisplayName"
     },
+    "35b1e414-dd0f-c72a-960b-ef88ff81caf9": {
+      "source": "Path",
+      "context": "rocks::MeshLodImportFile::path DisplayName"
+    },
     "36fb41e7-9a55-12ab-4b13-44d53ed5769f": {
       "source": "Weighted Value",
       "context": "Category Weighted Value"
@@ -504,9 +524,17 @@
       "source": "Clothing LOD",
       "context": "Category Clothing LOD"
     },
+    "3f9e0486-3471-9587-952a-15a147fa2750": {
+      "source": "Imported with Base",
+      "context": "rocks::SkeletalMeshSourceLod::importedWithBase DisplayName"
+    },
     "40bc300b-b526-c25e-00d3-b958d58e9a13": {
       "source": "Max Triangles Count",
       "context": "rocks::MeshReductionSettings::maxTriangles DisplayName"
+    },
+    "4154f975-cd11-6065-62dc-ec547079a36b": {
+      "source": "Green",
+      "context": "rocks::SkinVertexColorChannel::Green DisplayName"
     },
     "41f3d691-b797-5030-98d4-c15bd64eab33": {
       "source": "Name",
@@ -788,6 +816,10 @@
       "source": "Total Mass",
       "context": "rocks::ClothConfig::totalMass DisplayName"
     },
+    "650ea958-75dc-e8c4-ebe5-390862048bd5": {
+      "source": "Import File",
+      "context": "rocks::StaticMeshSourceLod::importFile DisplayName"
+    },
     "650ebfaa-9646-0ed9-cac8-0f1f3fa15044": {
       "source": "Reduction Settings",
       "context": "Category Reduction Settings"
@@ -1051,6 +1083,10 @@
     "8b5201bd-2d7d-09d9-7b05-8c8c5b5c7651": {
       "source": "Tex Coords",
       "context": "rocks::SkinnedRenderLod::texCoords DisplayName"
+    },
+    "8bd922b9-8dda-31b3-45a7-e43cd134b941": {
+      "source": "Recompute Tangent",
+      "context": "rocks::MeshRenderSection::recomputeTangent DisplayName"
     },
     "8bdef099-be1b-2d39-79a2-79e6e2656a85": {
       "source": "Flatness Ratio",
@@ -1332,6 +1368,10 @@
       "source": "Use CCD",
       "context": "rocks::ClothConfig::useCcd DisplayName"
     },
+    "b05ff087-774f-f93a-417c-19daefdd10c2": {
+      "source": "Generate Up To LOD Index",
+      "context": "rocks::MeshSectionInfo::generateUpToLodIndex DisplayName"
+    },
     "b12351f4-f80e-9151-6944-52588b517fca": {
       "source": "Use Multiple Influences",
       "context": "rocks::ClothingLod::useMultipleInfluences DisplayName"
@@ -1339,6 +1379,10 @@
     "b17127c9-7942-f81f-0f03-2e527e1b81f0": {
       "source": "Cloth Shared Config",
       "context": "rocks::ClothSharedConfig DisplayName"
+    },
+    "b17abcf8-5ae7-d0c2-a575-f818c041ea95": {
+      "source": "None",
+      "context": "rocks::SkinVertexColorChannel::None DisplayName"
     },
     "b214068c-346f-9034-6cb5-90b3bcb109e8": {
       "source": "Use Xpbd Constraints",
@@ -1435,6 +1479,10 @@
     "bb6844d7-9e19-9cd5-e1ee-7a3cb6f53cb7": {
       "source": "Bones to Remove",
       "context": "rocks::SkeletalMeshSourceLod::bonesToRemove DisplayName"
+    },
+    "bbf8de9e-2b37-5a84-f723-8ff9caaf6aeb": {
+      "source": "Skin Vertex Color Channel",
+      "context": "rocks::SkinVertexColorChannel DisplayName"
     },
     "bc569faa-83cf-0b28-f16a-1345287e918c": {
       "source": "Skinned Asset",
@@ -1556,6 +1604,10 @@
       "source": "Anim Drive Damping",
       "context": "rocks::ClothWeightTarget::AnimDriveDamping DisplayName"
     },
+    "cdc3c3b6-be39-44e9-9142-371ce0717dca": {
+      "source": "Mesh Lod Import File",
+      "context": "rocks::MeshLodImportFile DisplayName"
+    },
     "cde79d10-03b6-45ba-32e9-3108556f6355": {
       "source": "Mesh Feature Importance",
       "context": "rocks::MeshFeatureImportance DisplayName"
@@ -1672,6 +1724,10 @@
       "source": "Gravity Scale",
       "context": "rocks::ClothConfig::gravityScale DisplayName"
     },
+    "e0268eac-3b23-927c-0bcc-7d04588db582": {
+      "source": "Root",
+      "context": "rocks::MeshLodImportFile::root DisplayName"
+    },
     "e08de895-c1b3-b835-1eb3-a2d4b325d4c9": {
       "source": "Disabled",
       "context": "rocks::MeshSectionInfo::disabled DisplayName"
@@ -1719,6 +1775,10 @@
     "e617a521-7284-1522-1bba-e7e44a3388f1": {
       "source": "Distance Field Resolution Scale",
       "context": "rocks::MeshBuildSettings::distanceFieldResolutionScale DisplayName"
+    },
+    "e662f913-62db-51a7-2eee-b3a8f2f4ff10": {
+      "source": "Recompute Tangent",
+      "context": "rocks::MeshSectionInfo::recomputeTangent DisplayName"
     },
     "e69497b7-8856-4f03-4e1d-fbc10f233513": {
       "source": "Generate Unique Lightmap UVs",
@@ -1775,6 +1835,10 @@
     "ed5cb9ca-72ac-2302-9d4b-725c82e3b2e3": {
       "source": "Static Mesh Render Data",
       "context": "rocks::StaticMeshRenderData DisplayName"
+    },
+    "ed70194b-a038-f44d-782e-486892ed2a02": {
+      "source": "Recompute Tangents Vertex Mask Channel",
+      "context": "rocks::MeshSectionInfo::recomputeTangentsVertexMaskChannel DisplayName"
     },
     "edd9448c-cc20-35fd-f7d5-da7b9b381793": {
       "source": "Screen Size",
@@ -1843,6 +1907,10 @@
     "f43a1683-78f1-679c-6e56-e74283efd38a": {
       "source": "Offset",
       "context": "rocks::MeshRenderStream::offset DisplayName"
+    },
+    "f47a7b6e-3036-6e7d-e749-0b1a0ecd1183": {
+      "source": "Import File",
+      "context": "rocks::SkeletalMeshSourceLod::importFile DisplayName"
     },
     "f48b979a-7d6e-c9a9-1e90-5d14d937ecf5": {
       "source": "Merge Coincident Vertices Bones",

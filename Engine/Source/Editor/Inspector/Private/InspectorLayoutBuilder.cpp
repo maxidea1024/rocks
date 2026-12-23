@@ -31,6 +31,75 @@ Result<void> InspectorLayoutBuilder::EditCategory(StringView name,
     return Record(EditKind::Category, name, priority, Move(displayName));
 }
 
+Result<void> InspectorLayoutBuilder::SetCategoryHeader(StringView category,
+                                                       InspectorRowFactory make) noexcept {
+    if (!make.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto recorded =
+            Record(EditKind::CategoryHeader, category, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    edits_[edits_.Size() - 1].header = Move(make);
+    return Result<void>::Success();
+}
+
+Result<void> InspectorLayoutBuilder::SetShowAdvanced(StringView category, bool expanded) noexcept {
+    if (auto recorded =
+            Record(EditKind::ShowAdvanced, category, InspectorCategoryPriority::Default, Text());
+        !recorded) {
+        return recorded;
+    }
+
+    edits_[edits_.Size() - 1].expanded = expanded;
+    return Result<void>::Success();
+}
+
+Optional<bool> InspectorLayoutBuilder::ShowAdvancedOf(StringView category) const noexcept {
+    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::ShowAdvanced && edit.name.View() == category) {
+            return edit.expanded;
+        }
+    }
+
+    return {};
+}
+
+Result<void> InspectorLayoutBuilder::TakeCategoryHeaders(Array<CategoryHeader>& out) noexcept {
+    // 이름 사본을 먼저 만든다(공장은 실패할 일이 남지 않은 뒤 옮긴다).
+    const usize first = out.Size();
+    for (const Edit& edit : edits_) {
+        if (edit.kind != EditKind::CategoryHeader) {
+            continue;
+        }
+
+        CategoryHeader header{.category = String(allocator_)};
+        auto recorded = header.category.TryAssign(edit.name.View());
+        if (recorded) {
+            recorded = out.TryPushBack(Move(header));
+        }
+
+        if (!recorded) {
+            (void)out.TryRemoveAt(first, out.Size() - first);
+            return recorded;
+        }
+    }
+
+    usize next = first;
+    for (Edit& edit : edits_) {
+        if (edit.kind == EditKind::CategoryHeader) {
+            out[next++].make = Move(edit.header);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> InspectorLayoutBuilder::HideCategory(StringView name) noexcept {
     return Record(EditKind::HiddenCategory, name, InspectorCategoryPriority::Default, Text());
 }
@@ -267,16 +336,49 @@ Result<void> InspectorLayoutBuilder::SortedCategories(Array<StringView>& out) co
     return Result<void>::Success();
 }
 
+Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row) noexcept {
+    // 필드 행이 이미 갖는 동작이라 함께 주면 어느 쪽인지 모호하다(29장 ST6d7).
+    const bool factories =
+        row.makeName.IsBound() || row.makeValue.IsBound() || row.makeWholeRow.IsBound();
+    const bool copies = row.copy.IsBound() || row.canCopy.IsBound();
+    const bool pastes = row.paste.IsBound() || row.canPaste.IsBound();
+    const bool resets = row.reset.IsBound() || row.resetVisible.IsBound();
+    if (factories || copies || pastes || resets || !row.menuItems.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& row,
                                                     bool needsFactory) noexcept {
-    // 이름 없는 마디는 짓기 전체를 실패시킨다(InspectorBuilder — 행 이름 Text 필수), '/'는
-    // persistId 구분자다.
-    if (row.tag.IsEmpty() || row.tag.Contains("/") || !row.name.IsValid()) {
+    // '/'는 persistId 구분자다.
+    if (row.tag.IsEmpty() || row.tag.Contains("/")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 필드 경로 행은 빈 이름이면 필드 표시 이름이다.
+    if (!row.field.IsEmpty()) {
+        return CheckFieldRow(row);
+    }
+
+    // 이름 없는 마디는 짓기 전체를 실패시킨다(InspectorBuilder — 행 이름 Text 필수).
+    if (!row.name.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (needsFactory && !row.makeValue.IsBound() && !row.makeWholeRow.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const InspectorRowMenuItem& item : row.menuItems) {
+        if (!item.label.IsValid() || !item.execute.IsBound()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (row.menuItems.Size() > InspectorMaxRowMenuItems) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     return Result<void>::Success();
@@ -329,6 +431,19 @@ usize InspectorLayoutBuilder::CustomGroupCount() const noexcept {
     return customs_.Size() - CustomRowCount();
 }
 
+void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noexcept {
+    for (InspectorRowMenuItem& item : from.menuItems) {
+        // 호출자가 예약했으므로 실패하지 않는다.
+        (void)to.menuItems.TryPushBack(Move(item));
+    }
+
+    // tag·field는 기록의 String이, 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지 않는다).
+    to.row = Move(from);
+    to.row.tag = StringView{};
+    to.row.field = StringView{};
+    to.row.menuItems = {};
+}
+
 Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
                                                   InspectorCustomRow&& row) noexcept {
     if (auto checked = CheckCustomCategory(category); !checked) {
@@ -347,7 +462,10 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    Custom custom{.category = String(allocator_), .tag = String(allocator_)};
+    Custom custom{.category = String(allocator_),
+                  .tag = String(allocator_),
+                  .field = String(allocator_),
+                  .menuItems = Array<InspectorRowMenuItem>(allocator_)};
     if (auto named = custom.category.TryAssign(category); !named) {
         return named;
     }
@@ -356,13 +474,20 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
         return tagged;
     }
 
+    if (auto kept = custom.field.TryAssign(row.field); !kept) {
+        return kept;
+    }
+
+    if (auto reserved = custom.menuItems.TryReserve(row.menuItems.Size()); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = customs_.TryReserve(customs_.Size() + 1); !reserved) {
         return reserved;
     }
 
-    // 실패할 일이 남지 않은 뒤 옮긴다(실패하면 row는 그대로다). tag는 기록의 String이 쥔다.
-    custom.row = Move(row);
-    custom.row.tag = StringView{};
+    // 실패할 일이 남지 않은 뒤 옮긴다(실패하면 row는 그대로다).
+    MoveRow(Move(row), custom);
     return customs_.TryPushBack(Move(custom));
 }
 
@@ -409,13 +534,26 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
 
     for (usize index = 0; index <= group.rows.Size(); ++index) {
         const StringView tag = index == 0 ? group.tag : group.rows[index - 1].tag;
-        Custom custom{.category = String(allocator_), .tag = String(allocator_)};
+        Custom custom{.category = String(allocator_),
+                      .tag = String(allocator_),
+                      .field = String(allocator_),
+                      .menuItems = Array<InspectorRowMenuItem>(allocator_)};
         if (auto named = custom.category.TryAssign(category); !named) {
             return named;
         }
 
         if (auto tagged = custom.tag.TryAssign(tag); !tagged) {
             return tagged;
+        }
+
+        const StringView field = index == 0 ? StringView() : group.rows[index - 1].field;
+        if (auto kept = custom.field.TryAssign(field); !kept) {
+            return kept;
+        }
+
+        const usize menuItems = index == 0 ? 0 : group.rows[index - 1].menuItems.Size();
+        if (auto reserved = custom.menuItems.TryReserve(menuItems); !reserved) {
+            return reserved;
         }
 
         if (auto pushed = made.TryPushBack(Move(custom)); !pushed) {
@@ -434,11 +572,14 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     made[0].row.filterText = Move(group.filterText);
     made[0].row.advanced = group.advanced;
     made[0].row.makeWholeRow = Move(group.makeWholeRow);
+    made[0].row.copy = Move(group.copy);
+    made[0].row.canCopy = Move(group.canCopy);
+    made[0].row.paste = Move(group.paste);
+    made[0].row.canPaste = Move(group.canPaste);
     for (usize index = 0; index < group.rows.Size(); ++index) {
         Custom& child = made[index + 1];
         child.parent = groupIndex;
-        child.row = Move(group.rows[index]);
-        child.row.tag = StringView{};
+        MoveRow(Move(group.rows[index]), child);
     }
 
     for (Custom& custom : made) {

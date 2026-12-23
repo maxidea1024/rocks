@@ -80,6 +80,8 @@ inline constexpr uint32 GenericAssetEditorHeight = 640;
 //   Asset(Strata.AssetEditor), 공장의 창 명령 목록.
 // - 닫기: 창을 닫으면 내용 release → 문서 닫기(패키지는 dirty 그대로 남는다). 패키지가 닫히거나
 //   공장(편집기 등록·세부 공장)이 빠지면 내용 release 뒤 다음 Step에 창을 닫는다.
+// - 닫기 물음(Strata 33.15절): OS 닫기 요청이 온 창에 적용하지 않은 값이 있으면 내용이 묻고, 참을
+//   답해야 닫는다. 끝내기 사슬은 ConfirmClose로 창마다 묻는다. 물음은 셸에 하나다.
 //
 // 사용 예(셸 RunWindows — 주 메뉴 등록 뒤, 주 창을 만든 뒤):
 //   ShellAssetEditors assetEditors(allocator, assetEditing, extensions, menus, makeLabel,
@@ -164,6 +166,23 @@ public:
 
     // 다음 Step에 id 창을 닫는다(없으면 NotFound — self-test).
     Result<void> Close(AssetId id) noexcept;
+
+    // 닫기 물음 뒤에 할 일이다.
+    using Continuation = Delegate<void()>;
+
+    // 적용하지 않은 값이 있는 창이 하나라도 있는지다(Strata 33.15절 3 — 끝내기 guard). 물을 수
+    // 있는 창마다 초점을 먼저 비워 치던 칸을 확정한다.
+    bool HasUnapplied() noexcept;
+
+    // 적용하지 않은 값이 있는 창을 연 순서로 하나씩 앞으로 가져와 묻고, 모두 닫아도 된다고 답하면
+    // next를 부른다(물을 창이 없으면 바로). 하나라도 거절하거나 묻지 못하거나 기다리던 창이
+    // 없어지면 부르지 않는다. 물음이 이미 열려 있으면 Info 뒤 무시한다. 창을 닫지는 않는다.
+    void ConfirmClose(Continuation&& next) noexcept;
+
+    // 닫기 물음의 답을 기다리는지다.
+    bool IsPrompting() const noexcept {
+        return asking_ != nullptr || chainOpen_;
+    }
 
     // 프레임 갱신: 제목을 맞추고, 지난 프레임에 빠진 창 내용의 lease를 놓고, 등록이 빠졌고 창도
     // 없는 편집기의 메뉴를 놓는다.
@@ -264,6 +283,8 @@ private:
         bool closing = false;
         // 내용을 놓기 전에 배치를 저장했다(한 번만 — ME1b3 세부 9).
         bool layoutSaved = false;
+        // 마지막으로 물은 끝내기 사슬 번호다(한 사슬에서 같은 창은 한 번만 묻는다).
+        uint64 askedChain = 0;
     };
 
     // 편집기 하나의 메뉴 등록과 배치 파일이다(그 편집기 소유자 — 놓으면 막대·하위 메뉴가 빠진다).
@@ -310,6 +331,16 @@ private:
     // 저장 배치를 docks에 적용한다·docks 배치를 저장한다(ME1b3 세부 9 — 원인 로그는 LayoutFile).
     void RestoreLayout(Entry& entry) noexcept;
     void SaveLayout(Entry& entry) noexcept;
+    // entry의 초점을 비워 치던 칸을 확정한 뒤 적용하지 않은 값이 있는지 본다(닫히는 중이거나
+    // 연결점이 없으면 거짓).
+    bool CommitAndCheckUnapplied(Entry& entry) noexcept;
+    // entry 내용에 닫기를 묻게 한다. 묻지 못하면 Warning 뒤 거짓이다. 답은 AnswerClose로
+    // 온다(부르는 동안 올 수도 있다).
+    bool AskClose(Entry& entry) noexcept;
+    void AnswerClose(uint64 ticket, bool close) noexcept;
+    // 끝내기 사슬의 다음 창을 묻는다(없으면 next).
+    void AskNextInChain() noexcept;
+    void StopChain() noexcept;
     // 내용 release를 한 번 부르고 공장 명령 목록을 창 Application에서 뗀다.
     void ReleaseContent(Entry& entry) noexcept;
     // 내용을 놓고(release) 문서를 닫는다(entry.document가 null이 된다 — 패키지는 남는다).
@@ -373,6 +404,13 @@ private:
     Array<ModuleLease> retired_;
     SharedPtr<ui::MessageDialog> message_;
     uint64 requestId_ = 0;
+    // 닫기 물음의 답을 기다리는 창과 물음 번호다(늦게 온 옛 답을 가린다).
+    Entry* asking_ = nullptr;
+    uint64 askTicket_ = 0;
+    // 끝내기 사슬이다(열림, 다음 할 일, 번호).
+    bool chainOpen_ = false;
+    Continuation chainNext_;
+    uint64 chain_ = 0;
     bool hidden_ = false;
     bool listening_ = false;
 };

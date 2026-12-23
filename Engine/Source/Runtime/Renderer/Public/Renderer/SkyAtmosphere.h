@@ -331,6 +331,25 @@ ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAerialPerspective(
     const Vec3d& direction, double distanceKm,
     const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 
+// 공중 원근의 한 성분(Mie나 Rayleigh)이 시작하는 거리(km)와 그 뒤로 짙어지는 fade의 역수(1/km)다.
+struct SkyAerialComponentStart {
+    double startKm = 0.0;
+    double fadeInvKm = SkyAerialPerspectiveNearFadeInvKm;
+};
+
+// Mie와 Rayleigh가 따로 시작하는 공중 원근이다(셰이더의 분리 AP 볼륨 조회와 같은 식을 격자 없이
+// 적분한다 — 볼륨 구름이 쓴다). 성분마다 깊이 t = max(0, distanceKm − max(view 시작, 성분 시작))을
+// view 시작에서 t만큼 간 구간의 값으로 읽고 saturate(t × fade)를 곱한다. 휘도는 더하고 투과율은
+// 곱한다. 나머지는 EvaluateSkyAerialPerspective와 같다.
+// 예: EvaluateSkySeparatedAerialPerspective(sky, view, lights, luts, ray, 12.0,
+//                                           {rayleighStartKm, rayleighFadeInvKm},
+//                                           {mieStartKm, mieFadeInvKm});
+ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkySeparatedAerialPerspective(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double distanceKm, const SkyAerialComponentStart& rayleigh,
+    const SkyAerialComponentStart& mie, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
 // SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —
 // SkyAerialPerspectiveLutSize² × SkyAerialPerspectiveLutDepth), translatedPosition은 표본

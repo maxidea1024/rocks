@@ -22,7 +22,10 @@
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <Platform/File.h>
 #include <PlatformWindow/Clipboard.h>
+#include <Projects/EngineDirectory.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::editor {
@@ -55,6 +58,32 @@ static_assert(InspectorTabCount == 4, "the module holds one view state per Inspe
 // 같다). 닫은 첫 탭은 그 자리로 되살아난다(20.12절 STD168).
 constexpr StringView OutlinerPanelId = "Outliner";
 constexpr float InspectorShare = 0.6f;
+
+// 엔진 설정 폴더 경로 버퍼의 byte 수다.
+constexpr usize EnginePathBytes = 4096;
+constexpr StringView EngineConfigFolder = "/Config";
+
+// 플랫폼별 값의 더하기 메뉴가 보일 이름이다(29장 ST6d8): 엔진 Config/TargetProfiles의 id다(프로젝트
+// 전용 프로파일은 없다 — ReadTargetProfile이 엔진 파일을 요구한다).
+Result<void> ListPlatformNames(Array<String>& out) noexcept {
+    char engine[EnginePathBytes];
+    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    String config(out.GetAllocator());
+    auto joined = config.TryAssign(StringView(engine, found.Value()));
+    if (joined) {
+        joined = config.TryAppend(EngineConfigFolder);
+    }
+
+    if (!joined) {
+        return joined;
+    }
+
+    return ListTargetProfileIds(platform::PhysicalFileSystem(), config.View(), out);
+}
 
 bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
     auto* panel = ui::ElementCast<InspectorPanel>(&content);
@@ -155,6 +184,12 @@ public:
         }
 
         auto registered = RegisterDefaultValueEditors(editors_);
+        if (registered) {
+            registered = editors_.SetPlatformNames(
+                InspectorDefaultEditorsOwner,
+                InspectorPlatformLister::CreateStatic(&ListPlatformNames));
+        }
+
         if (registered) {
             registered = RegisterDefaultClassLayouts(layouts_);
         }

@@ -135,8 +135,9 @@ internal static class SparksCompileRunnerTests
             Require(SparksCompileRunner.IssuesIds(configuration) == (configuration != NativeConfiguration.Release), $"{configuration} issue rule");
         }
 
-        Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, false) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
-            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, true) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema"),
+        Require(SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Game) == Path.Combine("S", "Configurations", "Debug", "Sparks", "Schema") &&
+            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Editor) == Path.Combine("S", "Configurations", "Debug", "Editor", "Sparks", "Schema") &&
+            SparksCompileRunner.SdkSchemaFolder("S", NativeConfiguration.Debug, SdkVariant.Server) == Path.Combine("S", "Configurations", "Debug", "Server", "Sparks", "Schema"),
             "SDK schema folders follow the variant layout");
         Require(SparksCompileRunner.StepLine("0 errors in 2 modules\r\nwrote 1 of 2 modules\r\nprogram changed\r\n", 12, 3) ==
             "Sparks: wrote 1 of 2 modules, program changed, 12 ms (package discovery 3 ms)", "step line");
@@ -200,6 +201,10 @@ internal static class SparksCompileRunnerTests
         // sparks 명령 옵션 검사다(b-D1).
         Require(!SparksCommand.Format(new Dictionary<string, string>()) && SparksCommand.Format(new Dictionary<string, string> { ["format"] = "json" }) &&
             !SparksCommand.Format(new Dictionary<string, string> { ["format"] = "text" }), "format values");
+        Require(SparksCommand.Variant("Sample", "Sample", "SampleEditor") == SdkVariant.Game &&
+            SparksCommand.Variant("SampleEditor", "Sample", "SampleEditor") == SdkVariant.Editor, "sparks schema variants");
+        // Server 출력은 클라이언트 코드를 뺀 것이라 편집기 저장이 다시 컴파일하지 않는다.
+        Throws<ArgumentException>(() => SparksCommand.Variant("SampleServer", "Sample", "SampleEditor"), "not SampleServer");
         Throws<ArgumentException>(() => SparksCommand.Format(new Dictionary<string, string> { ["format"] = "xml" }),
             "Option --format takes text or json, not 'xml'.");
         Require(SparksCommand.RetireIds(new Dictionary<string, string>()).Count == 0, "no retire option is no entry");

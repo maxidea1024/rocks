@@ -17,6 +17,7 @@
 
 #include "Clothing/ClothingEditorCopy.h"
 #include "MeshImportCommon.h"
+#include "SkeletalMeshKeptLods.h"
 
 // 스킨 메시 임포트 서비스다(Docs/Design/MeshAnimationAssets 6.7.3절 — MA5b3). 정적 메시 임포트와
 // 같은 단계는 MeshImportCommon.h다.
@@ -28,6 +29,8 @@ namespace skeletal_mesh_import {
 using mesh_import::InternChecked;
 using mesh_import::InternProfiles;
 using mesh_import::Invalid;
+using mesh_import::KeptLods;
+using mesh_import::KeptSlots;
 using mesh_import::OpenTyped;
 using mesh_import::PreservedSlot;
 using mesh_import::ReferencesPerSlot;
@@ -416,22 +419,35 @@ Result<void> WriteCloths(ObjectRegistry& registry, const ObjectAccessContext& ac
     return Result<void>::Success();
 }
 
-// 재임포트 보존: 옛 천의 lodMap을 새 LOD 수에 맞춘다(늘면 ClothNoLod, 줄면 자르고 쓰던 칸을
-// 버리면 Warning ClothLodMapTrimmed — detail = 천 번호, 6.7.3절 6).
+// 재임포트 보존: 옛 천의 lodMap을 새 LOD에 맞춘다(남는 LOD의 칸은 새 번호로 옮기고 새 칸은
+// ClothNoLod, 쓰던 칸을 버리면 Warning ClothLodMapTrimmed — detail = 천 번호, 6.7.3절 6).
 Result<void> FitClothLodMaps(AssetImportContext& context, StructRefArray<ClothingData>& clothing,
-                             usize lodCount) noexcept {
+                             const KeptLods& kept) noexcept {
+    const usize lodCount = kept.importedCount + kept.lods.Size();
     for (usize index = 0; index < clothing.Size(); ++index) {
         Array<int32>& lodMap = clothing[index].lodMap;
-        bool trimmed = false;
-        while (lodMap.Size() > lodCount) {
-            trimmed = trimmed || lodMap[lodMap.Size() - 1] != ClothNoLod;
-            (void)lodMap.TryPopBack();
-        }
-
+        const usize oldCount = lodMap.Size();
         while (lodMap.Size() < lodCount) {
             if (auto pushed = lodMap.TryPushBack(ClothNoLod); !pushed) {
                 return context.Fail(AssetDiagnosticCode::None, pushed.Error());
             }
+        }
+
+        // 새 번호는 옛 번호보다 크지 않으므로 앞에서부터 제자리에서 옮긴다.
+        bool trimmed = false;
+        for (usize old = kept.importedCount; old < oldCount; ++old) {
+            const int32 clothLod = lodMap[old];
+            const int32 target = kept.NewLodOf(static_cast<int32>(old));
+            lodMap[old] = ClothNoLod;
+            if (target != mesh_import::NotKept) {
+                lodMap[static_cast<usize>(target)] = clothLod;
+            } else {
+                trimmed = trimmed || clothLod != ClothNoLod;
+            }
+        }
+
+        while (lodMap.Size() > lodCount) {
+            (void)lodMap.TryPopBack();
         }
 
         if (trimmed) {
@@ -657,7 +673,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     }
 
     // 천(6.7.3절 6): 보존 재임포트면 명세 천·바인딩을 버리고 옛 천을 둔다.
-    const bool reimport = context.IsReimport();
+    const bool reimport = context.IsExistingOutput(output);
     const bool keepSettings = reimport && !spec.replaceSettingsOnReimport;
     OpenedCloths cloths(allocator);
     if (!keepSettings) {
@@ -688,6 +704,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         SkeletalMeshSourceLod lod(allocator);
         lod.hasSource = source.source != nullptr;
         lod.hasBakedSource = source.bakedSource != nullptr;
+        lod.importedWithBase = true;
         if (lod.hasSource) {
             if (auto stored = mesh_import::StoreMesh(context, output, *names, *source.source,
                                                      lod.source, allocator);
@@ -719,6 +736,17 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         (void)lods.TryPushBack(Move(lod));
     }
 
+    // 파일 LOD 뒤에 있던 따로 넣은 LOD·생성 LOD를 남긴다(Docs/Design/MeshEditor 10장 MXD19).
+    KeptLods keptLods(allocator);
+    Array<RemappedLodSource> remapped(allocator);
+    if (keepSettings) {
+        if (auto kept = KeepSkeletalLods(context, output, *names, bones, lods.Size(), allocator,
+                                         keptLods, remapped);
+            !kept) {
+            return kept;
+        }
+    }
+
     // 4. 필드 쓰기(재임포트는 사용자 편집을 보존 — 6.7.3절 5).
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, output);
     if (!borrowed) {
@@ -738,14 +766,42 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
-    // 원본 LOD: 데이터는 새 값, 설정은 옛 LOD가 있으면 보존.
+    // 남는 LOD와 섹션 정보가 쓰는 옛 슬롯도 남기고, 슬롯 번호를 새 번호로 고친다.
     Result<void> step = Result<void>::Success();
+    KeptSlots keptSlots(allocator);
+    Array<MeshSectionInfoEntry> sections(allocator);
+    if (keepSettings) {
+        step = mesh_import::MatchKeptSlots(oldSlots.View(), interned.imported.View(), keptLods,
+                                           allocator, keptSlots);
+        if (step) {
+            step = mesh_import::KeepSectionInfo(mesh.sectionInfo.View(), spec.sectionInfo, keptLods,
+                                                keptSlots, sections);
+        }
+    }
+
+    const auto keepMap = [&keptSlots](Array<int32>& map) noexcept {
+        for (int32& slot : map) {
+            auto kept = keptSlots.Keep(slot);
+            if (!kept) {
+                return Result<void>::Failure(kept.Error());
+            }
+
+            slot = kept.Value();
+        }
+
+        return Result<void>::Success();
+    };
+
+    // 원본 LOD: 데이터는 새 값, 설정은 옛 LOD가 있으면 보존.
     for (usize index = 0;
          keepSettings && step && index < lods.Size() && index < mesh.sourceLods.Size(); ++index) {
         const SkeletalMeshSourceLod& old = mesh.sourceLods[index];
         SkeletalMeshSourceLod& lod = lods[index];
         lod.build = old.build;
-        lod.reduction = old.reduction;
+        if (mesh_import::KeepsReduction(old, index)) {
+            lod.reduction = old.reduction;
+        }
+
         lod.lodHysteresis = old.lodHysteresis;
         lod.weightOfPrioritization = old.weightOfPrioritization;
         step = mesh_import::CopyPerPlatform(old.screenSize, lod.screenSize);
@@ -754,6 +810,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.bonesToPrioritize.Clear();
         if (step) {
             step = lod.lodMaterialMap.TryAppend(old.lodMaterialMap.View());
+        }
+
+        if (step) {
+            step = keepMap(lod.lodMaterialMap);
         }
 
         if (step) {
@@ -768,6 +828,37 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         if (step) {
             step = lod.clothBindings.TryAppend(old.clothBindings.View());
         }
+    }
+
+    // 남는 LOD가 쓰는 슬롯까지 모두 정한 뒤, 메시를 고치기 전에 수를 본다.
+    for (usize index = 0; step && index < keptLods.lods.Size(); ++index) {
+        for (const int32 slot : mesh.sourceLods[keptLods.lods[index]].lodMaterialMap) {
+            if (auto kept = keptSlots.Keep(slot); !kept) {
+                step = Result<void>::Failure(kept.Error());
+                break;
+            }
+        }
+    }
+
+    if (step && spec.slots.Size() + keptSlots.appended.Size() > SkeletalMeshMaxMaterialSlots) {
+        return Invalid(context, spec.slots.Size() + keptSlots.appended.Size());
+    }
+
+    // 남는 LOD: 옛 값을 옮기고 번호(축소 기준 LOD·슬롯)와, 본이 바뀌었으면 원본을 고친다.
+    if (step) {
+        step = lods.TryReserve(lods.Size() + keptLods.lods.Size());
+    }
+
+    for (usize index = 0; step && index < keptLods.lods.Size(); ++index) {
+        SkeletalMeshSourceLod& lod = mesh.sourceLods[keptLods.lods[index]];
+        lod.reduction.baseLod = keptLods.NewBaseLodOf(lod.reduction.baseLod);
+        if (!remapped.IsEmpty()) {
+            lod.source = Move(remapped[index].source);
+            lod.bakedSource = Move(remapped[index].bakedSource);
+        }
+
+        step = keepMap(lod.lodMaterialMap);
+        (void)lods.TryPushBack(Move(lod));
     }
 
     // 가중치 프로필: 목록은 명세(원본의 데이터), 같은 이름의 옛 기본 프로필 설정은 보존.
@@ -826,16 +917,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
     mesh.bones = Move(bones);
     mesh.sourceLods = Move(lods);
-    if (!reimport || !spec.sectionInfo.IsEmpty()) {
+    if (keepSettings) {
+        mesh.sectionInfo = Move(sections);
+    } else if (!reimport || !spec.sectionInfo.IsEmpty()) {
         mesh.sectionInfo.Clear();
         step = mesh.sectionInfo.TryAppend(spec.sectionInfo);
     }
 
     if (step) {
-        step = mesh_import::WriteSlots(registry, access, output, mesh.materialSlots,
-                                       oldSlots.View(), interned.imported.View(),
-                                       interned.slots.View(), slots.materials.View(),
-                                       slots.overlays.View(), slots.densities.View());
+        step = mesh_import::WriteSlots(
+            registry, access, output, mesh.materialSlots, oldSlots.View(), interned.imported.View(),
+            interned.slots.View(), slots.materials.View(), slots.overlays.View(),
+            slots.densities.View(), keepSettings, keptSlots.appended.View());
     }
 
     if (step) {
@@ -851,8 +944,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     }
 
     if (keepSettings) {
-        if (auto fitted = FitClothLodMaps(context, mesh.clothing, mesh.sourceLods.Size());
-            !fitted) {
+        if (auto fitted = FitClothLodMaps(context, mesh.clothing, keptLods); !fitted) {
             return fitted;
         }
     }

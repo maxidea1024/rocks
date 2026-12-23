@@ -60,7 +60,7 @@ BakeSkySample TraceBakeSky(const BakeTraceScene& trace, const BakeLighting& ligh
         BakeReflectedSample reflected;
         if (!skyRay.isEmissiveOnly) {
             const BakePathEstimator estimator(trace, lighting, query);
-            reflected = estimator.EstimateReflected(surface, hit.distance,
+            reflected = estimator.EstimateReflected(surface, hit.distance, medium,
                                                     BakeSequence(skyRay.seed, skyRay.sampleIndex));
         }
 

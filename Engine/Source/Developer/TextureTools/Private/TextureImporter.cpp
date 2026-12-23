@@ -626,12 +626,13 @@ static Result<void> ImportSources(AssetImportContext& context,
     // 원본 mip이 있으면 그대로 쓴다(UE ImportDDS 3469–3473). 다시 임포트는 기존 값을 둔다(UE
     // EditorFactories.cpp 3960·4150 — ExistingMipGenSettings를 되돌린다). 새 임포트 기본값은
     // LeaveExistingMips를 건드리지 않는다.
-    if (composed.numMips > 1 && !context.IsReimport()) {
+    const bool existing = context.IsExistingOutput(main);
+    if (composed.numMips > 1 && !existing) {
         texture.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
     }
 
     const bool isTexture2D = kind == TextureImportKind::Texture2D;
-    if (context.IsReimport()) {
+    if (existing) {
         ApplyReimportRule(texture, composed, isTexture2D);
     } else {
         ApplyNewImportDefaults(texture, composed, isTexture2D);
@@ -742,6 +743,12 @@ Result<ObjectHandle> ImportSurfaceTexture(AssetImportContext& context, StringVie
         !imported) {
         return Out::Failure(imported.Error());
     }
+
+    // 이미 있던 텍스처는 그림만 바꾸고 사용자 설정을 둔다(Docs/Design/MeshEditor 10장 MXD19).
+    if (context.IsExistingOutput(output)) {
+        return Out::Success(output);
+    }
+
     auto texture = context.Registry().ResolveForWrite<Texture2D>(context.Access(), output);
     if (!texture) {
         return Out::Failure(texture.Error());

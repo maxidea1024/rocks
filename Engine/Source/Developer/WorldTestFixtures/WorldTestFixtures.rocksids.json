@@ -864,6 +864,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorLimitedEntry::free",
+      "id": "ec3831d87d724ccbbac725155fe976f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorLimitedEntry::low",
+      "id": "49a9136160b245cfb7042b1a2dd7610e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorMathProbeComponent::cell",
       "id": "80ca65503e524ded9055e5cbce193739",
       "aliases": [],
@@ -950,6 +964,237 @@
       "kind": "field",
       "name": "rocks::world_fixture::InspectorOptionsProbeComponent::tags",
       "id": "31ffd533810845d9bd3f2e3da8c7e4e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::active",
+      "id": "a5ee3a5400624a5e8beb6b0c3171e2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::count",
+      "id": "79708933e47a4b1e86f07e3245a061ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::detail",
+      "id": "633a4f1662b74ad7bd72369b668724f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::extra",
+      "id": "3ef2c459eea44ff787f3951a43ede2cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::internal",
+      "id": "70bafcbdc5fc4b0dbce19e566ef69d47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::label",
+      "id": "cdd637fb407c402a8e60f4f7714c4e71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::limits",
+      "id": "bfe22e1f0cd3430aa006ce6c05ccbc10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::measured",
+      "id": "b8a3e143654c40c184b1ff867e140b71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::size",
+      "id": "4e3cb77875f54b0b896f157ea0f854fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathEntry::steps",
+      "id": "2bbe078fceda4f73b15c09feff5bb33b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathPair::left",
+      "id": "71fd0e994dba43019b264d7a6f8023bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathPair::right",
+      "id": "874426570e2b437f9cee4695d360320d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::entries",
+      "id": "6747b3cf102e42c095527447955472fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::pair",
+      "id": "df91e92b9a254c058d112c22cc778213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::plain",
+      "id": "49505f031038453ab5d644035ce80e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::rare",
+      "id": "00b037f5b4444664a2454d77393d5785",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::single",
+      "id": "2ee6b6753659444281ca6d41bada52d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::table",
+      "id": "2d59109ca36c46bea76d9718bb23bbc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent::tint",
+      "id": "41882df52d0f48e2aca9bf10b3daf559",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformEntry::screenSize",
+      "id": "15473238aa7346babac609b7cb0638c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::area",
+      "id": "366015167f974ad6a021e076d0d0a7af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::entries",
+      "id": "9472c3c5a44d4ae0bde00e237450f40c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::gated",
+      "id": "2ef1f4606d1b4751981ea4dec70197b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::limited",
+      "id": "632f19850ed047d58449dc986f245656",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::maybe",
+      "id": "196d8b9187624fcbb86e126fe2045e19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::minLod",
+      "id": "4ffd3eefd086497fa2c2217b50f95052",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::nested",
+      "id": "30e257287b0b4f7db6a9dae12eddf828",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::scale",
+      "id": "15624f6ce4974581bdfb28be1f8b705f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::shown",
+      "id": "b086deaaa67642d2b1ea840bbc2993b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::sizes",
+      "id": "781cce0928964ea79b1cd3e25ced9298",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::table",
+      "id": "59f448760975491da54534ff67a91c17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::useGate",
+      "id": "480cc01fe88a4b75929ec7bc2daf8010",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent::visible",
+      "id": "397a60bb1f5449f381449d3cae47fdc3",
       "aliases": [],
       "retired": false
     },
@@ -1888,6 +2133,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeRules::poolSize",
+      "id": "dfed8748b5a343eeaf07e4b02c53a36a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SettingsProbeRules::title",
       "id": "fd872699903147c1bad135c5e504339e",
       "aliases": [],
@@ -2679,6 +2931,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::InspectorLimitedEntry",
+      "id": "f95c557c4ef54438aec533806d8c599f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::InspectorMathProbeComponent",
       "id": "6243d6e8fb554da18fde425b532350bb",
       "aliases": [],
@@ -2688,6 +2947,41 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorOptionsProbeComponent",
       "id": "e5f299b1f6ca41bcbad7cb568db0ee6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorPathEntry",
+      "id": "0526feb6c0ba4a34be5c083200bb9af8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorPathPair",
+      "id": "6abdddd780424861861bddc194fd34b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorPathProbeComponent",
+      "id": "890273bf62ad427c98b4b368dee894d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorPlatformEntry",
+      "id": "d65f5c9979fd4fd3975b98b467a04e7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorPlatformProbeComponent",
+      "id": "dbf8ae0460cc4dc58cd2672b9e95da10",
       "aliases": [],
       "retired": false
     },

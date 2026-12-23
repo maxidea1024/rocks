@@ -426,8 +426,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 맵에 없는 층 경고다(Docs/Design/WorldStreaming 3.9절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::StreamingUnknownLayer);
+    // 마지막 값은 없는 임포트 원본 대신 옛 기록의 파일을 썼다는
+    // 경고다(Docs/Design/MeshEditor 10.12절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::RecordedSourceUsed);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -452,5 +453,9 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingPlacementStale));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownGrid));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownLayer));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedLodReplaced));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::KeptLodDropped));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::MissingSourceIgnored));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RecordedSourceUsed));
 }
 } // namespace package_load_tests_file

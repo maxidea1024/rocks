@@ -62,13 +62,19 @@ internal static class SparksCompileRunner
         Path.Combine(sdk, "Tools", ToolDirectory, OperatingSystem.IsWindows() ? ToolName + ".exe" : ToolName);
 
     /// <summary>
-    /// 설치 SDK의 엔진 binding schema 폴더다. Game 변형은 <c>Configurations/&lt;구성&gt;/Sparks/Schema/</c>, Editor 변형은
-    /// <c>Configurations/&lt;구성&gt;/Editor/Sparks/Schema/</c>다(32.86절 — SDK 변형 배치와 같다).
+    /// 설치 SDK의 엔진 binding schema 폴더다. Game 변형은 <c>Configurations/&lt;구성&gt;/Sparks/Schema/</c>, 그 밖은
+    /// <c>Configurations/&lt;구성&gt;/&lt;변형&gt;/Sparks/Schema/</c>다(32.86절 — SDK 변형 배치와 같다).
     /// </summary>
-    public static string SdkSchemaFolder(string sdk, NativeConfiguration configuration, bool editor)
+    public static string SdkSchemaFolder(string sdk, NativeConfiguration configuration, SdkVariant variant)
     {
         string root = Path.Combine(sdk, SdkAssembly.ConfigurationsDirectory, configuration.ToString());
-        return editor ? Path.Combine(root, InstalledSdk.EditorDirectory, SparksDirectory, SchemaDirectory) : Path.Combine(root, SparksDirectory, SchemaDirectory);
+        string directory = variant switch
+        {
+            SdkVariant.Editor => Path.Combine(root, InstalledSdk.EditorDirectory),
+            SdkVariant.Server => Path.Combine(root, InstalledSdk.ServerDirectory),
+            _ => root
+        };
+        return Path.Combine(directory, SparksDirectory, SchemaDirectory);
     }
 
     /// <summary>구성이 발급 대기 ID를 발급하는가다. 출시 구성(Release)만 발급하지 않는다(대기면 실패 — 32.83절 d-D4).</summary>

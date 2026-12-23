@@ -65,6 +65,13 @@ struct PathRunner {
         cursor.validateHooks_ = validateHooks;
     }
 
+    // 게시된 객체의 최상위 struct 필드 자리를 찾는 Detach로 만든다(undo의 struct 기록 —
+    // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3a3). 상자 없이 자리만 out에
+    // 둔다. 자리는 객체가 사는 동안 그대로이고, 읽는 동안의 고정은 호출자가 쥔다.
+    static void BindPlace(PathCursor& cursor, void*& out) noexcept {
+        cursor.place_ = &out;
+    }
+
     // box를 기록한 값의 되쓰기 상자로 표시한다(Attach가 ReadOnly 자리를 막지 않는다 — CN-D19,
     // Interactive 취소·undo). 상자를 비우면 풀린다.
     static void MarkRestore(DetachedValue& box) noexcept {
