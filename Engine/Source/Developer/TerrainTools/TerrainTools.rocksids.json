@@ -80,6 +80,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainMirrorValues::operation",
+      "id": "ea768dd98b224a448b2d826a809e98f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainMirrorValues::smoothingWidth",
+      "id": "6c475ebbc6894208b3e200cb4826063f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSculptValues::brushFalloff",
       "id": "19d3833c2ad94988aaf06466ead619f2",
       "aliases": [],
@@ -348,6 +362,20 @@
       "kind": "type",
       "name": "rocks::TerrainImageChannel",
       "id": "1f78edb06f5843529014e7462e0abceb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainMirrorOperation",
+      "id": "54e119e864734b3bb53e18f6174d7a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainMirrorValues",
+      "id": "a6ff9dfaf56440bd956d6b02329ab7b1",
       "aliases": [],
       "retired": false
     },

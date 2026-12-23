@@ -4,9 +4,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainLayerSoftness.h"
+#include "TerrainPaintedLayers.h"
 
 #include <Object/AssetId.h>
-#include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/World/TerrainLayerHardnessSource.h>
@@ -17,46 +17,6 @@ namespace rocks {
 namespace {
 
 constexpr float SoftnessMaxWeight = 255.0f;
-
-Result<void> SoftnessNote(const AssetId& layer, Array<AssetId>& layers) noexcept {
-    for (const AssetId& known : layers) {
-        if (known == layer) {
-            return Result<void>::Success();
-        }
-    }
-
-    return layers.TryPushBack(layer);
-}
-
-// 빌린 component들에 칠이 있는 layer를 모은다.
-Result<void> SoftnessLayers(const TerrainWorldEdit& edit, const Guid& layerGuid, bool isMerged,
-                            Array<AssetId>& layers) noexcept {
-    for (usize index = 0; index < edit.ComponentCount(); ++index) {
-        const TerrainComponentEditData& data = edit.EditData(index);
-        if (isMerged) {
-            for (const TerrainMergedWeights& weights : data.merged.weights) {
-                if (auto noted = SoftnessNote(weights.layerInfo, layers); !noted) {
-                    return noted;
-                }
-            }
-
-            continue;
-        }
-
-        const TerrainEditLayerData* layer = data.FindLayer(layerGuid);
-        if (layer == nullptr) {
-            continue;
-        }
-
-        for (const TerrainEditLayerWeights& weights : layer->weights) {
-            if (auto noted = SoftnessNote(weights.layerInfo, layers); !noted) {
-                return noted;
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 } // namespace
 
@@ -75,7 +35,8 @@ Result<void> ReadTerrainLayerSoftness(const TerrainWorldEdit& edit, const Guid& 
     }
 
     Array<AssetId> layers(TerrainAllocator());
-    if (auto collected = SoftnessLayers(edit, layerGuid, isMerged, layers); !collected) {
+    if (auto collected = CollectTerrainPaintedLayers(edit, layerGuid, isMerged, layers);
+        !collected) {
         return collected;
     }
 

@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "TerrainLayerWeights.h"
 #include "TerrainSculptAccess.h"
 #include "TerrainStrokeValues.h"
 
@@ -11,11 +12,9 @@
 #include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Math/MathUtility.h>
-#include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
-#include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/World/TerrainHoleStroke.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
@@ -74,60 +73,37 @@ Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues
 
     IntRect changed;
     {
-        const TerrainVertexRect vertices = TerrainSculptAccess::Inclusive(amounts.bounds);
-        auto opened = TerrainWorldEdit::Open(world, terrainGuid_, vertices, sink);
+        auto opened = TerrainWorldEdit::Open(world, terrainGuid_,
+                                             TerrainSculptAccess::Inclusive(amounts.bounds), sink);
         if (!opened) {
             return HoleFailed(terrainGuid_, "open the terrain", opened.Error());
         }
 
-        Array<uint8> weights(TerrainAllocator());
-        if (auto resized = weights.TryResize(amounts.values.Size()); !resized) {
-            return ApplyResult::Failure(resized.Error());
-        }
-
-        TerrainWorldEdit& edit = opened.Value();
-        auto read =
-            edit.Data().ReadWeights(layerGuid_, EngineTerrainHoleLayerId, vertices, weights.View());
-        if (!read) {
-            return HoleFailed(terrainGuid_, "read the holes", read.Error());
+        auto weights = TerrainLayerWeights::Read(opened.Value(), layerGuid_,
+                                                 EngineTerrainHoleLayerId, amounts.bounds);
+        if (!weights) {
+            return HoleFailed(terrainGuid_, "read the holes", weights.Error());
         }
 
         const uint8 target = positions[positions.Size() - 1].isInverted ? 0 : HoleWeight;
         for (int32 y = amounts.bounds.min.y; y < amounts.bounds.max.y; ++y) {
             for (int32 x = amounts.bounds.min.x; x < amounts.bounds.max.x; ++x) {
-                uint8& weight = weights[amounts.IndexOf(x, y)];
-                const bool isTouched = amounts.At(x, y) > 0.0f && weight != target;
-                if (!isTouched || !TerrainStrokeValues::HasVertex(*stroke.space->info, {x, y})) {
-                    continue;
+                if (amounts.At(x, y) > 0.0f) {
+                    weights.Value().At(x, y) = target;
                 }
-
-                weight = target;
-                TerrainStrokeValues::Include(changed, IntVec2(x, y));
             }
         }
 
-        if (changed.IsEmpty()) {
-            return ApplyResult::Success(changed);
+        auto written = weights.Value().Write(opened.Value());
+        if (!written) {
+            return HoleFailed(terrainGuid_, "write the holes", written.Error());
         }
 
-        // 기록이 커지지 않게 달라진 사각형만 쓴다.
-        Array<uint8> written(TerrainAllocator());
-        if (auto reserved = written.TryReserve(static_cast<usize>(changed.Area())); !reserved) {
-            return ApplyResult::Failure(reserved.Error());
-        }
+        changed = written.Value();
+    }
 
-        for (int32 y = changed.min.y; y < changed.max.y; ++y) {
-            for (int32 x = changed.min.x; x < changed.max.x; ++x) {
-                (void)written.TryPushBack(weights[amounts.IndexOf(x, y)]); // 자리를 확보했다
-            }
-        }
-
-        if (auto wrote =
-                edit.Data().WriteWeights(layerGuid_, EngineTerrainHoleLayerId,
-                                         TerrainSculptAccess::Inclusive(changed), written.View());
-            !wrote) {
-            return HoleFailed(terrainGuid_, "write the holes", wrote.Error());
-        }
+    if (changed.IsEmpty()) {
+        return ApplyResult::Success(changed);
     }
 
     if (auto requested = TerrainSculptAccess::RequestMerges(world, terrainGuid_, changed,

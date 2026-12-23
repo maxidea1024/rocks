@@ -47,6 +47,16 @@ public:
         return grid_;
     }
 
+    // 읽은 때의 값이다. Grid를 고친 뒤에도 그대로다. rect 안의 정점이어야 한다(계약).
+    uint16 Before(int32 x, int32 y) const noexcept {
+        return original_[grid_.IndexOf(x, y)];
+    }
+
+    // rect에 component가 없는 정점이 있는지다.
+    bool HasGaps() const noexcept {
+        return hasGaps_;
+    }
+
     // 읽은 뒤 달라진 정점을 쓴다. 결과는 달라진 정점의 사각형(max는 들지 않는다)이고, 없으면 비어
     // 있으며 edit에 아무것도 쓰지 않는다. 오류는 TerrainEditData::WriteHeights의 오류와 할당
     // 실패이고, 실패하면 layer는 그대로다.
