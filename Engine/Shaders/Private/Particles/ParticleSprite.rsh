@@ -81,12 +81,6 @@ uint ParticleSpriteCutoutVertices(ParticleSpriteRecord record) {
     return (record.flags >> ParticleSpriteCutoutShift) & ParticleSpriteCutoutMask;
 }
 
-// 유한한 위치인가다(exponent bit으로 본다 — 최적화가 isfinite를 지우지 않게).
-bool ParticlePositionIsFinite(float3 position) {
-    const uint3 exponents = asuint(position) & 0x7F800000u;
-    return exponents.x != 0x7F800000u && exponents.y != 0x7F800000u && exponents.z != 0x7F800000u;
-}
-
 // ---- 기저 ----
 
 // sprite의 오른쪽·위(UV +v) 축이다(UE GetTangents). translatedPosition은 입자 중심의 카메라 상대 위치이고

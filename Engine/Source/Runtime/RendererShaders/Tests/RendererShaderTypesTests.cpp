@@ -174,8 +174,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(preshadedCache->parameterLayouts.Size() == 6);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)·PlumeSprite(53.13절
-    // FU13)·PlumeRibbon(53.13b절 FU13b)이다.
-    REQUIRE(inputs.Size() == 7);
+    // FU13)·PlumeRibbon(53.13b절 FU13b)·PlumeMesh(53.13c절 FU13c)이다.
+    REQUIRE(inputs.Size() == 8);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 테이블이 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
@@ -192,7 +192,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
           inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
           inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
-          inputs[6].usedWithMaterials);
+          inputs[6].usedWithMaterials && inputs[7].usedWithMaterials);
     CHECK(inputs[5].id == shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName));
     CHECK(inputs[5].id == render::PlumeSpriteVertexInputName.hash);
     CHECK(inputs[5].sourcePath ==
@@ -201,6 +201,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[6].id == render::PlumeRibbonVertexInputName.hash);
     CHECK(inputs[6].sourcePath ==
           StringView("/Engine/Private/VertexInput/PlumeRibbonVertexInput.rsh"));
+    CHECK(inputs[7].id == shader::ShaderTypeNameHash(material::PlumeMeshVertexInputName));
+    CHECK(inputs[7].id == render::PlumeMeshVertexInputName.hash);
+    CHECK(inputs[7].sourcePath ==
+          StringView("/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh"));
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
@@ -795,6 +799,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 입자는 위치 전용 셰이더가 없다(53.13절 FU13).
         CHECK(!type->shouldCompile(render::PlumeSpriteVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(render::PlumeRibbonVertexInputName.hash, 0, d3d12));
+        CHECK(!type->shouldCompile(render::PlumeMeshVertexInputName.hash, 0, d3d12));
     }
 
     const StringView terrainEngineTypes[] = {"ShadowDepthPositionOnlyVertex",
@@ -806,6 +811,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->shouldCompile(render::TerrainVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(render::PlumeSpriteVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(render::PlumeRibbonVertexInputName.hash, 0, d3d12));
+        CHECK(!type->shouldCompile(render::PlumeMeshVertexInputName.hash, 0, d3d12));
     }
 }
 
@@ -1148,9 +1154,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                             // 입자는 WPO 머티리얼처럼 고른다(53.13절 FU13).
                             CHECK(render::MaterialTraitsForVertexInput(fixed, staticMesh).usesWpo ==
                                   fixed.usesWpo);
-                            for (const uint64 particle :
-                                 {render::PlumeSpriteVertexInputName.hash,
-                                  render::PlumeRibbonVertexInputName.hash}) {
+                            for (const uint64 particle : {render::PlumeSpriteVertexInputName.hash,
+                                                          render::PlumeRibbonVertexInputName.hash,
+                                                          render::PlumeMeshVertexInputName.hash}) {
                                 const material::MaterialShaderTraitsFixed particleTraits =
                                     render::MaterialTraitsForVertexInput(fixed, particle);
                                 CHECK(particleTraits.usesWpo);

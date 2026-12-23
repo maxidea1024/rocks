@@ -3,7 +3,7 @@
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "usage.vertexInputs": "PlumeSprite,PlumeRibbon"
+    "usage.vertexInputs": "PlumeSprite,PlumeRibbon,PlumeMesh"
   },
   "graph": {
     "format": "rocks.graph-document",

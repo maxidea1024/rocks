@@ -47,8 +47,8 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
     inputs.previousWorldPosition =
         MaterialPassDoubleFromParts(prevCameraPositionHigh, prevCameraPositionLow + previousTranslated);
     inputs.worldPositionNoShaderOffsets = inputs.worldPosition;
-    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
-    inputs.previousLocalPosition = MaterialPassPreviousTranslatedWorldPositionToLocal(previousTranslated);
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translated);
+    inputs.previousLocalPosition = MaterialPassPreviousTranslatedWorldPositionToLocal(MaterialPassInstance, previousTranslated);
     inputs.primitivePosition = inputs.localPosition;
     inputs.previousPrimitivePosition = inputs.previousLocalPosition;
     inputs.screenPosition = GpuSceneClipPosition(PlumeParticleRasterPosition(translated));
@@ -177,8 +177,13 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     const float3 viewForward =
         float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
     inputs.cameraVector = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
-    // 양면 부호와 UnMirrored는 1이고 정점 색은 흰색이다(UE sprite·ribbon의 색은 ParticleColor로만 읽는다).
+    // 양면 머티리얼이면 정적 메시와 같은 부호다(UE는 모든 정점 팩토리의 값을 덮어쓴다 — MaterialTemplate.ush:4713–4728).
+#if MATERIAL_TWO_SIDED
+    inputs.twoSidedSign = MaterialPassTwoSidedSign(isFrontFace);
+#else
     inputs.twoSidedSign = 1.0;
+#endif
+    // UnMirrored는 1이고 정점 색은 흰색이다(UE sprite·ribbon의 색은 ParticleColor로만 읽는다).
     inputs.unMirrored = 1.0;
     inputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
 #if MATERIAL_SPHERICAL_PARTICLE_NORMALS && PLUME_PARTICLE_SPHERICAL_BASIS
@@ -195,8 +200,8 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     inputs.translatedWorldPositionNoShaderOffsets = translatedNoOffsets;
     inputs.worldPositionNoShaderOffsets =
         MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translatedNoOffsets);
-    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
-    inputs.localPositionNoShaderOffsets = MaterialPassTranslatedWorldPositionToLocal(translatedNoOffsets);
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translated);
+    inputs.localPositionNoShaderOffsets = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translatedNoOffsets);
     inputs.primitivePosition = inputs.localPosition;
     inputs.primitivePositionNoShaderOffsets = inputs.localPositionNoShaderOffsets;
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 0

@@ -143,7 +143,8 @@ struct Bench {
     bool Build(const RibbonData& data) noexcept {
         ++frame;
         const bool built =
-            table.Build(data.Frame(), settings, maxElements, materials, scene, frame).IsOk() &&
+            table.Build(data.Frame(), settings, maxElements, meshes, materials, scene, frame)
+                .IsOk() &&
             gpu.Update(scene, meshes, frame).IsOk();
         gpu.MarkUploaded();
         table.SetGpuRows(gpu);

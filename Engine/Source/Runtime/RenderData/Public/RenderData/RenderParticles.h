@@ -10,7 +10,7 @@
 
 // 입자 그리기의 프레임 값이다(Docs/Design/Renderer 53.13절 FU13). 효과 시스템(Plume)이 프레임
 // arena에 입자 값(SoA)과 묶음 목록을 두고 RendererFramePacket::particles로 넘긴다. 렌더러는 값
-// 버퍼를 한 번 올리고 정점 입력 셰이더(PlumeSprite·PlumeRibbon)가 정점을 펼친다.
+// 버퍼를 한 번 올리고 정점 입력 셰이더(PlumeSprite·PlumeRibbon·PlumeMesh)가 정점을 펼친다.
 //
 // 물체는 RenderInstanceKind::Particles 장면 행이다(위치·bounds·플래그). 묶음 하나는 효과 렌더러
 // 하나이고 자기 물체를 가리킨다. 묶음이 없는 프레임에는 그 물체를 그리지 않는다.
@@ -29,6 +29,7 @@
 //   packet.particles.batches = Span<const render::RenderParticleBatch>(&batch, 1);
 namespace rocks::render {
 
+struct RenderMeshParticleBatch;
 struct RenderRibbonBatch;
 
 // 속성이 없다는 offset이다(기본값을 읽는다). half bit보다 먼저 본다.
@@ -36,14 +37,16 @@ inline constexpr uint32 RenderParticleNoAttribute = 0xFFFF'FFFFu;
 // halfValues의 성분 번호라는 표시다(UE NiagaraParticleAccess.ush의 최상위 bit).
 inline constexpr uint32 RenderParticleHalfAttribute = 1u << 31;
 
-// 입자 모양이다. Mesh는 FU13c가 더한다.
+// 입자 모양이다.
 enum class RenderParticleShape : uint8 {
     Sprite = 0,
     // 입자를 잇는 띠다(RenderRibbonBatch.h, 53.13b절 FU13b).
-    Ribbon = 1
+    Ribbon = 1,
+    // 입자마다 정적 메시 하나다(RenderMeshParticleBatch.h, 53.13c절 FU13c).
+    Mesh = 2
 };
 
-inline constexpr uint32 ParticleShapeCount = 2;
+inline constexpr uint32 ParticleShapeCount = 3;
 
 // sprite 묶음의 속성이다. 번호는 셰이더 레코드(ParticleSpriteRecordLayout.h)와 같다. Previous*는
 // 이전 프레임 값이다(RenderSpriteSettings::accurateMotion일 때만 읽는다).
@@ -224,6 +227,7 @@ struct RenderParticleMaterialOverride {
 struct RenderParticleBatch {
     // RenderInstanceKind::Particles 장면 행이다(같은 packet에서 더해도 된다).
     RenderInstanceId object;
+    // Mesh 모양은 섹션마다 머티리얼이 있어 비운다(덮어쓰기 구간도 같다).
     RenderMaterialId material;
     RenderParticleShape shape = RenderParticleShape::Sprite;
     // 값 배열 안 시작과 성분 사이 간격(원소 수)이다. 종류마다 따로다.
@@ -245,7 +249,7 @@ struct RenderParticleBatch {
     bool hitProxy = true;
     // 거짓이면 입자의 velocity를 쓰지 않는다(그 픽셀은 카메라 움직임만 — UE motion vector 끔).
     bool velocity = true;
-    // sprite만 쓴다(ribbon은 기본값이어야 한다).
+    // sprite와 mesh만 쓴다(ribbon은 기본값이어야 한다).
     RenderParticleSort sort;
     RenderParticleCull cull;
     // RenderParticleFrame::materialOverrides 안 구간이다.
@@ -256,6 +260,8 @@ struct RenderParticleBatch {
     RenderSpriteSettings sprite;
     // Ribbon 모양의 값이다(프레임 arena). Ribbon이면 null일 수 없다.
     const RenderRibbonBatch* ribbon = nullptr;
+    // Mesh 모양의 값이다(프레임 arena). Mesh면 null일 수 없다.
+    const RenderMeshParticleBatch* mesh = nullptr;
 };
 
 struct RenderParticleFrame {

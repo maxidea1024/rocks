@@ -243,6 +243,8 @@ constexpr char PlumeSpriteVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeSpriteVertexInput.rsh";
 constexpr char PlumeRibbonVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeRibbonVertexInput.rsh";
+constexpr char PlumeMeshVertexInputSource[] =
+    "/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -282,11 +284,12 @@ bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
 }
 
-// 입자 정점 입력(53.13절 FU13 — PlumeSprite·PlumeRibbon)인가다. 정점이 view마다 달라 머티리얼
-// pass만 있다.
+// 입자 정점 입력(53.13절 FU13 — PlumeSprite·PlumeRibbon·PlumeMesh)인가다. 정점이 view마다 달라
+// 머티리얼 pass만 있다.
 bool IsParticleVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return vertexInputType == PlumeSpriteVertexInputName.hash ||
-           vertexInputType == PlumeRibbonVertexInputName.hash;
+           vertexInputType == PlumeRibbonVertexInputName.hash ||
+           vertexInputType == PlumeMeshVertexInputName.hash;
 }
 
 // 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯과 입자)인가다.
@@ -3278,6 +3281,8 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(PlumeMeshVertexInputName, PlumeMeshVertexInputSource,
                                         shader::ShaderTypeOwner::Engine)};
 
 } // namespace

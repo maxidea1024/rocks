@@ -297,7 +297,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     ApplyMaterialChanges(frame);
     // 입자 묶음(53.13절 FU13)이다. 머티리얼 판정 뒤, 행 상태를 올리는 GPU Scene 갱신 앞이다.
     if (auto built = particles_.Build(packet.particles, particleSettings_, maxParticleDataElements_,
-                                      materials_, scene, frame);
+                                      meshes_, materials_, scene, frame);
         !built) {
         return built;
     }
@@ -1942,7 +1942,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 입자 색인은 view마다 정렬·컬링한다(53.13절). capture view는 불투명·masked만 그려 정렬하지
     // 않는다.
     particles_.BeginView(ParticleSortView{result.view.cameraLocation, ViewForwardOf(result.view),
-                                          !reflectionCapture, result.view.lodDistanceFactor});
+                                          !reflectionCapture, result.view.lodDistanceFactor,
+                                          result.view.viewToClip});
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
         !editor) {

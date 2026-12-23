@@ -152,8 +152,9 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
 
     const Vec3d sortOrigin = views.IsEmpty() ? Vec3d() : views[0].view.cameraLocation;
     const double lodDistanceFactor = views.IsEmpty() ? 1.0 : views[0].view.lodDistanceFactor;
+    const Mat4d viewToClip = views.IsEmpty() ? Mat4d::Identity() : views[0].view.viewToClip;
     particles_.BeginView(
-        ParticleSortView{sortOrigin, Vec3d(1.0, 0.0, 0.0), false, lodDistanceFactor});
+        ParticleSortView{sortOrigin, Vec3d(1.0, 0.0, 0.0), false, lodDistanceFactor, viewToClip});
     uint32 skipped = 0;
     for (usize index = 0; index < translucentShadows_.shadows.Size(); ++index) {
         const TranslucentShadowSetup& setup = translucentShadows_.shadows[index];

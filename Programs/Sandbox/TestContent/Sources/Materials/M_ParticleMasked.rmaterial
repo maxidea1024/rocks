@@ -4,7 +4,7 @@
   "formatVersion": 1,
   "properties": {
     "traits.blendMode": "Masked",
-    "usage.vertexInputs": "PlumeSprite,PlumeRibbon"
+    "usage.vertexInputs": "PlumeSprite,PlumeRibbon,PlumeMesh"
   },
   "graph": {
     "format": "rocks.graph-document",

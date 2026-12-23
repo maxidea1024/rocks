@@ -79,7 +79,7 @@ struct Bench {
 
     bool Build(const RenderParticleFrame& particles) noexcept {
         const bool built =
-            table.Build(particles, settings, maxElements, materials, scene, frame).IsOk() &&
+            table.Build(particles, settings, maxElements, meshes, materials, scene, frame).IsOk() &&
             gpu.Update(scene, meshes, frame).IsOk();
         gpu.MarkUploaded();
         table.SetGpuRows(gpu);

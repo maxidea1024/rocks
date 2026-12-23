@@ -11,6 +11,12 @@ struct ParticleSpace {
     float3 originLow;
 };
 
+// 유한한 위치인가다(exponent bit으로 본다 — 최적화가 isfinite를 지우지 않게).
+bool ParticlePositionIsFinite(float3 position) {
+    const uint3 exponents = asuint(position) & 0x7F800000u;
+    return exponents.x != 0x7F800000u && exponents.y != 0x7F800000u && exponents.z != 0x7F800000u;
+}
+
 // 시뮬레이션 위치의 카메라 상대 위치다(UE SimToWorldPos + PreViewTranslation).
 float3 ParticleTranslatedWorldPosition(ParticleSpace space, GpuSceneInstance instance, float3 position) {
     precise const float3 world =

@@ -1,5 +1,6 @@
 #include <Renderer/ParticleDrawTable.h>
 
+#include "ParticleMeshRecords.h"
 #include "ParticleRecordWriter.h"
 #include "ParticleRibbonRecords.h"
 
@@ -9,10 +10,13 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/ParticleRibbonTessellation.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TerrainLod.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/ParticleMeshRecordLayout.h>
 #include <Shared/ParticleRibbonRecordLayout.h>
 #include <Shared/ParticleSpriteRecordLayout.h>
 
@@ -24,8 +28,10 @@ namespace {
 
 // cutout 정점 하나(실수 둘)의 dword 수다.
 constexpr uint32 ParticleCutoutVertexWords = 2;
-// 묶음 하나가 낼 수 있는 항목 수의 상한이다(불투명 여섯 + custom depth).
-constexpr usize ParticleItemsPerBatch = 8;
+// 모든 LOD의 입자를 넣는 목록이다.
+constexpr uint32 AnyMeshLod = 0xFFFF'FFFFu;
+// 그리기 하나가 낼 수 있는 항목 수의 상한이다(불투명 여섯 + custom depth).
+constexpr usize ParticleItemsPerDraw = 8;
 // 레코드의 머티리얼 기본값 표 번호와 셰이더 표가 같아야 한다.
 static_assert(RenderSpriteAttributeCount == ParticleSpriteAttributeCount);
 static_assert(static_cast<uint32>(RenderSpriteAttribute::PreviousPivot) ==
@@ -44,8 +50,16 @@ static_assert(static_cast<uint32>(RenderSpriteNormals::Cylindrical) ==
 
 // 묶음 하나의 레코드 크기(uint4 수)와 표 크기(dword 수)다.
 uint32 RecordElements(const RenderParticleBatch& batch) noexcept {
-    return batch.shape == RenderParticleShape::Ribbon ? ParticleRibbonRecordUint4Count
-                                                      : ParticleSpriteRecordUint4Count;
+    switch (batch.shape) {
+    case RenderParticleShape::Sprite:
+        return ParticleSpriteRecordUint4Count;
+    case RenderParticleShape::Ribbon:
+        return ParticleRibbonRecordUint4Count;
+    case RenderParticleShape::Mesh:
+        return ParticleMeshRecordUint4Count;
+    }
+
+    return 0;
 }
 
 usize TableWords(const RenderParticleBatch& batch) noexcept {
@@ -53,7 +67,7 @@ usize TableWords(const RenderParticleBatch& batch) noexcept {
         return RibbonTableWords(*batch.ribbon);
     }
 
-    return batch.sprite.cutoutVertexCount != 0
+    return batch.shape == RenderParticleShape::Sprite && batch.sprite.cutoutVertexCount != 0
                ? batch.sprite.cutoutVertices.Size() * ParticleCutoutVertexWords
                : 0;
 }
@@ -93,7 +107,7 @@ const char* SpriteSettingsViolation(const RenderSpriteSettings& sprite) noexcept
 } // namespace
 
 ParticleDrawTable::ParticleDrawTable(Allocator& allocator) noexcept
-    : draws_(allocator), words_(allocator), viewIndices_(allocator), entries_(allocator),
+    : draws_(allocator), words_(allocator), lists_(allocator), entries_(allocator),
       scratch_(allocator), materialOverrides_(allocator), substitutedReported_(allocator) {
 }
 
@@ -101,8 +115,9 @@ void ParticleDrawTable::Clear() noexcept {
     particles_ = RenderParticleFrame{};
     draws_.Clear();
     words_.Clear();
-    viewIndices_.Clear();
+    lists_.Clear();
     materialOverrides_.Clear();
+    meshes_ = nullptr;
     viewSerial_ = 0;
     floatStart_ = 0;
     floatCount_ = 0;
@@ -130,10 +145,12 @@ const char* ParticleDrawTable::BatchViolation(const RenderParticleBatch& batch,
         return "the simulation delta time is not a finite value of zero or more";
     }
 
-    const bool ribbon = batch.shape == RenderParticleShape::Ribbon;
-    if (const char* reason =
-            ribbon ? RibbonViolation(batch) : SpriteSettingsViolation(batch.sprite);
-        reason != nullptr) {
+    const char* const reason =
+        batch.shape == RenderParticleShape::Ribbon ? RibbonViolation(batch)
+        : batch.shape == RenderParticleShape::Mesh
+            ? MeshViolation(batch, *meshes_, materials, particles_.materialOverrides.Size())
+            : SpriteSettingsViolation(batch.sprite);
+    if (reason != nullptr) {
         return reason;
     }
 
@@ -145,6 +162,13 @@ const char* ParticleDrawTable::BatchViolation(const RenderParticleBatch& batch,
         !RangeFits(batch.firstInt, batch.intStride, batch.cull.visibilityTagAttribute, 1,
                    batch.count, particles_.intValues.Size())) {
         return "the visibility tag is outside the particle integer values";
+    }
+
+    if (batch.shape == RenderParticleShape::Mesh &&
+        batch.mesh->meshIndexAttribute != RenderParticleNoAttribute &&
+        !RangeFits(batch.firstInt, batch.intStride, batch.mesh->meshIndexAttribute, 1, batch.count,
+                   particles_.intValues.Size())) {
+        return "the mesh index is outside the particle integer values";
     }
 
     if (static_cast<uint64>(batch.firstOverride) + batch.overrideCount >
@@ -159,6 +183,10 @@ bool ParticleDrawTable::AttributesFit(const RenderParticleBatch& batch, usize fl
                                       usize halfCount) noexcept {
     if (batch.shape == RenderParticleShape::Ribbon) {
         return RibbonAttributesFit(batch, floatCount, halfCount);
+    }
+
+    if (batch.shape == RenderParticleShape::Mesh) {
+        return MeshAttributesFit(batch, floatCount, halfCount);
     }
 
     for (uint32 index = 0; index < RenderSpriteAttributeCount; ++index) {
@@ -227,10 +255,10 @@ RenderMaterialId ParticleDrawTable::ChooseMaterial(usize batch, RenderMaterialId
 }
 
 // 묶음의 pass 항목이다(5.1절). 입자 정점은 카메라를 보고 돌아 위치 전용 셰이더로 그릴 수 없으므로
-// 늘 머티리얼 pass다. items는 묶음마다 ParticleItemsPerBatch칸이 확보되어 있다.
+// 늘 머티리얼 pass다. items는 그리기마다 ParticleItemsPerDraw칸이 확보되어 있다.
 void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& materials,
                                     const RenderScene& scene, Array<DrawItemKey>& items) noexcept {
-    ParticleDraw& particle = draws_[draw];
+    const ParticleDraw& particle = draws_[draw];
     const RenderMaterial& material = *materials.Find(particle.material);
     const material::MaterialShaderTraitsFixed& traits = material.traits;
     const bool drawBackFaces =
@@ -250,7 +278,7 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
 
     add(MeshPass::Wireframe);
     if (TranslucentPassNeeded(traits)) {
-        particle.translucent = true;
+        lists_[particle.list].translucent = true;
         add(MeshPass::Translucent);
         if (DistortionPassNeeded(traits)) {
             add(MeshPass::Distortion);
@@ -288,8 +316,15 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
     }
 }
 
-void ParticleDrawTable::WriteRecord(const RenderParticleBatch& batch, uint32 recordElement,
-                                    uint32 tableStart) noexcept {
+void ParticleDrawTable::WriteRecord(const RenderParticleBatch& batch, const RenderScene& scene,
+                                    uint32 recordElement, uint32 tableStart) noexcept {
+    if (batch.shape == RenderParticleShape::Mesh) {
+        WriteMeshRecord(batch, ValueStarts{floatStart_, halfStart_},
+                        scene.LocalToWorld(batch.object.slot.index),
+                        words_.Data() + static_cast<usize>(recordElement) * WordsPerElement);
+        return;
+    }
+
     if (batch.shape == RenderParticleShape::Ribbon) {
         WriteRibbon(batch, ValueStarts{floatStart_, halfStart_}, words_.Data(), recordElement,
                     tableStart);
@@ -367,10 +402,96 @@ void ParticleDrawTable::WriteSpriteRecord(const RenderParticleBatch& batch, uint
     }
 }
 
+Result<void> ParticleDrawTable::AddList(uint32 batch, uint32 meshLod) noexcept {
+    IndexList list;
+    list.batch = &particles_.batches[batch];
+    list.sceneRow = list.batch->object.slot.index;
+    list.meshLod = meshLod;
+    return lists_.TryPushBack(list);
+}
+
+Result<void> ParticleDrawTable::AddDraw(uint32 batch, ParticleDraw draw, RenderMaterialId own,
+                                        uint32 firstOverride, uint32 overrideCount,
+                                        RenderMaterialTable& materials) noexcept {
+    draw.material = ChooseMaterial(batch, own, materials);
+    if (draw.material.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (draw.material == own) {
+        auto set = materialOverrides_.Add(
+            own, particles_.materialOverrides.Slice(firstOverride, overrideCount), materials);
+        if (!set) {
+            return Result<void>::Failure(set.Error());
+        }
+
+        draw.materialSet = set.Value();
+    }
+
+    draw.batch = &particles_.batches[batch];
+    draw.sceneRow = draw.batch->object.slot.index;
+    draw.count = draw.batch->count;
+    draw.shape = draw.batch->shape;
+    draw.list = static_cast<uint32>(lists_.Size() - 1);
+    return draws_.TryPushBack(draw);
+}
+
+Result<void> ParticleDrawTable::AddMeshDraws(uint32 batch, uint32 recordElement,
+                                             RenderMaterialTable& materials) noexcept {
+    const RenderParticleBatch& source = particles_.batches[batch];
+    const RenderMeshParticleBatch& mesh = *source.mesh;
+    const bool perParticle = mesh.lodMode == RenderMeshParticleLodMode::PerParticle;
+    for (uint32 index = 0; index < mesh.lods.Size(); ++index) {
+        if (perParticle || index == 0) {
+            if (auto added = AddList(batch, perParticle ? index : AnyMeshLod); !added) {
+                return added;
+            }
+        }
+
+        for (const RenderMeshParticleSection& section : mesh.lods[index].sections) {
+            ParticleDraw draw;
+            draw.recordElement = recordElement;
+            draw.mesh = mesh.lods[index].mesh;
+            draw.meshSection = section.section;
+            draw.meshLod = index;
+            draw.castShadow = source.castShadow && section.castShadow;
+            if (auto added = AddDraw(batch, draw, section.material, section.firstOverride,
+                                     section.overrideCount, materials);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ParticleDrawTable::AddDraws(uint32 batch, uint32 recordElement,
+                                         RenderMaterialTable& materials) noexcept {
+    const RenderParticleBatch& source = particles_.batches[batch];
+    if (source.shape == RenderParticleShape::Mesh) {
+        return AddMeshDraws(batch, recordElement, materials);
+    }
+
+    if (auto added = AddList(batch, AnyMeshLod); !added) {
+        return added;
+    }
+
+    ParticleDraw draw;
+    draw.recordElement = recordElement;
+    draw.slicePairs = source.shape == RenderParticleShape::Ribbon
+                          ? static_cast<uint32>(source.ribbon->slicePairs.Size())
+                          : 0;
+    draw.vertexCount = source.sprite.cutoutVertexCount == 8 ? 8u : 4u;
+    draw.castShadow = source.castShadow;
+    return AddDraw(batch, draw, source.material, source.firstOverride, source.overrideCount,
+                   materials);
+}
+
 Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
                                       const ParticleDrawSettings& settings, uint32 maxElements,
-                                      RenderMaterialTable& materials, RenderScene& scene,
-                                      uint64 frame) noexcept {
+                                      const RenderMeshTable& meshes, RenderMaterialTable& materials,
+                                      RenderScene& scene, uint64 frame) noexcept {
     Clear();
     if (particles.batches.IsEmpty()) {
         return scene.SetParticleDraws({}, frame);
@@ -378,6 +499,7 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
 
     particles_ = particles;
     settings_ = settings;
+    meshes_ = &meshes;
     maxWords_ = static_cast<uint64>(maxElements) * WordsPerElement;
 
     // 검사를 통과한 묶음의 레코드와 표(cutout 정점·ribbon 표) 크기를 먼저 정한다.
@@ -451,40 +573,16 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
             continue;
         }
 
-        const RenderMaterialId material = ChooseMaterial(index, batch.material, materials);
-        if (material.IsNull()) {
+        const usize firstDraw = draws_.Size();
+        if (auto added = AddDraws(index, recordAt, materials); !added) {
+            return added;
+        }
+
+        if (draws_.Size() == firstDraw) {
             continue;
         }
 
-        ParticleDraw draw;
-        draw.sceneRow = batch.object.slot.index;
-        draw.material = material;
-        draw.recordElement = recordAt;
-        draw.count = batch.count;
-        draw.shape = batch.shape;
-        draw.slicePairs = batch.shape == RenderParticleShape::Ribbon
-                              ? static_cast<uint32>(batch.ribbon->slicePairs.Size())
-                              : 0;
-        draw.vertexCount = batch.sprite.cutoutVertexCount == 8 ? 8u : 4u;
-        draw.castShadow = batch.castShadow;
-        draw.batch = &batch;
-        if (material == batch.material) {
-            auto set = materialOverrides_.Add(
-                material,
-                particles.materialOverrides.Slice(batch.firstOverride, batch.overrideCount),
-                materials);
-            if (!set) {
-                return Result<void>::Failure(set.Error());
-            }
-
-            draw.materialSet = set.Value();
-        }
-
-        if (auto pushed = draws_.TryPushBack(draw); !pushed) {
-            return pushed;
-        }
-
-        WriteRecord(batch, recordAt, tableAt);
+        WriteRecord(batch, scene, recordAt, tableAt);
         recordAt += RecordElements(batch);
         tableAt += static_cast<uint32>(TableWords(batch));
     }
@@ -497,16 +595,12 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
         return reserved;
     }
 
-    if (auto reserved = items.TryReserve(draws_.Size() * ParticleItemsPerBatch); !reserved) {
+    if (auto reserved = items.TryReserve(draws_.Size() * ParticleItemsPerDraw); !reserved) {
         return reserved;
     }
 
     if (auto reserved = rows.TryReserve(draws_.Size()); !reserved) {
         return reserved;
-    }
-
-    if (auto resized = viewIndices_.TryResize(draws_.Size()); !resized) {
-        return resized;
     }
 
     for (uint32 draw = 0; draw < draws_.Size(); ++draw) {
@@ -563,7 +657,8 @@ void ParticleDrawTable::SetGpuRows(const GpuScene& gpuScene) noexcept {
 void ParticleDrawTable::BeginView(const ParticleSortView& view) noexcept {
     // 같은 view면 만든 색인을 다시 쓴다(그림자 view 여럿이 한 카메라로 거리를 잰다).
     if (viewSerial_ != 0 && view_.sort == view.sort && view_.origin == view.origin &&
-        view_.forward == view.forward && view_.lodDistanceFactor == view.lodDistanceFactor) {
+        view_.forward == view.forward && view_.lodDistanceFactor == view.lodDistanceFactor &&
+        view_.viewToClip == view.viewToClip) {
         return;
     }
 
@@ -589,42 +684,83 @@ float ParticleDrawTable::ReadComponent(const RenderParticleBatch& batch, uint32 
                              static_cast<usize>(element) * batch.floatStride + particle];
 }
 
-bool ParticleDrawTable::IsVisible(const RenderParticleBatch& batch, uint32 particle,
-                                  const Vec3d& toParticle) const noexcept {
-    const RenderParticleCull& cull = batch.cull;
-    if (cull.visibilityTagAttribute != RenderParticleNoAttribute) {
-        const int32 tag =
-            particles_.intValues[static_cast<usize>(batch.firstInt) +
-                                 static_cast<usize>(cull.visibilityTagAttribute) * batch.intStride +
-                                 particle];
-        if (tag != cull.visibilityTag) {
-            return false;
-        }
+Vec4 ParticleDrawTable::ReadValue(const RenderParticleBatch& batch, uint32 offset,
+                                  uint32 components, uint32 particle,
+                                  const Vec4& fallback) const noexcept {
+    Vec4 value = fallback;
+    float* const fields[] = {&value.x, &value.y, &value.z, &value.w};
+    for (uint32 component = 0; component < components; ++component) {
+        *fields[component] = ReadComponent(batch, offset, component, particle, *fields[component]);
     }
 
-    if (!cull.distanceCulling) {
-        return true;
+    return value;
+}
+
+bool ParticleDrawTable::HasTag(const RenderParticleBatch& batch, uint32 offset, int32 value,
+                               uint32 particle) const noexcept {
+    return offset == RenderParticleNoAttribute ||
+           particles_.intValues[static_cast<usize>(batch.firstInt) +
+                                static_cast<usize>(offset) * batch.intStride + particle] == value;
+}
+
+uint32 ParticleDrawTable::ObjectMeshLod(const RenderMeshParticleBatch& mesh, uint32 sceneRow,
+                                        const RenderScene& scene) const noexcept {
+    if (mesh.lodMode == RenderMeshParticleLodMode::Fixed) {
+        return 0;
     }
 
-    const double distanceSquared = Dot(toParticle, toParticle);
-    return distanceSquared >= math::Square(static_cast<double>(cull.minDistance)) &&
-           distanceSquared <= math::Square(static_cast<double>(cull.maxDistance));
+    ParticleMeshSphere sphere;
+    if (mesh.lodMode == RenderMeshParticleLodMode::ObjectBounds) {
+        const BoxSphereBounds<double>& bounds = scene.WorldBounds(sceneRow);
+        sphere = ParticleMeshSphere{bounds.origin, bounds.sphereRadius};
+    } else {
+        sphere = ParticleMeshObjectSphere(mesh.settings, meshes_->Find(mesh.lods[0].mesh)->bounds,
+                                          scene.LocalToWorld(sceneRow));
+    }
+
+    return SelectParticleMeshLod(
+        mesh.lods, view_.lodDistanceFactor * static_cast<double>(mesh.lodDistanceFactor),
+        ComputeBoundsScreenRadiusSquared(sphere.center, sphere.radius, view_.origin,
+                                         view_.viewToClip));
+}
+
+ParticleMeshSphere ParticleDrawTable::MeshSphere(const RenderParticleBatch& batch, uint32 particle,
+                                                 const Mat4d& localToWorld, const Vec3d& position,
+                                                 const Vec3d& worldOffset) const noexcept {
+    const RenderMeshParticleBatch& mesh = *batch.mesh;
+    const auto read = [&](RenderMeshParticleAttribute attribute, uint32 components) noexcept {
+        const uint32 index = static_cast<uint32>(attribute);
+        return ReadValue(batch, mesh.attributes.offsets[index], components, particle,
+                         mesh.attributes.defaults[index]);
+    };
+    const Vec4 rotation = read(RenderMeshParticleAttribute::Rotation, 4);
+    const Vec4 scale = read(RenderMeshParticleAttribute::Scale, 3);
+    return ParticleMeshParticleSphere(mesh.settings, meshes_->Find(mesh.lods[0].mesh)->bounds,
+                                      localToWorld, position,
+                                      Quat(rotation.x, rotation.y, rotation.z, rotation.w),
+                                      Vec3(scale.x, scale.y, scale.z), worldOffset);
 }
 
 Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
                                                       const RenderScene& scene) noexcept {
-    ViewIndices& cached = viewIndices_[draw];
-    if (cached.view == viewSerial_ && viewSerial_ != 0) {
-        return Result<ParticleIndexRange>::Success(cached.range);
+    const ParticleDraw& particle = draws_[draw];
+    IndexList& list = lists_[particle.list];
+    // 묶음이 LOD 하나를 쓰면 고르지 않은 LOD는 그리지 않는다.
+    if (particle.shape == RenderParticleShape::Mesh && list.meshLod == AnyMeshLod &&
+        ObjectMeshLod(*list.batch->mesh, list.sceneRow, scene) != particle.meshLod) {
+        return Result<ParticleIndexRange>::Success(ParticleIndexRange{});
     }
 
-    const ParticleDraw& particle = draws_[draw];
+    if (list.view == viewSerial_ && viewSerial_ != 0) {
+        return Result<ParticleIndexRange>::Success(list.range);
+    }
+
     Result<ParticleIndexRange> range = particle.shape == RenderParticleShape::Ribbon
-                                           ? RibbonSegments(particle, scene)
-                                           : SpriteIndices(particle, scene);
+                                           ? RibbonSegments(list, scene)
+                                           : ParticleIndices(list, scene);
     if (range) {
-        cached.view = viewSerial_;
-        cached.range = range.Value();
+        list.view = viewSerial_;
+        list.range = range.Value();
     }
 
     return range;
@@ -646,16 +782,16 @@ bool ParticleDrawTable::HasListRoom(uint64 count) noexcept {
     return false;
 }
 
-Result<ParticleIndexRange> ParticleDrawTable::RibbonSegments(const ParticleDraw& particle,
+Result<ParticleIndexRange> ParticleDrawTable::RibbonSegments(const IndexList& list,
                                                              const RenderScene& scene) noexcept {
-    const RenderRibbonBatch& ribbon = *particle.batch->ribbon;
+    const RenderRibbonBatch& ribbon = *list.batch->ribbon;
     const uint32 segments = RibbonSegmentCount(ribbon);
     ParticleIndexRange range;
     if (segments == 0) {
         return Result<ParticleIndexRange>::Success(range);
     }
 
-    const BoxSphereBounds<double>& bounds = scene.WorldBounds(particle.sceneRow);
+    const BoxSphereBounds<double>& bounds = scene.WorldBounds(list.sceneRow);
     const uint32 subSegments = RibbonTessellationFactor(
         ribbon.tessellation, settings_,
         DistanceToBounds(bounds.origin, bounds.boxExtent, view_.origin), view_.lodDistanceFactor);
@@ -671,51 +807,95 @@ Result<ParticleIndexRange> ParticleDrawTable::RibbonSegments(const ParticleDraw&
 
     range.count = static_cast<uint32>(instances);
     // 리본마다의 순서는 투명일 때만 본다(UE와 같다).
-    WriteRibbonSegments(ribbon, subSegments, view_.sort && particle.translucent, view_.origin,
+    WriteRibbonSegments(ribbon, subSegments, view_.sort && list.translucent, view_.origin,
                         words_.Data() + range.start);
     return Result<ParticleIndexRange>::Success(range);
 }
 
-Result<ParticleIndexRange> ParticleDrawTable::SpriteIndices(const ParticleDraw& particle,
-                                                            const RenderScene& scene) noexcept {
-    const RenderParticleBatch& batch = *particle.batch;
-    const uint32 position =
-        batch.attributes.offsets[static_cast<uint32>(RenderSpriteAttribute::Position)];
+Result<ParticleIndexRange> ParticleDrawTable::ParticleIndices(const IndexList& list,
+                                                              const RenderScene& scene) noexcept {
+    const RenderParticleBatch& batch = *list.batch;
+    const RenderMeshParticleBatch* const mesh =
+        batch.shape == RenderParticleShape::Mesh ? batch.mesh : nullptr;
+    ParticlePositions positions;
+    if (mesh != nullptr) {
+        const uint32 position = static_cast<uint32>(RenderMeshParticleAttribute::Position);
+        positions = ParticlePositions{mesh->attributes.offsets[position],
+                                      mesh->attributes.defaults[position],
+                                      mesh->settings.localSpace, mesh->settings.worldOrigin};
+    } else {
+        const uint32 position = static_cast<uint32>(RenderSpriteAttribute::Position);
+        positions = ParticlePositions{batch.attributes.offsets[position],
+                                      batch.attributes.defaults[position], batch.sprite.localSpace,
+                                      batch.sprite.worldOrigin};
+    }
+
     const RenderParticleSortMode mode = batch.sort.mode;
     const bool customSort = mode == RenderParticleSortMode::CustomAscending ||
                             mode == RenderParticleSortMode::CustomDescending;
     // 읽을 속성이 없으면 정렬하지 않는다(UE — SortAttributeOffset이 INDEX_NONE).
     const bool sorted =
         view_.sort && mode != RenderParticleSortMode::None &&
-        (particle.translucent || !batch.sort.onlyWhenTranslucent) &&
-        (customSort ? batch.sort.customAttribute : position) != RenderParticleNoAttribute;
-    const bool culled = batch.cull.visibilityTagAttribute != RenderParticleNoAttribute ||
-                        batch.cull.distanceCulling;
-    ParticleIndexRange range{ParticleIdentityIndices, particle.count};
+        (list.translucent || !batch.sort.onlyWhenTranslucent) &&
+        (customSort ? batch.sort.customAttribute : positions.offset) != RenderParticleNoAttribute;
+    const RenderParticleCull& cull = batch.cull;
+    // 입자마다 고른 LOD가 이 목록의 LOD인 입자만 넣는다.
+    const bool perParticleLod = mesh != nullptr && list.meshLod != AnyMeshLod;
+    const uint32 meshIndexAttribute =
+        mesh != nullptr ? mesh->meshIndexAttribute : RenderParticleNoAttribute;
+    const bool culled = cull.visibilityTagAttribute != RenderParticleNoAttribute ||
+                        cull.distanceCulling || perParticleLod ||
+                        meshIndexAttribute != RenderParticleNoAttribute;
+    ParticleIndexRange range{ParticleIdentityIndices, batch.count};
     if (!sorted && !culled) {
         return Result<ParticleIndexRange>::Success(range);
     }
 
-    if (auto resized = entries_.TryResize(particle.count); !resized) {
+    if (auto resized = entries_.TryResize(batch.count); !resized) {
         return Result<ParticleIndexRange>::Failure(resized.Error());
     }
 
     // 입자 위치를 카메라 기준 world 벡터로 바꿔 잰다(UE는 view를 local 공간으로 옮긴다 — 균일
     // scale에서 순서가 같다).
-    const Mat4d& localToWorld = scene.LocalToWorld(particle.sceneRow);
-    const Vec4& fallback =
-        batch.attributes.defaults[static_cast<uint32>(RenderSpriteAttribute::Position)];
+    const Mat4d& localToWorld = scene.LocalToWorld(list.sceneRow);
+    const Vec3d meshOffset =
+        mesh != nullptr ? ParticleMeshWorldOffset(mesh->settings, localToWorld) : Vec3d();
+    const double minDistanceSquared = math::Square(static_cast<double>(cull.minDistance));
+    const double maxDistanceSquared = math::Square(static_cast<double>(cull.maxDistance));
     uint32 kept = 0;
-    for (uint32 index = 0; index < particle.count; ++index) {
-        const Vec3d local(
-            static_cast<double>(ReadComponent(batch, position, 0, index, fallback.x)),
-            static_cast<double>(ReadComponent(batch, position, 1, index, fallback.y)),
-            static_cast<double>(ReadComponent(batch, position, 2, index, fallback.z)));
-        const Vec3d world = batch.sprite.localSpace ? localToWorld.TransformPoint(local)
-                                                    : batch.sprite.worldOrigin + local;
-        const Vec3d toParticle = world - view_.origin;
-        if (culled && !IsVisible(batch, index, toParticle)) {
+    for (uint32 index = 0; index < batch.count; ++index) {
+        if (!HasTag(batch, cull.visibilityTagAttribute, cull.visibilityTag, index) ||
+            (mesh != nullptr && !HasTag(batch, meshIndexAttribute, mesh->meshIndex, index))) {
             continue;
+        }
+
+        const Vec4 read = ReadValue(batch, positions.offset, 3, index, positions.fallback);
+        const Vec3d local(static_cast<double>(read.x), static_cast<double>(read.y),
+                          static_cast<double>(read.z));
+        const Vec3d world = positions.localSpace ? localToWorld.TransformPoint(local)
+                                                 : positions.worldOrigin + local;
+        const Vec3d toParticle = world - view_.origin;
+        // mesh는 입자 위치가 아니라 메시 구의 중심에서 잰다(UE CullParticle).
+        Vec3d toCenter = toParticle;
+        if (mesh != nullptr && (cull.distanceCulling || perParticleLod)) {
+            const ParticleMeshSphere sphere =
+                MeshSphere(batch, index, localToWorld, local, meshOffset);
+            toCenter = sphere.center - view_.origin;
+            if (perParticleLod &&
+                SelectParticleMeshLod(
+                    mesh->lods,
+                    view_.lodDistanceFactor * static_cast<double>(mesh->lodDistanceFactor),
+                    ComputeBoundsScreenRadiusSquared(sphere.center, sphere.radius, view_.origin,
+                                                     view_.viewToClip)) != list.meshLod) {
+                continue;
+            }
+        }
+
+        if (cull.distanceCulling) {
+            const double distanceSquared = Dot(toCenter, toCenter);
+            if (!(distanceSquared >= minDistanceSquared && distanceSquared <= maxDistanceSquared)) {
+                continue;
+            }
         }
 
         uint32 key = 0;
@@ -775,6 +955,11 @@ Result<void> ParticleDrawTable::EndFrame() noexcept {
         draw.batch = nullptr;
     }
 
+    for (IndexList& list : lists_) {
+        list.batch = nullptr;
+    }
+
+    meshes_ = nullptr;
     const usize padded = (words_.Size() + WordsPerElement - 1) / WordsPerElement * WordsPerElement;
     return words_.TryResize(padded);
 }

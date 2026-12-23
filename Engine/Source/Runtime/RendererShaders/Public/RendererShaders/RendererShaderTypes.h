@@ -1169,6 +1169,9 @@ ROCKS_SHADER_TYPE_NAME(PlumeSpriteVertexInputName, "PlumeSprite");
 // 입자 ribbon 정점 입력 타입이다(53.13b절 FU13b — 사용 대상 "PlumeRibbon", UE
 // FNiagaraRibbonVertexFactory). pass 규칙은 PlumeSprite와 같다.
 ROCKS_SHADER_TYPE_NAME(PlumeRibbonVertexInputName, "PlumeRibbon");
+// 입자 mesh 정점 입력 타입이다(53.13c절 FU13c — 사용 대상 "PlumeMesh", UE
+// FNiagaraMeshVertexFactory). pass 규칙은 PlumeSprite와 같다.
+ROCKS_SHADER_TYPE_NAME(PlumeMeshVertexInputName, "PlumeMesh");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.

@@ -357,7 +357,7 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
     VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
 #endif
     varyings.tangentToWorld0.w =
-        SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition);
+        SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition.xyz);
 #if TRANSLUCENCY_VOLUME_LIGHTING && VERTEX_INPUT_TRANSLUCENCY_VARYINGS
     TranslucentVolumeVertexLighting(varyings);
 #elif VERTEX_INPUT_TRANSLUCENCY_VARYINGS == 3

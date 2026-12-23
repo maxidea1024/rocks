@@ -428,8 +428,10 @@ private:
         const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
         const uint64 sprite = shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName);
         const uint64 ribbon = shader::ShaderTypeNameHash(material::PlumeRibbonVertexInputName);
+        const uint64 mesh = shader::ShaderTypeNameHash(material::PlumeMeshVertexInputName);
         for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == skinned || id == morph || id == cloth || id == sprite || id == ribbon) {
+            if (id == skinned || id == morph || id == cloth || id == sprite || id == ribbon ||
+                id == mesh) {
                 return AddVertexInput(
                     shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
             }

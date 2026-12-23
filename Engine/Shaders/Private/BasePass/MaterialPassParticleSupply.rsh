@@ -4,7 +4,7 @@
 // (입자마다 하나인 값은 보간자로 넘기지 않는다 — 차이 FUD30).
 //
 // 값 함수(MaterialPassParticle*Value·Center·Velocity …)는 모양별 공급 파일이 정의하고, 이 파일은 그것으로 문맥
-// 매크로를 만든다. 정점 입력이 MATERIAL_SUPPLY_PARTICLE_SPRITE·_RIBBON 가운데 하나를 정의한다.
+// 매크로를 만든다. 정점 입력이 MATERIAL_SUPPLY_PARTICLE_SPRITE·_RIBBON·_MESH 가운데 하나를 정의한다.
 #pragma once
 
 #ifndef MATERIAL_SUPPLY_PARTICLE_SPRITE
@@ -13,16 +13,19 @@
 #ifndef MATERIAL_SUPPLY_PARTICLE_RIBBON
 #define MATERIAL_SUPPLY_PARTICLE_RIBBON 0
 #endif
-#if MATERIAL_SUPPLY_PARTICLE_SPRITE + MATERIAL_SUPPLY_PARTICLE_RIBBON != 1
+#if MATERIAL_SUPPLY_PARTICLE_SPRITE + MATERIAL_SUPPLY_PARTICLE_RIBBON + MATERIAL_SUPPLY_PARTICLE_MESH != 1
 #error "the particle supply needs exactly one particle shape"
 #endif
 
 #if MATERIAL_SUPPLY_PARTICLE_SPRITE
 #include "/Engine/Private/BasePass/MaterialPassSpriteSupply.rsh"
-#else
+#elif MATERIAL_SUPPLY_PARTICLE_RIBBON
 #include "/Engine/Private/BasePass/MaterialPassRibbonSupply.rsh"
+#else
+#include "/Engine/Private/BasePass/MaterialPassMeshSupply.rsh"
 #endif
 
+// sprite·ribbon의 입자 변환이다.
 static const float4x4 MaterialPassParticleIdentity = {1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
                                                       0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
 
@@ -39,9 +42,30 @@ static const float4x4 MaterialPassParticleIdentity = {1.0, 0.0, 0.0, 0.0, 0.0, 1
     (inputs).particleSubUvCoords0 = (subUvs).xy;                                                             \
     (inputs).particleSubUvCoords1 = (subUvs).zw;                                                             \
     (inputs).particleSubUvLerp = MaterialPassParticleSubUvLerpValue();                                       \
-    (inputs).particleToWorld = MaterialPassParticleIdentity;                                                 \
-    (inputs).worldToParticle = MaterialPassParticleIdentity
+    (inputs).particleToWorld = MaterialPassGetParticleToWorld(inputs);                                       \
+    (inputs).worldToParticle = MaterialPassGetWorldToParticle(inputs)
 
+#if MATERIAL_SUPPLY_PARTICLE_MESH
+// mesh 입자의 입자 공간은 메시 local 공간이다(Instance 공간과 같다 — 53.13c절 5.2).
+#define MaterialPassGetParticleToWorld(c) MaterialPassInstanceToWorld(c)
+#define MaterialPassGetWorldToParticle(c) MaterialPassWorldToInstance(c)
+#define MaterialPassTransformTranslatedWorldPositionToParticle(c, a0)                                        \
+    MaterialPassTransformTranslatedWorldPositionToInstance(c, a0)
+#define MaterialPassPreviousTransformTranslatedWorldPositionToParticle(c, a0)                                \
+    MaterialPassPreviousTransformTranslatedWorldPositionToInstance(c, a0)
+#define MaterialPassTransformTranslatedWorldVectorToParticle(c, a0)                                          \
+    MaterialPassTransformTranslatedWorldVectorToInstance(c, a0)
+#define MaterialPassTransformWorldPositionToParticle(c, a0) MaterialPassTransformWorldPositionToInstance(c, a0)
+#define MaterialPassTransformWorldVectorToParticle(c, a0) MaterialPassTransformWorldVectorToInstance(c, a0)
+#define MaterialPassTransformParticlePositionToWorld(c, a0) MaterialPassTransformInstancePositionToWorld(c, a0)
+#define MaterialPassTransformParticleVectorToWorld(c, a0) MaterialPassTransformInstanceVectorToWorld(c, a0)
+#define MaterialPassTransformParticlePositionToTranslatedWorld(c, a0)                                        \
+    MaterialPassTransformInstancePositionToTranslatedWorld(c, a0)
+#define MaterialPassPreviousTransformParticlePositionToTranslatedWorld(c, a0)                                \
+    MaterialPassPreviousTransformInstancePositionToTranslatedWorld(c, a0)
+#define MaterialPassTransformParticleVectorToTranslatedWorld(c, a0)                                          \
+    MaterialPassTransformInstanceVectorToTranslatedWorld(c, a0)
+#else
 // sprite·ribbon의 입자 변환은 항등이다(UE 정점 팩토리가 ParticleToWorld를 채우지 않는다). 입자 공간은 월드 공간이다.
 #define MaterialPassGetParticleToWorld(c) MaterialPassParticleIdentity
 #define MaterialPassGetWorldToParticle(c) MaterialPassParticleIdentity
@@ -67,6 +91,7 @@ float3 MaterialPassPreviousTranslatedToWorldFloat(float3 position) {
 #define MaterialPassPreviousTransformParticlePositionToTranslatedWorld(c, a0)                                \
     (((a0) - prevCameraPositionHigh) - prevCameraPositionLow)
 #define MaterialPassTransformParticleVectorToTranslatedWorld(c, a0) (a0)
+#endif
 
 #define MaterialPassParticlePositionAbsolute(c)                                                              \
     MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + MaterialPassParticleCenter())

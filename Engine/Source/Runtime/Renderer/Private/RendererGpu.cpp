@@ -270,11 +270,19 @@ constexpr uint32 RibbonTexCoordCount = 2;
 
 // 모양의 정점 입력 타입이다(이름은 머티리얼 사용 대상 이름과 같다).
 const shader::ShaderTypeName& ParticleVertexInputOf(RenderParticleShape shape) noexcept {
-    return shape == RenderParticleShape::Ribbon ? PlumeRibbonVertexInputName
-                                                : PlumeSpriteVertexInputName;
+    switch (shape) {
+    case RenderParticleShape::Ribbon:
+        return PlumeRibbonVertexInputName;
+    case RenderParticleShape::Mesh:
+        return PlumeMeshVertexInputName;
+    case RenderParticleShape::Sprite:
+        break;
+    }
+
+    return PlumeSpriteVertexInputName;
 }
 
-// 그리기의 index 구간이다.
+// 메시가 없는 입자 그리기(sprite·ribbon)의 index 구간이다.
 RenderMeshSection ParticleSection(const ParticleDraw& particle) noexcept {
     if (particle.shape == RenderParticleShape::Ribbon) {
         return RenderMeshSection{0, particle.slicePairs * RibbonIndicesPerPair};
@@ -7139,13 +7147,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
-            // 입자 묶음(53.13절 FU13)은 메시가 없다: 정점은 셰이더가 만들고 index 버퍼만 묶는다.
+            // 입자 묶음(53.13절 FU13)이다. sprite·ribbon은 메시가 없다: 정점은 셰이더가 만들고
+            // index 버퍼만 묶는다. mesh 입자는 고른 LOD 메시의 섹션을 그린다(53.13c절 FU13c).
             const ParticleDraw* const particle =
                 batch.particleDraw == NoParticleDraw
                     ? nullptr
                     : &renderer_->Particles().Draws()[batch.particleDraw];
-            const RenderMesh* mesh = particle != nullptr ? nullptr : meshes.Find(batch.mesh);
-            const bool hasGeometry = mesh != nullptr || particle != nullptr;
+            const bool meshDraw =
+                particle == nullptr || particle->shape == RenderParticleShape::Mesh;
+            const RenderMeshId meshId = particle == nullptr ? batch.mesh : particle->mesh;
+            const uint32 meshSection = particle == nullptr ? batch.section : particle->meshSection;
+            const RenderMesh* mesh = meshDraw ? meshes.Find(meshId) : nullptr;
+            const bool hasGeometry = !meshDraw || mesh != nullptr;
             MaterialGpu* material = PrepareMaterial(device, batch.material);
             // skinned 그리기(38.5a절 RS12a)는 머티리얼의 SkinnedMesh pass로 그린다. 없으면 엔진
             // 기본 머티리얼(Warning 한 번 — 23.6절 대체와 같은 규칙)이고 그것도 없으면 그리지
@@ -7332,16 +7345,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                            : passes->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
-                particle != nullptr
-                    ? MaterialLayoutResult::Ready
-                    : BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
+                meshDraw ? BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout)
+                         : MaterialLayoutResult::Ready;
             if (laid != MaterialLayoutResult::Ready) {
-                MeshState* state = MeshStateOf(batch.mesh);
+                MeshState* state = MeshStateOf(meshId);
                 if (state == nullptr || !state->materialLayoutReported) {
                     Log::Warning(LogRenderer,
                                  "Render mesh {Index}:{Generation} is not drawn by material "
                                  "passes: {Reason}",
-                                 batch.mesh.slot.index, batch.mesh.slot.generation,
+                                 meshId.slot.index, meshId.slot.generation,
                                  MaterialLayoutResultName(laid));
                     if (state != nullptr) {
                         state->materialLayoutReported = true;
@@ -7379,7 +7391,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             RenderHandle indexHandle;
-            if (particle != nullptr) {
+            if (!meshDraw) {
                 auto indices = ParticleIndexBuffer(device, handles, particle->shape);
                 if (!indices) {
                     if (!particleIndicesFailureReported_) {
@@ -7413,8 +7425,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 state = !indexState ? RenderResourceState::Failed : indexState.Value();
             }
 
-            if (particle == nullptr) {
-                ReportMeshState(batch.mesh, state);
+            if (meshDraw) {
+                ReportMeshState(meshId, state);
             }
 
             // 덮어쓴 텍스처가 준비될 때까지 그 묶음을 그리지 않는다(머티리얼 자신의 텍스처와 같다).
@@ -7725,7 +7737,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                "(mesh {Mesh}, {Step}: {Error}{Link}; device: {Device}); its draws "
                                "are skipped",
                                batch.material.slot.index, batch.material.slot.generation,
-                               batch.mesh.slot.index, failedStep, ErrorCodeName(failedError),
+                               meshId.slot.index, failedStep, ErrorCodeName(failedError),
                                cache.LastLinkFailure(), deviceReason);
                     material->recordFailureReported = true;
                 }
@@ -7750,7 +7762,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.sparseVolumes = sparseBindings.Value().Data();
             bound.sparseVolumeCount = sparseVolumeBindings;
             sections.Value()[0] =
-                particle == nullptr ? mesh->sections[batch.section] : ParticleSection(*particle);
+                meshDraw ? mesh->sections[meshSection] : ParticleSection(*particle);
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();
             draw.streamCount = layout.streamCount;
@@ -7760,18 +7772,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.material = drawMaterial.Value();
-            if (particle != nullptr) {
+            if (meshDraw) {
+                draw.indexOffset = mesh->indices.offset;
+                draw.indexFormat = mesh->indices.format;
+                draw.texCoordCount = mesh->texCoordCount;
+            } else {
                 draw.indexFormat = graphics::IndexFormat::UInt16;
                 draw.texCoordCount = particle->shape == RenderParticleShape::Ribbon
                                          ? RibbonTexCoordCount
                                          : SpriteTexCoordCount;
+            }
+
+            if (particle != nullptr) {
                 draw.direct = true;
                 draw.particleIdentity = batch.offset == ParticleIdentityIndices;
                 draw.instanceOffset = draw.particleIdentity ? 0u : batch.offset;
-            } else {
-                draw.indexOffset = mesh->indices.offset;
-                draw.indexFormat = mesh->indices.format;
-                draw.texCoordCount = mesh->texCoordCount;
             }
 
             draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals

@@ -304,8 +304,8 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     inputs.translatedWorldPositionNoShaderOffsets = translatedNoOffsets;
     inputs.worldPositionNoShaderOffsets =
         MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translatedNoOffsets);
-    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(translated);
-    inputs.localPositionNoShaderOffsets = MaterialPassTranslatedWorldPositionToLocal(translatedNoOffsets);
+    inputs.localPosition = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translated);
+    inputs.localPositionNoShaderOffsets = MaterialPassTranslatedWorldPositionToLocal(MaterialPassInstance, translatedNoOffsets);
     inputs.primitivePosition = inputs.localPosition;
     inputs.primitivePositionNoShaderOffsets = inputs.localPositionNoShaderOffsets;
 #if MATERIAL_NUM_INTERPOLANT_VECTORS > 0

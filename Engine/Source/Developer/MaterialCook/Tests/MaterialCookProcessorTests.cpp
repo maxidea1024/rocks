@@ -371,8 +371,9 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
 
     // 입자 입력도 같다(개정 167 — Renderer 53.13절 FU13).
     const StringView particleInputs[] = {material::PlumeSpriteVertexInputName,
-                                         material::PlumeRibbonVertexInputName};
-    for (usize index = 0; index < 2; ++index) {
+                                         material::PlumeRibbonVertexInputName,
+                                         material::PlumeMeshVertexInputName};
+    for (usize index = 0; index < 3; ++index) {
         const StringView particleName = particleInputs[index];
         const usize slot = 2 + index;
         REQUIRE(variants.Setup(
