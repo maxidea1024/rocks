@@ -352,7 +352,7 @@ UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는�
 | --- | --- | --- |
 | 고치는 것 | 고른 edit layer의 구멍 layer weight | `TerrainSelection`의 영역 |
 | 식 | 붓 값(영역 mask를 곱한 뒤) > 0이면 255 | `값 + 붓 값 · 세기`, 1까지(펜 압력은 TNR12까지 1) |
-| Shift | 0(메움) | 빼고 0까지 |
+| Shift | 0(메움) | 빼고 0까지. 1/512보다 작게 남으면 0이다 |
 | 세기 | 쓰지 않음 | `sculpt.strength` |
 | 영역을 mask로 | 쓴다. 다만 화면에 영역을 보이지 않는다 | 쓰지 않음(자기 값을 고친다) |
 | edit layer | 고칠 수 있어야 한다 | 보지 않는다. 잠긴 layer에서도, 주인이 없어도 된다 |
@@ -379,12 +379,12 @@ UE 식은 `LandscapeEdModeComponentTools.cpp:164–388`(CT), 칠할 수 있는�
 - 지형이 없거나 component 크기가 달라졌으면 아무것도 하지 않는다.
 - Transaction 제목은 도구가 "Terrain Editing: Mask", 단추가 "Clearing Region Selection"이다.
 
-**Delete와 영역.** component를 지우면 그 칸의 영역도 비운다(UE `LandscapeEdMode.cpp:3616–3624`). 칸 하나는 `TerrainSelection`의 타일 하나다. 고른 것을 지우는 때와 붓으로 지우는 때가 같다. 지우기 전에 `TerrainRegionStep`을 기록하므로 undo하면 component가 먼저 돌아오고 영역도 돌아온다. 남은 component의 영역은 그대로다.
+**Delete와 영역.** component를 지우면 그 칸의 영역도 비운다(UE `LandscapeEdMode.cpp:3616–3624`). 칸 하나는 `TerrainSelection`의 타일 하나다. 고른 것을 지우는 때와 붓으로 지우는 때가 같다. 지우기 전에 `TerrainRegionStep`을 기록하므로 undo하면 component가 먼저 돌아오고 영역도 돌아온다. 남은 component의 영역은 그대로다. 영역이 없는 칸은 기록하지 않는다.
 
 **구멍을 낼 수 없는 자리(TN7e2).** UE는 붓 아래 component 하나라도 구멍 머티리얼이 맞지 않으면 붓을 빨갛게 하고 칠하지 않는다(BR:157).
 
 - 맞는 머티리얼: component의 구멍 머티리얼, 없으면 proxy의 것, 없으면 지형 머티리얼(LOD마다의 덮어쓰기는 보지 않는다 — UE)이고, 그 그래프나 함수에 `Terrain.VisibilityMask` 노드가 있어야 한다(UE `IsLandscapeHoleMaterialValid`). null은 맞지 않는다. 노드가 연결되었는지는 보지 않는다(UE). 14.7.4절의 알림(`TerrainHoleMasking`)과는 다른 물음이다. 그쪽은 이미 칠한 구멍이 조합에서 뚫리는지를 본다.
-- 답은 `TerrainMaterial`의 `HasTerrainVisibilityMask(packages, 머티리얼)`이다. 칠 layer 이름을 모으는 함수(7.9.6절)와 같은 길로 그래프를 연다. 편집기의 `TerrainEditorHoleMasks`가 머티리얼마다 답을 기억하고, 패키지가 바뀌었다는 알림이 오면 모두 버린다(함수만 바뀌어도 답이 달라진다). 읽지 못한 머티리얼은 맞지 않는 것이고 Warning을 한 번 남긴다.
+- 답은 `TerrainMaterial`의 `HasTerrainVisibilityMask(packages, 머티리얼)`이다. 칠 layer 이름을 모으는 함수(7.9.6절)와 같은 길로 그래프를 연다. 편집기의 `TerrainEditorHoleMasks`가 머티리얼마다 답을 기억하고, 패키지가 바뀌었다는 알림이 오면 모두 버린다(함수만 바뀌어도 답이 달라진다). 읽지 못한 머티리얼은 맞지 않는 것이고 Warning을 한 번 남긴다. 패키지가 바뀌어도 다시 남기지 않고, 읽힌 뒤 또 읽지 못하면 다시 남긴다. 메모리 부족이나 바쁨처럼 지나가는 오류는 기억하지 않는다.
 - 표시: 붓이 덮는 component(`FindComponents`)에 맞지 않는 것이 있으면 `canPaint`가 거짓이다.
 - 누를 때 그 자리가 그러면 `TerrainEditBlock::NoHoleMaterial`이고 놓을 때 창으로 까닭을 보인다. UE는 아무 일도 하지 않는다. 누름이 조용히 듣지 않는 까닭을 알리는 규칙(7.9.4절)을 따른다.
 - 끄는 동안에는 맞지 않는 component를 덮은 적용만 건너뛴다. 맞는 자리로 돌아오면 이어진다. Shift(메움)도 같다(UE).

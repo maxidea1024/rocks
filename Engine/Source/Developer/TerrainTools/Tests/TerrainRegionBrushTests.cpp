@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <TerrainTools/Brush/TerrainBrushPosition.h>
@@ -97,6 +98,25 @@ TEST(Terrain_RegionBrushAddsAndErases) {
     REQUIRE(scene.Evaluate(values, center, true));
     CHECK(scene.change.IsEmpty());
     CHECK(scene.logs.ToolErrors() == 0);
+}
+
+// 칠한 만큼 지우면 float의 오차가 남지 않고 영역이 없어진다.
+TEST(Terrain_RegionBrushErasesResidue) {
+    constexpr int32 Strokes = 7;
+    RegionScene scene(2, 2);
+    REQUIRE(scene.ready);
+    TerrainSculptValues values = RegionValues(0.1f);
+    values.brushFalloff = 0.7f;
+    const Vec2d center(6.6, 5.3);
+    for (const bool isInverted : {false, true}) {
+        for (int32 step = 0; step < Strokes; ++step) {
+            REQUIRE(scene.Evaluate(values, center, isInverted));
+            REQUIRE(!scene.change.IsEmpty());
+            REQUIRE(scene.Write());
+        }
+
+        CHECK(scene.selection->HasAnyRegion() == !isInverted);
+    }
 }
 
 // 달라지는 정점만 덮는 사각형이고, 그 안에서 그대로인 정점은 지금 값을 갖는다.

@@ -90,18 +90,33 @@ Result<void> TerrainRegionStep::ClearTiles(TerrainToolTarget& target,
         return Result<void>::Success();
     }
 
-    auto record = Record(target.History(), target.GetWorld(), target.TerrainGuid());
-    if (!record) {
-        return Result<void>::Failure(record.Error());
-    }
-
+    SharedPtr<TerrainRegionRecord> record;
+    Array<float> tile(TerrainAllocator());
     for (const IntVec2& key : keys) {
-        if (auto captured = record.Value()->CaptureTile(*selection, key); !captured) {
+        if (auto copied = selection->CopyTile(key, tile); !copied) {
+            return copied;
+        }
+
+        // 비울 것이 없는 칸은 기록하지 않는다.
+        if (tile.IsEmpty()) {
+            continue;
+        }
+
+        if (!record) {
+            auto recorded = Record(target.History(), target.GetWorld(), target.TerrainGuid());
+            if (!recorded) {
+                return Result<void>::Failure(recorded.Error());
+            }
+
+            record = Move(recorded.Value());
+        }
+
+        if (auto captured = record->CaptureTile(*selection, key); !captured) {
             return captured;
         }
 
-        Array<float> empty(TerrainAllocator());
-        if (auto cleared = selection->SwapTile(key, empty); !cleared) {
+        tile.Clear();
+        if (auto cleared = selection->SwapTile(key, tile); !cleared) {
             return cleared;
         }
     }

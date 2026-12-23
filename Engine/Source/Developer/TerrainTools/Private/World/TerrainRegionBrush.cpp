@@ -17,6 +17,19 @@
 
 namespace rocks {
 
+namespace {
+
+// 지운 뒤 이보다 작게 남은 값은 0이다. 칠한 만큼 지워도 float의 오차가 남아, 보이지 않는 영역이
+// 다른 붓을 막는다.
+constexpr float RegionEraseMin = 1.0f / 512.0f;
+
+float RegionErase(float value, float amount) noexcept {
+    const float left = value - amount;
+    return left < RegionEraseMin ? 0.0f : left;
+}
+
+} // namespace
+
 Result<void> EvaluateTerrainRegion(World& world, const Guid& terrainGuid,
                                    const TerrainSculptValues& values,
                                    const TerrainStrokeBrush& brush,
@@ -52,8 +65,12 @@ Result<void> EvaluateTerrainRegion(World& world, const Guid& terrainGuid,
         for (int32 x = amounts.bounds.min.x; x < amounts.bounds.max.x; ++x) {
             const float amount = amounts.At(x, y) * values.strength;
             float& value = region[amounts.IndexOf(x, y)];
+            if (amount <= 0.0f) {
+                continue;
+            }
+
             const float next =
-                isErasing ? math::Max(value - amount, 0.0f) : math::Min(value + amount, 1.0f);
+                isErasing ? RegionErase(value, amount) : math::Min(value + amount, 1.0f);
             if (next == value || !TerrainStrokeValues::HasVertex(info, IntVec2(x, y))) {
                 continue;
             }

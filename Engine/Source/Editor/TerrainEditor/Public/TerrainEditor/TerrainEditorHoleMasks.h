@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Move.h>
@@ -28,7 +29,8 @@ class EditorWorldServices;
 // Terrain.VisibilityMask 노드를 가져야 한다. LOD마다의 덮어쓰기는 보지 않는다(UE).
 //
 // 머티리얼마다 답을 기억한다. 저장하지 않은 편집도 본다. 읽지 못한 머티리얼은 구멍을 낼 수 없는
-// 것이고 Warning을 한 번 남긴다.
+// 것이고 Warning을 한 번 남긴다. 패키지가 바뀌어도 다시 남기지 않고, 읽힌 뒤 또 읽지 못하면 다시
+// 남긴다. 메모리 부족처럼 지나가는 오류는 기억하지 않고 다음에 다시 읽는다.
 //
 // 사용 예:
 //   if (!service.HoleMasks().CanShowHoles(world, components)) { ... 붓을 막는다 ... }
@@ -48,9 +50,10 @@ public:
     // component가 아닌 객체는 거짓이다.
     bool CanShowHoles(World& world, Span<const ObjectHandle> components) noexcept;
 
-    // 기억한 답을 버린다.
+    // 기억한 답과 남긴 Warning의 기록을 버린다.
     void Clear() noexcept {
         known_.Clear();
+        warned_.Clear();
     }
 
     // 패키지가 바뀌었다. 머티리얼이 쓰는 함수만 바뀌어도 답이 달라지므로 어느 것이든 모두 버린다.
@@ -67,6 +70,8 @@ private:
 
     editor::EditorWorldServices& services_;
     HashMap<AssetId, bool, SeededHash<AssetId>> known_{TerrainAllocator()};
+    // 읽지 못한다고 알린 머티리얼이다.
+    HashSet<AssetId, SeededHash<AssetId>> warned_{TerrainAllocator()};
     Delegate<void()> onDropped_;
 };
 

@@ -39,6 +39,12 @@ AssetId HoleMaskMaterial(World& world, ObjectHandle component) noexcept {
     return found;
 }
 
+// 다시 하면 될 수 있는 오류다. 머티리얼이 어떤지 말해 주지 않는다.
+bool HoleMaskIsPassing(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::Busy ||
+           error == ErrorCode::NotReady;
+}
+
 } // namespace
 
 bool TerrainEditorHoleMasks::CanShowHoles(World& world,
@@ -79,11 +85,21 @@ bool TerrainEditorHoleMasks::HasMask(const AssetId& material) noexcept {
     const Result<bool> masked =
         opened ? HasTerrainVisibilityMask(*opened.Value().set, opened.Value().representative)
                : Result<bool>::Failure(opened.Error());
-    if (!masked) {
+    if (!masked && !warned_.Contains(material)) {
+        // 적어 두지 못하면 다음에 한 번 더 알린다.
+        (void)warned_.Add(material);
         Log::Warning(LogTerrainEditor,
                      "Holes cannot be painted where terrain material {Material} is used, because "
                      "it could not be read: {Error}",
                      material, ErrorCodeName(TerrainEditorAssetClassError(masked.Error())));
+    }
+
+    if (!masked && HoleMaskIsPassing(masked.Error())) {
+        return false;
+    }
+
+    if (masked) {
+        (void)warned_.Erase(material);
     }
 
     const bool hasMask = masked && masked.Value();

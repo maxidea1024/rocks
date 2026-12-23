@@ -209,6 +209,10 @@ TEST(TerrainHoleMode_MaterialOrder) {
     REQUIRE(SetGroundMaterial(setup, scene.Owner(), HoleMissingId));
     CHECK(!scene.CanShow(key) && !scene.CanShow(key));
     CHECK(setup.EditorWarnings() == 1 && setup.EditorErrors() == 0);
+    setup.services.NotifyPackagesChanged({});
+    REQUIRE(scene.Settle());
+    CHECK(!scene.CanShow(key));
+    CHECK(setup.EditorWarnings() == 1 && setup.EditorErrors() == 0);
 }
 
 TEST(TerrainHoleMode_LayerRegionAndKeys) {
