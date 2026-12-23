@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: 설계(2026-12-23 — 구현 전).
+상태: MX5a 구현 중(2026-12-23), 나머지는 설계.
 
 스킨 메시 창에 미리보기를 넣고, 보이는 섹션을 클릭으로 골라 천을 만들고 묶는다. 바탕(장면·viewport·카메라·툴바)은 Strata [48장](../RocksStrata/48-AssetPreview.ko.md)이 만들었고 정적 메시 창이 이미 쓴다. 이 장은 그 위에 얹는 것만 정한다.
 
@@ -26,7 +26,8 @@ Rocks:
 
 1. `SkinnedMeshComponent::SetForcedLodModel`이 있다(0 = 자동, n + 1 = LOD n).
 2. picking 결과는 인스턴스까지만 가른다. hit proxy 픽셀이 GPU Scene 행만 담는다([Renderer 49.4절](../Renderer/49-EditorPickingOutlineDesign.ko.md)). 그리기 묶음은 이미 섹션마다 나뉜다(`DrawItemKey::section`).
-3. 선택 외곽선도 인스턴스 단위다. 섹션을 빼고 그리는 길이 없다. 쿠킹 섹션의 `disabled`도 렌더러가 읽지 않는다(MXR6).
+3. 정적 메시는 고정 LOD를 정해도 늘 LOD 0으로 그린다. `StaticMeshComponent::SetForcedLodModel` 값을 렌더 메시 키가 읽지 않고, 캐시도 LOD 0 데이터만 올린다. LOD 메뉴가 정적 메시에서도 동작하려면 고쳐야 한다(MXR17).
+4. 선택 외곽선도 인스턴스 단위다. 섹션을 빼고 그리는 길이 없다. 쿠킹 섹션의 `disabled`도 렌더러가 읽지 않는다(MXR6).
 
 ### 13.2 결정
 
@@ -44,16 +45,27 @@ Rocks:
 | MXR16 | 인스턴스마다 섹션 상태 둘: 그리지 않음, 외곽선에서 뺌(비우면 지금처럼 인스턴스 전체). 그리지 않을 섹션은 모든 pass에서 빠진다(그림자·hit proxy 포함). 바꾸면 그 인스턴스의 그리기 항목만 다시 만들고 그림자 캐시를 무효화한다. 값이 있는 인스턴스만 표에 둔다 |
 | MXR6 | 쿠킹 섹션 `disabled`도 같은 자리에서 뺀다 |
 
+정적 메시의 고정 LOD(MXR17)는 셰이더와 렌더러 모듈을 바꾸지 않으므로 MX5a에서 따로 한다.
+
+- 메시 로드 사본(`StaticMeshLoadInfo`)이 렌더 LOD 수를 갖는다. `StaticMeshComponent::RenderLod()`는 고정 값이 있으면 그 번호를 LOD 수 안으로 자르고, 자동이면 0이다(UE `FStaticMeshSceneProxy::GetLOD`의 `ForcedLodModel` 갈래).
+- 렌더 장면은 이 번호로 메시를 요청한다. 번호가 바뀌면 새 LOD의 메시와 섹션 머티리얼이 모두 준비될 때까지 앞 LOD를 그리고, 준비된 프레임에 한 번에 바꾼다. 새 LOD가 실패하면 앞 LOD로 가리지 않는다. 메시를 기다리던 중에 바뀌면 새 번호로 다시 요청한다. skinned도 같은 길이다(38.5d절은 바뀌는 순간 옛 인스턴스를 뺐다).
+- 그래서 `SetForcedLodModel`은 렌더 상태를 다시 만들지 않는다. 렌더 장면이 프레임마다 `RenderLod()`를 본다.
+- 캐시는 그 번호의 LOD를 올린다. 번호가 범위를 벗어나면 `CorruptData`다. 다른 LOD로 조용히 바꾸지 않는다.
+- 화면 크기로 고르는 자동 선택, `minLod`, LOD 전환은 그대로 렌더러 후속이다. 그래서 정적 메시의 "LOD Auto"는 지금 LOD 0이다.
+
 `RenderSceneSubsystem`에는 `SetEditorSections(component, view)`를 더한다. `view`는 13.1절 1의 네 값과 더 숨길 섹션 목록이다. 서브시스템이 지금 LOD의 섹션과 슬롯으로 상태를 만들므로, LOD가 바뀌어도 슬롯 강조·격리가 이어진다. 나머지는 `SetEditorSelection`과 같은 규칙이다(프리미티브를 다시 만들어도 이어지고, 받아들여지지 않은 packet이면 다시 싣는다).
 
 세부는 렌더러 문서 49장 개정(SP-RN2d)으로 적는다. 렌더 세션이 초안을 확인했다. 구현은 이 문서의 MX5r에서 한다. 머티리얼 셰이더의 hit proxy 출력이 바뀌므로 모든 머티리얼 셰이더를 다시 컴파일한다.
 
 ### 13.4 MX5a — 미리보기와 LOD 메뉴
 
-1. **장면.** `SkeletalMeshActor` 하나를 놓는다. 자세는 기준 자세다. World는 `BeginPlay`하지 않으므로 LOD·skinning 갱신은 미리보기가 프레임마다 컴포넌트를 직접 진행한다(48장 STD304).
+1. **장면.** 스킨 메시는 `SkeletalMeshActor` 하나를 놓는다. 자세는 기준 자세다. World는 `BeginPlay`하지 않으므로 LOD·skinning 갱신은 미리보기가 프레임마다 컴포넌트를 직접 진행한다(48장 STD304). `MeshPreview`가 `PreviewWorldFrameClient`로 등록해, 그리기 전에 다음을 한다.
+   - 창 상태의 LOD를 컴포넌트에 준다. 자동은 0, LOD n은 n + 1이다. 값이 같으면 아무 일도 없다.
+   - 스킨 메시는 `UpdateLodStatus`를 부르고, skinning 결과가 없거나 그 LOD가 지금 LOD와 다르면 `RefreshSkinning`을 부른다.
 2. **안내 글.** 지금의 자리 글을 없앤다. 스켈레톤이나 메시를 읽지 못하면 정적 메시와 같은 실패 글이다.
 3. **LOD 메뉴.** 두 메시 창의 미리보기 툴바(`AssetEditor.PreviewToolbar`)에 묶음 "LOD"를 더한다.
-   - 항목은 "LOD Auto"와 "LOD {n}"이다. 단추 글은 지금 고른 것이다. 메뉴를 열 때 LOD 수를 읽는다.
+   - 자리는 UE처럼 Show 다음, Performance 앞이다. 그래서 `EditorViewport`가 툴바에 넣는 구역을 둘("View", "Settings")로 나누고, `EditorMesh`가 그 사이에 구역 "LOD"를 넣는다. 다른 편집기의 미리보기에서는 이 구역이 비어 있다.
+   - 항목은 "LOD Auto"와 "LOD {n}"이고 하나만 고르는 표시다. 제목은 "Preview LODs"다. 단추 글은 지금 고른 것이다. 메뉴를 열 때 LOD 수를 읽는다.
    - Details의 LOD Picker 콤보와 같은 값(`MeshPreviewState`)을 쓴다. 한쪽을 바꾸면 다른 쪽도 바뀐다.
    - 골라 둔 LOD가 사라지면 자동으로 돌아간다.
 
@@ -82,7 +94,7 @@ Rocks:
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| MX5a | 13.4절. 미리보기와 LOD 메뉴 | 없음 |
+| MX5a | 13.4절. 미리보기와 LOD 메뉴, 정적 메시 고정 LOD(MXR17) | 없음 |
 | MX5d | 13.7절. Preview Scene Settings 탭 | 없음 |
 | MX5r | 13.3절. 렌더러(49장 SP-RN2d) | 렌더 묶음 575 push |
 | MX5b | 13.5절. 섹션 고르기·강조·격리 | MX5a, MX5r |
@@ -90,7 +102,7 @@ Rocks:
 
 ### 13.9 시험
 
-- **MX5a:** 창 상태 규칙(자동·번호·사라진 LOD), LOD 콤보 둘이 함께 바뀜, 재료가 없을 때 안내 글, 창을 닫으면 World가 남지 않음. self-test는 엔진 콘텐츠의 스킨 메시가 없으므로 버려도 되는 프로젝트에 만든 스킨 메시로 캡처하고 그림을 직접 본다.
+- **MX5a:** 정적 메시 고정 LOD(LOD 수로 자르기, 키의 번호, 기다리던 중 바꾸기, 범위를 벗어난 번호의 실패), 창 상태 규칙(자동·번호·사라진 LOD), 다른 편집기 미리보기에는 LOD 단추가 없음, LOD 콤보 둘이 함께 바뀜, 재료가 없을 때 안내 글, 창을 닫으면 World가 남지 않음. self-test는 엔진 콘텐츠의 스킨 메시가 없으므로 버려도 되는 프로젝트에 만든 스킨 메시로 캡처하고 그림을 직접 본다.
 - **MX5r:** 섹션 여럿인 정적·skinned 메시에서 칸마다 섹션 번호, 마스크 섹션의 구멍 너머 섹션, 편집 요소 칸, 숨긴 섹션이 어느 pass에도 없음, 외곽선이 고른 섹션만, 프리미티브를 다시 만들어도 이어짐, 옛 형식 거부.
 - **MX5b:** 13.1절 1의 묶임을 갈래마다, 늦게 온 답 버리기, 다른 LOD 섹션 체크, 섹션 수가 준 뒤 비우기.
 - **MX5c:** 켜짐 조건마다, 메뉴가 열린 동안 문서가 바뀔 때, 만들기·LOD 만들기의 값과 실행 취소 하나, 실패하면 메시 그대로, 대상 천을 바꾸면 대상 LOD를 비움.

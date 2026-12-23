@@ -143,6 +143,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         for (Primitive& primitive : primitives_) {
             if (primitive.state != PrimitiveState::Free) {
                 ReleaseUses(primitive);
+                ReleaseUses(primitive.next);
                 primitive.state = PrimitiveState::Free;
             }
         }
@@ -266,6 +267,7 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
     }
 
     ReleaseUses(*primitive);
+    ReleaseUses(primitive->next);
     primitive->state = PrimitiveState::Free;
     (void)freePrimitives_.TryPushBack(id.slot.index);
 }
@@ -338,24 +340,24 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     }
 }
 
-void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
+void RenderSceneSubsystem::ReleaseUses(PrimitiveUses& uses) noexcept {
     if (connection_ == nullptr) {
         return;
     }
 
-    if (primitive.materialsUsed) {
-        for (const AssetId material : primitive.materials) {
+    if (uses.materialsUsed) {
+        for (const AssetId material : uses.materials) {
             connection_->UnuseMaterial(material);
         }
 
-        primitive.materials.Clear();
-        primitive.materialIds.Clear();
-        primitive.materialsUsed = false;
+        uses.materials.Clear();
+        uses.materialIds.Clear();
+        uses.materialsUsed = false;
     }
 
-    if (primitive.meshUsed) {
-        connection_->UnuseMesh(primitive.mesh);
-        primitive.meshUsed = false;
+    if (uses.meshUsed) {
+        connection_->UnuseMesh(uses.mesh);
+        uses.meshUsed = false;
     }
 }
 
@@ -365,8 +367,14 @@ void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
         Log::Fatal(LogRenderScene, "Render scene could not queue an instance removal");
     }
 
-    (void)freeInstances_.TryPushBack(primitive.instance.slot.index);
+    // 기다리던 프리미티브는 아직 인스턴스가 없다.
+    if (primitive.state == PrimitiveState::Live) {
+        (void)freeInstances_.TryPushBack(primitive.instance.slot.index);
+    }
+
     ReleaseUses(primitive);
+    static_cast<PrimitiveUses&>(primitive) = Move(primitive.next);
+    primitive.next = PrimitiveUses(allocator_);
     primitive.state = PrimitiveState::Pending;
     primitive.instance = render::RenderInstanceId{};
     primitive.addSent = false;
@@ -422,20 +430,8 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     for (Primitive& primitive : primitives_) {
-        // skinned LOD가 바뀌면 인스턴스를 빼고 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새
-        // 인스턴스의 첫 pose는 teleport).
-        if (primitive.state == PrimitiveState::Live && primitive.kind == RenderMeshKind::Skinned) {
-            int32 lod = 0;
-            const bool resolved =
-                world_
-                    ->With<SkinnedMeshComponent>(primitive.component,
-                                                 [&](SkinnedMeshComponent& component) noexcept {
-                                                     lod = component.RenderLod();
-                                                 })
-                    .IsOk();
-            if (resolved && static_cast<uint32>(lod) != primitive.mesh.lod) {
-                RestartPrimitive(primitive);
-            }
+        if (primitive.meshUsed) {
+            UpdatePrimitiveLod(primitive);
         }
 
         if (primitive.state == PrimitiveState::Pending) {
@@ -457,8 +453,43 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     return Result<void>::Success();
 }
 
-void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
-    ++primitive.waitFrames;
+void RenderSceneSubsystem::UpdatePrimitiveLod(Primitive& primitive) noexcept {
+    int32 lod = 0;
+    const Result<void> read =
+        primitive.kind == RenderMeshKind::Skinned
+            ? world_->With<SkinnedMeshComponent>(
+                  primitive.component,
+                  [&](SkinnedMeshComponent& component) noexcept { lod = component.RenderLod(); })
+            : world_->With<StaticMeshComponent>(
+                  primitive.component,
+                  [&](StaticMeshComponent& component) noexcept { lod = component.RenderLod(); });
+    if (!read) {
+        return;
+    }
+
+    const uint32 wanted = static_cast<uint32>(lod);
+    if (primitive.next.meshUsed && primitive.next.mesh.lod != wanted) {
+        ReleaseUses(primitive.next);
+    }
+
+    if (wanted == primitive.mesh.lod) {
+        return;
+    }
+
+    // 그리던 메시는 새 LOD의 메시·머티리얼이 모두 준비될 때까지 남긴다. 메시가 실패하면 앞 LOD로
+    // 가리지 않는다(캐시가 까닭을 남겼다).
+    if (primitive.state == PrimitiveState::Live && !PrepareUses(primitive, primitive.next)) {
+        MeshRenderInfo info;
+        if (!primitive.next.meshUsed || !connection_->FindMesh(primitive.next.mesh, info) ||
+            info.state != MeshRenderState::Failed) {
+            return;
+        }
+    }
+
+    RestartPrimitive(primitive);
+}
+
+bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses& uses) noexcept {
     bool ready = false;
     // 메시·section 머티리얼을 잡고 준비됐는지 본다(정적·skinned 공통 — 38.5d절 RS12d2). loaded는
     // 컴포넌트의 메시 사본(section 머티리얼 slot)이 왔는지다.
@@ -467,15 +498,15 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             return;
         }
 
-        if (!primitive.meshUsed) {
+        if (!uses.meshUsed) {
             auto used = connection_->UseMesh(mesh);
             if (!used) {
                 return;
             }
 
-            primitive.mesh = mesh;
-            primitive.meshId = used.Value();
-            primitive.meshUsed = true;
+            uses.mesh = mesh;
+            uses.meshId = used.Value();
+            uses.meshUsed = true;
         }
 
         MeshRenderInfo info;
@@ -484,10 +515,9 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         }
 
         // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
-        if (!primitive.materialsUsed) {
+        if (!uses.materialsUsed) {
             const usize sections = info.sectionMaterialIndices.Size();
-            if (!primitive.materials.TryResize(sections) ||
-                !primitive.materialIds.TryResize(sections)) {
+            if (!uses.materials.TryResize(sections) || !uses.materialIds.TryResize(sections)) {
                 return;
             }
 
@@ -503,15 +533,15 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                                  material, ErrorCodeName(used.Error()));
                 }
 
-                primitive.materials[section] = used ? material : AssetId{};
-                primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
+                uses.materials[section] = used ? material : AssetId{};
+                uses.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
             }
 
-            primitive.materialsUsed = true;
+            uses.materialsUsed = true;
         }
 
-        for (usize section = 0; section < primitive.materials.Size(); ++section) {
-            const AssetId material = primitive.materials[section];
+        for (usize section = 0; section < uses.materials.Size(); ++section) {
+            const AssetId material = uses.materials[section];
             if (material.IsNull()) {
                 continue;
             }
@@ -528,8 +558,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                              "is drawn with the engine default material",
                              material);
                 connection_->UnuseMaterial(material);
-                primitive.materials[section] = AssetId{};
-                primitive.materialIds[section] = render::RenderMaterialId{};
+                uses.materials[section] = AssetId{};
+                uses.materialIds[section] = render::RenderMaterialId{};
                 continue;
             }
 
@@ -553,12 +583,19 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
                 prepare(component,
-                        RenderMeshKey{component.GetStaticMesh().asset, 0, RenderMeshKind::Static},
+                        RenderMeshKey{component.GetStaticMesh().asset,
+                                      static_cast<uint32>(component.RenderLod()),
+                                      RenderMeshKind::Static},
                         component.HasLoadedMeshInfo());
             });
     }
 
-    if (!ready) {
+    return ready;
+}
+
+void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
+    ++primitive.waitFrames;
+    if (!PrepareUses(primitive, primitive)) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,

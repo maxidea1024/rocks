@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RenderBase/Tests/RecordingDevice.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/FrameArena.h>
@@ -30,6 +31,8 @@
 namespace rocks::test::render_scene_test_support {
 
 constexpr AssetId MeshAsset{Guid{0x52534d4553480000ull, 1}};
+// 시험 메시의 렌더 LOD 수다.
+constexpr uint32 MeshLodCount = 3;
 constexpr AssetId MaterialAsset{Guid{0x52534d4154000000ull, 2}};
 // 지정 cube 시험 텍스처다(Renderer 30.3절 RS7b5a — cube와 cube가 아닌 2D).
 constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
@@ -105,8 +108,13 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
-        if (entry == nullptr || !meshReady) {
+        if (entry == nullptr || !meshReady || (mesh.lod == waitingLod && !waitingLodFailed)) {
             return entry != nullptr;
+        }
+
+        if (mesh.lod == waitingLod) {
+            out.state = MeshRenderState::Failed;
+            return true;
         }
 
         out.state = MeshRenderState::Ready;
@@ -122,7 +130,8 @@ struct FakeResources final : public RenderSceneResources {
             out.desc = &skinned;
         }
 
-        out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
+        out.sectionMaterialIndices =
+            Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : 1);
         return true;
     }
 
@@ -266,7 +275,12 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
-    uint32 sectionSlots[1] = {0};
+    uint32 sectionSlots[2] = {0, 1};
+    // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
+    uint32 waitingLod = NumericLimits<uint32>::Max();
+    bool waitingLodFailed = false;
+    // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
+    uint32 twoSectionLod = NumericLimits<uint32>::Max();
     render::RenderMeshDesc meshDesc;
     // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
     static constexpr uint32 MaxSkinnedLods = 4;
@@ -414,6 +428,7 @@ struct SceneRig {
                 mesh.asset = MeshAsset;
                 StaticMeshLoadInfo info(allocator);
                 info.materialSlotCount = 1;
+                info.renderLodCount = MeshLodCount;
                 return component.SetStaticMesh(mesh).IsOk() &&
                        info.renderSlotMaterials.TryPushBack(material).IsOk() &&
                        component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
