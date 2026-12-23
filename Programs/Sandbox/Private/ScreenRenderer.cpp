@@ -617,9 +617,10 @@ bool ScreenRenderer::AddScenePasses(render::RenderFrameContext& context, render:
     return AddTonemapPass(graph, sceneColor, swapChain, packet);
 }
 
-void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                 ScreenPacket& packet) noexcept {
+usize ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
+                                  ScreenPacket& packet) noexcept {
     bool added = false;
+    usize failed = 0;
     for (ui::UiFrameTarget& target : packet.ui.Targets()) {
         // 앞 pass(tone map·텍스처 표시)가 그린 백버퍼에 이어 그린다. 다른 창 대상은 이 그래프의
         // 스왑체인이 아니다. 그래프에 기록하기 전의 실패(창 불일치·모르는 창·크기 불일치)는 UI만
@@ -629,7 +630,7 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
                           : Result<void>::Failure(ErrorCode::InvalidArgument);
         if (!result) {
             ++stats_.uiFailures;
-            ui_.NoteDroppedTargets(1);
+            ++failed;
             if (!uiWarned_) {
                 uiWarned_ = true;
                 Log::Warning(LogSandboxScreen,
@@ -646,6 +647,8 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
     if (added) {
         ++stats_.uiFrames;
     }
+
+    return failed;
 }
 
 graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContext& context,
@@ -730,15 +733,16 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         return;
     }
 
-    renderer.AddUiPasses(context, graph, packet);
+    const usize uiFailed = renderer.AddUiPasses(context, graph, packet);
     const graphics::TextureHandle capture =
         renderer.AddCapturePass(context, graph, swapChain, packet);
     const bool finished =
         renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
-    if (!finished) {
-        renderer.ui_.NoteDroppedTargets(packet.ui.Targets().Size());
+    // 그래프가 실패하면 더한 대상도 모두 버려진다.
+    if (const usize dropped = finished ? uiFailed : packet.ui.Targets().Size(); dropped != 0) {
+        renderer.ui_.NoteDroppedTargets(dropped);
     }
 
     if (finished && packet.inspecting) {

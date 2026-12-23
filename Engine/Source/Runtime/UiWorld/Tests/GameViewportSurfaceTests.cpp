@@ -163,6 +163,34 @@ TEST(UiWorld_GameViewportRecordsRetainedSurfaces) {
     CHECK(bench.buffer.Passes().Size() == 0);
 }
 
+// 대상이 계속 버려지면 다시 그리는 사이를 늘리고(0·5·14·31·64번째 프레임), 멈추면 한 번 더
+// 그린 뒤 처음 간격으로 돌아간다.
+TEST(UiWorld_GameViewportBacksOffWhenTargetsKeepFailing) {
+    SurfaceBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.viewport.AttachRenderer(bench.renderer));
+    REQUIRE(bench.Frame());
+    const auto captures = [&bench](uint32 frames, bool dropping) noexcept {
+        usize count = 0;
+        for (uint32 frame = 0; frame < frames; ++frame) {
+            if (dropping) {
+                bench.renderer.NoteDroppedTarget();
+            }
+
+            if (!bench.Frame()) {
+                return usize(0);
+            }
+
+            count += bench.buffer.Passes().Size();
+        }
+
+        return count;
+    };
+    CHECK(captures(100, true) == 5);
+    CHECK(captures(200, false) == 1);
+    CHECK(captures(6, true) == 2);
+}
+
 // 텍스처에 그리는 길에서는 레이어 pass가 게임 UI pass보다 앞선다.
 TEST(UiWorld_GameViewportSurfacesComeBeforeTexturePass) {
     SurfaceBench bench;

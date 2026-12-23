@@ -315,7 +315,7 @@ Result<void> GameViewportUi::UpdateBatch(ui::UiDrawBuffer& buffer) noexcept {
     // 표면 텍스처가 바뀌면 그것을 그리는 요소가 다시 기록되므로 그리기 목록보다 먼저다. 프레임마다
     // 대상을 다시 그리는 화면이라 표면이 바뀌었는지는 볼 필요가 없다.
     if (surfaces_) {
-        surfaces_->CaptureChangedContent(renderer_->HasPendingMaterialUpdates());
+        (void)surfaces_->CaptureChangedContent(renderer_->HasPendingMaterialUpdates());
         if (auto recorded = surfaces_->Record(root_, surfaceFrame_++, width_, height_, buffer);
             !recorded) {
             return Result<void>::Failure(recorded.Error());

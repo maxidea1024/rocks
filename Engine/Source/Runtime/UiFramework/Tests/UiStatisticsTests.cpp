@@ -193,7 +193,8 @@ TEST(UiFramework_StatisticsMatchTheFrame) {
     CHECK(host.Get(UiStatistic::RetainedCaptures) == 1);
     CHECK(host.Get(UiStatistic::BatchCommands) == host.batch.Commands().Size());
     CHECK(host.Get(UiStatistic::BatchVertices) == host.batch.Vertices().Size());
-    CHECK(host.Get(UiStatistic::ClipCommands) == 1);
+    // 자른 상자와, 늘 자르는 보관 레이어의 합성 상자다.
+    CHECK(host.Get(UiStatistic::ClipCommands) == 2);
     CHECK(host.Get(UiStatistic::ClipZones) == 0);
 
     // 앞 프레임 뒤 들어온 무효화만 센다.

@@ -65,10 +65,13 @@ public:
     // materialsChanged면 머티리얼로 그린 상자다. 내용 변화를 따르는 표면(그림자 마스크,
     // OffscreenLayer 무효화 규칙)만 고른다. 위상만 쓰는 레이어는 자기 차례를 기다린다. 렌더러가 앞
     // 프레임의 대상을 그리지 못하고 버렸으면(UiRenderer::DroppedTargetCount) 모든 보관 표면을 다시
-    // 캡처한다. Record 바로 앞에 부른다.
+    // 캡처한다. 다시 그린 것도 계속 버려지면 다음 시도까지 두는 호출 수를 배로 늘린다(늘 실패하는
+    // 대상이 쉬는 앱을 계속 돌리지 않게). Record 바로 앞에 한 번 부른다.
     //   materialsChanged: 이번에 값이 바뀐 머티리얼이
     //   있는지(UiRenderer::HasPendingMaterialUpdates).
-    void CaptureChangedContent(bool materialsChanged) noexcept;
+    // 반환: 버려진 대상 때문에 다시 그리는 차례인지다. 바뀔 때만 자기 대상을 그리는 호출자는 true면
+    //   그 대상도 다시 그린다(버려진 것이 그 대상일 수 있다).
+    bool CaptureChangedContent(bool materialsChanged) noexcept;
     // 글리프·아이콘 올리기로 오른 내용 revision을 지난 것으로 친다(UI 밖 변경이 아니다).
     // beforeUpload는 올리기 전 UiRenderer::TextureContentRevision()이다.
     void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
@@ -82,6 +85,8 @@ private:
     struct PostBufferGroup;
     struct Entry;
 
+    // 버려진 대상을 다시 그릴 차례인지다. CaptureChangedContent마다 한 번 부른다.
+    bool AdvanceDroppedTargets() noexcept;
     // maskOwner는 가장 가까운 조상 마스크 표면(내용을 대신하지 않는 보관 표면 — 45.6절 2항)이다.
     Result<void> Discover(const SharedPtr<Element>& node,
                           const SharedPtr<Element>& enclosingRetainer,
@@ -116,6 +121,9 @@ private:
     uint64 textureContentSeen_ = 0;
     // 마지막으로 본 UiRenderer::DroppedTargetCount다.
     uint64 droppedTargetsSeen_ = 0;
+    // 버려진 수를 다시 볼 때까지 남은 호출 수와, 다음에 다시 그린 뒤 둘 호출 수다.
+    uint32 droppedHold_ = 0;
+    uint32 droppedNextHold_ = 0;
     // 이번 Record의 프레임 시각이다.
     FrameTime time_{};
     VectorImageResolver* vectorImages_ = nullptr;

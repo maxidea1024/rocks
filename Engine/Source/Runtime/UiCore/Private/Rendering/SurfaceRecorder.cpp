@@ -10,6 +10,11 @@ namespace {
 // 보관 표면은 투명 바탕에 그린다(합성 셰이더가 미리 곱한 알파로 읽는다).
 constexpr LinearColor RetainedSurfaceClear{0, 0, 0, 0};
 
+// 버려진 대상을 다시 그린 뒤 결과를 기다리는 호출 수다. 렌더 lane은 몇 프레임 늦게 알리므로
+// 처음부터 그보다 길게 두고, 그 사이 또 버려졌으면 상한까지 배로 늘린다.
+constexpr uint32 DroppedTargetFirstHold = 4;
+constexpr uint32 DroppedTargetLastHold = 64;
+
 } // namespace
 
 // post buffer 채널 묶음이다. 같은 pass(대상 또는 감싸는 보관 표면)의 같은 채널은 한 타깃을
@@ -107,7 +112,8 @@ bool SurfacePixelSize(const Element& element, const WidgetSurface& surface, uint
 SurfaceRecorder::SurfaceRecorder(Allocator& allocator, UiRenderer& renderer,
                                  UiTargetBlendSpace blendSpace) noexcept
     : allocator_(allocator), renderer_(renderer), blendSpace_(blendSpace), entries_(allocator),
-      order_(allocator), droppedTargetsSeen_(renderer.DroppedTargetCount()) {
+      order_(allocator), droppedTargetsSeen_(renderer.DroppedTargetCount()),
+      droppedNextHold_(DroppedTargetFirstHold) {
 }
 
 SurfaceRecorder::~SurfaceRecorder() noexcept {
@@ -160,16 +166,34 @@ void SurfaceRecorder::InvalidateCaptures() noexcept {
     }
 }
 
-void SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
+bool SurfaceRecorder::AdvanceDroppedTargets() noexcept {
+    if (droppedHold_ > 0) {
+        --droppedHold_;
+        return false;
+    }
+
+    const uint64 dropped = renderer_.DroppedTargetCount();
+    if (dropped == droppedTargetsSeen_) {
+        droppedNextHold_ = DroppedTargetFirstHold;
+        return false;
+    }
+
+    droppedTargetsSeen_ = dropped;
+    droppedHold_ = droppedNextHold_;
+    droppedNextHold_ = math::Min(droppedNextHold_ * 2, DroppedTargetLastHold);
+    return true;
+}
+
+bool SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
     // 어느 표면의 pass가 버려졌는지 모르므로 모두 다시 캡처한다.
-    if (const uint64 dropped = renderer_.DroppedTargetCount(); dropped != droppedTargetsSeen_) {
-        droppedTargetsSeen_ = dropped;
+    const bool redraw = AdvanceDroppedTargets();
+    if (redraw) {
         InvalidateCaptures();
     }
 
     const uint64 now = renderer_.TextureContentRevision();
     if (now == textureContentSeen_ && !materialsChanged) {
-        return;
+        return redraw;
     }
 
     for (const auto& entry : entries_) {
@@ -191,6 +215,7 @@ void SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
     }
 
     textureContentSeen_ = now;
+    return redraw;
 }
 
 void SurfaceRecorder::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {

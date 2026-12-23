@@ -54,6 +54,8 @@ private:
     WeakPtr<Element> root_;
     uint64 revision_ = 0;
     Vec2 size_{};
+    // 렌더 lane이 앞 프레임의 대상을 버려 surface_도 다시 그려야 한다.
+    bool redraw_ = false;
     UiStatisticsPublisher statistics_;
 };
 

@@ -295,8 +295,9 @@ private:
     bool AddInspectorPass(render::RenderFrameContext& context, render::RenderGraph& graph,
                           graphics::SwapChainHandle swapChain, const ScreenPacket& packet) noexcept;
     // packet의 UI 대상을 같은 스왑체인에 Load로 더한다(18.5절 9항).
-    void AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     ScreenPacket& packet) noexcept;
+    // 더하지 못한 대상 수를 돌려준다.
+    usize AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
+                      ScreenPacket& packet) noexcept;
     // capture를 요청했으면 스왑체인 마지막 내용을 capture 텍스처로 복사하는 pass를 더하고 그
     // 텍스처를 돌려준다(아니면 null).
     graphics::TextureHandle AddCapturePass(render::RenderFrameContext& context,

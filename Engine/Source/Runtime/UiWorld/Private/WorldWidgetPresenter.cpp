@@ -56,7 +56,10 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     }
 
     const usize pendingBefore = buffer.PendingPassCount();
-    children_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates());
+    if (children_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates())) {
+        redraw_ = true;
+    }
+
     auto prepared = children_.Record(root, frame, width, height, buffer);
     if (!prepared) {
         return Result<bool>::Failure(prepared.Error());
@@ -69,7 +72,7 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
         return Result<bool>::Failure(cache.Error());
     }
 
-    if (root_.Lock().Get() == root.Get() && size_ == size &&
+    if (!redraw_ && root_.Lock().Get() == root.Get() && size_ == size &&
         revision_ == cache.Value()->Revision() && !prepared.Value() &&
         buffer.PendingPassCount() == pendingBefore) {
         statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
@@ -107,6 +110,7 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     root_ = root;
     size_ = size;
     revision_ = cache.Value()->Revision();
+    redraw_ = false;
     statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
     published = true;
     return Result<bool>::Success(true);

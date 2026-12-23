@@ -955,7 +955,11 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 같은 버퍼에 다른 화면(창 안 게임 화면 등)의 pass가 먼저 있을 수 있어 이 창이 쌓은 것만
     // 버린다(53.10.8절 3항).
     const usize pendingBefore = buffer.PendingPassCount();
-    host.surfaces_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates());
+    if (host.surfaces_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates())) {
+        // 버려진 것이 창 대상일 수도 있다. 이 창을 다시 낼 때까지 내지 않은 창으로 친다.
+        host.presented_ = false;
+    }
+
     auto prepared = host.surfaces_.Record(host.content_, host.frameNumber_++, host.window_->Width(),
                                           host.window_->Height(), buffer);
     if (!prepared) {
