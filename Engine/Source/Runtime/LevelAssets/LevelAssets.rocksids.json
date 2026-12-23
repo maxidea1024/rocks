@@ -381,6 +381,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRecord::baseNavigation",
+      "id": "faccef9b1fa349eda50dc3f91b7e3082",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRecord::blockOnSlowStreaming",
       "id": "2790bcc33d1a4b169c062ace416252d5",
       "aliases": [],

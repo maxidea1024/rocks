@@ -352,6 +352,8 @@ struct LevelLoader::Request {
     BulkDataRef navigation{};
     WorldBodyCodec navigationCodec = WorldBodyCodec::None;
     uint64 navigationRawBytes = 0;
+    // 셀의 LevelAdoptOptions::baseNavigation이다.
+    bool baseNavigation = true;
     StreamedBulk navigationStreamed;
     BulkReadHandle navigationRead;
     ReadMark navigationMark;
@@ -1460,6 +1462,7 @@ ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) n
     request.navigation = cell.navigationData;
     request.navigationCodec = cell.navigationCodec;
     request.navigationRawBytes = cell.navigationRawBytes;
+    request.baseNavigation = cell.baseNavigation;
     if (!request.types.TryAppend(cell.bodyTypes.View()) ||
         !request.subobjects.TryAppend(cell.bodySubobjects.View()) ||
         !request.cellAssets.TryReserve(cell.assets.Size())) {
@@ -1969,6 +1972,7 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.main = request.options.main;
     adopt.levelTransform = request.options.levelTransform;
     adopt.streamingCell = request.options.streamingCell;
+    adopt.baseNavigation = request.baseNavigation;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

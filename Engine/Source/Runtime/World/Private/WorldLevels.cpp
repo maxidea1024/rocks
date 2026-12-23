@@ -265,6 +265,15 @@ Result<int32> World::GetLevelStreamingCell(ObjectHandle level) const noexcept {
     return Result<int32>::Success(record->streamingCell);
 }
 
+Result<bool> World::IsLevelBaseNavigation(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<bool>::Success(record->baseNavigation);
+}
+
 Result<Transform> World::GetLevelTransform(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {

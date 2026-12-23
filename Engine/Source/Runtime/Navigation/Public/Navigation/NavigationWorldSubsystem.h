@@ -24,6 +24,7 @@ class WorkerScheduler;
 struct NavDroppedLink;
 struct NavLevelAgent;
 class NavRelevantComponent;
+class Component;
 
 namespace navigation {
 struct NavDynamicState;
@@ -36,6 +37,9 @@ struct NavLinkPaint;
 struct NavPathWatchList;
 struct NavAsyncPathList;
 struct NavIndexedElement;
+struct NavNoticeOrigin;
+struct NavDirtyArea;
+enum class NavDirtyFrozen : uint8;
 class NavCrowdManager;
 } // namespace navigation
 
@@ -353,6 +357,9 @@ private:
     // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다(경계가 바뀌었으면 먼저 경계를 바꾸고 바뀐
     // tile을 더한다).
     void QueueDirtyTiles() noexcept;
+    // 쌓인 영역에서 다시 지을 좌표를 coords 뒤에 더한다(셀로 나눈 맵이 아닌 agent). 오류:
+    // OutOfMemory.
+    Result<void> ListDirtyTiles(usize agent, Array<NavTileCoord>& coords) noexcept;
     // 경계를 다시 모아 모든 navmesh를 검사한 뒤 한꺼번에 바꾼다(4.10절 NV4a3b). 모두 바꿨으면
     // 참이고 tiles에 agent 차례로 다시 지을 좌표, tileEnds[i]에 agent i 좌표의 끝을 더한다. 고정
     // 범위를 넘거나 좌표가 NavMaxBoundsTileRebuilds보다 많으면 지연 전체 다시 짓기를 예약하고
@@ -383,7 +390,8 @@ private:
     // agent마다 활성 tile 집합을 다시 세어 빠진 좌표를 지우고 더한 좌표를 대기에 넣는다.
     void UpdateActiveTiles() noexcept;
     // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 좌표를 모두 대기에 다시 넣는다(활성
-    // 모드는 활성 좌표, 아니면 그 navmesh 경계의 tile — 5.2절 ND23). 할당 실패면 거짓이다.
+    // 모드는 활성 좌표, 셀로 나눈 맵은 바뀐 좌표 — 8.7.2절 규칙 8, 아니면 그 navmesh 경계의 tile —
+    // 5.2절 ND23). 할당 실패면 거짓이다.
     bool RequeueKeptTiles(uint64 replaced) noexcept;
     // 활성 tile 모드가 아닌데 invoker를 등록하면 처음 한 번 이유를 알린다.
     void LogInvokerMode() noexcept;
@@ -424,6 +432,11 @@ private:
                          navigation::NavLevelAgentPart& part) noexcept;
     // 새 주 데이터가 오기 전에 앞 맵의 주 데이터와 셀 몫을 모두 뗀다.
     void DropStreamedData() noexcept;
+    // 새 주 데이터를 붙인 뒤 앞 맵에서 온 통지를 새 맵의 바뀜으로 세지 않게 한다. 앞 맵의 레벨을
+    // 기억하고, 새 맵이 저장하지 않은 요소는 실행 중 바뀜으로 쌓는다(8.7.2절 규칙 5·9).
+    void ForgetEarlierMap(ObjectHandle main) noexcept;
+    // 기억한 앞 맵의 레벨이 World에 하나도 없으면 기억을 비운다.
+    void DropGoneRetiredLevels() noexcept;
     // 붙은 레벨의 기록을 빼고 뗀다(기록이 없으면 그대로).
     void DetachRecordedLevel(ObjectHandle level) noexcept;
     // agent navmesh에 레벨 데이터도 형상 빌드도 남지 않았는지다(앞 맵이 남긴 빈 navmesh).
@@ -464,33 +477,69 @@ private:
     Result<void> FreezeWorldGeometry() noexcept;
     // 요소 하나의 형상을 고정 형상 끝에 더하고 범위·고정 색인·레벨 소속을 둔다.
     Result<void> FreezeElement(const PrimitiveComponent& primitive, ObjectHandle level) noexcept;
-    // level 소속 고정 요소를 뺀다(버린 index가 살아 있는 것보다 많으면 다시 채운다).
+    // level 소속 고정 요소를 뺀다(버린 index가 살아 있는 것보다 많으면 다시 채운다). 셀로 나눈
+    // 맵이면 뺀 상자를 쌓는다(8.7.2절 규칙 6).
     void DropFrozenLevel(ObjectHandle level) noexcept;
     // 고정 형상을 살아 있는 범위만으로 다시 채운다.
     void CompactFrozenGeometry() noexcept;
     // 버린 index가 살아 있는 것보다 많으면 다시 채운다.
     void CompactFrozenGeometryIfWasteful() noexcept;
     // 컴포넌트 소유 Actor의 레벨이다(없으면 null).
-    ObjectHandle LevelOfComponent(const PrimitiveComponent& primitive) const noexcept;
+    ObjectHandle LevelOfComponent(const Component& component) const noexcept;
+    // 등록·값 바뀜·이동 통지가 어디서 왔는지다(편입 창 안이면 그 레벨 — 8.7.1절).
+    navigation::NavNoticeOrigin ChangeOrigin(const Component& component) const noexcept;
+    // 해제 통지가 어디서 왔는지다. 내려가는 저장 셀의 것이면 스트리밍 통지다(8.7.1절).
+    navigation::NavNoticeOrigin RemovalOrigin(const Component& component) const noexcept;
+    // level이 저장한 navmesh에 든 레벨인지다(주 Level이나 저장 셀 — 8.7.1절). 내려가는 앞 맵의
+    // 레벨도 그렇게 본다.
+    bool IsStoredLevel(ObjectHandle level) const noexcept;
+    // level이 지금 주 데이터가 붙기 전 맵의 레벨인지다(8.7.1절).
+    bool IsRetiredLevel(ObjectHandle level) const noexcept;
+    // level이 저장한 navmesh에 들지 않은 셀인지다(고정 형상에서 뺀다 — 8.7.2절 규칙 6).
+    bool LeavesGeometryOut(ObjectHandle level) const noexcept;
+    // agent가 셀로 나눈 맵의 주 데이터를 가졌는지다(8.7절 규칙을 따른다).
+    bool StreamsCells(usize agent) const noexcept;
+    bool AnyAgentStreamsCells() const noexcept;
+    // coord가 바뀐 좌표인지다(8.7.1절).
+    bool IsTileChanged(usize agent, NavTileCoord coord) const noexcept;
+    // 쌓인 영역에서 다시 지을 좌표를 coords 뒤에 더한다. 실행 중 바뀜이 닿은 좌표와 coords에 이미
+    // 든 좌표는 바뀐 좌표에 넣는다(8.7.2절 규칙 1–3·6). StreamsCells인 agent만 부른다. 오류:
+    // OutOfMemory.
+    Result<void> ListStreamedDirtyTiles(usize agent, Array<NavTileCoord>& coords) noexcept;
+    // 레벨 tile이 붙은 좌표를 모두 바뀐 좌표에 넣고, 다시 지을 수 있는 바뀐 좌표를 (y, x) 순으로
+    // coords 뒤에 더한다(8.7.2절 규칙 8). StreamsCells인 agent만 부른다. 오류: OutOfMemory.
+    Result<void> ListChangedTiles(usize agent, Array<NavTileCoord>& coords) noexcept;
+    // area가 닿는 좌표를 coords 뒤에 더한다. 오류: OutOfMemory.
+    static Result<void> AppendAreaTiles(const NavMesh& navMesh,
+                                        const navigation::NavDirtyArea& area,
+                                        Array<NavTileCoord>& coords) noexcept;
+    // 고정 형상이 더해지거나 빠진 상자를 dirty 영역으로 쌓는다(8.7.2절 규칙 6).
+    void PushFrozenDirty(const Box<double>& bounds, const navigation::NavNoticeOrigin& origin,
+                         navigation::NavDirtyFrozen frozen) noexcept;
+    // 저장한 navmesh에 들지 않은 레벨의 modifier·링크를 실행 중 바뀜으로 쌓는다(색인을 채운 뒤와
+    // 새 주 데이터를 붙인 뒤 — 8.7.2절 규칙 9). 오류: OutOfMemory.
+    Result<void> PushUnstoredElements() noexcept;
     // 요소 상자를 dirty 영역으로 쌓는다(받는 종류만 — 경계 volume은 경계 비교, agent 높이 포함은
     // UseAgentHeight 표지).
     void PushElementDirty(const navigation::NavIndexedElement& element, ObjectHandle handle,
-                          ObjectHandle dataLevel) noexcept;
+                          const navigation::NavNoticeOrigin& origin) noexcept;
     // primitive 주인의 nav 관여 컴포넌트를 대기에 넣는다(2.7.1절 ND58 — 판정·대기 넣기만).
-    void QueueOwnerRelevant(const PrimitiveComponent& primitive) noexcept;
+    void QueueOwnerRelevant(const PrimitiveComponent& primitive,
+                            const navigation::NavNoticeOrigin& origin) noexcept;
     // owner의 등록된 nav 관여 컴포넌트마다 visit(NavRelevantComponent&)다. 목록 할당 실패면 거짓.
     template <class Visit>
     bool ForEachOwnerRelevant(ObjectHandle owner, Visit&& visit) noexcept;
     // 등록된 모든 nav 관여 컴포넌트의 변환 구독을 맞춘다(색인 채운 뒤 — root가 늦게 정해진 것).
     void SyncRelevantSubscriptions() noexcept;
     // 대기에 넣는다(실패는 다음 Tick 전체 다시 짓기).
-    void QueueRelevant(ObjectHandle component) noexcept;
+    void QueueRelevant(ObjectHandle component, const navigation::NavNoticeOrigin& origin) noexcept;
     // nav 관여 컴포넌트 바뀜을 대기에 넣을지다(게임 끝 중·Static·색인 채우기 전은 거짓).
     bool AcceptsRelevantChange() noexcept;
     // 대기의 nav 관여 컴포넌트를 handle 순으로 다시 모은다(Tick 처음 — ND57).
     void ProcessPendingRelevant() noexcept;
     // nav 관여 컴포넌트 하나를 다시 모아 색인·dirty를 고친다.
-    void RecollectRelevant(NavRelevantComponent& component) noexcept;
+    void RecollectRelevant(NavRelevantComponent& component,
+                           const navigation::NavNoticeOrigin& origin) noexcept;
     // 붙이기·떼기가 agent의 짓는 중 job 결과를 무효로 한다.
     void BumpAttachStamp(usize agent) noexcept;
     // 떼기로 되돌린 좌표를 대기에 넣는다(ModifiersOnly — 저장 당시 tile이다).
@@ -506,10 +555,10 @@ private:
     // 투영 대기를 handle 순으로 투영해 표를 고치고 옛·새 경계를 dirty 영역으로 쌓는다(OnTick 처음).
     void ProjectPendingLinks() noexcept;
     // link 표에서 component를 빼고 옛 경계를 쌓는다(해제·관여 끝).
-    void RemoveNavLink(ObjectHandle component) noexcept;
+    void RemoveNavLink(ObjectHandle component, const navigation::NavNoticeOrigin& origin) noexcept;
     // link 경계를 dirty 영역으로 쌓는다(받는 갱신 방식만 — 비었으면 아무것도 하지 않는다).
     void PushLinkDirty(const Box<double>& bounds, ObjectHandle source,
-                       ObjectHandle dataLevel) noexcept;
+                       const navigation::NavNoticeOrigin& origin) noexcept;
     // link 경계 높이 여유다(지원 agent마다 maxStepHeight + 2 × cellHeight의 가장 큰 값 — 6.3.2절).
     double LinkBoundsHeight() const noexcept;
     // custom link 표에서 죽은 handle 칸을 지운다(6.11절 ND46).

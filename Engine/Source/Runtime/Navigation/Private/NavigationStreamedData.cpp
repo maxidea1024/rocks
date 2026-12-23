@@ -5,6 +5,7 @@
 #include "NavDynamicState.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
+#include "NavLinkTable.h"
 #include "NavMeshState.h"
 #include "NavigationLog.h"
 
@@ -12,6 +13,8 @@
 #include <Core/Move.h>
 #include <Navigation/NavLevelData.h>
 #include <Navigation/NavigationAllocator.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 
 namespace rocks {
 
@@ -64,6 +67,71 @@ void NavigationWorldSubsystem::DropStreamedData() noexcept {
         if (!owner.IsNull()) {
             DetachRecordedLevel(owner);
         }
+    }
+}
+
+void NavigationWorldSubsystem::ForgetEarlierMap(ObjectHandle main) noexcept {
+    navigation::NavLevelDataState& state = *levelData_;
+    World& world = *world_;
+    state.retiredLevels.Clear();
+    bool recorded = true;
+    world.ForEachLevel([&](ObjectHandle level) noexcept {
+        Result<bool> leaving = world.IsLevelPendingDestroy(level);
+        const bool retired = (leaving && leaving.Value()) || navigation::IsCellLevel(world, level);
+        if (level != main && retired) {
+            recorded = state.retiredLevels.Add(level).IsOk() && recorded;
+        }
+    });
+    if (!recorded) {
+        Log::Warning(navigation::LogNavigation,
+                     "Levels of the previous map could not be recorded for level {Level} "
+                     "(OutOfMemory); their removal may rebuild navmesh tiles that did not change",
+                     navigation::LevelAssetOf(world, main));
+    }
+
+    // 색인을 켜기 전에는 쌓인 통지가 없다. 채우기가 저장하지 않은 요소를 쌓는다.
+    if (!dynamic_ || !dynamic_->index.IsActive()) {
+        return;
+    }
+
+    // 이미 쌓인 통지는 앞 맵에서 일어난 일이다. 스트리밍 통지로 바꾸면 새 맵의 바뀐 좌표에 적히지
+    // 않고, 셀로 나누지 않은 agent는 그대로 처리한다.
+    for (navigation::NavDirtyArea& area : dynamic_->dirtyAreas) {
+        area.origin.streaming = true;
+    }
+
+    auto retire = [&](ObjectHandle component, navigation::NavNoticeOrigin& origin) noexcept {
+        (void)world.With<Component>(component, [&](Component& value) noexcept {
+            if (IsRetiredLevel(LevelOfComponent(value))) {
+                origin = navigation::NavNoticeOrigin{ObjectHandle{}, true};
+            }
+        });
+    };
+    for (navigation::NavPendingLink& pending : links_->pending) {
+        retire(pending.component, pending.origin);
+    }
+
+    dynamic_->relevantPending.ForEach(
+        [&](const ObjectHandle& component, navigation::NavNoticeOrigin& origin) noexcept {
+            retire(component, origin);
+        });
+
+    // 앞 맵 때부터 있던 다른 레벨의 요소는 새 맵이 저장한 tile에 없다.
+    if (Result<void> pushed = PushUnstoredElements(); !pushed) {
+        RequestFullRebuild("elements outside the streamed map", pushed.Error());
+    }
+}
+
+void NavigationWorldSubsystem::DropGoneRetiredLevels() noexcept {
+    if (!levelData_ || levelData_->retiredLevels.IsEmpty()) {
+        return;
+    }
+
+    bool any = false;
+    levelData_->retiredLevels.ForEach(
+        [&](ObjectHandle level) noexcept { any = any || world_->HasLevel(level); });
+    if (!any) {
+        levelData_->retiredLevels.Clear();
     }
 }
 

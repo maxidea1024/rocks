@@ -75,6 +75,9 @@ struct StreamingCellRecord {
     ROCKS_PROPERTY() BulkDataRef navigationData;
     ROCKS_PROPERTY() WorldBodyCodec navigationCodec = WorldBodyCodec::None;
     ROCKS_PROPERTY() uint64 navigationRawBytes = 0;
+    // 저장한 navmesh에 이 셀의 형상과 modifier가 들어 있는지다(Docs/Design/Navigation 8.7절).
+    // 거짓이면 셀이 오르내릴 때마다 DynamicModifiersOnly navmesh가 닿는 tile을 다시 짓는다.
+    ROCKS_PROPERTY() bool baseNavigation = true;
 };
 
 } // namespace rocks

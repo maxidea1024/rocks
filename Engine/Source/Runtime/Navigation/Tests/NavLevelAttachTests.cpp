@@ -1265,6 +1265,52 @@ uint32 StaleJobEntries(Span<const uint8> data, Span<const uint8> upper, bool ado
 
 } // namespace
 
+TEST(NavLevelAttach_ModifiersOnlyRelevantFollowsAdoption) {
+    // 8.7.3절: 셀로 나누지 않은 맵의 nav 관여 컴포넌트도 modifier volume과 같은 규칙이다. 시작
+    // 전에 있던 것은 저장한 그대로로 보되 실행 중 파괴하면 그 자리를 다시 짓고, 편입 창 안에서
+    // 놓은 것은 그 레벨의 데이터 tile을 다시 짓지 않는다.
+    const Array<uint8> home = BridgeData(WideBridge);
+    const Box<double> shiftedBox(FloorsBox.min + FlatShift, FloorsBox.max + FlatShift);
+    const Array<uint8> shifted = LevelData(
+        shiftedBox, [](AttachFixture& f) noexcept { return f.AddFloors(WideBridge, FlatShift); });
+    REQUIRE(!home.IsEmpty());
+    REQUIRE(!shifted.IsEmpty());
+    AttachFixture fixture{StringView(ModifiersOnlyLayer)};
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    const ObjectHandle homeLevel = fixture.AdoptLevel(home.View());
+    REQUIRE(!homeLevel.IsNull());
+    REQUIRE(fixture.AddFloors(WideBridge, Vec3d::Zero(), homeLevel));
+    const ObjectHandle early = SpawnRelevantHole(fixture, Vec3d::Zero(), homeLevel);
+    REQUIRE(!early.IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    REQUIRE(fixture.Tick());
+    CHECK(navigation.TileRebuildCount() == 0u);
+
+    REQUIRE(fixture.world->DestroyActor(early));
+    REQUIRE(fixture.TickAfterDestroy());
+    const uint64 rebuilt = navigation.TileRebuildCount();
+    CHECK(rebuilt > 0u);
+    CHECK(ProjectsSmall(navigation, Vec3d::Zero()));
+
+    const ObjectHandle level = fixture.AdoptLevel(shifted.View());
+    REQUIRE(!level.IsNull());
+    REQUIRE(fixture.AddFloors(WideBridge, FlatShift, level));
+    const ObjectHandle adopted = SpawnRelevantHole(fixture, FlatShift, level);
+    REQUIRE(!adopted.IsNull());
+    fixture.FinishAdoption(level);
+    REQUIRE(fixture.Tick());
+    CHECK(navigation.TileRebuildCount() == rebuilt);
+    CHECK(ProjectsSmall(navigation, FlatShift));
+
+    // 창이 닫힌 뒤 옮기면 실행 중 바뀜이다.
+    REQUIRE(MoveRelevantHole(fixture, adopted, FlatShift + LeftFloor));
+    REQUIRE(fixture.Tick());
+    CHECK(navigation.TileRebuildCount() > rebuilt);
+    CHECK(!ProjectsSmall(navigation, FlatShift + LeftFloor));
+    CHECK(ProjectsSmall(navigation, FlatShift));
+}
+
 TEST(NavLevelAttach_ModifiersOnlyAdoptionWindowCloses) {
     // 편입 창은 OnLevelAdopted(레벨 로더의 편입 끝)에서 닫힌다(5.5절 NV5d 리뷰 M-1): 그 뒤 같은
     // 레벨 modifier는 그 레벨 데이터 tile을 다시 짓는다. 데이터 없는 레벨 형상은 고정에 더하지

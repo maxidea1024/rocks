@@ -742,6 +742,8 @@ Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize 
     record.priority = plan.priority;
     record.blockOnSlowStreaming = state.blockingGrids[plan.grid];
     record.clientOnlyVisible = state.clientOnlyGrids[plan.grid];
+    // 층에 든 Actor는 저장한 navmesh에 들지 않는다(Docs/Design/Navigation 8.7.1절).
+    record.baseNavigation = plan.layers.IsEmpty();
     return record.layers.TryAppend(plan.layers.View());
 }
 

@@ -495,6 +495,10 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
         return LevelAttach::Unusable;
     }
 
+    if (kind == NavLevelDataKind::Main) {
+        ForgetEarlierMap(level);
+    }
+
     return LevelAttach::Attached;
 }
 
@@ -832,6 +836,10 @@ void NavigationWorldSubsystem::StackLevelTiles(ObjectHandle level, usize agent,
         (void)layers.TryPushBack(navigation::NavTileLayer{level, NavTileData()});
         (void)part.tiles.TryPushBack(key);
         (void)NavMeshInternal::MutableStateOf(navMesh)->unloadedTiles.Erase(key);
+        // 저장한 tile은 실행 중 바뀜을 담지 않는다. 다시 짓는다(8.7.2절 규칙 4).
+        if (IsTileChanged(agent, coord)) {
+            QueueRestoredTile(agent, coord);
+        }
     }
 }
 

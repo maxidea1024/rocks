@@ -2081,6 +2081,16 @@ public:
     //   const ObjectHandle baked = streamed ? world.MainLevel() : level;
     Result<int32> GetLevelStreamingCell(ObjectHandle level) const noexcept;
 
+    // level의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다
+    // (LevelAdoptOptions::baseNavigation — Docs/Design/Navigation 8.7절). 거짓이면 그 셀이 오르내릴
+    // 때마다 닿는 tile을 다시 지어야 한다. 셀이 아닌 Level은 늘 참이다. 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto base = world.IsLevelBaseNavigation(level);
+    //   if (base && !base.Value()) { /* 닿는 tile을 다시 짓기 */ }
+    Result<bool> IsLevelBaseNavigation(ObjectHandle level) const noexcept;
+
     // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
     // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
     // StaleHandle이다.
@@ -2702,6 +2712,8 @@ private:
         AssetId levelAsset;
         // 편입 때 받은 스트리밍 셀 번호다(셀이 아니면 NoStreamingCell).
         int32 streamingCell = NoStreamingCell;
+        // 저장한 navmesh에 든 셀인지다(편입 옵션 — 셀이 아니면 참).
+        bool baseNavigation = true;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).

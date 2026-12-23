@@ -4,9 +4,11 @@
 // Warning, 주 맵 바꾸기와 옛 셀, 레벨 인스턴스와의 쌓기, 자리 키우기, DynamicModifiersOnly의 짓지
 // 않는 좌표와 job.
 #include "NavLevelAttachFixture.h"
+#include "NavStreamedLevelFixture.h"
 #include "NavTestGeometry.h"
 #include "NavTileJobGate.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Navigation/NavLevelData.h>
@@ -18,7 +20,7 @@
 
 namespace rocks::test::nav_streamed_level_tests_file {
 
-using namespace nav_level_attach_fixture;
+using namespace nav_streamed_level_fixture;
 using nav_tile_job_gate::GateOpener;
 using nav_tile_job_gate::TestGate;
 using nav_tile_job_gate::TileJobHooksScope;
@@ -26,111 +28,12 @@ using nav_tile_job_gate::TileWorkers;
 
 namespace {
 
-// 넓은 바닥(±3000)을 사분면마다 한 묶음으로 나누는 칸(cm)이다.
-constexpr double QuadrantChunk = 4000.0;
-constexpr usize QuadrantCount = 4;
-// 사분면마다 하나인 점(cm)이다.
-const Vec3d SouthWest(-2000.0, -2000.0, 0.0);
-const Vec3d SouthEast(2000.0, -2000.0, 0.0);
-const Vec3d NorthWest(-2000.0, 2000.0, 0.0);
-const Vec3d NorthEast(2000.0, 2000.0, 0.0);
-const Vec3d QuadrantPoints[] = {SouthWest, SouthEast, NorthWest, NorthEast};
-// 작은 투영 범위다(cm — 그 자리의 다각형만 찾는다).
-const Vec3d PointExtent(5.0, 5.0, 50.0);
-// 바닥 가운데 tile(±1976 cm)을 저장 때 비우는 구멍의 배율이다(기본 반 크기 100).
-const Vec3d CenterHoleScale(20.0, 20.0, 3.0);
-// 그 안의 점(cm)이다.
-const Vec3d CenterPoint(500.0, 500.0, 0.0);
-// 구멍 밖 가장자리의 점(cm)이다. 저장 데이터에 tile이 있다.
-const Vec3d RingPoint(2500.0, 500.0, 0.0);
 // DataWithoutTiles의 바닥 반 크기(cm)다.
 constexpr double SmallFloorHalf = 500.0;
 // 바닥 전체를 덮는 장애물의 반 크기(cm)다. 바뀌면 모든 좌표를 다시 지으려 한다.
 const Vec3d MarkerHalf(3000.0, 3000.0, 50.0);
 // 주 맵과 겹치지 않는 자리다(cm).
 const Vec3d EastShift(8.0 * DefaultTileWidth, 0.0, 0.0);
-
-// 쿠킹처럼 나눈 데이터다.
-struct SplitLevel {
-    SplitLevel() noexcept
-        : whole(NavigationAllocator()), main(NavigationAllocator()), cells(NavigationAllocator()),
-          chunks(NavigationAllocator()) {
-    }
-
-    // point가 든 셀이다. 없으면 셀 수다.
-    usize CellAt(const Vec3d& point) const noexcept {
-        for (usize i = 0; i < chunks.Size(); ++i) {
-            const Box<double>& box = chunks[i].content;
-            if (point.x >= box.min.x && point.x < box.max.x && point.y >= box.min.y &&
-                point.y < box.max.y) {
-                return i;
-            }
-        }
-
-        return chunks.Size();
-    }
-
-    usize TileCount() const noexcept {
-        usize count = 0;
-        for (const NavTileChunk& chunk : chunks) {
-            count += chunk.tiles.Size();
-        }
-
-        return count;
-    }
-
-    Array<uint8> whole;
-    Array<uint8> main;
-    Array<Array<uint8>> cells;
-    Array<NavTileChunk> chunks;
-    bool ready = false;
-};
-
-SplitLevel Split(Array<uint8>&& whole, double chunkSize) noexcept {
-    SplitLevel out;
-    out.whole = Move(whole);
-    Result<NavLevelData> opened = NavLevelData::Open(out.whole.View());
-    if (!opened || !BuildNavTileChunks(opened.Value(), chunkSize, out.chunks)) {
-        return out;
-    }
-
-    Result<Array<uint8>> main = WriteNavMainData(opened.Value());
-    if (!main) {
-        return out;
-    }
-
-    out.main = Move(main.Value());
-    for (const NavTileChunk& chunk : out.chunks) {
-        const NavTileChunk* const placed[] = {&chunk};
-        Result<Array<uint8>> cell = WriteNavCellData(opened.Value(), placed);
-        if (!cell || !out.cells.TryPushBack(Move(cell.Value()))) {
-            return out;
-        }
-    }
-
-    out.ready = !out.cells.IsEmpty();
-    return out;
-}
-
-Array<uint8> WideFloorData(StringView layer, StringView agentName) noexcept {
-    return LevelData(
-        WideBox, [](AttachFixture& f) noexcept { return f.AddWideFloor(); }, layer, agentName);
-}
-
-// 사분면 넷으로 나눈 넓은 바닥이다.
-SplitLevel WideFloor() noexcept {
-    return Split(WideFloorData({}, {}), QuadrantChunk);
-}
-
-// 가운데를 구멍으로 비우고 지은 넓은 바닥이다.
-SplitLevel HoledFloor() noexcept {
-    return Split(LevelData(WideBox,
-                           [](AttachFixture& f) noexcept {
-                               return f.AddWideFloor() &&
-                                      !f.AddHole(Vec3d::Zero(), {}, CenterHoleScale).IsNull();
-                           }),
-                 QuadrantChunk);
-}
 
 // tile이 하나도 없는 레벨 데이터다. boxed면 바닥이 없는 자리의 경계 상자가 들었고, 아니면 경계
 // volume이 없는 레벨의 데이터다.
@@ -166,32 +69,6 @@ SplitLevel ShiftedFloors(const Vec3d& offset) noexcept {
         QuadrantChunk);
 }
 
-// split의 주 데이터 좌표 가운데 agent 0에서 미상주인 수다. navmesh 원점이 데이터 원점일 때 쓴다.
-usize UnloadedCount(const NavigationWorldSubsystem& navigation, const SplitLevel& split) noexcept {
-    Result<NavLevelData> main = NavLevelData::Open(split.main.View());
-    if (!main) {
-        return 0;
-    }
-
-    usize count = 0;
-    for (const NavTileCoord coord : main.Value().Agents()[0].streamed) {
-        count += navigation.IsTileUnloaded(0, coord) ? 1u : 0u;
-    }
-
-    return count;
-}
-
-bool HasFloorAt(NavigationWorldSubsystem& navigation, const Vec3d& point) noexcept {
-    return navigation.AgentNavMesh(0).ProjectPoint(point, PointExtent).IsOk();
-}
-
-// 셀 cell을 편입한다. 실패하면 빈 handle이다.
-ObjectHandle AdoptCellOf(AttachFixture& fixture, const SplitLevel& split, usize cell) noexcept {
-    return cell < split.cells.Size()
-               ? fixture.AdoptCell(split.cells[cell].View(), static_cast<int32>(cell))
-               : ObjectHandle{};
-}
-
 bool AdoptAllCells(AttachFixture& fixture, const SplitLevel& split,
                    Array<ObjectHandle>& levels) noexcept {
     for (usize i = 0; i < split.cells.Size(); ++i) {
@@ -202,23 +79,6 @@ bool AdoptAllCells(AttachFixture& fixture, const SplitLevel& split,
     }
 
     return true;
-}
-
-// 대기와 job이 끝날 때까지 Tick한다.
-bool SettleTiles(AttachFixture& fixture) noexcept {
-    NavigationWorldSubsystem& navigation = fixture.Navigation();
-    for (int i = 0; i < MaxSettleTicks; ++i) {
-        navigation.WaitForTileJobs();
-        if (!fixture.Tick()) {
-            return false;
-        }
-
-        if (navigation.PendingTileCount() + navigation.RunningTileJobCount() == 0) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // 바닥 전체를 덮는 장애물을 켠다. DynamicModifiersOnly가 그 안의 모든 좌표를 쌓는다.

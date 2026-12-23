@@ -470,6 +470,7 @@ Result<PreparedLevel> PrepareTryoutCell(Allocator& allocator, World& tryout,
     LevelAdoptOptions adopt;
     adopt.levelAsset = body.level;
     adopt.streamingCell = static_cast<int32>(cell);
+    adopt.baseNavigation = record.baseNavigation;
     // 원인은 읽은 자리에서 로그로 남긴다.
     ErrorCode nativeError = ErrorCode::None;
     auto prepared = level_detail::PrepareTryoutCookedBody(allocator, tryout, body, cooked,

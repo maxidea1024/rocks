@@ -178,15 +178,15 @@ const NavLinkEntry* FindLinkEntryIn(Span<const NavLinkEntry> entries,
 }
 
 Result<void> QueueLinkProjection(NavLinkTable& table, ObjectHandle component,
-                                 ObjectHandle dataLevel) noexcept {
+                                 const NavNoticeOrigin& origin) noexcept {
     for (NavPendingLink& pending : table.pending) {
         if (pending.component == component) {
-            pending.dataLevel = dataLevel;
+            pending.origin = MergeNoticeOrigins(pending.origin, origin);
             return Result<void>::Success();
         }
     }
 
-    if (!table.pending.TryPushBack(NavPendingLink{component, dataLevel})) {
+    if (!table.pending.TryPushBack(NavPendingLink{component, origin})) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

@@ -51,7 +51,7 @@ struct NavAttachedLevel {
 
 // 셀로 나눈 맵의 주 데이터 가운데 agent 하나의 몫이다(8.6절).
 struct NavStreamedAgent {
-    NavStreamedAgent() noexcept : coords(NavigationAllocator()) {
+    NavStreamedAgent() noexcept : coords(NavigationAllocator()), changed(NavigationAllocator()) {
     }
 
     // 주 데이터를 붙인 주 Level이다. null이면 셀 데이터를 붙일 수 없다.
@@ -62,6 +62,9 @@ struct NavStreamedAgent {
     float tileWidth = 0.0f;
     // 셀들에 든 모든 tile의 좌표 열쇠다(navmesh 원점 기준).
     HashSet<uint64> coords;
+    // 저장한 tile과 지금 World가 다를 수 있는 좌표의 열쇠다(8.7절 바뀐 좌표). 셀이 내려가도 남고
+    // 주 데이터와 함께 비워진다.
+    HashSet<uint64> changed;
 };
 
 // agent 하나의 붙이기 상태다.
@@ -87,7 +90,8 @@ struct NavAgentLevelState {
 struct NavLevelDataState {
     NavLevelDataState() noexcept
         : levels(NavigationAllocator()), agents(NavigationAllocator()),
-          levelsWithoutData(NavigationAllocator()), levelsWithoutArea(NavigationAllocator()) {
+          levelsWithoutData(NavigationAllocator()), levelsWithoutArea(NavigationAllocator()),
+          retiredLevels(NavigationAllocator()) {
     }
 
     // 데이터가 붙은 레벨이다(붙인 agent 몫이 하나도 없는 레벨은 넣지 않는다).
@@ -97,6 +101,9 @@ struct NavLevelDataState {
     Array<ObjectHandle> levelsWithoutData;
     // 걷는 영역 없음 표지 데이터로 편입한 레벨이다(시작 빌드의 패키지 레벨 Warning에서 뺀다).
     HashSet<ObjectHandle> levelsWithoutArea;
+    // 새 주 데이터가 붙을 때 이미 내려가던 레벨과 앞 맵의 셀이다. 그 뒤에 오는 이 레벨들의 통지는
+    // 새 맵의 바뀜이 아니다(8.7.1절). 모두 World에서 사라지면 비운다.
+    HashSet<ObjectHandle> retiredLevels;
 };
 
 } // namespace rocks::navigation

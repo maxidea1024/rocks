@@ -22,6 +22,9 @@
 #include <Navigation/NavLinkProxy.generated.h>
 #include <Navigation/NavLinkProxy.h>
 #include <Navigation/NavMeshTileBytes.h>
+#include <Navigation/NavModifierComponent.generated.h>
+#include <Navigation/NavModifierComponent.h>
+#include <Navigation/NavRelevantComponent.generated.h>
 #include <Navigation/NavSettingsFingerprint.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
@@ -309,6 +312,16 @@ struct AttachFixture {
 
     // 그 맵의 셀 cell을 빈 Level로 편입한다. data는 셀 데이터이고, 비면 tile이 없는 셀이다.
     ObjectHandle AdoptCell(Span<const uint8> data, int32 cell) noexcept {
+        return AdoptCellWith(data, cell, true);
+    }
+
+    // 저장한 navmesh에 들지 않은 셀(층에 든 셀)을 편입한다. 자기 tile이 없다.
+    ObjectHandle AdoptLayeredCell(int32 cell) noexcept {
+        return AdoptCellWith({}, cell, false);
+    }
+
+    // baseNavigation이면 저장한 navmesh가 담은 셀이다(8.7.1절).
+    ObjectHandle AdoptCellWith(Span<const uint8> data, int32 cell, bool baseNavigation) noexcept {
         if (source.IsNull()) {
             auto created = world->CreateLevel("NavDataLevel");
             if (!created) {
@@ -327,6 +340,7 @@ struct AttachFixture {
         options.levelAsset = StreamedMap;
         options.navigationData = data;
         options.streamingCell = cell;
+        options.baseNavigation = baseNavigation;
         return AdoptGraph(bytes.Value().View(), Move(options));
     }
 
@@ -390,6 +404,48 @@ struct AttachFixture {
     WorldSubsystemType subsystemTypes[1];
     UniquePtr<World> world;
 };
+
+// at에 nav 관여 컴포넌트(구멍)를 든 Actor를 놓는다. 주인 상자는 navigation에 관여하지 않으므로
+// 구멍은 컴포넌트의 기본 상자(반 100 cm)다. 실패면 빈 handle이다.
+inline ObjectHandle SpawnRelevantHole(AttachFixture& fixture, const Vec3d& at,
+                                      ObjectHandle level) noexcept {
+    SpawnParams params;
+    params.level = level;
+    auto actor = fixture.world->SpawnActor<Actor>(params);
+    if (!actor) {
+        return {};
+    }
+
+    auto box = fixture.world->AddComponent<BoxComponent>(actor.Value());
+    if (!box) {
+        return {};
+    }
+
+    auto rooted = fixture.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(box.Value()).IsOk();
+    });
+    auto placed = fixture.world->With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
+        value.SetCanEverAffectNavigation(false);
+        return value.SetRelativeLocation(at).IsOk();
+    });
+    const bool made = rooted && rooted.Value() && placed && placed.Value() &&
+                      fixture.world->AddComponent<NavModifierComponent>(actor.Value()).IsOk();
+    return made ? actor.Value() : ObjectHandle{};
+}
+
+// SpawnRelevantHole로 놓은 Actor를 옮긴다.
+inline bool MoveRelevantHole(AttachFixture& fixture, ObjectHandle actor, const Vec3d& to) noexcept {
+    auto root = fixture.world->With<Actor>(
+        actor, [](const Actor& value) noexcept { return value.RootComponent(); });
+    if (!root) {
+        return false;
+    }
+
+    auto moved = fixture.world->With<BoxComponent>(root.Value(), [&](BoxComponent& box) noexcept {
+        return box.SetRelativeLocation(to).IsOk();
+    });
+    return moved && moved.Value();
+}
 
 // build가 장면을 놓은 Game World를 짓고, agent 0 navmesh에서 그 경계 상자의 레벨 데이터를 쓴다.
 template <class Build>

@@ -492,6 +492,9 @@ struct LevelAdoptOptions {
     // Level 레코드가 기억하고 World::GetLevelStreamingCell로 돌려준다. 셀은 levelAsset이 있어야
     // 하고 main·levelInstanceGuid·항등이 아닌 levelTransform과 함께 쓸 수 없다(InvalidArgument).
     int32 streamingCell = NoStreamingCell;
+    // 셀의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다(StreamingCellRecord의 같은
+    // 이름 값 — Docs/Design/Navigation 8.7절). 셀이 아니면 보지 않는다.
+    bool baseNavigation = true;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).
