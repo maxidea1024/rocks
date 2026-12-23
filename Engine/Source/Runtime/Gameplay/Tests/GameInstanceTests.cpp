@@ -141,9 +141,11 @@ protected:
 
     void OnStart() noexcept override {
         Record("gi.start");
-        // Editor 종류는 BeginPlay하지 않는다(16.4절).
-        CHECK(CurrentWorld() != nullptr && (CurrentWorld()->State() == WorldState::Playing ||
-                                            CurrentWorld()->Kind() == WorldKind::Editor));
+        REQUIRE(CurrentWorld() != nullptr);
+        // Editor 종류는 BeginPlay하지 않고(16.4절), 클라이언트는 서버의 시작을 기다린다.
+        const bool waits =
+            CurrentWorld()->Kind() == WorldKind::Editor || GetNetMode() == NetMode::Client;
+        CHECK(CurrentWorld()->State() == (waits ? WorldState::Initialized : WorldState::Playing));
     }
 
     void OnShutdown() noexcept override {
