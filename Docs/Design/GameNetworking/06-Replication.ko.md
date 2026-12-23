@@ -40,22 +40,23 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | 지정자 | 뜻 | UE 대응 |
 | --- | --- | --- |
 | `Replicated` | 복제 필드 | `Replicated` |
-| `OnReplicated = 함수` | 클라이언트에서 값이 바뀐 뒤 호출. 인자 없음 또는 이전 값 하나 | `ReplicatedUsing`(RepNotify) |
-| `NetCondition = OwnerOnly \| SkipOwner \| InitialOnly` | 6.10절 | `COND_*` |
-| `NetGroup = 이름` | 그 그룹에 든 연결에만 보낸다(6.10절) | 없음(UE `COND_NetGroup`은 subobject 전용이고 필드에는 쓸 수 없다 — `CoreNetTypes.h:34`) |
+| `OnReplicated = "함수"` | 클라이언트에서 값이 바뀐 뒤 호출. 인자 없음 또는 이전 값 하나 | `ReplicatedUsing`(RepNotify) |
+| `NetCondition = "OwnerOnly" \| "SkipOwner" \| "InitialOnly"` | 6.10절 | `COND_*` |
+| `NetGroup = "이름"` | 그 그룹에 든 연결에만 보낸다(6.10절) | 없음(UE `COND_NetGroup`은 subobject 전용이고 필드에는 쓸 수 없다 — `CoreNetTypes.h:34`) |
 | `NetRange = "min..max"` | 정수·실수의 범위. bit 수와 수신 검증에 쓴다 | 없음(손으로 쓴 NetSerialize) |
 | `NetPrecision = 값` | 실수·벡터의 양자화 단위 | `FVector_NetQuantize*` |
-| `NetQuantize = Full \| Direction` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
+| `NetQuantize = "Full" \| "Direction"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
 | `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
 | `NetMaxCount = N` | 컨테이너·문자열의 원소 상한 | 없음 |
+| `NetSplit` | struct 필드의 멤버마다 변경 bit를 준다 | 없음(UE는 멤버 단위 비교) |
 
 ```cpp
-ROCKS_PROPERTY(Replicated, OnReplicated = OnOpenChanged)
+ROCKS_PROPERTY(Replicated, OnReplicated = "OnOpenChanged")
 bool open = false;
 ROCKS_SETTER(SetOpen, open)
 
-ROCKS_PROPERTY(Replicated, NetCondition = OwnerOnly, NetRange = "0..100")
+ROCKS_PROPERTY(Replicated, NetCondition = "OwnerOnly", NetRange = "0..100")
 int32 charge = 0;
 ROCKS_SETTER(SetCharge, charge)
 ```
@@ -100,7 +101,11 @@ schema 내용:
 | 컨테이너 | 6.12절 | |
 
 - **벡터는 지정하지 않으면 줄이지 않는다**(NWD63). 1 cm 단위를 기본으로 하면 크기·정규화된 방향·색처럼 1보다 작은 값이 뜻인 `Vec3`가 조용히 0이나 1이 된다. 위치·속도는 `NetPrecision = 1`을 달고, 표준 타입 `NetTransform`은 스스로 1 cm를 쓴다. `net.schema`는 필드마다 최대 bit 수를 보여 주고, 줄이지 않은 벡터에 표시를 단다.
-- 유한하지 않은 실수(무한대·NaN)는 어느 방식에서도 보내지 않는다. 권한 측은 0(무한대는 가장 큰 유한 값)으로 자르고, 받는 쪽은 위반으로 본다.
+- 유한하지 않은 실수(무한대·NaN)는 어느 방식에서도 보내지 않는다. 권한 측은 0(무한대는 가장 큰 유한 값, 범위에 0이 없으면 가까운 끝)으로 자르고, 받는 쪽은 위반으로 본다. -0은 0으로 싣는다.
+- **되돌린 값을 다시 양자화하면 같은 상태다.** 예측은 매 스텝 상태로 되돌린 값에서 이어 가므로(9.4절), 이것이 깨지면 멈춘 객체가 계속 바뀐 것으로 보인다. 크기가 같은 성분이 있는 회전(90° 회전 등)은 표기가 둘 이상이라 하나로 모은다. 방향은 정팔면체 바깥 변의 두 점을 하나로 모으고 다른 쪽은 위반이다.
+- 회전은 `NetQuantize = Full`이어도 단위 quaternion이다. 권한 측은 정규화하고(안 되면 항등 회전), 받는 쪽은 길이가 1에서 벗어난 값을 위반으로 본다.
+- `Predicted`와 `NetRange`를 함께 쓰면 상태에는 줄이지 않고 담지만 범위는 똑같이 지킨다. `float` 필드의 끝은 그 값을 `float`로 반올림한 값까지다(`0.1f`는 0.1보다 크다).
+- 새 상태는 `NetSchema::InitializeState`가 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈 문자열·컨테이너, 0이 범위에 없으면 가까운 끝. 한 번도 양자화하지 못한 필드를 실어도 받는 쪽이 위반으로 보지 않는다.
 - 상한을 넘은 `String`·`Text`·컨테이너는 자르지 않는다. 그 필드의 양자화가 `CapacityExceeded`로 실패하고 상태는 이전 값에 머문다(`net.quantize.rejected`, 개발 빌드 경고).
 - 범위를 벗어난 값을 권한 측이 쓰면 범위로 자르고 개발 빌드에서 경고한다(`net.quantize.clamped`). 수신 측은 범위 밖 bit 패턴을 위반으로 처리한다(2.8절).
 - **`Text`는 이력째 보낸다.** 푼 글자를 보내면 받는 쪽이 자기 언어로 다시 풀 수 없다. 내용은 리플렉션 codec이 쓰는 wire `Text`(18, `<Serialization/TextWire.h>`)와 같다: 잎 문구는 비어 있음·Invariant·Localized·코드 문구(키 + 원문), 조합 문구(Format·Integer)는 `WriteTextHistory`의 byte다(Localization 4.9절 "LZ7 구현 규칙").
@@ -267,7 +272,7 @@ enum class NetRole : uint8 {
 | 루트당 subobject | 255 | 고정 |
 | 복제 그룹 | 4,096 | `net.repl.max_groups` |
 | 문자열 필드 | 1,024 byte | 필드별 `NetMaxCount` |
-| 컨테이너 원소 | 1,024 | 필드별 `NetMaxCount` |
+| 컨테이너 원소 | 보통 컨테이너 64, 원소 단위 delta 타입(6.12절) 1,024 | 필드별 `NetMaxCount` |
 | 동적 토큰 | 65,536 | `net.repl.max_tokens` |
 
 한도에 닿으면 등록·추가가 실패하고(`CapacityExceeded`) 로그와 카운터에 남는다. 조용히 다른 동작으로 바꾸지 않는다.
@@ -295,11 +300,34 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 양자화 상태는 필드마다 고정 크기·정렬된 칸이다. 가변 길이 값(`String`·`Text`·컨테이너)의 칸은 블록 handle이다. 객체 하나의 상태는 64 KiB까지다.
 - 입력은 **값 모양** `NetValueShape`(종류, 대상 타입, 지정자, 멤버·원소의 모양, 멤버 주소 함수, 컨테이너 연산)의 나무다. NW5b가 등록된 타입에서 이 나무를 만들고, 시험은 손으로 만든다. 그래서 schema 만들기와 직렬화기는 등록부를 모른다.
 - 컨테이너는 형식을 모르고 다룬다: `RuntimeContainerOps`(ObjectRuntime, `<Object/ContainerValueOps.h>`)가 원소 수, 순회, 새 내용으로 통째 바꾸기를 준다. 원소를 모두 만든 뒤에 바꾸므로 실패하면 이전 내용이 남는다.
+- 값의 최대 bit 수는 참조를 48 bit(`NetMaxReferenceBits`)로 센다. codec은 번호로 실을 때 이 안에 들어야 한다. 토큰 표가 차서 글자를 싣는 예외는 넘을 수 있으므로 패킷 조립은 최대 bit 수를 절대 상한으로 쓰지 않는다. 16,384 bit 상한은 원소가 하나뿐인 `Optional`에는 걸지 않는다.
+- 읽기가 실패하면 할당 실패여도 reader는 실패 상태가 된다. 값 중간에 멈췄으므로 뒤 필드를 읽을 수 없다.
 - 객체 참조·이름·에셋·클래스의 상태는 이 프로세스의 값(핸들, `Name`, ID)이고, wire로 바꾸는 것은 `NetReferenceCodec`이 한다. 토큰 표와 객체 번호는 NW6에서 생기므로 그 구현도 NW6이다. NW5는 인터페이스와 시험용 구현만 둔다.
 - `Text`는 6.3절의 wire byte로 상태에 두고 byte로 비교한다. 같은 이력은 같은 byte다.
 - 해시의 정규 표현은 little-endian byte 열이다: 형식 번호, 타입 ID, 필드마다 (필드 ID, 직렬화기 번호, 종류·대상 타입 ID, 범위·정밀도의 비트, 방식, bit 수, 상한, 조건, 그룹 이름, `Predicted`, `NetSplit`). struct는 멤버를 같은 방식으로 잇는다.
 
-**지정자 규칙**(메타 컴파일러 오류):
+**등록된 타입에서 schema 만들기**(NW5b).
+
+- `FieldSchema::net`은 클래스 필드에서는 `Replicated`일 때만, struct 멤버에서는 `Net…` 지정자가 하나라도 있을 때만 null이 아니다. 별도의 필드 flag는 두지 않는다. 등록은 이 블록을 깊게 복사하고 상속 필드가 기반의 블록과 다르면 TypeMismatch다.
+- 필드 번호의 "선언 순서"는 `FieldNetMeta::order`(선언한 클래스 안에서 `Replicated` 필드의 순서)가 준다. 필드 표는 안정 ID 순이라 순서를 따로 싣는다. 기반이 앞이라는 것은 기반 사슬의 어느 schema에 처음 나오는지로 정한다. 통지 순서(7.11절)가 소스의 선언 순서로 읽히게 하려는 것이다.
+- 번호는 등록이 계산해 둔다: `TypeLease::NetFieldCount()`·`NetFieldIndex(id)`·`NetFieldAt(번호)`(`Notify` 번호와 같은 방식). 변경 표시(NW5c)와 schema가 같은 번호를 쓴다.
+- struct 멤버는 struct schema의 표 순서(안정 ID 순)로 펼친다. 멤버 순서는 통지에 보이지 않는다.
+- 컨테이너 연산은 `RuntimeFieldOps::container`·`RuntimeStructFieldOps::container`로 싣는다. 생성 코드가 `Replicated` 필드와 모든 struct 컨테이너 멤버에 채운다. Registry 컨테이너(`ObjectRefArray`·`ObjectRefMap`·`StructRefArray`)와 강한 참조는 Registry를 거쳐 써야 하므로 NW6에서 더한다. 그전까지는 schema 만들기가 Unsupported다.
+- 수학 타입은 struct의 native 형식 키로 알아본다. `CoreTypeBindings`에 의존하지 않는다.
+- 리플렉션 `MaxElements`가 기본 상한보다 작으면 그것이 상한이다. `NetMaxCount`가 `MaxElements`보다 크면 오류다.
+- 자기 자신을 담는 struct(`Array<Self>`)와 bit 멤버가 있는 struct는 Unsupported다.
+- `NetTypeSchema`가 `TypeLease`, `NetSchema`, 필드마다의 `storage`·`onReplicated` 함수를 함께 갖는다. `NetSchemaCache`는 타입 등록 revision마다 하나를 만들어 둔다. 옛 revision의 것은 쓰는 쪽이 놓을 때까지 산다.
+
+**지정자 규칙**(메타 컴파일러 오류). 메타 컴파일러는 헤더 하나만 보고 정할 수 있는 것을 막고, 다른 타입의 내용까지 봐야 하는 것(struct 멤버의 종류, 크기 상한)은 schema 만들기가 막는다.
+
+| 번호 | 내용 |
+| --- | --- |
+| RMC3500 | 지정자의 값이 틀림: 모르는 `NetCondition`·`NetQuantize`, `NetRange`의 문법·빈 범위, 0 이하의 `NetPrecision`, 범위 밖 `NetBits`·`NetMaxCount`, 식별자가 아닌 `NetGroup`·`OnReplicated` |
+| RMC3501 | 자리가 틀림: `Replicated` 없는 `Net…` 지정자, struct 멤버의 `Replicated` 등 필드 단위 지정자, `EditorOnly`·이벤트·bitfield·`Subobject` 필드 |
+| RMC3502 | 지원하지 않는 종류이거나 타입에 맞지 않는 지정자, 타입 폭을 벗어난 `NetRange`, 칸 수 2^32 초과, `MaxElements`보다 큰 `NetMaxCount` |
+| RMC3503 | 함께 쓸 수 없는 지정자(`Predicted`와 `SkipOwner` 등, `NetSplit`과 값 지정자) |
+| RMC3504 | `OnReplicated` 함수의 모양 |
+| RMC3505 | 클래스의 복제 필드 수(기반 포함)가 256을 넘음, 그룹이 8개를 넘음 |
 
 - 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`·`NetMaxCount`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
 - `EditorOnly`·이벤트·bitfield·`Digest256`·`InstancedStruct`·`PropertyBag` 필드에는 쓸 수 없다. `Transient`와는 함께 쓸 수 있다(저장하지 않지만 복제하는 값).
