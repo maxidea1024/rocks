@@ -52,6 +52,7 @@
   - 개정 49(UH5 세부 설계 — 53.10절): UH5를 UH5a(`CachePanel` — 창 캐시를 다시 만들 때 안 바뀐 가지를 옮겨 씀, `canCache`), UH5b(보관 표면의 `retainRendering`·`renderOnPhase`·`renderOnInvalidation`), UH5c(`UiFrameStatistics`와 Trace 카운터·`--budget` 보고), UH5d(HUD 견본과 측정)로 나눈다. 창 캐시가 늘 켜져 있어 지금 `CachePanel`은 창 안에서 효과가 없다.
   - 개정 50(UH5a·UH5b 구현 세부 — 53.10.2·53.10.3절): 재사용 조건에 매 프레임 요소 수·스타일·문구 revision을 더하고, 가지의 자리는 판이 기록 번호와 함께 쥔다. 부분 갱신이 실패하면 앞 기록을 버린다. 보관 표면은 자리만 바뀌면 다시 캡처하지 않고, UI 기록은 그대로인데 화면이 바뀌는 내용(거리장 글리프, UI 밖에서 다시 그린 텍스처, 머티리얼 값)은 호스트가 기록기에 알린다. 게임 화면에 표면 기록기가 없는 것을 찾아 UH5b2를 더한다(53.10.8절).
   - 개정 51(UH5b2·UH5c·UH5d 구현 세부 — 53.10.4·53.10.5·53.10.8절): 렌더 lane이 프레임을 버렸거나 글리프 올리기가 실패하면 보관 표면을 다시 캡처한다. 무효화는 이유별로 창마다 세고, 통계는 `UiStatisticsPublisher`가 창들의 합을 `ui.*` 카운터로 낸다. HUD의 막대와 조준선은 `HudFixed` 캐시 판 아래에 두고, `--budget=GameWidgetCache`가 캐시 없음·캐시·보관을 비교한다.
+  - 개정 52(UH6 세부 설계 — 53.11절): UH6를 UH6a(컴포넌트의 메시 기반·충돌·크기), UH6b(World 서브시스템 — 화면 공간 레이어와 그리기 주기), UH6c(가상 사용자 상호작용), UH6d(플레이어 입력), UH6e(장면 표시 — 렌더 세션 확인), UH6f(HDR 휘도 — Renderer PP5 뒤)로 나눈다.
 
 | 절 | 내용 |
 |---|---|
@@ -65,3 +66,4 @@
 | [53.8 UHB 세부 설계](53.08-UhbDesign.ko.md) | UI 혼합 공간을 UE와 맞춤 — UHB1 백버퍼 인코딩, UHB2 렌더 타깃·셰이더, UHB3 소비자·색 선택기·기준 이미지 |
 | [53.9 UH4 세부 설계](53.09-Uh4Design.ko.md) | 서식 텍스트 넓힘과 대화·자막·채팅 견본 — UH4a 스타일 시트, UH4b 인라인 Widget, UH4c 글자 드러내기, UH4d 견본 |
 | [53.10 UH5 세부 설계](53.10-Uh5Design.ko.md) | cache·retained 활용과 UI 통계 — UH5a CachePanel, UH5b 보관 갱신 규칙, UH5c 통계, UH5d 견본·측정 |
+| [53.11 UH6 세부 설계](53.11-Uh6Design.ko.md) | 월드 공간 위젯과 HDR UI — UH6a 컴포넌트, UH6b World 서브시스템, UH6c 상호작용, UH6d 플레이어 입력, UH6e 장면 표시, UH6f HDR |
