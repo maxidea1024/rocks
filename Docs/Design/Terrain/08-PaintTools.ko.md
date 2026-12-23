@@ -16,7 +16,7 @@
 | TN8b | 편집 모드: Paint 탭과 도구 다섯, 지금 칠 layer, 설정과 줄, 허용 목록 칠하기, Visibility의 칠 제한 | `TerrainEditor` |
 | TN8c | 칠 layer 조작: 더하기, 이름 바꾸기, 지우기, layer info 바꾸기, 채우기, 비우기. layer info 에셋 만들기와 찾기 | `TerrainTools`, `TerrainEditor` |
 | TN8d | Target Layers 묶음: 목록, 차례, 거르기, 메뉴, 썸네일 | `TerrainEditor` |
-| TN8e | weight 파일: 형식, 가져오기와 내보내기, 새 지형의 칠 layer, 상자의 weight, Reimport | `TerrainTools`, `TerrainEditor` |
+| TN8e | weight 파일: 형식, 가져오기와 내보내기, 새 지형의 칠 layer, 상자의 weight, 명령줄 | `TerrainTools`, `TerrainEditor` |
 
 TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다. 아래에는 UE에서 확인한 규칙과 정한 것을 적는다.
 
@@ -330,10 +330,97 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 
 #### 8.10.6 TN8e — weight 파일
 
-- 형식: `.png`(8 bit 회색), `.r8`, `.raw`(8 bit). `TerrainFileFormatRegistry`에 weight 형식 목록을 더하고 크기 맞춤, 타일, 임시 파일 쓰기는 높이와 같은 코드를 쓴다.
-- Import/Export 도구: 높이와 칠 layer마다 체크 상자와 파일 줄이 있다(IL). 가져오기는 칠 제한을 보지 않는다(UE). layer info가 없는 layer는 고를 수 없다.
-- 새 지형: 머티리얼의 칠 layer 목록과 파일, layer info 만들기, Layer Alphamap Type(Additive, Layered)이다.
-- 상자의 weight 파일(UE `GizmoImportLayers`), 목록의 Import, Export, Reimport 메뉴와 지형에 적는 다시 가져올 경로다.
+`IL`은 `LE/Private/LandscapeEditorDetailCustomization_ImportLayers.cpp`, `NL`은 `…_NewLandscape.cpp`, `IX`는 `…_ImportExport.cpp`, `CP`는 `…_CopyPaste.cpp`다. 높이 파일의 규칙은 7.9.5절과 8.9.8절이고, 여기 적지 않은 것은 모두 같다.
+
+| 단계 | 내용 |
+| --- | --- |
+| TN8e1 | 형식과 파일, 가져오기와 내보내기의 계산, 새 지형의 weight |
+| TN8e2 | Import/Export 도구의 칠 layer 줄 |
+| TN8e3 | 새 지형의 칠 layer 줄 |
+| TN8e4 | 상자의 weight 파일, 명령줄 |
+
+목록 메뉴의 "Import From/Export To File..."은 이 도구로 옮기는 것뿐이고 TN8d2에 있다. UE의 layer마다의 Import, Export, Reimport 함수와 지형에 적는 `ReimportLayerFilePath`는 5.8의 화면에서 부르는 곳이 없다. Rocks에는 두지 않는다.
+
+##### 형식과 파일(TN8e1)
+
+높이는 값이 16 bit이고 weight는 8 bit라는 것만 다르다. 같은 코드가 두 벌이 되지 않게 값의 타입(`uint16`, `uint8`)을 템플릿 인자로 받는다(UE `ILandscapeFileFormat<T>`).
+
+| 공용 | 높이 | weight |
+| --- | --- | --- |
+| `TerrainFileFormat`(설명, 확장자, 함께 읽는 파일, 크기 후보, `CanWrite`) | | |
+| `TerrainSampleFormat<T>`(`Read`, `Encode`) | `TerrainHeightFileFormat` | `TerrainWeightFileFormat` |
+| `TerrainSampleFormatRef<T>` | `TerrainHeightFormatRef` | `TerrainWeightFormatRef` |
+| `TerrainSampleImage<T>{size, values}` | `TerrainHeightImage` | `TerrainWeightImage` |
+| `TerrainSampleFile<T>`(타일, 바뀌었는지, 임시 파일 쓰기) | `TerrainHeightFile` | `TerrainWeightFile` |
+
+- 타일을 찾고, 크기를 맞춰 보고, 파일이 바뀌었는지 보고, 임시 파일에 쓰고 바꾸는 일은 값의 타입과 상관없는 `TerrainFileSet`이 한다. 템플릿은 값을 읽고 붙이는 얇은 껍질이다.
+- 등록부는 두 목록을 갖는다: `AddWeight`, `RemoveWeight`, `WeightFormats`, `FindWeight`. 같은 확장자를 높이와 weight가 하나씩 쓸 수 있다(`.png`, `.raw`).
+- `.png`: 8 bit 회색으로 읽고 쓴다. 회색이 아니면 빨강을 쓰고 알린다. 16 bit는 가장 가까운 8 bit 값으로 줄이고(높이의 257배를 되돌림) 알린다. 8 bit보다 낮은 회색은 0–255로 편다.
+- `.r8`, `.raw`: 헤더 없는 8 bit다. 크기는 같은 이름의 `.json`(`bpp`는 8)이고, `.r8`은 정사각형이면 없어도 된다. `.raw`가 높이인지 weight인지는 부르는 쪽이 고른 목록이 정하고, `.json`의 `bpp`가 다르면 거부한다.
+- 타일(`_x0_y0`)과 `flipY`도 같다.
+
+##### 계산(TN8e1)
+
+**가져오기** `ImportTerrainWeights(World&, terrainGuid, layerGuid, layerInfo, TerrainWeightImage, TerrainImportPlacement, sink)`. `TerrainImportMap<T>`이 높이와 같은 식으로 정점마다의 값을 만든다. 다른 점:
+
+- 파일이 덮지 않는 곳의 값(Subregion)은 0이다.
+- 쓰는 것은 칠 layer 하나의 weight 평면뿐이다. 다른 칠 layer와 weight alpha는 그대로다. 합은 병합이 맞춘다(UE도 edit layer에서는 맞추지 않는다).
+- 칠 제한을 보지 않는다(UE `None`). 평면이 없는 component에는 0이 아닌 값이 있을 때만 새로 만든다.
+- 구멍은 `EngineTerrainHoleLayerId`의 평면이고 다른 칠 layer와 같게 넣는다.
+- 지형의 목록에 없는 layer info도 받는다. 목록을 보는 것은 부르는 쪽이다. null은 `InvalidArgument`다.
+
+**내보내기** `ReadTerrainLayerWeights(World&, terrainGuid, layerGuid, layerInfo, TerrainWeightImage&)`는 edit layer 하나의 값이고 `ReadTerrainMergedWeights`는 병합된 값이다. component가 없는 정점은 0이다. 높이와 달리 이웃의 값을 늘이지 않는다: 빈 칸에 칠이 있는 것처럼 보이지 않게 한다(UE도 0이다).
+
+**새 지형.** `TerrainCreateTargetLayer`에 `weights`(지형의 정점 수만큼, 비면 칠 없음)를 더한다. 처음 edit layer의 평면이 된다. 모두 0인 component에는 평면을 만들지 않는다. layer info가 null인데 weight가 있거나 수가 다르면 `InvalidArgument`다. 파일을 지형 크기에 맞추는 것은 `TerrainImportSizing::Fit`을 높이와 함께 쓴다.
+
+**나머지 방식의 weight** `ResolveLayeredWeights(Span<TerrainLayeredWeights{values, isBlended}>)`. UE의 `Layered`는 layer마다의 값이 앞 layer들이 남긴 것 가운데 차지하는 비율이다: 위 layer부터 아래로 `아래 = 아래 · (255 − 위) / 255`(반올림)이다. 섞지 않는 layer(`None` 방식)는 줄지도 않고 아래를 줄이지도 않는다. UE는 줄지 않는 것만 거르고, 섞지 않는 layer도 아래를 줄인다. 그러면 섞지 않는 layer가 다른 layer의 칠을 지운다.
+
+##### Import/Export 도구의 줄(TN8e2)
+
+| 줄 | 이름 쪽 | 값 쪽 |
+| --- | --- | --- |
+| Heightmap File, Heightmap Export File | 체크 상자, 이름 | 8.9.8절과 같음. 체크하지 않으면 꺼진다 |
+| Layers | "Layers" | (헤더) |
+| 칠 layer마다 | 체크 상자, 작은 그림, 이름 | 오류 표시, 파일 칸, "..." |
+
+- **차례와 자리.** 높이 줄들 다음, 단추 앞이다(UE). 칠 layer는 지형의 목록 순서이고 마지막이 Visibility다. 목록에 없는 layer는 나오지 않는다. 지형에 칠 layer가 없으면 Visibility만 나온다.
+- **체크.** 높이와 layer마다 하나이고 가져오기와 내보내기가 함께 쓴다(UE). layer info가 없는 layer는 체크할 수 없다: "This layer doesn't have a valid Layer Info object assigned.". layer info 칸은 두지 않는다. UE의 칸은 지형이 아니라 이 도구의 복사본을 바꾸어 지형의 목록과 어긋난다. 정하는 곳은 Paint 탭의 목록이다.
+- 높이의 체크는 처음에 켜져 있다. UE는 꺼져 있어 파일을 골라도 단추가 켜지지 않는다.
+- **파일.** 가져올 파일과 내보낼 파일이 따로다. 체크하지 않은 줄의 파일 칸은 꺼진다. 되돌리기 화살표는 체크했거나 경로가 있을 때 나오고 둘 다 비운다. 여는 창의 제목은 "Import Layer", 저장 창은 "Export Layer"이고 처음 이름은 layer 이름이다. 마지막 폴더는 높이와 함께 쓴다.
+- 값은 도구 문서의 `layerFiles`(`TerrainLayerFileSettings{layerName, isSelected, importFile, exportFile}`)와 `usesHeightmapFile`이다. 바꾸면 undo 하나다. 기본값이 아닌 layer만 담고 이름으로 찾는다. 그래서 목록이 바뀌어도 맞출 것이 없고, 같은 이름이 돌아오면 값도 돌아온다. 저장하지 않는다.
+
+**읽기.** 고른 파일은 작업 스레드에서 연다: 크기 후보와 까닭만 알아내고 값은 두지 않는다. 큰 지형의 칠 layer 전체를 도구를 켜 둔 동안 들고 있지 않기 위해서다. 줄의 오류 표시와 단추가 이 결과를 쓴다. Import를 누르면 골라진 파일을 다시 열어 값까지 읽고, 다 읽으면 한 번에 넣은 뒤 값을 버린다. 누른 뒤 읽는 동안의 알림은 "Reading files…"다.
+
+**크기.** 골라진 파일은 모두 같은 크기여야 한다. 기준은 높이가 골라졌으면 높이 파일의 고른 크기이고, 아니면 목록에서 첫 layer 파일이다(지형과 같은 크기 후보, 없으면 첫 후보). 다른 파일은 그 크기가 후보에 없으면 줄에 "The size of this file (W×H) is not the same as the other files (W×H)."를 보이고 단추가 꺼진다. gizmo와 그림이 보이는 사각형이 모든 파일의 것이 된다. UE는 높이와 다를 때만 막는다.
+
+**단추.** 골라진 것이 하나 이상이고, 골라진 것마다 파일이 있고, Error가 없고, 기준 크기가 지형에 닿을 때 켜진다. 내보내기는 모두 쓸 수 있는 형식이고 서로 다른 파일일 때다. 두 줄의 경로나 함께 쓰는 파일(`.json`)이 겹치면 "Two exports write to the same file."을 알리고 꺼진다. UE는 말없이 덮어쓴다.
+
+**가져오기.** 크기가 지형과 다를 때의 물음은 모두에 한 번이다. Transaction 하나로 높이, layer들의 차례로 넣고 한 번 병합한다. 하나라도 실패하면 모두 되돌린다. 제목은 높이만이면 "Importing Terrain Heightmap", layer만이면 "Importing Terrain Layers", 둘 다면 "Importing Terrain Heightmap and Layers"다. UE는 파일마다 묻고 파일마다 Transaction이다. 읽는 동안 layer가 지워지거나 layer info가 바뀌었으면 넣지 않고 알린다. 다시 연 파일의 크기가 달라졌으면 멈추고 알린다.
+
+**내보내기.** 골라진 것을 모두 게임 스레드에서 읽고 작업 스레드가 차례로 쓴다. 같은 때의 지형이다. `exportEditLayer`는 weight에도 쓴다. 한 파일을 쓰지 못해도 나머지는 쓰고, 알림은 실패한 첫 파일의 까닭이다. 성공하면 하나일 때 그 이름, 여럿이면 수를 알린다.
+
+##### 새 지형의 줄(TN8e3)
+
+New 도구에 UE와 같은 차례로 더한다: Material, Layer Alphamap Type, Default Layer Asset Path, Layers(NL:370–400).
+
+| 줄 | 내용 |
+| --- | --- |
+| Layer Alphamap Type | 콤보 Additive(기본), Layered. 파일에서 가져올 때만 보인다. 사용자 설정이다 |
+| Default Layer Asset Path | 8.10.5절의 폴더 줄과 같은 값 |
+| Layers | 헤더. 오른쪽에 Auto-Fill 단추. 머티리얼에 칠 layer가 없으면 까닭을 알린다 |
+| 칠 layer마다 | 작은 그림, 이름 / layer info 칸, "+", 오류 표시, 파일 칸, "..." |
+
+- 목록은 고른 머티리얼의 칠 layer이고 늘 지금의 머티리얼에서 만든다. 줄의 값은 도구 문서의 `newLayers`(`TerrainNewLayerSettings{layerName, layerInfo, file}`)에 이름으로 둔다. 규칙은 `layerFiles`와 같다.
+- layer info 칸은 이름이 맞는 것만 보인다. "+"(Create Layer Info)는 비어 있을 때만 나오고 이름과 폴더를 묻는 창을 연다. Auto-Fill은 8.10.5절의 창에서 "create new assets"만 있는 것이고 빈 칸만 채운다. 에셋을 만드는 규칙은 8.10.4절이다.
+- 파일 칸은 가져올 때만 있다. 파일이 있는데 layer info가 없으면 "Can't import a layer file without a layer info"이고 만들 수 없다. 크기는 높이 파일과 같아야 한다.
+- 만들면 줄마다 지형의 목록에 하나씩 들어간다. layer info가 없는 것도 빈 채로 들어간다. 파일이 있는 것은 `Fit`과 방식 풀기를 거쳐 처음 edit layer의 weight가 된다. 새로 만들기(파일 없음)는 칠이 없다.
+- 읽기와 다시 읽기는 TN8e2의 것을 쓴다: Create를 누르면 weight를 읽고, 끝나면 만든다.
+
+##### 상자의 weight와 명령줄(TN8e4)
+
+- Copy/Paste의 "Gizmo Import / Export"에 "Layers" 줄들을 더한다. UE는 이름을 손으로 적는 배열(`FGizmoImportLayer{LayerFilename, LayerName, bNoImport}`)이고, 이름이 없는 layer면 말없이 버린다. Rocks는 지형의 칠 layer마다 체크 상자와 파일 칸이다(값은 `regionLayerFiles`). 크기는 높이 파일과 같아야 한다. 복사본의 weight는 파일의 값이고 비율은 1이다.
+- Export는 복사본에 든 것마다 저장 창을 차례로 연다: 높이, 그다음 layer마다(CP:575). 하나를 취소하면 아무것도 쓰지 않는다. 복사본이 높이만이면 지금과 같다.
+- `terrain-import`, `terrain-export`에 `--weight=<칠 layer>=<파일>`을 더한다. 여러 번 줄 수 있다. 같은 layer를 두 번 주면 사용법 오류다. `--weight`가 있으면 `--file`은 없어도 된다. 구멍은 `Visibility`다. 목록에 없거나 layer info가 없는 layer는 실행 실패다. 크기 규칙과 Transaction은 도구와 같은 함수(`ApplyTerrainImport`)를 쓴다.
 
 #### 8.10.7 시험
 
@@ -349,4 +436,9 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 | 조작 | 이름 규칙, 지우기와 바꾸기의 모든 edit layer(잠근 것 포함), 있는 평면에 더하기와 자르기, 빼기 표시, 허용 목록, 이름 바꾸기의 자리와 남은 칠, 채우기, 거부는 아무것도 바꾸지 않음, undo와 redo |
 | 목록 | 네 차례와 거꾸로, 목록에 없는 이름과 사라진 이름, 끌어 옮기기(앞, 뒤, 걸러진 줄 너머), 이름 바꾸기와 지우기 뒤의 차례, 낱말 거르기, 쓰지 않는 layer, undo |
 | 화면 | 도구마다의 줄, 줄을 다시 쓰는지, 고르기, 이름 고치기의 까닭, 메뉴의 켜짐, 만들기와 지우기의 창, 안내 셋, 수식키와 올림/내림 표시, 보기 모드마다의 칸 |
-| 파일 | 형식마다 왕복, 가져오기 네 방식, 고르지 않은 layer는 그대로 |
+| 파일 | 형식마다 왕복, 16 bit와 색 PNG, `bpp`가 다른 `.json`, 타일, 높이와 같은 확장자의 두 형식 |
+| 가져오기와 내보내기 | 네 방식의 참조 계산, 덮지 않는 곳의 0, 고르지 않은 layer와 다른 edit layer는 그대로, 평면이 없는 component, 구멍, 빈 칸의 0, 내보낸 파일을 다시 넣으면 바뀌는 정점이 없음, undo |
+| 새 지형의 weight | 처음 edit layer의 값, 모두 0인 component, 나머지 방식의 참조 계산(섞지 않는 layer 포함), 잘못된 입력 |
+| 도구의 줄 | 체크와 파일의 undo, 이름이 돌아온 layer, 크기가 다른 파일, layer info가 없는 layer, 겹치는 내보낼 파일, 물음 한 번, 실패하면 모두 되돌림, 읽는 동안의 변경 |
+| 새 지형의 줄 | 머티리얼을 바꾼 뒤의 줄, Auto-Fill, 파일만 있고 layer info가 없음, 만든 지형의 목록과 weight |
+| 상자와 명령줄 | 왕복, 크기가 다른 파일, 저장 창의 취소, `--weight`의 사용법 오류, 저장한 레벨을 다시 열어 읽은 값 |
