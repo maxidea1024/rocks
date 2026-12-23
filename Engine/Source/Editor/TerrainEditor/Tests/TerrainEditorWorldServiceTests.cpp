@@ -44,6 +44,7 @@
 #include <Terrain/Edit/TerrainEditDataFormat.h>
 #include <Terrain/Layers/TerrainLayerBlendMethod.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -52,9 +53,12 @@
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
+#include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/Display/TerrainDisplayMaterials.h>
+#include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainEditLayerClearTargets.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
@@ -63,6 +67,7 @@
 #include <World/World.h>
 #include <World/WorldSubsystemCatalog.h>
 
+#include "../../../Runtime/Terrain/Tests/TerrainRenderSendTestSupport.h"
 #include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
 #include "TerrainEditorTestSupport.h"
 
@@ -177,7 +182,8 @@ struct ServiceTerrainScene {
     }
 
     // withHole이면 저장소의 구멍 layer 패키지를 시험 엔진 Content에 복사한 뒤 연다.
-    bool Start(AssetEnv& env, bool withHole) noexcept {
+    // settings는 World의 설정 문맥이다(렌더 장면을 붙이는 시험).
+    bool Start(AssetEnv& env, bool withHole, config::ConfigContext* settings = nullptr) noexcept {
         if (!logsReady || !catalog.ready) {
             return false;
         }
@@ -191,7 +197,7 @@ struct ServiceTerrainScene {
             }
         }
 
-        return level.Start(env, &catalog.catalog, nullptr, {}, {}, nullptr, &services);
+        return level.Start(env, &catalog.catalog, settings, {}, {}, nullptr, &services);
     }
 
     // 서비스 객체를 목록에 등록해 token에 쥔다.
@@ -649,6 +655,55 @@ TEST(TerrainEditor_WorldServiceTick) {
     CHECK(!setup.HasMerge());
     CHECK(setup.BackendWarnings() == warningsBefore);
     CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 편집 표시(7.8절 TN6a4): 서비스 tick이 보기 모드 콘솔 변수와 layer info의 표시 색을 표시에 넘기고,
+// World가 끝나면 걷힌다. 없는 번호 1은 콘솔 변수가 거부한다.
+TEST(TerrainEditor_ViewModeCVar) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(terrain::RegisterTerrainConsoleSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.debug_view_mode",
+                                 "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.debug_view_mode",
+                                  "Lod"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+
+    terrain_render_send::SendFakeScene scene;
+    terrain_render_send::SendFakeMaterials materials(scene);
+    materials.expectedMissing = RuntimeMaterialMissing::Report;
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false, &context));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    CHECK(setup.service.FindDisplay(world) != nullptr);
+
+    // 렌더 연결이 없으면 아무것도 만들지 않는다.
+    setup.services.Tick();
+    CHECK(materials.createdCount == 0);
+    REQUIRE(world.SetRenderTerrainScene(&scene));
+    REQUIRE(world.SetRenderMaterialScene(&materials));
+    scene.Connect();
+    setup.services.Tick();
+    CHECK(setup.service.FindDisplay(world)->ViewMode() == TerrainViewMode::Lod);
+    CHECK(materials.LiveCount() == TerrainDisplayMaterials::LodColorCount);
+
+    // layer info의 표시 색은 열린 에셋에서 읽는다.
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakePhysicalMaterial(ServiceIcePath, ServiceIceId, ServiceIceFriction));
+    TerrainEditorLayerColors colors(setup.services);
+    REQUIRE(colors.Find(OpsGrass));
+    CHECK(colors.Find(OpsSand).Error() == ErrorCode::NotFound);
+    CHECK(colors.Find(ServiceIceId).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(setup.level.levels->Close());
+    CHECK(materials.LiveCount() == 0);
     CHECK(setup.EditorErrors() == 0);
 }
 

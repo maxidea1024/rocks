@@ -1,6 +1,10 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Result.h>
+#if ROCKS_WITH_EDITOR_DATA
+#include <Terrain/Render/TerrainViewMode.h>
+#endif
 
 namespace rocks::config {
 
@@ -21,5 +25,12 @@ namespace rocks::terrain {
 //       context.CompleteStartup()) { /* World를 이 문맥으로 만든다 */ }
 ROCKS_TERRAIN_API Result<void>
 RegisterTerrainConsoleSettings(config::ConfigContext& context) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// 콘솔 변수 terrain.debug_view_mode의 값이다(7.8.2절 — UE Landscape.DebugViewMode, 치트). 편집
+// World의 표시(TerrainWorldDisplay)만 따른다. 등록하지 않았으면 Fatal이다. 예:
+//   display.SetViewMode(terrain::ConsoleViewMode());
+ROCKS_TERRAIN_API TerrainViewMode ConsoleViewMode() noexcept;
+#endif
 
 } // namespace rocks::terrain

@@ -304,6 +304,9 @@ TEST(Terrain_LodConsoleSettings) {
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
         CHECK(TerrainLodConsoleValues::Current() == TerrainLodConsoleValues{});
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(terrain::ConsoleViewMode() == TerrainViewMode::Normal);
+#endif
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());

@@ -184,11 +184,11 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 - 견주는 번호는 다섯이다: 입력을 바꿀 때마다 오르는 상태 번호, 장면의 `ConnectionSerial`, 지형마다 `TerrainInfo::Serial()`(색인을 새로 만들 때마다 World에서 다른 값 — 같은 GUID로 다시 생긴 지형을 가른다), `TerrainInfo::ComponentsRevision()`(component를 더하고 뺄 때 오름), 선택 번호.
 - 표시할 것이 없고 앞 프레임에도 없었으면 바로 끝난다. 번호가 모두 같으면 붓만 보거나 끝난다. 붓만 움직였으면 붓 상자의 앞뒤 차이에 든 component만 본다.
-- LayerDebug, LayerDensity, LayerUsage, Lod, LayerContribution은 켜져 있는 동안 프레임마다 component를 훑어 값(배치, 텍스처 handle, `forcedLod`, 편집 번호)을 견준다. 이 값은 병합, 필드 편집, undo처럼 여러 길로 바뀌어 하나씩 알리면 빠진 길이 생긴다. 보기 모드를 켠 동안만 드는 비용이다.
+- LayerDebug, LayerDensity, LayerUsage, Lod, LayerContribution은 켜져 있는 동안 프레임마다 component를 훑어 값(`TerrainWeightmaps`, `forcedLod`, 편집 번호)을 견준다. 이 값은 병합, 필드 편집, undo처럼 여러 길로 바뀌어 하나씩 알리면 빠진 길이 생긴다. 보기 모드를 켠 동안만 드는 비용이다.
 - 기여는 `TerrainInfo::EditRevision(component)`이 바뀐 component만 다시 만든다. 병합 예약(`RequestMerge`, `RequestFullMerge`)이 올리는 번호다. 편집 소스를 바꾼 길은 모두 병합을 예약한다. 기여는 병합 결과가 아니라 edit layer 값이므로 병합을 기다리지 않는다.
 - 보낼 때는 **앞에 보낸 값과 다를 때만** `SetEditorDisplay`를 부른다.
 - 런타임 머티리얼은 값이 같으면 나눠 쓴다. 키는 (머티리얼, 파라미터 값, 텍스처)다. Density는 색 수만큼, LayerUsage는 component마다(시작 정점이 다르다), 붓은 하나다. 텍스처가 component마다 다른 것(LayerDebug, 영역, mask, 기여)도 component마다 있다.
-- LayerDebug는 weightmap 텍스처를 스스로 `Acquire`하고 `Release`한다. component를 숨기면 component가 텍스처를 놓았다가 다시 만드는데, 표시도 쓰고 있으면 같은 텍스처가 남는다. 견주는 값은 `TerrainWeightmaps` 포인터가 아니라 텍스처 handle이다. 놓는 것은 머티리얼 값을 바꾼 뒤다.
+- LayerDebug는 weightmap 텍스처를 스스로 `Acquire`하고 `Release`한다. component를 숨기면 component가 텍스처를 놓았다가 다시 만드는데, 표시도 쓰고 있으면 같은 텍스처가 남는다. 배치가 바뀌었는지는 쥐고 있는 `TerrainWeightmaps`의 포인터로 안다. 만든 뒤 바뀌지 않는 값이고, 쥐고 있어 주소가 되풀이되지 않는다. 놓는 것은 머티리얼 값을 바꾼 뒤다.
 - 새 표시를 보낸 **뒤에** 옛 머티리얼을 놓는다(접점의 규칙).
 - layer 색은 `TerrainPaintLayerSource`가 아니라 새 접점 `TerrainLayerColorSource`(id → 색)가 답한다. 섞기 값과 쓰는 때가 달라 병합 접점에 넣지 않는다. 에디터 구현은 `TerrainEditorPaintLayers`와 같은 패키지 길이고, layer 에셋이 바뀐 알림(`PackagesChanged`)에서 다시 묻는다. 답하지 못하면 자홍 (1, 0, 1)과 Warning 한 번이다.
 - 렌더 연결이 없으면(번호 0) 기다린다. 실패가 아니므로 로그가 없고, 번호가 생기면 전체를 다시 정한다. 편집 World는 연결보다 먼저 생긴다.

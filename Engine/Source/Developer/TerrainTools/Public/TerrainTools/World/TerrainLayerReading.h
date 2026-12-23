@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Collision/BodyMaterial.h>
+#include <Core/Math/Color.h>
 #include <Core/Result.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
@@ -38,6 +39,11 @@ struct ROCKS_TERRAINTOOLS_API TerrainLayerReading {
     // 패키지의 대표 에셋이 아니거나 layer info의 값이 범위 밖이면(Validate) InvalidArgument다.
     static Result<void> ReadCollision(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       ObjectHandle layerInfo, TerrainCollisionLayer& out) noexcept;
+
+    // layer info의 표시 색이다(layerUsageDebugColor — Layer Usage 보기 모드, 7.8.3절).
+    static Result<LinearColor> ReadUsageColor(ObjectRegistry& registry,
+                                              const ObjectAccessContext& access,
+                                              ObjectHandle layerInfo) noexcept;
 
     // 물리 재질의 값이다(ReadPhysicalBodyMaterial과 같고, 다른 클래스는 InvalidArgument다).
     static Result<void> ReadBodyMaterial(ObjectRegistry& registry,

@@ -17,12 +17,14 @@
 #include <Object/AssetId.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
+#include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 
 namespace rocks {
 
 class TerrainEditorHoleCheck;
 class TerrainEditorMerge;
+class TerrainWorldDisplay;
 class World;
 
 namespace editor {
@@ -37,7 +39,8 @@ class TransactionHistory;
 // 직전마다 저장 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
 // 소스(TerrainEditorPaintLayers)와 충돌 값 소스(TerrainEditorCollisionSource — 4.6절 5 TN3c1)는
 // 등록할 같은 서비스 목록으로 만든다. 처리기 Tick 뒤에는 구멍이 보이지 않는 지형을 찾고
-// (TerrainEditorHoleCheck — 14.7.4절), 새로 생겼으면 SetOnInvisibleHoles의 콜백을 부른다.
+// (TerrainEditorHoleCheck — 14.7.4절), 새로 생겼으면 SetOnInvisibleHoles의 콜백을 부른다. 그다음
+// 편집 표시(TerrainWorldDisplay — 7.8절)에 보기 모드 콘솔 변수를 넘기고 바뀐 것을 장면에 보낸다.
 //
 // 모듈(TerrainEditorModule)은 이것 하나를 쥐고 셸의 목록에 등록만 한다 — 시험은 셸 없이 목록에
 // 직접 등록한다.
@@ -79,6 +82,10 @@ public:
     // world의 구멍 검사다(없으면 nullptr). 포인터 수명은 Find와 같다.
     TerrainEditorHoleCheck* FindHoleCheck(const World& world) noexcept;
 
+    // world의 편집 표시다(없으면 nullptr). 편집 모드가 선택과 붓을 넘긴다. 보기 모드는 콘솔 변수
+    // terrain.debug_view_mode를 따르므로 여기서 바꾸지 않는다. 포인터 수명은 Find와 같다.
+    TerrainWorldDisplay* FindDisplay(const World& world) noexcept;
+
     // 칠한 구멍이 보이지 않는 component가 새로 생겼을 때 부를 콜백이다(사용자에게 알린다). 다시
     // 주면 바꾸고, 빈 것을 주면 부르지 않는다. 콜백 안에서 이 객체를 바꾸지 않는다.
     //
@@ -109,6 +116,7 @@ private:
         World* world = nullptr;
         UniquePtr<TerrainEditorMerge> merge;
         UniquePtr<TerrainEditorHoleCheck> holes;
+        UniquePtr<TerrainWorldDisplay> display;
     };
 
     // 서비스 콜백이다(context는 이 객체).
@@ -126,6 +134,7 @@ private:
     TerrainEditorPaintLayers paintLayers_;
     TerrainEditorCollisionSource collision_;
     TerrainEditorHoleMaterials holeMaterials_;
+    TerrainEditorLayerColors layerColors_;
     Array<Entry> entries_;
     Delegate<void()> onInvisibleHoles_;
 };

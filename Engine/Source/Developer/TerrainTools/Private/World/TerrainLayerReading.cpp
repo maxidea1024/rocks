@@ -80,6 +80,22 @@ Result<void> TerrainLayerReading::ReadCollision(ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
+Result<LinearColor> TerrainLayerReading::ReadUsageColor(ObjectRegistry& registry,
+                                                        const ObjectAccessContext& access,
+                                                        ObjectHandle layerInfo) noexcept {
+    auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
+    if (!info) {
+        return Result<LinearColor>::Failure(TerrainLayerClassError(info.Error()));
+    }
+
+    auto pointer = info.Value().Get();
+    if (!pointer) {
+        return Result<LinearColor>::Failure(pointer.Error());
+    }
+
+    return Result<LinearColor>::Success(pointer.Value()->layerUsageDebugColor);
+}
+
 Result<void> TerrainLayerReading::ReadBodyMaterial(ObjectRegistry& registry,
                                                    const ObjectAccessContext& access,
                                                    ObjectHandle physicalMaterial,

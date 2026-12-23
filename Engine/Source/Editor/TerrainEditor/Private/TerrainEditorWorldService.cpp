@@ -11,17 +11,20 @@
 #include <EditorBackend/WorldEditing/EditorWorldService.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <Platform/Fatal.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/Display/TerrainWorldDisplay.h>
+#include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
 namespace rocks {
 
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
-      entries_(TerrainAllocator()) {
+      layerColors_(services), entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -51,6 +54,11 @@ TerrainEditorMerge* TerrainEditorWorldService::Find(const World& world) noexcept
 TerrainEditorHoleCheck* TerrainEditorWorldService::FindHoleCheck(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].holes.Get() : nullptr;
+}
+
+TerrainWorldDisplay* TerrainEditorWorldService::FindDisplay(const World& world) noexcept {
+    const usize index = IndexOf(world);
+    return index < entries_.Size() ? entries_[index].display.Get() : nullptr;
 }
 
 usize TerrainEditorWorldService::IndexOf(const World& world) const noexcept {
@@ -96,10 +104,19 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(holes.Error());
     }
 
+    auto display =
+        UniquePtr<TerrainWorldDisplay>::TryMake(TerrainAllocator(), world, self.layerColors_);
+    if (!display) {
+        Log::Error(LogTerrainEditor, "The terrain editor display could not be made: {Error}",
+                   ErrorCodeName(display.Error()));
+        return Result<void>::Failure(display.Error());
+    }
+
     Entry entry;
     entry.world = &world;
     entry.merge = Move(made.Value());
     entry.holes = Move(holes.Value());
+    entry.display = Move(display.Value());
     if (auto pushed = self.entries_.TryPushBack(Move(entry)); !pushed) {
         platform::Fatal("A reserved terrain merge processor entry could not be added");
     }
@@ -145,6 +162,7 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
         return;
     }
 
+    // 빼면서 부서지는 표시가 스스로 걷는다.
     self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
@@ -175,6 +193,11 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
     if (TerrainEditorHoleCheck* holes = self.FindHoleCheck(world)) {
         holes->ReserveCheck();
     }
+
+    // layer info의 표시 색이 바뀌었을 수도 있다.
+    if (TerrainWorldDisplay* display = self.FindDisplay(world)) {
+        display->LayerColorsChanged();
+    }
 }
 
 void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
@@ -189,6 +212,15 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
     if (entry.holes->Tick(entry.merge->RenderProcessCount())) {
         (void)self.onInvisibleHoles_.ExecuteIfBound();
     }
+
+    // 콘솔 변수는 렌더 연결이 있는 World에서만 읽는다(TerrainWorldSubsystem::IsTickable과 같은
+    // 까닭 — 그리지 않는 World에는 설정 문맥이 없을 수 있다).
+    const RenderTerrainScene* scene = world.GetRenderTerrainScene();
+    if (scene != nullptr && scene->ConnectionSerial() != 0) {
+        entry.display->SetViewMode(terrain::ConsoleViewMode());
+    }
+
+    entry.display->Update();
 }
 
 } // namespace rocks

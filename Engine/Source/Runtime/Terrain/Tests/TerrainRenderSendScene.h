@@ -38,7 +38,8 @@ class SendFakeScene final : public RenderTerrainScene {
 public:
     static constexpr usize MaxCalls = 256;
     static constexpr usize MaxItems = 32;
-    static constexpr usize MaxItemMaterials = 4;
+    // LOD 보기 모드의 바탕이 여덟이다.
+    static constexpr usize MaxItemMaterials = 8;
     static constexpr usize MaxItemLods = 8;
 
     struct Item {

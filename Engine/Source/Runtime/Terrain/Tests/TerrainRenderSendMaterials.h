@@ -19,7 +19,8 @@ namespace rocks::test::terrain_render_send {
 class SendFakeMaterials final : public RenderMaterialScene {
 public:
     static constexpr usize MaxMaterials = 64;
-    static constexpr usize MaxValues = 8;
+    // Layer Usage 표시 머티리얼이 색 16개를 쓴다.
+    static constexpr usize MaxValues = 16;
     static constexpr uint32 StoreNumber = 7;
 
     struct VectorValue {
@@ -66,16 +67,24 @@ public:
             return Result<RuntimeMaterialId>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (failCreate || createdCount == MaxMaterials) {
+        // 자리를 다 쓰면 놓은 자리를 새 세대로 다시 쓴다.
+        usize index = createdCount;
+        for (usize at = 0; at < MaxMaterials && index == MaxMaterials; ++at) {
+            index = materials[at].users == 0 ? at : index;
+        }
+
+        if (failCreate || index == MaxMaterials) {
             return Result<RuntimeMaterialId>::Failure(ErrorCode::OutOfMemory);
         }
 
-        Material& material = materials[createdCount];
-        material.id.slot = SlotHandle{static_cast<uint32>(createdCount), 1};
+        const uint32 generation = materials[index].id.slot.generation + 1;
+        Material& material = materials[index];
+        material = Material{};
+        material.id.slot = SlotHandle{static_cast<uint32>(index), generation};
         material.id.store = StoreNumber;
         material.parent = parent;
         material.users = 1;
-        ++createdCount;
+        createdCount += index == createdCount ? 1 : 0;
         return Result<RuntimeMaterialId>::Success(material.id);
     }
 
@@ -105,7 +114,7 @@ public:
 
     Result<void> SetVector(RuntimeMaterialId id, Name parameter, const LinearColor& value,
                            RuntimeMaterialMissing missing) noexcept override {
-        CHECK(missing == RuntimeMaterialMissing::Ignore);
+        CHECK(missing == expectedMissing);
         Material* material = Edit(id);
         if (failSetVector) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -125,7 +134,7 @@ public:
 
     Result<void> SetInsertedTexture(RuntimeMaterialId id, Name parameter, SlotHandle texture,
                                     RuntimeMaterialMissing missing) noexcept override {
-        CHECK(missing == RuntimeMaterialMissing::Ignore);
+        CHECK(missing == expectedMissing);
         Material* material = Edit(id);
         if (material == nullptr || material->textureCount == MaxValues) {
             return Result<void>::Failure(ErrorCode::NotFound);
@@ -145,7 +154,7 @@ public:
 
     Result<void> SetScalar(RuntimeMaterialId id, Name parameter, float value,
                            RuntimeMaterialMissing missing) noexcept override {
-        CHECK(missing == RuntimeMaterialMissing::Ignore);
+        CHECK(missing == expectedMissing);
         ++scalarCalls;
         Material* material = Edit(id);
         if (scalarCalls == failScalarCall) {
@@ -166,7 +175,7 @@ public:
 
     Result<void> SetTexture(RuntimeMaterialId id, Name parameter, AssetId texture,
                             RuntimeMaterialMissing missing) noexcept override {
-        CHECK(missing == RuntimeMaterialMissing::Ignore);
+        CHECK(missing == expectedMissing);
         Material* material = Edit(id);
         if (material == nullptr) {
             return Result<void>::Failure(ErrorCode::NotFound);
@@ -240,6 +249,8 @@ public:
         return count;
     }
 
+    // 값을 넣는 쪽이 넘겨야 하는 처리다: 지형 송신은 Ignore, 편집 표시는 Report다.
+    RuntimeMaterialMissing expectedMissing = RuntimeMaterialMissing::Ignore;
     bool failCreate = false;
     bool failSetVector = false;
     bool failSetTexture = false;
@@ -247,7 +258,7 @@ public:
     usize failScalarCall = 0;
     usize scalarCalls = 0;
     Material materials[MaxMaterials];
-    // 만든 누적 수다(번호를 다시 쓰지 않는다).
+    // 만든 누적 수다(MaxMaterials까지 센다).
     usize createdCount = 0;
 
 private:

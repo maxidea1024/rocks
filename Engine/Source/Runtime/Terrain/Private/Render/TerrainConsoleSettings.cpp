@@ -1,4 +1,5 @@
 // 지형 LOD 콘솔 변수와 품질 묶음(Docs/Design/Terrain 3.8절·3.10.1절).
+#include <Base/Compiler.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
 
 #include <Config/CVar.h>
@@ -8,6 +9,22 @@
 #include <Terrain/Render/TerrainLodConsoleValues.h>
 
 namespace rocks {
+
+#if ROCKS_WITH_EDITOR_DATA
+// 콘솔에 쓰는 보기 모드 이름이다. 1은 UE처럼 없다.
+constexpr Span<const cvar::EnumEntry> CVarEnumNames(TerrainViewMode) noexcept {
+    static constexpr cvar::EnumEntry Entries[] = {
+        {"Normal", static_cast<int32>(TerrainViewMode::Normal)},
+        {"LayerDebug", static_cast<int32>(TerrainViewMode::LayerDebug)},
+        {"LayerDensity", static_cast<int32>(TerrainViewMode::LayerDensity)},
+        {"LayerUsage", static_cast<int32>(TerrainViewMode::LayerUsage)},
+        {"Lod", static_cast<int32>(TerrainViewMode::Lod)},
+        {"WireframeOnTop", static_cast<int32>(TerrainViewMode::WireframeOnTop)},
+        {"LayerContribution", static_cast<int32>(TerrainViewMode::LayerContribution)},
+    };
+    return Entries;
+}
+#endif
 
 namespace terrain_console_detail {
 
@@ -55,6 +72,14 @@ constinit cvar::CVar<float> LodDistributionScaleVar =
               "LOD settings ignore it.")
         .Range(TerrainScaleMin, TerrainScaleMax);
 
+#if ROCKS_WITH_EDITOR_DATA
+constinit cvar::CVar<TerrainViewMode> DebugViewModeVar =
+    cvar::Var("terrain.debug_view_mode", TerrainViewMode::Normal)
+        .Help("How the editor viewports show terrains. LayerDebug and LayerContribution only show "
+              "in the terrain edit mode.")
+        .Cheat();
+#endif
+
 // 품질 묶음이다(UE sg.LandscapeQuality). 수준이 콘솔 변수를 바꾸지는 않는다(UE
 // BaseScalability.ini에도 LandscapeQuality 절이 없다) — 품질별 LOD 값을 쓰는 지형이 수준을 읽는다.
 constinit cvar::CVarGroup TerrainQualityGroup =
@@ -77,10 +102,22 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
         return region;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto registered = context.Register(DebugViewModeVar); !registered) {
+        return registered;
+    }
+#endif
+
     return context.Register(OverrideLod0ScreenSizeVar, OverrideLod0DistributionVar,
                             OverrideLodDistributionVar, OverrideLodBlendRangeVar,
                             Lod0DistributionScaleVar, LodDistributionScaleVar, TerrainQualityGroup);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TerrainViewMode ConsoleViewMode() noexcept {
+    return terrain_console_detail::DebugViewModeVar.Get();
+}
+#endif
 
 } // namespace terrain
 
