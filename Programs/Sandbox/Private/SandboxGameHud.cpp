@@ -240,6 +240,14 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(mode.Error());
     }
 
+    // 보관 레이어·내용 그림자의 텍스처를 만든다(Hide가 뗀다).
+    if (auto attached = viewport_.AttachRenderer(screen.UiRenderer()); !attached) {
+        Log::Error(LogSandboxHud, "The game HUD surfaces could not be prepared: {Error}",
+                   ErrorCodeName(attached.Error()));
+        Hide();
+        return Result<bool>::Failure(attached.Error());
+    }
+
     screen_ = &screen;
     screen.AttachGameViewport(&viewport_);
     Log::Info(LogSandboxHud, "Game HUD {Path} is shown", SandboxGameHudPath);
@@ -254,6 +262,8 @@ void SandboxGameHud::Hide() noexcept {
     if (screen_ != nullptr) {
         screen_->AttachGameViewport(nullptr);
     }
+
+    viewport_.DetachRenderer();
 
     // 화면 동작 mapping은 플레이어 화면 입력에 남으므로 뗀다 — 남으면 같은 플레이어로 다시 Show할
     // 때 AddActionMapping이 AlreadyExists다. 붙이기 전에 실패했으면 NotFound다(할 일 없음).

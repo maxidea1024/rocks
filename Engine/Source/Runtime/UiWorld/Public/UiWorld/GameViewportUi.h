@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/DrawBatch.h>
+#include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/InputAdapter.h>
@@ -44,6 +46,7 @@ class GameViewportUiSubsystem;
 //   GameViewportUi viewport(allocator, windowHost);
 //   REQUIRE(viewport.Create());
 //   (void)viewport.Resize(width, height, scale);
+//   REQUIRE(viewport.AttachRenderer(uiRenderer));       // 보관 표면·그림자·post buffer 타깃
 //   (void)subsystem.Attach(viewport);
 //   viewport.BeginFrame();
 //   auto route = viewport.RouteInput(player, event);   // ToGame이면 게임 입력에 넣는다
@@ -105,16 +108,39 @@ public:
     const SharedPtr<ui::AnchorCanvas>& FullScreenLayer() const noexcept;
     ui::Application& App() noexcept;
 
+    // 이 화면의 보관 표면·내용 그림자·post buffer 타깃을 만들 렌더러를 붙인다(Docs/Design/UiToolkit
+    // 53.10.8절). 붙이지 않으면(headless) 그 Element들은 텍스처를 받지 못해 그려지지 않는다.
+    // vectorImages는 앱과 보관 표면 안의 SVG brush를 푼다(null이면 그리지 않는다). 둘 다
+    // DetachRenderer나 이 객체가 사라질 때까지 산다. 오류: 이미 붙었으면 Busy, 할당 실패.
+    //
+    // 사용 예:
+    //   (void)viewport.AttachRenderer(screenHost.UiRenderer());
+    //   ... 프레임 ...
+    //   viewport.DetachRenderer();   // 렌더러를 멈추기 전
+    Result<void> AttachRenderer(ui::UiRenderer& renderer,
+                                ui::VectorImageResolver* vectorImages = nullptr) noexcept;
+    // 타깃을 모두 돌려주고 렌더러를 뗀다. 붙지 않았으면 아무것도 하지 않는다. 마지막 Record의
+    // 버퍼가 이 객체의 pass를 가리키므로 그 버퍼를 넘긴 뒤에 부른다.
+    void DetachRenderer() noexcept;
+    // 거리장으로 바뀐 글리프처럼 그리기 목록은 그대로인데 화면이 바뀌었다. 다음 기록에서 보관
+    // 표면을 모두 다시 그린다. 렌더러가 없으면 아무것도 하지 않는다.
+    void InvalidateSurfaces() noexcept;
+    // 글리프·아이콘을 올려 오른 텍스처 내용 revision을 지난 것으로 친다(UI 밖 변경이 아니다).
+    // beforeUpload는 올리기 전 UiRenderer::TextureContentRevision()이다.
+    void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
+
     // 프레임을 시작한다(미룬 해체 통지가 여기서 돈다 — 21.4절). 입력 라우팅 전에 부른다.
     void BeginFrame() noexcept;
     // 배치·그리기 목록을 갱신해 창 대상(window)을 buffer에 더한다. buffer는 다음 RecordWindows까지
-    // 이 객체의 그리기 묶음을 가리킨다. 오류: 만들기 전이거나 크기가 없으면 NotReady, 배치·그리기·
-    // 버퍼 오류는 그 오류.
+    // 이 객체의 그리기 묶음을 가리킨다. 렌더러가 붙어 있으면 다시 그릴 보관 표면 pass를 먼저
+    // 쌓는다. 오류: 만들기 전이거나 크기가 없으면 NotReady, 배치·그리기·버퍼 오류는 그 오류(이번에
+    // 쌓은 pass는 버리고, 먼저 쌓여 있던 pass는 남긴다).
     Result<void> Record(ui::UiWindowSurfaceId window, ui::UiDrawBuffer& buffer) noexcept;
     // 창 안 영역에 놓인 viewport를 그린다. 배치·그리기 목록을 갱신해 target(Resize 크기, 투명
     // 바탕)에 그리는 보관 pass를 buffer에 쌓는다(WorldWidgetPresenter와 같은 길). 보관 pass는
     // 다음 대상 앞에 그려지므로 호스트는 이 텍스처를 쓰는 자기 창 대상(AddWindow)보다 먼저
-    // 부른다. target은 호스트가 Resize 크기로 만들어 쥔다. 오류: 만들기 전이거나 크기가 없으면
+    // 부른다. target은 호스트가 Resize 크기의 감마 혼합 타깃(UiTargetBlendSpace::Gamma)으로 만들어
+    // 쥔다. 보관 표면 pass와 실패 처리는 Record와 같다. 오류: 만들기 전이거나 크기가 없으면
     // NotReady, 빈 target은 InvalidArgument, 배치·그리기·버퍼 오류는 그 오류.
     //
     // 사용 예(Strata viewport 패널 — 장면 그림 위에 합성):
@@ -233,8 +259,11 @@ private:
     void LoseWindowFocus() noexcept;
     // 가둠·커서 숨김·상대 이동을 지금 상태에 맞춘다(바뀐 것만 host에 부른다).
     void SyncWindow() noexcept;
-    // 배치·그리기 목록을 지금 크기로 갱신한다(Record·RecordToTexture 공용).
-    Result<void> UpdateBatch() noexcept;
+    // 배치하고 다시 그릴 표면 pass를 buffer에 쌓은 뒤 그리기 목록을 갱신한다(Record·
+    // RecordToTexture 공용). 실패하면 부른 쪽이 DropSurfacePasses를 부른다.
+    Result<void> UpdateBatch(ui::UiDrawBuffer& buffer) noexcept;
+    // 이번 기록이 쌓은 표면 pass를 버린다(keep은 기록 전 pass 수). 버린 표면은 다음에 다시 그린다.
+    void DropSurfacePasses(ui::UiDrawBuffer& buffer, usize keep) noexcept;
     // RouteInput 본체다(끝에 창 상태를 맞추는 것은 RouteInput이 한다).
     Result<InputRoute> RouteEvent(ObjectHandle player, const input::InputEvent& event) noexcept;
     // player는 사건의 플레이어다. UI 처리기가 그 플레이어를 지웠으면 사건은 UI 몫으로 끝난다
@@ -251,6 +280,10 @@ private:
     ui::Application app_;
     ui::InputAdapter adapter_;
     ui::DrawBatch batch_;
+    // 붙인 렌더러와 이 화면의 표면 기록기다(AttachRenderer — 둘은 함께 있거나 함께 없다).
+    ui::UiRenderer* renderer_ = nullptr;
+    UniquePtr<ui::SurfaceRecorder> surfaces_;
+    uint64 surfaceFrame_ = 0;
     SharedPtr<ui::Overlay> root_;
     SharedPtr<ui::Overlay> players_;
     SharedPtr<ui::AnchorCanvas> fullScreen_;

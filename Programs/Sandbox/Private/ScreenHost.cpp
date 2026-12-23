@@ -1286,8 +1286,16 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
     // 그 앞으로 옮긴다.
     // 글꼴 갱신 실패는 그 프레임의 새 글리프만 빠지고 다음 프레임이 다시 시도하므로 UI는 그대로
     // 그린다.
-    Result<void> fonts =
-        fonts_ != nullptr ? fonts_->BeginFrame(gameViewport_->App()) : Result<void>::Success();
+    Result<void> fonts = Result<void>::Success();
+    if (fonts_ != nullptr) {
+        auto begun = fonts_->BeginFrame(gameViewport_->App());
+        if (!begun) {
+            fonts = Result<void>::Failure(begun.Error());
+        } else if (begun.Value()) {
+            gameViewport_->InvalidateSurfaces();
+        }
+    }
+
     gameViewport_->BeginFrame();
     if (auto recorded = gameViewport_->Record(surface_, buffer); !recorded) {
         return recorded;
@@ -1295,9 +1303,12 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
 
     // 기록하며 새로 래스터한 글리프를 이 프레임 그리기 전에 올린다.
     if (fonts_ != nullptr) {
+        const uint64 beforeUpload = ui_.TextureContentRevision();
         if (auto uploaded = fonts_->Upload(); !uploaded) {
             fonts = Move(uploaded);
         }
+
+        gameViewport_->AdvanceTextureContentSeen(beforeUpload);
     }
 
     if (!fonts && !fontsWarned_) {
@@ -1347,6 +1358,11 @@ Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) 
     auto packet = added ? ui_.RecordWindows(arena, *buffer.Value())
                         : Result<ui::UiFramePacket>::Failure(added.Error());
     ui_.ReleaseDrawBuffer(*buffer.Value());
+    // 그리지 못한 프레임의 보관 표면은 비어 있다. 다음 프레임에 다시 그린다.
+    if (!packet && gameViewport_ != nullptr) {
+        gameViewport_->InvalidateSurfaces();
+    }
+
     return packet;
 }
 
