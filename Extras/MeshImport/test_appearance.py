@@ -186,7 +186,10 @@ def verify(commandlet, project, cook):
         if cook:
             config = project / "Config" / "CookSettings.json5"
             config.parent.mkdir(exist_ok=True)
-            config.write_text(json.dumps({"alwaysCook": ["/Game/"]}), encoding="utf-8")
+            # Forward+의 D3D11 형식은 머티리얼에 텍스처 2장만 남긴다(Docs/Design/Renderer 7.4절). 여기서는 그 한도가
+            # 아니라 색·노멀·거칠기를 가진 임포트 결과가 쿠킹되는지 보므로 Deferred로 쿠킹한다.
+            settings = {"alwaysCook": ["/Game/"], "renderPaths": ["Deferred"]}
+            config.write_text(json.dumps(settings), encoding="utf-8")
             run("asset-cook", "--profile=Windows")
             for target in [asset, *slots, *refs]:
                 run("asset-load-cooked", "--profile=Windows", target)
