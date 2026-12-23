@@ -29,6 +29,12 @@ constexpr float CurveLabelGap = 3;
 // 맞춤 여백은 높이의 절반을 넘지 않고, 이 길이보다 짧지 않다(UE).
 constexpr double CurveFitMaximumPadding = 0.5;
 constexpr double CurveFitMinimumPadding = 1.0e-5;
+// 값 범위가 이보다 좁으면 평평한 곡선으로 보고 0–1의 가운데에 둔다(UE KINDA_SMALL_NUMBER).
+constexpr double CurveFlatRange = 1.0e-4;
+// Normalized의 처음 값 범위다(UE).
+constexpr Interval<double> CurveNormalizedView{-0.1, 1.1};
+// 칸의 값 글자 자릿수를 정하는 간격(값 범위의 비율)이다.
+constexpr double CurveLaneValueStep = 0.1;
 // 시간 스냅이 없을 때 화살표 한 칸이 옮기는 보이는 폭의 비율이다.
 constexpr double CurveNudgeFraction = 0.01;
 
@@ -66,8 +72,8 @@ void Include(Optional<Interval<double>>& range, double value) noexcept {
 
 CurveView::CurveView(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), tracks_(allocator),
-      selection_(allocator), valueLines_(allocator), timeLines_(allocator), valueLabels_(allocator),
-      timeLabels_(allocator), scratch_(allocator) {
+      selection_(allocator), valueLines_(allocator), timeLines_(allocator), labels_(allocator),
+      scratch_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -133,8 +139,7 @@ Result<CurveId> CurveView::AddCurve(CurveSource& source) noexcept {
 
     ++nextCurve_;
     fitPending_ = fitPending_ || (tracks_.Size() == 1 && !viewSet_);
-    InvalidateArrangement();
-    InvalidatePaint();
+    TracksChanged();
     return Result<CurveId>::Success(tracks_[tracks_.Size() - 1]->id);
 }
 
@@ -158,10 +163,25 @@ void CurveView::RemoveCurve(CurveId curve) noexcept {
 
     const usize selected = selection_.Size();
     selection_.RemoveCurve(curve);
-    InvalidatePaint();
+    TracksChanged();
     if (selection_.Size() != selected) {
         SelectionChanged();
     }
+}
+
+void CurveView::TracksChanged() noexcept {
+    for (usize i = 0; i < tracks_.Size(); ++i) {
+        tracks_[i]->lane = i;
+    }
+
+    if (mode_ == CurveViewMode::Stacked) {
+        viewDirty_ = true;
+        InvalidateLayout();
+    }
+
+    UpdateRanges();
+    InvalidateArrangement();
+    InvalidatePaint();
 }
 
 usize CurveView::CurveCount() const noexcept {
@@ -194,8 +214,100 @@ const CurveKeyView* CurveView::FindKey(const CurveKeyRef& ref) const noexcept {
     return nullptr;
 }
 
-const CurveSpace& CurveView::SpaceOf(const Track&) const noexcept {
-    return space_;
+Box2<float> CurveView::LaneOf(const Track& track) const noexcept {
+    const Vec2 size = space_.Size();
+    const auto count = static_cast<float>(math::Max(tracks_.Size(), usize{1}));
+    // 받은 높이를 고르게 나눈다. 칸보다 낮아도 순서는 남는다.
+    const float height = math::Max((size.y - CurveLaneGap * (count + 1)) / count, 1.0f);
+    const float top = CurveLaneGap + static_cast<float>(track.lane) * (height + CurveLaneGap);
+    return {{0, top}, {size.x, top + height}};
+}
+
+CurveSpace CurveView::SpaceOf(const Track& track) const noexcept {
+    CurveSpace space = space_;
+    if (mode_ == CurveViewMode::Absolute) {
+        return space;
+    }
+
+    Interval<double> shown = space_.Value();
+    if (mode_ == CurveViewMode::Stacked) {
+        // 칸 아래가 0, 위가 1이 되게 요소 전체의 값 범위를 정한다.
+        const Box2<float> lane = LaneOf(track);
+        const auto bottom = static_cast<double>(lane.max.y);
+        const double height = bottom - static_cast<double>(lane.min.y);
+        shown = {(bottom - static_cast<double>(space_.Size().y)) / height, bottom / height};
+    }
+
+    const double scale = track.range.Size();
+    (void)space.SetView(space_.Time(),
+                        {track.range.min + shown.min * scale, track.range.min + shown.max * scale});
+    return space;
+}
+
+CurveSpace CurveView::CurveSpaceOf(CurveId curve) const noexcept {
+    const Track* track = FindTrack(curve);
+    return track ? SpaceOf(*track) : space_;
+}
+
+void CurveView::UpdateRanges() noexcept {
+    if (gesture_ == Gesture::PressKey || gesture_ == Gesture::PressMiddle || IsDraggingKeys()) {
+        return;
+    }
+
+    for (const auto& track : tracks_) {
+        if (track->rangeKnown) {
+            continue;
+        }
+
+        track->rangeKnown = true;
+        Interval<double> range(0, 0);
+        if (const Optional<Interval<double>> values = track->source->ValueRange()) {
+            range = *values;
+        } else if (const double flat = track->source->Evaluate(0); math::IsFinite(flat)) {
+            range = {flat, flat};
+        }
+
+        if (range.Size() <= CurveFlatRange) {
+            const double middle = range.min + range.Size() * 0.5;
+            range = {middle - 0.5, middle + 0.5};
+        }
+
+        if (range == track->range) {
+            continue;
+        }
+
+        track->range = range;
+        if (mode_ != CurveViewMode::Absolute) {
+            track->sampled = false;
+            // 칸의 값 글자도 바뀐다.
+            viewDirty_ = viewDirty_ || mode_ == CurveViewMode::Stacked;
+        }
+    }
+}
+
+void CurveView::SetMode(CurveViewMode mode) noexcept {
+    if (mode == mode_) {
+        return;
+    }
+
+    CancelGesture();
+    if (mode_ == CurveViewMode::Absolute) {
+        absoluteValue_ = space_.Value();
+    }
+
+    mode_ = mode;
+    const Interval<double> value = mode == CurveViewMode::Absolute     ? absoluteValue_
+                                   : mode == CurveViewMode::Normalized ? CurveNormalizedView
+                                                                       : Interval<double>(0, 1);
+    (void)space_.SetView(space_.Time(), value);
+    UpdateRanges();
+    SetHovered({});
+    InvalidateLayout();
+    ViewChanged();
+}
+
+CurveViewMode CurveView::Mode() const noexcept {
+    return mode_;
 }
 
 const CurveSpace& CurveView::Space() const noexcept {
@@ -204,7 +316,7 @@ const CurveSpace& CurveView::Space() const noexcept {
 
 Result<void> CurveView::SetView(const Interval<double>& time,
                                 const Interval<double>& value) noexcept {
-    auto set = space_.SetView(time, value);
+    auto set = space_.SetView(time, mode_ == CurveViewMode::Stacked ? space_.Value() : value);
     if (set) {
         viewSet_ = true;
         fitPending_ = false;
@@ -233,7 +345,22 @@ void CurveView::FitAll() noexcept {
     }
 
     // 키가 하나도 없으면 시간 범위는 그대로다.
-    FitTo(time ? *time : space_.Time(), value ? *value : space_.Value());
+    const Interval<double> nextTime = time ? *time : space_.Time();
+    if (mode_ == CurveViewMode::Absolute) {
+        FitTo(nextTime, value ? *value : space_.Value());
+        return;
+    }
+
+    if (space_.IsValid() && value) {
+        // Absolute로 돌아갔을 때도 전체가 보이게 한다.
+        absoluteValue_ = PaddedView(*value, absoluteValue_, static_cast<double>(space_.Size().y));
+    }
+
+    if (mode_ == CurveViewMode::Normalized) {
+        (void)space_.SetView(space_.Time(), CurveNormalizedView);
+    }
+
+    FitTo(nextTime, space_.Value());
 }
 
 void CurveView::FitSelection() noexcept {
@@ -243,7 +370,9 @@ void CurveView::FitSelection() noexcept {
         for (const CurveKeyView& key : track->keys) {
             if (selection_.ContainsKey(track->id, key.handle)) {
                 Include(time, key.time);
-                Include(value, key.value);
+                Include(value, mode_ == CurveViewMode::Normalized
+                                   ? (key.value - track->range.min) / track->range.Size()
+                                   : key.value);
             }
         }
     }
@@ -253,7 +382,7 @@ void CurveView::FitSelection() noexcept {
         return;
     }
 
-    FitTo(*time, *value);
+    FitTo(*time, mode_ == CurveViewMode::Stacked ? space_.Value() : *value);
 }
 
 void CurveView::FitTo(const Interval<double>& time, const Interval<double>& value) noexcept {
@@ -394,6 +523,7 @@ Result<void> CurveView::ReadTrack(Track& track) noexcept {
     track.keys = Move(keys);
     track.revision = revision;
     track.read = true;
+    track.rangeKnown = false;
     track.sampled = false;
     return Result<void>::Success();
 }
@@ -510,61 +640,114 @@ void CurveView::ApplyTextContext(const UiHostServices& host) noexcept {
     InvalidatePaint();
 }
 
-Result<void> CurveView::ShapeLabel(Array<SharedPtr<TextLabel>>& labels, usize index, double value,
-                                   double step) noexcept {
-    if (index == labels.Size()) {
+Result<void> CurveView::ShapeLabel(usize index, StringView text, ColorRef color, Vec2 at,
+                                   Vec2 pivot) noexcept {
+    if (index == labels_.Size()) {
         auto made = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
 
-        if (auto added = labels.TryPushBack(made.Value()); !added) {
+        if (auto added = labels_.TryPushBack({made.Value()}); !added) {
             return added;
         }
     }
 
+    AxisLabel& label = labels_[index];
+    label.at = at;
+    label.pivot = pivot;
+    label.label->SetColor(color);
+    return label.label->ShapeValue(*shaper_, text, fontSize_);
+}
+
+Result<void> CurveView::ShapeValueLabel(usize index, double value, double step, Vec2 at,
+                                        Vec2 pivot) noexcept {
     scratch_.Clear();
     if (auto formatted = FormatChartValue(value, step, false, scratch_); !formatted) {
         return formatted;
     }
 
-    labels[index]->SetColor(ColorRef::FromTheme(ThemeSlot::Foreground));
-    return labels[index]->ShapeValue(*shaper_, scratch_.View(), fontSize_);
+    return ShapeLabel(index, scratch_.View(), ColorRef::FromTheme(ThemeSlot::Foreground), at,
+                      pivot);
+}
+
+Result<void> CurveView::BuildLaneLabels(usize& used) noexcept {
+    // 칸마다 이름(왼쪽 위)과 값 범위(오른쪽 위·아래)다. 평평한 곡선은 가운데 값 하나다.
+    const float right = space_.Size().x - CurveLabelGap;
+    for (const auto& track : tracks_) {
+        const Box2<float> lane = LaneOf(*track);
+        scratch_.Clear();
+        if (auto named = ResolveDisplayText(track->source->Name(), scratch_);
+            !named && named.Error() == ErrorCode::OutOfMemory) {
+            return named;
+        }
+
+        auto shaped =
+            ShapeLabel(used++, scratch_.View(), ColorRef::Specified(track->source->Color()),
+                       {CurveLabelGap, lane.min.y + CurveLabelGap}, {0, 0});
+        const Optional<Interval<double>> values = track->source->ValueRange();
+        const double step = track->range.Size() * CurveLaneValueStep;
+        if (shaped && values && values->Size() > CurveFlatRange) {
+            shaped = ShapeValueLabel(used++, track->range.max, step,
+                                     {right, lane.min.y + CurveLabelGap}, {1, 0});
+            if (shaped) {
+                shaped = ShapeValueLabel(used++, track->range.min, step,
+                                         {right, lane.max.y - CurveLabelGap}, {1, 1});
+            }
+        } else if (shaped) {
+            const float middle = (lane.min.y + lane.max.y) * 0.5f;
+            shaped = ShapeValueLabel(used++, track->range.min + track->range.Size() * 0.5, step,
+                                     {right, middle - CurveLabelGap}, {1, 1});
+        }
+
+        if (!shaped) {
+            return shaped;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CurveView::RebuildLabels() noexcept {
     const Vec2 size = space_.Size();
-    auto valueStep = BuildCurveGridLines(space_.Value(), static_cast<double>(size.y),
-                                         size.y / CurveValueGridDivisions, valueLines_);
-    auto timeStep = BuildCurveGridLines(space_.Time(), static_cast<double>(size.x),
-                                        CurveTimeGridSpacing, timeLines_);
-    if (!valueStep || !timeStep) {
-        return Result<void>::Failure(!valueStep ? valueStep.Error() : timeStep.Error());
+    usize used = 0;
+    Result<void> shaped = Result<void>::Success();
+    if (mode_ == CurveViewMode::Stacked) {
+        valueLines_.Clear();
+        shaped = BuildLaneLabels(used);
+    } else {
+        auto step = BuildCurveGridLines(space_.Value(), static_cast<double>(size.y),
+                                        size.y / CurveValueGridDivisions, valueLines_);
+        shaped = step ? Result<void>::Success() : Result<void>::Failure(step.Error());
+        for (const CurveGridLine& line : valueLines_) {
+            if (shaped && line.major) {
+                const auto y = static_cast<float>(space_.ValueToPixel(line.value));
+                shaped =
+                    ShapeValueLabel(used++, line.value, step.Value(), {CurveLabelGap, y}, {0, 1});
+            }
+        }
     }
 
-    const auto shape = [this](Span<const CurveGridLine> lines, double step,
-                              Array<SharedPtr<TextLabel>>& labels) noexcept {
-        usize used = 0;
-        for (const CurveGridLine& line : lines) {
-            if (!line.major) {
-                continue;
-            }
+    if (!shaped) {
+        return shaped;
+    }
 
-            if (auto shaped = ShapeLabel(labels, used, line.value, step); !shaped) {
-                return shaped;
-            }
-
-            ++used;
+    auto step = BuildCurveGridLines(space_.Time(), static_cast<double>(size.x),
+                                    CurveTimeGridSpacing, timeLines_);
+    shaped = step ? Result<void>::Success() : Result<void>::Failure(step.Error());
+    for (const CurveGridLine& line : timeLines_) {
+        if (shaped && line.major) {
+            const auto x = static_cast<float>(space_.TimeToPixel(line.value));
+            shaped = ShapeValueLabel(used++, line.value, step.Value(),
+                                     {x + CurveLabelGap, size.y - CurveLabelGap}, {0, 1});
         }
+    }
 
-        while (labels.Size() > used) {
-            (void)labels.TryRemoveAt(labels.Size() - 1);
-        }
+    while (labels_.Size() > used) {
+        (void)labels_.TryRemoveAt(labels_.Size() - 1);
+    }
 
-        return Result<void>::Success();
-    };
-    auto shaped = shape(valueLines_.View(), valueStep.Value(), valueLabels_);
-    return shaped ? shape(timeLines_.View(), timeStep.Value(), timeLabels_) : Move(shaped);
+    return shaped;
 }
 
 Result<void> CurveView::Rebuild() noexcept {
@@ -606,7 +789,14 @@ uint64 CurveView::SampleCount() const noexcept {
 }
 
 Vec2 CurveView::ComputeDesiredSize(float) const noexcept {
-    return CurveViewDefaultSize;
+    if (mode_ != CurveViewMode::Stacked) {
+        return CurveViewDefaultSize;
+    }
+
+    const auto count = static_cast<float>(tracks_.Size());
+    return {
+        CurveViewDefaultSize.x,
+        math::Max(CurveViewDefaultSize.y, CurveLaneHeight * count + CurveLaneGap * (count + 1))};
 }
 
 Result<void> CurveView::Arrange(const Geometry& geometry) noexcept {
@@ -621,6 +811,7 @@ Result<void> CurveView::Arrange(const Geometry& geometry) noexcept {
         viewDirty_ = true;
     }
 
+    UpdateRanges();
     ApplyPendingFit();
     if (auto rebuilt = Rebuild(); !rebuilt) {
         Log::Warning(LogCurveView, "The curve view could not be rebuilt: {Error}",
@@ -628,35 +819,17 @@ Result<void> CurveView::Arrange(const Geometry& geometry) noexcept {
     }
 
     // 축 글자는 트리 밖이다. 직접 배치한다.
-    const auto place = [&geometry](TextLabel& label, Vec2 at) noexcept {
-        return label.Arrange(
-            geometry.MakeChild(label.ComputeDesiredSize(1), {1, 0, 0, 1, at.x, at.y}, {}, {}));
-    };
-    auto arranged = Result<void>::Success();
-    usize next = 0;
-    for (const CurveGridLine& line : valueLines_) {
-        if (!arranged || !line.major || next >= valueLabels_.Size()) {
-            continue;
+    for (const AxisLabel& axis : labels_) {
+        const Vec2 size = axis.label->ComputeDesiredSize(1);
+        const Vec2 at{axis.at.x - axis.pivot.x * size.x, axis.at.y - axis.pivot.y * size.y};
+        if (auto arranged =
+                axis.label->Arrange(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
+            !arranged) {
+            return arranged;
         }
-
-        TextLabel& label = *valueLabels_[next++];
-        const auto y = static_cast<float>(space_.ValueToPixel(line.value));
-        arranged = place(label, {CurveLabelGap, y - label.ComputeDesiredSize(1).y});
     }
 
-    next = 0;
-    for (const CurveGridLine& line : timeLines_) {
-        if (!arranged || !line.major || next >= timeLabels_.Size()) {
-            continue;
-        }
-
-        TextLabel& label = *timeLabels_[next++];
-        const auto x = static_cast<float>(space_.TimeToPixel(line.value));
-        arranged = place(label, {x + CurveLabelGap,
-                                 geometry.size.y - label.ComputeDesiredSize(1).y - CurveLabelGap});
-    }
-
-    return arranged;
+    return Result<void>::Success();
 }
 
 void CurveView::BeginEdit(const Text& label) noexcept {

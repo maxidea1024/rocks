@@ -22,6 +22,9 @@ namespace {
 constexpr float CurveMinorGridAlpha = 0.05f;
 constexpr float CurveMajorGridAlpha = 0.10f;
 constexpr float CurveZeroGridAlpha = 0.30f;
+// 칸의 바탕 불투명도와 칸을 나누는 가로선 수다(UE).
+constexpr float CurveLaneAlpha = 0.04f;
+constexpr int32 CurveLaneDivisions = 4;
 // 곡선 두께와 가리킨 곡선에 더하는 두께다(UE).
 constexpr float CurveThickness = 2.0f;
 constexpr float CurveHoverThickness = 1.5f;
@@ -71,6 +74,29 @@ LinearColor WithAlpha(LinearColor color, float alpha) noexcept {
 
 } // namespace
 
+Result<void> CurveView::PaintLanes(PaintList& list, int32 layer) const noexcept {
+    const Geometry& geometry = GetGeometry();
+    const LinearColor ink = list.Theme().Get(ThemeSlot::Foreground);
+    for (const auto& track : tracks_) {
+        const Box2<float> lane = LaneOf(*track);
+        auto painted = PaintSolid(list, geometry, lane, WithAlpha(ink, CurveLaneAlpha), layer);
+        for (int32 i = 0; painted && i <= CurveLaneDivisions; ++i) {
+            const float at = static_cast<float>(i) / static_cast<float>(CurveLaneDivisions);
+            const float y = math::Round(lane.min.y + (lane.max.y - lane.min.y) * at);
+            // 위·가운데·아래가 굵은 선이다.
+            painted = PaintSolid(
+                list, geometry, {{lane.min.x, y}, {lane.max.x, y + 1}},
+                WithAlpha(ink, i % 2 == 0 ? CurveMajorGridAlpha : CurveMinorGridAlpha), layer);
+        }
+
+        if (!painted) {
+            return painted;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CurveView::PaintGrid(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
     const Vec2 size = geometry.size;
@@ -98,14 +124,8 @@ Result<void> CurveView::PaintGrid(PaintList& list, int32 layer) const noexcept {
         }
     }
 
-    for (const auto& label : valueLabels_) {
-        if (auto painted = label->OnPaint(list, layer); !painted) {
-            return painted;
-        }
-    }
-
-    for (const auto& label : timeLabels_) {
-        if (auto painted = label->OnPaint(list, layer); !painted) {
+    for (const AxisLabel& axis : labels_) {
+        if (auto painted = axis.label->OnPaint(list, layer); !painted) {
             return painted;
         }
     }
@@ -126,7 +146,7 @@ Result<void> CurveView::PaintTrack(PaintList& list, const Track& track, bool hov
     }
 
     // 점은 x가 줄지 않는다. 첫 키와 마지막 키의 x로 셋으로 나눈다(경계 점은 양쪽이 함께 쓴다).
-    const CurveSpace& space = SpaceOf(track);
+    const CurveSpace space = SpaceOf(track);
     const double firstKey = space.TimeToPixel(track.keys[0].time);
     const double lastKey = space.TimeToPixel(track.keys[track.keys.Size() - 1].time);
     usize first = 0;
@@ -157,7 +177,7 @@ Result<void> CurveView::PaintTrack(PaintList& list, const Track& track, bool hov
 
 Result<void> CurveView::PaintKeys(PaintList& list, const Track& track, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
-    const CurveSpace& space = SpaceOf(track);
+    const CurveSpace space = SpaceOf(track);
     const Vec2 size = icons::CurveKeySize;
     const Vec2 border{CurveKeyBorder, CurveKeyBorder};
     const LinearColor backing = list.Theme().Get(ThemeSlot::Recessed);
@@ -249,7 +269,14 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
         return painted;
     }
 
-    painted = PaintGrid(list, layer);
+    if (mode_ == CurveViewMode::Stacked) {
+        painted = PaintLanes(list, layer);
+    }
+
+    if (painted) {
+        painted = PaintGrid(list, layer);
+    }
+
     for (usize i = 0; painted && i < tracks_.Size(); ++i) {
         painted = PaintTrack(list, *tracks_[i], tracks_[i]->id == hovered_.curve, layer);
     }
@@ -287,7 +314,7 @@ Result<SharedPtr<Element>> CurveView::MakeHoverToolTip() noexcept {
         return Made::Failure(ErrorCode::NotFound);
     }
 
-    const CurveSpace& space = SpaceOf(*track);
+    const CurveSpace space = SpaceOf(*track);
     double time = space.TimeAt(static_cast<double>(hoverAt_.x));
     double value = track->source->Evaluate(time);
     if (const CurveKeyView* key = FindKey({hovered_.curve, hovered_.key})) {

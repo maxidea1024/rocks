@@ -41,6 +41,13 @@ struct CurveView::Track {
 
     CurveId id = CurveId::None;
     CurveSource* source = nullptr;
+    // 더한 순서다. Stacked의 칸 번호다.
+    usize lane = 0;
+    // 0–1로 맞추는 값 범위다(길이가 0이 아니다). rangeKnown이 거짓이면 다시 잰다.
+    Interval<double> range{0, 1};
+    bool rangeKnown = false;
+    // 누른 자리의 값이다. 끌기는 여기서 잰다.
+    double pressValue = 0;
     // 마지막으로 읽은 소스의 값이다.
     uint64 revision = 0;
     bool read = false;
@@ -61,7 +68,7 @@ void CurveView::ForEachHandle(const Track& track, Callback&& callback) const noe
         return;
     }
 
-    const CurveSpace& space = SpaceOf(track);
+    const CurveSpace space = SpaceOf(track);
     const double reach = static_cast<double>(CurveHandleLength) / space.PixelsPerTime();
     constexpr CurveKeyPart sides[] = {CurveKeyPart::Arrive, CurveKeyPart::Leave};
     bool shown = false;

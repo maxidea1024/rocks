@@ -14,6 +14,7 @@
 #include <ToolElements/Curves/CurveSource.h>
 #include <ToolElements/Curves/CurveSpace.h>
 #include <ToolElements/Curves/CurveTangentVisibility.h>
+#include <ToolElements/Curves/CurveViewMode.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -33,6 +34,9 @@ inline constexpr float CurveKeyHitMargin = 2;
 inline constexpr float CurveHoverDistance = 10;
 // 맞춤이 위아래·양옆에 두는 여백이다.
 inline constexpr double CurveFitPadding = 50;
+// 칸을 나눈 보기에서 곡선 하나가 원하는 높이와 칸 사이다(UE SCurveEditorViewStacked).
+inline constexpr float CurveLaneHeight = 150;
+inline constexpr float CurveLaneGap = 10;
 
 // 곡선 여럿을 한 화면에 그리고 고치는 요소다(Docs/Design/UiToolkit 53.12.4절 — UE
 // SInteractiveCurveEditorView). 휠과 Alt+오른쪽 끌기로 확대하고 오른쪽 끌기로 옮긴다. 키는
@@ -83,12 +87,23 @@ public:
     // 없는 번호면 null이다.
     CurveSource* FindCurve(CurveId curve) const noexcept;
 
-    // 보이는 시간·값 범위와 픽셀 변환이다.
+    // 곡선을 놓는 방식이다. 바꾸면 진행하던 끌기를 취소한다. 시간 범위는 그대로이고, Absolute로
+    // 돌아오면 전에 보던 값 범위도 돌아온다. Stacked는 곡선 수만큼 높이를 원하므로 ScrollBox 안에
+    // 두면 좋다.
+    void SetMode(CurveViewMode mode) noexcept;
+    CurveViewMode Mode() const noexcept;
+
+    // 보이는 시간·값 범위와 픽셀 변환이다. Normalized의 값은 곡선마다 맞춘 0–1이고, Stacked에서는
+    // 시간만 뜻이 있다. 곡선 하나의 변환은 CurveSpaceOf다.
     const CurveSpace& Space() const noexcept;
-    // 보이는 범위를 정한다. 오류는 CurveSpace::SetView와 같다.
+    // 그 곡선의 시간·값과 픽셀 사이 변환이다. 없는 번호면 Space()와 같다.
+    CurveSpace CurveSpaceOf(CurveId curve) const noexcept;
+    // 보이는 범위를 정한다(값은 Space()와 같은 뜻이고 Stacked에서는 쓰지 않는다). 오류는
+    // CurveSpace::SetView와 같다.
     Result<void> SetView(const Interval<double>& time, const Interval<double>& value) noexcept;
     // 모든 곡선(FitAll)이나 고른 키(FitSelection — 없으면 모든 곡선)에 맞춘다. 범위의 길이가
-    // 0이면 배율을 두고 가운데로 옮긴다. 배치 전이면 첫 배치에서 맞춘다.
+    // 0이면 배율을 두고 가운데로 옮긴다. 배치 전이면 첫 배치에서 맞춘다. Stacked에서는 시간만
+    // 맞춘다.
     void FitAll() noexcept;
     void FitSelection() noexcept;
     // 보이는 범위가 바뀔 때마다(SetView 포함) 불린다.
@@ -148,6 +163,13 @@ public:
 private:
     struct Track;
 
+    // 축 글자 하나다. 트리 밖이라 직접 놓고 그린다.
+    struct AxisLabel {
+        SharedPtr<TextLabel> label;
+        Vec2 at{};
+        Vec2 pivot{};
+    };
+
     // 누른 단추가 하는 일이다.
     enum class Gesture : uint8 {
         None,
@@ -176,8 +198,15 @@ private:
 
     Track* FindTrack(CurveId curve) const noexcept;
     const CurveKeyView* FindKey(const CurveKeyRef& ref) const noexcept;
-    // 그 곡선의 변환이다. 보기 방식(53.12.5절)에 따라 곡선마다 다를 수 있다.
-    const CurveSpace& SpaceOf(const Track& track) const noexcept;
+    // 그 곡선의 변환이다. 보기 방식(53.12.5절)에 따라 곡선마다 다르다.
+    CurveSpace SpaceOf(const Track& track) const noexcept;
+    // Stacked에서 그 곡선의 칸(요소 로컬)이다.
+    Box2<float> LaneOf(const Track& track) const noexcept;
+    // 곡선마다 맞출 값 범위를 다시 잰다. 키를 누르고 있는 동안에는 바꾸지 않는다(끄는 키가 범위를
+    // 바꾸면 화면이 손 밑에서 움직인다 — UE AreBoundTransformUpdatesSuppressed).
+    void UpdateRanges() noexcept;
+    // 곡선이 늘거나 줄었다. 칸을 다시 나눈다.
+    void TracksChanged() noexcept;
     // 소스가 바뀌었으면 키를 다시 읽고 선택을 맞춘다. 바뀌었으면 참이다.
     bool SyncTrack(Track& track) noexcept;
     Result<void> ReadTrack(Track& track) noexcept;
@@ -185,13 +214,19 @@ private:
     // 곡선 점과 격자·축 글자를 다시 만든다.
     Result<void> Rebuild() noexcept;
     Result<void> RebuildLabels() noexcept;
-    Result<void> ShapeLabel(Array<SharedPtr<TextLabel>>& labels, usize index, double value,
-                            double step) noexcept;
+    // Stacked의 칸 글자다. used는 쓴 글자 수에 이어 센다.
+    Result<void> BuildLaneLabels(usize& used) noexcept;
+    // index번째 축 글자를 만들어 at에 놓는다. pivot은 글자 상자에서 at에 닿는 자리다(0–1).
+    Result<void> ShapeLabel(usize index, StringView text, ColorRef color, Vec2 at,
+                            Vec2 pivot) noexcept;
+    Result<void> ShapeValueLabel(usize index, double value, double step, Vec2 at,
+                                 Vec2 pivot) noexcept;
     void ViewChanged() noexcept;
     void SelectionChanged() noexcept;
     void FitTo(const Interval<double>& time, const Interval<double>& value) noexcept;
     void ApplyPendingFit() noexcept;
 
+    Result<void> PaintLanes(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintGrid(PaintList& list, int32 layer) const noexcept;
     Result<void> PaintTrack(PaintList& list, const Track& track, bool hovered,
                             int32 layer) const noexcept;
@@ -241,6 +276,9 @@ private:
     Array<UniquePtr<Track>> tracks_;
     uint32 nextCurve_ = 1;
     CurveSpace space_;
+    CurveViewMode mode_ = CurveViewMode::Absolute;
+    // 다른 방식을 보는 동안의 Absolute 값 범위다.
+    Interval<double> absoluteValue_;
     CurveSnap snap_;
     double currentTime_ = 0;
     CurveSelection selection_;
@@ -255,8 +293,7 @@ private:
     bool fitPending_ = false;
     Array<CurveGridLine> valueLines_;
     Array<CurveGridLine> timeLines_;
-    Array<SharedPtr<TextLabel>> valueLabels_;
-    Array<SharedPtr<TextLabel>> timeLabels_;
+    Array<AxisLabel> labels_;
     String scratch_;
     uint64 samples_ = 0;
     CurveHit hovered_;
@@ -267,8 +304,8 @@ private:
     input::MouseButton button_ = input::MouseButton::Left;
     Vec2 pressAt_{};
     Vec2 dragAt_{};
+    // 누른 자리의 시간이다(값은 곡선마다 다르므로 Track이 갖는다).
     double pressTime_ = 0;
-    double pressValue_ = 0;
     // 누른 자리가 키인지 손잡이인지다.
     CurveKeyPart pressPart_ = CurveKeyPart::Key;
     AxisLock lock_ = AxisLock::None;

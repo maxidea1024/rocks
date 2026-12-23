@@ -70,7 +70,7 @@ CurveHit CurveView::HitTestLocal(Vec2 local) const noexcept {
     const float reach = icons::CurveKeySize.x * 0.5f + CurveKeyHitMargin;
     float nearest = reach * 2;
     for (const auto& track : tracks_) {
-        const CurveSpace& space = SpaceOf(*track);
+        const CurveSpace space = SpaceOf(*track);
         const double end = space.TimeAt(static_cast<double>(local.x + reach));
         for (usize i = track->FirstKeyFrom(space.TimeAt(static_cast<double>(local.x - reach)));
              i < track->keys.Size() && track->keys[i].time <= end; ++i) {
@@ -180,7 +180,7 @@ PointerReply CurveView::OnPointerEvent(const PointerEvent& event) noexcept {
 
         const double factor = 1.0 - math::Clamp(CurveWheelZoom * static_cast<double>(event.wheel),
                                                 -CurveWheelZoomLimit, CurveWheelZoomLimit);
-        space_.ZoomAround(*local, factor, factor);
+        space_.ZoomAround(*local, factor, mode_ == CurveViewMode::Stacked ? 1.0 : factor);
         viewSet_ = true;
         ViewChanged();
         return {.handled = true};
@@ -212,7 +212,10 @@ PointerReply CurveView::OnPress(const PointerEvent& event, Vec2 local) noexcept 
     lock_ = AxisLock::None;
     pressPart_ = CurveKeyPart::Key;
     pressTime_ = space_.TimeAt(static_cast<double>(local.x));
-    pressValue_ = space_.ValueAt(static_cast<double>(local.y));
+    for (const auto& track : tracks_) {
+        track->pressValue = SpaceOf(*track).ValueAt(static_cast<double>(local.y));
+    }
+
     switch (event.button) {
     case input::MouseButton::Left: {
         const CurveHit hit = HitTestLocal(local);
@@ -310,7 +313,7 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
         return;
     }
 
-    const CurveSpace& space = SpaceOf(*track);
+    const CurveSpace space = SpaceOf(*track);
     const double time = CurveSnap::Apply(space.TimeAt(static_cast<double>(local.x)), snap_.time);
     if (const usize taken = track->FindKeyAt(time); taken != track->keys.Size()) {
         (void)Select({track->id, track->keys[taken].handle}, CurveSelectMode::Replace);
@@ -367,7 +370,9 @@ PointerReply CurveView::OnMove(const PointerEvent& event, Vec2 local) noexcept {
         break;
     case Gesture::Pan:
         dragAt_ = local;
-        space_.Pan(local - previous);
+        // 칸을 나눈 보기는 시간으로만 움직인다.
+        space_.Pan(
+            {local.x - previous.x, mode_ == CurveViewMode::Stacked ? 0.0f : local.y - previous.y});
         viewSet_ = true;
         ViewChanged();
         break;
@@ -380,7 +385,8 @@ PointerReply CurveView::OnMove(const PointerEvent& event, Vec2 local) noexcept {
         const double value =
             math::Max(1.0 + static_cast<double>(total.y / size.y), CurveDragZoomMinimum);
         space_ = zoomStart_;
-        space_.ZoomAround(pressAt_, time, ShiftDown(event.userId) ? value : time);
+        const double other = ShiftDown(event.userId) ? value : time;
+        space_.ZoomAround(pressAt_, time, mode_ == CurveViewMode::Stacked ? 1.0 : other);
         viewSet_ = true;
         ViewChanged();
         break;
@@ -482,11 +488,12 @@ void CurveView::UpdateKeyDrag(uint32 user, CurveChange change) noexcept {
         }
 
         // 끄는 동안 화면을 확대해도 누른 자리의 시간·값에서 잰다.
-        const CurveSpace& space = SpaceOf(*track);
+        const CurveSpace space = SpaceOf(*track);
         const double time =
             lock_ == AxisLock::Value ? 0.0 : space.TimeAt(static_cast<double>(to.x)) - pressTime_;
-        const double value =
-            lock_ == AxisLock::Time ? 0.0 : space.ValueAt(static_cast<double>(to.y)) - pressValue_;
+        const double value = lock_ == AxisLock::Time
+                                 ? 0.0
+                                 : space.ValueAt(static_cast<double>(to.y)) - track->pressValue;
         if (auto moved = drag_->Move(i, time, value, snap_, change); !moved) {
             Log::Warning(LogCurveInput, "The dragged curve keys could not be moved: {Error}",
                          ErrorCodeName(moved.Error()));
@@ -591,7 +598,7 @@ void CurveView::FinishMarquee(uint32 user) noexcept {
     Array<CurveKeyRef> handles(allocator_);
     Result<void> changed = Result<void>::Success();
     for (const auto& track : tracks_) {
-        const CurveSpace& space = SpaceOf(*track);
+        const CurveSpace space = SpaceOf(*track);
         const double end = space.TimeAt(static_cast<double>(high.x));
         for (usize i = track->FirstKeyFrom(space.TimeAt(static_cast<double>(low.x)));
              changed && i < track->keys.Size() && track->keys[i].time <= end; ++i) {
@@ -687,6 +694,8 @@ PointerReply CurveView::OnRelease(const PointerEvent& event, Vec2 local) noexcep
         break;
     }
 
+    // 누르는 동안 멈춘 값 범위를 다시 잰다.
+    InvalidateArrangement();
     InvalidatePaint();
     return {.handled = true, .releaseCapture = true};
 }
@@ -701,6 +710,7 @@ void CurveView::CancelGesture() noexcept {
     }
 
     if (ended != Gesture::None) {
+        InvalidateArrangement();
         InvalidatePaint();
     }
 }
