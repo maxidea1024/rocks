@@ -184,6 +184,8 @@ TEST(MeshLodImport_ReplacesStaticLod) {
             StaticMeshSourceLod lod(scene.allocator);
             lod.hasSource = true;
             lod.importedWithBase = index < 2;
+            // 기본값은 참이다. 거짓으로 두어야 파일에 법선이 없어도 설정이 남는지 보인다.
+            lod.build.recomputeNormals = false;
             lod.build.useFullPrecisionUVs = true;
             lod.reduction.percentTriangles = 0.5f;
             REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
