@@ -17,6 +17,8 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 콘텐츠는 전용 프로젝트 `Programs/Sandbox/SkyCarrierContent`에 둔다. 시험용 TestContent와 나누어야 데모 용량이 다른 세션의 쿠킹을 늦추지 않는다. 쿠킹은 D3D12·Deferred 셰이더만 담으므로 Sandbox가 `--showcase sky-carrier`에서 쿠킹 경로와 `render.path=1`을 함께 지정한다.
 
+저장소에는 스크립트와 설정만 둔다(공개 저장소이고 에셋이 약 280 MB다). `Content/`, 음악 원본, 스크립트가 만든 텍스처·GLB·`.blend`는 git에서 빼고 `SkyCarrierAssets-<날짜>.7z`로 따로 보관한다. 되살릴 때는 `Programs/Sandbox/SkyCarrierContent`에 풀고 `RocksCommandlet asset-cook --profile=Windows --project=Programs/Sandbox/SkyCarrierContent`로 쿠킹한다.
+
 메시는 `Sources/`의 Blender 스크립트가 만든다. 메시마다 따로 임포트하고 씬에서 배치한다. 항모 메시에 함재기를 합치지 않는다.
 
 | 에셋 | 역할 | 배치 |

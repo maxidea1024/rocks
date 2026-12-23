@@ -3,4 +3,6 @@
 /Textures/
 /Materials/
 /*.blend*
+# Downloaded, not rebuilt; make_carrier_content.py names the source.
+/Music/
 __pycache__/
