@@ -200,6 +200,9 @@ enum class MeshIssue : uint8 {
     RenderClothSection, // 섹션 번호·빈 섹션·천 번호·lodMap·영향 수·정점 구간·stream·섹션 index
     RenderClothMapping, // 매핑의 천 정점 번호·비유한 float·채움 byte(count = 매핑)
     ClothSourceBinding, // 원본 바인딩 섹션 순서·천 번호·lodMap
+    // 정적 메시 쿠킹 거리장(Mesh ValidateStaticMeshDistanceField — Docs/Design/Renderer 37.5a절).
+    // CorruptPackage, index = mip(상자·mip 수는 MeshNoIndex), count = 틀린 indirection 칸.
+    RenderDistanceField,
     // 천 편집(MeshTools ClothingEditing — Docs/Design/MeshEditor 5.5절). 실패는 InvalidSetting,
     // ClothLodVertexBudget은 경고다.
     ClothEditSection,    // 메시 LOD·섹션 번호 밖·원본 없는 LOD·빈 섹션·이미 묶인 섹션(index = 섹션)

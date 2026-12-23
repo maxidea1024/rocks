@@ -13,6 +13,7 @@
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <PhysicsAssets/SimpleCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
+#include <Mesh/StaticMesh/StaticMeshDistanceField.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
@@ -57,7 +58,7 @@ public:
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
-          renderData(allocator), cookedCollision(allocator) {
+          renderData(allocator), cookedCollision(allocator), distanceField(allocator) {
         numStreamedLods.defaultValue = StaticMeshGroupStreamedLods;
     }
 
@@ -81,9 +82,13 @@ public:
     // 복잡 충돌에 쓸 다른 메시다(UE ComplexCollisionMesh — 보존, 물리 쿠킹 단계에서 Build 의존).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision")
     ObjectRef<StaticMesh> complexCollisionMesh;
-    // distance field 대체 메시다(UE DistanceFieldReplacementMesh — 보존, GI 단계에서 Build 의존).
+    // 거리장을 만들 다른 메시다(UE DistanceFieldReplacementMesh — Build 의존, Docs/Design/Renderer
+    // 37.5a절). 섹션 값은 이 메시의 같은 번호 섹션을 쓴다. null이면 이 메시로 만든다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Build Settings")
     ObjectRef<StaticMesh> distanceFieldReplacementMesh;
+    // 대상 프로파일이 거리장을 끄더라도 이 메시는 만든다(UE bGenerateMeshDistanceField).
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "General Settings")
+    bool generateMeshDistanceField = false;
 #endif
 
     // ---- 저장(쿠킹에도 남음) ----
@@ -124,6 +129,9 @@ public:
     ROCKS_PROPERTY() StaticMeshRenderData renderData;
     // 쿠킹 물리 형상이다(쿠킹 처리기가 채운다 — PhysicsModule 7.1.30절 PH6e3b).
     ROCKS_PROPERTY() StaticMeshCookedCollision cookedCollision;
+    // 표면까지의 부호 있는 거리다(쿠킹 처리기가 채운다 — Docs/Design/Renderer 37.5a절). 만들지
+    // 않았으면 비어 있다.
+    ROCKS_PROPERTY() StaticMeshDistanceField distanceField;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

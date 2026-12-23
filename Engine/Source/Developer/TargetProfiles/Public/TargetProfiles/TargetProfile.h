@@ -190,6 +190,28 @@ inline constexpr uint32 LayeredMinBytesPerPixel = 20;
 inline constexpr uint32 LayeredMaxBytesPerPixel = 256;
 inline constexpr uint32 LayeredMaxClosuresPerPixel = 8;
 
+// 메시 거리장 쿠킹 설정이다(Docs/Design/Renderer 37.5a절 RDD4 — UE r.GenerateMeshDistanceFields·
+// r.DistanceFields.MaxPerMeshResolution·r.DistanceFields.DefaultVoxelDensity).
+//
+// 사용 예(프로젝트 `Config/TargetProfiles/Windows.json5`):
+//   {"meshDistanceFields": {"generate": true}}
+ROCKS_STRUCT()
+struct MeshDistanceFieldSettings {
+    ROCKS_GENERATED_BODY()
+
+    // 정적 메시마다 거리장을 만든다. 끄면 Radia를 쓸 수 없다(메시 하나만 켜는 것은 메시 설정
+    // generateMeshDistanceField다).
+    ROCKS_PROPERTY() bool generate = false;
+    // 축마다의 voxel 상한이다. 메시의 해상도 배율이 1 이하면 절반이 상한이다.
+    ROCKS_PROPERTY() uint32 maxMeshResolution = 256;
+    // 배율 1인 메시의 cm마다의 voxel 수다.
+    ROCKS_PROPERTY() float voxelDensity = 0.2f;
+};
+
+inline constexpr uint32 MeshDistanceFieldMinResolution = 16;
+inline constexpr uint32 MeshDistanceFieldMaxResolution = 1024;
+inline constexpr float MeshDistanceFieldMaxVoxelDensity = 10.0f;
+
 // 대상 프로파일이다(10.2절 결정 2). 텍스처 칸은 12.14절(A5j), 셰이더 칸은 10.3절 1항(A4f1), 오디오
 // 칸은 Docs/Design/AudioSystem 3.39절(AU5d), 셰이더 설정 칸은
 // Docs/Design/Renderer 32.4절(RS9a2)이다.
@@ -243,6 +265,8 @@ struct TargetProfile {
     // LQ 라이트맵 계수를 쿠킹하는지다(Rocks 확장 — UE는 플랫폼 기능 LowQualityLightmaps가 늘
     // 참이다). 둘 다 거짓이면 둘 다 뺀다(거부하지 않는다).
     ROCKS_PROPERTY() bool lowQualityLightmaps = true;
+    // 메시 거리장 쿠킹이다(JSON은 칸별 병합).
+    ROCKS_PROPERTY() MeshDistanceFieldSettings meshDistanceFields;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).
@@ -335,7 +359,9 @@ enum class TargetProfileField : uint8 {
     PreviewGraphicsBackends,
     // shaderSettings의 다층 표면 예산(index 0 layeredBytesPerPixel, 1 layeredClosuresPerPixel —
     // 범위 밖, LayeredSurface 8.4절).
-    LayeredBudget
+    LayeredBudget,
+    // meshDistanceFields(index 0 maxMeshResolution, 1 voxelDensity — 범위 밖, Renderer 37.5a절).
+    MeshDistanceFields
 };
 
 struct TargetProfileFailure {
@@ -400,6 +426,7 @@ MakeCookedManifestBackends(Allocator& allocator, const TargetProfile& profile,
                            Array<CookedManifestBackend>& out) noexcept;
 
 // 프로필 셰이더 설정의 매니페스트 비트다(CookedManifestShaderSetting* — Renderer 32.4절 RS9a2).
+// 메시 거리장을 쿠킹했는지도 싣는다(Renderer 37.5a절 RDD8 — 런타임이 Radia를 쓸 수 있는지 고른다).
 inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexcept {
     return (profile.shaderSettings.clearCoatBottomNormal
                 ? CookedManifestShaderSettingClearCoatBottomNormal
@@ -407,7 +434,9 @@ inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexc
            (profile.shaderSettings.irisNormal ? CookedManifestShaderSettingIrisNormal : 0u) |
            (profile.shaderSettings.forwardScreenSpaceReflections
                 ? CookedManifestShaderSettingForwardScreenSpaceReflections
-                : 0u);
+                : 0u) |
+           (profile.meshDistanceFields.generate ? CookedManifestShaderSettingMeshDistanceFields
+                                                : 0u);
 }
 
 // 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더

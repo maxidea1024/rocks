@@ -115,6 +115,36 @@ TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
           defaults.reflectionLowering == IndirectLightingLowering::None);
 }
 
+// Radia를 못 쓰는 사유는 구현 → 장치 → 거리장 순서고 GI와 반사가 같다(37.5a절 RDD8). 다 갖추면
+// 그대로 쓴다.
+TEST(IndirectLighting_RadiaReasonOrder) {
+    using render::DynamicGiMethod;
+    using render::IndirectLightingLowering;
+    using render::ReflectionMethod;
+    const struct {
+        bool implemented;
+        bool device;
+        bool fields;
+        IndirectLightingLowering reason;
+    } cases[] = {{false, true, true, IndirectLightingLowering::NotImplemented},
+                 {true, false, false, IndirectLightingLowering::NoDeviceSupport},
+                 {true, true, false, IndirectLightingLowering::NoMeshDistanceFields},
+                 {true, true, true, IndirectLightingLowering::None}};
+    for (const auto& entry : cases) {
+        render::IndirectLightingCaps caps;
+        caps.radiaImplemented = entry.implemented;
+        caps.radiaDevice = entry.device;
+        caps.meshDistanceFields = entry.fields;
+        const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
+            PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), caps);
+        const bool usable = entry.reason == IndirectLightingLowering::None;
+        CHECK(resolved.giLowering == entry.reason && resolved.reflectionLowering == entry.reason);
+        CHECK(resolved.gi == (usable ? DynamicGiMethod::Radia : DynamicGiMethod::None));
+        CHECK(resolved.reflection ==
+              (usable ? ReflectionMethod::Radia : ReflectionMethod::ScreenSpace));
+    }
+}
+
 // 배율 셋은 색 × 세기(음수 세기는 0)이고 결정이 Radia인 축만 정적 배율이 0이다(UE Lumen 규칙).
 TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {
     render::PostSettings post;

@@ -48,6 +48,7 @@ constexpr double MinBoxSize = 2.0 * MinBoxHalfExtent;
 double RaiseBoxSize(double size) noexcept {
     return size >= 0.0 && size < MinBoxSize ? MinBoxSize : size;
 }
+
 constexpr StringView GameTraceChannelName = "GameTraceChannel";
 constexpr uint32 EngineTraceChannelCount = 6;
 constexpr uint32 FirstEngineTraceChannel = 8;
@@ -736,6 +737,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
              SettingRow::NumStreamedLods},
             {OptInt32(Member(root, "LODForCollision"), spec.lodForCollision),
              SettingRow::LodForCollision},
+            {OptBool(Member(root, "GenerateMeshDistanceField"), spec.generateMeshDistanceField),
+             SettingRow::GenerateMeshDistanceField},
         };
 
         for (const Check& check : checks) {

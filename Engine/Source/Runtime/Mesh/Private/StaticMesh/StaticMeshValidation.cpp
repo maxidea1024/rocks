@@ -1,3 +1,4 @@
+#include <Mesh/StaticMesh/StaticMeshDistanceFieldValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 
 #include "../Common/MeshRenderLodChecks.h"
@@ -58,7 +59,11 @@ Result<void> ValidateStaticMesh(const StaticMesh& mesh, const Package& package, 
         return bulk;
     }
 
-    return ValidateStaticMeshRenderData(mesh.renderData, meshFailure);
+    if (auto render = ValidateStaticMeshRenderData(mesh.renderData, meshFailure); !render) {
+        return render;
+    }
+
+    return ValidateStaticMeshDistanceField(mesh.distanceField, meshFailure);
 }
 
 MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept {

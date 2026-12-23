@@ -26,17 +26,23 @@ enum class IndirectLightingLowering : uint8 {
     // ray tracing 장면(RayScene — 계획 14.4절)이 없다(RayTraced).
     NoRayScene = 2,
     // 장치가 방식의 요구 능력을 갖추지 못했다(VoxelConeTracing — compute·RGBA8 3D storage 텍스처).
-    NoDeviceSupport = 3
+    NoDeviceSupport = 3,
+    // 프로젝트가 메시 거리장을 쿠킹하지 않았다(Radia — 37.5a절 RDD8).
+    NoMeshDistanceFields = 4
 };
 
 // 장치·렌더러 능력이다. rayScene은 RHI ray tracing API와 RayScene이 생길 때까지 거짓이다.
 // voxelConeTracingImplemented는 VoxelConeTracing 추적이 들어오는 단계(36.3절 VC3)부터 참이고,
 // voxelConeTracingDevice는 장치가 compute·3D storage 텍스처(RGBA8 typed store)를 갖췄는가다(36.2절
-// — voxel화는 compute).
+// — voxel화는 compute). radiaImplemented는 Radia가 그림을 내는 단계(37장 RD6)부터 참이고,
+// radiaDevice는 장치가 요구 능력을 갖췄는가, meshDistanceFields는 쿠킹이 거리장을 만들었는가다.
 struct IndirectLightingCaps {
     bool rayScene = false;
     bool voxelConeTracingImplemented = false;
     bool voxelConeTracingDevice = false;
+    bool radiaImplemented = false;
+    bool radiaDevice = false;
+    bool meshDistanceFields = false;
 };
 
 // view 하나의 결정이다(요청·결정·낮춘 사유 — GI와 반사 축마다).

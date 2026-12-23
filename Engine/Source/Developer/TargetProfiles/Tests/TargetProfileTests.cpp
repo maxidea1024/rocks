@@ -405,6 +405,52 @@ TEST(TargetProfile_ShaderSettings) {
           failure.file == TargetProfileFile::ProjectProfile);
 }
 
+// 메시 거리장 설정(Renderer 37.5a절): 기본은 꺼짐이고, 켜면 매니페스트 비트 3이다. 해상도와 밀도는
+// 범위 끝까지 받고 밖은 거부한다.
+TEST(TargetProfile_MeshDistanceFields) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure, false));
+        CHECK(!profile.meshDistanceFields.generate);
+        CHECK(profile.meshDistanceFields.maxMeshResolution == 256);
+        CHECK(profile.meshDistanceFields.voxelDensity == 0.2f);
+        CHECK(CookedManifestShaderSettingsOf(profile) == 0);
+    }
+
+    struct Case {
+        const char* json;
+        bool accepted;
+    };
+    const Case cases[] = {
+        {"{\"meshDistanceFields\": {\"generate\": true}}", true},
+        {"{\"meshDistanceFields\": {\"generate\": true, \"maxMeshResolution\": 16, "
+         "\"voxelDensity\": 0.001}}",
+         true},
+        {"{\"meshDistanceFields\": {\"generate\": true, \"maxMeshResolution\": 1024, "
+         "\"voxelDensity\": 10}}",
+         true},
+        {"{\"meshDistanceFields\": {\"maxMeshResolution\": 15}}", false},
+        {"{\"meshDistanceFields\": {\"maxMeshResolution\": 1025}}", false},
+        {"{\"meshDistanceFields\": {\"voxelDensity\": 0}}", false},
+        {"{\"meshDistanceFields\": {\"voxelDensity\": 10.5}}", false},
+    };
+    for (const Case& item : cases) {
+        REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", item.json));
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        auto read = scene.Read("Windows", profile, failure);
+        CHECK(static_cast<bool>(read) == item.accepted);
+        CHECK(item.accepted || failure.field == TargetProfileField::MeshDistanceFields);
+        CHECK(!item.accepted || (profile.meshDistanceFields.generate &&
+                                 CookedManifestShaderSettingsOf(profile) ==
+                                     CookedManifestShaderSettingMeshDistanceFields));
+    }
+}
+
 // 설정 JSON 층 도우미: 없는 파일(existed false·성공), 크기 상한(File·CapacityExceeded), JSON
 // 문법(Json·위치), 대입 진단(Text), 성공(existed true).
 TEST(TargetProfile_ConfigJsonLayer) {

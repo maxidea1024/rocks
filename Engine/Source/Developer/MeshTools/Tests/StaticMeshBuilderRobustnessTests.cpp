@@ -147,7 +147,7 @@ TEST(StaticMeshBuild_SettingFieldTable) {
         preserved += IsPreservedMeshBuildSetting(value) ? 1 : 0;
     }
 
-    CHECK(preserved == 5);
+    CHECK(preserved == 3);
     const auto outside = static_cast<MeshBuildSettingField>(SkinnedMeshBuildSettingFieldCount);
     CHECK(StringView(MeshBuildSettingFieldName(outside)) == StringView("Unknown"));
     CHECK(!IsPreservedMeshBuildSetting(outside));

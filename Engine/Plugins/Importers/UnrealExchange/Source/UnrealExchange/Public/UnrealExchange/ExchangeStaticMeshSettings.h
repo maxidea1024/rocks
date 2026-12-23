@@ -28,7 +28,8 @@ enum class ExchangeStaticMeshSettingRow : uint32 {
     NumStreamedLods = 11,
     NaniteSettings = 12,
     LodForCollision = 13,
-    ComplexCollisionMesh = 14
+    ComplexCollisionMesh = 14,
+    GenerateMeshDistanceField = 33
 };
 
 // 정적 메시 표다(정적 수명).

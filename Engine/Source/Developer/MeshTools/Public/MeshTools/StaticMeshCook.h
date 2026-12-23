@@ -17,7 +17,8 @@ class ConfigContext;
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2). StaticMesh의 쿠킹
 // 패키지를 만든다: LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC Record) →
 // 미적중이면 원본 로드·빌드(BuildStaticMeshLod)·패킹(PackStaticMeshLod)·물리 쿠킹 형상(convex·충돌
-// LOD 삼각형 — PhysicsModule 7.1.30절 PH6e3b)·Put → renderData·cookedCollision과 대상 프로파일 값
+// LOD 삼각형 — PhysicsModule 7.1.30절 PH6e3b)·Put → 거리장(bucket meshfield, 프로파일이나 메시가 켤
+// 때 — Docs/Design/Renderer 37.5a절) → renderData·cookedCollision·distanceField와 대상 프로파일 값
 // 채우기 → 기본 처리기처럼 쿠킹 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패
 // 모두). 쿠킹하지 못한 물리 형상(실행 중과 같은 거부)은 경고(InvalidSource — setting은 convex 번호,
 // 삼각형은 StaticMeshCookedTriangleWarningSetting)와 빈 ref이고, 무효 convex transform은
@@ -38,6 +39,11 @@ namespace rocks {
 // PhysicsModule 7.1.30절 PH6e3b).
 inline constexpr uint32 StaticMeshCookedTriangleWarningSetting = NumericLimits<uint32>::Max();
 
+// 거리장 대체 메시에 원래 메시에 없는 번호의 섹션이 있어 뺐다는 경고(InvalidSetting)의 setting
+// 값이다(Docs/Design/Renderer 37.5a절).
+inline constexpr uint32 StaticMeshDistanceFieldSectionWarningSetting =
+    NumericLimits<uint32>::Max() - 1;
+
 // 패킹·LOD 입력 규칙의 버전이다(텍스처 TextureBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
 // 들어간다).
 inline constexpr uint32 StaticMeshBuildVersion = 1;
@@ -52,10 +58,11 @@ inline constexpr float StaticMeshLod0ScreenSize = 2.0f;
 inline constexpr float StaticMeshAutoLodPowerBase = 0.75f;
 
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다). 5: 섹션
-// disabled(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기(MeshEditor 8.6절).
+// disabled(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기(MeshEditor 8.6절). 7: 거리장
+// (Docs/Design/Renderer 37.5a절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000006ull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000007ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
@@ -63,6 +70,11 @@ inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
     Guid{0x524f434b4d45534eull, 0x0000000000000006ull}};
+
+// 거리장 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
+inline constexpr NuggetProcessorId StaticMeshDistanceFieldNuggetProcessorId{
+    Guid{0x524f434b4d534446ull, 0x0000000000000001ull},
+    Guid{0x524f434b4d53444eull, 0x0000000000000001ull}};
 
 // 대상 프로파일의 쿠킹 정점 색 형식이다(graphicsBackends에 OpenGL이 있으면 UByte4Unorm — 5.5.2절
 // 2).
@@ -127,6 +139,11 @@ public:
         return builds_;
     }
 
+    // 만든 거리장 수다(시험 — 너겟 적중이면 오르지 않는다).
+    uint64 DistanceFieldBuilds() const noexcept {
+        return distanceFieldBuilds_;
+    }
+
     // 마지막 Cook이 만든 SCC key다(시험 — 너겟 캐시가 없었으면 앞 값 그대로).
     const ContentHash& LastNuggetKey() const noexcept {
         return lastKey_;
@@ -135,6 +152,7 @@ public:
 private:
     PhysicsSettings physics_{};
     mutable uint64 builds_ = 0;
+    mutable uint64 distanceFieldBuilds_ = 0;
     mutable ContentHash lastKey_{};
 };
 

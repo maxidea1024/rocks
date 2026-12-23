@@ -90,9 +90,13 @@ TEST(SkinnedMeshBuild_SettingFieldTable) {
                               value == MeshBuildSettingField::MinLightmapResolution ||
                               value == MeshBuildSettingField::SrcLightmapIndex ||
                               value == MeshBuildSettingField::DstLightmapIndex;
+        // 거리장은 정적 메시만 만든다(Docs/Design/Renderer 37.5a절).
+        const bool distanceField =
+            value == MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided ||
+            value == MeshBuildSettingField::DistanceFieldResolutionScale;
         CHECK(IsPreservedSkinnedMeshBuildSetting(value) ==
               (IsPreservedMeshBuildSetting(value) || value == MeshBuildSettingField::BuildScale ||
-               lightmap));
+               lightmap || distanceField));
     }
 
     CHECK(preserved == 10);

@@ -12,7 +12,8 @@
 | `buildScale` `Vec3d` | BuildScale3D(:3009) | 구현(5.2절 8단계) |
 | `buildReversedIndexBuffer` | :2968 | 보존 |
 | `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex` | :2983, 2996-3002 | 구현(정적 빌드 5.2절 6단계 — [Ignis](../Ignis/README.ko.md) 14.7.2절). 스킨 빌드는 보존 |
-| `generateDistanceFieldAsIfTwoSided`, `distanceFieldResolutionScale`, `maxLumenMeshCards` | :2990, 3016, 3033 | 보존(GI 단계) |
+| `generateDistanceFieldAsIfTwoSided`, `distanceFieldResolutionScale` | :2990, 3016 | 구현(정적 메시 쿠킹 — [Renderer](../Renderer/README.ko.md) 37.5a절). 스킨 빌드는 보존 |
+| `maxLumenMeshCards` | :3033 | 보존(Radia RD3) |
 | `supportFaceRemap` | :2993 | 보존(물리 단계) |
 
 UE `DistanceFieldReplacementMesh`(:3024)는 객체 참조라 빌드 설정 struct에 두지 않는다. 그러면 빌드 설정이 참조 struct가 되어 LOD 배열 전체가 참조 struct 배열이 된다. 대신 `StaticMesh`의 EditorOnly 필드 `distanceFieldReplacementMesh : ObjectRef<StaticMesh>`(Build 의존, 5.1절)로 둔다. UE의 `bUseBackwardsCompatibleF16TruncUVs`(:2980)는 옛 콘텐츠 호환용이라 넣지 않는다(하위호환 없음 원칙).

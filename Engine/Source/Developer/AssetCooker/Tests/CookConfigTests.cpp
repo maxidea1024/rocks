@@ -506,6 +506,7 @@ TEST(CookConfig_ProfileFieldMapping) {
         {TargetProfileField::AudioCook, CookConfigField::AudioCook},
         {TargetProfileField::PreviewGraphicsBackends, CookConfigField::PreviewGraphicsBackends},
         {TargetProfileField::LayeredBudget, CookConfigField::LayeredBudget},
+        {TargetProfileField::MeshDistanceFields, CookConfigField::MeshDistanceFields},
     };
     for (const Pair& pair : pairs) {
         CHECK(ToCookConfigField(pair.profile) == pair.config);

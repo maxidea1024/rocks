@@ -1,0 +1,59 @@
+#pragma once
+
+#include <AssetCooker/CookProcessor.h>
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
+#include <Mesh/StaticMesh/StaticMeshRenderLod.h>
+#include <MeshTools/StaticMeshBuilder.h>
+#include <MeshTools/StaticMeshPacking.h>
+
+#include "StaticMeshLodInputs.h"
+
+// 정적 메시를 쿠킹하면서 다른 정적 메시의 LOD 하나를 만든다: complex 충돌 메시(PhysicsModule
+// 7.1.30절 PH6e5a)와 거리장 대체 메시(Docs/Design/Renderer 37.5a절)가 함께 쓴다.
+namespace rocks::mesh_cook {
+
+// 대상 메시의 어느 LOD를 만드는지다.
+enum class ReferencedMeshLod : uint8 {
+    // 대상의 충돌 LOD다(대상 lodForCollision을 대상 쿠킹 LOD 번호로 옮겨 자른다).
+    Collision,
+    // 대상의 가장 고운 LOD다.
+    First
+};
+
+// 대상 메시의 쿠킹 입력이다. mesh가 null이면 쓸 대상이 없다(이 메시를 쓴다).
+struct ReferencedMeshInput {
+    ObjectHandle mesh{};
+    AssetId asset{};
+    PackageBulkSource* bulk = nullptr;
+    LodInput input;
+    // 대상 입력의 키 조각이다(asset id·원본 정체성·유효 빌드 설정·섹션 키·충돌 LOD 번호).
+    ContentHash key{};
+};
+
+// 대상 메시 때문에 실패했다(CookFail에 진단 related = 대상 패키지 id — 이 메시 실패와 가른다).
+Result<void> ReferencedMeshFail(const CookContext& context, AssetId target,
+                                AssetDiagnosticCode code, ErrorCode error,
+                                uint64 detail = 0) noexcept;
+
+// 대상 메시를 푼다(주 메시 읽기 Borrow 밖에서 — 의존 Open이 패키지를 연다). target이 비었거나 이
+// 메시 자신(self)이면 out.mesh가 null이다. 같은 패키지의 다른 StaticMesh면 이 패키지 bulk 원본,
+// 다른 패키지면 그 bulk 원본(Build 의존 — 없으면 Open)과 LOD 입력·키 조각을 채운다. 오류(진단은
+// context.failure, related = 대상 패키지 id): 의존을 열 수 없음·dependencies 없음·대상이
+// StaticMesh가 아님·패키지 밖 객체 MissingDependency, 대상 원본 LOD 수 상한 초과 InvalidSetting,
+// 대상 LOD 입력 없음 InvalidSource, Registry·할당 오류.
+Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name profileName,
+                                   ObjectHandle self, ObjectHandle target, ReferencedMeshLod lod,
+                                   ReferencedMeshInput& out) noexcept;
+
+// 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드하고 패킹한다(대상의 섹션 정보·빌드
+// 설정, 색 형식은 color). bounds는 빌드한 메시의 bounds다. 오류: 원본 로드 실패 InvalidSource(그
+// 오류), 빌드 실패는 그 진단 코드, 할당 실패.
+Result<void> BuildReferencedMesh(CookContext& context, NamePool& names,
+                                 const ReferencedMeshInput& target, MeshColorFormat color,
+                                 StaticMeshRenderLod& lod, Array<uint8>& bytes,
+                                 MeshBuildBounds& bounds) noexcept;
+
+} // namespace rocks::mesh_cook

@@ -52,6 +52,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshDistanceFieldSettings::generate",
+      "id": "d04e5ea4c6e64f538443d3d4808d8691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDistanceFieldSettings::maxMeshResolution",
+      "id": "4cf3ca5887734e2088d8265038538e12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDistanceFieldSettings::voxelDensity",
+      "id": "b909cae59b4d46bfa30980b28f32a59b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ShaderFormatList::formats",
       "id": "5cb0c1becb804e529f27e5d18b1d636d",
       "aliases": [],
@@ -159,6 +180,13 @@
       "kind": "field",
       "name": "rocks::TargetProfile::materialShaderJobWarning",
       "id": "4fd9e5cb30fe4333966d0742d2d21e3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::meshDistanceFields",
+      "id": "37d7072926524ccdbad9935ef489ca01",
       "aliases": [],
       "retired": false
     },
@@ -383,6 +411,13 @@
       "kind": "type",
       "name": "rocks::CookBulkCodec",
       "id": "bc73f60886ad445cb55dc3bf04117b37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshDistanceFieldSettings",
+      "id": "3613f7e99f5f493e9cbbdce0ee8a6a29",
       "aliases": [],
       "retired": false
     },

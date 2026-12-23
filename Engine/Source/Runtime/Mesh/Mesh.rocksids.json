@@ -2096,6 +2096,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::distanceField",
+      "id": "940addd8d404497d80e7fdbf03923a6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::distanceFieldReplacementMesh",
       "id": "b065af9e184b455eb1471a30a7b45047",
       "aliases": [],
@@ -2105,6 +2112,13 @@
       "kind": "field",
       "name": "rocks::StaticMesh::doubleSidedGeometry",
       "id": "c1eb7394b54f40fd80603d1023cf7134",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::generateMeshDistanceField",
+      "id": "2e47cacd87184d9b88803fa06ba6770b",
       "aliases": [],
       "retired": false
     },
@@ -2245,6 +2259,62 @@
       "kind": "field",
       "name": "rocks::StaticMeshCookedCollision::triangles",
       "id": "08137a2318364ec98ab3dace56f43459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceField::bounds",
+      "id": "c7c901e9641a47f9a8fb939c92665610",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceField::mips",
+      "id": "bbe302418ca24b25b8e439248a897884",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceField::mostlyTwoSided",
+      "id": "019cdf61d7fa4e559752998c0248e58a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCount",
+      "id": "3842663efa3b426a863dfff7524fd7de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCountX",
+      "id": "abda97ea2d144b448c72c9db2b67dd1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCountY",
+      "id": "4d5ea47820fd4c1298822f3ad2da61b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCountZ",
+      "id": "f4aac8dbe76c4858907d6d65a482d71d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::data",
+      "id": "90c4feff8238441c9b601605b48b8fd2",
       "aliases": [],
       "retired": false
     },
@@ -2875,6 +2945,20 @@
       "kind": "type",
       "name": "rocks::StaticMeshCookedCollision",
       "id": "1ce4048e0cd94680b1032b5bafd078f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshDistanceField",
+      "id": "976a5d732b0c4fb1b0740629a637d5dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshDistanceFieldMip",
+      "id": "13a864774e8b4225adb56956aef0beaa",
       "aliases": [],
       "retired": false
     },

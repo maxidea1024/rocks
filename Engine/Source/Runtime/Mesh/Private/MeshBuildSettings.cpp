@@ -122,11 +122,11 @@ const char* MeshBuildSettingFieldName(MeshBuildSettingField field) noexcept {
 bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
     switch (field) {
     case MeshBuildSettingField::BuildReversedIndexBuffer:
-    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
-    case MeshBuildSettingField::DistanceFieldResolutionScale:
     case MeshBuildSettingField::MaxLumenMeshCards:
     case MeshBuildSettingField::SupportFaceRemap:
         return true;
+    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
+    case MeshBuildSettingField::DistanceFieldResolutionScale:
     case MeshBuildSettingField::RecomputeNormals:
     case MeshBuildSettingField::RecomputeTangents:
     case MeshBuildSettingField::UseMikkTSpace:
@@ -153,6 +153,9 @@ bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
 
 bool IsPreservedSkinnedMeshBuildSetting(MeshBuildSettingField field) noexcept {
     switch (field) {
+    // 거리장은 정적 메시만 만든다(Renderer 37.5a절).
+    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
+    case MeshBuildSettingField::DistanceFieldResolutionScale:
     case MeshBuildSettingField::BuildScale:
     case MeshBuildSettingField::GenerateLightmapUVs:
     case MeshBuildSettingField::MinLightmapResolution:

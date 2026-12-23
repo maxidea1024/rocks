@@ -10,7 +10,21 @@ constexpr DynamicGiMethod IndirectGiOrder[] = {DynamicGiMethod::RayTraced, Dynam
                                                DynamicGiMethod::VoxelConeTracing,
                                                DynamicGiMethod::None};
 
-// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). Radia는 방식 스펙 단계 전이고, VoxelConeTracing은
+// Radia를 쓸 수 없는 사유다(GI와 반사가 같다 — 구현 → 장치 → 거리장 순서, 37.5a절 RDD8).
+IndirectLightingLowering RadiaLowering(const IndirectLightingCaps& caps) noexcept {
+    if (!caps.radiaImplemented) {
+        return IndirectLightingLowering::NotImplemented;
+    }
+
+    if (!caps.radiaDevice) {
+        return IndirectLightingLowering::NoDeviceSupport;
+    }
+
+    return caps.meshDistanceFields ? IndirectLightingLowering::None
+                                   : IndirectLightingLowering::NoMeshDistanceFields;
+}
+
+// 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). VoxelConeTracing은
 // 추적 단계(VC3) 전이거나 장치가 못 하면, RayTraced는 RayScene이 없거나(있어도 아직 구현 전) 쓸 수
 // 없다.
 IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
@@ -29,7 +43,7 @@ IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
         return caps.voxelConeTracingDevice ? IndirectLightingLowering::None
                                            : IndirectLightingLowering::NoDeviceSupport;
     case DynamicGiMethod::Radia:
-        break;
+        return RadiaLowering(caps);
     }
 
     return IndirectLightingLowering::NotImplemented;
@@ -45,7 +59,7 @@ IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method,
         return caps.rayScene ? IndirectLightingLowering::NotImplemented
                              : IndirectLightingLowering::NoRayScene;
     case ReflectionMethod::Radia:
-        break;
+        return RadiaLowering(caps);
     }
 
     return IndirectLightingLowering::NotImplemented;
@@ -81,6 +95,7 @@ ResolveIndirectLightingMethods(const PostSettings& post,
             after = after || method == out.requestedGi;
         }
     }
+
     out.requestedReflection = post.reflectionMethod;
     out.reflectionLowering = IndirectReflectionLowering(out.requestedReflection, caps);
     out.reflection = out.reflectionLowering == IndirectLightingLowering::None
@@ -111,7 +126,9 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::NoRayScene:
         return "no ray tracing scene is available";
     case IndirectLightingLowering::NoDeviceSupport:
-        return "the device lacks compute or RGBA8 3D storage textures";
+        return "the device lacks compute or 3D storage textures";
+    case IndirectLightingLowering::NoMeshDistanceFields:
+        return "the project was cooked without mesh distance fields";
     }
 
     return "unknown";
