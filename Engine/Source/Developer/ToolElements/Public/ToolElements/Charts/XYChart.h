@@ -57,6 +57,9 @@ public:
         // 고정 y 범위다(없으면 보이는 범위의 최소·최대 + 5% — 자동).
         Optional<double> yMin{};
         Optional<double> yMax{};
+        // 범례를 보일지다. 시리즈가 하나뿐인 작은 차트는 끈다. 이름은 판독 줄과 요약에 그대로
+        // 나온다.
+        bool showLegend = true;
     };
 
     XYChart(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -84,12 +87,26 @@ public:
     bool IsSeriesVisible(usize index) const noexcept;
     // 축·모양이 바뀐 뒤 다시 줄이고 그린다.
     void Refresh() noexcept;
-    // 전체 맞춤(Home)이다 — 자동 y 범위로 돌아간다.
+    // 전체 맞춤(Home)이다. y 축도 고정 범위나 자동 범위로 돌아간다.
     void Fit() noexcept;
+    // 고정 y 범위를 바꾼다. 둘 다 비우면 자동이다. 사용자가 세로로 옮기거나 확대한 보기는 새 범위로
+    // 돌아간다. 오류: 한쪽만 있음, 유한하지 않음, min이 max보다 작지 않음 InvalidArgument.
+    //
+    // 사용 예:
+    //   (void)chart->SetYRange(0.0, 1.0);
+    Result<void> SetYRange(Optional<double> min, Optional<double> max) noexcept;
+    // 자료가 없을 때 보이는 글이다(기본 "No Data"). 곡선을 그릴 수 없는 까닭을 알릴 때 쓴다. 붙은
+    // 창의 언어를 따른다. 오류: Initialize 전 NotReady, 빈 text InvalidArgument, 셰이핑 오류.
+    //
+    // 사용 예:
+    //   (void)chart->SetNoDataText(Loc("Profiler.NotRecording", "Recording is off"));
+    Result<void> SetNoDataText(const Text& text) noexcept;
 
     const ChartAxis& XAxis() const noexcept;
     const ChartAxis& YAxis() const noexcept;
     ChartAxis& XAxis() noexcept;
+    // 자료가 없을 때 보이는 글이다. 마지막 배치에서 보일 점이 있었으면 null이다.
+    const TextLabel* NoDataLabel() const noexcept;
     // 판독 커서의 x 값이다(없으면 비어 있다).
     Optional<double> ReadoutX() const noexcept;
     // 판독 커서를 값 x에 둔다(키보드·시험). 비우면 숨긴다.
@@ -134,7 +151,7 @@ private:
     Result<void> RebuildTickLabels() noexcept;
     Result<void> ReduceSeries(SeriesState& state) noexcept;
     void UpdateDataRange() noexcept;
-    void UpdateAutoY() noexcept;
+    void UpdateYRange() noexcept;
     void UpdateReadout() noexcept;
     void UpdateSummary() noexcept;
     // 보이는 범위가 바뀌었다 — 다음 배치에서 다시 줄인다. 한도 밖이면 당김 타이머를 켠다.
@@ -152,7 +169,9 @@ private:
     ChartAxis y_{ChartAxisKind::Value};
     Optional<double> fixedYMin_{};
     Optional<double> fixedYMax_{};
-    bool autoY_ = true;
+    bool showLegend_ = true;
+    // y 축이 고정 범위나 자동 범위를 따라가는지다. 사용자가 세로로 옮기거나 확대하면 멈춘다.
+    bool followY_ = true;
     bool fitted_ = false;
     bool fitPending_ = false;
     bool viewDirty_ = true;

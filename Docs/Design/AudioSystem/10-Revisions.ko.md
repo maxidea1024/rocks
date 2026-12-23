@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 201(2026-12-23): 3.60c.5절 AU10h5c 구현 — ControlLfo와 ControlAdEnvelope 편집기의 출력 곡선(`BuildControlCurve`, 공용 차트 `XYChart`). 차트의 고정 세로 범위 결함 수정은 UiToolkit 30.9절.
 - 개정 200(2026-12-23): 3.60c.4절 AU10h5b2 구현 — 모듈레이션 키를 에셋 id로, 믹스가 다 움직였는지 묻는 `AreControlMixesSettled`, 컨트롤 믹스 편집기와 `EditorControlMixes`, 모듈레이션 에셋 종류 15개와 만들기 메뉴의 Modulation 하위 메뉴. 7장 차이 일곱(h5a 포함).
 - 개정 199(2026-12-23): 3.60c절 AU10h5 설계 — Tryout 세션 엔진에 오디오를 넣는 확장(`RegisterTryoutExtension`), 모듈레이터 편집을 도는 엔진에 반영하는 명령 셋, 모듈레이션 키를 에셋 id에서 만들기, 믹스 창의 활성·비활성 단추, 생성기 곡선, SoundGraph 창 Analyzers 탭. h5a와 h5b1은 구현과 리뷰 반영
 - 개정 198(2026-12-23): 3.60b절 AU10h4 — 재생 중 그래프를 고치면 바뀌지 않은 노드의 상태를 이어 교체(`GraphReplaceMode::KeepState`, 노드 키, 프로그램 형식 10), 미리듣기 재생에 편집 반영, 노드 출력 감시(`SoundGraphProbeSet`), 핀 툴팁의 값과 연결선 세기(Animate Wires). 7장 차이 넷.

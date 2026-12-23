@@ -234,7 +234,8 @@ struct EditorWindowSelfTestRow {
     StringView fileName;
     // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
     bool asksToClose;
-    // 내용이 독 영역인지다. 아니면 속성 창 하나다(컨트롤 믹스 — AudioSystem 3.60c.4절).
+    // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
+    // AudioSystem 3.60c.4·3.60c.5절).
     bool docks = true;
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
@@ -248,6 +249,10 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      "SoundGraphPatchWindow.ppm", false},
     {"ControlMix", "/Game/SelfTest/CM_SelfTest", "ControlMixEditor", "ControlMixWindow.ppm", false,
      false},
+    {"ControlLfo", "/Game/SelfTest/LFO_SelfTest", "ControlLfoEditor", "ControlLfoWindow.ppm", false,
+     false},
+    {"ControlAdEnvelope", "/Game/SelfTest/ADE_SelfTest", "ControlAdEnvelopeEditor",
+     "ControlAdEnvelopeWindow.ppm", false, false},
 };
 // 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
 constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";

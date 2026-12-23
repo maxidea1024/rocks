@@ -22,7 +22,7 @@ public sealed class EditorAudio : EngineModuleRules
     // extensions, asset kinds, notifications and the shell asset session. AssetDatabase, AssetRuntime, AssetCooker: the open editor packages,
     // their bulk data and the patch dependency opener. AudioAssets, SoundGraph, SoundGraphTools, NodeGraph: the sound assets and the graph
     // compiler. Engine, EngineAudio, Audio: the preview engine. Config, Tags: the shell context the preview engine borrows and the editor user settings.
-    // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. Inspector: the asset field of clip and bank pins. ToolElements: the dock area of the editor window. PlatformWindow: the clipboard of the
+    // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. Inspector: the asset field of clip and bank pins. ToolElements: the dock area of the editor window and the generator output chart. PlatformWindow: the clipboard of the
     // member name boxes.
     protected override string[] PrivateDependencies =>
     [

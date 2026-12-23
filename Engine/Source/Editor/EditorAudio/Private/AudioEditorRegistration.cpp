@@ -88,7 +88,7 @@ AudioKindRow ModulationRow(TypeId type, TextLiteral text, ui::VectorImageKey ico
 
 AudioEditorRegistration::AudioEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator), player_(allocator), mixes_(allocator), editors_(allocator),
-      mixEditor_(allocator) {
+      mixEditor_(allocator), generatorEditors_(allocator) {
 }
 
 AudioEditorRegistration::~AudioEditorRegistration() noexcept {
@@ -118,6 +118,7 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
              mixes_.Tick();
              player_.Tick();
              editors_.Tick();
+             generatorEditors_.Tick();
          }),
          .needsFrames = Delegate<bool()>::CreateLambda([this]() noexcept {
              return player_.NeedsFrames() || mixes_.NeedsFrames() || editors_.NeedsFrames();
@@ -162,6 +163,11 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
         !mixEditor) {
         Release();
         return mixEditor;
+    }
+
+    if (auto generators = generatorEditors_.Register(shell.extensions, lease); !generators) {
+        Release();
+        return generators;
     }
 
     const ui::VectorImageKey sound = ui::VectorImageKey::FromPath("AssetBrowser/Sound");
@@ -290,6 +296,7 @@ void AudioEditorRegistration::Release() noexcept {
     // 편집기 창이 재생기를 쓰므로 재생기보다 먼저 놓는다.
     editors_.Release();
     mixEditor_.Release();
+    generatorEditors_.Release();
     tryout_.Release();
     frame_.Reset();
     mixes_.Detach();

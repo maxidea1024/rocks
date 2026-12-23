@@ -169,6 +169,10 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
     AudioEditorRegistration registration(allocator);
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(registration.IsRegistered());
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlLfo>()) ==
+          editor::ControlLfoEditorName);
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlAdEnvelope>()) ==
+          editor::ControlAdEnvelopeEditorName);
     CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlMix>()) ==
           editor::ControlMixEditorName);
     shell.Run();
@@ -222,6 +226,8 @@ TEST(EditorAudio_RegisterRollsBackOnKindClash) {
     // 먼저 올린 편집기도 남지 않는다.
     CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<SoundGraph>()).IsEmpty());
     CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlMix>()).IsEmpty());
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlLfo>()).IsEmpty());
+    CHECK(shell.extensions.AssetEditorName(ObjectTypeIdOf<ControlAdEnvelope>()).IsEmpty());
 
     clash.Value().Reset();
     REQUIRE(registration.Register(shell.Shell(), {}));
