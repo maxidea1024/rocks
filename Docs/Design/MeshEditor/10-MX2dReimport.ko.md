@@ -110,7 +110,7 @@
 | MX2d2d | 세션 진입점과 실행 취소 단계, 원본이 없는지 판정(MXD15), 함께 저장 알림, 저장 물음 창의 함께 켜기 | MX2d2c |
 | MX2d3 | 툴바 `Mesh` 묶음과 명령(정적·스킨), 진행 창, 원본이 없을 때 파일 물음(MXD15). "With Dialog" 단추는 임포터에 옵션 struct가 있을 때만 보인다. glTF·USD에는 아직 없다 | MX2d1·MX2d2d |
 | MX2d4 | LOD 임포트(MXD18): `MeshFileReader`, LOD Import 행, Source Import Filename 행, 스킨 메시 LOD 단추, "+ LODs" | MX2d1·MX2d3 |
-| MX2d5 | 스킨 메시 "Reimport Content"(Geometry·Skinning And Weights). 임포터가 형상과 스킨을 나눠 쓰고 원본을 내용마다 기록하는 설계를 먼저 쓴다 | MX2d3 |
+| MX2d5 | 스킨 메시 "Reimport Content"(Geometry·Skinning And Weights). 세부는 11장 | MX2d3 |
 
 "Reimport Mesh + LODs" 두 항목은 MX2d4에서 더한다. 그 전에는 메뉴에 두지 않는다. 스킨 메시의 "+ LODs With New File"은 도움말대로 LOD에는 새 파일을 묻지 않는다.
 
