@@ -19,6 +19,7 @@
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.h>
 #include <World/Component.h>
+#include <Core/Optional.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
@@ -26,6 +27,8 @@
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
+#include <World/Streaming/StreamingBlockScope.h>
+#include <World/Streaming/WorldStreamingMode.h>
 #include <World/Subsystem.h>
 #include <World/WorldSettingsValues.h>
 
@@ -485,6 +488,10 @@ inline constexpr bool IsSpanV<Span<R>> = true;
 // WorldSettings 2.7절). previous·current는 바뀌기 전·뒤의 handle이다(null일 수 있다).
 using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle previous,
                                        ObjectHandle current) noexcept;
+
+// world가 바라는 스트리밍 셀 가운데 scope의 것이 들어올 때까지 기다리는 함수다
+// (World::SetStreamingBlocker). World Tick 밖에서 불린다.
+using StreamingBlocker = void (*)(void* owner, World& world, StreamingBlockScope scope) noexcept;
 
 // Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
 // 14.6.6절).
@@ -1619,6 +1626,42 @@ public:
     //   Array<StreamingSource> sources(allocator);
     //   if (auto collected = world.CollectStreamingSources(sources); !collected) { ... }
     Result<void> CollectStreamingSources(Array<StreamingSource>& out) noexcept;
+
+    // 바라는 스트리밍 셀이 들어올 때까지 이 World를 막고 기다리는 함수의 자리다(하나 —
+    // Docs/Design/WorldStreaming 4.7.3절). WorldStreamingSubsystem이 단다. null이면 뗀다. owner는
+    // 뗄 때까지 산다. 오류: 이미 있으면 AlreadyExists.
+    Result<void> SetStreamingBlocker(StreamingBlocker blocker, void* owner) noexcept;
+
+    // 이번 프레임의 World Tick이 끝나면 바라는 셀이 들어올 때까지 기다리게 한다(UE
+    // UWorld::bRequestedBlockOnAsyncLoading). 여러 번 부르면 가장 넓은 범위다. Tick이나 hook
+    // 안에서도 된다. 게임이 그동안 멈추므로 로딩 화면 뒤나 순간 이동 직후처럼 멈춰도 되는 때에
+    // 쓴다.
+    //
+    // 사용 예(순간 이동한 자리의 셀을 그 프레임에 넣기):
+    //   actor.SetActorLocation(destination);
+    //   GetWorld().RequestStreamingBlock(StreamingBlockScope::AllCells);
+    void RequestStreamingBlock(StreamingBlockScope scope) noexcept;
+
+    // 아직 처리하지 않은 요청의 범위다. 없으면 빈 값이다.
+    Optional<StreamingBlockScope> RequestedStreamingBlock() const noexcept {
+        return requestedStreamingBlock_;
+    }
+
+    // 바라는 셀이 들어올 때까지 지금 기다리고 요청을 지운다(UE BlockTillLevelStreamingCompleted).
+    // 스트리밍하는 맵이 없으면 바로 끝난다. 읽지 못한 셀은 기다리지 않는다. 엔진과 GameInstance가
+    // 부르고, 게임 코드는 RequestStreamingBlock을 쓴다. 오류: Tick이나 hook 안이면 Busy, World가
+    // 끝나는 중이면 ShuttingDown.
+    Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
+
+    // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
+    // GameInstance가 NetMode에 맞춰 맵을 열 때 정한다. 바꾸면 다음 판정부터 듣는다.
+    void SetStreamingMode(WorldStreamingMode mode) noexcept {
+        streamingMode_ = mode;
+    }
+
+    WorldStreamingMode StreamingMode() const noexcept {
+        return streamingMode_;
+    }
 
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
@@ -3294,6 +3337,10 @@ private:
         IStreamingSourceProvider* provider = nullptr;
         ObjectHandle owner;
     };
+    WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
+    StreamingBlocker streamingBlocker_ = nullptr;
+    void* streamingBlockerOwner_ = nullptr;
+    Optional<StreamingBlockScope> requestedStreamingBlock_;
     // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).
     bool IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) noexcept;
     // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면

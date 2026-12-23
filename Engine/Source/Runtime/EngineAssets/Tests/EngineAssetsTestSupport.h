@@ -71,6 +71,13 @@ struct DiskScene {
             if (!MakeParent(path) || !WriteWholeFile(path, scene.FileAt(index).View())) {
                 return false;
             }
+
+            const Array<uint8>& sidecar = scene.SidecarAt(index);
+            if (!sidecar.IsEmpty() &&
+                (!MakeParent(scene.SidecarPathAt(index)) ||
+                 !WriteWholeFile(scene.SidecarPathAt(index), sidecar.View()))) {
+                return false;
+            }
         }
 
         if (!writeManifest) {

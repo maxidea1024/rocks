@@ -1,3 +1,4 @@
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
@@ -10,7 +11,9 @@
 #include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
 #include <World/Level.generated.h>
+#include <World/LevelTransform.h>
 #include <World/SoftEntityId.generated.h>
+#include <World/World.h>
 
 // Entity ID 다시 매기기다(Docs/Design/LevelPackage/06-World.ko.md 6.10절 LP7w).
 namespace rocks {
@@ -494,11 +497,19 @@ bool MayHold(const Source& source, TypeId softEntityType, uint32 depth) noexcept
     return false;
 }
 
+// 굽는 레벨 인스턴스에서 안쪽 레벨 지역 값 local의 World 안 값이다(World::AdoptLevel과 같은 식).
+Guid EmbeddedEntity(const EntityRemapEmbed& embed, const Guid& local) noexcept {
+    return DeriveGuid(World::LevelInstanceEntityDomain, embed.levelInstance, local);
+}
+
 // RemapEntities·RemapStagedEntities의 본체다(site가 게시·staged를 정한다).
 Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const ObjectHandle> nodes,
                        const EntityRemapCallbacks& callbacks, Array<EntityRemap>& issued) noexcept {
     issued.Clear();
-    if (callbacks.issue == nullptr) {
+    const EntityRemapEmbed* embed = callbacks.embed;
+    if (embed != nullptr ? site.Staged() || embed->levelInstance == Guid{} ||
+                               !IsAcceptableLevelTransform(embed->levelTransform)
+                         : callbacks.issue == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -526,7 +537,8 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
             continue;
         }
 
-        auto fresh = callbacks.issue(callbacks.user, old);
+        auto fresh = embed != nullptr ? Result<Guid>::Success(EmbeddedEntity(*embed, old))
+                                      : callbacks.issue(callbacks.user, old);
         if (!fresh) {
             return Result<void>::Failure(fresh.Error());
         }
@@ -599,7 +611,7 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
                                                        ? callbacks.placement(callbacks.user, type)
                                                        : nullptr;
             if (hook == nullptr || hook->instance == nullptr || hook->derive == nullptr ||
-                hook->apply == nullptr) {
+                (embed != nullptr ? hook->embed == nullptr : hook->apply == nullptr)) {
                 Log::Error(LogEntityRemap,
                            "Level placement element type {TypeHigh}:{TypeLow} has no remap hook; "
                            "the copy would keep its instance ids (LevelPlacementRemapMissing)",
@@ -616,7 +628,8 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
                 continue;
             }
 
-            auto fresh = callbacks.issueInstance != nullptr
+            auto fresh = embed != nullptr ? Result<Guid>::Success(old.Value())
+                         : callbacks.issueInstance != nullptr
                              ? callbacks.issueInstance(callbacks.user, old.Value())
                              : callbacks.issue(callbacks.user, old.Value());
             if (!fresh) {
@@ -627,9 +640,15 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
+            const usize firstDerived = issued.Size();
             if (auto derived = hook->derive(callbacks.assets, element, fresh.Value(), issued);
                 !derived) {
                 return derived;
+            }
+
+            // hook의 새 값은 복제 규칙(파생 틀을 비운다)이라 굽기는 옛 값에서 바로 유도한다.
+            for (usize at = firstDerived; embed != nullptr && at < issued.Size(); ++at) {
+                issued[at].to = EmbeddedEntity(*embed, issued[at].from);
             }
 
             if (!instances.TryPushBack(EntityRemap{old.Value(), fresh.Value()}) ||
@@ -744,9 +763,11 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
 
         InstancedStruct<>& element =
             detail::EntityRemapAccess::Placements(*pointer.Value())[plan.element];
-        if (auto applied =
-                plan.hook->apply(allocator, callbacks.assets, element, plan.fresh, issued.View());
-            !applied) {
+        auto applied =
+            embed != nullptr
+                ? plan.hook->embed(allocator, element, *embed, issued.View())
+                : plan.hook->apply(allocator, callbacks.assets, element, plan.fresh, issued.View());
+        if (!applied) {
             return applied;
         }
     }

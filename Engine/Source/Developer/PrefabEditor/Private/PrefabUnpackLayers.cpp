@@ -1806,6 +1806,15 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
 }
 
 Result<void> UnpackLayerBuilder::Run() noexcept {
+    // 구운 레벨 인스턴스의 배치는 편집기 World에 없다(Docs/Design/WorldStreaming 3.8절 9).
+    if (record_.levelInstanceGuid != Guid{}) {
+        Log::Error(LogPrefabUnpackLayers,
+                   "Prefab {Prefab} instance {Instance} is embedded from a level instance; unpack "
+                   "it in its own level",
+                   asset_.value, record_.instanceGuid);
+        return Fail(ErrorCode::Unsupported);
+    }
+
     auto owner = world_.GetLevelInstanceGuid(record_.level);
     if (!owner) {
         return Fail(owner.Error());

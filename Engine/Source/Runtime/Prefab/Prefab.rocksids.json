@@ -521,6 +521,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabPlacement::levelInstanceGuid",
+      "id": "9fe1b8633fab4cb2b6d8f5c2ce94658f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabPlacement::overrides",
       "id": "af278f33cbb44b66814de5edfa87d013",
       "aliases": [],
