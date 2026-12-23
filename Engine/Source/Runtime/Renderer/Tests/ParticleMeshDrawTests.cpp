@@ -357,6 +357,31 @@ TEST(ParticleMeshDraw_SectionsShareTheList) {
     CHECK(bench.HasOrder(0, plain));
 }
 
+// Volume 머티리얼을 쓰는 mesh 묶음은 섹션마다 하나씩 볼륨 안개에 들어간다(53.13d절 FU13d). 표면
+// 머티리얼을 쓰는 섹션은 빠진다.
+TEST(ParticleMeshDraw_VolumeSectionsFillTheFog) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const renderer_test::TestMaterial volume(bench.allocator,
+                                             renderer_test::VolumeMaterialOptions());
+    const RenderMaterialId volumeId{SlotHandle{2, 1}};
+    REQUIRE(volume.ready && bench.materials.table.Add(volumeId, volume.Desc()));
+    MeshData data;
+    data.sections[1].material = volumeId;
+    data.lods[0].sections = data.sections;
+    REQUIRE(bench.Build(data));
+    const uint32 rows[] = {0};
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> drawn(bench.allocator);
+    REQUIRE(render::AppendInstanceBatches(
+        bench.scene, bench.gpu, rows, render::MeshPass::VolumetricFogVoxelize, 1024,
+        bench.allocator, indices, drawn, false, nullptr, 0, nullptr, 0, &bench.table));
+    REQUIRE(drawn.Size() == 1);
+    const Span<const ParticleDraw> draws = bench.table.Draws();
+    REQUIRE(drawn[0].particleDraw < draws.Size());
+    CHECK(drawn[0].material == volumeId && draws[drawn[0].particleDraw].material == volumeId);
+}
+
 // 계약을 어긴 묶음은 그리지 않고 센다.
 TEST(ParticleMeshDraw_RejectsBrokenBatches) {
     const float nan = platform::PlatformMath::QuietNaN<float>();

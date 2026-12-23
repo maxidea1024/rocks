@@ -377,6 +377,27 @@ TEST(ParticleRibbonDraw_TranslucentOrder) {
     CHECK(bench.HasSegments(ParticleSortView{}, 1, inverted));
 }
 
+// Volume 머티리얼을 쓰는 리본은 볼륨 안개에 그리기 하나로 들어간다(53.13d절 FU13d).
+TEST(ParticleRibbonDraw_VolumeMaterialFillsTheFog) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const renderer_test::TestMaterial volume(bench.allocator,
+                                             renderer_test::VolumeMaterialOptions());
+    const RenderMaterialId volumeId{SlotHandle{2, 1}};
+    REQUIRE(volume.ready && bench.materials.table.Add(volumeId, volume.Desc()));
+    RibbonData data;
+    data.batch.material = volumeId;
+    REQUIRE(bench.Build(data));
+    const uint32 rows[] = {0};
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> drawn(bench.allocator);
+    REQUIRE(render::AppendInstanceBatches(
+        bench.scene, bench.gpu, rows, render::MeshPass::VolumetricFogVoxelize, 1024,
+        bench.allocator, indices, drawn, false, nullptr, 0, nullptr, 0, &bench.table));
+    REQUIRE(drawn.Size() == 1);
+    CHECK(drawn[0].particleDraw == 0 && drawn[0].material == volumeId);
+}
+
 // 나눔 수는 물체 bounds와 view의 거리로 정하고 instance 수에 곱한다. 값이 같은 view는 목록을 다시
 // 쓰고, 배율이 다르면 새로 만든다. 목록 자리가 없으면 그리지 않는다.
 TEST(ParticleRibbonDraw_SegmentsFollowTheView) {

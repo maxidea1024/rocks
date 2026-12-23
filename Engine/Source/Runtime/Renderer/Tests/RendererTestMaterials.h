@@ -253,6 +253,14 @@ inline constexpr render::RenderMaterialId DrawSectionMaterials[1] = {DrawMateria
 // 머티리얼 없는 section 하나다(판정 Skip — 그리기 항목이 없다, 장면 표만 보는 시험).
 inline constexpr render::RenderMaterialId NullSectionMaterials[1] = {render::RenderMaterialId{}};
 
+// 볼륨 안개에 더하는 Volume 머티리얼의 옵션이다(53.13d절 FU13d).
+inline TestMaterialOptions VolumeMaterialOptions() noexcept {
+    TestMaterialOptions options;
+    options.domain = MaterialDomain::Volume;
+    options.blendMode = BlendMode::Additive;
+    return options;
+}
+
 // 판정 문맥을 둔 머티리얼 표와 Draw 머티리얼(DrawMaterialId — Unlit·Opaque·단면) 하나다. 장면을
 // 직접 적용하는 시험이 쓴다(옮기지 않는다 — 문맥이 이 객체 칸을 가리킨다).
 struct ReadyMaterials {

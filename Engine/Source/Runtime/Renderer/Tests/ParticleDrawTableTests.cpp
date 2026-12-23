@@ -1,6 +1,7 @@
 #include "../../../../Shaders/Shared/ParticleSpriteRecordLayout.h"
 #include "RendererTestMaterials.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
@@ -310,6 +311,52 @@ TEST(ParticleDrawTable_RejectsBrokenBatches) {
     REQUIRE(bench.Build(frame));
     CHECK(bench.table.ContractViolations() == 5);
     CHECK(bench.table.Draws().Size() == 1);
+}
+
+// Volume 머티리얼은 볼륨 안개에만 그린다(53.13d절 FU13d). 그릴 수 없을 때 표면 머티리얼과 달리 엔진
+// 기본 머티리얼로 바꾸지 않는다. 다른 영역의 머티리얼은 계약 위반이다.
+TEST(ParticleDrawTable_VolumeMaterialsFillTheFog) {
+    Bench bench;
+    const renderer_test::TestMaterialOptions options = renderer_test::VolumeMaterialOptions();
+    renderer_test::TestMaterialOptions otherFormat = options;
+    otherFormat.formatId = "OTHER_SM6";
+    renderer_test::TestMaterialOptions decalOptions;
+    decalOptions.domain = MaterialDomain::DeferredDecal;
+    const renderer_test::TestMaterial volume(bench.allocator, options);
+    const renderer_test::TestMaterial unusable(bench.allocator, otherFormat);
+    const renderer_test::TestMaterial decal(bench.allocator, decalOptions);
+    REQUIRE(volume.ready && unusable.ready && decal.ready);
+    REQUIRE(bench.materials.table.Add(Material(1), volume.Desc()));
+    REQUIRE(bench.materials.table.Add(Material(2), unusable.Desc()));
+    REQUIRE(bench.materials.table.Add(Material(3), decal.Desc()));
+    REQUIRE(bench.materials.table.SetEngineDefault(renderer_test::DrawMaterialId));
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+
+    const float values[6] = {};
+    RenderParticleBatch batch = PositionBatch(2);
+    batch.material = Material(1);
+    REQUIRE(bench.Build(FrameOf(values, batch)));
+    const Array<render::InstanceBatch> fog = bench.Batches(render::MeshPass::VolumetricFogVoxelize);
+    REQUIRE(fog.Size() == 1);
+    CHECK(fog[0].particleDraw == 0 && fog[0].material == Material(1));
+    CHECK(fog[0].cull == graphics::CullMode::None);
+    for (const render::MeshPass pass :
+         {render::MeshPass::MaterialDepth, render::MeshPass::BasePass,
+          render::MeshPass::ShadowMaterial, render::MeshPass::Translucent,
+          render::MeshPass::HitProxy}) {
+        CHECK(bench.Batches(pass).IsEmpty());
+    }
+
+    batch.material = Material(2);
+    REQUIRE(bench.Build(FrameOf(values, batch)));
+    CHECK(bench.Batches(render::MeshPass::VolumetricFogVoxelize).IsEmpty());
+    CHECK(bench.Batches(render::MeshPass::BasePass).IsEmpty());
+    CHECK(bench.table.ContractViolations() == 0);
+
+    batch.material = Material(3);
+    REQUIRE(bench.Build(FrameOf(values, batch)));
+    CHECK(bench.table.Draws().IsEmpty() && bench.table.ContractViolations() == 1);
 }
 
 // 상한을 넘은 값을 읽는 묶음만 버린다.
