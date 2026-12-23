@@ -145,9 +145,14 @@ inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
 // 같은 값).
 inline constexpr uint8 RendererStencilResponsiveAA = 1u << 3;
 
-// velocity 형식이다(22.9절 테이블). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
-inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
-    graphics::PixelFormat::RG16Float;
+// velocity 형식이다(22.9절 테이블·54.1절 5). clear 값은 (RendererVelocityNotWrittenMarker, 0, 0,
+// 0)이다. RGBA16Float의 z는 깊이 비, w는 화소 표시다. OpenGL ES는 RG16Float다(그것을 읽는 temporal
+// super resolution이 없다). 이종 볼륨이 image로 쓰므로 장치 능력이 아니라 backend로 정한다.
+constexpr graphics::PixelFormat RendererSceneVelocityFormatOf(graphics::Backend backend) noexcept {
+    return backend == graphics::Backend::OpenGL ? graphics::PixelFormat::RG16Float
+                                                : graphics::PixelFormat::RGBA16Float;
+}
+
 // velocity 인코딩 값이다(C++ 소비자용 — 셰이더 공용 Shared/VelocityLayout.h와 같은 값임을
 // RendererGpu.cpp가 static_assert로 묶는다, 22.9절 RA8). 쓰지 않은 표본은 x = 마커(half 최댓값),
 // y = 0이고(소비자는 x ≥ 마커면 카메라 이동분만 쓴다), 쓴 표본은 (이전 − 현재) viewport UV를
@@ -2908,6 +2913,8 @@ private:
     // 장면 깊이 형식(30.5절 RS7d0 — PrepareSceneDepth가 고른다)과 후보가 없음을 알렸는가(한
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
+    // 장면 velocity 형식(RendererSceneVelocityFormatOf — 깊이 형식과 함께 정한다)이다.
+    graphics::PixelFormat sceneVelocityFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
     // render.dbuffer 끔으로 Forward+ view의 BeforeBasePass decal을 그리지 않았다고 알렸는가(한 번 —
     // 30.5절 개정 148)다.

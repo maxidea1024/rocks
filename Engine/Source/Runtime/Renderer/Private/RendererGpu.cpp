@@ -65,6 +65,7 @@ static_assert(RendererVelocityNotWrittenMarker == VelocityNotWrittenMarker &&
                   RendererVelocityMaxMagnitude == VelocityMaxMagnitude &&
                   RendererVelocityMinClipW == VelocityMinClipW,
               "Renderer velocity constants must match Shared/VelocityLayout.h");
+static_assert(MeshDrawFlagPixelAnimation == MESH_DRAW_FLAG_PIXEL_ANIMATION);
 
 namespace {
 
@@ -313,11 +314,19 @@ struct DrawBatch {
     bool direct = false;
     // 입자 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 그리기 flag).
     bool particleIdentity = false;
+    // 화소 애니메이션 머티리얼의 velocity 그리기다(54.1절 5 — 그리기 flag).
+    bool pixelAnimation = false;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;
     const ShaderResourceMap* resourceMap = nullptr;
 };
+
+// 위치 전용 velocity 묶음은 화소 애니메이션 머티리얼만 번호를 갖는다(54.1절 5 —
+// RenderScene::RebuildDrawItems).
+bool IsPixelAnimationVelocity(const InstanceBatch& batch) noexcept {
+    return batch.pass == MeshPass::Velocity && !batch.material.IsNull();
+}
 
 // morph gather dispatch 하나다(38.5c절 RS12c — pass 람다가 값으로 잡는다).
 struct MorphGatherDispatch {
@@ -499,7 +508,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
             (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u) |
             (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u) |
-            (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u);
+            (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u) |
+            (draw.pixelAnimation ? MeshDrawFlagPixelAnimation : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -3256,6 +3266,7 @@ Result<void> RendererGpu::PrepareSceneDepth(graphics::Device& device) noexcept {
             }
 
             sceneDepthFormat_ = format;
+            sceneVelocityFormat_ = RendererSceneVelocityFormatOf(device.Info().backend);
             return Result<void>::Success();
         }
     }
@@ -3923,10 +3934,10 @@ RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode
     request.state.layout.attributes = Span<const graphics::VertexAttribute>(&attribute, 1);
     request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
     // depth prepass는 깊이 전용이다(색 attachment 없음 — 기본값 RGBA8 하나를 지운다). velocity는
-    // RG16Float 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
+    // 장면 velocity 하나에 쓰고 깊이를 GreaterEqual로 읽기만 한다(22.9절 RA8).
     if (velocity) {
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneVelocityFormat;
+        request.state.colorFormats[0] = sceneVelocityFormat_;
         request.state.depthStencil = DepthRead();
     } else if (shadowDepth) {
         // 그림자 depth는 보통 Z다(26.6절 — LessEqual·쓰기, atlas 형식).
@@ -3991,7 +4002,7 @@ Result<graphics::PipelineHandle> RendererGpu::SkinnedPositionPipelineFor(
     // 정적 위치 전용 pass(PipelineFor)와 같은 타깃·깊이 상태다.
     if (velocity) {
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererSceneVelocityFormat;
+        request.state.colorFormats[0] = sceneVelocityFormat_;
         request.state.depthStencil = DepthRead();
     } else if (shadowDepth) {
         request.state.colorTargetCount = 0;
@@ -7007,6 +7018,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skinnedDraw.instanceOffset = batch.offset;
                 skinnedDraw.instanceCount = batch.count;
                 skinnedDraw.stencilReference = batch.customStencilValue;
+                skinnedDraw.pixelAnimation = IsPixelAnimationVelocity(batch);
                 skinnedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 skinnedDraw.slotMap = &skinnedShaders.slotMap;
                 skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
@@ -7066,6 +7078,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.stencilReference = batch.customStencilValue;
+            draw.pixelAnimation = IsPixelAnimationVelocity(batch);
         }
 
         return Result<Span<const DrawBatch>>::Success(
@@ -7101,6 +7114,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const auto usesResponsiveAA = [&](RenderMaterialId ref) noexcept {
         const RenderMaterial* table = renderer_->Materials().Find(ref);
         return table != nullptr && table->traits.responsiveAntialiasing;
+    };
+    const auto hasPixelAnimation = [&](RenderMaterialId ref) noexcept {
+        const RenderMaterial* table = renderer_->Materials().Find(ref);
+        return table != nullptr && table->traits.hasPixelAnimation;
     };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
@@ -7532,7 +7549,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             } else if (pass == MeshPass::MaterialVelocity) {
                 // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
                 request.state.colorTargetCount = 1;
-                request.state.colorFormats[0] = RendererSceneVelocityFormat;
+                request.state.colorFormats[0] = sceneVelocityFormat_;
                 request.state.depthStencil = DepthRead();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
@@ -7769,6 +7786,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                     : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
             draw.selfShadowOnly = pass == MeshPass::BasePass && batch.selfShadowOnly;
+            draw.pixelAnimation =
+                pass == MeshPass::MaterialVelocity && hasPixelAnimation(material->id);
             draw.alphaHoldout =
                 (basePass || pass == MeshPass::Translucent || pass == MeshPass::SingleLayerWater) &&
                 batch.alphaHoldout;
@@ -9398,7 +9417,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             resolve.depthFormat = sceneDepthFormat_;
             resolve.velocitySource = velocitySource;
             resolve.velocityTarget = velocityTarget;
-            resolve.velocityFormat = RendererSceneVelocityFormat;
+            resolve.velocityFormat = sceneVelocityFormat_;
             return AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
         };
 
@@ -11316,7 +11335,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             graphics::TextureDesc velocityDesc;
             velocityDesc.width = depthDesc.width;
             velocityDesc.height = depthDesc.height;
-            velocityDesc.format = RendererSceneVelocityFormat;
+            velocityDesc.format = sceneVelocityFormat_;
             velocityDesc.usage = graphics::TextureUsage::RenderTarget;
             // 이종 볼륨이 velocity를 쓰는 view(47.5d절 HV5)는 storage로도 만든다.
             if (HeterogeneousVolumeVelocityStorage(device, view)) {

@@ -10,7 +10,7 @@
 #define RENDER_PATH_FORWARD_PLUS 0
 #define VERTEX_INPUT_PREVIOUS_POSITION 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
-#include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+#include "/Engine/Private/BasePass/VelocityMeshFlags.rsh"
 
 #define VELOCITY_PASS_PIXEL_READS_MATERIAL (MATERIAL_USES_OPACITY_MASK || MATERIAL_USES_PIXEL_DEPTH_OFFSET)
 
@@ -51,7 +51,7 @@ VertexInputVaryings VelocityMaterialVertex(VertexInputAttributes input, uint ins
 // view 깊이 이동을 현재와 이전 clip의 w에 같이 더한다(UE VelocityShader.usf — 원근 배율과 clamp가 든
 // 값이다). 직교 투영은 화면 위치가 깊이와 무관해 그대로다.
 void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
-                           out float2 velocity : SV_Target0
+                           out float4 velocity : SV_Target0
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
                            ,
                            out float depth : SV_Depth
@@ -79,7 +79,7 @@ void VelocityMaterialPixel(VertexInputVaryings varyings, bool isFrontFace : SV_I
     }
 
 #endif
-    velocity = EncodeVelocity(currentClip, previousClip);
+    velocity = EncodeSceneVelocity(currentClip, previousClip, MeshDrawVelocityFlags());
 }
 #else
 // 위치만이다(SV_Position 맨 앞 — 셰이더 시스템 7.2절 7항).
@@ -101,7 +101,7 @@ VelocityMaterialVaryings VelocityMaterialVertex(VertexInputAttributes input, uin
     return varyings;
 }
 
-float2 VelocityMaterialPixel(VelocityMaterialVaryings varyings) : SV_Target0 {
-    return EncodeVelocity(varyings.currentClip, varyings.previousClip);
+float4 VelocityMaterialPixel(VelocityMaterialVaryings varyings) : SV_Target0 {
+    return EncodeSceneVelocity(varyings.currentClip, varyings.previousClip, MeshDrawVelocityFlags());
 }
 #endif

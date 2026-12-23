@@ -29,6 +29,8 @@ constexpr double PushOffset = 10.0;
 // 끄기 거리 시험의 거리(cm — 모든 cube가 이보다 멀다)다.
 constexpr double FarDisableDistance = 200.0;
 constexpr double VelocityTolerance = 1.0e-4;
+// 깊이 비 허용이다(이동이 화면 평면 안이라 기대 값은 0이다).
+constexpr double DepthRatioTolerance = 1.0e-4;
 constexpr usize PixelChannels = 2;
 
 // 화소의 앞면 위치(y, z)다. 수평 화각 90°라 화면 가장자리가 거리와 같다.
@@ -113,7 +115,7 @@ void SetVelocitySceneOffset(VelocitySceneObject object, render::RenderInstanceDe
         object == VelocitySceneObject::WavingFar ? FarDisableDistance : 0.0;
 }
 
-void CheckVelocityScene(const Array<uint8>& velocity, bool limited,
+void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth, bool limited,
                         VelocitySceneCheck check) noexcept {
     const usize bytes = static_cast<usize>(VelocitySceneSize.x) *
                         static_cast<usize>(VelocitySceneSize.y) * PixelChannels * sizeof(uint16);
@@ -196,6 +198,42 @@ void CheckVelocityScene(const Array<uint8>& velocity, bool limited,
     printf("    scene WV %s: depth offset error %.6f\n", run, pushedError);
     check(pushedError <= VelocityTolerance,
           "scene WV pixel depth offset moves both positions of the velocity");
+
+    // 화소 애니메이션: 서 있어도 velocity 0을 쓴다. 깊이 비는 모든 cube가 0이고(카메라와의 거리가
+    // 바뀌지 않는다) 표시는 이 cube에만 있다. 쓰지 않은 화소는 둘 다 0이다.
+    const IntVec2 animated = PixelAt(CenterY(VelocitySceneObject::Animated), 0.0);
+    const double animatedError = Error(VelocityAt(velocity, animated), 0.0, 0.0);
+    check(animatedError <= VelocityTolerance,
+          "scene WV a still mesh with pixel animation writes zero velocity");
+    if (depth.IsEmpty()) {
+        return;
+    }
+
+    check(depth.Size() == bytes, "scene WV velocity depth has the view size");
+    if (depth.Size() != bytes) {
+        return;
+    }
+
+    const double animatedLeft = CenterY(VelocitySceneObject::Animated) - CubeSpacing * 0.5;
+    const int32 firstAnimatedColumn = PixelAt(animatedLeft, 0.0).x;
+    double depthError = 0.0;
+    uint32 flagged = 0;
+    uint32 misplaced = 0;
+    for (int32 y = 0; y < VelocitySceneSize.y; ++y) {
+        for (int32 x = 0; x < VelocitySceneSize.x; ++x) {
+            const Sample motion = VelocityAt(velocity, IntVec2(x, y));
+            const Sample extra = VelocityAt(depth, IntVec2(x, y));
+            const bool expected = motion.written && x >= firstAnimatedColumn;
+            depthError = math::Max(depthError, math::Abs(extra.x));
+            flagged += expected ? 1u : 0u;
+            misplaced += extra.y != (expected ? 1.0 : 0.0) ? 1u : 0u;
+        }
+    }
+
+    printf("    scene WV %s: depth ratio error %.6f, animated pixels %u, misplaced flags %u\n", run,
+           depthError, flagged, misplaced);
+    check(depthError <= DepthRatioTolerance && flagged > 0 && misplaced == 0,
+          "scene WV only the animated mesh writes the pixel animation flag");
 }
 
 } // namespace sandbox

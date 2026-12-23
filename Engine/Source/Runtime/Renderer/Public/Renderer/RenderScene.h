@@ -260,6 +260,12 @@ public:
         return WorldOffsetActive(row) && worldOffsetWritesVelocity_[row];
     }
 
+    // 화소 애니메이션 머티리얼로 그리는 section이 있는가다(54.1절 5 — UE
+    // AnyMaterialHasPixelAnimation). 서 있어도 velocity를 쓴다.
+    bool HasPixelAnimation(uint32 row) const noexcept {
+        return rows_[row].pixelAnimation;
+    }
+
     // WPO 끄기 거리 × 배율의 제곱(cm²)이다. 0이면 끄기 거리가 없다.
     double WorldOffsetDisableDistanceSquared(uint32 row) const noexcept;
 
@@ -486,6 +492,8 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
+        bool pixelAnimation = false;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).

@@ -135,9 +135,9 @@ static const float HeterogeneousVolumeFogMinTransmittance = 1.0e-30;
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeRadianceOutput;
 // 조명 캐시(47.5c절 HV3 — 캐시 CS만 쓴다, 방식 2는 광원마다 읽고 더한다)다.
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture3D<float4> HeterogeneousVolumeLightingCacheOutput;
-// holdout 타깃(47.5d절 — 축소 타깃 크기 R32Float, 없으면 쓰지 않는 1×1)과 장면 velocity(view 크기 RG16Float, 같은 방식)다.
+// holdout 타깃(47.5d절 — 축소 타깃 크기 R32Float, 없으면 쓰지 않는 1×1)과 장면 velocity(view 크기 RGBA16Float, 같은 방식)다.
 ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HeterogeneousVolumeHoldoutOutput;
-ROCKS_IMAGE_FORMAT(rg16f) RWTexture2D<float2> HeterogeneousVolumeVelocityOutput;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeVelocityOutput;
 // Beer 그림자 맵 배열(47.5e절 HV6a — 그림자 맵 CS만 쓴다)이다: RGBA16Float와 RGBA32Float(hvShadow.w) 중 하나를 쓰고
 // 다른 쪽은 1×1×1이다.
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2DArray<float4> HeterogeneousVolumeShadowMapOutput;
@@ -740,8 +740,9 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
                 const float3 previousTranslated = translated + ((cameraPositionHigh - prevCameraPositionHigh) +
                                                                 (cameraPositionLow - prevCameraPositionLow));
                 HeterogeneousVolumeVelocityOutput[viewPixel] =
-                    EncodeVelocity(mul(float4(translated, 1.0), translatedWorldToClipNoJitter),
-                                   mul(float4(previousTranslated, 1.0), prevTranslatedWorldToClipNoJitter));
+                    EncodeSceneVelocity(mul(float4(translated, 1.0), translatedWorldToClipNoJitter),
+                                        mul(float4(previousTranslated, 1.0), prevTranslatedWorldToClipNoJitter),
+                                        0.0);
             }
         }
     }

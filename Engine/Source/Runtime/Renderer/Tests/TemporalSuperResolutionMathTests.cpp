@@ -1,0 +1,344 @@
+#include <Base/InitializerList.h>
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
+#include <Graphics/DeviceCaps.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/PostSettings.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/TemporalSuperResolutionMath.h>
+#include <TestSupport/Test.h>
+
+// temporal super resolution의 CPU 계산과 설정 시험이다(Docs/Design/Renderer 54.1절 TS1). 기대값은
+// 54.1절 4항의 식에서 손으로 구한다.
+using namespace rocks;
+
+namespace temporal_super_resolution_math_tests_file {
+
+namespace {
+
+constexpr float Tolerance = 1.0e-5f;
+
+bool Near(float actual, double expected) noexcept {
+    return math::Abs(static_cast<double>(actual) - expected) <=
+           static_cast<double>(Tolerance) * math::Max(1.0, math::Abs(expected));
+}
+
+render::SuperResolutionFrame NativeFrame() noexcept {
+    render::SuperResolutionFrame frame;
+    frame.renderSize = IntVec2(1920, 1080);
+    frame.outputSize = IntVec2(1920, 1080);
+    frame.deltaTime = 1.0f / 60.0f;
+    frame.preExposure = 1.0f;
+    frame.historyPreExposure = 2.0f;
+    frame.maxTextureSize = 16384;
+    return frame;
+}
+
+render::ViewDesc BasicView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(640, 360);
+    desc.bufferSize = IntVec2(640, 360);
+    desc.outputSize = IntVec2(640, 360);
+    return desc;
+}
+
+} // namespace
+
+// 원본 해상도와 기본 설정: 이력 표본 16, 버림 뒤 2, 속도 상한 4.
+TEST(TemporalSuperResolutionMath_NativePlan) {
+    auto made =
+        render::MakeSuperResolutionPlan(render::PostSuperResolutionSettings{}, NativeFrame());
+    REQUIRE(made);
+    const render::SuperResolutionPlan& plan = made.Value();
+    CHECK(plan.historySize == IntVec2(1920, 1080));
+    CHECK(plan.inputToHistory == 1.0f && plan.outputToHistory == 1.0f &&
+          plan.outputToInput == 1.0f);
+    CHECK(Near(plan.historySamples, 16.0));
+    CHECK(Near(plan.hysteresis, 1.0 / 16.0));
+    CHECK(Near(plan.theoreticalBlend, 1.0 / 17.0));
+    CHECK(Near(plan.rejectionClamp, 0.875));
+    CHECK(Near(plan.velocityClamp, 0.75));
+    CHECK(Near(plan.inversePixelSpeed, 1.0));
+    CHECK(Near(plan.inputContribution, 1.0));
+    CHECK(Near(plan.historyExposureScale, 0.5));
+    // 60 fps는 상한과 같아 주기가 2프레임 그대로다: 1 − 0.95², 1 − 0.95⁶.
+    CHECK(Near(plan.flickeringPeriod, 2.0));
+    CHECK(Near(plan.variationThreshold.x, 0.0975));
+    CHECK(Near(plan.variationThreshold.y, 0.264908109375));
+    CHECK(Near(plan.inverseMaxParallax, 0.1));
+    CHECK(plan.antiAliasingQuality == 2);
+}
+
+// 절반 해상도와 이력 200%: 이력 화소가 출력 화소의 1/4 넓이라 표본 수도 1/4이다.
+TEST(TemporalSuperResolutionMath_UpsampledPlan) {
+    render::PostSuperResolutionSettings settings;
+    settings.historyScreenPercentage = 200.0f;
+    render::SuperResolutionFrame frame = NativeFrame();
+    frame.renderSize = IntVec2(960, 540);
+    frame.deltaTime = 1.0f / 120.0f;
+    frame.historyPreExposure = 0.0f;
+    auto made = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(made);
+    const render::SuperResolutionPlan& plan = made.Value();
+    CHECK(plan.historySize == IntVec2(3840, 2160));
+    CHECK(plan.inputToHistory == 4.0f && plan.outputToHistory == 2.0f &&
+          plan.outputToInput == 0.5f);
+    CHECK(Near(plan.historySamples, 4.0));
+    CHECK(Near(plan.hysteresis, 0.25));
+    CHECK(Near(plan.theoreticalBlend, 1.0 / 65.0));
+    CHECK(Near(plan.rejectionClamp, 0.875));
+    CHECK(Near(plan.velocityClamp, 0.0));
+    CHECK(Near(plan.inversePixelSpeed, 0.5));
+    CHECK(Near(plan.inputContribution, 4.0));
+    // 이력이 없으면 배율이 없다.
+    CHECK(plan.historyExposureScale == 1.0f);
+    // 상한보다 빠르면 주기는 그대로이고 시차 문턱만 프레임 시간을 따른다.
+    CHECK(Near(plan.flickeringPeriod, 2.0));
+    CHECK(Near(plan.inverseMaxParallax, 0.4));
+
+    // 장치 한도를 넘으면 100%다.
+    frame.maxTextureSize = 2048;
+    auto limited = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(limited);
+    CHECK(limited.Value().historySize == IntVec2(1920, 1080));
+    CHECK(limited.Value().outputToHistory == 1.0f);
+
+    // 이력 크기는 올림이다: 1921 × 1.5 = 2881.5.
+    settings.historyScreenPercentage = 150.0f;
+    frame.outputSize = IntVec2(1921, 1080);
+    frame.maxTextureSize = 16384;
+    auto rounded = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(rounded);
+    CHECK(rounded.Value().historySize == IntVec2(2882, 1620));
+}
+
+// 깜박임 주기: 느린 프레임은 줄고, 맞추기를 끄거나 시간이 0이면 그대로, 끄면 0이다.
+TEST(TemporalSuperResolutionMath_FlickeringPeriod) {
+    render::PostSuperResolutionSettings settings;
+    render::SuperResolutionFrame frame = NativeFrame();
+    frame.renderSize = IntVec2(960, 540);
+    frame.deltaTime = 1.0f / 30.0f;
+    auto slow = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(slow);
+    CHECK(Near(slow.Value().flickeringPeriod, 1.0));
+    CHECK(Near(slow.Value().variationThreshold.x, 0.05));
+    CHECK(Near(slow.Value().variationThreshold.y, 0.142625));
+    CHECK(Near(slow.Value().inverseMaxParallax, 0.1));
+
+    settings.flickeringAdjustToFrameRate = false;
+    auto fixed = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(fixed);
+    CHECK(Near(fixed.Value().flickeringPeriod, 2.0));
+    CHECK(Near(fixed.Value().inverseMaxParallax, 0.2));
+
+    settings.flickeringAdjustToFrameRate = true;
+    frame.deltaTime = 0.0f;
+    auto first = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(first);
+    CHECK(Near(first.Value().flickeringPeriod, 2.0));
+    CHECK(Near(first.Value().inverseMaxParallax, 0.2));
+
+    settings.flickering = false;
+    auto off = render::MakeSuperResolutionPlan(settings, frame);
+    REQUIRE(off);
+    CHECK(off.Value().flickeringPeriod == 0.0f);
+    CHECK(off.Value().variationThreshold.x == 0.0f);
+}
+
+// 갱신 품질 0은 공간 anti-aliasing을 끄고, 나머지는 1–2로 자른다.
+TEST(TemporalSuperResolutionMath_SpatialQuality) {
+    const struct {
+        uint32 update;
+        uint32 antiAliasing;
+        uint32 expected;
+    } rows[] = {{0, 3, 0}, {1, 0, 1}, {1, 1, 1}, {2, 2, 2}, {3, 3, 2}};
+    for (const auto& row : rows) {
+        render::PostSuperResolutionSettings settings;
+        settings.historyUpdateQuality = row.update;
+        settings.rejectionAntiAliasingQuality = row.antiAliasing;
+        auto plan = render::MakeSuperResolutionPlan(settings, NativeFrame());
+        REQUIRE(plan);
+        CHECK(plan.Value().antiAliasingQuality == row.expected);
+    }
+}
+
+// 틀린 크기·노출·설정은 InvalidArgument다.
+TEST(TemporalSuperResolutionMath_RejectsInvalidInput) {
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    const render::PostSuperResolutionSettings defaults;
+    const auto fails = [](const render::PostSuperResolutionSettings& settings,
+                          const render::SuperResolutionFrame& frame) noexcept {
+        auto plan = render::MakeSuperResolutionPlan(settings, frame);
+        return !plan && plan.Error() == ErrorCode::InvalidArgument;
+    };
+    render::SuperResolutionFrame frame = NativeFrame();
+    frame.renderSize = IntVec2(0, 1080);
+    CHECK(fails(defaults, frame));
+    frame = NativeFrame();
+    frame.outputSize = IntVec2(1920, 0);
+    CHECK(fails(defaults, frame));
+    frame = NativeFrame();
+    frame.maxTextureSize = 1024;
+    CHECK(fails(defaults, frame));
+    frame = NativeFrame();
+    frame.deltaTime = nan;
+    CHECK(fails(defaults, frame));
+    frame = NativeFrame();
+    frame.preExposure = 0.0f;
+    CHECK(fails(defaults, frame));
+    frame = NativeFrame();
+    frame.historyPreExposure = nan;
+    CHECK(fails(defaults, frame));
+    render::PostSuperResolutionSettings settings;
+    settings.historySampleCount = 7.0f;
+    CHECK(fails(settings, NativeFrame()));
+}
+
+// jitter 표본 수는 round(8 ÷ f²)를 11 이상의 소수로 올린 값이다. 표를 넘으면 그대로다.
+TEST(TemporalSuperResolution_SampleCountIsPrime) {
+    CHECK(render::SuperResolutionSampleCount(1.0) == 11);
+    CHECK(render::SuperResolutionSampleCount(1.5) == 11);
+    CHECK(render::SuperResolutionSampleCount(1.0 / 1.5) == 19);
+    CHECK(render::SuperResolutionSampleCount(0.5) == 37);
+    CHECK(render::SuperResolutionSampleCount(1.0 / 3.0) == 73);
+    CHECK(render::SuperResolutionSampleCount(0.1) == 800);
+}
+
+// 회전만의 재투영: 카메라가 옮겨 가도 같은 카메라 상대 점은 같은 화면 자리다.
+TEST(TemporalSuperResolution_RotationalClipToPrevClip) {
+    render::ViewDesc desc = BasicView();
+    desc.cameraLocation = Vec3d(100.0, 20.0, -5.0);
+    auto previous = render::MakeRenderView(desc);
+    desc.cameraLocation = Vec3d(400.0, -80.0, 15.0);
+    auto translated = render::MakeRenderView(desc);
+    desc.cameraRotation = Rotator<double>(4.0, 10.0, 0.0);
+    auto turned = render::MakeRenderView(desc);
+    REQUIRE(previous && translated && turned);
+    const Mat4d identity =
+        render::ComputeRotationalClipToPrevClip(translated.Value(), previous.Value());
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            CHECK(math::Abs(identity.At(row, column) - (row == column ? 1.0 : 0.0)) <= 1.0e-9);
+        }
+    }
+
+    const Vec4d point(900.0, 120.0, -60.0, 1.0);
+    const Vec4d mapped =
+        render::ComputeRotationalClipToPrevClip(turned.Value(), previous.Value())
+            .TransformVector4(turned.Value().translatedWorldToClipNoJitter.TransformVector4(point));
+    const Vec4d expected = previous.Value().translatedWorldToClipNoJitter.TransformVector4(point);
+    CHECK(math::Abs(mapped.x - expected.x) <= 1.0e-6);
+    CHECK(math::Abs(mapped.y - expected.y) <= 1.0e-6);
+    CHECK(math::Abs(mapped.w - expected.w) <= 1.0e-6);
+}
+
+// render.tsr.* 기본값은 PostSuperResolutionSettings의 기본값이고, 준 값이 그대로 들어간다.
+TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
+    const render::PostSuperResolutionSettings defaults;
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::PostSettings filled;
+        filled.superResolution.historySampleCount = 9.0f;
+        filled.superResolution.flickering = false;
+        filled.superResolution.rejectionMode = render::SuperResolutionRejectionMode::Responsive;
+        render::FillPostAntiAliasingSettings(filled);
+        CHECK(filled.superResolution.historySampleCount == defaults.historySampleCount);
+        CHECK(filled.superResolution.flickering == defaults.flickering);
+        CHECK(filled.superResolution.rejectionMode == defaults.rejectionMode);
+        CHECK(render::IsValidSuperResolutionSettings(filled.superResolution));
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const assignments[][2] = {{"render.anti_aliasing.method", "4"},
+                                          {"render.tsr.history.sample_count", "24"},
+                                          {"render.tsr.history.screen_percentage", "200"},
+                                          {"render.tsr.history.r11g11b10", "false"},
+                                          {"render.tsr.history.update_quality", "1"},
+                                          {"render.tsr.rejection.mode", "0"},
+                                          {"render.tsr.rejection.sample_count", "3"},
+                                          {"render.tsr.rejection.exposure_offset", "-1.5"},
+                                          {"render.tsr.rejection.anti_aliasing_quality", "1"},
+                                          {"render.tsr.flickering.enabled", "false"},
+                                          {"render.tsr.flickering.frame_rate_cap", "30"},
+                                          {"render.tsr.flickering.adjust_to_frame_rate", "false"},
+                                          {"render.tsr.flickering.period", "4"},
+                                          {"render.tsr.flickering.max_parallax_velocity", "20"},
+                                          {"render.tsr.velocity.weight_clamping_sample_count", "8"},
+                                          {"render.tsr.velocity.weight_clamping_pixel_speed", "2"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    const char* const rejected[][2] = {{"render.tsr.history.sample_count", "7"},
+                                       {"render.tsr.history.sample_count", "33"},
+                                       {"render.tsr.history.screen_percentage", "99"},
+                                       {"render.tsr.history.screen_percentage", "201"},
+                                       {"render.tsr.history.update_quality", "4"},
+                                       {"render.tsr.rejection.mode", "2"},
+                                       {"render.tsr.rejection.anti_aliasing_quality", "4"},
+                                       {"render.tsr.flickering.frame_rate_cap", "0"},
+                                       {"render.tsr.flickering.period", "-1"},
+                                       {"render.tsr.flickering.max_parallax_velocity", "0"},
+                                       {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::PostSettings filled;
+    render::FillPostAntiAliasingSettings(filled);
+    const render::PostSuperResolutionSettings& read = filled.superResolution;
+    CHECK(filled.antiAliasing == render::AntiAliasingMethod::TemporalSuperResolution);
+    CHECK(read.historySampleCount == 24.0f && read.historyScreenPercentage == 200.0f);
+    CHECK(!read.historyR11G11B10 && read.historyUpdateQuality == 1u);
+    CHECK(read.rejectionMode == render::SuperResolutionRejectionMode::Responsive);
+    CHECK(read.rejectionSampleCount == 3.0f && read.rejectionExposureOffset == -1.5f);
+    CHECK(read.rejectionAntiAliasingQuality == 1u);
+    CHECK(!read.flickering && read.flickeringFrameRateCap == 30.0f);
+    CHECK(!read.flickeringAdjustToFrameRate && read.flickeringPeriod == 4.0f);
+    CHECK(read.flickeringMaxParallaxVelocity == 20.0f);
+    CHECK(read.velocityWeightClampingSampleCount == 8.0f);
+    CHECK(read.velocityWeightClampingPixelSpeed == 2.0f);
+}
+
+// view 검사: 범위 밖 설정과, 업스케일러 방식으로 직접 고른 SuperResolution을 거부한다.
+TEST(RenderView_RejectsSuperResolutionValuesOutOfRange) {
+    render::ViewDesc desc = BasicView();
+    desc.post.antiAliasing = render::AntiAliasingMethod::TemporalSuperResolution;
+    CHECK(render::ValidateViewDesc(desc) == nullptr);
+    desc.post.superResolution.historyScreenPercentage = 250.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = BasicView();
+    desc.post.superResolution.flickeringPeriod = platform::PlatformMath::QuietNaN<float>();
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = BasicView();
+    desc.post.temporalUpscaler = render::TemporalUpscalerMethod::SuperResolution;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+}
+
+// 장면 velocity 형식: OpenGL만 두 성분이다.
+TEST(Velocity_SceneFormatFollowsBackend) {
+    CHECK(render::RendererSceneVelocityFormatOf(graphics::Backend::OpenGL) ==
+          graphics::PixelFormat::RG16Float);
+    for (const graphics::Backend backend : {graphics::Backend::D3D12, graphics::Backend::D3D11,
+                                            graphics::Backend::Vulkan, graphics::Backend::Metal}) {
+        CHECK(render::RendererSceneVelocityFormatOf(backend) == graphics::PixelFormat::RGBA16Float);
+    }
+}
+
+} // namespace temporal_super_resolution_math_tests_file

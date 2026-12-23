@@ -19,49 +19,75 @@ constexpr float DlssQualityRatios[UpscalerQualityModeCount] = {0.0f,   1.0f, 1.5
 // Performance 2.3, UltraPerformance 3).
 constexpr float XeSSQualityRatios[UpscalerQualityModeCount] = {0.0f, 1.0f, 1.7f, 2.0f, 2.3f, 3.0f};
 
+// 방식 하나를 쓸 수 없는 이유다(쓸 수 있으면 None).
+TemporalUpscalerUnavailableReason
+UpscalerUnavailable(TemporalUpscalerMethod method, const PostSettings& post,
+                    const TemporalUpscalerAvailability& availability, float fraction,
+                    bool orthographic) noexcept {
+    const uint32 index = static_cast<uint32>(method);
+    if (index >= TemporalUpscalerMethodCount || !availability.methods[index].registered) {
+        return TemporalUpscalerUnavailableReason::NotRegistered;
+    }
+
+    const TemporalUpscalerAvailabilityEntry& entry = availability.methods[index];
+    if (!entry.supported) {
+        return TemporalUpscalerUnavailableReason::Unsupported;
+    }
+
+    if (!(fraction >= entry.minFraction && fraction <= entry.maxFraction)) {
+        return TemporalUpscalerUnavailableReason::FractionOutOfRange;
+    }
+
+    if (post.propagateAlpha && !entry.propagatesAlpha) {
+        return TemporalUpscalerUnavailableReason::AlphaUnsupported;
+    }
+
+    if (orthographic && !entry.orthographic) {
+        return TemporalUpscalerUnavailableReason::ProjectionUnsupported;
+    }
+
+    return TemporalUpscalerUnavailableReason::None;
+}
+
 } // namespace
 
+TemporalUpscalerMethod WantedTemporalUpscaler(const PostSettings& post) noexcept {
+    if (!IsTemporalAntiAliasing(post.antiAliasing)) {
+        return TemporalUpscalerMethod::Builtin;
+    }
+
+    const bool superResolution = post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
+    return post.temporalUpscaler == TemporalUpscalerMethod::Builtin && superResolution
+               ? TemporalUpscalerMethod::SuperResolution
+               : post.temporalUpscaler;
+}
+
 bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
-    return post.temporalUpsampling || post.temporalUpscaler != TemporalUpscalerMethod::Builtin;
+    return post.temporalUpsampling || post.temporalUpscaler != TemporalUpscalerMethod::Builtin ||
+           post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
 }
 
 TemporalUpscalerResolution ResolveTemporalUpscaler(const PostSettings& post,
                                                    const TemporalUpscalerAvailability& availability,
                                                    float fraction, bool orthographic) noexcept {
     TemporalUpscalerResolution resolution;
-    if (post.antiAliasing != AntiAliasingMethod::TemporalAA ||
-        post.temporalUpscaler == TemporalUpscalerMethod::Builtin) {
+    const TemporalUpscalerMethod wanted = WantedTemporalUpscaler(post);
+    if (wanted == TemporalUpscalerMethod::Builtin) {
         return resolution;
     }
 
-    const uint32 index = static_cast<uint32>(post.temporalUpscaler);
-    if (index >= TemporalUpscalerMethodCount || !availability.methods[index].registered) {
-        resolution.reason = TemporalUpscalerUnavailableReason::NotRegistered;
-        return resolution;
+    resolution.reason = UpscalerUnavailable(wanted, post, availability, fraction, orthographic);
+    if (resolution.reason == TemporalUpscalerUnavailableReason::None) {
+        resolution.method = wanted;
+    } else if (post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution &&
+               wanted != TemporalUpscalerMethod::SuperResolution &&
+               UpscalerUnavailable(TemporalUpscalerMethod::SuperResolution, post, availability,
+                                   fraction,
+                                   orthographic) == TemporalUpscalerUnavailableReason::None) {
+        // 외부 방식 대신 엔진의 super resolution을 쓴다(54.0절 TSD3).
+        resolution.method = TemporalUpscalerMethod::SuperResolution;
     }
 
-    const TemporalUpscalerAvailabilityEntry& entry = availability.methods[index];
-    if (!entry.supported) {
-        resolution.reason = TemporalUpscalerUnavailableReason::Unsupported;
-        return resolution;
-    }
-
-    if (!(fraction >= entry.minFraction && fraction <= entry.maxFraction)) {
-        resolution.reason = TemporalUpscalerUnavailableReason::FractionOutOfRange;
-        return resolution;
-    }
-
-    if (post.propagateAlpha && !entry.propagatesAlpha) {
-        resolution.reason = TemporalUpscalerUnavailableReason::AlphaUnsupported;
-        return resolution;
-    }
-
-    if (orthographic && !entry.orthographic) {
-        resolution.reason = TemporalUpscalerUnavailableReason::ProjectionUnsupported;
-        return resolution;
-    }
-
-    resolution.method = post.temporalUpscaler;
     return resolution;
 }
 
@@ -90,6 +116,8 @@ Result<float> TemporalUpscalerQualityFraction(TemporalUpscalerMethod method,
 
     switch (method) {
     case TemporalUpscalerMethod::Builtin:
+    case TemporalUpscalerMethod::SuperResolution:
+        // 화면 비율은 render.screen_percentage가 정한다.
         return Result<float>::Failure(ErrorCode::Unsupported);
     case TemporalUpscalerMethod::Fsr:
         return Result<float>::Success(1.0f / FsrUpscaleRatio(mode));
@@ -137,6 +165,8 @@ const char* TemporalUpscalerMethodName(TemporalUpscalerMethod method) noexcept {
         return "Dlss";
     case TemporalUpscalerMethod::XeSS:
         return "XeSS";
+    case TemporalUpscalerMethod::SuperResolution:
+        return "SuperResolution";
     }
 
     return "Unknown";

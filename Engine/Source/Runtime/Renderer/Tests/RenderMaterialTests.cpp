@@ -439,6 +439,47 @@ TEST(RenderMaterial_MaskedSectionUsesMaterialVelocity) {
     CHECK(!render::HasInstanceVelocity(bench.scene, 0));
 }
 
+// 화소 애니메이션(54.1절 TS1): 서 있어도 velocity를 쓴다. 그 section의 위치 전용 항목만 머티리얼
+// 번호를 가져 그리기에 표시가 간다. 투명 section은 상관없고, 머티리얼을 바꾸면 사라진다.
+TEST(RenderMaterial_PixelAnimationWritesVelocity) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions animatedOptions;
+    animatedOptions.hasPixelAnimation = true;
+    renderer_test::TestMaterialOptions maskedOptions = animatedOptions;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial animated(bench.allocator, animatedOptions);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    renderer_test::TestMaterial plain(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), animated));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    REQUIRE(bench.AddMaterial(Material(2), plain));
+    const RenderMaterialId mixed[] = {Material(0), Material(2)};
+    const RenderMaterialId maskedOnly[] = {Material(1), Material(2)};
+    const RenderMaterialId still[] = {Material(2), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)},
+                                      {Instance(1), InstanceWith(maskedOnly)},
+                                      {Instance(2), InstanceWith(still)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.HasPixelAnimation(0) && render::HasInstanceVelocity(bench.scene, 0));
+    CHECK(bench.scene.HasPixelAnimation(1) && render::HasInstanceVelocity(bench.scene, 1));
+    CHECK(!bench.scene.HasPixelAnimation(2) && !render::HasInstanceVelocity(bench.scene, 2));
+    CHECK(!render::IsInstanceMoving(bench.scene, 0));
+    for (uint32 row = 0; row < 3; ++row) {
+        for (const DrawItemKey& item : bench.scene.DrawItems(row)) {
+            if (item.pass == MeshPass::Velocity) {
+                const bool flagged = row == 0 && item.section == 0;
+                CHECK(item.material == (flagged ? Material(0) : RenderMaterialId{}));
+            } else if (item.pass == MeshPass::PositionDepth || item.pass == MeshPass::ShadowDepth) {
+                CHECK(item.material.IsNull());
+            } else if (item.pass == MeshPass::MaterialVelocity) {
+                CHECK(row == 1 && item.section == 0 && item.material == Material(1));
+            }
+        }
+    }
+}
+
 // 최대 WPO 변위(53.5절 FU5): 켜진 WPO가 있으면 모든 section의 최댓값만큼 bounds가 늘고, 서 있어도
 // velocity를 쓴다. 평가를 끄면 둘 다 없지만 "늘 평가" 머티리얼은 켜진 채다. 켜진 WPO인데 제한이
 // 없으면 HZB occlusion에서 빠진다. 머티리얼의 제한이 바뀌면 GPU Scene 행을 다시 올린다.

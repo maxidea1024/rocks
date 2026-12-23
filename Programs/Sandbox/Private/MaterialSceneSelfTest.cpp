@@ -17,6 +17,7 @@
 #include "MaterialSceneSkyValues.h"
 #include "MaterialSceneToon.h"
 #include "MaterialSceneVelocity.h"
+#include "SceneVelocityReadback.h"
 #include "MaterialSceneMotionBlur.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
@@ -345,6 +346,8 @@ enum class TestMaterial : uint8 {
     ParticleMasked,
     // 장면 VV의 입자 run(53.13d절)이 쓰는 Volume 머티리얼이다.
     VolumeParticle,
+    // 장면 WV의 화소 애니메이션 물체(54.1절 TS1)가 쓴다.
+    PixelAnimation,
     Count
 };
 
@@ -485,7 +488,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_ParticleValues",
     "/Game/Materials/M_ParticleTranslucent",
     "/Game/Materials/M_ParticleMasked",
-    "/Game/Materials/M_VolumeParticle"};
+    "/Game/Materials/M_VolumeParticle",
+    "/Game/Materials/M_PixelAnimation"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -520,7 +524,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.5f, 0.75f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1652,9 +1657,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 120, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 121, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -2269,6 +2275,12 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
     for (uint32 index = 0; index < AmbientOcclusionExportCount && out.present; ++index) {
         if (reads[index].size == 0) {
             out.present = exported[index].IsNull();
+            continue;
+        }
+
+        if (index == AmbientOcclusionVelocityExport) {
+            out.present =
+                ReadSceneVelocity(device, handles, exported[index], velocityPixels, out.velocity);
             continue;
         }
 
@@ -4090,9 +4102,10 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
                     CountGraphPasses(graph, 0, PostTranslucencyComposePassLabel);
                 ReferenceAfterMotionBlurDepth(renderer.Views()[MsaaSceneForwardView].view,
                                               out.afterMotionBlurPlaneDepth);
-                ok = ExportMsaaSceneFrame(
-                    graph, cache, engineShaders, unpack, outputs[MsaaSceneForwardView],
-                    outputs[MsaaSceneTemporalView], out.size, exported, historyCopied);
+                ok = ExportMsaaSceneFrame(graph, cache, engineShaders, unpack,
+                                          outputs[MsaaSceneForwardView],
+                                          outputs[MsaaSceneTemporalView], out.size,
+                                          device.Info().backend, exported, historyCopied);
                 Check(ok, "the MSAA scene outputs export");
             }
 
@@ -5693,14 +5706,18 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             Array<uint8>* targets[SkinnedSceneExports] = {
                 &out.forwardColor, &out.deferredColor,   &out.forwardDepth,    &out.deferredDepth,
                 &out.gbufferA,     &out.forwardVelocity, &out.deferredVelocity};
-            const usize sizes[SkinnedSceneExports] = {
-                pixels * 8, pixels * 8, pixels * sizeof(float), pixels * sizeof(float), pixels * 4,
-                pixels * 4, pixels * 4};
+            // 뒤의 둘은 velocity라 ReadSceneVelocity가 읽는다.
+            constexpr uint32 FirstVelocity = SkinnedSceneExports - 2;
+            const usize sizes[FirstVelocity] = {pixels * 8, pixels * 8, pixels * sizeof(float),
+                                                pixels * sizeof(float), pixels * 4};
             out.present = true;
             for (uint32 index = 0; index < SkinnedSceneExports; ++index) {
                 out.present =
                     out.present &&
-                    ReadExported(device, handles, exported[index], sizes[index], *targets[index]) &&
+                    (index < FirstVelocity ? ReadExported(device, handles, exported[index],
+                                                          sizes[index], *targets[index])
+                                           : ReadSceneVelocity(device, handles, exported[index],
+                                                               pixels, *targets[index])) &&
                     !exported[index].IsNull();
             }
 
@@ -12160,9 +12177,9 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     }
 
     const render::RenderMaterialId instanceMaterials[VelocitySceneObjectCount] = {
-        MaterialIdOf(TestMaterial::Masked), MaterialIdOf(TestMaterial::WaveOffset),
+        MaterialIdOf(TestMaterial::Masked),     MaterialIdOf(TestMaterial::WaveOffset),
         MaterialIdOf(TestMaterial::WaveOffset), MaterialIdOf(TestMaterial::WaveOffset),
-        MaterialIdOf(TestMaterial::Pdo)};
+        MaterialIdOf(TestMaterial::Pdo),        MaterialIdOf(TestMaterial::PixelAnimation)};
     render::RenderInstanceAdd instances[VelocitySceneObjectCount];
     render::RenderInstanceTransform transforms[VelocitySceneObjectCount];
     for (uint32 index = 0; index < VelocitySceneObjectCount; ++index) {
@@ -12181,6 +12198,7 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     }
 
     Array<uint8> velocity(allocator);
+    Array<uint8> velocityDepth(allocator);
     bool complete = true;
     for (uint32 step = 0; complete && step < VelocitySceneFrames; ++step) {
         const uint64 frame = FirstFrame + 1 + step;
@@ -12240,9 +12258,9 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene WV frame");
         if (ok && !exported.IsNull()) {
-            const usize bytes = static_cast<usize>(VelocitySceneSize.x) *
-                                static_cast<usize>(VelocitySceneSize.y) * 4;
-            ok = ReadExported(device, handles, exported, bytes, velocity);
+            const usize pixels =
+                static_cast<usize>(VelocitySceneSize.x) * static_cast<usize>(VelocitySceneSize.y);
+            ok = ReadSceneVelocity(device, handles, exported, pixels, velocity, &velocityDepth);
             Check(ok, "scene WV velocity reads back");
         }
 
@@ -12256,7 +12274,7 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
 
     close();
     if (complete) {
-        CheckVelocityScene(velocity, limited, &Check);
+        CheckVelocityScene(velocity, velocityDepth, limited, &Check);
     }
 }
 
@@ -12421,7 +12439,7 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
             const usize pixels =
                 static_cast<usize>(ParticleSceneSize.x) * static_cast<usize>(ParticleSceneSize.y);
             ok = ReadExported(device, handles, exportedColor, pixels * 8, colors[step]) &&
-                 ReadExported(device, handles, exportedVelocity, pixels * 4, velocity);
+                 ReadSceneVelocity(device, handles, exportedVelocity, pixels, velocity);
             Check(ok, "particle scene color and velocity read back");
         }
 
@@ -19536,8 +19554,7 @@ void ReadScreenSpaceReflectionFrame(
                 ReadExported(device, handles, exported[1], pixels * sizeof(float), out.ssrDepth);
     out.ssrVelocityPresent = !out.ssrForwardView && !exported[2].IsNull();
     if (read && out.ssrVelocityPresent) {
-        read = ReadExported(device, handles, exported[2], pixels * 2 * sizeof(uint16),
-                            out.ssrVelocity);
+        read = ReadSceneVelocity(device, handles, exported[2], pixels, out.ssrVelocity);
     }
 
     // 시간 필터 출력(렌더러가 export한 이번 프레임 history)은 시간 필터 판에만 있다(TAA 판에

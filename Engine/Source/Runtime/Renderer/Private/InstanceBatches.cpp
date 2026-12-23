@@ -128,7 +128,8 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
 }
 
 bool HasInstanceVelocity(const RenderScene& scene, uint32 row) noexcept {
-    return scene.WorldOffsetWritesVelocity(row) || IsInstanceMoving(scene, row);
+    return scene.WorldOffsetWritesVelocity(row) || scene.HasPixelAnimation(row) ||
+           IsInstanceMoving(scene, row);
 }
 
 Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,

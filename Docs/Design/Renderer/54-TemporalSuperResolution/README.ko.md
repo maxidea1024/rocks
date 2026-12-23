@@ -1,0 +1,12 @@
+# 54. temporal super resolution 설계(TS1–TS5)
+
+[목차](../README.ko.md)
+
+상태: 렌더러 개정 665(2026-12-23 — 설계와 TS1 세부. 구현 전).
+
+내장 temporal 업스케일러의 상위 방식이다(UE 5.8 Temporal Super Resolution — `r.AntiAliasingMethod` 4). 낮은 해상도의 장면 색을 여러 프레임 모아 출력 해상도로 만든다. 내장 TAA(29.9절)보다 잔상과 깜박임이 적고, 화면 비율 50%에서도 가는 선과 텍스처를 유지한다. 단계 코드 TS1–TS5는 이 장 안에서만 쓴다(TextureStreaming·RocksStrata의 TS 번호와 다르다).
+
+절 목차:
+
+- [54.0 근거·결정·단계](54.00-Overview.ko.md)
+- [54.1 TS1 — 방식 고르기·계수·velocity 확장](54.01-TS1-Foundation.ko.md)

@@ -14,6 +14,7 @@
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/TemporalAA.h>
+#include <Renderer/TemporalSuperResolutionMath.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
 
@@ -212,6 +213,15 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
     }
 
     // NaN도 거부한다(53.8절 FU8).
+    // 엔진의 super resolution은 AA 방식이 고른다(54.0절 TSD2).
+    if (desc.post.temporalUpscaler == TemporalUpscalerMethod::SuperResolution) {
+        return "SuperResolution is chosen by the anti-aliasing method, not as a temporal upscaler";
+    }
+
+    if (!IsValidSuperResolutionSettings(desc.post.superResolution)) {
+        return "a temporal super resolution setting is out of range";
+    }
+
     if (!(desc.post.upscaleSoftness >= 0.0f && desc.post.upscaleSoftness <= 1.0f) ||
         !(desc.post.upscaleSharpening >= 0.0f && desc.post.upscaleSharpening <= 1.0f) ||
         desc.post.smaa.quality > LastSmaaQuality) {

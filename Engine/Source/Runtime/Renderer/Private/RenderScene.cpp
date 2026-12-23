@@ -1159,6 +1159,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     // 그리는 모든 section의 켜진 WPO와 최대 변위다(UE bAnyMaterialHasWorldPositionOffset·
     // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
     bool worldOffsetActive = false;
+    sections.pixelAnimation = false;
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
@@ -1308,10 +1309,14 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section});
         // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰므로 머티리얼
-        // velocity다(53.5절).
+        // velocity다(53.5절). 위치 전용 항목은 화소 애니메이션 머티리얼만 번호를 갖는다(54.1절 5 —
+        // 그 묶음의 그리기가 표시를 쓴다).
+        const bool pixelAnimation = material->traits.hasPixelAnimation;
+        sections.pixelAnimation = sections.pixelAnimation || pixelAnimation;
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
-                          : DrawItemKey{MeshPass::Velocity, mesh, cull, {}, section});
+                          : DrawItemKey{MeshPass::Velocity, mesh, cull,
+                                        pixelAnimation ? id : RenderMaterialId{}, section});
         (void)sections.items.TryPushBack(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section});
         // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
         (void)sections.items.TryPushBack(

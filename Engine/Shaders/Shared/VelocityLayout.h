@@ -1,6 +1,11 @@
 // velocity 인코딩 값이다(Docs/Design/Renderer 22.9절 RA8·개정 29). HLSL(VelocityEncoding.rsh)과 C++
-// 렌더러(velocity 타깃 clear)가 같은 값을 쓴다.
+// 렌더러(velocity 타깃 clear)가 같은 값을 쓴다. 장면 velocity는 RGBA16Float(OpenGL은 RG16Float)이고
+// z는 깊이 비, w는 화소 표시다(54.1절 5).
 #pragma once
+
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagPixelAnimation): 이 velocity 그리기의 머티리얼이 화면에서 움직이는
+// 무늬를 가진다(UE HasPixelAnimation).
+#define MESH_DRAW_FLAG_PIXEL_ANIMATION 128
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
 #define ROCKS_VELOCITY_CONSTANT static const float
@@ -17,6 +22,12 @@ ROCKS_VELOCITY_CONSTANT VelocityMaxMagnitude = 2.0f;
 // clip w의 아래 한계다. 이전 위치가 카메라 뒤·근평면이면(w ≤ 0) 무한·NaN 대신 이 값으로 나눠 ±2로
 // 잘린 결정적 값을 쓴다.
 ROCKS_VELOCITY_CONSTANT VelocityMinClipW = 1.0e-6f;
+// 깊이 비(이전 device Z ÷ 현재 device Z − 1)의 한계다(half 최댓값보다 작다).
+ROCKS_VELOCITY_CONSTANT VelocityMaxDepthRatio = 60000.0f;
+// 깊이 비의 분모 하한이다(reversed-Z 무한 far에서 0으로 나누지 않는다).
+ROCKS_VELOCITY_CONSTANT VelocityMinDeviceZ = 1.0e-30f;
+// 화소 표시(w)다: 화소 애니메이션이 있는 머티리얼이다.
+ROCKS_VELOCITY_CONSTANT VelocityPixelAnimation = 1.0f;
 
 #undef ROCKS_VELOCITY_CONSTANT
 

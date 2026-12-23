@@ -338,8 +338,9 @@ bool HeterogeneousVolumeStorageReadWrite(graphics::Device& device) noexcept {
                device.GetPixelFormatCaps(HeterogeneousVolumeRadianceFormat), readWrite) &&
            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(HeterogeneousVolumeHoldoutFormat),
                                         readWrite) &&
-           graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneVelocityFormat),
-                                        graphics::PixelFormatCaps::StorageWrite);
+           graphics::HasPixelFormatCaps(
+               device.GetPixelFormatCaps(RendererSceneVelocityFormatOf(device.Info().backend)),
+               graphics::PixelFormatCaps::StorageWrite);
 }
 
 // 업샘플·필터 CS 한 번의 기록이다(47.5d절 HV5).
@@ -961,8 +962,9 @@ bool RendererGpu::HeterogeneousVolumeVelocityStorage(graphics::Device& device,
                                                      const RenderViewResult& view) const noexcept {
     return !view.heterogeneousVolumes.volumes.IsEmpty() &&
            HeterogeneousVolumeWritesVelocity(renderer_->GetHeterogeneousVolumeSettings()) &&
-           graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneVelocityFormat),
-                                        graphics::PixelFormatCaps::StorageWrite);
+           graphics::HasPixelFormatCaps(
+               device.GetPixelFormatCaps(RendererSceneVelocityFormatOf(device.Info().backend)),
+               graphics::PixelFormatCaps::StorageWrite);
 }
 
 const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& material,
@@ -1306,7 +1308,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         graphics::TextureDesc velocityDesc;
         velocityDesc.width = 1;
         velocityDesc.height = 1;
-        velocityDesc.format = RendererSceneVelocityFormat;
+        velocityDesc.format = sceneVelocityFormat_;
         velocityDesc.usage = graphics::TextureUsage::Storage;
         auto dummy = graph.CreateTexture(velocityDesc, "HeterogeneousVolumeVelocityUnused");
         if (!dummy) {

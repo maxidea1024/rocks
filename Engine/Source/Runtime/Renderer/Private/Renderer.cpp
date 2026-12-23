@@ -1,6 +1,7 @@
 #include <Renderer/Renderer.h>
 
 #include <Renderer/TemporalAA.h>
+#include <Renderer/TemporalSuperResolutionMath.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -1328,12 +1329,16 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                                   IsLargeCameraMovement(view, entry->previous);
         // TAA jitter(29.9절 RS6d1·RS6d2 — MainUpsampling은 균일, Main은 Gaussian, 표본 번호는 이전
         // view에서 잇는다)다.
-        if (view.post.antiAliasing == AntiAliasingMethod::TemporalAA) {
+        if (IsTemporalAntiAliasing(view.post.antiAliasing)) {
             // 외부 어댑터를 고르면 늘 upsampling jitter다(50.5절 UP1).
             const bool upsampling = UsesTemporalUpsampling(view.post);
             const double fraction =
                 static_cast<double>(view.renderSize.x) / static_cast<double>(view.outputSize.x);
-            const uint32 count = TemporalSampleCount(upsampling, fraction);
+            // 엔진의 super resolution은 소수 개의 표본을 쓴다(54.1절 2).
+            const uint32 count =
+                WantedTemporalUpscaler(view.post) == TemporalUpscalerMethod::SuperResolution
+                    ? SuperResolutionSampleCount(fraction)
+                    : TemporalSampleCount(upsampling, fraction);
             const uint32 index = NextTemporalSampleIndex(
                 historyReset ? 0u : entry->previous.temporalSampleIndex, count, historyReset);
             const Vec2d jitter = TemporalJitterPixels(
@@ -1711,7 +1716,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.lightShaftBlurPasses = math::Min(lightShaft_.blurPasses, LightShaftMaxBlurPasses);
     result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
     result.lightShaftTemporal = lightShaft_.allowTemporalAntiAliasing &&
-                                result.view.post.antiAliasing == AntiAliasingMethod::TemporalAA;
+                                IsTemporalAntiAliasing(result.view.post.antiAliasing);
     result.roughRefraction = roughRefraction_;
     // 이 표시를 켠 view는 가시화를 가리지 않게 그리지 않는다(51.5.11절 PP2f, 51.6.8절 PP3d).
     const bool visualizing = result.view.visualizeDepthOfField || result.view.visualizeHdr ||

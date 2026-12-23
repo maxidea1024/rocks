@@ -195,7 +195,7 @@ TEST(TemporalUpscaler_ResolveTable) {
     const TemporalUpscalerMethod methods[] = {
         TemporalUpscalerMethod::Builtin, TemporalUpscalerMethod::Fsr, TemporalUpscalerMethod::Dlss,
         TemporalUpscalerMethod::XeSS};
-    // TemporalAA가 아니면 무엇을 골라도 내장·이유 없음이다.
+    // temporal AA가 아니면 무엇을 골라도 내장·이유 없음이다.
     for (render::AntiAliasingMethod aa :
          {render::AntiAliasingMethod::None, render::AntiAliasingMethod::Fxaa}) {
         for (TemporalUpscalerMethod method : methods) {
@@ -241,6 +241,71 @@ TEST(TemporalUpscaler_ResolveTable) {
         CHECK(resolved.method == TemporalUpscalerMethod::Builtin);
         CHECK(resolved.reason == TemporalUpscalerUnavailableReason::FractionOutOfRange);
     }
+}
+
+// AA가 TemporalSuperResolution일 때의 차례다(54.0절 TSD3): 고른 외부 방식 → 엔진 super resolution →
+// 내장. 이유는 처음 원한 방식의 것이다.
+TEST(TemporalUpscaler_ResolveSuperResolution) {
+    const auto withSuperResolution = [](bool fsrSupported, bool supported) noexcept {
+        render::TemporalUpscalerAvailability availability = FsrOnly(fsrSupported);
+        render::TemporalUpscalerAvailabilityEntry& entry =
+            availability.methods[static_cast<uint32>(TemporalUpscalerMethod::SuperResolution)];
+        entry.registered = true;
+        entry.supported = supported;
+        entry.minFraction = 0.25f;
+        entry.maxFraction = 2.0f;
+        entry.propagatesAlpha = true;
+        entry.orthographic = true;
+        return availability;
+    };
+    const auto superPost = [](TemporalUpscalerMethod method) noexcept {
+        render::PostSettings post = TemporalPost(method);
+        post.antiAliasing = render::AntiAliasingMethod::TemporalSuperResolution;
+        return post;
+    };
+    const struct {
+        TemporalUpscalerMethod chosen;
+        bool fsr;
+        bool superResolution;
+        float fraction;
+        TemporalUpscalerMethod method;
+        TemporalUpscalerUnavailableReason reason;
+    } rows[] = {
+        {TemporalUpscalerMethod::Builtin, true, true, 0.5f, TemporalUpscalerMethod::SuperResolution,
+         TemporalUpscalerUnavailableReason::None},
+        {TemporalUpscalerMethod::Fsr, true, true, 0.5f, TemporalUpscalerMethod::Fsr,
+         TemporalUpscalerUnavailableReason::None},
+        {TemporalUpscalerMethod::Fsr, false, true, 0.5f, TemporalUpscalerMethod::SuperResolution,
+         TemporalUpscalerUnavailableReason::Unsupported},
+        // FSR의 범위(1/3) 밖이지만 super resolution은 받는다.
+        {TemporalUpscalerMethod::Fsr, true, true, 0.3f, TemporalUpscalerMethod::SuperResolution,
+         TemporalUpscalerUnavailableReason::FractionOutOfRange},
+        {TemporalUpscalerMethod::Dlss, true, false, 0.5f, TemporalUpscalerMethod::Builtin,
+         TemporalUpscalerUnavailableReason::NotRegistered},
+        {TemporalUpscalerMethod::Builtin, true, false, 0.5f, TemporalUpscalerMethod::Builtin,
+         TemporalUpscalerUnavailableReason::Unsupported}};
+    for (const auto& row : rows) {
+        const auto resolved = render::ResolveTemporalUpscaler(
+            superPost(row.chosen), withSuperResolution(row.fsr, row.superResolution), row.fraction);
+        CHECK(resolved.method == row.method);
+        CHECK(resolved.reason == row.reason);
+    }
+
+    // 원하는 방식과 upsampling 판이다.
+    CHECK(render::WantedTemporalUpscaler(superPost(TemporalUpscalerMethod::Builtin)) ==
+          TemporalUpscalerMethod::SuperResolution);
+    CHECK(render::WantedTemporalUpscaler(superPost(TemporalUpscalerMethod::Dlss)) ==
+          TemporalUpscalerMethod::Dlss);
+    CHECK(render::WantedTemporalUpscaler(TemporalPost(TemporalUpscalerMethod::Builtin)) ==
+          TemporalUpscalerMethod::Builtin);
+    render::PostSettings upsampling = superPost(TemporalUpscalerMethod::Builtin);
+    upsampling.temporalUpsampling = false;
+    CHECK(render::UsesTemporalUpsampling(upsampling));
+    CHECK(StringView(render::TemporalUpscalerMethodName(TemporalUpscalerMethod::SuperResolution)) ==
+          StringView("SuperResolution"));
+    CHECK(render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::SuperResolution,
+                                                  UpscalerQualityMode::Quality)
+              .Error() == ErrorCode::Unsupported);
 }
 
 // 알파 전파·직교 view(50.6절 UP2c): 어댑터 칸이 거짓이면 그 이유로 내장이고, 참이면 FSR이다.

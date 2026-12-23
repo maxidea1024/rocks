@@ -1,0 +1,140 @@
+#include "PostSuperResolutionCVars.h"
+
+#include <Config/CVar.h>
+#include <RenderData/PostSuperResolutionSettings.h>
+
+// temporal super resolution 설정이다(Docs/Design/Renderer 54.1절 TS1 — UE r.TSR.*). 범위 밖 대입은
+// 거부한다.
+namespace rocks::render {
+
+namespace post_super_resolution_cvars_detail {
+
+constexpr PostSuperResolutionSettings Defaults;
+
+constinit CVar<float> SampleCountVar =
+    cvar::Var("render.tsr.history.sample_count", Defaults.historySampleCount)
+        .Help("Samples accumulated per output pixel. Higher values give a smoother still image and "
+              "react slower (UE r.TSR.History.SampleCount).")
+        .Range(SuperResolutionMinSampleCount, SuperResolutionMaxSampleCount);
+
+constinit CVar<float> ScreenPercentageVar =
+    cvar::Var("render.tsr.history.screen_percentage", Defaults.historyScreenPercentage)
+        .Help("Size of the accumulated history in percent of the output size. 200 keeps moving "
+              "images sharper and costs memory and GPU time (UE r.TSR.History.ScreenPercentage).")
+        .Range(100.0f, 200.0f);
+
+constinit CVar<bool> R11G11B10Var =
+    cvar::Var("render.tsr.history.r11g11b10", Defaults.historyR11G11B10)
+        .Help("Store the history color in R11G11B10Float instead of RGBA16Float. Views that "
+              "propagate alpha always use RGBA16Float (UE r.TSR.History.R11G11B10).");
+
+constinit CVar<int32> UpdateQualityVar =
+    cvar::Var("render.tsr.history.update_quality",
+              static_cast<int32>(Defaults.historyUpdateQuality))
+        .Help("Quality of the history update: 0 low (no spatial anti-aliasing of rejected pixels), "
+              "1 medium, 2 high, 3 epic (UE r.TSR.History.UpdateQuality).")
+        .Range(0, static_cast<int32>(LastSuperResolutionUpdateQuality));
+
+constinit CVar<int32> RejectionModeVar =
+    cvar::Var("render.tsr.rejection.mode", static_cast<int32>(Defaults.rejectionMode))
+        .Help("How changed shading replaces the history: 0 responsive, 1 stable (UE "
+              "r.TSR.ShadingRejection.Mode).")
+        .Range(0, static_cast<int32>(LastSuperResolutionRejectionMode));
+
+constinit CVar<float> RejectionSampleCountVar =
+    cvar::Var("render.tsr.rejection.sample_count", Defaults.rejectionSampleCount)
+        .Help("Samples kept in a pixel after its shading changed, 0 keeps none (UE "
+              "r.TSR.ShadingRejection.SampleCount).")
+        .Range(0.0f, 32.0f);
+
+constinit CVar<float> RejectionExposureOffsetVar =
+    cvar::Var("render.tsr.rejection.exposure_offset", Defaults.rejectionExposureOffset)
+        .Help("Exposure offset in EV of the colors compared to find changed shading. Raise it if "
+              "changes in very dark scenes are missed (UE r.TSR.ShadingRejection.ExposureOffset).")
+        .Range(-20.0f, 20.0f);
+
+constinit CVar<int32> RejectionAntiAliasingQualityVar =
+    cvar::Var("render.tsr.rejection.anti_aliasing_quality",
+              static_cast<int32>(Defaults.rejectionAntiAliasingQuality))
+        .Help("Quality of the spatial anti-aliasing of rejected pixels, used as 1 or 2 (UE "
+              "r.TSR.RejectionAntiAliasingQuality).")
+        .Range(0, static_cast<int32>(LastSuperResolutionAntiAliasingQuality));
+
+constinit CVar<bool> FlickeringVar =
+    cvar::Var("render.tsr.flickering.enabled", Defaults.flickering)
+        .Help("Suppress the flickering of patterns finer than the render resolution (UE "
+              "r.TSR.ShadingRejection.Flickering).");
+
+constinit CVar<float> FlickeringFrameRateCapVar =
+    cvar::Var("render.tsr.flickering.frame_rate_cap", Defaults.flickeringFrameRateCap)
+        .Help("Frame rate in frames per second at which render.tsr.flickering.period is counted "
+              "(UE r.TSR.ShadingRejection.Flickering.FrameRateCap).")
+        .Range(1.0f, 1000.0f);
+
+constinit CVar<bool> FlickeringAdjustVar =
+    cvar::Var("render.tsr.flickering.adjust_to_frame_rate", Defaults.flickeringAdjustToFrameRate)
+        .Help("Shorten the flickering period when the frame rate is lower than the cap (UE "
+              "r.TSR.ShadingRejection.Flickering.AdjustToFrameRate).");
+
+constinit CVar<float> FlickeringPeriodVar =
+    cvar::Var("render.tsr.flickering.period", Defaults.flickeringPeriod)
+        .Help("Changes that repeat within this many frames count as flickering, 0 off (UE "
+              "r.TSR.ShadingRejection.Flickering.Period).")
+        .Range(0.0f, 60.0f);
+
+constinit CVar<float> FlickeringMaxParallaxVar =
+    cvar::Var("render.tsr.flickering.max_parallax_velocity", Defaults.flickeringMaxParallaxVelocity)
+        .Help("Pixels that move faster than this by parallax, in 1080p pixels per frame, are never "
+              "treated as flickering (UE r.TSR.ShadingRejection.Flickering.MaxParallaxVelocity).")
+        .Range(0.01f, 1000.0f);
+
+constinit CVar<float> WeightClampingSampleCountVar =
+    cvar::Var("render.tsr.velocity.weight_clamping_sample_count",
+              Defaults.velocityWeightClampingSampleCount)
+        .Help("Samples kept in a moving pixel once it reaches "
+              "render.tsr.velocity.weight_clamping_pixel_speed (UE "
+              "r.TSR.Velocity.WeightClampingSampleCount).")
+        .Range(0.0f, 32.0f);
+
+constinit CVar<float> WeightClampingPixelSpeedVar =
+    cvar::Var("render.tsr.velocity.weight_clamping_pixel_speed",
+              Defaults.velocityWeightClampingPixelSpeed)
+        .Help("Speed in output pixels per frame at which a moving pixel keeps only "
+              "render.tsr.velocity.weight_clamping_sample_count samples (UE "
+              "r.TSR.Velocity.WeightClampingPixelSpeed).")
+        .Range(0.001f, 1000.0f);
+
+} // namespace post_super_resolution_cvars_detail
+
+Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexcept {
+    namespace cvars = post_super_resolution_cvars_detail;
+    return context.Register(
+        cvars::SampleCountVar, cvars::ScreenPercentageVar, cvars::R11G11B10Var,
+        cvars::UpdateQualityVar, cvars::RejectionModeVar, cvars::RejectionSampleCountVar,
+        cvars::RejectionExposureOffsetVar, cvars::RejectionAntiAliasingQualityVar,
+        cvars::FlickeringVar, cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
+        cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
+        cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar);
+}
+
+void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
+    namespace cvars = post_super_resolution_cvars_detail;
+    out.historySampleCount = cvars::SampleCountVar.Get();
+    out.historyScreenPercentage = cvars::ScreenPercentageVar.Get();
+    out.historyR11G11B10 = cvars::R11G11B10Var.Get();
+    out.historyUpdateQuality = static_cast<uint32>(cvars::UpdateQualityVar.Get());
+    out.rejectionMode = static_cast<SuperResolutionRejectionMode>(cvars::RejectionModeVar.Get());
+    out.rejectionSampleCount = cvars::RejectionSampleCountVar.Get();
+    out.rejectionExposureOffset = cvars::RejectionExposureOffsetVar.Get();
+    out.rejectionAntiAliasingQuality =
+        static_cast<uint32>(cvars::RejectionAntiAliasingQualityVar.Get());
+    out.flickering = cvars::FlickeringVar.Get();
+    out.flickeringFrameRateCap = cvars::FlickeringFrameRateCapVar.Get();
+    out.flickeringAdjustToFrameRate = cvars::FlickeringAdjustVar.Get();
+    out.flickeringPeriod = cvars::FlickeringPeriodVar.Get();
+    out.flickeringMaxParallaxVelocity = cvars::FlickeringMaxParallaxVar.Get();
+    out.velocityWeightClampingSampleCount = cvars::WeightClampingSampleCountVar.Get();
+    out.velocityWeightClampingPixelSpeed = cvars::WeightClampingPixelSpeedVar.Get();
+}
+
+} // namespace rocks::render

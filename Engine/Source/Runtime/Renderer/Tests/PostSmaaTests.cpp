@@ -82,7 +82,7 @@ TEST(PostSmaa_AreaTableMatchesReference) {
     CHECK(untouched[0] == 7 && untouched[3] == 7);
 }
 
-// 기본값은 PostSettings와 같고, 대입은 그 필드만 바꾸며, 범위 밖과 빈 번호(3·4)는 거부한다.
+// 기본값은 PostSettings와 같고, 대입은 그 필드만 바꾸며, 범위 밖과 빈 번호(3)는 거부한다.
 TEST(RendererSettings_AntiAliasingDefaultsAndRange) {
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -143,11 +143,11 @@ TEST(RendererSettings_AntiAliasingDefaultsAndRange) {
     config::ConfigContext& context = settings.Context();
     REQUIRE(render::RegisterRendererSettings(context));
     const char* const rejected[][2] = {
-        {"render.anti_aliasing.method", "3"}, {"render.anti_aliasing.method", "4"},
-        {"render.anti_aliasing.method", "6"}, {"render.anti_aliasing.method", "-1"},
-        {"render.upscale.quality", "6"},      {"render.upscale.softness", "1.5"},
-        {"render.upscale.sharpening", "-1"},  {"render.smaa.quality", "4"},
-        {"render.smaa.edge_mode", "2"},       {"render.smaa.visualization", "4"}};
+        {"render.anti_aliasing.method", "3"},  {"render.anti_aliasing.method", "6"},
+        {"render.anti_aliasing.method", "-1"}, {"render.upscale.quality", "6"},
+        {"render.upscale.softness", "1.5"},    {"render.upscale.sharpening", "-1"},
+        {"render.smaa.quality", "4"},          {"render.smaa.edge_mode", "2"},
+        {"render.smaa.visualization", "4"}};
     for (const auto& assignment : rejected) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));

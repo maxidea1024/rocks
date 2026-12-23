@@ -38,6 +38,8 @@ struct TestMaterialOptions {
     bool alwaysEvaluatesWpo = false;
     // 반투명이 responsive AA bit를 쓴다(53.8절 FU8).
     bool responsiveAntialiasing = false;
+    // 화면에서 움직이는 무늬를 가진다(54.1절 TS1).
+    bool hasPixelAnimation = false;
     // 최대 WPO 변위(cm)다(0 = 제한 없음).
     float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
@@ -90,6 +92,7 @@ struct TestMaterial {
         traits.usesPdo = options.usesPdo;
         traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
         traits.responsiveAntialiasing = options.responsiveAntialiasing;
+        traits.hasPixelAnimation = options.hasPixelAnimation;
         maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();

@@ -1658,7 +1658,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const PostSettings& settings = *inputs.settings;
     if (settings.antiAliasing != AntiAliasingMethod::None &&
         settings.antiAliasing != AntiAliasingMethod::Fxaa &&
-        settings.antiAliasing != AntiAliasingMethod::TemporalAA &&
+        !IsTemporalAntiAliasing(settings.antiAliasing) &&
         settings.antiAliasing != AntiAliasingMethod::Smaa) {
         Log::Error(LogRenderer,
                    "Renderer post chain anti-aliasing method {Method} is unknown; the view is not "
@@ -1725,7 +1725,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 색(원점 사각형)이다. MainUpsampling은 출력 크기라 뒤에 spatial upscale이 없고, Main은 render
     // 크기라 render ≠ 출력이면 tone map·FXAA 뒤 spatial upscale이 붙는다.
     PostChainInputs chain = inputs;
-    if (settings.antiAliasing == AntiAliasingMethod::TemporalAA) {
+    if (IsTemporalAntiAliasing(settings.antiAliasing)) {
         // 외부 어댑터는 늘 출력 크기다(50.5절 UP1 — 고른 뒤 내장으로 돌아가도 jitter와 판이 맞게
         // UsesTemporalUpsampling).
         const bool upsampling = TemporalOutputAtOutputSize(true, UsesTemporalUpsampling(settings),
@@ -1828,8 +1828,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     // AfterMotionBlur 합성(28.4.2절 RS5c3 — UE motion blur 자리, PostProcessing.cpp:1275–1290)이다.
     if (!inputs.afterMotionBlurTranslucency.IsNull()) {
-        if (settings.antiAliasing != AntiAliasingMethod::TemporalAA &&
-            inputs.motionBlur == nullptr) {
+        if (!IsTemporalAntiAliasing(settings.antiAliasing) && inputs.motionBlur == nullptr) {
             // 렌더러는 TAA도 motion blur도 없는 view의 AfterMotionBlur를 AfterDOF 합성 뒤에
             // 합성한다(호출 계약 위반).
             Log::Error(LogRenderer,

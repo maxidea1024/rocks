@@ -31,6 +31,7 @@ TEST(TemporalUpscalerRegistry_ClaimsOnlyPluginMethods) {
     TemporalUpscalerRegistry registry;
     CHECK(!registry.Claim(TemporalUpscalerMethod::Builtin, &FirstFactory));
     CHECK(!registry.Claim(TemporalUpscalerMethod::Fsr, &FirstFactory));
+    CHECK(!registry.Claim(TemporalUpscalerMethod::SuperResolution, &FirstFactory));
     CHECK(!registry.Claim(static_cast<TemporalUpscalerMethod>(TemporalUpscalerMethodCount),
                           &FirstFactory));
     CHECK(!registry.Claim(TemporalUpscalerMethod::Dlss, nullptr));

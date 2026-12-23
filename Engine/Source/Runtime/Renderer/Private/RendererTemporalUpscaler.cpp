@@ -84,7 +84,7 @@ void RendererGpu::UpdateTemporalUpscalerViews(SceneBuffers& buffers,
         TemporalUpscalerMethod requested = TemporalUpscalerMethod::Builtin;
         TemporalUpscalerResolution resolution;
         if (view.view.temporalAA && view.view.outputSize.x > 0) {
-            requested = view.view.post.temporalUpscaler;
+            requested = WantedTemporalUpscaler(view.view.post);
             const float fraction = static_cast<float>(view.view.renderSize.x) /
                                    static_cast<float>(view.view.outputSize.x);
             resolution =
@@ -105,9 +105,12 @@ void RendererGpu::UpdateTemporalUpscalerViews(SceneBuffers& buffers,
         if (updated.Value().warn) {
             Log::Warning(LogRenderer,
                          "Temporal upscaler {Upscaler} is unavailable for view {Index} ({Reason}); "
-                         "the view uses the built-in temporal AA",
+                         "the view uses {Used}",
                          TemporalUpscalerMethodName(requested), view.view.id.slot.index,
-                         TemporalUpscalerUnavailableReasonName(resolution.reason));
+                         TemporalUpscalerUnavailableReasonName(resolution.reason),
+                         resolution.method == TemporalUpscalerMethod::Builtin
+                             ? "the built-in temporal AA"
+                             : TemporalUpscalerMethodName(resolution.method));
         }
 
         if (updated.Value().retire) {
