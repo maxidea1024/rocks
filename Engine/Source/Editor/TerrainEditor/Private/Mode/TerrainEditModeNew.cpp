@@ -25,12 +25,26 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Files/TerrainImportSizing.h>
+#include <TerrainTools/World/TerrainTargetLayerRefusal.h>
 
 namespace rocks {
 
 namespace {
 
 constexpr StringView TerrainFitTitle("Fit New Terrain To Data");
+
+// 두 layer가 같은 layer info를 쓰는지다. 넣은 뒤에 에셋 안의 이름을 바꾸면 그럴 수 있다.
+bool NewSharesLayerInfo(Span<const TerrainNewCreateLayer> layers) noexcept {
+    for (usize index = 0; index < layers.Size(); ++index) {
+        for (usize other = 0; !layers[index].layerInfo.IsNull() && other < index; ++other) {
+            if (layers[other].layerInfo == layers[index].layerInfo) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
 
 } // namespace
 
@@ -61,6 +75,7 @@ void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
 
     KeepImportFolder(path.View());
     newNotice_ = {};
+    newLayers_->ForgetNotice();
     transferNotice_ = {};
     StopPendingHeights();
     StartReading(path.View(), flipY);
@@ -102,6 +117,7 @@ void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
     }
 
     newNotice_ = {};
+    newLayers_->ForgetNotice();
     transferNotice_ = {};
     StopPendingHeights();
     StartReading(path.View(), flipY, wanted);
@@ -110,6 +126,11 @@ void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
 }
 
 void TerrainEditMode::UpdateImport() noexcept {
+    if (HasChangedPackages()) {
+        RefreshLayerFiles();
+        modes_.RequestUpdate();
+    }
+
     // 끌기(테두리, gizmo, 패널의 값) 안에서 바꾸면 그 undo에 섞이고, 끌기의 다음 걸음이 새 크기를
     // 덮어쓴다.
     if (document_->History().IsOpen()) {
@@ -166,6 +187,7 @@ void TerrainEditMode::ForgetAfterReading() noexcept {
     afterReading_ = TerrainAfterReading::None;
     pending_ = {};
     pendingPlacement_ = {};
+    pendingPlan_ = {};
     weights_.Unload();
 }
 
@@ -315,16 +337,27 @@ void TerrainEditMode::CreateNewTerrain() noexcept {
     }
 }
 
-Result<void> TerrainEditMode::CollectNewLayers(bool importsFiles,
-                                               Array<TerrainNewCreateLayer>& out) const noexcept {
-    Array<TerrainNewLayer> rows(allocator_);
-    auto collected = newLayers_->Collect(rows);
-    if (collected) {
-        collected = out.TryReserve(rows.Size());
+Result<void> TerrainEditMode::ReadCreatePlan(TerrainNewCreatePlan& out) const noexcept {
+    out = {};
+    {
+        auto borrow = document_->Read();
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        if (!settings) {
+            return Result<void>::Failure(settings.Error());
+        }
+
+        out.params = TerrainNewCreate::MakeParams(*settings.Value());
+        out.alphamapType = settings.Value()->alphamapType;
     }
 
-    if (!collected) {
-        return collected;
+    return newLayers_->Collect(out.rows);
+}
+
+Result<void> TerrainEditMode::MakeNewLayers(Span<const TerrainNewLayer> rows, bool importsFiles,
+                                            Array<TerrainNewCreateLayer>& out) const noexcept {
+    if (auto reserved = out.TryReserve(rows.Size()); !reserved) {
+        return reserved;
     }
 
     for (const TerrainNewLayer& row : rows) {
@@ -341,28 +374,32 @@ Result<void> TerrainEditMode::CollectNewLayers(bool importsFiles,
 }
 
 void TerrainEditMode::CreateNow(bool importsFiles) noexcept {
-    TerrainNewCreateInput input;
-    Optional<TerrainCreateParams> params;
-    if (auto borrow = document_->Read()) {
-        if (auto settings = borrow.Value().Get()) {
-            params = TerrainNewCreate::MakeParams(*settings.Value());
-            input.alphamapType = settings.Value()->alphamapType;
-        }
+    TerrainNewCreatePlan plan;
+    Array<TerrainNewCreateLayer> layers(allocator_);
+    auto read = ReadCreatePlan(plan);
+    if (read) {
+        read = MakeNewLayers(plan.rows.View(), importsFiles, layers);
     }
 
-    Array<TerrainNewCreateLayer> layers(allocator_);
-    if (auto collected = CollectNewLayers(importsFiles, layers); !collected || !params) {
+    if (!read) {
         Log::Error(LogTerrainEditor, "The terrain tool settings could not be read: {Error}",
-                   ErrorCodeName(collected ? ErrorCode::NotReady : collected.Error()));
+                   ErrorCodeName(read.Error()));
         NoteReading(TerrainAfterReading::Create, ui::NoticeKind::Error, TerrainNewFailedText());
         return;
     }
 
-    input.heights = importsFiles ? reader_.Reading() : nullptr;
-    input.layers = layers.View();
+    if (NewSharesLayerInfo(layers.View())) {
+        NoteReading(TerrainAfterReading::Create, ui::NoticeKind::Warning,
+                    TerrainTargetLayerRefusalText(TerrainTargetLayerRefusal::LayerInfoInUse));
+        return;
+    }
+
     FinishPress();
-    params->level = services_->levels->Level();
-    auto created = TerrainNewCreate::Run(*target_, service_, *params, input);
+    plan.params.level = services_->levels->Level();
+    auto created = TerrainNewCreate::Run(*target_, service_, plan.params,
+                                         {.heights = importsFiles ? reader_.Reading() : nullptr,
+                                          .layers = layers.View(),
+                                          .alphamapType = plan.alphamapType});
     if (!created) {
         Log::Error(LogTerrainEditor, "The terrain could not be created: {Error}",
                    ErrorCodeName(created.Error()));

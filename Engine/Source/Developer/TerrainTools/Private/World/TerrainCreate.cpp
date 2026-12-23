@@ -71,12 +71,6 @@ Result<void> TerrainCreateCheckWeights(Span<const TerrainCreateTargetLayer> laye
         if (layer.layerInfo.IsNull()) {
             return TerrainCreateRefuse("a paint layer has weights but no layer info");
         }
-
-        for (usize other = 0; other < index; ++other) {
-            if (!layers[other].weights.IsEmpty() && layers[other].layerInfo == layer.layerInfo) {
-                return TerrainCreateRefuse("two paint layers with weights share a layer info");
-            }
-        }
     }
 
     return Result<void>::Success();
@@ -131,6 +125,7 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
 
     for (usize index = 0; index < params.targetLayers.Size(); ++index) {
         const Name name = params.targetLayers[index].name;
+        const AssetId& layerInfo = params.targetLayers[index].layerInfo;
         if (name.IsNone()) {
             return TerrainCreateRefuse("a paint layer has no name");
         }
@@ -140,6 +135,15 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
                 Log::Warning(LogTerrainTools,
                              "Cannot create a terrain: paint layers {First} and {Second} have the "
                              "same name",
+                             other, index);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 같은 weight를 두 layer가 나누게 된다. 지형의 목록도 받지 않는다.
+            if (!layerInfo.IsNull() && params.targetLayers[other].layerInfo == layerInfo) {
+                Log::Warning(LogTerrainTools,
+                             "Cannot create a terrain: paint layers {First} and {Second} share a "
+                             "layer info",
                              other, index);
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }

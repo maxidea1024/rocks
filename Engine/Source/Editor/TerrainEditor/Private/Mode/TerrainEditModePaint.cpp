@@ -93,6 +93,8 @@ Result<void> TerrainEditMode::MakePaintLayers(const editor::PanelServices& servi
     auto newLayers = UniquePtr<TerrainNewLayerEditing>::TryMake(
         allocator_, *target_, *document_, *preferences_, service_, services.assets, *layers.Value(),
         Delegate<void()>::CreateLambda([this]() noexcept {
+            // 새 명령의 까닭이 앞에 만들지 못한 까닭에 가려지지 않는다.
+            newNotice_ = {};
             RefreshLayerFiles();
             modes_.RequestUpdate();
         }));

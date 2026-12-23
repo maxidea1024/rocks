@@ -396,7 +396,7 @@ TEST(TerrainNewLayers_FlatIgnoresFiles) {
     CHECK(NewLayersScene::IsSameWeights(scene.MadeWeights(OpsGrass), NewLayersScene::Filled(0)));
 }
 
-// 읽는 동안 줄이 바뀌면 만들지 않고 알린다. 두 줄이 같은 에셋이면 만들기가 실패한다.
+// 읽는 동안 줄이 바뀌면 만들지 않고 알린다.
 TEST(TerrainNewLayers_ChangesWhileReading) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -431,14 +431,98 @@ TEST(TerrainNewLayers_ChangesWhileReading) {
     CHECK(scene.TerrainCount() == 1);
     CHECK(scene.ShowsNewNotice(ui::NoticeKind::Error, Text::FromValue(GatedWeightFormat::Problem)));
 
+    formats.RemoveWeight(*format.Value());
+}
+
+// 두 줄이 같은 에셋이면 만들지 않는다. 자동으로 채우기도 다른 줄의 에셋은 넣지 않는다.
+TEST(TerrainNewLayers_RefusesSharedInfo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NewLayersScene scene(env);
+    REQUIRE(scene.StartNew(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const Text inUse = TerrainTargetLayerRefusalText(TerrainTargetLayerRefusal::LayerInfoInUse);
     REQUIRE(scene.SetInfo("Grass", OpsGrass) && scene.SetInfo("Rock", OpsGrass));
-    scene.FinishImport();
     REQUIRE(mode.CanCreateNewTerrain());
     const usize undo = scene.Level().UndoCount();
     scene.Create();
     CHECK(scene.TerrainCount() == 1 && scene.Level().UndoCount() == undo);
-    CHECK(scene.ShowsNewNotice(ui::NoticeKind::Error, TerrainNewFailedText()));
-    formats.RemoveWeight(*format.Value());
+    CHECK(scene.ShowsNewNotice(ui::NoticeKind::Warning, inUse));
+
+    // 새 명령은 앞의 까닭을 지운다.
+    REQUIRE(scene.New().Reset("Rock") && !mode.NewNotice());
+    REQUIRE(scene.New().Reset("Grass"));
+    const AssetId rock = scene.New().CreateLayerInfoAt("Rock", "/Game/Maps/Main_sharedassets/Rock");
+    REQUIRE(!rock.IsNull() && scene.New().Assign("Rock", {}) && scene.SetInfo("Grass", rock));
+    CHECK(!scene.New().AutoFill(false) && scene.Row("Rock").layerInfo.IsNull());
+    CHECK(scene.ShowsNewNotice(ui::NoticeKind::Warning, TerrainAutoFillPartialText()));
+}
+
+// 파일이 없는 줄과 새 지형의 다른 값도 누른 때와 같아야 한다. 높이 파일을 새로 고르면 앞 명령의
+// 알림을 지운다.
+TEST(TerrainNewLayers_StopsOnChangedPlan) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NewLayersScene scene(env);
+    REQUIRE(scene.StartImport(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(scene.WriteWeights("Grass.png", NewLayersScene::Filled(LayerTestWeight)));
+    REQUIRE(scene.SetInfo("Grass", OpsGrass));
+    scene.ChooseFile("Grass", "Grass.png");
+    const auto stopsOn = [&](auto&& change) noexcept {
+        REQUIRE(mode.CanCreateNewTerrain());
+        // 읽은 것은 다음 프레임에 받으므로 change는 늘 읽는 동안이다.
+        mode.CreateNewTerrain();
+        change();
+        scene.FinishImport();
+        CHECK(scene.TerrainCount() == 1);
+        CHECK(scene.ShowsNewNotice(ui::NoticeKind::Warning, TerrainImportChangedText()));
+    };
+    stopsOn([&]() noexcept { CHECK(scene.SetInfo("Rock", OpsRock)); });
+    stopsOn([&]() noexcept { CHECK(scene.SetAlphamap(TerrainAlphamapType::Layered)); });
+    stopsOn([&]() noexcept {
+        TerrainSizing sizing = NewLayersSizing;
+        sizing.componentCountY = 2;
+        CHECK(mode.Settings().SetSizing(sizing, "Test"));
+    });
+
+    CHECK(!scene.New().AutoFill(false) && mode.NewNotice());
+    REQUIRE(scene.Choose("Peak.png"));
+    CHECK(!mode.NewNotice());
+    scene.Create();
+    CHECK(scene.TerrainCount() == 2);
+}
+
+// 머티리얼에 칠 layer가 생기면 남아 있던 파일을 연다.
+TEST(TerrainNewLayers_OpensAddedLayer) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NewLayersScene scene(env);
+    REQUIRE(scene.StartImport(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(scene.WriteWeights("Snow.png", NewLayersScene::Filled(LayerTestWeight)));
+    const String path = [&]() noexcept {
+        String text(TerrainAllocator());
+        CHECK(text.TryAssign(scene.folder.Path("Snow.png")));
+        return text;
+    }();
+    const TerrainNewLayerChange snow{.layer = "Snow",
+                                     .values = {.layerInfo = OpsGrass, .file = path.View()}};
+    REQUIRE(mode.Settings().SetNewLayers(Span<const TerrainNewLayerChange>(&snow, 1), "Test"));
+    scene.FinishImport();
+    REQUIRE(mode.CanCreateNewTerrain() && !mode.NeedsTick());
+
+    REQUIRE(scene.AddLayerNode(HoleMaskedId, 3, "Snow"));
+    const AssetId material = HoleMaskedId;
+    scene.tools.setup.services.NotifyPackagesChanged(Span<const AssetId>(&material, 1));
+    CHECK(mode.NeedsTick());
+    scene.FinishImport();
+    CHECK(scene.HasNames({{"Grass", "Rock", "Snow"}}));
+    REQUIRE(mode.CanCreateNewTerrain());
+    scene.Create();
+    REQUIRE(scene.TerrainCount() == 2);
+    CHECK(NewLayersScene::IsSameWeights(scene.MadeWeights(OpsGrass),
+                                        NewLayersScene::Filled(LayerTestWeight)));
 }
 
 // 패널의 줄이다: 머티리얼과 만드는 방식을 따르고, 칸은 모드의 명령을 부른다.

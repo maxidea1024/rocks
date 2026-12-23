@@ -380,7 +380,7 @@ TEST(Terrain_CreateTerrainRefusesWeights) {
                   "Cannot create a terrain: a paint layer has weights but no layer info"));
     CHECK(refused({.name = grass, .layerInfo = OpsRock, .weights = weights},
                   {.name = rock, .layerInfo = OpsRock, .weights = weights},
-                  "Cannot create a terrain: two paint layers with weights share a layer info"));
+                  "Cannot create a terrain: paint layers 0 and 1 share a layer info"));
     CHECK(scene.logs.ToolErrors() == 0);
 }
 

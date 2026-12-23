@@ -195,6 +195,14 @@ TEST(Terrain_CreateTerrainRefusals) {
     params.targetLayers = Span<const TerrainCreateTargetLayer>(twice);
     CreateRefused(scene, params, {},
                   "Cannot create a terrain: paint layers 0 and 2 have the same name");
+    // layer info가 없는 것은 여럿이어도 된다.
+    const TerrainCreateTargetLayer shared[] = {{scene.fixture.Intern("Grass"), AssetId{}},
+                                               {scene.fixture.Intern("Rock"), OpsRock},
+                                               {scene.fixture.Intern("Sand"), AssetId{}},
+                                               {scene.fixture.Intern("Stone"), OpsRock}};
+    params.targetLayers = Span<const TerrainCreateTargetLayer>(shared);
+    CreateRefused(scene, params, {},
+                  "Cannot create a terrain: paint layers 1 and 3 share a layer info");
 }
 
 // 만든 지형(3 × 2 component): 색인 등록(주인·component 수·칸 범위·크기), proxy 값, 칠 layer 순서와

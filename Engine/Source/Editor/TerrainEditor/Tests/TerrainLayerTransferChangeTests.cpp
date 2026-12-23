@@ -137,7 +137,9 @@ TEST(TerrainLayerTransferChange_StopsOnChangedLayers) {
         return 1;
     }));
     CHECK(scene.Mode()->CanImportFiles());
-    REQUIRE(scene.Level().Undo() && scene.Settle());
+    REQUIRE(scene.Level().Undo());
+    // 돌아온 layer의 파일을 다시 연다.
+    scene.FinishImport();
     scene.Mode()->SetLayerFileSelected("Rock", false);
 
     REQUIRE(!scene.Layers().CreateLayerInfo(scene.PaintName("Bare")).IsNull());

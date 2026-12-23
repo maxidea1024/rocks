@@ -17,7 +17,8 @@ namespace rocks {
 struct TerrainCreateTargetLayer {
     // 칠 layer 이름이다(None이면 CreateTerrain이 거부한다 — 대소문자 무시로 서로 달라야 한다).
     Name name;
-    // 칠 layer 정의 에셋이다(null이면 아직 만들지 않은 layer — TN8이 만든다).
+    // 칠 layer 정의 에셋이다(null이면 아직 만들지 않은 layer). null이 아니면 서로 달라야 한다.
+    // 같으면 CreateTerrain이 거부한다.
     AssetId layerInfo = {};
     // 처음 edit layer에 칠할 weight다(8.10.6절). 지형 전체 정점의 값(행 우선, heights와 같은
     // 수)이고 비면 칠하지 않는다. 모두 0인 component에는 weight 평면을 만들지 않는다. 값이 있는데

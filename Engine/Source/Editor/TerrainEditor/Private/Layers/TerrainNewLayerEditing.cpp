@@ -38,6 +38,24 @@ constexpr StringView NewLayerAutoFillTitle("Auto-Fill Target Layer Assets");
 constexpr StringView NewLayerFileTitle("Choose Layer File");
 constexpr StringView NewLayerResetTitle("Reset Target Layer");
 
+// layerInfo를 rows나 changes 가운데 하나가 쓰는지다.
+bool NewLayerIsUsed(const Array<TerrainNewLayer>& rows, const Array<TerrainNewLayerChange>& changes,
+                    const AssetId& layerInfo) noexcept {
+    for (const TerrainNewLayer& row : rows) {
+        if (row.layerInfo == layerInfo) {
+            return true;
+        }
+    }
+
+    for (const TerrainNewLayerChange& change : changes) {
+        if (change.values.layerInfo == layerInfo) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 const TerrainNewLayer* NewLayerFind(const Array<TerrainNewLayer>& rows, StringView layer) noexcept {
     for (const TerrainNewLayer& row : rows) {
         if (EqualsIgnoringAsciiCase(row.text.View(), layer)) {
@@ -274,8 +292,18 @@ bool TerrainNewLayerEditing::AutoFill(bool createsMissing) noexcept {
         hasEmpty = true;
         // 실패는 로그에 남는다.
         auto found = assets.FindOrCreate(row.text.View(), folder.View(), createsMissing);
-        hasFailed = hasFailed || !found;
-        if (found && !found.Value().IsNull()) {
+        // 다른 이름으로 넣은 뒤 에셋 안의 이름을 바꾸면 다른 줄이 쓰는 에셋이 나올 수 있다.
+        const bool isUsed =
+            found && !found.Value().IsNull() && NewLayerIsUsed(rows, changes, found.Value());
+        if (isUsed) {
+            Log::Warning(LogTerrainEditor,
+                         "Auto-Fill skipped the target layer {Layer}: another target layer "
+                         "already uses its layer info",
+                         row.text.View());
+        }
+
+        hasFailed = hasFailed || !found || isUsed;
+        if (found && !found.Value().IsNull() && !isUsed) {
             // 자리를 확보했다. 글은 rows의 것이다.
             (void)changes.TryPushBack(
                 {.layer = row.text.View(),

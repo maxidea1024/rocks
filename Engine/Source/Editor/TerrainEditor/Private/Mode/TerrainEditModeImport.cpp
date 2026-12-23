@@ -59,7 +59,13 @@ struct TerrainEditMode::ImportQuestion {
 
 // --- 칠 layer의 파일
 
+bool TerrainEditMode::HasChangedPackages() const noexcept {
+    return document_ && ReadsImport() && layerFilesRevision_ != service_.PackagesRevision() &&
+           !document_->History().IsOpen();
+}
+
 void TerrainEditMode::RefreshLayerFiles() noexcept {
+    layerFilesRevision_ = service_.PackagesRevision();
     if (!ReadsImport()) {
         weights_.Clear();
         return;
@@ -291,8 +297,13 @@ Result<void> TerrainEditMode::StartPending(TerrainTransferSelection&& wanted,
     rereadSize_ = *ImportSize(pending_);
     pendingPlacement_ = next == TerrainAfterReading::Import ? importGizmo_->Placement()
                                                             : Optional<TerrainImportPlacement>();
+    pendingPlan_ = {};
     Array<TerrainWeightReader::Request> requests(allocator_);
     auto started = ListWeightRequests(pending_, requests);
+    if (started && next == TerrainAfterReading::Create) {
+        started = ReadCreatePlan(pendingPlan_);
+    }
+
     if (started) {
         started =
             weights_.Load(requests.View(), pending_.flipY, service_.FileFormats(), rereadSize_);
@@ -336,8 +347,9 @@ void TerrainEditMode::FinishReading() noexcept {
     modes_.RequestUpdate();
     const TerrainAfterReading next = afterReading_;
     const TerrainTransferSelection wanted = Move(pending_);
+    const TerrainNewCreatePlan plan = Move(pendingPlan_);
     afterReading_ = TerrainAfterReading::None;
-    if (CheckRead(wanted, next)) {
+    if (CheckRead(wanted, plan, next)) {
         if (next == TerrainAfterReading::Create) {
             CreateNow(true);
         } else {
@@ -350,11 +362,26 @@ void TerrainEditMode::FinishReading() noexcept {
 }
 
 bool TerrainEditMode::CheckRead(const TerrainTransferSelection& wanted,
+                                const TerrainNewCreatePlan& plan,
                                 TerrainAfterReading next) noexcept {
     const bool isCreating = next == TerrainAfterReading::Create;
     const Optional<TerrainImportPlacement> placement =
         isCreating ? Optional<TerrainImportPlacement>() : importGizmo_->Placement();
-    if (!(ReadFiles() == wanted) || !ImportIsSamePlacement(placement, pendingPlacement_)) {
+    bool isSame = ReadFiles() == wanted && ImportIsSamePlacement(placement, pendingPlacement_);
+    if (isSame && isCreating) {
+        TerrainNewCreatePlan now;
+        const auto read = ReadCreatePlan(now);
+        if (!read) {
+            Log::Error(LogTerrainEditor, "The terrain tool settings could not be read: {Error}",
+                       ErrorCodeName(read.Error()));
+            NoteReading(next, ui::NoticeKind::Error, TerrainNewFailedText());
+            return false;
+        }
+
+        isSame = now == plan;
+    }
+
+    if (!isSame) {
         NoteReading(next, ui::NoticeKind::Warning, TerrainImportChangedText());
         return false;
     }

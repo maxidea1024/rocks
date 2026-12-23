@@ -369,6 +369,10 @@ bool TerrainEditMode::NeedsTick() const noexcept {
         return true;
     }
 
+    if (HasChangedPackages()) {
+        return true;
+    }
+
     if (press_ == Press::Stroke) {
         return stroke_->HasPending();
     }

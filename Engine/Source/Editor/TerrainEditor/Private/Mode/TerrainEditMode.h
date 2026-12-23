@@ -20,6 +20,7 @@
 #include "../Tools/TerrainHeightRange.h"
 #include "../Tools/TerrainImportGizmo.h"
 #include "../Tools/TerrainMirrorTool.h"
+#include "../Tools/TerrainNewCreatePlan.h"
 #include "../Tools/TerrainNewTool.h"
 #include "../Tools/TerrainRampTool.h"
 #include "../Tools/TerrainRegionClipboard.h"
@@ -596,8 +597,9 @@ private:
     bool ReadAgain() noexcept;
     // 하려던 일의 파일을 모두 읽었다. 그동안 달라진 것이 없으면 하고, 읽은 weight를 버린다.
     void FinishReading() noexcept;
-    // 읽은 것이 하려던 것(wanted)과 같은지다. 아니면 까닭을 알린다.
-    bool CheckRead(const TerrainTransferSelection& wanted, TerrainAfterReading next) noexcept;
+    // 읽은 것이 하려던 것(wanted, 만들기면 plan도)과 같은지다. 아니면 까닭을 알린다.
+    bool CheckRead(const TerrainTransferSelection& wanted, const TerrainNewCreatePlan& plan,
+                   TerrainAfterReading next) noexcept;
     // 읽고 나서 하려던 일을 버린다.
     void ForgetAfterReading() noexcept;
     // 높이 파일이 바뀌었다. 그 파일로 하려던 일이면 버리고 알린다.
@@ -607,9 +609,13 @@ private:
     // 지금 설정으로 지형을 만들고 고른다. importsFiles면 읽은 높이와 weight를 넣고, 아니면 평평하고
     // 칠이 없다.
     void CreateNow(bool importsFiles) noexcept;
-    // CreateNow가 넣을 칠 layer를 out에 담는다. 오류: 할당 실패, 도구 설정을 읽지 못한 오류.
-    Result<void> CollectNewLayers(bool importsFiles,
-                                  Array<TerrainNewCreateLayer>& out) const noexcept;
+    // 지금 설정으로 만들 지형을 out에 담는다. 오류: 할당 실패, 도구 설정을 읽지 못한 오류.
+    Result<void> ReadCreatePlan(TerrainNewCreatePlan& out) const noexcept;
+    // rows를 지형에 넣을 칠 layer로 바꾼다. 오류: 할당 실패.
+    Result<void> MakeNewLayers(Span<const TerrainNewLayer> rows, bool importsFiles,
+                               Array<TerrainNewCreateLayer>& out) const noexcept;
+    // layer 파일을 연 뒤에 에셋이 바뀌었는지다. 머티리얼의 칠 layer가 달라졌을 수 있다.
+    bool HasChangedPackages() const noexcept;
 
     // 고른 Actor 가운데 마지막 지형이다. 없으면 null handle이다.
     ObjectHandle SelectedTerrainActor() const noexcept;
@@ -909,12 +915,15 @@ private:
     bool isChoosingImport_ = false;
     // 칠 layer마다의 파일이다. Import/Export 도구에서 가져올 때만 연다.
     TerrainWeightReader weights_;
+    // 마지막으로 연 때의 TerrainEditorWorldService::PackagesRevision이다.
+    uint64 layerFilesRevision_ = 0;
     // 읽는 중이면 끝나고 할 일이다. rereadSize_는 고른 때의 크기이고, pending_과
-    // pendingPlacement_는 넣으려던 것과 그 자리다.
+    // pendingPlacement_는 넣으려던 것과 그 자리다. pendingPlan_은 만들려던 지형이다.
     TerrainAfterReading afterReading_ = TerrainAfterReading::None;
     TerrainFileSize rereadSize_;
     TerrainTransferSelection pending_;
     Optional<TerrainImportPlacement> pendingPlacement_;
+    TerrainNewCreatePlan pendingPlan_;
 
     TerrainFileWriter writer_;
     // 답을 기다리는 물음이다. 놓으면 답을 듣지 않는다.
