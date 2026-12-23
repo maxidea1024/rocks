@@ -227,8 +227,9 @@ public abstract class TestsModule : ModuleRules
         // The level editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) open a level session with the
         // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
         // test support.
+        // The asset thumbnail tests check thumbnail images (Docs/Design/RocksStrata section 52.6).
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
-        ["EditorFramework"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld",
+        ["EditorFramework"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "RasterCodec", "ScriptGame", "ScriptRuntime", "ScriptWorld",
             "SparksCompiler", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
