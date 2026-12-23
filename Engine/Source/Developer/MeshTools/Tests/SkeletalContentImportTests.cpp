@@ -169,6 +169,85 @@ TEST(SkeletalContentImport_GeometryKeepsSettings) {
     }));
 }
 
+// LOD 0의 묶음 차례가 바뀌어도 LOD 0의 항목을 물려받던 LOD는 제 값을 지킨다. 원본 없는 LOD는 LOD
+// 0의 묶음으로 만들므로 새 항목을 따라간다.
+TEST(SkeletalContentImport_GeometryKeepsOtherLodSections) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 3) && scene.AddSlot(mesh, "Body") &&
+                scene.AddSlot(mesh, "Skirt"));
+        mesh.sourceLods[1].source.polygonGroupCount = 3;
+        mesh.sourceLods[2].hasSource = false;
+        MeshSectionInfoEntry base;
+        base.section = 1;
+        base.info.materialIndex = 1;
+        base.info.castShadow = false;
+        base.info.disabled = true;
+        MeshSectionInfoEntry own;
+        own.lod = 1;
+        own.section = 2;
+        own.info.materialIndex = 0;
+        own.info.enableCollision = false;
+        REQUIRE(mesh.sectionInfo.TryPushBack(base) && mesh.sectionInfo.TryPushBack(own));
+        Array<MeshSectionInfo> before(scene.allocator);
+        for (uint32 section = 0; section < 3; ++section) {
+            REQUIRE(before.TryPushBack(SectionInfoForEdit(mesh.sectionInfo.View(), 1, section)));
+        }
+
+        Array<uint32> unbound(scene.allocator);
+        MeshSource shared(scene.allocator);
+        REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
+                RigidWeights(shared, 1) != MeshNoAttribute);
+        const StringView old[] = {"Body", "Skirt"};
+        const StringView swapped[] = {"Skirt", "Body", "Hat"};
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, swapped, old), unbound));
+        const auto table = mesh.sectionInfo.View();
+        for (uint32 section = 0; section < 3; ++section) {
+            const MeshSectionInfo now = SectionInfoForEdit(table, 1, section);
+            CHECK(now.materialIndex == before[section].materialIndex &&
+                  now.castShadow == before[section].castShadow &&
+                  now.enableCollision == before[section].enableCollision &&
+                  now.disabled == before[section].disabled);
+        }
+
+        CHECK(before[0].materialIndex == -1 && before[1].materialIndex == 1 &&
+              !before[1].castShadow && !before[1].disabled);
+        const MeshSectionInfo generated = SectionInfoForEdit(table, 2, 0);
+        CHECK(generated.materialIndex == 1 && !generated.castShadow);
+    }));
+}
+
+// 새 파일에 없는 묶음에 붙어 있던 천은 떨어지고 그 번호를 알린다.
+TEST(SkeletalContentImport_GeometryReportsUnboundCloth) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        Array<uint32> unbound(scene.allocator);
+        MeshSource shared(scene.allocator);
+        REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
+                RigidWeights(shared, 1) != MeshNoAttribute);
+        REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 1));
+        const StringView old[] = {"Body", "Skirt"};
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, old, {}), unbound));
+        REQUIRE(scene.registry->AddElement(scene.access, scene.mesh, mesh.clothing));
+        ClothingLod clothLod(scene.allocator);
+        REQUIRE(mesh.clothing[0].lods.TryPushBack(Move(clothLod)) &&
+                mesh.clothing[0].lodMap.TryPushBack(ClothNoLod));
+        ClothEditContext clothContext;
+        clothContext.registry = scene.registry.Get();
+        clothContext.access = &scene.access;
+        clothContext.mesh = scene.mesh;
+        clothContext.names = &scene.names;
+        REQUIRE(BindCloth(mesh, clothContext, 0, 1, 0, 0));
+        const StringView without[] = {"Body", "Hat"};
+        REQUIRE(ImportSkeletalGeometry(mesh, context, scene.Input(shared, without, old), unbound));
+        CHECK(unbound.Size() == 1 && unbound[0] == 0 &&
+              mesh.sourceLods[0].clothBindings.IsEmpty() &&
+              mesh.clothing[0].lodMap[0] == ClothNoLod);
+    }));
+}
+
 // 본 순서가 바뀌고 본이 늘어난 파일: 남는 LOD와 천의 본 번호가 이름을 따라가고, 스켈레톤에 본이
 // 더해진다.
 TEST(SkeletalContentImport_SkinRemapsBones) {
@@ -246,6 +325,7 @@ TEST(SkeletalContentImport_SkinSameBones) {
         REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 2));
         SkeletalSkinPlan plan(scene.allocator);
         REQUIRE(AddPlanLod(plan, scene.allocator, 0, 1) && AddPlanLod(plan, scene.allocator, 1, 2));
+        mesh.sourceLods[0].hasBakedSource = true;
         plan.lods[0].hasBakedSource = true;
         REQUIRE(mesh_source_test::BuildQuad(plan.lods[0].bakedSource));
         const SkeletonImportBone bones[] = {FileBone("ba", NoParentBone), FileBone("bb", 0),
@@ -256,6 +336,101 @@ TEST(SkeletalContentImport_SkinSameBones) {
         REQUIRE(plan.lods.Size() == 1);
         CHECK(BoneOf(plan.lods[0].source) == 3 && BoneOf(plan.lods[0].bakedSource) == 3 &&
               plan.addedBones == 0);
+    }));
+}
+
+// LOD 1 이상의 구운 원본도 새 본 번호로 고친다. 없는 원본 자리는 건드리지 않는다.
+TEST(SkeletalContentImport_SkinRemapsBakedLods) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext&) noexcept {
+        REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 2));
+        mesh.sourceLods[1].hasSource = false;
+        mesh.sourceLods[1].hasBakedSource = true;
+        SkeletalSkinPlan plan(scene.allocator);
+        REQUIRE(AddPlanLod(plan, scene.allocator, 0, 1));
+        SkeletalSkinLod baked(scene.allocator);
+        baked.lod = 1;
+        baked.hasBakedSource = true;
+        REQUIRE(mesh_source_test::BuildQuad(baked.bakedSource) &&
+                RigidWeights(baked.bakedSource, 2) != MeshNoAttribute &&
+                plan.lods.TryPushBack(Move(baked)));
+        const SkeletonImportBone bones[] = {FileBone("ba", NoParentBone), FileBone("bd", 0),
+                                            FileBone("bb", 0), FileBone("bc", 2)};
+        MeshSource file(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(file) && RigidWeights(file, 1) != MeshNoAttribute);
+        REQUIRE(PlanSkeletalSkin(mesh, nullptr, bones, file, scene.names, plan));
+        REQUIRE(plan.lods.Size() == 2);
+        CHECK(BoneOf(plan.lods[1].bakedSource) == 3);
+
+        StagedSkeletalSkin staged(scene.allocator);
+        for (const SkeletalSkinLod& from : plan.lods) {
+            StagedSkeletalSkinLod lod(scene.allocator);
+            lod.lod = from.lod;
+            lod.hasSource = from.hasSource;
+            lod.hasBakedSource = from.hasBakedSource;
+            REQUIRE((!from.hasSource || from.source.Store(scene.bulk, scene.names, lod.source)) &&
+                    (!from.hasBakedSource ||
+                     from.bakedSource.Store(scene.bulk, scene.names, lod.bakedSource)) &&
+                    staged.lods.TryPushBack(Move(lod)));
+        }
+
+        // 계획의 LOD가 하나라도 빠지면 아무것도 쓰지 않는다.
+        StagedSkeletalSkin partial(scene.allocator);
+        StagedSkeletalSkinLod first(scene.allocator);
+        first.hasSource = true;
+        REQUIRE(partial.lods.TryPushBack(Move(first)));
+        CHECK(ApplySkeletalSkin(mesh, nullptr, scene.names, Move(plan), partial,
+                                MeshLodImportFile(scene.allocator))
+                      .Error() == ErrorCode::InvalidArgument &&
+              mesh.bones.bones.Size() == SceneBones);
+        REQUIRE(ApplySkeletalSkin(mesh, nullptr, scene.names, Move(plan), staged,
+                                  MeshLodImportFile(scene.allocator)));
+        MeshSource loaded(scene.allocator);
+        REQUIRE(loaded.Load(mesh.sourceLods[1].bakedSource, scene.bulk, scene.names));
+        CHECK(BoneOf(loaded) == 3 && mesh.sourceLods[1].source.vertexCount == 0 &&
+              mesh.sourceLods[0].bakedSource.vertexCount == 0 &&
+              mesh.sourceLods[0].source.vertexCount == 4);
+    }));
+}
+
+// 계획의 LOD는 메시에서 원본이 있는 LOD와 하나씩 맞아야 한다. 저장된 본 번호가 옛 본 수를 넘으면
+// 상한 데이터다.
+TEST(SkeletalContentImport_SkinChecksPlanLods) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext&) noexcept {
+        REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 3));
+        const SkeletonImportBone bones[] = {FileBone("ba", NoParentBone), FileBone("bd", 0),
+                                            FileBone("bb", 0), FileBone("bc", 2)};
+        // lods는 넣을 LOD 번호이고, second는 둘째 LOD의 본이다.
+        const auto plan = [&](Span<const uint32> lods, bool baked, uint16 second) noexcept {
+            SkeletalSkinPlan made(scene.allocator);
+            MeshSource file(scene.allocator);
+            CHECK(mesh_source_test::BuildQuad(file) && RigidWeights(file, 1) != MeshNoAttribute);
+            for (usize index = 0; index < lods.Size(); ++index) {
+                CHECK(AddPlanLod(made, scene.allocator, lods[index],
+                                 index == 1 ? second : uint16{1}));
+            }
+
+            made.lods[0].hasBakedSource = baked;
+            return PlanSkeletalSkin(mesh, nullptr, bones, file, scene.names, made).Error();
+        };
+        const uint32 all[] = {0, 1, 2};
+        const uint32 gap[] = {0, 2};
+        const uint32 mixed[] = {0, 2, 1};
+        const uint32 extra[] = {0, 1, 2, 3};
+        const uint32 late[] = {1, 2};
+        CHECK(plan(all, false, 2) == ErrorCode::None);
+        CHECK(plan(gap, false, 2) == ErrorCode::InvalidArgument &&
+              plan(mixed, false, 2) == ErrorCode::InvalidArgument &&
+              plan(extra, false, 2) == ErrorCode::InvalidArgument &&
+              plan(late, false, 2) == ErrorCode::InvalidArgument &&
+              plan(all, true, 2) == ErrorCode::InvalidArgument);
+        CHECK(plan(all, false, 5) == ErrorCode::CorruptData);
+        // LOD 0에 원본이 없는 메시에는 옮길 곳이 없다.
+        mesh.sourceLods[0].hasSource = false;
+        CHECK(plan(late, false, 2) == ErrorCode::InvalidArgument);
     }));
 }
 
@@ -288,6 +463,19 @@ TEST(SkeletalContentImport_SkinProfiles) {
         CHECK(BoneOf(source) == 0 && BoneOf(source, "SkinWeights-Bulky") == 1 &&
               BoneOf(source, "SkinWeights-Slim") == 2 &&
               source.FindAttribute(MeshElement::Vertex, "SkinWeights-Unknown") == MeshNoAttribute);
+
+        // 파일에 없는 프로필이 파일에 없는 본을 쓰면 실패한다. 그 LOD는 0이다.
+        SkeletalSkinPlan lost(scene.allocator);
+        REQUIRE(AddPlanLod(lost, scene.allocator, 0, 0) &&
+                RigidProfile(lost.lods[0].source, "SkinWeights-Slim", 2));
+        MeshSource again(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(again) && RigidWeights(again, 0) != MeshNoAttribute);
+        SkeletalSkinDiagnostic problem;
+        problem.lod = 7;
+        CHECK(PlanSkeletalSkin(mesh, nullptr, bones, again, scene.names, lost, &problem).Error() ==
+                  ErrorCode::InvalidArgument &&
+              problem.issue == SkeletalSkinIssue::LodBone && problem.lod == 0 &&
+              problem.bone == scene.Intern("bc"));
     }));
 }
 
@@ -361,11 +549,73 @@ TEST(SkeletalContentImport_SkinRejects) {
               problem.issue == SkeletalSkinIssue::SkeletonMismatch &&
               problem.bone == scene.Intern("bc"));
 
+        // 뿌리가 다른 스켈레톤이다.
+        Skeleton other(scene.allocator);
+        REQUIRE(ChainBones(scene.names, 1, other.bones));
+        other.bones.bones[0].name = scene.Intern("Hips");
+        CHECK(plan(all, true, &other) == ErrorCode::InvalidArgument &&
+              problem.issue == SkeletalSkinIssue::SkeletonMismatch);
+
         MeshSource file(scene.allocator);
         REQUIRE(mesh_source_test::BuildQuad(file) && RigidWeights(file, 1) != MeshNoAttribute);
+        SkeletalSkinPlan points(scene.allocator);
+        MeshSource bare(scene.allocator);
+        REQUIRE(AddPlanLod(points, scene.allocator, 0, 1) &&
+                AddPlanLod(points, scene.allocator, 1, 2) && bare.AddVertex(Vec3(0, 0, 0)) &&
+                RigidWeights(bare, 1) != MeshNoAttribute);
+        CHECK(PlanSkeletalSkin(mesh, nullptr, all, bare, scene.names, points, &problem).Error() ==
+                  ErrorCode::InvalidArgument &&
+              problem.issue == SkeletalSkinIssue::NoTriangles);
         SkeletalSkinPlan empty(scene.allocator);
         CHECK(PlanSkeletalSkin(mesh, nullptr, all, file, scene.names, empty).Error() ==
               ErrorCode::InvalidArgument);
+    }));
+}
+
+// 더할 본이 스켈레톤의 가상 본과 이름이 같으면 계획에서 거부한다. 전부터 잘못된 스켈레톤은 쓸 때
+// 걸린다.
+TEST(SkeletalContentImport_SkinChecksVirtualBones) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext&) noexcept {
+        REQUIRE(FillMesh(mesh, scene.names, scene.allocator, 1));
+        Skeleton skeleton(scene.allocator);
+        REQUIRE(ChainBones(scene.names, SceneBones, skeleton.bones));
+        while (skeleton.retargetModes.Size() < SceneBones) {
+            REQUIRE(skeleton.retargetModes.TryPushBack(BoneTranslationRetarget::Animation));
+        }
+
+        VirtualBone hand;
+        hand.sourceBone = scene.Intern("ba");
+        hand.targetBone = scene.Intern("bc");
+        hand.name = scene.Intern("VB hand");
+        REQUIRE(skeleton.virtualBones.TryPushBack(hand));
+        const SkeletonImportBone bones[] = {FileBone("ba", NoParentBone), FileBone("bb", 0),
+                                            FileBone("bc", 1), FileBone("VB Hand", 2)};
+        MeshSource file(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(file) && RigidWeights(file, 1) != MeshNoAttribute);
+        SkeletalSkinPlan plan(scene.allocator);
+        REQUIRE(AddPlanLod(plan, scene.allocator, 0, 1));
+        SkeletalSkinDiagnostic problem;
+        CHECK(PlanSkeletalSkin(mesh, &skeleton, bones, file, scene.names, plan, &problem).Error() ==
+                  ErrorCode::InvalidArgument &&
+              problem.issue == SkeletalSkinIssue::VirtualBoneName && problem.bone == hand.name);
+
+        // 접두사가 없는 가상 본은 이 임포트와 관계없이 잘못된 것이다.
+        skeleton.virtualBones[0].name = scene.Intern("hand");
+        SkeletalSkinPlan second(scene.allocator);
+        REQUIRE(AddPlanLod(second, scene.allocator, 0, 1) &&
+                PlanSkeletalSkin(mesh, &skeleton, bones, file, scene.names, second, &problem));
+        StagedSkeletalSkin staged(scene.allocator);
+        StagedSkeletalSkinLod lod(scene.allocator);
+        lod.hasSource = true;
+        REQUIRE(second.lods[0].source.Store(scene.bulk, scene.names, lod.source) &&
+                staged.lods.TryPushBack(Move(lod)));
+        CHECK(ApplySkeletalSkin(mesh, &skeleton, scene.names, Move(second), staged,
+                                MeshLodImportFile(scene.allocator))
+                      .Error() == ErrorCode::InvalidArgument &&
+              mesh.bones.bones.Size() == SceneBones &&
+              mesh.contentSources.last == SkeletalMeshContent::All);
     }));
 }
 

@@ -24,12 +24,17 @@ constexpr double MinimumSearchExtent = 1.e-4;
 constexpr double SearchExtentRatios[] = {0.005, 0.05, 0.10, 0.15, 0.20};
 
 // 옥트리에는 전체 상자의 중심을 원점, 반대각선을 1로 바꾼 자리를 넣는다. 메시 크기나 원점에서의
-// 거리와 관계없이 설정이 하나다. 셀은 첫 상자(0.5%)만 하고 루트 [-1, 1]이 모든 정점을 담는다.
-constexpr double SearchCellSize = 1.0 / 256.0;
-constexpr uint32 SearchRootLevel = 9;
+// 거리와 관계없이 설정이 하나다. 루트 [-1, 1]이 모든 정점을 담는다. 노드는 정점이 몰린 곳에서만
+// 나뉘므로 셀 크기는 나누는 한도일 뿐이다(먼 정점 하나가 상자를 키워도 나머지가 한 셀에 몰리지
+// 않게 작게 둔다).
+constexpr double SearchCellSize = 1.0 / 1048576.0;
+constexpr uint32 SearchRootLevel = 21;
 constexpr uint32 SearchMask = 1;
 // 바꾼 자리의 반올림으로 경계의 정점을 놓치지 않게 넓히는 폭이다. 뒤에서 원래 자리로 다시 거른다.
 constexpr double SearchSlack = 1.e-6;
+// 후보를 거르는 하한이 반올림으로 참값을 넘어도 후보를 잃지 않게 두는 여유다(좌표 크기에 대한
+// 비율).
+constexpr double BoundSlackRatio = 1.e-12;
 
 Vec3d ToDouble(const Vec3& value) noexcept {
     return Vec3d(value.x, value.y, value.z);
@@ -49,10 +54,16 @@ bool SamePositions(Span<const Vec3> left, Span<const Vec3> right) noexcept {
     return true;
 }
 
+struct CenterBall {
+    Vec3d center{};
+    double radius = 0.0;
+};
+
 // 메시와 그 정점 → 삼각형 조회다.
 struct Topology {
     explicit Topology(const MeshSource& source) noexcept
-        : mesh(source), index(source.GetAllocator()) {
+        : mesh(source), index(source.GetAllocator()), centers(source.GetAllocator()),
+          around(source.GetAllocator()) {
     }
 
     // 정점 vertex를 쓰는 삼각형마다 visit(삼각형 번호)를 부른다(한 삼각형이 두 번 나올 수 있다).
@@ -80,20 +91,74 @@ struct Topology {
         return ToDouble(mesh.Positions()[mesh.CornerVertices()[source]]);
     }
 
+    // centers와 around를 채운다(index를 만든 뒤).
+    Result<void> BuildBounds() noexcept;
+
     const MeshSource& mesh;
     MeshTopologyIndex index;
+    // 삼각형마다 세 꼭짓점의 중심이다.
+    Array<Vec3d> centers;
+    // 정점마다 그 정점을 쓰는 삼각형들의 중심을 감싸는 공이다.
+    Array<CenterBall> around;
 };
 
+Result<void> Topology::BuildBounds() noexcept {
+    const uint32 triangles = mesh.Count(MeshElement::Triangle);
+    const uint32 vertices = mesh.Count(MeshElement::Vertex);
+    if (auto reserved = centers.TryReserve(triangles); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = around.TryReserve(vertices); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 triangle = 0; triangle < triangles; ++triangle) {
+        (void)centers.TryPushBack((CornerPosition(triangle, 0) + CornerPosition(triangle, 1) +
+                                   CornerPosition(triangle, 2)) /
+                                  3.0);
+    }
+
+    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+        CenterBall ball;
+        uint32 count = 0;
+        EachTriangle(vertex, [&](uint32 triangle) noexcept {
+            ball.center = ball.center + centers[triangle];
+            ++count;
+        });
+        ball.center = count != 0 ? ball.center / static_cast<double>(count) : ball.center;
+        EachTriangle(vertex, [&](uint32 triangle) noexcept {
+            ball.radius = math::Max(ball.radius, Distance(ball.center, centers[triangle]));
+        });
+        (void)around.TryPushBack(ball);
+    }
+
+    return Result<void>::Success();
+}
+
 // 두 정점을 쓰는 삼각형 쌍 가운데 세 꼭짓점 거리 합이 가장 작은 값이다(UE
-// GetSmallestDeltaBetweenTriangleLists).
+// GetSmallestDeltaBetweenTriangleLists). 거리 합은 두 삼각형 중심 거리의 3배보다 작을 수 없다. 그
+// 하한이 limit(지금까지 찾은 가장 작은 값)을 slack 넘게 웃도는 쌍은 계산하지 않는다. 그래서 답이
+// limit보다 크면 정확한 값이 아닐 수 있다(그래도 limit보다 크다).
 double SmallestTriangleDelta(const Topology& rig, uint32 rigVertex, const Topology& geometry,
-                             uint32 vertex) noexcept {
+                             uint32 vertex, double limit, double slack) noexcept {
     double smallest = NumericLimits<double>::Max();
+    const CenterBall& left = rig.around[rigVertex];
+    const CenterBall& right = geometry.around[vertex];
+    if (3.0 * (Distance(left.center, right.center) - left.radius - right.radius) > limit + slack) {
+        return smallest;
+    }
+
     rig.EachTriangle(rigVertex, [&](uint32 rigTriangle) noexcept {
         const Vec3d a = rig.CornerPosition(rigTriangle, 0);
         const Vec3d b = rig.CornerPosition(rigTriangle, 1);
         const Vec3d c = rig.CornerPosition(rigTriangle, 2);
         geometry.EachTriangle(vertex, [&](uint32 triangle) noexcept {
+            if (3.0 * Distance(rig.centers[rigTriangle], geometry.centers[triangle]) >
+                math::Min(smallest, limit) + slack) {
+                return;
+            }
+
             const double sum = Distance(a, geometry.CornerPosition(triangle, 0)) +
                                Distance(b, geometry.CornerPosition(triangle, 1)) +
                                Distance(c, geometry.CornerPosition(triangle, 2));
@@ -117,6 +182,8 @@ struct VertexSearch {
     // 반대각선 길이(cm)와 그 역수다. 모든 정점이 한 자리면 길이가 0이고 역수는 1로 둔다.
     double length = 0.0;
     double scale = 1.0;
+    // 삼각형 거리 하한의 여유다(cm).
+    double slack = 0.0;
 };
 
 Result<VertexSearch> BuildSearch(const Topology& rig, const Topology& geometry) noexcept {
@@ -152,6 +219,8 @@ Result<VertexSearch> BuildSearch(const Topology& rig, const Topology& geometry) 
     if (search.length > 0.0) {
         search.scale = 1.0 / search.length;
     }
+
+    search.slack = (search.center.Length() + search.length) * BoundSlackRatio;
 
     if (auto reserved = search.tree.TryReserve(count); !reserved) {
         return Result<VertexSearch>::Failure(reserved.Error());
@@ -195,7 +264,9 @@ Result<uint32> FindBest(const VertexSearch& search, const spatial::LooseOctreeRe
                 return spatial::QueryControl::Continue;
             }
 
-            const double delta = SmallestTriangleDelta(rig, candidate, geometry, vertex);
+            const double limit = best == MeshNoIndex ? NumericLimits<double>::Max() : bestDelta;
+            const double delta =
+                SmallestTriangleDelta(rig, candidate, geometry, vertex, limit, search.slack);
             if (best == MeshNoIndex || delta < bestDelta ||
                 (delta == bestDelta && candidate < best)) {
                 best = candidate;
@@ -232,6 +303,12 @@ Result<uint32> MatchVertices(const MeshSource& rigMesh, const MeshSource& geomet
 
     if (auto built = geometry.index.Build(geometryMesh); !built) {
         return Result<uint32>::Failure(built.Error());
+    }
+
+    for (Topology* topology : {&rig, &geometry}) {
+        if (auto built = topology->BuildBounds(); !built) {
+            return Result<uint32>::Failure(built.Error());
+        }
     }
 
     auto made = BuildSearch(rig, geometry);

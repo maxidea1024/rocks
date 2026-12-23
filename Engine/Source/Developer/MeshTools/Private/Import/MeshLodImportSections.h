@@ -38,5 +38,11 @@ Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 l
                                 Span<const uint32> previousOf, Span<const int32> slots,
                                 Array<MeshSectionInfoEntry>& out) noexcept;
 
+// table의 LOD 0 항목이 바뀌어도 LOD lod의 섹션 [0, sections)이 옛 테이블 old에서 쓰던 값을 지키게
+// 한다. 자기 항목이 없어 LOD 0을 물려받던 섹션은 값이 달라졌을 때만 항목이 생긴다. LOD 0의 묶음을
+// 바꾼 뒤 자기 원본을 가진 다른 LOD마다 부른다(그 LOD의 묶음은 바뀌지 않았다).
+Result<void> KeepInheritedSections(Span<const MeshSectionInfoEntry> old, uint32 lod,
+                                   uint32 sections, Array<MeshSectionInfoEntry>& table) noexcept;
+
 } // namespace mesh_import
 } // namespace rocks

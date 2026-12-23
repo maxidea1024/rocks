@@ -1,6 +1,7 @@
 #include "SkinnedMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshTools/Import/SkinWeightTransfer.h>
 #include <TestSupport/NFailAllocator.h>
@@ -77,6 +78,101 @@ bool BuildQuads(MeshSource& mesh, Span<const Vec3> origins, uint32 extraVertices
                             Span<const PolygonSpec>(polygons, origins.Size()), 1, false);
 }
 
+// 자리마다 다른 삼각형 셋이 만나는 겹친 격자다. 정점마다 shift만큼 어긋나고 z는 물결친다.
+bool BuildWave(MeshSource& mesh, uint32 count, float spacing, const Vec3& shift) noexcept {
+    MeshSource flat(mesh.GetAllocator());
+    if (!BuildGrid(flat, count, spacing)) {
+        return false;
+    }
+
+    Array<Vec3> positions(mesh.GetAllocator());
+    for (uint32 vertex = 0; vertex < count * count; ++vertex) {
+        const Vec3 wave(static_cast<float>(vertex * 7 % 5) * 0.3f,
+                        static_cast<float>(vertex * 11 % 7) * 0.2f,
+                        static_cast<float>(vertex * 13 % 11) * 1.5f);
+        if (!positions.TryPushBack(flat.Positions()[vertex] + wave + shift)) {
+            return false;
+        }
+    }
+
+    Array<uint32> quads(mesh.GetAllocator());
+    Array<PolygonSpec> polygons(mesh.GetAllocator());
+    const uint32 side = count - 1;
+    if (!quads.TryResize(static_cast<usize>(side) * side * 4)) {
+        return false;
+    }
+
+    for (uint32 cell = 0; cell < side * side; ++cell) {
+        const uint32 first = cell / side * count + cell % side;
+        uint32* quad = quads.Data() + static_cast<usize>(cell) * 4;
+        quad[0] = first;
+        quad[1] = first + 1;
+        quad[2] = first + count + 1;
+        quad[3] = first + count;
+        if (!polygons.TryPushBack(PolygonSpec{Span<const uint32>(quad, 4), 0})) {
+            return false;
+        }
+    }
+
+    return BuildPolygonMesh(mesh, positions.View(), polygons.View(), 1, false);
+}
+
+Vec3d CornerAt(const MeshSource& mesh, uint32 triangle, uint32 corner) noexcept {
+    const uint32 vertex = mesh.CornerVertices()[mesh.TriangleCorners()[triangle].corners[corner]];
+    const Vec3 position = mesh.Positions()[vertex];
+    return Vec3d(position.x, position.y, position.z);
+}
+
+bool UsesVertex(const MeshSource& mesh, uint32 triangle, uint32 vertex) noexcept {
+    for (const uint32 corner : mesh.TriangleCorners()[triangle].corners) {
+        if (mesh.CornerVertices()[corner] == vertex) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 축마다 extent 안에 있는 rig 정점에서 규칙(삼각형 거리 합, 같으면 작은 번호)대로 모두 세어 고른
+// 답이다(없으면 MeshNoIndex).
+uint32 SlowBest(const MeshSource& rig, const MeshSource& geometry, uint32 vertex,
+                double extent) noexcept {
+    uint32 best = MeshNoIndex;
+    double bestDelta = 0.0;
+    const Vec3 at = geometry.Positions()[vertex];
+    for (uint32 candidate = 0; candidate < rig.Count(MeshElement::Vertex); ++candidate) {
+        const Vec3 from = rig.Positions()[candidate];
+        if (math::Abs(double{from.x} - at.x) > extent ||
+            math::Abs(double{from.y} - at.y) > extent ||
+            math::Abs(double{from.z} - at.z) > extent) {
+            continue;
+        }
+
+        for (uint32 left = 0; left < rig.Count(MeshElement::Triangle); ++left) {
+            for (uint32 right = 0;
+                 UsesVertex(rig, left, candidate) && right < geometry.Count(MeshElement::Triangle);
+                 ++right) {
+                if (!UsesVertex(geometry, right, vertex)) {
+                    continue;
+                }
+
+                double delta = 0.0;
+                for (uint32 corner = 0; corner < 3; ++corner) {
+                    delta +=
+                        Distance(CornerAt(rig, left, corner), CornerAt(geometry, right, corner));
+                }
+
+                if (best == MeshNoIndex || delta < bestDelta) {
+                    best = candidate;
+                    bestDelta = delta;
+                }
+            }
+        }
+    }
+
+    return best;
+}
+
 } // namespace
 
 // 정점 수와 자리가 모두 같으면 번호대로다. 겹친 정점과 쓰지 않는 정점도 자기 값을 지킨다.
@@ -145,6 +241,54 @@ TEST(SkinWeightTransfer_NearAndFar) {
     CHECK(unmatched.Value() == 4);
     for (uint32 vertex = 0; vertex < 4; ++vertex) {
         CHECK(OnlyBone(geometry, vertex) == 0);
+    }
+}
+
+// 삼각형을 다 비교하지 않아도 답은 다 비교한 것과 같다. 후보가 수십 개이고, 원점에서 먼 곳도 같다.
+TEST(SkinWeightTransfer_MatchesExhaustiveSearch) {
+    SystemAllocator allocator;
+    for (const float far : {0.0f, 1.0e5f}) {
+        MeshSource rig(allocator);
+        MeshSource geometry(allocator);
+        REQUIRE(BuildWave(rig, 12, 10.0f, Vec3(far, far, -far)) &&
+                BuildWave(geometry, 7, 19.0f, Vec3(far + 1.0f, far - 2.0f, 14.0f - far)) &&
+                NumberedWeights(rig, MeshAttributeName::SkinWeights, 1) != MeshNoAttribute);
+        auto unmatched = TransferSkinWeights(rig, geometry);
+        REQUIRE(unmatched);
+        CHECK(unmatched.Value() == 0);
+
+        // 함수와 같은 순서로 넓힌다(전체 상자 정육면체의 반대각선에 대한 비율).
+        Vec3 low = rig.Positions()[0];
+        Vec3 high = low;
+        for (const MeshSource* mesh : {&rig, &geometry}) {
+            for (const Vec3& point : mesh->Positions()) {
+                low = Vec3(math::Min(low.x, point.x), math::Min(low.y, point.y),
+                           math::Min(low.z, point.z));
+                high = Vec3(math::Max(high.x, point.x), math::Max(high.y, point.y),
+                            math::Max(high.z, point.z));
+            }
+        }
+
+        const double half = math::Max(double{high.x} - low.x,
+                                      math::Max(double{high.y} - low.y, double{high.z} - low.z)) *
+                            0.5;
+        const double length = Vec3d(half, half, half).Length();
+        uint32 widened = 0;
+        for (uint32 vertex = 0; vertex < geometry.Count(MeshElement::Vertex); ++vertex) {
+            uint32 expected = SlowBest(rig, geometry, vertex, 0.00002);
+            for (const double ratio : {0.005, 0.05, 0.10, 0.15, 0.20}) {
+                if (expected == MeshNoIndex) {
+                    expected = SlowBest(rig, geometry, vertex, length * ratio);
+                    widened += ratio > 0.01 ? 1 : 0;
+                }
+            }
+
+            REQUIRE(expected != MeshNoIndex);
+            CHECK(OnlyBone(geometry, vertex) == expected + 1);
+        }
+
+        // z가 14 cm쯤 떨어져 있어 넓은 상자까지 간다.
+        CHECK(widened > 0);
     }
 }
 

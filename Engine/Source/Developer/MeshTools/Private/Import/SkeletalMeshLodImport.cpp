@@ -290,6 +290,20 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
         return built;
     }
 
+    // 다른 LOD가 물려받던 LOD 0의 항목이 바뀐다. 원본 없이 만드는 LOD는 LOD 0의 묶음을 따라간다.
+    for (uint32 other = 1; lod == 0 && other < mesh.sourceLods.Size(); ++other) {
+        const MeshSourceData* own = SectionSourceOf(mesh, other);
+        if (own == nullptr) {
+            continue;
+        }
+
+        if (auto kept = mesh_import::KeepInheritedSections(mesh.sectionInfo.View(), other,
+                                                           own->polygonGroupCount, sections);
+            !kept) {
+            return kept;
+        }
+    }
+
     const bool added = lod == mesh.sourceLods.Size();
     if (added) {
         SkeletalMeshSourceLod made(allocator);

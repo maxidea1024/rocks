@@ -28,7 +28,9 @@ enum class SkeletalSkinIssue : uint8 {
     NoBones,
     // 파일에 스킨 가중치가 없다.
     NoWeights,
-    // 파일의 본 계층이 잘못되었다(bone — 이름을 만들지 못한 본이면 비어 있다).
+    // 파일에 삼각형이 없다.
+    NoTriangles,
+    // 파일의 본 계층이 잘못되었다(bone — 본이 너무 많은 것처럼 본 하나의 잘못이 아니면 비어 있다).
     InvalidBones,
     // 남는 LOD(lod)의 정점이 쓰는 본(bone)이 파일에 없다. LOD 0이면 파일에 없는 가중치 프로필이
     // 쓰는 본이다.
@@ -39,6 +41,8 @@ enum class SkeletalSkinIssue : uint8 {
     ClothBone,
     // 파일의 본(bone)이 스켈레톤과 어긋난다(부모가 다르거나 뿌리가 다르다).
     SkeletonMismatch,
+    // 스켈레톤에 더할 본(bone)이 그 스켈레톤의 가상 본과 이름이 같다.
+    VirtualBoneName,
 };
 
 struct SkeletalSkinDiagnostic {
@@ -68,7 +72,7 @@ struct SkeletalSkinPlan {
 
     // 파일의 본으로 만든 메시 본 계층이다.
     BoneHierarchy bones;
-    // 부르기 전에는 원본이나 구운 원본이 있는 모든 LOD(번호 순), 부른 뒤에는 바뀐 LOD다.
+    // 부르기 전에는 원본이나 구운 원본이 있는 메시의 모든 LOD(번호 순), 부른 뒤에는 바뀐 LOD다.
     Array<SkeletalSkinLod> lods;
     // 가까운 정점을 찾지 못해 본 0에 붙인 LOD 0의 정점 수다.
     uint32 unmatched = 0;
@@ -89,7 +93,7 @@ struct StagedSkeletalSkinLod {
     MeshSourceData bakedSource;
 };
 
-// StageSkeletalSkin의 결과다.
+// StageSkeletalSkin의 결과다. allocator는 메시 객체의 할당기다(원본 기록을 메시로 옮긴다).
 struct StagedSkeletalSkin {
     explicit StagedSkeletalSkin(Allocator& allocator) noexcept : lods(allocator), bulk(allocator) {
     }
@@ -105,8 +109,7 @@ struct StagedSkeletalSkin {
 // - LOD 0의 형상은 그대로 두고 file의 가중치를 옮긴다(TransferSkinWeights). 파일의 프로필은 메시가
 //   아는 것만 읽고, 파일에 없는 프로필은 옛 것을 남긴다.
 // - 남는 가중치(다른 LOD, 파일에 없는 프로필)의 본 번호를 이름으로 새 본에 맞춘다. 본 번호가
-// 그대로인
-//   LOD는 plan.lods에서 빠진다.
+// 그대로인 LOD는 plan.lods에서 빠진다.
 // - 남는 LOD·소켓·천이 쓰는 본이 파일에 없으면 실패한다. 옛 메시에도 없던 본은 보지 않는다.
 // - skeleton(메시의 스켈레톤, 없으면 null)에 본을 합칠 수 있는지 본다.
 //
@@ -117,9 +120,10 @@ struct StagedSkeletalSkin {
 //       ShowReason(problem);
 //   }
 //
-// 오류: SkeletalSkinIssue의 까닭 InvalidArgument(problem에 까닭), LOD 0의 원본이 plan.lods에 없음
-// InvalidArgument, file이 ValidateMeshSource를 통과하지 못함 CorruptData, 이름 intern 오류, 할당
-// 실패. 실패하면 plan과 file은 버린다. mesh와 skeleton은 늘 그대로다.
+// 오류: SkeletalSkinIssue의 까닭 InvalidArgument(problem에 까닭), plan.lods가 메시에서 원본이 있는
+// LOD와 맞지 않거나(빠진 LOD, 다른 차례, hasSource·hasBakedSource가 다름) LOD 0에 원본이 없음
+// InvalidArgument(까닭 없음), file이나 메시 원본의 본 번호가 상함 CorruptData, 이름 intern 오류,
+// 할당 실패. 실패하면 plan과 file은 버린다. mesh와 skeleton은 늘 그대로다.
 ROCKS_MESHTOOLS_API Result<void>
 PlanSkeletalSkin(const SkeletalMesh& mesh, const Skeleton* skeleton,
                  Span<const SkeletonImportBone> bones, MeshSource& file, NamePool& names,
@@ -139,10 +143,12 @@ ROCKS_MESHTOOLS_API void UnstageSkeletalSkin(EditorPackageSet& packages, AssetId
 // contentSources.last는 SkinWeights다. plan.addedBones가 0이 아니면 skeleton에 본을 더한다. 천의 본
 // 번호를 새 본에 맞춘다. 소켓·섹션·LOD 설정은 그대로다.
 //
-// 전제: PlanSkeletalSkin 뒤로 mesh와 skeleton이 바뀌지 않았다.
-// 오류: LOD 번호가 맞지 않거나 본을 더할 스켈레톤이 없음 InvalidArgument(아무것도 쓰지 않는다),
-// 본을 더한 스켈레톤이 ValidateSkeleton을 통과하지 못함(가상 본·소켓과 이름이 겹침)과 할당
-// 실패(일부를 고친 뒤다 — 부르는 쪽이 연 Transaction을 취소해 메시와 스켈레톤을 되돌린다).
+// 전제: PlanSkeletalSkin 뒤로 mesh와 skeleton이 바뀌지 않았다. staged와 file의 할당기는 메시 객체의
+// 할당기다.
+// 오류: staged의 LOD가 plan이나 메시와 맞지 않거나 본을 더할 스켈레톤이 없음
+// InvalidArgument(아무것도 쓰지 않는다), 본을 더한 스켈레톤이 ValidateSkeleton을 통과하지
+// 못함(전부터 잘못된 스켈레톤)과 할당 실패(일부를 고친 뒤다 — 부르는 쪽이 연 Transaction을 취소해
+// 메시와 스켈레톤을 되돌린다).
 ROCKS_MESHTOOLS_API Result<void> ApplySkeletalSkin(SkeletalMesh& mesh, Skeleton* skeleton,
                                                    NamePool& names, SkeletalSkinPlan&& plan,
                                                    StagedSkeletalSkin& staged,

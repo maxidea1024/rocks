@@ -136,4 +136,16 @@ Result<void> RebuildLodSections(Span<const MeshSectionInfoEntry> table, uint32 l
     return Result<void>::Success();
 }
 
+Result<void> KeepInheritedSections(Span<const MeshSectionInfoEntry> old, uint32 lod,
+                                   uint32 sections, Array<MeshSectionInfoEntry>& table) noexcept {
+    for (uint32 section = 0; section < sections; ++section) {
+        if (auto set = SetSectionInfo(table, lod, section, SectionInfoForEdit(old, lod, section));
+            !set) {
+            return Result<void>::Failure(set.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::mesh_import

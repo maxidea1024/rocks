@@ -129,6 +129,28 @@ Result<void> CheckSocketsAndCloth(const SkeletalMesh& mesh, const BoneHierarchy&
     return Result<void>::Success();
 }
 
+// plan.lods가 메시에서 원본이 있는 LOD와 하나씩 같은 차례로 맞는지다. 하나라도 빠지면 그 LOD의 본
+// 번호가 옛 본을 가리킨 채 남는다.
+bool MatchesSourceLods(const SkeletalMesh& mesh, const SkeletalSkinPlan& plan) noexcept {
+    usize at = 0;
+    for (uint32 lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
+        const SkeletalMeshSourceLod& source = mesh.sourceLods[lod];
+        if (!source.hasSource && !source.hasBakedSource) {
+            continue;
+        }
+
+        if (at == plan.lods.Size() || plan.lods[at].lod != lod ||
+            plan.lods[at].hasSource != source.hasSource ||
+            plan.lods[at].hasBakedSource != source.hasBakedSource) {
+            return false;
+        }
+
+        ++at;
+    }
+
+    return at == plan.lods.Size() && at != 0 && plan.lods[0].lod == 0;
+}
+
 Result<void> CheckSkeleton(const Skeleton& skeleton, SkeletalSkinPlan& plan,
                            SkeletalSkinDiagnostic* problem) noexcept {
     BoneMergeResult merged(plan.lods.GetAllocator());
@@ -143,6 +165,16 @@ Result<void> CheckSkeleton(const Skeleton& skeleton, SkeletalSkinPlan& plan,
                           failure.index < plan.bones.bones.Size();
         return Reject(problem, {.issue = SkeletalSkinIssue::SkeletonMismatch,
                                 .bone = ours ? plan.bones.bones[failure.index].name : Name{}});
+    }
+
+    // 병합은 본 계층만 본다. 더한 본(스켈레톤 본 뒤)은 가상 본과 이름이 겹칠 수 있다.
+    for (usize bone = skeleton.bones.bones.Size(); bone < merged.bones.bones.Size(); ++bone) {
+        for (const VirtualBone& existing : skeleton.virtualBones) {
+            if (existing.name == merged.bones.bones[bone].name) {
+                return Reject(problem,
+                              {.issue = SkeletalSkinIssue::VirtualBoneName, .bone = existing.name});
+            }
+        }
     }
 
     plan.addedBones = merged.addedBones;
@@ -204,8 +236,7 @@ Result<void> PlanSkeletalSkin(const SkeletalMesh& mesh, const Skeleton* skeleton
 
     plan.unmatched = 0;
     plan.addedBones = 0;
-    if (plan.lods.IsEmpty() || plan.lods[0].lod != 0 ||
-        (!plan.lods[0].hasSource && !plan.lods[0].hasBakedSource)) {
+    if (!MatchesSourceLods(mesh, plan)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -215,6 +246,10 @@ Result<void> PlanSkeletalSkin(const SkeletalMesh& mesh, const Skeleton* skeleton
 
     if (!HasInfluences(file, MeshAttributeName::SkinWeights)) {
         return Reject(problem, {.issue = SkeletalSkinIssue::NoWeights});
+    }
+
+    if (file.Count(MeshElement::Triangle) == 0) {
+        return Reject(problem, {.issue = SkeletalSkinIssue::NoTriangles});
     }
 
     Allocator& allocator = plan.lods.GetAllocator();
@@ -364,8 +399,13 @@ Result<void> ApplySkeletalSkin(SkeletalMesh& mesh, Skeleton* skeleton, NamePool&
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const StagedSkeletalSkinLod& lod : staged.lods) {
-        if (lod.lod >= mesh.sourceLods.Size() ||
+    if (staged.lods.Size() != plan.lods.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < staged.lods.Size(); ++index) {
+        const StagedSkeletalSkinLod& lod = staged.lods[index];
+        if (lod.lod != plan.lods[index].lod || lod.lod >= mesh.sourceLods.Size() ||
             mesh.sourceLods[lod.lod].hasSource != lod.hasSource ||
             mesh.sourceLods[lod.lod].hasBakedSource != lod.hasBakedSource) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -379,7 +419,7 @@ Result<void> ApplySkeletalSkin(SkeletalMesh& mesh, Skeleton* skeleton, NamePool&
             return applied;
         }
 
-        // 병합은 본 계층만 본다. 가상 본이나 소켓과 이름이 겹치면 여기서 걸린다.
+        // 이름이 겹치는 것은 계획에서 걸렀다. 남는 것은 전부터 잘못된 스켈레톤이다.
         if (auto valid = ValidateSkeleton(*skeleton, names, allocator); !valid) {
             return valid;
         }
@@ -394,8 +434,13 @@ Result<void> ApplySkeletalSkin(SkeletalMesh& mesh, Skeleton* skeleton, NamePool&
     mesh.bones = Move(plan.bones);
     for (StagedSkeletalSkinLod& lod : staged.lods) {
         SkeletalMeshSourceLod& target = mesh.sourceLods[lod.lod];
-        target.source = Move(lod.source);
-        target.bakedSource = Move(lod.bakedSource);
+        if (lod.hasSource) {
+            target.source = Move(lod.source);
+        }
+
+        if (lod.hasBakedSource) {
+            target.bakedSource = Move(lod.bakedSource);
+        }
     }
 
     mesh.contentSources.skinWeights = Move(file);
