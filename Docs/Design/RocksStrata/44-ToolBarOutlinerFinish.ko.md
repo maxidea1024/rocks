@@ -1,6 +1,6 @@
 ## 44. 툴바·아웃라이너·상태바 마감(UD 상세 설계)
 
-상태: 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 9(2026-12-23 — 44.4.3 UD3 세부: 상태바 구획, 콘솔 입력, Dock in Layout). 개정 8(2026-12-23 — 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령). 개정 7(2026-12-22 — 툴바 단추 여백과 viewport 툴바 구분선을 앞당김, STD298). 개정 6(2026-12-22 — 44.4.2 UD2 세부: 렌더 요청 없이 `IsVisible`에서 숨김, 내용 아닌 구조 단계로 기록). 개정 5(2026-12-22 — 툴바·상태바 높이와 묶음 구분선, 사이드바 탭 UD4). 개정 4(UD1 구현 중 정정). 개정 3(44.4.1 UD1 세부). 개정 2(리뷰 반영: UE 사실 정정, 선행 보강, 빠진 기본 조작). 개정 1은 초안(범위·UE 확인·결정 STD267–STD274·단계 UD1–UD3·렌더 요청 SP-RN3)이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
 사용자 보고(2026-12-19, UE 5.8 스크린샷과 함께)가 범위를 정했다.
 
@@ -225,6 +225,42 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 나눔: UD2a(1–3과 시험), UD2b(4), UD2c(5).
 
+#### 44.4.3 UD3 세부(개정 9)
+
+UE 확인(개정 9):
+
+- 콘솔 입력은 Output Log 서랍 설정의 `CustomWidget`이다. 단추 바로 뒤에 따로 된 Panel 바탕 구획으로 서고 안쪽 여백은 (6, 0)이다(`Editor/StatusBar/Private/StatusBarSubsystem.cpp` 548–590행).
+- `~` 키(`OpenConsoleCommandBox`)는 세 상태를 돈다: 콘솔 입력에 초점 → Output Log 서랍 열기 → 닫기. `Alt+~`는 서랍만 여닫는다(같은 파일 593행의 툴팁).
+- 콘솔 입력은 [아이콘 + 실행기 이름 콤보, 오른쪽 여백 4][입력 상자 300–600]이다. 제안은 이름에 글자가 든 콘솔 항목이고, 그 글자로 시작하는 것이 먼저다(`SOutputLog.cpp` 188–298·376–432행).
+- 이력은 최근 것이 끝이다. 같은 줄은 끝으로 옮긴다. 64줄까지 두고 파일에 남긴다(`ConsoleManager.cpp` 3518행).
+- 빈 입력에서 Escape를 누르면 콘솔 입력을 떠난다. 글자가 있으면 지운다.
+
+**1. 상태바 구획(UD3a).** 상태바는 높이 32의 가로 줄이고 바탕은 Background다. 구획은 Panel 바탕 `Frame`이고 좌우 바깥 여백은 1이다.
+- 구획 순서: 서랍 단추마다 하나 · 콘솔 입력 · 메시지(채움) · 오른쪽 툴바 · 진행. 메시지·콘솔·진행의 안쪽 여백은 (6, 0), 단추와 툴바는 0이다.
+- 구획은 줄 높이를 다 채운다. 내용은 세로 가운데다.
+- 내용이 접힌 구획(진행 없음, 툴바 항목 없음)은 구획째 접는다. 틈이 남지 않는다.
+- 서랍 단추의 구획은 `DrawerStyle`의 `section`(바탕)·`sectionMargin`·`sectionPadding`이다. 비우면 지금처럼 바탕 없는 단추다. 서랍 곁 요소는 `DrawerDesc::makeBarContent`가 만든다. 단추 바로 뒤에 같은 구획 모양으로 선다.
+- 값은 `StrataStyle`에 둔다: `StatusBarHeight` 32, `StatusBarSectionMargin` (1, 0, 1, 0), `StatusBarSectionPadding` (6, 0, 6, 0). `StatusBarPadding`(8, 3)은 없앤다. 두꺼웠던 까닭은 이 여백과 툴바 자리의 최소 높이다.
+- 주 창과 에셋 에디터 창은 같은 `BuildShellStatusBar`를 쓴다.
+- 주 툴바는 지금 높이 40이고 저장 · 추가 · 플레이 사이에 구분선이 있다. 모드 콤보 구분선은 모드 콤보(지형 세션)와 함께 들어온다. UD3a는 높이와 구분선을 self-test로 고정한다.
+
+**2. 콘솔 입력(UD3b).** 새 요소 `ShellConsoleInput`(EditorFramework)이다.
+- 모양: [아이콘 16 + "Cmd" 콤보][입력 상자]다. 입력 상자는 `SuggestionTextBox`를 그대로 쓰고 폭은 300–600이다. 제안 목록은 위로 연다(`SuggestionTextBox::Args`에 자리 칸을 더한다).
+- 실행기는 "Cmd" 하나다. 콤보 메뉴에는 체크된 "Cmd" 한 줄이 있다(UE와 같다). Sparks 실행기는 REPL이 생기면 더한다.
+- 실행: Tryout이 돌면 그 세션의 `ConfigContext`, 아니면 셸의 `ConfigContext`에 `ExecuteConsoleLine`을 부른다. 입력한 줄은 `Cmd: <줄>`로, 출력은 줄마다 `LogConsole` Info로 남긴다. 거부한 줄은 Warning이다. 셸의 `ConfigContext`가 없으면 구획을 두지 않는다.
+- 제안: 이름에 글자가 든 콘솔 설정·명령이다. `ConfigContext`에 `FindConsoleNames(text, out)`를 더한다(대소문자 무시, 글자로 시작하는 것 먼저, 그다음 이름 순, 출시 규칙에서 숨긴 것 제외).
+- 이력: `ShellConsoleHistory` 하나를 모든 창과 Output Log 탭이 함께 쓴다. 최근 것이 끝이고 같은 줄은 끝으로 옮기며 64줄까지다. 사용자 설정 `Editor.Console.history`에 저장한다. 저장하지 못하면 이번 실행에서만 쓴다(까닭은 로그).
+- `~`는 활성 창에서 콘솔 입력 초점 → Output Log 서랍 → 닫기를 돈다. 글자 입력 중인 상자(콘솔 입력 말고)에서는 글자로 간다. 명령은 `Strata.MainFrame`의 "Open Console Command Box"다. 서랍 단추 툴팁에 두 키를 적는다.
+- 독 탭의 Output Log 패널은 아래에 같은 콘솔 입력을 둔다(`OutputLog::Args::onCommand`). 서랍의 Output Log에는 두지 않는다. 상태바에 이미 있다.
+
+**3. Dock in Layout(UD3c, STD274).**
+- 순서: 서랍 Output Log의 필터(분류·수준·검색 글)를 뽑는다 → 주 창 패널을 연다 → 패널이 새로 열렸으면 필터를 넘긴다 → 주 창을 앞으로 올리고 탭을 깜빡인다 → 서랍을 닫는다. 이미 열린 패널의 필터는 바꾸지 않는다(UE도 새 탭에만 넘긴다).
+- 창 올리기는 `NativeWindow::BringToFront`, 깜빡임은 `DockManager`의 탭 주의 표시다(없으면 더한다 — UE `SDockTab::DrawAttention` → `FlashTab`).
+- 단추 글은 패널이 어느 창에든 열려 있으면 "Focus On Docked"다. 서랍을 열 때와 패널이 열리고 닫힐 때 다시 정한다.
+- Content Drawer의 단추는 글이 바뀌지 않는다(UE Content Browser 서랍은 새 탭을 더 열 수 있다). 창 올리기와 깜빡임은 같다.
+
+나눔: UD3a(1), UD3b(2), UD3c(3).
+
 ### 44.5 시험
 
 - EditorTests:
@@ -273,3 +309,5 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 | 5 | 2026-12-22 | 사용자 요청: 툴바·상태바 높이와 묶음별 세로 구분선(STD280 — UD3에 넣음), 좌우 사이드바 탭(STD281·UD4 — UE `STabSidebar` 확인 사실) |
 | 6 | 2026-12-22 | 44.4.2 UD2 세부: 숨김은 Actor의 native 값, `SceneComponent::IsVisible`이 편집 World에서 봄(렌더 요청 SP-RN3 취소), 내용 아닌 구조 단계 `ActorVisibilityStep`, 눈 칸·끌어 칠하기·정렬, 명령 여덟, 나눔 UD2a–c |
 | 7 | 2026-12-22 | 사용자 요청: 툴바 콤보 단추 여백과 viewport 툴바 묶음 구분선을 UD3에서 앞당김(STD298) |
+| 8 | 2026-12-23 | 44.4.2 UD2 구현 결정: 숨김 통지 경로, 끌어 칠하기의 World 줄, 보이기 명령의 켜짐 조건, viewport가 받는 선택 명령 |
+| 9 | 2026-12-23 | 44.4.3 UD3 세부: 구획(서랍 곁 요소·빈 구획 접기·높이 32), 콘솔 입력(제안·이력·`~` 순환·Tryout 문맥), Dock in Layout(필터 넘김·주 창 앞으로·탭 깜빡임), 나눔 UD3a–c |
