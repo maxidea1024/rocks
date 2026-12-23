@@ -88,6 +88,15 @@ public:
     // 다음에 더하는 블록 하나의 겹침 아이콘이다(UE FSlateIcon overlay — 44.4.1 5). 아이콘 위에 같은
     // 크기로 color 색을 겹쳐 그린다. 빈 키면 겹침이 없다.
     void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
+    // 다음에 더하는 블록 하나의 글자 보이기다(SetLabelVisibility보다 먼저다 — UE 콤보 블록
+    // SetLabelVisibility). 비우면 툴바의 값을 따른다. 아이콘만 보이는 툴바에서 지금 고른 이름을
+    // 보이는 콤보 하나에 쓴다.
+    //
+    // 사용 예:
+    //   bar.SetLabelVisibility(false);
+    //   bar.SetNextBlockLabelVisibility(true);
+    //   bar.AddComboButton(modeName, modeIcon, fillModes);
+    void SetNextBlockLabelVisibility(Optional<bool> visible) noexcept;
     // 생성자에 준 명령 목록이다(없으면 null). AddCommand는 이 목록에서 찾으므로, 메뉴 등록부처럼
     // 명령 항목을 넣기 전에 정의가 있는지 미리 볼 때 쓴다(없는 id는 빌더 상태를 NotFound로 둔다).
     const CommandList* Commands() const noexcept {
@@ -108,7 +117,7 @@ private:
     SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
                                      const Text& toolTip) noexcept;
     void Push(SharedPtr<ToolBarBlock> block, bool noIndent = false) noexcept;
-    // 뺀 블록의 칸 스타일·겹침을 버린다(다음 블록에 넘어가지 않게).
+    // 뺀 블록의 칸 스타일·겹침·글자 보이기를 버린다(다음 블록에 넘어가지 않게).
     void DropNextBlockLook() noexcept;
 
     Allocator& allocator_;
@@ -126,6 +135,7 @@ private:
     String nextStyle_;
     VectorImageKey nextOverlay_{};
     ColorRef nextOverlayColor_{ColorSource::Foreground};
+    Optional<bool> nextLabelVisibility_{};
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
     bool sectionPending_ = false;
     bool sectionSeparator_ = false;

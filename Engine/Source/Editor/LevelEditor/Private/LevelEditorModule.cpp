@@ -1,5 +1,7 @@
 #include "LevelEditorLog.h"
+#include "Modes/EditorModesTab.h"
 #include "Modes/LevelEditorModes.h"
+#include "Modes/LevelModeCommands.h"
 #include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 #include "Placement/PlacementMenus.h"
@@ -102,6 +104,7 @@ struct LevelViewportServices {
     LevelViewportTracker* tracker = nullptr;
     LevelViewportPreferences* preferences = nullptr;
     EditorModeManager* modes = nullptr;
+    const LevelModeCommands* modeCommands = nullptr;
 };
 
 Result<SharedPtr<ui::Element>>
@@ -122,7 +125,8 @@ MakeLevelViewportPanel(const PanelContext& context,
                                       .keys = context.levelKeys,
                                       .settings = context.settings,
                                       .assets = context.assets,
-                                      .modes = services.modes};
+                                      .modes = services.modes,
+                                      .modeCommands = services.modeCommands};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {
@@ -206,6 +210,13 @@ public:
         }
 
         auto registered = RegisterParts(*shell, *settings, context);
+        if (registered) {
+            registered = StartModeParts(*shell, context);
+            if (!registered) {
+                ReleaseParts();
+            }
+        }
+
         if (!registered) {
             modes_.Stop();
         }
@@ -214,16 +225,49 @@ public:
     }
 
     void Shutdown() noexcept override {
-        // 등록의 역순 — 패널을 먼저 닫아 패널이 쓰는 메뉴·tool bar 확장이 그 뒤에 빠진다.
-        viewportToken_.Reset();
-        token_.Reset();
-        menus_.Reset();
-        placement_.SetViewports(nullptr);
-        commandsToken_.Reset();
+        modesTab_.Stop();
+        ReleaseParts();
         modes_.Stop();
     }
 
 private:
+    // 모드 명령, 콤보, Modes 패널을 올린다(51.6·51.7절). viewport 패널 확장이 먼저 있어야 한다(그
+    // 왼쪽에 붙는다). 실패하면 올린 것을 모두 놓는다.
+    Result<void> StartModeParts(EditorShell& shell, ModuleStartContext& context) noexcept {
+        auto started = modeCommands_.Start({.modes = &modes_.Manager(),
+                                            .commands = &shell.Commands(),
+                                            .extensions = &shell.Extensions(),
+                                            .menus = &shell.Menus(),
+                                            .lease = context.Lease()});
+        if (!started) {
+            Log::Error(LogLevelEditor, "The editor mode commands could not be registered ({Error})",
+                       ErrorCodeName(started.Error()));
+            return started;
+        }
+
+        started = modesTab_.Start({.modes = &modes_.Manager(),
+                                   .extensions = &shell.Extensions(),
+                                   .tracker = &viewportTracker_,
+                                   .lease = context.Lease()});
+        if (!started) {
+            Log::Error(LogLevelEditor, "The Modes panel could not be registered ({Error})",
+                       ErrorCodeName(started.Error()));
+        }
+
+        return started;
+    }
+
+    // RegisterParts와 모드 명령을 놓는다. 패널을 먼저 닫아 패널이 쓰는 명령·메뉴·tool bar 확장이
+    // 그 뒤에 빠진다.
+    void ReleaseParts() noexcept {
+        viewportToken_.Reset();
+        token_.Reset();
+        modeCommands_.Stop();
+        menus_.Reset();
+        placement_.SetViewports(nullptr);
+        commandsToken_.Reset();
+    }
+
     // 명령, 패널, 메뉴를 셸에 올린다. 실패하면 올린 것을 모두 놓는다.
     Result<void> RegisterParts(EditorShell& shell, SettingsEditorModuleApi& settings,
                                ModuleStartContext& context) noexcept {
@@ -379,6 +423,7 @@ private:
     SystemAllocator allocator_;
     // 편집 모드다. 패널과 다른 모듈의 등록 토큰보다 오래 산다.
     LevelEditorModes modes_{allocator_};
+    LevelModeCommands modeCommands_{allocator_};
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
     // 배치 메뉴·Select 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
@@ -393,7 +438,9 @@ private:
     LevelViewportPreferences viewportPreferences_{allocator_};
     LevelViewportServices viewportServices_{.tracker = &viewportTracker_,
                                             .preferences = &viewportPreferences_,
-                                            .modes = &modes_.Manager()};
+                                            .modes = &modes_.Manager(),
+                                            .modeCommands = &modeCommands_};
+    EditorModesTab modesTab_;
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
     MenuOwnerToken menus_;

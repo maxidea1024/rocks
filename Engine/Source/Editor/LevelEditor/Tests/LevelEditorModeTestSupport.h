@@ -17,6 +17,7 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Frame.h>
 
 // 레벨 편집기의 편집 모드 시험이 함께 쓰는 모드다(Docs/Design/RocksStrata/51-EditorModes.ko.md
 // 51.9절).
@@ -28,8 +29,8 @@ inline constexpr TextLiteral ScriptModeName = Loc("LevelEditorModeTests.Name", "
 inline constexpr uint64 ScriptModeCommandDomain = 0x4C45564D4F444553ull;
 
 // 시험 모드의 답과 기록이다(모드보다 오래 산다). 사건은 한 글자씩 쌓는다: 켬 E, 끝 X, 키 누름 K,
-// 키 뗌 k, 누름 P, 끌기 D, 뗌 R, 누름 잃음 L, hover H, hover 끝 h, 클릭 C, 사각형 M, 편집 명령 Z,
-// Tick T.
+// 화면 만들기 U, 키 뗌 k, 누름 P, 끌기 D, 뗌 R, 누름 잃음 L, hover H, hover 끝 h, 클릭 C, 사각형 M,
+// 편집 명령 Z, Tick T.
 struct ModeScript {
     explicit ModeScript(Allocator& allocator) noexcept : events(allocator) {
     }
@@ -62,6 +63,11 @@ struct ModeScript {
     // OnPress 안에서 켤 모드다(비면 켜지 않는다).
     EditorModeManager* modes = nullptr;
     StringView switchTo;
+    // 화면이 있는 모드인지와 화면 만들기의 오류(None이면 만든다)다.
+    bool hasPanel = false;
+    ErrorCode panelError = ErrorCode::None;
+    // 마지막으로 만든 화면이다.
+    WeakPtr<ui::Element> panel;
 };
 
 class ScriptedMode final : public EditorMode {
@@ -151,6 +157,27 @@ public:
 
     SharedPtr<const ui::CommandList> Commands() const noexcept override {
         return script_.commands;
+    }
+
+    bool HasPanel() const noexcept override {
+        return script_.hasPanel;
+    }
+
+    Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context) noexcept override {
+        using Made = Result<SharedPtr<ui::Element>>;
+        script_.Add('U');
+        if (script_.panelError != ErrorCode::None) {
+            return Made::Failure(script_.panelError);
+        }
+
+        auto frame = SharedPtr<ui::Frame>::TryMake(context.allocator, context.allocator);
+        if (!frame) {
+            return Made::Failure(frame.Error());
+        }
+
+        const SharedPtr<ui::Element> panel = frame.Value();
+        script_.panel = panel;
+        return Made::Success(panel);
     }
 
 private:

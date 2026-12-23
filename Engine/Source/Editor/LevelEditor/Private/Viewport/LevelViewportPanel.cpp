@@ -2,8 +2,8 @@
 
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
-#include "../Outliner/OutlinerLevelTarget.h"
-#include "../Selection/LevelSelection.h"
+#include "../Modes/LevelModeCommands.h"
+#include "../Selection/LevelSelectionDelete.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
 #include "LevelViewportInteraction.h"
@@ -440,7 +440,8 @@ ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
     if (key.input.type == input::InputEventType::KeyDown && !YieldsToTryout(key.chord) &&
         ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
-         (genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)))) {
+         (genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)) ||
+         ProcessModeKey(key.chord, key.input.repeat))) {
         return ui::KeyReply::Handled();
     }
 
@@ -448,8 +449,13 @@ ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 bool LevelViewportPanel::ProcessForwardedKey(const ui::KeyChord& chord, bool repeat) noexcept {
-    return forwardedCommands_ && !YieldsToTryout(chord) &&
-           forwardedCommands_->Process(chord, repeat);
+    return !YieldsToTryout(chord) &&
+           ((forwardedCommands_ && forwardedCommands_->Process(chord, repeat)) ||
+            ProcessModeKey(chord, repeat));
+}
+
+bool LevelViewportPanel::ProcessModeKey(const ui::KeyChord& chord, bool repeat) const noexcept {
+    return args_.modeCommands != nullptr && args_.modeCommands->Process(chord, repeat);
 }
 
 ui::PointerReply LevelViewportPanel::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {
@@ -655,22 +661,6 @@ void LevelViewportPanel::OnFrameRequested(EditorLevelSession&,
     FrameObjects(objects);
 }
 
-bool LevelViewportPanel::CanDeleteSelection() const noexcept {
-    return session_.IsOpen() && (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
-           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, session_));
-}
-
-void LevelViewportPanel::DeleteSelection() noexcept {
-    const CommandResult deleted =
-        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, session_));
-    if (!deleted.IsSuccess()) {
-        Log::Warning(LogLevelEditor,
-                     "The viewport could not delete the selection ({Status}, {Issue}, {Error})",
-                     CommandStatusName(deleted.status), CommandIssueName(deleted.issue),
-                     ErrorCodeName(deleted.error));
-    }
-}
-
 Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
     const ui::CommandSet* generic =
         args_.commands != nullptr ? args_.commands->FindSet(GenericCommandSetName) : nullptr;
@@ -694,10 +684,11 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
              return self->IsDraggingGizmo() ||
                     (self->args_.tracker != nullptr && self->args_.tracker->IsDraggingGizmo());
          }),
-         .canDelete = Delegate<bool()>::CreateLambda(
-             [self]() noexcept { return self->CanDeleteSelection(); }),
-         .deleteSelection =
-             Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); })});
+         .canDelete = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return CanDeleteLevelSelection(self->allocator_, self->session_, self->args_.tryout);
+         }),
+         .deleteSelection = Delegate<void()>::CreateLambda(
+             [self]() noexcept { DeleteLevelSelection(self->allocator_, self->session_); })});
     auto mapped = edits_.Map(*list.Value(), *generic);
     if (mapped) {
         genericCommands_ = Move(list.Value());

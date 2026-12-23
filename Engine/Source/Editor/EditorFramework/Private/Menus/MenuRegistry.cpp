@@ -164,6 +164,7 @@ Result<void> StoreMenuEntry(detail::MenuEntryRecord& record, uint64 owner,
     record.action = Move(desc.action);
     record.shortcut = desc.shortcut;
     record.command = desc.command;
+    record.showLabel = desc.showLabel;
     if (auto named = record.name.TryAssign(desc.name); !named) {
         return named;
     }

@@ -128,6 +128,23 @@ TEST(UiCore_ColorRefThemeScaled) {
     CHECK(!(dark.Value() == ColorRef::FromTheme(ThemeSlot::AccentGreen)));
 }
 
+// 편집 모드 콤보 칸 스타일(Docs/Design/RocksStrata 51.6절 — UE LevelEditorToolBar.cpp
+// 1351–1460행): 바탕이 있는 보통 콤보이고 아이콘 16, 글자와의 사이 6, 좌우 10이다.
+TEST(UiCore_EditorModesToolBarStyleMatchesUe) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* editor = registry.Value()->FindSet(EditorStyleName).Get();
+    REQUIRE(editor);
+    const ToolBarStyle* style = editor->Find<ToolBarStyle>(EditorModesToolBarStyleName);
+    REQUIRE(style);
+    CHECK(style->comboButton == DefaultComboButtonStyle());
+    CHECK(style->comboButtonPadding == Vec4(10, 0, 10, 0));
+    CHECK(style->iconSize == 16.0f);
+    CHECK(style->iconPaddingWithVisibleLabel == Vec4{});
+    CHECK(style->labelPadding == Vec4(6, 0, 0, 0));
+}
+
 // 플레이 묶음 backplate 칸 스타일 여섯(Docs/Design/RocksStrata 44.4.1 3 — UE StarshipStyle.cpp
 // 6173–6282행): 에디터 집합에 있고, Dropdown 둥근 바탕 모서리·단추 여백·칸 여백·구분선 여백이 UE
 // 값이며, Play·Stop 전경은 초록·빨강과 그 올림·눌림 파생색, RightCombo는 세로 말줄임 화살표다.

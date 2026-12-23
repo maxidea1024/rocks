@@ -999,6 +999,46 @@ TEST(ToolElements_ToolBarBlockStyleAppliesToItsCell) {
     CHECK(toolbar.BlockElement(3)->GetSlotPlacement()->padding == toolbarPadding);
 }
 
+// 글자 보이기는 다음 블록 하나에만 가고 툴바의 값보다 먼저다. 구분선은 넘기고, 빠진 블록은
+// 버린다(Docs/Design/RocksStrata 51.6절).
+TEST(ToolElements_ToolBarNextBlockLabelVisibility) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.SetNextBlockLabelVisibility(true);
+    builder.AddSeparator();
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Search);
+    // 라벨도 아이콘도 없는 버튼은 빠진다. 그 값은 다음 블록에 넘어가지 않는다.
+    builder.SetNextBlockLabelVisibility(true);
+    builder.AddButton({}, {}, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Search);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    const ToolBar& toolbar = *fixture.toolbar;
+    REQUIRE(toolbar.BlockCount() == 5);
+    CHECK(!toolbar.BlockAt(0)->labelVisibility);
+    CHECK(!toolbar.BlockAt(1)->labelVisibility);
+    REQUIRE(toolbar.BlockAt(2)->labelVisibility);
+    CHECK(toolbar.BlockAt(2)->labelVisibility.Value());
+    CHECK(!toolbar.BlockAt(3)->labelVisibility);
+    CHECK(!toolbar.BlockAt(4)->labelVisibility);
+    const auto label = [&toolbar](usize index) noexcept {
+        Element* element = toolbar.BlockElement(index);
+        return element != nullptr ? FindToolBarLabel(*element) : nullptr;
+    };
+    CHECK(label(0) == nullptr);
+    REQUIRE(label(2) != nullptr);
+    CHECK(label(2)->GetText() == "Undo");
+    CHECK(label(3) == nullptr);
+    CHECK(label(4) == nullptr);
+}
+
 // 겹침 아이콘은 블록과 넘침 메뉴 항목에 실리고, 콤보 canExecute가 거짓이면 콤보와 넘침 하위 메뉴가
 // 꺼진다(44.4.1 1·5).
 TEST(ToolElements_ToolBarOverlayAndComboEnabled) {

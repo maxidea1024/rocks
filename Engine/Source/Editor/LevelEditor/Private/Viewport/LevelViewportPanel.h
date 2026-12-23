@@ -48,6 +48,7 @@ class EditorCommands;
 class EditorViewportGizmoGuideView;
 class LevelViewportKeys;
 class EditorLevelSession;
+class LevelModeCommands;
 class LevelViewportGizmo;
 class LevelViewportInteraction;
 class LevelViewportPreferences;
@@ -86,6 +87,9 @@ struct LevelViewportPanelArgs {
     EditorAssetSession* assets = nullptr;
     // 편집 모드다(null이면 모드가 없다 — 51장).
     EditorModeManager* modes = nullptr;
+    // 모드를 켜는 명령이다(null이면 이 패널은 모드 단축키를 듣지 않는다). 주 창은 창 명령으로도
+    // 듣는다. 떼어 낸 창의 viewport와, 키를 이 viewport에 보내는 패널이 이것으로 듣는다.
+    const LevelModeCommands* modeCommands = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -213,6 +217,9 @@ private:
     bool CheckPicking(const PanelSelfCheckContext& context) noexcept;
     // gizmo를 끄는 도중의 가이드를 본다(42.8절 8 — CheckPicking과 같은 조건, 기록은 되돌린다).
     bool CheckGizmoGuides(const PanelSelfCheckContext& context) noexcept;
+    // 편집 모드의 단축키와 Modes 패널을 본다(51.9절 — CheckPicking과 같은 조건, Selection으로
+    // 되돌린다).
+    bool CheckModes(const PanelSelfCheckContext& context) noexcept;
 
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnFrameRequested(EditorLevelSession& session,
@@ -245,8 +252,8 @@ private:
     Result<void> BuildCommands() noexcept;
     // 셸 Generic 편집 명령의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이 없다.
     Result<void> BuildGenericCommands() noexcept;
-    void DeleteSelection() noexcept;
-    bool CanDeleteSelection() const noexcept;
+    // 모드를 켜는 단축키다(받았으면 참).
+    bool ProcessModeKey(const ui::KeyChord& chord, bool repeat) const noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
     void BuildToolBar() noexcept;
     // 열린 World에 view를 다시 건다(앞 토큰을 놓는다).

@@ -9,6 +9,8 @@ namespace rocks::editor {
 inline constexpr StringView LevelEditorModuleName = "LevelEditor";
 // Outliner 패널 ID다(배치 저장·다른 패널의 PanelPlacement::relativeTo — 표시 이름과 분리).
 inline constexpr StringView OutlinerPanelId = "Outliner";
+// Modes 패널 ID다(활성 편집 모드의 설정 — Docs/Design/RocksStrata 51.7절).
+inline constexpr StringView EditorModesPanelId = "EditorModes";
 // Outliner 문맥 메뉴 이름이다(메뉴 등록부 — Docs/Design/RocksStrata 25장 STD82, UE
 // LevelEditor.LevelEditorSceneOutliner.ContextMenu). 다른 모듈이 이 이름에 묶음·항목을 더한다.
 inline constexpr StringView OutlinerContextMenuName = "LevelEditor.Outliner.ContextMenu";
@@ -43,6 +45,13 @@ inline constexpr Guid LevelEditorBrowseToAssetCommand{LevelEditorCommandDomain, 
 inline constexpr Guid LevelEditorEditAssetCommand{LevelEditorCommandDomain, 8};
 // 그 에셋을 묻지 않고 모두 연다(UE FLevelEditorCommands::EditAssetNoConfirmMultiple).
 inline constexpr Guid LevelEditorEditAssetsCommand{LevelEditorCommandDomain, 9};
+
+// 편집 모드를 켜는 명령 셋이다(51.6절 — UE FLevelEditorModesCommands). 명령 id는 모드를 등록하는
+// 쪽이 준다(EditorModeDesc::command). 부모는 Strata.Generic이다.
+inline constexpr StringView LevelEditorModesCommandSetName = "LevelEditor.Modes";
+// 주 툴바의 모드 콤보가 여는 메뉴와 모드 목록 묶음이다(UE EditorModes 절).
+inline constexpr StringView LevelEditorModesMenuName = "LevelEditor.ModesMenu";
+inline constexpr StringView LevelEditorModesMenuSection = "EditorModes";
 
 // 레벨 viewport의 View Modes 메뉴 끝에 채우는 메뉴다. 다른 모듈이 자기 보기 항목을 더한다(예: 지형
 // 편집기의 Visualizers — Docs/Design/Terrain 7.9.7절).

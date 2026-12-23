@@ -71,7 +71,8 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
         }
     }
 
-    // 구분선은 칸 스타일·겹침을 받지 않는다(UE 구분선은 툴바 스타일 — 다음 블록에 넘긴다).
+    // 구분선은 칸 스타일·겹침·글자 보이기를 받지 않는다(UE 구분선은 툴바 스타일 — 다음 블록에
+    // 넘긴다).
     String styleName(allocator_);
     if (block->kind != ToolBarBlockKind::Separator) {
         styleName = Move(nextStyle_);
@@ -83,6 +84,8 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
 
         nextOverlay_ = VectorImageKey{};
         nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+        block->labelVisibility = nextLabelVisibility_;
+        nextLabelVisibility_ = {};
     }
 
     status_ = blocks_.TryPushBack(Move(block));
@@ -308,10 +311,15 @@ void ToolBarBuilder::SetNextBlockOverlay(VectorImageKey icon, ColorRef color) no
     nextOverlayColor_ = color;
 }
 
+void ToolBarBuilder::SetNextBlockLabelVisibility(Optional<bool> visible) noexcept {
+    nextLabelVisibility_ = visible;
+}
+
 void ToolBarBuilder::DropNextBlockLook() noexcept {
     nextStyle_ = String(allocator_);
     nextOverlay_ = VectorImageKey{};
     nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+    nextLabelVisibility_ = {};
 }
 
 Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {

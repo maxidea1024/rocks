@@ -129,6 +129,7 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         args_.assets != nullptr && !hinted) {
         passed = CheckPicking(context) && passed;
         passed = CheckGizmoGuides(context) && passed;
+        passed = CheckModes(context) && passed;
     }
 
     return passed;

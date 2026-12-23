@@ -26,6 +26,8 @@ struct ToolBarBlock {
     // RocksStrata 44.4.1 5, 비면 겹침 없음).
     VectorImageKey overlayIcon{};
     ColorRef overlayColor{ColorSource::Foreground};
+    // 이 칸만의 글자 보이기다(비면 툴바의 값, 그것도 비면 칸 스타일 showLabels).
+    Optional<bool> labelVisibility{};
     // 명령 블록이면 명령 id다(툴팁 단축키를 바인딩에서 그때그때 찾는다).
     Optional<Guid> command{};
     // 명령 블록의 체크 표시 종류다(Toggle 블록은 Check).
