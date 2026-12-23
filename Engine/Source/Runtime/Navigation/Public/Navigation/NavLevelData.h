@@ -118,10 +118,23 @@ public:
     Result<void> AddAgent(const NavMesh& navMesh, StringView agentName,
                           Span<const Box<double>> boxes, NamePool* names) noexcept;
 
+    // AddAgent와 같되 replaced 좌표는 navMesh 대신 replacement의 tile을 쓴다(8.8절 — 그 좌표에
+    // replacement의 tile이 없으면 쓰지 않는다). replacement는 NavMeshBuilder::BuildSubset이
+    // navMesh에서 만든 것이어야 하고, replaced는 (y, x) 순서로 겹치지 않는다(AppendDirtyTiles의
+    // 순서). 실패: AddAgent와 같다, InvalidArgument(원점이나 tile 폭이 다른 replacement — Warning).
+    Result<void> AddAgentReplacing(const NavMesh& navMesh, const NavMesh& replacement,
+                                   Span<const NavTileCoord> replaced, StringView agentName,
+                                   Span<const Box<double>> boxes, NamePool* names) noexcept;
+
     // 머리말을 붙인 byte를 돌려준다(쓴 내용을 옮긴다 — 다시 쓰려면 새 writer). 실패: OutOfMemory.
     Result<Array<uint8>> Finish() noexcept;
 
 private:
+    // replacement가 null이면 모든 tile이 navMesh의 것이다.
+    Result<void> WriteAgent(const NavMesh& navMesh, const NavMesh* replacement,
+                            Span<const NavTileCoord> replaced, StringView agentName,
+                            Span<const Box<double>> boxes, NamePool* names) noexcept;
+
     Array<uint8> body_;
     uint32 agentCount_ = 0;
 };

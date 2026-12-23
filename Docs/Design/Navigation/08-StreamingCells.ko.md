@@ -199,9 +199,20 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 
 ## 8.8 저장 navmesh에 드는 층(NV9d)
 
-- `WorldStreamingSettings`에 `Array<SoftObjectRef<WorldLayerAsset>> baseNavigationLayers`(EditorOnly, 기본 빈 목록)를 더한다. 맵 `layers`에 없는 층은 저장 검사가 `InvalidStreamingSettings`로 막는다.
-- 내보내기는 스트리밍 레벨에서 빼야 할 요소가 닿는 좌표를 모은다. 뺄 Actor는 묶음이 확정한 `Runtime` 층이 있고, 그 가운데 목록에 든 층이 하나도 없는 Actor다. 셀 나누기와 같은 묶음 함수를 쓰므로 `baseNavigation`이 false인 셀의 Actor와 정확히 같다. 그 좌표만 그 요소를 뺀 입력으로 다시 지어 데이터에 담는다. 편집 World의 navmesh는 바꾸지 않는다.
-- 층의 종류는 부르는 쪽(LevelAssetsEditor)이 읽어 "뺄 Actor" 목록으로 넘긴다. Navigation은 층 에셋을 모른다.
+- `WorldStreamingSettings`에 `Array<SoftObjectRef<Object>> baseNavigationLayers`(EditorOnly, 기본 빈 목록)를 더한다. 맵 `layers`에 없는 층은 저장 검사가 `InvalidStreamingSettings`로 막는다.
+- **뺄 Actor**: 묶음이 확정한 `Runtime` 층이 있고, 그 가운데 목록에 든 층이 하나도 없는 Actor다. LevelAssetsEditor가 저장할 스트리밍 행을 셀 나누기와 같은 함수(`BuildStreamingPartition`)로 나눠, `baseNavigation`이 false인 셀의 행을 Actor로 바꾼다. 배치 행은 그 배치가 펼친 Actor 모두다. 쿠킹처럼 굽는 레벨 인스턴스의 행과 그것을 가리키는 참조를 먼저 뺀다. 남겨 두면 인스턴스에 붙은 Actor의 층이 섞여 저장과 쿠킹의 판정이 갈린다. 셀의 `baseNavigation`을 적는 쪽도 같은 판정 함수를 쓴다. Navigation은 층을 모르고 Actor 목록만 받는다.
+- **내보내기**: `NavigationSystem::ExportLevelData(level, excludedActors, out)`이다. 목록이 비면 지금처럼 편집 navmesh의 tile을 그대로 쓴다. 목록이 있으면 agent마다 다음을 한다.
+  1. 뺄 Actor의 Component가 색인에 낸 상자와 링크 상자로 `AppendDirtyTiles`를 불러, 레벨 상자 안에서 바뀔 수 있는 좌표를 모은다.
+  2. 그 좌표들의 입력 범위에 닿는 요소를 색인에서 모아 뺄 요소를 거르고, 한 번에 handle 순으로 수집한다. 링크 표에서도 뺄 Component의 링크를 거른다.
+     남는 링크 가운데 끝점이 뺄 Actor 위에 떨어져 있던 것은 그 Actor를 무시하고 다시 투영한 점을 쓰고, 1의 좌표에 그 링크의 옛 상자와 새 상자를 더한다. 링크 표 자체는 바꾸지 않는다.
+  3. `NavMeshBuilder::BuildSubset`이 편집 navmesh와 같은 원점·높이 범위·설정으로 그 좌표만 든 navmesh를 짓는다(worker와 함께).
+  4. 데이터를 쓸 때 그 좌표는 새 navmesh의 tile을, 나머지는 편집 navmesh의 tile을 쓴다. 새로 지어 비면 그 좌표에는 tile이 없다.
+  - 결과 byte는 뺄 Actor 없이 처음부터 지은 navmesh를 내보낸 것과 같다. 편집 World의 navmesh는 바꾸지 않는다.
+  - 경계 volume은 층과 무관하게 모두 쓴다. 층에 따라 데이터의 상자가 바뀌면 주 데이터의 좌표 목록과 맞지 않는다.
+  - 색인이 모든 요소를 따라가는 `Dynamic` World(편집 World는 늘 그렇다)만 목록을 받는다. 다른 World는 `Unsupported`다.
+- **레벨 인스턴스의 안쪽 레벨**: 지금 편집 World에는 안쪽 레벨이 없다(`LevelInstanceActor`는 Game·Tryout World에서만 읽는다). Strata가 안쪽 레벨을 편집 World에 펼치는 단계는, 층을 물려받아 `baseNavigation`이 false인 셀에 구워질 안쪽 Actor도 이 목록에 넣어야 한다.
+- **층의 종류**: 저장은 스트리밍을 켠 레벨에 층이 있는 행이 있을 때만 층 에셋을 열어 읽고, 저장이 연 패키지는 닫는다. Tryout은 셀을 나누려고 이미 읽은 값을 쓴다. 읽지 못하면 Warning을 남기고 저장된 navigation 데이터를 그대로 둔다(내비게이션 때문에 저장을 막지 않는다).
+- **옛 데이터**: 목록이나 층을 바꾸고 편집 navmesh를 짓지 않은 채 저장하면 옛 데이터가 남고, 셀의 `baseNavigation`은 새 목록을 따른다. 이 세션에서 navmesh를 짓지 않은 모든 저장과 같은 규칙이고, 저장이 남기는 "저장된 데이터를 그대로 둔다" 로그가 이것도 알린다. 층 에셋의 종류만 바꿔도 레벨을 다시 저장해야 데이터가 바뀐다.
 - Static 게임에서는 층을 켜도 navmesh가 바뀌지 않는다. UE와 같다. 층에 따라 길이 바뀌어야 하면 `DynamicModifiersOnly`의 modifier나 `Dynamic`을 쓴다.
 
 ## 8.9 단계
@@ -249,7 +260,9 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - 한 프레임 안에 맵을 바꿀 때 앞 맵의 통지가 새 주 데이터의 앞과 뒤에 옴, 그때 남아 있던 영구 Level의 요소.
   - 나누지 않은 데이터를 쓰는 agent와 나누지 않은 맵의 nav 관여 Component.
   - 쿠킹·로더·Tryout이 `baseNavigation`을 넘김.
-- **NV9d**: 층에 든 벽이 저장 navmesh를 막지 않음, 목록에 든 층은 막음, 두 층 가운데 하나만 목록에 있어도 막음, 층이 섞인 묶음은 막음, `Editor` 층은 막지 않음, 편집 World navmesh는 그대로, 목록에 없는 층 저장 오류.
+- **NV9d**: 층에 든 벽이 저장 navmesh를 막지 않음, 목록에 든 층은 막음, 두 층 가운데 하나만 목록에 있어도 막음, 층이 섞인 묶음은 막음, `Editor` 층에만 든 벽은 막음, 편집 World navmesh는 그대로, 목록에 없는 층 저장 오류.
+  - 내보내기: 벽·modifier·링크를 뺀 byte가 그것 없이 지은 byte와 같다(좌표가 떨어진 여럿, agent 둘, 층에 든 바닥은 좌표가 비워짐). 목록이 비면 지금과 같은 byte. 뺄 받침 위로 떨어지던 남는 링크는 바닥에 닿는다(받침이 navigation 형상이든 아니든). 레벨 상자 밖만 바꾸는 Actor, 이미 없는 Actor handle, `Static` World의 `Unsupported`.
+  - 저장: 배치가 펼친 Actor가 모두 목록에 듦, 굽는 인스턴스에 붙은 Actor는 층이 섞이지 않고 따로 읽는 인스턴스에 붙은 Actor는 섞임, 스트리밍을 끈 레벨은 빈 목록, 저장이 연 층 패키지가 닫힘, 읽을 수 없는 층의 Warning. Tryout이 저장과 같은 목록을 넘김.
 
 ## 8.11 UE와 다른 점(6.11절에서 이어짐)
 

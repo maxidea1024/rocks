@@ -182,20 +182,6 @@ ObjectHandle SpawnDefaultLink(AttachFixture& fixture, const Vec3d& at,
     return proxy ? proxy.Value() : ObjectHandle{};
 }
 
-// proxy의 링크를 links로 바꾼다.
-bool SetProxyLinks(AttachFixture& fixture, ObjectHandle proxy, Span<const NavLink> links) noexcept {
-    auto component = fixture.world->With<NavLinkProxy>(
-        proxy, [](NavLinkProxy& value) noexcept { return value.LinkComponentHandle(); });
-    if (!component) {
-        return false;
-    }
-
-    auto set = fixture.world->With<NavLinkComponent>(
-        component.Value(),
-        [&](NavLinkComponent& value) noexcept { return value.SetLinks(links).IsOk(); });
-    return set && set.Value();
-}
-
 // 좁은 다리 옆 틈을 건너는 링크를 영구 Level에 놓는다.
 bool AddBridgeLink(AttachFixture& fixture) noexcept {
     NavLink link;

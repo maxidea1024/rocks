@@ -5134,6 +5134,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldStreamingSettings::baseNavigationLayers",
+      "id": "9e30fdfd567d4666a940334999605c8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldStreamingSettings::enabled",
       "id": "5fed6d71c9da47008575c4726734ebf4",
       "aliases": [],

@@ -4,9 +4,11 @@
 
 #include "NavBuildLimits.h"
 #include "NavDynamicState.h"
+#include "NavLayeredExport.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
 #include "NavMeshState.h"
+#include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
 #include <Base/NumericLimits.h>
@@ -114,11 +116,23 @@ bool NavigationWorldSubsystem::IsTileUnloaded(usize agent, NavTileCoord coord) c
 }
 
 Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
+                                                         Span<const ObjectHandle> excludedActors,
                                                          Array<uint8>& out) noexcept {
     out.Clear();
     // 이 세션에서 지은(또는 데이터를 붙인) navmesh만 내보낸다(5.2절 ND15).
     if (world_ == nullptr || !built_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    // 빼고 다시 지으려면 색인이 모든 요소를 따라가야 한다(8.8절).
+    if (!excludedActors.IsEmpty()) {
+        if (!dynamic_ || runtimeGeneration_ != NavRuntimeGeneration::Dynamic) {
+            return Result<uint32>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (!dynamic_->index.IsActive()) {
+            return Result<uint32>::Failure(ErrorCode::NotReady);
+        }
     }
 
     Array<Box<double>> boxes(NavigationAllocator());
@@ -128,8 +142,25 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
 
     // 경계 volume이 없는 레벨도 agent마다 상자 0으로 쓴다(걷는 영역 없음 표지 — 5.4절).
     NamePool* names = world_->Objects().Names();
+    navigation::NavExcludedElements excluded;
+    if (!excludedActors.IsEmpty()) {
+        if (Result<void> found = navigation::FindExcludedElements(*world_, dynamic_->index, *links_,
+                                                                  excludedActors, excluded);
+            !found) {
+            return Result<uint32>::Failure(found.Error());
+        }
+
+        // 남는 링크의 끝점이 뺄 Actor 위에 있으면 데이터에 없는 바닥을 가리킨다.
+        if (Result<void> projected = navigation::ProjectKeptLinks(
+                *world_, areas_, LinkBoundsHeight(), *links_, excludedActors, excluded);
+            !projected) {
+            return Result<uint32>::Failure(projected.Error());
+        }
+    }
+
+    const PhysicsSettings defaultPhysics;
     NavLevelDataWriter writer;
-    Array<NavTileCoord> coords(NavigationAllocator());
+    Array<NavTileCoord> rebuilt(NavigationAllocator());
     uint32 pending = 0;
     bool written = false;
     for (usize agent = 0; agent < agents_.Size(); ++agent) {
@@ -142,10 +173,36 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
             continue;
         }
 
+        // 뺄 요소가 닿는 좌표만 그 요소 없이 다시 짓는다. navMesh는 그대로다.
+        rebuilt.Clear();
+        NavMesh without;
+        if (Result<void> listed =
+                navigation::ListExcludedTiles(navMesh, boxes.View(), excluded, rebuilt);
+            !listed) {
+            return Result<uint32>::Failure(listed.Error());
+        }
+
+        if (!rebuilt.IsEmpty()) {
+            const navigation::NavTileInputs inputs{
+                *world_, navigation::PhysicsOf(*world_, defaultPhysics),
+                areas_,  dynamic_->index,
+                *links_, collectWarnings_};
+            Result<NavMesh> made =
+                navigation::BuildTilesWithout(inputs, navMesh, rebuilt.View(), excluded);
+            if (!made) {
+                return Result<uint32>::Failure(made.Error());
+            }
+
+            without = Move(made.Value());
+        }
+
         Result<void> added = Result<void>::Success();
         Result<void> named =
             WithAgentName(*world_, agents_[agent].name, [&](StringView text) noexcept {
-                added = writer.AddAgent(navMesh, text, boxes.View(), names);
+                added = rebuilt.IsEmpty()
+                            ? writer.AddAgent(navMesh, text, boxes.View(), names)
+                            : writer.AddAgentReplacing(navMesh, without, rebuilt.View(), text,
+                                                       boxes.View(), names);
             });
         if (!named) {
             return Result<uint32>::Failure(named.Error());
@@ -156,30 +213,12 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
         }
 
         written = true;
-        // 그 레벨 tile 가운데 대기 중이거나 짓는 중인 좌표를 센다(상자가 겹쳐도 한 번).
-        coords.Clear();
-        const double tileWidth =
-            static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth);
-        for (const Box<double>& box : boxes) {
-            const navigation::NavBoundsTiles range =
-                navigation::TilesOf(box, navMesh.Origin(), tileWidth);
-            for (double y = range.firstY; y <= range.lastY; y += 1.0) {
-                for (double x = range.firstX; x <= range.lastX; x += 1.0) {
-                    if (!coords.TryPushBack(
-                            NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)})) {
-                        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
-                    }
-                }
-            }
+        Result<uint32> unfinished = CountUnfinishedTiles(agent, boxes.View(), rebuilt.View());
+        if (!unfinished) {
+            return unfinished;
         }
 
-        algo::Sort(coords.View(), &navigation::TileCoordBefore);
-        for (usize i = 0; i < coords.Size(); ++i) {
-            if ((i == 0 || navigation::TileCoordBefore(coords[i - 1], coords[i])) &&
-                (IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]))) {
-                ++pending;
-            }
-        }
+        pending += unfinished.Value();
     }
 
     if (!written) {
@@ -196,6 +235,40 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
     }
 
     return Result<uint32>::Success(pending);
+}
+
+Result<uint32>
+NavigationWorldSubsystem::CountUnfinishedTiles(usize agent, Span<const Box<double>> boxes,
+                                               Span<const NavTileCoord> rebuilt) const noexcept {
+    const NavMesh& navMesh = navMeshes_[agent];
+    const double tileWidth = static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth);
+    Array<NavTileCoord> coords(NavigationAllocator());
+    for (const Box<double>& box : boxes) {
+        const navigation::NavBoundsTiles range =
+            navigation::TilesOf(box, navMesh.Origin(), tileWidth);
+        for (double y = range.firstY; y <= range.lastY; y += 1.0) {
+            for (double x = range.firstX; x <= range.lastX; x += 1.0) {
+                if (!coords.TryPushBack(
+                        NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)})) {
+                    return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
+    algo::Sort(coords.View(), &navigation::TileCoordBefore);
+    uint32 count = 0;
+    for (usize i = 0; i < coords.Size(); ++i) {
+        const bool repeated = i > 0 && !navigation::TileCoordBefore(coords[i - 1], coords[i]);
+        if (repeated || algo::BinarySearch(rebuilt, coords[i], &navigation::TileCoordBefore) !=
+                            algo::NotFound) {
+            continue;
+        }
+
+        count += IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]) ? 1u : 0u;
+    }
+
+    return Result<uint32>::Success(count);
 }
 
 void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,

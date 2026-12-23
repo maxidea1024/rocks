@@ -18,6 +18,7 @@
 #include <World/WorldSettings.h>
 
 #include "LevelEntityOrder.h"
+#include "LevelNavigationLayers.h"
 
 namespace rocks::level_detail {
 
@@ -235,6 +236,10 @@ private:
             if (auto pushed = layerAssets_.TryPushBack(layer.layer.asset); !pushed) {
                 return pushed;
             }
+        }
+
+        if (auto listed = ListBaseNavigationLayers(streaming, state_.baseLayers); !listed) {
+            return listed;
         }
 
         for (uint32 index = 0; index < streaming.GridCount(); ++index) {
@@ -742,8 +747,8 @@ Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize 
     record.priority = plan.priority;
     record.blockOnSlowStreaming = state.blockingGrids[plan.grid];
     record.clientOnlyVisible = state.clientOnlyGrids[plan.grid];
-    // 층에 든 Actor는 저장한 navmesh에 들지 않는다(Docs/Design/Navigation 8.7.1절).
-    record.baseNavigation = plan.layers.IsEmpty();
+    // 저장이 navmesh에서 뺀 Actor의 셀을 가른다(Docs/Design/Navigation 8.7.1절).
+    record.baseNavigation = IsBaseNavigationCell(plan.layers.View(), state.baseLayers.View());
     return record.layers.TryAppend(plan.layers.View());
 }
 

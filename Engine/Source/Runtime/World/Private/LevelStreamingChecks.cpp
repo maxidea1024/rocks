@@ -67,7 +67,11 @@ public:
         }
 #endif
 
-        return CheckLayers(streaming);
+        if (auto checked = CheckLayers(streaming); !checked) {
+            return checked;
+        }
+
+        return CheckBaseNavigationLayers(streaming);
     }
 
 private:
@@ -132,6 +136,30 @@ private:
             }
         }
 
+        return Result<void>::Success();
+    }
+
+    // 저장 navmesh에 넣을 층은 이 맵의 층이어야 한다(Docs/Design/Navigation 8.8절).
+    Result<void> CheckBaseNavigationLayers(const WorldStreamingSettings& streaming) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        for (usize index = 0; index < streaming.baseNavigationLayers.Size(); ++index) {
+            const AssetId layer = streaming.baseNavigationLayers[index].asset;
+            bool listed = false;
+            for (const WorldLayerEntry& entry : streaming.layers) {
+                listed = listed || (!layer.IsNull() && entry.layer.asset == layer);
+            }
+
+            if (listed) {
+                continue;
+            }
+
+            if (auto added = Add("streaming.baseNavigationLayers", &index, ""); !added) {
+                return added;
+            }
+        }
+#else
+        (void)streaming;
+#endif
         return Result<void>::Success();
     }
 

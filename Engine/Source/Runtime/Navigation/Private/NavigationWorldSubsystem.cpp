@@ -13,6 +13,7 @@
 #include "NavNoticeOrigin.h"
 #include "NavAsyncPathList.h"
 #include "NavPathWatchList.h"
+#include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
 #include <Config/ConfigContext.h>
@@ -52,6 +53,8 @@
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
 
 namespace rocks {
+
+using navigation::PhysicsOf;
 
 namespace {
 
@@ -329,7 +332,7 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
             return Result<void>::Failure(collected.Error());
         }
 
-        return navigation::AppendTableLinks(links, &range.Value(), geometry);
+        return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
     }
 
     if (Result<void> found = state.frozenIndex.Query(range.Value(), handles); !found) {
@@ -373,7 +376,7 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
         }
     }
 
-    return navigation::AppendTableLinks(links, &range.Value(), geometry);
+    return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
 }
 
 // 대기 tile 하나를 게임 스레드에서 다시 짓는다(동기 경로 — 모으기 → tile 짓기).
@@ -549,17 +552,11 @@ Result<NavAreaTable> CreateAreaTable(World& world, const NavigationSettings* set
     return NavAreaTable::Create(worldNames, Span<const NavAreaDefinition>());
 }
 
-// 등록된 물리 설정이다(없으면 fallback).
 // coord에 tile이 있는지다.
 bool TileExistsAt(const NavMesh& navMesh, NavTileCoord coord) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
     return state != nullptr && state->mesh != nullptr &&
            state->mesh->getTileRefAt(coord.x, coord.y, 0) != 0;
-}
-
-const PhysicsSettings& PhysicsOf(World& world, const PhysicsSettings& fallback) noexcept {
-    const PhysicsSettings* registered = FindRegisteredSettings<PhysicsSettings>(world);
-    return registered != nullptr ? *registered : fallback;
 }
 
 // 요소 하나를 다시 모아 값을 만든다(등록·값 바뀜, localBounds가 없거나 scale이 바뀐 이동). 오류:
@@ -2385,7 +2382,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     }
 
     // link 표의 link를 handle 순으로 더한다(tile 다시 짓기와 같은 차례 — 증분 = 전체 byte).
-    if (auto linked = navigation::AppendTableLinks(*links_, nullptr, geometry); !linked) {
+    if (auto linked = navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry); !linked) {
         return linked;
     }
 
@@ -3512,7 +3509,7 @@ NavigationWorldSubsystem::RefreshLinkTable(Span<const ObjectHandle> components) 
 
                 live = true;
                 projected = navigation::ProjectLinkComponent(
-                    world, areas_, boundsHeight, link,
+                    world, areas_, boundsHeight, link, {},
                     navigation::FindLinkEntryIn(previous.View(), component), table, entry);
             });
         if (!projected) {
@@ -3559,7 +3556,7 @@ void NavigationWorldSubsystem::ProjectPendingLinks() noexcept {
 
                     live = true;
                     projected = navigation::ProjectLinkComponent(
-                        world, areas_, boundsHeight, link,
+                        world, areas_, boundsHeight, link, {},
                         navigation::FindLinkEntry(table, item.component), table, fresh);
                 });
         }

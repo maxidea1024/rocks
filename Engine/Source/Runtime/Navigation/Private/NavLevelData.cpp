@@ -676,10 +676,51 @@ NavLevelDataWriter::NavLevelDataWriter() noexcept : body_(NavigationAllocator())
 
 Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView agentName,
                                           Span<const Box<double>> boxes, NamePool* names) noexcept {
+    return WriteAgent(navMesh, nullptr, Span<const NavTileCoord>(), agentName, boxes, names);
+}
+
+Result<void>
+NavLevelDataWriter::AddAgentReplacing(const NavMesh& navMesh, const NavMesh& replacement,
+                                      Span<const NavTileCoord> replaced, StringView agentName,
+                                      Span<const Box<double>> boxes, NamePool* names) noexcept {
+    return WriteAgent(navMesh, &replacement, replaced, agentName, boxes, names);
+}
+
+Result<void> NavLevelDataWriter::WriteAgent(const NavMesh& navMesh, const NavMesh* replacement,
+                                            Span<const NavTileCoord> replaced, StringView agentName,
+                                            Span<const Box<double>> boxes,
+                                            NamePool* names) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
     if (state == nullptr || state->mesh == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
+
+    const dtNavMesh* other = nullptr;
+    if (replacement != nullptr) {
+        const NavMesh::State* otherState = NavMeshInternal::StateOf(*replacement);
+        if (otherState == nullptr || otherState->mesh == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        if (!(otherState->origin == state->origin) ||
+            otherState->plan.tileWidth != state->plan.tileWidth) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation level data rejected: the replaced tiles were built for "
+                         "another tile grid");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        other = otherState->mesh;
+    }
+
+    // 좌표의 tile이다(없으면 null).
+    auto tileAt = [&](NavTileCoord coord) noexcept -> const dtMeshTile* {
+        const bool replaces =
+            other != nullptr &&
+            algo::BinarySearch(replaced, coord, &navigation::TileCoordBefore) != algo::NotFound;
+        const dtNavMesh& mesh = replaces ? *other : *state->mesh;
+        return mesh.getTileAt(coord.x, coord.y, 0);
+    };
 
     if (agentName.ByteCount() > NavMaxAgentNameBytes) {
         Log::Warning(navigation::LogNavigation,
@@ -741,7 +782,7 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
             for (double tx = range.firstX; tx <= range.lastX; tx += 1.0) {
                 const int x = static_cast<int>(tx);
                 const int y = static_cast<int>(ty);
-                if (state->mesh->getTileAt(x, y, 0) == nullptr) {
+                if (tileAt(NavTileCoord{x, y}) == nullptr) {
                     continue;
                 }
 
@@ -775,7 +816,7 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
         navigation::WriteLevelDataAgent(writer, head, static_cast<uint32>(coords.Size()));
     Array<float> verts(NavigationAllocator());
     for (usize i = 0; written && i < coords.Size(); ++i) {
-        written = WriteTile(writer, *state->mesh->getTileAt(coords[i].x, coords[i].y, 0), verts);
+        written = WriteTile(writer, *tileAt(coords[i]), verts);
     }
 
     if (!written || body_.Size() > NavMaxLevelDataBytes) {

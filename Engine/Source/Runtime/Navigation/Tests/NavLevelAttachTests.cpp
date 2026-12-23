@@ -656,14 +656,14 @@ TEST(NavLevelAttach_ExportRoundTrip) {
     SystemAllocator allocator;
     Array<uint8> bytes(allocator);
     // 짓기 전에는 NotReady다.
-    Result<uint32> early = built.ExportLevelData(source.world->PersistentLevel(), bytes);
+    Result<uint32> early = built.ExportLevelData(source.world->PersistentLevel(), {}, bytes);
     CHECK(!early);
     if (!early) {
         CHECK(early.Error() == ErrorCode::NotReady);
     }
 
     REQUIRE(source.world->BeginPlay());
-    Result<uint32> exported = built.ExportLevelData(source.world->PersistentLevel(), bytes);
+    Result<uint32> exported = built.ExportLevelData(source.world->PersistentLevel(), {}, bytes);
     REQUIRE(exported);
     CHECK(exported.Value() == 0u);
     REQUIRE(!bytes.IsEmpty());
@@ -672,7 +672,7 @@ TEST(NavLevelAttach_ExportRoundTrip) {
     auto empty = source.world->CreateLevel("NavNoAreaLevel");
     REQUIRE(empty);
     Array<uint8> noArea(allocator);
-    REQUIRE(built.ExportLevelData(empty.Value(), noArea));
+    REQUIRE(built.ExportLevelData(empty.Value(), {}, noArea));
     Result<NavLevelData> marker = NavLevelData::Open(noArea.View());
     REQUIRE(marker);
     REQUIRE(marker.Value().Agents().Size() == 1u);

@@ -447,6 +447,21 @@ inline bool MoveRelevantHole(AttachFixture& fixture, ObjectHandle actor, const V
     return moved && moved.Value();
 }
 
+// proxy의 링크를 links로 바꾼다.
+inline bool SetProxyLinks(AttachFixture& fixture, ObjectHandle proxy,
+                          Span<const NavLink> links) noexcept {
+    auto component = fixture.world->With<NavLinkProxy>(
+        proxy, [](NavLinkProxy& value) noexcept { return value.LinkComponentHandle(); });
+    if (!component) {
+        return false;
+    }
+
+    auto set = fixture.world->With<NavLinkComponent>(
+        component.Value(),
+        [&](NavLinkComponent& value) noexcept { return value.SetLinks(links).IsOk(); });
+    return set && set.Value();
+}
+
 // build가 장면을 놓은 Game World를 짓고, agent 0 navmesh에서 그 경계 상자의 레벨 데이터를 쓴다.
 template <class Build>
 Array<uint8> LevelData(const Box<double>& box, Build&& build, StringView layer = {},

@@ -40,7 +40,7 @@ struct LevelStreamingSplitState {
     explicit LevelStreamingSplitState(Allocator& stateAllocator) noexcept
         : allocator(stateAllocator), descriptors(allocator), navigation(allocator),
           partition(allocator), actorCells(allocator), blockingGrids(allocator),
-          clientOnlyGrids(allocator), layerTypes(allocator) {
+          clientOnlyGrids(allocator), layerTypes(allocator), baseLayers(allocator) {
     }
 
     Allocator& allocator;
@@ -63,6 +63,8 @@ struct LevelStreamingSplitState {
     Array<bool> clientOnlyGrids;
     // 맵 층 번호마다의 종류다.
     Array<WorldLayerType> layerTypes;
+    // 맵 층 번호마다, 그 층의 Actor가 저장한 navmesh에 드는지다.
+    Array<bool> baseLayers;
 };
 
 // LevelRecodeCells::split이다(user = LevelStreamingSplitState*). level(Strip하고 배치를 고친 임시

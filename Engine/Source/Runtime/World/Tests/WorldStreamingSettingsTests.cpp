@@ -95,6 +95,7 @@ struct StreamingFixture {
             settings.streaming.additionalGrids.Clear();
             settings.streaming.navigationChunkSize = DefaultStreamingNavigationChunkSize;
             settings.streaming.layers.Clear();
+            settings.streaming.baseNavigationLayers.Clear();
             return write(settings.streaming);
         });
         return done && done.Value();
@@ -116,6 +117,15 @@ struct StreamingFixture {
         }
 
         return streaming.layers.TryPushBack(Move(entry)).IsOk();
+    }
+
+    bool AddBaseNavigationLayer(WorldStreamingSettings& streaming, uint64 id) noexcept {
+        SoftObjectRef<Object> layer(allocator);
+        if (id != 0 && !layer.TryAssign(LayerId(id), "")) {
+            return false;
+        }
+
+        return streaming.baseNavigationLayers.TryPushBack(Move(layer)).IsOk();
     }
 
     Result<void> Validate(LevelCheckPoint point, Array<LevelDiagnostic>& found) noexcept {
@@ -305,6 +315,29 @@ TEST(WorldStreaming_SaveCheckRejectsBadSettings) {
                                  "streaming.layers[2].layer", "streaming.layers[3].parent",
                                  "streaming.layers[4].layer", "streaming.layers[4].parent"};
     CHECK(fixture.Expect(layers));
+
+    // 저장 navmesh에 넣을 층은 맵의 층이어야 한다. 같은 층을 두 번 적어도 된다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddLayer(value, NightLayer) && fixture.AddLayer(value, RainLayer) &&
+               fixture.AddBaseNavigationLayer(value, RainLayer) &&
+               fixture.AddBaseNavigationLayer(value, RainLayer);
+    }));
+    CHECK(fixture.Expect({}));
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddLayer(value, NightLayer) &&
+               fixture.AddBaseNavigationLayer(value, RainLayer) &&
+               fixture.AddBaseNavigationLayer(value, NightLayer) &&
+               fixture.AddBaseNavigationLayer(value, 0);
+    }));
+    const StringView navigation[] = {"streaming.baseNavigationLayers[0]",
+                                     "streaming.baseNavigationLayers[2]"};
+    CHECK(fixture.Expect(navigation));
+    // 맵의 빈 층 칸과 빈 값이 서로 맞는 것으로 치지 않는다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddLayer(value, 0) && fixture.AddBaseNavigationLayer(value, 0);
+    }));
+    const StringView empties[] = {"streaming.layers[0].layer", "streaming.baseNavigationLayers[0]"};
+    CHECK(fixture.Expect(empties));
 
     // 쿠킹 본문 로드는 다시 보지 않는다.
     Array<LevelDiagnostic> found(fixture.allocator);

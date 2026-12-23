@@ -11,6 +11,7 @@
 #include <WorldBody/WorldBody.h>
 
 #include "LevelCookParts.h"
+#include "LevelNavigationLayers.h"
 
 namespace rocks::level_detail {
 
@@ -82,17 +83,40 @@ Result<void> ReadStored(EditorPackageSet& packages, AssetId asset, Array<uint8>&
     return out.TryAppend(decoded.Value());
 }
 
+// 편집 World의 navmesh를 내보낸다. 저장과 같은 Actor를 뺀다. 돌려주는 값은 ExportLevelData와 같다.
+Result<uint32> ExportEdited(Allocator& allocator, World& edit, NavigationSystem& navigation,
+                            ObjectHandle level, const TryoutLevelStreaming& streaming,
+                            Array<uint8>& out) noexcept {
+    Array<WorldLayerType> layerTypes(allocator);
+    for (const TryoutLevelStreaming::Layer& layer : streaming.layers) {
+        if (auto pushed = layerTypes.TryPushBack(layer.type); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+    }
+
+    Array<ObjectHandle> excluded(allocator);
+    if (auto found = FindLayeredNavigationActors(allocator, edit, level, layerTypes.View(),
+                                                 streaming.descriptors.View(), {}, excluded);
+        !found) {
+        return Result<uint32>::Failure(found.Error());
+    }
+
+    return navigation.ExportLevelData(level, excluded.View(), out);
+}
+
 } // namespace tryout_level_navigation
 
 Result<void> ReadTryoutNavigation(Allocator& allocator, World& edit, ObjectHandle level,
                                   EditorPackageSet& packages, AssetId asset,
+                                  const TryoutLevelStreaming& streaming,
                                   Array<uint8>& out) noexcept {
     out.Clear();
     NavigationSystem* navigation = edit.GetNavigationSystem();
     Result<uint32> exported = Result<uint32>::Failure(ErrorCode::Unsupported);
     Array<uint8> bytes(allocator);
     if (navigation != nullptr) {
-        exported = navigation->ExportLevelData(level, bytes);
+        exported = tryout_level_navigation::ExportEdited(allocator, edit, *navigation, level,
+                                                         streaming, bytes);
     }
 
     if (exported) {

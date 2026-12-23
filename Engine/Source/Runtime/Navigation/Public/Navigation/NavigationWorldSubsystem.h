@@ -286,8 +286,10 @@ public:
     void OnLevelAdopted(ObjectHandle level) noexcept override;
     void OnLevelRemoving(ObjectHandle level) noexcept override;
     // level의 경계 volume tile을 레벨 데이터로 쓴다(5.6절 — 편집기 저장). 이 세션에서 짓지 않았으면
-    // NotReady다. 성공 값은 대기 중·짓는 중 좌표 수다.
-    Result<uint32> ExportLevelData(ObjectHandle level, Array<uint8>& out) noexcept override;
+    // NotReady다. excludedActors가 닿는 tile은 그 Actor를 빼고 다시 지어 쓴다(8.8절 — Dynamic
+    // World만). 성공 값은 대기 중·짓는 중 좌표 수다(다시 지은 좌표는 세지 않는다).
+    Result<uint32> ExportLevelData(ObjectHandle level, Span<const ObjectHandle> excludedActors,
+                                   Array<uint8>& out) noexcept override;
 
     // 레벨 navigation 데이터가 붙은 레벨 수다(5.5절 — 쓸 agent 몫이 하나라도 붙은 레벨).
     usize AttachedLevelCount() const noexcept;
@@ -579,6 +581,10 @@ private:
     // 길마다 builder 호출 뒤). only가 0이 아니면 그 id만이다. 바뀐 다각형이 있으면 판을 올린다.
     void PaintCustomLinks(usize agent, Span<const NavTileCoord> coords, bool all,
                           NavLinkId only = {}) noexcept;
+    // boxes의 tile 가운데 대기 중이거나 짓는 중인 좌표 수다(상자가 겹쳐도 한 번). rebuilt((y, x)
+    // 순서)의 좌표는 세지 않는다.
+    Result<uint32> CountUnfinishedTiles(usize agent, Span<const Box<double>> boxes,
+                                        Span<const NavTileCoord> rebuilt) const noexcept;
     // Tick의 navmesh 갱신이다(OnTick이 부른 뒤 관찰을 본다 — 이른 return 포함, 6.4절).
     void TickNavMeshes(const TickContext& context) noexcept;
     // 관찰한 경로의 통로 생존을 보고 사건을 모아 부른다(6.4절 ND30 — Tick 끝).

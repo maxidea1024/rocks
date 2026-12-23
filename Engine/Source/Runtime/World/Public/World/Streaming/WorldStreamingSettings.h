@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Streaming/StreamingGrid.h>
 #include <World/Streaming/WorldLayerEntry.h>
 #include <World/Streaming/WorldLayerOperator.h>
@@ -32,7 +33,12 @@ struct WorldStreamingSettings {
     ROCKS_GENERATED_BODY()
 
     explicit WorldStreamingSettings(Allocator& allocator) noexcept
-        : additionalGrids(allocator), layers(allocator) {
+        : additionalGrids(allocator), layers(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          baseNavigationLayers(allocator)
+#endif
+    {
     }
 
     ROCKS_PROPERTY(Edit, Category = "World Streaming", DisplayName = "Enable Streaming",
@@ -57,6 +63,16 @@ struct WorldStreamingSettings {
     // 이 맵의 월드 층이다. 에셋이 서로 달라야 한다.
     ROCKS_PROPERTY(Edit, Category = "World Layers", Help = "World layers this map uses.")
     Array<WorldLayerEntry> layers;
+#if ROCKS_WITH_EDITOR_DATA
+    // 저장하는 navmesh에 넣을 층이다(WorldLayerAsset — UE BaseNavmeshDataLayers, Docs/Design/
+    // Navigation 8.8절). 층에 든 Actor는 그 층 하나라도 여기 있어야 navmesh에 들고, 층이 없는
+    // Actor는 늘 든다. 모두 layers에 있는 층이어야 한다. 저장·쿠킹·Tryout만 읽는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, LazyLoad, Advanced, Category = "World Layers",
+                   Help =
+                       "World layers whose actors are part of the saved navmesh. Actors in other "
+                       "layers are left out of it.")
+    Array<SoftObjectRef<Object>> baseNavigationLayers;
+#endif
     ROCKS_PROPERTY(Edit, Advanced, Category = "World Layers",
                    Help = "How the layers of a cell with several layers combine.")
     WorldLayerOperator layerOperator = WorldLayerOperator::Or;
