@@ -315,7 +315,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 노드가 없으므로 `IrParameterOrigin`에 `generated`와 그때만 쓰는 `type`, `defaults[4]`, `texture`를 더한다. `ParameterTable::AddOrigin`은 `generated`면 문서를 찾지 않고 이 값으로 항목을 만든다. 번역 너겟에도 쓰고 `MaterialTranslationValueVersion`을 올린다. 읽을 때 owner, scope, 빈 호출 경로, 종류별로 쓰지 않는 칸이 비었는지를 검사하고 어긋나면 CorruptData다.
 - **이름 충돌.** 그래프의 파라미터 이름이 만들어진 이름과 같으면(대소문자를 구분하지 않는다) 쿠킹 오류 ParameterConflict다. UE는 이름이 키라 둘이 하나로 합쳐진다. Rocks는 키가 달라 이름으로 찾을 때 어느 쪽인지 정해지지 않으므로 숨기지 않는다. 목록이 비면 만들어지는 이름이 없으므로 막지 않는다.
 
-**빈 weightmap.** 엔진 에셋 `/Engine/Materials/T_EmptyWeightmap`(4×4, 네 채널 모두 0, 선형, 압축 없음, mip 없음)을 더한다. id 상수 `EmptyWeightmapTextureId`는 MaterialSchema에 두고 `Engine/Config/EngineContent.json5`의 필수 항목에 넣는다. 원본은 `Engine/SourceArt/Materials/T_EmptyWeightmap.png`다.
+**빈 weightmap.** 엔진 에셋 `/Engine/Materials/T_EmptyWeightmap`(4×4, 네 채널 모두 0, 선형, 압축 없음, mip 없음)을 더한다. id 상수 `EmptyWeightmapTextureId`는 MaterialSchema에 두고 `Engine/Config/EngineContent.json5`의 필수 항목에 넣는다. 원본은 `Engine/SourceArt/Materials/T_EmptyWeightmap.png`다. 시험 `MaterialCook_EngineEmptyWeightmapAsset`이 id, 원본, 설정, 픽셀, 필수 항목을 대조한다. 다시 가져오는 명령은 `asset-import /Engine/Materials/T_EmptyWeightmap Engine/SourceArt/Materials/T_EmptyWeightmap.png --srgb=false --compressionNone=true --mipGenSettings=NoMipmaps --neverStream=true --asset-id=5c1e0b0f-7d5a-4a36-9a41-c2f36be07d18`이다.
 
 - 유효 목록이 비지 않은 변형은 `Gather`가 이 텍스처를 추가 참조로 연다. 그래서 텍스처 사실, 번역 의존 대조, artifact의 텍스처 번호가 노드 참조와 같은 길을 탄다.
 - 번호 공간에 들어가려면 instance가 하드 참조를 쥐어야 한다. `SyncMaterialInstanceReferences`는 레이어 스택을 덮는 instance와 함께 `staticLayerWeights`가 있는 instance도 다룬다. 조상의 테이블에 없는 것만 `layerTextures`에 넣는다. 목록을 물려받기만 하는 자식은 부모의 테이블을 쓴다.
