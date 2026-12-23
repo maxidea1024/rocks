@@ -119,23 +119,8 @@
     "AssetKind.TerrainLayerInfo": {
       "source": "Terrain Layer Info"
     },
-    "AssetKind.Texture2D": {
-      "source": "Texture"
-    },
-    "AssetKind.Texture2DArray": {
-      "source": "Texture 2D Array"
-    },
-    "AssetKind.TextureCube": {
-      "source": "Texture Cube"
-    },
-    "AssetKind.TextureCubeArray": {
-      "source": "Texture Cube Array"
-    },
     "AssetKind.VectorCurveAsset": {
       "source": "Vector Curve"
-    },
-    "AssetKind.VolumeTexture": {
-      "source": "Volume Texture"
     },
     "AssetKind.WidgetAsset": {
       "source": "Widget"
@@ -353,6 +338,12 @@
     "Shell.Commands.CompileSparksScriptsToolTip": {
       "source": "Compiles the project's Sparks scripts now"
     },
+    "Shell.Commands.Console": {
+      "source": "Open Console Command Box"
+    },
+    "Shell.Commands.ConsoleToolTip": {
+      "source": "Moves the keyboard to the console command box in the status bar, then opens the Output Log drawer, then closes it"
+    },
     "Shell.Commands.ContentDrawer": {
       "source": "Open Content Drawer"
     },
@@ -464,6 +455,13 @@
     "Shell.Commands.UndoToolTip": {
       "source": "Undoes the last action"
     },
+    "Shell.Console.Executor": {
+      "source": "Cmd",
+      "note": "Status bar console: the only command interpreter. Keep it very short."
+    },
+    "Shell.Console.ExecutorToolTip": {
+      "source": "Runs console commands and changes console settings"
+    },
     "Shell.Dialog.ImportContentTitle": {
       "source": "Choose a location to import the content into"
     },
@@ -473,8 +471,22 @@
     "Shell.Drawer.DockInLayoutToolTip": {
       "source": "Opens this panel in the layout. The drawer stays available."
     },
+    "Shell.Drawer.FocusOnDocked": {
+      "source": "Focus On Docked"
+    },
+    "Shell.Drawer.FocusOnDockedToolTip": {
+      "source": "Closes the drawer and shows the panel that is already open in the layout."
+    },
     "Shell.Drawer.OutputLog": {
       "source": "Output Log"
+    },
+    "Shell.Drawer.OutputLogConsoleKey": {
+      "source": "{Key} moves to the console command box, then opens the Output Log, then closes it.",
+      "note": "Extra tooltip line. Key is a keyboard shortcut such as ~."
+    },
+    "Shell.Drawer.OutputLogToggleKey": {
+      "source": "{Key} opens and closes only the Output Log.",
+      "note": "Extra tooltip line. Key is a keyboard shortcut such as Alt+~."
     },
     "Shell.Drawer.OutputLogToolTip": {
       "source": "Opens the Output Log above the status bar. It closes when you click elsewhere."
