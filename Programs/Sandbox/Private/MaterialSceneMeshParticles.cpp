@@ -522,8 +522,9 @@ MeshCase IndexCase(uint32 index) noexcept {
 // ---- 2줄: 정렬, UV ----
 
 constexpr uint32 SortColumn = 3;
-constexpr uint32 MeshUvColumn = 1;
-constexpr uint32 SubUvColumn = 2;
+// 3줄 마스크 입자의 위쪽 끝이 닿지 않는 열이다.
+constexpr uint32 MeshUvColumn = 4;
+constexpr uint32 SubUvColumn = 5;
 constexpr double SortOpacity = 0.5;
 constexpr double NearDepthScale = 0.9;
 // 가까운 입자, 먼 입자 순서다.
