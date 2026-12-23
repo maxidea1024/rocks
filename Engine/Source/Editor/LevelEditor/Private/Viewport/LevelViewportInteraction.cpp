@@ -67,14 +67,19 @@ void LevelViewportInteraction::DropBlockedDrag() noexcept {
     }
 }
 
-void LevelViewportInteraction::EndMode(EditorMode& mode) noexcept {
+void LevelViewportInteraction::EndMode(EditorMode* mode) noexcept {
     DropBlockedDrag();
     if (press_ == PressOwner::Mode) {
         press_ = PressOwner::Dropped;
-        mode.OnPressLost(view_);
+        mode->OnPressLost(view_);
     } else if (press_ == PressOwner::Gizmo) {
         press_ = PressOwner::Dropped;
         gizmo_.OnPressLost();
+    }
+
+    // Selection은 누름, 키, hover를 쥐지 않는다. 선택을 끄던 gizmo만 끝낸다.
+    if (mode == nullptr) {
+        return;
     }
 
     for (usize index = 0; index < input::KeyCount; ++index) {
@@ -86,13 +91,13 @@ void LevelViewportInteraction::EndMode(EditorMode& mode) noexcept {
 
         held.owner = KeyOwner::Dropped;
         if (owner == KeyOwner::Mode) {
-            (void)mode.OnKey(view_, {.key = static_cast<input::Key>(index), .user = held.user});
+            (void)mode->OnKey(view_, {.key = static_cast<input::Key>(index), .user = held.user});
         }
     }
 
     if (isModeHovered_) {
         isModeHovered_ = false;
-        mode.OnHover(view_, {});
+        mode->OnHover(view_, {});
     }
 }
 

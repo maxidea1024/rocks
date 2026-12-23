@@ -137,7 +137,7 @@ public:
 ```
 
 - 셸 재료와 까닭은 `LevelEditor` 모듈이 Startup에서 달고 Shutdown에서 뗀다. 셸 재료는 `ShellExtensions::Services()`(새로 더한다 — 패널 등록부가 쥔 `PanelServices`)다. 까닭은 셸 재료의 레벨 세션과 Tryout 상태로 정한다. Tryout이 시작되고 끝난 것은 `ShellTryoutState::OnChanged()`로 듣는다. 셸은 프레임 갱신 끝에 값이 바뀌었을 때만 부른다.
-- `EditorModeListener`는 다섯을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름, 키, hover를 끝낸다), `OnActiveModeChanged(previous)`, `OnUpdateRequested`, `OnModeActivationFailed`(실패 알림을 띄운다).
+- `EditorModeListener`는 다섯을 받는다: `OnModesChanged`(목록), `OnActiveModeLeaving`(끝내기 전 — 받은 누름, 키, hover, gizmo 끌기를 끝낸다. Selection을 떠날 때도 오고 그때 모드는 null이다. 다음 모드의 `Enter`보다 먼저다), `OnActiveModeChanged(previous)`, `OnUpdateRequested`, `OnModeActivationFailed`(실패 알림을 띄운다).
 - 토큰을 놓으면 그 모드가 켜져 있을 때 Selection으로 돌아간 뒤 객체를 부순다.
 - 모드의 함수 안에서 `Activate`를 불러도 된다(예: Esc로 모드 끝내기). 바꾸기는 그 함수가 끝난 뒤에 한다. 부르는 쪽은 `EditorModeCall` 범위 안에서 모드의 입력 함수를 부르고, 가장 바깥 범위가 끝날 때 마지막 요청 하나만 한다. `Enter`, `Exit`, 관찰자 알림 안의 `Activate`는 `Busy`다. 모드의 함수 안에서 자기 토큰을 놓거나 레벨을 닫으면 Fatal이다.
 - 소유 스레드(셸 UI 스레드) 전용이다.
@@ -173,7 +173,7 @@ public:
 ### 51.6 명령과 콤보
 
 - 명령 셋 `LevelEditor.Modes`는 `LevelEditor` 모듈이 만든다. 모드마다 명령 하나이고 글은 모드 이름, 설명은 "Activate Mode: {0}", 묶음은 "Editor Modes"다. 기본 단축키는 목록 순서대로 Shift+1…Shift+9이고 열째부터는 없다. 부모 셋은 `Strata.Generic`이다.
-- 모드 목록이 바뀌면 셋과 명령 목록을 새로 만든다. 앞의 셋을 먼저 뗀다. 사용자가 고친 단축키는 명령 id로 남는다(51.2절).
+- 모드 목록이 바뀌면 셋과 명령 목록을 새로 만든다. 앞의 셋을 먼저 뗀다. 사용자가 고친 단축키는 명령 id로 남는다(51.2절). 기본이 목록의 자리에서 나오므로 사용자가 고른 키가 잠깐 기본과 같아질 수 있다. 그래도 지우지 않는다(`CommandSet::SetDefaultsMove`).
 - 이 명령은 주 창 어디서든 듣는다. `ShellExtensions::RegisterWindowCommands(SharedPtr<ui::CommandList>, ModuleLease) → ShellExtensionToken`을 더한다. 셸이 창을 만들면 걸고 끝나면 뗀다. 목록을 새로 만들 때는 앞 목록의 토큰을 먼저 놓고 명령 셋을 부순다. 떼어 낸 창에서는 레벨 viewport 패널이 받지 않은 키를 `LevelModeCommands::Process`에 준다. Outliner, Inspector, Modes 패널은 받지 않은 키를 지금 viewport에 넘기므로(37.17절) 같은 길로 닿는다. 글자 입력 칸은 키를 먼저 받으므로 Shift+1은 글자로 들어간다.
 - 콤보는 메뉴 `LevelEditor.ModesMenu`를 여는 SubMenu 항목이다. 글은 "{0} Mode", 아이콘은 활성 모드의 것이다. 주 툴바는 글을 숨기므로 이 칸만 글을 보인다(`MenuEntryDesc::showLabel` → `ToolBarBuilder::SetNextBlockLabelVisibility`). 칸 스타일은 `Toolbar.EditorModes`다(44.4.1절 `styleName`). UE처럼 바탕이 있는 보통 콤보이고 아이콘 16, 글과의 사이 6, 좌우 10이다. 활성 모드가 바뀌면 항목을 다시 등록해 툴바를 새로 짓는다.
 - 메뉴는 동적 묶음이다. 열 때마다 `LevelEditor` 모듈이 자기 명령 목록으로 모드 명령을 넣고 활성 모드에 라디오 표시를 한다. 셸이 채울 때 쓰는 명령 목록에는 이 명령이 없기 때문이다. 메뉴 줄은 명령 셋과 목록을 함께 쥔다. 메뉴가 열린 동안 모드 목록이 바뀌어도 줄이 가리키는 목록이 남고, 사라진 모드의 줄은 아무 일도 하지 않는다.

@@ -125,9 +125,10 @@ struct CountingListener final : public EditorModeListener {
         destroyedAtList = log != nullptr ? log->destroyed : 0;
     }
 
-    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode& mode) noexcept override {
+    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept override {
         ++leaving;
-        leftActive = modes.Active() == &mode;
+        leftActive = modes.Active() == mode;
+        leftSelection = mode == nullptr;
     }
 
     void OnActiveModeChanged(EditorModeManager& modes, StringView from) noexcept override {
@@ -159,6 +160,8 @@ struct CountingListener final : public EditorModeListener {
     int32 changes = 0;
     int32 failures = 0;
     bool leftActive = false;
+    // 마지막으로 떠난 것이 Selection이다.
+    bool leftSelection = false;
     bool removeSelf = false;
     ErrorCode nestedError = ErrorCode::None;
     ErrorCode failure = ErrorCode::None;
@@ -240,7 +243,9 @@ TEST(EditorModes_SwitchOrderAndReuse) {
     CHECK(!modes.At(0).active);
     CHECK(a.Is("E"));
     CHECK(listener.changes == 1);
-    CHECK(listener.leaving == 0);
+    // Selection을 떠날 때도 알린다.
+    CHECK(listener.leaving == 1);
+    CHECK(listener.leftSelection);
     CHECK(listener.previous.View() == SelectionModeId);
     // 알림 안에서는 모드를 바꾸지 못한다.
     CHECK(listener.nestedError == ErrorCode::Busy);
@@ -253,9 +258,10 @@ TEST(EditorModes_SwitchOrderAndReuse) {
     REQUIRE(modes.Activate("B"));
     CHECK(a.Is("EX"));
     CHECK(b.Is("E"));
-    CHECK(listener.leaving == 1);
+    CHECK(listener.leaving == 2);
     // 끝내기 전 알림은 아직 켜진 모드로 온다.
     CHECK(listener.leftActive);
+    CHECK(!listener.leftSelection);
     CHECK(listener.previous.View() == "A");
 
     // 다시 켜면 같은 객체를 쓴다.

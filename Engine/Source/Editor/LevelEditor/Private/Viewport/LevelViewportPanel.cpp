@@ -531,7 +531,7 @@ bool LevelViewportPanel::IsDraggingGizmo() const noexcept {
     return gizmo_ && gizmo_->IsDragging();
 }
 
-void LevelViewportPanel::OnActiveModeLeaving(EditorModeManager&, EditorMode& mode) noexcept {
+void LevelViewportPanel::OnActiveModeLeaving(EditorModeManager&, EditorMode* mode) noexcept {
     modeTimer_.Reset();
     interaction_->EndMode(mode);
 }

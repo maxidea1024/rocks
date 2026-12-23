@@ -18,6 +18,7 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
@@ -264,6 +265,78 @@ TEST(LevelModeCommands_ListChangeKeepsUserKeys) {
     CHECK(scene.modeCommands.Commands()->IsChecked(SelectionModeCommand));
     CHECK(scene.modeCommands.Process(ShiftDigit(input::Key::Digit2), false));
     CHECK(scene.modes.ActiveId() == "B");
+}
+
+// 사용자가 고른 키가 잠깐 기본과 같아져도 지우지 않는다. 기본은 목록의 자리에서 나온다.
+TEST(LevelModeCommands_UserKeyEqualToMovedDefault) {
+    SystemAllocator allocator;
+    CommandScene scene(allocator);
+    REQUIRE(scene.Start());
+    auto a = RegisterScriptedMode(scene.modes, scene.script, "A", 1);
+    auto b = RegisterScriptedMode(scene.modes, scene.script, "B", 2);
+    REQUIRE(a && b);
+    REQUIRE(scene.StartCommands());
+    const ui::KeyChord user = ShiftDigit(input::Key::Digit2);
+    const ui::CommandInfo* info = scene.Info(TestCommand(2));
+    REQUIRE(info != nullptr);
+    CHECK(info->defaults.primary == ShiftDigit(input::Key::Digit3));
+    REQUIRE(scene.commands.Bindings().SetChord(*info, 0, user));
+
+    a.Value().Reset();
+    info = scene.Info(TestCommand(2));
+    REQUIRE(info != nullptr);
+    CHECK(info->defaults.primary == user);
+    CHECK(!scene.commands.Bindings().DiffersFromDefault(*info));
+
+    a = RegisterScriptedMode(scene.modes, scene.script, "A", 1);
+    REQUIRE(a);
+    // 같은 순서면 나중에 등록한 것이 뒤에 온다. 앞에 모드가 하나 더 있어야 기본이 옮겨 간다.
+    b.Value().Reset();
+    b = RegisterScriptedMode(scene.modes, scene.script, "B", 2);
+    REQUIRE(b);
+    info = scene.Info(TestCommand(2));
+    REQUIRE(info != nullptr);
+    CHECK(info->defaults.primary == ShiftDigit(input::Key::Digit3));
+    CHECK(scene.commands.Bindings().Chords(*info).primary == user);
+}
+
+// 주 창에서는 초점이 어디에 있든 듣는다. 모드 목록이 바뀐 뒤에도 한 번만 실행한다.
+TEST(LevelModeCommands_MainWindowKeys) {
+    SystemAllocator allocator;
+    CommandScene scene(allocator);
+    REQUIRE(scene.Start());
+    auto a = RegisterScriptedMode(scene.modes, scene.script, "A", 1);
+    REQUIRE(a);
+    REQUIRE(scene.StartCommands());
+    auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(root);
+    scene.app.SetRoot(root.Value());
+    scene.extensions.AttachWindowCommands(scene.app);
+    const auto press = [&scene](input::Key key) noexcept {
+        (void)scene.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift));
+        (void)scene.app.RouteKey(0, input::InputEvent::KeyDown(key));
+        (void)scene.app.RouteKey(0, input::InputEvent::KeyUp(key));
+        (void)scene.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift));
+    };
+    press(input::Key::Digit2);
+    CHECK(scene.modes.ActiveId() == "A");
+    CHECK(scene.script.Take("E"));
+
+    ModeScript second(allocator);
+    auto b = RegisterScriptedMode(scene.modes, second, "B", 2);
+    REQUIRE(b);
+    press(input::Key::Digit3);
+    CHECK(scene.modes.ActiveId() == "B");
+    CHECK(scene.script.Take("X"));
+    CHECK(second.Take("E"));
+    press(input::Key::Digit1);
+    CHECK(scene.modes.ActiveId() == SelectionModeId);
+
+    scene.modeCommands.Stop();
+    press(input::Key::Digit2);
+    CHECK(scene.modes.ActiveId() == SelectionModeId);
+    scene.extensions.Detach();
+    scene.app.SetRoot({});
 }
 
 // 콤보는 켜진 모드의 이름을 글자로 보이고, 메뉴 행은 모드마다 하나다.

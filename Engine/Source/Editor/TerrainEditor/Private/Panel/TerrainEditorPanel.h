@@ -106,7 +106,7 @@ public:
 private:
     void OnUpdateRequested(editor::EditorModeManager& modes) noexcept override;
     void OnActiveModeLeaving(editor::EditorModeManager& modes,
-                             editor::EditorMode& mode) noexcept override;
+                             editor::EditorMode* mode) noexcept override;
 
     Result<void> BuildParts(const Args& args) noexcept;
     Result<void> BuildInspector(const Args& args) noexcept;
@@ -142,6 +142,8 @@ private:
     // 콤보의 항목이다.
     Array<TerrainEditChoice> choices_{TerrainAllocator()};
     SharedPtr<ui::UiTimer> frameTimer_;
+    // frameTimer_를 건 창이다. 같은지 볼 때만 쓴다(탭이 다른 창으로 옮겨질 수 있다).
+    const ui::Application* frameTimerApp_ = nullptr;
     bool isPending_ = false;
 };
 

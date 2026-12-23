@@ -256,10 +256,10 @@ Result<void> BindingManager::Register(const CommandSet& set) noexcept {
         return pushed;
     }
 
-    // 먼저 읽힌 항목 가운데 이 셋의 기본과 같은 것은 지운다(DiffersFromDefault = 항목 유무).
+    // 먼저 읽힌 항목 가운데 이 셋의 기본과 같은 것은 지운다.
     for (usize i = entries_.Size(); i > 0; --i) {
-        const CommandInfo* known = set.Find(entries_[i - 1].id);
-        if (known && SameChords(entries_[i - 1].chords, known->defaults) &&
+        if (set.Find(entries_[i - 1].id) != nullptr &&
+            IsRedundant(entries_[i - 1].id, entries_[i - 1].chords) &&
             !entries_.TryRemoveAt(i - 1)) {
             Log::Warning(LogCommands, "A key binding equal to its default could not be removed");
         }
@@ -307,7 +307,8 @@ Result<void> BindingManager::Store(const CommandInfo& command, CommandChords cho
     }
 
     if (SameChords(chords, command.defaults)) {
-        // 기본과 같아지면 덮어쓰기를 지운다(기본과 다름 판정이 항목 유무와 같아진다).
+        // 기본과 같아지면 덮어쓰기를 지운다. 항목이 없으면 지금 값이 곧 기본이라 여기에 오지
+        // 않는다.
         auto removed = entries_.TryRemoveAt(index);
         if (!removed) {
             return removed;
@@ -494,6 +495,16 @@ const CommandInfo* BindingManager::FindRegistered(Guid id) const noexcept {
     return nullptr;
 }
 
+bool BindingManager::IsRedundant(Guid id, const CommandChords& chords) const noexcept {
+    for (const CommandSet* set : sets_) {
+        if (const CommandInfo* info = set->Find(id)) {
+            return !set->DefaultsMove() && SameChords(chords, info->defaults);
+        }
+    }
+
+    return false;
+}
+
 Result<void> BindingManager::Serialize(String& out) const noexcept {
     StringBuilder<> text(entries_.GetAllocator());
     JsonWriter writer(text, {});
@@ -648,10 +659,9 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
         }
     }
 
-    // 기본과 같은 항목은 남기지 않는다(DiffersFromDefault = 항목 유무). 같은 GUID 검사 뒤에 거른다.
+    // 기본과 같은 항목은 남기지 않는다. 같은 GUID 검사 뒤에 거른다.
     for (usize i = loaded.Size(); i > 0; --i) {
-        const CommandInfo* known = FindRegistered(loaded[i - 1].id);
-        if (known && SameChords(loaded[i - 1].chords, known->defaults)) {
+        if (IsRedundant(loaded[i - 1].id, loaded[i - 1].chords)) {
             auto removed = loaded.TryRemoveAt(i - 1);
             if (!removed) {
                 return removed;

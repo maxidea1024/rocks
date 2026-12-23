@@ -292,7 +292,7 @@ void TerrainEditorPanel::OnUpdateRequested(editor::EditorModeManager& modes) noe
 }
 
 void TerrainEditorPanel::OnActiveModeLeaving(editor::EditorModeManager& modes,
-                                             editor::EditorMode& mode) noexcept {
+                                             editor::EditorMode* mode) noexcept {
     (void)modes;
     (void)mode;
     Release();
@@ -304,7 +304,7 @@ void TerrainEditorPanel::Schedule() noexcept {
     ui::Application* app = ui::Application::Find(*this);
     const SharedPtr<ui::Element> self =
         Parent() != nullptr ? Parent()->FindChild(this) : SharedPtr<ui::Element>{};
-    if (frameTimer_ || app == nullptr || !self) {
+    if ((frameTimer_ && frameTimerApp_ == app) || app == nullptr || !self) {
         // 화면에 붙지 않았으면 붙은 뒤의 배치나 FlushPending이 맞춘다.
         return;
     }
@@ -318,6 +318,7 @@ void TerrainEditorPanel::Schedule() noexcept {
     }
 
     frameTimer_ = Move(timer.Value());
+    frameTimerApp_ = app;
 }
 
 void TerrainEditorPanel::FlushPending() noexcept {

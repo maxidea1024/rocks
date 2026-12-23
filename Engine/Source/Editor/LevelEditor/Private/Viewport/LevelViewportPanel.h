@@ -224,7 +224,7 @@ private:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnFrameRequested(EditorLevelSession& session,
                           Span<const ObjectHandle> objects) noexcept override;
-    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode& mode) noexcept override;
+    void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept override;
     void OnActiveModeChanged(EditorModeManager& modes, StringView previous) noexcept override;
     void OnUpdateRequested(EditorModeManager& modes) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;

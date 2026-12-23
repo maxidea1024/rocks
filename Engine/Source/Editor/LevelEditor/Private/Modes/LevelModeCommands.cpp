@@ -119,6 +119,8 @@ Result<void> LevelModeCommands::BuildCommands() noexcept {
     }
 
     Table& table = *made.Value();
+    // 기본 단축키가 목록의 자리에서 나오므로 모드가 늘고 줄면 바뀐다.
+    table.set.SetDefaultsMove(true);
     Result<void> built = table.set.SetParent(generic);
     const EditorModeManager& modes = *args_.modes;
     for (usize index = 0; built && index < modes.Count(); ++index) {

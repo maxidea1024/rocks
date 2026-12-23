@@ -16,6 +16,7 @@ class Text;
 
 namespace rocks::ui {
 
+class Application;
 class CommandList;
 class TextLabel;
 class UiTimer;
@@ -95,6 +96,8 @@ private:
     LevelEditCommands edits_;
     SharedPtr<ui::CommandList> editCommands_;
     SharedPtr<ui::UiTimer> frameTimer_;
+    // frameTimer_를 건 창이다. 같은지 볼 때만 쓴다(탭이 다른 창으로 옮겨질 수 있다).
+    const ui::Application* frameTimerApp_ = nullptr;
     bool isPending_ = false;
     bool isListening_ = false;
 };

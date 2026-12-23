@@ -265,12 +265,14 @@ Result<void> EditorModeManager::Switch(Entry* next) noexcept {
     }
 
     const Entry* previous = active_;
-    if (active_ != nullptr) {
-        EditorMode& leaving = *active_->mode;
-        Notify([this, &leaving](EditorModeListener& listener) noexcept {
-            listener.OnActiveModeLeaving(*this, leaving);
-        });
-        leaving.Exit();
+    // Selection에서도 알린다. 선택을 끄던 gizmo의 Transaction이 열린 채 다음 모드가 시작하지
+    // 않는다.
+    EditorMode* leaving = Active();
+    Notify([this, leaving](EditorModeListener& listener) noexcept {
+        listener.OnActiveModeLeaving(*this, leaving);
+    });
+    if (leaving != nullptr) {
+        leaving->Exit();
         active_ = nullptr;
     }
 

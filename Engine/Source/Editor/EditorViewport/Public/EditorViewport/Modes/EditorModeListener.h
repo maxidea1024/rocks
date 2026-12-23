@@ -27,8 +27,9 @@ public:
         (void)modes;
     }
 
-    // 활성 모드를 곧 끝낸다(Exit 전). 이 모드가 받은 누름과 hover를 여기서 끝낸다.
-    virtual void OnActiveModeLeaving(EditorModeManager& modes, EditorMode& mode) noexcept {
+    // 활성 모드를 곧 끝낸다(Exit 전). 이 모드가 받은 누름과 hover, 하던 gizmo 끌기를 여기서
+    // 끝낸다. Selection을 떠날 때 mode는 null이다. 다음 모드의 Enter는 이 알림 뒤에 부른다.
+    virtual void OnActiveModeLeaving(EditorModeManager& modes, EditorMode* mode) noexcept {
         (void)modes;
         (void)mode;
     }

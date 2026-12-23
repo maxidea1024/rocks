@@ -162,7 +162,7 @@ struct RouterScene final : private EditorModeListener {
     }
 
     // 패널처럼 모드가 끝나기 전에 입력을 끝낸다.
-    void OnActiveModeLeaving(EditorModeManager&, EditorMode& mode) noexcept override {
+    void OnActiveModeLeaving(EditorModeManager&, EditorMode* mode) noexcept override {
         interaction->EndMode(mode);
     }
 
@@ -405,6 +405,23 @@ TEST(LevelViewportMode_SwitchDuringPress) {
     input.OnDrag(router.DraggedHandle());
     input.OnRelease(router.DraggedHandle());
     CHECK(router.a.Take(""));
+    CHECK(router.UndoCount() == undoStart + 1);
+
+    // Selection에서 끄다가 바꿔도 같다. 기록은 새 모드가 시작하기 전에 닫힌다. Actor를 되돌려
+    // gizmo를 손잡이 자리에 다시 둔다.
+    REQUIRE(router.scene.levels->Document()->History().Undo());
+    REQUIRE(router.UndoCount() == undoStart);
+    REQUIRE(router.modes.Activate(SelectionModeId));
+    router.a.events.Clear();
+    REQUIRE(input.OnPress(router.Handle()));
+    REQUIRE(router.gizmo->IsDragging());
+    input.OnDrag(router.DraggedHandle());
+    REQUIRE(router.modes.Activate("A"));
+    CHECK(!router.gizmo->IsDragging());
+    CHECK(router.UndoCount() == undoStart + 1);
+    input.OnDrag(router.Handle());
+    input.OnRelease(router.Handle());
+    CHECK(router.a.Take("E"));
     CHECK(router.UndoCount() == undoStart + 1);
 
     // 모드 함수 안에서 바꾸면 그 함수가 끝난 뒤에 바뀐다. 막 받은 누름은 앞 모드가 마무리한다.

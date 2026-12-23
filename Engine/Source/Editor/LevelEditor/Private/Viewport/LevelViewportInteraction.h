@@ -58,9 +58,9 @@ public:
     void SetYieldQuery(YieldQuery&& query) noexcept;
     void SetOnModeInput(ModeInputHandler&& handler) noexcept;
 
-    // 활성 모드 mode가 곧 끝난다: 모드가 쥔 누름·키·hover와 gizmo 끌기를 끝낸다. 그 단추와 키를
-    // 실제로 뗄 때까지 끌기와 뗌을 버린다.
-    void EndMode(EditorMode& mode) noexcept;
+    // 활성 모드 mode(Selection이면 null)가 곧 끝난다: 모드가 쥔 누름·키·hover와 gizmo 끌기를
+    // 끝낸다. 그 단추와 키를 실제로 뗄 때까지 끌기와 뗌을 버린다.
+    void EndMode(EditorMode* mode) noexcept;
     // 마지막 포인터 자리를 새 모드와 gizmo에 다시 준다(마우스를 움직이지 않고 모드를 바꿈).
     void RefreshHover() noexcept;
 
