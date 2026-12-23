@@ -81,6 +81,11 @@ constexpr float SunDiskScale = 0.22f;
 constexpr float SunShadowDistance = 60000.0f;
 constexpr rocks::int32 SunShadowCascades = 4;
 constexpr float SunShaftScale = 0.12f;
+// 렌즈 플레어의 세기, 상의 크기(화면 폭 %), 상을 만드는 가장 낮은 밝기(노출 뒤 r + g + b)다. 해
+// 원반이 아주 밝아 세기가 1이면 상이 하얗게 포화되어 불투명한 공처럼 보인다.
+constexpr float LensFlareIntensity = 0.07f;
+constexpr float LensFlareBokehSize = 8.0f;
+constexpr float LensFlareThreshold = 8.0f;
 
 // 화면에 보이는 회전 속도(도/초)다. 한 프레임에 무늬 간격의 절반 가까이 돌면 멈추거나 거꾸로 도는
 // 것처럼 보이고 프레임 시간이 흔들릴 때마다 튄다. 그래서 30 fps에서도 간격의 1/3을 넘지 않게 둔다:
@@ -1069,6 +1074,13 @@ rocks::Result<void> SpawnLighting(rocks::World& world) noexcept {
     settings.ambientOcclusionIntensity = 0.7f;
     settings.overrideAmbientOcclusionRadius = true;
     settings.ambientOcclusionRadius = 300.0f;
+    // 해가 화면에 들어올 때만 렌즈 플레어가 생기게 한다. 문턱은 햇빛 받은 구름보다 높다.
+    settings.overrideLensFlareIntensity = true;
+    settings.lensFlareIntensity = LensFlareIntensity;
+    settings.overrideLensFlareBokehSize = true;
+    settings.lensFlareBokehSize = LensFlareBokehSize;
+    settings.overrideLensFlareThreshold = true;
+    settings.lensFlareThreshold = LensFlareThreshold;
     return world.With<rocks::PostProcessComponent>(
         post.Value(), [&settings](rocks::PostProcessComponent& component) noexcept {
             component.SetUnbound(true);

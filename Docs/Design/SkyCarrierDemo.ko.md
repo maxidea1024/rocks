@@ -109,6 +109,8 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 화질: 데모는 `render.screen_percentage=100`으로 그린다(`Main.cpp`가 넣는다, 직접 주면 그 값). 자동 배율은 GTX 1060 3GB에서 72.9%를 골라 화면이 흐렸고, 빠르게 도는 날개는 확대와 TAA를 함께 거치며 뭉개졌다. `--fullscreen`은 전체 화면으로 시작하고 `--window-size <너비>x<높이>`는 창 안쪽 크기를 정한다. 보여 줄 영상은 화면을 찍지 않고 `--capture-video <경로>`로 뽑는다: 고정 시간 간격으로 그린 프레임을 그대로 쓰므로 느린 GPU에서도 끊기지 않는다. 압축하지 않은 파일이라 1초가 약 0.5 GB이므로 장면이 바뀌는 자리마다 나눠 찍고 인코딩한 뒤 이어 붙인다. 배율 200%로 그려 1080p60으로 담는다.
 
+렌즈 플레어: 화면에 해가 들어올 때만 생긴다(`PostProcessSettings::lensFlareIntensity` 0.07, `lensFlareBokehSize` 8 %, `lensFlareThreshold` 8). 해 원반이 아주 밝아 세기 1에서는 상이 하얗게 포화되므로 낮춘다. 문턱을 햇빛 받은 구름보다 높게 두어 구름은 상을 만들지 않는다.
+
 ## 소리
 
 소리는 SoundGraph로 합성한다. 그래프를 C++(`SoundGraphBuilder`)로 조립하므로 음원 파일도 사운드 에셋도 없다. 코드는 그래프를 만드는 `SkyCarrierSoundGraphs`와 재생을 맡는 액터 `SkyCarrierSound`로 나눈다.
@@ -165,7 +167,6 @@ Release 빌드는 CPU 쪽 시간만 줄인다. GPU 시간은 셰이더가 같으
 
 | 할 일 | 기다리는 것 |
 | --- | --- |
-| 렌즈 플레어(`PostProcessSettings::lensFlareIntensity`) | 렌더러 PP4b. 구현돼 있으나 `feature/engine-runtime`에 아직 없다. 들어오면 병합하고 세기를 화면으로 정한다 |
 | 구름이 갑판에서 쓸려 내리는 증기, 팬 아래의 구름 소용돌이, 노즐 불티와 연기 | Plume 렌더러(PU6) |
 
 ## 검증
