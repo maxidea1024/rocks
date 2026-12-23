@@ -14,7 +14,7 @@ namespace rocks {
 // 위치 공급(카메라)은 렌더(RS6)와 함께다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Post Process", Category = "Rendering")
 class ROCKS_WORLD_API PostProcessComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

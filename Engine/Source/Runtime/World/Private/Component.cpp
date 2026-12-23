@@ -74,6 +74,22 @@ Result<void> Component::BeforeEdit(const EditChange&) noexcept {
 
     return Result<void>::Success();
 }
+
+Result<void> Component::SetLabel(StringView label) noexcept {
+    if (label.ByteCount() > MaxLabelBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (state_ == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (label_.View() == label) {
+        return Result<void>::Success();
+    }
+
+    return label_.TryAssign(label);
+}
 #endif
 
 #if ROCKS_WITH_EDITOR_DATA

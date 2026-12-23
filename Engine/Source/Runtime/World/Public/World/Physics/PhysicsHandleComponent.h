@@ -39,7 +39,7 @@ struct ConstraintLimits;
 //   ... 매 프레임 SetTargetLocation(손 위치) ... value.ReleaseComponent();
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Physics Handle", Category = "Physics")
 class ROCKS_WORLD_API PhysicsHandleComponent : public Component {
     ROCKS_GENERATED_BODY()
 

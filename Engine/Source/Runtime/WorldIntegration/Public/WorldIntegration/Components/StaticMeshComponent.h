@@ -37,7 +37,7 @@ struct ComponentAssetReady;
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Static Mesh", Category = "Rendering")
 class ROCKS_WORLDINTEGRATION_API StaticMeshComponent : public MeshComponent {
     ROCKS_GENERATED_BODY()
 

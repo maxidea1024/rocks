@@ -25,7 +25,8 @@ inline constexpr float InspectorLockContentPaddingY = 2.0f;
 inline constexpr float InspectorNameAreaPadding = 4.0f;
 
 // Inspector 보기의 이름 줄이다(Docs/Design/RocksStrata 29장 ST6d3a — UE SDetailNameArea): 왼쪽에
-// 클래스 아이콘과 선택 이름, 오른쪽 끝에 잠금 단추(아이콘 Lock·Unlock, 툴팁). 단추 누름은
+// 클래스 아이콘과 선택 이름, 그다음 쓰는 쪽이 준 내용(컴포넌트 더하기 단추 — UE CustomContentSlot),
+// 오른쪽 끝에 잠금 단추(아이콘 Lock·Unlock, 툴팁). 단추 누름은
 // SetOnLockClicked로 알리고 상태는 보기가 SetLocked로 준다(이 요소는 상태를 바꾸지 않는다). 소유
 // 스레드 전용이다.
 class InspectorNameArea final : public ui::Element {
@@ -47,6 +48,9 @@ public:
     // 잠금 아이콘을 맞춘다(실패는 Warning).
     void SetLocked(bool locked) noexcept;
     void SetOnLockClicked(Delegate<void()>&& callback) noexcept;
+    // 이름과 잠금 단추 사이에 content를 둔다(Docs/Design/RocksStrata 47.6.1절 7). 한 번만 부른다
+    // (AlreadyExists). 오류: Initialize 전 NotReady, 할당 실패.
+    Result<void> SetCustomContent(const SharedPtr<ui::Element>& content) noexcept;
 
     // 시험 접근자다.
     ui::TextLabel* NameLabel() const noexcept;
@@ -63,6 +67,8 @@ private:
     SharedPtr<ui::Frame> classIcon_;
     ClassIconCache icons_;
     SharedPtr<ui::TextLabel> name_;
+    // 쓰는 쪽 내용의 자리다(비어 있으면 크기가 없다).
+    SharedPtr<ui::HorizontalStack> custom_;
     SharedPtr<ui::Button> lock_;
     SharedPtr<ui::Frame> lockIcon_;
     Delegate<void()> lockClicked_;

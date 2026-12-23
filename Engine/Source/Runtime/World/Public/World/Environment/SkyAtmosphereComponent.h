@@ -13,7 +13,7 @@ namespace rocks {
 // 추가된 대기를 쓴다), 값·위치가 바뀌면 다시 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Sky Atmosphere", Category = "Rendering")
 class ROCKS_WORLD_API SkyAtmosphereComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

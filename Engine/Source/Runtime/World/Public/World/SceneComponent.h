@@ -136,7 +136,7 @@ TransformComponentBounds(const ComponentBounds& local, const Mat4d& localToWorld
 //   InvalidArgument다. 상대 Transform 설정·월드 행렬 계산은 부모가 없으므로 된다.
 // - 선언 subobject(Actor 주석)의 부착 부모는 attachParent에 쓰인다(SubobjectAttach — Docs/Design/
 //   Prefab 10.2절). SpawnActor가 그 값으로 계층을 만든다.
-ROCKS_CLASS(SubobjectAttach = "attachParent")
+ROCKS_CLASS(SubobjectAttach = "attachParent", DisplayName = "Scene", Category = "Utility")
 class ROCKS_WORLD_API SceneComponent : public Component {
     ROCKS_GENERATED_BODY()
 

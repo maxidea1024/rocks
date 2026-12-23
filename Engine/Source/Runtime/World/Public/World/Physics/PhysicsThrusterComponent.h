@@ -20,7 +20,7 @@ namespace rocks {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Physics Thruster", Category = "Physics")
 class ROCKS_WORLD_API PhysicsThrusterComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

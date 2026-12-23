@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
 #include <Object/NativeClass.h>
@@ -47,13 +48,19 @@ namespace rocks {
 //   거짓)는 World에 편입되기 전까지 World API를 쓰지 못한다(Destroy는 InvalidArgument).
 //
 // 스레드: World의 게임 스레드에서만 접근한다.
-ROCKS_CLASS(WorldOnly, ScriptType)
+ROCKS_CLASS(WorldOnly, ScriptType, HiddenInPicker)
 class ROCKS_WORLD_API Component : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
     // allocator는 태그 목록용이다(파생은 받은 allocator를 넘긴다 — 31.3절).
-    explicit Component(Allocator& allocator) noexcept : componentTags_(allocator) {
+    explicit Component(Allocator& allocator) noexcept
+        : componentTags_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          label_(allocator)
+#endif
+    {
     }
 
     virtual ~Component() noexcept = default;
@@ -139,6 +146,27 @@ public:
     // 태그 목록을 통째로 바꾼다(중복은 그대로 둔다). 원소마다 AddTag와 같은 검사를 하고, 하나라도
     // 거부하면 값 그대로다. 오류는 AddTag와 같다.
     Result<void> SetTags(Span<const Name> tags) noexcept;
+
+    // 표시 이름(label)의 byte 상한이다(Actor::MaxLabelBytes와 같다).
+    static constexpr usize MaxLabelBytes = 256;
+    // 표시 이름 필드의 경로 이름이다(편집기 경로 쓰기·상한 검사가 이 이름으로 필드를 찾는다).
+    static constexpr StringView LabelFieldName = "componentLabel";
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기 표시 이름이다(Docs/Design/RocksStrata 47장 STD294 — UE Instance Component의 객체
+    // 이름 자리). 정체성이 아니고 유일하지 않아도 된다. 비면 편집기가 타입 이름을 보인다. 쿠킹
+    // 본문·에디터 데이터 없는 빌드에는 없다.
+    StringView Label() const noexcept {
+        return label_.View();
+    }
+
+    // label을 바꾼다(편집·경로 쓰기는 필드를 바로 쓴다). 오류: MaxLabelBytes를 넘으면
+    // InvalidArgument, 파괴 대기 Destroyed, 할당 실패 OutOfMemory(값은 그대로).
+    //
+    // 사용 예:
+    //   (void)lamp.SetLabel("Ceiling Lamp");
+    Result<void> SetLabel(StringView label) noexcept;
+#endif
 
     virtual Result<void> OnAwake() noexcept {
         return Result<void>::Success();
@@ -409,6 +437,16 @@ private:
                    Help = "Tags for grouping and finding components.")
     Array<Name> componentTags_;
     ROCKS_SETTER(AssignComponentTags, componentTags_)
+#if ROCKS_WITH_EDITOR_DATA
+    // 표시 이름이다(EditorOnly 필드 — 쿠킹 본문에 없다). Actor::label_과 같은 규칙이다: 부수 효과가
+    // 없어 편집 경로가 바로 쓰고, 상한은 편집기 World 문서 규칙(WorldDocument::CheckEdit)이 건다.
+    // 도구 이름은 componentTags처럼 앞말을 붙인다 — 파생 컴포넌트가 `label` 필드를 가질 수 있다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "componentLabel", DisplayName = "Label",
+                   Category = "Component",
+                   Help = "Display name of the component in the editor. It does not have to be "
+                          "unique.")
+    String label_;
+#endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;

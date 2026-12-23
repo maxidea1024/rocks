@@ -11,7 +11,7 @@
 namespace rocks {
 
 // 캡슐 모양이다(UE UCapsuleComponent). 축은 지역 Z이고 반 높이는 반구를 포함한다(늘 반지름 이상).
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Capsule Collision", Category = "Collision")
 class ROCKS_WORLD_API CapsuleComponent : public ShapeComponent {
     ROCKS_GENERATED_BODY()
 

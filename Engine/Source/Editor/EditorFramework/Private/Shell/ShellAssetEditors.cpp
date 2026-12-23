@@ -70,14 +70,17 @@ CreateAssetEditorWindow(Allocator& allocator, const platform::WindowDesc& desc) 
 
 } // namespace
 
-ShellAssetEditors::ShellAssetEditors(
-    Allocator& allocator, ShellAssetEditing& editing, ShellExtensions& extensions,
-    MenuRegistry& menus, const PanelLabelFactory& makeLabel, const ui::CommandSet& generic,
-    const ui::CommandSet& assetEditor, const ui::BindingManager& bindings,
-    SharedPtr<ui::TextShaper> shaper, ShellAssetBrowsing* browsing, bool hidden) noexcept
+ShellAssetEditors::ShellAssetEditors(Allocator& allocator, ShellAssetEditing& editing,
+                                     ShellExtensions& extensions, MenuRegistry& menus,
+                                     const PanelLabelFactory& makeLabel,
+                                     const ui::CommandSet& generic,
+                                     const ui::CommandSet& assetEditor,
+                                     const ui::BindingManager& bindings,
+                                     SharedPtr<ui::TextShaper> shaper, ShellAssetBrowsing* browsing,
+                                     bool hidden, const AssetEditorPreviewArgs& preview) noexcept
     : allocator_(allocator), editing_(editing), extensions_(extensions), menus_(menus),
       makeLabel_(makeLabel), generic_(generic), assetEditor_(assetEditor), bindings_(bindings),
-      shaper_(Move(shaper)), browsing_(browsing), layoutDirectory_(allocator),
+      shaper_(Move(shaper)), browsing_(browsing), preview_(preview), layoutDirectory_(allocator),
       editorMenus_(allocator), entries_(allocator), retired_(allocator), hidden_(hidden) {
 }
 
@@ -472,7 +475,8 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
                                                        .bindings = &bindings_,
                                                        .mainMenu = entry.mainMenu.View(),
                                                        .toolBar = entry.toolBar.View(),
-                                                       .window = &entry});
+                                                       .window = &entry,
+                                                       .preview = preview_});
     if (!made) {
         return Result<void>::Failure(made.Error());
     }

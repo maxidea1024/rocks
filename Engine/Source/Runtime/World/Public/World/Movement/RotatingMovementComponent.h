@@ -12,7 +12,7 @@ namespace rocks {
 // 갱신 대상을 일정 속도로 돌린다(UE URotatingMovementComponent — 26.4절). velocity는 바꾸지 않는다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Rotating Movement", Category = "Movement")
 class ROCKS_WORLD_API RotatingMovementComponent : public MovementComponent {
     ROCKS_GENERATED_BODY()
 

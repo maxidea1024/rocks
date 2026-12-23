@@ -32,7 +32,7 @@ enum class ProjectileHitHandling : uint8 {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Projectile Movement", Category = "Movement")
 class ROCKS_WORLD_API ProjectileMovementComponent : public MovementComponent {
     ROCKS_GENERATED_BODY()
 

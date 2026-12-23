@@ -23,7 +23,7 @@ namespace rocks {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Camera Shake Source", Category = "Camera")
 class ROCKS_GAMEPLAY_API CameraShakeSourceComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

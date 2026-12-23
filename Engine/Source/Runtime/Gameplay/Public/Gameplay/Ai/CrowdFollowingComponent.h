@@ -43,7 +43,7 @@ class NavCrowd;
 //
 // 스레드: World의 게임 스레드 전용이다. crowd hook(Crowd로 시작하는 함수와 Apply·On…)은 엔진
 // 단계 CrowdUpdate에서 crowd가 부른다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Crowd Following", HiddenInPicker)
 class ROCKS_GAMEPLAY_API CrowdFollowingComponent : public PathFollowingComponent,
                                                    public INavCrowdAgent {
     ROCKS_GENERATED_BODY()

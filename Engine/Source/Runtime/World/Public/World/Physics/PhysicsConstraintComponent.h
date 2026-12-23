@@ -57,7 +57,7 @@ enum class ConstraintFrame : uint8 {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Physics Constraint", Category = "Physics")
 class ROCKS_WORLD_API PhysicsConstraintComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

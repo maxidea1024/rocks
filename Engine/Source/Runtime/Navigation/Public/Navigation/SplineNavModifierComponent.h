@@ -34,7 +34,7 @@ namespace rocks {
 // RefreshNavigationModifiers를 부른다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Spline Nav Modifier", Category = "Navigation")
 class ROCKS_NAVIGATION_API SplineNavModifierComponent : public NavModifierComponent {
     ROCKS_GENERATED_BODY()
 

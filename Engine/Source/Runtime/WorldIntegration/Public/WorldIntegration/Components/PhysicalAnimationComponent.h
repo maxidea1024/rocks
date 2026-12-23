@@ -50,7 +50,7 @@ struct PhysicsAssetShared;
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Physical Animation", Category = "Physics")
 class ROCKS_WORLDINTEGRATION_API PhysicalAnimationComponent : public Component {
     ROCKS_GENERATED_BODY()
 

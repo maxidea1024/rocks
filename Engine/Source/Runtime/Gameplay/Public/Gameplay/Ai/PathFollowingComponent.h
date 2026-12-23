@@ -50,7 +50,7 @@ using PathFollowingPostProcessMove = Delegate<void(PathFollowingComponent&, Vec3
 //       [](AiRequestId id, const PathFollowingResult& result) noexcept { ... });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Path Following", HiddenInPicker)
 class ROCKS_GAMEPLAY_API PathFollowingComponent : public PathFollowingAgentComponent {
     ROCKS_GENERATED_BODY()
 

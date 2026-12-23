@@ -41,6 +41,7 @@
   - 내용: 바닥 정적 메시, directional light, sky light, 하늘(UE 기본 프로필 "Default" — 값은 MX5 세부에서 UE `UAssetViewerSettings` 기본값으로 옮긴다)과 미리보기 컴포넌트 하나(`StaticMeshComponent` 또는 `SkeletalMeshComponent`)다.
   - 미리보기 컴포넌트는 문서의 편집 중 에셋 객체를 가리킨다(UE는 편집 중 메시를 그대로 쓴다). 저장 전 고친 값이 곧 보인다.
   - 그리기는 Strata `EditorViewport`(37장 STD189 — ST9b2: 재사용 viewport 요소·편집 카메라·조작·view 채우기)다. 미리보기 World는 World 원천 추상(`EditorViewportWorldSource`)으로 넘기고, 장면 렌더는 셸 서비스 `ShellSceneRendering`(STD191 — 연결 하나에 World 여럿)이 맡는다. viewport가 `AddView(world, provider)` 토큰으로 view를 붙이고 창을 닫으면 토큰을 놓는다(STD192). 종료 순서는 STD201(패널 → World 파괴)이다.
+  - 2026-12-22: 바탕은 Strata [48장](../RocksStrata/48-AssetPreview.ko.md)이 정했다. 장면은 `EditorPreviewScene`, viewport는 `EditorPreviewViewport`다. 저장 전 값을 보이는 길은 48.5절 AP3b의 편집본 쿠킹이다(MXR3의 답 — 아래 두 줄의 "에디터 쪽에서 다시 빌드"를 대신한다). 그때까지 정적 메시 창은 저장된 판을 보인다.
   - 편집 중 객체의 렌더 데이터: 에셋 쿠킹 데이터(`renderData`)는 쿠킹이 채우므로, 미리보기는 편집 중 객체를 에디터 쪽에서 다시 빌드해 쓴다(MXR3 — 4.3절). 빌드는 비동기이고, 끝나면 미리보기 컴포넌트가 렌더 상태를 다시 만든다(UE `FScopedSkeletalMeshPostEditChange`). 기다림은 완료 이벤트로만 한다(시간 대기 없음).
   - World는 창이 보이고 viewport가 Realtime일 때만 Tick한다(UE 미리보기와 같음). 창을 닫으면 World를 없앤다.
 - **MXD8 Details.** Asset Details 탭(스킨 메시)·Details 탭(정적 메시)은 문서 대표 객체를 Inspector로 보인다.

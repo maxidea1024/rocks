@@ -10,7 +10,7 @@ namespace rocks {
 // 크기는 컴포넌트 월드 scale이다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Box Reflection Capture", HiddenInPicker)
 class ROCKS_WORLD_API BoxReflectionCaptureComponent : public ReflectionCaptureComponent {
     ROCKS_GENERATED_BODY()
 

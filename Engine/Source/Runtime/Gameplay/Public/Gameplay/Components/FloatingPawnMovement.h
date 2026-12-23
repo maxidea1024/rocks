@@ -18,7 +18,7 @@ namespace rocks {
 //   // 입력 바인딩에서: AddMovementInput(forward, axis);
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Floating Pawn Movement", Category = "Movement")
 class ROCKS_GAMEPLAY_API FloatingPawnMovement : public PawnMovementComponent {
     ROCKS_GENERATED_BODY()
 

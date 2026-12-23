@@ -25,7 +25,7 @@ enum class SkyLightSourceType : uint8 {
 // 데이터만 있다: 렌더 장면 등록(RS1·RS3) 전에는 아무것도 비추지 않는다(24.1절).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Sky Light", Category = "Lights")
 class ROCKS_WORLD_API SkyLightComponent : public LightComponentBase {
     ROCKS_GENERATED_BODY()
 

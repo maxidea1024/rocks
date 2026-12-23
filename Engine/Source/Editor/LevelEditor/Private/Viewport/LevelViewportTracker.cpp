@@ -4,6 +4,7 @@
 #include "LevelViewportPanel.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Shell/LevelViewportKeys.h>
 
 namespace rocks::editor {
 
@@ -29,6 +30,18 @@ Result<void> LevelViewportTracker::Add(LevelViewportPanel& panel) noexcept {
     return panels_.TryPushBack(&panel);
 }
 
+void LevelViewportTracker::ReceiveKeys(LevelViewportKeys& keys) noexcept {
+    if (keys_ == &keys || panels_.IsEmpty()) {
+        return;
+    }
+
+    keys_ = &keys;
+    keys_->SetReceiver(LevelViewportKeys::Receiver::CreateLambda(
+        [this](const ui::KeyChord& chord, bool repeat) noexcept {
+            return ProcessForwardedKey(chord, repeat);
+        }));
+}
+
 void LevelViewportTracker::Remove(LevelViewportPanel& panel) noexcept {
     for (usize index = 0; index < panels_.Size(); ++index) {
         if (panels_[index] == &panel) {
@@ -40,6 +53,11 @@ void LevelViewportTracker::Remove(LevelViewportPanel& panel) noexcept {
 
     if (current_ == &panel) {
         current_ = nullptr;
+    }
+
+    if (panels_.IsEmpty() && keys_ != nullptr) {
+        keys_->SetReceiver({});
+        keys_ = nullptr;
     }
 }
 
@@ -67,12 +85,6 @@ Optional<EditorViewportCamera> LevelViewportTracker::CurrentCamera() const noexc
     }
 
     return Optional<EditorViewportCamera>(panel->Viewport().Navigation().Camera());
-}
-
-void LevelViewportTracker::FrameSelectionInAll() noexcept {
-    for (LevelViewportPanel* panel : panels_) {
-        panel->FrameSelection();
-    }
 }
 
 bool LevelViewportTracker::ProcessForwardedKey(const ui::KeyChord& chord,

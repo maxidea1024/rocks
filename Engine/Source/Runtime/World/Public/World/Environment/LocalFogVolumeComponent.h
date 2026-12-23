@@ -17,7 +17,7 @@ namespace rocks {
 // [0, 0.999])로 자른다(UE setter는 0 아래만 자른다 — 렌더러가 falloff를 1로 올리므로 화면은 같다).
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Local Fog Volume", Category = "Rendering")
 class ROCKS_WORLD_API LocalFogVolumeComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
