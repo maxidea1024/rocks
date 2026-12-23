@@ -24,6 +24,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 - 높이 대상 세기 배율 = 붓 반경·128 / 지형 Z scale("세기 1 = 반구" — `LE/Private/LandscapeEdModeTools.h:1121–1129`), weight 대상 = 255(:1152).
 - Sculpt 한 번 적용 세기 = ToolStrength·Pressure·배율·min(dt, 0.1)·3, clay 붓이 아니면 ≥ 1(`LandscapeEdModePaintTools.cpp:673–686`).
+- 칠하기의 식과 규칙은 [8.10절](08-PaintTools.ko.md)이 기준이다. 아래 두 줄은 UE의 근거다.
 - Paint 세기 = ToolStrength^PaintStrengthGamma(기본 2.2)·Pressure·배율(:102–104·380–382)이고 **dt를 곱하지 않는다**(:386–388 주석). target value를 쓰지 않으면 ≥ 1(:400).
 - Paint의 소스 값: `disablePaintingStartupSlowdown`(기본 참)이면 이번 적용의 현재 값이다. 끄면 획 시작 값을 정점 누적 영향 × 0.05만큼 현재 값 쪽으로 옮긴 값이다(:351–377).
 
@@ -48,11 +49,13 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 ### 8.4 Paint 도구 모드
 
+자리와 구조, 테이블에 없는 규칙은 [8.10절](08-PaintTools.ko.md)이다.
+
 | 도구 | 규칙 |
 | --- | --- |
-| Paint | 고른 칠 layer weight를 올린다. target value 모드면 값 = lerp(현재, 255·WeightTargetValue, 붓·세기/배율)(:423–425 — 지우기(Invert)는 target value를 끈다 :397). exclusive 칠(5.6절 `TerrainWeightBlendPaintMode` — 기본 ExclusiveRequiresNoCtrl)이면 다른 weight-blended layer를 깎아 합이 255가 되게 한다. 반전 칠·non-weight-blended layer 규칙, 칠 제한(`TerrainLayerPaintingRestriction`·component allow list — `=`·`-` 키로 목록 더하기·빼기 — :170–172)은 UE 그대로 |
+| Paint | 고른 칠 layer weight를 올린다. target value 모드면 값 = lerp(현재, 255·WeightTargetValue, 붓·세기/배율)(:423–425 — 지우기(Invert)는 target value를 끈다 :397). exclusive 칠(5.6절 `TerrainWeightBlendPaintMode` — 기본 ExclusiveRequiresNoCtrl)이면 같은 섞기 묶음의 다른 layer에 반대 방향으로 칠한다(합을 255로 맞추는 일은 병합이 한다). 반전 칠·섞기 방식이 None인 layer 규칙, 칠 제한(`TerrainLayerPaintingRestriction`·component allow list — `=`·`-` 키로 목록 더하기·빼기 — :170–172)은 UE 그대로 |
 | Smooth·Flatten·Noise | 8.3절 식을 weight 대상에(합성 읽기 없음 — 높이 대상만) |
-| Visibility·Mask | Sculpt와 같다 |
+| Mask | Sculpt와 같다. Visibility는 UE의 Paint 도구 막대에 없다(`SLandscapeEditor.cpp:272–279`) |
 
 ### 8.5 Manage 도구 모드
 

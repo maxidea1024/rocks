@@ -296,9 +296,9 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
 
 ### 5.6 칠 쓰기 규칙
 
-UE `FLandscapeEditDataInterface::SetAlphaData`의 칠 동작을 따른다(TN8에서 줄 번호와 함께 다시 대조한다 — 12.3절).
+UE `FLandscapeEditDataInterface::SetAlphaData`(`LandscapeEditInterface.cpp:2106–2376`)의 칠 동작을 따른다. 세부는 [8.10.2절](08-PaintTools.ko.md)이다.
 - 칠 layer가 component에 처음 쓰이면 배치를 늘린다. 늘릴 수 있는지는 도구 설정 칠 제한(UE `ELandscapeLayerPaintingRestriction` — `L/Classes/LandscapeProxy.h:227–239`: None·UseMaxLayers(`maxPaintedLayersPerComponent`)·ExistingOnly·UseComponentAllowList(component `layerAllowList`))이 정하고, 막히면 그 component에는 쓰지 않는다(8.4절).
-- weight blending 방식 layer를 칠할 때 배타 모드면 같은 방식의 다른 layer weight를 줄여 합 1을 지킨다. 배타 모드는 Ctrl 키 규칙(UE `ELandscapeWeightBlendPaintMode` — `LE/Public/LandscapeEditorObject.h:294–310`, 기본 `ExclusiveRequiresNoCtrl` — `:774`)으로 켠다.
+- 배타 모드로 칠하면 같은 섞기 묶음의 다른 layer에 같은 붓을 반대 방향으로 칠한다. 합을 1로 맞추는 일은 병합이 한다(UE 5.8 — 옛 UE의 쓰기 때 맞추기는 없다). 배타 모드는 Ctrl 키 규칙(UE `ELandscapeWeightBlendPaintMode` — `LE/Public/LandscapeEditorObject.h:294–310`, 기본 `ExclusiveRequiresNoCtrl` — `:774`)으로 켠다.
 - 모든 weight가 0이 된 칠 layer는 component 배치에서 뺀다(UE `DeleteUnusedLayers` — `LandscapeEditLayers.cpp:1949`).
 
 ### 5.7 실행 취소(TND10)

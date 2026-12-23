@@ -18,7 +18,7 @@
 | TN5 | 머티리얼 노드 8개 `Terrain.*`(`TerrainMaterial` 모듈 등록, 코드의 `Landscape.*` 이름 바꿈 — 10.4절), 조합 머티리얼 instance, 런타임 머티리얼 instance·파라미터 API, 구멍 렌더(Masked — `terrainHoleMaterial`, 3.5절) | TN4, TNR1c, TNR4(정적 파라미터) | 머티리얼 컴파일 시험, 산맥·텍스처 스플래팅 장면 스크린샷(3.11절) |
 | TN6 | 편집 모드 틀(TNR11 — Strata 장 먼저), `TerrainEditMode`, `TerrainEditor` 패널 뼈대, Manage: New·Import(높이)·Select·Add·Delete, 붓 표시·보기 모드(TNR5). 둘로 나눈다: TN6a 편집 표시(붓·선택·mask·보기 모드 — 7.8절), TN6b 모드·패널·Manage 도구·보기 메뉴 | TN4, TNR11, TNR5, ST9b | 실제 UI 경로로 새 지형 만들기·저장·다시 열기(self-test·snapshot) |
 | TN7 | Sculpt 도구 12개(합성 읽기·Flatten eyedropper 포함)·붓 7종·단축키, 기존 지형 가져오기 변환(8.8절) | TN6, ST9c(gizmo가 쓰는 Copy/Paste·Mirror·가져오기 변환만) | 도구별 UE 식 대조 시험, 실제 UI 경로 |
-| TN8 | Paint 도구·TargetLayers 패널과 칠 layer 썸네일(7.9.7절 — 그리기는 Strata ST8b2)·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
+| TN8 | (8.10절, TN8a–TN8e로 나눈다) Paint 도구·TargetLayers 패널과 칠 layer 썸네일(7.9.7절 — 그리기는 Strata ST8b2)·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
 | TN9 | EditLayersStack 패널·메뉴(UE 항목 — 7.5절) | TN8 | 조작마다 undo 시험·화면 |
 | TN10 | spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
 | TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |

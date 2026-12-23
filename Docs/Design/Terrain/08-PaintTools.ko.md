@@ -1,0 +1,202 @@
+# Rocks 지형(Terrain) — 8.10 칠하기 도구
+
+[지형 README](README.ko.md)의 일부다. 붓과 편집 모드의 바탕은 [8.9절](08-SculptTools.ko.md), 파일은 [8.9.8절](08-ImportExport.ko.md), 칠 layer의 데이터는 [2.6절](02-DataModel.ko.md)과 [5절](05-EditLayers.ko.md)이다.
+
+### 8.10 TN8 — 칠하기(2026-12-24, 개정 189)
+
+줄임말: PT = `LE/Private/LandscapeEdModePaintTools.cpp`, EO = `LE/Public/LandscapeEditorObject.h`, EI = `L/Private/LandscapeEditInterface.cpp`, TL = `LE/Private/LandscapeEditorDetailCustomization_TargetLayers.cpp`, IL = `LE/Private/LandscapeEditorDetailCustomization_ImportLayers.cpp`.
+
+칠 layer(UE target layer)의 weight를 붓으로 고치고, 지형이 쓰는 칠 layer 목록과 layer info 에셋을 편집기에서 만들고 관리하고, weight를 파일로 주고받는다.
+
+#### 8.10.1 단계
+
+| 단계 | 내용 | 모듈 |
+| --- | --- | --- |
+| TN8a | 계산: 칠 도구 넷의 식, 칠 제한, component의 허용 목록, 섞기 묶음 | `Terrain`, `TerrainTools` |
+| TN8b | 편집 모드: Paint 탭과 도구 다섯, 지금 칠 layer, 설정과 줄, 허용 목록 칠하기, Visibility의 칠 제한 | `TerrainEditor` |
+| TN8c | 칠 layer 조작: 더하기, 이름 바꾸기, 지우기, layer info 바꾸기, 채우기, 비우기. layer info 에셋 만들기와 찾기 | `TerrainTools`, `TerrainEditor` |
+| TN8d | Target Layers 묶음: 목록, 차례, 거르기, 메뉴, 썸네일 | `TerrainEditor` |
+| TN8e | weight 파일: 형식, 가져오기와 내보내기, 새 지형의 칠 layer, 상자의 weight, Reimport | `TerrainTools`, `TerrainEditor` |
+
+TN8c와 TN8d의 세부는 각 단계를 시작할 때 이 절에서 확정한다. 아래에는 UE에서 확인한 규칙과 정한 것을 적는다.
+
+#### 8.10.2 TN8a — 계산
+
+**값.** 리플렉션 struct `TerrainPaintValues`(`TerrainTools/World`). Sculpt와 다른 것만 갖는다. 잡음, 평균 반경, Flatten 방식, 붓 모양, 영역 mask는 UE처럼 두 탭이 `TerrainSculptValues`를 나누어 쓴다.
+
+| 필드 | 기본 | 화면 이름 | UE |
+| --- | --- | --- | --- |
+| `strength` | 0.3 (0–10, 끌기 0–1) | Tool Strength | `PaintToolStrength` |
+| `usesTargetValue`, `targetValue` | 거짓, 1 (0–10, 끌기 0–1) | Use Target Value | `bUseWeightTargetValue`, `WeightTargetValue` |
+| `brushRadius` | 2048 | Brush Size | `PaintBrushRadius` |
+| `brushFalloff` | 0.5 | Brush Falloff | `PaintBrushFalloff` |
+| `restriction` | None | Painting Restriction | `PaintingRestriction` |
+| `exclusiveMode` | RequiresNoCtrl | Exclusive Paint Mode | `WeightBlendedTargetLayerPaintMode` |
+
+`BrushValues(shared)`는 `shared`의 세기, 반경, 감쇠를 칠하기의 것으로 바꾼 `TerrainSculptValues`다. 붓 값을 만드는 함수(`TerrainStrokeValues`)와 붓의 화면 표시가 이것을 받으므로 두 탭이 같은 길을 쓴다.
+
+**세기.** `paintStrength = pow(strength, paintStrengthGamma)`이고 펜 압력을 곱한다(PT:102–104). 지수는 프로젝트 설정 `TerrainSettings::paintStrengthGamma`(2.2)다. dt는 곱하지 않는다(UE).
+
+**Paint**(PT:250–460). 고른 칠 layer 하나를 올리고, 배타 칠이면 같은 섞기 묶음의 다른 layer를 내린다.
+
+- 움직임은 올림과 내림 둘이다.
+
+| layer | Shift 없음 | Shift |
+| --- | --- | --- |
+| 고른 layer | 올림 | 내림 |
+| 같은 묶음의 다른 layer(배타일 때) | 내림 | 그대로 |
+| 같은 묶음의 다른 layer(배타가 아닐 때) | 그대로 | 그대로 |
+
+- 양 `amount = round(붓 값 · max(paintStrength · 255, 1))`. `paintStrength`가 0이면 아무것도 하지 않는다.
+- 올림 `min(max(소스 + amount, 현재), 255)`, 내림 `max(min(소스 − amount, 현재), 0)`.
+- 소스는 지금 값이다. `TerrainSettings::disablePaintingStartupSlowdown`이 거짓이면 `lerp(누르기 전 값, 지금 값, min(누적 · 0.05, 1))`이고, 누적은 그 누름에서 정점이 받은 붓 값의 합이다(layer마다).
+- Use Target Value이면 올림이 `lerp(현재, 목표, clamp(붓 값 · paintStrength, 0, 1))`이다. 목표는 `min(255 · targetValue, 255)`를 버린 정수다. 내림은 위 식 그대로다(PT:397).
+- 목표로 가는 값은 목표 쪽으로 올림하거나 버린다(Flatten과 같다). UE는 0 쪽으로 버려서, 아래에서 올라가는 값이 목표에 닿지 못하고 멈춘다. 세기 0.3이면 255를 향해 칠해도 241에서 멈춘다. 이것은 옮기지 않는다.
+
+**배타 칠.** UE 5.8의 배타 칠은 합을 255로 맞추는 계산이 아니라, 같은 묶음의 다른 layer에 거는 반대 방향의 붓이다. 합을 맞추는 일은 병합이 한다(5.3절). 묶음은 섞기 방식이 None이 아닌 layer를 (방식, 묶음 이름)으로 나눈 것이다(`Landscape.cpp` `GetTargetLayerBlendGroups`). 묶음 이름은 PremultipliedAlphaBlending에서만 쓴다(`MakePaintLayerBlend`).
+
+| `TerrainExclusivePaintMode` | 화면 이름 | 배타인 때 |
+| --- | --- | --- |
+| `RequiresCtrl` | Hold Ctrl | Ctrl을 누름 |
+| `RequiresNoCtrl` | Don't Hold Ctrl | Ctrl을 누르지 않음 |
+| `Always` | Exclusive | 늘 |
+| `Never` | Non-Exclusive | 없음 |
+
+**Smooth, Flatten, Noise.** 고른 layer 하나만 고친다. 묶음의 다른 layer는 그대로다(UE). 아래 edit layer를 합쳐 읽지 않는다.
+
+- Smooth: 8.9절의 두 식(상자 평균, 저역 통과)을 weight에 쓴다. 세기는 `clamp(paintStrength, 0, 1)`이다.
+- Flatten: 기준은 누를 때 읽은 weight(쌍선형, 버림) 하나다. Both, Raise, Lower만 있다. 높이의 Interval과 Terrace가 골라져 있으면 Both로 본다. UE는 그때 아무것도 하지 않는데, 화면에 보이는 도구가 듣지 않는 까닭을 알 수 없다. 기울기, 목표 높이, 적용마다 읽기는 weight에 없다.
+- Noise(PT:1605–1660): `Use Target Value`가 아니면 `clamp(버림(현재 + 잡음(붓 값 · paintStrength · 255)), 0, 255)`이다. 붓이 작을 때 줄이는 규칙(`MaximumValueRadius`)은 높이만의 것이다. 목표 값이면 크기 127.5의 잡음을 0–255로 옮겨 `targetValue`를 곱한 값이 목적지 d이고, 방식 Add는 현재 ≥ d인 정점, Sub는 d에 `(1 − targetValue) · 127.5`를 더한 뒤 현재 ≤ d인 정점을 건너뛴다. 값은 `clamp(round(lerp(현재, d, 붓 값 · strength)), 0, 255)`이다. 이때만 세기에 지수를 쓰지 않는다(UE).
+
+높이와 같은 식은 `TerrainSculpt`의 함수를 그대로 쓴다. weight를 `TerrainHeightGrid`의 16 bit 자리에 담아 넘기고 0–255로 되돌린다. 식이 하나이므로 두 대상이 갈라지지 않는다. Paint와 weight 잡음의 식은 `TerrainPaint`(`TerrainTools/Paint`)에 둔다.
+
+**칠 제한**(`TerrainPaintingRestriction`, EI:2106–2376). component마다 정한다. 막힌 component에는 쓰지 않는다. Paint와 weight용 Smooth, Flatten, Noise, 그리고 Visibility에 듣는다. 배타 칠이 내리는 layer에도 듣는다.
+
+| 값 | 화면 이름 | 막히는 component |
+| --- | --- | --- |
+| `None` | None | 없음 |
+| `LayerCount` | Limit Layer Count | 그 edit layer에 이 칠 layer의 평면이 없고, 이미 가진 평면이 `TerrainProxy::maxPaintedLayersPerComponent` 이상(0이면 제한 없음) |
+| `ExistingOnly` | Existing Layers Only | 그 edit layer에 이 칠 layer의 평면이 없음 |
+| `AllowList` | Component Allow List | 허용되지 않음 |
+
+- 허용: component의 `layerAllowList`에 있거나, 병합 결과에 그 칠 layer가 이미 있다. UE는 도구를 켜거나 설정을 바꿀 때 지형의 모든 component를 돌며 칠해진 layer를 목록에 적는다(`UpdateComponentLayerAllowList`, undo할 수 없다). Rocks는 도구를 켜는 것만으로 레벨을 고치지 않는다. 대신 칠할 때, 고치는 component가 그 layer를 이미 보이고 있는데 목록에 없으면 같은 Transaction에서 목록에 더한다. 그래서 다 지운 뒤에도 다시 칠할 수 있다.
+- AllowList에서는 칸 경계의 정점을 가진 component가 모두 허용이어야 그 정점에 0이 아닌 값을 쓴다. 하나라도 아니면 0이다(UE `IsLayerAllowed`). 경계에서 값이 끊어지지 않는다. 다른 두 제한은 경계에서 끊어질 수 있다(UE와 같다).
+- 처음 칠한 layer의 평면을 만드는 것과 모두 0이 된 평면을 없애는 것은 `WriteWeights`가 이미 한다(5.5절).
+- 쓰기: `TerrainEditData::WriteWeights`에 막힌 component의 목록(입력 순서마다 참, 거짓)을 더한다. 기본은 비어 있고 모두 쓴다. 기록과 평면 만들기도 막힌 component는 건너뛴다. 막힌 component는 `TerrainPaintBlock`(`TerrainTools` 안쪽)이 정한다.
+
+**허용 목록.** `TerrainComponent::layerAllowList`(`Array<SoftObjectRef<TerrainLayerInfo>>`, EditorOnly, 세부 창의 고급)다. UE 같은 이름의 배열이다.
+
+- `ChangeTerrainLayerAllowList(world, components, layerInfo, isAllowed, layerGuid, sink)`: 목록에 더하거나 뺀다. 뺄 때는 고른 edit layer에서 그 칠 layer의 평면도 없앤다(UE `DeleteLayer`는 지금 편집하는 edit layer만 본다). 이미 그대로인 component는 건드리지 않는다. 결과는 바뀐 component의 수다.
+- 다른 edit layer가 그 칠 layer를 보이고 있으면 뺀 뒤에도 허용이다(위 규칙).
+- 필드는 `EditObjects`(출처 Tool)로 바꾸므로 열린 Transaction에 기록된다.
+
+**`TerrainPaintStroke`**(`TerrainTools/World`). 누름 하나를 갖는다.
+
+- `TerrainPaintStroke(tool, 지형, edit layer, 칠 layer)`. 도구는 `TerrainPaintTool { Paint, Smooth, Flatten, Noise }`다.
+- `SetRules(TerrainPaintRules{strengthGamma, slowsStart})`: 프로젝트 설정의 두 값이다. 기본은 2.2와 거짓이다.
+- `SetPeers(layers)`: 같은 섞기 묶음의 다른 칠 layer다. `CollectTerrainBlendPeers(info, source, 칠 layer, out)`가 지형의 칠 layer 테이블과 `TerrainPaintLayerSource`로 모은다. 읽지 못한 layer info는 Warning을 남기고 뺀다. 구멍 layer와 섞기 방식 None인 layer는 들지 않고, 고른 layer가 그러면 비어 있다.
+- `Apply(world, shared, paint, brush, positions, isExclusive, sink)`: 결과와 오류는 `TerrainSculptStroke::Apply`와 같은 약속이다. 바뀐 정점의 component에 weight 병합을 예약한다. 모든 값을 계산한 뒤 layer마다 쓴다.
+- `FindComponents(world, shared, brush, positions, out)`: 붓 값이 0보다 큰 정점을 가진 component다. 허용 목록 칠하기와 화면 표시가 쓴다. 구멍 붓의 같은 함수를 `TerrainStrokeValues` 쪽으로 옮겨 함께 쓴다.
+- 누름의 시작 값과 누적은 `slowsStart`일 때만, 정점 256 × 256 타일로 늘려 가며 갖는다.
+- `TerrainHoleStroke::Apply`도 `restriction`을 받는다.
+
+이미 구멍을 낼 수 없는 component를 덮은 적용은 통째로 막힌다(8.9.6절). 그래서 구멍 쓰기에 머티리얼 판정을 더 넣지 않는다. Collapse는 있던 구멍을 그대로 둔다(5.5절).
+
+#### 8.10.3 TN8b — 편집 모드
+
+**도구.** Paint 탭의 도구 막대는 Paint, Smooth, Flatten, Noise, Region Selection 차례다(`SLandscapeEditor.cpp:272–279`). `TerrainToolKind`에 `Paint`, `PaintSmooth`, `PaintFlatten`, `PaintNoise`, `PaintMask`를 더한다. 같은 이름의 도구라도 종류가 다르면 탭이 하나로 정해지고 탭마다 마지막 도구를 따로 기억한다. 화면 이름과 아이콘은 Sculpt의 것과 같다. 기본 도구는 Paint다. Paint만 새 아이콘 `Terrain/Paint`를 그린다.
+
+| 도구 | 붓 | 멈춘 채 적용 | 제목(undo) |
+| --- | --- | --- | --- |
+| Paint | Circle, Alpha, Pattern, Component | `applyWithoutMovingPaint` | Terrain Editing: Paint |
+| PaintSmooth, PaintFlatten, PaintNoise | Circle, Alpha, Pattern | 같음 | Smooth, Flatten, Noise |
+| PaintMask | Circle, Alpha, Pattern | 같음 | Terrain Editing: Mask |
+
+**지금 칠 layer.** `TerrainToolTarget::PaintLayer()`는 고른 칠 layer의 이름이다. 고른 것이 지형에 없으면 목록의 첫 layer다(구멍 layer는 빼고). 지형을 바꾸면 잊는다. 지운 layer가 undo로 돌아오면 다시 그 layer를 쓴다(edit layer와 같은 규칙).
+
+누를 수 없는 까닭은 지금처럼 놓을 때 창으로 보인다(`TerrainEditBlock`).
+
+| 까닭 | 때 |
+| --- | --- |
+| `NoPaintLayer` | 지형에 칠 layer가 없다 |
+| `NoLayerInfo` | 고른 칠 layer에 layer info가 없다. UE 문구: "This layer has no layer info assigned yet. You must create or assign a layer info before you can paint this layer." |
+| edit layer의 까닭 | 8.9.3절과 같다 |
+
+PaintMask는 보지 않는다.
+
+**누름.** `TerrainPaintEffect`가 `TerrainPaintStroke`를 갖는다. 만들 때 묶음의 다른 layer를 모은다. Ctrl은 적용마다 모은 자리의 마지막 것을 본다(`TerrainBrushPosition`에 `isAlternate`를 더한다 — UE `bAlternateModifierPressed`). Shift는 지금의 `isInverted`다. Paint 탭의 붓은 Ctrl을 누른 채로도 시작한다. Sculpt의 규칙은 바꾸지 않는다.
+
+**허용 목록 칠하기.** 칠 제한이 Component Allow List이고 도구가 Paint일 때, `=`이나 `-`를 누른 채 누르면 값을 칠하지 않고 붓 아래 component의 목록을 고친다. `=`은 더하고 `-`는 뺀다. 어느 쪽인지는 누를 때 정한다(PT:170–172). Transaction 제목은 "Terrain Editing: Paint"다. `=`과 `-`의 다른 뜻이 이 도구에 있는지는 명령 테이블로 확인하고, 있으면 누른 채인지만 본다.
+
+**새 layer가 바로 보이기.** 배치가 바뀌는 병합은 Inspector의 끌기처럼 닫히지 않은 필드 편집이 있을 때만 미룬다(5.7절 TN2d4c2). 붓은 그런 편집을 열지 않으므로 누르는 동안에도 배치와 조합 머티리얼이 바뀌고 그 필드는 같은 Transaction에 기록된다. 새 조합의 셰이더가 준비될 때까지는 옛 조합으로 그린다(14.4절). 시험으로 고정한다.
+
+**설정.** `TerrainToolSettings`에 `paint`(`TerrainPaintValues`)와 `applyWithoutMovingPaint`(참)를 더하고 사용자 설정(`TerrainEditorUserSettings`)에 저장한다. 세기와 크기를 바꾸는 키, 끌어서 크기 바꾸기는 지금 탭의 값을 고친다.
+
+**줄.**
+
+| 묶음 | 줄 | 도구 |
+| --- | --- | --- |
+| Tool Settings | Tool Strength | 모두 |
+| | Use Target Value | Paint, Noise |
+| | Filter Kernel Radius, Detail Smooth | Smooth |
+| | Flatten Mode(셋) | Flatten |
+| | Noise Mode, Noise Scale | Noise |
+| | 영역 단추와 mask 두 줄 | 8.9.6절과 같음 |
+| Brush Settings | Brush Size, Brush Falloff, Apply Without Moving, 그림 붓과 Component 붓의 줄 | 8.9절과 같음 |
+| Target Layers | Painting Restriction | Paint, Smooth, Flatten, Noise, Visibility |
+| | Exclusive Paint Mode | Paint |
+| | 목록(TN8d) | Paint 탭의 도구 넷, Visibility |
+
+Limit Layer Count이고 지형의 `maxPaintedLayersPerComponent`가 0이면 제한이 없다는 안내를 줄 아래 보인다. UE는 말하지 않는다.
+
+**Visibility.** 칠 제한을 따른다. 구멍을 보일 수 없다는 주의 상자는 Tool Settings에서 Target Layers로 옮긴다(UE의 자리).
+
+#### 8.10.4 TN8c — 칠 layer 조작과 layer info
+
+**조작**(`TerrainTools/World/TerrainTargetLayerOps.h`). 모두 열린 Transaction에 기록되고 실패하면 까닭을 남긴다.
+
+| 함수 | 하는 일 |
+| --- | --- |
+| 더하기 | 주인 `targetLayers`에 이름을 더한다. 빈 이름, 구멍 layer 이름, 이미 있는 이름은 거부한다. 새 이름의 기본은 `Layer_<수>`다 |
+| 지우기 | 목록에서 빼고 모든 edit layer에서 그 layer info의 weight와 빼기 표시를 없앤다 |
+| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 옮기지 않고 거부한다. null이면 weight를 없앤다 |
+| 이름 바꾸기 | UE는 이름을 바꾸면 layer info를 떼어 낸다. layer info가 자기 이름을 갖기 때문이다 |
+| 채우기 | 고른 edit layer에서 그 layer를 모두 255로 쓴다. 칠 제한은 보지 않는다 |
+| 비우기 | `ClearTerrainEditLayerPaintLayer`가 이미 있다 |
+
+**layer info 만들기.**
+
+- 이름은 `<layer>_LayerInfo`, 있으면 `_<n>`을 붙인다. 폴더는 사용자 설정의 Default Layer Asset Path(켰을 때), 아니면 레벨 옆의 `<레벨 이름>_sharedassets/`다.
+- `TerrainSettings::defaultLayerInfoObject`가 있으면 그 사본이고 아니면 새 에셋이다. 이름과 기본값은 `ApplyNewLayerInfoDefaults`, `ApplyCopiedLayerInfoDefaults`가 채운다(2.6절).
+- 에셋 만들기는 Strata의 새 에셋 길로 한다. 일반 메뉴로 만든 `TerrainLayerInfo`도 같은 기본값을 받게 만들기 hook을 등록한다.
+- 에셋 찾기 태그 `layerName`을 낸다. layer info를 고르는 칸은 이 태그로 같은 이름의 에셋만 보인다.
+- 자동으로 채우기(UE Auto-Fill): 같은 이름의 에셋을 정한 폴더 아래에서 찾고, 여럿이면 폴더 이름이 가장 비슷한 것, 없으면 새로 만든다. 빈 layer만 또는 모든 layer를 고르게 묻는다.
+- 머티리얼에서 만들기: 지형의 머티리얼이 쓰는 칠 layer 이름(7.9.6절) 가운데 목록에 없는 것을 더한다.
+
+#### 8.10.5 TN8d — Target Layers 묶음
+
+UE의 자리와 흐름을 그대로 따른다(TL). 줄마다 끌 손잡이, 사용 표시 색, 썸네일(섞기 묶음의 색과 올림/내림 표시), 이름(그 자리에서 고친다), 섞기 방식, layer info 칸과 만들기 단추, 지우기, 빼기 표시(Subtractive Blend)다. 헤더에는 수와 단추 셋(Create Layer, Create Layers From Assigned Materials, Auto-Fill Target Layer Assets), 차례 메뉴(머티리얼 순서, 이름순, 섞기 방식순, 직접. 오름과 내림), 쓰지 않는 layer 보이기, 거르기 칸이 있다. 오른쪽 메뉴는 Import From File, Export To File, Rebuild Materials, Rename Layer, Fill Layer, Clear Layer다. 비어 있거나 layer info가 없거나 모두 걸러졌을 때 안내를 보인다.
+
+- 썸네일은 그 layer의 weight만 1인 조합 머티리얼이다(14.2절). Strata 썸네일(RocksStrata 52장)의 World에 그린다. layer info에 직접 정한 썸네일이 있으면 그것이다.
+- 직접 정한 차례와 차례 방식은 지형에 저장한다(UE `TargetDisplayOrder`, `TargetDisplayOrderList`).
+
+#### 8.10.6 TN8e — weight 파일
+
+- 형식: `.png`(8 bit 회색), `.r8`, `.raw`(8 bit). `TerrainFileFormatRegistry`에 weight 형식 목록을 더하고 크기 맞춤, 타일, 임시 파일 쓰기는 높이와 같은 코드를 쓴다.
+- Import/Export 도구: 높이와 칠 layer마다 체크 상자와 파일 줄이 있다(IL). 가져오기는 칠 제한을 보지 않는다(UE). layer info가 없는 layer는 고를 수 없다.
+- 새 지형: 머티리얼의 칠 layer 목록과 파일, layer info 만들기, Layer Alphamap Type(Additive, Layered)이다.
+- 상자의 weight 파일(UE `GizmoImportLayers`), 목록의 Import, Export, Reimport 메뉴와 지형에 적는 다시 가져올 경로다.
+
+#### 8.10.7 시험
+
+| 항목 | 단언 |
+| --- | --- |
+| Paint 식 | 올림과 내림의 참조 계산, 255와 0에서 자름, 세기 0은 그대로, 작은 세기의 최소 1, 지수, 느린 시작의 두 번째 적용, 목표 값(위와 아래에서 모두 닿음, 1보다 큰 목표) |
+| 배타 | 네 방식과 Ctrl, Shift의 조합, 다른 묶음과 None은 그대로, 합 맞춤은 병합만 함 |
+| Smooth, Flatten, Noise | 높이와 같은 식의 참조 계산, 합쳐 읽지 않음, Interval이 골라져 있을 때, 목표 값 잡음의 건너뛰기 |
+| 칠 제한 | 네 값마다 새 평면, 있는 평면, 이웃한 두 component의 경계, 0만 쓰는 layer, 구멍 붓, 기록에 막힌 component가 없음 |
+| 허용 목록 | 더하기와 빼기, 이미 그대로, undo와 redo, 보이는 layer는 칠하면 목록에 들어감, 다른 edit layer가 보이는 layer |
+| 섞기 묶음 | 방식과 이름으로 나눔, 읽지 못한 layer info, 구멍 layer |
+| 편집 모드 | 탭마다의 도구 기억, 누를 수 없는 까닭, `=`과 `-`, Ctrl과 Shift를 누른 채 시작, 세기와 크기의 키가 지금 탭의 값을 고침, 끄는 동안 새 layer의 배치가 바뀜, undo 한 번 |
+| 조작 | 이름 규칙, 지우기와 바꾸기의 모든 edit layer, 빼기 표시, 채우기, undo와 redo |
+| 파일 | 형식마다 왕복, 가져오기 네 방식, 고르지 않은 layer는 그대로 |
