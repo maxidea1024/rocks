@@ -1,0 +1,93 @@
+#include "ShellThumbnails.h"
+
+#include "../Rendering/ShellSceneConnection.h"
+#include "../Shell/ShellTryout.h"
+#include "../Shell/ShellUnsavedEdits.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Diagnostics/Log.h>
+#include <Platform/File.h>
+#include <UiFramework/Application/Application.h>
+#include <UiWindowHost/Window/UiWindow.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 프로젝트 Intermediate 아래의 썸네일 폴더다(52장 STD340).
+constexpr StringView ThumbnailFolder = "/Thumbnails";
+
+} // namespace
+
+ShellThumbnails::ShellThumbnails(Allocator& allocator, const Sources& sources) noexcept
+    : allocator_(allocator), tryout_(sources.tryout), sceneConnection_(sources.sceneConnection),
+      unsavedEdits_(sources.unsavedEdits), openWindows_(allocator),
+      store_(allocator, platform::PhysicalFileSystem()),
+      service_(allocator,
+               {.index = sources.index,
+                .kinds = sources.kinds,
+                .extensions = sources.extensions,
+                .renderer = sources.renderer,
+                .store = store_,
+                .preview = sources.preview,
+                .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
+                    [this]() noexcept { return CanPaint(); }),
+                .hasUnsavedEdit = AssetThumbnailService::EditQuery::CreateLambda(
+                    [this](AssetId asset) noexcept { return unsavedEdits_.HasEdit(asset); })}) {
+}
+
+void ShellThumbnails::Start(StringView intermediate) noexcept {
+    if (intermediate.IsEmpty()) {
+        return;
+    }
+
+    String directory(allocator_);
+    Result<void> started = directory.TryAssign(intermediate);
+    if (started) {
+        started = directory.TryAppend(ThumbnailFolder);
+    }
+
+    if (started) {
+        started = store_.Start(directory.View());
+    }
+
+    if (!started) {
+        Log::Warning(LogEditorFramework,
+                     "The asset thumbnail folder could not be opened ({Error}); thumbnails are "
+                     "made again each time the editor starts",
+                     ErrorCodeName(started.Error()));
+    }
+}
+
+bool ShellThumbnails::CanPaint() noexcept {
+    if (tryout_.HasSession() || sceneConnection_.HasPendingWork()) {
+        return false;
+    }
+
+    // 바뀐 에셋의 새 판이 다 올라오기 전에 만들면 옛 판의 그림이 새 열쇠로 남는다.
+    const AssetManager* manager = sceneConnection_.Manager();
+    if (manager == nullptr || manager->PendingRefreshes() > 0) {
+        return false;
+    }
+
+    return windows_ == nullptr || (!windows_->AnyMenusOpen() && !IsDragging());
+}
+
+bool ShellThumbnails::IsDragging() noexcept {
+    if (!windows_->CollectWindows(openWindows_)) {
+        return true;
+    }
+
+    for (ui::UiWindow* window : openWindows_) {
+        if (window->App().IsDragging(0)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace rocks::editor

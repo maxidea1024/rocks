@@ -1,0 +1,220 @@
+#pragma once
+
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailToken.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <UiCore/Rendering/UiTexture.h>
+
+namespace rocks {
+
+class AssetIndex;
+
+} // namespace rocks
+
+namespace rocks::raster {
+
+struct RasterImage;
+
+} // namespace rocks::raster
+
+namespace rocks::ui {
+
+class UiRenderer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AssetKindRegistry;
+class AssetThumbnailStore;
+class ShellExtensions;
+
+// 메모리에 두는 그림 수다(쓰는 그림이 더 많으면 넘는다 — 약 64 MB).
+inline constexpr usize AssetThumbnailCacheCount = 256;
+
+// 썸네일의 상태다.
+enum class AssetThumbnailState : uint8 {
+    // 읽거나 만드는 중이다.
+    Pending,
+    // 그림이 있다.
+    Ready,
+    // 그림이 없는 종류이거나 만들지 못했다 — 종류 그림을 보인다.
+    Unavailable
+};
+
+// 지금 보일 그림이다. 내용이 바뀌어 새로 만드는 동안에는 앞의 그림이 그대로 Ready다.
+struct AssetThumbnailView {
+    AssetThumbnailState state = AssetThumbnailState::Unavailable;
+    ui::UiTextureId texture{};
+    uint32 width = 0;
+    uint32 height = 0;
+};
+
+// 에셋 썸네일 서비스다(Docs/Design/RocksStrata 52장). 요청한 에셋의 그림을 저장소(파일)에서 읽고,
+// 없으면 편집기 모듈이 등록한 법으로 한 번에 하나씩 만든다. 그림은 에셋 내용이 바뀌면(색인 지문)
+// 스스로 바뀐다. 먼저 요청한 것부터 만든다.
+//
+// 사용 예(타일):
+//   auto token = thumbnails.Request(asset);          // 타일이 사는 동안 쥔다
+//   ... 그릴 때 ...
+//   const AssetThumbnailView view = thumbnails.Find(asset);
+//   if (view.state == AssetThumbnailState::Ready) { /* view.texture를 그린다 */ }
+//
+// 바뀌었는지는 Revision()으로 안다. 수명: 만들던 일감이 미리보기 서비스를 쓰므로 Sources가 가리키는
+// 것은 이 객체보다 오래 산다. 토큰은 먼저 놓지 않아도 된다. UI 스레드 전용이다.
+class ROCKS_EDITORFRAMEWORK_API AssetThumbnailService {
+public:
+    // 지금 새로 만들기를 시작해도 되는가다(52장 STD343).
+    using PaintGate = Delegate<bool()>;
+    // 에셋에 저장하지 않은 변경이 있는가다(52장 STD347).
+    using EditQuery = Delegate<bool(AssetId)>;
+
+    struct Sources {
+        const AssetIndex& index;
+        const AssetKindRegistry& kinds;
+        const ShellExtensions& extensions;
+        ui::UiRenderer& renderer;
+        AssetThumbnailStore& store;
+        AssetEditorPreviewArgs preview{};
+        PaintGate canPaint{};
+        EditQuery hasUnsavedEdit{};
+    };
+
+    AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept;
+    ~AssetThumbnailService() noexcept;
+
+    AssetThumbnailService(const AssetThumbnailService&) = delete;
+    AssetThumbnailService& operator=(const AssetThumbnailService&) = delete;
+
+    // asset의 그림을 쓴다. 그림은 뒤의 Tick들이 준비한다. 오류: 빈 id InvalidArgument, 할당 실패.
+    Result<AssetThumbnailToken> Request(AssetId asset) noexcept;
+    // 지금 보일 그림이다. 요청한 적이 없는 에셋은 Unavailable이다.
+    AssetThumbnailView Find(AssetId asset) const noexcept;
+
+    // 어느 그림이든 바뀔 때마다 오른다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
+    // 프레임마다 한 번, 색인 변경을 받은 뒤에 부른다.
+    void Tick() noexcept;
+    // 읽거나 만들 것이 남았는가다(셸이 유휴 대기를 줄인다). 만들기가 막혀 있으면(PaintGate) 만들
+    // 것은 세지 않는다.
+    bool HasPendingWork() const noexcept {
+        return hasPendingWork_;
+    }
+
+    // 지금까지 그려서 만든 그림 수다(시험·진단).
+    uint64 PaintedCount() const noexcept {
+        return painted_;
+    }
+
+private:
+    friend class AssetThumbnailToken;
+
+    enum class Stage : uint8 {
+        // 할 일이 없다(그림이 최신이거나 없는 것이 답이다).
+        Settled,
+        // 파일을 읽어야 한다.
+        Wanted,
+        // 파일을 읽는 중이다(readKey).
+        Reading,
+        // 만들어야 한다.
+        Unpainted
+    };
+
+    // 한 번이라도 요청한 에셋 하나다.
+    struct Entry {
+        AssetId asset{};
+        uint32 holders = 0;
+        // 요청 순서다(작을수록 먼저).
+        uint64 order = 0;
+        // 마지막으로 쥔 쪽이 놓은 순서다(메모리에서 버릴 차례).
+        uint64 released = 0;
+        Stage stage = Stage::Settled;
+        // 지금 내용의 열쇠다. 없으면(hasKey 거짓) 그림이 없는 에셋이다.
+        ContentHash key{};
+        bool hasKey = false;
+        bool isKeyStale = true;
+        ContentHash readKey{};
+        // 만들지 못한 열쇠다(STD346).
+        ContentHash failedKey{};
+        bool hasFailed = false;
+        ui::UiTextureId texture{};
+        uint32 width = 0;
+        uint32 height = 0;
+    };
+
+    // 만드는 중인 그림 하나다. 부서지면 일감 → lease 순으로 놓는다.
+    struct Painting {
+        AssetId asset{};
+        ContentHash key{};
+        ModuleLease lease;
+        UniquePtr<AssetThumbnailJob> job;
+        ui::UiTextureId target{};
+        uint32 width = 0;
+        uint32 height = 0;
+        uint64 capture = 0;
+        bool isDrawing = false;
+        bool isCapturing = false;
+    };
+
+    void Release(AssetId asset) noexcept;
+    // 토큰을 다 놓은 에셋도 메모리에 그림이 남아 있으면 항목이 있다.
+    Entry* FindEntry(AssetId asset) noexcept;
+    const Entry* FindEntry(AssetId asset) const noexcept;
+    // 에셋의 썸네일 등록이다(타입 → 종류 — STD344). 없으면 null이고 type은 색인의 타입이다.
+    const AssetThumbnailExtension* FindExtension(AssetId asset, TypeId& type) const noexcept;
+    // 색인·등록이 바뀌었으면 모든 열쇠를 다시 셈하게 한다.
+    void NoteChanges() noexcept;
+    void UpdateKey(Entry& entry) noexcept;
+    void AdvanceReads() noexcept;
+    void StartReads() noexcept;
+    void AdvancePainting() noexcept;
+    // 만들던 것을 한 걸음 나아가게 한다. 그림을 image에 다 읽었으면 참이다.
+    Result<bool> StepPainting(Painting& painting, raster::RasterImage& image) noexcept;
+    void StartPainting() noexcept;
+    Result<void> BeginPainting(const Entry& entry) noexcept;
+    // 만들던 것을 놓는다(렌더 타깃 포함).
+    void DropPainting() noexcept;
+    void Fail(Entry& entry, const ContentHash& key, ErrorCode error) noexcept;
+    // 그림을 UI 텍스처로 올려 entry의 그림을 바꾼다.
+    Result<void> Show(Entry& entry, const raster::RasterImage& image) noexcept;
+    void Hide(Entry& entry) noexcept;
+    void Trim() noexcept;
+    // 대상과 의존 가운데 저장하지 않은 변경이 있는가다. 알 수 없으면(할당 실패) 참이다.
+    bool HasUnsavedEdit(AssetId asset) noexcept;
+    // 쥔 쪽이 있고 만들 차례인 항목 가운데 가장 먼저 요청한 것이다(없으면 null).
+    Entry* NextUnpainted() noexcept;
+    // 다음 Tick에 할 일이 있는가를 다시 셈한다.
+    void NotePendingWork() noexcept;
+
+    Allocator& allocator_;
+    Sources sources_;
+    SharedPtr<AssetThumbnailToken::Link> link_;
+    Array<Entry> entries_;
+    UniquePtr<Painting> painting_;
+    // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
+    Array<AssetId> closure_;
+    uint64 indexRevision_ = 0;
+    uint64 kindRevision_ = 0;
+    uint64 extensionRevision_ = 0;
+    uint64 nextOrder_ = 1;
+    uint64 revision_ = 0;
+    uint64 painted_ = 0;
+    // 저장소에 쓰지 못한 마지막 오류다(같은 오류가 이어지면 처음 한 번만 남긴다).
+    ErrorCode reportedWrite_ = ErrorCode::None;
+    // 다음 Tick에 할 일이 있는가다(NotePendingWork).
+    bool hasPendingWork_ = false;
+};
+
+} // namespace rocks::editor

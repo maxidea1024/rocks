@@ -91,6 +91,20 @@ usize ShellUnsavedEdits::FindEdit(AssetId asset) const noexcept {
     return at;
 }
 
+bool ShellUnsavedEdits::HasEdit(AssetId asset) const noexcept {
+    if (FindEdit(asset) < edits_.Size()) {
+        return true;
+    }
+
+    for (const AssetId& returning : refresh_) {
+        if (returning == asset) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
     // 원천 색인에 파일이 없거나(새 패키지·사라진 파일) 저장할 수 없는 패키지는 사본도 쓸 수 없다.
     if (!package.dirty || package.unsaved || package.missing || package.readOnly ||

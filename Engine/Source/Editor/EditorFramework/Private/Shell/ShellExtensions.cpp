@@ -7,7 +7,8 @@ namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
-      drawerHosts_(allocator), editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator) {
+      drawerHosts_(allocator), editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator),
+      thumbnails_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -705,7 +706,7 @@ Result<void> ShellExtensions::ShowReferences(Span<const AssetId> assets) noexcep
 }
 
 void ShellExtensions::Release(uint64 handle) noexcept {
-    if (handle != 0 && ReleaseEditor(handle)) {
+    if (handle != 0 && (ReleaseEditor(handle) || ReleaseThumbnail(handle))) {
         return;
     }
 

@@ -6,6 +6,7 @@
 
 #include "EditorTextureLog.h"
 #include "TextureEditorCommands.h"
+#include "TextureThumbnail.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
@@ -97,6 +98,10 @@ Result<void> TextureEditorRegistration::Register(const Shell& shell, ModuleLease
         ready = RegisterEditor(shell, lease);
     }
 
+    if (ready) {
+        ready = RegisterThumbnail(shell, lease);
+    }
+
     if (!ready) {
         ReleaseTokens();
         return ready;
@@ -113,6 +118,7 @@ void TextureEditorRegistration::Release() noexcept {
 }
 
 void TextureEditorRegistration::ReleaseTokens() noexcept {
+    thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다).
     editor_.Reset();
     for (AssetKindToken& kind : kinds_) {
@@ -229,6 +235,29 @@ Result<void> TextureEditorRegistration::RegisterEditor(const Shell& shell,
     }
 
     editor_ = Move(editor.Value());
+    return Result<void>::Success();
+}
+
+Result<void> TextureEditorRegistration::RegisterThumbnail(const Shell& shell,
+                                                          const ModuleLease& lease) noexcept {
+    TypeId types[TextureEditorKindCount];
+    for (usize index = 0; index < TextureEditorKindCount; ++index) {
+        types[index] = TextureKindOf(index).type;
+    }
+
+    auto thumbnail = shell.extensions.RegisterAssetThumbnail(
+        Span<const TypeId>(types),
+        {.make = AssetThumbnailMaker::CreateLambda(
+             [](const AssetThumbnailArgs& args) noexcept { return MakeTextureThumbnail(args); }),
+         .version = TextureThumbnailVersion,
+         .lease = lease});
+    if (!thumbnail) {
+        Log::Error(LogEditorTexture, "The texture thumbnails could not be registered ({Error})",
+                   ErrorCodeName(thumbnail.Error()));
+        return Result<void>::Failure(thumbnail.Error());
+    }
+
+    thumbnail_ = Move(thumbnail.Value());
     return Result<void>::Success();
 }
 

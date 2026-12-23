@@ -11,6 +11,7 @@
 #include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -347,6 +348,21 @@ public:
         return preSaveHooks_;
     }
 
+    // 에셋 타입들의 썸네일 그리는 법을 등록한다(Docs/Design/RocksStrata 52장 STD344 — 타입마다
+    // 하나). types는 복사한다. 토큰을 놓으면 등록(그 lease)을 놓는다 — 이미 만든 일감은 lease
+    // 사본으로 코드를 보존한다. 오류: types가 비었거나 빈 타입·같은 타입이 두 번이거나 함수 없음
+    // InvalidArgument, 타입 하나라도 이미 있음 AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken>
+    RegisterAssetThumbnail(Span<const TypeId> types, AssetThumbnailExtension&& extension) noexcept;
+
+    // type에 정확히 등록한 썸네일이다(없으면 null — 등록을 놓을 때까지 산다).
+    const AssetThumbnailExtension* FindAssetThumbnail(TypeId type) const noexcept;
+
+    // 썸네일 등록이 바뀔 때마다 오른다(썸네일 서비스가 그림을 다시 고른다).
+    uint64 AssetThumbnailRevision() const noexcept {
+        return thumbnailRevision_;
+    }
+
 private:
     friend class ShellExtensionToken;
 
@@ -389,12 +405,24 @@ private:
         AssetPreSaveToken token;
     };
 
+    // 썸네일 등록 하나다.
+    struct ThumbnailEntry {
+        explicit ThumbnailEntry(Allocator& allocator) noexcept : types(allocator) {
+        }
+
+        uint64 handle = 0;
+        Array<TypeId> types;
+        AssetThumbnailExtension extension;
+    };
+
     void Release(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
     PageEntry* FindPage(StringView id) noexcept;
     const EditorEntry* FindEditor(TypeId type) const noexcept;
     // handle이 편집기 등록이면 알림 뒤 놓고 참이다(ShellExtensionsAssetEditors.cpp).
     bool ReleaseEditor(uint64 handle) noexcept;
+    // handle이 썸네일 등록이면 놓고 참이다(ShellExtensionsAssetThumbnails.cpp).
+    bool ReleaseThumbnail(uint64 handle) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
     // entry의 배치 기준(relativeTo)이 Attach가 아직 올리지 않은 다른 확장인지다.
@@ -446,6 +474,9 @@ private:
     // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;
+    // 썸네일 등록과 그 변경 수다.
+    Array<UniquePtr<ThumbnailEntry>> thumbnails_;
+    uint64 thumbnailRevision_ = 0;
     uint64 nextHandle_ = 1;
 };
 

@@ -1,0 +1,600 @@
+#include <EditorFramework/Thumbnails/AssetThumbnailService.h>
+
+#include "AssetThumbnailKey.h"
+#include "AssetThumbnailStore.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+
+#include <AssetDatabase/AssetIndex.h>
+#include <Core/Containers/Span.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <RasterCodec/RasterDecode.h>
+#include <UiCore/Rendering/UiRenderer.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 저장소에 한꺼번에 맡기는 읽기 수다. 빠르게 스크롤할 때 지나간 타일의 읽기가 줄을 막지 않게 한다.
+constexpr uint32 MaxPendingReads = 8;
+// 그림 한 픽셀의 byte 수다(RGBA8).
+constexpr usize ThumbnailBytesPerPixel = 4;
+
+} // namespace
+
+AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept
+    : allocator_(allocator), sources_(Move(sources)), entries_(allocator), closure_(allocator),
+      indexRevision_(sources_.index.Revision()), kindRevision_(sources_.kinds.Revision()),
+      extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
+}
+
+AssetThumbnailService::~AssetThumbnailService() noexcept {
+    if (link_) {
+        link_->service = nullptr;
+    }
+
+    DropPainting();
+    for (Entry& entry : entries_) {
+        Hide(entry);
+    }
+}
+
+Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset) noexcept {
+    if (asset == AssetId{}) {
+        return Result<AssetThumbnailToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!link_) {
+        auto link = SharedPtr<AssetThumbnailToken::Link>::TryMake(allocator_);
+        if (!link) {
+            return Result<AssetThumbnailToken>::Failure(link.Error());
+        }
+
+        link_ = Move(link.Value());
+        link_->service = this;
+    }
+
+    Entry* entry = FindEntry(asset);
+    if (entry == nullptr) {
+        if (auto added = entries_.TryPushBack(Entry{.asset = asset}); !added) {
+            return Result<AssetThumbnailToken>::Failure(added.Error());
+        }
+
+        entry = &entries_[entries_.Size() - 1];
+    }
+
+    if (entry->holders == 0) {
+        entry->order = nextOrder_++;
+    }
+
+    ++entry->holders;
+    hasPendingWork_ = true;
+    return Result<AssetThumbnailToken>::Success(AssetThumbnailToken(link_, asset));
+}
+
+void AssetThumbnailService::Release(AssetId asset) noexcept {
+    Entry* entry = FindEntry(asset);
+    if (entry == nullptr || entry->holders == 0) {
+        return;
+    }
+
+    --entry->holders;
+    if (entry->holders == 0) {
+        entry->released = nextOrder_++;
+    }
+}
+
+AssetThumbnailService::Entry* AssetThumbnailService::FindEntry(AssetId asset) noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.asset == asset) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+const AssetThumbnailService::Entry* AssetThumbnailService::FindEntry(AssetId asset) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.asset == asset) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+AssetThumbnailView AssetThumbnailService::Find(AssetId asset) const noexcept {
+    const Entry* entry = FindEntry(asset);
+    if (entry == nullptr) {
+        return {};
+    }
+
+    if (entry->texture != ui::NoUiTexture) {
+        return {.state = AssetThumbnailState::Ready,
+                .texture = entry->texture,
+                .width = entry->width,
+                .height = entry->height};
+    }
+
+    const bool isPending = entry->isKeyStale || entry->stage != Stage::Settled;
+    return {.state = isPending ? AssetThumbnailState::Pending : AssetThumbnailState::Unavailable};
+}
+
+const AssetThumbnailExtension* AssetThumbnailService::FindExtension(AssetId asset,
+                                                                    TypeId& type) const noexcept {
+    const auto found = sources_.index.FindById(asset);
+    if (!found) {
+        return nullptr;
+    }
+
+    type = found.Value()->type;
+    if (const AssetThumbnailExtension* exact = sources_.extensions.FindAssetThumbnail(type)) {
+        return exact;
+    }
+
+    const AssetKindDesc* kind = sources_.kinds.Find(type);
+    return kind != nullptr ? sources_.extensions.FindAssetThumbnail(kind->type) : nullptr;
+}
+
+void AssetThumbnailService::NoteChanges() noexcept {
+    const uint64 index = sources_.index.Revision();
+    const uint64 kinds = sources_.kinds.Revision();
+    const uint64 extensions = sources_.extensions.AssetThumbnailRevision();
+    if (index == indexRevision_ && kinds == kindRevision_ && extensions == extensionRevision_) {
+        return;
+    }
+
+    // 등록이 빠졌으면 그 모듈의 일감을 바로 놓는다. 그림은 등록이 돌아오면 다시 만든다.
+    if (extensions != extensionRevision_) {
+        DropPainting();
+    }
+
+    indexRevision_ = index;
+    kindRevision_ = kinds;
+    extensionRevision_ = extensions;
+    for (Entry& entry : entries_) {
+        entry.isKeyStale = true;
+    }
+}
+
+void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
+    TypeId type{};
+    const AssetThumbnailExtension* extension = FindExtension(entry.asset, type);
+    ErrorCode error = ErrorCode::NotFound;
+    if (extension != nullptr) {
+        auto key = MakeAssetThumbnailKey(sources_.index, entry.asset, extension->version, closure_);
+        if (key) {
+            entry.isKeyStale = false;
+            if (entry.hasKey && entry.key == key.Value()) {
+                return;
+            }
+
+            entry.key = key.Value();
+            entry.hasKey = true;
+            // 읽는 중이던 앞 열쇠의 결과는 AdvanceReads가 버리고 새 열쇠로 다시 읽는다.
+            if (entry.stage != Stage::Reading) {
+                entry.stage = Stage::Wanted;
+            }
+
+            if (entry.hasFailed && entry.failedKey == entry.key) {
+                entry.stage = Stage::Settled;
+            }
+
+            return;
+        }
+
+        error = key.Error();
+    }
+
+    // 색인에 없거나 같은 id가 둘이거나 그리는 법이 없는 에셋이다. 그 밖의 오류(할당 실패)는 다음
+    // Tick이 다시 셈한다.
+    if (error != ErrorCode::NotFound && error != ErrorCode::AlreadyExists) {
+        return;
+    }
+
+    entry.isKeyStale = false;
+    entry.hasKey = false;
+    if (entry.stage != Stage::Reading) {
+        entry.stage = Stage::Settled;
+    }
+
+    Hide(entry);
+    // 그림이 없던 항목도 Pending에서 Unavailable로 바뀐다.
+    ++revision_;
+}
+
+void AssetThumbnailService::AdvanceReads() noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.stage != Stage::Reading) {
+            continue;
+        }
+
+        raster::RasterImage image(allocator_);
+        const AssetThumbnailRead read = sources_.store.PollRead(entry.readKey, image);
+        if (read == AssetThumbnailRead::Pending) {
+            continue;
+        }
+
+        if (!entry.hasKey) {
+            entry.stage = Stage::Settled;
+            continue;
+        }
+
+        if (!(entry.key == entry.readKey)) {
+            const bool hasFailed = entry.hasFailed && entry.failedKey == entry.key;
+            entry.stage = hasFailed ? Stage::Settled : Stage::Wanted;
+            continue;
+        }
+
+        if (read == AssetThumbnailRead::Missing) {
+            entry.stage = Stage::Unpainted;
+            continue;
+        }
+
+        entry.stage = Stage::Settled;
+        if (auto shown = Show(entry, image); !shown) {
+            Fail(entry, entry.key, shown.Error());
+        }
+    }
+}
+
+void AssetThumbnailService::StartReads() noexcept {
+    uint32 pending = 0;
+    for (const Entry& entry : entries_) {
+        pending += entry.stage == Stage::Reading ? 1 : 0;
+    }
+
+    while (pending < MaxPendingReads) {
+        Entry* next = nullptr;
+        for (Entry& entry : entries_) {
+            const bool isCandidate = entry.stage == Stage::Wanted && entry.holders > 0;
+            if (isCandidate && (next == nullptr || entry.order < next->order)) {
+                next = &entry;
+            }
+        }
+
+        if (next == nullptr) {
+            return;
+        }
+
+        // 저장소에 맡기지 못하면(정지·할당 실패) 파일이 없는 것과 같다. 새로 만든다.
+        if (!sources_.store.BeginRead(next->key)) {
+            next->stage = Stage::Unpainted;
+            continue;
+        }
+
+        next->stage = Stage::Reading;
+        next->readKey = next->key;
+        ++pending;
+    }
+}
+
+bool AssetThumbnailService::HasUnsavedEdit(AssetId asset) noexcept {
+    if (!sources_.hasUnsavedEdit.IsBound()) {
+        return false;
+    }
+
+    // 열쇠를 셈하는 걸음이 닿는 에셋을 closure_에 적는다(판 번호는 닿는 집합과 상관없다).
+    if (!MakeAssetThumbnailKey(sources_.index, asset, 0, closure_)) {
+        return true;
+    }
+
+    for (const AssetId& reached : closure_) {
+        if (sources_.hasUnsavedEdit.Execute(reached)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void AssetThumbnailService::AdvancePainting() noexcept {
+    if (!painting_) {
+        return;
+    }
+
+    Painting& painting = *painting_;
+    Entry* entry = FindEntry(painting.asset);
+    const bool isCurrent = entry != nullptr && entry->hasKey && !entry->isKeyStale &&
+                           entry->key == painting.key && entry->stage == Stage::Unpainted;
+    // 읽기를 건 그림은 결과를 거둔 뒤에 버린다(렌더러에 남은 읽기를 두지 않는다).
+    // 화면에서 사라진 에셋의 것은 끝까지 만든다(파일에 남아 다시 보일 때 쓴다).
+    const bool isUseful = isCurrent && !HasUnsavedEdit(painting.asset);
+    if (!isUseful && !painting.isCapturing) {
+        DropPainting();
+        return;
+    }
+
+    raster::RasterImage image(allocator_);
+    auto done = StepPainting(painting, image);
+    if (done && !done.Value()) {
+        return;
+    }
+
+    const ContentHash key = painting.key;
+    DropPainting();
+    if (!isUseful) {
+        return;
+    }
+
+    if (!done) {
+        Fail(*entry, key, done.Error());
+        return;
+    }
+
+    if (auto shown = Show(*entry, image); !shown) {
+        Fail(*entry, key, shown.Error());
+        return;
+    }
+
+    entry->stage = Stage::Settled;
+    ++painted_;
+    const auto written = sources_.store.Write(key, Move(image));
+    const ErrorCode error = written ? ErrorCode::None : written.Error();
+    if (error != ErrorCode::None && error != reportedWrite_) {
+        Log::Warning(LogEditorFramework,
+                     "Asset thumbnails could not be handed to the thumbnail folder ({Error}); they "
+                     "are made again the next time the editor starts",
+                     ErrorCodeName(error));
+    }
+
+    reportedWrite_ = error;
+}
+
+Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
+                                                 raster::RasterImage& image) noexcept {
+    if (painting.target == ui::NoUiTexture) {
+        IntVec2 size;
+        auto prepared = painting.job->Prepare(size);
+        if (!prepared || !prepared.Value()) {
+            return prepared;
+        }
+
+        const int32 maxSize = static_cast<int32>(AssetThumbnailMaxSize);
+        if (size.x < 1 || size.y < 1 || size.x > maxSize || size.y > maxSize) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        painting.width = static_cast<uint32>(size.x);
+        painting.height = static_cast<uint32>(size.y);
+        auto target = sources_.renderer.CreateRenderTarget(painting.width, painting.height,
+                                                           ui::UiTextureSampling::Image);
+        if (!target) {
+            return Result<bool>::Failure(target.Error());
+        }
+
+        painting.target = target.Value();
+    }
+
+    if (!painting.isDrawing) {
+        if (auto drawn = painting.job->Draw(painting.target); !drawn) {
+            return Result<bool>::Failure(drawn.Error());
+        }
+
+        painting.isDrawing = true;
+    }
+
+    if (!painting.isCapturing) {
+        auto drawn = painting.job->IsDrawn();
+        if (!drawn || !drawn.Value()) {
+            return drawn;
+        }
+
+        auto capture = sources_.renderer.RequestCapture(painting.target);
+        if (!capture) {
+            return Result<bool>::Failure(capture.Error());
+        }
+
+        painting.capture = capture.Value();
+        painting.isCapturing = true;
+    }
+
+    if (auto taken = sources_.renderer.TakeCapture(painting.capture, image.pixels); !taken) {
+        // 아직 GPU가 그리는 중이면 다음 Tick에 다시 본다.
+        return taken.Error() == ErrorCode::NotReady ? Result<bool>::Success(false)
+                                                    : Result<bool>::Failure(taken.Error());
+    }
+
+    if (image.pixels.Size() !=
+        static_cast<usize>(painting.width) * painting.height * ThumbnailBytesPerPixel) {
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    image.format = raster::PixelFormat::RGBA8;
+    image.width = painting.width;
+    image.height = painting.height;
+    return Result<bool>::Success(true);
+}
+
+AssetThumbnailService::Entry* AssetThumbnailService::NextUnpainted() noexcept {
+    Entry* next = nullptr;
+    for (Entry& entry : entries_) {
+        const bool isCandidate = entry.stage == Stage::Unpainted && entry.holders > 0 &&
+                                 (next == nullptr || entry.order < next->order);
+        if (isCandidate && !HasUnsavedEdit(entry.asset)) {
+            next = &entry;
+        }
+    }
+
+    return next;
+}
+
+void AssetThumbnailService::StartPainting() noexcept {
+    if (painting_) {
+        return;
+    }
+
+    Entry* entry = NextUnpainted();
+    if (entry == nullptr || (sources_.canPaint.IsBound() && !sources_.canPaint.Execute())) {
+        return;
+    }
+
+    if (auto begun = BeginPainting(*entry); !begun) {
+        Fail(*entry, entry->key, begun.Error());
+    }
+}
+
+Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
+    TypeId type{};
+    const AssetThumbnailExtension* extension = FindExtension(entry.asset, type);
+    if (extension == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto painting = UniquePtr<Painting>::TryMake(allocator_);
+    if (!painting) {
+        return Result<void>::Failure(painting.Error());
+    }
+
+    painting.Value()->asset = entry.asset;
+    painting.Value()->key = entry.key;
+    painting.Value()->lease = extension->lease;
+    auto job = extension->make.Execute(
+        AssetThumbnailArgs{.allocator = allocator_,
+                           .asset = entry.asset,
+                           .type = type,
+                           .preview = sources_.preview,
+                           .maxSize = static_cast<int32>(AssetThumbnailMaxSize)});
+    if (!job) {
+        return Result<void>::Failure(job.Error());
+    }
+
+    if (!job.Value()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    painting.Value()->job = Move(job.Value());
+    painting_ = Move(painting.Value());
+    return Result<void>::Success();
+}
+
+void AssetThumbnailService::DropPainting() noexcept {
+    if (!painting_) {
+        return;
+    }
+
+    // 일감이 렌더 타깃에 건 그리기를 먼저 거둔 뒤 타깃을 놓는다.
+    painting_->job.Reset();
+    if (painting_->target != ui::NoUiTexture) {
+        sources_.renderer.ReleaseTexture(painting_->target);
+    }
+
+    painting_.Reset();
+}
+
+void AssetThumbnailService::Fail(Entry& entry, const ContentHash& key, ErrorCode error) noexcept {
+    Log::Warning(LogEditorFramework,
+                 "The thumbnail of asset {Asset} could not be made ({Error}); its type icon is "
+                 "shown until the asset changes",
+                 entry.asset, ErrorCodeName(error));
+    entry.hasFailed = true;
+    entry.failedKey = key;
+    entry.stage = Stage::Settled;
+    Hide(entry);
+    ++revision_;
+}
+
+Result<void> AssetThumbnailService::Show(Entry& entry, const raster::RasterImage& image) noexcept {
+    auto texture = sources_.renderer.CreateTexture(
+        ui::UiTextureDesc{
+            .width = image.width, .height = image.height, .format = ui::UiTextureFormat::Rgba8Srgb},
+        image.pixels.View());
+    if (!texture) {
+        return Result<void>::Failure(texture.Error());
+    }
+
+    Hide(entry);
+    entry.texture = texture.Value();
+    entry.width = image.width;
+    entry.height = image.height;
+    entry.hasFailed = false;
+    ++revision_;
+    return Result<void>::Success();
+}
+
+void AssetThumbnailService::Hide(Entry& entry) noexcept {
+    if (entry.texture == ui::NoUiTexture) {
+        return;
+    }
+
+    sources_.renderer.ReleaseTexture(entry.texture);
+    entry.texture = ui::NoUiTexture;
+    entry.width = 0;
+    entry.height = 0;
+    ++revision_;
+}
+
+void AssetThumbnailService::Trim() noexcept {
+    usize shown = 0;
+    for (const Entry& entry : entries_) {
+        shown += entry.texture != ui::NoUiTexture ? 1 : 0;
+    }
+
+    while (shown > AssetThumbnailCacheCount) {
+        Entry* oldest = nullptr;
+        for (Entry& entry : entries_) {
+            const bool isUnused = entry.holders == 0 && entry.texture != ui::NoUiTexture;
+            if (isUnused && (oldest == nullptr || entry.released < oldest->released)) {
+                oldest = &entry;
+            }
+        }
+
+        if (oldest == nullptr) {
+            break;
+        }
+
+        Hide(*oldest);
+        --shown;
+    }
+
+    // 그림도 쥔 쪽도 없는 항목을 뺀다. 읽는 중이면 결과를 거둔 뒤에, 만들지 못한 것은 다시 해 보지
+    // 않도록 남긴다.
+    for (usize at = entries_.Size(); at > 0; --at) {
+        const Entry& entry = entries_[at - 1];
+        const bool isUnused = entry.holders == 0 && entry.texture == ui::NoUiTexture;
+        const bool isPainting = painting_ && painting_->asset == entry.asset;
+        if (isUnused && !isPainting && !entry.hasFailed && entry.stage != Stage::Reading) {
+            (void)entries_.TryRemoveAt(at - 1);
+        }
+    }
+}
+
+void AssetThumbnailService::Tick() noexcept {
+    sources_.store.Tick();
+    NoteChanges();
+    for (Entry& entry : entries_) {
+        if (entry.isKeyStale && entry.holders > 0) {
+            UpdateKey(entry);
+        }
+    }
+
+    AdvanceReads();
+    StartReads();
+    AdvancePainting();
+    StartPainting();
+    Trim();
+    NotePendingWork();
+}
+
+void AssetThumbnailService::NotePendingWork() noexcept {
+    hasPendingWork_ = static_cast<bool>(painting_);
+    for (const Entry& entry : entries_) {
+        const bool isReading = entry.stage == Stage::Reading;
+        const bool isWaiting =
+            entry.holders > 0 && (entry.stage == Stage::Wanted || entry.isKeyStale);
+        hasPendingWork_ = hasPendingWork_ || isReading || isWaiting;
+    }
+
+    if (hasPendingWork_ || NextUnpainted() == nullptr) {
+        return;
+    }
+
+    // 막힌 만들기(게이트·저장하지 않은 변경)는 세지 않는다. 풀리면 다음 Tick이 시작한다.
+    hasPendingWork_ = !sources_.canPaint.IsBound() || sources_.canPaint.Execute();
+}
+
+} // namespace rocks::editor

@@ -1,0 +1,33 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+
+namespace rocks {
+
+class AssetIndex;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+// 에셋 썸네일의 열쇠다(Docs/Design/RocksStrata 52장 STD341). 대상과 Hard·Build 의존으로 닿는 모든
+// 에셋의 패키지 지문, 그리는 법의 판 번호를 합친 해시다. 쓰는 텍스처를 고치면 머티리얼과 메시의
+// 열쇠도 바뀐다. 의존을 적은 순서는 결과를 바꾸지 않는다. 색인에 없는(또는 같은 id가 둘인) 의존은
+// "없음"으로 들어가, 그 에셋이 생기면 열쇠가 바뀐다.
+//
+// closure에 대상과 닿은 에셋 id를 id 순으로 쓴다(덮어쓴다 — 저장하지 않은 변경이 걸렸는지 볼 때
+// 쓴다, STD347). painterVersion은 그리는 함수가 바뀔 때 올리는 번호다. 오류: 대상이 색인에 없음
+// NotFound, 같은 id가 둘 AlreadyExists, 할당 실패.
+//
+// 사용 예:
+//   Array<AssetId> closure(allocator);
+//   auto key = MakeAssetThumbnailKey(index, asset, painterVersion, closure);
+//   if (key) { store.BeginRead(key.Value()); }
+Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset,
+                                          uint32 painterVersion, Array<AssetId>& closure) noexcept;
+
+} // namespace rocks::editor

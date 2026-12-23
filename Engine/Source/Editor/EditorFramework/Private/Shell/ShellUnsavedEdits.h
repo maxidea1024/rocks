@@ -62,6 +62,10 @@ public:
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
 
+    // viewport가 asset의 저장된 모습 대신 편집본을 보이고 있는가다(저장된 모습으로 돌리는 중도
+    // 든다 — 썸네일이 그 그림을 저장된 내용으로 남기지 않는다, 52장 STD347).
+    bool HasEdit(AssetId asset) const noexcept;
+
 private:
     // 편집본을 쓰려고 한 패키지 하나다.
     struct Edit {

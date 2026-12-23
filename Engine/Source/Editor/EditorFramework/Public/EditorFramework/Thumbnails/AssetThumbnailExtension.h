@@ -1,0 +1,63 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
+#include <UiCore/Rendering/UiTexture.h>
+
+namespace rocks::editor {
+
+// 썸네일 하나를 만드는 일감이다(Docs/Design/RocksStrata 52.4절 7). 편집기 모듈이 자기 에셋 타입의
+// 그리는 법을 구현하고, 썸네일 서비스가 프레임마다 Prepare → Draw(한 번) → IsDrawn 순으로 부른다.
+// 어느 함수도 기다리지 않는다. 오류를 돌려주면 그 내용의 썸네일은 만들지 못한 것이다(내용이 바뀌면
+// 다시 해 본다). 부서질 때 쥔 것(텍스처 사용·미리보기 World)을 모두 놓는다 — 언제든 부서질 수 있다.
+class ROCKS_EDITORFRAMEWORK_API AssetThumbnailJob {
+public:
+    virtual ~AssetThumbnailJob() noexcept = default;
+
+    // 그릴 준비가 됐는가다(에셋 로드·업로드·셰이더). 됐으면 size에 그림 크기(픽셀, 변마다 1 이상
+    // AssetThumbnailArgs::maxSize 이하)를 쓴다.
+    virtual Result<bool> Prepare(IntVec2& size) noexcept = 0;
+    // target(Prepare가 준 크기의 렌더 타깃) 전체에 그림을 그리게 한다.
+    virtual Result<void> Draw(ui::UiTextureId target) noexcept = 0;
+    // Draw가 건 그리기가 프레임에 실렸는가다. 참이면 서비스가 target을 읽는다.
+    virtual Result<bool> IsDrawn() noexcept = 0;
+};
+
+// 일감의 재료다. preview의 서비스들은 일감보다 오래 산다.
+struct AssetThumbnailArgs {
+    Allocator& allocator;
+    AssetId asset;
+    // 색인이 아는 에셋 타입이다(등록한 타입의 파생일 수 있다).
+    TypeId type;
+    AssetEditorPreviewArgs preview{};
+    // 그림 긴 변의 최대 픽셀 수다.
+    int32 maxSize = 0;
+};
+
+using AssetThumbnailMaker =
+    Delegate<Result<UniquePtr<AssetThumbnailJob>>(const AssetThumbnailArgs&)>;
+
+// 에셋 타입의 썸네일 등록이다(ShellExtensions::RegisterAssetThumbnail — 52장 STD344). version은
+// 그리는 법의 판이다. 같은 에셋의 그림이 달라지게 고치면 올린다 — 저장된 그림을 새로 만든다.
+// lease는 등록한 모듈의 코드 lease다(만든 일감이 사는 동안 서비스가 사본을 쥔다).
+//
+// 사용 예(편집기 모듈 Startup):
+//   auto token = shell->Extensions().RegisterAssetThumbnail(
+//       types, {.make = AssetThumbnailMaker::CreateLambda(
+//                   [](const AssetThumbnailArgs& args) noexcept { return MakeJob(args); }),
+//               .version = 1,
+//               .lease = context.Lease()});
+struct AssetThumbnailExtension {
+    AssetThumbnailMaker make{};
+    uint32 version = 1;
+    ModuleLease lease{};
+};
+
+} // namespace rocks::editor

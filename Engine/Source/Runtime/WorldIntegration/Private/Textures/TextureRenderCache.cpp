@@ -324,6 +324,7 @@ void TextureRenderCache::Upload(AssetId texture, const Entry& entry, Version& ve
             info.state = TextureRenderState::Uploading;
             info.dimension = source.source.dimension;
             info.format = source.source.format;
+            info.group = asset.lodGroup;
             info.swizzle = source.swizzle;
             const TexturePlatformData& data = asset.platformData;
             info.width = data.sizeX;

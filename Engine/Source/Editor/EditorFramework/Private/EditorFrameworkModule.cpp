@@ -55,6 +55,7 @@
 #include "Shell/ShellTryout.h"
 #include "Shell/ShellUnsavedEdits.h"
 #include "Shell/ShellUnsavedEditsView.h"
+#include "Thumbnails/ShellThumbnails.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
@@ -753,12 +754,28 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
+        const ShellThumbnails* thumbnails;
     };
     // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 원천과 장면 연결이 선 뒤 켠다.
     ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
     ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
                                    platform::PhysicalFileSystem(),
                                    assets.Session().Layout().SavedDirectory(), unsavedEditsView);
+    // 에셋 썸네일이다(52장). 만드는 일감이 미리보기 서비스를 쓰므로 그 뒤에 만들어 먼저 부순다.
+    ShellThumbnails thumbnails(allocator, {.index = assets.Session().Service().Index(),
+                                           .kinds = kinds,
+                                           .extensions = extensions,
+                                           .renderer = renderer,
+                                           .preview = {.worlds = &previewWorlds,
+                                                       .scenes = &scenes,
+                                                       .textures = &textures,
+                                                       .commands = &commands,
+                                                       .menus = &menus,
+                                                       .settings = args.settings},
+                                           .tryout = tryout,
+                                           .sceneConnection = sceneConnection,
+                                           .unsavedEdits = unsavedEdits});
+    thumbnails.Start(assets.Session().Layout().IntermediateDirectory());
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
                                         .assets = &assets,
                                         .levels = &levels,
@@ -768,12 +785,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .lightingValidity = &lightingValidity,
                                         .sceneConnection = &sceneConnection,
                                         .sourceCode = &sourceCode,
-                                        .unsavedEdits = &unsavedEdits};
+                                        .unsavedEdits = &unsavedEdits,
+                                        .thumbnails = &thumbnails};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
     // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
     windows.SetWindowsHidden(headless);
+    // 끌기와 열린 메뉴를 보고 썸네일 만들기를 미룬다(52장 STD343).
+    thumbnails.SetWindows(&windows);
+    ROCKS_ON_SCOPE_EXIT {
+        thumbnails.SetWindows(nullptr);
+    };
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
     // 글자 거리장 정책은 ui.font.* 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 콘솔에서 바꾼 값이
@@ -825,6 +848,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 정한 수만큼 읽는다(Ignis 14.9.10절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
+               background->thumbnails->HasPendingWork() ||
                background->assetSource->HasPendingWork() ||
                background->lightingValidity->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
@@ -859,6 +883,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellSparksCommands* sparksCommands;
         SourceCodeAccess* sourceCode;
         EditorWorldServices* worldServices;
+        ShellThumbnails* thumbnails;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -880,7 +905,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .levels = &levels,
                               .sparksCommands = &sparksCommands,
                               .sourceCode = &sourceCode,
-                              .worldServices = &worldServices};
+                              .worldServices = &worldServices,
+                              .thumbnails = &thumbnails};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -896,6 +922,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout
         // 앞에서 돈다).
         frame->sceneConnection->PumpAssets();
+        // 썸네일은 이 프레임의 색인과 로드 상태로 읽고 만든다(52.4절).
+        frame->thumbnails->Tick();
         // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
         // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
         // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
