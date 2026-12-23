@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
 
-## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 171)
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 172)
 
 Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
 
@@ -18,7 +18,7 @@ Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1�
 | TN7f | region gizmo, Copy/Paste, Mirror | 식 대조 시험, 실제 화면 |
 | TN7g | 기존 지형에 가져오기, 내보내기, Resize, 명령줄 `terrain-import`와 `terrain-export` | 왕복 시험 |
 
-TN7d–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
+TN7e–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 
 ### 8.9.2 TN7a — 계산
 
@@ -247,3 +247,92 @@ Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 
 **키.** `]`와 `[`는 Component 붓에서 칸 수를 바꾼다. 감쇠 키와 끌기의 세로는 Circle과 Pattern에서만 듣는다. 보이지 않는 값을 바꾸지 않으려는 것이다(UE는 바꾼다). 명령 Increase와 Decrease Alpha Brush Rotation을 더한다: `rotation`을 10°씩, −180에서 180까지. UE처럼 기본 키가 없다. Alpha와 지형에 붙인 Pattern에서만 듣는다. World 자리의 Pattern은 `worldRotation`을 쓰므로 듣지 않는다.
 
 **시험.** 세 붓의 식을 손으로 계산한 값과 견준다(회전, 가로와 세로가 다른 그림, 되풀이의 이음매, 음수 정점, World 원점과 돌린 지형, 지형 끝에서 자르기). 자리 식과 붓 값이 같은 texel을 읽음. Component 붓의 빈 칸과 경계 줄. 그림 없는 적용의 거부. 표시는 붓을 바꿀 때 텍스처를 한 번만 올리고 지우면 놓음. 모드는 도구마다의 붓 기억, 따라 돌기의 각도(시계를 정해서), 텍스처를 바꾸거나 비운 때, 붓마다 보이는 줄, 회전 명령의 끝 값.
+
+### 8.9.5 TN7d — Erosion, Hydro Erosion, Ramp
+
+| 단계 | 내용 |
+| --- | --- |
+| TN7d1 | 침식 두 도구의 계산(`TerrainTools`): 식, 설정 값, 칠 layer의 단단함, 적용 함수, 시험 |
+| TN7d2 | Ramp의 계산(`TerrainTools`): 경사로의 식, World 적용, 시험 |
+| TN7d3 | 편집 모드와 패널: 침식 도구의 연결, Ramp의 점 놓기와 gizmo와 그림, 설정 줄, 아이콘 |
+
+`ER`은 UE `LE/Private/LandscapeEdModeErosionTools.cpp`, `RP`는 `LE/Private/LandscapeEdModeRampTool.cpp`다.
+
+**두 침식의 공통 규칙.** 둘 다 붓 도구다. 붓은 Circle, Alpha, Pattern이다. 합성 높이를 읽는다(`combinesLayers`). 격자는 붓 사각형보다 사방 한 정점 넓다. 정점은 행 우선으로 돌며 제자리에서 고친다. 뒤의 정점이 앞 정점의 새 값을 보므로 순서가 식의 일부다. 그래서 여러 스레드로 나누지 않는다.
+
+- 흙과 물은 붓 바로 바깥 한 정점까지 흘러갈 수 있다. 붓 값이 0인 정점은 그대로라는 8.9.2절 규칙의 하나뿐인 예외다(UE와 같다). 선택 영역으로 가린 정점도 가려지지 않은 정점과 맞닿은 줄은 흙을 받는다.
+- UE는 `uint16`으로 빼고 더해서, 세기가 1보다 크거나 높이가 0과 65535에 가까우면 값이 한 바퀴 돈다(깊은 골이 가장 높은 봉우리가 된다). Rocks는 0과 65535에서 자른다(11.2절).
+
+**Erosion**(`TerrainSculpt::Erode` — ER:66–308). 열 침식이다. 높은 정점의 흙을 이웃 넷 가운데 낮은 곳으로 옮긴다. `T`는 문턱(`erosionThreshold`), `b`는 붓 값, `s`는 세기다. `erosionIterations`번 되풀이하고, 한 번 도는 동안 아무것도 옮기지 않으면 끝낸다.
+
+1. 이웃마다 낙차 `d`를 구한다. `d·b > T`인 이웃만 낙차의 합 `D`와 최대 `M`에 든다. 하나도 없으면 다음 정점이다.
+2. `d > T`인 이웃마다 `(M − T)·무름·s·b·d / D`를 옮긴다. 이웃은 소수를 버린 값을 받고, 가운데는 버리기 전 값의 합에서 소수를 버린 만큼 준다.
+3. 끝나면 잡음을 더한다: `AddNoise(붓, T·s·min(반경 / 10000, 1), erosionNoiseMode, erosionNoiseScale)`.
+
+**칠 layer의 단단함.** `usesLayerHardness`면 정점마다 무름 = `1 − Σ weight / 255 · hardness`다(`TerrainLayerInfo::hardness`). 0 이하면 깎이지 않는다. 끄면 1이다.
+
+- weight는 높이와 같은 곳에서 읽는다: `combinesLayers`면 모든 edit layer를 병합한 것, 아니면 고른 edit layer의 것이다. UE는 늘 고른 edit layer의 weight만 봐서, 칠을 다른 layer에 둔 지형에서는 이 설정이 듣지 않는다(11.2절).
+- hardness 값은 `TerrainLayerHardnessSource`(id → 값)가 답한다. `TerrainLayerColorSource`와 같은 모양이다. 에디터는 layer info 에셋에서, 명령줄은 `TerrainPackageLayers`로, 시험은 테이블로 답한다. `TerrainSculptStroke::SetHardnessSource`로 준다. 켰는데 소스가 없으면 `InvalidArgument`이고, 답하지 못한 layer가 있으면 그 오류로 적용이 실패한다.
+- weight가 없는 layer는 묻지 않는다.
+
+**Surface Thickness는 두지 않는다.** UE의 `ErodeSurfaceThickness`는 침식이 칠 layer도 함께 옮길 때만 쓰는데, 그 길은 도구가 Heightmap만 지원해 켜지지 않는다(`GetTargetLayerActionType`의 "Only heightmaps are supported ATM"). 바꿔도 결과가 같은 값을 화면에 두지 않는다.
+
+**Hydro Erosion**(`TerrainSculpt::ErodeByRain` — ER:329–545). 물 침식이다. 정점마다 물과 흙(물이 나르는 양)을 정수로 갖는다.
+
+1. **비.** 붓 값이 1인 정점에만 온다. 양은 `rainAmount` 진폭의 잡음(무늬 `rainScale`)이고 0보다 큰 것만 쓴다. `TerrainRainMode::Everywhere`면 진폭을 더해 어디나 온다. 감쇠가 1인 붓에서는 가운데에만 온다(UE와 같다). 비는 적용마다 한 번이다.
+2. `hydroIterations`번 되풀이한다. 붓 값이 0보다 큰 정점마다:
+   - **녹이기.** `0.07·s·물·b`만큼 높이를 흙으로 옮긴다. 높이가 그보다 낮으면 하지 않는다.
+   - **흐르기.** 수면(높이 + 물)이 더 낮은 이웃 여덟의 평균 수면 `A`를 구한다. 그 가운데 땅도 낮은 이웃이 있으면 `A`에 `1 − 0.1·s`를 곱한다(0보다 작으면 0). `min(물, 수면 − A)·b`를 수면의 낙차에 비례해 나누고, 흙은 물을 따라 간다. 나눌 때마다 소수를 버린다.
+   - **마르기.** 남은 물을 반으로 줄인다. 물이 나를 수 있는 흙(`0.1·sedimentCapacity·물`)을 넘는 만큼 땅에 놓는다.
+3. 한 번 도는 동안 물이 남은 정점이 없으면 끝낸다.
+4. `smoothsHydro`면 `SmoothDetail(붓, 1, hydroDetailScale)`을 한다.
+
+**침식의 설정 값.** `TerrainSculptValues`에 더한다. 이름, 범위, 설명은 UE와 같다(`LandscapeEditorObject.h:421–474`).
+
+| 필드 | 이름 | 기본값과 범위 | 도구 |
+| --- | --- | --- | --- |
+| `erosionThreshold` | Threshold | 64(0–256, 끌기 0–128) | Erosion |
+| `erosionIterations` | Iterations | 28(1–300, 끌기 1–150) | Erosion |
+| `erosionNoiseMode` | Noise Mode | Sub(내리기만) | Erosion |
+| `erosionNoiseScale` | Noise Scale | 60(1–512, 끌기 1.1–256) | Erosion |
+| `usesLayerHardness` | Use Layer Hardness | 거짓 | Erosion |
+| `rainAmount` | Rain Amount | 128(1–512, 끌기 1–256) | Hydro Erosion |
+| `sedimentCapacity` | Sediment Capacity | 0.3(0.1–1) | Hydro Erosion |
+| `hydroIterations` | Iterations | 75(1–300, 끌기 1–150) | Hydro Erosion |
+| `rainMode` | Initial Rain Distribution | Both(잡음), Positive(`Everywhere` — 어디나) | Hydro Erosion |
+| `rainScale` | Rain Distribution Scale | 60(1–512, 끌기 1.1–256) | Hydro Erosion |
+| `smoothsHydro`, `hydroDetailScale` | Detail Smooth | 참, 0.01(0–0.99) | Hydro Erosion |
+| `rampWidth` | Ramp Width | 2000 cm(1 이상, 끌기 1–8192, 지수 3) | Ramp |
+| `rampSideFalloff` | Side Falloff | 0.4(0–1) | Ramp |
+
+**Ramp의 식**(RP:27–75, 486–613). `TerrainRamp`는 두 끝점(지형 좌표의 정점 자리와 로컬 높이), 반폭(정점), 옆 감쇠다. UE는 사각형 셋을 삼각형으로 래스터하지만 값이 사각형마다 일차식이라 정점마다 바로 구할 수 있다. 끝점은 `P0`, `P1`이고 XY에서의 단위 방향은 `u`, 길이는 `L`이다.
+
+- `t = (p − P0)·u / L`이 0–1이고 가운데 선까지의 거리 `q`가 반폭 `w` 이하인 정점만 고친다(양 끝과 가장자리를 넣는다).
+- 안쪽 반폭은 `w·(1 − 감쇠)`다. 안쪽이면 `a = 1`, 바깥이면 `a = 0.5 − 0.5·cos(π·(w − q) / (w·감쇠))`다.
+- 새 높이는 `lerp(지금, lerp(h0, h1, t), a)`이고 0–65535로 자른 뒤 소수를 버린다. 올리기도 하고 내리기도 한다.
+- 반폭은 `rampWidth·0.5 / |scale X|`다. 두 점의 XY가 같으면 방향이 없어 아무것도 바꾸지 않는다. 화면은 이때 만들기 단추를 끈다. UE는 단추가 켜진 채 아무 일도 하지 않는다.
+
+**Ramp의 적용.** `AddTerrainRamp(world, 지형, layer, ramp, combinesLayers, sink)`가 경사로를 덮는 사각형을 지형 크기로 자르고, `TerrainLayerHeights`로 읽어 식을 적용하고 쓴 뒤 바뀐 component의 병합을 예약한다. 붓도 선택 영역도 쓰지 않는다(UE `SupportsMask` 거짓). 오류와 되돌리기는 `TerrainSculptStroke::Apply`와 같다. 병합 예약은 두 곳이 같은 함수를 쓴다.
+
+**편집 모드(TN7d3).** 침식 두 도구는 다른 붓 도구와 같은 길이다. 도구 막대의 차례는 UE와 같다(`SLandscapeEditor.cpp:249–262`): Sculpt, Erase, Smooth, Flatten, Ramp, Erosion, Hydro, Noise.
+
+Ramp는 `TerrainRampTool`이 갖는다. 두 점은 지형 좌표로 갖고, 도구에 들어오거나 지형이 바뀌면 지운다. 적용한 뒤에는 남는다(폭을 바꿔 undo하고 다시 만들 수 있다 — UE와 같다). 점은 화면 상태라 undo에 남지 않는다.
+
+| 입력 | 하는 일 |
+| --- | --- |
+| 왼쪽 누름 | 점이 둘보다 적으면 그 자리에 점을 더해 고른다. 둘이면 고른 점을 그 자리로 옮긴다. 누른 채 끌면 고른 점이 따라온다. 첫 점을 놓고 끌면 두 번째 점이 생겨 따라온다 |
+| 점 위의 왼쪽 누름 | 그 점을 고르고 끈다. 자리는 끌 때만 바뀐다 |
+| gizmo | 고른 점에 이동 gizmo를 보인다(지형 회전에 맞춘 축). 점의 높이는 이것으로만 땅에서 뗀다 |
+| Enter | 적용한다 |
+| Esc | 끌고 있으면 끌기 전 자리로, 아니면 점을 모두 지운다 |
+| End | 고른 점을 그 자리의 지형 높이(병합 높이의 쌍선형 보간)로 내린다. 둘레 네 정점이 모두 있을 때만 한다 |
+| `]`, `[` | 폭을 5 %씩, 적어도 1 cm. 정수로 맞추고 1에서 8192까지. 붓 크기 명령과 같은 키다 |
+
+- 고칠 수 없는 layer와 칸이 모자란 적용은 다른 도구와 같은 창으로 알린다. 점이 둘이 아니면 단추가 꺼지고 Enter는 "Cannot apply ramp, make sure 2 control points are used."를 알린다. 점을 놓는 것은 layer를 고칠 수 없어도 된다(UE는 막지 않는다).
+- 그림은 선이다. 점은 원 셋(세 축에 수직인 원)으로 된 공이고 반경은 `rampWidth / 4`를 10–500 cm와 두 점 거리의 절반으로 자른 값의 절반이다. 고른 점은 선택 색이다. 점이 둘이면 바깥 두 변은 점선, 안쪽 사각형은 앞에 점선과 장면에 가려지는 실선이다. 점선 한 칸은 50 cm다. UE의 점은 텍스처를 붙인 sprite인데 편집 표시(`SceneViewElements`)에는 선과 삼각형만 있다.
+- 누름이 점 위인지는 화면에서 본다: 점의 자리에서 그 반경(적어도 8 pixel) 안이고, 둘 다 해당하면 카메라에 가까운 점이다.
+- Transaction은 하나, 제목은 "Terrain Editing: Add ramp"다.
+
+**패널.** 침식의 줄은 위 테이블의 차례다. Tool Strength와 Combined Layers Operation은 침식 둘에, Combined Layers Operation은 Ramp에도 보인다. 침식 도구에는 붓 줄과 Select Mask 줄이 보이고 Ramp에는 보이지 않는다. Ramp는 안내("Click to add ramp points, then press "Add Ramp".")와 단추 둘(Reset, Add Ramp)을 더한다. 아이콘은 `Terrain/Ramp`, `Terrain/Erosion`, `Terrain/HydroErosion`이다.
+
+**시험.** 침식: UE 식을 그대로 옮긴 참조 계산과 정점마다 비교(난수 높이, 세기와 문턱을 바꿔), 0과 65535에서 자르기, 문턱보다 완만하면 그대로, 반복을 일찍 끝냄, 붓 밖으로는 한 정점까지만, 단단함 1이면 그대로이고 0.5면 덜 깎임, 비 두 방식, 물이 마르면 끝남. World: 병합 weight와 고른 layer weight의 차이, 소스가 없거나 답하지 못한 때, undo. Ramp: 수평과 비스듬한 방향, 감쇠 0과 1, 끝과 가장자리 정점, 뒤집은 두 점이 같은 결과, 지형 밖으로 나간 경사로, 같은 XY, alpha 0.5 layer에서 병합 높이. 모드: 위 입력 테이블의 줄마다, 적용 뒤에 남는 점, 지형을 바꾸면 지워짐, 단추의 켜짐, 도구마다 보이는 줄.
