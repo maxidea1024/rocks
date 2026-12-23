@@ -43,7 +43,7 @@ using ValueArrayResize = Result<void> (*)(void* arrayValue, usize count) noexcep
 // 실패하면 대상 그대로). 두 상자의 원소·키·값 종류가 같아야 한다(아니면 InvalidArgument).
 using ValueContainerCopy = Result<void> (*)(void* target, const void* source) noexcept;
 
-// 묶음 멤버 칸(detail::ErasedSlot) 안에서 값이 있는 자리다.
+// 런타임 struct(묶음·Sparks struct)의 멤버 칸(detail::ErasedSlot) 안에서 값이 있는 자리다.
 enum class ValueSlotPart : uint8 {
     // 칸 자체다 — C++ 형식 값의 주소가 없어 ValueLocation::SlotAccess로 읽고 쓴다.
     Slot,
@@ -171,8 +171,8 @@ public:
         return arrayResize_;
     }
 
-    // 끝 값이 Array<E>·정적 배열 통째일 때 원소 주소 함수와 원소 값 연산 표다(Registry 컨테이너·
-    // 그 밖은 null — 원소 값 연산 표는 Ops()와 같은 조건).
+    // 끝 값이 Array<E>·정적 배열 통째일 때 원소 주소 함수와 원소 값 연산 표다(StructRefArray·
+    // 그 밖은 null — 원소 값 연산 표는 Ops()와 같은 조건이라 ObjectRefArray면 null이다).
     ValueElementAddress ElementAddress() const noexcept {
         return elementAddress_;
     }
@@ -319,7 +319,8 @@ ResolveValueLocation(TypeRegistry& types, const TypeLease& root, PropertyPath pa
 // 참조 값 안으로는 내려가지 않는다(다른 객체라 따로 푼다). registry는 classType의 것이다.
 //
 // 오류: classType이 클래스가 아니거나 path가 비면 TypeMismatch(NotStruct), 값 자리를 주지 않는
-// 필드(객체 밖 필드·참조 칸·손으로 쓴 thunk)는 Unsupported(NoPathAccess)다.
+// 필드(참조 칸·손으로 쓴 thunk·값 자리 표가 없는 객체 밖 필드)는 Unsupported(NoPathAccess)다. 객체
+// 밖 필드(Sparks 필드)의 단계는 ObjectFieldView가 여는 상자 값에서 시작한다.
 ROCKS_OBJECTRUNTIME_API Result<void>
 ResolveObjectValueLocation(ObjectRegistry& registry, const ObjectAccessContext& access,
                            const TypeLease& classType, PropertyPath path,

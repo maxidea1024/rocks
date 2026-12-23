@@ -206,6 +206,14 @@ void* ContainerElementAddress(void* arrayValue, usize index) noexcept {
     }
 }
 
+// ObjectRefArray<T> 값의 index 원소 칸이다(ObjectRef<T>와 배치가 같다 — 범위 밖은 nullptr). 읽기
+// 전용이다. 원소는 Registry API로만 바꾼다.
+template <class Container>
+void* ReferenceElementAddress(void* arrayValue, usize index) noexcept {
+    const Span<const ObjectHandle> handles = static_cast<const Container*>(arrayValue)->View();
+    return index < handles.Size() ? const_cast<ObjectHandle*>(&handles[index]) : nullptr;
+}
+
 // Array<E> 값의 원소 수를 바꾼다(RuntimeStructFieldOps::resize — 원소가 예외 없이 기본 생성되는
 // 배열만 채운다).
 template <class Container>
@@ -256,8 +264,12 @@ void FillMemberValueOps(RuntimeStructFieldOps& ops) noexcept {
         }
     } else if constexpr (ArrayField<Member>::Supported) {
         using Element = typename ArrayField<Member>::Element;
-        // Registry 컨테이너(ObjectRefArray·StructRefArray)는 원소 자리를 주지 않는다.
-        if constexpr (!ArrayField<Member>::Registry) {
+        // Registry 컨테이너는 참조 원소만 읽게 한다(StructRefArray는 원소 자리를 주지 않는다).
+        if constexpr (ArrayField<Member>::Registry) {
+            if constexpr (!ReflectedStructField<Element>::Supported) {
+                ops.element = &ReferenceElementAddress<Member>;
+            }
+        } else {
             ops.element = &ContainerElementAddress<Member>;
             ops.elementValue = CopyableValueOps<Element>();
             if constexpr (IsNothrowConstructibleV<Element>) {

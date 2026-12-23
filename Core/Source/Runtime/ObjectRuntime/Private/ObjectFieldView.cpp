@@ -3,6 +3,7 @@
 #include "PropertyPathInternal.h"
 #include <Core/Move.h>
 #include <Object/ObjectAccessContext.h>
+#include <Object/ObjectFieldShape.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/RuntimeTypeOps.h>
 
@@ -17,10 +18,10 @@ void ObjectFieldView::Close() noexcept {
 }
 
 Result<void> ObjectFieldView::Open(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle object, TypeId classType,
-                                   const Guid& field) noexcept {
+                                   ObjectHandle object, TypeId classType, const Guid& field,
+                                   const ObjectFieldShape* expected) noexcept {
     Close();
-    // getter와 빌린 주소는 실행 문맥을 본다.
+    // getter·host와 빌린 주소는 실행 문맥을 본다.
     ObjectAccessScope scope(access);
     auto type = registry.AcquireType(access, object);
     if (!type) {
@@ -36,8 +37,12 @@ Result<void> ObjectFieldView::Open(ObjectRegistry& registry, const ObjectAccessC
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    if (expected != nullptr && !ObjectFieldShape::Of(type.Value(), index).Matches(*expected)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     const RuntimeFieldOps* const ops = type.Value().FieldOps(index);
-    if (ops != nullptr && ops->getter != nullptr) {
+    if (ops != nullptr && (ops->getter != nullptr || ops->external != nullptr)) {
         const PathStep step{field};
         if (auto detached = PathDetach(registry, access, PathTarget(object),
                                        PropertyPath{Span<const PathStep>(&step, 1)}, box_);

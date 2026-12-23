@@ -198,6 +198,37 @@ TEST(ObjectFieldView_ReadsReferences) {
     CHECK(view.Value() == &holder->next);
 }
 
+// 참조 배열의 원소는 ObjectRef<T>와 배치가 같은 handle 칸이다. 값 연산이 없어 읽기만 한다.
+TEST(ObjectFieldView_ReadsReferenceElements) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto root = fixture.Make<AssignHolder>();
+    auto target = fixture.Make<AssignTarget>();
+    AssignHolder* holder = fixture.Get(root);
+    REQUIRE(holder && fixture.Get(target));
+    REQUIRE(fixture.registry.AddReference(fixture.access, root.Handle(), holder->group,
+                                          ObjectHandle{}));
+    REQUIRE(fixture.registry.AddReference(fixture.access, root.Handle(), holder->group,
+                                          target.Handle()));
+
+    ValueLocation location;
+    REQUIRE(fixture.Resolve<AssignHolder>("group[1]", location));
+    CHECK(location.Kind() == ValueKind::ObjectReference);
+    CHECK(location.TargetType() == TypeIdOf<AssignTarget>());
+    CHECK(!location.CanCopy());
+    ObjectFieldView view(fixture.allocator);
+    REQUIRE(view.Open(fixture.registry, fixture.access, root.Handle(), TypeIdOf<AssignHolder>(),
+                      FieldOf<AssignHolder>("group")));
+    const auto* element = At<ObjectRef<AssignTarget>>(view, location);
+    REQUIRE(element);
+    CHECK(element->Handle() == target.Handle());
+    REQUIRE(fixture.Resolve<AssignHolder>("group[0]", location));
+    element = At<ObjectRef<AssignTarget>>(view, location);
+    CHECK(element != nullptr && element->Handle().IsNull());
+    REQUIRE(fixture.Resolve<AssignHolder>("group[2]", location));
+    CHECK(At<void>(view, location) == nullptr);
+}
+
 TEST(ObjectFieldView_ReadsBits) {
     Fixture fixture;
     REQUIRE(fixture.Start());
