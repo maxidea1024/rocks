@@ -188,7 +188,9 @@ private:
     Result<void> AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    // Sculpt 탭의 도구들이다. 경사로에는 붓과 영역의 줄이 없다.
     Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
 
     // 만든 칸을 기억하고 지금 값을 넣는다.
     ElementResult Keep(const SharedPtr<ui::Element>& element,
@@ -215,6 +217,8 @@ private:
     ElementResult MakeFlattenHeightCell(Allocator& allocator) noexcept;
     ElementResult MakeFlattenDropper(Allocator& allocator) noexcept;
     ElementResult MakeTerraceIntervalCell(Allocator& allocator) noexcept;
+    ElementResult MakeRampHint(Allocator& allocator) noexcept;
+    ElementResult MakeRampButtons(Allocator& allocator) noexcept;
     Result<void> SyncFlattenHeight(const TerrainSculptValues& sculpt,
                                    ui::NumericEntryBox& box) noexcept;
     // cm를 끌거나 치는 칸이다. 큰 값은 m나 km로 보인다.
@@ -273,6 +277,8 @@ private:
     void PressCreate() noexcept;
     void PressClearSelection() noexcept;
     void PressBrowse() noexcept;
+    void PressResetRamp() noexcept;
+    void PressAddRamp() noexcept;
 
     Allocator& allocator_;
     TerrainEditMode* mode_ = nullptr;
@@ -288,6 +294,8 @@ private:
     WeakPtr<ui::Element> dragCell_;
     // Flatten 목표 높이 칸의 스포이드다.
     WeakPtr<TerrainHeightDropperButton> dropper_;
+    // Add Ramp 단추다.
+    WeakPtr<ui::Element> rampButton_;
     // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
     String shownPath_{TerrainAllocator()};
 };

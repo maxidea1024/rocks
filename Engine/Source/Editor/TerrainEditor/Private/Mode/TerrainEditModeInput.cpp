@@ -1,4 +1,4 @@
-// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절과 8.9.3절).
+// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절, 8.9.3절, 8.9.5절).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -82,8 +82,8 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     press_ = Press::Ignored;
     const Ray<double> ray = projection->PixelToRay(pointer.pixel);
     if (block != TerrainEditBlock::None) {
-        // Sculpt 도구는 지형을 누른 때만 까닭을 알린다(UE).
-        if (!IsSculpting() || target_->HitSurface(ray)) {
+        // Sculpt 탭의 도구는 지형을 누른 때만 까닭을 알린다(UE).
+        if (ActiveTool() != nullptr || target_->HitSurface(ray)) {
             press_ = Press::Blocked;
             blocked_ = block;
         }
@@ -95,7 +95,9 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     hoverView_ = &view;
     hover_ = ray;
     TrackDirection(view);
-    if (TerrainTool* tool = ActiveTool(); tool == nullptr) {
+    if (kind_ == TerrainToolKind::Ramp) {
+        BeginRamp(*projection, pointer.pixel);
+    } else if (TerrainTool* tool = ActiveTool(); tool == nullptr) {
         BeginBrush(ray, pointer.modifiers.shift);
     } else if (const Optional<TerrainToolHit> hit = tool->Locate(*target_, ray);
                hit && stroke_->Begin(*tool, *hit, BrushSize())) {
@@ -139,6 +141,9 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
         }
     } else if (press_ == Press::Border) {
         new_->Drag(*projection, pointer.pixel);
+    } else if (press_ == Press::Ramp) {
+        ramp_->Drag(*projection, pointer.pixel);
+        modes_.RequestUpdate();
     } else {
         RefreshBrush();
     }
@@ -151,7 +156,7 @@ void TerrainEditMode::OnRelease(editor::EditorViewportView& view,
     // 끌기와 같은 길로 마지막 자리까지 적용한다. 붓은 같은 자리에 또 적용할 수 있으므로 움직인
     // 때만 준다.
     const bool hasMoved = !hoverPixel_ || !(*hoverPixel_ == pointer.pixel);
-    if (press_ == Press::Stroke || press_ == Press::Border ||
+    if (press_ == Press::Stroke || press_ == Press::Border || press_ == Press::Ramp ||
         (press_ == Press::Brush && hasMoved)) {
         OnDrag(view, pointer);
     }
@@ -208,6 +213,8 @@ void TerrainEditMode::FinishPress() noexcept {
         sizing_.Reset();
     } else if (ending == Press::Border) {
         new_->Release();
+    } else if (ending == Press::Ramp) {
+        ramp_->Release();
     }
 }
 
@@ -222,17 +229,37 @@ void TerrainEditMode::CancelPress() noexcept {
         CancelSizing();
     } else if (ending == Press::Border) {
         new_->Cancel();
+    } else if (ending == Press::Ramp) {
+        ramp_->Cancel();
     }
 }
 
 bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
                             const editor::EditorViewportKey& key) noexcept {
-    if (key.key != input::Key::Escape || !key.down || !CancelCurrent()) {
+    if (!key.down) {
         return false;
     }
 
-    view.RequestRedraw();
-    return true;
+    bool isTaken = false;
+    const bool isPlain = !key.modifiers.control && !key.modifiers.alt;
+    if (key.key == input::Key::Escape) {
+        isTaken = CancelCurrent();
+    } else if (kind_ == TerrainToolKind::Ramp && isPlain && modes_.CanEdit()) {
+        if (key.key == input::Key::Enter) {
+            isTaken = true;
+            if (!key.repeat) {
+                ApplyRamp(view);
+            }
+        } else if (key.key == input::Key::End) {
+            isTaken = SnapRampPoint();
+        }
+    }
+
+    if (isTaken) {
+        view.RequestRedraw();
+    }
+
+    return isTaken;
 }
 
 bool TerrainEditMode::CancelCurrent() noexcept {
@@ -240,6 +267,10 @@ bool TerrainEditMode::CancelCurrent() noexcept {
         CancelPress();
     } else if (pickedFlatten_) {
         EndFlattenPick(false);
+    } else if (ramp_->IsDragging()) {
+        ramp_->Cancel(); // gizmo로 끄는 중이다
+    } else if (!ramp_->Points().IsEmpty()) {
+        ramp_->Clear();
     } else {
         return false;
     }
@@ -384,6 +415,10 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return AppendFlattenPreview(elements);
     }
 
+    if (kind_ == TerrainToolKind::Ramp) {
+        return AppendRamp(elements);
+    }
+
     // 높이를 고치는 도구의 붓은 지형 표시가 그린다.
     TerrainTool* tool = ActiveTool();
     return tool == nullptr || brushKeys_.IsEmpty()
@@ -400,7 +435,15 @@ TerrainEditMode::Cursor(const editor::EditorViewportView& view,
         return input::MouseCursor::EyeDropper;
     }
 
-    if (kind_ != TerrainToolKind::New || !modes_.CanEdit()) {
+    if (!modes_.CanEdit()) {
+        return {};
+    }
+
+    if (kind_ == TerrainToolKind::Ramp) {
+        return RampCursor(view, pointer.pixel);
+    }
+
+    if (kind_ != TerrainToolKind::New) {
         return {};
     }
 
@@ -416,12 +459,32 @@ TerrainEditMode::Cursor(const editor::EditorViewportView& view,
     return input::MouseCursor::Hand;
 }
 
+Optional<input::MouseCursor> TerrainEditMode::RampCursor(const editor::EditorViewportView& view,
+                                                         const Vec2d& pixel) const noexcept {
+    const Optional<editor::EditorViewportProjection> projection =
+        ramp_->Points().IsEmpty() ? Optional<editor::EditorViewportProjection>()
+                                  : TerrainModeProjection(view);
+    const Optional<TerrainToolPreferences::Values> values =
+        projection ? ReadValues() : Optional<TerrainToolPreferences::Values>();
+    return values && ramp_->FindPoint(*projection, pixel, values->sculpt.rampWidth)
+               ? Optional<input::MouseCursor>(input::MouseCursor::Crosshair)
+               : Optional<input::MouseCursor>();
+}
+
 bool TerrainEditMode::UsesTransformGizmo() const noexcept {
     return false;
 }
 
 editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
-    return kind_ == TerrainToolKind::New && modes_.CanEdit() ? new_.Get() : nullptr;
+    if (!modes_.CanEdit()) {
+        return nullptr;
+    }
+
+    if (kind_ == TerrainToolKind::Ramp) {
+        return ramp_.Get();
+    }
+
+    return kind_ == TerrainToolKind::New ? new_.Get() : nullptr;
 }
 
 bool TerrainEditMode::AllowsSelection(ObjectHandle actor) const noexcept {

@@ -15,7 +15,9 @@
 
 namespace rocks {
 
-TerrainBrushStroke::TerrainBrushStroke(TerrainToolTarget& target) noexcept : target_(target) {
+TerrainBrushStroke::TerrainBrushStroke(TerrainToolTarget& target,
+                                       TerrainLayerHardnessSource& hardness) noexcept
+    : target_(target), hardness_(hardness) {
 }
 
 TerrainBrushStroke::~TerrainBrushStroke() {
@@ -39,6 +41,7 @@ bool TerrainBrushStroke::Begin(TerrainSculptTool tool, const TerrainToolHit& hit
     transaction_ = Move(transaction.Value());
     tool_ = tool;
     sculpt_ = TerrainSculptStroke(tool, target_.TerrainGuid(), target_.EditLayer());
+    sculpt_->SetHardnessSource(&hardness_);
     SetValues(values, brush);
     stillSeconds_ = 0.0;
     Add(hit.position, isShift);

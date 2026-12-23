@@ -66,6 +66,12 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
         return ui::VectorImageKey::FromPath("Terrain/Smooth");
     case TerrainToolKind::Flatten:
         return ui::VectorImageKey::FromPath("Terrain/Flatten");
+    case TerrainToolKind::Ramp:
+        return ui::VectorImageKey::FromPath("Terrain/Ramp");
+    case TerrainToolKind::Erosion:
+        return ui::VectorImageKey::FromPath("Terrain/Erosion");
+    case TerrainToolKind::HydroErosion:
+        return ui::VectorImageKey::FromPath("Terrain/HydroErosion");
     case TerrainToolKind::Noise:
         return ui::VectorImageKey::FromPath("Terrain/Noise");
     }

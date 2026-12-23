@@ -1,5 +1,5 @@
 // 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, component 붓 묶음. 새
-// 지형의 칸은 TerrainPanelNewCells.cpp, Sculpt 도구의 줄은 TerrainPanelSculptRows.cpp다.
+// 지형의 칸은 TerrainPanelNewCells.cpp, Sculpt 탭의 줄은 TerrainPanelSculptRows.cpp다.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -147,7 +147,8 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
         return AddNewRows(layout);
     }
 
-    return TerrainSculptToolOf(shape_.tool) ? AddSculptRows(layout) : AddBrushRows(layout);
+    return TerrainToolModeOf(shape_.tool) == TerrainToolMode::Sculpt ? AddSculptRows(layout)
+                                                                     : AddBrushRows(layout);
 }
 
 Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layout) noexcept {

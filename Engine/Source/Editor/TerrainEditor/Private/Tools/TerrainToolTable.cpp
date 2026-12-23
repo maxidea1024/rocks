@@ -1,4 +1,4 @@
-// 지형 편집 도구의 테이블(Docs/Design/Terrain 8.9.3절과 8.9.4절).
+// 지형 편집 도구의 테이블(Docs/Design/Terrain 8.9.3–8.9.5절).
 #include "TerrainToolTable.h"
 
 namespace rocks {
@@ -7,9 +7,10 @@ namespace {
 
 constexpr TerrainToolKind ToolTableManage[] = {TerrainToolKind::New, TerrainToolKind::Select,
                                                TerrainToolKind::Add, TerrainToolKind::Delete};
-constexpr TerrainToolKind ToolTableSculpt[] = {TerrainToolKind::Sculpt, TerrainToolKind::Erase,
-                                               TerrainToolKind::Smooth, TerrainToolKind::Flatten,
-                                               TerrainToolKind::Noise};
+constexpr TerrainToolKind ToolTableSculpt[] = {
+    TerrainToolKind::Sculpt,       TerrainToolKind::Erase, TerrainToolKind::Smooth,
+    TerrainToolKind::Flatten,      TerrainToolKind::Ramp,  TerrainToolKind::Erosion,
+    TerrainToolKind::HydroErosion, TerrainToolKind::Noise};
 // Component는 Sculpt만 쓰고 끝에 있다. 다른 도구는 앞의 셋이나 하나를 쓴다.
 constexpr TerrainBrushKind ToolTableBrushes[] = {TerrainBrushKind::Circle, TerrainBrushKind::Alpha,
                                                  TerrainBrushKind::Pattern,
@@ -37,8 +38,13 @@ Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept {
         return TerrainSculptTool::Smooth;
     case TerrainToolKind::Flatten:
         return TerrainSculptTool::Flatten;
+    case TerrainToolKind::Erosion:
+        return TerrainSculptTool::Erosion;
+    case TerrainToolKind::HydroErosion:
+        return TerrainSculptTool::HydroErosion;
     case TerrainToolKind::Noise:
         return TerrainSculptTool::Noise;
+    case TerrainToolKind::Ramp:
     case TerrainToolKind::New:
     case TerrainToolKind::Select:
     case TerrainToolKind::Add:
@@ -56,10 +62,13 @@ Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
         return every;
     case TerrainToolKind::Smooth:
     case TerrainToolKind::Flatten:
+    case TerrainToolKind::Erosion:
+    case TerrainToolKind::HydroErosion:
     case TerrainToolKind::Noise:
         return every.Left(ToolTableRoundBrushCount);
     case TerrainToolKind::Erase:
         return every.Left(1);
+    case TerrainToolKind::Ramp:
     case TerrainToolKind::New:
     case TerrainToolKind::Select:
     case TerrainToolKind::Add:

@@ -11,6 +11,7 @@
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainHeightRange.h"
 #include "../Tools/TerrainNewTool.h"
+#include "../Tools/TerrainRampTool.h"
 #include "../Tools/TerrainSelectTool.h"
 #include "../Tools/TerrainToolHit.h"
 #include "../Tools/TerrainToolKind.h"
@@ -110,8 +111,8 @@ public:
     // 그대로다.
     bool SetBrushKind(TerrainBrushKind kind) noexcept;
 
-    // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 다른 붓은 반경이다. 도구 설정의
-    // undo 하나다.
+    // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 다른 붓은 반경, 경사로는 폭이다.
+    // 도구 설정의 undo 하나다.
     void StepBrushSize(int32 step) noexcept;
     // 붓의 감쇠를 한 걸음 바꾼다. 감쇠를 쓰는 붓(Circle, Pattern)이 아니면 아무 일도 없다.
     void StepBrushFalloff(int32 step) noexcept;
@@ -154,12 +155,24 @@ public:
     const Optional<float>& PickedFlattenHeight() const noexcept {
         return pickedFlatten_;
     }
+
+    // --- 경사로(8.9.5절)
+
+    // 두 점이 있어 경사로를 만들 수 있는지다(단추가 켜지는 때). 고칠 수 없는 layer는 ApplyRamp가
+    // 알린다.
+    bool CanApplyRamp() const noexcept;
+    // 두 점을 잇는 경사로를 만든다. 레벨의 undo 하나다. 만들 수 없는 까닭은 from이 붙은 창 위에
+    // 보인다. 점은 남는다. 경사로 도구가 아니거나 점을 끄는 중이면 아무 일도 없다.
+    void ApplyRamp(const ui::Element& from) noexcept;
+    // 점을 모두 지운다.
+    void ResetRamp() noexcept;
+
     // 포인터가 편집 viewport 위에 있는지다. 카메라를 끄는 동안에도 참이다.
     bool IsPointerInside() const noexcept {
         return isPointerInside_;
     }
-    // Esc가 하는 일이다: 하던 누름을 취소하고, 없으면 목표 높이 고르기를 취소한다. 취소할 것이
-    // 없으면 거짓이다.
+    // Esc가 하는 일이다: 하던 누름을 취소하고, 없으면 목표 높이 고르기를 취소하거나 경사로의 점을
+    // 지운다. 취소할 것이 없으면 거짓이다.
     bool CancelCurrent() noexcept;
 
     TerrainToolDocument& Settings() noexcept {
@@ -257,6 +270,8 @@ private:
         Sizing,
         // New의 테두리를 끈다.
         Border,
+        // 경사로의 점을 끈다.
+        Ramp,
         // 쓸 수 없는 도구다. 놓을 때 까닭을 보인다.
         Blocked,
         // 자리가 없었거나 취소했다. 뗄 때까지 버린다.
@@ -294,9 +309,9 @@ private:
     // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
     void BuildCommands(const editor::PanelServices& services) noexcept;
 
-    // 지금 component 도구다. New와 높이를 고치는 도구면 null이다.
+    // 지금 component 도구다. New, 경사로, 붓으로 높이를 고치는 도구면 null이다.
     TerrainTool* ActiveTool() noexcept;
-    // 높이를 고치는 도구인지다.
+    // 붓으로 높이를 고치는 도구인지다.
     bool IsSculpting() const noexcept {
         return TerrainSculptToolOf(kind_).HasValue();
     }
@@ -357,7 +372,7 @@ private:
     // 누름이 값을 바꾸는 중인지다. 이 동안 대상과 붓을 다시 맞추지 않는다.
     bool IsChanging() const noexcept {
         return press_ == Press::Stroke || press_ == Press::Brush || press_ == Press::Sizing ||
-               press_ == Press::Border;
+               press_ == Press::Border || press_ == Press::Ramp;
     }
     // 누르는 동안 도구를 쓸 수 없게 되었는지다.
     bool IsPressStopped() const noexcept;
@@ -366,6 +381,17 @@ private:
                          StringView title) noexcept;
     // 높이를 고치는 도구의 누름을 시작한다. 지형을 맞히지 않았으면 누름은 버려진다.
     void BeginBrush(const Ray<double>& ray, bool isShift) noexcept;
+    // 경사로의 점을 놓거나 고른다. 점도 지형도 맞히지 않았으면 누름은 버려진다.
+    void BeginRamp(const editor::EditorViewportProjection& projection, const Vec2d& pixel) noexcept;
+    // 점 위의 커서다. 점이 없는 자리면 비어 있다.
+    Optional<input::MouseCursor> RampCursor(const editor::EditorViewportView& view,
+                                            const Vec2d& pixel) const noexcept;
+    // 경사로를 만들 수 없는 까닭이다.
+    TerrainEditBlock RampBlock() const noexcept;
+    // 고른 점을 지형 높이로 내린다. 고른 점이 없으면 거짓이다.
+    bool SnapRampPoint() noexcept;
+    void StepRampWidth(const TerrainToolPreferences::Values& now, int32 step) noexcept;
+    Result<void> AppendRamp(editor::SceneViewElements& elements) noexcept;
     // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.
     void UpdateBrushValues() noexcept;
     bool CanPickFlattenHeight() const noexcept;
@@ -423,6 +449,7 @@ private:
     UniquePtr<TerrainToolDocument> document_;
     UniquePtr<TerrainToolTarget> target_;
     UniquePtr<TerrainNewTool> new_;
+    UniquePtr<TerrainRampTool> ramp_;
     UniquePtr<TerrainToolStroke> stroke_;
     UniquePtr<TerrainBrushStroke> brush_;
     // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.

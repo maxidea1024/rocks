@@ -34,6 +34,10 @@ constexpr TextLiteral EditBlockNoBrushImage = Loc(
     "TerrainEditor.Blocked.NoBrushImage",
     "The brush has no usable texture. Choose a texture with source data in the brush settings.");
 
+constexpr TextLiteral EditBlockNoRampPoints =
+    Loc("TerrainEditor.Blocked.NoRampPoints",
+        "Cannot apply ramp, make sure 2 control points are used.");
+
 constexpr TextLiteral NewNoticeFileSize =
     Loc("TerrainEditor.New.FileSizeChanged",
         "The heightmap file now has a different size, so the terrain size was chosen again. Check "
@@ -71,6 +75,18 @@ constexpr TextLiteral FlattenToolNameText = Loc("TerrainEditor.Tool.Flatten", "F
 constexpr TextLiteral FlattenToolTipText =
     Loc("TerrainEditor.Tool.Flatten.Description",
         "Flatten an area of height data to the height of the clicked point or a target height.");
+constexpr TextLiteral RampToolNameText = Loc("TerrainEditor.Tool.Ramp", "Ramp");
+constexpr TextLiteral RampToolTipText =
+    Loc("TerrainEditor.Tool.Ramp.Description", "Creates a ramp between two points.");
+constexpr TextLiteral ErosionToolNameText = Loc("TerrainEditor.Tool.Erosion", "Erosion");
+constexpr TextLiteral ErosionToolTipText =
+    Loc("TerrainEditor.Tool.Erosion.Description",
+        "Thermal Erosion - Simulates erosion caused by the movement of soil from higher areas to "
+        "lower areas.");
+constexpr TextLiteral HydroToolNameText = Loc("TerrainEditor.Tool.HydroErosion", "Hydro");
+constexpr TextLiteral HydroToolTipText =
+    Loc("TerrainEditor.Tool.HydroErosion.Description",
+        "Hydro Erosion - Simulates erosion caused by rainfall.");
 constexpr TextLiteral NoiseToolNameText = Loc("TerrainEditor.Tool.Noise", "Noise");
 constexpr TextLiteral NoiseToolTipText =
     Loc("TerrainEditor.Tool.Noise.Description", "Add noise to the height data.");
@@ -107,6 +123,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockLayerUnsupported);
     case TerrainEditBlock::NoBrushImage:
         return Text(EditBlockNoBrushImage);
+    case TerrainEditBlock::NoRampPoints:
+        return Text(EditBlockNoRampPoints);
     case TerrainEditBlock::None:
         break;
     }
@@ -153,6 +171,12 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(SmoothToolNameText);
     case TerrainToolKind::Flatten:
         return Text(FlattenToolNameText);
+    case TerrainToolKind::Ramp:
+        return Text(RampToolNameText);
+    case TerrainToolKind::Erosion:
+        return Text(ErosionToolNameText);
+    case TerrainToolKind::HydroErosion:
+        return Text(HydroToolNameText);
     case TerrainToolKind::Noise:
         return Text(NoiseToolNameText);
     }
@@ -178,6 +202,12 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(SmoothToolTipText);
     case TerrainToolKind::Flatten:
         return Text(FlattenToolTipText);
+    case TerrainToolKind::Ramp:
+        return Text(RampToolTipText);
+    case TerrainToolKind::Erosion:
+        return Text(ErosionToolTipText);
+    case TerrainToolKind::HydroErosion:
+        return Text(HydroToolTipText);
     case TerrainToolKind::Noise:
         return Text(NoiseToolTipText);
     }

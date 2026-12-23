@@ -135,6 +135,7 @@ bool TerrainEditMode::IsPressStopped() const noexcept {
     case Press::Stroke:
     case Press::Brush:
     case Press::Border:
+    case Press::Ramp:
         return Block() != TerrainEditBlock::None;
     case Press::Sizing:
         return !modes_.CanEdit();
@@ -160,6 +161,11 @@ int32 TerrainEditMode::BrushSize() const noexcept {
 void TerrainEditMode::StepBrushSize(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
     if (!values || step == 0) {
+        return;
+    }
+
+    if (kind_ == TerrainToolKind::Ramp) {
+        StepRampWidth(*values, step);
         return;
     }
 
@@ -234,7 +240,8 @@ bool TerrainEditMode::PressSizing(const editor::EditorViewportView& view,
     }
 
     RefreshStale();
-    if (kind_ == TerrainToolKind::New) {
+    // 붓이 없는 도구다.
+    if (kind_ == TerrainToolKind::New || kind_ == TerrainToolKind::Ramp) {
         return false;
     }
 

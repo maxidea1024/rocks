@@ -1,6 +1,6 @@
 // 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력은
-// TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 가져오기와 새 지형은
-// TerrainEditModeNew.cpp다.
+// TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 경사로는 TerrainEditModeRamp.cpp,
+// 가져오기와 새 지형은 TerrainEditModeNew.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -131,13 +131,20 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     new_ = Move(newTool.Value());
+    auto ramp = UniquePtr<TerrainRampTool>::TryMake(allocator_, *target_);
+    if (!ramp) {
+        return Result<void>::Failure(ramp.Error());
+    }
+
+    ramp_ = Move(ramp.Value());
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
     }
 
     stroke_ = Move(stroke.Value());
-    auto brush = UniquePtr<TerrainBrushStroke>::TryMake(allocator_, *target_);
+    auto brush =
+        UniquePtr<TerrainBrushStroke>::TryMake(allocator_, *target_, service_.LayerHardness());
     if (!brush) {
         return Result<void>::Failure(brush.Error());
     }
@@ -264,6 +271,7 @@ void TerrainEditMode::Stop() noexcept {
     sizing_.Reset();
     brush_.Reset();
     stroke_.Reset();
+    ramp_.Reset();
     new_.Reset();
     target_.Reset();
     document_.Reset();
@@ -358,6 +366,9 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Erase:
     case TerrainToolKind::Smooth:
     case TerrainToolKind::Flatten:
+    case TerrainToolKind::Ramp:
+    case TerrainToolKind::Erosion:
+    case TerrainToolKind::HydroErosion:
     case TerrainToolKind::Noise:
         break;
     }
@@ -399,6 +410,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     ClearBrush();
     pickedFlatten_ = {};
     direction_.ForgetPosition();
+    ramp_->Clear();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     isCreatingAfterRead_ = false;
@@ -695,6 +707,7 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         pickedFlatten_ = {};
         flattenCenter_ = {};
         direction_.ForgetPosition();
+        ramp_->Clear();
     }
 
     target_->SetTerrain(terrainGuid);

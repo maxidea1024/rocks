@@ -247,6 +247,7 @@ EditorViewportGizmoState LevelViewportGizmo::MakeState(const EditorViewportGizmo
         return state;
     }
 
+    state.mode = target->ModeFor(mode_);
     constexpr uint32 PartEnd = static_cast<uint32>(EditorViewportGizmoPart::ScaleUniform) + 1;
     for (uint32 index = static_cast<uint32>(EditorViewportGizmoPart::None) + 1; index < PartEnd;
          ++index) {
@@ -482,10 +483,11 @@ Span<const ObjectHandle> LevelViewportGizmo::Roots() noexcept {
 
 Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() noexcept {
     // 크기 모드는 고른 좌표계와 상관없이 Local이다(고른 값은 남는다 — UE GetCoordSystem).
+    EditorViewportGizmoTarget* target = drag_.IsActive() ? dragTarget_ : ModeTarget();
+    const EditorViewportGizmoMode mode = target != nullptr ? target->ModeFor(mode_) : mode_;
     const EditorViewportGizmoSpace space =
-        mode_ == EditorViewportGizmoMode::Scale ? EditorViewportGizmoSpace::Local : space_;
-    if (EditorViewportGizmoTarget* target = drag_.IsActive() ? dragTarget_ : ModeTarget();
-        target != nullptr) {
+        mode == EditorViewportGizmoMode::Scale ? EditorViewportGizmoSpace::Local : space_;
+    if (target != nullptr) {
         return target->Frame(space);
     }
 

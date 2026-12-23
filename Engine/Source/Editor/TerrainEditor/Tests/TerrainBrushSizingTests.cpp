@@ -60,16 +60,32 @@ TEST(TerrainBrushSizing_Rotation) {
     CHECK(TerrainBrushSizing::Rotation(-300.0f, true) == -290.0f);
 }
 
+TEST(TerrainBrushSizing_RampWidth) {
+    CHECK(TerrainBrushSizing::RampWidth(2000.0f, true) == 2100.0f);
+    CHECK(TerrainBrushSizing::RampWidth(2000.0f, false) == 1900.0f);
+    // 적어도 1 cm 바꾸고 정수로 맞춘다.
+    CHECK(TerrainBrushSizing::RampWidth(10.0f, true) == 11.0f);
+    CHECK(TerrainBrushSizing::RampWidth(10.0f, false) == 9.0f);
+    CHECK(TerrainBrushSizing::RampWidth(50.0f, true) == 53.0f);
+    CHECK(TerrainBrushSizing::RampWidth(1.0f, false) == TerrainBrushSizing::MinRampWidth);
+    CHECK(TerrainBrushSizing::RampWidth(8000.0f, true) == TerrainBrushSizing::MaxRampWidth);
+    // 손으로 넣은 큰 값은 키우는 키로 줄지 않는다.
+    CHECK(TerrainBrushSizing::RampWidth(20000.0f, true) == 20000.0f);
+    CHECK(TerrainBrushSizing::RampWidth(20000.0f, false) == TerrainBrushSizing::MaxRampWidth);
+}
+
 TEST(TerrainBrushSizing_ToolTable) {
     for (const TerrainToolMode mode : {TerrainToolMode::Manage, TerrainToolMode::Sculpt}) {
         const Span<const TerrainToolKind> tools = TerrainToolsOf(mode);
         CHECK(!tools.IsEmpty());
         for (const TerrainToolKind kind : tools) {
             CHECK(TerrainToolModeOf(kind) == mode);
-            CHECK(TerrainSculptToolOf(kind).HasValue() == (mode == TerrainToolMode::Sculpt));
-            // 처음 붓은 Circle이라 Sculpt 탭의 도구는 모두 그것을 쓸 수 있다.
+            // 경사로는 점 둘로 만들어 붓이 없다.
+            const bool hasBrush = mode == TerrainToolMode::Sculpt && kind != TerrainToolKind::Ramp;
+            CHECK(TerrainSculptToolOf(kind).HasValue() == hasBrush);
+            // 처음 붓은 Circle이라 붓을 쓰는 도구는 모두 그것을 쓸 수 있다.
             const Span<const TerrainBrushKind> brushes = TerrainBrushesOf(kind);
-            CHECK(brushes.IsEmpty() == (mode == TerrainToolMode::Manage));
+            CHECK(brushes.IsEmpty() == !hasBrush);
             CHECK(brushes.IsEmpty() || brushes[0] == TerrainBrushKind::Circle);
         }
     }
@@ -78,7 +94,8 @@ TEST(TerrainBrushSizing_ToolTable) {
     CHECK(TerrainBrushesOf(TerrainToolKind::Sculpt).Size() == TerrainBrushKindCount);
     CHECK(TerrainBrushesOf(TerrainToolKind::Erase).Size() == 1);
     for (const TerrainToolKind kind :
-         {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Noise}) {
+         {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Erosion,
+          TerrainToolKind::HydroErosion, TerrainToolKind::Noise}) {
         CHECK(TerrainBrushesOf(kind).Size() == 3);
         for (const TerrainBrushKind brush : TerrainBrushesOf(kind)) {
             CHECK(brush != TerrainBrushKind::Component);

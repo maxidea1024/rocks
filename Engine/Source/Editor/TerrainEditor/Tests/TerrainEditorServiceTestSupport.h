@@ -68,6 +68,8 @@ inline constexpr Guid ServiceOtherTerrainGuid{0x7365727669636532ull, 2};
 inline constexpr StringView ServiceIcePath = "/Game/Physics/Ice";
 inline constexpr AssetId ServiceIceId{Guid{0x6963657068797369ull, 1}};
 inline constexpr float ServiceIceFriction = 0.125f;
+// MakeLayerInfo가 넣는 단단함이다.
+inline constexpr float ServiceLayerHardness = 0.25f;
 // 구멍 검사 시험의 지형 머티리얼 패키지다.
 inline constexpr StringView ServiceGroundPath = "/Game/Materials/Ground";
 inline constexpr AssetId ServiceGroundId{Guid{0x67726f756e643031ull, 1}};
@@ -196,6 +198,7 @@ struct ServiceTerrainScene {
         }
 
         info.Value()->blendMethod = method;
+        info.Value()->hardness = ServiceLayerHardness;
         return static_cast<bool>(set.Save(id, scope.Value().Lock(), EditorSaveOptions{}));
     }
 

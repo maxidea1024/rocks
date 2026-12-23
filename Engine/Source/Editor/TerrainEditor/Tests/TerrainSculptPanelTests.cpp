@@ -8,11 +8,14 @@
 #include <Terrain/World/TerrainSelection.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
+#include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Text/TextLabel.h>
 
 #include "TerrainPanelTestSupport.h"
 
@@ -147,6 +150,93 @@ TEST(TerrainSculptPanel_RowsFollowTool) {
 
     REQUIRE(mode.SetTool(TerrainToolKind::Noise) && scene.Update());
     CHECK(scene.HasCategory(1, "Tool Settings", {{"strength", "noiseMode", "noiseScale"}}));
+}
+
+TEST(TerrainSculptPanel_ErosionRows) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(mode.SetTool(TerrainToolKind::Erosion) && scene.Update());
+    REQUIRE(scene.Rows().RootCount() == 3);
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings",
+                            {{"strength", "combinesLayers", "erosionThreshold", "erosionIterations",
+                              "erosionNoiseMode", "erosionNoiseScale", "usesLayerHardness"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "brushFalloff", "applyWithoutMoving"}}));
+
+    REQUIRE(mode.SetTool(TerrainToolKind::HydroErosion) && scene.Update());
+    CHECK(scene.HasCategory(1, "Tool Settings",
+                            {{"strength", "combinesLayers", "rainAmount", "sedimentCapacity",
+                              "hydroIterations", "rainMode", "rainScale", "hydroDetailScale"}}));
+    // 마지막 다듬기는 켜는 체크 상자가 줄 앞에 있다.
+    ui::PropertyGridItem item;
+    REQUIRE(scene.Rows().Describe(scene.RowKey("hydroDetailScale"), item));
+    CHECK(item.editConditionToggle == Optional<ui::CheckState>(ui::CheckState::Checked));
+}
+
+// 경사로에는 붓과 선택 영역의 줄이 없다. 단추는 두 점이 있어야 켜지고 도구와 같은 일을 한다.
+TEST(TerrainSculptPanel_RampCells) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const float chosen[] = {1.0f};
+    REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
+    REQUIRE(mode.SetTool(TerrainToolKind::Ramp) && scene.Update());
+    REQUIRE(scene.Rows().RootCount() == 1);
+    CHECK(scene.HasCategory(
+        0, "Tool Settings",
+        {{"RampHint", "RampButtons", "combinesLayers", "rampWidth", "rampSideFalloff"}}));
+    CHECK(Part<ui::TextLabel>(scene.MakeCell("RampHint")) != nullptr);
+
+    const SharedPtr<ui::Element> cell = scene.MakeCell("RampButtons");
+    auto* reset = Part<ui::Button>(cell, 0);
+    auto* add = Part<ui::Button>(cell, 1);
+    REQUIRE(reset != nullptr && add != nullptr);
+    REQUIRE(scene.Update());
+    CHECK(reset->IsEnabled() && !add->IsEnabled());
+    const auto place = [&scene](IntVec2 key) noexcept {
+        CHECK(scene.Press(scene.At(key)));
+        scene.Release(scene.At(key));
+        CHECK(scene.Update());
+    };
+    place(IntVec2(0, 0));
+    CHECK(!add->IsEnabled());
+    place(IntVec2(2, 0));
+    CHECK(add->IsEnabled());
+
+    TransactionHistory& level = scene.tools.setup.History();
+    const usize undo = level.UndoCount();
+    PressElement(*add);
+    CHECK(level.UndoCount() == undo + 1);
+    CHECK(level.NextUndoTitle() == StringView("Terrain Editing: Add ramp"));
+    REQUIRE(scene.Update());
+    CHECK(add->IsEnabled());
+
+    // 까닭은 창으로 알린다.
+    REQUIRE(SetTerrainEditLayerLocked(
+        scene.tools.setup.GetWorld(),
+        PartsInfo(scene.tools.setup.GetWorld(), scene.tools.guid)->Owner(),
+        scene.tools.target->EditLayer(), true));
+    PressElement(*add);
+    REQUIRE(scene.blocks.Size() == 1);
+    CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked);
+    CHECK(level.UndoCount() == undo + 1);
+
+    scene.block = EditorModeBlock::Tryout;
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    CHECK(!add->IsEnabled());
+    scene.block = EditorModeBlock::None;
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    PressElement(*reset);
+    REQUIRE(scene.Update());
+    CHECK(!add->IsEnabled());
 }
 
 TEST(TerrainSculptPanel_RowsFollowBrush) {

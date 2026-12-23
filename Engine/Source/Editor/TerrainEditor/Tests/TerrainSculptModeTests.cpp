@@ -41,9 +41,10 @@ TEST(TerrainSculptMode_ModesRememberTools) {
     CHECK(mode.Tool() == TerrainToolKind::Sculpt);
     mode.StepTool(-1);
     CHECK(mode.Tool() == TerrainToolKind::Sculpt);
-    const TerrainToolKind order[] = {TerrainToolKind::Erase, TerrainToolKind::Smooth,
-                                     TerrainToolKind::Flatten, TerrainToolKind::Noise,
-                                     TerrainToolKind::Noise};
+    const TerrainToolKind order[] = {TerrainToolKind::Erase,   TerrainToolKind::Smooth,
+                                     TerrainToolKind::Flatten, TerrainToolKind::Ramp,
+                                     TerrainToolKind::Erosion, TerrainToolKind::HydroErosion,
+                                     TerrainToolKind::Noise,   TerrainToolKind::Noise};
     for (const TerrainToolKind next : order) {
         mode.StepTool(1);
         CHECK(mode.Tool() == next);
@@ -105,6 +106,45 @@ TEST(TerrainSculptMode_PressIsOneUndo) {
     REQUIRE(scene.Press(scene.At(IntVec2(0, 5))));
     scene.Release(scene.At(IntVec2(0, 5)));
     CHECK(scene.Level().UndoCount() == undo);
+    CHECK(scene.HasNoLogs());
+}
+
+// 침식 두 도구도 붓 도구다. 칠 layer의 단단함은 에디터가 답한다: 답할 곳이 없으면 적용이 오류다.
+TEST(TerrainSculptMode_ErosionTools) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptModeScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    REQUIRE(scene.Set([](TerrainSculptValues& values) noexcept {
+        values.usesLayerHardness = true;
+        values.erosionThreshold = 1;
+        values.brushFalloff = 0.0f;
+    }));
+    const struct {
+        TerrainToolKind tool;
+        StringView title;
+    } tools[] = {{TerrainToolKind::Erosion, "Terrain Editing: Erosion"},
+                 {TerrainToolKind::HydroErosion, "Terrain Editing: Hydro Erosion"}};
+    for (const auto& next : tools) {
+        REQUIRE(scene.Mode()->SetTool(next.tool));
+        int32 before[PartsVerts] = {};
+        for (int32 x = 0; x < static_cast<int32>(PartsVerts); ++x) {
+            before[x] = scene.Height(IntVec2(x, 3));
+        }
+
+        const usize undo = scene.Level().UndoCount();
+        REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+        scene.Release(scene.At(IntVec2(0, 0)));
+        CHECK(scene.Level().UndoCount() == undo + 1);
+        CHECK(scene.Level().NextUndoTitle() == next.title);
+        int32 changed = 0;
+        for (int32 x = 0; x < static_cast<int32>(PartsVerts); ++x) {
+            changed += scene.Height(IntVec2(x, 3)) != before[x] ? 1 : 0;
+        }
+
+        CHECK(changed > 0);
+    }
+
     CHECK(scene.HasNoLogs());
 }
 

@@ -18,6 +18,7 @@ enum class TerrainEditBlock : uint8 {
     NoOwner,
 
     // 아래는 높이를 고치는 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
+    // 경사로는 점을 놓을 때가 아니라 적용할 때 본다.
 
     // 고칠 edit layer가 없다.
     NoLayer,
@@ -28,7 +29,9 @@ enum class TerrainEditBlock : uint8 {
     // 종류가 직접 고치는 것을 받지 않는다.
     LayerUnsupported,
     // Alpha나 Pattern 붓의 텍스처가 없거나 읽지 못했다(8.9.4절).
-    NoBrushImage
+    NoBrushImage,
+    // 경사로의 점이 둘이 아니거나 같은 자리다(8.9.5절).
+    NoRampPoints
 };
 
 // 지형은 있지만 지금 도구가 쓸 수 없는 까닭인지다. 이때 모드는 누름을 받아 두었다가 놓을 때 까닭을

@@ -26,7 +26,8 @@ namespace rocks {
 
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
-      layerColors_(services), brushImages_(services), entries_(TerrainAllocator()) {
+      layerColors_(services), layerHardness_(services), brushImages_(services),
+      entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {

@@ -45,6 +45,10 @@ public:
         return EditorViewportGizmoFrame{.origin = ModeGizmoOrigin};
     }
 
+    EditorViewportGizmoMode ModeFor(EditorViewportGizmoMode mode) const noexcept override {
+        return onlyMoves ? EditorViewportGizmoMode::Translate : mode;
+    }
+
     bool AllowsPart(EditorViewportGizmoPart) const noexcept override {
         return allowsParts;
     }
@@ -69,6 +73,7 @@ public:
     }
 
     bool allowsParts = true;
+    bool onlyMoves = false;
     bool begins = true;
     bool applies = true;
     int32 begun = 0;
@@ -501,6 +506,31 @@ TEST(LevelViewportMode_GizmoTarget) {
     input.OnRelease(router.Handle());
     CHECK(target.begun == 0);
     CHECK(router.a.Take("HPR"));
+}
+
+// 이동만 하는 대상은 사용자가 회전을 골라 두었어도 이동 gizmo를 보인다. 고른 모드는 그대로다.
+TEST(LevelViewportMode_GizmoTargetChoosesMode) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportInteraction& input = *router.interaction;
+    CountingTarget target;
+    router.a.target = &target;
+    router.gizmo->SetMode(EditorViewportGizmoMode::Rotate);
+    input.OnHover(router.Handle());
+    CHECK(router.gizmo->Hovered() != EditorViewportGizmoPart::TranslateX);
+
+    target.onlyMoves = true;
+    input.OnHover(router.At(ModeFarPixel));
+    input.OnHover(router.Handle());
+    CHECK(router.gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
+    REQUIRE(input.OnPress(router.Handle()));
+    input.OnDrag(router.DraggedHandle());
+    input.OnRelease(router.DraggedHandle());
+    CHECK(target.begun == 1 && target.ended == 1);
+    CHECK(target.moved > 0.0);
+    CHECK(router.gizmo->Mode() == EditorViewportGizmoMode::Rotate);
 }
 
 // gizmo를 끌기 전에 쥔 키는 끄는 동안 편집하지 않고, 뗌만 온다.

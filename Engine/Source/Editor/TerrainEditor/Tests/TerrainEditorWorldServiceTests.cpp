@@ -54,6 +54,7 @@
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
 #include <TerrainEditor/TerrainEditorLayerColors.h>
+#include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
@@ -376,6 +377,14 @@ TEST(TerrainEditor_ViewModeCVar) {
     REQUIRE(colors.Find(OpsGrass));
     CHECK(colors.Find(OpsSand).Error() == ErrorCode::NotFound);
     CHECK(colors.Find(ServiceIceId).Error() == ErrorCode::InvalidArgument);
+
+    // 단단함도 같은 길로 읽는다(8.9.5절).
+    TerrainEditorLayerHardness hardness(setup.services);
+    const auto grass = hardness.FindHardness(OpsGrass);
+    REQUIRE(grass);
+    CHECK(grass.Value() == ServiceLayerHardness);
+    CHECK(hardness.FindHardness(OpsSand).Error() == ErrorCode::NotFound);
+    CHECK(hardness.FindHardness(ServiceIceId).Error() == ErrorCode::InvalidArgument);
 
     REQUIRE(setup.level.levels->Close());
     CHECK(materials.LiveCount() == 0);

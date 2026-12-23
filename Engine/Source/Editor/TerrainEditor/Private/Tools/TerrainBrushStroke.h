@@ -22,6 +22,7 @@
 
 namespace rocks {
 
+class TerrainLayerHardnessSource;
 class TerrainToolTarget;
 class TerrainToolTransaction;
 
@@ -32,14 +33,14 @@ class TerrainToolTransaction;
 // 적용이 실패하면 이 누름이 바꾼 것을 모두 되돌리고 Error를 한 번 남긴다. 그 뒤의 자리는 버린다.
 //
 // 사용 예:
-//   TerrainBrushStroke stroke(target);
+//   TerrainBrushStroke stroke(target, service.LayerHardness());
 //   if (stroke.Begin(TerrainSculptTool::Sculpt, *hit, isShift, values, brush)) {
 //       stroke.AddRay(ray, isShift);          // 포인터가 움직일 때마다
 //       stroke.Tick(seconds, true, isShift);  // 프레임마다
 //       stroke.End();                         // 놓을 때 — 남은 자리도 적용한다
 //   }
 //
-// 수명: target을 빌린다. 게임 스레드 전용이다.
+// 수명: target과 hardness를 빌린다. 게임 스레드 전용이다.
 class TerrainBrushStroke final {
 public:
     // 포인터가 이만큼(초) 멈춰 있으면 그 자리에 이어서 적용한다.
@@ -47,7 +48,8 @@ public:
     // 누를 때와 놓을 때의 적용이 지난 것으로 보는 시간(초)이다. 잰 시간이 없다.
     static constexpr double PressSeconds = 1.0 / 60.0;
 
-    explicit TerrainBrushStroke(TerrainToolTarget& target) noexcept;
+    // hardness는 Erosion 도구가 칠 layer의 단단함을 묻는 소스다.
+    TerrainBrushStroke(TerrainToolTarget& target, TerrainLayerHardnessSource& hardness) noexcept;
     ~TerrainBrushStroke();
 
     TerrainBrushStroke(const TerrainBrushStroke&) = delete;
@@ -101,6 +103,7 @@ private:
     void Clear() noexcept;
 
     TerrainToolTarget& target_;
+    TerrainLayerHardnessSource& hardness_;
     // 진행 중일 때만 있다.
     Optional<TerrainSculptStroke> sculpt_;
     TerrainSculptTool tool_ = TerrainSculptTool::Sculpt;

@@ -17,10 +17,13 @@ enum class TerrainToolKind : uint8 {
     Erase,
     Smooth,
     Flatten,
+    Ramp,
+    Erosion,
+    HydroErosion,
     Noise
 };
 
 // 도구의 수다.
-inline constexpr usize TerrainToolKindCount = 9;
+inline constexpr usize TerrainToolKindCount = 12;
 
 } // namespace rocks

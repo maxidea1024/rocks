@@ -44,4 +44,11 @@ float TerrainBrushSizing::Rotation(float degrees, bool increases) noexcept {
                            math::Max(degrees - BrushSizingRotationStep, -BrushSizingRotationLimit));
 }
 
+float TerrainBrushSizing::RampWidth(float width, bool increases) noexcept {
+    const float next = math::Clamp(BrushSizingStep(width, increases, BrushSizingRadiusStep),
+                                   MinRampWidth, MaxRampWidth);
+    const float rounded = math::Floor(next + 0.5f);
+    return increases ? math::Max(width, rounded) : rounded;
+}
+
 } // namespace rocks

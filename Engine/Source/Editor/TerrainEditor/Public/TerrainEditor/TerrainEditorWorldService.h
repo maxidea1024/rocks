@@ -19,6 +19,7 @@
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorHoleMaterials.h>
 #include <TerrainEditor/TerrainEditorLayerColors.h>
+#include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 
@@ -137,6 +138,11 @@ public:
         return brushImages_;
     }
 
+    // Erosion 도구가 묻는 칠 layer의 단단함이다(8.9.5절). 편집 모드가 쓴다.
+    TerrainEditorLayerHardness& LayerHardness() noexcept {
+        return layerHardness_;
+    }
+
     // 충돌 값 소스다(처리기가 빌린다).
     TerrainEditorCollisionSource& Collision() noexcept {
         return collision_;
@@ -166,6 +172,7 @@ private:
     TerrainEditorCollisionSource collision_;
     TerrainEditorHoleMaterials holeMaterials_;
     TerrainEditorLayerColors layerColors_;
+    TerrainEditorLayerHardness layerHardness_;
     TerrainEditorBrushImages brushImages_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;

@@ -172,6 +172,7 @@ Optional<TerrainToolHit> TerrainToolTarget::HitSurface(const Ray<double>& ray) n
     }
 
     return TerrainToolHit{.position = Vec2d(local.Value().x, local.Value().y),
+                          .height = local.Value().z,
                           .distance = hit->distance};
 }
 
@@ -199,6 +200,7 @@ Optional<TerrainToolHit> TerrainToolTarget::HitAddable(const Ray<double>& ray) n
     }
 
     return TerrainToolHit{.position = Vec2d(cell->position.x, cell->position.y),
+                          .height = cell->position.z,
                           .distance = cell->distance};
 }
 

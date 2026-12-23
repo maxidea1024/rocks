@@ -1,4 +1,4 @@
-// 지형 패널의 Sculpt 도구 줄(Docs/Design/Terrain 8.9.3절과 8.9.4절): 도구와 붓마다 보이는 설정, 붓
+// 지형 패널의 Sculpt 탭 줄(Docs/Design/Terrain 8.9.3–8.9.5절): 도구와 붓마다 보이는 설정, 붓
 // 종류와 감쇠 모양 단추, 붓 크기 칸.
 #include "TerrainPanelLayout.h"
 
@@ -78,14 +78,17 @@ constexpr int32 SculptRadiusMinDigits = 1;
 constexpr int32 SculptRadiusMaxDigits = 2;
 
 // 줄이 보이는 도구다.
-constexpr uint32 SculptToolBit(TerrainSculptTool tool) noexcept {
+constexpr uint32 SculptToolBit(TerrainToolKind tool) noexcept {
     return 1u << static_cast<uint32>(tool);
 }
 
-constexpr uint32 SculptEveryTool = ~0u;
-constexpr uint32 SculptFlattenOnly = SculptToolBit(TerrainSculptTool::Flatten);
-constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainSculptTool::Smooth);
-constexpr uint32 SculptNoiseOnly = SculptToolBit(TerrainSculptTool::Noise);
+constexpr uint32 SculptRampOnly = SculptToolBit(TerrainToolKind::Ramp);
+constexpr uint32 SculptEveryBrushTool = ~SculptRampOnly;
+constexpr uint32 SculptFlattenOnly = SculptToolBit(TerrainToolKind::Flatten);
+constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainToolKind::Smooth);
+constexpr uint32 SculptErosionOnly = SculptToolBit(TerrainToolKind::Erosion);
+constexpr uint32 SculptHydroOnly = SculptToolBit(TerrainToolKind::HydroErosion);
+constexpr uint32 SculptNoiseOnly = SculptToolBit(TerrainToolKind::Noise);
 
 // 줄이 보이는 붓이다. Pattern은 그림이 지형에 붙었는지 World 자리인지에 따라 줄이 다르다.
 constexpr uint32 SculptCircle = 1u << 0;
@@ -136,7 +139,7 @@ struct SculptFieldRow {
     StringView tag;
     // TerrainToolSettings에서 시작하는 경로다.
     StringView field;
-    uint32 tools = SculptEveryTool;
+    uint32 tools = SculptEveryBrushTool;
     uint32 brushes = SculptEveryBrush;
     bool isAdvanced = false;
     SculptCell cell = SculptCell::Default;
@@ -147,7 +150,8 @@ constexpr SculptFieldRow SculptToolFields[] = {
     {.tag = "strength", .field = "sculpt.strength"},
     {.tag = "combinesLayers",
      .field = "sculpt.combinesLayers",
-     .tools = SculptSmoothOnly | SculptFlattenOnly},
+     .tools = SculptSmoothOnly | SculptFlattenOnly | SculptErosionOnly | SculptHydroOnly |
+              SculptRampOnly},
     {.tag = "flattenMode", .field = "sculpt.flattenMode", .tools = SculptFlattenOnly},
     {.tag = "followsSlope", .field = "sculpt.followsSlope", .tools = SculptFlattenOnly},
     {.tag = "picksEachTime", .field = "sculpt.picksEachTime", .tools = SculptFlattenOnly},
@@ -168,8 +172,21 @@ constexpr SculptFieldRow SculptToolFields[] = {
      .field = "sculpt.terraceSmoothness",
      .tools = SculptFlattenOnly,
      .isAdvanced = true},
+    {.tag = "rampWidth", .field = "sculpt.rampWidth", .tools = SculptRampOnly},
+    {.tag = "rampSideFalloff", .field = "sculpt.rampSideFalloff", .tools = SculptRampOnly},
     {.tag = "smoothRadius", .field = "sculpt.smoothRadius", .tools = SculptSmoothOnly},
     {.tag = "detailScale", .field = "sculpt.detailScale", .tools = SculptSmoothOnly},
+    {.tag = "erosionThreshold", .field = "sculpt.erosionThreshold", .tools = SculptErosionOnly},
+    {.tag = "erosionIterations", .field = "sculpt.erosionIterations", .tools = SculptErosionOnly},
+    {.tag = "erosionNoiseMode", .field = "sculpt.erosionNoiseMode", .tools = SculptErosionOnly},
+    {.tag = "erosionNoiseScale", .field = "sculpt.erosionNoiseScale", .tools = SculptErosionOnly},
+    {.tag = "usesLayerHardness", .field = "sculpt.usesLayerHardness", .tools = SculptErosionOnly},
+    {.tag = "rainAmount", .field = "sculpt.rainAmount", .tools = SculptHydroOnly},
+    {.tag = "sedimentCapacity", .field = "sculpt.sedimentCapacity", .tools = SculptHydroOnly},
+    {.tag = "hydroIterations", .field = "sculpt.hydroIterations", .tools = SculptHydroOnly},
+    {.tag = "rainMode", .field = "sculpt.rainMode", .tools = SculptHydroOnly},
+    {.tag = "rainScale", .field = "sculpt.rainScale", .tools = SculptHydroOnly},
+    {.tag = "hydroDetailScale", .field = "sculpt.hydroDetailScale", .tools = SculptHydroOnly},
     {.tag = "noiseMode", .field = "sculpt.noiseMode", .tools = SculptNoiseOnly},
     {.tag = "noiseScale", .field = "sculpt.noiseScale", .tools = SculptNoiseOnly}};
 
@@ -181,7 +198,7 @@ constexpr SculptFieldRow SculptBrushFields[] = {
      .brushes = SculptCircle | SculptPattern},
     {.tag = "usesClay",
      .field = "sculpt.usesClay",
-     .tools = SculptToolBit(TerrainSculptTool::Sculpt),
+     .tools = SculptToolBit(TerrainToolKind::Sculpt),
      .brushes = SculptRound},
     {.tag = "applyWithoutMoving", .field = "applyWithoutMovingSculpt"},
     // 그림 설정의 차례는 UE FLandscapeEditorDetailCustomization_AlphaBrush와 같다.
@@ -210,8 +227,8 @@ constexpr SculptFieldRow SculptMaskFields[] = {
 // 준다. Default면 비어 있다.
 template <typename MakeCell>
 Result<void> AddSculptFields(editor::InspectorLayoutBuilder& layout, StringView category,
-                             TerrainSculptTool tool, uint32 brush,
-                             Span<const SculptFieldRow> fields, const MakeCell& makeCell) noexcept {
+                             TerrainToolKind tool, uint32 brush, Span<const SculptFieldRow> fields,
+                             const MakeCell& makeCell) noexcept {
     for (const SculptFieldRow& field : fields) {
         if ((field.tools & SculptToolBit(tool)) == 0 || (field.brushes & brush) == 0) {
             continue;
@@ -255,8 +272,10 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
                         .make = &TerrainPanelLayout::MakeBrushKindCell});
     }
 
+    const TerrainToolKind tool = shape_.tool;
+    const bool hasBrush = TerrainSculptToolOf(tool).HasValue();
     const uint32 brush = SculptBrushBit(shape_.brush, shape_.isWorldPattern);
-    if (added && brush == SculptCircle) {
+    if (added && hasBrush && brush == SculptCircle) {
         added = AddRow(layout, SculptEditorCategory,
                        {.tag = "BrushShape",
                         .name = Text(SculptShapeText),
@@ -264,7 +283,10 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
                         .make = &TerrainPanelLayout::MakeBrushShapeCell});
     }
 
-    const TerrainSculptTool tool = *TerrainSculptToolOf(shape_.tool);
+    if (added && tool == TerrainToolKind::Ramp) {
+        added = AddRampRows(layout, SculptToolCategory);
+    }
+
     const auto makeCell = [this](SculptCell cell) noexcept {
         switch (cell) {
         case SculptCell::FlattenHeight:
@@ -282,7 +304,7 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
             AddSculptFields(layout, SculptToolCategory, tool, brush, SculptToolFields, makeCell);
     }
 
-    if (added && (brush & SculptRound) != 0) {
+    if (added && hasBrush && (brush & SculptRound) != 0) {
         added = AddRow(layout, SculptBrushCategory,
                        {.tag = "BrushRadius",
                         .name = Text(SculptRadiusText),
