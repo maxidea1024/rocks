@@ -378,8 +378,7 @@ Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
 
         painting.width = static_cast<uint32>(size.x);
         painting.height = static_cast<uint32>(size.y);
-        auto target = sources_.renderer.CreateRenderTarget(painting.width, painting.height,
-                                                           ui::UiTextureSampling::Image);
+        auto target = sources_.makeTarget.Execute(painting.width, painting.height);
         if (!target) {
             return Result<bool>::Failure(target.Error());
         }
@@ -497,7 +496,7 @@ void AssetThumbnailService::DropPainting() noexcept {
     // 일감이 렌더 타깃에 건 그리기를 먼저 거둔 뒤 타깃을 놓는다.
     painting_->job.Reset();
     if (painting_->target != ui::NoUiTexture) {
-        sources_.renderer.ReleaseTexture(painting_->target);
+        sources_.releaseTarget.Execute(painting_->target);
     }
 
     painting_.Reset();

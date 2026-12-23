@@ -181,6 +181,8 @@ struct ThumbnailRig {
                 .extensions = extensions,
                 .renderer = renderer,
                 .store = store,
+                .makeTarget = MakeTarget(),
+                .releaseTarget = ReleaseTarget(),
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return isGateOpen; }),
                 .hasUnsavedEdit = AssetThumbnailService::EditQuery::CreateLambda(
@@ -191,6 +193,18 @@ struct ThumbnailRig {
 
         service = Move(made.Value());
         return true;
+    }
+
+    AssetThumbnailService::TargetMaker MakeTarget() noexcept {
+        return AssetThumbnailService::TargetMaker::CreateLambda(
+            [this](uint32 width, uint32 height) noexcept {
+                return renderer.CreateRenderTarget(width, height, ui::UiTextureSampling::Image);
+            });
+    }
+
+    AssetThumbnailService::TargetRelease ReleaseTarget() noexcept {
+        return AssetThumbnailService::TargetRelease::CreateLambda(
+            [this](ui::UiTextureId target) noexcept { renderer.ReleaseTexture(target); });
     }
 
     editor::AssetThumbnailExtension Extension(uint32 version = 1) noexcept {

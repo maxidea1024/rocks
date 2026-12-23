@@ -81,12 +81,20 @@ public:
     // 요청한 그림이 바뀌었다는 알림이다.
     using ChangeHandler = Delegate<void()>;
 
+    // 일감이 그릴 렌더 타깃을 만들고 놓는다. 셸에서는 장면 렌더 서비스의 타깃이다 — 장면·텍스처
+    // 그리기는 그 서비스가 만든 타깃에만 그린다. 읽기(RequestCapture)는 renderer로 한다.
+    using TargetMaker = Delegate<Result<ui::UiTextureId>(uint32 width, uint32 height)>;
+    using TargetRelease = Delegate<void(ui::UiTextureId target)>;
+
+    // canPaint·hasUnsavedEdit는 비워도 된다(막지 않음·편집본 없음). 나머지는 있어야 한다.
     struct Sources {
         const AssetIndex& index;
         const AssetKindRegistry& kinds;
         const ShellExtensions& extensions;
         ui::UiRenderer& renderer;
         AssetThumbnailStore& store;
+        TargetMaker makeTarget{};
+        TargetRelease releaseTarget{};
         AssetEditorPreviewArgs preview{};
         PaintGate canPaint{};
         EditQuery hasUnsavedEdit{};

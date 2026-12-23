@@ -5,6 +5,7 @@
 #include "../Shell/ShellUnsavedEdits.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Diagnostics/Log.h>
@@ -32,6 +33,14 @@ ShellThumbnails::ShellThumbnails(Allocator& allocator, const Sources& sources) n
                 .extensions = sources.extensions,
                 .renderer = sources.renderer,
                 .store = store_,
+                .makeTarget = AssetThumbnailService::TargetMaker::CreateLambda(
+                    [scenes = &sources.scenes](uint32 width, uint32 height) noexcept {
+                        return scenes->CreateRenderTarget(width, height);
+                    }),
+                .releaseTarget = AssetThumbnailService::TargetRelease::CreateLambda(
+                    [scenes = &sources.scenes](ui::UiTextureId target) noexcept {
+                        scenes->ReleaseRenderTarget(target);
+                    }),
                 .preview = sources.preview,
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return CanPaint(); }),

@@ -70,7 +70,9 @@ TEST(AssetThumbnailService_PaintsOnceThenReadsFile) {
                                        .kinds = rig.kinds,
                                        .extensions = rig.extensions,
                                        .renderer = rig.renderer,
-                                       .store = rig.store});
+                                       .store = rig.store,
+                                       .makeTarget = rig.MakeTarget(),
+                                       .releaseTarget = rig.ReleaseTarget()});
     REQUIRE(again);
     rig.service = Move(again.Value());
     axle = rig.Request(AxleId);

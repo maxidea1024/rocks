@@ -19,6 +19,7 @@ class UiWindowSet;
 namespace rocks::editor {
 
 class ShellSceneConnection;
+class ShellSceneRendering;
 class ShellTryout;
 class ShellUnsavedEdits;
 
@@ -39,6 +40,8 @@ public:
         const AssetKindRegistry& kinds;
         const ShellExtensions& extensions;
         ui::UiRenderer& renderer;
+        // 일감의 렌더 타깃을 만드는 장면 렌더 서비스다.
+        ShellSceneRendering& scenes;
         AssetEditorPreviewArgs preview{};
         const ShellTryout& tryout;
         const ShellSceneConnection& sceneConnection;

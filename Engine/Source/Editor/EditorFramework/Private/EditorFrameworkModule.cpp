@@ -478,6 +478,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                            .kinds = kinds,
                                            .extensions = extensions,
                                            .renderer = renderer,
+                                           .scenes = scenes,
                                            .preview = {.worlds = &previewWorlds,
                                                        .scenes = &scenes,
                                                        .textures = &textures,
