@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 49(2026-12-19 — ST6d5 구현 기록). 개정 48(2026-12-19 — ST6d5 리뷰 반영: 사용자 정의 행 되돌리기·복사 조건). 개정 47(2026-12-19 — ST6d5 공개 에셋 칸 설계, MeshEditor MXR8). 개정 46(2026-12-19 — ST6d4 사용자 정의 행·인스턴스 배치 설계, MeshEditor MXR1). 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 50(2026-12-23 — 에셋 id 칸 `InspectorAssetEntryBox`). 개정 49(2026-12-19 — ST6d5 구현 기록). 개정 48(2026-12-19 — ST6d5 리뷰 반영: 사용자 정의 행 되돌리기·복사 조건). 개정 47(2026-12-19 — ST6d5 공개 에셋 칸 설계, MeshEditor MXR8). 개정 46(2026-12-19 — ST6d4 사용자 정의 행·인스턴스 배치 설계, MeshEditor MXR1). 개정 45(2026-12-17 — 배치 `RestrictFieldClass`, 41.6절 2 WSP1d2). 개정 44(2026-12-12 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2 끝(ST6d2), ST6d3a·ST6d3b·ST6d3c 끝(ST6d3), ST6e1·ST6e2·ST6e3 끝(ST6e), ST6b3b4 끝(ST6b3b), ST6 교차검증 반영).
 
 ### 29.1 확인한 사실
 
@@ -412,6 +412,9 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
        - `InspectorAssetTarget::expected`는 `const Result<TypeLease>&`다. 기대 타입 오류를 각 함수의 원래 자리(Accepts는 처음, Open은 FindById 뒤, Selected는 탐색 중 검사 뒤, Parse는 FindByPath 뒤)에서 보므로 `InspectorSourceAssets.cpp` 감싸기의 오류 순서가 ST6d5 전과 같다. `AssetChoices`는 전처럼 먼저 본다.
      - 시험 `InspectorObjectEntry_LabelAndPick`(대표 파일을 지운 패키지 열기 실패 Warning·닫힌 패키지의 남은 객체 → Missing Asset 포함)·`_ClearTypeAndEnabled`(Refresh 전 꺼짐에서 Pick → 콜백 없음 포함)·`_RefreshAndContent`(등록 안 된 allowedType → Make 실패 포함)·`_RowUiFromView`, `InspectorCustomRow_ResetAndCanCopy`(EditorTests 3386개 통과). "Missing Asset"은 저장하지 않은 새 패키지의 대표 객체로도 본다(패키지는 알지만 색인에 없음). 화면 확인은 첫 사용처인 메시 편집기 Material Slots(MeshEditor MX2b1) 때 한다.
 
+   - **`InspectorAssetEntryBox`**(개정 50 — AudioSystem 3.60a.8절): 에셋을 id로 적는 문서(그래프 핀 값)의 칸이다. 메뉴·글·단추는 `InspectorObjectEntryBox`와 같고, 고른 에셋을 열지 않고 id만 준다. 타입이 맞지 않는 id는 받지 않는다. 시험은 `InspectorAssetEntry_PickAndClear`다.
+     - 에셋 칸의 이름이 칸보다 길면 가운데를 줄인다(UE `bEnableMiddleEllipsis`). 화살표와 옆 단추를 덮지 않고, 줄었을 때만 툴팁이 전체 이름을 보인다(필드 행 에셋 칸·공개 칸 공통 — `InspectorAssetCombo`). 시험은 `InspectorAssetRef_ValueCell`이다.
+
 ### 29.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -462,6 +465,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 44 | 2026-12-12 | ST6 교차검증 반영: 끌기 확정·끝 실패 시 끌기를 버리고 다시 읽음(`DropFailedDrag` — 끌기가 갇히지 않는다), 레벨 닫힘에 `InspectorSource::ForgetDocument`(끌기 버림·대상 비움 — 닫힌 문서에 명령을 보내지 않는다), Quat 칸 축별 같음(`FieldHandle::ReadRotationAxes`·`InspectorRotationAxisCount`, `ReadInspectorQuatEuler` 지움), AssetId 행 붙여넣기 형식 검사(`AcceptsAsset`), Class·InstancedStruct·Optional 콤보 글자 Loc, 익명 helper 이름 고유화, STD112 등록 해제 문구를 코드(`UnregisterOwner`)에 맞춤, 29.4절 3항(읽기 실패 값 글자 없음)·8항(조상 배치 모두 적용)·9항 정정, 29.5절 시험 더함·빠진 시험, 29.7절 UE와 같은 주의 다섯 |
 | 45 | 2026-12-17 | ST6d 세부 2 배치 작성기 `RestrictFieldClass(toolName, base)`(UE SetInstanceMetaData MetaClass — 최상위 필드와 그 아래 ClassReference 행 후보를 base 파생으로 좁힘, 마지막 기록이 이김). 소비는 41.6절 2(WorldSettings Director Override) |
 | 46 | 2026-12-19 | ST6d 세부 6 ST6d4(MeshEditor MXR1 — 물리 세션 개정): UE 사용자 정의 행·빌더·새 범주·SortCategories·인스턴스 배치·ForceRefreshDetails 확인 사실, `InspectorInstanceLayout`(EditorFramework `AssetDetailsLayout.h` — 보기·셸 세부 공장), 새 범주, `SortCategories`, `AddCustomRow`·`AddCustomGroup`, 범주 안 순서, `RefreshRequest`, 마디 `Custom`·`CustomGroup`, 시험 |
+| 50 | 2026-12-23 | 에셋 id로 읽고 쓰는 공개 칸 `InspectorAssetEntryBox`(AudioSystem AU10h3e2 — 그래프 핀의 에셋 칸). 에셋을 열지 않는다. `InspectorObjectEntryBox`와 공통 부분을 `InspectorEntryAssetValue`로 나눔. 에셋 칸의 긴 이름은 가운데를 줄임 |
 | 49 | 2026-12-19 | ST6d5 구현 기록: 에셋 문맥은 `InspectorRowUi::assets`(인자 `assets` 대신), `Menu()`, `InspectorAssetValue`·`ForField`, `InspectorAssetLookup`, `InspectorAssetLine`, `MakeValueIconButton` overload, `ResetCustom`, 시험 이름. 리뷰 반영: `Current::missing`(모르는 객체는 필드 행도 Missing Asset), 쓰기 때 enabled 다시 보기, Make의 allowedType 확인, `Result<TypeLease>` 대상으로 감싸기 오류 순서 유지 |
 | 48 | 2026-12-19 | ST6d5 리뷰 반영(MeshEditor 8장 리뷰): 사용자 정의 행 `canCopy`·`reset`·`resetVisible`(UE `CopyAction` CanExecute·`OverrideResetToDefault` — MaterialList.cpp 788행), `FMaterialItemView` 위치 정정(PropertyEditor MaterialList.cpp 182–202행 — `DisplayCompactSize`), 행 canCopy 근거 795행(Strata 확인), getter가 handle인 까닭과 Missing Asset 규칙(필드 행 객체 참조 칸과 같음), 시험 |
 | 47 | 2026-12-19 | ST6d 세부 7 ST6d5(MeshEditor MXR8 — 물리 세션 개정): UE `SObjectPropertyEntryBox` 확인 사실, 공개 에셋 칸 `InspectorObjectEntryBox`(객체 handle getter·바뀜 콜백·허용 타입·비우기·켜짐·아래 줄), 에셋 메뉴 값 연결 분리(`FieldHandle`·delegate — 에셋 문맥 함수 공용화, LZ5e 병합 뒤), 배치 UI 재료 `RowUi`(수명), 열기 실패 규칙, 시험. Strata 확인 |
