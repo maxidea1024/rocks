@@ -40,6 +40,11 @@ public:
         motion_ = motion;
     }
 
+    // 투어를 움직인 뒤, 조종석 장면이면 구름 표본을 촘촘히 한다.
+    void OnTick(const rocks::TickContext& context) noexcept override;
+    // 바꾼 구름 설정을 되돌린다.
+    void OnDestroy(rocks::EndPlayReason reason) noexcept override;
+
 protected:
     rocks::Result<ShowcaseTourPose> PoseAt(double seconds) noexcept override;
     double LapSeconds() const noexcept override;
@@ -48,8 +53,12 @@ protected:
     bool CutsOnStart(double seconds) const noexcept override;
 
 private:
+    // 구름 표본 간격 설정을 범위 임시 변경 층에 넣거나(fine) 뺀다. 이미 그 상태면 무동작이다.
+    void SetFineClouds(bool fine) noexcept;
+
     rocks::Vec3d origin_;
     rocks::ObjectHandle motion_;
+    bool fineClouds_ = false;
 };
 
 } // namespace sandbox

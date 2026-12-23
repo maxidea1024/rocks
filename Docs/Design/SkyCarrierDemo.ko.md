@@ -56,6 +56,7 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 | 배기 아지랑이 | `M_JetHaze`. 스스로는 그리지 않고 뒤쪽 화면만 일그러뜨린다(2D offset 굴절). 큰 물결에 잔물결이 얹혀 노즐에서 뒤로 흘러가고, 노즐을 벗어난 직후에 가장 강하다. 미는 거리는 물결 길이보다 짧게 둔다(넘으면 뒤쪽 그림이 조각난다). 거리에 반비례해 약해진다 |
 | 구름 속 반투명 | 캐노피와 화염은 `applyCloudFogging`을 켠다. 구름은 불투명 장면 위에 합성되고 반투명은 그 뒤에 그려지므로, 켜지 않으면 유리와 화염이 앞의 구름을 뚫고 보인다. 구름을 다 덮는 거리(`render.volumetric_cloud.soft_blending_distance_on_translucent`)는 0.06 km로 준다(`Main.cpp`가 넣는다, 직접 주면 그 값). 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을 등진 화염이 구름에 거의 덮이지 않는다 |
 | 구름 속 항모 | 구름 광선의 최소 표본 수(`render.volumetric_cloud.sample_min_count`)를 64로 준다(`Main.cpp`가 넣는다, 직접 주면 그 값). 항모가 구름을 뚫는 동안 카메라와 갑판 사이는 수백 m라 기본 2로는 표본이 몇 개뿐이고 갑판에 얼룩이 진다. 윤곽의 네모는 렌더러 44.5g절 VC8c 9에서 고쳤다 |
+| 구름 속 조종석 | 조종석 장면에서만 `render.volumetric_cloud.distance_to_sample_max_count`를 15에서 3 km로 줄여 구름 표본 간격을 20 m에서 4 m로 좁힌다(`SkyCarrierTourCamera`가 범위 임시 변경 층에 넣고, 장면이 끝나거나 투어를 끄면 뺀다). 옅은 구름을 뚫고 나올 때 표본이 뜸하면 첫 표본을 흔드는 잡음이 알갱이로 보인다. GTX 1060·1080p에서 구름 추적이 이 장면은 평균 1.3 → 2.7 ms지만, 구름이 화면을 채우는 다른 장면은 5.6–7.5 → 13.4–14.7 ms라 켜지 않는다 |
 
 구름:
 
