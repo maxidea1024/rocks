@@ -5,23 +5,30 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <EnginePlume/PlumeEffectOwner.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ObjectRegistry.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 #include <Plume/PlumeBounds.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystemInstance.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeOwnerVelocity.h"
 
 namespace rocks {
 
@@ -36,6 +43,10 @@ enum DeferredField : uint32 {
     DeferredLocalPlayer = 1u << 4,
     DeferredPreviewLod = 1u << 5,
 };
+
+// bool User 값의 저장 형식이다(int32 −1·0 — PlumeParameterStore::SetBool).
+constexpr int32 TrueBoolBits = -1;
+constexpr int32 FalseBoolBits = 0;
 
 // 인스턴스 warmup override "시스템 값"이다(PlumeSystemInstance::SetWarmupOverride).
 constexpr int32 SystemWarmupTickCount = -1;
@@ -73,6 +84,48 @@ uint32 NextPhaseAfter(TickPhase prerequisite) noexcept {
 // 인스턴스가 받는 warmup override인가(PlumeSystemInstance::SetWarmupOverride·AddInstance 조건).
 bool IsUsableWarmup(const EffectWarmupOverride& warmup) noexcept {
     return warmup.tickCount >= 0 && math::IsFinite(warmup.tickDelta);
+}
+
+// `User.` 접두다(UE FNiagaraUserRedirectionParameterStore — 이름 비교는 접두 없이 한다).
+constexpr StringView UserPrefix = "User.";
+
+StringView WithoutUserPrefix(StringView name) noexcept {
+    if (!name.StartsWith(UserPrefix)) {
+        return name;
+    }
+
+    auto rest = name.TryMidBytes(UserPrefix.ByteCount());
+    return rest ? rest.Value() : name;
+}
+
+bool SameUserName(StringView left, StringView right) noexcept {
+    return EqualsIgnoringAsciiCase(WithoutUserPrefix(left), WithoutUserPrefix(right));
+}
+
+template <class T>
+Span<const uint8> BytesOf(const T& value) noexcept {
+    return Span<const uint8>(reinterpret_cast<const uint8*>(&value), sizeof(T));
+}
+
+template <class T>
+Span<uint8> MutableBytesOf(T& value) noexcept {
+    return Span<uint8>(reinterpret_cast<uint8*>(&value), sizeof(T));
+}
+
+// 저장소 하나에 저장 형식 값을 쓴다(position은 SetPosition — 저장소가 tile 기준 값을 만든다).
+Result<void> WriteUser(PlumeParameterStore& users, StringView name, PlumeTypeId type,
+                       Span<const uint8> value) noexcept {
+    if (type == PlumeTypes::Position) {
+        if (value.Size() != sizeof(Vec3d)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Vec3d position;
+        platform::MemoryCopy(&position, value.Data(), sizeof(Vec3d));
+        return users.SetPosition(name, position);
+    }
+
+    return users.SetValue(name, type, value);
 }
 
 PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
@@ -235,6 +288,11 @@ void EffectComponent::Activate(bool reset) noexcept {
             settings.warmupTickDelta = warmupOverride.Value().tickDelta;
         }
 
+        // override·소유자 속도는 첫 warmup 전에 들어간다(PUD153 — UE Init이 값을 묶은 뒤 ReInit).
+        Array<PlumeSimUserParameter> userValues(parameterOverrides.GetAllocator());
+        ResolveOverrides(userValues);
+        settings.userValues = userValues.View();
+        settings.ownerVelocity = ActivationOwnerVelocity();
         if (auto transform = TryWorldTransform()) {
             settings.transform = transform.Value();
         } else {
@@ -278,6 +336,8 @@ void EffectComponent::Activate(bool reset) noexcept {
 
         activation_ = begun.Value();
         ApplyInstanceValues(*instance, useWarmup);
+        // 재설정은 인스턴스 이전 위치가 남아 소유자 속도를 쓰지 않는다(8.22.12절 PU5h3b1).
+        ApplyOverrides(*instance);
         activating_ = true;
         auto activated = instance->Activate(PlumeResetMode::ResetSystem);
         activating_ = false;
@@ -676,6 +736,391 @@ bool EffectComponent::UseWarmupOverride() noexcept {
                  "warmup runs instead",
                  warmupOverride.Value().tickCount, warmupOverride.Value().tickDelta);
     return false;
+}
+
+Result<void> EffectComponent::SetFloat(StringView name, float value) noexcept {
+    return SetParameter(name, PlumeTypes::Float, BytesOf(value));
+}
+
+Result<void> EffectComponent::SetInt(StringView name, int32 value) noexcept {
+    return SetParameter(name, PlumeTypes::Int, BytesOf(value));
+}
+
+Result<void> EffectComponent::SetBool(StringView name, bool value) noexcept {
+    const int32 bits = value ? TrueBoolBits : FalseBoolBits;
+    return SetParameter(name, PlumeTypes::Bool, BytesOf(bits));
+}
+
+Result<void> EffectComponent::SetVec2(StringView name, const Vec2& value) noexcept {
+    const float components[] = {value.x, value.y};
+    return SetParameter(name, PlumeTypes::Vec2, BytesOf(components));
+}
+
+Result<void> EffectComponent::SetVec3(StringView name, const Vec3& value) noexcept {
+    const float components[] = {value.x, value.y, value.z};
+    return SetParameter(name, PlumeTypes::Vec3, BytesOf(components));
+}
+
+Result<void> EffectComponent::SetVec4(StringView name, const Vec4& value) noexcept {
+    const float components[] = {value.x, value.y, value.z, value.w};
+    return SetParameter(name, PlumeTypes::Vec4, BytesOf(components));
+}
+
+Result<void> EffectComponent::SetPosition(StringView name, const Vec3d& value) noexcept {
+    return SetParameter(name, PlumeTypes::Position, BytesOf(value));
+}
+
+Result<void> EffectComponent::SetQuat(StringView name, const Quat& value) noexcept {
+    const float components[] = {value.x, value.y, value.z, value.w};
+    return SetParameter(name, PlumeTypes::Quat, BytesOf(components));
+}
+
+Result<void> EffectComponent::SetMatrix(StringView name, const Mat4& value) noexcept {
+    return SetParameter(name, PlumeTypes::Matrix, BytesOf(value.m));
+}
+
+Result<void> EffectComponent::SetColor(StringView name, const LinearColor& value) noexcept {
+    const float components[] = {value.r, value.g, value.b, value.a};
+    return SetParameter(name, PlumeTypes::Color, BytesOf(components));
+}
+
+Result<float> EffectComponent::GetFloat(StringView name) const noexcept {
+    float value = 0.0f;
+    if (auto got = GetParameter(name, PlumeTypes::Float, MutableBytesOf(value)); !got) {
+        return Result<float>::Failure(got.Error());
+    }
+
+    return Result<float>::Success(value);
+}
+
+Result<int32> EffectComponent::GetInt(StringView name) const noexcept {
+    int32 value = 0;
+    if (auto got = GetParameter(name, PlumeTypes::Int, MutableBytesOf(value)); !got) {
+        return Result<int32>::Failure(got.Error());
+    }
+
+    return Result<int32>::Success(value);
+}
+
+Result<bool> EffectComponent::GetBool(StringView name) const noexcept {
+    int32 bits = FalseBoolBits;
+    if (auto got = GetParameter(name, PlumeTypes::Bool, MutableBytesOf(bits)); !got) {
+        return Result<bool>::Failure(got.Error());
+    }
+
+    return Result<bool>::Success(bits != FalseBoolBits);
+}
+
+Result<Vec2> EffectComponent::GetVec2(StringView name) const noexcept {
+    float components[2] = {};
+    if (auto got = GetParameter(name, PlumeTypes::Vec2, MutableBytesOf(components)); !got) {
+        return Result<Vec2>::Failure(got.Error());
+    }
+
+    return Result<Vec2>::Success(Vec2(components[0], components[1]));
+}
+
+Result<Vec3> EffectComponent::GetVec3(StringView name) const noexcept {
+    float components[3] = {};
+    if (auto got = GetParameter(name, PlumeTypes::Vec3, MutableBytesOf(components)); !got) {
+        return Result<Vec3>::Failure(got.Error());
+    }
+
+    return Result<Vec3>::Success(Vec3(components[0], components[1], components[2]));
+}
+
+Result<Vec4> EffectComponent::GetVec4(StringView name) const noexcept {
+    float components[4] = {};
+    if (auto got = GetParameter(name, PlumeTypes::Vec4, MutableBytesOf(components)); !got) {
+        return Result<Vec4>::Failure(got.Error());
+    }
+
+    return Result<Vec4>::Success(Vec4(components[0], components[1], components[2], components[3]));
+}
+
+Result<Vec3d> EffectComponent::GetPosition(StringView name) const noexcept {
+    Vec3d value = Vec3d::Zero();
+    if (auto got = GetParameter(name, PlumeTypes::Position, MutableBytesOf(value)); !got) {
+        return Result<Vec3d>::Failure(got.Error());
+    }
+
+    return Result<Vec3d>::Success(value);
+}
+
+Result<Quat> EffectComponent::GetQuat(StringView name) const noexcept {
+    float components[4] = {};
+    if (auto got = GetParameter(name, PlumeTypes::Quat, MutableBytesOf(components)); !got) {
+        return Result<Quat>::Failure(got.Error());
+    }
+
+    return Result<Quat>::Success(Quat(components[0], components[1], components[2], components[3]));
+}
+
+Result<Mat4> EffectComponent::GetMatrix(StringView name) const noexcept {
+    Mat4 value;
+    if (auto got = GetParameter(name, PlumeTypes::Matrix, MutableBytesOf(value.m)); !got) {
+        return Result<Mat4>::Failure(got.Error());
+    }
+
+    return Result<Mat4>::Success(value);
+}
+
+Result<LinearColor> EffectComponent::GetColor(StringView name) const noexcept {
+    float components[4] = {};
+    if (auto got = GetParameter(name, PlumeTypes::Color, MutableBytesOf(components)); !got) {
+        return Result<LinearColor>::Failure(got.Error());
+    }
+
+    return Result<LinearColor>::Success(
+        LinearColor(components[0], components[1], components[2], components[3]));
+}
+
+Result<void> EffectComponent::SetParameter(StringView name, PlumeTypeId type,
+                                           Span<const uint8> value) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // 1·2) 선언을 아는 동안(공유 값 있음) 이름·타입을 본다(5.3절 — 조용히 버리지 않는다).
+    const PlumeSimUserParameter* declared = FindDeclared(name);
+    if (data_ && (declared == nullptr || declared->type != type)) {
+        const ErrorCode error = declared == nullptr ? ErrorCode::NotFound : ErrorCode::TypeMismatch;
+        Log::Warning(LogEnginePlume, "Effect parameter {Name} was not set ({Error})", name,
+                     ErrorCodeName(error));
+        return Result<void>::Failure(error);
+    }
+
+    const StringView storedName = declared != nullptr ? declared->name : name;
+    if (PlumeSystemInstance* instance = CurrentInstance()) {
+        if (auto written = WriteUser(instance->Users(), storedName, type, value); !written) {
+            return written;
+        }
+    }
+
+    // 4) override에 남긴다(3 — 준비 전이면 검사 없이).
+    if (auto stored = StoreOverride(storedName, type, value); !stored) {
+        Log::Warning(LogEnginePlume, "Effect parameter {Name} override was not kept ({Error})",
+                     name, ErrorCodeName(stored.Error()));
+        return stored;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EffectComponent::GetParameter(StringView name, PlumeTypeId type,
+                                           Span<uint8> out) const noexcept {
+    // 인스턴스 값 → override → 시스템 기본값 차례다(경고 없음 — 조회 함수).
+    const PlumeSimUserParameter* declared = FindDeclared(name);
+    if (data_ && declared == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (declared != nullptr && declared->type != type) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (const PlumeSystemInstance* instance = CurrentInstance();
+        instance != nullptr && declared != nullptr) {
+        const PlumeParameterStore& users = instance->Users();
+        if (type == PlumeTypes::Position) {
+            auto position = users.GetPosition(declared->name);
+            if (!position) {
+                return Result<void>::Failure(position.Error());
+            }
+
+            platform::MemoryCopy(out.Data(), &position.Value(), sizeof(Vec3d));
+            return Result<void>::Success();
+        }
+
+        return users.GetValue(declared->name, type, out);
+    }
+
+    // 선언과 타입이 다른 override(시스템이 바뀐 뒤 남은 값)는 건너뛰고 기본값을 준다.
+    const usize found = FindOverride(name);
+    if (found != IndexNone) {
+        const PlumeStoredParameter& stored = parameterOverrides[found];
+        NamePool* names = HasWorld() ? GetWorld().Objects().Names() : nullptr;
+        auto typeName = names != nullptr ? names->Acquire(stored.type)
+                                         : Result<NameLease>::Failure(ErrorCode::WrongContext);
+        if (!typeName) {
+            return Result<void>::Failure(typeName.Error());
+        }
+
+        auto storedType = PlumeTypeRegistry::Find(typeName.Value().View());
+        if (!storedType) {
+            return Result<void>::Failure(storedType.Error());
+        }
+
+        if (storedType.Value() == type) {
+            if (stored.value.Size() != out.Size()) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            platform::MemoryCopy(out.Data(), stored.value.Data(), out.Size());
+            return Result<void>::Success();
+        }
+
+        if (declared == nullptr) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+    }
+
+    if (declared == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 기본값이 비면 0이다(PlumeSimUserParameter).
+    if (declared->value.IsEmpty()) {
+        platform::MemoryZero(out.Data(), out.Size());
+        return Result<void>::Success();
+    }
+
+    if (declared->value.Size() != out.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    platform::MemoryCopy(out.Data(), declared->value.Data(), out.Size());
+    return Result<void>::Success();
+}
+
+const PlumeSimUserParameter* EffectComponent::FindDeclared(StringView name) const noexcept {
+    if (!data_) {
+        return nullptr;
+    }
+
+    for (const PlumeSimUserParameter& parameter : data_->userParameters) {
+        if (SameUserName(parameter.name, name)) {
+            return &parameter;
+        }
+    }
+
+    return nullptr;
+}
+
+usize EffectComponent::FindOverride(StringView name) const noexcept {
+    if (!HasWorld()) {
+        return IndexNone;
+    }
+
+    NamePool* names = GetWorld().Objects().Names();
+    if (names == nullptr) {
+        return IndexNone;
+    }
+
+    for (usize index = 0; index < parameterOverrides.Size(); ++index) {
+        auto lease = names->Acquire(parameterOverrides[index].name);
+        if (lease && SameUserName(lease.Value().View(), name)) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
+Result<void> EffectComponent::StoreOverride(StringView name, PlumeTypeId type,
+                                            Span<const uint8> value) noexcept {
+    NamePool* names = GetWorld().Objects().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    auto internedName = names->TryIntern(name);
+    if (!internedName) {
+        return Result<void>::Failure(internedName.Error());
+    }
+
+    auto internedType = names->TryIntern(PlumeTypeRegistry::Name(type));
+    if (!internedType) {
+        return Result<void>::Failure(internedType.Error());
+    }
+
+    // 값을 먼저 만들어 두고 바꾼다(실패하면 override 그대로).
+    PlumeStoredParameter replacement(parameterOverrides.GetAllocator());
+    replacement.name = internedName.Value();
+    replacement.type = internedType.Value();
+    if (auto copied = replacement.value.TryAppend(value); !copied) {
+        return copied;
+    }
+
+    const usize found = FindOverride(name);
+    if (found != IndexNone) {
+        parameterOverrides[found] = Move(replacement);
+        return Result<void>::Success();
+    }
+
+    auto added = parameterOverrides.TryPushBack(Move(replacement));
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+PlumeSystemInstance* EffectComponent::CurrentInstance() const noexcept {
+    if (!data_ || effectData_ != data_.Get()) {
+        return nullptr;
+    }
+
+    return Instance();
+}
+
+void EffectComponent::ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept {
+    if (parameterOverrides.IsEmpty() || !HasWorld()) {
+        return;
+    }
+
+    NamePool* names = GetWorld().Objects().Names();
+    for (const PlumeStoredParameter& stored : parameterOverrides) {
+        auto name = names != nullptr ? names->Acquire(stored.name)
+                                     : Result<NameLease>::Failure(ErrorCode::WrongContext);
+        auto typeName = names != nullptr ? names->Acquire(stored.type)
+                                         : Result<NameLease>::Failure(ErrorCode::WrongContext);
+        ErrorCode error = ErrorCode::None;
+        const PlumeSimUserParameter* declared = nullptr;
+        if (!name || !typeName) {
+            error = !name ? name.Error() : typeName.Error();
+        } else if (auto type = PlumeTypeRegistry::Find(typeName.Value().View()); !type) {
+            error = type.Error();
+        } else if (declared = FindDeclared(name.Value().View()); declared == nullptr) {
+            error = ErrorCode::NotFound;
+        } else if (declared->type != type.Value()) {
+            error = ErrorCode::TypeMismatch;
+        } else if (auto added = resolved.TryPushBack(
+                       PlumeSimUserParameter{declared->name, declared->type, stored.value.View()});
+                   !added) {
+            error = added.Error();
+        }
+
+        if (error != ErrorCode::None) {
+            Log::Warning(LogEnginePlume,
+                         "Effect parameter override {Name} was not applied ({Error})",
+                         name ? name.Value().View() : StringView("?"), ErrorCodeName(error));
+        }
+    }
+}
+
+void EffectComponent::ApplyOverrides(PlumeSystemInstance& instance) noexcept {
+    Array<PlumeSimUserParameter> resolved(parameterOverrides.GetAllocator());
+    ResolveOverrides(resolved);
+    for (const PlumeSimUserParameter& user : resolved) {
+        if (auto written = WriteUser(instance.Users(), user.name, user.type, user.value);
+            !written) {
+            Log::Warning(LogEnginePlume,
+                         "Effect parameter override {Name} was not applied ({Error})", user.name,
+                         ErrorCodeName(written.Error()));
+        }
+    }
+}
+
+Vec3d EffectComponent::ActivationOwnerVelocity() const noexcept {
+    // 소유 Actor 속도다(UE 첫 tick의 OwnerActor->GetVelocity — warmup 첫 tick이 지금 값을 쓰고,
+    // warmup이 없으면 첫 phase 항목이 다시 읽는다). 못 읽으면 경고하고 0이다(PUD176).
+    auto velocity = ReadOwnerVelocity(GetWorld(), GetOwner());
+    if (!velocity) {
+        Log::Warning(LogEnginePlume,
+                     "Effect owner velocity is zero: the owner actor velocity is not usable "
+                     "({Error})",
+                     ErrorCodeName(velocity.Error()));
+        return Vec3d::Zero();
+    }
+
+    return velocity.Value();
 }
 
 void EffectComponent::WarnDeferredFields() noexcept {

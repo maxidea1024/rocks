@@ -1,7 +1,14 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Quaternion.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <EnginePlume/EffectOcclusionQueryMode.h>
@@ -17,6 +24,7 @@
 #include <Plume/PlumeAgeUpdateMode.h>
 #include <Plume/PlumeStoredParameter.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeTypeId.h>
 #include <World/SceneComponent.h>
 
 // 위치를 따라가는 효과 컴포넌트다(Docs/Design/Plume/12-GameplayIntegration.ko.md 12.1절,
@@ -208,6 +216,43 @@ public:
         return effect_;
     }
 
+    // ---- User 매개변수(8.22.12절 PU5h3b1 — UE SetVariableFloat 등) ----
+    // 이름의 `User.` 접두는 붙여도 빼도 되고 ASCII 대소문자를 무시한다. 인스턴스가 있으면 인스턴스
+    // 값을 바꾸고, 어느 경우든 parameterOverrides에 남겨 다음 활성·재초기화에도 같은 값이 들어간다.
+    // 준비 전(공유 값 없음)이면 검사 없이 남기고 활성 때 넣는다(넣지 못하면 그때 경고). 새
+    // 인스턴스에는 첫 warmup 전에 들어간다(PUD153).
+    //
+    // 사용 예:
+    //   (void)effect.SetFloat("SpawnRate", 30.0f);            // "User.SpawnRate"
+    //   auto rate = effect.GetFloat("User.SpawnRate");        // Result<float>
+    //
+    // 오류: 시스템에 없는 이름 NotFound, 다른 타입 TypeMismatch(둘 다 경고 — 값·override 그대로),
+    // World 밖 컴포넌트 WrongContext, 이름 intern·할당 실패는 그 오류. Get*는 인스턴스 값 →
+    // override(선언과 타입이 같을 때) → 시스템 기본값 차례로 찾고 경고하지 않는다.
+    //
+    // 수명: name은 호출 동안만 쓰고 복사해 둔다(override 이름은 World 이름 풀에 intern). 값은
+    // 컴포넌트 수명 동안 parameterOverrides에 남고, SetSystem(…, resetOverrides=true)가 지운다.
+    Result<void> SetFloat(StringView name, float value) noexcept;
+    Result<void> SetInt(StringView name, int32 value) noexcept;
+    Result<void> SetBool(StringView name, bool value) noexcept;
+    Result<void> SetVec2(StringView name, const Vec2& value) noexcept;
+    Result<void> SetVec3(StringView name, const Vec3& value) noexcept;
+    Result<void> SetVec4(StringView name, const Vec4& value) noexcept;
+    Result<void> SetPosition(StringView name, const Vec3d& value) noexcept;
+    Result<void> SetQuat(StringView name, const Quat& value) noexcept;
+    Result<void> SetMatrix(StringView name, const Mat4& value) noexcept;
+    Result<void> SetColor(StringView name, const LinearColor& value) noexcept;
+    Result<float> GetFloat(StringView name) const noexcept;
+    Result<int32> GetInt(StringView name) const noexcept;
+    Result<bool> GetBool(StringView name) const noexcept;
+    Result<Vec2> GetVec2(StringView name) const noexcept;
+    Result<Vec3> GetVec3(StringView name) const noexcept;
+    Result<Vec4> GetVec4(StringView name) const noexcept;
+    Result<Vec3d> GetPosition(StringView name) const noexcept;
+    Result<Quat> GetQuat(StringView name) const noexcept;
+    Result<Mat4> GetMatrix(StringView name) const noexcept;
+    Result<LinearColor> GetColor(StringView name) const noexcept;
+
     // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;
     Result<void> SetAllowScalability(bool allow) noexcept;
@@ -246,6 +291,23 @@ private:
     void ApplyInstanceValues(PlumeSystemInstance& instance, bool useWarmup) noexcept;
     // warmupOverride를 쓸 수 있는가(없으면 거짓, 쓸 수 없으면 경고 뒤 거짓 — 활성마다 한 번).
     bool UseWarmupOverride() noexcept;
+    // 매개변수 공통 차례다(value는 저장 형식 byte — position은 Vec3d).
+    Result<void> SetParameter(StringView name, PlumeTypeId type, Span<const uint8> value) noexcept;
+    Result<void> GetParameter(StringView name, PlumeTypeId type, Span<uint8> out) const noexcept;
+    // 공유 값의 User 선언이다(없으면 nullptr).
+    const PlumeSimUserParameter* FindDeclared(StringView name) const noexcept;
+    // parameterOverrides의 같은 이름 항목 index다(없으면 IndexNone).
+    usize FindOverride(StringView name) const noexcept;
+    Result<void> StoreOverride(StringView name, PlumeTypeId type, Span<const uint8> value) noexcept;
+    // 지금 공유 값으로 도는 인스턴스다(바뀐 자산의 옛 인스턴스·준비 전이면 nullptr).
+    PlumeSystemInstance* CurrentInstance() const noexcept;
+    // override를 공유 값 선언에 맞춘다(이름은 선언 이름, 값은 override byte — 공유 값·override가
+    // 바뀌기 전까지 유효). 맞지 않는 항목은 경고하고 뺀다.
+    void ResolveOverrides(Array<PlumeSimUserParameter>& resolved) const noexcept;
+    // 재설정 활성 때 override를 인스턴스에 넣는다(실패는 항목마다 경고).
+    void ApplyOverrides(PlumeSystemInstance& instance) noexcept;
+    // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
+    Vec3d ActivationOwnerVelocity() const noexcept;
     void WarnDeferredFields() noexcept;
 
     // 시스템 참조다. 리플렉션 쓰기는 setter를 지나고 undo는 Apply로 다시 요청한다(33.3절 1).

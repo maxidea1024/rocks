@@ -11,6 +11,7 @@
 #include <World/SceneComponent.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeOwnerVelocity.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem)
 
@@ -551,9 +552,11 @@ void PlumeWorldSubsystem::SupplyTransforms(uint32 phase) noexcept {
 
         // SceneComponent가 아니거나 사라진 컴포넌트는 변환을 넣지 않는다.
         bool scene = false;
+        ObjectHandle actor;
         auto transform = world_->With<SceneComponent>(record.owner.component,
                                                       [&](SceneComponent& component) noexcept {
                                                           scene = true;
+                                                          actor = component.GetOwner();
                                                           return component.TryWorldTransform();
                                                       });
         if (!scene) {
@@ -568,6 +571,23 @@ void PlumeWorldSubsystem::SupplyTransforms(uint32 phase) noexcept {
                          "Plume effect of {System} keeps its previous transform: the owner world "
                          "transform is not usable ({Error})",
                          record.data->name.View(), ErrorCodeName(set.Error()));
+        }
+
+        // 첫 tick 전이면 소유자 속도를 다시 넣는다(UE 첫 tick이 OwnerActor->GetVelocity를 읽는다 —
+        // 8.22.12절 PU5h3b1). 못 읽으면 지난 값(활성 때 값)을 두고 한 번 경고한다.
+        if (record.instance->HasPreviousLocation()) {
+            continue;
+        }
+
+        auto velocity = ReadOwnerVelocity(*world_, actor);
+        Result<void> stored = velocity ? record.instance->SetOwnerVelocity(velocity.Value())
+                                       : Result<void>::Failure(velocity.Error());
+        if (!stored && !record.velocityWarned) {
+            record.velocityWarned = true;
+            Log::Warning(LogEnginePlume,
+                         "Plume effect of {System} keeps its previous owner velocity: the owner "
+                         "actor velocity is not usable ({Error})",
+                         record.data->name.View(), ErrorCodeName(stored.Error()));
         }
     }
 }

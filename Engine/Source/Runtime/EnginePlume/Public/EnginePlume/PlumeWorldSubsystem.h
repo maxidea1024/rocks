@@ -195,6 +195,7 @@ private:
         PlumeEffectOwner owner;
         uint64 activation = 0;
         bool transformWarned = false;
+        bool velocityWarned = false;
     };
 
     // 무리 tick 안에서 모은 완료 알림이다.
