@@ -12264,7 +12264,8 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
     materials.translucent = MaterialIdOf(TestMaterial::ParticleTranslucent);
     materials.masked = MaterialIdOf(TestMaterial::ParticleMasked);
     for (usize index = 0; index < valueMaterial->parameters.Size(); ++index) {
-        if (valueMaterial->parameters[index].name.View() == StringView("Tint")) {
+        // M_ParticleValues에 있는 벡터 파라미터는 Tint 하나다.
+        if (valueMaterial->parameters[index].type == material::MaterialParameterType::Vector) {
             materials.tintParameter = static_cast<uint32>(index);
         }
     }
