@@ -11,9 +11,9 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
 #include <UiWidget/Core/UserWidget.generated.h>
-#include <UiWidget/Core/WidgetAsset.generated.h>
-#include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Core/WidgetTemplateLibrary.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/InputContext.generated.h>
@@ -35,8 +35,7 @@ namespace {
 
 inline constexpr LogCategory LogSandboxHud{"Sandbox.Hud"};
 
-// HUD 동기 로드 위치 이름이다(AssetManager::LoadBlocking site).
-constexpr const char SandboxHudLoadSite[] = "Sandbox HUD";
+// HUD 입력 context 동기 로드 위치 이름이다(AssetManager::LoadBlocking site).
 constexpr const char SandboxHudContextLoadSite[] = "Sandbox HUD input context";
 // 견본 단추의 아이콘 하위 Widget 이름이다(BoundActionButtonWidget 기본 트리 — 51.7절 UG3c 2항).
 constexpr StringView SandboxHudActionIconName = "actionIcon";
@@ -101,30 +100,17 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(id.Error());
     }
 
-    AssetRequest request;
-    request.id = id.Value();
-    request.expectedType = GeneratedType<ui::WidgetAsset>::Id();
-    auto lease = manager.LoadBlocking(request, SandboxHudLoadSite);
-    if (!lease) {
-        Log::Error(LogSandboxHud, "The game HUD {Path} could not be loaded: {Error}",
-                   SandboxGameHudPath, ErrorCodeName(lease.Error()));
-        return Result<bool>::Failure(lease.Error());
-    }
-
-    // 에셋 Registry 범위에서 Compile한다. template이 객체 그래프 byte를 복사해 쥐므로 lease는 이
-    // 함수 끝에서 놓아도 된다.
-    Result<ui::WidgetTemplate> compiled = Result<ui::WidgetTemplate>::Failure(ErrorCode::NotFound);
-    auto opened = manager.With(lease.Value(), [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = manager.Registry();
-        auto asset = registry.Resolve<ui::WidgetAsset>(registry.OwnerAccess(), object);
-        compiled = asset ? asset.Value().Get().Value()->Compile(registry, allocator_)
-                         : Result<ui::WidgetTemplate>::Failure(asset.Error());
-    });
-    if (!opened || !compiled) {
-        const ErrorCode error = !opened ? opened.Error() : compiled.Error();
-        Log::Error(LogSandboxHud, "The game HUD {Path} could not be compiled: {Error}",
-                   SandboxGameHudPath, ErrorCodeName(error));
-        return Result<bool>::Failure(error);
+    // 목록 엔트리·스타일 시트까지 풀어야 하므로 WidgetAsset::Compile이 아니라 라이브러리로 만든다.
+    // template이 객체 그래프 byte를 복사해 쥐므로 라이브러리와 소스는 여기서 끝난다.
+    ui::AssetManagerWidgetAssetSource source(manager);
+    ui::WidgetTemplateLibrary library(source, allocator_);
+    ui::WidgetCompileDiagnostic why(allocator_);
+    auto compiled = library.FindOrCompile(id.Value(), &why);
+    if (!compiled) {
+        Log::Error(LogSandboxHud, "The game HUD {Path} could not be compiled: {Error} ({Why})",
+                   SandboxGameHudPath, ErrorCodeName(compiled.Error()),
+                   ui::WidgetCompileDiagnosticName(why.code));
+        return Result<bool>::Failure(compiled.Error());
     }
 
     ObjectRegistry& objects = engine.Objects();
@@ -132,7 +118,7 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         Result<RootRef<ui::UserWidget>>::Failure(ErrorCode::NotReady);
     {
         ObjectAccessScope scope(objects.OwnerAccess());
-        instance = compiled.Value().Instantiate(objects);
+        instance = compiled.Value()->Instantiate(objects);
     }
 
     if (!instance) {

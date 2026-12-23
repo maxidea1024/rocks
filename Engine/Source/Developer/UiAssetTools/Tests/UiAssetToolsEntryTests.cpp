@@ -405,8 +405,6 @@ TEST(UiAssetTools_ListEntryRoundTripAndSoftDependency) {
     CHECK(visits == 1);
 }
 
-} // namespace ui_asset_tools_entry_tests_file
-
 // validate --ui(53.9.2절 3항): 저장한 스타일 시트를 읽어 검사한다. 좋은 화면은 줄이 없고, 시트
 // 자리에 위젯 에셋이 있으면 RUI1022 TypeMismatch, 색인에 없는 시트는 RUI1022 NotFound다. 시트의
 // 글꼴 항목은 저장하고 다시 열어도 그대로다.
@@ -515,3 +513,5 @@ TEST(UiAssetTools_ValidateResolvesStyleSheets) {
                            WidgetAssetSource::Visit(visit)));
     CHECK(visits == 1);
 }
+
+} // namespace ui_asset_tools_entry_tests_file

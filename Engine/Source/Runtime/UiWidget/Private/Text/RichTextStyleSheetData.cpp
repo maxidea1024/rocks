@@ -8,7 +8,8 @@ Result<void> CopyRichTextStyles(Span<const RichTextStyle> styles, Allocator& all
     for (const RichTextStyle& style : styles) {
         const bool badSize =
             style.overrideFontSize && (!math::IsFinite(style.fontSize) || style.fontSize <= 0);
-        if (style.name.View().IsEmpty() || !style.tint.IsFinite() || badSize) {
+        const bool badTint = style.overrideTint && !style.tint.IsFinite();
+        if (style.name.View().IsEmpty() || badTint || badSize) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

@@ -24,9 +24,9 @@ public:
     explicit RichTextStyleSheetData(Allocator& allocator) noexcept : styles_(allocator) {
     }
 
-    // styles를 복사해 만든다. 오류: 빈 이름·유한하지 않은 색·0 이하이거나 유한하지 않은 글자 크기
-    // (overrideFontSize가 켜졌을 때) InvalidArgument, 같은 이름 둘 AlreadyExists, 할당 실패는 그
-    // 오류.
+    // styles를 복사해 만든다. 끈 항목의 값은 검사하지 않는다. 오류: 빈 이름·유한하지 않은
+    // 색(overrideTint)·0 이하이거나 유한하지 않은 글자 크기(overrideFontSize) InvalidArgument, 같은
+    // 이름 둘 AlreadyExists, 할당 실패는 그 오류.
     static Result<SharedPtr<const RichTextStyleSheetData>>
     TryCreate(Span<const RichTextStyle> styles, Allocator& allocator) noexcept;
 
