@@ -61,7 +61,12 @@ Result<void> LevelCookReferenceReader::ReadDependencies() noexcept {
         return Result<void>::Success();
     }
 
-    for (const PackageDependencyEntry& dependency : context_.entry->dependencies) {
+    dependenciesRead_ = true;
+    return AddLevel(*context_.entry);
+}
+
+Result<void> LevelCookReferenceReader::AddLevel(const AssetIndexEntry& entry) noexcept {
+    for (const PackageDependencyEntry& dependency : entry.dependencies) {
         const bool hard = dependency.kind == PackageDependencyKind::Hard;
         if (!hard && dependency.kind != PackageDependencyKind::Soft) {
             continue;
@@ -77,7 +82,6 @@ Result<void> LevelCookReferenceReader::ReadDependencies() noexcept {
         }
     }
 
-    dependenciesRead_ = true;
     return Result<void>::Success();
 }
 

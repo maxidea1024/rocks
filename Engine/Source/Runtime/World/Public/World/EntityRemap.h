@@ -3,6 +3,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/InstancedStruct.h>
@@ -61,6 +62,16 @@ struct EntityRemapAssets {
     void* group = nullptr;
 };
 
+// 레벨 인스턴스의 안쪽 레벨을 바깥 레벨에 구울 때의 다시 매기기다(Docs/Design/WorldStreaming 3.8절
+// 8·9). 레벨 인스턴스를 별도 Level로 편입했을 때와 같은 Entity ID를 낸다.
+struct EntityRemapEmbed {
+    // 레벨 인스턴스 Guid다(LevelInstanceActor의 World 안 Entity ID에서 유도한 값 — 빈 값이면
+    // InvalidArgument).
+    Guid levelInstance;
+    // 안쪽 레벨을 놓는 자리다(배치 원소의 Transform에 적용한다).
+    Transform levelTransform;
+};
+
 // 배치 기록 원소 타입 하나의 다시 매기기 hook이다(14.9절 — 함수 포인터만 두므로 상수로 둔다).
 // RemapEntities가 Level 노드의 그 타입 원소마다 부른다. 원소의 리플렉션 SoftEntityId 필드는
 // RemapEntities의 리플렉션 훑기가 고친다(apply가 아니다).
@@ -89,6 +100,16 @@ struct EntityRemapPlacementHook {
     // 부른다).
     Result<usize> (*reissueTexts)(Allocator& scratch, InstancedStruct<>& element, AssetId owner,
                                   Span<const Guid> chosen) noexcept = nullptr;
+    // 원소를 바깥 레벨에 굽는다(EntityRemapCallbacks::embed를 주면 apply 대신 부른다): 인스턴스
+    // Guid와 펼친 노드 파생 방식은 그대로 두고, embed의 레벨 인스턴스 Guid를 원소에 적고, 원소의
+    // Transform을 옮기고, 리플렉션 값이 아닌 Entity ID를 table로 고친다. null이면 그 원소 타입은
+    // 구울 수 없다(NotFound).
+    Result<void> (*embed)(Allocator& scratch, InstancedStruct<>& element,
+                          const EntityRemapEmbed& embed,
+                          Span<const EntityRemap> table) noexcept = nullptr;
+    // 구운 원소가 든 레벨 인스턴스 Guid다(embed가 적은 값 — 굽지 않은 원소는 빈 Guid). 쿠킹이 같은
+    // 안쪽 레벨을 두 번 구운 배치를 가른다. embed가 있으면 이것도 둔다.
+    Result<Guid> (*embeddedIn)(const InstancedStruct<>& element) noexcept = nullptr;
 };
 
 // 새 값을 고르는 callback이다(Core에 FunctionRef가 없어 함수 포인터 + user — 6.10절 꼴과 같은 뜻).
@@ -116,6 +137,11 @@ struct EntityRemapCallbacks {
     // 끝 검사 — 펼친 Actor가 아닌 Entity를 가리키는 값을 비운다, Docs/Design/Prefab 15.16절).
     // 거짓이면 대응표에 없는 값은 그대로다(다른 Level의 Entity ID).
     bool clearUnmatched = false;
+    // 주면 레벨 인스턴스로 굽는다: Actor와 펼친 노드의 새 값이 모두
+    // DeriveGuid(World::LevelInstanceEntityDomain, embed->levelInstance, 옛 값)이고, 배치
+    // 인스턴스 Guid는 그대로다(배치 원소는 hook의 embed가 고친다). issue·issueInstance는 부르지
+    // 않는다(null이어도 된다). 게시 판(RemapEntities)만 받는다.
+    const EntityRemapEmbed* embed = nullptr;
 };
 
 // type(클래스) 값 안에 SoftEntityId 값이 있을 수 있는지다(RemapEntities가 고치는 위치와 같은 범위 —

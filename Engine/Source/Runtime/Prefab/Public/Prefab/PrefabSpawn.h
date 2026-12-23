@@ -413,6 +413,12 @@ struct SpawnPrefabParams {
     // 틀이어야 한다(IsCanonicalPrefabEntityFrame — 아니면 InvalidArgument). spawn이 끝날 때까지
     // 살아 있어야 한다. 추적 항목이 사본을 지닌다.
     Span<const Guid> entityFrame;
+    // 구운 레벨 인스턴스 Guid다(PrefabPlacement::levelInstanceGuid —
+    // Docs/Design/WorldStreaming 3.8절 9). 비지 않으면 Actor의 저장 Entity ID·펼친 노드끼리의
+    // SoftEntityId가 DeriveGuid(World:: LevelInstanceEntityDomain, 이 값, 레벨 지역 값)이고 추적
+    // 열쇠가 PrefabInstanceKey(이 값, instanceGuid)다. level에 이미 레벨 인스턴스 Guid가 있으면
+    // InvalidArgument다.
+    Guid levelInstanceGuid;
     // 추적하는 spawn이다(14.5절 — 인스턴스 항목을 남긴다, PrefabSpawnResult::instance). 같은
     // instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists다. 원점은 최상위 root의 앵커다
     // (World::SetComponentAnchor — root relative는 원형 값 그대로, shear 실패 없음, 14.6절).
