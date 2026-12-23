@@ -37,7 +37,7 @@
 | TN6b2 | `TerrainToolSettings`, `TerrainEditMode`, 도구 넷(New, Select, Add, Delete), 선택 undo | `TerrainEditor` |
 | TN6b3 | 높이 파일 형식, 타일, 크기 고르기, 채우기 | `TerrainTools` |
 | TN6b4 | 패널: 도구 모드 탭, 도구 막대, 설정, 새 지형과 가져오기 화면, SVG 아이콘 | `TerrainEditor` |
-| TN6b5 | 칠 layer 목록(읽기)과 썸네일, viewport 메뉴 "Terrain Visualizers" | `TerrainEditor` |
+| TN6b5 | viewport 메뉴 "Visualizers"와 모드 전용 보기. 칠 layer 목록과 썸네일은 TN8로 옮겼다(7.9.7절) | `TerrainEditor`, `EditorViewport`, `LevelEditor` |
 
 - 도구 모드는 도구가 있는 것만 보인다. 이 단계에서는 Manage뿐이고 Sculpt와 Paint 탭은 TN7과 TN8이 첫 도구와 함께 더한다. 누를 수 없는 단추를 미리 두지 않는다. 그래서 새 지형을 만든 뒤와 지형이 있을 때의 기본 도구는 이 단계에서 Select이고, TN7이 UE처럼 Sculpt로 바꾼다.
 - 설정 필드도 쓰는 도구와 함께 더한다. 7.5절 테이블의 기본값이 그때의 값이다.
@@ -224,11 +224,15 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 **아이콘.** `Engine/Content/Editor/Icons/Terrain/`에 SVG로 둔다: `Mode`, `New`, `Select`, `Add`, `Delete`. 한 색 16 × 16이고 테마 색을 받는다.
 
-#### 7.9.7 TN6b5 — layer 썸네일과 보기 메뉴
+#### 7.9.7 TN6b5 — 보기 메뉴
 
-- 칠 layer 행은 이름, 썸네일, layer info다. 이 단계는 읽기만 한다. 이름 고치기, layer info 만들기와 칠하기는 TN8이다.
-- 썸네일은 그 layer의 weight만 1인 조합 머티리얼(14.2절)을 평평한 판에 그린 128 × 128 그림이다. 머티리얼 썸네일이 쓰는 그리기 길을 쓴다. 머티리얼이나 layer가 바뀌면 다시 만들고, 만드는 동안 앞 그림을 보인다. `displayTargetLayerThumbnails`를 끄면 만들지 않는다.
-- viewport 보기 메뉴에 하위 메뉴 "Terrain Visualizers"를 더한다: Normal, LOD, Layer Density, Layer Usage, Layer Debug, Layer Contribution, Wireframe on Top. CVar `terrain.debug_view_mode`를 바꾸는 라디오 항목이다. Layer Debug와 Layer Contribution은 모드 안에서만 켤 수 있다.
+칠 layer 목록과 썸네일은 이 단계에서 뺀다. UE의 Manage 모드는 대상 종류가 None이라 칠 layer 목록을 보이지 않는다(`LandscapeEdMode.cpp:216`, `LandscapeEditorDetailCustomization_TargetLayers.cpp:286–303`). 목록은 칠하기 모드의 것이므로 TN8이 만든다. 썸네일도 거기서 넣는다: 그 layer의 weight만 1인 조합 머티리얼(14.2절)을 그린 그림이고, 그리기는 Strata 52장의 썸네일 World를 쓴다. 지형만의 그리기 길을 따로 만들지 않는다.
+
+- **메뉴.** 레벨 viewport의 View Modes 메뉴 끝에 하위 메뉴 "Visualizers"를 더한다. 머리글은 "Terrain Visualizers"이고 라디오 항목은 차례로 Normal, LOD, Layer Density, Layer Usage, Layer Debug, Layer Contribution, Wireframe on Top이다. Layer Debug와 Layer Contribution은 지형 모드일 때만 보인다(`LandscapeEditorModule.cpp:239–254`).
+- **자리.** 레벨 편집기가 이름 붙은 메뉴 `LevelEditor.Viewport.ViewModes`를 등록하고 View Modes 콤보가 자기 항목 뒤에 그 메뉴를 채운다. 어느 모듈이나 여기에 항목을 더할 수 있다. UE는 모든 viewport가 같은 메뉴를 쓰지만, 에셋 미리보기에는 지형이 없으므로 레벨 viewport에만 더한다.
+- **값.** 항목은 콘솔 변수 `terrain.debug_view_mode`를 콘솔 층에 쓴다(`terrain::SetConsoleViewMode`). 콘솔에 친 값과 메뉴 가운데 나중 것이 이긴다. UE도 두 길이 같은 변수를 쓴다. 쓴 값은 다음 프레임에 적용된다.
+- **모드 전용 보기.** 모드가 끝날 때 보기를 기억한다. 그 보기가 Layer Debug나 Layer Contribution이면 Normal로 돌린다. 다음에 모드를 켜면 기억한 전용 보기를 되살린다(`LandscapeEdMode.cpp:647–651`, `749–756`). 에디터를 다시 시작하면 잊는다.
+- 모드가 켜져 있는지는 레벨 편집기의 모드 관리자가 안다. 그래서 메뉴는 모드를 레벨 편집기에 등록하는 TNR11b와 함께 넣는다.
 
 #### 7.9.8 시험
 

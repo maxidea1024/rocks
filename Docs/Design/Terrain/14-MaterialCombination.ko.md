@@ -608,7 +608,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 
 ### 14.7.4 TN5f 세부(2026-12-23, 개정 133)
 
-셋으로 나눈다. 칠 layer 썸네일은 TN6으로 옮긴다. 썸네일을 보여 줄 화면(TargetLayers 패널)이 TN6에 생기고, 머티리얼 미리보기 그림을 만드는 기능은 아직 Strata에 없다(Strata 에셋 미리보기 단계의 몫). UE도 썸네일용 조합(`CreateLandscapeLayerThumbnailMIC`, `LandscapeUtils.cpp:524`)을 칠 도구 패널만 쓴다.
+셋으로 나눈다. 칠 layer 썸네일은 TN8로 옮긴다(7.9.7절). 썸네일을 보여 줄 화면(TargetLayers 패널)이 TN8에 생기고, 머티리얼 미리보기 그림을 만드는 기능은 아직 Strata에 없다(Strata 에셋 미리보기 단계의 몫). UE도 썸네일용 조합(`CreateLandscapeLayerThumbnailMIC`, `LandscapeUtils.cpp:524`)을 칠 도구 패널만 쓴다.
 
 | 단계 | 내용 |
 | --- | --- |
