@@ -3,12 +3,14 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Edit/TerrainEditDataInternal.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldNames.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -16,6 +18,7 @@
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/World/TerrainComponentKeys.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/World.h>
 
@@ -92,13 +95,112 @@ Result<void> TerrainWorldEditReadLayers(World& world, const TerrainInfo& info,
     return read;
 }
 
+int32 TerrainWorldEditKeyOf(int64 vertex, int32 quads) noexcept {
+    return static_cast<int32>(TerrainEditFloorDiv(vertex, quads));
+}
+
+// 걸친 칸과, 그 안의 빈 칸을 둘러싼 칸의 component를 행 우선으로 담는다.
+Result<void> TerrainWorldEditCollect(const TerrainInfo& info, const TerrainVertexRect& vertices,
+                                     Array<ObjectHandle>& out) noexcept {
+    IntVec2 minimum;
+    IntVec2 maximum;
+    if (!info.ComponentBounds(minimum, maximum)) {
+        return Result<void>::Success();
+    }
+
+    // 지형에서 두 칸 넘게 떨어진 빈 칸은 이웃이 없다.
+    IntVec2 first = TerrainWorldEdit::FirstKey(vertices, info.ComponentSizeQuads());
+    IntVec2 last = TerrainWorldEdit::LastKey(vertices, info.ComponentSizeQuads());
+    first.x = math::Max(first.x, minimum.x - 1);
+    first.y = math::Max(first.y, minimum.y - 1);
+    last.x = math::Min(last.x, maximum.x + 1);
+    last.y = math::Min(last.y, maximum.y + 1);
+    const auto isMissing = [&](int32 x, int32 y) noexcept {
+        return x >= first.x && x <= last.x && y >= first.y && y <= last.y &&
+               info.FindComponent(IntVec2(x, y)).IsNull();
+    };
+    const auto touchesMissing = [&](int32 x, int32 y) noexcept {
+        for (const IntVec2& offset : TerrainComponentKeys::Neighbors) {
+            if (isMissing(x + offset.x, y + offset.y)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (int32 y = first.y - 1; y <= last.y + 1; ++y) {
+        for (int32 x = first.x - 1; x <= last.x + 1; ++x) {
+            const ObjectHandle component = info.FindComponent(IntVec2(x, y));
+            if (component.IsNull()) {
+                continue;
+            }
+
+            const bool isInside = x >= first.x && x <= last.x && y >= first.y && y <= last.y;
+            if (!isInside && !touchesMissing(x, y)) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(component); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 TerrainWorldEdit::TerrainWorldEdit(TerrainEditData&& data) noexcept : data_(Move(data)) {
 }
 
+IntVec2 TerrainWorldEdit::FirstKey(const TerrainVertexRect& vertices,
+                                   int32 componentSizeQuads) noexcept {
+    return IntVec2(
+        TerrainWorldEditKeyOf(static_cast<int64>(vertices.min.x) - 1, componentSizeQuads),
+        TerrainWorldEditKeyOf(static_cast<int64>(vertices.min.y) - 1, componentSizeQuads));
+}
+
+IntVec2 TerrainWorldEdit::LastKey(const TerrainVertexRect& vertices,
+                                  int32 componentSizeQuads) noexcept {
+    return IntVec2(TerrainWorldEditKeyOf(vertices.max.x, componentSizeQuads),
+                   TerrainWorldEditKeyOf(vertices.max.y, componentSizeQuads));
+}
+
+bool TerrainWorldEdit::HasComponent(IntVec2 key) const noexcept {
+    // keys_는 행 우선 순서다.
+    usize low = 0;
+    usize high = keys_.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (TerrainComponentKeys::Less(keys_[middle], key)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < keys_.Size() && keys_[low] == key;
+}
+
 Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrainGuid,
                                                 TerrainChangeSink& sink) noexcept {
+    return OpenPart(world, terrainGuid, nullptr, sink);
+}
+
+Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrainGuid,
+                                                const TerrainVertexRect& vertices,
+                                                TerrainChangeSink& sink) noexcept {
+    if (vertices.min.x > vertices.max.x || vertices.min.y > vertices.max.y) {
+        return Result<TerrainWorldEdit>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return OpenPart(world, terrainGuid, &vertices, sink);
+}
+
+Result<TerrainWorldEdit> TerrainWorldEdit::OpenPart(World& world, const Guid& terrainGuid,
+                                                    const TerrainVertexRect* vertices,
+                                                    TerrainChangeSink& sink) noexcept {
     using OpenResult = Result<TerrainWorldEdit>;
     TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
@@ -125,8 +227,10 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
     }
 
     Array<ObjectHandle> components(TerrainAllocator());
-    if (auto ordered = info->ComponentsInRowMajorOrder(components); !ordered) {
-        return OpenResult::Failure(ordered.Error());
+    auto collected = vertices != nullptr ? TerrainWorldEditCollect(*info, *vertices, components)
+                                         : info->ComponentsInRowMajorOrder(components);
+    if (!collected) {
+        return OpenResult::Failure(collected.Error());
     }
 
     const int32 componentSizeQuads = info->ComponentSizeQuads();
@@ -158,7 +262,7 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
     for (const ObjectHandle component : components) {
         const Optional<IntVec2> key = info->ComponentKey(component);
         if (!key.HasValue()) {
-            // 칸 표가 넣은 handle이라 역표에 늘 있다(색인 계약 위반).
+            // 칸 테이블이 넣은 handle이라 역테이블에 늘 있다(색인 계약 위반).
             Log::Error(LogTerrainTools,
                        "Terrain {Terrain} component (slot {Slot}) has no grid key in the terrain "
                        "index",
@@ -186,7 +290,7 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
             return OpenResult::Failure(failure);
         }
 
-        // 에디터에서는 만들기·열기가 늘 편집 원천을 넣는다(없으면 편집할 원천이 없다).
+        // 에디터에서는 만들기·열기가 늘 편집 소스를 넣는다(없으면 편집할 소스가 없다).
         TerrainComponentEditData* data = resolved->EditData();
         if (data == nullptr) {
             Log::Error(LogTerrainTools,
@@ -220,6 +324,7 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
     edit.editData_ = Move(editData);
     edit.layers_ = Move(layers);
     edit.frame_ = subsystem->TerrainToWorld(terrainGuid);
+    edit.componentSizeQuads_ = componentSizeQuads;
     return OpenResult::Success(Move(edit));
 }
 

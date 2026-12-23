@@ -27,7 +27,6 @@
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
-#include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainHeightCodec.h>
@@ -43,40 +42,6 @@
 namespace rocks {
 
 namespace {
-
-// Clear 거부다(UE CanEditLayer 순서 — 숨김, 잠김, spline 전용, 편집 도구 미지원).
-Result<TerrainEditLayerRefusal>
-TerrainLayerOpsClearRefusal(World& world, const TerrainLayerOpsStack& stack) noexcept {
-    using RefusalResult = Result<TerrainEditLayerRefusal>;
-    const ObjectHandle handle = stack.layers[stack.target];
-    auto facts = TerrainLayerOpsReadFacts(world, handle);
-    if (!facts) {
-        return RefusalResult::Failure(facts.Error());
-    }
-
-    if (!facts.Value().visible) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::Hidden);
-    }
-
-    if (facts.Value().locked) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::Locked);
-    }
-
-    auto type = world.Objects().AcquireType(world.Access(), handle);
-    if (!type) {
-        return RefusalResult::Failure(type.Error());
-    }
-
-    if (type.Value().IsA(GeneratedType<TerrainSplineLayer>::Id())) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::ReservedForSplines);
-    }
-
-    if (!facts.Value().editingTools) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::EditingUnsupported);
-    }
-
-    return RefusalResult::Success(TerrainEditLayerRefusal::None);
-}
 
 // Clear 거부를 알린다(UE CanEditLayer·CanEditTargetLayer 이유 글 — 5.5절 TN2d2b1 표).
 Result<bool> TerrainLayerOpsRefuseClear(World& world, const TerrainLayerOpsStack& stack,
@@ -207,7 +172,7 @@ Result<bool> TerrainLayerOpsClear(World& world, const TerrainLayerOpsStack& stac
                                   const Guid& layer, const TerrainLayerOpsClearRequest& request,
                                   TerrainChangeSink& sink, StringView operation,
                                   TerrainMergeKind merge) noexcept {
-    // 편집 원천은 EditObjects를 거치지 않으므로 편집 진입을 직접 본다.
+    // 편집 소스는 EditObjects를 거치지 않으므로 편집 진입을 직접 본다.
     if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
         return Result<bool>::Failure(entered.Error());
     }
@@ -321,7 +286,7 @@ Result<TerrainEditLayerRefusal> CanClearTerrainEditLayer(World& world, ObjectHan
         return Result<TerrainEditLayerRefusal>::Failure(opened.Error());
     }
 
-    return TerrainLayerOpsClearRefusal(world, stack);
+    return TerrainLayerOpsToolRefusal(world, stack.layers[stack.target]);
 }
 
 Result<TerrainEditLayerRefusal>
@@ -332,7 +297,7 @@ CanClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Gui
         return Result<TerrainEditLayerRefusal>::Failure(opened.Error());
     }
 
-    auto refusal = TerrainLayerOpsClearRefusal(world, stack);
+    auto refusal = TerrainLayerOpsToolRefusal(world, stack.layers[stack.target]);
     if (!refusal || refusal.Value() != TerrainEditLayerRefusal::None) {
         return refusal;
     }
@@ -349,7 +314,7 @@ Result<bool> ClearTerrainEditLayer(World& world, ObjectHandle terrain, const Gui
         return Result<bool>::Failure(opened.Error());
     }
 
-    auto refusal = TerrainLayerOpsClearRefusal(world, stack);
+    auto refusal = TerrainLayerOpsToolRefusal(world, stack.layers[stack.target]);
     if (!refusal) {
         return Result<bool>::Failure(refusal.Error());
     }
@@ -380,7 +345,7 @@ Result<bool> ClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain,
         return Result<bool>::Failure(opened.Error());
     }
 
-    auto refusal = TerrainLayerOpsClearRefusal(world, stack);
+    auto refusal = TerrainLayerOpsToolRefusal(world, stack.layers[stack.target]);
     if (!refusal) {
         return Result<bool>::Failure(refusal.Error());
     }

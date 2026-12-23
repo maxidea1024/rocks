@@ -15,6 +15,7 @@ using Rocks.Build.Rules;
 // allocations, query notification). Stage TN3b adds TerrainCollisionBuild (TerrainTools/Collision): the collision heights, dominant
 // layers, cell materials and material table of a terrain collision component. Stage TN6b3 adds the height file formats
 // (TerrainTools/Files): PNG, R16 and RAW, tiled files, and the terrain size that fits a file.
+// Stage TN7a adds the brushes (TerrainTools/Brush) and the sculpt formulas (TerrainTools/Sculpt) with their World stroke.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {

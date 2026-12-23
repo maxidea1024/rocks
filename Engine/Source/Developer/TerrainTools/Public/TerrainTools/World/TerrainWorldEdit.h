@@ -16,6 +16,7 @@
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
+#include <TerrainTools/Edit/TerrainVertexRect.h>
 #include <TerrainTools/World/TerrainWorldEditLayer.h>
 
 namespace rocks {
@@ -24,7 +25,7 @@ class TerrainChangeSink;
 class World;
 
 // World에 놓인 지형 하나의 편집 묶음이다(Docs/Design/Terrain 2.7절 TN2d1 세부 — UE
-// FLandscapeEditDataInterface(ULandscapeInfo*)). 지형 색인(TerrainInfo)의 component 편집 원천과
+// FLandscapeEditDataInterface(ULandscapeInfo*)). 지형 색인(TerrainInfo)의 component 편집 소스와
 // 주인 Terrain의 edit layer로 TN1e TerrainEditData를 채워, 도구·병합 처리가 정점 사각형으로 읽고
 // 쓰게 한다.
 //
@@ -54,12 +55,33 @@ public:
     // - 주인(Terrain)이 없으면 NotFound와 Warning이다(edit layer 목록은 주인에 있다).
     // - edit layer: null 항목·guid null·null 빼기 항목은 InvalidArgument, 빌리기 실패는 그 오류다.
     //   모두 Error 로그(지형 GUID·layer 번호)를 남긴다.
-    // - component: 빌리기 실패는 그 오류, 편집 원천이 없으면 InvalidArgument다. 모두 Error
+    // - component: 빌리기 실패는 그 오류, 편집 소스가 없으면 InvalidArgument다. 모두 Error
     //   로그(component 이름·칸 키)를 남긴다.
     // - TerrainEditData::Create의 오류(layer 데이터가 없는 component 등)는 그대로 돌려준다.
     // - 할당 실패는 OutOfMemory다.
     static Result<TerrainWorldEdit> Open(World& world, const Guid& terrainGuid,
                                          TerrainChangeSink& sink) noexcept;
+
+    // vertices에 걸친 component만 빌린다. 그 안에 빈 칸이 있으면 그 칸을 둘러싼 이웃도 빌린다(빈
+    // 칸의 높이를 이웃에서 이어 받는다). 걸친 component가 없으면 빈 묶음이다. 도구처럼 작은 곳을
+    // 자주 고치는 쪽이 쓴다. 오류는 위 Open과 같고, 뒤집힌 사각형은 InvalidArgument다.
+    //
+    // 사용 예:
+    //   auto edit = TerrainWorldEdit::Open(world, guid, {IntVec2(10, 10), IntVec2(40, 40)}, sink);
+    static Result<TerrainWorldEdit> Open(World& world, const Guid& terrainGuid,
+                                         const TerrainVertexRect& vertices,
+                                         TerrainChangeSink& sink) noexcept;
+
+    // 사각형의 정점을 가진 칸들의 첫 칸과 마지막 칸이다. 칸 경계의 정점은 양쪽 칸이 모두 갖는다.
+    static IntVec2 FirstKey(const TerrainVertexRect& vertices, int32 componentSizeQuads) noexcept;
+    static IntVec2 LastKey(const TerrainVertexRect& vertices, int32 componentSizeQuads) noexcept;
+
+    int32 ComponentSizeQuads() const noexcept {
+        return componentSizeQuads_;
+    }
+
+    // 칸 key의 component를 빌렸는지다.
+    bool HasComponent(IntVec2 key) const noexcept;
 
     // 정점 사각형 읽기·쓰기 묶음이다(component 입력 번호는 ComponentAt과 같다).
     TerrainEditData& Data() noexcept {
@@ -84,7 +106,7 @@ public:
         return keys_[index];
     }
 
-    // index번 component의 빌린 편집 원천이다(묶음이 사는 동안 유효하다).
+    // index번 component의 빌린 편집 소스이다(묶음이 사는 동안 유효하다).
     TerrainComponentEditData& EditData(usize index) noexcept {
         return *editData_[index];
     }
@@ -109,6 +131,11 @@ public:
 private:
     explicit TerrainWorldEdit(TerrainEditData&& data) noexcept;
 
+    // vertices가 null이면 모든 component를 빌린다.
+    static Result<TerrainWorldEdit> OpenPart(World& world, const Guid& terrainGuid,
+                                             const TerrainVertexRect* vertices,
+                                             TerrainChangeSink& sink) noexcept;
+
     TerrainEditData data_;
     Array<ObjectHandle> components_{TerrainAllocator()};
     Array<IntVec2> keys_{TerrainAllocator()};
@@ -116,6 +143,7 @@ private:
     Array<TerrainComponentEditData*> editData_{TerrainAllocator()};
     Array<TerrainWorldEditLayer> layers_{TerrainAllocator()};
     Optional<Transform> frame_;
+    int32 componentSizeQuads_ = 0;
 };
 
 } // namespace rocks

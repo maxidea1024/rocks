@@ -1,0 +1,76 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Guid.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Rect.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <TerrainTools/Brush/TerrainBrushPosition.h>
+#include <TerrainTools/Sculpt/TerrainFlattenTarget.h>
+#include <TerrainTools/World/TerrainSculptTool.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
+
+namespace rocks {
+
+class TerrainChangeSink;
+class TerrainWorldEdit;
+class World;
+struct TerrainBrushValues;
+
+// 붓 도구를 누른 채 끄는 동작 하나다(Docs/Design/Terrain 8.9.2절 — UE FLandscapeToolStrokeSculpt,
+// Erase, Smooth, Flatten, Noise). 포인터가 지나간 자리를 받아 World에 놓인 지형의 edit layer
+// 하나를 고친다.
+//
+// 바꾼 값은 sink가 기록하고 병합은 예약만 한다. 병합 처리(TerrainWorldMerge::Process)와 undo 묶음은
+// 부르는 쪽이 한다.
+//
+// 사용 예:
+//   TerrainSculptStroke stroke(TerrainSculptTool::Smooth, terrainGuid, layerGuid);
+//   const TerrainBrushPosition pressed[] = {{Vec2d(120.5, 64.0)}};
+//   auto changed = stroke.Apply(world, values, pressed, seconds, sink);
+//   // 포인터가 움직이면 모은 자리로 다시 Apply를 부른다
+//
+// 게임 스레드 전용이다.
+class ROCKS_TERRAINTOOLS_API TerrainSculptStroke final {
+public:
+    TerrainSculptStroke(TerrainSculptTool tool, const Guid& terrainGuid,
+                        const Guid& layerGuid) noexcept;
+
+    // positions에 한 번 적용한다. values는 부를 때마다 달라도 된다. seconds는 앞 적용에서 지난
+    // 시간이고 Sculpt만 쓴다. 결과는 달라진 정점의 사각형(max는 들지 않는다)이고, 달라진 것이
+    // 없으면 비어 있으며 기록과 예약도 없다. 오류:
+    // - 유한하지 않은 자리나 설정 InvalidArgument
+    // - 지형, 주인, layer가 없으면 NotFound
+    // - 고칠 수 없는 layer PermissionDenied(까닭은 CheckTerrainToolLayer)
+    // - 할당 실패 OutOfMemory
+    // - 읽기, 기록, 예약의 오류(Error 로그)
+    // 병합 예약이 실패한 때를 빼면 지형은 그대로다. 그때는 부르는 쪽이 기록을 되돌린다.
+    Result<IntRect> Apply(World& world, const TerrainSculptValues& values,
+                          Span<const TerrainBrushPosition> positions, double seconds,
+                          TerrainChangeSink& sink) noexcept;
+
+private:
+    struct Frame;
+
+    Result<IntRect> ApplyBrush(World& world, const TerrainSculptValues& values, const Frame& frame,
+                               const TerrainBrushValues& brush,
+                               Span<const TerrainBrushPosition> positions, double seconds,
+                               TerrainChangeSink& sink) noexcept;
+    // 기준 높이를 정한다. 읽을 자리가 없으면 거짓이다.
+    Result<bool> PrepareFlatten(const TerrainWorldEdit& edit, const TerrainSculptValues& values,
+                                const Frame& frame, const Vec2d& position) noexcept;
+
+    TerrainSculptTool tool_ = TerrainSculptTool::Sculpt;
+    Guid terrainGuid_{};
+    Guid layerGuid_{};
+    // Flatten이 처음 적용할 때 읽은 기준이다.
+    Optional<TerrainFlattenTarget> flatten_;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

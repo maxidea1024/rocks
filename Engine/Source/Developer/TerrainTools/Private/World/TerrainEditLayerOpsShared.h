@@ -91,6 +91,11 @@ Result<TerrainLayerOpsFacts> TerrainLayerOpsReadFacts(World& world, ObjectHandle
 Result<TerrainEditLayerRefusal>
 TerrainLayerOpsLockedRefusal(World& world, const TerrainLayerOpsStack& stack) noexcept;
 
+// 도구가 layer를 고칠 수 없는 까닭이다(UE CanEditLayer 순서 — 숨김, 잠김, spline 전용, 도구
+// 미지원). 정의는 TerrainToolLayer.cpp다.
+Result<TerrainEditLayerRefusal> TerrainLayerOpsToolRefusal(World& world,
+                                                           ObjectHandle layer) noexcept;
+
 // 이름 토큰의 표시 문자열이다(읽지 못하면 빈 문자열 — 로그에만 쓴다).
 StringView TerrainLayerOpsNameText(World& world, Name name, NameLease& holder) noexcept;
 
@@ -125,7 +130,7 @@ Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLa
 ErrorCode TerrainLayerOpsFailed(const Guid& terrain, StringView operation, StringView what,
                                 ErrorCode error) noexcept;
 
-// 편집 원천 묶음을 연다(실패는 원인을 적은 Error와 그 오류). 묶음의 layer 순서가 stack.guids와
+// 편집 소스 묶음을 연다(실패는 원인을 적은 Error와 그 오류). 묶음의 layer 순서가 stack.guids와
 // 다르면 불변식 위반 Error와 InvalidArgument다(layer 번호를 두 쪽에 같이 쓴다).
 Result<TerrainWorldEdit> TerrainLayerOpsOpenEdit(World& world, const TerrainLayerOpsStack& stack,
                                                  StringView operation,

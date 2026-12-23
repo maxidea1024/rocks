@@ -1,0 +1,128 @@
+# 지형 — 8.9 Sculpt 도구 세부(TN7)
+
+[목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md)
+
+## 8.9 Sculpt 도구 세부(TN7, 2026-12-23, 개정 164)
+
+Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1–8.3절 테이블이고, 여기서는 그 식을 어디에 어떤 모양으로 두는지와 테이블에 없는 규칙을 정한다. `PT`는 UE `LE/Private/LandscapeEdModePaintTools.cpp`, `TL`은 `LE/Private/LandscapeEdModeTools.h`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다.
+
+### 8.9.1 하위 단계
+
+| 단계 | 내용 | 완료 |
+| --- | --- | --- |
+| TN7a | 붓 값(원형), 높이 격자 읽기와 쓰기, 식 다섯(Sculpt, Erase, Smooth, Flatten, Noise), 적용 함수. 모두 `TerrainTools` | 식 대조 시험, World 적용 시험 |
+| TN7b | 편집 모드에 연결: Sculpt 탭, 도구 다섯, 설정, 붓 표시, 키와 끌기, 멈춘 채 적용, 고칠 수 없는 layer 알림 | 입력 열 시험, 실제 화면 |
+| TN7c | Alpha, Pattern, Component 붓 | 붓 값 대조 시험, 표시 |
+| TN7d | Ramp, Erosion, Hydro Erosion | 식 대조 시험 |
+| TN7e | Visibility, Mask와 영역 undo | 입력 열 시험 |
+| TN7f | region gizmo, Copy/Paste, Mirror | 식 대조 시험, 실제 화면 |
+| TN7g | 기존 지형에 가져오기, 내보내기, Resize, 명령줄 `terrain-import`와 `terrain-export` | 왕복 시험 |
+
+TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
+
+### 8.9.2 TN7a — 계산
+
+층은 셋이다. 아래 층일수록 World를 모른다. 그래서 명령줄과 시험이 에디터 없이 같은 식을 쓴다.
+
+| 타입 | 자리 | 몫 |
+| --- | --- | --- |
+| `TerrainBrushValues` | `TerrainTools/Brush` | 정점 사각형(`IntRect` — 끝 제외)과 정점마다 0–1인 값 |
+| `TerrainCircleBrush` | `TerrainTools/Brush` | 반경, 감쇠, 모양으로 붓 값을 만든다 |
+| `TerrainHeightGrid` | `TerrainTools/Sculpt` | 정점 사각형과 16 bit 높이 |
+| `TerrainSculpt` | `TerrainTools/Sculpt` | 도구 식. 붓 값과 높이 격자만 받는 함수들 |
+| `TerrainLayerHeights` | `TerrainTools/Sculpt` | edit layer 하나의 높이를 격자로 읽고, 바뀐 정점만 쓴다. 합성 읽기도 여기서 한다 |
+| `TerrainSculptStroke` | `TerrainTools/World` | 누름 하나. 자리들을 받아 World의 지형에 한 번 적용한다. 설정은 `TerrainSculptValues`다 |
+
+**붓 값.** 누름 한 번의 적용은 자리(`TerrainBrushPosition` — 정점 좌표와 Shift 여부) 여러 개를 받는다.
+
+- 자리가 열을 넘으면 앞뒤 끝을 포함해 고르게 열만 쓴다(번호 `i·(N − 1)/9` — BR:216–230). 자리 사이를 잇지 않는다. UE도 받은 자리만 쓴다.
+- 자리마다 `floor(p − R)`부터 `ceil(p + R)`까지의 사각형을 합치고 지형의 정점 범위로 자른다. 빈 사각형이면 적용하지 않는다.
+- 값은 자리들 가운데 큰 값이다. 더하지 않으므로 한 번의 적용에서 겹친 자리가 진해지지 않는다.
+- 반경(정점)은 설정의 반경(cm)을 지형 scale X의 절댓값으로 나눈 값이다(BR:160). X와 Y의 scale이 다른 지형에서도 UE처럼 X만 쓴다.
+- 영역 mask는 붓 값을 만든 뒤 따로 곱한다(`TerrainBrushValues::ApplyMask`). `useSelectedRegion`이 참이고 영역 값이 하나라도 있을 때만 곱한다.
+
+**높이 격자 읽기.** 식은 붓 사각형보다 사방 한 정점 넓은 격자를 읽는다(법선과 저역 통과 필터가 둘레를 쓴다).
+
+- 붓에 걸친 component만 빌린다. `TerrainWorldEdit::Open`에 정점 사각형을 받는 형태를 더한다. 큰 지형에서 적용 한 번이 전체 component를 검사하지 않게 하기 위해서다.
+- component가 없는 칸은 이웃에서 이어 받은 높이로 채운다(`TerrainMissingHeights` — UE `GetHeightDataInternal`). 그래서 지형 가장자리의 법선과 평균이 낭떠러지를 보지 않는다. 이웃도 없는 칸은 32768이다. 채운 값은 계산에만 쓰고 쓰지 않는다.
+- 사각형을 받는 `Open`은 빈 칸이 있으면 그 칸을 둘러싼 이웃 component도 빌린다(그 높이로 채워야 하므로).
+
+**합성 읽기와 쓰기.** Smooth, Flatten과 뒤의 Ramp, Erosion, Hydro Erosion은 `combinedLayersOperation`이 참이면 고른 layer까지 합성한 높이로 계산한다(TL:783–930).
+
+- 읽기는 두 벌이다: 고른 layer까지 합성한 높이 C와 그 아래까지만 합성한 높이 B(맨 아래 layer면 모두 32768).
+- 쓰는 값은 `(높이(새 C) − 높이(B)) / alpha`를 다시 16 bit로 바꾼 것이다. alpha가 0이면 나누지 않는다.
+- **C가 바뀐 정점만 쓴다.** UE는 사각형 전체를 다시 계산해 써서 alpha가 1이 아닌 layer는 건드리지 않은 정점도 반올림으로 달라질 수 있다. Rocks는 붓 밖의 값을 바꾸지 않는다(11장 UE와 다른 점).
+- Sculpt, Erase, Noise는 고른 layer의 값을 바로 읽고 쓴다(UE와 같다).
+
+**식**(`TerrainSculpt`). 세기 인자는 도구 세기와 펜 압력을 곱한 값이다. 펜 압력은 TNR12까지 1이다.
+
+| 함수 | 식 |
+| --- | --- |
+| `Raise` | 정점마다 `max(h + round(붓·s), h)`, 내리기는 `min(h − round(붓·s), h)`. s = `RaiseAmount(세기, 반경, scale Z, 초)` = 세기·반경·128/scale Z·min(초, 0.1)·3이고 1보다 작으면 1이다. 세기나 초가 0이면 아무것도 바꾸지 않는다 |
+| `RaiseClay` | 평면의 점은 붓 값을 곱한 평균 자리, 법선은 붓 값을 곱한 평균 법선이다. 평면을 법선 쪽으로 s만큼(내리기는 반대로) 밀고, 정점마다 평면의 높이로 `lerp(h, 평면, 붓)`한 뒤 `Raise`처럼 큰 값(내리기는 작은 값)을 남긴다. s는 1로 올리지 않는다 |
+| `Erase` | s = clamp(붓·세기, 0, 1)로 32768 쪽 lerp. 위에서 오면 버림, 아래에서 오면 올림(끝까지 닿게) |
+| `Smooth` | 정점마다 둘레 상자의 평균. 반경은 `smoothFilterKernelSize`이고 붓 사각형의 가장자리까지의 거리로 줄인다. 네 방향으로 뒤집은 자리의 붓 값이 모두 0보다 큰 샘플만 쓴다. 평균은 정수 나눗셈, 결과는 `lerp(h, 평균, 붓·세기)`를 버림 |
+| `SmoothDetail` | 한 정점 안쪽 사각형을 2차원 FFT로 바꿔 `1 / (1 + d² / min((H·(1 − 세부))², (W·(1 − 세부))²))`를 곱하고 되돌린 값으로 lerp(TL:168–275) |
+| `Flatten` | 기준 높이나 평면 쪽으로 당긴다. 모드 여섯은 아래 |
+| `AddNoise` | 네 옥타브 Perlin 샘플에 붓·세기·배율·반경 보정(반경 / 10000, 1 이하)을 곱해 더한다. Add는 샘플에 진폭을 더하고 Sub는 뺀다(늘 올리거나 늘 내린다). 결과는 버림 뒤 자른다 |
+
+- **clay 법선.** UE는 면 법선을 구할 때 아래 줄의 높이로 같은 줄을 다시 읽는다(PT:703 — `SourceDataScanline_1`이 `Y`). 그래서 Y쪽 기울기가 법선에 들어가지 않는다. 의도가 아닌 것이 분명해 Rocks는 아래 줄을 읽는다(11장 UE와 다른 점).
+- **scale Z.** 음수 scale은 절댓값을 쓴다. UE는 음수면 세기가 0보다 작아 도구가 듣지 않는다.
+- **기준 높이**(Flatten). `useFlattenTarget`이면 목표 높이를 지형 높이로 바꾼 값이다. 아니면 누름의 첫 자리에서 네 정점을 bilinear로 읽어 누름 내내 쓰고, `pickValuePerApply`면 적용마다 다시 읽는다. 합성 계산이면 **모든** layer를 합친 최종 높이를 읽는다(PT:1130–1160).
+- **기울기**(`useSlopeFlatten` — 목표 높이를 쓰지 않을 때만). 같은 네 정점의 두 면 법선으로 평면을 만든다. 평면의 높이를 d라 하면 `d' = h − (h − d)·s`이고, 결과는 `lerp(h, d', s)`다. s를 두 번 곱하는 것은 UE 그대로다. d는 0–65535로 자른다(UE는 자르지 않은 실수를 16 bit로 바꿔 결과가 정해지지 않는다).
+- **모드.** Both, Raise, Lower는 lerp 뒤 위에서 오면 버림, 아래에서 오면 올림이다. Terrace와 Interval은 World 높이로 계산한다. Terrace는 간격(1–32768로 자름)마다 S자 계단으로 바꾸고 s로 lerp한다. Interval은 기준 높이를 간격의 배수로 반올림한 높이로 붓 값만큼 lerp한다(세기를 쓰지 않는다 — PT:1277). 간격이 0 이하면 1로 본다. 기울기 평면에서는 Terrace와 Interval이 Both와 같다.
+- **Noise의 모양**은 UE와 같은 순열과 기울기를 쓴다. `Core`의 `PerlinNoise1D`는 순열이 다른 함수라 같이 쓰지 못한다. 음수 정점은 절댓값을 쓴다(지형이 0을 넘어 음수로 이어지면 대칭으로 보인다 — UE 그대로).
+- **FFT.** 임의 길이 복소 FFT를 `Core`에 둔다(`<Core/Math/Fft.h>` `math::Fft`). 2의 거듭제곱은 radix-2, 나머지는 Bluestein이다. 오디오의 `RealFft`는 2의 거듭제곱 실수 열만 되고 `Audio` 모듈에 있어 쓸 수 없다. 배정밀도로 계산한다. UE(kissfft, 단정밀도)와 마지막 bit가 다를 수 있다.
+
+**`TerrainSculptStroke`.** 누름 하나의 상태(도구, 지형 GUID, layer GUID, Flatten 기준)를 갖는다. `Apply(World&, 설정, 자리들, 초, sink)`가 한 번 적용한다.
+
+1. 지형과 주인이 색인에 있는지, layer를 고칠 수 있는지(`CheckTerrainToolLayer`) 본다. 누르는 동안 layer가 잠기거나 사라질 수 있어 적용마다 본다.
+2. 붓 값을 만들고 mask를 곱한다. 비었으면 끝이다.
+3. 격자를 읽고 식을 적용하고 바뀐 정점만 쓴다. 쓰기는 sink에 앞 값을 기록한다.
+4. 바뀐 정점에 걸친 component마다 높이 병합을 예약한다. 병합 처리는 부르는 쪽(에디터는 `TerrainToolTransaction`)이 한다.
+
+결과는 바뀐 정점 사각형이다. 바뀐 것이 없으면 비어 있고 기록도 없다. 설정은 적용마다 받는다. 누르는 동안 키로 세기나 크기를 바꾸면 다음 적용부터 쓴다.
+
+**`CheckTerrainToolLayer`**는 UE `CanEditLayer`(EM:4264–4320)와 같은 순서로 까닭(`TerrainEditLayerRefusal` — edit layer Clear와 같은 판정)을 준다: 숨김, 잠김, spline 전용, 도구로 못 고치는 종류. 그 GUID의 layer가 없으면 `NotFound`다.
+
+**오류.** 설정 값이 유한하지 않으면 `InvalidArgument`다. 지형, 주인, layer가 없으면 `NotFound`이고, layer를 고칠 수 없으면 `PermissionDenied`다. 할당 실패는 `OutOfMemory`이고 World는 그대로다.
+
+**시험**(`TerrainTools/Tests`).
+
+- 붓: 모양 넷의 경계 값(안 반경, 가운데, 바깥), 자리 열하나를 열로 줄이는 번호, 겹친 자리의 큰 값, 지형 끝에서 자르기, 지형 밖, 감쇠 0, mask와 반전 mask.
+- 식: 도구마다 UE 식을 그대로 옮긴 참조 계산과 정점마다 비교한다. 참조는 시험 파일에 따로 쓴다. 올림과 버림의 방향, 0과 65535에서 자르기, clay에서 Y 기울기가 법선에 드는지, 여섯 모드, 기울기 평면이 0–65535를 벗어나는 때.
+- FFT: 길이 1–64와 소수 길이를 정의대로 계산한 DFT와 비교하고, 되돌린 값이 N배인지 본다. 할당 실패.
+- 격자: component 경계에서 겹친 정점이 같은 값, 빈 칸 채우기(가장자리, 구멍 난 지형, 이웃 없는 칸), 합성 읽기 뒤 쓰면 다시 읽은 합성 높이가 쓴 값과 같음(alpha 1), 붓 밖 정점의 layer 값이 그대로(alpha 0.5).
+- 누름: 다섯 도구가 실제 World를 바꾸고 병합한 높이가 맞는지, undo 기록이 되돌리는지, 잠근 layer와 숨긴 layer 거부, 바뀐 것이 없으면 기록도 예약도 없음, 사각형 `Open`이 빌리는 component 수.
+
+### 8.9.3 TN7b — 편집 모드
+
+**도구 모드.** 탭 Manage와 Sculpt를 보인다. 모드마다 마지막에 쓴 도구를 기억한다(UE `FLandscapeToolMode::CurrentToolName`). 도구 막대, `,`와 `.`, 설명은 지금 모드의 도구만 본다. 지형이 없으면 Sculpt 탭은 꺼져 있다. 새 지형을 만들면 UE처럼 Sculpt의 Sculpt 도구가 된다(UE `OnCreateButtonClicked` — 7.9.6절의 "Select 도구가 된다"를 바꾼다).
+
+**누름.** `TerrainBrushStroke`가 포인터 ray를 정점 자리로 바꿔 모으고 `TerrainSculptStroke`에 준다. Transaction은 component 도구와 같은 `TerrainToolTransaction`이다.
+
+- 누를 때 한 번, 그 뒤로는 `Tick`마다, 놓을 때 남은 자리를 적용한다. 지형을 벗어난 자리는 버린다.
+- **멈춘 채 적용.** `applyWithoutMovingSculpt`가 참이면 마지막으로 움직이고 0.25초 뒤부터 `Tick`마다 마지막 자리에 적용한다(TL:1290). 그래서 누르는 동안 `NeedsTick`이 참이다. 거짓이면 자리가 있을 때만 참이다.
+- 초는 `Tick`이 받은 값이다. 누를 때와 놓을 때는 잰 시간이 없어 1/60초로 본다. UE는 앞 프레임의 시간을 쓴다.
+- Shift는 자리마다 적는다. Sculpt는 마지막 자리의 Shift로 올리기와 내리기를 정한다.
+
+**고칠 수 없는 layer.** 누르면 적용하지 않고 놓을 때 까닭을 창으로 알린다(7.9.4절의 `Blocked`와 같은 길). 붓은 빨간색이다(`canPaint` 거짓). 문구는 UE와 같고 "Landscape"만 "Terrain"으로 바꾼다.
+
+**쓰는 edit layer.** 모드가 GUID로 갖고 있다. 지형을 고르면 맨 아래 layer이고, 그 layer가 사라지면 다시 맨 아래로 간다. 고르는 화면은 TN9다.
+
+**설정.** `TerrainToolSettings`에 7.5절의 Sculpt 값을 더한다. 사용자 층(`TerrainEditorUserSettings`)에 저장하는 값도 같은 것이다. Inspector에는 지금 도구가 쓰는 줄만 보인다. 붓 반경의 끌기 범위는 1에서 `brushSizeUiMax`까지, 입력 범위는 `brushSizeClampMax`까지다.
+
+**붓 고르기.** 도구 막대 아래에 붓 종류(지금은 Circle)와 감쇠 모양 넷(Smooth, Linear, Spherical, Tip)을 단추로 보인다(UE `SLandscapeEditor`의 Brush와 Falloff). 종류가 하나뿐인 동안 종류 단추는 숨긴다. 아이콘은 SVG다.
+
+**키와 끌기**(EM:1840–1950, 990–1030, `LandscapeEditorCommands.cpp:134–147`).
+
+| 입력 | 하는 일 |
+| --- | --- |
+| `]`, `[` | 반경 5 %씩, 적어도 1 cm. 10에서 `brushSizeUiMax`까지. component 붓은 한 칸씩 |
+| Ctrl+`]`, Ctrl+`[` | 세기 5 %씩, 적어도 0.05. 0.01에서 10까지 |
+| Ctrl+Shift+`]`, Ctrl+Shift+`[` | 감쇠 5 %씩, 적어도 0.05. 0에서 1까지 |
+| Ctrl+Alt+오른쪽 끌기 | 가로가 크면 반경, 세로가 크면 감쇠(위로 끌면 커진다). 포인터가 움직일 때마다 한 단계. 끄는 동안 붓은 제자리에 있다 |
+
+키 한 번과 끌기 하나는 각각 도구 설정의 undo 하나다.
+
+**시험.** 탭과 기억한 도구, `,`와 `.`, 누름과 놓기의 undo 하나, 0.25초 앞뒤의 적용 횟수, Shift로 내리기, 누르는 동안 바꾼 세기, 키마다의 값과 끝 값, Ctrl+Alt+오른쪽 끌기의 가로와 세로, 잠근 layer의 알림과 붓 색, layer가 사라진 뒤의 대상, 새 지형을 만든 뒤의 도구.
