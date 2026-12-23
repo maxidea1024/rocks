@@ -8,6 +8,10 @@ struct PaintCacheStats {
     usize paintCalls = 0;
     usize overlayCalls = 0;
     bool rebuilt = false;
+    // 전체를 다시 만들면서 앞 기록을 옮겨 쓴 CachePanel 가지 수와 그 항목
+    // 수다(Docs/Design/UiToolkit 53.10.2절). 옮긴 가지 안에 있는 CachePanel은 따로 세지 않는다.
+    usize reusedBranches = 0;
+    usize reusedEntries = 0;
 };
 
 struct PaintRange {
@@ -92,12 +96,38 @@ private:
         // 지연 요소를 풀어 기록한 뿌리 항목(본문과 전경)이다. 부모 본문이 없어 상속 상태를 조상
         // 사슬로 다시 구한다(48.3절).
         bool deferredRoot = false;
+        // CachePanel(LocalPaintCache가 있는 요소)의 본문 항목이다. 가지를 옮길 때 안쪽 판의 자리도
+        // 새 항목 번호로 고친다.
+        bool branch = false;
+    };
+
+    // CachePanel이 창 cache의 어느 기록 몇 번째 항목에 있는지와, 항목이 들지 않는 비교 값이다.
+    // 판 요소의 지역 cache에 둔다: 새로 만든 판은 빈 자리(generation 0)로 시작하므로, 없앤 요소와
+    // 주소가 같은 새 요소를 앞 기록으로 잘못 짚지 않는다.
+    struct BranchPlace {
+        uint64 generation = 0;
+        usize entry = 0;
+        uint64 plan = 0;
+        uint64 volatility = 0;
+        uint64 style = 0;
+        uint64 text = 0;
     };
 
     Result<void> Record(const Element& element, int32 layer, bool overlay, bool everyFrame,
                         int32& highest) noexcept;
     Result<void> Rebuild(const Element& root, int32 layer) noexcept;
     Result<void> Refresh(const Element& root, int32 layer) noexcept;
+    // Rebuild 중 panel(LocalPaintCache가 있는 요소) 가지가 앞 기록과 같으면 그 항목과 상자를 새
+    // 기록 끝에 옮기고 참을 돌려준다. 다르면 아무것도 바꾸지 않고 거짓이다. 물려받는 값(불투명도·
+    // 전경색·비활성·픽셀 맞춤·clip)은 scratch_의 지금 값이다. 오류: 할당 실패, 번호 넘침.
+    Result<bool> ReuseBranch(const Element& panel, const CacheRoot& local, int32 layer,
+                             bool inheritedVolatile, int32& highest) noexcept;
+    // 새 기록의 next_[body]에서 시작한 panel 가지의 자리를 local에 적는다(다음 Rebuild가 찾는다).
+    void PlaceBranch(const Element& panel, CacheRoot& local, usize body) noexcept;
+    // entry가 기록 때 받은 clip 상태가 scratch_의 지금 상태와 같은지다(zone은 값으로 비교한다).
+    bool HasCurrentClip(const Entry& entry) const noexcept;
+    // zones 값을 nextZones_ 끝에 복사하고 시작 번호를 돌려준다.
+    Result<uint32> CopyZones(Span<const ClipZone> zones) noexcept;
     // entries의 매 프레임 항목 목록과 가지별 volatile 표지를 만든다.
     Result<void> IndexVolatile(Array<Entry>& entries) noexcept;
     // volatile 여부만 바뀐 판: 기록한 항목의 everyFrame을 Element 상태로 다시 계산한다.
@@ -123,6 +153,10 @@ private:
     bool rootDisabled_ = false;
     bool rootPixelSnap_ = true;
     PaintCacheStats stats_{};
+    // 공개한 기록과 만드는 중인 기록의 번호다. 모든 CacheRoot에서 겹치지 않고, 0은 기록 없음이다.
+    uint64 generation_ = 0, nextGeneration_ = 0;
+    // 이 cache가 CachePanel의 지역 cache일 때, 판이 기록된 창 cache 자리다.
+    BranchPlace place_{};
     bool verticesOnly_ = false;
     bool resolvesDeferred_ = true;
 };

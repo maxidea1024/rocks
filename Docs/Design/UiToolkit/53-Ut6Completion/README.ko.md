@@ -50,6 +50,7 @@
   - 개정 47(UH4d 구현 세부 — 53.9.5절): 견본 플러그인 `UiConversationSample`의 화면·자료·명령·Sandbox 옵션을 정한다. 채팅은 뒤로로 닫히게 `ChatScreen`(화면)으로 한다. 마우스로 보내기를 누르면 초점 이동이 조합을 확정하므로 확정된 글자를 보낸다. `EditableTextWidget::IsComposing`, `ScrollDistanceRemaining`을 더하고 위젯 에셋 짓기 도우미를 `UiSampleContent`로 옮긴다. 화면이 앱에 붙은 뒤 할 일을 두도록 `UserWidget::OnHostAttached`를 연다. UH4b·UH4c 리뷰 반영(`e802c8fc0`)도 이 개정에 든다.
   - 개정 48(UH4e 구현 세부 — 53.9.8절): 위젯 template의 비동기 준비 `WidgetTemplateLoad`를 정한다. 콜백 없이 `Poll`로 받고, 모인 에셋은 동기 길과 같은 `Build`가 잇는다. 자막 화면이 첫 사용처다.
   - 개정 49(UH5 세부 설계 — 53.10절): UH5를 UH5a(`CachePanel` — 창 캐시를 다시 만들 때 안 바뀐 가지를 옮겨 씀, `canCache`), UH5b(보관 표면의 `retainRendering`·`renderOnPhase`·`renderOnInvalidation`), UH5c(`UiFrameStatistics`와 Trace 카운터·`--budget` 보고), UH5d(HUD 견본과 측정)로 나눈다. 창 캐시가 늘 켜져 있어 지금 `CachePanel`은 창 안에서 효과가 없다.
+  - 개정 50(UH5a·UH5b 구현 세부 — 53.10.2·53.10.3절): 재사용 조건에 매 프레임 요소 수·스타일·문구 revision을 더하고, 가지의 자리는 판이 기록 번호와 함께 쥔다. 부분 갱신이 실패하면 앞 기록을 버린다. 보관 표면은 자리만 바뀌면 다시 캡처하지 않고, UI 기록은 그대로인데 화면이 바뀌는 내용(거리장 글리프, UI 밖에서 다시 그린 텍스처, 머티리얼 값)은 호스트가 기록기에 알린다. 게임 화면에 표면 기록기가 없는 것을 찾아 UH5b2를 더한다(53.10.8절).
 
 | 절 | 내용 |
 |---|---|

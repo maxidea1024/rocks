@@ -818,13 +818,33 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
     list.foreground_ = ResolveForeground(list.Theme(), parentForeground, list.disabled_);
     // 맞춤은 자기 그림부터 받는다(UE SWidget::Paint가 OnPaint 전에 Push한다).
     list.pixelSnap_ = ResolvePixelSnap(parentPixelSnap);
-    auto result = PaintContents(list, layer, highest, cache, inheritedVolatile || IsVolatile());
+    // 창 cache를 다시 만드는 중이면 바뀌지 않은 CachePanel 가지는 앞 기록을 옮겨 쓴다(53.10.2절).
+    // 물려받은 값과 clip을 모두 쌓은 뒤라 기록해 둔 값과 바로 비교할 수 있다.
+    CacheRoot* panel = cache ? LocalPaintCache() : nullptr;
+    bool reused = false;
+    auto result = Result<void>::Success();
+    if (panel) {
+        auto moved = cache->ReuseBranch(*this, *panel, layer, inheritedVolatile, highest);
+        if (moved) {
+            reused = moved.Value();
+        } else {
+            result = Result<void>::Failure(moved.Error());
+        }
+    }
+
+    if (result && !reused) {
+        result = PaintContents(list, layer, highest, cache, inheritedVolatile || IsVolatile());
+    }
+
     list.opacity_ = parentOpacity;
     list.foreground_ = parentForeground;
     list.disabled_ = parentDisabled;
     list.pixelSnap_ = parentPixelSnap;
     if (cache && result) {
         cache->next_[entry].subtreeEnd = cache->next_.Size();
+        if (panel) {
+            cache->PlaceBranch(*this, *panel, entry);
+        }
     }
 
     if (clips) {

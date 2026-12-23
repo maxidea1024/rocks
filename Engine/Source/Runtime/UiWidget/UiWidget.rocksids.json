@@ -239,6 +239,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::CachePanelWidget::canCache_",
+      "id": "18aaea28b0124dfeb8df0d09616666f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::CarouselNavBarWidget::buttonPadding_",
       "id": "25d1cdac209f4bf28a229fe41a511685",
       "aliases": [],
