@@ -45,7 +45,8 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetGroup = 이름` | 그 그룹에 든 연결에만 보낸다(6.10절) | 없음(UE `COND_NetGroup`은 subobject 전용이고 필드에는 쓸 수 없다 — `CoreNetTypes.h:34`) |
 | `NetRange = "min..max"` | 정수·실수의 범위. bit 수와 수신 검증에 쓴다 | 없음(손으로 쓴 NetSerialize) |
 | `NetPrecision = 값` | 실수·벡터의 양자화 단위 | `FVector_NetQuantize*` |
-| `NetQuantize = 방식` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
+| `NetQuantize = Full \| Direction` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
+| `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
 | `NetMaxCount = N` | 컨테이너·문자열의 원소 상한 | 없음 |
 
@@ -84,27 +85,31 @@ schema 내용:
 | 타입 | 기본 | 선택 |
 | --- | --- | --- |
 | `bool` | 1 bit | |
-| 정수 | 타입 폭의 가변 길이 | `NetRange`가 있으면 `ceil(log2(max − min + 1))` bit |
-| enum | 최대 값의 bit 수 | |
-| `float` | 32 bit 그대로 | `NetRange` + `NetPrecision`이면 고정 소수 |
-| 위치 벡터 | 성분마다 1 cm 단위 정수의 가변 길이(UE 좌표·cm 단위) | `NetPrecision = 0.1`·`0.01`, `NetQuantize = Full` |
-| 방향·법선 | octahedral 2 × 12 bit | bit 수 지정 |
-| 회전(Quat) | smallest-three, 성분 10 bit(32 bit) | `NetQuantize = Rotator16`(축마다 16 bit), bit 수 지정 |
-| 속도 벡터 | 1 cm/s 단위 가변 길이 | `NetPrecision` |
+| 정수 | 타입 폭의 가변 길이(8 bit 타입은 8 bit 그대로) | `NetRange`가 있으면 `ceil(log2(max − min + 1))` bit |
+| enum | 최대 값의 bit 수(음수 열거자가 있으면 가장 작은 값부터의 폭). 선언하지 않은 값은 받지 않는다 | |
+| `float`·`double` | 그대로(32·64 bit) | `NetRange` + `NetPrecision`이면 고정 소수, `NetPrecision`만 있으면 그 단위 정수의 가변 길이 |
+| `Vec3`·`Vec3d` | 그대로(성분마다 32·64 bit) | `NetPrecision = 1`(위치·속도의 권장값 — 1 cm, 1 cm/s)이면 성분마다 그 단위 정수의 가변 길이. `NetQuantize = Direction`이면 octahedral 2 × 12 bit(`NetBits`로 바꾼다) |
+| `Quat`·`Quatd` | smallest-three, 성분 10 bit(32 bit) | `NetBits`(4–20), `NetQuantize = Full` |
+| `Rotator` | 축마다 16 bit(0인 축은 1 bit) | `NetQuantize = Full` |
+| `Transform` | 멤버마다 위 규칙(회전 32 bit, 위치·크기 그대로). 필드의 `NetPrecision`은 위치에, `NetBits`는 회전에 적용한다 | |
+| 그 밖의 struct | 멤버를 선언 순서로 펼친다 | 멤버의 지정자 |
 | 객체 참조 | `NetObjectId` index 또는 에셋 토큰(6.9절) | |
 | `Name`·태그 | 토큰 | |
 | `String` | 길이 + UTF-8. 기본 상한 1,024 byte | `NetMaxCount` |
 | `Text` | 푼 글자가 아니라 이력(아래). 기본 상한 1,024 byte | `NetMaxCount` |
 | 컨테이너 | 6.12절 | |
 
+- **벡터는 지정하지 않으면 줄이지 않는다**(NWD63). 1 cm 단위를 기본으로 하면 크기·정규화된 방향·색처럼 1보다 작은 값이 뜻인 `Vec3`가 조용히 0이나 1이 된다. 위치·속도는 `NetPrecision = 1`을 달고, 표준 타입 `NetTransform`은 스스로 1 cm를 쓴다. `net.schema`는 필드마다 최대 bit 수를 보여 주고, 줄이지 않은 벡터에 표시를 단다.
+- 유한하지 않은 실수(무한대·NaN)는 어느 방식에서도 보내지 않는다. 권한 측은 0(무한대는 가장 큰 유한 값)으로 자르고, 받는 쪽은 위반으로 본다.
+- 상한을 넘은 `String`·`Text`·컨테이너는 자르지 않는다. 그 필드의 양자화가 `CapacityExceeded`로 실패하고 상태는 이전 값에 머문다(`net.quantize.rejected`, 개발 빌드 경고).
 - 범위를 벗어난 값을 권한 측이 쓰면 범위로 자르고 개발 빌드에서 경고한다(`net.quantize.clamped`). 수신 측은 범위 밖 bit 패턴을 위반으로 처리한다(2.8절).
 - **`Text`는 이력째 보낸다.** 푼 글자를 보내면 받는 쪽이 자기 언어로 다시 풀 수 없다. 내용은 리플렉션 codec이 쓰는 wire `Text`(18, `<Serialization/TextWire.h>`)와 같다: 잎 문구는 비어 있음·Invariant·Localized·코드 문구(키 + 원문), 조합 문구(Format·Integer)는 `WriteTextHistory`의 byte다(Localization 4.9절 "LZ7 구현 규칙").
   - 상한은 이력 전체의 byte 수다. 상한을 넘거나 쓰기가 Unsupported인 메타데이터 문구면 권한 측이 그 필드를 보내지 않고 개발 빌드에서 필드 이름과 함께 경고한다. 문구를 자르거나 푼 글자로 바꿔 보내지 않는다.
   - 수신 측은 상한을 먼저 보고 `CheckTextHistory`로 검사한 뒤 만든다. 문법 위반(CorruptData)과 한도 초과(CapacityExceeded)는 위반이다(2.8절).
   - 상대 빌드에 없는 코드 문구 키는 위반이 아니다. 함께 온 원문을 보인다. 이때 "빠진 키" 알림 기록을 쓰지 않는 읽기 `<Localization/ReceivedText.h>`를 쓴다(6.16절) — 상대가 지어낸 키로 기록 1,024개가 차면 진짜 빠진 키가 가려진다.
-  - 변경 판정은 `Text::IsIdentical`이다.
+  - 변경 판정은 이력 byte의 비교다(6.16절). `Text::IsIdentical`과 같은 답이다.
 - 양자화한 결과가 이전과 같으면 변경으로 치지 않는다(6.5절). 정밀도보다 작은 떨림은 대역을 쓰지 않는다.
-- **`Predicted` 필드는 예측 정밀도로 저장한다.** 기본값: 위치·속도는 1/1024 단위(cm, cm/s), 회전은 성분 20 bit, 그 밖의 실수는 32 bit 그대로. 양쪽이 스텝 끝마다 이 정밀도로 맞추고 이어 가므로(9.4절) 정밀도가 거칠면 느린 움직임이 반올림에 먹힌다(1 cm 단위라면 60 Hz에서 초속 30 cm 아래의 이동이 매 tick 0이 된다). wire는 받는 연결에 따라 다르다: 조종 연결에는 예측 정밀도 그대로, 그 밖의 연결에는 필드의 `NetPrecision`(위치 기본 1 cm)으로 반올림해서 쓴다.
+- **`Predicted` 필드는 예측 정밀도로 저장한다.** `NetPrecision`이 있는 벡터는 1/1024 단위(지정한 값이 더 작으면 그 값), 회전은 성분 20 bit(`Rotator`는 그대로), 그 밖의 실수·벡터는 그대로 둔다. 양쪽이 스텝 끝마다 이 정밀도로 맞추고 이어 가므로(9.4절) 정밀도가 거칠면 느린 움직임이 반올림에 먹힌다(1 cm 단위라면 60 Hz에서 초속 30 cm 아래의 이동이 매 tick 0이 된다). wire는 받는 연결에 따라 다르다: 조종 연결에는 예측 정밀도 그대로, 그 밖의 연결에는 필드에 지정한 방식으로 다시 줄여서 쓴다.
 - 사용자 타입은 `NetSerializer` 특수화로 직렬화기를 더한다(양자화 상태 타입, 양자화·역양자화, 쓰기·읽기, 같음 비교, 선택적으로 delta 쓰기·읽기). 손으로 쓴 직렬화는 이 한 가지 모양뿐이다.
 
 ## 6.4 변경 통지
@@ -228,7 +233,7 @@ schema 내용:
 | `NetTransform` | 위치·회전·(선택) 속도·붙은 부모와 상대 transform. Actor의 `replicateTransform`이 켜지면 루트에 자동으로 붙는다 | UE ReplicatedMovement |
 
 - 컨테이너의 변경 bit는 필드 하나지만 내부에 원소 단위 변경 순번이 있어 연결마다 `sentRev` 뒤에 바뀐 원소만 보낸다. 원소 상한은 `NetMaxCount`(기본 1,024)다.
-- **보통 컨테이너 필드**(`Array<T>`·`Map<K, V>`·`Set<T>`에 `Replicated`를 단 것)는 필드 전체 직렬화기를 쓴다: 원소 수 + 원소들. 원소 하나만 바뀌어도 필드 전체를 다시 보낸다. `Map`·`Set`은 키의 양자화 값 순서로 정렬해서 쓴다(양쪽의 양자화 상태가 같은 byte가 되어 비교와 `checksum` 검사가 성립한다). 받는 쪽 컨테이너의 순회 순서는 그 컨테이너의 규칙을 따른다. 원소 상한의 기본은 64다(`NetMaxCount`로 바꾼다). 필드의 최대 직렬화 크기(`NetMaxCount` × 원소 최대 bit)가 `net.repl.field_max_bits`(기본 4,096)를 넘으면 schema 생성이 오류를 낸다(상한을 줄이거나 위 표의 타입을 쓴다). 여러 필드가 함께 바뀌어 레코드가 패킷을 넘으면 3.7절의 길로 간다. 제자리에서 고친 뒤에는 `ROCKS_NET_DIRTY`가 필요하다(6.4절). 작은 목록에 쓰고, 크거나 자주 바뀌는 목록은 위 표의 타입을 쓴다.
+- **보통 컨테이너 필드**(`Array<T>`·`Map<K, V>`·`Set<T>`에 `Replicated`를 단 것)는 필드 전체 직렬화기를 쓴다: 원소 수 + 원소들. 원소 하나만 바뀌어도 필드 전체를 다시 보낸다. `Map`·`Set`은 키의 양자화 값 순서로 정렬해서 쓴다(양쪽의 양자화 상태가 같은 byte가 되어 비교와 `checksum` 검사가 성립한다). 받는 쪽 컨테이너의 순회 순서는 그 컨테이너의 규칙을 따른다. 원소 상한의 기본은 64다(`NetMaxCount`로 바꾼다). 원소에는 필드의 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`가 적용되고, 원소가 문자열이면 그 상한은 문자열의 기본값이다(다르게 하려면 struct 멤버로 감싼다). 필드의 최대 직렬화 크기(`NetMaxCount` × 원소 최대 bit. 토큰은 번호 크기로 센다)가 16,384 bit(2 KiB, 고정)를 넘으면 schema 생성이 오류를 낸다(상한을 줄이거나 위 표의 타입을 쓴다). 여러 필드가 함께 바뀌어 레코드가 패킷을 넘으면 3.7절의 길로 간다. 제자리에서 고친 뒤에는 `ROCKS_NET_DIRTY`가 필요하다(6.4절). 작은 목록에 쓰고, 크거나 자주 바뀌는 목록은 위 표의 타입을 쓴다.
 - `NetTimer`류는 값이 흐르는 동안 대역을 쓰지 않는다. 연산(시작·멈춤·재개)이 있을 때만 필드가 바뀐다.
 
 ## 6.13 초기 동기화
@@ -287,15 +292,19 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 
 **`NetSchema`.** 타입 등록 revision마다 하나를 처음 필요할 때 만든다. 필드 번호는 기반의 필드가 앞, 자기 필드가 선언 순서로 뒤다(`Notify` 번호와 같은 배치 — CN-D2). 만들 수 없는 필드(지원하지 않는 종류, 상한 초과)는 등록 때가 아니라 schema를 만들 때 필드 이름과 함께 실패한다. 메타 컴파일러가 아는 것은 컴파일 때 먼저 막는다.
 
-- 양자화 상태는 필드마다 고정 크기·정렬된 칸이다. 가변 길이 값(`String`·`Text`·컨테이너)의 칸은 블록 handle이다.
-- 해시의 정규 표현은 little-endian byte 열이다: 형식 번호, 타입 ID, 필드마다 (필드 ID, 직렬화기 번호, 종류·대상 타입 ID, 범위·정밀도의 비트, 방식, 상한, 조건, 그룹 이름, `Predicted`, `NetSplit`). struct는 멤버를 같은 방식으로 잇는다.
+- 양자화 상태는 필드마다 고정 크기·정렬된 칸이다. 가변 길이 값(`String`·`Text`·컨테이너)의 칸은 블록 handle이다. 객체 하나의 상태는 64 KiB까지다.
+- 입력은 **값 모양** `NetValueShape`(종류, 대상 타입, 지정자, 멤버·원소의 모양, 멤버 주소 함수, 컨테이너 연산)의 나무다. NW5b가 등록된 타입에서 이 나무를 만들고, 시험은 손으로 만든다. 그래서 schema 만들기와 직렬화기는 등록부를 모른다.
+- 컨테이너는 형식을 모르고 다룬다: `RuntimeContainerOps`(ObjectRuntime, `<Object/ContainerValueOps.h>`)가 원소 수, 순회, 새 내용으로 통째 바꾸기를 준다. 원소를 모두 만든 뒤에 바꾸므로 실패하면 이전 내용이 남는다.
+- 객체 참조·이름·에셋·클래스의 상태는 이 프로세스의 값(핸들, `Name`, ID)이고, wire로 바꾸는 것은 `NetReferenceCodec`이 한다. 토큰 표와 객체 번호는 NW6에서 생기므로 그 구현도 NW6이다. NW5는 인터페이스와 시험용 구현만 둔다.
+- `Text`는 6.3절의 wire byte로 상태에 두고 byte로 비교한다. 같은 이력은 같은 byte다.
+- 해시의 정규 표현은 little-endian byte 열이다: 형식 번호, 타입 ID, 필드마다 (필드 ID, 직렬화기 번호, 종류·대상 타입 ID, 범위·정밀도의 비트, 방식, bit 수, 상한, 조건, 그룹 이름, `Predicted`, `NetSplit`). struct는 멤버를 같은 방식으로 잇는다.
 
 **지정자 규칙**(메타 컴파일러 오류):
 
-- 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetMaxCount`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
+- 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`·`NetMaxCount`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
 - `EditorOnly`·이벤트·bitfield·`Digest256`·`InstancedStruct`·`PropertyBag` 필드에는 쓸 수 없다. `Transient`와는 함께 쓸 수 있다(저장하지 않지만 복제하는 값).
-- `NetRange`는 정수·실수 필드와 그 원소에, `NetPrecision`은 실수·벡터에 쓴다. 정수의 `NetRange`는 타입 폭 안이어야 하고, 실수의 `NetRange`는 `NetPrecision`과 함께 쓴다. 칸 수가 2^32를 넘으면 오류다.
-- `NetCondition`은 하나만 쓴다. `NetGroup`과는 함께 쓸 수 있다(둘 다 맞아야 보낸다).
+- `NetRange`는 정수·실수 필드와 그 원소에, `NetPrecision`은 실수·벡터에 쓴다. 정수의 `NetRange`는 타입 폭 안이어야 하고, 실수의 `NetRange`는 `NetPrecision`과 함께 쓴다. 실수의 칸 수가 2^32를 넘으면 오류다.
+- `NetCondition`은 하나만 쓴다. `NetGroup`과는 함께 쓸 수 있다(둘 다 맞아야 보낸다). `Predicted`는 조종 연결이 받아야 하므로 `SkipOwner`·`InitialOnly`·`NetGroup`과 함께 쓸 수 없다.
 
 **변경 표시.** hot 레코드의 남은 bit 하나를 `netRegistered`로 쓴다. 이 bit는 복제 등록부가 켜고 끈다.
 
