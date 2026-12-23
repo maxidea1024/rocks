@@ -137,6 +137,11 @@ public:
 // 위의 Actor와 컴포넌트를 등록한다(UnregisteredPart 제외).
 Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept;
 
+// 등록하고 token을 등록한 순서대로 tokens 끝에 더한다. 기반 모듈을 먼저 내리는 쪽은 이것을 역순으로
+// 등록 해제한다. 실패해도 그때까지의 token은 남는다.
+Result<void> RegisterExtensionTypes(TypeRegistry& types,
+                                    Array<TypeRegistrationToken>& tokens) noexcept;
+
 // world의 actor에 있는 type(파생 포함)의 컴포넌트 수다(파괴를 요청한 것 제외).
 uint32 CountComponents(World& world, ObjectHandle actor, TypeId type) noexcept;
 

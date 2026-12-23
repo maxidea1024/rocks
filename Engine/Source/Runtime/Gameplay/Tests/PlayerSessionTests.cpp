@@ -112,10 +112,12 @@ public:
     }
 
     bool KeepInactivePlayerState(ObjectHandle controller) noexcept override {
-        // Logout 다음이고 PlayerController는 아직 PlayerState를 안다.
+        // Logout 다음이고 PlayerController는 아직 PlayerState를 안다. Player는 나가는 쪽이 먼저
+        // 끊으므로, PlayerController를 직접 파괴했을 때만 아직 이어져 있다.
         auto known =
             GetWorld().With<PlayerController>(controller, [](PlayerController& value) noexcept {
-                return !value.PlayerStateHandle().IsNull() && value.PlayerHandle().IsNull();
+                return !value.PlayerStateHandle().IsNull() &&
+                       value.PlayerHandle().IsNull() != destroyedDirectly;
             });
         CHECK(known && known.Value());
         Record("keep?");
@@ -128,6 +130,7 @@ public:
     static inline Hook onPostLogin = nullptr;
     static inline bool failInit = false;
     static inline bool keep = true;
+    static inline bool destroyedDirectly = false;
 };
 
 // World hook을 남기는 Subsystem 둘이다(같은 코드, 이름만 다르다).
@@ -303,7 +306,8 @@ struct Fixture {
         HookB::failOpen = false;
         HookA::openOnTick = false;
         HookA::switchOnClose = false;
-        HookB::leaveOnJoin = false;
+        HookA::leaveOnJoin = false;
+        SessionDirector::destroyedDirectly = false;
         SessionDirector::onInit = nullptr;
         SessionDirector::onPostLogin = nullptr;
         StartActor::reopen = false;
@@ -955,6 +959,7 @@ TEST(PlayerSession_JoinHookRunsBeforePostLogin) {
     REQUIRE(!leaving.IsNull());
     eventCount = 0;
     HookA::leaveOnJoin = true;
+    SessionDirector::destroyedDirectly = true;
     (void)fixture.Login(leaving);
     CHECK(eventCount >= 2 && strcmp(events[1], "a.joined") == 0);
     for (uint32 index = 0; index < eventCount; ++index) {

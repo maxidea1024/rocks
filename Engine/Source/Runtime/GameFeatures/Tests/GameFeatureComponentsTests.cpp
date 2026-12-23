@@ -5,6 +5,7 @@
 #include <Base/InitializerList.h>
 #include <GameFeatures/GameFeatureActionAddComponents.generated.h>
 #include <GameFeatures/GameFeatureActionAddComponents.h>
+#include <Gameplay/Components/PawnComponent.generated.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -214,7 +215,7 @@ TEST(GameFeatureComponents_UnusableEntryFailsTheActivation) {
     FeatureGame game("componentsbad");
     // 추상 클래스는 데이터만 보고는 알 수 없다.
     const GameFeatureComponentEntry entries[] = {Entry<HeroActor, Part>(),
-                                                 Entry<HeroActor, Component>()};
+                                                 Entry<HeroActor, PawnComponent>()};
     REQUIRE(game.Add("Fish", "", "a") != nullptr && game.AddComponents("Fish", entries));
     REQUIRE(game.Start({.play = true}));
     const ObjectHandle hero = game.Spawn<HeroActor>();

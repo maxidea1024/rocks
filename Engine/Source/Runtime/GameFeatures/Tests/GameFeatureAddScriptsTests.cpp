@@ -73,7 +73,9 @@ constexpr script_runtime::NamedProgram RulesProgram{RulesText, RulesNames};
 bool WriteScripts(FeatureGame& game, Span<const GameFeatureScriptEntry> entries) noexcept {
     using Action = GameFeatureActionAddScripts;
     SystemAllocator allocator;
-    ObjectRegistry& objects = game.engine->Objects();
+    // 읽은 에셋은 게임 객체와 다른 Registry에 산다.
+    ObjectRegistry& objects =
+        game.engine->GetSubsystem<EngineAssetsSubsystem>()->Manager().Registry();
     Array<ObjectHandle> all(allocator);
     if (!objects.CollectObjects(objects.OwnerAccess(), all)) {
         return false;
