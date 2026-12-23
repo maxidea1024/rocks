@@ -436,6 +436,31 @@ TEST(UiFramework_SpinBoxArrowKeyInTextModeReturnsFocusWithoutRecommitting) {
     bench.app.Shutdown();
 }
 
+// 고치지 않은 글자를 확정하면 반올림된 표시 대신 지금 값이 그대로 남는다.
+TEST(UiFramework_SpinBoxKeepsTheValueWhenTheTextIsUnedited) {
+    SystemAllocator allocator;
+    SpinBench bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.spin->SetFractionalDigits(0, 2));
+    REQUIRE(bench.spin->SetValue(1.23456));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    REQUIRE(bench.spin->IsEditing());
+    CHECK(bench.Shown() == "1.23");
+    REQUIRE(bench.Key(input::Key::Enter));
+    CHECK(bench.spin->Value() == 1.23456 && bench.lastCommitted == 1.23456);
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(!bench.spin->IsEditing() && bench.spin->Value() == 1.23456);
+
+    // 고친 글자는 읽는다.
+    REQUIRE(bench.Pointer(PointerEventType::Down, {10, 12}));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {10, 12}));
+    bench.Type("1.2");
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    CHECK(bench.spin->Value() == 1.2);
+    bench.app.Shutdown();
+}
+
 TEST(UiFramework_SpinBoxRejectsInvertedEffectiveRanges) {
     SystemAllocator allocator;
     SpinBench bench(allocator);

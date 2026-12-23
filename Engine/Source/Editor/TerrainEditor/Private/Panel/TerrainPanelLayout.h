@@ -46,6 +46,8 @@ class TextComboBox;
 
 } // namespace ui
 
+class TerrainHeightDropperButton;
+
 // 지형 패널의 설정 줄이다(Docs/Design/Terrain 7.9.6절과 8.9.3절 — UE FLandscapeEditorDetails와
 // FLandscapeEditorDetailCustomization_NewLandscape). TerrainToolSettings의 Inspector 배치로 걸려서
 // 도구마다 보일 줄을 짓는다. 값은 도구 문서의 함수로 바꾸고, 문서나 모드가 바뀌면 보이는 칸을
@@ -279,6 +281,8 @@ private:
     UniquePtr<editor::TransactionScope> drag_;
     // 끄는 칸이다. 끄는 동안 값을 맞추지 않는다(포인터를 따르는 값이 튄다).
     WeakPtr<ui::Element> dragCell_;
+    // Flatten 목표 높이 칸의 스포이드다.
+    WeakPtr<TerrainHeightDropperButton> dropper_;
     // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
     String shownPath_{TerrainAllocator()};
 };

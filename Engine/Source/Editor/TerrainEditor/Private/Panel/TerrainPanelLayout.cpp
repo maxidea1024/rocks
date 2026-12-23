@@ -8,6 +8,7 @@
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
+#include "TerrainHeightDropperButton.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -112,6 +113,12 @@ void TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
 void TerrainPanelLayout::Detach() noexcept {
     drag_.Reset();
     dragCell_ = {};
+    // 모드가 없는 동안 창의 Esc를 먹지 않는다.
+    if (const SharedPtr<TerrainHeightDropperButton> dropper = dropper_.Lock()) {
+        dropper->SetPicking(false);
+    }
+
+    dropper_ = {};
     mode_ = nullptr;
     cells_.Clear();
 }

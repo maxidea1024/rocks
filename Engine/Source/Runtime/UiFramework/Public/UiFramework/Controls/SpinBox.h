@@ -237,6 +237,8 @@ private:
     bool clearFocusOnCommit_ = false;
     TextOverride displayText_;
     TextOverride editText_;
+    // 편집기에 마지막으로 넣은 글자다. 확정하는 글자가 이것이면 사용자가 고치지 않은 것이다.
+    String shownText_;
 
     Delegate<void(double)> changed_;
     Delegate<void(double, SpinCommitReason)> committed_;

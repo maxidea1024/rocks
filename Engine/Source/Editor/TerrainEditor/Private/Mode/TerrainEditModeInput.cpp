@@ -41,6 +41,7 @@ bool TerrainEditMode::AcceptsControl(bool control) const noexcept {
 
 bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
                               const editor::EditorViewportPointer& pointer) noexcept {
+    isPointerInside_ = true;
     if (PressSizing(view, pointer)) {
         return true;
     }
@@ -224,10 +225,15 @@ void TerrainEditMode::CancelPress() noexcept {
 
 bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
                             const editor::EditorViewportKey& key) noexcept {
-    if (key.key != input::Key::Escape || !key.down) {
+    if (key.key != input::Key::Escape || !key.down || !CancelCurrent()) {
         return false;
     }
 
+    view.RequestRedraw();
+    return true;
+}
+
+bool TerrainEditMode::CancelCurrent() noexcept {
     if (IsChanging() || press_ == Press::Blocked) {
         CancelPress();
     } else if (pickedFlatten_) {
@@ -237,7 +243,7 @@ bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
     }
 
     RefreshBrush();
-    view.RequestRedraw();
+    modes_.RequestUpdate();
     return true;
 }
 
@@ -247,6 +253,7 @@ void TerrainEditMode::OnHover(editor::EditorViewportView& view,
                               const Optional<editor::EditorViewportPointer>& pointer) noexcept {
     const bool wasShown = IsBrushShown();
     hoverPixel_ = pointer ? Optional<Vec2d>(pointer->pixel) : Optional<Vec2d>();
+    isPointerInside_ = pointer.HasValue();
     hoverView_ = &view;
     RefreshStale();
     RefreshHover(view);

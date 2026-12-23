@@ -266,6 +266,7 @@ void TerrainEditMode::Stop() noexcept {
     pickedFlatten_ = {};
     flattenCenter_ = {};
     ForgetHover();
+    isPointerInside_ = false;
     reader_.Clear();
     isChoosingImport_ = false;
     isCreatingAfterRead_ = false;
@@ -480,9 +481,8 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
     }
 
     FinishPress();
-    pickedFlatten_ = {};
     ClearBrush();
-    target_->SetTerrain(terrainGuid);
+    ChangeTarget(terrainGuid);
     ShowSelectedComponents(false);
     RefreshBrush();
     modes_.RequestUpdate();
@@ -660,13 +660,22 @@ Guid TerrainEditMode::TakeNewTerrain() noexcept {
     return found;
 }
 
+void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
+    if (!(terrainGuid == target_->TerrainGuid())) {
+        pickedFlatten_ = {};
+        flattenCenter_ = {};
+    }
+
+    target_->SetTerrain(terrainGuid);
+}
+
 void TerrainEditMode::RefreshTarget() noexcept {
     const TerrainWorldSubsystem* subsystem = target_->Subsystem();
     const Guid appeared = TakeNewTerrain();
     const bool isPicking = isSelectionStale_;
     isSelectionStale_ = false;
     if (kind_ == TerrainToolKind::New && !(appeared == Guid{})) {
-        target_->SetTerrain(appeared);
+        ChangeTarget(appeared);
         ChangeTool(TerrainToolKind::Select);
         return;
     }
@@ -674,11 +683,11 @@ void TerrainEditMode::RefreshTarget() noexcept {
     if (isPicking || target_->Info() == nullptr) {
         const Guid picked = TerrainGuidOf(SelectedTerrainActor());
         if (subsystem != nullptr && subsystem->FindInfo(picked) != nullptr) {
-            target_->SetTerrain(picked);
+            ChangeTarget(picked);
         } else if (target_->Info() == nullptr) {
-            target_->SetTerrain(subsystem != nullptr && subsystem->InfoCount() > 0
-                                    ? subsystem->InfoAt(0).TerrainGuid()
-                                    : Guid{});
+            ChangeTarget(subsystem != nullptr && subsystem->InfoCount() > 0
+                             ? subsystem->InfoAt(0).TerrainGuid()
+                             : Guid{});
         }
     }
 

@@ -93,14 +93,14 @@ Result<void> TerrainEditMode::AppendFlattenPreview(editor::SceneViewElements& el
     const Optional<Transform> frame = target_->Frame();
     const double spacing = target_->VertexSpacing();
     if (!values || !values->sculpt.usesFlattenHeight || !values->sculpt.showsFlattenPreview ||
-        !frame || !(spacing > 0.0)) {
+        !flattenCenter_ || !frame || !(spacing > 0.0)) {
         return Result<void>::Success();
     }
 
     const TerrainSculptValues& sculpt = values->sculpt;
     return TerrainFlattenPreview::Append(
         {.frame = *frame,
-         .center = flattenCenter_,
+         .center = *flattenCenter_,
          .brushRadius = static_cast<double>(sculpt.brushRadius) / spacing,
          .height = static_cast<double>(pickedFlatten_ ? *pickedFlatten_ : sculpt.flattenHeight)},
         elements);

@@ -18,7 +18,7 @@ Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1�
 | TN7f | region gizmo, Copy/Paste, Mirror | 식 대조 시험, 실제 화면 |
 | TN7g | 기존 지형에 가져오기, 내보내기, Resize, 명령줄 `terrain-import`와 `terrain-export` | 왕복 시험 |
 
-TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
+TN7d–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 
 ### 8.9.2 TN7a — 계산
 
@@ -140,7 +140,7 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 | | Apply Without Moving | 모두 |
 | Select Mask | Use Region as Mask, Negative Mask | 모두. 선택 영역이 있을 때만(UE `ShowForMask`) |
 
-- 붓 종류 단추(Circle, Alpha 등)는 종류가 하나뿐인 동안 없다. TN7c가 Terrain Editor 묶음의 첫 줄로 더한다(UE `GetBrushSelectorIsVisible`).
+- 붓 종류 단추(Circle, Alpha 등)는 TN7c가 Terrain Editor 묶음의 첫 줄로 더한다(8.9.4절).
 - 줄은 대부분 `sculpt.` 아래의 경로 줄이라 값 편집기, 되돌리기, 복사가 그대로 붙는다. Flatten Target과 Detail Smooth의 체크 상자는 그 줄 앞에 있다.
 - Brush Size는 자기 줄이다. 범위가 프로젝트 설정에서 오기 때문이다: 끌기는 1에서 `brushSizeUiMax`, 입력은 1에서 `brushSizeClampMax`까지다. 소수는 두 자리까지 보인다. 끌기 하나가 undo 하나다.
 - 편집할 수 없을 때 UE는 설정 줄을 모두 감춘다. Rocks는 까닭만 위에 더하고 줄은 남긴다. 잠긴 layer에서도 붓을 미리 맞춰 둘 수 있다.
@@ -149,10 +149,10 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 **Flatten 목표 높이(TN7b3).** `usesFlattenHeight`가 켜졌을 때 쓰는 `flattenHeight`를 viewport에서 고르고, 그 높이를 격자로 보인다(PT:1375–1550, `LandscapeEditorDetailCustomization_MiscTools.cpp:66–127, 595–730`, `SFlattenHeightEyeDropperButton.cpp`).
 
 - **고르기.** Flatten Target 칸 오른쪽의 스포이드 단추가 켜고 끈다. 켜는 때의 값은 지금 목표다. 켜진 동안 포인터 아래 지형의 높이를 높이맵이 담을 수 있는 값으로 맞춰 World Z로 보인다. 지형을 벗어나면 마지막 값이 남는다. 칸은 고르는 중인 값을 보이고, 설정은 정할 때 한 번 바뀐다(undo 하나).
-- **끝.** viewport를 왼쪽으로 누르면 정한다. 그 누름은 도구를 쓰지 않는다. 단추를 다시 누르거나, Esc를 누르거나, viewport 밖을 왼쪽으로 누르면 취소다. 도구나 지형을 바꾸거나, 모드를 나가거나, 편집할 수 없게 되어도 취소다. 카메라는 고르는 동안에도 움직인다.
+- **끝.** viewport를 왼쪽으로 누르면 정한다. 그 누름은 도구를 쓰지 않는다. 단추를 다시 누르거나, Esc를 누르거나, viewport 밖을 왼쪽으로 누르면 취소다. 도구나 지형을 바꾸거나(선택이 다른 지형으로 간 때 포함), 모드를 나가거나, 편집할 수 없게 되어도 취소다. 취소하면 칸은 바로 앞 값을 보인다. 카메라는 고르는 동안에도 움직이고, 카메라를 끄는 동안의 왼쪽 누름은 viewport 밖의 누름이 아니다. 붓 크기를 끄는 동안의 Esc는 끌기를 먼저 취소한다.
 - UE는 단추를 다시 누르면 완료로 알리지만, 포인터가 viewport 밖이라 결과는 취소와 같다.
 - 단추는 켜진 동안 아이콘이 어두워지고 그 위에 "Esc"를 보인다. Esc와 바깥 누름은 단추가 붙은 창의 입력 전처리기(`InputPreprocessorStage::Editor`)로 본다. 다른 창에 있는 viewport의 Esc는 모드의 `OnKey`가 받는다. 색을 고르는 `EyeDropperButton`은 포인터를 붙잡고 화면 색을 읽으므로 쓰지 않는다. 커서는 `MouseCursor::EyeDropper`다.
-- **격자.** `usesFlattenHeight`와 `showsFlattenPreview`(Show Preview Grid, 고급 줄, 기본 참)가 켜졌으면 보인다. 가운데는 포인터 아래의 가장 가까운 정점이고, 포인터가 떠나면 그 자리에 남는다. 높이는 목표(고르는 중이면 그 값)를 높이 한 단계로 맞추고 0.1단계 내린 것이다. 장면에 가려지는 선으로 그려 지형이 목표보다 높은 곳에서는 숨는다.
+- **격자.** `usesFlattenHeight`와 `showsFlattenPreview`(Show Preview Grid, 고급 줄, 기본 참)가 켜졌으면 보인다. 가운데는 포인터 아래의 가장 가까운 정점이고, 포인터가 떠나면 그 자리에 남는다. 대상 지형이 바뀌면 그 지형 위를 지날 때까지 보이지 않는다. 높이는 목표(고르는 중이면 그 값)를 높이 한 단계로 맞추고 0.1단계 내린 것이다. 장면에 가려지는 선으로 그려 지형이 목표보다 높은 곳에서는 숨는다.
 - UE 격자의 크기와 모양은 메시 에셋에 있어 알 수 없다. Rocks는 16×16칸이고, 한 칸은 1 quad에서 시작해 격자가 붓을 덮을 때까지 두 배씩 커진다.
 - **칸의 범위.** Flatten Target의 끌기 범위는 높이맵 값 0과 65535의 World Z이고, 가운데 값의 World Z를 중립으로 한 지수 5다. Terrace Interval은 1에서 그 범위의 길이까지이고 지수 5다. 손으로 넣는 값은 Terrace Interval의 최소 1 말고는 자르지 않는다.
 - 두 칸은 필드 줄의 값 칸만 바꾼 것이다(Strata 29.8절 ST6d7). 체크 상자, 되돌리기, 복사는 그대로다.
@@ -171,3 +171,79 @@ TN7c–g의 세부는 각 단계를 시작할 때 이 절에 더한다.
 Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 한 번과 끌기 하나는 각각 도구 설정의 undo 하나다. 세기와 감쇠 키는 Sculpt 도구에서만 듣는다. 끌기는 New를 뺀 모든 도구에서 듣고, component 붓에서는 가로만 본다(한 칸씩). 끄는 동안 Esc는 끌기 전 값으로 되돌린다.
 
 **시험.** 탭과 기억한 도구, `,`와 `.`, 누름과 놓기의 undo 하나, 0.25초 앞뒤의 적용 횟수, Shift로 내리기, 누르는 동안 바꾼 세기, 키마다의 값과 끝 값, Ctrl+Alt+오른쪽 끌기의 가로와 세로, 잠근 layer의 알림과 붓 색, layer가 사라진 뒤의 대상, 새 지형을 만든 뒤의 도구.
+
+### 8.9.4 TN7c — Alpha, Pattern, Component 붓
+
+| 단계 | 내용 |
+| --- | --- |
+| TN7c1 | 계산(`TerrainTools`): 붓 그림, 세 붓의 값, 설정 값, 적용 함수가 받는 붓, 시험 |
+| TN7c2 | 표시: 붓 그림 머티리얼, 그림 텍스처 올리기, component 붓 표시, 기본 붓 텍스처 에셋 |
+| TN7c3 | 편집 모드와 패널: 도구마다 기억하는 붓 종류, 텍스처 읽기, 따라 돌기, 붓 종류 단추, 설정 줄, 명령 |
+
+**붓 종류.** `TerrainBrushKind`는 Circle, Alpha, Pattern, Component다. 도구마다 쓸 수 있는 붓이 다르다(UE `InitializeTool_*`의 `ValidBrushes`).
+
+| 도구 | 붓 |
+| --- | --- |
+| Sculpt | Circle, Alpha, Pattern, Component |
+| Smooth, Flatten, Noise | Circle, Alpha, Pattern |
+| Erase | Circle |
+
+도구마다 마지막에 쓴 붓 종류를 모드가 기억한다(UE `PreviousBrushIndex`). 모드를 껐다 켜도 남고 저장하지는 않는다. 처음은 Circle이다.
+
+**붓 그림.** `TerrainBrushImage`는 크기와 8 bit 값(0–255)이다. 텍스처 하나의 원본 mip 0을 선형으로 풀고 channel 하나를 고른 것이다(UE `LoadAlphaTextureSourceData`). 원본 형식에 없는 channel은 Red를 쓴다(UE). 사이 값은 네 texel의 쌍선형 보간이고 가장자리는 반대쪽과 잇는다. UE의 `GetAlphaSample`은 X와 Y의 소수부를 서로 바꿔 곱하는데, 실수로 보고 바르게 섞는다(11.2절).
+
+**그림의 자리.** `TerrainImagePlacement`는 정점 좌표에서 그림의 texel 좌표로 가는 식 하나다. 계산과 화면 표시가 같은 값을 쓰므로 보이는 모양과 칠해지는 모양이 갈라지지 않는다. `s = texel + axisX·(x − center.x) + axisY·(y − center.y)`이고 `repeats`면 크기로 나눈 나머지다. `d`는 붓 가운데에서 정점까지, `R(a)`는 `(x·cos a − y·sin a, y·cos a + x·sin a)`다.
+
+| 붓 | 식 | 값 |
+| --- | --- | --- |
+| Alpha(BR:1493–1595) | `s = R(각도)·d / k + 크기 / 2`, `k = √2·반경 / max(가로, 세로)` | 두 축 모두 `0 ≤ s ≤ 크기 − 1`인 정점에서 그림의 값. 그림의 네 귀퉁이가 바깥 원에 닿는다. 감쇠는 듣지 않는다 |
+| Pattern, 지형에 붙임(BR:1268–1300) | `s = R(회전)·(정점 / 그림 scale + 크기·pan)` | 원형 붓의 값(감쇠 포함) × 그림의 값 |
+| Pattern, World 자리 | `s = R(−회전)·(정점 − 원점)·k`, `k = 세로·\|scale X\| / 반복 크기`. 원점을 그림 가운데에 두면 `+ 크기 / 2` | 위와 같다 |
+| Component(BR:576–676) | 자리마다 `TerrainComponentBrushKeys`의 칸 | 칸 안 정점은 1. `includesBorder`가 거짓이면 붓 전체 사각형의 맨 바깥 정점 줄은 0이다(이웃 component와 나누어 가진 줄) |
+
+- 반경은 `brushRadius / |scale X|` 정점이다. Pattern의 원점은 World XY를 지형 좌표로 옮긴 것이다. 지형을 돌리면 무늬도 함께 돈다(UE "only takes scale and position into account, not rotation").
+- 가운데 두기에서 UE는 가로와 세로가 다른 그림의 가운데를 정확히 맞추지 못한다(돌린 뒤 크기를 곱한다). Rocks는 늘 가운데다.
+- Pattern의 모양 단추(Linear 등)는 UE에서 늘 Smooth다. UE의 Pattern 붓 묶음에 다른 모양이 없기 때문이다. Rocks도 Smooth로 하고 모양 단추는 Circle에서만 보인다.
+- Alpha와 Pattern은 모은 자리 가운데 마지막 자리만 쓴다(UE `LastMousePosition`). Circle은 모든 자리의 큰 값이다(8.9.2절). Component도 모든 자리의 칸을 합친다. UE는 마지막 자리만 봐서 빨리 끌면 칸을 건너뛴다(11.2절).
+- 선택 영역의 mask는 어느 붓에나 같은 식으로 곱한다. 세기의 양(`RaiseAmount`, `NoiseAmount`)은 어느 붓에서나 `brushRadius`로 정한다(UE).
+
+**적용.** `TerrainSculptStroke::Apply`가 `TerrainStrokeBrush`를 하나 더 받는다: 종류, 그림(`SharedPtr<const TerrainBrushImage>`), 그림 설정(`TerrainBrushImageValues`), 지금 각도, component 수, `includesBorder`. Alpha와 Pattern인데 그림이 없으면 `InvalidArgument`다. `TerrainStrokeBrush`는 설정과 지형의 자리(`TerrainBrushSpace`)로 붓 값을 만들고, Alpha와 Pattern의 `TerrainImagePlacement`도 준다(표시가 쓴다).
+
+**설정.** `TerrainBrushImageValues`는 리플렉션 struct다. `TerrainToolSettings`와 사용자 층이 `brushImage` 필드로 갖고 Paint(TN8)도 같은 것을 쓴다(UE도 Sculpt와 Paint가 나누어 쓴다).
+
+| 필드 | 이름 | 기본값과 범위 | 보이는 붓 |
+| --- | --- | --- | --- |
+| `channel` | Texture Channel | Red | Alpha, Pattern |
+| `followsStroke` | Auto-Rotate | 참 | Alpha |
+| `usesWorldSpace` | Use World-Space | 거짓 | Pattern |
+| `scale` | Texture Scale | 0.5(0.005–5, 끌기 지수 3) | Pattern, 지형에 붙임 |
+| `rotation` | Texture Rotation | 0°(−360–360, 끌기 ±180) | Alpha, Pattern(지형에 붙임) |
+| `panU`, `panV` | Texture Pan U, V | 0.5(0–1) | Pattern, 지형에 붙임 |
+| `origin` | Origin | (0, 0) cm | Pattern, World 자리 |
+| `worldRotation` | Rotation | 0°(−360–360, 끌기 ±180) | Pattern, World 자리 |
+| `centersOnOrigin` | Center Texture on Origin | 거짓 | Pattern, World 자리 |
+| `repeatSize` | Repeat Size | 3200 cm(1 이상, 끌기 1–25600) | Pattern, World 자리 |
+
+`TerrainToolSettings`에는 `brushTexture`(Texture, `SoftObjectRef<Texture2D>`)와 `brushComponentIncludesBorder`(Include Border, 참)를 더한다. 사용자 층에는 텍스처를 논리 경로로 저장한다(머티리얼과 같다). 저장된 경로가 없으면 엔진의 기본 붓 텍스처 `/Engine/Editor/Terrain/T_TerrainBrush`다. 이 텍스처는 `make_terrain_editor.py`가 만드는 256×256 회색 그림이다(UE `DefaultAlphaTexture`는 바이너리 에셋이라 볼 수 없다).
+
+**텍스처 읽기(TN7c3).** Alpha나 Pattern 붓을 쓸 때 모드가 텍스처 패키지를 열고 원본을 풀어 `TerrainBrushImage`를 만든다. 텍스처나 channel이 바뀌면 다시 만든다. 텍스처를 비웠거나, 원본이 없거나, 읽지 못하면 붓을 쓸 수 없다: `TerrainEditBlock::NoBrushImage`이고 읽지 못한 까닭은 Error 로그로 한 번 남긴다. UE는 기본 텍스처로 조용히 바꾼다(11.2절). 가로나 세로가 8192를 넘는 그림은 읽지 않는다.
+
+**따라 돌기.** `TerrainBrushDirection`이 포인터가 움직인 방향을 갖는다(BR:1597–1620). 앞에서 적은 자리에서 0.5정점 넘게 움직일 때마다 각도가 `atan2(−dy, dx)` 쪽으로 `min(10·지난 초, 1)`만큼 간다. UE는 두 각도를 그대로 섞어 ±180° 근처에서 한 바퀴를 돈다. Rocks는 가까운 쪽으로 돈다. 누르지 않고 지나가는 동안에도 돌아서 표시와 첫 적용의 각도가 같다. 시간은 창의 시계(`ui::Application::ReadClock`)로 재서 시험이 정할 수 있다.
+
+**표시(TN7c2).** `TerrainBrushDisplay`에 그림(`SharedPtr`)과 자리(`TerrainImagePlacement`)를 더한다. 그림이 있으면 새 머티리얼 `M_TerrainImageBrush`로 그린다: 원형 붓의 값(Alpha는 감쇠 0) × 그림의 값, 바깥 원 한 줄, 칠할 수 없으면 빨강. 그림은 삽입 텍스처로 올린다. 화면에만 쓰므로 한 변이 1024를 넘으면 절반씩 줄여 올리고, mip을 끝까지 만들어 멀리서 깜박이지 않게 한다. 그림 객체가 바뀔 때만 다시 올린다. Component 붓은 이미 있는 `SetComponentBrush`를 쓴다. 다만 이 표시에는 `canPaint`가 없었으므로 더한다. 칠할 수 없으면 빨간색이다.
+
+**패널(TN7c3).** Terrain Editor 묶음의 첫 줄에 붓 종류 단추를 둔다. 쓸 수 있는 붓이 하나면 줄이 없다(Erase — UE `GetBrushSelectorIsVisible`). 붓이 바뀌면 설정 줄을 다시 짓는다.
+
+| 줄 | Circle | Alpha | Pattern | Component |
+| --- | --- | --- | --- | --- |
+| 감쇠 모양 단추 | 보임 | | | |
+| Brush Size(반경) | 보임 | 보임 | 보임 | |
+| Brush Size(component 수), Include Border | | | | 보임 |
+| Brush Falloff | 보임 | | 보임 | |
+| Use Clay Brush(Sculpt) | 보임 | 보임 | 보임 | |
+| Apply Without Moving | 보임 | 보임 | 보임 | 보임 |
+| 그림 설정 줄 | | 위 테이블 | 위 테이블 | |
+
+**키.** `]`와 `[`는 Component 붓에서 칸 수를 바꾼다. 감쇠 키와 끌기의 세로는 Circle과 Pattern에서만 듣는다. 보이지 않는 값을 바꾸지 않으려는 것이다(UE는 바꾼다). 명령 Increase와 Decrease Alpha Brush Rotation을 더한다: `rotation`을 10°씩, −180에서 180까지. UE처럼 기본 키가 없고, 그림 붓에서만 듣는다.
+
+**시험.** 세 붓의 식을 손으로 계산한 값과 견준다(회전, 가로와 세로가 다른 그림, 되풀이의 이음매, 음수 정점, World 원점과 돌린 지형, 지형 끝에서 자르기). 자리 식과 붓 값이 같은 texel을 읽음. Component 붓의 빈 칸과 경계 줄. 그림 없는 적용의 거부. 표시는 붓을 바꿀 때 텍스처를 한 번만 올리고 지우면 놓음. 모드는 도구마다의 붓 기억, 따라 돌기의 각도(시계를 정해서), 텍스처를 바꾸거나 비운 때, 붓마다 보이는 줄, 회전 명령의 끝 값.

@@ -1477,18 +1477,18 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group ||
-        node->kind == InspectorNodeKind::Container ||
-        node->kind == InspectorNodeKind::CustomGroup) {
-        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
-    }
-
-    // 배치가 값 칸만 바꾼 필드 경로 행이다(29장 ST6d7).
+    // 배치가 값 칸만 바꾼 필드 경로 행이다(29장 ST6d7). 배열 같은 묶음 필드도 바꿀 수 있다.
     if (node->pathCustom != InspectorNoCustom && node->pathCustom < Customs().Size()) {
         if (const InspectorRowFactory& cell = Customs()[node->pathCustom].row.makeValue;
             cell.IsBound()) {
             return MakeCustomElement(cell, allocator, true);
         }
+    }
+
+    if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group ||
+        node->kind == InspectorNodeKind::Container ||
+        node->kind == InspectorNodeKind::CustomGroup) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
     }
 
     // 남은 원소 수 행은 이름만이다("{Count} more elements").

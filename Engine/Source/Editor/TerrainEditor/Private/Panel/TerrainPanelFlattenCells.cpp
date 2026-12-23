@@ -119,6 +119,8 @@ TerrainPanelLayout::MakeFlattenDropper(Allocator& allocator) noexcept {
             const SharedPtr<TerrainPanelLayout> self = weak.Lock();
             if (self && self->mode_ != nullptr) {
                 act(*self->mode_);
+                // 칸을 누른 것이면 그 칸이 이 누름을 받기 전에 고르기 앞의 값이어야 한다.
+                self->SyncCells();
             }
         });
     };
@@ -130,13 +132,14 @@ TerrainPanelLayout::MakeFlattenDropper(Allocator& allocator) noexcept {
         }
     }));
     button.Value()->SetOnEscape(
-        hook([](TerrainEditMode& mode) noexcept { mode.EndFlattenPick(false); }));
+        hook([](TerrainEditMode& mode) noexcept { (void)mode.CancelCurrent(); }));
     button.Value()->SetOnPressOutside(hook([](TerrainEditMode& mode) noexcept {
         // viewport 위의 누름은 모드가 받아 높이를 정한다.
-        if (!mode.IsHovering()) {
+        if (!mode.IsPointerInside()) {
             mode.EndFlattenPick(false);
         }
     }));
+    dropper_ = button.Value();
     return Keep(button.Value(),
                 Delegate<void(const TerrainToolSettings&)>::CreateLambda(
                     [this, target = button.Value().Get()](const TerrainToolSettings&) noexcept {

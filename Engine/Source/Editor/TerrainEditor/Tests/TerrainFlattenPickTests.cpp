@@ -203,6 +203,49 @@ TEST(TerrainFlattenPick_Cancels) {
     camera.button = editor::EditorViewportButton::Right;
     CHECK(!scene.Press(camera));
     CHECK(mode.PickedFlattenHeight());
+    // 카메라를 끄는 동안에도 포인터는 viewport 위다. 창의 다른 곳을 누른 것이 아니다.
+    CHECK(mode.IsPointerInside());
+    scene.Release(camera);
+
+    // 붓 크기를 끄는 동안의 Esc는 끌기를 먼저 취소한다.
+    const float radius = scene.Values().brushRadius;
+    EditorViewportPointer sizing = scene.At(IntVec2(0, 0));
+    sizing.button = editor::EditorViewportButton::Right;
+    sizing.modifiers.control = true;
+    sizing.modifiers.alt = true;
+    REQUIRE(scene.Press(sizing));
+    sizing.pixel.x += 10.0;
+    scene.Drag(sizing);
+    CHECK(scene.Values().brushRadius > radius);
+    CHECK(mode.CancelCurrent());
+    CHECK(scene.Values().brushRadius == radius && mode.PickedFlattenHeight());
+    scene.Release(sizing);
+    CHECK(mode.CancelCurrent() && !mode.PickedFlattenHeight() && !mode.CancelCurrent());
+    scene.Hover({});
+    CHECK(!mode.IsPointerInside());
+}
+
+// 선택이 다른 지형으로 가면 고르기가 끝나고, 격자는 그 지형 위를 지날 때까지 없다.
+TEST(TerrainFlattenPick_TerrainChange) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FlattenScene scene(env);
+    REQUIRE(scene.StartFlatten(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const Guid second = scene.tools.AddTerrain();
+    REQUIRE(!(second == Guid{}));
+    REQUIRE(scene.Settle());
+    mode.BeginFlattenPick();
+    scene.Hover(scene.At(IntVec2(2, 1)));
+    CHECK(mode.PickedFlattenHeight());
+    CHECK(scene.GridLines() == TerrainFlattenPreview::LineCount);
+    scene.Hover({});
+
+    const ObjectHandle other[] = {PartsInfo(scene.tools.setup.GetWorld(), second)->Owner()};
+    REQUIRE(scene.Select(other));
+    REQUIRE(mode.TerrainGuid() == second);
+    CHECK(!mode.PickedFlattenHeight() && scene.GridLines() == 0);
+    CHECK(scene.Values().flattenHeight == 0.0f);
 }
 
 TEST(TerrainFlattenPreview_Lines) {
@@ -351,9 +394,8 @@ TEST(TerrainFlattenPick_PanelCell) {
     CHECK(entry->Value() == Optional<double>(static_cast<double>(*mode.PickedFlattenHeight())));
     CHECK(scene.Values().flattenHeight == 0.0f);
 
-    // 다시 누르면 취소다.
+    // 다시 누르면 취소다. 칸은 다음 프레임을 기다리지 않고 앞 값이 된다.
     PressElement(*button);
-    REQUIRE(scene.Update());
     CHECK(!mode.PickedFlattenHeight() && !button->IsPicking());
     CHECK(entry->Value() == Optional<double>(0.0));
 

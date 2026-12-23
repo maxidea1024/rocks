@@ -138,10 +138,13 @@ public:
     const Optional<float>& PickedFlattenHeight() const noexcept {
         return pickedFlatten_;
     }
-    // 포인터가 편집 viewport 위에 있는지다.
-    bool IsHovering() const noexcept {
-        return hoverPixel_.HasValue();
+    // 포인터가 편집 viewport 위에 있는지다. 카메라를 끄는 동안에도 참이다.
+    bool IsPointerInside() const noexcept {
+        return isPointerInside_;
     }
+    // Esc가 하는 일이다: 하던 누름을 취소하고, 없으면 목표 높이 고르기를 취소한다. 취소할 것이
+    // 없으면 거짓이다.
+    bool CancelCurrent() noexcept;
 
     TerrainToolDocument& Settings() noexcept {
         return *document_;
@@ -309,6 +312,8 @@ private:
     // 레벨 선택을 actor 하나로 바꾼다. null이면 비운다.
     void SelectOnly(ObjectHandle actor) noexcept;
     Guid TerrainGuidOf(ObjectHandle actor) const noexcept;
+    // 대상을 바꾼다. 앞 지형에서 고르던 목표 높이는 취소한다.
+    void ChangeTarget(const Guid& terrainGuid) noexcept;
     // 색인과 선택을 보고 대상을 맞춘다.
     void RefreshTarget() noexcept;
     // 앞에서 본 뒤 색인에 새로 생긴 지형이다. 목록을 지금 것으로 바꾼다.
@@ -411,8 +416,9 @@ private:
     Vec2d sizingPixel_{};
     // 고르는 중인 Flatten 목표 높이다.
     Optional<float> pickedFlatten_;
-    // 목표 높이 격자의 가운데(지형 좌표)다. 포인터가 지형을 벗어나도 남는다.
-    Vec2d flattenCenter_{};
+    // 목표 높이 격자의 가운데(지형 좌표)다. 포인터가 지형을 벗어나도 남는다. 대상 지형 위를 아직
+    // 지나지 않았으면 비어 있다.
+    Optional<Vec2d> flattenCenter_;
     // Press::Brush가 멈춘 채로도 적용하는지다.
     bool appliesWithoutMoving_ = false;
     // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).
@@ -426,6 +432,8 @@ private:
 
     // 포인터가 있는 픽셀과 그 ray다. viewport 밖이거나 카메라를 끄는 동안은 비어 있다.
     Optional<Vec2d> hoverPixel_;
+    // 포인터가 viewport 위에 있는지다. 카메라를 끄는 동안 hoverPixel_은 비지만 이 값은 남는다.
+    bool isPointerInside_ = false;
     Optional<Ray<double>> hover_;
     // hoverPixel_을 준 viewport다. 같은지 볼 때만 쓴다(viewport가 먼저 사라질 수 있다).
     const editor::EditorViewportView* hoverView_ = nullptr;

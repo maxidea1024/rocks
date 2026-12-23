@@ -58,7 +58,7 @@ double GridSnap(double value, double grid) noexcept {
 
 SpinBox::SpinBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      styleName_(allocator) {
+      styleName_(allocator), shownText_(allocator) {
     (void)SetForegroundColor(style_.foreground);
 }
 
@@ -529,6 +529,11 @@ Result<void> SpinBox::RefreshText() noexcept {
     filtering_ = true;
     auto set = editor_->SetText(text.View());
     filtering_ = false;
+    // 담지 못하면 비워 두고, 그때 확정은 글자를 읽는다.
+    if (!set || !shownText_.TryAssign(text.View())) {
+        shownText_.Clear();
+    }
+
     return set;
 }
 
@@ -619,12 +624,15 @@ void SpinBox::HandleTextCommitted(StringView text, TextCommitReason reason) noex
     const SpinCommitReason committed =
         reason == TextCommitReason::Enter ? SpinCommitReason::Enter : SpinCommitReason::FocusLost;
     auto parsed = ParseNumberWithUnit(text, value_, kind_, units_);
+    const bool isUnedited = text == shownText_.View();
     if (reason != TextCommitReason::Enter) {
         ExitTextMode();
     }
 
     if (parsed) {
-        CommitValue(parsed.Value(), parsed.Value(), CommitMethod::TypeIn, committed);
+        // 고치지 않은 글자는 반올림한 값이라 읽지 않고 지금 값을 그대로 확정한다.
+        const double value = isUnedited ? value_ : parsed.Value();
+        CommitValue(value, value, CommitMethod::TypeIn, committed);
     }
 
     if (editing_) {
