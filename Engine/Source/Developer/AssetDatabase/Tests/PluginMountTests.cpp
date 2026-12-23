@@ -309,6 +309,14 @@ TEST(ProjectPluginMounts_Collect) {
     REQUIRE(plugins.Collect(disk.layout));
     CHECK(plugins.Mounts().IsEmpty() && plugins.ErrorText().IsEmpty());
 
+    // 프로젝트 안쪽 폴더로 연 배치는 위쪽 프로젝트를 찾아 쓰지 않는다.
+    auto inside = TryFormat(allocator, "{}/Inside", disk.layout.Root());
+    ProjectLayout nested(allocator);
+    REQUIRE(inside && disk.MakeFolder("Project/Inside"));
+    REQUIRE(nested.Initialize(inside.Value().View(), disk.layout.EngineDirectory()));
+    CHECK(plugins.Collect(nested).Error() == ErrorCode::NotFound);
+    CHECK(plugins.ErrorText().Contains("Inside", StringComparison::CaseSensitive));
+
     REQUIRE(disk.WritePlugin("Engine", "Water", true));
     REQUIRE(disk.WritePlugin("Project", "Racing", true, ", \"enabledByDefault\": true"));
     REQUIRE(disk.WritePlugin("Project", "Fishing", true,

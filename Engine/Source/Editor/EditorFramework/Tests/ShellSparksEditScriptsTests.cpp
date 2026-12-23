@@ -38,8 +38,8 @@ TEST(ShellSparksEditScripts_NoMaterialNoSession) {
     Logs logs;
     EditBench bench("none");
     REQUIRE(bench.Make());
-    bench.edit.Start(ShellTryoutScripts{}, bench.scene.base.session.Layout(), bench.Assets(),
-                     bench.Level());
+    bench.edit.Start(ShellTryoutScripts{}, bench.scene.base.session.Layout(), bench.plugins,
+                     bench.Assets(), bench.Level());
     CHECK(bench.edit.Session() == nullptr);
     CHECK(!bench.edit.RebuildPending());
     CHECK(bench.outer.Lookup().find(bench.outer.Lookup().context,

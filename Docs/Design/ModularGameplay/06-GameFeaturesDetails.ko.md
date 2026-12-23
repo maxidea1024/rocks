@@ -16,11 +16,15 @@
 게임은 어느 플러그인이 켜져 있고 어느 것이 기능인지 실행 중에 알아야 한다. 지금은 호스트가 `GameStartSources::pluginDirectories`에 빈 목록을 넘겨서 플러그인의 태그 폴더와 액션 이름 폴더도 읽지 않는다. 둘을 한 번에 고친다.
 
 - `Projects` 모듈에 `ProjectPluginSet`을 둔다. MG5가 `AssetDatabase` 안에 만든 같은 이름의 private 클래스를 옮기고 넓힌 것이다. `AssetDatabase`는 이것을 쓴다.
-- `Load(projectDirectory, engineDirectory)`가 기술자와 카탈로그를 읽고, `Resolve(context)`가 켜진 플러그인을 의존 순서로 정한다. 항목은 이름, 폴더, 소유자, 기능 여부, 시작 상태, 직접 적은 의존이다.
-- 게임은 자기 타깃 종류(Game·Client·Server)·플랫폼·구성으로 해석한다. 빌드가 쓴 해석과 같은 함수라서 빌드가 켠 플러그인과 같다. Tryout은 Editor 타깃으로 해석한다(MG5의 마운트와 같다).
+- `Load(projectDirectory, engineDirectory)`가 기술자와 카탈로그를 읽고, `Resolve(context)`가 켜진 플러그인을 의존 순서로 정한다. 항목은 플러그인 기술자(이름, 폴더, 기능 여부, 시작 상태, 직접 적은 의존)와 소유자다. `Load`는 객체마다 한 번이다. 다시 읽으려면 새 객체를 만든다.
+- `projectDirectory`는 기술자가 있는 바로 그 폴더다. 위로 올라가며 찾지 않는다. 프로젝트가 아닌 폴더를 넘기면 위쪽의 다른 프로젝트를 조용히 여는 대신 `NotFound`다.
+- 게임은 자기 타깃 종류(Game·Client·Server)·플랫폼·구성으로 해석한다(`MakePluginContext`). 규칙은 빌드와 같다. Tryout과 도구는 Editor 타깃의 호스트 도구 규칙으로 해석한다(`MakeToolPluginContext`, MG5의 마운트와 같다).
+- 실행 중에는 타깃 규칙(`TargetRules.Plugins`)이 보이지 않는다. 그래서 타깃 규칙으로만 켜거나 끈 프로젝트 플러그인이 게임 기능이거나 `Content`·`Config` 폴더를 가지면 빌드가 멈춘다. 문장은 프로젝트 기술자에 적으라고 알린다. 코드 모듈만 있는 플러그인은 지금처럼 타깃 규칙으로 켤 수 있다.
 - 목록의 정본은 기술자 파일이다. 실행 파일 manifest의 `plugins`는 쓰지 않는다. 모듈이 있는 플러그인만 싣고, Monolithic에는 없기 때문이다(5.1절을 이것으로 고친다). UE도 배포본에 `.uproject`와 `.uplugin`을 싣는다. 패키징 도구가 생기면 기술자 파일을 함께 복사한다.
 - 프로젝트가 없는 실행(엔진 샘플)은 빈 목록이다. 프로젝트가 있는데 읽기나 해석이 실패하면 시작 오류다. 플러그인 없이 조용히 돌지 않는다.
 - 호스트(`DedicatedServer`, Strata 셸)는 목록을 `HostServices`에 올리고, 같은 목록으로 태그 폴더(`Config/Tags`)와 `pluginDirectories`를 채운다. 기능 플러그인의 태그와 액션 이름도 처음부터 넣는다. 두 사전은 시작 때 한 번 만들고 다시 만들지 않기 때문이다. 기능의 설정 층은 여기서 넣지 않는다(5.8절).
+- 셸은 목록을 프로젝트를 연 뒤 한 번 만들어 셸이 끝날 때까지 쓴다. 콘텐츠 마운트와 셸 태그 사전도 그때 한 번 정해지므로 셋이 같은 플러그인을 본다. 기술자를 고치면 에디터를 다시 띄운다.
+- 셸의 태그 사전, Sparks 리터럴 사전, 편집 World의 Sparks, Sparks 쿠킹은 `CollectSparksConfigDirectories` 하나로 `Config` 폴더를 모은다. 여기에 목록을 넘겨 켜진 플러그인의 `Config`를 엔진과 프로젝트 뒤에 의존 순서로 더한다. 쿠킹도 도구 문맥으로 해석한다. 셸이 그 문맥의 사전으로 Sparks를 검사하기 때문이다.
 
 ## 6.2 데이터와 action 타입(MG6b)
 

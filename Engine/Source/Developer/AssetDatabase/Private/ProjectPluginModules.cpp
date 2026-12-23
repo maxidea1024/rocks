@@ -1,7 +1,8 @@
 #include <AssetDatabase/ProjectPluginModules.h>
 
-#include "ProjectPluginSet.h"
+#include "PluginContent.h"
 
+#include <AssetDatabase/ToolPlugins.h>
 #include <ModuleLoader/ModuleLoader.h>
 
 // 프로젝트가 켠 플러그인 모듈 수집 구현이다(해석은 ProjectPluginSet이, 링크 판정은 로더 표가 한다).
@@ -9,8 +10,9 @@ namespace rocks {
 
 namespace {
 
-using asset_database_detail::ProjectPluginSet;
-using asset_database_detail::ToolPluginContext;
+using asset_database_detail::CopyPluginError;
+
+constexpr PluginResolveContext ModulePluginContext = MakeToolPluginContext();
 
 // 에셋 타입을 정의할 수 있는, 엔진이 스스로 올리는 모듈인지다.
 bool StartsWithProject(const ModuleDescriptor& module) noexcept {
@@ -18,7 +20,7 @@ bool StartsWithProject(const ModuleDescriptor& module) noexcept {
                          module.type == DescriptorModuleType::ClientOnly ||
                          module.type == DescriptorModuleType::ServerOnly;
     return runtime && module.loadingPhase != DescriptorLoadingPhase::None &&
-           EnabledPluginSet::IncludesModule(module, ToolPluginContext);
+           EnabledPluginSet::IncludesModule(module, ModulePluginContext);
 }
 
 } // namespace
@@ -29,23 +31,13 @@ ProjectPluginModules::ProjectPluginModules(Allocator& allocator) noexcept
 }
 
 Result<void> ProjectPluginModules::CollectNames(const ProjectLayout& layout) noexcept {
-    ProjectPluginSet plugins(*allocator_);
-    EnabledPluginSet enabled;
-    Result<void> resolved = plugins.Load(layout);
-    if (resolved) {
-        resolved = plugins.Resolve(ToolPluginContext, enabled);
+    ProjectPluginSet plugins;
+    if (auto resolved = ResolveToolPlugins(layout, plugins); !resolved) {
+        return CopyPluginError(resolved.Error(), plugins, error_);
     }
 
-    if (!resolved) {
-        if (auto copied = error_.TryAssign(plugins.ErrorText()); !copied) {
-            return copied;
-        }
-
-        return resolved;
-    }
-
-    for (usize index = 0; index < enabled.Count(); ++index) {
-        const PluginDescriptor& plugin = enabled.At(index);
+    for (usize index = 0; index < plugins.Count(); ++index) {
+        const PluginDescriptor& plugin = plugins.At(index);
         for (usize module = 0; module < plugin.ModuleCount(); ++module) {
             const ModuleDescriptor& entry = plugin.Module(module);
             if (!StartsWithProject(entry)) {

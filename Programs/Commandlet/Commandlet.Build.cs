@@ -74,7 +74,8 @@ public sealed class CommandletHost : ModuleRules
         // WorldStreaming comes from the Sandbox game (Docs/Design/WorldStreaming section 4.1); it registers no shader types.
         // NetCommandlets (Developer): the net-report and net-query commands (Docs/Design/GameNetworking section 10.10).
         // IgnisCommandlets (Developer): the bake-lighting command (Docs/Design/Ignis section 14.16.5). It starts IgnisWorker beside the tool.
-        PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
+        // Projects: the enabled plugins whose Config folders asset-cook --sparks-program reads (Docs/Design/ModularGameplay section 6.1).
+        PublicDependencies = ["Core", "Launch", "Projects", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldStreaming", "Material", "MaterialCook",

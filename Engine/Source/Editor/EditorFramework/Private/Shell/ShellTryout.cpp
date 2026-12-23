@@ -25,8 +25,9 @@
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
-#include <SaveGame/SaveGameSubsystem.h>
 #include <PlatformWindow/Window.h>
+#include <Projects/ProjectPluginSet.h>
+#include <SaveGame/SaveGameSubsystem.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 
@@ -58,13 +59,13 @@ bool StreamsTryoutWorld(const config::ConfigContext* settings) noexcept {
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                          EditorNotifications& notifications, const config::ConfigContext* settings,
-                         const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                         ShellTryoutSettingsBoot settingsBoot, ShellTryoutScripts scripts,
-                         TextService* preview) noexcept
+                         const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                         const ShellAssetSource* assetSource, ShellTryoutSettingsBoot settingsBoot,
+                         ShellTryoutScripts scripts, TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
-      preview_(preview), settings_(settings), layout_(layout), assetSource_(assetSource),
-      tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts),
-      sparksReload_(allocator, &ShellTryout::NotifySparksReload, this) {
+      preview_(preview), settings_(settings), layout_(layout), plugins_(plugins),
+      assetSource_(assetSource), tryoutSettings_(allocator, settings, settingsBoot),
+      scripts_(scripts), sparksReload_(allocator, &ShellTryout::NotifySparksReload, this) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -507,16 +508,26 @@ void ShellTryout::StartSession() noexcept {
         layout_.HasMount(AssetMount::Game) ? layout_.Root() : StringView();
     // 실패는 BuildGameStartConfig가 단계 이름과 함께 Error로 남긴다(엔진 런타임 40장 ERD136 —
     // 호출자는 다시 기록하지 않는다, 35.15절 4). Tryout 설정 묶음 안에서 읽는다(39.3절 4 세부 5).
+    Array<StringView> pluginDirectories(allocator_);
+    if (auto listed = plugins_.AppendDirectories(pluginDirectories); !listed) {
+        Log::Error(LogEditorFramework,
+                   "The plugin folders for the Tryout game could not be listed ({Error})",
+                   ErrorCodeName(listed.Error()));
+        ReleaseSession();
+        NotifyStartFailed(listed.Error());
+        return;
+    }
+
     Result<void> built = Result<void>::Success();
-    tryoutSettings_.Run([this, &built, startSettings, projectDirectory]() noexcept {
-        built = BuildGameStartConfig({.settings = startSettings,
-                                      .netMode = NetMode::Standalone,
-                                      .engineDirectory = layout_.EngineDirectory(),
-                                      .projectDirectory = projectDirectory,
-                                      // 플러그인 폴더는 아직 없다(35.15절 1).
-                                      .pluginDirectories = {}},
-                                     *start_);
-    });
+    tryoutSettings_.Run(
+        [this, &built, &pluginDirectories, startSettings, projectDirectory]() noexcept {
+            built = BuildGameStartConfig({.settings = startSettings,
+                                          .netMode = NetMode::Standalone,
+                                          .engineDirectory = layout_.EngineDirectory(),
+                                          .projectDirectory = projectDirectory,
+                                          .pluginDirectories = pluginDirectories.View()},
+                                         *start_);
+        });
     if (!built) {
         ReleaseSession();
         NotifyStartFailed(built.Error());

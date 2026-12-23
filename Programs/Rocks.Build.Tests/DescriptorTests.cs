@@ -403,6 +403,8 @@ internal static class DescriptorTests
             NativePlatform.Windows, NativeConfiguration.Development, new TargetKind(TargetType.Game));
         Check(targetDisables.EnabledPlugins.Count == 0, "a target reference overrides the project reference");
 
+        CheckTargetOnlyPlugins(root);
+
         // 미리 빌드한 플러그인(게임 Editor 빌드의 SDK 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 4): 기본 활성으로 켜지고, 그 모듈은 규칙
         // 없이 대조를 지나며 빌드 대상(IncludedPluginModules)이 아니라 IncludedPrebuiltModules로 나온다. 끈 엔진 플러그인 모듈을 쓰면 "켜지지
         // 않음"이고, 그 모듈 이름의 프로젝트 규칙은 오류다.
@@ -699,6 +701,43 @@ internal static class DescriptorTests
         Check(PluginCatalog.ResolveEnabled(TargetPluginReferences.Combine([new PluginReference("Steam", true) { Targets = [TargetType.Editor] }], []),
             PluginReferrer.OfTarget("Tool"), all, applyDefaults: false, new PluginContext(TargetType.Program, NativePlatform.Windows,
                 NativeConfiguration.Debug)).Count == 0, "a target rule reference condition");
+    }
+
+    // 실행 중에 보이지 않는 타깃 규칙만의 선택(Docs/Design/ModularGameplay 6.1절): 게임 기능, Content, Config가 있는 플러그인은 켜기도 끄기도
+    // 오류이고, 코드만 있는 플러그인과 Program 타깃은 된다. 의존으로 딸려 켜진 것도 본다.
+    private static void CheckTargetOnlyPlugins(string root)
+    {
+        string game = Path.Combine(root, "TargetOnly");
+        string plugins = Path.Combine(game, "Plugins");
+        ProjectDescriptor project = DescriptorReader.ReadProject(Write(game, "Shop.rocksproject", """
+            { "fileVersion": 1, "engineVersion": "0.1", "targetPlatforms": ["Windows"],
+              "plugins": [ { "name": "Settings", "enabled": true } ] }
+            """));
+        void Plugin(string name, string extra) => Write(plugins, $"{name}/{name}.rocksplugin",
+            "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"" + name + "\"" + extra + " }");
+        Plugin("Settings", "");
+        Directory.CreateDirectory(Path.Combine(plugins, "Settings", "Config"));
+        Plugin("Art", "");
+        Directory.CreateDirectory(Path.Combine(plugins, "Art", "Content"));
+        Plugin("Fishing", ", \"gameFeature\": { \"initialState\": \"Registered\" }");
+        Plugin("Code", "");
+        Plugin("Bundle", ", \"plugins\": [ { \"name\": \"Art\", \"enabled\": true } ]");
+        IReadOnlyList<PluginDescriptor> available = PluginCatalog.Discover([plugins]);
+        DescriptorModuleSet Resolve(TargetType type, params PluginReference[] references) => DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForProject(project, "Shop", references), available, NativePlatform.Windows, NativeConfiguration.Development,
+            new TargetKind(type));
+
+        ExpectFailure(() => Resolve(TargetType.Game, new PluginReference("Fishing", true)), "a game feature enabled only by the target",
+            "the target rules enable plugin 'Fishing', which is a game feature; enable it in \"plugins\" of Shop.rocksproject");
+        ExpectFailure(() => Resolve(TargetType.Server, new PluginReference("Art", true)), "a content plugin enabled only by the target",
+            "the target rules enable plugin 'Art', which has a Content folder");
+        ExpectFailure(() => Resolve(TargetType.Game, new PluginReference("Settings", false)), "a config plugin disabled only by the target",
+            "the target rules disable plugin 'Settings', which has a Config folder; disable it");
+        ExpectFailure(() => Resolve(TargetType.Game, new PluginReference("Bundle", true)), "a content plugin enabled through a target reference",
+            "enable plugin 'Art'");
+        Check(Resolve(TargetType.Game, new PluginReference("Code", true)).EnabledPlugins.Count == 2, "a code plugin enabled only by the target");
+        Check(Resolve(TargetType.Game, new PluginReference("Settings", true)).EnabledPlugins.Count == 1, "a target reference that changes nothing");
+        Check(Resolve(TargetType.Program, new PluginReference("Art", true)).EnabledPlugins.Count == 2, "a Program target may choose any plugin");
     }
 
     // C++ Projects 시험과 함께 읽는 플러그인 해석 fixture다(Docs/Design/RocksStrata 30.4절 5): 엔진 플러그인 묶음과 경우별 프로젝트를

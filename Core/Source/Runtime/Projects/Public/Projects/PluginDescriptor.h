@@ -50,6 +50,9 @@ public:
     // 읽은 경로(TryRead에 준 그대로)다.
     StringView FilePath() const noexcept;
 
+    // 플러그인 폴더다(FilePath가 있는 폴더 — 끝 '/' 없음). FilePath를 가리킨다.
+    StringView Directory() const noexcept;
+
     int64 Version() const noexcept {
         return version_;
     }
