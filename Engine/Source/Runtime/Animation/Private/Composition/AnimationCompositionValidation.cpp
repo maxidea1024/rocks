@@ -108,9 +108,11 @@ Result<void> CheckSegments(const AnimationCompositionSlotTrack& track, uint32 tr
 
         ClipFacts& clip = clips[segment.clip];
         clip.used = true;
-        // 비교 방향 덕분에 NaN도 걸린다.
-        const bool ordered =
-            segment.clipStartTime >= 0.0f && segment.clipStartTime < segment.clipEndTime;
+        // 비교 방향 덕분에 NaN도 걸린다. 시작에는 허용 오차를 주지 않는다. 클립 끝에서 시작하면
+        // 평가가 끝을 자른 뒤 남는 구간이 없다.
+        const bool ordered = segment.clipStartTime >= 0.0f &&
+                             segment.clipStartTime < segment.clipEndTime &&
+                             static_cast<double>(segment.clipStartTime) < clip.length;
         if (!ordered || !(static_cast<double>(segment.clipEndTime) <=
                           clip.length + AnimationCompositionTimeTolerance)) {
             return Invalid(failure, Issue::SegmentRange, trackIndex, index);
@@ -294,7 +296,9 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
         }
     }
 
-    if (!(length > 0.0 && length <= static_cast<double>(NumericLimits<float>::Max()))) {
+    // 재생은 길이를 float로 쓴다. 아주 짧으면 float에서 0이 된다.
+    if (!(length <= static_cast<double>(NumericLimits<float>::Max()) &&
+          static_cast<float>(length) > 0.0f)) {
         return Invalid(failure, Issue::Length);
     }
 

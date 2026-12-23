@@ -426,8 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 SoundGraph 참조 배열이 낡은 오류다(Docs/Design/AudioSystem 3.60a.3절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::SoundGraphReferencesOutOfSync);
+    // 마지막 값은 애니메이션 컴포지션의 규칙 위반이다(Docs/Design/AnimationComposition 4.3절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::InvalidAnimationComposition);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));

@@ -1147,8 +1147,6 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "UnknownBoneTrack";
     case AssetDiagnosticCode::EventPropertiesDropped:
         return "EventPropertiesDropped";
-    case AssetDiagnosticCode::InvalidAnimationComposition:
-        return "InvalidAnimationComposition";
     case AssetDiagnosticCode::CorruptBundle:
         return "CorruptBundle";
     case AssetDiagnosticCode::UnsupportedBundleVersion:
@@ -1265,6 +1263,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "RecordedSourceUsed";
     case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
         return "SoundGraphReferencesOutOfSync";
+    case AssetDiagnosticCode::InvalidAnimationComposition:
+        return "InvalidAnimationComposition";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

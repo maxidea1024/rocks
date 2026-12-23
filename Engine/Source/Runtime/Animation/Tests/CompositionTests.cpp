@@ -101,6 +101,19 @@ constexpr BrokenRule BrokenRules[] = {
      },
      Issue::SegmentRange, 0, 1},
     {[](CompositionScene& s) noexcept {
+         // 끝은 허용 오차 안이지만 시작이 클립 끝(0.5초)을 넘어 남는 구간이 없다.
+         s.Value()->slotTracks[0].segments[1].clipStartTime = 0.50002f;
+         s.Value()->slotTracks[0].segments[1].clipEndTime = 0.50008f;
+         return true;
+     },
+     Issue::SegmentRange, 0, 1},
+    {[](CompositionScene& s) noexcept {
+         s.Clip(s.recover)->source.frameCount = 0; // 길이가 0인 클립이다
+         s.Value()->slotTracks[0].segments[1].clipEndTime = 0.00005f;
+         return true;
+     },
+     Issue::SegmentRange, 0, 1},
+    {[](CompositionScene& s) noexcept {
          s.Value()->slotTracks[0].segments[0].clipEndTime = ClipNaN();
          return true;
      },
@@ -148,6 +161,20 @@ constexpr BrokenRule BrokenRules[] = {
          // double로는 유한하지만 float를 넘는 길이다.
          s.Value()->slotTracks[0].segments[0].playRate = 2.0e-38f;
          s.Value()->slotTracks[0].segments[0].loopCount = 1000;
+         return true;
+     },
+     Issue::Length},
+    {[](CompositionScene& s) noexcept {
+         // double로는 0보다 크지만 float에서 0이 되는 길이다.
+         constexpr float Fast = 1.0e30f;
+         s.Clip(s.swing)->rateScale = Fast;
+         s.Clip(s.recover)->rateScale = Fast;
+         for (AnimationCompositionSlotTrack& track : s.Value()->slotTracks) {
+             for (AnimationCompositionSegment& segment : track.segments) {
+                 segment.playRate = Fast;
+             }
+         }
+
          return true;
      },
      Issue::Length},
@@ -206,6 +233,11 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::Event, 0, AnimationCompositionNoIndex, ClipIssue::EventChance},
+    {[](CompositionScene& s) noexcept {
+         s.Value()->events[0].filterLod = -1;
+         return true;
+     },
+     Issue::Event, 0, AnimationCompositionNoIndex, ClipIssue::EventFilter},
     {[](CompositionScene& s) noexcept {
          s.Value()->events[0].track = -1;
          return true;
@@ -289,6 +321,31 @@ TEST(AnimationComposition_Defaults) {
     CHECK(InitializeAnimationComposition(*value, env.names).Error() == ErrorCode::AlreadyExists);
 }
 
+// 기본값 채우기의 할당 실패: 모든 할당 위치에서 트랙과 섹션이 빈 채로 남고, 다시 부르면 채운다.
+TEST(AnimationComposition_InitializeAllocationFailures) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        NamePool names(failing);
+        AnimationComposition composition(failing);
+        failing.FailOnAttempt(attempt);
+        auto initialized = InitializeAnimationComposition(composition, names);
+        failing.DisableFailure();
+        if (initialized) {
+            break;
+        }
+
+        CHECK(initialized.Error() == ErrorCode::OutOfMemory);
+        CHECK(composition.slotTracks.IsEmpty() && composition.sections.IsEmpty());
+        CHECK(InitializeAnimationComposition(composition, names));
+        ++failures;
+    }
+
+    // 이름, 트랙, 섹션이다.
+    CHECK(failures >= 3);
+}
+
 // 클립 목록: 같은 클립은 앞 번호를 돌려주고 늘지 않는다. null과 클립이 아닌 객체는 거부한다.
 TEST(AnimationComposition_AddClip) {
     asset_test::AssetEnv env;
@@ -305,6 +362,39 @@ TEST(AnimationComposition_AddClip) {
     CHECK(AddAnimationCompositionClip(*env.source, access, target, scene.skeleton.object).Error() ==
           ErrorCode::TypeMismatch);
     CHECK(scene.Value()->clips.Size() == 2);
+}
+
+// 클립 목록의 할당 실패: 목록은 그대로이고, 다시 부르면 더한다.
+TEST(AnimationComposition_AddClipAllocationFailures) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    test::NFailAllocator failing(env.allocator);
+    auto registry = MakeRegistry(env, failing, &env.names);
+    REQUIRE(registry);
+    ObjectRegistry& objects = *registry.Value();
+    CompositionScene scene(env, objects);
+    REQUIRE(scene.ready);
+    SceneAsset fresh;
+    REQUIRE(scene.Create<AnimationComposition>(0x81f1, fresh));
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto added = AddAnimationCompositionClip(objects, objects.OwnerAccess(), fresh.object,
+                                                 scene.swing.object);
+        failing.DisableFailure();
+        const AnimationComposition* value =
+            asset_test::Pointer<AnimationComposition>(objects, fresh.object);
+        REQUIRE(value != nullptr);
+        if (added) {
+            CHECK(added.Value() == 0 && value->clips.Size() == 1);
+            break;
+        }
+
+        CHECK(added.Error() == ErrorCode::OutOfMemory && value->clips.IsEmpty());
+        ++failures;
+    }
+
+    CHECK(failures >= 1);
 }
 
 // 슬롯 그룹: 적힌 슬롯은 그 그룹, DefaultSlot은 스켈레톤에 적혀 있지 않아도 DefaultGroup이다.
@@ -363,6 +453,10 @@ TEST(AnimationComposition_ValidateAccepts) {
     value.blendIn.time = 0.0f;
     value.rateScale = -1.0f;
     CHECK(scene.Validate());
+    // 가산 종류가 모두 같은 클립은 한 트랙에 함께 놓을 수 있다.
+    scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;
+    scene.Clip(scene.recover)->additive.type = AdditiveType::LocalSpace;
+    CHECK(scene.Validate());
     // 스켈레톤이 슬롯을 하나도 적지 않아도 DefaultSlot은 쓸 수 있다.
     scene.SkeletonValue()->slotGroups.Clear();
     REQUIRE(value.slotTracks.TryRemoveAt(1));
@@ -390,18 +484,52 @@ TEST(AnimationComposition_ValidateRejects) {
     }
 }
 
+// 검증: 비어 있지 않지만 풀리지 않는 참조는 MissingDependency이고 원래 오류를 남긴다. 이름 pool이
+// 없는 Registry는 규칙 위반이 아니라 InvalidArgument다.
+TEST(AnimationComposition_ValidateUnresolved) {
+    struct Case {
+        SceneAsset CompositionScene::* discarded;
+        Issue issue;
+        uint32 index;
+    };
+
+    constexpr Case Cases[] = {
+        {&CompositionScene::skeleton, Issue::MissingSkeleton, AnimationCompositionNoIndex},
+        {&CompositionScene::recover, Issue::MissingClip, 1},
+    };
+
+    for (const Case& item : Cases) {
+        asset_test::AssetEnv env;
+        REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+        CompositionScene scene(env, *env.source);
+        REQUIRE(scene.ready);
+        REQUIRE(env.source->Discard(env.source->OwnerAccess(), (scene.*item.discarded).package));
+        AnimationCompositionDiagnostic failure;
+        CHECK(scene.Validate(&failure).Error() == ErrorCode::Destroyed);
+        CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
+              failure.error == ErrorCode::Destroyed);
+        CHECK(failure.issue == item.issue && failure.index == item.index);
+    }
+
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    CompositionScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    auto nameless = MakeRegistry(env, env.allocator, nullptr);
+    REQUIRE(nameless);
+    ObjectRegistry& objects = *nameless.Value();
+    AnimationCompositionDiagnostic failure;
+    CHECK(ValidateAnimationComposition(objects, objects.OwnerAccess(), *scene.Value(), &failure)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::None && failure.issue == Issue::None);
+}
+
 // 검증의 할당 실패: 모든 할당 위치에서 그 오류이고 진단 코드와 규칙은 None이다.
 TEST(AnimationComposition_ValidateAllocationFailures) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
     test::NFailAllocator failing(env.allocator);
-    RegistryOptions options;
-    options.names = &env.names;
-    options.policy.packageNativeType = NativeTypeKey<Package>();
-    options.policy.rejectWorldOnly = true;
-    constexpr uint64 ContextHigh = 0x414e494d434f4d50ull;
-    auto registry = UniquePtr<ObjectRegistry>::TryMake(env.allocator, failing, env.types,
-                                                       ContextId{ContextHigh, 1}, options);
+    auto registry = MakeRegistry(env, failing, &env.names);
     REQUIRE(registry);
     CompositionScene scene(env, *registry.Value());
     REQUIRE(scene.ready);

@@ -22,6 +22,18 @@ inline constexpr uint64 CompositionPackageId = 0x8104;
 // UpperBody 트랙이 0.5초 ÷ 0.5 = 1초.
 inline constexpr float CompositionLength = 1.5f;
 
+// allocator를 쓰는 에셋 Registry를 만든다. names가 null이면 이름 pool이 없는 Registry다.
+inline Result<UniquePtr<ObjectRegistry>>
+MakeRegistry(asset_test::AssetEnv& env, Allocator& allocator, NamePool* names) noexcept {
+    constexpr uint64 ContextHigh = 0x414e494d434f4d50ull;
+    RegistryOptions options;
+    options.names = names;
+    options.policy.packageNativeType = NativeTypeKey<Package>();
+    options.policy.rejectWorldOnly = true;
+    return UniquePtr<ObjectRegistry>::TryMake(env.allocator, allocator, env.types,
+                                              ContextId{ContextHigh, 1}, options);
+}
+
 // 에셋 하나와 그 패키지다.
 struct SceneAsset {
     ObjectHandle package{};
