@@ -47,7 +47,7 @@ constexpr TextLiteral GeometrySucceededText =
     Loc("MeshEditor.ContentImport.GeometrySucceeded", "Geometry imported successfully!");
 constexpr TextLiteral SkinSucceededText =
     Loc("MeshEditor.ContentImport.SkinSucceeded", "Skinning weights imported successfully!");
-constexpr TextLiteral FailedTitleText =
+constexpr TextLiteral ContentFailedTitleText =
     Loc("MeshEditor.ContentImport.FailedTitle", "Reimport Content");
 constexpr TextLiteral GeometryFailedText =
     Loc("MeshEditor.ContentImport.GeometryFailed", "Failed to import the geometry: {Reason}.");
@@ -57,7 +57,7 @@ constexpr TextLiteral NoSkinToKeepText =
     Loc("MeshEditor.ContentImport.NoSkinToKeep", "LOD0 of the mesh has no skin weights to keep");
 constexpr TextLiteral NoGeometryToKeepText =
     Loc("MeshEditor.ContentImport.NoGeometryToKeep", "LOD0 of the mesh has no geometry to keep");
-constexpr TextLiteral NoBonesText =
+constexpr TextLiteral FileNoBonesText =
     Loc("MeshEditor.ContentImport.NoBones", "the file has no bones");
 constexpr TextLiteral NoWeightsText =
     Loc("MeshEditor.ContentImport.NoWeights", "the file has no skin weights");
@@ -68,7 +68,7 @@ constexpr TextLiteral InvalidBonesText = Loc("MeshEditor.ContentImport.InvalidBo
 constexpr TextLiteral LodBoneText =
     Loc("MeshEditor.ContentImport.LodBone",
         "the file has no bone ''{Bone}'', which LOD{Lod} of the mesh uses");
-constexpr TextLiteral SocketBoneText =
+constexpr TextLiteral SkinSocketBoneText =
     Loc("MeshEditor.ContentImport.SocketBone",
         "the file has no bone ''{Bone}'', which the socket ''{Owner}'' uses");
 constexpr TextLiteral ClothBoneText =
@@ -725,7 +725,7 @@ Text SkeletalContentImport::SkinReason(const SkeletalSkinDiagnostic& problem) co
     case SkeletalSkinIssue::LodBone:
         return LodBoneText.Format({{"Bone", bone}, {"Lod", problem.lod}});
     case SkeletalSkinIssue::SocketBone:
-        return SocketBoneText.Format({{"Bone", bone}, {"Owner", owner}});
+        return SkinSocketBoneText.Format({{"Bone", bone}, {"Owner", owner}});
     case SkeletalSkinIssue::ClothBone:
         return ClothBoneText.Format({{"Bone", bone}, {"Owner", owner}});
     case SkeletalSkinIssue::SkeletonMismatch:
@@ -734,7 +734,7 @@ Text SkeletalContentImport::SkinReason(const SkeletalSkinDiagnostic& problem) co
         return VirtualBoneNameText.Format({{"Bone", bone}});
     }
 
-    return Text(NoBonesText);
+    return Text(FileNoBonesText);
 }
 
 void SkeletalContentImport::Finish(bool imported) noexcept {
@@ -745,7 +745,7 @@ void SkeletalContentImport::Finish(bool imported) noexcept {
 void SkeletalContentImport::ShowFailure(SkeletalMeshContent content, const Text& reason) noexcept {
     if (window_ != nullptr) {
         window_->ShowError(
-            Text(FailedTitleText),
+            Text(ContentFailedTitleText),
             (content == SkeletalMeshContent::Geometry ? GeometryFailedText : SkinFailedText)
                 .Format({{"Reason", reason}}));
     }
