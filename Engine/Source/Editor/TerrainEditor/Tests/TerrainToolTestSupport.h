@@ -37,9 +37,10 @@ struct ToolScene {
     explicit ToolScene(AssetEnv& env) noexcept : setup(env) {
     }
 
-    // 레벨을 연다. withTerrain이면 지형을 기록 없이 만든다.
-    bool Start(AssetEnv& env, bool withTerrain = true) noexcept {
-        if (!setup.Start(env, false) || !setup.Register() || !setup.OpenLevel()) {
+    // 레벨을 연다. withTerrain이면 지형을 기록 없이 만든다. settings는 World의 설정 문맥이다.
+    bool Start(AssetEnv& env, bool withTerrain = true,
+               config::ConfigContext* settings = nullptr) noexcept {
+        if (!setup.Start(env, false, settings) || !setup.Register() || !setup.OpenLevel()) {
             return false;
         }
 

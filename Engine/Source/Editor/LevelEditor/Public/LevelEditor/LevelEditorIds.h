@@ -44,4 +44,8 @@ inline constexpr Guid LevelEditorEditAssetCommand{LevelEditorCommandDomain, 8};
 // 그 에셋을 묻지 않고 모두 연다(UE FLevelEditorCommands::EditAssetNoConfirmMultiple).
 inline constexpr Guid LevelEditorEditAssetsCommand{LevelEditorCommandDomain, 9};
 
+// 레벨 viewport의 View Modes 메뉴 끝에 채우는 메뉴다. 다른 모듈이 자기 보기 항목을 더한다(예: 지형
+// 편집기의 Visualizers — Docs/Design/Terrain 7.9.7절).
+inline constexpr StringView LevelViewportViewModesMenuName = "LevelEditor.Viewport.ViewModes";
+
 } // namespace rocks::editor

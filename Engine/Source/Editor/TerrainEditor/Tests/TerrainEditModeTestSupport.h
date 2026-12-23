@@ -87,9 +87,10 @@ struct ModeScene {
         app.SetRoot({});
     }
 
-    bool Start(AssetEnv& env, bool withTerrain = true) noexcept {
-        return tools.Start(env, withTerrain) && MakeView(env.allocator) && MakeCommands() &&
-               modes.AddListener(updates).IsOk() && RegisterMode() &&
+    bool Start(AssetEnv& env, bool withTerrain = true,
+               config::ConfigContext* settings = nullptr) noexcept {
+        return tools.Start(env, withTerrain, settings) && MakeView(env.allocator) &&
+               MakeCommands() && modes.AddListener(updates).IsOk() && RegisterMode() &&
                modes.Activate(TerrainEditMode::Id).IsOk() && Mode() != nullptr;
     }
 

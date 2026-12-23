@@ -236,14 +236,21 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
         (void)self.onInvisibleHoles_.ExecuteIfBound();
     }
 
-    // 콘솔 변수는 렌더 연결이 있는 World에서만 읽는다(TerrainWorldSubsystem::IsTickable과 같은
-    // 까닭 — 그리지 않는 World에는 설정 문맥이 없을 수 있다).
-    const RenderTerrainScene* scene = world.GetRenderTerrainScene();
-    if (scene != nullptr && scene->ConnectionSerial() != 0) {
+    const TerrainViewMode before = entry.display->ViewMode();
+    if (FollowsViewMode(world)) {
         entry.display->SetViewMode(terrain::ConsoleViewMode());
     }
 
+    const bool isViewChanged = entry.display->ViewMode() != before;
     entry.display->Update();
+    if (isViewChanged) {
+        (void)self.onViewModeChanged_.ExecuteIfBound();
+    }
+}
+
+bool TerrainEditorWorldService::FollowsViewMode(const World& world) noexcept {
+    const RenderTerrainScene* scene = world.GetRenderTerrainScene();
+    return scene != nullptr && scene->ConnectionSerial() != 0;
 }
 
 } // namespace rocks

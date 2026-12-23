@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::ui {
 
@@ -17,6 +18,7 @@ class ToolBarBuilder;
 namespace rocks::editor {
 
 class EditorViewportView;
+class MenuRegistry;
 
 // 숫자 칸 범위다(UE CreateCameraSpeedMenu — 끌기 [MinUISpeed, MaxUISpeed], 지수 3).
 inline constexpr double EditorViewportCameraSpeedSliderMin = 0.33;
@@ -32,6 +34,10 @@ struct EditorViewportToolbarTarget {
     SharedPtr<ui::TextShaper> shaper{};
     // Show 메뉴에서 Grid 뒤에 더 보일 토글 명령이다(예: 미리보기의 바닥·배경). 정적 배열이다.
     Span<const Guid> showCommands{};
+    // View Modes 메뉴의 자기 항목 뒤에 채울 등록된 메뉴다. 기능 모듈이 여기에 항목을 더한다(예:
+    // 레벨 viewport의 LevelEditor.Viewport.ViewModes). null이거나 이름이 비면 없다.
+    MenuRegistry* menus = nullptr;
+    StringView viewModesMenu{};
 };
 
 // viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·48.4절 4 — UE

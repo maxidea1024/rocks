@@ -27,12 +27,17 @@
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportGrid.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
+#include <EditorViewport/Modes/EditorMode.h>
+#include <EditorViewport/Modes/EditorModeCall.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -92,8 +97,22 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
         // 요소는 트리가 더 쥘 수 있다 — 이 패널을 가리키는 처리기·입력 hook을 먼저 푼다.
         viewport_->SetOnRealtimeChanged({});
         viewport_->SetOnViewChanged({});
+        if (interaction_) {
+            interaction_->SetOnModeInput({});
+        }
+
+        // 활성 모드가 이 viewport에서 받은 누름·키·hover를 끝낸다.
         viewport_->SetInteraction(nullptr);
+        if (interaction_) {
+            interaction_->OnHover({});
+        }
     }
+
+    if (watchingModes_) {
+        args_.modes->RemoveListener(*this);
+    }
+
+    modeTimer_.Reset();
 
     interaction_.Reset();
     gizmo_.Reset();
@@ -152,7 +171,9 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     gizmo_ = Move(gizmo.Value());
     gizmo_->SetGuideView(guide_.Get());
-    auto interaction = UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *gizmo_);
+    gizmo_->SetModes(args_.modes);
+    auto interaction =
+        UniquePtr<LevelViewportInteraction>::TryMake(allocator_, *viewport_, *gizmo_, args_.modes);
     if (!interaction) {
         return Result<void>::Failure(interaction.Error());
     }
@@ -165,6 +186,21 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         [picker](const EditorViewportMarquee& marquee) noexcept {
             picker->RequestMarqueePick(marquee);
         }));
+    if (args_.modes != nullptr) {
+        interaction_->SetYieldQuery(LevelViewportInteraction::YieldQuery::CreateLambda(
+            [picker](const ui::KeyChord& chord) noexcept {
+                return picker->YieldsToTryout(chord);
+            }));
+        interaction_->SetOnModeInput(LevelViewportInteraction::ModeInputHandler::CreateLambda(
+            [picker](bool redraw) noexcept {
+                if (redraw) {
+                    picker->viewport_->RequestRedraw();
+                }
+
+                picker->UpdateModeTimer();
+            }));
+    }
+
     viewport_->SetInteraction(interaction_.Get());
     // 외곽선 표시가 바뀌면 다음 장면 프레임이 실어야 한다(Realtime이 꺼져도 — 42.9절 5).
     outline_.SetOnChanged(Delegate<void()>::CreateLambda(
@@ -207,7 +243,11 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     Result<void> built = BuildCommands();
-    toolbarTarget_ = {.view = viewport_.Get(), .commands = commands_.Get(), .shaper = shaper_};
+    toolbarTarget_ = {.view = viewport_.Get(),
+                      .commands = commands_.Get(),
+                      .shaper = shaper_,
+                      .menus = args_.menus,
+                      .viewModesMenu = LevelViewportViewModesMenuName};
     if (built) {
         built = BuildGenericCommands();
     }
@@ -231,6 +271,11 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     if (built) {
         built = session_.AddListener(*this);
         listening_ = built.IsOk();
+    }
+
+    if (built && args_.modes != nullptr) {
+        built = args_.modes->AddListener(*this);
+        watchingModes_ = built.IsOk();
     }
 
     if (built && args_.tracker != nullptr) {
@@ -358,6 +403,8 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
         }
     }
 
+    // 창에 붙기 전에는 타이머를 걸 수 없다. 창을 옮기면 새 창의 것으로 건다.
+    UpdateModeTimer();
     // 장면 연결은 서비스가 정한다(ST9b4) — 배치마다 안내 글을 맞춘다.
     UpdateHint();
     const float width = geometry.size.x;
@@ -454,8 +501,96 @@ Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
         }
     }
 
-    // 변환 gizmo는 격자 위다(42.8절 3 — Foreground).
+    DrawMode(out);
+    // 변환 gizmo는 격자와 모드의 표시 위다(42.8절 3 — Foreground).
     return gizmo_->Append(out);
+}
+
+void LevelViewportPanel::DrawMode(SceneViewElements& out) noexcept {
+    EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
+    if (mode == nullptr) {
+        return;
+    }
+
+    const auto drawn = mode->AppendElements(*viewport_, out);
+    if (!drawn && !modeDrawFailed_) {
+        Log::Error(LogLevelEditor, "Editor mode {Mode} could not draw in the viewport ({Error})",
+                   args_.modes->ActiveId(), ErrorCodeName(drawn.Error()));
+    }
+
+    modeDrawFailed_ = !drawn;
+}
+
+bool LevelViewportPanel::IsDraggingGizmo() const noexcept {
+    return gizmo_ && gizmo_->IsDragging();
+}
+
+void LevelViewportPanel::OnActiveModeLeaving(EditorModeManager&, EditorMode& mode) noexcept {
+    modeTimer_.Reset();
+    interaction_->EndMode(mode);
+}
+
+void LevelViewportPanel::OnActiveModeChanged(EditorModeManager&, StringView) noexcept {
+    modeDrawFailed_ = false;
+    // 새 모드의 브러시와 gizmo는 마우스를 움직이기 전에도 지금 자리에 보인다.
+    interaction_->RefreshHover();
+    viewport_->RequestRedraw();
+    UpdateModeTimer();
+}
+
+void LevelViewportPanel::OnUpdateRequested(EditorModeManager&) noexcept {
+    viewport_->RequestRedraw();
+    UpdateModeTimer();
+}
+
+void LevelViewportPanel::OnCurrentViewportChanged() noexcept {
+    UpdateModeTimer();
+}
+
+void LevelViewportPanel::UpdateModeTimer() noexcept {
+    const EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
+    const bool isCurrent = args_.tracker == nullptr || args_.tracker->Current() == this;
+    ui::Application* app = ui::Application::Find(*this);
+    if (mode == nullptr || !isCurrent || app == nullptr || !mode->NeedsTick()) {
+        modeTimer_.Reset();
+        return;
+    }
+
+    if (modeTimer_ && modeTimerApp_ == app) {
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(viewport_,
+                                      Delegate<void(double)>::CreateLambda(
+                                          [this](double seconds) noexcept { TickMode(seconds); }));
+    if (!timer) {
+        // 입력과 배치마다 다시 하므로 한 번만 남긴다.
+        if (!modeTimerFailed_) {
+            Log::Error(LogLevelEditor,
+                       "The editor mode frame timer could not start ({Error}); the mode does not "
+                       "update every frame",
+                       ErrorCodeName(timer.Error()));
+        }
+
+        modeTimerFailed_ = true;
+        return;
+    }
+
+    modeTimerFailed_ = false;
+    modeTimer_ = Move(timer.Value());
+    modeTimerApp_ = app;
+}
+
+void LevelViewportPanel::TickMode(double seconds) noexcept {
+    {
+        EditorModeCall call(*args_.modes);
+        if (EditorMode* mode = call.Mode(); mode != nullptr && mode->NeedsTick()) {
+            mode->Tick(*viewport_, seconds);
+        }
+    }
+
+    // 콜백 안에서 자기 타이머를 놓아도 된다.
+    UpdateModeTimer();
 }
 
 Result<void>
@@ -551,11 +686,18 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
     }
 
     LevelViewportPanel* self = this;
-    auto mapped = list.Value()->Map(
-        GenericDeleteCommand,
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
-         .canExecute = Delegate<bool()>::CreateLambda(
-             [self]() noexcept { return self->CanDeleteSelection(); })});
+    edits_.Initialize(
+        {.modes = args_.modes,
+         .tryout = args_.tryout,
+         .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return self->IsDraggingGizmo() ||
+                    (self->args_.tracker != nullptr && self->args_.tracker->IsDraggingGizmo());
+         }),
+         .canDelete = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanDeleteSelection(); }),
+         .deleteSelection =
+             Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); })});
+    auto mapped = edits_.Map(*list.Value(), *generic);
     if (mapped) {
         genericCommands_ = Move(list.Value());
     }

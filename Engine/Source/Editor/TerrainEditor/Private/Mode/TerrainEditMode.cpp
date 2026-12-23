@@ -160,6 +160,10 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     isSelectionStale_ = true;
     RefreshTarget();
     ChangeTool(kind_);
+    if (TerrainEditorWorldService::FollowsViewMode(world)) {
+        view_.Enter();
+    }
+
     return Result<void>::Success();
 }
 
@@ -192,6 +196,10 @@ void TerrainEditMode::Exit() noexcept {
     if (const Optional<TerrainToolPreferences::Values> values = ReadValues(); values) {
         // 실패는 Save가 로그로 남긴다. 모드는 그대로 끝난다.
         (void)preferences_->Save(*values);
+    }
+
+    if (TerrainEditorWorldService::FollowsViewMode(target_->GetWorld())) {
+        view_.Exit();
     }
 
     // UE FEdModeLandscape::Exit와 같다. 지형의 이동 gizmo가 갑자기 나타나지 않는다.

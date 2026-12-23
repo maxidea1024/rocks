@@ -349,15 +349,24 @@ TEST(TerrainEditor_ViewModeCVar) {
     REQUIRE(setup.SpawnTerrain(false));
     World& world = setup.GetWorld();
     CHECK(setup.service.FindDisplay(world) != nullptr);
+    int32 viewNotices = 0;
+    setup.service.SetOnViewModeChanged(
+        Delegate<void()>::CreateLambda([&viewNotices]() noexcept { ++viewNotices; }));
 
-    // 렌더 연결이 없으면 아무것도 만들지 않는다.
+    // 렌더 연결이 없으면 아무것도 만들지 않고 보기도 따르지 않는다.
     setup.services.Tick();
     CHECK(materials.createdCount == 0);
+    CHECK(viewNotices == 0);
+    CHECK(!TerrainEditorWorldService::FollowsViewMode(world));
     REQUIRE(world.SetRenderTerrainScene(&scene));
     REQUIRE(world.SetRenderMaterialScene(&materials));
     scene.Connect();
+    CHECK(TerrainEditorWorldService::FollowsViewMode(world));
     setup.services.Tick();
     CHECK(setup.service.FindDisplay(world)->ViewMode() == TerrainViewMode::Lod);
+    CHECK(viewNotices == 1);
+    setup.services.Tick();
+    CHECK(viewNotices == 1);
     CHECK(materials.LiveCount() == TerrainDisplayMaterials::LodColorCount);
 
     // layer info의 표시 색은 열린 에셋에서 읽는다.

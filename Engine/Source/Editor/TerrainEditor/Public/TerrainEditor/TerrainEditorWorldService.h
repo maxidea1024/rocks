@@ -88,6 +88,17 @@ public:
     // terrain.debug_view_mode를 따르므로 여기서 바꾸지 않는다. 포인터 수명은 Find와 같다.
     TerrainWorldDisplay* FindDisplay(const World& world) noexcept;
 
+    // world의 표시가 보기 모드 콘솔 변수를 따르는지다. 렌더 연결이 있는 World만 따른다
+    // (TerrainWorldSubsystem::IsTickable과 같은 까닭 — 그리지 않는 World에는 설정 문맥이 없을 수
+    // 있다).
+    static bool FollowsViewMode(const World& world) noexcept;
+
+    // 보기 모드가 바뀌어 화면을 다시 그려야 할 때 부를 콜백이다. 콘솔, 메뉴, 편집 모드 어디에서
+    // 바꿔도 부른다. 규칙은 SetOnInvisibleHoles와 같다.
+    void SetOnViewModeChanged(Delegate<void()>&& callback) noexcept {
+        onViewModeChanged_ = Move(callback);
+    }
+
     // 칠한 구멍이 보이지 않는 component가 새로 생겼을 때 부를 콜백이다(사용자에게 알린다). 다시
     // 주면 바꾸고, 빈 것을 주면 부르지 않는다. 콜백 안에서 이 객체를 바꾸지 않는다.
     //
@@ -152,6 +163,7 @@ private:
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     Delegate<void()> onInvisibleHoles_;
+    Delegate<void()> onViewModeChanged_;
 };
 
 } // namespace rocks

@@ -153,6 +153,10 @@ public:
         return NeedsFrames();
     }
 
+    MulticastDelegate<void()>* OnChanged() const noexcept override {
+        return &changed_;
+    }
+
     // 지금 세션이다(없으면 null — self-test).
     TryoutSession* Session() const noexcept {
         return session_.Get();
@@ -247,6 +251,10 @@ private:
     bool ticking_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
+    // 마지막으로 알린 IsTryoutInProgress 값이다.
+    bool reportedInProgress_ = false;
+    // 듣는 쪽은 상태를 const로 받는다(ShellTryoutState).
+    mutable MulticastDelegate<void()> changed_;
 };
 
 } // namespace rocks::editor

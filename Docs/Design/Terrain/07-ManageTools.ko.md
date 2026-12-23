@@ -220,7 +220,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 **패널의 수명.** 모드는 만든 패널을 쥐지 않는다. 패널이 모드 관리자를 듣다가 모드가 끝나기 직전(`OnActiveModeLeaving`)에 Inspector의 대상을 떼고 모드를 놓는다. 그 뒤에 모드가 문서를 부순다. 화면이 패널을 더 오래 쥐고 있어도 빈 채로 남을 뿐이다. 모드의 상태가 바뀌면 패널은 다음 프레임에 한 번 고친다. 도구 문서의 revision이 오르면 viewport를 다시 그린다. 패널에서 값을 끄는 동안 미리보기가 따라온다.
 
-**Select와 Delete의 묶음**: Brush Size, 고른 component 수, Clear Component Selection(고른 것이 있을 때만 켜진다). UE는 고른 component의 필드(`forcedLod`, 머티리얼 등)를 Details 탭에 보인다. Rocks도 레벨 문서의 객체로 Details에 넘긴다. 넘기는 길은 LevelEditor에 있으므로 TNR11b가 연결한다.
+**Select와 Delete의 묶음**: Brush Size, 고른 component 수, Clear Component Selection(고른 것이 있을 때만 켜진다). UE는 고른 component의 필드(`forcedLod`, 머티리얼 등)를 Details 탭에 보인다. Rocks도 레벨 문서의 객체로 Details에 넘긴다. 넘기는 길은 LevelEditor에 있으므로 TNR11c 뒤에 연결한다.
 
 **아이콘.** `Engine/Content/Editor/Icons/Terrain/`에 SVG로 둔다: `Mode`, `New`, `Select`, `Add`, `Delete`. 한 색 16 × 16이고 테마 색을 받는다.
 
@@ -230,8 +230,10 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 - **메뉴.** 레벨 viewport의 View Modes 메뉴 끝에 하위 메뉴 "Visualizers"를 더한다. 머리글은 "Terrain Visualizers"이고 라디오 항목은 차례로 Normal, LOD, Layer Density, Layer Usage, Layer Debug, Layer Contribution, Wireframe on Top이다. Layer Debug와 Layer Contribution은 지형 모드일 때만 보인다(`LandscapeEditorModule.cpp:239–254`).
 - **자리.** 레벨 편집기가 이름 붙은 메뉴 `LevelEditor.Viewport.ViewModes`를 등록하고 View Modes 콤보가 자기 항목 뒤에 그 메뉴를 채운다. 어느 모듈이나 여기에 항목을 더할 수 있다. UE는 모든 viewport가 같은 메뉴를 쓰지만, 에셋 미리보기에는 지형이 없으므로 레벨 viewport에만 더한다.
-- **값.** 항목은 콘솔 변수 `terrain.debug_view_mode`를 콘솔 층에 쓴다(`terrain::SetConsoleViewMode`). 콘솔에 친 값과 메뉴 가운데 나중 것이 이긴다. UE도 두 길이 같은 변수를 쓴다. 쓴 값은 다음 프레임에 적용된다.
-- **모드 전용 보기.** 모드가 끝날 때 보기를 기억한다. 그 보기가 Layer Debug나 Layer Contribution이면 Normal로 돌린다. 다음에 모드를 켜면 기억한 전용 보기를 되살린다(`LandscapeEdMode.cpp:647–651`, `749–756`). 에디터를 다시 시작하면 잊는다.
+- **값.** 항목은 콘솔 변수 `terrain.debug_view_mode`를 콘솔 층에 쓴다(`terrain::SetConsoleViewMode`). 마커도 콘솔 입력과 같은 `console`이라 서로 앞의 값을 바꾼다. 그래서 콘솔에 친 값과 메뉴 가운데 나중 것이 이긴다. UE도 두 길이 같은 변수를 쓴다. 쓴 값은 다음 프레임에 적용된다.
+- **다시 그리기.** Realtime이 꺼진 viewport는 스스로 다시 그리지 않는다. 표시가 새 보기를 받으면 `TerrainEditorWorldService`가 `SetOnViewModeChanged`로 알리고, 모듈이 모드 관리자의 `RequestUpdate`를 불러 viewport를 다시 그린다. 콘솔로 바꾼 보기도 이 길로 바로 보인다.
+- **모드 전용 보기.** 모드가 끝날 때 보기를 기억한다. 그 보기가 Layer Debug나 Layer Contribution이면 Normal로 돌린다. 다음에 모드를 켜면 기억한 전용 보기를 되살린다(`LandscapeEdMode.cpp:647–651`, `749–756`). 에디터를 다시 시작하면 잊는다. 렌더 화면에 이어지지 않은 World(명령줄 도구, 시험)에서는 보기를 바꾸지 않는다(`TerrainEditorWorldService::FollowsViewMode`). 되살린 값이 적용되기 전에 모드가 끝나도 전용 보기가 남지 않는다.
+- **아이콘.** 하위 메뉴의 아이콘은 `Terrain/Visualizers`다(산등성이 위의 눈).
 - 모드가 켜져 있는지는 레벨 편집기의 모드 관리자가 안다. 그래서 메뉴는 모드를 레벨 편집기에 등록하는 TNR11b와 함께 넣는다.
 
 #### 7.9.8 시험
@@ -257,6 +259,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | `TerrainNewSizing_*` | 자르기, 해상도와 component 수의 왕복, Fill World(작은 section과 음수 scale), scale 0과 X = Y |
 | `TerrainNewCreate_*` | 설정대로 만든 지형, label과 redo 뒤의 label, 칠 layer, 가져온 높이, 바뀐 파일(크기 그대로와 다름, 사라짐), 만들 수 없는 때, undo와 redo 뒤의 도구, 실패했을 때 남는 것 없음 |
 | `ActorLabels_*` | Outliner에서 옮긴 이름 규칙 |
+| `TerrainViewMenu_*` | 메뉴의 자리와 항목, 지형 모드에서만 나오는 항목, 라디오 표시, 메뉴와 콘솔 가운데 나중 것이 이김, 전용 보기의 기억과 되살리기, 바뀐 보기의 알림 |
 | `TerrainEditorPanel_*` | 도구와 방식마다 보이는 줄, 콤보와 수 칸이 바꾸는 값과 undo 수, 오류 글, 단추가 켜지는 때, 모드가 끝난 뒤의 패널 |
 | 화면 | `--snapshot`으로 도구마다 패널을, TNR11c 뒤 실제 편집기에서 새 지형 → 끌기 → 만들기 → Add → Select → Delete → undo 전체를 내가 눌러 확인한다 |
 

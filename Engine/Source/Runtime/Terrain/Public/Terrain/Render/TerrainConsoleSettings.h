@@ -31,6 +31,11 @@ RegisterTerrainConsoleSettings(config::ConfigContext& context) noexcept;
 // World의 표시(TerrainWorldDisplay)만 따른다. 등록하지 않았으면 Fatal이다. 예:
 //   display.SetViewMode(terrain::ConsoleViewMode());
 ROCKS_TERRAIN_API TerrainViewMode ConsoleViewMode() noexcept;
+
+// 콘솔 변수 terrain.debug_view_mode를 바꾼다. 콘솔에 친 값과 같은 자리에 쓰므로 나중에 쓴 쪽이
+// 이긴다. 다음 설정 Sync에 바뀐다. 오류: CVar::Set의 것(치트가 막혔으면 InvalidArgument). 예:
+//   if (auto set = terrain::SetConsoleViewMode(TerrainViewMode::Lod); !set) { ... }
+ROCKS_TERRAIN_API Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept;
 #endif
 
 } // namespace rocks::terrain

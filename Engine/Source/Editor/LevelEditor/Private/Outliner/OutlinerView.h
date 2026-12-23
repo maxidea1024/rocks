@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Modes/LevelEditCommands.h"
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
 #include "OutlinerModel.h"
@@ -42,6 +43,7 @@ class EditDocument;
 class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
+class EditorModeManager;
 class LevelViewportTracker;
 class MenuRegistry;
 class OutlinerDragOperation;
@@ -146,6 +148,12 @@ public:
     // 수명). null이면 더블클릭이 카메라를 움직이지 않는다(셸 밖 시험 — viewport가 없는 것과 같다).
     void SetViewports(LevelViewportTracker* viewports) noexcept {
         viewports_ = viewports;
+    }
+
+    // 편집 명령을 먼저 물을 편집 모드다(51장 STD336). null이면 모드가 없다. Initialize 전에 부르고,
+    // 이 객체보다 오래 산다.
+    void SetModes(EditorModeManager* modes) noexcept {
+        modes_ = modes;
     }
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
@@ -398,8 +406,11 @@ private:
     EditorCommands* shellCommands_ = nullptr;
     ShellExtensions* extensions_ = nullptr;
     LevelViewportTracker* viewports_ = nullptr;
+    EditorModeManager* modes_ = nullptr;
     // 행의 클래스 아이콘이다(TypeId마다 기억한다 — ClassIcon).
     ClassIconCache classIcons_;
+    // Generic 편집 명령을 모드에 먼저 묻는다(commands_가 가리킨다).
+    LevelEditCommands edits_;
     SharedPtr<ui::CommandList> commands_;
     // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
     SharedPtr<ui::CommandList> levelCommands_;

@@ -41,9 +41,8 @@ int32 DisplayCeilVertex(double value) noexcept {
 }
 
 TerrainViewMode DisplayShownMode(const TerrainWorldDisplay::Inputs& inputs) noexcept {
-    const bool toolOnly = inputs.viewMode == TerrainViewMode::LayerDebug ||
-                          inputs.viewMode == TerrainViewMode::LayerContribution;
-    return toolOnly && !inputs.toolsActive ? TerrainViewMode::Normal : inputs.viewMode;
+    return IsEditModeOnly(inputs.viewMode) && !inputs.toolsActive ? TerrainViewMode::Normal
+                                                                  : inputs.viewMode;
 }
 
 } // namespace

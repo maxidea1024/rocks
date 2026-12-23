@@ -42,7 +42,8 @@ public:
     LevelViewportToolbar(const LevelViewportToolbar&) = delete;
     LevelViewportToolbar& operator=(const LevelViewportToolbar&) = delete;
 
-    // 툴바 메뉴와 두 묶음을 owner로 등록한다. 오류는 등록부의 것이다(실패하면 owner를 놓아 뺀다 —
+    // 툴바 메뉴와 두 묶음, View Modes 메뉴 끝에 채울 메뉴(LevelViewportViewModesMenuName)를 owner로
+    // 등록한다. 오류는 등록부의 것이다(실패하면 owner를 놓아 뺀다 —
     // 부르는 쪽 몫).
     Result<void> Register(MenuRegistry& registry, const MenuOwnerToken& owner) noexcept;
 

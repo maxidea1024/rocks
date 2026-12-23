@@ -3,6 +3,8 @@
 #include "EditorViewportLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/EditorViewportView.h>
@@ -189,7 +191,11 @@ Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
         AddViewportCommand(menu, target, command.id, ui::MenuCheckKind::Radio);
     }
 
-    return Result<void>::Success();
+    if (target.menus == nullptr || target.viewModesMenu.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return target.menus->Fill(target.viewModesMenu, menu, MenuFillContext{});
 }
 
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,

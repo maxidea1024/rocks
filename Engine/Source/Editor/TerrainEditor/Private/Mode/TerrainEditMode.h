@@ -18,6 +18,7 @@
 #include "TerrainEditChoice.h"
 #include "TerrainEditPrompter.h"
 #include "TerrainNewNotice.h"
+#include "TerrainViewMemory.h"
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
@@ -325,6 +326,7 @@ private:
     bool isImporting_ = false;
     String importFolder_{TerrainAllocator()};
     TerrainNewNotice newNotice_ = TerrainNewNotice::None;
+    TerrainViewMemory view_;
 };
 
 // 지형 편집 모드를 modes에 등록한다. 토큰을 놓으면 모드가 끝나고 부서진다. 오류는

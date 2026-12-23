@@ -16,7 +16,9 @@ namespace rocks::editor {
 
 class EditDocument;
 class EditorLevelSession;
+class EditorModeManager;
 class EditorViewportGizmoGuideView;
+class EditorViewportGizmoTarget;
 class EditorViewportView;
 class SceneViewElements;
 
@@ -44,6 +46,9 @@ struct LevelViewportGizmoTarget {
 // 대상: LevelSelectionView::ManipulationRoots다(42.8절 4·47장 STD295 — 컴포넌트를 골랐으면 그
 // SceneComponent, 아니면 actor의 루트. 파괴 대기·루트 없음·조상이 함께 선택된 것은 뺀다).
 //
+// 편집 모드(51장 51.5절): 활성 모드가 GizmoTarget을 주면 선택 대신 그것을 움직인다. 기록은 그
+// 대상이 한다. 대상을 주지 않고 UsesTransformGizmo가 거짓이면 gizmo가 없다.
+//
 // 사용 예(레벨 viewport 패널):
 //   gizmo_ = UniquePtr<LevelViewportGizmo>::TryMake(allocator, allocator, session, *viewport_);
 //   viewport_->SetInteraction(gizmo_.Get());
@@ -65,6 +70,14 @@ public:
     void SetGuideView(EditorViewportGizmoGuideView* view) noexcept {
         guide_ = view;
     }
+
+    // 활성 모드를 물을 관리자다(null이면 늘 선택을 움직인다 — 시험). 이 객체보다 오래 산다.
+    void SetModes(const EditorModeManager* modes) noexcept {
+        modes_ = modes;
+    }
+
+    // 활성 모드가 준 대상이다(없으면 null).
+    EditorViewportGizmoTarget* ModeTarget() const noexcept;
 
     // 지금 레벨 문서의 선택을 구독한다(앞 구독은 놓고 진행 중 끌기는 지금 값으로 닫는다). 열린
     // 레벨이 없으면 구독 없이 성공이다. 오류: 구독 할당 실패.
@@ -115,6 +128,15 @@ private:
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
 
+    // 선택을 움직이는 gizmo가 보이는지다(모드가 끄지 않음).
+    bool UsesSelection() const noexcept;
+    // frame에 놓은 지금 모드의 gizmo다(대상이 쓰지 않는 부위는 숨긴다).
+    EditorViewportGizmoState MakeState(const EditorViewportGizmoFrame& frame,
+                                       float dpiScale) const noexcept;
+    // 모드 대상의 part 끌기를 시작한다.
+    bool BeginTarget(EditorViewportGizmoTarget& target, const EditorViewportProjection& projection,
+                     const EditorViewportGizmoState& state, EditorViewportGizmoPart part,
+                     const EditorViewportPointer& pointer) noexcept;
     // 지금 카메라·물리 크기의 투영이다(크기가 0이면 없다).
     Optional<EditorViewportProjection> Projection() const noexcept;
     // 지금 선택의 gizmo 틀이다(끌 수 있는 것이 없으면 없다).
@@ -145,6 +167,9 @@ private:
     EditorLevelSession& session_;
     EditorViewportView& viewport_;
     EditorViewportGizmoGuideView* guide_ = nullptr;
+    const EditorModeManager* modes_ = nullptr;
+    // 끄는 중인 모드 대상이다(선택을 끌거나 끌기가 없으면 null). 모드가 끝나기 전에 끌기를 닫는다.
+    EditorViewportGizmoTarget* dragTarget_ = nullptr;
     // 선택을 구독한 문서다(null이면 구독 없음).
     EditDocument* listened_ = nullptr;
     EditorViewportGizmoMode mode_ = EditorViewportGizmoMode::Translate;

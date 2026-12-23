@@ -806,7 +806,7 @@ EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexc
     }
 
     return EditorViewportModifiers{app->IsControlDown(user), app->IsShiftDown(user),
-                                   app->IsAltDown(user)};
+                                   app->IsAltDown(user), app->IsSuperDown(user)};
 }
 
 void EditorViewportView::EnsureTarget() noexcept {

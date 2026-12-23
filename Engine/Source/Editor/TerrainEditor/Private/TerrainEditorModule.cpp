@@ -4,6 +4,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "Mode/TerrainEditCommands.h"
+#include "Mode/TerrainEditMode.h"
+#include "Mode/TerrainViewMenu.h"
 #include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
 
@@ -19,6 +21,9 @@
 #include <EditorFramework/Commands/CommandSetToken.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <EditorViewport/Modes/EditorModeToken.h>
+#include <LevelEditor/LevelEditorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <Terrain/TerrainAllocator.h>
@@ -28,9 +33,9 @@
 
 // TerrainEditor 모듈의 수명 객체다(Docs/Design/Terrain 5.7절 TN2d4c3): Startup이 셸의 편집 World
 // 서비스 목록에 지형 병합 서비스(TerrainEditorWorldService)를 등록하고, Shutdown이 등록 토큰을
-// 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 지형 편집 모드의 명령 셋도
-// 등록한다(7.9.4절 — 단축키 설정 화면에 보인다). 셸 뒤에 싣는 에디터 기능
-// 모듈이다(LoadingPhase PostEngineInit — Rocks Strata StrataFeatureModules).
+// 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 지형 편집 모드와 그 명령 셋(7.9.4절
+// — 단축키 설정 화면에 보인다), 지형 보기 메뉴(7.9.7절)도 레벨 편집기에 등록한다. 셸 뒤에 싣는
+// 에디터 기능 모듈이다(LoadingPhase PostEngineInit — Rocks Strata StrataFeatureModules).
 namespace rocks {
 
 namespace {
@@ -47,6 +52,14 @@ public:
         if (shell == nullptr) {
             Log::Error(LogTerrainEditor, "The terrain editor needs the shell module {Module}",
                        StringView(editor::EditorShell::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto* levelEditor = context.Loader().Find<editor::LevelEditorModuleApi>(
+            editor::LevelEditorModuleApi::ModuleName);
+        if (levelEditor == nullptr) {
+            Log::Error(LogTerrainEditor, "The terrain editor needs the module {Module}",
+                       StringView(editor::LevelEditorModuleApi::ModuleName));
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -87,11 +100,14 @@ public:
         notice_ = Move(notice.Value());
         service_ = Move(made.Value());
         token_ = Move(token.Value());
-        return Result<void>::Success();
+        return RegisterMode(*shell, levelEditor->Modes(), context);
     }
 
     void Shutdown() noexcept override {
-        // 토큰을 먼저 놓는다(열린 World의 처리기를 뗀다) — 그 뒤 서비스를 부순다.
+        // 모드를 먼저 끝낸다(서비스와 명령을 쓴다). 그 뒤 서비스 토큰을 놓고(열린 World의 처리기를
+        // 뗀다) 서비스를 부순다.
+        viewMenu_.Reset();
+        modeToken_.Reset();
         token_.Reset();
         service_.Reset();
         notice_.Reset();
@@ -115,6 +131,29 @@ private:
         return Result<void>::Success();
     }
 
+    // 지형 편집 모드와 보기 메뉴를 레벨 편집기에 더한다. 실패해도 먼저 한 등록은 토큰이
+    // 부서지며 걷힌다.
+    Result<void> RegisterMode(editor::EditorShell& shell, editor::EditorModeManager& modes,
+                              ModuleStartContext& context) noexcept {
+        service_->SetOnViewModeChanged(
+            Delegate<void()>::CreateLambda([&modes]() noexcept { modes.RequestUpdate(); }));
+        auto token = RegisterTerrainEditMode(modes, *service_, context.Lease());
+        if (!token) {
+            Log::Error(LogTerrainEditor, "The terrain edit mode could not be registered: {Error}",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        modeToken_ = Move(token.Value());
+        auto added = viewMenu_.Register(shell.Menus(), modes, context.Lease());
+        if (!added) {
+            Log::Error(LogTerrainEditor, "The terrain view menu could not be registered: {Error}",
+                       ErrorCodeName(added.Error()));
+        }
+
+        return added;
+    }
+
     SystemAllocator allocator_;
     // 토큰이 등록을 푼 뒤 부서진다.
     ui::CommandSet commandSet_{allocator_};
@@ -124,6 +163,9 @@ private:
     // 서비스가 토큰보다 먼저 선언된다(소멸은 거꾸로 — 토큰이 등록을 푼 뒤 서비스가 부서진다).
     UniquePtr<TerrainEditorWorldService> service_;
     editor::EditorWorldServiceToken token_;
+    // 모드는 서비스와 명령 셋을 쓴다.
+    editor::EditorModeToken modeToken_;
+    TerrainViewMenu viewMenu_;
 };
 
 } // namespace

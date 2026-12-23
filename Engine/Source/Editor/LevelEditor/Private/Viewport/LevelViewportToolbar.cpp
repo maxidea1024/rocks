@@ -10,6 +10,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportToolbar.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <Localization/Loc.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/VectorImageKey.h>
@@ -92,6 +93,10 @@ Result<void> LevelViewportToolbar::Register(MenuRegistry& registry,
                  [self](ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept {
                      return self->FillRight(bar, fill);
                  })});
+    }
+
+    if (added) {
+        added = registry.RegisterMenu(owner, LevelViewportViewModesMenuName);
     }
 
     return added;

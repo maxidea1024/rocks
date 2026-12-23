@@ -33,6 +33,10 @@ constexpr float TerrainOverrideMax = 100.0f;
 constexpr float TerrainScaleMin = 0.01f;
 constexpr float TerrainScaleMax = 100.0f;
 constexpr int32 TerrainDefaultQuality = 3;
+#if ROCKS_WITH_EDITOR_DATA
+// 콘솔에 친 값의 태그다(Config의 ConsoleInput). 같은 태그라 메뉴와 콘솔이 서로 바꾼다.
+constexpr StringView TerrainConsoleTag = "console";
+#endif
 
 constinit cvar::CVar<float> OverrideLod0ScreenSizeVar =
     cvar::Var("terrain.override_lod0_screen_size", TerrainOverrideOff)
@@ -116,6 +120,12 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
 #if ROCKS_WITH_EDITOR_DATA
 TerrainViewMode ConsoleViewMode() noexcept {
     return terrain_console_detail::DebugViewModeVar.Get();
+}
+
+Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept {
+    return terrain_console_detail::DebugViewModeVar.Set(
+        mode,
+        {.layer = config::ConfigLayer::Console, .tag = terrain_console_detail::TerrainConsoleTag});
 }
 #endif
 

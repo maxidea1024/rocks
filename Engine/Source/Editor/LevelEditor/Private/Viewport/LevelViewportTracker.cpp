@@ -43,6 +43,7 @@ void LevelViewportTracker::ReceiveKeys(LevelViewportKeys& keys) noexcept {
 }
 
 void LevelViewportTracker::Remove(LevelViewportPanel& panel) noexcept {
+    const bool wasCurrent = Current() == &panel;
     for (usize index = 0; index < panels_.Size(); ++index) {
         if (panels_[index] == &panel) {
             // 순서를 지킨다(첫 패널이 지금 viewport 대신이다) — 줄이기는 실패하지 않는다.
@@ -59,15 +60,46 @@ void LevelViewportTracker::Remove(LevelViewportPanel& panel) noexcept {
         keys_->SetReceiver({});
         keys_ = nullptr;
     }
+
+    if (wasCurrent) {
+        NotifyCurrentChanged(nullptr);
+    }
 }
 
 void LevelViewportTracker::SetCurrent(LevelViewportPanel& panel) noexcept {
     for (LevelViewportPanel* existing : panels_) {
         if (existing == &panel) {
+            LevelViewportPanel* before = Current();
             current_ = existing;
+            NotifyCurrentChanged(before);
             return;
         }
     }
+}
+
+void LevelViewportTracker::NotifyCurrentChanged(LevelViewportPanel* before) noexcept {
+    LevelViewportPanel* now = Current();
+    if (now == before) {
+        return;
+    }
+
+    if (before != nullptr) {
+        before->OnCurrentViewportChanged();
+    }
+
+    if (now != nullptr) {
+        now->OnCurrentViewportChanged();
+    }
+}
+
+bool LevelViewportTracker::IsDraggingGizmo() const noexcept {
+    for (const LevelViewportPanel* panel : panels_) {
+        if (panel->IsDraggingGizmo()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 LevelViewportPanel* LevelViewportTracker::Current() const noexcept {

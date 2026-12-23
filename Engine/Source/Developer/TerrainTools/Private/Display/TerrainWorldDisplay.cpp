@@ -178,8 +178,7 @@ bool TerrainWorldDisplay::WantsDisplay() const noexcept {
                inputs_.tool.showComponents || inputs_.brushTerrain != Guid{};
     }
 
-    return mode != TerrainViewMode::Normal && mode != TerrainViewMode::LayerDebug &&
-           mode != TerrainViewMode::LayerContribution;
+    return mode != TerrainViewMode::Normal && !IsEditModeOnly(mode);
 }
 
 void TerrainWorldDisplay::Update() noexcept {
