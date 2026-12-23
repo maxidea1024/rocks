@@ -406,6 +406,16 @@ void LevelViewportGizmo::OnRelease(const EditorViewportPointer& pointer) noexcep
     UpdateHover(pointer);
 }
 
+bool LevelViewportGizmo::CancelTargetDrag() noexcept {
+    if (dragTarget_ == nullptr) {
+        return false;
+    }
+
+    failed_ = true;
+    FinishDrag();
+    return true;
+}
+
 void LevelViewportGizmo::OnPressLost() noexcept {
     // capture를 잃으면 뗌과 같다(지금 값으로 끝낸다 — 42.8절 5).
     FinishDrag();

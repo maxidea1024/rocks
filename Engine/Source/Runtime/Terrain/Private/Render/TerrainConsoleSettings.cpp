@@ -3,6 +3,7 @@
 #include <Terrain/Render/TerrainConsoleSettings.h>
 
 #include <Config/CVar.h>
+#include <Config/CVarAccess.h>
 #include <Config/CVarGroup.h>
 #include <Config/ConfigContext.h>
 #include <Core/Error.h>
@@ -126,6 +127,10 @@ Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept {
     return terrain_console_detail::DebugViewModeVar.Set(
         mode,
         {.layer = config::ConfigLayer::Console, .tag = terrain_console_detail::TerrainConsoleTag});
+}
+
+cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept {
+    return cvar::Watcher<TerrainViewMode>(terrain_console_detail::DebugViewModeVar);
 }
 #endif
 

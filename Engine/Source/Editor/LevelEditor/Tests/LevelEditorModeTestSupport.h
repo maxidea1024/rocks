@@ -55,6 +55,8 @@ struct ModeScript {
     EditorModeEditState editState = EditorModeEditState::Skip;
     EditorViewportGizmoTarget* target = nullptr;
     SharedPtr<const ui::CommandList> commands;
+    // 마지막으로 온 hover 자리다.
+    Vec2d hovered;
     // 고를 수 있는지 마지막으로 물은 대상이다.
     ObjectHandle asked;
     // OnPress 안에서 켤 모드다(비면 켜지 않는다).
@@ -105,6 +107,7 @@ public:
     void OnHover(EditorViewportView&,
                  const Optional<EditorViewportPointer>& pointer) noexcept override {
         script_.Add(pointer ? 'H' : 'h');
+        script_.hovered = pointer ? pointer->pixel : Vec2d();
     }
 
     bool OnClick(EditorViewportView&, const EditorViewportClick&) noexcept override {

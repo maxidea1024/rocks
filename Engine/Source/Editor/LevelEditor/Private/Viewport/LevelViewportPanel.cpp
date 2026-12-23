@@ -539,6 +539,7 @@ void LevelViewportPanel::OnActiveModeChanged(EditorModeManager&, StringView) noe
 }
 
 void LevelViewportPanel::OnUpdateRequested(EditorModeManager&) noexcept {
+    interaction_->DropBlockedDrag();
     viewport_->RequestRedraw();
     UpdateModeTimer();
 }

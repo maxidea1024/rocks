@@ -28,7 +28,8 @@ class LevelViewportGizmo;
 // - 누름: 모드 → gizmo. 모드가 자기 gizmo 대상을 주면 gizmo → 모드.
 // - 클릭·사각형: 모드 → 처리기(패널의 picking).
 // - 누름과 키를 받은 쪽만 그 뒤의 끌기·뗌·되풀이를 받는다. 모드가 바뀌면 실제로 뗄 때까지
-//   아무에게도 주지 않는다. gizmo를 끄는 동안 모드는 키를 받지 않는다.
+//   아무에게도 주지 않는다. gizmo를 끄는 동안 모드는 키를 받지 않는다(쥔 키의 되풀이도).
+// - 모드가 편집할 수 없게 되면(Tryout 시작) 모드의 gizmo 대상을 끄던 것은 되돌린다.
 //
 // 사용 예(레벨 viewport 패널):
 //   interaction_ = UniquePtr<LevelViewportInteraction>::TryMake(allocator, *viewport_, *gizmo_,
@@ -62,6 +63,10 @@ public:
     void EndMode(EditorMode& mode) noexcept;
     // 마지막 포인터 자리를 새 모드와 gizmo에 다시 준다(마우스를 움직이지 않고 모드를 바꿈).
     void RefreshHover() noexcept;
+
+    // 모드의 gizmo 대상을 끄는 중에 편집이 막혔으면(EditorModeManager::Block) 되돌리고, 단추를 뗄
+    // 때까지 버린다. 패널이 OnUpdateRequested에서 부른다.
+    void DropBlockedDrag() noexcept;
 
     bool OnKey(const EditorViewportKey& key) noexcept override;
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;

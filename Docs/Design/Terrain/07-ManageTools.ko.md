@@ -232,7 +232,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 - **자리.** 레벨 편집기가 이름 붙은 메뉴 `LevelEditor.Viewport.ViewModes`를 등록하고 View Modes 콤보가 자기 항목 뒤에 그 메뉴를 채운다. 어느 모듈이나 여기에 항목을 더할 수 있다. UE는 모든 viewport가 같은 메뉴를 쓰지만, 에셋 미리보기에는 지형이 없으므로 레벨 viewport에만 더한다.
 - **값.** 항목은 콘솔 변수 `terrain.debug_view_mode`를 콘솔 층에 쓴다(`terrain::SetConsoleViewMode`). 마커도 콘솔 입력과 같은 `console`이라 서로 앞의 값을 바꾼다. 그래서 콘솔에 친 값과 메뉴 가운데 나중 것이 이긴다. UE도 두 길이 같은 변수를 쓴다. 쓴 값은 다음 프레임에 적용된다.
 - **다시 그리기.** Realtime이 꺼진 viewport는 스스로 다시 그리지 않는다. 표시가 새 보기를 받으면 `TerrainEditorWorldService`가 `SetOnViewModeChanged`로 알리고, 모듈이 모드 관리자의 `RequestUpdate`를 불러 viewport를 다시 그린다. 콘솔로 바꾼 보기도 이 길로 바로 보인다.
-- **모드 전용 보기.** 모드가 끝날 때 보기를 기억한다. 그 보기가 Layer Debug나 Layer Contribution이면 Normal로 돌린다. 다음에 모드를 켜면 기억한 전용 보기를 되살린다(`LandscapeEdMode.cpp:647–651`, `749–756`). 에디터를 다시 시작하면 잊는다. 렌더 화면에 이어지지 않은 World(명령줄 도구, 시험)에서는 보기를 바꾸지 않는다(`TerrainEditorWorldService::FollowsViewMode`). 되살린 값이 적용되기 전에 모드가 끝나도 전용 보기가 남지 않는다.
+- **모드 전용 보기.** 모드가 끝날 때 보기를 기억한다. 그 보기가 Layer Debug나 Layer Contribution이면 Normal로 돌린다. 다음에 모드를 켜면 기억한 전용 보기를 되살린다(`LandscapeEdMode.cpp:647–651`, `749–756`). 에디터를 다시 시작하면 잊는다. 렌더 화면에 이어지지 않은 World(명령줄 도구, 시험)에서는 보기를 바꾸지 않는다(`TerrainEditorWorldService::FollowsViewMode`). 되살린 값이 적용되기 전에 모드가 끝나도 전용 보기가 남지 않고, 기억은 다음에 켤 때까지 그대로다. 적용됐는지는 콘솔 변수의 감시자(`terrain::WatchConsoleViewMode`)로 가린다.
 - **아이콘.** 하위 메뉴의 아이콘은 `Terrain/Visualizers`다(산등성이 위의 눈).
 - 모드가 켜져 있는지는 레벨 편집기의 모드 관리자가 안다. 그래서 메뉴는 모드를 레벨 편집기에 등록하는 TNR11b와 함께 넣는다.
 

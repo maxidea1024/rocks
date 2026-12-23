@@ -53,15 +53,14 @@ Result<void> LevelEditCommands::Map(ui::CommandList& list, const ui::CommandSet&
 }
 
 EditorModeEditState LevelEditCommands::State(EditorModeEdit edit) const noexcept {
-    if (args_.isDraggingGizmo.IsBound() && args_.isDraggingGizmo.Execute()) {
+    // gizmo를 끄는 동안과 Tryout 중에는 모드에 묻지 않고 끈다(STD336).
+    if ((args_.isDraggingGizmo.IsBound() && args_.isDraggingGizmo.Execute()) ||
+        (args_.tryout != nullptr && args_.tryout->IsTryoutInProgress())) {
         return EditorModeEditState::Halt;
     }
 
     const EditorMode* mode = args_.modes != nullptr ? args_.modes->Active() : nullptr;
-    const EditorModeEditState state =
-        mode != nullptr ? mode->EditCommandState(edit) : EditorModeEditState::Skip;
-    const bool isTryout = args_.tryout != nullptr && args_.tryout->IsTryoutInProgress();
-    return state == EditorModeEditState::Process && isTryout ? EditorModeEditState::Halt : state;
+    return mode != nullptr ? mode->EditCommandState(edit) : EditorModeEditState::Skip;
 }
 
 bool LevelEditCommands::CanRun(EditorModeEdit edit) const noexcept {

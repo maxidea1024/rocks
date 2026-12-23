@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Config/CVarAccess.h>
+#include <Core/Optional.h>
 #include <Terrain/Render/TerrainViewMode.h>
 
 namespace rocks {
@@ -21,8 +23,8 @@ private:
 
     // 되살릴 전용 보기다. 없으면 Normal이다.
     TerrainViewMode kept_ = TerrainViewMode::Normal;
-    // Enter가 보기를 바꿨다. 아직 적용되지 않았을 수 있다.
-    bool isRestored_ = false;
+    // Enter가 보기를 되살렸을 때만 있다. 그 값이 적용됐는지 본다.
+    Optional<cvar::Watcher<TerrainViewMode>> restored_;
 };
 
 } // namespace rocks

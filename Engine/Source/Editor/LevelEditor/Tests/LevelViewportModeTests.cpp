@@ -219,9 +219,9 @@ struct RouterScene final : private EditorModeListener {
         setToken = Move(registered.Value());
         auto list = SharedPtr<ui::CommandList>::TryMake(scene.allocator, scene.allocator, set,
                                                         scene.commands.Bindings());
-        if (!list ||
-            !list.Value()->Map(ModeTestCommand, {.execute = Delegate<void()>::CreateLambda(
-                                                     [this]() noexcept { ++commandRuns; })})) {
+        if (!list || !list.Value()->Map(ModeTestCommand, {.execute = Delegate<void()>::CreateLambda(
+                                                              [this]() noexcept { ++commandRuns; }),
+                                                          .repeat = true})) {
             return false;
         }
 
@@ -392,6 +392,7 @@ TEST(LevelViewportMode_SwitchDuringPress) {
     // 마우스를 움직이지 않아도 새 모드가 지금 자리를 받는다.
     input.RefreshHover();
     CHECK(router.b.Take("H"));
+    CHECK(router.b.hovered == router.DraggedHandle().pixel);
 
     // gizmo를 끄는 중에 바뀌면 그때까지 옮긴 것이 undo 하나다.
     REQUIRE(input.OnPress(router.Handle()));
@@ -483,6 +484,78 @@ TEST(LevelViewportMode_GizmoTarget) {
     input.OnRelease(router.Handle());
     CHECK(target.begun == 0);
     CHECK(router.a.Take("HPR"));
+}
+
+// gizmo를 끌기 전에 쥔 키는 끄는 동안 편집하지 않고, 뗌만 온다.
+TEST(LevelViewportMode_HeldKeyDuringGizmo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportInteraction& input = *router.interaction;
+    REQUIRE(router.GiveCommand());
+    CHECK(router.Down(input::Key::G));
+    router.a.takesKey = true;
+    CHECK(router.Down(input::Key::F));
+    CHECK(router.commandRuns == 1);
+    CHECK(router.a.Take("KK"));
+
+    REQUIRE(input.OnPress(router.Handle()));
+    REQUIRE(router.gizmo->IsDragging());
+    router.a.events.Clear();
+    CHECK(router.Down(input::Key::G, true));
+    CHECK(router.Down(input::Key::F, true));
+    CHECK(!router.Down(input::Key::H));
+    CHECK(router.commandRuns == 1);
+    CHECK(router.a.Take(""));
+    CHECK(router.Up(input::Key::F));
+    CHECK(router.a.Take("k"));
+
+    input.OnRelease(router.Handle());
+    CHECK(router.Down(input::Key::G, true));
+    CHECK(router.commandRuns == 2);
+    CHECK(router.Up(input::Key::G));
+}
+
+// 편집이 막히면 모드의 대상을 끄던 것을 되돌린다. 단추를 떼고 다시 누르면 새 끌기다.
+TEST(LevelViewportMode_BlockCancelsTargetDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RouterScene router(env);
+    REQUIRE(router.Start(env));
+    LevelViewportInteraction& input = *router.interaction;
+    EditorModeBlock block = EditorModeBlock::None;
+    router.modes.SetBlockQuery(
+        Delegate<EditorModeBlock()>::CreateLambda([&block]() noexcept { return block; }));
+    CountingTarget target;
+    router.a.target = &target;
+
+    // 다음 걸음에서 안다.
+    REQUIRE(input.OnPress(router.Handle()));
+    input.OnDrag(router.DraggedHandle());
+    const int32 applied = target.applied;
+    block = EditorModeBlock::Tryout;
+    input.OnDrag(router.Handle());
+    CHECK(target.applied == applied);
+    CHECK(target.cancelled == 1);
+    CHECK(!router.gizmo->IsDragging());
+    input.OnRelease(router.Handle());
+    CHECK(target.ended == 0);
+    CHECK(target.cancelled == 1);
+
+    // 마우스가 움직이지 않아도 알림이 오면 되돌린다.
+    block = EditorModeBlock::None;
+    REQUIRE(input.OnPress(router.Handle()));
+    input.OnDrag(router.DraggedHandle());
+    input.DropBlockedDrag();
+    CHECK(router.gizmo->IsDragging());
+    block = EditorModeBlock::Tryout;
+    input.DropBlockedDrag();
+    CHECK(!router.gizmo->IsDragging());
+    CHECK(target.cancelled == 2);
+    input.OnPressLost();
+    CHECK(target.ended == 0);
+    router.modes.SetBlockQuery({});
 }
 
 TEST(LevelViewportMode_TicksCurrentViewport) {

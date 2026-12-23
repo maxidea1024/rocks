@@ -118,6 +118,9 @@ public:
         return drag_.IsActive();
     }
 
+    // 모드 대상을 끄는 중이면 처음으로 되돌려 끝내고 참이다. 선택을 끄거나 끌기가 없으면 거짓이다.
+    bool CancelTargetDrag() noexcept;
+
     bool OnPress(const EditorViewportPointer& pointer) noexcept override;
     void OnDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnRelease(const EditorViewportPointer& pointer) noexcept override;

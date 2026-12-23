@@ -120,8 +120,8 @@ struct MenuBench {
         return view.Register(menus, modes, ModuleLease{}).IsOk();
     }
 
-    // 지금 채운 보기 메뉴다.
-    SharedPtr<ui::MenuPanel> Fill() noexcept {
+    // 지금 채운 메뉴다.
+    SharedPtr<ui::MenuPanel> Fill(StringView menu = TerrainViewMenu::MenuName) noexcept {
         auto context = SharedPtr<ui::MenuContext>::TryMake(
             allocator, allocator, app,
             ui::MenuLabelFactory::CreateLambda(
@@ -133,7 +133,7 @@ struct MenuBench {
         }
 
         ui::MenuBuilder builder(context.Value(), nullptr);
-        if (!menus.Fill(TerrainViewMenu::MenuName, builder, editor::MenuFillContext{})) {
+        if (!menus.Fill(menu, builder, editor::MenuFillContext{})) {
             return {};
         }
 
@@ -185,6 +185,14 @@ TEST(TerrainViewMenu_EntriesFollowMode) {
     CHECK(items[1].entry == editor::MenuEntryKind::SubMenu);
     CHECK(items[1].subMenu == TerrainViewMenu::MenuName);
 
+    // 하위 메뉴의 줄은 아이콘과 툴팁을 보인다.
+    const SharedPtr<ui::MenuPanel> views = bench.Fill(editor::LevelViewportViewModesMenuName);
+    const ui::MenuRow* visualizers = Part<ui::MenuRow>(views, 0);
+    REQUIRE(visualizers != nullptr);
+    CHECK(visualizers->HasSubMenu());
+    CHECK(!visualizers->Icon().IsNull());
+    CHECK(visualizers->HasToolTip());
+
     // 편집 모드 전용 보기는 지형 모드에서만 나온다.
     const StringView common[] = {"Normal", "LOD", "Layer Density", "Layer Usage",
                                  "Wireframe on Top"};
@@ -200,6 +208,7 @@ TEST(TerrainViewMenu_EntriesFollowMode) {
     // 놓으면 두 메뉴에서 모두 빠진다.
     bench.view.Reset();
     CHECK(!bench.menus.IsRegistered(TerrainViewMenu::MenuName));
+    items.Clear();
     REQUIRE(bench.menus.Outline(editor::LevelViewportViewModesMenuName, items));
     CHECK(items.IsEmpty());
 }
@@ -259,6 +268,13 @@ TEST(TerrainViewMenu_MemoryKeepsExclusiveView) {
     CHECK(settings.Synced() == TerrainViewMode::Normal);
     memory.Enter();
     memory.Exit();
+    CHECK(settings.Synced() == TerrainViewMode::Normal);
+    // 기억은 남아 다음에 켤 때 돌아온다. 그 뒤 Normal을 고르면 잊는다.
+    memory.Enter();
+    CHECK(settings.Synced() == TerrainViewMode::LayerDebug);
+    REQUIRE(settings.Apply(TerrainViewMode::Normal));
+    memory.Exit();
+    memory.Enter();
     CHECK(settings.Synced() == TerrainViewMode::Normal);
 }
 

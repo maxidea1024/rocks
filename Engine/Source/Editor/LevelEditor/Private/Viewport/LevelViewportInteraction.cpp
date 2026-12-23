@@ -59,7 +59,16 @@ void LevelViewportInteraction::NotifyModeInput(bool redraw) noexcept {
     onModeInput_.ExecuteIfBound(redraw);
 }
 
+void LevelViewportInteraction::DropBlockedDrag() noexcept {
+    // 선택을 끄는 것은 셸이 Tryout을 시작하며 레벨 문서에서 거둔다. 모드의 대상은 자기 문서를 쓴다.
+    if (press_ == PressOwner::Gizmo && modes_ != nullptr &&
+        modes_->Block() != EditorModeBlock::None && gizmo_.CancelTargetDrag()) {
+        press_ = PressOwner::Dropped;
+    }
+}
+
 void LevelViewportInteraction::EndMode(EditorMode& mode) noexcept {
+    DropBlockedDrag();
     if (press_ == PressOwner::Mode) {
         press_ = PressOwner::Dropped;
         mode.OnPressLost(view_);
@@ -117,7 +126,8 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
         return owner != KeyOwner::None;
     }
 
-    if (owner == KeyOwner::Dropped) {
+    // gizmo를 끄는 동안에는 이미 쥔 키의 되풀이도 편집하지 않는다. 뗌은 위에서 그대로 준다.
+    if (owner == KeyOwner::Dropped || (owner != KeyOwner::None && press_ == PressOwner::Gizmo)) {
         return true;
     }
 
@@ -155,9 +165,7 @@ bool LevelViewportInteraction::OnKey(const EditorViewportKey& key) noexcept {
             held.owner = KeyOwner::None;
         }
     });
-    if (taken) {
-        NotifyModeInput(true);
-    }
+    NotifyModeInput(taken);
 
     // 쥔 키의 되풀이는 이번에 받지 않았어도 다른 쪽에 가지 않는다.
     return taken || owner != KeyOwner::None;
@@ -204,6 +212,8 @@ bool LevelViewportInteraction::OnPress(const EditorViewportPointer& pointer) noe
 }
 
 void LevelViewportInteraction::OnDrag(const EditorViewportPointer& pointer) noexcept {
+    hover_ = pointer;
+    DropBlockedDrag();
     if (press_ != PressOwner::Mode && press_ != PressOwner::Gizmo) {
         return;
     }
@@ -219,6 +229,8 @@ void LevelViewportInteraction::OnDrag(const EditorViewportPointer& pointer) noex
 }
 
 void LevelViewportInteraction::OnRelease(const EditorViewportPointer& pointer) noexcept {
+    hover_ = pointer;
+    DropBlockedDrag();
     const PressOwner owner = press_;
     press_ = PressOwner::None;
     if (owner != PressOwner::Mode && owner != PressOwner::Gizmo) {
@@ -236,6 +248,7 @@ void LevelViewportInteraction::OnRelease(const EditorViewportPointer& pointer) n
 }
 
 void LevelViewportInteraction::OnPressLost() noexcept {
+    DropBlockedDrag();
     const PressOwner owner = press_;
     press_ = PressOwner::None;
     if (owner != PressOwner::Mode && owner != PressOwner::Gizmo) {

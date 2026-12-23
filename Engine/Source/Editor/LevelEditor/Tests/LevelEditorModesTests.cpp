@@ -144,6 +144,13 @@ TEST(LevelEditorModes_EditCommandAnswers) {
     CHECK(scene.edits.CanRun(EditorModeEdit::Delete));
     scene.isDragging = true;
     CHECK(!scene.edits.CanRun(EditorModeEdit::Delete));
+    scene.isDragging = false;
+
+    // Tryout 중에는 고른 것이 있어도 지우지 않는다.
+    scene.tryout.inProgress = true;
+    CHECK(!scene.edits.CanRun(EditorModeEdit::Delete));
+    scene.edits.Run(EditorModeEdit::Delete);
+    CHECK(scene.deletes == 1);
 }
 
 // 셋에 있는 명령만 잇고, 목록의 켜짐과 실행이 같은 답을 쓴다.

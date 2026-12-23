@@ -12,8 +12,10 @@
 namespace rocks {
 
 void TerrainViewMemory::Enter() noexcept {
-    isRestored_ = IsEditModeOnly(kept_);
-    if (isRestored_) {
+    restored_.Reset();
+    if (IsEditModeOnly(kept_)) {
+        restored_ = terrain::WatchConsoleViewMode();
+        (void)restored_->Changed();
         Set(kept_);
     }
 }
@@ -22,13 +24,17 @@ void TerrainViewMemory::Exit() noexcept {
     const TerrainViewMode current = terrain::ConsoleViewMode();
     const bool isExclusive = IsEditModeOnly(current);
     // Enter가 쓴 값이 아직 적용되지 않았으면 지금 값을 다시 써서 거둔다. 그러지 않으면 모드가 끝난
-    // 뒤에 전용 보기가 된다.
-    if (isExclusive || isRestored_) {
+    // 뒤에 전용 보기가 된다. 사용자가 보기를 바꾼 것이 아니므로 기억은 그대로 둔다.
+    const bool isPending = !isExclusive && restored_ && !restored_->Changed();
+    if (isExclusive || isPending) {
         Set(isExclusive ? TerrainViewMode::Normal : current);
     }
 
-    kept_ = isExclusive ? current : TerrainViewMode::Normal;
-    isRestored_ = false;
+    if (!isPending) {
+        kept_ = isExclusive ? current : TerrainViewMode::Normal;
+    }
+
+    restored_.Reset();
 }
 
 void TerrainViewMemory::Set(TerrainViewMode mode) noexcept {

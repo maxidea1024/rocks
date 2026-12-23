@@ -12,6 +12,15 @@ class ConfigContext;
 
 } // namespace rocks::config
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace rocks::cvar {
+
+template <class T>
+class Watcher;
+
+} // namespace rocks::cvar
+#endif
+
 namespace rocks::terrain {
 
 // 지형 콘솔 변수와 품질 묶음을 context에 등록한다(Docs/Design/Terrain 3.8절). 제품에서는 Terrain
@@ -36,6 +45,12 @@ ROCKS_TERRAIN_API TerrainViewMode ConsoleViewMode() noexcept;
 // 이긴다. 다음 설정 Sync에 바뀐다. 오류: CVar::Set의 것(치트가 막혔으면 InvalidArgument). 예:
 //   if (auto set = terrain::SetConsoleViewMode(TerrainViewMode::Lod); !set) { ... }
 ROCKS_TERRAIN_API Result<void> SetConsoleViewMode(TerrainViewMode mode) noexcept;
+
+// 콘솔 변수 terrain.debug_view_mode가 바뀌었는지 묻는 감시자를 만든다. SetConsoleViewMode로 쓴 값이
+// 적용됐는지 볼 때 쓴다. 쓰는 쪽은 <Config/CVarAccess.h>를 include한다. 예:
+//   auto watcher = terrain::WatchConsoleViewMode();
+//   (void)watcher.Changed();   // 지금부터 본다
+ROCKS_TERRAIN_API cvar::Watcher<TerrainViewMode> WatchConsoleViewMode() noexcept;
 #endif
 
 } // namespace rocks::terrain

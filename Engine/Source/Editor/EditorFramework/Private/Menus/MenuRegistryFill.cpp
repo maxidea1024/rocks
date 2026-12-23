@@ -224,7 +224,7 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
                     return Result<void>::Failure(fill.Error());
                 }
 
-                builder.AddSubMenu(entry->label, Move(fill.Value()));
+                builder.AddSubMenu(entry->label, Move(fill.Value()), ForwardAction(entry));
                 break;
             }
             case MenuEntryKind::Separator:
