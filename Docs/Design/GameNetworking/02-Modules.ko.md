@@ -17,6 +17,7 @@
 | `NetPrediction` | tick 시계, 입력 stream, 예측 상태 이력, 보정·재실행, 보간 버퍼, 되감기 이력 | NetReplication, DeterministicMath |
 | `NetGame` | `NetHost`, 세션과 GameInstance·GameDirector·Controller 연결, 관심 시점, 월드 스트리밍 연동, 캐릭터 이동 연동, 매치메이킹 연결(`NetAuthMatch`·`NetSessionMatch`·GameInstance hook — 13.6절) | NetPrediction, NetMatchClient, Engine, Gameplay, LevelAssets |
 | `NetDiagnostics` | 콘솔 명령, overlay 데이터, 질의 도구, 캡처 dump, 지표 내보내기, 예측 디버거 데이터. NW2에는 `NetTransport`에만 의존하고 `NetGame`은 NW4에서 더한다 | NetGame |
+| `DedicatedServer` | 전용 서버 실행 파일의 frame 박자·루프·부트(2.5절, [BuildTargets](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절 BS7c). 종류 `ServerOnly` | Engine, Gameplay, Launch, HostConfig, LogHost, NetSession(CVar `net.tick.rate`) |
 | `ScriptNet` | Sparks `@net`·`@rpc` 실행부 | NetGame, ScriptRuntime |
 
 `Engine/Source/Developer/`:
@@ -103,7 +104,7 @@ GameInstance
 - `net.tick.rate` 기본값은 **60**이다. 허용 범위는 10–240이고 세션 중에는 바꾸지 않는다.
 - tick 번호 `NetTick`은 서버가 세션을 연 뒤 실행한 고정 스텝 수다. 1부터 세고 0은 "없음"이다. 내부 64 bit, wire 32 bit다(60 Hz로 2년 넘게 돌아야 넘친다). 서버는 wire 범위의 끝에서 1시간분 앞에 닿으면 세션을 `ServerShutdown`으로 닫는다. 넘침을 처리하는 코드 경로는 두지 않는다.
 - **복제 순번**(`NetRevision`)은 tick과 따로 센다. 서버 `NetSend`의 송신 패스가 돌 때마다 1씩 오르고(1부터, 0은 "없음") 필드의 변경 도장과 연결별 송신·확정 위치가 이 번호를 쓴다(6.5·7.10절). tick은 시뮬레이션의 시간축이고 순번은 "무엇을 보냈나"의 축이다. 둘을 나눈 이유: 일시정지 중이거나 고정 스텝이 0번인 frame에 바뀐 값은 tick이 그대로라 tick 도장으로는 "이미 보낸 것"과 구분되지 않는다. 32 bit이고 tick과 같은 규칙으로 넘치기 전에 세션을 닫는다.
-- **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxSubsteps`(서버 기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
+- **전용 서버의 frame은 tick 하나다.** 전용 서버 루프는 tick 간격으로 frame을 돌리고 frame마다 고정 스텝을 한 번 실행한다. 늦으면 쉬지 않고 다음 frame을 돌려 따라잡되 한 번에 `maxCatchUpTicks`(기본 4)까지만 따라잡고 나머지 시간은 버린다(`net.tick.dropped`). 루프는 `DedicatedServer` 모듈의 `ServerLoop`이고, 시작할 때 `net.tick.rate`를 한 번 읽는다. 세션의 tick rate는 CVar가 아니라 이 루프의 값이다. 그래서 프레임당 한 번 반영되는 물리 결과(물리 3.5절)도 전용 서버에서는 tick마다 반영된다.
 - 프로세스 안 서버 World(2.7절)는 호스트 프로세스의 frame 안에서 자기 누적으로 0–N 스텝을 돈다(클라이언트와 같은 규칙). 스텝이 0번인 frame에도 `NetReceive`·`NetSend`는 돈다. 이 World에서는 물리 결과를 고정 스텝마다 반영해야 되감기 이력(9.10절)이 스텝마다 맞는다. 물리 단계에 요청한다(11.5절).
 - 클라이언트는 화면 frame과 tick이 다르다. 한 frame에 0–N 스텝이 돌고 상한은 `maxSubsteps`(클라이언트 기본 4)다. 넘친 누적은 버리고 tick 시계가 다시 맞춘다(9.1절).
 - 클라이언트의 tick 길이 조절은 스텝 길이(dt)를 바꾸지 않고 **누적 속도**를 바꾼다. `GameClock`의 누적 배율(`SetFixedAccumulationScale`, 기본 1, 범위 0.9–1.1)을 쓴다(엔진 런타임 44장). `PlayerStart` 전에 tick을 돌리지 않는 것은 `SetFixedAccumulationHeld`, 서버 pause는 `SetPaused`다. 시뮬레이션 dt는 늘 `1 / rate`다.

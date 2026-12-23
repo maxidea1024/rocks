@@ -1,0 +1,71 @@
+class HeroSave : SaveData {
+    @save var Coins: int = 0;
+    @save var Chests: Set<string>;
+
+    fn AddCoins(amount: int) {
+        Coins += amount;
+    }
+
+    override fn DataVersion(): uint32 {
+        return 2;
+    }
+
+    override fn OnLoaded(storedVersion: uint32) {
+        if (storedVersion < 2) {
+            Coins = Coins * 100;
+        }
+    }
+}
+
+class Marker : ScriptableComponent {
+}
+
+class Progress : WorldService {
+    var Data: HeroSave?;
+
+    async fn Valid(source: SaveData, slot: string) {
+        let fresh: HeroSave = Saves.New<HeroSave>();
+        let any: Result<SaveData> = await Saves.Load<SaveData>(slot);
+        let loaded: Result<HeroSave> = await Saves.Load<HeroSave>("Main");
+        Data = try await Saves.LoadOrNew<HeroSave>("Main");
+        let saved: Result<void> = await Saves.Save(fresh, "Main");
+        Saves.SaveAndForget(source, slot);
+        let exists: bool = try await Saves.Exists("Main");
+        try await Saves.Delete("Main");
+        let slots: Array<string> = try await Saves.List();
+        let request: LoadRequest<HeroSave> = Saves.Load<HeroSave>("Main");
+        let done: bool = request.IsDone;
+        let part: float = request.Progress;
+        _ = await request;
+        _ = any; _ = loaded; _ = saved; _ = exists; _ = slots; _ = done; _ = part;
+    }
+
+    async fn Errors(marker: Marker, slot: string) {
+        _ = Saves.New();
+        _ = Saves.New<SaveData>();
+        _ = Saves.New<Marker>();
+        _ = await Saves.LoadOrNew<SaveData>(slot);
+        _ = await Saves.Load<int>(slot);
+        _ = await Saves.Load<HeroSave>(3);
+        _ = await Saves.Save(marker, slot);
+        _ = await Saves.Save(Data, slot);
+        _ = await Saves.Save(slot);
+        Saves.SaveAndForget(marker, slot);
+        let wrong: Result<bool> = await Saves.Save(Saves.New<HeroSave>(), slot);
+        _ = await Saves.Remove(slot);
+        _ = wrong;
+    }
+}
+
+class Named : ScriptableComponent {
+    async fn Store(source: SaveData) {
+        let named: LoadRequest<void> = Saves.Save(source, "Main");
+        let result: Result<void> = await named;
+        _ = result;
+    }
+
+    async fn Optional() {
+        _ = Saves.New<HeroSave?>();
+        _ = await Saves.Load<HeroSave?>("Main");
+    }
+}

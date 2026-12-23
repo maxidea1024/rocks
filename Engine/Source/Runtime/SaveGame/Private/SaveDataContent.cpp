@@ -176,6 +176,13 @@ CreateSavedObject(ObjectRegistry& registry, const ObjectAccessContext& access,
         return Result<Out>::Failure(root.Error());
     }
 
+    if (options.beforeLoaded != nullptr) {
+        if (auto adjusted = options.beforeLoaded(options.hookContext, root.Value().Handle());
+            !adjusted) {
+            return Result<Out>::Failure(adjusted.Error());
+        }
+    }
+
     {
         auto borrowed = registry.Resolve<SaveData>(access, root.Value().Handle());
         if (!borrowed) {
@@ -188,6 +195,13 @@ CreateSavedObject(ObjectRegistry& registry, const ObjectAccessContext& access,
         }
 
         object.Value()->OnLoaded(description.dataVersion);
+    }
+
+    if (options.afterLoaded != nullptr) {
+        if (auto checked = options.afterLoaded(options.hookContext, root.Value().Handle());
+            !checked) {
+            return Result<Out>::Failure(checked.Error());
+        }
     }
 
     return root;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Material/BakeMaterialScan.h"
+#include "../Material/BakeMaterialUse.h"
 #include "../Material/BakeMaterialValues.h"
 #include "../Material/BakeSupplyView.h"
 #include "../Texture/BakeTextureSource.h"
@@ -190,8 +191,9 @@ struct DirectionalRecord {
     // 쓰지 않는 광원 번호다.
     static constexpr uint32 NotUsed = NumericLimits<uint32>::Max();
 
+    ObjectHandle component{};
     LightBakeKey key;
-    // 종류·방향·색·태양 번호·우선순위만 채운다.
+    // 종류·방향·색·태양 번호·우선순위·실시간 그림자와 구름 칸(FillRenderCloudLight)만 채운다.
     render::RenderLightDesc desc;
     // ExtractState::lights나 skyOnlyLights의 번호다(둘 가운데 하나만).
     uint32 light = NotUsed;
@@ -214,7 +216,9 @@ struct FogRecord {
 struct CloudRecord {
     ObjectHandle component{};
     LightBakeKey key;
-    bool hasMaterial = false;
+    render::RenderVolumetricCloudDesc desc;
+    // 빈 값이면 구름이 없는 것과 같다.
+    AssetId material;
 };
 
 // 하늘에만 보일 수 있는 정적 메시 컴포넌트다. 하늘을 고른 뒤에 쓸지 정한다.
@@ -276,15 +280,18 @@ struct SkyRecord {
     Vec3d position;
     double distanceThreshold = 0.0;
     bool emissiveOnly = false;
+    // 구름 sky AO 칸(FillRenderCloudAmbientOcclusion)과 present만 채운다.
+    render::RenderSkyLightDesc cloudOcclusion;
 };
 
-// 머티리얼 번역 하나다(같은 variantHash 조합이 나눈다 — 14.9.1절). IG4a2 해석기가 모듈을
+// 머티리얼 번역 하나다(용도와 variantHash가 같은 조합이 나눈다 — 14.9.1절). IG4a2 해석기가 모듈을
 // 평가한다.
 struct MaterialTranslationRecord {
     explicit MaterialTranslationRecord(Allocator& allocator) noexcept
         : translation(allocator), scan(allocator) {
     }
 
+    bake_material::BakeMaterialUse use = bake_material::BakeMaterialUse::Surface;
     ContentHash variantHash;
     material::MaterialTranslation translation;
     // 번역·상태 검사가 Error 없이 끝났다(거짓이면 평가하지 않는다).
@@ -380,6 +387,10 @@ struct ExtractState {
     Array<CloudRecord> clouds;
     render::RenderSkyAtmosphereDesc atmosphere;
     render::RenderHeightFogDesc fog;
+    // 하늘에 넣는 구름이다. present면 cloudMaterial이 그 머티리얼이다. 머티리얼 단계가 Volume
+    // 도메인이 아닌 것을 뺀다. 조합 번호가 밀리지 않도록 materials에 넣지 않는다(14.13.3절).
+    render::RenderVolumetricCloudDesc cloud;
+    MaterialRecord cloudMaterial;
     const DirectionalRecord* atmosphereSuns[render::RenderAtmosphereLightCount] = {};
     const DirectionalRecord* fogSun = nullptr;
     // 하늘을 고르기 전에 모은 하늘 전용 후보다(CollectSkyCapture가 정하고 비운다).
@@ -470,6 +481,10 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept;
 // 채운다(ExtractMaterialTextures.cpp — 14.9.4절 "검사"). 텍스처마다 한 번 열고 빌드하지 않는다. 쓸
 // 수 없는 텍스처는 IGN034, 원본 없음은 IGN023이다.
 Result<void> ResolveMaterialTextures(ExtractState& state) noexcept;
+
+// 조합의 상수 블록을 평가한다(ExtractMaterialConstants.cpp — ResolveMaterialTextures 뒤). record는
+// 값과 번역이 있어야 한다. 오류: 할당 실패, 평가 계약 위반(부르는 쪽이 IGN033을 낸다).
+Result<void> EvaluateMaterialConstants(ExtractState& state, MaterialRecord& record) noexcept;
 
 // 원점을 정하고 정렬·번호를 매겨 out.scene(표면은 빼고)과 대상 Level을 채우고 장면 단위 진단을
 // 더한다(ExtractAssemble.cpp).
