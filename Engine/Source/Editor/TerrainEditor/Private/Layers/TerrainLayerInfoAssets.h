@@ -47,6 +47,10 @@ public:
     // 빈 이름이 없으면 AlreadyExists, 만들기와 저장의 오류.
     Result<AssetId> Create(StringView layerName, StringView folder) const noexcept;
 
+    // path에 layerName의 layer info를 만들고 저장한다. 내용과 오류는 Create와 같다. 이미 있는
+    // 경로는 AlreadyExists다.
+    Result<AssetId> CreateAt(StringView layerName, StringView path) const noexcept;
+
     // folder와 그 아래 폴더에서 layerName의 layer info를 찾는다. 여럿이면 folder에 가장 가까운(폴더
     // 경로가 가장 짧은) 것이고, 그것도 같으면 경로 순서로 앞의 것이다. 구멍 layer의 layer info는
     // 세지 않는다. 없으면 null이다. 오류: folder가 폴더 경로가 아니면 InvalidArgument, 할당 실패.

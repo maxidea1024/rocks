@@ -95,7 +95,9 @@ Result<bool> AcceptsAssetFor(const InspectorAssetTarget& target, AssetId asset) 
 
     InspectorAssetTypeGate gate(target.types, target.meta, target.expected.Value(),
                                 target.allocator);
-    return gate.Accepts(entry.Value()->type);
+    auto accepted = gate.Accepts(entry.Value()->type);
+    return accepted && accepted.Value() ? Result<bool>::Success(target.Passes(asset))
+                                        : Move(accepted);
 }
 
 Result<AssetId> PackageAssetOf(const InspectorAssetContext& context, ObjectHandle object,
@@ -186,7 +188,7 @@ Result<AssetId> SelectedAssetFor(const InspectorAssetTarget& target) noexcept {
             return Result<AssetId>::Failure(accepted.Error());
         }
 
-        if (accepted.Value()) {
+        if (accepted.Value() && target.Passes(asset)) {
             return Result<AssetId>::Success(asset);
         }
     }

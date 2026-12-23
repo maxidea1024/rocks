@@ -493,6 +493,46 @@ TEST(Terrain_TargetLayerRename) {
 }
 
 // 고른 edit layer에서만 255다. 이미 가득 찬 component는 기록하지 않는다.
+// 보이는 차례는 지형에 남고, 이름 바꾸기와 지우기를 따라간다. 목록의 차례는 그대로다.
+TEST(Terrain_TargetLayerOrdering) {
+    PaintScene scene(1, 1);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Name grass = scene.fixture.Intern("Grass");
+    const Name rock = scene.fixture.Intern("Rock");
+    const Name moss = scene.fixture.Intern("Moss");
+    TerrainTargetLayerOrdering ordering;
+    REQUIRE(ReadTerrainTargetLayerOrdering(world, scene.owner, ordering));
+    CHECK(ordering.order == TerrainTargetLayerOrder::Default && !ordering.isDescending);
+    CHECK(ordering.names.IsEmpty());
+
+    ordering.order = TerrainTargetLayerOrder::Custom;
+    ordering.isDescending = true;
+    REQUIRE(ordering.names.TryPushBack(rock) && ordering.names.TryPushBack(grass));
+    auto changed = SetTerrainTargetLayerOrdering(world, scene.owner, ordering);
+    REQUIRE(changed);
+    CHECK(changed.Value());
+    changed = SetTerrainTargetLayerOrdering(world, scene.owner, ordering);
+    REQUIRE(changed);
+    CHECK(!changed.Value());
+
+    TerrainTargetLayerOrdering read;
+    REQUIRE(RenameTerrainTargetLayer(world, scene.owner, rock, moss));
+    REQUIRE(ReadTerrainTargetLayerOrdering(world, scene.owner, read));
+    CHECK(read.order == TerrainTargetLayerOrder::Custom && read.isDescending);
+    REQUIRE(read.names.Size() == 2);
+    CHECK(read.names[0] == moss && read.names[1] == grass);
+
+    TerrainDiscardChangeSink sink;
+    REQUIRE(RemoveTerrainTargetLayer(world, scene.owner, moss, sink));
+    REQUIRE(ReadTerrainTargetLayerOrdering(world, scene.owner, read));
+    REQUIRE(read.names.Size() == 1);
+    CHECK(read.names[0] == grass);
+    const TerrainCreateTargetLayer left[] = {{grass, OpsGrass}};
+    CHECK(ListIs(scene, left));
+    CHECK(!ReadTerrainTargetLayerOrdering(world, ObjectHandle{}, read));
+}
+
 TEST(Terrain_FillPaintLayer) {
     PaintScene scene(2, 1);
     REQUIRE(scene.ready);

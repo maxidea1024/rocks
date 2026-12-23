@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainLayerList.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainAllowListEffect.h"
@@ -81,7 +82,14 @@ Result<void> TerrainEditMode::MakePaintLayers(const editor::PanelServices& servi
         return Result<void>::Failure(layers.Error());
     }
 
+    auto list = UniquePtr<TerrainLayerList>::TryMake(allocator_, *target_, service_,
+                                                     layers.Value()->MaterialLayers());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
     layers_ = Move(layers.Value());
+    layerList_ = Move(list.Value());
     return Result<void>::Success();
 }
 

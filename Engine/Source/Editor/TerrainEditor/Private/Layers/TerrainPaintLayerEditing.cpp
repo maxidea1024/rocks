@@ -11,6 +11,7 @@
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainLayerInfoAssets.h"
 #include "TerrainLayerInfoNames.h"
+#include "TerrainLayerOrdering.h"
 #include "TerrainPaintLayerEditing.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -22,14 +23,11 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Object/ObjectRegistry.h>
-#include <Terrain/Actors/TerrainProxy.generated.h>
-#include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainInfoLayer.h>
-#include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <World/World.h>
@@ -46,6 +44,9 @@ constexpr StringView LayerFillTitle("Filling Terrain Layer");
 constexpr StringView LayerAssignTitle("Assigning Asset to Target Layer");
 constexpr StringView LayerCreateInfoTitle("Creating New Terrain Layer");
 constexpr StringView LayerRemoveTitle("Delete Layer");
+constexpr StringView LayerSubtractiveTitle("Set Target Layer Subtractive Blend");
+constexpr StringView LayerOrderTitle("Change Target Layer Sort Order");
+constexpr StringView LayerMoveTitle("Reorder Target Layer");
 constexpr usize LayerTitleBytes = 128;
 constexpr usize LayerFolderBytes = 256;
 
@@ -54,25 +55,6 @@ struct LayerInfoChange {
     Name layer{};
     AssetId layerInfo{};
 };
-
-// 겹치지 않고 null이 아닌 것만 더한다.
-Result<void> LayerAddMaterial(Array<AssetId>& out, const AssetId& material) noexcept {
-    return material.IsNull() || out.Contains(material) ? Result<void>::Success()
-                                                       : out.TryPushBack(material);
-}
-
-// proxy나 component의 머티리얼을 더한다.
-Result<void> LayerAddMaterials(Array<AssetId>& out, const SoftObjectRef<MaterialBase>& material,
-                               const Array<TerrainPerLodMaterial>& perLod) noexcept {
-    Result<void> added = LayerAddMaterial(out, material.asset);
-    for (const TerrainPerLodMaterial& lod : perLod) {
-        if (added) {
-            added = LayerAddMaterial(out, lod.material.asset);
-        }
-    }
-
-    return added;
-}
 
 // 겹치거나 엔진이 쓰는 layer info라 넣지 못한 layer를 알린다.
 void LayerWarnSkipped(StringView layer, const AssetId& layerInfo) noexcept {
@@ -94,8 +76,8 @@ TerrainPaintLayerEditing::TerrainPaintLayerEditing(TerrainToolTarget& target,
                                                    editor::EditorAssetSession* assets,
                                                    const editor::EditorLevelSession* levels,
                                                    Calls&& calls) noexcept
-    : target_(target), document_(document), preferences_(preferences), service_(service),
-      assets_(assets), levels_(levels), calls_(Move(calls)) {
+    : target_(target), document_(document), preferences_(preferences), assets_(assets),
+      levels_(levels), materialLayers_(target, service), calls_(Move(calls)) {
 }
 
 // --- 명령
@@ -301,16 +283,8 @@ bool TerrainPaintLayerEditing::Clear(Name layer) noexcept {
         return false;
     }
 
-    // 고른 edit layer의 이름을 undo 메뉴에 보인다. 읽지 못하면 이름 없이 보인다.
-    String layerName(TerrainAllocator());
-    auto name = target_.GetWorld().With<TerrainEditLayer>(
-        target_.EditLayerObject(), [](TerrainEditLayer& value) noexcept { return value.name; });
-    if (name) {
-        (void)ReadName(name.Value(), layerName);
-    }
-
     StringBuilder<LayerTitleBytes> title(TerrainAllocator());
-    title.AppendFormat("Clear Edit Layer {} Data", layerName.View());
+    AppendClearTitle(title);
     return End(RunWeights(title.View(), layer, false));
 }
 
@@ -339,34 +313,77 @@ bool TerrainPaintLayerEditing::Assign(Name layer, const AssetId& layerInfo) noex
     return End(RunAssign(LayerAssignTitle, layer, layerInfo));
 }
 
-AssetId TerrainPaintLayerEditing::CreateLayerInfo(Name layer) noexcept {
+bool TerrainPaintLayerEditing::ClearHeights() noexcept {
+    return Begin() && End(RunClear(TerrainEditLayerClearTargets::Heightmap));
+}
+
+bool TerrainPaintLayerEditing::ClearHoles() noexcept {
+    return Begin() && End(RunClear(TerrainEditLayerClearTargets::Visibility));
+}
+
+bool TerrainPaintLayerEditing::SetSubtractive(Name layer, bool isSubtractive) noexcept {
     if (!Begin()) {
-        return {};
+        return false;
     }
 
-    String name(TerrainAllocator());
-    String folder(TerrainAllocator());
-    Result<void> ready = assets_ != nullptr && assets_->IsOpen()
-                             ? CheckNoInfo(layer)
-                             : Result<void>::Failure(ErrorCode::NotReady);
+    const TerrainInfoLayer* found = Find(layer);
+    if (found == nullptr || found->layerInfo.IsNull()) {
+        return End(Refuse(TerrainEditBlockText(found == nullptr ? TerrainEditBlock::NoPaintLayer
+                                                                : TerrainEditBlock::NoLayerInfo)));
+    }
+
+    const AssetId layerInfo = found->layerInfo;
+    bool changed = false;
+    const auto edit = [&](TerrainChangeSink&) noexcept -> Result<void> {
+        auto done = SetTerrainEditLayerSubtractive(target_.GetWorld(), Owner(), target_.EditLayer(),
+                                                   layerInfo, isSubtractive);
+        changed = done && done.Value();
+        return LayerDone(done);
+    };
+    return End(Run(LayerSubtractiveTitle, TerrainToolTransaction::Edit::CreateLambda(edit)) &&
+               changed);
+}
+
+bool TerrainPaintLayerEditing::SetOrder(TerrainTargetLayerOrder order, bool isDescending,
+                                        Span<const Name> shown) noexcept {
+    if (!Begin()) {
+        return false;
+    }
+
+    TerrainTargetLayerOrdering ordering;
+    Result<void> ready = ReadTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
+    ordering.order = order;
+    ordering.isDescending = isDescending;
+    if (ready && order == TerrainTargetLayerOrder::Custom && ordering.names.IsEmpty()) {
+        ready = ordering.names.TryAppend(shown);
+    }
+
+    return End(ready ? RunOrdering(LayerOrderTitle, ordering)
+                     : Fail(LayerOrderTitle, ready.Error(), TerrainLayerFailedText()));
+}
+
+bool TerrainPaintLayerEditing::MoveLayer(Name layer, Name target, Span<const Name> shown) noexcept {
+    if (!Begin()) {
+        return false;
+    }
+
+    TerrainTargetLayerOrdering ordering;
+    Result<void> ready = ReadTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
+    ordering.order = TerrainTargetLayerOrder::Custom;
     if (ready) {
-        ready = ReadName(layer, name);
+        ready = TerrainLayerOrdering::Move(shown, layer, target, ordering.names);
     }
 
-    if (ready) {
-        ready = ReadFolder(folder);
-    }
+    return End(ready ? RunOrdering(LayerMoveTitle, ordering)
+                     : Fail(LayerMoveTitle, ready.Error(), TerrainLayerFailedText()));
+}
 
-    auto created = ready ? TerrainLayerInfoAssets(*assets_, preferences_.ProjectSettings())
-                               .Create(name.View(), folder.View())
-                         : Result<AssetId>::Failure(ready.Error());
-    if (!created) {
-        (void)End(Fail(LayerCreateInfoTitle, created.Error(), TerrainLayerInfoFailedText()));
-        return {};
-    }
+AssetId TerrainPaintLayerEditing::CreateLayerInfo(Name layer) noexcept {
+    return Begin() ? RunCreateInfo(layer, StringView()) : AssetId{};
+}
 
-    const bool assigned = RunAssign(LayerCreateInfoTitle, layer, created.Value());
-    return End(assigned) ? created.Value() : AssetId{};
+AssetId TerrainPaintLayerEditing::CreateLayerInfoAt(Name layer, StringView path) noexcept {
+    return Begin() ? RunCreateInfo(layer, path) : AssetId{};
 }
 
 bool TerrainPaintLayerEditing::Remove(Name layer) noexcept {
@@ -411,84 +428,37 @@ Result<void> TerrainPaintLayerEditing::ReadFolder(String& out) const noexcept {
     return out.TryAssign(path.View());
 }
 
-Result<void> TerrainPaintLayerEditing::CollectMaterialNames(Array<Name>& out) const noexcept {
+Result<void> TerrainPaintLayerEditing::CollectMaterialNames(Array<Name>& out) noexcept {
     out.Clear();
-    Array<AssetId> materials(TerrainAllocator());
-    if (auto collected = CollectMaterials(materials); !collected) {
-        return collected;
+    auto names = materialLayers_.Names();
+    if (!names) {
+        return Result<void>::Failure(names.Error());
     }
 
-    NamePool* names = target_.GetWorld().Objects().Names();
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    // 구멍 layer의 이름이 pool에 없으면 그런 이름의 layer도 없다.
-    auto hole = names->TryFind(EngineTerrainHoleLayerName);
-    Array<Name> found(TerrainAllocator());
-    for (const AssetId& material : materials) {
-        if (auto read = service_.CollectMaterialLayers(material, *names, found); !read) {
-            Log::Warning(LogTerrainEditor,
-                         "The paint layers of terrain material {Material} could not be read: "
-                         "{Error}",
-                         material, ErrorCodeName(read.Error()));
+    const TerrainInfo* info = target_.Info();
+    for (const Name name : names.Value()) {
+        if (info == nullptr || info->FindLayer(name) != nullptr) {
             continue;
         }
 
-        const TerrainInfo* info = target_.Info();
-        for (const Name name : found) {
-            const bool isHole = hole && hole.Value() == name;
-            if (name.IsNone() || isHole || out.Contains(name) || info == nullptr ||
-                info->FindLayer(name) != nullptr) {
-                continue;
-            }
-
-            if (auto added = out.TryPushBack(name); !added) {
-                return added;
-            }
+        if (auto added = out.TryPushBack(name); !added) {
+            return added;
         }
     }
 
     return Result<void>::Success();
 }
 
-Result<void> TerrainPaintLayerEditing::CollectMaterials(Array<AssetId>& out) const noexcept {
-    const TerrainInfo* info = target_.Info();
-    if (info == nullptr) {
-        return Result<void>::Success();
+TerrainEditBlock TerrainPaintLayerEditing::WeightBlock(Name layer) const noexcept {
+    if (!layer.IsNone()) {
+        const TerrainInfoLayer* found = Find(layer);
+        if (found == nullptr || found->layerInfo.IsNull()) {
+            return found == nullptr ? TerrainEditBlock::NoPaintLayer
+                                    : TerrainEditBlock::NoLayerInfo;
+        }
     }
 
-    World& world = target_.GetWorld();
-    // 부서지는 중인 객체는 건너뛴다. 할당 실패만 오류다.
-    Result<void> added = Result<void>::Success();
-    const auto addProxy = [&](ObjectHandle proxy) noexcept {
-        (void)world.With<TerrainProxy>(proxy, [&](TerrainProxy& value) noexcept {
-            if (added) {
-                added =
-                    LayerAddMaterials(out, value.terrainMaterial, value.perLodOverrideMaterials);
-            }
-        });
-    };
-    addProxy(info->Owner());
-    for (usize index = 0; index < info->RegionCount(); ++index) {
-        addProxy(info->RegionAt(index));
-    }
-
-    Array<ObjectHandle> components(TerrainAllocator());
-    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
-        return listed;
-    }
-
-    for (const ObjectHandle component : components) {
-        (void)world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-            if (added) {
-                added =
-                    LayerAddMaterials(out, value.overrideMaterial, value.perLodOverrideMaterials);
-            }
-        });
-    }
-
-    return added;
+    return TerrainLayerBlock(target_);
 }
 
 Result<AssetId> TerrainPaintLayerEditing::Prepare(const TerrainLayerInfoAssets& assets, Name layer,
@@ -596,6 +566,76 @@ bool TerrainPaintLayerEditing::RunAssign(StringView title, Name layer,
             SetTerrainTargetLayerInfo(target_.GetWorld(), Owner(), layer, layerInfo, sink);
         changed = assigned && assigned.Value();
         return LayerDone(assigned);
+    };
+    return Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
+}
+
+AssetId TerrainPaintLayerEditing::RunCreateInfo(Name layer, StringView path) noexcept {
+    String name(TerrainAllocator());
+    String folder(TerrainAllocator());
+    Result<void> ready = assets_ != nullptr && assets_->IsOpen()
+                             ? CheckNoInfo(layer)
+                             : Result<void>::Failure(ErrorCode::NotReady);
+    if (ready) {
+        ready = ReadName(layer, name);
+    }
+
+    if (ready && path.IsEmpty()) {
+        ready = ReadFolder(folder);
+    }
+
+    const auto create = [&]() noexcept {
+        const TerrainLayerInfoAssets assets(*assets_, preferences_.ProjectSettings());
+        return path.IsEmpty() ? assets.Create(name.View(), folder.View())
+                              : assets.CreateAt(name.View(), path);
+    };
+    auto created = ready ? create() : Result<AssetId>::Failure(ready.Error());
+    if (!created) {
+        (void)End(Fail(LayerCreateInfoTitle, created.Error(), TerrainLayerInfoFailedText()));
+        return {};
+    }
+
+    const bool assigned = RunAssign(LayerCreateInfoTitle, layer, created.Value());
+    return End(assigned) ? created.Value() : AssetId{};
+}
+
+bool TerrainPaintLayerEditing::RunClear(TerrainEditLayerClearTargets targets) noexcept {
+    if (const TerrainEditBlock block = TerrainLayerBlock(target_);
+        block != TerrainEditBlock::None) {
+        return Refuse(TerrainEditBlockText(block));
+    }
+
+    StringBuilder<LayerTitleBytes> title(TerrainAllocator());
+    AppendClearTitle(title);
+    bool changed = false;
+    const auto edit = [&](TerrainChangeSink& sink) noexcept -> Result<void> {
+        auto cleared =
+            ClearTerrainEditLayer(target_.GetWorld(), Owner(), target_.EditLayer(), targets, sink);
+        changed = cleared && cleared.Value();
+        return LayerDone(cleared);
+    };
+    return Run(title.View(), TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
+}
+
+void TerrainPaintLayerEditing::AppendClearTitle(StringBuilderBase& out) const noexcept {
+    // 고른 edit layer의 이름을 undo 메뉴에 보인다. 읽지 못하면 이름 없이 보인다.
+    String layerName(TerrainAllocator());
+    auto name = target_.GetWorld().With<TerrainEditLayer>(
+        target_.EditLayerObject(), [](TerrainEditLayer& value) noexcept { return value.name; });
+    if (name) {
+        (void)ReadName(name.Value(), layerName);
+    }
+
+    out.AppendFormat("Clear Edit Layer {} Data", layerName.View());
+}
+
+bool TerrainPaintLayerEditing::RunOrdering(StringView title,
+                                           const TerrainTargetLayerOrdering& ordering) noexcept {
+    bool changed = false;
+    const auto edit = [&](TerrainChangeSink&) noexcept -> Result<void> {
+        auto done = SetTerrainTargetLayerOrdering(target_.GetWorld(), Owner(), ordering);
+        changed = done && done.Value();
+        return LayerDone(done);
     };
     return Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
 }

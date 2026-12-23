@@ -220,6 +220,7 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
         holes->ReserveCheck();
     }
 
+    ++self.packagesRevision_;
     self.brushImages_.PackagesChanged(packages);
     self.holeMasks_.PackagesChanged();
     // layer info의 표시 색이 바뀌었을 수도 있다.

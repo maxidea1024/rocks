@@ -70,7 +70,10 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "applyWithoutMovingPaint",
                                       "brushComponentIncludesBorder",
                                       "brushTexture",
-                                      "brushImage"};
+                                      "brushImage",
+                                      "usesLayerInfoFolder",
+                                      "layerInfoFolder",
+                                      "showsUnusedLayers"};
 
 constexpr TextLiteral PanelSourceText = Loc("TerrainEditor.Panel.Source", "Source");
 constexpr TextLiteral PanelFileText = Loc("TerrainEditor.Panel.File", "Heightmap File");

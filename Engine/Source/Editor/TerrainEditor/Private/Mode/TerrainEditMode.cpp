@@ -6,6 +6,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/TerrainLayerList.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
@@ -135,6 +136,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
 
         settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
         settings.applyWithoutMovingPaint = stored.applyWithoutMovingPaint;
+        settings.showsUnusedLayers = stored.showsUnusedLayers;
         settings.usesLayerInfoFolder = folder.isUsed;
         // 실패(할당)하면 빈 경로라 레벨 옆의 폴더를 쓴다.
         (void)settings.layerInfoFolder.TryAssign(folder.path.View());
@@ -348,6 +350,7 @@ void TerrainEditMode::Stop() noexcept {
     sizing_.Reset();
     brush_.Reset();
     stroke_.Reset();
+    layerList_.Reset();
     layers_.Reset();
     importGizmo_.Reset();
     region_.Reset();
@@ -560,7 +563,8 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .resizeMode = value.resizeMode,
         .importTransform = value.importTransform,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt,
-        .applyWithoutMovingPaint = value.applyWithoutMovingPaint};
+        .applyWithoutMovingPaint = value.applyWithoutMovingPaint,
+        .showsUnusedLayers = value.showsUnusedLayers};
 }
 
 TerrainEditBlock TerrainEditMode::ModeBlock() const noexcept {

@@ -213,3 +213,8 @@
   - 에셋 태그 `layerName`(`TerrainLayerInfoTags`)을 더했다. 이미 저장한 layer info는 다시 저장해야 태그가 생긴다.
   - 새 layer info를 두는 폴더를 도구 설정과 사용자 층에 더했다(`usesLayerInfoFolder`, `layerInfoFolder`).
   - TN8c1 리뷰 반영: 빼기 표시가 옮긴 칠을 따른다. 진행 중 편집과 목록 바꾸기를 막는 타입을 칠을 건드리기 전에 본다.
+- 개정 194(2026-12-24): TN8d 세부 스펙과 TN8d1 구현(8.10.5절).
+  - TN8d를 TN8d1(값과 명령), TN8d2(화면), TN8d3(섬네일)으로 나눴다. 줄의 구성, 안내 문구, 메뉴, 자동 채우기 창, 차례 열거형, 거르기의 뜻을 정했다.
+  - 차례(`targetLayerOrder`, `isTargetLayerOrderDescending`, `targetLayerCustomOrder`)는 `Terrain`의 편집 전용 필드에, 안 쓰는 layer 보이기(`showsUnusedLayers`)는 사용자 설정에 저장한다.
+  - layer info 칸은 이름이 맞는 에셋만 보인다. Inspector의 `InspectorAssetEntryBox`에 `filter`를 더했다(RocksStrata 29장 개정 58).
+  - TN8c2 리뷰 반영: `layerName` 태그가 없는 layer info는 열어서 이름을 확인한다. 지워진 layer info는 빈칸으로 본다. 경로는 별칭까지 따라가 찾는다(`AssetService::FindEntry`). 편집이 막힌 까닭을 알림으로 보인다.

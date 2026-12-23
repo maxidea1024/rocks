@@ -1,0 +1,39 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Text/Name.h>
+#include <Core/Text/String.h>
+#include <Object/AssetId.h>
+#include <Terrain/Layers/TerrainLayerBlendMethod.h>
+#include <Terrain/TerrainAllocator.h>
+
+namespace rocks {
+
+// Target Layers 목록의 칠 layer 하나다(Docs/Design/Terrain 8.10.5절). TerrainLayerList가 채우고
+// 패널의 줄이 보인다.
+struct TerrainLayerEntry {
+    // World의 이름과 그 글자다.
+    Name layer{};
+    String name{TerrainAllocator()};
+    // 목록에 정한 layer info다. 지워진 에셋일 수도 있다.
+    AssetId layerInfo{};
+    // layer info를 읽었다. 거짓이면 정하지 않았거나 에셋이 없다. 아래 섞기 값은 참일 때만 뜻이
+    // 있다.
+    bool hasLayerInfo = false;
+    TerrainLayerBlendMethod blendMethod = TerrainLayerBlendMethod::None;
+    // 섞기 묶음의 이름이다. PremultipliedAlphaBlending만 묶음을 쓰므로 나머지는 비어 있다.
+    String blendGroup{TerrainAllocator()};
+    // 고른 edit layer에서 빼기로 섞는다.
+    bool isSubtractive = false;
+    // 지형의 머티리얼이 이 이름을 쓴다.
+    bool isInMaterial = false;
+    // 목록에 보인다. 거르기에 걸리면 거짓이다.
+    bool isShown = true;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

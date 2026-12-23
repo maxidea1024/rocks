@@ -129,6 +129,12 @@ Result<AssetId> TerrainLayerInfoAssets::Create(StringView layerName,
         return Made::Failure(free.Error());
     }
 
+    return CreateAt(layerName, path.View());
+}
+
+Result<AssetId> TerrainLayerInfoAssets::CreateAt(StringView layerName,
+                                                 StringView path) const noexcept {
+    using Made = Result<AssetId>;
     const StringView source = DefaultSource();
     const TerrainSettings fallback(TerrainAllocator());
     const struct {
@@ -137,7 +143,7 @@ Result<AssetId> TerrainLayerInfoAssets::Create(StringView layerName,
         const TerrainSettings& settings;
         bool isCopy;
     } content{.layerName = layerName,
-              .path = path.View(),
+              .path = path,
               .settings = settings_ != nullptr ? *settings_ : fallback,
               .isCopy = !source.IsEmpty()};
     const auto fill = [&content](const editor::AssetCreateInitArgs& args) noexcept {

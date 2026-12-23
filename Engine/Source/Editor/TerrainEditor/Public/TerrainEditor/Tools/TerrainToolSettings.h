@@ -258,6 +258,11 @@ public:
                    Help = "The folder where new layer info assets are created and looked up. When "
                           "off, the shared assets folder next to the level is used.")
     String layerInfoFolder;
+
+    // 지형에 칠하지 않은 layer도 목록에 보인다(8.10.5절).
+    ROCKS_PROPERTY(Edit, Category = "Target Layers", DisplayName = "Show Unused Layers",
+                   Help = "Whether layers that are not painted anywhere on the terrain are listed.")
+    bool showsUnusedLayers = true;
 };
 
 } // namespace rocks

@@ -10,6 +10,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Terrain::isTargetLayerOrderDescending",
+      "id": "60f507d210f54a2981a6ddadb0861524",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Terrain::targetLayerCustomOrder",
+      "id": "ef6458557044415eb392ca0c470ae899",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Terrain::targetLayerOrder",
+      "id": "b7a106599fc64312954d6693ab0e200c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainCollisionComponent::sectionBase",
       "id": "0d3c8c4d045e4d53a912be2e0b7a85ef",
       "aliases": [],
@@ -880,6 +901,13 @@
       "kind": "type",
       "name": "rocks::TerrainStandardLayer",
       "id": "d45d42a591b1467ca692a1c73e6d52e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainTargetLayerOrder",
+      "id": "ff9a56a63bdd4431b631e25a2acc6c6a",
       "aliases": [],
       "retired": false
     },

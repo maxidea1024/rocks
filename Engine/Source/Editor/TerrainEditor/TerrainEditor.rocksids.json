@@ -101,6 +101,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::showsUnusedLayers",
+      "id": "4b52436cb9054ddf90fd7e079d2ce4a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::terrainEditorControlType",
       "id": "101ebfcc2a84466880ae8d86facd69ea",
       "aliases": [],
@@ -376,6 +383,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::sectionsPerComponent",
       "id": "fb5de5747fa346a7b4ac6bd133ee6158",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::showsUnusedLayers",
+      "id": "b3575976da7f4e16a6a89de28cae2067",
       "aliases": [],
       "retired": false
     },

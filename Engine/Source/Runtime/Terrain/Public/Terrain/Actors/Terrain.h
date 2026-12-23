@@ -1,10 +1,13 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/EditLayers/TerrainEditLayer.h>
+#include <Terrain/Layers/TerrainTargetLayerOrder.h>
 
 namespace rocks {
 
@@ -39,6 +42,19 @@ public:
     // 조작은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다.
     ROCKS_PROPERTY(EditorOnly)
     ObjectRefArray<TerrainEditLayer> editLayers;
+
+    // 편집기가 칠 layer 목록을 보이는 차례다(8.10.5절 — UE TargetLayerDisplayOrder와
+    // TargetLayerDisplayOrderList). 조작은 TerrainTools SetTerrainTargetLayerOrdering이 한다.
+    ROCKS_PROPERTY(EditorOnly)
+    TerrainTargetLayerOrder targetLayerOrder = TerrainTargetLayerOrder::Default;
+
+    // 거꾸로 보인다. Custom에서는 듣지 않는다.
+    ROCKS_PROPERTY(EditorOnly)
+    bool isTargetLayerOrderDescending = false;
+
+    // Custom 차례의 이름들이다. targetLayers에 없는 이름은 건너뛰고, 여기 없는 layer는 뒤에 보인다.
+    ROCKS_PROPERTY(EditorOnly)
+    Array<Name> targetLayerCustomOrder;
 #endif
 };
 

@@ -12,7 +12,7 @@ public:
     EntryIdValue(Allocator& allocator, const InspectorAssetContext& context,
                  InspectorAssetEntryArgs&& args) noexcept
         : InspectorEntryAssetValue(allocator, context, args.allowedType, args.allowClear,
-                                   Move(args.enabled)),
+                                   Move(args.enabled), Move(args.filter)),
           current_(Move(args.current)), onChanged_(Move(args.onChanged)) {
     }
 

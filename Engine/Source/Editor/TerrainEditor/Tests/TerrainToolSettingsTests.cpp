@@ -572,6 +572,8 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     values.paint.restriction = TerrainPaintingRestriction::ExistingOnly;
     values.paint.exclusiveMode = TerrainExclusivePaintMode::Never;
     values.applyWithoutMovingPaint = false;
+    CHECK(values.showsUnusedLayers);
+    values.showsUnusedLayers = false;
     REQUIRE(preferences.Save(values));
     const String saved = scene.UserFile();
 

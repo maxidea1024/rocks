@@ -22,12 +22,15 @@ class InspectorAssetMenu;
 // 않는다.
 // - allowClear: 거짓이면 Clear 항목이 없다.
 // - enabled: 켜짐이다(비면 참). 거짓이면 콤보와 Use Selected가 꺼지고 찾아가기는 남는다.
+// - filter: 타입이 맞는 에셋 가운데 고를 수 있는 것이다(비면 모두 — UE OnShouldFilterAsset의 반대).
+//   선택기의 목록, 붙여넣기, Use Selected에 듣는다. 이미 정한 값은 거르지 않는다.
 struct InspectorAssetEntryArgs {
     TypeId allowedType{};
     Delegate<AssetId()> current{};
     Delegate<void(AssetId)> onChanged{};
     bool allowClear = true;
     Delegate<bool()> enabled{};
+    Delegate<bool(AssetId)> filter{};
 };
 
 // 값은 칸이 모른다. 값이나 켜짐이 바뀌면 주인이 Refresh를 부른다.

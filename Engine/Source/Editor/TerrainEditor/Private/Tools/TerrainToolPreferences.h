@@ -68,6 +68,8 @@ public:
         // 멈춘 채 누르고 있어도 이어서 적용한다. 탭마다 하나다.
         bool applyWithoutMovingSculpt = true;
         bool applyWithoutMovingPaint = true;
+        // 칠하지 않은 layer도 목록에 보인다.
+        bool showsUnusedLayers = true;
 
         friend bool operator==(const Values&, const Values&) noexcept = default;
     };

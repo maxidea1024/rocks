@@ -20,6 +20,7 @@
 
 - 사람이 쓴 텍스트 경로는 별칭 표 "옛 경로 → AssetId"로 풀린다(계획 §9.1). 이동·이름 변경 때 추가하고 풀릴 때마다 `AliasResolved` 경고. 위치: `Config/AssetAliases.json`(버전 관리 대상, 팀 공유, 원자적 기록, 항목 정렬로 병합 충돌 최소화). 패키지 재검색으로는 복구되지 않는 사용자 데이터이므로 버전 관리가 백업이다(계획 문서의 "재검색으로 복원되는 캐시" 표현은 17절에서 고친다).
 - 만료: 항목은 생성 UTC와 만료 일수(기본 90, 설정)를 가진다. `asset-alias-prune`이 만료 항목을 지우며, 지우기 전 텍스트 참조 검색(`Config/`·스크립트)에서 쓰인 곳을 보고한다. `asset-alias-list`·`asset-alias-remove` 제공.
+- 색인 항목이 필요한 C++ 코드는 `AssetService::FindEntry(경로)`를 쓴다(2026-12-24, 지형 세션). 색인에서 먼저 찾고 없으면 별칭을 따라간다. `AssetIndex::FindByPath`는 별칭을 모른다. 시험은 `AssetAliasTable_ServiceResolves`다.
 
 ### 4.4 작업
 

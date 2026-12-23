@@ -68,6 +68,7 @@
 namespace rocks {
 
 class TerrainEditorWorldService;
+class TerrainLayerList;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
 struct TerrainRegionClip;
@@ -155,6 +156,10 @@ public:
     // 칠 layer 목록을 바꾸는 명령이다(8.10.4절).
     TerrainPaintLayerEditing& PaintLayers() noexcept {
         return *layers_;
+    }
+    // Target Layers 목록이다(8.10.5절). 패널이 보이기 전에 Refresh한다.
+    TerrainLayerList& LayerList() noexcept {
+        return *layerList_;
     }
     // 대상 지형이 component마다의 칠 layer 수를 제한하는지다(TerrainProxy의
     // maxPaintedLayersPerComponent). 주인이 없어 알 수 없으면 참이다.
@@ -734,6 +739,8 @@ private:
     UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainImportGizmo> importGizmo_;
     UniquePtr<TerrainPaintLayerEditing> layers_;
+    // layers_의 머티리얼 이름을 빌린다.
+    UniquePtr<TerrainLayerList> layerList_;
     UniquePtr<TerrainToolStroke> stroke_;
     UniquePtr<TerrainBrushStroke> brush_;
     // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.

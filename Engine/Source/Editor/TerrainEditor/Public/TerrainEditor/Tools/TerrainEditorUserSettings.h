@@ -82,6 +82,9 @@ struct TerrainEditorUserSettings {
 
     // 새 layer info를 두는 폴더의 논리 경로다.
     ROCKS_PROPERTY(UserConfig) String layerInfoFolder;
+
+    // 지형에 칠하지 않은 layer도 목록에 보인다.
+    ROCKS_PROPERTY(UserConfig) bool showsUnusedLayers = true;
 };
 
 } // namespace rocks

@@ -17,8 +17,8 @@ namespace rocks::editor {
 class InspectorEntryAssetValue : public InspectorAssetValue {
 public:
     InspectorEntryAssetValue(Allocator& allocator, const InspectorAssetContext& context,
-                             TypeId allowedType, bool allowClear,
-                             Delegate<bool()>&& enabled) noexcept;
+                             TypeId allowedType, bool allowClear, Delegate<bool()>&& enabled,
+                             Delegate<bool(AssetId)>&& filter = {}) noexcept;
 
     bool IsReadOnly() const noexcept override;
     bool IsClearable() const noexcept override;
@@ -47,6 +47,8 @@ protected:
     TypeId allowedType_{};
     bool allowClear_ = true;
     Delegate<bool()> enabled_;
+    // 타입이 맞는 에셋을 더 거른다. 묶이지 않으면 거르지 않는다.
+    Delegate<bool(AssetId)> filter_;
 };
 
 // 칸 하나의 메뉴와 줄이다.

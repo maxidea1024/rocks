@@ -8,17 +8,22 @@
 #include "../Mode/TerrainEditNotice.h"
 #include "../Tools/TerrainToolTransaction.h"
 #include "TerrainAutoFillOptions.h"
+#include "TerrainMaterialLayers.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <TerrainTools/World/TerrainEditLayerClearTargets.h>
+#include <TerrainTools/World/TerrainTargetLayerOrdering.h>
 #include <TerrainTools/World/TerrainTargetLayerRefusal.h>
 
 namespace rocks {
@@ -76,8 +81,8 @@ public:
     // 지형과 component가 쓰는 머티리얼의 칠 layer 가운데 목록에 없는 것을 더한다.
     bool AddFromMaterials() noexcept;
     // AddFromMaterials가 더할 이름을 out에 담는다(앞 내용은 지운다). 읽지 못한 머티리얼은 Warning을
-    // 남기고 건너뛴다. 머티리얼 패키지를 연다. 오류: 할당 실패.
-    Result<void> CollectMaterialNames(Array<Name>& out) const noexcept;
+    // 남기고 건너뛴다. 오류: 할당 실패.
+    Result<void> CollectMaterialNames(Array<Name>& out) noexcept;
     // 폴더에서 찾은 layer info를 넣는다. 지워진 에셋을 가리키는 layer는 빈 것으로 본다. 에셋을 모두
     // 찾고 만든 뒤에 목록을 바꾼다. 한 layer가 거부되어도 나머지는 채운다.
     bool AutoFill(const TerrainAutoFillOptions& options) noexcept;
@@ -93,12 +98,32 @@ public:
     // 새 에셋으로 옮긴다. 결과는 만든 에셋이고, 하지 못했으면
     // null이다.
     AssetId CreateLayerInfo(Name layer) noexcept;
+    // path에 새 layer info를 만들어 넣는다(사람이 고른 경로다). 나머지는 CreateLayerInfo와 같다.
+    AssetId CreateLayerInfoAt(Name layer, StringView path) noexcept;
+    // 고른 edit layer에서 layer를 빼기로 섞을지다. 숨기거나 잠근 edit layer도 바꾼다(UE).
+    bool SetSubtractive(Name layer, bool isSubtractive) noexcept;
+    // 고른 edit layer의 높이나 구멍을 모두 지운다.
+    bool ClearHeights() noexcept;
+    bool ClearHoles() noexcept;
+    // 목록을 보이는 차례를 바꾼다. shown은 지금 보이는 차례(TerrainLayerList::Order)다. Custom을
+    // 처음 고르면 그것이 저장된다.
+    bool SetOrder(TerrainTargetLayerOrder order, bool isDescending,
+                  Span<const Name> shown) noexcept;
+    // shown에서 layer를 target의 자리로 옮긴 차례를 저장하고 Custom으로 바꾼다.
+    bool MoveLayer(Name layer, Name target, Span<const Name> shown) noexcept;
     // 목록에서 빼고 모든 edit layer에서 그 칠을 지운다. 묻지 않는다.
     bool Remove(Name layer) noexcept;
 
     // 새 이름으로 쓸 수 없는 까닭의 글이다. 쓸 수 있으면 빈 글이다. current는 이름을 바꾸는
     // layer다. 글자를 칠 때마다 부른다.
     Text NameProblem(StringView name, Name current) const noexcept;
+    // 고른 edit layer에서 layer의 칠을 고칠 수 없는 까닭이다(Fill, Clear). layer가 빈 이름이면 edit
+    // layer만 본다(ClearHeights, ClearHoles). 할 수 있으면 None이다.
+    TerrainEditBlock WeightBlock(Name layer) const noexcept;
+    // 지형과 component의 머티리얼이 쓰는 칠 layer다.
+    TerrainMaterialLayers& MaterialLayers() noexcept {
+        return materialLayers_;
+    }
     // layer info를 찾고 만드는 폴더를 out에 담는다. 오류: 열린 레벨이 없으면 NotFound, 설정을 읽지
     // 못한 오류, 할당 실패.
     Result<void> ReadFolder(String& out) const noexcept;
@@ -120,6 +145,14 @@ private:
     bool Run(StringView title, const TerrainToolTransaction::Edit& edit) noexcept;
     // layer의 layer info를 바꾸는 Transaction이다.
     bool RunAssign(StringView title, Name layer, const AssetId& layerInfo) noexcept;
+    // 새 에셋을 만들어 layer에 넣는다. path가 비면 정한 폴더의 첫 빈 이름이다.
+    AssetId RunCreateInfo(Name layer, StringView path) noexcept;
+    // 고른 edit layer의 targets를 지운다.
+    bool RunClear(TerrainEditLayerClearTargets targets) noexcept;
+    // "Clear Edit Layer <이름> Data"다.
+    void AppendClearTitle(StringBuilderBase& out) const noexcept;
+    // 보이는 차례를 바꾸는 Transaction이다.
+    bool RunOrdering(StringView title, const TerrainTargetLayerOrdering& ordering) noexcept;
     // 고른 edit layer에서 layer를 채우거나 비운다.
     bool RunWeights(StringView title, Name layer, bool isFill) noexcept;
 
@@ -136,8 +169,6 @@ private:
     Result<void> CheckNoInfo(Name layer) const noexcept;
     // World 이름의 글자를 out에 담는다.
     Result<void> ReadName(Name name, String& out) const noexcept;
-    // 지형과 component가 쓰는 머티리얼을 겹치지 않게 담는다.
-    Result<void> CollectMaterials(Array<AssetId>& out) const noexcept;
     // layer의 에셋을 찾고, createsMissing이면 없는 것을 만든다. 없으면 null이다.
     Result<AssetId> Prepare(const TerrainLayerInfoAssets& assets, Name layer, StringView folder,
                             bool createsMissing) const noexcept;
@@ -145,9 +176,9 @@ private:
     TerrainToolTarget& target_;
     const TerrainToolDocument& document_;
     const TerrainToolPreferences& preferences_;
-    TerrainEditorWorldService& service_;
     editor::EditorAssetSession* assets_;
     const editor::EditorLevelSession* levels_;
+    TerrainMaterialLayers materialLayers_;
     Calls calls_;
     Optional<TerrainEditNotice> notice_;
 };

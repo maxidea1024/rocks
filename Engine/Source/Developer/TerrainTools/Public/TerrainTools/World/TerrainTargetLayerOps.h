@@ -11,6 +11,7 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/World/TerrainCreateTargetLayer.h>
+#include <TerrainTools/World/TerrainTargetLayerOrdering.h>
 #include <TerrainTools/World/TerrainTargetLayerRefusal.h>
 
 namespace rocks {
@@ -107,6 +108,17 @@ ROCKS_TERRAINTOOLS_API Result<bool> SetTerrainTargetLayerInfo(World& world, Obje
 // 구멍 layer의 이름, 이미 있는 이름.
 ROCKS_TERRAINTOOLS_API Result<bool> RenameTerrainTargetLayer(World& world, ObjectHandle terrain,
                                                              Name name, Name newName) noexcept;
+
+// 목록을 보이는 차례(8.10.5절)를 out에 읽는다. 오류: 할당 실패.
+ROCKS_TERRAINTOOLS_API Result<void>
+ReadTerrainTargetLayerOrdering(World& world, ObjectHandle terrain,
+                               TerrainTargetLayerOrdering& out) noexcept;
+
+// 목록을 보이는 차례를 바꾼다. 결과는 바뀌었는지다. 칠과 목록은 그대로다. 이름 바꾸기와 지우기는
+// names를 스스로 맞춘다.
+ROCKS_TERRAINTOOLS_API Result<bool>
+SetTerrainTargetLayerOrdering(World& world, ObjectHandle terrain,
+                              const TerrainTargetLayerOrdering& ordering) noexcept;
 
 } // namespace rocks
 

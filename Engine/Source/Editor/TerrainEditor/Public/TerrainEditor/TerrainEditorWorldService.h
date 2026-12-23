@@ -134,6 +134,12 @@ public:
     Result<void> CollectMaterialLayers(const AssetId& material, NamePool& names,
                                        Array<Name>& out) noexcept;
 
+    // 에셋 패키지가 바뀔 때마다 달라지는 번호다. 에셋에서 읽은 값을 적어 둔 쪽이 다시 읽을 때를
+    // 안다.
+    uint64 PackagesRevision() const noexcept {
+        return packagesRevision_;
+    }
+
     // Alpha와 Pattern 붓의 그림이다(8.9.4절). 편집 모드가 쓴다.
     TerrainEditorBrushImages& BrushImages() noexcept {
         return brushImages_;
@@ -183,6 +189,7 @@ private:
     TerrainEditorHoleMasks holeMasks_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
+    uint64 packagesRevision_ = 0;
     Delegate<void()> onInvisibleHoles_;
     Delegate<void()> onViewModeChanged_;
 };

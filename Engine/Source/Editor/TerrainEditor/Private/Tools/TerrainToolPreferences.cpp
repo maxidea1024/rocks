@@ -56,6 +56,7 @@ constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
 constexpr StringView ToolPreferencesPaintWithoutMoving = "applyWithoutMovingPaint";
 constexpr StringView ToolPreferencesUsesFolder = "usesLayerInfoFolder";
 constexpr StringView ToolPreferencesFolder = "layerInfoFolder";
+constexpr StringView ToolPreferencesShowsUnused = "showsUnusedLayers";
 // TerrainResizeMode의 값 차례로 적은 이름이다.
 constexpr StringView ToolPreferencesResizeModes[] = {"Expand", "Clip", "Resample"};
 // TerrainImportTransform의 값 차례로 적은 이름이다.
@@ -155,6 +156,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(writer.Bool(values.applyWithoutMovingSculpt));
     next(writer.Key(ToolPreferencesPaintWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingPaint));
+    next(writer.Key(ToolPreferencesShowsUnused));
+    next(writer.Bool(values.showsUnusedLayers));
     next(writer.Key(ToolPreferencesUsesFolder));
     next(writer.Bool(folder.isUsed));
     next(writer.Key(ToolPreferencesFolder));
@@ -184,6 +187,7 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
                         TerrainToolSettings::MaxBrushComponentSize);
         loaded_.applyWithoutMovingSculpt = user->applyWithoutMovingSculpt;
         loaded_.applyWithoutMovingPaint = user->applyWithoutMovingPaint;
+        loaded_.showsUnusedLayers = user->showsUnusedLayers;
         folder_.isUsed = user->usesLayerInfoFolder;
         if (auto copied = folder_.path.TryAssign(user->layerInfoFolder.View()); !copied) {
             Log::Warning(LogTerrainEditor, "The saved layer info folder could not be read: {Error}",

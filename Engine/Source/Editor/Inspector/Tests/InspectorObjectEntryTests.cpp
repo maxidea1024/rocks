@@ -492,6 +492,38 @@ TEST(InspectorAssetEntry_PickAndClear) {
           ErrorCode::InvalidArgument);
 }
 
+// filter가 거른 에셋은 고르거나 붙일 수 없고, 이미 정한 값은 그대로 보인다.
+TEST(InspectorAssetEntry_Filter) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    AssetId value = FixedId(AxleId);
+    uint32 changes = 0;
+    AssetId allowed = FixedId(WheelId);
+    auto made = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged =
+             Delegate<void(AssetId)>::CreateLambda([&value, &changes](AssetId asset) noexcept {
+                 value = asset;
+                 ++changes;
+             }),
+         .filter = Delegate<bool(AssetId)>::CreateLambda(
+             [&allowed](AssetId asset) noexcept { return asset == allowed; })});
+    REQUIRE(made.IsOk());
+    InspectorAssetMenu& menu = *made.Value()->Menu();
+    CHECK(LabelIs(menu, StringView("Axle")));
+    menu.Copy();
+    menu.Pick(FixedId(WheelId));
+    CHECK(changes == 1u && value == FixedId(WheelId));
+    menu.Pick(FixedId(AxleId));
+    menu.Paste();
+    CHECK(changes == 1u && value == FixedId(WheelId));
+    allowed = FixedId(AxleId);
+    menu.Paste();
+    CHECK(changes == 2u && value == FixedId(AxleId));
+}
+
 // 배치 함수의 RowUi는 보기 셰이퍼·글자 크기·에셋 문맥이다(짓기 동안 원본이 채운다).
 TEST(InspectorObjectEntry_RowUiFromView) {
     Scene scene;

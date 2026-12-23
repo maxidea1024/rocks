@@ -296,7 +296,8 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 
 | 곳 | 하는 일 |
 | --- | --- |
-| `TerrainTargetLayerOps` | `SetTerrainTargetLayerOrder`(차례와 방향), `SetTerrainTargetLayerCustomOrder`(이름 목록. Custom이 된다) |
+| `TerrainTargetLayerOps` | `ReadTerrainTargetLayerOrdering`과 `SetTerrainTargetLayerOrdering`(`TerrainTargetLayerOrdering{order, isDescending, names}`를 한 번에 쓴다). 이름을 바꾸거나 지우면 사용자 차례의 이름도 따라간다 |
+| `TerrainMaterialLayers`(`Private/Layers`) | 대상 지형의 머티리얼이 쓰는 layer 이름의 캐시. 목록과 "Create Layers From Assigned Materials"가 함께 쓴다 |
 | `TerrainLayerOrdering`(`Private/Layers`) | 차례와 거르기의 규칙. World도 에셋도 모른다 |
 | `TerrainLayerList`(`Private/Layers`) | 대상 지형에서 줄의 값(`TerrainLayerEntry`)을 모은다. 머티리얼의 layer 이름은 머티리얼 목록이나 에셋 패키지가 바뀔 때만 다시 읽는다 |
 | `TerrainPaintLayerEditing` | 더하는 명령: `SetOrder`, `Move`, `SetSubtractive`, `CreateLayerInfoAt`, `ClearHeights`, `ClearHoles` |

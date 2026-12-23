@@ -6,6 +6,7 @@
 #include "../TerrainToolsLog.h"
 #include "TerrainEditLayerOpsShared.h"
 #include "TerrainLayerAllowListKeep.h"
+#include "TerrainTargetLayerOrderKeep.h"
 #include "TerrainWeightPlaneOps.h"
 
 #include <Core/Assert.h>
@@ -538,7 +539,12 @@ Result<void> RemoveTerrainTargetLayer(World& world, ObjectHandle terrain, Name n
         return map.Erase(name) ? Result<void>::Success()
                                : Result<void>::Failure(ErrorCode::NotFound);
     };
-    return TargetLayerEdit(world, terrain, stack.terrainGuid, operation, write);
+    if (auto edited = TargetLayerEdit(world, terrain, stack.terrainGuid, operation, write);
+        !edited) {
+        return edited;
+    }
+
+    return ReplaceTerrainTargetLayerOrdered(world, terrain, name, Name{});
 }
 
 Result<bool> SetTerrainTargetLayerInfo(World& world, ObjectHandle terrain, Name name,
@@ -656,8 +662,12 @@ Result<bool> RenameTerrainTargetLayer(World& world, ObjectHandle terrain, Name n
         map = Move(renamed);
         return Result<void>::Success();
     };
-    if (auto edited = TargetLayerEdit(world, terrain, stack.terrainGuid, operation, write);
-        !edited) {
+    auto edited = TargetLayerEdit(world, terrain, stack.terrainGuid, operation, write);
+    if (edited) {
+        edited = ReplaceTerrainTargetLayerOrdered(world, terrain, name, newName);
+    }
+
+    if (!edited) {
         return Result<bool>::Failure(edited.Error());
     }
 
