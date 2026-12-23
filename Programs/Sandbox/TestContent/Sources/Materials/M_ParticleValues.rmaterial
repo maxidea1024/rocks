@@ -1,9 +1,9 @@
-// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scene PT): Unlit opaque, emissive = particle color + Tint parameter + one group of particle values picked by dynamic parameter 0 (age, random, speed / 1000; size / 100, rotation; radius / 100, SubUV blend, dynamic parameter 1 alpha with default 0.75; UV 0).
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT and PB): Unlit opaque, emissive = particle color + Tint parameter + one group of particle values picked by dynamic parameter 0 (age, random, speed / 1000; size / 100, rotation; radius / 100, SubUV blend, dynamic parameter 1 alpha with default 0.75; UV 0).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "usage.vertexInputs": "PlumeSprite"
+    "usage.vertexInputs": "PlumeSprite,PlumeRibbon"
   },
   "graph": {
     "format": "rocks.graph-document",

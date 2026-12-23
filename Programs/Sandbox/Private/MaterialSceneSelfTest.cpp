@@ -22,6 +22,7 @@
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePostMaterials.h"
+#include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneShadowQuality.h"
 #include "MaterialSceneSimpleElements.h"
@@ -12243,22 +12244,23 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
-// 장면 PT(sprite 입자 — 53.13절 FU13a, MaterialSceneParticles.h)를 그리고 대조한다.
-constexpr render::RenderSceneId ParticleSceneId{67, 1, 0};
-
-void RunParticleScene(graphics::Device& device, Allocator& allocator,
-                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
-                      render::ShaderSet& projectShaders,
+// 입자 장면 PT(sprite)·PB(ribbon) 하나를 그리고 대조한다(53.13절 FU13 —
+// MaterialSceneParticleCommon.h).
+void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
+                      Allocator& allocator, render::RenderHandleTable& handles,
+                      render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
                       const MaterialMesh& cube, render::RenderPath path,
                       Array<render::RenderHandle>& removals) noexcept {
     const Material* const valueMaterial =
         content.materials[static_cast<uint32>(TestMaterial::ParticleValues)];
-    Check(valueMaterial != nullptr, "scene PT materials are cooked");
+    Check(valueMaterial != nullptr, "particle scene materials are cooked");
     if (valueMaterial == nullptr) {
         return;
     }
 
+    printf("  particle scene %s, %s\n", scene.name,
+           path == render::RenderPath::Deferred ? "deferred" : "forward");
     ParticleSceneMaterials materials;
     materials.values = MaterialIdOf(TestMaterial::ParticleValues);
     materials.translucent = MaterialIdOf(TestMaterial::ParticleTranslucent);
@@ -12288,7 +12290,7 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
-    Check(opened, "the scene PT renderer opens with its material context");
+    Check(opened, "the particle scene renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -12307,17 +12309,18 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
     const render::RenderMaterialId meshMaterial = MaterialIdOf(TestMaterial::Translucent);
     const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitOccluded);
-    render::RenderInstanceAdd instances[ParticleSceneObjectCount];
-    for (uint32 index = 0; index < ParticleSceneObjectCount; ++index) {
-        const ParticleSceneObject object = static_cast<ParticleSceneObject>(index);
+    constexpr uint32 MaxObjects = 8;
+    render::RenderInstanceAdd instances[MaxObjects];
+    Check(scene.objectCount <= MaxObjects, "particle scene objects fit");
+    for (uint32 index = 0; index < scene.objectCount; ++index) {
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
-        instance.desc = ParticleSceneObjectDesc(object);
+        instance.desc = scene.object(index);
         instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
         if (instance.desc.kind != render::RenderInstanceKind::Particles) {
             instance.desc.mesh = meshAdds[0].id;
             instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
-                object == ParticleSceneObject::Wall ? &wallMaterial : &meshMaterial, 1);
+                index == scene.wall ? &wallMaterial : &meshMaterial, 1);
         }
     }
 
@@ -12333,10 +12336,10 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
     for (uint32 step = 0; complete && step < ParticleSceneFrames; ++step) {
         const uint64 frame = FirstFrame + 1 + step;
         ParticleSceneFrame particles(allocator);
-        complete = BuildParticleSceneFrame(step, materials, particles);
-        Check(complete, "scene PT builds its particle batches");
+        complete = scene.build(step, materials, particles);
+        Check(complete, "particle scene builds its batches");
         render::RendererFramePacket packet;
-        packet.scene = ParticleSceneId;
+        packet.scene = scene.id;
         packet.views = Span<const render::ViewDesc>(&view, 1);
         packet.particles = particles.Packet();
         if (step == 0) {
@@ -12345,7 +12348,8 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds = instances;
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, scene.objectCount);
             packet.changes.lightAdds = lightAdds;
         }
 
@@ -12363,26 +12367,25 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
             ok = ok && renderer.ApplyFrame(packet, frame).IsOk() &&
-                 gpu.UploadScene(device, handles, ParticleSceneId).IsOk() &&
-                 gpu.AddScenePasses(device, handles, graph, cache, ParticleSceneId, outputs,
-                                    frameRetired)
+                 gpu.UploadScene(device, handles, scene.id).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, scene.id, outputs, frameRetired)
                      .IsOk() &&
                  outputs.Size() == 1 && !outputs[0].velocity.IsNull();
-            Check(ok, "scene PT applies, uploads and adds the scene passes");
+            Check(ok, "particle scene applies, uploads and adds the scene passes");
             Check(renderer.Particles().ContractViolations() == 0,
-                  "scene PT particle batches keep their contract");
+                  "particle scene batches keep their contract");
             if (ok) {
                 auto color = graph.ExportTexture(outputs[0].sceneColor);
                 auto motion = graph.ExportTexture(outputs[0].velocity);
                 ok = color.IsOk() && motion.IsOk();
                 exportedColor = color ? color.Value() : render::RenderHandle{};
                 exportedVelocity = motion ? motion.Value() : render::RenderHandle{};
-                Check(ok, "scene PT scene color and velocity export");
+                Check(ok, "particle scene color and velocity export");
             }
 
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-            Check(executed.IsOk(), "the scene PT graph executes");
+            Check(executed.IsOk(), "the particle scene graph executes");
             if (!executed && ok) {
                 printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                        graph.LastError().Data());
@@ -12391,13 +12394,13 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
             ok = executed.IsOk();
         }
 
-        Check(device.WaitIdle().IsOk(), "the device finishes the scene PT frame");
+        Check(device.WaitIdle().IsOk(), "the device finishes the particle scene frame");
         if (ok) {
             const usize pixels =
                 static_cast<usize>(ParticleSceneSize.x) * static_cast<usize>(ParticleSceneSize.y);
             ok = ReadExported(device, handles, exportedColor, pixels * 8, colors[step]) &&
                  ReadExported(device, handles, exportedVelocity, pixels * 4, velocity);
-            Check(ok, "scene PT scene color and velocity read back");
+            Check(ok, "particle scene color and velocity read back");
         }
 
         RetireHandle(device, handles, exportedColor, removals);
@@ -12411,7 +12414,7 @@ void RunParticleScene(graphics::Device& device, Allocator& allocator,
 
     close();
     if (complete) {
-        CheckParticleScene(colors, velocity, &Check);
+        scene.check(colors, velocity, &Check);
     }
 }
 
@@ -27395,12 +27398,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     }
                 }
 
-                // 장면 PT(sprite 입자 — 53.13절 FU13a): 같은 두 렌더 경로다.
-                for (const render::RenderPath particlePath : skyPaths) {
-                    RunParticleScene(device, allocator, handles, *resources.Shaders(),
-                                     *resources.ProjectShaders(),
-                                     cooked.Host().SharedConstantSlots(), content, cube,
-                                     particlePath, removals);
+                // 장면 PT(sprite 입자 — 53.13절 FU13a)와 PB(ribbon 입자 — 53.13b절 FU13b): 같은 두
+                // 렌더 경로다.
+                const ParticleSceneCase particleScenes[] = {SpriteSceneCase(), RibbonSceneCase()};
+                for (const ParticleSceneCase& particleScene : particleScenes) {
+                    for (const render::RenderPath particlePath : skyPaths) {
+                        RunParticleScene(particleScene, device, allocator, handles,
+                                         *resources.Shaders(), *resources.ProjectShaders(),
+                                         cooked.Host().SharedConstantSlots(), content, cube,
+                                         particlePath, removals);
+                    }
                 }
 
                 // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+

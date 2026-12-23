@@ -2,13 +2,10 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/MatrixFactory.h>
-#include <Core/Math/Rotator.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
-#include <Renderer/RendererGpu.h>
 #include <stdio.h>
 
 using namespace rocks;
@@ -17,38 +14,33 @@ namespace sandbox {
 
 namespace {
 
+using namespace particle_scene;
 using render::RenderParticleBatch;
 using render::RenderParticleSortMode;
 using render::RenderSpriteAlignment;
 using render::RenderSpriteAttribute;
 using render::RenderSpriteFacing;
 
-// 칸 하나는 32화소이고 이 거리에서 64 cm다.
-constexpr double PlaneDistance = 256.0;
-constexpr double CellCm = 64.0;
-constexpr int32 CellPixels = 32;
-constexpr uint32 Columns = 8;
-// world 공간 묶음의 기준점이다. 입자 값은 이 점에서 잰다.
-constexpr Vec3d WorldOrigin(200.0, 16.0, -8.0);
-// 가장자리에서 이만큼(화소) 안은 비교하지 않는다.
-constexpr double EdgePixels = 1.5;
-constexpr double ColorTolerance = 0.01;
-constexpr double VelocityTolerance = 2.0e-3;
-constexpr float DeltaSeconds = 0.1f;
-constexpr usize ColorChannels = 4;
-
-// 마스크 입자와 벽이다. 빛이 45°로 내려가 그림자는 입자보다 벽까지 거리만큼 아래에 진다.
-constexpr double MaskedDistance = 300.0;
-constexpr double WallDistance = 400.0;
-constexpr Vec3d MaskedPosition(MaskedDistance, -120.0, -90.0);
-constexpr double MaskedWidth = 120.0;
-constexpr double MaskedHeight = 30.0;
-
 // 메시와 섞인 투명의 cube 앞면 거리(평면 거리에 대한 비)와 M_Translucent의 색·불투명도다.
 constexpr double MeshDepthScale = 0.8;
 constexpr Vec3d MeshColor(0.9, 0.2, 0.1);
 constexpr double MeshOpacity = 0.35;
 constexpr double SpriteOpacity = 0.5;
+
+// 장면 행이다. 앞의 Particle*은 입자 물체, 뒤 셋은 cube 메시다.
+enum class ParticleSceneObject : uint8 {
+    ParticleWorld,
+    ParticleLocal,
+    // 투명 정렬 우선순위가 메시보다 높은 물체와 같은 물체다.
+    ParticleFirst,
+    ParticleEqual,
+    MeshFirst,
+    MeshEqual,
+    Wall,
+    Count
+};
+
+constexpr uint32 ParticleSceneObjectCount = static_cast<uint32>(ParticleSceneObject::Count);
 
 // 입자 하나의 값이다. 이 순서대로 값 배열에 성분을 둔다.
 struct Sprite {
@@ -112,27 +104,6 @@ void WriteSprite(const Sprite& sprite, float (&out)[SpriteFloatCount]) noexcept 
     }
 }
 
-Vec3 ToFloat(const Vec3d& value) noexcept {
-    return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
-                static_cast<float>(value.z));
-}
-
-Vec3d ToDouble(const Vec3& value) noexcept {
-    return Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
-                 static_cast<double>(value.z));
-}
-
-// 칸 가운데의 평면 위 world 위치다.
-Vec3d CellCenter(uint32 column, uint32 row) noexcept {
-    return Vec3d(PlaneDistance, (column + 0.5) * CellCm - Columns * CellCm * 0.5,
-                 CellCm * 2.0 - (row + 0.5) * CellCm);
-}
-
-IntVec2 CellMiddle(uint32 column, uint32 row) noexcept {
-    return IntVec2(static_cast<int32>(column) * CellPixels + CellPixels / 2,
-                   static_cast<int32>(row) * CellPixels + CellPixels / 2);
-}
-
 // 묶음 끝에 빈 칸 하나를 둬 간격이 입자 수와 다르게 한다.
 bool AppendBatch(ParticleSceneFrame& frame, RenderParticleBatch batch,
                  Span<const Sprite> sprites) noexcept {
@@ -190,11 +161,6 @@ RenderParticleBatch WorldBatch(ParticleSceneObject object,
     batch.castShadow = false;
     batch.sprite.worldOrigin = WorldOrigin;
     return batch;
-}
-
-Mat4d LocalTransform() noexcept {
-    return MakeRotation(Rotator<double>(0.0, 30.0, 0.0).ToQuaternion()) *
-           Mat4d::Translation(Vec3d(240.0, 100.0, 20.0));
 }
 
 // ---- 0줄: 모서리 ----
@@ -262,12 +228,8 @@ BasisCase BasisCaseOf(uint32 column) noexcept {
     return result;
 }
 
-Vec3d SafeNormal(const Vec3d& value) noexcept {
-    return value * (1.0 / math::Max(value.Length(), 1.0e-6));
-}
-
 // sprite 네 모서리의 world 위치다(카메라는 원점, 앞 +X·오른쪽 +Y·위 +Z — UE GetTangents).
-void SpriteCorners(const BasisCase& test, const Vec3d& position, Vec3d (&corners)[4]) noexcept {
+WorldQuad SpriteCorners(const BasisCase& test, const Vec3d& position) noexcept {
     const Sprite& sprite = test.sprite;
     const Vec3d viewUp(0.0, 0.0, 1.0);
     const Vec3d toCamera = SafeNormal(position * -1.0);
@@ -309,46 +271,14 @@ void SpriteCorners(const BasisCase& test, const Vec3d& position, Vec3d (&corners
     const double height = math::Abs(static_cast<double>(sprite.size.y));
     constexpr double U[4] = {0.0, 0.0, 1.0, 1.0};
     constexpr double V[4] = {0.0, 1.0, 1.0, 0.0};
+    WorldQuad quad;
     for (uint32 corner = 0; corner < 4; ++corner) {
-        corners[corner] =
+        quad.corners[corner] =
             center + turnedRight * (width * (U[corner] - static_cast<double>(sprite.pivot.x))) +
             turnedUp * (height * (V[corner] - static_cast<double>(sprite.pivot.y)));
     }
-}
 
-// world 위치의 화소 좌표다(수평 화각 90°).
-Vec2d PixelOf(const Vec3d& position) noexcept {
-    const double half = ParticleSceneSize.x * 0.5;
-    return Vec2d(half + position.y / position.x * half,
-                 ParticleSceneSize.y * 0.5 - position.z / position.x * half);
-}
-
-// 볼록 사각형 안쪽으로 들어온 깊이(화소)다. 음수면 밖이다.
-double PixelsInside(const Vec3d (&corners)[4], const Vec2d& pixel) noexcept {
-    Vec2d points[4];
-    double area = 0.0;
-    for (uint32 index = 0; index < 4; ++index) {
-        points[index] = PixelOf(corners[index]);
-    }
-
-    for (uint32 index = 0; index < 4; ++index) {
-        const Vec2d& a = points[index];
-        const Vec2d& b = points[(index + 1) % 4];
-        area += a.x * b.y - a.y * b.x;
-    }
-
-    const double side = area >= 0.0 ? 1.0 : -1.0;
-    double inside = 1.0e9;
-    for (uint32 index = 0; index < 4; ++index) {
-        const Vec2d& a = points[index];
-        const Vec2d& b = points[(index + 1) % 4];
-        const Vec2d edge = b - a;
-        const double length = math::Max(edge.Length(), 1.0e-6);
-        inside = math::Min(inside,
-                           side * (edge.x * (pixel.y - a.y) - edge.y * (pixel.x - a.x)) / length);
-    }
-
-    return inside;
+    return quad;
 }
 
 // ---- 1줄: 값 ----
@@ -423,97 +353,16 @@ constexpr uint32 PriorityColumn = 5;
 constexpr uint32 EqualColumn = 6;
 constexpr Vec3d MixedSpriteColor(0.1, 0.3, 0.9);
 
-Vec3d Blend(const Vec3d& below, const Vec3d& color, double opacity) noexcept {
-    return color * opacity + below * (1.0 - opacity);
-}
-
-// ---- 읽기 ----
-
-Vec3d ColorAt(const Array<uint8>& image, const IntVec2& pixel) noexcept {
-    const uint16* halves = reinterpret_cast<const uint16*>(image.Data());
-    const usize at = (static_cast<usize>(pixel.y) * static_cast<usize>(ParticleSceneSize.x) +
-                      static_cast<usize>(pixel.x)) *
-                     ColorChannels;
-    return Vec3d(static_cast<double>(platform::PlatformMath::HalfToFloat(halves[at])),
-                 static_cast<double>(platform::PlatformMath::HalfToFloat(halves[at + 1])),
-                 static_cast<double>(platform::PlatformMath::HalfToFloat(halves[at + 2])));
-}
-
-struct VelocitySample {
-    double x = 0.0;
-    double y = 0.0;
-    bool written = false;
-};
-
-VelocitySample VelocityAt(const Array<uint8>& image, const IntVec2& pixel) noexcept {
-    const uint16* halves = reinterpret_cast<const uint16*>(image.Data());
-    const usize at = (static_cast<usize>(pixel.y) * static_cast<usize>(ParticleSceneSize.x) +
-                      static_cast<usize>(pixel.x)) *
-                     2;
-    VelocitySample sample;
-    sample.x = static_cast<double>(platform::PlatformMath::HalfToFloat(halves[at]));
-    sample.y = static_cast<double>(platform::PlatformMath::HalfToFloat(halves[at + 1]));
-    sample.written = sample.x < static_cast<double>(render::RendererVelocityNotWrittenMarker);
-    return sample;
-}
-
-double ColorError(const Vec3d& got, const Vec3d& expected) noexcept {
-    return math::Max(math::Max(math::Abs(got.x - expected.x), math::Abs(got.y - expected.y)),
-                     math::Abs(got.z - expected.z));
-}
-
-// 칸 하나를 사각형 하나와 대조한 결과다.
-struct QuadMeasure {
-    uint32 covered = 0;
-    uint32 wrong = 0;
-};
-
-// 칸 안 화소마다 사각형 안이면 color(화소), 밖이면 검정이어야 한다.
-template <typename ColorOf>
-QuadMeasure MeasureQuad(const Array<uint8>& image, uint32 column, uint32 row,
-                        const Vec3d (&corners)[4], const ColorOf& colorOf) noexcept {
-    QuadMeasure result;
-    const IntVec2 first(static_cast<int32>(column) * CellPixels,
-                        static_cast<int32>(row) * CellPixels);
-    for (int32 y = first.y; y < first.y + CellPixels; ++y) {
-        for (int32 x = first.x; x < first.x + CellPixels; ++x) {
-            const Vec2d center(x + 0.5, y + 0.5);
-            const double inside = PixelsInside(corners, center);
-            if (math::Abs(inside) < EdgePixels) {
-                continue;
-            }
-
-            const Vec3d expected = inside > 0.0 ? colorOf(center) : Vec3d(0.0, 0.0, 0.0);
-            const Vec3d got = ColorAt(image, IntVec2(x, y));
-            result.covered += inside > 0.0 ? 1u : 0u;
-            if (ColorError(got, expected) > ColorTolerance && result.wrong++ == 0) {
-                printf("    scene PT cell (%u, %u) pixel (%d, %d): (%.3f, %.3f, %.3f), expected "
-                       "(%.3f, %.3f, %.3f)\n",
-                       column, row, x, y, got.x, got.y, got.z, expected.x, expected.y, expected.z);
-            }
-        }
-    }
-
-    return result;
-}
-
-Vec3d Rgb(const Vec4& color) noexcept {
-    return Vec3d(static_cast<double>(color.x), static_cast<double>(color.y),
-                 static_cast<double>(color.z));
-}
-
 void CheckBasisRow(const Array<uint8>& image, ParticleSceneCheck check) noexcept {
     uint32 wrong = 0;
     bool covered = true;
     for (uint32 column = 0; column < Columns; ++column) {
         const BasisCase test = BasisCaseOf(column);
-        Vec3d corners[4];
-        SpriteCorners(test, CellCenter(column, 0), corners);
+        const WorldQuad quad = SpriteCorners(test, CellCenter(column, 0));
         const Vec3d color = Rgb(test.sprite.color);
         const QuadMeasure measured =
-            MeasureQuad(image, column, 0, corners, [&](const Vec2d&) noexcept { return color; });
-        printf("    scene PT basis %u: covered %u, wrong %u\n", column, measured.covered,
-               measured.wrong);
+            MeasureQuads(image, column, 0, 1, Span<const WorldQuad>(&quad, 1),
+                         [&](const Vec2d&) noexcept { return color; });
         covered = covered && measured.covered > 40;
         wrong += measured.wrong;
     }
@@ -528,18 +377,15 @@ void CheckValueRow(const Array<uint8>& image, ParticleSceneCheck check) noexcept
     for (uint32 column = 0; column < ValueSpriteCount; ++column) {
         BasisCase test;
         test.sprite = ValueSprite(column);
-        Vec3d corners[4];
-        SpriteCorners(test, CellCenter(column, 1), corners);
+        const WorldQuad quad = SpriteCorners(test, CellCenter(column, 1));
         const IntVec2 middle = CellMiddle(column, 1);
         const double width = static_cast<double>(test.sprite.size.x) * CellPixels / CellCm;
         const double height = static_cast<double>(test.sprite.size.y) * CellPixels / CellCm;
-        const QuadMeasure measured =
-            MeasureQuad(image, column, 1, corners, [&](const Vec2d& pixel) noexcept {
+        const QuadMeasure measured = MeasureQuads(
+            image, column, 1, 1, Span<const WorldQuad>(&quad, 1), [&](const Vec2d& pixel) noexcept {
                 return ValueColor(column, Vec2d((pixel.x - middle.x) / width + 0.5,
                                                 (pixel.y - middle.y) / height + 0.5));
             });
-        printf("    scene PT value %u: covered %u, wrong %u\n", column, measured.covered,
-               measured.wrong);
         covered = covered && measured.covered > 40;
         wrong += measured.wrong;
     }
@@ -559,11 +405,10 @@ void CheckValueRow(const Array<uint8>& image, ParticleSceneCheck check) noexcept
     BasisCase local = LocalCase();
     local.sprite.facing =
         ToFloat(LocalTransform().TransformVector(SafeNormal(ToDouble(local.sprite.facing))));
-    Vec3d corners[4];
-    SpriteCorners(local, CellCenter(LocalColumn, 1), corners);
-    const QuadMeasure measured = MeasureQuad(image, LocalColumn, 1, corners,
-                                             [](const Vec2d&) noexcept { return Rgb(LocalColor); });
-    printf("    scene PT local space: covered %u, wrong %u\n", measured.covered, measured.wrong);
+    const WorldQuad quad = SpriteCorners(local, CellCenter(LocalColumn, 1));
+    const QuadMeasure measured =
+        MeasureQuads(image, LocalColumn, 1, 1, Span<const WorldQuad>(&quad, 1),
+                     [](const Vec2d&) noexcept { return Rgb(LocalColor); });
     check(measured.covered > 40 && measured.wrong == 0,
           "scene PT local space particles follow the object transform");
 
@@ -602,125 +447,39 @@ void CheckSortRow(const Array<uint8>& image, ParticleSceneCheck check) noexcept 
           "scene PT the object sort priority beats the distance between meshes and particles");
 }
 
-void CheckMaskedRow(const Array<uint8> (&colors)[ParticleSceneFrames],
-                    ParticleSceneCheck check) noexcept {
-    const auto pixelAt = [](const Vec3d& position) noexcept {
-        const Vec2d pixel = PixelOf(position);
-        return IntVec2(static_cast<int32>(pixel.x), static_cast<int32>(pixel.y));
-    };
-    const Vec3d quarter(0.0, MaskedWidth * 0.25, 0.0);
-    const Vec3d kept = ColorAt(colors[0], pixelAt(MaskedPosition + quarter));
-    const Vec3d clipped = ColorAt(colors[0], pixelAt(MaskedPosition - quarter));
-    const Vec3d maskedColor(0.4, 0.2, 0.7);
-    check(ColorError(kept, maskedColor) <= ColorTolerance &&
-              ColorError(clipped, maskedColor) > 0.05 && clipped.y > 0.0,
-          "scene PT a masked particle shows the wall through its clipped half");
-
-    // 벽에 드리운 그림자의 가운데와 잘린 쪽이다.
-    const double fall = WallDistance - MaskedDistance;
-    const Vec3d onWall(WallDistance, MaskedPosition.y, MaskedPosition.z - fall);
-    const IntVec2 shadowed = pixelAt(onWall + quarter);
-    const IntVec2 lit = pixelAt(onWall - quarter);
-    const double shadowRatio =
-        ColorAt(colors[1], shadowed).y / math::Max(ColorAt(colors[0], shadowed).y, 1.0e-6);
-    const double litRatio =
-        ColorAt(colors[1], lit).y / math::Max(ColorAt(colors[0], lit).y, 1.0e-6);
-    printf("    scene PT shadow: kept half %.3f, clipped half %.3f\n", shadowRatio, litRatio);
-    check(shadowRatio < 0.2 && math::Abs(litRatio - 1.0) < 0.02,
-          "scene PT a masked particle casts the shadow of its kept half");
-}
-
 void CheckVelocityCells(const Array<uint8>& velocity, ParticleSceneCheck check) noexcept {
-    // 화면 이동 = 이전 UV − 현재 UV다.
-    const auto expectedOf = [](const Vec3d& current, const Vec3d& previous) noexcept {
-        const Vec2d move = PixelOf(previous) - PixelOf(current);
-        return Vec2d(move.x / ParticleSceneSize.x, move.y / ParticleSceneSize.y);
-    };
-    const auto errorAt = [&](uint32 column, uint32 row, const Vec2d& expected) noexcept {
-        const VelocitySample sample = VelocityAt(velocity, CellMiddle(column, row));
-        printf("    scene PT velocity (%u, %u): %s (%.5f, %.5f), expected (%.5f, %.5f)\n", column,
-               row, sample.written ? "written" : "empty", sample.x, sample.y, expected.x,
-               expected.y);
-        return sample.written
-                   ? math::Max(math::Abs(sample.x - expected.x), math::Abs(sample.y - expected.y))
-                   : 1.0;
-    };
     const Vec3d moving = CellCenter(5, 0);
     const Vec3d step = ToDouble(BasisCaseOf(5).sprite.velocity) * static_cast<double>(DeltaSeconds);
-    check(errorAt(5, 0, expectedOf(moving, moving - step)) <= VelocityTolerance,
+    check(VelocityError(velocity, 5, 0, moving, moving - step) <= VelocityTolerance,
           "scene PT particle velocity moves back by its speed");
     const BasisCase accurate = BasisCaseOf(0);
     const Vec3d previous = WorldOrigin + ToDouble(accurate.sprite.previousPosition);
-    check(errorAt(0, 0, expectedOf(CellCenter(0, 0), previous)) <= VelocityTolerance,
+    check(VelocityError(velocity, 0, 0, CellCenter(0, 0), previous) <= VelocityTolerance,
           "scene PT accurate particle velocity uses the previous position");
-    check(!VelocityAt(velocity, CellMiddle(1, 0)).written,
+    check(!VelocityWritten(velocity, 1, 0),
           "scene PT a batch without motion vectors writes no velocity");
 }
 
-} // namespace
-
-render::RenderParticleFrame ParticleSceneFrame::Packet() const noexcept {
-    render::RenderParticleFrame packet;
-    packet.values = values.View();
-    packet.halfValues = halfValues.View();
-    packet.intValues = intValues.View();
-    packet.materialOverrides = overrides.View();
-    packet.batches = batches.View();
-    return packet;
-}
-
-render::ViewDesc MakeParticleSceneView(render::RenderPath path) noexcept {
-    render::ViewDesc view;
-    view.id = render::ViewId{SlotHandle{0, 1}};
-    view.renderSize = ParticleSceneSize;
-    view.bufferSize = ParticleSceneSize;
-    view.renderPath = path;
-    view.realtimeUpdate = true;
-    view.motionBlur = false;
-    view.post.antiAliasing = render::AntiAliasingMethod::None;
-    view.post.ambientOcclusionIntensity = 0.0f;
-    view.post.screenSpaceReflectionIntensity = 0.0f;
-    view.post.exposureMethod = render::AutoExposureMethod::Manual;
-    view.post.applyPhysicalCameraExposure = false;
-    return view;
-}
-
-render::RenderLightDesc ParticleSceneSun() noexcept {
-    render::RenderLightDesc light;
-    light.kind = render::RenderLightKind::Directional;
-    light.direction = Vec3d(-1.0, 0.0, 1.0).TryNormalize().Value();
-    light.tangent = Vec3d(0.0, 1.0, 0.0);
-    light.color = Vec3d(3.0, 3.0, 3.0);
-    light.castShadows = true;
-    light.dynamicShadowDistance = 600.0;
-    return light;
-}
-
-render::RenderInstanceDesc ParticleSceneObjectDesc(ParticleSceneObject object) noexcept {
-    // cube는 한 변 100 cm이고 벽과 판은 얇게 줄인다.
+// 물체 설명이다.
+render::RenderInstanceDesc SpriteSceneObject(uint32 index) noexcept {
+    const ParticleSceneObject object = static_cast<ParticleSceneObject>(index);
+    // cube는 한 변 100 cm이고 판은 얇게 줄인다.
     constexpr double Thin = 0.01;
     render::RenderInstanceDesc desc;
-    desc.localToWorld = Mat4d::Identity();
-    const auto particles = [&desc](const Vec3d& center, double extent) noexcept {
-        desc.kind = render::RenderInstanceKind::Particles;
-        desc.localBounds.center = center;
-        desc.localBounds.extent = Vec3d(extent, extent, extent);
-        desc.localBounds.sphereRadius = extent * 1.75;
-    };
     switch (object) {
     case ParticleSceneObject::ParticleWorld:
-        particles(Vec3d(PlaneDistance, 0.0, 0.0), 400.0);
+        desc = ParticleObject(Vec3d(PlaneDistance, 0.0, 0.0), 400.0);
         break;
     case ParticleSceneObject::ParticleLocal:
-        particles(Vec3d(0.0, 0.0, 0.0), 200.0);
+        desc = ParticleObject(Vec3d(0.0, 0.0, 0.0), 200.0);
         desc.localToWorld = LocalTransform();
         break;
     case ParticleSceneObject::ParticleFirst:
-        particles(CellCenter(PriorityColumn, 2), 40.0);
+        desc = ParticleObject(CellCenter(PriorityColumn, 2), 40.0);
         desc.translucencySortPriority = 1;
         break;
     case ParticleSceneObject::ParticleEqual:
-        particles(CellCenter(EqualColumn, 2), 40.0);
+        desc = ParticleObject(CellCenter(EqualColumn, 2), 40.0);
         break;
     case ParticleSceneObject::MeshFirst:
     case ParticleSceneObject::MeshEqual: {
@@ -732,8 +491,7 @@ render::RenderInstanceDesc ParticleSceneObjectDesc(ParticleSceneObject object) n
     }
 
     default:
-        desc.localToWorld = Mat4d::Scale(Vec3d(Thin, 8.0, 1.9)) *
-                            Mat4d::Translation(Vec3d(WallDistance + Thin * 50.0, 0.0, -200.0));
+        desc = WallObject();
         break;
     }
 
@@ -741,8 +499,8 @@ render::RenderInstanceDesc ParticleSceneObjectDesc(ParticleSceneObject object) n
     return desc;
 }
 
-bool BuildParticleSceneFrame(uint32 step, const ParticleSceneMaterials& materials,
-                             ParticleSceneFrame& frame) noexcept {
+bool BuildSpriteFrame(uint32 step, const ParticleSceneMaterials& materials,
+                      ParticleSceneFrame& frame) noexcept {
     bool ok = true;
     for (uint32 column = 0; column < Columns; ++column) {
         const BasisCase test = BasisCaseOf(column);
@@ -835,30 +593,38 @@ bool BuildParticleSceneFrame(uint32 step, const ParticleSceneMaterials& material
     Sprite masked;
     masked.position = ToFloat(MaskedPosition - WorldOrigin);
     masked.size = Vec2(static_cast<float>(MaskedWidth), static_cast<float>(MaskedHeight));
-    masked.color = Vec4(0.4f, 0.2f, 0.7f, 1.0f);
+    masked.color = MaskedColor;
     RenderParticleBatch maskedBatch =
         WorldBatch(ParticleSceneObject::ParticleWorld, materials.masked);
     maskedBatch.castShadow = step != 0;
     return ok && AppendBatch(frame, maskedBatch, Span<const Sprite>(&masked, 1));
 }
 
-void CheckParticleScene(const Array<uint8> (&colors)[ParticleSceneFrames],
-                        const Array<uint8>& velocity, ParticleSceneCheck check) noexcept {
-    const usize pixels =
-        static_cast<usize>(ParticleSceneSize.x) * static_cast<usize>(ParticleSceneSize.y);
-    const bool sized = colors[0].Size() == pixels * ColorChannels * sizeof(uint16) &&
-                       colors[1].Size() == colors[0].Size() &&
-                       velocity.Size() == pixels * 2 * sizeof(uint16);
-    check(sized, "scene PT images have the view size");
-    if (!sized) {
+void CheckSpriteScene(const Array<uint8> (&colors)[ParticleSceneFrames],
+                      const Array<uint8>& velocity, ParticleSceneCheck check) noexcept {
+    if (!CheckImageSizes(colors, velocity, check)) {
         return;
     }
 
     CheckBasisRow(colors[1], check);
     CheckValueRow(colors[1], check);
     CheckSortRow(colors[1], check);
-    CheckMaskedRow(colors, check);
+    CheckMaskedParticle(colors, check);
     CheckVelocityCells(velocity, check);
+}
+
+} // namespace
+
+ParticleSceneCase SpriteSceneCase() noexcept {
+    ParticleSceneCase result;
+    result.name = "PT (sprite particles)";
+    result.id = render::RenderSceneId{67, 1, 0};
+    result.objectCount = ParticleSceneObjectCount;
+    result.object = &SpriteSceneObject;
+    result.wall = static_cast<uint32>(ParticleSceneObject::Wall);
+    result.build = &BuildSpriteFrame;
+    result.check = &CheckSpriteScene;
+    return result;
 }
 
 } // namespace sandbox

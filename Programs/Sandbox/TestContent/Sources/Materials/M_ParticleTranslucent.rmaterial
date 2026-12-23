@@ -1,10 +1,10 @@
-// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scene PT): Unlit translucent, emissive = particle color, opacity = particle alpha.
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT and PB): Unlit translucent, emissive = particle color, opacity = particle alpha.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
     "traits.blendMode": "Translucent",
-    "usage.vertexInputs": "PlumeSprite"
+    "usage.vertexInputs": "PlumeSprite,PlumeRibbon"
   },
   "graph": {
     "format": "rocks.graph-document",
