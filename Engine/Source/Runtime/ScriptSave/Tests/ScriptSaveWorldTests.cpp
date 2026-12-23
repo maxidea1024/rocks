@@ -146,6 +146,7 @@ struct ChestMap {
 
         SystemAllocator values;
         FieldValue hits(values);
+        hits.kind = ValueKind::Int64;
         hits.signedInteger = PlacedHits;
         const PathStep step{FieldHits};
         auto written = PathWrite(world.Objects(), world.Access(), chest.Value(),
