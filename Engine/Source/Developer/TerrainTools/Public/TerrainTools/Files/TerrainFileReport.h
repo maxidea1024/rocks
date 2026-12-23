@@ -10,7 +10,7 @@ namespace rocks {
 // 지형 파일을 읽은 결과와 화면에 보일 까닭이다(Docs/Design/Terrain 7.9.5절).
 //
 // 사용 예:
-//   const TerrainFileReport report = format.ReadHeights(files, path, size, heights);
+//   const TerrainFileReport report = format.Read(files, path, size, values);
 //   if (report.IsError()) { panel.ShowError(report.message); }
 struct TerrainFileReport {
     TerrainFileOutcome outcome = TerrainFileOutcome::Success;

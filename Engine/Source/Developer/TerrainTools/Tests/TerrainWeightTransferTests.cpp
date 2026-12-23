@@ -167,19 +167,20 @@ TEST(Terrain_WeightImportMakesPlanes) {
     REQUIRE(scene.GetWorld().With<TerrainProxy>(
         scene.owner, [](TerrainProxy& owner) noexcept { owner.maxPaintedLayersPerComponent = 1; }));
     REQUIRE(scene.Fill(scene.base, OpsRock, scene.Whole(), 200));
-    // 첫 칸은 0, 가운데 칸 안쪽은 255, 마지막 칸은 0인 파일이다.
+    // 첫 칸과 마지막 칸은 안쪽이 255이고, 가운데 칸은 옆 칸과 함께 쓰는 줄까지 0인 파일이다.
     TerrainWeightImage image;
     image.size = {.width = 3 * PartsQuads + 1, .height = PartsQuads + 1};
     REQUIRE(image.values.TryResize(image.size.Count()));
     for (usize index = 0; index < image.values.Size(); ++index) {
         const int32 x = static_cast<int32>(index % static_cast<usize>(image.size.width));
-        image.values[index] = x > PartsQuads && x < 2 * PartsQuads ? uint8{255} : uint8{0};
+        image.values[index] = x < PartsQuads || x > 2 * PartsQuads ? uint8{255} : uint8{0};
     }
 
     const TerrainImportPlacement placement = WeightAt(TerrainImportTransform::Original, 0, 0);
     REQUIRE(scene.Import(OpsGrass, image, placement));
-    CHECK(!scene.HasPlane(IntVec2(0, 0), OpsGrass) && !scene.HasPlane(IntVec2(2, 0), OpsGrass));
-    CHECK(scene.PlaneAt(IntVec2(1, 0), OpsGrass, IntVec2(3, 3)) == 255);
+    CHECK(!scene.HasPlane(IntVec2(1, 0), OpsGrass));
+    CHECK(scene.PlaneAt(IntVec2(0, 0), OpsGrass, IntVec2(3, 3)) == 255);
+    CHECK(scene.PlaneAt(IntVec2(2, 0), OpsGrass, IntVec2(3, 3)) == 255);
     CHECK(scene.PlaneAt(IntVec2(1, 0), OpsRock, IntVec2(3, 3)) == 200);
 
     // Subregion은 덮지 않는 곳을 0으로 만든다: 바위가 모두 지워진다.
@@ -230,6 +231,9 @@ TEST(Terrain_WeightExportReads) {
     constexpr int32 Side = 3 * PartsQuads + 1;
     WeightScene scene(3, 3);
     REQUIRE(scene.ready && scene.RemoveComponent(IntVec2(1, 1)));
+    // 위의 edit layer도 풀을 칠해 병합한 값이 layer 하나의 값과 다르다.
+    const Guid upper = scene.AddLayer(1.0f);
+    REQUIRE(upper != Guid{} && scene.Fill(upper, OpsGrass, scene.Cell(IntVec2(0, 0)), 9));
     TerrainWeightImage picture;
     REQUIRE(WeightPicture(Side, Side, picture));
     REQUIRE(scene.Import(OpsGrass, picture, WeightAt(TerrainImportTransform::Original, 0, 0)));
@@ -242,6 +246,7 @@ TEST(Terrain_WeightExportReads) {
     REQUIRE(ReadTerrainMergedWeights(world, scene.guid, OpsGrass, merged));
     REQUIRE(layer.IsValid() && merged.IsValid());
     REQUIRE((layer.size == TerrainFileSize{Side, Side}) && merged.size == layer.size);
+    usize different = 0;
     for (int32 y = 0; y < Side; ++y) {
         for (int32 x = 0; x < Side; ++x) {
             const bool isGap =
@@ -249,8 +254,11 @@ TEST(Terrain_WeightExportReads) {
             const usize at = static_cast<usize>(y * Side + x);
             CHECK(layer.values[at] == (isGap ? uint8{0} : WeightValue(x, y)));
             CHECK(merged.values[at] == (isGap ? uint8{0} : scene.MergedWeight(OpsGrass, x, y)));
+            different += layer.values[at] != merged.values[at] ? 1u : 0u;
         }
     }
+
+    CHECK(different > 0);
 
     auto again = scene.Import(OpsGrass, layer, WeightAt(TerrainImportTransform::Original, 0, 0));
     REQUIRE(again);
@@ -317,9 +325,15 @@ TEST(Terrain_CreateTerrainWithWeights) {
          .layerInfo = OpsRock,
          .weights = rock.values.View()}};
     params.targetLayers = Span<const TerrainCreateTargetLayer>(layers);
+    TerrainDiscardChangeSink discard;
+    auto created = CreateTerrain(scene.GetWorld(), params, {}, discard);
+    REQUIRE(created);
+    auto guid = scene.GetWorld().With<Terrain>(
+        created.Value(), [](Terrain& owner) noexcept { return owner.terrainGuid; });
+    REQUIRE(guid);
     // 읽는 함수가 보는 지형을 새것으로 바꾼다.
-    scene.guid = PartsCreate(scene.GetWorld(), params, {});
-    REQUIRE(scene.guid != Guid{});
+    scene.guid = guid.Value();
+    REQUIRE(scene.MergeWeights());
     Array<PartsValues> values(TerrainAllocator());
     REQUIRE(PartsRead(scene.GetWorld(), scene.guid, values));
     scene.base = values[0].layers[0].layerGuid;

@@ -70,7 +70,7 @@ undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모
 
 ### 높이 파일 쓰기(TN7g2)
 
-`TerrainHeightFileFormat`에 쓰기를 더한다: `EncodeHeights(path, size, heights, Array<TerrainEncodedFile>&)`. 결과는 파일마다의 경로, byte, 있을 때만 쓰는지다. 형식은 파일을 만지지 않고 `TerrainHeightFile::Write`가 쓴다. 쓰지 못하는 형식은 `CanWrite()`가 거짓이고(기본) 저장 창에 나오지 않는다.
+`TerrainHeightFileFormat`에 쓰기를 더한다: `Encode(path, size, values, Array<TerrainEncodedFile>&)`. 결과는 파일마다의 경로, byte, 있을 때만 쓰는지다. 형식은 파일을 만지지 않고 `TerrainHeightFile::Write`가 쓴다. 쓰지 못하는 형식은 `CanWrite()`가 거짓이고(기본) 저장 창에 나오지 않는다.
 
 - PNG는 16 bit 회색이다.
 - `.raw`는 little endian 값과, 크기를 적은 같은 이름의 `.json`이다(UE `WriteMetaData`). `.r16`은 정사각형이면 값만 쓴다(UE). 정사각형이 아니면 `.json`도 쓴다. 없으면 Rocks와 UE 모두 다시 읽지 못한다. 정사각형인데 옛 `.json`이 있으면 새 크기로 고쳐 쓴다. 두면 다시 읽을 때 크기가 어긋난다.

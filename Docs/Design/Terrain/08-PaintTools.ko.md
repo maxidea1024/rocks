@@ -356,7 +356,7 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 - 타일을 찾고, 크기를 맞춰 보고, 파일이 바뀌었는지 보고, 임시 파일에 쓰고 바꾸는 일은 값의 타입과 상관없는 `TerrainFileSet`이 한다. 템플릿은 값을 읽고 붙이는 얇은 껍질이다.
 - 등록부는 두 목록을 갖는다: `AddWeight`, `RemoveWeight`, `WeightFormats`, `FindWeight`. 같은 확장자를 높이와 weight가 하나씩 쓸 수 있다(`.png`, `.raw`).
 - `.png`: 8 bit 회색으로 읽고 쓴다. 회색이 아니면 빨강을 쓰고 알린다. 16 bit는 가장 가까운 8 bit 값으로 줄이고(높이의 257배를 되돌림) 알린다. 8 bit보다 낮은 회색은 0–255로 편다.
-- `.r8`, `.raw`: 헤더 없는 8 bit다. 크기는 같은 이름의 `.json`(`bpp`는 8)이고, `.r8`은 정사각형이면 없어도 된다. `.raw`가 높이인지 weight인지는 부르는 쪽이 고른 목록이 정하고, `.json`의 `bpp`가 다르면 거부한다.
+- `.r8`, `.raw`: 헤더 없는 8 bit다. 크기는 같은 이름의 `.json`(`bpp`는 8)이고, `.r8`은 정사각형이면 없어도 된다. `.raw`가 높이인지 weight인지는 부르는 쪽이 고른 목록이 정하고, `.json`의 `bpp`가 다르면 거부한다. 이름이 같은 `.json`은 하나라서, 높이를 `Island.raw`로 내보낸 폴더에 weight를 `Island.r8`이나 `Island.raw`로 내보내면 앞의 높이 파일은 `bpp`가 어긋나 읽지 못한다(8.9.8절의 규칙 그대로이고 UE도 같다). 한 번에 내보내는 파일끼리는 겹치지 않게 막는다.
 - 타일(`_x0_y0`)과 `flipY`도 같다.
 
 ##### 계산(TN8e1)
@@ -367,13 +367,13 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 - 쓰는 것은 칠 layer 하나의 weight 평면뿐이다. 다른 칠 layer와 weight alpha는 그대로다. 합은 병합이 맞춘다(UE도 edit layer에서는 맞추지 않는다).
 - 칠 제한을 보지 않는다(UE `None`). 평면이 없는 component에는 0이 아닌 값이 있을 때만 새로 만든다.
 - 구멍은 `EngineTerrainHoleLayerId`의 평면이고 다른 칠 layer와 같게 넣는다.
-- 지형의 목록에 없는 layer info도 받는다. 목록을 보는 것은 부르는 쪽이다. null은 `InvalidArgument`다.
+- 지형의 목록에 없는 layer info도 받는다. 그 layer도 병합에 들므로 목록에 있는 것만 넘기는 것은 부르는 쪽의 몫이다. null은 `InvalidArgument`다.
 
 **내보내기** `ReadTerrainLayerWeights(World&, terrainGuid, layerGuid, layerInfo, TerrainWeightImage&)`는 edit layer 하나의 값이고 `ReadTerrainMergedWeights`는 병합된 값이다. component가 없는 정점은 0이다. 높이와 달리 이웃의 값을 늘이지 않는다: 빈 칸에 칠이 있는 것처럼 보이지 않게 한다(UE도 0이다).
 
 **새 지형.** `TerrainCreateTargetLayer`에 `weights`(지형의 정점 수만큼, 비면 칠 없음)를 더한다. 처음 edit layer의 평면이 된다. 모두 0인 component에는 평면을 만들지 않는다. layer info가 null인데 weight가 있거나 수가 다르면 `InvalidArgument`다. 파일을 지형 크기에 맞추는 것은 `TerrainImportSizing::Fit`을 높이와 함께 쓴다.
 
-**나머지 방식의 weight** `ResolveLayeredWeights(Span<TerrainLayeredWeights{values, isBlended}>)`. UE의 `Layered`는 layer마다의 값이 앞 layer들이 남긴 것 가운데 차지하는 비율이다. 목록의 마지막이 맨 위이고, 위에서부터 0.5, 0.6, 1.0이면 50%, 30%, 20%다: `값 = 파일의 값 · ∏(1 − 위 layer들의 파일의 값 / 255)`(마지막에 한 번 반올림). 맨 아래가 255면 합이 255다. 섞지 않는 layer(`None` 방식)는 줄지도 않고 아래를 줄이지도 않는다. UE와 다른 점이 둘이다(LandscapeEdit.cpp:3351). UE는 이미 줄인 위 layer의 값으로 다시 줄여, 제 주석의 예(`ELandscapeImportAlphamapType::Layered`)를 넣어도 50%, 30%, 35%가 나온다. 그리고 섞지 않는 layer도 아래를 줄여 다른 layer의 칠을 지운다.
+**나머지 방식의 weight** `ResolveLayeredWeights(Span<TerrainLayeredWeights{values, isBlended}>)`. UE의 `Layered`는 layer마다의 값이 앞 layer들이 남긴 것 가운데 차지하는 비율이다. 목록의 마지막이 맨 위이고, 위에서부터 0.5, 0.6, 1.0이면 50%, 30%, 20%다: `값 = 파일의 값 · ∏(1 − 위 layer들의 파일의 값 / 255)`(마지막에 한 번 반올림). 맨 아래가 255면 합은 255에서 layer마다의 반올림만큼만 다르다. 섞지 않는 layer(`None` 방식)는 줄지도 않고 아래를 줄이지도 않는다. UE와 다른 점이 둘이다(LandscapeEdit.cpp:3351). UE는 이미 줄인 위 layer의 값으로 다시 줄여, 제 주석의 예(`ELandscapeImportAlphamapType::Layered`)를 넣어도 50%, 30%, 35%가 나온다. 그리고 섞지 않는 layer도 아래를 줄여 다른 layer의 칠을 지운다.
 
 ##### Import/Export 도구의 줄(TN8e2)
 
