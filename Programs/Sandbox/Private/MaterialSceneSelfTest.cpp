@@ -343,6 +343,8 @@ enum class TestMaterial : uint8 {
     ParticleValues,
     ParticleTranslucent,
     ParticleMasked,
+    // 장면 VV의 입자 run(53.13d절)이 쓰는 Volume 머티리얼이다.
+    VolumeParticle,
     Count
 };
 
@@ -482,7 +484,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LitPdo",
     "/Game/Materials/M_ParticleValues",
     "/Game/Materials/M_ParticleTranslucent",
-    "/Game/Materials/M_ParticleMasked"};
+    "/Game/Materials/M_ParticleMasked",
+    "/Game/Materials/M_VolumeParticle"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -517,7 +520,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1648,9 +1651,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 119, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 120, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -8177,7 +8181,8 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
 }
 
 // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5)다: 볼륨 안개 위 Volume 상수 머티리얼 상자 하나를
-// Forward+ view 하나로 그리고 장면 색과 안개 view 값을 읽는다. mode가 상자 유무·숨김을 정한다.
+// Forward+ view 하나로 그리고 장면 색과 안개 view 값을 읽는다. mode가 상자 유무·숨김과 입자를
+// 정한다.
 constexpr render::RenderSceneId VolumeMaterialSceneId{26, 1, 0};
 
 void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
@@ -8237,6 +8242,15 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     instance.desc.flags =
         mode == VolumeMaterialSceneMode::HiddenBox ? 0u : render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&volumeMaterial, 1);
+    ParticleSceneFrame particles(allocator);
+    if (VolumeMaterialSceneUsesParticles(mode)) {
+        instance.desc = VolumeMaterialSceneParticleObject(mode);
+        Check(BuildVolumeMaterialSceneParticles(mode, instance.id,
+                                                MaterialIdOf(TestMaterial::VolumeParticle),
+                                                meshAdds[0].id, particles),
+              "scene VV builds its particle batch");
+    }
+
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
                                        VolumeMaterialSceneSun()};
     render::ViewDesc view;
@@ -8250,6 +8264,7 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     render::RendererFramePacket packet;
     packet.scene = VolumeMaterialSceneId;
     packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.particles = particles.Packet();
     packet.changes.materialAdds =
         Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
     packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
@@ -27128,14 +27143,17 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
             }
 
-            // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5): 상자 없음·상자·숨긴 상자.
+            // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5, 입자는 53.13d절 FU13d): 상자
+            // 없음·상자·숨긴 상자·sprite 입자·mesh 입자.
             if (meshes && testContent) {
-                VolumeMaterialSceneReadback volumeRuns[] = {VolumeMaterialSceneReadback(allocator),
-                                                            VolumeMaterialSceneReadback(allocator),
-                                                            VolumeMaterialSceneReadback(allocator)};
-                const VolumeMaterialSceneMode volumeModes[] = {VolumeMaterialSceneMode::NoBox,
-                                                               VolumeMaterialSceneMode::Box,
-                                                               VolumeMaterialSceneMode::HiddenBox};
+                VolumeMaterialSceneReadback volumeRuns[] = {
+                    VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator),
+                    VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator),
+                    VolumeMaterialSceneReadback(allocator)};
+                const VolumeMaterialSceneMode volumeModes[] = {
+                    VolumeMaterialSceneMode::NoBox, VolumeMaterialSceneMode::Box,
+                    VolumeMaterialSceneMode::HiddenBox, VolumeMaterialSceneMode::Sprites,
+                    VolumeMaterialSceneMode::MeshParticle};
                 static_assert(sizeof(volumeModes) / sizeof(volumeModes[0]) ==
                               VolumeMaterialSceneRunCount);
                 for (uint32 index = 0; index < VolumeMaterialSceneRunCount; ++index) {
