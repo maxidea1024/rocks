@@ -217,6 +217,10 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return built;
     }
 
+    if (auto built = BuildSkeletonBoneTable(skeleton, out.skeletonBones); !built) {
+        return built;
+    }
+
     for (const PoseSkeletonWarning& warning : report.warnings) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} skeleton binding: {Kind} ({Index}, {Related})", mesh.Id(),

@@ -18,10 +18,14 @@
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
 
+#include "SkeletalMeshSlotLayers.h"
+
 namespace rocks {
 
+class RequiredBones;
 class SkeletalMeshComponent;
 struct AnimationCompositionChange;
+struct SkinnedMeshShared;
 
 // SkeletalMeshComponent 하나의 컴포지션 재생이다(Docs/Design/AnimationComposition 6.9절). 에셋
 // 항목, 로드를 기다리는 재생, 재생기를 갖고 게임 처리기를 부른다. 컴포넌트가 처음 재생할 때 만들고
@@ -69,6 +73,10 @@ public:
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
+    // 진행 중인 재생이 하나도 없는지다. 로드를 기다리는 재생은 세지 않는다.
+    bool IsIdle() const noexcept {
+        return player_.IsIdle();
+    }
 
     // 재생 자료를 항목에 넣고 기다리던 재생을 시작한다. 항목이 없으면 만든다.
     Result<void> ApplyLoaded(SkeletalMeshComponent& owner, AssetId asset,
@@ -96,6 +104,16 @@ public:
     // 이번 프레임의 이벤트와 통지를 부른다. BeginTick을 부르지 않았으면 아무것도 하지 않는다.
     void EndTick(SkeletalMeshComponent& owner) noexcept;
 
+    // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 할당에 실패하면 Warning을
+    // 내고 끝난 레이어까지의 결과를 둔다.
+    //
+    // 계약: mesh는 지금 메시 사본이고 local의 길이는 그 본 수다.
+    void EvaluateLayers(SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
+                        const RequiredBones& required, Span<Transform3f> local,
+                        CurveSet& curves) noexcept;
+    // 컴포넌트의 slotLayers가 바뀌었다.
+    void OnSlotLayersChanged() noexcept;
+
 private:
     // 에셋 하나다. 번호가 로드 slot의 차례다.
     struct Entry {
@@ -107,6 +125,8 @@ private:
         SharedPtr<const AnimationCompositionShared> data;
         // 지금 메시와의 연결이다. 처음 시작할 때 만들고 메시가 바뀌면 비운다.
         SharedPtr<const AnimationCompositionBinding> binding;
+        // 레이어가 없는 슬롯을 쓰는지 살펴봤다(Warning은 한 번만 낸다).
+        bool hasCheckedSlots = false;
     };
 
     // 새 항목을 넣을 빈 자리와, 가득 찼을 때 대신 놓을 항목이다.
@@ -158,6 +178,8 @@ private:
     Result<Entry*> Acquire(SkeletalMeshComponent& owner, AssetId asset) noexcept;
     // entry와 지금 메시의 연결이 있게 한다. 스켈레톤이 다르면 TypeMismatch다.
     Result<void> EnsureBinding(SkeletalMeshComponent& owner, Entry& entry) noexcept;
+    // entry가 레이어 없는 슬롯을 쓰면 Warning을 낸다. 메시가 있을 때 부른다.
+    void CheckSlots(SkeletalMeshComponent& owner, Entry& entry) noexcept;
 
     Result<AnimationCompositionPlayBlend>
     ResolveBlend(SkeletalMeshComponent& owner,
@@ -204,6 +226,7 @@ private:
     Array<Entry> entries_;
     Array<Waiting> waiting_;
     AnimationCompositionPlayer player_;
+    SkeletalMeshSlotLayers slotLayers_;
     RandomStream random_;
     uint64 useCounter_ = 0;
     bool inTick_ = false;

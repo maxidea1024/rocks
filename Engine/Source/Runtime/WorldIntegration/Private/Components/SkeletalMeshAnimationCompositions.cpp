@@ -1,8 +1,11 @@
 #include "SkeletalMeshAnimationCompositions.h"
 
+#include "SkinnedMeshNameText.h"
+
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
+#include <AnimationRuntime/AdditiveEvaluation.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -137,7 +140,7 @@ bool StartsActive(const AnimationCompositionPlaySettings& settings) noexcept {
 
 SkeletalMeshAnimationCompositions::SkeletalMeshAnimationCompositions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), waiting_(allocator), player_(allocator),
-      random_(SkeletalMeshComponent::ClipEventRandomSeed) {
+      slotLayers_(allocator), random_(SkeletalMeshComponent::ClipEventRandomSeed) {
 }
 
 SkeletalMeshAnimationCompositions::~SkeletalMeshAnimationCompositions() noexcept = default;
@@ -246,6 +249,9 @@ void SkeletalMeshAnimationCompositions::ReleaseEntries(SkeletalMeshComponent& ow
             ReleaseEntry(owner, entry);
         }
     }
+
+    // 등록을 해제한 동안 편집기가 설정을 바꿀 수 있다.
+    slotLayers_.Invalidate();
 }
 
 Result<SkeletalMeshAnimationCompositions::Entry*>
@@ -390,8 +396,64 @@ Result<void> SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshCompon
                      warning.warning.index);
     }
 
+    for (uint32 clip = 0; clip < data.clips.Size(); ++clip) {
+        if (data.clips[clip].data.additiveType != AdditiveType::None &&
+            !IsValidAdditive(AnimationCompositionAdditiveInput(data, *made.Value(), clip))) {
+            Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                         "Animation composition {Asset} clip {Clip} is additive but its base pose "
+                         "is not available; it does not change the pose",
+                         entry.asset, clip);
+        }
+    }
+
     entry.binding = Move(made.Value());
     return Result<void>::Success();
+}
+
+void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner,
+                                                   Entry& entry) noexcept {
+    const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
+    ROCKS_ASSERT(mesh != nullptr && entry.data);
+    // 할당에 실패하면 다음 재생이 다시 본다.
+    if (entry.hasCheckedSlots || !slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
+        return;
+    }
+
+    entry.hasCheckedSlots = true;
+    for (const AnimationCompositionTrack& track : entry.data->tracks) {
+        if (!track.segments.IsEmpty() && !slotLayers_.Covers(track.slot)) {
+            Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                         "Animation composition {Asset} uses slot {Slot}, but skinned mesh {Mesh} "
+                         "has no slot layer for it; the pose does not change",
+                         entry.asset, MeshNameText(*mesh, track.slot).View(),
+                         owner.GetSkinnedAsset().asset);
+        }
+    }
+}
+
+void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
+    slotLayers_.Invalidate();
+    for (Entry& entry : entries_) {
+        entry.hasCheckedSlots = false;
+    }
+}
+
+void SkeletalMeshAnimationCompositions::EvaluateLayers(SkeletalMeshComponent& owner,
+                                                       const SkinnedMeshShared& mesh,
+                                                       const RequiredBones& required,
+                                                       Span<Transform3f> local,
+                                                       CurveSet& curves) noexcept {
+    auto evaluated = slotLayers_.Prepare(mesh, owner.SlotLayers());
+    if (evaluated) {
+        evaluated = slotLayers_.Evaluate(mesh, required, player_, local, curves);
+    }
+
+    if (!evaluated) {
+        Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                     "Animation compositions on skinned mesh {Mesh} could not be applied to the "
+                     "pose: {Error}",
+                     owner.GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
+    }
 }
 
 // --- 설정 ---
@@ -575,6 +637,7 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
         ROCKS_ASSERT(held.IsOk());
     }
 
+    CheckSlots(owner, entry);
     AnimationCompositionChange change;
     change.kind = AnimationCompositionChangeKind::Started;
     change.handle = handle;

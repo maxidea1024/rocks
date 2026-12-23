@@ -186,6 +186,39 @@ SkeletalMeshComponent::ActiveAnimationComposition(Name slotGroup) const noexcept
                                   : AnimationCompositionHandle{};
 }
 
+Result<void> SkeletalMeshComponent::SetSlotLayers(Span<const AnimationSlotLayer> layers) noexcept {
+    Array<AnimationSlotLayer> copy(slotLayers_.GetAllocator());
+    if (auto reserved = copy.TryReserve(layers.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const AnimationSlotLayer& layer : layers) {
+        if (layer.slot.IsNone()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const BranchFilter& branch : layer.branches) {
+            if (branch.boneName.IsNone()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        AnimationSlotLayer value(slotLayers_.GetAllocator());
+        if (auto copied = value.TryCopyFrom(layer); !copied) {
+            return copied;
+        }
+
+        (void)copy.TryPushBack(Move(value));
+    }
+
+    slotLayers_ = Move(copy);
+    if (animationCompositions_) {
+        animationCompositions_->OnSlotLayersChanged();
+    }
+
+    return Result<void>::Success();
+}
+
 void SkeletalMeshComponent::OnSkinnedMeshSettled() noexcept {
     if (animationCompositions_) {
         animationCompositions_->OnMeshSettled(*this);

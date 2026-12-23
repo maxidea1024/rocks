@@ -38,6 +38,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationSlotLayer::branches",
+      "id": "3c0483d17aaf44e0813487fc61e6f2d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationSlotLayer::slot",
+      "id": "9f27b7c6c63e4e9b9d6fb0f49341d42d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ArrowComponent::arrowColor_",
       "id": "4f1d92f7517b4e8d8ac9f655d135372e",
       "aliases": [],
@@ -663,6 +677,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::skipKinematicUpdateWhenInterpolating_",
       "id": "2d6240c45ba249e5a11459d784de6bfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::slotLayers_",
+      "id": "e9aed4cf11e74f8d89d1634a2e26af2e",
       "aliases": [],
       "retired": false
     },
@@ -1384,6 +1405,13 @@
       "kind": "type",
       "name": "rocks::AnimationMode",
       "id": "050663a1a1314d4db3ab722c4d0e15f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationSlotLayer",
+      "id": "1a6a4dcd84d042f1a3d2524f64751120",
       "aliases": [],
       "retired": false
     },

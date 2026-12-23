@@ -1,0 +1,216 @@
+#include "SkeletalMeshSlotLayers.h"
+
+#include "SkinnedMeshNameText.h"
+
+#include <Animation/BranchFilter.generated.h>
+#include <Animation/Skeleton.h>
+#include <AnimationRuntime/BoneMask.h>
+#include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
+#include <AnimationRuntime/CurveBlend.h>
+#include <AnimationRuntime/PoseBlendPerBone.h>
+#include <AnimationRuntime/RequiredBones.h>
+#include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <WorldIntegration/Components/AnimationSlotLayer.generated.h>
+#include <WorldIntegration/Components/AnimationSlotLayer.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
+
+namespace rocks {
+
+namespace skeletal_mesh_slot_layers {
+
+constexpr LogCategory LogSkeletalMeshSlotLayers{"WorldIntegration.SkeletalMeshSlotLayers"};
+
+// 결과를 넘겨주고 밀려난 버퍼를 다음에 다시 쓰게 한다.
+void SwapCurves(CurveSet& left, CurveSet& right) noexcept {
+    CurveSet kept = Move(left);
+    left = Move(right);
+    right = Move(kept);
+}
+
+} // namespace skeletal_mesh_slot_layers
+
+SkeletalMeshSlotLayers::SkeletalMeshSlotLayers(Allocator& allocator) noexcept
+    : layers_(allocator), masks_(allocator), skeletonMask_(allocator), playbacks_(allocator),
+      pose_(allocator), blended_(allocator), curves_(allocator), blendedCurves_(allocator),
+      scratch_(allocator), blendScratch_(allocator) {
+}
+
+void SkeletalMeshSlotLayers::Invalidate() noexcept {
+    meshGeneration_ = 0;
+}
+
+Result<void> SkeletalMeshSlotLayers::Prepare(const SkinnedMeshShared& mesh,
+                                             Span<const AnimationSlotLayer> layers) noexcept {
+    if (meshGeneration_ != mesh.generation) {
+        meshGeneration_ = 0;
+        if (auto built = Build(mesh, layers); !built) {
+            return built;
+        }
+
+        meshGeneration_ = mesh.generation;
+    }
+
+    // DefaultSlot이라는 이름은 그 슬롯을 쓰는 첫 컴포지션과 함께 생길 수 있다. 그 전에는 덮을
+    // 재생도 없다.
+    if (usesDefault_ && layers_[0].slot.IsNone() && mesh.names != nullptr) {
+        if (auto found = mesh.names->TryFind(DefaultAnimationSlotName); found) {
+            layers_[0].slot = found.Value();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshSlotLayers::Build(const SkinnedMeshShared& mesh,
+                                           Span<const AnimationSlotLayer> layers) noexcept {
+    layers_.Clear();
+    masks_.Clear();
+    usesDefault_ = layers.IsEmpty();
+    const usize boneCount = mesh.bones.BoneCount();
+    if (auto sized = pose_.TryResize(boneCount); !sized) {
+        return sized;
+    }
+
+    if (usesDefault_) {
+        return layers_.TryPushBack(Layer{});
+    }
+
+    bool hasMask = false;
+    for (const AnimationSlotLayer& source : layers) {
+        Layer layer;
+        layer.slot = source.slot;
+        layer.isWholeBody = source.branches.IsEmpty();
+        if (layer.isWholeBody) {
+            if (auto added = layers_.TryPushBack(layer); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        for (const BranchFilter& branch : source.branches) {
+            if (mesh.skeletonBones.FindBone(branch.boneName) < 0) {
+                Log::Warning(skeletal_mesh_slot_layers::LogSkeletalMeshSlotLayers,
+                             "Animation slot layer {Layer} (slot {Slot}): skeleton {Skeleton} has "
+                             "no bone {Bone}; the branch is ignored",
+                             layers_.Size(), MeshNameText(mesh, layer.slot).View(), mesh.skeleton,
+                             MeshNameText(mesh, branch.boneName).View());
+            }
+        }
+
+        const Span<const BranchFilter> branches = source.branches.View();
+        if (auto made = CreateBranchMaskWeights(mesh.skeletonBones,
+                                                Span<const Span<const BranchFilter>>(&branches, 1),
+                                                skeletonMask_);
+            !made) {
+            return made;
+        }
+
+        layer.firstMask = masks_.Size();
+        if (auto sized = masks_.TryResize(layer.firstMask + boneCount); !sized) {
+            return sized;
+        }
+
+        MapMaskWeightsToPose(mesh.skeletonBones, mesh.bones, skeletonMask_.View(),
+                             masks_.View().Slice(layer.firstMask, boneCount));
+        hasMask = true;
+        if (auto added = layers_.TryPushBack(layer); !added) {
+            return added;
+        }
+    }
+
+    return hasMask ? blended_.TryResize(boneCount) : Result<void>::Success();
+}
+
+bool SkeletalMeshSlotLayers::Covers(Name slot) const noexcept {
+    for (const Layer& layer : layers_) {
+        if (layer.slot == slot && !slot.IsNone()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
+                                              const RequiredBones& required,
+                                              const AnimationCompositionPlayer& player,
+                                              Span<Transform3f> local, CurveSet& curves) noexcept {
+    ROCKS_ASSERT(meshGeneration_ == mesh.generation && local.Size() == mesh.bones.BoneCount());
+    for (const Layer& layer : layers_) {
+        if (layer.slot.IsNone()) {
+            continue;
+        }
+
+        if (auto collected = player.CollectSlot(layer.slot, playbacks_); !collected) {
+            return collected;
+        }
+
+        if (playbacks_.IsEmpty()) {
+            continue;
+        }
+
+        // root 고정은 ACM7이 RootMotionMode와 함께 켠다.
+        constexpr bool ExtractRootMotion = false;
+        if (auto evaluated =
+                EvaluateAnimationSlot(mesh.bones, required, playbacks_.View(), ExtractRootMotion,
+                                      local, curves, pose_.View(), curves_, scratch_);
+            !evaluated) {
+            return evaluated;
+        }
+
+        if (!layer.isWholeBody) {
+            if (auto blended = BlendMasked(mesh, required, layer, local, curves); !blended) {
+                return blended;
+            }
+
+            continue;
+        }
+
+        for (const uint16 bone : required.Evaluate()) {
+            local[bone] = pose_[bone];
+        }
+
+        skeletal_mesh_slot_layers::SwapCurves(curves, curves_);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SkeletalMeshSlotLayers::BlendMasked(const SkinnedMeshShared& mesh,
+                                                 const RequiredBones& required, const Layer& layer,
+                                                 Span<Transform3f> local,
+                                                 CurveSet& curves) noexcept {
+    // UE FAnimNode_LayeredBoneBlend의 기본 설정이다: 회전과 scale은 local 공간에서 블렌드하고
+    // 커브는 슬롯의 값이 덮는다.
+    const Span<const Transform3f> pose = pose_.View();
+    float maxWeight = 0.0f;
+    if (auto blended = BlendPosesPerBoneFilter(
+            mesh.bones, local, Span<const Span<const Transform3f>>(&pose, 1),
+            masks_.View().Slice(layer.firstMask, mesh.bones.BoneCount()), PerBoneBlendFlags::None,
+            required.Evaluate(), blended_.View(), Span<float>(&maxWeight, 1), blendScratch_);
+        !blended) {
+        return blended;
+    }
+
+    const CurveSet* slotCurves = &curves_;
+    if (auto blended = BlendCurvesPerBoneFilter(curves, Span<const CurveSet* const>(&slotCurves, 1),
+                                                Span<const float>(&maxWeight, 1),
+                                                CurveBlendOption::Override, blendedCurves_);
+        !blended) {
+        return blended;
+    }
+
+    for (const uint16 bone : required.Evaluate()) {
+        local[bone] = blended_[bone];
+    }
+
+    skeletal_mesh_slot_layers::SwapCurves(curves, blendedCurves_);
+    return Result<void>::Success();
+}
+
+} // namespace rocks

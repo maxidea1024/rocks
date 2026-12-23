@@ -264,6 +264,7 @@ enum class PerBoneBlendFlags : uint32 { None = 0, MeshSpaceRotation = 1, MeshSpa
 enum class CurveBlendOption : uint8 { Override, DoNotOverride, NormalizeByWeight, BlendByWeight, UseBasePose, UseMaxValue, UseMinValue };
 ```
 
+- `BranchFilter`는 컴포넌트와 그래프가 저장하는 값이라 `Animation` 모듈의 리플렉션 타입이다(`<Animation/BranchFilter.h>` — AnimationComposition 7.2절).
 - `sourceIndex`는 섞을 pose 번호(`blendPoses` 번호)다. 가중 0인 본도 번호는 0이다(UE `AddZeroed`).
 
 ### 7.9.2 스켈레톤 본 표·마스크 가중

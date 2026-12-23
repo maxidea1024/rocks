@@ -34,6 +34,7 @@
 #include <WorldIntegration/Components/AnimationCompositionShared.h>
 #include <WorldIntegration/Components/AnimationCompositionStatus.h>
 #include <WorldIntegration/Components/AnimationMode.h>
+#include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
@@ -847,6 +848,23 @@ public:
     // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. 없으면 null이다.
     AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
 
+    // 컴포지션의 슬롯을 pose에 덮는 순서와 본이다(Docs/Design/AnimationComposition 7.2절). 비어
+    // 있으면 온몸을 덮는 DefaultSlot 하나로 본다.
+    Span<const AnimationSlotLayer> SlotLayers() const noexcept {
+        return slotLayers_.View();
+    }
+
+    // 레이어를 모두 바꾼다(깊은 복사). 다음 pose 평가부터 쓴다. 레이어가 없는 슬롯의 재생은
+    // 이벤트와 통지만 내고 pose를 바꾸지 않는다.
+    //
+    // 사용 예(온몸 위에 상체):
+    //   Array<AnimationSlotLayer> layers(allocator);
+    //   ... // DefaultSlot 레이어와, branches에 척추 본을 넣은 UpperBody 레이어
+    //   if (auto set = component.SetSlotLayers(layers.View()); !set) { return set; }
+    //
+    // 오류: 슬롯이나 본 이름이 비어 있으면 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    Result<void> SetSlotLayers(Span<const AnimationSlotLayer> layers) noexcept;
+
     // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
     // 온다.
     //
@@ -1638,9 +1656,12 @@ private:
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const AnimationClipShared& clip) noexcept;
-    // 지금 시간의 pose(binding 없으면 참조 pose)와 커브를 평가한다.
-    void EvaluateSingleNodePose() noexcept;
-    // 예측 LOD의 필요 본을 맞춘다. 오류: 할당 실패.
+    // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
+    void EvaluateAnimationPose() noexcept;
+    // 단일 클립의 local pose와 커브를 clipLocal_과 clipCurves_에 쓴다. 클립이 없으면 참조 pose와 빈
+    // 커브다. component는 작업 버퍼로 쓴다.
+    void EvaluateBasePose(const SkinnedMeshShared& mesh, Span<Transform3f> component) noexcept;
+    // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
@@ -1666,6 +1687,11 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
                    Min = 0, Help = "Speed scale of every animation on this mesh.")
     float globalAnimRateScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "slotLayers", Edit, Category = "Animation",
+                   Help =
+                       "Animation slots applied over the pose, in order. Leave it empty to apply "
+                       "DefaultSlot to the whole body.")
+    Array<AnimationSlotLayer> slotLayers_;
     ROCKS_PROPERTY(ReadOnly, Name = "pauseAnims", Edit, Advanced, Category = "Animation")
     bool pauseAnims_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "enableAnimation", Edit, Advanced, Category = "Animation",
@@ -1802,7 +1828,7 @@ private:
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
     ROCKS_NATIVE() Array<float> clipCurveValues_;
-    // morph 갈래가 읽는 지금 클립 커브다(없으면 비었다).
+    // morph 갈래가 읽는 지금 커브다. 단일 클립과 컴포지션을 합친 값이다(없으면 비었다).
     ROCKS_NATIVE() CurveSet clipCurves_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
