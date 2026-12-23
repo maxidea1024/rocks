@@ -112,7 +112,8 @@ protected:
     // (&Base::Function)으로 쓴다. 생성자 안(Registry 없음)·게시 전 객체·구독자 없는 객체는 아무것도
     // 하지 않고 Success다.
     // 오류: 접근 문맥·스레드(WrongContext·WrongThread 등 Registry 접근 검사의 오류), Registry 종료
-    // ShuttingDown, 처리 표시·묶음 게시 구간 Busy.
+    // ShuttingDown, 처리 표시·묶음 게시 구간 Busy. 복제 중인 객체의 복제 필드를 다른 스레드에서
+    // 알리면 오류가 아니라 Fatal이다(MarkNetDirty와 같다).
     // 수명: 구독자는 이 호출 안에서 동기로 불린다(CN-D6).
     //
     // 사용 예:
@@ -165,6 +166,21 @@ protected:
     //   }
     Result<void> CheckNotifyAccess() const noexcept;
 
+    // Member(복제 필드 — &Class::member)를 직접 바꿨음을 알린다(Docs/Design/GameNetworking 6.4절).
+    // setter, SetAndNotify, NotifyChanged, 리플렉션·경로 쓰기, Registry의 참조·컨테이너 함수는
+    // 스스로 알리므로 부르지 않는다. 보통 ROCKS_NET_DIRTY(field)로 쓴다. 복제 필드가 아니면 컴파일
+    // 오류다. 그 클래스의 생성 헤더를 include한 .cpp에서 부른다. 복제하지 않는 객체(클라이언트,
+    // 등록 전)에서는 bit 하나를 보고 끝난다. 등록된 객체는 소유 스레드에서만 바꾼다(아니면 Fatal).
+    template <auto Member, class Self>
+    void MarkNetDirty(this Self& self) noexcept {
+        static_assert(IsBaseOfV<typename detail::MemberPointerParts<decltype(Member)>::Owner, Self>,
+                      "MarkNetDirty needs a member of the calling class or one of its bases");
+        using Access = detail::SetterAccess<decltype(Member)>;
+        static_assert(Access::template IsNetField<Member>(),
+                      "MarkNetDirty needs a field with the Replicated specifier");
+        Access::template MarkNet<Member>(self);
+    }
+
 private:
     friend class ObjectRegistry;
     template <class>
@@ -174,6 +190,9 @@ private:
     // 이 객체의 통지 진입점이다(ObjectRegistry::NotifySelf — Registry가 없으면 Success).
     Result<void> NotifySelf(Guid id) noexcept;
 
+    // 복제 필드 id의 변경 표시다. Registry가 없으면 아무것도 하지 않는다.
+    void MarkNetSelf(Guid id) noexcept;
+
     // setter 사본의 allocator다: Registry의 객체 allocator, Registry가 없으면(생성자 안) nullptr.
     Allocator* ValueAllocator() const noexcept;
 
@@ -181,6 +200,16 @@ private:
     ObjectRegistry* registry_ = nullptr;
     ObjectHandle handle_;
 };
+
+// 복제 필드를 setter 없이 바꾼 뒤 부른다. 컨테이너를 제자리에서 고친 경우도 같다.
+//
+// 사용 예:
+//   void Turret::Fire() noexcept {
+//       --ammo;
+//       ROCKS_NET_DIRTY(ammo);
+//   }
+#define ROCKS_NET_DIRTY(field)                                                                     \
+    (this->template MarkNetDirty<&::rocks::RemoveCvRefT<decltype(*this)>::field>())
 
 // 정확한 C++ 타입 비교용 키다. 직렬화하거나 ABI에 노출하지 않는다. Object의 nullptr 키는 기반 타입
 // 조회를 뜻한다. 상속 판정은 등록된 base 사슬을 따라 TypeLease::IsNativeA가 한다. 키는 소유 모듈에

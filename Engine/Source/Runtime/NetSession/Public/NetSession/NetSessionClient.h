@@ -64,8 +64,8 @@ public:
     }
 
     // 아래는 Syncing과 Playing에서만 온다. WriteFrames는 서버가 WorldReady를 받은 것을 안 뒤부터다.
-    virtual bool OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept {
-        return false;
+    virtual NetFrameOutcome OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept {
+        return NetFrameOutcome::Rejected;
     }
 
     virtual bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept {
@@ -157,8 +157,8 @@ private:
         return state_ == NetSessionClientState::Syncing || state_ == NetSessionClientState::Playing;
     }
 
-    bool OnFrame(NetConnection& connection, NetFrameKind kind,
-                 NetBitReader& reader) noexcept override;
+    NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override;
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
     bool OnMessage(NetConnection& connection, Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;

@@ -1910,7 +1910,13 @@ Result<void> RestoreWrite(ObjectRegistry& registry, const ObjectAccessContext& a
             registry, access, PathTarget(object), PathOperation::Write, &value, nullptr, failure);
         PathRunner::LoadRestore(cursor);
         Result<void> result = PathRunner::Run(cursor, path);
-        if (!result || PathRunner::HookStep(cursor) == IndexNone) {
+        if (!result) {
+            return result;
+        }
+
+        if (PathRunner::HookStep(cursor) == IndexNone) {
+            // 통지하지 않아도 값은 바뀌었으므로 복제 표시는 세운다.
+            (void)registry.MarkNetDirty(access, object, path.steps[0].fieldId);
             return result;
         }
     }

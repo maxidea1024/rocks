@@ -1,0 +1,215 @@
+#include "../Private/NetStateWire.h"
+#include "NetReplicationTestSupport.h"
+
+#include <Base/InitializerList.h>
+
+// State frame의 문법과, 상대가 틀린 레코드를 보냈을 때의
+// 시험이다(Docs/Design/GameNetworking 7.9절).
+namespace rocks::net::test {
+namespace net_state_wire_tests_file {
+
+using namespace reflection_fixture;
+
+constexpr NetStateHeader Header{.worldEpoch = 0, .revision = 5, .serverTick = 9, .indexBits = 17};
+
+NetFieldMask RoundTrip(const NetFieldMask& mask, uint32 count, usize& bits) noexcept {
+    uint8 bytes[128]{};
+    NetBitWriter writer{Span<uint8>(bytes)};
+    WriteFieldMask(writer, mask, count);
+    bits = writer.BitPosition();
+    CHECK(!writer.HasOverflowed());
+    writer.WriteBits(0x15, 5);
+    NetBitReader reader(writer.View());
+    const NetFieldMask read = ReadFieldMask(reader, count);
+    CHECK(reader.BitPosition() == bits && reader.ReadBits(5) == 0x15 && !reader.HasFailed());
+    return read;
+}
+
+// 레코드 하나를 손으로 쓴다.
+template <class Record>
+ErrorCode Send(ClientSide& client, const NetStateHeader& header, Record&& record) noexcept {
+    uint8 body[256]{};
+    NetPacketWriter packet(Span<uint8>(body), 16);
+    NetBitWriter& bits = packet.BeginFrame(NetFrameKind::State);
+    WriteStateHeader(bits, header);
+    record(bits);
+    CHECK(packet.EndFrame());
+    return ReadPacket(client, packet.Body());
+}
+
+void WriteKind(NetBitWriter& bits, NetRecordKind kind, uint32 index) noexcept {
+    bits.WriteBits(static_cast<uint8>(kind), NetRecordKindBits);
+    bits.WriteBits(index, Header.indexBits);
+}
+
+// 필드가 하나도 없는 생성이다.
+void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, uint8 generation,
+                 Span<const uint32> schemas) noexcept {
+    WriteKind(bits, NetRecordKind::Create, index);
+    bits.WriteBits(generation, NetObjectId::GenerationBits);
+    bits.WriteBool(false);
+    bits.WriteBounded(schemas.Size() - 1, NetMaxObjectParts - 1);
+    for (const uint32 schema : schemas) {
+        bits.WriteBounded(schema, table.Count() - 1);
+    }
+
+    for (const uint32 schema : schemas) {
+        WriteFieldMask(bits, NetFieldMask{},
+                       static_cast<uint32>(table.At(schema)->Schema().Fields().Size()));
+    }
+}
+
+TEST(NetStateWire_FieldMasksRoundTrip) {
+    RandomStream random(6102);
+    for (const uint32 count : {1u, 2u, 7u, 8u, 9u, 10u, 33u, 63u, 64u, 65u, 128u, 255u, 256u}) {
+        NetFieldMask all;
+        for (uint32 field = 0; field < count; ++field) {
+            all.Set(field);
+            NetFieldMask one;
+            one.Set(field);
+            usize bits = 0;
+            CHECK(RoundTrip(one, count, bits) == one);
+            CHECK(bits <= (count <= 8 ? count : 2 + count));
+            CHECK(count < 64 || bits <= 2 + 9 + 8); // 번호 하나
+        }
+
+        usize bits = 0;
+        CHECK(RoundTrip(NetFieldMask{}, count, bits) == NetFieldMask{});
+        CHECK(RoundTrip(all, count, bits) == all && (count <= 8 || bits == 2));
+        for (uint32 trial = 0; trial < 200; ++trial) {
+            NetFieldMask mask;
+            for (uint32 set = random.NextUInt32Below(count + 1); set != 0; --set) {
+                mask.Set(random.NextUInt32Below(count));
+            }
+
+            CHECK(RoundTrip(mask, count, bits) == mask);
+            CHECK(bits <= (count <= 8 ? count : 2 + count));
+        }
+    }
+}
+
+TEST(NetStateWire_BadFieldMasksAreRejected) {
+    const auto read = [](uint32 count, auto&& write) noexcept {
+        uint8 bytes[64]{};
+        NetBitWriter writer{Span<uint8>(bytes)};
+        write(writer);
+        NetBitReader reader(writer.View());
+        const NetFieldMask mask = ReadFieldMask(reader, count);
+        CHECK(!reader.HasFailed() || mask.IsEmpty());
+        return !reader.HasFailed();
+    };
+    const auto list = [](NetBitWriter& writer, Span<const uint32> fields) noexcept {
+        writer.WriteBits(0, 2);
+        writer.WriteBounded(fields.Size(), 100);
+        for (const uint32 field : fields) {
+            writer.WriteBounded(field, 99);
+        }
+    };
+    const uint32 sorted[] = {3, 7, 99};
+    const uint32 repeated[] = {3, 3};
+    const uint32 backward[] = {7, 3};
+    CHECK(read(100, [&](NetBitWriter& writer) noexcept { list(writer, sorted); }));
+    CHECK(!read(100, [&](NetBitWriter& writer) noexcept { list(writer, repeated); }));
+    CHECK(!read(100, [&](NetBitWriter& writer) noexcept { list(writer, backward); }));
+    CHECK(!read(100, [](NetBitWriter& writer) noexcept { writer.WriteBits(3, 2); }));
+    CHECK(!read(100, [](NetBitWriter& writer) noexcept { writer.WriteBits(1, 2); })); // 잘림
+}
+
+TEST(NetStateWire_BadHeadersAreRejected) {
+    const auto reads = [](NetStateHeader header) noexcept {
+        uint8 bytes[32]{};
+        NetBitWriter writer{Span<uint8>(bytes)};
+        WriteStateHeader(writer, header);
+        NetBitReader reader(writer.View());
+        const NetStateHeader read = ReadStateHeader(reader);
+        CHECK(reader.HasFailed() ||
+              (read.revision == header.revision && read.serverTick == header.serverTick &&
+               read.indexBits == header.indexBits &&
+               read.worldEpoch == (header.worldEpoch & 0x0F)));
+        return !reader.HasFailed();
+    };
+    CHECK(reads(Header));
+    CHECK(reads({.worldEpoch = 0x3A, .revision = 1, .serverTick = 0, .indexBits = 24}));
+    CHECK(!reads({.revision = 0, .indexBits = 17}));
+    CHECK(!reads({.revision = NetRevisionPending, .indexBits = 17}));
+    CHECK(!reads({.revision = 1, .indexBits = 0}));
+    CHECK(!reads({.revision = 1, .indexBits = 25}));
+}
+
+TEST(NetStateWire_GuardsFindTheEndOfARecord) {
+    for (const uint32 written : {0u, 1u, 9u, 40u}) {
+        uint8 bytes[32]{};
+        NetBitWriter writer{Span<uint8>(bytes)};
+        NetRecordGuardWriter guard(writer, true);
+        writer.WriteBits(0, written);
+        guard.Finish();
+        for (const uint32 readBits : {0u, 1u, 8u, 9u, 40u, 41u}) {
+            NetBitReader reader(writer.View());
+            NetRecordGuardReader check(reader, true);
+            (void)reader.ReadBits(readBits);
+            CHECK(check.Finish() == (readBits == written));
+            CHECK(reader.HasFailed() == (readBits != written));
+        }
+
+        // 길이는 맞고 표식이 틀리다.
+        writer.PatchBits(16 + written, 0x5A, 8);
+        NetBitReader reader(writer.View());
+        NetRecordGuardReader check(reader, true);
+        (void)reader.ReadBits(written);
+        CHECK(!check.Finish() && reader.HasFailed());
+    }
+}
+
+TEST(NetStateWire_ForgedRecordsAreRejected) {
+    ReplicationTypes types;
+    const uint32 writer = types.table.Find(TypeIdOf<ReplicatedWriter>());
+    const uint32 inventory = types.table.Find(TypeIdOf<ReplicatedInventory>());
+    const uint32 one[] = {writer};
+    const uint32 other[] = {inventory};
+    const uint32 two[] = {writer, writer};
+    const auto create = [&](uint8 generation, Span<const uint32> schemas) noexcept {
+        return [&types, generation, schemas](NetBitWriter& bits) noexcept {
+            WriteCreate(bits, types.table, 5, generation, schemas);
+        };
+    };
+    ClientSide client(types);
+    CHECK(Send(client, Header, create(0, one)) == ErrorCode::None);
+    CHECK(client.replication.LastRevision() == 5 && client.replication.LastServerTick() == 9);
+
+    // 같은 객체가 다른 모양으로 온다.
+    CHECK(Send(client, Header, create(0, other)) == ErrorCode::CorruptData);
+    CHECK(Send(client, Header, create(0, two)) == ErrorCode::CorruptData);
+    CHECK(client.replication.ObjectCount() == 1 && client.host.spawned == 1);
+
+    // 순번이 뒤로 간다.
+    NetStateHeader older = Header;
+    older.revision = 4;
+    CHECK(Send(client, older, create(0, one)) == ErrorCode::CorruptData);
+
+    // 없는 종류, 자리 0, 끝 뒤의 내용이다.
+    for (uint32 kind = 4; kind < 8; ++kind) {
+        CHECK(Send(client, Header, [kind](NetBitWriter& bits) noexcept {
+                  bits.WriteBits(kind, NetRecordKindBits);
+                  bits.WriteBits(5, Header.indexBits);
+              }) == ErrorCode::CorruptData);
+    }
+
+    CHECK(Send(client, Header, [](NetBitWriter& bits) noexcept {
+              WriteKind(bits, NetRecordKind::Destroy, 0);
+              bits.WriteBool(false);
+          }) == ErrorCode::CorruptData);
+    CHECK(Send(client, Header, [](NetBitWriter& bits) noexcept {
+              bits.WriteBits(static_cast<uint8>(NetRecordKind::End), NetRecordKindBits);
+              bits.WriteBits(0xFFFF, 16);
+          }) == ErrorCode::CorruptData);
+
+    // 다른 세대의 생성은 옛 객체를 없애고 만든다.
+    CHECK(Send(client, Header, create(1, other)) == ErrorCode::None);
+    CHECK(client.replication.ObjectCount() == 1 && client.host.spawned == 2);
+    CHECK(client.host.destroyed == 1 && client.stats.Total(StatReplCreateReplaced) == 1);
+    CHECK(client.Get<ReplicatedInventory>(NetObjectId(5, 1)) != nullptr);
+    CHECK(client.replication.Find(NetObjectId(5, 0)).IsNull());
+}
+
+} // namespace net_state_wire_tests_file
+} // namespace rocks::net::test
