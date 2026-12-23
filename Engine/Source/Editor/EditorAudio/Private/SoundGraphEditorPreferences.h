@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Analyzers/SoundAnalyzerKind.h"
+
+#include <Core/Text/StringView.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.h>
 
 namespace rocks::editor {
@@ -34,8 +37,18 @@ public:
     // 남는다.
     void SetAnimatesWires(bool animates) noexcept;
 
-private:
+    // Analyzers 탭에 이 분석기를 보일지다.
+    bool ShowsAnalyzer(SoundAnalyzerKind kind) const noexcept;
+    // 실패는 SetAnimatesWires와 같다.
+    void SetShowsAnalyzer(SoundAnalyzerKind kind, bool shows) noexcept;
+
+    // 지금 값 모두다. 설정이 바뀌면 가리키는 값도 바뀐다.
     const SoundGraphEditorUserSettings& Values() const noexcept;
+
+private:
+    using Flag = bool SoundGraphEditorUserSettings::*;
+
+    void SetFlag(Flag flag, StringView target, bool value) noexcept;
 
     ShellExtensions* extensions_ = nullptr;
     SoundGraphEditorUserSettings own_{};

@@ -74,8 +74,8 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), graphWatches_(allocator),
       graphReplacing_(allocator), graphValueHolds_(allocator), scenes_(allocator),
       beats_(allocator), modulation_(allocator), signalBuses_(allocator),
-      signalFollowers_(allocator), graphPatches_(allocator), graphWaves_(allocator),
-      graphWaveCounters_(allocator), graphWaveScratch_(allocator),
+      signalFollowers_(allocator), signalListeners_(allocator), graphPatches_(allocator),
+      graphWaves_(allocator), graphWaveCounters_(allocator), graphWaveScratch_(allocator),
       graphCaptureDirectory_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
       releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
       terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
@@ -251,6 +251,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     UpdateGraphModulation();
     // 믹서가 더 보지 않는 그래프 신호 버스 링을 놓는다(3.57.44절 f7d).
     CollectGraphPatches();
+    CollectSignalListeners();
     CollectGraphWaveWriters();
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
@@ -315,6 +316,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::StopSignalBus:
         case ControlCommandType::SetSignalBusSend:
             ApplySignalBusCommand(command, batch);
+            break;
+        case ControlCommandType::ListenSignalBus:
+            ApplyListenSignalBus(command);
             break;
         case ControlCommandType::StartCapture:
             ApplyStartCapture(command, batch);
@@ -630,7 +634,8 @@ void AudioDeviceContext::Abandon() noexcept {
         record = Record{};
     }
 
-    // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절).
+    // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절). 게임이 쥔 듣기에는 더 오지 않는다.
+    signalListeners_.Clear();
     for (SignalBusEntry& entry : signalBuses_) {
         entry = SignalBusEntry{};
     }

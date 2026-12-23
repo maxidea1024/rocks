@@ -4,6 +4,7 @@
 
 #include "SoundGraphEditorCommands.h"
 
+#include "Analyzers/SoundAnalyzerKind.h"
 #include "SoundGraphEditorChecker.h"
 #include "SoundGraphEditorPreferences.h"
 #include "SoundPreviewPlayer.h"
@@ -105,6 +106,42 @@ Result<void> MapSoundGraphPlayback(ui::CommandList& list,
          })});
 }
 
+// 분석기를 보이고 숨기는 명령이다.
+Result<void> MapSoundAnalyzers(ui::CommandList& list,
+                               const SoundGraphEditorCommandArgs& args) noexcept {
+    struct Row {
+        Guid command;
+        SoundAnalyzerKind kind;
+    };
+
+    constexpr Row Rows[] = {
+        {SoundGraphEditorShowMeterCommand, SoundAnalyzerKind::Meter},
+        {SoundGraphEditorShowOscilloscopeCommand, SoundAnalyzerKind::Oscilloscope},
+        {SoundGraphEditorShowSpectrumCommand, SoundAnalyzerKind::Spectrum}};
+    SoundGraphEditorPreferences* preferences = args.preferences;
+    const WeakPtr<GraphCanvas> canvas = args.canvas;
+    for (const Row& row : Rows) {
+        const SoundAnalyzerKind kind = row.kind;
+        if (auto mapped = list.Map(
+                row.command,
+                {.execute = Delegate<void()>::CreateLambda([preferences, kind]() noexcept {
+                     preferences->SetShowsAnalyzer(kind, !preferences->ShowsAnalyzer(kind));
+                 }),
+                 .canExecute = Delegate<bool()>::CreateLambda([canvas]() noexcept {
+                     return static_cast<bool>(LockOpenGraphCanvas(canvas));
+                 }),
+                 .isChecked =
+                     Delegate<bool()>::CreateLambda([canvas, preferences, kind]() noexcept {
+                         return LockOpenGraphCanvas(canvas) && preferences->ShowsAnalyzer(kind);
+                     })});
+            !mapped) {
+            return mapped;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<SharedPtr<ui::CommandList>>
@@ -182,6 +219,9 @@ MakeSoundGraphEditorCommandList(Allocator& allocator,
 
     if (mapped && args.player != nullptr) {
         mapped = MapSoundGraphPlayback(*list.Value(), args);
+        if (mapped) {
+            mapped = MapSoundAnalyzers(*list.Value(), args);
+        }
     }
 
     if (!mapped) {

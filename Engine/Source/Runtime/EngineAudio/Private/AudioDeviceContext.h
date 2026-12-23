@@ -1081,6 +1081,17 @@ private:
                       uint32 channels) noexcept;
     void ReleaseGraphPatch(audio::AudioSignalPatchRing* ring) noexcept;
     void CollectGraphPatches() noexcept;
+    struct SignalPatchRef;
+    // 버스 칸과 믹서 patch를 잡는다. 실패하면 patch는 그대로다. 오류: 칸 부족 CapacityExceeded.
+    Result<void> OpenSignalPatch(const SignalBusTarget& target,
+                                 audio::AudioSignalPatchDirection direction,
+                                 audio::AudioSignalPatchRing* ring, SignalPatchRef& patch) noexcept;
+    // 잡은 것을 놓고 링을 놓아도 되는 mix frame을 준다.
+    uint64 CloseSignalPatch(SignalPatchRef& patch) noexcept;
+    // 게임 스레드의 신호 버스 듣기다(3.60c.6절 — SignalBusListener.cpp).
+    void ApplyListenSignalBus(const ControlCommand& command) noexcept;
+    // 게임이 놓은 듣기를 정리한다(묶음마다).
+    void CollectSignalListeners() noexcept;
     void FillGraphPatchStats(AudioControlStats& stats) const noexcept;
     // SoundGraph Wave Writer(3.57.44절 f7f — AudioGraphWaveWriters.cpp): 떼어 내고 열린 파일을
     // 닫는다(종료), 쓰기 칸을 잡는다·놓는다(놓은 칸은 다음 묶음에 남은 표본을 쓰고 지운다),
@@ -1313,12 +1324,29 @@ private:
     Array<SignalFollowerEntry> signalFollowers_;
     uint64 signalBusDropped_ = 0;
     uint64 signalBusChannelMismatches_ = 0;
+    // 믹서의 신호 버스 patch 하나와 그 버스 칸 참조다.
+    struct SignalPatchRef {
+        audio::AudioSignalPatchHandle patch;
+        uint32 bus = NoSignalBus;
+
+        bool IsOpen() const noexcept {
+            return bus != NoSignalBus;
+        }
+    };
+
+    // 게임 스레드의 듣기 하나다(3.60c.6절). 게임이 놓으면 patch를 놓고, freeAfter 뒤에 링을 놓는다.
+    struct SignalListenerEntry {
+        SharedPtr<engine_audio_detail::SignalBusListening> listening;
+        SignalPatchRef patch;
+        uint64 freeAfter = 0;
+    };
+
+    Array<SignalListenerEntry> signalListeners_;
     // 그래프 신호 버스 링 장부(3.57.44절 f7d): 링·믹서 patch·버스 칸 참조, 산 마커, 놓은 링을
     // 놓아도 되는 완료 mix frame이다. 놓은 링의 계수는 누계로 옮기고, patch를 못 잡은 수도 센다.
     struct GraphPatchEntry {
         UniquePtr<audio::AudioSignalPatchRing> ring;
-        audio::AudioSignalPatchHandle patch;
-        uint32 bus = NoSignalBus;
+        SignalPatchRef patch;
         uint64 freeAfter = 0;
         bool live = false;
     };
@@ -1365,7 +1393,7 @@ private:
     uint64 graphWaveFailures_ = 0;
     uint64 graphBusUnderrunsRetired_ = 0;
     uint64 graphBusDroppedRetired_ = 0;
-    uint64 graphPatchRejected_ = 0;
+    uint64 signalPatchRejected_ = 0;
     // 공간화(3.55.5절): voice 색인마다 plugin 설정 참조(믹서 voice를 놓을 때까지), plugin을 쓰지
     // 못한 재생 수·4채널이 아닌 앰비소닉 마커 수(누계), 한 번 Warning한 사운드 고리다.
     Array<SpatializerSettingsRef> voiceSpatializerSettings_;

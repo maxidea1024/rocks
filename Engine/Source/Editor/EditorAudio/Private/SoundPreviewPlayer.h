@@ -121,6 +121,11 @@ public:
         return handle_;
     }
 
+    // 재생 중인 사운드의 출력 채널 수다(없으면 앞 재생의 것).
+    uint32 OutputChannels() const noexcept {
+        return channels_;
+    }
+
     // 마지막 재생이 스스로 끝난 까닭이다(재생 중이거나 Stop으로 멈췄으면 None).
     PlaybackEndReason EndReason() const noexcept {
         return endReason_;

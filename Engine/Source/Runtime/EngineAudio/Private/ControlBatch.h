@@ -2,6 +2,7 @@
 
 #include "AudioModulationTypes.h"
 #include "AudioBeatScheduler.h"
+#include "SignalBusListening.h"
 #include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphProbes.h>
 #include <SoundGraph/SoundGraphProgram.h>
@@ -65,6 +66,8 @@ enum class ControlCommandType : uint8 {
     StartSignalBus,
     StopSignalBus,
     SetSignalBusSend,
+    // 게임 스레드의 신호 버스 듣기(3.60c.6절 — signalBus·signalListening). 놓기는 상태로 안다.
+    ListenSignalBus,
     // SoundGraph 출력 감시(3.57.44절 f7a1b — handle·graphInput(값 출력 번호)·graphWatch)와 놓기
     // (graphWatch).
     WatchGraphOutput,
@@ -125,6 +128,8 @@ struct ControlCommand {
     uint32 signalSendCount = 0;
     PlaySignalBusSend signalSends[MaxSoundSignalBusSends];
     SignalBusTarget signalBus;
+    // ListenSignalBus: signalBus를 듣는 상태다.
+    SharedPtr<engine_audio_detail::SignalBusListening> signalListening;
     audio::ControlDestination modulationDestination = audio::ControlDestination::Volume;
     ModulationRoutingEdit modulationEdit = ModulationRoutingEdit::Set;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).

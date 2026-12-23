@@ -249,5 +249,10 @@
 | LFO와 AD 엔벨로프 에셋 창 | 속성만 보임 | 속성 위에 출력 곡선(3.60c.5절) | 듣지 않고도 모양을 앎 |
 | 앱이 뒤로 갈 때의 에디터 소리 | `bAllowBackgroundAudio` 설정 | `audio.unfocused.volume` 하나(3.60c.3절) | 게임과 같은 CVar |
 | PIE가 없을 때의 에디터 음량 | `EditorVolumeLevel` | 없음(3.60c.7절) | 미리듣기는 게임과 같은 크기로 들림 |
+| SoundGraph 분석기의 자리 | 분석기마다 도킹 탭, 배치를 따로 저장 | Analyzers 탭 하나에 세로로 쌓음(3.60c.6절) | 창 배치 하나로 충분 |
+| 분석기가 도는 때 | 재생을 시작하면 늘 | 탭이 보일 때만(3.60c.6절) | 보지 않는 계산을 하지 않음 |
+| Oscilloscope trigger 기본값 | None | Rising(3.60c.6절) | 파형이 멈춰 보임 |
+| Spectrum의 여러 채널 | 하나로 섞음 | 가장 큰 채널(3.60c.6절) | 위상이 반대인 채널이 서로 지우지 않음 |
+| Spectrum 계산 | CQT와 FFT를 고르고 크기·창·눈금을 메뉴로 바꿈 | FFT 4096, Hann, 로그 띠 128개(3.60c.6절) | 고를 것 없이 읽힘 |
 | 엔진 단위 임시 주 볼륨의 범위 | 막지 않음 | 0에서 1까지만 받음(3.60c.3절) | 증폭은 주 볼륨 CVar의 일임 |
 | 대사 자막 우선순위 | 줄에 필드가 없고 10000(`DEFAULT_SUBTITLE_PRIORITY`), 그 밖의 자막은 1 | `DialogueLine::subtitlePriority`, 기본은 모두 1(3.59.2절) | 척도 하나 |

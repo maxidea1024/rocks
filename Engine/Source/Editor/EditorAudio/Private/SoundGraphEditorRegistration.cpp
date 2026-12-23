@@ -57,7 +57,7 @@ constexpr TextLiteral PatchEditorText =
 constexpr uint32 WindowWidth = 1000;
 constexpr uint32 WindowHeight = 600;
 // 기본 배치가 바뀌면 올린다. 저장한 옛 배치를 버린다.
-constexpr uint32 LayoutVersion = 2;
+constexpr uint32 LayoutVersion = 3;
 
 constexpr TextLiteral CommandCategoryText =
     Loc("SoundGraphEditor.Commands.Category", "Sound Graph Editor");
@@ -92,10 +92,26 @@ constexpr CommandRow CommandRows[] = {
     {SoundGraphEditorAnimateWiresCommand,
      Loc("SoundGraphEditor.Commands.AnimateWires", "Animate Wires"),
      Loc("SoundGraphEditor.Commands.AnimateWiresToolTip",
-         "Shows sound levels and values on the wires while the graph plays.")}};
+         "Shows sound levels and values on the wires while the graph plays.")},
+    {SoundGraphEditorShowMeterCommand, Loc("SoundGraphEditor.Commands.ShowMeter", "Meter"),
+     Loc("SoundGraphEditor.Commands.ShowMeterToolTip",
+         "Shows the level of each channel in the Analyzers tab.")},
+    {SoundGraphEditorShowOscilloscopeCommand,
+     Loc("SoundGraphEditor.Commands.ShowOscilloscope", "Oscilloscope"),
+     Loc("SoundGraphEditor.Commands.ShowOscilloscopeToolTip",
+         "Shows the waveform in the Analyzers tab.")},
+    {SoundGraphEditorShowSpectrumCommand, Loc("SoundGraphEditor.Commands.ShowSpectrum", "Spectrum"),
+     Loc("SoundGraphEditor.Commands.ShowSpectrumToolTip",
+         "Shows the level of each frequency in the Analyzers tab.")}};
 
 constexpr ui::VectorImageKey RefreshPatchNodesIcon =
     ui::VectorImageKey::FromPath("SoundGraphEditor/RefreshPatchNodes");
+
+constexpr ui::VectorImageKey AnalyzersIcon =
+    ui::VectorImageKey::FromPath("SoundGraphEditor/Analyzers");
+constexpr TextLiteral AnalyzersText = Loc("SoundGraphEditor.ToolBar.Analyzers", "Analyzers");
+constexpr TextLiteral AnalyzersToolTipText =
+    Loc("SoundGraphEditor.ToolBar.AnalyzersToolTip", "Choose what the Analyzers tab shows");
 
 constexpr TextLiteral WiresText = Loc("SoundGraphEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral WiresToolTipText =
@@ -202,6 +218,48 @@ Result<void> AddWiresMenu(MenuRegistry& menus, const MenuOwnerToken& owner) noex
     return menus.AddEntry(owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireActivitySection,
                           CommandEntry("AnimateWires", SoundGraphEditorAnimateWiresCommand, {},
                                        ui::MenuCheckKind::Check));
+}
+
+Result<void> AddAnalyzersMenu(MenuRegistry& menus, const MenuOwnerToken& owner) noexcept {
+    if (auto added = menus.AddSection(owner, SoundGraphEditorToolBarName,
+                                      {.name = SoundGraphEditorAnalyzersSection});
+        !added) {
+        return added;
+    }
+
+    if (auto added = menus.AddEntry(
+            owner, SoundGraphEditorToolBarName, SoundGraphEditorAnalyzersSection,
+            {.kind = MenuEntryKind::SubMenu,
+             .name = "Analyzers",
+             .label = Text(AnalyzersText),
+             .action = {.icon = AnalyzersIcon, .toolTip = Text(AnalyzersToolTipText)},
+             .subMenu = SoundGraphEditorAnalyzersMenuName});
+        !added) {
+        return added;
+    }
+
+    if (auto added = menus.RegisterMenu(owner, SoundGraphEditorAnalyzersMenuName); !added) {
+        return added;
+    }
+
+    struct Row {
+        StringView name;
+        Guid command;
+    };
+
+    constexpr Row Rows[] = {{"Meter", SoundGraphEditorShowMeterCommand},
+                            {"Oscilloscope", SoundGraphEditorShowOscilloscopeCommand},
+                            {"Spectrum", SoundGraphEditorShowSpectrumCommand}};
+    for (const Row& row : Rows) {
+        if (auto added = menus.AddEntry(
+                owner, SoundGraphEditorAnalyzersMenuName, SoundGraphEditorAnalyzersSection,
+                CommandEntry(row.name, row.command, {}, ui::MenuCheckKind::Check));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -357,7 +415,11 @@ Result<void> SoundGraphEditorRegistration::RegisterToolBars(MenuRegistry& menus,
         }
     }
 
-    return AddWiresMenu(menus, menuOwner_);
+    if (auto added = AddWiresMenu(menus, menuOwner_); !added) {
+        return added;
+    }
+
+    return AddAnalyzersMenu(menus, menuOwner_);
 }
 
 Result<void> SoundGraphEditorRegistration::RegisterEditor(SoundGraphEditorKind kind,

@@ -85,6 +85,8 @@ struct AudioControlStats {
     uint32 signalBuses = 0;
     uint32 signalBusVoices = 0;
     uint32 signalBusFollowers = 0;
+    // 게임 스레드가 신호 버스를 듣는 수다(3.60c.6절 — 놓았지만 믹서가 아직 볼 수 있는 것도 센다).
+    uint32 signalBusListeners = 0;
     // 생성기 원본 재생 수(현재값 — 3.57.11절)다.
     uint32 generatorVoices = 0;
     // SoundGraph 파라미터 중 그래프 재생이 아니거나 이름이 없거나 타입이 다른 것(누계 — 3.57.6절,

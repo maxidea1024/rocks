@@ -101,7 +101,7 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
 
     const ui::CommandSet* set = scene.commands.FindSet(editor::SoundGraphEditorCommandSetName);
     REQUIRE(set != nullptr);
-    CHECK(set->Parent() == &scene.sets.graphEditor && set->Commands().Size() == 7);
+    CHECK(set->Parent() == &scene.sets.graphEditor && set->Commands().Size() == 11);
     const ui::CommandInfo* toggle = set->Find(editor::SoundGraphEditorTogglePlaybackCommand);
     REQUIRE(toggle != nullptr);
     CHECK(toggle->defaults.primary == ui::KeyChord{.key = input::Key::Space});
@@ -117,7 +117,9 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
                                 editor::SoundGraphEditorGraphSection,
                                 "AutoArrange",
                                 "RefreshPatchNodes",
-                                "Wires"};
+                                "Wires",
+                                editor::SoundGraphEditorAnalyzersSection,
+                                "Analyzers"};
     const StringView patch[] = {editor::SoundGraphEditorToolsSection,
                                 "Home",
                                 editor::SoundGraphEditorGraphSection,
@@ -129,6 +131,10 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorToolBarName, graph));
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphPatchEditorToolBarName, patch));
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorWiresMenuName, wires));
+    const StringView analyzers[] = {editor::SoundGraphEditorAnalyzersSection, "Meter",
+                                    "Oscilloscope", "Spectrum"};
+    CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorAnalyzersMenuName,
+                    analyzers));
 
     CHECK(scene.registration.Register(scene.Shell(), {}).Error() == ErrorCode::AlreadyExists);
     scene.registration.Release();

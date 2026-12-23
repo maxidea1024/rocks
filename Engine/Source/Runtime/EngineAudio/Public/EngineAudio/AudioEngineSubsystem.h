@@ -31,6 +31,7 @@
 #include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
+#include <EngineAudio/SignalBusListener.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphProbes.h>
@@ -353,6 +354,13 @@ public:
     bool IsSignalBusActive(const SignalBusTarget& bus) const noexcept;
     Result<void> SetSignalBusSend(PlaybackHandle handle, audio::AudioSignalStage stage,
                                   const SignalBusTarget& bus, float level) noexcept;
+    // 게임 스레드가 버스의 소리를 읽는다(3.60c.6절 — UE AddPatchOutputForAudioBus). 버스는 듣는
+    // 동안 살아 있다. 손잡이를 없애면 그만둔다. capacityFrames는 읽지 않고 쌓아 둘 수 있는
+    // 길이다. 넘으면 새 블록을 버리고 센다(SignalBusListener::DroppedBlocks). 버스 칸이 없으면
+    // HasFailed가 된다. 오류: 잘못된 대상이나 믹서 블록보다 짧은 capacityFrames InvalidArgument,
+    // 출력 장치 없음 NotReady, 할당 실패.
+    Result<SignalBusListener> ListenSignalBus(const SignalBusTarget& bus,
+                                              uint32 capacityFrames) noexcept;
 
     // 버스 효과(Docs/Design/AudioSystem 3.47.6절)다. 다음 프레임 끝 묶음에 실린다. 장치가 없거나
     // 제어가 서기 전이면 아무 일도 하지 않는다(Success — 믹스 명령과 같다).

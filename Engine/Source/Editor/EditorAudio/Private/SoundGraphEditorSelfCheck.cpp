@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Analyzers/SoundAnalyzers.h"
 #include "SoundGraphEditorWindow.h"
 
 #include "EditorAudioLog.h"
@@ -70,6 +71,12 @@ constexpr double SelfCheckToneFrequency = 5.0;
 constexpr double SelfCheckToneGain = 0.01;
 constexpr uint32 SelfCheckToneChannels = 2;
 constexpr StringView SelfCheckPlayingCapture = "SoundGraphPlayingWindow.ppm";
+constexpr StringView SelfCheckAnalyzersCapture = "SoundGraphAnalyzersWindow.ppm";
+// 분석기 화면에 넣는 사인파 둘(왼쪽 -6 dB, 오른쪽 -12 dB)이다. 소리로 내지 않는다.
+constexpr uint32 SelfCheckAnalyzerRate = 48000;
+constexpr uint32 SelfCheckAnalyzerFrames = SelfCheckAnalyzerRate / 2;
+constexpr float SelfCheckLeftHertz = 440.0f;
+constexpr float SelfCheckRightHertz = 2640.0f;
 // 연결선에 세기가 보이기를 기다리는 상한이다. 판정은 상태로 하고 끝나지 않을 때만 쓴다.
 constexpr double SelfCheckPlayingLimitSeconds = 120.0;
 // 놓는 점과 노드 사이의 간격이다(그래프 단위).
@@ -451,7 +458,36 @@ bool SoundGraphEditorWindow::SelfCheckPlayback(const PanelSelfCheckContext& cont
         return passed;
     }
 
-    return SelfCheckPlayingWires(context);
+    return SelfCheckAnalyzers(context) && SelfCheckPlayingWires(context);
+}
+
+bool SoundGraphEditorWindow::SelfCheckAnalyzers(const PanelSelfCheckContext& context) noexcept {
+    if (!Expect(analyzers_ && docks_->IsActive(SoundGraphEditorAnalyzersTab),
+                "the Analyzers tab is shown")) {
+        return false;
+    }
+
+    // 듣던 소리가 직접 넣는 소리에 섞이지 않게 놓는다. 다음 재생은 새로 듣는다.
+    analyzerFeed_.Update(false);
+    Array<float> samples(allocator_);
+    if (!Expect(samples.TryResize(usize{SelfCheckAnalyzerFrames} * 2).IsOk() &&
+                    analyzers_->Reset(2, SelfCheckAnalyzerRate).IsOk(),
+                "the analyzers are ready")) {
+        return false;
+    }
+
+    float* const channels[] = {samples.Data(), samples.Data() + SelfCheckAnalyzerFrames};
+    for (uint32 frame = 0; frame < SelfCheckAnalyzerFrames; ++frame) {
+        const float turns = math::TwoPi<float> * static_cast<float>(frame) /
+                            static_cast<float>(SelfCheckAnalyzerRate);
+        channels[0][frame] = 0.5f * math::Sin(turns * SelfCheckLeftHertz);
+        channels[1][frame] = 0.25f * math::Sin(turns * SelfCheckRightHertz);
+    }
+
+    analyzers_->Process(channels, SelfCheckAnalyzerFrames);
+    const bool captured = context.capture.Execute(SelfCheckAnalyzersCapture);
+    analyzers_->Clear();
+    return Expect(captured, "the analyzers are captured");
 }
 
 bool SoundGraphEditorWindow::AddSelfCheckNode(StringView displayName, Guid& node) noexcept {
@@ -585,7 +621,12 @@ bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& 
         const uint64 start = platform::MonotonicTicks();
         const double limit =
             SelfCheckPlayingLimitSeconds * static_cast<double>(platform::MonotonicTickFrequency());
-        while (player_->IsPlaying(asset_) && !(canvas_->PaintedWireSignal(wire) > 0.0f) &&
+        const auto analyzed = [this]() noexcept {
+            const Span<const SoundMeterLevel> levels = analyzers_->Meter().Levels();
+            return !levels.IsEmpty() && levels[0].heldPeak > 0.0f;
+        };
+        while (player_->IsPlaying(asset_) &&
+               !(canvas_->PaintedWireSignal(wire) > 0.0f && analyzed()) &&
                static_cast<double>(platform::MonotonicTicks() - start) < limit &&
                context.drawFrames.Execute()) {
         }
@@ -596,6 +637,7 @@ bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& 
         } else {
             passed = Expect(canvas_->PaintedWireSignal(wire) > 0.0f,
                             "the wires of a playing sound graph show its signal") &&
+                     Expect(analyzed(), "the analyzers hear the playing sound graph") &&
                      Expect(context.capture.Execute(SelfCheckPlayingCapture),
                             "the playing sound graph is captured");
         }

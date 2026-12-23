@@ -4,9 +4,11 @@
 
 #include "SoundGraphEditorWindow.h"
 
+#include "Analyzers/SoundAnalyzers.h"
 #include "EditorAudioLog.h"
 #include "Members/SoundGraphMembersView.h"
 #include "SoundGraphEditorCommands.h"
+#include "SoundGraphEditorPreferences.h"
 #include "SoundPreviewPlayer.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -17,6 +19,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <EditorAudio/SoundGraphEditorIds.h>
+#include <EditorAudio/SoundGraphEditorUserSettings.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
@@ -59,10 +62,13 @@ constexpr StringView LayoutField = "layout";
 constexpr float LeftColumnShare = 0.15f;
 // 왼쪽 기둥에서 Members가 차지하는 높이 비율이다.
 constexpr float MembersShare = 0.5f;
+// 오른쪽 기둥의 폭 비율이다. UE(0.08)는 Spectrum의 눈금 글자가 들어가기에 좁다.
+constexpr float AnalyzersShare = 0.2f;
 
 constexpr TextLiteral MembersTabText = Loc("SoundGraphEditor.Tab.Members", "Members");
 constexpr TextLiteral DetailsTabText = Loc("SoundGraphEditor.Tab.Details", "Details");
 constexpr TextLiteral GraphTabText = Loc("SoundGraphEditor.Tab.Graph", "Graph");
+constexpr TextLiteral AnalyzersTabText = Loc("SoundGraphEditor.Tab.Analyzers", "Analyzers");
 constexpr TextLiteral OpenFailedText =
     Loc("SoundGraphEditor.OpenPatchFailed", "{Name} could not be opened");
 constexpr TextLiteral ExtraSetterText =
@@ -103,7 +109,8 @@ bool IsMisplacedType(const soundgraph::SoundGraphCatalog& catalog, Name type, bo
 
 SoundGraphEditorWindow::SoundGraphEditorWindow(Allocator& allocator) noexcept
     : allocator_(allocator), outputTypes_(allocator), checker_(allocator), values_(allocator),
-      assetDrop_(allocator), promoteNodes_(allocator) {
+      analyzerFeed_(allocator), analyzersPanel_(allocator), assetDrop_(allocator),
+      promoteNodes_(allocator) {
 }
 
 SoundGraphEditorWindow::~SoundGraphEditorWindow() noexcept {
@@ -133,6 +140,7 @@ Result<void> SoundGraphEditorWindow::Build(const SoundGraphEditorWindowArgs& arg
 
     kind_ = args.kind;
     player_ = args.player;
+    preferences_ = args.preferences;
     nodes_ = args.nodes;
     kinds_ = args.kinds;
     notifications_ = args.notifications;
@@ -153,6 +161,10 @@ Result<void> SoundGraphEditorWindow::Build(const SoundGraphEditorWindowArgs& arg
 
     if (built) {
         built = BuildDrop();
+    }
+
+    if (built) {
+        built = BuildAnalyzers(args);
     }
 
     if (built) {
@@ -285,6 +297,26 @@ Result<void> SoundGraphEditorWindow::BuildMembers(const SoundGraphEditorWindowAr
     return Result<void>::Success();
 }
 
+Result<void>
+SoundGraphEditorWindow::BuildAnalyzers(const SoundGraphEditorWindowArgs& args) noexcept {
+    if (kind_ == SoundGraphEditorKind::Patch) {
+        return Result<void>::Success();
+    }
+
+    auto analyzers = SharedPtr<SoundAnalyzers>::TryMake(allocator_, allocator_);
+    if (!analyzers) {
+        return Result<void>::Failure(analyzers.Error());
+    }
+
+    analyzers_ = Move(analyzers.Value());
+    if (auto ready = analyzersPanel_.Initialize(args.editor->details.shaper, analyzers_); !ready) {
+        return ready;
+    }
+
+    analyzersPanel_.Update(preferences_->Values());
+    return analyzerFeed_.Start({.player = player_, .analyzers = analyzers_, .asset = asset_});
+}
+
 Result<void> SoundGraphEditorWindow::BuildDrop() noexcept {
     if (auto started = assetDrop_.Start({.target = EditTarget(),
                                          .canvas = canvas_.Get(),
@@ -366,6 +398,14 @@ void SoundGraphEditorWindow::Update() noexcept {
         members_->Update();
     }
 
+    if (analyzers_ && docks_) {
+        const SoundGraphEditorUserSettings& settings = preferences_->Values();
+        analyzerFeed_.Update(
+            docks_->IsActive(SoundGraphEditorAnalyzersTab) &&
+            (settings.showMeter || settings.showOscilloscope || settings.showSpectrum));
+        analyzersPanel_.Update(settings);
+    }
+
     if (canvas_) {
         canvas_->SyncReadOnly();
     }
@@ -373,7 +413,7 @@ void SoundGraphEditorWindow::Update() noexcept {
 
 bool SoundGraphEditorWindow::NeedsFrames() const noexcept {
     return checker_.NeedsUpdate() || live_.IsPending() || values_.IsPending() ||
-           (members_ && members_->NeedsUpdate());
+           analyzerFeed_.IsListening() || (members_ && members_->NeedsUpdate());
 }
 
 Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs& args) noexcept {
@@ -416,6 +456,15 @@ Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs
                                      ui::DockRole::Panel, true, true, Move(graph.Value()));
     }
 
+    if (ready && analyzersPanel_.Root()) {
+        auto analyzers =
+            ui::MakeDockTabSpawner(allocator_, shaper, AnalyzersTabText, analyzersPanel_.Root());
+        ready = analyzers
+                    ? area.RegisterSpawner(SoundGraphEditorAnalyzersTab, Text(AnalyzersTabText), {},
+                                           ui::DockRole::Panel, true, true, Move(analyzers.Value()))
+                    : Result<void>::Failure(analyzers.Error());
+    }
+
     if (ready) {
         ready = area.OpenTab(SoundGraphEditorGraphTab);
     }
@@ -427,6 +476,10 @@ Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs
     if (ready) {
         ready = area.Dock(SoundGraphEditorDetailsTab, SoundGraphEditorMembersTab,
                           ui::DockSide::Bottom, 1.0f - MembersShare);
+    }
+
+    if (ready && analyzersPanel_.Root()) {
+        ready = area.DockAtEdge(SoundGraphEditorAnalyzersTab, ui::DockSide::Right, AnalyzersShare);
     }
 
     if (ready) {
@@ -558,6 +611,7 @@ void SoundGraphEditorWindow::Release() noexcept {
         player_->Stop();
     }
 
+    analyzerFeed_.Stop();
     values_.Stop();
     live_.Stop();
     checker_.Stop();
