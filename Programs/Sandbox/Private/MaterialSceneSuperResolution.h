@@ -8,9 +8,11 @@
 
 // 장면 TS(렌더러 전체를 거치는 temporal super resolution — Docs/Design/Renderer 54.2절 TS2)다. 원점
 // 카메라가 +X의 검은 배경을 보고, 위쪽에 비스듬한 막대가 멈춰 있고 아래쪽 상자가 프레임마다 +Y로
-// 간다. 화면 비율 50%의 두 렌더 경로 결과를 네 배 표본을 줄인 기준 view와 대조한다. 알고리즘의
-// 세부는 합성 시험(TemporalSuperResolutionSelfTest.h)이 보고, 여기서는 장면의 깊이·velocity·투영·
-// jitter가 어댑터까지 바르게 가는지를 본다.
+// 간다. 막대 앞에는 DOF 뒤 반투명 판 둘(오른쪽 Translucent, 왼쪽 Modulate — 54.3절 TS3)이 있다.
+// super resolution view는 그 합성을 어댑터에 미룬다. 화면 비율 50%의 두 렌더 경로 결과를 네 배
+// 표본을 줄인 기준 view와 대조한다. 알고리즘의 세부는 합성
+// 시험(TemporalSuperResolutionSelfTest.h)이 보고, 여기서는 장면의 깊이·velocity·투영· jitter가
+// 어댑터까지 바르게 가는지를 본다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 SuperResolutionSceneSize(192, 96);
@@ -34,6 +36,8 @@ rocks::render::ViewDesc MakeSuperResolutionSceneView(SuperResolutionSceneView ki
 // 한 변 100 cm cube의 변환이다: 막대와 step번째 프레임의 상자.
 rocks::Mat4d SuperResolutionSceneBar() noexcept;
 rocks::Mat4d SuperResolutionSceneBox(rocks::uint32 step) noexcept;
+// 반투명 판의 변환이다.
+rocks::Mat4d SuperResolutionScenePlate(bool modulate) noexcept;
 
 using SuperResolutionSceneCheck = void (*)(bool, const char*) noexcept;
 

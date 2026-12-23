@@ -18,6 +18,16 @@ float RejectLeast(float4 value) {
 #endif
 }
 
+// 별도 반투명이다. 없으면 아무것도 바꾸지 않는 값이다.
+float4 RejectTranslucency(int2 inside) {
+    float4 translucency = float4(0.0, 0.0, 0.0, 1.0);
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
+        translucency = tsrTranslucency.Load(int3(tsrInputRect.xy + inside, 0));
+    }
+
+    return float4(min(TemporalPositive(translucency.rgb), SuperResolutionMaxInput), saturate(translucency.a));
+}
+
 float4 RejectToMeasure(float4 color) {
     return float4(SuperResolutionToMeasure(color.rgb * tsrJitterScale.w), color.a);
 }
@@ -33,7 +43,9 @@ void SuperResolutionRejectShadingCompute(uint3 id : SV_GroupThreadID, uint3 grou
     const bool disoccluded =
         (maskBits & (SUPER_RESOLUTION_MASK_OFFSCREEN | SUPER_RESOLUTION_MASK_DISOCCLUDED)) != 0u;
     const bool pixelAnimation = (maskBits & SUPER_RESOLUTION_MASK_PIXEL_ANIMATION) != 0u;
-    float4 color = sceneColor.Load(int3(tsrInputRect.xy + inside, 0));
+    const float4 opaque = sceneColor.Load(int3(tsrInputRect.xy + inside, 0));
+    const float4 translucency = RejectTranslucency(inside);
+    float4 color = SuperResolutionCompose(opaque, translucency);
     float4 guide = tsrReprojectedGuide.Load(int3(inside, 0));
     color.rgb = min(TemporalPositive(color.rgb), SuperResolutionMaxInput);
 #if SUPER_RESOLUTION_ALPHA
@@ -45,13 +57,14 @@ void SuperResolutionRejectShadingCompute(uint3 id : SV_GroupThreadID, uint3 grou
     guide.a = 1.0;
 #endif
 
-    // 화소 애니메이션 화소는 이웃과 섞은 색으로 비교한다. w는 움직이지 않는 이웃의 몫이다.
-    SuperResolutionTileStore(0u, thread, pixelAnimation ? float4(color.rgb, 0.0) : float4(0.0, 0.0, 0.0, 1.0));
+    // 화소 애니메이션 화소의 색과 별도 반투명은 이웃과 섞어 비교한다. w는 불투명 색을 그대로 쓰는 몫이다.
+    SuperResolutionTileStore(0u, thread, pixelAnimation ? float4(color.rgb, 0.0) : translucency);
     GroupMemoryBarrierWithGroupSync();
-    const float4 animated = SuperResolutionTileBlur(0u, thread);
+    const float4 blurred = SuperResolutionTileBlur(0u, thread);
     float4 compared = color;
     compared.rgb =
-        pixelAnimation ? animated.rgb / max(1.0 - animated.w, 0.25) : color.rgb * animated.w + animated.rgb;
+        pixelAnimation ? blurred.rgb / max(1.0 - blurred.w, 0.25)
+                       : min(TemporalPositive(opaque.rgb), SuperResolutionMaxInput) * blurred.w + blurred.rgb;
     const float4 current = RejectToMeasure(compared);
     const float4 history = float4(guide.rgb * guide.rgb, guide.a);
     SuperResolutionTileStore(1u, thread, current);

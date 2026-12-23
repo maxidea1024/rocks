@@ -97,6 +97,8 @@ struct alignas(16) SuperResolutionDecimateHistoryParameters {
 ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionMeasureFlickerResources")
 struct alignas(16) SuperResolutionMeasureFlickerParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    // 합성하지 않은 반투명(rgb 색, a 투과)이다. 없으면 검정을 묶고 표지를 끈다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrTranslucency;
     // 반투명을 그리기 전 장면 색이다. 반투명이 없으면 sceneColor와 같다.
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrOpaqueColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
@@ -113,6 +115,8 @@ struct alignas(16) SuperResolutionMeasureFlickerParameters {
 ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionRejectShadingResources")
 struct alignas(16) SuperResolutionRejectShadingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    // 합성하지 않은 반투명(rgb 색, a 투과)이다. 없으면 검정을 묶고 표지를 끈다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrTranslucency;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrDecimateMask;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrReprojectedGuide;
     GraphTextureParameter<shader::ShaderTexture2D<float>> tsrReprojectedGuideUncertainty;
@@ -145,6 +149,8 @@ struct alignas(16) SuperResolutionSpatialAntiAliasingParameters {
 ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionUpdateHistoryResources")
 struct alignas(16) SuperResolutionUpdateHistoryParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    // 합성하지 않은 반투명(rgb 색, a 투과)이다. 없으면 검정을 묶고 표지를 끈다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrTranslucency;
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrFilledReprojection;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrRejection;
     GraphTextureParameter<shader::ShaderTexture2D<>> tsrEdgeOffset;

@@ -58,6 +58,9 @@ struct UpscalerCaps {
     // 반투명 앞 장면 색(UpscaleInputs::preTranslucencyColor)을 읽는지다(50.6절 UP2d — FSR reactive
     // 생성). 참이면 렌더러가 반투명이 있는 view에 복사본을 준다.
     bool needsPreTranslucencyColor = false;
+    // DOF 뒤 별도 반투명(UpscaleInputs::separateTranslucency)을 스스로 합성하는지다(54.3절 TS3).
+    // 거짓이면 렌더러가 장면 색에 합성해서 준다.
+    bool composesSeparateTranslucency = false;
     // 받는 화면 비율(render ÷ 출력, 축마다) 범위다.
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
@@ -121,6 +124,11 @@ struct UpscaleInputs {
     // 반투명 앞 장면 색(50.6절 UP2d — color와 같은 extent·view 사각형, 안개·하늘까지 그린
     // 1표본)이다. caps needsPreTranslucencyColor이고 반투명을 그린 view만 있고 나머지는 null이다.
     GraphTexture preTranslucencyColor{};
+    // color에 합성하지 않은 DOF 뒤 반투명(54.3절 — color와 같은 extent·view 사각형, 1표본, rgb 색,
+    // a 투과)이다. caps composesSeparateTranslucency인 방식에만 준다. passthrough면 합성해도 장면
+    // 알파를 그대로 둔다(alpha holdout view).
+    GraphTexture separateTranslucency{};
+    bool passthroughTranslucencyAlpha = false;
     // 내장 temporal(29.9절)의 입력이다: color 텍스처 폭·높이, 직전 출력(원점 사각형 history —
     // null이면 이력 버림과 같다)과 그 크기·preExposure, 이번 preExposure, 현재 → 이전 jitter 없는
     // clip 행렬, 양자화 프레임 번호(ViewDesc::frameIndex)다.

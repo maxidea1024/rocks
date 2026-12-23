@@ -22,6 +22,13 @@ float2 SuperResolutionScreen(float2 viewportUv) {
     return float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
 }
 
+// 장면 색 위에 별도 반투명(rgb 색, a 투과)을 합성한다(54.3절, UE ComposeTranslucency).
+float4 SuperResolutionCompose(float4 opaque, float4 translucency) {
+    const float alpha =
+        SuperResolutionHas(SUPER_RESOLUTION_FLAG_PASSTHROUGH_ALPHA) ? opaque.a : opaque.a * translucency.a;
+    return float4(opaque.rgb * translucency.a + translucency.rgb, alpha);
+}
+
 // ---- 깊이 ----
 
 float SuperResolutionViewDepth(float deviceZ) {

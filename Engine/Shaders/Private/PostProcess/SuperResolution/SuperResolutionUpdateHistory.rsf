@@ -7,7 +7,12 @@
 #include "/Engine/Generated/RendererShaders/SuperResolutionUpdateHistoryParameters.rsh"
 
 float4 UpdateLoadColor(int2 pixel) {
-    float4 color = sceneColor.Load(int3(tsrInputRect.xy + SuperResolutionClamp(pixel), 0));
+    const int3 texel = int3(tsrInputRect.xy + SuperResolutionClamp(pixel), 0);
+    float4 color = sceneColor.Load(texel);
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
+        color = SuperResolutionCompose(color, tsrTranslucency.Load(texel));
+    }
+
     color.rgb = min(TemporalPositive(color.rgb), SuperResolutionMaxColor);
 #if SUPER_RESOLUTION_ALPHA
     color.a = SuperResolutionHas(SUPER_RESOLUTION_FLAG_OPAQUE_ALPHA) ? 1.0 : saturate(color.a);

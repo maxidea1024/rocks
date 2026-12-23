@@ -1697,6 +1697,15 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 별도 반투명은 그것을 합성하는 어댑터만 받는다. 다른 방식에 주면 화면에서 사라진다.
+    if (!inputs.separateTranslucency.IsNull() &&
+        (inputs.temporalAdapter == nullptr || !IsTemporalAntiAliasing(settings.antiAliasing))) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain got separate translucency for a view without a temporal "
+                   "upscaler that composes it; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 처리 해상도는 1/2·1/4·1/8, 축소 품질 둘은 Bilinear·High뿐이다(51.4.6절 PP1f3 — 설정 범위가
     // 막지만 사슬을 바로 쓰는 쪽도 막는다; 범위 밖 지수는 사슬 단 번호를 넘친다).
     const auto downsampleQualityValid = [](BloomDownsampleMode mode) noexcept {
@@ -1761,6 +1770,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         temporal.tanHalfFov = inputs.tanHalfFov;
         temporal.sharpness = inputs.upscalerSharpness;
         temporal.preTranslucencyColor = inputs.preTranslucencyColor;
+        temporal.separateTranslucency = inputs.separateTranslucency;
+        temporal.passthroughTranslucencyAlpha = inputs.passthroughTranslucencyAlpha;
         temporal.superResolution = settings.superResolution;
         temporal.rotationalClipToPrevClip = inputs.temporal.rotationalClipToPrevClip;
         temporal.viewToClip = inputs.temporal.viewToClip;

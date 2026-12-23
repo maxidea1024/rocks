@@ -59,6 +59,9 @@ struct PostSuperResolutionSettings {
     float velocityWeightClampingSampleCount = 4.0f;
     // 위 상한이 다 걸리는 속도([0.001, 1000] 출력 화소 ÷ 프레임)다.
     float velocityWeightClampingPixelSpeed = 1.0f;
+    // 별도 반투명을 끈 view도 DOF 뒤 반투명을 따로 그려 준다. 이력 비교가 반투명과 배경을 나눠
+    // 본다.
+    bool forceSeparateTranslucency = true;
 
     bool operator==(const PostSuperResolutionSettings&) const noexcept = default;
 };

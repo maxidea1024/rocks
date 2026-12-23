@@ -37,7 +37,7 @@ TEST(SuperResolutionUpscaler_MethodAndCaps) {
     CHECK(caps.needsDepth && caps.needsMotion && caps.needsJitter && !caps.needsExposure);
     CHECK(caps.hdrInput && !caps.internalSharpen);
     CHECK(caps.propagatesAlpha && caps.orthographic);
-    CHECK(caps.needsPreTranslucencyColor);
+    CHECK(caps.needsPreTranslucencyColor && caps.composesSeparateTranslucency);
     CHECK(caps.minFraction == 0.25f && caps.maxFraction == 2.0f);
 }
 

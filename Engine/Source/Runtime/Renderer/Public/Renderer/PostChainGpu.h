@@ -364,6 +364,9 @@ struct PostChainInputs {
     Vec2 tanHalfFov;
     float upscalerSharpness = 0.0f;
     GraphTexture preTranslucencyColor{};
+    // 업스케일러가 합성할 DOF 뒤 별도 반투명(54.3절 TS3 — UpscaleInputs와 같은 뜻)이다.
+    // temporalAdapter가 있는 view만 준다.
+    GraphTexture separateTranslucency{};
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA나 motion blur가 있는 view만 받는다(그 뒤 새 텍스처에 합성 — history는
     // 그대로). 둘 다 없는 view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).
@@ -387,8 +390,8 @@ struct PostChainInputs {
     // bloom 앞, tone map 대신, tone map 뒤 넷이다. gamma만 사슬은 부르지 않는다. tone map 자리의
     // 머티리얼이 있으면 크기가 같아도 마지막 단은 upscale이다.
     PostMaterialSource* materials = nullptr;
-    // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
-    // view, UE bPassthroughAlpha).
+    // 별도 반투명과 AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive
+    // alpha holdout view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
 };
 

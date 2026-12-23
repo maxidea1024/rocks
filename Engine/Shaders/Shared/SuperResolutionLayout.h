@@ -16,6 +16,10 @@
 #define SUPER_RESOLUTION_FLAG_ANTI_ALIASING 32
 // guide 이력은 있지만 깜박임 이력이 없다(깜박임 판정을 새로 켰다).
 #define SUPER_RESOLUTION_FLAG_FLICKER_RESET 64
+// 합성하지 않은 반투명 텍스처가 있다(54.3절).
+#define SUPER_RESOLUTION_FLAG_TRANSLUCENCY 128
+// 반투명을 합성해도 장면 알파를 그대로 둔다(alpha holdout view).
+#define SUPER_RESOLUTION_FLAG_PASSTHROUGH_ALPHA 256
 
 // 줄이기 마스크 x의 bit다. 16(되살린 이력이 화면 밖)과 32(애니메이션 AA 끄기)는 뒤 단계 자리다.
 #define SUPER_RESOLUTION_MASK_OFFSCREEN 1

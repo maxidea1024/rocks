@@ -104,17 +104,23 @@ constinit CVar<float> WeightClampingPixelSpeedVar =
               "r.TSR.Velocity.WeightClampingPixelSpeed).")
         .Range(0.001f, 1000.0f);
 
+constinit CVar<bool> ForceSeparateTranslucencyVar =
+    cvar::Var("render.tsr.force_separate_translucency", Defaults.forceSeparateTranslucency)
+        .Help("Draw After DOF translucency separately in views that use temporal super resolution "
+              "even if separate translucency is off (UE r.TSR.ForceSeparateTranslucency).");
+
 } // namespace post_super_resolution_cvars_detail
 
 Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexcept {
     namespace cvars = post_super_resolution_cvars_detail;
-    return context.Register(
-        cvars::SampleCountVar, cvars::ScreenPercentageVar, cvars::R11G11B10Var,
-        cvars::UpdateQualityVar, cvars::RejectionModeVar, cvars::RejectionSampleCountVar,
-        cvars::RejectionExposureOffsetVar, cvars::RejectionAntiAliasingQualityVar,
-        cvars::FlickeringVar, cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
-        cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
-        cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar);
+    return context.Register(cvars::SampleCountVar, cvars::ScreenPercentageVar, cvars::R11G11B10Var,
+                            cvars::UpdateQualityVar, cvars::RejectionModeVar,
+                            cvars::RejectionSampleCountVar, cvars::RejectionExposureOffsetVar,
+                            cvars::RejectionAntiAliasingQualityVar, cvars::FlickeringVar,
+                            cvars::FlickeringFrameRateCapVar, cvars::FlickeringAdjustVar,
+                            cvars::FlickeringPeriodVar, cvars::FlickeringMaxParallaxVar,
+                            cvars::WeightClampingSampleCountVar, cvars::WeightClampingPixelSpeedVar,
+                            cvars::ForceSeparateTranslucencyVar);
 }
 
 void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
@@ -135,6 +141,7 @@ void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
     out.flickeringMaxParallaxVelocity = cvars::FlickeringMaxParallaxVar.Get();
     out.velocityWeightClampingSampleCount = cvars::WeightClampingSampleCountVar.Get();
     out.velocityWeightClampingPixelSpeed = cvars::WeightClampingPixelSpeedVar.Get();
+    out.forceSeparateTranslucency = cvars::ForceSeparateTranslucencyVar.Get();
 }
 
 } // namespace rocks::render

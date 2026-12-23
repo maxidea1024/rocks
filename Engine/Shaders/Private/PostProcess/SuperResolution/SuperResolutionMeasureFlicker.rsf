@@ -28,9 +28,16 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
         (maskBits & (SUPER_RESOLUTION_MASK_OFFSCREEN | SUPER_RESOLUTION_MASK_DISOCCLUDED)) != 0u;
     const float still = 1.0 - tsrDilateMask.Load(int3(inside, 0)).w;
     const float luma = FlickerLuma(tsrOpaqueColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
-    const float sceneLuma = FlickerLuma(sceneColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
+    const float4 opaque = sceneColor.Load(int3(tsrInputRect.xy + inside, 0));
+    const float sceneLuma = FlickerLuma(opaque.rgb);
     // 휘도를 잰 뒤 반투명이 바꾼 만큼이다.
-    const float covered = max(abs(luma - sceneLuma) - 0.5 / 255.0, 0.0);
+    float covered = max(abs(luma - sceneLuma) - 0.5 / 255.0, 0.0);
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
+        const float4 translucency = tsrTranslucency.Load(int3(tsrInputRect.xy + inside, 0));
+        const float composedLuma = FlickerLuma(SuperResolutionCompose(opaque, translucency).rgb);
+        covered = max(covered, max(abs(composedLuma - sceneLuma), saturate(1.0 - translucency.a)));
+    }
+
     const float4 previous = tsrReprojectedFlicker.Load(int3(inside, 0));
     const float previousLuma = previous.x * previous.x;
     const float previousGradient = previous.y * (255.0 / 127.0) - 1.0;

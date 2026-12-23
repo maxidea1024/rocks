@@ -11180,18 +11180,23 @@ void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::UnlitConstant);
-    // 0은 막대, 1은 움직이는 상자다.
-    render::RenderInstanceAdd instances[2];
-    for (uint32 index = 0; index < 2; ++index) {
+    // 0은 막대, 1은 움직이는 상자, 2와 3은 DOF 뒤 반투명 판이다.
+    constexpr uint32 InstanceCount = 4;
+    const render::RenderMaterialId materials[InstanceCount] = {
+        MaterialIdOf(TestMaterial::UnlitConstant), MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::TranslucentAfterDof),
+        MaterialIdOf(TestMaterial::ModulateAfterDof)};
+    render::RenderInstanceAdd instances[InstanceCount];
+    for (uint32 index = 0; index < InstanceCount; ++index) {
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[0].id;
-        instance.desc.localToWorld =
-            index == 0 ? SuperResolutionSceneBar() : SuperResolutionSceneBox(0);
+        instance.desc.localToWorld = index == 0   ? SuperResolutionSceneBar()
+                                     : index == 1 ? SuperResolutionSceneBox(0)
+                                                  : SuperResolutionScenePlate(index == 3);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         instance.desc.flags = render::RenderInstanceVisible;
-        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
     }
 
     render::ViewDesc views[SuperResolutionSceneViewCount];
@@ -11214,7 +11219,7 @@ void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, 2);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, InstanceCount);
         } else {
             packet.changes.transforms = Span<const render::RenderInstanceTransform>(&transform, 1);
         }

@@ -26,6 +26,12 @@ constexpr double BoxCenterZ = -60.0;
 // 상자가 떠난 뒤 이만큼 지난 자리는 배경 그대로다.
 constexpr uint32 SettleFrames = 8;
 constexpr double EdgePixels = 2.0;
+// 반투명 판이다. 막대를 가로질러 가린다.
+constexpr double PlateDistance = 280.0;
+constexpr double PlateHalf = 40.0;
+constexpr double PlateCenterY = 100.0;
+constexpr double PlateCenterZ = 70.0;
+constexpr double PlateTolerance = 3.0;
 constexpr int32 BackgroundTolerance = 4;
 constexpr double MinPsnr = 26.0;
 
@@ -85,6 +91,34 @@ bool TrailIsClear(const Array<uint8>& image) noexcept {
     return right > left;
 }
 
+// 판 안쪽의 평균 색이 기준과 같은가다. 두 번 합성하거나 빠뜨리면 다르다.
+bool PlateMatches(const Array<uint8>& image, const Array<uint8>& reference, double side) noexcept {
+    constexpr double Scale = FrontDistance / PlateDistance;
+    const double inside = PlateHalf - EdgePixels * PixelCm;
+    const int32 left = static_cast<int32>(PixelColumn((side * PlateCenterY - inside) * Scale));
+    const int32 right = static_cast<int32>(PixelColumn((side * PlateCenterY + inside) * Scale));
+    const int32 top = static_cast<int32>(PixelRow((PlateCenterZ + inside) * Scale));
+    const int32 bottom = static_cast<int32>(PixelRow((PlateCenterZ - inside) * Scale));
+    double difference[3] = {};
+    for (int32 y = top; y < bottom; ++y) {
+        for (int32 x = left; x < right; ++x) {
+            const usize texel = (static_cast<usize>(y) * SuperResolutionSceneSize.x + x) * 4;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                difference[channel] +=
+                    static_cast<double>(image[texel + channel]) - reference[texel + channel];
+            }
+        }
+    }
+
+    const double count = static_cast<double>(right - left) * (bottom - top);
+    bool matches = right > left && bottom > top;
+    for (const double sum : difference) {
+        matches = matches && math::Abs(sum) <= PlateTolerance * count;
+    }
+
+    return matches;
+}
+
 } // namespace
 
 render::ViewDesc MakeSuperResolutionSceneView(SuperResolutionSceneView kind) noexcept {
@@ -127,6 +161,13 @@ Mat4d SuperResolutionSceneBox(uint32 step) noexcept {
     return Placed(Half, 0.0, Vec3d(FrontDistance + Half.x, BoxCenterY(step), BoxCenterZ));
 }
 
+Mat4d SuperResolutionScenePlate(bool modulate) noexcept {
+    constexpr Vec3d Half(0.5, PlateHalf, PlateHalf);
+    return Placed(
+        Half, 0.0,
+        Vec3d(PlateDistance + Half.x, modulate ? -PlateCenterY : PlateCenterY, PlateCenterZ));
+}
+
 void CheckSuperResolutionScene(const Array<uint8> (&images)[SuperResolutionSceneViewCount],
                                SuperResolutionSceneCheck check) noexcept {
     const usize bytes = static_cast<usize>(SuperResolutionSceneSize.x) *
@@ -154,6 +195,10 @@ void CheckSuperResolutionScene(const Array<uint8> (&images)[SuperResolutionScene
                builtInPsnr);
         check(psnr >= MinPsnr, "scene TS super resolution stays close to the reference");
         check(TrailIsClear(image), "scene TS the moving box leaves no trail");
+        check(PlateMatches(image, reference, 1.0),
+              "scene TS translucency after DOF is composed once by super resolution");
+        check(PlateMatches(image, reference, -1.0),
+              "scene TS modulate translucency after DOF tints the scene");
         bool different = false;
         for (usize index = 0; index < bytes; ++index) {
             different = different || image[index] != builtIn[index];

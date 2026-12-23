@@ -322,6 +322,7 @@ UpscalerCaps SuperResolutionUpscaler::QueryCaps(const graphics::DeviceCaps& caps
     out.orthographic = true;
     // 깜박임 판정이 반투명 앞 장면 색을 읽는다.
     out.needsPreTranslucencyColor = true;
+    out.composesSeparateTranslucency = true;
     out.minFraction = SuperResolutionMinFraction;
     out.maxFraction = SuperResolutionMaxFraction;
     return out;
@@ -509,6 +510,9 @@ SuperResolutionConstants MakeSuperResolutionConstants(const UpscaleInputs& input
     flags |= settings.historyUpdateQuality >= 2 ? uint32{SUPER_RESOLUTION_FLAG_MOVED_SAMPLES} : 0u;
     flags |= request.alpha ? 0u : uint32{SUPER_RESOLUTION_FLAG_OPAQUE_ALPHA};
     flags |= antiAliasing ? uint32{SUPER_RESOLUTION_FLAG_ANTI_ALIASING} : 0u;
+    flags |= inputs.separateTranslucency.IsNull() ? 0u : uint32{SUPER_RESOLUTION_FLAG_TRANSLUCENCY};
+    flags |=
+        inputs.passthroughTranslucencyAlpha ? uint32{SUPER_RESOLUTION_FLAG_PASSTHROUGH_ALPHA} : 0u;
     // 이력이 없으면 깜박임 이력도 없다.
     flags |=
         history.reset || history.flickerReset ? uint32{SUPER_RESOLUTION_FLAG_FLICKER_RESET} : 0u;
@@ -738,6 +742,8 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     const uint32 guidePermutation = (alpha ? SuperResolutionAlphaPermutation : 0u) |
                                     (flicker ? SuperResolutionFlickerPermutation : 0u);
 
+    const GraphTexture translucency =
+        inputs.separateTranslucency.IsNull() ? frame.black : inputs.separateTranslucency;
     UpscalerRead(dilate->sceneDepth, inputs.depth);
     UpscalerRead(dilate->sceneVelocity, inputs.motion.IsNull() ? frame.black : inputs.motion);
     dilate->tsrClosestDepthTarget.view = closestDepth.view;
@@ -773,6 +779,7 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
 
     if (flicker) {
         UpscalerRead(measure->sceneColor, inputs.color);
+        UpscalerRead(measure->tsrTranslucency, translucency);
         UpscalerRead(measure->tsrOpaqueColor, inputs.preTranslucencyColor.IsNull()
                                                   ? inputs.color
                                                   : inputs.preTranslucencyColor);
@@ -790,6 +797,7 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     }
 
     UpscalerRead(reject->sceneColor, inputs.color);
+    UpscalerRead(reject->tsrTranslucency, translucency);
     UpscalerRead(reject->tsrDecimateMask, decimateMask.texture);
     UpscalerRead(reject->tsrReprojectedGuide, guide.texture);
     UpscalerRead(reject->tsrReprojectedGuideUncertainty, uncertainty.texture);
@@ -855,6 +863,8 @@ Result<GraphTexture> SuperResolutionUpscaler::AddHistoryPasses(RenderGraph& grap
     const uint32 validity = SuperResolutionIndex(SuperResolutionTexture::Validity);
     const bool writesOutput = frame.plan.historySize == frame.outputSize;
     UpscalerRead(update->sceneColor, inputs.color);
+    UpscalerRead(update->tsrTranslucency,
+                 inputs.separateTranslucency.IsNull() ? frame.black : inputs.separateTranslucency);
     UpscalerRead(update->tsrFilledReprojection, frame.reprojection);
     UpscalerRead(update->tsrRejection, frame.rejection);
     UpscalerRead(update->tsrEdgeOffset, frame.edgeOffset);

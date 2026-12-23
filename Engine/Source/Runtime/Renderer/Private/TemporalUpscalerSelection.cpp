@@ -67,6 +67,20 @@ bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
            post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
 }
 
+bool DefersSeparateTranslucency(const TemporalUpscalerAvailability& availability,
+                                TemporalUpscalerMethod method, uint32 sampleCount) noexcept {
+    const uint32 index = static_cast<uint32>(method);
+    return sampleCount == 1 && method != TemporalUpscalerMethod::Builtin &&
+           index < TemporalUpscalerMethodCount &&
+           availability.methods[index].composesSeparateTranslucency;
+}
+
+bool AllowsSeparateTranslucency(bool viewSetting, TemporalUpscalerMethod method,
+                                const PostSuperResolutionSettings& settings) noexcept {
+    return viewSetting || (method == TemporalUpscalerMethod::SuperResolution &&
+                           settings.forceSeparateTranslucency);
+}
+
 TemporalUpscalerResolution ResolveTemporalUpscaler(const PostSettings& post,
                                                    const TemporalUpscalerAvailability& availability,
                                                    float fraction, bool orthographic) noexcept {

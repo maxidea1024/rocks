@@ -64,6 +64,11 @@ constexpr double MaxRatioChangeLoss = 2.0;
 constexpr double MaxRatioChangeAverage = 0.01;
 constexpr double MaxGhostDistance = 0.04;
 constexpr double MaxFlickerRatio = 0.9;
+// 반투명을 미리 합성한 결과와 따로 준 결과의 평균 거리다.
+constexpr double MaxSeparateDistance = 0.01;
+// 반투명 판의 색(투과를 곱한 값)과 투과다.
+constexpr double PlateColor[3] = {0.24, 0.12, 0.40};
+constexpr double PlateTransmittance = 0.6;
 
 // 식으로 정한 장면이다. 좌표는 출력 화소다.
 struct Pattern {
@@ -77,6 +82,8 @@ struct Pattern {
     double objectStep = 0.0;
     // render 화소와 거의 같은 주기의 세로줄(출력 화소)이다. 0이면 보통 무늬다.
     double gridPeriod = 0.0;
+    // 반투명 판을 합성한 색이다.
+    bool plate = false;
 };
 
 struct Sample {
@@ -88,7 +95,11 @@ double Fraction(double value) noexcept {
     return value - math::Floor(value);
 }
 
-Sample ShadePattern(const Pattern& pattern, double x, double y) noexcept {
+bool InsidePlate(double x, double y) noexcept {
+    return x >= 50.3 && x < 116.3 && y >= 36.3 && y < 80.3;
+}
+
+Sample ShadeOpaque(const Pattern& pattern, double x, double y) noexcept {
     Sample out;
     out.color[3] = 1.0;
     if (pattern.objectLeft >= 0.0 && x >= pattern.objectLeft &&
@@ -134,6 +145,19 @@ Sample ShadePattern(const Pattern& pattern, double x, double y) noexcept {
     return out;
 }
 
+Sample ShadePattern(const Pattern& pattern, double x, double y) noexcept {
+    Sample out = ShadeOpaque(pattern, x, y);
+    if (pattern.plate && InsidePlate(x, y)) {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out.color[channel] = out.color[channel] * PlateTransmittance + PlateColor[channel];
+        }
+
+        out.color[3] *= PlateTransmittance;
+    }
+
+    return out;
+}
+
 double Compress(double value) noexcept {
     return value / (1.0 + value);
 }
@@ -167,6 +191,9 @@ struct FrameDesc {
     bool propagateAlpha = false;
     // 내장 TAA로도 같은 입력을 돌린다.
     bool compareBuiltIn = false;
+    // 판을 합성하지 않고 별도 반투명으로 준다(pattern.plate일 때).
+    bool separatePlate = false;
+    bool passthroughAlpha = false;
     render::ViewId view{SlotHandle{0, 1}};
     render::PostSuperResolutionSettings settings;
 };
@@ -177,7 +204,7 @@ public:
         : upscaler(allocator, device.Caps().limits.textureSize2D, &shaders), output(allocator),
           builtInOutput(allocator), device_(device), allocator_(allocator), shaders_(shaders),
           session_(device, allocator, &SuperResolutionCheck), color_(allocator), depth_(allocator),
-          velocity_(allocator), retired_(allocator) {
+          velocity_(allocator), translucency_(allocator), retired_(allocator) {
     }
 
     ~Harness() {
@@ -237,10 +264,12 @@ private:
     bool BuildInputs(const FrameDesc& desc) noexcept {
         const IntVec2 extent = ExtentOf(desc);
         if (!color_.Resize(extent, true) || !depth_.Resize(extent, false) ||
-            !velocity_.Resize(extent, true)) {
+            !velocity_.Resize(extent, true) || !translucency_.Resize(extent, true)) {
             return false;
         }
 
+        Pattern pattern = desc.pattern;
+        pattern.plate = pattern.plate && !desc.separatePlate;
         const Vec2d jitter = JitterOf(desc);
         const double scaleX =
             static_cast<double>(OutputSize.x) / static_cast<double>(desc.renderSize.x);
@@ -252,18 +281,26 @@ private:
                 const int32 row = y - ViewMin.y;
                 const bool inside = column >= 0 && row >= 0 && column < desc.renderSize.x &&
                                     row < desc.renderSize.y;
+                // 장면이 jitter만큼 밀려 그려지므로 표본 자리는 반대로 간다.
+                const double sampleX = (column + 0.5 - jitter.x) * scaleX;
+                const double sampleY = (row + 0.5 - jitter.y) * scaleY;
                 Sample sample;
                 if (inside) {
-                    // 장면이 jitter만큼 밀려 그려지므로 표본 자리는 반대로 간다.
-                    sample = ShadePattern(desc.pattern, (column + 0.5 - jitter.x) * scaleX,
-                                          (row + 0.5 - jitter.y) * scaleY);
+                    sample = ShadePattern(pattern, sampleX, sampleY);
                 }
+
+                const bool covered = InsidePlate(sampleX, sampleY);
 
                 for (uint32 channel = 0; channel < 4; ++channel) {
                     color_.Set(x, y, channel,
                                inside ? static_cast<float>(sample.color[channel])
                                       : GarbageColor[channel]);
                     velocity_.Set(x, y, channel, 0.0f);
+                    const double plate = channel < 3 ? PlateColor[channel] : PlateTransmittance;
+                    const double nothing = channel < 3 ? 0.0 : 1.0;
+                    translucency_.Set(x, y, channel,
+                                      inside ? static_cast<float>(covered ? plate : nothing)
+                                             : GarbageColor[channel]);
                 }
 
                 depth_.Set(x, y, 0,
@@ -292,6 +329,12 @@ private:
             return false;
         }
 
+        if (desc.separatePlate && !Upload(graph, self.allocator_, self.translucency_,
+                                          "TsrTestTranslucency", inputs.separateTranslucency)) {
+            return false;
+        }
+
+        inputs.passthroughTranslucencyAlpha = desc.passthroughAlpha;
         const Vec2d jitter = JitterOf(desc);
         const Pattern& pattern = desc.pattern;
         inputs.view = desc.view;
@@ -360,6 +403,7 @@ private:
     Image color_;
     Image depth_;
     Image velocity_;
+    Image translucency_;
     Array<render::RenderHandle> retired_;
     render::RenderHandle builtInHistory_;
 };
@@ -496,6 +540,71 @@ void CheckStillFrames(Harness& harness, Allocator& allocator) noexcept {
         }
 
         SuperResolutionCheck(opaque, "the alpha is 1 when alpha is not propagated");
+    }
+}
+
+// 별도로 준 반투명은 미리 합성한 장면과 같은 그림이 된다(54.3절).
+void CheckSeparateTranslucency(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 64;
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.pattern.plate = true;
+    frame.propagateAlpha = true;
+    const auto run = [&]() noexcept {
+        bool ok = true;
+        for (uint32 index = 0; ok && index < Frames; ++index) {
+            frame.index = index;
+            frame.reset = index == 0;
+            ok = harness.Run(frame);
+        }
+
+        return ok;
+    };
+    Image reference(allocator);
+    Image composed(allocator);
+    if (!BuildReference(frame.pattern, reference) || !composed.Resize(OutputSize, true) || !run()) {
+        SuperResolutionCheck(false, "the composed translucency frames run");
+        return;
+    }
+
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                composed.Set(x, y, channel, harness.output.At(x, y, channel));
+            }
+        }
+    }
+
+    frame.separatePlate = true;
+    if (!run()) {
+        return;
+    }
+
+    double distance = 0.0;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            distance += PixelDistance(harness.output, composed, x, y);
+        }
+    }
+
+    distance /= static_cast<double>(OutputSize.x) * OutputSize.y;
+    const double psnr = Psnr(harness.output, reference);
+    printf("    super resolution separate translucency: %.2f dB (composed %.2f dB), apart %.4f\n",
+           psnr, Psnr(composed, reference), distance);
+    SuperResolutionCheck(psnr >= MinTwoThirdsPsnr,
+                         "separate translucency converges to the reference");
+    SuperResolutionCheck(distance <= MaxSeparateDistance,
+                         "separate translucency matches the composed scene");
+    // 판 안쪽 불투명 화소의 알파다.
+    constexpr IntVec2 InPlate(64, 60);
+    constexpr double AlphaTolerance = 0.01;
+    SuperResolutionCheck(math::Abs(harness.output.At(InPlate.x, InPlate.y, 3) -
+                                   PlateTransmittance) <= AlphaTolerance,
+                         "separate translucency multiplies the alpha");
+    frame.passthroughAlpha = true;
+    if (run()) {
+        SuperResolutionCheck(harness.output.At(InPlate.x, InPlate.y, 3) == 1.0f,
+                             "alpha passthrough keeps the scene alpha");
     }
 }
 
@@ -793,6 +902,7 @@ uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& devi
         }
 
         CheckStillFrames(harness, allocator);
+        CheckSeparateTranslucency(harness, allocator);
         CheckCameraPan(harness, allocator);
         CheckMovingObject(harness, allocator, false);
         CheckMovingObject(harness, allocator, true);

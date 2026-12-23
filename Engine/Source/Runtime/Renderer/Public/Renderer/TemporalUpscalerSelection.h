@@ -40,10 +40,11 @@ struct TemporalUpscalerAvailabilityEntry {
     bool supported = false;
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
-    // UpscalerCaps의 propagatesAlpha·orthographic·needsPreTranslucencyColor다.
+    // UpscalerCaps의 같은 이름 칸이다.
     bool propagatesAlpha = false;
     bool orthographic = false;
     bool needsPreTranslucencyColor = false;
+    bool composesSeparateTranslucency = false;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).
@@ -64,6 +65,19 @@ ROCKS_RENDERER_API TemporalUpscalerMethod WantedTemporalUpscaler(const PostSetti
 // jitter·내장 TAA가 upsampling 판인가다(50.5절 3): temporalUpsampling이거나, 외부 방식을 골랐거나,
 // AA가 TemporalSuperResolution이다.
 ROCKS_RENDERER_API bool UsesTemporalUpsampling(const PostSettings& post) noexcept;
+
+// DOF 뒤 별도 반투명을 렌더러가 합성하지 않고 이 방식에 넘기는가다(54.3절 TS3): 그 방식이
+// composesSeparateTranslucency이고 view가 1표본이다(MSAA view는 표본마다 합성한 뒤 resolve한다).
+// Builtin은 늘 거짓이다.
+ROCKS_RENDERER_API bool DefersSeparateTranslucency(const TemporalUpscalerAvailability& availability,
+                                                   TemporalUpscalerMethod method,
+                                                   uint32 sampleCount) noexcept;
+
+// view가 반투명을 별도 버퍼에 나눠 그리는가다: view 설정이 켜졌거나, 이번 프레임의 방식이
+// SuperResolution이고 forceSeparateTranslucency다(UE r.TSR.ForceSeparateTranslucency).
+ROCKS_RENDERER_API bool
+AllowsSeparateTranslucency(bool viewSetting, TemporalUpscalerMethod method,
+                           const PostSuperResolutionSettings& settings) noexcept;
 
 // TAA 결과가 출력 크기인가다(post 사슬 TAA 자리와 illuminance 계 해상도 비가 같은 조건을 쓴다 —
 // 51.4.5절 PP1e4): TAA이고, 외부 어댑터이거나 내장 upsampling(UsesTemporalUpsampling)이다.

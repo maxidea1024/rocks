@@ -14162,8 +14162,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 앞)를 머티리얼 translucencyPass로 순서를 지키며 Standard·AfterDOF·AfterMotionBlur로
         // 나눈다. capture face view는 허용하지 않는다(UE ShowFlags.PostProcessing). 테이블에 없는
         // 머티리얼은 Standard에 둔다(그리기 기록이 건너뛴다).
+        // 엔진 super resolution을 쓰는 view는 설정이 꺼져 있어도 나눈다(54.3절 TS3).
+        const TemporalUpscalerMethod viewUpscaler =
+            view.view.temporalAA ? buffers.temporalUpscalerViews.MethodOf(view.view.id)
+                                 : TemporalUpscalerMethod::Builtin;
         const bool separateAllowed =
-            view.view.translucencySeparate && !view.skyLightCapture && !view.reflectionCapture;
+            AllowsSeparateTranslucency(view.view.translucencySeparate, viewUpscaler,
+                                       view.view.post.superResolution) &&
+            !view.skyLightCapture && !view.reflectionCapture;
         Array<InstanceBatch> standardBatches(*allocator_);
         Array<InstanceBatch> afterDofBatches(*allocator_);
         Array<InstanceBatch> afterDofModulateBatches(*allocator_);
@@ -15218,7 +15224,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.sceneColor = composed.Value();
             return Result<void>::Success();
         };
-        if (!afterDofColor.IsNull() && !output.sceneColor.IsNull()) {
+        // 업스케일러가 합성하는 view(54.3절 TS3)는 Modulate 투과만 곱하고 분리 색을 사슬에 넘긴다.
+        // 반투명 조명 볼륨 가시화는 반투명 위에 그려야 하므로 그때는 여기서 합성한다.
+        const bool defersAfterDof =
+            !afterDofColor.IsNull() && !captureView && !translucencyVolumeSettings.visualize &&
+            DefersSeparateTranslucency(temporalUpscalerAvailability_, viewUpscaler, viewSamples);
+        if (defersAfterDof) {
+            if (!afterDofTransmittance.IsNull() && !output.sceneColor.IsNull()) {
+                if (auto composed = composeSeparated(GraphTexture{}, afterDofTransmittance);
+                    !composed) {
+                    return composed;
+                }
+            }
+        } else if (!afterDofColor.IsNull() && !output.sceneColor.IsNull()) {
             if (auto composed = composeSeparated(afterDofColor, afterDofTransmittance); !composed) {
                 return composed;
             }
@@ -15248,7 +15266,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 광선 축 bloom(40.5g절 LS1b — UE RenderLightShaftBloom: 투명 뒤, 후처리 앞)이다. 광원마다
-        // 1표본 장면 색에 더한다. capture view는 그리지 않는다.
+        // 1표본 장면 색에 더한다. 합성을 미룬 반투명이 있으면 그 색에 더한다(장면 색에 더하면
+        // 나중에 투과가 곱해진다). capture view는 그리지 않는다.
         if (drawMaterials && !output.sceneColor.IsNull() && !captureView) {
             for (const LightShaftParameters& bloom : view.lightShaftBlooms) {
                 LightShaftInputs shaft;
@@ -15257,6 +15276,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shaft.firstPassDistance = view.lightShaftFirstPassDistance;
                 shaft.sceneDepth = depth.Value();
                 shaft.sceneColor = output.sceneColor;
+                shaft.bloomTarget = defersAfterDof ? afterDofColor : GraphTexture{};
                 shaft.viewRectMin = view.view.viewRectMin;
                 shaft.renderSize = view.view.renderSize;
                 shaft.bindings = &bindings;
@@ -15700,9 +15720,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // TAA·motion blur 뒤 AfterMotionBlur 합성(28.4.2절 RS5c3)이다.
             if (afterMotionBlurInPost) {
                 post.afterMotionBlurTranslucency = afterMotionBlurColor;
-                post.passthroughTranslucencyAlpha =
-                    (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
             }
+
+            post.passthroughTranslucencyAlpha =
+                (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
 
             // 노출 미터링 mask(51.4.2절 PP1b3 — UE AdaptationWeightTexture)다. Ready 2D 텍스처가
             // 아니면 mask 없이(가중 1) 측광하고 그 mask에 Warning을 한 번 남긴다(그 mask가 다시
@@ -15793,6 +15814,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
                 post.preTranslucencyColor = output.preTranslucencyColor;
+                post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
             }
 
             if (view.view.temporalAA) {

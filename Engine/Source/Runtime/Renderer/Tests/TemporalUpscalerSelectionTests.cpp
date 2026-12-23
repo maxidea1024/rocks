@@ -115,6 +115,7 @@ MakeFake(Allocator& allocator, TemporalUpscalerMethod method, bool supported) no
     caps.maxFraction = 1.0f;
     // 등록이 caps 칸을 옮기는지 보려고 FSR 모양(반투명 앞 장면 색을 읽는다)이다.
     caps.needsPreTranslucencyColor = method == TemporalUpscalerMethod::Fsr;
+    caps.composesSeparateTranslucency = method == TemporalUpscalerMethod::Fsr;
     auto made = UniquePtr<FakeAdapter>::TryMake(allocator, method, caps);
     if (!made) {
         return Result<UniquePtr<render::TemporalUpscalerAdapter>>::Failure(made.Error());
@@ -546,6 +547,37 @@ TEST(TemporalUpscaler_ViewStatesRetire) {
     CHECK(states.ViewCount() == 0);
 }
 
+// 별도 반투명을 넘기는 것은 스스로 합성하는 방식의 1표본 view뿐이다(54.3절).
+TEST(TemporalUpscaler_DefersSeparateTranslucency) {
+    render::TemporalUpscalerAvailability availability = FsrOnly(true);
+    render::TemporalUpscalerAvailabilityEntry& own =
+        availability.methods[static_cast<uint32>(TemporalUpscalerMethod::SuperResolution)];
+    own.registered = true;
+    own.supported = true;
+    own.composesSeparateTranslucency = true;
+    const auto defers = [&](TemporalUpscalerMethod method, uint32 samples) noexcept {
+        return render::DefersSeparateTranslucency(availability, method, samples);
+    };
+    CHECK(defers(TemporalUpscalerMethod::SuperResolution, 1));
+    CHECK(!defers(TemporalUpscalerMethod::SuperResolution, 4));
+    CHECK(!defers(TemporalUpscalerMethod::Fsr, 1));
+    CHECK(!defers(TemporalUpscalerMethod::Builtin, 1));
+    CHECK(!defers(static_cast<TemporalUpscalerMethod>(render::TemporalUpscalerMethodCount), 1));
+
+    render::PostSuperResolutionSettings settings;
+    CHECK(settings.forceSeparateTranslucency);
+    const auto allows = [&](bool view, TemporalUpscalerMethod method) noexcept {
+        return render::AllowsSeparateTranslucency(view, method, settings);
+    };
+    CHECK(allows(true, TemporalUpscalerMethod::Builtin));
+    CHECK(!allows(false, TemporalUpscalerMethod::Builtin));
+    CHECK(!allows(false, TemporalUpscalerMethod::Fsr));
+    CHECK(allows(false, TemporalUpscalerMethod::SuperResolution));
+    settings.forceSeparateTranslucency = false;
+    CHECK(!allows(false, TemporalUpscalerMethod::SuperResolution));
+    CHECK(allows(true, TemporalUpscalerMethod::SuperResolution));
+}
+
 // RendererGpu 등록: 쓸 수 있음을 적고, 같은 방식 둘·null·Builtin은 거부한다.
 TEST(TemporalUpscaler_RendererGpuRegistration) {
     SystemAllocator allocator;
@@ -564,7 +596,7 @@ TEST(TemporalUpscaler_RendererGpuRegistration) {
                             .methods[static_cast<uint32>(TemporalUpscalerMethod::Fsr)];
     CHECK(entry.registered && entry.supported);
     CHECK(entry.minFraction == 0.5f && entry.maxFraction == 1.0f);
-    CHECK(entry.needsPreTranslucencyColor);
+    CHECK(entry.needsPreTranslucencyColor && entry.composesSeparateTranslucency);
     CHECK(!entry.propagatesAlpha && !entry.orthographic);
 
     auto again = MakeFake(allocator, TemporalUpscalerMethod::Fsr, true);

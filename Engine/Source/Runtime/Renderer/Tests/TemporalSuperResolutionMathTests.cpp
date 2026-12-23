@@ -291,6 +291,8 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
                                        {"render.tsr.flickering.period", "-1"},
                                        {"render.tsr.flickering.max_parallax_velocity", "0"},
                                        {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.tsr.force_separate_translucency", "false"));
     for (const auto& assignment : rejected) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
@@ -312,6 +314,7 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
     CHECK(read.flickeringMaxParallaxVelocity == 20.0f);
     CHECK(read.velocityWeightClampingSampleCount == 8.0f);
     CHECK(read.velocityWeightClampingPixelSpeed == 2.0f);
+    CHECK(!read.forceSeparateTranslucency);
 }
 
 // view 검사: 범위 밖 설정과, 업스케일러 방식으로 직접 고른 SuperResolution을 거부한다.
