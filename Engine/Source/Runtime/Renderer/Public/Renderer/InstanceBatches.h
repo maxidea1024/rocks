@@ -65,6 +65,10 @@ struct InstanceBatch {
     // RenderInstanceAlphaHoldout, base pass·물은 묶음 키에 들어가고 반투명은 인스턴스마다
     // 묶음이다). 다른 pass는 늘 거짓이다.
     bool alphaHoldout = false;
+    // base pass 묶음의 인스턴스가 자기 전용 물체별 그림자를 받는가다(53.3절 —
+    // RenderInstanceCastShadow ∧ RenderInstanceSelfShadowOnly, 묶음 키에 들어간다). 다른 pass는
+    // 늘 거짓이다.
+    bool selfShadowOnly = false;
     // skinned 인스턴스의 장면 행이다(38.5a절 RS12a — skinned는 인스턴스마다 묶음 하나, 정적은
     // NoSkinRow). 렌더러가 그 행의 skin 레코드를 그리기 상수로 묶는다.
     uint32 skinRow = NoSkinRow;

@@ -23,6 +23,10 @@
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+// 물체별 그림자(53.3절)를 받는다. 자기 전용 그림자는 그 물체의 그리기만 받는다.
+#define FORWARD_OBJECT_SHADOW_RECEIVER                                                                                \
+    ((MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u ? ObjectShadowReceiverSelf                          \
+                                                                  : ObjectShadowReceiverInset)
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS

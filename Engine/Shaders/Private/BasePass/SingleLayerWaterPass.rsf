@@ -16,6 +16,7 @@
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+#define FORWARD_OBJECT_SHADOW_RECEIVER ObjectShadowReceiverInset
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
@@ -49,8 +50,8 @@ void WaterMainDirectionalLight(MaterialInputs inputs, SurfaceAttributes surface,
             ForwardSubsurfaceProfileTransmission(MakeShadingParameters(surface), P, N);
         illuminance = light.color;
         direction = light.direction;
-        shadow = ForwardLightShadow(light, P, N, viewDepth, saturate(dot(N, light.direction)), 0.0, transmission,
-                                    false)
+        shadow = ForwardLightShadowFiltered(light, P, N, viewDepth, saturate(dot(N, light.direction)), 0.0,
+                                            transmission, false, true, ObjectShadowReceiverInset)
                      .x;
     }
 }

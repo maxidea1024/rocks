@@ -32,6 +32,7 @@
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeShadowGpu.h>
 #include <Renderer/MaterialVertexLayout.h>
+#include <Renderer/ShadowViewConstants.h>
 #include <Renderer/SkinRecords.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
@@ -282,6 +283,8 @@ struct DrawBatch {
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
+    // 자기 전용 물체별 그림자를 받는가다(53.3절 — base pass만).
+    bool selfShadowOnly = false;
     // base pass·반투명 묶음의 인스턴스가 holdout이다(46.5절 HO2·46.7절 HO4 — 그리기 flag).
     bool alphaHoldout = false;
     // 반투명 holdout 누적 pass의 그리기다(46.7절 HO4 — 그리기 flag).
@@ -473,7 +476,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
                                                                         : 0u) |
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
             (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
-            (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u);
+            (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u) |
+            (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -1986,6 +1990,14 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.shadowViewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.translucentShadowConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.voxelMaterialConstants) {
         block->Release(device);
     }
@@ -3391,6 +3403,21 @@ Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usi
     }
 
     return Result<ConstantBlock*>::Success(scene.shadowConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::ShadowViewConstantBlock(SceneBuffers& scene,
+                                                            usize index) noexcept {
+    while (scene.shadowViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.shadowViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.shadowViewConstants[index].Get());
 }
 
 Result<ConstantBlock*> RendererGpu::TranslucentShadowConstantBlock(SceneBuffers& scene,
@@ -7278,6 +7305,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                     : pass == MeshPass::CustomDepth ? batch.customStencilValue
                                                                     : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
+            draw.selfShadowOnly = pass == MeshPass::BasePass && batch.selfShadowOnly;
             draw.alphaHoldout =
                 (basePass || pass == MeshPass::Translucent || pass == MeshPass::SingleLayerWater) &&
                 batch.alphaHoldout;
@@ -7447,346 +7475,393 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         return Result<void>::Success();
     };
-    // 그림자 depth(26.6절 RS3b): 장면 그림자 atlas를 한 번 지우고(1.0) 그림자 view마다 타일
-    // viewport에 caster를 그린다(view pass 앞 — base pass·Deferred 조명이 읽는다). 그림자 pass의
-    // View 상수는 view 0이고 행렬도 view 0 카메라 기준 translated world다.
+    // 그림자 depth(26.6절 RS3b·53.3절): 그림자 묶음마다 atlas를 한 번 지우고(1.0) 그림자 view마다
+    // 타일 viewport에 caster를 그린다(view pass 앞 — base pass·Deferred 조명이 읽는다). 그림자
+    // view마다 자기 View 상수를 받고, 행렬은 그 문맥 view(ShadowViewSetup::contextView)의 카메라
+    // 기준 translated world다. 묶음 0(화면 view)은 여기서, capture view의 묶음은 그 view 앞에서
+    // 그린다. shadowAtlas는 마지막에 그린 묶음의 atlas(그림자가 없으면 null)다.
     GraphTexture shadowAtlas;
+    // 표본할 atlas다(26.7절): 그림자가 없으면 1×1 clear-1 대체 atlas(모든 표본이 빛)다.
+    GraphTexture sampledAtlas;
+    GraphTexture emptyShadowAtlas;
     // 그림자 pass가 view 0 View 블록을 이미 채웠는가(PerFrame 블록을 한 프레임에 두 번 Commit하지
     // 않는다)다.
     bool viewZeroCommitted = false;
     // 그때 채운 view 0 View 블록의 msaaSampleCount다.
     uint32 viewZeroSamples = 1;
     const ShadowFrame& shadowFrame = renderer_->Shadows();
-    bool anyShadow = false;
-    for (const ShadowViewSetup& setup : shadowFrame.views) {
-        anyShadow = anyShadow || setup.placed;
-    }
-
-    if (anyShadow && !views.IsEmpty() &&
-        shadowFrame.atlas.size > device.Caps().limits.textureSize2D) {
-        if (!shadowAtlasLimitReported_) {
-            Log::Error(LogRenderer,
-                       "Shadow atlas of {Size} texels exceeds the device 2D texture limit {Limit}; "
-                       "lights are drawn without shadows (lower render.shadow.atlas_max_size)",
-                       shadowFrame.atlas.size, device.Caps().limits.textureSize2D);
-            shadowAtlasLimitReported_ = true;
+    const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
+        shadowAtlas = GraphTexture{};
+        const ShadowViewGroup group = groupIndex < shadowFrame.groups.Size()
+                                          ? shadowFrame.groups[groupIndex]
+                                          : ShadowViewGroup{};
+        bool anyShadow = false;
+        for (const ShadowViewSetup& setup : shadowFrame.GroupViews(groupIndex)) {
+            anyShadow = anyShadow || setup.placed;
         }
 
-        anyShadow = false;
-    }
+        if (anyShadow && !views.IsEmpty() &&
+            group.atlas.size > device.Caps().limits.textureSize2D) {
+            if (!shadowAtlasLimitReported_) {
+                Log::Error(
+                    LogRenderer,
+                    "Shadow atlas of {Size} texels exceeds the device 2D texture limit {Limit}; "
+                    "lights are drawn without shadows (lower render.shadow.atlas_max_size)",
+                    group.atlas.size, device.Caps().limits.textureSize2D);
+                shadowAtlasLimitReported_ = true;
+            }
 
-    if (anyShadow && !views.IsEmpty()) {
-        graphics::TextureDesc atlasDesc;
-        atlasDesc.width = shadowFrame.atlas.size;
-        atlasDesc.height = shadowFrame.atlas.size;
-        atlasDesc.format = RendererShadowAtlasFormat;
-        atlasDesc.usage = graphics::TextureUsage::DepthStencil;
-        atlasDesc.sampler = RendererShadowAtlasSampler();
-        auto atlas = graph.CreateTexture(atlasDesc, "ShadowAtlas");
-        auto shadowViewBlock = ViewConstantBlock(buffers, 0);
-        auto shadowFailures = graph.Arena().TryNew<PassFailures>();
-        if (!atlas || !shadowViewBlock || !shadowFailures) {
-            return Result<void>::Failure(!atlas ? atlas.Error() : ErrorCode::OutOfMemory);
+            anyShadow = false;
         }
 
-        viewZeroCommitted = true;
-        // view 0 pass도 이 블록을 쓰므로 표본 수는 view 0 값이다(그림자 depth는 읽지 않는다).
-        ViewConstants viewZero = views[0].constants;
-        viewZero.msaaSampleCount = viewSampleCount(views[0]);
-        viewZeroSamples = viewZero.msaaSampleCount;
-        viewConstantSamples = viewZeroSamples;
-        if (auto set = shadowViewBlock.Value()->SetStruct(viewZero); !set) {
-            return set;
-        }
-
-        if (auto committed = shadowViewBlock.Value()->Commit(device); !committed) {
-            return committed;
-        }
-
-        shadowAtlas = atlas.Value();
-        const Vec3d camera = views[0].view.cameraLocation;
-        // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)다: 그림자 view마다 방식을 정한다.
-        // Refresh view는 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에
-        // 캐시를 복사한 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
-        ShadowCachePlan cachePlan(*allocator_);
-        if (auto planned =
-                PrepareShadowCache(handles, graph, buffers, shadowFrame,
-                                   static_cast<double>(views[0].view.realTime), cachePlan, retired);
-            !planned) {
-            return planned;
-        }
-
-        Array<ShadowCacheCopyDraw> cacheCopies(*allocator_);
-        // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다 viewport만
-        // 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을 붙인다.
-        GraphPassAccesses shadowAccesses(graph);
-        Array<DrawBatch> shadowDraws(*allocator_);
-        const Span<const InstanceBatch> batches = shadowFrame.batches.View();
-        for (usize index = 0; index < shadowFrame.views.Size(); ++index) {
-            const ShadowViewSetup& setup = shadowFrame.views[index];
-            if (!setup.placed) {
-                continue;
+        if (anyShadow && !views.IsEmpty()) {
+            graphics::TextureDesc atlasDesc;
+            atlasDesc.width = group.atlas.size;
+            atlasDesc.height = group.atlas.size;
+            atlasDesc.format = RendererShadowAtlasFormat;
+            atlasDesc.usage = graphics::TextureUsage::DepthStencil;
+            atlasDesc.sampler = RendererShadowAtlasSampler();
+            auto atlas = graph.CreateTexture(atlasDesc, "ShadowAtlas");
+            auto shadowFailures = graph.Arena().TryNew<PassFailures>();
+            if (!atlas || !shadowFailures) {
+                return Result<void>::Failure(!atlas ? atlas.Error() : ErrorCode::OutOfMemory);
             }
 
-            const ShadowViewBatches& range = shadowFrame.ranges[index];
-            auto block = ShadowConstantBlock(buffers, index);
-            auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
-            auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(graphics::Viewport{
-                static_cast<float>(setup.atlasX), static_cast<float>(setup.atlasY),
-                static_cast<float>(setup.tileResolution), static_cast<float>(setup.tileResolution),
-                0.0f, 1.0f});
-            auto tileScissor = graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
-                setup.atlasX, setup.atlasY, setup.tileResolution, setup.tileResolution});
-            if (!block || !tileBindings || !tileViewport || !tileScissor) {
-                return Result<void>::Failure(!block ? block.Error() : ErrorCode::OutOfMemory);
+            shadowAtlas = atlas.Value();
+            // whole-scene 그림자 캐시(43.5c절 BW3a·43.5d절 BW3b)다: 그림자 view마다 방식을 정한다.
+            // Refresh view는 정적 몫을 캐시 텍스처에 새로 그리고, Refresh·Reuse view는 atlas 타일에
+            // 캐시를 복사한 뒤(UE CopyCachedShadowMap) 움직임 몫만 그린다.
+            // capture 묶음은 캐시를 쓰지 않는다(53.3절).
+            ShadowCachePlan cachePlan(*allocator_);
+            if (groupIndex == 0) {
+                if (auto planned = PrepareShadowCache(handles, graph, buffers, shadowFrame,
+                                                      static_cast<double>(views[0].view.realTime),
+                                                      cachePlan, retired);
+                    !planned) {
+                    return planned;
+                }
             }
 
-            ShadowDepthConstants constants;
-            constants.shadowTranslatedWorldToClip =
-                ToShaderMatrix(TranslatedWorldToShadowClip(setup, camera));
-            constants.shadowLightAxis = {
-                static_cast<float>(setup.axisZ.x), static_cast<float>(setup.axisZ.y),
-                static_cast<float>(setup.axisZ.z), IsOrthographicShadow(setup.kind) ? 1.0f : 0.0f};
-            // point 면은 저장 깊이에 bias를 넣지 않는다(UE — 투영 때 수신 쪽, 32.7.6절).
-            const bool pointFace = setup.kind == ShadowViewKind::PointFace;
-            constants.shadowDepthBias = {pointFace ? 0.0f : setup.depthBias,
-                                         pointFace ? 0.0f : setup.slopeBias, setup.maxSlopeBias,
-                                         0.0f};
-            constants.shadowLinearDepth = {
-                static_cast<float>(setup.nearZ),
-                static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)), 0.0f, 0.0f};
-            if (auto set = block.Value()->SetStruct(constants); !set) {
-                return set;
-            }
-
-            if (auto committed = block.Value()->Commit(device); !committed) {
-                return committed;
-            }
-
-            SharedConstantBindings& tile = *tileBindings.Value();
-            if (!tile.Bind("View", shadowViewBlock.Value()) ||
-                !tile.Bind("Scene", buffers.sceneConstants.Get()) ||
-                !tile.Bind("ShadowDepth", block.Value())) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            // 캐시를 쓰는 view는 정적 몫을 atlas에 그리지 않는다(복사가 채운다).
-            const ShadowCacheMode cacheMode = cachePlan.modes[index];
-            const bool cached = cacheMode != ShadowCacheMode::Uncached;
-            const uint32 depthSkip = cached ? range.depthStaticCount : 0u;
-            const uint32 materialSkip = cached ? range.materialStaticCount : 0u;
-            if (cacheMode == ShadowCacheMode::Refresh) {
-                // 정적 몫을 캐시 텍스처(타일 크기, 지우기 1)에 그린다.
-                GraphPassAccesses staticAccesses(graph);
-                auto staticDepth = recordDraws(
-                    MeshPass::ShadowDepth, batches.Slice(range.depthOffset, range.depthStaticCount),
-                    staticAccesses);
-                if (!staticDepth) {
-                    return Result<void>::Failure(staticDepth.Error());
+            Array<ShadowCacheCopyDraw> cacheCopies(*allocator_);
+            // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다
+            // viewport만 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을
+            // 붙인다.
+            GraphPassAccesses shadowAccesses(graph);
+            Array<DrawBatch> shadowDraws(*allocator_);
+            const Span<const InstanceBatch> batches = shadowFrame.batches.View();
+            for (usize index = group.firstShadow; index < group.firstShadow + group.shadowCount;
+                 ++index) {
+                const ShadowViewSetup& setup = shadowFrame.views[index];
+                if (!setup.placed) {
+                    continue;
                 }
 
-                Span<const DrawBatch> staticMaterial;
+                const ShadowViewBatches& range = shadowFrame.ranges[index];
+                const RenderViewResult& context = views[setup.contextView];
+                auto block = ShadowConstantBlock(buffers, index);
+                auto shadowViewBlock = ShadowViewConstantBlock(buffers, index);
+                auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+                auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(graphics::Viewport{
+                    static_cast<float>(setup.atlasX), static_cast<float>(setup.atlasY),
+                    static_cast<float>(setup.tileResolution),
+                    static_cast<float>(setup.tileResolution), 0.0f, 1.0f});
+                auto tileScissor =
+                    graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
+                        setup.atlasX, setup.atlasY, setup.tileResolution, setup.tileResolution});
+                if (!block || !shadowViewBlock || !tileBindings || !tileViewport || !tileScissor) {
+                    return Result<void>::Failure(!block ? block.Error() : ErrorCode::OutOfMemory);
+                }
+
+                ViewConstants shadowView;
+                MakeShadowViewConstants(setup, context.view, context.constants, shadowView);
+                if (auto set = shadowViewBlock.Value()->SetStruct(shadowView); !set) {
+                    return set;
+                }
+
+                if (auto committed = shadowViewBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                ShadowDepthConstants constants;
+                constants.shadowTranslatedWorldToClip =
+                    ToShaderMatrix(TranslatedWorldToShadowClip(setup, context.view.cameraLocation));
+                constants.shadowLightAxis = {static_cast<float>(setup.axisZ.x),
+                                             static_cast<float>(setup.axisZ.y),
+                                             static_cast<float>(setup.axisZ.z),
+                                             IsOrthographicShadow(setup.kind) ? 1.0f : 0.0f};
+                // point 면은 저장 깊이에 bias를 넣지 않는다(UE — 투영 때 수신 쪽, 32.7.6절).
+                const bool pointFace = setup.kind == ShadowViewKind::PointFace;
+                constants.shadowDepthBias = {pointFace ? 0.0f : setup.depthBias,
+                                             pointFace ? 0.0f : setup.slopeBias, setup.maxSlopeBias,
+                                             0.0f};
+                constants.shadowLinearDepth = {
+                    static_cast<float>(setup.nearZ),
+                    static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)), 0.0f,
+                    0.0f};
+                if (auto set = block.Value()->SetStruct(constants); !set) {
+                    return set;
+                }
+
+                if (auto committed = block.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                SharedConstantBindings& tile = *tileBindings.Value();
+                if (!tile.Bind("View", shadowViewBlock.Value()) ||
+                    !tile.Bind("Scene", buffers.sceneConstants.Get()) ||
+                    !tile.Bind("ShadowDepth", block.Value())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                // 캐시를 쓰는 view는 정적 몫을 atlas에 그리지 않는다(복사가 채운다).
+                const ShadowCacheMode cacheMode =
+                    groupIndex == 0 ? cachePlan.modes[index] : ShadowCacheMode::Uncached;
+                const bool cached = cacheMode != ShadowCacheMode::Uncached;
+                const uint32 depthSkip = cached ? range.depthStaticCount : 0u;
+                const uint32 materialSkip = cached ? range.materialStaticCount : 0u;
+                if (cacheMode == ShadowCacheMode::Refresh) {
+                    // 정적 몫을 캐시 텍스처(타일 크기, 지우기 1)에 그린다.
+                    GraphPassAccesses staticAccesses(graph);
+                    auto staticDepth = recordDraws(
+                        MeshPass::ShadowDepth,
+                        batches.Slice(range.depthOffset, range.depthStaticCount), staticAccesses);
+                    if (!staticDepth) {
+                        return Result<void>::Failure(staticDepth.Error());
+                    }
+
+                    Span<const DrawBatch> staticMaterial;
+                    if (materials) {
+                        auto made = recordMaterialDraws(
+                            MeshPass::ShadowMaterial,
+                            batches.Slice(range.materialOffset, range.materialStaticCount),
+                            staticAccesses);
+                        if (!made) {
+                            return Result<void>::Failure(made.Error());
+                        }
+
+                        staticMaterial = made.Value();
+                    }
+
+                    const usize staticCount = staticDepth.Value().Size() + staticMaterial.Size();
+                    auto staticDraws = graph.Arena().TryNewArray<DrawBatch>(staticCount);
+                    auto cacheViewport = graph.Arena().TryNew<graphics::Viewport>(
+                        graphics::Viewport{0.0f, 0.0f, static_cast<float>(setup.tileResolution),
+                                           static_cast<float>(setup.tileResolution), 0.0f, 1.0f});
+                    auto cacheScissor = graph.Arena().TryNew<graphics::ScissorRect>(
+                        graphics::ScissorRect{0, 0, setup.tileResolution, setup.tileResolution});
+                    auto staticFailures = graph.Arena().TryNew<PassFailures>();
+                    if (!staticDraws || !cacheViewport || !cacheScissor || !staticFailures) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    usize written = 0;
+                    for (const Span<const DrawBatch> part : {staticDepth.Value(), staticMaterial}) {
+                        for (DrawBatch draw : part) {
+                            draw.viewport = cacheViewport.Value();
+                            draw.scissor = cacheScissor.Value();
+                            draw.bindings = tileBindings.Value();
+                            staticDraws.Value()[written++] = draw;
+                        }
+                    }
+
+                    GraphDepthTarget cacheTarget;
+                    cacheTarget.texture = cachePlan.textures[index];
+                    cacheTarget.clearDepth = 1.0f;
+                    staticAccesses.DepthTarget(cacheTarget)
+                        .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                        .BufferView(instanceIndicesView.Value(),
+                                    graphics::ResourceAccess::SrvGraphics);
+                    SharedConstantBindings staticPassBindings(*slots_);
+                    const MeshPassRecord staticRecord{
+                        Span<const DrawBatch>(staticDraws.Value().Data(), staticCount),
+                        staticPassBindings,
+                        shadowShaders_.slotMap,
+                        shadowShaders_.resourceMap.Get(),
+                        parameters,
+                        *cacheViewport.Value(),
+                        *cacheScissor.Value(),
+                        staticFailures.Value(),
+                        "shadow cache static pass"};
+                    if (auto added = graph.AddPass(ShadowCacheStaticPassName, GraphPassKind::Raster,
+                                                   GraphPassFlags::None, staticAccesses,
+                                                   [staticRecord](GraphPassContext& pass) noexcept {
+                                                       ExecuteMeshPass(pass, staticRecord);
+                                                   });
+                        !added) {
+                        return Result<void>::Failure(added.Error());
+                    }
+
+                    if (auto exported =
+                            ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index);
+                        !exported) {
+                        return exported;
+                    }
+                }
+
+                if (cached) {
+                    if (auto pushed = cacheCopies.TryPushBack(
+                            ShadowCacheCopyDraw{setup.atlasX, setup.atlasY, setup.tileResolution,
+                                                cachePlan.textures[index]});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                auto depthDraws = recordDraws(
+                    MeshPass::ShadowDepth,
+                    batches.Slice(range.depthOffset + depthSkip, range.depthCount - depthSkip),
+                    shadowAccesses);
+                if (!depthDraws) {
+                    return Result<void>::Failure(depthDraws.Error());
+                }
+
+                Span<const DrawBatch> materialDraws;
                 if (materials) {
-                    auto made = recordMaterialDraws(
-                        MeshPass::ShadowMaterial,
-                        batches.Slice(range.materialOffset, range.materialStaticCount),
-                        staticAccesses);
+                    auto made =
+                        recordMaterialDraws(MeshPass::ShadowMaterial,
+                                            batches.Slice(range.materialOffset + materialSkip,
+                                                          range.materialCount - materialSkip),
+                                            shadowAccesses);
                     if (!made) {
                         return Result<void>::Failure(made.Error());
                     }
 
-                    staticMaterial = made.Value();
+                    materialDraws = made.Value();
                 }
 
-                const usize staticCount = staticDepth.Value().Size() + staticMaterial.Size();
-                auto staticDraws = graph.Arena().TryNewArray<DrawBatch>(staticCount);
-                auto cacheViewport = graph.Arena().TryNew<graphics::Viewport>(
-                    graphics::Viewport{0.0f, 0.0f, static_cast<float>(setup.tileResolution),
-                                       static_cast<float>(setup.tileResolution), 0.0f, 1.0f});
-                auto cacheScissor = graph.Arena().TryNew<graphics::ScissorRect>(
-                    graphics::ScissorRect{0, 0, setup.tileResolution, setup.tileResolution});
-                auto staticFailures = graph.Arena().TryNew<PassFailures>();
-                if (!staticDraws || !cacheViewport || !cacheScissor || !staticFailures) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                usize written = 0;
-                for (const Span<const DrawBatch> group : {staticDepth.Value(), staticMaterial}) {
-                    for (DrawBatch draw : group) {
-                        draw.viewport = cacheViewport.Value();
-                        draw.scissor = cacheScissor.Value();
+                for (const Span<const DrawBatch> part : {depthDraws.Value(), materialDraws}) {
+                    for (DrawBatch draw : part) {
+                        draw.viewport = tileViewport.Value();
+                        draw.scissor = tileScissor.Value();
                         draw.bindings = tileBindings.Value();
-                        staticDraws.Value()[written++] = draw;
-                    }
-                }
-
-                GraphDepthTarget cacheTarget;
-                cacheTarget.texture = cachePlan.textures[index];
-                cacheTarget.clearDepth = 1.0f;
-                staticAccesses.DepthTarget(cacheTarget)
-                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-                SharedConstantBindings staticPassBindings(*slots_);
-                const MeshPassRecord staticRecord{
-                    Span<const DrawBatch>(staticDraws.Value().Data(), staticCount),
-                    staticPassBindings,
-                    shadowShaders_.slotMap,
-                    shadowShaders_.resourceMap.Get(),
-                    parameters,
-                    *cacheViewport.Value(),
-                    *cacheScissor.Value(),
-                    staticFailures.Value(),
-                    "shadow cache static pass"};
-                if (auto added = graph.AddPass(ShadowCacheStaticPassName, GraphPassKind::Raster,
-                                               GraphPassFlags::None, staticAccesses,
-                                               [staticRecord](GraphPassContext& pass) noexcept {
-                                                   ExecuteMeshPass(pass, staticRecord);
-                                               });
-                    !added) {
-                    return Result<void>::Failure(added.Error());
-                }
-
-                if (auto exported =
-                        ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index);
-                    !exported) {
-                    return exported;
-                }
-            }
-
-            if (cached) {
-                if (auto pushed = cacheCopies.TryPushBack(
-                        ShadowCacheCopyDraw{setup.atlasX, setup.atlasY, setup.tileResolution,
-                                            cachePlan.textures[index]});
-                    !pushed) {
-                    return pushed;
-                }
-            }
-
-            auto depthDraws = recordDraws(
-                MeshPass::ShadowDepth,
-                batches.Slice(range.depthOffset + depthSkip, range.depthCount - depthSkip),
-                shadowAccesses);
-            if (!depthDraws) {
-                return Result<void>::Failure(depthDraws.Error());
-            }
-
-            Span<const DrawBatch> materialDraws;
-            if (materials) {
-                auto made = recordMaterialDraws(MeshPass::ShadowMaterial,
-                                                batches.Slice(range.materialOffset + materialSkip,
-                                                              range.materialCount - materialSkip),
-                                                shadowAccesses);
-                if (!made) {
-                    return Result<void>::Failure(made.Error());
-                }
-
-                materialDraws = made.Value();
-            }
-
-            for (const Span<const DrawBatch> group : {depthDraws.Value(), materialDraws}) {
-                for (DrawBatch draw : group) {
-                    draw.viewport = tileViewport.Value();
-                    draw.scissor = tileScissor.Value();
-                    draw.bindings = tileBindings.Value();
-                    if (auto pushed = shadowDraws.TryPushBack(draw); !pushed) {
-                        return pushed;
+                        if (auto pushed = shadowDraws.TryPushBack(draw); !pushed) {
+                            return pushed;
+                        }
                     }
                 }
             }
-        }
 
-        auto combined = graph.Arena().TryNewArray<DrawBatch>(shadowDraws.Size());
-        if (!combined) {
-            return Result<void>::Failure(combined.Error());
-        }
+            auto combined = graph.Arena().TryNewArray<DrawBatch>(shadowDraws.Size());
+            if (!combined) {
+                return Result<void>::Failure(combined.Error());
+            }
 
-        for (usize index = 0; index < shadowDraws.Size(); ++index) {
-            combined.Value()[index] = shadowDraws[index];
-        }
+            for (usize index = 0; index < shadowDraws.Size(); ++index) {
+                combined.Value()[index] = shadowDraws[index];
+            }
 
-        // 캐시 복사가 있으면 복사 pass가 atlas를 지우고 채운 뒤 이 pass가 이어 그린다(Load).
-        if (!cacheCopies.IsEmpty()) {
-            if (auto copied = AddShadowCacheCopyPass(graph, cache, shadowAtlas, cacheCopies.View());
-                !copied) {
-                return copied;
+            // 캐시 복사가 있으면 복사 pass가 atlas를 지우고 채운 뒤 이 pass가 이어 그린다(Load).
+            if (!cacheCopies.IsEmpty()) {
+                if (auto copied =
+                        AddShadowCacheCopyPass(graph, cache, shadowAtlas, cacheCopies.View());
+                    !copied) {
+                    return copied;
+                }
+            }
+
+            GraphDepthTarget atlasTarget;
+            atlasTarget.texture = shadowAtlas;
+            atlasTarget.clearDepth = 1.0f;
+            atlasTarget.depthLoad =
+                cacheCopies.IsEmpty() ? GraphLoadAction::Clear : GraphLoadAction::Load;
+            shadowAccesses.DepthTarget(atlasTarget)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+            SharedConstantBindings passBindings(*slots_);
+            const MeshPassRecord shadowRecord{
+                Span<const DrawBatch>(combined.Value().Data(), shadowDraws.Size()),
+                passBindings,
+                shadowShaders_.slotMap,
+                shadowShaders_.resourceMap.Get(),
+                parameters,
+                graphics::Viewport{0.0f, 0.0f, static_cast<float>(group.atlas.size),
+                                   static_cast<float>(group.atlas.size), 0.0f, 1.0f},
+                graphics::ScissorRect{0, 0, group.atlas.size, group.atlas.size},
+                shadowFailures.Value(),
+                "shadow depth pass"};
+            if (auto added = graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, shadowAccesses,
+                                           [shadowRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, shadowRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths):
+            // atlas마다 RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일
+            // viewport에 덧셈으로 그린다. View 블록과 행렬은 view 0 카메라 기준이다.
+            const TranslucentShadowFrame& translucentFrame = renderer_->TranslucentShadows();
+            if (groupIndex == 0 && materials && translucentFrame.atlasCount > 0) {
+                auto viewZeroBlock = ViewConstantBlock(buffers, 0);
+                if (!viewZeroBlock) {
+                    return Result<void>::Failure(viewZeroBlock.Error());
+                }
+
+                viewZeroCommitted = true;
+                // view 0 pass도 이 블록을 쓰므로 표본 수는 view 0 값이다(그림자 depth는 읽지
+                // 않는다).
+                ViewConstants viewZero = views[0].constants;
+                viewZero.msaaSampleCount = viewSampleCount(views[0]);
+                viewZeroSamples = viewZero.msaaSampleCount;
+                viewConstantSamples = viewZeroSamples;
+                if (auto set = viewZeroBlock.Value()->SetStruct(viewZero); !set) {
+                    return set;
+                }
+
+                if (auto committed = viewZeroBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                if (auto drawn = addTranslucentShadowDepth(viewZeroBlock.Value(),
+                                                           views[0].view.cameraLocation);
+                    !drawn) {
+                    return drawn;
+                }
             }
         }
 
-        GraphDepthTarget atlasTarget;
-        atlasTarget.texture = shadowAtlas;
-        atlasTarget.clearDepth = 1.0f;
-        atlasTarget.depthLoad =
-            cacheCopies.IsEmpty() ? GraphLoadAction::Clear : GraphLoadAction::Load;
-        shadowAccesses.DepthTarget(atlasTarget)
-            .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-            .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-            .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-            .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-            .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-            .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-        SharedConstantBindings passBindings(*slots_);
-        const MeshPassRecord shadowRecord{
-            Span<const DrawBatch>(combined.Value().Data(), shadowDraws.Size()),
-            passBindings,
-            shadowShaders_.slotMap,
-            shadowShaders_.resourceMap.Get(),
-            parameters,
-            graphics::Viewport{0.0f, 0.0f, static_cast<float>(shadowFrame.atlas.size),
-                               static_cast<float>(shadowFrame.atlas.size), 0.0f, 1.0f},
-            graphics::ScissorRect{0, 0, shadowFrame.atlas.size, shadowFrame.atlas.size},
-            shadowFailures.Value(),
-            "shadow depth pass"};
-        if (auto added = graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster,
-                                       GraphPassFlags::None, shadowAccesses,
-                                       [shadowRecord](GraphPassContext& pass) noexcept {
-                                           ExecuteMeshPass(pass, shadowRecord);
-                                       });
-            !added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths): atlas마다
-        // RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일 viewport에
-        // 덧셈으로 그린다. View 블록과 행렬은 불투명 그림자처럼 view 0 카메라 기준이다.
-        const TranslucentShadowFrame& translucentFrame = renderer_->TranslucentShadows();
-        if (materials && translucentFrame.atlasCount > 0) {
-            if (auto drawn = addTranslucentShadowDepth(shadowViewBlock.Value(), camera); !drawn) {
-                return drawn;
+        sampledAtlas = shadowAtlas.IsNull() ? emptyShadowAtlas : shadowAtlas;
+        if (sampledAtlas.IsNull()) {
+            graphics::TextureDesc fallbackDesc;
+            fallbackDesc.width = 1;
+            fallbackDesc.height = 1;
+            fallbackDesc.format = RendererShadowAtlasFormat;
+            fallbackDesc.usage = graphics::TextureUsage::DepthStencil;
+            fallbackDesc.sampler = RendererShadowAtlasSampler();
+            auto fallback = graph.CreateTexture(fallbackDesc, "ShadowAtlasEmpty");
+            if (!fallback) {
+                return Result<void>::Failure(fallback.Error());
             }
-        }
-    }
 
-    // 표본할 atlas다(26.7절): 그림자가 없으면 1×1 clear-1 대체 atlas(모든 표본이 빛)다.
-    GraphTexture sampledAtlas = shadowAtlas;
-    if (shadowAtlas.IsNull()) {
-        graphics::TextureDesc fallbackDesc;
-        fallbackDesc.width = 1;
-        fallbackDesc.height = 1;
-        fallbackDesc.format = RendererShadowAtlasFormat;
-        fallbackDesc.usage = graphics::TextureUsage::DepthStencil;
-        fallbackDesc.sampler = RendererShadowAtlasSampler();
-        auto fallback = graph.CreateTexture(fallbackDesc, "ShadowAtlasEmpty");
-        if (!fallback) {
-            return Result<void>::Failure(fallback.Error());
-        }
+            GraphDepthTarget clearTarget;
+            clearTarget.texture = fallback.Value();
+            clearTarget.clearDepth = 1.0f;
+            GraphPassAccesses clearAccesses(graph);
+            clearAccesses.DepthTarget(clearTarget);
+            if (auto added =
+                    graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster, GraphPassFlags::None,
+                                  clearAccesses, [](GraphPassContext&) noexcept {});
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
 
-        GraphDepthTarget clearTarget;
-        clearTarget.texture = fallback.Value();
-        clearTarget.clearDepth = 1.0f;
-        GraphPassAccesses clearAccesses(graph);
-        clearAccesses.DepthTarget(clearTarget);
-        if (auto added =
-                graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster, GraphPassFlags::None,
-                              clearAccesses, [](GraphPassContext&) noexcept {});
-            !added) {
-            return Result<void>::Failure(added.Error());
+            emptyShadowAtlas = fallback.Value();
+            sampledAtlas = emptyShadowAtlas;
         }
 
-        sampledAtlas = fallback.Value();
+        return Result<void>::Success();
+    };
+    if (auto drawn = addShadowGroup(0); !drawn) {
+        return drawn;
     }
 
     // 구름 그림자 맵이 없는 광원의 표본 자리(1×1 검정 — 44.5d절 VC4b, 처음 쓰는 곳 — sky light
@@ -8374,9 +8449,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 반투명 조명 볼륨 설정(52.5절 TLV1 — RendererDesc 값, 렌더 lane은 CVar를 읽지 않는다)이다.
     const TranslucencyLightingVolumeSettings& translucencyVolumeSettings =
         renderer_->GetTranslucencyLightingVolumeSettings();
+    const GraphTexture screenShadowAtlas = shadowAtlas;
+    const GraphTexture screenSampledAtlas = sampledAtlas;
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
+        // capture view는 자기 그림자 묶음의 atlas를 바로 앞에서 그린다(53.3절 RS-T19). 화면 view는
+        // capture view 뒤에 오므로 묶음 0의 atlas로 되돌린다.
+        if (view.shadowGroup != 0) {
+            recordingCaptureView = false;
+            if (auto drawn = addShadowGroup(view.shadowGroup); !drawn) {
+                return drawn;
+            }
+        } else {
+            shadowAtlas = screenShadowAtlas;
+            sampledAtlas = screenSampledAtlas;
+        }
+
         recordingCaptureView = view.reflectionCapture;
         if (view.reflectionCapture && view.captureFace == 0) {
             captureDrawsPending = false;

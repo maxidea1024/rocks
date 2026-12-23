@@ -74,6 +74,10 @@ DirectLightingSurface ForwardDirectLightingSurface(MaterialInputs inputs, Surfac
     lit.cameraVector = inputs.cameraVector;
     lit.svPosition = inputs.svPosition;
     lit.shading = ForwardShadingParameters(inputs, surface);
+#if defined(FORWARD_OBJECT_SHADOW_RECEIVER)
+    // 불투명 pass(Forward+ 불투명·물)만 정의한다(53.3절 — 반투명은 물체별 그림자를 받지 않는다).
+    lit.shading.objectShadowReceiver = FORWARD_OBJECT_SHADOW_RECEIVER;
+#endif
     // UE forward는 직접광에 AO 1을 넘긴다(ForwardLightingCommon.ush:357).
     lit.ambientOcclusion = 1.0;
     // GBuffer AO와 같은 식이다(Subsurface back scatter — 두 경로 같은 값, 32.3절).

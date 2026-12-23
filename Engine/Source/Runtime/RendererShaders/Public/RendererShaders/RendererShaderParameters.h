@@ -719,6 +719,10 @@ inline constexpr uint32 MeshDrawFlagAlphaHoldout = 1u << 2;
 // TPT_TranslucencyHoldout, HLSL MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS). 셰이더가 배경 가시도·경로
 // 투과를 낸다.
 inline constexpr uint32 MeshDrawFlagTranslucentHoldoutPass = 1u << 3;
+// 그리기 flag bit: 이 base pass 묶음의 인스턴스가 자기 전용 물체별 그림자를 받는다(Renderer 53.3절
+// — UE bSelfShadowOnly, HLSL MESH_DRAW_FLAG_SELF_SHADOW_ONLY). GBuffer pass가 A.a의 bit 1로 싣고
+// Forward+ 불투명 pass는 바로 읽는다.
+inline constexpr uint32 MeshDrawFlagSelfShadowOnly = 1u << 4;
 // View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.

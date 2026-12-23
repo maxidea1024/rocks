@@ -107,6 +107,16 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
     return float4(0.0, 0.0, 0.0, 0.0);
 }
 
+// A.a의 per-object 값(2 bit unorm)이다: bit 0 contact shadow 시전(Docs/Design/Renderer 34.2절 RS10e1), bit 1 자기 전용
+// 물체별 그림자를 받음(53.3절).
+float EncodeGBufferPerObjectData(bool castsContactShadow, bool selfShadowOnly) {
+    return ((castsContactShadow ? 1.0 : 0.0) + (selfShadowOnly ? 2.0 : 0.0)) / 3.0;
+}
+
+bool GBufferSelfShadowOnly(float perObjectData) {
+    return perObjectData > 0.5;
+}
+
 // GBuffer B r·g에 쓰는 metallic·specular다: Eye는 IrisDistance·specular(UE GBuffer.Metallic = IrisDistance — 32.10절
 // RS9b5a), IRIS_NORMAL Eye는 caustic 법선 차이 코드(32.10.4절 RS9b5b), 나머지는 표면 값이다.
 float GBufferStoredMetallic(SurfaceAttributes surface) {

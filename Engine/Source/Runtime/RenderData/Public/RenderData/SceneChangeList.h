@@ -76,7 +76,16 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceNoReflectionCapture = 1u << 10,
     // 실시간 sky light capture가 찍지 않는다(UE bVisibleInRealTimeSkyCaptures 거짓). 하늘
     // 머티리얼 section에만 뜻이 있다.
-    RenderInstanceNoRealTimeSkyCapture = 1u << 11
+    RenderInstanceNoRealTimeSkyCapture = 1u << 11,
+    // 그림자를 양면으로 드리운다(UE bCastShadowAsTwoSided — Renderer 53.3절). 그림자 묶음의 cull을
+    // 끈다.
+    RenderInstanceCastShadowTwoSided = 1u << 12,
+    // directional 그림자를 물체별로 따로 만든다(UE bCastInsetShadow). cascade에서 빠지고 local
+    // 그림자에는 남는다.
+    RenderInstanceCastInsetShadow = 1u << 13,
+    // 자기 그림자만 드리운다(UE bSelfShadowOnly). 장면 전체 그림자에서 모두 빠지고, 물체별 그림자를
+    // 이 인스턴스만 받는다.
+    RenderInstanceSelfShadowOnly = 1u << 14
 };
 
 struct RenderInstanceDesc {

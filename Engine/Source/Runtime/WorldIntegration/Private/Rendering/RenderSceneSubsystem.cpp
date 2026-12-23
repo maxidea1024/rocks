@@ -781,6 +781,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (!component.IsVisibleInRealTimeSkyCaptures()) {
                     flags |= render::RenderInstanceNoRealTimeSkyCapture;
                 }
+
+                // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
+                if (component.CastsShadowAsTwoSided()) {
+                    flags |= render::RenderInstanceCastShadowTwoSided;
+                }
+
+                if (component.CastsInsetShadow()) {
+                    flags |= render::RenderInstanceCastInsetShadow;
+                }
+
+                if (component.IsSelfShadowOnly()) {
+                    flags |= render::RenderInstanceSelfShadowOnly;
+                }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
         if (mark != EditorSelectionMark::None) {

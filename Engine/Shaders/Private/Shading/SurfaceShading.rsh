@@ -76,6 +76,12 @@ float3 LightingSplitSum(LightingSplit split) {
     return split.diffuse + split.specular;
 }
 
+// directional 물체별 그림자(Docs/Design/Renderer 53.3절)를 받는 방식이다: 받지 않음(반투명·볼륨), inset만, 자기 전용도
+// (자기 전용 물체의 화소).
+static const uint ObjectShadowReceiverNone = 0u;
+static const uint ObjectShadowReceiverInset = 1u;
+static const uint ObjectShadowReceiverSelf = 2u;
+
 struct ShadingParameters {
     float3 diffuseColor;
     float3 f0;
@@ -107,6 +113,8 @@ struct ShadingParameters {
     // 해독한다.
     float2 irisPlaneNormalCode;
     float2 irisCausticCode;
+    // 물체별 그림자 받기(ObjectShadowReceiver*)다. MakeShadingParameters는 받지 않음이고 불투명 조명 pass가 채운다.
+    uint objectShadowReceiver;
 #if LAYERED_SLAB_SHADING
     // 다층 표면 closure와 그 접선(Docs/Design/LayeredSurface 8.7절)이다. closure 조명 pass만 채우고 읽는다.
     LayeredSlab slab;
@@ -192,6 +200,7 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
     shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
     shading.irisCausticCode = surface.irisCausticCode;
+    shading.objectShadowReceiver = ObjectShadowReceiverNone;
 #if LAYERED_SLAB_SHADING
     shading.slab = DefaultLayeredSlab();
     shading.tangent = float3(1.0, 0.0, 0.0);

@@ -580,6 +580,20 @@ TEST(Renderer_TerrainShadowCasters) {
           render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(1, 8, 2) &&
           render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(2, 7, 2));
 
+    // 양면 시전은 cull을 끈다(53.3절).
+    TerrainRenderDesc twoSided = TerrainAt(0.0);
+    twoSided.castShadowTwoSided = true;
+    const RenderTerrainUpdate twoSidedUpdates[] = {{Terrain(0), twoSided}};
+    SceneChangeList twoSidedChange;
+    twoSidedChange.terrainUpdates = twoSidedUpdates;
+    REQUIRE(bench.Apply(twoSidedChange));
+    items.Clear();
+    casters.Clear();
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, items, casters));
+    REQUIRE(items.Size() == 2);
+    CHECK(SameItem(items[0], 0, MeshPass::ShadowDepth, {}, graphics::CullMode::None));
+
     // 나누지 않는 view는 서명이 없다.
     items.Clear();
     casters.Clear();

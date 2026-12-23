@@ -21,6 +21,53 @@ constinit CVar<int32> OcclusionVar =
               "r.HZBOcclusion).")
         .Range(0, 1);
 
+constinit CVar<int32> ShadowQualityVar =
+    cvar::Var("render.shadow.quality", 5)
+        .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
+              "PCF, 4 and 5 5x5 PCF (UE r.ShadowQuality).")
+        .Range(0, 5);
+
+constinit CVar<int32> PerObjectVar =
+    cvar::Var("render.shadow.per_object", 1)
+        .Help("Render the separate shadows of objects that cast inset or self shadows from the "
+              "directional light (UE r.Shadow.PerObject).")
+        .Range(0, 1);
+
+constinit CVar<float> ObjectDepthBiasVar =
+    cvar::Var("render.shadow.object.depth_bias", 10.0f)
+        .Help("Constant depth bias of per-object directional shadows (UE "
+              "r.Shadow.PerObjectDirectionalDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> ObjectSlopeScaleDepthBiasVar =
+    cvar::Var("render.shadow.object.slope_scale_depth_bias", 3.0f)
+        .Help("Slope scaled depth bias of per-object directional shadows (UE "
+              "r.Shadow.PerObjectDirectionalSlopeDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> ObjectTransitionScaleVar =
+    cvar::Var("render.shadow.object.transition_scale", 60.0f)
+        .Help("Sharpness of the depth transition of per-object shadows; larger values make a "
+              "smaller region (UE r.Shadow.TransitionScale).")
+        .Range(0.001f, 10000.0f);
+
+constinit CVar<float> ObjectCastDistanceScaleVar =
+    cvar::Var("render.shadow.object.cast_distance_scale", 8.0f)
+        .Help("Distance a per-object shadow reaches, as a multiple of the bounds radius (UE "
+              "r.Shadow.PerObjectCastDistanceRadiusScale).")
+        .Range(0.0f, 10000.0f);
+
+constinit CVar<float> ObjectCastDistanceMinVar =
+    cvar::Var("render.shadow.object.cast_distance_min", 32768.0f)
+        .Help("Smallest distance in centimeters a per-object shadow reaches (UE "
+              "r.Shadow.PerObjectCastDistanceMin).")
+        .Range(0.0f, 1048576.0f);
+
+constinit CVar<int32> ObjectMaxCountVar =
+    cvar::Var("render.shadow.object.max_count", 64)
+        .Help("Largest number of per-object shadows in a frame; the largest on screen are kept.")
+        .Range(0, 1024);
+
 constinit CVar<int32> CsmMaxCascadesVar =
     cvar::Var("render.shadow.csm.max_cascades", static_cast<int32>(MaxShadowCascades))
         .Help("Largest number of cascades of a directional light shadow (UE "
@@ -226,6 +273,14 @@ namespace {
 ShadowSettings ShadowSettingsFromCVars() noexcept {
     namespace cvars = renderer_system_cvars_detail;
     ShadowSettings settings;
+    settings.quality = static_cast<uint32>(cvars::ShadowQualityVar.Get());
+    settings.perObject = cvars::PerObjectVar.Get() != 0;
+    settings.objectDepthBias = cvars::ObjectDepthBiasVar.Get();
+    settings.objectSlopeScaleDepthBias = cvars::ObjectSlopeScaleDepthBiasVar.Get();
+    settings.objectTransitionScale = cvars::ObjectTransitionScaleVar.Get();
+    settings.objectCastDistanceScale = cvars::ObjectCastDistanceScaleVar.Get();
+    settings.objectCastDistanceMin = cvars::ObjectCastDistanceMinVar.Get();
+    settings.maxObjects = static_cast<uint32>(cvars::ObjectMaxCountVar.Get());
     settings.csmMaxCascades = static_cast<uint32>(cvars::CsmMaxCascadesVar.Get());
     settings.csmResolution = static_cast<uint32>(cvars::CsmMaxResolutionVar.Get());
     settings.maxResolution = static_cast<uint32>(cvars::MaxResolutionVar.Get());
@@ -271,19 +326,23 @@ LocalLightAtlasSettings LocalLightAtlasSettingsFromCVars() noexcept {
 Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcept {
     namespace cvars = renderer_system_cvars_detail;
     return context.Register(
-        cvars::OcclusionVar, cvars::CsmMaxCascadesVar, cvars::CsmMaxResolutionVar,
-        cvars::MaxResolutionVar, cvars::MinResolutionVar, cvars::FadeResolutionVar,
-        cvars::FadeExponentVar, cvars::DistanceScaleVar, cvars::CsmTransitionScaleVar,
-        cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar, cvars::TexelsPerPixelSpotVar,
-        cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar, cvars::CsmReceiverBiasVar,
-        cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
-        cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
-        cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
-        cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
-        cvars::ReflectionCapturesPerFrameVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
-        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
-        cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
-        cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar);
+        cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
+        cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
+        cvars::ObjectTransitionScaleVar, cvars::ObjectCastDistanceScaleVar,
+        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar, cvars::CsmMaxCascadesVar,
+        cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar, cvars::MinResolutionVar,
+        cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
+        cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,
+        cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar,
+        cvars::CsmReceiverBiasVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
+        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
+        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
+        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
+        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
+        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
+        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
+        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
+        cvars::LightFunctionMaxLightCountVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {

@@ -68,7 +68,9 @@ void WriteLayeredStorage(uint2 pixel, LayeredPixelData data) {
 
 // 머티리얼 표면의 화소 데이터를 만든다. color는 발광(보기 모드 색 포함)이다.
 LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool holdout, out float3 color) {
-    const uint flags = (MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? LayeredFlagContactShadow : 0u;
+    const uint flags =
+        ((MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u ? LayeredFlagContactShadow : 0u) |
+        ((MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u ? LayeredFlagSelfShadowOnly : 0u);
     const float noise = InterleavedGradientNoise(float2(pixel), frameIndexMod8);
 #if defined(MATERIAL_LAYERED_CLOSURES)
     LayeredMaterialClosures closures = (LayeredMaterialClosures)0;

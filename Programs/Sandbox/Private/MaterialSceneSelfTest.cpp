@@ -14,6 +14,7 @@
 #include "MaterialSceneNoise.h"
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneShadowQuality.h"
 #include "MaterialSceneSimpleElements.h"
 #include "MaterialSceneSkinned.h"
 #include "MaterialSceneSkinnedCloth.h"
@@ -11869,6 +11870,159 @@ void RunSkyScene(graphics::Device& device, Allocator& allocator, render::RenderH
     close();
     if (complete) {
         CheckSkyScene(images, &Check);
+    }
+}
+
+// 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3, MaterialSceneShadowQuality.h)를 그리고
+// 대조한다.
+constexpr render::RenderSceneId ShadowQualitySceneId{58, 1, 0};
+
+void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube, render::RenderPath path,
+                           Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene OS renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitOccluded);
+    render::RenderInstanceAdd instances[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld =
+            index == 0 ? ShadowQualityBoxTransform() : ShadowQualityWallTransform();
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&wallMaterial, 1);
+        instance.desc.flags = index == 0 ? ShadowQualityBoxFlags(ShadowQualityFrame::Quality0)
+                                         : ShadowQualityWallFlags(ShadowQualityFrame::Quality0);
+    }
+
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, ShadowQualitySun()}};
+    const render::ViewDesc view = MakeShadowQualityView(path);
+    Array<Array<uint8>> images(allocator);
+    for (uint32 index = 0; index < ShadowQualityFrameCount; ++index) {
+        if (!images.TryEmplaceBack(allocator)) {
+            Check(false, "the scene OS images allocate");
+            close();
+            return;
+        }
+    }
+
+    bool complete = true;
+    for (uint32 step = 0; complete && step < ShadowQualityFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const ShadowQualityFrame kind = static_cast<ShadowQualityFrame>(step);
+        const render::RenderInstanceFlagsUpdate flags[] = {
+            {instances[0].id, ShadowQualityBoxFlags(kind)},
+            {instances[1].id, ShadowQualityWallFlags(kind)}};
+        renderer.SetSystemSettings(ShadowQualitySettings(kind));
+        render::RendererFramePacket packet;
+        packet.scene = ShadowQualitySceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+            packet.changes.lightAdds = lightAdds;
+        } else {
+            packet.changes.flagUpdates = flags;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, ShadowQualitySceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, ShadowQualitySceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            Check(ok, "scene OS applies, uploads and adds the scene passes");
+            if (ok) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene OS scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene OS graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene OS frame");
+        if (ok) {
+            const usize bytes = static_cast<usize>(ShadowQualitySceneSize.x) *
+                                static_cast<usize>(ShadowQualitySceneSize.y) * 8;
+            Check(ReadExported(device, handles, exported, bytes, images[step]),
+                  "scene OS scene color reads back");
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    close();
+    if (complete) {
+        CheckShadowQualityScene(images, &Check);
     }
 }
 
@@ -25528,6 +25682,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     RunSkyScene(device, allocator, handles, *resources.Shaders(),
                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                 content, cube, skyPath, removals);
+                }
+
+                // 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3): 같은 두 렌더 경로다.
+                for (const render::RenderPath shadowPath : skyPaths) {
+                    RunShadowQualityScene(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, cube,
+                                          shadowPath, removals);
                 }
 
                 // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+

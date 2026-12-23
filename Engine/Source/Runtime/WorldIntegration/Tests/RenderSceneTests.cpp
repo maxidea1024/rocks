@@ -243,6 +243,23 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
 
+    // 그림자 시전 방식 셋(Renderer 53.3절 FU3)이다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetCastShadowAsTwoSided(true);
+        value.SetCastInsetShadow(true);
+        value.SetSelfShadowOnly(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceCastShadowTwoSided |
+                    render::RenderInstanceCastInsetShadow | render::RenderInstanceSelfShadowOnly));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetCastShadowAsTwoSided(false);
+        value.SetCastInsetShadow(false);
+        value.SetSelfShadowOnly(false);
+    }));
+    REQUIRE(addedFlags(flags));
+
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetVisibility(false); }));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));

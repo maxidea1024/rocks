@@ -61,7 +61,8 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     SurfaceAttributes surface = DefaultSurfaceAttributes();
     GBufferData data;
     data.normal = topLayer.normal;
-    data.perObjectData = (layered.header.flags & LayeredFlagContactShadow) != 0u ? 1.0 / 3.0 : 0.0;
+    data.perObjectData = EncodeGBufferPerObjectData((layered.header.flags & LayeredFlagContactShadow) != 0u,
+                                                    (layered.header.flags & LayeredFlagSelfShadowOnly) != 0u);
     data.ambientOcclusion = layered.header.ambientOcclusion;
     data.shadingModel = ShadingModelUnlit;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);

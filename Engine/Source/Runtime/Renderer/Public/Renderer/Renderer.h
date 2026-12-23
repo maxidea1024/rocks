@@ -257,7 +257,7 @@ struct ShadowViewBatches {
     uint32 staticCasterOffset = 0;
     uint32 staticCasterCount = 0;
     // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록의 view
-    // 번호(cascade는 그 view, local은 view 0)다. 지형은 정적 caster다: 나누는 view는 캐시
+    // 번호(ShadowViewSetup::contextView)다. 지형은 정적 caster다: 나누는 view는 캐시
     // Refresh에만, 나누지 않는 view는 매 프레임 그린다.
     uint32 terrainOffset = 0;
     uint32 terrainCount = 0;
@@ -269,15 +269,37 @@ struct ShadowViewBatches {
 // (RenderScene::OcclusionExempt)이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
-// 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 공유).
+// atlas 하나를 나눠 쓰는 그림자 묶음이다(53.3절 — RS-T19). 묶음 0은 화면 view들이고 capture view는
+// 하나씩 자기 묶음을 갖는다.
+struct ShadowViewGroup {
+    // 이 묶음을 쓰는 view 결과 범위(Renderer::Views() 안)와 그림자 view 범위(ShadowFrame::views
+    // 안)다.
+    uint32 firstView = 0;
+    uint32 viewCount = 0;
+    uint32 firstShadow = 0;
+    uint32 shadowCount = 0;
+    ShadowAtlasStats atlas;
+};
+
+// 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 묶음의
+// view들이 공유).
 struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
-        : views(allocator), batches(allocator), ranges(allocator), staticCasters(allocator),
-          terrainDraws(allocator) {
+        : views(allocator), groups(allocator), batches(allocator), ranges(allocator),
+          staticCasters(allocator), terrainDraws(allocator) {
     }
 
-    // 우선순위 순(view별 CSM → local)이다. placed가 거짓이면 atlas에 못 들어가 그림자 없이 그린다.
+    // group 묶음의 그림자 view들이다. 묶음이 없으면(아직 만들지 않은 프레임) 비었다.
+    Span<const ShadowViewSetup> GroupViews(uint32 group) const noexcept {
+        return group < groups.Size()
+                   ? views.View().Slice(groups[group].firstShadow, groups[group].shadowCount)
+                   : Span<const ShadowViewSetup>();
+    }
+
+    // 묶음마다 우선순위 순(view별 CSM → 물체별 → local → VoxelSun)이다. placed가 거짓이면 atlas에
+    // 못 들어가 그림자 없이 그린다.
     Array<ShadowViewSetup> views;
+    Array<ShadowViewGroup> groups;
     // 그림자 view마다의 묶음(offset은 Renderer::InstanceIndices() 안)과 범위(views와 같은 번호)다.
     Array<InstanceBatch> batches;
     Array<ShadowViewBatches> ranges;
@@ -286,10 +308,12 @@ struct ShadowFrame {
     Array<ShadowStaticCaster> staticCasters;
     // 그림자 view들의 지형 caster(범위는 ShadowViewBatches::terrain*)다.
     Array<TerrainDrawItem> terrainDraws;
+    // 묶음 0의 atlas다.
     ShadowAtlasStats atlas;
-    // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
+    // 그림자를 켠 directional 가운데 고르지 않은 수, 묶음 0에서 local·물체 상한으로 뺀 수다.
     uint32 droppedDirectional = 0;
     uint32 droppedLocal = 0;
+    uint32 droppedObjects = 0;
 };
 
 // 장면 하나의 물체별 반투명 그림자 프레임이다(52.12절 TLV6c1 — 마지막 ApplyFrame).
@@ -460,6 +484,8 @@ struct RenderViewResult {
     // 장면 capture sky light의 face view인가다(30.3절 RS7b5c2 — reflectionCapture도 참이고
     // captureJob은 쓰지 않는다. 장면 색을 sky capture cube로 옮긴다).
     bool skyLightCapture = false;
+    // 이 view가 읽는 그림자 묶음(ShadowFrame::groups — 53.3절)이다.
+    uint32 shadowGroup = 0;
     // 가시 광원(장면 광원 테이블 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
@@ -951,6 +977,11 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // view 결과 [firstView, firstView + viewCount)이 같이 쓰는 그림자 묶음 하나의 그림자 view를
+    // 만들고 atlas에 놓는다(53.3절). directionalRow는 그림자 directional의 행(없으면 null)이다.
+    // 오류: 할당 실패.
+    Result<void> AddShadowGroup(const RenderScene& scene, usize firstView, usize viewCount,
+                                const uint32* directionalRow) noexcept;
     // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
     Result<void> BuildTranslucentShadows(const RenderScene& scene,
@@ -1160,6 +1191,9 @@ private:
     uint32 lastShadowDropped_ = 0;
     uint32 lastShadowDroppedDirectional_ = 0;
     uint32 lastShadowDroppedLocal_ = 0;
+    uint32 lastShadowDroppedObjects_ = 0;
+    // capture 묶음 atlas 넘침을 알렸는가(렌더러마다 Warning 한 번 — 53.3절)다.
+    bool captureShadowOverflowLogged_ = false;
     // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
     uint32 lastShadowSkipped_ = 0;
     // 직전 프레임의 광원 데이터 상한으로 뺀 그림자 수다(바뀔 때 Warning 한 번).

@@ -323,6 +323,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         instanceIndices_.Clear();
         instanceCandidates_.Clear();
         shadows_.views.Clear();
+        shadows_.groups.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
         shadows_.terrainDraws.Clear();
@@ -345,6 +346,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         instanceIndices_.Clear();
         instanceCandidates_.Clear();
         shadows_.views.Clear();
+        shadows_.groups.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
         shadows_.terrainDraws.Clear();
@@ -357,6 +359,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         instanceIndices_.Clear();
         instanceCandidates_.Clear();
         shadows_.views.Clear();
+        shadows_.groups.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
         shadows_.terrainDraws.Clear();
@@ -370,6 +373,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         instanceIndices_.Clear();
         instanceCandidates_.Clear();
         shadows_.views.Clear();
+        shadows_.groups.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
         shadows_.terrainDraws.Clear();

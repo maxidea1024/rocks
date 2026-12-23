@@ -1322,13 +1322,13 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), editorViewConstants(allocator),
               customDepthViewConstants(allocator), shadowConstants(allocator),
-              translucentShadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              cloudSkyAoSamplingConstants(allocator),
+              shadowViewConstants(allocator), translucentShadowConstants(allocator),
+              shadowCache(allocator), voxelMaterialConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              fogConstants(allocator), skyAtmosphereConstants(allocator),
+              forwardSsrConstants(allocator), volumetricCloudConstants(allocator),
+              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
+              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1367,6 +1367,8 @@ private:
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // 그림자 view 순번마다 머티리얼 문맥 View 상수 블록이다(53.3절).
+        Array<UniquePtr<ConstantBlock>> shadowViewConstants;
         // 반투명 그림자 순번마다 TranslucentShadowDepth 상수 블록이다(52.12절 TLV6c2).
         Array<UniquePtr<ConstantBlock>> translucentShadowConstants;
         // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
@@ -2528,6 +2530,7 @@ private:
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> ShadowViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;

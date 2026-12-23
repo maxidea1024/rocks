@@ -49,7 +49,8 @@ ROCKS_LAYERED_UINT LayeredFlagPrecomputedShadow = 0x8;
 ROCKS_LAYERED_UINT LayeredFlagZeroPrecomputedShadow = 0x10;
 ROCKS_LAYERED_UINT LayeredFlagFirstPerson = 0x10;
 ROCKS_LAYERED_UINT LayeredFlagContactShadow = 0x20;
-ROCKS_LAYERED_UINT LayeredFlagDynamicIndirectShadow = 0x40;
+// 자기 전용 물체별 그림자를 받는 화소다(Docs/Design/Renderer 53.3절 — UE capsule 그림자 자리).
+ROCKS_LAYERED_UINT LayeredFlagSelfShadowOnly = 0x40;
 ROCKS_LAYERED_UINT LayeredFlagSubsurface = 0x80;
 ROCKS_LAYERED_UINT LayeredFlagMask = 0xF8;
 

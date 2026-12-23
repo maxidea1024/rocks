@@ -41,6 +41,7 @@ LayeredClosureInput MakeLayeredClosureInput(DeferredPixel decoded, LayeredPixel 
 #endif
     closure.lit.normal = normal;
     closure.lit.shading = MakeShadingParameters(surface);
+    closure.lit.shading.objectShadowReceiver = decoded.lit.shading.objectShadowReceiver;
     closure.lit.shading.diffuseColor = slab.diffuseAlbedo;
     closure.lit.shading.f0 = slab.f0;
     ApplyViewModeShadingOverride(closure.lit.shading);

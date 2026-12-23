@@ -20,7 +20,13 @@ bool Assign(config::ConfigContext& context, StringView name, StringView value) n
 }
 
 bool SameShadows(const render::ShadowSettings& left, const render::ShadowSettings& right) noexcept {
-    return left.csmMaxCascades == right.csmMaxCascades &&
+    return left.quality == right.quality && left.perObject == right.perObject &&
+           left.objectDepthBias == right.objectDepthBias &&
+           left.objectSlopeScaleDepthBias == right.objectSlopeScaleDepthBias &&
+           left.objectTransitionScale == right.objectTransitionScale &&
+           left.objectCastDistanceScale == right.objectCastDistanceScale &&
+           left.objectCastDistanceMin == right.objectCastDistanceMin &&
+           left.maxObjects == right.maxObjects && left.csmMaxCascades == right.csmMaxCascades &&
            left.csmResolution == right.csmResolution && left.maxResolution == right.maxResolution &&
            left.minResolution == right.minResolution &&
            left.fadeResolution == right.fadeResolution && left.fadeExponent == right.fadeExponent &&
@@ -113,6 +119,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.csm.max_resolution", "256"));
     REQUIRE(Assign(context, "render.shadow.spot.depth_bias", "7"));
     REQUIRE(Assign(context, "render.shadow.max_local_lights", "3"));
+    REQUIRE(Assign(context, "render.shadow.quality", "2"));
+    REQUIRE(Assign(context, "render.shadow.per_object", "0"));
+    REQUIRE(Assign(context, "render.shadow.object.depth_bias", "5"));
+    REQUIRE(Assign(context, "render.shadow.object.max_count", "9"));
     REQUIRE(Assign(context, "render.ssr.quality", "1"));
     REQUIRE(Assign(context, "render.ssr.temporal", "1"));
     REQUIRE(Assign(context, "render.ssr.forward_intensity", "0"));
@@ -132,6 +142,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(!system.occlusion && !system.contactShadows);
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
+    CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
+    CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
     CHECK(system.screenSpaceReflectionQuality == 1 && system.screenSpaceReflectionTemporal);
     CHECK(system.forwardScreenSpaceReflectionIntensity == 0.0f);
     CHECK(system.reflectionCapturesPerFrame == 0);
