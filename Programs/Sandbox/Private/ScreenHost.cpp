@@ -814,6 +814,8 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.frameIndex = static_cast<uint32>(host.submitted_);
     // 렌더 경로는 설정 render.path다(Docs/Design/Renderer 28.6절).
     out.renderPath = render::RenderPathSetting();
+    out.editorView = host.editorView_;
+    out.viewMode = host.viewMode_;
     // 카메라 경로의 cut 프레임이다(--camera-path cut·cut-reference — 29.9절 RS6d3). 장면 view에
     // 들어간 cut만 알린다(ScreenPathCutLog — 월드 화면 시험이 요구한다).
     out.cut = host.sceneCut_;

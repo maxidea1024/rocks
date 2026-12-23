@@ -32,6 +32,7 @@ constexpr uint64 LayersBrokenId = 0x7b12;
 constexpr float LayersGrassMinimum = 0.25f;
 constexpr float LayersStoneFriction = 0.75f;
 constexpr float LayersOutsideMinimum = 1.5f;
+constexpr LinearColor LayersUsageColor(0.25f, 0.5f, 0.125f, 1.0f);
 // 이웃한 정점의 rock weight가 이만큼 벌어진다(256과 서로소).
 constexpr usize LayersRockStep = 37;
 constexpr StringView LayersGrassName = "Grass";
@@ -88,6 +89,7 @@ struct LayersScene {
                 value.blendMethod = TerrainLayerBlendMethod::PremultipliedAlphaBlending;
                 value.blendGroup = group.Value();
                 value.minimumCollisionRelevanceWeight = minimum;
+                value.layerUsageDebugColor = LayersUsageColor;
                 return physical.IsNull() || Source()
                                                 .SetReference(Source().OwnerAccess(), layer,
                                                               value.physicalMaterial, physical)
@@ -259,6 +261,10 @@ TEST(TerrainPackageLayers_ReadsLayerAssets) {
     REQUIRE(layers.FindBodyMaterial(FixedId(LayersStoneId), stone));
     CHECK(stone.source == FixedId(LayersStoneId));
     CHECK(static_cast<float>(stone.friction) == LayersStoneFriction);
+
+    auto color = layers.Find(OpsRock);
+    REQUIRE(color);
+    CHECK(color.Value() == LayersUsageColor);
 }
 
 // 집합과 World가 pool을 나눠 쓰면 토큰을 그대로 준다.
@@ -300,6 +306,9 @@ TEST(TerrainPackageLayers_ReportsFailures) {
     auto brokenLayer = layers.FindLayer(FixedId(LayersBrokenId), collision);
     CHECK(!brokenLayer && brokenLayer.Error() == ErrorCode::InvalidArgument);
     CHECK(collision.physicalMaterial == OpsSand);
+
+    CHECK(layers.Find(FixedId(LayersMissingId)).Error() == ErrorCode::NotFound);
+    CHECK(layers.Find(stone).Error() == ErrorCode::InvalidArgument);
 
     BodyMaterial body;
     body.source = OpsSand;

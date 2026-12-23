@@ -14,6 +14,7 @@
 #include <Input/InputState.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/ViewDesc.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
@@ -335,6 +336,17 @@ public:
     // 목록 이전·다음, `[`·`]`·패드 어깨 버튼 층, `-`·`=` mip, F1 상태 패널 켜고 끄기).
     void HandleInspectorInput(const input::InputState& input) noexcept;
 
+    // 다음 프레임부터 장면을 그리는 view의 종류다. editorView면 편집 view라 편집 표시(고른 물체,
+    // 지형의 편집 표시)가 보인다(Docs/Design/Renderer 39.5b절). mode는 편집 보기 모드다(42절).
+    // 처음은 게임 view와 Lit이다.
+    //
+    // 사용 예(표시의 색을 그대로 본다):
+    //   frame.screen.SetSceneView(true, render::RenderViewMode::Unlit);
+    void SetSceneView(bool editorView, render::RenderViewMode mode) noexcept {
+        editorView_ = editorView;
+        viewMode_ = mode;
+    }
+
     // 마지막으로 넘긴 장면 프레임의 플레이어 카메라다(넘기기 전에는 기본값).
     const CameraView& SceneCamera() const noexcept {
         return sceneCamera_;
@@ -414,6 +426,9 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
+    // 장면 view의 종류다(SetSceneView).
+    bool editorView_ = false;
+    render::RenderViewMode viewMode_ = render::RenderViewMode::Lit;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.

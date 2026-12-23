@@ -77,6 +77,13 @@
 //                                  14.7.5절 — 받는 인자는 terrain-holes와 같다). --capture를 주면
 //                                  세 화면과 그 layer weight 그림을 그 이름 뒤에 말을 붙여 남기고
 //                                  판정한 뒤 스스로 끝낸다.
+//                                  --showcase terrain-display는 지형 편집 표시 장면이다(Docs/
+//                                  Design/Terrain 7.8.6절 — 받는 인자는 terrain-holes와 같다).
+//                                  --capture를 주면 보기 모드, 선택, mask, 붓의 화면을 그 이름 뒤에
+//                                  말을 붙여 남기고 색을 판정한 뒤 스스로 끝낸다. 주지 않으면 콘솔
+//                                  변수 terrain.debug_view_mode의 보기 모드로 창을 열어 둔다.
+//                                  사용자가 주지 않았으면 --set=render.screen_percentage=100을
+//                                  넣는다(픽셀의 색을 계산과 견준다).
 //                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
 //                                  1280x720, 변마다 16–16384, --window가 있어야 한다)
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
@@ -174,7 +181,7 @@ int Usage() noexcept {
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name> "
             "[--showcase-focus-recolor]] | --showcase terrain-holes | "
-            "--showcase terrain-mountain] [--window-size <W>x<H>] "
+            "--showcase terrain-mountain | --showcase terrain-display] [--window-size <W>x<H>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -191,6 +198,9 @@ constexpr rocks::uint64 MaxWindowExtent = 16384;
 // 지형 구멍 장면이 켜는 해 그림자 캐시 설정 인자와 그 앞부분이다.
 constexpr StringView CsmCachingSetting = "--set=render.shadow.csm_caching=";
 constexpr StringView CsmCachingOnSetting = "--set=render.shadow.csm_caching=1";
+// 지형 편집 표시 장면이 정하는 화면 비율 인자와 그 앞부분이다.
+constexpr StringView ScreenPercentageSetting = "--set=render.screen_percentage=";
+constexpr StringView ScreenPercentageFullSetting = "--set=render.screen_percentage=100";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
 
@@ -458,11 +468,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             const StringView showcase = arguments[++index];
             if (Is(showcase, "materials")) {
                 options.showcase = sandbox::SandboxShowcase::Materials;
-            } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain")) {
+            } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
+                       Is(showcase, "terrain-display")) {
 #if SANDBOX_EDITOR_SOURCE
-                options.showcase = Is(showcase, "terrain-holes")
-                                       ? sandbox::SandboxShowcase::TerrainHoles
-                                       : sandbox::SandboxShowcase::TerrainMountain;
+                options.showcase =
+                    Is(showcase, "terrain-holes")      ? sandbox::SandboxShowcase::TerrainHoles
+                    : Is(showcase, "terrain-mountain") ? sandbox::SandboxShowcase::TerrainMountain
+                                                       : sandbox::SandboxShowcase::TerrainDisplay;
 #else
                 fprintf(stderr,
                         "error: --showcase %.*s needs the SandboxSource target outside Release "
@@ -585,22 +597,27 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 구멍 장면은 해 그림자 캐시까지 본다. 사용자가 정했으면 그 값을 쓴다.
-    if (options.showcase == sandbox::SandboxShowcase::TerrainHoles) {
-        bool cachingGiven = false;
+    // 구멍 장면은 해 그림자 캐시까지 보고, 편집 표시 장면은 픽셀의 색을 계산과 견준다. 사용자가
+    // 정했으면 그 값을 쓴다.
+    if (options.showcase == sandbox::SandboxShowcase::TerrainHoles ||
+        options.showcase == sandbox::SandboxShowcase::TerrainDisplay) {
+        const bool holes = options.showcase == sandbox::SandboxShowcase::TerrainHoles;
+        const StringView setting = holes ? CsmCachingSetting : ScreenPercentageSetting;
+        bool given = false;
         for (rocks::usize index = 0; index < settingCount; ++index) {
-            cachingGiven |= settingArguments[index].StartsWith(
-                CsmCachingSetting, rocks::StringComparison::CaseSensitive);
+            given |=
+                settingArguments[index].StartsWith(setting, rocks::StringComparison::CaseSensitive);
         }
 
-        if (!cachingGiven) {
+        if (!given) {
             if (settingCount == MaxSettingArguments) {
-                fprintf(stderr, "error: --showcase terrain-holes could not turn on the shadow "
-                                "cache setting\n");
+                fprintf(stderr, "error: there is no room for the setting that the terrain "
+                                "showcase needs\n");
                 return 1;
             }
 
-            settingArguments[settingCount++] = CsmCachingOnSetting;
+            settingArguments[settingCount++] =
+                holes ? CsmCachingOnSetting : ScreenPercentageFullSetting;
         }
     }
 

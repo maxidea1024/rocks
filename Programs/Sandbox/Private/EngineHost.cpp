@@ -1660,6 +1660,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hud.Reset();
     }
 
+#if SANDBOX_EDITOR_SOURCE
+    if (sourceShowcase) {
+        sourceShowcase->LeaveWorld();
+    }
+
+#endif
     if (!engine.Shutdown()) {
         exitCode = 1;
     }

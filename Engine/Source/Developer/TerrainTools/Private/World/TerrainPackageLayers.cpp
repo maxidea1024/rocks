@@ -53,6 +53,13 @@ Result<void> TerrainPackageLayers::FindBodyMaterial(const AssetId& physicalMater
                  : Result<void>::Failure(asset.Error());
 }
 
+Result<LinearColor> TerrainPackageLayers::Find(const AssetId& layerInfo) noexcept {
+    auto asset = OpenRepresentative(layerInfo);
+    return asset ? TerrainLayerReading::ReadUsageColor(packages_.Registry(), packages_.Access(),
+                                                       asset.Value())
+                 : Result<LinearColor>::Failure(asset.Error());
+}
+
 Result<ObjectHandle> TerrainPackageLayers::OpenRepresentative(const AssetId& asset) noexcept {
     // 열린 패키지면 Open은 그 handle만 준다.
     auto package = packages_.Open(asset);
