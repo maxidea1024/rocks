@@ -328,6 +328,9 @@
     "ToolElements.MenuBar.OpenMenuToolTip": {
       "source": "Opens this menu"
     },
+    "ToolElements.MessageDialog.Title": {
+      "source": "Message"
+    },
     "ToolElements.OutputLog.Categories": {
       "source": "Categories"
     },

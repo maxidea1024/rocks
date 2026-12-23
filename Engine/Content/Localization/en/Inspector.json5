@@ -278,6 +278,9 @@
     "Inspector.Text.LocalizeToolTip": {
       "source": "Whether to give this text an id so it can be translated.\nIf off, the text is not localized and shows its source in every language."
     },
+    "Inspector.Text.NoCodeSelected": {
+      "source": "None"
+    },
     "Inspector.Text.NoCodeTexts": {
       "source": "No code texts available"
     },

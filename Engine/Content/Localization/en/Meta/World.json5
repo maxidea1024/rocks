@@ -989,7 +989,7 @@
       "context": "rocks::WorldStreamingSettings DisplayName"
     },
     "25cbe6e8-6a31-fa45-1d0c-5948ec4fe823": {
-      "source": "Enabled",
+      "source": "Actor Enabled",
       "context": "rocks::Actor::enabled_ DisplayName"
     },
     "26250dab-9dc7-6e06-943e-9c5f7d3c474d": {
