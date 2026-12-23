@@ -18,8 +18,9 @@ struct MaterialCookGatherContext {
     // 참조 패키지 열기다(필수 — 에디터는 열린 패키지 집합 위 opener를 준다, 12.8절).
     CookDependencyOpener* opener = nullptr;
     // 에셋 참조 선언을 읽을 노드 스냅숏이다(필수 — 지형 14.6.1절). 쿠킹은 번역에 쓰는 catalog의 것,
-    // 그 밖은 그 일을 시작할 때의 MaterialNodeLibrary::Current 하나를 준다.
-    const material::MaterialNodeSnapshot* nodes = nullptr;
+    // 그 밖은 그 일을 시작할 때의 MaterialNodeLibrary::Current 하나를 준다. 기본값이
+    // 없어 필드 이름을 적는 초기화에서 빠뜨리면 컴파일이 실패한다.
+    const material::MaterialNodeSnapshot* nodes;
 };
 
 } // namespace rocks
