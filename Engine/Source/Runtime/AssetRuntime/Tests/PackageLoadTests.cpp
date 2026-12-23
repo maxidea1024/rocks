@@ -426,9 +426,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 없는 임포트 원본 대신 옛 기록의 파일을 썼다는
-    // 경고다(Docs/Design/MeshEditor 10.12절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::RecordedSourceUsed);
+    // 마지막 값은 SoundGraph 참조 배열이 낡은 오류다(Docs/Design/AudioSystem 3.60a.3절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::SoundGraphReferencesOutOfSync);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -457,5 +456,6 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::KeptLodDropped));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::MissingSourceIgnored));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RecordedSourceUsed));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::SoundGraphReferencesOutOfSync));
 }
 } // namespace package_load_tests_file

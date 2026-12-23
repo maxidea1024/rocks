@@ -398,7 +398,12 @@ enum class AssetDiagnosticCode : uint16 {
     MissingSourceIgnored,
     // 임포트 문서가 가리키는 파일이 없어, 이름이 다른 옛 기록의 파일을 썼다(Docs/Design/MeshEditor
     // 10.12절 5 — detail = 문서가 가리킨 순서의 번호, 두 경로는 로그).
-    RecordedSourceUsed
+    RecordedSourceUsed,
+    // SoundGraph 쿠킹(Docs/Design/AudioSystem 3.60a.3절 — 오류): 에셋의 참조 배열에 문서나 그것이
+    // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
+    // 코드). Patch를 고친 뒤 그래프를 다시
+    // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
+    SoundGraphReferencesOutOfSync
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorViewport"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAudio", "EditorViewport"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -216,6 +216,9 @@ public abstract class TestsModule : ModuleRules
         // The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md section 16.39 PA1f3c3) includes the prefab and product hook headers.
         // The Tryout Sparks test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1) starts the script game service and checks the world service.
         ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld"],
+        // The sound preview tests save sound packages in an editor asset session (EditorBackend/Tests/EditorAssetSessionTestSupport.h —
+        // Docs/Design/AudioSystem section 3.60.5).
+        ["EditorAudio"] = ["AssetTestFixtures"],
         // The graph screen session model tests open a graph test asset in an editor package set like the EditorBackend graph editing tests
         // (Docs/Design/NodeGraph section 11.4 NG5a).
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
@@ -371,9 +374,10 @@ public abstract class TestsModule : ModuleRules
         // section 14.9.2 IG4a2c, decision IGD52) compiles generated material sources with the shader compile test support
         // (ShaderManagerTestSupport.h) and draws them on a D3D12 WARP device through the Graphics device API.
         // Its cloud pass binds the renderer view constants and the shared shader parameter layouts (RenderData, RendererShaders).
-        // The bake worker tests (section 14.10.12, IG5e) share the bake folder helper with the IgnisRunner tests.
+        // The bake worker tests (section 14.10.12, IG5e) share the bake folder helper with the IgnisRunner tests. The publish tests (section 14.16.10,
+        // IG7d2) save level assets and register the level asset hooks.
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
-            "IgnisRunner", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
+            "IgnisRunner", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
@@ -399,8 +403,8 @@ public abstract class TestsModule : ModuleRules
         // The ShaderToolLoader tests drive the loaded tools through their C headers.
         ["ShaderToolLoader"] = ["SpirvCross", "SpirvTools"],
         // The SoundGraph compiler tests write node property and pin value records with the reflection codec (Docs/Design/AudioSystem
-        // section 3.57.17 AU10f3).
-        ["SoundGraphTools"] = ["ObjectSerialization"],
+        // section 3.57.17 AU10f3). The schema tests create every node type through the node menu (section 3.60a.6).
+        ["SoundGraphTools"] = ["ObjectSerialization", "NodeGraphTools"],
         // The SoundGraph clip stream tests encode PCM16 platform data for resident compressed clips (Docs/Design/AudioSystem section 3.57.34
         // AU10f5e2).
         ["SoundGraph"] = ["AudioTools"],

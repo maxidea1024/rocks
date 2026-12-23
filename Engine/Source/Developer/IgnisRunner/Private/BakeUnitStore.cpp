@@ -7,6 +7,7 @@
 #include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
+#include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 
@@ -70,14 +71,11 @@ ErrorCode ReadContent(const BakeUnitFileHeader& expected, uint32 lightCount,
 } // namespace BakeUnitStore_cpp
 
 ErrorCode BakeUnitStore::Open(Allocator& scratch) noexcept {
-    auto units = TryFormat(scratch, "{}/{}", directory_, BakeUnitFolderName);
-    if (!units) {
-        return units.Error();
-    }
-
-    const StringView path = units.Value().View();
-    if (auto made = platform::MakeDirectoryTree(files_, path.Data(), path.ByteCount()); !made) {
-        return FileErrorCode(made);
+    const StringView folders[] = {BakeUnitFolderName, BakeAllocationFolderName};
+    for (const StringView folder : folders) {
+        if (const ErrorCode error = MakeFolder(folder, scratch); error != ErrorCode::None) {
+            return error;
+        }
     }
 
     // 남겨 두면 실패한 굽기를 옛 결과로 성공이라 볼 수 있다.
@@ -92,6 +90,18 @@ ErrorCode BakeUnitStore::Open(Allocator& scratch) noexcept {
     }
 
     return RemoveTemporaryOutputs(scratch);
+}
+
+ErrorCode BakeUnitStore::MakeFolder(StringView folder, Allocator& scratch) noexcept {
+    auto name = TryFormat(scratch, "{}/{}", directory_, folder);
+    if (!name) {
+        return name.Error();
+    }
+
+    const StringView path = name.Value().View();
+    const platform::FileStatus made =
+        platform::MakeDirectoryTree(files_, path.Data(), path.ByteCount());
+    return made ? ErrorCode::None : FileErrorCode(made);
 }
 
 ErrorCode BakeUnitStore::RemoveTemporaryOutputs(Allocator& scratch) noexcept {
@@ -126,9 +136,21 @@ ErrorCode BakeUnitStore::Remove(StringView path) noexcept {
                                                                    : FileErrorCode(removed);
 }
 
-ErrorCode BakeUnitStore::RemoveStale(uint32 unitCount, Allocator& scratch) noexcept {
+ErrorCode BakeUnitStore::RemoveStale(uint32 unitCount, uint32 allocationCount,
+                                     Allocator& scratch) noexcept {
+    const ErrorCode error =
+        RemoveStaleIn(BakeUnitFolderName, &MatchBakeUnitFileName, unitCount, scratch);
+    return error == ErrorCode::None
+               ? RemoveStaleIn(BakeAllocationFolderName, &MatchBakeAllocationFileName,
+                               allocationCount, scratch)
+               : error;
+}
+
+ErrorCode BakeUnitStore::RemoveStaleIn(StringView folder,
+                                       BakeNumberedFileMatch (*match)(StringView) noexcept,
+                                       uint32 count, Allocator& scratch) noexcept {
     using namespace BakeUnitStore_cpp;
-    auto directory = TryFormat(scratch, "{}/{}", directory_, BakeUnitFolderName);
+    auto directory = TryFormat(scratch, "{}/{}", directory_, folder);
     if (!directory) {
         return directory.Error();
     }
@@ -141,8 +163,8 @@ ErrorCode BakeUnitStore::RemoveStale(uint32 unitCount, Allocator& scratch) noexc
     }
 
     for (const String& path : paths) {
-        const BakeUnitFileMatch match = MatchBakeUnitFileName(FileNameOf(path.View()));
-        if (!match.isUnitFile || (!match.isTemporary && match.unit < unitCount)) {
+        const BakeNumberedFileMatch found = match(FileNameOf(path.View()));
+        if (!found.isMatch || (!found.isTemporary && found.number < count)) {
             continue;
         }
 
@@ -222,6 +244,83 @@ ErrorCode BakeUnitStore::Load(const BakeUnitFileHeader& expected, uint32 lightCo
     out.isUsable = error == ErrorCode::None;
     out.mismatch = out.isUsable ? BakeUnitFileField::None : FieldOf(error);
     return ErrorCode::None;
+}
+
+ErrorCode BakeUnitStore::ReadUnit(uint32 unit, uint64 maxBytes, Array<uint8>& bytes,
+                                  Allocator& scratch) noexcept {
+    auto name = BakeUnitFileName(unit, scratch);
+    if (!name) {
+        return name.Error();
+    }
+
+    auto path = TryFormat(scratch, "{}/{}/{}", directory_, BakeUnitFolderName, name.Value().View());
+    if (!path) {
+        return path.Error();
+    }
+
+    bool existed = false;
+    auto read = ReadWholeFile(files_, path.Value().View(), maxBytes, bytes, existed);
+    if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    return read && existed ? ErrorCode::None : ErrorCode::CorruptData;
+}
+
+ErrorCode BakeUnitStore::LoadAllocation(const BakedAllocationKey& key, uint32 lightCount,
+                                        FinishedAllocation& out, bool& isReusable,
+                                        Allocator& scratch) noexcept {
+    isReusable = false;
+    auto name = BakeAllocationFileName(key.allocation, scratch);
+    if (!name) {
+        return name.Error();
+    }
+
+    auto path =
+        TryFormat(scratch, "{}/{}/{}", directory_, BakeAllocationFolderName, name.Value().View());
+    if (!path) {
+        return path.Error();
+    }
+
+    Array<uint8> bytes(scratch);
+    bool existed = false;
+    auto read = ReadWholeFile(files_, path.Value().View(),
+                              MaxBakedAllocationFileBytes(key.width, key.height, lightCount), bytes,
+                              existed);
+    if (!read) {
+        return read.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory : ErrorCode::None;
+    }
+
+    // 조건이 다르면 본문을 풀지 않는다. 읽을 수 없는 파일은 없는 것과 같고 다시 만든다.
+    auto stored = ReadBakedAllocationKey(bytes.View());
+    if (!existed || !stored || stored.Value() != key) {
+        return ErrorCode::None;
+    }
+
+    auto file = ReadBakedAllocationFile(bytes.View(), lightCount, scratch);
+    if (!file) {
+        return file.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory : ErrorCode::None;
+    }
+
+    out.hash = file.Value().hash;
+    out.coveredTexels = file.Value().baked.coveredTexels;
+    out.invalidTexels = file.Value().baked.invalidTexels;
+    out.layers = file.Value().baked.layers;
+    isReusable = true;
+    return ErrorCode::None;
+}
+
+ErrorCode BakeUnitStore::WriteAllocation(uint32 allocation, Span<const uint8> bytes,
+                                         Allocator& scratch) noexcept {
+    auto name = BakeAllocationFileName(allocation, scratch);
+    if (!name) {
+        return name.Error();
+    }
+
+    auto directory = TryFormat(scratch, "{}/{}", directory_, BakeAllocationFolderName);
+    return directory ? BakeUnitStore_cpp::WriteFile(files_, directory.Value().View(),
+                                                    name.Value().View(), bytes, scratch)
+                     : directory.Error();
 }
 
 ErrorCode BakeUnitStore::WriteUnit(uint32 unit, Span<const uint8> bytes,

@@ -87,7 +87,7 @@ UniquePtr<SoundGraphInstance> MakeInstance(SharedPtr<const SoundGraphProgram> pr
 } // namespace
 
 // 빌더 오류: 모르는 노드 NotFound, 타입이 다른 연결·이중 연결·예약 이름 InvalidArgument, 순환과
-// 출력 채널 누락은 Build가 위치와 함께 거부한다.
+// 출력 형식 누락은 Build가 거부한다.
 TEST(SoundGraph_BuilderErrors) {
     SystemAllocator allocator;
     {
@@ -134,11 +134,42 @@ TEST(SoundGraph_BuilderErrors) {
     {
         SoundGraphBuilder builder(allocator);
         (void)builder.AddNode("Sound.Gain", {}).Value();
-        REQUIRE(builder.SetOutputFormat(audio::ChannelLayout::Stereo));
         SoundGraphBuildError error;
         CHECK(!builder.Build(allocator, error));
         CHECK(error.code == SoundGraphBuildCode::MissingOutput);
     }
+}
+
+// 연결하지 않은 출력 채널은 무음이고 다른 채널과 끝은 그대로다.
+TEST(SoundGraph_UnconnectedOutputIsSilent) {
+    SystemAllocator allocator;
+    constexpr uint32 Frames = 100;
+    SoundGraphBuilder builder(allocator);
+    const uint32 player = builder.AddNode("Sound.ClipPlayer", Settings(1)).Value();
+    SoundValue clip = SoundValue::Of(SoundPinType::Clip);
+    clip.intValue = static_cast<int32>(builder.AddClip(RampClip(allocator, Frames)).Value());
+    REQUIRE(builder.ConnectInput(SoundGraphOnPlayInput, player, 0));
+    REQUIRE(builder.SetDefault(player, 2, clip));
+    REQUIRE(builder.SetOutputFormat(audio::ChannelLayout::Stereo));
+    REQUIRE(builder.ConnectOutput(0, player, 10));
+    REQUIRE(builder.ConnectFinished(player, 1));
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    REQUIRE(built);
+    CHECK(error.code == SoundGraphBuildCode::None);
+    CHECK(built.Value()->OutputSlot(0) != built.Value()->OutputSlot(1));
+    UniquePtr<SoundGraphInstance> instance = MakeInstance(built.Value(), allocator);
+    instance->RenderBlock();
+    bool heard = true;
+    bool silent = true;
+    for (uint32 frame = 0; frame < Block; ++frame) {
+        const float ramp = frame < Frames ? static_cast<float>(frame) * RampStep : 0.0f;
+        heard = heard && Near(instance->Output(0)[frame], ramp);
+        silent = silent && instance->Output(1)[frame] == 0.0f;
+    }
+
+    CHECK(heard && silent);
+    CHECK(instance->FinishedFrame() == Frames);
 }
 
 // 실행 순서는 깊이·노드 번호 순이고, 사슬의 Audio 칸은 다 쓴 뒤 재사용한다(10개 사슬이 칸 둘로).
@@ -436,8 +467,8 @@ TEST(SoundGraph_ConvertNode) {
     CHECK(toTime == 3.0);
 }
 
-// clip 없음(AU10f3에서 고친 f2 결함): 연결도 기본값도 없는 Clip 입력은 clip 표 0번이 아니라 clip
-// 없음이라 무음이다. SetDefault는 NoSoundClip을 받는다.
+// clip 없음(AU10f3에서 고친 f2 결함): 연결도 기본값도 없는 Clip 입력은 clip 테이블 0번이 아니라
+// clip 없음이라 무음이다. SetDefault는 NoSoundClip을 받는다.
 TEST(SoundGraph_UnsetClipIsSilent) {
     SystemAllocator allocator;
     SoundGraphBuilder builder(allocator);

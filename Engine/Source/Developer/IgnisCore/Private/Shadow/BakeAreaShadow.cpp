@@ -6,6 +6,7 @@
 
 #include "BakeOccluderBatch.h"
 #include "BakeShadowDistance.h"
+#include "BakeShadowWidth.h"
 
 namespace rocks::ignis {
 
@@ -191,12 +192,12 @@ bool BakeAreaShadow::IsRelevant() const noexcept {
     return isAnyVisible && visibleCount * BakeShadowUnoccludedDivisor >= coveredCount;
 }
 
-ErrorCode BakeAreaShadow::WriteTo(Array<float>& channel) const noexcept {
+ErrorCode BakeAreaShadow::WriteTo(Array<float>& channel, float gain) const noexcept {
     return context_->Splitter().ForEach(context_->Resolution(), [&](usize row) noexcept {
         for (uint32 x = 0; x < context_->Resolution(); ++x) {
             const usize texel = context_->TexelAt(x, static_cast<uint32>(row));
             if (fractions_[texel] >= 0.0f && channel[texel] == BakeShadowNotCovered) {
-                channel[texel] = math::Sqrt(fractions_[texel]);
+                channel[texel] = SteepenBakeShadow(math::Sqrt(fractions_[texel]), gain);
             }
         }
 
