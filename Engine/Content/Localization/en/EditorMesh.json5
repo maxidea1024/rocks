@@ -32,6 +32,66 @@
     "MeshEditor.Commands.ReimportMeshToolTip": {
       "source": "Reimport the base mesh."
     },
+    "MeshEditor.ContentImport.ChooseGeometry": {
+      "source": "Choose a file to import geometry"
+    },
+    "MeshEditor.ContentImport.ChooseSkin": {
+      "source": "Choose a file to import skinning weights"
+    },
+    "MeshEditor.ContentImport.ClothBone": {
+      "source": "the file has no bone ''{Bone}'', which the clothing ''{Owner}'' uses"
+    },
+    "MeshEditor.ContentImport.FailedTitle": {
+      "source": "Reimport Content"
+    },
+    "MeshEditor.ContentImport.GeometryFailed": {
+      "source": "Failed to import the geometry: {Reason}."
+    },
+    "MeshEditor.ContentImport.GeometrySucceeded": {
+      "source": "Geometry imported successfully!"
+    },
+    "MeshEditor.ContentImport.HierarchyMismatch": {
+      "source": "the bones of the file do not match the skeleton of the mesh"
+    },
+    "MeshEditor.ContentImport.InvalidBones": {
+      "source": "the bones of the file are not valid (''{Bone}'')"
+    },
+    "MeshEditor.ContentImport.InvalidHierarchy": {
+      "source": "the bones of the file are not valid"
+    },
+    "MeshEditor.ContentImport.LodBone": {
+      "source": "the file has no bone ''{Bone}'', which LOD{Lod} of the mesh uses"
+    },
+    "MeshEditor.ContentImport.NoBones": {
+      "source": "the file has no bones"
+    },
+    "MeshEditor.ContentImport.NoGeometryToKeep": {
+      "source": "LOD0 of the mesh has no geometry to keep"
+    },
+    "MeshEditor.ContentImport.NoSkinToKeep": {
+      "source": "LOD0 of the mesh has no skin weights to keep"
+    },
+    "MeshEditor.ContentImport.NoTriangles": {
+      "source": "the file has no triangles"
+    },
+    "MeshEditor.ContentImport.NoWeights": {
+      "source": "the file has no skin weights"
+    },
+    "MeshEditor.ContentImport.SkeletonMismatch": {
+      "source": "the bone ''{Bone}'' of the file does not match the skeleton of the mesh"
+    },
+    "MeshEditor.ContentImport.SkinFailed": {
+      "source": "Failed to import the skinning weights: {Reason}."
+    },
+    "MeshEditor.ContentImport.SkinSucceeded": {
+      "source": "Skinning weights imported successfully!"
+    },
+    "MeshEditor.ContentImport.SocketBone": {
+      "source": "the file has no bone ''{Bone}'', which the socket ''{Owner}'' uses"
+    },
+    "MeshEditor.ContentImport.VirtualBoneName": {
+      "source": "the skeleton already has a virtual bone named ''{Bone}''"
+    },
     "MeshEditor.Details.ApplyBeforeClose": {
       "source": "Would you like to apply level of detail changes to {Name}?\n\n(No will lose all changes!)"
     },
@@ -409,6 +469,36 @@
     },
     "SkeletalMeshEditor.Name": {
       "source": "SkeletalMeshEditor"
+    },
+    "SkeletalMeshEditor.Reimport.AllSource": {
+      "source": "Geometry and Skinning Weights"
+    },
+    "SkeletalMeshEditor.Reimport.Content": {
+      "source": "Reimport Content"
+    },
+    "SkeletalMeshEditor.Reimport.ContentToolTip": {
+      "source": "Reimport Geometry or Skinning Weights content, this will create multi import source file."
+    },
+    "SkeletalMeshEditor.Reimport.GeometryOnly": {
+      "source": "Geometry"
+    },
+    "SkeletalMeshEditor.Reimport.GeometryOnlyToolTip": {
+      "source": "Reimport Geometry Only"
+    },
+    "SkeletalMeshEditor.Reimport.GeometrySource": {
+      "source": "Geometry"
+    },
+    "SkeletalMeshEditor.Reimport.SkinOnly": {
+      "source": "Skinning And Weights"
+    },
+    "SkeletalMeshEditor.Reimport.SkinOnlyToolTip": {
+      "source": "Reimport Skinning And Weights Only"
+    },
+    "SkeletalMeshEditor.Reimport.SkinSource": {
+      "source": "Skinning Weights"
+    },
+    "SkeletalMeshEditor.Reimport.SourceToolTip": {
+      "source": "Reimport {Name} File: {Path}"
     },
     "SkeletalMeshEditor.Tab.AssetDetails": {
       "source": "Asset Details"

@@ -194,6 +194,9 @@
     "AssetWindow.Reimport.Title": {
       "source": "Reimport ''{Name}''"
     },
+    "AssetWindow.Reimport.UnknownType": {
+      "source": "Asset"
+    },
     "BasicShapes.Cone": {
       "source": "Cone"
     },
