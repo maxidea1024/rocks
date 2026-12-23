@@ -169,7 +169,7 @@ TEST(ConsoleInput_KeysTypeRunAndGiveFocusBack) {
              }),
          .onConsoleKey = Delegate<void()>::CreateLambda([&cycles]() noexcept { ++cycles; })}));
     CHECK(input.Value()->Initialize({}).Error() == ErrorCode::AlreadyExists);
-    CHECK(input.Value()->FocusInput().Error() == ErrorCode::NotReady);
+    CHECK(input.Value()->FocusInput(false).Error() == ErrorCode::NotReady);
     REQUIRE(column.Value()->TryAddSlot(button.Value(), ui::Auto));
     REQUIRE(column.Value()->TryAddSlot(input.Value(), ui::Auto));
     REQUIRE(host.Value()->TryAddChild(column.Value()));
@@ -193,7 +193,7 @@ TEST(ConsoleInput_KeysTypeRunAndGiveFocusBack) {
     REQUIRE(app.SetFocus(0, *button.Value()));
 
     // 명령이 초점을 옮긴 뒤 따라온 글자는 버리고 그다음 글자는 넣는다.
-    REQUIRE(input.Value()->FocusInput());
+    REQUIRE(input.Value()->FocusInput(true));
     CHECK(input.Value()->HasInputFocus());
     type("`");
     CHECK(box.GetText().IsEmpty());
@@ -219,7 +219,7 @@ TEST(ConsoleInput_KeysTypeRunAndGiveFocusBack) {
     CHECK(!input.Value()->HasInputFocus() && app.GetFocus(0) == button.Value());
 
     // Enter가 줄을 실행하고 비운다.
-    REQUIRE(input.Value()->FocusInput());
+    REQUIRE(input.Value()->FocusInput(true));
     REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Grave)));
     type("strata.console_test.amount 9");
     REQUIRE(key(input::Key::Enter));
@@ -228,7 +228,7 @@ TEST(ConsoleInput_KeysTypeRunAndGiveFocusBack) {
 
     // 전 초점 요소가 사라졌으면 초점을 비운다.
     REQUIRE(app.SetFocus(0, *button.Value()));
-    REQUIRE(input.Value()->FocusInput());
+    REQUIRE(input.Value()->FocusInput(false));
     REQUIRE(column.Value()->RemoveChild(*button.Value()));
     REQUIRE(frame());
     input.Value()->RestoreFocus();
