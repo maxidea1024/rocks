@@ -241,13 +241,6 @@ Result<void> BuildSandboxHud(ObjectRegistry& objects, ObjectHandle asset) noexce
     }
 
     SandboxHudBuilder builder{objects, access, *tree, *canvasBorrow.Value().Get().Value()};
-    // 화면 스택은 맨 앞 자식이다(같은 zOrder는 추가 순서로 그려진다 — 화면이 HUD 뒤에 깔린다).
-    if (auto screens = builder.AddWidget(GeneratedType<ScreenStackWidget>::Id(),
-                                         SandboxHudScreensName, SandboxHudFillSlot());
-        !screens) {
-        return Result<void>::Failure(screens.Error());
-    }
-
     if (auto health = builder.AddBar("HealthFrame", "HealthBar", 1, SandboxHudHealthValue,
                                      SandboxHudHealthColor);
         !health) {
@@ -273,6 +266,14 @@ Result<void> BuildSandboxHud(ObjectRegistry& objects, ObjectHandle asset) noexce
                                       SandboxHudCenterSlot(vertical));
         !line) {
         return Result<void>::Failure(line.Error());
+    }
+
+    // 화면 스택은 막대·조준선 다음이다(같은 zOrder는 추가 순서로 그려진다 — 연 화면이 HUD를
+    // 덮는다). 동작 표시줄은 활성 화면의 동작을 보이므로 화면 위에 남는다.
+    if (auto screens = builder.AddWidget(GeneratedType<ScreenStackWidget>::Id(),
+                                         SandboxHudScreensName, SandboxHudFillSlot());
+        !screens) {
+        return Result<void>::Failure(screens.Error());
     }
 
     return builder.AddActionBar();

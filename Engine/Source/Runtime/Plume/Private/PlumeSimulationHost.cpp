@@ -65,16 +65,26 @@ Result<void> PlumeSimulationHost::Tick(float deltaTime) noexcept {
         }
     }
 
-    time_ += deltaTime;
-    realTime_ += deltaTime;
     PlumeBatchTickArgs args;
     args.worldDeltaTime = deltaTime;
     args.deltaTime = deltaTime;
-    args.time = time_;
-    args.realTime = realTime_;
+    args.time = time_ + deltaTime;
+    args.realTime = realTime_ + deltaTime;
     args.qualityLevel = settings_.qualityLevel;
     args.vmOptions = settings_.vmOptions;
     args.scheduler = settings_.scheduler;
+    args.lwcTileRecache = settings_.lwcTileRecache;
+    args.lwcMaxTilesBeforeReset = settings_.lwcMaxTilesBeforeReset;
+    args.boundsDynamicSnap = settings_.boundsDynamicSnap;
+    args.boundsDynamicExpand = settings_.boundsDynamicExpand;
+    args.boundsFixedExpand = settings_.boundsFixedExpand;
+    // 호스트 설정 값이 조건을 어기면 어느 묶음도 돌기 전에 거절한다(시간도 그대로).
+    if (!PlumeBatchTickArgsValid(args)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    time_ = args.time;
+    realTime_ = args.realTime;
     // 알림 처리기가 AddSystem을 부르면 batches_가 다시 잡힐 수 있으므로 시작 때 수만큼 번호로
     // 돈다(새 묶음은 다음 Tick부터 돈다 — 8.17.6절).
     ticking_ = true;

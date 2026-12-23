@@ -109,7 +109,7 @@ Result<SharedPtr<Element>> ComboBoxWidgetBase::MakeOption(ObjectRegistry& object
     }
 
     auto tree = objects.Resolve<WidgetTree>(access, outer.Value());
-    if (!tree || !tree.Value().Get().Value()->GetTextShaper()) {
+    if (!tree || !tree.Value().Get().Value()->FindTextShaper(objects)) {
         return Result<SharedPtr<Element>>::Failure(tree ? ErrorCode::NotReady : tree.Error());
     }
 
@@ -122,7 +122,7 @@ Result<SharedPtr<Element>> ComboBoxWidgetBase::MakeOption(ObjectRegistry& object
 
     // 항목 이름은 값이지만 묶는다 — 콤보 상자·목록 안(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
     // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
-    auto label = MakePlainLabel(allocator, tree.Value().Get().Value()->GetTextShaper(),
+    auto label = MakePlainLabel(allocator, tree.Value().Get().Value()->FindTextShaper(objects),
                                 Text::FromValue(string.View()), DefaultWidgetFontSize);
     return label ? Result<SharedPtr<Element>>::Success(Move(label.Value()))
                  : Result<SharedPtr<Element>>::Failure(label.Error());

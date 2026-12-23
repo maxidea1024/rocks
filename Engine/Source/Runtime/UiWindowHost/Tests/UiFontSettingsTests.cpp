@@ -23,6 +23,7 @@ constexpr ContextId UiFontSettingContext{0x5549464f4e545354, 1};
 constexpr StringView EnableName = "ui.font.distance_field_enable";
 constexpr StringView ModeName = "ui.font.distance_field_mode";
 constexpr StringView LevelName = "ui.font.distance_field_level";
+constexpr StringView HangulName = "ui.text.hangul_wrapping";
 
 // 초기화한 설정 문맥 하나다. 소멸 순서: 문맥 → Registry → pool → 형식.
 struct UiFontSettingScene {
@@ -87,6 +88,22 @@ TEST(UiWindowHost_FontSettingsReadThePolicy) {
     const text::FontRasterPolicy level = scene.Assign(LevelName, "3");
     CHECK(level.level == text::HighFontDistanceFieldLevel && level.enabled);
     CHECK(!scene.Assign(EnableName, "false").enabled);
+}
+
+// ui.text.hangul_wrapping: 기본은 단어 단위, 0만 음절 단위이고 다른 값은 UE처럼 단어 단위다.
+TEST(UiWindowHost_FontSettingsReadTheHangulWrapping) {
+    UiFontSettingScene scene;
+    REQUIRE(ui::RegisterUiFontSettings(*scene.config));
+    REQUIRE(scene.config->Sync());
+    const auto read = [&scene]() noexcept {
+        const cvar::SnapshotBinding bound{scene.config->Acquire()};
+        return ui::ReadUiHangulWrapping();
+    };
+    CHECK(read() == text::HangulWrapping::Word);
+    (void)scene.Assign(HangulName, "0");
+    CHECK(read() == text::HangulWrapping::Syllable);
+    (void)scene.Assign(HangulName, "7");
+    CHECK(read() == text::HangulWrapping::Word);
 }
 
 } // namespace ui_font_settings_tests_file

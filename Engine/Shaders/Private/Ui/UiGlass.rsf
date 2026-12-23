@@ -1,7 +1,8 @@
 // UI liquid glass 합성 셰이더다(Docs/Design/UiToolkit 43장 — LQ1, 합쳐지는 모양 LQ3b, 거리장 모양 LQ4b). 흐림 사슬 결과(UiBlurResult —
 // 흐림 0이면 원본 배경)를 SDF 모양의 가장자리 턱에서 굴절해 읽고, 채도·밝기·색조·반사광을 더해
 // 원본 배경(UiBackdrop — 이 pass 대상의 복사본)과 lerp해 블렌드 없이 쓴다. CPU 기준은
-// UiRender/GlassShading.h이고 식이 같아야 한다.
+// UiRender/GlassShading.h이고 식이 같아야 한다. 계산은 대상 값으로 한다 — 감마 대상이면 배경·색조가
+// 부호화된 값이다(CSS backdrop-filter와 같은 공간, 53.8절 4항. 색조는 CPU가 부호화한다).
 //
 // 정점 속성: 위치(UI 픽셀), color = 명령 공간 위치(xy)·영역 크기(zw). 모양은 상수 버퍼
 // UiGlassShapes의 사각형들(명령 공간)을 smooth min으로 접은 것이다(43.7절).

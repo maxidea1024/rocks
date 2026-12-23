@@ -10,7 +10,8 @@ constexpr LinearColor WorldWidgetClear{0, 0, 0, 0};
 } // namespace
 
 WorldWidgetPresenter::WorldWidgetPresenter(Allocator& allocator, UiRenderer& renderer) noexcept
-    : renderer_(renderer), children_(allocator, renderer), batch_(allocator) {
+    : renderer_(renderer), children_(allocator, renderer, UiTargetBlendSpace::Linear),
+      batch_(allocator) {
 }
 
 WorldWidgetPresenter::~WorldWidgetPresenter() noexcept {
@@ -69,7 +70,8 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     }
 
     if (surface_.IsNull()) {
-        auto made = renderer_.CreateRenderTarget(width, height, UiTextureSampling::Premultiplied);
+        auto made = renderer_.CreateRenderTarget(width, height, UiTextureSampling::Premultiplied,
+                                                 UiTargetBlendSpace::Linear);
         if (!made) {
             return Result<bool>::Failure(made.Error());
         }
