@@ -138,3 +138,4 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.17 인스턴스 상태 기계(PU5c)](08-Simulation/08.17-Pu5cInstanceStateMachine.ko.md)
 - [8.18 생성 세부 — 보간 생성·영속 ID(PU5d)](08-Simulation/08.18-Pu5dSpawnDetails.ko.md)
 - [8.19 공간·경계 — 소유자 값·LWC tile·경계(PU5e)](08-Simulation/08.19-Pu5eSpaceAndBounds.ko.md)
+- [8.20 시간·결정성 — 묶음 시간·solo·전진·warmup·나이 갱신(PU5f)](08-Simulation/08.20-Pu5fTimeAndDeterminism.ko.md)
