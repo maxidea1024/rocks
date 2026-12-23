@@ -19,4 +19,8 @@ Result<bool> ShellPanelWindows::CloseInWindow(StringView id) noexcept {
     return docks_.CloseTab(id);
 }
 
+Result<bool> ShellPanelWindows::DrawAttention(StringView id) noexcept {
+    return docks_.DrawAttention(id);
+}
+
 } // namespace rocks::editor

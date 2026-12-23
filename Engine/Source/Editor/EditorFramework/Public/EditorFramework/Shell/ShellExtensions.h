@@ -13,6 +13,7 @@
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -259,6 +260,17 @@ public:
     // AlreadyExists, 할당 실패.
     Result<ShellExtensionToken> RegisterAssetEditor(TypeId type, AssetEditorDesc&& desc) noexcept;
 
+    // 여러 타입이 나눠 쓰는 편집기 하나를 등록한다(텍스처 종류 다섯이 Texture Editor 하나를 연다 —
+    // Docs/Design/TextureEditor.ko.md 7.3절). 이름·메뉴·툴바·배치 파일도 하나다. types는 복사한다.
+    // 토큰을 놓으면 types를 한 번에 알린다. 오류: types가 비었거나 같은 타입이 두 번
+    // InvalidArgument, 타입 하나라도 편집기가 이미 있음 AlreadyExists, 그 밖은 위와 같다.
+    //
+    // 사용 예:
+    //   const TypeId types[] = {ObjectTypeIdOf<Texture2D>(), ObjectTypeIdOf<TextureCube>()};
+    //   auto token = extensions.RegisterAssetEditor(types, {.name = "TextureEditor", …});
+    Result<ShellExtensionToken> RegisterAssetEditor(Span<const TypeId> types,
+                                                    AssetEditorDesc&& desc) noexcept;
+
     // type에 정확히 등록된 편집기의 이름이다(없으면 빈 값 — 이름은 등록을 놓을 때까지 산다).
     StringView AssetEditorName(TypeId type) const noexcept;
     // type 편집기의 표시 이름이다(없으면 null — 등록을 놓을 때까지 산다).
@@ -360,11 +372,11 @@ private:
 
     // 에셋 편집기 등록 하나다(이름은 복사해 쥔다).
     struct EditorEntry {
-        explicit EditorEntry(Allocator& allocator) noexcept : name(allocator) {
+        explicit EditorEntry(Allocator& allocator) noexcept : types(allocator), name(allocator) {
         }
 
         uint64 handle = 0;
-        TypeId type{};
+        Array<TypeId> types;
         String name;
         AssetEditorDesc desc;
     };

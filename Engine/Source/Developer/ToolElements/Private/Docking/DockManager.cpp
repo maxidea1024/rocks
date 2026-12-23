@@ -1,10 +1,12 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <Core/Diagnostics/Log.h>
+#include <ToolElements/Drawers/DrawerOverlay.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
+#include "DockSidebarButton.h"
 #include "DockTabHeader.h"
 
 namespace rocks::ui {
@@ -14,7 +16,8 @@ namespace {
 constexpr LogCategory LogDockManager{"ToolElements.DockManager"};
 
 // 탭 tabCount개 영역의 활성 자식 상한이다: 탭마다 머리와 내용 하나(숨긴 묶음은 머리 대신 "Show
-// Tabs" 단추 — 33.20절), 그리고 열린 탭 문맥 메뉴 anchor 하나다.
+// Tabs" 단추 — 33.20절, 접은 탭은 사이드바 단추와 서랍 — RocksStrata 44.4.4절), 그리고 열린 탭
+// 문맥 메뉴 anchor 하나다.
 constexpr usize DockVisibleCapacity(usize tabCount) noexcept {
     return 2 * tabCount + 1;
 }
@@ -57,6 +60,7 @@ void DockManager::CloseWindowTabs() noexcept {
     root_ = {};
     nodes_.Clear();
     for (usize i = 0; i < tabs_.Size(); ++i) {
+        LeaveSidebar(i);
         tabs_[i].stack = {};
         DropViews(i);
     }
@@ -191,6 +195,11 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
         }
     }
 
+    added = header.Value()->SetIcon(tab.icon);
+    if (!added) {
+        return added;
+    }
+
     added = body.Value()->TryAddChild(views.content);
     if (!added) {
         return added;
@@ -262,6 +271,30 @@ Result<void> DockManager::RegisterSpawner(StringView id, const Text& displayName
     return tabs_.TryPushBack(Move(tab));
 }
 
+Result<void> DockManager::SetTabIcon(StringView id, VectorImageKey icon) noexcept {
+    const usize index = FindTab(id);
+    if (index == MaxSize) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Tab& tab = tabs_[index];
+    if (tab.header) {
+        if (auto set = StaticElementCast<DockTabHeader>(*tab.header).SetIcon(icon); !set) {
+            return set;
+        }
+    }
+
+    if (tab.sidebarButton) {
+        if (auto set = StaticElementCast<DockSidebarButton>(*tab.sidebarButton).SetIcon(icon);
+            !set) {
+            return set;
+        }
+    }
+
+    tab.icon = icon;
+    return Result<void>::Success();
+}
+
 usize DockManager::RegisteredCount() const noexcept {
     return tabs_.Size();
 }
@@ -325,7 +358,15 @@ bool DockManager::IsOpen(StringView id) const noexcept {
 
 bool DockManager::IsActive(StringView id) const noexcept {
     const usize i = FindTab(id);
-    const Node* node = i == MaxSize ? nullptr : nodes_.Find(tabs_[i].stack);
+    if (i == MaxSize) {
+        return false;
+    }
+
+    if (tabs_[i].sidebar != DockSidebarSide::None) {
+        return tabs_[i].sidebarOpen;
+    }
+
+    const Node* node = nodes_.Find(tabs_[i].stack);
     return node && node->tabs[node->selected] == i;
 }
 
@@ -335,7 +376,23 @@ const Element* DockManager::TabHeader(StringView id) const noexcept {
         return nullptr;
     }
 
-    return tabs_[i].header.Get();
+    return tabs_[i].sidebar != DockSidebarSide::None ? tabs_[i].sidebarButton.Get()
+                                                     : tabs_[i].header.Get();
+}
+
+bool DockManager::FlashTab(StringView id) noexcept {
+    const usize i = FindTab(id);
+    if (i == MaxSize || tabs_[i].stack.IsNull() || !tabs_[i].header) {
+        return false;
+    }
+
+    if (tabs_[i].sidebar != DockSidebarSide::None) {
+        OpenSidebarDrawer(i, SidebarOpening::Focused);
+        return true;
+    }
+
+    StaticElementCast<DockTabHeader>(*tabs_[i].header).Flash();
+    return true;
 }
 
 void DockManager::RebuildChildren() noexcept {
@@ -363,6 +420,8 @@ void DockManager::RebuildChildren() noexcept {
         }
     }
 
+    // 사이드바 단추와 서랍은 독 내용 위에 겹친다.
+    PushSidebarChildren();
     // 열린 문맥 메뉴의 anchor는 입력 경로에 있어야 메뉴가 열린 채 남는다.
     if (contextAnchor_ && contextAnchor_->Parent() == this) {
         (void)visible_.TryPushBack(contextAnchor_);
@@ -371,6 +430,7 @@ void DockManager::RebuildChildren() noexcept {
     InvalidateLayout();
     // 탭 전환은 활성 자식만 바꾼다 — 끄는 동안 숨은 탭의 드롭 후보를 다시 판정하게 알린다(36.10절).
     NoteInputPathChanged();
+    SummonPinnedSidebarTabs();
 }
 
 Span<const SharedPtr<Element>> DockManager::ActiveChildren() const noexcept {
@@ -403,12 +463,7 @@ Result<void> DockManager::OpenTab(StringView id) noexcept {
         }
     }
 
-    auto target = root_;
-    while (!target.IsNull() && nodes_[target].kind != Kind::Stack) {
-        target = nodes_[target].first;
-    }
-
-    return Place(i, target, DockSide::Center, MaxSize);
+    return Place(i, FirstStackIn(root_), DockSide::Center, MaxSize);
 }
 
 Result<void> DockManager::SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
@@ -496,13 +551,18 @@ bool DockManager::IsAtPlace(const Tab& tab) const noexcept {
 void DockManager::RememberPlace(usize index, SlotHandle stack) noexcept {
     const Node& node = nodes_[stack];
     Tab& tab = tabs_[index];
-    // 같은 묶음에 남는 탭이 있으면 그 탭과 같은 묶음이다(선택 탭이 닫히는 탭이면 다른 탭).
-    if (node.tabs.Size() > 1) {
-        usize anchor = node.tabs[node.selected];
-        if (anchor == index) {
-            anchor = node.tabs[node.selected == 0 ? 1 : 0];
-        }
+    // 같은 묶음에 남는 탭이 있으면 그 탭과 같은 묶음이다(선택 탭이 닫히는 탭이면 다른 탭, 탭 줄에
+    // 남는 탭이 없으면 사이드바에 접은 탭).
+    usize anchor = node.tabs.IsEmpty() ? MaxSize : node.tabs[node.selected];
+    if (anchor == index) {
+        anchor = node.tabs.Size() > 1 ? node.tabs[node.selected == 0 ? 1 : 0] : MaxSize;
+    }
 
+    if (anchor == MaxSize) {
+        anchor = FindSidebarTabOf(stack, index);
+    }
+
+    if (anchor != MaxSize) {
         if (tab.placeAnchor.TryAssign(tabs_[anchor].id.View())) {
             tab.placeSide = DockSide::Center;
         }
@@ -518,18 +578,15 @@ void DockManager::RememberPlace(usize index, SlotHandle stack) noexcept {
 
     const Node& split = nodes_[parent];
     const bool first = split.first == stack;
-    auto sibling = first ? split.second : split.first;
-    while (!sibling.IsNull() && nodes_[sibling].kind != Kind::Stack) {
-        sibling = nodes_[sibling].first;
-    }
-
-    if (sibling.IsNull() || nodes_[sibling].tabs.IsEmpty()) {
+    const SlotHandle sibling = FirstStackIn(first ? split.second : split.first);
+    if (sibling.IsNull()) {
         return;
     }
 
     const Node& anchorStack = nodes_[sibling];
-    const usize anchor = anchorStack.tabs[anchorStack.selected];
-    if (!tab.placeAnchor.TryAssign(tabs_[anchor].id.View())) {
+    anchor = anchorStack.tabs.IsEmpty() ? FindSidebarTabOf(sibling, index)
+                                        : anchorStack.tabs[anchorStack.selected];
+    if (anchor == MaxSize || !tab.placeAnchor.TryAssign(tabs_[anchor].id.View())) {
         return;
     }
 
@@ -548,6 +605,11 @@ Result<void> DockManager::ActivateTab(StringView id) noexcept {
     const usize index = FindTab(id);
     if (index == MaxSize || tabs_[index].stack.IsNull()) {
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (tabs_[index].sidebar != DockSidebarSide::None) {
+        OpenSidebarDrawer(index, SidebarOpening::Focused);
+        return Result<void>::Success();
     }
 
     Node& node = nodes_[tabs_[index].stack];
@@ -581,7 +643,9 @@ void DockManager::ReplaceNode(SlotHandle oldNode, SlotHandle replacement) noexce
 }
 
 void DockManager::CollapseEmpty(SlotHandle stack) noexcept {
-    if (stack.IsNull() || !nodes_[stack].tabs.IsEmpty()) {
+    // 접은 탭이 남은 묶음은 되돌아올 자리라 지우지 않는다(UE SidebarTab).
+    if (stack.IsNull() || !nodes_[stack].tabs.IsEmpty() ||
+        FindSidebarTabOf(stack, MaxSize) != MaxSize) {
         return;
     }
 
@@ -604,7 +668,25 @@ void DockManager::DetachTab(usize index) noexcept {
         return;
     }
 
-    Node& node = nodes_[stack];
+    usize place = tabs_[index].sidebarPlace;
+    if (tabs_[index].sidebar != DockSidebarSide::None) {
+        LeaveSidebar(index);
+    } else {
+        Node& node = nodes_[stack];
+        usize at = 0;
+        while (at < node.tabs.Size() && node.tabs[at] != index) {
+            ++at;
+        }
+
+        place = StackPlace(stack, at);
+        RemoveFromStack(node, index);
+    }
+
+    ShiftSidebarPlaces(stack, place, false);
+    tabs_[index].stack = {};
+}
+
+void DockManager::RemoveFromStack(Node& node, usize index) noexcept {
     for (usize i = 0; i < node.tabs.Size(); ++i) {
         if (node.tabs[i] != index) {
             continue;
@@ -614,10 +696,9 @@ void DockManager::DetachTab(usize index) noexcept {
         if (node.selected > i || (node.selected && node.selected == node.tabs.Size())) {
             --node.selected;
         }
-        break;
-    }
 
-    tabs_[index].stack = {};
+        return;
+    }
 }
 
 void DockManager::RequestCloseTab(StringView id) noexcept {
@@ -753,7 +834,7 @@ Result<void> DockManager::TransferTabTo(StringView id, DockManager& destination,
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    SlotHandle target = destination.root_;
+    SlotHandle target = destination.FirstStackIn(destination.root_);
     if (!relativeTo.IsEmpty()) {
         const usize other = destination.FindTab(relativeTo);
         if (other == MaxSize || destination.tabs_[other].stack.IsNull()) {
@@ -761,10 +842,6 @@ Result<void> DockManager::TransferTabTo(StringView id, DockManager& destination,
         }
 
         target = destination.tabs_[other].stack;
-    } else {
-        while (!target.IsNull() && destination.nodes_[target].kind != Kind::Stack) {
-            target = destination.nodes_[target].first;
-        }
     }
 
     return Transfer(index, destination, target, side, MaxSize);
@@ -789,6 +866,14 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
     prepared = destination.tabs_.TryEnsureCapacity(destination.tabs_.Size() + 1);
     if (!prepared) {
         return prepared;
+    }
+
+    // 접은 탭은 탭 줄로 되돌린 뒤 옮긴다(옮기지 못하면 되돌린 채 남는다).
+    if (tabs_[index].sidebar != DockSidebarSide::None) {
+        prepared = UndockFromSidebar(tabs_[index].id.View());
+        if (!prepared) {
+            return prepared;
+        }
     }
 
     // 생성기는 호출하지 않는다. 대상 배치가 실패하면 원래 부모와 탭 순서를 그대로 복구한다.
@@ -875,7 +960,7 @@ Result<void> DockManager::Place(usize index, SlotHandle target, DockSide side, u
     }
 
     if (side != DockSide::Center && source == target && !target.IsNull() &&
-        nodes_[target].tabs.Size() == 1) {
+        tabs_[index].sidebar == DockSidebarSide::None && nodes_[target].tabs.Size() == 1) {
         return Result<void>::Success();
     }
 
@@ -952,6 +1037,7 @@ Result<void> DockManager::Place(usize index, SlotHandle target, DockSide side, u
     DetachTab(index);
     Node& dest = nodes_[destination];
     const usize at = insertion < dest.tabs.Size() ? insertion : dest.tabs.Size();
+    ShiftSidebarPlaces(destination, StackPlace(destination, at), true);
     (void)dest.tabs.TryInsert(index, at);
     dest.selected = at;
     tabs_[index].stack = destination;

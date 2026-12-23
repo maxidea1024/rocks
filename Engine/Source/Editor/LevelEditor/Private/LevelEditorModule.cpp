@@ -16,12 +16,14 @@
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
+#include <LevelEditor/OutlinerUserSettings.generated.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -156,7 +158,7 @@ public:
     // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
     // 순서로 부른다).
     // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 조작 설정
-    // (LevelViewportControls 절 — 37.15절 2)도 등록한다.
+    // (LevelViewportControls 절 — 37.15절 2), Outliner 보기 설정(Outliner 절 — 46.6절)도 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         Result<void> registered = context.RegisterSettings<PlacementUserSettings>();
         if (registered) {
@@ -165,6 +167,10 @@ public:
 
         if (registered) {
             registered = context.RegisterSettings<LevelViewportControlSettings>();
+        }
+
+        if (registered) {
+            registered = context.RegisterSettings<OutlinerUserSettings>();
         }
 
         return registered;
@@ -204,7 +210,8 @@ public:
                        .makeContent = PanelContentFactory::CreateLambda(
                            [services](const PanelContext& panelContext) noexcept {
                                return MakeLevelViewportPanel(panelContext, *services);
-                           })},
+                           }),
+                       .icon = panel_icons::Viewport},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckLevelViewportPanel)});
         if (!viewport) {
@@ -223,7 +230,8 @@ public:
                        .makeContent = PanelContentFactory::CreateLambda(
                            [extensions, viewports](const PanelContext& panelContext) noexcept {
                                return MakeOutlinerPanel(panelContext, extensions, viewports);
-                           })},
+                           }),
+                       .icon = panel_icons::Outliner},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckOutlinerPanel)});

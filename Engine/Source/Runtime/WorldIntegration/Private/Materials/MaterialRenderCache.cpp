@@ -65,7 +65,8 @@ const char* MaterialRenderStateName(MaterialRenderState state) noexcept {
 
 MaterialRenderCache::MaterialRenderCache(Allocator& allocator, AssetManager& manager,
                                          TextureRenderCache& textures) noexcept
-    : allocator_(allocator), manager_(manager), textures_(textures), entries_(allocator) {
+    : allocator_(allocator), manager_(manager), textures_(textures), entries_(allocator),
+      retired_(allocator) {
 }
 
 MaterialRenderCache::~MaterialRenderCache() noexcept {
@@ -86,6 +87,23 @@ Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
         return Result<void>::Success();
     }
 
+    Entry entry;
+    entry.users = 1;
+    entry.watch.Note(manager_, material);
+    if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    // 요청이 실패하면 callback은 등록되지 않으므로 항목(티켓)을 지워도 늦은 통지가 없다.
+    if (auto requested = Request(material, entries_.Find(material)->current); !requested) {
+        (void)entries_.Erase(material);
+        return requested;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MaterialRenderCache::Request(AssetId material, Version& version) noexcept {
     AssetRequest request;
     request.id = material;
     request.expectedType = GeneratedType<MaterialBase>::Id();
@@ -94,33 +112,18 @@ Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
         return Result<void>::Failure(ticket.Error());
     }
 
-    Entry entry;
-    entry.serial = nextSerial_++;
-    entry.users = 1;
-    entry.ticket = Move(ticket.Value());
-    const uint64 serial = entry.serial;
-    if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
-        return Result<void>::Failure(inserted.Error());
-    }
-
-    Entry* stored = entries_.Find(material);
+    version.serial = nextSerial_++;
+    version.ticket = Move(ticket.Value());
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_,
-        [this, material, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+        allocator_, [this, material, serial = version.serial](Result<AssetLease> lease,
+                                                              const AssetDiagnostic&) noexcept {
             OnReady(material, serial, Move(lease));
         });
     if (!callback) {
-        (void)entries_.Erase(material);
         return Result<void>::Failure(callback.Error());
     }
 
-    if (auto registered = manager_.OnReady(stored->ticket, TaskLane::Game, Move(callback.Value()));
-        !registered) {
-        (void)entries_.Erase(material);
-        return registered;
-    }
-
-    return Result<void>::Success();
+    return manager_.OnReady(version.ticket, TaskLane::Game, Move(callback.Value()));
 }
 
 Result<void> MaterialRenderCache::Release(AssetId material) noexcept {
@@ -133,7 +136,8 @@ Result<void> MaterialRenderCache::Release(AssetId material) noexcept {
         return Result<void>::Success();
     }
 
-    ReleaseTextures(*entry);
+    DropNext(*entry);
+    ReleaseTextures(entry->current);
     (void)entries_.Erase(material);
     return Result<void>::Success();
 }
@@ -145,19 +149,84 @@ void MaterialRenderCache::OnReady(AssetId material, uint64 serial,
     }
 
     Entry* entry = entries_.Find(material);
-    if (entry == nullptr || entry->serial != serial) {
+    if (entry == nullptr) {
         return;
     }
 
-    if (!lease) {
-        entry->info.state = MaterialRenderState::Failed;
-        entry->info.error = lease.Error();
-        Log::Warning(LogMaterialRenderCache, "Material {Asset} could not be loaded: {Error}",
-                     material, ErrorCodeName(lease.Error()));
+    Version* version = nullptr;
+    if (entry->current.serial == serial) {
+        version = &entry->current;
+    } else if (entry->next && entry->next->serial == serial) {
+        version = entry->next.Get();
+    }
+
+    if (version == nullptr) {
         return;
     }
 
-    entry->lease = Move(lease.Value());
+    if (lease) {
+        version->lease = Move(lease.Value());
+        return;
+    }
+
+    version->info.state = MaterialRenderState::Failed;
+    version->info.error = lease.Error();
+    if (version == entry->next.Get()) {
+        // 실패한 새 판은 다음 Update가 지운다(여기는 그 티켓의 callback 안이다).
+        Log::Error(LogMaterialRenderCache,
+                   "The new version of material {Asset} could not be loaded: {Error}; the current "
+                   "version stays",
+                   material, ErrorCodeName(lease.Error()));
+        return;
+    }
+
+    Log::Warning(LogMaterialRenderCache, "Material {Asset} could not be loaded: {Error}", material,
+                 ErrorCodeName(lease.Error()));
+}
+
+void MaterialRenderCache::StartNext(AssetId material, Entry& entry) noexcept {
+    const bool failed = !entry.next && (entry.nextFailed ||
+                                        entry.current.info.state == MaterialRenderState::Failed);
+    if (!entry.watch.NeedsRequest(manager_, material, failed)) {
+        return;
+    }
+
+    entry.watch.Note(manager_, material);
+    entry.nextFailed = false;
+    DropNext(entry);
+    auto made = UniquePtr<Version>::TryMake(allocator_);
+    Result<void> requested = Result<void>::Success();
+    if (!made) {
+        requested = Result<void>::Failure(made.Error());
+    } else {
+        entry.next = Move(made.Value());
+        requested = Request(material, *entry.next);
+    }
+
+    if (!requested) {
+        entry.next.Reset();
+        NoteNextFailed(entry);
+        Log::Error(LogMaterialRenderCache,
+                   "The new version of material {Asset} could not be requested: {Error}; the "
+                   "current version stays",
+                   material, ErrorCodeName(requested.Error()));
+    }
+}
+
+void MaterialRenderCache::NoteNextFailed(Entry& entry) noexcept {
+    entry.nextFailed = true;
+    entry.refreshFailed = true;
+}
+
+void MaterialRenderCache::DropNext(Entry& entry) noexcept {
+    if (!entry.next) {
+        return;
+    }
+
+    // 항목에서 먼저 뗀다 — 놓는 티켓의 늦은 callback이 이 판을 찾지 못하게.
+    UniquePtr<Version> dropped = Move(entry.next);
+    entry.next.Reset();
+    ReleaseTextures(*dropped);
 }
 
 uint32 MaterialRenderCache::Update() noexcept {
@@ -167,43 +236,146 @@ uint32 MaterialRenderCache::Update() noexcept {
 
     uint32 changed = 0;
     entries_.ForEach([this, &changed](const AssetId& material, Entry& entry) noexcept {
-        if (entry.info.state == MaterialRenderState::Loading && entry.lease.IsValid()) {
-            Resolve(material, entry);
-            ++changed;
+        StartNext(material, entry);
+        changed += Advance(material, entry, entry.current);
+        if (!entry.next) {
+            return;
         }
 
-        if (entry.info.state == MaterialRenderState::WaitingTextures && TexturesSettled(entry)) {
-            entry.info.state = MaterialRenderState::Ready;
-            entry.info.desc = &entry.storage->desc;
-            entry.info.textureAssets = entry.storage->textureAssets.View();
-            entry.info.textureErrors = entry.storage->textureErrors.View();
-            const MaterialProfileTable& profiles = entry.storage->profiles;
-            entry.info.subsurfaceProfileAssets = profiles.assets.View();
-            entry.info.subsurfaceProfileSettings = profiles.settings.View();
-            entry.info.subsurfaceProfileOverride = profiles.overrideProfile;
-            entry.info.subsurfaceProfileOverrideSettings =
-                profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
-            entry.info.sparseVolumeTextureAssets = entry.storage->sparseVolumeTextureAssets.View();
-            ++changed;
+        changed += Advance(material, entry, *entry.next);
+        if (entry.next->info.state == MaterialRenderState::Failed) {
+            DropNext(entry);
+            NoteNextFailed(entry);
         }
     });
     return changed;
 }
 
-void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
-    if (!entry.storage) {
-        auto made = UniquePtr<Storage>::TryMake(allocator_, allocator_);
-        if (!made) {
-            Fail(material, entry, made.Error());
+uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
+                                    Version& version) noexcept {
+    uint32 changed = 0;
+    MaterialRenderInfo& info = version.info;
+    if (info.state == MaterialRenderState::Loading && version.lease.IsValid()) {
+        Resolve(material, entry, version);
+        ++changed;
+    }
+
+    if (info.state == MaterialRenderState::WaitingTextures &&
+        TexturesSettled(version, &version == entry.next.Get())) {
+        const Storage& storage = *version.storage;
+        const MaterialProfileTable& profiles = storage.profiles;
+        info.state = MaterialRenderState::Ready;
+        info.desc = &storage.desc;
+        info.textureAssets = storage.textureAssets.View();
+        info.textureErrors = storage.textureErrors.View();
+        info.subsurfaceProfileAssets = profiles.assets.View();
+        info.subsurfaceProfileSettings = profiles.settings.View();
+        info.subsurfaceProfileOverride = profiles.overrideProfile;
+        info.subsurfaceProfileOverrideSettings =
+            profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
+        info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
+        ++changed;
+    }
+
+    return changed;
+}
+
+uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
+                                        MaterialNextJudge judge, void* context,
+                                        Array<AssetId>& published,
+                                        Array<AssetId>& refilled) noexcept {
+    uint32 count = 0;
+    entries_.ForEach([&](const AssetId& material, Entry& entry) noexcept {
+        const bool filled = RefillTextures(material, entry.current, changedTextures);
+        if (entry.next) {
+            (void)RefillTextures(material, *entry.next, changedTextures);
+        }
+
+        if (entry.next && entry.next->info.state == MaterialRenderState::Ready) {
+            const MaterialNextVerdict verdict = judge(context, material, entry.next->info);
+            if (verdict == MaterialNextVerdict::Drop) {
+                // 버린 판은 상주에서 풀려 판 번호로는 고친 저장을 알 수 없다.
+                DropNext(entry);
+                NoteNextFailed(entry);
+            } else if (verdict == MaterialNextVerdict::Publish) {
+                if (retired_.TryEnsureCapacity(retired_.Size() + 1)) {
+                    (void)retired_.TryPushBack(Move(entry.current));
+                    entry.current = Move(*entry.next);
+                    entry.next.Reset();
+                    entry.refreshFailed = false;
+                    ++count;
+                    // 자리는 부르는 쪽이 잡았다.
+                    (void)published.TryPushBack(material);
+                    return;
+                }
+
+                Log::Error(LogMaterialRenderCache,
+                           "The new version of material {Asset} could not be shown (out of "
+                           "memory); it is tried again next frame",
+                           material);
+            }
+        }
+
+        if (filled) {
+            (void)refilled.TryPushBack(material);
+        }
+    });
+    return count;
+}
+
+void MaterialRenderCache::ReleaseRetired(uint32 count) noexcept {
+    const usize released = count < retired_.Size() ? count : retired_.Size();
+    for (usize index = 0; index < released; ++index) {
+        ReleaseTextures(retired_[index]);
+    }
+
+    // 지우면서 lease를 놓는다.
+    (void)retired_.TryRemoveAt(0, released);
+}
+
+uint32 MaterialRenderCache::NextCount() const noexcept {
+    uint32 count = 0;
+    entries_.ForEach(
+        [&count](const AssetId&, const Entry& entry) noexcept { count += entry.next ? 1u : 0u; });
+    return count;
+}
+
+bool MaterialRenderCache::HasBlankTextures() const noexcept {
+    bool blank = false;
+    entries_.ForEach([&blank](const AssetId&, const Entry& entry) noexcept {
+        if (blank || entry.current.info.state != MaterialRenderState::Ready) {
             return;
         }
 
-        entry.storage = Move(made.Value());
+        for (const TextureShape& shape : entry.current.storage->textureShapes) {
+            blank = blank || shape.waiting;
+        }
+    });
+    return blank;
+}
+
+bool MaterialRenderCache::HasReadyNext() const noexcept {
+    bool ready = false;
+    entries_.ForEach([&ready](const AssetId&, const Entry& entry) noexcept {
+        ready = ready || (entry.next && entry.next->info.state == MaterialRenderState::Ready);
+    });
+    return ready;
+}
+
+void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version& version) noexcept {
+    if (!version.storage) {
+        auto made = UniquePtr<Storage>::TryMake(allocator_, allocator_);
+        if (!made) {
+            Fail(material, entry, version, made.Error());
+            return;
+        }
+
+        version.storage = Move(made.Value());
     }
 
-    Storage& storage = *entry.storage;
+    Storage& storage = *version.storage;
     ErrorCode error = ErrorCode::None;
-    auto opened = manager_.With(entry.lease, [&](ObjectHandle object) noexcept {
+    auto opened = manager_.With(version.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = manager_.Registry();
         const ObjectAccessContext access = registry.OwnerAccess();
         Array<ObjectHandle> parameterTextures(allocator_);
@@ -326,7 +498,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         storage.textureErrors.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
-        Fail(material, entry, error);
+        Fail(material, entry, version, error);
         return;
     }
 
@@ -346,18 +518,20 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
         }
     }
 
-    entry.info.state = MaterialRenderState::WaitingTextures;
+    version.info.state = MaterialRenderState::WaitingTextures;
 }
 
-bool MaterialRenderCache::TexturesSettled(Entry& entry) noexcept {
-    Storage& storage = *entry.storage;
-    if (!storage.textures.TryResize(storage.textureAssets.Size())) {
+bool MaterialRenderCache::TexturesSettled(Version& version, bool next) noexcept {
+    Storage& storage = *version.storage;
+    if (!storage.textures.TryResize(storage.textureAssets.Size()) ||
+        !storage.textureShapes.TryResize(storage.textureAssets.Size())) {
         return false;
     }
 
     for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
         const AssetId texture = storage.textureAssets[index];
         storage.textures[index] = render::RenderTextureRef{};
+        storage.textureShapes[index] = TextureShape{};
         if (texture.IsNull()) {
             continue;
         }
@@ -371,45 +545,108 @@ bool MaterialRenderCache::TexturesSettled(Entry& entry) noexcept {
             return false;
         }
 
+        if (info.refreshing) {
+            // 이 판은 텍스처의 새 판에 맞춰 만들었을 수 있다(차원이 바뀌면 옛 텍스처를 읽지
+            // 못한다). 새 판은 텍스처가 바뀔 때까지 기다리고, 처음 보이는 판은 빈 칸으로 시작해
+            // RefillTextures가 채운다(연결이 첫 머티리얼을 기다리므로 여기서 막지 않는다).
+            if (next) {
+                return false;
+            }
+
+            storage.textureShapes[index].waiting = true;
+            continue;
+        }
+
         // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
         // null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
+        storage.textureShapes[index] = TextureShape{!info.handle.IsNull(), false, info.dimension};
     }
 
     storage.desc.textures = storage.textures.View();
     return true;
 }
 
-void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) noexcept {
-    entry.info.state = MaterialRenderState::Failed;
-    entry.info.error = error;
-    entry.info.desc = nullptr;
-    entry.info.textureAssets = {};
-    entry.info.textureErrors = {};
-    entry.info.subsurfaceProfileAssets = {};
-    entry.info.subsurfaceProfileSettings = {};
-    entry.info.subsurfaceProfileOverride = AssetId{};
-    entry.info.subsurfaceProfileOverrideSettings = nullptr;
-    entry.info.sparseVolumeTextureAssets = {};
+bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
+                                         Span<const AssetId> changedTextures) noexcept {
+    // Ready 전이면 표를 아직 채우지 않았다(TexturesSettled가 새 handle로 채운다).
+    if (version.info.state != MaterialRenderState::Ready) {
+        return false;
+    }
+
+    Storage& storage = *version.storage;
+    bool refilled = false;
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        const AssetId texture = storage.textureAssets[index];
+        bool listed = false;
+        for (const AssetId changed : changedTextures) {
+            listed = listed || changed == texture;
+        }
+
+        TextureRenderInfo info;
+        TextureShape& shape = storage.textureShapes[index];
+        if (!(listed || shape.waiting) || texture.IsNull() || !textures_.Find(texture, info)) {
+            continue;
+        }
+
+        // 비워 둔 칸은 텍스처의 새 판이 실패해도(바뀐 목록에 없다) 옛 판으로 채운다.
+        if (shape.waiting && info.refreshing && !listed) {
+            continue;
+        }
+
+        shape.waiting = false;
+        refilled = true;
+        if (shape.known && !info.handle.IsNull() && shape.dimension != info.dimension) {
+            // 지금 셰이더는 옛 차원으로 읽는다. 이 머티리얼의 새 판이 올 때까지 빈 칸으로 그린다.
+            Log::Warning(LogMaterialRenderCache,
+                         "Texture {Texture} changed its dimension; material {Asset} draws without "
+                         "it until the material is refreshed",
+                         texture, material);
+            storage.textures[index] = render::RenderTextureRef{};
+            continue;
+        }
+
+        storage.textures[index] = render::RenderTextureRef{info.handle.slot};
+        if (!info.handle.IsNull()) {
+            shape = TextureShape{true, false, info.dimension};
+        }
+    }
+
+    return refilled;
+}
+
+void MaterialRenderCache::Fail(AssetId material, const Entry& entry, Version& version,
+                               ErrorCode error) noexcept {
+    version.info = MaterialRenderInfo{};
+    version.info.state = MaterialRenderState::Failed;
+    version.info.error = error;
+    if (&version == entry.next.Get()) {
+        Log::Error(LogMaterialRenderCache,
+                   "The new version of material {Asset} could not be prepared for rendering: "
+                   "{Error}; the current version stays",
+                   material, ErrorCodeName(error));
+        return;
+    }
+
     Log::Warning(LogMaterialRenderCache,
                  "Material {Asset} could not be prepared for rendering: {Error}; the engine "
                  "default material is drawn instead",
                  material, ErrorCodeName(error));
 }
 
-void MaterialRenderCache::ReleaseTextures(Entry& entry) noexcept {
-    if (!entry.storage) {
+void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
+    if (!version.storage) {
         return;
     }
 
-    for (const AssetId texture : entry.storage->textureAssets) {
+    for (const AssetId texture : version.storage->textureAssets) {
         if (!texture.IsNull()) {
             (void)textures_.Release(texture);
         }
     }
 
-    entry.storage->textureAssets.Clear();
-    entry.storage->textureErrors.Clear();
+    version.storage->textureAssets.Clear();
+    version.storage->textureErrors.Clear();
 }
 
 bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {
@@ -418,7 +655,8 @@ bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const 
         return false;
     }
 
-    out = entry->info;
+    out = entry->current.info;
+    out.refreshFailed = entry->refreshFailed;
     return true;
 }
 
@@ -428,14 +666,18 @@ void MaterialRenderCache::Shutdown() noexcept {
     }
 
     shutDown_ = true;
-    entries_.ForEach([this](const AssetId&, Entry& entry) noexcept { ReleaseTextures(entry); });
+    ReleaseRetired(RetiredCount());
+    entries_.ForEach([this](const AssetId&, Entry& entry) noexcept {
+        DropNext(entry);
+        ReleaseTextures(entry.current);
+    });
     entries_.Clear();
 }
 
 uint32 MaterialRenderCache::CountIn(MaterialRenderState state) const noexcept {
     uint32 count = 0;
     entries_.ForEach([state, &count](const AssetId&, const Entry& entry) noexcept {
-        count += entry.info.state == state ? 1u : 0u;
+        count += entry.current.info.state == state ? 1u : 0u;
     });
     return count;
 }

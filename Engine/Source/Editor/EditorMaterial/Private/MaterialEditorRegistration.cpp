@@ -8,10 +8,13 @@
 #include "MaterialEditorCreate.h"
 #include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
+#include "Preview/MaterialPreview.h"
+#include "Preview/MaterialPreviewToolBar.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuEntryDesc.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetCategory.h>
@@ -20,6 +23,7 @@
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -39,6 +43,7 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
+#include <Platform/File.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
@@ -178,8 +183,8 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
                    .windowHeight = MaterialEditorWindowHeight,
                    .layoutVersion = MaterialEditorLayoutVersion,
                    .selfCheck = AssetEditorSelfCheck::CreateLambda(
-                       [self](ui::Element& content, const PanelSelfCheckContext&) noexcept {
-                           return self->SelfCheck(content);
+                       [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                           return self->SelfCheck(content, context);
                        }),
                    .lease = lease});
     if (!editor) {
@@ -238,6 +243,7 @@ void MaterialEditorRegistration::Release() noexcept {
     }
 
     visuals_.Reset();
+    preferences_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
     notifications_ = nullptr;
@@ -372,6 +378,10 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                                           ui::MenuCheckKind::Radio));
     }
 
+    if (added) {
+        added = RegisterPreviewToolBar(shell, token);
+    }
+
     if (!added) {
         Log::Error(LogEditorMaterial,
                    "The material editor toolbar could not be registered ({Error})",
@@ -380,6 +390,40 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     }
 
     menuOwner_ = Move(owner.Value());
+    return Result<void>::Success();
+}
+
+Result<void>
+MaterialEditorRegistration::RegisterPreviewToolBar(const Shell& shell,
+                                                   const MenuOwnerToken& owner) noexcept {
+    MaterialEditorRegistration* self = this;
+    return shell.menus.AddDynamicSection(
+        owner, EditorPreviewToolbarMenuName,
+        {.name = MaterialPreviewMeshSection,
+         .insert = {.position = MenuInsertPosition::Before,
+                    .target = EditorPreviewToolbarViewSection}},
+        {.toolBar = ToolBarDynamicFill::CreateLambda(
+             [self](ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept {
+                 return self->FillPreviewToolBar(bar, context);
+             })});
+}
+
+Result<void>
+MaterialEditorRegistration::FillPreviewToolBar(ui::ToolBarBuilder& bar,
+                                               const MenuFillContext& context) noexcept {
+    const auto* shown = context.Find<EditorPreviewViewportContext>();
+    if (shown == nullptr || shown->viewport == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (window && window->Preview() && window->Preview()->Viewport().Get() == shown->viewport) {
+            return AppendMaterialPreviewToolBar(bar, allocator_, window->Preview());
+        }
+    }
+
+    // 다른 편집기의 미리보기다.
     return Result<void>::Success();
 }
 
@@ -402,6 +446,12 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         return Result<AssetEditorContent>::Failure(ready.Error());
     }
 
+    // 설정 문맥은 셸이 창 재료로 준다. 붙이지 못한 까닭은 preferences가 남긴다 — 값은 이 실행
+    // 동안만 남는다.
+    if (args.preview.settings != nullptr) {
+        (void)preferences_.Attach(*args.preview.settings, platform::PhysicalFileSystem());
+    }
+
     auto window = SharedPtr<MaterialEditorWindow>::TryMake(allocator_, allocator_);
     if (!window) {
         return Result<AssetEditorContent>::Failure(window.Error());
@@ -415,7 +465,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =
-            commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr};
+            commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr,
+        .preferences = &preferences_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -501,11 +552,12 @@ void MaterialEditorRegistration::NotifyCreateFailed(ErrorCode error) noexcept {
     (void)notifications_->Add(Move(info));
 }
 
-bool MaterialEditorRegistration::SelfCheck(ui::Element& content) noexcept {
+bool MaterialEditorRegistration::SelfCheck(ui::Element& content,
+                                           const PanelSelfCheckContext& context) noexcept {
     for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
         SharedPtr<MaterialEditorWindow> window = weak.Lock();
         if (window && window->Docks().Get() == &content) {
-            return window->SelfCheck();
+            return window->SelfCheck(context);
         }
     }
 

@@ -1,0 +1,382 @@
+#include "ShellUnsavedEdits.h"
+
+#include "ShellUnsavedEditsHost.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/FileError.h>
+#include <Core/FileRead.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/File.h>
+
+// 저장하지 않은 에셋 변경을 화면에 보이기다(Docs/Design/RocksStrata 50.3절).
+namespace rocks::editor {
+
+namespace {
+
+constexpr StringView UnsavedEditsDirectoryName = "EditorPreview";
+
+} // namespace
+
+ShellUnsavedEdits::ShellUnsavedEdits(Allocator& allocator, EditorPackageSet& packages,
+                                     platform::FileSystem& files, StringView savedDirectory,
+                                     ShellUnsavedEditsHost& host) noexcept
+    : allocator_(allocator), packages_(packages), files_(files), savedDirectory_(savedDirectory),
+      host_(host), directory_(allocator), edits_(allocator), retired_(allocator),
+      refresh_(allocator) {
+}
+
+ShellUnsavedEdits::~ShellUnsavedEdits() noexcept {
+    for (const Edit& edit : edits_) {
+        if (!edit.path.View().IsEmpty()) {
+            (void)host_.UseSaved(edit.asset);
+        }
+    }
+
+    for (const Edit& edit : edits_) {
+        if (!edit.path.View().IsEmpty() && !host_.IsReading(edit.path.View())) {
+            DeleteFile(edit.path.View());
+        }
+    }
+
+    DeleteUnread();
+}
+
+void ShellUnsavedEdits::Start() noexcept {
+    if (started_) {
+        return;
+    }
+
+    Result<void> ready = directory_.TryAssign(savedDirectory_);
+    if (ready) {
+        ready = directory_.TryAppend("/");
+    }
+
+    if (ready) {
+        ready = directory_.TryAppend(UnsavedEditsDirectoryName);
+    }
+
+    Array<String> left(allocator_);
+    bool exists = false;
+    if (ready) {
+        ready = ListDirectoryFiles(files_, directory_.View(), EditorPackageExtension, left, exists);
+    }
+
+    if (!ready) {
+        Log::Error(LogEditorFramework,
+                   "Unsaved asset changes will not show in the viewport until they are saved "
+                   "({Error})",
+                   ErrorCodeName(ready.Error()));
+        return;
+    }
+
+    for (const String& path : left) {
+        DeleteFile(path.View());
+    }
+
+    started_ = true;
+}
+
+usize ShellUnsavedEdits::FindEdit(AssetId asset) const noexcept {
+    usize at = 0;
+    while (at < edits_.Size() && !(edits_[at].asset == asset)) {
+        ++at;
+    }
+
+    return at;
+}
+
+bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
+    // 원천 색인에 파일이 없거나(새 패키지·사라진 파일) 저장할 수 없는 패키지는 사본도 쓸 수 없다.
+    if (!package.dirty || package.unsaved || package.missing || package.readOnly ||
+        package.writeProtected || !package.unresolved.IsEmpty()) {
+        return false;
+    }
+
+    ObjectRegistry& registry = packages_.Registry();
+    const ObjectAccessContext access = packages_.Access();
+    auto representative = registry.FindChild(access, package.package, "");
+    if (!representative) {
+        return false;
+    }
+
+    // 레벨은 쿠킹한 패키지가 아니라 편집 World로 보인다.
+    return !registry.Resolve<LevelAsset>(access, representative.Value());
+}
+
+bool ShellUnsavedEdits::NeedsCopy(const EditorPackageInfo& package) const noexcept {
+    const usize at = FindEdit(package.id);
+    if (at < edits_.Size()) {
+        const Edit& edit = edits_[at];
+        if (edit.package == package.package && edit.generation == package.generation) {
+            return false;
+        }
+
+        // 앞의 편집본이 나온 다음 마지막 상태를 보낸다(STD319).
+        if (!edit.path.View().IsEmpty() && host_.IsUpdating()) {
+            return false;
+        }
+    }
+
+    return IsShowable(package);
+}
+
+void ShellUnsavedEdits::Tick() noexcept {
+    if (!started_) {
+        return;
+    }
+
+    DeleteUnread();
+    DropFinished();
+    if (!host_.IsEditing()) {
+        WriteChanged();
+    }
+
+    SendRefresh();
+}
+
+bool ShellUnsavedEdits::HasPendingWork() const noexcept {
+    if (!started_) {
+        return false;
+    }
+
+    if (!refresh_.IsEmpty()) {
+        return true;
+    }
+
+    // 저장된 모습으로 돌릴 것은 고치는 도중에도 한다.
+    for (const Edit& edit : edits_) {
+        const EditorPackageInfo* package = packages_.Find(edit.asset);
+        if (package == nullptr || !package->dirty) {
+            return true;
+        }
+    }
+
+    if (host_.IsEditing()) {
+        return false;
+    }
+
+    for (usize at = 0; at < packages_.Count(); ++at) {
+        const EditorPackageInfo& package = packages_.At(at);
+        if (package.dirty && NeedsCopy(package)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ShellUnsavedEdits::DropFinished() noexcept {
+    for (usize at = edits_.Size(); at > 0; --at) {
+        const Edit& edit = edits_[at - 1];
+        const EditorPackageInfo* package = packages_.Find(edit.asset);
+        if (package != nullptr && package->dirty) {
+            continue;
+        }
+
+        const AssetId asset = edit.asset;
+        const bool wasShown = !edit.path.View().IsEmpty();
+        Result<void> dropped = refresh_.TryEnsureCapacity(refresh_.Size() + 1);
+        if (dropped) {
+            dropped = DropEdit(at - 1);
+        }
+
+        if (!dropped) {
+            if (dropped.Error() != reportedDrop_) {
+                reportedDrop_ = dropped.Error();
+                Log::Error(LogEditorFramework,
+                           "The saved version of {Asset} could not be shown again ({Error}); this "
+                           "is tried again next frame",
+                           asset, ErrorCodeName(dropped.Error()));
+            }
+
+            continue;
+        }
+
+        reportedDrop_ = ErrorCode::None;
+        if (wasShown) {
+            // 자리는 위에서 잡았다.
+            (void)refresh_.TryPushBack(asset);
+        }
+    }
+}
+
+Result<void> ShellUnsavedEdits::DropEdit(usize at) noexcept {
+    if (!edits_[at].path.View().IsEmpty()) {
+        if (auto reserved = retired_.TryEnsureCapacity(retired_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        if (auto saved = host_.UseSaved(edits_[at].asset); !saved) {
+            return saved;
+        }
+
+        // 자리는 위에서 잡았다.
+        (void)retired_.TryPushBack(Move(edits_[at].path));
+    }
+
+    (void)edits_.TryRemoveAt(at);
+    return Result<void>::Success();
+}
+
+void ShellUnsavedEdits::ForgetSaved(Span<const AssetId> changed) noexcept {
+    for (const AssetId& asset : changed) {
+        const usize at = FindEdit(asset);
+        const EditorPackageInfo* package = packages_.Find(asset);
+        if (at == edits_.Size() || (package != nullptr && package->dirty)) {
+            continue;
+        }
+
+        // 떼지 못하면 다음 Tick이 다시 떼고 따로 알린다.
+        (void)DropEdit(at);
+    }
+}
+
+void ShellUnsavedEdits::WriteChanged() noexcept {
+    for (usize at = 0; at < packages_.Count(); ++at) {
+        const EditorPackageInfo& package = packages_.At(at);
+        if (!package.dirty || !NeedsCopy(package)) {
+            continue;
+        }
+
+        const AssetId asset = package.id;
+        usize edit = 0;
+        if (auto added = FindOrAddEdit(asset, edit); !added) {
+            // 항목이 없으면 세대를 적을 곳도 없다 — 다음 Tick이 다시 하고 로그는 한 번만 남긴다.
+            if (added.Error() != reportedAdd_) {
+                reportedAdd_ = added.Error();
+                Log::Warning(LogEditorFramework,
+                             "The unsaved changes of {Asset} could not be shown ({Error}); this is "
+                             "tried again next frame",
+                             asset, ErrorCodeName(added.Error()));
+            }
+
+            continue;
+        }
+
+        reportedAdd_ = ErrorCode::None;
+        if (auto written = WriteEdit(edit); !written) {
+            Log::Warning(LogEditorFramework,
+                         "The unsaved changes of {Asset} could not be shown ({Error}); the next "
+                         "change tries again",
+                         asset, ErrorCodeName(written.Error()));
+        }
+    }
+}
+
+Result<void> ShellUnsavedEdits::FindOrAddEdit(AssetId asset, usize& out) noexcept {
+    out = FindEdit(asset);
+    if (out < edits_.Size()) {
+        return Result<void>::Success();
+    }
+
+    Edit added(allocator_);
+    added.asset = asset;
+    return edits_.TryPushBack(Move(added));
+}
+
+Result<void> ShellUnsavedEdits::WriteEdit(usize at) noexcept {
+    const AssetId asset = edits_[at].asset;
+    // 저장할 때 맞추는 값을 먼저 맞춘다. 패키지를 더 열거나 이 패키지의 세대를 올릴 수 있다.
+    const Result<void> prepared = host_.PrepareCopy(asset);
+    const EditorPackageInfo* package = packages_.Find(asset);
+    if (package == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 실패해도 이 세대는 다시 하지 않는다.
+    edits_[at].package = package->package;
+    edits_[at].generation = package->generation;
+    if (!prepared) {
+        return Result<void>::Failure(prepared.Error());
+    }
+
+    StringBuilder name(allocator_);
+    if (auto made = name.TryAppendFormat("{}/{}.{}{}", directory_.View(), asset, nextNumber_,
+                                         EditorPackageExtension);
+        !made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    ++nextNumber_;
+    String path(allocator_);
+    if (auto kept = path.TryAssign(name.View()); !kept) {
+        return kept;
+    }
+
+    // 원천이 새 사본으로 옮긴 뒤에는 실패하지 않게 자리를 먼저 잡는다.
+    if (auto reserved = retired_.TryEnsureCapacity(retired_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = refresh_.TryEnsureCapacity(refresh_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto copied = packages_.WriteCopy(asset, path.View()); !copied) {
+        return copied;
+    }
+
+    if (auto used = host_.UseCopy(asset, path.View()); !used) {
+        DeleteFile(path.View());
+        return used;
+    }
+
+    if (!edits_[at].path.View().IsEmpty()) {
+        (void)retired_.TryPushBack(Move(edits_[at].path));
+    }
+
+    edits_[at].path = Move(path);
+    (void)refresh_.TryPushBack(asset);
+    return Result<void>::Success();
+}
+
+void ShellUnsavedEdits::SendRefresh() noexcept {
+    if (refresh_.IsEmpty()) {
+        return;
+    }
+
+    if (auto sent = host_.Refresh(refresh_.View()); !sent) {
+        if (sent.Error() != reportedRefresh_) {
+            reportedRefresh_ = sent.Error();
+            Log::Error(LogEditorFramework,
+                       "{Count} edited assets could not be updated in the viewport ({Error}); "
+                       "this is tried again next frame",
+                       static_cast<uint64>(refresh_.Size()), ErrorCodeName(sent.Error()));
+        }
+
+        return;
+    }
+
+    reportedRefresh_ = ErrorCode::None;
+    refresh_.Clear();
+}
+
+void ShellUnsavedEdits::DeleteUnread() noexcept {
+    for (usize at = retired_.Size(); at > 0; --at) {
+        const StringView path = retired_[at - 1].View();
+        if (host_.IsReading(path)) {
+            continue;
+        }
+
+        DeleteFile(path);
+        (void)retired_.TryRemoveAt(at - 1);
+    }
+}
+
+void ShellUnsavedEdits::DeleteFile(StringView path) noexcept {
+    const platform::FileStatus deleted = files_.Delete(path.Data(), path.ByteCount());
+    if (!deleted && FileErrorCode(deleted) != ErrorCode::NotFound) {
+        Log::Warning(LogEditorFramework,
+                     "The preview copy {Path} could not be deleted ({Error}); the next editor "
+                     "start deletes it",
+                     path, ErrorCodeName(FileErrorCode(deleted)));
+    }
+}
+
+} // namespace rocks::editor

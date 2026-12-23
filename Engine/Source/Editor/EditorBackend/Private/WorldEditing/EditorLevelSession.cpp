@@ -4,6 +4,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 
@@ -206,6 +207,15 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
                      openResult_.skippedObjects, openResult_.droppedEntries,
                      openResult_.failedActors, openResult_.failedPlacements);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 폴더 표시용 검사라 실패해도 레벨은 연다.
+    if (auto checked = ActorFolders::WarnBrokenFolders(allocator_, *world_, Level()); !checked) {
+        Log::Warning(LogEditorBackend,
+                     "The actor folders of the level could not be checked ({Error})",
+                     ErrorCodeName(checked.Error()));
+    }
+#endif
 
     ++generation_;
     Notify();

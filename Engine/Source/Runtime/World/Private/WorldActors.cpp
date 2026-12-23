@@ -1279,6 +1279,13 @@ bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {
     return record != nullptr && record->hidden;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+bool World::IsActorTemporarilyHiddenInEditor(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->temporarilyHiddenInEditor;
+}
+#endif
+
 bool World::IsActorCollisionEnabled(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record == nullptr || record->collisionEnabled;
@@ -1292,6 +1299,9 @@ void World::SyncActorFlags(ObjectHandle actor) noexcept {
 
     (void)With<Actor>(actor, [record](Actor& value) noexcept {
         record->hidden = value.hidden_;
+#if ROCKS_WITH_EDITOR_DATA
+        record->temporarilyHiddenInEditor = value.temporarilyHiddenInEditor_;
+#endif
         record->collisionEnabled = value.actorEnableCollision_;
         record->initialLifeSpan = value.initialLifeSpan_;
     });

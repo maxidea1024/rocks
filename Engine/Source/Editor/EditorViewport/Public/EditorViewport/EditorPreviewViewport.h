@@ -17,6 +17,7 @@
 namespace rocks::ui {
 
 class CommandList;
+class Frame;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -130,6 +131,17 @@ public:
     // 장면을 보일 수 없는 까닭을 보인다(예: 대상 로드 실패). 빈 글이면 지운다.
     void SetProblem(Text&& problem) noexcept;
 
+    // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
+    // 앞의 모습이다). 빈 글이면 지운다. 가운데 안내 글이 있는 동안은 숨는다.
+    void SetNotice(Text&& notice) noexcept;
+
+    // 알림 글이 지금 보이는가다(시험·진단).
+    bool IsNoticeShown() const noexcept;
+
+    // 다음 프레임에 툴바를 다시 짓는다(에셋 편집기가 더한 묶음이 읽는 값이 바뀐 뒤 — 머티리얼
+    // 미리보기의 도형 아이콘). 아직 툴바가 없으면 무동작이다(지을 때 지금 값을 읽는다).
+    void RefreshToolBar() noexcept;
+
     // 가운데 보이는 안내 글의 종류다(시험·진단).
     EditorPreviewHint Hint() const noexcept {
         return hintShown_;
@@ -182,6 +194,7 @@ private:
     // 지금 상태의 안내 글 종류다.
     EditorPreviewHint CurrentHint() const noexcept;
     void UpdateHint() noexcept;
+    void UpdateNoticeVisibility() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -193,6 +206,8 @@ private:
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
     SharedPtr<ui::TextLabel> hint_{};
+    SharedPtr<ui::Frame> noticeBox_{};
+    SharedPtr<ui::TextLabel> noticeLabel_{};
     SharedPtr<ui::CommandList> commands_{};
     EditorViewportToolbarTarget toolbarTarget_{};
     EditorPreviewViewportContext toolbarContext_{};
@@ -200,6 +215,7 @@ private:
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_{};
     EditorPreviewHint hintShown_ = EditorPreviewHint::None;
+    bool hasNotice_ = false;
     bool toolBarTried_ = false;
     bool initialized_ = false;
     bool framePending_ = false;

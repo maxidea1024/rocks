@@ -1,0 +1,37 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Meta/Annotations.h>
+#include <Object/AssetId.h>
+
+namespace rocks::editor {
+
+// 머티리얼 미리보기의 도형이다(UE EThumbnailPrimType). Mesh는 고른 정적 메시다.
+ROCKS_ENUM()
+enum class MaterialPreviewShape : uint8 {
+    Sphere = 0,
+    Cylinder = 1,
+    Plane = 2,
+    Cube = 3,
+    Mesh = 4
+};
+
+// 머티리얼 편집기 사용자 설정이다(Docs/Design/MaterialEditor 6.3절 7 — UE UMaterialEditorOptions).
+// 미리보기 툴바에서 마지막으로 고른 도형을 다음에 여는 머티리얼이 쓴다. 머티리얼에
+// `preview.mesh`가 있으면 그 메시가 먼저다. 툴바가 고치므로 설정 화면에는 나오지 않는다(Edit
+// 아님). EditorMaterial 모듈이 등록한다.
+//
+// 사용 예:
+//   const MaterialEditorSettings* settings = config.Find<MaterialEditorSettings>();
+//   const bool sphere = settings->previewShape == MaterialPreviewShape::Sphere;
+ROCKS_STRUCT(Settings(Branch = "Editor", Section = "MaterialEditor"),
+             DisplayName = "Material Editor", Help = "How the material editor previews materials.")
+struct MaterialEditorSettings {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(UserConfig) MaterialPreviewShape previewShape = MaterialPreviewShape::Sphere;
+    // previewShape가 Mesh일 때의 정적 메시다. null이면 Sphere를 보인다.
+    ROCKS_PROPERTY(UserConfig) AssetId previewMesh;
+};
+
+} // namespace rocks::editor

@@ -688,6 +688,15 @@ bool SceneComponent::IsVisible() const noexcept {
         return false;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World는 소유 Actor의 편집기 숨김을 본다(UE ShouldRender — IsTemporarilyHiddenInEditor,
+    // Docs/Design/RocksStrata 44.4.2절 2).
+    if (HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
+        GetWorld().IsActorTemporarilyHiddenInEditor(GetOwner())) {
+        return false;
+    }
+#endif
+
     const bool gameWorld = HasWorld() && (GetWorld().Kind() == WorldKind::Game ||
                                           GetWorld().Kind() == WorldKind::Tryout);
     // 게임 World는 소유 Actor의 숨김도 본다(UE ShouldRender — IsVisible && !Owner->IsHidden).

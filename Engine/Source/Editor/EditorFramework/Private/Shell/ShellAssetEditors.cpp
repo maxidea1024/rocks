@@ -75,9 +75,9 @@ ShellAssetEditors::ShellAssetEditors(Allocator& allocator, ShellAssetEditing& ed
                                      const PanelLabelFactory& makeLabel,
                                      const ui::CommandSet& generic,
                                      const ui::CommandSet& assetEditor,
-                                     const ui::BindingManager& bindings,
-                                     SharedPtr<ui::TextShaper> shaper, ShellAssetBrowsing* browsing,
-                                     bool hidden, const AssetEditorPreviewArgs& preview) noexcept
+                                     ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
+                                     ShellAssetBrowsing* browsing, bool hidden,
+                                     const AssetEditorPreviewArgs& preview) noexcept
     : allocator_(allocator), editing_(editing), extensions_(extensions), menus_(menus),
       makeLabel_(makeLabel), generic_(generic), assetEditor_(assetEditor), bindings_(bindings),
       shaper_(Move(shaper)), browsing_(browsing), preview_(preview), layoutDirectory_(allocator),
@@ -583,8 +583,13 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
     SharedPtr<ui::DrawerBar> drawerBar;
     UniquePtr<ShellDrawers> drawers;
     if (services_.panels != nullptr && services_.mainFrame != nullptr) {
-        auto bar = SharedPtr<ui::DrawerBar>::TryMake(allocator_, allocator_, shaper_,
-                                                     ui::DefaultDrawerStyle());
+        auto drawerStyle = MakeShellDrawerStyle(*services_.resources);
+        if (!drawerStyle) {
+            return Result<SharedPtr<ui::Element>>::Failure(drawerStyle.Error());
+        }
+
+        auto bar =
+            SharedPtr<ui::DrawerBar>::TryMake(allocator_, allocator_, shaper_, drawerStyle.Value());
         if (!bar) {
             return Result<SharedPtr<ui::Element>>::Failure(bar.Error());
         }
@@ -596,7 +601,7 @@ Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) 
             return Result<SharedPtr<ui::Element>>::Failure(made.Error());
         }
 
-        if (auto log = made.Value()->AddOutputLog(ShellOutputLogPanelId); !log) {
+        if (auto log = made.Value()->AddOutputLog(ShellOutputLogPanelId, services_.console); !log) {
             return Result<SharedPtr<ui::Element>>::Failure(log.Error());
         }
 
@@ -748,6 +753,10 @@ Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
     ui::Application& app = entry.window->App();
     if (ready) {
         ready = toolBar.Build(app, entry.toolBar.View(), entry.toolBarHost);
+    }
+
+    if (ready) {
+        ready = status.Value()->SetStyleName(ui::StatusBarToolBarStyleName);
     }
 
     if (ready) {
@@ -1071,19 +1080,22 @@ void ShellAssetEditors::OnAssetDetailsReleasing() noexcept {
     }
 }
 
-void ShellAssetEditors::OnAssetEditorReleasing(TypeId type) noexcept {
+void ShellAssetEditors::OnAssetEditorReleasing(Span<const TypeId> types) noexcept {
     // 편집기 등록이 빠진다(세부 2): 그 편집기 창들의 내용을 놓고 문서를 닫고 창을 닫는다. 메뉴는
     // 창이 다 빠진 뒤 Tick이 놓는다(열린 막대가 사라진 메뉴로 다시 짓지 않게).
     for (UniquePtr<Entry>& entry : entries_) {
-        if (entry->editorType == type) {
-            ReleaseDocument(*entry);
-            entry->closing = true;
+        for (const TypeId type : types) {
+            if (entry->editorType == type) {
+                ReleaseDocument(*entry);
+                entry->closing = true;
+                break;
+            }
         }
     }
 
     // 저장을 마친 배치 파일은 놓는다 — 같은 이름으로 다시 등록하면 그 판으로 새로 만든다(옛 창이
-    // 닫히는 중이라 메뉴 기록이 남아 있어도).
-    const StringView name = extensions_.AssetEditorName(type);
+    // 닫히는 중이라 메뉴 기록이 남아 있어도). 이름은 types의 어느 타입으로 찾아도 같다.
+    const StringView name = types.IsEmpty() ? StringView() : extensions_.AssetEditorName(types[0]);
     for (UniquePtr<EditorMenus>& menus : editorMenus_) {
         if (menus->name.View() == name) {
             menus->layout.Reset();

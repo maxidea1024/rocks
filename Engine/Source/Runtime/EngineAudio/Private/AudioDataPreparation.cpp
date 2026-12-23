@@ -52,18 +52,14 @@ Result<Span<const uint8>> ReadPackageBulk(void* context, const BulkDataRef& ref)
 
 Result<void> AudioEngineSubsystem::PrepareLoadedAsset(AssetManager& assets,
                                                       const AssetLease& lease) noexcept {
-    // bulk는 이 에셋의 패키지에서 읽는다(대표 에셋의 패키지가 아니다).
-    auto found = assets.Loader().FindPackage(lease.Asset());
-    if (!found) {
-        return Result<void>::Failure(found.Error());
-    }
-
+    // bulk는 lease가 쥔 패키지에서 읽는다. id로 찾으면 그사이 새 판으로 바뀐 에셋의 패키지가
+    // 나온다(AssetSystem 22.9절).
     SoundClip* clip = nullptr;
     Package* package = nullptr;
     auto loaded = Result<void>::Success();
     auto opened = assets.With(lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = assets.Registry();
-        auto owner = LoadedAssetAs<Package>(registry, found.Value());
+        auto owner = LoadedAssetAs<Package>(registry, lease.Package());
         if (!owner || owner.Value() == nullptr) {
             loaded = Result<void>::Failure(owner ? ErrorCode::StaleHandle : owner.Error());
             return;

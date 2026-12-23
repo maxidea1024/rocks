@@ -3,6 +3,8 @@
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Outliner/OutlinerLevelTarget.h"
+#include "../Selection/LevelCommandMapping.h"
+#include "../Selection/LevelEditorCommands.h"
 #include "../Selection/LevelSelection.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportGizmo.h"
@@ -213,6 +215,10 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     if (built) {
+        built = BuildLevelCommands();
+    }
+
+    if (built) {
         built = TryAddChild(viewport_);
     }
 
@@ -391,9 +397,13 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
 ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // viewport 요소가 먼저 받는다(비행 키). 받지 않은 키가 목록으로 간다(UE SEditorViewport
     // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
+    // gizmo를 끄는 동안의 편집은 그 기록 안에 들어가 놓을 때 함께 되돌려질 수 있어 받지 않는다.
+    const bool draggingGizmo = gizmo_ && gizmo_->IsDragging();
     if (key.input.type == input::InputEventType::KeyDown && !YieldsToTryout(key.chord) &&
         ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
-         (genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)))) {
+         (!draggingGizmo &&
+          ((genericCommands_ && genericCommands_->Process(key.chord, key.input.repeat)) ||
+           (levelCommands_ && levelCommands_->Process(key.chord, key.input.repeat)))))) {
         return ui::KeyReply::Handled();
     }
 
@@ -557,10 +567,37 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return self->CanDeleteSelection(); })});
     if (mapped) {
+        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, session_);
+    }
+
+    if (mapped) {
         genericCommands_ = Move(list.Value());
     }
 
     return mapped;
+}
+
+Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
+    const ui::CommandSet* level =
+        args_.commands != nullptr ? args_.commands->FindSet(LevelEditorCommandSetName) : nullptr;
+    if (level == nullptr) {
+        Log::Warning(LogLevelEditor, "The level viewport has no level editor command set; the "
+                                     "selection and visibility shortcuts are unavailable");
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *level,
+                                                    args_.commands->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, session_); !mapped) {
+        return mapped;
+    }
+
+    levelCommands_ = Move(list.Value());
+    return Result<void>::Success();
 }
 
 Result<void> LevelViewportPanel::BuildCommands() noexcept {

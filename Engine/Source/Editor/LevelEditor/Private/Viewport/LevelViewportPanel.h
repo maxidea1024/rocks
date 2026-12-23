@@ -214,8 +214,12 @@ private:
     void ConnectSelection() noexcept;
 
     Result<void> BuildCommands() noexcept;
-    // 셸 Generic 명령(Delete)의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이 없다.
+    // 셸 Generic 명령(Delete·Select All)의 목록을 만든다(47.6.1절 9). 셋이 없으면 Warning 뒤 목록이
+    // 없다.
     Result<void> BuildGenericCommands() noexcept;
+    // LevelEditor 셋의 선택·보이기 명령 목록을 만든다(44.4.2절 5 — Escape·Ctrl+D 계열·H 계열,
+    // Outliner와 같은 매핑). 셋이 없으면 Warning 뒤 목록이 없다.
+    Result<void> BuildLevelCommands() noexcept;
     void DeleteSelection() noexcept;
     bool CanDeleteSelection() const noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).
@@ -246,8 +250,10 @@ private:
     SharedPtr<ui::CommandList> commands_;
     // 넘겨 받는 키의 목록이다(같은 셋·바인딩, 동작은 commands_로 잇는다 — 37.17절 2).
     SharedPtr<ui::CommandList> forwardedCommands_;
-    // 셸 Generic 셋을 매핑한 목록이다(Delete).
+    // 셸 Generic 셋을 매핑한 목록이다(Delete·Select All).
     SharedPtr<ui::CommandList> genericCommands_;
+    // LevelEditor 셋을 매핑한 목록이다(선택·보이기).
+    SharedPtr<ui::CommandList> levelCommands_;
     SharedPtr<EditorViewportView> viewport_;
     // gizmo 끌기 가이드 덧층이다(42.8절 8 — viewport와 같은 자리, gizmo가 쓴다).
     SharedPtr<EditorViewportGizmoGuideView> guide_;

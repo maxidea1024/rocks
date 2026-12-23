@@ -288,8 +288,9 @@ Result<void> CollectMedium(ExtractState& state, ObjectHandle actor, ObjectHandle
                            Array<Record>& records, Fill&& fill) noexcept {
     Record record;
     bool visible = false;
-    auto read = state.world.With<T>(
-        component, [&](T& value) noexcept { visible = value.IsVisible() && fill(value, record); });
+    auto read = state.world.With<T>(component, [&](T& value) noexcept {
+        visible = value.GetVisibleFlag() && fill(value, record);
+    });
     if (!read) {
         return read;
     }

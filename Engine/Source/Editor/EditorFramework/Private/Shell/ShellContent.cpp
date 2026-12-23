@@ -1,5 +1,6 @@
 #include "ShellContent.h"
 
+#include "../Console/ShellConsole.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
@@ -12,6 +13,7 @@
 #include <ToolElements/Drawers/DrawerStyle.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -89,8 +91,9 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, TextLiteral hi
         });
 }
 
-// Output Log 패널 내용을 만드는 함수다(21.3절 3): 고리를 읽는 OutputLog(콘솔 입력 없음 — STD39).
-// 만든 부품은 log.view가 약하게 기억한다.
+// Output Log 패널 내용을 만드는 함수다(21.3절 3): 고리를 읽는 OutputLog다. 콘솔 입력 줄은 독 탭에만
+// 있다(서랍은 바로 아래 상태 표시줄에 입력이 있다 — 44.4.3 2, UE MakeOutputLogDrawerWidget). 만든
+// 부품은 log.view가 약하게 기억한다.
 PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
     ShellOutputLog* source = &log;
     return PanelContentFactory::CreateLambda(
@@ -104,7 +107,19 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                 return Result<SharedPtr<ui::Element>>::Failure(view.Error());
             }
 
-            if (auto ready = view.Value()->Initialize({.sink = source->sink}); !ready) {
+            ui::OutputLog::Args args{.sink = source->sink};
+            ShellConsole* console = source->console;
+            if (context.panel == ShellOutputLogPanelId && console != nullptr &&
+                console->IsAvailable()) {
+                args.onCommand =
+                    Delegate<void(StringView)>::CreateRaw(console, &ShellConsole::Execute);
+                args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
+                    console, &ShellConsole::Suggest);
+                args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
+                    console, &ShellConsole::ListHistory);
+            }
+
+            if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
                 Log::Error(LogEditorFramework, "The Output Log panel could not be built ({Error})",
                            ErrorCodeName(ready.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
@@ -178,8 +193,13 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
                             .mainBarHeight = windowMainBar.Value(),
                             .secondaryBarHeight = windowSecondaryBar.Value()};
     // 상태 표시줄 한 줄이다(왼쪽 서랍 단추 줄 — 서랍 몸체는 아래 독 영역 칸 위에 겹친다).
+    auto drawerStyle = MakeShellDrawerStyle(resources);
+    if (!drawerStyle) {
+        return Result<ShellContent>::Failure(drawerStyle.Error());
+    }
+
     auto drawers =
-        SharedPtr<ui::DrawerBar>::TryMake(allocator, allocator, shaper, ui::DefaultDrawerStyle());
+        SharedPtr<ui::DrawerBar>::TryMake(allocator, allocator, shaper, drawerStyle.Value());
     if (!drawers) {
         return Result<ShellContent>::Failure(drawers.Error());
     }
@@ -274,7 +294,8 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
          .owner = ShellModuleName,
          .makeContent = log.sink
                             ? OutputLogPanel(log)
-                            : HintPanel(makeLabel, OutputLogUnavailableText, hintPadding.Value())},
+                            : HintPanel(makeLabel, OutputLogUnavailableText, hintPadding.Value()),
+         .icon = ui::icons::OutputLog},
         {.id = PartsPanelId,
          .displayName = ToolPartsNameText,
          .owner = ShellModuleName,

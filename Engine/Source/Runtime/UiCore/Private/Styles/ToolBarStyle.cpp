@@ -188,6 +188,16 @@ ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept {
     return bar;
 }
 
+ToolBarStyle MakeStatusBarToolBarStyle(const StyleMetrics& metrics) noexcept {
+    ToolBarStyle bar = MakeSlimToolBarStyle(metrics);
+    const float padding = metrics.spacing.small;
+    bar.background = StyleBrush::None();
+    bar.backgroundPadding = {padding, padding, padding, padding};
+    bar.labelPadding = StatusBarToolBarLabelPadding;
+    bar.iconSize = StatusBarToolBarIconSize;
+    return bar;
+}
+
 ToolBarStyle MakeBackplateToolBarStyle(const StyleMetrics& metrics,
                                        BackplateToolBarKind kind) noexcept {
     // UE "AssetEditorToolbar"(2443–2465행)를 바탕으로 칸 종류마다 단추 바탕·여백·칸 여백을 바꾼다.
@@ -274,6 +284,11 @@ const ToolBarStyle& DefaultToolBarStyle() noexcept {
 
 const ToolBarStyle& DefaultSlimToolBarStyle() noexcept {
     static const ToolBarStyle style = detail::MakeSlimToolBarStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const ToolBarStyle& DefaultStatusBarToolBarStyle() noexcept {
+    static const ToolBarStyle style = detail::MakeStatusBarToolBarStyle(DefaultStyleMetrics());
     return style;
 }
 

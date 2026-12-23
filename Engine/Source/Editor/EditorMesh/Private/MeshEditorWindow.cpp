@@ -4,6 +4,7 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
@@ -271,6 +272,14 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     if (ready) {
         ready = area.RegisterSpawner(tabs.details, Text(tabs.detailsText), {}, ui::DockRole::Panel,
                                      true, true, Move(detailsSpawner.Value()));
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(tabs.viewport, panel_icons::Viewport);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(tabs.details, panel_icons::Details);
     }
 
     // 기본 배치: Viewport가 남은 자리, 세부가 오른쪽 기둥, Viewport 탭 줄 숨김(UE).

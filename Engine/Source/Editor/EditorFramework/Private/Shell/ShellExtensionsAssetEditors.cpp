@@ -32,17 +32,36 @@ bool IsAssetEditorNameValid(StringView name) noexcept {
 
 Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type,
                                                                  AssetEditorDesc&& desc) noexcept {
-    if (type == TypeId{} || !desc.make.IsBound() || !IsAssetEditorNameValid(desc.name) ||
+    return RegisterAssetEditor(Span<const TypeId>(&type, 1), Move(desc));
+}
+
+Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(Span<const TypeId> types,
+                                                                 AssetEditorDesc&& desc) noexcept {
+    if (types.IsEmpty() || !desc.make.IsBound() || !IsAssetEditorNameValid(desc.name) ||
         desc.displayName.IsEmpty() || desc.windowWidth == 0 || desc.windowHeight == 0) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (FindEditor(type) != nullptr) {
-        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    for (usize at = 0; at < types.Size(); ++at) {
+        if (types[at] == TypeId{}) {
+            return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize other = at + 1; other < types.Size(); ++other) {
+            if (types[at] == types[other]) {
+                return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
     }
 
-    // 이름은 메뉴 `AssetEditor.<name>.…`·배치 파일 `AssetEditor-<name>`의 열쇠라 타입 사이에서도
-    // 하나다.
+    for (const TypeId type : types) {
+        if (FindEditor(type) != nullptr) {
+            return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    // 이름은 메뉴 `AssetEditor.<name>.…`·배치 파일 `AssetEditor-<name>`의 열쇠라 등록 사이에서도
+    // 하나다(타입 여럿이 한 편집기를 쓰면 types로 한 번에 등록한다).
     for (const UniquePtr<EditorEntry>& entry : editors_) {
         if (entry->name.View() == desc.name) {
             return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
@@ -57,6 +76,10 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type,
     EditorEntry& entry = *made.Value();
     Result<void> stored = entry.name.TryAssign(desc.name);
     if (stored) {
+        stored = entry.types.TryAppend(types);
+    }
+
+    if (stored) {
         stored = editors_.TryEnsureCapacity(editors_.Size() + 1);
     }
 
@@ -65,7 +88,6 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type,
     }
 
     entry.handle = nextHandle_++;
-    entry.type = type;
     entry.desc = Move(desc);
     // 이름은 복사본을 가리킨다(모듈 상수가 먼저 사라져도 된다).
     entry.desc.name = entry.name.View();
@@ -154,8 +176,10 @@ Result<AssetEditorContent> ShellExtensions::MakeAssetEditor(TypeId type,
 
 const ShellExtensions::EditorEntry* ShellExtensions::FindEditor(TypeId type) const noexcept {
     for (const UniquePtr<EditorEntry>& entry : editors_) {
-        if (entry->type == type) {
-            return entry.Get();
+        for (const TypeId registered : entry->types) {
+            if (registered == type) {
+                return entry.Get();
+            }
         }
     }
 
@@ -170,7 +194,7 @@ bool ShellExtensions::ReleaseEditor(uint64 handle) noexcept {
 
         // 창이 이 편집기의 내용을 먼저 놓는다(내용은 lease 사본으로 코드를 보존한다).
         if (editorListener_ != nullptr) {
-            editorListener_->OnAssetEditorReleasing(editors_[at]->type);
+            editorListener_->OnAssetEditorReleasing(editors_[at]->types.View());
         }
 
         // 알림이 다른 등록을 놓았을 수 있어 다시 찾는다.

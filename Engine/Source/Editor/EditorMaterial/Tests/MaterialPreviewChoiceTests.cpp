@@ -1,0 +1,121 @@
+#include "../../../../../Core/Source/Runtime/Config/Tests/ConfigTestSupport.h"
+#include "../Private/Preview/MaterialEditorPreferences.h"
+#include "../Private/Preview/MaterialPreviewChoice.h"
+
+#include <EditorMaterial/EditorMaterial.module.generated.h>
+#include <EditorMaterial/MaterialEditorSettings.generated.h>
+
+// 미리보기 도형 고르기와 사용자 설정 시험이다(Docs/Design/MaterialEditor 6.2절 MED16, 6.3절 7):
+// 처음 도형의 순서(머티리얼 메시 → 설정 → Sphere), 도형 표, 붙지 않은 설정은 자기 값, 붙으면 사용자
+// 층에 쓰고 저장, 떼면 마지막 값.
+namespace material_preview_choice_tests_file {
+
+using namespace rocks;
+using editor::MaterialEditorPreferences;
+using editor::MaterialEditorSettings;
+using editor::MaterialPreviewChoice;
+using editor::MaterialPreviewShape;
+using editor::MaterialPreviewShapeInfo;
+using test::config::ConfigFixture;
+using test::config::ScratchTree;
+
+namespace {
+
+constexpr AssetId ChoiceMesh{Guid{0x4d50, 1}};
+constexpr AssetId ChoiceOtherMesh{Guid{0x4d50, 2}};
+constexpr const char* ChoiceUserFile = "User/Game/Config/Editor.json";
+
+} // namespace
+
+TEST(MaterialPreview_InitialChoice) {
+    MaterialEditorSettings settings;
+    CHECK(editor::InitialMaterialPreviewChoice({}, settings) == MaterialPreviewChoice{});
+
+    settings.previewShape = MaterialPreviewShape::Cube;
+    CHECK(editor::InitialMaterialPreviewChoice({}, settings) ==
+          MaterialPreviewChoice{.shape = MaterialPreviewShape::Cube});
+
+    // 고른 메시가 비었으면 Sphere다.
+    settings.previewShape = MaterialPreviewShape::Mesh;
+    CHECK(editor::InitialMaterialPreviewChoice({}, settings) == MaterialPreviewChoice{});
+    settings.previewMesh = ChoiceMesh;
+    CHECK(editor::InitialMaterialPreviewChoice({}, settings) ==
+          (MaterialPreviewChoice{.shape = MaterialPreviewShape::Mesh, .mesh = ChoiceMesh}));
+
+    // 머티리얼의 메시가 먼저다.
+    CHECK(editor::InitialMaterialPreviewChoice(ChoiceOtherMesh, settings) ==
+          (MaterialPreviewChoice{.shape = MaterialPreviewShape::Mesh, .mesh = ChoiceOtherMesh}));
+}
+
+// 표는 enum 순서이고, 도형마다 이름·아이콘이 있다. 엔진 메시 경로는 Mesh에만 없다.
+TEST(MaterialPreview_ShapeTable) {
+    const Span<const MaterialPreviewShapeInfo> rows = editor::MaterialPreviewShapes();
+    REQUIRE(rows.Size() == static_cast<usize>(MaterialPreviewShape::Mesh) + 1);
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const MaterialPreviewShapeInfo& row = rows[index];
+        CHECK(static_cast<usize>(row.shape) == index);
+        CHECK(!row.label.Source().IsEmpty() && !(row.icon == ui::VectorImageKey{}));
+        CHECK(row.path.IsEmpty() == (row.shape == MaterialPreviewShape::Mesh));
+        CHECK(&editor::MaterialPreviewShapeInfoOf(row.shape) == &row);
+    }
+}
+
+TEST(MaterialPreview_PreferencesDetached) {
+    MaterialEditorPreferences preferences;
+    REQUIRE(preferences.SetPreview({.shape = MaterialPreviewShape::Mesh, .mesh = ChoiceMesh}));
+    CHECK(preferences.Values().previewShape == MaterialPreviewShape::Mesh);
+    CHECK(preferences.Values().previewMesh == ChoiceMesh);
+
+    // 기본 도형을 골라도 마지막에 고른 메시는 남는다.
+    REQUIRE(preferences.SetPreview({.shape = MaterialPreviewShape::Plane}));
+    CHECK(preferences.Values().previewShape == MaterialPreviewShape::Plane);
+    CHECK(preferences.Values().previewMesh == ChoiceMesh);
+}
+
+// 모든 도형이 설정 글자를 거쳐 같은 값으로 돌아오고 사용자 파일에 남는다.
+TEST(MaterialPreview_PreferencesSave) {
+    SystemAllocator allocator;
+    ScratchTree tree;
+    REQUIRE(tree.Make());
+    const String engine = tree.Path(allocator, "Engine");
+    const String project = tree.Path(allocator, "Game");
+    const String user = tree.Path(allocator, "User");
+    config::ConfigContextOptions options;
+    options.mode = config::ConfigMode::Standard;
+    options.engineDir = engine.View();
+    options.projectDir = project.View();
+    options.projectName = "Game";
+    options.userDataDir = user.View();
+    ConfigFixture fixture(test::config::DevelopmentRules(options));
+    REQUIRE(generated::EditorMaterial::RegisterModuleTypes(fixture.registration));
+    REQUIRE(fixture.Context().RegisterSettings<MaterialEditorSettings>());
+    REQUIRE(fixture.Context().Sync());
+
+    MaterialEditorPreferences preferences;
+    REQUIRE(preferences.Attach(fixture.Context(), platform::PhysicalFileSystem()));
+    const MaterialEditorSettings& stored = fixture.Context().Get<MaterialEditorSettings>();
+    bool exists = false;
+    REQUIRE(preferences.SetPreview({.shape = MaterialPreviewShape::Sphere}));
+    (void)tree.Read(allocator, ChoiceUserFile, &exists);
+    CHECK(!exists);
+
+    for (usize index = editor::MaterialPreviewShapes().Size(); index > 0; --index) {
+        const MaterialPreviewShape shape = editor::MaterialPreviewShapes()[index - 1].shape;
+        const bool isMesh = shape == MaterialPreviewShape::Mesh;
+        REQUIRE(preferences.SetPreview({.shape = shape, .mesh = isMesh ? ChoiceMesh : AssetId{}}));
+        CHECK(stored.previewShape == shape);
+        CHECK(stored.previewMesh == ChoiceMesh);
+    }
+
+    REQUIRE(preferences.SetPreview({.shape = MaterialPreviewShape::Cube}));
+    const String saved = tree.Read(allocator, ChoiceUserFile, &exists);
+    CHECK(exists);
+    CHECK(saved.View().Contains("\"MaterialEditor\"") && saved.View().Contains("Cube"));
+
+    // 떼면 마지막 값이 남는다.
+    preferences.Detach();
+    CHECK(preferences.Values().previewShape == MaterialPreviewShape::Cube);
+    CHECK(preferences.Values().previewMesh == ChoiceMesh);
+}
+
+} // namespace material_preview_choice_tests_file

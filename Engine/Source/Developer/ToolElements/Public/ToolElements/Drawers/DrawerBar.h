@@ -7,11 +7,12 @@
 #include <Core/Text/String.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <ToolElements/Drawers/DrawerDesc.h>
+#include <ToolElements/Drawers/DrawerFocus.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
+#include <ToolElements/Drawers/OutsidePressWatcher.h>
 
 namespace rocks::ui {
 
-class Application;
 class Button;
 class DrawerOverlay;
 class Overlay;
@@ -26,6 +27,8 @@ class TextShaper;
 // - 닫힘: 같은 단추·Toggle·Dismiss·다른 서랍 열기·몸체 안 Esc, 그리고 열린 동안 그 창 Application의
 //   누름 관찰자가 본 누름 중 몸체와 단추 줄 밖의 것(메뉴가 열려 있으면 무시 — 그 누름은 메뉴 몫).
 //   누름은 삼키지 않는다(아래 부품도 받는다 — UE 초점 이동 닫기와 같은 결과).
+// - 초점: 열 때 몸체가 받고, 닫을 때 초점이 아직 몸체 안에 있으면 열기 전 요소로 돌린다(UE
+//   OnContentBrowserDismissed·OnOutputLogDismised). 그 요소가 없으면 초점을 비운다.
 // - 높이: 서랍마다 비율을 기억한다(처음 style.initialFraction). 끌어 바꾸면 SetOnHeightChanged로
 //   알린다(저장은 소유자 몫).
 //
@@ -49,8 +52,9 @@ public:
     // InvalidArgument).
     Result<void> Attach(const SharedPtr<Overlay>& host, int32 layer) noexcept;
 
-    // 서랍과 그 단추를 더한다(단추는 DrawerDesc::order 순, 같으면 등록 순서). 오류: 빈 id·빈 단추
-    // 글·내용 함수 없음 InvalidArgument, 같은 id AlreadyExists, 단추 만들기·할당 오류.
+    // 서랍과 그 단추(있으면 곁 요소도)를 더한다(단추는 DrawerDesc::order 순, 같으면 등록 순서).
+    // 오류: 빈 id·빈 단추 글·내용 함수 없음·빈 곁 요소 InvalidArgument, 같은 id AlreadyExists,
+    // 단추· 곁 요소 만들기·할당 오류.
     Result<void> Register(DrawerDesc&& desc) noexcept;
     // 서랍을 뺀다(열려 있으면 바로 닫고 내용·단추를 놓는다). 모르는 id는 NotFound다.
     Result<void> Unregister(StringView id) noexcept;
@@ -80,25 +84,31 @@ public:
     Button* FindButton(StringView id) const noexcept;
     DrawerOverlay* FindOverlay(StringView id) const noexcept;
     SharedPtr<Element> FindContent(StringView id) const noexcept;
+    // id 서랍 단추 뒤 곁 요소다(DrawerDesc::makeBarContent가 만든 것 — 없으면 null).
+    SharedPtr<Element> FindBarContent(StringView id) const noexcept;
     float Fraction(StringView id) const noexcept;
     // 서랍 높이 비율을 정한다(저장한 값 되살리기 — 0..maxFraction으로 자른다). 모르는 id는
     // NotFound, 비유한은 InvalidArgument다.
     Result<void> SetFraction(StringView id, float fraction) noexcept;
 
-    // 높이를 끌어 바꾼 뒤 부른다(id·비율).
     // 줄과 몸체의 모양이다(셸 서랍 머리 단추가 같은 단추 모양을 쓴다).
     const DrawerStyle& Style() const noexcept {
         return style_;
     }
 
+    // 높이를 끌어 바꾼 뒤 부른다(id·비율).
     void SetOnHeightChanged(Delegate<void(StringView, float)>&& callback) noexcept;
 
 private:
     struct Entry;
 
     Entry* Find(StringView id) const noexcept;
-    // 단추 슬롯을 entries_ 순서로 다시 놓는다(첫 단추 앞 간격 0).
+    // 줄에 놓을 칸이다(style.section이 있으면 content를 구획으로 두른다).
+    Result<SharedPtr<Element>> MakeCell(const SharedPtr<Element>& content, Vec4 padding,
+                                        StackAlignment alignment) noexcept;
+    // 칸 슬롯을 entries_ 순서로 다시 놓는다(첫 칸 앞 간격 0).
     void ArrangeButtons() noexcept;
+    void RemoveCells(Entry& entry) noexcept;
     Result<SharedPtr<Button>> MakeButton(const DrawerDesc& desc) noexcept;
     // 처음 열 때 내용·몸체를 만든다.
     Result<void> EnsureOverlay(Entry& entry) noexcept;
@@ -109,7 +119,6 @@ private:
     // 누름(이미 아래 요소에 감)이 막대·서랍·서랍에서 연 메뉴 밖이면 서랍을 닫는다(20.15절).
     void DismissIfOutside(Span<const SharedPtr<Element>> path) noexcept;
     void StartObserving() noexcept;
-    void StopObserving() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -118,10 +127,10 @@ private:
     int32 layer_ = 0;
     Array<UniquePtr<Entry>> entries_;
     Entry* opened_ = nullptr;
+    DrawerFocus focus_;
     Delegate<void(StringView, float)> onHeightChanged_;
-    // 누름 관찰자를 건 Application이다(열린 동안만 — 창이 먼저 사라질 수 있어 약한 문맥).
-    WeakPtr<Application*> app_;
-    uint64 pressObserver_ = 0;
+    // 열린 동안만 본다.
+    OutsidePressWatcher presses_;
 };
 
 } // namespace rocks::ui

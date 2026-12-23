@@ -699,6 +699,59 @@ TEST(SceneFoundation_ActorHiddenInGameHidesAllComponents) {
     }
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기 임시 숨김(Docs/Design/RocksStrata 44.4.2절 1·2 — UE bHiddenEdTemporary): 편집 World에서
+// 이 Actor의 SceneComponent만 숨는다(부착된 다른 Actor는 그대로). 게임 World 표시는 바뀌지 않는다.
+// 같은 값은 아무것도 하지 않는다.
+TEST(SceneFoundation_ActorTemporarilyHiddenInEditor) {
+    for (WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        Fixture fixture(kind);
+        REQUIRE(fixture.registered);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        auto actor = world.SpawnActor<EmptyActor>();
+        auto attached = world.SpawnActor<EmptyActor>();
+        REQUIRE(actor && attached);
+        const ObjectHandle root =
+            fixture.AddScene<CountingScene>(actor.Value(), Transform::Identity());
+        const ObjectHandle other =
+            fixture.AddScene<CountingScene>(attached.Value(), Transform::Identity());
+        REQUIRE(world.With<SceneComponent>(
+            other, [&](SceneComponent& value) noexcept { return value.AttachTo(root); }));
+        auto visible = [&](ObjectHandle scene) noexcept {
+            return world
+                .With<SceneComponent>(
+                    scene, [](SceneComponent& value) noexcept { return value.IsVisible(); })
+                .Value();
+        };
+        auto hooks = [&](ObjectHandle scene) noexcept {
+            return world
+                .With<CountingScene>(
+                    scene, [](CountingScene& value) noexcept { return value.visibilityCount; })
+                .Value();
+        };
+        auto hide = [&](bool hidden) noexcept {
+            return world.With<Actor>(actor.Value(), [hidden](Actor& value) noexcept {
+                value.SetTemporarilyHiddenInEditor(hidden);
+                return value.IsTemporarilyHiddenInEditor() == hidden && !value.IsHidden();
+            });
+        };
+        const bool editor = kind == WorldKind::Editor;
+        CHECK(hide(true));
+        CHECK(world.IsActorTemporarilyHiddenInEditor(actor.Value()));
+        CHECK(!world.IsActorTemporarilyHiddenInEditor(attached.Value()));
+        CHECK(visible(root) == !editor && visible(other));
+        CHECK(hooks(root) == 1 && hooks(other) == 0);
+        CHECK(hide(true));
+        CHECK(hooks(root) == 1);
+        CHECK(hide(false));
+        CHECK(!world.IsActorTemporarilyHiddenInEditor(actor.Value()));
+        CHECK(visible(root) && hooks(root) == 2);
+        REQUIRE(world.Shutdown());
+    }
+}
+#endif
+
 // WorldSettings 3.4.1절 LifeSpan(UE InitialLifeSpan·SetLifeSpan): SetLifeSpan은 initialLifeSpan에
 // 쓰고(0 이하 포함, 비유한 값은 아무것도 바꾸지 않음), 시작 전 값은 시작 때 걸린다. 통계는 시작 전
 // initialLifeSpan과 걸린 타이머를 센다.

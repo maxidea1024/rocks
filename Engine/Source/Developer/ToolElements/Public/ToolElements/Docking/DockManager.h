@@ -4,12 +4,18 @@
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
+#include <ToolElements/Drawers/DrawerFocus.h>
+#include <ToolElements/Drawers/OutsidePressWatcher.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
+class DrawerOverlay;
 class MenuAnchor;
+class MenuBuilder;
+class MenuContext;
 class TextShaper;
 class UiTimer;
 
@@ -39,6 +45,14 @@ enum class DockRole : uint8 {
 enum class DockTabMode : uint8 {
     Dockable,
     Fixed
+};
+
+// 탭을 접어 둔 사이드바다(Docs/Design/RocksStrata 44.4.4절 — UE ESidebarLocation). None은 탭 줄에
+// 있는 탭이다.
+enum class DockSidebarSide : uint8 {
+    None,
+    Left,
+    Right
 };
 
 struct DockTab {
@@ -76,7 +90,8 @@ struct FloatingTabPreview {
     uint64 gesture;
 };
 
-// 에디터 창 하나의 도킹 영역이다. 묶음의 모든 탭 머리와 선택한 탭의 내용만 트리에 노출한다.
+// 에디터 창 하나의 도킹 영역이다. 묶음의 모든 탭 머리와 선택한 탭의 내용, 사이드바에 접은 탭의
+// 단추와 열린 서랍만 트리에 노출한다.
 // 등록 ID는 레이아웃을 저장하고 다시 여는 데 쓰므로 지역화된 표시 문자열과 분리한다.
 class ROCKS_TOOLELEMENTS_API DockManager final : public Element {
     ROCKS_UI_ELEMENT(DockManager, Element)
@@ -106,6 +121,14 @@ public:
     Result<void> RegisterSpawner(StringView id, const Text& displayName, StringView group,
                                  DockRole role, bool listed, bool closable,
                                  DockTabSpawner&& spawn) noexcept;
+    // 탭 이름 앞과 사이드바 단추에 그리는 16×16 아이콘을 정한다(UE FTabSpawnerEntry::SetIcon). 빈
+    // 키면 없앤다. 등록한 뒤 언제든 부르고, 다시 열거나 옮겨도 남는다.
+    //
+    // 사용 예:
+    //   (void)area.SetTabIcon("Log", icons::OutputLog);
+    //
+    // 오류: 모르는 id NotFound, 그 밖은 요소 만들기의 오류다.
+    Result<void> SetTabIcon(StringView id, VectorImageKey icon) noexcept;
     usize RegisteredCount() const noexcept;
     Result<DockTabInfo> TabInfo(usize index) const noexcept;
     // 등록한 탭의 표시 이름이다. 모르는 id이거나 이름 없이 등록했으면 null이다(수명은
@@ -156,9 +179,14 @@ public:
     Result<void> PaintFloatingPreview(PaintList& list) const noexcept;
     bool IsOpen(StringView id) const noexcept;
     bool IsActive(StringView id) const noexcept;
-    // 열린 탭의 머리 요소(탭 여백·brush를 맡는 감싼 요소 — 그 첫 자식이 등록한 머리)다. 없거나 닫혀
-    // 있으면 nullptr다. 탭 위치를 찾거나(시험·튜토리얼 강조) 머리 둘레에 표시를 그릴 때 쓴다.
+    // 열린 탭의 머리 요소(탭 여백·brush를 맡는 감싼 요소 — 그 첫 자식이 등록한 머리)다. 사이드바에
+    // 접은 탭이면 그 사이드바 단추다. 없거나 닫혀 있으면 nullptr다. 탭 위치를 찾거나(시험·튜토리얼
+    // 강조) 머리 둘레에 표시를 그릴 때 쓴다.
     const Element* TabHeader(StringView id) const noexcept;
+    // 열린 탭 머리를 잠깐 깜빡여 눈에 띄게 한다(UE SDockTab::FlashTab — 이미 열려 있던 탭으로
+    // 데려갈 때). 탭 줄이 숨은 묶음이면 보이지 않는다. 사이드바에 접은 탭이면 깜빡이는 대신 서랍을
+    // 연다. 열린 탭이 아니면 거짓이다.
+    bool FlashTab(StringView id) noexcept;
 
     // 탭 줄 숨김이다(Docs/Design/UiToolkit 33.20절 — UE SDockingTabStack::CanHideTabWell,
     // FTabManager::FStack::SetHideTabWell). 숨김은 탭 id가 든 묶음의 상태다. 숨긴 묶음은 탭 줄
@@ -184,15 +212,52 @@ public:
     void SetFloatingWindow(bool floating) noexcept;
     // 떠 있는 창의 영역인지다(SetFloatingWindow로 둔 값 — 왼쪽 위 묶음 숨김 금지 판정).
     bool IsFloatingWindow() const noexcept;
-    // 탭 문맥 메뉴("Options" 묶음의 "Hide Tabs" — UE SDockingTabStack::MakeContextMenu)를
-    // local(영역 좌표) 자리에 연다. 탭 머리를 오른쪽으로 누르면 영역이 스스로 부른다. 오류: 모르는
-    // id·닫힌 탭 NotFound, 셰이퍼(SetTextShaper)가 없거나 창에 붙지 않았으면 NotReady, 그 밖은 메뉴
-    // 열기 오류다.
+    // 탭 문맥 메뉴("Options" 묶음의 "Hide Tabs"·"Dock to Sidebar" — UE
+    // SDockingTabStack::MakeContextMenu, 접은 탭은 "Undock from Sidebar"·"Close Tab")를 local(영역
+    // 좌표) 자리에 연다. 탭 머리나 사이드바 단추를 오른쪽으로 누르면 영역이 스스로 부른다. 오류:
+    // 모르는 id·닫힌 탭 NotFound, 셰이퍼(SetTextShaper)가 없거나 창에 붙지 않았으면 NotReady, 그
+    // 밖은 메뉴 열기 오류다.
     Result<void> OpenTabContextMenu(StringView id, Vec2 local, uint32 user = 0) noexcept;
-    // 탭 문맥 메뉴("Hide Tabs")가 열려 있는지다.
+    // 탭 문맥 메뉴가 열려 있는지다.
     bool IsTabContextMenuOpen() const noexcept;
     // 숨긴 묶음의 "Show Tabs" 단추다(시험·튜토리얼 강조용). 숨기지 않았거나 모르는 id면 nullptr다.
     const Element* UnhideTabWellButton(StringView id) const noexcept;
+
+    // 사이드바에 접은 탭이다(Docs/Design/RocksStrata 44.4.4절 — UE STabSidebar). 접은 탭은 열린
+    // 탭으로 남고(IsOpen 참), 영역 가장자리의 세로 단추를 누르면 서랍으로 나온다. 서랍 밖을 누르면
+    // 접힌다. 고정한 탭은 남는다(쪽마다 하나). OpenTab·ActivateTab도 서랍을 열고, IsActive는
+    // 서랍이 열렸을 때만 참이다. 접은 자리·폭·고정은 배치 저장에 남는다.
+    //
+    // 사용 예(Outliner를 접었다가 되돌린다):
+    //   if (area.CanDockToSidebar("Outliner")) {
+    //       (void)area.DockToSidebar("Outliner");     // 가까운 쪽 사이드바로 접는다
+    //   }
+    //   (void)area.SetSidebarPinned("Outliner", true); // 서랍을 펴 둔다
+    //   (void)area.UndockFromSidebar("Outliner");      // 원래 묶음의 원래 순번으로 돌아간다
+    //
+    // 접을 수 있는지다: 열려 있고 아직 접지 않았고, Major가 아니고, Fixed 영역이 아니고, 영역에
+    // 열린 탭이 둘 이상이고, 셰이퍼(SetTextShaper)가 있다.
+    bool CanDockToSidebar(StringView id) const noexcept;
+    // 탭을 가까운 쪽 사이드바로 접는다. 처음 서랍 폭은 지금 묶음의 폭이다. 이미 접었으면 그대로
+    // 둔다. 오류: 모르는 id·닫힌 탭 NotFound, 셰이퍼 없음 NotReady, 접을 수 없는 탭 Unsupported,
+    // 탭 생성 중 Busy, 그 밖은 요소 만들기의 오류다(아무것도 바뀌지 않는다).
+    Result<void> DockToSidebar(StringView id) noexcept;
+    // 접은 탭을 원래 묶음의 원래 순번에 되돌리고 앞에 세운다. 폭과 고정은 잊는다. 오류: 접은 탭이
+    // 아니면 NotFound, 탭 생성 중 Busy, 할당 실패 OutOfMemory.
+    Result<void> UndockFromSidebar(StringView id) noexcept;
+    // 접은 쪽이다(접지 않았거나 모르는 id면 None).
+    DockSidebarSide SidebarSide(StringView id) const noexcept;
+    // 접은 탭의 서랍을 고정하거나 푼다. 고정하면 서랍을 열고 같은 쪽의 앞 고정을 푼다. 접은 탭이
+    // 아니면 NotFound다.
+    Result<void> SetSidebarPinned(StringView id, bool pinned) noexcept;
+    bool IsSidebarPinned(StringView id) const noexcept;
+    // 열린 서랍을 접는다. 열려 있지 않거나 고정했으면 거짓이다.
+    bool DismissSidebarTab(StringView id) noexcept;
+    // 움직이는 서랍을 끝 모습으로 보낸다(self-test가 시간을 기다리지 않고 캡처한다).
+    void FinishSidebarAnimations() noexcept;
+    // 접은 탭의 고정 단추와 서랍이다(시험·튜토리얼 강조용). 접은 탭이 아니면 nullptr다.
+    const Element* SidebarPinButton(StringView id) const noexcept;
+    const DrawerOverlay* SidebarDrawer(StringView id) const noexcept;
 
     // 이 창의 도킹 트리를 들여쓰기한 UTF-8 JSON으로 쓴다. 탭은 등록 ID로 식별하며
     // 묶음 안의 순서와 활성 탭, 분할 방향과 첫 영역의 비율을 보존한다. 빈 창은 root가 null이다.
@@ -253,6 +318,7 @@ private:
         Text displayName;
         String group;
         DockTabSpawner spawn;
+        VectorImageKey icon{};
         bool listed = true;
         bool lazy = false;
         SharedPtr<Element> header, content;
@@ -264,6 +330,34 @@ private:
         String placeAnchor;
         DockSide placeSide = DockSide::Center;
         float placeShare = 0.5f;
+        // 사이드바에 접은 탭의 상태다(44.4.4절). 접은 동안 stack은 원래 묶음이고, Node::tabs에는
+        // 없고, 내용은 drawer가 쥔다. order는 줄 안 순서, place는 접은 탭까지 센 묶음 안 순번이다.
+        DockSidebarSide sidebar = DockSidebarSide::None;
+        uint32 sidebarOrder = 0;
+        usize sidebarPlace = 0;
+        bool sidebarPinned = false;
+        bool sidebarOpen = false;
+        SharedPtr<Element> sidebarButton;
+        SharedPtr<DrawerOverlay> drawer;
+    };
+
+    // 서랍을 여는 방식이다: 초점을 받으며, 초점 없이(고정 서랍이 다시 나올 때), 움직임도 초점도
+    // 없이(배치 복원).
+    enum class SidebarOpening : uint8 {
+        Focused,
+        Unfocused,
+        Instant
+    };
+
+    // 저장된 사이드바 탭 한 칸이다. id는 읽는 문서를 가리킨다.
+    struct SavedSidebarTab {
+        StringView id;
+        usize tab = MaxSize;
+        DockSidebarSide side = DockSidebarSide::None;
+        uint32 order = 0;
+        usize place = 0;
+        float fraction = 0.0f;
+        bool pinned = false;
     };
 
     // 배치 복원 중 만든 트리와 탭 위치, 등록하지 않아 뺀 탭 ID다(6.2절). ID는 읽는 문서를
@@ -273,23 +367,32 @@ private:
         SlotArray<Node> nodes;
         Array<SlotHandle> locations;
         Array<StringView> unknown;
+        // 등록한 탭만 든다.
+        Array<SavedSidebarTab> sidebar;
     };
 
-    // 저장된 탭 묶음 하나를 만든다. 모르는 ID는 빼고 state.unknown에 모으며, 남은 탭이 없으면
-    // null을 돌려준다. selected는 ids 안 활성 탭 위치다(빠졌으면 마지막 남은 탭이 활성이다).
+    // 문서의 탭 ID를 묶음 handle의 탭으로 정하고 탭 위치를 돌려준다. 모르는 ID는 state.unknown에
+    // 모으고 MaxSize다. 같은 ID가 다시 나오면 CorruptData다.
+    Result<usize> ClaimTab(RestoreState& state, StringView id, SlotHandle handle) noexcept;
+    // 저장된 탭 묶음 하나를 만든다. 모르는 ID는 빼고, 남은 탭(접은 탭 포함)이 없으면 null을
+    // 돌려준다. selected는 ids 안 활성 탭 위치다(빠졌으면 마지막 남은 탭이 활성이다).
     // 같은 ID가 다시 나오면 CorruptData다.
-    Result<SlotHandle> RestoreStack(RestoreState& state, Span<const StringView> ids,
-                                    usize selected) noexcept;
+    Result<SlotHandle> RestoreStack(RestoreState& state, Span<const StringView> ids, usize selected,
+                                    Span<const SavedSidebarTab> sidebar) noexcept;
     // 두 자식으로 분할을 만든다. 한쪽이 null이면 다른 쪽을, 둘 다 null이면 null을 돌려준다.
     Result<SlotHandle> RestoreSplit(RestoreState& state, Kind kind, float fraction,
                                     SlotHandle first, SlotHandle second) noexcept;
     Result<void> ApplyLayout(RestoreState&& state, SlotHandle root) noexcept;
+    // 복원한 묶음의 접은 탭을 사이드바에 되살린다. 되살릴 수 없는 탭은 묶음에 두고 알린다.
+    void RestoreSidebar(Span<const SavedSidebarTab> saved) noexcept;
     usize FindTab(StringView id) const noexcept;
     Result<void> AttachViews(Tab& tab, const DockTabViews& views) noexcept;
     Result<void> EnsureViews(usize index) noexcept;
     void DropViews(usize index) noexcept;
     void RebuildChildren() noexcept;
     void DetachTab(usize index) noexcept;
+    // 탭 줄 목록에서 탭을 빼고 앞 탭 순번을 맞춘다(Tab::stack은 그대로다).
+    static void RemoveFromStack(Node& node, usize index) noexcept;
     Result<void> Place(usize index, SlotHandle target, DockSide side, usize insertion,
                        float share = 0.5f) noexcept;
     Result<void> Transfer(usize index, DockManager& destination, SlotHandle target, DockSide side,
@@ -332,9 +435,60 @@ private:
     void SyncTabWellHiding() noexcept;
     Result<SharedPtr<Element>> MakeUnhideButton(SlotHandle stack) noexcept;
     const UnhideButton* FindUnhideButton(SlotHandle stack) const noexcept;
+
+    // 사이드바 도우미다(44.4.4절, DockSidebarTabs.cpp).
+    // 가지 안에 탭 줄에 보이는 탭이 있는지다(없는 가지는 자리를 차지하지 않는다).
+    bool HasDocked(SlotHandle handle) const noexcept;
+    // 가지의 첫 묶음이다. 탭이 보이는 묶음이 먼저고, 없으면 첫 묶음이다.
+    SlotHandle FirstStackIn(SlotHandle handle) const noexcept;
+    // 묶음이 독 내용 폭에서 차지하는 구간이다(0..1, 시작·끝). 배치 전에도 안다.
+    Vec2 HorizontalSpan(SlotHandle handle) const noexcept;
+    // 묶음의 접은 탭 하나다(except는 빼고 찾는다, 없으면 MaxSize).
+    usize FindSidebarTabOf(SlotHandle stack, usize except) const noexcept;
+    // 탭 줄 순번 at을 접은 탭까지 센 순번으로 바꾼다.
+    usize StackPlace(SlotHandle stack, usize at) const noexcept;
+    // 순번 from에 탭이 들거나(insert) 빠질 때 접은 탭의 순번을 맞춘다.
+    void ShiftSidebarPlaces(SlotHandle stack, usize from, bool insert) noexcept;
+    // 단추와 서랍을 만들고 내용을 서랍으로 옮긴다. 실패하면 그대로다.
+    Result<void> EnterSidebar(usize index, DockSidebarSide side, float fraction) noexcept;
+    // 단추와 서랍을 없애고 내용을 되찾는다. 탭 줄에는 넣지 않는다.
+    void LeaveSidebar(usize index) noexcept;
+    // 접은 탭을 묶음의 옛 순번에 넣는다. 묶음에 한 자리를 확보하고 부른다.
+    void ReturnToStack(usize index) noexcept;
+    // 단추나 서랍으로 접은 탭을 찾는다(없으면 MaxSize).
+    usize FindSidebarTab(const Element* part) const noexcept;
+    // 창 좌표 아래 사이드바 단추의 탭이다(없으면 MaxSize).
+    usize SidebarTabAt(Vec2 windowPoint) const noexcept;
+    void OnSidebarButtonPressed(usize index) noexcept;
+    void OpenSidebarDrawer(usize index, SidebarOpening opening) noexcept;
+    void CloseSidebarDrawer(usize index) noexcept;
+    // 닫히는 서랍의 초점을 열기 전 요소로 돌린다.
+    void ReturnSidebarFocus(usize index) noexcept;
+    void PinSidebarTab(usize index, bool pinned) noexcept;
+    // 열린 서랍이 없는 쪽의 고정 서랍을 다시 연다(RebuildChildren이 부른다).
+    void SummonPinnedSidebarTabs() noexcept;
+    void DismissSidebarDrawersOutside(Span<const SharedPtr<Element>> path) noexcept;
+    // 단추와 열린 서랍을 활성 자식 끝에 더한다(RebuildChildren이 부른다).
+    void PushSidebarChildren() noexcept;
+    // 사이드바 폭과, 독 내용과의 틈까지 더한 폭이다(접은 탭이 없으면 0).
+    float SidebarWidth(DockSidebarSide side) const noexcept;
+    float SidebarSpan(DockSidebarSide side) const noexcept;
+    Result<void> ArrangeSidebars() noexcept;
+    // 줄에서 previous 다음 탭이다(MaxSize면 처음부터, 끝이면 MaxSize).
+    usize NextSidebarTab(DockSidebarSide side, usize previous) const noexcept;
+    // 자리를 차지하지 않는 가지의 사각형을 비운다.
+    void HideSubtree(SlotHandle handle) noexcept;
+    // 자리가 사이드바나 보이는 서랍 위인지다(독 배치 조작도, 끌어 놓기도 하지 않는다).
+    bool IsOverSidebar(Vec2 windowPoint, Vec2 local) const noexcept;
+    static usize SidebarIndex(DockSidebarSide side) noexcept;
     // 영역 좌표 local 아래 보이는 탭 머리의 탭 위치다(없으면 MaxSize).
     usize TabAtHeader(Vec2 local) const noexcept;
     Result<SharedPtr<Element>> MakeTabContextMenu() noexcept;
+    // 탭 메뉴의 "Dock to Sidebar" 항목이다(접을 수 없는 종류의 탭이면 더하지 않는다).
+    void AddDockToSidebarEntry(MenuBuilder& menu) noexcept;
+    // 사이드바 단추의 메뉴("Undock from Sidebar"·"Close Tab")다.
+    Result<SharedPtr<Element>>
+    MakeSidebarContextMenu(const SharedPtr<MenuContext>& context) noexcept;
     void OnTabContextMenuOpenChanged(bool open) noexcept;
 
     Allocator& allocator_;
@@ -371,6 +525,13 @@ private:
     String contextTab_;
     bool contextMenuOpen_ = false;
     bool floating_ = false;
+    // 사이드바를 뺀 독 내용 자리다(영역 좌표).
+    Box2<float> contentBounds_{};
+    // 쪽마다(SidebarIndex) 서랍이 받은 초점과 그 전 요소다.
+    DrawerFocus sidebarFocus_[2];
+    OutsidePressWatcher sidebarPresses_;
+    // 배치 복원 중이다 — 고정 서랍을 움직임 없이 편다.
+    bool summonInstantly_ = false;
 };
 
 } // namespace rocks::ui

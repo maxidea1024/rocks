@@ -3,6 +3,9 @@
 #include "../Selection/LevelSelection.h"
 #include "OutlinerActions.h"
 #include "OutlinerModel.h"
+#include "OutlinerFolderActions.h"
+#include "OutlinerPreferences.h"
+#include "OutlinerVisibilityPaint.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
@@ -54,9 +57,19 @@ enum class OutlinerMenuSection : uint8;
 // Outliner·Attach To 선택기 검색 상자의 힌트다(UE SSceneOutliner "Search...").
 inline constexpr TextLiteral OutlinerSearchHintText = Loc("Outliner.SearchHint", "Search...");
 
-// 열 머리의 열 번호다(STD63 — Item Label, Type. 보이기 눈은 viewport 뒤).
-inline constexpr usize OutlinerLabelColumn = 0;
-inline constexpr usize OutlinerTypeColumn = 1;
+// 열 머리의 열 번호다(STD63·STD272 — 보이기 눈, Item Label, Type).
+inline constexpr usize OutlinerVisibilityColumn = 0;
+inline constexpr usize OutlinerLabelColumn = 1;
+inline constexpr usize OutlinerTypeColumn = 2;
+
+// 보이기 눈 열의 그림·크기·툴팁이다(Docs/Design/RocksStrata 44.4.2절 4 — UE SceneOutlinerGutter).
+inline constexpr ui::VectorImageKey OutlinerVisibleIcon =
+    ui::VectorImageKey::FromPath("Common/Visible");
+inline constexpr ui::VectorImageKey OutlinerHiddenIcon =
+    ui::VectorImageKey::FromPath("Common/Hidden");
+inline constexpr Vec2 OutlinerVisibilityIconSize{16.0f, 16.0f};
+inline constexpr TextLiteral OutlinerVisibilityCellToolTipText = Loc(
+    "Outliner.Visibility.ToolTip", "Toggles the visibility of this object in the level editor.");
 
 // World 줄 글·아이콘이다(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 2 — UE
 // FWorldTreeItem GetWorldDescription·SWorldTreeLabel 툴팁·ClassIcon.World).
@@ -73,8 +86,27 @@ inline constexpr TextLiteral OutlinerBrowseToWorldText =
 inline constexpr TextLiteral OutlinerOpenWorldSettingsText =
     Loc("Outliner.World.WorldSettings", "World Settings");
 
+// Actor 폴더의 아이콘·색·Type 열 글이다(46.5절 — UE FActorFolderTreeItem GetIcon, 자식이 있고
+// 펼쳤으면 열린 그림).
+inline constexpr ui::VectorImageKey OutlinerFolderIcon =
+    ui::VectorImageKey::FromPath("AssetBrowser/Folder");
+inline constexpr ui::VectorImageKey OutlinerFolderOpenIcon =
+    ui::VectorImageKey::FromPath("AssetBrowser/FolderOpen");
+inline constexpr ui::VectorImageKey OutlinerCreateFolderIcon =
+    ui::VectorImageKey::FromPath("Outliner/CreateFolder");
+inline constexpr ui::ThemeSlot OutlinerFolderIconColor = ui::ThemeSlot::AccentFolder;
+inline constexpr TextLiteral OutlinerFolderTypeText = Loc("Outliner.Folder.Type", "Folder");
+
+// 현재 폴더 이름 뒤의 표시와 툴팁이다(46.6절 — UE SActorFolderTreeLabel). 이름과 띄우는 것은 행이
+// 한다.
+inline constexpr TextLiteral OutlinerCurrentFolderText =
+    Loc("Outliner.CurrentFolder.Mark", "(Current)");
+inline constexpr TextLiteral OutlinerCurrentFolderToolTipText =
+    Loc("Outliner.CurrentFolder.Mark.ToolTip",
+        "This is your current folder. New actors you create will appear here.");
+
 // Outliner 본체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·STD64·세부 11 — 견본
-// OutlinerView 이전, UE SSceneOutliner Actor 보기). 위 줄(검색 상자), 열 머리(Item Label·Type),
+// OutlinerView 이전, UE SSceneOutliner Actor 보기). 위 줄(검색 상자), 열 머리(눈·Item Label·Type),
 // 트리, 바닥 줄(Actor 수·고른 수)을 세로로 두고, 열린 레벨이 없으면 안내 글 "No level is open"만
 // 보인다. 레벨 세션 관찰(레벨 바뀜)과 레벨 문서 revision 관찰에서 다시 만들기를 한 번 미뤄 다음
 // 프레임 타이머에서 모델을 다시 만든다(같은 프레임 여러 변경을 합친다 — 화면 트리에 붙지 않았으면
@@ -193,21 +225,53 @@ public:
     // 미룬 다시 만들기를 지금 한다(self-test·시험 — 없으면 아무것도 하지 않는다).
     void FlushRebuild() noexcept;
 
-    // 이름 편집 검사다(행 InlineEditableText — 거부면 error에 문구, 24.5절 세부 11).
-    bool ValidateName(StringView text, Text& error) noexcept;
+    // key 행 이름 편집의 검사다(행 InlineEditableText — 거부면 error에 문구, 24.5절 세부 11).
+    // 폴더는 폴더 이름 규칙이다(46.1절).
+    bool ValidateName(uint64 key, StringView text, Text& error) noexcept;
     // 이름 편집 확정이다(행 — Rename 명령, 취소는 무시).
     void CommitRename(uint64 key, StringView text, ui::TextCommitReason reason) noexcept;
     // 고른 행 하나의 이름 편집을 연다(Rename 명령은 deferred — 다음 프레임). 하나가 아니면
     // 무시다.
     void BeginRename(uint32 user, bool deferred) noexcept;
-    // 트리에서 고른 Actor들을 지운다(Delete 명령).
+    // 고른 Actor(컴포넌트)와 폴더를 지운다(Delete 명령 — 기록 하나, 폴더 안의 것은 남는다).
     void DeleteSelection() noexcept;
+
+    // 고른 것을 넣은 새 폴더를 만들고 그 행을 골라 이름 편집을 연다(46.5절 — 도구 줄 단추·문맥
+    // 메뉴, UE SSceneOutliner::CreateFolder). 레벨이 없으면 Warning이다.
+    void CreateFolder() noexcept;
+    // 고른 폴더 하나 안에 빈 폴더를 만든다(이름 편집까지 — UE CreateSubFolder). 폴더 하나만 고른
+    // 것이 아니면 아무것도 하지 않는다.
+    void CreateSubfolder() noexcept;
+    // Create Folder 단추와 그 오른쪽 설정 단추다(self-test).
+    ui::Button* CreateFolderButton() const noexcept;
+    ui::MenuAnchor* SettingsButton() const noexcept;
+
+    // folder가 새 Actor가 들어갈 현재 폴더인지다(행의 "(Current)" — 46.6절).
+    bool IsCurrentFolder(const Guid& folder) const noexcept;
+    // folder(영이면 없앤다)를 현재 폴더로 한다(문맥 메뉴 — 실패는 Warning).
+    void SetCurrentFolder(const Guid& folder) noexcept;
+    // 빈 폴더 감추기를 바꾸고 저장한다(설정 메뉴 — 저장하지 못하면 그대로다).
+    void SetHideEmptyFolders(bool hide) noexcept;
 
     // 행 놓기 판정·놓기다(행이 부른다 — 판정 글은 끌기 장식).
     ui::DragOverReply DragOverRow(uint64 key, const ui::DragEvent& event) noexcept;
     bool DropOnRow(uint64 key, const ui::DragEvent& event) noexcept;
     // 행·빈 자리에서 끌기가 나갔다(장식 판정을 지운다).
     void LeaveDropTarget(const ui::DragEvent& event) noexcept;
+
+    // key 행이 편집기에서 보이는지다(눈 칸 — 모르는 키는 참).
+    bool IsRowVisible(uint64 key) const noexcept;
+    // key 행에 눈을 그리는지다(Actor가 없는 폴더는 비운다 — 46.5절).
+    bool HasRowEye(uint64 key) const noexcept;
+    // 눈 칸 누름이다(OutlinerViewVisibility.cpp): key 행이 고른 것이면 고른 항목 모두, 아니면 그
+    // 항목과 자손의 숨김을 뒤집고 칠하기를 연다. 참이면 칸이 capture를 쥐고 PaintVisibility·
+    // EndVisibilityPaint를 부른다. 바꿀 Actor가 없거나(빈 레벨) 시작하지 못하면 거짓이다(실패는
+    // Warning).
+    bool BeginVisibilityPaint(uint64 key, Vec2 window) noexcept;
+    // 앞 자리에서 window(창 좌표)까지 지나간 행에 같은 값을 칠한다(World 줄은 뺀다).
+    void PaintVisibility(Vec2 window) noexcept;
+    // 칠하기 기록을 닫는다(놓음·capture 잃음). 열린 칠하기가 없으면 아무것도 하지 않는다.
+    void EndVisibilityPaint() noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -223,6 +287,10 @@ public:
 private:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+    // 임시 숨김이 바뀌었다(명령·undo·redo — 눈 칸과 보임 정렬을 다시 맞춘다).
+    void OnVisibilityChanged(const EditDocument& document) noexcept override;
+    // 현재 폴더가 바뀌었다(명령·undo·redo — 행의 표시를 다시 묶는다).
+    void OnCurrentFolderChanged(const EditDocument& document) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
 
@@ -247,6 +315,12 @@ private:
     void Rebuild() noexcept;
     void ApplyFilter(StringView query) noexcept;
     void ApplySort(usize column, ui::ColumnSortMode mode) noexcept;
+    // 보임 정렬이면 지금 숨김으로 다시 정렬한다.
+    void ResortByVisibility() noexcept;
+    // key 행(World 줄이면 모든 뿌리)과 자손의 Actor를 out 뒤에 더한다.
+    Result<void> AppendRowActors(uint64 key, Array<ObjectHandle>& out) const noexcept;
+    // 열린 칠하기 안에서 actors에 그 값을 쓴다(실패는 Warning).
+    void ApplyVisibilityPaint(Span<const ObjectHandle> actors) noexcept;
     void UpdateFooter() noexcept;
     void ShowLevel(bool open) noexcept;
 
@@ -254,14 +328,28 @@ private:
     OutlinerEditTarget Target() const noexcept;
     // 트리에서 고른 Actor들이다(선택 순서). 할당 실패면 거짓(Warning).
     bool SelectedActors(Array<ObjectHandle>& out) const noexcept;
+    // 트리에서 고른 폴더들이다(선택 순서 — 폴더 고름은 트리에만 있다). 할당 실패면 거짓(Warning).
+    bool SelectedFolders(Array<Guid>& out) const noexcept;
+    // 폴더 명령(Create Folder·Move To)의 대상이다: 문서에서 고른 레벨 Actor(접힌 부모 아래라 행이
+    // 없는 것도 — 메뉴의 다른 명령과 같다)와 트리에서 고른 폴더. 할당 실패면 거짓(Warning).
+    bool FolderCommandItems(Array<ObjectHandle>& actors, Array<Guid>& folders) const noexcept;
+    // 트리에서 고른 폴더가 있는지, 폴더 하나만 골랐으면 그 항목 번호(아니면 OutlinerNoItem)다.
+    bool HasSelectedFolder() const noexcept;
+    uint32 OnlySelectedFolder() const noexcept;
     // 문서 선택 중 트리에 보이는 항목의 키다. 할당 실패면 거짓(Warning).
     bool DocumentSelectionKeys(Array<uint64>& out) const noexcept;
     // 트리 선택이 바뀌었다. 사용자 선택(Pointer·Navigation·Key)만 문서 선택 명령으로 보낸다.
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
+    // 트리에서 고른 World 줄·폴더를 ownSelection_에 기억한다. 할당 실패면 Warning 뒤 남은 것만이다.
+    void RememberOwnSelection() noexcept;
     // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
     void SyncTreeSelection() noexcept;
-    // 트리의 Actor 고름(World 줄 뺌)이 문서 선택 전부이고 wanted(보이는 문서 선택 키)와 같은지다.
-    bool TreeShowsDocumentSelection(Span<const uint64> wanted) const noexcept;
+    // 문서에서 고른 Actor를 out에 쓴다(문서가 없으면 비운다). 읽지 못하면 거짓이다(Warning).
+    bool DocumentActors(Array<ObjectHandle>& out) const noexcept;
+    // 지금 문서에서 고른 Actor를 트리가 맞춘 것으로 기억한다.
+    void RememberSyncedActors() noexcept;
+    // 문서에서 고른 Actor가 기억한 것 그대로인지다.
+    bool IsDocumentSelectionSynced() const noexcept;
     // 트리에서 key 행만 고르고 문서 선택 명령을 한 번 보낸다(오른쪽 누름 — Select 기록 하나).
     void SelectOnlyRow(uint64 key) noexcept;
     void RevealKey(uint64 key) noexcept;
@@ -272,26 +360,29 @@ private:
     // 끌어 놓기 부착 뒤 새 부모 펼치기·옮긴 항목 보이기가 걸려 있으면 한다(다시 만든 뒤 — 프레임
     // 일·FlushRebuild, UE SSceneOutliner Moved 처리 SetItemExpansion).
     void RunPendingExpand() noexcept;
+    // 걸려 있는 새 부모 펼치기를 지금 한다(다시 만들기가 선택을 맞추기 전에도 부른다 — 접힌 폴더로
+    // 옮긴 폴더의 고름이 남게).
+    void ExpandPendingParent() noexcept;
+    // index 항목의 접힌 조상(World 줄까지)을 펼친다. 펼친 것이 있으면 참이다(실패는 Warning).
+    bool ExpandAncestors(uint32 index) noexcept;
     // self-check: Add 메뉴 Recent에 놓은 Point Light 행이 있는지다(36장 36.4절).
     bool CheckRecentPlaced() noexcept;
     OutlinerRow* RowFor(uint64 key) const noexcept;
     uint64 RowKeyAt(Vec2 window) const noexcept;
 
-    ui::PointerReply BeginActorDrag(uint64 key, const ui::PointerEvent& event) noexcept;
+    // 고른 행들(Actor·폴더)의 끌기를 시작한다.
+    ui::PointerReply BeginRowDrag(uint64 key, const ui::PointerEvent& event) noexcept;
     bool IsOverTree(const ui::DragEvent& event) const noexcept;
     ui::DragOverReply DragOverArea(const ui::DragEvent& event) noexcept;
 
     // 범위 명령 목록을 만들어 Rename·Delete를 매핑한다(Initialize — 26.5절 4).
     Result<void> BuildCommands() noexcept;
-    // LevelEditor 셋의 목록을 만들어 선택 명령을 매핑한다(36장 36.3절 18 — 셋이 없으면 Warning
-    // 뒤 목록 없이 간다).
+    // LevelEditor 셋의 목록을 만들어 선택·보이기 명령을 매핑한다(36장 36.3절 18 — 셋이 없으면
+    // Warning 뒤 목록 없이 간다).
     Result<void> BuildLevelCommands() noexcept;
-    // 선택 명령이다(LevelSelection::Apply — 실패는 Warning).
-    bool CanApplySelection(LevelSelectionKind kind) const noexcept;
     // Tryout이 도는 동안 chord가 Strata.PlayWorld 셋에 묶여 있으면 참이다(레벨 목록이 그 키를 창
     // 목록에 넘긴다 — UE PlayWorld 목록 먼저, 36장 36.3절 18).
     bool YieldsToTryout(const ui::KeyChord& chord) const noexcept;
-    void ApplySelection(LevelSelectionKind kind) noexcept;
     // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
     uint32 CommandUser() const noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint32 user) noexcept;
@@ -303,6 +394,8 @@ private:
     // 가운데 대상 레벨 Actor다(LevelActorSelection — 할당 실패면 거짓, Warning).
     bool LevelActorSelection(Array<ObjectHandle>& out) const noexcept;
     void FillActorOptions(ui::MenuBuilder& menu) noexcept;
+    // Visibility 하위 메뉴다(44.4.2절 5 — UE FillElementVisibilityMenu: Selection·World 두 묶음).
+    Result<void> FillVisibility(ui::MenuBuilder& menu) noexcept;
     // Attach To 하위 메뉴다("None" 행·Actor 선택기). 고른 레벨 Actor가 없으면 NotFound다.
     Result<void> FillAttachTo(ui::MenuBuilder& menu) noexcept;
     // Detach 명령이다(고른 것 가운데 붙은 것이 있을 때 켜짐 — 실패는 Warning).
@@ -334,6 +427,36 @@ private:
     // World 줄이다(41장 41.4절 — OutlinerViewWorld.cpp). 트리 선택이 World 줄 하나인지다(문맥
     // 메뉴 Hierarchy 묶음).
     bool IsOnlyWorldSelected() const noexcept;
+    // Hierarchy 묶음을 채운다(UE FillDefaultContextBaseMenu — World 줄 항목, Create Folder·Create
+    // Subfolder, 폴더만 골랐으면 Select, 고른 것이 있으면 Move To — OutlinerViewFolders.cpp).
+    void FillHierarchySection(ui::MenuBuilder& menu) noexcept;
+    Result<void> FillFolderSelect(ui::MenuBuilder& menu) noexcept;
+    Result<void> FillMoveTo(ui::MenuBuilder& menu) noexcept;
+    // 고른 폴더 안의 Actor를 고른다(폴더 고름은 풀린다 — 없으면 거짓).
+    bool FolderContents(bool descendants, Array<ObjectHandle>& out) const noexcept;
+    void SelectFolderContents(bool descendants) noexcept;
+    // 고른 것을 folder(영이면 맨 위)로 옮긴다(Move To — 메뉴 전체를 닫은 뒤).
+    void MoveSelectionTo(const Guid& folder) noexcept;
+    // actors·folders를 옮기고, 성공하면 새 부모를 펼치고 첫 항목을 보인다(끌어 놓기·Move To).
+    void MoveItems(const Guid& folder, Span<const ObjectHandle> actors,
+                   Span<const Guid> folders) noexcept;
+    // 만든 폴더를 다시 만든 뒤 고르고 이름 편집을 연다(명령 결과를 받는다 — 실패는 Warning).
+    void ShowCreatedFolder(const CommandResult& result, const Guid& created) noexcept;
+    // 만든 폴더 고르기·이름 편집이 걸려 있으면 한다(다시 만든 뒤 — 프레임 일·FlushRebuild).
+    void RunPendingFolder() noexcept;
+    // 도구 줄의 Create Folder 단추를 만든다.
+    Result<SharedPtr<ui::Button>> MakeCreateFolderButton() noexcept;
+    // 도구 줄의 설정 단추와 그 메뉴다(46.6절 — OutlinerViewSettings.cpp).
+    Result<SharedPtr<ui::MenuAnchor>> MakeSettingsButton() noexcept;
+    Result<SharedPtr<ui::Element>> MakeSettingsMenu() noexcept;
+    // 사용자 설정을 붙이고 모델에 준다(Initialize).
+    void AttachPreferences() noexcept;
+    // Current Folder 묶음을 채운다(Make·Clear Current Folder).
+    void FillCurrentFolder(ui::MenuBuilder& menu) noexcept;
+    // 끄는 것을 접힌 folder 행 위에 잠시 두면 펼친다(folder가 폴더가 아니면 예약을 푼다).
+    void WatchHoverExpand(uint32 folder) noexcept;
+    void RunHoverExpand() noexcept;
+
     // World 묶음을 채운다(World 줄 하나를 골랐을 때만 — Browse to Asset·World Settings).
     void FillWorldSection(ui::MenuBuilder& menu) noexcept;
     // 레벨 에셋을 브라우저에서 보인다(브라우징이 있고 레벨이 색인에 있을 때 켜짐 — 실패는 Warning).
@@ -341,10 +464,11 @@ private:
     void BrowseToWorld() noexcept;
     // World Settings 패널을 연다(셸 확장 — 실패는 Warning).
     void OpenWorldSettings() noexcept;
-    // 트리 행 두 번 누르기다(World 줄이면 World Settings — Actor 줄은 뷰포트 단계 몫).
+    // 트리 행 두 번 누르기다(World 줄이면 World Settings, 폴더면 펼치고 접기, Actor면 viewport
+    // 초점).
     void OnItemDoubleClicked(uint64 key) noexcept;
-    // 떼기 판정이다(트리 빈 자리·World 줄 — 장식 글을 정한다).
-    ui::DragOverReply DetachVerdict(OutlinerDragOperation& operation) noexcept;
+    // folder(영이면 맨 위 — 트리 빈 자리·World 줄)로 옮기기 판정이다(장식 글을 정한다).
+    ui::DragOverReply MoveVerdict(OutlinerDragOperation& operation, const Guid& folder) noexcept;
     // 지금 레벨 경로의 마지막 이름이다(World 줄 이름 — 경로를 못 읽으면 Warning 뒤 경로 전체).
     void LevelName(String& out) const noexcept;
     // World 줄 self-test다(41.4절 8 — OutlinerViewWorldSelfTest.cpp). parent에 child가 붙은 열린
@@ -368,6 +492,14 @@ private:
     // Asset Options 검사다(36장 36.4절 PA4c — OutlinerViewAssetOptionsSelfTest.cpp). 참조가 없는
     // child를 고른 열린 레벨에서 부르고, 끝나면 놓은 Actor를 되돌려 child 하나를 고른 상태로 둔다.
     bool CheckAssetOptions(ObjectHandle child, const PanelSelfCheckContext& context) noexcept;
+    // 보이기 눈 검사다(44.4.2절 4 — OutlinerViewVisibilitySelfTest.cpp). parent에 child가 붙은 열린
+    // 레벨에서 부르고, 끝나면 모두 보이고 child 하나를 고른 상태로 둔다.
+    bool CheckVisibility(ObjectHandle parent, ObjectHandle child,
+                         const PanelSelfCheckContext& context) noexcept;
+    // Actor 폴더 검사다(46.7절 — OutlinerViewFoldersSelfTest.cpp). parent에 child가 붙은 열린
+    // 레벨에서 부르고, 끝나면 폴더가 없고 같은 부착에 child 하나를 고른 상태로 둔다.
+    bool CheckFolders(ObjectHandle parent, ObjectHandle child,
+                      const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
@@ -377,10 +509,14 @@ private:
     SharedPtr<OutlinerRowSource> source_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::SearchBox> search_;
+    SharedPtr<ui::Button> createFolder_;
+    SharedPtr<ui::MenuAnchor> settings_;
     SharedPtr<ui::HeaderRow> header_;
     SharedPtr<ui::TreeView> tree_;
     SharedPtr<ui::TextLabel> footer_;
     SharedPtr<ui::TextLabel> empty_;
+    // 보기 사용자 설정이다.
+    OutlinerPreferences preferences_;
     // 레벨이 없을 때 가운데에 보이는 자리다(안내 글 + 단추 줄).
     SharedPtr<ui::VerticalStack> emptyArea_;
     SharedPtr<ui::HorizontalStack> emptyRow_;
@@ -407,21 +543,36 @@ private:
     EditorDropHint areaHint_;
     // 구독 중인 레벨 문서다(레벨이 없으면 null).
     EditDocument* document_ = nullptr;
+    // 트리를 마지막으로 맞춘 문서 선택의 Actor다. 이것이 그대로면 트리에만 있는 고름(World
+    // 줄·폴더)이 남는다.
+    Array<ObjectHandle> syncedActors_;
+    // 트리에만 있는 고름(World 줄·폴더의 키)이다. 접히거나 검색에 걸러져 행이 없어도 기억했다가
+    // 다시 보이면 고른다(46.5절).
+    Array<uint64> ownSelection_;
     // 거르기 전 펼침 상태다(검색을 지우면 되돌린다).
     Array<uint64> expandedBeforeFilter_;
     // 미룬 일(다시 만들기·보이기·이름 편집 열기)의 프레임 타이머다(할 일이 없으면 놓는다).
     SharedPtr<ui::UiTimer> frameTimer_;
     // 다음 프레임에 보이게 할 항목·이름 편집을 열 항목이다.
     Optional<uint64> pendingReveal_;
+    // 열린 눈 칠하기다(누름에서 놓음까지).
+    Optional<OutlinerVisibilityPaint> paint_;
     // 다음 다시 만들기 뒤 펼칠 새 부모 항목이다(끌어 놓기 부착 — 24.5절 세부 11).
     Optional<uint64> pendingExpand_;
     Optional<uint64> pendingRename_;
+    // 다음 다시 만들기 뒤 고르고 이름 편집을 열 새 폴더다.
+    Optional<Guid> pendingFolder_;
+    // 끄는 것이 머무는 접힌 폴더와 펼칠 때까지의 타이머다.
+    Optional<uint64> hoverExpand_;
+    SharedPtr<ui::UiTimer> hoverTimer_;
     uint32 pendingRenameUser_ = 0;
     uint32 pendingRenameFrames_ = 0;
     uint64 requestId_ = 0;
     OutlinerActorCounts footerCounts_{};
     uint32 footerSelected_ = 0;
     bool rebuildPending_ = false;
+    // 칠하는 동안 숨김이 바뀌어 놓을 때 보임 정렬을 다시 한다.
+    bool visibilitySortPending_ = false;
     // 미룬 다시 만들기에 레벨 바뀜이 들었는지다(그러면 모두 펼친다 — UE 처음 펼침).
     bool levelChangedPending_ = false;
     // 트리 선택을 문서에 맞추는 중이다(트리 선택 알림을 Select로 되돌려 보내지 않는다).

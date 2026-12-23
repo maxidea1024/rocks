@@ -60,6 +60,9 @@ struct TextureRenderInfo {
     bool lightProfile = false;
     float lightProfileBrightness = 0.0f;
     float lightProfileTextureMultiplier = 0.0f;
+    // 에셋이 다시 저장되어 새 판을 준비하고 있다(이 값은 아직 옛 판이다 — Docs/Design/RocksStrata
+    // 49.3절). 도구 창이 "준비 중"을 보이는 데 쓴다.
+    bool refreshing = false;
 };
 
 } // namespace rocks

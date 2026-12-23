@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::previewMesh",
+      "id": "9507dae660ee429992ccc393b05721c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::previewShape",
+      "id": "680916ef8f6341e8a7d44f0e027b3309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialEditorSettings",
+      "id": "6a349bf4be3a4029b7a8a0304a394706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialPreviewShape",
+      "id": "521aef0d219f4ae1a3c9572894a07735",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

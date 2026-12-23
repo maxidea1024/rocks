@@ -1,6 +1,7 @@
 #include "DockTabHeader.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -14,12 +15,18 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogDockTab{"ToolElements.DockTab"};
+// 깜빡임 시간과 횟수다(UE SDockTabDefs — SDockTab.cpp 21·24행: 1초, 초당 두 번).
+constexpr double DockTabFlashSeconds = 1.0;
+constexpr float DockTabFlashCount = 2.0f;
 // 닫기 버튼이다(Docs/Design/UiToolkit 6.1절 — UE SDockTab 743–757행 CloseButton, 아이콘
 // StarshipCoreStyle 1866–1869행 close-small Icon16x16). 칸은 아이콘 + 여백(UE ContentPadding
 // (0, 1.5, 0, 0)을 세로 가운데로 둔 크기)이다.
 constexpr Vec2 CloseIconSize{16.0f, 16.0f};
 constexpr float CloseSlotWidth = 20.0f;
 constexpr float CloseSlotHeight = 18.0f;
+// 탭 아이콘 크기와 이름까지의 간격이다(UE Icon16x16, IconBorderPadding 4).
+constexpr Vec2 TabIconSize{16.0f, 16.0f};
+constexpr float TabIconGap = 4.0f;
 constexpr TextLiteral CloseTabText = Loc("ToolElements.DockTab.Close", "Close Tab");
 
 void SetCloseAccessibility(Button& button, bool foreground) noexcept {
@@ -119,6 +126,41 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
     return result;
 }
 
+Result<void> DockTabHeader::SetIcon(VectorImageKey icon) noexcept {
+    if (icon.IsNull()) {
+        if (icon_) {
+            (void)RemoveChild(*icon_);
+            icon_.Reset();
+            InvalidateLayout();
+        }
+
+        return Result<void>::Success();
+    }
+
+    const StyleBrush brush = StyleBrush::SvgForeground(icon, TabIconSize);
+    if (icon_) {
+        return icon_->SetStyleBrush(brush);
+    }
+
+    auto made = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value()->SetDesiredSize(TabIconSize);
+    made.Value()->SetVisibility(Visibility::HitTestInvisible);
+    auto result = made.Value()->SetStyleBrush(brush);
+    if (result) {
+        result = TryAddChild(made.Value());
+    }
+
+    if (result) {
+        icon_ = made.Value();
+    }
+
+    return result;
+}
+
 bool DockTabHeader::IsCloseButtonAt(Vec2 windowPoint) const noexcept {
     return closeButton_ && (foreground_ || IsHovered()) &&
            closeButton_->GetGeometry().Contains(windowPoint);
@@ -163,8 +205,11 @@ Vec2 DockTabHeader::ComputeDesiredSize(float) const noexcept {
         child && child->GetVisibility() != Visibility::Collapsed ? child->GetDesiredSize() : Vec2{};
     const Vec4 padding = Padding();
     const float closeWidth = closeButton_ ? CloseSlotWidth : 0.0f;
-    return {content.x + closeWidth + padding.x + padding.z,
-            math::Max(content.y, closeButton_ ? CloseSlotHeight : 0.0f) + padding.y + padding.w};
+    const float iconWidth = icon_ ? TabIconSize.x + TabIconGap : 0.0f;
+    const float height = math::Max(
+        content.y, math::Max(closeButton_ ? CloseSlotHeight : 0.0f, icon_ ? TabIconSize.y : 0.0f));
+    return {iconWidth + content.x + closeWidth + padding.x + padding.z,
+            height + padding.y + padding.w};
 }
 
 Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
@@ -175,13 +220,23 @@ Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
     const Vec2 inner{math::Max(0.0f, geometry.size.x - padding.x - padding.z),
                      math::Max(0.0f, geometry.size.y - padding.y - padding.w)};
     const float closeWidth = closeButton_ ? math::Min(CloseSlotWidth, inner.x) : 0.0f;
+    // 아이콘은 이름보다 먼저 자리를 받는다. 좁아지면 이름이 줄고, 더 좁아지면 아이콘이 잘린다.
+    const float iconWidth =
+        icon_ ? math::Min(TabIconSize.x + TabIconGap, math::Max(0.0f, inner.x - closeWidth)) : 0.0f;
     Element* child = ChildAt(0);
     auto result = Result<void>::Success();
-    if (child && child->GetVisibility() != Visibility::Collapsed) {
+    if (icon_) {
+        result = icon_->ArrangeIfNeeded(GetGeometry().MakeChild(
+            TabIconSize, {1, 0, 0, 1, padding.x, padding.y + (inner.y - TabIconSize.y) * 0.5f}, {},
+            {}));
+    }
+
+    if (result && child && child->GetVisibility() != Visibility::Collapsed) {
         const float height = math::Min(inner.y, child->GetDesiredSize().y);
         const float top = padding.y + (inner.y - height) * 0.5f;
-        result = child->ArrangeIfNeeded(GetGeometry().MakeChild(
-            {math::Max(0.0f, inner.x - closeWidth), height}, {1, 0, 0, 1, padding.x, top}, {}, {}));
+        result = child->ArrangeIfNeeded(
+            GetGeometry().MakeChild({math::Max(0.0f, inner.x - closeWidth - iconWidth), height},
+                                    {1, 0, 0, 1, padding.x + iconWidth, top}, {}, {}));
     }
 
     if (result && closeButton_) {
@@ -196,18 +251,68 @@ Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
     return result;
 }
 
+void DockTabHeader::Flash() noexcept {
+    flashTimer_.Reset();
+    flashSeconds_ = 0.0;
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!app || !self) {
+        return;
+    }
+
+    auto timer = app->StartFrameTimer(
+        self, Delegate<void(double)>::CreateLambda([this](double delta) noexcept {
+            flashSeconds_ += delta > 0 ? delta : 0;
+            if (flashSeconds_ >= DockTabFlashSeconds) {
+                flashTimer_.Reset();
+            }
+
+            InvalidatePaint();
+        }));
+    if (!timer) {
+        Log::Warning(LogDockTab, "The tab flash timer could not start ({Error})",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    flashTimer_ = Move(timer.Value());
+    InvalidatePaint();
+}
+
+float DockTabHeader::FlashOpacity() const noexcept {
+    if (!flashTimer_) {
+        return 0.0f;
+    }
+
+    // UE SDockTab::GetFlashValue다: 사인파를 0..1로 옮기고 남은 시간만큼 줄인다.
+    const auto progress = static_cast<float>(flashSeconds_ / DockTabFlashSeconds);
+    const float wave =
+        0.5f * (math::Sin(progress * 2.0f * math::Pi<float> * DockTabFlashCount) + 1.0f);
+    return wave * (1.0f - progress);
+}
+
 Result<void> DockTabHeader::OnPaint(PaintList& list, int32 layer) const noexcept {
     // UE SDockTab::GetImageBrush: 앞 탭 → ForegroundBrush, 올림 → HoveredBrush, 그 밖 →
     // NormalBrush.
     const StyleBrush& brush = foreground_   ? style_.foreground
                               : IsHovered() ? style_.hovered
                                             : style_.normal;
-    if (brush.mode == BrushMode::None) {
+    if (brush.mode != BrushMode::None) {
+        auto painted = list.TryAddBrush(
+            GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()), {1, 1, 1, 1}, layer);
+        if (!painted) {
+            return painted;
+        }
+    }
+
+    // 깜빡임은 바탕 위, 글자 아래다(UE는 글자까지 덮는다 — 읽히게 아래에 둔다).
+    const float flash = FlashOpacity();
+    if (flash <= 0.0f || style_.flash.mode == BrushMode::None) {
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
-                            {1, 1, 1, 1}, layer);
+    return list.TryAddBrush(GetGeometry(), style_.flash.Resolve(list.Theme(), list.ColorContext()),
+                            {1, 1, 1, flash}, layer);
 }
 
 void DockTabHeader::ApplyStyles(const UiHostServices& host) noexcept {

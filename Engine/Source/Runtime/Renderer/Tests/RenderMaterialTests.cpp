@@ -15,6 +15,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
 #include <Task/WorkerScheduler.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // RS0b2 시험이다(Docs/Design/Renderer 23.4절): 적용 순서(다시 묶은 뒤 옛 머티리얼 제거, 사용 중
@@ -880,6 +881,112 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->revision > added);
     CHECK(row->textures[0] == swapped[0]);
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
+}
+
+// 기술 교체(SceneChangeList::materialReplaces — Rocks Strata 49.4절): artifact·칸 수·blend가 달라도
+// id와 사용자 수는 그대로이고, 내용이 같아도 revision이 오르며, 장면이 section 판정을 다시 해
+// 불투명 → 투명 pass로 옮긴다. 거부된 교체(없는 id·칸 수 불일치·죽은 profile)와 할당 실패는 행을
+// 그대로 둔다. 손상된 새 기술은 Failed로 바뀌고, 다음 교체가 되살린다.
+TEST(RenderMaterial_ReplaceKeepsIdAndUsers) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterial first(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), first));
+    const RenderMaterialId sections[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    const render::RenderMaterial* row = bench.materials.Find(Material(0));
+    REQUIRE(row != nullptr && row->verdict == RenderMaterialVerdict::Draw);
+    const uint32 users = bench.materials.UserCount(Material(0));
+    REQUIRE(users != 0);
+    CHECK(!bench.Batches(MeshPass::BasePass).IsEmpty());
+    uint64 revision = row->revision;
+
+    // 같은 내용의 다른 사본도 revision을 올린다(빌린 span이 바뀌었다).
+    renderer_test::TestMaterial copy(bench.allocator, {});
+    REQUIRE(bench.materials.Replace(Material(0), copy.Desc()));
+    CHECK(row->revision > revision && row->artifact == &copy.artifacts[0]);
+    CHECK(bench.materials.UserCount(Material(0)) == users);
+    REQUIRE(bench.materials.Changed().Size() == 1);
+    CHECK(bench.materials.Changed()[0] == Material(0));
+    bench.materials.ClearChanged();
+    revision = row->revision;
+
+    // 텍스처 칸이 생기고 투명으로 바뀐 판이다.
+    renderer_test::TestMaterialOptions changed;
+    changed.blendMode = BlendMode::Translucent;
+    changed.usesTexture = true;
+    changed.shaderSet = 0x5B;
+    renderer_test::TestMaterial second(bench.allocator, changed);
+    REQUIRE(second.ready);
+    const uint64 oldBundle = row->bundleId;
+    REQUIRE(bench.materials.Replace(Material(0), second.Desc()));
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.Size() == 1);
+    CHECK(row->bundleId != oldBundle && row->revision > revision);
+    CHECK(bench.materials.UserCount(Material(0)) == users);
+    CHECK(bench.Batches(MeshPass::BasePass).IsEmpty());
+    revision = row->revision;
+
+    // 거부는 행을 그대로 둔다.
+    CHECK(bench.materials.Replace(Material(0, 2), first.Desc()).Error() == ErrorCode::StaleHandle);
+    CHECK(bench.materials.Replace(Material(5), first.Desc()).Error() == ErrorCode::StaleHandle);
+    render::RenderMaterialDesc wrongCount = second.Desc();
+    wrongCount.textures = {};
+    CHECK(bench.materials.Replace(Material(0), wrongCount).Error() == ErrorCode::InvalidArgument);
+    render::RenderMaterialDesc deadProfile = first.Desc();
+    deadProfile.subsurfaceProfileOverride = render::RenderSubsurfaceProfileId{SlotHandle{3, 1}};
+    CHECK(bench.materials.Replace(Material(0), deadProfile).Error() == ErrorCode::NotFound);
+    CHECK(row->revision == revision && row->artifact == &second.artifacts[0]);
+    CHECK(row->textures.Size() == 1 && bench.materials.Changed().IsEmpty());
+
+    // 손상된 판은 Failed, 고친 판은 다시 그린다.
+    renderer_test::TestMaterialOptions broken;
+    broken.corrupt = true;
+    renderer_test::TestMaterial corrupt(bench.allocator, broken);
+    REQUIRE(bench.materials.Replace(Material(0), corrupt.Desc()));
+    CHECK(row->reason == RenderMaterialReason::Failed);
+    REQUIRE(bench.materials.Replace(Material(0), second.Desc()));
+    REQUIRE(row->verdict == RenderMaterialVerdict::Draw && row->artifact != nullptr);
+
+    // 내용 버리기: 빌린 데이터가 남지 않고 Failed다. 사용자는 그대로다.
+    bench.materials.DropContent(Material(0));
+    CHECK(row->reason == RenderMaterialReason::Failed && row->artifact == nullptr);
+    CHECK(row->artifacts.IsEmpty() && row->parameters.IsEmpty() && row->textures.IsEmpty());
+    CHECK(bench.materials.UserCount(Material(0)) == users);
+    bench.materials.DropContent(Material(5));
+    REQUIRE(bench.materials.Replace(Material(0), first.Desc()));
+    CHECK(row->verdict == RenderMaterialVerdict::Draw && row->textures.IsEmpty());
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(!bench.Batches(MeshPass::BasePass).IsEmpty());
+}
+
+// 기술 교체의 할당 실패: 어느 할당이 실패해도 머티리얼은 그대로이고 다음 시도가 된다.
+TEST(RenderMaterial_ReplaceAllocationFailureKeepsRow) {
+    SystemAllocator allocator;
+    renderer_test::TestMaterialContext context;
+    renderer_test::TestMaterial first(allocator, {});
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterial second(allocator, textured);
+    REQUIRE(first.ready && second.ready);
+    test::NFailAllocator failing(allocator);
+    render::RenderMaterialTable table(failing);
+    table.SetContext(&context.context);
+    REQUIRE(table.Add(Material(0), first.Desc()));
+    table.ClearChanged();
+    const render::RenderMaterial* row = table.Find(Material(0));
+    REQUIRE(row != nullptr);
+    const uint64 revision = row->revision;
+    failing.FailOnAttempt(1);
+    const auto failed = table.Replace(Material(0), second.Desc());
+    failing.DisableFailure();
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::OutOfMemory);
+    CHECK(row->revision == revision && row->artifact == &first.artifacts[0]);
+    CHECK(row->textures.IsEmpty() && row->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(table.Replace(Material(0), second.Desc()));
+    CHECK(row->revision > revision && row->artifact == &second.artifacts[0]);
 }
 
 // 시험 13: 판정 문맥을 붙이면 머티리얼 없는 section이 Wait에서 MissingDefault로 바뀌고(리뷰 —

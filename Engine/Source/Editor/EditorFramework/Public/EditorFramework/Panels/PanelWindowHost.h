@@ -26,6 +26,10 @@ public:
     virtual bool IsOpenInWindow(StringView id) const noexcept = 0;
     // 떠 있는 창에 열린 패널 id를 닫는다(창이 비면 닫힌다). 닫을 것이 없으면 거짓이다.
     virtual Result<bool> CloseInWindow(StringView id) noexcept = 0;
+    // 주 독 영역이나 떠 있는 창에 열린 패널 id의 탭과 창을 앞으로 내고 탭을 깜빡인다(UE
+    // FTabManager::DrawAttention — 다른 창에서 데려올 때). 열려 있지 않으면 거짓이다. 오류: 탭
+    // 앞으로 하기 오류.
+    virtual Result<bool> DrawAttention(StringView id) noexcept = 0;
 
 protected:
     ~PanelWindowHost() = default;

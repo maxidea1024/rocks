@@ -1403,6 +1403,87 @@ bool StoredNavigationIs(EditorPackageSet& set, uint64 id, Span<const uint8> expe
 
 } // namespace
 
+#if ROCKS_WITH_EDITOR_DATA
+// Actor 폴더(Docs/Design/RocksStrata 46.3절)는 레벨 패키지에 저장된다: 두 겹 폴더와 Actor의 폴더
+// id가 다시 연 레벨에서 같다. 폴더가 없는 레벨은 빈 목록이다.
+TEST(LevelEditing_ActorFoldersRoundTrip) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-folders");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.files.Ready());
+    REQUIRE(project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto path = ParseLogicalPath(env.allocator, "/Game/Maps/Folders");
+    REQUIRE(path);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, path.Value(), FixedId(MainId)));
+
+    constexpr Guid Outer{0x0f01de0000000001ull, 0x21};
+    constexpr Guid Inner{0x0f01de0000000001ull, 0x22};
+    Guid entity;
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 1);
+        REQUIRE(world.Get() != nullptr);
+        auto opened = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+        REQUIRE(opened);
+        const ObjectHandle level = opened.Value().level;
+        auto empty = world->With<Level>(
+            level, [](Level& value) noexcept { return value.Folders().IsEmpty(); });
+        CHECK(empty && empty.Value());
+        SpawnParams params;
+        params.level = level;
+        auto actor = world->SpawnActor<SaveActor>(params);
+        REQUIRE(actor);
+        entity = world->GetEntityId(actor.Value());
+        REQUIRE(world->With<Level>(level, [&](Level& value) noexcept {
+            if (auto added = value.AddFolder(Outer, "Lights", Guid{}); !added) {
+                return added;
+            }
+
+            return value.AddFolder(Inner, "Indoor", Outer);
+        }));
+        REQUIRE(world->With<Actor>(actor.Value(),
+                                   [&](Actor& value) noexcept { value.SetFolderId(Inner); }));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, level, FixedId(MainId)));
+    }
+
+    UniquePtr<World> world = MakeEditorWorld(env, 2);
+    REQUIRE(world.Get() != nullptr);
+    auto opened = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+    REQUIRE(opened);
+    CHECK(!opened.Value().readOnly);
+    auto kept = world->With<Level>(opened.Value().level, [&](Level& value) noexcept {
+        const LevelFolder* outer = value.FindFolder(Outer);
+        const LevelFolder* inner = value.FindFolder(Inner);
+        return value.Folders().Size() == 2u && outer != nullptr && inner != nullptr &&
+               outer->label.View() == "Lights" && outer->parent == Guid{} &&
+               inner->label.View() == "Indoor" && inner->parent == Outer;
+    });
+    CHECK(kept && kept.Value());
+    bool found = false;
+    world->ForEachActor([&](ObjectHandle actor) noexcept {
+        auto folder =
+            world->With<Actor>(actor, [](Actor& value) noexcept { return value.FolderId(); });
+        if (world->GetEntityId(actor) == entity) {
+            found = folder && folder.Value() == Inner;
+        }
+    });
+    CHECK(found);
+}
+#endif
+
 // 저장이 navigation system에서 레벨 데이터를 받아 bulk로 둔다(Docs/Design/Navigation 5.6절):
 // 성공이면 새 byte, 짓지 않은 세션(NotReady)·다른 오류·navigation system 없음이면 옛 byte를 옮긴다,
 // 사본 저장은 사본에만 쓰고 필드·저장소를 되돌린다.

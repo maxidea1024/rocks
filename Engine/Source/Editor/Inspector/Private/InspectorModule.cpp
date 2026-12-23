@@ -9,6 +9,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
@@ -221,7 +222,8 @@ public:
                            .makeContent = PanelContentFactory::CreateLambda(
                                [this, index](const PanelContext& panelContext) noexcept {
                                    return MakePanel(panelContext, index);
-                               })},
+                               }),
+                           .icon = panel_icons::Details},
                  .placement = placement,
                  .lease = context.Lease(),
                  .selfCheck = index == 0 ? PanelSelfCheck::CreateStatic(&CheckInspectorPanel)
@@ -313,7 +315,8 @@ private:
                        .makeContent = PanelContentFactory::CreateLambda(
                            [this](const PanelContext& panelContext) noexcept {
                                return MakeWorldSettingsPanel(panelContext);
-                           })},
+                           }),
+                       .icon = panel_icons::WorldSettings},
              .placement = {.relativeTo = InspectorDefaultViewId, .side = ui::DockSide::Center},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckWorldSettingsPanel),

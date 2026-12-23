@@ -146,7 +146,8 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
                            }
 
                            return found->extension.panel.makeContent.Execute(context);
-                       })};
+                       }),
+                   .icon = panel.icon};
     if (auto registered = panels_->Register(Move(desc)); !registered) {
         Log::Error(LogEditorFramework,
                    "Panel extension '{Panel}' could not be registered ({Error})", panel.id,

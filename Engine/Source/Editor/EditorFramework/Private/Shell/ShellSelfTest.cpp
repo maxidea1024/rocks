@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include "../Console/ConsoleInput.h"
 #include "../ElementTree/ElementTreeSource.h"
 #include "../ElementTree/ElementTreeView.h"
 #include "../Projects/ProjectsView.h"
@@ -30,8 +31,11 @@
 #include "ShellSparksCommands.h"
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
+#include "ShellSelfTestAssetRefresh.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
+#include "ShellSelfTestSidebar.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
 #include "ShellSparksSave.h"
@@ -93,6 +97,7 @@
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
+#include <ToolElements/Drawers/BarSection.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <ToolElements/Menus/MenuBar.h>
@@ -111,6 +116,8 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Controls/Hyperlink.h>
+#include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -176,6 +183,12 @@ constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
 constexpr StringView ToolBarSettingsMenuFileName = "ToolBarSettingsMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
+constexpr StringView FocusOnDockedFileName = "OutputLogFocusOnDocked.ppm";
+// 서랍 로그에 넣어 독 탭으로 넘어가는지 보는 검색 글이다(셸 시작 로그에 늘 있다).
+constexpr StringView DockedLogSelfTestSearch = "Rocks";
+constexpr StringView ConsoleSuggestionsFileName = "ConsoleSuggestions.ppm";
+// 콘솔 검사가 치는 이름 앞부분이다(EngineAssets 설정 넷 — 명령이 없어 값만 보인다).
+constexpr StringView ConsoleSelfTestPrefix = "asset.pump.";
 // Message Log 패널 캡처와 검사 listing이다(ScriptRuntime 32.126절 d3-D6 EI6f4d3b).
 constexpr StringView MessageLogFileName = "MessageLog.ppm";
 // Retire ID 확인 대화상자 캡처다(ScriptRuntime 37-EI6f4d.ko.md 32.127절 d4-D2).
@@ -188,6 +201,9 @@ constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 콤보를 Add 뒤에 달면 하나 늘고 뒤 블록이 한 칸씩 밀린다(41장 41.6절 1).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
 constexpr usize ToolBarSelfTestBlockCount = 11;
+// 상태 표시줄·주 툴바의 높이다(논리 픽셀 — UE 값, 44장 44.4.3 1).
+constexpr float StatusBarSelfTestHeight = 32.0f;
+constexpr float MainToolBarSelfTestHeight = 40.0f;
 // Add 콤보 블록 번호와 Sparks 콤보 블록 번호(있을 때)다.
 constexpr usize ToolBarAddBlock = 3;
 constexpr usize ToolBarSparksBlock = 4;
@@ -242,6 +258,18 @@ constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
 };
 // 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
 constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
+// 미리보기 창 검사가 여는 엔진 에셋과 그 편집기 이름이다.
+struct PreviewWindowSelfTest {
+    StringView path;
+    StringView editorName;
+};
+constexpr PreviewWindowSelfTest PreviewWindowSelfTests[] = {
+    // TextureEditor 7.4절 — 2D 하나와 cube 하나.
+    {"/Engine/Editor/Preview/T_PreviewGrid", "TextureEditor"},
+    {"/Engine/Editor/Preview/T_PreviewStudio", "TextureEditor"},
+    // MaterialEditor 6.5절.
+    {EngineTestMaterialPath, MaterialWindowEditorName},
+};
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -327,6 +355,18 @@ bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
     expect(statusSized, "the status bar has a size");
     expect(areaSized && statusSized && area.Value().max.y <= status.Value().min.y + LayoutTolerance,
            "the status bar is below the dock area");
+    // 상태 표시줄은 UE와 같은 높이 32이고 주 툴바는 40이다(44.4.3 1 — 부품이 넘치면 여기서 걸린다).
+    const auto heightIs = [](const ui::Element& element, float expected) noexcept {
+        return math::Abs(element.GetGeometry().size.y - expected) <= LayoutTolerance;
+    };
+    expect(heightIs(*content.statusBar, StatusBarSelfTestHeight), "the status bar is 32 high");
+    expect(heightIs(*content.toolBar, MainToolBarSelfTestHeight), "the main tool bar is 40 high");
+    const auto* toolSection = ui::ElementCast<ui::BarSection>(content.statusToolBar->Parent());
+    const auto* progressSection =
+        ui::ElementCast<ui::BarSection>(content.progress->Root()->Parent());
+    expect(toolSection != nullptr && !toolSection->IsEmptySection() && progressSection != nullptr &&
+               progressSection->IsEmptySection() == !content.progress->IsShown(),
+           "the status bar keeps its tool bar and progress in sections and folds the empty one");
     return areaSized && statusSized && menu != nullptr && headers;
 }
 
@@ -1173,6 +1213,94 @@ bool RouteSelfTestChord(ui::Application& app, input::Key modifier, input::Key ke
     return held && handled && handled.Value();
 }
 
+// 콘솔 입력 검사다(44.4.3 2): `~`가 입력으로 초점을 옮기고 그 글자는 들어가지 않는다. 글자를 치면
+// 제안이 위로 열린다(캡처 ConsoleSuggestions.ppm). Enter가 줄을 실행하고 상자를 비우며 이력에
+// 남는다. 다시 `~`가 Output Log 서랍을 열고, 한 번 더 누르면 닫고 초점을 전으로 돌린다. Esc는
+// 목록·글자·초점 순으로 물린다. 끝나면 서랍은 닫혀 있다.
+void CheckConsoleCycle(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       const ShellContent& content, ShellDrawers& drawers,
+                       const auto& expect) noexcept {
+    ui::DrawerBar& bar = *content.drawers;
+    ui::Application& app = primary.App();
+    ConsoleInput* console = drawers.Console();
+    expect(console != nullptr && console->Input() != nullptr,
+           "the status bar has the console command box");
+    if (console == nullptr || console->Input() == nullptr) {
+        return;
+    }
+
+    ui::SuggestionTextBox& input = *console->Input();
+    const auto type = [&app](StringView text) noexcept {
+        for (const char letter : Span<const char>(text.Data(), text.ByteCount())) {
+            (void)app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)));
+        }
+    };
+    // 실제 키처럼 누름 뒤에 글자가 따라온다.
+    const auto pressConsoleKey = [&]() noexcept {
+        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Grave));
+        type("`");
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Grave));
+        return handled && handled.Value();
+    };
+    const auto pressKey = [&app](input::Key key) noexcept {
+        (void)app.RouteKey(0, input::InputEvent::KeyDown(key));
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+    };
+    const auto settle = [&]() noexcept {
+        if (!DrawShellFrames(windows)) {
+            return false;
+        }
+
+        bar.FinishAnimations();
+        return DrawShellFrames(windows);
+    };
+
+    const SharedPtr<ui::Element> before = app.GetFocus(0);
+    expect(pressConsoleKey() && console->HasInputFocus() && input.GetText().IsEmpty(),
+           "~ moves the keyboard to the console command box without typing it");
+    type(ConsoleSelfTestPrefix);
+    expect(settle() && input.IsShowingSuggestions() && !input.Suggestions().IsEmpty(),
+           "typing a console name shows suggestions");
+    auto box = input.GetGeometry().WindowBounds();
+    auto row = input.IsShowingSuggestions() && input.SuggestionRow(0) != nullptr
+                   ? input.SuggestionRow(0)->GetGeometry().WindowBounds()
+                   : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    expect(box && row && row.Value().max.y <= box.Value().min.y + LayoutTolerance,
+           "the console suggestions open above the box");
+    ShellImage image(allocator);
+    expect(CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, ConsoleSuggestionsFileName),
+           "the console suggestions capture is written");
+
+    pressKey(input::Key::Down);
+    String line(allocator);
+    const bool copied = line.TryAssign(input.GetText()).IsOk();
+    pressKey(input::Key::Enter);
+    expect(copied && !line.IsEmpty() && input.GetText().IsEmpty() && !input.IsShowingSuggestions(),
+           "Enter runs the console line and clears the box");
+    pressKey(input::Key::Up);
+    expect(input.GetText() == line.View(), "Up brings back the last console line");
+    pressKey(input::Key::Escape);
+    expect(input.GetText().IsEmpty() && console->HasInputFocus(),
+           "Escape closes the console history and keeps the keyboard in the box");
+
+    expect(pressConsoleKey() && settle() && bar.IsOpen(OutputLogDrawerId) &&
+               !console->HasInputFocus(),
+           "~ in the console command box opens the Output Log drawer");
+    expect(pressConsoleKey() && settle() && !bar.IsOpen(OutputLogDrawerId) &&
+               !console->HasInputFocus() && app.GetFocus(0) == before,
+           "~ closes the Output Log drawer and returns the keyboard");
+    expect(pressConsoleKey() && pressConsoleKey() && settle() && bar.IsOpen(OutputLogDrawerId),
+           "~ twice opens the Output Log drawer again");
+    pressKey(input::Key::Escape);
+    expect(settle() && !bar.IsOpen(OutputLogDrawerId) && app.GetFocus(0) == before,
+           "Escape closes the Output Log drawer and returns the keyboard");
+    expect(pressConsoleKey() && console->HasInputFocus(), "~ starts the console cycle again");
+    pressKey(input::Key::Escape);
+    expect(!console->HasInputFocus() && app.GetFocus(0) == before,
+           "Escape in the empty console command box returns the keyboard");
+}
+
 // 상태 표시줄 서랍 검사다(20.10절 STD163): 단추가 Content Drawer·Output Log 순이다. Ctrl+Space가
 // Content Drawer를 열고(끝 높이는 독 영역 칸 × 처음 비율, 서랍 전용 Asset Browser 내용, 그 안에
 // 초점) 캡처 ContentDrawer.ppm을 쓴다. 독 영역 누름이 닫는다. Alt+~가 Output Log 서랍을 열고 캡처
@@ -1185,8 +1313,8 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     const StringView assets = drawers.AssetsDrawer();
     expect(!assets.IsEmpty(), "the Asset Browser adds the Content Drawer");
     expect(bar.DrawerCount() == 2 && !assets.IsEmpty() &&
-               bar.ChildAt(0) == bar.FindButton(assets) &&
-               bar.ChildAt(1) == bar.FindButton(OutputLogDrawerId),
+               bar.FindButton(assets)->IsWithin(*bar.ChildAt(0)) &&
+               bar.FindButton(OutputLogDrawerId)->IsWithin(*bar.ChildAt(1)),
            "the status bar has the Content Drawer and Output Log buttons in order");
     if (assets.IsEmpty()) {
         return;
@@ -1222,17 +1350,17 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     const SharedPtr<ui::Element> browser = drawers.PanelContent(assets);
     const ui::DrawerStyle& style = bar.Style();
     const float layerHeight = overlay != nullptr ? boundsOf(*overlay).Size().y : 0.0f;
-    const float expected = math::Clamp(layerHeight * style.initialFraction, style.minHeight,
+    const float expected = math::Clamp(layerHeight * style.initialFraction, style.minExtent,
                                        layerHeight * style.maxFraction);
     expect(settled && overlay != nullptr && overlay->Openness() == 1.0f &&
-               math::Abs(overlay->CurrentHeight() - expected) <= LayoutTolerance,
+               math::Abs(overlay->CurrentExtent() - expected) <= LayoutTolerance,
            "the Content Drawer opens to the initial fraction of the dock area");
     const Box2<float> statusRect = boundsOf(*content.statusBar);
     const Box2<float> bodyRect = overlay != nullptr && overlay->Body() != nullptr
                                      ? boundsOf(*overlay->Body())
                                      : Box2<float>{};
     expect(overlay != nullptr && bodyRect.max.y <= statusRect.min.y + LayoutTolerance &&
-               bodyRect.max.y >= statusRect.min.y - style.topInset - LayoutTolerance,
+               bodyRect.max.y >= statusRect.min.y - style.farInset - LayoutTolerance,
            "the Content Drawer sits on the status bar");
     expect(browser.Get() != nullptr && browser->IsWithin(*overlay),
            "the Content Drawer holds its own Asset Browser");
@@ -1273,10 +1401,39 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
         expect(false, "the main window is captured with the Output Log drawer");
     }
 
+    expect(press(input::Key::LeftAlt, input::Key::Grave) && !bar.IsOpen(OutputLogDrawerId) &&
+               settle(),
+           "Alt+~ closes the Output Log drawer");
+    CheckConsoleCycle(allocator, windows, primary, content, drawers, expect);
+    expect(press(input::Key::LeftAlt, input::Key::Grave) && settle(),
+           "Alt+~ opens the Output Log drawer again");
+    // 서랍에서 정한 거르기가 새로 연 탭으로 간다(44.4.3 3).
+    auto* drawerLog = ui::ElementCast<ui::OutputLog>(drawers.PanelContent(OutputLogDrawerId).Get());
+    expect(drawerLog != nullptr && drawerLog->SetSearchText(DockedLogSelfTestSearch),
+           "the drawer Output Log is searched");
     const bool docked = dock && click(boundsOf(*dock).Center());
     expect(docked && panels.IsOpen(ShellOutputLogPanelId) && !bar.IsOpen(OutputLogDrawerId) &&
                settle(),
            "Dock in Layout opens the Output Log tab and closes the drawer");
+    const auto* dockedLog =
+        ui::ElementCast<ui::OutputLog>(panels.Content(ShellOutputLogPanelId).Get());
+    expect(dockedLog != nullptr && dockedLog->Search()->GetText() == DockedLogSelfTestSearch,
+           "the docked Output Log keeps the drawer search");
+    expect(dockedLog != nullptr && dockedLog->Input() != nullptr,
+           "the docked Output Log has the console command box");
+    expect(press(input::Key::LeftAlt, input::Key::Grave) && settle(),
+           "Alt+~ opens the drawer beside the docked Output Log");
+    if (CaptureShellWindow(windows, primary, image)) {
+        expect(WriteShellCapture(allocator, image, FocusOnDockedFileName),
+               "the Focus On Docked capture is written");
+    }
+
+    const SharedPtr<ui::Element> focusDocked = drawers.DockButton(OutputLogDrawerId);
+    expect(focusDocked && click(boundsOf(*focusDocked).Center()) &&
+               !bar.IsOpen(OutputLogDrawerId) && panels.IsOpen(ShellOutputLogPanelId) && settle(),
+           "Focus On Docked shows the docked Output Log and closes the drawer");
+    expect(drawerLog != nullptr && drawerLog->SetSearchText({}),
+           "the drawer Output Log search is cleared");
     expect(layout.Reset().IsOk() && !panels.IsOpen(ShellOutputLogPanelId),
            "Reset Layout returns to the default layout after the drawers");
 }
@@ -3245,6 +3402,68 @@ void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, Shel
            "closing the static mesh editor removes its preview World");
 }
 
+// 미리보기가 있는 에셋 편집기 창 검사다(에셋 소스와 렌더 서비스가 준비된 뒤): 엔진 에셋 하나를 자기
+// 편집기로 연다. 그림을 기다리고 찍고 확인하는 일은 편집기 모듈의 창 내용 검사가 한다.
+void CheckPreviewWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                        AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                        const ShellExtensions& extensions, const PreviewWindowSelfTest& test,
+                        const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        expect(false, "the preview window has its editor host");
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, test.path);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the previewed asset is in the /Engine index");
+        return;
+    }
+
+    const TypeId type = found.Value()->type;
+    const AssetId id = found.Value()->id;
+    expect(extensions.AssetEditorName(type) == test.editorName,
+           "the previewed asset opens in its own editor");
+    const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    ui::UiWindow* window = assetEditors->FindWindow(id);
+    ui::Element* content = assetEditors->FindContent(id);
+    expect(opened && window != nullptr && content != nullptr, "the preview window opens");
+    if (window == nullptr || content == nullptr) {
+        return;
+    }
+
+    const auto capture = [&allocator, &windows, window](StringView fileName) noexcept {
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image) &&
+               WriteShellCapture(allocator, image, fileName);
+    };
+    ShellImage last(allocator);
+    const auto imageChange = [&allocator, &windows, &last, window]() noexcept {
+        ShellImage next(allocator);
+        if (!DrawShellFrames(windows) || !CaptureShellWindow(windows, *window, next)) {
+            return -1.0f;
+        }
+
+        const uint32 pixels = next.width * next.height;
+        const uint32 changed =
+            last.rgba.IsEmpty() ? 0
+                                : CountChangedPixels(last.View(), next.View(), ShellPixelTolerance);
+        last = Move(next);
+        return pixels > 0 ? static_cast<float>(changed) / static_cast<float>(pixels) : -1.0f;
+    };
+    const PanelSelfCheckContext context{
+        .capture = PanelSelfCheckCapture::CreateLambda(capture),
+        .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+            [&windows]() noexcept { return DrawShellFrames(windows); }),
+        .imageChange = PanelSelfCheckImageChange::CreateLambda(imageChange)};
+    expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
+           "the preview window shows its asset");
+    expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+               assetEditors->FindWindow(id) == nullptr,
+           "the preview window closes");
+}
+
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시해도 물음에 들지 않음을 본다(쓰기 보호 — MaterialEditor 5.7절 ME1b4 세부 8). 이어서
 // 머티리얼 창 검사가 열어 둔 `/Game` 사본(copy — self-test 프로젝트만)을 dirty로 표시하고(저장하지
@@ -3921,6 +4140,8 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckMessageLog(allocator, windows, primary, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
+    expect(RunSidebarSelfTest(allocator, windows, primary, content, panels, layout),
+           "the sidebar checks pass");
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
@@ -3993,8 +4214,22 @@ int32 RunShellSelfTest(
             "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             settings, assets.Names(), expect);
+        // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
+        expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
+                   RunAssetRefreshSelfTest(allocator, windows, assets, kinds, *assetEditors,
+                                           extensions, scenes),
+               "saved assets update the open viewports");
+        // 저장하지 않은 변경도 보이는지다(50.6절 AP3b2).
+        expect(
+            assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
+                RunUnsavedEditsSelfTest(allocator, windows, assets, kinds, *assetEditors, scenes),
+            "unsaved changes show in the open viewports");
         CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
                                expect);
+        for (const PreviewWindowSelfTest& test : PreviewWindowSelfTests) {
+            CheckPreviewWindow(allocator, windows, assets, kinds, assetEditors, extensions, test,
+                               expect);
+        }
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

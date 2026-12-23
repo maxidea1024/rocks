@@ -30,7 +30,10 @@ namespace rocks::editor {
 class GraphCanvas;
 class GraphSessionModel;
 class GraphVisualRegistry;
+class MaterialEditorPreferences;
+class MaterialPreview;
 class ShellExtensions;
+struct PanelSelfCheckContext;
 
 // 머티리얼 편집기 창 하나를 지을 재료다. editor는 host의 공장 인자, commandSet은 편집기 명령 셋
 // (Strata.MaterialEditor — 창 명령 목록이 공유 소유로 쥔다), extensions는 세부 공장(Inspector),
@@ -46,13 +49,15 @@ struct MaterialEditorWindowArgs {
     SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
     const ui::CommandSet* graphEditor = nullptr;
+    // 미리보기 사용자 설정이다(6.3절 7 — 없으면 Build InvalidArgument).
+    MaterialEditorPreferences* preferences = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
-// 셋). 독 영역 하나에 Viewport(자리 글)·Details(Inspector 세부 공장 — 머티리얼 객체)·Graph(그래프
-// 세션 캔버스) 탭을 등록하고 기본 배치(왼쪽 기둥 0.2 — 위 Viewport·아래 Details 1:1, 가운데 Graph,
-// Viewport·Graph 탭 줄 숨김)로 연다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤
-// 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
+// 셋). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼
+// 객체)·Graph(그래프 세션 캔버스) 탭을 등록하고 기본 배치(왼쪽 기둥 0.2 — 위 Viewport·아래 Details
+// 1:1, 가운데 Graph, Viewport·Graph 탭 줄 숨김)로 연다. Release는 캔버스 모델·세부 내용을 놓는다(그
+// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -75,7 +80,7 @@ public:
     // 오류(지은 내용·모델은 놓는다 — 그래프 세션은 남는다: 세션은 창보다 오래 살고 패키지 닫기나
     // 모듈 Shutdown이 닫는다, 5.1절). 에셋 세션(editor->details.assets)이 없으면 InvalidArgument,
     // 그 Registry에 Name pool이 없으면 NotReady다(클립보드 문맥 — ME1c2b 세부 6). 결과 노드가 없는
-    // 그래프는 열고 Warning 한 줄이다(MED12). Viewport 자리 글은 Info 한 줄이다(창마다 한 번).
+    // 그래프는 열고 Warning 한 줄이다(MED12). 미리보기 장면을 만들지 못해도 연다(안내 글과 로그).
     Result<void> Build(const MaterialEditorWindowArgs& args) noexcept;
 
     // 캔버스 클립보드 문맥을 떼고 캔버스 모델과 세부 내용을 놓는다(한 번 — 두 번째는 아무것도
@@ -95,6 +100,11 @@ public:
         return details_.element;
     }
 
+    // Viewport 탭의 미리보기다(툴바 묶음·시험).
+    const SharedPtr<MaterialPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line, 5.8절 ME1c2 세부 3).
     const SharedPtr<ui::CommandList>& Commands() const noexcept {
         return commands_;
@@ -108,8 +118,8 @@ public:
     // GraphEditor 목록)가 배치를 바꾸고 undo 하나로 되돌아가는지, 클립보드(ME1c2b2 — 메모리
     // 대역으로 바꿔 OS 클립보드를 건드리지 않는다)가 노드 하나를 복사·붙여넣고 결과 노드는 빼는지
     // 본다. 읽기 전용 문서(ME1b4a — /Engine 에셋)면 Home·연결선 모양 뒤 편집 대신 읽기 전용 검사를
-    // 한다. 실패는 Error 로그와 거짓이다.
-    bool SelfCheck() noexcept;
+    // 한다. 먼저 미리보기를 확인하고 캡처한다(6.5절). 실패는 Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
     Result<void> BuildGraph(const MaterialEditorWindowArgs& args) noexcept;
@@ -143,7 +153,7 @@ private:
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
-    SharedPtr<ui::Element> viewport_;
+    SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 창 명령 목록이다(캔버스를 약하게 잡는다 — 이 창보다 오래 산다,
     // MakeMaterialEditorCommandList).

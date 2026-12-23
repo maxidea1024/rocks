@@ -80,6 +80,10 @@ public:
     void BeginSection(StringView name = {}, bool separator = true) noexcept;
     // 글자 보이기 덮어쓰기다(비우면 스타일 showLabels).
     void SetLabelVisibility(Optional<bool> visible) noexcept;
+    // 툴바가 종류 이름 대신 따를 활성 항목 이름이다(UE FMultiBoxBuilder::SetStyle — 상태 표시줄
+    // 툴바의 StatusBarToolBarStyleName). 테마·밀도가 바뀌면 다시 찾는다. 활성 집합에 없으면 Warning
+    // 뒤 종류 항목이다. 생성자에 style을 주었으면 쓰지 않는다. 할당 오류는 빌더 상태에 남는다.
+    void SetStyleName(StringView name) noexcept;
     // 다음에 더하는 블록 하나(버튼·토글·콤보·위젯)의 칸 스타일 이름이다(Docs/Design/RocksStrata
     // 44.4.1 1 — UE StyleNameOverride). 구분선은 받지 않고 이름을 다음 블록에 넘긴다. 빈 이름은
     // 툴바 스타일이다. 툴바가 활성 스타일 집합에서 그 이름의 ToolBarStyle을 찾는다(없으면 Warning
@@ -118,6 +122,8 @@ private:
     // 명시 스타일이다(비우면 툴바가 활성 항목을 따른다).
     Optional<ToolBarStyle> style_;
     Optional<bool> labelVisibility_{};
+    // 따를 활성 항목 이름이다(비면 종류 이름).
+    String styleName_;
     Array<SharedPtr<ToolBarBlock>> blocks_;
     Array<bool> noIndent_;
     // 블록마다 칸 스타일 이름이다(blocks_와 같은 길이).

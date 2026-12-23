@@ -6,8 +6,10 @@
 #include "EditorMaterialLog.h"
 #include "MaterialEditorRegistration.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -21,6 +23,11 @@ namespace {
 // 세션도 닫는다). 셸 뒤에 싣는 에디터 기능 모듈이다(Inspector·GraphView 뒤 — StrataFeatureModules).
 class EditorMaterialModule final : public ModuleImplementation {
 public:
+    // 머티리얼 편집기 사용자 설정(Editor branch MaterialEditor 절)을 등록한다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<MaterialEditorSettings>();
+    }
+
     EditorMaterialModule() noexcept : registration_(allocator_) {
     }
 

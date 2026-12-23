@@ -62,9 +62,19 @@ Result<void> DrawerOverlay::Initialize(const SharedPtr<Element>& content) noexce
     return Result<void>::Success();
 }
 
+void DrawerOverlay::ReleaseContent() noexcept {
+    if (!body_) {
+        return;
+    }
+
+    if (Element* content = body_->ChildAt(0)) {
+        (void)body_->RemoveChild(*content);
+    }
+}
+
 void DrawerOverlay::SetTargetFraction(float fraction) noexcept {
     if (!math::IsFinite(fraction)) {
-        Log::Warning(LogToolElements, "A non-finite drawer height fraction was ignored");
+        Log::Warning(LogToolElements, "A non-finite drawer extent fraction was ignored");
         return;
     }
 
@@ -81,12 +91,12 @@ float DrawerOverlay::TargetFraction() const noexcept {
     return fraction_;
 }
 
-float DrawerOverlay::TargetHeight() const noexcept {
-    return ResolveTargetHeight(GetGeometry().size.y);
+float DrawerOverlay::TargetExtent() const noexcept {
+    return ResolveTargetExtent(Along(GetGeometry().size));
 }
 
-float DrawerOverlay::CurrentHeight() const noexcept {
-    return TargetHeight() * Openness();
+float DrawerOverlay::CurrentExtent() const noexcept {
+    return TargetExtent() * Openness();
 }
 
 float DrawerOverlay::Openness() const noexcept {
@@ -107,9 +117,9 @@ void DrawerOverlay::SnapClosed() noexcept {
     timer_.Reset();
     dismissing_ = true;
     if (resizing_) {
-        // 끌던 중이면 그 높이를 남기고 끝낸다(capture는 떼어진 요소에서 Application이 거둔다).
+        // 끌던 중이면 그 길이를 남기고 끝낸다(capture는 떼어진 요소에서 Application이 거둔다).
         resizing_ = false;
-        onHeightChanged_.ExecuteIfBound(fraction_);
+        onExtentChanged_.ExecuteIfBound(fraction_);
     }
 
     ApplyProgress(0.0f);
@@ -143,20 +153,34 @@ Frame* DrawerOverlay::Body() const noexcept {
 Geometry DrawerOverlay::BodyGeometry() const noexcept {
     const Vec2 origin = BodyOrigin();
     const Vec2 size = BodySize();
-    const float slide = size.y - CurrentHeight();
-    return GetGeometry().MakeChild(size, {1, 0, 0, 1, origin.x, origin.y + slide}, {}, {});
+    const float hidden = Along(size) - CurrentExtent();
+    Vec2 slide{};
+    switch (style_.edge) {
+    case DrawerEdge::Bottom:
+        slide.y = hidden;
+        break;
+    case DrawerEdge::Left:
+        slide.x = -hidden;
+        break;
+    case DrawerEdge::Right:
+        slide.x = hidden;
+        break;
+    }
+
+    return GetGeometry().MakeChild(size, {1, 0, 0, 1, origin.x + slide.x, origin.y + slide.y}, {},
+                                   {});
 }
 
 void DrawerOverlay::SetOnDismissed(Delegate<void()>&& callback) noexcept {
     onDismissed_ = Move(callback);
 }
 
-void DrawerOverlay::SetOnDismissRequested(Delegate<void()>&& callback) noexcept {
+void DrawerOverlay::SetOnDismissRequested(Delegate<bool()>&& callback) noexcept {
     onDismissRequested_ = Move(callback);
 }
 
-void DrawerOverlay::SetOnHeightChanged(Delegate<void(float)>&& callback) noexcept {
-    onHeightChanged_ = Move(callback);
+void DrawerOverlay::SetOnExtentChanged(Delegate<void(float)>&& callback) noexcept {
+    onExtentChanged_ = Move(callback);
 }
 
 Vec2 DrawerOverlay::ComputeDesiredSize(float) const noexcept {
@@ -170,22 +194,26 @@ Result<void> DrawerOverlay::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    // 몸체는 늘 목표 높이로 두고 아래로 민다(UE SDrawerOverlay 렌더 offset — 내용 배치가 애니메이션
-    // 중에 바뀌지 않는다).
+    // 몸체는 늘 목표 길이로 두고 가장자리 밖으로 민다(UE SDrawerOverlay 렌더 offset — 내용 배치가
+    // 애니메이션 중에 바뀌지 않는다).
     return body_->ArrangeInSlot(BodyGeometry());
 }
 
 Geometry DrawerOverlay::ClipGeometry() const noexcept {
     const Vec2 origin = BodyOrigin();
-    const Vec2 size = BodySize();
+    const Vec2 far = origin + BodySize();
+    const Vec2 host = GetGeometry().size;
     const float margin = style_.shadowMargin;
-    const float left = math::Max(0.0f, origin.x - margin);
-    const float top = math::Max(0.0f, origin.y - margin);
-    const float right = math::Min(GetGeometry().size.x, origin.x + size.x + margin);
-    // 아래로는 넓히지 않는다 — 미끄러지는 몸체가 덮개 아래(상태 표시줄)에 보이지 않게.
-    const float bottom = origin.y + size.y;
-    return GetGeometry().MakeChild({math::Max(0.0f, right - left), math::Max(0.0f, bottom - top)},
-                                   {1, 0, 0, 1, left, top}, {}, {});
+    // 가장자리 쪽으로는 넓히지 않는다 — 미끄러지는 몸체가 덮개 밖(상태 표시줄·사이드바)에 보이지
+    // 않게.
+    const float left = style_.edge == DrawerEdge::Left ? origin.x : origin.x - margin;
+    const float right = style_.edge == DrawerEdge::Right ? far.x : far.x + margin;
+    const float bottom = style_.edge == DrawerEdge::Bottom ? far.y : far.y + margin;
+    const Vec2 low{math::Max(0.0f, left), math::Max(0.0f, origin.y - margin)};
+    const Vec2 high{math::Min(host.x, right), math::Min(host.y, bottom)};
+    return GetGeometry().MakeChild(
+        {math::Max(0.0f, high.x - low.x), math::Max(0.0f, high.y - low.y)},
+        {1, 0, 0, 1, low.x, low.y}, {}, {});
 }
 
 PointerReply DrawerOverlay::OnPreviewPointerDown(const PointerEvent& event) noexcept {
@@ -205,8 +233,8 @@ PointerReply DrawerOverlay::OnPreviewPointerDown(const PointerEvent& event) noex
     resizeSource_ = event.source;
     resizeUser_ = event.userId;
     resizePointer_ = event.pointerId;
-    grabY_ = local.y;
-    grabHeight_ = TargetHeight();
+    grabPosition_ = Along(local);
+    grabExtent_ = TargetExtent();
     InvalidatePaint();
     return {.handled = true, .capture = true};
 }
@@ -219,15 +247,17 @@ PointerReply DrawerOverlay::OnPointerEvent(const PointerEvent& event) noexcept {
         return Element::OnPointerEvent(event);
     }
 
-    const float hostHeight = GetGeometry().size.y;
+    const float hostExtent = Along(GetGeometry().size);
     switch (event.type) {
     case PointerEventType::Move:
-        if (hostHeight > 0.0f) {
-            // 위로 끌면 커진다. 목표 높이 규칙(최소·최대·위 여백)은 비율을 푸는 쪽이 자른다.
-            // 잘린 높이로 비율을 다시 맞춰 둔다(끝 알림이 실제 높이의 비율을 준다).
-            const float wanted = grabHeight_ + (grabY_ - inverse.Apply(event.position).y);
-            fraction_ = math::Clamp(wanted / hostHeight, 0.0f, style_.maxFraction);
-            fraction_ = ResolveTargetHeight(hostHeight) / hostHeight;
+        if (hostExtent > 0.0f) {
+            // 가장자리에서 멀어지게 끌면 커진다. 목표 길이 규칙(최소·최대·맞은편 여백)은 비율을
+            // 푸는 쪽이 자른다. 잘린 길이로 비율을 다시 맞춰 둔다(끝 알림이 실제 길이의 비율을
+            // 준다).
+            const float moved = Along(inverse.Apply(event.position)) - grabPosition_;
+            const float wanted = grabExtent_ + (style_.edge == DrawerEdge::Left ? moved : -moved);
+            fraction_ = math::Clamp(wanted / hostExtent, 0.0f, style_.maxFraction);
+            fraction_ = ResolveTargetExtent(hostExtent) / hostExtent;
             InvalidateLayout();
         }
 
@@ -236,7 +266,7 @@ PointerReply DrawerOverlay::OnPointerEvent(const PointerEvent& event) noexcept {
     case PointerEventType::Cancel:
         resizing_ = false;
         InvalidatePaint();
-        onHeightChanged_.ExecuteIfBound(fraction_);
+        onExtentChanged_.ExecuteIfBound(fraction_);
         return {.handled = true, .releaseCapture = true};
     default:
         break;
@@ -251,21 +281,23 @@ void DrawerOverlay::OnPointerCaptureLost(PointerSource source, uint32 userId,
         pointerId == resizePointer_) {
         resizing_ = false;
         InvalidatePaint();
-        onHeightChanged_.ExecuteIfBound(fraction_);
+        onExtentChanged_.ExecuteIfBound(fraction_);
     }
 
     Element::OnPointerCaptureLost(source, userId, pointerId);
 }
 
 input::MouseCursor DrawerOverlay::QueryMouseCursor(Vec2 position) const noexcept {
+    const input::MouseCursor resize =
+        IsHorizontal() ? input::MouseCursor::ResizeHorizontal : input::MouseCursor::ResizeVertical;
     if (resizing_) {
-        return input::MouseCursor::ResizeVertical;
+        return resize;
     }
 
     AffineTransform2D inverse;
     if (!dismissing_ && GetGeometry().render.TryInverse(inverse) &&
         IsOnHandle(inverse.Apply(position))) {
-        return input::MouseCursor::ResizeVertical;
+        return resize;
     }
 
     return Element::QueryMouseCursor(position);
@@ -274,10 +306,10 @@ input::MouseCursor DrawerOverlay::QueryMouseCursor(Vec2 position) const noexcept
 KeyReply DrawerOverlay::OnKeyEvent(const KeyEvent& key) noexcept {
     const bool modified = key.chord.shift || key.chord.control || key.chord.alt || key.chord.super;
     if (key.input.type == input::InputEventType::KeyDown && !key.input.repeat && !modified &&
-        key.input.key == input::Key::Escape && !dismissing_ && onDismissRequested_.IsBound()) {
+        key.input.key == input::Key::Escape && !dismissing_ && onDismissRequested_.IsBound() &&
+        onDismissRequested_.Execute()) {
         // 내용이 Esc를 쓰지 않았다(이름 편집 취소 등은 먼저 받는다) — 닫기를 청한다(Rocks — UE에는
         // 없다, 20.10절 STD159).
-        onDismissRequested_.Execute();
         return KeyReply::Handled();
     }
 
@@ -294,37 +326,72 @@ Result<void> DrawerOverlay::OnPaintOverlay(PaintList& list, int32 layer) const n
         return Result<void>::Success();
     }
 
-    const Geometry body = BodyGeometry();
-    return list.TryAddBrush(body.MakeChild({body.size.x, style_.resizeHandle}, {}, {}, {}),
+    const Box2<float> handle = HandleRect();
+    return list.TryAddBrush(BodyGeometry().MakeChild(handle.max - handle.min,
+                                                     {1, 0, 0, 1, handle.min.x, handle.min.y}, {},
+                                                     {}),
                             style_.handleHighlight.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
 }
 
-float DrawerOverlay::ResolveTargetHeight(float hostHeight) const noexcept {
-    const float maximum = math::Min(hostHeight * style_.maxFraction, hostHeight - style_.topInset);
+bool DrawerOverlay::IsHorizontal() const noexcept {
+    return style_.edge != DrawerEdge::Bottom;
+}
+
+float DrawerOverlay::Along(Vec2 value) const noexcept {
+    return IsHorizontal() ? value.x : value.y;
+}
+
+float DrawerOverlay::ResolveTargetExtent(float hostExtent) const noexcept {
+    const float maximum = math::Min(hostExtent * style_.maxFraction, hostExtent - style_.farInset);
     if (!(maximum > 0.0f)) {
         return 0.0f;
     }
 
-    return math::Clamp(hostHeight * fraction_, math::Min(style_.minHeight, maximum), maximum);
+    return math::Clamp(hostExtent * fraction_, math::Min(style_.minExtent, maximum), maximum);
 }
 
 Vec2 DrawerOverlay::BodyOrigin() const noexcept {
     const Vec2 host = GetGeometry().size;
-    return {style_.sideInset, host.y - ResolveTargetHeight(host.y)};
+    switch (style_.edge) {
+    case DrawerEdge::Bottom:
+        return {style_.sideInset, host.y - TargetExtent()};
+    case DrawerEdge::Left:
+        return {0.0f, style_.sideInset};
+    case DrawerEdge::Right:
+        return {host.x - TargetExtent(), style_.sideInset};
+    }
+
+    return {};
 }
 
 Vec2 DrawerOverlay::BodySize() const noexcept {
     const Vec2 host = GetGeometry().size;
-    return {math::Max(0.0f, host.x - style_.sideInset * 2.0f), ResolveTargetHeight(host.y)};
+    const float across =
+        math::Max(0.0f, (IsHorizontal() ? host.y : host.x) - style_.sideInset * 2.0f);
+    return IsHorizontal() ? Vec2{TargetExtent(), across} : Vec2{across, TargetExtent()};
+}
+
+Box2<float> DrawerOverlay::HandleRect() const noexcept {
+    const Vec2 size = BodySize();
+    switch (style_.edge) {
+    case DrawerEdge::Bottom:
+        return {{}, {size.x, style_.resizeHandle}};
+    case DrawerEdge::Left:
+        return {{size.x - style_.resizeHandle, 0.0f}, size};
+    case DrawerEdge::Right:
+        return {{}, {style_.resizeHandle, size.y}};
+    }
+
+    return {};
 }
 
 bool DrawerOverlay::IsOnHandle(Vec2 local) const noexcept {
-    const Vec2 origin = BodyOrigin();
-    const Vec2 size = BodySize();
-    // 다 열린 몸체의 위 가장자리 띠다(움직이는 동안은 끌지 않는다).
-    return !timer_ && progress_ >= 1.0f && local.x >= origin.x && local.x < origin.x + size.x &&
-           local.y >= origin.y && local.y < origin.y + style_.resizeHandle;
+    const Box2<float> handle = HandleRect();
+    const Vec2 point = local - BodyOrigin();
+    // 다 열린 몸체의 안쪽 가장자리 띠다(움직이는 동안은 끌지 않는다).
+    return !timer_ && progress_ >= 1.0f && point.x >= handle.min.x && point.x < handle.max.x &&
+           point.y >= handle.min.y && point.y < handle.max.y;
 }
 
 void DrawerOverlay::Animate() noexcept {

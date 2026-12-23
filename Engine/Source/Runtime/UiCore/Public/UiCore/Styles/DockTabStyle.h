@@ -13,6 +13,9 @@ struct DockTabStyle {
     StyleBrush foreground{};
     StyleBrush contentArea{};
     StyleBrush tabWell{};
+    // 주의를 끄는 깜빡임(DockManager::FlashTab)이 탭 바탕 위에 겹치는 brush다(UE FlashColor —
+    // 불투명도는 깜빡임이 정한다).
+    StyleBrush flash{};
     Vec4 tabPadding{};
     float verticalPaddingScale = 1.0f;
     // 탭 사이 간격이다(UE OverlapWidth가 음수일 때의 크기 — UE는 -2로 2만큼 띄운다).

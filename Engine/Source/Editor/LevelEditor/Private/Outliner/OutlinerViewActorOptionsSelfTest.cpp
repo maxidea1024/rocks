@@ -2,7 +2,7 @@
 
 #include "../LevelEditorLog.h"
 #include "OutlinerActorPicker.h"
-#include "OutlinerActorPickerRow.h"
+#include "OutlinerPickerRow.h"
 #include "OutlinerViewWarnings.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -37,6 +37,7 @@ namespace {
 
 constexpr StringView ActorOptionsSelfTestHeading = "Actor Options";
 constexpr StringView ActorOptionsSelfTestChildren = "Select Immediate Children";
+constexpr StringView ActorOptionsSelfTestVisibility = "Visibility";
 constexpr StringView ActorOptionsSelfTestAttachTo = "Attach To";
 constexpr StringView ActorOptionsSelfTestDetach = "Detach";
 constexpr StringView ActorOptionsSelfTestNone = "None";
@@ -173,20 +174,18 @@ bool ActorOptionsSelfTestHasHeading(Span<const ActorOptionsSelfTestItem> items) 
 }
 
 // root 아래에서 이름이 name인 첫 선택기 행이다(없으면 null).
-OutlinerActorPickerRow* FindActorOptionsSelfTestPickerRow(ui::Element* root,
-                                                          StringView name) noexcept {
+OutlinerPickerRow* FindActorOptionsSelfTestPickerRow(ui::Element* root, StringView name) noexcept {
     if (root == nullptr) {
         return nullptr;
     }
 
-    if (auto* row = ui::ElementCast<OutlinerActorPickerRow>(root);
+    if (auto* row = ui::ElementCast<OutlinerPickerRow>(root);
         row != nullptr && row->Name() == name) {
         return row;
     }
 
     for (usize i = 0; i < root->ChildCount(); ++i) {
-        if (OutlinerActorPickerRow* found =
-                FindActorOptionsSelfTestPickerRow(root->ChildAt(i), name)) {
+        if (OutlinerPickerRow* found = FindActorOptionsSelfTestPickerRow(root->ChildAt(i), name)) {
             return found;
         }
     }
@@ -267,10 +266,11 @@ bool OutlinerView::CheckActorOptions(ObjectHandle parent, ObjectHandle child,
 
     // 붙은 자식: Attach To·Detach(켜짐), 자식이 없어 Select Immediate Children은 없다.
     select(child);
-    const StringView childRows[] = {ActorOptionsSelfTestAttachTo, ActorOptionsSelfTestDetach};
+    const StringView childRows[] = {ActorOptionsSelfTestVisibility, ActorOptionsSelfTestAttachTo,
+                                    ActorOptionsSelfTestDetach};
     if (!expect(openMenu() && ActorOptionsSelfTestSectionIs(items.View(), childRows),
-                "the attached actor menu has the Actor Options heading with Attach To and Detach "
-                "after Delete")) {
+                "the attached actor menu has the Actor Options heading with Visibility, Attach To "
+                "and Detach after Delete")) {
         LogActorOptionsSelfTestItems(items.View());
     }
 
@@ -284,16 +284,34 @@ bool OutlinerView::CheckActorOptions(ObjectHandle parent, ObjectHandle child,
     // 자식 있는 부모: Select Immediate Children이 있고 Detach는 꺼져 있다.
     closeMenu();
     select(parent);
-    const StringView parentRows[] = {ActorOptionsSelfTestChildren, ActorOptionsSelfTestAttachTo,
-                                     ActorOptionsSelfTestDetach};
-    if (!expect(openMenu() && ActorOptionsSelfTestSectionIs(items.View(), parentRows),
-                "the parent menu has Select Immediate Children, Attach To and Detach")) {
+    const StringView parentRows[] = {ActorOptionsSelfTestChildren, ActorOptionsSelfTestVisibility,
+                                     ActorOptionsSelfTestAttachTo, ActorOptionsSelfTestDetach};
+    if (!expect(
+            openMenu() && ActorOptionsSelfTestSectionIs(items.View(), parentRows),
+            "the parent menu has Select Immediate Children, Visibility, Attach To and Detach")) {
         LogActorOptionsSelfTestItems(items.View());
     }
 
     detachRow = FindActorOptionsSelfTestRow(items.View(), ActorOptionsSelfTestDetach);
     expect(detachRow != nullptr && !detachRow->IsEnabled(),
            "Detach is disabled when no selected actor is attached");
+
+    // H·Ctrl+H다(Outliner 명령 목록): 고른 부모와 자손이 숨고 Show All로 모두 보인다.
+    const auto isHidden = [world](ObjectHandle actor) noexcept {
+        return world->IsActorTemporarilyHiddenInEditor(actor);
+    };
+    closeMenu();
+    const bool hideHandled = levelCommands_->Process({.key = input::Key::H}, false);
+    expect(hideHandled && isHidden(parent) && isHidden(child),
+           "the H key hides the selected actor and its children");
+    const bool showHandled =
+        levelCommands_->Process({.key = input::Key::H, .control = true}, false);
+    expect(showHandled && !isHidden(parent) && !isHidden(child), "Ctrl+H shows every actor again");
+    Step(true);
+    Step(true);
+    FlushRebuild();
+    expect(!isHidden(parent) && !isHidden(child),
+           "undo restores the visibility from before the H key");
 
     // Detach 행을 누르면 떼어지고(범위 하나) Undo로 다시 붙는다.
     closeMenu();
@@ -455,7 +473,7 @@ bool OutlinerView::CheckActorOptions(ObjectHandle parent, ObjectHandle child,
         if (context.capture.IsBound()) {
             expect(context.capture.Execute(ActorOptionsSelfTestCapture),
                    "the Attach To submenu is captured");
-            OutlinerActorPickerRow* row =
+            OutlinerPickerRow* row =
                 FindActorOptionsSelfTestPickerRow(picker->List(), ActorOptionsSelfTestParentName);
             const auto bounds = row != nullptr ? row->GetGeometry().WindowBounds()
                                                : Result<Box2<float>>::Failure(ErrorCode::NotFound);

@@ -16,19 +16,21 @@ public sealed class EditorMaterial : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    protected override string[] PublicDependencies => ["Core"];
+    // ObjectRuntime and MetaSchema: the material editor user settings (their generated Settings reflection).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor,
     // pre-save hook) and the command sets. EditorBackend: graph editing sessions and the pre-save hook arguments. GraphView: the graph
     // canvas and its session model. AssetDatabase: the editor package set. AssetCooker: the dependency opener of the reference sync.
     // MaterialCook: the node catalog and the reference sync. Material, MaterialSchema, NodeGraph: the material type and its graph.
     // NodeGraphTools: the fragment JSON context of the canvas clipboard.
-    // ToolElements, UiFramework, UiCore: the dock area and the tab labels. TextLayout: the wrapped viewport hint. Localization: the
-    // tab and kind names.
+    // ToolElements, UiFramework, UiCore: the dock area and the tab labels. Localization: the tab and kind names.
+    // EditorViewport, World, WorldIntegration, EngineAssets and Mesh: the material preview (section 6). RenderData: the material domain.
+    // Config: the user settings. PlatformBase: the self-test wait limit and the file system of the user settings.
     protected override string[] PrivateDependencies =>
     [
-        "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
-        "AssetCooker", "MaterialCook", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore", "TextLayout",
-        "Localization"
+        "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
+        "AssetCooker", "MaterialCook", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
+        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "Mesh", "RenderData", "Config", "PlatformBase"
     ];
 }

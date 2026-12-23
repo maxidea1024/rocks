@@ -1,10 +1,14 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 
 #include "../Commands/CommandValidation.h"
+#include "ActorFolderWrite.h"
+#include "ActorVisibilityStep.h"
+#include "CurrentFolderStep.h"
 
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
@@ -27,6 +31,11 @@ constexpr StringView AddComponentTitle = "Add Component";
 constexpr StringView DeleteTitle = "Delete";
 constexpr StringView AttachTitle = "Attach";
 constexpr StringView DetachTitle = "Detach";
+#if ROCKS_WITH_EDITOR_DATA
+constexpr StringView SetVisibilityTitle = "Set Item Visibility";
+constexpr StringView MakeCurrentFolderTitle = "Make Current Folder";
+constexpr StringView ClearCurrentFolderTitle = "Clear Current Folder";
+#endif
 
 // 18.6절 1–4단계와 문서 종류다(구조 명령은 World 문서만 받는다).
 bool CheckWorldDocument(const EditDocuments& documents, const CommandHeader& header,
@@ -117,6 +126,68 @@ constexpr char UnspawnableWorldSettingsText[] =
     "A level's world settings are created with the level and can't be spawned.";
 constexpr char NoWorldSettingsComponentsText[] =
     "Can't add components to a level's world settings.";
+
+#if ROCKS_WITH_EDITOR_DATA
+// actors(모두 hidden의 반대)를 바꾸고 단계 하나로 기록한다. 실패하면 바꾼 것을 되돌린다.
+Result<void> RecordActorsHidden(Allocator& allocator, WorldDocument& document,
+                                Span<const ObjectHandle> actors, bool hidden) noexcept {
+    auto made =
+        UniquePtr<detail::ActorVisibilityStep>::TryMake(allocator, allocator, document, hidden);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto initialized = made.Value()->Init(actors); !initialized) {
+        return initialized;
+    }
+
+    TransactionHistory& history = document.History();
+    if (auto reserved = history.ReserveStructural(); !reserved) {
+        return reserved;
+    }
+
+    UniquePtr<StructuralStep> step = Move(made.Value());
+    Result<void> recorded = step->Apply(false);
+    if (recorded) {
+        recorded = history.RecordStructural(step);
+    }
+
+    if (!recorded) {
+        history.CancelReservation(1);
+        (void)step->Apply(true);
+    }
+
+    return recorded;
+}
+
+// 현재 폴더를 folder로 바꾸고 단계 하나로 기록한다. 실패하면 바꾸지 않는다.
+Result<void> RecordCurrentFolder(Allocator& allocator, WorldDocument& document,
+                                 const Guid& folder) noexcept {
+    auto made = UniquePtr<detail::CurrentFolderStep>::TryMake(allocator, document,
+                                                              document.CurrentFolder(), folder);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    TransactionHistory& history = document.History();
+    if (auto reserved = history.ReserveStructural(); !reserved) {
+        return reserved;
+    }
+
+    UniquePtr<StructuralStep> step = Move(made.Value());
+    Result<void> recorded = step->Apply(false);
+    if (recorded) {
+        recorded = history.RecordStructural(step);
+    }
+
+    if (!recorded) {
+        history.CancelReservation(1);
+        (void)step->Apply(true);
+    }
+
+    return recorded;
+}
+#endif
 
 // 명령 대상 Actor의 WorldSettings 판정이다.
 enum class SettingsTargetCheck : uint8 {
@@ -479,6 +550,18 @@ CommandResult WorldCommands::Attach(const CommandHeader& header, ObjectHandle ch
         Fail(result, attached.Error());
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 붙은 Actor는 맨 위 부모의 폴더를 따른다(46.4절 STD291 — UE ParentActors).
+    if (result.IsSuccess()) {
+        if (auto synced = detail::SyncAttachedActorFolder(allocator_, history, world, child,
+                                                          world.GetOwningActor(parent),
+                                                          ToEditOrigin(header.origin));
+            !synced) {
+            Fail(result, synced.Error());
+        }
+    }
+#endif
+
     CloseScope(history, begun.Value());
     result.revision = document->Revision();
     return result;
@@ -508,13 +591,131 @@ CommandResult WorldCommands::Detach(const CommandHeader& header, ObjectHandle ch
         return result;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 떼기 전의 부모다(뗀 Actor는 그 맨 위 부모의 폴더에 남는다 — UE DetachSelectedActors).
+    const ObjectHandle formerParent = AttachParentActor(world, world.GetOwningActor(child));
+#endif
     if (auto detached = DetachRecorded(history, world, child, rule); !detached) {
         Fail(result, detached.Error());
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (result.IsSuccess() && !formerParent.IsNull()) {
+        if (auto synced = detail::SyncAttachedActorFolder(
+                allocator_, history, world, child, formerParent, ToEditOrigin(header.origin));
+            !synced) {
+            Fail(result, synced.Error());
+        }
+    }
+#endif
+
+    CloseScope(history, begun.Value());
+    result.revision = document->Revision();
+    return result;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+CommandResult WorldCommands::SetActorsHidden(const CommandHeader& header,
+                                             Span<const ObjectHandle> actors,
+                                             bool hidden) noexcept {
+    CommandResult result = StartResult(header);
+    WorldDocument* document = nullptr;
+    if (!CheckWorldDocument(documents_, header, document, result)) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    World& world = document->GetWorld();
+    if (!CheckTargets(*document, history.Registry(), history.Access(), actors, result)) {
+        return result;
+    }
+
+    // 값이 바뀌는 Actor만 기록한다(기록의 앞 값은 모두 hidden의 반대다).
+    Array<ObjectHandle> changing(allocator_);
+    HashSet<ObjectHandle> seen(allocator_);
+    if (auto reserved = seen.Reserve(actors.Size()); !reserved) {
+        Fail(result, reserved.Error());
+        return result;
+    }
+
+    for (uint32 index = 0; index < actors.Size(); ++index) {
+        const ObjectHandle actor = actors[index];
+        if (!world.HasActor(actor)) {
+            Reject(result, CommandIssue::InvalidTarget, index, ErrorCode::InvalidArgument);
+            return result;
+        }
+
+        if (world.IsActorTemporarilyHiddenInEditor(actor) == hidden) {
+            continue;
+        }
+
+        auto added = seen.Add(actor);
+        if (added && added.Value() != InsertOutcome::Inserted) {
+            continue;
+        }
+
+        const Result<void> pushed =
+            added ? changing.TryPushBack(actor) : Result<void>::Failure(added.Error());
+        if (!pushed) {
+            Fail(result, pushed.Error());
+            return result;
+        }
+    }
+
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    result.revision = document->Revision();
+    if (changing.IsEmpty()) {
+        return result;
+    }
+
+    auto begun = history.Begin(SetVisibilityTitle);
+    if (!begun) {
+        Fail(result, begun.Error());
+        return result;
+    }
+
+    if (auto recorded = RecordActorsHidden(allocator_, *document, changing.View(), hidden);
+        !recorded) {
+        Fail(result, recorded.Error());
     }
 
     CloseScope(history, begun.Value());
     result.revision = document->Revision();
     return result;
 }
+
+CommandResult WorldCommands::SetCurrentFolder(const CommandHeader& header,
+                                              const Guid& folder) noexcept {
+    CommandResult result = StartResult(header);
+    WorldDocument* document = nullptr;
+    if (!CheckWorldDocument(documents_, header, document, result) ||
+        !CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    result.revision = document->Revision();
+    if (document->CurrentFolder() == folder) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    auto begun = history.Begin(folder == Guid{} ? ClearCurrentFolderTitle : MakeCurrentFolderTitle);
+    if (!begun) {
+        Fail(result, begun.Error());
+        return result;
+    }
+
+    if (auto recorded = RecordCurrentFolder(allocator_, *document, folder); !recorded) {
+        Fail(result, recorded.Error());
+    }
+
+    CloseScope(history, begun.Value());
+    result.revision = document->Revision();
+    return result;
+}
+#endif
 
 } // namespace rocks::editor

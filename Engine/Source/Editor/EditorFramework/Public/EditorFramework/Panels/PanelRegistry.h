@@ -12,6 +12,7 @@
 #include <Localization/Text.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Styles/FontStyle.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -45,6 +46,9 @@ struct PanelDesc {
     // 배치에 자리가 없어 새 창으로 열 때 내용의 논리 크기다(Docs/Design/RocksStrata 20.12절 STD167
     // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수다.
     Vec2 windowSize = PanelDefaultWindowSize;
+    // 탭 이름 앞과 사이드바 단추의 아이콘이다(UE FTabSpawnerEntry::SetIcon, 44.4.4절 7 — 빈 키면
+    // 없음, 보통 PanelIcons.h의 키).
+    ui::VectorImageKey icon{};
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
@@ -110,6 +114,10 @@ public:
     // (DockManager::CanRestoreTab) 그 자리에, 아니면 새 창(windowSize)에 연다. 창 자리가 없으면
     // 마지막 경우는 독 영역 첫 묶음이다. 오류: 모르는 id NotFound, 그 밖은 독 영역·창 자리의 오류.
     Result<void> Open(StringView id) noexcept;
+
+    // Open 뒤 그 탭이 든 창을 앞으로 내고 탭을 깜빡인다(다른 창의 명령이 패널로 데려갈 때 — 에셋
+    // 편집기 창 서랍의 Dock in Layout, 44.4.3 3). 오류: Open의 오류.
+    Result<void> OpenWithAttention(StringView id) noexcept;
 
     // 열린 패널을 닫는다(주 독 영역, 아니면 창 자리의 떠 있는 창 — 창이 비면 다음 프레임에 닫힌다).
     // 오류: 모르는 id·열리지 않음 NotFound, 독 영역 CloseTab 오류(닫을 수 없는 탭 Unsupported).

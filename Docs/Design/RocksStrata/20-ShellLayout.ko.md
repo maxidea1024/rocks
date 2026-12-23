@@ -130,7 +130,7 @@ public:
 2. **STD158 — 서랍 부품은 ToolElements 범용이고, 셸이 등록한다.**
    - `ToolElements/Drawers/DrawerOverlay`(UE `SDrawerOverlay`): 몸체 하나를 가진 전체 덮개다. 자신은 `SelfHitTestInvisible`라 몸체 밖 입력은 아래로 지나간다. clip 영역은 몸체 사각형(그림자 여백은 왼쪽·위·오른쪽만)이다. 몸체는 목표 높이로 배치하고 아래로 (목표 − 지금) 만큼 밀어 미끄럼을 만든다. 위 가장자리 띠(`DrawerStyle::resizeHandle`)를 끌어 높이를 바꾸고 커서는 `ResizeVertical`이다. Esc(자식이 처리하지 않은 것)는 닫기 요청이다. 바탕·그림자·둥근 모서리는 `DrawerStyle`이다.
    - `ToolElements/Drawers/DrawerBar`(UE `SWidgetDrawer`): 단추 줄 요소다. `Register(DrawerDesc)`(id·단추 글 `Text`·툴팁·아이콘·내용 함수·열림/닫힘 알림)·`Unregister`·`Open`·`Toggle`·`Dismiss`(애니메이션)·`CloseImmediately`·`IsOpen`·`OpenedId`·`ReleaseContents`를 갖는다. 덮개를 붙일 층(`Attach(host Overlay, layer)`)은 셸이 준다.
-   - 셸은 독 영역과 서랍 층을 한 Overlay에 겹쳐 세로 묶음의 위 칸(Fill)에 둔다. 서랍 아래 끝은 상태 표시줄 위 끝이 된다(UE 아래 여백 = 상태 표시줄 높이와 같은 결과). 위 여백은 `DrawerStyle::topInset` 20, 옆 여백 10이다.
+   - 셸은 독 영역과 서랍 층을 한 Overlay에 겹쳐 세로 묶음의 위 칸(Fill)에 둔다. 서랍 아래 끝은 상태 표시줄 위 끝이 된다(UE 아래 여백 = 상태 표시줄 높이와 같은 결과). 위 여백은 `DrawerStyle::farInset` 20, 옆 여백 10이다.
 3. **STD159 — 닫힘 규칙**(UE 초점 규칙을 누름으로 옮긴다):
    - 서랍이 열린 동안 그 창 Application에 입력 전처리기를 건다(닫히면 뗀다). 누름(Down)이 몸체와 단추 줄 밖이면 닫기를 시작한다. 누름은 소비하지 않아 원래 대상도 받는다(UE와 같다).
    - 메뉴가 열려 있으면(`Application::HasOpenPopups`) 무시한다. 그 누름은 메뉴를 닫거나 메뉴 항목을 고른다(서랍 안 문맥 메뉴 — UE 메뉴 경로 예외).
@@ -138,7 +138,7 @@ public:
    - 같은 단추·명령은 다시 누르면 닫고, 다른 서랍을 열면 앞 서랍을 닫는다(한 번에 하나).
    - Esc는 닫는다(UE에는 없다 — 키보드로 닫을 길, 서랍 안 편집 칸이 먼저 Esc를 쓴다).
    - 열면 몸체 안 첫 초점 가능 요소에 초점을 준다(`DrawerDesc::focus`가 있으면 그 요소 — Content Drawer는 검색 칸, UE와 같다).
-4. **STD160 — 높이·애니메이션**: 처음 비율은 덮개 높이의 `DrawerStyle::initialFraction` 0.33, 최대 0.9, 최소 `minHeight` 120이다. 끌어 바꾼 비율은 서랍마다 `DrawerBar`가 실행 동안 기억한다(`SetOnHeightChanged`로 알린다). 사용자 설정에 저장하는 일은 후속이다(UE `DrawerSizes`). 애니메이션은 0.15초 QuadOut 프레임 타이머라 주입 시계로 시험이 결정적이다. 트리 밖이면 끝값으로 바로 간다(`RolloutBox`와 같다).
+4. **STD160 — 높이·애니메이션**: 처음 비율은 덮개 높이의 `DrawerStyle::initialFraction` 0.33, 최대 0.9, 최소 `minExtent` 120이다(높이 이름은 옆 서랍과 함께 쓰도록 길이로 바꿨다 — 44.4.4절). 끌어 바꾼 비율은 서랍마다 `DrawerBar`가 실행 동안 기억한다(`SetOnHeightChanged`로 알린다). 사용자 설정에 저장하는 일은 후속이다(UE `DrawerSizes`). 애니메이션은 0.15초 QuadOut 프레임 타이머라 주입 시계로 시험이 결정적이다. 트리 밖이면 끝값으로 바로 간다(`RolloutBox`와 같다).
 5. **STD161 — 서랍 내용은 패널 내용 함수로 만든 서랍 전용 인스턴스다.**
    - `PanelRegistry::MakeContent(id, allocator, host, panel)`가 탭 없이 내용만 만든다. 독 탭과 별개 인스턴스다(UE 서랍 전용 Content Browser와 같다). 탭 기록(`Content`)은 바꾸지 않는다. 처음 열 때 만들어 셸 끝(`DrawerBar::ReleaseContents` — 독 영역 내용과 같은 때, 모듈 내리기 전)까지 다시 쓴다.
    - 내용 문맥 `PanelContext`는 그 내용을 앞에 내는 자리 `host`(`PanelHost::Reveal(panel)`)와 `panel` id를 갖는다. 독 탭은 등록부와 패널 id(`PanelRegistry`가 `PanelHost`다 — `Reveal` = `Open`)이고, 서랍 내용은 셸 서랍 자리(`Reveal` = 그 서랍 열기)와 서랍 id다.

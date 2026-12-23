@@ -452,12 +452,35 @@ TEST(EditorPreviewViewport_FramesTargetOnce) {
     // 실패 글이 앞선다. 지우면 돌아온다.
     viewport.SetProblem(Invariant("Broken"));
     CHECK(viewport.Hint() == EditorPreviewHint::Problem);
+    // 알림 글은 가운데 글이 없을 때만 보인다.
+    viewport.SetNotice(Invariant("Old version"));
+    CHECK(!viewport.IsNoticeShown());
     viewport.SetProblem(Text());
     CHECK(viewport.Hint() == EditorPreviewHint::Preparing);
+    CHECK(!viewport.IsNoticeShown());
 
     viewport.SetScene(nullptr);
     CHECK(viewport.Hint() == EditorPreviewHint::Unavailable);
     CHECK(bench.views.Size() == 0);
+}
+
+// 알림 글은 장면이 보이는 동안 왼쪽 아래에 있고 viewport를 넘지 않는다.
+TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.SetScene(bench.scene.Get());
+    (void)bench.SceneFrame();
+    REQUIRE(viewport.Hint() == EditorPreviewHint::None);
+    CHECK(!viewport.IsNoticeShown());
+    viewport.SetNotice(Invariant("Old version"));
+    CHECK(viewport.IsNoticeShown());
+    viewport.SetNotice(Text());
+    CHECK(!viewport.IsNoticeShown());
 }
 
 TEST(EditorPreviewViewport_HiddenTabSkipsFrames) {

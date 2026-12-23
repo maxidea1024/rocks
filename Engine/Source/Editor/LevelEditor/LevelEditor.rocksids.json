@@ -24,6 +24,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::OutlinerUserSettings::hideEmptyFolders",
+      "id": "4dcdfe10572f462c91886289ece37e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::PlacementUserSettings::recentlyPlaced",
       "id": "206e2ad634e64606a0b22e959b026f97",
       "aliases": [],
@@ -47,6 +54,13 @@
       "kind": "type",
       "name": "rocks::editor::LevelViewportUserSettings",
       "id": "85b1d415045548439cabb14fbbe1d378",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OutlinerUserSettings",
+      "id": "e9bed7f6527747e6aab65e5d268481a0",
       "aliases": [],
       "retired": false
     },

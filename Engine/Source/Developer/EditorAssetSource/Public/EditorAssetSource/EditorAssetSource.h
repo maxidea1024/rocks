@@ -266,6 +266,31 @@ public:
     // 실패하고 남은 Pending 기록은 Failed다. 복구는 원천 재생성이다).
     Result<void> Tick() noexcept;
 
+    // asset의 쿠킹이 저장된 파일 대신 absolutePath를 읽게 한다(22.10절 — 저장하지 않은 편집본).
+    // absolutePath는 EditorPackageSet::WriteCopy가 쓴 같은 id 사본이다. 이미 있으면 바꾼다. 다음에
+    // 넘기는 준비부터 쓰고, 이미 상주한 에셋은 바꾸지 않는다(이어서 AssetManager::RefreshAssets를
+    // 부른다). 쓸 때마다 새 파일 이름이어야 한다 — 준비 스레드가 옛 파일을 읽는 중일 수 있다.
+    // 파일은 부른 쪽이 지운다(IsReadingEditedCopy가 거짓이 된 다음). 사본을 읽을 수 없으면 Error
+    // 로그를 남기고 그 에셋을 쓰는 준비가 실패한다.
+    //
+    // 사용 예:
+    //   if (auto copied = packages.WriteCopy(material, path); !copied) { return copied; }
+    //   if (auto set = source.SetEditedCopy(material, path); !set) { return set; }
+    //   const AssetId edited[] = {material};
+    //   return manager.RefreshAssets(edited);
+    //
+    // 오류: Initialize 전·null id·빈 경로 InvalidArgument, 다른 스레드 WrongThread, listener 안
+    // WrongContext, Inline 방식 Unsupported(색인 스냅숏이 없다), 할당 실패. 실패하면 앞의 상태다.
+    Result<void> SetEditedCopy(AssetId asset, StringView absolutePath) noexcept;
+
+    // asset을 저장된 파일로 되돌린다(편집본이 없으면 무동작). 오류는 SetEditedCopy와 같다(할당은
+    // 하지 않는다).
+    Result<void> ClearEditedCopy(AssetId asset) noexcept;
+
+    // absolutePath가 지금 편집본이거나 넘긴 준비가 아직 읽을 수 있는 사본인지다. 거짓이면 그 파일을
+    // 지워도 된다. Initialize 전·다른 스레드는 platform::Fatal이다.
+    bool IsReadingEditedCopy(StringView absolutePath) const noexcept;
+
     // 원천 상태를 out에 채운다. 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread.
     Result<void> Describe(EditorAssetSourceStats& out) const noexcept;
 

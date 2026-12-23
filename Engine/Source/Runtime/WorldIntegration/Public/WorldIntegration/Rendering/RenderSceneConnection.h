@@ -73,6 +73,9 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
 // - 셰이더 호스트(AttachShaderHost)가 있고 소스 실행(공급자 Project 집합 — MaterialSystem 11.6절
 //   MDS-3c)이면 기본 머티리얼의 셰이더 묶음이 렌더 lane 게시에 들어올 때까지도 packet을 만들지
 //   않는다. 공급자가 그 묶음을 Failed·Unknown으로 답하거나 게시 형식 artifact가 없으면 Fatal이다.
+// - 다시 저장한 에셋의 새 판(Docs/Design/RocksStrata 49.4절)은 BuildFrame 시작에서 한꺼번에 바꾼다.
+//   머티리얼은 id를 지키고 materialReplaces로 내용을 바꾸고, SVT는 새 id로 추가한 뒤 옛 id를
+//   지운다. 옛 판의 자원은 그것을 쓰지 않는 packet이 lane에서 끝난 뒤 놓는다.
 //
 // 사용 예(호스트 — 게임 lane, 프레임 끝):
 //   connection.Update();                         // 자원 캐시 Update 뒤
@@ -117,7 +120,7 @@ public:
         shaderHost_ = host;
     }
 
-    // 기본 머티리얼 셰이더 묶음 판정이다(JudgeRenderSceneShaderReadiness — 호스트가 없으면
+    // 기본 머티리얼 셰이더 묶음 판정이다(JudgeMaterialShaderReadiness — 호스트가 없으면
     // NotSource).
     RenderSceneShaderReadiness ShaderReadiness() const noexcept;
 
@@ -135,8 +138,10 @@ public:
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
-    // 메시는 (에셋, LOD, 종류) 키마다 렌더 메시 하나다(Renderer 38.5d절 RS12d2).
-    Result<render::RenderMeshId> UseMesh(const RenderMeshKey& mesh) noexcept;
+    // 메시는 (에셋, LOD, 종류, 판) 키마다 렌더 메시 하나다(Renderer 38.5d절 RS12d2). held는
+    // mesh.version의 lease다(MeshRenderCache::Acquire).
+    Result<render::RenderMeshId> UseMesh(const RenderMeshKey& mesh,
+                                         const AssetLease* held = nullptr) noexcept;
     void UnuseMesh(const RenderMeshKey& mesh) noexcept;
     // material이 null이면 null id다(머티리얼 없음 — 기본 머티리얼로 대체).
     Result<render::RenderMaterialId> UseMaterial(AssetId material) noexcept;
@@ -146,6 +151,8 @@ public:
     // 머티리얼은 참).
     bool IsMeshSendable(const RenderMeshKey& mesh) const noexcept;
     bool IsMaterialSendable(AssetId material) const noexcept;
+    // 사용자가 있는 머티리얼의 렌더 id다(없으면 null — 사용자 수는 그대로다).
+    render::RenderMaterialId MaterialIdOf(AssetId material) const noexcept;
 
     // BuildFrame 뒤 Commit 전이다(그 사이 프리미티브·자원을 놓으면 Fatal — 계약).
     bool IsBuildOpen() const noexcept {
@@ -235,6 +242,16 @@ public:
     // profile 사용자 수다(머티리얼 칸·override 수의 합 — 없으면 0).
     uint32 SubsurfaceProfileUsers(AssetId profile) const noexcept;
 
+    // 바꿀 새 판이 있는가다. 월드가 없어도 참이면 프레임을 만들어야 새 판이 보인다(텍스처
+    // 편집기처럼 장면 없이 보는 창).
+    bool HasReadyRefresh() const noexcept {
+        return resources_.HasReadyNext();
+    }
+
+    // 붙은 월드의 컴포넌트가 에셋을 기다리는가다. 메시 캐시는 컴포넌트가 다 읽은 뒤에 시작하므로
+    // 캐시 상태만으로는 로드가 끝났는지 알 수 없다.
+    bool HasPendingAssets() const noexcept;
+
     // Release를 기다리는 자원 수다(마커 대기).
     uint32 PendingReleases() const noexcept {
         return static_cast<uint32>(releases_.Size());
@@ -259,12 +276,23 @@ private:
         bool profileFailureReported = false;
         // 머티리얼 SVT 목록 기록 실패를 알렸다(위와 같은 규칙).
         bool sparseVolumeFailureReported = false;
+        // 머티리얼 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 — 받아들여지면 지운다).
+        bool replaceNeeded = false;
+        // 이번 BuildFrame에 교체를 실었다.
+        bool replaceInFlight = false;
+        // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
+        bool profilesStale = false;
+        bool sparseVolumesStale = false;
     };
 
     // profile 하나다(값은 첫 사용자 머티리얼의 것 — 추가 때 arena로 복사한다).
     struct ProfileShared {
         Shared shared;
         material::SubsurfaceProfileSettings settings;
+        // 새 판 머티리얼이 새 값을 가져왔다(added일 때만 — 받아들여지면 지운다).
+        bool updateNeeded = false;
+        // 이번 BuildFrame에 갱신을 실었다.
+        bool updateInFlight = false;
     };
 
     // 머티리얼이 사용자를 잡은 profile이다(잡을 때 기록 — 놓을 때 캐시 항목을 다시 읽지 않는다).
@@ -286,7 +314,13 @@ private:
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
         // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
-        SparseVolumeTexture
+        SparseVolumeTexture,
+        // 새 판이 새 id를 받은 SVT의 옛 id다. 렌더러 제거와 id index 재사용만이다(자원은
+        // Superseded가 놓는다).
+        SparseVolumeTextureId,
+        // 새 판에 자리를 내준 옛 자원 묶음이다(렌더러 제거 없음 — 교체가 모두 받아들여진 뒤의
+        // 마커에서 놓는다).
+        Superseded
     };
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
@@ -296,6 +330,8 @@ private:
         RenderMeshKey mesh{};
         SlotHandle slot;
         RetiringKind kind = RetiringKind::Mesh;
+        // Superseded가 놓을 옛 판 수다.
+        RenderResourceRetired superseded{};
         // 렌더러에 제거를 실어야 한다(추가를 보냈던 것).
         bool removeNeeded = false;
         // 이번 BuildFrame에 제거를 실었다.
@@ -321,11 +357,11 @@ private:
     // 공유 자원 사용자 규칙이다(메시 키·머티리얼 에셋 — 아래 키별 overload로 자원을 잡고 놓는다).
     template <class Key, class KeyHash>
     Result<void> Use(HashMap<Key, Shared, KeyHash>& table, SlotPool& pool, const Key& key,
-                     SlotHandle& out) noexcept;
+                     SlotHandle& out, const AssetLease* held = nullptr) noexcept;
     template <class Key, class KeyHash>
     void Unuse(HashMap<Key, Shared, KeyHash>& table, const Key& key) noexcept;
-    Result<void> AcquireShared(const RenderMeshKey& mesh) noexcept;
-    Result<void> AcquireShared(AssetId material) noexcept;
+    Result<void> AcquireShared(const RenderMeshKey& mesh, const AssetLease* held) noexcept;
+    Result<void> AcquireShared(AssetId material, const AssetLease* held) noexcept;
     void ReleaseShared(const RenderMeshKey& mesh) noexcept;
     void ReleaseShared(AssetId material) noexcept;
     // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile·SVT 사용자를 놓는다).
@@ -333,20 +369,24 @@ private:
     void OnLastUnuse(AssetId material, Retiring& entry) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
     SlotPool& PoolOf(RetiringKind kind) noexcept;
-    // 머티리얼의 profile 칸·override마다 사용자를 잡고 목록을 기록한다. 원자적이다(실패하면 이번에
-    // 잡은 것을 되돌린다). 오류: id 한도, 할당 실패.
+    // 머티리얼의 profile 칸·override마다 사용자를 잡고 목록을 기록한다. 이미 기록이 있으면(새 판)
+    // 새것을 잡은 다음 옛것을 놓고 profile 값도 새것으로 바꾼다. 원자적이다(실패하면 이번에 잡은
+    // 것을 되돌린다 — 옛 기록은 그대로). 오류: id 한도, 할당 실패.
     Result<void> UseProfiles(AssetId material, const MaterialRenderInfo& info) noexcept;
-    Result<void> UseProfile(AssetId profile,
-                            const material::SubsurfaceProfileSettings& settings) noexcept;
+    // refresh면 이미 있는 profile의 값을 settings로 바꾼다.
+    Result<void> UseProfile(AssetId profile, const material::SubsurfaceProfileSettings& settings,
+                            bool refresh) noexcept;
     // 기록한 목록으로 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
     void UnuseProfiles(AssetId material) noexcept;
     void UnuseProfile(AssetId profile) noexcept;
+    // 머티리얼 추가 desc 복사본의 텍스처 표를 arena로 옮긴다.
+    static Result<void> CopyTextures(FrameArena& arena, render::RenderMaterialDesc& desc) noexcept;
     // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
     Result<void> FillProfileIds(FrameArena& arena, AssetId material,
                                 render::RenderMaterialDesc& desc) const noexcept;
-    // 머티리얼의 SVT 표 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 잡지 못한
-    // 칸은 null로 기록하고 Warning을 남긴다(그 SVT 없이 그린다). 오류: 목록 할당 실패(아무
-    // 사용자도 잡지 않는다).
+    // 머티리얼의 SVT 표 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 이미
+    // 기록이 있으면(새 판) 새것을 잡은 다음 옛것을 놓는다. 잡지 못한 칸은 null로 기록하고 Warning을
+    // 남긴다(그 SVT 없이 그린다). 오류: 목록 할당 실패(아무 사용자도 잡지 않는다).
     Result<void> UseMaterialSparseVolumes(AssetId material,
                                           const MaterialRenderInfo& info) noexcept;
     // 기록한 목록으로 SVT 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
@@ -359,9 +399,20 @@ private:
                                      render::RenderMaterialDesc& desc) const noexcept;
     // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteSparseVolumeTextureAddsSent() noexcept;
-    // 이번 BuildFrame의 추가 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
-    // 보내지 않은 추가를 added로 만들지 않게).
-    void ClearAddsInFlight() noexcept;
+    // --- 새 판(Docs/Design/RocksStrata 49.4절) ---
+    // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
+    // 시작 — 월드 Prepare 전).
+    void PublishRefreshed() noexcept;
+    // 새 판 머티리얼을 셰이더 묶음 판정으로 가른다(MaterialNextJudge).
+    static MaterialNextVerdict JudgeNext(void* context, AssetId material,
+                                         const MaterialRenderInfo& next) noexcept;
+    // 렌더러에 있는 SVT에 새 id를 주고 옛 id의 제거를 건다. 그 SVT를 쓰는 머티리얼은 다시 보낸다.
+    void RenewSparseVolumeTextureId(AssetId svt) noexcept;
+    // 교체를 기다리는 머티리얼이 있는가다(렌더러가 아직 옛 판을 쓴다).
+    bool HasPendingReplaces() const noexcept;
+    // 이번 BuildFrame의 추가·교체 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 —
+    // Commit(true)가 보내지 않은 추가를 added로 만들지 않게).
+    void ClearInFlight() noexcept;
 
     Allocator& allocator_;
     RenderSceneResources& resources_;
@@ -383,6 +434,8 @@ private:
     SlotPool sparseVolumeTextureSlots_;
     Array<Retiring> releases_;
     Array<render::RenderSceneId> removedScenes_;
+    // PublishRefreshed가 다시 쓰는 목록이다.
+    RenderResourceSwap swap_;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).
     usize removedScenesInFlight_ = 0;
     uint32 nextSceneIndex_ = 1;

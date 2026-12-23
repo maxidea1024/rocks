@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/MaterialEditorWindow.h"
+#include "../Private/Preview/MaterialEditorPreferences.h"
 
 #include <EditorFramework/Shell/ShellExtensions.h>
 
@@ -23,6 +24,7 @@ namespace material_editor_window_tests_file {
 using namespace rocks;
 using editor::AssetEditorArgs;
 using editor::GraphVisualRegistry;
+using editor::MaterialEditorPreferences;
 using editor::MaterialEditorWindow;
 using editor::MaterialEditorWindowArgs;
 using editor::ShellExtensions;
@@ -55,7 +57,8 @@ struct WindowBench {
                 .commandSet = commandSet,
                 .extensions = &extensions,
                 .registry = &catalog.MutableRegistry(),
-                .visuals = visuals};
+                .visuals = visuals,
+                .preferences = &preferences};
     }
 
     SystemAllocator allocator;
@@ -63,6 +66,7 @@ struct WindowBench {
     bool namesReady = false;
     MaterialCookCatalog catalog;
     ShellExtensions extensions;
+    MaterialEditorPreferences preferences;
     SharedPtr<ui::CommandSet> commandSet;
     SharedPtr<const GraphVisualRegistry> visuals;
 };
@@ -72,7 +76,7 @@ TEST(MaterialEditor_OpenFailures) {
     REQUIRE(bench.Ready());
     MaterialEditorWindow window(bench.allocator);
 
-    // 재료가 모자람: 공장 인자·명령 셋·색 테이블.
+    // 재료가 모자람: 공장 인자·명령 셋·색 테이블·사용자 설정.
     CHECK(window.Build({}).Error() == ErrorCode::InvalidArgument);
     const AssetEditorArgs editor{};
     MaterialEditorWindowArgs noSet = bench.Args(editor);
@@ -81,10 +85,14 @@ TEST(MaterialEditor_OpenFailures) {
     MaterialEditorWindowArgs noVisuals = bench.Args(editor);
     noVisuals.visuals = {};
     CHECK(window.Build(noVisuals).Error() == ErrorCode::InvalidArgument);
+    MaterialEditorWindowArgs noPreferences = bench.Args(editor);
+    noPreferences.preferences = nullptr;
+    CHECK(window.Build(noPreferences).Error() == ErrorCode::InvalidArgument);
 
     // 그래프 기반·셸 명령 셋이 없으면 NotReady이고 내용이 남지 않는다(MED12).
     CHECK(window.Build(bench.Args(editor)).Error() == ErrorCode::NotReady);
     CHECK(!window.Docks() && window.Canvas() == nullptr && !window.Details() && !window.Commands());
+    CHECK(!window.Preview());
 }
 
 } // namespace material_editor_window_tests_file

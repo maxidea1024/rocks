@@ -16,6 +16,10 @@ public:
     virtual AssetId Asset() const noexcept = 0;
     // 다음 Step에 이 창을 닫는다(이미 닫히는 중이면 아무것도 하지 않는다).
     virtual void RequestClose() noexcept = 0;
+    // 다음 프레임에 이 창의 툴바를 다시 짓는다(동적 묶음의 칸이나 글이 바뀐 뒤 — 텍스처 편집기의
+    // mip· 층 칸, Docs/Design/TextureEditor.ko.md 3장 2). 툴바가 아직 없거나 창이 닫히는 중이면
+    // 아무 일도 없다(지을 때 지금 값으로 채운다).
+    virtual void RequestToolBarRebuild() noexcept = 0;
 
 protected:
     ~AssetEditorWindow() = default;

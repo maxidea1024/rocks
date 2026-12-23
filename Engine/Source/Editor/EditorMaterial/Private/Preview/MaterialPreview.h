@@ -1,0 +1,153 @@
+#pragma once
+
+#include "MaterialPreviewChoice.h"
+
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <EditorFramework/Rendering/PreviewWorldHost.h>
+#include <Object/AssetId.h>
+#include <Object/Object.h>
+
+namespace rocks::editor {
+
+class AssetDocument;
+class EditorAssetSession;
+class EditorPreviewScene;
+class EditorPreviewViewport;
+class MaterialEditorPreferences;
+class ShellAssetBrowsing;
+class ShellSceneRendering;
+struct AssetEditorArgs;
+struct PanelSelfCheckContext;
+
+// 미리보기가 머티리얼을 보일 수 없는 까닭이다(Docs/Design/MaterialEditor 6.2절 MED17).
+enum class MaterialPreviewProblem : uint8 {
+    None,
+    // 도메인이 Surface가 아니다. 도형을 숨긴다(기본 머티리얼을 자기 머티리얼로 오해하지 않게).
+    Domain,
+    // 메시를 찾거나 로드하지 못했다.
+    Mesh,
+    // 머티리얼을 로드하거나 풀지 못했다.
+    Material
+};
+
+// 머티리얼 편집기의 미리보기다(Docs/Design/MaterialEditor 6장 — UE
+// SMaterialEditor3DPreviewViewport). 미리보기 장면에 도형 하나를 놓고 편집 중인 머티리얼을 모든
+// 슬롯에 넣는다. 도형은 머티리얼의 preview.mesh, 없으면 사용자 설정으로 정하고,
+// 툴바(MaterialPreviewToolBar)에서 바꾼다.
+//
+// 사용 예(창 내용 짓기):
+//   auto preview = SharedPtr<MaterialPreview>::TryMake(allocator, allocator);
+//   if (auto built = preview.Value()->Build(*args.editor, preferences); !built) { return built; }
+//   ...preview.Value()->Viewport()를 Viewport 탭 내용으로...
+//   preview.Value()->Release();   // 문서를 닫기 전, 창보다 먼저
+//
+// 수명: viewport 요소와 툴바 메뉴는 창보다 오래 남을 수 있다 — 메뉴는 이 객체를 약하게 잡고,
+// Release 뒤에는 아무것도 바꾸지 않는다. preferences는 Release까지 산다. 스레드: UI 스레드
+// 전용이다.
+class MaterialPreview final : private PreviewWorldFrameClient {
+public:
+    explicit MaterialPreview(Allocator& allocator) noexcept;
+    ~MaterialPreview() noexcept;
+
+    MaterialPreview(const MaterialPreview&) = delete;
+    MaterialPreview& operator=(const MaterialPreview&) = delete;
+
+    // viewport와 장면을 짓고 처음 도형을 놓는다. 장면을 만들 수 없으면(셸 렌더 없음·만들기 실패)
+    // viewport만 두고 성공이다 — 까닭은 로그와 안내 글이고 그래프는 그대로 편집한다. 오류: 문서가
+    // 에셋 문서가 아님 InvalidArgument, 머티리얼 객체를 읽지 못함, viewport 만들기의 오류.
+    Result<void> Build(const AssetEditorArgs& editor,
+                       MaterialEditorPreferences& preferences) noexcept;
+
+    // 장면을 부수고 문서·설정에서 손을 뗀다(여러 번 불러도 된다).
+    void Release() noexcept;
+
+    const SharedPtr<EditorPreviewViewport>& Viewport() const noexcept {
+        return viewport_;
+    }
+
+    const MaterialPreviewChoice& Choice() const noexcept {
+        return choice_;
+    }
+
+    MaterialPreviewProblem Problem() const noexcept {
+        return problem_;
+    }
+
+    // 도형을 놓은 장면이다(장면을 만들지 못했거나 Release 뒤면 null).
+    EditorPreviewScene* Scene() const noexcept {
+        return scene_.Get();
+    }
+
+    // 머티리얼을 입은 StaticMeshComponent다(장면이 없으면 null handle).
+    ObjectHandle MeshComponent() const noexcept {
+        return component_;
+    }
+
+    // 툴바에서 도형을 고른다: 이 창에 보이고 다음에 여는 창의 처음 도형으로 저장한다. 머티리얼은
+    // 고치지 않는다(MED15). Release 뒤에는 무동작이다.
+    void Choose(const MaterialPreviewChoice& choice) noexcept;
+
+    // 정적 메시 선택기에 쓰는 셸 서비스다(셸 밖이면 null).
+    ShellAssetBrowsing* Browsing() const noexcept {
+        return browsing_;
+    }
+
+    // self-test 검사다: 머티리얼이 보일 때까지 프레임을 돌리고 처음 도형(MaterialPreview.ppm)과
+    // Cube(MaterialPreviewCube.ppm)를 캡처한 뒤 도형을 되돌린다. context에 프레임·캡처 함수가
+    // 없으면 아무것도 보지 않고 참이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+private:
+    // --- PreviewWorldFrameClient --- 문서·메시·머티리얼의 바뀜을 본다(6.3절 4).
+    void UpdateFrame(double seconds) noexcept override;
+
+    // 편집 중인 머티리얼에서 미리보기가 읽는 값이다.
+    struct EditedValues {
+        AssetId mesh{};
+        bool isSurface = true;
+    };
+
+    Result<EditedValues> ReadEdited() const noexcept;
+    Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
+    // choice를 장면에 놓는다. 실패는 로그와 Mesh 문제로 남는다.
+    void Show(const MaterialPreviewChoice& choice) noexcept;
+    AssetId MeshOf(const MaterialPreviewChoice& choice) const noexcept;
+    Result<void> SetSlots(usize first, usize count) noexcept;
+    void ReadDocument() noexcept;
+    void UpdateSlots() noexcept;
+    void UpdateProblem() noexcept;
+    Optional<Box<double>> TargetBounds() const noexcept;
+    bool WaitUntilShown(const PanelSelfCheckContext& context) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<EditorPreviewViewport> viewport_{};
+    UniquePtr<EditorPreviewScene> scene_;
+    ShellSceneRendering* scenes_ = nullptr;
+    PreviewWorldHost* host_ = nullptr;
+    ShellAssetBrowsing* browsing_ = nullptr;
+    EditorAssetSession* assets_ = nullptr;
+    const AssetDocument* document_ = nullptr;
+    MaterialEditorPreferences* preferences_ = nullptr;
+    ObjectHandle material_{};
+    AssetId materialAsset_{};
+    ObjectHandle component_{};
+    MaterialPreviewChoice choice_{};
+    EditedValues edited_{};
+    // ReadDocument가 본 문서 revision이다.
+    uint64 seenRevision_ = 0;
+    // 머티리얼을 넣은 슬롯 수다.
+    usize filledSlots_ = 0;
+    bool meshMissing_ = false;
+    // 메시가 보이고 로드가 끝났는데 머티리얼이 렌더 캐시에 없는 프레임 수다.
+    uint32 unknownFrames_ = 0;
+    MaterialPreviewProblem problem_ = MaterialPreviewProblem::None;
+    // 마지막 변경을 보이지 못해 앞의 모습을 보이고 있다(50.4절).
+    bool isOld_ = false;
+};
+
+} // namespace rocks::editor

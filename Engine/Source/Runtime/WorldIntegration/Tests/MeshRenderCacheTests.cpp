@@ -417,4 +417,43 @@ TEST(WorldIntegration_MeshRenderCacheDeviceFailureAndShutdown) {
     CHECK(rig.lane.Handles().Count() == 0);
 }
 
+// 컴포넌트가 쥔 lease로 잡으면 그 객체를 올리고 에셋을 다시 요청하지 않는다: 키의 판이 lease의
+// 객체와 다르면 InvalidArgument, 판이 다른 항목은 따로 산다. 항목은 lease 사본을 쥐어 원래 lease를
+// 놓아도 산다.
+TEST(WorldIntegration_MeshRenderCacheHeldVersion) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA}));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    const RenderMeshKey plain = StaticKey(FixedId(MeshA));
+    REQUIRE(cache.Acquire(plain));
+    REQUIRE(rig.Settle());
+    auto held = rig.manager->AcquireResidentLease(FixedId(MeshA));
+    REQUIRE(held);
+    RenderMeshKey key = plain;
+    key.version = held.Value().Object();
+    REQUIRE(!key.version.IsNull());
+    CHECK(cache.Acquire(plain, &held.Value()).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.Acquire(key).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(cache.Acquire(key, &held.Value()));
+    CHECK(cache.Count() == 2 && cache.UsersOf(plain) == 1 && cache.UsersOf(key) == 1);
+    // 로드를 기다리지 않는다(이미 쥔 객체다).
+    CHECK(cache.Update() == 2);
+    held.Value() = AssetLease{};
+    REQUIRE(cache.Release(plain));
+    REQUIRE(rig.Settle());
+    CHECK(rig.ResidentUnits() == 1);
+    CHECK(rig.DeliverNotices() == 1);
+    MeshRenderInfo info;
+    REQUIRE(cache.Find(key, info));
+    CHECK(info.state == MeshRenderState::Ready && info.desc != nullptr);
+    REQUIRE(cache.Release(key));
+    CHECK(cache.Count() == 0);
+    REQUIRE(rig.lane.DrainRetires());
+    REQUIRE(rig.Settle());
+    CHECK(rig.ResidentUnits() == 0);
+}
+
 } // namespace mesh_render_cache_tests_file

@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/MaterialEditorRegistration.h"
+#include "../Private/Preview/MaterialPreviewToolBar.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuOutlineItem.h>
@@ -10,6 +11,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -143,6 +145,20 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     CHECK(outline[4].entry == MenuEntryKind::SubMenu);
     CHECK(outline[4].subMenu == editor::MaterialEditorWiresMenuName);
 
+    // 도형 콤보 묶음은 미리보기 툴바의 View 앞이다(6.3절 6). View 묶음은 EditorViewport가 나중에
+    // 올려도 된다 — 시험이 대신 올린다.
+    REQUIRE(menus.RegisterMenu(hostOwner.Value(), editor::EditorPreviewToolbarMenuName,
+                               {.kind = editor::MenuKind::ToolBar}));
+    REQUIRE(menus.AddSection(hostOwner.Value(), editor::EditorPreviewToolbarMenuName,
+                             {.name = editor::EditorPreviewToolbarViewSection}));
+    Array<MenuOutlineItem> preview(allocator);
+    REQUIRE(menus.Outline(editor::EditorPreviewToolbarMenuName, preview));
+    REQUIRE(preview.Size() == 3);
+    CHECK(preview[0].kind == MenuOutlineKind::Section);
+    CHECK(preview[0].name == editor::MaterialPreviewMeshSection);
+    CHECK(preview[1].kind == MenuOutlineKind::DynamicFill);
+    CHECK(preview[2].name == editor::EditorPreviewToolbarViewSection);
+
     Array<MenuOutlineItem> wires(allocator);
     REQUIRE(menus.Outline(editor::MaterialEditorWiresMenuName, wires));
     REQUIRE(wires.Size() == 3);
@@ -155,6 +171,10 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     Array<MenuOutlineItem> released(allocator);
     REQUIRE(menus.Outline(editor::MaterialEditorToolBarName, released));
     CHECK(released.IsEmpty());
+    Array<MenuOutlineItem> releasedPreview(allocator);
+    REQUIRE(menus.Outline(editor::EditorPreviewToolbarMenuName, releasedPreview));
+    REQUIRE(releasedPreview.Size() == 1);
+    CHECK(releasedPreview[0].name == editor::EditorPreviewToolbarViewSection);
     CHECK(!menus.IsRegistered(editor::MaterialEditorWiresMenuName));
 
     // 다시 올리면 같은 정의로 다시 등록한다(모듈 재시작).

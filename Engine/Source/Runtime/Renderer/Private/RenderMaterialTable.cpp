@@ -181,16 +181,12 @@ Result<void> RenderMaterialTable::Reserve(Span<const RenderMaterialAdd> adds) no
 
 Result<void> RenderMaterialTable::Add(RenderMaterialId id,
                                       const RenderMaterialDesc& desc) noexcept {
-    if (id.IsNull() || id.slot.index >= RenderIdIndexLimit ||
-        desc.textures.Size() != desc.referencedTextureCount ||
-        desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
-        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount) {
+    if (id.IsNull() || id.slot.index >= RenderIdIndexLimit) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!ProfilesLive(desc.subsurfaceProfiles, desc.subsurfaceProfileOverride) ||
-        !SparseVolumeTexturesLive(desc.sparseVolumeTextures)) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    if (auto checked = CheckDesc(desc); !checked) {
+        return checked;
     }
 
     // 렌더러는 packet 전체를 먼저 Reserve한다. 따로 부른 Add는 여기서 행을 늘린다.
@@ -214,44 +210,12 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return reserved;
     }
 
-    // profile 표 용량을 텍스처 복사 전에 잡는다(Update와 같은 순서 — ReplaceProfiles는 이 용량이면
-    // 할당하지 않는다).
-    RenderMaterial& material = materials_[row];
-    if (auto reserved =
-            material.subsurfaceProfiles.TryEnsureCapacity(desc.subsurfaceProfiles.Size());
-        !reserved) {
-        return reserved;
-    }
-
-    if (auto reserved =
-            material.sparseVolumeTextures.TryEnsureCapacity(desc.sparseVolumeTextures.Size());
-        !reserved) {
-        return reserved;
-    }
-
-    if (auto copied = CopyTextures(material, desc.textures); !copied) {
-        return copied;
-    }
-
-    material.sparseVolumeTextures.Clear();
-    (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
-    material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
-
     // 죽은 행은 잡은 profile이 없다(Remove가 놓았다).
-    material.subsurfaceProfiles.Clear();
-    material.subsurfaceProfileOverride = RenderSubsurfaceProfileId{};
-    if (auto replaced =
-            ReplaceProfiles(material, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride);
-        !replaced) {
-        return replaced;
+    RenderMaterial& material = materials_[row];
+    if (auto stored = StoreDesc(material, desc); !stored) {
+        return stored;
     }
 
-    material.subsurfaceProfileCount = desc.subsurfaceProfileCount;
-    material.parameters = desc.parameters;
-    material.artifacts = desc.artifacts;
-    material.formatArtifacts = desc.formatArtifacts;
-    material.referencedTextureCount = desc.referencedTextureCount;
-    material.parameterCollectionCount = desc.parameterCollectionCount;
     material.artifact = nullptr;
     material.state = material::MaterialRenderState{};
     material.traits = material::MaterialShaderTraitsFixed{};
@@ -277,6 +241,44 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> RenderMaterialTable::Replace(RenderMaterialId id,
+                                          const RenderMaterialDesc& desc) noexcept {
+    if (!IsLive(id)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (auto checked = CheckDesc(desc); !checked) {
+        return checked;
+    }
+
+    if (auto reserved = changed_.TryEnsureCapacity(changed_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    const uint32 row = id.slot.index;
+    if (auto stored = StoreDesc(materials_[row], desc); !stored) {
+        return stored;
+    }
+
+    Evaluate(row, true);
+    return Result<void>::Success();
+}
+
+void RenderMaterialTable::DropContent(RenderMaterialId id) noexcept {
+    if (!IsLive(id)) {
+        return;
+    }
+
+    // 빈 데이터는 검증에 실패하므로 판정이 Failed가 된다(section은 엔진 기본 머티리얼로 그린다).
+    RenderMaterial& material = materials_[id.slot.index];
+    material.parameters = {};
+    material.artifacts = {};
+    material.formatArtifacts = {};
+    material.textures.Clear();
+    material.referencedTextureCount = 0;
+    Evaluate(id.slot.index, true);
 }
 
 Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noexcept {
@@ -445,6 +447,53 @@ bool RenderMaterialTable::IsLive(RenderMaterialId id) const noexcept {
            generations_[id.slot.index] == id.slot.generation;
 }
 
+Result<void> RenderMaterialTable::CheckDesc(const RenderMaterialDesc& desc) const noexcept {
+    if (desc.textures.Size() != desc.referencedTextureCount ||
+        desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
+        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!ProfilesLive(desc.subsurfaceProfiles, desc.subsurfaceProfileOverride) ||
+        !SparseVolumeTexturesLive(desc.sparseVolumeTextures)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
+                                            const RenderMaterialDesc& desc) noexcept {
+    // 용량을 모두 잡은 뒤에 바꾼다(실패하면 머티리얼은 그대로 — 아래는 할당하지 않는다).
+    if (auto reserved =
+            material.subsurfaceProfiles.TryEnsureCapacity(desc.subsurfaceProfiles.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved =
+            material.sparseVolumeTextures.TryEnsureCapacity(desc.sparseVolumeTextures.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    if (auto copied = CopyTextures(material, desc.textures); !copied) {
+        return copied;
+    }
+
+    material.sparseVolumeTextures.Clear();
+    (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
+    material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
+    (void)ReplaceProfiles(material, desc.subsurfaceProfiles, desc.subsurfaceProfileOverride);
+    material.subsurfaceProfileCount = desc.subsurfaceProfileCount;
+    material.parameters = desc.parameters;
+    material.artifacts = desc.artifacts;
+    material.formatArtifacts = desc.formatArtifacts;
+    material.referencedTextureCount = desc.referencedTextureCount;
+    material.parameterCollectionCount = desc.parameterCollectionCount;
+    return Result<void>::Success();
+}
+
 Result<void> RenderMaterialTable::CopyTextures(RenderMaterial& material,
                                                Span<const RenderTextureRef> textures) noexcept {
     if (auto reserved = material.textures.TryEnsureCapacity(textures.Size()); !reserved) {
@@ -524,7 +573,7 @@ void RenderMaterialTable::SetVerdict(uint32 row, RenderMaterialVerdict verdict,
     material.reason = reason;
 }
 
-void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
+void RenderMaterialTable::Evaluate(uint32 row, bool resourcesChanged) noexcept {
     RenderMaterial& material = materials_[row];
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
@@ -535,7 +584,7 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
 
     const auto finish = [&]() noexcept {
-        const bool changed = texturesChanged || material.verdict != oldVerdict ||
+        const bool changed = resourcesChanged || material.verdict != oldVerdict ||
                              material.reason != oldReason || !SameState(material.state, oldState) ||
                              !keptOld ||
                              !SameFloats(material.constants.View(), oldConstants.View());

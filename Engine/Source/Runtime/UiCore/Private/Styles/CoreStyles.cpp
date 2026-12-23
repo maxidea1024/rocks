@@ -141,6 +141,10 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.foreground.cornerRadii = {radius, radius, 0, 0};
     tab.hovered = tab.foreground;
     tab.hovered.opacity = HoveredTabOpacity;
+    // UE TabFlashColor = SelectionColor(Primary)다. 탭 모양을 따라 위 모서리를 둥글린다(UE는
+    // 사각형).
+    tab.flash = StyleBrush::RoundedBox(ThemeSlot::Primary, radius);
+    tab.flash.cornerRadii = tab.foreground.cornerRadii;
     tab.contentArea = StyleBrush::Color(ThemeSlot::Panel);
     tab.tabWell = StyleBrush::Color(ThemeSlot::Background);
     tab.tabPadding = {metrics.spacing.small, metrics.spacing.xSmall, TabTrailingPadding,

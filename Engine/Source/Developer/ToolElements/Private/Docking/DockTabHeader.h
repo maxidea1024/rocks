@@ -2,6 +2,7 @@
 
 #include <UiCore/Element.h>
 #include <UiCore/Style.h>
+#include <UiCore/VectorImageKey.h>
 
 // 도킹 탭 머리다(UE SDockTab의 탭 부분, Docs/Design/UiToolkit 9.1절 UW4). 사용자가 준 머리 내용을
 // 탭 여백 안에 두고, 선택·올림 상태에 따라 탭 brush를 그리며 자식 전경색을 정한다. 내용이 탭 밖에
@@ -11,7 +12,9 @@
 namespace rocks::ui {
 
 class Button;
+class Frame;
 class TextShaper;
+class UiTimer;
 
 class DockTabHeader final : public Element {
     ROCKS_UI_ELEMENT(DockTabHeader, Element)
@@ -28,6 +31,14 @@ public:
     // shaper가 있으면 닫기 버튼에 툴팁 "Close Tab"을 단다(UE SDockTab 743–757행 — 6.1절).
     Result<void> AddCloseButton(Delegate<void()>&& onClose,
                                 const SharedPtr<TextShaper>& shaper) noexcept;
+    // 이름 앞에 그리는 아이콘(16×16, 전경색)을 정한다(UE SDockTab::SetTabIcon). 빈 키면 아이콘과
+    // 그 자리를 없앤다. 오류는 요소 만들기의 것이다.
+    Result<void> SetIcon(VectorImageKey icon) noexcept;
+    // 탭을 깜빡인다(UE SDockTab::FlashTab — DockTabFlashSeconds 동안 두 번, 점점 흐려진다). 이미
+    // 깜빡이면 처음부터 다시다. 트리에 붙지 않았으면 아무것도 하지 않는다.
+    void Flash() noexcept;
+    // 지금 깜빡임 세기다(0 = 깜빡이지 않음).
+    float FlashOpacity() const noexcept;
     // 창 좌표 점이 보이는 닫기 버튼 위인지다(탭 끌기 시작을 막는 데 쓴다).
     bool IsCloseButtonAt(Vec2 windowPoint) const noexcept;
 
@@ -51,6 +62,10 @@ private:
     Allocator& allocator_;
     DockTabStyle style_;
     SharedPtr<Button> closeButton_;
+    SharedPtr<Frame> icon_;
+    // 깜빡이는 동안의 프레임 타이머와 지난 시간(초)이다.
+    SharedPtr<UiTimer> flashTimer_;
+    double flashSeconds_ = 0.0;
     uint32 hoverCount_ = 0;
     bool foreground_ = false;
 };

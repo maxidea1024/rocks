@@ -176,7 +176,8 @@ public:
             {.panel = {.id = AssetBrowserPanelId,
                        .displayName = AssetBrowserName,
                        .owner = AssetBrowserModuleName,
-                       .makeContent = PanelContentFactory::CreateStatic(&MakeAssetBrowserPanel)},
+                       .makeContent = PanelContentFactory::CreateStatic(&MakeAssetBrowserPanel),
+                       .icon = ui::icons::BrowseContent},
              // UE 기본 배치의 Content Browser 1 닫힌 자리(뷰포트 아래 묶음 — 20.12절 STD168).
              .placement = {.relativeTo = ShellViewportPanelId,
                            .side = ui::DockSide::Bottom,

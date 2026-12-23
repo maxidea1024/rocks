@@ -5,11 +5,13 @@
 #include "MaterialEditorWindow.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
+#include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -24,6 +26,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
@@ -37,15 +40,9 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
-#include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
-#include <UiCore/Brush.h>
-#include <UiCore/ColorRef.h>
 #include <UiCore/Styles/FontStyle.h>
-#include <UiCore/Styles/StyleMetrics.h>
-#include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -59,9 +56,6 @@ constexpr StringView MaterialLayoutField = "layout";
 // 기본 배치다(5.8절 — 왼쪽 기둥 0.2, 그 안 위·아래 1:1, UE v17 두 stack에 계수가 없다 — 1.1절).
 constexpr float MaterialEditorLeftColumnShare = 0.2f;
 constexpr float MaterialEditorDetailsShare = 0.5f;
-// Viewport 안내 글의 줄바꿈 폭이다(0 = 따로 정하지 않고 칸이 준 폭에서 나눈다 — TextLabel
-// SetLayoutOptions).
-constexpr float MaterialEditorHintWrapWidth = 0.0f;
 // self-test Home 검사의 보기 가운데 허용 차이다(그래프 단위 — 배율 단계 반올림).
 constexpr float MaterialEditorSelfCheckTolerance = 1.0f;
 // 노드 메뉴 self-check가 고르는 항목 이름이다(속성 struct가 있는 상수 종류 — ME1e 세부 5).
@@ -71,9 +65,6 @@ constexpr StringView MaterialEditorSelfCheckConstant3 = "Constant3";
 constexpr TextLiteral MaterialEditorViewportText = Loc("MaterialEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral MaterialEditorDetailsText = Loc("MaterialEditor.Tab.Details", "Details");
 constexpr TextLiteral MaterialEditorGraphText = Loc("MaterialEditor.Tab.Graph", "Graph");
-constexpr TextLiteral MaterialEditorViewportHintText =
-    Loc("MaterialEditor.Viewport.Hint",
-        "Preview needs the editor viewport (ST9b) and the material preview session (MS5).");
 
 // 탭 하나의 생성기다: 헤더는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
 // 창 내용이 쥔다). lease는 내용 코드를 독 영역이 사는 동안 보존한다(Details — Inspector).
@@ -154,7 +145,7 @@ MaterialEditorWindow::~MaterialEditorWindow() noexcept {
 
 Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) noexcept {
     if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
-        args.registry == nullptr || !args.visuals) {
+        args.registry == nullptr || !args.visuals || args.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -277,38 +268,20 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
 Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& args) noexcept {
     const SharedPtr<ui::TextShaper>& shaper = args.editor->details.shaper;
     auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
-    auto hint = ui::MakeStyledLabel(allocator_, shaper, Text(MaterialEditorViewportHintText),
-                                    ui::FontStyle{});
-    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    if (!docks || !hint || !frame) {
-        return Result<void>::Failure(!docks ? docks.Error() : !hint ? hint.Error() : frame.Error());
+    auto preview = SharedPtr<MaterialPreview>::TryMake(allocator_, allocator_);
+    if (!docks || !preview) {
+        return Result<void>::Failure(!docks ? docks.Error() : preview.Error());
     }
 
-    // Viewport 자리 글이다(미리 보기는 ST9b·MS5): 가운데 정렬로 칸 폭에서 줄을 나누고, 빈 패널
-    // 안내 글처럼 흐린 색이다(Reference Viewer 빈 글과 같음). 칸 가장자리와는 테마 간격 단계만큼
-    // 띄운다.
-    hint.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    if (auto wrapped = hint.Value()->SetLayoutOptions(MaterialEditorHintWrapWidth,
-                                                      text::TextAlignment::Center, true);
-        !wrapped) {
-        return wrapped;
-    }
-
-    const float inset = ui::DefaultStyleMetrics().spacing.xLarge;
-    ui::Brush none;
-    none.mode = ui::BrushMode::None;
-    if (auto built = frame.Value()->Construct({.content = SharedPtr<ui::Element>(hint.Value()),
-                                               .brush = none,
-                                               .padding = Vec4(inset, inset, inset, inset)});
-        !built) {
+    if (auto built = preview.Value()->Build(*args.editor, *args.preferences); !built) {
         return built;
     }
 
-    frame.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
+    preview_ = Move(preview.Value());
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper);
     auto viewportSpawner = MakeMaterialTabSpawner(allocator_, shaper, MaterialEditorViewportText,
-                                                  SharedPtr<ui::Element>(frame.Value()));
+                                                  SharedPtr<ui::Element>(preview_->Viewport()));
     auto detailsSpawner = MakeMaterialTabSpawner(allocator_, shaper, MaterialEditorDetailsText,
                                                  details_.element, details_.lease);
     auto graphSpawner = MakeMaterialTabSpawner(allocator_, shaper, MaterialEditorGraphText,
@@ -330,6 +303,18 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     if (ready) {
         ready = area.RegisterSpawner(MaterialEditorGraphTab, Text(MaterialEditorGraphText), {},
                                      ui::DockRole::Panel, true, true, Move(graphSpawner.Value()));
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(MaterialEditorViewportTab, panel_icons::Viewport);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(MaterialEditorDetailsTab, panel_icons::Details);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(MaterialEditorGraphTab, panel_icons::Graph);
     }
 
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), Viewport·Graph 탭 줄 숨김(UE).
@@ -359,13 +344,7 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         return ready;
     }
 
-    viewport_ = SharedPtr<ui::Element>(frame.Value());
     docks_ = Move(docks.Value());
-    // 미리 보기 자리 글을 보인다는 Info다(창마다 한 번 — 탭 내용은 이때 한 번 짓고 다시 열어도
-    // 같은 요소다).
-    Log::Info(LogEditorMaterial,
-              "The material editor viewport shows a placeholder until the editor viewport (ST9b) "
-              "and the material preview session (MS5) exist");
     return Result<void>::Success();
 }
 
@@ -726,7 +705,7 @@ bool MaterialEditorWindow::SelfCheckReadOnly() noexcept {
     return passed;
 }
 
-bool MaterialEditorWindow::SelfCheck() noexcept {
+bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         return MaterialEditorSelfExpect(condition, what, passed);
@@ -735,6 +714,8 @@ bool MaterialEditorWindow::SelfCheck() noexcept {
                 "the material editor window has its graph and command lists")) {
         return false;
     }
+
+    expect(preview_ && preview_->SelfCheck(context), "the preview shows the material");
 
     // Home(세부 5): 결과 노드 하나가 골라지고 그 가운데가 보기 가운데이며 배율은 그대로다.
     const ui::CommandList& commands = *commands_;
@@ -810,6 +791,10 @@ void MaterialEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    if (preview_) {
+        preview_->Release();
+    }
+
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {

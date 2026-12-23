@@ -2,6 +2,7 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
+#include "../Private/Selection/LevelEditorCommands.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
@@ -13,6 +14,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -147,10 +149,11 @@ struct ViewportPanelScene {
     explicit ViewportPanelScene(AssetEnv& env) noexcept
         : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
           commands(env.allocator), set(env.allocator), play(env.allocator), generic(env.allocator),
-          views(env.allocator), tracker(env.allocator) {
+          level(env.allocator), views(env.allocator), tracker(env.allocator) {
     }
 
     ~ViewportPanelScene() {
+        levelToken.Reset();
         genericToken.Reset();
         playToken.Reset();
         token.Reset();
@@ -193,9 +196,20 @@ struct ViewportPanelScene {
         playToken = Move(playRegistered.Value());
         if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
                          {.primary = {.key = input::Key::Delete}, .secondary = {}},
-                         Invariant("Test"))) {
+                         Invariant("Test")) ||
+            !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
+                         {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
+            !DefineLevelEditorCommands(level)) {
             return false;
         }
+
+        auto levelRegistered = commands.RegisterSet(LevelEditorCommandSetName, level);
+        if (!levelRegistered) {
+            return false;
+        }
+
+        levelToken = Move(levelRegistered.Value());
 
         auto genericRegistered = commands.RegisterSet(GenericCommandSetName, generic);
         if (!genericRegistered) {
@@ -223,9 +237,11 @@ struct ViewportPanelScene {
     ui::CommandSet set;
     ui::CommandSet play;
     ui::CommandSet generic;
+    ui::CommandSet level;
     CommandSetToken token;
     CommandSetToken playToken;
     CommandSetToken genericToken;
+    CommandSetToken levelToken;
     SceneViewRegistry views;
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;
@@ -469,6 +485,63 @@ TEST(LevelViewportPanel_FrameRequestAndDeleteKey) {
     REQUIRE(scene.levels->Close(true));
 }
 
+// viewport가 받는 선택·보이기 단축키다(44.4.2절 5): Ctrl+A·Escape·H·Ctrl+H.
+TEST(LevelViewportPanel_SelectionAndVisibilityKeys) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    const auto press = [&panel](ui::KeyChord chord) noexcept {
+        return panel
+            .OnKeyEvent(
+                ui::KeyEvent{.input = input::InputEvent::KeyDown(chord.key), .chord = chord})
+            .IsHandled();
+    };
+    constexpr ui::KeyChord All{.key = input::Key::A, .control = true};
+    constexpr ui::KeyChord Hide{.key = input::Key::H};
+    constexpr ui::KeyChord ShowAll{.key = input::Key::H, .control = true};
+    constexpr ui::KeyChord None{.key = input::Key::Escape};
+    CHECK(!press(All) && !press(Hide) && !press(ShowAll) && !press(None));
+
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    const CommandResult first =
+        OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                    ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    const CommandResult second =
+        OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                    ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    REQUIRE(first.IsSuccess() && second.IsSuccess());
+    const SelectionSet& selection = scene.levels->Document()->Selection();
+    World* world = scene.levels->GetWorld();
+    CHECK(press(None) && selection.Count() == 0);
+    // 고른 것이 없으면 숨길 것이 없다.
+    CHECK(!press(Hide));
+    CHECK(press(All) && selection.Count() == 2);
+    CHECK(press(Hide));
+    CHECK(world->IsActorTemporarilyHiddenInEditor(first.created) &&
+          world->IsActorTemporarilyHiddenInEditor(second.created));
+    CHECK(press(ShowAll));
+    CHECK(!world->IsActorTemporarilyHiddenInEditor(first.created) &&
+          !world->IsActorTemporarilyHiddenInEditor(second.created));
+
+    made.Value().Reset();
+    REQUIRE(scene.levels->Close(true));
+}
+
 // 창에 붙은 패널이 첫 배치에서 툴바를 짓고 바로 잰다(37.12절 6). 툴바는 측정이 끝난 뒤 Arrange에서
 // 붙는다 — 재지 않고 배치하면 툴바가 배율 0으로 숨은 항목을 재다 InvalidArgument로 셸 첫 프레임을
 // 멈췄다. 두 번째 프레임도 같은 툴바다.
@@ -685,6 +758,23 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
     gizmo->OnHover(Optional<EditorViewportPointer>());
     CHECK(gizmo->Hovered() == EditorViewportGizmoPart::None);
+
+    // 손잡이를 쥔 동안 편집 키(H·Escape·Delete)는 받지 않는다 — 받으면 gizmo 기록에 들어가 놓을 때
+    // 되돌려진다.
+    {
+        const auto press = [&panel](input::Key key) noexcept {
+            return panel
+                .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(key),
+                                         .chord = ui::KeyChord{.key = key}})
+                .IsHandled();
+        };
+        CHECK(gizmo->OnLeftDown(pointer));
+        CHECK(gizmo->IsDragging());
+        CHECK(!press(input::Key::H) && !press(input::Key::Escape) && !press(input::Key::Delete));
+        gizmo->OnLeftUp(pointer);
+        CHECK(!world->IsActorTemporarilyHiddenInEditor(child.created));
+        CHECK(scene.levels->Document()->Selection().Contains(child.created));
+    }
 
     // Alt 누름은 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3).
     TransactionHistory& history = scene.levels->Document()->History();

@@ -34,6 +34,7 @@ class GraphEditing;
 class MenuRegistry;
 class PreviewWorldHost;
 class ShellSceneRendering;
+class ShellTexturePreview;
 
 // 미리보기 viewport 재료다(Docs/Design/RocksStrata 48.4절). 셸 밖(시험)이면 모두 null일 수 있고,
 // 그때 편집기는 안내 글을 보인다. 모두 내용의 release보다 오래 산다.
@@ -42,6 +43,8 @@ struct AssetEditorPreviewArgs {
     PreviewWorldHost* worlds = nullptr;
     // 장면을 그리는 셸 서비스다.
     ShellSceneRendering* scenes = nullptr;
+    // 텍스처를 렌더 타깃에 그리는 셸 서비스다(Docs/Design/TextureEditor.ko.md 7.2절).
+    ShellTexturePreview* textures = nullptr;
     // 셸 명령·메뉴 등록부다(viewport 단축키와 툴바).
     EditorCommands* commands = nullptr;
     MenuRegistry* menus = nullptr;

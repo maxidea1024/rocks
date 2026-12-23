@@ -9,6 +9,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/SegmentedControlStyle.h>
+#include <UiCore/KeyEvent.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/Button.h>
@@ -30,9 +31,11 @@
 #include <UiFramework/Layout/SectionHeader.h>
 #include <UiFramework/Layout/Separator.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "BasicsBench.h"
@@ -1297,6 +1300,110 @@ TEST(UiFramework_TreeViewWireBitsStopAtMaxDepth) {
     REQUIRE(app.UpdatePaintCache(Geometry::Root({400, 4000}, {}), 1));
     CHECK(source.deepest.depth == DeepTreeDepth - 1);
     CHECK(source.deepest.wires == ~uint64{1});
+}
+
+// 키 미리보기가 상자보다 먼저 키 누름과 글자를 보고, 참이면 상자가 받지 않는다. listPlacement
+// Above는 제안을 상자 위에 연다.
+TEST(UiFramework_SuggestionTextBoxKeyPreviewAndPlacement) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{});
+    auto column = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    auto space = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && box && column && space);
+    uint32 downs = 0;
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = TestFontSize,
+         .listPlacement = MenuPlacement::Above,
+         .onKeyPreview =
+             Delegate<bool(const KeyEvent&)>::CreateLambda([&downs](const KeyEvent& key) noexcept {
+                 if (key.input.type == input::InputEventType::KeyDown) {
+                     ++downs;
+                     return key.input.key == input::Key::Down;
+                 }
+
+                 return key.input.type == input::InputEventType::Text &&
+                        key.input.codePoint == static_cast<uint32>('`');
+             }),
+         .onShowingSuggestions = SuggestionTextBox::SuggestionFactory::CreateLambda(
+             [&bench](StringView, Array<String>& out) noexcept {
+                 String copy(bench.allocator);
+                 if (copy.TryAssign("apple")) {
+                     (void)out.TryPushBack(Move(copy));
+                 }
+             })}));
+    // 상자를 화면 아래쪽에 둔다(위에 목록 자리가 있다).
+    REQUIRE(space.Value()->SetHeightOverride(EditorBasicsViewport.y * 0.6f));
+    REQUIRE(column.Value()->TryAddSlot(space.Value(), Auto));
+    REQUIRE(column.Value()->TryAddSlot(box.Value(), Auto));
+    REQUIRE(bench.Make(column.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
+    REQUIRE(TypeText(bench, "`"));
+    CHECK(box.Value()->GetText().IsEmpty());
+    REQUIRE(TypeText(bench, "a`"));
+    CHECK(box.Value()->GetText() == "a" && box.Value()->IsShowingSuggestions());
+    REQUIRE(PressKey(bench, input::Key::Down));
+    CHECK(downs == 1 && box.Value()->SelectedSuggestion() == -1);
+
+    REQUIRE(bench.Frame() && box.Value()->SuggestionRow(0) != nullptr);
+    auto row = box.Value()->SuggestionRow(0)->GetGeometry().WindowBounds();
+    auto edit = box.Value()->GetGeometry().WindowBounds();
+    REQUIRE(row && edit);
+    CHECK(row.Value().max.y <= edit.Value().min.y);
+}
+
+// 제안 상자: 최대 높이를 넘는 목록은 그 높이에서 잘리고 스크롤한다. ↑로 고른 마지막 행과 다시 ↓로
+// 돌아온 첫 행이 목록 안에 보인다(UE RequestScrollIntoView).
+TEST(UiFramework_SuggestionTextBoxScrollsLongLists) {
+    constexpr usize Count = 60;
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                                     Platform{});
+    REQUIRE(bench.shaper && box);
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = TestFontSize,
+         .onShowingHistory =
+             SuggestionTextBox::HistoryFactory::CreateLambda([&bench](Array<String>& out) noexcept {
+                 for (usize i = 0; i < Count; ++i) {
+                     StringBuilder<> text(bench.allocator);
+                     String copy(bench.allocator);
+                     if (text.TryAppendFormat("line {}", i) && copy.TryAssign(text.View())) {
+                         (void)out.TryPushBack(Move(copy));
+                     }
+                 }
+             })}));
+    REQUIRE(bench.Make(box.Value()));
+    REQUIRE(bench.app.SetFocus(0, *box.Value()->Box()));
+    REQUIRE(PressKey(bench, input::Key::Up));
+    REQUIRE(bench.Frame() && box.Value()->Suggestions().Size() == Count);
+    CHECK(box.Value()->SelectedSuggestion() == static_cast<int32>(Count) - 1);
+    const auto rowInList = [&box](usize index) noexcept {
+        const Element* row = box.Value()->SuggestionRow(index);
+        const Element* view = row;
+        while (view != nullptr && ElementCast<ScrollView>(view) == nullptr) {
+            view = view->Parent();
+        }
+
+        if (row == nullptr || view == nullptr) {
+            return false;
+        }
+
+        auto inner = row->GetGeometry().WindowBounds();
+        auto outer = view->GetGeometry().WindowBounds();
+        // 목록 높이는 최대 높이(UE MaxDesiredHeight 250)를 넘지 않는다.
+        constexpr float MaxHeight = 250.0f;
+        constexpr float Tolerance = 0.5f;
+        return inner && outer && outer.Value().Size().y <= MaxHeight + Tolerance &&
+               inner.Value().min.y >= outer.Value().min.y - Tolerance &&
+               inner.Value().max.y <= outer.Value().max.y + Tolerance;
+    };
+    CHECK(rowInList(Count - 1) && !rowInList(0));
+    REQUIRE(PressKey(bench, input::Key::Down) && PressKey(bench, input::Key::Down));
+    REQUIRE(bench.Frame());
+    CHECK(box.Value()->SelectedSuggestion() == 0);
+    CHECK(rowInList(0) && !rowInList(Count - 1));
 }
 
 // 제안 상자: 바깥 누름으로 초점을 잃으면 FocusLost로 한 번 확정하고 닫는다. 글자 바뀜 콜백이

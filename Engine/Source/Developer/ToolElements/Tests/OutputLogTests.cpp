@@ -10,6 +10,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -295,6 +296,31 @@ TEST(ToolElements_OutputLogCopiesSelectsAllAndOpensMenu) {
         {PointerEventType::Up, at, 0, 0, PointerSource::Mouse, input::MouseButton::Right}));
     CHECK(bench.log->RowMenu()->IsOpen());
     bench.log->RowMenu()->Close();
+}
+
+// 거르기 옮기기는 수준·분류·검색 글자를 그대로 옮긴다(서랍 → 독 탭). 받는 쪽만 본 분류는 그대로다.
+TEST(ToolElements_OutputLogCopiesFiltersFromAnotherView) {
+    OutputLogBench drawer;
+    REQUIRE(drawer.Make(false));
+    REQUIRE(drawer.Write(LogLevel::Info, "Asset", "loaded rock"));
+    REQUIRE(drawer.Write(LogLevel::Info, "Engine", "rock started"));
+    REQUIRE(drawer.Write(LogLevel::Warning, "Asset", "missing rock"));
+    drawer.log->SetCategoryEnabled("Engine", false);
+    drawer.log->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::None);
+    REQUIRE(drawer.log->SetSearchText("rock"));
+    REQUIRE(drawer.log->VisibleLineCount() == 1);
+
+    OutputLogBench docked;
+    REQUIRE(docked.Make(false, drawer.sink));
+    REQUIRE(docked.log->CopyFiltersFrom(*drawer.log));
+    docked.log->Refresh();
+    REQUIRE(docked.log->VisibleLineCount() == 1);
+    CHECK(docked.log->VisibleLineText(0) == "[Asset] loaded rock");
+    CHECK(!docked.log->IsCategoryEnabled("Engine") && docked.log->IsCategoryEnabled("Asset"));
+    CHECK(docked.log->LevelFilter(OutputLogVerbosity::Warnings) == OutputLogLevelFilter::None);
+    CHECK(docked.log->Search()->GetText() == "rock");
+    REQUIRE(docked.log->CopyFiltersFrom(*docked.log));
+    CHECK(docked.log->VisibleLineCount() == 1);
 }
 
 // Clear Log는 이 보기만 비운다(UE OnClearLog — 같은 sink를 보는 다른 보기는 그대로, 뒤 기록은

@@ -54,6 +54,7 @@ class MenuRegistry;
 class PanelRegistry;
 class ShellAssetBrowsing;
 class ShellAssetEditing;
+class ShellConsole;
 class ShellExtensions;
 class ShellProgress;
 
@@ -110,7 +111,7 @@ public:
     ShellAssetEditors(Allocator& allocator, ShellAssetEditing& editing, ShellExtensions& extensions,
                       MenuRegistry& menus, const PanelLabelFactory& makeLabel,
                       const ui::CommandSet& generic, const ui::CommandSet& assetEditor,
-                      const ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
+                      ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
                       ShellAssetBrowsing* browsing, bool hidden,
                       const AssetEditorPreviewArgs& preview = {}) noexcept;
     ~ShellAssetEditors() noexcept override;
@@ -146,6 +147,8 @@ public:
         ShellProgress* progress = nullptr;
         PanelRegistry* panels = nullptr;
         const ui::CommandSet* mainFrame = nullptr;
+        // 상태 표시줄 콘솔이다(null이면 창에 콘솔 입력이 없다 — RocksStrata 44.4.3 2).
+        ShellConsole* console = nullptr;
     };
 
     // 창 집합·owner 주 창·대화상자 기준(주 창 내용)·창 틀 재료를 달고 대체 여는 쪽을 건다. 상태
@@ -249,6 +252,12 @@ private:
             closing = true;
         }
 
+        void RequestToolBarRebuild() noexcept override {
+            if (toolBarRow) {
+                toolBarRow->RequestRebuild();
+            }
+        }
+
         AssetId id{};
         // 등록 편집기의 타입이다(기본 공장이면 빈 값).
         TypeId editorType{};
@@ -307,7 +316,7 @@ private:
 
     void OnDocumentClosing(AssetDocument& document) noexcept override;
     void OnAssetDetailsReleasing() noexcept override;
-    void OnAssetEditorReleasing(TypeId type) noexcept override;
+    void OnAssetEditorReleasing(Span<const TypeId> types) noexcept override;
 
     // 창을 만들어 entry를 채운다(Open 몫).
     Result<void> OpenNew(AssetId id) noexcept;
@@ -384,7 +393,7 @@ private:
     const PanelLabelFactory& makeLabel_;
     const ui::CommandSet& generic_;
     const ui::CommandSet& assetEditor_;
-    const ui::BindingManager& bindings_;
+    ui::BindingManager& bindings_;
     SharedPtr<ui::TextShaper> shaper_;
     ShellAssetBrowsing* browsing_ = nullptr;
     AssetEditorPreviewArgs preview_{};

@@ -117,6 +117,12 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
         }
     }
 
+    if (auto set = area_.SetTabIcon(desc.id, desc.icon); !set) {
+        Log::Error(LogEditorFramework, "The icon of panel '{Panel}' could not be set ({Error})",
+                   desc.id, ErrorCodeName(set.Error()));
+        return set;
+    }
+
     return entries_.TryPushBack(Move(made.Value()));
 }
 
@@ -297,6 +303,20 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     }
 
     return windowHost_->OpenInNewWindow(id, entry->windowSize);
+}
+
+Result<void> PanelRegistry::OpenWithAttention(StringView id) noexcept {
+    if (auto opened = Open(id); !opened) {
+        return opened;
+    }
+
+    if (windowHost_ == nullptr) {
+        (void)area_.FlashTab(id);
+        return Result<void>::Success();
+    }
+
+    auto drawn = windowHost_->DrawAttention(id);
+    return drawn ? Result<void>::Success() : Result<void>::Failure(drawn.Error());
 }
 
 Result<void> PanelRegistry::SetClosedPlace(StringView id, StringView relativeTo, ui::DockSide side,

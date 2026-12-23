@@ -69,8 +69,8 @@ struct RenderMaterialAdd {
     RenderMaterialDesc desc;
 };
 
-// 파라미터·텍스처 교체다(artifact가 바뀌면 제거 + 추가). 빈 span은 "바꾸지 않음"이 아니라 그대로
-// 새 값이다(파라미터 표가 비어 있는 머티리얼). 수는 추가 때와 같아야 한다.
+// 파라미터·텍스처 교체다(artifact가 바뀌면 SceneChangeList::materialReplaces). 빈 span은 "바꾸지
+// 않음"이 아니라 그대로 새 값이다(파라미터 표가 비어 있는 머티리얼). 수는 추가 때와 같아야 한다.
 struct RenderMaterialUpdate {
     RenderMaterialId id;
     Span<const material::MaterialParameterInfo> parameters;

@@ -31,8 +31,8 @@ MakeEditorRendererGpuDesc(render::EngineRenderResources& resources) noexcept {
 EditorLaneProcessor::EditorLaneProcessor(Allocator& allocator,
                                          const render::SharedConstantSlotTable& slots) noexcept
     : slots_(slots), resources_(allocator), ui_(allocator), scheduler_(allocator),
-      scenes_(allocator, MakeEditorRendererDesc(scheduler_),
-              MakeEditorRendererGpuDesc(resources_)) {
+      scenes_(allocator, MakeEditorRendererDesc(scheduler_), MakeEditorRendererGpuDesc(resources_)),
+      texturePreview_(allocator) {
 }
 
 Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context) noexcept {
@@ -58,10 +58,18 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
         return opened;
     }
 
+    // 자원 판이다: 셰이더 교체를 따른다.
+    if (auto opened = texturePreview_.Open(context, resources_); !opened) {
+        Log::Error(LogEditorFramework, "The texture preview renderer could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
     return Result<void>::Success();
 }
 
 void EditorLaneProcessor::OnLaneStop(render::RenderLaneContext& context) noexcept {
+    texturePreview_.Close();
     scenes_.Close(context);
     ui_.Close(context.Device());
     resources_.Retire(context.Device());

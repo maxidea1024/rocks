@@ -4,6 +4,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderMeshDesc.h>
 
@@ -18,11 +19,15 @@ enum class RenderMeshKind : uint8 {
     Skinned
 };
 
-// 렌더 메시 키다(에셋, LOD, 종류). 정적 메시는 LOD 0이다(정적 LOD 선택은 RS 후속).
+// 렌더 메시 키다(에셋, LOD, 종류, 판). 정적 메시는 LOD 0이다(정적 LOD 선택은 RS 후속).
 struct RenderMeshKey {
     AssetId asset;
     uint32 lod = 0;
     RenderMeshKind kind = RenderMeshKind::Static;
+    // 올릴 에셋 객체다(컴포넌트가 쥔 lease의 AssetLease::Object). 에셋을 다시 저장하면 새 객체라
+    // 옛 판과 새 판이 다른 항목이 되고, 새 판이 준비될 때까지 옛 판을 그린다(Docs/Design/
+    // RocksStrata 49.5절). null이면 캐시가 에셋을 스스로 요청한다.
+    ObjectHandle version{};
 
     bool IsNull() const noexcept {
         return asset.IsNull();
@@ -33,8 +38,10 @@ struct RenderMeshKey {
 
 struct RenderMeshKeyHash {
     uint64 operator()(const RenderMeshKey& key) const noexcept {
-        return HashCombine(HashCombine(Hash<Guid>{}(key.asset.value), MixHash(key.lod)),
-                           MixHash(static_cast<uint64>(key.kind)));
+        const uint64 mesh =
+            HashCombine(HashCombine(Hash<Guid>{}(key.asset.value), MixHash(key.lod)),
+                        MixHash(static_cast<uint64>(key.kind)));
+        return HashCombine(mesh, Hash<ObjectHandle>{}(key.version));
     }
 };
 

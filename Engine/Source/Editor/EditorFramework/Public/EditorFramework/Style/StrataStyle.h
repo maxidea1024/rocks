@@ -12,11 +12,16 @@ inline constexpr StringView StrataStyleName = "StrataStyle";
 // StrataStyle의 키다. 셸과 Editor 모듈 부품이 등록부의 FindStyle로 읽는다.
 namespace StrataStyleKeys {
 
-// 상태 표시줄 바탕(StyleBrush — UE "StatusBar.Background" = FSlateColorBrush(Panel),
-// StarshipCoreStyle.cpp:1977)이다.
+// 상태 표시줄 줄 바탕(StyleBrush — Background, 구획 사이 틈이 구분선으로 보인다,
+// Docs/Design/RocksStrata 44.4.3 1)이다.
 inline constexpr StringView StatusBarBackground = "Strata.StatusBar.Background";
-// 상태 표시줄 안쪽 여백(Vec4 — 왼·위·오른·아래, 논리 픽셀)이다.
-inline constexpr StringView StatusBarPadding = "Strata.StatusBar.Padding";
+// 상태 표시줄 높이(float — UE SStatusBar 32, 논리 픽셀)다.
+inline constexpr StringView StatusBarHeight = "Strata.StatusBar.Height";
+// 상태 표시줄 구획 바탕(StyleBrush — UE "StatusBar.Background" = FSlateColorBrush(Panel),
+// StarshipCoreStyle.cpp:1977)·바깥 여백·안쪽 여백(Vec4 — 왼·위·오른·아래)이다.
+inline constexpr StringView StatusBarSectionBackground = "Strata.StatusBar.Section.Background";
+inline constexpr StringView StatusBarSectionMargin = "Strata.StatusBar.Section.Margin";
+inline constexpr StringView StatusBarSectionPadding = "Strata.StatusBar.Section.Padding";
 // 상태 표시줄 진행 영역 폭(float — UE SStatusBarProgressArea 300, Docs/Design/RocksStrata
 // 28장)이다.
 inline constexpr StringView StatusBarProgressWidth = "Strata.StatusBar.Progress.Width";

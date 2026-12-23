@@ -886,6 +886,34 @@ Result<void> OutputLog::SetSearchText(StringView text) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> OutputLog::CopyFiltersFrom(const OutputLog& source) noexcept {
+    if (&source == this) {
+        return Result<void>::Success();
+    }
+
+    for (const Category& category : source.categories_) {
+        if (FindCategory(category.name.View()) == nullptr) {
+            if (auto added = AddCategory(category.name.View()); !added) {
+                return added;
+            }
+        }
+
+        FindCategory(category.name.View())->enabled = category.enabled;
+    }
+
+    for (usize verbosity = 0; verbosity < OutputLogVerbosityCount; ++verbosity) {
+        levelFilters_[verbosity] = source.levelFilters_[verbosity];
+    }
+
+    Result<void> copied = searchText_.TryAssign(source.searchText_.View());
+    if (copied && search_) {
+        copied = search_->SetText(searchText_.View());
+    }
+
+    Refilter(true);
+    return copied;
+}
+
 void OutputLog::ClearLog() noexcept {
     // 이 보기만 비운다(UE OnClearLog — 그 위젯의 줄만). 지금까지 받은 마지막 순서 번호가
     // 기준선이다.

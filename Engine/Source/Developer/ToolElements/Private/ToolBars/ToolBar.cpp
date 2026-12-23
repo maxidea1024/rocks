@@ -54,8 +54,8 @@ Delegate<void()> BlockExecute(const SharedPtr<ToolBarBlock>& block) noexcept {
 } // namespace
 
 ToolBar::ToolBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), blocks_(allocator),
-      cells_(allocator), styleNames_(allocator) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), styleName_(allocator),
+      blocks_(allocator), cells_(allocator), styleNames_(allocator) {
 }
 
 Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
@@ -69,6 +69,10 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
         (args.styleNames && !args.styleNames->IsEmpty() &&
          args.styleNames->Size() != args.blocks->Size())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto named = styleName_.TryAssign(args.styleName); !named) {
+        return named;
     }
 
     kind_ = args.kind;
@@ -421,8 +425,22 @@ void ToolBar::ApplyStyles(const UiHostServices& host) noexcept {
     // 조상(팝업 층을 든 Overlay)의 자식 배열이 바뀐다. 값만 적고 다음 프레임 시작에 다시 짓는다.
     bool changed = false;
     if (!explicitStyle_) {
+        // 이름을 정한 툴바는 그 항목을, 없으면(Warning) 종류 항목을 따른다.
+        const ToolBarStyle* named =
+            styleName_.IsEmpty() ? nullptr : host.FindStyle<ToolBarStyle>(styleName_.View());
+        const bool missing = !styleName_.IsEmpty() && named == nullptr;
+        if (missing && !reportedMissingStyle_) {
+            Log::Warning(LogToolBar,
+                         "The toolbar names the style '{Name}', which the active style set does "
+                         "not have; the default toolbar style is used",
+                         styleName_.View());
+        }
+
+        reportedMissingStyle_ = missing;
         const ToolBarStyle& next =
-            FindStyle<ToolBarStyle>(KindStyleName(kind_), KindDefaultStyle(kind_));
+            named != nullptr
+                ? *named
+                : FindStyle<ToolBarStyle>(KindStyleName(kind_), KindDefaultStyle(kind_));
         const bool scheduled = pendingStyle_ && restyle_;
         if (!(scheduled ? next == *pendingStyle_ : next == style_)) {
             pendingStyle_ = next;
@@ -756,6 +774,11 @@ AccessibleRole ToolBar::GetAccessibleRole() const noexcept {
 
 Vec2 ToolBar::ComputeDesiredSize(float) const noexcept {
     const Vec2 inner = row_ ? row_->GetDesiredSize() : Vec2{};
+    // 칸이 없는 툴바는 바탕 여백도 두지 않는다(상태 표시줄의 빈 구획이 접힌다 — 44.4.3 1).
+    if (inner.x <= 0.0f) {
+        return {};
+    }
+
     return {inner.x + style_.backgroundPadding.x + style_.backgroundPadding.z,
             inner.y + style_.backgroundPadding.y + style_.backgroundPadding.w};
 }

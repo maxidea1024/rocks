@@ -11,6 +11,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -580,6 +581,49 @@ TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
     CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + 10 * taller.verticalPaddingScale,
                               math::KindaSmallNumber<float>));
     app.SetRoot({});
+}
+
+// FlashTab은 열린 탭 머리에 1초 동안 겹치는 brush 하나를 더 그리고, 끝나면 그치며, 다시 부르면
+// 처음부터다. 닫힌 탭과 모르는 id는 거짓이다(UE SDockTab::FlashTab).
+TEST(ToolElements_DockFlashTabFadesAfterASecond) {
+    BasicsBench bench;
+    auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
+    auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    auto panel = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(area && title && panel);
+    title.Value()->SetDesiredSize({40, 10});
+    REQUIRE(area.Value()->RegisterTab({"Log", title.Value(), panel.Value()}));
+    CHECK(!area.Value()->FlashTab("Log") && !area.Value()->FlashTab("Missing"));
+    REQUIRE(area.Value()->OpenTab("Log"));
+    REQUIRE(bench.Make(area.Value()));
+    const auto boxes = [&bench, &area]() noexcept {
+        PaintList list(bench.allocator);
+        const Element* header = area.Value()->TabHeader("Log");
+        return header != nullptr && header->OnPaint(list, 0) ? list.Boxes().Size() : usize{0};
+    };
+    // 프레임 하나는 최대 1/8초만 나아간다 — 작은 걸음을 거듭한다.
+    const auto advance = [&bench](uint32 steps) noexcept {
+        constexpr double Step = 0.1;
+        for (uint32 i = 0; i < steps; ++i) {
+            if (!bench.Frame(Step)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    REQUIRE(boxes() == 1);
+    CHECK(area.Value()->FlashTab("Log"));
+    CHECK(boxes() == 2);
+    REQUIRE(advance(6));
+    CHECK(boxes() == 2);
+    // 다시 부르면 처음부터다(0.6 + 0.6초 뒤에도 깜빡인다).
+    CHECK(area.Value()->FlashTab("Log"));
+    REQUIRE(advance(6));
+    CHECK(boxes() == 2);
+    REQUIRE(advance(5));
+    CHECK(boxes() == 1);
+    bench.app.SetRoot({});
 }
 
 // 생성기 탭의 표시 이름(Docs/Design/Localization 9.2d절 LZ2d3): 등록한 Text를 복제해 쥐고(목록

@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+class EditorPackageSet;
+struct EditorPackageInfo;
+
+namespace platform {
+class FileSystem;
+} // namespace platform
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+class ShellUnsavedEditsHost;
+
+// 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(Docs/Design/RocksStrata 50장). dirty인
+// 패키지를 `<Saved>/EditorPreview/<에셋 id>.<번호>.rasset`에 써서 에셋 원천이 저장된 파일 대신 읽게
+// 한다. 어느 편집기가 고쳤는지는 보지 않는다. 고치는 도중(열린 거래)에는 쓰지 않고, 앞의 편집본이
+// 화면에 나온 뒤 마지막 상태를 쓴다. 닫거나 undo로 되돌리면 저장된 모습으로 돌아간다.
+//
+// 레벨, 아직 파일이 없는 새 패키지, 읽기 전용 패키지는 다루지 않는다.
+//
+// 사용 예(RunWindows):
+//   ShellUnsavedEdits edits(allocator, packages, files, layout.SavedDirectory(), host);
+//   edits.Start();
+//   ... 프레임마다(에셋 이벤트를 처리한 뒤, 원천 Tick 앞): edits.Tick() ...
+//   ... 저장된 에셋을 알릴 때: edits.ForgetSaved(changed); manager.RefreshAssets(changed); ...
+//
+// 수명: 생성자 인자는 이 객체보다 오래 산다. 스레드: UI 스레드 전용이다.
+class ShellUnsavedEdits {
+public:
+    ShellUnsavedEdits(Allocator& allocator, EditorPackageSet& packages, platform::FileSystem& files,
+                      StringView savedDirectory, ShellUnsavedEditsHost& host) noexcept;
+    // 쓴 사본을 지운다(아직 읽는 파일은 다음 Start가 지운다).
+    ~ShellUnsavedEdits() noexcept;
+
+    ShellUnsavedEdits(const ShellUnsavedEdits&) = delete;
+    ShellUnsavedEdits& operator=(const ShellUnsavedEdits&) = delete;
+
+    // 지난 실행이 남긴 사본을 지우고 켠다. 실패하면 Error를 남기고 꺼진 채다(저장해야 화면이
+    // 바뀐다). 두 번째 호출은 무동작이다.
+    void Start() noexcept;
+
+    // 바뀐 패키지를 쓰고, 닫혔거나 dirty가 아닌 패키지를 저장된 모습으로 돌린다.
+    void Tick() noexcept;
+
+    // 저장된 에셋의 편집본을 뗀다. 화면을 다시 읽히는 것은 부른 쪽 몫이다(ShellAssetRefresh가
+    // 이어서 한 번만 알린다). 저장 뒤 또 고친 에셋은 편집본을 둔다 — 다음 Tick이 새로 쓴다.
+    void ForgetSaved(Span<const AssetId> changed) noexcept;
+
+    // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
+    bool HasPendingWork() const noexcept;
+
+private:
+    // 편집본을 쓰려고 한 패키지 하나다.
+    struct Edit {
+        explicit Edit(Allocator& allocator) noexcept : path(allocator) {
+        }
+
+        AssetId asset;
+        // 마지막으로 쓰려고 한 패키지와 세대다(실패해도 적는다 — 같은 세대를 다시 하지 않는다).
+        ObjectHandle package;
+        uint64 generation = 0;
+        // 원천이 읽는 사본이다(성공한 적이 없으면 비어 있다).
+        String path;
+    };
+
+    usize FindEdit(AssetId asset) const noexcept;
+    // 편집본으로 보일 수 있는 패키지인가다.
+    bool IsShowable(const EditorPackageInfo& package) const noexcept;
+    // 지금 상태를 아직 쓰지 않았고 지금 쓸 수 있는가다.
+    bool NeedsCopy(const EditorPackageInfo& package) const noexcept;
+    // asset의 항목 번호를 out에 둔다(없으면 만든다).
+    Result<void> FindOrAddEdit(AssetId asset, usize& out) noexcept;
+    // edits_[at]의 지금 상태를 사본으로 쓰고 읽게 한다.
+    Result<void> WriteEdit(usize at) noexcept;
+    // at의 편집본을 떼고 항목을 지운다. 실패하면 그대로다.
+    Result<void> DropEdit(usize at) noexcept;
+    void DropFinished() noexcept;
+    void WriteChanged() noexcept;
+    void SendRefresh() noexcept;
+    void DeleteUnread() noexcept;
+    void DeleteFile(StringView path) noexcept;
+
+    Allocator& allocator_;
+    EditorPackageSet& packages_;
+    platform::FileSystem& files_;
+    StringView savedDirectory_;
+    ShellUnsavedEditsHost& host_;
+    String directory_;
+    Array<Edit> edits_;
+    // 다 쓴 사본이다(원천이 읽지 않게 되면 지운다).
+    Array<String> retired_;
+    // 아직 viewport에 알리지 못한 에셋이다.
+    Array<AssetId> refresh_;
+    uint64 nextNumber_ = 1;
+    // 마지막으로 남긴 오류다(같은 오류가 이어지면 다시 남기지 않는다).
+    ErrorCode reportedRefresh_ = ErrorCode::None;
+    ErrorCode reportedDrop_ = ErrorCode::None;
+    ErrorCode reportedAdd_ = ErrorCode::None;
+    bool started_ = false;
+};
+
+} // namespace rocks::editor

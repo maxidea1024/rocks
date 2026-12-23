@@ -598,6 +598,12 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
             styles.Set<ToolBarStyle>(SlimToolBarStyleName, detail::MakeSlimToolBarStyle(metrics));
     }
 
+    // 상태 표시줄 툴바(UE "StatusBarToolBar" — Docs/Design/RocksStrata 44.4.3 1).
+    if (added) {
+        added = styles.Set<ToolBarStyle>(StatusBarToolBarStyleName,
+                                         detail::MakeStatusBarToolBarStyle(metrics));
+    }
+
     // 분할 막대(UE "Splitter"·"SplitterPanel" — 26.4절).
     if (added) {
         added = styles.Set<SplitterStyle>("Splitter", DefaultSplitterStyle());

@@ -121,6 +121,10 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultToolBarStyle().indentedBlockPadding == Vec4(18, 2, 4, 4));
     CHECK(DefaultToolBarStyle().button.pressedPadding == Vec4(2, 3, 2, 1));
     CHECK(DefaultSlimToolBarStyle().backgroundPadding == Vec4(4, 6, 4, 6));
+    CHECK(*core.Find<ToolBarStyle>(StatusBarToolBarStyleName) == DefaultStatusBarToolBarStyle());
+    CHECK(DefaultStatusBarToolBarStyle().backgroundPadding == Vec4(4, 4, 4, 4));
+    CHECK(DefaultStatusBarToolBarStyle().background == StyleBrush::None());
+    CHECK(DefaultStatusBarToolBarStyle().iconSize == 16.0f);
     CHECK(DefaultSlimToolBarStyle().separatorPadding == Vec4(4, -5, 4, -5));
     CHECK(DefaultSlimToolBarStyle().button.pressedPadding == Vec4(8, 5, 8, 3));
     CHECK(DefaultSlimToolBarStyle().comboButton.downArrowPadding == Vec4(1, 0, 2, 0));

@@ -92,6 +92,8 @@ struct ManagerTicket {
     AssetReadyCallback callback;
     bool callbackRegistered = false;
     bool callbackDelivered = false;
+    // 시작한 순서다(RefreshAssets가 그 전에 시작한 준비를 가린다 — AS 22.9절).
+    uint64 serial = 0;
 };
 
 // 보류 명령 기록이다(11.7절 9).
@@ -148,6 +150,30 @@ struct ManagerPackage {
     // 같은 단위의 다음 패키지(침입 연결 — 병합이 할당 없이 이어 붙인다)다.
     uint32 nextInUnit = ManagerNoIndex;
     bool discarded = false;
+    // 지난 판이다(RefreshAssets — entryPackage·로더 공개에서 빠졌고 보유가 끝나면 Discard된다).
+    bool superseded = false;
+    // 지난 판 집합을 모으는 표지(모을 때마다 다른 값)다.
+    uint64 refreshStamp = 0;
+};
+
+// 지난 판 패키지의 sidecar 이름과 쿠킹 키다. 로더 항목은 새 판으로 바뀌므로 지난 판이 될 때 옮겨
+// 둔다.
+struct ManagerSupersededFiles {
+    ContentHash sidecarHash{};
+    ContentHash optionalSidecarHash{};
+    ContentHash cookKey{};
+};
+
+// RefreshAssets가 적은 id 하나다(AS 22.9절).
+struct ManagerRefresh {
+    AssetId asset{};
+    // 이 값 이하의 티켓은 바꾸기 전에 시작했다 — 그 준비가 끝날 때까지 id를 지켜본다(옛 내용을 쿠킹
+    // 중일 수 있다).
+    uint64 serial = 0;
+    // 그때 상주하던 판은 이미 바꿨고(없었거나), 먼저 시작한 준비만 기다린다.
+    bool applied = false;
+    // 이번 적용에서 끝나 목록에서 뺀다.
+    bool done = false;
 };
 
 // 상주 단위다(11.7절 3). 구성 패키지는 침입 연결 목록이고, 병합하면 목록을 한 단위로 이어 붙이고
@@ -302,6 +328,15 @@ struct AssetManager::Impl final : public AssetEntrySink {
     Array<uint32> mergeSet;
     Array<uint32> cycleOwners;
     Array<uint32> cycleTargets;
+
+    // 새 판으로 바꾸기다(AS 22.9절). refreshSet은 집합 하나의 작업 공간이다.
+    Array<ManagerRefresh> refreshes;
+    uint64 completedRefreshes = 0;
+    HashMap<AssetId, uint32, SeededHash<AssetId>> revisions;
+    HashMap<uint32, ManagerSupersededFiles> supersededFiles;
+    Array<uint32> refreshSet;
+    Array<const CookedManifestEntry*> supersededEntries;
+    uint64 ticketSerial = 0;
     Array<AssetId> scratchAssets;
     Array<uint32> scratchSlots;
     Array<uint32> deliver;
@@ -368,6 +403,22 @@ struct AssetManager::Impl final : public AssetEntrySink {
     // ProcessClosing이 모은 단위마다 Discard 관찰자를 부른다(11.7절 15).
     void NotifyDiscards() noexcept;
     void EndUnit(uint32 unit) noexcept;
+
+    // ---- 새 판으로 바꾸기(AssetManagerRefresh.cpp — AS 22.9절) ----
+    // 적어 둔 id를 진행하고 이번에 지난 판이 된 패키지 수를 준다. 할당이 실패하면 남은 것은 다음
+    // Pump에서 한다. discardedAssets·discardedUnitEnds 용량은 Pump가 잡았다.
+    uint32 ApplyRefreshes() noexcept;
+    // serial 이하의 티켓이 아직 준비 중인가다.
+    bool HasPreparingTicket(uint64 serial) const noexcept;
+    // 로더가 공개했지만 아직 넘겨받지 않은 패키지인가다(PostLoad 중이거나 넘겨받기가 미뤄졌다).
+    bool AwaitsIngest(ObjectHandle package) const noexcept;
+    // root와 그것을 Hard로 가리키는 상주 패키지를 refreshSet에 모은다. 진행 중인 로드가 쓰는
+    // 패키지나 아직 넘겨받지 않은 소유자가 있으면 거짓이다.
+    bool CollectRefreshSet(uint32 root) noexcept;
+    // refreshSet을 지난 판으로 만든다. 할당 실패면 아무것도 바꾸지 않는다.
+    Result<void> SupersedeSet() noexcept;
+    // refreshSet에 든 목록의 id를 모두 바꾼 것으로 적는다.
+    void MarkRefreshesApplied() noexcept;
 
     // ---- 준비·항목 표 바꾸기(AssetManagerPrepare.cpp — AS 22.4절 1·2) ----
     // 시계(로더 설정의 시계, 없으면 단조 시계)다.

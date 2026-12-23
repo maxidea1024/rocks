@@ -20,6 +20,7 @@
 #include <Platform/File.h>
 #include <PlatformWindow/Clipboard.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
+#include <UiCore/Styles/CoreIcons.h>
 
 namespace rocks::editor {
 
@@ -89,7 +90,8 @@ public:
                            .makeContent = PanelContentFactory::CreateLambda(
                                [this, index](const PanelContext& panelContext) noexcept {
                                    return MakePanel(panelContext, index);
-                               })},
+                               }),
+                           .icon = ui::icons::Settings},
                  .lease = context.Lease(),
                  // 셸 self-test가 패널을 열어 부르고 닫는다(31장 세부 15).
                  .selfCheck = PanelSelfCheck::CreateLambda(
