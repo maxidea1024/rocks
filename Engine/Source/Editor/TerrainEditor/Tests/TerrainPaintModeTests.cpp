@@ -136,7 +136,12 @@ TEST(TerrainPaintMode_TabsAndTools) {
     CHECK(mode.SetTool(TerrainToolKind::Paint) && mode.SetBrushKind(TerrainBrushKind::Component));
     CHECK(mode.SetTool(TerrainToolKind::PaintNoise) &&
           !mode.SetBrushKind(TerrainBrushKind::Component));
+}
 
+// 지형이 없으면 탭을 누를 수 없다.
+TEST(TerrainPaintMode_NeedsTerrain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
     ModeScene empty(env);
     REQUIRE(empty.Start(env, false));
     CHECK(!empty.Mode()->SetToolMode(TerrainToolMode::Paint));
@@ -294,7 +299,10 @@ TEST(TerrainPaintMode_WithoutMoving) {
     REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
     const int32 once = scene.Weight(OpsGrass);
     CHECK(once > 0 && once < 255 && scene.Mode()->NeedsTick());
-    scene.Tick(0.3);
+    // 0.25초를 멈춰 있어야 하고, 그 시간을 채운 다음 Tick에 다시 칠한다.
+    scene.Tick(0.25);
+    CHECK(scene.Weight(OpsGrass) == once);
+    scene.Tick(0.01);
     CHECK(scene.Weight(OpsGrass) == 2 * once);
     scene.Release(scene.At(IntVec2(0, 0)));
 }
@@ -372,6 +380,41 @@ TEST(TerrainPaintMode_ComponentBrushShowsPaintable) {
     scene.Click(scene.At(IntVec2(1, 0)));
     CHECK(scene.Weight(OpsGrass, IntVec2(1, 6)) == 255);
     CHECK(scene.Weight(OpsGrass, PaintNextVertex) == 0);
+}
+
+// 이 탭의 다른 도구도 고른 layer의 weight를 고친다.
+TEST(TerrainPaintMode_OtherTools) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PaintModeScene scene(env);
+    REQUIRE(scene.StartPaint(env));
+    scene.Click(scene.At(IntVec2(0, 0)));
+    const int32 height = scene.Height();
+    struct Case {
+        TerrainToolKind kind;
+        StringView title;
+    };
+
+    for (const Case& test : {Case{TerrainToolKind::PaintSmooth, "Terrain Editing: Smooth"},
+                             Case{TerrainToolKind::PaintNoise, "Terrain Editing: Noise"}}) {
+        REQUIRE(scene.Mode()->SetTool(test.kind));
+        const usize undo = scene.Level().UndoCount();
+        // 칠한 자리의 가장자리다.
+        scene.Click(scene.At(IntVec2(1, 0)));
+        CHECK(scene.Level().UndoCount() == undo + 1);
+        CHECK(scene.Level().NextUndoTitle() == test.title);
+    }
+
+    // 칠이 없는 자리에서 시작한 Flatten은 칠한 곳을 0으로 내린다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::PaintFlatten));
+    REQUIRE(scene.Level().Undo() && scene.Level().Undo() && scene.Settle());
+    REQUIRE(scene.Press(scene.At(IntVec2(2, 1))));
+    scene.Drag(scene.At(IntVec2(0, 0)));
+    scene.Tick(0.01);
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(scene.Weight(OpsGrass) == 0);
+    CHECK(scene.Level().NextUndoTitle() == StringView("Terrain Editing: Flatten"));
+    CHECK(scene.Height() == height && scene.HasNoLogs());
 }
 
 // 처음 칠한 layer의 배치가 누르는 동안 생긴다. 놓을 때까지 기다리면 새 칠이 보이지 않는다.

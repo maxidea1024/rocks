@@ -43,52 +43,6 @@ namespace rocks {
 
 namespace {
 
-// Clear 거부를 알린다(UE CanEditLayer·CanEditTargetLayer 이유 글 — 5.5절 TN2d2b1 표).
-Result<bool> TerrainLayerOpsRefuseClear(World& world, const TerrainLayerOpsStack& stack,
-                                        const Guid& layer,
-                                        TerrainEditLayerRefusal refusal) noexcept {
-    switch (refusal) {
-    case TerrainEditLayerRefusal::Hidden:
-        return TerrainLayerOpsRefuse(stack, layer,
-                                     "Painting or sculpting in a hidden layer is not allowed.");
-    case TerrainEditLayerRefusal::Locked:
-        return TerrainLayerOpsRefuse(
-            stack, layer,
-            "This layer is locked. You must unlock it before you can work on this layer.");
-    case TerrainEditLayerRefusal::ReservedForSplines:
-        return TerrainLayerOpsRefuse(stack, layer, "This layer is reserved for terrain splines.");
-    case TerrainEditLayerRefusal::NoLayerInfo:
-        return TerrainLayerOpsRefuse(
-            stack, layer,
-            "This layer has no layer info assigned yet. You must create or "
-            "assign a layer info before you can paint this layer.");
-    case TerrainEditLayerRefusal::EditingUnsupported: {
-        StringView typeName;
-        auto type = world.Objects().AcquireType(world.Access(), stack.layers[stack.target]);
-        if (type) {
-            typeName = TerrainLayerOpsTypeBaseName(type.Value());
-        } else {
-            Log::Error(LogTerrainTools,
-                       "Terrain {Terrain} edit layer {Layer} type cannot be read: {Error}",
-                       stack.terrainGuid, layer, ErrorCodeName(type.Error()));
-        }
-
-        Log::Warning(LogTerrainTools,
-                     "This layer's type ({Type}) doesn't support direct editing. (terrain "
-                     "{Terrain}, edit layer {Layer})",
-                     typeName, stack.terrainGuid, layer);
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
-    default:
-        break;
-    }
-
-    // Clear 질의가 내지 않는 값이다(계약 위반 — 그래도 거부로 끝낸다).
-    Log::Error(LogTerrainTools, "Terrain {Terrain} edit layer {Layer} clear got refusal {Refusal}",
-               stack.terrainGuid, layer, static_cast<uint32>(refusal));
-    return Result<bool>::Failure(ErrorCode::InvalidArgument);
-}
-
 // Clear가 지우는 것이다(칠 layer 하나면 paintLayer, 아니면 targets).
 struct TerrainLayerOpsClearRequest {
     TerrainEditLayerClearTargets targets = TerrainEditLayerClearTargets::None;
@@ -320,7 +274,8 @@ Result<bool> ClearTerrainEditLayer(World& world, ObjectHandle terrain, const Gui
     }
 
     if (refusal.Value() != TerrainEditLayerRefusal::None) {
-        return TerrainLayerOpsRefuseClear(world, stack, layer, refusal.Value());
+        return Result<bool>::Failure(
+            TerrainLayerOpsRefuseEdit(world, stack, layer, refusal.Value()));
     }
 
     if (!IsValidTerrainEditLayerClearTargets(targets)) {
@@ -341,22 +296,9 @@ Result<bool> ClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain,
                                              const AssetId& layerInfo,
                                              TerrainChangeSink& sink) noexcept {
     TerrainLayerOpsStack stack;
-    if (auto opened = TerrainLayerOpsOpen(world, terrain, layer, stack); !opened) {
+    if (auto opened = TerrainLayerOpsOpenPaintLayer(world, terrain, layer, layerInfo, stack);
+        !opened) {
         return Result<bool>::Failure(opened.Error());
-    }
-
-    auto refusal = TerrainLayerOpsToolRefusal(world, stack.layers[stack.target]);
-    if (!refusal) {
-        return Result<bool>::Failure(refusal.Error());
-    }
-
-    TerrainEditLayerRefusal reason = refusal.Value();
-    if (reason == TerrainEditLayerRefusal::None && layerInfo.IsNull()) {
-        reason = TerrainEditLayerRefusal::NoLayerInfo;
-    }
-
-    if (reason != TerrainEditLayerRefusal::None) {
-        return TerrainLayerOpsRefuseClear(world, stack, layer, reason);
     }
 
     TerrainLayerOpsClearRequest request;

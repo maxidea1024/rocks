@@ -15,7 +15,8 @@ namespace rocks {
 
 TerrainAllowListEffect::TerrainAllowListEffect(TerrainToolTarget& target, const AssetId& layerInfo,
                                                bool isAllowed) noexcept
-    : target_(target), layerInfo_(layerInfo), isAllowed_(isAllowed),
+    : target_(target), terrainGuid_(target.TerrainGuid()), layerGuid_(target.EditLayer()),
+      layerInfo_(layerInfo), isAllowed_(isAllowed),
       stroke_(TerrainPaintTool::Paint, target.TerrainGuid(), target.EditLayer(), layerInfo) {
 }
 
@@ -32,8 +33,8 @@ Result<void> TerrainAllowListEffect::Apply(const TerrainBrushInput& input,
         return found;
     }
 
-    auto changed = ChangeTerrainLayerAllowList(world, target_.TerrainGuid(), components_.View(),
-                                               layerInfo_, isAllowed_, target_.EditLayer(), sink);
+    auto changed = ChangeTerrainLayerAllowList(world, terrainGuid_, components_.View(), layerInfo_,
+                                               isAllowed_, layerGuid_, sink);
     return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
 }
 

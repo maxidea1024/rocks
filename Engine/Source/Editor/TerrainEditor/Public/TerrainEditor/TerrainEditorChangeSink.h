@@ -83,6 +83,10 @@ public:
     // InvalidArgument).
     Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 
+    // weight 평면 기록을 단계에 넣는다. 오류는 RecordChange와 같다(뺀 기록인데 removed가 null이면
+    // InvalidArgument).
+    Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept override;
+
     // 기록부 예산 TransactionLimits::maxSnapshotBytes다.
     usize SnapshotBudgetBytes() const noexcept override;
 
@@ -126,9 +130,16 @@ private:
     Result<void> CheckRecording(const char* what) const noexcept;
     // 범위 검사 뒤 구조 함수의 world가 sink의 World인지 본다.
     Result<void> CheckStructural(const World& world, const char* what) const noexcept;
-    // change·entry 중 하나를 고른 단계에 넣는다.
-    Result<void> Append(ObjectHandle component, const TerrainChangeRecord* change,
-                        const TerrainLayerEntryRecord* entry) noexcept;
+    // 넣을 기록이다. 하나만 null이 아니다.
+    struct Pending {
+        const TerrainChangeRecord* change = nullptr;
+        const TerrainLayerEntryRecord* entry = nullptr;
+        const TerrainWeightPlaneRecord* plane = nullptr;
+    };
+
+    static Result<void> AddTo(TerrainRectChangeStep& step, const Pending& record) noexcept;
+    // record를 고른 단계에 넣는다.
+    Result<void> Append(ObjectHandle component, const Pending& record) noexcept;
 
     editor::TransactionHistory& history_;
     World& world_;

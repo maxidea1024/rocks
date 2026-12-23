@@ -54,6 +54,16 @@ Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues
         return ApplyResult::Success(IntRect{});
     }
 
+    const bool usesAllowList = restriction == TerrainPaintingRestriction::AllowList;
+    Array<ObjectHandle> painted(TerrainAllocator());
+    if (usesAllowList) {
+        if (auto found = FindTerrainLayerPainted(world, terrainGuid_, amounts.bounds, layerGuid_,
+                                                 EngineTerrainHoleLayerId, painted);
+            !found) {
+            return HoleFailed(terrainGuid_, "find the painted components", found.Error());
+        }
+    }
+
     IntRect changed;
     {
         auto opened = TerrainWorldEdit::Open(world, terrainGuid_,
@@ -97,9 +107,9 @@ Result<IntRect> TerrainHoleStroke::Apply(World& world, const TerrainSculptValues
         return ApplyResult::Success(changed);
     }
 
-    if (restriction == TerrainPaintingRestriction::AllowList) {
+    if (usesAllowList) {
         if (auto kept = KeepTerrainLayerAllowed(world, terrainGuid_, changed, layerGuid_,
-                                                EngineTerrainHoleLayerId);
+                                                EngineTerrainHoleLayerId, painted.View());
             !kept) {
             return HoleFailed(terrainGuid_, "add the holes to the layer allow lists", kept.Error());
         }

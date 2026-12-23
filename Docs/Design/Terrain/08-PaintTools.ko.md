@@ -157,16 +157,24 @@ Limit Layer Count이고 지형의 `maxPaintedLayersPerComponent`가 0이면 제�
 
 #### 8.10.4 TN8c — 칠 layer 조작과 layer info
 
+TN8c1은 조작, TN8c2는 layer info 만들기다.
+
 **조작**(`TerrainTools/World/TerrainTargetLayerOps.h`). 모두 열린 Transaction에 기록되고 실패하면 까닭을 남긴다.
 
 | 함수 | 하는 일 |
 | --- | --- |
 | 더하기 | 주인 `targetLayers`에 이름을 더한다. 빈 이름, 구멍 layer 이름, 이미 있는 이름은 거부한다. 새 이름의 기본은 `Layer_<수>`다 |
-| 지우기 | 목록에서 빼고 모든 edit layer에서 그 layer info의 weight와 빼기 표시를 없앤다. component의 `layerAllowList`에서도 뺀다 |
-| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 옮기지 않고 거부한다. null이면 weight를 없앤다. `layerAllowList`의 옛 layer info도 새 것으로 바꾼다(null이면 뺀다) |
-| 이름 바꾸기 | UE는 이름을 바꾸면 layer info를 떼어 낸다. layer info가 자기 이름을 갖기 때문이다 |
-| 채우기 | 고른 edit layer에서 그 layer를 모두 255로 쓴다. 칠 제한은 보지 않는다 |
+| 지우기 | 목록에서 빼고 모든 edit layer에서 그 layer info의 weight와 빼기 표시를 없앤다. component의 `layerAllowList`에서도 뺀다. UE의 `DeleteLayer`는 고른 edit layer에서만 지워 나머지에 쓸 수 없는 칠이 남는다 |
+| layer info 바꾸기 | 모든 edit layer의 weight 평면과 빼기 표시를 새 layer info로 옮긴다. 이미 새 것의 평면이 있으면 두 weight를 더해 255에서 자른다(UE `ReplaceLayer`). 그 평면의 alpha는 그대로다. null이면 weight를 없앤다. 지금 layer info가 없으면 목록의 칸만 채운다. `layerAllowList`의 옛 layer info도 새 것으로 바꾼다(null이면 뺀다) |
+| 이름 바꾸기 | 목록의 자리는 그대로고 layer info를 떼어 낸다(UE). layer info가 자기 이름을 갖기 때문이다. 떼어 낸 layer info로 칠한 값은 지형에 남고, 그 layer info를 다시 고르면 이어진다. 대소문자만 바꾸면 같은 이름이다 |
+| 채우기 | `FillTerrainEditLayerPaintLayer`(`TerrainEditLayerOps.h`). 고른 edit layer에서 그 layer를 모두 255로 쓴다. 다른 칠 layer와 칠 제한은 보지 않는다. 거부는 비우기와 같다 |
 | 비우기 | `ClearTerrainEditLayerPaintLayer`가 이미 있다 |
+
+- 지우기와 layer info 바꾸기는 숨기거나 잠근 edit layer도 바꾼다(UE).
+- 구멍 layer의 이름과 layer info, 다른 칠 layer가 쓰는 layer info는 거부한다. 이미 두 칠 layer가 한 layer info를 함께 쓰는 지형이면 지우기와 바꾸기가 그 칠을 건드리지 않는다.
+- layer info 안의 이름과 목록의 이름이 같은지는 편집기가 고를 때 본다("Can't use this layer info because the layer name does not match"). TerrainTools는 에셋을 열지 않는다.
+- undo 기록은 평면을 옮기면 두 주인만(`TerrainWeightPlaneRecord`), 빼면 평면의 사본을 쥔다. 큰 지형에서 layer info를 바꿔도 기록이 작다.
+- 이름은 글자를 칠 때마다 `CheckTerrainTargetLayerName`으로 본다. 이름 pool에 넣지 않는다.
 
 **layer info 만들기.**
 
@@ -202,5 +210,5 @@ UE의 자리와 흐름을 그대로 따른다(TL). 줄마다 끌 손잡이, 사�
 | 허용 목록 | 더하기와 빼기, 이미 그대로, undo와 redo, 보이는 layer는 칠하면 목록에 들어감, 다른 edit layer가 보이는 layer |
 | 섞기 묶음 | 방식과 이름으로 나눔, 읽지 못한 layer info, 구멍 layer |
 | 편집 모드 | 탭마다의 도구 기억, 누를 수 없는 까닭, `=`과 `-`, Ctrl과 Shift를 누른 채 시작, 세기와 크기의 키가 지금 탭의 값을 고침, 끄는 동안 새 layer의 배치가 바뀜, undo 한 번 |
-| 조작 | 이름 규칙, 지우기와 바꾸기의 모든 edit layer, 빼기 표시, 채우기, undo와 redo |
+| 조작 | 이름 규칙, 지우기와 바꾸기의 모든 edit layer(잠근 것 포함), 있는 평면에 더하기와 자르기, 빼기 표시, 허용 목록, 이름 바꾸기의 자리와 남은 칠, 채우기, 거부는 아무것도 바꾸지 않음, undo와 redo |
 | 파일 | 형식마다 왕복, 가져오기 네 방식, 고르지 않은 layer는 그대로 |

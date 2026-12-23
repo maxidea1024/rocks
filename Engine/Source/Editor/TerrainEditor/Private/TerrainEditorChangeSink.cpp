@@ -128,10 +128,21 @@ Result<void> TerrainEditorChangeSink::CheckStructural(const World& world,
     return Result<void>::Success();
 }
 
+Result<void> TerrainEditorChangeSink::AddTo(TerrainRectChangeStep& step,
+                                            const Pending& record) noexcept {
+    if (record.change != nullptr) {
+        return step.TryAddChange(*record.change);
+    }
+
+    return record.entry != nullptr ? step.TryAddLayerEntry(*record.entry)
+                                   : step.TryAddWeightPlane(*record.plane);
+}
+
 Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
-                                             const TerrainChangeRecord* change,
-                                             const TerrainLayerEntryRecord* entry) noexcept {
-    const char* what = change != nullptr ? "change record" : "edit layer entry record";
+                                             const Pending& record) noexcept {
+    const char* what = record.change != nullptr  ? "change record"
+                       : record.entry != nullptr ? "edit layer entry record"
+                                                 : "weight plane record";
     if (auto checked = CheckRecording(what); !checked) {
         return checked;
     }
@@ -154,8 +165,7 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
     // 같은 Transaction의 마지막 단계이고 기준 Actor가 같으면 그 단계에 붙인다.
     const editor::StructuralStep* last = history_.LastOpenStep();
     if (current_ != nullptr && last == current_ && current_->Owner() == owner.Value().actor) {
-        auto added = change != nullptr ? current_->TryAddChange(*change)
-                                       : current_->TryAddLayerEntry(*entry);
+        auto added = AddTo(*current_, record);
         if (!added) {
             Log::Error(LogTerrainEditor, "Terrain {Terrain} {What} could not be kept: {Error}",
                        owner.Value().terrainGuid, StringView(what), ErrorCodeName(added.Error()));
@@ -173,7 +183,7 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
     }
 
     TerrainRectChangeStep* step = made.Value().Get();
-    auto added = change != nullptr ? step->TryAddChange(*change) : step->TryAddLayerEntry(*entry);
+    auto added = AddTo(*step, record);
     if (!added) {
         Log::Error(LogTerrainEditor, "Terrain {Terrain} {What} could not be kept: {Error}",
                    owner.Value().terrainGuid, StringView(what), ErrorCodeName(added.Error()));
@@ -201,12 +211,17 @@ Result<void> TerrainEditorChangeSink::Append(ObjectHandle component,
 }
 
 Result<void> TerrainEditorChangeSink::RecordChange(const TerrainChangeRecord& change) noexcept {
-    return Append(change.component, &change, nullptr);
+    return Append(change.component, {.change = &change});
 }
 
 Result<void>
 TerrainEditorChangeSink::RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept {
-    return Append(entry.component, nullptr, &entry);
+    return Append(entry.component, {.entry = &entry});
+}
+
+Result<void>
+TerrainEditorChangeSink::RecordWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept {
+    return Append(plane.component, {.plane = &plane});
 }
 
 usize TerrainEditorChangeSink::SnapshotBudgetBytes() const noexcept {

@@ -250,6 +250,47 @@ const TerrainInfo* AllowListInfo(World& world, const Guid& terrainGuid) noexcept
     return subsystem != nullptr ? subsystem->FindInfo(terrainGuid) : nullptr;
 }
 
+// rect의 정점을 가진 component마다 visit(component, value)을 부르고, 참이면 out에 더한다.
+template <class Visitor>
+Result<void> AllowListCollect(World& world, const Guid& terrainGuid, const IntRect& rect,
+                              Array<ObjectHandle>& out, Visitor&& visit) noexcept {
+    const TerrainInfo* info = AllowListInfo(world, terrainGuid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const TerrainVertexRect vertices = TerrainSculptAccess::Inclusive(rect);
+    const int32 quads = info->ComponentSizeQuads();
+    const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, quads);
+    const IntVec2 last = TerrainWorldEdit::LastKey(vertices, quads);
+    for (int32 y = first.y; y <= last.y; ++y) {
+        for (int32 x = first.x; x <= last.x; ++x) {
+            const ObjectHandle component = info->FindComponent(IntVec2(x, y));
+            if (component.IsNull()) {
+                continue;
+            }
+
+            auto wanted =
+                world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+                    return visit(component, value);
+                });
+            if (!wanted) {
+                return Result<void>::Failure(wanted.Error());
+            }
+
+            if (!wanted.Value()) {
+                continue;
+            }
+
+            if (auto kept = out.TryPushBack(component); !kept) {
+                return kept;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 bool IsTerrainLayerAllowed(const TerrainComponent& component, const AssetId& layerInfo) noexcept {
@@ -332,45 +373,79 @@ Result<usize> ChangeTerrainLayerAllowList(World& world, const Guid& terrainGuid,
 }
 
 Result<void> KeepTerrainLayerAllowed(World& world, const Guid& terrainGuid, const IntRect& changed,
-                                     const Guid& layerGuid, const AssetId& layerInfo) noexcept {
+                                     const Guid& layerGuid, const AssetId& layerInfo,
+                                     Span<const ObjectHandle> painted) noexcept {
+    const auto wasPainted = [painted](ObjectHandle component) noexcept {
+        for (const ObjectHandle& entry : painted) {
+            if (entry == component) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    Array<ObjectHandle> added(TerrainAllocator());
+    auto collected =
+        AllowListCollect(world, terrainGuid, changed, added,
+                         [&](ObjectHandle component, const TerrainComponent& value) noexcept {
+                             return !AllowListHas(value, layerInfo) &&
+                                    (wasPainted(component) || AllowListShows(value, layerInfo) ||
+                                     AllowListPainted(value, layerGuid, layerInfo));
+                         });
+    if (!collected) {
+        return collected;
+    }
+
+    return AllowListEdit(world, terrainGuid, added.View(), layerInfo, true);
+}
+
+Result<void> FindTerrainLayerPainted(World& world, const Guid& terrainGuid, const IntRect& rect,
+                                     const Guid& layerGuid, const AssetId& layerInfo,
+                                     Array<ObjectHandle>& out) noexcept {
+    return AllowListCollect(world, terrainGuid, rect, out,
+                            [&](ObjectHandle, const TerrainComponent& value) noexcept {
+                                return AllowListPainted(value, layerGuid, layerInfo);
+                            });
+}
+
+Result<void> ReplaceTerrainLayerAllowed(World& world, const Guid& terrainGuid, const AssetId& from,
+                                        const AssetId& to) noexcept {
     const TerrainInfo* info = AllowListInfo(world, terrainGuid);
     if (info == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const TerrainVertexRect vertices = TerrainSculptAccess::Inclusive(changed);
-    const int32 quads = info->ComponentSizeQuads();
-    const IntVec2 first = TerrainWorldEdit::FirstKey(vertices, quads);
-    const IntVec2 last = TerrainWorldEdit::LastKey(vertices, quads);
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
+        return listed;
+    }
+
+    Array<ObjectHandle> removed(TerrainAllocator());
     Array<ObjectHandle> added(TerrainAllocator());
-    for (int32 y = first.y; y <= last.y; ++y) {
-        for (int32 x = first.x; x <= last.x; ++x) {
-            const ObjectHandle component = info->FindComponent(IntVec2(x, y));
-            if (component.IsNull()) {
-                continue;
-            }
+    for (const ObjectHandle component : components) {
+        auto changed = world.With<TerrainComponent>(
+            component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                if (!AllowListHas(value, from)) {
+                    return Result<void>::Success();
+                }
 
-            auto wanted =
-                world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-                    return !AllowListHas(value, layerInfo) &&
-                           (AllowListShows(value, layerInfo) ||
-                            AllowListPainted(value, layerGuid, layerInfo));
-                });
-            if (!wanted) {
-                return Result<void>::Failure(wanted.Error());
-            }
+                if (auto kept = removed.TryPushBack(component); !kept) {
+                    return kept;
+                }
 
-            if (!wanted.Value()) {
-                continue;
-            }
-
-            if (auto kept = added.TryPushBack(component); !kept) {
-                return kept;
-            }
+                return to.IsNull() || AllowListHas(value, to) ? Result<void>::Success()
+                                                              : added.TryPushBack(component);
+            });
+        if (!changed) {
+            return changed;
         }
     }
 
-    return AllowListEdit(world, terrainGuid, added.View(), layerInfo, true);
+    if (auto edited = AllowListEdit(world, terrainGuid, removed.View(), from, false); !edited) {
+        return edited;
+    }
+
+    return AllowListEdit(world, terrainGuid, added.View(), to, true);
 }
 
 } // namespace rocks

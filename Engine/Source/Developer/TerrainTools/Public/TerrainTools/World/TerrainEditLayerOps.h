@@ -213,6 +213,15 @@ ROCKS_TERRAINTOOLS_API Result<bool>
 ClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
                                 const AssetId& layerInfo, TerrainChangeSink& sink) noexcept;
 
+// layer에서 칠 layer 하나(layerInfo)의 weight를 지형 전체에서 255로 쓴다(UE FillLayer). 다른 칠
+// layer와 칠 제한은 보지 않는다. 바뀌는 component마다 쓰기 전 평면을 sink에 기록한 뒤 바꾸고,
+// 바뀌면 weight 병합을 예약한다. 이미 모두 255인 component는 건너뛴다. 결과는 바뀌었는지다. 오류는
+// ClearTerrainEditLayerPaintLayer와 같다. 예:
+//   auto filled = FillTerrainEditLayerPaintLayer(world, terrain, layerGuid, grass, sink);
+ROCKS_TERRAINTOOLS_API Result<bool>
+FillTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
+                               const AssetId& layerInfo, TerrainChangeSink& sink) noexcept;
+
 // layer(i)를 바로 아래 layer(i−1)로 합친다(UE CollapseLayer — 5.5절 TN2d2b2). component마다 두
 // layer만 보이게 켜서(숨김도) 섞은 높이와 칠 layer weight(최종 정규화 뒤 16 bit 값의 내림 8 bit —
 // TerrainMerge::MergeIntermediateWeights)를 i−1 항목에 쓰고(있던 weight 평면은 제자리, 없던 칠

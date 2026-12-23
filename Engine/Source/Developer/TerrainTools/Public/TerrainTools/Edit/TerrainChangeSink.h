@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
@@ -16,6 +18,9 @@ namespace rocks {
 
 class World;
 struct SpawnParams;
+#if ROCKS_WITH_EDITOR_DATA
+struct TerrainWeightPlaneRecord;
+#endif
 
 // TerrainEditData 쓰기의 변경 기록 받는 쪽이다(Docs/Design/Terrain 5.5절, TND10). 에디터는
 // Transaction에 사각형 차이 단계를 쌓는 sink(TerrainEditor — 5.7절)를, commandlet·쿠커는
@@ -46,6 +51,17 @@ public:
     // 돌려주면 조작은 그 오류로 끝나고 아무 component도 바꾸지 않는다. entry.removed와
     // entry.added는 이 호출 동안만 유효하다(sink가 복사한다).
     virtual Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept = 0;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 칠 layer 조작이 component의 weight 평면 하나를 통째로 옮기거나 빼기 전에 부른다(8.10.4절).
+    // 실패를 돌려주면 조작은 그 오류로 끝나고 아무 평면도 바꾸지 않는다. record.removed는 이 호출
+    // 동안만 유효하다. 기본 구현은 Unsupported다 — 이 기록을 모르는 sink로 칠 layer를 바꾸면 되돌릴
+    // 수 없는 변경이 되므로 거부한다.
+    virtual Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& record) noexcept {
+        (void)record;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+#endif
 
     // 한 조작이 남길 수 있는 기록 byte 예산이다(5.5절 TN2d2b1 — 큰 Clear·Delete가 넘으면
     // Warning). 에디터 sink는 TransactionLimits::maxSnapshotBytes를 돌려준다(그 Transaction은

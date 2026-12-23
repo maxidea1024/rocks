@@ -133,14 +133,24 @@ Result<IntRect> TerrainPaintStroke::Apply(World& world, const TerrainSculptValue
         return ApplyResult::Success(IntRect{});
     }
 
+    const bool usesAllowList = paint.restriction == TerrainPaintingRestriction::AllowList;
+    Array<ObjectHandle> painted(TerrainAllocator());
+    if (usesAllowList) {
+        if (auto found = FindTerrainLayerPainted(world, terrainGuid_, stroke.amounts.bounds,
+                                                 layerGuid_, layerInfo_, painted);
+            !found) {
+            return PaintFailed(terrainGuid_, "find the painted components", found.Error());
+        }
+    }
+
     auto changed = ApplyBrush(world, shared, paint, stroke, positions, isExclusive, sink);
     if (!changed || changed.Value().IsEmpty()) {
         return changed;
     }
 
-    if (paint.restriction == TerrainPaintingRestriction::AllowList) {
+    if (usesAllowList) {
         if (auto kept = KeepTerrainLayerAllowed(world, terrainGuid_, changed.Value(), layerGuid_,
-                                                layerInfo_);
+                                                layerInfo_, painted.View());
             !kept) {
             return PaintFailed(terrainGuid_, "add the layer to the layer allow lists",
                                kept.Error());

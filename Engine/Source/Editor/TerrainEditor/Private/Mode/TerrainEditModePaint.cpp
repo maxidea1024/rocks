@@ -123,7 +123,8 @@ bool TerrainEditMode::NoteAllowKey(const editor::EditorViewportKey& key) noexcep
     }
 
     const Optional<TerrainToolPreferences::Values> values =
-        kind_ == TerrainToolKind::Paint && !key.modifiers.control && !key.modifiers.alt
+        kind_ == TerrainToolKind::Paint && modes_.CanEdit() && !key.modifiers.control &&
+                !key.modifiers.alt
             ? ReadValues()
             : Optional<TerrainToolPreferences::Values>();
     if (!values || values->paint.restriction != TerrainPaintingRestriction::AllowList) {

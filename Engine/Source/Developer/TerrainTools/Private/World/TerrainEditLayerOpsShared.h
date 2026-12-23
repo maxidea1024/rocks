@@ -103,6 +103,17 @@ StringView TerrainLayerOpsNameText(World& world, Name name, NameLease& holder) n
 Result<bool> TerrainLayerOpsRefuse(const TerrainLayerOpsStack& stack, const Guid& layer,
                                    StringView reason) noexcept;
 
+// 도구가 layer를 고칠 수 없는 까닭(TerrainLayerOpsToolRefusal, NoLayerInfo)을 UE의 글로 알리고
+// InvalidArgument를 돌려준다.
+ErrorCode TerrainLayerOpsRefuseEdit(World& world, const TerrainLayerOpsStack& stack,
+                                    const Guid& layer, TerrainEditLayerRefusal refusal) noexcept;
+
+// layer를 찾고, 도구가 그 layer의 칠 layer layerInfo를 고칠 수 있는지 본다. 거부는
+// TerrainLayerOpsRefuseEdit다.
+Result<void> TerrainLayerOpsOpenPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
+                                           const AssetId& layerInfo,
+                                           TerrainLayerOpsStack& out) noexcept;
+
 // 형 조각이다(객체 이름·이유 글의 형 이름): 도구 이름, 없으면 C++ 이름이고 한정 이름
 // (`rocks::A`)·Sparks 이름(`A.B`)은 마지막 조각이다(World::ComposeComponentName — Component
 // 이름과 같은 규칙).

@@ -6,7 +6,10 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainEditorTestSupport.h"
@@ -180,6 +183,56 @@ TEST(TerrainEditor_SinkWeightsUndoRedo) {
     CHECK(SameEntry(baseAfter, scene.Entry(scene.component, OpsBase)));
     CHECK(SameEntry(upperAfter, scene.Entry(scene.component, OpsUpper)));
     CHECK(editor.BackendWarnings() == 0);
+    CHECK(editor.EditorWarnings() == 0);
+    CHECK(editor.EditorErrors() == 0);
+}
+
+// 칠 layer의 layer info를 바꾸면 목록, 평면, 표시가 undo 한 번으로 돌아오고 redo로 다시 바뀐다.
+TEST(TerrainEditor_SinkTargetLayerUndoRedo) {
+    EditorScene editor(OpsLayerCount, true);
+    REQUIRE(editor.ready);
+    OpsScene& scene = editor.scene;
+    World& world = editor.GetWorld();
+    auto name = world.Objects().Names()->TryIntern("Moved");
+    REQUIRE(name);
+    const auto infoOf = [&]() noexcept {
+        const TerrainInfo* info = scene.Subsystem().FindInfo(OpsTerrainGuid());
+        const TerrainInfoLayer* layer = info != nullptr ? info->FindLayer(name.Value()) : nullptr;
+        return layer != nullptr ? layer->layerInfo : AssetId{};
+    };
+    {
+        const auto unrecorded = editor.History().BeginUnrecorded();
+        const TerrainCreateTargetLayer layers[] = {{name.Value(), OpsGrass}};
+        REQUIRE(AddTerrainTargetLayers(world, scene.owner, layers));
+    }
+
+    REQUIRE(infoOf() == OpsGrass);
+    const TerrainEditLayerData before = scene.Entry(scene.component, OpsUpper);
+    REQUIRE(before.FindWeights(OpsGrass) != nullptr && before.FindWeights(OpsRock) != nullptr);
+    TerrainEditorChangeSink sink(editor.History(), world);
+    for (const AssetId& target : {SinkSand, OpsRock, AssetId{}}) {
+        {
+            TransactionScope scope(editor.History(), "Assigning Asset to Target Layer");
+            REQUIRE(sink.BeginOperation());
+            auto changed =
+                SetTerrainTargetLayerInfo(world, scene.owner, name.Value(), target, sink);
+            CHECK(changed && changed.Value());
+            sink.EndOperation();
+        }
+
+        const TerrainEditLayerData after = scene.Entry(scene.component, OpsUpper);
+        CHECK(after.FindWeights(OpsGrass) == nullptr);
+        CHECK((after.FindWeights(target) != nullptr) == !target.IsNull());
+        CHECK(infoOf() == target);
+        REQUIRE(editor.History().Undo());
+        CHECK(SameEntry(before, scene.Entry(scene.component, OpsUpper)));
+        CHECK(infoOf() == OpsGrass);
+        REQUIRE(editor.History().Redo());
+        CHECK(SameEntry(after, scene.Entry(scene.component, OpsUpper)));
+        CHECK(infoOf() == target);
+        REQUIRE(editor.History().Undo());
+    }
+
     CHECK(editor.EditorWarnings() == 0);
     CHECK(editor.EditorErrors() == 0);
 }

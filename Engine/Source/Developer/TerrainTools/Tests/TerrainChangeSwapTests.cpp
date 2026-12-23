@@ -5,6 +5,7 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
@@ -450,6 +451,78 @@ TEST(Terrain_ApplyLayerEntry) {
         REQUIRE(TerrainApplyLayerEntry(data, replaced, TerrainRecordDirection::Undo));
         REQUIRE(data.layers.Size() == 1);
         CHECK(OpsSameEntry(data.layers[0], kept));
+    }
+}
+
+// weight 평면 기록의 적용이다: 주인 바꾸기, 빼기와 있던 자리에 다시 넣기, 멱등, 거부.
+TEST(Terrain_ApplyWeightPlane) {
+    SwapScene scene;
+    REQUIRE(scene.ready);
+    TerrainComponentEditData& data = scene.data;
+    TerrainEditLayerData& layer = scene.Layer();
+    const usize count = data.VertexCount();
+    for (const AssetId& info : {SwapGrass, SwapRock, SwapSand}) {
+        TerrainEditLayerWeights plane;
+        plane.layerInfo = info;
+        REQUIRE(plane.weights.TryResize(count));
+        plane.weights[0] = SwapWeightValue;
+        REQUIRE(layer.weights.TryPushBack(Move(plane)));
+    }
+
+    REQUIRE(layer.weights[SwapMiddlePlane].alpha.TryResize(count));
+    layer.weights[SwapMiddlePlane].alpha[1] = SwapAlphaValue;
+    const TerrainEditLayerData before = SwapClone(layer);
+
+    TerrainWeightPlaneRecord moved;
+    moved.layerGuid = SwapLayer;
+    moved.planeIndex = SwapMiddlePlane;
+    moved.layerInfo = SwapRock;
+    moved.replacement = SwapMoss;
+    for (usize round = 0; round < SwapRounds; ++round) {
+        REQUIRE(TerrainApplyWeightPlane(data, moved, TerrainRecordDirection::Redo));
+        CHECK(layer.weights[SwapMiddlePlane].layerInfo == SwapMoss);
+    }
+
+    for (usize round = 0; round < SwapRounds; ++round) {
+        REQUIRE(TerrainApplyWeightPlane(data, moved, TerrainRecordDirection::Undo));
+        CHECK(OpsSameEntry(layer, before));
+    }
+
+    TerrainWeightPlaneRecord removed = moved;
+    removed.replacement = AssetId{};
+    removed.removed = &before.weights[SwapMiddlePlane];
+    for (usize round = 0; round < SwapRounds; ++round) {
+        REQUIRE(TerrainApplyWeightPlane(data, removed, TerrainRecordDirection::Redo));
+        CHECK(layer.weights.Size() == 2 && layer.FindWeights(SwapRock) == nullptr);
+    }
+
+    const auto failed = [&](const TerrainWeightPlaneRecord& record, TerrainRecordDirection where,
+                            ErrorCode expected) noexcept {
+        auto applied = TerrainApplyWeightPlane(data, record, where);
+        return !applied && applied.Error() == expected && layer.weights.Size() == 2;
+    };
+    TerrainWeightPlaneRecord orphan = removed;
+    orphan.removed = nullptr;
+    CHECK(failed(orphan, TerrainRecordDirection::Undo, ErrorCode::InvalidArgument));
+    TerrainWeightPlaneRecord far = removed;
+    far.planeIndex = 3;
+    CHECK(failed(far, TerrainRecordDirection::Undo, ErrorCode::InvalidArgument));
+    TerrainWeightPlaneRecord other = removed;
+    other.layerGuid = SwapTopLayer;
+    CHECK(failed(other, TerrainRecordDirection::Undo, ErrorCode::NotFound));
+    TerrainWeightPlaneRecord same = moved;
+    same.replacement = SwapRock;
+    CHECK(failed(same, TerrainRecordDirection::Redo, ErrorCode::InvalidArgument));
+    // 두 주인의 평면이 모두 없거나 모두 있으면 순서를 벗어난 기록이다.
+    CHECK(failed(moved, TerrainRecordDirection::Redo, ErrorCode::CorruptData));
+    TerrainWeightPlaneRecord both = moved;
+    both.layerInfo = SwapGrass;
+    both.replacement = SwapSand;
+    CHECK(failed(both, TerrainRecordDirection::Redo, ErrorCode::CorruptData));
+
+    for (usize round = 0; round < SwapRounds; ++round) {
+        REQUIRE(TerrainApplyWeightPlane(data, removed, TerrainRecordDirection::Undo));
+        CHECK(OpsSameEntry(layer, before));
     }
 }
 

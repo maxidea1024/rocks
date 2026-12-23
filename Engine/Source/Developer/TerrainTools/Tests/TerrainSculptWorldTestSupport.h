@@ -8,8 +8,11 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Terrain/Edit/TerrainEditLayerWeights.h>
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
+#include <TerrainTools/Edit/TerrainRecordDirection.h>
+#include <TerrainTools/Edit/TerrainWeightPlaneRecord.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 #include <TerrainTools/World/TerrainCreateTargetLayer.h>
 
@@ -27,6 +30,10 @@ public:
         Array<uint16> heights{TerrainAllocator()};
         Array<uint8> weights{TerrainAllocator()};
         bool exists = true;
+        // 참이면 plane의 기록이다. 뺀 평면은 removed가 쥔다.
+        bool isPlane = false;
+        TerrainWeightPlaneRecord plane;
+        TerrainEditLayerWeights removed;
     };
 
     Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
@@ -51,12 +58,37 @@ public:
         return Result<void>::Success();
     }
 
+    Result<void> RecordWeightPlane(const TerrainWeightPlaneRecord& plane) noexcept override {
+        Held held;
+        held.isPlane = true;
+        held.plane = plane;
+        held.where.component = plane.component;
+        if (plane.removed != nullptr) {
+            held.removed.layerInfo = plane.removed->layerInfo;
+            if (!held.removed.weights.TryAppend(plane.removed->weights) ||
+                !held.removed.alpha.TryAppend(plane.removed->alpha)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return records.TryPushBack(Move(held));
+    }
+
     // 마지막 기록부터 앞 값을 되돌린다.
     void Undo(World& world) noexcept {
         for (usize index = records.Size(); index > 0; --index) {
             Held& held = records[index - 1];
             auto undone = world.With<TerrainComponent>(
                 held.where.component, [&](TerrainComponent& component) noexcept {
+                    if (held.isPlane) {
+                        held.plane.removed =
+                            held.plane.replacement.IsNull() ? &held.removed : nullptr;
+                        return component.EditData() != nullptr &&
+                               TerrainApplyWeightPlane(*component.EditData(), held.plane,
+                                                       TerrainRecordDirection::Undo)
+                                   .IsOk();
+                    }
+
                     return component.EditData() != nullptr &&
                            TerrainSwapChangeRect(*component.EditData(), held.where,
                                                  held.heights.View(), held.weights.View(),

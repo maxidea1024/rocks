@@ -42,8 +42,17 @@ Result<void> CollectTerrainBlendPeers(const TerrainInfo& info, TerrainPaintLayer
         return Result<void>::Success();
     }
 
+    // source가 에셋을 여는 동안 색인을 빌리지 않도록 id를 먼저 옮긴다.
+    Array<AssetId> others(TerrainAllocator());
+    if (auto reserved = others.TryReserve(info.LayerCount()); !reserved) {
+        return reserved;
+    }
+
     for (usize index = 0; index < info.LayerCount(); ++index) {
-        const AssetId& other = info.LayerAt(index).layerInfo;
+        (void)others.TryPushBack(info.LayerAt(index).layerInfo); // 자리를 확보했다
+    }
+
+    for (const AssetId& other : others) {
         TerrainPaintLayerBlend blend;
         if (other.IsNull() || other == layerInfo || out.Contains(other) ||
             !BlendPeersRead(info, source, other, blend)) {

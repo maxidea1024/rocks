@@ -203,3 +203,7 @@
 - 개정 189(2026-12-24): TN8을 설계했다(8.10절, 파일 `08-PaintTools.ko.md`). 다섯 단계로 나눈다. UE 5.8의 배타 칠은 합을 255로 맞추는 계산이 아니라 같은 섞기 묶음의 다른 layer에 거는 반대 방향의 붓이라 5.6절과 8.4절을 고쳤다. 목표 값으로 칠하는 값은 목표에 닿을 때까지 움직인다(UE는 버림 때문에 멈춘다). component의 허용 목록은 도구를 켤 때 지형 전체를 고치지 않고 칠할 때 같은 Transaction에서 채운다.
 - 개정 190(2026-12-24): TN8a를 구현했다. 막힌 component의 정점은 쓰기 전에 읽은 값으로 되돌린다. 그래서 칠 제한 셋이 모두 칸 경계에서 갈라지지 않고 `WriteWeights`는 바꾸지 않는다. 붓 자리에 펜 압력을 더해 Sculpt와 칠하기의 세기에 곱한다. 높이와 weight의 빈 칸 채우기와 누른 자리 읽기를 한 코드로 모았다.
 - 개정 191(2026-12-24): TN8b를 구현했다. Paint 탭과 도구 다섯, 지금 칠 layer, 이 탭만의 세기와 붓 값, 배타 칠, `=`과 `-`로 허용 목록 칠하기, Target Layers 묶음을 넣었다. 칠할 수 없는 자리의 표시 규칙을 적었다. TN8a 리뷰를 반영했다. 배타 칠이 막힌 component에서 다른 layer를 깎던 것, 다른 edit layer에만 보이는 칠이 허용 목록에서 빠지던 것, 작은 세기에서 칠이 멈추던 것을 고쳤고 영역 붓도 펜 압력을 따른다.
+- 개정 192(2026-12-24): TN8c1 구현과 TN8b 리뷰 반영.
+  - 칠 layer 조작(8.10.4절): `TerrainTargetLayerOps`(이름 확인, 더하기, 지우기, layer info 바꾸기, 이름 바꾸기)와 `FillTerrainEditLayerPaintLayer`. 이미 새 layer info의 평면이 있으면 거부하던 것을 UE처럼 더하기로 바꿨다.
+  - undo 기록에 weight 평면 기록(`TerrainWeightPlaneRecord`)을 더했다. `TerrainChangeSink::RecordWeightPlane`, `TerrainApplyWeightPlane`, `TerrainRectChangeStep`이 다룬다.
+  - TN8b 리뷰 반영: 허용 목록으로 제한한 붓이 보이지 않는 칠을 한 번에 다 지우면 그 component가 목록에 들지 않아 다시 칠할 수 없었다. 쓰기 전에 칠이 있던 component를 모아 목록에 더한다(칠과 구멍 붓). 섞기 묶음을 모을 때 에셋을 열기 전에 layer id를 옮긴다. 허용 목록 붓은 시작할 때의 지형과 edit layer를 쓴다. `=`과 `-`는 편집할 수 있을 때만 받는다.

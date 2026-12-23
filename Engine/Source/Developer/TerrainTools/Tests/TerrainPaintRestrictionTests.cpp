@@ -219,6 +219,40 @@ TEST(Terrain_PaintRestrictionAllowsErase) {
     }
 }
 
+// 보이지 않는 칠을 한 번에 다 지워도 다시 칠할 수 있다. 구멍 붓도 같다.
+TEST(Terrain_PaintRestrictionKeepsErasedPaint) {
+    PaintScene scene(2, 1);
+    REQUIRE(scene.ready);
+    const Guid clear = scene.AddLayer(1.0f);
+    REQUIRE(clear != Guid{});
+    REQUIRE(SetTerrainEditLayerAlpha(scene.GetWorld(), scene.owner, clear,
+                                     TerrainToolTargetType::Weightmap, 0.0f));
+    const TerrainVertexRect spot{IntVec2(6, 4), IntVec2(6, 4)};
+    REQUIRE(scene.Fill(clear, OpsRock, spot, 255));
+    REQUIRE(scene.AllowCount(LeftKey) == 0);
+    TerrainPaintValues paint = PaintValues(1.0f);
+    paint.restriction = TerrainPaintingRestriction::AllowList;
+    TerrainPaintStroke stroke(TerrainPaintTool::Paint, scene.guid, clear, OpsRock);
+    TerrainDiscardChangeSink sink;
+    auto erased = scene.Paint(stroke, paint, Vec2d(6.0, 4.0), true, false, sink);
+    REQUIRE(erased);
+    CHECK((erased.Value() == IntRect(IntVec2(6, 4), IntVec2(7, 5))));
+    CHECK(scene.AllowCount(LeftKey) == 1 && scene.AllowCount(RightKey) == 0);
+    REQUIRE(scene.MergeWeights());
+    auto painted = scene.Paint(stroke, paint, Vec2d(4.0, 4.0), false, false, sink);
+    REQUIRE(painted);
+    CHECK(!painted.Value().IsEmpty());
+
+    REQUIRE(scene.Fill(clear, EngineTerrainHoleLayerId, spot, 255));
+    const TerrainHoleStroke holes(scene.guid, clear);
+    const TerrainBrushPosition positions[] = {{Vec2d(6.0, 4.0), true}};
+    auto filled =
+        holes.Apply(scene.GetWorld(), paint.BrushValues(scene.shared),
+                    TerrainPaintingRestriction::AllowList, TerrainStrokeBrush{}, positions, sink);
+    REQUIRE(filled);
+    CHECK(!filled.Value().IsEmpty() && scene.AllowCount(LeftKey) == 2);
+}
+
 // 칠하기 전에 어디에 칠해지는지 묻는다. 차례는 그대로다.
 TEST(Terrain_PaintRestrictionPaintable) {
     PaintScene scene(3, 1);

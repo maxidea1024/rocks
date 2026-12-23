@@ -6,6 +6,7 @@
 
 #include "TerrainBrushEffect.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -33,6 +34,9 @@ public:
 
 private:
     TerrainToolTarget& target_;
+    // 만들 때의 지형과 edit layer다.
+    Guid terrainGuid_;
+    Guid layerGuid_;
     AssetId layerInfo_;
     bool isAllowed_;
     // 붓이 덮는 component를 찾는 데만 쓴다.
