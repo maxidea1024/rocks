@@ -134,8 +134,8 @@ public:
     void Pick(AssetId asset) noexcept;
     void UseSelected() noexcept;
 
-    // 끌어 온 asset을 이 칸에 놓을 수 있는지다. 오류: 읽기 전용 PermissionDenied, 맞지 않는 형식
-    // TypeMismatch, 색인에 없음 등은 값 연결 Accepts의 오류다.
+    // 끌어 온 asset을 이 칸에 놓을 수 있는지다. 오류: 읽기 전용 PermissionDenied, 맞지 않는 형식과
+    // 색인에 없는 에셋 TypeMismatch, 그 밖은 값 연결 Accepts의 오류다.
     Result<void> CheckDrop(AssetId asset) const noexcept;
     void Browse() const noexcept;
     // 찾아가기는 모든 대상이 같은 비어 있지 않은 값을 가리킬 때만 켠다.

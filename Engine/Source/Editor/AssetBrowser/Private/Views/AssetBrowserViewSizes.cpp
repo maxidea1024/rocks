@@ -1,6 +1,7 @@
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserView.h"
 #include "AssetBrowserViewMetrics.h"
+#include "AssetPreviewOverlay.h"
 
 #include "../AssetBrowserLog.h"
 
@@ -59,6 +60,22 @@ bool HasExpectedCaption(const AssetBrowserAssetRow& row, bool isCaptioned) noexc
     const bool hasName = row.NameEditor()->GetVisibility() != ui::Visibility::Collapsed;
     const bool hasType = row.TypeLabel()->GetVisibility() != ui::Visibility::Collapsed;
     return hasName == isCaptioned && hasType == isCaptioned && row.HasToolTip() != isCaptioned;
+}
+
+// 이름 편집기가 재생 버튼보다 뒤의 자식인가다 — 뒤의 자식이 위에 그려지고 마우스를 먼저 받는다.
+bool IsNameAbovePreview(const AssetBrowserAssetRow& row) noexcept {
+    for (usize at = row.ChildCount(); at > 0; --at) {
+        const ui::Element* child = row.ChildAt(at - 1);
+        if (child == row.NameEditor()) {
+            return true;
+        }
+
+        if (child == row.PreviewOverlay()) {
+            return false;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -188,6 +205,13 @@ bool AssetBrowserView::CheckThumbnailSizes(const PanelSelfCheckContext& context)
 
         for (usize at = 0; at < tiles_->ChildCount(); ++at) {
             const auto* row = ui::ElementCast<AssetBrowserAssetRow>(tiles_->ChildAt(at));
+            if (row != nullptr && !IsNameAbovePreview(*row)) {
+                Log::Error(LogAssetBrowser,
+                           "Shell self-test check failed: the preview button covers the tile name");
+                passed = false;
+                break;
+            }
+
             if (row != nullptr &&
                 !HasExpectedCaption(*row, AssetTileMetricsOf(capture.size).hasCaption)) {
                 Log::Error(LogAssetBrowser,

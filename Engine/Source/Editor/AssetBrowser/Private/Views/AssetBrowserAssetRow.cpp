@@ -193,13 +193,8 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         ready = MakePicture();
     }
 
-    SharedPtr<ui::Element> parts[] = {label.Value(), type.Value(), path.Value()};
-    for (const SharedPtr<ui::Element>& part : parts) {
-        if (ready) {
-            ready = TryAddChild(part);
-        }
-    }
-
+    // 재생 버튼은 썸네일 위, 글자 아래다 — 이름 자리가 없는 크기에서는 고치는 이름이 썸네일에
+    // 겹치므로 이름 칸이 마우스를 먼저 받는다.
     if (ready && tile) {
         auto preview = SharedPtr<AssetPreviewOverlay>::TryMake(allocator_, allocator_, view_);
         if (!preview) {
@@ -212,6 +207,13 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         }
 
         preview_ = Move(preview.Value());
+    }
+
+    SharedPtr<ui::Element> parts[] = {label.Value(), type.Value(), path.Value()};
+    for (const SharedPtr<ui::Element>& part : parts) {
+        if (ready) {
+            ready = TryAddChild(part);
+        }
     }
 
     if (!ready) {
