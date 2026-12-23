@@ -95,11 +95,16 @@ struct DisplayRig {
         return entry != nullptr ? entry->users : 0;
     }
 
+    // 놓은 머티리얼의 제거를 싣고, 렌더 lane이 그 packet을 지난 뒤 자원을 놓게 한다. 보낼 표시가
+    // 없을 때 부른다.
+    bool ReleaseUnused() noexcept {
+        return Step() && updates == 0 && rig.Settle() && Step();
+    }
+
     void End() noexcept {
         terrain->RemoveComponent(component);
         terrain->RemoveTexture(texture);
-        CHECK(Step());
-        CHECK(Step());
+        CHECK(ReleaseUnused());
         CHECK(Users(BaseAsset) == 0 && Users(BrushAsset) == 0 && Users(WireAsset) == 0);
         CHECK(rig.Settle());
     }
@@ -155,14 +160,14 @@ TEST(WorldIntegration_RenderSceneTerrainEditorDisplay) {
     display.SetReady(WireAsset);
     REQUIRE(display.Step());
     CHECK(display.updates == 1 && display.baseCount == 0 && display.wireframe);
-    REQUIRE(display.Step());
+    REQUIRE(display.ReleaseUnused());
     CHECK(display.Users(BaseAsset) == 0 && display.Users(BrushAsset) == 0 &&
           display.Users(WireAsset) == 1);
 
     REQUIRE(display.terrain->SetEditorDisplay(display.component, {}, {}));
     REQUIRE(display.Step());
     CHECK(display.updates == 1 && display.baseCount == 0 && display.overlayCount == 0);
-    REQUIRE(display.Step());
+    REQUIRE(display.ReleaseUnused());
     CHECK(display.updates == 0 && display.Users(WireAsset) == 0);
 
     // 잘못된 인자는 앞 표시를 바꾸지 않는다.
@@ -222,6 +227,7 @@ TEST(WorldIntegration_RenderSceneTerrainEditorDisplayFailedMaterials) {
     REQUIRE(display.terrain->SetEditorDisplay(display.component, perLod, wire));
     REQUIRE(display.Step());
     CHECK(display.updates == 1 && display.baseCount == 0 && display.overlayCount == 1);
+    REQUIRE(display.ReleaseUnused());
     CHECK(display.Users(BaseAsset) == 0 && display.Users(WireAsset) == 1);
     display.End();
 }
