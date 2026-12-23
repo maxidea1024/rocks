@@ -4,8 +4,10 @@
 #include "SandboxPadSettings.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
+#include "SandboxView.h"
 #include "SkyCarrierMotion.h"
 #include "SkyCarrierShowcase.h"
+#include "SkyCarrierSound.h"
 #include "SkyCarrierTour.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -247,7 +249,13 @@ private:
             RootComponent(),
             [&location](SceneComponent& root) noexcept { location = root.WorldLocation(); });
         const Rotator<double> view = GetControlRotation();
-        audio->SetListener(location, view.ToQuaternion());
+        // 듣는 점은 보이는 화면이다(UE AudioListener 기본 — 투어 카메라가 view target이면 그
+        // 자리다). 카메라 결과가 아직 없으면 pawn 자리에서 듣는다.
+        LocalView seen;
+        seen.camera.location = location;
+        seen.camera.rotation = view;
+        (void)FindLocalView(GetWorld(), seen);
+        audio->SetListener(seen.camera.location, seen.camera.rotation.ToQuaternion());
         if (!sounds_.click.IsValid()) {
             auto made = MakeSandboxSounds(allocator_);
             if (!made) {
@@ -544,10 +552,15 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
         return Result<void>::Failure(tour.Error());
     }
 
-    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 투어 카메라다.
+    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 소리, 투어 카메라다.
     auto motion = RegisterNativeClass<SkyCarrierMotion>(types);
     if (!motion) {
         return Result<void>::Failure(motion.Error());
+    }
+
+    auto carrierSound = RegisterNativeClass<SkyCarrierSound>(types);
+    if (!carrierSound) {
+        return Result<void>::Failure(carrierSound.Error());
     }
 
     auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);

@@ -2,6 +2,7 @@
 #include "SkyCarrierLayout.h"
 #include "SkyCarrierFlyby.h"
 #include "SkyCarrierMotion.h"
+#include "SkyCarrierSound.h"
 #include "SkyCarrierTour.h"
 #include "SandboxSpawn.h"
 
@@ -12,6 +13,7 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
+#include <Platform/PlatformMath.h>
 #include <World/Actor.generated.h>
 #include <World/Environment/SkyAtmosphere.generated.h>
 #include <World/Environment/SkyAtmosphere.h>
@@ -126,6 +128,25 @@ constexpr FocusView FocusViews[] = {
     // 해를 마주 보고 선체가 그 앞에 걸린다: 태양 원반, 햇살 줄기, 렌즈 효과를 확인한다.
     {"sun", {-13000.0, -20500.0, -1500.0}, {0.0, -3000.0, 2500.0}},
 };
+
+// 배와 기체에 붙는 소리의 음량과 음높이다. 음높이는 크기를 따른다: 배의 기관은 낮고 드론은 높다.
+constexpr float ShipFanVolume = 0.42f;
+constexpr float ShipDriveVolume = 1.5f;
+constexpr float ShipDrivePitch = 0.55f;
+constexpr float FighterVolume = 1.1f;
+constexpr float FlybyVolume = 2.2f;
+constexpr float LifterVolume = 1.3f;
+constexpr float LifterPitch = 0.85f;
+constexpr float LifterFanVolume = 0.8f;
+constexpr float LifterFanPitch = 0.7f;
+constexpr float StrikeVolume = 0.5f;
+constexpr float ReconVolume = 0.6f;
+constexpr float ReconPitch = 0.62f;
+// 팬의 음높이다: 배율 1이 기준이고 작을수록 높다. 자리마다 조금씩 달라 울림이 겹치지 않는다.
+constexpr double FanPitchPower = 0.55;
+constexpr double FanPitchSpread = 0.012;
+// 함수의 작은 팬 한 쌍은 가운데 한 자리에서 소리 낸다.
+constexpr rocks::usize PairedFanStart = 8;
 
 // 비행하는 기체다. 위치는 항모 기준 cm다.
 enum class AircraftKind : rocks::uint8 {
@@ -441,10 +462,102 @@ rocks::Result<void> SpawnParked(rocks::World& world, const Fleet& fleet, Aircraf
     return rocks::Result<void>::Success();
 }
 
+rocks::Result<void> AddSound(rocks::World& world, rocks::ObjectHandle sound,
+                             const SkyCarrierSoundSource& source) noexcept {
+    return world.With<SkyCarrierSound>(
+        sound, [&source](SkyCarrierSound& value) noexcept { return value.AddSource(source); });
+}
+
+// 배의 부양 팬과 주 기관이다.
+rocks::Result<void> AddShipSounds(rocks::World& world, rocks::ObjectHandle sound,
+                                  rocks::ObjectHandle ship) noexcept {
+    for (rocks::usize index = 0; index <= PairedFanStart; ++index) {
+        const SkyCarrierFan& fan = SkyCarrierFans[index];
+        const bool paired = index == PairedFanStart;
+        const double detune = 1.0 + FanPitchSpread * (static_cast<double>(index % 5) - 2.0);
+        SkyCarrierSoundSource source;
+        source.root = ship;
+        source.offset = rocks::Vec3d(fan.x, paired ? 0.0 : fan.y, (fan.upperZ + fan.lowerZ) * 0.5);
+        source.volume = ShipFanVolume;
+        source.pitch = static_cast<float>(
+            detune * rocks::platform::PlatformMath::Pow(1.0 / fan.scale, FanPitchPower));
+        if (auto added = AddSound(world, sound, source); !added) {
+            return added;
+        }
+    }
+
+    // 노즐은 좌현과 우현이 셋씩이다(SkyCarrierMainNozzles는 좌우를 번갈아 적는다).
+    for (rocks::usize side = 0; side < 2; ++side) {
+        SkyCarrierSoundSource source;
+        source.kind = SkyCarrierSoundKind::Jet;
+        source.root = ship;
+        source.volume = ShipDriveVolume;
+        source.pitch = ShipDrivePitch;
+        double count = 0.0;
+        for (rocks::usize index = side;
+             index < sizeof(SkyCarrierMainNozzles) / sizeof(SkyCarrierMainNozzles[0]); index += 2) {
+            const SkyCarrierOffset& nozzle = SkyCarrierMainNozzles[index];
+            source.offset = source.offset + rocks::Vec3d(nozzle.x, nozzle.y, nozzle.z);
+            count += 1.0;
+        }
+
+        source.offset = source.offset * (1.0 / count);
+        if (auto added = AddSound(world, sound, source); !added) {
+            return added;
+        }
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 나는 기체 하나의 소리다. ownAircraft는 투어에서 조종석이 실리는 강습기다.
+rocks::Result<void> AddAircraftSound(rocks::World& world, rocks::ObjectHandle sound,
+                                     AircraftKind kind, rocks::ObjectHandle root, float volume,
+                                     bool ownAircraft = false) noexcept {
+    SkyCarrierSoundSource source;
+    source.root = root;
+    source.volume = volume;
+    source.ownAircraft = ownAircraft;
+    if (kind == AircraftKind::Recon) {
+        const SkyCarrierOffset& shaft = SkyCarrierReconPropeller;
+        source.kind = SkyCarrierSoundKind::Rotor;
+        source.offset = rocks::Vec3d(shaft.x, shaft.y, shaft.z);
+        source.pitch = ReconPitch;
+        return AddSound(world, sound, source);
+    }
+
+    if (kind == AircraftKind::Strike) {
+        source.kind = SkyCarrierSoundKind::Rotor;
+        source.offset = rocks::Vec3d(0.0, 0.0, SkyCarrierStrikeRotors[0].z);
+        return AddSound(world, sound, source);
+    }
+
+    const SkyCarrierOffset& nozzle =
+        kind == AircraftKind::Fighter ? SkyCarrierFighterNozzles[0] : SkyCarrierLifterNozzles[0];
+    source.kind = SkyCarrierSoundKind::Jet;
+    source.offset = rocks::Vec3d(nozzle.x, 0.0, nozzle.z);
+    if (kind == AircraftKind::Fighter) {
+        return AddSound(world, sound, source);
+    }
+
+    source.pitch = LifterPitch;
+    if (auto added = AddSound(world, sound, source); !added) {
+        return added;
+    }
+
+    const SkyCarrierFan& fan = SkyCarrierLifterFans[0];
+    source.kind = SkyCarrierSoundKind::Rotor;
+    source.offset = rocks::Vec3d(fan.x, 0.0, fan.upperZ);
+    source.volume = LifterFanVolume;
+    source.pitch = LifterFanPitch;
+    return AddSound(world, sound, source);
+}
+
 // 항모(팬·갑판 기체를 붙인다)와 비행 기체, 이들을 움직이는 SkyCarrierMotion을 둔다. 돌려주는 값은
-// 그 SkyCarrierMotion이다.
-rocks::Result<rocks::ObjectHandle>
-SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) noexcept {
+// 그 SkyCarrierMotion이다. 배와 나는 기체의 소리는 sound(SkyCarrierSound)에 더한다.
+rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
+                                                        const rocks::AssetManager& manager,
+                                                        rocks::ObjectHandle sound) noexcept {
     using Made = rocks::Result<rocks::ObjectHandle>;
     auto ship = SpawnPart(world, FindAsset(manager, ShipPath), Placed(ShipOrigin));
     if (!ship) {
@@ -472,6 +585,10 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
                                       SkyCarrierMainNozzles, ShipHazeScale, ship.Value());
         !shimmering) {
         return Made::Failure(shimmering.Error());
+    }
+
+    if (auto sounding = AddShipSounds(world, sound, ship.Value()); !sounding) {
+        return Made::Failure(sounding.Error());
     }
 
     const Fleet fleet{FindAsset(manager, FighterFlamePath),
@@ -548,6 +665,13 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
             motion.Value(), [&root, &path](SkyCarrierMotion& value) noexcept {
                 return value.AddAircraft(root.Value(), path);
             });
+        if (added) {
+            const float volume = flying.kind == AircraftKind::Fighter ? FighterVolume
+                                 : flying.kind == AircraftKind::Recon ? ReconVolume
+                                                                      : StrikeVolume;
+            added = AddAircraftSound(world, sound, flying.kind, root.Value(), volume);
+        }
+
         if (!added) {
             return Made::Failure(added.Error());
         }
@@ -568,6 +692,11 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
             world.With<SkyCarrierMotion>(motion.Value(), [&root](SkyCarrierMotion& value) noexcept {
                 return value.AddFlyby(root.Value());
             });
+        if (added) {
+            added =
+                AddAircraftSound(world, sound, AircraftKind::Fighter, root.Value(), FlybyVolume);
+        }
+
         if (!added) {
             return Made::Failure(added.Error());
         }
@@ -575,9 +704,9 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
 
     // 출격 장면의 기체다: 강습기와 앞서 나는 전투기들(SkyCarrierSortieAt의 번호 순서).
     for (rocks::uint32 index = 0; index < SkyCarrierSortieAircraft; ++index) {
+        const AircraftKind kind = index == 0 ? AircraftKind::Lifter : AircraftKind::Fighter;
         auto root =
-            SpawnAircraft(world, fleet, index == 0 ? AircraftKind::Lifter : AircraftKind::Fighter,
-                          Placed(ShipOrigin), rocks::ObjectHandle{}, true);
+            SpawnAircraft(world, fleet, kind, Placed(ShipOrigin), rocks::ObjectHandle{}, true);
         if (!root) {
             return Made::Failure(root.Error());
         }
@@ -586,6 +715,11 @@ SpawnShipAndAircraft(rocks::World& world, const rocks::AssetManager& manager) no
             world.With<SkyCarrierMotion>(motion.Value(), [&root](SkyCarrierMotion& value) noexcept {
                 return value.AddSortie(root.Value());
             });
+        if (added && !root.Value().IsNull()) {
+            added = AddAircraftSound(world, sound, kind, root.Value(),
+                                     index == 0 ? LifterVolume : FlybyVolume, index == 0);
+        }
+
         if (!added) {
             return Made::Failure(added.Error());
         }
@@ -822,7 +956,12 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return clouds;
     }
 
-    auto ship = SpawnShipAndAircraft(world, *manager);
+    auto sound = world.SpawnActorDeferred<SkyCarrierSound>();
+    if (!sound) {
+        return Fail(sound.Error());
+    }
+
+    auto ship = SpawnShipAndAircraft(world, *manager, sound.Value());
     if (!ship) {
         return Fail(ship.Error());
     }
@@ -851,6 +990,18 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
     // 장면의 높이로 보이지 않는다.
     if (auto ordered = world.AddTickPrerequisite({ship.Value()}, {camera.Value()}); !ordered) {
         return ordered;
+    }
+
+    if (auto set = world.With<SkyCarrierSound>(sound.Value(),
+                                               [&camera](SkyCarrierSound& value) noexcept {
+                                                   value.SetTour(ShipOrigin, camera.Value());
+                                               });
+        !set) {
+        return Fail(set.Error());
+    }
+
+    if (auto finished = world.FinishSpawning(sound.Value()); !finished) {
+        return finished;
     }
 
     rocks::Log::Info(LogSkyCarrier,

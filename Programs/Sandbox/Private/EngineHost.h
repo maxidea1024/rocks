@@ -100,6 +100,11 @@ struct EngineHostOptions {
     // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
     // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).
     const char* capturePath = nullptr;
+    // 엔진의 최종 소리를 captureAudioSeconds초 녹음할 float WAV 경로다(`--capture-audio <wav>
+    // --capture-audio-seconds N` — AudioEngineSubsystem::StartOutputCapture). 오디오 장치가
+    // 준비되면 시작하고 파일을 쓴 뒤 엔진을 끝낸다. 시작하지 못했거나 그 전에 끝나면 실행 실패다.
+    const char* captureAudioPath = nullptr;
+    rocks::uint64 captureAudioSeconds = 0;
     // 0이면 frames − 1번째 프레임이다(`--capture-frame N`).
     rocks::uint64 captureFrame = 0;
     // 0이 아니면 쇼케이스 머티리얼 셰이더 공급이 가라앉은 프레임 S의 이 수만큼 뒤(S + K)에

@@ -44,6 +44,11 @@ public:
         return active_;
     }
 
+    // 투어를 시작하고 지난 시각(초)이다(한 바퀴를 넘으면 계속 커진다).
+    double TourSeconds() const noexcept {
+        return tourSeconds_;
+    }
+
     // root CameraComponent를 붙인다. 오류: Component 추가·root 지정의 오류.
     rocks::Result<void> OnAwake() noexcept override;
 

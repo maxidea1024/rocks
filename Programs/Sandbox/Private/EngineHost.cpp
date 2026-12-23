@@ -314,6 +314,9 @@ public:
         StartupShaderStep* shaderStep = nullptr;
         // 0이 아니면 이 번째 프레임 끝에서 화면 capture를 요청한다(`--capture` — RS0b4e).
         uint64 captureAtFrame = 0;
+        // 소리 녹음 경로와 길이다(`--capture-audio`). null이면 녹음하지 않는다.
+        const char* captureAudioPath = nullptr;
+        uint64 captureAudioSeconds = 0;
         // HUD 표시줄 준비 캡처의 K와 상한 프레임이다(`--capture-after-hud-ready` — Docs/Design/
         // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 0이면 쓰지 않는다. 쓰면
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
@@ -410,6 +413,11 @@ public:
     }
 
 #endif
+    // 소리 녹음을 파일까지 마쳤는가다.
+    bool AudioCaptured() const noexcept {
+        return audioCapture_ == AudioCaptureState::Written;
+    }
+
     // Shaders 단계를 hook 밖에서 닫았다(렌더 경로가 열리지 않음 — 첫 프레임을 기다리지 않는다).
     void ForgetShaderStep() noexcept {
         options_.shaderStep = nullptr;
@@ -422,6 +430,7 @@ public:
 
     void PumpEvents(Engine& engine) noexcept override {
         ++pumped_;
+        UpdateAudioCapture(engine);
         if (options_.requestTerminationAtFrame != 0 &&
             pumped_ == options_.requestTerminationAtFrame) {
             launch::RequestTermination();
@@ -761,6 +770,44 @@ private:
         return Span<const input::InputEvent>(toGame_.Data(), toGame_.Size());
     }
 
+    enum class AudioCaptureState : uint8 {
+        Waiting,
+        Recording,
+        Written,
+        Failed
+    };
+
+    // 녹음을 시작하고, 파일을 다 쓴 프레임에 Engine 종료를 요청한다.
+    void UpdateAudioCapture(Engine& engine) noexcept {
+        if (options_.captureAudioPath == nullptr) {
+            return;
+        }
+
+        auto* audio = engine.GetSubsystem<AudioEngineSubsystem>();
+        if (audioCapture_ == AudioCaptureState::Waiting) {
+            auto started =
+                audio != nullptr
+                    ? audio->StartOutputCapture(static_cast<float>(options_.captureAudioSeconds),
+                                                StringView(options_.captureAudioPath))
+                    : Result<void>::Failure(ErrorCode::NotFound);
+            if (started) {
+                audioCapture_ = AudioCaptureState::Recording;
+            } else if (started.Error() != ErrorCode::NotReady ||
+                       pumped_ >= AudioCaptureDeadlineFrames) {
+                Log::Error(LogSandboxHost, "The sound capture could not be started: {Error}",
+                           ErrorCodeName(started.Error()));
+                audioCapture_ = AudioCaptureState::Failed;
+                engine.RequestExit();
+            }
+        } else if (audioCapture_ == AudioCaptureState::Recording &&
+                   !audio->IsOutputCaptureActive()) {
+            // 쓰지 못한 까닭은 엔진이 로그로 남긴다.
+            audioCapture_ = audio->LastOutputCaptureResult() ? AudioCaptureState::Written
+                                                             : AudioCaptureState::Failed;
+            engine.RequestExit();
+        }
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 공급을 판정한다(MDS-4). 처음 가라앉은 프레임 S에서 capture 프레임을 S + K, 종료 프레임을
     // S + K + 1로 정하고, 종료 프레임에 Engine 종료를 요청한다(capture pixel은 S + K 프레임의
@@ -793,8 +840,12 @@ private:
         }
     }
 
+    // 오디오 장치가 이 프레임까지 준비되지 않으면 녹음 실패다.
+    static constexpr uint64 AudioCaptureDeadlineFrames = 120;
+
     input::InputQueue& queue_;
     Options options_;
+    AudioCaptureState audioCapture_ = AudioCaptureState::Waiting;
     // 스플래시 넘기기에서 끝난 프레임 수와 주 창을 보였는지다(보인 다음 프레임에 스플래시를
     // 숨긴다).
     uint64 handOffFrames_ = 0;
@@ -1256,6 +1307,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     const bool shaderStepDeclared = startup != nullptr && options.window && options.render;
     StartupShaderStep shaderStep(shaderStepDeclared ? startup : nullptr, shaders::Host());
     hookOptions.shaderStep = shaderStepDeclared ? &shaderStep : nullptr;
+    hookOptions.captureAudioPath = options.captureAudioPath;
+    hookOptions.captureAudioSeconds = options.captureAudioSeconds;
     const bool capturing = options.capturePath != nullptr;
     if (capturing) {
         hookOptions.captureAtFrame =
@@ -1605,6 +1658,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    if (options.captureAudioPath != nullptr && !bridge.AudioCaptured()) {
+        Log::Error(LogSandboxHost, "The run ended before the sound capture was written: {Path}",
+                   StringView(options.captureAudioPath));
         exitCode = 1;
     }
 

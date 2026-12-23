@@ -56,6 +56,8 @@
 //                                  정해진다)
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
+//                                  --capture-audio <wav> --capture-audio-seconds N은 엔진의 최종
+//                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간)
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
@@ -162,6 +164,7 @@ int Usage() noexcept {
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K]] "
+            "[--capture-audio <wav> --capture-audio-seconds N] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials|sky-carrier [--showcase-tour "
@@ -459,6 +462,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-audio") && hasValue) {
+            options.captureAudioPath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-audio-seconds") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureAudioSeconds)) {
+            ++index;
         } else if (Is(argument, "--export-sparks-dictionary") && hasValue) {
             options.exportSparksDictionaryPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&
@@ -537,6 +545,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
          options.showcase != sandbox::SandboxShowcase::Materials ||
          options.capturePath == nullptr || options.captureFrame != 0 || !options.window ||
          !framesGiven)) {
+        return Usage();
+    }
+
+    // 소리 녹음은 창 모드(실제 시간으로 도는 실행)에서만 쓰고 경로와 길이를 함께 준다. 길이의
+    // 상한은 엔진이 판정한다.
+    if ((options.captureAudioPath != nullptr) != (options.captureAudioSeconds != 0) ||
+        (options.captureAudioPath != nullptr &&
+         (!engine || !options.window || options.fixedFrameDelta))) {
         return Usage();
     }
 
