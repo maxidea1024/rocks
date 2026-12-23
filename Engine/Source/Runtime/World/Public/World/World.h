@@ -354,6 +354,9 @@ struct ActorAdoptOptions {
     // 선택 — 게임이 만든 prefab 인스턴스다. World와 함께 저장할 Actor가 있으면 hook을 돌리기 전에
     // 저장 상태 접점에 알린다. actors의 순서와 수는 편입하는 Actor와 같다.
     const SpawnedPrefabInstance* spawnedPrefab = nullptr;
+    // entityIds가 이번 spawn에 새로 낸 난수에서 왔다. 실행마다 다른 ID이므로 난수 key로 쓰지 않고
+    // 게임 중 Spawn 순번을 매긴다(World::RandomSeedOf).
+    bool freshIds = false;
 };
 
 // World::AdoptActors 결과다.
@@ -1319,8 +1322,13 @@ public:
 
     // object의 난수 stream seed다. World seed와 객체의 안정 key를 섞은 값이라, 같은 World seed로
     // 같은 순서로 실행하면 같은 객체가 같은 값을 받는다. 안정 key는 다음과 같다.
-    // - 레벨에 놓인 Actor와 entityGuid를 주고 Spawn한 Actor: Entity ID
-    // - 게임 중 Spawn한 Actor: 이 World에서 게임 중 Spawn한 순번(레벨 스트리밍은 세지 않는다)
+    // - 레벨에 놓인 Actor와 게임이 ID를 정해 Spawn한 Actor: Entity ID. 레벨을 내렸다 올리면
+    // 처음부터
+    //   다시 뽑는다.
+    // - 게임 중 Spawn한 Actor(prefab 포함): 이 World에서 게임 중 Spawn한 순번. 레벨에 놓인 Actor는
+    //   세지 않는다. 스트리밍으로 올라온 Actor가 Spawn한 것은 세므로, 올라오는 시점이 다르면 그
+    //   뒤의 순번이 달라질 수 있다.
+    // - 저장에서 되살린 Actor: 되살린 순번(위의 순번과 따로 센다)
     // - Actor 아래 객체(Component 등): 그 Actor의 key와 Actor부터의 이름들
     // - Actor에 속하지 않은 객체: 이 함수를 처음 부른 순번 — 결과를 보관해 쓴다(부를 때마다
     //   다르다)
@@ -2634,8 +2642,10 @@ private:
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
-        // 게임 중 Spawn 순번이다(엔진이 Entity ID를 새로 낸 Actor만, 아니면 0 — RandomSeedOf).
+        // 게임 중 Spawn 순번이다(실행마다 다른 Entity ID를 받은 Actor만, 아니면 0 — RandomSeedOf).
+        // respawned면 저장에서 되살린 순번이다.
         uint64 runtimeSpawn = 0;
+        bool respawned = false;
         // World 안 Entity ID다(entityIndex_의 key — 레벨 인스턴스면 결합 값, WorldEditing 2.3절).
         Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
@@ -3642,6 +3652,7 @@ private:
     // 난수 seed와 안정 key 순번이다(RandomSeedOf).
     uint64 seed_ = 0;
     uint64 runtimeSpawns_ = 0;
+    uint64 respawns_ = 0;
     uint64 looseRandomSeeds_ = 0;
     uint64 destroyedTotal_ = 0;
     uint64 phaseNanoseconds_[TickPhaseCount] = {};

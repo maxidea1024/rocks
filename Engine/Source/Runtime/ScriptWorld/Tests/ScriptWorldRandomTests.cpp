@@ -31,8 +31,8 @@ constexpr StringView SchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
 ] })";
 
-// Start는 값을 뽑고 두 프레임을 기다린 뒤 다시 뽑는다. 그 사이 Tick이 같은 instance의 stream에서
-// 뽑는다.
+// Start가 떼어 낸 실행은 두 프레임을 기다린 뒤 다시 뽑는다. 그 사이 Tick이 같은 instance의
+// stream에서 뽑는다.
 constexpr StringView Program = R"(class Dice : Actor {
     var Awoken = 0;
     var Started = 0;
@@ -46,6 +46,10 @@ constexpr StringView Program = R"(class Dice : Actor {
 
     on Start() {
         Started = Random.Int(1, 1000000000);
+        Launch(Later());
+    }
+
+    async fn Later() {
         Before = Random.Int(1, 1000000000);
         await NextTick();
         await NextTick();
@@ -57,12 +61,39 @@ constexpr StringView Program = R"(class Dice : Actor {
             Between = Random.Int(1, 1000000000);
         }
     }
+
+    fn Draw(): int {
+        return Random.Int(1, 1000000000);
+    }
+}
+
+class Asker : Actor {
+    var Target: Dice?;
+    var First = 0;
+    var Second = 0;
+
+    on Tick() {
+        if (First != 0) {
+            return;
+        }
+
+        if (let other = Target) {
+            First = other.Draw();
+        } else {
+            First = Random.Int(1, 1000000000);
+        }
+
+        Second = Random.Int(1, 1000000000);
+    }
 }
 )";
 
 constexpr TypeId DiceType{0, 0xA01};
 constexpr Guid FieldIds[] = {{0, 0xA11}, {0, 0xA12}, {0, 0xA13}, {0, 0xA14}, {0, 0xA15}};
 constexpr uint32 FieldCount = 5;
+constexpr TypeId AskerType{0, 0xA02};
+constexpr Guid TargetId{0, 0xA21};
+constexpr Guid DrawnIds[] = {{0, 0xA22}, {0, 0xA23}};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Dice", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false },
@@ -70,7 +101,11 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Dice.Started", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Dice.Before", "id": "00000000000000000000000000000a13", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Dice.After", "id": "00000000000000000000000000000a14", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Dice.Between", "id": "00000000000000000000000000000a15", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Dice.Between", "id": "00000000000000000000000000000a15", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Asker", "id": "00000000000000000000000000000a02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Asker.Target", "id": "00000000000000000000000000000a21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Asker.First", "id": "00000000000000000000000000000a22", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Asker.Second", "id": "00000000000000000000000000000a23", "aliases": [], "retired": false }
 ] })json";
 
 constexpr StringView Package = R"({ name: "Game", sparks: 1, profile: "full" })";
@@ -156,6 +191,17 @@ struct Fixture {
         return spawned.Value();
     }
 
+    // object의 참조 필드를 target으로 바꾼다.
+    bool Point(ObjectHandle object, Guid id, ObjectHandle target) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::WeakObjectReference;
+        value.reference = target;
+        const PathStep step{id};
+        return PathWrite(world->Objects(), world->Access(), object,
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value)
+            .IsOk();
+    }
+
     usize Faults() noexcept {
         return session.Runtime()->Session().Faults().Size();
     }
@@ -209,6 +255,34 @@ TEST(ScriptWorldRandom_InstanceContinuesOneStream) {
             CHECK(values[at] != values[other]);
         }
     }
+}
+
+// 다른 객체의 함수를 불러도 실행을 시작한 instance의 stream에서 뽑는다(SD103). 불린 객체가 이미
+// 몇 번 뽑았든 부른 쪽의 값은 같다.
+TEST(ScriptWorldRandom_CallingAnotherObjectKeepsTheCallersStream) {
+    Logs logs;
+    constexpr uint32 RunCount = 2;
+    int64 values[RunCount][2] = {};
+    for (uint32 run = 0; run < RunCount; ++run) {
+        Fixture fixture;
+        REQUIRE(fixture.Start(11));
+        const ObjectHandle asker = fixture.Spawn(AskerType);
+        const ObjectHandle dice = fixture.Spawn(DiceType);
+        REQUIRE(!asker.IsNull() && !dice.IsNull());
+        // 첫 실행은 스스로 뽑고, 둘째 실행은 Dice의 함수로 뽑는다.
+        REQUIRE(run == 0 || fixture.Point(asker, TargetId, dice));
+        REQUIRE(fixture.Tick());
+        REQUIRE(fixture.Tick());
+        CHECK(fixture.Faults() == 0);
+        for (uint32 at = 0; at < 2; ++at) {
+            values[run][at] = fixture.Int(asker, DrawnIds[at]);
+            CHECK(values[run][at] > 0);
+        }
+    }
+
+    CHECK(values[0][0] != values[0][1]);
+    CHECK(values[0][0] == values[1][0]);
+    CHECK(values[0][1] == values[1][1]);
 }
 
 // 같은 World seed로 같은 실행을 되풀이하면 같은 값이고, 다른 seed면 다르다.

@@ -103,6 +103,8 @@ struct ActorBatch {
     bool inspectMembership = false;
     // 레벨이 준 Actor들이다(레벨 본문이나 배치 prefab — ActorRecord::fromLevel).
     bool fromLevel = false;
+    // Entity ID가 이번 spawn에 새로 낸 난수에서 왔다(ActorAdoptOptions::freshIds).
+    bool freshIds = false;
     Span<const Guid> entityIds;
     Span<const ActorAdoptGroup> groups;
     // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).

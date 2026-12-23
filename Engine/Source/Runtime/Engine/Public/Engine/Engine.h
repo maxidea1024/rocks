@@ -239,8 +239,9 @@ inline constexpr char EngineStageStopped[] = "Engine.Stopped";
 struct EngineConfig {
     // 엔진 Registry(World보다 오래 사는 객체, 예: GameInstance)의 실행 문맥이다.
     ContextId context = {0x524f434b53454e47ull, 1};
-    // seed를 주지 않고 만든 World가 쓸 고정 난수 seed다(되풀이 실행 — 시험·replay). 비우면
-    // World마다 OS 난수다.
+    // seed를 주지 않고 만든 World가 쓸 고정 난수 seed다(되풀이 실행 — 시험·replay). 맵을 옮겨 새로
+    // 만드는 World도 모두 같은 값으로 시작한다. World마다 다르게 하려면 WorldCreateDesc::seed를
+    // 준다. 비우면 World마다 OS 난수다.
     Optional<uint64> worldSeed;
     // 엔진 이름 pool 한도다(Docs/Design/EngineRuntime 31.2절 — 엔진 Registry·모든 World가 함께 쓰고
     // entry는 엔진 종료까지 회수하지 않는다. 한도에 닿으면 새 이름 intern이 CapacityExceeded다).

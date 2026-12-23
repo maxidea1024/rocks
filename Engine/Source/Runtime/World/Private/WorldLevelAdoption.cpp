@@ -19,6 +19,7 @@
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSaveSource.h>
 
 // 레벨 편입이다(Docs/Design/EngineRuntime 29절): 로드한 Level 그래프를 장부에 넣고 수명 단계로
 // 진행한다. 순서: 검증(바꾸지 않음) → 용량 → 장부·타입 규칙(실패하면 되돌림) → 정리 → 부착
@@ -597,6 +598,14 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.entityId = actor.entityId;
         record.spawnedList = batch.spawned;
         record.fromLevel = batch.fromLevel;
+        if (batch.freshIds) {
+            record.runtimeSpawn = ++runtimeSpawns_;
+        } else if (batch.spawned && !batch.fromLevel && saveSource_ != nullptr &&
+                   saveSource_->IsRespawning()) {
+            record.runtimeSpawn = ++respawns_;
+            record.respawned = true;
+        }
+
         // 디코드로 만든 Actor다 — 외부 통로 Awake의 fresh는 거짓이다(EI3b1a).
         record.decoded = true;
         // 숨김·충돌·initialLifeSpan 사본(저장 값)이다.

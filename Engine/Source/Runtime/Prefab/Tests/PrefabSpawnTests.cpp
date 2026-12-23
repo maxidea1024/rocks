@@ -10,6 +10,7 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSaveSource.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -46,6 +47,42 @@ constexpr int32 KeptValue = 6;
 constexpr uint32 ReclaimFrames = 8;
 // Transform 비교 허용 오차(cm)다.
 constexpr double TransformTolerance = 1.0e-6;
+// 모든 시험 World의 난수 seed다.
+constexpr uint64 WorldSeed = 7;
+
+// 저장된 Actor를 되살리는 중이라고 답하는 저장 상태 접점이다.
+class RespawningSource final : public WorldSaveSource {
+public:
+    Result<void> OnMainLevelPreparing(World&, AssetId) noexcept override {
+        return Result<void>::Success();
+    }
+
+    bool HasSavedValues() const noexcept override {
+        return false;
+    }
+
+    bool IsRespawning() const noexcept override {
+        return true;
+    }
+
+    Result<void> ApplySavedValues(ConstructionContext&,
+                                  Span<const StagedSavedActor>) noexcept override {
+        return Result<void>::Success();
+    }
+
+    SavedActorArrival OnActorArriving(World&, ObjectHandle, const Guid&) noexcept override {
+        return {};
+    }
+
+    void OnLevelReady(World&, ObjectHandle) noexcept override {
+    }
+
+    void OnPrefabSpawned(World&, const SpawnedPrefabInstance&) noexcept override {
+    }
+
+    void OnActorDestroyed(World&, ObjectHandle, const Guid&) noexcept override {
+    }
+};
 
 // 노드 handle마다 정한 NodeGuid를 돌려주는 콜백 표다(AddComponent한 Component 노드).
 struct GuidTable {
@@ -111,6 +148,7 @@ struct SpawnScene {
         desc.kind = kind;
         desc.context = {SpawnContextKind, context};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.seed = WorldSeed;
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         return made ? Move(made.Value()) : UniquePtr<World>();
     }
@@ -605,6 +643,53 @@ TEST(SpawnPrefab_InternalSoftEntityIdResolves) {
     auto ref = world.MakeEntityRef(scene.allocator, newPointee, world.PersistentLevel());
     REQUIRE(ref);
     CHECK(world.Resolve(ref.Value(), world.PersistentLevel()) == newPointee);
+}
+
+// 인스턴스 Guid를 주지 않은 spawn은 Entity ID가 실행마다 달라도 같은 World seed면 같은 난수 seed를
+// 받는다. 저장에서 되살린 인스턴스도 그렇다. 게임이 Guid를 정한 인스턴스는 Entity ID를 따른다.
+TEST(SpawnPrefab_RandomSeedRepeatsWithTheWorldSeed) {
+    constexpr uint32 RunCount = 2;
+    constexpr uint32 SeedCount = 4;
+    constexpr Guid Chosen{0x53454544, 1};
+    uint64 seeds[RunCount][SeedCount] = {};
+    Guid fresh[RunCount];
+    for (uint32 run = 0; run < RunCount; ++run) {
+        SpawnScene scene(40 + run);
+        REQUIRE(scene.Ready());
+        const ObjectHandle roots[] = {scene.Author<SaveActor>()};
+        auto archetype = scene.Make(roots, SpawnAsset);
+        REQUIRE(archetype);
+        World& world = *scene.target;
+        auto spawn = [&](const Guid& instance) noexcept {
+            SpawnPrefabParams params = scene.Params();
+            params.instanceGuid = instance;
+            auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, params);
+            return spawned && spawned.Value().actors.Size() == 1 ? spawned.Value().actors[0]
+                                                                 : ObjectHandle{};
+        };
+        const ObjectHandle first = spawn(Guid{});
+        const ObjectHandle second = spawn(Guid{});
+        const ObjectHandle chosen = spawn(Chosen);
+        RespawningSource source;
+        REQUIRE(world.SetSaveSource(&source));
+        // 저장된 Guid는 그 저장을 만든 실행이 새로 낸 값이다.
+        const ObjectHandle respawned = spawn(Guid{0x52455350, run + 1});
+        REQUIRE(world.SetSaveSource(nullptr));
+        REQUIRE(!first.IsNull() && !second.IsNull() && !chosen.IsNull() && !respawned.IsNull());
+        fresh[run] = scene.EntityOf(world, first);
+        const ObjectHandle actors[SeedCount] = {first, second, chosen, respawned};
+        for (uint32 at = 0; at < SeedCount; ++at) {
+            seeds[run][at] = world.RandomSeedOf(actors[at]);
+            for (uint32 other = 0; other < at; ++other) {
+                CHECK(seeds[run][at] != seeds[run][other]);
+            }
+        }
+    }
+
+    CHECK(fresh[0] != fresh[1]);
+    for (uint32 at = 0; at < SeedCount; ++at) {
+        CHECK(seeds[0][at] == seeds[1][at]);
+    }
 }
 
 // 원형 구성이 PrefabWorld 구성과 다르면 InvalidArgument다(판정이 구성에 묶인다).

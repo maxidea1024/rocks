@@ -10,6 +10,8 @@
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
 #include <Platform/SecureRandom.h>
 #include <World/Actor.generated.h>
@@ -828,12 +830,14 @@ Result<uint64> World::GetSpawnOrder(ObjectHandle actor) const noexcept {
 
 namespace {
 
-// 안정 key의 종류다(값은 seed 계약 — 바꾸면 저장된 replay의 난수가 달라진다).
+// 안정 key의 종류다. 값이나 섞는 방식을 바꾸면 남겨 둔 World seed로 같은 실행을 되풀이하지 못한다
+// (WorldRandomSeed_ValuesStayTheSame가 값을 고정한다).
 enum class RandomKeyKind : uint64 {
     World = 1,
     Entity = 2,
     RuntimeSpawn = 3,
-    Loose = 4
+    Loose = 4,
+    Respawn = 5
 };
 
 uint64 MixRandomKey(uint64 seed, RandomKeyKind kind) noexcept {
@@ -850,7 +854,8 @@ uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
     // 객체에서 Outer를 올라가며 이름을 섞는다. 섞는 순서는 안쪽부터다.
     ObjectAccessScope scope(Access());
     uint64 names = 0;
-    String name(allocator_);
+    // 이름이 늘 들어가는 크기라 할당하지 않는다. 메모리 상태가 seed를 바꾸지 않는다.
+    StringBuilder<MaxNameComponentBytes + 1> name(allocator_);
     ObjectHandle current = object;
     const ActorRecord* actor = FindActorRecord(current);
     while (actor == nullptr) {
@@ -867,7 +872,9 @@ uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
 
     uint64 key = 0;
     if (actor->runtimeSpawn != 0) {
-        key = HashCombine(MixRandomKey(seed_, RandomKeyKind::RuntimeSpawn), actor->runtimeSpawn);
+        key = HashCombine(MixRandomKey(seed_, actor->respawned ? RandomKeyKind::Respawn
+                                                               : RandomKeyKind::RuntimeSpawn),
+                          actor->runtimeSpawn);
     } else {
         key = HashCombine(
             HashCombine(MixRandomKey(seed_, RandomKeyKind::Entity), actor->entityId.high),

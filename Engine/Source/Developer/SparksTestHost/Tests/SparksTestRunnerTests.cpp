@@ -571,6 +571,13 @@ class Box : ScriptableComponent {
         }
 
         CHECK(rolls[0] != rolls[1] && rolls[1] != rolls[2] && rolls[0] != rolls[2]);
+        // World가 바뀌면 session의 stream은 새 seed로 처음부터 시작한다(이 session은 host가 없어
+        // seed가 늘 같다).
+        REQUIRE(session.ReleaseWorldState());
+        auto restarted = session.CallFunction(linked, function("Roll"), {}, {}, {});
+        REQUIRE(restarted);
+        REQUIRE(session.Execution().ReturnedSlots().Size() == 1);
+        CHECK(session.Execution().ReturnedSlots()[0] == rolls[0]);
 
         // 인자 모양·함수 번호가 틀리면 거부한다.
         const uint64 one[] = {2};

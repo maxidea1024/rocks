@@ -1156,6 +1156,7 @@ struct PrefabSpawnAccess {
             options.level = param.level;
             options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
             options.fromLevel = param.fromLevel;
+            options.freshIds = !placed && param.instanceGuid == Guid{};
             options.entityIds = entityIds.View().Slice(first, instanceRoots);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
             if (!rootFrames.IsEmpty()) {

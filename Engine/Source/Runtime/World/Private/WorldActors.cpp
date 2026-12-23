@@ -258,7 +258,13 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
     record.entityId = entityGuid;
-    record.runtimeSpawn = params.entityGuid == Guid{} ? ++runtimeSpawns_ : 0;
+    if (params.entityGuid == Guid{}) {
+        record.runtimeSpawn = ++runtimeSpawns_;
+    } else if (params.spawnedDuringPlay) {
+        record.runtimeSpawn = ++respawns_;
+        record.respawned = true;
+    }
+
     // 용량을 위에서 확보했으므로 실패하지 않는다.
     (void)entityIndex_.Insert(entityGuid, handle);
     created.Value().Reset();

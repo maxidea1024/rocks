@@ -423,35 +423,48 @@ Result<ObjectHandle> ObjectRegistry::GetOutermost(const ObjectAccessContext& acc
     return Result<ObjectHandle>::Success(HandleOf(*ColdOf(*found.Value()).outermost));
 }
 
-Result<void> ObjectRegistry::GetName(const ObjectAccessContext& access, ObjectHandle handle,
-                                     String& out) const noexcept {
+Result<usize> ObjectRegistry::CopyName(const ObjectAccessContext& access, ObjectHandle handle,
+                                       Span<char> out) const noexcept {
     auto valid = CheckAccess(access);
     if (!valid) {
-        return valid;
+        return Result<usize>::Failure(valid.Error());
     }
 
-    // 잠금 안에서 스택에 복사하고 잠금 밖에서 붙인다. out의 할당 콜백이 그 객체를 회수해도 해제된
-    // 이름을 읽지 않는다.
+    platform::LockGuard lock(gate_);
+    if (auto open = OpenState(closed_, processing_); !open) {
+        return Result<usize>::Failure(open.Error());
+    }
+
+    auto found = FindPublishedLocked(handle);
+    if (!found) {
+        return Result<usize>::Failure(found.Error());
+    }
+
+    const NameRecord* record = ColdOf(*found.Value()).name;
+    if (record == nullptr) {
+        return Result<usize>::Success(0);
+    }
+
+    platform::MemoryCopy(out.Data(), record->Data(), record->nameBytes);
+    return Result<usize>::Success(record->nameBytes);
+}
+
+// 잠금 안에서 스택에 복사하고 잠금 밖에서 붙인다. out의 할당 콜백이 그 객체를 회수해도 해제된
+// 이름을 읽지 않는다.
+Result<void> ObjectRegistry::GetName(const ObjectAccessContext& access, ObjectHandle handle,
+                                     String& out) const noexcept {
     char buffer[MaxNameComponentBytes];
-    usize bytes = 0;
-    {
-        platform::LockGuard lock(gate_);
-        if (auto open = OpenState(closed_, processing_); !open) {
-            return open;
-        }
+    auto bytes = CopyName(access, handle, Span<char>(buffer, MaxNameComponentBytes));
+    return bytes ? out.TryAppend(StringView(buffer, bytes.Value()))
+                 : Result<void>::Failure(bytes.Error());
+}
 
-        auto found = FindPublishedLocked(handle);
-        if (!found) {
-            return Result<void>::Failure(found.Error());
-        }
-
-        if (const NameRecord* record = ColdOf(*found.Value()).name) {
-            bytes = record->nameBytes;
-            platform::MemoryCopy(buffer, record->Data(), bytes);
-        }
-    }
-
-    return out.TryAppend(StringView(buffer, bytes));
+Result<void> ObjectRegistry::GetName(const ObjectAccessContext& access, ObjectHandle handle,
+                                     StringBuilderBase& out) const noexcept {
+    char buffer[MaxNameComponentBytes];
+    auto bytes = CopyName(access, handle, Span<char>(buffer, MaxNameComponentBytes));
+    return bytes ? out.TryAppend(StringView(buffer, bytes.Value()))
+                 : Result<void>::Failure(bytes.Error());
 }
 
 Result<void> ObjectRegistry::GetObjectPath(const ObjectAccessContext& access, ObjectHandle handle,

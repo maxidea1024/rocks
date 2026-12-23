@@ -25,6 +25,7 @@ class ObjectBatchPublish;
 class EditObservers;
 class PreparedReferenceArray;
 class PreparedStructElements;
+class StringBuilderBase;
 struct BatchTargetCheck;
 struct BatchEdgeChange;
 
@@ -226,6 +227,15 @@ public:
     //   String name(allocator);
     //   if (auto got = registry.GetName(access, socket, name); !got) { return got; }
     Result<void> GetName(const ObjectAccessContext&, ObjectHandle, String& out) const noexcept;
+
+    // 위와 같고 builder 뒤에 붙인다. 이름은 MaxNameComponentBytes를 넘지 않으므로, 그만큼 빈 자리가
+    // 있는 StringBuilder면 할당하지 않는다(할당 실패로 결과가 달라지면 안 되는 곳에 쓴다).
+    //
+    // 사용 예:
+    //   StringBuilder<MaxNameComponentBytes + 1> name(allocator);
+    //   if (auto got = registry.GetName(access, socket, name); !got) { return got; }
+    Result<void> GetName(const ObjectAccessContext&, ObjectHandle,
+                         StringBuilderBase& out) const noexcept;
 
     // handle의 객체 경로(outermost 아래 이름을 '.'로 이은 것, 대표 자식의 빈 이름은 건너뛴다 — 예:
     // 대표 에셋 아래 Body 아래 Socket = "Body.Socket")를 out 뒤에 붙인다. outermost와 대표 자식은
@@ -1589,6 +1599,8 @@ private:
     ObjectHandle HandleOf(const Slot&) const noexcept;
     // 공개된 객체(Alive·DestroyRequested, cutoff 아님)의 슬롯이다. 아니면 StaleHandle·Destroyed다.
     Result<Slot*> FindPublishedLocked(ObjectHandle) const noexcept;
+    // handle의 이름을 잠금 안에서 out(MaxNameComponentBytes 이상)에 복사하고 byte 수를 돌려준다.
+    Result<usize> CopyName(const ObjectAccessContext&, ObjectHandle, Span<char> out) const noexcept;
     // FindPublishedLocked에 transaction(0이 아니면)의 공개 전 객체(생성자 실행 뒤, cutoff 아님)를
     // 더한다.
     Result<Slot*> FindVisibleLocked(ObjectHandle, uint64 transaction) const noexcept;
