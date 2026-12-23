@@ -31,10 +31,10 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
     }
 }
 
-TimestampReadState RecordingDevice::TickSource::ReadTimestamps(uint32 first, uint32 count,
+TimestampReadState RecordingDevice::TickSource::ReadTimestamps(TimestampRange range,
                                                                uint64* ticks) noexcept {
-    for (uint32 index = 0; index < count; ++index) {
-        ticks[index] = (*pool)[first + index];
+    for (uint32 index = 0; index < range.count; ++index) {
+        ticks[index] = (*pool)[range.first + index];
     }
 
     return TimestampReadState::Ready;
@@ -2127,13 +2127,13 @@ Result<uint64> RecordingDevice::WriteTimestamp() noexcept {
     }
 
     if (timestampPool_.IsEmpty()) {
-        auto reset = timestamps_.Reset(TimestampFrameSlots, MaxTimestampsPerFrame);
+        auto reset = timestamps_.Reset(TimestampSubmissions, TimestampPoolQueries,
+                                       MaxTimestampsPerSubmission);
         if (!reset) {
             return Result<uint64>::Failure(reset.Error());
         }
 
-        auto sized = timestampPool_.TryResize(static_cast<usize>(TimestampFrameSlots) *
-                                              MaxTimestampsPerFrame);
+        auto sized = timestampPool_.TryResize(TimestampPoolQueries);
         if (!sized) {
             return Result<uint64>::Failure(sized.Error());
         }
