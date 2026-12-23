@@ -274,6 +274,8 @@ void GameViewportUi::DetachRenderer() noexcept {
     app_.SetVectorImageResolver(nullptr);
     surfaces_.Reset();
     renderer_ = nullptr;
+    // 숨긴 화면은 더 기록하지 않을 수 있다. 다시 기록하면 그 프레임 값을 낸다.
+    statistics_.Withdraw();
 }
 
 void GameViewportUi::InvalidateSurfaces() noexcept {
@@ -289,6 +291,11 @@ void GameViewportUi::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
 }
 
 void GameViewportUi::BeginFrame() noexcept {
+    if (!recordedFrame_) {
+        statistics_.PublishIdle();
+    }
+
+    recordedFrame_ = false;
     app_.BeginFrame();
 }
 
@@ -320,7 +327,13 @@ Result<void> GameViewportUi::UpdateBatch(ui::UiDrawBuffer& buffer) noexcept {
         return Result<void>::Failure(cache.Error());
     }
 
-    return batch_.Update(*cache.Value());
+    if (auto updated = batch_.Update(*cache.Value()); !updated) {
+        return updated;
+    }
+
+    statistics_.PublishFrame(app_, surfaces_.Get(), batch_);
+    recordedFrame_ = true;
+    return Result<void>::Success();
 }
 
 void GameViewportUi::DropSurfacePasses(ui::UiDrawBuffer& buffer, usize keep) noexcept {

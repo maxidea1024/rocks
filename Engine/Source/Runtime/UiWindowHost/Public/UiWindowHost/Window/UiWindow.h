@@ -12,6 +12,7 @@
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/InputAdapter.h>
+#include <UiFramework/Statistics/UiStatisticsPublisher.h>
 #include <UiFramework/Text/TextKeyViewer.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiWindowHost/Services/DesktopScreenColor.h>
@@ -70,6 +71,11 @@ public:
     // 창 제목이다(UiWindowSet::Add — 무효면 OS 제목을 건드리지 않는다).
     const Text& Title() const noexcept {
         return title_;
+    }
+
+    // 마지막 프레임의 UI 통계다(Docs/Design/UiToolkit 53.10.4절 — 최소화한 창은 한 일이 0이다).
+    const UiFrameStatistics& Statistics() const noexcept {
+        return statistics_.Statistics();
     }
 
     // 집합의 첫 창(주 창)이다. 주 창이 닫히면 UiWindowSet::Run이 끝난다.
@@ -160,6 +166,7 @@ private:
     FrameStats stats_;
     // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).
     uint32 statsIndex_ = 0;
+    UiStatisticsPublisher statistics_;
 };
 
 } // namespace rocks::ui

@@ -120,6 +120,11 @@ public:
     // 마지막 DrawWindows가 렌더 lane 프레임 slot을 기다린 시간(ms)이다(Docs/Design/UiToolkit 50.2절
     // — 예산 측정이 제출 CPU에서 뺀다). 기다리는 slot이 없는 렌더러는 0이다(기본).
     virtual double LastDrawWaitMilliseconds() const noexcept;
+    // 받아 놓고 그리지 못한 UI 대상(창·오프스크린과 그 앞 표면 pass)의 누계다. 늘기만 하고 어느
+    // 스레드에서나 읽는다. 표면 기록기가 이 수가 늘면 보관 표면을 다시 캡처한다(버려진 pass의
+    // 타깃은 비었거나 옛 내용인데 요소는 그렸다고 안다 — Docs/Design/UiToolkit 53.10.8절 6항).
+    // 제출한 프레임을 버릴 수 없는 렌더러는 0이다(기본).
+    virtual uint64 DroppedTargetCount() const noexcept;
 
     // buffer의 대상을 그린다. 내용은 돌아오기 전에 복사된다. 대상이 없으면 아무것도 하지 않는다.
     // 실패: 모르는 창 표면·오프스크린 대상 NotFound, 오프스크린 대상이 렌더 타깃이 아니거나 크기가

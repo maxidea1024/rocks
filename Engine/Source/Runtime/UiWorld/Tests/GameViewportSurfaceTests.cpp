@@ -55,6 +55,11 @@ public:
     explicit SurfaceProbe(Allocator& allocator) noexcept : ui::Element(allocator) {
     }
 
+    void SetColor(LinearColor color) noexcept {
+        color_ = color;
+        InvalidatePaint();
+    }
+
     void SetFail(bool fail) noexcept {
         fail_ = fail;
         InvalidatePaint();
@@ -65,10 +70,11 @@ public:
             return Result<void>::Failure(ErrorCode::IoError);
         }
 
-        return list.TryAddBox(ui::PaintBox{GetGeometry(), {1, 1, 1, 1}, layer});
+        return list.TryAddBox(ui::PaintBox{GetGeometry(), color_, layer});
     }
 
 private:
+    LinearColor color_{1, 1, 1, 1};
     bool fail_ = false;
 };
 
@@ -133,12 +139,22 @@ TEST(UiWorld_GameViewportRecordsRetainedSurfaces) {
 
     REQUIRE(bench.Frame());
     CHECK(bench.buffer.Passes().Size() == 0);
+    // 그림이 같은 무효화는 다시 캡처하지 않고, 달라지면 캡처한다(53.10.3절 7항).
     bench.inner->InvalidatePaint();
+    REQUIRE(bench.Frame());
+    CHECK(bench.buffer.Passes().Size() == 0);
+    bench.inner->SetColor({1, 0, 0, 1});
     REQUIRE(bench.Frame());
     CHECK(bench.buffer.Passes().Size() == 1);
     bench.viewport.InvalidateSurfaces();
     REQUIRE(bench.Frame());
     CHECK(bench.buffer.Passes().Size() == 1);
+    // 렌더 lane이 대상을 버렸으면 한 번 다시 캡처한다.
+    bench.renderer.NoteDroppedTarget();
+    REQUIRE(bench.Frame());
+    CHECK(bench.buffer.Passes().Size() == 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.buffer.Passes().Size() == 0);
 
     bench.viewport.DetachRenderer();
     CHECK(bench.layer->ManagedSurface().IsNull());

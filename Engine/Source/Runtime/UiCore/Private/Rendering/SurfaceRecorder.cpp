@@ -107,7 +107,7 @@ bool SurfacePixelSize(const Element& element, const WidgetSurface& surface, uint
 SurfaceRecorder::SurfaceRecorder(Allocator& allocator, UiRenderer& renderer,
                                  UiTargetBlendSpace blendSpace) noexcept
     : allocator_(allocator), renderer_(renderer), blendSpace_(blendSpace), entries_(allocator),
-      order_(allocator) {
+      order_(allocator), droppedTargetsSeen_(renderer.DroppedTargetCount()) {
 }
 
 SurfaceRecorder::~SurfaceRecorder() noexcept {
@@ -150,6 +150,10 @@ usize SurfaceRecorder::RenderTargetCount() const noexcept {
     return count;
 }
 
+usize SurfaceRecorder::LastCaptureCount() const noexcept {
+    return captures_;
+}
+
 void SurfaceRecorder::InvalidateCaptures() noexcept {
     for (const auto& entry : entries_) {
         entry->forceCapture = true;
@@ -157,6 +161,12 @@ void SurfaceRecorder::InvalidateCaptures() noexcept {
 }
 
 void SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
+    // 어느 표면의 pass가 버려졌는지 모르므로 모두 다시 캡처한다.
+    if (const uint64 dropped = renderer_.DroppedTargetCount(); dropped != droppedTargetsSeen_) {
+        droppedTargetsSeen_ = dropped;
+        InvalidateCaptures();
+    }
+
     const uint64 now = renderer_.TextureContentRevision();
     if (now == textureContentSeen_ && !materialsChanged) {
         return;
@@ -533,6 +543,7 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
         }
 
         entry.forceCapture = false;
+        ++captures_;
     } else {
         // 장면은 선형 값을 내고 장치가 부호화한다. 보관 표면이 아닌 나머지는 대상을 따른다.
         auto target = PrepareTarget(
@@ -580,6 +591,7 @@ Result<bool> SurfaceRecorder::Record(const SharedPtr<Element>& root, uint64 fram
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
+    captures_ = 0;
     // 표면 기록과 장면 진행은 루트가 놓인 UI의 프레임 시각을 쓴다(20.3절).
     time_ = root->FindFrameTime();
     if (root_.Lock().Get() != root.Get() || revision_ != root->PaintPlanRevision()) {

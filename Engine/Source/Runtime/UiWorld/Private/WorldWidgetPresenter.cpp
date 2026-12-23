@@ -1,3 +1,4 @@
+#include <Core/ScopeExit.h>
 #include <UiWorld/WorldWidgetPresenter.h>
 
 namespace rocks::ui {
@@ -26,6 +27,12 @@ UiTextureId WorldWidgetPresenter::Resource() const noexcept {
 
 Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint64 frame,
                                            UiDrawBuffer& buffer) noexcept {
+    bool published = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!published) {
+            statistics_.PublishIdle();
+        }
+    };
     // 그리기 프레임마다 한 번 프레임을 연다(Docs/Design/UiToolkit 20.3절). World 시각 접근자가
     // 생기면 BeginFrame(FrameTime)으로 바꾼다.
     component.WindowApplication().BeginFrame();
@@ -65,6 +72,8 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     if (root_.Lock().Get() == root.Get() && size_ == size &&
         revision_ == cache.Value()->Revision() && !prepared.Value() &&
         buffer.PendingPassCount() == pendingBefore) {
+        statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
+        published = true;
         return Result<bool>::Success(false);
     }
 
@@ -98,7 +107,13 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     root_ = root;
     size_ = size;
     revision_ = cache.Value()->Revision();
+    statistics_.PublishFrame(component.WindowApplication(), &children_, batch_);
+    published = true;
     return Result<bool>::Success(true);
+}
+
+void WorldWidgetPresenter::SkipFrame() noexcept {
+    statistics_.PublishIdle();
 }
 
 Result<WorldWidgetClipPlane>

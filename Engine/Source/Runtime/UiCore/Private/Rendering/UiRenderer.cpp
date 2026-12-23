@@ -13,6 +13,10 @@ double UiRenderer::LastDrawWaitMilliseconds() const noexcept {
     return 0.0;
 }
 
+uint64 UiRenderer::DroppedTargetCount() const noexcept {
+    return 0;
+}
+
 Result<bool> UiRenderer::IsInitialUploadComplete(UiTextureId) const noexcept {
     return Result<bool>::Failure(ErrorCode::Unsupported);
 }

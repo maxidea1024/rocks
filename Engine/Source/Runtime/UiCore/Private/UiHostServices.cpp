@@ -329,6 +329,14 @@ uint64 UiHostServices::InputPathRevision() const noexcept {
     return inputPathRevision_;
 }
 
+void UiHostServices::NoteInvalidation(InvalidationReason reason) const noexcept {
+    ++invalidations_.values[static_cast<usize>(reason)];
+}
+
+const InvalidationCounts& UiHostServices::Invalidations() const noexcept {
+    return invalidations_;
+}
+
 uint64 UiHostServices::StyleRevision() const noexcept {
     return styleChanges_ + assetRevision_ + (registry_ ? registry_->Revision() : 0);
 }

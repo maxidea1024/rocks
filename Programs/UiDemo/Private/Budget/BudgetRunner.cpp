@@ -329,9 +329,11 @@ Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result,
     return Result<void>::Success();
 }
 
-// 장면 갱신과 창 프레임을 count번 돈다. measuring이면 장면 갱신 시간을 modelTimes에 쌓는다(미리
-// 잡은 칸 — 측정 중 할당 없음, 50.2절 "모델 갱신").
-Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count, bool measuring) noexcept {
+// 장면 갱신과 창 프레임을 count번 돈다. measured가 있으면 측정 프레임이다: 장면 갱신 시간을
+// modelTimes에 쌓고(미리 잡은 칸 — 측정 중 할당 없음, 50.2절 "모델 갱신") UI 통계를 measured에
+// 더한다.
+Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count,
+                              BudgetUiStatistics* measured) noexcept {
     for (uint64 frame = first; frame < first + count; ++frame) {
         const uint64 updateStart = platform::MonotonicNanoseconds();
         if (auto updated = run.scene.Update(frame); !updated) {
@@ -340,7 +342,7 @@ Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count, bool m
             return updated;
         }
 
-        if (measuring) {
+        if (measured) {
             const double milliseconds =
                 static_cast<double>(platform::MonotonicNanoseconds() - updateStart) *
                 BudgetMillisecondsPerNanosecond;
@@ -353,6 +355,10 @@ Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count, bool m
             Log::Error(LogUiDemo, "The budget window frame failed at frame {Frame} ({Error})",
                        frame, ErrorCodeName(stepped.Error()));
             return Result<void>::Failure(stepped.Error());
+        }
+
+        if (measured) {
+            measured->Add(run.window.Statistics());
         }
 
         if (auto consumed = ConsumeBudgetNotices(run); !consumed) {
@@ -437,7 +443,7 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         return started;
     }
 
-    if (auto warmed = StepBudgetFrames(run, 0, BudgetWarmupFrames, false); !warmed) {
+    if (auto warmed = StepBudgetFrames(run, 0, BudgetWarmupFrames, nullptr); !warmed) {
         return warmed;
     }
 
@@ -510,7 +516,7 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     const uint64 allocationsBefore = run.counted.Allocations();
     {
         CpuScope measure(BudgetMeasureName);
-        if (auto measured = StepBudgetFrames(run, BudgetWarmupFrames, run.desc.frames, true);
+        if (auto measured = StepBudgetFrames(run, BudgetWarmupFrames, run.desc.frames, &result.ui);
             !measured) {
             return measured;
         }

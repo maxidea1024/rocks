@@ -789,6 +789,10 @@ double LaneUiRenderer::LastDrawWaitMilliseconds() const noexcept {
     return lastDrawWaitMilliseconds_;
 }
 
+uint64 LaneUiRenderer::DroppedTargetCount() const noexcept {
+    return laneRenderer_.DroppedTargets();
+}
+
 Result<void> LaneUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     lastDrawWaitMilliseconds_ = 0;
     if (buffer.Targets().IsEmpty()) {

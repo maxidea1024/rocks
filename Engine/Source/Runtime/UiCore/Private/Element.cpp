@@ -95,10 +95,11 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
         }
     }
 
-    if (child->subtreeWithoutIntersecting_ || child->subtreeDeferred_) {
+    if (child->subtreeWithoutIntersecting_ || child->subtreeDeferred_ || child->subtreeListRows_) {
         for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeWithoutIntersecting_ += child->subtreeWithoutIntersecting_;
             ancestor->subtreeDeferred_ += child->subtreeDeferred_;
+            ancestor->subtreeListRows_ += child->subtreeListRows_;
         }
     }
 
@@ -160,10 +161,12 @@ bool Element::RemoveChild(Element& child) noexcept {
                 }
             }
 
-            if (child.subtreeWithoutIntersecting_ || child.subtreeDeferred_) {
+            if (child.subtreeWithoutIntersecting_ || child.subtreeDeferred_ ||
+                child.subtreeListRows_) {
                 for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
                     ancestor->subtreeWithoutIntersecting_ -= child.subtreeWithoutIntersecting_;
                     ancestor->subtreeDeferred_ -= child.subtreeDeferred_;
+                    ancestor->subtreeListRows_ -= child.subtreeListRows_;
                 }
             }
 
@@ -211,11 +214,13 @@ Result<void> Element::WrapAttachedChild(Element& child,
             ancestor->subtreeBindings_ += wrapper->subtreeBindings_;
             ancestor->subtreeWithoutIntersecting_ += wrapper->subtreeWithoutIntersecting_;
             ancestor->subtreeDeferred_ += wrapper->subtreeDeferred_;
+            ancestor->subtreeListRows_ += wrapper->subtreeListRows_;
         }
 
         wrapper->subtreeBindings_ += child.subtreeBindings_;
         wrapper->subtreeWithoutIntersecting_ += child.subtreeWithoutIntersecting_;
         wrapper->subtreeDeferred_ += child.subtreeDeferred_;
+        wrapper->subtreeListRows_ += child.subtreeListRows_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
         AdvanceFlowDirectionRevision();
@@ -614,6 +619,20 @@ void Element::AdjustDeferredCount(bool added) noexcept {
     }
 }
 
+usize Element::SubtreeListRows() const noexcept {
+    return subtreeListRows_;
+}
+
+void Element::NoteListRow(bool attached) noexcept {
+    for (auto* current = this; current; current = current->parent_) {
+        if (attached) {
+            ++current->subtreeListRows_;
+        } else {
+            --current->subtreeListRows_;
+        }
+    }
+}
+
 Result<void> Element::QueueDeferredDescendants(PaintList& list) const noexcept {
     for (const auto& child : DeferredPaintChildren()) {
         const Visibility visibility = child->visibility_;
@@ -962,7 +981,7 @@ void Element::SetGeometry(const Geometry& geometry) noexcept {
                             : geometry;
     if (geometry_ != resolved) {
         geometry_ = resolved;
-        InvalidatePaintPlan();
+        (void)MarkPaintPlanDirty();
     }
 
     // OnDemand 넘침 판정(48.2.1절): 원하는 크기와 할당 크기 모두 로컬 배치 단위다.
@@ -972,7 +991,7 @@ void Element::SetGeometry(const Geometry& geometry) noexcept {
     if (overflow != clipOverflow_) {
         clipOverflow_ = overflow;
         if (clipping_ == ElementClipping::OnDemand) {
-            InvalidatePaintPlan();
+            (void)MarkPaintPlanDirty();
             NoteInputPathChanged();
         }
     }
@@ -1048,7 +1067,7 @@ Result<void> Element::Prepass(float scale) noexcept {
     arrangeDirty_ = true;
     if (scale != measuredScale_) {
         layoutDirty_ = true;
-        InvalidatePaintPlan();
+        (void)MarkPaintPlanDirty();
     }
 
     if (visibility_ == Visibility::Collapsed) {
@@ -1089,14 +1108,24 @@ Result<void> Element::Prepass(float scale) noexcept {
     return Result<void>::Success();
 }
 
-void Element::InvalidateLayout() noexcept {
+Element& Element::MarkLayoutDirty() noexcept {
     layoutDirty_ = true;
     for (Element* current = parent_; current; current = current->parent_) {
         current->measureChildren_ = true;
     }
 
-    InvalidateArrangement();
-    InvalidatePaintPlan();
+    (void)MarkArrangementDirty();
+    return MarkPaintPlanDirty();
+}
+
+void Element::InvalidateLayout() noexcept {
+    MarkLayoutDirty().CountInvalidation(InvalidationReason::Layout);
+}
+
+void Element::CountInvalidation(InvalidationReason reason) const noexcept {
+    if (const UiHostServices* host = GetUiHostServices()) {
+        host->NoteInvalidation(reason);
+    }
 }
 
 void Element::InvalidateStyles() noexcept {
@@ -1121,31 +1150,55 @@ Result<void> Element::ArrangeIfNeeded(const Geometry& geometry) noexcept {
     return result;
 }
 
-void Element::InvalidatePaint() noexcept {
+Element& Element::MarkPaintDirty() noexcept {
     ++paintRevision_;
+    Element* root = this;
     for (auto* p = this; p; p = p->parent_) {
         ++p->subtreePaintRevision_;
+        root = p;
     }
+
+    return *root;
+}
+
+void Element::InvalidatePaint() noexcept {
+    MarkPaintDirty().CountInvalidation(InvalidationReason::Paint);
+}
+
+Element& Element::MarkPaintPlanDirty() noexcept {
+    Element* root = this;
+    for (auto* p = this; p; p = p->parent_) {
+        ++p->planRevision_;
+        root = p;
+    }
+
+    return *root;
 }
 
 void Element::InvalidatePaintPlan() noexcept {
-    for (auto* p = this; p; p = p->parent_) {
-        ++p->planRevision_;
-    }
+    MarkPaintPlanDirty().CountInvalidation(InvalidationReason::PaintPlan);
 }
 
-void Element::InvalidateArrangement() noexcept {
+Element& Element::MarkArrangementDirty() noexcept {
     for (auto* p = this; p; p = p->parent_) {
         p->arrangeDirty_ = true;
     }
 
-    InvalidatePaint();
+    return MarkPaintDirty();
+}
+
+void Element::InvalidateArrangement() noexcept {
+    MarkArrangementDirty().CountInvalidation(InvalidationReason::Arrangement);
 }
 
 void Element::InvalidateVolatility() noexcept {
+    Element* root = this;
     for (auto* p = this; p; p = p->parent_) {
         ++p->volatilityRevision_;
+        root = p;
     }
+
+    root->CountInvalidation(InvalidationReason::Volatility);
 }
 
 // volatile 여부 변경은 그 Element만 Paint로 무효화한다(UE SWidget::Invalidate — Volatility는
@@ -1155,7 +1208,7 @@ void Element::SetVolatile(bool enabled) noexcept {
     if (volatile_ != enabled) {
         volatile_ = enabled;
         InvalidateVolatility();
-        InvalidatePaint();
+        (void)MarkPaintDirty();
     }
 }
 
@@ -1208,7 +1261,7 @@ void Element::SetForceVolatile(bool enabled) noexcept {
     if (forceVolatile_ != enabled) {
         forceVolatile_ = enabled;
         InvalidateVolatility();
-        InvalidatePaint();
+        (void)MarkPaintDirty();
     }
 }
 
@@ -1243,7 +1296,7 @@ void Element::ApplyVisibility(Visibility visibility) noexcept {
     visibility_ = visibility;
     if (collapsedChanged && parent_) {
         // 크기가 0인 자식도 접으면 슬롯 간격과 줄바꿈에서 빠진다.
-        parent_->InvalidateLayout();
+        (void)parent_->MarkLayoutDirty();
     }
 
     InvalidateLayout();
@@ -1287,7 +1340,7 @@ void Element::SetClipping(ElementClipping clipping) noexcept {
     }
 
     if (onDemand) {
-        InvalidateArrangement();
+        (void)MarkArrangementDirty();
     }
 
     InvalidatePaintPlan();

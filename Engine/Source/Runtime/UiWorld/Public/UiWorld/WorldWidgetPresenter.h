@@ -2,6 +2,7 @@
 
 #include <UiCore/DrawBatch.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
+#include <UiFramework/Statistics/UiStatisticsPublisher.h>
 #include <UiRender/WorldWidgetPlane.h>
 #include <UiWorld/WorldWidgetComponent.h>
 
@@ -31,6 +32,12 @@ public:
     Result<bool> Prepare(WorldWidgetComponent& component, uint64 frame,
                          UiDrawBuffer& buffer) noexcept;
 
+    // 이번 프레임에 Prepare하지 않는 위젯(화면 밖·숨김)이다. UI 통계의 한 일을 0으로 낸다.
+    void SkipFrame() noexcept;
+    const UiFrameStatistics& Statistics() const noexcept {
+        return statistics_.Statistics();
+    }
+
     // 보관 렌더 타깃이다(Premultiplied). Prepare 전에는 빈 id다.
     UiTextureId Resource() const noexcept;
 
@@ -47,6 +54,7 @@ private:
     WeakPtr<Element> root_;
     uint64 revision_ = 0;
     Vec2 size_{};
+    UiStatisticsPublisher statistics_;
 };
 
 } // namespace rocks::ui

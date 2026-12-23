@@ -256,6 +256,14 @@ public:
     // — 크기·형식이 계속 어긋나면 프레임마다 로그가 쌓이지 않게). 병렬 기록 함수가 세므로
     // 원자 값이고 어느 스레드에서나 읽는다. 0이 아니면 흐림 대상과 pass 대상의 크기·형식이 달랐다.
     uint64 BackdropCopyFailures() const noexcept;
+    // 게임 lane이 넘겼지만 그리지 못한 UI 대상의 누계다(어느 스레드에서나 읽는다). Render는 스스로
+    // 센다. AddPasses로 자기 그래프에 UI를 넣는 처리기는 넣지 못했거나 그래프 실행이 실패하면
+    // NoteDroppedTargets로 알린다 — 게임 lane의 표면 기록기가 버려진 보관 표면을 다시 그린다.
+    //
+    // 사용 예(처리기 프레임 함수):
+    //   if (!graph.Execute()) { uiRenderer.NoteDroppedTargets(packet.ui.Targets().Size()); }
+    uint64 DroppedTargets() const noexcept;
+    void NoteDroppedTargets(usize count) noexcept;
 
 private:
     struct Pipelines;
@@ -397,6 +405,7 @@ private:
     Stats stats_;
     // BackdropCopyFailures 누계다(기록 함수가 주소로 받아 센다).
     platform::Atomic<uint64> backdropCopyFailures_{0};
+    platform::Atomic<uint64> droppedTargets_{0};
     UiMaterialTable materials_;
     // 머티리얼 판정 문맥이다(materialContextSet_ 거짓이면 표에 문맥을 주지 않았다 — 첫 AddPasses가
     // 정한다). 품질은 문맥이 없어도 여기 둔다.

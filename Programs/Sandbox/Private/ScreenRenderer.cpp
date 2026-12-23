@@ -629,6 +629,7 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
                           : Result<void>::Failure(ErrorCode::InvalidArgument);
         if (!result) {
             ++stats_.uiFailures;
+            ui_.NoteDroppedTargets(1);
             if (!uiWarned_) {
                 uiWarned_ = true;
                 Log::Warning(LogSandboxScreen,
@@ -679,6 +680,8 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
                                     const ScreenPacket& packet) noexcept {
     scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
     RetireSceneHandles(context);
+    // 이 프레임의 UI도 그리지 못했다. 게임 lane이 보관 표면을 다시 그린다.
+    ui_.NoteDroppedTargets(packet.ui.Targets().Size());
 }
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
@@ -734,6 +737,10 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
+    if (!finished) {
+        renderer.ui_.NoteDroppedTargets(packet.ui.Targets().Size());
+    }
+
     if (finished && packet.inspecting) {
         ++renderer.stats_.inspectorFrames;
     }

@@ -10,6 +10,7 @@
 #include <UiFramework/Application/InputAdapter.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Statistics/UiStatisticsPublisher.h>
 #include <UiWorld/GameViewportHost.h>
 #include <UiWorld/InputRoute.h>
 #include <UiWorld/ViewportInputState.h>
@@ -107,6 +108,10 @@ public:
     // 모든 플레이어 layer 위의 전체 화면 canvas다(만들기 전 null).
     const SharedPtr<ui::AnchorCanvas>& FullScreenLayer() const noexcept;
     ui::Application& App() noexcept;
+    // 마지막 프레임의 UI 통계다(Docs/Design/UiToolkit 53.10.4절).
+    const ui::UiFrameStatistics& Statistics() const noexcept {
+        return statistics_.Statistics();
+    }
 
     // 이 화면의 보관 표면·내용 그림자·post buffer 타깃을 만들 렌더러를 붙인다(Docs/Design/UiToolkit
     // 53.10.8절). 붙이지 않으면(headless) 그 Element들은 텍스처를 받지 못해 그려지지 않는다.
@@ -284,6 +289,9 @@ private:
     ui::UiRenderer* renderer_ = nullptr;
     UniquePtr<ui::SurfaceRecorder> surfaces_;
     uint64 surfaceFrame_ = 0;
+    ui::UiStatisticsPublisher statistics_;
+    // 앞 BeginFrame 뒤 기록했는지다(기록하지 않은 프레임은 한 일 0으로 낸다).
+    bool recordedFrame_ = false;
     SharedPtr<ui::Overlay> root_;
     SharedPtr<ui::Overlay> players_;
     SharedPtr<ui::AnchorCanvas> fullScreen_;

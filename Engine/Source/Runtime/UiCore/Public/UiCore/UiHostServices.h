@@ -8,6 +8,7 @@
 #include <Localization/TextContext.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
+#include <UiCore/InvalidationReason.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/WindowAttentionService.h>
@@ -210,6 +211,11 @@ public:
     void NoteInputPathChanged() const noexcept;
     uint64 InputPathRevision() const noexcept;
 
+    // 이 호스트 아래 요소의 무효화를 이유별로 센다(Docs/Design/UiToolkit 53.10.4절 — UI 통계).
+    // Element가 부른다. 카운터만 올리므로 const다.
+    void NoteInvalidation(InvalidationReason reason) const noexcept;
+    const InvalidationCounts& Invalidations() const noexcept;
+
     // 이 호스트 아래 문구를 풀 해석 문맥이다(Docs/Design/Localization 9.2a절 — Application이 공급자
     // 에서 프레임마다 받아 넣는다). 문맥이 바뀌면 Element::Prepass가 ApplyTextContext를 부른다.
     // 무효 문맥으로 비운다(공급자 없음).
@@ -262,6 +268,7 @@ private:
     uint64 layoutPass_ = 0;
     uint64 styleChanges_ = 1;
     mutable uint64 inputPathRevision_ = 0;
+    mutable InvalidationCounts invalidations_{};
     // 푼 metric 값과 그때의 StyleRevision이다(0이면 아직 풀지 않음 — StyleRevision은 1부터).
     mutable uint64 metricRevision_ = 0;
     mutable float floatMetrics_[FloatMetricKeyCount] = {};

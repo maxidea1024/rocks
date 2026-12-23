@@ -1306,6 +1306,8 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
         const uint64 beforeUpload = ui_.TextureContentRevision();
         if (auto uploaded = fonts_->Upload(); !uploaded) {
             fonts = Move(uploaded);
+            // 올리지 못한 글리프가 빠진 채 캡처한 표면을 다음 프레임에 다시 그린다.
+            gameViewport_->InvalidateSurfaces();
         }
 
         gameViewport_->AdvanceTextureContentSeen(beforeUpload);
