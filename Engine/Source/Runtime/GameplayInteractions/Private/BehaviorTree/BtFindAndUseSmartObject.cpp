@@ -1,4 +1,5 @@
 #include "../GameplayInteractionsLog.h"
+#include "../SmartObjectSearchSupport.h"
 #include "BtRuntimeFindAndUseSmartObject.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
@@ -23,15 +24,8 @@
 #include <GameplayInteractions/Eqs/EnvQueryItemTypeSmartObject.h>
 #include <GameplayInteractions/StateTreeInteractionBehavior.generated.h>
 #include <Object/ClassRef.h>
-#include <Object/InstancedStruct.h>
-#include <Object/Interface.h>
 #include <Object/ObjectRegistry.h>
-#include <SmartObjects/SmartObjectActorUser.generated.h>
-#include <SmartObjects/SmartObjectActorUser.h>
 #include <SmartObjects/SmartObjectTemplate.h>
-#include <Tags/ITagOwner.generated.h>
-#include <Tags/ITagOwner.h>
-#include <Tags/TagValues.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/World.h>
@@ -56,44 +50,6 @@ ObjectHandle PawnOf(BehaviorTreeComponent& owner) noexcept {
     const auto pawn = owner.GetWorld().With<AiController>(
         owner.AiOwner(), [](AiController& controller) noexcept { return controller.PawnHandle(); });
     return pawn ? pawn.Value() : ObjectHandle{};
-}
-
-Result<void> CopyTagQuery(const tags::TagQuery& source, tags::TagQuery& out) noexcept {
-    if (auto copied = out.expressions.TryAppend(source.expressions.View()); !copied) {
-        return copied;
-    }
-
-    return out.tags.TryAppend(source.tags.View());
-}
-
-// actor가 가진 태그를 out에 넣는다. 태그를 가질 수 없는 Actor면 빈다.
-Result<void> CopyOwnedTags(World& world, ObjectHandle actor, tags::TagSet& out) noexcept {
-    auto borrow = world.Resolve<Object>(actor);
-    if (!borrow) {
-        return Result<void>::Failure(borrow.Error());
-    }
-
-    const auto owner = ObjectCast<tags::ITagOwner>(borrow.Value());
-    if (!owner || owner.Value() == nullptr) {
-        return Result<void>::Success();
-    }
-
-    const tags::TagIdSet* const owned = owner.Value()->OwnedTags();
-    return owned != nullptr ? tags::TryFromTagIdSet(*owned, out) : Result<void>::Success();
-}
-
-Result<InstancedStruct<>> MakeActorUser(World& world, ObjectHandle actor) noexcept {
-    using Made = Result<InstancedStruct<>>;
-    InstancedStruct<> user;
-    ObjectRegistry& registry = world.Objects();
-    if (auto made =
-            user.Emplace<SmartObjectActorUser>(registry.Types(), registry.ObjectAllocator());
-        !made) {
-        return Made::Failure(made.Error());
-    }
-
-    user.Get<SmartObjectActorUser>()->userActor = WeakObjectRef<Actor>(actor);
-    return Made::Success(Move(user));
 }
 
 // slot에 이 task가 돌릴 행동이 있는지다.
@@ -407,7 +363,7 @@ BtRuntimeFindAndUseSmartObject::FindAround(World& world, SmartObjectSubsystem& o
         return copied;
     }
 
-    const auto user = MakeActorUser(world, pawn);
+    const auto user = MakeSmartObjectActorUser(world, pawn);
     if (!user) {
         return Result<void>::Failure(user.Error());
     }
@@ -421,23 +377,15 @@ SmartObjectClaimHandle
 BtRuntimeFindAndUseSmartObject::ClaimFirst(World& world, SmartObjectSubsystem& objects,
                                            ObjectHandle pawn,
                                            Span<const SmartObjectSlotHandle> slots) const noexcept {
-    for (const SmartObjectSlotHandle slot : slots) {
-        auto user = MakeActorUser(world, pawn);
-        if (!user) {
-            Log::Error(LogGameplayInteractions,
-                       "Behavior tree ({Asset}) task ({Node}) can't claim a slot: {Error}",
-                       OwnerTemplate().AssetName(), NodeName(), ErrorCodeName(user.Error()));
-            break;
-        }
-
-        // 찾은 뒤에 남이 먼저 예약했으면 다음 자리로 간다.
-        const auto claim = objects.ClaimSlot(slot, settings_.claimPriority, Move(user.Value()));
-        if (claim) {
-            return claim.Value();
-        }
+    const auto claim = ClaimFirstSlot(world, objects, pawn, slots, settings_.claimPriority);
+    if (!claim) {
+        Log::Error(LogGameplayInteractions,
+                   "Behavior tree ({Asset}) task ({Node}) can't claim a slot: {Error}",
+                   OwnerTemplate().AssetName(), NodeName(), ErrorCodeName(claim.Error()));
+        return SmartObjectClaimHandle{};
     }
 
-    return SmartObjectClaimHandle{};
+    return claim.Value();
 }
 
 BtNodeResult

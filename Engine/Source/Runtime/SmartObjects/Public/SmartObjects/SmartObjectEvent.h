@@ -16,12 +16,15 @@ ROCKS_STRUCT(ScriptType)
 struct SmartObjectEvent {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY(Transient) SmartObjectHandle object;
+    // Object와 Tag는 Sparks에서 쓸 수 없는 이름이다.
+    ROCKS_PROPERTY(Transient, ScriptReadOnly, ScriptName = "SmartObject")
+    SmartObjectHandle object;
     // 자리의 일이 아니면 빈 값이다.
-    ROCKS_PROPERTY(Transient) SmartObjectSlotHandle slot;
-    ROCKS_PROPERTY(Transient) SmartObjectChangeReason reason = SmartObjectChangeReason::Event;
+    ROCKS_PROPERTY(Transient, ScriptReadOnly) SmartObjectSlotHandle slot;
+    ROCKS_PROPERTY(Transient, ScriptReadOnly)
+    SmartObjectChangeReason reason = SmartObjectChangeReason::Event;
     // Event면 보낸 태그, TagAdded·TagRemoved면 그 태그다.
-    ROCKS_PROPERTY(Transient) tags::Tag tag;
+    ROCKS_PROPERTY(Transient, ScriptReadOnly, ScriptName = "EventTag") tags::Tag tag;
     // 예약의 사용자 값이거나 Event로 보낸 값이다. 없으면 nullptr이다. 받는 동안만 유효하다.
     ROCKS_NATIVE() const InstancedStruct<>* payload = nullptr;
 };

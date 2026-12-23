@@ -18,7 +18,7 @@ struct SmartObjectSlotHandle {
         return object.IsSet();
     }
 
-    ROCKS_PROPERTY(Transient) SmartObjectHandle object;
+    ROCKS_PROPERTY(Transient, ScriptReadOnly, ScriptName = "SmartObject") SmartObjectHandle object;
     // 정의의 자리 번호다.
     ROCKS_PROPERTY(Transient) uint16 slot = 0;
 };

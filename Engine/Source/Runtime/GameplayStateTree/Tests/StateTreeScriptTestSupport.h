@@ -23,6 +23,7 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/Tests/NamedProgramTestSupport.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
@@ -41,14 +42,11 @@
 namespace rocks::gameplay_state_tree_test {
 
 using test::script_runtime::FailWith;
+using ScriptProgram = test::script_runtime::NamedProgram;
 using test::script_world::Logs;
 
 // WorldDesc::context의 앞 칸이다. 뒤 칸은 World마다 늘려 살아 있는 World끼리 겹치지 않는다.
 inline constexpr uint64 ScriptSceneContext = 0x53545343ull;
-inline constexpr usize ScriptSchemaBytes = 20480;
-inline constexpr usize ScriptManifestBytes = 16384;
-// 클래스와 필드의 안정 ID는 이름표의 순서로 준다.
-inline constexpr uint64 FirstScriptId = 0xc01;
 inline uint32 scriptScenesMade = 0;
 
 inline constexpr StringView ScriptNodeSchema =
@@ -63,7 +61,7 @@ inline constexpr StringView ScriptNodeSchema =
   { "name": "ChangeType", "id": @{StateTreeScriptTransition.changeType}, "type": "StateTreeStateChangeType", "access": "read" },
   { "name": "CurrentRunStatus", "id": @{StateTreeScriptTransition.currentRunStatus}, "type": "StateTreeRunStatus", "access": "read" },
   { "name": "Priority", "id": @{StateTreeScriptTransition.priority}, "type": "StateTreeTransitionPriority", "access": "read" } ] },
-{ "name": "StateTreeScriptNodeBase", "id": @{StateTreeScriptNodeBase}, "kind": "object", "functions": [
+{ "name": "StateTreeScriptNodeBase", "id": @{StateTreeScriptNodeBase}, "kind": "object", "worldAccess": true, "functions": [
   { "name": "SendEvent", "id": @{StateTreeScriptNodeBase:SendEvent}, "parameters": [ { "name": "tag", "type": "Tag?" } ] },
   { "name": "SendEventWithOrigin", "id": @{StateTreeScriptNodeBase:SendEventWithOrigin}, "parameters": [ { "name": "tag", "type": "Tag?" }, { "name": "origin", "type": "string" } ] },
   { "name": "RequestTransition", "id": @{StateTreeScriptNodeBase:RequestTransition}, "parameters": [ { "name": "link", "type": "string" }, { "name": "priority", "type": "StateTreeTransitionPriority" } ] },
@@ -90,68 +88,17 @@ inline constexpr StringView ScriptNodeSchema =
   { "name": "ReceiveTick", "id": @{StateTreeScriptEvaluator:ReceiveTick}, "overridable": true, "parameters": [ { "name": "deltaSeconds", "type": "float32" } ] } ] }
 ] })";
 
-// Sparks 프로그램 하나다. names는 클래스와 "클래스.필드"의 이름 모두다.
-struct ScriptProgram {
-    StringView text;
-    Span<const StringView> names;
-    // 만들지 못할 클래스다. 비었으면 없다. 필드 초기화를 그 클래스의 함수 Boom으로 바꾼다. 필드
-    // 초기값은 상수뿐이라 Sparks 소스로는 실패시킬 수 없다.
-    StringView faulty{};
-
-    // name(클래스나 필드)의 안정 ID다. 없으면 빈 ID다.
-    Guid IdOf(StringView name) const noexcept {
-        for (usize index = 0; index < names.Size(); ++index) {
-            if (names[index] == name) {
-                return Guid{0, FirstScriptId + index};
-            }
-        }
-
-        FailWith("unknown script name", name);
-        return {};
-    }
-
-    TypeId ClassId(StringView name) const noexcept {
-        const Guid id = IdOf(name);
-        return TypeId{id.high, id.low};
-    }
-};
-
 // program을 types의 형식으로 컴파일한다. 실패하면 null이다.
 inline const sparks::BytecodeModule* CompileScript(TypeRegistry& types, Allocator& allocator,
                                                    test::script_runtime::Compiled& compiled,
                                                    const ScriptProgram& program) noexcept {
-    StringBuilder<ScriptManifestBytes> manifest(allocator);
-    manifest.Append("{ \"schema\": 1, \"entries\": [");
-    for (usize index = 0; index < program.names.Size(); ++index) {
-        const StringView name = program.names[index];
-        const bool field = name.Find(".", StringComparison::CaseSensitive) != StringView::NotFound;
-        manifest.Append(index == 0 ? "\n" : ",\n");
-        manifest.Append("{ \"kind\": \"").Append(field ? "field" : "type");
-        manifest.Append("\", \"name\": \"Game/Main.").Append(name).Append("\", \"id\": ");
-        test::script_runtime::AppendStableId(manifest, program.IdOf(name));
-        manifest.Append(", \"aliases\": [], \"retired\": false }");
-    }
-
-    manifest.Append("\n] }");
     const test::script_runtime::NamedTypeId named[] = {
         {"StateTreeRunStatus", TypeIdOf<StateTreeRunStatus>()},
         {"StateTreeStateChangeType", TypeIdOf<StateTreeStateChangeType>()},
         {"StateTreeTransitionPriority", TypeIdOf<StateTreeTransitionPriority>()},
         {"StateTreeScriptTransition", TypeIdOf<StateTreeScriptTransition>()}};
-    StringBuilder<ScriptSchemaBytes> schema(allocator);
-    if (manifest.HasFailed() ||
-        !test::script_runtime::ExpandSchema(types, named, ScriptNodeSchema, schema)) {
-        FailWith("schema", schema.View());
-        return nullptr;
-    }
-
-    const sparks::BytecodeModule* const module =
-        compiled.Build(schema.View(), program.text, "Main.spark", manifest.View());
-    if (module == nullptr) {
-        FailWith("compile", compiled.FirstDiagnostic());
-    }
-
-    return module;
+    return test::script_runtime::CompileProgram(types, allocator, compiled, program,
+                                                ScriptNodeSchema, named);
 }
 
 // 프로그램을 붙이고 BeginPlay까지 한 World 하나다. objects는 World와 그 객체의 allocator다.
@@ -263,31 +210,16 @@ struct ScriptScene {
 
     // object의 int32 필드 name("클래스.필드")이 expected인지다.
     bool IntIs(ObjectHandle object, StringView name, int64 expected) noexcept {
-        const PathStep step{program.IdOf(name)};
-        FieldValue value(allocator);
-        auto read = PathRead(world->Objects(), world->Access(), object,
-                             PropertyPath{Span<const PathStep>(&step, 1)}, value);
-        if (!read) {
-            return FailWith("read", ErrorCodeName(read.Error()));
-        }
-
-        if (value.signedInteger != expected) {
-            StringBuilder<64> text(allocator);
-            text.AppendFormat("{}", value.signedInteger);
-            return FailWith("value", text.View());
-        }
-
-        return true;
+        return test::script_runtime::IntFieldIs(world->Objects(), world->Access(), allocator,
+                                                object, program.IdOf(name), expected);
     }
 
     bool SetInt(ObjectHandle object, StringView name, int32 number) noexcept {
-        const PathStep step{program.IdOf(name)};
         FieldValue value(allocator);
         value.kind = ValueKind::Int32;
         value.signedInteger = number;
-        return PathWrite(world->Objects(), world->Access(), object,
-                         PropertyPath{Span<const PathStep>(&step, 1)}, value)
-            .IsOk();
+        return test::script_runtime::SetFieldValue(world->Objects(), world->Access(), object,
+                                                   program.IdOf(name), value);
     }
 
     SystemAllocator allocator;

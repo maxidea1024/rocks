@@ -1,6 +1,6 @@
 # Rocks Smart Object 상세 설계
 
-기준일: 2026-12-23, 개정 7(SMO6 구현). 상태: SMO1–SMO6 구현(SMO3부터는 빌드 확인 전), 다음 SMO7.
+기준일: 2026-12-23, 개정 8(SMO7 구현). 상태: SMO1–SMO7 구현(SMO7은 빌드 확인 전), 다음 SMO8.
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR47(Smart Object)의 상세 설계다. CR47은 묶음 CM26(StateTree·Smart Object 컴포넌트)의 선행이다. 예: 벤치에 "앉기" 자리 셋을 두면, AI가 빈자리를 찾아 예약하고, 자리로 걸어가 앉는 StateTree를 돌리고, 끝나면 자리를 비운다.
 

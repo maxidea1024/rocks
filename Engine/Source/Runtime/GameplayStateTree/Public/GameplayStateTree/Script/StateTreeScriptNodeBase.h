@@ -29,7 +29,7 @@ class AiController;
 //   if (Health < 20.0) { RequestTransition("Retreat", StateTreeTransitionPriority.High); }
 //
 // 스레드: World 게임 스레드 전용이다.
-ROCKS_CLASS(ScriptType, Abstract)
+ROCKS_CLASS(ScriptType, ScriptWorldAccess, Abstract)
 class ROCKS_GAMEPLAYSTATETREE_API StateTreeScriptNodeBase : public Object {
     ROCKS_GENERATED_BODY()
 

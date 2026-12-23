@@ -13,7 +13,7 @@ namespace rocks {
 //
 // 사용 예: 벤치 정의의 자리에 이 행동을 넣고 stateTree에 앉기 tree를 고른다. AI는
 // AiTaskUseSmartObject로 그 자리에 가서 tree를 돌린다.
-ROCKS_CLASS(DisplayName = "State Tree Interaction")
+ROCKS_CLASS(ScriptType, DisplayName = "State Tree Interaction")
 class ROCKS_GAMEPLAYINTERACTIONS_API StateTreeInteractionBehavior
     : public SmartObjectBehaviorDefinition {
     ROCKS_GENERATED_BODY()

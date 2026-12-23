@@ -1,16 +1,14 @@
 #include "InteractionAgentTestSupport.h"
+#include "InteractionQueryTestSupport.h"
 
 #include <GameplayStateTree/Tests/BtRunStateTreeTestSupport.h>
 
-#include <Ai/Eqs/EnvQuery.generated.h>
-#include <Ai/Eqs/EnvQuery.h>
-#include <Ai/Eqs/EnvQueryGenerator.generated.h>
-#include <Ai/Eqs/EnvQueryOption.generated.h>
-#include <Ai/Eqs/EnvQueryOption.h>
 #include <AiTestFixtures/TestEqsGenerator.generated.h>
 #include <AiTestFixtures/TestEqsGenerator.h>
 #include <GameplayInteractions/BehaviorTree/BtTaskFindAndUseSmartObject.generated.h>
 #include <GameplayInteractions/BehaviorTree/BtTaskFindAndUseSmartObject.h>
+#include <GameplayInteractions/Eqs/EnvQueryGeneratorSmartObjects.generated.h>
+#include <GameplayInteractions/Eqs/EnvQueryGeneratorSmartObjects.h>
 #include <SmartObjectsTestFixtures/TestOtherBehavior.generated.h>
 #include <SmartObjectsTestFixtures/TestOtherBehavior.h>
 #include <Tags/TagQueryBuilder.h>
@@ -92,39 +90,10 @@ struct FindScene : AgentScene {
             MoveFrameLimit);
     }
 
-    // 점 하나를 내는 질의를 Use에 건다.
-    bool UsePointQuery() noexcept {
+    // query를 Use에 건다.
+    bool Ask(ObjectHandle query) noexcept {
         ObjectRegistry& registry = tree.scene.registry;
-        auto made = NewPackage(registry, tree.scene.access, asset_test::FixedId(QueryId),
-                               PackageKind::Editor);
-        if (!made) {
-            return false;
-        }
-
-        const ObjectHandle package = made.Value().Handle();
-        if (!tree.scene.packages.TryPushBack(Move(made.Value()))) {
-            return false;
-        }
-
-        const ObjectHandle query =
-            asset_test::Make<EnvQuery>(registry, TypeIdOf<EnvQuery>(), package, "");
-        const ObjectHandle option = tree.scene.Sub<EnvQueryOption>(query);
-        const ObjectHandle generator = tree.scene.Sub<ai_fixture::TestEqsGenerator>(query);
-        auto* const points = tree.Get<ai_fixture::TestEqsGenerator>(generator);
-        return points != nullptr && points->points.TryPushBack(SlotPlace) &&
-               asset_test::WithBorrow<EnvQuery>(
-                   registry, query,
-                   [&](EnvQuery& value) noexcept {
-                       return registry.AddReference(tree.scene.access, query, value.options, option)
-                           .IsOk();
-                   }) &&
-               asset_test::WithBorrow<EnvQueryOption>(
-                   registry, option,
-                   [&](EnvQueryOption& value) noexcept {
-                       return registry
-                           .SetReference(tree.scene.access, option, value.generator, generator)
-                           .IsOk();
-                   }) &&
+        return !query.IsNull() &&
                asset_test::WithBorrow<BtTaskFindAndUseSmartObject>(
                    registry, use, [&](BtTaskFindAndUseSmartObject& value) noexcept {
                        return registry
@@ -132,6 +101,19 @@ struct FindScene : AgentScene {
                                          query)
                            .IsOk();
                    });
+    }
+
+    // 점 하나를 내는 질의를 Use에 건다.
+    bool UsePointQuery() noexcept {
+        const InteractionQuery<ai_fixture::TestEqsGenerator> query(tree, QueryId);
+        return query.generator != nullptr && query.generator->points.TryPushBack(SlotPlace) &&
+               Ask(query.asset);
+    }
+
+    // 둘레의 자리를 내는 질의를 Use에 건다.
+    bool UseSlotQuery() noexcept {
+        const InteractionQuery<EnvQueryGeneratorSmartObjects> query(tree, QueryId);
+        return Ask(query.asset);
     }
 
     BehaviorAsset behavior;
@@ -287,6 +269,47 @@ TEST(BtFindAndUseSmartObject_RefusesOtherQueryItems) {
     REQUIRE(scene.RunTree(scene.agent.ai));
     CHECK(scene.Reaches("Other") && logs.Count(LogLevel::Error, ItemsError) >= 1);
     CHECK(scene.StateOf(scene.Slot()) == Slots::Free && scene.tree.log.Size() == 0);
+}
+
+// 질의가 고른 자리를 쓴다. 활동은 질의가 거르므로 노드의 것은 보지 않는다.
+TEST(BtFindAndUseSmartObject_UsesTheSlotOfTheQuery) {
+    for (const bool succeeds : {true, false}) {
+        FindScene scene;
+        REQUIRE(scene.ready && scene.UseSlotQuery() && Requires(scene, "Activity.Sleep"));
+        REQUIRE(scene.OpenWithAgent() && scene.RunTree(scene.agent.ai) && scene.Uses());
+        CHECK(scene.IsAt("Use") && scene.IsAgentAt(EntrancePlace));
+        CHECK(scene.StateOf(scene.Slot()) == Slots::Occupied);
+        scene.hook.FinishWith(succeeds ? StateTreeFinishTaskType::Succeeded
+                                       : StateTreeFinishTaskType::Failed);
+        CHECK(scene.Reaches(succeeds ? "Next" : "Other"));
+        CHECK(scene.StateOf(scene.Slot()) == Slots::Free);
+    }
+}
+
+// 다른 행동만 있는 자리는 질의가 내도 쓰지 않는다.
+TEST(BtFindAndUseSmartObject_SkipsQueriedSlotsWithoutAnInteraction) {
+    FindScene scene;
+    REQUIRE(scene.ready && scene.UseSlotQuery());
+    scene.definition.AddBehavior<smart_object_fixture::TestOtherBehavior>();
+    REQUIRE(scene.OpenWithAgent() && scene.RunTree(scene.agent.ai));
+    CHECK(scene.Reaches("Other") && scene.StateOf(scene.Slot()) == Slots::Free);
+}
+
+// 질의가 끝난 자리에서 바로 시작한 tree가 behavior tree를 멈춰도 된다.
+TEST(BtFindAndUseSmartObject_StopsWhileStartingAfterTheQuery) {
+    FindScene scene;
+    REQUIRE(scene.ready && scene.UseSlotQuery());
+    scene.Use().moveTo = SmartObjectMoveTarget::None;
+    REQUIRE(scene.OpenWithAgent());
+    scene.hook.Once(TestCall::EnterState,
+                    [&scene](StateTreeExecutionContext&, const StateTreeRuntimeNode&) noexcept {
+                        scene.Stop();
+                    });
+    REQUIRE(scene.RunTree(scene.agent.ai) && scene.Uses());
+    CHECK(scene.world.Frames(MoveStartFrames));
+    CHECK(scene.tree.log.Count("T", TestCall::ExitState) == 1);
+    CHECK(scene.StateOf(scene.Slot()) == Slots::Free);
+    CHECK(!scene.IsAt("Next") && !scene.IsAt("Other"));
 }
 
 // 기다리던 질의는 트리를 멈추면 버린다.

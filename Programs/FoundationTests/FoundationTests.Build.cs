@@ -177,9 +177,10 @@ public abstract class TestsModule : ModuleRules
             "ContentHashing", "EngineAssets", "Gameplay", "Navigation", "Physics"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object
         // test world. The AI and behavior tree task tests move an agent on a navigation mesh with the scenes of the Ai and GameplayStateTree tests.
+        // The Sparks tests (section 7.2) compile programs (test only, SR-D1) and run them in that world with a script session.
         ["GameplayInteractions"] = ["SmartObjects", "SmartObjectsTestFixtures", "WorldConditions", "WorldConditionsTestFixtures", "StateTree", "StateTreeTestFixtures",
             "GameplayStateTree", "GameplayStateTreeTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
-            "EngineAssets", "Gameplay", "Navigation", "Physics"],
+            "EngineAssets", "Gameplay", "Navigation", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
         // set save.directory through the config test support.
         ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],
@@ -438,9 +439,10 @@ public abstract class TestsModule : ModuleRules
         // Tests header, Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md section 14 EI3b1c); the engine event tests publish from a reflected fixture
         // (EventBeacon — section 13 EI3d1a); the script trace tests decode the script channel (section 16 g3); the tag tests build the World tag
         // dictionary (section 22 a-D6) and bind the engine tag value fixture actor (section 22.5 EI5a2a); the CVar tests make a settings
-        // context with the config test support (Docs/Design/ScriptRuntime/21-EI5d.ko.md section 25 d-D3).
+        // context with the config test support (Docs/Design/ScriptRuntime/21-EI5d.ko.md section 25 d-D3); the World.System tests use the
+        // systems of the script world fixture (section 19.16 of 15-EI3f.ko.md).
         ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures", "TraceCapture",
-            "TraceAnalysis", "Tags", "WorldTestFixtures", "ConfigTestFixtures", "Physics", "LevelAssets", "WorldStreaming"],
+            "TraceAnalysis", "Tags", "WorldTestFixtures", "ConfigTestFixtures", "Physics", "LevelAssets", "WorldStreaming", "ScriptWorldTestFixtures"],
         // The script input tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support (Tests
         // headers), build the action name dictionary (Docs/Design/ScriptRuntime/20-EI5c.ko.md section 24.5 c2-D5) and cook InputContext
         // packages with the asset manager test rig (section 24.13 c4b-D7).
@@ -680,7 +682,7 @@ public abstract class TestsModule : ModuleRules
         // (GameplayStateTreeTestFixtures: AI and World nodes, Docs/Design/StateTree chapter 12) and the SaveGame fixture
         // (SaveGameTestFixtures: save classes the tests store and load, Docs/Design/SaveGame section 9 SV2) and the world condition and smart object
         // fixtures (WorldConditionsTestFixtures, SmartObjectsTestFixtures: test conditions and slot behaviors, Docs/Design/SmartObject sections 2.7
-        // and 3.7).
+        // and 3.7) and the script world fixture (ScriptWorldTestFixtures: World.System test classes, Docs/Design/ScriptRuntime section 19.16).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -690,7 +692,7 @@ public abstract class TestsModule : ModuleRules
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures", "GameplayStateTreeTestFixtures",
-                "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures"]
+                "SaveGameTestFixtures", "WorldConditionsTestFixtures", "SmartObjectsTestFixtures", "ScriptWorldTestFixtures"]
         };
         return new()
         {

@@ -132,6 +132,8 @@ public:
     // --- key 정보(UE 같은 이름 — 에셋 없음이면 무효·0·null) ---
 
     BlackboardKey KeyId(Name name) const noexcept;
+    // 문자열 이름의 key 번호다. 스크립트가 준 이름처럼 Name이 아닌 것에 쓴다.
+    BlackboardKey KeyIdByText(StringView name) const noexcept;
     Name KeyName(BlackboardKey key) const noexcept;
     const BlackboardKeyType* KeyType(BlackboardKey key) const noexcept;
     uint32 NumKeys() const noexcept;
@@ -420,8 +422,6 @@ private:
     };
 
     blackboard::ValueContext Context() const noexcept;
-    // 문자열 이름의 key 번호다(에셋 없음·없는 이름은 무효 번호).
-    BlackboardKey KeyIdByText(StringView name) const noexcept;
     void* ValuePointer(BlackboardKey key) const noexcept;
     // key가 kind면 그 값 위치, 아니면 null이다.
     void* TypedValue(BlackboardKey key, BlackboardKeyKind kind) const noexcept;

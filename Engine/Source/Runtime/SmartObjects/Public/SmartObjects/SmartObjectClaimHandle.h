@@ -20,7 +20,7 @@ struct SmartObjectClaimHandle {
         return slot.IsSet() && user.IsSet();
     }
 
-    ROCKS_PROPERTY(Transient) SmartObjectSlotHandle slot;
+    ROCKS_PROPERTY(Transient, ScriptReadOnly) SmartObjectSlotHandle slot;
     ROCKS_PROPERTY(Transient) SmartObjectUserHandle user;
 };
 

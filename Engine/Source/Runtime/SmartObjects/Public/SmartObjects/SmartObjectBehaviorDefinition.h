@@ -26,7 +26,7 @@ class SmartObjectBuildContext;
 //       }
 //       ROCKS_PROPERTY(Edit, Category = "Sit") float sitTime = 5.0f;
 //   };
-ROCKS_CLASS(Abstract)
+ROCKS_CLASS(ScriptType, Abstract)
 class ROCKS_SMARTOBJECTS_API SmartObjectBehaviorDefinition : public Object {
     ROCKS_GENERATED_BODY()
 

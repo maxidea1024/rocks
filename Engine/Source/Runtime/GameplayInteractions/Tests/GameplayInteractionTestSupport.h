@@ -18,6 +18,7 @@
 #include <GameplayInteractions/StateTreeInteractionBehavior.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <SmartObjects/SmartObjectClaimHandle.generated.h>
 #include <SmartObjects/SmartObjectEntranceHandle.generated.h>
 #include <SmartObjects/SmartObjectSlotHandle.generated.h>
@@ -286,13 +287,14 @@ struct InteractionDefinition {
     uint32 behaviorCount = 0;
 };
 
-// 물리, navmesh, Smart Object, EQS가 있는 게임 World다.
+// 물리, navmesh, Smart Object, EQS가 있는 게임 World다. ScriptSession을 주면 Sparks도 돈다.
 struct InteractionWorld : GameWorld {
-    static constexpr usize SubsystemCount = 5;
+    static constexpr usize SubsystemCount = 6;
 
     explicit InteractionWorld(const tags::TagDictionary& dictionary) noexcept
         : subsystems{PhysicsWorldSubsystem::Type(), NavigationWorldSubsystem::Type(),
-                     SmartObjectSubsystem::Type(), AiSystem::Type(), EnvQueryManager::Type()} {
+                     SmartObjectSubsystem::Type(),  AiSystem::Type(),
+                     EnvQueryManager::Type(),       ScriptWorldSubsystem::Type()} {
         game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, SubsystemCount);
         config.sharedTags = &dictionary;
     }
@@ -337,6 +339,11 @@ struct InteractionScene {
     InteractionScene(const InteractionScene&) = delete;
     InteractionScene& operator=(const InteractionScene&) = delete;
 
+    // World를 시작하고 객체를 놓기 전에 할 일이다.
+    virtual bool OnWorldStarted() noexcept {
+        return true;
+    }
+
     // 정의에 자리나 행동을 더하지 않았으면 원점의 자리와, tree를 돌리는 기본 행동을 둔다. 실행
     // 사본을 만들고 World를 시작한 뒤 원점에 객체를 놓는다.
     bool Open() noexcept {
@@ -353,7 +360,7 @@ struct InteractionScene {
         }
 
         auto built = definition.Build(tags.dictionary);
-        if (!built || !world.Start()) {
+        if (!built || !world.Start() || !OnWorldStarted()) {
             return false;
         }
 

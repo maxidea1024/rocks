@@ -38,6 +38,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSmartObjects::filter",
+      "id": "941b492aec8b42638460cb0364f98bd7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSmartObjects::onlyClaimable",
+      "id": "ac6bdfbac92049ffa7650259e54e45b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSmartObjects::originContext",
+      "id": "55f7be048579478ca9fe21374461c317",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryGeneratorSmartObjects::queryBoxExtent",
+      "id": "51b3ad125e5d449f929c3074b49950de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FindSlotEntranceTask::checkEntranceOverlap",
       "id": "c4702570ad0a4b8fa548431d24f8772a",
       "aliases": [],
@@ -507,6 +535,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SmartObjectEntrance::entrance",
+      "id": "63978c48e54241e4b3ef2661112e8a26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectEntrance::location",
+      "id": "fb64aaa878ba43bdb274b77339eb98d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectEntrance::rotation",
+      "id": "b56193d05eb146b09e5a148b3b867433",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectEntrance::tags",
+      "id": "a6db5ab010df4a43be28cd1c77472218",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectScriptConditionNode::inputs",
+      "id": "33d07cac4bb04d249cc939710ee58351",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectScriptConditionNode::scriptClass",
+      "id": "64f253a7855c4a4e86e6d1a3ec9064db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::allActivityTags",
+      "id": "c97fb7ba64a74a9da841914adc85ea30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::anyActivityTags",
+      "id": "e78750a51dce426b85c1b07993514f26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::behavior",
+      "id": "f5fd6aee29e24052ba9086153f2937c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::claimPriority",
+      "id": "e189f659edd14788a40c78ca516dc823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::evaluateConditions",
+      "id": "fea537ccc8a843f3ab5c47b6a822eec4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::includeClaimedSlots",
+      "id": "0f7804573206479ea62f1d3e35d7604e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::includeDisabledSlots",
+      "id": "558c0cbbd84345698a24e7d52c355ff1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::noActivityTags",
+      "id": "e4af8ff3958546209e86be7933f24fd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectSearch::userTags",
+      "id": "e677d9f78dfb4877913cb6295512614d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectUse::finished",
+      "id": "0d77227fa04843b79d73e65b31c20c91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StateTreeInteractionBehavior::stateTree",
       "id": "43d5624eb2574d5fb1c2119822ed7c85",
       "aliases": [],
@@ -576,9 +716,289 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::SmartObjectScriptCondition::ReceiveIsMet",
+      "id": "7b07cd3e584643a0a063a3ae76f00e58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::AddSlotTag",
+      "id": "57b66d306cc04a6d9f619b72131943d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::AddTag",
+      "id": "8ad6253040994f8bbe1df466281091a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::BlackboardClaim",
+      "id": "def6b95a41464d2f9a2fd51904ed9fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::CanClaim",
+      "id": "a188e3fcf4be4cf791d0f2a54dfba1e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::Claim",
+      "id": "a14a54b0d7f84680b80081e52fbb24d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::ClaimNearest",
+      "id": "8ad20884748f4ff6ad4d32f6fea6bd85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::Find",
+      "id": "7354c1d2dc104b59a6010c5b6a976f64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::FindEntrance",
+      "id": "b72f6f19ecdb444ca74237204b41b865",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::FindInActors",
+      "id": "d8191c9471324cee8f0c33611b64fa21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::HasSlotTag",
+      "id": "68263881870c4afcb3ee568d5fde8bc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::HasTag",
+      "id": "f34425544b1a49fe98e30d449bbb0496",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsClaimValid",
+      "id": "835186a5171f49f8b30d31a7a10ddc7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsObjectEnabled",
+      "id": "f256d542376b498c8cb83cfeb3896ca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsObjectValid",
+      "id": "cc1a8370dab74a4da0fef476346dee53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsSameObject",
+      "id": "7a35ca4b70e5465a8b928ec6361773a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsSameSlot",
+      "id": "9b02f6d1f7634d14bddc6b7469863fc9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsSlotEnabled",
+      "id": "426bbcf41038427296967edecbf47ebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::IsSlotValid",
+      "id": "1e4f9c5bcc0341859978cde2b6a0147f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::Occupy",
+      "id": "e25bed20407447ff977df2f118f520b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::OwnerActor",
+      "id": "319ab3f96d364892a47a2688a170b31c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::Release",
+      "id": "b5f154a3e87c4bf18f315f677b617a1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::RemoveSlotTag",
+      "id": "594f551069f34051bbed92fd2fefe14f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::RemoveTag",
+      "id": "61a882727e584aa2a21dfd60c1264f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SendSlotEvent",
+      "id": "dc552e864b2f4eab891721813211632e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SetActorEnabled",
+      "id": "ab868d4571d8413e85d5cc9c9b6aae8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SetBlackboardClaim",
+      "id": "8ab35667d64d4c64a67804bc33ac23cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SetObjectEnabled",
+      "id": "b28330ddc2394171b6dffa8d0485d86a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SetObjectEnabledForReason",
+      "id": "f69cc1131a7442eea6c5a83351571565",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SetSlotEnabled",
+      "id": "2302a954f09841ee8dcfdde3b30960bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SlotState",
+      "id": "9bdec6c1e7cb44b7976ee8bf667411e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::SlotTransform",
+      "id": "30638004a5214176bebd3f3756990a28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::Slots",
+      "id": "798c6988573146feaeb20bc1485f2065",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::Use",
+      "id": "4b4c0630959e4e8f82d6706be5265f2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectSystem::UseAt",
+      "id": "1d0f53f05829425eaf7650a340fc956f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectUse::Abort",
+      "id": "2c19a12127f44230948d4454062aa6b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectUse::AbortReason",
+      "id": "d9e48c4eac0a4cbd854210ddaa7af5e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectUse::IsFinished",
+      "id": "241d3cfc2ec548c7a8f1ac229651cade",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::SmartObjectUse::Succeeded",
+      "id": "2a771a1999af47be947952788e103a60",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::BtTaskFindAndUseSmartObject",
       "id": "b2d32543b82d4dfa9cf3495705315c61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryGeneratorSmartObjects",
+      "id": "ceef9d3472fe42bdbf5ba437dfe9d8a5",
       "aliases": [],
       "retired": false
     },
@@ -815,8 +1235,50 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SmartObjectEntrance",
+      "id": "176a60e48be54eab85292bc4ea853d92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SmartObjectMoveTarget",
       "id": "6d139d4062c145e1b3211074502d52e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectScriptCondition",
+      "id": "45e3edf46ff24b8f9213f5fb11030132",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectScriptConditionNode",
+      "id": "20156947d316427e8a48f6beec9e7374",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectSearch",
+      "id": "fea08d4339aa40bf83409057e53ae287",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectSystem",
+      "id": "26076847d4cb446b8e26af77fa05daaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectUse",
+      "id": "05dc8d8990db438382092c327b1b11c1",
       "aliases": [],
       "retired": false
     },

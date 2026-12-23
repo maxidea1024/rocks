@@ -122,6 +122,12 @@ public:
     // 정의의 실행 사본을 만들 때 쓸 태그 사전이다. World에 사전이 없으면 빈 사전이다.
     const tags::TagDictionary& Dictionary() const noexcept;
 
+    // predicate나 조건이나 읽는 함수가 지금 이 data를 쓰는지다. 그동안 고치는 함수는 모두 Error
+    // 로그와 함께 Busy다.
+    bool IsBeingRead() const noexcept {
+        return readDepth_ != 0;
+    }
+
     // --- 예약(4.4·4.5절) ---
 
     // slot을 예약한다. userData는 event로 보낸다(보통 SmartObjectActorUser). 선택 조건은 여기서

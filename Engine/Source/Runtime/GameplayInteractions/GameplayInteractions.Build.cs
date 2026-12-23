@@ -15,9 +15,10 @@ public sealed class GameplayInteractions : EngineModuleRules
 
     // ObjectRuntime: the reflected behavior, schema and context values. World: actors. SmartObjects: slots, claims and entrances. StateTree: the
     // tree reference, node and schema bases and execution types. GameplayStateTree: the World access of a running tree. Tags: tags and queries of the nodes.
-    // Ai: the AI task, behavior tree task and EQS item bases.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "SmartObjects", "StateTree", "GameplayStateTree", "Tags", "Ai"];
+    // Ai: the AI task, behavior tree task and EQS item bases. ScriptWorld: the base of the World object that Sparks calls. Gameplay: the AI
+    // controller in the signatures of that object. WorldConditions: the base of the condition that a Sparks class answers.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "World", "SmartObjects", "StateTree", "GameplayStateTree", "Tags", "Ai", "ScriptWorld", "Gameplay", "WorldConditions"];
 
-    // Gameplay: the AI controller of the slot user and its move requests.
-    protected override string[] PrivateDependencies => ["Gameplay"];
+    // PropertyBinding: copies the inputs of a script condition to the fields of its object.
+    protected override string[] PrivateDependencies => ["PropertyBinding"];
 }
