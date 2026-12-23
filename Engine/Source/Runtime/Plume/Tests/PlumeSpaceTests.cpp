@@ -105,8 +105,10 @@ void Place(PlumeSystemInstance& instance, const Vec3d& position) noexcept {
          "Plume space transform");
 }
 
+// 최대 dt clamp는 끈다(SpaceDelta 0.25를 그대로 쓴다 — 8.20.2절).
 PlumeBatchTickArgs SpaceArgs(float deltaTime, float time) noexcept {
     PlumeBatchTickArgs args;
+    args.limitDeltaTime = false;
     args.worldDeltaTime = deltaTime;
     args.deltaTime = deltaTime;
     args.time = time;
