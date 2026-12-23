@@ -32,6 +32,9 @@ inline constexpr Guid SoundGraphEditorCurveWiresCommand{SoundGraphEditorCommandD
 inline constexpr Guid SoundGraphEditorLineWiresCommand{SoundGraphEditorCommandDomain, 6};
 // Patch 노드의 핀을 부르는 Patch에 맞춘다.
 inline constexpr Guid SoundGraphEditorRefreshPatchNodesCommand{SoundGraphEditorCommandDomain, 7};
+// 재생하는 동안 연결선에 소리와 값을 보일지 켜고 끈다. 편집기 사용자 설정이라 열린 창 모두에
+// 닿는다.
+inline constexpr Guid SoundGraphEditorAnimateWiresCommand{SoundGraphEditorCommandDomain, 8};
 
 inline constexpr StringView SoundGraphEditorToolBarName = "AssetEditor.SoundGraphEditor.ToolBar";
 inline constexpr StringView SoundGraphPatchEditorToolBarName =
@@ -44,5 +47,6 @@ inline constexpr StringView SoundGraphEditorGraphSection = "Graph";
 inline constexpr StringView SoundGraphEditorWiresMenuName =
     "AssetEditor.SoundGraphEditor.ToolBar.Wires";
 inline constexpr StringView SoundGraphEditorWireShapeSection = "WireShape";
+inline constexpr StringView SoundGraphEditorWireActivitySection = "WireActivity";
 
 } // namespace rocks::editor

@@ -102,8 +102,8 @@ bool IsMisplacedType(const soundgraph::SoundGraphCatalog& catalog, Name type, bo
 } // namespace
 
 SoundGraphEditorWindow::SoundGraphEditorWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), outputTypes_(allocator), checker_(allocator), assetDrop_(allocator),
-      promoteNodes_(allocator) {
+    : allocator_(allocator), outputTypes_(allocator), checker_(allocator), values_(allocator),
+      assetDrop_(allocator), promoteNodes_(allocator) {
 }
 
 SoundGraphEditorWindow::~SoundGraphEditorWindow() noexcept {
@@ -112,8 +112,8 @@ SoundGraphEditorWindow::~SoundGraphEditorWindow() noexcept {
 
 Result<void> SoundGraphEditorWindow::Build(const SoundGraphEditorWindowArgs& args) noexcept {
     if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
-        args.nodes == nullptr || !args.visuals || args.player == nullptr || args.kinds == nullptr ||
-        args.notifications == nullptr) {
+        args.nodes == nullptr || !args.visuals || args.player == nullptr ||
+        args.preferences == nullptr || args.kinds == nullptr || args.notifications == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -238,6 +238,24 @@ Result<void> SoundGraphEditorWindow::BuildGraph(const SoundGraphEditorWindowArgs
         return started;
     }
 
+    if (kind_ == SoundGraphEditorKind::Graph && player_ != nullptr) {
+        if (auto started = live_.Start(
+                {.player = player_, .checker = &checker_, .model = model_, .asset = asset_});
+            !started) {
+            return started;
+        }
+    }
+
+    if (auto started =
+            values_.Start({.player = kind_ == SoundGraphEditorKind::Graph ? player_ : nullptr,
+                           .preferences = args.preferences,
+                           .canvas = canvas_,
+                           .names = names,
+                           .asset = asset_});
+        !started) {
+        return started;
+    }
+
     return canvas_->SetCommands(args.generic, args.graphEditor, editor.bindings);
 }
 
@@ -342,6 +360,8 @@ void SoundGraphEditorWindow::PreparePaste(nodegraph::GraphFragment& fragment) no
 
 void SoundGraphEditorWindow::Update() noexcept {
     checker_.Update();
+    live_.Update();
+    values_.Update();
     if (members_) {
         members_->Update();
     }
@@ -352,7 +372,8 @@ void SoundGraphEditorWindow::Update() noexcept {
 }
 
 bool SoundGraphEditorWindow::NeedsFrames() const noexcept {
-    return checker_.NeedsUpdate() || (members_ && members_->NeedsUpdate());
+    return checker_.NeedsUpdate() || live_.IsPending() || values_.IsPending() ||
+           (members_ && members_->NeedsUpdate());
 }
 
 Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs& args) noexcept {
@@ -445,7 +466,8 @@ SoundGraphEditorWindow::BuildCommands(const SoundGraphEditorWindowArgs& args) no
                      .outputTypes = outputTypes_.View(),
                      .player = kind_ == SoundGraphEditorKind::Graph ? player_ : nullptr,
                      .asset = asset_,
-                     .checker = &checker_});
+                     .checker = &checker_,
+                     .preferences = args.preferences});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
@@ -536,6 +558,8 @@ void SoundGraphEditorWindow::Release() noexcept {
         player_->Stop();
     }
 
+    values_.Stop();
+    live_.Stop();
     checker_.Stop();
     assetDrop_.Stop();
     if (members_) {

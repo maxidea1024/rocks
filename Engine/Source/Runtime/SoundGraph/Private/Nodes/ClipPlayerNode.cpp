@@ -1,3 +1,4 @@
+#include "NodeTakeover.h"
 #include "SoundNodeList.h"
 
 #include <Audio/ChannelMap.h>
@@ -79,6 +80,8 @@ struct ClipPlayerState {
     const SoundGraphString* cueLabel = nullptr;
     float input[audio::MaxClipChannels][PlayerScratchFrames] = {};
     float rendered[audio::MaxClipChannels][SoundGraphBlockFrames] = {};
+    // 압축 clip 디코더를 이은 짝이다(3.60b절). scratch는 출력 칸 전부(OutputMirrorBytes)다.
+    NodeTakeover takeover;
 };
 
 bool IsPlayerChannels(int32 channels) noexcept {
@@ -116,8 +119,11 @@ Result<void> DescribeClipPlayer(const SoundNodeSettings& settings,
     return Result<void>::Success();
 }
 
-usize ClipPlayerStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(ClipPlayerState);
+usize ClipPlayerStateBytes(const SoundNodeSettings& settings,
+                           const SoundNodeEnvironment&) noexcept {
+    SoundNodeLayout layout;
+    (void)DescribeClipPlayer(settings, layout);
+    return sizeof(ClipPlayerState) + OutputMirrorBytes(layout);
 }
 
 void InitClipPlayer(void* state, const SoundNodeSettings&,
@@ -495,6 +501,14 @@ void FinishPlayer(TriggerBuffer& finished, ClipPlayerState& player, uint32 frame
 
 void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
     ClipPlayerState& player = *static_cast<ClipPlayerState*>(state);
+    // 디코더를 넘긴 옛 노드는 새 노드가 이 블록에 낸 출력을 그대로 낸다(3.60b절).
+    if (player.takeover.Follows(context)) {
+        SoundNodeLayout layout;
+        (void)DescribeClipPlayer(*context.settings, layout);
+        ReplayOutputs(layout, context, player.takeover.next->scratch);
+        return;
+    }
+
     const uint32 outputs = static_cast<uint32>(context.settings->ints[0]);
     TriggerBuffer& onPlay = context.TriggerOut(PlayerOnPlayPin);
     TriggerBuffer& onFinished = context.TriggerOut(PlayerOnFinishedPin);
@@ -584,6 +598,33 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
               : 0.0f;
     context.TimeOut(PlayerTimePin) =
         known ? static_cast<double>(player.cursor) / static_cast<double>(clip.sampleRate) : 0.0;
+    if (player.takeover.Leads(context)) {
+        SoundNodeLayout layout;
+        (void)DescribeClipPlayer(*context.settings, layout);
+        CaptureOutputs(layout, context, player.takeover.scratch);
+    }
+}
+
+// 재생 위치를 그대로 잇는다(3.60b절). 디코더 테이블과 노드 번호는 새 것을 두어 다음 Play가 새
+// 테이블에서 찾는다. 재생 중인 압축 clip은 디코더를 그대로 넘겨받는다 — 디코더는 한 노드만 돌릴 수
+// 있어 옛 노드는 페이드 동안 새 노드의 출력을 낸다.
+void CarryClipPlayer(SoundNodeCarry& carry) noexcept {
+    ClipPlayerState& to = carry.To<ClipPlayerState>();
+    ClipPlayerState& from = carry.From<ClipPlayerState>();
+    const SoundGraphClipStreams* streams = to.streams;
+    const uint32 node = to.node;
+    platform::MemoryCopy(&to, &from, sizeof(ClipPlayerState));
+    to.streams = streams;
+    to.node = node;
+    to.takeover = NodeTakeover{};
+    carry.HoldPcm(to.pcm);
+    carry.HoldClipInfo(to.info);
+    carry.HoldString(to.cueLabel);
+    if (from.stream != nullptr) {
+        carry.HoldStream(from.stream);
+        from.stream = nullptr;
+        LinkNodeTakeover(to.takeover, from.takeover, reinterpret_cast<uint8*>(&to + 1));
+    }
 }
 
 // --- Clip Info(UE Get Wave Info — 블록마다) ---
@@ -619,9 +660,11 @@ void ExecuteClipInfo(void*, const SoundNodeContext& context) noexcept {
 // 2판(3.57.33절 — 출력 확장)이다. 1판 프로그램은 핀 수가 달라 읽기가 거부한다(다시 쿠킹).
 const SoundNodeType ClipPlayerNode{"Sound.ClipPlayer",  2,
                                    &DescribeClipPlayer, &ClipPlayerStateBytes,
-                                   &InitClipPlayer,     &ExecuteClipPlayer};
+                                   &InitClipPlayer,     &ExecuteClipPlayer,
+                                   &CarryClipPlayer};
 
 const SoundNodeType ClipInfoNode{
-    "Sound.ClipInfo", 1, &DescribeClipInfo, &ClipInfoStateBytes, &InitClipInfo, &ExecuteClipInfo};
+    "Sound.ClipInfo",   1, &DescribeClipInfo, &ClipInfoStateBytes, &InitClipInfo, &ExecuteClipInfo,
+    &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

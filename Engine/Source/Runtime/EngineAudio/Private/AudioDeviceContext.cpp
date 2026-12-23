@@ -72,9 +72,10 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
       voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), graphWatches_(allocator),
-      graphValueHolds_(allocator), scenes_(allocator), beats_(allocator), modulation_(allocator),
-      signalBuses_(allocator), signalFollowers_(allocator), graphPatches_(allocator),
-      graphWaves_(allocator), graphWaveCounters_(allocator), graphWaveScratch_(allocator),
+      graphReplacing_(allocator), graphValueHolds_(allocator), scenes_(allocator),
+      beats_(allocator), modulation_(allocator), signalBuses_(allocator),
+      signalFollowers_(allocator), graphPatches_(allocator), graphWaves_(allocator),
+      graphWaveCounters_(allocator), graphWaveScratch_(allocator),
       graphCaptureDirectory_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
       releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
       terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
@@ -115,6 +116,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !chainOverrides_.TryReserve(MaxBusChainOverrides) ||
         !presetUpdates_.TryReserve(MaxPresetUpdates) ||
         !graphWatches_.TryReserve(MaxGraphOutputWatches) ||
+        !graphReplacing_.TryReserve(MaxPlaybacks) ||
         !releasingEffects_.TryReserve(mixer_.Config().maxEffects) ||
         !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
         !keyVisited_.TryResize(mixer_.Config().maxBuses) ||
@@ -289,11 +291,14 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             ApplySetGraphParameter(command);
             break;
         case ControlCommandType::ReplaceGraph:
-            ApplyReplaceGraph(command, now);
+            ApplyReplaceGraph(command);
             break;
         case ControlCommandType::WatchGraphOutput:
         case ControlCommandType::UnwatchGraphOutput:
             ApplyGraphWatchCommand(command);
+            break;
+        case ControlCommandType::SetGraphProbes:
+            ApplySetGraphProbes(command);
             break;
         case ControlCommandType::SetBusEffectChainOverride:
         case ControlCommandType::ClearBusEffectChainOverride:
@@ -377,6 +382,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     modulation_.TakeMixEnded(batch.modulationMixEnded);
     // SoundGraph 출력 감시 값(3.57.44절 f7a1b)이다.
     FillGraphWatches(batch);
+    FillGraphReplacements(batch);
     // Debug Log(3.57.44절 f7a2)다.
     for (ClipEntry& entry : clips_) {
         if (entry.graphServices) {
@@ -726,6 +732,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
         }
 
         entry.graphGenerator->CollectRetired();
+        entry.graph->CollectProbes();
         stats.graphInstances += entry.graphGenerator->LiveInstances();
         stats.graphInstanceBytes += entry.graph->ArenaBytes();
         graphBlocks += entry.graphGenerator->RenderedBlocks();
@@ -966,6 +973,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.graphSeed = command.hasGraphSeed ? command.graphSeed : graphSeedCounter_++;
     record.graphInstance = nullptr;
     record.graphReplacement = SoundSourceRef{};
+    record.graphProbes.Reset();
+    record.rejectedGraph.Reset();
     record.cursor = static_cast<double>(command.startFrame);
     record.cursorMixFrame = now;
     record.cursorRunning = true;
@@ -1782,6 +1791,11 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         PrepareGraphProgramClips(*instance);
         // 감시 칸은 생성기를 믹서에 넣기 전에 켠다(첫 블록 값·trigger를 잃지 않는다 — f7a1b).
         BindGraphWatches(record, *services.Value(), instance->Program(), true);
+        if (record.graphProbes) {
+            // 교체로 낡은 묶음이면 거부하고 없이 돈다. 교체를 보낸 쪽이 새 묶음을 건다(3.60b.4절).
+            (void)instance->SetProbes(record.graphProbes);
+        }
+
         // 블록 예산(3.57.8절): 블록 기간(B / mix rate)의 audio.graph.budgetpercent %다.
         const double blockSeconds = static_cast<double>(soundgraph::SoundGraphBlockFrames) /
                                     static_cast<double>(environment.mixRate);

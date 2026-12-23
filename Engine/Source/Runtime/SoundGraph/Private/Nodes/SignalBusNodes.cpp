@@ -1,3 +1,4 @@
+#include "NodeTakeover.h"
 #include "SoundNodeList.h"
 
 #include <Audio/AudioSignalPatchRing.h>
@@ -27,10 +28,25 @@ struct PatchResource {
     audio::AudioSignalPatchRing* ring = nullptr;
 };
 
-// Read의 마지막 표본이다(모자란 블록의 fade 시작값).
+// Read 상태다. last는 마지막 표본(모자란 블록의 fade 시작값)이고, scratch(채널 × 블록)가 뒤따른다.
 struct ReadState {
     float last[audio::MaxSignalBusChannels] = {};
+    audio::AudioSignalPatchRing* ring = nullptr;
+    NodeTakeover takeover;
 };
+
+struct WriteState {
+    audio::AudioSignalPatchRing* ring = nullptr;
+    NodeTakeover takeover;
+};
+
+usize PatchScratchBytes(const SoundNodeSettings& settings) noexcept {
+    return static_cast<usize>(settings.ints[0]) * SoundGraphBlockFrames * sizeof(float);
+}
+
+audio::AudioSignalPatchRing* PatchRing(void* resource) noexcept {
+    return resource != nullptr ? static_cast<PatchResource*>(resource)->ring : nullptr;
+}
 
 Result<void> DescribeRead(const SoundNodeSettings& settings, SoundNodeLayout& layout) noexcept {
     if (!IsBusChannelCount(settings.ints[0])) {
@@ -110,29 +126,64 @@ void DestroyPatch(void* resource) noexcept {
     patch.~PatchResource();
 }
 
-usize ReadStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(ReadState) + sizeof(audio::AudioSignalPatchRing*);
+usize ReadStateBytes(const SoundNodeSettings& settings, const SoundNodeEnvironment&) noexcept {
+    return sizeof(ReadState) + PatchScratchBytes(settings);
 }
 
 void InitRead(void* state, const SoundNodeSettings&,
               const SoundNodeEnvironment& environment) noexcept {
-    (void)ConstructAt<ReadState>(state);
-    audio::AudioSignalPatchRing* ring =
-        environment.resource != nullptr ? static_cast<PatchResource*>(environment.resource)->ring
-                                        : nullptr;
-    *reinterpret_cast<audio::AudioSignalPatchRing**>(static_cast<uint8*>(state) +
-                                                     sizeof(ReadState)) = ring;
+    ConstructAt<ReadState>(state)->ring = PatchRing(environment.resource);
+}
+
+// 링을 맞바꾼다(3.60b절). 새 노드가 옛 링을 이어 쓰고, 옛 인스턴스는 놓일 때 새 링을 놓는다. 링을
+// 놓으려면 만든 patcher가 살아 있어야 하므로 옛 patcher를 쥔다.
+void SwapPatches(const SoundNodeCarry& carry) noexcept {
+    if (carry.toResource == nullptr || carry.fromResource == nullptr) {
+        return;
+    }
+
+    PatchResource& to = *static_cast<PatchResource*>(carry.toResource);
+    PatchResource& from = *static_cast<PatchResource*>(carry.fromResource);
+    const PatchResource previous = from;
+    from = to;
+    to = previous;
+    carry.HoldPatcher(to.patcher);
+}
+
+void CarryRead(SoundNodeCarry& carry) noexcept {
+    ReadState& to = carry.To<ReadState>();
+    ReadState& from = carry.From<ReadState>();
+    platform::MemoryCopy(to.last, from.last, sizeof(to.last));
+    if (from.ring == nullptr) {
+        // 옛 쪽에 링이 없었으면 새 링으로 시작한다.
+        return;
+    }
+
+    SwapPatches(carry);
+    to.ring = from.ring;
+    from.ring = nullptr;
+    LinkNodeTakeover(to.takeover, from.takeover, reinterpret_cast<uint8*>(&to + 1));
 }
 
 // 블록만큼 꺼낸다. 모자라면 남은 부분을 마지막 표본에서 0으로 선형 fade 하고 underruns를 센다.
 void ExecuteRead(void* state, const SoundNodeContext& context) noexcept {
     ReadState& read = *static_cast<ReadState*>(state);
-    audio::AudioSignalPatchRing* ring = *reinterpret_cast<audio::AudioSignalPatchRing**>(
-        static_cast<uint8*>(state) + sizeof(ReadState));
+    audio::AudioSignalPatchRing* ring = read.ring;
     const auto channels = static_cast<uint32>(context.settings->ints[0]);
     float* outputs[audio::MaxSignalBusChannels] = {};
     for (uint32 channel = 0; channel < channels; ++channel) {
         outputs[channel] = context.AudioOut(channel);
+    }
+
+    // 링을 넘긴 옛 노드는 새 노드가 이 블록에 낸 표본을 그대로 낸다(3.60b절).
+    if (read.takeover.Follows(context)) {
+        const auto* samples = reinterpret_cast<const float*>(read.takeover.next->scratch);
+        for (uint32 channel = 0; channel < channels; ++channel) {
+            platform::MemoryCopy(outputs[channel], samples + channel * SoundGraphBlockFrames,
+                                 context.frames * sizeof(float));
+        }
+
+        return;
     }
 
     const uint32 frames = context.frames;
@@ -153,24 +204,42 @@ void ExecuteRead(void* state, const SoundNodeContext& context) noexcept {
         }
 
         read.last[channel] = frames != 0 ? samples[frames - 1] : read.last[channel];
+        if (read.takeover.Leads(context)) {
+            auto* scratch = reinterpret_cast<float*>(read.takeover.scratch);
+            platform::MemoryCopy(scratch + channel * SoundGraphBlockFrames, samples,
+                                 frames * sizeof(float));
+        }
     }
 }
 
-usize WriteStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(audio::AudioSignalPatchRing*);
+usize WriteStateBytes(const SoundNodeSettings& settings, const SoundNodeEnvironment&) noexcept {
+    return sizeof(WriteState) + PatchScratchBytes(settings);
 }
 
 void InitWrite(void* state, const SoundNodeSettings&,
                const SoundNodeEnvironment& environment) noexcept {
-    *static_cast<audio::AudioSignalPatchRing**>(state) =
-        environment.resource != nullptr ? static_cast<PatchResource*>(environment.resource)->ring
-                                        : nullptr;
+    ConstructAt<WriteState>(state)->ring = PatchRing(environment.resource);
 }
 
-// 블록을 넣는다(자리가 없으면 링이 버리고 dropped를 센다).
+void CarryWrite(SoundNodeCarry& carry) noexcept {
+    WriteState& to = carry.To<WriteState>();
+    WriteState& from = carry.From<WriteState>();
+    if (from.ring == nullptr) {
+        return;
+    }
+
+    // 페이드 동안 옛 노드가 두 입력을 섞어 쓰므로 옛 상태도 링 주소를 그대로 둔다.
+    SwapPatches(carry);
+    to.ring = from.ring;
+    LinkNodeTakeover(to.takeover, from.takeover, reinterpret_cast<uint8*>(&to + 1));
+}
+
+// 블록을 넣는다(자리가 없으면 링이 버리고 dropped를 센다). 교체 페이드 동안(3.60b절): 링을 이은
+// 새 노드는 입력을 scratch에 두고, 뒤에 도는 옛 노드가 둘을 섞어 한 번 넣는다. 짝이 없는 노드는
+// 자기 링에 페이드 이득을 곱해 넣는다.
 void ExecuteWrite(void* state, const SoundNodeContext& context) noexcept {
-    audio::AudioSignalPatchRing* ring = *static_cast<audio::AudioSignalPatchRing**>(state);
-    if (ring == nullptr) {
+    WriteState& write = *static_cast<WriteState*>(state);
+    if (write.ring == nullptr) {
         return;
     }
 
@@ -180,19 +249,61 @@ void ExecuteWrite(void* state, const SoundNodeContext& context) noexcept {
         inputs[channel] = context.AudioIn(channel);
     }
 
-    (void)ring->Write(inputs, channels, context.frames);
+    if (!context.fade.IsActive()) {
+        (void)write.ring->Write(inputs, channels, context.frames);
+        return;
+    }
+
+    auto* scratch = reinterpret_cast<float*>(static_cast<uint8*>(state) + sizeof(WriteState));
+    const bool leads = write.takeover.Leads(context);
+    const auto* incoming = write.takeover.Follows(context)
+                               ? reinterpret_cast<const float*>(write.takeover.next->scratch)
+                               : nullptr;
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        float* target = scratch + channel * SoundGraphBlockFrames;
+        for (uint32 frame = 0; frame < context.frames; ++frame) {
+            const float gain = context.fade.IncomingGain(frame);
+            const float own = leads ? 1.0f : (context.fade.retiring ? 1.0f - gain : gain);
+            const float other = incoming != nullptr
+                                    ? incoming[channel * SoundGraphBlockFrames + frame] * gain
+                                    : 0.0f;
+            target[frame] = inputs[channel][frame] * own + other;
+        }
+
+        inputs[channel] = target;
+    }
+
+    if (!leads) {
+        (void)write.ring->Write(inputs, channels, context.frames);
+    }
 }
 
 } // namespace
 
-const SoundNodeType SignalBusReadNode{
-    "Sound.SignalBusRead", 1,       &DescribeRead, &ReadStateBytes,     &InitRead,
-    &ExecuteRead,          nullptr, nullptr,       &PatchResourceBytes, &CreateReadPatch,
-    &DestroyPatch};
+const SoundNodeType SignalBusReadNode{"Sound.SignalBusRead",
+                                      1,
+                                      &DescribeRead,
+                                      &ReadStateBytes,
+                                      &InitRead,
+                                      &ExecuteRead,
+                                      &CarryRead,
+                                      nullptr,
+                                      nullptr,
+                                      &PatchResourceBytes,
+                                      &CreateReadPatch,
+                                      &DestroyPatch};
 
-const SoundNodeType SignalBusWriteNode{
-    "Sound.SignalBusWrite", 1,       &DescribeWrite, &WriteStateBytes,    &InitWrite,
-    &ExecuteWrite,          nullptr, nullptr,        &PatchResourceBytes, &CreateWritePatch,
-    &DestroyPatch};
+const SoundNodeType SignalBusWriteNode{"Sound.SignalBusWrite",
+                                       1,
+                                       &DescribeWrite,
+                                       &WriteStateBytes,
+                                       &InitWrite,
+                                       &ExecuteWrite,
+                                       &CarryWrite,
+                                       nullptr,
+                                       nullptr,
+                                       &PatchResourceBytes,
+                                       &CreateWritePatch,
+                                       &DestroyPatch};
 
 } // namespace rocks::soundgraph::nodes

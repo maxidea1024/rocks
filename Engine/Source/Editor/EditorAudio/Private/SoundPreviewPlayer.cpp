@@ -19,6 +19,7 @@
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Object/ObjectRegistry.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
 // 에디터 사운드 미리듣기 재생기다(Docs/Design/AudioSystem 3.60.5절).
@@ -30,6 +31,10 @@ namespace {
 constexpr ContextId PreviewEngineContext{0x534e445052455600ull, 1};
 
 constexpr TextLiteral PreviewFailedText = Loc("SoundPreview.Failed", "{Name} could not be played");
+constexpr TextLiteral UpdateFailedText =
+    Loc("SoundPreview.UpdateFailed", "The edits of {Name} could not be applied while it plays");
+constexpr TextLiteral ReplaceRejectedText =
+    Loc("SoundPreview.ReplaceRejected", "The audio engine kept the previous version of the graph");
 constexpr TextLiteral LoadFailedText =
     Loc("SoundPreview.LoadFailed", "{Asset} could not be read ({Detail})");
 constexpr TextLiteral MissingReferenceText =
@@ -46,10 +51,21 @@ constexpr TextLiteral NoDeviceText =
 constexpr TextLiteral PlaybackFailedText =
     Loc("SoundPreview.PlaybackFailed", "The sound could not start ({Detail})");
 
+// 편집을 반영하는 교체의 교차 페이드다. 바뀐 부분의 딸깍 소리를 막는 가장 짧은 길이다.
+constexpr float UpdateFadeSeconds = 0.02f;
+
+// sound가 그래프면 그 프로그램이다.
+SharedPtr<const soundgraph::SoundGraphProgram> ProgramOf(const SoundSourceRef& sound) noexcept {
+    SoundGeneratorFactory* generator = sound.Get()->generator.Get();
+    const soundgraph::SoundGraphGeneratorFactory* graph =
+        generator != nullptr ? generator->AsSoundGraph() : nullptr;
+    return graph != nullptr ? graph->Program() : SharedPtr<const soundgraph::SoundGraphProgram>();
+}
+
 } // namespace
 
 SoundPreviewPlayer::SoundPreviewPlayer(Allocator& allocator) noexcept
-    : allocator_(allocator), preparer_(allocator) {
+    : allocator_(allocator), preparer_(allocator), pins_(allocator) {
 }
 
 SoundPreviewPlayer::~SoundPreviewPlayer() noexcept {
@@ -159,7 +175,179 @@ void SoundPreviewPlayer::Play(AssetId asset) noexcept {
 
     handle_ = played.Value();
     playing_ = asset;
+    endReason_ = PlaybackEndReason::None;
+    channels_ = sound.Value().Get()->ChannelCount();
+    program_ = ProgramOf(sound.Value());
+    pins_.Reset();
     ended_ = false;
+    updateFailureShown_ = false;
+    replaceFailureSeen_ = false;
+}
+
+SoundPreviewUpdate
+SoundPreviewPlayer::UpdateGraph(AssetId asset, const soundgraph::SoundGraphPatchSources* patches,
+                                bool canPrepare) noexcept {
+    EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
+    AudioEngineSubsystem* audio = Audio();
+    if (!IsPlaying(asset) || session == nullptr || !session->IsOpen() || audio == nullptr) {
+        return SoundPreviewUpdate::NotPlaying;
+    }
+
+    if (audio->IsReplacingGraph(handle_)) {
+        return SoundPreviewUpdate::Waiting;
+    }
+
+    HandleReplaceFailed();
+    const auto fail = [&](Text&& reason, ErrorCode error) noexcept {
+        NotifyUpdateFailed(Move(reason), ErrorCodeName(error));
+        return SoundPreviewUpdate::Failed;
+    };
+
+    SoundSourceRef sound;
+    EditorGraphRebuild rebuilt = EditorGraphRebuild::NeedsPrepare;
+    if (patches != nullptr) {
+        auto made = preparer_.Rebuild(session->Packages(), asset, *patches, sound);
+        if (!made) {
+            return fail(Text::FromValue(ErrorCodeName(made.Error())), made.Error());
+        }
+
+        rebuilt = made.Value();
+    }
+
+    switch (rebuilt) {
+    case EditorGraphRebuild::Unchanged:
+        return SoundPreviewUpdate::Unchanged;
+    case EditorGraphRebuild::Errors:
+        return SoundPreviewUpdate::Errors;
+    case EditorGraphRebuild::Rebuilt:
+        break;
+    case EditorGraphRebuild::NeedsPrepare: {
+        if (!canPrepare) {
+            return SoundPreviewUpdate::Waiting;
+        }
+
+        EditorSoundFailure failure(allocator_);
+        auto prepared = preparer_.Prepare(session->Packages(), asset, failure);
+        if (!prepared) {
+            return failure.problem == EditorSoundProblem::GraphErrors
+                       ? SoundPreviewUpdate::Errors
+                       : fail(ReasonOf(failure), failure.error);
+        }
+
+        sound = Move(prepared.Value());
+        break;
+    }
+    }
+
+    // 채널 수가 다르면 같은 voice로 이을 수 없다.
+    if (sound.Get()->ChannelCount() != channels_) {
+        Play(asset);
+        return IsPlaying(asset) ? SoundPreviewUpdate::Restarted : SoundPreviewUpdate::Failed;
+    }
+
+    if (auto replaced = audio->ReplaceGraph(handle_, sound, UpdateFadeSeconds,
+                                            soundgraph::SoundGraphReplaceMode::KeepState);
+        !replaced) {
+        // 스냅숏은 새 그래프다. 다음 편집은 전체 준비부터 한다.
+        preparer_.Release();
+        return fail(Text::FromValue(ErrorCodeName(replaced.Error())), replaced.Error());
+    }
+
+    replaceFailureSeen_ = false;
+    program_ = ProgramOf(sound);
+    pins_.Reset();
+    return SoundPreviewUpdate::Applied;
+}
+
+void SoundPreviewPlayer::NotifyUpdateFailed(Text&& reason, StringView error) noexcept {
+    Log::Warning(LogEditorAudio,
+                 "The edits of {Sound} could not be applied to its preview ({Error})", playing_,
+                 error);
+    if (!updateFailureShown_) {
+        updateFailureShown_ = true;
+        Notify(playing_, UpdateFailedText, Move(reason));
+    }
+}
+
+void SoundPreviewPlayer::HandleReplaceFailed() noexcept {
+    const AudioEngineSubsystem* audio = Audio();
+    if (replaceFailureSeen_ || playing_ == AssetId{} || audio == nullptr ||
+        !audio->HasGraphReplaceFailed(handle_)) {
+        return;
+    }
+
+    // 쥔 스냅숏은 재생하지 못한 그래프다. 두면 같은 결과의 편집을 바뀐 것이 없다고 본다.
+    replaceFailureSeen_ = true;
+    preparer_.Release();
+    NotifyUpdateFailed(Text(ReplaceRejectedText), "Rejected");
+}
+
+bool SoundPreviewPlayer::WatchPins(AssetId asset, Span<const SoundPreviewPin> pins) noexcept {
+    if (!IsPlaying(asset)) {
+        return true;
+    }
+
+    if (auto set = pins_.SetPins(pins); !set) {
+        Log::Warning(LogEditorAudio, "The pin values of {Sound} could not be watched ({Error})",
+                     asset, ErrorCodeName(set.Error()));
+        return false;
+    }
+
+    UpdatePinWatch();
+    return true;
+}
+
+void SoundPreviewPlayer::UpdatePinWatch() noexcept {
+    AudioEngineSubsystem* audio = Audio();
+    const uint64 revision = preparer_.ProbeRevision();
+    if (audio == nullptr || !program_ || (!pins_.IsStale() && revision == probeRevision_)) {
+        return;
+    }
+
+    // 반영에 실패해 재료를 놓았으면 재생 중인 프로그램의 출처가 없다. 걸려 있는 묶음을 그대로 둔다.
+    const soundgraph::SoundGraphProbeTable* probes = preparer_.ProbesFor(program_.Get());
+    if (probes == nullptr) {
+        return;
+    }
+
+    probeRevision_ = revision;
+    auto made = pins_.Rebuild(program_, *probes);
+    const auto set = made ? audio->SetGraphProbes(handle_, Move(made.Value()))
+                          : Result<void>::Failure(made.Error());
+    if (set) {
+        pinWatchFailed_ = false;
+        return;
+    }
+
+    // 다음 프레임에 다시 건다. 계속 실패해도 로그는 한 번이다.
+    pins_.MarkStale();
+    if (!pinWatchFailed_) {
+        pinWatchFailed_ = true;
+        Log::Warning(LogEditorAudio, "The pin values of {Sound} could not be watched ({Error})",
+                     playing_, ErrorCodeName(set.Error()));
+    }
+}
+
+soundgraph::SoundGraphProbeReading SoundPreviewPlayer::ReadPin(AssetId asset,
+                                                               usize index) noexcept {
+    return IsPlaying(asset) ? pins_.Read(index) : soundgraph::SoundGraphProbeReading{};
+}
+
+bool SoundPreviewPlayer::IsPinMissing(AssetId asset, usize index) const noexcept {
+    return IsPlaying(asset) && pins_.IsMissing(index);
+}
+
+AssetId
+SoundPreviewPlayer::PinAsset(const soundgraph::SoundGraphProbeReading& value) const noexcept {
+    if (value.hasValue && value.type == soundgraph::SoundPinType::Clip) {
+        return preparer_.GraphClip(value.integer);
+    }
+
+    if (value.hasValue && value.type == soundgraph::SoundPinType::WaveTableBank) {
+        return preparer_.GraphWaveTableBank(value.integer);
+    }
+
+    return AssetId{};
 }
 
 void SoundPreviewPlayer::Stop() noexcept {
@@ -172,9 +360,15 @@ void SoundPreviewPlayer::Stop() noexcept {
         (void)audio->Stop(handle_);
     }
 
+    ForgetPlayback();
+}
+
+void SoundPreviewPlayer::ForgetPlayback() noexcept {
     playing_ = AssetId{};
     handle_ = PlaybackHandle{};
     ended_ = false;
+    program_.Reset();
+    pins_.Reset();
 }
 
 bool SoundPreviewPlayer::NeedsFrames() const noexcept {
@@ -190,6 +384,7 @@ void SoundPreviewPlayer::Tick() noexcept {
     // 실패는 Engine이 기록한다.
     (void)engine_->RunFrame();
     HandleEnded();
+    HandleReplaceFailed();
 }
 
 void SoundPreviewPlayer::HandleEnded() noexcept {
@@ -199,23 +394,19 @@ void SoundPreviewPlayer::HandleEnded() noexcept {
 
     const AssetId asset = playing_;
     const PlaybackEndReason reason = endReason_;
-    playing_ = AssetId{};
-    handle_ = PlaybackHandle{};
-    ended_ = false;
+    ForgetPlayback();
     if (reason == PlaybackEndReason::Ignored) {
         Log::Warning(LogEditorAudio,
                      "{Sound} could not be previewed because there is no audio output device",
                      asset);
-        Notify(asset, Text(NoDeviceText));
+        Notify(asset, PreviewFailedText, Text(NoDeviceText));
     } else if (reason == PlaybackEndReason::Failed) {
         NotifyFailed(asset, PlaybackFailedText, "Failed");
     }
 }
 
 void SoundPreviewPlayer::CloseSession() noexcept {
-    playing_ = AssetId{};
-    handle_ = PlaybackHandle{};
-    ended_ = false;
+    ForgetPlayback();
     if (engine_) {
         if (auto stopped = engine_->Shutdown(); !stopped) {
             Log::Error(LogEditorAudio, "The preview audio engine did not stop cleanly ({Error})",
@@ -246,8 +437,7 @@ Text SoundPreviewPlayer::NameOf(AssetId asset) const noexcept {
     return text ? Text::FromValue(text.Value().View()) : Text();
 }
 
-void SoundPreviewPlayer::NotifyPrepareFailed(AssetId asset,
-                                             const EditorSoundFailure& failure) noexcept {
+Text SoundPreviewPlayer::ReasonOf(const EditorSoundFailure& failure) const noexcept {
     // 문구마다 쓰는 인자만 넣는다(남는 인자는 오류다).
     const StringView error = ErrorCodeName(failure.error);
     Text reason;
@@ -275,20 +465,25 @@ void SoundPreviewPlayer::NotifyPrepareFailed(AssetId asset,
         break;
     }
 
+    return reason;
+}
+
+void SoundPreviewPlayer::NotifyPrepareFailed(AssetId asset,
+                                             const EditorSoundFailure& failure) noexcept {
     Log::Warning(LogEditorAudio, "{Sound} could not be previewed because of {Asset} ({Error})",
-                 asset, failure.asset, error);
-    Notify(asset, Move(reason));
+                 asset, failure.asset, ErrorCodeName(failure.error));
+    Notify(asset, PreviewFailedText, ReasonOf(failure));
 }
 
 void SoundPreviewPlayer::NotifyFailed(AssetId asset, TextLiteral reason,
                                       StringView detail) noexcept {
     Log::Warning(LogEditorAudio, "{Sound} could not be previewed ({Detail})", asset, detail);
-    Notify(asset, Text::Format(reason, {{"Detail", Text::FromValue(detail)}}));
+    Notify(asset, PreviewFailedText, Text::Format(reason, {{"Detail", Text::FromValue(detail)}}));
 }
 
-void SoundPreviewPlayer::Notify(AssetId asset, Text&& reason) noexcept {
+void SoundPreviewPlayer::Notify(AssetId asset, TextLiteral title, Text&& reason) noexcept {
     ui::NotificationInfo info(allocator_);
-    info.text = Text::Format(PreviewFailedText, {{"Name", NameOf(asset)}});
+    info.text = Text::Format(title, {{"Name", NameOf(asset)}});
     info.subText = Move(reason);
     info.defaultState = ui::NotificationCompletionState::Fail;
     (void)notifications_->AddShowLogLink(info);

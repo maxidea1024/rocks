@@ -483,6 +483,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
                                                  engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
             !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
+            !batch.graphReplaced.TryReserve(MaxPlaybacks) ||
             !batch.subtitleStarts.TryReserve(MaxPlaybacks) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -553,6 +554,16 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
             CollectBeatEvents(*batch);
             CollectModulation(*batch);
             CollectGraphWatches(*batch);
+            for (GraphReplaceRecord& replaced : batch->graphReplaced) {
+                if (GamePlayback* playback = FindLive(replaced.handle)) {
+                    playback->graphReplacing = false;
+                    playback->graphReplaceFailed = replaced.failed;
+                    if (replaced.failed) {
+                        // 실패했다. 파라미터의 입력 번호도 도는 프로그램에서 찾는다.
+                        playback->graph = Move(replaced.kept);
+                    }
+                }
+            }
 
             lastControlStats_ = batch->stats;
             CollectDiagnostics(*batch);
@@ -1214,6 +1225,7 @@ Result<void> AudioEngineSubsystem::SendGraphParameter(
     command.graphValue = value;
     command.graphHolder = Move(holder);
     command.graphTrigger = type == soundgraph::SoundPinType::Trigger;
+    command.graphProgram = playback->graph.Get();
     if (!current_->commands.TryPushBack(Move(command))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -1479,7 +1491,8 @@ Result<void> AudioEngineSubsystem::SetWaveTableBankArrayParameter(
 }
 
 Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
-                                                float fadeSeconds) noexcept {
+                                                float fadeSeconds,
+                                                soundgraph::SoundGraphReplaceMode mode) noexcept {
     if (!handle.IsValid() || !sound.IsValid() ||
         !engine_audio_detail::IsFiniteInRange(fadeSeconds, 0.0f, MaxGraphReplaceFadeSeconds)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1503,8 +1516,19 @@ Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const Sou
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 상태를 이으려면 두 프로그램에 노드 키가 있어야 한다(편집용 컴파일 — 3.60b절).
+    if (mode == soundgraph::SoundGraphReplaceMode::KeepState &&
+        (!playback->graph->CanKeepState() || !graph->Program()->CanKeepState())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (playback->graphReplacing) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     ControlCommand command;
     command.type = ControlCommandType::ReplaceGraph;
+    command.replaceMode = mode;
     command.handle = handle;
     command.sound = sound;
     command.seconds = fadeSeconds;
@@ -1514,7 +1538,43 @@ Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const Sou
 
     playback->graph = graph->Program();
     playback->graphWarned = false;
+    playback->graphReplacing = true;
+    playback->graphReplaceFailed = false;
     return Result<void>::Success();
+}
+
+bool AudioEngineSubsystem::IsReplacingGraph(PlaybackHandle handle) const noexcept {
+    const GamePlayback* playback = FindLive(handle);
+    return playback != nullptr && playback->graphReplacing;
+}
+
+bool AudioEngineSubsystem::HasGraphReplaceFailed(PlaybackHandle handle) const noexcept {
+    const GamePlayback* playback = FindLive(handle);
+    return playback != nullptr && playback->graphReplaceFailed;
+}
+
+Result<void>
+AudioEngineSubsystem::SetGraphProbes(PlaybackHandle handle,
+                                     SharedPtr<soundgraph::SoundGraphProbeSet> probes) noexcept {
+    if (!handle.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    if (!playback->graph || (probes && probes->Program() != playback->graph.Get())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetGraphProbes;
+    command.handle = handle;
+    command.graphProbes = Move(probes);
+    return current_->commands.TryPushBack(Move(command));
 }
 
 namespace {
@@ -2481,6 +2541,8 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
     playback.graph = graphFactory != nullptr ? graphFactory->Program()
                                              : SharedPtr<const soundgraph::SoundGraphProgram>{};
     playback.graphWarned = false;
+    playback.graphReplacing = false;
+    playback.graphReplaceFailed = false;
     playback.hasEvent = false;
     // Ignored 재생은 명령이 없으니 요청 값도 없다(3.58.1절).
     playback.paused = options.startPaused && playback.status != PlaybackStatus::Ignored;

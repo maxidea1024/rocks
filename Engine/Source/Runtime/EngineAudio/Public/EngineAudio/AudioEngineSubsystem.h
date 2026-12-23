@@ -33,6 +33,7 @@
 #include <EngineAudio/AudioRunTraits.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <SoundGraph/SoundGraphParameterValue.h>
+#include <SoundGraph/SoundGraphProbes.h>
 #include <SoundGraph/SoundGraphProgram.h>
 
 // 엔진에 오디오 장치를 붙이는 Subsystem이다(Docs/Design/AudioSystem 3.8·3.35절, UE FAudioDevice·
@@ -279,12 +280,39 @@ public:
     // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
     // 파라미터는 같은 이름·타입이 새 그래프에 있으면 다시 적용하고 trigger는 다시 내지 않는다.
     // voice가 없는(가상·시작 전) 재생은 다음 인스턴스부터 새 그래프다. 다른 사운드 값(volume·감쇠
-    // 등)은 그대로다. 끝난 재생은 아무 일도 하지 않는다. 제어 쪽에서 새 인스턴스를 만들지 못하거나
-    // 앞 교체가 끝나지 않았으면 옛 그래프를 두고 Warning·graphReplaceFailures다. 오류: 잘못된
+    // 등)은 그대로다. 끝난 재생은 아무 일도 하지 않는다. 제어 쪽에서 새 인스턴스를 만들지 못하면
+    // 옛 그래프를 두고 Warning·graphReplaceFailures다. 오류: 앞 교체가 끝나지 않음 Busy
+    // (IsReplacingGraph), 잘못된
     // handle· 그래프 재생이 아님·sound가 그래프가 아님·출력 채널이 다름·범위 밖 fade(음수·비유한·
     // MaxGraphReplaceFadeSeconds 초과) InvalidArgument, 할당 실패.
-    Result<void> ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
-                              float fadeSeconds) noexcept;
+    //
+    // mode가 KeepState면 바뀌지 않은 노드의 상태(재생 위치·위상·딜레이 꼬리)를 새 그래프로 잇고 On
+    // Play를 다시 내지 않는다(3.60b절 — 편집기 미리듣기). 두 그래프 모두 편집용 컴파일이라 노드
+    // 키가 있어야 하고, 없으면 InvalidArgument다. 예:
+    //   audio->ReplaceGraph(handle, edited, 0.02f, soundgraph::SoundGraphReplaceMode::KeepState);
+    Result<void> ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound, float fadeSeconds,
+                              soundgraph::SoundGraphReplaceMode mode =
+                                  soundgraph::SoundGraphReplaceMode::Restart) noexcept;
+
+    // 보낸 ReplaceGraph가 끝나지 않았는지다: 교차 페이드가 끝나거나 실패한 것을 다음 프레임이 알 때
+    // 거짓이 된다. 재생이 일시정지면 페이드도 멈춰 참인 채다. 모르는 handle이면 거짓이다. 예(편집기
+    // — 연속 편집은 마지막 것만 보낸다):
+    //   if (!audio->IsReplacingGraph(handle)) { (void)audio->ReplaceGraph(handle, latest, 0.02f); }
+    bool IsReplacingGraph(PlaybackHandle handle) const noexcept;
+
+    // 마지막 ReplaceGraph가 제어 쪽에서 실패해 앞 그래프가 계속 도는지다. IsReplacingGraph가 거짓이
+    // 된 뒤에 보고, 다음 ReplaceGraph를 보내면 거짓이 된다. 모르는 handle이면 거짓이다.
+    bool HasGraphReplaceFailed(PlaybackHandle handle) const noexcept;
+
+    // 재생 중인 그래프의 중간 출력을 본다(3.60b.4절 — 편집기의 핀 툴팁과 연결선 표시). 값은 묶음의
+    // Read로 바로 읽는다(제어 묶음을 거치지 않는다). null이면 끈다. 재생마다 마지막 묶음 하나다.
+    // ReplaceGraph는 묶음을 놓으므로 보낸 뒤에 새 프로그램의 묶음을 다시 건다. 예:
+    //   auto set = soundgraph::SoundGraphProbeSet::TryCreate(allocator, program, probes);
+    //   (void)audio->SetGraphProbes(handle, set.Value());
+    // 끝난 재생은 아무 일도 하지 않는다. 오류: 잘못된 handle·그래프 재생 아님·묶음의 프로그램이
+    // 지금 프로그램이 아님 InvalidArgument, 할당 실패.
+    Result<void> SetGraphProbes(PlaybackHandle handle,
+                                SharedPtr<soundgraph::SoundGraphProbeSet> probes) noexcept;
 
     // SoundGraph 출력 감시다(3.57.44절 f7a1b — UE UMetasoundOutputSubsystem::WatchOutput). name은
     // 그래프 값 출력 이름(Sound.ValueOutput.* 노드)이고 형식은 Float·Int·Bool·Time·Trigger다.
@@ -782,6 +810,10 @@ private:
         // 냈는지다.
         SharedPtr<const soundgraph::SoundGraphProgram> graph;
         bool graphWarned = false;
+        // 보낸 그래프 교체가 끝나지 않았다(3.60b.3절).
+        bool graphReplacing = false;
+        // 마지막 교체가 실패했다.
+        bool graphReplaceFailed = false;
         // 재생별 일시정지 요청 값이다(3.58.1절 — 같은 값이면 명령을 싣지 않는다).
         bool paused = false;
         // 관찰자에 알릴 자막(3.59.3절 — 없거나 억제했으면 null)과 시작 위치(초)·우선순위 덮어쓰기,

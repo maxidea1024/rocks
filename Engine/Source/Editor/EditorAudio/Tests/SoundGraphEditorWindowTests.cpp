@@ -26,9 +26,9 @@ namespace {
 constexpr Guid PlaybackCommands[] = {editor::SoundGraphEditorPlayCommand,
                                      editor::SoundGraphEditorStopCommand,
                                      editor::SoundGraphEditorTogglePlaybackCommand};
-constexpr Guid ViewCommands[] = {editor::SoundGraphEditorHomeCommand,
-                                 editor::SoundGraphEditorCurveWiresCommand,
-                                 editor::SoundGraphEditorLineWiresCommand};
+constexpr Guid ViewCommands[] = {
+    editor::SoundGraphEditorHomeCommand, editor::SoundGraphEditorCurveWiresCommand,
+    editor::SoundGraphEditorAnimateWiresCommand, editor::SoundGraphEditorLineWiresCommand};
 
 // 메뉴의 항목 이름이 expected와 같은 순서로 같은지다(묶음 이름 포함).
 bool OutlineIs(Allocator& allocator, editor::MenuRegistry& menus, StringView menu,
@@ -124,8 +124,8 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
                                 "AutoArrange",
                                 "RefreshPatchNodes",
                                 "Wires"};
-    const StringView wires[] = {editor::SoundGraphEditorWireShapeSection, "CurveWires",
-                                "LineWires"};
+    const StringView wires[] = {editor::SoundGraphEditorWireShapeSection, "CurveWires", "LineWires",
+                                editor::SoundGraphEditorWireActivitySection, "AnimateWires"};
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorToolBarName, graph));
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphPatchEditorToolBarName, patch));
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorWiresMenuName, wires));

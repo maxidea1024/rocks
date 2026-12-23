@@ -895,80 +895,107 @@ const SoundNodeType TriggerAccumulateNode{"Sound.TriggerAccumulate",
                                           &DescribeAccumulate,
                                           &TriggerStateBytes<AccumulateState>,
                                           &TriggerStateInit<AccumulateState>,
-                                          &ExecuteAccumulate};
-const SoundNodeType TriggerAnyNode{"Sound.TriggerAny", 1,          &DescribeAny, &NoTriggerState,
-                                   &NoTriggerInit,     &ExecuteAny};
-const SoundNodeType TriggerChanceNode{"Sound.TriggerChance",           1,           &DescribeChance,
-                                      &TriggerStateBytes<ChanceState>, &InitChance, &ExecuteChance};
+                                          &ExecuteAccumulate,
+                                          &CopySoundNodeState};
+const SoundNodeType TriggerAnyNode{
+    "Sound.TriggerAny", 1,           &DescribeAny,       &NoTriggerState,
+    &NoTriggerInit,     &ExecuteAny, &CopySoundNodeState};
+const SoundNodeType TriggerChanceNode{"Sound.TriggerChance",
+                                      1,
+                                      &DescribeChance,
+                                      &TriggerStateBytes<ChanceState>,
+                                      &InitChance,
+                                      &ExecuteChance,
+                                      &CopySeededSoundNodeState<ChanceState>};
 const SoundNodeType TriggerCompareNode{
-    "Sound.TriggerCompare", 1, &DescribeCompare, &NoTriggerState, &NoTriggerInit, &ExecuteCompare};
+    "Sound.TriggerCompare", 1, &DescribeCompare, &NoTriggerState, &NoTriggerInit, &ExecuteCompare,
+    &CopySoundNodeState};
 const SoundNodeType TriggerControlNode{"Sound.TriggerControl",
                                        1,
                                        &DescribeControl,
                                        &TriggerStateBytes<GateState>,
                                        &TriggerStateInit<GateState>,
-                                       &ExecuteControl};
+                                       &ExecuteControl,
+                                       &CopySoundNodeState};
 const SoundNodeType TriggerCounterNode{"Sound.TriggerCounter",
                                        1,
                                        &DescribeCounter,
                                        &TriggerStateBytes<CounterState>,
                                        &TriggerStateInit<CounterState>,
-                                       &ExecuteCounter};
+                                       &ExecuteCounter,
+                                       &CopySoundNodeState};
 const SoundNodeType TriggerDelayNode{"Sound.TriggerDelay",
                                      1,
                                      &DescribeDelay,
                                      &TriggerStateBytes<DelayState>,
                                      &TriggerStateInit<DelayState>,
-                                     &ExecuteDelay};
+                                     &ExecuteDelay,
+                                     &CopySoundNodeState};
 const SoundNodeType TriggerOnThresholdNode{"Sound.TriggerOnThreshold",
                                            1,
                                            &DescribeOnThreshold,
                                            &TriggerStateBytes<ThresholdState>,
                                            &TriggerStateInit<ThresholdState>,
-                                           &ExecuteOnThreshold};
+                                           &ExecuteOnThreshold,
+                                           &CopySoundNodeState};
 const SoundNodeType TriggerOnValueChangeNode{"Sound.TriggerOnValueChange",
                                              1,
                                              &DescribeOnValueChange,
                                              &TriggerStateBytes<ValueChangeState>,
                                              &TriggerStateInit<ValueChangeState>,
-                                             &ExecuteOnValueChange};
-const SoundNodeType TriggerOnceNode{
-    "Sound.TriggerOnce",          1,           &DescribeOnce, &TriggerStateBytes<GateState>,
-    &TriggerStateInit<GateState>, &ExecuteOnce};
-const SoundNodeType TriggerPipeNode{
-    "Sound.TriggerPipe",          1,           &DescribeDelay, &TriggerStateBytes<PipeState>,
-    &TriggerStateInit<PipeState>, &ExecutePipe};
+                                             &ExecuteOnValueChange,
+                                             &CopySoundNodeState};
+const SoundNodeType TriggerOnceNode{"Sound.TriggerOnce",
+                                    1,
+                                    &DescribeOnce,
+                                    &TriggerStateBytes<GateState>,
+                                    &TriggerStateInit<GateState>,
+                                    &ExecuteOnce,
+                                    &CopySoundNodeState};
+const SoundNodeType TriggerPipeNode{"Sound.TriggerPipe",
+                                    1,
+                                    &DescribeDelay,
+                                    &TriggerStateBytes<PipeState>,
+                                    &TriggerStateInit<PipeState>,
+                                    &ExecutePipe,
+                                    &CopySoundNodeState};
 const SoundNodeType TriggerRepeatNode{"Sound.TriggerRepeat",
                                       1,
                                       &DescribeRepeat,
                                       &TriggerStateBytes<RepeatState>,
                                       &TriggerStateInit<RepeatState>,
-                                      &ExecuteRepeat};
+                                      &ExecuteRepeat,
+                                      &CopySoundNodeState};
 const SoundNodeType TriggerRouteNode{"Sound.TriggerRoute",
                                      1,
                                      &DescribeRoute,
                                      &TriggerStateBytes<RouteState>,
                                      &TriggerStateInit<RouteState>,
-                                     &ExecuteRoute};
+                                     &ExecuteRoute,
+                                     &CopySoundNodeState};
 const SoundNodeType TriggerSelectNode{
-    "Sound.TriggerSelect", 1, &DescribeSelect, &NoTriggerState, &NoTriggerInit, &ExecuteSelect};
+    "Sound.TriggerSelect", 1, &DescribeSelect, &NoTriggerState, &NoTriggerInit, &ExecuteSelect,
+    &CopySoundNodeState};
 const SoundNodeType TriggerSequenceNode{"Sound.TriggerSequence",
                                         1,
                                         &DescribeSequence,
                                         &TriggerStateBytes<RouteState>,
                                         &TriggerStateInit<RouteState>,
-                                        &ExecuteSequence};
+                                        &ExecuteSequence,
+                                        &CopySoundNodeState};
 const SoundNodeType TriggerToggleNode{"Sound.TriggerToggle",
                                       1,
                                       &DescribeToggle,
                                       &TriggerStateBytes<ToggleState>,
                                       &TriggerStateInit<ToggleState>,
-                                      &ExecuteToggle};
+                                      &ExecuteToggle,
+                                      &CopySoundNodeState};
 const SoundNodeType TriggerOnNanNode{"Sound.TriggerOnNan",
                                      1,
                                      &DescribeOnNan,
                                      &TriggerStateBytes<NanState>,
                                      &TriggerStateInit<NanState>,
-                                     &ExecuteOnNan};
+                                     &ExecuteOnNan,
+                                     &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

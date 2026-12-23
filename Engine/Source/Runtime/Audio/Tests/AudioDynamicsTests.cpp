@@ -352,6 +352,38 @@ TEST(Audio_DSP2_ResetClearsHistory) {
     CHECK(BitEqual(a.View(), b.View()));
 }
 
+// 재생 중 그래프 교체(3.60b절): 상태를 받은 처리기는 원본과 같은 소리를 이어 내고, 원본은 그대로
+// 돈다. lookahead 지연 이력도 옮긴다.
+TEST(Audio_DSP2_CopyStateContinues) {
+    SystemAllocator allocator;
+    RandomStream random(0x4C);
+    DynamicsSettings settings;
+    settings.ratio = 4.0f;
+    settings.peakMode = EnvelopePeakMode::RootMeanSquared;
+    settings.lookaheadMs = 5.0f;
+    DynamicsProcessor source = MakeProcessor(2, settings, allocator);
+    PlanarBuffer noise = MakeBuffer(2, 3000, allocator);
+    FillRandom(noise.View(), random);
+    source.Process(noise.View());
+
+    // 받는 쪽에 다른 이력이 있어도 모두 덮는다.
+    DynamicsProcessor target = MakeProcessor(2, settings, allocator);
+    FillRandom(noise.View(), random);
+    target.Process(noise.View());
+    target.CopyStateFrom(source);
+
+    PlanarBuffer a = MakeBuffer(2, 2048, allocator);
+    FillRandom(a.View(), random);
+    PlanarBuffer b = MakeBuffer(2, 2048, allocator);
+    for (uint32 channel = 0; channel < 2; ++channel) {
+        memcpy(b.Channel(channel), a.Channel(channel), sizeof(float) * 2048);
+    }
+
+    target.Process(a.View());
+    source.Process(b.View());
+    CHECK(BitEqual(a.View(), b.View()));
+}
+
 TEST(Audio_DSP2_RejectsInvalidInput) {
     SystemAllocator system;
     const DynamicsSettings valid;

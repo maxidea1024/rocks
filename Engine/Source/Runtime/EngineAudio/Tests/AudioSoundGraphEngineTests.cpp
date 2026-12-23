@@ -6,6 +6,7 @@
 #include <EngineAudio/AudioEngineSettings.h>
 #include <Core/Math/MathUtility.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
+#include <SoundGraph/SoundGraphProbes.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <TestSupport/Test.h>
 
@@ -114,6 +115,54 @@ SoundSourceRef LevelGraphSound(Allocator& allocator, bool looping = false,
         playable.attenuation = attenuation;
     }
 
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    return sound ? sound.Value() : SoundSourceRef{};
+}
+
+// OnPlay → Clip Player(0에서 1로 오르는 clip) → mono 출력이다. 출력 크기가 재생 위치다. keys면 노드
+// 키를 단다(편집용 컴파일과 같다 — 3.60b절).
+SoundSourceRef RampGraphSound(Allocator& allocator, bool keys) noexcept {
+    const uint32 frames = TestRate * GraphClipSeconds;
+    auto pcm = SoundPcm::TryAllocate(allocator, 1, frames, TestRate);
+    if (!pcm) {
+        return SoundSourceRef{};
+    }
+
+    Span<float> samples = pcm.Value()->MutableChannel(0);
+    for (uint32 frame = 0; frame < frames; ++frame) {
+        samples[frame] = static_cast<float>(frame) / static_cast<float>(frames);
+    }
+
+    SoundGraphBuilder builder(allocator);
+    SoundNodeSettings mono;
+    mono.ints[0] = 1;
+    auto player = builder.AddNode("Sound.ClipPlayer", mono);
+    auto clip = builder.AddClip(SharedPtr<const SoundPcm>(Move(pcm.Value())));
+    if (!player || !clip) {
+        return SoundSourceRef{};
+    }
+
+    SoundValue clipValue = SoundValue::Of(SoundPinType::Clip);
+    clipValue.intValue = static_cast<int32>(clip.Value());
+    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+                    builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
+                    (!keys || builder.SetNodeKey(player.Value(), Guid{0x3A, 1}).IsOk()) &&
+                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+                    builder.ConnectOutput(0, player.Value(), 10).IsOk();
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    if (!ok || !built) {
+        return SoundSourceRef{};
+    }
+
+    auto factory = SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, allocator,
+                                                                  Move(built.Value()), TestRate);
+    if (!factory) {
+        return SoundSourceRef{};
+    }
+
+    SoundPlayable playable;
+    playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
     auto sound = SoundSourceRef::TryCreate(allocator, playable);
     return sound ? sound.Value() : SoundSourceRef{};
 }
@@ -328,6 +377,61 @@ TEST(EngineAudio_SoundGraphLoopVirtualization) {
     CHECK(fixture.audio->ControlStats().generatorVoices == 0);
 }
 
+// 중간 출력 감시(3.60b.4절)는 voice가 없는 동안 걸어도, 가상이 되었다가 돌아와도 이어진다. 일시정지
+// 중에 건 것은 다시 돌 때부터 값이 있다.
+TEST(EngineAudio_SoundGraphProbesFollowVoice) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator, true);
+    REQUIRE(sound.IsValid());
+    const SharedPtr<const SoundGraphProgram> program =
+        sound.Get()->generator.Get()->AsSoundGraph()->Program();
+    const SoundGraphProbe probe{SoundGraphProbeKind::GraphInput, 0, program->FindInput("Level")};
+    const auto make = [&]() noexcept {
+        auto made = SoundGraphProbeSet::TryCreate(fixture.allocator, program,
+                                                  Span<const SoundGraphProbe>(&probe, 1));
+        return made ? made.Value() : SharedPtr<SoundGraphProbeSet>();
+    };
+    const SharedPtr<SoundGraphProbeSet> set = make();
+    const SharedPtr<SoundGraphProbeSet> paused = make();
+    REQUIRE(set && paused);
+    AudioEngineSubsystem& audio = *fixture.audio;
+    const AudioSceneId scene = audio.RegisterScene();
+    const Vec3d place(GraphFarDistance, 0.0, 0.0);
+    const PlaybackHandle handle = audio.PlayAtInScene(scene, sound, place).Value();
+    REQUIRE(fixture.Frames(SettleFrames));
+    REQUIRE(audio.ControlStats().virtualPlaybacks == 1);
+    REQUIRE(audio.SetGraphProbes(handle, set));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(!set->Read(0).hasValue);
+
+    audio.SetSceneListener(scene, place, Quatd::Identity());
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(set->Read(0).number == static_cast<double>(DefaultLevel));
+
+    // 다시 가상이 된 동안 바꾼 값은 새 인스턴스가 같은 묶음에 쓴다.
+    audio.SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    REQUIRE(fixture.Frames(SettleFrames * 4));
+    REQUIRE(audio.ControlStats().virtualPlaybacks == 1);
+    REQUIRE(audio.SetFloatParameter(handle, "Level", FirstLevel));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(set->Read(0).number == static_cast<double>(DefaultLevel));
+    audio.SetSceneListener(scene, place, Quatd::Identity());
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(set->Read(0).number == static_cast<double>(FirstLevel));
+
+    REQUIRE(audio.SetPlaybackPaused(handle, true));
+    REQUIRE(fixture.Frames(SettleFrames * 4));
+    REQUIRE(audio.SetGraphProbes(handle, paused));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(!paused->Read(0).hasValue);
+    REQUIRE(audio.SetPlaybackPaused(handle, false));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(paused->Read(0).number == static_cast<double>(FirstLevel));
+    REQUIRE(audio.Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
 // 블록 예산(3.57.8절): 예산 0 %(모든 블록이 넘는다 — 시간에 기대지 않는 결정적 시험)·연속 1블록이면
 // 첫 블록에서 끝나고 graphBudgetStops를 센다. audio.graph.seed는 seed 흐름의 시작값이다. 통계는
 // 인스턴스 수·arena byte를 센다.
@@ -404,6 +508,87 @@ TEST(EngineAudio_SoundGraphReplace) {
     REQUIRE(fixture.audio->Stop(handle, 0));
     REQUIRE(fixture.RunUntilIdle());
     CHECK(fixture.audio->ControlStats().graphInstances == 0);
+}
+
+// 상태를 잇는 교체(3.60b절): KeepState는 재생 위치가 계속 오르고 Restart는 처음으로 돌아간다. 노드
+// 키가 없는 그래프는 어느 쪽이든 InvalidArgument이고 도는 소리는 그대로다.
+TEST(EngineAudio_SoundGraphReplaceKeepsState) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = RampGraphSound(fixture.allocator, true);
+    const SoundSourceRef edited = RampGraphSound(fixture.allocator, true);
+    const SoundSourceRef unkeyed = RampGraphSound(fixture.allocator, false);
+    REQUIRE(sound.IsValid() && edited.IsValid() && unkeyed.IsValid());
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    constexpr uint32 BeforeFrames = 40;
+    constexpr float FadeSeconds = 0.02f;
+    REQUIRE(fixture.Frames(BeforeFrames));
+    const float before = GraphPeak(fixture);
+    REQUIRE(before > 0.0f);
+    CHECK(
+        fixture.audio->ReplaceGraph(handle, unkeyed, FadeSeconds, SoundGraphReplaceMode::KeepState)
+            .Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(
+        fixture.audio->ReplaceGraph(handle, edited, FadeSeconds, SoundGraphReplaceMode::KeepState));
+    REQUIRE(fixture.Frames(SettleFrames));
+    const float kept = GraphPeak(fixture);
+    CHECK(kept > before);
+    CHECK(fixture.audio->ControlStats().graphReplacements == 1);
+    CHECK(fixture.audio->ControlStats().graphInstances == 1);
+
+    REQUIRE(fixture.audio->ReplaceGraph(handle, sound, FadeSeconds));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphPeak(fixture) < before);
+
+    // 키 없는 그래프가 도는 재생에도 이을 수 없다.
+    REQUIRE(fixture.audio->ReplaceGraph(handle, unkeyed, FadeSeconds));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ReplaceGraph(handle, edited, FadeSeconds, SoundGraphReplaceMode::KeepState)
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
+// 교체 진행(3.60b.3절): 보낸 때부터 페이드가 끝난 것을 알 때까지 참이고 그동안의 교체는 Busy다.
+// 일시정지면 페이드가 멈춰 참인 채다. 실패하면 앞 그래프로 돌아가 파라미터가 그대로 닿는다.
+TEST(EngineAudio_SoundGraphReplaceProgress) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator);
+    const SoundSourceRef halved =
+        LevelGraphSound(fixture.allocator, false, SoundVirtualizationMode::Restart, 0.5f);
+    REQUIRE(sound.IsValid() && halved.IsValid());
+    CHECK(!fixture.audio->IsReplacingGraph(PlaybackHandle{}));
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    CHECK(!fixture.audio->IsReplacingGraph(handle));
+    REQUIRE(fixture.Frames(SettleFrames));
+
+    constexpr float FadeSeconds = 0.05f;
+    REQUIRE(fixture.audio->ReplaceGraph(handle, halved, FadeSeconds));
+    CHECK(fixture.audio->IsReplacingGraph(handle));
+    CHECK(fixture.audio->ReplaceGraph(handle, sound, 0.0f).Error() == ErrorCode::Busy);
+    REQUIRE(fixture.Frames(2));
+    CHECK(fixture.audio->IsReplacingGraph(handle));
+    REQUIRE(fixture.audio->SetPlaybackPaused(handle, true));
+    REQUIRE(fixture.Frames(SettleFrames * 4));
+    CHECK(fixture.audio->IsReplacingGraph(handle));
+    REQUIRE(fixture.audio->SetPlaybackPaused(handle, false));
+    REQUIRE(fixture.Frames(SettleFrames * 4));
+    CHECK(!fixture.audio->IsReplacingGraph(handle));
+
+    REQUIRE(fixture.audio->ReplaceGraph(handle, sound, 0.0f));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(!fixture.audio->IsReplacingGraph(handle));
+    CHECK(fixture.audio->ControlStats().graphReplacements == 2);
+    REQUIRE(fixture.audio->SetFloatParameter(handle, "Level", FirstLevel));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphNear(GraphPeak(fixture), FirstLevel * GraphDirectGain));
+
+    REQUIRE(fixture.audio->ReplaceGraph(handle, halved, FadeSeconds));
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(!fixture.audio->IsReplacingGraph(handle));
 }
 
 // 배열 파라미터(3.57.31절): 시작 전 배열은 첫 블록 전에, 새 배열은 Pick 뒤에 나온다. 같은 내용은

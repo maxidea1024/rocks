@@ -7,6 +7,7 @@
 #include "EditorAudioLog.h"
 #include "Members/SoundGraphMemberRow.h"
 #include "Members/SoundGraphMembersView.h"
+#include "SoundGraphEditing.h"
 #include "SoundPreviewPlayer.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -27,9 +28,16 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphSessionModel.h>
+#include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphPinValue.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
+#include <SoundGraph/SoundGraphTypes.h>
+#include <SoundGraphTools/SoundDocumentNodeType.h>
+#include <SoundGraphTools/SoundGraphCatalog.h>
+#include <SoundGraphTools/SoundGraphSchema.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Commands.h>
@@ -54,6 +62,16 @@ constexpr StringView SelfCheckClipNode = "Clip Player (Mono)";
 constexpr StringView SelfCheckDropMenuCapture = "SoundGraphDropMenuWindow.ppm";
 constexpr StringView SelfCheckDropCapture = "SoundGraphDropWindow.ppm";
 constexpr uint32 SelfCheckClipFrames = 1024;
+// 재생 화면에 쓰는 발진기와 그 주파수(Hz), 출력 앞 이득(-40 dB)이다. 검사가 장치로 소리를 내지
+// 않게 들리지 않는 높이로 하고, 스피커가 크게 움직이지 않게 줄인다.
+constexpr StringView SelfCheckToneNode = "Sine (Wavetable)";
+constexpr StringView SelfCheckOutputType = "Sound.Output.Stereo";
+constexpr double SelfCheckToneFrequency = 5.0;
+constexpr double SelfCheckToneGain = 0.01;
+constexpr uint32 SelfCheckToneChannels = 2;
+constexpr StringView SelfCheckPlayingCapture = "SoundGraphPlayingWindow.ppm";
+// 연결선에 세기가 보이기를 기다리는 상한이다. 판정은 상태로 하고 끝나지 않을 때만 쓴다.
+constexpr double SelfCheckPlayingLimitSeconds = 120.0;
 // 놓는 점과 노드 사이의 간격이다(그래프 단위).
 constexpr float SelfCheckDropGap = 48.0f;
 
@@ -412,7 +430,7 @@ bool SoundGraphEditorWindow::SelfCheckMembers(const PanelSelfCheckContext& conte
            passed;
 }
 
-bool SoundGraphEditorWindow::SelfCheckPlayback() noexcept {
+bool SoundGraphEditorWindow::SelfCheckPlayback(const PanelSelfCheckContext& context) noexcept {
     const ui::CommandList& commands = *commands_;
     if (kind_ == SoundGraphEditorKind::Patch) {
         return Expect(!commands.IsEnabled(SoundGraphEditorPlayCommand) &&
@@ -426,8 +444,172 @@ bool SoundGraphEditorWindow::SelfCheckPlayback() noexcept {
     const bool stopped = commands.Execute(SoundGraphEditorTogglePlaybackCommand) &&
                          !player_->IsPlaying(asset_) &&
                          !commands.IsEnabled(SoundGraphEditorStopCommand);
-    return Expect(played, "Play starts the sound graph") &&
-           Expect(stopped, "Toggle Playback stops the playing sound graph");
+    const bool passed = Expect(played, "Play starts the sound graph") &&
+                        Expect(stopped, "Toggle Playback stops the playing sound graph");
+    if (!passed || canvas_->Model()->IsReadOnly() || !context.capture.IsBound() ||
+        !context.drawFrames.IsBound()) {
+        return passed;
+    }
+
+    return SelfCheckPlayingWires(context);
+}
+
+bool SoundGraphEditorWindow::AddSelfCheckNode(StringView displayName, Guid& node) noexcept {
+    canvas_->ClearSelection();
+    if (!AddNodeFromMenu(displayName) || canvas_->Selection().Count() != 1) {
+        return false;
+    }
+
+    node = *canvas_->Selection().begin();
+    return true;
+}
+
+bool SoundGraphEditorWindow::UndoToNodeCount(usize count) noexcept {
+    usize nodes = 0;
+    while (CountNodes(nodes) && nodes > count && canvas_->UndoEdit()) {
+    }
+
+    return CountNodes(nodes) && nodes == count;
+}
+
+bool SoundGraphEditorWindow::AddSelfCheckTone(nodegraph::GraphEdge& wire) noexcept {
+    Guid tone;
+    Guid gain;
+    if (!AddSelfCheckNode(SelfCheckToneNode, tone) || !AddSelfCheckNode(SelfCheckNode, gain)) {
+        return false;
+    }
+
+    const Guid graph = canvas_->Graph();
+    const auto connect = [&](const SoundGraphEditing& edit) noexcept -> Result<void> {
+        NamePool* names = edit.context.registry.Names();
+        const nodegraph::Graph* shown = edit.context.view.FindGraph(graph);
+        if (names == nullptr || shown == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        Guid output;
+        for (const nodegraph::GraphNode& node : shown->nodes) {
+            const auto type = names->Acquire(node.type);
+            output = type && type.Value().View() == SelfCheckOutputType ? node.id : output;
+        }
+
+        const auto join = [&](Guid from, StringView fromPin, Guid to,
+                              StringView toPin) noexcept -> Result<nodegraph::GraphEdge> {
+            using Joined = Result<nodegraph::GraphEdge>;
+            auto fromKey = names->TryIntern(fromPin);
+            auto toKey = names->TryIntern(toPin);
+            if (!fromKey || !toKey) {
+                return Joined::Failure(!fromKey ? fromKey.Error() : toKey.Error());
+            }
+
+            nodegraph::GraphEdge edge;
+            edge.fromNode = from;
+            edge.fromPin = fromKey.Value();
+            edge.toNode = to;
+            edge.toPin = toKey.Value();
+            auto connected = edit.commands.Connect(graph, edge);
+            return connected ? Joined::Success(edge) : Joined::Failure(connected.Error());
+        };
+        const auto setFloat = [&](Guid node, StringView pin, double number) noexcept {
+            auto key = names->TryIntern(pin);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            nodegraph::GraphPinValueQuery query;
+            query.view = &edit.context.view;
+            query.graph = graph;
+            query.pin = key.Value();
+            query.type = static_cast<nodegraph::PinTypeId>(soundgraph::SoundPinType::Float);
+            query.allocator = &allocator_;
+            nodegraph::GraphPinValue value;
+            value.kind = nodegraph::GraphPinValueKind::Float;
+            value.components[0] = number;
+            Array<uint8> record(allocator_);
+            nodegraph::GraphPinValueReject reject;
+            if (auto encoded =
+                    edit.context.catalog.Schema().EncodePinValue(query, value, record, reject);
+                !encoded) {
+                return encoded;
+            }
+
+            return edit.commands.SetInputDefault(graph, node, key.Value(), record.View());
+        };
+
+        auto first = join(tone, "Audio", gain, "In");
+        if (!first) {
+            return Result<void>::Failure(first.Error());
+        }
+
+        wire = first.Value();
+        for (uint32 channel = 0; channel < SelfCheckToneChannels; ++channel) {
+            auto joined =
+                join(gain, "Out", output, soundgraph::SoundOutputChannelPinNames[channel]);
+            if (!joined) {
+                return Result<void>::Failure(joined.Error());
+            }
+        }
+
+        if (auto set = setFloat(tone, "Frequency", SelfCheckToneFrequency); !set) {
+            return set;
+        }
+
+        return setFloat(gain, "Gain", SelfCheckToneGain);
+    };
+    return EditSoundGraph(EditTarget(), allocator_, "connect the self check tone",
+                          Text::FromValue("Connect Self Check Tone"),
+                          SoundGraphEditBuilder::CreateLambda(connect));
+}
+
+bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& context) noexcept {
+    nodegraph::GraphEdge wire;
+    usize before = 0;
+    if (!Expect(CountNodes(before), "the sound graph can be read before the playback check")) {
+        return false;
+    }
+
+    if (!AddSelfCheckTone(wire)) {
+        (void)UndoToNodeCount(before);
+        return Expect(false, "a sine is connected to the output for playback");
+    }
+
+    // 노드를 펴고 다 보이게 해야 연결선이 그려진다.
+    const SharedPtr<ui::CommandList> graph = ElementCommands();
+    const bool arranged = graph && graph->Execute(GraphAutoArrangeCommand);
+    canvas_->ClearSelection();
+    const ui::CommandList& commands = *commands_;
+    bool passed = Expect(arranged && context.drawFrames.Execute() && canvas_->FitAll() &&
+                             commands.Execute(SoundGraphEditorPlayCommand),
+                         "the connected sound graph plays");
+    if (passed) {
+        const uint64 start = platform::MonotonicTicks();
+        const double limit =
+            SelfCheckPlayingLimitSeconds * static_cast<double>(platform::MonotonicTickFrequency());
+        while (player_->IsPlaying(asset_) && !(canvas_->PaintedWireSignal(wire) > 0.0f) &&
+               static_cast<double>(platform::MonotonicTicks() - start) < limit &&
+               context.drawFrames.Execute()) {
+        }
+
+        if (player_->EndReason() == PlaybackEndReason::Ignored) {
+            Log::Warning(LogEditorAudio, "The playing sound graph was not checked because there is "
+                                         "no audio output device");
+        } else {
+            passed = Expect(canvas_->PaintedWireSignal(wire) > 0.0f,
+                            "the wires of a playing sound graph show its signal") &&
+                     Expect(context.capture.Execute(SelfCheckPlayingCapture),
+                            "the playing sound graph is captured");
+        }
+
+        player_->Stop();
+        passed = Expect(context.drawFrames.Execute() && canvas_->PaintedWireSignal(wire) == 0.0f,
+                        "the wires show no signal after the playback stops") &&
+                 passed;
+    }
+
+    // 노드 둘을 더한 것이 첫 편집이라, 노드 수가 돌아오면 뒤의 편집도 모두 되돌려졌다.
+    const bool undone = UndoToNodeCount(before);
+    canvas_->ClearSelection();
+    return Expect(undone, "undo removes the self check tone") && passed;
 }
 
 bool SoundGraphEditorWindow::SelfCheckDiagnostics(const PanelSelfCheckContext& context) noexcept {
@@ -484,7 +666,7 @@ bool SoundGraphEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noe
         passed = SelfCheckDrop(context) && passed;
     }
 
-    passed = SelfCheckPlayback() && passed;
+    passed = SelfCheckPlayback(context) && passed;
     return SelfCheckDiagnostics(context) && passed;
 }
 

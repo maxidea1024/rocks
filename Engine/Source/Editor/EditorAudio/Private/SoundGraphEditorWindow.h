@@ -3,6 +3,8 @@
 #include "SoundGraphAssetDropTarget.h"
 #include "SoundGraphEditing.h"
 #include "SoundGraphEditorChecker.h"
+#include "SoundGraphLiveUpdater.h"
+#include "SoundGraphPinValues.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -54,6 +56,7 @@ class GraphCanvas;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class ShellExtensions;
+class SoundGraphEditorPreferences;
 class SoundGraphMembersView;
 class SoundPreviewPlayer;
 struct GraphContextMenuContext;
@@ -75,6 +78,7 @@ struct SoundGraphEditorWindowArgs {
     soundgraph::SoundGraphNodeRegistry* nodes = nullptr;
     SharedPtr<const GraphVisualRegistry> visuals;
     SoundPreviewPlayer* player = nullptr;
+    SoundGraphEditorPreferences* preferences = nullptr;
     // Patch 노드의 에셋을 여는 셸 재료다.
     AssetKindRegistry* kinds = nullptr;
     EditorNotifications* notifications = nullptr;
@@ -111,13 +115,18 @@ public:
     // 이 에셋의 재생을 멈추고 그래프와 세부 패널을 놓는다. 두 번째부터는 할 일이 없다.
     void Release() noexcept;
 
-    // 밀린 자동 검사와 멤버 목록 갱신을 한다(셸 프레임마다 — 3.60a.5절).
+    // 밀린 자동 검사, 재생 중인 그래프의 교체와 값 표시, 멤버 목록 갱신을 한다(셸 프레임마다
+    // — 3.60a.5, 3.60b.3절).
     void Update() noexcept;
     bool NeedsFrames() const noexcept;
 
     // Members 탭이다.
     SoundGraphMembersView* Members() const noexcept {
         return members_.Get();
+    }
+
+    const SoundGraphPinValues& PinValues() const noexcept {
+        return values_;
     }
 
     const SoundGraphEditorChecker& Checker() const noexcept {
@@ -179,7 +188,17 @@ private:
     // clip을 만들어 그래프에 끌어 놓고 노드 메뉴와 놓인 노드의 화면을 남긴다. self-test
     // 프로젝트에서만 한다.
     bool SelfCheckDrop(const PanelSelfCheckContext& context) noexcept;
-    bool SelfCheckPlayback() noexcept;
+    bool SelfCheckPlayback(const PanelSelfCheckContext& context) noexcept;
+    // 들리지 않는 낮은 사인파를 출력에 이어 재생하고 연결선에 세기가 보이는 화면을 남긴다. 출력
+    // 장치가 없으면 로그만 남기고 참이다.
+    bool SelfCheckPlayingWires(const PanelSelfCheckContext& context) noexcept;
+    // 노드 메뉴로 displayName 노드를 더하고 그 id를 준다.
+    bool AddSelfCheckNode(StringView displayName, Guid& node) noexcept;
+    // 보이는 그래프의 노드가 count개가 될 때까지 되돌린다.
+    bool UndoToNodeCount(usize count) noexcept;
+    // 노드 메뉴로 사인파와 이득을 더해 출력의 두 채널에 잇는다. wire는 사인파의 간선이다. 실패하면
+    // 앞의 편집이 남을 수 있다.
+    bool AddSelfCheckTone(nodegraph::GraphEdge& wire) noexcept;
     bool SelfCheckDiagnostics(const PanelSelfCheckContext& context) noexcept;
     // 보이는 그래프의 노드 수다. 읽지 못하면 거짓이다.
     bool CountNodes(usize& count) const noexcept;
@@ -212,6 +231,10 @@ private:
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
     Array<Name> outputTypes_;
     SoundGraphEditorChecker checker_;
+    // 재생 중인 그래프에 편집을 반영한다(Patch 창은 쓰지 않는다).
+    SoundGraphLiveUpdater live_;
+    // 핀 툴팁과 연결선의 값이다.
+    SoundGraphPinValues values_;
     SoundGraphAssetDropTarget assetDrop_;
     // 문맥 메뉴를 연 핀, 고른 노드들, 사용자다. 메뉴 항목이 쓴다.
     soundgraph::SoundGraphPinRef promotePin_;

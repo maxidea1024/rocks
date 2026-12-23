@@ -15,17 +15,18 @@ public sealed class EditorAudio : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    protected override string[] PublicDependencies => ["Core"];
+    // ObjectRuntime, MetaSchema: the generated reflection of the editor user settings (EditorAudio/SoundGraphEditorUserSettings.h).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema"];
 
     // ModuleLoader: the module entry and the preview engine. EditorShellApi: finding the shell. EditorFramework, EditorBackend: the shell
     // extensions, asset kinds, notifications and the shell asset session. AssetDatabase, AssetRuntime, AssetCooker: the open editor packages,
     // their bulk data and the patch dependency opener. AudioAssets, SoundGraph, SoundGraphTools, NodeGraph: the sound assets and the graph
-    // compiler. Engine, EngineAudio, Audio: the preview engine. Config, Tags: the shell context the preview engine borrows.
+    // compiler. Engine, EngineAudio, Audio: the preview engine. Config, Tags: the shell context the preview engine borrows and the editor user settings.
     // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. Inspector: the asset field of clip and bank pins. ToolElements: the dock area of the editor window. PlatformWindow: the clipboard of the
     // member name boxes.
     protected override string[] PrivateDependencies =>
     [
-        "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime",
+        "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime",
         "AssetCooker", "AudioAssets", "SoundGraph", "SoundGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "Inspector", "Engine", "EngineAudio", "Audio", "Config", "Tags",
         "ToolElements", "PlatformWindow", "UiFramework", "UiCore", "Localization"
     ];

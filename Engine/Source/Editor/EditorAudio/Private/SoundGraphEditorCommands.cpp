@@ -5,6 +5,7 @@
 #include "SoundGraphEditorCommands.h"
 
 #include "SoundGraphEditorChecker.h"
+#include "SoundGraphEditorPreferences.h"
 #include "SoundPreviewPlayer.h"
 
 #include <Core/Containers/Array.h>
@@ -111,7 +112,8 @@ MakeSoundGraphEditorCommandList(Allocator& allocator,
                                 const SoundGraphEditorCommandArgs& args) noexcept {
     using Made = Result<SharedPtr<ui::CommandList>>;
     if (!args.set || args.bindings == nullptr || args.checker == nullptr ||
-        args.outputTypes.IsEmpty() || (args.player != nullptr && args.asset.IsNull())) {
+        args.preferences == nullptr || args.outputTypes.IsEmpty() ||
+        (args.player != nullptr && args.asset.IsNull())) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -149,6 +151,21 @@ MakeSoundGraphEditorCommandList(Allocator& allocator,
     if (mapped) {
         mapped = list.Value()->Map(SoundGraphEditorLineWiresCommand,
                                    GraphWireShapeAction(args.canvas, GraphWireShape::Line));
+    }
+
+    if (mapped) {
+        SoundGraphEditorPreferences* preferences = args.preferences;
+        const WeakPtr<GraphCanvas> canvas = args.canvas;
+        mapped = list.Value()->Map(
+            SoundGraphEditorAnimateWiresCommand,
+            {.execute = Delegate<void()>::CreateLambda([preferences]() noexcept {
+                 preferences->SetAnimatesWires(!preferences->AnimatesWires());
+             }),
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [canvas]() noexcept { return static_cast<bool>(LockOpenGraphCanvas(canvas)); }),
+             .isChecked = Delegate<bool()>::CreateLambda([canvas, preferences]() noexcept {
+                 return LockOpenGraphCanvas(canvas) && preferences->AnimatesWires();
+             })});
     }
 
     if (mapped) {

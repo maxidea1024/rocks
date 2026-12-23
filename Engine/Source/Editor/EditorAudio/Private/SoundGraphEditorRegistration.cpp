@@ -88,7 +88,11 @@ constexpr CommandRow CommandRows[] = {
     {SoundGraphEditorRefreshPatchNodesCommand,
      Loc("SoundGraphEditor.Commands.RefreshPatchNodes", "Refresh Patch Nodes"),
      Loc("SoundGraphEditor.Commands.RefreshPatchNodesToolTip",
-         "Updates the pins of patch nodes to match their patches.")}};
+         "Updates the pins of patch nodes to match their patches.")},
+    {SoundGraphEditorAnimateWiresCommand,
+     Loc("SoundGraphEditor.Commands.AnimateWires", "Animate Wires"),
+     Loc("SoundGraphEditor.Commands.AnimateWiresToolTip",
+         "Shows sound levels and values on the wires while the graph plays.")}};
 
 constexpr ui::VectorImageKey RefreshPatchNodesIcon =
     ui::VectorImageKey::FromPath("SoundGraphEditor/RefreshPatchNodes");
@@ -189,9 +193,17 @@ Result<void> AddWiresMenu(MenuRegistry& menus, const MenuOwnerToken& owner) noex
         return added;
     }
 
-    return menus.AddEntry(
-        owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireShapeSection,
-        CommandEntry("LineWires", SoundGraphEditorLineWiresCommand, {}, ui::MenuCheckKind::Radio));
+    if (auto added =
+            menus.AddEntry(owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireShapeSection,
+                           CommandEntry("LineWires", SoundGraphEditorLineWiresCommand, {},
+                                        ui::MenuCheckKind::Radio));
+        !added) {
+        return added;
+    }
+
+    return menus.AddEntry(owner, SoundGraphEditorWiresMenuName, SoundGraphEditorWireActivitySection,
+                          CommandEntry("AnimateWires", SoundGraphEditorAnimateWiresCommand, {},
+                                       ui::MenuCheckKind::Check));
 }
 
 } // namespace
@@ -222,6 +234,7 @@ Result<void> SoundGraphEditorRegistration::Register(const Shell& shell,
     commands_ = &shell.commands;
     notifications_ = &shell.notifications;
     player_ = &shell.player;
+    preferences_.Attach(shell.extensions);
     Result<void> registered = RegisterCommands(shell, lease);
     if (registered) {
         registered = RegisterToolBars(shell.menus, lease);
@@ -267,6 +280,7 @@ void SoundGraphEditorRegistration::Release() noexcept {
     commands_ = nullptr;
     notifications_ = nullptr;
     player_ = nullptr;
+    preferences_.Detach();
 }
 
 void SoundGraphEditorRegistration::ReleaseNodes() noexcept {
@@ -512,6 +526,7 @@ SoundGraphEditorRegistration::Make(SoundGraphEditorKind kind,
                                    .nodes = nodes_.Get(),
                                    .visuals = visuals_,
                                    .player = player_,
+                                   .preferences = &preferences_,
                                    .kinds = kinds_,
                                    .notifications = notifications_,
                                    .generic = commands_->FindSet(GenericCommandSetName),

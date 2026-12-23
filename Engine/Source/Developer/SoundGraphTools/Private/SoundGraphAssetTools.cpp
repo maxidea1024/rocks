@@ -378,51 +378,65 @@ Result<void> SoundGraphWaveTableBankTableIds(const SoundGraph& asset, ObjectRegi
 
 #if ROCKS_WITH_EDITOR_DATA
 
+namespace {
+
 Result<SharedPtr<const SoundGraphProgram>>
-CompileSoundGraphAsset(const SoundGraph& asset, ObjectRegistry& registry,
-                       const ObjectAccessContext& access, const SoundGraphNodeRegistry& nodes,
-                       Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
-                       Array<uint8>& bytes, bool stripEditorOnly,
-                       const SoundGraphPatchProvider* patches) noexcept {
-    using Compiled = Result<SharedPtr<const SoundGraphProgram>>;
+CompileWithTables(const nodegraph::GraphDocument& document, Guid asset,
+                  const SoundGraphReferenceIds& tables, const SoundGraphNodeRegistry& nodes,
+                  Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
+                  Array<uint8>& bytes, bool stripEditorOnly, const SoundGraphPatchProvider* patches,
+                  SoundGraphProbeTable* probes) noexcept {
     bytes.Clear();
-    Array<Guid> clipIds(allocator);
-    if (auto table = SoundGraphClipTableIds(asset, registry, access, clipIds); !table) {
-        return Compiled::Failure(table.Error());
-    }
-
-    Array<Guid> modulatorIds(allocator);
-    Array<Guid> parameterIds(allocator);
-    if (auto table =
-            SoundGraphModulationTableIds(asset, registry, access, modulatorIds, parameterIds);
-        !table) {
-        return Compiled::Failure(table.Error());
-    }
-
-    Array<Guid> busIds(allocator);
-    if (auto table = SoundGraphSignalBusTableIds(asset, registry, access, busIds); !table) {
-        return Compiled::Failure(table.Error());
-    }
-
-    Array<Guid> bankIds(allocator);
-    if (auto table = SoundGraphWaveTableBankTableIds(asset, registry, access, bankIds); !table) {
-        return Compiled::Failure(table.Error());
-    }
-
-    const SoundGraphCompileInput input{
-        asset.document,      nodes.Registry(), nodes.Catalog(), nodes.Names(),
-        clipIds.View(),      asset.Id().value, stripEditorOnly, modulatorIds.View(),
-        parameterIds.View(), busIds.View(),    patches,         bankIds.View()};
-    auto compiled = CompileSoundGraph(input, allocator, diagnostics);
+    const SoundGraphCompileInput input{.document = document,
+                                       .registry = nodes.Registry(),
+                                       .catalog = nodes.Catalog(),
+                                       .names = nodes.Names(),
+                                       .clips = tables.clips.View(),
+                                       .asset = asset,
+                                       .stripEditorOnly = stripEditorOnly,
+                                       .modulators = tables.modulators.View(),
+                                       .modulationParameters = tables.modulationParameters.View(),
+                                       .signalBuses = tables.signalBuses.View(),
+                                       .patches = patches,
+                                       .waveTableBanks = tables.waveTableBanks.View(),
+                                       .keepNodeKeys = !stripEditorOnly};
+    auto compiled = CompileSoundGraph(input, allocator, diagnostics, probes);
     if (!compiled) {
         return compiled;
     }
 
     if (auto written = WriteSoundGraphProgram(*compiled.Value(), bytes); !written) {
-        return Compiled::Failure(written.Error());
+        return Result<SharedPtr<const SoundGraphProgram>>::Failure(written.Error());
     }
 
     return compiled;
+}
+
+} // namespace
+
+Result<SharedPtr<const SoundGraphProgram>> CompileSoundGraphAsset(
+    const SoundGraph& asset, ObjectRegistry& registry, const ObjectAccessContext& access,
+    const SoundGraphNodeRegistry& nodes, Allocator& allocator,
+    nodegraph::GraphDiagnosticList& diagnostics, Array<uint8>& bytes, bool stripEditorOnly,
+    const SoundGraphPatchProvider* patches, SoundGraphProbeTable* probes) noexcept {
+    bytes.Clear();
+    SoundGraphReferenceIds tables(allocator);
+    if (auto listed = SoundGraphTableIds(asset, registry, access, tables); !listed) {
+        return Result<SharedPtr<const SoundGraphProgram>>::Failure(listed.Error());
+    }
+
+    return CompileWithTables(asset.document, asset.Id().value, tables, nodes, allocator,
+                             diagnostics, bytes, stripEditorOnly, patches, probes);
+}
+
+Result<SharedPtr<const SoundGraphProgram>>
+CompileSoundGraphDocument(const nodegraph::GraphDocument& document, Guid asset,
+                          const SoundGraphReferenceIds& tables, const SoundGraphNodeRegistry& nodes,
+                          Allocator& allocator, nodegraph::GraphDiagnosticList& diagnostics,
+                          Array<uint8>& bytes, const SoundGraphPatchProvider* patches,
+                          SoundGraphProbeTable* probes) noexcept {
+    return CompileWithTables(document, asset, tables, nodes, allocator, diagnostics, bytes, false,
+                             patches, probes);
 }
 
 #endif

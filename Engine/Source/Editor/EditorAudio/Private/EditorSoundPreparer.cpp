@@ -23,9 +23,12 @@
 #include <Core/Move.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
+#include <SoundGraph/SoundGraphProgramFormat.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphNodeRegistry.h>
 #include <SoundGraphTools/SoundGraphPatchTools.h>
@@ -134,10 +137,11 @@ Result<void> LoadPackageData(EditorPackageSet& packages, const EditorPackageInfo
 }
 
 // 그래프 문서를 지금 상태로 컴파일해 싣는다. 부르는 Patch는 opener가 편집 패키지에서 연다(쿠킹과
-// 같은 길). 그래프가 아니면 아무것도 하지 않는다.
+// 같은 길). 그래프가 아니면 아무것도 하지 않는다. probes가 있으면 출력 핀의 출처를 채운다.
 Result<void> CompileGraph(EditorPackageSet& packages, const EditorPackageInfo& info,
                           const soundgraph::SoundGraphNodeRegistry& nodes,
                           const soundgraph::SoundGraphPatchSources& patches, Allocator& allocator,
+                          soundgraph::SoundGraphProbeTable* probes,
                           EditorSoundFailure& failure) noexcept {
     ObjectRegistry& registry = packages.Registry();
     const ObjectAccessContext access = packages.Access();
@@ -157,8 +161,9 @@ Result<void> CompileGraph(EditorPackageSet& packages, const EditorPackageInfo& i
 
     Array<uint8> bytes(allocator);
     nodegraph::GraphDiagnosticList diagnostics(allocator);
-    auto compiled = soundgraph::CompileSoundGraphAsset(
-        *graph.Value(), registry, access, nodes, allocator, diagnostics, bytes, false, &patches);
+    auto compiled =
+        soundgraph::CompileSoundGraphAsset(*graph.Value(), registry, access, nodes, allocator,
+                                           diagnostics, bytes, false, &patches, probes);
     if (!compiled) {
         for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {
             if (diagnostic.severity != nodegraph::GraphDiagnosticSeverity::Error) {
@@ -245,7 +250,8 @@ struct EditorSoundPreparer::BorrowedGraph {
 };
 
 EditorSoundPreparer::EditorSoundPreparer(Allocator& allocator) noexcept
-    : allocator_(allocator), stamps_(allocator), borrowed_(allocator) {
+    : allocator_(allocator), stamps_(allocator), graphBytes_(allocator), graphAssets_(allocator),
+      graphProbes_(allocator), borrowed_(allocator) {
 }
 
 EditorSoundPreparer::~EditorSoundPreparer() noexcept = default;
@@ -253,6 +259,7 @@ EditorSoundPreparer::~EditorSoundPreparer() noexcept = default;
 void EditorSoundPreparer::Release() noexcept {
     playable_ = SoundSourceRef();
     stamps_.Clear();
+    ForgetGraph();
     packages_ = nullptr;
     sound_ = AssetId{};
     nodes_.Reset();
@@ -281,6 +288,191 @@ EditorSoundPreparer::NodesFor(NamePool& names) noexcept {
     nodes_ = Move(made.Value());
     nodesNames_ = &names;
     return Found::Success(nodes_.Get());
+}
+
+const soundgraph::SoundGraphProbeTable*
+EditorSoundPreparer::ProbesFor(const soundgraph::SoundGraphProgram* program) const noexcept {
+    soundgraph::SoundGraphGeneratorFactory* graph =
+        playable_.IsValid() && playable_.Get()->generator
+            ? playable_.Get()->generator.Get()->AsSoundGraph()
+            : nullptr;
+    return program != nullptr && graph != nullptr && graph->Program().Get() == program
+               ? &graphProbes_
+               : nullptr;
+}
+
+void EditorSoundPreparer::ForgetGraph() noexcept {
+    graphIds_.Reset();
+    graphBytes_.Clear();
+    graphAssets_.Clear();
+    graphProbes_.origins.Clear();
+    ++probeRevision_;
+}
+
+namespace {
+
+AssetId TableAsset(const Array<Guid>& table, int64 index) noexcept {
+    return index >= 0 && static_cast<uint64>(index) < table.Size()
+               ? AssetId{table[static_cast<usize>(index)]}
+               : AssetId{};
+}
+
+} // namespace
+
+AssetId EditorSoundPreparer::GraphClip(int64 index) const noexcept {
+    return graphIds_ ? TableAsset(graphIds_->clips, index) : AssetId{};
+}
+
+AssetId EditorSoundPreparer::GraphWaveTableBank(int64 index) const noexcept {
+    return graphIds_ ? TableAsset(graphIds_->waveTableBanks, index) : AssetId{};
+}
+
+Result<void> EditorSoundPreparer::KeepGraph(EditorPackageSet& packages, AssetId sound,
+                                            Span<const AssetId> hard) noexcept {
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    auto asset = registry.FindChild(access, packages.Find(sound)->package, "");
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
+    }
+
+    auto graph = ReadAs<SoundGraph>(registry, access, asset.Value());
+    if (!graph) {
+        return Result<void>::Failure(graph.Error());
+    }
+
+    if (graph.Value() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto ids = UniquePtr<soundgraph::SoundGraphReferenceIds>::TryMake(allocator_, allocator_);
+    if (!ids) {
+        return Result<void>::Failure(ids.Error());
+    }
+
+    if (auto listed =
+            soundgraph::SoundGraphTableIds(*graph.Value(), registry, access, *ids.Value());
+        !listed) {
+        return listed;
+    }
+
+    if (auto copied = graphBytes_.TryAppend(graph.Value()->ProgramBytes()); !copied) {
+        return copied;
+    }
+
+    for (usize at = 1; at < hard.Size(); ++at) {
+        if (auto pushed = graphAssets_.TryPushBack(StampEditorPackage(packages, hard[at]));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    graphIds_ = Move(ids.Value());
+    return Result<void>::Success();
+}
+
+Result<EditorGraphRebuild>
+EditorSoundPreparer::Rebuild(EditorPackageSet& packages, AssetId sound,
+                             const soundgraph::SoundGraphPatchSources& patches,
+                             SoundSourceRef& out) noexcept {
+    using Output = Result<EditorGraphRebuild>;
+    const EditorPackageInfo* info = packages.Find(sound);
+    if (packages_ != &packages || sound_ != sound || !playable_.IsValid() || !graphIds_ ||
+        info == nullptr) {
+        return Output::Success(EditorGraphRebuild::NeedsPrepare);
+    }
+
+    for (const EditorPackageStamp& seen : graphAssets_) {
+        if (!SameEditorPackageContent(seen, StampEditorPackage(packages, seen.id))) {
+            return Output::Success(EditorGraphRebuild::NeedsPrepare);
+        }
+    }
+
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    NamePool* names = registry.Names();
+    auto nodes =
+        names != nullptr
+            ? NodesFor(*names)
+            : Result<const soundgraph::SoundGraphNodeRegistry*>::Failure(ErrorCode::NotReady);
+    if (!nodes) {
+        return Output::Failure(nodes.Error());
+    }
+
+    auto asset = registry.FindChild(access, info->package, "");
+    if (!asset) {
+        return Output::Failure(asset.Error());
+    }
+
+    auto graph = ReadAs<SoundGraph>(registry, access, asset.Value());
+    if (!graph || graph.Value() == nullptr) {
+        return Output::Failure(graph ? ErrorCode::TypeMismatch : graph.Error());
+    }
+
+    soundgraph::SoundGraphReferenceIds used(allocator_);
+    if (auto listed = soundgraph::CollectSoundGraphReferenceIds(graph.Value()->document, allocator_,
+                                                                used, &patches);
+        !listed) {
+        return Output::Failure(listed.Error());
+    }
+
+    if (!graphIds_->Contains(used)) {
+        return Output::Success(EditorGraphRebuild::NeedsPrepare);
+    }
+
+    Array<uint8> bytes(allocator_);
+    nodegraph::GraphDiagnosticList diagnostics(allocator_);
+    soundgraph::SoundGraphProbeTable probes(allocator_);
+    if (auto compiled = soundgraph::CompileSoundGraphDocument(
+            graph.Value()->document, sound.value, *graphIds_, *nodes.Value(), allocator_,
+            diagnostics, bytes, &patches, &probes);
+        !compiled) {
+        return compiled.Error() == ErrorCode::InvalidArgument
+                   ? Output::Success(EditorGraphRebuild::Errors)
+                   : Output::Failure(compiled.Error());
+    }
+
+    if (bytes.Size() == graphBytes_.Size() &&
+        platform::MemoryCompare(bytes.Data(), graphBytes_.Data(), bytes.Size()) == 0) {
+        // 프로그램이 같으므로 새 출처도 재생 중인 것에 맞는다. 노드를 옮기기만 했으면 출처도 같다.
+        if (!graphProbes_.IsSame(probes)) {
+            graphProbes_ = Move(probes);
+            ++probeRevision_;
+        }
+
+        return Output::Success(EditorGraphRebuild::Unchanged);
+    }
+
+    // 테이블이 같으므로 clip은 앞 프로그램의 것을, 나머지는 앞 스냅숏의 것을 그대로 쓴다.
+    const SoundPlayable& previous = *playable_.Get();
+    auto program = soundgraph::ReadSoundGraphProgram(
+        bytes.View(), previous.generator.Get()->AsSoundGraph()->Program()->Clips(), allocator_);
+    if (!program) {
+        return Output::Failure(program.Error());
+    }
+
+    auto factory = SharedPtr<soundgraph::SoundGraphGeneratorFactory>::TryMake(
+        allocator_, allocator_, Move(program.Value()), audio::DefaultMixSampleRate);
+    if (!factory) {
+        return Output::Failure(factory.Error());
+    }
+
+    SoundPlayable next = previous;
+    next.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    ++next.revision;
+    auto made = SoundSourceRef::TryCreate(allocator_, next);
+    if (!made) {
+        return Output::Failure(made.Error());
+    }
+
+    playable_ = made.Value();
+    // 이제 스냅숏은 저장된 파일이 아니라 편집한 문서의 것이다.
+    stamps_.Clear();
+    graphBytes_ = Move(bytes);
+    graphProbes_ = Move(probes);
+    ++probeRevision_;
+    out = Move(made.Value());
+    return Output::Success(EditorGraphRebuild::Rebuilt);
 }
 
 bool EditorSoundPreparer::IsCurrent(const EditorPackageSet& packages,
@@ -329,6 +521,7 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
     // 앞 스냅숏은 새것을 만들기 전에 놓는다(긴 음악 둘을 함께 쥐지 않는다).
     playable_ = SoundSourceRef();
     stamps_.Clear();
+    ForgetGraph();
     packages_ = &packages;
     sound_ = sound;
 
@@ -348,6 +541,7 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
                    "{Asset} ({Error}); the packages opened for the preview stay open",
                    sound, ErrorCodeName(restored.Error()));
         stamps_.Clear();
+        ForgetGraph();
         (void)Fail(failure, EditorSoundProblem::Load, restored.Error(), sound);
         return Output::Failure(restored.Error());
     }
@@ -357,6 +551,7 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
                    "The packages opened to preview {Asset} could not be closed ({Error})", sound,
                    ErrorCodeName(closed.Error()));
         stamps_.Clear();
+        ForgetGraph();
         if (made) {
             (void)Fail(failure, EditorSoundProblem::Load, closed.Error(), sound);
         }
@@ -368,6 +563,7 @@ Result<SoundSourceRef> EditorSoundPreparer::Prepare(EditorPackageSet& packages, 
         playable_ = made.Value();
     } else {
         stamps_.Clear();
+        ForgetGraph();
     }
 
     return made;
@@ -560,8 +756,9 @@ Result<SoundSourceRef> EditorSoundPreparer::PrepareOpened(EditorPackageSet& pack
         }
 
         for (usize at = 0; at < hardCount; ++at) {
-            if (auto compiled = CompileGraph(packages, *packages.Find(reached[at]), *nodes.Value(),
-                                             patches, allocator_, failure);
+            if (auto compiled =
+                    CompileGraph(packages, *packages.Find(reached[at]), *nodes.Value(), patches,
+                                 allocator_, at == 0 ? &graphProbes_ : nullptr, failure);
                 !compiled) {
                 return Output::Failure(compiled.Error());
             }
@@ -570,6 +767,11 @@ Result<SoundSourceRef> EditorSoundPreparer::PrepareOpened(EditorPackageSet& pack
 
     auto made = MakeSnapshot(packages, *packages.Find(sound), allocator_, failure);
     if (made) {
+        if (auto kept = KeepGraph(packages, sound, Span<const AssetId>(reached.Data(), hardCount));
+            !kept) {
+            return fail(kept.Error(), sound);
+        }
+
         KeepStamps(packages, reached.View(), before);
     }
 

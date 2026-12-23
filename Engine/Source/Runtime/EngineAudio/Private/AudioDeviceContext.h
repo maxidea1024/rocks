@@ -444,6 +444,11 @@ private:
         soundgraph::SoundGraphInstance* graphInstance = nullptr;
         // ReplaceGraph로 바꾼 그래프 원본이다(있으면 다음 인스턴스를 이것으로 만든다 — 3.57.10절).
         SoundSourceRef graphReplacement;
+        // 중간 출력 감시 묶음이다(3.60b.4절 — voice를 다시 얻으면 새 인스턴스에 건다, 없으면 null).
+        SharedPtr<soundgraph::SoundGraphProbeSet> graphProbes;
+        // 마지막 교체가 실패했으면 그때 거절한 프로그램이다. 게임 쪽이 결과를 알기 전에 보낸
+        // 파라미터의 입력 번호가 이 프로그램의 것이다(3.60b.3절).
+        SharedPtr<const soundgraph::SoundGraphProgram> rejectedGraph;
         // 논리 커서(원본 frame — SeekRestart 복귀)와 그 값이 맞는 mix frame이다. cursorRunning이면
         // 묶음마다 실효 pitch로 진행한다(voice가 시작했거나 voice가 없을 때).
         double cursor = 0.0;
@@ -1019,7 +1024,17 @@ private:
     void PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
                            const soundgraph::SoundValue& value) noexcept;
     void PrepareGraphProgramClips(soundgraph::SoundGraphInstance& instance) noexcept;
-    void ApplyReplaceGraph(const ControlCommand& command, uint64 now) noexcept;
+    // 교체를 건다. 결과(페이드 끝이나 실패)는 FillGraphReplacements가 묶음에 싣는다.
+    void ApplyReplaceGraph(const ControlCommand& command) noexcept;
+    // 새 인스턴스를 만들어 내놓는다. 실패하면 앞 그래프가 그대로 돌고 거짓이다.
+    bool TryReplaceGraph(Record& record, const ControlCommand& command,
+                         soundgraph::SoundGraphGeneratorFactory& graph,
+                         const soundgraph::SoundGraphProgram& from) noexcept;
+    void FillGraphReplacements(ControlBatch& batch) noexcept;
+    void ApplySetGraphProbes(const ControlCommand& command) noexcept;
+    // record가 지금 쓰는 프로그램이다(마지막 교체나 처음 사운드 — 그래프가 아니면 null).
+    SharedPtr<const soundgraph::SoundGraphProgram>
+    GraphProgramOf(const Record& record) const noexcept;
     // 캐시의 입력 번호를 옛 프로그램 이름으로 새 프로그램에서 다시 찾는다(같은 이름·타입만 남기고
     // trigger는 버린다).
     void RemapGraphCache(const Record& record, const soundgraph::SoundGraphProgram& from,
@@ -1029,6 +1044,11 @@ private:
     void ApplyGraphWatchCommand(const ControlCommand& command) noexcept;
     void BindGraphWatches(const Record& record, soundgraph::SoundGraphServices& services,
                           const soundgraph::SoundGraphProgram& program, bool freshCells) noexcept;
+    // 거절된 교체의 program으로 켠 감시 칸을 끈다(program은 주소만 비교한다 — 이미 놓였을 수 있다).
+    void ReleaseGraphWatchCells(const Record& record,
+                                const soundgraph::SoundGraphProgram* program) noexcept;
+    // RemapGraphWatches가 옮기거나 끝낸 감시를 되돌린다.
+    void RestoreGraphWatches(const Record& record) noexcept;
     void RemapGraphWatches(const Record& record, const soundgraph::SoundGraphProgram& from,
                            const soundgraph::SoundGraphProgram& to) noexcept;
     void FillGraphWatches(ControlBatch& batch) noexcept;
@@ -1254,6 +1274,8 @@ private:
         PlaybackHandle handle;
         GraphOutputWatch watch;
         uint32 output = 0;
+        // 마지막 교체 앞의 출력 번호다. 교체가 거절되면 되돌린다(없으면 NoSoundSlot).
+        uint32 previousOutput = soundgraph::NoSoundSlot;
         uint64 triggersSeen = 0;
         const soundgraph::SoundGraphServices* services = nullptr;
         const soundgraph::SoundGraphProgram* program = nullptr;
@@ -1263,6 +1285,8 @@ private:
     void BindGraphWatch(GraphWatch& watch, soundgraph::SoundGraphServices& services,
                         const soundgraph::SoundGraphProgram& program, bool freshCells) noexcept;
     Array<GraphWatch> graphWatches_;
+    // 끝나지 않은 그래프 교체다(kept가 있으면 이미 실패했다).
+    Array<GraphReplaceRecord> graphReplacing_;
 
     // 재생 clip 칸이 쥔 파라미터 값 소유자다(노드 상태가 주소를 블록 너머로 쥘 수 있어 칸이 끝날
     // 때까지 — 3.57.31절).

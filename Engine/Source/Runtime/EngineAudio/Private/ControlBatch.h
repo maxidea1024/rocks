@@ -3,6 +3,8 @@
 #include "AudioModulationTypes.h"
 #include "AudioBeatScheduler.h"
 #include <SoundGraph/SoundGraphParameterValue.h>
+#include <SoundGraph/SoundGraphProbes.h>
+#include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraph/SoundGraphTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
@@ -67,6 +69,8 @@ enum class ControlCommandType : uint8 {
     // (graphWatch).
     WatchGraphOutput,
     UnwatchGraphOutput,
+    // 중간 출력 감시 묶음(3.60b.4절 — handle·graphProbes, null이면 끈다).
+    SetGraphProbes,
     // 재생별 일시정지(3.58.2절 — handle·paused).
     SetPlaybackPaused
 };
@@ -142,6 +146,8 @@ struct ControlCommand {
     uint64 categoryKey = 0;
     float overridePitch = 1.0f;
     float seconds = 0.0f;
+    // ReplaceGraph: 바뀌지 않은 노드의 상태를 잇는가다(3.60b절).
+    soundgraph::SoundGraphReplaceMode replaceMode = soundgraph::SoundGraphReplaceMode::Restart;
     float assetValue = 1.0f;
     bool applyToChildren = false;
     // Play: 게임 쪽 첫 차폐 검사 결과(occlusionChecked면 occluded — 3.42.7절). SetOcclusion: 응답.
@@ -161,8 +167,13 @@ struct ControlCommand {
     // Clip·String·배열 값의 소유자다(graphValue는 그 안 주소 — 3.57.31절).
     SharedPtr<const soundgraph::SoundGraphParameterValue> graphHolder;
     bool graphTrigger = false;
+    // SetGraphParameter·WatchGraphOutput: graphInput을 찾은 프로그램이다(비교만 한다 — 이미 놓았을
+    // 수 있다).
+    const soundgraph::SoundGraphProgram* graphProgram = nullptr;
     // WatchGraphOutput·UnwatchGraphOutput: 게임 쪽 감시 handle이다.
     GraphOutputWatch graphWatch;
+    // SetGraphProbes.
+    SharedPtr<soundgraph::SoundGraphProbeSet> graphProbes;
     // Play: 재생 단위 버스 send. SetBusSend: busSends[0] 하나(3.45.7절).
     uint32 busSendCount = 0;
     PlayBusSend busSends[audio::MaxVoiceSends];
@@ -311,13 +322,22 @@ struct GraphWatchRecord {
     bool ended = false;
 };
 
+// ReplaceGraph 하나가 끝났다(3.60b.3절 — 제어 → 게임). 페이드가 끝났거나, voice가 없어 다음
+// 인스턴스에 넘겼거나, 실패했다. 실패면 kept가 계속 도는 앞 프로그램이다(그래프가 아니었으면 null).
+struct GraphReplaceRecord {
+    PlaybackHandle handle;
+    bool failed = false;
+    SharedPtr<const soundgraph::SoundGraphProgram> kept;
+};
+
 struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
           zoneUpdates(allocator), busMeters(allocator), events(allocator),
           subtitleStarts(allocator), occlusionRequests(allocator), beatCommands(allocator),
           beatEvents(allocator), modulationCommands(allocator), modulationValues(allocator),
-          modulationNames(allocator), modulationMixEnded(allocator), graphWatches(allocator) {
+          modulationNames(allocator), modulationMixEnded(allocator), graphWatches(allocator),
+          graphReplaced(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -383,6 +403,8 @@ struct ControlBatch {
     Array<engine_audio_detail::ModulationMixEnded> modulationMixEnded;
     // SoundGraph 출력 감시 결과(3.57.44절 f7a1b — 제어 → 게임)다.
     Array<GraphWatchRecord> graphWatches;
+    // 끝난 그래프 교체다(재생마다 많아야 하나 — 끝나기 전의 ReplaceGraph는 Busy다).
+    Array<GraphReplaceRecord> graphReplaced;
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
     void Recycle() noexcept {
@@ -411,6 +433,7 @@ struct ControlBatch {
         modulationNames.Clear();
         modulationMixEnded.Clear();
         graphWatches.Clear();
+        graphReplaced.Clear();
         subtitleStarts.Clear();
     }
 };
