@@ -29,6 +29,8 @@ class IrModule;
 //   PropagateBakeMaterialReach(values, vertex, false);
 namespace rocks::bake_material {
 
+class BakeContextTable;
+
 // 단계 경계가 쓰는 진입점 결과다.
 struct BakeMaterialStageResults {
     // Normal 진입점 결과다(대표 노멀 — 없으면 NoIrValue).
@@ -55,11 +57,11 @@ material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> val
                                                Span<uint8> marks, bool stopAtInterpolate,
                                                Span<const uint8> leaves = {}) noexcept;
 
-// 닿음 marks 안에서 번호 context인 첫 문맥 값(Extern)의 번호다(없으면 NoIrValue — PixelNormal이
-// 닿으면 Normal 결과를 더한다).
-material::IrValueId FindReachedBakeMaterialContext(Span<const material::IrValue> values,
-                                                   Span<const uint8> marks,
-                                                   uint32 context) noexcept;
+// 닿음 marks 안에서 평가기가 채우는 첫 문맥 값(출처 Evaluator — PixelNormal과 하늘 용도의
+// ReflectionVector)의 번호다. 없으면 NoIrValue다. 있으면 Normal 결과를 더 읽는다.
+material::IrValueId FindReachedEvaluatorContext(Span<const material::IrValue> values,
+                                                Span<const uint8> marks,
+                                                const BakeContextTable& table) noexcept;
 
 // 픽셀 닿음 pixel에서 정점 루트를 vertex에 표시한다: 닿은 Interpolate의 피연산자와, TexCoord
 // Extern(번호 texCoordContext)이 읽는 CustomizedUv 결과(채널이 상수 k면 그 결과, 상수가 아니면

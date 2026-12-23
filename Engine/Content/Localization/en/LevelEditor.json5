@@ -119,21 +119,6 @@
     "LevelEditor.Placement.Recent": {
       "source": "Recent"
     },
-    "LevelEditor.Placement.Shape.Cone": {
-      "source": "Cone"
-    },
-    "LevelEditor.Placement.Shape.Cube": {
-      "source": "Cube"
-    },
-    "LevelEditor.Placement.Shape.Cylinder": {
-      "source": "Cylinder"
-    },
-    "LevelEditor.Placement.Shape.Plane": {
-      "source": "Plane"
-    },
-    "LevelEditor.Placement.Shape.Sphere": {
-      "source": "Sphere"
-    },
     "LevelEditor.Placement.Shapes": {
       "source": "Shapes"
     },
@@ -194,71 +179,17 @@
     "LevelEditor.Viewport.NoScene": {
       "source": "Scene rendering needs the editor asset source"
     },
-    "LevelEditor.ViewportToolbar.CameraSpeed": {
-      "source": "Camera Speed"
-    },
-    "LevelEditor.ViewportToolbar.CameraToolTip": {
-      "source": "Camera type and movement options"
-    },
-    "LevelEditor.ViewportToolbar.CommonShowFlagsHeading": {
-      "source": "Common Show Flags"
-    },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"
     },
     "LevelEditor.ViewportToolbar.CoordinateSystemToolTip": {
       "source": "Select between coordinate systems"
     },
-    "LevelEditor.ViewportToolbar.ExposureHeading": {
-      "source": "Exposure"
-    },
-    "LevelEditor.ViewportToolbar.FieldOfView": {
-      "source": "Field of View"
-    },
-    "LevelEditor.ViewportToolbar.FixedEV100": {
-      "source": "EV100"
-    },
-    "LevelEditor.ViewportToolbar.FixedEV100ToolTip": {
-      "source": "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * 2^EV100)"
-    },
     "LevelEditor.ViewportToolbar.LocalSpaceToolTip": {
       "source": "Local Space. Click to cycle between coordinate systems."
     },
-    "LevelEditor.ViewportToolbar.MouseScrollCameraSpeed": {
-      "source": "Mouse Scroll Camera Speed"
-    },
-    "LevelEditor.ViewportToolbar.MovementHeading": {
-      "source": "Movement"
-    },
-    "LevelEditor.ViewportToolbar.OrthographicHeading": {
-      "source": "Orthographic"
-    },
     "LevelEditor.ViewportToolbar.ParentSpaceToolTip": {
       "source": "Parent Space. Click to cycle between coordinate systems."
-    },
-    "LevelEditor.ViewportToolbar.Performance": {
-      "source": "Performance and Scalability"
-    },
-    "LevelEditor.ViewportToolbar.PerspectiveHeading": {
-      "source": "Perspective"
-    },
-    "LevelEditor.ViewportToolbar.Settings": {
-      "source": "Settings"
-    },
-    "LevelEditor.ViewportToolbar.ShowToolTip": {
-      "source": "Show flags related to the current viewport"
-    },
-    "LevelEditor.ViewportToolbar.ViewHeading": {
-      "source": "View"
-    },
-    "LevelEditor.ViewportToolbar.ViewModeHeading": {
-      "source": "View Mode"
-    },
-    "LevelEditor.ViewportToolbar.ViewModesToolTip": {
-      "source": "View mode options"
-    },
-    "LevelEditor.ViewportToolbar.ViewportHeading": {
-      "source": "Viewport"
     },
     "LevelEditor.ViewportToolbar.WorldSpaceToolTip": {
       "source": "World Space. Click to cycle between coordinate systems."
@@ -325,12 +256,6 @@
       "args": {
         "Total": "number"
       }
-    },
-    "Outliner.Menu.RedoTitle": {
-      "source": "Redo {Title}"
-    },
-    "Outliner.Menu.UndoTitle": {
-      "source": "Undo {Title}"
     },
     "Outliner.NoLevel": {
       "source": "No level is open"

@@ -20,7 +20,7 @@ constexpr uint32 InstanceItem = 1;
 constexpr uint32 LightItem = 2;
 constexpr uint32 SkyOnlyLightItem = 3;
 // 하늘 capture의 식이 바뀌면 올린다. 찍은 texel은 지문에 넣지 않는다(결정 IGD88).
-constexpr uint32 SkyCaptureVersion = 1;
+constexpr uint32 SkyCaptureVersion = 3;
 
 // Level 하나(또는 Level 인스턴스 하나) 몫의 해시다.
 struct LevelGroup {
@@ -137,6 +137,61 @@ void WriteFog(NuggetKeyWriter& writer, const render::RenderHeightFogDesc& value)
     WriteReal(writer, value.cutoffDistance);
 }
 
+// 하늘 capture가 쓰는 구름 값이다. 주 화면만 쓰는 칸(표본 배율 둘, renderInMainPass, holdout,
+// 실시간 capture)은 뺀다.
+void WriteCloud(NuggetKeyWriter& writer, const render::RenderVolumetricCloudDesc& value) noexcept {
+    WriteReal(writer, value.layerBottomAltitudeKm);
+    WriteReal(writer, value.layerHeightKm);
+    WriteReal(writer, value.tracingStartMaxDistanceKm);
+    WriteReal(writer, value.tracingStartDistanceFromCameraKm);
+    writer.WriteU32(static_cast<uint32>(value.tracingMaxDistanceMode));
+    WriteReal(writer, value.tracingMaxDistanceKm);
+    WriteReal(writer, value.planetRadiusKm);
+    WriteReals(writer, value.groundAlbedo);
+    writer.WriteBool(value.usePerSampleAtmosphericLightTransmittance);
+    WriteReal(writer, value.skyLightCloudBottomOcclusion);
+    WriteReal(writer, value.reflectionViewSampleCountScale);
+    WriteReal(writer, value.shadowReflectionViewSampleCountScale);
+    WriteReal(writer, value.shadowTracingDistanceKm);
+    WriteReal(writer, value.stopTracingTransmittanceThreshold);
+    WriteReal(writer, value.aerialPerspectiveRayleighScatteringStartDistanceKm);
+    WriteReal(writer, value.aerialPerspectiveRayleighScatteringFadeDistanceKm);
+    WriteReal(writer, value.aerialPerspectiveMieScatteringStartDistanceKm);
+    WriteReal(writer, value.aerialPerspectiveMieScatteringFadeDistanceKm);
+}
+
+// 대기 광원의 구름 값이다.
+void WriteCloudLight(NuggetKeyWriter& writer, const DirectionalRecord* sun) noexcept {
+    writer.WriteBool(sun != nullptr);
+    if (sun == nullptr) {
+        return;
+    }
+
+    const render::RenderLightDesc& value = sun->desc;
+    WriteReals(writer, value.cloudScatteredLuminanceScale);
+    writer.WriteBool(value.castCloudShadows);
+    if (value.castCloudShadows) {
+        WriteReal(writer, value.cloudShadowStrength);
+        WriteReal(writer, value.cloudShadowOnAtmosphereStrength);
+        WriteReal(writer, value.cloudShadowOnSurfaceStrength);
+        WriteReal(writer, value.cloudShadowDepthBias);
+        WriteReal(writer, value.cloudShadowExtent);
+        WriteReal(writer, value.cloudShadowMapResolutionScale);
+        WriteReal(writer, value.cloudShadowRaySampleCountScale);
+    }
+}
+
+void WriteCloudOcclusion(NuggetKeyWriter& writer,
+                         const render::RenderSkyLightDesc& value) noexcept {
+    writer.WriteBool(value.cloudAmbientOcclusion);
+    if (value.cloudAmbientOcclusion) {
+        WriteReal(writer, value.cloudAmbientOcclusionStrength);
+        WriteReal(writer, value.cloudAmbientOcclusionExtentKm);
+        WriteReal(writer, value.cloudAmbientOcclusionMapResolutionScale);
+        WriteReal(writer, value.cloudAmbientOcclusionApertureScale);
+    }
+}
+
 void WriteSun(NuggetKeyWriter& writer, const DirectionalRecord* sun) noexcept {
     writer.WriteBool(sun != nullptr);
     if (sun != nullptr) {
@@ -153,6 +208,11 @@ public:
     }
 
     Result<void> Run() noexcept {
+        // 구름의 요약이 텍스처 부분을 쓴다.
+        if (auto ready = keys_.Initialize(); !ready) {
+            return ready;
+        }
+
         if (auto grouped = MakeGroups(); !grouped) {
             return grouped;
         }
@@ -169,8 +229,9 @@ public:
             WriteLight(state_.lights[number], out_.scene.lights[number], LightItem);
         }
 
-        // 하늘에 보이는 표면이 없으면 하늘 전용 광원은 비추는 것이 없다.
-        if (HasSkyTarget()) {
+        // 하늘에 비출 표면이 없으면 하늘 전용 광원은 하는 일이 없다. sky 재질이 읽는 광원은 하늘
+        // 항목에 든다.
+        if (HasLitSkyTarget()) {
             for (const LightRecord& record : state_.skyOnlyLights) {
                 WriteLight(record, record.light, SkyOnlyLightItem);
             }
@@ -269,10 +330,23 @@ private:
         return Result<void>::Success();
     }
 
-    bool HasSkyTarget() const noexcept {
-        for (const InstanceRecord& record : state_.instances) {
-            if ((record.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) != 0) {
-                return true;
+    // 하늘에 찍는 인스턴스에 sky 재질이 아닌 구획이 있는지다.
+    bool HasLitSkyTarget() const noexcept {
+        const BakeScene& scene = out_.scene;
+        for (usize number = 0; number < state_.instanceOrder.Size(); ++number) {
+            const InstanceRecord& record = state_.instances[state_.instanceOrder[number]];
+            if ((record.flags & BakeInstanceFlagBit(BakeInstanceFlags::SkyCapture)) == 0) {
+                continue;
+            }
+
+            const MeshAsset& mesh = state_.meshes[state_.meshComponents[record.component].mesh];
+            const usize sections = mesh.lods[record.lod].sections.Size();
+            const uint32 first = scene.instances[number].firstMaterial;
+            for (usize section = 0; section < sections; ++section) {
+                const uint32 combo = scene.instanceMaterials[first + section];
+                if (state_.materials[combo].skyMaterial == NoSkyMaterial) {
+                    return true;
+                }
             }
         }
 
@@ -352,7 +426,7 @@ private:
     }
 
     // CapturedScene 하늘을 정하는 값이다. 먼 기하는 인스턴스와 광원 항목에 있다.
-    void WriteSkyCapture(NuggetKeyWriter& writer) noexcept {
+    Result<void> WriteSkyCapture(NuggetKeyWriter& writer) noexcept {
         const SkyRecord& sky = state_.skies[0];
         writer.WriteU32(SkyCaptureVersion);
         WriteReals(writer, sky.position);
@@ -362,11 +436,59 @@ private:
         WriteSkyAtmosphere(writer, state_.atmosphere);
         WriteFog(writer, state_.fog);
         // 쓰는 매질이 없는 태양은 하늘을 바꾸지 않는다.
+        const bool usesSuns = state_.atmosphere.present || state_.cloud.present;
         for (const DirectionalRecord* sun : state_.atmosphereSuns) {
-            WriteSun(writer, state_.atmosphere.present ? sun : nullptr);
+            WriteSun(writer, usesSuns ? sun : nullptr);
         }
 
         WriteSun(writer, state_.fog.present ? state_.fogSun : nullptr);
+        if (auto written = WriteSkyMaterials(writer); !written) {
+            return written;
+        }
+
+        writer.WriteBool(state_.cloud.present);
+        if (!state_.cloud.present) {
+            return Result<void>::Success();
+        }
+
+        auto material = keys_.CloudDigest();
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+
+        writer.WriteDigest(material.Value());
+        WriteCloud(writer, state_.cloud);
+        for (const DirectionalRecord* sun : state_.atmosphereSuns) {
+            WriteCloudLight(writer, sun);
+        }
+
+        WriteCloudOcclusion(writer, sky.cloudOcclusion);
+        return Result<void>::Success();
+    }
+
+    // 하늘에 찍는 sky 재질과, 그 재질이 읽는 광원이다.
+    Result<void> WriteSkyMaterials(NuggetKeyWriter& writer) noexcept {
+        bake_material::BakeSkyReads reads;
+        writer.WriteList(state_.skyMaterials.Size());
+        for (uint32 number = 0; number < state_.skyMaterials.Size(); ++number) {
+            auto digest = keys_.SkyDigest(number);
+            if (!digest) {
+                return Result<void>::Failure(digest.Error());
+            }
+
+            writer.WriteDigest(digest.Value());
+            reads |= state_.translations[state_.skyMaterials[number].translation]->scan.skyReads;
+        }
+
+        writer.WriteBool(reads.lights);
+        if (reads.lights) {
+            WriteSun(writer, state_.mainDirectional);
+            for (const DirectionalRecord* sun : state_.atmosphereSuns) {
+                WriteSun(writer, sun);
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // World 전체에 걸친 값이다: 답을 바꾸는 설정, 하늘, 볼륨, portal.
@@ -387,7 +509,9 @@ private:
             writer.WriteU32(sky.resolution);
             writer.WriteBool(state_.CapturesSky());
             if (state_.CapturesSky()) {
-                WriteSkyCapture(writer);
+                if (auto written = WriteSkyCapture(writer); !written) {
+                    return Result<ContentHash>::Failure(written.Error());
+                }
             } else {
                 WriteArray(writer, sky.faces);
             }

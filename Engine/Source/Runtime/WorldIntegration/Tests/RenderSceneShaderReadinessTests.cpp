@@ -222,4 +222,34 @@ TEST(WorldIntegration_RenderSceneConnectionWaitsForDefaultBundle) {
     CHECK(rig.connection->IsReady());
 }
 
+// 쓰이는 머티리얼의 묶음을 기다리는 동안만 참이다(실패·모르는 묶음은 기다림이 아니다).
+TEST(WorldIntegration_RenderSceneConnectionWaitingForMaterialShaders) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    ReadinessRig shaders;
+    REQUIRE(shaders.ok);
+    rig.resources.materialDesc.artifacts = shaders.desc.artifacts;
+    rig.resources.materialDesc.formatArtifacts = shaders.desc.formatArtifacts;
+    REQUIRE(shaders.host.AttachProvider(shaders.provider));
+    REQUIRE(shaders.Publish(render::ProjectBundleSource::Provider, false));
+    REQUIRE(rig.connection->UseMaterial(MaterialAsset));
+    // 호스트가 없으면 기다리지 않는다.
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
+    rig.connection->AttachShaderHost(&shaders.host);
+    CHECK(rig.connection->IsWaitingForMaterialShaders());
+    shaders.provider.provision = render::MaterialBundleProvision::Failed;
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
+    shaders.provider.provision = render::MaterialBundleProvision::Unknown;
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
+    // 만들었어도 lane이 채택해 게시할 때까지는 기다린다.
+    shaders.provider.provision = render::MaterialBundleProvision::Ready;
+    CHECK(rig.connection->IsWaitingForMaterialShaders());
+    REQUIRE(shaders.Publish(render::ProjectBundleSource::Provider, true));
+    CHECK(!rig.connection->IsWaitingForMaterialShaders());
+    REQUIRE(shaders.Publish(render::ProjectBundleSource::Provider, false));
+    CHECK(rig.connection->IsWaitingForMaterialShaders());
+    rig.connection->UnuseMaterial(MaterialAsset);
+    rig.connection->AttachShaderHost(nullptr);
+}
+
 } // namespace rocks::test

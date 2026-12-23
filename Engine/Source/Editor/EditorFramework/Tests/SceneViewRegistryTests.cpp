@@ -370,6 +370,26 @@ TEST(EditorFramework_SceneViewRegistrySceneChangedSkipsDrawn) {
     CHECK(drawing.changed == 2);
 }
 
+// 내용 바뀜은 장면 id와 상관없이 모든 공급자에 알린다(셰이더 컴파일이 끝남 — 37.16절 STD321).
+TEST(EditorFramework_SceneViewRegistryContentChanged) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider first(1.0);
+    CountingProvider second(2.0, false);
+    auto tokenFirst = registry.Add(*worlds.a, first);
+    auto tokenSecond = registry.Add(*worlds.b, second);
+    REQUIRE(tokenFirst && tokenSecond);
+    registry.NotifyContentChanged();
+    CHECK(first.changed == 1);
+    CHECK(second.changed == 1);
+    tokenSecond.Value().Reset();
+    registry.NotifyContentChanged();
+    CHECK(first.changed == 2);
+    CHECK(second.changed == 1);
+}
+
 // view 함수(ViewSource)는 렌더 장면 subsystem이 없는 World의 장면 id를 적지 않는다(바뀜 알림이
 // 닿지 않는다 — 빈 id·관리용 장면도 마찬가지). 채우기는 그대로 한다.
 TEST(EditorFramework_SceneViewRegistryViewSourceWithoutScene) {

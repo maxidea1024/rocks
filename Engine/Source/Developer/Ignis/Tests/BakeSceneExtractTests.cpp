@@ -673,7 +673,7 @@ TEST(BakeSceneExtract_SettingDiagnostics) {
     }
 }
 
-// 14.8.7절 하늘 진단: CapturedScene 하늘 IGN008 detail 1(Blocked), cubemap 없는 SpecifiedCubemap
+// 14.8.7절 하늘 진단: cubemap 없는 SpecifiedCubemap
 // IGN030 detail 1(Blocked), 하늘 둘은 키가 큰 쪽에 IGN029.
 TEST(BakeSceneExtract_SkyDiagnostics) {
     {

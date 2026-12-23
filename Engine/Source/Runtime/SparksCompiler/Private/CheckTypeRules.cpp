@@ -56,7 +56,8 @@ void TypeChecker::CheckTypeRules(uint32 module) noexcept {
             entry.childCount > 4 && tree.Child(node, 4) != NoNode) {
             voidAllowed[tree.Child(node, 4)] = true;
         } else if (entry.kind == SyntaxKind::Type &&
-                   IsLanguage(NonOptional(c.NodeType(module, node)), "Result")) {
+                   (IsLanguage(NonOptional(c.NodeType(module, node)), "Result") ||
+                    IsLanguage(NonOptional(c.NodeType(module, node)), "LoadRequest"))) {
             const uint32 list = tree.Child(node, 1);
             if (list != NoNode && tree.Node(list).kind == SyntaxKind::List &&
                 tree.Node(list).childCount != 0) {
@@ -77,7 +78,8 @@ void TypeChecker::CheckTypeRules(uint32 module) noexcept {
 
         if (NonOptional(type) == voidType_ && (IsOptional(type) || !voidAllowed[node])) {
             Report(context, DiagnosticCode::NotAValue, node, "'void' is not a type of values.",
-                   "'void' is only a return type and the type argument of 'Result<void>'.",
+                   "'void' is only a return type and the type argument of 'Result<void>' and "
+                   "'LoadRequest<void>'.",
                    "Remove the type, or use 'Result<void>'.");
             continue;
         }

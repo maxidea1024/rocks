@@ -36,13 +36,6 @@ double CloudSaturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
 }
 
-// 머티리얼 소멸·발광을 셰이더처럼 [0, 65000]으로 자른다.
-Vec3d CloudClampCoefficient(const Vec3d& value) noexcept {
-    return Vec3d(math::Clamp(value.x, 0.0, VolumetricCloudMaxCoefficient),
-                 math::Clamp(value.y, 0.0, VolumetricCloudMaxCoefficient),
-                 math::Clamp(value.z, 0.0, VolumetricCloudMaxCoefficient));
-}
-
 shader::ShaderFloat4 CloudFloat4(double x, double y, double z, double w) noexcept {
     return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
             static_cast<float>(w)};
@@ -52,17 +45,6 @@ shader::ShaderFloat4 CloudFloat4(const Vec3d& value, double w) noexcept {
     return CloudFloat4(value.x, value.y, value.z, w);
 }
 
-// 셰이더 상수와 같게 float로 줄인다.
-double CloudFloat(double value) noexcept {
-    return static_cast<double>(static_cast<float>(value));
-}
-
-// 그림자 x² ray march 끝 허용(UE ShadowT ≤ 1.00001)·jitter(UE 0.5), 앞 깊이 판정 투과율(UE 0.99),
-// 깊이 출력 상한(UE MaxHalfFloat)이다.
-constexpr float CloudShadowEnd = 1.00001f;
-constexpr double CloudShadowJitter = 0.5;
-constexpr double CloudNoCloudTransmittance = 0.99;
-constexpr double CloudMaxHalfFloat = VolumetricCloudNoDepthKm;
 constexpr double CloudCentimetersToKilometers = 0.00001;
 // 볼륨 렌더 타깃 방식마다의 배수(UE GetMainDownsampleFactor 2·1·1·1, GetTraceDownsampleFactor
 // 2·2·4·1)와 픽셀 오프셋 순서(UE OrderDithering2x2·OrderDithering4x4)다(44.5g절 VC8e1).
@@ -75,13 +57,6 @@ constexpr uint32 CloudPixelOffsetOrder4x4[16] = {0u, 8u,  2u, 10u, 12u, 4u, 14u,
 // 치우침이다.
 constexpr uint32 VolumetricCloudDirectMode = 1;
 constexpr double VolumetricCloudDirectPixelCenter = 0.5;
-
-// 층 안 정규 고도(0–1 밖이면 층 밖 — UE CloudSampleNormAltitudeInLayer)다.
-double CloudNormAltitude(const VolumetricCloudLayer& layer, const Vec3d& pointKm) noexcept {
-    const double radius = (pointKm - layer.centerKm).Length();
-    return CloudSaturate((radius - layer.bottomRadiusKm) /
-                         (layer.topRadiusKm - layer.bottomRadiusKm));
-}
 
 } // namespace
 
@@ -522,6 +497,24 @@ bool VolumetricCloudWantsSeparatedAerialPerspective(
             cloud.aerialPerspectiveRayleighScatteringStartDistanceKm > 0.0f);
 }
 
+bool VolumetricCloudUsesPerSampleAtmosphere(const RenderVolumetricCloudDesc& cloud,
+                                            const RenderSkyAtmosphereDesc& atmosphere) noexcept {
+    return cloud.usePerSampleAtmosphericLightTransmittance && atmosphere.present;
+}
+
+VolumetricCloudLight MakeVolumetricCloudLight(const RenderLightDesc& light,
+                                              const Vec3d& rawIlluminance,
+                                              const VolumetricCloudSettings& settings) noexcept {
+    VolumetricCloudLight out;
+    out.enabled = true;
+    out.toLight = light.direction;
+    out.rawIlluminance = rawIlluminance;
+    out.illuminance = settings.atmosphericLightsSampling
+                          ? rawIlluminance * light.cloudScatteredLuminanceScale
+                          : Vec3d();
+    return out;
+}
+
 VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
     const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept {
@@ -601,265 +594,6 @@ double VolumetricCloudShadowMapOctaveTransmittance(double opticalDepth, double e
     }
 
     return platform::PlatformMath::Exp(-opticalDepth * factor);
-}
-
-VolumetricCloudLayerReferenceResult
-EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept {
-    if (input.lightTransmittance == VolumetricCloudLightTransmittance::ShadowMap &&
-        input.shadowOpticalDepth == nullptr) {
-        const double invalid = platform::PlatformMath::QuietNaN<double>();
-        VolumetricCloudLayerReferenceResult rejected;
-        rejected.color = Vec4d(invalid, invalid, invalid, invalid);
-        return rejected;
-    }
-
-    const Vec3d extinction = CloudClampCoefficient(input.extinction);
-    const Vec3d emissive = CloudClampCoefficient(input.emissive);
-    VolumetricCloudLayerReferenceResult result;
-    result.depthKm = Vec2d(CloudMaxHalfFloat, CloudMaxHalfFloat);
-    const double depthKm =
-        math::Min(input.depthCm * CloudCentimetersToKilometers, CloudMaxHalfFloat);
-    const double depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
-    // 깊이 버퍼를 읽는 단계에 이르면(층과 만나고 시작 최대 거리 안 — 최대 거리 방식·시작 거리 전)
-    // 깊이 출력은 깊이 거리다.
-    VolumetricCloudLayer layerNoLimits = input.layer;
-    layerNoLimits.tracingMaxDistanceMode =
-        RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
-    layerNoLimits.tracingMaxDistanceCm = NumericLimits<double>::Max();
-    layerNoLimits.tracingStartDistanceFromCameraCm = 0.0;
-    // 직교 원점이 꼭대기 구 안이면 깊이 버퍼를 읽기 전에 끝난다(44.5f절 VC6e — UE :566).
-    const double originRadiusKm = (input.cameraKm - input.layer.centerKm).Length();
-    const bool orthoInside = input.orthographic && originRadiusKm < input.layer.topRadiusKm;
-    if (!orthoInside &&
-        ComputeVolumetricCloudTraceRange(layerNoLimits, input.cameraKm, input.direction, false, 0.0)
-            .trace) {
-        result.depthKm = Vec2d(depthKm, depthKm);
-    }
-
-    const VolumetricCloudTraceRange range =
-        ComputeVolumetricCloudTraceRange(input.layer, input.cameraKm, input.direction, true,
-                                         depthCm, input.orthographic, input.orthoFarPlaneCm);
-    if (!range.trace) {
-        return result;
-    }
-
-    const VolumetricCloudSampleCounts counts = VolumetricCloudSampleCount(
-        range.tMaxCm - range.tMinCm, input.settings, CloudFloat(input.sampleCountMax));
-    const double stepCm = (range.tMaxCm - range.tMinCm) / static_cast<double>(counts.evaluated);
-    const double stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
-    const double scatteringFactor = input.advanced ? input.multiScatteringScattering : 1.0;
-    const double extinctionFactor =
-        input.advanced ? CloudSaturate(input.multiScatteringExtinction) : 1.0;
-    const double phaseFactor = input.advanced ? CloudSaturate(input.multiScatteringPhase) : 1.0;
-    const uint32 octaves = input.advanced ? input.octaveCount : 0u;
-    double phases[RenderAtmosphereLightCount] = {};
-    VolumetricCloudOctaves media[RenderAtmosphereLightCount];
-    for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
-        const double cosTheta = Dot(input.lights[light].toLight, input.direction);
-        phases[light] = input.advanced ? VolumetricCloudPhase(cosTheta, input.phaseG, input.phaseG2,
-                                                              input.phaseBlend)
-                                       : VolumetricCloudPhase(0.0, 0.0, 0.0, 0.0);
-        media[light] =
-            ComputeVolumetricCloudOctaves(input.albedo, extinction, scatteringFactor,
-                                          extinctionFactor, phaseFactor, octaves, phases[light]);
-    }
-
-    const bool scatters = input.albedo.x * extinction.x > 0.0 ||
-                          input.albedo.y * extinction.y > 0.0 ||
-                          input.albedo.z * extinction.z > 0.0;
-    const bool extinguishes = extinction.x > 0.0 || extinction.y > 0.0 || extinction.z > 0.0;
-    const float invShadowCount = 1.0f / static_cast<float>(input.shadowSampleCount);
-    const double shadowMeters = input.shadowTracingDistanceCm * VolumetricCloudCentimetersToMeters;
-    Vec3d luminance;
-    Vec3d transmittance(1.0, 1.0, 1.0);
-    double weightedT = 0.0;
-    double weights = 0.0;
-    double t = range.tMinCm + input.jitter * stepCm;
-    for (uint32 sample = 0; sample < counts.traced; ++sample, t += stepCm) {
-        const Vec3d pointKm = input.cameraKm + input.direction * (t * CloudCentimetersToKilometers);
-        const double radius = (pointKm - input.layer.centerKm).Length();
-        const double inLayer = (radius - input.layer.bottomRadiusKm) /
-                               (input.layer.topRadiusKm - input.layer.bottomRadiusKm);
-        if (!(inLayer > 0.0 && inLayer < 1.0)) {
-            continue;
-        }
-
-        // 광원마다 그림자 광학 깊이(x² 분포, 층을 나가면 멈춤)다.
-        Vec3d shadow[RenderAtmosphereLightCount][VolumetricCloudMaxOctaveCount];
-        for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
-            for (uint32 octave = 0; octave < VolumetricCloudMaxOctaveCount; ++octave) {
-                shadow[light][octave] = Vec3d(1.0, 1.0, 1.0);
-            }
-
-            if (!scatters || !input.lights[light].enabled ||
-                input.lightTransmittance == VolumetricCloudLightTransmittance::None) {
-                continue;
-            }
-
-            if (input.lightTransmittance == VolumetricCloudLightTransmittance::ShadowMap) {
-                // 그림자 맵 경로(44.5d절 VC4b — GPU처럼 translated = 방향 × 거리 cm, 회색 광학
-                // 깊이)다.
-                const double opticalDepth =
-                    input.shadowOpticalDepth(light, input.direction * t, input.shadowContext);
-                for (uint32 octave = 0; octave < media[light].count; ++octave) {
-                    const double value = VolumetricCloudShadowMapOctaveTransmittance(
-                        opticalDepth, extinctionFactor, octave);
-                    shadow[light][octave] = Vec3d(value, value, value);
-                }
-
-                continue;
-            }
-
-            double opticalSum = 0.0;
-            float previous = 0.0f;
-            for (float shadowT = invShadowCount; shadowT <= CloudShadowEnd;
-                 shadowT += invShadowCount) {
-                const float current = shadowT * shadowT;
-                const double delta = static_cast<double>(current - previous);
-                const double distanceCm =
-                    input.shadowTracingDistanceCm *
-                    (static_cast<double>(previous) + delta * CloudShadowJitter);
-                previous = current;
-                const double shadowAltitude = CloudNormAltitude(
-                    input.layer, pointKm + input.lights[light].toLight *
-                                               (distanceCm * CloudCentimetersToKilometers));
-                if (shadowAltitude <= 0.0 || shadowAltitude >= 1.0) {
-                    break;
-                }
-
-                opticalSum += delta;
-            }
-
-            for (uint32 octave = 0; octave < media[light].count; ++octave) {
-                const Vec3d& extinction = media[light].octaves[octave].extinction;
-                shadow[light][octave] =
-                    Vec3d(platform::PlatformMath::Exp(-extinction.x * opticalSum * shadowMeters),
-                          platform::PlatformMath::Exp(-extinction.y * opticalSum * shadowMeters),
-                          platform::PlatformMath::Exp(-extinction.z * opticalSum * shadowMeters));
-            }
-        }
-
-        // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — UE :1038–1058, 산란 있는 표본만)다.
-        if (scatters && input.opaqueShadow != nullptr) {
-            const double opaque =
-                input.opaqueShadow(input.direction * t, input.opaqueShadowContext);
-            for (uint32 octave = 0; octave < VolumetricCloudMaxOctaveCount; ++octave) {
-                shadow[0][octave] = shadow[0][octave] * opaque;
-            }
-        }
-
-        // 표본마다 대기 투과율(44.5f절 VC6f — UE :922–944)을 켜진 광원의 모든 항에 곱한다.
-        const Vec3d planetPositionKm = pointKm - input.layer.centerKm;
-        Vec3d atmosphere[RenderAtmosphereLightCount];
-        for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
-            atmosphere[light] = Vec3d(1.0, 1.0, 1.0);
-            if (input.atmosphereTransmittance == nullptr || !input.lights[light].enabled) {
-                continue;
-            }
-
-            atmosphere[light] = input.atmosphereTransmittance(light, planetPositionKm,
-                                                              input.atmosphereTransmittanceContext);
-            for (uint32 octave = 0; octave < VolumetricCloudMaxOctaveCount; ++octave) {
-                shadow[light][octave] = shadow[light][octave] * atmosphere[light];
-            }
-        }
-
-        Vec3d sky = input.distantSkyLuminance *
-                    CloudSaturate(input.skyLightBottomVisibility + CloudSaturate(inLayer));
-        // 지면 기여(44.5f절 VC6f — UE :967–1036): 지면 쪽 x² 다섯 표본의 광학 깊이(균일 매질)로
-        // 줄인 광원 raw 조도의 Lambert 지면 반사다.
-        const double maxTransmittance =
-            math::Max(transmittance.x, math::Max(transmittance.y, transmittance.z));
-        if (input.groundContribution && scatters &&
-            maxTransmittance > VolumetricCloudGroundMinTransmittance) {
-            const double altitudeInLayerCm =
-                (radius - input.layer.bottomRadiusKm) * VolumetricCloudKilometersToCentimeters;
-            const double lengthMeters =
-                math::Min(VolumetricCloudGroundMaxDistanceCm, altitudeInLayerCm) *
-                VolumetricCloudCentimetersToMeters;
-            double deltaSum = 0.0;
-            double previousT = 0.0;
-            for (uint32 step = 1; step <= VolumetricCloudGroundSampleCount; ++step) {
-                const double groundT = static_cast<double>(step) / VolumetricCloudGroundSampleCount;
-                deltaSum += groundT * groundT - previousT;
-                previousT = groundT * groundT;
-            }
-
-            const Vec3d normal = planetPositionKm * (1.0 / radius);
-            const double brdf = CloudSaturate(Dot(input.lights[0].toLight, normal)) /
-                                math::Pi<double> * VolumetricCloudGroundHemisphereIsotropic;
-            Vec3d scattered;
-            for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
-                if (input.lights[light].enabled) {
-                    scattered += atmosphere[light] * input.lights[light].rawIlluminance;
-                }
-            }
-
-            scattered = scattered * input.groundAlbedo * brdf;
-            sky += Vec3d(
-                scattered.x * platform::PlatformMath::Exp(-extinction.x * lengthMeters * deltaSum),
-                scattered.y * platform::PlatformMath::Exp(-extinction.y * lengthMeters * deltaSum),
-                scattered.z * platform::PlatformMath::Exp(-extinction.z * lengthMeters * deltaSum));
-        }
-
-        Vec3d segment0(1.0, 1.0, 1.0);
-        for (uint32 index = media[0].count; index-- > 0;) {
-            Vec3d sunSky;
-            for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
-                if (input.lights[light].enabled) {
-                    sunSky += shadow[light][index] * input.lights[light].illuminance *
-                              media[light].octaves[index].phase;
-                }
-            }
-
-            if (index == 0) {
-                sunSky += sky;
-            }
-
-            const VolumetricCloudOctave& octave = media[0].octaves[index];
-            const Vec3d scattered = sunSky * octave.scattering + emissive;
-            const Vec3d safe(math::Max(VolumetricCloudSafeExtinction, octave.extinction.x),
-                             math::Max(VolumetricCloudSafeExtinction, octave.extinction.y),
-                             math::Max(VolumetricCloudSafeExtinction, octave.extinction.z));
-            const Vec3d segment(platform::PlatformMath::Exp(-safe.x * stepMeters),
-                                platform::PlatformMath::Exp(-safe.y * stepMeters),
-                                platform::PlatformMath::Exp(-safe.z * stepMeters));
-            luminance += transmittance * Vec3d((scattered.x - scattered.x * segment.x) / safe.x,
-                                               (scattered.y - scattered.y * segment.y) / safe.y,
-                                               (scattered.z - scattered.z * segment.z) / safe.z);
-            segment0 = segment;
-        }
-
-        if (extinguishes) {
-            const double weight =
-                math::Min(transmittance.x, math::Min(transmittance.y, transmittance.z));
-            weightedT += t * weight;
-            weights += weight;
-        }
-
-        transmittance = transmittance * segment0;
-        if (transmittance.x < input.stopTracingTransmittanceThreshold &&
-            transmittance.y < input.stopTracingTransmittanceThreshold &&
-            transmittance.z < input.stopTracingTransmittanceThreshold) {
-            break;
-        }
-    }
-
-    const double mean = (transmittance.x + transmittance.y + transmittance.z) / 3.0;
-    const double gray = mean < input.stopTracingTransmittanceThreshold ? 0.0 : mean;
-    const double tAp = weights == 0.0 ? range.tMaxCm : weightedT / math::Max(1.0e-10, weights);
-    // 공중 원근(44.5f절 VC6a — UE :1516–1541): tAP 한 점의 AP를 구름 휘도 위에 덮는다.
-    if (input.aerialPerspective != nullptr && weights > 0.0) {
-        const Vec4d ap =
-            input.aerialPerspective(input.direction * tAp, input.aerialPerspectiveContext);
-        luminance = Vec3d(ap.x, ap.y, ap.z) * (1.0 - mean) + luminance * ap.w;
-    }
-
-    result.color = Vec4d(luminance.x, luminance.y, luminance.z, gray);
-    result.depthKm = Vec2d((gray > CloudNoCloudTransmittance ? range.tMaxCm : tAp) *
-                               CloudCentimetersToKilometers,
-                           depthKm);
-    return result;
 }
 
 VolumetricCloudSlabResult

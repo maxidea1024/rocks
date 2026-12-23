@@ -16,8 +16,6 @@ namespace {
 constexpr uint64 AtmosphereMedium = 1;
 constexpr uint64 FogMedium = 2;
 constexpr uint64 CloudMedium = 3;
-// IGN008 detail이다: 2 볼륨 구름(IG6d3 전).
-constexpr uint64 CloudNotCaptured = 2;
 
 // 키가 가장 작은 것이다. 비었으면 null이다. 나머지마다 IGN037을 낸다(렌더러는 등록 순서로 고르지만
 // 그 순서는 결정적이지 않다 — 결정 IGD35와 같은 규칙).
@@ -47,6 +45,37 @@ Result<const Record*> SelectMedium(ExtractState& state, const Array<Record>& rec
     return Result<const Record*>::Success(chosen);
 }
 
+Vec3d GroundIlluminance(const render::RenderSkyAtmosphereDesc& atmosphere,
+                        const render::RenderLightDesc& sun) noexcept {
+    const Vec3d transmittance = render::ComputeSkyTransmittanceAtGround(atmosphere, sun.direction);
+    return Vec3d(sun.color.x * transmittance.x, sun.color.y * transmittance.y,
+                 sun.color.z * transmittance.z);
+}
+
+// sky 재질이 읽는 주 directional이다: 우선순위가 큰 것, 같으면 밝은 것이다(UE
+// LightGridInjection.cpp:1514). directional은 키 순이라 그것도 같으면 키가 작은 것이다. Static sky
+// light는 Movable 광원을 보지 않는다(LightSceneInfo.cpp:183).
+const DirectionalRecord* SelectMainDirectional(const ExtractState& state) noexcept {
+    const bool isStatic = state.skies[0].sky.mobility == BakeLightMobility::Static;
+    const DirectionalRecord* chosen = nullptr;
+    for (const DirectionalRecord& record : state.directionals) {
+        if (isStatic && record.isMovable) {
+            continue;
+        }
+
+        const int32 priority = record.desc.forwardShadingPriority;
+        const bool isHigher = chosen != nullptr && priority > chosen->desc.forwardShadingPriority;
+        const bool isBrighter =
+            chosen != nullptr && priority == chosen->desc.forwardShadingPriority &&
+            record.groundIlluminance.LengthSquared() > chosen->groundIlluminance.LengthSquared();
+        if (chosen == nullptr || isHigher || isBrighter) {
+            chosen = &record;
+        }
+    }
+
+    return chosen;
+}
+
 // 대기 광원 둘과 안개의 방향광을 고른다. directional은 키 순이다: 같은 값이면 앞의 것을 고르므로
 // 순회 순서가 결과를 바꾸지 않는다.
 Result<void> SelectSuns(ExtractState& state) noexcept {
@@ -66,10 +95,13 @@ Result<void> SelectSuns(ExtractState& state) noexcept {
     const render::RenderLightDesc* selected[render::RenderAtmosphereLightCount] = {};
     render::SelectSkyAtmosphereLights(candidates.View(), selected);
     const DirectionalRecord* first = nullptr;
-    for (const DirectionalRecord& record : state.directionals) {
+    for (DirectionalRecord& record : state.directionals) {
         for (uint32 sun = 0; sun < render::RenderAtmosphereLightCount; ++sun) {
             if (selected[sun] == &record.desc) {
                 state.atmosphereSuns[sun] = &record;
+                if (state.atmosphere.present) {
+                    record.groundIlluminance = GroundIlluminance(state.atmosphere, record.desc);
+                }
             }
         }
 
@@ -107,6 +139,7 @@ Result<void> SelectSkyMedia(ExtractState& state) noexcept {
         return Result<void>::Success();
     }
 
+    state.mainDirectional = SelectMainDirectional(state);
     auto fog = SelectMedium(state, state.fogs, FogMedium);
     if (!fog) {
         return Result<void>::Failure(fog.Error());
@@ -122,13 +155,15 @@ Result<void> SelectSkyMedia(ExtractState& state) noexcept {
         return Result<void>::Failure(cloud.Error());
     }
 
-    if (cloud.Value() == nullptr || !cloud.Value()->hasMaterial) {
-        return Result<void>::Success();
+    const CloudRecord* chosen = cloud.Value();
+    if (chosen != nullptr && !chosen->material.IsNull()) {
+        state.cloud = chosen->desc;
+        state.cloudMaterial.material = chosen->material;
+        state.cloudMaterial.firstUser = chosen->component;
+        state.cloudMaterial.firstUserKey = chosen->key;
     }
 
-    return AddDiagnostic(state, IgnisDiagnosticCode::SkyCaptureSourceMissing,
-                         IgnisDiagnosticSeverity::Error, cloud.Value()->component,
-                         cloud.Value()->key, CloudNotCaptured);
+    return Result<void>::Success();
 }
 
 Result<void> ApplyAtmosphere(ExtractState& state) noexcept {

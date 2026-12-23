@@ -46,6 +46,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
@@ -91,6 +92,7 @@
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <ToolElements/Menus/MenuBar.h>
@@ -114,6 +116,7 @@
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
@@ -227,12 +230,18 @@ struct MeshWindowSelfTestRow {
     StringView path;
     StringView editorName;
     StringView fileName;
+    // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
+    bool asksToClose;
 };
+constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
-    {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm"},
+    {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm",
+     true},
     {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
-     "SkeletalMeshWindow.ppm"},
+     "SkeletalMeshWindow.ppm", false},
 };
+// 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
+constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -2414,13 +2423,83 @@ void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     }
 }
 
+// 적용하지 않은 값의 닫기 물음 검사다(33.15절, MeshEditor 9.7절). 끝내기 사슬은 메시 창의 물음에서
+// Cancel하면 멈추고, No면 Save Content로 이어진다(Don't Save로 다음 할 일까지 간다 — 창은 열린 채
+// 값을 쥔다). 이어서 창 닫기 요청에 Yes로 답하면 적용하고 닫힌다. 물음은 활성 모달이고 캡처를
+// MeshCloseQuestion.ppm에 쓴다.
+void CheckMeshCloseQuestion(Allocator& allocator, ui::UiWindowSet& windows,
+                            ShellAssetEditors& assetEditors, ShellExitPrompts& exits,
+                            ShellSaveContent& saveContent, ui::UiWindow& window, AssetId id,
+                            const auto& expect) noexcept {
+    const auto question = [&windows]() noexcept -> ui::MessageDialog* {
+        ui::UiWindow* modal = DrawShellFrames(windows) ? windows.ActiveModalWindow() : nullptr;
+        ui::Element* root = modal != nullptr ? modal->App().GetRoot().Get() : nullptr;
+        return root != nullptr ? FindSelfTestElement<ui::MessageDialog>(
+                                     *root, [](const ui::MessageDialog&) noexcept { return true; })
+                               : nullptr;
+    };
+    const auto choose = [&windows](ui::CustomDialog* dialog, usize button) noexcept {
+        return dialog != nullptr && dialog->PressButton(button).IsOk() && DrawShellFrames(windows);
+    };
+    // YesNoCancel의 단추 차례다.
+    constexpr usize Yes = 0;
+    constexpr usize No = 1;
+    constexpr usize Cancel = 2;
+    usize continued = 0;
+    const auto exit = [&]() noexcept {
+        exits.ConfirmDiscard(
+            ShellExitPrompts::Continuation::CreateLambda([&continued]() noexcept { ++continued; }));
+        return question();
+    };
+
+    expect(assetEditors.HasUnapplied(), "the mesh window holds an unapplied change");
+    ui::MessageDialog* dialog = exit();
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    expect(dialog != nullptr && assetEditors.IsPrompting() && continued == 0,
+           "exiting asks about the unapplied mesh changes first");
+    ShellImage image(allocator);
+    if (modal != nullptr && CaptureShellWindow(windows, *modal, image)) {
+        const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the mesh close question is drawn");
+        expect(WriteShellCapture(allocator, image, MeshCloseQuestionFileName),
+               "the mesh close question capture is written");
+    } else {
+        expect(false, "the mesh close question is captured");
+    }
+
+    expect(choose(dialog, Cancel) && windows.ActiveModalWindow() == nullptr &&
+               !assetEditors.IsPrompting() && continued == 0 &&
+               assetEditors.FindWindow(id) == &window,
+           "Cancel keeps the mesh window and stops the exit");
+    expect(choose(exit(), No) && saveContent.Dialog() != nullptr && continued == 0,
+           "No goes on to Save Content");
+    expect(choose(saveContent.Dialog(), static_cast<usize>(SaveContentButton::DontSave)) &&
+               continued == 1 && assetEditors.FindWindow(id) == &window &&
+               assetEditors.HasUnapplied(),
+           "Don't Save finishes the exit chain and the window keeps its changes");
+    // 앞 검사가 실패해 Save Content가 남았으면 닫는다(물음이 이 함수의 continued를 가리킨다).
+    if (ui::CustomDialog* left = saveContent.Dialog(); left != nullptr) {
+        (void)choose(left, static_cast<usize>(SaveContentButton::Cancel));
+    }
+
+    window.NativeWindow().RequestClose();
+    dialog = question();
+    expect(dialog != nullptr && assetEditors.FindWindow(id) == &window,
+           "closing the mesh window asks about its unapplied changes");
+    expect(choose(dialog, Yes) && DrawShellFrames(windows) &&
+               assetEditors.FindWindow(id) == nullptr && windows.ActiveModalWindow() == nullptr,
+           "Yes applies the changes and closes the mesh window");
+}
+
 // 메시 창 검사다(MeshEditor 6.9절 MX1): self-test 프로젝트 /Game에 빈 StaticMesh·SkeletalMesh를
 // 만들어(CreateAsset — 타입 기본값) 종류 등록부로 열면 EditorMesh 편집기 창(독 영역 — Viewport 자리
 // 글·세부 탭)이 열린다. 그려졌는지 보고 캡처한 뒤 편집기 모듈 검사를 돌리고, 같은 에셋을 다시 열면
-// 같은 창인지 보고 닫는다(패키지는 열린 채다). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+// 같은 창인지 보고 닫는다(패키지는 열린 채다). 적용하지 않은 값이 남은 창은 닫기 물음도 본다.
+// /Game에 쓰므로 self-test 프로젝트에서만 부른다.
 void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                       AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
-                      const ShellExtensions& extensions, const auto& expect) noexcept {
+                      const ShellExtensions& extensions, ShellExitPrompts& exits,
+                      ShellSaveContent* saveContent, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
         return;
     }
@@ -2470,17 +2549,38 @@ void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
             expect(false, "the mesh editor window is captured");
         }
 
-        expect(extensions.RunAssetEditorSelfCheck(type, *content, {}),
+        const auto captureWindow = [&allocator, &windows, window](StringView fileName) noexcept {
+            ShellImage shown(allocator);
+            return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
+                   WriteShellCapture(allocator, shown, fileName);
+        };
+        expect(extensions.RunAssetEditorSelfCheck(
+                   type, *content,
+                   {.scratchProject = true,
+                    .capture = PanelSelfCheckCapture::CreateLambda(captureWindow),
+                    .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+                        [&windows]() noexcept { return DrawShellFrames(windows); })}),
                "the mesh editor checks its window content");
         // 다시 열면 열린 창을 앞으로 가져온다(UE 열린 편집기 — 새 창 없음).
         expect(kinds.Open(type, id).IsOk() && assetEditors->FindWindow(id) == window &&
                    assetEditors->FindContent(id) == content,
                "opening the mesh again keeps its window");
         expect(DrawShellFrames(windows), "the mesh window draws after its content check");
-        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
-                   assetEditors->FindWindow(id) == nullptr &&
-                   assets.Session().Packages().Find(id) != nullptr,
-               "the mesh editor window closes and keeps the package");
+        if (row.asksToClose && saveContent != nullptr) {
+            CheckMeshCloseQuestion(allocator, windows, *assetEditors, exits, *saveContent, *window,
+                                   id, expect);
+        }
+
+        if (assetEditors->FindWindow(id) != nullptr) {
+            expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows),
+                   "the mesh editor window closes");
+        }
+
+        EditorPackageSet& packages = assets.Session().Packages();
+        expect(assetEditors->FindWindow(id) == nullptr && packages.Find(id) != nullptr,
+               "the closed mesh editor window keeps the package");
+        // 검사가 고친 메시를 뒤 Save Content 검사가 세지 않게 한다(저장하지 않는다).
+        (void)packages.SetDirty(id, false);
     }
 }
 
@@ -2934,6 +3034,17 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     return picked;
 }
 
+// 플러그인 임포터 검사다(MeshEditor 10.12절 8): 켠 glTF·USD 플러그인의 임포터가 세션 표에 있다(파일
+// 열기 대화상자의 형식 필터가 이 표에서 나온다).
+void CheckPluginImporters(ShellAssets& assets, const auto& expect) noexcept {
+    const AssetImporterTable* importers = assets.Session().Importers();
+    constexpr StringView Extensions[] = {"gltf", "glb", "usda", "usd"};
+    for (const StringView extension : Extensions) {
+        expect(importers != nullptr && importers->FindByExtension(extension) != nullptr,
+               "the importer plugins add the glTF and USD importers to the session");
+    }
+}
+
 // Import Content 검사다(36장 36.4절 — PA3a): Add 메뉴의 Import Content가 켜져 있고, 누르면 폴더
 // 방식 경로 대화상자가 모달로 열리며(캡처 ImportContentDialog.ppm) Escape가 Cancel로 닫는다(임포트
 // 파일 대화상자는 열지 않는다).
@@ -3081,6 +3192,57 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         // 창 제목은 프레임 갱신이 맞춘다(끝 검사가 제품 이름만인지 본다).
         (void)DrawShellFrames(windows);
     }
+}
+
+// 정적 메시 미리보기 검사다(48장 48.7절 AP4 — 에셋 원천과 장면 연결이 준비된 뒤): 엔진 큐브를 정적
+// 메시 편집기로 열고, 메시와 배경이 모두 로드되면 창을 찍는다(StaticMeshPreview.ppm — 편집기 모듈의
+// 창 내용 검사가 기다리고 찍는다). 창을 닫으면 미리보기 World가 렌더 장면 연결에서 빠진다.
+void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                            AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                            const ShellExtensions& extensions, ShellSceneRendering& scenes,
+                            const auto& expect) noexcept {
+    if (assetEditors == nullptr || scenes.SceneConnection() == nullptr) {
+        expect(false, "the static mesh preview has its editor host and scene connection");
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, StaticMeshPreviewSelfTestPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the engine cube is in the /Engine index");
+        return;
+    }
+
+    const TypeId type = found.Value()->type;
+    const AssetId id = found.Value()->id;
+    const usize worlds = scenes.SceneConnection()->WorldCount();
+    const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    ui::UiWindow* window = assetEditors->FindWindow(id);
+    ui::Element* content = assetEditors->FindContent(id);
+    expect(opened && window != nullptr && content != nullptr,
+           "the engine cube opens in the static mesh editor");
+    if (window != nullptr && content != nullptr) {
+        expect(scenes.SceneConnection()->WorldCount() == worlds + 1,
+               "the static mesh editor adds one preview World");
+        const auto capture = [&allocator, &windows, window](StringView fileName) noexcept {
+            ShellImage image(allocator);
+            return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image) &&
+                   WriteShellCapture(allocator, image, fileName);
+        };
+        const PanelSelfCheckContext context{
+            .capture = PanelSelfCheckCapture::CreateLambda(capture),
+            .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+                [&windows]() noexcept { return DrawShellFrames(windows); })};
+        expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
+               "the static mesh preview shows the engine cube");
+        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+                   assetEditors->FindWindow(id) == nullptr,
+               "the static mesh editor window closes");
+    }
+
+    expect(scenes.SceneConnection()->WorldCount() == worlds,
+           "closing the static mesh editor removes its preview World");
 }
 
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
@@ -3792,11 +3954,13 @@ int32 RunShellSelfTest(
     if (scratchProject) {
         CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
                          expect);
-        CheckMeshWindows(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+        CheckMeshWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
+                         saveContent, expect);
     }
 
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
+    CheckPluginImporters(assets, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
     if (saveContent != nullptr) {
         CheckSaveContent(allocator, windows, assets, exits, *saveContent, materialCopy, expect);
@@ -3829,6 +3993,8 @@ int32 RunShellSelfTest(
             "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             settings, assets.Names(), expect);
+        CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
+                               expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

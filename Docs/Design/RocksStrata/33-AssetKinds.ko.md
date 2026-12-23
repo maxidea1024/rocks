@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
+상태: 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -122,6 +122,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 19 | 2026-12-22 | 33.15절(구현): 에셋 창을 닫거나 에디터를 끝내기 전에 창 내용이 묻는다(`AssetEditorContent::hasUnapplied`·`confirmClose`), 끝내기 사슬은 에셋 창 → 레벨 → Save Content, 저장만 묻는 `ConfirmSave`를 나눔(MeshEditor 9.7절 요청 MXR13) |
 | 18 | 2026-12-17 | STD150·33.10절 4·6: 일반 에셋 창이 공개 에셋 편집기 host(`ShellAssetEditors`)의 기본 공장 `GenericAssetEditor`로 옮겨 가고 메뉴 막대·툴바·상태 표시줄이 생김(MaterialEditor 5.7절 ME1b2) |
 | 17 | 2026-12-12 | 교차 검증 반영: 33.3절 이름 정정(`ShellAssetWindows`·`AssetPicker` private·`AssetPickerDialogArgs`·`AssetCategoryText`·Save All 없음), 토큰 수명 문구, 33.4절 2(없는 형식 Info·종류별 Error 건너뜀)·3(닫을 때 묻지 않음, 닫는 중 창 되살리기)·10(글 표지, 메뉴 AssetId, 뿌리 기억), STD156(여러 뿌리·EditorOnly 켬), 33.5절 시험 틈, 33.6절 주의 넷 |
 | 16 | 2026-12-12 | ST8d6b 구현 기록(33.14절 8): 명령 셋 Strata.AssetBrowser(모듈이 패널 다음에 올림), 보기의 둘째 범위 목록, Explore 묶음 Reference Viewer..., 셸 self-test 명령 검사 완화, 캡처 `AssetBrowserItemMenu.ppm`. ST8d6 끝 |
@@ -413,3 +414,41 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 보기는 셋 목록을 따로 쥐고(`BuildBrowserCommands` — 셋이 없으면 Warning 뒤 목록 없이) 키는 Generic 목록 다음에 본다. 메뉴 단축키 표시(`ShortcutOf`)는 정의가 있는 목록에서 읽는다.
    - 셸 self-test 명령 검사는 "셸 셋 셋만"에서 "셸 셋 셋이 먼저(기능 모듈 셋은 뒤)"로 바뀌었다.
    - AssetBrowser CheckSelf(종류 검사)는 종류 메뉴의 Reference Viewer... 줄, 단축키 Shift+Alt+R, 열기 연결이 있을 때 켜짐, 폴더 카드만 고르면 꺼짐을 보고 항목 메뉴를 `AssetBrowserItemMenu.ppm`에 찍는다(표시는 공용 chord 글 순서 "Alt+Shift+R" — UE 표시 순서와 같다).
+
+### 33.15 에셋 창 닫기 물음(MXR13, 개정 19)
+
+메시 편집기는 빌드 설정을 모았다가 "Apply Changes"로 적용한다(MeshEditor 9장). 모은 값은 문서를 dirty로 만들지 않으므로 Save Content 물음(33.10절 10)에 나오지 않는다. 창을 닫거나 에디터를 끝내면 조용히 사라진다. 그래서 창 내용이 닫기 전에 물을 수 있게 한다(UE `FStaticMeshEditor::OnRequestClose`).
+
+1. **내용의 연결점.** `AssetEditorContent`에 둘을 더한다. 둘 다 비거나 둘 다 있어야 한다(하나만 있으면 창 열기가 InvalidArgument).
+
+   | 멤버 | 뜻 |
+   |---|---|
+   | `Delegate<bool()> hasUnapplied` | 적용하지 않은 값이 있나. 아무것도 바꾸지 않는다. |
+   | `Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose` | 물음을 연다. `AssetEditorCloseReply`는 `Delegate<void(bool)>`다. |
+
+   - `confirmClose`가 성공하면 내용은 답이 정해졌을 때 reply를 **한 번** 부른다. 참은 "닫아도 된다"다. 물을 것이 없어졌으면 물음 없이 바로 참을 부를 수도 있다. 실패하면 reply를 부르지 않는다. host는 Warning을 남기고 닫지 않는다.
+   - 내용은 창을 닫는 중인지 에디터를 끝내는 중인지 모른다. "No"는 값을 버리지 않고 참만 답한다. 창이 정말 닫히면 값도 사라지고, 뒤 물음에서 끝내기가 취소되면 값이 남는다.
+   - `release` 뒤에는 열린 물음을 닫고 reply를 부르지 않는다.
+2. **창 닫기**(`ShellAssetEditors`):
+   - `OnWindowClosing(window, closeRequested = true)`에서 그 창의 초점을 먼저 비운다. 치던 칸이 확정돼 `hasUnapplied`에 들어간다. `hasUnapplied`가 참이면 닫기를 취소하고 그 자리에서 `confirmClose`를 부른다. 창 집합은 입력 콜백처럼 이 자리에서도 새 모달을 열 수 있다(바로 참을 답하면 이번에 닫는다).
+   - 답이 참이면 `closing`을 켠다(다음 Step에 닫힌다). 거짓이면 창이 그대로 남는다.
+   - 묻지 않는 길: 이미 `closing`인 창(`RequestClose`·패키지 닫힘·등록 해제), `closeRequested`가 거짓인 셸 끝, `confirmClose`가 없는 내용이다.
+   - 물음은 셸에 하나다. 다른 창 물음이나 끝내기 사슬이 열려 있으면 Info를 남기고 닫기를 취소한다.
+   - 주 창도 닫기 요청을 받은 상태면(앱 전체 끝내기 — `WM_QUIT`·Mac Quit은 모든 창에 요청한다) 이 창에서 묻지 않고 닫기만 취소한다. 바로 뒤 주 창 guard의 사슬이 묻는다. 여기서 먼저 물으면 끝내기가 "이미 묻는 중"으로 버려진다.
+   - `UiWindowSet::Step`은 listener가 닫기를 막으면 참을 돌려준다. 그 자리에서 연 물음 창이 다음 입력을 기다리지 않고 보인다.
+3. **끝내기 사슬**(`ShellExitPrompts`): 에셋 창 → 레벨 → Save Content 순서다. 에셋 창이 먼저여야 Yes로 적용한 값이 Save Content 목록에 나온다.
+   - `SetAssetEditors(ShellAssetEditors*)`로 단다(host가 사슬보다 나중에 생긴다). host가 먼저 부서지므로 그 앞에 null로 뗀다.
+   - `RequestExit()`는 `ShellAssetEditors::HasUnapplied()`도 본다. 이 함수는 연결점이 있는 창마다 초점을 비운 뒤 본다. 치던 값이 확정돼 문서가 dirty가 될 수 있으므로 레벨·패키지의 dirty 검사보다 먼저 부른다.
+   - `ShellAssetEditors::ConfirmClose(next)`: 물을 창을 연 순서로 하나씩 앞으로 가져와(`ShowAndActivate`) 묻는다. 한 사슬에서 같은 창은 한 번만 묻는다. 모두 참이면 `next`를 부른다. 하나라도 거짓이거나 묻지 못하면 멈춘다.
+   - 기다리던 창이 다른 까닭으로 없어지면(패키지 닫힘·등록 해제) 사슬을 멈춘다. 끝내려면 다시 닫기를 누른다.
+   - 사슬이 끝나 확인 표지가 켜진 뒤 주 창이 닫힐 때는 `closeRequested`가 거짓이라 다시 묻지 않는다.
+4. **저장만 묻는 길.** `ShellExitPrompts::ConfirmSave(next)`는 레벨 → Save Content만 거친다. `ConfirmDiscard(next)`는 에셋 창 물음 뒤 `ConfirmSave`를 부른다.
+   - 창을 닫지 않는 `ShellFolderSaving::ConfirmSaveDirty`(36장 36.3절 23)는 `ConfirmSave`를 쓴다. 나가기·프로젝트 바꾸기·다시 띄우기는 `ConfirmDiscard`다.
+   - 사슬이 이미 열려 있나는 세 물음 모두로 본다(에셋 창·레벨·Save Content).
+5. **공개 상태(self-test·시험):** `ShellAssetEditors::IsPrompting()`(물음을 연 때부터 답까지, 사슬이면 끝까지 참).
+6. **시험**(EditorTests, 가짜 창 공장·가짜 내용):
+   - 창 닫기: 물을 것 없음 → 바로 닫힘, 있음 → 닫히지 않고 한 번 물음, 바로 참 → 닫힘, 나중에 참 → 닫힘, 거짓 → 남고 다시 닫으면 다시 물음, `confirmClose` 실패 → Warning과 남음, 연결점 하나만 → 열기 InvalidArgument.
+   - 치던 칸: 초점 비우기로 확정된 값이 `hasUnapplied`에 들어간다.
+   - 묻지 않는 길: `RequestClose`, 패키지 닫힘, 등록 해제, Detach.
+   - 사슬: 창 둘을 차례로 물음, 둘째 거짓 → `next` 없음, 두 번째 요청은 첫 창부터 다시 물음, 기다리던 창이 없어짐 → 멈춤과 다음 요청 가능, 열린 동안 온 요청은 무시, 적용으로 dirty가 된 패키지가 Save Content 행에 나옴, `ConfirmSave`는 에셋 창을 묻지 않음, dirty 없이 적용하지 않은 값만 있어도 끝내기가 물음, 치던 칸의 확정으로 dirty가 된 문서를 그 끝내기에서 물음, 앱 전체 끝내기는 사슬이 물음(`ShellExitPrompts_*`). self-test는 메시 창으로 에셋 창 물음 → Save Content와 창 닫기 요청을 본다(MeshEditor 9.11절 — 그때 열린 레벨은 없다).
+7. **UE와 다른 점:** UE `UAssetEditorSubsystem::CloseAllAssetEditors`(`AssetEditorSubsystem.cpp` 466행)는 편집기마다 물으며 바로 닫고, 하나가 거절해도 나머지를 계속 닫는다. Rocks는 모두 물은 뒤에 닫으므로 취소하면 창이 모두 남는다.

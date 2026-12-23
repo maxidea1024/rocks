@@ -3,7 +3,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
 
-// 편집 viewport 명령 셋 시험이다(Docs/Design/RocksStrata 37.12절 3·10): 명령의 정의 순서·
+// 편집 viewport 명령 셋 시험이다(Docs/Design/RocksStrata 37.12절 3·10): 모든 명령의 정의 순서·
 // 기본 단축키(UE FEditorViewportCommands), 다시 정의해도 그대로, 보기 종류·보기 모드 찾기.
 
 using namespace rocks;
@@ -56,6 +56,11 @@ TEST(EditorViewport_CommandsDefine) {
            ui::KeyChord{.key = input::Key::Digit5, .alt = true}));
     CHECK((ChordOf(set, editor::EditorViewportLightingOnlyModeCommand) ==
            ui::KeyChord{.key = input::Key::Digit6, .alt = true}));
+    // 미리보기 토글(UE O·I)이다.
+    CHECK((ChordOf(set, editor::EditorViewportToggleFloorCommand) ==
+           ui::KeyChord{.key = input::Key::O}));
+    CHECK((ChordOf(set, editor::EditorViewportToggleEnvironmentCommand) ==
+           ui::KeyChord{.key = input::Key::I}));
     REQUIRE(set.Find(editor::EditorViewportReflectionsModeCommand) != nullptr);
     CHECK(ChordOf(set, editor::EditorViewportReflectionsModeCommand) == ui::KeyChord{});
 

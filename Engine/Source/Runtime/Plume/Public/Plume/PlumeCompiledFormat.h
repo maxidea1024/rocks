@@ -16,8 +16,10 @@ namespace rocks {
 // 정해졌다. 버전 3은 세 제어 열(systemExecutionState·executionState·spawnInfos)을 인스턴스
 // layout과 이미터 이름으로 다시 만들어 저장 값과 정확히 같은지 읽기가 본다(06.12.23절 PUD125 —
 // 앞 판 byte는 Unsupported, 캐시는 다시 컴파일). 버전 4는 매개변수 구역의 스크립트마다 uniform 표
-// 뒤에 시스템 단계 인스턴스 매개변수 표(이름·타입·근원 — 08.15.4절 PUD130)를 둔다.
-inline constexpr uint32 PlumeCompiledFormatVersion = 4;
+// 뒤에 시스템 단계 인스턴스 매개변수 표(이름·타입·근원 — 08.15.4절 PUD130)를 둔다. 버전 5는
+// uniform 근원마다 표지(bit 0 — 이전 프레임 값 previous)를 더하고 이미터 입자 생성 스크립트 역할로
+// ParticleSpawnInterpolated를 받는다(보간 생성 — 08.18.3절).
+inline constexpr uint32 PlumeCompiledFormatVersion = 5;
 
 // sections를 종류 순으로 out에 쓴다(out은 비우고 쓴다). 빈 구역은 테이블에 넣지 않는다. 같은 입력은
 // 같은 byte다(쿠킹 결정성).

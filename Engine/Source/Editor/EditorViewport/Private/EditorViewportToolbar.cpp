@@ -1,0 +1,331 @@
+#include <EditorViewport/EditorViewportToolbar.h>
+
+#include "EditorViewportLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportNavigation.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <Localization/Loc.h>
+#include <PlatformWindow/Clipboard.h>
+#include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/VectorImageKey.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Popups/TextToolTip.h>
+
+// 편집 viewport 툴바의 공용 콤보다(Docs/Design/RocksStrata 37.12절 6·48.4절 4).
+namespace rocks::editor {
+
+namespace {
+
+// 콤보 아이콘이다(Engine/Content/Editor/Icons/Viewport/*.svg).
+constexpr ui::VectorImageKey EditorViewportCameraIcon =
+    ui::VectorImageKey::FromPath("Viewport/Camera");
+constexpr ui::VectorImageKey EditorViewportViewModeIcon =
+    ui::VectorImageKey::FromPath("Viewport/ViewMode");
+constexpr ui::VectorImageKey EditorViewportShowIcon = ui::VectorImageKey::FromPath("Viewport/Show");
+constexpr ui::VectorImageKey EditorViewportPerformanceIcon =
+    ui::VectorImageKey::FromPath("Viewport/Performance");
+constexpr ui::VectorImageKey EditorViewportSettingsIcon =
+    ui::VectorImageKey::FromPath("Viewport/Settings");
+// 콤보 툴팁이다(UE UnrealEdViewportToolbar — Camera·View Modes는 글이 지금 값이다).
+constexpr TextLiteral EditorViewportCameraToolTip =
+    Loc("EditorViewport.Toolbar.CameraToolTip", "Camera type and movement options");
+constexpr TextLiteral EditorViewportViewModesToolTip =
+    Loc("EditorViewport.Toolbar.ViewModesToolTip", "View mode options");
+constexpr TextLiteral EditorViewportShowToolTip =
+    Loc("EditorViewport.Toolbar.ShowToolTip", "Show flags related to the current viewport");
+constexpr TextLiteral EditorViewportPerformanceToolTip =
+    Loc("EditorViewport.Toolbar.Performance", "Performance and Scalability");
+constexpr TextLiteral EditorViewportSettingsToolTip =
+    Loc("EditorViewport.Toolbar.Settings", "Settings");
+
+// 메뉴 묶음 제목이다(UE PopulateCameraMenu·PopulateViewModesMenu).
+constexpr TextLiteral EditorViewportPerspectiveHeading =
+    Loc("EditorViewport.Toolbar.PerspectiveHeading", "Perspective");
+constexpr TextLiteral EditorViewportOrthographicHeading =
+    Loc("EditorViewport.Toolbar.OrthographicHeading", "Orthographic");
+constexpr TextLiteral EditorViewportMovementHeading =
+    Loc("EditorViewport.Toolbar.MovementHeading", "Movement");
+constexpr TextLiteral EditorViewportViewHeading = Loc("EditorViewport.Toolbar.ViewHeading", "View");
+constexpr TextLiteral EditorViewportExposureHeading =
+    Loc("EditorViewport.Toolbar.ExposureHeading", "Exposure");
+constexpr TextLiteral EditorViewportViewModeHeading =
+    Loc("EditorViewport.Toolbar.ViewModeHeading", "View Mode");
+constexpr TextLiteral EditorViewportCommonShowFlagsHeading =
+    Loc("EditorViewport.Toolbar.CommonShowFlagsHeading", "Common Show Flags");
+constexpr TextLiteral EditorViewportViewportHeading =
+    Loc("EditorViewport.Toolbar.ViewportHeading", "Viewport");
+
+// 숫자 칸 글이다(UE CreateCameraSpeedMenu·CreateFOVMenu·MouseScrollCameraSpeed).
+constexpr TextLiteral EditorViewportCameraSpeedLabel =
+    Loc("EditorViewport.Toolbar.CameraSpeed", "Camera Speed");
+constexpr TextLiteral EditorViewportFovLabel =
+    Loc("EditorViewport.Toolbar.FieldOfView", "Field of View");
+// 고정 노출 칸이다(UE AddExposureSection·BuildFixedEV100Menu).
+constexpr TextLiteral EditorViewportEv100Label = Loc("EditorViewport.Toolbar.FixedEV100", "EV100");
+constexpr TextLiteral EditorViewportEv100ToolTip =
+    Loc("EditorViewport.Toolbar.FixedEV100ToolTip",
+        "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * "
+        "2^EV100)");
+constexpr TextLiteral EditorViewportScrollSpeedLabel =
+    Loc("EditorViewport.Toolbar.MouseScrollCameraSpeed", "Mouse Scroll Camera Speed");
+
+// 숫자 칸 폭이다(UE 메뉴 숫자 칸 MinDesiredWidth 100 — 슬레이트 단위).
+constexpr float EditorViewportSpinWidth = 100.0f;
+
+// 숫자 칸을 만든다(값·범위를 두고 바뀔 때마다 onChanged — 끌기 중에도 넣는다, 37.12절 6).
+Result<SharedPtr<ui::SpinBox>> MakeViewportSpin(Allocator& allocator,
+                                                const SharedPtr<ui::TextShaper>& shaper,
+                                                ui::NumericKind kind, double value, double minimum,
+                                                double maximum,
+                                                Delegate<void(double)>&& onChanged) noexcept {
+    const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                                .writeClipboardText = &platform::WriteClipboardText};
+    auto made = SharedPtr<ui::SpinBox>::TryMake(allocator, allocator, shaper, platform);
+    if (!made) {
+        return Result<SharedPtr<ui::SpinBox>>::Failure(made.Error());
+    }
+
+    ui::SpinBox& spin = *made.Value();
+    Result<void> ready = spin.Initialize(ui::NormalFontSize);
+    if (ready) {
+        ready = spin.SetNumericKind(kind);
+    }
+
+    if (ready) {
+        ready = spin.SetValueRange(minimum, maximum);
+    }
+
+    if (ready) {
+        ready = spin.SetMinDesiredWidth(EditorViewportSpinWidth);
+    }
+
+    if (ready) {
+        ready = spin.SetValue(value);
+    }
+
+    if (!ready) {
+        return Result<SharedPtr<ui::SpinBox>>::Failure(ready.Error());
+    }
+
+    spin.SetOnChanged(Move(onChanged));
+    return Result<SharedPtr<ui::SpinBox>>::Success(made.Value());
+}
+
+// 쓰는 쪽 목록의 명령 항목이다(목록이 없거나 동작을 넣지 않은 명령은 빠진다).
+void AddViewportCommand(ui::MenuBuilder& menu, const EditorViewportToolbarTarget& target, Guid id,
+                        ui::MenuCheckKind check) noexcept {
+    if (target.commands != nullptr && target.commands->IsMapped(id)) {
+        menu.AddCommand(id, *target.commands, check);
+    }
+}
+
+// Camera 메뉴의 Exposure 묶음이다(렌더러 51.4.6절 PP1f5 — UE PopulateCameraMenu Auto Exposure).
+Result<void> FillExposure(ui::MenuBuilder& menu, Allocator& allocator,
+                          const EditorViewportToolbarTarget& target) noexcept {
+    EditorViewportView* view = target.view;
+    const EditorViewportExposure& exposure = view->Exposure();
+    auto ev100 = MakeViewportSpin(
+        allocator, target.shaper, ui::NumericKind::Float, exposure.ev100,
+        EditorViewportMinFixedEv100, EditorViewportMaxFixedEv100,
+        Delegate<void(double)>::CreateLambda([view](double value) noexcept {
+            // 값을 바꾸면 고정으로 간다(UE OnFixedEV100ValueChanged).
+            if (auto set = view->SetExposure({.fixed = true, .ev100 = static_cast<float>(value)});
+                !set) {
+                Log::Warning(LogEditorViewport,
+                             "The viewport exposure could not be changed ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+    if (!ev100) {
+        return Result<void>::Failure(ev100.Error());
+    }
+
+    // 확정마다 알린다(끌기 중 값마다 사용자 파일을 쓰지 않는다).
+    ev100.Value()->SetOnCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
+        [view](double, ui::SpinCommitReason) noexcept { view->CommitExposure(); }));
+    // 게임 설정이면 값을 고칠 수 없다(UE IsFixedEV100Enabled). 메뉴는 열 때마다 다시 채운다.
+    ev100.Value()->SetEnabled(exposure.fixed);
+    if (auto tip = ui::SetTextToolTip(*ev100.Value(), allocator, target.shaper,
+                                      Text(EditorViewportEv100ToolTip));
+        !tip) {
+        return tip;
+    }
+
+    menu.BeginSection(Text(EditorViewportExposureHeading));
+    AddViewportCommand(menu, target, EditorViewportToggleGameExposureCommand,
+                       ui::MenuCheckKind::Check);
+    menu.AddWidget(Text(EditorViewportEv100Label), ev100.Value());
+    return Result<void>::Success();
+}
+
+Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
+                        const EditorViewportToolbarTarget& target) noexcept {
+    menu.BeginSection(Text(EditorViewportPerspectiveHeading));
+    AddViewportCommand(menu, target, EditorViewportPerspectiveCommand, ui::MenuCheckKind::Radio);
+    menu.BeginSection(Text(EditorViewportOrthographicHeading));
+    // UE 순서: Top·Bottom·Left·Right·Front·Back.
+    constexpr Guid orthographic[] = {EditorViewportTopCommand,   EditorViewportBottomCommand,
+                                     EditorViewportLeftCommand,  EditorViewportRightCommand,
+                                     EditorViewportFrontCommand, EditorViewportBackCommand};
+    for (const Guid id : orthographic) {
+        AddViewportCommand(menu, target, id, ui::MenuCheckKind::Radio);
+    }
+
+    EditorViewportView* view = target.view;
+    EditorViewportNavigation& navigation = view->Navigation();
+    auto speed = MakeViewportSpin(
+        allocator, target.shaper, ui::NumericKind::Float, navigation.CameraSpeed(),
+        EditorViewportMinCameraSpeed, EditorViewportMaxCameraSpeed,
+        Delegate<void(double)>::CreateLambda([view](double value) noexcept {
+            // 범위는 숫자 칸이 지킨다 — 거부는 계약 위반이라 알린다.
+            if (auto set = view->Navigation().SetCameraSpeed(static_cast<float>(value)); !set) {
+                Log::Warning(LogEditorViewport, "The camera speed could not be changed ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+    if (!speed) {
+        return Result<void>::Failure(speed.Error());
+    }
+
+    Result<void> ready = speed.Value()->SetSliderRange(EditorViewportCameraSpeedSliderMin,
+                                                       EditorViewportCameraSpeedSliderMax);
+    if (ready) {
+        ready = speed.Value()->SetSliderExponent(EditorViewportCameraSpeedExponent);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    menu.BeginSection(Text(EditorViewportMovementHeading));
+    menu.AddWidget(Text(EditorViewportCameraSpeedLabel), speed.Value());
+    AddViewportCommand(menu, target, EditorViewportFrameSelectedCommand, ui::MenuCheckKind::None);
+    // 화각은 원근에서만 보인다(UE PopulateCameraMenu — CameraFOV Visibility = IsPerspective).
+    // 메뉴는 열 때마다 다시 채우므로 보기 종류를 바꾸면 따라간다.
+    if (!navigation.Camera().IsPerspective()) {
+        return FillExposure(menu, allocator, target);
+    }
+
+    auto fov = MakeViewportSpin(
+        allocator, target.shaper, ui::NumericKind::Double, navigation.Camera().fovDegrees,
+        EditorViewportMinFov, EditorViewportMaxFov,
+        Delegate<void(double)>::CreateLambda([view](double value) noexcept {
+            if (auto set = view->SetFieldOfView(value); !set) {
+                Log::Warning(LogEditorViewport, "The field of view could not be changed ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+    if (!fov) {
+        return Result<void>::Failure(fov.Error());
+    }
+
+    menu.BeginSection(Text(EditorViewportViewHeading));
+    menu.AddWidget(Text(EditorViewportFovLabel), fov.Value());
+    return FillExposure(menu, allocator, target);
+}
+
+Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
+                           const EditorViewportToolbarTarget& target) noexcept {
+    menu.BeginSection(Text(EditorViewportViewModeHeading));
+    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        AddViewportCommand(menu, target, command.id, ui::MenuCheckKind::Radio);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
+                      const EditorViewportToolbarTarget& target) noexcept {
+    // Grid 뒤에 쓰는 쪽의 토글이 선다(37.14절 5 — 다른 show flag는 렌더러에 생길 때 더한다).
+    menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
+    AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
+    for (const Guid id : target.showCommands) {
+        AddViewportCommand(menu, target, id, ui::MenuCheckKind::Check);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FillPerformance(ui::MenuBuilder& menu, Allocator&,
+                             const EditorViewportToolbarTarget& target) noexcept {
+    menu.BeginSection(Text(EditorViewportViewportHeading));
+    AddViewportCommand(menu, target, EditorViewportToggleRealtimeCommand, ui::MenuCheckKind::Check);
+    return Result<void>::Success();
+}
+
+Result<void> FillSettings(ui::MenuBuilder& menu, Allocator& allocator,
+                          const EditorViewportToolbarTarget& target) noexcept {
+    EditorViewportView* view = target.view;
+    auto scroll = MakeViewportSpin(
+        allocator, target.shaper, ui::NumericKind::Int32,
+        static_cast<double>(view->Navigation().MouseScrollCameraSpeed()),
+        static_cast<double>(EditorViewportMinScrollSpeed),
+        static_cast<double>(EditorViewportMaxScrollSpeed),
+        Delegate<void(double)>::CreateLambda([view](double value) noexcept {
+            if (auto set = view->Navigation().SetMouseScrollCameraSpeed(static_cast<uint32>(value));
+                !set) {
+                Log::Warning(LogEditorViewport,
+                             "The mouse scroll camera speed could not be changed ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+    if (!scroll) {
+        return Result<void>::Failure(scroll.Error());
+    }
+
+    menu.BeginSection(Text(EditorViewportViewportHeading));
+    menu.AddWidget(Text(EditorViewportScrollSpeedLabel), scroll.Value());
+    return Result<void>::Success();
+}
+
+using ViewportMenuFill = Result<void> (*)(ui::MenuBuilder&, Allocator&,
+                                          const EditorViewportToolbarTarget&) noexcept;
+
+// allocator·target을 쥐고 fill을 부르는 콤보 메뉴 채우기를 만든다.
+ui::MenuFill MakeViewportMenu(Allocator& allocator, const EditorViewportToolbarTarget& target,
+                              ViewportMenuFill fill) noexcept {
+    Allocator* memory = &allocator;
+    const EditorViewportToolbarTarget* shown = &target;
+    return ui::MenuFill::CreateLambda([memory, shown, fill](ui::MenuBuilder& menu) noexcept {
+        return fill(menu, *memory, *shown);
+    });
+}
+
+} // namespace
+
+Result<void> AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& allocator,
+                                         const EditorViewportToolbarTarget& target) noexcept {
+    if (target.view == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 콤보 글은 지금 값이다(UE GetCameraSubmenuLabelFromViewportType·GetViewModesSubmenuLabel —
+    // 바뀌면 쓰는 쪽이 툴바를 다시 짓는다). Show·Performance and Scalability·Settings는
+    // 아이콘만이다 (UE CreateShowSubmenu LabelOverride 빈 글).
+    const EditorViewportView& viewport = *target.view;
+    bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
+                       EditorViewportCameraIcon, MakeViewportMenu(allocator, target, &FillCamera),
+                       Text(EditorViewportCameraToolTip));
+    bar.AddComboButton(
+        Text(EditorViewportViewModeCommandOf(viewport.ViewMode()).name), EditorViewportViewModeIcon,
+        MakeViewportMenu(allocator, target, &FillViewModes), Text(EditorViewportViewModesToolTip));
+    bar.AddSeparator();
+    bar.AddComboButton(Text(), EditorViewportShowIcon,
+                       MakeViewportMenu(allocator, target, &FillShow),
+                       Text(EditorViewportShowToolTip));
+    bar.AddComboButton(Text(), EditorViewportPerformanceIcon,
+                       MakeViewportMenu(allocator, target, &FillPerformance),
+                       Text(EditorViewportPerformanceToolTip));
+    bar.AddComboButton(Text(), EditorViewportSettingsIcon,
+                       MakeViewportMenu(allocator, target, &FillSettings),
+                       Text(EditorViewportSettingsToolTip));
+    return Result<void>::Success();
+}
+
+} // namespace rocks::editor

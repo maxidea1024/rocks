@@ -10,6 +10,8 @@
 
 namespace rocks::ignis {
 
+class BakeSkyMedium;
+
 // 경로 하나를 추적해 texel 표본 하나를 낸다(Docs/Design/Ignis 7.4·14.10.9절 — UE GPU Lightmass
 // LightmapPathTracing.usf). 정점마다 광원 표본과 방향 표본을 power heuristic으로 합친다.
 //
@@ -33,9 +35,11 @@ public:
 
     // 눈에 보이는 표면의 한 점이 반사하는 휘도다(하늘 capture의 먼 표면 — 14.12.5절). surface는
     // BakeSurfaceView::Visible로 읽은 값이고 hitDistance는 그 점에 닿은 광선의 길이다. 직접광은
-    // BakeLightUse::Direct, 그 뒤의 반사(최대 settings.maxBounces)는 Indirect다.
+    // BakeLightUse::Direct, 그 뒤의 반사(최대 settings.maxBounces)는 Indirect다. 직접광에는
+    // medium.LightTransmittance를 곱한다.
     ROCKS_IGNISCORE_API BakeReflectedSample EstimateReflected(const BakeSurfacePoint& surface,
                                                               float hitDistance,
+                                                              const BakeSkyMedium& medium,
                                                               BakeSequence sequence) const noexcept;
 
 private:

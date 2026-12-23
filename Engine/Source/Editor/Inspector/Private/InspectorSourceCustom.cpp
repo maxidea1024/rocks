@@ -3,8 +3,13 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
+#include <Object/PropertyPath.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
-// 사용자 정의 행·묶음과 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6 ST6d4).
+// 사용자 정의 행·묶음·범주 머리와 다시 짓기 요청이다(Docs/Design/RocksStrata 29장 ST6d 세부 6
+// ST6d4·세부 8 ST6d6), 필드 경로 행·고급 펼침(세부 9 ST6d7)이다.
 namespace rocks::editor {
 
 static_assert(InspectorNoCustom == InspectorLayoutBuilder::NoCustomParent);
@@ -29,71 +34,92 @@ Result<void> InspectorSource::SetRefreshWake(Delegate<void(bool)>&& wake) noexce
     return Result<void>::Success();
 }
 
-void InspectorSource::RetireCustoms() noexcept {
+void InspectorSource::ReleaseCustoms() noexcept {
     customShown_.Clear();
-    if (customCallDepth_ == 0) {
-        retiredCustoms_.Clear();
-        customs_.Clear();
-        return;
-    }
-
-    // 실행 중인 delegate가 이 기록에 있을 수 있다 — 지우지 않고 옮긴다(옮기기 실패면 남겨 둔다:
-    // 표 마디가 다시 지어지므로 남은 기록은 다음 짓기에서 지운다).
-    if (auto reserved = retiredCustoms_.TryReserve(retiredCustoms_.Size() + customs_.Size());
-        !reserved) {
-        return;
-    }
-
-    for (InspectorLayoutBuilder::Custom& custom : customs_) {
-        (void)retiredCustoms_.TryPushBack(Move(custom));
-    }
-
-    customs_.Clear();
+    customOff_.Clear();
+    categoryHeaders_.Reset();
+    customs_.Reset();
 }
 
 Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> layouts,
                                           Array<InspectorBuildCustom>& out) noexcept {
-    RetireCustoms();
+    ReleaseCustoms();
+    auto records =
+        SharedPtr<Array<InspectorLayoutBuilder::Custom>>::TryMake(allocator_, allocator_);
+    if (!records) {
+        return Result<void>::Failure(records.Error());
+    }
+
     // 배치마다 끝 번호다. 묶음 번호는 그 배치 안 번호이므로 저장소 번호로 옮긴다.
     Array<usize> ends(allocator_);
+    Array<InspectorLayoutBuilder::Custom>& taking = *records.Value();
     for (InspectorLayoutBuilder* layout : layouts) {
-        const auto start = static_cast<uint32>(customs_.Size());
-        if (auto taken = layout->TakeCustoms(customs_); !taken) {
+        const auto start = static_cast<uint32>(taking.Size());
+        if (auto taken = layout->TakeCustoms(taking); !taken) {
             return taken;
         }
 
-        for (usize index = start; index < customs_.Size(); ++index) {
-            if (customs_[index].parent != InspectorLayoutBuilder::NoCustomParent) {
-                customs_[index].parent += start;
+        for (usize index = start; index < taking.Size(); ++index) {
+            if (taking[index].parent != InspectorLayoutBuilder::NoCustomParent) {
+                taking[index].parent += start;
             }
         }
 
-        if (auto pushed = ends.TryPushBack(customs_.Size()); !pushed) {
+        if (auto pushed = ends.TryPushBack(taking.Size()); !pushed) {
             return pushed;
         }
     }
 
-    if (auto reserved = customShown_.TryReserve(customs_.Size()); !reserved) {
+    if (!records.Value()->IsEmpty()) {
+        customs_ = Move(records.Value());
+    }
+
+    auto headers =
+        SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>>::TryMake(allocator_, allocator_);
+    if (!headers) {
+        return Result<void>::Failure(headers.Error());
+    }
+
+    // 같은 범주의 머리는 마지막 기록이 이긴다. 보기 대상(0번) 배치를 끝에 넣어 컴포넌트보다
+    // 앞세운다.
+    for (usize index = layouts.Size(); index > 0; --index) {
+        if (auto taken = layouts[index - 1]->TakeCategoryHeaders(*headers.Value()); !taken) {
+            return taken;
+        }
+    }
+
+    if (!headers.Value()->IsEmpty()) {
+        categoryHeaders_ = Move(headers.Value());
+    }
+
+    const Span<const InspectorLayoutBuilder::Custom> customs = Customs();
+    if (auto reserved = customShown_.TryReserve(customs.Size()); !reserved) {
         return reserved;
     }
 
-    if (auto reserved = out.TryReserve(customs_.Size()); !reserved) {
+    if (auto reserved = customOff_.TryReserve(customs.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.TryReserve(customs.Size()); !reserved) {
         return reserved;
     }
 
     uint32 source = 0;
-    for (uint32 index = 0; index < customs_.Size(); ++index) {
+    for (uint32 index = 0; index < customs.Size(); ++index) {
         while (index >= ends[source]) {
             ++source;
         }
 
-        const InspectorLayoutBuilder::Custom& custom = customs_[index];
+        const InspectorLayoutBuilder::Custom& custom = customs[index];
         const bool shown = CustomShown(index);
         // 예약했으므로 실패하지 않는다.
         (void)customShown_.TryPushBack(static_cast<uint8>(shown));
+        (void)customOff_.TryPushBack(uint8{0});
         (void)out.TryPushBack(InspectorBuildCustom{.category = custom.category.View(),
                                                    .source = source,
                                                    .tag = custom.tag.View(),
+                                                   .field = custom.field.View(),
                                                    .parent = custom.parent,
                                                    .group = custom.group,
                                                    .initiallyCollapsed = custom.initiallyCollapsed,
@@ -105,15 +131,18 @@ Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> la
 }
 
 bool InspectorSource::CustomShown(uint32 custom) const noexcept {
-    const InspectorLayoutBuilder::Custom& record = customs_[custom];
-    if (record.row.visible.IsBound()) {
-        const CustomCall call(*this);
-        if (!record.row.visible.Execute()) {
+    // 부모까지 같은 묶음에서 읽는다(visible이 표를 다시 지으면 번호가 다른 기록을 가리킨다).
+    const CustomCall call(*this);
+    const Span<const InspectorLayoutBuilder::Custom> customs = Customs();
+    for (uint32 at = custom; at != InspectorLayoutBuilder::NoCustomParent;
+         at = customs[at].parent) {
+        const Delegate<bool()>& visible = customs[at].row.visible;
+        if (visible.IsBound() && !visible.Execute()) {
             return false;
         }
     }
 
-    return record.parent == InspectorLayoutBuilder::NoCustomParent || CustomShown(record.parent);
+    return true;
 }
 
 void InspectorSource::ReadCustoms() noexcept {
@@ -122,7 +151,7 @@ void InspectorSource::ReadCustoms() noexcept {
         structureChanged_ = true;
     }
 
-    for (uint32 index = 0; index < customs_.Size() && index < customShown_.Size(); ++index) {
+    for (uint32 index = 0; index < Customs().Size() && index < customShown_.Size(); ++index) {
         if ((customShown_[index] != 0) != CustomShown(index)) {
             structureChanged_ = true;
             return;
@@ -130,22 +159,139 @@ void InspectorSource::ReadCustoms() noexcept {
     }
 }
 
+bool InspectorSource::PathRowOff(uint32 custom) const noexcept {
+    const CustomCall call(*this);
+    const InspectorLayoutBuilder::Custom& record = Customs()[custom];
+    const Delegate<bool()>& enabled = record.row.enabled;
+    return !record.field.IsEmpty() && enabled.IsBound() && !enabled.Execute();
+}
+
+void InspectorSource::ReadArrayCounts(uint32 group, PropertyPath path,
+                                      InspectorArrayCounts& out) const noexcept {
+    // 읽지 못한 대상은 어느 원소 수와도 다른 값으로 섞는다.
+    constexpr uint64 UnreadableCount = NumericLimits<uint64>::Max();
+    out = InspectorArrayCounts{};
+    bool first = true;
+    for (const ObjectHandle target : TargetsOf(group)) {
+        auto read = PathCount(Registry(), Access(), target, path);
+        const uint32 count = read ? static_cast<uint32>(read.Value()) : 0;
+        out.least = first || count < out.least ? count : out.least;
+        out.hash = HashCombine(out.hash, read ? static_cast<uint64>(count) : UnreadableCount);
+        first = false;
+    }
+}
+
+void InspectorSource::QueryArray(void* user, uint32 group, PropertyPath path,
+                                 InspectorArrayCounts& out) noexcept {
+    static_cast<const InspectorSource*>(user)->ReadArrayCounts(group, path, out);
+}
+
+void InspectorSource::ReadPathRows() noexcept {
+    // enabled를 먼저 모두 묻는다(그 안에서 표를 다시 지을 수 있어 마디를 훑는 동안 부르지 않는다).
+    for (uint32 index = 0; index < Customs().Size() && index < customOff_.Size(); ++index) {
+        const bool off = PathRowOff(index);
+        if (index < customOff_.Size()) {
+            customOff_[index] = static_cast<uint8>(off);
+        }
+    }
+
+    for (InspectorPathArray& array : table_.pathArrays) {
+        InspectorArrayCounts counts;
+        ReadArrayCounts(array.group, table_.PathOf(array), counts);
+        array.changed = counts.hash != array.counts;
+        structureChanged_ = structureChanged_ || array.changed;
+    }
+
+    // 부모가 앞 번호라 한 번 훑기로 상태가 자식에게 이어진다.
+    for (InspectorNode& node : table_.nodes) {
+        const InspectorNode* parent =
+            node.parent != InspectorNoNode ? &table_.nodes[node.parent] : nullptr;
+        node.pathStale = parent != nullptr && parent->pathStale;
+        node.rowOff = parent != nullptr && parent->rowOff;
+        if (node.pathCustom == InspectorNoCustom) {
+            continue;
+        }
+
+        node.rowOff = node.pathCustom < customOff_.Size() && customOff_[node.pathCustom] != 0;
+        for (const InspectorPathArray& array : table_.pathArrays) {
+            node.pathStale = node.pathStale || (array.custom == node.pathCustom && array.changed);
+        }
+    }
+}
+
+void InspectorSource::ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept {
+    if (!advancedPending_) {
+        return;
+    }
+
+    advancedPending_ = false;
+    applyingAdvanced_ = true;
+    for (const uint32 root : table_.roots) {
+        const InspectorNode& node = table_.nodes[root];
+        if (!node.showAdvanced) {
+            continue;
+        }
+
+        if (auto set = grid.SetAdvancedExpanded(node.key, node.showAdvanced.Value()); !set) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not expand the advanced rows of {Category} ({Error})",
+                         node.persistId.View(), ErrorCodeName(set.Error()));
+        }
+    }
+
+    applyingAdvanced_ = false;
+    // 덮어쓰기를 더한 머리 행을 펼친다(29장 ST6d8 — UE RequestExpandItem, 사용자가 펼친 것처럼
+    // 기억한다).
+    const uint64 expanded = expandPlatform_;
+    expandPlatform_ = 0;
+    if (table_.Find(expanded) == nullptr) {
+        return;
+    }
+
+    if (auto set = grid.SetExpanded(expanded, true); !set) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not expand the platform overrides of {Field} ({Error})",
+                     table_.Find(expanded)->persistId.View(), ErrorCodeName(set.Error()));
+    }
+}
+
 const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    if (node == nullptr || node->custom == InspectorNoCustom || node->custom >= customs_.Size()) {
+    if (node == nullptr || node->custom == InspectorNoCustom || node->custom >= Customs().Size()) {
         return nullptr;
     }
 
-    return &customs_[node->custom];
+    return &Customs()[node->custom];
 }
 
 void InspectorSource::DescribeCustom(const InspectorNode& node,
                                      ui::PropertyGridItem& out) const noexcept {
-    if (node.custom == InspectorNoCustom || node.custom >= customs_.Size()) {
+    if (node.pathCustom != InspectorNoCustom && node.pathCustom < Customs().Size()) {
+        // 필드 경로 행은 필드 행 그대로고 검색 글·값 칸 폭만 배치를 따른다(29장 ST6d7). 이름을 바꾼
+        // 행은 필드 표시 이름으로도 찾는다.
+        const InspectorCustomRow& field = Customs()[node.pathCustom].row;
+        out.filterText = field.filterText.SourcePattern();
+        if (out.filterText.IsEmpty() && field.name.IsValid()) {
+            out.filterText = node.displayName.View();
+        }
+
+        if (field.toolTip.IsValid()) {
+            out.toolTip = field.toolTip.Clone();
+        }
+
+        if (field.valueWidth) {
+            out.valueWidth = field.valueWidth;
+        }
+
         return;
     }
 
-    const InspectorCustomRow& row = customs_[node.custom].row;
+    const CustomCall call(*this);
+    if (node.custom == InspectorNoCustom || node.custom >= Customs().Size()) {
+        return;
+    }
+
+    const InspectorCustomRow& row = Customs()[node.custom].row;
     // 검색 글자는 원문이다(격자 filterText는 문자열 — 내부 이름처럼 번역 화면에서도 영어로 찾는다,
     // 번역한 이름은 격자가 행 label 언어로 찾는다).
     out.filterText = row.filterText.SourcePattern();
@@ -153,24 +299,24 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     out.readOnly = false;
     out.enabled = true;
     if (row.enabled.IsBound()) {
-        const CustomCall call(*this);
         out.enabled = row.enabled.Execute();
     }
 
     out.valueWidth = row.valueWidth;
+    out.toolTip = row.toolTip.Clone();
     // 되돌리기 화살표는 reset이 있고 resetVisible(비면 참)일 때다(29장 ST6d5 — UE
     // OverrideResetToDefault).
     out.customResetVisible = false;
     if (row.reset.IsBound()) {
         out.customResetVisible = true;
         if (row.resetVisible.IsBound()) {
-            const CustomCall call(*this);
             out.customResetVisible = row.resetVisible.Execute();
         }
     }
 }
 
 bool InspectorSource::ResetCustom(uint64 key) noexcept {
+    const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
     if (custom == nullptr || custom->group) {
         return false;
@@ -179,13 +325,11 @@ bool InspectorSource::ResetCustom(uint64 key) noexcept {
     const InspectorCustomRow& row = custom->row;
     bool shown = row.reset.IsBound();
     if (shown && row.resetVisible.IsBound()) {
-        const CustomCall call(*this);
         shown = row.resetVisible.Execute();
     }
 
     bool enabled = true;
     if (shown && row.enabled.IsBound()) {
-        const CustomCall call(*this);
         enabled = row.enabled.Execute();
     }
 
@@ -194,7 +338,6 @@ bool InspectorSource::ResetCustom(uint64 key) noexcept {
         return true;
     }
 
-    const CustomCall call(*this);
     row.reset.Execute();
     return true;
 }
@@ -222,6 +365,7 @@ InspectorSource::MakeCustomElement(const InspectorRowFactory& factory, Allocator
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeNameElement(const ui::PropertyGridItem& item,
                                                                 Allocator& allocator) noexcept {
+    const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);
     if (custom == nullptr || custom->group) {
         return Result<SharedPtr<ui::Element>>::Success({});
@@ -233,12 +377,82 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeNameElement(const ui::Proper
 Result<SharedPtr<ui::Element>>
 InspectorSource::MakeWholeRowElement(const ui::PropertyGridItem& item,
                                      Allocator& allocator) noexcept {
+    const CustomCall call(*this);
     const InspectorLayoutBuilder::Custom* custom = CustomOf(item.key);
     if (custom == nullptr) {
         return Result<SharedPtr<ui::Element>>::Success({});
     }
 
     return MakeCustomElement(custom->row.makeWholeRow, allocator, false);
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::MakeCategoryHeader(const ui::PropertyGridItem& item,
+                                                                   Allocator& allocator) noexcept {
+    // 공장이 표를 다시 지어도 기록이 살아 있도록 사본을 쥔다.
+    const SharedPtr<Array<InspectorLayoutBuilder::CategoryHeader>> headers = categoryHeaders_;
+    const InspectorNode* node = table_.Find(item.key);
+    if (!headers || node == nullptr || node->kind != InspectorNodeKind::Category) {
+        return Result<SharedPtr<ui::Element>>::Success({});
+    }
+
+    // 범주 마디의 displayName은 맨 위 범주 이름이다. 마지막 기록이 이긴다.
+    for (usize index = headers->Size(); index > 0; --index) {
+        const InspectorLayoutBuilder::CategoryHeader& header = (*headers)[index - 1];
+        if (header.category.View() == node->displayName.View()) {
+            return MakeCustomElement(header.make, allocator, false);
+        }
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success({});
+}
+
+const InspectorRowMenuItem* InspectorSource::MenuItemOf(uint64 key, usize index) const noexcept {
+    const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+    return custom != nullptr && index < custom->menuItems.Size() ? &custom->menuItems[index]
+                                                                 : nullptr;
+}
+
+bool InspectorSource::CanRunMenuItem(uint64 key, usize index) const noexcept {
+    const CustomCall call(*this);
+    const InspectorRowMenuItem* item = MenuItemOf(key, index);
+    if (item == nullptr) {
+        return false;
+    }
+
+    const InspectorCustomRow& row = CustomOf(key)->row;
+    return (!row.enabled.IsBound() || row.enabled.Execute()) &&
+           (!item->enabled.IsBound() || item->enabled.Execute());
+}
+
+void InspectorSource::RunMenuItem(uint64 key, usize index) noexcept {
+    // 활성을 물은 뒤의 묶음을 쥔다(enabled가 표를 다시 지었을 수 있다).
+    const bool allowed = CanRunMenuItem(key, index);
+    const CustomCall call(*this);
+    const InspectorRowMenuItem* item = allowed ? MenuItemOf(key, index) : nullptr;
+    // 활성을 묻는 사이 다시 지어 항목이 없어졌을 수 있다.
+    if (item == nullptr) {
+        Log::Warning(LogInspector, "The Inspector row {Key} cannot run its menu item {Index}", key,
+                     index);
+        return;
+    }
+
+    item->execute.Execute();
+}
+
+void InspectorSource::CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept {
+    const InspectorLayoutBuilder::Custom* custom = CustomOf(key);
+    if (custom == nullptr) {
+        return;
+    }
+
+    // 항목은 누를 때 키와 번호로 다시 찾는다(메뉴가 열린 채 다시 지을 수 있다).
+    for (usize index = 0; index < custom->menuItems.Size(); ++index) {
+        menu.AddEntry(custom->menuItems[index].label,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [this, key, index]() noexcept { RunMenuItem(key, index); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this, key, index]() noexcept { return CanRunMenuItem(key, index); })});
+    }
 }
 
 } // namespace rocks::editor

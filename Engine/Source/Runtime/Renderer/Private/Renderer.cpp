@@ -720,22 +720,17 @@ void FillVolumetricCloudLights(const RenderLightTable& lights,
                                const VolumetricCloudSettings& settings,
                                VolumetricCloudViewInputs& view) noexcept {
     view.perSampleAtmosphereTransmittance =
-        cloud.usePerSampleAtmosphericLightTransmittance && lights.SkyAtmosphere().present;
+        VolumetricCloudUsesPerSampleAtmosphere(cloud, lights.SkyAtmosphere());
     for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
         const RenderLightDesc* light = lights.AtmosphereLight(index);
         if (light == nullptr) {
             continue;
         }
 
-        VolumetricCloudLight& out = view.lights[index];
-        out.enabled = true;
-        out.toLight = light->direction;
-        out.rawIlluminance = view.perSampleAtmosphereTransmittance
-                                 ? lights.AtmosphereLightIlluminanceOuterSpace(index)
-                                 : lights.AtmosphereLightIlluminanceOnGround(index);
-        out.illuminance = settings.atmosphericLightsSampling
-                              ? out.rawIlluminance * light->cloudScatteredLuminanceScale
-                              : Vec3d();
+        const Vec3d raw = view.perSampleAtmosphereTransmittance
+                              ? lights.AtmosphereLightIlluminanceOuterSpace(index)
+                              : lights.AtmosphereLightIlluminanceOnGround(index);
+        view.lights[index] = MakeVolumetricCloudLight(*light, raw, settings);
     }
 }
 

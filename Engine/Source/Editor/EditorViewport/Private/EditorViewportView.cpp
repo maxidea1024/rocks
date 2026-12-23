@@ -83,6 +83,14 @@ void EditorViewportView::SetGridVisible(bool visible) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::CommitExposure() noexcept {
+    onExposureCommitted_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetOnExposureCommitted(ExposureCommittedHandler&& handler) noexcept {
+    onExposureCommitted_ = Move(handler);
+}
+
 void EditorViewportView::SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept {
     onRealtimeChanged_ = Move(handler);
 }
@@ -613,6 +621,10 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
     (void)user;
     LoseInteractionPress();
+    if (interaction_ != nullptr) {
+        interaction_->OnViewFocusLost();
+    }
+
     ClosePress();
     navigation_.ReleaseAll();
     UpdateTimer();

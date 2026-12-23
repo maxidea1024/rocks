@@ -41,7 +41,18 @@ BakeSkySample TraceBakeSky(const BakeTraceScene& trace, const BakeLighting& ligh
             break;
         }
 
-        const BakeMediumSample air = medium.Evaluate(ray.direction, hit.distance, combo);
+        if (!isLayer && medium.IsBackdrop(combo)) {
+            const Vec3d front = trace.FrontOf(hit.instance, hit.triangle);
+            out.backdrop.instance = hit.instance;
+            out.backdrop.triangle = hit.triangle;
+            out.backdrop.materialCombo = combo;
+            out.backdrop.weightB = hit.weightB;
+            out.backdrop.weightC = hit.weightC;
+            out.backdrop.isFront = Dot(front, Vec3d(ray.direction)) <= 0.0;
+            break;
+        }
+
+        const BakeMediumSample air = medium.Evaluate(ray.direction, hit.distance);
         if (isLayer) {
             const BakeVisibleLayer layer = trace.VisibleLayer(at);
             out.radiance += out.transmittance *
@@ -60,7 +71,7 @@ BakeSkySample TraceBakeSky(const BakeTraceScene& trace, const BakeLighting& ligh
         BakeReflectedSample reflected;
         if (!skyRay.isEmissiveOnly) {
             const BakePathEstimator estimator(trace, lighting, query);
-            reflected = estimator.EstimateReflected(surface, hit.distance,
+            reflected = estimator.EstimateReflected(surface, hit.distance, medium,
                                                     BakeSequence(skyRay.seed, skyRay.sampleIndex));
         }
 

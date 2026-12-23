@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // DXGI adapter helpers shared by the Direct3D 11 and Direct3D 12 backends (HDR output check, guaranteed resource size, swap chain
@@ -6,6 +7,9 @@ using Rocks.Build.Rules;
 public sealed class DxgiGraphics : EngineModuleRules
 {
     protected override string ModuleName => "DxgiGraphics";
+
+    // Dedicated servers create no graphics device (Docs/Design/BuildTargets section 3.7).
+    protected override ModuleType ModuleType => ModuleType.ClientOnly;
 
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
@@ -19,6 +23,7 @@ public sealed class DxgiGraphics : EngineModuleRules
         return new()
         {
             Name = ModuleName,
+            Type = ModuleType,
             ModuleDirectory = ModuleDirectory,
             Unity = UnityFor(context),
             UnityExclude = UnityExclude(context),

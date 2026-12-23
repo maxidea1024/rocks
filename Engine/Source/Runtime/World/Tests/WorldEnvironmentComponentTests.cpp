@@ -1114,18 +1114,26 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
     // Actor 0이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
+    // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<SkyAtmosphereComponent>(), ObjectTypeIdOf<SceneComponent>(), 16, false},
-        {ObjectTypeIdOf<HeightFogComponent>(), ObjectTypeIdOf<SceneComponent>(), 16, false},
-        {ObjectTypeIdOf<DecalComponent>(), ObjectTypeIdOf<SceneComponent>(), 24, false},
-        {ObjectTypeIdOf<PostProcessComponent>(), ObjectTypeIdOf<SceneComponent>(), 22, false},
-        {ObjectTypeIdOf<ReflectionCaptureComponent>(), ObjectTypeIdOf<SceneComponent>(), 24, true},
+        {ObjectTypeIdOf<SkyAtmosphereComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         16 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<HeightFogComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         16 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<DecalComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         24 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<PostProcessComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         22 + ComponentEditorFields, false},
+        {ObjectTypeIdOf<ReflectionCaptureComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         24 + ComponentEditorFields, true},
         {ObjectTypeIdOf<SphereReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
-         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25, false},
+         ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
         {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},
         {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},

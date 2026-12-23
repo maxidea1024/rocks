@@ -1373,6 +1373,10 @@ Result<bool> UiWindowSet::Step() noexcept {
 
         if (!allowed) {
             window.window_->ClearCloseRequest();
+            // listener가 이 자리에서 물음 모달을 열었을 수 있다. 그 창은 숨긴 채 크기를 맞추는
+            // 중이고 이번 차례의 자리 수(count) 밖일 수 있으므로 Run이 기다리지 않고 바로 다시 돌게
+            // 한다.
+            painted = true;
             continue;
         }
 

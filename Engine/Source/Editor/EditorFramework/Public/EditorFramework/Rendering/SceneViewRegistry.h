@@ -107,6 +107,10 @@ public:
     // NotifyDrawn보다 먼저 부른다). 모르는 장면은 아무 일도 없다.
     void NotifySceneChanged(render::RenderSceneId scene) noexcept;
 
+    // 모든 공급자에 OnSceneChanged를 부른다. packet에 실리지 않는 까닭으로 같은 장면의 그림이
+    // 달라질 때다(머티리얼 셰이더 컴파일 — 37.16절 STD321). 프레임을 채우기 전에 부른다.
+    void NotifyContentChanged() noexcept;
+
     // 이번 프레임 목록의 공급자에 OnSceneViewDrawn을 부르고 목록을 비운다(프레임이 받아들여짐).
     // 이번 프레임에 내용 대기 cut을 실은 등록은 대기를 끈다(37.16절 STD236).
     void NotifyDrawn() noexcept;

@@ -286,6 +286,30 @@ public:
     bool kept = true;
 };
 
+// 창을 닫으려 하면 막고 그 자리에서 물음 모달을 연다(에셋 창 닫기 물음 — Strata 33.15절 2).
+class ClosingQuestion final : public UiWindowSetListener {
+public:
+    ClosingQuestion(UiWindowSet& windows, const SharedPtr<Overlay>& root) noexcept
+        : windows_(windows), root_(root) {
+    }
+
+    Result<void> OnWindowClosing(UiWindow& window, bool closeRequested) noexcept override {
+        if (!closeRequested) {
+            return Result<void>::Success();
+        }
+
+        auto added = windows_.AddModalWindow({.title = Invariant("Ask")}, root_, window);
+        opened = added ? added.Value() : 0;
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    ModalWindowId opened = 0;
+
+private:
+    UiWindowSet& windows_;
+    SharedPtr<Overlay> root_;
+};
+
 struct ModalBench {
     SystemAllocator allocator;
     NullUiRenderer renderer{allocator};
@@ -870,6 +894,45 @@ TEST(UiWindowHost_FrameUpdateOpensAndClosesModalWindows) {
     CHECK(bench.windows.ActiveModalWindow() == nullptr);
     bench.windows.SetFrameUpdate({});
     bench.windows.RemoveListener(order);
+}
+
+// 닫기를 막은 자리에서 연 모달은 기다리지 않고 보인다: 그린 창이 없어도 그 Step이 참을 돌려줘 Run이
+// 바로 다시 돈다.
+TEST(UiWindowHost_RefusedCloseStepsAgainAtOnce) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    ModalContent ask;
+    REQUIRE(content.Build(bench.allocator) && ask.Build(bench.allocator));
+    auto native = UniquePtr<FakeModalWindow>::TryMake(bench.allocator, bench.allocator,
+                                                      platform::WindowFrame::System);
+    REQUIRE(native);
+    FakeModalWindow& fake = *native.Value();
+    REQUIRE(bench.windows.Add(UniquePtr<platform::Window>(Move(native.Value())), content.root,
+                              Invariant("Second")));
+    ClosingQuestion question(bench.windows, ask.root);
+    REQUIRE(bench.windows.AddListener(question));
+    bench.primaryFake->alwaysRepaint = false;
+    fake.alwaysRepaint = false;
+    // 두 창이 더 그릴 것이 없을 때까지 돈다.
+    constexpr int SettleSteps = 8;
+    bool painted = true;
+    for (int step = 0; painted && step < SettleSteps; ++step) {
+        auto stepped = bench.windows.Step();
+        REQUIRE(stepped);
+        painted = stepped.Value();
+    }
+
+    REQUIRE(!painted);
+    fake.closeRequested = true;
+    auto refused = bench.windows.Step();
+    REQUIRE(refused);
+    CHECK(refused.Value() && !fake.closeRequested);
+    REQUIRE(question.opened != 0);
+    REQUIRE(bench.made.Size() == 1);
+    REQUIRE(bench.Settle());
+    CHECK(bench.made[0]->visible);
+    bench.windows.RemoveListener(question);
 }
 
 // 창 목록(33.18절)은 주 창 먼저이고, 모달을 닫은 Step 뒤에는 주 창만 남는다.

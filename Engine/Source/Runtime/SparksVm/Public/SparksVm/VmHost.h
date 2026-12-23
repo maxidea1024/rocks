@@ -220,11 +220,22 @@ private:
 // 끝난 로드 요청의 결과다(SparksRuntime 2.6절, Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.11절
 // a3a-D1). error가 0이면 성공이고 값은 value(Ref — 0이 아닌 객체·host 값) 또는 buffer(Buf — 예
 // `Assets.LoadAll`의 `Array<T>`) 중 하나다. 아니면 `Error` case + 1이고 value·buffer는 비어 있다.
-// buffer는 빌려 준다(VM이 보관하면 Retain — host는 자기 참조를 그대로 쥔다).
+// buffer는 빌려 준다(VM이 보관하면 Retain — host는 자기 참조를 그대로 쥔다). 저장 요청은 값이
+// 없거나(`LoadRequest<void>`) Scalar 1 slot이다(`LoadRequest<bool>` — Docs/Design/SaveGame.ko.md
+// SV-D15).
+enum class VmLoadValue : uint8 {
+    Object, // value(Ref) 또는 buffer
+    Scalar, // value가 Scalar 1 slot의 bit
+    None    // 값이 없다
+};
+
 struct VmLoadOutcome {
     uint64 value = 0;
     VmBuffer* buffer = nullptr;
     uint64 error = 0;
+    // 성공 값의 모양이다. 실패면 보지 않는다. 기다리는 쪽의 결과 타입과 다르면
+    // ContractViolation이다.
+    VmLoadValue kind = VmLoadValue::Object;
 };
 
 // 엔진 쪽 구현이다(SparksTestHost의 가짜 host, 엔진의 ScriptRuntime — EI2). 모든 함수는 스크립트
