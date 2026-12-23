@@ -48,6 +48,7 @@
   - 개정 45(UH4b 구현 세부 — 53.9.3절): 데코레이터 클래스는 글자 위젯을 handle로 받고, 위젯이 놓을 때 `OnReleased`를 받는다. 추상·미등록 클래스는 Warning을 남기고 건너뛴다. `RichText`는 다시 만들기가 실패하면 레이블만 앞 값으로 셰이핑하므로 앞 인라인 Widget이 남는다(`SetTextStyle`도 앞 글꼴·색으로 되돌린다). 버려진 인라인 Widget은 다음 프레임에, 명시 해제는 바로 해체한다.
   - 개정 46(UH4a 리뷰 반영과 UH4c 구현 세부 — 53.9.2·53.9.4·53.9.8절): 위젯 에셋의 Soft 의존은 늘 함께 쿠킹하고(53.7.3절 5항의 틀린 설명을 바로잡음) 시트 쿠킹 처리기가 항목을 검사한다. `Default` 행이 기울임만 켜도 `italic`을 끈 태그는 곧다. 끈 색은 검사하지 않는다. 글꼴 크기를 바꾸면 말줄임 표지도 다시 만든다. Sandbox HUD는 라이브러리로 만든다. 글자 드러내기 `SetRevealedClusters`를 구현하고, 숨은 인라인 Element를 `Hidden`으로 바꾼다. 비동기 준비는 새 단계 UH4e로 둔다.
   - 개정 47(UH4d 구현 세부 — 53.9.5절): 견본 플러그인 `UiConversationSample`의 화면·자료·명령·Sandbox 옵션을 정한다. 채팅은 뒤로로 닫히게 `ChatScreen`(화면)으로 한다. 마우스로 보내기를 누르면 초점 이동이 조합을 확정하므로 확정된 글자를 보낸다. `EditableTextWidget::IsComposing`, `ScrollDistanceRemaining`을 더하고 위젯 에셋 짓기 도우미를 `UiSampleContent`로 옮긴다. 화면이 앱에 붙은 뒤 할 일을 두도록 `UserWidget::OnHostAttached`를 연다. UH4b·UH4c 리뷰 반영(`e802c8fc0`)도 이 개정에 든다.
+  - 개정 48(UH4e 구현 세부 — 53.9.8절): 위젯 template의 비동기 준비 `WidgetTemplateLoad`를 정한다. 콜백 없이 `Poll`로 받고, 모인 에셋은 동기 길과 같은 `Build`가 잇는다. 자막 화면이 첫 사용처다.
 
 | 절 | 내용 |
 |---|---|

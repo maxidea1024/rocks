@@ -25,6 +25,9 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 #include <UiWidget/Layout/BorderWidget.h>
+#include <UiWidget/Layout/OverlayWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
+#include <UiWidget/Text/RichTextStyleSheet.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.h>
 #include <UiWorld/GameViewportUi.h>
@@ -47,6 +50,8 @@ constexpr uint32 ViewportWidth = 1280;
 constexpr uint32 ViewportHeight = 720;
 constexpr uint32 PumpLimit = 64;
 // 쿠킹 장면의 패키지 id다(오름차순 — InputAssetScene 규칙). 경로는 `/Game/P<10진 id>`다.
+constexpr uint64 StyleSheetLow = 38;
+constexpr uint64 StyledWidgetLow = 39;
 constexpr uint64 CustomWidgetLow = 40;
 constexpr uint64 PlainWidgetLow = 41;
 constexpr uint64 RefusingWidgetLow = 42;
@@ -367,6 +372,47 @@ bool AddWidgetAsset(input_asset_test::InputAssetScene& scene, uint64 id, StringV
     auto label =
         widgets.ConstructWidget(source, GeneratedType<ui::TextLabelWidget>::Id(), textName);
     return label && widgets.SetRoot(source, label.Value().Handle());
+}
+
+// AddWidgetAsset과 같되 글자 옆에 스타일 시트 sheet를 쓰는 서식 텍스트를 둔 자막 화면이다.
+bool AddStyledWidgetAsset(input_asset_test::InputAssetScene& scene, uint64 id,
+                          uint64 sheet) noexcept {
+    ObjectRegistry& source = scene.Source();
+    const auto access = source.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto design =
+        source.ResolveForWrite<ui::WidgetAsset>(access, scene.AddAsset<ui::WidgetAsset>(id));
+    if (!design) {
+        return false;
+    }
+
+    ui::WidgetAsset& value = *design.Value().Get().Value();
+    value.SetController(ClassRef<ui::UserWidget>::Of<SubtitleWidget>());
+    if (!value.Initialize(source)) {
+        return false;
+    }
+
+    auto tree = source.ResolveForWrite<ui::WidgetTree>(access, value.Tree());
+    if (!tree) {
+        return false;
+    }
+
+    ui::WidgetTree& widgets = *tree.Value().Get().Value();
+    auto root = widgets.ConstructWidget(source, GeneratedType<ui::OverlayWidget>::Id(), "root");
+    auto label =
+        widgets.ConstructWidget(source, GeneratedType<ui::TextLabelWidget>::Id(), "dialogueText");
+    auto rich =
+        widgets.ConstructWidget(source, GeneratedType<ui::RichTextBlockWidget>::Id(), "hint");
+    if (!root || !label || !rich || !widgets.SetRoot(source, root.Value().Handle())) {
+        return false;
+    }
+
+    auto panel = source.ResolveForWrite<ui::OverlayWidget>(access, root.Value().Handle());
+    auto text = source.ResolveForWrite<ui::RichTextBlockWidget>(access, rich.Value().Handle());
+    return panel && text &&
+           text.Value().Get().Value()->SetStyleSheetAsset(asset_test::FixedId(sheet)) &&
+           panel.Value().Get().Value()->AddChild(source, label.Value().Handle()) &&
+           panel.Value().Get().Value()->AddChild(source, rich.Value().Handle());
 }
 
 // 자막 Widget 설정과 audio.* CVar가 있는 설정 문맥이다.
@@ -712,6 +758,46 @@ TEST(SubtitleUi_ConfiguredWidgetLoads) {
         REQUIRE(screen);
         CHECK(screen.Value().Get().Value()->IsLineShown(SubtitleType::Subtitle));
         CHECK(!screen.Value().Get().Value()->IsLineShown(SubtitleType::ClosedCaption));
+    }
+}
+
+// 스타일 시트를 쓰는 설정 Widget도 World Tick 안에서 뜬다(UiToolkit 53.9.8절). 시트를 읽지 못하면
+// 기본 화면이다.
+TEST(SubtitleUi_ConfiguredWidgetWithStyleSheet) {
+    constexpr bool SheetCases[] = {true, false};
+    for (const bool withSheet : SheetCases) {
+        asset_test::AssetEnv env;
+        input_asset_test::InputAssetScene scene(env);
+        REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk() &&
+                generated::SubtitleUi::RegisterModuleTypes(env.modules).IsOk());
+        if (withSheet) {
+            REQUIRE(!scene.AddAsset<ui::RichTextStyleSheet>(StyleSheetLow).IsNull());
+        }
+
+        REQUIRE(AddStyledWidgetAsset(scene, StyledWidgetLow, StyleSheetLow) && scene.Start());
+        DisplaySettings settings(R"({ "SubtitleUi": { "widget": "/Game/P39" } })");
+        REQUIRE(settings.ready);
+        DisplayEngine fixture(&settings.config.Context());
+        REQUIRE(fixture.Start());
+        fixture.UseAssets(*scene.manager);
+        DisplayWorld scope(fixture);
+        REQUIRE(scope.Ready());
+        REQUIRE(scope.Show("Halt!").IsValid());
+        REQUIRE(scope.Show("[Wind]", SubtitleType::ClosedCaption).IsValid());
+        // 화면을 읽은 프레임에 시트를 요청하므로 로더를 두 번 돌린다.
+        REQUIRE(fixture.PumpAssets());
+        REQUIRE(fixture.Frames());
+        REQUIRE(fixture.PumpAssets());
+        REQUIRE(fixture.Frames());
+        REQUIRE(!scope.display->DisplayedWidget().IsNull());
+        CHECK(scope.Draws("Halt!"));
+        ObjectRegistry& objects = fixture.engine->Objects();
+        ObjectAccessScope access(objects.OwnerAccess());
+        auto screen = objects.Resolve<SubtitleWidget>(objects.OwnerAccess(),
+                                                      scope.display->DisplayedWidget());
+        REQUIRE(screen);
+        // 기본 화면에만 자막 방송 칸이 있다.
+        CHECK(screen.Value().Get().Value()->IsLineShown(SubtitleType::ClosedCaption) != withSheet);
     }
 }
 

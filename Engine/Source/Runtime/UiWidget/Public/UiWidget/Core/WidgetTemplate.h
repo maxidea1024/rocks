@@ -61,6 +61,7 @@ public:
 private:
     friend class WidgetAsset;
     friend class WidgetTemplateLibrary;
+    friend class WidgetTemplateLoad;
     struct Binding {
         TypeId declaringType;
         Guid field;

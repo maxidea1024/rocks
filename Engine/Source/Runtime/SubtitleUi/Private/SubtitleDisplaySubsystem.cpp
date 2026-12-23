@@ -1,9 +1,8 @@
 #include <SubtitleUi/SubtitleDisplaySubsystem.h>
 
 #include <AssetRuntime/AssetManager.h>
-#include <AssetRuntime/Package.generated.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Engine/Engine.h>
@@ -11,9 +10,11 @@
 #include <SubtitleUi/SubtitleUiSettings.h>
 #include <SubtitleUi/SubtitleWidget.generated.h>
 #include <SubtitleUi/SubtitleWidget.h>
-#include <UiWidget/Core/WidgetAsset.generated.h>
-#include <UiWidget/Core/WidgetAsset.h>
+#include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
+#include <UiWidget/Core/WidgetCompileDiagnostic.h>
 #include <UiWidget/Core/WidgetTemplate.h>
+#include <UiWidget/Core/WidgetTemplateLibrary.h>
+#include <UiWidget/Core/WidgetTemplateLoad.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
@@ -28,14 +29,18 @@ constexpr LogCategory LogSubtitleUi{"SubtitleUi"};
 // 게임 HUD 위에 그린다(UE는 ZOrder 상수를 쓴다).
 constexpr float SubtitleViewportOrder = 1000.0f;
 
-// 늦은 OnReady callback이 Subsystem이 사라진 뒤에 와도 안전하게 버리도록 나눠 쥐는 상자다.
-// 상자와 callback은 World allocator로 만들므로, AssetManager가 더 오래 살면 남은 callback이
-// 놓일 때(다음 Pump나 Manager 파괴)까지 그 allocator도 살아 있어야 한다
-// (GameViewportUiSubsystem::SetInputAssets와 같은 조건이다).
-struct SubtitleWidgetInbox {
-    bool closed = false;
-    bool arrived = false;
-    Result<AssetLease> lease = Result<AssetLease>::Failure(ErrorCode::NotReady);
+// 설정 Widget의 비동기
+// 준비다(Docs/Design/UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md 53.9.8절). World allocator를
+// 쓰므로, AssetManager가 더 오래 살면 늦은 로드 알림이 놓일 때(다음 Pump나 Manager 파괴)까지 그
+// allocator도 살아 있어야 한다(GameViewportUiSubsystem::SetInputAssets와 같은 조건이다).
+struct SubtitleTemplateLoad {
+    SubtitleTemplateLoad(AssetManager& manager, Allocator& allocator) noexcept
+        : source(manager), library(source, allocator), load(library, manager) {
+    }
+
+    ui::AssetManagerWidgetAssetSource source;
+    ui::WidgetTemplateLibrary library;
+    ui::WidgetTemplateLoad load;
 };
 
 } // namespace
@@ -47,9 +52,9 @@ struct SubtitleDisplaySubsystem::State {
 
     // 설정의 Widget을 요청한다. 요청하지 못하면 Error를 남기고 기본 Widget을 쓴다.
     void RequestConfigured() noexcept;
-    // 도착한 에셋을 읽어 screen에 두고 lease를 놓는다. 아직 도착하지 않았으면 아무것도 하지 않는다.
+    // 준비된 화면을 만들어 screen에 둔다. 아직 준비 중이면 아무것도 하지 않는다.
     void FinishConfigured() noexcept;
-    Result<RootRef<SubtitleWidget>> Adopt(Result<AssetLease> lease) noexcept;
+    Result<RootRef<SubtitleWidget>> Adopt(const ui::WidgetTemplate& design) noexcept;
     // 이 World의 화면으로 표시한다. 다른 World가 쥔 화면이면 AlreadyExists다.
     Result<void> Claim(ObjectHandle widget) noexcept;
     // 표시를 지우고 강한 참조를 놓는다.
@@ -70,11 +75,9 @@ struct SubtitleDisplaySubsystem::State {
     GameViewportUiSubsystem* viewports = nullptr;
     SubtitleWorldSubsystem* subtitles = nullptr;
 
-    // 설정에 적힌 경로와 그 요청이다.
+    // 설정에 적힌 경로와 그 준비다(끝나면 비운다).
     String path;
-    AssetManager* assets = nullptr;
-    LoadTicket ticket;
-    SharedPtr<SubtitleWidgetInbox> inbox;
+    UniquePtr<SubtitleTemplateLoad> loading;
 
     // SetWidget이 준 Widget과, 설정·기본으로 만든 Widget이다. 앞이 있으면 앞을 쓴다.
     RootRef<SubtitleWidget> replacement;
@@ -158,10 +161,7 @@ void SubtitleDisplaySubsystem::Release() noexcept {
         return;
     }
 
-    if (state_->inbox) {
-        state_->inbox->closed = true;
-    }
-
+    state_->loading.Reset();
     state_->Detach();
     state_->Drop(state_->replacement);
     state_->Drop(state_->screen);
@@ -222,99 +222,60 @@ void SubtitleDisplaySubsystem::State::RequestConfigured() noexcept {
         return;
     }
 
-    const auto refuse = [this](ErrorCode error) noexcept {
+    AssetManager* const assets = viewports->InputAssets();
+    auto id = assets != nullptr ? assets->FindByPath(path.View())
+                                : Result<AssetId>::Failure(ErrorCode::NotReady);
+    Result<void> started = id ? Result<void>::Success() : Result<void>::Failure(id.Error());
+    if (started) {
+        auto made = UniquePtr<SubtitleTemplateLoad>::TryMake(allocator, *assets, allocator);
+        started = made ? made.Value()->load.Start(id.Value()) : Result<void>::Failure(made.Error());
+        if (started) {
+            loading = Move(made.Value());
+        }
+    }
+
+    if (!started) {
         Log::Error(LogSubtitleUi,
                    "Could not request the subtitle widget {Path}: {Error}; the built-in subtitle "
                    "layout is used",
-                   path.View(), ErrorCodeName(error));
-        ticket = LoadTicket{};
-        inbox.Reset();
-        assets = nullptr;
-    };
-    assets = viewports->InputAssets();
-    if (assets == nullptr) {
-        refuse(ErrorCode::NotReady);
-        return;
-    }
-
-    auto id = assets->FindByPath(path.View());
-    if (!id) {
-        refuse(id.Error());
-        return;
-    }
-
-    AssetRequest request;
-    request.id = id.Value();
-    request.expectedType = GeneratedType<ui::WidgetAsset>::Id();
-    auto requested = assets->RequestAsset(request);
-    auto box = SharedPtr<SubtitleWidgetInbox>::TryMake(allocator);
-    if (!requested || !box) {
-        refuse(!requested ? requested.Error() : box.Error());
-        return;
-    }
-
-    ticket = Move(requested.Value());
-    inbox = Move(box.Value());
-    auto callback = AssetReadyCallback::TryCreate(
-        allocator, [target = inbox](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
-            if (!target->closed) {
-                target->lease = Move(lease);
-                target->arrived = true;
-            }
-        });
-    auto waiting = callback ? assets->OnReady(ticket, TaskLane::Game, Move(callback.Value()))
-                            : Result<void>::Failure(callback.Error());
-    if (!waiting) {
-        refuse(waiting.Error());
+                   path.View(), ErrorCodeName(started.Error()));
     }
 }
 
 void SubtitleDisplaySubsystem::State::FinishConfigured() noexcept {
-    if (!inbox || !inbox->arrived) {
+    if (!loading) {
         return;
     }
 
-    auto adopted = Adopt(Move(inbox->lease));
+    ui::WidgetCompileDiagnostic why(allocator);
+    auto done = loading->load.Poll(&why);
+    if (!done) {
+        return;
+    }
+
+    auto adopted =
+        *done ? Adopt(*done->Value()) : Result<RootRef<SubtitleWidget>>::Failure(done->Error());
     if (adopted) {
         screen = Move(adopted.Value());
         configured = true;
     } else {
         Log::Error(LogSubtitleUi,
-                   "Could not use the subtitle widget {Path}: {Error}; the built-in subtitle "
-                   "layout is used",
-                   path.View(), ErrorCodeName(adopted.Error()));
+                   "Could not use the subtitle widget {Path}: {Error} ({Code}); the built-in "
+                   "subtitle layout is used",
+                   path.View(), ErrorCodeName(adopted.Error()),
+                   ui::WidgetCompileDiagnosticName(why.code));
     }
 
-    ticket = LoadTicket{};
-    inbox.Reset();
+    // 만든 화면은 필요한 자료를 스스로 쥔다.
+    loading.Reset();
 }
 
 Result<RootRef<SubtitleWidget>>
-SubtitleDisplaySubsystem::State::Adopt(Result<AssetLease> lease) noexcept {
+SubtitleDisplaySubsystem::State::Adopt(const ui::WidgetTemplate& design) noexcept {
     using Adopted = Result<RootRef<SubtitleWidget>>;
-    if (!lease) {
-        return Adopted::Failure(lease.Error());
-    }
-
-    // template은 객체 그래프 byte를 복사해 쥐므로 만든 뒤 lease를 놓는다.
-    auto compiled = Result<ui::WidgetTemplate>::Failure(ErrorCode::NotReady);
-    auto opened = assets->With(lease.Value(), [&](ObjectHandle object) noexcept {
-        ObjectRegistry& source = assets->Registry();
-        auto asset = source.Resolve<ui::WidgetAsset>(source.OwnerAccess(), object);
-        compiled = asset ? asset.Value().Get().Value()->Compile(source, allocator)
-                         : Result<ui::WidgetTemplate>::Failure(asset.Error());
-    });
-    if (!opened) {
-        return Adopted::Failure(opened.Error());
-    }
-
-    if (!compiled) {
-        return Adopted::Failure(compiled.Error());
-    }
-
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
-    auto made = compiled.Value().Instantiate(objects);
+    auto made = design.Instantiate(objects);
     if (!made) {
         return Adopted::Failure(made.Error());
     }
@@ -448,7 +409,7 @@ void SubtitleDisplaySubsystem::State::Detach() noexcept {
 }
 
 Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
-    // 그릴 것이 없거나 SetWidget의 화면을 쓰는 동안에도 도착한 에셋은 바로 읽고 lease를 놓는다.
+    // 그릴 것이 없거나 SetWidget의 화면을 쓰는 동안에도 준비를 이어 가고 읽은 에셋은 바로 놓는다.
     FinishConfigured();
 
     // 창이 없으면 그릴 곳이 없다. 다시 붙은 창에는 새로 붙인다(Detach가 앞 창에서 떼었다).
@@ -472,7 +433,7 @@ Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
     }
 
     // 설정 Widget을 기다리는 동안은 그리지 않는다. 준비되면 그때의 목록을 보인다.
-    if (replacement.Handle().IsNull() && inbox) {
+    if (replacement.Handle().IsNull() && loading) {
         dirty = true;
         return Result<void>::Success();
     }

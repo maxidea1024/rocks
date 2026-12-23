@@ -16,7 +16,8 @@ class WidgetEventCatalog;
 // 53.07-Uh3Design.ko.md 53.7.3절 2항). 목록 노드의 엔트리 에셋(ListViewWidget::entryWidgetAsset)을
 // 풀어 template에 싣는다. 서식 텍스트의 스타일 시트(RichTextBlockWidget::styleSheet)도 여기서
 // 읽고, 여러 화면이 같은 시트 자료를 나눠 쓴다(53.9.2절 3항). 엔트리 에셋이나 시트가 있는 화면은
-// 이 라이브러리로 만든다(WidgetAsset::Compile만 하면 Instantiate가 NotReady다).
+// 이 라이브러리로 만든다(WidgetAsset::Compile만 하면 Instantiate가 NotReady다). 기다릴 수 없는
+// 자리(프레임 안)에서는 WidgetTemplateLoad로 준비한다 — 같은 캐시에 남는다(53.9.8절).
 //
 // 소스로 에셋을 열어 Compile하고, 소스 콜백이 끝난 뒤(다른 에셋의 With 안에서 다시 로드하지 않는다)
 // 엔트리 에셋마다 자기를 다시 불러 푼다. 만든 template은 캐시에 남고 같은 ID는 같은 포인터를
@@ -60,9 +61,43 @@ public:
     usize CachedCount() const noexcept;
 
 private:
+    friend class WidgetTemplateLoad;
+
+    // WidgetTemplateLoad가 먼저 읽어 둔 에셋 하나다(53.9.8절 6항). 읽지 못한 까닭도 결과로 남아
+    // Build가 잇는 차례에 알린다. styleSheet면 sheet만, 아니면 compiled와 diagnostic만 쓴다.
+    struct PreparedAsset {
+        explicit PreparedAsset(Allocator& allocator) noexcept : diagnostic(allocator) {
+        }
+
+        AssetId asset{};
+        bool styleSheet = false;
+        // 엔트리와 시트를 아직 풀지 않은 template이다.
+        Result<WidgetTemplate> compiled = Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
+        WidgetCompileDiagnostic diagnostic;
+        Result<SharedPtr<const RichTextStyleSheetData>> sheet =
+            Result<SharedPtr<const RichTextStyleSheetData>>::Failure(ErrorCode::NotReady);
+    };
+
     // 캐시에 없는 asset을 Compile하고 엔트리를 푼다.
     Result<SharedPtr<const WidgetTemplate>> Build(AssetId asset,
                                                   WidgetCompileDiagnostic* diagnostic) noexcept;
+    // FindOrCompile과 같되 소스를 열지 않고 prepared에서만 읽는다(없으면 NotReady). prepared의
+    // template을 가져가므로 끝나면 버린다.
+    Result<SharedPtr<const WidgetTemplate>> Link(AssetId asset, Span<PreparedAsset> prepared,
+                                                 WidgetCompileDiagnostic* diagnostic) noexcept;
+    // asset을 소스로 열어 Compile한다(엔트리·시트는 풀지 않는다).
+    Result<WidgetTemplate> CompileFromSource(AssetId asset,
+                                             WidgetCompileDiagnostic* diagnostic) noexcept;
+    Result<WidgetTemplate> TakePrepared(AssetId asset,
+                                        WidgetCompileDiagnostic* diagnostic) noexcept;
+    Result<SharedPtr<const RichTextStyleSheetData>>
+    LoadStyleSheetFromSource(AssetId asset) noexcept;
+    PreparedAsset* FindPrepared(AssetId asset, bool styleSheet) noexcept;
+    // 열린 대표 객체를 읽는다(소스의 visit과 AssetManager::With 안에서 부른다).
+    Result<WidgetTemplate> CompileObject(ObjectRegistry& objects, ObjectHandle object,
+                                         WidgetCompileDiagnostic* diagnostic) noexcept;
+    Result<SharedPtr<const RichTextStyleSheetData>>
+    ReadStyleSheetObject(ObjectRegistry& objects, ObjectHandle object) noexcept;
     // asset의 시트 자료다(캐시에 있으면 그것, 없으면 읽는다).
     Result<SharedPtr<const RichTextStyleSheetData>> FindOrLoadStyleSheet(AssetId asset) noexcept;
     bool IsCompiling(AssetId asset) const noexcept;
@@ -74,6 +109,11 @@ private:
     HashMap<AssetId, SharedPtr<const RichTextStyleSheetData>, SeededHash<AssetId>> sheets_;
     // Compile 진행 중인 에셋 ID 스택이다(엔트리 사슬 순환 검사).
     Array<AssetId> compiling_;
+    // Link가 도는 동안만 쓰는 준비된 에셋이다. linking_이면 소스를 열지 않는다.
+    Span<PreparedAsset> prepared_;
+    bool linking_ = false;
+    // Invalidate·InvalidateAll마다 1씩 오른다(준비 중인 WidgetTemplateLoad가 다시 읽는다).
+    uint64 invalidations_ = 0;
 };
 
 } // namespace rocks::ui

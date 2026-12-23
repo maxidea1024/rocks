@@ -112,28 +112,9 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
         }
     } pop{compiling_};
 
-    Result<WidgetTemplate> compiled = Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
-    auto compile = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
-        auto widgetAsset = objects.Resolve<WidgetAsset>(objects.OwnerAccess(), object);
-        if (!widgetAsset) {
-            return Result<void>::Failure(widgetAsset.Error());
-        }
-
-        compiled =
-            widgetAsset.Value().Get().Value()->Compile(objects, allocator_, events_, diagnostic);
-        return compiled ? Result<void>::Success() : Result<void>::Failure(compiled.Error());
-    };
-    if (auto opened = source_.WithAsset(asset, GeneratedType<WidgetAsset>::Id(),
-                                        WidgetAssetSource::Visit(compile));
-        !opened) {
-        return Made::Failure(opened.Error());
-    }
-
-    // 소스가 visit을 부르지 않고 성공을 돌려주면 계약 위반이다.
+    auto compiled =
+        linking_ ? TakePrepared(asset, diagnostic) : CompileFromSource(asset, diagnostic);
     if (!compiled) {
-        Log::Error(LogWidgetTemplateLibrary,
-                   "A widget asset source reported success without visiting the asset ({Error})",
-                   ErrorCodeName(compiled.Error()));
         return Made::Failure(compiled.Error());
     }
 
@@ -204,6 +185,89 @@ WidgetTemplateLibrary::Build(AssetId asset, WidgetCompileDiagnostic* diagnostic)
     return Made::Success(Move(result));
 }
 
+Result<SharedPtr<const WidgetTemplate>>
+WidgetTemplateLibrary::Link(AssetId asset, Span<PreparedAsset> prepared,
+                            WidgetCompileDiagnostic* diagnostic) noexcept {
+    prepared_ = prepared;
+    linking_ = true;
+    auto made = FindOrCompile(asset, diagnostic);
+    linking_ = false;
+    prepared_ = {};
+    return made;
+}
+
+Result<WidgetTemplate>
+WidgetTemplateLibrary::CompileFromSource(AssetId asset,
+                                         WidgetCompileDiagnostic* diagnostic) noexcept {
+    Result<WidgetTemplate> compiled = Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
+    auto compile = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
+        compiled = CompileObject(objects, object, diagnostic);
+        return compiled ? Result<void>::Success() : Result<void>::Failure(compiled.Error());
+    };
+    if (auto opened = source_.WithAsset(asset, GeneratedType<WidgetAsset>::Id(),
+                                        WidgetAssetSource::Visit(compile));
+        !opened) {
+        return Result<WidgetTemplate>::Failure(opened.Error());
+    }
+
+    // 소스가 visit을 부르지 않고 성공을 돌려주면 계약 위반이다.
+    if (!compiled) {
+        Log::Error(LogWidgetTemplateLibrary,
+                   "A widget asset source reported success without visiting the asset ({Error})",
+                   ErrorCodeName(compiled.Error()));
+    }
+
+    return compiled;
+}
+
+Result<WidgetTemplate>
+WidgetTemplateLibrary::TakePrepared(AssetId asset, WidgetCompileDiagnostic* diagnostic) noexcept {
+    PreparedAsset* const prepared = FindPrepared(asset, false);
+    if (prepared == nullptr) {
+        return Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
+    }
+
+    // 열지 못한 에셋에는 코드가 없다. 그때는 동기 길처럼 진단을 그대로 둔다.
+    if (!prepared->compiled && diagnostic != nullptr &&
+        prepared->diagnostic.code != WidgetCompileDiagnosticCode::None) {
+        *diagnostic = Move(prepared->diagnostic);
+    }
+
+    return Move(prepared->compiled);
+}
+
+WidgetTemplateLibrary::PreparedAsset*
+WidgetTemplateLibrary::FindPrepared(AssetId asset, bool styleSheet) noexcept {
+    for (PreparedAsset& prepared : prepared_) {
+        if (prepared.asset == asset && prepared.styleSheet == styleSheet) {
+            return &prepared;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<WidgetTemplate>
+WidgetTemplateLibrary::CompileObject(ObjectRegistry& objects, ObjectHandle object,
+                                     WidgetCompileDiagnostic* diagnostic) noexcept {
+    auto widgetAsset = objects.Resolve<WidgetAsset>(objects.OwnerAccess(), object);
+    if (!widgetAsset) {
+        return Result<WidgetTemplate>::Failure(widgetAsset.Error());
+    }
+
+    return widgetAsset.Value().Get().Value()->Compile(objects, allocator_, events_, diagnostic);
+}
+
+Result<SharedPtr<const RichTextStyleSheetData>>
+WidgetTemplateLibrary::ReadStyleSheetObject(ObjectRegistry& objects, ObjectHandle object) noexcept {
+    auto sheet = objects.Resolve<RichTextStyleSheet>(objects.OwnerAccess(), object);
+    if (!sheet) {
+        return Result<SharedPtr<const RichTextStyleSheetData>>::Failure(sheet.Error());
+    }
+
+    return sheet.Value().Get().Value()->CreateData(allocator_);
+}
+
 Result<SharedPtr<const RichTextStyleSheetData>>
 WidgetTemplateLibrary::FindOrLoadStyleSheet(AssetId asset) noexcept {
     using Loaded = Result<SharedPtr<const RichTextStyleSheetData>>;
@@ -212,13 +276,30 @@ WidgetTemplateLibrary::FindOrLoadStyleSheet(AssetId asset) noexcept {
     }
 
     Loaded data = Loaded::Failure(ErrorCode::NotReady);
-    auto load = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
-        auto sheet = objects.Resolve<RichTextStyleSheet>(objects.OwnerAccess(), object);
-        if (!sheet) {
-            return Result<void>::Failure(sheet.Error());
-        }
+    if (!linking_) {
+        data = LoadStyleSheetFromSource(asset);
+    } else if (const PreparedAsset* const prepared = FindPrepared(asset, true)) {
+        data = prepared->sheet ? Loaded::Success(prepared->sheet.Value())
+                               : Loaded::Failure(prepared->sheet.Error());
+    }
 
-        data = sheet.Value().Get().Value()->CreateData(allocator_);
+    if (!data) {
+        return data;
+    }
+
+    if (auto cached = sheets_.InsertOrAssign(asset, data.Value()); !cached) {
+        return Loaded::Failure(cached.Error());
+    }
+
+    return data;
+}
+
+Result<SharedPtr<const RichTextStyleSheetData>>
+WidgetTemplateLibrary::LoadStyleSheetFromSource(AssetId asset) noexcept {
+    using Loaded = Result<SharedPtr<const RichTextStyleSheetData>>;
+    Loaded data = Loaded::Failure(ErrorCode::NotReady);
+    auto load = [&](ObjectRegistry& objects, ObjectHandle object) noexcept -> Result<void> {
+        data = ReadStyleSheetObject(objects, object);
         return data ? Result<void>::Success() : Result<void>::Failure(data.Error());
     };
     auto opened = source_.WithAsset(asset, GeneratedType<RichTextStyleSheet>::Id(),
@@ -233,11 +314,6 @@ WidgetTemplateLibrary::FindOrLoadStyleSheet(AssetId asset) noexcept {
                    "A widget asset source reported success without visiting the style sheet "
                    "({Error})",
                    ErrorCodeName(data.Error()));
-        return data;
-    }
-
-    if (auto cached = sheets_.InsertOrAssign(asset, data.Value()); !cached) {
-        return Loaded::Failure(cached.Error());
     }
 
     return data;
@@ -254,11 +330,13 @@ bool WidgetTemplateLibrary::IsCompiling(AssetId asset) const noexcept {
 }
 
 void WidgetTemplateLibrary::Invalidate(AssetId asset) noexcept {
+    ++invalidations_;
     (void)cache_.Erase(asset);
     (void)sheets_.Erase(asset);
 }
 
 void WidgetTemplateLibrary::InvalidateAll() noexcept {
+    ++invalidations_;
     cache_.Clear();
     sheets_.Clear();
 }

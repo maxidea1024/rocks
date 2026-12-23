@@ -491,7 +491,9 @@ public abstract class TestsModule : ModuleRules
         ["UiRender"] = ["MaterialRuntime", "TraceAnalysis"],
         // The widget event binding tests bind widget events to a reflected function of the reflection fixture (Docs/Design/UiToolkit section 21.5a).
         // The view model long source path tests bind through the UiWidget fixture view models (Docs/Design/UiToolkit section 53.5.3 item 6).
-        ["UiWidget"] = ["ReflectionTestFixtures", "UiWidgetTestFixtures"],
+        // The template load tests cook widget assets with the asset test scene support and read them through a real AssetManager (Docs/Design/
+        // UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md section 53.9.8, UH4e).
+        ["UiWidget"] = ["AssetTestFixtures", "ContentHashing", "InputActions", "ReflectionTestFixtures", "UiWidgetTestFixtures"],
         // The asset brush resolver tests load cooked texture and material packages through the AssetRuntime loader test rig (Docs/Design/
         // UiToolkit section 41.16, AB3). The input icon tests build InputIconSettings from a Config test fixture context (Docs/Design/UiToolkit
         // section 51.7 UG3a).
@@ -529,6 +531,7 @@ public abstract class TestsModule : ModuleRules
         ["ScriptSave"] = ["AssetRuntime"],
         ["ScriptPrefab"] = ["AssetRuntime"],
         ["ScriptGame"] = ["AssetRuntime"],
+        ["UiWidget"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["SubtitleUi"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
