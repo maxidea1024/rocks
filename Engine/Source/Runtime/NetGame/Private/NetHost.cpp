@@ -11,6 +11,8 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <NetGame/NetGameSettings.h>
+#include <NetReplication/NetTypeSchema.h>
+#include <Object/TypeRegistry.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -223,6 +225,40 @@ Result<void> NetHost::TryKick(uint32 connectionId, StringView text) noexcept {
     Log::Info(LogNetGame, "Player {Player} is kicked: '{Text}'", connectionId, text);
     player->Connection().Close(NetCloseReason::Kicked, text);
     return Result<void>::Success();
+}
+
+Result<void> NetHost::DescribeSchema(StringView typeName, StringBuilderBase& out) const noexcept {
+    if (!shared_ || shared_->engine == nullptr) {
+        return out.TryAppend("no game is running\n");
+    }
+
+    auto type = shared_->engine->Types().AcquireByToolName(
+        Span<const char>(typeName.Data(), typeName.ByteCount()));
+    if (!type) {
+        return out.TryAppendFormat("no type is named {}\n", typeName);
+    }
+
+    NetSchemaFailure failure;
+    auto schema = NetTypeSchema::TryMake(type.Value(), &failure);
+    if (schema) {
+        return ::rocks::net::DescribeSchema(schema.Value()->Schema(), out);
+    }
+
+    if (schema.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(schema.Error());
+    }
+
+    out.AppendFormat("{} cannot be replicated: ", typeName);
+    if (!failure.field.IsEmpty()) {
+        out.Append(failure.field);
+        if (!failure.member.IsEmpty()) {
+            out.AppendFormat(".{}", failure.member);
+        }
+
+        out.Append(": ");
+    }
+
+    return out.TryAppendFormat("{}\n", StringView(failure.reason));
 }
 
 Result<void> NetHost::DescribeStatus(StringBuilderBase& out) noexcept {

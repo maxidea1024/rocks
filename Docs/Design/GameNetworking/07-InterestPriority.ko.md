@@ -153,19 +153,21 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 `State` frame 형식:
 
 ```text
-State    := worldEpoch(4) rev(32 또는 직전 frame과의 차이) serverTick(32 또는 차이) inputAck? destroyCount destroy* record*
-destroy  := index reason(1)
-record   := index kind(2: Create·Update·Role) body
-Create   := generation(8) schema spawnInfo ownerFlag role inputLayout? fields(전체) sub* rpc*
+State    := worldEpoch(4) rev(32) serverTick(32) indexBits(5) inputAck? record* (End 또는 frame 끝)
+record   := kind(3: End 0·Destroy 1·Create 2·Update 3·Role 4) index body
+Destroy  := reason(1)
+Create   := generation(8) ownerFlag partCount schema* spawnInfo role inputLayout? fields(전체, 부분마다) sub* rpc*
 Role     := role inputLayout?
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
-Update   := [NetDelta: sinceRevs baselineRef] fieldMask fields sub* rpc*
+Update   := [NetDelta: sinceRevs baselineRef] [부분이 둘 이상이면 partMask] (fieldMask fields)* sub* rpc*
 sub      := subIndex subKind(Create·Update·Destroy) [schema spawnInfo] fieldMask fields
 rpc      := rpcIndex flags(reliable, seq) args            (8.3절)
-fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 1 bit로 bitmap·번호 목록 중 선택
+fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 2 bit로 번호 목록·bitmap·전부 중 가장 짧은 것
 inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4절)
 ```
 
+- 파괴를 따로 모으지 않고 레코드의 한 종류로 싣는다. 개수를 앞에 적을 필요가 없어 패킷이 차는 자리에서 그냥 멈추면 된다. End가 0이라 byte 끝을 채우는 0이 곧 끝이다. 보내는 쪽은 파괴를 가장 먼저 쓴다.
+- 부분은 루트와 기본 subobject다(루트가 0번). 생성이 부분의 수와 부분마다의 schema 번호를 싣는다. 받는 쪽이 그 객체를 만들지 못해도 레코드를 끝까지 읽을 수 있다. 갱신은 생성 때 알린 수를 쓴다.
 - 레코드에 길이를 싣지 않는다. 받는 쪽은 그 객체의 schema로 끝을 안다. schema를 모르는 레코드가 오지 않도록 보내는 순서를 보장한다: 동적 객체의 갱신은 생성이 확정된 뒤에만 가고, 레벨 배치 객체의 레코드는 `LevelBlock`이 확정된 뒤에만 가며(6.1절), 클라이언트는 내린 block의 표를 서버 확인까지 남긴다(7.4절). 파괴 레코드는 길이가 고정이라 모르는 index여도 건너뛴다. 이 규칙 아래에서 모르는 index의 생성·갱신 레코드는 구현 오류이거나 변조다.
 - **레코드 경계 표식**(개발): `net.debug.record_guards 1`(접속 때 합의)이면 레코드마다 bit 길이 16 bit와 표식 8 bit를 더한다. 읽은 길이가 다르면 타입 이름과 함께 오류를 낸다. 직렬화기의 쓰기·읽기 비대칭을 잡는 도구다(10.11절).
 
@@ -176,6 +178,7 @@ inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4�
 - **확정**: 기록은 패킷 번호 오름차순으로 처리한다(3.4절). `from ≤ ackedRev`이면 `ackedRev = max(ackedRev, to)`. 아니면(앞 구간이 아직 확정되지 않았다) 아무것도 하지 않는다. 어느 쪽이든 날아가는 중인 수를 1 내린다.
 - **손실**: `sentRev = ackedRev`로 되돌리고 객체를 보낼 것에 다시 넣는다. 날아가는 중인 수를 1 내린다. 다음 레코드는 확정된 지점 뒤의 모든 변경을 싣는다.
 - 손실 뒤에 나간 레코드가 먼저 확정돼도 `ackedRev`은 앞지르지 않는다(위 규칙). 그 구간의 필드는 한 번 더 실린다. 손실 때만 생기는 중복이다.
+- 소유·그룹이 바뀌어 처음부터 다시 보낼 때는 `sentRev`·`ackedRev`을 0으로 되돌리고 **회차를 올린다**(6.17절). 옛 mask로 쓴 레코드의 확정을 받아들이면, 싣지 않은 필드까지 받은 것으로 치게 된다.
 - **막힘 풀기**: 날아가는 중인 레코드가 0인데 `ackedRev < sentRev`면 `sentRev = ackedRev`로 되돌리고 보낼 것에 넣는다. 앞 구간보다 뒤 구간의 확정이 먼저 처리되면 뒤 구간은 "아무것도 하지 않는다"로 소비되고, 앞 구간이 나중에 확정돼도 `ackedRev`가 `sentRev`에 못 미친 채 남는다. 이 규칙이 없으면 그 객체의 `ackedRev`가 다음 손실 때까지 멈춘다(delta 기준 없음, 초기 동기화 미완).
 - 받는 쪽은 패킷을 번호 순으로만 처리하므로(3.4절) 옛 값이 새 값을 덮지 않는다.
 - 생성·파괴 레코드: 손실되면 다시 대상이 되고, 확정되면 상태가 넘어간다(6.6절).
