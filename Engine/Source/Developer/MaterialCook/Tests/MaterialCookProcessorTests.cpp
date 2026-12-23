@@ -5,6 +5,7 @@
 
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
+#include <MaterialCompiler/MaterialTranslationRuleVersion.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialCook/MaterialTranslationKey.h>
@@ -1132,6 +1133,7 @@ TEST(MaterialCook_ProcessorSettingsKeyFollowsNodes) {
 
     NuggetKeyWriter expected;
     expected.WriteU32(MaterialTranslationKeyLayoutVersion);
+    expected.WriteU32(material::MaterialTranslationRuleVersion);
     expected.WriteU32(MaterialCommonContractVersion);
     expected.WriteU32(material::MaterialConstantProgramVersion);
     expected.WriteU32(material::MaterialShaderTraitsVersion);

@@ -15,6 +15,7 @@ using namespace rocks;
 
 namespace rocks::test {
 uint64 OperatorNewCalls() noexcept;
+bool WaitForLogWriter(LogSystem& logs) noexcept;
 } // namespace rocks::test
 
 // 크래시 처리가 칸을 읽는 PlatformBase 내부 함수다(Private/Common/CrashReportingInternal.h). 시험은
@@ -336,6 +337,7 @@ TEST(FileLogSinkDoesNotAllocateAfterOpen) {
     LogSystem logs(allocator, logConfig);
     REQUIRE(logs.AddSink(file).IsOk());
     REQUIRE(logs.Start().IsOk());
+    REQUIRE(test::WaitForLogWriter(logs));
     const uint64 allocations = allocator.Allocations();
     const uint64 news = test::OperatorNewCalls();
     {
