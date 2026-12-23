@@ -71,20 +71,11 @@
     "AssetKind.AnimationClip": {
       "source": "Animation Clip"
     },
-    "AssetKind.AttenuationSettings": {
-      "source": "Sound Attenuation"
-    },
     "AssetKind.ColorCurveAsset": {
       "source": "Color Curve"
     },
     "AssetKind.CurveTableAsset": {
       "source": "Curve Table"
-    },
-    "AssetKind.DialogueLine": {
-      "source": "Dialogue Line"
-    },
-    "AssetKind.DialogueVoice": {
-      "source": "Dialogue Voice"
     },
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
@@ -121,15 +112,6 @@
     },
     "AssetKind.Skeleton": {
       "source": "Skeleton"
-    },
-    "AssetKind.SoundClip": {
-      "source": "Sound Clip"
-    },
-    "AssetKind.SoundGraph": {
-      "source": "Sound Graph"
-    },
-    "AssetKind.SoundGraphPatch": {
-      "source": "Sound Graph Patch"
     },
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"

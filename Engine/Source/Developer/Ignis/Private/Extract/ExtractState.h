@@ -246,6 +246,7 @@ struct SkySkippedPrimitive {
 struct TargetLevelRecord {
     BakeTargetLevel target;
     bool main = false;
+    bool inBuildSet = false;
 };
 
 // 중요도·밀도 볼륨 하나다(형상은 world).

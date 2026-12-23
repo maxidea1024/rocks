@@ -4,7 +4,7 @@
 
 CR19가 정한 범위(카탈로그 4절): pose 평가·blend·본 transform·소켓·root motion·LOD별 본 맵·skinning 데이터 전달. 여기에 클립 이벤트 뽑기를 더한다(클립 재생의 일부 — EIP 15절 "notify는 tick·sequence ID를 기록하여 게임 lane에서 정확히 한 번 전달").
 
-넣지 않는 것(뒤 단계·다른 문서): blend space·state machine·montage·sync group 재생(애니메이션 그래프 — EIP 15절 순서상 뒤), IK·retarget 자산(IK Rig·리타기터), 압축 코덱(ACL — 쿠킹 데이터 v2), 컴포넌트·tick·렌더 연결(CM7·RS12), ragdoll 합성(CM7·PhysicalAnimation), 호환 스켈레톤 사이 재매핑(UE `FSkeletonRemapping` — 호환 스켈레톤 필드는 보존 필드다).
+넣지 않는 것(뒤 단계·다른 문서): blend space·state machine·sync group 재생(애니메이션 그래프 — EIP 15절 순서상 뒤), UE montage 대응([애니메이션 컴포지션](../AnimationComposition/README.ko.md)), IK·retarget 자산(IK Rig·리타기터), 압축 코덱(ACL — 쿠킹 데이터 v2), 컴포넌트·tick·렌더 연결(CM7·RS12), ragdoll 합성(CM7·PhysicalAnimation), 호환 스켈레톤 사이 재매핑(UE `FSkeletonRemapping` — 호환 스켈레톤 필드는 보존 필드다).
 
 ## 1.2 결정
 

@@ -3,6 +3,7 @@
 #include "GraphForwardingModel.h"
 #include "GraphViewTestLogs.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphNodeElement.h>
@@ -139,6 +140,7 @@ struct PinValueBench {
 
         root = overlay.Value();
         canvas = element.Value();
+        canvas->SetAssetFieldFactory(Move(assetFields));
         if (!canvas->SetModel(model) || !commands.ok ||
             !canvas->SetCommands(&commands.generic, &commands.graphEditor, &commands.bindings)) {
             return false;
@@ -253,6 +255,8 @@ struct PinValueBench {
     ui::ManualClock clock;
     SharedPtr<editor::GraphMutatorModel> inner;
     SharedPtr<GraphForwardingModel> model;
+    // Make가 캔버스에 준다(에셋 칸 시험).
+    editor::GraphAssetFieldFactory assetFields;
     SharedPtr<GraphCanvas> canvas;
     SharedPtr<ui::Overlay> root;
     ui::Application app;
@@ -341,6 +345,96 @@ TEST(GraphView_PinValueEditorCommit) {
     CHECK(bench.model->executes == 2);
     CHECK(!bench.Stored(ValuesNode, bench.pinF));
     CHECK(!bench.Editor(ValuesNode, bench.pinF)->Value().stored);
+}
+
+// 에셋 칸: 호스트 공장이 만들고, 고르면 편집 하나로 반영한다. 읽기 전용이면 칸은 남고 고르기만
+// 꺼진다. 핀이 사라진 뒤에 온 고르기는 버린다.
+TEST(GraphView_PinValueEditorAsset) {
+    PinValueBench bench;
+    editor::GraphAssetFieldArgs field;
+    uint32 made = 0;
+    uint32 refreshed = 0;
+    bench.assetFields = editor::GraphAssetFieldFactory::CreateLambda(
+        [&](editor::GraphAssetFieldArgs&& args) noexcept {
+            using Made = Result<editor::GraphAssetField>;
+            auto element = SharedPtr<ui::Overlay>::TryMake(*args.allocator, *args.allocator);
+            if (!element) {
+                return Made::Failure(element.Error());
+            }
+
+            ++made;
+            field = Move(args);
+            return Made::Success(
+                {.element = SharedPtr<ui::Element>(element.Value()),
+                 .refresh = Delegate<Result<void>()>::CreateLambda([&refreshed]() noexcept {
+                     ++refreshed;
+                     return Result<void>::Success();
+                 })});
+        });
+    REQUIRE(bench.Make(false, GraphPinValueKind::Asset));
+    GraphPinValueEditor* editor = bench.Editor(ValuesNode, bench.pinV);
+    // 표본의 다른 Vector 핀에도 칸이 생긴다. 이 노드는 문서의 마지막이라 field는 이 핀의 것이다.
+    REQUIRE(editor != nullptr && made > 0);
+    const uint32 initial = made;
+    CHECK(editor->HasAssetField() && editor->TextEntry() == nullptr && editor->IsEnabled());
+    CHECK(field.assetType == TestPinAssetType && field.current.Execute().IsNull());
+    CHECK(field.enabled.Execute());
+
+    const AssetId picked{Guid{0, 77}};
+    const uint32 before = refreshed;
+    field.onChanged.Execute(picked);
+    REQUIRE(bench.Paint());
+    CHECK(bench.model->executes == 1 && bench.model->lastTitle.View() == "Change Asset Pin Value");
+    CHECK(bench.Stored(ValuesNode, bench.pinV) == Optional<double>(77.0));
+    CHECK(field.current.Execute() == picked && refreshed > before && made == initial);
+    // 비우면 기본값(없음)이라 저장 값이 사라진다.
+    field.onChanged.Execute(AssetId{});
+    REQUIRE(bench.Paint());
+    CHECK(!bench.Stored(ValuesNode, bench.pinV) && field.current.Execute().IsNull());
+
+    bench.model->readOnly = true;
+    REQUIRE(bench.canvas->SetModel(bench.model) && bench.Paint());
+    editor = bench.Editor(ValuesNode, bench.pinV);
+    REQUIRE(editor != nullptr);
+    CHECK(editor->IsEnabled() && !field.enabled.Execute());
+
+    // 통지 없이 바뀐 읽기 전용은 SyncReadOnly가 본다. 그대로면 다시 만들지 않는다.
+    const uint64 rebuilds = bench.canvas->NodeRebuildCount();
+    bench.canvas->SyncReadOnly();
+    REQUIRE(bench.Paint());
+    CHECK(bench.canvas->NodeRebuildCount() == rebuilds);
+    bench.model->readOnly = false;
+    bench.canvas->SyncReadOnly();
+    REQUIRE(bench.Paint());
+    CHECK(bench.canvas->NodeRebuildCount() == rebuilds + 1 && field.enabled.Execute());
+
+    REQUIRE(bench.canvas->SetModel({}));
+    const uint32 executed = bench.model->executes;
+    field.onChanged.Execute(picked);
+    CHECK(bench.model->executes == executed);
+    // 다음 배치가 편집기를 없앤 뒤에는 남은 field가 비어 있고 꺼져 있다.
+    REQUIRE(bench.Paint());
+    CHECK(field.current.Execute().IsNull() && !field.enabled.Execute());
+}
+
+// 공장이 없으면 에셋 id를 읽기 전용 글로 보인다. 공장이 실패해도 같다.
+TEST(GraphView_PinValueEditorAssetWithoutHost) {
+    for (const bool failing : {false, true}) {
+        PinValueBench bench;
+        if (failing) {
+            bench.assetFields = editor::GraphAssetFieldFactory::CreateLambda(
+                [](editor::GraphAssetFieldArgs&&) noexcept {
+                    return Result<editor::GraphAssetField>::Failure(ErrorCode::NotFound);
+                });
+        }
+
+        REQUIRE(bench.Make(false, GraphPinValueKind::Asset));
+        GraphPinValueEditor* editor = bench.Editor(ValuesNode, bench.pinV);
+        REQUIRE(editor != nullptr && editor->TextEntry() != nullptr);
+        CHECK(!editor->HasAssetField() && !editor->IsEnabled());
+        CHECK(editor->TextEntry()->Editor().GetText().IsEmpty());
+        CHECK(bench.Editor(ValuesNode, bench.pinF) != nullptr);
+    }
 }
 
 // Encode 거부는 칸을 되돌리고 Info와 사유를 남긴다. 모델 거부는 Warning과 되돌림이다.

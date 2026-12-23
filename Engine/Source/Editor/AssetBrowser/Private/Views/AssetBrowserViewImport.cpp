@@ -178,7 +178,7 @@ bool AssetBrowserView::IsImportOwned(StringView path) const noexcept {
     }
 
     const AssetIndexEntry& found = *entry.Value();
-    return found.importRecord.present && found.importRecord.owner == found.id;
+    return found.importRecord.CanReimport(found.id);
 }
 
 void AssetBrowserView::OpenImportDialog() noexcept {

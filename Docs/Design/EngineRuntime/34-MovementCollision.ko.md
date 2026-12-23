@@ -88,7 +88,7 @@ D4가 데이터만 둔 충돌 칸(`shouldBounce`·`bounciness`·`friction`·`bou
 **Controller**(UE `CT:90–188`):
 - `SetIgnoreMoveInput(ignore)`(수 세기: 참 +1, 거짓 −1, 0 아래로 가지 않음, 255에서 멈춤 — UE uint8은 256번째에 0으로 넘친다), `ResetIgnoreMoveInput()`, `IsMoveInputIgnored()`(수 > 0).
 - `PlayerController::OnPossess`는 무시 수를 0으로 되돌린다(UE `ClientRestart` — `PlayerController.cpp:820` `ResetIgnoreInputFlags`).
-- `IsLocalController()`: 네트워크 단계 전에는 참이다(UE standalone 분기 `CT:94` — 복제·역할 판정은 CR24·CR28). `IsLocalPlayerController()`: `PlayerController`이고 `IsLocalController()`다(UE `Controller.h:420` inline — `IsPlayerController() && IsLocalController()`).
+- `IsLocalController()`: 접속한 사람의 PlayerController만 거짓이다(44.10절 ERD190 — UE `CT:94`). `IsLocalPlayerController()`: `PlayerController`이고 `IsLocalController()`다(UE `Controller.h:420` inline — `IsPlayerController() && IsLocalController()`).
 - `IsFollowingAPath()`: 거짓(UE는 navigation system 경로 추종 — CR30 때 바꾼다).
 
 ### 34.7 Pawn 이동 컴포넌트(CM12c)

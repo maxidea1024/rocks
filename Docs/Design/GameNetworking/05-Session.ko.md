@@ -51,7 +51,7 @@ schema별 해시 목록과 `net.dev.skip_content_check`는 두 해시를 실제�
 
 | 시점 | 호출 | UE 대응 |
 | --- | --- | --- |
-| `JoinRequest` 검증 6단계 | `GameDirector::ApproveJoin(const PlayerJoinInfo&) → Result<void>` — 인원·비밀번호·차단 목록. 실패 문구가 `JoinRejected`에 실린다 | `PreLogin` |
+| `JoinRequest` 검증 6단계 | `GameDirector::ApproveJoin(const PlayerJoinInfo&, StringBuilderBase& reason) → Result<void>` — 인원·비밀번호·차단 목록. 실패 문구가 `JoinRejected`에 실린다 | `PreLogin` |
 | `WorldReady` 받음 | `GameDirector::Login(플레이어 handle) → Result<ObjectHandle>` — PlayerController 생성. 지금의 `Login`과 같은 함수이고 플레이어가 `NetPlayer`일 뿐이다 | `Login` |
 | 그 직후 | `PostLogin(PlayerController&)` → `HandleStartingNewPlayer` → `RestartPlayer` | `PostLogin` |
 | 연결 종료 | PlayerController 파괴 → `Logout(Controller&)`. 재접속 대기면 5.7절 | `Logout` |
@@ -146,7 +146,7 @@ public:
 
 - `NetSessionInfo`: 세션 ID, 이름, 월드, 인원·정원, 빌드 묶음(12.3절 — 찾기는 묶음이 같은 세션만 보여 준다)과 빌드 ID(표시용), 서버 공개키와 그 신뢰 수준(`keyTrust` — `Verified`·`Unverified`), 주소(있으면), rendezvous·relay 주소와 ticket(있으면), 게임 정의 속성.
 - 내장 구현:
-  - **직접 주소.** `net.open <주소>[:port]` 콘솔 명령과 `--connect=` 명령줄. 개발용(3.3절의 키 신뢰 주의).
+  - **직접 주소.** `net.open <주소>[:port]` 콘솔 명령과 `net.connect` 설정(명령줄에서는 `--set=net.connect=<주소>`). 개발용(3.3절의 키 신뢰 주의).
   - **LAN 찾기.** 게임 port의 범위(`net.lan.port`부터 `net.lan.port_count`개, 기본 7777부터 8개)로 IPv4 broadcast와 IPv6 link-local multicast 질의(종류 32)를 보내고 응답(종류 33)을 모은다. 서버는 게임 소켓으로 답한다. 찾기 전용 소켓과 port를 두면 한 기기에 띄운 서버 여럿이 그 port를 나눠 받아야 한다. 응답에 세션 정보와 서버 공개키가 실린다. 이 키는 인증되지 않은 키다(같은 LAN의 누구나 응답을 꾸밀 수 있다). `keyTrust`가 `Unverified`로 표시되고, 배포 빌드에서 이런 세션에 붙으려면 프로젝트 설정 `net.lan.allow_unverified_key`가 필요하다.
 - **서버 상태 질의**(종류 32·33): 인증 없이 서버 상태를 답한다. 운영 감시(`net-query`, 10.10절), 서버 목록, LAN 찾기, 개발용 키 받기(3.3절)가 모두 이 질의 하나를 쓴다. `net.server.status_query 0`으로 끈다.
   - 질의: `32 ‖ 형식 번호(1) ‖ 난수(8) ‖ 1,200 byte까지 0`. 응답: `33 ‖ 형식 번호(1) ‖ 난수(8) ‖ 정보`. 길이가 1,200이 아닌 질의는 버리므로 응답이 질의보다 클 수 없다(증폭 방지). 받는 쪽은 자기가 낸 난수의 응답만 본다.
@@ -168,3 +168,85 @@ public:
 - 기록 전용 복제 경로와 조건(UE의 replay 조건 5개, demo 드라이버)은 없다. 기록에만 보내거나 빼야 하는 필드는 복제 그룹(6.10절)으로 다룬다.
 - 클라이언트 쪽 기록(자기가 받은 패킷을 저장)은 패킷 캡처(10.10절)가 한다. 캡처를 재생 source로 쓸 수 있게 형식을 같게 둔다.
 - 구현 단계는 NW16이다. 기록 파일 형식 상세는 그 단계에서 이 절을 늘린다.
+
+## 5.11 엔진 연결(NW4c2·c3)
+
+`NetGame` 모듈이 `NetSession`을 게임에 잇는다. 엔진 쪽 자리(엔진 단계, GameInstance Subsystem hook, `Player`, 로그인)는 [엔진 런타임 44.12절](../EngineRuntime/44-NetworkWorld.ko.md)이 만든다(NW4c1).
+
+### 5.11.1 타입과 소유
+
+| 타입 | 내용 |
+| --- | --- |
+| `NetInstanceSubsystem` | GameInstance Subsystem. `NetHost` 하나를 소유하고 hook을 넘긴다. 모듈이 Subsystem 목록에 올리므로 `NetGame`을 링크하고 `moduleSubsystems`를 켠 게임은 따로 넣을 것이 없다 |
+| `NetHost` | 게임이 쓰는 창이다: 설정(`TryConfigure`), 접속(`TryConnect`·`Disconnect`), 상태(`State`·`LastEnd`), 추방(`TryKick`), 접속자(`PlayerCount`·`PlayerAt`). 서버 세션과 클라이언트 세션을 하나씩 가질 수 있지만 둘을 함께 쓰지 않는다 |
+| `NetPlayer` | 접속한 사람(`Player` 파생, 엔진 Registry 객체). 연결 번호를 안다. `NetHost`가 `RootRef`로 소유한다 |
+| `NetHostHandler` | 게임이 구현하는 알림(선택): `OnHostStateChanged`, `DescribeServer`(5.9절의 이름과 속성) |
+
+- `NetHost`는 `GameInstance&`를 남기지 않는다. hook이 준 참조를 쓰고, World 엔진 단계 안에서는 handle로 엔진 Registry에서 빌린다.
+- `NetHostDesc`(설정)는 `GameInstance::OnPostInit`에서 `TryConfigure`로 준다. 비워 둔 칸은 기본값으로 돈다: 서버 키는 시작할 때마다 새로 만들고, port는 `net.server.port`, 승인은 `NetAuthNone`, 해시는 0이다(해시는 NW6에서 `NetGame`이 스스로 채운다). 세션이 있는 동안에는 `Busy`다.
+- `NetAuthNone`으로 여는 서버는 `net.server.allow_unverified_players`가 참이어야 한다(개발 빌드 기본 1, 배포 빌드 기본 0). 아니면 Error를 남기고 `PermissionDenied`로 시작하지 않는다.
+
+### 5.11.2 서버
+
+- **듣기 시작.** `NetMode::DedicatedServer` 인스턴스가 첫 게임 World를 열 때(`OnWorldOpening`)다. port를 쓸 수 없거나 설정이 틀리면 `NetworkAttach` 단계 실패라 서버가 시작하지 않는다. 빈 port를 찾아 옮기지 않는다(운영 도구가 아는 port와 달라진다).
+- 월드 이름과 옵션은 `MapDesc`의 것을 그대로 알린다. 옵션은 접속자 모두가 보므로 비밀을 넣지 않는다.
+- 세션 tick rate는 World의 고정 스텝에서 얻는다(`1 / fixedStepSeconds`). 정수가 아니거나 범위(10–240)를 벗어나면 `InvalidArgument`다. CVar를 다시 읽지 않는다(2.5절 — 루프가 이미 맞춘 값이다).
+- **tick 번호**는 `앞 World들의 스텝 합 + 이 World의 고정 스텝 수`다. pause 중에는 오르지 않는다. wire 범위의 끝을 보는 검사(2.5절)는 tick을 wire에 싣기 시작하는 NW6에서 넣는다.
+- `NetReceive`에서 `Receive`, `NetSend`에서 `Send`를 부른다. 붙은 World가 없으면(열기에 실패한 뒤) `OnInstanceTick`이 부른다. 그때 온 접속은 월드가 없다는 문구와 함께 거절한다.
+- `ApproveJoin`은 `PlayerJoinInfo`를 만들어 `GameDirector::ApproveJoin`에 묻는다. 접속 옵션은 `?key=value`로 이어 붙인다. 열쇠에 `?`나 `=`, 값에 `?`가 있으면 다른 옵션을 끼워 넣을 수 있으므로 거절한다.
+- **`WorldReady`를 받으면** `NetPlayer`를 만들어 `GameInstance::LoginPlayer`로 로그인시키고 바로 `TryStartPlayer`를 부른다(보낼 초기 상태가 NW6에서 생긴다). 어느 것이든 실패하면 `InternalError`로 닫는다. 로그인 hook이 그 사람을 내보냈으면 게임의 결정이므로 `Kicked`다.
+- **나갔을 때.** `OnPlayerLeft`는 `Send` 중에도 오는데 `NetSend` 단계에서는 게임 객체를 파괴할 수 없다. 그래서 표시만 하고, 로그아웃과 `NetPlayer` 놓기는 이번 `Receive`의 끝이나 다음 `Receive`의 앞에서 한다.
+- **월드를 바꾸면**(`TravelTo`는 NW16) 접속자를 `Travel`로 닫는다. 엔진이 끝나는 중이면 `ServerShutdown`이다. 닫기 알림은 그 자리에서 세 번 보낸다. 새 월드는 `TrySetWorld`로 알리고 실패하면 월드 열기가 실패한다.
+- 소켓을 더 쓸 수 없으면(`IoError`) Error를 남기고 엔진 종료를 요청한다. 아무도 들어올 수 없는 서버를 살려 두지 않는다.
+
+### 5.11.3 클라이언트
+
+`NetHost::TryConnect(NetConnectDesc)`가 시작한다. 주소 글이나 `NetAddress`, 이름, 옵션, 승인 토큰이나 비밀번호, 서버 공개키(있으면)를 준다. 상태는 아래 순서다.
+
+| 상태 | 하는 일 |
+| --- | --- |
+| `Preparing` | 이름 풀기 → 공개키 묻기 → 비밀번호 키 만들기. 필요한 것만 한다 |
+| `Connecting`·`Joining` | handshake, 접속 요청. 메뉴 World는 그대로 돈다 |
+| `Loading` | 서버가 알린 월드를 연다 |
+| `Syncing`·`Playing` | `PlayerStart` 전과 뒤 |
+| `Closing` | 닫기 알림을 보내는 중 |
+
+- 이름 풀기와 비밀번호 키 만들기는 막히는 일이라 접속마다 스레드 하나에서 한다. 취소하면 기다리지 않고 떼어 두었다가 끝난 뒤 정리한다. 떼어 둔 것이 넷이면 새 접속은 `Busy`다. 엔진이 끝날 때는 모두 기다린다.
+- 이름이 푼 주소는 넷까지 쓴다. 공개키를 모르면 모두에게 묻고 먼저 답한 곳으로 간다. 알면 앞의 것부터 붙어 보고 handshake가 시한을 넘기면 다음으로 간다.
+- 공개키를 모르면 `net.dev.trust_any_key`가 참일 때만 상태 질의로 받는다(개발 빌드 기본 1, 배포 빌드 기본 0). 아니면 `PermissionDenied`다.
+- **월드 열기.** 승인은 `Receive`의 콜백으로 온다. 그 안에서는 표시만 하고 `OnInstanceTick`에서 `Receive`가 끝난 뒤 연다: `FindMap`(모르는 이름이면 실패 — 서버가 준 글을 파일 경로로 쓰지 않는다. 게임 World가 아니어도 실패) → `SetNetMode(Client)` → `OpenWorld` → `TryReportWorldReady`. 실패하면 `InternalError`로 닫고, World가 없으면 바로 `Standalone`으로 돌린다(닫는 동안 게임이 여는 World가 서버를 기다리지 않게). 게임이 미뤄 둔 `OpenWorld`가 있으면 세션 World가 이기고 Warning을 남긴다.
+- 이때 World의 `fixedStepSeconds`를 서버 tick rate로 정한다. 다른 정책 값은 게임 설정 그대로다.
+- 메뉴 World에는 붙지 않는다. 송수신은 세션 World가 있으면 엔진 단계, 없으면 `OnInstanceTick`이 한다.
+- `PlayerStart`를 받으면 `RequestReplicatedBeginPlay`로 World를 시작한다. 서버 World는 접속자를 받을 때 이미 시작했으므로 지금은 이것으로 충분하다. NW6에서 복제된 GameState의 `hasBegunPlay`로 옮긴다(5.3절). 시작이 실패하면 `InternalError`로 닫는다.
+- **끝나면** 까닭을 `LastEnd()`에 복사하고 `Standalone`으로 돌아간다. 세션 World를 열었으면 기본 맵을 연다(UE와 같다). 메뉴에서 끝났으면 그 World를 그대로 둔다. `OnHostStateChanged(Offline)`은 그 뒤에 부른다. 알림 안에서 `TryConnect`를 다시 불러도 된다. 한 frame 안에 끝난 접속도 알린다. `TryConnect`가 그 자리에서 아는 실패(글, 포트, 소켓)는 알림이 아니라 반환값으로 준다.
+- 세션 중에 게임이 `OpenWorld`를 부르면 떠나는 것으로 본다: 옛 World를 닫을 때 `Quit`로 끊고 새 World는 `Standalone`으로 연다.
+- 클라이언트의 tick 번호는 NW11의 시계가 생길 때까지 frame 수다(진단 표시에만 쓰인다).
+
+### 5.11.4 설정 문맥과 진단
+
+- `ConfigContext::SetNetworkRole`은 서버가 듣기 시작할 때 `Server`, 클라이언트가 세션 World를 열 때 `Client`, 끝나면 `Standalone`이다. 설정 문맥이 없는 엔진(시험)에서는 건너뛴다.
+- `NetHost`가 `NetDiagnostics`를 가진다. 끝점 이름은 `server`와 `client`다. 명령은 Subsystem 초기화 때 묶는다. 한 설정 문맥에 GameInstance가 둘이면 나중에 만든 쪽이 명령을 받는다(인스턴스 여럿은 NW14).
+
+### 5.11.5 명령과 CVar(NW4c3)
+
+| 이름 | 내용 |
+| --- | --- |
+| `net.open <주소>` | 접속한다. 이름은 `net.player.name`이다. 접속 중이면 먼저 나가라고 답한다 |
+| `net.disconnect` | 나간다 |
+| `net.status` | 형태, 상태, 월드, tick rate와 실제 속도, 접속자, 들어오고 나가는 kbps |
+| `net.kick <연결> [문구]` | 추방한다(서버). `NetHost::TryKick`과 같다 |
+| `net.connect` | 비어 있지 않으면 기본 맵을 연 뒤 한 번 접속한다. 콘솔에서는 바꿀 수 없다. 설정이라 실행 파일마다 인자를 읽을 필요가 없다(`--set=net.connect=127.0.0.1`) |
+| `net.server.port` | 듣는 port(기본 7777, 0이면 OS가 고른다) |
+| `net.player.name` | `net.open`과 `net.connect`가 쓰는 이름(기본 `Player`) |
+| `net.server.name` | 상태 질의에 답하는 이름. `NetHostDesc::serverName`이 비었을 때 쓴다 |
+| `net.server.allow_unverified_players`·`net.dev.trust_any_key` | 위 규칙. 둘 다 콘솔에서는 바꿀 수 없다(명령줄과 설정 파일) |
+| `net.overlay` | 화면 표시 단계(10.7절). c3에서는 값만 두고 그리기는 UI가 붙인다 |
+
+`net.tick.*` 통계(10.3절)는 전용 서버 루프의 `ServerLoopStats`에서 채운다. `DedicatedServer`가 `NetGame`을 링크하고, 엔진을 시작한 뒤 `NetHost::SetTickStatsSource`로 읽는 함수를 준다(`NetGame`은 클라이언트도 링크하므로 `ServerOnly`인 `DedicatedServer`에 의존할 수 없다). `NetHost`는 tick마다 그 값을 끝점의 호스트 통계에 더한다. 그래서 전용 서버 실행 파일은 따로 링크하지 않아도 접속을 받는다. `net.server.port`와 두 허용 설정은 c2의 동작에 필요하므로 c2에서 만든다.
+
+### 5.11.6 시험
+
+엔진 하나와 엔진 없는 상대 세션을 메모리 망으로 잇는다(엔진 둘은 NW14).
+
+- 서버: 접속 → 로그인 → `PlayerStart`, 이름·계정·옵션 전달, 게임 규칙 거절과 문구, 옵션 끼워 넣기 거절, 나감(정상·시한)과 로그아웃·비활성 PlayerState, 로그인 실패, 월드 바꾸기(`Travel`과 새 월드 번호), 엔진 종료(`ServerShutdown`), port 충돌, 확인하지 않는 승인 금지, pause 중 송수신과 tick 멈춤.
+- 클라이언트: 접속 → 월드 열기 → `WorldReady` → 시작, 고정 스텝, 모르는 월드, 거절과 메뉴 World 유지, 끊김 뒤 기본 맵, 나가기, 세션 중 `OpenWorld`, 키 묻기와 금지, 준비 중 취소, 알림 안의 재접속.

@@ -137,7 +137,7 @@ public:
     // (저장하지 않은 — 끝에 서비스가 저장한다), 재임포트는 기록의 같은 key 출력을 연 것이다. 같은
     // key를 두 번 부르면 InvalidArgument다. 오류(진단은 서비스가 실패에 쓴다): key 규칙
     // (ImportRecord outputKey — 1–MaxImportOutputKeyBytes byte의 `[A-Za-z0-9_]`, 주 출력은 빈 key)·
-    // 개수 MaxImportOutputs·type(추상 아닌 에셋 클래스, 주 출력은 Info().outputType) 위반
+    // 개수 MaxImporterOutputs·type(추상 아닌 에셋 클래스, 주 출력은 Info().outputType) 위반
     // InvalidArgument, 경로 규칙 InvalidPath / InvalidArgument, 점유(색인·디스크·저장하지 않은 새
     // 패키지·별칭) DuplicatePath / AlreadyExists, 패키지 만들기·열기의 오류, 할당 실패.
     virtual Result<ObjectHandle> Output(StringView key, TypeId type) noexcept = 0;

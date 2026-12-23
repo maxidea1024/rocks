@@ -56,9 +56,20 @@ Result<void> InspectorAssetCombo::Initialize() noexcept {
         return Result<void>::Failure(label.Error());
     }
 
-    // 좁으면 화살표 위로 넘치지 않게 글자를 제 칸에서 자른다(UE STextBlock 기본 OnDemand).
+    // 칸보다 긴 이름은 가운데를 줄인다(UE bEnableMiddleEllipsis). 화살표와 옆 단추를 덮지 않는다.
+    auto marker = ui::MakeEllipsisMarker(allocator_, shaper_, fontSize_);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
     label_ = label.Value();
-    label_->SetClipping(ui::ElementClipping::OnDemand);
+    label_->SetEllipsisMarker(marker.Value());
+    label_->SetOverflow(ui::TextOverflow::Middle);
+    label_->SetClipToBounds(true);
+    if (auto ready = label_->SetFullTextToolTip(true); !ready) {
+        return ready;
+    }
+
     return Construct({.content = label_,
                       .makeMenu = MenuFactory::CreateRaw(this, &InspectorAssetCombo::MakeMenu),
                       // Browse 선택기의 검색 칸으로 초점을 옮긴다(UE bFocusSearchBoxWhenOpened).

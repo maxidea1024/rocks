@@ -125,7 +125,7 @@ Coverage(2026-11-21, clang source-based — `Build/MeasureCoverage.ps1`과 같�
 | 6.1 규칙마다 하나씩 어기기(pose 길이·루트 부모·두 번째 루트·자기·뒤·−2 부모·None·잘못된 토큰·대소문자만 다른 중복·NaN 이동·크기·회전·정규화 안 된 회전, 허용 경계 안쪽) | `Skeleton_HierarchyRejectsEachRule` |
 | 6.1 본 수 상한 `MeshMaxBones`(경계 포함) | `Skeleton_HierarchyBoneLimit`, `Skeleton_MergeRejectsInvalidInputs`(병합 결과) |
 | 6.1 기준 pose 정규화 | `Skeleton_NormalizeReferencePose` |
-| 6.2 스켈레톤 필드 하나씩 변조 거부(리타깃 방식·가상 본·소켓·커브·슬롯 묶음·리타깃 원본, 다른 pool 이름) | `Skeleton_ValidateRejectsEachField` |
+| 6.2 스켈레톤 필드 하나씩 변조 거부(리타깃 방식·가상 본·소켓·커브·슬롯 그룹·리타깃 원본, 다른 pool 이름) | `Skeleton_ValidateRejectsEachField` |
 | 6.2 저장 → 로드 → 재저장 byte 일치, 두 번 쓴 byte 일치(결정성) | `Skeleton_PackageRoundTripResaveIdentical` |
 | 6.2 병합 거부(본 없는 메시 — `EmptyMeshHierarchy`)·병합 성공(빈 스켈레톤, 없는 본 더하기·대응표·pose, 대소문자 이름 바꾸기, 결정성) | `Skeleton_MergeIntoEmptySkeleton`, `Skeleton_MergeAddsMissingBones`, `Skeleton_MergeCaseOnlyRename` |
 | 6.2 부모 사슬 실패(`SkeletonMismatch` — 중간 본 빠짐·조상 사슬 다름·루트 다름) | `Skeleton_MergeRejectsParentChain` |

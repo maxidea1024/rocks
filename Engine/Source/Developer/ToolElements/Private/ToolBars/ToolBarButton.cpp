@@ -126,12 +126,15 @@ Result<Text> ToolBarButton::BuildToolTipText() const noexcept {
         return Result<Text>::Failure(ErrorCode::NotReady);
     }
 
-    // 설명은 블록 툴팁이다(명령이면 명령 설명 — UE ToolTip 속성, 라벨로 대체하지 않는다).
+    // 설명은 동작이 말하는 지금 글이고, 없으면 블록 툴팁이다(명령이면 명령 설명 — UE ToolTip 속성,
+    // 라벨로 대체하지 않는다).
+    const Text described = block_->describe.IsBound() ? block_->describe.Execute() : Text();
+    const Text& source = described.IsEmpty() ? block_->toolTip : described;
     const CommandInfo* info =
         block_->command && commands_ ? commands_->Definitions().Find(*block_->command) : nullptr;
     const KeyChord chord = info ? FirstValidChord(commands_->Bindings().Chords(*info)) : KeyChord{};
     if (chord == KeyChord{}) {
-        return Result<Text>::Success(BlankIfEmpty(block_->toolTip));
+        return Result<Text>::Success(BlankIfEmpty(source));
     }
 
     // UE "{ToolTipDescription} ({Keybinding})"(MultiBox.cpp 109–117행). 단축키 글자도 수정키·키
@@ -141,7 +144,7 @@ Result<Text> ToolBarButton::BuildToolTipText() const noexcept {
         return Result<Text>::Failure(shortcut.Error());
     }
 
-    const Text description = BlankIfEmpty(block_->toolTip);
+    const Text description = BlankIfEmpty(source);
     if (!shortcut.Value().IsValid() || !description.IsValid()) {
         return Result<Text>::Failure(ErrorCode::OutOfMemory);
     }
