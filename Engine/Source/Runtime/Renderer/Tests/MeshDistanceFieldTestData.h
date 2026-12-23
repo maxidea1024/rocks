@@ -35,6 +35,16 @@ struct Field {
                      [&](const Vec3d& position) noexcept { return position.Length() - radius; });
     }
 
+    // 반 크기 halfExtent(cm)인 상자 안의 상자다. half는 상자 공간의 반 크기다.
+    bool BuildBox(double halfExtent, const Vec3d& half, uint32 finestCells, uint32 mips) noexcept {
+        return Build(halfExtent, finestCells, mips, false, [&](const Vec3d& position) noexcept {
+            const Vec3d to(math::Abs(position.x) - half.x, math::Abs(position.y) - half.y,
+                           math::Abs(position.z) - half.z);
+            const Vec3d outward(math::Max(to.x, 0.0), math::Max(to.y, 0.0), math::Max(to.z, 0.0));
+            return outward.Length() + math::Min(math::Max(to.x, math::Max(to.y, to.z)), 0.0);
+        });
+    }
+
     // 모든 칸에 brick이 있는 거리장이다(자리 계산 시험). 값은 모두 표면(0)이다.
     bool BuildDense(double halfExtent, uint32 finestCells, uint32 mips) noexcept {
         return Build(halfExtent, finestCells, mips, true,

@@ -1,0 +1,30 @@
+// 전역 거리장을 화면에 그리는 CS다(엔진 셰이더 타입 DistanceFieldVisualizeGlobalCompute — Docs/Design/Renderer
+// 37.5d절, UE VisualizeMeshDistanceFieldCS의 USE_GLOBAL_DISTANCE_FIELD). 장면 색은 DistanceFieldVisualizeApply.rsf가
+// 덮는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldVisualizeGlobalParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldVisualizeConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldVisualizeCommon.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldTrace.rsh"
+
+static const float3 GlobalDistanceFieldVisualizeAlbedo = float3(0.05, 0.05, 0.05);
+
+[numthreads(8, 8, 1)]
+void DistanceFieldVisualizeGlobalCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (all(threadId.xy < DistanceFieldVisualizeRoot.visualizeControl.xy)) {
+        const DistanceFieldVisualizeRay view = MakeDistanceFieldVisualizeRay(float2(threadId.xy) + 0.5);
+        const GlobalDistanceFieldRay ray =
+            MakeGlobalDistanceFieldRay(view.start, view.direction, 0.0, DistanceFieldVisualizeRange);
+        const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
+        float3 color = float3(0.0, 0.0, 0.0);
+        if (hit.found) {
+            const float3 normal =
+                GlobalDistanceFieldNormal(view.start + view.direction * hit.distanceAlong, hit.clipmap);
+            color = DistanceFieldVisualizeSurface(normal, GlobalDistanceFieldVisualizeAlbedo);
+        } else {
+            color = DistanceFieldVisualizeMiss(view.direction);
+        }
+
+        distanceFieldVisualizeOutput[threadId.xy] = float4(color, 0.0);
+    }
+}

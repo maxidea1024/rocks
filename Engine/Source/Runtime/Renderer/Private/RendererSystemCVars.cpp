@@ -120,6 +120,12 @@ constinit CVar<float> DistanceFieldsSurfaceExpandVar =
               "miss surfaces between two voxels (UE r.DistanceFields.SurfaceBiasExpand).")
         .Range(0.0f, 8.0f);
 
+constinit CVar<int32> DistanceFieldsVisualizeMonochromeVar =
+    cvar::Var("render.distance_fields.visualize_monochrome", 0)
+        .Help("Draw the mesh distance field visualization without a color per object (UE "
+              "r.DistanceFields.Visualize.Monochrome).")
+        .Range(0, 1);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -508,7 +514,7 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::ParticlesRibbonMinErrorVar, cvars::DistanceFieldsEnabledVar,
         cvars::DistanceFieldsKeepSceneVar, cvars::DistanceFieldsAtlasMaxDepthVar,
         cvars::DistanceFieldsUploadLimitVar, cvars::DistanceFieldsForceMipsVar,
-        cvars::DistanceFieldsSurfaceExpandVar);
+        cvars::DistanceFieldsSurfaceExpandVar, cvars::DistanceFieldsVisualizeMonochromeVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -561,6 +567,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.distanceFields.forceMips =
         static_cast<uint32>(cvars::DistanceFieldsForceMipsVar.Get());
     settings.distanceFields.surfaceExpand = cvars::DistanceFieldsSurfaceExpandVar.Get();
+    settings.distanceFields.visualizeMonochrome =
+        cvars::DistanceFieldsVisualizeMonochromeVar.Get() != 0;
     settings.distanceFields.global = GlobalDistanceFieldSettingsFromCVars();
     return settings;
 }

@@ -178,6 +178,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.upload_limit_kb", "64"));
     REQUIRE(Assign(context, "render.distance_fields.force_mips", "2"));
     REQUIRE(Assign(context, "render.distance_fields.surface_expand", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.visualize_monochrome", "1"));
     REQUIRE(Assign(context, "render.distance_fields.global.keep", "1"));
     REQUIRE(Assign(context, "render.distance_fields.global.resolution", "84"));
     REQUIRE(Assign(context, "render.distance_fields.global.clipmap_extent", "1000"));
@@ -195,6 +196,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.global.recomposite_streamed", "0"));
     REQUIRE(Assign(context, "render.distance_fields.global.fast_camera", "1"));
     REQUIRE(Assign(context, "render.distance_fields.global.camera_offset_decay", "0.25"));
+    REQUIRE(Assign(context, "render.distance_fields.global.covered_expand_scale", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.global.not_covered_expand_scale", "0.5"));
+    REQUIRE(Assign(context, "render.distance_fields.global.not_covered_min_step_scale", "3"));
+    REQUIRE(Assign(context, "render.distance_fields.global.dithered_step_threshold", "0.25"));
+    REQUIRE(Assign(context, "render.distance_fields.global.dithered_trace_threshold", "0.75"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
 
@@ -228,6 +234,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);
     CHECK(system.distanceFields.surfaceExpand == 1.0f);
+    CHECK(system.distanceFields.visualizeMonochrome);
     render::GlobalDistanceFieldSettings globalField;
     globalField.keep = true;
     globalField.resolution = 84;
@@ -246,6 +253,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     globalField.recompositeStreamed = false;
     globalField.fastCamera = true;
     globalField.cameraOffsetDecay = 0.25f;
+    globalField.coveredExpandScale = 2.0f;
+    globalField.notCoveredExpandScale = 0.5f;
+    globalField.notCoveredMinStepScale = 3.0f;
+    globalField.ditheredStepThreshold = 0.25f;
+    globalField.ditheredTraceThreshold = 0.75f;
     CHECK(system.distanceFields.global == globalField);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

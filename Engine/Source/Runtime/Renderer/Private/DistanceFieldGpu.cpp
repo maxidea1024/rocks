@@ -11,11 +11,15 @@
 #include <Renderer/MeshDistanceFieldStreaming.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererLog.h>
+#include <RendererShaders/DistanceFieldTraceShaderParameters.h>
+#include <RendererShaders/DistanceFieldTraceShaderParameters.shaderparams.h>
+#include <RendererShaders/DistanceFieldTraceShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/DistanceFieldSceneLayout.h>
 
+#include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "OwnedBuffer.h"
 #include "PostPassHelpers.h"
@@ -27,6 +31,7 @@ namespace {
 TraceScopeName DistanceFieldCopyPassName("Renderer.DistanceFieldAtlasCopy");
 TraceScopeName DistanceFieldUploadPassName("Renderer.DistanceFieldAtlasUpload");
 TraceScopeName DistanceFieldSamplePassName("Renderer.DistanceFieldSample");
+TraceScopeName DistanceFieldTracePassName("Renderer.DistanceFieldTrace");
 
 constexpr uint32 DistanceFieldAtlasSide = DistanceFieldAtlasBricksPerAxis * DistanceFieldBrickSize;
 constexpr uint64 MinimumDistanceFieldTableBytes = 4096;
@@ -58,6 +63,16 @@ graphics::PipelineBindingNames DistanceFieldSampleBindingNames() noexcept {
     names.bufferViews[2] = DistanceFieldIndirectionName;
     names.bufferViews[3] = DistanceFieldSampleInputsName;
     names.writableBuffers[0] = DistanceFieldSampleResultsName;
+    return names;
+}
+
+graphics::PipelineBindingNames DistanceFieldTraceBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = DistanceFieldObjectsName;
+    names.bufferViews[1] = DistanceFieldAssetsName;
+    names.bufferViews[2] = DistanceFieldIndirectionName;
+    names.bufferViews[3] = DistanceFieldTraceInputsName;
+    names.writableBuffers[0] = DistanceFieldTraceResultsName;
     return names;
 }
 
@@ -112,9 +127,18 @@ Result<void> OpenDistanceFieldShaders(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(sample.Error());
     }
 
+    auto trace =
+        post_pass::OpenPass(allocator, shaders, DistanceFieldTraceSampleComputeType, 0,
+                            shader::ShaderParameterLayoutOf<DistanceFieldTraceSampleParameters>(),
+                            DistanceFieldTraceBindingNames());
+    if (!trace) {
+        return Result<void>::Failure(trace.Error());
+    }
+
     out.upload = Move(upload.Value());
     out.copy = Move(copy.Value());
     out.sample = Move(sample.Value());
+    out.trace = Move(trace.Value());
     return Result<void>::Success();
 }
 
@@ -507,12 +531,7 @@ Result<void> DistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& frame, 
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->distanceFieldObjects.view = binding.objects;
-    parameters->distanceFieldAssets.view = binding.assets;
-    parameters->distanceFieldIndirection.view = binding.indirection;
-    parameters->distanceFieldAtlas.texture = binding.atlas;
-    parameters->distanceFieldAtlas.sampler =
-        post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    FillDistanceFieldBinding(binding, *parameters);
     parameters->distanceFieldSampleInputs.view = inputs;
     parameters->distanceFieldSampleResults.view = results;
     DistanceFieldSampleConstants constants{};
@@ -522,6 +541,34 @@ Result<void> DistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& frame, 
         DistanceFieldSampleBindingNames(), parameters, constants, GraphTextureView{},
         WrapGroupCount(GroupsFor(count, DistanceFieldSampleGroupSize)),
         DistanceFieldSamplePassName);
+}
+
+Result<void> DistanceFieldGpu::RecordTrace(const DistanceFieldGpuFrame& frame, RenderSceneId scene,
+                                           GraphBufferView inputs, uint32 count,
+                                           GraphBufferView results) noexcept {
+    DistanceFieldBinding binding;
+    if (shaders_.trace.map == nullptr || !FindBinding(scene, binding)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (count == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* parameters = frame.graph.AllocateParameters<DistanceFieldTraceSampleParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    FillDistanceFieldBinding(binding, *parameters);
+    parameters->distanceFieldTraceInputs.view = inputs;
+    parameters->distanceFieldTraceResults.view = results;
+    DistanceFieldSampleConstants constants{};
+    constants.sampleControl = shader::ShaderUint4{count, 0u, 0u, 0u};
+    return engine_compute::AddDispatch(
+        frame.graph, frame.cache, frame.shaders, shaders_.trace.entry, *shaders_.trace.map,
+        DistanceFieldTraceBindingNames(), parameters, constants, GraphTextureView{},
+        WrapGroupCount(GroupsFor(count, DistanceFieldSampleGroupSize)), DistanceFieldTracePassName);
 }
 
 void DistanceFieldGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept {

@@ -290,6 +290,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown view mode";
     }
 
+    if (static_cast<uint8>(desc.distanceFieldVisualization) > LastDistanceFieldVisualization) {
+        return "unknown distance field visualization";
+    }
+
     // Wireframe 배경(42.5c절 RN6c)이다.
     const LinearColor& background = desc.wireframeBackground;
     if (!(background.r >= 0.0f) || !(background.g >= 0.0f) || !(background.b >= 0.0f) ||
@@ -402,6 +406,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.visualizeMotionBlur = desc.visualizeMotionBlur;
     view.visualizeReprojection = desc.visualizeReprojection;
     view.visualizeSuperResolution = desc.visualizeSuperResolution;
+    view.distanceFieldVisualization = desc.distanceFieldVisualization;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;

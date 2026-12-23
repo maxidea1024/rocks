@@ -103,6 +103,11 @@ double GlobalDistanceFieldLayout::InfluenceRadius(uint32 clipmap) const noexcept
     return VoxelSize(clipmap) * GlobalDistanceFieldInfluenceVoxels;
 }
 
+double GlobalDistanceFieldLayout::MipTransition() const noexcept {
+    constexpr double Influence = static_cast<double>(GlobalDistanceFieldInfluenceVoxels);
+    return (Influence + mipFactor / Influence) / (2.0 * Influence);
+}
+
 GlobalDistanceFieldLayout MakeGlobalDistanceFieldLayout(const GlobalDistanceFieldSettings& settings,
                                                         double viewDistance) noexcept {
     GlobalDistanceFieldLayout layout;

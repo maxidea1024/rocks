@@ -21,6 +21,8 @@ struct DistanceFieldSettings {
     uint32 forceMips = 0;
     // 표면을 넓히는 양(가장 고운 mip의 voxel 대비)이다(UE r.DistanceFields.SurfaceBiasExpand).
     float surfaceExpand = 0.25f;
+    // 메시 거리장 시각화를 객체마다의 색 없이 그린다(37.5d절).
+    bool visualizeMonochrome = false;
     // 전역 거리장이다.
     GlobalDistanceFieldSettings global;
 };

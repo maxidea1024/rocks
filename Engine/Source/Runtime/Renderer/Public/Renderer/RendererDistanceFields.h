@@ -105,7 +105,9 @@ private:
     };
 
     void Release() noexcept;
-    bool WantsGlobalField() const noexcept;
+    // view가 전역 거리장을 쓰는가와, view들이 장면 거리장을 쓰는가다(37.5d절 3.3).
+    bool WantsGlobalField(const ViewDesc& view) const noexcept;
+    bool WantsScene(Span<const ViewDesc> views) const noexcept;
     Result<void> UpdateGlobalViews(const DistanceFieldScene& objects, RenderSceneId scene,
                                    Span<const ViewDesc> views, uint64 frame) noexcept;
     Result<SceneEntry*> FindOrCreate(RenderSceneId scene) noexcept;

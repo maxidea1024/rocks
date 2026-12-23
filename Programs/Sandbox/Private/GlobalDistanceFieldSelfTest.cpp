@@ -1,6 +1,7 @@
 #include "GlobalDistanceFieldSelfTest.h"
 
 #include "DistanceFieldTestMesh.h"
+#include "DistanceFieldTraceProbe.h"
 #include "GlobalDistanceFieldComparer.h"
 #include "SandboxShaders.h"
 #include "SelfTestMaterial.h"
@@ -8,9 +9,12 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
@@ -69,12 +73,16 @@ public:
           pool_(allocator, device), arena_(allocator), cache_(allocator, device),
           scheduler_(allocator), renderer_(allocator, Desc(scheduler_)), gpu_(allocator, renderer_),
           material_(allocator), retired_(allocator), comparer_(allocator, meshes),
-          inputs_(allocator), results_(allocator) {
+          traces_(allocator), inputs_(allocator), results_(allocator) {
         view.id = render::ViewId{SlotHandle{0, 1}};
-        view.renderSize = IntVec2(64, 64);
-        view.bufferSize = IntVec2(64, 64);
-        view.outputSize = IntVec2(64, 64);
+        SetViewSize(64);
         view.post.antiAliasing = render::AntiAliasingMethod::None;
+    }
+
+    void SetViewSize(int32 side) noexcept {
+        view.renderSize = IntVec2(side, side);
+        view.bufferSize = view.renderSize;
+        view.outputSize = view.renderSize;
     }
 
     bool Open() noexcept {
@@ -113,9 +121,35 @@ public:
         if (read) {
             failures_ += comparer_.Compare(step, clipmapCount);
             CompareSamples();
+            if (traced_) {
+                char label[96];
+                snprintf(label, sizeof(label), "%s global distance field, %s", backend_, step);
+                failures_ +=
+                    traces_.CompareGlobal(label, comparer_.Data(), settings.distanceFields.global);
+            }
         }
 
         samples_ = false;
+    }
+
+    // 한 프레임을 그리고 후처리 앞의 장면 색(RGBA16Float)을 읽는다.
+    bool DrawImage(const char* step, Array<uint8>& out) noexcept {
+        step_ = step;
+        image_ = true;
+        const bool drawn = Render(1);
+        image_ = false;
+        const usize bytes = static_cast<usize>(view.renderSize.x) * view.renderSize.y * 8;
+        auto texture = handles_.Texture(sceneColor_);
+        const bool read =
+            drawn && texture && out.TryResize(bytes) &&
+            device_.ReadTexture(texture.Value(), 0, 0, Span<uint8>(out.Data(), bytes)).IsOk();
+        Check(read, "the scene color reads back");
+        if (!sceneColor_.IsNull()) {
+            (void)retired_.TryPushBack(sceneColor_);
+            sceneColor_ = render::RenderHandle{};
+        }
+
+        return read;
     }
 
     const render::GlobalDistanceFieldViewState* State() noexcept {
@@ -217,6 +251,20 @@ private:
                                                       set_,    retired_, frame_};
             ok_ = AddSamplePass(frame);
             Check(ok_, "the sample pass is recorded");
+            const render::GlobalDistanceFieldViewState* state = State();
+            ok_ = ok_ && state != nullptr &&
+                  traces_.RecordGlobal(gpu_.GlobalDistanceFields(), frame, scene, view,
+                                       state->clipmaps.Layout());
+            Check(ok_, "the trace pass is recorded");
+        }
+
+        if (ok_ && image_) {
+            auto exported = outputs.IsEmpty() || outputs[0].sceneColor.IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                : graph.ExportTexture(outputs[0].sceneColor);
+            ok_ = exported.IsOk();
+            sceneColor_ = ok_ ? exported.Value() : render::RenderHandle{};
+            Check(ok_, "the scene color is exported");
         }
 
         if (!ok_) {
@@ -233,6 +281,8 @@ private:
 
         if (samples_) {
             ReadSamples();
+            traced_ = traces_.Read(device_, handles_, retired_) && ok_;
+            Check(traced_, "the traces read back");
         }
     }
 
@@ -402,13 +452,17 @@ private:
     SelfTestMaterial material_;
     Array<render::RenderHandle> retired_;
     GlobalDistanceFieldComparer comparer_;
+    DistanceFieldTraceProbe traces_;
     Array<ShaderFloat4> inputs_;
     Array<ShaderFloat4> results_;
     render::RenderHandle output_;
+    render::RenderHandle sceneColor_;
     uint32 failures_ = 0;
     uint32 frame_ = 0;
     bool ok_ = true;
     bool samples_ = false;
+    bool traced_ = false;
+    bool image_ = false;
 };
 
 render::RenderInstanceId FieldInstanceId(uint32 index) noexcept {
@@ -423,8 +477,97 @@ render::RenderInstanceTransform MoveInstance(uint32 index, const Mat4d& localToW
     return transform;
 }
 
+// 시각화한 구의 윤곽을 해석한 원과 견준다. 경계의 둘레는 넓힌 표면과 확대 필터가 번지므로 세지
+// 않는다.
+void CheckVisualizedSphere(GlobalFieldBench& bench, Span<const uint8> image, int32 side,
+                           double cameraDistance) noexcept {
+    constexpr double Inside = 36.0;
+    constexpr double Outside = 52.0;
+    uint32 covered = 0;
+    uint32 dark = 0;
+    uint32 lit = 0;
+    for (int32 index = 0; index < side * side; ++index) {
+        // 화각 90도라 화면 끝의 기울기가 1이다.
+        const double x = (index % side + 0.5) / side * 2.0 - 1.0;
+        const double y = (index / side + 0.5) / side * 2.0 - 1.0;
+        const double squared = x * x + y * y;
+        const double nearest = cameraDistance * math::Sqrt(squared / (1.0 + squared));
+        uint16 texel[4];
+        platform::MemoryCopy(texel, image.Data() + static_cast<usize>(index) * sizeof(texel),
+                             sizeof(texel));
+        const float brightness = platform::PlatformMath::HalfToFloat(texel[0]) +
+                                 platform::PlatformMath::HalfToFloat(texel[1]) +
+                                 platform::PlatformMath::HalfToFloat(texel[2]);
+        if (nearest < Inside) {
+            ++covered;
+            dark += brightness > 0.01f ? 0u : 1u;
+        } else if (nearest > Outside) {
+            // NaN도 틀린 값이다.
+            lit += math::Abs(brightness) < 1.0e-4f ? 0u : 1u;
+        }
+    }
+
+    if (dark + lit != 0) {
+        printf("    %u of %u pixels inside are dark, %u outside are lit\n", dark, covered, lit);
+    }
+
+    bench.Check(covered > 1000 && dark == 0 && lit == 0,
+                "the visualization draws the outline of the sphere");
+}
+
+// 구 하나를 두 시각화로 그린다. 다른 객체는 어느 clipmap에도 없다.
+void RunVisualization(GlobalFieldBench& bench, Allocator& allocator) noexcept {
+    constexpr int32 Side = 256;
+    constexpr double CameraDistance = 200.0;
+    constexpr uint32 Visualized = 9;
+    const Vec3d center(-150.0, 0.0, 0.0);
+    // 메시에는 정점 버퍼가 없으므로 그리지 않는 거리에 둔다. 거리장은 그리는 거리와 상관없다.
+    render::RenderInstanceAdd add = FieldInstance(Visualized, 0, Mat4d::Translation(center));
+    add.desc.minDrawDistance = 100000.0;
+    bench.changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
+    bench.settings.distanceFields.global.keep = false;
+    bench.settings.distanceFields.visualizeMonochrome = true;
+    bench.SetViewSize(Side);
+    // 광원이 없는 장면의 조명 방향에서 구를 본다.
+    const double offset = CameraDistance * math::Sqrt(0.5);
+    bench.view.cameraLocation = center + Vec3d(offset, 0.0, offset);
+    bench.view.cameraRotation = Rotator<double>(-45.0, 180.0, 0.0);
+
+    Array<uint8> plain(allocator);
+    Array<uint8> image(allocator);
+    if (!bench.DrawImage("no visualization", plain)) {
+        return;
+    }
+
+    const struct {
+        render::DistanceFieldVisualization visualization;
+        const char* step;
+    } cases[] = {{render::DistanceFieldVisualization::Global, "global visualization"},
+                 {render::DistanceFieldVisualization::Mesh, "mesh visualization"}};
+    for (const auto& at : cases) {
+        bench.view.distanceFieldVisualization = at.visualization;
+        if (!bench.DrawImage(at.step, image)) {
+            return;
+        }
+
+        CheckVisualizedSphere(bench, image.View(), Side, CameraDistance);
+    }
+
+    bench.view.distanceFieldVisualization = render::DistanceFieldVisualization::None;
+    if (bench.DrawImage("visualization off", image)) {
+        bench.Check(image.Size() == plain.Size() &&
+                        platform::MemoryEquals(image.Data(), plain.Data(), plain.Size()),
+                    "the scene color is untouched without the visualization");
+    }
+
+    const render::RenderInstanceId removed = FieldInstanceId(Visualized);
+    bench.changes.removes = Span<const render::RenderInstanceId>(&removed, 1);
+    (void)bench.Render(1);
+}
+
 // 카메라는 +X를 보고 객체는 모두 그 뒤에 있다(그리지 않는 메시다).
-void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes) noexcept {
+void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
+              Allocator& allocator) noexcept {
     constexpr uint32 MovingSphere = 3;
     constexpr uint32 MovingTwoSided = 7;
     const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7);
@@ -532,6 +675,7 @@ void RunSteps(GlobalFieldBench& bench, Span<const UniquePtr<FieldMesh>> meshes) 
     bench.Step("empty clipmaps", 1);
     bench.Check(bench.Comparer().UsedPages() == 0, "every page returns to the free list");
 
+    RunVisualization(bench, allocator);
     bench.settings.distanceFields.enabled = false;
     if (bench.Render(1)) {
         const render::GlobalDistanceFieldHandles handles = bench.Handles();
@@ -589,7 +733,7 @@ uint32 RunGlobalDistanceFieldChecks(const char* name, graphics::Device& device,
     }
 
     if (bench.Value()->Open()) {
-        RunSteps(*bench.Value(), meshSpan);
+        RunSteps(*bench.Value(), meshSpan, allocator);
     }
 
     uint32 failures = bench.Value()->Close();

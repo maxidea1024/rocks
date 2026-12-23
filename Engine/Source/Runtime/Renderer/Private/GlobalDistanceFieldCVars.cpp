@@ -110,6 +110,42 @@ constinit CVar<float> CameraOffsetDecayVar =
               "(UE r.AOGlobalDistanceField.CameraPositionVelocityOffsetDecay).")
         .Range(0.0f, 1.0f);
 
+constinit CVar<float> CoveredExpandScaleVar =
+    cvar::Var("render.distance_fields.global.covered_expand_scale", Defaults.coveredExpandScale)
+        .Help("How far rays push out solid surfaces of the global distance field, in half voxels "
+              "(UE r.LumenScene.GlobalSDF.CoveredExpandSurfaceScale).")
+        .Range(0.0f, 16.0f);
+
+constinit CVar<float> NotCoveredExpandScaleVar =
+    cvar::Var("render.distance_fields.global.not_covered_expand_scale",
+              Defaults.notCoveredExpandScale)
+        .Help("How far rays push out thin two-sided surfaces of the global distance field, in "
+              "half voxels (UE r.LumenScene.GlobalSDF.NotCoveredExpandSurfaceScale).")
+        .Range(0.0f, 16.0f);
+
+constinit CVar<float> NotCoveredMinStepScaleVar =
+    cvar::Var("render.distance_fields.global.not_covered_min_step_scale",
+              Defaults.notCoveredMinStepScale)
+        .Help("Scale of the shortest ray step near thin two-sided surfaces of the global distance "
+              "field (UE r.LumenScene.GlobalSDF.NotCoveredMinStepScale).")
+        .Range(1.0f, 4.0f);
+
+constinit CVar<float> DitheredStepThresholdVar =
+    cvar::Var("render.distance_fields.global.dithered_step_threshold",
+              Defaults.ditheredStepThreshold)
+        .Help("Per step threshold that lets dithered rays pass thin two-sided surfaces of the "
+              "global distance field (UE "
+              "r.LumenScene.GlobalSDF.DitheredTransparencyStepThreshold).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> DitheredTraceThresholdVar =
+    cvar::Var("render.distance_fields.global.dithered_trace_threshold",
+              Defaults.ditheredTraceThreshold)
+        .Help("Per ray threshold that lets dithered rays pass thin two-sided surfaces of the "
+              "global distance field (UE "
+              "r.LumenScene.GlobalSDF.DitheredTransparencyTraceThreshold).")
+        .Range(0.0f, 1.0f);
+
 } // namespace global_distance_field_cvars_detail
 
 Result<void> RegisterGlobalDistanceFieldCVars(config::ConfigContext& context) noexcept {
@@ -119,7 +155,10 @@ Result<void> RegisterGlobalDistanceFieldCVars(config::ConfigContext& context) no
         cvars::UpdatesPerFrameVar, cvars::StaggeredUpdatesVar, cvars::PartialUpdatesVar,
         cvars::FreezeVar, cvars::SeparateStaticVar, cvars::OccupancyVar, cvars::MinMeshRadiusVar,
         cvars::MinMeshRadiusVoxelsVar, cvars::ObjectsPerCellVar, cvars::MipFactorVar,
-        cvars::RecompositeStreamedVar, cvars::FastCameraVar, cvars::CameraOffsetDecayVar);
+        cvars::RecompositeStreamedVar, cvars::FastCameraVar, cvars::CameraOffsetDecayVar,
+        cvars::CoveredExpandScaleVar, cvars::NotCoveredExpandScaleVar,
+        cvars::NotCoveredMinStepScaleVar, cvars::DitheredStepThresholdVar,
+        cvars::DitheredTraceThresholdVar);
 }
 
 GlobalDistanceFieldSettings GlobalDistanceFieldSettingsFromCVars() noexcept {
@@ -142,6 +181,11 @@ GlobalDistanceFieldSettings GlobalDistanceFieldSettingsFromCVars() noexcept {
     settings.recompositeStreamed = cvars::RecompositeStreamedVar.Get();
     settings.fastCamera = cvars::FastCameraVar.Get();
     settings.cameraOffsetDecay = cvars::CameraOffsetDecayVar.Get();
+    settings.coveredExpandScale = cvars::CoveredExpandScaleVar.Get();
+    settings.notCoveredExpandScale = cvars::NotCoveredExpandScaleVar.Get();
+    settings.notCoveredMinStepScale = cvars::NotCoveredMinStepScaleVar.Get();
+    settings.ditheredStepThreshold = cvars::DitheredStepThresholdVar.Get();
+    settings.ditheredTraceThreshold = cvars::DitheredTraceThresholdVar.Get();
     return settings;
 }
 

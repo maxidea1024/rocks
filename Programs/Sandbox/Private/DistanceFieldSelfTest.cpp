@@ -1,6 +1,7 @@
 #include "DistanceFieldSelfTest.h"
 
 #include "DistanceFieldTestMesh.h"
+#include "DistanceFieldTraceProbe.h"
 #include "SandboxShaders.h"
 #include "SelfTestMaterial.h"
 #include <Core/Containers/Array.h>
@@ -88,13 +89,15 @@ double FilterTolerance(const render::RenderMeshDistanceFieldMip& mip) noexcept {
 }
 
 struct SceneRun {
-    explicit SceneRun(Allocator& allocator) noexcept : inputs(allocator), expected(allocator) {
+    explicit SceneRun(Allocator& allocator) noexcept
+        : inputs(allocator), expected(allocator), traces(allocator) {
     }
 
     render::RenderSceneId id;
     Array<ShaderFloat4> inputs;
     Array<ExpectedSample> expected;
     render::RenderHandle output;
+    DistanceFieldTraceProbe traces;
 };
 
 // 장면의 CPU 표로 표본 자리와 기대값을 만든다.
@@ -374,6 +377,10 @@ void RunFrames(graphics::Device& device, Allocator& allocator, render::ShaderSet
             ok = ok && MakeSamples(renderer.DistanceFields(), meshes, runs[scene]) &&
                  AddSamplePass(gpu, frame, runs[scene]);
             Check(ok, "the sample pass is recorded");
+            ok = ok && runs[scene].traces.RecordObjects(gpu.DistanceFields(), frame,
+                                                        renderer.DistanceFields(), runs[scene].id,
+                                                        meshes);
+            Check(ok, "the trace pass is recorded");
         }
 
         const auto executed =
@@ -396,6 +403,15 @@ void RunFrames(graphics::Device& device, Allocator& allocator, render::ShaderSet
             Check(read, "the samples read back");
             if (read) {
                 CompareSamples(run, results.View());
+            }
+
+            const bool traced = run.traces.Read(device, handles, retired) && ok;
+            Check(traced, "the traces read back");
+            if (traced) {
+                char label[96];
+                snprintf(label, sizeof(label), "%s distance fields, frame %u", backendName,
+                         frameNumber);
+                failures += run.traces.CompareObjects(label);
             }
 
             if (!run.output.IsNull()) {

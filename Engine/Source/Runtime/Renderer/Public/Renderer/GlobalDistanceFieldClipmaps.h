@@ -49,6 +49,9 @@ struct ROCKS_RENDERER_API GlobalDistanceFieldLayout {
     double VoxelSize(uint32 clipmap) const noexcept;
     double PageSize(uint32 clipmap) const noexcept;
     double InfluenceRadius(uint32 clipmap) const noexcept;
+    // page를 읽는 mip 값(부호화한 값)의 상한이다(UE MipTransition): mip이 이보다 멀다고 하면 page를
+    // 읽지 않는다.
+    double MipTransition() const noexcept;
 };
 
 // 설정과 장면 시야 거리로 배치를 정한다(범위 밖의 설정은 자른다).

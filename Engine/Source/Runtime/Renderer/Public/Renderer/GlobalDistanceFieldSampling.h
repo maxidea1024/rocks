@@ -40,6 +40,10 @@ ROCKS_RENDERER_API uint32 GlobalDistanceFieldPageSlot(const GlobalDistanceFieldL
 ROCKS_RENDERER_API uint32 GlobalDistanceFieldClipmapOf(const GlobalDistanceFieldData& field,
                                                        const Vec3d& position) noexcept;
 
+// 위치에 거리를 담은 page가 있는가다. 없으면 표면이 영향 반경보다 멀다(안쪽도 비어 있다).
+ROCKS_RENDERER_API bool HasGlobalDistanceFieldPage(const GlobalDistanceFieldData& field,
+                                                   const Vec3d& position, uint32 clipmap) noexcept;
+
 // clipmap 하나에서 표면까지의 거리(cm)다. 안쪽이 음수이고 영향 반경으로 잘린다.
 ROCKS_RENDERER_API double SampleGlobalDistanceField(const GlobalDistanceFieldData& field,
                                                     const Vec3d& position, uint32 clipmap) noexcept;

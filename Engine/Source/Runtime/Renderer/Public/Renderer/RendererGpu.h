@@ -38,6 +38,7 @@
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistanceFieldGpu.h>
+#include <Renderer/DistanceFieldVisualizeGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
@@ -2983,6 +2984,10 @@ private:
     // voxel 구 시각화 VS·PS(52.12절 TLV7a — 옛 쿠킹이면 열리지 않고, 켠 view에서 Error 한 번)다.
     TranslucencyLightingVolumeVisualizeShaders translucencyLightingVolumeVisualize_;
     bool translucencyLightingVolumeVisualizeMissingReported_ = false;
+    // 거리장 시각화 셰이더(37.5d절 RD2c — 옛 쿠킹·OpenGL이면 열리지 않는다)와, 켰는데 그리지 못함을
+    // 알렸는가(한 번)다.
+    DistanceFieldVisualizeShaders distanceFieldVisualize_;
+    bool distanceFieldVisualizeReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;

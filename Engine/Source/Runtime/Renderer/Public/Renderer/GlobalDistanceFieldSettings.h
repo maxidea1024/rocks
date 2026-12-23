@@ -38,6 +38,14 @@ struct GlobalDistanceFieldSettings {
     bool fastCamera = false;
     // 빠른 카메라에서 민 거리가 1초에 남는 비율이다.
     float cameraOffsetDecay = 0.7f;
+    // 광선 추적(37.5d절)이 표면을 넓히는 양의 배율이다. 꽉 찬 자리와 얇은 양면 자리가 다르다.
+    float coveredExpandScale = 1.0f;
+    float notCoveredExpandScale = 0.6f;
+    // 얇은 양면 자리에서 가장 짧은 걸음의 배율이다. 4보다 크면 두꺼운 물체를 지나칠 수 있다.
+    float notCoveredMinStepScale = 4.0f;
+    // 흐린 투명을 켠 광선이 얇은 양면 자리의 맞음을 버리는 문턱이다(걸음마다, 광선마다).
+    float ditheredStepThreshold = 0.5f;
+    float ditheredTraceThreshold = 0.9f;
 
     bool operator==(const GlobalDistanceFieldSettings&) const noexcept = default;
 };

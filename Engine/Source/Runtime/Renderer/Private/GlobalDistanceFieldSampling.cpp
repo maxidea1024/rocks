@@ -114,6 +114,11 @@ uint32 GlobalDistanceFieldClipmapOf(const GlobalDistanceFieldData& field,
     return field.layout.clipmapCount;
 }
 
+bool HasGlobalDistanceFieldPage(const GlobalDistanceFieldData& field, const Vec3d& position,
+                                uint32 clipmap) noexcept {
+    return LocateGlobalFieldPage(field, position, clipmap).entry != GlobalDistanceFieldNoPage;
+}
+
 double SampleGlobalDistanceField(const GlobalDistanceFieldData& field, const Vec3d& position,
                                  uint32 clipmap) noexcept {
     const double encoded =

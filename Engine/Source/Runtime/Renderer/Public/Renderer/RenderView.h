@@ -119,6 +119,8 @@ struct RenderView {
     // temporal super resolution 가시화(ViewDesc 값 그대로 — 54.9절 TS5d)다. 그리는가는 고른
     // 업스케일러를 아는 RendererGpu가 정한다.
     bool visualizeSuperResolution = false;
+    // 거리장 시각화(ViewDesc 값 그대로 — 37.5d절 RD2c)다. capture view는 그리지 않는다.
+    DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.

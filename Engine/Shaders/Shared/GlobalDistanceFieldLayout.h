@@ -67,7 +67,11 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadCounts = 0u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadPageAtlas = 1u;
 // 1 ÷ coverage atlas의 texel 수(xyz)와, page를 읽는 mip 값의 상한이다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadCoverageAtlas = 2u;
-ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadFloat4Count = 3u;
+// 추적이 표면을 넓히는 배율(coverage 1, coverage 0)과, coverage가 0인 곳의 최소 걸음 배율이다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadTrace = 3u;
+// coverage가 낮은 곳을 통과시키는 문턱(걸음마다, 광선마다)이다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadDither = 4u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldHeadFloat4Count = 5u;
 // 카메라에 상대적인 중심(xyz)과 반 크기(w)다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldClipmapCenter = 0u;
 // page 표를 감싸 읽는 시작(xyz, page 수)과 voxel 하나의 크기(cm, w)다.

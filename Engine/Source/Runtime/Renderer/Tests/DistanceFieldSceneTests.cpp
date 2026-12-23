@@ -740,6 +740,60 @@ TEST(RendererDistanceFields_GlobalViewsFollowTheRequests) {
     CHECK(fields.GlobalViews().IsEmpty());
 }
 
+// 시각화를 켠 view가 필요한 거리장만 만들고, 끄면 놓는다.
+TEST(RendererDistanceFields_VisualizationRequestsTheFields) {
+    RendererBench bench;
+    REQUIRE(bench.ready);
+    bench.renderer.SetDistanceFieldCaps(DistanceFieldCaps{true, 32, true});
+    ViewDesc views[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        views[index].id = ViewId{SlotHandle{index + 1, 1}};
+        views[index].renderSize = IntVec2(64, 64);
+        views[index].bufferSize = views[index].renderSize;
+        views[index].outputSize = views[index].renderSize;
+        views[index].nearPlane = 10.0f;
+    }
+
+    RendererDistanceFields& fields = bench.renderer.DistanceFields();
+    REQUIRE(bench.ViewFrame(views));
+    CHECK(!fields.IsActive());
+
+    // 메시 시각화는 장면 거리장만 쓴다.
+    views[0].distanceFieldVisualization = DistanceFieldVisualization::Mesh;
+    REQUIRE(bench.ViewFrame(views));
+    CHECK(fields.IsActive() && fields.GlobalViews().IsEmpty());
+
+    // 전역 시각화는 그것을 켠 view만 전역 거리장을 갖는다.
+    views[1].distanceFieldVisualization = DistanceFieldVisualization::Global;
+    REQUIRE(bench.ViewFrame(views));
+    CHECK(fields.GlobalViews().Size() == 1);
+    CHECK(fields.FindGlobalView(Scene, views[0].id) == nullptr);
+    CHECK(fields.FindGlobalView(Scene, views[1].id) != nullptr);
+
+    // 끄면 한동안 두었다가 놓는다.
+    views[0].distanceFieldVisualization = DistanceFieldVisualization::None;
+    views[1].distanceFieldVisualization = DistanceFieldVisualization::None;
+    for (uint64 frame = 0; frame < DistanceFieldKeepFrames; ++frame) {
+        REQUIRE(bench.ViewFrame(views));
+    }
+
+    CHECK(fields.IsActive() && fields.GlobalViews().Size() == 1);
+    REQUIRE(bench.ViewFrame(views));
+    CHECK(!fields.IsActive() && fields.GlobalViews().IsEmpty());
+
+    // 거리장을 끈 설정은 시각화보다 앞선다.
+    RendererSystemSettings settings;
+    settings.distanceFields.enabled = false;
+    bench.renderer.SetSystemSettings(settings);
+    views[0].distanceFieldVisualization = DistanceFieldVisualization::Global;
+    REQUIRE(bench.ViewFrame(views));
+    CHECK(!fields.IsActive() && fields.GlobalViews().IsEmpty());
+
+    views[0].distanceFieldVisualization =
+        static_cast<DistanceFieldVisualization>(LastDistanceFieldVisualization + 1);
+    CHECK(ValidateViewDesc(views[0]) != nullptr);
+}
+
 // 거부한 메시 추가의 소스는 바로 놓는다.
 TEST(RendererDistanceFields_RejectedMeshesReleaseTheSource) {
     RendererBench bench;

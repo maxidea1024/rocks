@@ -28,8 +28,7 @@ void RendererDistanceFields::SetCaps(const DistanceFieldCaps& caps) noexcept {
 
 Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuScene& gpuScene,
                                             Span<const ViewDesc> views, uint64 frame) noexcept {
-    const bool requested =
-        settings_.enabled && (settings_.keepScene || (settings_.global.keep && !views.IsEmpty()));
+    const bool requested = WantsScene(views);
     if (requested && !caps_.supported && !unsupportedReported_) {
         unsupportedReported_ = true;
         Log::Warning(LogRenderer,
@@ -75,15 +74,39 @@ Result<void> RendererDistanceFields::Update(const RenderScene& scene, const GpuS
     return UpdateGlobalViews(entry.Value()->objects, scene.Id(), views, frame);
 }
 
-bool RendererDistanceFields::WantsGlobalField() const noexcept {
-    return settings_.enabled && settings_.global.keep;
+bool RendererDistanceFields::WantsGlobalField(const ViewDesc& view) const noexcept {
+    return settings_.enabled && (settings_.global.keep || view.distanceFieldVisualization ==
+                                                              DistanceFieldVisualization::Global);
+}
+
+bool RendererDistanceFields::WantsScene(Span<const ViewDesc> views) const noexcept {
+    if (!settings_.enabled) {
+        return false;
+    }
+
+    if (settings_.keepScene) {
+        return true;
+    }
+
+    for (const ViewDesc& view : views) {
+        if (WantsGlobalField(view) ||
+            view.distanceFieldVisualization == DistanceFieldVisualization::Mesh) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene& objects,
                                                        RenderSceneId scene,
                                                        Span<const ViewDesc> views,
                                                        uint64 frame) noexcept {
-    const bool wanted = WantsGlobalField();
+    bool wanted = false;
+    for (const ViewDesc& view : views) {
+        wanted = wanted || WantsGlobalField(view);
+    }
+
     if (wanted && !caps_.global && !globalUnsupportedReported_) {
         globalUnsupportedReported_ = true;
         Log::Warning(LogRenderer,
@@ -121,6 +144,10 @@ Result<void> RendererDistanceFields::UpdateGlobalViews(const DistanceFieldScene&
     }
 
     for (const ViewDesc& view : views) {
+        if (!WantsGlobalField(view)) {
+            continue;
+        }
+
         GlobalDistanceFieldViewState* state = FindGlobalView(scene, view.id);
         if (state == nullptr) {
             auto made = UniquePtr<GlobalDistanceFieldViewState>::TryMake(*allocator_, *allocator_,

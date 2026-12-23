@@ -12,6 +12,7 @@
 #include <ShaderCore/ShaderParameterLayout.h>
 
 #include "DepthOfFieldShaderTypeDescs.h"
+#include "DistanceFieldTraceShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
 #include "BloomShaderTypeDescs.h"
 #include "ColorShaderTypeDescs.h"
@@ -3273,6 +3274,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &GlobalDistanceFieldMipComputeDesc,
     &GlobalDistanceFieldMipPropagateComputeDesc,
     &GlobalDistanceFieldSampleComputeDesc,
+    // 거리장 추적과 시각화(37.5d절 RD2c)다.
+    &distance_field_trace::TraceSampleComputeDesc,
+    &distance_field_trace::GlobalTraceSampleComputeDesc,
+    &distance_field_trace::VisualizeGlobalComputeDesc,
+    &distance_field_trace::VisualizeMeshComputeDesc,
+    &distance_field_trace::VisualizeApplyPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

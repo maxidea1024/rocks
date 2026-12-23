@@ -30,11 +30,12 @@ class RenderGraph;
 // 텍스처를 쓰고 선형 보간할 수 있으며 atlas 한 층이 들어간다.
 ROCKS_RENDERER_API DistanceFieldCaps DistanceFieldCapsOf(const graphics::Device& device) noexcept;
 
-// 거리장 CS 셋이다. 옛 쿠킹이면 열리지 않는다(IsOpen 거짓).
+// 거리장 CS들이다. 옛 쿠킹이면 열리지 않는다(IsOpen 거짓). sample과 trace는 시험·진단이 쓴다.
 struct DistanceFieldShaders {
     PostShaderPass upload;
     PostShaderPass copy;
     PostShaderPass sample;
+    PostShaderPass trace;
 
     bool IsOpen() const noexcept {
         return upload.map != nullptr && copy.map != nullptr;
@@ -100,6 +101,12 @@ public:
     Result<void> RecordSample(const DistanceFieldGpuFrame& frame, RenderSceneId scene,
                               GraphBufferView inputs, uint32 count,
                               GraphBufferView results) noexcept;
+
+    // 추적 대조 CS를 넣는다(시험·진단 — DistanceField/DistanceFieldTraceSample.rsf). inputs는
+    // 광선마다 48 byte, results는 32 byte인 raw view다. 오류는 RecordSample과 같다.
+    Result<void> RecordTrace(const DistanceFieldGpuFrame& frame, RenderSceneId scene,
+                             GraphBufferView inputs, uint32 count,
+                             GraphBufferView results) noexcept;
 
     void RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept;
     void Release(Array<RenderHandle>& retired) noexcept;

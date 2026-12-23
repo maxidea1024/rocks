@@ -36,6 +36,7 @@ struct GlobalDistanceFieldShaders {
     PostShaderPass mipPropagate;
     // 표본 대조(시험·진단)다.
     PostShaderPass sample;
+    PostShaderPass trace;
     bool opened = false;
 
     bool IsOpen() const noexcept {
@@ -102,6 +103,12 @@ public:
                               GraphBufferView inputs, uint32 count,
                               GraphBufferView results) noexcept;
 
+    // 추적 대조 CS를 넣는다(시험·진단 — DistanceField/GlobalDistanceFieldTraceSample.rsf). inputs는
+    // 광선마다 64 byte, results는 32 byte인 raw view다. 오류는 RecordSample과 같다.
+    Result<void> RecordTrace(const DistanceFieldGpuFrame& frame, RenderSceneId scene, ViewId view,
+                             GraphBufferView inputs, uint32 count,
+                             GraphBufferView results) noexcept;
+
     GlobalDistanceFieldHandles Handles(RenderSceneId scene, ViewId view) const noexcept;
 
     void RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept;
@@ -144,7 +151,9 @@ private:
     Result<void> UpdateMip(const DistanceFieldGpuFrame& frame, uint32 clipmap,
                            const GlobalDistanceFieldClipmap& placed, ViewEntry& entry) noexcept;
     Result<void> BuildBinding(const DistanceFieldGpuFrame& frame,
-                              const GlobalDistanceFieldViewState& state, ViewEntry& entry) noexcept;
+                              const GlobalDistanceFieldViewState& state,
+                              const GlobalDistanceFieldSettings& settings,
+                              ViewEntry& entry) noexcept;
 
     GlobalDistanceFieldShaders shaders_;
     Array<ViewEntry> views_;

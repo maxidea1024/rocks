@@ -1479,6 +1479,14 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 거리장 시각화(37.5d절)다. 옛 쿠킹이거나 OpenGL이면 없다(켠 view에서 Warning 한 번).
+    DistanceFieldVisualizeShaders distanceFieldVisualize;
+    if (auto opened =
+            OpenDistanceFieldVisualize(*allocator_, shaders, slots, distanceFieldVisualize);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1678,6 +1686,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
     distanceFields_.SetShaders(Move(distanceFieldShaders));
     globalDistanceFields_.SetShaders(Move(globalDistanceFieldShaders));
+    distanceFieldVisualize_ = Move(distanceFieldVisualize);
+    distanceFieldVisualizeReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
@@ -3105,6 +3115,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
     distanceFields_.SetShaders(DistanceFieldShaders{});
     globalDistanceFields_.SetShaders(GlobalDistanceFieldShaders{});
+    distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -15604,6 +15615,47 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 shaft.bindings = &bindings;
                 if (auto added = addLightShaft(shaft, true); !added) {
                     return Result<void>::Failure(added.Error());
+                }
+            }
+        }
+
+        // 거리장 시각화(37.5d절 RD2c — UE RenderMeshDistanceFieldVisualization: 투명 뒤, 후처리
+        // 앞)다.
+        if (view.view.distanceFieldVisualization != DistanceFieldVisualization::None &&
+            !captureView && !output.sceneColor.IsNull()) {
+            DistanceFieldBinding meshField;
+            GlobalDistanceFieldBinding globalField;
+            const bool drawsGlobal =
+                view.view.distanceFieldVisualization == DistanceFieldVisualization::Global;
+            const bool found =
+                drawsGlobal ? globalDistanceFields_.FindBinding(scene, view.view.id, globalField)
+                            : distanceFields_.FindBinding(scene, meshField);
+            if (!distanceFieldVisualize_.IsOpen() || !found) {
+                if (!distanceFieldVisualizeReported_) {
+                    distanceFieldVisualizeReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Renderer cannot draw the distance field visualization: {Reason}; "
+                                 "the scene is drawn as usual (reported once)",
+                                 distanceFieldVisualize_.IsOpen()
+                                     ? "the scene has no distance field (disabled by "
+                                       "render.distance_fields.enabled or not supported)"
+                                     : "the engine shader set has no visualization shaders");
+                }
+            } else {
+                DistanceFieldVisualizeInputs visualize;
+                visualize.mesh = drawsGlobal ? nullptr : &meshField;
+                visualize.global = drawsGlobal ? &globalField : nullptr;
+                visualize.bindings = &bindings;
+                visualize.skyCube = sky.cube;
+                visualize.skyIrradiance = sky.irradiance;
+                visualize.sceneColor = output.sceneColor;
+                visualize.viewRectMin = view.view.viewRectMin;
+                visualize.renderSize = view.view.renderSize;
+                visualize.monochrome = renderer_->DistanceFields().Settings().visualizeMonochrome;
+                if (auto added = AddDistanceFieldVisualizePasses(
+                        graph, cache, *shaders_, distanceFieldVisualize_, visualize);
+                    !added) {
+                    return added;
                 }
             }
         }

@@ -11,11 +11,15 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererLog.h>
+#include <RendererShaders/DistanceFieldTraceShaderParameters.h>
+#include <RendererShaders/DistanceFieldTraceShaderParameters.shaderparams.h>
+#include <RendererShaders/DistanceFieldTraceShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/GlobalDistanceFieldLayout.h>
 
+#include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "OwnedBuffer.h"
 #include "PostPassHelpers.h"
@@ -37,6 +41,7 @@ TraceScopeName GlobalFieldReturnPassName("Renderer.GlobalDistanceFieldReturn");
 TraceScopeName GlobalFieldCompositePassName("Renderer.GlobalDistanceFieldComposite");
 TraceScopeName GlobalFieldMipPassName("Renderer.GlobalDistanceFieldMip");
 TraceScopeName GlobalFieldSamplePassName("Renderer.GlobalDistanceFieldSample");
+TraceScopeName GlobalFieldTracePassName("Renderer.GlobalDistanceFieldTrace");
 
 constexpr const char* GlobalFieldPageAtlasLabel = "GlobalDistanceFieldPageAtlas";
 constexpr const char* GlobalFieldCoverageAtlasLabel = "GlobalDistanceFieldCoverageAtlas";
@@ -144,6 +149,15 @@ graphics::PipelineBindingNames GlobalFieldSampleNames() noexcept {
     return names;
 }
 
+graphics::PipelineBindingNames GlobalFieldTraceNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = GlobalDistanceFieldClipmapsName;
+    names.bufferViews[1] = GlobalDistanceFieldPageTableName;
+    names.bufferViews[2] = GlobalFieldTraceInputsName;
+    names.writableBuffers[0] = GlobalFieldTraceResultsName;
+    return names;
+}
+
 // raw 버퍼 하나와 그 view들이다. counter는 앞의 word 하나만 덮는 쓰기 view다.
 struct GlobalFieldBuffer {
     GraphBuffer buffer;
@@ -240,12 +254,6 @@ uint32 GlobalFieldReadTable(const GlobalDistanceFieldLayout& layout) noexcept {
     return (GlobalFieldTableCount(layout) - 1) * layout.clipmapCount * layout.PagesPerClipmap();
 }
 
-// page를 읽는 mip 값의 상한이다(UE MipTransition): mip이 이보다 멀다고 하면 page를 읽지 않는다.
-double GlobalFieldMipTransition(uint32 mipFactor) noexcept {
-    constexpr double Influence = static_cast<double>(GlobalDistanceFieldInfluenceVoxels);
-    return (Influence + mipFactor / Influence) / (2.0 * Influence);
-}
-
 Vec3d GlobalFieldTexelScale(uint32 pageSize, const GlobalDistanceFieldLayout& layout) noexcept {
     const double side = static_cast<double>(GlobalDistanceFieldAtlasPagesPerAxis * pageSize);
     return Vec3d(1.0 / side, 1.0 / side, 1.0 / static_cast<double>(layout.atlasSlices * pageSize));
@@ -315,6 +323,9 @@ Result<void> OpenGlobalDistanceFieldShaders(Allocator& allocator, ShaderSet& sha
     open(GlobalDistanceFieldSampleComputeType,
          shader::ShaderParameterLayoutOf<GlobalDistanceFieldSampleParameters>(),
          GlobalFieldSampleNames(), opened.sample);
+    open(GlobalDistanceFieldTraceSampleComputeType,
+         shader::ShaderParameterLayoutOf<GlobalDistanceFieldTraceSampleParameters>(),
+         GlobalFieldTraceNames(), opened.trace);
     if (!result) {
         return result;
     }
@@ -473,7 +484,7 @@ Result<void> GlobalDistanceFieldGpu::PrepareView(const DistanceFieldGpuFrame& fr
         }
     }
 
-    if (auto built = BuildBinding(frame, state, entry); !built) {
+    if (auto built = BuildBinding(frame, state, settings, entry); !built) {
         return built;
     }
 
@@ -917,6 +928,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateMip(const DistanceFieldGpuFrame& fram
 
 Result<void> GlobalDistanceFieldGpu::BuildBinding(const DistanceFieldGpuFrame& frame,
                                                   const GlobalDistanceFieldViewState& state,
+                                                  const GlobalDistanceFieldSettings& settings,
                                                   ViewEntry& entry) noexcept {
     const GlobalDistanceFieldLayout& layout = entry.layout;
     shader::ShaderFloat4
@@ -927,9 +939,13 @@ Result<void> GlobalDistanceFieldGpu::BuildBinding(const DistanceFieldGpuFrame& f
         static_cast<float>(GlobalFieldReadTable(layout)), static_cast<float>(layout.mipFactor)};
     values[GlobalDistanceFieldHeadPageAtlas] = GlobalFieldFloat4(
         GlobalFieldTexelScale(GlobalDistanceFieldPageSize, layout), layout.mipResolution);
-    values[GlobalDistanceFieldHeadCoverageAtlas] =
-        GlobalFieldFloat4(GlobalFieldTexelScale(GlobalDistanceFieldCoveragePageSize, layout),
-                          GlobalFieldMipTransition(layout.mipFactor));
+    values[GlobalDistanceFieldHeadCoverageAtlas] = GlobalFieldFloat4(
+        GlobalFieldTexelScale(GlobalDistanceFieldCoveragePageSize, layout), layout.MipTransition());
+    values[GlobalDistanceFieldHeadTrace] =
+        shader::ShaderFloat4{settings.coveredExpandScale, settings.notCoveredExpandScale,
+                             settings.notCoveredMinStepScale, 0.0f};
+    values[GlobalDistanceFieldHeadDither] = shader::ShaderFloat4{
+        settings.ditheredStepThreshold, settings.ditheredTraceThreshold, 0.0f, 0.0f};
     for (uint32 clipmap = 0; clipmap < layout.clipmapCount; ++clipmap) {
         const GlobalDistanceFieldClipmap& placed = state.clipmaps.Clipmap(clipmap);
         shader::ShaderFloat4* const row = values + GlobalDistanceFieldHeadFloat4Count +
@@ -1003,15 +1019,7 @@ Result<void> GlobalDistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& f
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const auto sampler = post_pass::BilinearSampler(graphics::AddressMode::Clamp);
-    parameters->globalDistanceFieldClipmaps.view = binding.clipmaps;
-    parameters->globalDistanceFieldPageTable.view = binding.pageTable;
-    parameters->globalDistanceFieldPageAtlas.texture = binding.pageAtlas;
-    parameters->globalDistanceFieldPageAtlas.sampler = sampler;
-    parameters->globalDistanceFieldCoverageAtlas.texture = binding.coverageAtlas;
-    parameters->globalDistanceFieldCoverageAtlas.sampler = sampler;
-    parameters->globalDistanceFieldMip.texture = binding.mip;
-    parameters->globalDistanceFieldMip.sampler = sampler;
+    FillGlobalDistanceFieldBinding(binding, *parameters);
     parameters->globalFieldSampleInputs.view = inputs;
     parameters->globalFieldSampleResults.view = results;
     GlobalDistanceFieldSampleConstants constants{};
@@ -1021,6 +1029,36 @@ Result<void> GlobalDistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& f
         GlobalFieldSampleNames(), parameters, constants, GraphTextureView{},
         WrapGroupCount(GroupsFor(count, GlobalDistanceFieldPageGroupSize)),
         GlobalFieldSamplePassName);
+}
+
+Result<void> GlobalDistanceFieldGpu::RecordTrace(const DistanceFieldGpuFrame& frame,
+                                                 RenderSceneId scene, ViewId view,
+                                                 GraphBufferView inputs, uint32 count,
+                                                 GraphBufferView results) noexcept {
+    GlobalDistanceFieldBinding binding;
+    if (!shaders_.IsOpen() || !FindBinding(scene, view, binding)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (count == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* parameters = frame.graph.AllocateParameters<GlobalDistanceFieldTraceSampleParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    FillGlobalDistanceFieldBinding(binding, *parameters);
+    parameters->globalFieldTraceInputs.view = inputs;
+    parameters->globalFieldTraceResults.view = results;
+    GlobalDistanceFieldSampleConstants constants{};
+    constants.sampleControl = shader::ShaderUint4{count, 0u, 0u, 0u};
+    return engine_compute::AddDispatch(
+        frame.graph, frame.cache, frame.shaders, shaders_.trace.entry, *shaders_.trace.map,
+        GlobalFieldTraceNames(), parameters, constants, GraphTextureView{},
+        WrapGroupCount(GroupsFor(count, GlobalDistanceFieldPageGroupSize)),
+        GlobalFieldTracePassName);
 }
 
 GlobalDistanceFieldHandles GlobalDistanceFieldGpu::Handles(RenderSceneId scene,
