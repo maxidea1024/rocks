@@ -173,6 +173,12 @@ public:
     static Result<void> CheckLevelOrigin(const NavMesh& navMesh,
                                          const NavLevelAgent& data) noexcept;
 
+    // data의 tile 좌표 coord를 navMesh 원점 기준 좌표로 옮긴다(LevelTile이 붙이는 자리). 실패(로그
+    // 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패, 옮긴 tile이 원점의 float 정밀도 한도
+    // 밖).
+    static Result<NavTileCoord> LevelTileCoord(const NavMesh& navMesh, const NavLevelAgent& data,
+                                               NavTileCoord coord) noexcept;
+
     // data.tiles[index]를 navMesh 원점으로 옮긴 tile 사본으로 만든다(5.5절 — Recast 이동량
     // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header
     // 경계·정점· detail 정점·off-mesh 끝점을 옮기고 BV tree는 그대로). 결과는 navMesh의 빌드 번호를

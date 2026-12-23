@@ -1,0 +1,134 @@
+#include "TryoutLevelNavigation.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
+#include <LevelAssets/LevelBody.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Object/ObjectAccessContext.h>
+#include <World/Navigation/NavigationSystem.h>
+#include <WorldBody/WorldBody.h>
+
+#include "LevelCookParts.h"
+
+namespace rocks::level_detail {
+
+namespace tryout_level_navigation {
+
+constexpr LogCategory LogTryoutLevelNavigation{"LevelAssets"};
+
+// 레벨 에셋의 navigation 칸이다.
+Result<LevelCookBody> StoredNavigation(EditorPackageSet& packages, ObjectHandle package) noexcept {
+    using Out = Result<LevelCookBody>;
+    const ObjectAccessContext access = packages.Access();
+    ObjectAccessScope scope(access);
+    ObjectRegistry& registry = packages.Registry();
+    auto representative = registry.FindChild(access, package, StringView());
+    if (!representative) {
+        return Out::Failure(representative.Error());
+    }
+
+    auto borrowed = registry.Resolve<LevelAsset>(access, representative.Value());
+    if (!borrowed) {
+        return Out::Failure(borrowed.Error());
+    }
+
+    auto asset = borrowed.Value().Get();
+    if (!asset) {
+        return Out::Failure(asset.Error());
+    }
+
+    LevelCookBody stored;
+    stored.data = asset.Value()->navigationData;
+    stored.codec = asset.Value()->navigationCodec;
+    stored.rawBytes = asset.Value()->navigationRawBytes;
+    return Out::Success(stored);
+}
+
+// 레벨 에셋이 저장한 데이터를 읽는다.
+Result<void> ReadStored(EditorPackageSet& packages, AssetId asset, Array<uint8>& out) noexcept {
+    const EditorPackageInfo* info = packages.Find(asset);
+    if (info == nullptr || info->store == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto stored = StoredNavigation(packages, info->package);
+    if (!stored) {
+        return Result<void>::Failure(stored.Error());
+    }
+
+    if (stored.Value().data.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto bulk = info->store->ReadBulk(stored.Value().data);
+    if (!bulk) {
+        return Result<void>::Failure(bulk.Error());
+    }
+
+    auto decoded = DecodeWorldBodyBytes(stored.Value().codec, stored.Value().rawBytes,
+                                        MaxLevelBodyBytes, bulk.Value(), out);
+    if (!decoded) {
+        return Result<void>::Failure(decoded.Error());
+    }
+
+    // 압축하지 않은 byte는 저장소의 것이다.
+    if (decoded.Value().Data() == out.Data()) {
+        return Result<void>::Success();
+    }
+
+    out.Clear();
+    return out.TryAppend(decoded.Value());
+}
+
+} // namespace tryout_level_navigation
+
+Result<void> ReadTryoutNavigation(Allocator& allocator, World& edit, ObjectHandle level,
+                                  EditorPackageSet& packages, AssetId asset,
+                                  Array<uint8>& out) noexcept {
+    out.Clear();
+    NavigationSystem* navigation = edit.GetNavigationSystem();
+    Result<uint32> exported = Result<uint32>::Failure(ErrorCode::Unsupported);
+    Array<uint8> bytes(allocator);
+    if (navigation != nullptr) {
+        exported = navigation->ExportLevelData(level, bytes);
+    }
+
+    if (exported) {
+        if (exported.Value() > 0) {
+            Log::Info(tryout_level_navigation::LogTryoutLevelNavigation,
+                      "Level {Level} is played with navigation data that has {Count} tiles still "
+                      "pending",
+                      asset.value, exported.Value());
+        }
+
+        out = Move(bytes);
+        return Result<void>::Success();
+    }
+
+    Result<void> read = Result<void>::Failure(exported.Error());
+    if (exported.Error() == ErrorCode::NotReady || exported.Error() == ErrorCode::Unsupported) {
+        read = tryout_level_navigation::ReadStored(packages, asset, out);
+        if (read) {
+            Log::Debug(tryout_level_navigation::LogTryoutLevelNavigation,
+                       "Level {Level} is played with the {Bytes} bytes of navigation data stored "
+                       "in its asset",
+                       asset.value, out.Size());
+            return read;
+        }
+    }
+
+    out.Clear();
+    if (read.Error() == ErrorCode::OutOfMemory) {
+        return read;
+    }
+
+    Log::Warning(tryout_level_navigation::LogTryoutLevelNavigation,
+                 "Navigation data of level {Level} could not be read ({Error}); the level is "
+                 "played without it",
+                 asset.value, ErrorCodeName(read.Error()));
+    return Result<void>::Success();
+}
+
+} // namespace rocks::level_detail

@@ -86,7 +86,7 @@ struct LevelLoadOptions {
     // 주면 RequestLevel·PrepareLevelNow가 InvalidArgument다.
     Transform levelTransform{};
     // 스트리밍 셀 번호다(LevelAsset::streamingCells의 자리 — Docs/Design/WorldStreaming 4.3.1절).
-    // 주면 주 본문 대신 그 셀의 본문을 읽고, 조명·navigation 자료는 읽지 않는다. main·
+    // 주면 주 본문 대신 그 셀의 본문과 navigation 자료를 읽고, 조명 자료는 읽지 않는다. main·
     // levelInstanceGuid·항등이 아닌 levelTransform과 함께 주면 요청이 InvalidArgument이고, 셀 표
     // 밖의 번호면 결과가 InvalidArgument다.
     int32 streamingCell = NoStreamingCell;
@@ -442,6 +442,9 @@ private:
     ErrorCode StartRowReads(Request& request, ObjectHandle package) noexcept;
     // 끝난 행 읽기의 결과를 받는다(읽기 오류는 Error 로그 뒤 그 오류).
     ErrorCode FinishRowReads(Request& request) noexcept;
+    // navigation 데이터를 버리고 편입함을 알린다. step은 실패한 단계("read", "decoded")다.
+    static void WarnNavigationDropped(const Request& request, const char* step,
+                                      ErrorCode error) noexcept;
     // 끝난 읽기의 결과를 받아 본문 해석을 시작한다(실패면 Fail).
     void FinishReads(Request& request) noexcept;
     // 걸린 읽기(본문·navigation·행)를 취소하고 완료 callback까지, 검증 작업은 끝까지 기다린다

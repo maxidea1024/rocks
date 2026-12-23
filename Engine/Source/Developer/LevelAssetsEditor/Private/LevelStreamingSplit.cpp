@@ -1,5 +1,6 @@
 #include "LevelStreamingSplit.h"
 
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
@@ -512,8 +513,14 @@ private:
                 return Result<void>::Failure(settings.Error());
             }
 
-            const StreamingPartitionInput input{settings.Value()->streaming, *names,
-                                                layerTypes_.View(), state_.descriptors.View()};
+            const WorldStreamingSettings& streaming = settings.Value()->streaming;
+            if (auto chunked = BuildNavigationRegions(streaming); !chunked) {
+                return chunked;
+            }
+
+            const StreamingPartitionInput input{streaming, *names, layerTypes_.View(),
+                                                state_.descriptors.View(),
+                                                state_.navigation.Regions()};
             built = BuildStreamingPartition(input, state_.partition);
         }
 
@@ -524,6 +531,28 @@ private:
         }
 
         return built;
+    }
+
+    // navigation 데이터를 묶어 셀에 놓을 자료로 만든다(Docs/Design/Navigation 8.4절).
+    Result<void> BuildNavigationRegions(const WorldStreamingSettings& streaming) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        if (auto built =
+                state_.navigation.BuildRegions(state_.level, streaming.navigationChunkSize);
+            !built) {
+            return built;
+        }
+
+        // 묶음은 늘 주 격자에 든다.
+        if (state_.navigation.IsSplit() && streaming.mainGrid.clientOnlyVisible) {
+            Log::Warning(LogLevelStreamingSplit,
+                         "Level {Level} navigation data streams with the main grid, which "
+                         "dedicated servers do not load; servers of this level have no navmesh",
+                         state_.level.value);
+        }
+#else
+        (void)streaming;
+#endif
+        return Result<void>::Success();
     }
 
     // 경고는 알리고 넘어가고 오류는 쿠킹을 멈춘다.

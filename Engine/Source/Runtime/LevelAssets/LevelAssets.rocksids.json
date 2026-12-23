@@ -500,6 +500,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRecord::navigationCodec",
+      "id": "f333712660194982b11b0ec860f0b606",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::navigationData",
+      "id": "4fe9a3ea159042f0b72c0d9a7f2e21f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::navigationRawBytes",
+      "id": "c9acad0cfe024a22b023cbe2add43a18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRecord::objectCount",
       "id": "08085ec22df14345bbea7feb679b38f6",
       "aliases": [],

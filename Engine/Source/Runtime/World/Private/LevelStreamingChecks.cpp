@@ -1,5 +1,6 @@
 #include "LevelStreamingChecks.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
@@ -57,6 +58,14 @@ public:
                 return checked;
             }
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (streaming.navigationChunkSize < MinStreamingNavigationChunkSize) {
+            if (auto added = Add("streaming", nullptr, ".navigationChunkSize"); !added) {
+                return added;
+            }
+        }
+#endif
 
         return CheckLayers(streaming);
     }

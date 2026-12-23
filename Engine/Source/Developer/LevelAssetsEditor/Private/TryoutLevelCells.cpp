@@ -15,6 +15,7 @@
 #include "LevelStreamingDescriptors.h"
 #include "LevelStreamingSplit.h"
 #include "TryoutLevelEmbed.h"
+#include "TryoutLevelNavigation.h"
 #include "TryoutLevelPrepare.h"
 
 // Tryout 레벨의 셀 나누기다(Docs/Design/WorldStreaming 4.12절).
@@ -69,13 +70,15 @@ private:
 // 나눈 결과다.
 struct SplitBody {
     explicit SplitBody(Allocator& allocator) noexcept
-        : main(allocator), cells(allocator), mainNodes(allocator) {
+        : main(allocator), cells(allocator), mainNodes(allocator), mainNavigation(allocator) {
     }
 
     LevelBodyEncodeResult main;
     TryoutLevelCells cells;
     // 주 본문에 남은 native 노드 번호다.
     Array<uint32> mainNodes;
+    // 주 Level의 navigation 데이터다. 비면 데이터가 없다.
+    Array<uint8> mainNavigation;
     level_detail::LevelRecodeReport report;
 };
 
@@ -84,7 +87,7 @@ Result<void> TakeCells(Allocator& allocator, const level_detail::LevelStreamingS
                        Array<level_detail::LevelRecodePart>& parts,
                        TryoutLevelCells& cells) noexcept {
     if (!cells.records.TryReserve(parts.Size()) || !cells.bodies.TryReserve(parts.Size()) ||
-        !cells.nativeNodes.TryReserve(parts.Size())) {
+        !cells.nativeNodes.TryReserve(parts.Size()) || !cells.navigation.TryReserve(parts.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -104,6 +107,34 @@ Result<void> TakeCells(Allocator& allocator, const level_detail::LevelStreamingS
         (void)cells.records.TryPushBack(Move(record));
         (void)cells.bodies.TryPushBack(Move(body.bytes));
         (void)cells.nativeNodes.TryPushBack(Array<uint32>(allocator));
+        (void)cells.navigation.TryPushBack(Array<uint8>(allocator));
+    }
+
+    return Result<void>::Success();
+}
+
+// navigation 데이터를 쿠킹과 같게 나눈다(Docs/Design/Navigation 8.5절).
+Result<void> SplitNavigation(const level_detail::LevelStreamingSplitState& state,
+                             SplitBody& out) noexcept {
+    const level_detail::LevelNavigationSplit& split = state.navigation;
+    if (!split.IsSplit()) {
+        return out.mainNavigation.TryAppend(split.Source());
+    }
+
+    auto main = split.MainData();
+    if (!main) {
+        return Result<void>::Failure(main.Error());
+    }
+
+    out.mainNavigation = Move(main.Value());
+    for (usize index = 0; index < out.cells.records.Size(); ++index) {
+        auto data = split.CellData(state.partition.cells[index]);
+        if (!data) {
+            return Result<void>::Failure(data.Error());
+        }
+
+        out.cells.records[index].navigationRawBytes = data.Value().Size();
+        out.cells.navigation[index] = Move(data.Value());
     }
 
     return Result<void>::Success();
@@ -151,6 +182,7 @@ Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLe
         return copied;
     }
 
+    state.navigation.SetSource(body.streaming.navigation.View());
     Array<level_detail::LevelRecodePart> parts(allocator);
     level_detail::LevelRecodeCells cells;
     cells.split = &level_detail::SplitLevelForStreaming;
@@ -167,6 +199,10 @@ Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLe
 
     if (split) {
         split = SplitNativeNodes(body, state, out);
+    }
+
+    if (split) {
+        split = SplitNavigation(state, out);
     }
 
     if (split) {
@@ -322,6 +358,11 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
                                                   draft.standaloneLevels.View(), body);
     }
 
+    if (drafted) {
+        drafted = level_detail::ReadTryoutNavigation(allocator, edit, level, packages, body.level,
+                                                     body.streaming.navigation);
+    }
+
     // 읽은 값은 모두 body에 옮겼다. 열어 두면 다음 Tryout이 파일의 새 저장을 보지 못한다.
     if (auto closed = packages.CloseTemporary(opened.View()); !closed && drafted) {
         drafted = Move(closed);
@@ -373,6 +414,7 @@ PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLev
         return prepared;
     }
 
+    prepared.Value().SetNavigationData(Move(split.mainNavigation));
     report.removedActors = split.report.stripped.removedActors;
     report.removedComponents = split.report.stripped.removedComponents;
     report.nativeDataNodes = static_cast<uint32>(split.mainNodes.Size());
@@ -418,14 +460,25 @@ Result<PreparedLevel> PrepareTryoutCell(Allocator& allocator, World& tryout,
     cooked.bytes = cells.bodies[cell].View();
     cooked.tables = WorldBodyTables{record.bodyTypes.View(), record.bodySubobjects.View()};
     cooked.nativeNodes = cells.nativeNodes[cell].View();
+    // 셀을 다시 나눠도 준비한 셀이 바뀌지 않게 사본을 넘긴다.
+    Array<uint8> navigation(allocator);
+    if (auto copied = navigation.TryAppend(cells.navigation[cell].View()); !copied) {
+        return Result<PreparedLevel>::Failure(copied.Error());
+    }
+
     // 조명 자료와 레벨 자리는 주 Level이 가진다.
     LevelAdoptOptions adopt;
     adopt.levelAsset = body.level;
     adopt.streamingCell = static_cast<int32>(cell);
     // 원인은 읽은 자리에서 로그로 남긴다.
     ErrorCode nativeError = ErrorCode::None;
-    return level_detail::PrepareTryoutCookedBody(allocator, tryout, body, cooked, Move(adopt),
-                                                 nativeError, diagnostic);
+    auto prepared = level_detail::PrepareTryoutCookedBody(allocator, tryout, body, cooked,
+                                                          Move(adopt), nativeError, diagnostic);
+    if (prepared) {
+        prepared.Value().SetNavigationData(Move(navigation));
+    }
+
+    return prepared;
 }
 
 } // namespace rocks

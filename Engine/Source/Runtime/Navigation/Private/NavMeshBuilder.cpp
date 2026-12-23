@@ -2038,6 +2038,33 @@ Result<void> NavMeshBuilder::CheckLevelOrigin(const NavMesh& navMesh,
     return Result<void>::Success();
 }
 
+Result<NavTileCoord> NavMeshBuilder::LevelTileCoord(const NavMesh& navMesh,
+                                                    const NavLevelAgent& data,
+                                                    NavTileCoord coord) noexcept {
+    if (Result<void> checked = CheckLevelOrigin(navMesh, data); !checked) {
+        return Result<NavTileCoord>::Failure(checked.Error());
+    }
+
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    // tile 번호는 int64로 옮기고 한도(로그 없음)를 본 뒤 줄인다(int 덧셈 넘침 방지).
+    const int64 x =
+        int64{coord.x} + static_cast<int64>((state->origin.x - data.origin.x) / tileWidth);
+    const int64 y =
+        int64{coord.y} + static_cast<int64>((state->origin.y - data.origin.y) / tileWidth);
+    navigation::NavBoundsTiles range;
+    range.firstX = static_cast<double>(x);
+    range.lastX = range.firstX;
+    range.firstY = static_cast<double>(y);
+    range.lastY = range.firstY;
+    if (!navigation::TileRangeInLimits(range, tileWidth, navigation::TileBorder(state->plan))) {
+        return Result<NavTileCoord>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<NavTileCoord>::Success(
+        NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)});
+}
+
 Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
                                               usize index) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
@@ -2049,29 +2076,16 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
         return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (Result<void> checked = CheckLevelOrigin(navMesh, data); !checked) {
-        return Result<NavTileData>::Failure(checked.Error());
+    const NavLevelTile& source = data.tiles[index];
+    Result<NavTileCoord> moved = LevelTileCoord(navMesh, data, source.coord);
+    if (!moved) {
+        return Result<NavTileData>::Failure(moved.Error());
     }
 
-    const NavLevelTile& source = data.tiles[index];
-    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const NavTileCoord coord = moved.Value();
     const Vec3d& on = state->origin;
     const Vec3d& od = data.origin;
     const double d[3] = {on.x - od.x, od.z - on.z, on.y - od.y};
-    // tile 번호는 int64로 옮기고 한도(로그 없음)를 본 뒤 줄인다(int 덧셈 넘침 방지).
-    const int64 x = int64{source.coord.x} + static_cast<int64>(d[0] / tileWidth);
-    const int64 y = int64{source.coord.y} + static_cast<int64>(d[2] / tileWidth);
-    navigation::NavBoundsTiles range;
-    range.firstX = static_cast<double>(x);
-    range.lastX = range.firstX;
-    range.firstY = static_cast<double>(y);
-    range.lastY = range.firstY;
-    if (!navigation::TileRangeInLimits(range, tileWidth, navigation::TileBorder(state->plan))) {
-        return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const NavTileCoord coord{static_cast<int32>(x), static_cast<int32>(y)};
-
     const usize size = source.bytes.Size();
     auto* bytes = static_cast<uint8*>(dtAlloc(static_cast<int>(size), DT_ALLOC_PERM));
     if (bytes == nullptr) {

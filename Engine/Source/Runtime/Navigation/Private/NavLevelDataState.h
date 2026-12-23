@@ -6,7 +6,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector3.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavTileData.h>
 #include <Navigation/NavigationAllocator.h>
@@ -43,6 +45,23 @@ struct NavAttachedLevel {
     }
 
     Array<NavLevelAgentPart> parts;
+    // 스트리밍 셀의 데이터다(NavLevelDataKind::Cell — 상자가 없다).
+    bool cell = false;
+};
+
+// 셀로 나눈 맵의 주 데이터 가운데 agent 하나의 몫이다(8.6절).
+struct NavStreamedAgent {
+    NavStreamedAgent() noexcept : coords(NavigationAllocator()) {
+    }
+
+    // 주 데이터를 붙인 주 Level이다. null이면 셀 데이터를 붙일 수 없다.
+    ObjectHandle level;
+    // 셀 데이터가 같아야 하는 값이다(데이터에 적힌 그대로).
+    ContentHash fingerprint{};
+    Vec3d origin{};
+    float tileWidth = 0.0f;
+    // 셀들에 든 모든 tile의 좌표 열쇠다(navmesh 원점 기준).
+    HashSet<uint64> coords;
 };
 
 // agent 하나의 붙이기 상태다.
@@ -61,6 +80,7 @@ struct NavAgentLevelState {
     bool hasBase = false;
     // base를 떴다(그 navmesh에 처음 붙였다).
     bool captured = false;
+    NavStreamedAgent streamed;
 };
 
 // 레벨 데이터 붙이기 상태 전체다.

@@ -1,0 +1,25 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <World/World.h>
+
+namespace rocks {
+
+class EditorPackageSet;
+
+namespace level_detail {
+
+// 스트리밍 Tryout이 셀에 나눌 navigation 데이터를 out에 읽는다(Docs/Design/Navigation 8.2절
+// ND70). 편집 World의 navmesh를 내보내고, 이 세션에서 짓지 않았으면 레벨 에셋 asset이 저장한
+// 데이터를 쓴다. 둘 다 없으면 out은 빈다. 읽지 못하면 Warning을 남기고 out을 비운 채 성공한다
+// (navmesh 때문에 Tryout을 막지 않는다). 오류: 할당 실패.
+Result<void> ReadTryoutNavigation(Allocator& allocator, World& edit, ObjectHandle level,
+                                  EditorPackageSet& packages, AssetId asset,
+                                  Array<uint8>& out) noexcept;
+
+} // namespace level_detail
+
+} // namespace rocks

@@ -15,6 +15,8 @@
 #include <World/Level.h>
 #include <WorldStreamingEditor/StreamingPartition.h>
 
+#include "LevelNavigationSplit.h"
+
 // 스트리밍 레벨의 임시 본문을 셀로 나눈다(Docs/Design/WorldStreaming 3장). 레벨 쿠킹과 Tryout
 // 복제(4.12절)가 함께 쓰므로 편집기에서 돌린 셀이 쿠킹한 셀과 같다.
 namespace rocks::level_detail {
@@ -36,9 +38,9 @@ public:
 // 레벨 하나를 나누는 입력과 결과다.
 struct LevelStreamingSplitState {
     explicit LevelStreamingSplitState(Allocator& stateAllocator) noexcept
-        : allocator(stateAllocator), descriptors(allocator), partition(allocator),
-          actorCells(allocator), blockingGrids(allocator), clientOnlyGrids(allocator),
-          layerTypes(allocator) {
+        : allocator(stateAllocator), descriptors(allocator), navigation(allocator),
+          partition(allocator), actorCells(allocator), blockingGrids(allocator),
+          clientOnlyGrids(allocator), layerTypes(allocator) {
     }
 
     Allocator& allocator;
@@ -50,6 +52,8 @@ struct LevelStreamingSplitState {
     // LevelAsset::streaming과 streamingDescriptors의 사본이다(부르는 쪽이 채운다).
     bool enabled = false;
     Array<StreamingActorDescriptor> descriptors;
+    // 레벨의 navigation 데이터다(부르는 쪽이 SetSource로 넣는다). 나누기가 묶음을 셀에 놓는다.
+    LevelNavigationSplit navigation;
     // 나눈 결과다. 셀 번호는 partition.cells의 자리다.
     StreamingPartition partition;
     // 셀로 간 Actor의 entity와 셀 번호다.

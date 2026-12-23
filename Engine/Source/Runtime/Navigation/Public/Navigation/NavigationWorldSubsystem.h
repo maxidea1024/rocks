@@ -9,6 +9,7 @@
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavInvokerSettings.h>
+#include <Navigation/NavLevelDataKind.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
@@ -64,6 +65,8 @@ class NavCrowdManager;
 //   레벨의 저장 tile을 붙이고(OnLevelAdopting) 레벨이 떨어지면 뗀다(OnLevelRemoving). 겹친 좌표는
 //   쌓아 두었다가 위 레벨을 떼면 아래 tile을 되돌린다. BeginPlay에 붙은 데이터가 있으면 형상으로
 //   짓지 않고, 그 뒤 Rebuild()는 Unsupported다. 다른 World·실행 방식은 데이터를 쓰지 않는다.
+//   스트리밍 맵은 주 Level이 원점·경계·tile 좌표 목록을, 셀이 tile을 가져온다(8장 NV9). 아직
+//   올라오지 않은 셀의 tile 자리에 닿는 경로는 미상주 tile로 다룬다.
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -398,8 +401,35 @@ private:
     LevelAttach AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept;
     // agent 하나의 데이터를 붙이고 part에 기록한다(데이터만 있는 navmesh 만들기, 재배치, 경계, 자리
     // 키우기, 쌓기). 버리면 거짓이다(Warning).
-    bool AttachLevelAgent(ObjectHandle level, const NavLevelAgent& data, usize agent,
-                          navigation::NavLevelAgentPart& part) noexcept;
+    bool AttachLevelAgent(ObjectHandle level, NavLevelDataKind kind, const NavLevelAgent& data,
+                          usize agent, navigation::NavLevelAgentPart& part) noexcept;
+    // 데이터의 agent마다 지원 agent 번호를 matched에 채운다(없으면 지원 agent 수). 이름을 읽지
+    // 못하거나 할당에 실패하면 거짓이다(Warning).
+    bool MatchLevelAgents(ObjectHandle level, Span<const NavLevelAgent> data,
+                          Array<usize>& matched) noexcept;
+    // data의 tile을 navmesh 원점으로 옮겨 만든다. 하나라도 만들 수 없으면 거짓이다(Warning).
+    bool MakeLevelTiles(ObjectHandle level, const NavLevelAgent& data, usize agent,
+                        Array<NavTileData>& tiles) noexcept;
+    // tiles가 들어가게 navmesh의 tile 자리를 키운다. attachable은 상한 안에서 붙일 수 있는 앞
+    // tile의 수다. 키우지 못하면 거짓이다(Warning).
+    bool GrowForLevelTiles(ObjectHandle level, usize agent, Span<const NavTileData> tiles,
+                           usize& attachable) noexcept;
+    // tiles를 좌표마다 쌓고 part에 적는다. 실패하면 거기서 멈춘다(Warning).
+    void StackLevelTiles(ObjectHandle level, usize agent, Span<NavTileData> tiles,
+                         navigation::NavLevelAgentPart& part) noexcept;
+    // 스트리밍 셀의 데이터를 주 데이터의 navmesh에 붙인다(8.6절 — NavigationStreamedData.cpp).
+    void AttachCell(ObjectHandle level, Span<const uint8> data) noexcept;
+    // 셀 데이터의 agent 하나를 붙인다. 주 데이터와 맞지 않으면 거짓이다(Warning).
+    bool AttachCellAgent(ObjectHandle level, const NavLevelAgent& data, usize agent,
+                         navigation::NavLevelAgentPart& part) noexcept;
+    // 새 주 데이터가 오기 전에 앞 맵의 주 데이터와 셀 몫을 모두 뗀다.
+    void DropStreamedData() noexcept;
+    // 붙은 레벨의 기록을 빼고 뗀다(기록이 없으면 그대로).
+    void DetachRecordedLevel(ObjectHandle level) noexcept;
+    // agent navmesh에 레벨 데이터도 형상 빌드도 남지 않았는지다(앞 맵이 남긴 빈 navmesh).
+    bool IsLeftoverNavMesh(usize agent) const noexcept;
+    // coord를 짓는 중인 job의 결과를 버리게 한다(셀 붙이기·떼기).
+    void DiscardTileJob(usize agent, NavTileCoord coord) noexcept;
     // 기록한 tile을 떼고 아래 tile을 되돌린 뒤 경계를 줄인다(record는 이미 기록에서 뺀 것).
     void DetachLevel(ObjectHandle level, navigation::NavAttachedLevel& record) noexcept;
     // agent navmesh 경계·높이를 base와 붙은 레벨(과 extra)의 합으로 다시 정한다.
@@ -412,9 +442,9 @@ private:
     void ResetLevelAgents(uint64 replaced, bool all) noexcept;
     // 레벨 데이터가 하나라도 붙어 있는지다.
     bool LevelDataAttached() const noexcept;
-    // 뗀 part 상자 안에서 쌓기 밖·남은 경계 밖 좌표의 tile(저장 때 빈 좌표를 다시 지은 것)을
-    // 지우고 미상주로 둔다(5.5절 NV5d).
-    void DropTilesLeftOutside(const navigation::NavLevelAgentPart& part) noexcept;
+    // 뗀 part 상자 안에서 쌓기 밖·남은 경계 밖에 있는 tile(저장 때 빈 좌표를 다시 지은 것)을
+    // 지운다(5.5절 NV5d). returns면 그 레벨이 다시 올 수 있어 미상주로 둔다.
+    void DropTilesLeftOutside(const navigation::NavLevelAgentPart& part, bool returns) noexcept;
     // agent가 데이터 모드(그 agent에 레벨 데이터를 처음 붙인 뒤)인지다.
     bool DataModeCaptured(usize agent) const noexcept;
     // 어느 agent든 데이터 모드인지다(전체 다시 짓기 대체 — 5.5절 NV5d).
@@ -422,7 +452,8 @@ private:
     // level에 데이터가 붙어 있는지다.
     bool LevelHasData(ObjectHandle level) const noexcept;
     // 데이터 모드에서 coord가 다시 지을 좌표인지다(쌓기에 있거나 navmesh 경계 — base와 붙은 레벨
-    // 상자의 합 — 안의 tile, 5.5절 NV5d). 데이터 모드가 아니면 참이다.
+    // 상자의 합 — 안의 tile, 5.5절 NV5d). 셀이 아직 올라오지 않은 좌표는 거짓이다(8.6절). 데이터
+    // 모드가 아니면 참이다.
     bool TileLive(usize agent, NavTileCoord coord) const noexcept;
     // coord 쌓기 맨 위가 level의 tile인지다.
     bool TileTopOwnedBy(usize agent, NavTileCoord coord, ObjectHandle level) const noexcept;

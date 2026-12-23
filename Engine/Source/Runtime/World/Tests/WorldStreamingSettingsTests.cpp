@@ -93,6 +93,7 @@ struct StreamingFixture {
             settings.streaming.enabled = true;
             settings.streaming.mainGrid = StreamingGrid{};
             settings.streaming.additionalGrids.Clear();
+            settings.streaming.navigationChunkSize = DefaultStreamingNavigationChunkSize;
             settings.streaming.layers.Clear();
             return write(settings.streaming);
         });
@@ -279,6 +280,20 @@ TEST(WorldStreaming_SaveCheckRejectsBadSettings) {
                                 "streaming.additionalGrids[0].loadingRange",
                                 "streaming.additionalGrids[0].origin"};
     CHECK(fixture.Expect(sizes));
+
+    // navigation 묶음 칸의 하한이다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        value.navigationChunkSize = MinStreamingNavigationChunkSize;
+        return true;
+    }));
+    CHECK(fixture.Expect({}));
+    for (const int32 size : {MinStreamingNavigationChunkSize - 1, 0, -1}) {
+        REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+            value.navigationChunkSize = size;
+            return true;
+        }));
+        CHECK(fixture.ExpectOne("streaming.navigationChunkSize"));
+    }
 
     // 빈 층·겹친 층, 자기·뒤 원소·범위 밖 부모.
     REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {

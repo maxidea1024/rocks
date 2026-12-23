@@ -1869,7 +1869,7 @@ void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
                 requeue = true;
             } else if (job->error != ErrorCode::None) {
                 WarnTileSkipped(job->coord, agent, job->error);
-            } else if (job->attachStamp != pending.attachStamp) {
+            } else if (job->stale || job->attachStamp != pending.attachStamp) {
                 // 낸 뒤 레벨 데이터를 붙이거나 뗐다(5.5절 NV5d — 살아 있으면 짓기 때 다시 본다).
                 requeue = true;
             } else if (job->data.BuildSerial() != navMesh.BuildSerial()) {

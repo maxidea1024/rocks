@@ -98,9 +98,9 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 2. 스트리밍 레벨이면 셀 나누기가 `BuildNavTileChunks`로 묶음을 만들어 공간 자료로 넣는다. 묶음만 든 셀도 생긴다. 그 셀의 본문은 Actor가 없는 `Level`이다.
 3. 셀마다 `WriteNavCellData`의 byte를 `StreamingCellRecord`의 새 칸 `navigationData`·`navigationCodec`·`navigationRawBytes`에 둔다. 배치와 codec은 셀 본문과 같다.
 4. 주 `navigationData`는 `WriteNavMainData`의 byte다.
-5. 스트리밍 레벨의 데이터를 열거나 나누지 못하면 Warning을 내고 navigation 데이터 없이 쿠킹한다. 스트리밍하지 않는 레벨은 지금처럼 Warning만 내고 byte를 그대로 옮긴다(5.6절). 할당 실패와 셀 배치 오류는 쿠킹을 멈춘다.
+5. 스트리밍 레벨의 데이터를 열거나 나누지 못하면 Warning을 내고 navigation 데이터 없이 쿠킹한다. 스트리밍하지 않는 레벨은 지금처럼 Warning만 내고 byte를 그대로 옮긴다(5.6절). 할당 실패와 셀 배치 오류는 쿠킹을 멈춘다. 할당 실패로 멈추는 것은 스트리밍하지 않는 레벨도 같다. 메모리가 모자라 navmesh만 빠진 패키지를 조용히 만들지 않으려는 것이다.
 6. tile이 하나도 없는 데이터(경계 volume이 없는 레벨 등)는 나누지 않고 `Whole` 그대로 옮긴다.
-7. 묶음이 있는데 주 격자가 `clientOnlyVisible`이면 Warning을 낸다: 전용 서버에는 navmesh가 없다(ND63).
+7. 묶음이 있는데 주 격자가 `clientOnlyVisible`이면 Warning을 낸다: 전용 서버에는 navmesh가 없다(ND63). 쿠킹과 Tryout이 함께 쓰는 셀 나누기가 로그로만 알리고, 쿠킹 진단 코드는 두지 않는다.
 
 - `navigationChunkSize`는 EditorOnly 칸이다. 저장·쿠킹 검사는 `enabled`일 때 100 cm(`NavMinTileChunkSize`) 미만이면 `InvalidStreamingSettings`다. 값은 본문 해시로 쿠킹 키에 든다. 처리기 버전 Guid를 올린다.
 - 굽는 레벨 인스턴스(월드 스트리밍 3.8절)의 안쪽 레벨 데이터는 쓰지 않는다. 편집 World의 navmesh가 안쪽 형상까지 보고 지은 바깥 레벨 데이터만 나눈다. 경계 volume은 바깥 레벨의 것만 세므로(ND16), 안쪽 레벨에만 있는 경계는 navmesh를 만들지 않는다.
@@ -125,6 +125,7 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   3. 붙은 데이터도 형상 base도 없으면 주 데이터의 원점·높이·상자로 빈 navmesh를 새로 만든다(ND65·ND66). 앞 맵이 남긴 빈 navmesh는 버린다. 다른 레벨의 `Whole`이나 형상 base가 남아 있으면 그 navmesh에 5.5절 재배치로 붙인다.
   4. 좌표 목록을 navmesh 원점 기준으로 옮겨(5.5절 Δt) 적고, tile이 없는 좌표를 미상주 집합에 넣는다. 형상이나 다른 레벨의 tile이 이미 있는 좌표는 셀이 올라올 때 쌓기에 얹는다. agent 기록에 주 데이터의 이름·지문·원점·tile 폭과 주 Level을 적는다.
   - 데이터 모드다(ND20). 붙은 tile이 없어도 형상으로 짓지 않는다.
+  - tile 자리는 좌표 목록 수만큼 잡되 16,384개(`NavStreamingInitialTiles`)를 넘지 않는다. 그보다 큰 맵은 셀이 오르며 5.5절대로 두 배씩 키운다. 목록이 수백만인 맵이 시작할 때 자리를 모두 잡지 않게 하려는 것이다.
 - **셀 데이터(`Cell`)**
   1. 주 데이터 기록이 없으면 붙이지 않는다. 주 데이터를 버릴 때 이미 Warning을 냈으므로 Debug 로그다.
   2. agent마다 주 데이터 기록과 이름·지문·원점·tile 폭이 같아야 한다. 다르면 그 agent를 Warning과 함께 버린다. 셀마다 지문을 다시 계산하지 않고 주 데이터에서 읽은 값과 견준다.
@@ -133,14 +134,14 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - 셀 데이터에는 상자가 없으므로 경계를 고치지 않는다(`RefreshLevelBounds`를 부르지 않는다).
   - 셀에 데이터가 없으면 아무것도 하지 않는다. 그 셀에 navigation tile이 없다는 뜻이다.
 - **셀 떼기**: 5.5절과 같다. 빈 좌표는 지금 주 데이터의 목록에 있을 때만 미상주 집합으로 돌아간다. 주 맵이 사라졌으면 기다려도 오지 않기 때문이다.
-- **주 Level 떼기**: 주 데이터 기록·상자·좌표 목록·바뀐 좌표를 빼고, 목록에서 온 좌표를 미상주 집합에서 뺀다. 실행 중 지은 tile을 지우는 일(5.5절 유령 tile)은 맵 전체 상자를 훑지 않고 바뀐 좌표만 본다. 바뀐 좌표를 비우기 전에 한다.
-- **살아 있는 좌표**: 미상주 집합에 있는 좌표는 경계 안이어도 짓지 않는다. 주 데이터의 경계가 맵 전체라 지금 판정(`TileLive`)만으로는 올라오지 않은 셀 자리에 tile이 생긴다. 저장할 때 비어 있던 좌표는 목록에 없으므로 지금처럼 짓는다.
-- **진행 중인 job**: `Cell`을 붙이거나 뗄 때는 그 좌표의 job만 버리고 다시 쌓는다. 지금의 agent 전체 세대(`attachStamp`)를 올리면, 셀이 계속 오르내리는 동안 무관한 tile까지 되풀이해 버린다. 경계와 높이가 바뀌는 `Whole`·`Main`은 지금처럼 전체 세대를 올린다.
+- **주 Level 떼기**: 주 데이터 기록·상자·좌표 목록·바뀐 좌표를 빼고, 목록에서 온 좌표를 미상주 집합에서 뺀다. 실행 중 지은 tile을 지우는 일(5.5절 유령 tile)은 맵 전체 상자의 좌표를 훑지 않고 navmesh에 지금 있는 tile을 훑는다. 바뀐 좌표만 보면 NV9b 단계에서는 집합이 없고, 집합에 넣지 못한 좌표(할당 실패)의 tile이 남는다. 지운 자리는 미상주로 두지 않는다. 내려간 주 맵은 기다려도 오지 않기 때문이다. 다른 레벨의 `Whole`을 뗄 때는 5.5절대로 미상주로 둔다.
+- **살아 있는 좌표**: 미상주 집합에 있는 좌표는 경계 안이어도 짓지 않는다. 주 데이터의 경계가 맵 전체라 지금 판정(`TileLive`)만으로는 올라오지 않은 셀 자리에 tile이 생긴다. 저장할 때 비어 있던 좌표는 목록에 없으므로 지금처럼 짓는다. 막는 것은 주 데이터의 목록에 있는 좌표뿐이다. 따로 편입한 레벨의 `Whole`을 떼어 비운 좌표가 주 데이터의 경계 안이고 목록에 없으면, 형상으로 다시 지을 수 있다.
+- **진행 중인 job**: `Cell`을 붙이거나 뗄 때는 그 좌표의 job에 버림 표지(`NavTileJob::stale`)를 두고, 거둘 때 결과를 버린 뒤 좌표를 다시 쌓는다. 그때 미상주면 짓기 직전에 빠진다. 지금의 agent 전체 세대(`attachStamp`)를 올리면, 셀이 계속 오르내리는 동안 무관한 tile까지 되풀이해 버린다. 경계와 높이가 바뀌는 `Whole`·`Main`은 지금처럼 전체 세대를 올린다.
 - **링크 알림**: smart link 등록 확인(`WarnUnregisteredLevelLinks`)은 셀 Level에서 하지 않는다. 링크 Actor가 다른 셀에 있을 수 있고, 그 Actor가 올라오면 칠하기가 맞춘다.
-- 주 Level이 아닌 `Level`에 `Main`이나 `Cell`이 오거나, 셀 Level에 `Whole`·`Main`이 오면 Warning을 내고 쓰지 않는다. 셀 Level도 주 Level도 아닌 레벨(따로 편입한 레벨 인스턴스)의 `Whole`은 5.5절대로 붙인다.
+- 주 Level이 아닌 `Level`에 `Main`이나 `Cell`이 오거나, 셀 Level에 `Whole`·`Main`이 오면 Warning을 내고 쓰지 않는다. `Main`을 받은 주 Level이 아닌 레벨은 그 뒤 데이터가 없는 레벨로 다룬다. 셀 Level도 주 Level도 아닌 레벨(따로 편입한 레벨 인스턴스)의 `Whole`은 5.5절대로 붙인다.
 - 옮긴 레벨(레벨 Transform)은 스트리밍 레벨이 될 수 없으므로 여기서 다루지 않는다.
 
-비용: 셀 하나를 붙이는 일은 편입 한 번 안에서 끝난다(시간 예산은 셀 단위다 — 월드 스트리밍 4.6절). 기본값이면 묶음 하나에 tile이 최대 약 10,500개(1,024 m 칸, 10 m tile)라 한 프레임에 붙이기에 클 수 있다. tile 자리를 키우는 프레임은 지금 tile을 모두 옮기므로 더 크다. NV9b에서 둘 다 재고 이 절에 적는다. 한 프레임 예산을 크게 넘으면 묶음을 여러 프레임에 나눠 붙이는 단계를 더한다.
+비용: 셀 하나를 붙이는 일은 편입 한 번 안에서 끝난다(시간 예산은 셀 단위다 — 월드 스트리밍 4.6절). 기본값이면 묶음 하나에 tile이 최대 약 10,500개(1,024 m 칸, 10 m tile)라 한 프레임에 붙이기에 클 수 있다. tile 자리를 키우는 프레임은 지금 tile을 모두 옮기므로 더 크다. NV9b와 NV9c를 함께 처음 빌드할 때 둘 다 재고, push 전에 이 절에 적는다. 한 프레임 예산을 크게 넘으면 묶음을 여러 프레임에 나눠 붙이는 단계를 더한다.
 
 ## 8.7 `DynamicModifiersOnly`(NV9c)
 
@@ -199,7 +200,7 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | NV9a | 형식 판 2, `NavLevelDataSplit`, 셀 나누기의 공간 자료(월드 스트리밍 3.11절). 쿠킹 출력은 아직 바꾸지 않는다(`Whole` 그대로) | WS7 |
-| NV9b | `navigationChunkSize`, 쿠킹이 나눠 싣기, 셀 칸 읽기, `Main`·`Cell` 붙이기와 떼기, 살아 있는 좌표(8.6절), Tryout, 붙이는 시간 측정 | NV9a |
+| NV9b | `navigationChunkSize`, 쿠킹이 나눠 싣기, 셀 칸 읽기, `Main`·`Cell` 붙이기와 떼기, 살아 있는 좌표(8.6절), Tryout. 붙이는 시간은 NV9c와 함께 처음 빌드할 때 재서 push 전에 8.6절에 적는다 | NV9a |
 | NV9c | `baseNavigation` 칸, `DynamicModifiersOnly`(8.7절) | NV9b |
 | NV9d | `baseNavigationLayers`(8.8절) | NV9c |
 
@@ -218,7 +219,8 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - 쿠킹한 맵에서 셀이 오르면 그 tile만 붙고 내려가면 떨어진다. 형상 빌드는 0번이다.
   - 모든 셀이 오른 navmesh의 경로가 나누지 않은 데이터의 경로와 같다.
   - 한 번도 오르지 않은 셀을 지나는 경로와 raycast가 `needsStreaming`이다. 셀이 오르면 표지가 없다.
-  - 자리 키우기, 주 데이터의 지문이 다름(셀마다 알리지 않음), 셀 데이터의 지문·좌표가 다름, 주 데이터 없는 맵의 Warning 한 번, 경계 volume 없는 맵은 Warning 없음, 상자만 있고 tile이 없는 맵, 주 Level을 먼저 내림, 읽기 실패.
+  - 자리 키우기, 주 데이터의 지문이 다름(셀마다 알리지 않음), 셀 데이터의 지문·좌표가 다름, 주 데이터 없는 맵의 Warning 한 번, 경계 volume 없는 맵은 Warning 없음, 상자만 있고 tile이 없는 맵, 주 Level을 먼저 내림, 읽기 실패(셀은 navigation 없이 편입).
+  - 셀을 붙이면 그 좌표에서 돌던 job의 결과를 버린다(job gate hook).
   - 옛 셀이 남은 채 원점이 다른 맵으로 바꿈. 그 뒤 옛 셀이 내려가도 새 맵의 tile과 미상주 집합이 그대로다.
   - 따로 편입한 레벨 인스턴스의 `Whole`과 셀 tile이 같은 좌표에 쌓임.
   - 셀을 붙이는 동안 무관한 좌표의 job 결과가 살아남음(job gate hook).
