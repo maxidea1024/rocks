@@ -24,16 +24,24 @@ uint64 SkyMedium::WorkingBytes(bool hasTargets) const noexcept {
 }
 
 Result<void> SkyMedium::Prepare() noexcept {
-    if (auto prepared = air_.Prepare(); !prepared || !state_->cloud.present) {
+    if (auto prepared = air_.Prepare(); !prepared) {
         return prepared;
     }
 
-    if (auto prepared = cloud_.Prepare(); !prepared || HasError(*state_)) {
-        return prepared;
+    if (state_->cloud.present) {
+        if (auto prepared = cloud_.Prepare(); !prepared || HasError(*state_)) {
+            return prepared;
+        }
+
+        air_.SetCloudShadow(cloud_.Shadow());
     }
 
-    air_.SetCloudShadow(cloud_.Shadow());
-    return Result<void>::Success();
+    bake_material::BakeSkyReads reads;
+    for (const MaterialRecord& record : state_->skyMaterials) {
+        reads |= state_->translations[record.translation]->scan.skyReads;
+    }
+
+    return air_.PrepareMaterials(reads);
 }
 
 void SkyMedium::BindLights(Span<const BakeLight> lights, const Vec3d& sceneOrigin) noexcept {
@@ -50,7 +58,11 @@ void SkyMedium::BindLights(Span<const BakeLight> lights, const Vec3d& sceneOrigi
 }
 
 Result<void> SkyMedium::BeginFace(uint32 face, bool hasTargets) noexcept {
-    return state_->cloud.present ? cloud_.BeginFace(face, hasTargets) : Result<void>::Success();
+    if (auto begun = air_.BeginFace(face); !begun || !state_->cloud.present) {
+        return begun;
+    }
+
+    return cloud_.BeginFace(face, hasTargets);
 }
 
 SkyLayer SkyMedium::CoverWithCloud(const Vec3d& direction, double distance,
@@ -59,21 +71,23 @@ SkyLayer SkyMedium::CoverWithCloud(const Vec3d& direction, double distance,
 }
 
 Vec3d SkyMedium::Background(const Vec3d& direction) const noexcept {
+    return CoverSky(direction, air_.Sky(direction).luminance);
+}
+
+Vec3d SkyMedium::CoverSky(const Vec3d& direction, const Vec3d& luminance) const noexcept {
     const SkyLayer sky =
-        CoverSkyLayer(air_.Fog(direction, render::HeightFogSkyDistance), air_.Sky(direction));
+        CoverSkyLayer(air_.Fog(direction, render::HeightFogSkyDistance), {.luminance = luminance});
     return CoverWithCloud(direction, SkyMedium_cpp::InfiniteDistance, sky).luminance;
 }
 
-ignis::BakeMediumSample SkyMedium::Evaluate(const Vec3& direction, float distance,
-                                            uint32 materialCombo) const noexcept {
-    // sky 재질은 하늘 그 자체다(UE sky pass는 깊이를 쓰지 않는다): 대기를 받지 않고, 안개와 구름은
-    // 물체의 거리가 아니라 하늘의 거리로 덮는다.
+bool SkyMedium::IsBackdrop(uint32 materialCombo) const noexcept {
+    return state_->materials[materialCombo].skyMaterial != NoSkyMaterial;
+}
+
+ignis::BakeMediumSample SkyMedium::Evaluate(const Vec3& direction, float distance) const noexcept {
     const Vec3d ray(direction);
-    const bool isSky = state_->materials[materialCombo].traits.isSky;
-    const SkyLayer air = isSky ? air_.Fog(ray, render::HeightFogSkyDistance)
-                               : CoverSkyLayer(air_.Fog(ray, distance), air_.Aerial(ray, distance));
-    const SkyLayer total =
-        CoverWithCloud(ray, isSky ? SkyMedium_cpp::InfiniteDistance : distance, air);
+    const SkyLayer air = CoverSkyLayer(air_.Fog(ray, distance), air_.Aerial(ray, distance));
+    const SkyLayer total = CoverWithCloud(ray, distance, air);
     const auto transmittance = static_cast<float>(total.transmittance);
     return ignis::BakeMediumSample{.scattering = Vec3(static_cast<float>(total.luminance.x),
                                                       static_cast<float>(total.luminance.y),
