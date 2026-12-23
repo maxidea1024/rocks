@@ -24,7 +24,7 @@ void TerrainHeightReading::Read(platform::FileSystem& files,
     }
 
     image.size = sizes[chosen];
-    report.Merge(file.Read(files, chosen, image.heights));
+    report.Merge(file.Read(files, chosen, image.values));
 }
 
 } // namespace rocks

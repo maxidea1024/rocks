@@ -11,8 +11,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
-#include <TerrainTools/Files/TerrainHeightFileFormat.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFormat.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/Region/TerrainRegionClip.h>
 #include <TerrainTools/Region/TerrainRegionHeights.h>
 

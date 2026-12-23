@@ -48,9 +48,9 @@ bool IsPatched(const TerrainHeightImage& now, const TerrainHeightImage& before,
             const bool isInside = inside.x >= 0 && inside.y >= 0 && inside.x < patch.size.width &&
                                   inside.y < patch.size.height;
             const uint16 expected =
-                isInside ? patch.heights[static_cast<usize>(inside.y * patch.size.width + inside.x)]
-                         : before.heights[at];
-            if (now.heights[at] != expected) {
+                isInside ? patch.values[static_cast<usize>(inside.y * patch.size.width + inside.x)]
+                         : before.values[at];
+            if (now.values[at] != expected) {
                 return false;
             }
         }

@@ -12,7 +12,7 @@
 #include <Platform/File.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainHeightFileFormat.h>
+#include <TerrainTools/Files/TerrainSampleFormat.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/Dialogs/AppReturnType.h>
@@ -55,8 +55,8 @@ public:
         return {};
     }
 
-    TerrainFileReport ReadHeights(platform::FileSystem&, StringView, const TerrainFileSize& size,
-                                  Array<uint16>& heights) const noexcept override {
+    TerrainFileReport Read(platform::FileSystem&, StringView, const TerrainFileSize& size,
+                           Array<uint16>& heights) const noexcept override {
         heights.Clear();
         CHECK(heights.TryResize(size.Count()));
         for (uint16& height : heights) {

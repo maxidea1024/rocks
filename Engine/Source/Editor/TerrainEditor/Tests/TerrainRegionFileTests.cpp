@@ -88,7 +88,7 @@ struct RegionFileScene : TransferScene {
 
     int32 Height(IntVec2 vertex) noexcept {
         const TerrainHeightImage layer = Layer();
-        return layer.heights[static_cast<usize>(vertex.y * layer.size.width + vertex.x)];
+        return layer.values[static_cast<usize>(vertex.y * layer.size.width + vertex.x)];
     }
 
     bool HasNoLogs() noexcept {

@@ -23,7 +23,7 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainImportPlacement.h>
 

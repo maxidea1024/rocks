@@ -1,7 +1,6 @@
 // 타일로 나눈 지형 파일 찾기(Docs/Design/Terrain 7.9.5절 — UE FLandscapeTiledImage).
 #include <TerrainTools/Files/TerrainFileTiles.h>
 
-#include "TerrainFileMessages.h"
 #include "TerrainTileName.h"
 
 #include <Core/Algorithms.h>
@@ -12,6 +11,7 @@
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Files/TerrainFileMessages.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 
 namespace rocks {

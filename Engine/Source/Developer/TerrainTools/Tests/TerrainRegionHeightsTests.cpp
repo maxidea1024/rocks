@@ -6,7 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Platform/PlatformMath.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/Region/TerrainRegionClip.h>
 #include <TerrainTools/Region/TerrainRegionHeights.h>
 #include <TestSupport/Test.h>
@@ -23,9 +23,9 @@ constexpr Vec3d RegionHeightsBox(600.0, 400.0, 200.0);
 TEST(TerrainRegionHeights_RoundTripsEveryValue) {
     TerrainHeightImage image;
     image.size = {.width = RegionHeightsSide, .height = RegionHeightsSide};
-    REQUIRE(image.heights.TryResize(image.size.Count()));
-    for (usize index = 0; index < image.heights.Size(); ++index) {
-        image.heights[index] = static_cast<uint16>(index);
+    REQUIRE(image.values.TryResize(image.size.Count()));
+    for (usize index = 0; index < image.values.Size(); ++index) {
+        image.values[index] = static_cast<uint16>(index);
     }
 
     const auto clip = MakeTerrainRegionClip(image, RegionHeightsBox);
@@ -35,14 +35,14 @@ TEST(TerrainRegionHeights_RoundTripsEveryValue) {
     CHECK(clip.Value()->size == RegionHeightsBox);
     CHECK(clip.Value()->ratios.IsEmpty() && clip.Value()->layers.IsEmpty());
     CHECK(clip.Value()->heights[0] == 0.0f);
-    CHECK(clip.Value()->heights[image.heights.Size() - 1] == 1.0f);
+    CHECK(clip.Value()->heights[image.values.Size() - 1] == 1.0f);
 
     TerrainHeightImage written;
     REQUIRE(ReadTerrainRegionHeights(*clip.Value(), written));
-    REQUIRE(written.size == image.size && written.heights.Size() == image.heights.Size());
+    REQUIRE(written.size == image.size && written.values.Size() == image.values.Size());
     usize wrong = 0;
-    for (usize index = 0; index < image.heights.Size(); ++index) {
-        wrong += written.heights[index] == image.heights[index] ? 0u : 1u;
+    for (usize index = 0; index < image.values.Size(); ++index) {
+        wrong += written.values[index] == image.values[index] ? 0u : 1u;
     }
 
     CHECK(wrong == 0);
@@ -70,18 +70,18 @@ TEST(TerrainRegionHeights_SkipsUncopied) {
     TerrainHeightImage image;
     REQUIRE(ReadTerrainRegionHeights(clip, image));
     REQUIRE((image.size == TerrainFileSize{.width = 3, .height = 1}));
-    CHECK(image.heights[0] == 0);
-    CHECK(image.heights[1] == 32768);
-    CHECK(image.heights[2] == 16384);
+    CHECK(image.values[0] == 0);
+    CHECK(image.values[1] == 32768);
+    CHECK(image.values[2] == 16384);
 }
 
 TEST(TerrainRegionHeights_Refuses) {
     TerrainHeightImage image;
     CHECK(MakeTerrainRegionClip(image, RegionHeightsBox).Error() == ErrorCode::InvalidArgument);
     image.size = {.width = 2, .height = 1};
-    REQUIRE(image.heights.TryResize(1));
+    REQUIRE(image.values.TryResize(1));
     CHECK(MakeTerrainRegionClip(image, RegionHeightsBox).Error() == ErrorCode::InvalidArgument);
-    REQUIRE(image.heights.TryResize(2));
+    REQUIRE(image.values.TryResize(2));
     CHECK(MakeTerrainRegionClip(image, RegionHeightsBox));
     for (const Vec3d& size : {Vec3d(0.0, 1.0, 1.0), Vec3d(1.0, -1.0, 1.0),
                               Vec3d(1.0, 1.0, platform::PlatformMath::Infinity<double>())}) {
@@ -92,13 +92,13 @@ TEST(TerrainRegionHeights_Refuses) {
     constexpr int32 Side = TerrainFileSize::MaxSide;
     constexpr int32 Rows = static_cast<int32>(TerrainRegionClip::MaxSamples / Side) + 1;
     image.size = {.width = Side, .height = Rows};
-    REQUIRE(image.heights.TryResize(image.size.Count()));
+    REQUIRE(image.values.TryResize(image.size.Count()));
     CHECK(MakeTerrainRegionClip(image, RegionHeightsBox).Error() == ErrorCode::CapacityExceeded);
 
     TerrainHeightImage out;
-    REQUIRE(out.heights.TryResize(1));
+    REQUIRE(out.values.TryResize(1));
     CHECK(ReadTerrainRegionHeights(TerrainRegionClip{}, out).Error() == ErrorCode::InvalidArgument);
-    CHECK(out.heights.IsEmpty());
+    CHECK(out.values.IsEmpty());
 }
 
 } // namespace rocks::test::region_heights_tests_file

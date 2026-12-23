@@ -51,8 +51,8 @@ public:
         return {};
     }
 
-    TerrainFileReport ReadHeights(platform::FileSystem&, StringView, const TerrainFileSize& size,
-                                  Array<uint16>& heights) const noexcept override {
+    TerrainFileReport Read(platform::FileSystem&, StringView, const TerrainFileSize& size,
+                           Array<uint16>& heights) const noexcept override {
         heights.Clear();
         CHECK(heights.TryResize(size.Count()));
         for (uint16& height : heights) {
@@ -129,8 +129,8 @@ TEST(TerrainHeightReader_ReadsInBackground) {
     REQUIRE(reading != nullptr);
     CHECK(!reading->report.IsError() && reading->flipY);
     CHECK(reading->image.size == GatedWide);
-    REQUIRE(reading->image.heights.Size() == 2);
-    CHECK(reading->image.heights[0] == GatedHeight && reading->image.heights[1] == GatedHeight);
+    REQUIRE(reading->image.values.Size() == 2);
+    CHECK(reading->image.values[0] == GatedHeight && reading->image.values[1] == GatedHeight);
     CHECK(reader.IsFor(scene.folder.Path("Slow.gate"), true));
 
     // 남은 결과는 형식을 쥐지 않는다. 자기 경로로 다시 읽을 수 있다.
@@ -151,7 +151,7 @@ TEST(TerrainHeightReader_ReadsWantedSize) {
     REQUIRE(reader.Start(path, false, scene.format, GatedTall));
     ReaderScene::Finish(reader);
     REQUIRE(reader.Reading() != nullptr);
-    CHECK(reader.Reading()->image.size == GatedTall && reader.Reading()->image.heights.Size() == 2);
+    CHECK(reader.Reading()->image.size == GatedTall && reader.Reading()->image.values.Size() == 2);
     CHECK(reader.Reading()->file.Sizes().Size() == 2);
     REQUIRE(reader.Start(scene.folder.Path("Fast.gate"), false, scene.format,
                          TerrainFileSize{.width = 7, .height = 7}));
@@ -226,7 +226,7 @@ TEST(TerrainHeightReader_ReportsProblems) {
     ReaderScene::Finish(reader);
     REQUIRE(reader.Reading() != nullptr);
     CHECK(reader.Reading()->report.error == ErrorCode::Unsupported);
-    CHECK(reader.Reading()->image.heights.IsEmpty());
+    CHECK(reader.Reading()->image.values.IsEmpty());
 
     REQUIRE(scene.Start(reader, "Missing.gate"));
     ReaderScene::Finish(reader);

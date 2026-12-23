@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -9,11 +10,9 @@
 #include <Core/Text/StringView.h>
 #include <Task/WorkerScheduler.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
-#include <TerrainTools/Files/TerrainHeightFormatRef.h>
+#include <TerrainTools/Files/TerrainSampleFormatRef.h>
 
 namespace rocks {
-
-struct TerrainHeightImage;
 
 namespace platform {
 

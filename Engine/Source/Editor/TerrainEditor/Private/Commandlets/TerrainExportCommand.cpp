@@ -23,8 +23,8 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <World/World.h>
 
 namespace rocks {

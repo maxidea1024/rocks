@@ -9,8 +9,8 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 using namespace rocks;
 namespace terrain_file_write_tests_file {
@@ -23,12 +23,12 @@ constexpr uint32 WrittenHeightStep = 4099;
 
 bool MakeImage(int32 width, int32 height, TerrainHeightImage& image) noexcept {
     image.size = {.width = width, .height = height};
-    if (!image.heights.TryResize(image.size.Count())) {
+    if (!image.values.TryResize(image.size.Count())) {
         return false;
     }
 
-    for (usize index = 0; index < image.heights.Size(); ++index) {
-        image.heights[index] = static_cast<uint16>(index * WrittenHeightStep);
+    for (usize index = 0; index < image.values.Size(); ++index) {
+        image.values[index] = static_cast<uint16>(index * WrittenHeightStep);
     }
 
     return true;
@@ -57,12 +57,12 @@ struct WriteFolder : FileTestFolder {
         Array<uint16> heights(allocator);
         report = file.Read(Files(), 0, heights);
         if (report.outcome != TerrainFileOutcome::Success ||
-            heights.Size() != image.heights.Size()) {
+            heights.Size() != image.values.Size()) {
             return false;
         }
 
         for (usize index = 0; index < heights.Size(); ++index) {
-            if (heights[index] != image.heights[index]) {
+            if (heights[index] != image.values[index]) {
                 return false;
             }
         }
@@ -192,8 +192,8 @@ TEST(TerrainFiles_RefusesUnwritableFormat) {
             return {};
         }
 
-        TerrainFileReport ReadHeights(platform::FileSystem&, StringView, const TerrainFileSize&,
-                                      Array<uint16>&) const noexcept override {
+        TerrainFileReport Read(platform::FileSystem&, StringView, const TerrainFileSize&,
+                               Array<uint16>&) const noexcept override {
             return {};
         }
     };

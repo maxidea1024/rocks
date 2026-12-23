@@ -13,8 +13,8 @@
 #include <Core/Text/String.h>
 #include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 namespace rocks {
 

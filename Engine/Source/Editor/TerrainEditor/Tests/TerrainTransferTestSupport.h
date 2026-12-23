@@ -11,8 +11,8 @@
 #include <EditorViewport/Modes/EditorModeCall.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
 #include <TerrainTools/World/TerrainImportTransform.generated.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
@@ -112,10 +112,10 @@ struct TransferScene : PanelScene {
     static TerrainHeightImage Pattern(const TerrainFileSize& size) noexcept {
         TerrainHeightImage image;
         image.size = size;
-        CHECK(image.heights.TryReserve(size.Count()));
+        CHECK(image.values.TryReserve(size.Count()));
         for (int32 y = 0; y < size.height; ++y) {
             for (int32 x = 0; x < size.width; ++x) {
-                CHECK(image.heights.TryPushBack(PatternHeight(IntVec2(x, y))));
+                CHECK(image.values.TryPushBack(PatternHeight(IntVec2(x, y))));
             }
         }
 
@@ -124,7 +124,7 @@ struct TransferScene : PanelScene {
 
     static TerrainHeightImage Flat(const TerrainFileSize& size, uint16 height) noexcept {
         TerrainHeightImage image = Pattern(size);
-        for (uint16& value : image.heights) {
+        for (uint16& value : image.values) {
             value = height;
         }
 
@@ -148,7 +148,7 @@ struct TransferScene : PanelScene {
         }
 
         image.size = file.Sizes()[0];
-        return !file.Read(ImportTestFolder::Files(), 0, image.heights).IsError();
+        return !file.Read(ImportTestFolder::Files(), 0, image.values).IsError();
     }
 
     // 파일을 골라 다 읽는다.
@@ -181,12 +181,12 @@ struct TransferScene : PanelScene {
     }
 
     static bool IsSame(const TerrainHeightImage& left, const TerrainHeightImage& right) noexcept {
-        if (!(left.size == right.size) || left.heights.Size() != right.heights.Size()) {
+        if (!(left.size == right.size) || left.values.Size() != right.values.Size()) {
             return false;
         }
 
-        for (usize index = 0; index < left.heights.Size(); ++index) {
-            if (left.heights[index] != right.heights[index]) {
+        for (usize index = 0; index < left.values.Size(); ++index) {
+            if (left.values[index] != right.values[index]) {
                 return false;
             }
         }

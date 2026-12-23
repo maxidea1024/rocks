@@ -8,7 +8,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Terrain/TerrainHeightCodec.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
 #include <TerrainTools/World/TerrainHeightImport.h>
 #include <TestSupport/Test.h>
@@ -28,14 +28,15 @@ uint16 TransferValue(int32 x, int32 y) noexcept {
 
 bool TransferImage(int32 width, int32 height, TerrainHeightImage& image) noexcept {
     image.size = {.width = width, .height = height};
-    if (!image.heights.TryResize(image.size.Count())) {
+    if (!image.values.TryResize(image.size.Count())) {
         return false;
     }
 
     for (int32 y = 0; y < height; ++y) {
         for (int32 x = 0; x < width; ++x) {
-            image.heights[static_cast<usize>(y) * static_cast<usize>(width) +
-                          static_cast<usize>(x)] = TransferValue(x, y);
+            image
+                .values[static_cast<usize>(y) * static_cast<usize>(width) + static_cast<usize>(x)] =
+                TransferValue(x, y);
         }
     }
 
@@ -236,7 +237,7 @@ TEST(Terrain_HeightImportRefuses) {
     image.size.height = 4;
     CHECK(failed(scene.guid, scene.base, ErrorCode::InvalidArgument));
     image.size = {};
-    image.heights.Clear();
+    image.values.Clear();
     CHECK(failed(scene.guid, scene.base, ErrorCode::InvalidArgument));
     CHECK(scene.logs.ToolErrors() == 0);
 }
@@ -269,9 +270,9 @@ TEST(Terrain_HeightExportReads) {
     for (int32 y = 0; y < 15; ++y) {
         for (int32 x = 0; x < 15; ++x) {
             const usize at = static_cast<usize>(y * 15 + x);
-            CHECK(lower.heights[at] == scene.LayerHeight(scene.base, x + PartsQuads, y));
-            CHECK(merged.heights[at] == scene.MergedHeight(x + PartsQuads, y));
-            different += lower.heights[at] != merged.heights[at] ? 1 : 0;
+            CHECK(lower.values[at] == scene.LayerHeight(scene.base, x + PartsQuads, y));
+            CHECK(merged.values[at] == scene.MergedHeight(x + PartsQuads, y));
+            different += lower.values[at] != merged.values[at] ? 1 : 0;
         }
     }
 
@@ -300,7 +301,7 @@ TEST(Terrain_HeightExportFillsGaps) {
                     x > PartsQuads && x < 2 * PartsQuads && y > PartsQuads && y < 2 * PartsQuads;
                 // 네 이웃 가운데 위 칸 (1, 0)이고 그 마지막 줄이 y 7이다.
                 CHECK(
-                    image.heights[static_cast<usize>(y * 22 + x)] ==
+                    image.values[static_cast<usize>(y * 22 + x)] ==
                     PartsHeight(static_cast<usize>(x), static_cast<usize>(isGap ? PartsQuads : y)));
             }
         }
@@ -314,11 +315,11 @@ TEST(Terrain_HeightExportRefuses) {
     REQUIRE(TransferImage(2, 2, image));
     const auto terrain = ReadTerrainMergedHeights(scene.GetWorld(), Guid{3, 4}, image);
     CHECK(!terrain && terrain.Error() == ErrorCode::NotFound);
-    CHECK(image.heights.IsEmpty() && image.size == TerrainFileSize{});
+    CHECK(image.values.IsEmpty() && image.size == TerrainFileSize{});
     REQUIRE(TransferImage(2, 2, image));
     const auto layer = ReadTerrainLayerHeights(scene.GetWorld(), scene.guid, Guid{3, 4}, image);
     CHECK(!layer && layer.Error() == ErrorCode::NotFound);
-    CHECK(image.heights.IsEmpty() && image.size == TerrainFileSize{});
+    CHECK(image.values.IsEmpty() && image.size == TerrainFileSize{});
     CHECK(scene.logs.ToolErrors() == 0);
 }
 

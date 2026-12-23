@@ -10,7 +10,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Task/WorkerScheduler.h>
-#include <TerrainTools/Files/TerrainHeightFormatRef.h>
+#include <TerrainTools/Files/TerrainSampleFormatRef.h>
 
 namespace rocks {
 

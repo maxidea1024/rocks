@@ -1,8 +1,7 @@
-// PNG 높이 형식(Docs/Design/Terrain 7.9.5절).
-#include "TerrainPngHeightFormat.h"
+// PNG 형식(Docs/Design/Terrain 7.9.5절, 8.10.6절).
+#include "TerrainPngFormat.h"
 
-#include "TerrainFileMessages.h"
-#include "TerrainHeightBytes.h"
+#include "TerrainSampleBytes.h"
 
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
@@ -12,6 +11,7 @@
 #include <RasterCodec/RasterDecode.h>
 #include <RasterCodec/RasterEncode.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Files/TerrainFileMessages.h>
 
 namespace rocks {
 
@@ -19,15 +19,23 @@ namespace {
 
 constexpr StringView PngExtensions[] = {"png"};
 
-constexpr TextLiteral PngDescriptionText =
+constexpr TextLiteral PngHeightDescriptionText =
     Loc("TerrainTools.File.PngDescription", "Heightmap .png files");
-constexpr TextLiteral PngNotGrayscaleText =
+constexpr TextLiteral PngHeightNotGrayscaleText =
     Loc("TerrainTools.File.PngNotGrayscale",
         "\"{File}\" is not grayscale. Its red channel is used as the height.");
-constexpr TextLiteral PngLowBitDepthText =
+constexpr TextLiteral PngHeightBitDepthText =
     Loc("TerrainTools.File.PngLowBitDepth",
         "\"{File}\" has {Bits} bits per channel. The terrain may show steps. Use a 16-bit "
-        "grayscale file for smooth heights.");
+        "grayscale file for smooth values.");
+constexpr TextLiteral PngWeightDescriptionText =
+    Loc("TerrainTools.File.PngWeightDescription", "Layer .png files");
+constexpr TextLiteral PngWeightNotGrayscaleText =
+    Loc("TerrainTools.File.PngWeightNotGrayscale",
+        "\"{File}\" is not grayscale. Its red channel is used as the weight of the layer.");
+constexpr TextLiteral PngWeightBitDepthText =
+    Loc("TerrainTools.File.PngWeightBitDepth",
+        "\"{File}\" has {Bits} bits per channel. Weights are rounded to 8 bits.");
 constexpr TextLiteral PngSizeChangedText =
     Loc("TerrainTools.File.PngSizeChanged",
         "\"{File}\" changed while it was being read. Choose the file again.");
@@ -44,14 +52,55 @@ constexpr usize PngColorTypeOffset = 25;
 constexpr usize PngPrefixBytes = 26;
 
 constexpr uint8 PngGrayscale = 0;
-constexpr int32 HeightBits = 16;
 
 // 압축하지 않은 가장 큰 그림(RGBA16)과 chunk 몫이다.
 constexpr uint64 PngMaxBytes =
     static_cast<uint64>(TerrainFileSize::MaxSide) * TerrainFileSize::MaxSide * 8 + (1u << 20);
 
 // 0–255를 0–65535로 편다(255 → 65535).
-constexpr uint16 ByteToHeight = 257;
+constexpr uint32 PngWidenScale = 257;
+
+// 값의 타입마다 다른 것이다.
+template <class TSample>
+struct PngSampleTraits;
+
+template <>
+struct PngSampleTraits<uint16> {
+    static constexpr const TextLiteral& Description = PngHeightDescriptionText;
+    static constexpr const TextLiteral& NotGrayscale = PngHeightNotGrayscaleText;
+    static constexpr const TextLiteral& BitDepth = PngHeightBitDepthText;
+    static constexpr raster::PixelFormat Format = raster::PixelFormat::G16;
+
+    // 높이의 단계가 거칠어지는지다.
+    static constexpr bool LosesBits(int32 bitDepth) noexcept {
+        return bitDepth < 16;
+    }
+    static constexpr uint16 FromByte(uint8 value) noexcept {
+        return static_cast<uint16>(value * PngWidenScale);
+    }
+    static constexpr uint16 FromWord(uint16 value) noexcept {
+        return value;
+    }
+};
+
+template <>
+struct PngSampleTraits<uint8> {
+    static constexpr const TextLiteral& Description = PngWeightDescriptionText;
+    static constexpr const TextLiteral& NotGrayscale = PngWeightNotGrayscaleText;
+    static constexpr const TextLiteral& BitDepth = PngWeightBitDepthText;
+    static constexpr raster::PixelFormat Format = raster::PixelFormat::G8;
+
+    // 파일의 값이 줄어드는지다. 8 bit보다 낮은 값은 모두 담긴다.
+    static constexpr bool LosesBits(int32 bitDepth) noexcept {
+        return bitDepth > 8;
+    }
+    static constexpr uint8 FromByte(uint8 value) noexcept {
+        return value;
+    }
+    static constexpr uint8 FromWord(uint16 value) noexcept {
+        return static_cast<uint8>((value + PngWidenScale / 2) / PngWidenScale);
+    }
+};
 
 struct PngHeader {
     TerrainFileSize size;
@@ -117,14 +166,20 @@ TerrainFileReport ReadPngHeader(platform::FileSystem& files, StringView path,
     header.bitDepth = prefix[PngBitDepthOffset];
     header.colorType = prefix[PngColorTypeOffset];
 
-    // UE와 같이 색이 있다는 경고가 먼저다.
+    return {};
+}
+
+// 다르게 읽힌 것을 알린다. UE와 같이 색이 있다는 경고가 먼저다.
+template <class TSample>
+TerrainFileReport CheckPngHeader(StringView path, const PngHeader& header) noexcept {
+    using Traits = PngSampleTraits<TSample>;
     if (header.colorType != PngGrayscale) {
         return TerrainFileReport::Warning(
-            PngNotGrayscaleText.Format({{"File", TerrainFileMessages::FileName(path)}}));
+            Traits::NotGrayscale.Format({{"File", TerrainFileMessages::FileName(path)}}));
     }
 
-    if (header.bitDepth < HeightBits) {
-        return TerrainFileReport::Warning(PngLowBitDepthText.Format(
+    if (Traits::LosesBits(header.bitDepth)) {
+        return TerrainFileReport::Warning(Traits::BitDepth.Format(
             {{"File", TerrainFileMessages::FileName(path)}, {"Bits", header.bitDepth}}));
     }
 
@@ -133,22 +188,28 @@ TerrainFileReport ReadPngHeader(platform::FileSystem& files, StringView path,
 
 } // namespace
 
-Text TerrainPngHeightFormat::Description() const noexcept {
-    return PngDescriptionText;
+template <class TSample>
+Text TerrainPngFormat<TSample>::Description() const noexcept {
+    return PngSampleTraits<TSample>::Description;
 }
 
-Span<const StringView> TerrainPngHeightFormat::Extensions() const noexcept {
+template <class TSample>
+Span<const StringView> TerrainPngFormat<TSample>::Extensions() const noexcept {
     return PngExtensions;
 }
 
-TerrainFileReport TerrainPngHeightFormat::ReadSizes(platform::FileSystem& files, StringView path,
-                                                    Array<TerrainFileSize>& sizes) const noexcept {
+template <class TSample>
+TerrainFileReport
+TerrainPngFormat<TSample>::ReadSizes(platform::FileSystem& files, StringView path,
+                                     Array<TerrainFileSize>& sizes) const noexcept {
     sizes.Clear();
     PngHeader header;
     TerrainFileReport report = ReadPngHeader(files, path, header);
     if (report.IsError()) {
         return report;
     }
+
+    report.Merge(CheckPngHeader<TSample>(path, header));
 
     if (auto added = sizes.TryPushBack(header.size); !added) {
         return TerrainFileMessages::OutOfMemory();
@@ -157,15 +218,18 @@ TerrainFileReport TerrainPngHeightFormat::ReadSizes(platform::FileSystem& files,
     return report;
 }
 
-TerrainFileReport TerrainPngHeightFormat::ReadHeights(platform::FileSystem& files, StringView path,
-                                                      const TerrainFileSize& size,
-                                                      Array<uint16>& heights) const noexcept {
-    heights.Clear();
+template <class TSample>
+TerrainFileReport TerrainPngFormat<TSample>::Read(platform::FileSystem& files, StringView path,
+                                                  const TerrainFileSize& size,
+                                                  Array<TSample>& values) const noexcept {
+    values.Clear();
     PngHeader header;
     TerrainFileReport report = ReadPngHeader(files, path, header);
     if (report.IsError()) {
         return report;
     }
+
+    report.Merge(CheckPngHeader<TSample>(path, header));
 
     Allocator& allocator = TerrainAllocator();
     raster::DecodeResult decoded(allocator);
@@ -196,38 +260,40 @@ TerrainFileReport TerrainPngHeightFormat::ReadHeights(platform::FileSystem& file
             PngSizeChangedText.Format({{"File", TerrainFileMessages::FileName(path)}}));
     }
 
-    if (auto resized = heights.TryResize(size.Count()); !resized) {
+    if (auto resized = values.TryResize(size.Count()); !resized) {
         return TerrainFileMessages::OutOfMemory();
     }
 
+    using Traits = PngSampleTraits<TSample>;
     // 첫 채널이 회색 그림의 값이고 색 그림의 빨강이다.
     const uint8* source = image.pixels.Data();
     const usize stride = raster::PixelBytes(image.format);
     if (raster::BytesPerChannel(image.format) == sizeof(uint16)) {
-        for (usize index = 0; index < heights.Size(); ++index, source += stride) {
-            heights[index] = static_cast<uint16>(source[0] | (source[1] << 8));
+        for (usize index = 0; index < values.Size(); ++index, source += stride) {
+            values[index] = Traits::FromWord(LittleEndianSample<uint16>(source, 0));
         }
     } else {
-        for (usize index = 0; index < heights.Size(); ++index, source += stride) {
-            heights[index] = static_cast<uint16>(source[0] * ByteToHeight);
+        for (usize index = 0; index < values.Size(); ++index, source += stride) {
+            values[index] = Traits::FromByte(source[0]);
         }
     }
 
     return report;
 }
 
+template <class TSample>
 TerrainFileReport
-TerrainPngHeightFormat::EncodeHeights(StringView path, const TerrainFileSize& size,
-                                      Span<const uint16> heights,
-                                      Array<TerrainEncodedFile>& encoded) const noexcept {
+TerrainPngFormat<TSample>::Encode(StringView path, const TerrainFileSize& size,
+                                  Span<const TSample> values,
+                                  Array<TerrainEncodedFile>& encoded) const noexcept {
     encoded.Clear();
     Allocator& allocator = TerrainAllocator();
     raster::RasterImage image(allocator);
-    image.format = raster::PixelFormat::G16;
+    image.format = PngSampleTraits<TSample>::Format;
     image.width = static_cast<uint32>(size.width);
     image.height = static_cast<uint32>(size.height);
     TerrainEncodedFile file;
-    if (!file.path.TryAssign(path) || !AppendLittleEndianHeights(heights, image.pixels)) {
+    if (!file.path.TryAssign(path) || !AppendLittleEndianSamples(values, image.pixels)) {
         return TerrainFileMessages::OutOfMemory();
     }
 
@@ -238,5 +304,8 @@ TerrainPngHeightFormat::EncodeHeights(StringView path, const TerrainFileSize& si
     return encoded.TryPushBack(Move(file)) ? TerrainFileReport{}
                                            : TerrainFileMessages::OutOfMemory();
 }
+
+template class TerrainPngFormat<uint16>;
+template class TerrainPngFormat<uint8>;
 
 } // namespace rocks

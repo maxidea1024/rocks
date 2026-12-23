@@ -12,7 +12,7 @@
 #include <TerrainTools/Files/TerrainEncodedFile.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
-#include <TerrainTools/Files/TerrainHeightFileFormat.h>
+#include <TerrainTools/Files/TerrainSampleFormat.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/TestGate.h>
 
@@ -43,8 +43,8 @@ public:
         return TerrainFileReport::Error(ErrorCode::Unsupported, Text::FromValue(Problem));
     }
 
-    TerrainFileReport ReadHeights(platform::FileSystem&, StringView, const TerrainFileSize&,
-                                  Array<uint16>& heights) const noexcept override {
+    TerrainFileReport Read(platform::FileSystem&, StringView, const TerrainFileSize&,
+                           Array<uint16>& heights) const noexcept override {
         heights.Clear();
         return TerrainFileReport::Error(ErrorCode::Unsupported, Text::FromValue(Problem));
     }
@@ -53,9 +53,8 @@ public:
         return true;
     }
 
-    TerrainFileReport EncodeHeights(StringView path, const TerrainFileSize&,
-                                    Span<const uint16> heights,
-                                    Array<TerrainEncodedFile>& encoded) const noexcept override {
+    TerrainFileReport Encode(StringView path, const TerrainFileSize&, Span<const uint16> heights,
+                             Array<TerrainEncodedFile>& encoded) const noexcept override {
         encoded.Clear();
         if (path.EndsWith("Slow.held")) {
             arrived_.Open();

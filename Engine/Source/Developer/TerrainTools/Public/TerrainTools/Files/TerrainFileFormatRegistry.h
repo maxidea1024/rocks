@@ -6,13 +6,14 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
-#include <TerrainTools/Files/TerrainHeightFileFormat.h>
-#include <TerrainTools/Files/TerrainHeightFormatRef.h>
+#include <TerrainTools/Files/TerrainSampleFormat.h>
+#include <TerrainTools/Files/TerrainSampleFormatRef.h>
 
 namespace rocks {
 
 // 지형 파일 형식들이다(Docs/Design/Terrain 7.9.5절 — UE ILandscapeEditorModule의
-// RegisterHeightmapFileFormat). 만들면 PNG와 R16·RAW가 들어 있다. 다른 모듈이 형식을 더하면
+// RegisterHeightmapFileFormat과 RegisterWeightmapFileFormat). 높이와 weight가 목록을 따로 가지므로
+// 같은 확장자를 하나씩 쓸 수 있다(.png, .raw). 다른 모듈이 형식을 더하면
 // 파일 고르기 창과 가져오기가 함께 쓴다.
 //
 // 사용 예:
@@ -29,7 +30,7 @@ public:
     TerrainFileFormatRegistry(const TerrainFileFormatRegistry&) = delete;
     TerrainFileFormatRegistry& operator=(const TerrainFileFormatRegistry&) = delete;
 
-    // 이 모듈의 형식(PNG, R16·RAW)을 더한다. 오류: AddHeight의 것.
+    // 이 모듈의 형식(PNG, RAW)을 두 목록에 더한다. 오류: AddHeight와 AddWeight의 것.
     Result<void> AddDefaults() noexcept;
 
     // 형식을 더한다. 내려갈 수 있는 모듈은 자기 lease를 주고 Shutdown에서 RemoveHeight를
@@ -48,8 +49,18 @@ public:
     // path의 확장자(대소문자 무시)를 읽는 형식이다. 없으면 비어 있다.
     TerrainHeightFormatRef FindHeight(StringView path) const noexcept;
 
+    // 칠 layer의 weight 형식이다. 규칙과 오류는 높이의 것과 같다.
+    Result<void> AddWeight(SharedPtr<const TerrainWeightFileFormat> format,
+                           ModuleLease lease = {}) noexcept;
+    void RemoveWeight(const TerrainWeightFileFormat& format) noexcept;
+    Span<const TerrainWeightFormatRef> WeightFormats() const noexcept {
+        return weights_.View();
+    }
+    TerrainWeightFormatRef FindWeight(StringView path) const noexcept;
+
 private:
     Array<TerrainHeightFormatRef> heights_;
+    Array<TerrainWeightFormatRef> weights_;
 };
 
 } // namespace rocks

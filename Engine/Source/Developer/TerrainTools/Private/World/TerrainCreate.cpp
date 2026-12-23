@@ -34,6 +34,7 @@
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <TerrainTools/World/TerrainCreate.h>
+#include <TerrainTools/World/TerrainCreateTargetLayer.h>
 #include <World/Actor.h>
 #include <World/World.h>
 
@@ -48,6 +49,37 @@ constexpr double TerrainCreateCenterDivisor = 2.0;
 Result<void> TerrainCreateRefuse(StringView reason) noexcept {
     Log::Warning(LogTerrainTools, "Cannot create a terrain: {Reason}", reason);
     return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 칠 layer의 weight를 본다(8.10.6절). weight가 없는 layer는 보지 않는다.
+Result<void> TerrainCreateCheckWeights(Span<const TerrainCreateTargetLayer> layers,
+                                       usize vertexCount) noexcept {
+    for (usize index = 0; index < layers.Size(); ++index) {
+        const TerrainCreateTargetLayer& layer = layers[index];
+        if (layer.weights.IsEmpty()) {
+            continue;
+        }
+
+        if (layer.weights.Size() != vertexCount) {
+            Log::Warning(LogTerrainTools,
+                         "Cannot create a terrain: paint layer {Layer} has {Count} weights but the "
+                         "terrain has {Vertices} vertices",
+                         index, layer.weights.Size(), vertexCount);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (layer.layerInfo.IsNull()) {
+            return TerrainCreateRefuse("a paint layer has weights but no layer info");
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (!layers[other].weights.IsEmpty() && layers[other].layerInfo == layer.layerInfo) {
+                return TerrainCreateRefuse("two paint layers with weights share a layer info");
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 입력을 본다(8.5절 TN2d3 "입력 검사" 순서). 거부면 Warning과 InvalidArgument다.
@@ -77,6 +109,10 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
                      "has {Vertices} vertices",
                      heights.Size(), vertexCount);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto checked = TerrainCreateCheckWeights(params.targetLayers, vertexCount); !checked) {
+        return checked;
     }
 
     const Transform placement(params.rotation, params.location, params.scale);
@@ -113,7 +149,29 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
     return Result<void>::Success();
 }
 
-// component (cx, cy)의 기본 layer 높이를 지형 전체 높이에서 옮긴다(경계 줄은 이웃과 같이 쓴다).
+// 지형 전체 정점 값에서 component (cx, cy)의 것을 옮긴다(경계 줄은 이웃과 같이 쓴다). 0이 아닌
+// 값이 있었는지를 돌려준다.
+template <typename TSample>
+bool TerrainCreateCopySamples(const TerrainSizing& sizing, Span<const TSample> source, int32 cx,
+                              int32 cy, Span<TSample> out) noexcept {
+    const usize quads = static_cast<usize>(sizing.ComponentSizeQuads());
+    const usize verts = quads + 1;
+    const usize stride = static_cast<usize>(sizing.VertexCountX());
+    const usize originX = static_cast<usize>(cx) * quads;
+    const usize originY = static_cast<usize>(cy) * quads;
+    bool hasValue = false;
+    for (usize y = 0; y < verts; ++y) {
+        for (usize x = 0; x < verts; ++x) {
+            const TSample value = source[(originY + y) * stride + originX + x];
+            out[y * verts + x] = value;
+            hasValue = hasValue || value != 0;
+        }
+    }
+
+    return hasValue;
+}
+
+// component (cx, cy)의 기본 layer 높이를 지형 전체 높이에서 옮긴다.
 // heights가 비면 그대로 둔다(TryAddLayer가 32768로 채웠다).
 void TerrainCreateCopyHeights(const TerrainSizing& sizing, Span<const uint16> heights, int32 cx,
                               int32 cy, TerrainEditLayerData& layer) noexcept {
@@ -121,16 +179,32 @@ void TerrainCreateCopyHeights(const TerrainSizing& sizing, Span<const uint16> he
         return;
     }
 
-    const usize quads = static_cast<usize>(sizing.ComponentSizeQuads());
-    const usize verts = quads + 1;
-    const usize stride = static_cast<usize>(sizing.VertexCountX());
-    const usize originX = static_cast<usize>(cx) * quads;
-    const usize originY = static_cast<usize>(cy) * quads;
-    for (usize y = 0; y < verts; ++y) {
-        for (usize x = 0; x < verts; ++x) {
-            layer.heights[y * verts + x] = heights[(originY + y) * stride + originX + x];
+    (void)TerrainCreateCopySamples<uint16>(sizing, heights, cx, cy, layer.heights.View());
+}
+
+// component (cx, cy)의 기본 layer에 칠 layer마다의 weight 평면을 만든다. 모두 0이면 만들지 않는다.
+// scratch는 component 정점 수의 임시 자리다(한 번만 할당하게 부르는 쪽이 준다).
+Result<void> TerrainCreateCopyWeights(const TerrainSizing& sizing,
+                                      Span<const TerrainCreateTargetLayer> targets, int32 cx,
+                                      int32 cy, Span<uint8> scratch,
+                                      TerrainEditLayerData& layer) noexcept {
+    for (const TerrainCreateTargetLayer& target : targets) {
+        if (target.weights.IsEmpty() ||
+            !TerrainCreateCopySamples<uint8>(sizing, target.weights, cx, cy, scratch)) {
+            continue;
+        }
+
+        auto plane = layer.TryAddWeights(target.layerInfo, scratch.Size());
+        if (!plane) {
+            return Result<void>::Failure(plane.Error());
+        }
+
+        for (usize vertex = 0; vertex < scratch.Size(); ++vertex) {
+            plane.Value()->weights[vertex] = scratch[vertex];
         }
     }
+
+    return Result<void>::Success();
 }
 
 // Spawn과 FinishSpawning 사이의 준비다(8.5절 TN2d3 "만드는 것" 2). 실패하면 step에 실패한 일을
@@ -284,6 +358,12 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
         return TerrainCreateFailed("reserve the component data", reserved.Error());
     }
 
+    const usize componentVerts = static_cast<usize>(sizing.ComponentSizeQuads()) + 1;
+    Array<uint8> scratch(TerrainAllocator());
+    if (auto sized = scratch.TryResize(componentVerts * componentVerts); !sized) {
+        return TerrainCreateFailed("reserve the component weights", sized.Error());
+    }
+
     for (int32 cy = 0; cy < sizing.componentCountY; ++cy) {
         for (int32 cx = 0; cx < sizing.componentCountX; ++cx) {
             auto created = TerrainComponentEditData::TryCreate(sizing.ComponentSizeQuads());
@@ -297,6 +377,12 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
             }
 
             TerrainCreateCopyHeights(sizing, heights, cx, cy, *layer.Value());
+            if (auto copied = TerrainCreateCopyWeights(sizing, params.targetLayers, cx, cy,
+                                                       scratch.View(), *layer.Value());
+                !copied) {
+                return TerrainCreateFailed("make the default edit layer weights", copied.Error());
+            }
+
             (void)editData.TryPushBack(Move(created.Value()));
         }
     }

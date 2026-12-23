@@ -44,6 +44,39 @@ int32 CenteredSource(int32 index, int32 need, int32 source) noexcept {
     return math::Clamp(index - offset, 0, source - 1);
 }
 
+template <class TSample>
+Result<void> FitTerrainSamples(Span<const TSample> values, const TerrainFileSize& size,
+                               const TerrainSizing& sizing, Array<TSample>& out) noexcept {
+    out.Clear();
+    if (!size.IsValid() || values.Size() != size.Count()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = sizing.Validate(); !valid) {
+        return valid;
+    }
+
+    const int32 width = sizing.VertexCountX();
+    const int32 height = sizing.VertexCountY();
+    if (auto resized = out.TryResize(static_cast<usize>(width) * static_cast<usize>(height));
+        !resized) {
+        return resized;
+    }
+
+    usize at = 0;
+    for (int32 y = 0; y < height; ++y) {
+        const Span<const TSample> row =
+            values.Slice(static_cast<usize>(CenteredSource(y, height, size.height)) *
+                             static_cast<usize>(size.width),
+                         static_cast<usize>(size.width));
+        for (int32 x = 0; x < width; ++x) {
+            out[at++] = row[static_cast<usize>(CenteredSource(x, width, size.width))];
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 TerrainSizing TerrainImportSizing::Choose(const TerrainFileSize& size,
@@ -83,36 +116,14 @@ bool TerrainImportSizing::IsCropped(const TerrainFileSize& size,
     return sizing.VertexCountX() < size.width || sizing.VertexCountY() < size.height;
 }
 
-Result<void> TerrainImportSizing::Fit(Span<const uint16> heights, const TerrainFileSize& size,
+Result<void> TerrainImportSizing::Fit(Span<const uint16> values, const TerrainFileSize& size,
                                       const TerrainSizing& sizing, Array<uint16>& out) noexcept {
-    out.Clear();
-    if (!size.IsValid() || heights.Size() != size.Count()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+    return FitTerrainSamples(values, size, sizing, out);
+}
 
-    if (auto valid = sizing.Validate(); !valid) {
-        return valid;
-    }
-
-    const int32 width = sizing.VertexCountX();
-    const int32 height = sizing.VertexCountY();
-    if (auto resized = out.TryResize(static_cast<usize>(width) * static_cast<usize>(height));
-        !resized) {
-        return resized;
-    }
-
-    usize at = 0;
-    for (int32 y = 0; y < height; ++y) {
-        const Span<const uint16> row =
-            heights.Slice(static_cast<usize>(CenteredSource(y, height, size.height)) *
-                              static_cast<usize>(size.width),
-                          static_cast<usize>(size.width));
-        for (int32 x = 0; x < width; ++x) {
-            out[at++] = row[static_cast<usize>(CenteredSource(x, width, size.width))];
-        }
-    }
-
-    return Result<void>::Success();
+Result<void> TerrainImportSizing::Fit(Span<const uint8> values, const TerrainFileSize& size,
+                                      const TerrainSizing& sizing, Array<uint8>& out) noexcept {
+    return FitTerrainSamples(values, size, sizing, out);
 }
 
 } // namespace rocks

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -10,7 +11,6 @@
 namespace rocks {
 
 class TerrainToolTarget;
-struct TerrainHeightImage;
 struct TerrainImportPlacement;
 
 // 높이 파일의 값을 지형과 주고받는다(Docs/Design/Terrain 8.9.8절). Import/Export 도구와

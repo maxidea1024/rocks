@@ -7,7 +7,7 @@
 
 namespace rocks {
 
-// 형식이 만든 파일 하나다(TerrainHeightFileFormat::EncodeHeights). 아직 쓰지 않았다.
+// 형식이 만든 파일 하나다(TerrainSampleFormat::Encode). 아직 쓰지 않았다.
 struct TerrainEncodedFile {
     String path{TerrainAllocator()};
     Array<uint8> bytes{TerrainAllocator()};

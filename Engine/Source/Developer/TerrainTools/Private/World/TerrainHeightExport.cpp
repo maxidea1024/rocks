@@ -3,45 +3,16 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../TerrainToolsLog.h"
+#include "TerrainImageExport.h"
 #include "TerrainVertexSource.h"
 
 #include <Core/Containers/Array.h>
-#include <Core/Diagnostics/Log.h>
-#include <Core/Error.h>
-#include <Core/Guid.h>
-#include <Core/Math/IntVector.h>
-#include <Core/Optional.h>
 #include <Terrain/TerrainAllocator.h>
-#include <Terrain/World/TerrainWorldSubsystem.h>
-#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
-#include <TerrainTools/Edit/TerrainVertexRect.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
-#include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
-#include <TerrainTools/World/TerrainWorldEdit.h>
-#include <World/World.h>
 
 namespace rocks {
 
 namespace {
-
-Result<void> HeightExportFailed(const Guid& terrain, StringView what, ErrorCode error) noexcept {
-    Log::Error(LogTerrainTools,
-               "The heights of terrain {Terrain} could not be read: failed to {What}: {Error}",
-               terrain, what, ErrorCodeName(error));
-    return Result<void>::Failure(error);
-}
-
-bool HeightExportHasLayer(const TerrainWorldEdit& edit, const Guid& layerGuid) noexcept {
-    for (usize index = 0; index < edit.LayerCount(); ++index) {
-        if (edit.LayerAt(index).state.layerGuid == layerGuid) {
-            return true;
-        }
-    }
-
-    return false;
-}
 
 // component가 없는 칸을 가장 가까운 component의 값으로 채운다. 값을 가진 정점은 이미 읽었으므로
 // 그림 안에서 베낀다.
@@ -79,9 +50,9 @@ Result<void> HeightExportFillGaps(const TerrainWorldEdit& edit, IntVec2 first,
                     const TerrainVertexPlace place = source.Value().Find(IntVec2(x, y));
                     const IntVec2 key = keys[static_cast<usize>(place.component)];
                     // 이웃과 겹치는 정점은 자기 자리를 읽는다.
-                    image.heights[indexOf(x, y)] =
-                        image.heights[indexOf(key.x * quads + place.index % (quads + 1),
-                                              key.y * quads + place.index / (quads + 1))];
+                    image.values[indexOf(x, y)] =
+                        image.values[indexOf(key.x * quads + place.index % (quads + 1),
+                                             key.y * quads + place.index / (quads + 1))];
                 }
             }
         }
@@ -90,74 +61,31 @@ Result<void> HeightExportFillGaps(const TerrainWorldEdit& edit, IntVec2 first,
     return Result<void>::Success();
 }
 
-// layerGuid가 null이면 병합된 높이다.
-Result<void> HeightExportRead(World& world, const Guid& terrainGuid, const Guid* layerGuid,
+// layerGuid가 null이면 병합한 높이다.
+Result<void> ReadHeightExport(World& world, const Guid& terrainGuid, const Guid* layerGuid,
                               TerrainHeightImage& image) noexcept {
-    auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
-    const Optional<TerrainBrushSpace> space = subsystem != nullptr
-                                                  ? TerrainBrushSpace::Of(*subsystem, terrainGuid)
-                                                  : Optional<TerrainBrushSpace>();
-    if (!space) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    const Optional<TerrainFileSize> size = space->VertexSize();
-    if (!size) {
-        return HeightExportFailed(terrainGuid, "cover its vertices", ErrorCode::CapacityExceeded);
-    }
-
-    const TerrainVertexRect rect{space->extent.min,
-                                 IntVec2(space->extent.max.x - 1, space->extent.max.y - 1)};
-    TerrainDiscardChangeSink discard;
-    auto edit = TerrainWorldEdit::Open(world, terrainGuid, discard);
-    if (!edit) {
-        return HeightExportFailed(terrainGuid, "open the terrain", edit.Error());
-    }
-
-    if (layerGuid != nullptr && !HeightExportHasLayer(edit.Value(), *layerGuid)) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    image.size = *size;
-    if (auto resized = image.heights.TryResize(size->Count()); !resized) {
-        return resized;
-    }
-
-    const TerrainEditData& data = edit.Value().Data();
-    auto read = layerGuid != nullptr ? data.ReadHeights(*layerGuid, rect, image.heights.View())
-                                     : data.ReadMergedHeights(rect, image.heights.View());
-    if (!read) {
-        return HeightExportFailed(terrainGuid, "read the heights", read.Error());
-    }
-
-    return read.Value().skippedVertices > 0
-               ? HeightExportFillGaps(edit.Value(), space->extent.min, image)
-               : Result<void>::Success();
-}
-
-Result<void> HeightExportReadOrClear(World& world, const Guid& terrainGuid, const Guid* layerGuid,
-                                     TerrainHeightImage& image) noexcept {
-    image.size = {};
-    image.heights.Clear();
-    Result<void> read = HeightExportRead(world, terrainGuid, layerGuid, image);
-    if (!read) {
-        image.size = {};
-        image.heights.Clear();
-    }
-
-    return read;
+    const TerrainImageExport out{
+        .world = world, .terrain = terrainGuid, .layer = layerGuid, .kind = StringView("heights")};
+    return out.Apply(
+        image,
+        [&](const TerrainEditData& data, const TerrainVertexRect& rect,
+            Span<uint16> values) noexcept {
+            return layerGuid != nullptr ? data.ReadHeights(*layerGuid, rect, values)
+                                        : data.ReadMergedHeights(rect, values);
+        },
+        HeightExportFillGaps);
 }
 
 } // namespace
 
 Result<void> ReadTerrainLayerHeights(World& world, const Guid& terrainGuid, const Guid& layerGuid,
                                      TerrainHeightImage& image) noexcept {
-    return HeightExportReadOrClear(world, terrainGuid, &layerGuid, image);
+    return ReadHeightExport(world, terrainGuid, &layerGuid, image);
 }
 
 Result<void> ReadTerrainMergedHeights(World& world, const Guid& terrainGuid,
                                       TerrainHeightImage& image) noexcept {
-    return HeightExportReadOrClear(world, terrainGuid, nullptr, image);
+    return ReadHeightExport(world, terrainGuid, nullptr, image);
 }
 
 } // namespace rocks

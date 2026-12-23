@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 가져온 높이에 맞는 새 지형의 크기를 고르고 값을 그 크기로 맞춘다(Docs/Design/Terrain 7.9.5절).
+// 가져온 파일에 맞는 새 지형의 크기를 고르고 값을 그 크기로 맞춘다(Docs/Design/Terrain 7.9.5절).
 struct ROCKS_TERRAINTOOLS_API TerrainImportSizing {
     // size에 맞는 배치다. 꼭 맞는 배치를 큰 subsection부터 찾고, 없으면 current의 subsection 수로
     // 32 × 32 칸 안에 들 때까지 subsection을 키운다(UE ChooseBestComponentSizeForImport). 마지막에
@@ -21,11 +21,14 @@ struct ROCKS_TERRAINTOOLS_API TerrainImportSizing {
     // sizing의 정점이 파일보다 적어 가장자리가 잘리는지다.
     static bool IsCropped(const TerrainFileSize& size, const TerrainSizing& sizing) noexcept;
 
-    // heights(size 크기)를 sizing의 정점 수로 맞춰 out에 담는다. 넘치면 가운데를 쓰고, 모자라면
-    // 가운데에 두고 가장자리 값을 늘인다(UE ExpandCentered). out과 heights는 다른 배열이다. 오류:
-    // 크기가 맞지 않는 heights InvalidArgument, 할당 실패 OutOfMemory(out은 빈다).
-    static Result<void> Fit(Span<const uint16> heights, const TerrainFileSize& size,
+    // values(size 크기)를 sizing의 정점 수로 맞춰 out에 담는다. 넘치면 가운데를 쓰고, 모자라면
+    // 가운데에 두고 가장자리 값을 늘인다(UE ExpandCentered). out과 values는 다른 배열이다. 오류:
+    // 크기가 맞지 않는 values InvalidArgument, 할당 실패 OutOfMemory(out은 빈다). 높이와 weight에
+    // 같은 식을 쓴다.
+    static Result<void> Fit(Span<const uint16> values, const TerrainFileSize& size,
                             const TerrainSizing& sizing, Array<uint16>& out) noexcept;
+    static Result<void> Fit(Span<const uint8> values, const TerrainFileSize& size,
+                            const TerrainSizing& sizing, Array<uint8>& out) noexcept;
 };
 
 } // namespace rocks

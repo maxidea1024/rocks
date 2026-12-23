@@ -8,7 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Terrain/TerrainAllocator.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/Region/TerrainRegionClip.h>
 #include <TerrainTools/Region/TerrainRegionHeights.h>
 
@@ -36,7 +36,7 @@ Result<SharedPtr<const TerrainRegionClip>> MakeTerrainRegionClip(const TerrainHe
 
     // 한 변의 상한은 파일의 것과 같다.
     static_assert(TerrainFileSize::MaxSide <= TerrainRegionClip::MaxSide);
-    if (image.heights.Size() > static_cast<usize>(TerrainRegionClip::MaxSamples)) {
+    if (image.values.Size() > static_cast<usize>(TerrainRegionClip::MaxSamples)) {
         return Made::Failure(ErrorCode::CapacityExceeded);
     }
 
@@ -51,15 +51,15 @@ Result<SharedPtr<const TerrainRegionClip>> MakeTerrainRegionClip(const TerrainHe
         return Made::Failure(id.Error());
     }
 
-    if (auto sized = clip.heights.TryResize(image.heights.Size()); !sized) {
+    if (auto sized = clip.heights.TryResize(image.values.Size()); !sized) {
         return Made::Failure(sized.Error());
     }
 
     clip.id = id.Value();
     clip.samples = IntVec2(image.size.width, image.size.height);
     clip.size = size;
-    for (usize index = 0; index < image.heights.Size(); ++index) {
-        clip.heights[index] = static_cast<float>(image.heights[index]) / RegionHeightsMax;
+    for (usize index = 0; index < image.values.Size(); ++index) {
+        clip.heights[index] = static_cast<float>(image.values[index]) / RegionHeightsMax;
     }
 
     return Made::Success(Move(made.Value()));
@@ -72,7 +72,7 @@ Result<void> ReadTerrainRegionHeights(const TerrainRegionClip& clip,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto sized = out.heights.TryResize(clip.SampleCount()); !sized) {
+    if (auto sized = out.values.TryResize(clip.SampleCount()); !sized) {
         return sized;
     }
 
@@ -80,7 +80,7 @@ Result<void> ReadTerrainRegionHeights(const TerrainRegionClip& clip,
     for (usize index = 0; index < clip.SampleCount(); ++index) {
         // UE는 버림이라 파일을 읽고 다시 쓰면 값이 1씩 줄 수 있다.
         const float height = clip.heights[index] * RegionHeightsMax + RegionHeightsHalf;
-        out.heights[index] = clip.RatioAt(index) > 0.0f ? static_cast<uint16>(height) : uint16{0};
+        out.values[index] = clip.RatioAt(index) > 0.0f ? static_cast<uint16>(height) : uint16{0};
     }
 
     return Result<void>::Success();

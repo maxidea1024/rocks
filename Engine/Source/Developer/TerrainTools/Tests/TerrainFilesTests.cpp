@@ -6,7 +6,7 @@
 #include <Core/Move.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Files/TerrainFileTiles.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
 
 using namespace rocks;
 namespace terrain_files_tests_file {
@@ -423,8 +423,8 @@ public:
         return {};
     }
 
-    TerrainFileReport ReadHeights(platform::FileSystem&, StringView, const TerrainFileSize&,
-                                  Array<uint16>&) const noexcept override {
+    TerrainFileReport Read(platform::FileSystem&, StringView, const TerrainFileSize&,
+                           Array<uint16>&) const noexcept override {
         return {};
     }
 

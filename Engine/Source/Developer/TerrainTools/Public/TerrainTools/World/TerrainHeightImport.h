@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -13,7 +14,6 @@ namespace rocks {
 
 class TerrainChangeSink;
 class World;
-struct TerrainHeightImage;
 
 // 높이 한 장을 World에 놓인 지형의 edit layer 하나에 넣는다(Docs/Design/Terrain 8.9.8절 — UE
 // FLandscapeImportHelper와 FEdModeLandscape::ImportData).

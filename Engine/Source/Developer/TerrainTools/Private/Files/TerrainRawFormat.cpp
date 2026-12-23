@@ -1,8 +1,7 @@
-// 헤더 없는 16 bit 높이 형식(Docs/Design/Terrain 7.9.5절).
-#include "TerrainRawHeightFormat.h"
+// 헤더 없는 형식(Docs/Design/Terrain 7.9.5절, 8.10.6절).
+#include "TerrainRawFormat.h"
 
-#include "TerrainFileMessages.h"
-#include "TerrainHeightBytes.h"
+#include "TerrainSampleBytes.h"
 
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
@@ -13,18 +12,18 @@
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Files/TerrainFileMessages.h>
 
 namespace rocks {
 
 namespace {
 
-constexpr StringView RawExtensions[] = {"r16", "raw"};
-// 정사각형으로 보고 읽어도 되는 확장자다. .raw는 bit 수도 알 수 없다.
-constexpr StringView SixteenBitExtension = "r16";
 constexpr StringView SizeFileExtension = "json";
 
-constexpr TextLiteral RawDescriptionText =
+constexpr TextLiteral RawHeightDescriptionText =
     Loc("TerrainTools.File.RawDescription", "Heightmap .r16/.raw files");
+constexpr TextLiteral RawWeightDescriptionText =
+    Loc("TerrainTools.File.RawWeightDescription", "Layer .r8/.raw files");
 constexpr TextLiteral RawNeedsSizeFileText =
     Loc("TerrainTools.File.RawNeedsSizeFile",
         "\"{File}\" needs a .json file with the same name that gives its width, height and bpp.");
@@ -36,16 +35,38 @@ constexpr TextLiteral RawBadSizeFileText =
     Loc("TerrainTools.File.RawBadSizeFile",
         "\"{File}\" must give width, height and bpp as whole numbers.");
 constexpr TextLiteral RawWrongBitsText =
-    Loc("TerrainTools.File.RawWrongBits", "\"{File}\" gives {Bits} bits per pixel. It must be 16.");
+    Loc("TerrainTools.File.RawWrongBits",
+        "\"{File}\" gives {Bits} bits per pixel. It must be {Needed}.");
 constexpr TextLiteral RawWrongBytesText =
     Loc("TerrainTools.File.RawWrongBytes",
-        "\"{File}\" has {Bytes} bytes, but {Width} x {Height} at 16 bits needs {Needed}.");
+        "\"{File}\" has {Bytes} bytes, but {Width} x {Height} at {Bits} bits needs {Needed}.");
 
-constexpr int64 RawBitsPerPixel = 16;
-constexpr uint64 RawBytesPerPixel = sizeof(uint16);
-constexpr uint64 RawMaxBytes =
-    static_cast<uint64>(TerrainFileSize::MaxSide) * TerrainFileSize::MaxSide * RawBytesPerPixel;
+constexpr uint64 RawBitsPerByte = 8;
 constexpr uint64 SizeFileMaxBytes = 64 * 1024;
+
+// 값의 타입마다 다른 것이다.
+template <class TSample>
+struct RawSampleTraits;
+
+template <>
+struct RawSampleTraits<uint16> {
+    static constexpr const TextLiteral& Description = RawHeightDescriptionText;
+    // 앞의 것은 정사각형으로 보고 읽어도 되는 확장자다. .raw는 bit 수도 알 수 없다.
+    static constexpr StringView Extensions[] = {"r16", "raw"};
+};
+
+template <>
+struct RawSampleTraits<uint8> {
+    static constexpr const TextLiteral& Description = RawWeightDescriptionText;
+    static constexpr StringView Extensions[] = {"r8", "raw"};
+};
+
+template <class TSample>
+constexpr int64 RawBitsPerPixel = static_cast<int64>(sizeof(TSample) * RawBitsPerByte);
+
+template <class TSample>
+constexpr uint64 RawMaxBytes =
+    static_cast<uint64>(TerrainFileSize::MaxSide) * TerrainFileSize::MaxSide * sizeof(TSample);
 
 // 정수로 적은 수다. 1009.0도 받는다(UE는 실수로 읽는다).
 bool ReadWholeNumber(const JsonValue& value, int64& number) noexcept {
@@ -70,6 +91,7 @@ bool ReadWholeNumber(const JsonValue& value, int64& number) noexcept {
 }
 
 // 같은 이름의 .json에서 크기를 읽는다. 없으면 found가 거짓이다.
+template <class TSample>
 TerrainFileReport ReadSizeFile(platform::FileSystem& files, StringView path, bool& found,
                                TerrainFileSize& size) noexcept {
     found = false;
@@ -111,11 +133,12 @@ TerrainFileReport ReadSizeFile(platform::FileSystem& files, StringView path, boo
             RawBadSizeFileText.Format({{"File", TerrainFileMessages::FileName(name)}}));
     }
 
-    if (bits != RawBitsPerPixel) {
+    if (bits != RawBitsPerPixel<TSample>) {
         return TerrainFileReport::Error(
             ErrorCode::Unsupported,
-            RawWrongBitsText.Format(
-                {{"File", TerrainFileMessages::FileName(name)}, {"Bits", bits}}));
+            RawWrongBitsText.Format({{"File", TerrainFileMessages::FileName(name)},
+                                     {"Bits", bits},
+                                     {"Needed", RawBitsPerPixel<TSample>}}));
     }
 
     if (width > TerrainFileSize::MaxSide || height > TerrainFileSize::MaxSide) {
@@ -126,9 +149,10 @@ TerrainFileReport ReadSizeFile(platform::FileSystem& files, StringView path, boo
     return {};
 }
 
+template <class TSample>
 TerrainFileReport CheckRawBytes(StringView path, const TerrainFileSize& size,
                                 uint64 bytes) noexcept {
-    const uint64 needed = static_cast<uint64>(size.Count()) * RawBytesPerPixel;
+    const uint64 needed = static_cast<uint64>(size.Count()) * sizeof(TSample);
     if (bytes == needed) {
         return {};
     }
@@ -139,6 +163,7 @@ TerrainFileReport CheckRawBytes(StringView path, const TerrainFileSize& size,
                                   {"Bytes", bytes},
                                   {"Width", size.width},
                                   {"Height", size.height},
+                                  {"Bits", RawBitsPerPixel<TSample>},
                                   {"Needed", needed}}));
 }
 
@@ -159,6 +184,7 @@ int32 SquareSide(uint64 count) noexcept {
 }
 
 // path와 같은 이름의 .json에 둘 크기다(ReadSizeFile이 읽는다).
+template <class TSample>
 Result<void> EncodeSizeFile(StringView path, const TerrainFileSize& size,
                             TerrainEncodedFile& file) noexcept {
     auto sizePath = Path::SetExtension(TerrainAllocator(), path, SizeFileExtension);
@@ -177,7 +203,7 @@ Result<void> EncodeSizeFile(StringView path, const TerrainFileSize& size,
     (void)writer.Key("height");
     (void)writer.Int64(size.height);
     (void)writer.Key("bpp");
-    (void)writer.Int64(RawBitsPerPixel);
+    (void)writer.Int64(RawBitsPerPixel<TSample>);
     (void)writer.EndObject();
     if (auto finished = writer.Finish(); !finished) {
         return finished;
@@ -189,23 +215,28 @@ Result<void> EncodeSizeFile(StringView path, const TerrainFileSize& size,
 }
 
 // 크기 없이도 정사각형으로 읽는 확장자인지다.
-bool IsSixteenBitPath(StringView path) noexcept {
+template <class TSample>
+bool IsSquareRawPath(StringView path) noexcept {
     const auto extension = Path::Extension(path);
-    return extension && EqualsIgnoringAsciiCase(extension.Value(), SixteenBitExtension);
+    return extension &&
+           EqualsIgnoringAsciiCase(extension.Value(), RawSampleTraits<TSample>::Extensions[0]);
 }
 
 } // namespace
 
-Text TerrainRawHeightFormat::Description() const noexcept {
-    return RawDescriptionText;
+template <class TSample>
+Text TerrainRawFormat<TSample>::Description() const noexcept {
+    return RawSampleTraits<TSample>::Description;
 }
 
-Span<const StringView> TerrainRawHeightFormat::Extensions() const noexcept {
-    return RawExtensions;
+template <class TSample>
+Span<const StringView> TerrainRawFormat<TSample>::Extensions() const noexcept {
+    return RawSampleTraits<TSample>::Extensions;
 }
 
-Result<void> TerrainRawHeightFormat::Companions(StringView path,
-                                                Array<String>& companions) const noexcept {
+template <class TSample>
+Result<void> TerrainRawFormat<TSample>::Companions(StringView path,
+                                                   Array<String>& companions) const noexcept {
     companions.Clear();
     auto sizePath = Path::SetExtension(TerrainAllocator(), path, SizeFileExtension);
     if (!sizePath) {
@@ -215,8 +246,10 @@ Result<void> TerrainRawHeightFormat::Companions(StringView path,
     return companions.TryPushBack(Move(sizePath.Value()));
 }
 
-TerrainFileReport TerrainRawHeightFormat::ReadSizes(platform::FileSystem& files, StringView path,
-                                                    Array<TerrainFileSize>& sizes) const noexcept {
+template <class TSample>
+TerrainFileReport
+TerrainRawFormat<TSample>::ReadSizes(platform::FileSystem& files, StringView path,
+                                     Array<TerrainFileSize>& sizes) const noexcept {
     sizes.Clear();
     platform::FileInfo info;
     if (const platform::FileStatus stated = files.Stat(path.Data(), path.ByteCount(), info);
@@ -226,23 +259,24 @@ TerrainFileReport TerrainRawHeightFormat::ReadSizes(platform::FileSystem& files,
 
     TerrainFileSize size;
     bool found = false;
-    if (TerrainFileReport report = ReadSizeFile(files, path, found, size); report.IsError()) {
+    if (TerrainFileReport report = ReadSizeFile<TSample>(files, path, found, size);
+        report.IsError()) {
         return report;
     }
 
     if (!found) {
-        if (!IsSixteenBitPath(path)) {
+        if (!IsSquareRawPath<TSample>(path)) {
             return TerrainFileReport::Error(
                 ErrorCode::NotFound,
                 RawNeedsSizeFileText.Format({{"File", TerrainFileMessages::FileName(path)}}));
         }
 
-        if (info.size > RawMaxBytes) {
+        if (info.size > RawMaxBytes<TSample>) {
             return TerrainFileMessages::TooLarge(path);
         }
 
         const int32 side =
-            info.size % RawBytesPerPixel == 0 ? SquareSide(info.size / RawBytesPerPixel) : 0;
+            info.size % sizeof(TSample) == 0 ? SquareSide(info.size / sizeof(TSample)) : 0;
         if (side == 0) {
             return TerrainFileReport::Error(
                 ErrorCode::InvalidArgument,
@@ -252,7 +286,8 @@ TerrainFileReport TerrainRawHeightFormat::ReadSizes(platform::FileSystem& files,
         size = {.width = side, .height = side};
     }
 
-    if (TerrainFileReport report = CheckRawBytes(path, size, info.size); report.IsError()) {
+    if (TerrainFileReport report = CheckRawBytes<TSample>(path, size, info.size);
+        report.IsError()) {
         return report;
     }
 
@@ -263,13 +298,14 @@ TerrainFileReport TerrainRawHeightFormat::ReadSizes(platform::FileSystem& files,
     return {};
 }
 
-TerrainFileReport TerrainRawHeightFormat::ReadHeights(platform::FileSystem& files, StringView path,
-                                                      const TerrainFileSize& size,
-                                                      Array<uint16>& heights) const noexcept {
-    heights.Clear();
+template <class TSample>
+TerrainFileReport TerrainRawFormat<TSample>::Read(platform::FileSystem& files, StringView path,
+                                                  const TerrainFileSize& size,
+                                                  Array<TSample>& values) const noexcept {
+    values.Clear();
     Array<uint8> bytes(TerrainAllocator());
     bool existed = false;
-    if (auto read = ReadWholeFile(files, path, RawMaxBytes, bytes, existed); !read) {
+    if (auto read = ReadWholeFile(files, path, RawMaxBytes<TSample>, bytes, existed); !read) {
         return TerrainFileMessages::ReadFailed(path, read.Error());
     }
 
@@ -277,41 +313,45 @@ TerrainFileReport TerrainRawHeightFormat::ReadHeights(platform::FileSystem& file
         return TerrainFileMessages::NotFound(path);
     }
 
-    if (TerrainFileReport report = CheckRawBytes(path, size, bytes.Size()); report.IsError()) {
+    if (TerrainFileReport report = CheckRawBytes<TSample>(path, size, bytes.Size());
+        report.IsError()) {
         return report;
     }
 
-    if (auto resized = heights.TryResize(size.Count()); !resized) {
+    if (auto resized = values.TryResize(size.Count()); !resized) {
         return TerrainFileMessages::OutOfMemory();
     }
 
-    for (usize index = 0; index < heights.Size(); ++index) {
-        heights[index] = static_cast<uint16>(bytes[index * RawBytesPerPixel] |
-                                             (bytes[index * RawBytesPerPixel + 1] << 8));
+    for (usize index = 0; index < values.Size(); ++index) {
+        values[index] = LittleEndianSample<TSample>(bytes.Data(), index);
     }
 
     return {};
 }
 
+template <class TSample>
 TerrainFileReport
-TerrainRawHeightFormat::EncodeHeights(StringView path, const TerrainFileSize& size,
-                                      Span<const uint16> heights,
-                                      Array<TerrainEncodedFile>& encoded) const noexcept {
+TerrainRawFormat<TSample>::Encode(StringView path, const TerrainFileSize& size,
+                                  Span<const TSample> values,
+                                  Array<TerrainEncodedFile>& encoded) const noexcept {
     encoded.Clear();
     TerrainEncodedFile sizeFile;
-    if (auto made = EncodeSizeFile(path, size, sizeFile); !made) {
+    if (auto made = EncodeSizeFile<TSample>(path, size, sizeFile); !made) {
         return TerrainFileMessages::WriteFailed(path, made.Error());
     }
 
-    sizeFile.onlyIfExists = IsSixteenBitPath(path) && size.width == size.height;
-    TerrainEncodedFile values;
-    if (!values.path.TryAssign(path) || !AppendLittleEndianHeights(heights, values.bytes) ||
-        !encoded.TryPushBack(Move(values)) || !encoded.TryPushBack(Move(sizeFile))) {
+    sizeFile.onlyIfExists = IsSquareRawPath<TSample>(path) && size.width == size.height;
+    TerrainEncodedFile file;
+    if (!file.path.TryAssign(path) || !AppendLittleEndianSamples(values, file.bytes) ||
+        !encoded.TryPushBack(Move(file)) || !encoded.TryPushBack(Move(sizeFile))) {
         encoded.Clear();
         return TerrainFileMessages::OutOfMemory();
     }
 
     return {};
 }
+
+template class TerrainRawFormat<uint16>;
+template class TerrainRawFormat<uint8>;
 
 } // namespace rocks

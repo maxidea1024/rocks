@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -10,7 +11,6 @@
 namespace rocks {
 
 class World;
-struct TerrainHeightImage;
 
 // World에 놓인 지형 전체의 높이를 한 장으로 읽는다(Docs/Design/Terrain 8.9.8절 — UE
 // ULandscapeInfo::ExportHeightmap). 크기는 모든 component를 덮는 정점 사각형이고, component가 없는

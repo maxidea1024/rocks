@@ -543,7 +543,7 @@ TEST(TerrainEditMode_ImportFileFitsSizing) {
     scene.FinishImport();
     CHECK(state().isPeak && isSame(state().sizing, fitted));
     REQUIRE(mode.ImportReading() != nullptr);
-    CHECK(mode.ImportReading()->image.heights.Size() == static_cast<usize>(Side) * Side);
+    CHECK(mode.ImportReading()->image.values.Size() == static_cast<usize>(Side) * Side);
     CHECK(history.UndoCount() == 1);
 
     // 읽지 못한 파일은 경로만 바뀌고 까닭이 남는다.

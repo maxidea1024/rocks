@@ -8,9 +8,9 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
-#include <TerrainTools/Files/TerrainHeightFormatRef.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
+#include <TerrainTools/Files/TerrainSampleFormatRef.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 namespace rocks {
 

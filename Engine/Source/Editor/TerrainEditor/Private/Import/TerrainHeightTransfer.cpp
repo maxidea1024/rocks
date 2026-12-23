@@ -12,7 +12,7 @@
 #include <Core/Text/StringView.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
 #include <TerrainTools/World/TerrainHeightImport.h>
 #include <TerrainTools/World/TerrainImportPlacement.h>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -10,7 +11,6 @@
 
 namespace rocks {
 
-struct TerrainHeightImage;
 struct TerrainRegionClip;
 
 // 높이 파일의 그림을 복사본으로 만든다(Docs/Design/Terrain 8.9.8절 "상자의 파일" — UE

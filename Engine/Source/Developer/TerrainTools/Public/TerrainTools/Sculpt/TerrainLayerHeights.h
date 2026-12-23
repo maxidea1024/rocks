@@ -47,6 +47,11 @@ public:
         return grid_;
     }
 
+    // Grid의 모든 값이다(행 우선).
+    Span<uint16> SampleValues() noexcept {
+        return grid_.heights.View();
+    }
+
     // 읽은 때의 값이다. Grid를 고친 뒤에도 그대로다. rect 안의 정점이어야 한다(계약).
     uint16 Before(int32 x, int32 y) const noexcept {
         return original_[grid_.IndexOf(x, y)];

@@ -373,7 +373,7 @@ UE의 Rebuild Materials는 두지 않는다. 조합 머티리얼은 내용으로
 
 **새 지형.** `TerrainCreateTargetLayer`에 `weights`(지형의 정점 수만큼, 비면 칠 없음)를 더한다. 처음 edit layer의 평면이 된다. 모두 0인 component에는 평면을 만들지 않는다. layer info가 null인데 weight가 있거나 수가 다르면 `InvalidArgument`다. 파일을 지형 크기에 맞추는 것은 `TerrainImportSizing::Fit`을 높이와 함께 쓴다.
 
-**나머지 방식의 weight** `ResolveLayeredWeights(Span<TerrainLayeredWeights{values, isBlended}>)`. UE의 `Layered`는 layer마다의 값이 앞 layer들이 남긴 것 가운데 차지하는 비율이다: 위 layer부터 아래로 `아래 = 아래 · (255 − 위) / 255`(반올림)이다. 섞지 않는 layer(`None` 방식)는 줄지도 않고 아래를 줄이지도 않는다. UE는 줄지 않는 것만 거르고, 섞지 않는 layer도 아래를 줄인다. 그러면 섞지 않는 layer가 다른 layer의 칠을 지운다.
+**나머지 방식의 weight** `ResolveLayeredWeights(Span<TerrainLayeredWeights{values, isBlended}>)`. UE의 `Layered`는 layer마다의 값이 앞 layer들이 남긴 것 가운데 차지하는 비율이다. 목록의 마지막이 맨 위이고, 위에서부터 0.5, 0.6, 1.0이면 50%, 30%, 20%다: `값 = 파일의 값 · ∏(1 − 위 layer들의 파일의 값 / 255)`(마지막에 한 번 반올림). 맨 아래가 255면 합이 255다. 섞지 않는 layer(`None` 방식)는 줄지도 않고 아래를 줄이지도 않는다. UE와 다른 점이 둘이다(LandscapeEdit.cpp:3351). UE는 이미 줄인 위 layer의 값으로 다시 줄여, 제 주석의 예(`ELandscapeImportAlphamapType::Layered`)를 넣어도 50%, 30%, 35%가 나온다. 그리고 섞지 않는 layer도 아래를 줄여 다른 layer의 칠을 지운다.
 
 ##### Import/Export 도구의 줄(TN8e2)
 

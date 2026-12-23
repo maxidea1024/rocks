@@ -76,7 +76,7 @@ Result<ObjectHandle> TerrainNewCreate::Run(TerrainToolTarget& target,
     World& world = target.GetWorld();
     Array<uint16> heights(TerrainAllocator());
     if (reading != nullptr) {
-        if (auto fitted = TerrainImportSizing::Fit(reading->image.heights.View(),
+        if (auto fitted = TerrainImportSizing::Fit(reading->image.values.View(),
                                                    reading->image.size, params.sizing, heights);
             !fitted) {
             Log::Error(LogTerrainEditor,

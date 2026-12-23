@@ -1,5 +1,5 @@
 // 지형 파일 형식들이 함께 쓰는 까닭(Docs/Design/Terrain 7.9.5절).
-#include "TerrainFileMessages.h"
+#include <TerrainTools/Files/TerrainFileMessages.h>
 
 #include <Core/Text/Path.h>
 #include <Localization/Loc.h>
@@ -15,8 +15,10 @@ constexpr TextLiteral FileReadFailedText =
     Loc("TerrainTools.File.ReadFailed", "\"{File}\" could not be read: {Error}.");
 constexpr TextLiteral FileWriteFailedText =
     Loc("TerrainTools.File.WriteFailed", "\"{File}\" could not be written: {Error}.");
-constexpr TextLiteral FileNotWritableText = Loc(
-    "TerrainTools.File.NotWritable", "\"{File}\" is not a kind of file heights can be written to.");
+constexpr TextLiteral FileNotWritableText =
+    Loc("TerrainTools.File.NotWritable", "\"{File}\" is not a kind of file that can be written.");
+constexpr TextLiteral FileUnknownFormatText = Loc(
+    "TerrainTools.File.UnknownFormat", "\"{File}\" is not a kind of file that can be imported.");
 constexpr TextLiteral FileCorruptText =
     Loc("TerrainTools.File.Corrupt", "\"{File}\" is damaged and cannot be read.");
 constexpr TextLiteral FileTooLargeText =
@@ -39,6 +41,11 @@ TerrainFileReport TerrainFileMessages::WriteFailed(StringView path, ErrorCode er
                                           FileWriteFailedText.Format(
                                               {{"File", FileName(path)},
                                                {"Error", Text::FromValue(ErrorCodeName(error))}}));
+}
+
+TerrainFileReport TerrainFileMessages::UnknownFormat(StringView path) noexcept {
+    return TerrainFileReport::Error(ErrorCode::Unsupported,
+                                    FileUnknownFormatText.Format({{"File", FileName(path)}}));
 }
 
 TerrainFileReport TerrainFileMessages::NotWritable(StringView path) noexcept {

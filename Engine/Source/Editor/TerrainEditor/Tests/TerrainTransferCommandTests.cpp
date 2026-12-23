@@ -16,8 +16,8 @@
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainHeightFile.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleFile.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
@@ -145,7 +145,7 @@ struct CommandScene : ServiceTerrainScene {
         CHECK(!report.IsError());
         if (!report.IsError()) {
             image.size = file.Sizes()[0];
-            CHECK(!file.Read(ImportTestFolder::Files(), 0, image.heights).IsError());
+            CHECK(!file.Read(ImportTestFolder::Files(), 0, image.values).IsError());
         }
 
         return image;
@@ -170,7 +170,7 @@ struct CommandScene : ServiceTerrainScene {
 };
 
 bool IsAll(const TerrainHeightImage& image, uint16 height) noexcept {
-    for (const uint16 value : image.heights) {
+    for (const uint16 value : image.values) {
         if (value != height) {
             return false;
         }
@@ -180,8 +180,8 @@ bool IsAll(const TerrainHeightImage& image, uint16 height) noexcept {
 }
 
 uint16 HeightAt(const TerrainHeightImage& image, IntVec2 at) noexcept {
-    return image.heights[static_cast<usize>(at.y) * static_cast<usize>(image.size.width) +
-                         static_cast<usize>(at.x)];
+    return image.values[static_cast<usize>(at.y) * static_cast<usize>(image.size.width) +
+                        static_cast<usize>(at.x)];
 }
 
 template <typename Options, typename... Args>
@@ -259,8 +259,8 @@ TEST(TerrainTransferCommand_ImportsAndExports) {
     CHECK(IsAll(scene.SavedHeights(OpsBase), CommandHeight));
     const TerrainHeightImage kept = scene.SavedHeights(OpsUpper);
     REQUIRE(kept.IsValid() && kept.size == upper.size);
-    for (usize index = 0; index < upper.heights.Size(); ++index) {
-        REQUIRE(kept.heights[index] == upper.heights[index]);
+    for (usize index = 0; index < upper.values.Size(); ++index) {
+        REQUIRE(kept.values[index] == upper.values[index]);
     }
 
     CHECK(scene.Export(CommandLevel, scene.File("Out.r16")) == CommandDone);

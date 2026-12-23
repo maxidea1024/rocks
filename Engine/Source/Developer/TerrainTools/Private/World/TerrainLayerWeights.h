@@ -6,6 +6,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Rect.h>
 #include <Core/Result.h>
@@ -38,6 +39,10 @@ public:
         return weights_[IndexOf(x, y)];
     }
 
+    // Bounds()의 모든 값이다(행 우선).
+    Span<uint8> SampleValues() noexcept {
+        return weights_.View();
+    }
     // 읽은 때의 값이다.
     uint8 Before(int32 x, int32 y) const noexcept {
         return original_[IndexOf(x, y)];

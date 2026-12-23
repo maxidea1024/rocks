@@ -7,7 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Thread.h>
 #include <Terrain/TerrainAllocator.h>
-#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TestSupport/Test.h>
 
 #include "../Private/Import/TerrainHeightWriter.h"
@@ -39,7 +39,7 @@ struct WriterScene {
         TerrainHeightImage image;
         image.size = WriterTestSize;
         for (usize index = 0; index < WriterTestSize.Count(); ++index) {
-            CHECK(image.heights.TryPushBack(static_cast<uint16>(first + index)));
+            CHECK(image.values.TryPushBack(static_cast<uint16>(first + index)));
         }
 
         return image;
