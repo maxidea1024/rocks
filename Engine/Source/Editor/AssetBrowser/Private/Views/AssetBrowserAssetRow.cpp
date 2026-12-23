@@ -326,6 +326,12 @@ bool AssetBrowserAssetRow::HasVisibleCaption() const noexcept {
            AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
 }
 
+void AssetBrowserAssetRow::ReleaseThumbnail() noexcept {
+    if (thumbnail_) {
+        thumbnail_->Clear();
+    }
+}
+
 void AssetBrowserAssetRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;

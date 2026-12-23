@@ -31,9 +31,9 @@ public:
     AssetThumbnailDiskStore(const AssetThumbnailDiskStore&) = delete;
     AssetThumbnailDiskStore& operator=(const AssetThumbnailDiskStore&) = delete;
 
-    // directory를 쓰기 시작한다. 그전에는 읽을 그림이 없고 쓰기는 버린다. 워커를 띄우고 폴더
-    // 정리를 맡긴다. 정리가 끝나기 전의 읽기는 그 뒤에 돈다. 오류: 두 번
-    // AlreadyExists, 폴더 이름 복사·워커 시작 실패.
+    // directory를 쓰기 시작한다. 그전에는 읽을 그림이 없고 쓰기는 버린다. 폴더 정리는 첫 그림을
+    // 읽고 맡긴 일이 없을 때 Tick이 한 번 한다(처음 여는 폴더의 그림이 정리를 기다리지 않는다).
+    // 오류: 두 번 AlreadyExists, 폴더 이름 복사·워커 시작 실패.
     Result<void> Start(StringView directory) noexcept;
 
     Result<void> BeginRead(const ContentHash& key) noexcept override;
@@ -66,6 +66,8 @@ private:
     void Run(Job& job) noexcept;
     Result<void> Submit(UniquePtr<Job>&& job) noexcept;
     Job* FindRead(const ContentHash& key, usize& at) const noexcept;
+    // 폴더 정리를 맡긴다.
+    Result<void> SubmitTrim() noexcept;
 
     Allocator& allocator_;
     platform::FileSystem& files_;
@@ -75,6 +77,9 @@ private:
     // 쓰기·정리의 마지막 오류다(같은 오류가 이어지면 처음 한 번만 남긴다).
     ErrorCode reportedError_ = ErrorCode::None;
     bool started_ = false;
+    // 그림을 하나라도 읽어 보았다.
+    bool hasRead_ = false;
+    bool hasTrimmed_ = false;
 };
 
 } // namespace rocks::editor

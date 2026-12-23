@@ -155,6 +155,10 @@ void ShellUnsavedEdits::Tick() noexcept {
     SendRefresh();
 }
 
+bool ShellUnsavedEdits::IsEditing() const noexcept {
+    return started_ && host_.IsEditing();
+}
+
 bool ShellUnsavedEdits::HasPendingWork() const noexcept {
     if (!started_) {
         return false;

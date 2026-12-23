@@ -172,6 +172,8 @@ private:
         // 만들지 못한 열쇠다(STD346).
         ContentHash failedKey{};
         bool hasFailed = false;
+        // 오래 걸려 다음 것에 차례를 넘긴 적이 있다(로그는 처음 한 번만).
+        bool hasYielded = false;
         ui::UiTextureId texture{};
         uint32 width = 0;
         uint32 height = 0;
@@ -196,8 +198,11 @@ private:
         uint32 width = 0;
         uint32 height = 0;
         uint64 capture = 0;
+        // 시작한 뒤 지난 Tick 수다(STD348).
+        uint32 ticks = 0;
         bool usesStage = false;
         bool isDrawing = false;
+        // capture를 걸었고 아직 가져가지 않았다.
         bool isCapturing = false;
     };
 
@@ -210,15 +215,23 @@ private:
     // 색인·등록이 바뀌었으면 모든 열쇠를 다시 셈하게 한다.
     void NoteChanges() noexcept;
     void UpdateKey(Entry& entry) noexcept;
+    // 지금 열쇠가 만들지 못한 열쇠인가다(STD346).
+    static bool HasFailedKey(const Entry& entry) noexcept;
     void AdvanceReads() noexcept;
     void StartReads() noexcept;
     void AdvancePainting() noexcept;
+    // 너무 오래 걸리면 만들던 것을 놓고 줄의 맨 뒤로 보낸다(STD348).
+    void YieldPainting(Entry* entry) noexcept;
+    // asset 말고 만들 차례인 항목이 있는가다.
+    bool HasOtherUnpainted(AssetId asset) const noexcept;
     // 만들던 것을 한 걸음 나아가게 한다. 그림을 image에 다 읽었으면 참이다.
     Result<bool> StepPainting(Painting& painting, raster::RasterImage& image) noexcept;
     void StartPainting() noexcept;
     Result<void> BeginPainting(const Entry& entry) noexcept;
     // 만들던 것을 놓는다(렌더 타깃 포함).
     void DropPainting() noexcept;
+    // 버린 그림의 읽기 결과를 렌더러에서 거둔다.
+    void CollectAbandoned() noexcept;
     // 일감에 무대를 빌려준다(없으면 만든다).
     Result<AssetThumbnailStage*> LendStage() noexcept;
     // 만들던 일감이 무대를 쓰지 않고 쉰 지 오래면 놓는다.
@@ -252,6 +265,8 @@ private:
     UniquePtr<Painting> painting_;
     // 열쇠를 셈할 때 닿은 에셋이다(재사용하는 버퍼).
     Array<AssetId> closure_;
+    // 읽기를 건 채 버린 그림의 읽기 번호다.
+    Array<uint64> abandoned_;
     uint64 indexRevision_ = 0;
     uint64 kindRevision_ = 0;
     uint64 editRevision_ = 0;

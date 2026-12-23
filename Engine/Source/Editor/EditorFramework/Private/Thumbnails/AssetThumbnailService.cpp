@@ -22,12 +22,15 @@ namespace {
 constexpr uint32 MaxPendingReads = 8;
 // 그림 한 픽셀의 byte 수다(RGBA8).
 constexpr usize ThumbnailBytesPerPixel = 4;
+// 이만큼 Tick이 지나도 다 만들지 못했으면 기다리는 다음 것에 차례를 준다(STD348). 60fps에서
+// 10초쯤이다.
+constexpr uint32 MaxPaintingTicks = 600;
 
 } // namespace
 
 AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept
     : allocator_(allocator), sources_(Move(sources)), entries_(allocator), holders_(allocator),
-      closure_(allocator), indexRevision_(sources_.index.Revision()),
+      closure_(allocator), abandoned_(allocator), indexRevision_(sources_.index.Revision()),
       kindRevision_(sources_.kinds.Revision()),
       editRevision_(sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
@@ -207,11 +210,7 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
             entry.hasKey = true;
             // 읽는 중이던 앞 열쇠의 결과는 AdvanceReads가 버리고 새 열쇠로 다시 읽는다.
             if (entry.stage != Stage::Reading) {
-                entry.stage = Stage::Wanted;
-            }
-
-            if (entry.hasFailed && entry.failedKey == entry.key) {
-                entry.stage = Stage::Settled;
+                entry.stage = HasFailedKey(entry) ? Stage::Settled : Stage::Wanted;
             }
 
             return;
@@ -237,6 +236,10 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
     entry.hasChanged = true;
 }
 
+bool AssetThumbnailService::HasFailedKey(const Entry& entry) noexcept {
+    return entry.hasFailed && entry.failedKey == entry.key;
+}
+
 void AssetThumbnailService::AdvanceReads() noexcept {
     for (Entry& entry : entries_) {
         if (entry.stage != Stage::Reading) {
@@ -255,13 +258,12 @@ void AssetThumbnailService::AdvanceReads() noexcept {
         }
 
         if (!(entry.key == entry.readKey)) {
-            const bool hasFailed = entry.hasFailed && entry.failedKey == entry.key;
-            entry.stage = hasFailed ? Stage::Settled : Stage::Wanted;
+            entry.stage = HasFailedKey(entry) ? Stage::Settled : Stage::Wanted;
             continue;
         }
 
         if (read == AssetThumbnailRead::Missing) {
-            entry.stage = Stage::Unpainted;
+            entry.stage = HasFailedKey(entry) ? Stage::Settled : Stage::Unpainted;
             continue;
         }
 
@@ -344,6 +346,7 @@ void AssetThumbnailService::AdvancePainting() noexcept {
     raster::RasterImage image(allocator_);
     auto done = StepPainting(painting, image);
     if (done && !done.Value()) {
+        YieldPainting(entry);
         return;
     }
 
@@ -379,6 +382,36 @@ void AssetThumbnailService::AdvancePainting() noexcept {
     }
 
     reportedWrite_ = error;
+}
+
+void AssetThumbnailService::YieldPainting(Entry* entry) noexcept {
+    ++painting_->ticks;
+    // 읽기를 걸었으면 곧 끝난다. 기다리는 것이 없으면 계속 만든다.
+    if (entry == nullptr || painting_->ticks < MaxPaintingTicks || painting_->isCapturing ||
+        !HasOtherUnpainted(entry->asset)) {
+        return;
+    }
+
+    if (!entry->hasYielded) {
+        Log::Info(LogEditorFramework,
+                  "The thumbnail of asset {Asset} is still waiting for its {Stage}; other "
+                  "thumbnails are made first",
+                  entry->asset, painting_->isDrawing ? "content and shaders" : "asset to load");
+    }
+
+    entry->hasYielded = true;
+    entry->order = nextOrder_++;
+    DropPainting();
+}
+
+bool AssetThumbnailService::HasOtherUnpainted(AssetId asset) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (!(entry.asset == asset) && entry.holders > 0 && entry.stage == Stage::Unpainted) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
@@ -428,10 +461,15 @@ Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
         painting.isCapturing = true;
     }
 
-    if (auto taken = sources_.renderer.TakeCapture(painting.capture, image.pixels); !taken) {
-        // 아직 GPU가 그리는 중이면 다음 Tick에 다시 본다.
-        return taken.Error() == ErrorCode::NotReady ? Result<bool>::Success(false)
-                                                    : Result<bool>::Failure(taken.Error());
+    auto taken = sources_.renderer.TakeCapture(painting.capture, image.pixels);
+    if (!taken && taken.Error() == ErrorCode::NotReady) {
+        // 아직 GPU가 그리는 중이다. 다음 Tick에 다시 본다.
+        return Result<bool>::Success(false);
+    }
+
+    painting.isCapturing = false;
+    if (!taken) {
+        return Result<bool>::Failure(taken.Error());
     }
 
     if (image.pixels.Size() !=
@@ -516,6 +554,12 @@ void AssetThumbnailService::DropPainting() noexcept {
         return;
     }
 
+    if (painting_->isCapturing) {
+        // 결과를 가져가지 않으면 렌더러에 남는다. 기억하지 못하면(할당 실패) 편집기를 닫을
+        // 때까지다.
+        (void)abandoned_.TryPushBack(painting_->capture);
+    }
+
     // 일감이 렌더 타깃에 건 그리기를 먼저 거둔 뒤 타깃을 놓는다.
     painting_->job.Reset();
     if (painting_->target != ui::NoUiTexture) {
@@ -523,6 +567,16 @@ void AssetThumbnailService::DropPainting() noexcept {
     }
 
     painting_.Reset();
+}
+
+void AssetThumbnailService::CollectAbandoned() noexcept {
+    for (usize at = abandoned_.Size(); at > 0; --at) {
+        Array<uint8> pixels(allocator_);
+        const auto taken = sources_.renderer.TakeCapture(abandoned_[at - 1], pixels);
+        if (taken || taken.Error() != ErrorCode::NotReady) {
+            (void)abandoned_.TryRemoveAt(at - 1);
+        }
+    }
 }
 
 Result<AssetThumbnailStage*> AssetThumbnailService::LendStage() noexcept {
@@ -598,6 +652,7 @@ Result<void> AssetThumbnailService::Show(Entry& entry, const raster::RasterImage
     entry.width = image.width;
     entry.height = image.height;
     entry.hasFailed = false;
+    entry.hasYielded = false;
     entry.hasChanged = true;
     return Result<void>::Success();
 }
@@ -652,9 +707,12 @@ void AssetThumbnailService::Trim() noexcept {
 void AssetThumbnailService::Tick(double now) noexcept {
     now_ = now;
     sources_.store.Tick();
+    CollectAbandoned();
     NoteChanges();
     for (Entry& entry : entries_) {
-        if (entry.isKeyStale && entry.holders > 0) {
+        // 만드는 중인 것은 쥔 쪽이 없어도 셈한다. 상관없는 에셋이 바뀌었다고 버리지 않는다.
+        const bool isPainting = painting_ && painting_->asset == entry.asset;
+        if (entry.isKeyStale && (entry.holders > 0 || isPainting)) {
             UpdateKey(entry);
         }
     }

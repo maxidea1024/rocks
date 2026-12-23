@@ -1008,6 +1008,9 @@ void AssetBrowserView::SetViewMode(AssetBrowserViewMode mode) noexcept {
         for (const uint64 key : previous->SelectedKeys()) {
             WarnFailure(current->SetItemSelection(key, true), "restore the selection");
         }
+
+        // 숨은 보기의 행이 썸네일을 계속 만들게 하지 않는다.
+        previous->ReleaseAllRows();
     }
 
     // 타일 보기는 Name 오름차순이다 — 그 밖의 정렬은 되돌린다(견본 D14).
@@ -1152,6 +1155,7 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
     }
 
     tiles_->Refresh();
+    topTile_.Reset();
     list_->Refresh();
     if (keepScroll) {
         // 고른 항목은 키로 다시 고른다(사라진 것은 빠진다).
@@ -1671,6 +1675,7 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     arranging_ = false;
+    topTile_.Reset();
     // 배치 중 확정된 이름은 목록 배치가 끝난 뒤 바꾼다(목록 배치 안에서 모델을 바꾸지 않는다 —
     // 22.5절 ST8a5b 7). 새 에셋 임시 항목이면 만들거나 버린다(33.12절 5).
     if (commitKey_ != 0) {

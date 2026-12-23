@@ -118,6 +118,29 @@ TEST(AssetThumbnail_FadesInWhenImageArrives) {
     CHECK(boxes[0].geometry.size == Vec2(ThumbnailArea.x, ThumbnailArea.y * 0.5f));
 }
 
+// 목록이 반납한 행은 만들 것을 남기지 않는다. 다시 보이면 있던 그림이 바로 나온다.
+TEST(AssetThumbnail_ClearDropsRequest) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    ElementBench bench(rig);
+    const SharedPtr<AssetThumbnail> thumbnail = bench.Add();
+    REQUIRE(thumbnail);
+    REQUIRE(thumbnail->Show(ContentOf(AxleId)));
+    thumbnail->Clear();
+    rig.Settle();
+    CHECK(rig.jobs.made.IsEmpty());
+    CHECK(!thumbnail->HasImage());
+
+    REQUIRE(thumbnail->Show(ContentOf(AxleId)));
+    rig.Settle();
+    CHECK(thumbnail->HasImage());
+    thumbnail->Clear();
+    CHECK(!thumbnail->HasImage());
+    REQUIRE(thumbnail->Show(ContentOf(AxleId)));
+    CHECK(thumbnail->ImageOpacity() == 1.0f);
+    CHECK(rig.jobs.made.Size() == 1);
+}
+
 TEST(AssetThumbnail_ShowsLoadedImageAtOnce) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());

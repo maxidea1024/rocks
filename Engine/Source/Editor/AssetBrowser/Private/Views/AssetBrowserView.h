@@ -9,6 +9,7 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -733,6 +734,10 @@ private:
     AssetBrowserPreferences preferences_;
     AssetBrowserViewMode mode_ = AssetBrowserViewMode::Tiles;
     AssetThumbnailSize thumbnailSize_ = AssetThumbnailSize::Medium;
+    // 크기를 바꾼 뒤 배치가 끝날 때까지 맨 위에 둘 타일이다.
+    Optional<uint32> topTile_;
+    // Ctrl+휠이 아직 한 칸이 되지 않은 나머지다.
+    float wheelNotches_ = 0.0f;
     AssetBrowserSortColumn sortColumn_ = AssetBrowserSortColumn::Name;
     bool sortAscending_ = true;
     bool showEngine_ = true;

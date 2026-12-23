@@ -9,10 +9,12 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // Asset Browser 본체의 타일 크기다(Docs/Design/RocksStrata 52.4절 11): 여섯 단계, Settings 메뉴의
 // Thumbnail Size, Ctrl+휠, 사용자 설정.
@@ -52,6 +54,13 @@ constexpr ThumbnailSizeCapture ThumbnailSizeCaptures[] = {
     {AssetThumbnailSize::Tiny, "AssetThumbnailsTiny.ppm"},
     {AssetThumbnailSize::Huge, "AssetThumbnailsHuge.ppm"}};
 
+// 이름과 형식이 보이거나, 둘 다 없고 타일의 툴팁이 이름을 대신하는가다.
+bool HasExpectedCaption(const AssetBrowserAssetRow& row, bool isCaptioned) noexcept {
+    const bool hasName = row.NameEditor()->GetVisibility() != ui::Visibility::Collapsed;
+    const bool hasType = row.TypeLabel()->GetVisibility() != ui::Visibility::Collapsed;
+    return hasName == isCaptioned && hasType == isCaptioned && row.HasToolTip() != isCaptioned;
+}
+
 } // namespace
 
 void AssetBrowserView::AttachPreferences() noexcept {
@@ -77,10 +86,15 @@ void AssetBrowserView::SetThumbnailSize(AssetThumbnailSize size) noexcept {
         return;
     }
 
-    // 맨 위에 보이던 타일이 바꾼 뒤에도 맨 위다.
-    const double line =
-        math::Floor(tiles_->ScrollOffset() / AssetTileMetricsOf(thumbnailSize_).Height());
-    const usize top = static_cast<usize>(line) * tiles_->ItemsPerLine();
+    // 맨 위에 보이던 타일이 바꾼 뒤에도 맨 위다. 배치 전에 또 바꾸면 스크롤 위치가 아직 앞 크기의
+    // 것이라 처음 기억한 타일을 쓴다.
+    if (!topTile_) {
+        const double line =
+            math::Floor(tiles_->ScrollOffset() / AssetTileMetricsOf(thumbnailSize_).Height());
+        topTile_ = static_cast<uint32>(line) * tiles_->ItemsPerLine();
+    }
+
+    const uint32 top = *topTile_;
     thumbnailSize_ = size;
     ApplyTileSize();
     for (usize at = 0; at < tiles_->ChildCount(); ++at) {
@@ -90,8 +104,8 @@ void AssetBrowserView::SetThumbnailSize(AssetThumbnailSize size) noexcept {
     }
 
     if (top != 0 && top < shown_.Size()) {
-        tiles_->SetScrollIntoViewAlignment(ui::ScrollIntoViewAlignment::Start);
-        if (auto scrolled = tiles_->ScrollIndexIntoView(static_cast<uint32>(top)); !scrolled) {
+        auto scrolled = tiles_->ScrollIndexIntoView(top, ui::ScrollIntoViewAlignment::Start);
+        if (!scrolled) {
             Log::Warning(LogAssetBrowser,
                          "The Asset Browser scroll position could not be kept ({Error})",
                          ErrorCodeName(scrolled.Error()));
@@ -120,7 +134,18 @@ bool AssetBrowserView::ResizeByWheel(const ui::PointerEvent& event) noexcept {
         return false;
     }
 
-    ChooseThumbnailSize(StepThumbnailSize(thumbnailSize_, event.wheel > 0.0f ? 1 : -1));
+    // 정밀 터치패드는 한 칸을 잘게 나누어 보낸다. 방향을 바꾸면 새로 모은다.
+    if (wheelNotches_ * event.wheel < 0.0f) {
+        wheelNotches_ = 0.0f;
+    }
+
+    wheelNotches_ += event.wheel;
+    const int32 steps = static_cast<int32>(wheelNotches_);
+    wheelNotches_ -= static_cast<float>(steps);
+    if (steps != 0) {
+        ChooseThumbnailSize(StepThumbnailSize(thumbnailSize_, steps));
+    }
+
     return true;
 }
 
@@ -161,10 +186,10 @@ bool AssetBrowserView::CheckThumbnailSizes(const PanelSelfCheckContext& context)
             passed = false;
         }
 
-        const bool isCaptioned = AssetTileMetricsOf(capture.size).hasCaption;
         for (usize at = 0; at < tiles_->ChildCount(); ++at) {
             const auto* row = ui::ElementCast<AssetBrowserAssetRow>(tiles_->ChildAt(at));
-            if (row != nullptr && row->HasVisibleCaption() != isCaptioned) {
+            if (row != nullptr &&
+                !HasExpectedCaption(*row, AssetTileMetricsOf(capture.size).hasCaption)) {
                 Log::Error(LogAssetBrowser,
                            "Shell self-test check failed: the tile names do not follow the "
                            "thumbnail size {Size}",

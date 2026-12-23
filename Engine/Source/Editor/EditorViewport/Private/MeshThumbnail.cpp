@@ -153,57 +153,60 @@ public:
     }
 
     Result<bool> IsDrawn() noexcept override {
-        if (!stage_.IsDrawn()) {
-            return Result<bool>::Success(false);
-        }
-
+        const bool isDrawn = stage_.IsDrawn();
         if (desc_.material.IsNull()) {
-            return Result<bool>::Success(true);
+            return Result<bool>::Success(isDrawn);
         }
 
-        const Result<void> shown = CheckMaterial();
-        return shown ? Result<bool>::Success(true) : Result<bool>::Failure(shown.Error());
+        // 그릴 수 없는 머티리얼은 다른 로드를 기다리지 않고 바로 안다.
+        auto isReady = IsMaterialReady(isDrawn);
+        if (!isReady || !isReady.Value()) {
+            return isReady;
+        }
+
+        return Result<bool>::Success(isDrawn);
     }
 
 private:
-    // 머티리얼이 제 모습으로 그려졌는가다. 렌더러는 쓸 수 없는 머티리얼 대신 기본 머티리얼을
-    // 그린다.
-    Result<void> CheckMaterial() const noexcept {
+    // 머티리얼을 제 모습으로 그릴 준비가 됐는가다. 렌더러는 쓸 수 없는 머티리얼 대신 기본
+    // 머티리얼을 그리므로 그런 머티리얼은 오류다. isDrawn은 무대가 다 그렸는가다.
+    Result<bool> IsMaterialReady(bool isDrawn) const noexcept {
         MaterialRenderInfo info;
         const MaterialRenderCache* materials = scenes_.Materials();
         const RenderSceneConnection* connection = scenes_.SceneConnection();
         if (materials == nullptr || connection == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotReady);
+            return Result<bool>::Failure(ErrorCode::NotReady);
         }
 
         if (!materials->Find(desc_.material, info)) {
-            return Result<void>::Failure(ErrorCode::NotFound);
+            // 장면이 아직 머티리얼을 청하지 않았다. 다 그렸는데도 없으면 쓸 수 없는 것이다.
+            return isDrawn ? Result<bool>::Failure(ErrorCode::NotFound)
+                           : Result<bool>::Success(false);
         }
 
         if (info.state != MaterialRenderState::Ready || info.desc == nullptr) {
-            return Result<void>::Failure(info.error != ErrorCode::None ? info.error
-                                                                       : ErrorCode::NotReady);
+            return info.error != ErrorCode::None ? Result<bool>::Failure(info.error)
+                                                 : Result<bool>::Success(false);
         }
 
         if (info.refreshFailed) {
             // 그려진 것은 마지막으로 성공한 앞 판이다.
-            return Result<void>::Failure(ErrorCode::DependencyFailed);
+            return Result<bool>::Failure(ErrorCode::DependencyFailed);
         }
 
         auto isSurface = IsSurfaceMaterial(*info.desc);
         if (!isSurface) {
-            return Result<void>::Failure(isSurface.Error());
+            return Result<bool>::Failure(isSurface.Error());
         }
 
         if (!isSurface.Value()) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            return Result<bool>::Failure(ErrorCode::Unsupported);
         }
 
         const RenderSceneShaderReadiness shaders = connection->ShaderReadinessOf(desc_.material);
-        const bool hasShaders = shaders == RenderSceneShaderReadiness::Ready ||
-                                shaders == RenderSceneShaderReadiness::NotSource;
-        return hasShaders ? Result<void>::Success()
-                          : Result<void>::Failure(ErrorCode::DependencyFailed);
+        return IsRenderSceneShaderFatal(shaders)
+                   ? Result<bool>::Failure(ErrorCode::DependencyFailed)
+                   : Result<bool>::Success(shaders != RenderSceneShaderReadiness::Waiting);
     }
 
     AssetThumbnailStage& stage_;

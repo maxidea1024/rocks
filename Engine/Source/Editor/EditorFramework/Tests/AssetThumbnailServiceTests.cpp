@@ -222,6 +222,89 @@ TEST(AssetThumbnailService_KeepsOldImageUntilReplaced) {
     CHECK(rig.renderer.LiveTextures() == 1);
 }
 
+// 끝나지 않는 일감은 기다리는 다음 것에 차례를 준다. 기다리는 것이 없으면 계속 만든다.
+TEST(AssetThumbnailService_SlowPaintingYields) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.jobs.isReady = false;
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    constexpr uint32 LongEnough = 2000;
+    for (uint32 step = 0; step < LongEnough; ++step) {
+        rig.service->Tick(rig.now);
+    }
+
+    CHECK(rig.jobs.made.Size() == 1);
+    CHECK(rig.jobs.live == 1);
+
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    for (uint32 step = 0; step < 8; ++step) {
+        rig.service->Tick(rig.now);
+    }
+
+    REQUIRE(rig.jobs.made.Size() == 2);
+    CHECK(rig.jobs.made[1] == FixedId(AxleId));
+    CHECK(rig.jobs.live == 1);
+
+    // 넘긴 것은 뒤에서 다시 만든다.
+    rig.jobs.isReady = true;
+    rig.Settle();
+    REQUIRE(rig.jobs.made.Size() == 3);
+    CHECK(rig.jobs.made[2] == FixedId(WheelId));
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+}
+
+// 쥔 쪽이 없는 만드는 중인 그림도 상관없는 에셋이 바뀌었다고 버리지 않는다.
+TEST(AssetThumbnailService_KeepsPaintingWhenOthersChange) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.jobs.isReady = false;
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    for (uint32 step = 0; step < 8; ++step) {
+        rig.service->Tick(rig.now);
+    }
+
+    REQUIRE(rig.jobs.live == 1);
+    wheel.Reset();
+    REQUIRE(rig.Save(AxleId, 6));
+    rig.service->Tick(rig.now);
+    CHECK(rig.jobs.live == 1);
+    rig.jobs.isReady = true;
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 1);
+    CHECK(rig.store.Has(rig.KeyOf(WheelId)));
+}
+
+// 읽는 중에 만들지 못한 앞 내용으로 돌아가도 읽기 결과를 거두고 끝난 답이 나온다.
+TEST(AssetThumbnailService_FailedKeyDuringReadSettles) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.jobs.prepareError = ErrorCode::Unsupported;
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    rig.Settle();
+    REQUIRE(rig.jobs.made.Size() == 1);
+    EditorPackageSet& set = rig.scene.session.Packages();
+    const auto* asset = Pointer<EditableAsset>(set.Registry(), RepresentativeOf(set, AxleId));
+    REQUIRE(asset != nullptr);
+    const int32 level = asset->level;
+    const ContentHash failed = rig.KeyOf(AxleId);
+
+    // 새 내용을 읽는 도중에 못 만든 내용으로 되돌린다.
+    REQUIRE(rig.Save(AxleId, level + 9));
+    rig.store.finishReads = false;
+    rig.service->Tick(rig.now);
+    REQUIRE(!rig.store.reading.IsEmpty());
+    REQUIRE(rig.Save(AxleId, level));
+    REQUIRE(rig.KeyOf(AxleId) == failed);
+    rig.service->Tick(rig.now);
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Pending);
+    rig.store.finishReads = true;
+    rig.Settle();
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Unavailable);
+    CHECK(rig.store.reading.IsEmpty());
+    CHECK(rig.jobs.made.Size() == 1);
+}
+
 // 읽는 중에 내용이 바뀌면 옛 결과를 버리고 새 열쇠로 다시 읽는다.
 TEST(AssetThumbnailService_DropsStaleRead) {
     ThumbnailRig rig;

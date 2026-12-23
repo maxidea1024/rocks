@@ -54,6 +54,9 @@ public:
     // 그림만 보인다).
     Result<void> Show(const AssetThumbnailContent& content) noexcept;
 
+    // 요청을 놓고 그림을 내린다(목록이 행을 반납할 때). 다음 Show가 다시 요청한다.
+    void Clear() noexcept;
+
     // 썸네일이 그려지고 있는가다(나타나는 중도 든다 — 시험·self-test).
     bool HasImage() const noexcept {
         return image_ != ui::NoUiTexture;

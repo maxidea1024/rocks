@@ -63,6 +63,9 @@ public:
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
 
+    // 에셋을 고치는 도중인가다(열린 거래, 끝나지 않은 끌기). 끝나면 편집본을 쓴다.
+    bool IsEditing() const noexcept;
+
     // viewport가 asset의 저장된 모습 대신 보이는 편집본의 번호다. 0이면 저장된 모습이다. 저장된
     // 모습으로 돌리는 중이면 ReturningVersion이다(썸네일이 옛 그림을 저장된 내용으로 남기지
     // 않는다 — 52장 STD345).

@@ -57,7 +57,7 @@ public:
     // 메모리에만 둔다. 실패하면 Warning을 남기고 메모리에만 둔다.
     void Start(StringView intermediate) noexcept;
 
-    // 열린 메뉴와 끌기를 볼 창 집합이다(null이면 보지 않는다).
+    // 끌기를 볼 창 집합이다(null이면 보지 않는다).
     void SetWindows(ui::UiWindowSet* windows) noexcept {
         windows_ = windows;
     }

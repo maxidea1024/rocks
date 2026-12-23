@@ -37,6 +37,8 @@ public:
     Result<void> Initialize() noexcept;
     // item(목록 부품 키)을 보인다. 오류: Initialize 전·모르는 키 NotReady, 셰이핑 오류(Warning).
     Result<void> Bind(ui::TableItem item) noexcept;
+    // 썸네일 요청을 놓는다(목록이 행을 반납할 때 — 다음 Bind가 다시 요청한다).
+    void ReleaseThumbnail() noexcept;
     void SetSelected(bool selected) noexcept;
     // 이 항목만 선택돼 있는지다(UE IsSelectedExclusively).
     bool IsRowSelected() const noexcept;
@@ -49,7 +51,7 @@ public:
     ui::TextLabel* TypeLabel() const noexcept;
     // 본체의 타일 크기에 맞춘다(크기를 바꿨을 때 — 이름 편집은 이어진다). 목록 보기면 무동작이다.
     void ApplyThumbnailSize() noexcept;
-    // 타일 아래 이름이 보이는지다(가장 작은 타일은 이름을 고치는 동안만 — self-test).
+    // 이 크기의 타일이 이름과 형식을 보이는지다(가장 작은 타일은 이름을 고치는 동안만 보인다).
     bool HasVisibleCaption() const noexcept;
     // 타일 썸네일이다(목록 보기면 null — self-test).
     AssetThumbnail* Thumbnail() const noexcept {

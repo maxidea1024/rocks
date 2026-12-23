@@ -192,6 +192,9 @@ public:
     // 아직 표시되지 않은 행은 다음 배치에서 생성한다. 키보드 이동은 사용자의 포커스를 함께 옮긴다.
     Result<void> ScrollToEnd() noexcept;
     Result<void> ScrollIndexIntoView(uint32 index) noexcept;
+    // 이번 한 번만 SetScrollIntoViewAlignment 대신 alignment로 맞춘다.
+    // 사용 예: tiles.ScrollIndexIntoView(top, ScrollIntoViewAlignment::Start);
+    Result<void> ScrollIndexIntoView(uint32 index, ScrollIntoViewAlignment alignment) noexcept;
     Result<void> NavigateToIndex(uint32 index, uint32 user) noexcept;
     bool SupportsKeyboardFocus() const noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
@@ -443,6 +446,8 @@ private:
     Delegate<void(uint64)> itemScrolled_;
     Optional<uint32> requestedIndex_;
     Optional<uint64> requestedKey_;
+    // requestedIndex_만의 맞춤이다(비면 scrollAlignment_).
+    Optional<ScrollIntoViewAlignment> requestedAlignment_;
     Optional<uint32> focusUser_;
     Optional<uint32> navigationIndex_;
     Optional<uint64> navigationKey_;

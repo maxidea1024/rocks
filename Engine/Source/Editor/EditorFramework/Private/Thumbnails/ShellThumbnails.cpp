@@ -78,13 +78,19 @@ bool ShellThumbnails::CanPaint() noexcept {
         return false;
     }
 
+    // 고친 모습이 화면에 먼저 나온다. 편집본은 화면의 로드가 끝나야 바뀌므로 썸네일의 로드가
+    // 이어지면 밀린다.
+    if (unsavedEdits_.IsEditing() || unsavedEdits_.HasPendingWork()) {
+        return false;
+    }
+
     // 바뀐 에셋의 새 판이 다 올라오기 전에 만들면 옛 판의 그림이 새 열쇠로 남는다.
     const AssetManager* manager = sceneConnection_.Manager();
     if (manager == nullptr || manager->PendingRefreshes() > 0) {
         return false;
     }
 
-    return windows_ == nullptr || (!windows_->AnyMenusOpen() && !IsDragging());
+    return windows_ == nullptr || !IsDragging();
 }
 
 bool ShellThumbnails::IsDragging() noexcept {

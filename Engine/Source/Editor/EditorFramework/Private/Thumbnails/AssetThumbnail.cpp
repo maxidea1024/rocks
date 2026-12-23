@@ -47,10 +47,7 @@ Result<void> AssetThumbnail::Show(const AssetThumbnailContent& content) noexcept
         return Result<void>::Success();
     }
 
-    timer_.Reset();
-    fade_ = 1.0f;
-    image_ = ui::NoUiTexture;
-    token_.Reset();
+    Clear();
     if (service_ == nullptr || content.asset == AssetId{}) {
         return Result<void>::Success();
     }
@@ -65,6 +62,14 @@ Result<void> AssetThumbnail::Show(const AssetThumbnailContent& content) noexcept
     token_ = Move(token.Value());
     TakeImage(false);
     return Result<void>::Success();
+}
+
+void AssetThumbnail::Clear() noexcept {
+    timer_.Reset();
+    fade_ = 1.0f;
+    image_ = ui::NoUiTexture;
+    token_.Reset();
+    InvalidatePaint();
 }
 
 void AssetThumbnail::TakeImage(bool fades) noexcept {

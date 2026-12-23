@@ -42,6 +42,10 @@ Result<void> AssetThumbnailDiskStore::Start(StringView directory) noexcept {
     }
 
     started_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> AssetThumbnailDiskStore::SubmitTrim() noexcept {
     auto trim = UniquePtr<Job>::TryMake(allocator_, allocator_);
     if (!trim) {
         return Result<void>::Failure(trim.Error());
@@ -160,6 +164,7 @@ AssetThumbnailRead AssetThumbnailDiskStore::PollRead(const ContentHash& key,
         return AssetThumbnailRead::Pending;
     }
 
+    hasRead_ = true;
     const bool found = job->found;
     if (found) {
         out = Move(job->image);
@@ -211,6 +216,18 @@ void AssetThumbnailDiskStore::Tick() noexcept {
 
         reportedError_ = job.error;
         (void)jobs_.TryRemoveAt(at - 1);
+    }
+
+    if (!hasRead_ || hasTrimmed_ || !jobs_.IsEmpty()) {
+        return;
+    }
+
+    hasTrimmed_ = true;
+    if (auto trimmed = SubmitTrim(); !trimmed) {
+        Log::Warning(LogEditorFramework,
+                     "Old asset thumbnails could not be removed ({Error}); it is tried again the "
+                     "next time the editor starts",
+                     ErrorCodeName(trimmed.Error()));
     }
 }
 

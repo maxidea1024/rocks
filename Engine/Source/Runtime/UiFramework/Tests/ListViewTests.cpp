@@ -699,6 +699,13 @@ TEST(UiFramework_MultiSelectionSurvivesRecyclingAndReportsAlignedScroll) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(reported == 51 && view.ItemAtRow(1).key == 51 && source.created == 3);
     CHECK(!view.IsItemVisible(1) && view.IsSelected(1) && view.IsSelected(3));
+    // 한 번만의 맞춤은 다음 요청에 남지 않는다.
+    REQUIRE(view.ScrollIndexIntoView(60, ScrollIntoViewAlignment::Start));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ItemAtRow(0).key == 61);
+    REQUIRE(view.ScrollIndexIntoView(50));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ItemAtRow(1).key == 51);
     REQUIRE(view.ScrollIndexIntoView(0));
     view.CancelScrollIntoView();
     REQUIRE(app.UpdatePaintCache(area, 1));
