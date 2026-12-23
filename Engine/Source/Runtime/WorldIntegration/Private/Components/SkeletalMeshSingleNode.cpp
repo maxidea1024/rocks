@@ -206,7 +206,8 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
                              GetWorld().State() == WorldState::Destroyed;
     if (singleNodeActive_) {
-        StopSingleNode(!tearingDown);
+        // 곧 메시까지 놓으므로 컴포지션을 다시 평가하지 않는다.
+        StopSingleNode(!tearingDown, false);
     }
 
     if (animationCompositions_) {
@@ -339,7 +340,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     RequestClipLoad();
 }
 
-void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
+void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompositions) noexcept {
     // UE ClearAnimScriptInstance → UninitializeAnimation → EndNotifyStates(사본을 놓기 전). 끝나는
     // 인스턴스에 Ended 처리기가 한 변경(클립 바꿈)은 이어서 버린다.
     const uint32 serial = clipChangeSerial_;
@@ -362,8 +363,8 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
     // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션은 참조 pose 위에 이어진다.
-    if (animationCompositions_ && !animationCompositions_->IsIdle() && enableAnimation_ &&
-        LeaderPoseComponent().IsNull()) {
+    if (keepsCompositions && animationCompositions_ && !animationCompositions_->IsIdle() &&
+        enableAnimation_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     } else {
         RestoreReferencePose();

@@ -1630,8 +1630,9 @@ private:
     // currentClip = animationToPlay로 잡고 클립을 요청한다.
     void StartSingleNode() noexcept;
     // 클립 요청·사본·binding을 놓고 currentClip을 비운다.
-    // broadcastEnded면 활성 구간 이벤트의 Ended를 낸다(해제는 내지 않는다).
-    void StopSingleNode(bool broadcastEnded) noexcept;
+    // broadcastEnded면 활성 구간 이벤트의 Ended를 낸다(해제는 내지 않는다). keepsCompositions면
+    // 진행 중인 컴포지션을 참조 pose 위에 바로 다시 평가한다. 아니면 참조 pose만 남긴다.
+    void StopSingleNode(bool broadcastEnded, bool keepsCompositions = true) noexcept;
     void RequestClipLoad() noexcept;
     void ReleaseClipLoad() noexcept;
     // 메시·클립 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).

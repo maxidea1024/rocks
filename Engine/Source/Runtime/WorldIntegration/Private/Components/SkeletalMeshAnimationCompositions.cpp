@@ -331,6 +331,7 @@ Result<void> SkeletalMeshAnimationCompositions::ApplyLoaded(
     if (Entry* entry = FindEntry(asset)) {
         entry->data = Move(shared);
         entry->binding.Reset();
+        entry->hasCheckedSlots = false;
     } else {
         const auto place = FindPlace();
         if (!place) {

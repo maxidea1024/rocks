@@ -98,6 +98,7 @@ setter(30.2절 규약 — 검증 실패면 `InvalidArgument`, 값 그대로. 바
 - **렌더 몫**(쿠킹 데이터가 있을 때): LOD별(`SkinnedRenderLod` 순) `requiredBones`·`boneMap` 복사, morph target 이름·driven 표(`MarkMorphDrivenTargets`), 데이터가 있는 LOD 표지(UE `GetFirstValidLODIdx`), `inverseBindMatrices` byte 복사. 쿠킹은 inverse bind와 LOD bulk를 패키지 안 bulk로 싣는다(`SkeletalMeshCook.cpp:762·777` — 기본 배치) — 33.5절 패키지 bulk 복사다. 편집기 패키지(쿠킹 전)는 LOD가 없고 inverse bind가 빈 참조다(MeshAnimationAssets 6.7.1절 7): 렌더 몫만 비우고 pose 몫은 둔다(편집기·Tryout에서도 본·소켓 질의가 된다). LOD 수가 0이면 skinning 출력이 없다.
 - `generation`: 만들 때마다 늘어나는 프로세스 단위 번호(skinning 이력 키 — 38.7절, 주소 재사용에 안전하다).
 - `skeletonBones`: 메시 스켈레톤의 본 표(`SkeletonBoneTable` — AnimationRuntime 7.9.2절). 슬롯 레이어의 가지 마스크를 만든다(AnimationComposition 7.2절). 만들지 못하면(할당 실패) 공유 값이 없다.
+- `linkedCurves`: 본에 연결한 스켈레톤 커브(이름과 메시 본 번호 — 커브 정보의 `linkedBones`). 메시에 없는 본은 뺀다. 슬롯 레이어가 쓴다(AnimationComposition 7.2절).
 - `names`: 메시를 읽은 Registry의 이름 pool(`ObjectRegistry::Names` — 없으면 null). 본·소켓 이름 원문 질의(38.6절 hook)가 쓴다.
 - 확장 bounds는 Mesh `SkeletalMeshExtendedBounds`다(UE `CalculateExtendedBounds` — 확장이 0이어도 상자로 다시 만들어 반지름이 반 대각선이다, 정적 메시와 다르다). bounds 합치기는 Core `UnionBoxSphereBounds`(UE `FBoxSphereBounds::operator+`)다.
 - 읽기 전에 로드 검증을 부른다(MeshAnimationAssets 6.7.1절 7 — PostLoad가 없어 소비자 몫): 두 본 계층(`ValidateBoneHierarchy` — 실패면 공유 값 없음), 렌더 몫(`ValidateSkeletalMeshRenderData` — 실패면 Warning 뒤 렌더 몫만 비움). LOD 정점 bulk 값 검증(`ValidateSkinnedRenderLodBulk`)은 bulk를 읽는 렌더 캐시(RS12) 몫이다. outermost Package를 풀지 못해도 pose 몫은 남긴다. 슬롯 머티리얼 id는 StaticMesh와 공용 도우미(`MeshSlotRenderMaterialAsset`)다.

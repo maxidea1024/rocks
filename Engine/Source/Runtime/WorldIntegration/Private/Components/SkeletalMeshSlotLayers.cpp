@@ -205,6 +205,17 @@ Result<void> SkeletalMeshSlotLayers::BlendMasked(const SkinnedMeshShared& mesh,
         return blended;
     }
 
+    // UE FAnimNode_LayeredBoneBlend의 CurvePoseSourceIndices다: 가지의 본에 연결한 커브는 슬롯의
+    // 값만 쓴다. 슬롯에 없으면 앞 결과의 값도 남기지 않는다.
+    const Span<const BoneMaskWeight> mask =
+        masks_.View().Slice(layer.firstMask, mesh.bones.BoneCount());
+    for (const SkinnedMeshLinkedCurve& linked : mesh.linkedCurves) {
+        if (mask[linked.bone].weight > 0.0f && required.Contains(linked.bone) &&
+            !curves_.Contains(linked.curve)) {
+            blendedCurves_.Remove(linked.curve);
+        }
+    }
+
     for (const uint16 bone : required.Evaluate()) {
         local[bone] = blended_[bone];
     }

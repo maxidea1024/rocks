@@ -31,9 +31,12 @@ struct ROCKS_WORLDINTEGRATION_API AnimationSlotLayer {
     Result<void> TryCopyFrom(const AnimationSlotLayer& other) noexcept;
 
     // 스켈레톤에 있는 슬롯의 이름이다.
-    ROCKS_PROPERTY() Name slot;
+    ROCKS_PROPERTY(Edit, Category = "Slot Layer", Help = "Animation slot applied by this layer.")
+    Name slot;
     // 덮을 본이다. 비어 있으면 온몸이다.
-    ROCKS_PROPERTY() Array<BranchFilter> branches;
+    ROCKS_PROPERTY(Edit, Category = "Slot Layer",
+                   Help = "Bone branches this layer affects. Leave it empty for the whole body.")
+    Array<BranchFilter> branches;
 };
 
 } // namespace rocks

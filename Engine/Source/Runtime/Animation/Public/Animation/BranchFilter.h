@@ -16,10 +16,17 @@ struct BranchFilter {
     ROCKS_GENERATED_BODY()
 
     // 가지가 시작하는 본이다.
-    ROCKS_PROPERTY() Name boneName;
+    ROCKS_PROPERTY(
+        Edit, Category = "Branch",
+        Help = "Bone where the branch starts. The bone and everything below it are affected.")
+    Name boneName;
     // 0이면 가지 전체의 가중이 1이다. 양수면 깊이마다 1 / blendDepth씩 늘어 그 깊이에서 1이 된다.
     // 음수면 앞 필터가 준 가중을 같은 방법으로 깎는다.
-    ROCKS_PROPERTY() int32 blendDepth = 0;
+    ROCKS_PROPERTY(Edit, Category = "Branch",
+                   Help =
+                       "Number of bones over which the weight reaches 1. 0 applies the full weight "
+                       "from the first bone. A negative value removes weight from earlier filters.")
+    int32 blendDepth = 0;
 };
 
 } // namespace rocks
