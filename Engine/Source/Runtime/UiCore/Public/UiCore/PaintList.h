@@ -11,6 +11,7 @@
 #include <UiCore/FrameTime.h>
 #include <UiCore/GradientAxis.h>
 #include <UiCore/GradientStop.h>
+#include <UiCore/CubicSpline.h>
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintBoxKind.h>
 #include <UiCore/PaintPoint.h>
@@ -248,6 +249,12 @@ public:
     // 넘으면 InvalidArgument다. 메모리가 모자라면 OutOfMemory이고 목록은 그대로다.
     Result<void> TryAddLines(const Geometry& geometry, Span<const Vec2> points,
                              const LineStyle& style, int32 layer) noexcept;
+    // 3차 Bezier 곡선을 기록한다(Docs/Design/UiToolkit 53.12.3절 — UE FSlateDrawElement::
+    // MakeCubicBezierSpline). 창에서 SplineFlatnessPixels 안에 들 때까지 선분으로 나눠
+    // TryAddLines로 넣는다. style.pointColors는 쓸 수 없다. 오류: 비유한 점·pointColors가 있으면
+    // InvalidArgument, 그 밖은 TryAddLines와 같다.
+    Result<void> TryAddSpline(const Geometry& geometry, const CubicSpline& spline,
+                              const LineStyle& style, int32 layer) noexcept;
     // 삼각형 목록(세 점마다 하나 — geometry 로컬 좌표)을 단색으로 채운다(영역 차트). 점 수가 3의
     // 배수가 아니거나 유한하지 않거나 MaxPaintLinePoints를 넘으면 InvalidArgument다.
     Result<void> TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,

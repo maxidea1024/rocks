@@ -1,3 +1,5 @@
+#include "LineBuilder.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -1564,6 +1566,29 @@ Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2
     }
 
     return added;
+}
+
+Result<void> PaintList::TryAddSpline(const Geometry& geometry, const CubicSpline& spline,
+                                     const LineStyle& style, int32 layer) noexcept {
+    if (!spline.IsFinite() || !style.pointColors.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Geometry spaced;
+    const Geometry& target = Spaced(geometry, spaced);
+    const float scale = detail::LineTransformScale(target.render);
+    if (scale <= 0) {
+        // 크기가 없는 그림이다(선도 그리지 않는다).
+        return Result<void>::Success();
+    }
+
+    Array<Vec2> points(points_.GetAllocator());
+    if (auto flattened = FlattenCubicSpline(spline, SplineFlatnessPixels / scale, points);
+        !flattened) {
+        return flattened;
+    }
+
+    return RecordLines(target, points.View(), style, layer);
 }
 
 Result<void> PaintList::RecordLines(const Geometry& geometry, Span<const Vec2> points,
