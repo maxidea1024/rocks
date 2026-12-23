@@ -489,7 +489,7 @@ TEST(SkeletalContentImportFlow_BadFiles) {
         {SkeletalMeshContent::SkinWeights, "weightless",
          "Failed to import the skinning weights: the file has no skin weights."},
         {SkeletalMeshContent::SkinWeights, "crowded",
-         "Failed to import the skinning weights: the bones of the file are not valid."},
+         "Failed to import the skinning weights: the bones of the file are not valid ('extra')."},
         {SkeletalMeshContent::SkinWeights, "other",
          "Failed to import the skinning weights: the file has no bone 'root', which the socket "
          "'Grip' uses."},
@@ -523,8 +523,8 @@ TEST(SkeletalContentImportFlow_BadFiles) {
     CHECK(flow.window.errors == ++errors && untouched());
 }
 
-// LOD 0의 옛 원본을 읽지 못하면 형상 임포트는 그 오류로 실패한다. 구운 원본만 읽지 못해도 섹션
-// 설정을 잃지 않게 실패한다.
+// LOD 0의 옛 원본을 읽지 못하면 형상 임포트는 그 오류로 실패한다. 자기 원본을 줄이는 LOD는 섹션이
+// 구운 원본에서 오므로, 구운 원본만 읽지 못해도 섹션 설정을 잃지 않게 실패한다.
 TEST(SkeletalContentImportFlow_UnreadablePreviousSource) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -542,9 +542,12 @@ TEST(SkeletalContentImportFlow_UnreadablePreviousSource) {
                flow.History().UndoCount() == undos && BulkCountOf(scene, BodyId) == bulks;
     };
     REQUIRE(ChangeBody(scene, [&missing](SkeletalMesh& mesh) noexcept {
-        mesh.sourceLods[0].hasBakedSource = true;
-        mesh.sourceLods[0].bakedSource.topology = missing;
-        return true;
+        SkeletalMeshSourceLod& lod = mesh.sourceLods[0];
+        lod.reduction.baseLod = 0;
+        lod.reduction.percentTriangles = 0.5f;
+        lod.hasBakedSource = true;
+        lod.bakedSource.topology = missing;
+        return IsSkeletalMeshLodGenerated(lod, 0);
     }));
     CHECK(fails(1));
     REQUIRE(ChangeBody(scene, [&missing](SkeletalMesh& mesh) noexcept {

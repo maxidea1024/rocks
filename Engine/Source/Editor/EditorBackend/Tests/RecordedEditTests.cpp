@@ -6,6 +6,7 @@
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/EditObjects.h>
 #include <TestSupport/Test.h>
 
@@ -40,8 +41,7 @@ struct Fixture {
     // assetAllocator는 세션과 편집이 쓰는 할당기다(할당 실패 시험).
     Fixture(AssetEnv& env, const char* projectTag, const char* engineTag,
             Allocator& assetAllocator) noexcept
-        : scene(env, projectTag, engineTag), session(assetAllocator), documents(env.allocator),
-          editing(assetAllocator, session.Packages(), documents) {
+        : scene(env, projectTag, engineTag), session(assetAllocator), documents(env.allocator) {
         editor::AssetOperationReport report(env.allocator);
         ready = scene.ready && scene.PutSource("Rock.trock", "value=3\noutputs=extra\n");
         const String source = scene.SourcePath("Rock.trock");
@@ -57,9 +57,21 @@ struct Fixture {
         scene.scene.session.Close();
         EditorAssetSessionConfig config = scene.scene.Config(env);
         config.importers = &scene.importers;
-        ready = session.Open(config) && editing.Start() && Set().Open(ids[0]) && Set().Open(ids[1]);
-        auto opened = ready ? editing.OpenDocument(ids[0])
-                            : Result<AssetDocument*>::Failure(ErrorCode::NotReady);
+        if (!session.Open(config)) {
+            ready = false;
+            return;
+        }
+
+        // 패키지 집합은 세션을 연 뒤에 생긴다.
+        auto made =
+            UniquePtr<AssetEditing>::TryMake(env.allocator, assetAllocator, Set(), documents);
+        ready = made && made.Value()->Start() && Set().Open(ids[0]) && Set().Open(ids[1]);
+        if (!ready) {
+            return;
+        }
+
+        editing = Move(made.Value());
+        auto opened = editing->OpenDocument(ids[0]);
         ready = opened.IsOk();
         document = ready ? opened.Value() : nullptr;
         for (usize index = 0; ready && index < 2; ++index) {
@@ -98,7 +110,7 @@ struct Fixture {
             return failure == ErrorCode::None ? Result<void>::Success()
                                               : Result<void>::Failure(failure);
         };
-        return EditRecorded(editing.History(), Set(), EditTitle,
+        return EditRecorded(editing->History(), Set(), EditTitle,
                             Span<const ObjectHandle>(objects, count),
                             RecordedWrite::CreateLambda(write), reverted);
     }
@@ -106,7 +118,7 @@ struct Fixture {
     ImportSessionScene scene;
     EditorAssetSession session;
     EditDocuments documents;
-    AssetEditing editing;
+    UniquePtr<AssetEditing> editing;
     AssetDocument* document = nullptr;
     AssetId ids[2]{};
     ObjectHandle objects[2]{};
@@ -122,7 +134,7 @@ TEST(RecordedEdit_UndoRedo) {
     REQUIRE(env.Ready());
     Fixture at(env, "recorded-edit", "recorded-edit-engine", env.allocator);
     REQUIRE(at.ready);
-    editor::TransactionHistory& history = at.editing.History();
+    editor::TransactionHistory& history = at.editing->History();
     uint64 revision = at.document->Revision();
     const auto moved = [&]() noexcept {
         const uint64 before = revision;
@@ -150,7 +162,7 @@ TEST(RecordedEdit_FailedWriteReverts) {
     REQUIRE(env.Ready());
     Fixture at(env, "recorded-edit-fail", "recorded-edit-fail-engine", env.allocator);
     REQUIRE(at.ready);
-    editor::TransactionHistory& history = at.editing.History();
+    editor::TransactionHistory& history = at.editing->History();
     REQUIRE(at.Write(1, 5));
     REQUIRE(history.Undo());
     bool reverted = false;
@@ -170,7 +182,7 @@ TEST(RecordedEdit_FailedCancelKeepsWrite) {
     TaggedFailAllocator failing(env.allocator);
     Fixture at(env, "recorded-edit-stuck", "recorded-edit-stuck-engine", failing);
     REQUIRE(at.ready);
-    editor::TransactionHistory& history = at.editing.History();
+    editor::TransactionHistory& history = at.editing->History();
     const auto write = [&at, &failing]() noexcept {
         at.Asset(0)->value = 9;
         // 다음 할당은 첫 취소가 기억할 번호의 자리다.
@@ -194,7 +206,7 @@ TEST(RecordedEdit_Refusals) {
     REQUIRE(env.Ready());
     Fixture at(env, "recorded-edit-refuse", "recorded-edit-refuse-engine", env.allocator);
     REQUIRE(at.ready);
-    editor::TransactionHistory& history = at.editing.History();
+    editor::TransactionHistory& history = at.editing->History();
     bool reverted = false;
     const auto refused = [&](const Result<void>& result) noexcept {
         CHECK(reverted && at.writes == 0u && at.Holds(3) && history.UndoCount() == 0);
@@ -222,7 +234,7 @@ TEST(RecordedEdit_AllocationFailures) {
     TaggedFailAllocator failing(env.allocator);
     Fixture at(env, "recorded-edit-oom", "recorded-edit-oom-engine", failing);
     REQUIRE(at.ready);
-    editor::TransactionHistory& history = at.editing.History();
+    editor::TransactionHistory& history = at.editing->History();
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         bool reverted = false;

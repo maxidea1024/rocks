@@ -185,9 +185,10 @@ bool AddUnreadableFormat(MeshFileReaderRegistry& readers) noexcept {
         .IsOk();
 }
 
-// 뿌리 "root"에 붙은 삼각형 하나를 주는 스킨 파일 형식이다.
+// 뿌리 "root"에 붙은 삼각형 하나를 주는 스킨 파일 형식이다. 파일 읽기는 임포터가 있는 확장자만
+// 받으므로 장면의 시험 임포터와 같은 확장자다.
 bool AddSkinFormat(MeshFileReaderRegistry& readers) noexcept {
-    static constexpr StringView extensions[] = {"tskin"};
+    static constexpr StringView extensions[] = {"trock"};
     const auto read = [](Span<const AssetImportSource>,
                          mesh_import::InterchangeMesh& out) noexcept -> Result<void> {
         const Vec3 points[] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(0, 100, 0)};
@@ -517,8 +518,8 @@ TEST(MeshEditorCommands_ContentReimportContinuesToLods) {
     REQUIRE(scene.ready);
     MeshFileReaderRegistry readers(scene.allocator);
     mesh_import_flow_test::SourceArt files(scene);
-    REQUIRE(AddSkinFormat(readers) && files.Put("Skin.tskin", "skin") &&
-            RecordContent(scene, SkeletalMeshContent::SkinWeights, "SourceArt/Skin.tskin"));
+    REQUIRE(AddSkinFormat(readers) && files.Put("Skin.trock", "skin") &&
+            RecordContent(scene, SkeletalMeshContent::SkinWeights, "SourceArt/Skin.trock"));
     CountingReimport reimport;
     CountingWindow host;
     CommandBench bench(scene, MeshEditorKind::Skeletal, &reimport, &readers, &host);
