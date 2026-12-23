@@ -186,6 +186,12 @@ SkeletalMeshComponent::ActiveAnimationComposition(Name slotGroup) const noexcept
                                   : AnimationCompositionHandle{};
 }
 
+void SkeletalMeshComponent::OnSkinnedMeshSettled() noexcept {
+    if (animationCompositions_) {
+        animationCompositions_->OnMeshSettled(*this);
+    }
+}
+
 void SkeletalMeshComponent::OnSkinnedMeshLoadFailed() noexcept {
     if (animationCompositions_) {
         animationCompositions_->OnMeshLoadFailed(*this);

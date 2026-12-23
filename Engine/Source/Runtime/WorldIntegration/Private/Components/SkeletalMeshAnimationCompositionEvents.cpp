@@ -73,7 +73,7 @@ AnimationCompositionChangeKind ChangeKind(AnimationCompositionNoticeKind kind) n
 
 void SkeletalMeshAnimationCompositions::BeginTick(SkeletalMeshComponent& owner,
                                                   double delta) noexcept {
-    // 메시 사본만 지웠을 때 끝난 재생의 이벤트가 남아 있다. 재생기는 다음 프레임에 버린다.
+    // 통지 한도에 걸려 남은 것을 먼저 낸다(6.9절). 재생기는 다음 프레임에 이벤트를 버린다.
     Drain(owner);
     inTick_ = true;
     // root motion은 ACM7이 모은다.

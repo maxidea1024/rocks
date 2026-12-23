@@ -39,6 +39,9 @@ namespace skeletal_mesh_animation_compositions {
 constexpr LogCategory LogSkeletalMeshAnimationCompositions{
     "WorldIntegration.SkeletalMeshAnimationCompositions"};
 
+// 컴포넌트 하나가 쥐는 에셋 수의 한도다(6.9절). 로드 slot 하나는 새 에셋을 로드하는 자리다.
+constexpr uint32 MaxEntries = ComponentAnimationCompositionSlotCount - 1;
+
 // lease의 대표 객체를 T로 빌려 fn(registry, access, 값)을 부른다.
 template <class T, class Fn>
 Result<void> ReadAsset(AssetManager& manager, const AssetLease& lease, Fn&& fn) noexcept {
@@ -173,34 +176,58 @@ bool SkeletalMeshAnimationCompositions::IsAwaited(AssetId asset) const noexcept 
     return false;
 }
 
-Result<uint32> SkeletalMeshAnimationCompositions::TakeSlot(SkeletalMeshComponent& owner) noexcept {
+Result<SkeletalMeshAnimationCompositions::EntryPlace>
+SkeletalMeshAnimationCompositions::FindPlace() noexcept {
+    using PlaceResult = Result<EntryPlace>;
+    EntryPlace place;
+    bool hasEmpty = false;
+    uint32 used = 0;
+    Optional<uint32> oldest;
     for (uint32 slot = 0; slot < entries_.Size(); ++slot) {
-        if (entries_[slot].asset.IsNull()) {
-            return Result<uint32>::Success(slot);
+        const Entry& entry = entries_[slot];
+        if (entry.asset.IsNull()) {
+            place.slot = hasEmpty ? place.slot : slot;
+            hasEmpty = true;
+            continue;
+        }
+
+        ++used;
+        if (!IsAwaited(entry.asset) && (!oldest || entry.lastUse < entries_[*oldest].lastUse)) {
+            oldest = slot;
         }
     }
 
-    if (entries_.Size() < ComponentAnimationCompositionSlotCount) {
+    if (used == skeletal_mesh_animation_compositions::MaxEntries) {
+        if (!oldest) {
+            return PlaceResult::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        place.evicted = oldest;
+    }
+
+    if (!hasEmpty) {
+        // 쓰는 항목이 MaxEntries 이하이므로 자리 수는 로드 slot 수를 넘지 않는다.
+        place.slot = static_cast<uint32>(entries_.Size());
         if (auto added = entries_.TryPushBack(Entry{}); !added) {
-            return Result<uint32>::Failure(added.Error());
-        }
-
-        return Result<uint32>::Success(static_cast<uint32>(entries_.Size() - 1));
-    }
-
-    Entry* oldest = nullptr;
-    for (Entry& entry : entries_) {
-        if (!IsAwaited(entry.asset) && (oldest == nullptr || entry.lastUse < oldest->lastUse)) {
-            oldest = &entry;
+            return PlaceResult::Failure(added.Error());
         }
     }
 
-    if (oldest == nullptr) {
-        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    return PlaceResult::Success(place);
+}
+
+SkeletalMeshAnimationCompositions::Entry& SkeletalMeshAnimationCompositions::PutEntry(
+    SkeletalMeshComponent& owner, const EntryPlace& place, AssetId asset,
+    SharedPtr<const AnimationCompositionShared> data) noexcept {
+    Entry& entry = entries_[place.slot];
+    entry.asset = asset;
+    entry.lastUse = ++useCounter_;
+    entry.data = Move(data);
+    if (place.evicted) {
+        ReleaseEntry(owner, entries_[*place.evicted]);
     }
 
-    ReleaseEntry(owner, *oldest);
-    return Result<uint32>::Success(static_cast<uint32>(oldest - entries_.Data()));
+    return entry;
 }
 
 void SkeletalMeshAnimationCompositions::ReleaseEntry(SkeletalMeshComponent& owner,
@@ -233,12 +260,12 @@ SkeletalMeshAnimationCompositions::Acquire(SkeletalMeshComponent& owner, AssetId
         return Result<Entry*>::Failure(ErrorCode::Unsupported);
     }
 
-    auto slot = TakeSlot(owner);
-    if (!slot) {
-        return Result<Entry*>::Failure(slot.Error());
+    const auto place = FindPlace();
+    if (!place) {
+        return Result<Entry*>::Failure(place.Error());
     }
 
-    const uint32 loadSlot = ComponentAnimationCompositionSlotFirst + slot.Value();
+    const uint32 loadSlot = ComponentAnimationCompositionSlotFirst + place.Value().slot;
     ComponentAssetReady ready;
     auto resident = loader->AcquireResident(owner.Handle(), loadSlot, asset, &OnReady, ready);
     if (!resident) {
@@ -261,11 +288,7 @@ SkeletalMeshAnimationCompositions::Acquire(SkeletalMeshComponent& owner, AssetId
         return Result<Entry*>::Failure(requested.Error());
     }
 
-    Entry& entry = entries_[slot.Value()];
-    entry.asset = asset;
-    entry.lastUse = ++useCounter_;
-    entry.data = Move(data);
-    return Result<Entry*>::Success(&entry);
+    return Result<Entry*>::Success(&PutEntry(owner, place.Value(), asset, Move(data)));
 }
 
 void SkeletalMeshAnimationCompositions::OnReady(const ComponentAssetReady& ready) noexcept {
@@ -299,20 +322,18 @@ void SkeletalMeshAnimationCompositions::OnReady(const ComponentAssetReady& ready
 Result<void> SkeletalMeshAnimationCompositions::ApplyLoaded(
     SkeletalMeshComponent& owner, AssetId asset,
     SharedPtr<const AnimationCompositionShared> shared) noexcept {
-    Entry* entry = FindEntry(asset);
-    if (entry == nullptr) {
-        auto slot = TakeSlot(owner);
-        if (!slot) {
-            return Result<void>::Failure(slot.Error());
+    if (Entry* entry = FindEntry(asset)) {
+        entry->data = Move(shared);
+        entry->binding.Reset();
+    } else {
+        const auto place = FindPlace();
+        if (!place) {
+            return Result<void>::Failure(place.Error());
         }
 
-        entry = &entries_[slot.Value()];
-        entry->asset = asset;
-        entry->lastUse = ++useCounter_;
+        (void)PutEntry(owner, place.Value(), asset, Move(shared));
     }
 
-    entry->data = Move(shared);
-    entry->binding.Reset();
     StartReady(owner);
     return Result<void>::Success();
 }
@@ -558,7 +579,11 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
     change.kind = AnimationCompositionChangeKind::Started;
     change.handle = handle;
     change.composition = source.asset;
+    // 받는 쪽 하나가 조작 함수를 불러도 그 결과는 모두가 Started를 받은 뒤에 낸다.
+    const bool wasDraining = draining_;
+    draining_ = true;
     Notify(owner, change);
+    draining_ = wasDraining;
     Drain(owner);
     return Result<void>::Success();
 }
@@ -586,8 +611,10 @@ void SkeletalMeshAnimationCompositions::StartReady(SkeletalMeshComponent& owner)
     while (owner.LoadedSkinnedMesh() != nullptr) {
         usize index = 0;
         for (; index < waiting_.Size(); ++index) {
+            // 취소한 것은 FlushCancelled가 곧 끝낸다.
             const Entry* entry = FindEntry(waiting_[index].asset);
-            if (entry != nullptr && entry->data) {
+            if (entry != nullptr && entry->data &&
+                waiting_[index].cancelled == AnimationCompositionNotStartedReason::None) {
                 break;
             }
         }
@@ -628,12 +655,23 @@ void SkeletalMeshAnimationCompositions::StartWaiting(SkeletalMeshComponent& owne
     NotifyNotStarted(owner, waiting.handle, waiting.asset, reason);
 }
 
-AnimationCompositionNotStartedReason SkeletalMeshAnimationCompositions::CancelReason(
-    const Waiting& waiting, const AnimationCompositionShared& data) const noexcept {
+AnimationCompositionNotStartedReason
+SkeletalMeshAnimationCompositions::FindGroupCancel(const Waiting& waiting,
+                                                   Name slotGroup) noexcept {
     for (const GroupCancel& cancel : waiting.cancels) {
-        if (cancel.slotGroup == data.slotGroup) {
+        if (cancel.slotGroup == slotGroup) {
             return cancel.reason;
         }
+    }
+
+    return AnimationCompositionNotStartedReason::None;
+}
+
+AnimationCompositionNotStartedReason SkeletalMeshAnimationCompositions::CancelReason(
+    const Waiting& waiting, const AnimationCompositionShared& data) const noexcept {
+    if (const auto cancelled = FindGroupCancel(waiting, data.slotGroup);
+        cancelled != AnimationCompositionNotStartedReason::None) {
+        return cancelled;
     }
 
     if (waiting.isMotionReplaced && data.hasRootMotion) {
@@ -644,6 +682,13 @@ AnimationCompositionNotStartedReason SkeletalMeshAnimationCompositions::CancelRe
         const Entry* entry = FindEntry(other.asset);
         if (other.handle.id < waiting.handle.id || entry == nullptr || !entry->data ||
             !skeletal_mesh_animation_compositions::StartsActive(other.settings)) {
+            continue;
+        }
+
+        // 정지한 재생은 시작하지 않으므로 아무것도 대신하지 않는다.
+        if (other.cancelled != AnimationCompositionNotStartedReason::None ||
+            FindGroupCancel(other, entry->data->slotGroup) !=
+                AnimationCompositionNotStartedReason::None) {
             continue;
         }
 
@@ -707,16 +752,15 @@ void SkeletalMeshAnimationCompositions::FlushCancelled(SkeletalMeshComponent& ow
     }
 }
 
-void SkeletalMeshAnimationCompositions::OnMeshChanged(SkeletalMeshComponent& owner) noexcept {
+void SkeletalMeshAnimationCompositions::OnMeshChanged() noexcept {
     for (Entry& entry : entries_) {
         entry.binding.Reset();
     }
 
     player_.EndAll();
-    if (owner.LoadedSkinnedMesh() == nullptr) {
-        return;
-    }
+}
 
+void SkeletalMeshAnimationCompositions::OnMeshSettled(SkeletalMeshComponent& owner) noexcept {
     Drain(owner);
     StartReady(owner);
 }
@@ -728,9 +772,14 @@ void SkeletalMeshAnimationCompositions::OnMeshLoadFailed(SkeletalMeshComponent& 
 void SkeletalMeshAnimationCompositions::Reset(SkeletalMeshComponent& owner, bool silent) noexcept {
     const bool wasSilent = silent_;
     silent_ = silent;
+    // 처리기가 새로 요청한 재생까지 취소하지 않게 지금 있는 것만 먼저 표시한다.
+    for (Waiting& waiting : waiting_) {
+        waiting.cancelled = AnimationCompositionNotStartedReason::ComponentReset;
+    }
+
     player_.EndAll();
     DrainNow(owner);
-    CancelAll(owner, AnimationCompositionNotStartedReason::ComponentReset);
+    FlushCancelled(owner);
     silent_ = wasSilent;
 }
 
@@ -848,7 +897,10 @@ Result<void> SkeletalMeshAnimationCompositions::SetPlayRate(SkeletalMeshComponen
                                                             AnimationCompositionHandle handle,
                                                             float rate) noexcept {
     if (Waiting* waiting = FindWaiting(handle)) {
-        if (!math::IsFinite(rate)) {
+        // 에셋의 배율을 아직 모르면 시작할 때 곱을 검사한다.
+        const Entry* entry = FindEntry(waiting->asset);
+        const float assetRate = entry != nullptr && entry->data ? entry->data->rateScale : 1.0f;
+        if (!math::IsFinite(rate) || !math::IsFinite(rate * assetRate)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

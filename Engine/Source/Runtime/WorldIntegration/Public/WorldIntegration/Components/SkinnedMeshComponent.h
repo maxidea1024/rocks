@@ -698,6 +698,12 @@ protected:
     virtual void OnSkinnedMeshChanged() noexcept {
     }
 
+    // OnSkinnedMeshChanged와 물리 상태 다시 만들기까지 끝난 뒤 부른다. 파생이 게임 처리기를 부르는
+    // 일을 여기서 한다(처리기가 반쯤 바뀐 컴포넌트를 보지 않는다 — SkeletalMeshComponent 컴포지션
+    // 통지). SetSkinnedAsset과 등록 해제가 사본을 지울 때는 부르지 않는다. 기본은 무동작.
+    virtual void OnSkinnedMeshSettled() noexcept {
+    }
+
     // 요청한 메시를 로드하거나 넣지 못한 뒤 부른다. 파생이 메시를 기다리던 일을 끝낸다
     // (SkeletalMeshComponent 컴포지션 재생 — Docs/Design/AnimationComposition 6.9절). 기본은
     // 무동작.
@@ -735,6 +741,8 @@ private:
     // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — pose·숨김·bounds·렌더·소켓 자식·물리).
     // 오류: pose 상태 할당 실패(사본을 놓고 계속한다).
     Result<void> OnLoadedMeshChanged() noexcept;
+    // 사본을 지우고 메시 교체 초기화를 한다. 사본이 없으면 거짓이고 무동작이다.
+    bool DropLoadedSkinnedMesh() noexcept;
     // 사본의 참조 pose와 모두 Visible로 pose 상태를 다시 잡는다(사본이 없으면 비운다). 오류: 할당
     // 실패(비운 채 둔다).
     Result<void> ResetPoseState() noexcept;

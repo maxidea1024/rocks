@@ -237,7 +237,7 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     }
 
     if (animationCompositions_) {
-        animationCompositions_->OnMeshChanged(*this);
+        animationCompositions_->OnMeshChanged();
     }
 }
 

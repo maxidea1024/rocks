@@ -76,13 +76,16 @@ public:
     // asset을 로드하거나 읽지 못했다. 항목을 버리고 기다리던 재생을 끝낸다.
     void OnLoadFailed(SkeletalMeshComponent& owner, AssetId asset, ErrorCode error) noexcept;
 
-    // 메시 사본이 바뀌었거나 없어졌다. 진행 중인 재생을 끝낸다. 새 사본이 있으면 기다리던 재생을
-    // 시작한다. 없으면 끝난 재생의 통지는 Reset이나 다음 프레임이 낸다.
-    void OnMeshChanged(SkeletalMeshComponent& owner) noexcept;
+    // 메시 사본이 바뀌었거나 없어졌다. 진행 중인 재생을 끝낸다. 컴포넌트가 아직 반쯤 바뀐
+    // 상태라 처리기를 부르지 않는다. 통지는 OnMeshSettled나 Reset이 낸다.
+    void OnMeshChanged() noexcept;
+    // 메시를 바꾸는 일이 끝났다. 끝난 재생을 알리고, 새 사본이 있으면 기다리던 재생을 시작한다.
+    void OnMeshSettled(SkeletalMeshComponent& owner) noexcept;
     // 메시를 로드하지 못했다. 기다리던 재생을 모두 끝낸다.
     void OnMeshLoadFailed(SkeletalMeshComponent& owner) noexcept;
     // 진행 중인 재생을 모두 끝내고 기다리던 재생을 취소한다(다른 메시, 등록 해제). 처리기 안에서
-    // 불러도 통지를 모두 내고 돌아온다. silent면 처리기를 부르지 않는다(World 철거).
+    // 불러도 통지를 모두 내고 돌아온다. 그 통지의 처리기가 새로 요청한 재생은 남는다. silent면
+    // 처리기를 부르지 않는다(World 철거).
     void Reset(SkeletalMeshComponent& owner, bool silent) noexcept;
     // 모든 항목을 놓는다(등록 해제). Reset 뒤에 부른다.
     void ReleaseEntries(SkeletalMeshComponent& owner) noexcept;
@@ -104,6 +107,12 @@ private:
         SharedPtr<const AnimationCompositionShared> data;
         // 지금 메시와의 연결이다. 처음 시작할 때 만들고 메시가 바뀌면 비운다.
         SharedPtr<const AnimationCompositionBinding> binding;
+    };
+
+    // 새 항목을 넣을 빈 자리와, 가득 찼을 때 대신 놓을 항목이다.
+    struct EntryPlace {
+        uint32 slot = 0;
+        Optional<uint32> evicted;
     };
 
     // 기다리는 재생을 시작하지 않게 하는 조건이다. 그룹을 알기 전에 온 정지와 나중 재생을 적는다.
@@ -138,8 +147,12 @@ private:
     const Waiting* FindWaiting(AnimationCompositionHandle handle) const noexcept;
     Waiting* FindWaiting(AnimationCompositionHandle handle) noexcept;
     bool IsAwaited(AssetId asset) const noexcept;
-    // 빈 자리의 번호다. 가득 찼으면 기다리는 재생이 없는 것 가운데 가장 오래전에 쓴 것을 놓는다.
-    Result<uint32> TakeSlot(SkeletalMeshComponent& owner) noexcept;
+    // 새 항목의 자리를 찾는다. 아무것도 놓지 않는다. 오류: 항목이 모두 기다리는 중이면
+    // CapacityExceeded, 할당 실패.
+    Result<EntryPlace> FindPlace() noexcept;
+    // 자리에 항목을 넣고 밀려난 항목을 놓는다.
+    Entry& PutEntry(SkeletalMeshComponent& owner, const EntryPlace& place, AssetId asset,
+                    SharedPtr<const AnimationCompositionShared> data) noexcept;
     void ReleaseEntry(SkeletalMeshComponent& owner, Entry& entry) noexcept;
     // asset의 항목이다. 없으면 상주한 에셋은 바로 읽고, 아니면 로드를 요청한다.
     Result<Entry*> Acquire(SkeletalMeshComponent& owner, AssetId asset) noexcept;
@@ -165,6 +178,9 @@ private:
     // 시작할 수 있게 된 재생을 요청한 순서로 모두 시작한다.
     void StartReady(SkeletalMeshComponent& owner) noexcept;
     void StartWaiting(SkeletalMeshComponent& owner, Waiting& waiting) noexcept;
+    // slotGroup에 적힌 취소의 이유다. 없으면 None이다.
+    static AnimationCompositionNotStartedReason FindGroupCancel(const Waiting& waiting,
+                                                                Name slotGroup) noexcept;
     // waiting이 정지됐거나 나중 재생으로 바뀌었는지다. 아니면 None이다.
     AnimationCompositionNotStartedReason
     CancelReason(const Waiting& waiting, const AnimationCompositionShared& data) const noexcept;

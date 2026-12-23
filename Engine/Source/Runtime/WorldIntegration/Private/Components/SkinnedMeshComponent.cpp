@@ -404,7 +404,7 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
 
     // 옛 요청을 놓고 사본을 지운 뒤 새 메시를 요청한다(33.3절 3 — 등록된 동안만).
     ReleaseMeshLoad();
-    ClearLoadedSkinnedMesh();
+    (void)DropLoadedSkinnedMesh();
     MarkRenderStateDirtyIfPresent();
     if (IsRegistered()) {
         RequestMeshLoad();
@@ -424,17 +424,26 @@ SkinnedMeshComponent::ApplyLoadedSkinnedMesh(AssetId requested,
     }
 
     loaded_ = Move(shared);
-    return OnLoadedMeshChanged();
+    Result<void> changed = OnLoadedMeshChanged();
+    OnSkinnedMeshSettled();
+    return changed;
 }
 
 void SkinnedMeshComponent::ClearLoadedSkinnedMesh() noexcept {
+    if (DropLoadedSkinnedMesh()) {
+        OnSkinnedMeshSettled();
+    }
+}
+
+bool SkinnedMeshComponent::DropLoadedSkinnedMesh() noexcept {
     if (!loaded_) {
-        return;
+        return false;
     }
 
     loaded_.Reset();
     // 사본이 없으면 비우기만 해 실패하지 않는다.
     (void)OnLoadedMeshChanged();
+    return true;
 }
 
 Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
@@ -1137,7 +1146,7 @@ void SkinnedMeshComponent::OnUnregister() noexcept {
     ReleaseMeshLoad();
     ReleasePhysicsAssetLoad();
     loadedPhysicsAsset_.Reset();
-    ClearLoadedSkinnedMesh();
+    (void)DropLoadedSkinnedMesh();
     MeshComponent::OnUnregister();
 }
 

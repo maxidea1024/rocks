@@ -6,11 +6,13 @@
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <CurveAssets/FloatCurveAsset.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <TestSupport/NFailAllocator.h>
 
 #include <Base/InitializerList.h>
 
@@ -47,16 +49,19 @@ constexpr uint64 Slide = 86;
 // 항목을 채우는 컴포지션이다.
 constexpr uint64 FirstFiller = 100;
 constexpr uint64 FillerCount = 33;
+// 매니페스트에 없는 id다.
+constexpr uint64 Unknown = 200;
 constexpr uint64 PackageSpan = FirstFiller + FillerCount - HeroSkeleton;
 
 constexpr float CompositionLength = 2.0f;
 constexpr float BlendTime = 0.25f;
+constexpr float ComboRateScale = 2.0f;
 constexpr double FrameSeconds = 1.0 / 64.0;
 
 struct LoadRig {
     LoadRig() noexcept
-        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), io(allocator), worker(allocator),
+        : failing(allocator), types(allocator), modules(types, allocator), names(allocator),
+          manifest(allocator), files(allocator), paths(allocator), io(allocator), worker(allocator),
           recorder(allocator) {
         ready = RegisterWorldIntegrationTypes(modules).IsOk() && names.Initialize().IsOk();
         if (ready) {
@@ -246,6 +251,10 @@ struct LoadRig {
         composition->blendIn.easing = BlendEasing::Linear;
         composition->blendOut.time = BlendTime;
         composition->blendOut.easing = BlendEasing::Linear;
+        if (id == Combo) {
+            composition->rateScale = ComboRateScale;
+        }
+
         if (id == Wave || id == Slide) {
             composition->slotTracks[0].slot = N("Mouth");
         }
@@ -329,7 +338,7 @@ struct LoadRig {
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, 1);
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(allocator, failing, types, desc);
         if (!created) {
             return false;
         }
@@ -419,6 +428,7 @@ struct LoadRig {
                   const AnimationCompositionPlayOptions& options = {}) noexcept {
         const auto reference = Soft<AnimationComposition>(id);
         Handle handle;
+        lastError = ErrorCode::OutOfMemory;
         (void)With(component, [&](SkeletalMeshComponent& c) noexcept {
             auto played = c.PlayAnimationComposition(reference, options);
             lastError = ErrorOf(played);
@@ -454,6 +464,8 @@ struct LoadRig {
     }
 
     SystemAllocator allocator;
+    // World가 쓴다. 실패를 켜지 않으면 그대로 통과한다.
+    test::NFailAllocator failing;
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken emptyToken{};
@@ -521,8 +533,10 @@ TEST(SkeletalMeshCompositionLoad_WaitsThenStarts) {
     REQUIRE(rig.Spawn(HeroMesh, twin, other) && rig.Settle());
     const Handle resident = rig.PlayOn(twin, Attack);
     CHECK(!resident.IsNull() && other.Are({Change(resident, Kind::Started)}));
-    REQUIRE(rig.With(twin, [](SkeletalMeshComponent& c) noexcept {
-        return c.StopAllAnimationCompositions().IsOk();
+    REQUIRE(rig.With(twin, [&](SkeletalMeshComponent& c) noexcept {
+        // 다른 컴포넌트의 핸들은 모르는 핸들이다.
+        return ErrorOf(c.StopAnimationComposition(second)) == ErrorCode::StaleHandle &&
+               !c.FindAnimationComposition(second) && c.StopAllAnimationCompositions();
     }));
     // other가 먼저 사라지므로 컴포넌트를 지금 없앤다.
     REQUIRE(rig.world->DestroyComponent(twin) && rig.world->Tick(FrameSeconds));
@@ -560,7 +574,7 @@ TEST(SkeletalMeshCompositionLoad_StopWhileWaiting) {
     REQUIRE(!later.IsNull() && rig.Settle());
     CHECK(rig.recorder.seen.Size() == 3 && rig.recorder.Has(Change(face, Kind::Started)) &&
           rig.recorder.Has(Change(later, Kind::Started)));
-    CHECK(rig.recorder.Count(Kind::NotStarted) == 1 && !rig.Status(body));
+    CHECK(rig.recorder.Has(NotStarted(body, Reason::Stopped)) && !rig.Status(body));
 
     rig.recorder.Clear();
     REQUIRE(rig.With(rig.hero, [](SkeletalMeshComponent& c) noexcept {
@@ -643,15 +657,17 @@ TEST(SkeletalMeshCompositionLoad_RootMotionReplacement) {
     CHECK(rig.Status(second) && rig.Status(second)->phase == AnimationCompositionBlendPhase::In);
     const auto left = rig.Status(first);
     CHECK(!left || left->phase == AnimationCompositionBlendPhase::Stopped);
+}
 
-    // 나중 재생이 먼저 시작한 경우다.
-    LoadRig late;
-    REQUIRE(late.ready && late.SpawnHero() && late.Preload(Slide) && late.Settle());
-    const Handle waiting = late.Play(Dash);
-    const Handle started = late.Play(Slide);
-    REQUIRE(late.IsLoading(waiting) && !late.IsLoading(started) && late.Settle());
+// root motion이 있는 나중 재생이 먼저 시작했으면 기다리던 쪽은 시작하지 않는다.
+TEST(SkeletalMeshCompositionLoad_RootMotionLateStart) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.Preload(Slide) && rig.Settle());
+    const Handle waiting = rig.Play(Dash);
+    const Handle started = rig.Play(Slide);
+    REQUIRE(rig.IsLoading(waiting) && !rig.IsLoading(started) && rig.Settle());
     CHECK(
-        late.recorder.Are({Change(started, Kind::Started), NotStarted(waiting, Reason::Replaced)}));
+        rig.recorder.Are({Change(started, Kind::Started), NotStarted(waiting, Reason::Replaced)}));
 }
 
 // 로드하고 보니 시작할 수 없으면 이유와 함께 알린다.
@@ -735,6 +751,193 @@ TEST(SkeletalMeshCompositionLoad_WaitsForMesh) {
     CHECK(rig.Play(Attack).IsNull() && rig.lastError == ErrorCode::NotReady);
 }
 
+// 메시를 바꿀 때 Ended 처리기가 다시 재생하면 새 메시를 기다렸다가 시작한다.
+TEST(SkeletalMeshCompositionLoad_ReplayDuringMeshChange) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.Preload(Attack) && rig.Settle());
+    const auto reference = rig.Soft<AnimationComposition>(Attack);
+    SkeletalMeshComponent* target = nullptr;
+    Handle again;
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        target = &c;
+        return c.animationCompositionChanged
+            .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                              const AnimationCompositionChange& change) noexcept {
+                if (change.kind == Kind::Ended && again.IsNull()) {
+                    auto played = target->PlayAnimationComposition(reference);
+                    again = played ? played.Value() : Handle{};
+                }
+            })
+            .IsOk();
+    }));
+    const Handle first = rig.Play(Attack);
+    REQUIRE(!first.IsNull());
+    rig.recorder.Clear();
+    REQUIRE(rig.SetMesh(rig.hero, TwinMesh));
+    CHECK(rig.recorder.Are({Change(first, Kind::Ended, true), AllEnded()}));
+    REQUIRE(!again.IsNull() && rig.IsLoading(again));
+    rig.recorder.Clear();
+    REQUIRE(rig.Settle());
+    CHECK(rig.recorder.Are({Change(again, Kind::Started)}));
+}
+
+// 같은 메시의 새 사본이 오면 진행 중인 재생만 끝나고 기다리던 재생은 이어서 기다린다.
+TEST(SkeletalMeshCompositionLoad_MeshReload) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.Preload(Wave) && rig.Settle());
+    const Handle playing = rig.Play(Wave);
+    const Handle waiting = rig.Play(Attack);
+    REQUIRE(!playing.IsNull() && rig.IsLoading(waiting));
+    rig.recorder.Clear();
+    REQUIRE(rig.With(rig.hero, [](SkeletalMeshComponent& c) noexcept {
+        const SharedPtr<const SkinnedMeshShared> mesh = c.LoadedSkinnedMeshShared();
+        return c.ApplyLoadedSkinnedMesh(FixedId(HeroMesh), mesh).IsOk();
+    }));
+    CHECK(rig.recorder.Are({Change(playing, Kind::Ended, true), AllEnded()}));
+    REQUIRE(rig.IsLoading(waiting) && rig.Settle());
+    CHECK(rig.recorder.Has(Change(waiting, Kind::Started)));
+}
+
+// 기다리는 재생의 배율도 에셋의 배율을 알면 곱까지 검사한다.
+TEST(SkeletalMeshCompositionLoad_WaitingPlayRate) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.Preload(Combo) && rig.Settle() &&
+            rig.SetMesh(rig.hero, TwinMesh));
+    const Handle waiting = rig.Play(Combo);
+    REQUIRE(rig.IsLoading(waiting));
+    CHECK(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        return ErrorOf(c.SetAnimationCompositionPlayRate(waiting, NumericLimits<float>::Max())) ==
+               ErrorCode::InvalidArgument;
+    }));
+    CHECK(rig.Status(waiting)->playRate == 1.0f);
+}
+
+// 기다리는 동안 애니메이션을 끄면 시작하고 멈춰 있다가 다시 켜면 이어진다.
+TEST(SkeletalMeshCompositionLoad_DisabledWhileWaiting) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero());
+    const Handle handle = rig.Play(Attack);
+    auto step = [&](bool enable, uint64 frame) noexcept {
+        return rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            c.SetEnableAnimation(enable);
+            TickContext context;
+            context.deltaSeconds = 0.5;
+            context.frameIndex = frame;
+            c.OnTick(context);
+            return true;
+        });
+    };
+    REQUIRE(rig.IsLoading(handle) && step(false, 1) && rig.Settle());
+    CHECK(rig.recorder.Are({Change(handle, Kind::Started)}));
+    REQUIRE(step(false, 2) && rig.Status(handle));
+    CHECK(rig.Status(handle)->position == 0.0f);
+    REQUIRE(step(true, 3) && rig.Status(handle));
+    CHECK(rig.Status(handle)->position == 0.5f);
+}
+
+// 이어 받을 상태의 섹션 연결은 부른 자리에서 복사한다.
+TEST(SkeletalMeshCompositionLoad_ResumeWhileWaiting) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero());
+    const Name section = rig.N("Default");
+    Handle handle;
+    {
+        AnimationCompositionLink links[] = {{section, section}};
+        AnimationCompositionPlayOptions options;
+        options.startPosition = 0.5f;
+        options.resume = AnimationCompositionResume{};
+        options.resume->paused = true;
+        options.resume->phase = AnimationCompositionBlendPhase::In;
+        options.resume->blend.time = BlendTime;
+        options.resume->blend.easing = BlendEasing::Linear;
+        options.resume->blendElapsed = BlendTime;
+        options.resume->linkOverrides = links;
+        handle = rig.Play(Attack, options);
+        links[0] = {};
+    }
+
+    REQUIRE(rig.IsLoading(handle) && rig.Status(handle)->paused && rig.Settle());
+    REQUIRE(rig.Status(handle) && !rig.IsLoading(handle));
+    CHECK(rig.Status(handle)->paused && rig.Status(handle)->position == 0.5f &&
+          rig.Status(handle)->weight == 1.0f);
+    CHECK(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        Array<AnimationCompositionLink> copied(rig.allocator);
+        return c.CopyAnimationCompositionLinkOverrides(handle, copied) && copied.Size() == 1 &&
+               copied[0].section == section && copied[0].nextSection == section;
+    }));
+}
+
+// 정지한 재생은 그 통지를 내는 동안 로드가 끝나도 시작하지 않는다.
+TEST(SkeletalMeshCompositionLoad_StoppedNeverStarts) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero());
+    auto made = SharedPtr<AnimationCompositionShared>::TryMake(rig.allocator, rig.allocator);
+    REQUIRE(made);
+    made.Value()->skeleton = FixedId(HeroSkeleton);
+    made.Value()->slotGroup = rig.N("DefaultGroup");
+    made.Value()->length = CompositionLength;
+    AnimationCompositionSection only;
+    only.name = rig.N("Default");
+    REQUIRE(made.Value()->sections.TryPushBack(only));
+    const SharedPtr<const AnimationCompositionShared> shared = made.Value();
+    SkeletalMeshComponent* target = nullptr;
+    bool applied = false;
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        target = &c;
+        return c.animationCompositionChanged
+            .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                              const AnimationCompositionChange& change) noexcept {
+                if (change.composition == FixedId(Attack)) {
+                    applied =
+                        target->ApplyLoadedAnimationComposition(FixedId(Combo), shared).IsOk();
+                }
+            })
+            .IsOk();
+    }));
+    const Handle first = rig.Play(Attack);
+    const Handle second = rig.Play(Combo);
+    REQUIRE(rig.IsLoading(first) && rig.IsLoading(second));
+    REQUIRE(rig.With(rig.hero, [](SkeletalMeshComponent& c) noexcept {
+        return c.StopAllAnimationCompositions().IsOk();
+    }));
+    CHECK(applied);
+    CHECK(rig.recorder.Are(
+        {NotStarted(first, Reason::Stopped), NotStarted(second, Reason::Stopped)}));
+}
+
+// 재생의 할당 실패: 진행 중인 재생과 항목은 그대로이고 통지도 없다. 로드해 둔 에셋과 로드해야 하는
+// 에셋을 모두 본다.
+TEST(SkeletalMeshCompositionLoad_PlayAllocationFailures) {
+    for (const bool resident : {true, false}) {
+        LoadRig rig;
+        REQUIRE(rig.ready && rig.SpawnHero() && rig.Preload(Attack) &&
+                (!resident || rig.Preload(Combo)) && rig.Settle());
+        const Handle first = rig.Play(Attack);
+        REQUIRE(!first.IsNull());
+        rig.recorder.Clear();
+        uint32 failures = 0;
+        Handle second;
+        for (uint64 attempt = 1; second.IsNull(); ++attempt) {
+            rig.failing.FailOnAttempt(attempt);
+            second = rig.Play(Combo);
+            rig.failing.DisableFailure();
+            if (!second.IsNull()) {
+                break;
+            }
+
+            REQUIRE(rig.lastError == ErrorCode::OutOfMemory);
+            CHECK(rig.recorder.seen.IsEmpty() && rig.Status(first) &&
+                  rig.Status(first)->phase == AnimationCompositionBlendPhase::In);
+            ++failures;
+        }
+
+        CHECK(failures >= 1);
+        REQUIRE(rig.Settle());
+        CHECK(rig.recorder.Has(Change(second, Kind::Started)) &&
+              rig.recorder.Has(Change(first, Kind::BlendingOut, true)));
+    }
+}
+
 // 컴포넌트가 사라지면 기다리던 재생을 취소하고 쥔 에셋을 모두 놓는다.
 TEST(SkeletalMeshCompositionLoad_Unregister) {
     LoadRig rig;
@@ -787,9 +990,17 @@ TEST(SkeletalMeshCompositionLoad_Capacity) {
     CHECK(rig.recorder.seen.IsEmpty());
     REQUIRE(rig.Settle());
     CHECK(rig.recorder.Count(Kind::Started) == FillerCount - 1);
+    // 없는 에셋을 재생해도 가장 오래된 항목을 놓지 않는다.
+    CHECK(rig.Play(Unknown, together).IsNull() && rig.lastError == ErrorCode::NotFound);
+    const Handle oldest = rig.Play(FirstFiller, together);
+    CHECK(!oldest.IsNull() && !rig.IsLoading(oldest));
+
     const Handle handle = rig.Play(last, together);
     REQUIRE(!handle.IsNull() && rig.Settle());
     CHECK(rig.recorder.Has(Change(handle, Kind::Started)));
+    // 이제 두 번째 항목이 밀려났다.
+    const Handle evicted = rig.Play(FirstFiller + 1, together);
+    CHECK(!evicted.IsNull() && rig.IsLoading(evicted));
 }
 
 } // namespace skeletal_mesh_animation_composition_load_tests_file

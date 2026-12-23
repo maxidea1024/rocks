@@ -505,8 +505,69 @@ TEST(SkeletalMeshComposition_OperationInsideFrame) {
     CHECK(rig.recorder.Are({Fired({}, ClipEventPhase::Triggered, step),
                             Fired({}, ClipEventPhase::Began, rig.N("swing")),
                             Fired({}, ClipEventPhase::Ticked, rig.N("swing")),
-                            Change(handle, Kind::BlendedIn),
-                            Change(handle, Kind::BlendingOut, true)}));
+                            Change(handle, Kind::BlendingOut, true),
+                            Change(handle, Kind::BlendedIn)}));
+}
+
+// Started를 먼저 받은 쪽이 정지해도 나중에 받는 쪽의 첫 통지는 Started다.
+TEST(SkeletalMeshComposition_StartedReachesEveryListenerFirst) {
+    SystemAllocator allocator;
+    // 컴포넌트보다 오래 살아야 한다.
+    Recorder later(allocator);
+    Rig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Make()));
+    SkeletalMeshComponent* target = nullptr;
+    bool stopped = false;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        target = &c;
+        return c.animationCompositionChanged
+                   .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                                     const AnimationCompositionChange& change) noexcept {
+                       if (change.kind == Kind::Started) {
+                           stopped = target->StopAnimationComposition(change.handle).IsOk();
+                       }
+                   })
+                   .IsOk() &&
+               later.Attach(c);
+    }));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull() && stopped);
+    REQUIRE(!later.seen.IsEmpty());
+    CHECK(later.seen[0] == Change(handle, Kind::Started));
+    CHECK(later.IsBefore(Change(handle, Kind::Started), Change(handle, Kind::BlendingOut, true)));
+}
+
+// 즉시 이벤트의 처리기가 컴포넌트를 파괴하거나 메시를 바꿔도 Ended는 한 번만 온다.
+TEST(SkeletalMeshComposition_TeardownInsideImmediateEvent) {
+    for (const bool destroys : {true, false}) {
+        Rig rig;
+        const MutableComposition data = rig.ready ? rig.Make() : MutableComposition{};
+        REQUIRE(data && rig.AddEvent(data, "combo", 0.375f, 0.0f, true) &&
+                rig.AddEvent(data, "trail", 0.25f, 1.0f, false) && rig.Apply(Attack, data));
+        const Handle handle = rig.Play(Attack);
+        SoftObjectRef<SkinnedAsset> other(rig.fixture.allocator);
+        REQUIRE(!handle.IsNull() && other.TryAssign(VillainAsset, {}));
+        SkeletalMeshComponent* target = nullptr;
+        bool done = false;
+        REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            target = &c;
+            return c.clipEvent
+                .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                                  const SkeletalMeshClipEvent& event) noexcept {
+                    if (event.immediate) {
+                        done = destroys ? rig.fixture.world->DestroyComponent(rig.component).IsOk()
+                                        : target->SetSkinnedAsset(other).IsOk();
+                    }
+                })
+                .IsOk();
+        }));
+        rig.recorder.Clear();
+        REQUIRE(rig.Tick(0.5));
+        CHECK(done);
+        REQUIRE(rig.fixture.world->Tick(0.0));
+        CHECK(rig.recorder.Count(Kind::Ended) == 1);
+        CHECK(rig.recorder.Has(Change(handle, Kind::Ended, true)));
+    }
 }
 
 // Ended 처리기가 다시 재생하면 새 재생이 바로 시작하고 allAnimationCompositionsEnded는 나오지
@@ -594,6 +655,21 @@ TEST(SkeletalMeshComposition_MeshChange) {
     REQUIRE(rig.ApplyMesh(VillainAsset));
     CHECK(rig.recorder.Are({Change(second, Kind::Ended, true), AllEnded()}));
     CHECK(!rig.Play(Attack).IsNull());
+}
+
+// 진행이 멈춘 컴포넌트에서 메시 사본만 지워도 Ended가 바로 온다.
+TEST(SkeletalMeshComposition_ClearMeshWhilePaused) {
+    Rig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Make()));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    rig.recorder.Clear();
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        c.SetPauseAnims(true);
+        c.ClearLoadedSkinnedMesh();
+        return true;
+    }));
+    CHECK(rig.recorder.Are({Change(handle, Kind::Ended, true), AllEnded()}));
 }
 
 // 컴포넌트가 사라지면 Ended만 오고, World가 철거되면 아무것도 오지 않는다.

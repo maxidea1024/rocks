@@ -792,9 +792,10 @@ public:
     //   (void)mesh.SetNextAnimationCompositionSection(attack.Value(), swing1, swing2);
     //
     // 오류: 등록되지 않았거나 enableAnimation이 꺼졌거나 다른 pose를 따르는 중이거나 World에 에셋
-    // loader가 없으면 Unsupported, 메시나 Custom 커브가 없으면 NotReady, 스켈레톤이 다르면
-    // TypeMismatch, 로드를 기다리는 컴포지션이 너무 많으면 CapacityExceeded, 잘못된 참조·설정이면
-    // InvalidArgument, 없는 섹션이면 NotFound, 로드 요청·읽기·할당의 오류.
+    // loader가 없으면 Unsupported, 메시나 Custom 커브가 없으면 NotReady, 스켈레톤이 다르거나
+    // customCurve가 FloatCurveAsset이 아니면 TypeMismatch, 로드를 기다리는 컴포지션이 너무 많으면
+    // CapacityExceeded, 잘못된 참조·설정이면 InvalidArgument, 없는 섹션이면 NotFound, 로드
+    // 요청·읽기·할당의 오류.
     Result<AnimationCompositionHandle>
     PlayAnimationComposition(const SoftObjectRef<AnimationComposition>& composition,
                              const AnimationCompositionPlayOptions& options = {}) noexcept;
@@ -1314,8 +1315,10 @@ protected:
     Result<void> OnRegister() noexcept override;
     // 단일 노드를 끝내고(클립 요청·사본을 놓는다) 기반 해제를 한다.
     void OnUnregister() noexcept override;
-    // 메시 사본이 바뀌면 binding을 다시 만들고 컴포지션 재생을 새 메시에 맞춘다.
+    // 메시 사본이 바뀌면 binding을 다시 만들고 진행 중인 컴포지션 재생을 끝낸다.
     void OnSkinnedMeshChanged() noexcept override;
+    // 끝난 컴포지션 재생을 알리고 메시를 기다리던 재생을 시작한다.
+    void OnSkinnedMeshSettled() noexcept override;
     // 메시를 기다리던 컴포지션 재생을 끝낸다.
     void OnSkinnedMeshLoadFailed() noexcept override;
     // 천 시작 항목(ClothStartTickFunction)이다(UE TickClothing — 13.3.7절): 진행·되돌림.
