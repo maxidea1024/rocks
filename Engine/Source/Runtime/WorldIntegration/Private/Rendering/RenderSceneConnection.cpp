@@ -873,9 +873,9 @@ bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
     }
 
     bool waiting = false;
-    materials_.ForEach([&](const AssetId& asset, const Shared&) noexcept {
+    materials_.ForEach([&](const SceneMaterialRef& material, const Shared&) noexcept {
         MaterialRenderInfo info;
-        waiting = waiting || (resources_.FindMaterial(asset, info) && info.desc != nullptr &&
+        waiting = waiting || (FindMaterial(material, info) && info.desc != nullptr &&
                               info.state == MaterialRenderState::Ready &&
                               JudgeRenderSceneShaderReadiness(shaderHost_, info.desc) ==
                                   RenderSceneShaderReadiness::Waiting);

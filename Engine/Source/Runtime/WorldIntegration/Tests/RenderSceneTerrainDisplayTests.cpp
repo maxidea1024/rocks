@@ -19,8 +19,8 @@ using namespace rocks::test::render_scene_test_support;
 constexpr AssetId BaseAsset{Guid{0x7465646973706c61ull, 1}};
 constexpr AssetId BrushAsset{Guid{0x7465646973706c61ull, 2}};
 constexpr AssetId WireAsset{Guid{0x7465646973706c61ull, 3}};
-constexpr uint32 TextureSize = 4;
-constexpr usize TextureBytes = usize{TextureSize} * TextureSize * 4;
+constexpr uint32 DisplayTextureSize = 4;
+constexpr usize DisplayTextureBytes = usize{DisplayTextureSize} * DisplayTextureSize * 4;
 
 // 그린 지형 하나다. 표시 머티리얼 셋은 시험이 상태를 정한다.
 struct DisplayRig {
@@ -30,8 +30,8 @@ struct DisplayRig {
         }
 
         terrain = rig.world->GetRenderTerrainScene();
-        const uint8 pixels[TextureBytes] = {};
-        auto added = terrain->AddTexture({TextureSize, TextureSize, 1}, pixels);
+        const uint8 pixels[DisplayTextureBytes] = {};
+        auto added = terrain->AddTexture({DisplayTextureSize, DisplayTextureSize, 1}, pixels);
         if (!added) {
             return false;
         }
