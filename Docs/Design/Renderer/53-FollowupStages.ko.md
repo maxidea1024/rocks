@@ -1,6 +1,6 @@
 # 53. 후속 묶음 설계(FU1–FU12)
 
-상태: 렌더러 개정 652(2026-12-23 — FU1–FU5 구현. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 653(2026-12-23 — FU1–FU5 구현, FU6 설계·구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -13,7 +13,7 @@
 | FU3 | RS-T9(품질·그림자 view 문맥)·T10·T19 | 그림자 품질 등급, 양면·자기 그림자 전용 시전, capture 그림자 분리 |
 | FU4 | RS-T1·T2·T4·T5 | 텔레포트 velocity, 텍스처 크기 공급, 광원 거리 fade, light grid 넘침 진단 |
 | FU5 | RS-T11(bounds) | 최대 WPO 변위와 bounds, WPO 끄기 거리, 머티리얼 velocity, 메시 그리기 거리 |
-| FU6 | RS-T13 | 대기 불투명 그림자, 픽셀 transmittance, holdout, 직교 보정, sky 재질의 대기 노드 값 공급(런타임 pass는 0이라 돔이 검다), 구름 pass의 fade 노드 값(UE 1, Rocks 0) — 뒤 둘은 Ignis 대조에서 찾음 |
+| FU6 | RS-T13 | 대기 불투명 그림자, 화소별 투과율, 직교 보정, 재질의 대기 노드 값 공급, 인스턴스 fade 노드의 기본값. holdout은 46.6절에서 끝났다 |
 | FU7 | RS-T23·T24 | decal의 SceneTexture 공급, OpenGL 계열 깊이 사본, 굴절 누적 대조 |
 | FU8 | RS-T15·T16·T17(TSR 제외) | 나머지 upscale 필터, SMAA, responsive AA, 색 있는 AA 대조 |
 | FU9 | RS-T18 | plane reflection capture, 실행 중 capture 갱신과 fade-in |
@@ -242,3 +242,61 @@
 - **UE와 다른 점(FUD7).** (1) UE는 배경 프리미티브(`bTreatAsBackgroundForOcclusion`)를 base pass 끝으로 미룬다. 그리는 순서만 바뀌고 그림은 같아서 최적화 단계로 보낸다. `bUseAsOccluder`도 depth prepass가 모든 불투명을 그리므로 영향이 없다. (2) UE는 화각에 따라 그리기 거리를 바꾸는 배율이 있다. 기본값에서 효과가 없어 두지 않는다.
 
 **시험.** 단위: 최대 변위의 부모·override 해석, bounds 늘림과 occlusion 제외 규칙, GPU Scene 항목 값, velocity 항목과 묶음(서 있는 WPO, 움직인 마스크), 그리기 거리의 경계값과 배율, 그림자 후보, 컴포넌트에서 desc까지. 화면: 장면 WV(`MaterialSceneVelocity`)가 움직인 마스크·WPO 메시의 velocity를 CPU 값과 대조하고, 변위 제한과 평가 끔을 확인한다(Deferred·Forward+).
+
+## 53.6 FU6 — 대기 보정과 재질의 하늘 값(개정 653)
+
+**목표.** 하늘 대기에서 UE와 다르게 남은 다섯 가지를 맞춘다.
+
+- 재질의 대기 노드(하늘 휘도, 원반, 투과율, 해 방향 등)가 어느 pass에서도 값을 받지 못해 0이다. 하늘 돔 재질이 검다.
+- 산이나 건물이 대기 산란에 그림자를 드리우지 않는다.
+- 해의 색이 지면 투과율 하나로 정해져, 높은 산이나 비행기에서 본 해 질 녘 빛이 지면과 같다.
+- 직교 view의 하늘과 공중 원근이 원근 식이다.
+- 인스턴스 fade 노드의 기본값이 0이다. UE는 1이다. 구름처럼 인스턴스 값을 공급하지 않는 pass에서 재질이 사라진다.
+
+**재질의 하늘 값.** 메시 재질 pass가 문맥 기능 SKY와 LIGHT를 공급한다. 값은 두 부류다.
+
+- *상수 값.* 대기 광원 0·1의 방향, 지면 조도, 우주 조도와 주 방향 광원의 조도·방향이다. 장면마다 하나라 `Scene` 상수에 둔다. 모든 메시 재질 pass가 읽으므로 정점 변위에 써도 depth와 base pass가 같은 위치를 낸다.
+- *텍스처 값.* 원반 휘도, 하늘 휘도, 한 점의 광원 조도, 공중 원근, 먼 하늘빛, sky light 표본이다. 색을 내는 pass(GBuffer, 층 GBuffer, Forward+ 불투명, 반투명, 물)만 읽는다. 다른 pass에서는 0이고 공중 원근은 (0, 0, 0, 1)이다.
+
+| 노드 | 값 |
+|---|---|
+| `AtmosphericLightVector`, `SkyAtmosphereLightDirection` | 대기 광원의 방향. 대기와 해가 모두 없으면 광원 0은 (0, 0, 1) |
+| `AtmosphericLightColor`, `SkyAtmosphereLightIlluminanceOnGround` | 색 × 지면 투과율. 대기가 없으면 해의 색 |
+| `SkyAtmosphereLightIlluminance` | 우주 조도 × 그 점에서 광원 쪽 투과율. 행성에 가리면 0 |
+| `SkyAtmosphereLightDiskLuminance` | 하늘 pass와 같은 원반 식. 반각을 바꿀 수 있고(0 이상일 때) 반사 capture view는 0 |
+| `SkyAtmosphereViewLuminance` | sky view LUT × 하늘 휘도 배율. 대기를 주 pass에 그리지 않는 view는 0(capture 제외), 대기 holdout이면 0 |
+| `SkyAtmosphereAerialPerspective` | 화면 위치는 그 화소의 것, 거리는 입력 위치의 것. 대기 holdout이면 산란만 0 |
+| `SkyAtmosphereDistantLightScatteredLuminance` | 먼 하늘빛 LUT |
+| `SkyLightEnvironmentSample` | sky light cubemap × 색. sky light가 없으면 0 |
+| `MainDirectionalLightIlluminance`·`Direction` | 우선순위가 가장 높은 방향 광원의 지면 뒤 색과 방향. 없으면 0과 (0, 0, 1) |
+
+- 장면 상수는 `ComputeSceneConstants`가 광원 테이블에서 만든다.
+- LUT를 읽는 노드는 텍스처 자리를 최대 넷 쓴다. 텍스처 상한이 16인 형식(D3D11, GLES)에서 조명을 받는 재질이 이 노드를 많이 쓰면 상한을 넘어 그 형식의 쿠킹 오류가 난다(7.4절 규칙). 하늘 돔처럼 Unlit인 재질은 넘지 않는다.
+- LUT는 base pass보다 먼저 만든다. 구름 그림자와 불투명 그림자는 그 앞에 끝나 있다.
+- 하늘 재질(isSky)은 직교 view에서 먼 평면보다 멀면 clip z를 먼 깊이로 막는다(UE와 같다).
+
+**대기의 불투명 그림자.** 방향 광원에 `castShadowsOnAtmosphere`(기본 끔)를 둔다. 켜진 대기 광원의 배치된 가장 먼 cascade 하나를 읽는다. 구름이 읽는 단과 같고, 그 단의 구는 가까운 평면부터 잡는다.
+
+- 곱하는 곳은 sky view LUT, 공중 원근 볼륨, 대기 밖 카메라의 직접 적분, 구름 위 공중 원근이다. 단일 산란의 행성 그림자 항에만 곱하고 다중 산란은 그대로다.
+- 실시간 sky light capture의 LUT는 곱하지 않는다(UE와 같다).
+- `render.sky_atmosphere.sample_light_shadowmap`을 끄면 모두 끈다.
+- 그림자 식은 구름이 쓰던 함수를 공용 헤더로 옮겨 같이 쓴다. 광원마다 (그림자 데이터 위치, fade 배율, fade offset, 켬)을 `CloudShadowSampling` 상수와 그 buffer 끝에 둔다. GLES의 compute uniform 상한 때문에 LUT CS는 buffer를 읽는다.
+
+**화소별 투과율.** 방향 광원에 `perPixelAtmosphereTransmittance`(기본 끔)를 둔다. 켜진 대기 광원은 표면마다 색 = 우주 색 × T(표면 위치)를 쓴다.
+
+- 쓰는 곳은 Deferred 조명, 반투명 조명 볼륨 주입, Forward+ 불투명이다. 반투명 표면, 볼륨 안개, 구름은 지면 투과율 색을 그대로 쓴다.
+- 값은 view의 광원 데이터에 붙인 기록(우주 색, 행성 중심, 매질 상수 — float4 여섯)에서 셰이더가 적분한다. 광원 칸 8.y가 기록 위치이고 0이면 없다.
+- 지면보다 낮은 표면은 지면 바로 위로 올려 계산한다.
+
+**직교 view.** 광선의 시작은 화소마다 가까운 평면 위의 점이고 방향은 모두 같다.
+
+- 하늘의 원반과 대기 밖 직접 적분, 공중 원근 볼륨은 그 점에서 시작한다. 지면보다 낮은 시작점은 지면 5 m 위로 올린다. sky view LUT는 카메라 높이 하나로 만든다.
+- 공중 원근의 거리는 가까운 평면에서 광선 방향으로 잰 길이다. 시작 거리에 가까운 평면을 더하지 않는다.
+- 구름 위 공중 원근은 실제 위치를 넘긴다.
+- "직교 view를 보정하지 않는다"는 Warning을 없앤다.
+
+- **UE와 다른 점(FUD8).** UE는 이 노드들을 base pass 밖에서도 셰이더에 넣지만, 깊이·그림자 pass의 view 상수에는 LUT가 없거나 이전 프레임 것이다. Rocks는 텍스처 값을 색 pass로 한정하고 나머지는 0으로 정한다. 주 방향 광원 값은 UE가 forward 광원 구조체가 있는 pass에서만 주지만 Rocks는 모든 메시 pass에서 준다.
+- **UE와 다른 점(FUD9).** 화소별 투과율을 UE는 투과율 LUT로 읽는다. Rocks의 Deferred 조명은 D3D11 텍스처 자리 16을 다 써서, 같은 표본 수(10)의 적분을 셰이더에서 한다. Forward+ 불투명도 UE는 화소 안개를 켠 재질만 화소별이지만 Rocks는 두 경로가 같은 빛을 내도록 늘 적용한다. UE는 가상 지면 아래 표면을 완전히 검게 하지만 Rocks는 지면 값을 쓴다.
+- **UE와 다른 점(FUD10).** UE의 직교 보정은 km 위치에 cm 위치를 더하고, 공중 원근에서 상대 위치를 두 번 더한다. Rocks는 위의 식을 쓴다.
+
+**시험.** 단위: 장면 상수의 대기 광원 값(대기 있음·없음, 광원 없음), 새 광원 속성의 전달과 검사, cascade 구의 near 확장, view별 불투명 그림자 칸, 화소별 투과율 기록과 CPU 적분이 LUT와 맞는지, 직교 광선 시작점과 공중 원근의 거리. 화면: 장면 SV(`MaterialSceneSkyValues`)가 노드 값을 CPU 참조와 대조하고, 벽 그림자가 대기 산란을 줄이는지, 화소별 투과율이 높은 곳에 있는 판의 색을 참조 비율만큼 바꾸는지, 직교 view의 하늘이 CPU 참조와 맞는지 확인한다(Deferred·Forward+).

@@ -1,6 +1,6 @@
 // 머티리얼 메시 pass 공통 틀이다(Docs/Design/Renderer 21.3·21.6·21.9절, 엔진 셰이더 A07). 머티리얼
 // pass 엔트리 원문(.rsf)이 RENDER_PATH_DEFERRED·RENDER_PATH_FORWARD_PLUS를 정의한 뒤 include한다.
-// 공급 기능 VIEW·VERTEX·PRIMITIVE를 정의하고 머티리얼 문맥(MaterialContext) → 공급 함수
+// 공급 기능 VIEW·VERTEX·PRIMITIVE·LIGHT·SKY를 정의하고 머티리얼 문맥(MaterialContext) → 공급 함수
 // (MaterialPassSupply) → 머티리얼 공통·생성 원문(MaterialCommon) → 정점 입력 순으로 include한다(공급
 // 함수가 생성 원문보다 먼저 선언돼야 한다).
 //
@@ -13,9 +13,12 @@
 #define MATERIAL_SUPPLY_VIEW 1
 #define MATERIAL_SUPPLY_VERTEX 1
 #define MATERIAL_SUPPLY_PRIMITIVE 1
+#define MATERIAL_SUPPLY_LIGHT 1
+#define MATERIAL_SUPPLY_SKY 1
 
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#include "/Engine/Private/BasePass/MaterialPassSkySupply.rsh"
 // scene 공급(28.7절 RS5f)은 pass 원문이 MATERIAL_SUPPLY_SCENE을 정의했을 때만이다(투명·굴절 누적).
 #if MATERIAL_SUPPLY_SCENE
 #include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
@@ -54,12 +57,22 @@ float3 MeshPassMaterialTranslatedPosition(VertexInputAttributes input, VertexInp
     return translated;
 }
 
+// 머티리얼 VS의 clip 위치다. 하늘 재질은 직교 view에서 먼 평면보다 멀면 깊이를 먼 평면으로 막는다(53.6절 —
+// UE BasePassVertexShader.usf:66 MATERIAL_IS_SKY). 직교는 w가 1이고 reversed-Z라 z < 0이 먼 평면 밖이다.
+float4 MeshPassClipPosition(float3 translated) {
+    float4 clipPosition = GpuSceneClipPosition(translated);
+#if defined(MATERIAL_IS_SKY) && MATERIAL_IS_SKY
+    clipPosition.z = MaterialPassIsOrthographicView() ? max(clipPosition.z, 0.0) : clipPosition.z;
+#endif
+    return clipPosition;
+}
+
 // 머티리얼 VS의 픽셀 입력 전체다.
 VertexInputVaryings MeshPassMaterialVertex(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
-    return VertexInputGetVaryings(input, intermediates, result, translated, GpuSceneClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated, MeshPassClipPosition(translated));
 }
 
 // 머티리얼 VS의 픽셀 입력 전체와 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer
@@ -70,14 +83,14 @@ VertexInputVaryings MeshPassMaterialVertexWithNormal(VertexInputAttributes input
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
     worldNormal = VertexInputGetWorldNormal(intermediates);
-    return VertexInputGetVaryings(input, intermediates, result, translated, GpuSceneClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated, MeshPassClipPosition(translated));
 }
 
 // 머티리얼 VS의 clip 위치만이다(픽셀 셰이더가 머티리얼 값을 읽지 않는 depth — UE TDepthOnlyVS의 위치 전용 출력).
 float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
-    return GpuSceneClipPosition(MeshPassMaterialTranslatedPosition(input, intermediates, result));
+    return MeshPassClipPosition(MeshPassMaterialTranslatedPosition(input, intermediates, result));
 }
 
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.

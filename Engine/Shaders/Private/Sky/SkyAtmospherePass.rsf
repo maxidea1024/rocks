@@ -24,35 +24,12 @@
 #define CLOUD_SKY_AO_MAP 1
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define SKY_CLOUD_SHADOW 1
+// 불투명 그림자(53.6절 — 대기 광원의 배치된 가장 먼 cascade)다.
+#define ATMOSPHERE_OPAQUE_SHADOW_LIGHT_DATA opaqueShadowLightData
+#define ATMOSPHERE_OPAQUE_SHADOW_ATLAS opaqueShadowAtlas
+#include "/Engine/Private/Lighting/AtmosphereOpaqueShadow.rsh"
+#define SKY_OPAQUE_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
-
-// UE GetAtmosphereTransmittance — 행성에 막히면 0.
-float3 SkyAtmosphereTransmittanceTo(float3 position, float3 direction) {
-    const float2 hit = SkyRayIntersectSphere(position, direction, float3(0.0, 0.0, 0.0), SkyBottomRadiusKm());
-    if (hit.x > 0.0 || hit.y > 0.0) {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    const float height = length(position);
-    return SkySampleTransmittance(dot(direction, position / height), height);
-}
-
-// UE GetLightDiskLuminance(노출 1, 64000 상한). cosHalfApex가 1이면(광원 없음) 0이다.
-float3 SkyLightDiskLuminance(float3 planetCamera, float3 direction, float4 lightDirection, float3 diskLuminance) {
-    if (SkyRaySphereIntersectNearest(planetCamera, direction, float3(0.0, 0.0, 0.0), SkyBottomRadiusKm()) >= 0.0) {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    const float cosHalfApex = lightDirection.w;
-    const float viewDotLight = dot(direction, lightDirection.xyz);
-    if (!(viewDotLight > cosHalfApex)) {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    const float3 transmittance = SkyAtmosphereTransmittanceTo(planetCamera, direction);
-    const float softEdge = saturate(2.0 * (viewDotLight - cosHalfApex) / (1.0 - cosHalfApex));
-    return min(transmittance * diskLuminance * softEdge, SkyMaxLightDiskLuminance);
-}
 
 // pixelCenter는 픽셀 중심(SV_Position 꼴), depth는 그 픽셀(표본)의 장면 깊이다.
 float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
@@ -68,20 +45,22 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
         transmittance = ap.a;
     } else {
         const float3 direction = SkyScreenDirection(ndc);
-        float3 position = atmosphereCameraPlanetKm.xyz;
+        float3 position = SkyPixelRayStart(ndc);
         // 반사 capture face view는 광원 원반을 그리지 않는다(UE capture mask — SkyAtmosphere.usf:361,
         // 태양 specular 이중 계산 방지, Renderer 30.3절 RS7b2).
         const float diskScale = reflectionCaptureParameters.x != 0u ? 0.0 : 1.0;
-        luminance = diskScale * (SkyLightDiskLuminance(position, direction, atmosphereLight0Direction,
-                                                       atmosphereLight0DiskLuminance.xyz) +
-                                 SkyLightDiskLuminance(position, direction, atmosphereLight1Direction,
-                                                       atmosphereLight1DiskLuminance.xyz));
-        const float viewHeight = length(position);
+        const float3 disk0 =
+            SkyLightDiskLuminance(transmittanceLut, position, direction, atmosphereLight0Direction.xyz,
+                                  atmosphereLight0Direction.w, atmosphereLight0DiskLuminance.xyz);
+        const float3 disk1 =
+            SkyLightDiskLuminance(transmittanceLut, position, direction, atmosphereLight1Direction.xyz,
+                                  atmosphereLight1Direction.w, atmosphereLight1DiskLuminance.xyz);
+        luminance = diskScale * (disk0 + disk1);
+        // sky view LUT는 하늘 카메라 높이 하나로 만든다(직교 view도 — 53.6절).
+        const float viewHeight = length(atmosphereCameraPlanetKm.xyz);
         if (viewHeight < SkyTopRadiusKm() * SkyPlanetRadiusRatioSafeEdge) {
             // FASTSKY: sky view LUT.
-            const float2 uv = SkyViewLutUv(SkyToReferential(direction), viewHeight);
-            const float3 sky = SkySampleLut2D(skyViewLut, SkyViewLutSize, uv).rgb;
-            luminance += sky * atmosphereSkyLuminanceFactor.xyz;
+            luminance += SkyViewLuminance(skyViewLut, direction);
         } else if (SkyMoveToTopAtmosphere(position, direction)) {
             // 대기 밖 카메라: 직접 ray march다.
             SkyIntegration input =

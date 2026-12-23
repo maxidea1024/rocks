@@ -941,11 +941,9 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
 }
 
 // 시험 15(44.5f절 VC6e·개정 455): 직교 view 구름은 직접 배치(추적 크기 = view 크기)·주 view 표본
-// 수이고 구름 상수 투영 칸이 (1, 먼 평면)이다. 원근 view는 Mode 0 추적 크기·투영 0이다. 대기가 있는
-// 직교 view는 대기가 원근 식임을 렌더러마다 한 번 알린다(RS-T13).
+// 수이고 구름 상수 투영 칸이 (1, 먼 평면)이다. 원근 view는 Mode 0 추적 크기·투영 0이다. 대기
+// 상수는 직교 view만 직교 표지와 광선 방향을 갖는다(53.6절).
 TEST(RenderLightTable_VolumetricCloudOrthographicView) {
-    CapturedLogs logs;
-    LogInstallScope installed(logs.logs);
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
@@ -980,14 +978,16 @@ TEST(RenderLightTable_VolumetricCloudOrthographicView) {
     const double mainSamples = render::VolumetricCloudSampleCountMax(
         render::VolumetricCloudSettings{}, render::RenderVolumetricCloudDesc{}, false);
     CHECK(orthographic.volumetricCloudConstants.cloudTracing.y == static_cast<float>(mainSamples));
-    const char* warning = "Sky atmosphere is not corrected for orthographic views yet "
-                          "(Renderer RS-T13)";
-    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
-    RendererFramePacket next;
-    next.scene = Scene;
-    next.views = views;
-    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
-    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+    CHECK((perspective.skyAtmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlagOrthographic) == 0u);
+    CHECK((orthographic.skyAtmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlagOrthographic) != 0u);
+    const Vec3d forward = render::SkyAtmosphereViewForward(orthographic.view.viewToTranslatedWorld);
+    CHECK((orthographic.skyAtmosphereView.orthographicDirection - forward).Length() < 1.0e-9);
+    CHECK(orthographic.skyAtmosphereConstants.atmosphereReferentialForward.w ==
+          static_cast<float>(orthographic.skyAtmosphereView.orthographicDirection.x));
+    CHECK(orthographic.skyAtmosphereView.aerialPerspectiveStartDepthKm <
+          perspective.skyAtmosphereView.aerialPerspectiveStartDepthKm + 1.0e-12);
 }
 
 // 구름 표본마다 대기 투과율(44.5f절 VC6f — UE :644–663·ShouldUsePerSampleAtmosphereTransmittance):

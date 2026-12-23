@@ -8038,6 +8038,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 같은 텍스처를 읽는다)다.
     bool skySceneLutsReady = false;
     SkyAtmosphereSceneLuts skySceneLuts;
+    // 대기가 없는 view가 읽는 1×1 검정 LUT와 빈 AP 볼륨이다(그래프마다 처음 쓸 때 만든다).
+    GraphTexture skyBlackLut{};
+    GraphTexture skyEmptyVolume{};
     // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
     // 상수다.
     SkyLightGraphResources sky;
@@ -8569,6 +8572,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // SkyAtmosphere 상수(28.5절 RS5d2)는 모든 view에 묶는다. 대기가 없으면 0이다.
+        // 하늘·안개·구름 pass와 하늘 값을 읽는 머티리얼 pass(53.6절)가 쓴다.
+        auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
+        if (!skyBlock) {
+            return Result<void>::Failure(skyBlock.Error());
+        }
+
+        if (auto set = skyBlock.Value()->SetStruct(view.skyAtmosphereConstants); !set) {
+            return set;
+        }
+
+        if (auto committed = skyBlock.Value()->Commit(device); !committed) {
+            return committed;
+        }
+
+        if (!bindings.Bind("SkyAtmosphere", skyBlock.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         // 이 view의 이전 TAA history(34.2절 RS10b — SSR이 먼저 import하면 후처리 TAA가 같은 그래프
         // 텍스처를 쓴다)다.
         GraphTexture importedTemporalHistory{};
@@ -8736,11 +8758,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 볼륨 안개 LightScattering은 같은 값을 buffer로 읽는다(44.5d절 VC4b4).
-        const CloudShadowSamplingConstants cloudShadowSampling =
-            ComputeCloudShadowSamplingConstants(
-                cloudShadowMapSpaces, view.volumetricCloudShadowLights,
-                view.volumetricCloudShadowDirectional,
-                CloudShadowVertexPasses(view.volumetricCloudSettings), view.view.cameraLocation);
+        CloudShadowSamplingConstants cloudShadowSampling = ComputeCloudShadowSamplingConstants(
+            cloudShadowMapSpaces, view.volumetricCloudShadowLights,
+            view.volumetricCloudShadowDirectional,
+            CloudShadowVertexPasses(view.volumetricCloudSettings), view.view.cameraLocation);
+        // 대기 광원의 불투명 그림자(53.6절)는 view 그림자를 만들 때 고른 cascade다.
+        cloudShadowSampling.skyOpaqueShadow0 = view.skyOpaqueShadow[0];
+        cloudShadowSampling.skyOpaqueShadow1 = view.skyOpaqueShadow[1];
         if (auto set = cloudShadowSamplingBlock.Value()->SetStruct(cloudShadowSampling); !set) {
             return set;
         }
@@ -9845,6 +9869,133 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             forwardSsrBlock = block.Value();
             return Result<void>::Success();
         };
+        // sky atmosphere(28.5절 RS5d2·53.6절 — base pass 앞, 두 경로): 장면 LUT 둘(장면에 한 번),
+        // view LUT 둘이다. 머티리얼의 하늘 노드가 base pass부터 읽으므로 base pass 앞에서 만들고,
+        // 하늘 pass는 물 뒤에 더한다. 대기가 없는 view는 1×1 검정과 빈 볼륨을 읽는다(상수의 꼭대기
+        // 반경이 0이라 값을 쓰지 않는다).
+        GraphTexture skyTransmittance{};
+        GraphTexture skyViewLut{};
+        GraphTexture skyDistantLight{};
+        GraphTexture skyAerialPerspective{};
+        // Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — 구름 추적만 읽는다)이다.
+        GraphTexture skyAerialPerspectiveSeparated{};
+        // 하늘 대기 pass 입력이다(44.5f절 VC6j — pass는 물 뒤에 더한다).
+        SkyAtmospherePassInputs skyPass;
+        bool skyPassWanted = false;
+        if (drawMaterials && view.skyAtmosphere) {
+            auto skyCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+            if (!skyCopy) {
+                return Result<void>::Failure(skyCopy.Error());
+            }
+
+            if (!skySceneLutsReady) {
+                auto sceneLuts = AddSkyAtmosphereSceneLutPasses(graph, cache, *shaders_,
+                                                                skyAtmosphere_, *skyCopy.Value());
+                if (!sceneLuts) {
+                    return Result<void>::Failure(sceneLuts.Error());
+                }
+
+                skySceneLuts = sceneLuts.Value();
+                skySceneLutsReady = true;
+            }
+
+            // view LUT 둘과 하늘 pass는 대기 광원의 구름 그림자(44.5d절 VC4b5)와 광원 0 다중 산란의
+            // 구름 sky AO(44.5e절 VC5b)를 곱한다.
+            SkyAtmosphereCloudShadow skyCloudShadow;
+            if (auto sampled = sampledCloudShadowMaps(skyCloudShadow.maps); !sampled) {
+                return sampled;
+            }
+
+            if (auto sampled = sampledCloudSkyAoMap(skyCloudShadow.skyAo); !sampled) {
+                return sampled;
+            }
+
+            auto skySampling = cloudShadowSamplingBuffer();
+            if (!skySampling) {
+                return Result<void>::Failure(skySampling.Error());
+            }
+
+            skyCloudShadow.sampling = skySampling.Value();
+            skyCloudShadow.opaqueLightData = lightGridOutput.lightDataView;
+            skyCloudShadow.opaqueShadowAtlas = sampledAtlas;
+            // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
+            // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 마커를 같이 켠다).
+            const bool separateMieRayleigh = (view.skyAtmosphereConstants.atmosphereFlags.x &
+                                              SkyAtmosphereFlagSeparatedAerialPerspective) != 0u;
+            auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
+                                                          skySceneLuts, *skyCopy.Value(),
+                                                          skyCloudShadow, separateMieRayleigh);
+            if (!viewLuts) {
+                return Result<void>::Failure(viewLuts.Error());
+            }
+
+            output.skyTransmittanceLut = skySceneLuts.transmittance;
+            output.skyMultiScatteringLut = skySceneLuts.multiScattering;
+            output.skyDistantLightLut = skySceneLuts.distantSkyLight;
+            skyTransmittance = skySceneLuts.transmittance;
+            skyViewLut = viewLuts.Value().skyView;
+            skyDistantLight = skySceneLuts.distantSkyLight;
+            output.skyViewLut = viewLuts.Value().skyView;
+            output.skyAerialPerspectiveVolume = viewLuts.Value().aerialPerspective;
+            output.skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
+            skyAerialPerspective = viewLuts.Value().aerialPerspective;
+            skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
+            if (view.skyAtmosphereMainPass) {
+                SkyAtmospherePassInputs& skyInputs = skyPass;
+                skyPassWanted = true;
+                skyInputs.depth = depthAttachment;
+                skyInputs.sampleCount = viewSamples;
+                skyInputs.sceneLuts = skySceneLuts;
+                skyInputs.viewLuts = viewLuts.Value();
+                skyInputs.cloudShadowMaps[0] = skyCloudShadow.maps[0];
+                skyInputs.cloudShadowMaps[1] = skyCloudShadow.maps[1];
+                skyInputs.cloudSkyAoMap = skyCloudShadow.skyAo;
+                skyInputs.opaqueLightData = skyCloudShadow.opaqueLightData;
+                skyInputs.opaqueShadowAtlas = skyCloudShadow.opaqueShadowAtlas;
+                skyInputs.viewRectMin = view.view.viewRectMin;
+                skyInputs.renderSize = view.view.renderSize;
+                skyInputs.bindings = skyCopy.Value();
+                skyInputs.alphaBlend = SkyAtmosphereAlphaBlendFor(view.constants.viewFlags);
+            }
+        }
+
+        if (drawMaterials && skyAerialPerspective.IsNull()) {
+            if (skyBlackLut.IsNull()) {
+                auto black = CreateSkyAtmosphereBlackLut(graph, "SkyBlackLut");
+                if (!black) {
+                    return Result<void>::Failure(black.Error());
+                }
+
+                auto empty = AddSkyAtmosphereEmptyVolume(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                skyBlackLut = black.Value();
+                skyEmptyVolume = empty.Value();
+            }
+
+            skyTransmittance = skyBlackLut;
+            skyViewLut = skyBlackLut;
+            skyDistantLight = skyBlackLut;
+            skyAerialPerspective = skyEmptyVolume;
+        }
+
+        // 머티리얼의 하늘 값(53.6절)을 읽는 메시 pass가 묶는 LUT 셋과 AP 볼륨이다.
+        const auto bindSkyValues = [&](MeshPassParameters& target,
+                                       GraphPassAccesses& accesses) noexcept {
+            target.skyTransmittanceLut.texture = skyTransmittance;
+            target.skyViewLut.texture = skyViewLut;
+            target.skyDistantLightLut.texture = skyDistantLight;
+            target.aerialPerspectiveVolume.texture = skyAerialPerspective;
+            accesses.Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
+                .Texture(skyTransmittance, graphics::ResourceAccess::SrvGraphics);
+            if (skyViewLut != skyTransmittance) {
+                accesses.Texture(skyViewLut, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(skyDistantLight, graphics::ResourceAccess::SrvGraphics);
+            }
+        };
+
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
         // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
         // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
@@ -10065,6 +10216,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseAccesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics);
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             baseParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
+            bindSkyValues(*baseParameters, baseAccesses);
             baseParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             baseParameters->forwardLight.lightProfileAtlas.sampler =
                 SamplerOverride::Of(LightProfileAtlasSampler());
@@ -12010,135 +12162,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // sky atmosphere(28.5절 RS5d2 — 불투명 조명 뒤, 안개 앞, 두 경로): 장면 LUT 둘(장면에 한
-        // 번), view LUT 둘, 하늘 pass(renderInMainPass일 때)다. SkyAtmosphere 상수는 투명 pass도
-        // 쓰고(대기 없는 view는 0 상수), 투명 pass는 AP 볼륨(대기가 없으면 빈 볼륨 — RS5d3)을
-        // 읽는다. 안개·투명 pass는 먼 하늘빛 LUT(28.8절 RS5g — 대기가 없으면 1×1 검정)를 읽는다.
         const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
-        // 구름 추적(44.5f절 VC6a)도 SkyAtmosphere 상수(대기 없으면 0)와 AP 볼륨을 읽는다.
-        const bool cloudDraws = drawMaterials && view.volumetricCloud;
-        ConstantBlock* skyConstants = nullptr;
-        GraphTexture skyAerialPerspective{};
-        // Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — 구름 추적만 읽는다)이다.
-        GraphTexture skyAerialPerspectiveSeparated{};
-        GraphTexture skyDistantLight{};
-        if (drawMaterials && (view.skyAtmosphere || translucentDraws || cloudDraws)) {
-            auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
-            if (!skyBlock) {
-                return Result<void>::Failure(skyBlock.Error());
-            }
-
-            if (auto set = skyBlock.Value()->SetStruct(view.skyAtmosphereConstants); !set) {
-                return set;
-            }
-
-            if (auto committed = skyBlock.Value()->Commit(device); !committed) {
-                return committed;
-            }
-
-            skyConstants = skyBlock.Value();
-        }
-
-        // 하늘 대기 pass 입력이다(44.5f절 VC6j — pass는 물 뒤에 더한다).
-        SkyAtmospherePassInputs skyPass;
-        bool skyPassWanted = false;
-        if (drawMaterials && view.skyAtmosphere) {
-            auto skyCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
-            if (!skyCopy) {
-                return Result<void>::Failure(skyCopy.Error());
-            }
-
-            if (!skyCopy.Value()->Bind("SkyAtmosphere", skyConstants)) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            if (!skySceneLutsReady) {
-                auto sceneLuts = AddSkyAtmosphereSceneLutPasses(graph, cache, *shaders_,
-                                                                skyAtmosphere_, *skyCopy.Value());
-                if (!sceneLuts) {
-                    return Result<void>::Failure(sceneLuts.Error());
-                }
-
-                skySceneLuts = sceneLuts.Value();
-                skySceneLutsReady = true;
-            }
-
-            // view LUT 둘과 하늘 pass는 대기 광원의 구름 그림자(44.5d절 VC4b5)와 광원 0 다중 산란의
-            // 구름 sky AO(44.5e절 VC5b)를 곱한다.
-            SkyAtmosphereCloudShadow skyCloudShadow;
-            if (auto sampled = sampledCloudShadowMaps(skyCloudShadow.maps); !sampled) {
-                return sampled;
-            }
-
-            if (auto sampled = sampledCloudSkyAoMap(skyCloudShadow.skyAo); !sampled) {
-                return sampled;
-            }
-
-            auto skySampling = cloudShadowSamplingBuffer();
-            if (!skySampling) {
-                return Result<void>::Failure(skySampling.Error());
-            }
-
-            skyCloudShadow.sampling = skySampling.Value();
-            // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
-            // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 마커를 같이 켠다).
-            const bool separateMieRayleigh = (view.skyAtmosphereConstants.atmosphereFlags.x &
-                                              SkyAtmosphereFlagSeparatedAerialPerspective) != 0u;
-            auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
-                                                          skySceneLuts, *skyCopy.Value(),
-                                                          skyCloudShadow, separateMieRayleigh);
-            if (!viewLuts) {
-                return Result<void>::Failure(viewLuts.Error());
-            }
-
-            output.skyTransmittanceLut = skySceneLuts.transmittance;
-            output.skyMultiScatteringLut = skySceneLuts.multiScattering;
-            output.skyDistantLightLut = skySceneLuts.distantSkyLight;
-            skyDistantLight = skySceneLuts.distantSkyLight;
-            output.skyViewLut = viewLuts.Value().skyView;
-            output.skyAerialPerspectiveVolume = viewLuts.Value().aerialPerspective;
-            output.skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
-            skyAerialPerspective = viewLuts.Value().aerialPerspective;
-            skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
-            if (view.skyAtmosphereMainPass) {
-                SkyAtmospherePassInputs& skyInputs = skyPass;
-                skyPassWanted = true;
-                skyInputs.sceneColor = output.sceneColor;
-                skyInputs.depth = depthAttachment;
-                skyInputs.sampleCount = viewSamples;
-                skyInputs.sceneLuts = skySceneLuts;
-                skyInputs.viewLuts = viewLuts.Value();
-                skyInputs.cloudShadowMaps[0] = skyCloudShadow.maps[0];
-                skyInputs.cloudShadowMaps[1] = skyCloudShadow.maps[1];
-                skyInputs.cloudSkyAoMap = skyCloudShadow.skyAo;
-                skyInputs.viewRectMin = view.view.viewRectMin;
-                skyInputs.renderSize = view.view.renderSize;
-                skyInputs.bindings = skyCopy.Value();
-                skyInputs.alphaBlend = SkyAtmosphereAlphaBlendFor(view.constants.viewFlags);
-            }
-        }
-
-        if ((translucentDraws || cloudDraws) && skyAerialPerspective.IsNull()) {
-            auto empty = AddSkyAtmosphereEmptyVolume(graph);
-            if (!empty) {
-                return Result<void>::Failure(empty.Error());
-            }
-
-            skyAerialPerspective = empty.Value();
-        }
-
         // 이종 볼륨(47.5d절 HV5)도 안개 평가에 먼 하늘빛 LUT·Fog 묶음·볼륨 안개 적분 볼륨을 읽는다.
         const bool heterogeneousVolumesDrawn = !view.heterogeneousVolumes.volumes.IsEmpty();
-        if (drawMaterials && (view.fog || translucentDraws || heterogeneousVolumesDrawn) &&
-            skyDistantLight.IsNull()) {
-            auto black = CreateSkyAtmosphereBlackLut(graph, "SkyDistantLightBlackLut");
-            if (!black) {
-                return Result<void>::Failure(black.Error());
-            }
-
-            skyDistantLight = black.Value();
-        }
-
         // 단순 요소 일반 경로(39.5a절 RS13a — 불투명 장면·하늘 뒤, 안개 앞: UE base pass 단순
         // 요소처럼 안개를 받는다)다. 셰이더가 없으면(옛 쿠킹) 그리지 않고 Error 한 번이다.
         if (!view.simpleElements.IsEmpty()) {
@@ -12272,8 +12298,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(fogCopy.Error());
             }
 
-            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value()) ||
-                (translucentDraws && !fogCopy.Value()->Bind("SkyAtmosphere", skyConstants))) {
+            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value())) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -12515,6 +12540,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
             waterParameters->forwardLight.reflectionCubeArray.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
+            bindSkyValues(*waterParameters, waterAccesses);
             // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
             waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             // 물·투명은 voxel 확산 GI가 없다(VC7 — 검은 자리).
@@ -12661,6 +12687,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 하늘 대기 pass(28.5절 RS5d2)는 물 뒤다(44.5f절 VC6j — UE RenderLightShaftSkyFogAndCloud가
         // 물 뒤에 하늘을 그린다). 물 픽셀은 깊이가 있어 하늘을 받지 않는다.
         if (skyPassWanted) {
+            skyPass.sceneColor = output.sceneColor;
             if (auto added = AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyPass);
                 !added) {
                 return added;
@@ -12936,7 +12963,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (fogBlockForClouds == nullptr ||
                     !cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value()) ||
-                    !cloudBindings.Value()->Bind("SkyAtmosphere", skyConstants) ||
                     !cloudBindings.Value()->Bind("Fog", fogBlockForClouds)) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
@@ -13108,6 +13134,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return sampled;
                     }
 
+                    aerialResources.opaqueLightData = lightGridOutput.lightDataView;
+                    aerialResources.opaqueShadowAtlas = sampledAtlas;
                     auto aerial = AddVolumetricCloudAerialPerspectivePass(
                         graph, cache, *shaders_, volumetricCloud_, highQualityInputs,
                         aerialResources);
@@ -13697,8 +13725,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             translucentParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
-            translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
-            translucentParameters->skyDistantLightLut.texture = skyDistantLight;
+            bindSkyValues(*translucentParameters, translucentAccesses);
             translucentParameters->volumetricFogIntegrated.texture = volumetricFogIntegrated;
             translucentAccesses.Texture(volumetricFogIntegrated,
                                         graphics::ResourceAccess::SrvGraphics);
@@ -13856,8 +13883,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
-                .Texture(skyDistantLight, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)

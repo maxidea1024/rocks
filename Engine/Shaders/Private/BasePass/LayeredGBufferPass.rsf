@@ -11,6 +11,8 @@
 #define MATERIAL_SUPPLY_DBUFFER 1
 // 생성 원문의 closure 여럿 함수(8.9절)를 켠다.
 #define MATERIAL_PASS_LAYERED_SURFACE 1
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"

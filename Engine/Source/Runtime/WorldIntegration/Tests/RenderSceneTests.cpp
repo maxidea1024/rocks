@@ -788,6 +788,8 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowMapResolutionScale(2.0f);
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
+            (void)value.SetCastShadowsOnAtmosphere(true);
+            (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
             (void)value.SetAffectTranslucentLighting(false);
         }));
@@ -841,6 +843,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(spotDesc->lightShaftOverrideToLight == Vec3d() && !spotDesc->lightShaftBloom);
     // 구름 그림자(Renderer 44.5d절 VC4)는 값 그대로다(km). 다른 광원은 기본값이다.
     CHECK(sunDesc->castCloudShadows && sunDesc->castShadowsOnClouds);
+    CHECK(sunDesc->castShadowsOnAtmosphere && sunDesc->perPixelAtmosphereTransmittance);
     CHECK(sunDesc->cloudShadowStrength == 0.75f &&
           sunDesc->cloudShadowOnAtmosphereStrength == 0.5f);
     CHECK(sunDesc->cloudShadowOnSurfaceStrength == 0.25f && sunDesc->cloudShadowDepthBias == -0.5f);

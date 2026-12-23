@@ -355,6 +355,7 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>()};
 
 // renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
@@ -1354,6 +1355,7 @@ constexpr shader::ShaderParameterLayout SingleLayerWaterLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 

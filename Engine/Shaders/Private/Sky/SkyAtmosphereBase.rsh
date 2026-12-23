@@ -23,6 +23,8 @@ static const float SkyViewSampleCountMin = 4.0;
 static const float SkyDistanceToSampleCountMaxInvKm = 1.0 / 150.0;
 // 정밀도 offset(km — UE PLANET_RADIUS_OFFSET)이다.
 static const float SkyPlanetRadiusOffsetKm = 0.001;
+// 하늘 카메라의 최소 지면 높이(km)다.
+static const float SkyCameraAboveGroundKm = 0.005;
 // sky view LUT를 쓰는 높이 상한 비율(UE PLANET_RADIUS_RATIO_SAFE_EDGE)이다.
 static const float SkyPlanetRadiusRatioSafeEdge = 1.00000155763;
 // ray march 표본 위치(UE DEFAULT_SAMPLE_OFFSET)다.
@@ -53,6 +55,7 @@ static const uint SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u;
 static const uint SkyAtmosphereFlagSeparatedAerialPerspective = 2u;
 static const uint SkyAtmosphereFlag360AerialPerspective = 4u;
 static const uint SkyAtmosphereFlagSkipSkyPixels = 8u;
+static const uint SkyAtmosphereFlagOrthographic = 16u;
 
 // 표면(반투명·구름)에 카메라 AP를 적용하는가다(44.5f절 — UE GetAerialPerspectiveLuminanceTransmittance
 // :54: 반사 capture가 아닌 view에서 대기를 주 pass에 그리지 않으면 (0, 1)).
@@ -63,6 +66,11 @@ bool SkyAerialPerspectiveOnSurfaces() {
 // AP 볼륨이 360 방식(위도·경도 셀 — 실시간 sky light capture, 44.5f절 VC6d2)인가다.
 bool SkyAerialPerspective360() {
     return SkyAtmospherePresent() && (atmosphereFlags.x & SkyAtmosphereFlag360AerialPerspective) != 0u;
+}
+
+// 직교 view인가다(Renderer 53.6절 — 광선이 화소마다 근평면에서 같은 방향으로 나간다).
+bool SkyAtmosphereOrthographic() {
+    return (atmosphereFlags.x & SkyAtmosphereFlagOrthographic) != 0u;
 }
 
 // 360 AP 볼륨 셀 uv(텍셀 중심 (i + 0.5) ÷ 크기)의 world 방향이다(UE SkyAtmosphere.usf:1559–1571 —
@@ -235,7 +243,15 @@ float4 SkyAerialPerspectiveSlices(Texture3D<float4> volume, float3 translatedPos
     const float3 relativeKm = (translatedPosition - atmosphereSkyCameraTranslated.xyz) * 0.00001;
     const float depthResolution = float(SkyAerialPerspectiveLutSize.z);
     const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
-    const float tDepth = max(0.0, length(relativeKm) - startDepthKm);
+    float distanceKm = length(relativeKm);
+    if (SkyAtmosphereOrthographic()) {
+        // 직교 view는 근평면에서 광선 방향으로 잰 길이다(53.6절).
+        const float3 rayDirection =
+            float3(atmosphereReferentialForward.w, atmosphereReferentialLeft.w, atmosphereReferentialUp.w);
+        distanceKm = dot(relativeKm, rayDirection) - atmosphereSkyCameraTranslated.w;
+    }
+
+    const float tDepth = max(0.0, distanceKm - startDepthKm);
     const float linearW = tDepth / sliceLengthKm / depthResolution;
     const float nonLinearW = sqrt(linearW);
     const float nonLinearSlice = nonLinearW * depthResolution;
@@ -247,7 +263,6 @@ float4 SkyAerialPerspectiveSlices(Texture3D<float4> volume, float3 translatedPos
     weight *= saturate(tDepth * nearFadeInvKm);
     float2 uv = float2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if (SkyAerialPerspective360()) {
-        const float distanceKm = length(relativeKm);
         uv = SkyAerialPerspective360Uv(distanceKm > 0.0 ? relativeKm / distanceKm : float3(0.0, 0.0, 1.0));
     }
 

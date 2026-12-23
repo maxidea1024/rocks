@@ -118,7 +118,8 @@ ROCKS_RENDERER_API VolumetricCloudShadowConstants ComputeVolumetricCloudShadowCo
 // RenderViewResult::volumetricCloudShadowDirectional)이면 그 위치, 아니면 −1이다. 정점 경로(44.5d절
 // VC4b3b — UE SelectedForwardDirectionalLightProxy) z는 view directional 목록 첫 광원(번호 0)이 x면
 // 0, 아니고 y면 1, 둘 다 아니면 −1이고, w는 vertexPasses(CloudShadowVertexTranslucent·
-// CloudShadowVertexWater 비트 합 — CloudShadowVertexPasses)다.
+// CloudShadowVertexWater 비트 합 — CloudShadowVertexPasses)다. 대기의 불투명 그림자 칸(53.6절 —
+// skyOpaqueShadow0·1)은 0(끔)이고 view 그림자를 만든 렌더러가 채운다.
 ROCKS_RENDERER_API CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
     const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
@@ -139,14 +140,15 @@ ROCKS_RENDERER_API uint32 CloudShadowVertexPasses(const VolumetricCloudSettings&
 // 상수 값을 float4 buffer로 올리는 배치다(44.5d절 VC4b4·44.5e절 VC5b — 볼륨 안개
 // LightScattering·대기 LUT CS·sky light capture CS는 GLES compute uniform 상한 때문에 상수 slot
 // 대신 이 buffer를 읽는다). 칸: 행렬 0의 행 넷(0–3), 행렬 1의 행 넷(4–7), sampling0·1(8·9),
-// lights(10), sky AO 행렬의 행 넷(11–14), sky AO 표본(15). 셰이더 VolumetricCloudShadowSample.rsh의
-// buffer 칸 번호와 같다.
+// lights(10), sky AO 행렬의 행 넷(11–14), sky AO 표본(15), 대기 광원 0·1의 불투명 그림자(16·17 —
+// 53.6절). 셰이더 VolumetricCloudShadowSample.rsh의 buffer 칸 번호와 같다.
 inline constexpr uint32 CloudShadowSamplingBufferMatrixRows = 4u;
 inline constexpr uint32 CloudShadowSamplingBufferSampling = 8u;
 inline constexpr uint32 CloudShadowSamplingBufferLights = 10u;
 inline constexpr uint32 CloudShadowSamplingBufferSkyAoMatrix = 11u;
 inline constexpr uint32 CloudShadowSamplingBufferSkyAoSampling = 15u;
-inline constexpr uint32 CloudShadowSamplingBufferFloat4Count = 16u;
+inline constexpr uint32 CloudShadowSamplingBufferSkyOpaque = 16u;
+inline constexpr uint32 CloudShadowSamplingBufferFloat4Count = 18u;
 // constants·skyAo를 위 배치로 out에 옮긴다. 예: PackCloudShadowSamplingBuffer(
 // ComputeCloudShadowSamplingConstants(...), ComputeCloudSkyAoSamplingConstants(...), values) 뒤
 // values를 buffer로 올린다(sky AO를 읽지 않는 pass는 ComputeCloudSkyAoSamplingConstants(nullptr,

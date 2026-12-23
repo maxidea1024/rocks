@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 162 | 2026-12-23 | 재질의 하늘 값(Renderer 53.6절 FU6): 메시 재질 pass가 문맥 기능 `SKY`와 `LIGHT`를 공급한다. 광원 값은 모든 메시 pass, LUT와 cubemap 값은 색을 내는 pass만이다. `PerInstanceFadeAmount`와 구간 fade의 공급 없는 기본값을 1로 고쳤다(UE와 같다). 하늘 재질에만 생성 정의 `MATERIAL_IS_SKY`를 더했다 |
 | 161 | 2026-12-23 | WPO 한도(Renderer 53.5절 FU5): 셰이더 특성에 `alwaysEvaluatesWpo`(판 16)와 생성 정의 `MATERIAL_ALWAYS_EVALUATE_WPO`를 더했다. 번역 너겟 판 9. `ResolveMaterialMaxWorldPositionOffset`이 인스턴스 사슬에서 최대 변위를 푼다. 최대 변위는 값이라 셰이더를 나누지 않는다 |
 | 160 | 2026-12-23 | 하늘 재질(Renderer 53.2절 FU2): 셰이더 특성에 `isSky`(판 15)를 더했다. isSky 재질이 Unlit이 아니거나 Opaque·Masked가 아니면 `ShadingModelRule` 오류다. `ReflectionCaptureSwitch`는 capture view에서, `ShadowPassSwitch`는 그림자 깊이 셰이더에서 참이다 |
 | 159 | 2026-12-23 | 쇼케이스의 Toon과 Hatching 전시물을 `Surface Toon`으로 바꿨다([ToonShading](../ToonShading.ko.md) 8.1절). profile 에셋 둘과 빗금 texture를 더하고, 빗금의 먼 곳 흐리기 행을 뺐다 |

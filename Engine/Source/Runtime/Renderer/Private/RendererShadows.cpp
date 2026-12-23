@@ -517,13 +517,29 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                                      volumetricCloud_.skyCaptureShadowFromOpaque &&
                                      cloudLight != nullptr && cloudLight == &lights.Desc(chosen);
     const ShadowViewSetup* captureShadowSetup = nullptr;
+    // 대기의 불투명 그림자(53.6절 — UE bCastShadowsOnAtmosphere·r.SkyAtmosphere.
+    // SampleLightShadowmap): 대기 광원 0·1 가운데 그림자 directional이고 castShadowsOnAtmosphere인
+    // 광원은 view마다 같은 단(배치된 가장 먼 cascade)을 대기 적분이 읽는다.
+    uint32 skyShadowLight = VolumetricCloudShadowMaxLights;
+    for (uint32 index = 0; index < VolumetricCloudShadowMaxLights && hasDirectional &&
+                           shadowSettings_.atmosphereSampleLightShadowmap;
+         ++index) {
+        const RenderLightDesc* light = lights.AtmosphereLight(index);
+        if (skyShadowLight == VolumetricCloudShadowMaxLights && light != nullptr &&
+            light == &lights.Desc(chosen) && light->castShadowsOnAtmosphere) {
+            skyShadowLight = index;
+        }
+    }
+
+    const bool skyOpaqueShadow = skyShadowLight < VolumetricCloudShadowMaxLights;
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
         ViewLightGrid& grid = result.lightGrid;
         const ShadowViewGroup& group = shadows_.groups[result.shadowGroup];
         const Span<const ShadowViewSetup> groupShadows = shadows_.GroupViews(result.shadowGroup);
-        bool cloudShadowFound = false;
-        usize cloudShadowAt = 0;
+        // 구름·대기 불투명 그림자가 읽는 단(배치된 가장 먼 cascade)의 광원 데이터 위치다.
+        bool farCascadeFound = false;
+        usize farCascadeAt = 0;
         const ShadowViewSetup* captureFound = nullptr;
         const auto fill = [&](usize slot, uint32 row) noexcept -> Result<void> {
             const RenderLightDesc& desc = lights.Desc(row);
@@ -550,7 +566,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     count = 0;
                     objectCount = 0;
                     ++overLimit;
-                    cloudShadowFound = cloudShadowFound && row != chosen;
+                    farCascadeFound = farCascadeFound && row != chosen;
                     captureFound = row == chosen ? nullptr : captureFound;
                     break;
                 }
@@ -567,10 +583,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
                 PackShadowViewData(setup, desc, shadowSettings_, result.view.cameraLocation,
                                    group.atlas.size, &grid.forwardLightData[at]);
-                if (cloudOpaqueShadow && row == chosen && setup.kind == ShadowViewKind::Cascade &&
-                    setup.placed) {
-                    cloudShadowFound = true;
-                    cloudShadowAt = at;
+                if ((cloudOpaqueShadow || skyOpaqueShadow) && row == chosen &&
+                    setup.kind == ShadowViewKind::Cascade && setup.placed) {
+                    farCascadeFound = true;
+                    farCascadeAt = at;
                 }
 
                 if (captureOpaqueShadow && row == chosen && setup.kind == ShadowViewKind::Cascade &&
@@ -616,11 +632,23 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         result.volumetricCloudConstants.cloudOpaqueShadow =
             shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
-        if (result.volumetricCloud && cloudShadowFound) {
-            const ShadowDistanceFade fade = ComputeShadowDistanceFade(*cloudLight, shadowSettings_);
-            result.volumetricCloudConstants.cloudOpaqueShadow = shader::ShaderFloat4{
-                static_cast<float>(cloudShadowAt), static_cast<float>(fade.scale),
-                static_cast<float>(fade.offset), 1.0f};
+        for (shader::ShaderFloat4& shadow : result.skyOpaqueShadow) {
+            shadow = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+        }
+
+        if (farCascadeFound) {
+            const ShadowDistanceFade fade =
+                ComputeShadowDistanceFade(lights.Desc(chosen), shadowSettings_);
+            const shader::ShaderFloat4 shadow{static_cast<float>(farCascadeAt),
+                                              static_cast<float>(fade.scale),
+                                              static_cast<float>(fade.offset), 1.0f};
+            if (result.volumetricCloud && cloudOpaqueShadow) {
+                result.volumetricCloudConstants.cloudOpaqueShadow = shadow;
+            }
+
+            if (result.skyAtmosphere && skyOpaqueShadow) {
+                result.skyOpaqueShadow[skyShadowLight] = shadow;
+            }
         }
     }
 

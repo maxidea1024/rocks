@@ -519,6 +519,9 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.cloudShadowMapResolutionScale = sun.CloudShadowMapResolutionScale();
             read.light.cloudShadowRaySampleCountScale = sun.CloudShadowRaySampleCountScale();
             read.light.castShadowsOnClouds = sun.CastsShadowsOnClouds();
+            // 대기 그림자·픽셀마다 투과율(Renderer 53.6절) — 값 그대로다.
+            read.light.castShadowsOnAtmosphere = sun.CastsShadowsOnAtmosphere();
+            read.light.perPixelAtmosphereTransmittance = sun.UsesPerPixelAtmosphereTransmittance();
             // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
             // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
             read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();

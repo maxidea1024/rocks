@@ -126,8 +126,9 @@ struct ShadowSettings {
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
     // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절
-    // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds이면 마지막 CSM 단의 경계 구를 첫 단 near부터
-    // 잡는다. 호스트는 SkyAtmosphereSampleLightShadowmapSetting으로 채운다.
+    // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds나 castShadowsOnAtmosphere(53.6절)이면 마지막
+    // CSM 단의 경계 구를 첫 단 near부터 잡고, castShadowsOnAtmosphere면 대기가 그 단을 읽는다.
+    // 호스트는 SkyAtmosphereSampleLightShadowmapSetting으로 채운다.
     bool atmosphereSampleLightShadowmap = true;
 };
 
@@ -276,7 +277,7 @@ ROCKS_RENDERER_API double CsmSplitDistance(double nearPlane, double distance, do
 // min(light.dynamicShadowCascades, settings.csmMaxCascades, MaxShadowCascades), 거리 =
 // dynamicShadowDistance × clamp(distanceScale, 0, 2), 마지막 단이 아니면 far를 전환 폭만큼 늘리고
 // 마지막 단은 fadePlane을 당긴다(UE GetShadowSplitBounds). 구는 UE
-// GetShadowSplitBoundsDepthRange다. 광원이 castShadowsOnClouds이고
+// GetShadowSplitBoundsDepthRange다. 광원이 castShadowsOnClouds나 castShadowsOnAtmosphere이고
 // settings.atmosphereSampleLightShadowmap이면 마지막 단의 구는 첫 단 near(view near)부터 잡는다
 // (UE DirectionalLightComponent.cpp:996–1008 — 44.5d절 VC4b2, split·fade 값은 그대로).
 ROCKS_RENDERER_API uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,

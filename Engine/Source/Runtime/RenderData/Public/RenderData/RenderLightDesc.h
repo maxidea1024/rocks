@@ -179,6 +179,11 @@ struct RenderLightDesc {
     float cloudShadowMapResolutionScale = 1.0f;
     float cloudShadowRaySampleCountScale = 1.0f;
     bool castShadowsOnClouds = false;
+    // 대기(Renderer 53.6절)다: 불투명 그림자를 대기에 드리움(UE bCastShadowsOnAtmosphere), 불투명
+    // 표면의 픽셀마다 대기 투과율(UE bPerPixelAtmosphereTransmittance — 끄면 지면 투과율 하나).
+    // 대기 태양 광원일 때만 쓴다.
+    bool castShadowsOnAtmosphere = false;
+    bool perPixelAtmosphereTransmittance = false;
     // 광선 축(Renderer 40.5g절 LS1 — directional만 쓴다): 가림 켬·가림 0일 때 밝기·가림 깊이
     // 범위(cm, > 0), 광선 축 덮어쓰기 광원 쪽 단위 벡터(UE LightShaftOverrideDirection을 뒤집은
     // 것 — 0 벡터면 덮어쓰기 없음, 렌더러가 direction을 쓴다), bloom 켬·배율·문턱·최대 밝기·

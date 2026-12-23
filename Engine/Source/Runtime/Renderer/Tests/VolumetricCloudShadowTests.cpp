@@ -520,6 +520,8 @@ TEST(Renderer_CloudShadowSamplingBufferPacksRows) {
     constants.cloudShadowSampling0 = shader::ShaderFloat4{200.0f, 201.0f, 202.0f, 203.0f};
     constants.cloudShadowSampling1 = shader::ShaderFloat4{300.0f, 301.0f, 302.0f, 303.0f};
     constants.cloudShadowLights = shader::ShaderFloat4{400.0f, 401.0f, 402.0f, 403.0f};
+    constants.skyOpaqueShadow0 = shader::ShaderFloat4{700.0f, 701.0f, 702.0f, 703.0f};
+    constants.skyOpaqueShadow1 = shader::ShaderFloat4{800.0f, 801.0f, 802.0f, 803.0f};
     render::CloudSkyAoSamplingConstants skyAo;
     for (uint32 row = 0; row < 4; ++row) {
         for (uint32 column = 0; column < 4; ++column) {
@@ -556,7 +558,12 @@ TEST(Renderer_CloudShadowSamplingBufferPacksRows) {
     const shader::ShaderFloat4& skyAoRow = rows[render::CloudShadowSamplingBufferSkyAoSampling];
     CHECK(skyAoRow.x == 600.0f && skyAoRow.y == 601.0f && skyAoRow.z == 602.0f &&
           skyAoRow.w == 603.0f);
-    CHECK(render::CloudShadowSamplingBufferSkyAoSampling + 1 ==
+    // 대기 광원 0·1의 불투명 그림자(53.6절)가 마지막 두 칸이다.
+    const shader::ShaderFloat4& opaque0 = rows[render::CloudShadowSamplingBufferSkyOpaque];
+    const shader::ShaderFloat4& opaque1 = rows[render::CloudShadowSamplingBufferSkyOpaque + 1];
+    CHECK(opaque0.x == 700.0f && opaque0.y == 701.0f && opaque0.z == 702.0f && opaque0.w == 703.0f);
+    CHECK(opaque1.x == 800.0f && opaque1.y == 801.0f && opaque1.z == 802.0f && opaque1.w == 803.0f);
+    CHECK(render::CloudShadowSamplingBufferSkyOpaque + 2 ==
           render::CloudShadowSamplingBufferFloat4Count);
 }
 

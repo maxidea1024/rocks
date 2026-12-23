@@ -2579,6 +2579,14 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // 하늘 재질인가다(Renderer 53.6절 — UE MATERIAL_IS_SKY, 직교 view의 깊이 제한). 하늘 재질에만
+    // 정의한다.
+    if (traits_.isSky) {
+        if (auto defined = Flag("MATERIAL_IS_SKY", true); !defined) {
+            return defined;
+        }
+    }
+
     // tangent 공간 노멀인가(UE MATERIAL_TANGENTSPACENORMAL — MaterialShared.cpp
     // FMaterialResource::IsTangentSpaceNormal, traits만 본다)다. 노멀 계열 custom 출력은 원값이라
     // 엔진 원문이 이 정의로 world로 바꾼다(ClearCoat 아래 법선 — Renderer 32.4절 RS9a2).

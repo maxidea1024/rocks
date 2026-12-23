@@ -306,11 +306,11 @@ constexpr MaterialContextValue ContextValues[] = {
                      MaterialContextFeature::Primitive, AllMaterialDomains, AllMaterialStages,
                      MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {}, false),
         1),
-    // UE GetPerInstanceFadeAmount.
+    // UE GetPerInstanceFadeAmount. 공급이 없으면 1이다(흐려지지 않음 — UE 인스턴싱 없는 경로).
     ContextValue("PerInstanceFadeAmount", "GetPerInstanceFadeAmount", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Primitive,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::Zero, {}, false),
+                 MaterialDerivative::Zero, {1.0f}, false),
     // UE GetPerInstanceRandom.
     ContextValue("PerInstanceRandom", "GetPerInstanceRandom", MaterialPinType::Float1,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Primitive,
@@ -649,10 +649,10 @@ constexpr MaterialContextValue ContextValues[] = {
                      ToMask(MaterialDomain::Volume),
                  AllMaterialStages, MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {},
                  true),
-    // UE 템플릿 필드 GetDistanceCullFade().
+    // UE 템플릿 필드 GetDistanceCullFade(). 공급이 없으면 1이다(흐려지지 않음).
     ContextValue("DistanceCullFade", "", MaterialPinType::Float1, MaterialContextValueForm::Field,
                  0, MaterialContextFeature::Primitive, AllMaterialDomains, AllMaterialStages,
-                 MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {}, false),
+                 MaterialCapabilityTier::Mobile, MaterialDerivative::Zero, {1.0f}, false),
     // UE 템플릿 GetTranslatedWorldPosition_NoMaterialOffsets(Parameters)(픽셀 단계).
     ContextValue("TranslatedWorldPositionNoShaderOffsets", "", MaterialPinType::Float3,
                  MaterialContextValueForm::Field, 0, MaterialContextFeature::Vertex,

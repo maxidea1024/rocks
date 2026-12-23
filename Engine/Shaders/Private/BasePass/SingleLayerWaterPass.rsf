@@ -12,6 +12,8 @@
 #define MATERIAL_SUPPLY_SCENE 1
 // 물 EnvBRDF는 PreintegratedGF 표다(UE BasePassPixelShader.usf:46 — SingleLayerWater는 표를 묶는다).
 #define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"

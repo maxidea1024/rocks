@@ -165,6 +165,19 @@ ROCKS_SHADER_PARAMETERS(Name = "Scene")
 struct alignas(16) SceneConstants {
     // GPU Scene 인스턴스 수다(21.7절 항목 수).
     uint32 instanceCount = 0;
+    // 대기 광원 0·1이다(53.6절 — 머티리얼의 대기 광원 노드, UE View.AtmosphereLight*). 방향은 광원
+    // 쪽 단위 벡터(없으면 (0, 0, 1), 0번은 대표 directional), 지면 조도는 색 × 지면 투과율(대기가
+    // 없으면 색), 우주 조도는 색이다. w는 0이다.
+    shader::ShaderFloat4 sceneAtmosphereLight0Direction = {0.0f, 0.0f, 1.0f, 0.0f};
+    shader::ShaderFloat4 sceneAtmosphereLight0Ground;
+    shader::ShaderFloat4 sceneAtmosphereLight0OuterSpace;
+    shader::ShaderFloat4 sceneAtmosphereLight1Direction = {0.0f, 0.0f, 1.0f, 0.0f};
+    shader::ShaderFloat4 sceneAtmosphereLight1Ground;
+    shader::ShaderFloat4 sceneAtmosphereLight1OuterSpace;
+    // 대표 directional의 조명 색과 광원 쪽 단위 벡터다(UE MainDirectionalLight 노드). 없으면 0과
+    // (0, 0, 1)이다.
+    shader::ShaderFloat4 sceneMainLightIlluminance;
+    shader::ShaderFloat4 sceneMainLightDirection = {0.0f, 0.0f, 1.0f, 0.0f};
 };
 
 // 장면 공유 자원 구조체다(RenderBase 9.6절 SharedResourceStruct — 상수 없음). pass 파라미터
@@ -502,6 +515,11 @@ struct alignas(16) CloudShadowSamplingConstants {
     shader::ShaderFloat4 cloudShadowSampling0;
     shader::ShaderFloat4 cloudShadowSampling1;
     shader::ShaderFloat4 cloudShadowLights;
+    // 대기 광원 0·1이 대기에 드리우는 불투명 그림자(53.6절 — UE bCastShadowsOnAtmosphere)다:
+    // (배치된 가장 먼 cascade 데이터의 view 광원 데이터 float4 위치, 거리 fade 배율, 오프셋, 켬).
+    // 끄면 0이고 렌더러가 view 그림자를 만든 뒤 채운다(셰이더 Lighting/AtmosphereOpaqueShadow.rsh).
+    shader::ShaderFloat4 skyOpaqueShadow0;
+    shader::ShaderFloat4 skyOpaqueShadow1;
 };
 
 // 구름 sky AO 맵을 읽는 쪽 상수 slot `CloudSkyAoSampling`이다(Renderer 44.5e절 VC5b — view마다 블록
@@ -651,11 +669,13 @@ inline constexpr uint32 VolumetricFogFlagPrevConservativeDepth = 1u << 3;
 // VC6a2 — 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0)다. 360은 AP 볼륨이 위도·경도
 // 셀인가다 (44.5f절 VC6d2 — 실시간 sky light capture 구름의 capture 위치 볼륨, UE
 // RealTimeReflection360Mode). SkipSkyPixels는 하늘 메시가 보이는 view라 대기 pass가 깊이 0인 화소를
-// 그대로 두는가다(53.2절 FU2).
+// 그대로 두는가다(53.2절 FU2). Orthographic은 직교 view라 광선이 화소마다 근평면에서 같은 방향으로
+// 나가는가다(53.6절).
 inline constexpr uint32 SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u << 0;
 inline constexpr uint32 SkyAtmosphereFlagSeparatedAerialPerspective = 1u << 1;
 inline constexpr uint32 SkyAtmosphereFlag360AerialPerspective = 1u << 2;
 inline constexpr uint32 SkyAtmosphereFlagSkipSkyPixels = 1u << 3;
+inline constexpr uint32 SkyAtmosphereFlagOrthographic = 1u << 4;
 
 // sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
 // PerFrame, UE FAtmosphereUniformShaderParameters·FSkyAtmosphereInternalCommonParameters·view 몫을
@@ -684,9 +704,10 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereSampleCounts;
     // 행성 중심 → 하늘 카메라(km, xyz)와 그 길이(w)다.
     shader::ShaderFloat4 atmosphereCameraPlanetKm;
-    // 하늘 카메라의 translated 위치(cm, xyz)와 0이다.
+    // 하늘 카메라의 translated 위치(cm, xyz)다. w는 직교 view의 하늘 카메라에서 근평면까지 view
+    // 방향 거리(km, 원근은 0)다(53.6절).
     shader::ShaderFloat4 atmosphereSkyCameraTranslated;
-    // sky view LUT 기준 축(Forward·Left·Up 행, w 0)이다.
+    // sky view LUT 기준 축(Forward·Left·Up 행)이다. w 셋은 직교 view의 광선 방향 x·y·z(원근은 0)다.
     shader::ShaderFloat4 atmosphereReferentialForward;
     shader::ShaderFloat4 atmosphereReferentialLeft;
     shader::ShaderFloat4 atmosphereReferentialUp;
@@ -951,18 +972,21 @@ struct alignas(16) MeshPassParameters {
     // 0인 1×1이다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneCustomDepth;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> sceneCustomStencil;
-    // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
-    // 않는 1×1×1 빈 볼륨)이다.
+    // 카메라 AP 볼륨(색을 내는 base pass와 반투명·물 pass가 묶는다, Renderer 28.5절 RS5d3·53.6절 —
+    // 대기가 없는 view는 셰이더가 읽지 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
     // Mie·Rayleigh 분리 AP 볼륨(볼륨 구름 추적만 묶는다 — Renderer 44.5f절 VC6a2, Mie slice
     // 0–15·Rayleigh 16–31, 분리하지 않으면 셰이더가 읽지 않는 1×1×2)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveSeparated;
-    // 먼 하늘빛 LUT(투명 pass만 묶는다 — Renderer 28.8절 RS5g, 대기가 없는 view는 1×1 검정)다. 투명
-    // 안개(Fog/HeightFog.rsh)가 Load로 읽는다.
+    // 먼 하늘빛 LUT(AP 볼륨과 같은 pass가 묶는다 — Renderer 28.8절 RS5g·53.6절, 대기가 없는 view는
+    // 1×1 검정)다. 투명 안개(Fog/HeightFog.rsh)가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
-    // 대기 투과율 LUT(볼륨 구름 추적만 묶는다 — Renderer 44.5f절 VC6f 표본마다 대기 투과율, 대기가
-    // 없으면 셰이더가 읽지 않는 1×1 검정, 정수 Load bilinear)다.
+    // 대기 투과율 LUT(볼륨 구름 추적과 AP 볼륨을 묶는 pass가 묶는다 — Renderer 44.5f절 VC6f·53.6절,
+    // 대기가 없으면 셰이더가 읽지 않는 1×1 검정, 정수 Load bilinear)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyTransmittanceLut;
+    // sky view LUT(Renderer 53.6절 — 머티리얼의 하늘 휘도 노드, 색을 내는 base pass와 반투명·물
+    // pass가 묶는다, 대기가 없으면 1×1 검정, 정수 Load bilinear)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
     // 볼륨 안개 적분 볼륨(투명 pass만 묶는다 — Renderer 40.5b절 VF2, 꺼지면 1×1×1)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
     // DBuffer A·B·C(Forward+ base pass만 묶는다, Renderer 30.5절 RS7d3 — 정수 Load, DBuffer decal이
@@ -2105,7 +2129,7 @@ struct alignas(16) VolumetricFogParameters {
     ForwardLightResources forwardLight;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b4 — LightScattering이 대표 directional에 곱한다,
     // 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants·
-    // CloudSkyAoSamplingConstants byte를 float4 16칸으로 올린 buffer다(상수 slot을 더하면 GLES
+    // CloudSkyAoSamplingConstants byte를 float4 18칸으로 올린 buffer다(상수 slot을 더하면 GLES
     // compute uniform 상한 128을 넘는다 — Renderer/VolumetricCloudShadow.h
     // PackCloudShadowSamplingBuffer, sky AO 칸은 읽지 않는다).
     CloudShadowMapResources cloudShadowMaps;
@@ -2135,13 +2159,17 @@ struct alignas(16) SkyAtmosphereLutParameters {
         volumeTargetSeparated;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — sky view LUT·AP 볼륨이 행성 그림자 항에
     // 곱한다, 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants·
-    // CloudSkyAoSamplingConstants byte를 float4 16칸으로 올린 buffer다(상수 slot을 더하면 GLES
-    // compute uniform 상한 128을 넘는다 — View 99 + SkyAtmosphere 20 + 16).
+    // CloudSkyAoSamplingConstants byte를 float4 18칸으로 올린 buffer다(상수 slot을 더하면 GLES
+    // compute uniform 상한 128을 넘는다 — View 99 + SkyAtmosphere 21 + 18).
     CloudShadowMapResources cloudShadowMaps;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
     // 구름 sky AO 맵(44.5e절 VC5b — sky view LUT·AP 볼륨이 대기 광원 0의 다중 산란 항에 곱한다,
     // 없으면 1×1 검정, 짝 샘플러 bilinear·clamp)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+    // 대기 광원의 불투명 그림자(53.6절 — 표본 값 buffer 16·17칸)가 읽는 view 광원 데이터와 그림자
+    // atlas(Load)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
 };
 
 // sky light capture·축소·필터·SH CS의 dispatch별 상수다(Renderer 30.2절 RS7a1 — 셰이더는
@@ -2199,7 +2227,7 @@ struct alignas(16) SkyLightParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     // 대기 광원 0·1의 구름 그림자 맵과 표본 값(capture CS만 묶는다 — 44.5d절 VC4b5b, 대기 ray
     // march가 행성 그림자 항에 곱한다)이다. 표본 값은 capture 위치 기준
-    // CloudShadowSamplingConstants·CloudSkyAoSamplingConstants byte를 float4 16칸으로 올린
+    // CloudShadowSamplingConstants·CloudSkyAoSamplingConstants byte를 float4 18칸으로 올린
     // buffer다(GLES compute uniform 상한 — SkyAtmosphereLutParameters와 같다).
     CloudShadowMapResources cloudShadowMaps;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
@@ -2231,6 +2259,10 @@ struct alignas(16) SkyAtmospherePassParameters {
     // CloudSkyAoSampling)이다.
     CloudShadowMapResources cloudShadowMaps;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+    // 대기 광원의 불투명 그림자(53.6절 — 같은 ray march, 공유 slot CloudShadowSampling의
+    // skyOpaqueShadow0·1)가 읽는 view 광원 데이터와 그림자 atlas다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
 };
 
 // 하늘 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -2245,6 +2277,8 @@ struct alignas(16) SkyAtmospherePassMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
     CloudShadowMapResources cloudShadowMaps;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
 };
 
 // 구름 위 고품질 공중 원근 PS의 자원이다(Renderer 44.5f절 VC6h1 — 엔진 타입
@@ -2260,6 +2294,9 @@ struct alignas(16) VolumetricCloudAerialPerspectiveParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
     CloudShadowMapResources cloudShadowMaps;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+    // 대기 광원의 불투명 그림자(53.6절)가 읽는 view 광원 데이터와 그림자 atlas다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
 };
 
 // 구름 위 안개 PS의 자원이다(Renderer 44.5f절 VC6h1 — 엔진 타입 VolumetricCloudFogPixel, 공유 slot

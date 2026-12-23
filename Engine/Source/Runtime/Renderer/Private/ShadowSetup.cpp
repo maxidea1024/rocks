@@ -207,7 +207,8 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
     const Vec3d forward = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 0.0, 1.0));
     // 구름·대기가 마지막 단을 읽으면 그 단의 구는 첫 단 near부터 잡는다(UE
     // DirectionalLightComponent.cpp:996–1008 — split·fade 값은 그대로, 44.5d절 VC4b2).
-    const bool nearOverride = light.castShadowsOnClouds && settings.atmosphereSampleLightShadowmap;
+    const bool nearOverride = (light.castShadowsOnClouds || light.castShadowsOnAtmosphere) &&
+                              settings.atmosphereSampleLightShadowmap;
     for (uint32 index = 0; index < count; ++index) {
         CsmCascade& cascade = out[index];
         const double splitNear =

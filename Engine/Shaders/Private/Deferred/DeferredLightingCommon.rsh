@@ -37,6 +37,8 @@
 #define CONTACT_SHADOW_ORTHOGRAPHIC() DeferredIsOrthographicView()
 // 대기 광원 directional의 표면 구름 그림자(44.5d절 VC4b3 — UE USE_CLOUD_TRANSMITTANCE, Forward+는 쓰지 않는다)다.
 #define DIRECT_LIGHTING_CLOUD_SHADOW 1
+// 대기 광원의 화소별 대기 투과율(53.6절 — UE USE_ATMOSPHERE_TRANSMITTANCE)이다.
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
 // 이종 볼륨 Beer 그림자(47.5e절 HV6a — UE RenderVolumetricShadowMaskForLight)다.
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1
 

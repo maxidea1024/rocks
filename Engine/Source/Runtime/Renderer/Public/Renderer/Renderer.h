@@ -431,6 +431,10 @@ struct RenderViewResult {
     // 대기 광원 번호마다 그 광원의 view directional 목록 위치(광원 데이터 번호 — lights.directional
     // 순서, 목록에 없으면 −1)다(44.5d절 VC4b3 — 표면 구름 그림자를 받을 광원).
     int32 volumetricCloudShadowDirectional[VolumetricCloudShadowMaxLights] = {-1, -1};
+    // 대기 광원 번호마다 대기에 드리우는 불투명 그림자다(53.6절 — UE bCastShadowsOnAtmosphere): 이
+    // view의 배치된 가장 먼 cascade 데이터의 광원 데이터 float4 위치, 거리 fade 배율·오프셋,
+    // 켬이다. 끄면 0이다(CloudShadowSamplingConstants skyOpaqueShadow0·1로 간다).
+    shader::ShaderFloat4 skyOpaqueShadow[VolumetricCloudShadowMaxLights] = {};
     // 구름 sky AO 맵(44.5e절 VC5 — UE ShouldRenderCloudSkyAO): 맵을 만드는가(장면 구름 present·설정
     // 켬·조명 view·머티리얼 있음·VolumetricCloudSkyAoWanted — capture view는 GPU가 거른다)와 그
     // sky light 값이다. 맵 공간은 구름 그림자 맵과 같은 주인 view 카메라로 정한다.
@@ -1098,8 +1102,6 @@ private:
     LightShaftSettings lightShaft_;
     VolumetricCloudSettings volumetricCloud_;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
-    // 직교 view의 대기가 원근 식임을 알렸는가(Warning 한 번 — 44.5f절 VC6e, RS-T13)다.
-    bool skyAtmosphereOrthoReported_ = false;
     // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.
     bool curveLutRangeReported_ = false;
     // 실시간 capture 구름 face view를 만들 수 없음을 알렸는가(Error 한 번)다.
@@ -1188,6 +1190,7 @@ private:
     Array<RenderMaterialId> postMaterialReported_;
     bool lightFunctionOverflowReported_ = false;
     bool lightFunctionOverLimitReported_ = false;
+    bool atmosphereTransmittanceOverLimitReported_ = false;
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;

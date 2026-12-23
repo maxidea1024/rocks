@@ -521,6 +521,11 @@ TEST(Light_SettersValidateValues) {
         CHECK(light.SetCloudShadowDepthBias(-0.5f) && light.SetCloudShadowExtent(16000.0f));
         CHECK(light.SetCloudShadowStrength(2.0f) && light.SetCloudShadowMapResolutionScale(0.25f));
         CHECK(light.CastsCloudShadows() && light.CastsShadowsOnClouds());
+        // 대기 그림자·픽셀마다 투과율(Renderer 53.6절)은 기본 끔이다.
+        CHECK(!light.CastsShadowsOnAtmosphere() && !light.UsesPerPixelAtmosphereTransmittance());
+        CHECK(light.SetCastShadowsOnAtmosphere(true) &&
+              light.SetPerPixelAtmosphereTransmittance(true));
+        CHECK(light.CastsShadowsOnAtmosphere() && light.UsesPerPixelAtmosphereTransmittance());
         CHECK(light.CloudShadowDepthBias() == -0.5f && light.CloudShadowExtent() == 16000.0f);
     });
     CHECK(directionalChecked);
@@ -648,6 +653,7 @@ TEST(Light_MobilityGatesDataChanges) {
                 });
             CHECK(awakeChecked);
         }
+
         REQUIRE(world.Shutdown());
     }
 }

@@ -8,6 +8,7 @@
 #include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/AtmosphereTransmittance.h>
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
@@ -16,6 +17,7 @@
 #include <Renderer/PostVisualizeMotion.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SceneConstantsSetup.h>
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/TemporalUpscalerSelection.h>
@@ -289,7 +291,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
-    sceneConstants_.instanceCount = gpuScene.InstanceCount();
+    sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
     // 반사 capture view 앞에 덧붙는다)이다.
     BuildSkyLightFrame(scene);
@@ -1537,6 +1539,53 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
     }
 
+    // 화소별 대기 투과율(53.6절)을 켠 대기 광원의 기록이다(광원 데이터 뒤, 칸 8.y = 시작 번호).
+    // 장치 typed buffer 상한을 넘으면 지면 투과율 색으로 그린다(Warning 한 번).
+    if (const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
+        atmosphere.present) {
+        ViewLightGrid& grid = result.lightGrid;
+        uint32 slot = 0;
+        for (const uint32 row : result.lights.directional) {
+            const usize cell = usize{slot++} * ForwardLightFloat4Count;
+            const RenderLightDesc& light = scene.Lights().Desc(row);
+            uint32 index = 0;
+            while (index < RenderAtmosphereLightCount &&
+                   scene.Lights().AtmosphereLight(index) != &light) {
+                ++index;
+            }
+
+            if (!light.perPixelAtmosphereTransmittance || index == RenderAtmosphereLightCount) {
+                continue;
+            }
+
+            const usize at = grid.forwardLightData.Size();
+            if (at + AtmosphereTransmittanceRecordFloat4Count > maxLightGridEntries_) {
+                if (!atmosphereTransmittanceOverLimitReported_) {
+                    atmosphereTransmittanceOverLimitReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Render view light data exceeds the device typed buffer limit of "
+                                 "{Limit} elements; atmosphere lights use the transmittance at the "
+                                 "ground instead of the transmittance at each pixel",
+                                 maxLightGridEntries_);
+                }
+
+                continue;
+            }
+
+            if (auto resized =
+                    grid.forwardLightData.TryResize(at + AtmosphereTransmittanceRecordFloat4Count);
+                !resized) {
+                return resized;
+            }
+
+            PackAtmosphereTransmittanceRecord(
+                atmosphere, scene.Lights().AtmosphereLightIlluminanceOuterSpace(index),
+                result.view.cameraLocation, &grid.forwardLightData[at]);
+            grid.forwardLightData[cell + AtmosphereTransmittanceRecordCell].y =
+                static_cast<float>(at);
+        }
+    }
+
     // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     // Unlit·Wireframe 보기 모드는 안개·대기를 그리지 않는다(42.5a절 RN6a — UE Fog·Atmosphere show
@@ -1708,6 +1757,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             result.volumetricCloudShadowLights[index] =
                 light != nullptr ? *light : RenderLightDesc{};
             result.volumetricCloudShadowDirectional[index] = -1;
+            result.skyOpaqueShadow[index] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
             for (uint32 position = 0;
                  light != nullptr && result.volumetricCloudShadowDirectional[index] < 0 &&
                  position < result.lights.directional.Size();
@@ -1754,22 +1804,21 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                    result.view.lighting;
     result.skyAtmosphereView = SkyAtmosphereViewData{};
     result.skyAtmosphereConstants = SkyAtmosphereConstants{};
-    // 직교 view의 대기 보정(UE IsOrthoProjection 갈래 — 하늘·AP·sky view LUT)은 28.5절 RS-T13이다
-    // (44.5f절 VC6e — 구름 AP도 그때까지 원근 식).
-    if (atmosphere.present && result.view.projection == ViewProjection::Orthographic &&
-        !skyAtmosphereOrthoReported_) {
-        skyAtmosphereOrthoReported_ = true;
-        Log::Warning(LogRenderer, "Sky atmosphere is not corrected for orthographic views yet "
-                                  "(Renderer RS-T13)");
-    }
-
     if (atmosphere.present) {
         const SkyAtmosphereLight atmosphereLights[RenderAtmosphereLightCount] = {
             MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(0)),
             MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(1))};
+        // 직교 view는 거리를 근평면부터 재므로 근평면 거리를 주지 않는다(53.6절).
+        const bool orthographicSky = result.view.projection == ViewProjection::Orthographic;
         result.skyAtmosphereView = ComputeSkyAtmosphereViewData(
             atmosphere, result.view.cameraLocation,
-            SkyAtmosphereViewForward(result.view.viewToTranslatedWorld), result.view.nearPlane);
+            SkyAtmosphereViewForward(result.view.viewToTranslatedWorld),
+            orthographicSky ? 0.0 : result.view.nearPlane);
+        if (orthographicSky) {
+            SetSkyAtmosphereOrthographicView(result.view.clipToTranslatedWorld,
+                                             result.skyAtmosphereView);
+        }
+
         result.skyAtmosphereConstants =
             ComputeSkyAtmosphereConstants(atmosphere, result.skyAtmosphereView, atmosphereLights);
         // 반사 capture view는 대기를 주 pass에 그리지 않아도 표면 AP를 준다(UE

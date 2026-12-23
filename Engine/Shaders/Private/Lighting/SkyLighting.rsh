@@ -11,6 +11,7 @@
 #define ROCKS_SKY_LIGHTING_RSH
 
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
+#include "/Engine/Private/Lighting/SkyLightingCube.rsh"
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Math/ScalarMath.rsh"
@@ -20,26 +21,9 @@
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
 
-// mip ↔ roughness 휴리스틱(UE REFLECTION_CAPTURE_ROUGHEST_MIP 1·ROUGHNESS_MIP_SCALE 1.2)이다.
-static const float SkyLightingRoughestMip = 1.0;
-static const float SkyLightingRoughnessMipScale = 1.2;
-static const float SkyLightingMinRoughness = 0.001;
-
-bool SkyLightingPresent() {
-    return skyLightColor.w > 0.0;
-}
-
-// UE ComputeReflectionCaptureMipFromRoughness다(cubeMaxMip = skyLightParameters.x — log₂N).
-float SkyLightingMipFromRoughness(float roughness, float cubeMaxMip) {
-    const float levelFrom1x1 =
-        SkyLightingRoughestMip - SkyLightingRoughnessMipScale * log2(max(roughness, SkyLightingMinRoughness));
-    return cubeMaxMip - 1.0 - levelFrom1x1;
-}
-
 // UE GetSkyLightReflection(× SkyLightColor)다.
 float3 SkyLightingReflection(float3 reflection, float roughness) {
-    const float mip = SkyLightingMipFromRoughness(roughness, skyLightParameters.x);
-    return SKY_LIGHTING_CUBE.SampleLevel(SKY_LIGHTING_CUBE_SAMPLER, reflection, mip).rgb * skyLightColor.rgb;
+    return SkyLightingCubeReflection(SKY_LIGHTING_CUBE, SKY_LIGHTING_CUBE_SAMPLER, reflection, roughness);
 }
 
 // UE EnvBRDFApprox다(Lazarov 근사 — 공용 Shading/EnvironmentBrdf.rsh, F90 = saturate(50 F0.g)).

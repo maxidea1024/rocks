@@ -30,6 +30,8 @@
 //   #define DIRECT_LIGHTING_CLOUD_SHADOW 2    // 반투명·물만(44.5d절 VC4b3b — directional 번호 0 광원에
 //                                             // DirectLightingSurface::directionalCloudShadow(정점 보간
 //                                             // 값)를 곱한다)
+//   #define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1 // Deferred 조명·Forward+ 불투명·반투명 조명 볼륨 주입만(53.6절 —
+//                                             // 켠 대기 광원의 색을 표면마다 우주 색 × 투과율로 바꾼다)
 //   #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1 // Deferred 조명·반투명만(47.5e절 HV6a·HV6b — 광원 칸
 //                                             // 10.y ≥ 0인 광원 기여에 이종 볼륨 그림자 맵 표본을 곱한다,
 //                                             // Beer 텍스처 heterogeneousVolumeShadowMaps·짝 샘플러와 AVSM
@@ -89,6 +91,15 @@
 // 10.y의 기록으로 Beer·AVSM 그림자 맵을 표본해 기여에 곱한다(Deferred 조명 PS·반투명 pass).
 #ifndef DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 0
+#endif
+
+// 화소별 대기 투과율(53.6절 — UE USE_ATMOSPHERE_TRANSMITTANCE)이다.
+#ifndef DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 0
+#endif
+
+#if DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE
+#include "/Engine/Private/Lighting/AtmosphereTransmittance.rsh"
 #endif
 
 #if DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
@@ -1733,10 +1744,17 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
             lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
         }
 
+        ForwardLight light = LoadForwardLight(lightIndex);
+#if DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE
+        if (item < directionalCount) {
+            light.color = AtmosphereTransmittanceLightColor(lightIndex * ForwardLightFloat4Count, light.color, P,
+                                                            light.direction);
+        }
+#endif
         LightingSplit contribution =
-            ForwardLightContribution(LoadForwardLight(lightIndex), shading, P, N, V, viewDepth,
-                                     surface.ambientOcclusion, surface.gbufferAmbientOcclusion, profileLobes,
-                                     profileTransmission, surface.svPosition);
+            ForwardLightContribution(light, shading, P, N, V, viewDepth, surface.ambientOcclusion,
+                                     surface.gbufferAmbientOcclusion, profileLobes, profileTransmission,
+                                     surface.svPosition);
 #if DIRECT_LIGHTING_CLOUD_SHADOW == 1
         // 구름 그림자는 광원 감쇠 전체(확산·투과·반사)에 곱한다(UE AttenuationRGB).
         if (item < directionalCount) {

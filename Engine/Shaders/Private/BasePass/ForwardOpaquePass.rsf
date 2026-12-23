@@ -20,6 +20,10 @@
 #else
 #define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
 #endif
+// 대기 광원의 화소별 대기 투과율(53.6절 — Deferred 조명과 같다)이다.
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/BasePass/BasePassDecals.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
