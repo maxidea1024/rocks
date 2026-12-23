@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 159 | 2026-12-23 | 6.8절 "머티리얼 설정 규칙"(Ignis 요청): UE `FinalCompileValidation`에서 빠져 있던 오류 여덟 — `isSky`·`allowNegativeEmissive`·AbsorptionMedium 둘은 진단 109, LightFunction·Volume·DeferredDecal 블렌드 모드와 Modulate + AfterMotionBlur는 새 진단 110 `DomainBlendRule`. 번역 키·쿠킹 설정 키에 `MaterialTranslationRuleVersion` |
 | 156 | 2026-12-22 | Ignis IG4a3b·IG4a5 접수와 SVT 병합: 파라미터 표·연결은 쿠킹 처리기에서 뺀 공개 클래스 `MaterialTranslationLinker`가 만든다(SVT 번호 공간 포함). `ApplyMaterialInstanceOverrides`는 참조 표 `MaterialReferenceTables`를 받는다. `MPQ-LightBake`는 충족 |
 | 155 | 2026-12-22 | 6.14절 MS12b 리뷰 반영과 MS12c 구현 정정: b와 c는 함께 push. SVT slot은 자기 샘플러 예산(V9)에서 둘로 세고 텍스처·상수 블록은 컴파일된 셰이더의 수를 본다. 번역 키는 SVT를 참조 위치 목록에만 쓴다(이름 있는 파라미터 기본값은 사실만). 쿠킹 표에 null 기본 SVT 항목은 생기지 않는다(개정 152 정정). 렌더러 SVT id는 render cache가 아니라 장면 연결이 매기고, 머티리얼 추가가 SVT를 기다린다(Failed면 null). UI 머티리얼은 SVT를 그리지 않고 Failed다. DynamicMaterialInstance `SetSparseVolumeTexture` |
 | 154 | 2026-12-22 | 6.14절 MS12b 구현 정정: HLSL 생성(7항)을 MS12c에서 MS12b로 옮김, tile 샘플러는 텍스처마다 하나(`TileASampler`·`TileBSampler` — 셰이더 시스템 7.2절 9항, 렌더와 합의), slot 상한은 텍스처 셋·샘플러 둘·상수 블록 하나, 선행 수 13 → 12, 좌표는 핀 형 Float3 변환(Float2는 V1 — 편차), 샘플러 출처는 셋뿐, 빌더 형 검사와 텍스처 노드의 SVT 거부 문구 |
