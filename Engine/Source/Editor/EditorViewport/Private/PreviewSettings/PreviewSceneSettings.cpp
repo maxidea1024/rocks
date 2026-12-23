@@ -323,7 +323,8 @@ void PreviewSceneSettings::Refresh() noexcept {
 }
 
 void PreviewSceneSettings::FollowDrag(const AssetPreviewSettings& settings) noexcept {
-    const bool dragging = editing_->Document().OpenDrags() != 0;
+    // 문서는 설정 화면·다른 창의 탭과 함께 쓴다. 이 탭의 행을 끌 때만 따라간다.
+    const bool dragging = inspector_->IsDragging();
     if (!dragging && !followingDrag_) {
         return;
     }

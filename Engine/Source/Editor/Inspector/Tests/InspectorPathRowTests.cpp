@@ -311,8 +311,6 @@ struct Editors {
     bool ready = false;
 };
 
-} // namespace
-
 // boxed와 boxedShown에 원소 하나짜리 steps가 있는 InspectorPathEntry를 담는다.
 void FillBoxes(Fixture& fixture, ObjectHandle probe) noexcept {
     WithPaths(fixture, probe, [&](InspectorPathProbeComponent& value) noexcept {
@@ -329,6 +327,8 @@ void FillOtherBox(Fixture& fixture, ObjectHandle probe) noexcept {
         CHECK(value.boxed.Emplace<InspectorProbeRange>(fixture.types, fixture.allocator).IsOk());
     });
 }
+
+} // namespace
 
 // 배열 원소 멤버·struct 멤버 경로 행은 보통 필드 행처럼 읽고 쓰고 되돌린다. Transaction 제목은 필드
 // 이름이고 자식 행이 이어진다. 기본 행과 키·persistId가 다르다.

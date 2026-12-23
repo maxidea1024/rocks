@@ -25,6 +25,8 @@
 #include <SettingsEditor/SettingsEditor.module.generated.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/Button.h>
@@ -166,6 +168,11 @@ struct TabBench {
             tab->Release();
         }
 
+        if (otherTab) {
+            otherTab->Release();
+        }
+
+        otherTab.Reset();
         window.dialogApp.SetRoot({});
         window.owner.app.SetRoot({});
         tab.Reset();
@@ -197,24 +204,40 @@ struct TabBench {
         }
 
         auto registered = commands.RegisterSet(editor::GenericCommandSetName, generic);
-        auto editing = rig.sessions->Edit(*rig.config, GeneratedType<AssetPreviewSettings>::Id());
-        auto made = SharedPtr<PreviewSceneSettings>::TryMake(rig.allocator, rig.allocator,
-                                                             window.owner.shaper, ui::Platform{});
-        if (!registered || !editing || !made) {
+        if (!registered) {
             return false;
         }
 
         token = Move(registered.Value());
-        section = editing.Value().Get();
-        tab = made.Value();
+        return OpenTab(own.Get(), tab, section) && window.owner.host->TryAddChild(tab).IsOk() &&
+               window.owner.Frame();
+    }
+
+    // scene 창의 탭을 만든다. 모든 탭이 같은 설정 문서를 본다.
+    bool OpenTab(EditorPreviewScene* scene, SharedPtr<PreviewSceneSettings>& out,
+                 editor::SettingsSectionEditing*& outSection) noexcept {
+        auto editing = rig.sessions->Edit(*rig.config, GeneratedType<AssetPreviewSettings>::Id());
+        auto made = SharedPtr<PreviewSceneSettings>::TryMake(rig.allocator, rig.allocator,
+                                                             window.owner.shaper, ui::Platform{});
+        if (!editing || !made) {
+            return false;
+        }
+
+        outSection = editing.Value().Get();
+        out = made.Value();
         editor::PreviewSceneSettingsSetup setup;
         setup.editing = Move(editing.Value());
         setup.editors = &editors;
         setup.commands = &commands;
         setup.scene =
-            Delegate<EditorPreviewScene*()>::CreateLambda([this]() noexcept { return own.Get(); });
-        return tab->Initialize(Move(setup)).IsOk() && window.owner.host->TryAddChild(tab).IsOk() &&
-               window.owner.Frame();
+            Delegate<EditorPreviewScene*()>::CreateLambda([scene]() noexcept { return scene; });
+        return out->Initialize(Move(setup)).IsOk();
+    }
+
+    // 다른 창(other)에도 탭을 연다.
+    bool OpenOtherTab() noexcept {
+        editor::SettingsSectionEditing* editing = nullptr;
+        return OpenTab(other.Get(), otherTab, editing);
     }
 
     // 탭과 행을 지금 값에 맞춘다(프레임 하나가 하는 일).
@@ -280,6 +303,8 @@ struct TabBench {
     // 탭이 쥔 편집 창구다(탭의 Release까지).
     editor::SettingsSectionEditing* section = nullptr;
     SharedPtr<PreviewSceneSettings> tab;
+    // OpenOtherTab이 연 탭이다(화면 트리 밖 — Refresh를 직접 부른다).
+    SharedPtr<PreviewSceneSettings> otherTab;
     bool ready = false;
 };
 
@@ -346,6 +371,68 @@ TEST(PreviewSceneSettings_DragFollowsOwnScene) {
     CHECK(bench.own->SkyRotation() == 60.0);
     CHECK(bench.other->SkyRotation() == 60.0);
     CHECK(bench.History().UndoCount() == 1u);
+}
+
+// 창 둘에 탭이 열려 있어도 끄는 탭의 창만 따라간다. 놓으면 다른 창과 그 탭의 행도 바뀐다.
+TEST(PreviewSceneSettings_DragSkipsOtherTab) {
+    UserFolder folder("preview-two");
+    TabBench bench(folder.Options());
+    REQUIRE(bench.ready);
+    REQUIRE(bench.OpenOtherTab());
+    const editor::FieldHandle row = bench.Row(RotationRow);
+    auto step = row.BeginDrag();
+    REQUIRE(step && step.Value().IsSuccess());
+    CHECK(bench.tab->Details()->IsDragging());
+    CHECK(!bench.otherTab->Details()->IsDragging());
+    step = row.UpdateDrag(bench.Number(45.0f));
+    REQUIRE(step && step.Value().IsSuccess());
+    bench.tab->Refresh();
+    bench.otherTab->Refresh();
+    CHECK(bench.own->SkyRotation() == 45.0);
+    CHECK(bench.other->SkyRotation() == 0.0);
+
+    step = row.CommitDrag(bench.Number(60.0f));
+    REQUIRE(step && step.Value().IsSuccess());
+    bench.tab->Refresh();
+    bench.otherTab->Refresh();
+    bench.otherTab->Details()->FlushPending();
+    CHECK(!bench.tab->Details()->IsDragging());
+    CHECK(bench.own->SkyRotation() == 60.0);
+    CHECK(bench.other->SkyRotation() == 60.0);
+    FieldValue shown(bench.rig.allocator);
+    REQUIRE(bench.otherTab->Details()->FindField(RotationRow).Read(shown));
+    CHECK(shown.float32 == 60.0f);
+}
+
+// 행은 범주마다 AssetPreviewProfile의 선언 순서로 선다.
+TEST(PreviewSceneSettings_RowOrder) {
+    constexpr StringView Rows[] = {
+        "SettingsSectionObject/Profile/name",
+        "SettingsSectionObject/Lighting/directionalLightIntensity",
+        "SettingsSectionObject/Lighting/directionalLightColor",
+        "SettingsSectionObject/Lighting/directionalLightPitch",
+        "SettingsSectionObject/Lighting/directionalLightYaw",
+        "SettingsSectionObject/Lighting/skyLightIntensity",
+        "SettingsSectionObject/Lighting/skyRotation",
+        "SettingsSectionObject/Lighting/exposureCompensation",
+        "SettingsSectionObject/Environment/showEnvironment",
+        "SettingsSectionObject/Environment/showFloor",
+    };
+    const Span<const StringView> expected(Rows);
+    UserFolder folder("preview-order");
+    TabBench bench(folder.Options());
+    REQUIRE(bench.ready);
+    const ui::PropertyGridSource& source = bench.tab->Details()->Grid()->Source();
+    usize shown = 0;
+    for (uint32 root = 0; root < source.RootCount(); ++root) {
+        const uint64 category = source.RootKey(root);
+        for (uint32 child = 0; child < source.ChildCount(category); ++child, ++shown) {
+            REQUIRE(shown < expected.Size());
+            CHECK(source.ChildKey(category, child) == bench.Row(expected[shown]).Key());
+        }
+    }
+
+    CHECK(shown == expected.Size());
 }
 
 // 더하기는 기본값 프로필을, 복제는 고른 프로필의 값을 끝에 넣고 고른다. 이름은 겹치지 않는다.

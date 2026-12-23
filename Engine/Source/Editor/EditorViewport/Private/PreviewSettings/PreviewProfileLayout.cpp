@@ -13,6 +13,20 @@
 
 namespace rocks::editor {
 
+namespace {
+
+const FieldSchema* FindProfileField(const TypeSchema& schema, Guid id) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (field.id == id) {
+            return &field;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
 void PreviewProfileLayout::NoteProfile(usize index) noexcept {
     if (noted_ == index) {
         return;
@@ -41,11 +55,22 @@ Result<void> PreviewProfileLayout::Customize(InspectorLayoutBuilder& layout) noe
     }
 
     const usize index = static_cast<usize>(profile - settings->profiles.Data());
+    // 필드 표는 ID 순이다. 선언 순서는 편집 블록에 있다.
+    const TypeSchema& schema = GeneratedType<AssetPreviewProfile>::Schema();
+    if (schema.editor == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     StringView shownCategory{};
-    for (const FieldSchema& field : GeneratedType<AssetPreviewProfile>::Schema().fields) {
-        const StringView category = FieldCategorySource(field);
-        if (field.editor == nullptr || field.editor->exposure == EditExposure::None ||
-            category.IsEmpty()) {
+    for (const Guid id : schema.editor->fieldOrder) {
+        const FieldSchema* field = FindProfileField(schema, id);
+        if (field == nullptr || field->editor == nullptr ||
+            field->editor->exposure == EditExposure::None) {
+            continue;
+        }
+
+        const StringView category = FieldCategorySource(*field);
+        if (category.IsEmpty()) {
             continue;
         }
 
@@ -65,7 +90,7 @@ Result<void> PreviewProfileLayout::Customize(InspectorLayoutBuilder& layout) noe
             shownCategory = category;
         }
 
-        const Span<const char> tool = EffectiveToolName(field);
+        const Span<const char> tool = EffectiveToolName(*field);
         const StringView toolName(tool.Data(), tool.Size());
         auto path = TryFormat(allocator_, "value.profiles[{}].{}", index, toolName);
         if (!path) {

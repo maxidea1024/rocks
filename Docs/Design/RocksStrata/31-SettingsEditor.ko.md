@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 24(2026-12-23 — 세부 17 다른 화면의 절 편집 `EditSection`). 개정 23(2026-12-19 — 아래 층 값으로 돌아온 필드는 층에서 지움, STD132·세부 3·31.6, Strata STD238). 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 25(2026-12-23 — 쓰기와 지우기가 섞인 편집이 실행 취소 기록을 지우던 것, 세부 10). 개정 24(2026-12-23 — 세부 17 다른 화면의 절 편집 `EditSection`). 개정 23(2026-12-19 — 아래 층 값으로 돌아온 필드는 층에서 지움, STD132·세부 3·31.6, Strata STD238). 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -151,7 +151,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 10. **갱신 시점(ST5g3b).** 기록부는 통지 발행 중 `Reset`이 Busy다. 그래서 일을 둘로 나눈다.
     - 쓰기는 기록부 통지 콜백 안에서 바로 한다(층 입력·Sync·저장은 기록부 연산이 아니다).
     - 기록 비우기·화면 갱신은 세션 `Flush()`가 한다. 패널이 프레임마다 부르고(ST5g4), 시험은 직접 부른다. 쓰기 실패 뒤 되돌린 대리 값과 바깥 변경으로 다시 읽은 값은 `Flush`가 기록을 비우고 `NoteUnrecorded`로 문서 revision을 올려 Inspector가 다시 읽게 한다.
-    - 바깥 변경(`OnSynced`, 자기 쓰기 Sync가 아님)은 다시 읽기 대기로 둔다. 기록부가 한가하고 끌기가 없으면 그 자리에서 `Flush`한다. 자기 쓰기 Sync에 함께 들어온 다른 섹션 변경도 대기로 둔다. 같은 섹션의 바깥 변경은 쓰기 전·뒤 config 값을 견주어 찾는다: 쓰지 않은 멤버의 값이 바뀌었으면 그 섹션을 대기에 둔다(개정 19 — 프로젝트 층 쓰기는 디스크 원문을 읽어 아직 Sync되지 않은 바깥 고침이 함께 들어간다).
+    - 바깥 변경(`OnSynced`, 자기 쓰기 Sync가 아님)은 다시 읽기 대기로 둔다. 기록부가 한가하고 끌기가 없으면 그 자리에서 `Flush`한다. 자기 쓰기 Sync에 함께 들어온 다른 섹션 변경도 대기로 둔다. 같은 섹션의 바깥 변경은 쓰기 전·뒤 config 값을 견주어 찾는다: 쓰지 않은 멤버의 값이 바뀌었으면 그 섹션을 대기에 둔다(개정 19 — 프로젝트 층 쓰기는 디스크 원문을 읽어 아직 Sync되지 않은 바깥 고침이 함께 들어간다). 편집 하나가 어떤 멤버는 쓰고 어떤 멤버는 층에서 지우면 Sync가 두 번이다. 두 번 모두 그 편집의 멤버 전부를 자기 변경으로 본다(개정 25).
     - 다시 읽기 대기 중에 온 확정 통지는 쓰지 않는다(바깥 값이 이긴다 — 끌기 중 파일이 바뀌면 끌기 값을 버리고 Warning을 남긴다). 버린 편집은 대기한 섹션이 아닌 다른 섹션에 있을 수 있으므로 쓸 수 있는 대리 객체를 모두 다시 읽기 대기에 둔다(개정 19 — 남기면 그 절의 다음 편집 때 버린 값이 함께 쓰인다).
     - 사용자 층 저장 실패는 Sync한 메모리 값을 두고 Error로 알린다(다음 저장이 다시 쓴다). 층 입력 거부·프로젝트 파일 쓰기 실패는 대리 값을 config 값으로 되돌린다.
     - 프로젝트 층 쓰기 순서: 파일 원문 읽기(없으면 빈 객체) → `Json5SetMember` → `ReplaceLayerText`(검사·큐) → 임시 파일 쓰기와 원자 교체 → `Sync`. 파일 교체가 실패하면 옛 원문으로 `ReplaceLayerText`(원문이 없었으면 `Unset`)해 큐를 되돌린다.
@@ -242,6 +242,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
   - 카탈로그 트리(컨테이너 규칙·범주 기본·덮어쓰기), 노출 필드 없는 struct는 절이 없음(`SettingsCatalog_SkipsSectionsWithoutShownFields` — 개정 20).
   - 설정 문서: 필드 쓰기가 config 값·사용자 파일에 반영, undo가 되돌려 파일 반영, 끌기 중 쓰지 않음, 프로젝트 층 파일 주석 보존, 되돌리기가 층에서 지움, 가려진 쓰기 Warning, 바깥 변경이 편집 기록을 비움, 재시작 대기 알림, 프로젝트 없음 읽기 전용.
   - 개정 19: 프로젝트 층 Reset은 파일이 없어도 성공하고 파일을 만들지 않으며 주석 있는 섹션은 주석과 빈 객체를 남김(`SettingsSession_ProjectResetKeepsCommentsAndNeedsNoFile`), 다시 읽기 대기 중 버린 끌기 값이 다음 편집에 쓰이지 않음(`SettingsSession_DiscardedEditDoesNotLeak`), 자기 쓰기 Sync에 든 같은 섹션 바깥 변경을 다시 읽음(`SettingsSession_SelfWriteNoticesOutsideChange`), Json5Edit 빼기의 공백 원문·주석 있는 객체(`Json5Edit_RemoveMembers`).
+  - 개정 25: 한 Transaction이 멤버 하나는 쓰고 하나는 아래 층 값으로 되돌려도 실행 취소 기록이 남음(`SettingsSession_MixedWriteKeepsHistory`).
   - Inspector: InstancedStruct FlattenStruct 행, 원본 hook 다름·되돌리기.
 - self-test(scratch 프로젝트에서만 — STD58):
   - Edit 메뉴에 두 항목이 있고, 셸이 같은 길(`Open`)로 패널을 연다(세부 15).
@@ -311,3 +312,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 22 | 2026-12-17 | 세부 16: 공개 프로젝트 설정 쓰기 `CanWriteProjectSettings`·`WriteProjectSetting`(UE SetGlobalDefaultGameMode + Section Save — 41.6절 3 WSP1d3), 31.5 `SettingsProjectWrite_*` |
 | 23 | 2026-12-19 | 세부 3·31.6: 확정 값이 대상 층 아래 값과 같아진 필드는 쓰지 않고 층에서 지움(Config `ExportBelowLayer` 더함) — 되돌리기 화살표가 값을 되돌리면 사라짐(Strata STD238 — 사용자 보고), 시험 `SettingsSession_UserFieldWritesAndUndoRestores` 늘림 |
 | 24 | 2026-12-23 | 세부 17: 다른 편집기 화면이 설정 절 하나를 고치는 `EditSection`·`SettingsSectionEditing`(MeshEditor 13.7절 — 물리 세션 개정) |
+| 25 | 2026-12-23 | 세부 10: 쓰기와 지우기가 섞인 편집에서 앞서 쓴 멤버를 바깥 변경으로 잘못 보아 실행 취소 기록을 비우던 결함을 고침, 시험 하나(MX5d 리뷰 — 물리 세션 개정) |

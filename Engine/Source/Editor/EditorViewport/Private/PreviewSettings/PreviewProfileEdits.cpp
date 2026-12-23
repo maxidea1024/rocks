@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -279,14 +280,19 @@ Result<void> PreviewProfileEdits::Transact(StringView title, Edit&& edit) noexce
         return Finish(begun);
     }
 
+    // 실패하면 되돌리고, 되돌리지 못하면 로그를 남기고 닫는다(범위를 열어 두지 않는다).
     Result<void> edited = edit(begun.transactionId);
+    CommandResult last = begun;
     if (!edited) {
-        // 되돌리지 못한 까닭은 기록부가 남긴다. 돌려주는 것은 처음 실패다.
-        (void)commands.CancelTransaction(Header(begun.transactionId));
-        return edited;
+        last.status = CommandStatus::Failed;
+        last.error = edited.Error();
     }
 
-    return Finish(commands.EndTransaction(Header(begun.transactionId)));
+    const CommandResult closed =
+        FinishCommandScope(commands, editing_.Document().Id(), begun.transactionId, last,
+                           "change the preview profiles");
+    // 돌려주는 것은 처음 실패다.
+    return edited ? Finish(closed) : Move(edited);
 }
 
 CommandHeader PreviewProfileEdits::Header(uint64 transaction) noexcept {
