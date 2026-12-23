@@ -1,5 +1,6 @@
 #include "StateTreeScriptTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <GameplayStateTree/Script/StateTreeScriptConditionNode.generated.h>
 #include <GameplayStateTree/Script/StateTreeScriptConditionNode.h>
 #include <GameplayStateTree/Script/StateTreeScriptEvaluatorNode.generated.h>
