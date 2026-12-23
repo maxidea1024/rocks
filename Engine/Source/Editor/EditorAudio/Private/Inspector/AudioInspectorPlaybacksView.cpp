@@ -10,19 +10,12 @@
 #include "AudioInspectorTable.h"
 #include "AudioInspectorText.h"
 
-#include <AssetDatabase/AssetIndex.h>
-#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <EditorFramework/Shell/AssetKindRegistry.h>
-#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Style.h>
-#include <UiCore/Styles/CoreIcons.h>
-#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
@@ -35,7 +28,6 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
-#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -61,9 +53,6 @@ constexpr TextLiteral NoMatchesText =
 constexpr TextLiteral MuteText = Loc("AudioInspector.Mute", "Mute");
 constexpr TextLiteral SoloText = Loc("AudioInspector.Solo", "Solo");
 constexpr TextLiteral StopText = Loc("AudioInspector.Stop", "Stop");
-constexpr TextLiteral EditAssetText = Loc("AudioInspector.EditAsset", "Edit Asset");
-constexpr TextLiteral ShowInBrowserText =
-    Loc("AudioInspector.ShowInAssetBrowser", "Show in Asset Browser");
 
 // 열의 폭(남는 폭을 나누는 무게)과 처음에 보일지다.
 struct ColumnLook {
@@ -161,8 +150,7 @@ private:
 AudioInspectorPlaybacksView::AudioInspectorPlaybacksView(
     Allocator& allocator, const AudioInspectorViewArgs& args) noexcept
     : Element(allocator), allocator_(allocator), session_(args.session),
-      preferences_(args.preferences), shaper_(args.shaper), assets_(args.assets),
-      kinds_(args.kinds), browsing_(args.browsing) {
+      preferences_(args.preferences), shaper_(args.shaper), assets_(allocator, args) {
 }
 
 AudioInspectorPlaybacksView::~AudioInspectorPlaybacksView() noexcept = default;
@@ -330,7 +318,7 @@ Result<void> AudioInspectorPlaybacksView::BuildTable(ui::VerticalStack& stack) n
         }));
     list_->SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
         if (const AudioInspectorRow* row = self->session_.Model().Find(key); row != nullptr) {
-            self->OpenAsset(row->playback.asset);
+            self->assets_.Open(row->playback.asset);
         }
     }));
     built = list_->SetRowHeight(AudioInspectorRowHeight);
@@ -561,49 +549,21 @@ void AudioInspectorPlaybacksView::StopSelected() noexcept {
     }
 }
 
-AssetId AudioInspectorPlaybacksView::SelectedAsset() const noexcept {
-    const Array<uint64> keys = SelectedPlaybacks();
-    return keys.IsEmpty() ? AssetId{}
-                          : session_.Model().Find(keys[keys.Size() - 1])->playback.asset;
-}
-
-bool AudioInspectorPlaybacksView::CanOpen(AssetId asset) const noexcept {
-    if (asset.IsNull() || assets_ == nullptr || !assets_->IsOpen() || kinds_ == nullptr) {
-        return false;
-    }
-
-    const AssetIndex* index = assets_->Packages().Index();
-    auto entry = index != nullptr ? index->FindById(asset)
-                                  : Result<const AssetIndexEntry*>::Failure(ErrorCode::NotFound);
-    return entry && kinds_->CanOpen(entry.Value()->type);
-}
-
-void AudioInspectorPlaybacksView::OpenAsset(AssetId asset) noexcept {
-    if (!CanOpen(asset)) {
-        return;
-    }
-
-    // 여는 동안 색인이 바뀔 수 있어 종류를 먼저 옮겨 적는다.
-    const TypeId type = assets_->Packages().Index()->FindById(asset).Value()->type;
-    if (auto opened = kinds_->Open(type, asset); !opened) {
-        Log::Error(LogEditorAudio, "Sound {Sound} could not be opened ({Error})", asset,
-                   ErrorCodeName(opened.Error()));
-    }
-}
-
-void AudioInspectorPlaybacksView::ShowSelectedAssets() noexcept {
+Array<AssetId> AudioInspectorPlaybacksView::SelectedAssets() const noexcept {
     Array<AssetId> sounds(allocator_);
     for (const uint64 key : SelectedPlaybacks()) {
         const AssetId sound = session_.Model().Find(key)->playback.asset;
-        if (!sound.IsNull() && !sounds.Contains(sound)) {
+        if (!sound.IsNull()) {
             (void)sounds.TryPushBack(sound);
         }
     }
 
-    if (auto shown = browsing_->ShowAssets(sounds.View()); !shown) {
-        Log::Warning(LogEditorAudio, "The sounds could not be shown in the Asset Browser ({Error})",
-                     ErrorCodeName(shown.Error()));
-    }
+    return sounds;
+}
+
+AssetId AudioInspectorPlaybacksView::SelectedAsset() const noexcept {
+    const Array<AssetId> sounds = SelectedAssets();
+    return sounds.IsEmpty() ? AssetId{} : sounds[sounds.Size() - 1];
 }
 
 Result<SharedPtr<ui::Element>> AudioInspectorPlaybacksView::MakeRowMenu() noexcept {
@@ -631,17 +591,7 @@ Result<SharedPtr<ui::Element>> AudioInspectorPlaybacksView::MakeRowMenu() noexce
                                    .canExecute = Delegate<bool()>::CreateLambda(
                                        [self]() noexcept { return self->CanStopSelected(); })});
     menu.AddSeparator();
-    menu.AddEntry(Text(EditAssetText),
-                  {.execute = Delegate<void()>::CreateLambda(
-                       [self]() noexcept { self->OpenAsset(self->SelectedAsset()); }),
-                   .canExecute = Delegate<bool()>::CreateLambda(
-                       [self]() noexcept { return self->CanOpen(self->SelectedAsset()); })});
-    menu.AddEntry(Text(ShowInBrowserText),
-                  {.execute = Delegate<void()>::CreateLambda(
-                       [self]() noexcept { self->ShowSelectedAssets(); }),
-                   .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                       return self->browsing_ != nullptr && !self->SelectedAsset().IsNull();
-                   })});
+    assets_.AddEntries(menu, *this);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -687,14 +637,7 @@ Result<SharedPtr<ui::Element>> AudioInspectorPlaybacksView::MakeStateMenu() noex
 }
 
 AudioInspectorTableRow* AudioInspectorPlaybacksView::FindShownRow(uint64 key) const noexcept {
-    for (usize at = 0; at < list_->ChildCount(); ++at) {
-        auto* row = ui::ElementCast<AudioInspectorTableRow>(list_->ChildAt(at));
-        if (row != nullptr && row->Key() == key) {
-            return row;
-        }
-    }
-
-    return nullptr;
+    return FindAudioInspectorRow(*list_, key);
 }
 
 bool AudioInspectorPlaybacksView::IsHintShown() const noexcept {
@@ -718,8 +661,8 @@ Result<void> AudioInspectorPlaybacksView::Arrange(const ui::Geometry& geometry) 
 
 ui::KeyReply AudioInspectorPlaybacksView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     if (key.input.type == input::InputEventType::KeyDown && key.input.key == input::Key::Enter &&
-        !key.chord.control && !key.chord.alt && CanOpen(SelectedAsset())) {
-        OpenAsset(SelectedAsset());
+        !key.chord.control && !key.chord.alt && assets_.CanOpen(SelectedAsset())) {
+        assets_.Open(SelectedAsset());
         return ui::KeyReply::Handled();
     }
 
@@ -728,33 +671,9 @@ ui::KeyReply AudioInspectorPlaybacksView::OnKeyEvent(const ui::KeyEvent& key) no
 
 ui::PointerReply
 AudioInspectorPlaybacksView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
-    // 목록 위에서 오른쪽 단추를 놓으면 줄의 메뉴다. 고르지 않은 줄이면 그것만 고른다.
-    if (!list_ || event.button != input::MouseButton::Right ||
-        event.type != ui::PointerEventType::Up || !list_->GetGeometry().Contains(event.position)) {
-        return Element::OnPointerEvent(event);
-    }
-
-    const uint64 key = AudioInspectorKeyAt(*list_, event.position);
-    if (key == 0) {
-        return Element::OnPointerEvent(event);
-    }
-
-    if (!list_->IsSelected(key)) {
-        list_->ClearSelection();
-        (void)list_->SetItemSelection(key, true);
-    }
-
-    ui::AffineTransform2D inverse;
-    if (GetGeometry().render.TryInverse(inverse)) {
-        auto opened =
-            rowMenu_->OpenAt(inverse.Apply(event.position), event.userId, ui::FocusCause::Pointer);
-        if (!opened) {
-            Log::Warning(LogEditorAudio, "The Audio Inspector menu could not open ({Error})",
-                         ErrorCodeName(opened.Error()));
-        }
-    }
-
-    return {.handled = true};
+    return list_ && OpenAudioInspectorRowMenu(*this, *list_, *rowMenu_, event)
+               ? ui::PointerReply{.handled = true}
+               : Element::OnPointerEvent(event);
 }
 
 } // namespace rocks::editor

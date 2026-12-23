@@ -1,9 +1,9 @@
 #pragma once
 
-#include <Core/Containers/Array.h>
+#include "SoundAnalyzerReader.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <EngineAudio/AudioPlayback.h>
-#include <EngineAudio/SignalBusListener.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -45,7 +45,7 @@ public:
     SoundAnalyzerFeed(const SoundAnalyzerFeed&) = delete;
     SoundAnalyzerFeed& operator=(const SoundAnalyzerFeed&) = delete;
 
-    // 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 할당 실패.
+    // 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists.
     Result<void> Start(SoundAnalyzerFeedArgs&& args) noexcept;
     void Stop() noexcept;
 
@@ -54,7 +54,7 @@ public:
 
     // 다음 프레임에 넣을 소리가 있을 수 있는지다.
     bool IsListening() const noexcept {
-        return listener_.IsValid();
+        return reader_.IsListening();
     }
 
 private:
@@ -63,20 +63,16 @@ private:
     Result<void> Listen(const SignalBusTarget& bus) noexcept;
     // 듣기를 그만두고 분석기를 비운다.
     void Disconnect() noexcept;
-    bool Drain() noexcept;
 
     SoundAnalyzerFeedArgs args_{};
-    // listener_와 heard_를 준 엔진과 그 번호다. 다른 엔진으로 바뀌면 듣던 것을 놓는다.
+    // reader_와 heard_를 준 엔진과 그 번호다. 다른 엔진으로 바뀌면 듣던 것을 놓는다.
     AudioEngineSubsystem* audio_ = nullptr;
     uint64 engine_ = 0;
-    SignalBusListener listener_;
+    SoundAnalyzerReader reader_;
     // 듣거나 듣지 못한 재생이다.
     PlaybackHandle heard_;
     // 재생이 끝난 뒤 소리가 오지 않은 Update 수다.
     uint32 quietUpdates_ = 0;
-    // 마지막으로 본 버린 블록 수다.
-    uint64 dropped_ = 0;
-    Array<float> samples_;
 };
 
 } // namespace rocks::editor

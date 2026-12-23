@@ -319,7 +319,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             ApplySignalBusCommand(command, batch);
             break;
         case ControlCommandType::ListenSignalBus:
-            ApplyListenSignalBus(command);
+        case ControlCommandType::ListenOutput:
+            ApplyListen(command);
             break;
         case ControlCommandType::StartCapture:
             ApplyStartCapture(command, batch);

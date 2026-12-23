@@ -248,6 +248,7 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::StopSignalBus:
     case ControlCommandType::SetSignalBusSend:
     case ControlCommandType::ListenSignalBus:
+    case ControlCommandType::ListenOutput:
     case ControlCommandType::WatchGraphOutput:
     case ControlCommandType::UnwatchGraphOutput:
     case ControlCommandType::SetGraphProbes:
@@ -311,6 +312,7 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::StopSignalBus:
     case ControlCommandType::SetSignalBusSend:
     case ControlCommandType::ListenSignalBus:
+    case ControlCommandType::ListenOutput:
     case ControlCommandType::WatchGraphOutput:
     case ControlCommandType::UnwatchGraphOutput:
     case ControlCommandType::SetGraphProbes:

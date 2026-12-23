@@ -23,6 +23,9 @@ constexpr bool AuditionAvailable = false;
 constexpr bool AuditionAvailable = true;
 #endif
 
+constexpr uint32 MaxControlMixSnapshots =
+    engine_audio_detail::MaxControlMixes + engine_audio_detail::MaxGlobalBusValues;
+
 } // namespace
 
 // --- SoundAudition ---
@@ -97,6 +100,7 @@ void SoundAudition::Clear() noexcept {
 Result<void> AudioEngineSubsystem::BeginInspection() noexcept {
     if (!playbackSnapshots_.TryReserve(MaxPlaybacks) ||
         !listenerSnapshots_.TryReserve(MaxAudioScenes) ||
+        !controlMixSnapshots_.TryReserve(MaxControlMixSnapshots) ||
         !playbackEnds_.TryReserve(MaxPlaybackEnds)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -114,6 +118,7 @@ void AudioEngineSubsystem::EndInspection() noexcept {
     snapshotsReceived_ = false;
     playbackSnapshots_.Empty();
     listenerSnapshots_.Empty();
+    controlMixSnapshots_.Empty();
     playbackEnds_.Empty();
 }
 
@@ -122,11 +127,13 @@ void AudioEngineSubsystem::PrepareInspection(ControlBatch& batch) noexcept {
         // 끈 뒤에는 돌아가며 쓰는 묶음마다 앞서 잡은 메모리를 놓는다.
         batch.playbackSnapshots.Empty();
         batch.listenerSnapshots.Empty();
+        batch.controlMixSnapshots.Empty();
     }
 
     // 제어 스레드가 할당하지 않도록 여기서 잡는다. 잡지 못하면 이번 묶음만 거른다.
     batch.inspecting = inspections_ != 0 && batch.playbackSnapshots.TryReserve(MaxPlaybacks) &&
-                       batch.listenerSnapshots.TryReserve(MaxAudioScenes);
+                       batch.listenerSnapshots.TryReserve(MaxAudioScenes) &&
+                       batch.controlMixSnapshots.TryReserve(MaxControlMixSnapshots);
     if (auditionDirty_) {
         batch.auditionChanged = true;
         batch.audition = audition_;
@@ -148,6 +155,7 @@ void AudioEngineSubsystem::CollectInspection(ControlBatch& batch) noexcept {
     };
     exchange(playbackSnapshots_, batch.playbackSnapshots);
     exchange(listenerSnapshots_, batch.listenerSnapshots);
+    exchange(controlMixSnapshots_, batch.controlMixSnapshots);
 
     // 순번과 컴포넌트는 게임 쪽이 안다. 그 사이 게임이 놓은 재생은 뺀다.
     usize kept = 0;
@@ -425,6 +433,8 @@ void AudioDeviceContext::FillInspection(ControlBatch& batch, uint64 now) noexcep
         listener.reverbZone = scene.reverbZone;
         (void)batch.listenerSnapshots.TryPushBack(listener);
     }
+
+    modulation_.FillMixes(batch.controlMixSnapshots);
 }
 
 } // namespace rocks

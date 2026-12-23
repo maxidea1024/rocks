@@ -39,11 +39,39 @@ Text LevelText(int64 value, bool decibels) noexcept {
         return Loc("AudioInspector.Value.Silent", "-inf dB");
     }
 
-    return Text::Format(Loc("AudioInspector.Value.Decibels", "{Value} dB"),
-                        {{"Value", static_cast<float>(value) / Tenths}});
+    return AudioInspectorDecibelsText(value);
 }
 
 } // namespace
+
+Text AudioInspectorDecibelsText(int64 tenths) noexcept {
+    return Text::Format(Loc("AudioInspector.Value.Decibels", "{Value} dB"),
+                        {{"Value", static_cast<float>(tenths) / Tenths}});
+}
+
+Text AudioInspectorHertzText(int64 hertz) noexcept {
+    return Text::Format(Loc("AudioInspector.Value.Hertz", "{Value} Hz"), {{"Value", hertz}});
+}
+
+int64 AudioInspectorLevelStamp(float level, bool decibels) noexcept {
+    return LevelValue(level, decibels) * 2 + (decibels ? 1 : 0);
+}
+
+Text AudioInspectorLevelText(int64 stamp) noexcept {
+    return LevelText(stamp >> 1, (stamp & 1) != 0);
+}
+
+bool IsAudioInspectorLevelAudible(float level) noexcept {
+    return LevelValue(level, true) > Rounded(SilentDecibels, Tenths);
+}
+
+int64 AudioInspectorNumberStamp(float number) noexcept {
+    return Rounded(number, Thousandths);
+}
+
+Text AudioInspectorNumberText(int64 stamp) noexcept {
+    return Text::Format(Invariant("{Value}"), {{"Value", static_cast<float>(stamp) / Thousandths}});
+}
 
 TextLiteral AudioInspectorEndedText() noexcept {
     return Loc("AudioInspector.State.Ended", "Ended");

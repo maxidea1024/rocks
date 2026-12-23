@@ -365,6 +365,10 @@ public:
     // 출력 장치 없음 NotReady, 할당 실패.
     Result<SignalBusListener> ListenSignalBus(const SignalBusTarget& bus,
                                               uint32 capacityFrames) noexcept;
+    // 게임 스레드가 장치로 나가는 소리를 읽는다(3.61.5절). limiter와 자르기 뒤의 표본이고 채널은
+    // 믹서의 출력 채널이다. 나머지는 ListenSignalBus와 같다. patch 칸이 없으면 HasFailed가 된다.
+    // 오류: 믹서 블록보다 짧은 capacityFrames InvalidArgument, 출력 장치 없음 NotReady, 할당 실패.
+    Result<SignalBusListener> ListenOutput(uint32 capacityFrames) noexcept;
 
     // 버스 효과(Docs/Design/AudioSystem 3.47.6절)다. 다음 프레임 끝 묶음에 실린다. 장치가 없거나
     // 제어가 서기 전이면 아무 일도 하지 않는다(Success — 믹스 명령과 같다).
@@ -421,6 +425,8 @@ public:
     // 게임 스레드 전용이고 값은 마지막으로 돌아온 묶음 기준이다(한 프레임 늦다).
     // - Describe*: 줄 단위 텍스트를 out에 붙인다. DescribePlayback은 빈 칸이면 NotFound.
     // - SetBusMetering: 버스 meter를 켠다(기본 꺼짐 — 켜면 RT가 처리 칸마다 한 번 더 훑는다).
+    // - RequestBusMetering: SetBusMetering이 꺼져 있어도 켠다(에디터의 Audio Inspector가 쓴다). 둘
+    //   다 꺼야 멈춘다.
     // - StartOutputCapture: 최종 출력 seconds초를 float WAV로 path(그대로 — 상대 경로는 작업
     //   디렉터리 기준)에 쓴다. 다 차면 게임 스레드가 파일을 쓰고 결과는 로그로 나간다. 오류: 범위
     //   밖 (seconds ∈ (0, MaxCaptureSeconds], byte ≤ MaxCaptureBytes)·빈 경로 InvalidArgument,
@@ -428,7 +434,8 @@ public:
     // - StopOutputCapture: 진행 중 캡처를 일찍 끝내고 그때까지의 출력을 파일로 쓴다(RT가 중단을
     //   받은 다음 묶음에 — 렌더가 돌지 않는 장치에서는 오지 않는다). 다시 부르면 아무 일도 하지
     //   않는다. 오류: 진행 중 캡처 없음 NotFound, 장치 종료 뒤 NotReady, 할당 실패.
-    // - BusMeters: 마지막 묶음의 버스 meter(Master 키 0 먼저 — meter가 꺼져 있으면 빈 목록).
+    // - BusMeters·SignalBusMeters: 마지막 묶음의 믹스 버스 meter(Master 키 0 먼저)와 신호 버스
+    //   meter다. meter가 꺼져 있으면 빈 목록이다.
     // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
     Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
     // 박자 시계 테이블(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)이다.
@@ -444,9 +451,21 @@ public:
         busMetering_ = enabled;
     }
 
+    void RequestBusMetering(bool requested) noexcept {
+        busMeteringRequested_ = requested;
+    }
+
+    bool IsBusMetering() const noexcept {
+        return busMetering_ || busMeteringRequested_;
+    }
+
     Result<void> StartOutputCapture(float seconds, StringView path) noexcept;
     Span<const AudioBusMeterSample> BusMeters() const noexcept {
         return busMeters_.View();
+    }
+
+    Span<const AudioSignalBusMeterSample> SignalBusMeters() const noexcept {
+        return signalBusMeters_.View();
     }
 
     Result<void> StopOutputCapture() noexcept;
@@ -462,6 +481,9 @@ public:
     //   뜻이 아니다.
     // - PlaybackEnds: 켠 뒤 끝난 재생이다(오래된 것부터, MaxPlaybackEnds까지). 한 프레임 안에서
     //   시작하고 끝난 재생도 있다. 새것은 serial로 가린다.
+    // - ControlMixSnapshots: 켠 컨트롤 믹스와 전역 버스 값이다. 수명은 PlaybackSnapshots와 같다.
+    // - ModulatorCount·ModulatorAt: 도는 모듈레이터다(버스, 생성기, bypass 아닌 patch). 켜지
+    //   않아도 읽는다. 범위 밖이면 key 0이다.
     // 예:
     //   if (audio->BeginInspection()) { ... }
     //   for (const AudioPlaybackSnapshot& playback : audio->PlaybackSnapshots()) { ... }
@@ -483,6 +505,13 @@ public:
     Span<const AudioListenerSnapshot> ListenerSnapshots() const noexcept {
         return listenerSnapshots_.View();
     }
+
+    Span<const AudioControlMixSnapshot> ControlMixSnapshots() const noexcept {
+        return controlMixSnapshots_.View();
+    }
+
+    uint32 ModulatorCount() const noexcept;
+    AudioModulatorSnapshot ModulatorAt(uint32 index) const noexcept;
 
     Span<const AudioPlaybackEnd> PlaybackEnds() const noexcept {
         return playbackEnds_.View();
@@ -897,8 +926,8 @@ public:
         return traits_;
     }
 
-    // 장치다(audioOutput이 false면 nullptr). 제어 쪽 면은 부르지 않는다 — Info·계수·Null Pump·
-    // RenderAvailable(Manual 방식 시험)만 쓴다.
+    // 장치다(audioOutput이 false면 nullptr). 제어 쪽 면은 부르지 않는다 — Info·계수·렌더 시간·믹서
+    // Config·Null Pump·RenderAvailable(Manual 방식 시험)만 쓴다.
     audio::AudioOutputDevice* Device() noexcept {
         return device_.Get();
     }
@@ -1236,8 +1265,13 @@ private:
     void DiscardOutputCapture() noexcept;
     // 완료한 캡처에서 파일로 쓸 표본이다(쓴 수를 버퍼·frame 경계로 자른다).
     Span<const float> CapturedSamples(usize count) const noexcept;
+    // 듣기 둘이 함께 쓴다: 링을 만들고 명령을 싣는다.
+    Result<SignalBusListener> Listen(const SignalBusTarget* bus, uint32 channels,
+                                     uint32 capacityFrames) noexcept;
     Array<AudioBusMeterSample> busMeters_;
+    Array<AudioSignalBusMeterSample> signalBusMeters_;
     bool busMetering_ = false;
+    bool busMeteringRequested_ = false;
     // 들여다보기(3.61.3절 — AudioInspection.cpp): 켠 수, 마지막 값, 끝난 재생, 끄기·solo와 그것을
     // 아직 제어에 보내지 않았는지다.
     void PrepareInspection(ControlBatch& batch) noexcept;
@@ -1247,6 +1281,7 @@ private:
     bool snapshotsReceived_ = false;
     Array<AudioPlaybackSnapshot> playbackSnapshots_;
     Array<AudioListenerSnapshot> listenerSnapshots_;
+    Array<AudioControlMixSnapshot> controlMixSnapshots_;
     Array<AudioPlaybackEnd> playbackEnds_;
     uint64 nextPlaybackEndSerial_ = 1;
     uint64 nextPlaybackOrder_ = 1;

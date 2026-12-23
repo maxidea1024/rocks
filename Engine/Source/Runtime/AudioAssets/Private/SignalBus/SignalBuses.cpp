@@ -121,7 +121,7 @@ float EvaluateSignalBusSendLevel(const SignalBusSendValue& send, float distance)
 }
 
 SignalBusTarget SignalBus::Target() const noexcept {
-    return SignalBusTarget{AudioObjectKey(*this), SignalBusChannelCount(channels)};
+    return SignalBusTarget{AudioObjectKey(*this), SignalBusChannelCount(channels), Id()};
 }
 
 Result<SignalBusRef> SignalBus::MakeRef(Allocator& allocator, ObjectRegistry& registry,
@@ -214,7 +214,7 @@ SignalBusSound::ReadTarget(ObjectRegistry& registry,
     if (signalBus.Handle().IsNull()) {
         // 자동 버스: 이 객체 키, 채널 = busChannels(UE AudioMixerSource.cpp:467–474).
         return Made::Success(SignalBusTarget{
-            AudioObjectKey(*this), busChannels == SignalBusSoundChannels::Stereo ? 2u : 1u});
+            AudioObjectKey(*this), busChannels == SignalBusSoundChannels::Stereo ? 2u : 1u, Id()});
     }
 
     auto resolved = registry.Resolve<SignalBus>(access, signalBus.Handle());

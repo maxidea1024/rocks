@@ -18,8 +18,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr uint32 MaxChannels = 8;
-constexpr uint32 ChunkFrames = 1024;
 // 장치가 사라져 소리가 끊기면 이만큼의 Update 뒤에 그만둔다.
 constexpr uint32 QuietUpdateLimit = 120;
 // 분석 버스의 키가 다른 신호 버스와 겹치지 않게 에셋 id에 섞는다. 채널 수가 바뀌어도 앞 버스와
@@ -34,7 +32,7 @@ SignalBusTarget AnalyzerBus(AssetId asset, uint32 channels) noexcept {
 
 } // namespace
 
-SoundAnalyzerFeed::SoundAnalyzerFeed(Allocator& allocator) noexcept : samples_(allocator) {
+SoundAnalyzerFeed::SoundAnalyzerFeed(Allocator& allocator) noexcept : reader_(allocator) {
 }
 
 SoundAnalyzerFeed::~SoundAnalyzerFeed() noexcept {
@@ -49,10 +47,6 @@ Result<void> SoundAnalyzerFeed::Start(SoundAnalyzerFeedArgs&& args) noexcept {
     if (args.player == nullptr || !args.analyzers || args.asset.IsNull() ||
         args.capacityFrames == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (auto sized = samples_.TryResize(static_cast<usize>(MaxChannels) * ChunkFrames); !sized) {
-        return sized;
     }
 
     args_ = Move(args);
@@ -89,35 +83,25 @@ void SoundAnalyzerFeed::Update(bool visible) noexcept {
     const bool playing = args_.player->IsPlaying(args_.asset);
     if (playing && args_.player->Handle() != heard_) {
         // 링에 남은 것은 앞 재생의 소리다. 새로 재기 전에 넣는다.
-        if (listener_.IsValid() && !listener_.HasFailed()) {
-            (void)Drain();
+        if (reader_.IsListening() && !reader_.HasFailed()) {
+            (void)reader_.Drain(*args_.analyzers);
         }
 
         Connect();
     }
 
-    if (!listener_.IsValid()) {
+    if (!reader_.IsListening()) {
         return;
     }
 
-    if (listener_.HasFailed()) {
+    if (reader_.HasFailed()) {
         // 까닭은 엔진이 기록했다. 이 재생은 다시 시도하지 않는다.
-        listener_ = SignalBusListener{};
+        reader_.Stop();
         args_.analyzers->Clear();
         return;
     }
 
-    // 링에 남은 소리는 버린 블록보다 앞의 것이다.
-    const uint64 dropped = listener_.DroppedBlocks();
-    const bool heard = Drain();
-    if (dropped != dropped_) {
-        // 끊긴 소리로 잰 Loudness는 틀리다. 다 재고 남긴 값은 건드리지 않는다.
-        dropped_ = dropped;
-        if (args_.analyzers->Loudness().IsMeasuring()) {
-            args_.analyzers->RestartLoudness();
-        }
-    }
-
+    const bool heard = reader_.Drain(*args_.analyzers);
     if (!playing) {
         args_.analyzers->FinishLoudness();
     }
@@ -141,31 +125,26 @@ void SoundAnalyzerFeed::Connect() noexcept {
     if (!connected) {
         Log::Warning(LogEditorAudio, "The preview of {Sound} could not be analyzed ({Error})",
                      args_.asset, ErrorCodeName(connected.Error()));
-        listener_ = SignalBusListener{};
+        reader_.Stop();
         args_.analyzers->Clear();
     }
 }
 
 Result<void> SoundAnalyzerFeed::Listen(const SignalBusTarget& bus) noexcept {
-    if (bus.channels > MaxChannels) {
+    if (bus.channels > SoundAnalyzerReader::MaxChannels) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 다시 재생한 것은 듣던 버스로 이어 온다.
-    if (listener_.IsValid() && listener_.Channels() == bus.channels) {
+    if (reader_.IsListening() && reader_.Channels() == bus.channels) {
         args_.analyzers->BeginLoudness();
         return Result<void>::Success();
     }
 
-    listener_ = SignalBusListener{};
+    reader_.Stop();
     auto made = audio_->ListenSignalBus(bus, args_.capacityFrames);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    listener_ = Move(made.Value());
-    dropped_ = 0;
-    return args_.analyzers->Reset(listener_.Channels(), listener_.SampleRate());
+    return made ? reader_.Start(Move(made.Value()), *args_.analyzers)
+                : Result<void>::Failure(made.Error());
 }
 
 void SoundAnalyzerFeed::Disconnect() noexcept {
@@ -174,41 +153,17 @@ void SoundAnalyzerFeed::Disconnect() noexcept {
     }
 
     // 엔진이 이미 바뀌었으면 audio_는 없는 엔진일 수 있다.
-    if (listener_.IsValid() && args_.player->Audio() != nullptr &&
+    if (reader_.IsListening() && args_.player->Audio() != nullptr &&
         args_.player->EngineSerial() == engine_ && args_.player->Handle() == heard_) {
         // 재생이 방금 끝났으면 풀 것이 없다.
         (void)audio_->SetSignalBusSend(heard_, audio::AudioSignalStage::PostEffect,
-                                       AnalyzerBus(args_.asset, listener_.Channels()), 0.0f);
+                                       AnalyzerBus(args_.asset, reader_.Channels()), 0.0f);
     }
 
-    listener_ = SignalBusListener{};
+    reader_.Stop();
     heard_ = PlaybackHandle{};
     quietUpdates_ = 0;
     args_.analyzers->Clear();
-}
-
-bool SoundAnalyzerFeed::Drain() noexcept {
-    const uint32 channels = listener_.Channels();
-    float* targets[MaxChannels] = {};
-    for (uint32 channel = 0; channel < channels; ++channel) {
-        targets[channel] = samples_.Data() + static_cast<usize>(channel) * ChunkFrames;
-    }
-
-    // 읽는 동안에도 소리가 온다. 시작할 때 있던 만큼만 읽는다.
-    uint32 left = listener_.AvailableFrames();
-    const bool heard = left != 0;
-    while (left != 0) {
-        const uint32 read =
-            listener_.Read(targets, channels, left < ChunkFrames ? left : ChunkFrames);
-        if (read == 0) {
-            break;
-        }
-
-        args_.analyzers->Process(targets, read);
-        left -= read;
-    }
-
-    return heard;
 }
 
 } // namespace rocks::editor

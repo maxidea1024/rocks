@@ -23,7 +23,7 @@ namespace rocks::editor {
 // Audio Inspector 테이블의 행 높이다(목록 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다).
 inline constexpr float AudioInspectorRowHeight = 22.0f;
 
-// Audio Inspector의 두 테이블이 쓰는 행이다(Docs/Design/AudioSystem 3.61.5절). 칸은 헤더의 열을
+// Audio Inspector의 테이블이 모두 쓰는 행이다(Docs/Design/AudioSystem 3.61.5절). 칸은 헤더의 열을
 // 따라 놓인다. 칸마다 지금 보이는 값을 기억해 바뀐 칸만 글자를 다시 만든다(초에 20번 고친다).
 // 목록이 행을 다시 쓴다. UI 스레드 전용이다.
 //
@@ -54,7 +54,8 @@ public:
         return item_.key;
     }
 
-    // 사용자의 글자(에셋 이름 등)를 보인다. 같으면 할 일이 없다. 오류: 셰이핑과 할당 오류.
+    // 사용자의 글자(에셋 이름 등)를 보인다. 같으면 할 일이 없다. 한 칸이 글자와 값을 번갈아 보여도
+    // 된다. 오류: 셰이핑과 할당 오류.
     Result<void> SetText(usize column, StringView text) noexcept;
     // stamp가 가리키는 값을 이미 보이는지다. 빈 stamp는 빈 칸이다.
     bool Shows(usize column, Optional<int64> stamp) const noexcept;

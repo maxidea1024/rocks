@@ -339,7 +339,8 @@ ModulationSystem::Mix* ModulationSystem::AllocateMix() noexcept {
     return nullptr;
 }
 
-void ModulationSystem::SetMixData(Mix& mix, const ControlMixData& data) noexcept {
+void ModulationSystem::SetMixData(Mix& mix, const ControlMixRef& source) noexcept {
+    const ControlMixData& data = *source;
     // 자산 단계로 다시 짓는다: 남는 버스는 현재 값을 두고(튐 없음), 새 버스는 매개변수 기본값에서
     // attack으로, 빠진 버스는 바로 뺀다(UE FModulatorBusMixProxy::SetMixData — release 없음).
     MixStage next[MaxControlMixStages];
@@ -390,6 +391,7 @@ void ModulationSystem::SetMixData(Mix& mix, const ControlMixData& data) noexcept
 
     mix.durationSeconds = data.durationSeconds;
     mix.retrigger = data.retriggerOnActivation;
+    mix.data = source;
 }
 
 void ModulationSystem::EnableMix(Mix& mix) noexcept {
@@ -444,7 +446,7 @@ void ModulationSystem::ActivateMix(const ControlMixRef& data, uint64 activation)
     }
 
     mix->activation = activation;
-    SetMixData(*mix, *data);
+    SetMixData(*mix, data);
     EnableMix(*mix);
 }
 
@@ -663,7 +665,7 @@ void ModulationSystem::Apply(const ModulationCommand& command) noexcept {
             Mix* mix = FindMix(command.mix->key, false);
             if (mix->status == MixStatus::Stopping) {
                 mix->activation = command.activation;
-                SetMixData(*mix, *command.mix);
+                SetMixData(*mix, command.mix);
                 EnableMix(*mix);
             }
         }
@@ -673,7 +675,7 @@ void ModulationSystem::Apply(const ModulationCommand& command) noexcept {
         if (command.mix) {
             Mix* mix = FindMix(command.mix->key, false);
             if (mix != nullptr && mix->status == MixStatus::Enabled) {
-                SetMixData(*mix, *command.mix);
+                SetMixData(*mix, command.mix);
                 for (uint32 index = 0; index < mix->stageCount; ++index) {
                     mix->stages[index].value.SetFade(audio::ControlFade::Override,
                                                      command.fadeSeconds);
@@ -941,6 +943,37 @@ void ModulationSystem::TakeMixEnded(Array<ModulationMixEnded>& out) noexcept {
     }
 
     ended_.Clear();
+}
+
+void ModulationSystem::FillMixes(Array<AudioControlMixSnapshot>& out) const noexcept {
+    out.Clear();
+    for (const Mix& mix : mixes_) {
+        if (!mix.live) {
+            continue;
+        }
+
+        AudioControlMixSnapshot snapshot;
+        snapshot.mix = mix.data;
+        snapshot.stopping = mix.status == MixStatus::Stopping;
+        if (mix.durationSeconds >= 0.0f) {
+            snapshot.remainingSeconds = math::Max(mix.remainingSeconds, 0.0);
+        }
+
+        for (uint32 index = 0; index < mix.stageCount; ++index) {
+            const MixStage& stage = mix.stages[index];
+            if (stage.bus == InvalidModulatorEntry) {
+                continue;
+            }
+
+            snapshot.stages[snapshot.stageCount++] = {.bus = entries_[stage.bus].data,
+                                                      .value = stage.value.Current(),
+                                                      .target = stage.value.target};
+        }
+
+        if (!out.TryPushBack(Move(snapshot))) {
+            return;
+        }
+    }
 }
 
 uint32 ModulationSystem::AcquireFollower(const ControlModulatorData& data) noexcept {

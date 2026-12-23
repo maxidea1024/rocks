@@ -27,8 +27,9 @@ class SoundSpectrumView;
 class SoundVectorscopeView;
 struct SoundGraphEditorUserSettings;
 
-// SoundGraph 창 Analyzers 탭의 내용이다(Docs/Design/AudioSystem 3.60c.6절). 고른 분석기를 세로로
-// 쌓고 사이를 끌어 크기를 나눈다. UI 스레드 전용이다.
+// SoundGraph 창의 Analyzers 탭과 Audio Inspector의 Output 탭
+// 내용이다(Docs/Design/AudioSystem 3.60c.6, 3.61.5절). 고른 분석기를 세로로 쌓고 사이를 끌어 크기를
+// 나눈다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   SoundAnalyzersPanel panel(allocator);

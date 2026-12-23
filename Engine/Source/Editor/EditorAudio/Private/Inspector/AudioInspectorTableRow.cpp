@@ -86,13 +86,15 @@ Result<void> AudioInspectorTableRow::Show(Cell& cell, const Text& text) noexcept
 
 Result<void> AudioInspectorTableRow::SetText(usize column, StringView text) noexcept {
     Cell& cell = cells_[column];
-    if (cell.text.View() == text) {
+    if (!cell.stamp && cell.text.View() == text) {
         return Result<void>::Success();
     }
 
     if (auto assigned = cell.text.TryAssign(text); !assigned) {
         return assigned;
     }
+
+    cell.stamp = {};
 
     return Show(cell, Text::FromValue(text));
 }
@@ -104,11 +106,13 @@ bool AudioInspectorTableRow::Shows(usize column, Optional<int64> stamp) const no
 Result<void> AudioInspectorTableRow::SetValue(usize column, int64 stamp,
                                               const Text& text) noexcept {
     cells_[column].stamp = stamp;
+    cells_[column].text.Clear();
     return Show(cells_[column], text);
 }
 
 Result<void> AudioInspectorTableRow::ClearValue(usize column) noexcept {
     cells_[column].stamp = {};
+    cells_[column].text.Clear();
     return Show(cells_[column], Text::FromValue(StringView()));
 }
 

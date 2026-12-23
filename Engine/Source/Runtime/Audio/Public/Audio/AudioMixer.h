@@ -255,9 +255,10 @@ public:
     float SignalFollowerValue(AudioSignalFollowerHandle follower) const noexcept;
     // 신호 버스 patch 칸을 잡는다(3.57.44절 f7d). RT가 블록 끝(follower 뒤)마다 Read는 이번 블록
     // 버스 버퍼를 링에 쓰고(min(링, 버스) 채널), Write는 블록 frame만큼 꺼내 다음 블록 버퍼에
-    // 더한다. 버스가 놓였으면 Read는 무음을 쓰고 Write는 꺼내 버린다. 잡지 않은 버스는 StaleHandle,
-    // 링 null은 InvalidArgument, 칸이 없으면 CapacityExceeded. 놓은 지 두 블록이 안 된 칸은 쓰지
-    // 않는다.
+    // 더한다. 버스가 놓였으면 Read는 무음을 쓰고 Write는 꺼내 버린다. Output은 버스와 상관없이 최종
+    // 출력을 링에 쓴다(링은 출력 채널 수여야 한다). 잡지 않은 버스는 StaleHandle, 링 null이나
+    // 출력과 다른 채널 수는 InvalidArgument, 칸이 없으면 CapacityExceeded. 놓은 지 두 블록이 안 된
+    // 칸은 쓰지 않는다.
     Result<AudioSignalPatchHandle> AcquireSignalPatch(const AudioSignalPatchDesc& desc) noexcept;
     // patch 칸을 놓는다. 반환값은 링을 놓아도 되는 completed mix frame이다(CompletedMixFrame이 그
     // 값 이상이면 RT가 더 보지 않는다). 이전 generation은 StaleHandle.
@@ -272,6 +273,8 @@ public:
     // 누적하지 않고 마지막 게시 값이 남는다.
     // Master는 MasterBus()이고 limiter 앞 합이다.
     AudioBusMeter BusMeter(AudioBusHandle bus) const noexcept;
+    // 신호 버스 칸의 meter다. 켜고 끄기, 누적, 무효 값은 BusMeter와 같다.
+    AudioBusMeter SignalBusMeter(AudioSignalBusHandle bus) const noexcept;
     // meter 누적을 새로 시작하게 한다(RT가 다음 블록에 0부터 다시 쌓는다 — 제어 쪽이 읽은 뒤).
     void ResetBusMeters() noexcept;
     // voice 크기 재기를 켜고 끈다(기본 꺼짐 — 3.61.3절). 켜면 RT가 voice마다 필터와 감쇠까지 끝낸
@@ -443,12 +446,21 @@ private:
     struct SharedSignalBus {
         uint32 generation = 0;
         uint32 channels = 0;
+        // RT가 게시한 meter다(relaxed — meterGeneration이 generation과 다르면 옛 칸의 값이다).
+        uint32 meterGeneration = 0;
+        uint32 peakBits = 0;
+        uint32 rmsBits = 0;
     };
 
     struct RtSignalBus {
         uint32 generation = 0;
         uint32 channels = 0;
         uint32 current = 0;
+        // meter 누적이다(3.61.5절).
+        uint32 meterGeneration = 0;
+        float peak = 0.0f;
+        double squares = 0.0;
+        uint64 meteredSamples = 0;
     };
 
     // voice 하나의 신호 send 칸이다(RT 전용).
@@ -834,6 +846,10 @@ private:
     Result<void> ValidateSignalFollower(const AudioSignalFollowerSettings& settings) const noexcept;
     void PublishSignalFollower(uint32 index, const AudioSignalFollowerSettings& settings) noexcept;
     void ProcessSignalPatches() noexcept;
+    // 켜져 있으면 모든 신호 버스의 이번 블록을 잰다.
+    void MeterSignalBuses() noexcept;
+    // 최종 출력을 Output patch의 링에 쓴다.
+    void WriteOutputPatches(Span<const float> interleaved) noexcept;
     // post·pre는 pan한 출력 레이아웃, foaPost·foaPre는 앰비소닉 버스용 FOA 인코드다(그 지점의
     // 앰비소닉 send가 없으면 null — 3.55.3절).
     void MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarView* pre,
@@ -938,6 +954,7 @@ private:
     uint32 voiceMetering_ = 0;
     uint64 busMeterEpoch_ = 0;
     uint64 rtMeterEpoch_ = 0;
+    uint64 rtSignalMeterEpoch_ = 0;
     Array<float> rtMeterPeak_;
     Array<double> rtMeterSquares_;
     Array<uint64> rtMeterFrames_;

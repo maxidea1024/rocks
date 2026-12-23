@@ -119,6 +119,21 @@ Result<void> AudioDeviceContext::OpenSignalPatch(const SignalBusTarget& target,
     return Result<void>::Success();
 }
 
+Result<void> AudioDeviceContext::OpenOutputPatch(audio::AudioSignalPatchRing* ring,
+                                                 SignalPatchRef& patch) noexcept {
+    audio::AudioSignalPatchDesc desc;
+    desc.direction = audio::AudioSignalPatchDirection::Output;
+    desc.ring = ring;
+    auto acquired = mixer_.AcquireSignalPatch(desc);
+    if (!acquired) {
+        ++signalPatchRejected_;
+        return Result<void>::Failure(acquired.Error());
+    }
+
+    patch.patch = acquired.Value();
+    return Result<void>::Success();
+}
+
 uint64 AudioDeviceContext::CloseSignalPatch(SignalPatchRef& patch) noexcept {
     // 믹서가 놓은 뒤 두 블록 동안 RT가 링을 볼 수 있다. 그 frame을 준다.
     auto released = mixer_.ReleaseSignalPatch(patch.patch);
@@ -182,6 +197,7 @@ AudioDeviceContext::AcquireGraphPatch(const SignalBusTarget& target,
 
     entry.ring = Move(ring.Value());
     entry.live = true;
+    entry.reads = direction == audio::AudioSignalPatchDirection::Read;
     entry.freeAfter = 0;
     return Acquired::Success(entry.ring.Get());
 }

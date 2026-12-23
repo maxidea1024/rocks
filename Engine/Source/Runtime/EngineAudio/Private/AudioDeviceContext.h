@@ -704,6 +704,8 @@ private:
     struct SignalBusEntry {
         uint64 key = 0;
         uint32 channels = 0;
+        // 진단용 에셋이다(모르면 null).
+        AssetId asset;
         audio::AudioSignalBusHandle handle;
         uint32 refs = 0;
         bool manual = false;
@@ -1097,8 +1099,10 @@ private:
                                  audio::AudioSignalPatchRing* ring, SignalPatchRef& patch) noexcept;
     // 잡은 것을 놓고 링을 놓아도 되는 mix frame을 준다.
     uint64 CloseSignalPatch(SignalPatchRef& patch) noexcept;
-    // 게임 스레드의 신호 버스 듣기다(3.60c.6절 — SignalBusListener.cpp).
-    void ApplyListenSignalBus(const ControlCommand& command) noexcept;
+    // 게임 스레드의 신호 버스·최종 출력 듣기다(3.60c.6·3.61.5절 — SignalBusListener.cpp).
+    void ApplyListen(const ControlCommand& command) noexcept;
+    // 믹서 출력의 patch를 잡는다. 놓기는 CloseSignalPatch다. 오류: 칸 부족 CapacityExceeded.
+    Result<void> OpenOutputPatch(audio::AudioSignalPatchRing* ring, SignalPatchRef& patch) noexcept;
     // 게임이 놓은 듣기를 정리한다(묶음마다).
     void CollectSignalListeners() noexcept;
     void FillGraphPatchStats(AudioControlStats& stats) const noexcept;
@@ -1144,6 +1148,9 @@ private:
     // state 체인의 첫 convolution 효과를 sample에 싣는다(진단).
     static void DescribeConvolutionOf(const BusEffectState& state,
                                       AudioBusMeterSample& sample) noexcept;
+    static uint32 CountEffects(const BusEffectState& state) noexcept;
+    // 신호 버스 칸의 소리를 읽는 수다(진단 — AudioSignalBusMeterSample::readers).
+    uint32 CountSignalBusReaders(uint32 bus) const noexcept;
     void WarnEffectCreateFailure(const BusEffectValue& value, ErrorCode error) noexcept;
     void BuildEffectChain(BusEffectChainState& chain, const BusEffectChainValue& value,
                           uint64 serial) noexcept;
@@ -1337,13 +1344,13 @@ private:
     Array<SignalFollowerEntry> signalFollowers_;
     uint64 signalBusDropped_ = 0;
     uint64 signalBusChannelMismatches_ = 0;
-    // 믹서의 신호 버스 patch 하나와 그 버스 칸 참조다.
+    // 믹서의 신호 버스 patch 하나와 그 버스 칸 참조다. 출력 patch는 버스가 없다.
     struct SignalPatchRef {
         audio::AudioSignalPatchHandle patch;
         uint32 bus = NoSignalBus;
 
         bool IsOpen() const noexcept {
-            return bus != NoSignalBus;
+            return patch.IsValid();
         }
     };
 
@@ -1362,6 +1369,8 @@ private:
         SignalPatchRef patch;
         uint64 freeAfter = 0;
         bool live = false;
+        // 버스를 읽는 patch다(거짓이면 쓴다).
+        bool reads = false;
     };
 
     SharedPtr<GraphSignalHub> graphSignalHub_;

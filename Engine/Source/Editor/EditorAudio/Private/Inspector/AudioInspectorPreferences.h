@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorAudio/AudioInspectorUserSettings.h>
+#include <EditorAudio/SoundGraphEditorUserSettings.h>
 
 namespace rocks::editor {
 
@@ -27,6 +28,9 @@ public:
 
     // 지금 값이다. 설정이 바뀌면 가리키는 값도 바뀐다.
     const AudioInspectorUserSettings& Values() const noexcept;
+
+    // Output에 보일 분석기다. 목표 Loudness와 True Peak 한도는 SoundGraph 편집기와 함께 쓴다.
+    SoundGraphEditorUserSettings OutputAnalyzers() const noexcept;
 
     // 실패는 로그로 남긴다(값을 받지 못했으면 앞 값 그대로다).
     void SetShowsDecibels(bool shows) noexcept;

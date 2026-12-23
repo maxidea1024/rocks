@@ -4,20 +4,27 @@
 
 #include "AudioInspectorRegistration.h"
 
+#include "../Analyzers/SoundAnalyzers.h"
 #include "../EditorAudioLog.h"
 #include "AudioInspectorEventsView.h"
 #include "AudioInspectorPanel.h"
 #include "AudioInspectorPlaybacksView.h"
 #include "AudioInspectorTableRow.h"
+#include "AudioInspectorValueTable.h"
 
+#include <AudioAssets/AudioObjectKey.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EngineAudio/AudioControlStats.h>
+#include <EngineAudio/AudioInspection.h>
 #include <Localization/Loc.h>
 #include <Platform/Clock.h>
+#include <ToolElements/Docking/DockManager.h>
 
 namespace rocks::editor {
 
@@ -58,6 +65,7 @@ constexpr float SampleMaxDistance = 4000.0f;
 // 세 번째 재생(발소리)이 끝난 줄로 남는다.
 constexpr usize SampleEnded = 2;
 constexpr uint64 SampleCategoryBase = 1000;
+constexpr uint32 SampleOutputRate = 48000;
 
 AssetId SampleAsset(uint64 number) noexcept {
     return AssetId{Guid{.high = 0, .low = number}};
@@ -108,10 +116,40 @@ void FillSamples(AudioPlaybackSnapshot (&out)[SampleCount]) noexcept {
     }
 }
 
+// 두 채널에 크기가 다른 사인파를 넣는다.
+Result<void> FillSampleOutput(SoundAnalyzers& analyzers) noexcept {
+    constexpr uint32 Channels = 2;
+    constexpr uint32 BlockFrames = 480;
+    constexpr uint32 BlockCount = 100;
+    constexpr double Frequency = 440.0;
+    constexpr float Levels[Channels] = {0.5f, 0.25f};
+    if (auto reset = analyzers.Reset(Channels, SampleOutputRate); !reset) {
+        return reset;
+    }
+
+    float samples[Channels][BlockFrames];
+    float* const targets[Channels] = {samples[0], samples[1]};
+    for (uint32 block = 0; block < BlockCount; ++block) {
+        for (uint32 frame = 0; frame < BlockFrames; ++frame) {
+            const double seconds =
+                static_cast<double>(block * BlockFrames + frame) / static_cast<double>(SampleRate);
+            const auto wave =
+                static_cast<float>(math::Sin(math::TwoPi<double> * Frequency * seconds));
+            for (uint32 channel = 0; channel < Channels; ++channel) {
+                samples[channel][frame] = wave * Levels[channel];
+            }
+        }
+
+        analyzers.Process(targets, BlockFrames);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 AudioInspectorRegistration::AudioInspectorRegistration(Allocator& allocator) noexcept
-    : session_(allocator) {
+    : allocator_(allocator), session_(allocator) {
 }
 
 AudioInspectorRegistration::~AudioInspectorRegistration() noexcept {
@@ -162,8 +200,15 @@ void AudioInspectorRegistration::Tick() noexcept {
     session_.Model().SetRetainSeconds(preferences_.Values().keepEndedMs / MillisecondsPerSecond);
     const double seconds =
         static_cast<double>(platform::MonotonicNanoseconds()) / NanosecondsPerSecond;
-    if (session_.Tick(seconds, panel && panel->IsShown()) && panel) {
-        panel->Refresh();
+    const bool changed = session_.Tick(seconds, panel ? panel->Shown() : AudioInspectorShown{});
+    if (panel) {
+        if (changed) {
+            panel->Refresh();
+        }
+
+        if (panel->Shown().output) {
+            panel->UpdateOutput();
+        }
     }
 }
 
@@ -188,6 +233,62 @@ AudioInspectorRegistration::MakePanel(const PanelContext& context) noexcept {
 
     panel_ = WeakPtr<AudioInspectorPanel>(panel.Value());
     return Made::Success(panel.Value());
+}
+
+Result<void> AudioInspectorRegistration::ShowSampleValues(AudioInspectorPanel& panel) noexcept {
+    SampleNames names;
+    const AudioBusMeterSample mixBuses[] = {
+        {.key = 0, .peak = 0.7f, .rms = 0.25f, .effects = 1},
+        {.key = 1, .peak = 0.4f, .rms = 0.12f, .asset = SampleAsset(SampleCategoryBase)},
+        {.key = ReverbReturnBusKey, .peak = 0.08f, .rms = 0.02f, .effects = 1},
+    };
+    const AudioSignalBusMeterSample signalBuses[] = {
+        {.key = 2,
+         .asset = SampleAsset(1),
+         .channels = 2,
+         .readers = 3,
+         .peak = 0.2f,
+         .rms = 0.05f},
+    };
+    panel.Buses().Show(mixBuses, signalBuses, names);
+    panel.Device().Show({.name = "Speakers",
+                         .backend = "WASAPI",
+                         .sampleRate = 48000,
+                         .channels = 2,
+                         .blockFrames = 256,
+                         .buffers = 3,
+                         .voices = 12,
+                         .voiceLimit = 64,
+                         .streams = 2,
+                         .averageRenderNanoseconds = 310000,
+                         .longestRenderNanoseconds = 1240000,
+                         .renderLoadPercent = 14});
+
+    auto bus = SharedPtr<ControlModulatorData>::TryMake(allocator_);
+    auto mix = SharedPtr<ControlMixData>::TryMake(allocator_);
+    if (!bus || !mix) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    bus.Value()->key = 1;
+    bus.Value()->asset = SampleAsset(SampleCategoryBase);
+    bus.Value()->parameter = audio::DefaultControlParameter(audio::ControlParameterKind::Volume);
+    mix.Value()->key = 2;
+    mix.Value()->asset = SampleAsset(1);
+    AudioModulatorSnapshot modulator;
+    modulator.key = 1;
+    modulator.modulator = bus.Value();
+    modulator.value = 0.6f;
+    AudioControlMixSnapshot active;
+    active.mix = mix.Value();
+    active.remainingSeconds = 4.5;
+    active.stageCount = 1;
+    active.stages[0].bus = bus.Value();
+    active.stages[0].value = 0.8f;
+    active.stages[0].target = 0.6f;
+    panel.Modulation().Show(Span<const AudioModulatorSnapshot>(&modulator, 1),
+                            Span<const AudioControlMixSnapshot>(&active, 1), names);
+    return FillSampleOutput(*session_.Output().Analyzers());
 }
 
 bool AudioInspectorRegistration::SelfCheck(ui::Element& content,
@@ -254,6 +355,38 @@ bool AudioInspectorRegistration::SelfCheck(ui::Element& content,
         expect(ended != nullptr && ended->IsFaded(), "the Audio Inspector fades an ended sound");
     }
 
+    // 나머지 탭을 차례로 앞으로 가져와 찍는다. Output은 옆에 늘 보인다.
+    expect(ShowSampleValues(*panel).IsOk(), "the Audio Inspector shows the sample values");
+    panel->SetLive(true);
+    struct TabCheck {
+        StringView tab;
+        StringView capture;
+    };
+
+    constexpr TabCheck Tabs[] = {
+        {AudioInspectorBusesTab, "AudioInspectorBusesWindow.ppm"},
+        {AudioInspectorModulationTab, "AudioInspectorModulationWindow.ppm"},
+        {AudioInspectorDeviceTab, "AudioInspectorDeviceWindow.ppm"},
+    };
+    for (const TabCheck& check : Tabs) {
+        expect(panel->Docks()->ActivateTab(check.tab).IsOk(), "an Audio Inspector tab opens");
+        panel->UpdateOutput();
+        if (context.capture.IsBound()) {
+            expect(context.capture.Execute(check.capture), "an Audio Inspector tab is captured");
+        }
+    }
+
+    expect(!panel->Buses().Table()->IsHintShown() && !panel->Device().Table()->IsHintShown() &&
+               !panel->Modulation().Modulators()->IsHintShown() &&
+               !panel->Modulation().Mixes()->IsHintShown(),
+           "the filled Audio Inspector tabs hide their hints");
+    (void)panel->Docks()->ActivateTab(AudioInspectorPlaybacksTab);
+    // 지어낸 소리로 잰 Loudness도 지운다. Clear만으로는 남는다.
+    SoundAnalyzers& analyzers = *session_.Output().Analyzers();
+    expect(analyzers.Reset(analyzers.Channels(), SampleOutputRate).IsOk(),
+           "the Audio Inspector output is reset");
+    analyzers.Clear();
+    panel->ClearValues();
     model.Reset();
     session_.SetPaused(false);
     Tick();

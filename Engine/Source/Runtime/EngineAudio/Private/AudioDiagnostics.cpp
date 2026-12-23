@@ -609,7 +609,15 @@ Result<void> AudioEngineSubsystem::DescribeBuses(StringBuilderBase& out) const n
         }
     }
 
-    return out.TryAppendFormat("{} buses\n", busMeters_.Size());
+    for (const AudioSignalBusMeterSample& meter : signalBusMeters_) {
+        (void)out.TryAppendFormat(
+            "signal bus {} channels={} readers={} manual={} peak={} dBFS rms={} dBFS\n", meter.key,
+            meter.channels, meter.readers, meter.manual ? 1 : 0, MeterDb(meter.peak),
+            MeterDb(meter.rms));
+    }
+
+    return out.TryAppendFormat("{} buses, {} signal buses\n", busMeters_.Size(),
+                               signalBusMeters_.Size());
 }
 
 Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView path) noexcept {
@@ -700,6 +708,11 @@ void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcep
         (void)busMeters_.TryPushBack(meter);
     }
 
+    signalBusMeters_.Clear();
+    for (const AudioSignalBusMeterSample& meter : batch.signalBusMeters) {
+        (void)signalBusMeters_.TryPushBack(meter);
+    }
+
     if (!capture_ || !(batch.captureCompleted || batch.captureRejected)) {
         return;
     }
@@ -785,14 +798,46 @@ void AudioDeviceContext::DescribeConvolutionOf(const BusEffectState& state,
     }
 }
 
+uint32 AudioDeviceContext::CountEffects(const BusEffectState& state) noexcept {
+    uint32 count = 0;
+    for (uint32 chain = 0; chain < state.chainCount; ++chain) {
+        count += state.chains[chain].count;
+    }
+
+    return count;
+}
+
+uint32 AudioDeviceContext::CountSignalBusReaders(uint32 bus) const noexcept {
+    uint32 count = 0;
+    for (const ClipEntry& entry : clips_) {
+        count += entry.registered && entry.users != 0 && entry.signalBus == bus ? 1u : 0u;
+    }
+
+    for (const SignalFollowerEntry& entry : signalFollowers_) {
+        count += entry.used && entry.bus == bus ? 1u : 0u;
+    }
+
+    for (const SignalListenerEntry& entry : signalListeners_) {
+        count += entry.patch.IsOpen() && entry.patch.bus == bus ? 1u : 0u;
+    }
+
+    for (const GraphPatchEntry& entry : graphPatches_) {
+        count += entry.live && entry.reads && entry.patch.bus == bus ? 1u : 0u;
+    }
+
+    return count;
+}
+
 void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
     // 버스 meter(켰을 때만 — Master 먼저, 키 0, 그 뒤 plan에 든 버스). 읽은 뒤 누적을 새로
     // 시작한다.
     batch.busMeters.Clear();
+    batch.signalBusMeters.Clear();
     if (batch.busMetering) {
         const audio::AudioBusMeter master = mixer_.BusMeter(audio::AudioMixer::MasterBus());
         AudioBusMeterSample masterSample{0, master.peak, master.rms};
         DescribeConvolutionOf(masterEffects_, masterSample);
+        masterSample.effects = CountEffects(masterEffects_);
         (void)batch.busMeters.TryPushBack(masterSample);
         for (const BusEntry& entry : busEntries_) {
             if (entry.key == 0 || !entry.inPlan) {
@@ -802,7 +847,25 @@ void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
             const audio::AudioBusMeter meter = mixer_.BusMeter(entry.handle);
             AudioBusMeterSample sample{entry.key, meter.peak, meter.rms};
             DescribeConvolutionOf(entry.effects, sample);
+            sample.asset = entry.value.asset;
+            sample.effects = CountEffects(entry.effects);
             (void)batch.busMeters.TryPushBack(sample);
+        }
+
+        for (uint32 index = 0; index < signalBuses_.Size(); ++index) {
+            const SignalBusEntry& entry = signalBuses_[index];
+            if (entry.refs == 0) {
+                continue;
+            }
+
+            const audio::AudioBusMeter meter = mixer_.SignalBusMeter(entry.handle);
+            (void)batch.signalBusMeters.TryPushBack({.key = entry.key,
+                                                     .asset = entry.asset,
+                                                     .channels = entry.channels,
+                                                     .manual = entry.manual,
+                                                     .readers = CountSignalBusReaders(index),
+                                                     .peak = meter.peak,
+                                                     .rms = meter.rms});
         }
 
         mixer_.ResetBusMeters();

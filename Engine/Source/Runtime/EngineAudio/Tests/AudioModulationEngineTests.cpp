@@ -16,6 +16,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <EngineAudio/AudioInspection.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
 
@@ -660,6 +661,79 @@ TEST(EngineAudio_ModulationMixesSettle) {
     REQUIRE(fixture.audio->ActivateControlMix(timed));
     CHECK(settle() > 1);
     CHECK(!fixture.audio->IsControlMixActive(timed->key));
+}
+
+// 들여다보기의 컨트롤 믹스와 모듈레이터 스냅숏이다(3.61.5절): 지금 값과 목표, 남은 시간, 끄는 중,
+// 전역 버스 값, 켜지 않으면 비어 있음, 범위 밖 번호.
+TEST(EngineAudio_ModulationSnapshots) {
+    constexpr float MixValue = 0.5f;
+    constexpr float GlobalValue = 0.25f;
+    constexpr float FadeSeconds = 0.2f;
+    constexpr float MixSeconds = 5.0f;
+    SystemAllocator allocator;
+    ModulationRig rig(allocator);
+    REQUIRE(rig.registered);
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    AudioEngineSubsystem& audio = *fixture.audio;
+    const ObjectHandle bus = rig.Make<ControlBus>();
+    const ObjectHandle other = rig.Make<ControlBus>();
+    const ObjectHandle mixHandle = rig.Make<ControlMix>();
+    const ObjectHandle buses[] = {bus};
+    const ControlMixRef mix =
+        rig.Mix(allocator, mixHandle, buses, MixValue, FadeSeconds, FadeSeconds, MixSeconds);
+    const ControlModulatorRef global = rig.Ref(allocator, other);
+    REQUIRE(mix && global);
+    CHECK(audio.ModulatorCount() == 0 && audio.ModulatorAt(0).key == 0);
+    REQUIRE(audio.ActivateControlMix(mix));
+    REQUIRE(audio.SetGlobalControlBusValue(global, GlobalValue, 0.0f));
+    REQUIRE(fixture.Frames(3));
+    CHECK(audio.ControlMixSnapshots().Size() == 0);
+
+    REQUIRE(audio.BeginInspection());
+    REQUIRE(fixture.Frames(2));
+    const auto find = [&audio](bool named) noexcept -> const AudioControlMixSnapshot* {
+        for (const AudioControlMixSnapshot& snapshot : audio.ControlMixSnapshots()) {
+            if (static_cast<bool>(snapshot.mix) == named) {
+                return &snapshot;
+            }
+        }
+
+        return nullptr;
+    };
+    CHECK(audio.ControlMixSnapshots().Size() == 2);
+    const AudioControlMixSnapshot* active = find(true);
+    REQUIRE(active != nullptr && active->stageCount == 1 && active->stages[0].bus);
+    CHECK(active->mix->key == mix->key && !active->stopping);
+    CHECK(active->remainingSeconds > 0.0 &&
+          active->remainingSeconds < static_cast<double>(MixSeconds));
+    CHECK(active->stages[0].bus->key == AudioObjectKey(bus));
+    CHECK(active->stages[0].target == MixValue);
+    CHECK(active->stages[0].value > MixValue && active->stages[0].value < 1.0f);
+    const AudioControlMixSnapshot* fixed = find(false);
+    REQUIRE(fixed != nullptr && fixed->stageCount == 1 && fixed->stages[0].bus);
+    CHECK(fixed->stages[0].bus->key == global->key && fixed->remainingSeconds < 0.0);
+    CHECK(math::Abs(fixed->stages[0].value - GlobalValue) < Tolerance);
+
+    // 모듈레이터 값은 ControlValue와 같다.
+    CHECK(audio.ModulatorCount() == 2);
+    for (uint32 index = 0; index < audio.ModulatorCount(); ++index) {
+        const AudioModulatorSnapshot modulator = audio.ModulatorAt(index);
+        REQUIRE(modulator.modulator);
+        CHECK(modulator.modulator->key == modulator.key);
+        const Optional<float> value = audio.ControlValue(modulator.key);
+        CHECK(value && value.Value() == modulator.value);
+    }
+
+    CHECK(audio.ModulatorAt(audio.ModulatorCount()).key == 0);
+
+    REQUIRE(audio.DeactivateControlMix(mix->key));
+    REQUIRE(fixture.Frames(2));
+    active = find(true);
+    REQUIRE(active != nullptr && active->stageCount == 1);
+    CHECK(active->stopping && active->stages[0].target == 1.0f);
+    audio.EndInspection();
+    CHECK(audio.ControlMixSnapshots().Size() == 0);
 }
 
 } // namespace audio_modulation_engine_tests_file

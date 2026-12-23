@@ -1681,6 +1681,7 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     ProcessSignalFollowers();
     // 그래프 patch 링(3.57.44절 f7d)도 이번 블록 버퍼를 본다.
     ProcessSignalPatches();
+    MeterSignalBuses();
     // plugin 블록 끝 hook(3.55.2절 — 모든 voice와 신호 버스 뒤, 믹스 버스 앞).
     if (spatializer_ != nullptr) {
         spatializer_->OnAllVoicesProcessed();
@@ -2274,7 +2275,9 @@ void AudioMixer::FinishMaster(Span<float> interleavedOut) noexcept {
         }
     }
 
-    WriteCapture(Span<const float>(interleavedOut.Data(), interleavedOut.Size()));
+    const Span<const float> output(interleavedOut.Data(), interleavedOut.Size());
+    WriteCapture(output);
+    WriteOutputPatches(output);
 }
 
 void AudioMixer::WriteCapture(Span<const float> interleaved) noexcept {

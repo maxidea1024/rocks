@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <EngineAudio/AudioInspection.h>
 
 // 제어 쪽 모듈레이션 상태다(Docs/Design/AudioSystem 3.53.3·3.53.5절 AU10b3, UE
 // FAudioModulationSystem). 모듈레이터 칸(키마다 하나 — 참조 수로 수명), 자산 믹스·전역 버스 값
@@ -69,6 +70,8 @@ public:
     // 조회 표·믹스 끝 통지를 묶음에 싣는다(통지는 꺼내며 비운다).
     void FillValues(Array<ModulationValueRecord>& out, Array<ModulationNameRecord>& names) noexcept;
     void TakeMixEnded(Array<ModulationMixEnded>& out) noexcept;
+    // 켠 믹스를 모두 싣는다(진단 — 용량은 부르는 쪽이 잡는다).
+    void FillMixes(Array<AudioControlMixSnapshot>& out) const noexcept;
 
     uint32 LiveModulators() const noexcept;
     uint32 LiveMixes() const noexcept;
@@ -131,6 +134,8 @@ private:
         bool global = false;
         uint64 key = 0;
         uint64 activation = 0;
+        // 마지막으로 받은 스냅숏이다(전역 버스 값이면 null).
+        ControlMixRef data;
         MixStatus status = MixStatus::Enabled;
         float durationSeconds = -1.0f;
         double remainingSeconds = 0.0;
@@ -157,7 +162,7 @@ private:
     float BusStartValue(uint32 entry) const noexcept;
     Mix* FindMix(uint64 key, bool global) noexcept;
     Mix* AllocateMix() noexcept;
-    void SetMixData(Mix& mix, const ControlMixData& data) noexcept;
+    void SetMixData(Mix& mix, const ControlMixRef& source) noexcept;
     void EnableMix(Mix& mix) noexcept;
     void RemoveMix(Mix& mix, bool notify) noexcept;
     void ActivateMix(const ControlMixRef& mix, uint64 activation) noexcept;

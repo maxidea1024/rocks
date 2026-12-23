@@ -7,6 +7,7 @@
 
 // 게임 스레드의 신호 버스 듣기 시험이다(Docs/Design/AudioSystem 3.60c.6절): 재생의 send가 들림,
 // 채널 배치, 읽지 않아 넘침, 놓은 뒤 버스 칸이 빠짐, 버스 칸과 patch 칸이 모자람, 엔진이 먼저 끝남.
+// 최종 출력 듣기(3.61.5절)도 본다: 장치로 나간 값과 같음, 오류, 놓은 뒤 칸이 빠짐.
 namespace signal_bus_listener_tests_file {
 
 using namespace rocks;
@@ -184,6 +185,57 @@ TEST(EngineAudio_SignalBusListenerReportsFailures) {
     SignalBusListener none;
     CHECK(!none.IsValid() && !none.HasFailed() && none.Channels() == 0);
     CHECK(ReadAll(none).frames == 0 && none.DroppedBlocks() == 0);
+}
+
+TEST(EngineAudio_OutputListenerHearsTheOutput) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    AudioEngineSubsystem& subsystem = *fixture.audio;
+    CHECK(subsystem.ListenOutput(1).Error() == ErrorCode::InvalidArgument);
+    {
+        auto made = subsystem.ListenOutput(Capacity);
+        REQUIRE(made);
+        SignalBusListener& listener = made.Value();
+        CHECK(listener.Channels() == subsystem.Device()->Mixer().OutputChannelCount());
+        CHECK(listener.SampleRate() == TestRate);
+        REQUIRE(PlaySource(fixture, Target()));
+        REQUIRE(fixture.Frames(SettleFrames));
+        CHECK(!listener.HasFailed() && listener.DroppedBlocks() == 0);
+        // 버스 듣기와 같은 수에 들고 신호 버스는 재생의 send 것 하나뿐이다.
+        CHECK(subsystem.ControlStats().signalBusListeners == 1);
+        CHECK(subsystem.ControlStats().signalBuses == 1);
+
+        Array<float> chunk(fixture.allocator);
+        REQUIRE(chunk.TryResize(static_cast<usize>(PumpFrames) * 2));
+        const StereoPeak output = CapturePeak(fixture, chunk);
+        const LastFrame heard = ReadAll(listener);
+        CHECK(output.left > LevelTolerance);
+        CHECK(math::Abs(heard.left - output.left) < LevelTolerance);
+        CHECK(math::Abs(heard.right - output.right) < LevelTolerance);
+    }
+
+    REQUIRE(fixture.Frames(ReleaseFrames));
+    CHECK(subsystem.ControlStats().signalBusListeners == 0);
+
+    // 버스 듣기가 patch 칸을 다 쓰면 실패를 알린다.
+    SignalBusListener listeners[audio::MaxSignalPatches];
+    for (SignalBusListener& listener : listeners) {
+        auto made = subsystem.ListenSignalBus(Target(), PumpFrames);
+        REQUIRE(made);
+        listener = Move(made.Value());
+    }
+
+    auto over = subsystem.ListenOutput(PumpFrames);
+    REQUIRE(over);
+    REQUIRE(fixture.Frames(2));
+    CHECK(over.Value().HasFailed() && ReadAll(over.Value()).frames == 0);
+    CHECK(subsystem.ControlStats().signalBusListeners == audio::MaxSignalPatches);
+}
+
+TEST(EngineAudio_OutputListenerNeedsDevice) {
+    AudioEngine fixture(DeterministicOptions(false));
+    REQUIRE(fixture.initialized);
+    CHECK(fixture.audio->ListenOutput(Capacity).Error() == ErrorCode::NotReady);
 }
 
 TEST(EngineAudio_SignalBusListenerNeedsPatchSlots) {

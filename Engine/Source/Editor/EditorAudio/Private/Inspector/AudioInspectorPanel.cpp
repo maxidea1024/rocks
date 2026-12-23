@@ -7,9 +7,10 @@
 #include "AudioInspectorEventsView.h"
 #include "AudioInspectorPlaybacksView.h"
 #include "AudioInspectorPreferences.h"
-#include "AudioInspectorSession.h"
+#include "AudioInspectorValueTable.h"
 
 #include <Core/Move.h>
+#include <EngineAudio/AudioEngineSubsystem.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
@@ -31,8 +32,14 @@ namespace {
 constexpr float StatusPadding = 8.0f;
 // 아래 이벤트 탭의 몫이다.
 constexpr float EventsShare = 0.35f;
+// 오른쪽 출력 탭의 몫이다.
+constexpr float OutputShare = 0.3f;
 
 constexpr TextLiteral PlaybacksTabText = Loc("AudioInspector.Tab.Playbacks", "Playbacks");
+constexpr TextLiteral BusesTabText = Loc("AudioInspector.Tab.Buses", "Buses");
+constexpr TextLiteral ModulationTabText = Loc("AudioInspector.Tab.Modulation", "Modulation");
+constexpr TextLiteral DeviceTabText = Loc("AudioInspector.Tab.Device", "Device");
+constexpr TextLiteral OutputTabText = Loc("AudioInspector.Tab.Output", "Output");
 constexpr TextLiteral EventsTabText = Loc("AudioInspector.Tab.Events", "Events");
 
 constexpr TextLiteral SourceText = Loc("AudioInspector.Source", "Engine");
@@ -76,7 +83,8 @@ constexpr TextLiteral PreviewEndedText = Loc(
 
 AudioInspectorPanel::AudioInspectorPanel(Allocator& allocator,
                                          const AudioInspectorViewArgs& args) noexcept
-    : Element(allocator), allocator_(allocator), args_(args) {
+    : Element(allocator), allocator_(allocator), args_(args), buses_(allocator, args),
+      modulation_(allocator, args), device_(allocator, args), output_(allocator) {
 }
 
 AudioInspectorPanel::~AudioInspectorPanel() noexcept = default;
@@ -108,6 +116,10 @@ Result<void> AudioInspectorPanel::Initialize() noexcept {
     Result<void> built = playbacks_->Initialize();
     if (built) {
         built = events_->Initialize();
+    }
+
+    if (built) {
+        built = BuildViews();
     }
 
     if (built) {
@@ -218,40 +230,83 @@ Result<void> AudioInspectorPanel::FillSourceMenu(ui::MenuBuilder& menu) noexcept
     return Result<void>::Success();
 }
 
+Result<void> AudioInspectorPanel::BuildViews() noexcept {
+    Result<void> built = buses_.Initialize();
+    if (built) {
+        built = modulation_.Initialize();
+    }
+
+    if (built) {
+        built = device_.Initialize();
+    }
+
+    if (built) {
+        built = args_.session.Output().Prepare();
+    }
+
+    // Spectrogram을 보이지 않으므로 렌더러가 없어도 된다.
+    return built ? output_.Initialize(args_.shaper, args_.session.Output().Analyzers(), nullptr)
+                 : Move(built);
+}
+
 Result<void> AudioInspectorPanel::BuildDocks() noexcept {
     auto docks = SharedPtr<ui::DockManager>::TryMake(allocator_, allocator_);
     if (!docks) {
         return Result<void>::Failure(docks.Error());
     }
 
-    auto playbacks = ui::MakeDockTabSpawner(allocator_, args_.shaper, PlaybacksTabText,
-                                            SharedPtr<ui::Element>(playbacks_));
-    if (!playbacks) {
-        return Result<void>::Failure(playbacks.Error());
-    }
-
-    auto events = ui::MakeDockTabSpawner(allocator_, args_.shaper, EventsTabText,
-                                         SharedPtr<ui::Element>(events_));
-    if (!events) {
-        return Result<void>::Failure(events.Error());
-    }
-
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(args_.shaper);
-    Result<void> ready =
-        area.RegisterSpawner(AudioInspectorPlaybacksTab, Text(PlaybacksTabText), {},
-                             ui::DockRole::Panel, true, true, Move(playbacks.Value()));
-    if (ready) {
-        ready = area.RegisterSpawner(AudioInspectorEventsTab, Text(EventsTabText), {},
-                                     ui::DockRole::Panel, true, true, Move(events.Value()));
+    const auto add = [&](StringView id, TextLiteral text,
+                         SharedPtr<ui::Element> content) noexcept -> Result<void> {
+        auto spawner = ui::MakeDockTabSpawner(allocator_, args_.shaper, text, Move(content));
+        return spawner ? area.RegisterSpawner(id, Text(text), {}, ui::DockRole::Panel, true, true,
+                                              Move(spawner.Value()))
+                       : Result<void>::Failure(spawner.Error());
+    };
+
+    struct Tab {
+        StringView id;
+        TextLiteral text;
+        SharedPtr<ui::Element> content;
+    };
+
+    // 가운데 묶음의 탭이다.
+    const Tab tables[] = {
+        {AudioInspectorPlaybacksTab, PlaybacksTabText, playbacks_},
+        {AudioInspectorBusesTab, BusesTabText, buses_.Table()},
+        {AudioInspectorModulationTab, ModulationTabText, modulation_.Root()},
+        {AudioInspectorDeviceTab, DeviceTabText, device_.Table()},
+    };
+    Result<void> ready = Result<void>::Success();
+    for (const Tab& tab : tables) {
+        if (ready) {
+            ready = add(tab.id, tab.text, tab.content);
+        }
+
+        if (ready) {
+            ready = area.OpenTab(tab.id);
+        }
     }
 
     if (ready) {
-        ready = area.OpenTab(AudioInspectorPlaybacksTab);
+        ready = area.ActivateTab(AudioInspectorPlaybacksTab);
+    }
+
+    if (ready) {
+        ready = add(AudioInspectorEventsTab, EventsTabText, events_);
     }
 
     if (ready) {
         ready = area.DockAtEdge(AudioInspectorEventsTab, ui::DockSide::Bottom, EventsShare);
+    }
+
+    if (ready) {
+        ready = add(AudioInspectorOutputTab, OutputTabText, output_.Root());
+    }
+
+    if (ready) {
+        ready = area.DockAtEdge(AudioInspectorOutputTab, ui::DockSide::Right, OutputShare);
     }
 
     if (ready) {
@@ -266,14 +321,60 @@ bool AudioInspectorPanel::IsShown() const noexcept {
     return app != nullptr && app->GetRoot() && IsInputPathActive(*app->GetRoot(), false);
 }
 
+AudioInspectorShown AudioInspectorPanel::Shown() const noexcept {
+    const bool shown = docks_ && IsShown();
+    return {.panel = shown,
+            .buses = shown && docks_->IsActive(AudioInspectorBusesTab),
+            .output = shown && docks_->IsActive(AudioInspectorOutputTab)};
+}
+
 void AudioInspectorPanel::Refresh() noexcept {
     if (!docks_) {
         return;
     }
 
-    playbacks_->Refresh(args_.session.IsLive());
+    AudioInspectorSession& session = args_.session;
+    if (watch_ != session.WatchCount()) {
+        watch_ = session.WatchCount();
+        ClearValues();
+    }
+
+    playbacks_->Refresh(session.IsLive());
     events_->Refresh();
+    SetLive(session.IsLive());
+    if (AudioEngineSubsystem* audio = session.Audio(); audio != nullptr) {
+        if (docks_->IsActive(AudioInspectorBusesTab)) {
+            buses_.Show(audio->BusMeters(), audio->SignalBusMeters(), session.Names());
+        }
+
+        if (docks_->IsActive(AudioInspectorModulationTab)) {
+            modulation_.Refresh(*audio, session.Names());
+        }
+
+        if (docks_->IsActive(AudioInspectorDeviceTab)) {
+            device_.Refresh(*audio);
+        }
+    }
+
     UpdateStatus();
+}
+
+void AudioInspectorPanel::UpdateOutput() noexcept {
+    if (docks_ && docks_->IsActive(AudioInspectorOutputTab)) {
+        output_.Update(args_.preferences.OutputAnalyzers());
+    }
+}
+
+void AudioInspectorPanel::SetLive(bool live) noexcept {
+    buses_.Table()->SetLive(live);
+    modulation_.SetLive(live);
+    device_.Table()->SetLive(live);
+}
+
+void AudioInspectorPanel::ClearValues() noexcept {
+    buses_.Table()->Clear();
+    modulation_.Clear();
+    device_.Clear();
 }
 
 void AudioInspectorPanel::UpdateStatus() noexcept {

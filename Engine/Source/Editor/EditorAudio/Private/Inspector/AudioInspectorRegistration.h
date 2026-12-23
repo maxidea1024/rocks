@@ -65,7 +65,10 @@ private:
     Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context) noexcept;
     // 지어낸 재생으로 테이블을 채워 보고 되돌린다.
     bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
+    // 지어낸 값으로 나머지 탭을 채운다. 오류: 할당 실패.
+    Result<void> ShowSampleValues(AudioInspectorPanel& panel) noexcept;
 
+    Allocator& allocator_;
     AudioInspectorPreferences preferences_;
     AudioInspectorSession session_;
     WeakPtr<AudioInspectorPanel> panel_;

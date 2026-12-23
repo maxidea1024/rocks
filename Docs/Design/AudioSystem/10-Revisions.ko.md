@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 207(2026-12-23): 3.61.5절 AU8b4 — `AudioInspector`의 Buses, Modulation, Device, Output 탭. 최종 출력 듣기(`ListenOutput`), 신호 버스 meter(`SignalBusMeters`)와 에디터에서 켜는 버스 meter(`RequestBusMetering`), 모듈레이터와 켠 믹스 읽기(`ModulatorAt`, `ControlMixSnapshots`), 버스와 모듈레이터 스냅숏에 에셋 id를 더함. 7장 차이 하나.
 - 개정 206(2026-12-23): 3.61.5절 AU8b3 — `AudioInspector` 패널의 Playbacks와 Events 탭. 재생을 낸 컴포넌트(`PlayOptions::component`), 에디터에서 켜는 월드 표시(`RequestVisualization`), 켠 뒤 첫 스냅숏이 왔는지(`HasPlaybackSnapshots`), 사용자 설정 `Editor.AudioInspector`를 더함.
 - 개정 205(2026-12-23): 3.61.4절 AU8b2 — 재생, 가상 재생, 듣는 자리, 감쇠 모양, 리버브 영역을 월드에 그림(`audio.visualize.*`, 치트). 색을 선형과 dB로 나눔.
 - 개정 204(2026-12-23): 3.61절 AU8b 설계 — 재생 스냅숏(`BeginInspection`), 끄기와 하나만 듣기, 월드 표시(`audio.visualize.*`), `AudioInspector`(재생, 이벤트, 버스, 출력, 모듈레이션, 장치). AU8b1–b4로 나눔. 7장 차이 넷.

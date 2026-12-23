@@ -1,6 +1,8 @@
 #pragma once
 
 #include <AudioAssets/AttenuationTypes.h>
+#include <AudioAssets/Modulation/ControlMixData.h>
+#include <AudioAssets/Modulation/ControlModulatorData.h>
 #include <Base/Types.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
@@ -116,6 +118,34 @@ struct AudioPlaybackEnd {
     AudioSceneId scene;
     PlaybackEndReason reason = PlaybackEndReason::None;
     uint64 mixFrame = audio::UnsetMixFrame;
+};
+
+// 도는 모듈레이터 하나와 그 값이다(ModulatorAt).
+struct AudioModulatorSnapshot {
+    uint64 key = 0;
+    // 이름, 종류, 매개변수다. 첫 묶음이 돌아오기 전에는 null일 수 있다.
+    ControlModulatorRef modulator;
+    // 정규화 값이다.
+    float value = 1.0f;
+};
+
+// 켠 컨트롤 믹스 하나다(ControlMixSnapshots). 전역 버스 값도 버스마다 하나씩 든다.
+struct AudioControlMixSnapshot {
+    struct Stage {
+        ControlModulatorRef bus;
+        // 지금 값과 목표다(정규화).
+        float value = 1.0f;
+        float target = 1.0f;
+    };
+
+    // 전역 버스 값(SetGlobalControlBusValue)이면 null이다.
+    ControlMixRef mix;
+    // 꺼지는 중이다(release).
+    bool stopping = false;
+    // 저절로 꺼질 때까지 남은 시간이다. 음수면 끌 때까지 켜져 있다.
+    double remainingSeconds = -1.0;
+    uint32 stageCount = 0;
+    Stage stages[MaxControlMixStages];
 };
 
 // 남겨 두는 끝난 재생 수다(차면 오래된 절반을 버린다).

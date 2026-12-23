@@ -53,6 +53,10 @@ uint32 AudioDeviceContext::AcquireSignalBusEntry(const SignalBusTarget& target) 
                 target.key, target.channels, entry.channels);
         }
 
+        if (entry.asset.IsNull()) {
+            entry.asset = target.asset;
+        }
+
         ++entry.refs;
         return found;
     }
@@ -71,6 +75,7 @@ uint32 AudioDeviceContext::AcquireSignalBusEntry(const SignalBusTarget& target) 
         entry = SignalBusEntry{};
         entry.key = target.key;
         entry.channels = target.channels;
+        entry.asset = target.asset;
         entry.handle = handle.Value();
         entry.refs = 1;
         return index;

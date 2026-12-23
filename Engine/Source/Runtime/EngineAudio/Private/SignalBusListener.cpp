@@ -8,7 +8,8 @@
 #include <EngineAudio/SignalBusListener.h>
 #include <Platform/Atomics.h>
 
-// 신호 버스 듣기다(Docs/Design/AudioSystem 3.60c.6절): 게임 쪽 손잡이와 API, 제어 쪽 장부다.
+// 신호 버스와 최종 출력 듣기다(Docs/Design/AudioSystem 3.60c.6·3.61.5절): 게임 쪽 손잡이와 API,
+// 제어 쪽 장부다.
 namespace rocks {
 
 using engine_audio_detail::SignalBusListening;
@@ -77,11 +78,24 @@ uint64 SignalBusListener::DroppedBlocks() const noexcept {
 
 Result<SignalBusListener> AudioEngineSubsystem::ListenSignalBus(const SignalBusTarget& bus,
                                                                 uint32 capacityFrames) noexcept {
-    using Listened = Result<SignalBusListener>;
     if (!bus.IsValid() || !IsSignalBusChannelCount(bus.channels)) {
-        return Listened::Failure(ErrorCode::InvalidArgument);
+        return Result<SignalBusListener>::Failure(ErrorCode::InvalidArgument);
     }
 
+    return Listen(&bus, bus.channels, capacityFrames);
+}
+
+Result<SignalBusListener> AudioEngineSubsystem::ListenOutput(uint32 capacityFrames) noexcept {
+    if (device_ == nullptr) {
+        return Result<SignalBusListener>::Failure(ErrorCode::NotReady);
+    }
+
+    return Listen(nullptr, device_->Mixer().OutputChannelCount(), capacityFrames);
+}
+
+Result<SignalBusListener> AudioEngineSubsystem::Listen(const SignalBusTarget* bus, uint32 channels,
+                                                       uint32 capacityFrames) noexcept {
+    using Listened = Result<SignalBusListener>;
     if (control_ == nullptr || device_ == nullptr || drained_ || current_ == nullptr) {
         return Listened::Failure(ErrorCode::NotReady);
     }
@@ -91,7 +105,7 @@ Result<SignalBusListener> AudioEngineSubsystem::ListenSignalBus(const SignalBusT
         return Listened::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto ring = audio::AudioSignalPatchRing::TryCreate(allocator_, bus.channels, capacityFrames);
+    auto ring = audio::AudioSignalPatchRing::TryCreate(allocator_, channels, capacityFrames);
     if (!ring) {
         return Listened::Failure(ring.Error());
     }
@@ -104,8 +118,12 @@ Result<SignalBusListener> AudioEngineSubsystem::ListenSignalBus(const SignalBusT
     made.Value()->ring = Move(ring.Value());
     made.Value()->sampleRate = mixer.sampleRate;
     ControlCommand command;
-    command.type = ControlCommandType::ListenSignalBus;
-    command.signalBus = bus;
+    command.type = ControlCommandType::ListenOutput;
+    if (bus != nullptr) {
+        command.type = ControlCommandType::ListenSignalBus;
+        command.signalBus = *bus;
+    }
+
     command.signalListening = made.Value();
     if (!current_->commands.TryPushBack(Move(command))) {
         return Listened::Failure(ErrorCode::OutOfMemory);
@@ -114,8 +132,9 @@ Result<SignalBusListener> AudioEngineSubsystem::ListenSignalBus(const SignalBusT
     return Listened::Success(SignalBusListener(Move(made.Value())));
 }
 
-void AudioDeviceContext::ApplyListenSignalBus(const ControlCommand& command) noexcept {
+void AudioDeviceContext::ApplyListen(const ControlCommand& command) noexcept {
     SignalBusListening& listening = *command.signalListening;
+    const bool output = command.type == ControlCommandType::ListenOutput;
     // 명령이 오기 전에 놓은 듣기다.
     if (platform::AtomicLoad<MemoryOrder::Acquire>(&listening.closed) != 0) {
         return;
@@ -130,14 +149,24 @@ void AudioDeviceContext::ApplyListenSignalBus(const ControlCommand& command) noe
     Result<void> opened = Result<void>::Success();
     if (slot == signalListeners_.Size() && !signalListeners_.TryPushBack(SignalListenerEntry{})) {
         opened = Result<void>::Failure(ErrorCode::OutOfMemory);
+    } else if (output) {
+        opened = OpenOutputPatch(listening.ring.Get(), patch);
     } else {
         opened = OpenSignalPatch(command.signalBus, audio::AudioSignalPatchDirection::Read,
                                  listening.ring.Get(), patch);
     }
 
     if (!opened) {
-        Log::Warning(LogSignalBusListener, "Signal bus {Key} could not be listened to ({Error})",
-                     command.signalBus.key, ErrorCodeName(opened.Error()));
+        if (output) {
+            Log::Warning(LogSignalBusListener,
+                         "The audio output could not be listened to ({Error})",
+                         ErrorCodeName(opened.Error()));
+        } else {
+            Log::Warning(LogSignalBusListener,
+                         "Signal bus {Key} could not be listened to ({Error})",
+                         command.signalBus.key, ErrorCodeName(opened.Error()));
+        }
+
         platform::AtomicStore<MemoryOrder::Release>(&listening.failed, 1u);
         return;
     }

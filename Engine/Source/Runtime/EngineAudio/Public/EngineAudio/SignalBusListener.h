@@ -3,7 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Memory/SharedPtr.h>
 
-// 게임 스레드가 신호 버스를 듣는다(Docs/Design/AudioSystem 3.60c.6절 — UE
+// 게임 스레드가 신호 버스나 최종 출력을 듣는다(Docs/Design/AudioSystem 3.60c.6·3.61.5절 — UE
 // UAudioBusSubsystem::AddPatchOutputForAudioBus와 FPatchOutputStrongPtr). 분석기처럼 소리를
 // 그리거나 재는 쪽이 쓴다.
 namespace rocks {
@@ -14,7 +14,8 @@ struct SignalBusListening;
 
 } // namespace engine_audio_detail
 
-// 버스 하나를 듣는 손잡이다. AudioEngineSubsystem::ListenSignalBus가 준다. 없애면 듣기를 그만둔다.
+// 버스 하나나 최종 출력을 듣는 손잡이다. AudioEngineSubsystem의 ListenSignalBus와 ListenOutput이
+// 준다. 없애면 듣기를 그만둔다.
 //
 // 사용 예:
 //   auto made = audio.ListenSignalBus(bus.Target(), 48000);
@@ -37,7 +38,7 @@ public:
     SignalBusListener(const SignalBusListener&) = delete;
     SignalBusListener& operator=(const SignalBusListener&) = delete;
 
-    // ListenSignalBus가 준 손잡이인지다.
+    // ListenSignalBus나 ListenOutput이 준 손잡이인지다.
     bool IsValid() const noexcept {
         return static_cast<bool>(listening_);
     }

@@ -11,13 +11,14 @@ namespace rocks::ui {
 
 class HeaderRow;
 class ListView;
-class TextShaper;
+class MenuAnchor;
+struct PointerEvent;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
-// Audio Inspector의 두 테이블이 함께 쓰는 목록 다루기다(Docs/Design/AudioSystem 3.61.5절).
+// Audio Inspector의 테이블이 모두 쓰는 목록 다루기다(Docs/Design/AudioSystem 3.61.5절).
 
 // 열이 바뀌면(끌기, 숨기기) 붙은 행이 칸을 다시 놓게 잇는다. header와 list는 같은 화면이 쥔다.
 void LinkAudioInspectorColumns(ui::HeaderRow& header, ui::ListView& list) noexcept;
@@ -30,7 +31,12 @@ void RefreshAudioInspectorList(ui::ListView& list, uint32 count) noexcept;
 void ForEachAudioInspectorRow(ui::ListView& list,
                               const Delegate<void(AudioInspectorTableRow&)>& visit) noexcept;
 
-// 창 좌표에 있는 행의 키다(없으면 0).
-uint64 AudioInspectorKeyAt(ui::ListView& list, Vec2 position) noexcept;
+// key의 붙은 행이다(화면 밖이면 null).
+AudioInspectorTableRow* FindAudioInspectorRow(const ui::ListView& list, uint64 key) noexcept;
+
+// 목록 위에서 오른쪽 단추를 놓은 이벤트면 그 줄의 메뉴를 연다. 고르지 않은 줄이면 그것만 고른다.
+// menu는 view의 자식이고 왼쪽 위에 크기 없이 놓인다. 이벤트를 다뤘으면 참이다.
+bool OpenAudioInspectorRowMenu(const ui::Element& view, ui::ListView& list, ui::MenuAnchor& menu,
+                               const ui::PointerEvent& event) noexcept;
 
 } // namespace rocks::editor

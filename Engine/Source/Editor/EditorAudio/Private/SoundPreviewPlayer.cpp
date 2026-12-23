@@ -5,6 +5,7 @@
 #include "SoundPreviewPlayer.h"
 
 #include "EditorAudioLog.h"
+#include "Inspector/AudioInspectorText.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -54,12 +55,37 @@ constexpr TextLiteral PlaybackFailedText =
 // 편집을 반영하는 교체의 교차 페이드다. 바뀐 부분의 딸깍 소리를 막는 가장 짧은 길이다.
 constexpr float UpdateFadeSeconds = 0.02f;
 
+// 재생이 끝난 뒤 버스의 값이 내려오기를 기다리는 프레임 수의 상한이다. 장치가 멈추면 값도 멈춘다.
+constexpr uint32 MaxTailFrames = 3600;
+
 // sound가 그래프면 그 프로그램이다.
 SharedPtr<const soundgraph::SoundGraphProgram> ProgramOf(const SoundSourceRef& sound) noexcept {
     SoundGeneratorFactory* generator = sound.Get()->generator.Get();
     const soundgraph::SoundGraphGeneratorFactory* graph =
         generator != nullptr ? generator->AsSoundGraph() : nullptr;
     return graph != nullptr ? graph->Program() : SharedPtr<const soundgraph::SoundGraphProgram>();
+}
+
+// 소리나 컨트롤 믹스가 도는지다. 믹스가 옮기는 중에 멈추면 다음 소리에서 뒤늦게 이어진다.
+bool IsAudioBusy(const AudioEngineSubsystem& audio) noexcept {
+    return audio.Stats().livePlaybacks != 0 || !audio.AreControlMixesSettled();
+}
+
+// Audio Inspector가 재는 버스에 아직 들리는 소리가 있는지다. 재지 않으면 거짓이다.
+bool HasAudibleBus(const AudioEngineSubsystem& audio) noexcept {
+    for (const AudioBusMeterSample& bus : audio.BusMeters()) {
+        if (IsAudioInspectorLevelAudible(bus.peak)) {
+            return true;
+        }
+    }
+
+    for (const AudioSignalBusMeterSample& bus : audio.SignalBusMeters()) {
+        if (IsAudioInspectorLevelAudible(bus.peak)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -386,9 +412,9 @@ void SoundPreviewPlayer::ForgetPlayback() noexcept {
 
 bool SoundPreviewPlayer::NeedsFrames() const noexcept {
     const AudioEngineSubsystem* audio = Audio();
-    // 믹스가 옮기는 중에 멈추면 다음 소리에서 뒤늦게 이어진다.
+    // 버스를 재는 동안에는 잔향이 다 줄어 바닥까지 내려온 값을 보인다.
     return audio != nullptr &&
-           (audio->Stats().livePlaybacks != 0 || !audio->AreControlMixesSettled());
+           (IsAudioBusy(*audio) || (tailFrames_ < MaxTailFrames && HasAudibleBus(*audio)));
 }
 
 void SoundPreviewPlayer::SetForeground(bool foreground) noexcept {
@@ -403,6 +429,7 @@ void SoundPreviewPlayer::Tick() noexcept {
         return;
     }
 
+    tailFrames_ = IsAudioBusy(*Audio()) ? 0 : tailFrames_ + 1;
     // 실패는 Engine이 기록한다.
     (void)engine_->RunFrame();
     HandleEnded();

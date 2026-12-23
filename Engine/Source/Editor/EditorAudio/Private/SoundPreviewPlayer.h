@@ -145,7 +145,8 @@ public:
     // 에셋 세션이 없음 NotReady, 엔진 시작의 오류.
     Result<void> StartEngine() noexcept;
 
-    // 재생 중이거나 사라지는 소리, 움직이는 컨트롤 믹스가 남았으면 엔진 프레임 하나를 돈다.
+    // 재생 중이거나 사라지는 소리, 움직이는 컨트롤 믹스가 남았으면 엔진 프레임 하나를 돈다. 버스를
+    // 재는 동안에는 끝난 소리의 잔향도 상한 안에서 기다린다.
     void Tick() noexcept;
     bool NeedsFrames() const noexcept;
 
@@ -188,6 +189,8 @@ private:
     UniquePtr<Engine> engine_;
     uint64 engineSerial_ = 0;
     bool foreground_ = true;
+    // 도는 소리 없이 이어진 프레임 수다.
+    uint32 tailFrames_ = 0;
     AssetId playing_{};
     PlaybackHandle handle_;
     // 재생을 시작한 스냅숏의 출력 채널 수다.

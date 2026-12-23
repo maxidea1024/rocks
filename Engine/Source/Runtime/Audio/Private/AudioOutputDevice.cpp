@@ -94,6 +94,7 @@ AudioOutputDevice::TryOpen(const AudioMixerConfig& mixerConfig,
         effective.callbackFrames = mixerConfig.blockFrames;
     }
 
+    device.info_.device = request.device;
     device.backend_ = Move(backend);
     if (device.backend_) {
         // 스레드 렌더는 backend Open·Close를 장치 작업 스레드에서 한다(3.50.8절 — COM 스레드

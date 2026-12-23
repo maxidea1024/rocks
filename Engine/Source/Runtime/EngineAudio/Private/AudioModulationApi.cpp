@@ -670,6 +670,29 @@ void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
     }
 }
 
+uint32 AudioEngineSubsystem::ModulatorCount() const noexcept {
+    return modulation_ != nullptr ? static_cast<uint32>(modulation_->values.Size()) : 0;
+}
+
+AudioModulatorSnapshot AudioEngineSubsystem::ModulatorAt(uint32 index) const noexcept {
+    AudioModulatorSnapshot snapshot;
+    if (index >= ModulatorCount()) {
+        return snapshot;
+    }
+
+    const engine_audio_detail::ModulationValueRecord& record = modulation_->values[index];
+    snapshot.key = record.key;
+    snapshot.value = record.value;
+    for (const ControlModulatorRef& known : modulation_->names) {
+        if (known->key == record.key) {
+            snapshot.modulator = known;
+            break;
+        }
+    }
+
+    return snapshot;
+}
+
 Result<void> AudioEngineSubsystem::DescribeModulation(StringBuilderBase& out) const noexcept {
     uint32 mixes = 0;
     uint32 globals = 0;

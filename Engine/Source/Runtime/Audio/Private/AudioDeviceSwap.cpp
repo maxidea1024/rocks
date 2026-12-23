@@ -54,6 +54,7 @@ Result<void> AudioOutputDevice::RequestSwap(const AudioDeviceId& device,
     swapReason_ = reason;
     swapStartNanoseconds_ = platform::MonotonicNanoseconds();
     swapInfo_ = info_;
+    swapInfo_.device = device;
     swapState_.Store<MemoryOrder::Release>(SwapRunning);
     if (options_.renderMode == AudioRenderMode::Manual) {
         RunSwap();

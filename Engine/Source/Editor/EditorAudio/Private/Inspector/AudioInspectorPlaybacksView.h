@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioInspectorAssets.h"
 #include "AudioInspectorColumn.h"
 #include "AudioInspectorModel.h"
 #include "AudioInspectorTableRow.h"
@@ -34,7 +35,7 @@ namespace rocks::editor {
 //   auto view = SharedPtr<AudioInspectorPlaybacksView>::TryMake(allocator, allocator, args);
 //   (void)view.Value()->Initialize();
 //   if (args.session.Tick(seconds, true)) { view.Value()->Refresh(); }
-class AudioInspectorPlaybacksView final : public ui::Element {
+class AudioInspectorPlaybacksView final : public ui::Element, private AudioInspectorAssetSelection {
     ROCKS_UI_ELEMENT(AudioInspectorPlaybacksView, ui::Element)
 
 public:
@@ -97,11 +98,9 @@ private:
     Array<uint64> SelectedPlaybacks() const noexcept;
     void StopSelected() noexcept;
     bool CanStopSelected() const noexcept;
-    // 마지막에 고른 줄의 에셋이다(없으면 빈 id).
+    Array<AssetId> SelectedAssets() const noexcept override;
+    // 마지막에 고른 에셋이다(없으면 빈 id).
     AssetId SelectedAsset() const noexcept;
-    bool CanOpen(AssetId asset) const noexcept;
-    void OpenAsset(AssetId asset) noexcept;
-    void ShowSelectedAssets() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeStateMenu() noexcept;
 
@@ -109,9 +108,7 @@ private:
     AudioInspectorSession& session_;
     AudioInspectorPreferences& preferences_;
     SharedPtr<ui::TextShaper> shaper_;
-    EditorAssetSession* assets_;
-    AssetKindRegistry* kinds_;
-    ShellAssetBrowsing* browsing_;
+    AudioInspectorAssets assets_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::MenuAnchor> states_;
     SharedPtr<ui::SearchBox> search_;

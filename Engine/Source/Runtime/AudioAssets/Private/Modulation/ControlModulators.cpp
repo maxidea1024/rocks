@@ -92,6 +92,7 @@ ControlModulator::MakeRef(Allocator& allocator, ObjectRegistry& registry,
 
     ControlModulatorData& data = *made.Value().Get();
     data.key = Key();
+    data.asset = Id();
     data.serial = NextControlModulationSerial();
     CopyModulationName(registry, access, Handle(), allocator, data.name, MaxControlNameBytes,
                        data.nameBytes);

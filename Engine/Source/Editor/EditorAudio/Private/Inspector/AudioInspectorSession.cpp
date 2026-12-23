@@ -44,7 +44,8 @@ void AssignLabel(const T& object, String& out) noexcept {
 
 } // namespace
 
-AudioInspectorSession::AudioInspectorSession(Allocator& allocator) noexcept : model_(allocator) {
+AudioInspectorSession::AudioInspectorSession(Allocator& allocator) noexcept
+    : model_(allocator), output_(allocator) {
 }
 
 AudioInspectorSession::~AudioInspectorSession() noexcept {
@@ -112,12 +113,15 @@ AudioEngineSubsystem* AudioInspectorSession::Audio() const noexcept {
 
 void AudioInspectorSession::Watch(const Target& target) noexcept {
     SetInspecting(false);
+    SetMetering(false);
+    output_.Stop();
     if (AudioEngineSubsystem* audio = Audio(); audio != nullptr) {
         audio->RequestVisualization(false);
         audio->SetVisualizedPlayback({});
     }
 
     watched_ = target;
+    ++watchCount_;
     selected_ = 0;
     beginFailed_ = false;
     updateFailed_ = false;
@@ -160,6 +164,18 @@ void AudioInspectorSession::SetInspecting(bool inspecting) noexcept {
     model_.ClearRows();
 }
 
+void AudioInspectorSession::SetMetering(bool metering) noexcept {
+    if (metering == metering_) {
+        return;
+    }
+
+    // 끝난 엔진은 함께 사라졌다.
+    metering_ = metering;
+    if (AudioEngineSubsystem* audio = Audio(); audio != nullptr) {
+        audio->RequestBusMetering(metering);
+    }
+}
+
 void AudioInspectorSession::SetPaused(bool paused) noexcept {
     if (paused && player_ != nullptr) {
         Watch({});
@@ -173,7 +189,7 @@ bool AudioInspectorSession::StartsEmpty() const noexcept {
     return startedInView_ || Audio()->Stats().livePlaybacks == 0;
 }
 
-bool AudioInspectorSession::Tick(double seconds, bool shown) noexcept {
+bool AudioInspectorSession::Tick(double seconds, const AudioInspectorShown& shown) noexcept {
     if (player_ == nullptr || paused_) {
         return false;
     }
@@ -203,10 +219,12 @@ bool AudioInspectorSession::Tick(double seconds, bool shown) noexcept {
         }
     }
 
-    startedInView_ = startedInView_ && shown;
+    startedInView_ = startedInView_ && shown.panel;
     const bool wasInspecting = inspecting_;
-    SetInspecting(shown && live);
-    const AudioEngineSubsystem* audio = Audio();
+    SetInspecting(shown.panel && live);
+    SetMetering(shown.panel && shown.buses && live);
+    AudioEngineSubsystem* audio = Audio();
+    output_.Update(shown.panel && shown.output ? audio : nullptr);
     if (inspecting_ && !wasInspecting) {
         awaitingSnapshots_ = !StartsEmpty();
         startedInView_ = false;

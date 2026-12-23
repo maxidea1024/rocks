@@ -67,8 +67,10 @@ enum class ControlCommandType : uint8 {
     StartSignalBus,
     StopSignalBus,
     SetSignalBusSend,
-    // 게임 스레드의 신호 버스 듣기(3.60c.6절 — signalBus·signalListening). 놓기는 상태로 안다.
+    // 게임 스레드의 신호 버스 듣기(3.60c.6절 — signalBus·signalListening)와 최종 출력 듣기(3.61.5절
+    // — signalListening). 놓기는 상태로 안다.
     ListenSignalBus,
+    ListenOutput,
     // SoundGraph 출력 감시(3.57.44절 f7a1b — handle·graphInput(값 출력 번호)·graphWatch)와 놓기
     // (graphWatch).
     WatchGraphOutput,
@@ -129,7 +131,7 @@ struct ControlCommand {
     uint32 signalSendCount = 0;
     PlaySignalBusSend signalSends[MaxSoundSignalBusSends];
     SignalBusTarget signalBus;
-    // ListenSignalBus: signalBus를 듣는 상태다.
+    // ListenSignalBus·ListenOutput: 듣는 상태다.
     SharedPtr<engine_audio_detail::SignalBusListening> signalListening;
     audio::ControlDestination modulationDestination = audio::ControlDestination::Volume;
     ModulationRoutingEdit modulationEdit = ModulationRoutingEdit::Set;
@@ -339,11 +341,12 @@ struct GraphReplaceRecord {
 struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
-          zoneUpdates(allocator), busMeters(allocator), events(allocator),
-          subtitleStarts(allocator), occlusionRequests(allocator), beatCommands(allocator),
-          beatEvents(allocator), modulationCommands(allocator), modulationValues(allocator),
-          modulationNames(allocator), modulationMixEnded(allocator), graphWatches(allocator),
-          graphReplaced(allocator), playbackSnapshots(allocator), listenerSnapshots(allocator) {
+          zoneUpdates(allocator), busMeters(allocator), signalBusMeters(allocator),
+          events(allocator), subtitleStarts(allocator), occlusionRequests(allocator),
+          beatCommands(allocator), beatEvents(allocator), modulationCommands(allocator),
+          modulationValues(allocator), modulationNames(allocator), modulationMixEnded(allocator),
+          graphWatches(allocator), graphReplaced(allocator), playbackSnapshots(allocator),
+          listenerSnapshots(allocator), controlMixSnapshots(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -384,6 +387,7 @@ struct ControlBatch {
     // (OnFrameEnd를 거치지 않는 Drain 묶음 — Recycle이 0으로 되돌린다).
     uint32 voiceLimit = 0;
     Array<AudioBusMeterSample> busMeters;
+    Array<AudioSignalBusMeterSample> signalBusMeters;
     bool captureCompleted = false;
     // 완료한 캡처에서 쓴 표본 수다(다 차면 버퍼 크기, 중단이면 그때까지 쓴 수).
     usize captureSamples = 0;
@@ -411,13 +415,14 @@ struct ControlBatch {
     Array<GraphWatchRecord> graphWatches;
     // 끝난 그래프 교체다(재생마다 많아야 하나 — 끝나기 전의 ReplaceGraph는 Busy다).
     Array<GraphReplaceRecord> graphReplaced;
-    // 들여다보기(3.61.3절): 켰는지와 바뀐 끄기·solo(게임 → 제어), 재생·듣는 자리(제어 → 게임 —
-    // 켠 묶음은 게임이 용량을 미리 잡는다)다.
+    // 들여다보기(3.61.3절): 켰는지와 바뀐 끄기·solo(게임 → 제어), 재생·듣는 자리·컨트롤 믹스(제어 →
+    // 게임 — 켠 묶음은 게임이 용량을 미리 잡는다)다.
     bool inspecting = false;
     bool auditionChanged = false;
     SoundAudition audition;
     Array<AudioPlaybackSnapshot> playbackSnapshots;
     Array<AudioListenerSnapshot> listenerSnapshots;
+    Array<AudioControlMixSnapshot> controlMixSnapshots;
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
     void Recycle() noexcept {
@@ -430,6 +435,7 @@ struct ControlBatch {
         zonesReset = false;
         zoneUpdates.Clear();
         busMeters.Clear();
+        signalBusMeters.Clear();
         captureCompleted = false;
         captureSamples = 0;
         captureRejected = false;
@@ -452,6 +458,7 @@ struct ControlBatch {
         auditionChanged = false;
         playbackSnapshots.Clear();
         listenerSnapshots.Clear();
+        controlMixSnapshots.Clear();
     }
 };
 

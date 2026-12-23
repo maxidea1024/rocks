@@ -3,6 +3,7 @@
 #include <AudioAssets/Modulation/ControlModulatorData.h>
 #include <AudioAssets/SignalBus/SignalBusData.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/Test.h>
 
 // AU10c3 엔진 신호 버스 시험이다(Docs/Design/AudioSystem 3.54.4절): 재생 send가 신호 버스 원본
@@ -469,6 +470,62 @@ TEST(EngineAudio_SignalBusSoundIgnoresPitch) {
     REQUIRE(fixture.audio->Stop(source.Value(), 0));
     REQUIRE(fixture.audio->Stop(reader.Value(), 0));
     REQUIRE(fixture.RunUntilIdle());
+}
+
+// 버스 meter: RequestBusMetering이 켜면 신호 버스마다 크기, 채널, 에셋, 켠 방법, 읽는 수를 싣는다.
+// SetBusMetering과 따로 켜고 둘 다 꺼야 멈춘다.
+TEST(EngineAudio_SignalBusMeters) {
+    constexpr uint64 ManualKey = SignalKey + 1;
+    AssetId asset;
+    asset.value = {0x5349474d45544552ull, 1};
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    AudioEngineSubsystem& audio = *fixture.audio;
+    REQUIRE(audio.Play2D(Source(fixture), SendOptions()));
+    REQUIRE(audio.Play2D(SignalSound(fixture.allocator)));
+    auto listener = audio.ListenSignalBus(Target(), TestRate);
+    REQUIRE(listener);
+    const ControlModulatorRef follower = Follower(fixture.allocator, FollowerKey, false);
+    REQUIRE(follower);
+    REQUIRE(audio.RetainControlModulator(follower));
+    REQUIRE(audio.StartSignalBus(SignalBusTarget{ManualKey, 2, asset}));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(!audio.IsBusMetering() && audio.SignalBusMeters().Size() == 0);
+
+    audio.RequestBusMetering(true);
+    CHECK(audio.IsBusMetering());
+    REQUIRE(fixture.Frames(SettleFrames));
+    const auto find = [&audio](uint64 key) noexcept {
+        for (const AudioSignalBusMeterSample& meter : audio.SignalBusMeters()) {
+            if (meter.key == key) {
+                return meter;
+            }
+        }
+
+        return AudioSignalBusMeterSample{};
+    };
+    const AudioSignalBusMeterSample heard = find(SignalKey);
+    CHECK(audio.SignalBusMeters().Size() == 2);
+    CHECK(Near(heard.peak, SourceLevel) && Near(heard.rms, SourceLevel));
+    CHECK(heard.channels == 1 && !heard.manual && heard.asset.IsNull());
+    // 신호 버스 원본 재생, follower, 듣기다.
+    CHECK(heard.readers == 3);
+    const AudioSignalBusMeterSample manual = find(ManualKey);
+    CHECK(manual.key == ManualKey && manual.peak == 0.0f && manual.rms == 0.0f);
+    CHECK(manual.channels == 2 && manual.manual && manual.asset == asset && manual.readers == 0);
+
+    StringBuilder<> text(fixture.allocator);
+    REQUIRE(audio.DescribeBuses(text));
+    CHECK(text.View().Find(StringView("2 signal buses"), StringComparison::CaseSensitive) !=
+          IndexNone);
+
+    audio.SetBusMetering(true);
+    audio.RequestBusMetering(false);
+    REQUIRE(fixture.Frames(2));
+    CHECK(audio.IsBusMetering() && audio.SignalBusMeters().Size() == 2);
+    audio.SetBusMetering(false);
+    REQUIRE(fixture.Frames(2));
+    CHECK(!audio.IsBusMetering() && audio.SignalBusMeters().Size() == 0);
 }
 
 } // namespace audio_signal_bus_engine_tests_file

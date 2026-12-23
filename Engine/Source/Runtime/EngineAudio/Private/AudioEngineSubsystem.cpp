@@ -94,10 +94,11 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
       playbacks_(allocator), freeSlots_(allocator), ignored_(allocator), delivering_(allocator),
       scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator), readyTickets_(allocator),
       freeReadyTickets_(allocator), busModifiers_(allocator), manualSignalBuses_(allocator),
-      reverbZones_(allocator), busMeters_(allocator), playbackSnapshots_(allocator),
-      listenerSnapshots_(allocator), playbackEnds_(allocator), capturePath_(allocator),
-      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
-      pendingSceneRemovals_(allocator), freeBatches_(allocator), captures_(allocator) {
+      reverbZones_(allocator), busMeters_(allocator), signalBusMeters_(allocator),
+      playbackSnapshots_(allocator), listenerSnapshots_(allocator), playbackEnds_(allocator),
+      capturePath_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
+      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator),
+      captures_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -497,6 +498,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
             !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
                                                  engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
+            !batch.signalBusMeters.TryReserve(audio::MaxSignalBuses) ||
             !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
             !batch.graphReplaced.TryReserve(MaxPlaybacks) ||
             !batch.subtitleStarts.TryReserve(MaxPlaybacks) ||
@@ -647,7 +649,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     }
 
     current_->masterGain = MasterGainTarget(engine);
-    current_->busMetering = busMetering_;
+    current_->busMetering = IsBusMetering();
     PrepareInspection(*current_);
     // 실효 voice 상한(3.50.9절): 설정 문맥이 없으면 audio.voices.max 그대로다.
     current_->voiceLimit =

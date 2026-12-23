@@ -50,7 +50,9 @@ public:
     // 에디터가 앞 앱인지다. 뒤로 가면 게임 소리를 audio.unfocused.volume만큼 줄인다.
     void SetForeground(bool foreground) noexcept;
 
-    // 도는 세션의 오디오 엔진이다(없으면 null). 명령은 ShellTryoutHost::RunInSession 안에서만 낸다.
+    // 도는 세션의 오디오 엔진이다(없으면 null). 소리를 바꾸는 명령은 ShellTryoutHost::RunInSession
+    // 안에서만 낸다. 값 읽기와 진단 요청(들여다보기, 버스 재기, 출력 듣기, 끄고 하나만 듣기, 월드
+    // 표시)은 게임 코드를 부르지 않으므로 세션 프레임 밖의 UI 스레드에서 바로 해도 된다.
     AudioEngineSubsystem* Audio() const noexcept {
         return audio_;
     }

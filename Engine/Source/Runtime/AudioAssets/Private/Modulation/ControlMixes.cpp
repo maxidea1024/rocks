@@ -38,6 +38,7 @@ Result<ControlMixRef> ControlMix::MakeRef(Allocator& allocator, ObjectRegistry& 
 
     ControlMixData& data = *made.Value().Get();
     data.key = Key();
+    data.asset = Id();
     data.serial = NextControlModulationSerial();
     data.durationSeconds = duration;
     data.retriggerOnActivation = retriggerOnActivation;

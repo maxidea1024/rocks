@@ -31,4 +31,19 @@ Optional<int64> AudioInspectorCellValue(const AudioInspectorRow& row, AudioInspe
 // AudioInspectorCellValue의 값을 글자로 만든다.
 Text AudioInspectorCellText(AudioInspectorColumn column, int64 value, bool decibels) noexcept;
 
+// 크기(선형) 하나를 dB나 선형으로 적은 값과 그 글자다. dB인지도 값에 들어 있다. 크기 차례와 값의
+// 차례가 같다.
+int64 AudioInspectorLevelStamp(float level, bool decibels) noexcept;
+Text AudioInspectorLevelText(int64 stamp) noexcept;
+// dB로 적을 때 "-inf dB"보다 큰지다.
+bool IsAudioInspectorLevelAudible(float level) noexcept;
+
+// 단위가 붙은 글자다. tenths는 0.1 dB 단위다.
+Text AudioInspectorDecibelsText(int64 tenths) noexcept;
+Text AudioInspectorHertzText(int64 hertz) noexcept;
+
+// 소수 셋째 자리까지 적은 수와 그 글자다.
+int64 AudioInspectorNumberStamp(float number) noexcept;
+Text AudioInspectorNumberText(int64 stamp) noexcept;
+
 } // namespace rocks::editor
