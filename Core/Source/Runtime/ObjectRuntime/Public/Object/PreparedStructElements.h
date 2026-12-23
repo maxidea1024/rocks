@@ -49,6 +49,7 @@ class ConstructionContext;
 namespace detail {
 
 class PathCursor;
+struct PreparedStructElementsAccess;
 
 } // namespace detail
 
@@ -200,6 +201,9 @@ public:
 
 private:
     friend class detail::PathCursor;
+    // undo 기록이 원소 블록의 소유를 맞바꾼다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.11절 ST4c3a2 — ObjectRuntime 내부 전용).
+    friend struct detail::PreparedStructElementsAccess;
     friend ROCKS_OBJECTRUNTIME_API Result<void>
     PathPrepareStructElements(ObjectRegistry&, const ObjectAccessContext&, const PathTarget&,
                               PropertyPath, PreparedStructElements&, PropertyPathFailure*) noexcept;
@@ -208,8 +212,10 @@ private:
     static void NoteRemoved(void* registry, ObjectHandle handle) noexcept;
 
     // 묶음 게시 구간에서 추가 원소의 참조 하나를 재확인하고 장벽·검사합을 더한다(trace 방문 함수 —
-    // 재확인되지 않은 대상은 Fatal).
-    static void NoteAdded(void* registry, ObjectHandle handle) noexcept;
+    // 재확인되지 않은 대상은 Fatal). 지운 원소에 있던 대상은 이미 게시된 간선이라 재확인하지
+    // 않았어도 받는다(ObjectRefArray 교체와 같은 규칙).
+    static void NoteAdded(void* elements, ObjectHandle handle) noexcept;
+    static bool HeldBefore(const void* elements, ObjectHandle handle) noexcept;
 
     // 지울 원소 안의 non-null 참조를 references_에, 남는 추가 원소 안의 것을 addedReferences_에
     // 모은다(세고 잡은 뒤 담는다). 오류: 할당 실패.

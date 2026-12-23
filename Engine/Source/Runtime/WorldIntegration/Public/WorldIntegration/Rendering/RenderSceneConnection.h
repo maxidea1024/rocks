@@ -123,6 +123,15 @@ public:
     // NotSource).
     RenderSceneShaderReadiness ShaderReadiness() const noexcept;
 
+    // 쓰이는 머티리얼 가운데 자원은 준비됐지만 셰이더 묶음을 아직 기다리는 것이 있는가다. 그동안
+    // 렌더러는 그 머티리얼을 엔진 기본 머티리얼로 그린다(MaterialSystem 11.6절 MDS7). 거짓이 된 뒤
+    // 만드는 프레임부터 제 모습이다. 묶음 만들기가 실패했거나 공급자가 모르는 묶음은 기다림이
+    // 아니다(끝없이 참이지 않다). 자원 로드·업로드는 렌더 캐시의 상태로 본다.
+    //
+    // 사용 예(다 갖춘 그림을 기다리는 도구):
+    //   const bool settled = !loading && !connection.IsWaitingForMaterialShaders();
+    bool IsWaitingForMaterialShaders() const noexcept;
+
     // --- 월드(RenderSceneSubsystem이 부른다) ---
     Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;

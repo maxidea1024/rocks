@@ -106,7 +106,7 @@ struct AssetIndexEntry {
     Array<PackageTag> tags;
     AssetIndexImportSummary importRecord;
     bool readOnly = false;
-    // 파일이 없는 파생 에셋의 가상 항목이다(Docs/Design/AssetSystem 23.4절). 파일 이름과 크기,
+    // 파일이 없는 파생 에셋의 가상 항목이다(Docs/Design/AssetSystem 24.4절). 파일 이름과 크기,
     // 시각은 비어 있고 내용 해시는 레시피에서 정해져 있다.
     bool derived = false;
     // 파일 전체 SHA-256과 그것을 계산할 때의 크기·수정 시각이다(ContentHash가 지연 계산 —
@@ -396,7 +396,7 @@ public:
     // 실패(out은 그대로).
     Result<void> FindByOwner(AssetId owner, Array<const AssetIndexEntry*>& out) const noexcept;
 
-    // declarer 패키지가 저장 태그로 선언한 파생 에셋이다(Docs/Design/AssetSystem 23.4절 —
+    // declarer 패키지가 저장 태그로 선언한 파생 에셋이다(Docs/Design/AssetSystem 24.4절 —
     // ResolveDerivedAssets가 만든다). 없으면 비어 있다. 다음 SetDerivedAssets까지 유효하다.
     Span<const DerivedAssetEdge> DerivedAssetsOf(AssetId declarer) const noexcept;
 

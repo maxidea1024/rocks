@@ -867,6 +867,22 @@ RenderSceneShaderReadiness RenderSceneConnection::ShaderReadiness() const noexce
     return JudgeRenderSceneShaderReadiness(shaderHost_, ready ? info.desc : nullptr);
 }
 
+bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
+    if (shaderHost_ == nullptr) {
+        return false;
+    }
+
+    bool waiting = false;
+    materials_.ForEach([&](const AssetId& asset, const Shared&) noexcept {
+        MaterialRenderInfo info;
+        waiting = waiting || (resources_.FindMaterial(asset, info) && info.desc != nullptr &&
+                              info.state == MaterialRenderState::Ready &&
+                              JudgeRenderSceneShaderReadiness(shaderHost_, info.desc) ==
+                                  RenderSceneShaderReadiness::Waiting);
+    });
+    return waiting;
+}
+
 bool RenderSceneConnection::IsReady() const noexcept {
     MaterialRenderInfo info;
     if (!started_ || !resources_.FindMaterial(EngineDefaultSurfaceMaterialId, info) ||

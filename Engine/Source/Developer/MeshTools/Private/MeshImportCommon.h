@@ -11,6 +11,8 @@
 #include <MeshSource/MeshSource.h>
 #include <Object/ObjectRegistry.h>
 
+#include "MeshImportKeep.h"
+
 // 정적·스킨 메시 임포트 서비스가 함께 쓰는 도우미다(Docs/Design/MeshAnimationAssets 5.5.3절·6.7.3절
 // 5). 이름 있는 namespace라 유니티 빌드에서 파일마다 겹치지 않는다.
 namespace rocks::mesh_import {
@@ -157,14 +159,16 @@ struct PreservedSlot {
 };
 
 // 메시의 머티리얼 슬롯을 명세 값으로 다시 만든다(옛 슬롯 old와 importedSlotName이 같으면 이름·UV
-// 밀도와 비어 있는 참조를 옛 값으로 — 5.5.3절 6). imported·slots·materials·overlays·densities는
-// 명세 슬롯 순서다.
+// 밀도를 옛 값으로 — 5.5.3절 6). imported·slots·materials·overlays·densities는 명세 슬롯 순서다.
+// 참조는 keepAssigned면 옛 값이 비었을 때만 명세 값을 쓰고(UE UpdateOrAddMaterial), 아니면 명세가
+// 비었을 때만 옛 값을 쓴다. appended는 뒤에 그대로 붙일 옛 슬롯 번호다(KeptSlots::appended).
 inline Result<void> WriteSlots(ObjectRegistry& registry, const ObjectAccessContext& access,
                                ObjectHandle output, StructRefArray<MeshMaterialSlot>& target,
                                Span<const PreservedSlot> old, Span<const Name> imported,
                                Span<const Name> slots, Span<const ObjectHandle> materials,
                                Span<const ObjectHandle> overlays,
-                               Span<const MeshUvDensity> densities) noexcept {
+                               Span<const MeshUvDensity> densities, bool keepAssigned,
+                               Span<const uint32> appended) noexcept {
     if (auto cleared = registry.ClearElements(access, output, target); !cleared) {
         return cleared;
     }
@@ -185,8 +189,12 @@ inline Result<void> WriteSlots(ObjectRegistry& registry, const ObjectAccessConte
             if (previous.importedSlotName == imported[index]) {
                 slot.slotName = previous.slotName;
                 slot.uvDensity = previous.uvDensity;
-                material = material.IsNull() ? previous.material : material;
-                overlay = overlay.IsNull() ? previous.overlayMaterial : overlay;
+                const bool oldMaterial =
+                    material.IsNull() || (keepAssigned && !previous.material.IsNull());
+                const bool oldOverlay =
+                    overlay.IsNull() || (keepAssigned && !previous.overlayMaterial.IsNull());
+                material = oldMaterial ? previous.material : material;
+                overlay = oldOverlay ? previous.overlayMaterial : overlay;
                 break;
             }
         }
@@ -204,7 +212,51 @@ inline Result<void> WriteSlots(ObjectRegistry& registry, const ObjectAccessConte
         }
     }
 
+    for (const uint32 index : appended) {
+        auto added = registry.AddElement(access, output, target);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        const PreservedSlot& kept = old[index];
+        MeshMaterialSlot& slot = target[added.Value()];
+        slot.importedSlotName = kept.importedSlotName;
+        slot.slotName = kept.slotName;
+        slot.uvDensity = kept.uvDensity;
+        if (auto set = registry.SetElementReference(access, output, target, added.Value(),
+                                                    slot.material, kept.material);
+            !set) {
+            return set;
+        }
+
+        if (auto set = registry.SetElementReference(access, output, target, added.Value(),
+                                                    slot.overlayMaterial, kept.overlayMaterial);
+            !set) {
+            return set;
+        }
+    }
+
     return Result<void>::Success();
+}
+
+// 옛 슬롯과 명세 슬롯을 맺는다(KeptSlots::Match — 원본을 가진 LOD가 남으면 옛 슬롯을 모두 남긴다).
+inline Result<void> MatchKeptSlots(Span<const PreservedSlot> old, Span<const Name> imported,
+                                   const KeptLods& lods, Allocator& allocator,
+                                   KeptSlots& out) noexcept {
+    Array<Name> names(allocator);
+    if (auto reserved = names.TryReserve(old.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PreservedSlot& slot : old) {
+        (void)names.TryPushBack(slot.importedSlotName);
+    }
+
+    if (auto matched = out.Match(names.View(), imported); !matched) {
+        return matched;
+    }
+
+    return lods.anySource ? out.KeepAll() : Result<void>::Success();
 }
 
 // 메시의 옛 슬롯 값을 모은다(다시 만들기 전 — 재임포트).

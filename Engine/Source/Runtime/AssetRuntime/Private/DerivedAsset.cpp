@@ -3,7 +3,7 @@
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Text/StringBuilder.h>
 
-// 파생 에셋의 레시피·id·저장 태그 구현이다(Docs/Design/AssetSystem 23.1·23.2절).
+// 파생 에셋의 레시피·id·저장 태그 구현이다(Docs/Design/AssetSystem 24.1·24.2절).
 namespace rocks {
 
 namespace {

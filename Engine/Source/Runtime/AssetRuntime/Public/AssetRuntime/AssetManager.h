@@ -393,7 +393,7 @@ public:
     Result<AssetId> FindByPath(StringView path) const noexcept;
     Result<TypeId> AssetType(AssetId asset) const noexcept;
 
-    // 저장하지 않은 파생 에셋 레시피의 창구다(AS 23.7절). 매니페스트 모드(게임)와 초기화 전,
+    // 저장하지 않은 파생 에셋 레시피의 창구다(AS 24.7절). 매니페스트 모드(게임)와 초기화 전,
     // Shutdown 뒤에는 null이다. 준 값은 준비자가 사는 동안 유효하다. 소유 스레드에서만 부른다.
     DerivedAssetRecipes* DerivedRecipes() noexcept;
 

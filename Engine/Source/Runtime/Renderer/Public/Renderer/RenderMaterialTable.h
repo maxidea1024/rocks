@@ -19,7 +19,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
-// 렌더 머티리얼 테이블이다(Docs/Design/Renderer 23.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시
+// 렌더 머티리얼 테이블이다(Docs/Design/Renderer 24.4절). 렌더 lane 소유이고 장면들이 같이 쓴다(메시
 // 테이블과 같다). 행 = RenderMaterialId.slot.index다. 머티리얼마다 artifact를 (장치 형식, 품질)로
 // 고르고, 쿠킹 데이터를 한 번 검증하고(ValidateCookedMaterial — 머티리얼 EC4c), 렌더 상태·상수
 // 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.

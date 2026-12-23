@@ -9,7 +9,7 @@
 #include <AssetRuntime/CookedManifest.h>
 #include <Base/InitializerList.h>
 
-// 선언한 파생 에셋의 쿠킹 시험이다(Docs/Design/AssetSystem 23.5절): 대상과 진단, 의존 먼저 순서,
+// 선언한 파생 에셋의 쿠킹 시험이다(Docs/Design/AssetSystem 24.5절): 대상과 진단, 의존 먼저 순서,
 // 선언을 빠뜨린 처리기, 생성기 실패, 바뀐 것만 다시 쿠킹, 에디터 소스의 id 뿌리.
 using namespace rocks;
 namespace cook_derived_asset_tests_file {

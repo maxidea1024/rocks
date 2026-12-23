@@ -748,7 +748,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
         }
     }
 
-    // 저장 태그가 선언한 파생 에셋을 색인에 둔다(23.4절). 부분 쿠킹도 색인 전체를 푼다.
+    // 저장 태그가 선언한 파생 에셋을 색인에 둔다(24.4절). 부분 쿠킹도 색인 전체를 푼다.
     if (auto resolved =
             ResolveDerivedAssets(*request.index, request.processors->DerivedGenerators(), {});
         !resolved) {

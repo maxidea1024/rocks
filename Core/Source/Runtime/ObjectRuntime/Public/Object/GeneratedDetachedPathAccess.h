@@ -19,7 +19,7 @@ Result<void> PathEnterDetached(PathCursor& cursor, void* value) noexcept {
 
 // 끝 단계의 Detach·Attach다. 깊은 복사와 무할당 교환이 모두 되는 형식만 상자에 담는다 — 강한
 // 참조·Registry 컨테이너(복사할 수 없다)와 복사 의미가 없는 NATIVE 멤버를 담은 형식은 값 연산 표를
-// 만들지 않고 Unsupported(NotCopyable)다.
+// 만들지 않고 Unsupported(NotCopyable)다. struct는 undo 기록이 자리만 찾을 수 있다(LocateStruct).
 template <ValueKind Target, class Member>
 Result<void> PathDetachedMember(PathCursor& cursor, Member& member) noexcept {
     if constexpr (ValueCopy<Member>::Supported && ValueSwap<Member>::Supported) {
@@ -29,6 +29,8 @@ Result<void> PathDetachedMember(PathCursor& cursor, Member& member) noexcept {
         }
 
         return cursor.AttachValue(ops, &member);
+    } else if constexpr (Target == ValueKind::Struct) {
+        return cursor.LocateStruct(&member);
     } else {
         (void)member;
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);

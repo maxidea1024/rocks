@@ -60,7 +60,7 @@ class RenderTerrainScene;
 //   붙인다
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Terrain", HiddenInPicker)
 class ROCKS_TERRAIN_API TerrainComponent : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 

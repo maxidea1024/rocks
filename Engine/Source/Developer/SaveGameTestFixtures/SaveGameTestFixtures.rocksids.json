@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::save_game_fixture::AbstractSave::score",
+      "id": "a1611371b4df483cb227a8327b78fc09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::save_game_fixture::HeroSave::chests",
       "id": "e0129292fcde449c9ab0d3630e1f9226",
       "aliases": [],
@@ -89,6 +96,13 @@
       "kind": "field",
       "name": "rocks::save_game_fixture::SaveStats::streak",
       "id": "0a7f813ac0f847d7b05a5a86250624e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::save_game_fixture::AbstractSave",
+      "id": "bb266330f5504fc7ac122c4526910b0e",
       "aliases": [],
       "retired": false
     },

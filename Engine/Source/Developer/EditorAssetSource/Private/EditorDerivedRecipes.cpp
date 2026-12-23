@@ -9,7 +9,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 
-// 에디터 소스의 저장하지 않은 레시피다(Docs/Design/AssetSystem 23.7절).
+// 에디터 소스의 저장하지 않은 레시피다(Docs/Design/AssetSystem 24.7절).
 namespace rocks {
 
 EditorDerivedRecipes::EditorDerivedRecipes(EditorAssetSource::Impl& source) noexcept

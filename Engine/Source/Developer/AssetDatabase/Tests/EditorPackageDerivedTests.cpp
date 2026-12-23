@@ -4,7 +4,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Base/InitializerList.h>
 
-// 패키지 집합의 파생 에셋 시험이다(Docs/Design/AssetSystem 23.6절): 만들어 열기와 같은 byte, 실패한
+// 패키지 집합의 파생 에셋 시험이다(Docs/Design/AssetSystem 24.6절): 만들어 열기와 같은 byte, 실패한
 // 만들기 뒤의 집합, 저장·복제·복사의 거부, 파생 에셋을 의존으로 갖는 디스크 패키지의 거부.
 using namespace rocks;
 namespace editor_package_derived_tests_file {

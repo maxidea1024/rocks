@@ -106,7 +106,7 @@ public:
 
     // 살아 있는 행의 LOD 하나에 쓸 머티리얼을 고른다(45.2.9절 TNR1b3). own은
     // materials[lodToMaterial[lod]]다. null, 표면·Volume이 아닌 영역(decal 등),
-    // Terrain 셰이더가 없는 머티리얼은 엔진 기본이고 고르기는 ChooseSectionMaterial(23.6절)이다.
+    // Terrain 셰이더가 없는 머티리얼은 엔진 기본이고 고르기는 ChooseSectionMaterial(24.6절)이다.
     // 고른 머티리얼을 어느 pass에 그릴지는 받은 쪽이 traits로 나눈다(45.2.12절 TNR1d2 —
     // 불투명·마스크, 투명, 물, Volume). 대체·대기·기본 없음 로그는 행·목록 번호마다 선택이 바뀔 때
     // 한 번이다(값 교체로 목록이 바뀌면 처음부터). lod는 lastLodIndex 이하다.

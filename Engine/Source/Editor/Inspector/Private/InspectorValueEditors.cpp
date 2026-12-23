@@ -1,7 +1,9 @@
 #include <Inspector/InspectorValueEditors.h>
 
 #include "Editors/DefaultValueEditors.h"
+#include "InspectorLog.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
 
@@ -70,7 +72,7 @@ constexpr DefaultStructEditor DefaultStructEditors[] = {
 } // namespace
 
 InspectorValueEditors::InspectorValueEditors(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), platformOwner_(allocator) {
 }
 
 Result<void> InspectorValueEditors::RegisterKind(ValueKind kind, StringView owner,
@@ -152,7 +154,50 @@ usize InspectorValueEditors::UnregisterOwner(StringView owner) noexcept {
         }
     }
 
+    if (!owner.IsEmpty() && platformOwner_.View() == owner) {
+        platformOwner_.Clear();
+        platformLister_.Unbind();
+    }
+
     return removed;
+}
+
+Result<void> InspectorValueEditors::SetPlatformNames(StringView owner,
+                                                     InspectorPlatformLister&& lister) noexcept {
+    if (owner.IsEmpty() || !lister.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platformLister_.IsBound()) {
+        return Result<void>::Failure(ErrorCode::AlreadyRegistered);
+    }
+
+    if (auto named = platformOwner_.TryAssign(owner); !named) {
+        return named;
+    }
+
+    platformLister_ = Move(lister);
+    return Result<void>::Success();
+}
+
+bool InspectorValueEditors::HasPlatformNames() const noexcept {
+    return platformLister_.IsBound();
+}
+
+Result<void> InspectorValueEditors::PlatformNames(Array<String>& out) const noexcept {
+    out.Clear();
+    if (!platformLister_.IsBound()) {
+        if (!warnedPlatforms_) {
+            warnedPlatforms_ = true;
+            Log::Warning(LogInspector,
+                         "The Inspector has no platform name list; platform overrides cannot be "
+                         "added");
+        }
+
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return platformLister_.Execute(out);
 }
 
 InspectorValueFactory InspectorValueEditors::Find(ValueType type) const noexcept {

@@ -1,7 +1,7 @@
 #include <AssetRuntime/DerivedAssetRecipes.h>
 #include <AssetRuntime/DerivedAssetUse.h>
 
-// 저장하지 않은 레시피의 사용 표시다(Docs/Design/AssetSystem 23.7절).
+// 저장하지 않은 레시피의 사용 표시다(Docs/Design/AssetSystem 24.7절).
 namespace rocks {
 
 DerivedAssetUse::~DerivedAssetUse() {

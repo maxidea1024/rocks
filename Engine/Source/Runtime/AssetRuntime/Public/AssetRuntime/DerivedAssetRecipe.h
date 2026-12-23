@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 소유하는 파생 에셋 레시피다(Docs/Design/AssetSystem 23.1절). 쓰는 법은 DerivedAsset.h에 있다.
+// 소유하는 파생 에셋 레시피다(Docs/Design/AssetSystem 24.1절). 쓰는 법은 DerivedAsset.h에 있다.
 struct DerivedAssetRecipe {
     explicit DerivedAssetRecipe(Allocator& allocator) noexcept
         : generator(allocator), value(allocator) {

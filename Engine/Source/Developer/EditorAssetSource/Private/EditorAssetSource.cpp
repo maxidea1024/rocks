@@ -228,7 +228,7 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         return built;
     }
 
-    // 저장된 패키지가 선언한 파생 에셋을 색인에 넣는다(스냅숏과 기록 거르기보다 먼저 — 23.7절).
+    // 저장된 패키지가 선언한 파생 에셋을 색인에 넣는다(스냅숏과 기록 거르기보다 먼저 — 24.7절).
     if (auto resolved = impl.derived.Refresh(); !resolved) {
         return resolved;
     }

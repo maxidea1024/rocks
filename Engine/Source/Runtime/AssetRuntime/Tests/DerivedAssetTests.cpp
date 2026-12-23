@@ -7,7 +7,7 @@
 #include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 
-// 파생 에셋의 레시피 시험이다(Docs/Design/AssetSystem 23.1·23.2절): 고정 id, 이름과 값의 검사, 저장
+// 파생 에셋의 레시피 시험이다(Docs/Design/AssetSystem 24.1·24.2절): 고정 id, 이름과 값의 검사, 저장
 // 태그의 왕복과 손상, 태그 sink의 사본 id와 예약한 접두사.
 using namespace rocks;
 namespace derived_asset_tests_file {

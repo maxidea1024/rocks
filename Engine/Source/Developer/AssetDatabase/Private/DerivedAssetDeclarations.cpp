@@ -3,7 +3,7 @@
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 
-// 색인 태그의 레시피 모으기다(Docs/Design/AssetSystem 23.7절).
+// 색인 태그의 레시피 모으기다(Docs/Design/AssetSystem 24.7절).
 namespace rocks {
 
 namespace {

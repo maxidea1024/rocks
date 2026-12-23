@@ -12,7 +12,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-// 에디터 소스의 저장하지 않은 파생 에셋 시험이다(Docs/Design/AssetSystem 23.7절): 준비와 넘기기,
+// 에디터 소스의 저장하지 않은 파생 에셋 시험이다(Docs/Design/AssetSystem 24.7절): 준비와 넘기기,
 // 사용자 수, 놓는 순서, 오류, 다시 켜기, 색인 변화, 할당 실패, AssetManager 로드. 준비 방식에 따라
 // 달라질 수 있는 것은 Inline과 Thread 둘 다로 돈다.
 namespace rocks::test::editor_asset_source_derived_tests_file {

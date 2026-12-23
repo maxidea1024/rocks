@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 파생 에셋의 색인 항목 내용이다(Docs/Design/AssetSystem 23.3절). 생성기의 Describe가 비어 있는
+// 파생 에셋의 색인 항목 내용이다(Docs/Design/AssetSystem 24.3절). 생성기의 Describe가 비어 있는
 // 값을 채운다. 순서는 상관없다. 색인에 넣는 쪽이 정렬하고 중복을 없앤다.
 struct DerivedAssetDescription {
     explicit DerivedAssetDescription(Allocator& allocator) noexcept

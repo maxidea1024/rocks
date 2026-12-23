@@ -6,7 +6,7 @@ namespace rocks {
 
 class DerivedAssetRecipes;
 
-// 저장하지 않은 레시피 하나를 쓰고 있다는 표시다(Docs/Design/AssetSystem 23.7절).
+// 저장하지 않은 레시피 하나를 쓰고 있다는 표시다(Docs/Design/AssetSystem 24.7절).
 // DerivedAssetRecipes::Acquire가 주고, 없어지거나 Reset하면 사용을 놓는다. 이동만 된다. 같은
 // 스레드에서, 준 쪽(에디터 소스)이 파괴되기 전에 놓는다. 에셋 요청과 놓는 순서는 상관없다.
 class ROCKS_ASSETRUNTIME_API DerivedAssetUse final {

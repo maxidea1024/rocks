@@ -7,7 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 
-// 색인의 파생 에셋을 푼다(Docs/Design/AssetSystem 23.4절).
+// 색인의 파생 에셋을 푼다(Docs/Design/AssetSystem 24.4절).
 namespace rocks {
 
 // index의 모든 패키지가 저장 태그로 선언한 파생 에셋과 extra(저장하지 않은 레시피)를 풀어 index의

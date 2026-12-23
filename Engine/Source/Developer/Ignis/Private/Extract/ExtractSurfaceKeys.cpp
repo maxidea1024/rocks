@@ -174,8 +174,8 @@ Result<ContentHash> SurfaceKeys::TextureDigest(uint32 number) noexcept {
 }
 
 // slot마다 크기와 (표본하면) 텍스처다. 크기만 읽는 slot은 byte가 결과에 닿지 않는다.
-Result<void> SurfaceKeys::WriteTextures(NuggetKeyWriter& writer, uint32 combo) noexcept {
-    const MaterialRecord& record = state_.materials[combo];
+Result<void> SurfaceKeys::WriteTextures(NuggetKeyWriter& writer,
+                                        const MaterialRecord& record) noexcept {
     const Array<bake_material::BakeScanTexture>& textures =
         state_.translations[record.translation]->scan.textures;
     writer.WriteList(textures.Size());
@@ -202,12 +202,38 @@ Result<void> SurfaceKeys::WriteTextures(NuggetKeyWriter& writer, uint32 combo) n
 }
 
 Result<ContentHash> SurfaceKeys::ComboDigest(uint32 combo) noexcept {
-    using namespace extract_surface_keys;
     if (combos_[combo].HasValue()) {
         return Result<ContentHash>::Success(combos_[combo].Value());
     }
 
-    const MaterialRecord& record = state_.materials[combo];
+    auto digest = RecordDigest(state_.materials[combo]);
+    if (digest) {
+        combos_[combo] = digest.Value();
+    }
+
+    return digest;
+}
+
+Result<ContentHash> SurfaceKeys::CloudDigest() noexcept {
+    return RecordDigest(state_.cloudMaterial);
+}
+
+Result<ContentHash> SurfaceKeys::SkyDigest(uint32 number) noexcept {
+    const MaterialRecord& record = state_.skyMaterials[number];
+    auto digest = RecordDigest(record);
+    if (!digest) {
+        return digest;
+    }
+
+    // TwoSidedSign이 읽는다. 표면에서는 MaterialDigest가 쓴다.
+    NuggetKeyWriter writer;
+    writer.WriteDigest(digest.Value());
+    writer.WriteBool(record.traits.twoSided);
+    return writer.Finish();
+}
+
+Result<ContentHash> SurfaceKeys::RecordDigest(const MaterialRecord& record) noexcept {
+    using namespace extract_surface_keys;
     const material::IrModule& module = state_.translations[record.translation]->translation.module;
     NuggetKeyWriter writer;
     writer.WriteDigest(module.Hash());
@@ -227,16 +253,11 @@ Result<ContentHash> SurfaceKeys::ComboDigest(uint32 combo) noexcept {
     writer.WriteU32(bake_material::BakeSubsurfaceProfileRow);
     writer.WriteBool(state_.bakeView.deferred);
     writer.WriteU32(static_cast<uint32>(state_.bakeView.capabilityTier));
-    if (auto written = WriteTextures(writer, combo); !written) {
+    if (auto written = WriteTextures(writer, record); !written) {
         return Result<ContentHash>::Failure(written.Error());
     }
 
-    auto digest = writer.Finish();
-    if (digest) {
-        combos_[combo] = digest.Value();
-    }
-
-    return digest;
+    return writer.Finish();
 }
 
 Result<ContentHash>
@@ -259,8 +280,8 @@ SurfaceKeys::MaterialDigest(uint32 combo, const bake_surface::BakeSurfacePlan& p
     writer.WriteF32(plan.opacityClip);
     writer.WriteF32(plan.diffuseBoost);
     writer.WriteF32(plan.emissiveBoost);
-    // 하늘 capture가 sky 재질에는 대기를 덮지 않는다(14.12.5절).
-    writer.WriteBool(state_.materials[combo].traits.isSky);
+    // 하늘 capture가 sky 재질을 하늘로 다룬다(14.14.2절).
+    writer.WriteBool(state_.materials[combo].isSky);
     writer.WriteBool(plan.constant);
     return writer.Finish();
 }

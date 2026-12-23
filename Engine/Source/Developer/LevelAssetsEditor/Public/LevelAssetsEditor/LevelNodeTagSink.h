@@ -32,7 +32,7 @@ public:
     // 오류: null id InvalidArgument, 키는 Add와 같다, 할당 실패.
     Result<void> AddAsset(StringView key, AssetId asset) noexcept;
 
-    // 노드가 쓰는 파생 에셋의 레시피를 더한다(Docs/Design/AssetSystem 23.2절 — 색인 태그는
+    // 노드가 쓰는 파생 에셋의 레시피를 더한다(Docs/Design/AssetSystem 24.2절 — 색인 태그는
     // AssetTagSink::AddDerivedAsset과 같은 글이다). 레벨은 원본 에셋을 Hard로 참조하고, 쿠킹하면
     // 파생 에셋이 레벨과 함께 실린다.
     //

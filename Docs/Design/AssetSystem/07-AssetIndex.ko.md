@@ -2,7 +2,7 @@
 
 - 패키지 파일이 유일한 진실이다. 헤더·섹션 표·Summary·Exports·ObjectImports·Dependencies·ImportRecord·Tags만 읽는다.
 - 조회: ID·경로 키·타입(상속 포함)·디렉터리·태그, 정방향·역방향 의존(종류별), 별칭.
-- 파생 에셋 태그(23.2절, 2026-12-23): `DerivedAsset.` 접두사는 파생 에셋의 선언이 쓴다. 타입의 태그 hook은 `AssetTagSink::AddDerivedAsset`으로만 쓰고, 그 접두사의 키를 직접 넣으면 InvalidArgument다. 색인의 가상 항목은 경로·목록·태그·참조자 조회에 나오지 않는다(23.4절).
+- 파생 에셋 태그(24.2절, 2026-12-23): `DerivedAsset.` 접두사는 파생 에셋의 선언이 쓴다. 타입의 태그 hook은 `AssetTagSink::AddDerivedAsset`으로만 쓰고, 그 접두사의 키를 직접 넣으면 InvalidArgument다. 색인의 가상 항목은 경로·목록·태그·참조자 조회에 나오지 않는다(24.4절).
 - 임포터 태그(Unreal 교환 UXR2, 2026-11-20): Tags 섹션의 키는 타입이 정하는 것 외에 임포터가 정하는 키도 둘 수 있다. 임포터 키는 `<임포터 이름>.` 접두로 타입 키와 겹치지 않게 한다(예: Unreal 교환의 `UnrealExchange.ObjectPath`·`UnrealExchange.FormerPaths` — [Unreal 교환 형식](../UnrealExchange/09-IdentityPaths.ko.md) 9.2절). AssetIndex는 임포터 키도 같은 방식으로 색인하고 값 일치 조회를 제공한다. 값이 목록인 키(옛 경로 목록)는 원소마다 색인한다.
 - 일관성: 프로세스 로컬 최종 일관 인덱스. 쓰기 결정은 잠금 아래에서 디스크를 다시 확인.
 - 갱신: 자기 명령은 즉시. 외부 변경은 `DirectoryWatcher`(계약은 `Platform/DirectoryWatch.h`): 감시 시작 → 검색 → 쌓인 이벤트 적용. 이벤트 종류를 믿지 않고 경로를 다시 Stat·범위 읽기(레벨 트리거). `Overflow(path)`는 그 하위 트리 재검색, `RootRemoved`는 감시를 닫고 `RootLost` 진단·1초 간격으로 루트 재출현을 확인해 다시 연다. 쓰는 중이라 `CorruptPackage`인 파일은 크기·시각이 두 번 연속 같아질 때까지 최대 10초 기다린 뒤 다시 읽고, 그래도 손상이면 진단으로 남긴다.
@@ -98,7 +98,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
         - (a) bulkId는 패키지 저장소의 지역 핸들이다. 내용 비교는 (rawBytes, hash)으로 하고 `BulkDataRef::SameContent`를 둔다. 패키지·세션 사이에서 bulkId를 비교하지 않는다(재임포트의 "바뀌지 않음", ReflectionText의 같은 값 생략, 시험의 다시 열어 비교가 모두 `SameContent`).
         - (b) 다른 패키지의 bulk는 `PackageBulkStore::CopyFrom(sourceStore, ref) → 새 저장하지 않은 ref`로만 옮긴다(그대로 넣은 ref는 다른 entry를 가리켜 저장이 `CorruptPackage`가 된다 — 사용자 오류가 손상으로 보고되지 않게 서비스 API가 막는다).
         - (c) 복제(A2e)는 새 저장소에 원본 저장소의 id 표를 복제하고, 원본 파일 entry는 `Detach`처럼 메모리로 읽어 원본과 수명을 분리한다.
-        - (d) 다시 잇기·`Detach`는 이미 푼 raw byte를 옮기거나 놓지 않는다(`BulkBytes`가 준 span은 패키지 수명 동안 유효). 저장 결과에 없는(참조하지 않는) entry는 표에서만 지우고 그 raw는 패키지 수명까지 둔다(undo는 범위 밖).
+        - (d) 다시 잇기·`Detach`는 이미 푼 raw byte를 옮기거나 놓지 않는다(`BulkBytes`가 준 span은 패키지 수명 동안 유효). 저장 결과에 없는(참조하지 않는) entry는 표에서만 지우고 그 raw는 패키지 수명까지 둔다. 실행 취소 기록이 있는 패키지는 되살릴 수 있는 entry를 표에 남긴다([23장](23-UndoBulk.ko.md)).
         - 쿠킹(A4)은 저장소를 bulk source로 쓰고 결과 ref는 쿠킹 writer가 새로 매기므로 영향이 없다. 한계: 메모리의 id가 파일 id와 다를 수 있어 진단은 둘을 구분한다(`Package::FileBulkId(ref)`).
       - 저장하지 않은 bulk: 최상위 bit가 선 id(`UnsavedBulkIdBit = 0x80000000`, 저장소가 패키지마다 증가시켜 발급 — `PackageBulkStore::AddUnsaved(Array<uint8>&&) → BulkDataRef`, SHA-256을 그때 계산)이고 메모리에만 있다. writer는 저장소로 읽어 다른 entry와 같이 1부터 매긴다. reader는 최상위 bit가 선 BulkDataRef·entry id를 명시적으로 `CorruptPackage`로 거부한다(지금은 2^31 entry가 없어 암묵적으로만 거부 — 시험으로 고정).
       - `Detach`(7.1절 6)의 저장소 쪽: 아직 읽지 않은 entry를 모두 읽어 raw byte로 두고 캐시 핸들을 닫고 파일 경로를 놓는다(A2e가 쓴다, A2c1에서 시험).

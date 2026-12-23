@@ -85,7 +85,7 @@ public:
     // PrimaryAsset인데 형식이 틀린 bundle 태그 CorruptData, 판정 오류, 할당 실패.
     Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept override;
 
-    // 소스의 저장하지 않은 레시피 창구다(AssetSystem 23.7절 — 늘 있다. client가 여럿이어도 하나를
+    // 소스의 저장하지 않은 레시피 창구다(AssetSystem 24.7절 — 늘 있다. client가 여럿이어도 하나를
     // 함께 쓴다). 받은 DerivedAssetUse는 소스를 파괴하기 전에 놓는다.
     DerivedAssetRecipes* DerivedRecipes() noexcept override;
 

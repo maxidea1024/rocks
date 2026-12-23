@@ -9,7 +9,7 @@ namespace rocks {
 
 // 본문 노드가 낸 색인 태그 하나다(Docs/Design/Terrain 3.10.4절 TN4d — (key, value, asset id)
 // 순·중복 없음). 값은 글(value)이거나 에셋(asset)이다. 파생 에셋
-// 태그(Docs/Design/AssetSystem 23.2절)만 둘을 함께 쓴다: asset은 원본, value는 레시피의 값이다.
+// 태그(Docs/Design/AssetSystem 24.2절)만 둘을 함께 쓴다: asset은 원본, value는 레시피의 값이다.
 ROCKS_STRUCT()
 struct LevelNodeTag {
     ROCKS_GENERATED_BODY()

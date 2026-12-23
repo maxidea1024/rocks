@@ -980,9 +980,13 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MaterialTextureMissing) == 34);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCaptureEmpty) == 35);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCapturePrimitiveSkipped) == 36);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(37) &&
-          !IsKnownIgnisDiagnosticCode(38));
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == 37);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCloudPartlyIgnored) ==
+          IgnisDiagnosticCodeMax);
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(38) &&
+          !IsKnownIgnisDiagnosticCode(39));
+    // 8은 비웠다(14.13.8절).
+    CHECK(!IsKnownIgnisDiagnosticCode(IgnisRetiredDiagnosticCode));
 }
 
 } // namespace rocks::test::bake_scene_tests_file

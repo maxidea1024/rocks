@@ -96,6 +96,11 @@ public:
     virtual void OnMarquee(const EditorViewportMarquee& marquee) noexcept {
         (void)marquee;
     }
+
+    // viewport 요소가 키보드 초점을 잃었다(받은 누름이 있었으면 OnLeftLost가 먼저 온다). 눌린 키를
+    // 스스로 기억하는 처리기가 여기서 잊는다 — 뗌이 오지 않는다. 기본은 아무 일도 없다.
+    virtual void OnViewFocusLost() noexcept {
+    }
 };
 
 } // namespace rocks::editor

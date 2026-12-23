@@ -6,7 +6,7 @@
 #include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 
-// 색인의 파생 에셋 시험이다(Docs/Design/AssetSystem 23.4절): 가상 항목의 내용, 조회마다 나오고 안
+// 색인의 파생 에셋 시험이다(Docs/Design/AssetSystem 24.4절): 가상 항목의 내용, 조회마다 나오고 안
 // 나옴, 다시 읽기와 세대, 문제 넷, 저장하지 않은 레시피, 복사, 할당 실패.
 using namespace rocks;
 namespace asset_index_derived_tests_file {

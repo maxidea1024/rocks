@@ -4,7 +4,7 @@
 
 #include <AssetCooker/CookProcessor.h>
 
-// 파생 에셋을 선언하는 패키지의 쿠킹 처리기다(Docs/Design/AssetSystem 23.5절 — 쿠킹 시험과 에디터
+// 파생 에셋을 선언하는 패키지의 쿠킹 처리기다(Docs/Design/AssetSystem 24.5절 — 쿠킹 시험과 에디터
 // 소스 시험이 함께 쓴다).
 namespace rocks::cook_test {
 

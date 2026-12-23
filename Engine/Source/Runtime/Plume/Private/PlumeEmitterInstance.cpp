@@ -30,7 +30,7 @@ int64 Capped(int64 value) noexcept {
 
 PlumeEmitterInstance::PlumeEmitterInstance() noexcept
     : spawnRequests_(detail::PlumeAllocator()), spawnUniforms_(detail::PlumeAllocator()),
-      updateUniforms_(detail::PlumeAllocator()) {
+      updateUniforms_(detail::PlumeAllocator()), previousSpawnUniforms_(detail::PlumeAllocator()) {
 }
 
 PlumeEmitterInstance::~PlumeEmitterInstance() noexcept {
@@ -80,6 +80,17 @@ PlumeEmitterInstance::InitializeParticles(const PlumeEmitterScripts& scripts) no
 
     for (uint32& slot : updateUniforms_) {
         slot = 0;
+    }
+
+    // 보간 생성의 User·InstanceAttribute 이전 값 사본이다(UE CopyCurrToPrev — 08.18.4절).
+    if (spawn.HasPreviousCopies()) {
+        if (auto resized = previousSpawnUniforms_.TryResize(spawn.UniformCount()); !resized) {
+            return resized;
+        }
+
+        for (uint32& slot : previousSpawnUniforms_) {
+            slot = 0;
+        }
     }
 
     spawn.FillConstants(spawnUniforms_.View());
@@ -143,6 +154,30 @@ void PlumeEmitterInstance::HandleCompletion() noexcept {
     }
 
     ResetParticles();
+}
+
+void PlumeEmitterInstance::ResetSimulation(bool killExisting, int32 instanceSeed) noexcept {
+    frame_.age = 0.0f;
+    tickCount_ = 0;
+    frame_.instanceSeed = instanceSeed;
+    if (state_ == PlumeExecutionState::Disabled) {
+        return;
+    }
+
+    state_ = PlumeExecutionState::Active;
+    if (killExisting) {
+        ResetParticles();
+        frame_.totalSpawnedParticles = 0;
+    }
+}
+
+void PlumeEmitterInstance::DisableAndClear() noexcept {
+    for (PlumeSpawnRequest& request : spawnRequests_) {
+        request = PlumeSpawnRequest{};
+    }
+
+    ResetParticles();
+    state_ = PlumeExecutionState::Disabled;
 }
 
 bool PlumeEmitterInstance::ShouldTick() const noexcept {
@@ -241,8 +276,22 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
     slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
     slot.executionCount = previous;
     slot.spawnGroup = 0;
+    slot.spawnInterval = 0.0f;
+    slot.interpStartDt = 0.0f;
+    const PlumeScriptInputPlan& spawnPlan = scripts_->SpawnPlan();
     scripts_->UpdatePlan().FillUniforms(updateUniforms_.View(), sources);
-    scripts_->SpawnPlan().FillUniforms(spawnUniforms_.View(), sources);
+    spawnPlan.FillUniforms(spawnUniforms_.View(), sources);
+    // 보간 생성 이전 값(08.18.4절): 재설정 뒤 첫 Tick은 실행 전에 지금 값을 이전 값으로 복사한다
+    // (UE TickCount == 0 — Plume은 PreTick이 늘린 뒤라 1).
+    const bool previousCopies = spawnPlan.HasPreviousCopies();
+    if (previousCopies) {
+        if (tickCount_ == 1) {
+            CopySpawnUniformsToPrevious();
+        }
+
+        spawnPlan.FillPreviousCopies(spawnUniforms_.View(), previousSpawnUniforms_.View());
+    }
+
     if (auto begun = particles_.BeginSimulate(); !begun) {
         FailTick("could not begin the particle simulation", begun.Error());
         return;
@@ -287,7 +336,8 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
     }
 
     // 새 입자 생성(생성 합계 > 0일 때만 — UE :1667, 그래서 Inactive는 생성 정보가 남아도 만들지
-    // 않는다). 새 입자는 이 프레임 갱신을 건너뛴다(NoInterpolation).
+    // 않는다). NoInterpolation이면 새 입자는 이 프레임 갱신을 건너뛰고, 보간 생성이면 생성
+    // 프로그램이 갱신 부분까지 돈다(08.18.4절 — 같은 binding).
     int32 remaining = allocation - previous;
     int32 spawned = 0;
     if (spawnTotal > 0) {
@@ -302,6 +352,8 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
 
             slot.executionCount = count;
             slot.spawnGroup = request.spawnGroup;
+            slot.spawnInterval = request.intervalDt;
+            slot.interpStartDt = request.interpStartDt;
             slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
             scripts_->SpawnPlan().RefillRunUniforms(spawnUniforms_.View(), *sources.frame);
             const int32 offset = kept + spawned;
@@ -330,6 +382,17 @@ void PlumeEmitterInstance::Tick(float deltaTime, const PlumeScriptInputSources& 
     particles_.EndSimulate();
     frame_.numParticles = kept + spawned;
     slot.totalSpawnedParticles = frame_.totalSpawnedParticles;
+    // UE PostTick CopyCurrToPrev: 이번 실행의 지금 값이 다음 Tick의 이전 값이다.
+    if (previousCopies) {
+        CopySpawnUniformsToPrevious();
+    }
+}
+
+void PlumeEmitterInstance::CopySpawnUniformsToPrevious() noexcept {
+    // 두 배열은 같은 크기다(InitializeParticles — 생성 계획 UniformCount).
+    for (usize index = 0; index < previousSpawnUniforms_.Size(); ++index) {
+        previousSpawnUniforms_[index] = spawnUniforms_[index];
+    }
 }
 
 Result<int32> PlumeEmitterInstance::Execute(const PlumeVmProgram& program,

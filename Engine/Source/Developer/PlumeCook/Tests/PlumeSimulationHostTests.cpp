@@ -38,6 +38,10 @@ constexpr float HostShortDelta = 0.0001f;
 constexpr uint64 HostSeed = 5;
 constexpr int32 HostSystemSeed = 31;
 constexpr usize HostSystemStaticCount = 3;
+// 자연 비활성 시험: 입자가 쌓이도록 돈 프레임 수와 남은 입자가 사라지기를 기다리는 최대 프레임
+// 수다(수명 1.6 = dt 0.25로 7프레임).
+constexpr usize HostWarmFrames = 10;
+constexpr usize HostDrainFrames = 20;
 constexpr usize HostEmitterStaticCount = 9;
 
 constexpr StringView HostIpCall = "InitializeParticle";
@@ -298,6 +302,12 @@ bool HostSame(const PlumeEmitterInstance& emitter, const PlumeCompiledEmitterDat
     return same;
 }
 
+// 완료 알림 기록이다.
+struct HostNotes {
+    int32 calls = 0;
+    bool external = true;
+};
+
 } // namespace
 
 // 호스트 golden: 컴파일한 시스템을 PlumeSimulationHost로 30프레임 돌려 입자 수·위치·속도·나이가
@@ -353,6 +363,145 @@ TEST(PlumeCook_SimulationHostGolden) {
     CHECK(model.Total() > static_cast<int32>(HostMaxParticles / 2));
     CHECK(model.Count() > 0);
     CHECK(instance.Value()->Emitter(0).ExecutionState() == PlumeExecutionState::Active);
+}
+
+// 자연 비활성(Docs/Design/Plume/08-Simulation/08.17-Pu5cInstanceStateMachine.ko.md 8.17.9절):
+// Deactivate(false)는 요청 Inactive만 바꾸고, 실제 모듈 사슬이 끝낸다 — System State(Inactive
+// Response Complete)가 시스템을 Inactive로, Emitter State가 이미터를 Inactive로 두어 생성을 멈추고,
+// 남은 입자가 수명으로 사라지면 이미터 Complete → 인스턴스 완료(None·Complete)와 알림(external
+// 거짓) 한 번이다.
+TEST(PlumeCook_SimulationHostNaturalDeactivate) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    HostSystem system(bench);
+    BenchFunctionEmitter function(bench);
+    HostBuild(function);
+    BenchCompile compiled(function.Finish(false, false), system.system, function.Emitters());
+    if (!compiled.succeeded) {
+        compiled.PrintMessages();
+    }
+
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledSystemData& data = compiled.data;
+    PlumeSimulationHostSettings hostSettings;
+    hostSettings.seed = HostSeed;
+    PlumeSimulationHost host(hostSettings);
+    PlumeEmitterSimSettings emitters[1];
+    PlumeSystemSimSettings settings;
+    settings.compiled = &data;
+    settings.randomSeed = HostSystemSeed;
+    settings.emitters = Span<const PlumeEmitterSimSettings>(emitters);
+    auto batch = host.AddSystem(settings);
+    REQUIRE(static_cast<bool>(batch));
+    auto added = batch.Value()->AddInstance(PlumeInstanceSimSettings{});
+    REQUIRE(static_cast<bool>(added));
+    PlumeSystemInstance& instance = *added.Value();
+    HostNotes notes;
+    instance.SetCompletionHandler(PlumeCompletionHandler::CreateLambda(
+        [&notes](PlumeSystemInstance&, bool external) noexcept {
+            ++notes.calls;
+            notes.external = external;
+        }));
+    for (usize frame = 0; frame < HostWarmFrames; ++frame) {
+        REQUIRE(static_cast<bool>(host.Tick(BenchDeltaTime)));
+    }
+
+    const PlumeEmitterInstance& emitter = instance.Emitter(0);
+    REQUIRE(emitter.NumParticles() > 0);
+    CHECK(instance.ActualExecutionState() == PlumeExecutionState::Active);
+    const int32 spawned = emitter.Frame().totalSpawnedParticles;
+    instance.Deactivate(false);
+    REQUIRE(static_cast<bool>(host.Tick(BenchDeltaTime)));
+    CHECK(instance.Frame().ownerExecutionState == PlumeExecutionState::Inactive);
+    CHECK(instance.ActualExecutionState() == PlumeExecutionState::Inactive);
+    CHECK(emitter.ExecutionState() == PlumeExecutionState::Inactive);
+    // Spawn Rate는 생성 요청을 계속 쓰지만 Inactive 이미터는 만들지 않는다(UE도 Active일 때만
+    // 생성).
+    CHECK(emitter.Frame().totalSpawnedParticles == spawned);
+    CHECK(instance.State() == PlumeSystemInstanceState::Running);
+    int32 previous = emitter.NumParticles();
+    REQUIRE(previous > 0);
+    bool shrinking = true;
+    usize frames = 0;
+    while (instance.State() == PlumeSystemInstanceState::Running && frames < HostDrainFrames) {
+        REQUIRE(static_cast<bool>(host.Tick(BenchDeltaTime)));
+        ++frames;
+        if (instance.State() == PlumeSystemInstanceState::Running) {
+            shrinking = emitter.NumParticles() <= previous &&
+                        emitter.Frame().totalSpawnedParticles == spawned && shrinking;
+            previous = emitter.NumParticles();
+        }
+    }
+
+    CHECK(shrinking);
+    CHECK(instance.State() == PlumeSystemInstanceState::None);
+    CHECK(instance.ActualExecutionState() == PlumeExecutionState::Complete);
+    CHECK(instance.RequestedExecutionState() == PlumeExecutionState::Complete);
+    CHECK(instance.Emitter(0).ExecutionState() == PlumeExecutionState::Complete);
+    CHECK(instance.Emitter(0).NumParticles() == 0);
+    CHECK(notes.calls == 1);
+    CHECK(!notes.external);
+    REQUIRE(static_cast<bool>(host.Tick(BenchDeltaTime)));
+    CHECK(notes.calls == 1);
+}
+
+// 기본 모듈 시스템(Spawn Rate + Initialize Particle + Gravity·Solve·Particle State)의 보간 생성
+// 컴파일(08.18.6절 PU5d1): 컴파일이 성공하고(System State의 System.CurrentLoopDelay 경고는 PU6에서
+// 정리 — 허용) 입자 생성 역할은 ParticleSpawnInterpolated다. 모듈
+// 입력(LiveConstant)은 이전 값 짝이 없다(근원 종류 — 8.18.1절). 같은 설정으로 돌리면 이미터가
+// Active로 입자를 만든다.
+TEST(PlumeCook_SimulationHostInterpolatedModules) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    HostSystem system(bench);
+    BenchFunctionEmitter function(bench);
+    HostBuild(function);
+    function.Finish(false, false);
+    function.entries[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
+    BenchCompile compiled(bench, system.system, function.Emitters());
+    if (!compiled.succeeded) {
+        compiled.PrintMessages();
+    }
+
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledSystemData& data = compiled.data;
+    REQUIRE(data.emitters.Size() == 1);
+    const PlumeCompiledScriptData& spawn = data.emitters[0].particleSpawn;
+    CHECK(spawn.role == PlumeScriptRole::ParticleSpawnInterpolated);
+    usize live = 0;
+    for (const PlumeCompiledUniformData& uniform : spawn.uniforms) {
+        if (uniform.source.kind != PlumeUniformSourceKind::LiveConstant) {
+            continue;
+        }
+
+        ++live;
+        CHECK(!uniform.source.previous);
+        for (const PlumeCompiledUniformData& other : spawn.uniforms) {
+            CHECK(!(other.source.previous && other.source.kind == uniform.source.kind &&
+                    other.source.index == uniform.source.index));
+        }
+    }
+
+    CHECK(live > 0);
+    PlumeSimulationHostSettings hostSettings;
+    hostSettings.seed = HostSeed;
+    PlumeSimulationHost host(hostSettings);
+    PlumeEmitterSimSettings emitters[1];
+    emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
+    PlumeSystemSimSettings settings;
+    settings.compiled = &data;
+    settings.randomSeed = HostSystemSeed;
+    settings.emitters = Span<const PlumeEmitterSimSettings>(emitters);
+    auto batch = host.AddSystem(settings);
+    REQUIRE(static_cast<bool>(batch));
+    auto instance = batch.Value()->AddInstance(PlumeInstanceSimSettings{});
+    REQUIRE(static_cast<bool>(instance));
+    for (usize frame = 0; frame < HostWarmFrames; ++frame) {
+        REQUIRE(static_cast<bool>(host.Tick(BenchDeltaTime)));
+    }
+
+    CHECK(instance.Value()->Emitter(0).ExecutionState() == PlumeExecutionState::Active);
+    CHECK(instance.Value()->Emitter(0).NumParticles() > 0);
 }
 
 } // namespace rocks::plume_cook_test

@@ -194,7 +194,7 @@ private:
                     return Result<void>::Failure(opened.Error());
                 }
 
-                // 파생 에셋은 실패한 의존을 asset에, 자신을 related에 적는다(23.6절). 진단에는 그
+                // 파생 에셋은 실패한 의존을 asset에, 자신을 related에 적는다(24.6절). 진단에는 그
                 // 의존을 가리킨다.
                 const AssetId related =
                     failure.related == target.id ? failure.asset : failure.related;
@@ -316,7 +316,7 @@ private:
         }
 
         // 선언한 파생 에셋은 모두 쿠킹 패키지가 참조해야 한다. 빠지면 매니페스트에는 있지만 이
-        // 에셋과 함께 로드되지 않는다(23.5절).
+        // 에셋과 함께 로드되지 않는다(24.5절).
         for (AssetId derived : derived_) {
             if (HasHardDependency(contents.Value().dependencies.View(), derived)) {
                 continue;

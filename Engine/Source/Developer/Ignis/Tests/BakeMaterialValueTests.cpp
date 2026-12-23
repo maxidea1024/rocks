@@ -808,7 +808,7 @@ TEST(BakeMaterialValues_ProfileApproximation) {
         f.Extra(material::IrEntry::Surface, "Unused", other);
         REQUIRE(f.BuildModule(Span<const material::IrValueId>()));
         BakeMaterialScan scan(f.allocator);
-        REQUIRE(ScanBakeMaterial(f.module, material::MaterialTraitsDesc{}, scan).IsOk());
+        REQUIRE(ScanBakeMaterial(f.module, material::MaterialTraitsDesc{}, f.table, scan).IsOk());
         CHECK(scan.profile.HasValue() == item.stored);
         CHECK(scan.ProfileApproximate(false) == item.approximate);
         CHECK(scan.ProfileApproximate(true) == item.approximateOverridden);

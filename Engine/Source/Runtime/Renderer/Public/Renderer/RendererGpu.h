@@ -2037,7 +2037,7 @@ private:
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
                                    MaterialGpu& entry,
                                    graphics::ConstantBufferHandle& replaced) noexcept;
-    // 머티리얼 그리기의 묶기 값을 그래프 arena에 만든다(23.5절): material의 텍스처를 import해
+    // 머티리얼 그리기의 묶기 값을 그래프 arena에 만든다(24.5절): material의 텍스처를 import해
     // 처음 보는 것만 pass 접근에 SRV로 선언하고(declared에 더한다) shaders의 단계별 자리에 둔다.
     // 상수·공유 샘플러 자리도 shaders 값이다. 실패하면 failedStep에 단계 이름("texture import"·
     // "sparse volume texture bindings"·"frame arena")을 둔다. SVT 묶기는 프레임 0이다(48.10절 4).

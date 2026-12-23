@@ -625,7 +625,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials) noe
         return;
     }
 
-    // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(23.6절).
+    // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {

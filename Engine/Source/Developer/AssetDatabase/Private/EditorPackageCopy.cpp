@@ -86,7 +86,7 @@ Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
     }
 
     EditorPackageInfo& info = open_[at];
-    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(23.6절).
+    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(24.6절).
     if (info.derived) {
         return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
     }

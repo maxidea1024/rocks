@@ -103,7 +103,7 @@ public:
     // 색인에 없으면 NotFound, 할당 실패.
     virtual Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept = 0;
 
-    // 저장하지 않은 파생 에셋 레시피의 창구다(23.7절). 파생 에셋을 만들지 못하는 준비자는 null이다.
+    // 저장하지 않은 파생 에셋 레시피의 창구다(24.7절). 파생 에셋을 만들지 못하는 준비자는 null이다.
     virtual DerivedAssetRecipes* DerivedRecipes() noexcept {
         return nullptr;
     }

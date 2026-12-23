@@ -8,7 +8,7 @@
 #include <Terrain/Render/TerrainCombinationLayer.h>
 
 // 지형 조합 머티리얼의 레시피 값이다(Docs/Design/Terrain 14.5.1절). 조합은 "지형 머티리얼 하나를,
-// 칠한 layer가 몇 번 weightmap에 있는지에 맞춰 컴파일한 것"이고 파생 에셋(AssetSystem 23장)이다.
+// 칠한 layer가 몇 번 weightmap에 있는지에 맞춰 컴파일한 것"이고 파생 에셋(AssetSystem 24장)이다.
 // 조합을 고르는 지형과 만드는 생성기가 같은 글을 써야 같은 id가 된다.
 namespace rocks {
 

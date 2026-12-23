@@ -1,5 +1,5 @@
 // 저장하지 않은 조합을 에셋 관리자의 창구로 쥐는 시험이다(Docs/Design/Terrain 14.7.2절, 에셋 시스템
-// 23.7절): 그리는 동안 쥐고, 얻지 못하면 Error 한 번 뒤 엔진 기본 머티리얼로 그린다.
+// 24.7절): 그리는 동안 쥐고, 얻지 못하면 Error 한 번 뒤 엔진 기본 머티리얼로 그린다.
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>

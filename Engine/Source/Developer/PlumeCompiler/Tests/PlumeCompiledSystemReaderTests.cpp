@@ -7,6 +7,7 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUniformSourceKind.h>
 #include <TestSupport/Test.h>
@@ -31,6 +32,8 @@ constexpr uint32 ReaderUnknownKind = 5;
 constexpr uint32 ReaderEmitterFlags = 3;
 constexpr uint32 ReaderUnknownFlagBit = 1u << 2;
 constexpr uint32 ReaderPersistentIdsFlag = 1u << 1;
+// uniform 근원 표지의 모르는 bit다(previous bit 0 밖).
+constexpr uint32 ReaderUnknownSourceFlag = 1u << 1;
 constexpr int32 ReaderNone = -1;
 constexpr int32 ReaderUntouched = 77;
 constexpr uint32 ReaderScriptCount = 4;
@@ -135,6 +138,17 @@ enum class ReaderFault : uint32 {
     ParameterNameIndexRange,
     ParameterKindName,
     ParameterEmitterNoEmitter,
+    // PU5d1 이전 값 근원(08.18.3절): 모르는 표지 bit, 보간 생성이 아닌 스크립트의 이전 값,
+    // 보간 생성 스크립트의 즉시 상수 이전 값. InterpolatedPrevious는 받는 변형이다(이미터 A 생성
+    // 역할 ParticleSpawnInterpolated, 셋째 uniform이 A.Rate의 이전 값 PREV_A.Rate). 그 변형에서
+    // 이전 값 짝이 틀린 것: 짝 이름 없음, 접두사 없음, 짝의 근원 종류 다름.
+    UniformUnknownFlag,
+    PreviousNotInterpolated,
+    PreviousLiveConstant,
+    InterpolatedPrevious,
+    PreviousUnpaired,
+    PreviousNoPrefix,
+    PreviousPairMismatch,
 };
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
@@ -197,8 +211,9 @@ struct ReaderSection {
         I32(emitter);
     }
 
+    // uniform 표 한 줄이다(이름·타입·slot·근원 종류·번호·이미터·표지 — 표지 bit 0은 이전 값).
     void Uniform(StringView name, StringView type, uint32 firstSlot, uint32 slotCount, uint32 kind,
-                 int32 index, int32 emitter) noexcept {
+                 int32 index, int32 emitter, uint32 flags = 0) noexcept {
         Text(name);
         Text(type);
         U32(firstSlot);
@@ -206,6 +221,7 @@ struct ReaderSection {
         U32(kind);
         I32(index);
         I32(emitter);
+        U32(flags);
     }
 
     Array<uint8> bytes{TestAllocator()};
@@ -279,7 +295,11 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     if (is(F::EmitterUnknownRole)) {
         emitters.U32(ReaderUnknownRole);
     } else {
+        const bool interpolated = is(F::PreviousLiveConstant) || is(F::InterpolatedPrevious) ||
+                                  is(F::PreviousUnpaired) || is(F::PreviousNoPrefix) ||
+                                  is(F::PreviousPairMismatch);
         emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleUpdate
+                      : interpolated          ? PlumeScriptRole::ParticleSpawnInterpolated
                                               : PlumeScriptRole::ParticleSpawn);
     }
 
@@ -410,14 +430,30 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
                        is(F::InstanceIndexRange) ? 4 : 1,
                        is(F::EmitterFieldDisabled) ? 1
                        : is(F::EmitterFieldRange)  ? 5
-                                                   : 0);
+                                                   : 0,
+                       is(F::UniformUnknownFlag)        ? ReaderUnknownSourceFlag
+                       : is(F::PreviousNotInterpolated) ? PlumeUniformSourcePreviousFlag
+                                                        : 0u);
     parameters.Uniform(
         is(F::UniformTwice) ? "A.Rate" : "Constants.A.G",
         is(F::LiveConstantTypeMismatch) ? "int" : "float", is(F::SlotOverlap) ? 0 : 1, 1,
-        ReaderKind(PlumeUniformSourceKind::LiveConstant), is(F::LiveIndexRange) ? 1 : 0, 0);
-    parameters.Uniform("User.Missing", "float", 2, 1, ReaderKind(PlumeUniformSourceKind::Unbound),
-                       is(F::UnboundIndex) ? 0 : ReaderNone,
-                       is(F::EmitterFieldUnbound) ? 0 : ReaderNone);
+        ReaderKind(PlumeUniformSourceKind::LiveConstant), is(F::LiveIndexRange) ? 1 : 0, 0,
+        is(F::PreviousLiveConstant) ? PlumeUniformSourcePreviousFlag : 0u);
+    const bool previousPair = is(F::InterpolatedPrevious) || is(F::PreviousUnpaired) ||
+                              is(F::PreviousNoPrefix) || is(F::PreviousPairMismatch);
+    if (previousPair) {
+        parameters.Uniform(is(F::PreviousUnpaired)       ? "PREV_A.Nope"
+                           : is(F::PreviousNoPrefix)     ? "A.Previous"
+                           : is(F::PreviousPairMismatch) ? "PREV_Constants.A.G"
+                                                         : "PREV_A.Rate",
+                           "float", 2, 1, ReaderKind(PlumeUniformSourceKind::InstanceAttribute), 1,
+                           0, PlumeUniformSourcePreviousFlag);
+    } else {
+        parameters.Uniform(
+            "User.Missing", "float", 2, 1, ReaderKind(PlumeUniformSourceKind::Unbound),
+            is(F::UnboundIndex) ? 0 : ReaderNone, is(F::EmitterFieldUnbound) ? 0 : ReaderNone);
+    }
+
     parameterTable(parameters, false);
     parameters.U32(0);
     parameterTable(parameters, is(F::ParameterInParticleStage));
@@ -702,6 +738,35 @@ TEST(PlumeCompiler_CompiledReaderUniformChecks) {
     CHECK(ReaderRejects(F::NameIndexRange, section, "a source index is out of range (name table)"));
     CHECK(ReaderRejects(F::KindNameMismatch, section,
                         "a source kind does not match its name table entry"));
+}
+
+TEST(PlumeCompiler_CompiledReaderPreviousSources) {
+    // 이전 값 근원(08.18.3절): 보간 생성 스크립트의 InstanceAttribute 이전 값은 읽히고(역할·
+    // previous 그대로), 모르는 표지 bit·보간 생성이 아닌 스크립트·즉시 상수 이전 값은 거부한다.
+    using F = ReaderFault;
+    const Array<uint8> bytes = ReaderBuild(F::InterpolatedPrevious);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    REQUIRE(data.emitters.Size() == 2);
+    const PlumeCompiledScriptData& spawn = data.emitters[0].particleSpawn;
+    CHECK(spawn.role == PlumeScriptRole::ParticleSpawnInterpolated);
+    REQUIRE(spawn.uniforms.Size() == 3);
+    CHECK(!spawn.uniforms[0].source.previous && !spawn.uniforms[1].source.previous);
+    CHECK(spawn.uniforms[2].source.previous);
+    CHECK(spawn.uniforms[2].name.View() == "PREV_A.Rate");
+    CHECK(spawn.uniforms[2].source.kind == PlumeUniformSourceKind::InstanceAttribute);
+    CHECK(!data.systemSpawn.uniforms[0].source.previous);
+
+    constexpr StringView section = "ParameterLayouts";
+    CHECK(ReaderRejects(F::UniformUnknownFlag, section, "a uniform source flag is unknown"));
+    CHECK(ReaderRejects(F::PreviousNotInterpolated, section,
+                        "a previous-frame uniform source is not allowed here"));
+    CHECK(ReaderRejects(F::PreviousLiveConstant, section,
+                        "a previous-frame uniform source is not allowed here"));
+    constexpr StringView unpaired = "a previous-frame uniform has no matching current uniform";
+    CHECK(ReaderRejects(F::PreviousUnpaired, section, unpaired));
+    CHECK(ReaderRejects(F::PreviousNoPrefix, section, unpaired));
+    CHECK(ReaderRejects(F::PreviousPairMismatch, section, unpaired));
 }
 
 TEST(PlumeCompiler_CompiledReaderSectionChecks) {

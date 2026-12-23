@@ -9,7 +9,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
-// 파생 에셋 시험의 생성기와 선언 태그다(Docs/Design/AssetSystem 23장 — 색인, 패키지 집합, 쿠킹
+// 파생 에셋 시험의 생성기와 선언 태그다(Docs/Design/AssetSystem 24장 — 색인, 패키지 집합, 쿠킹
 // 시험이 함께 쓴다).
 namespace rocks::editor_set_test {
 

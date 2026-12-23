@@ -4,7 +4,7 @@
 
 namespace rocks {
 
-// 파생 에셋 선언 하나가 풀리지 않은 까닭이다(Docs/Design/AssetSystem 23.4절). 선언한 에셋이 쿠킹
+// 파생 에셋 선언 하나가 풀리지 않은 까닭이다(Docs/Design/AssetSystem 24.4절). 선언한 에셋이 쿠킹
 // 대상일 때만 오류가 된다.
 enum class DerivedAssetProblem : uint8 {
     // 문제없다. 가상 항목이 있다.

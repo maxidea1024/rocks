@@ -186,7 +186,7 @@ struct CookSetup {
     // 참이면 Actor 하나가 에셋 Base(Hard)를 가리키고 Base도 쿠킹한다(basePackage).
     bool withHard = false;
     // withHard와 함께 참이면 Actor는 Base를 가리키지 않고, 레벨이 Base를 파생 에셋으로 선언한
-    // 것처럼 쿠킹한다(Docs/Design/AssetSystem 23.5절).
+    // 것처럼 쿠킹한다(Docs/Design/AssetSystem 24.5절).
     bool declaresHard = false;
     // 참이면 Actor 하나(두 번째)가 색인에 없는 에셋을 가리킨다(쿠킹 경고, 의존 목록 밖).
     bool withMissing = false;

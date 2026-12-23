@@ -3,7 +3,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Result.h>
 
-// 쿠킹이 보는 Hard 간선이다(Docs/Design/AssetSystem 23.5절).
+// 쿠킹이 보는 Hard 간선이다(Docs/Design/AssetSystem 24.5절).
 namespace rocks {
 
 // entry의 Hard 의존과 entry가 선언한 파생 에셋(풀린 것만)을 차례로 visit에 준다. 선언한 파생 에셋은

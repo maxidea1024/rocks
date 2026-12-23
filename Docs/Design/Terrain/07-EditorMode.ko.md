@@ -25,7 +25,7 @@
 | picking·gizmo | hit proxy·`FWidget` | ST9c(SP-RN2) 대기 | ST9c |
 | 펜 압력 | `FViewport::GetTabletPressure` | 없음 | TNR12(뒤로 미룸 — 압력 1) |
 | Details 사용자 정의 배치 | `IDetailCustomization` | 있음(Strata ST6d) | — |
-| component Details | 구성 요소 트리 | 구성 요소 트리(ST9b) 전에는 Inspector가 component 필드를 보이지 않음([Inspector](../RocksStrata/29-Inspector.ko.md) STD116) | ST9b |
+| component Details | 구성 요소 트리 | 구성 요소 트리(ST9b) 전에는 Inspector가 component 필드를 보이지 않음([Inspector](../RocksStrata/29-Inspector/README.ko.md) STD116) | ST9b |
 | 편집기 설정 | `ULevelEditorViewportSettings` | 설정 편집기(Strata 31장) | — |
 
 ### 7.3 편집 모드 틀(TNR11 — Strata 새 장의 요구)

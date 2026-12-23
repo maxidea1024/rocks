@@ -5,7 +5,7 @@
 #include <Core/Assert.h>
 #include <Core/Move.h>
 
-// 색인의 가상 항목과 선언 간선이다(Docs/Design/AssetSystem 23.4절).
+// 색인의 가상 항목과 선언 간선이다(Docs/Design/AssetSystem 24.4절).
 namespace rocks {
 
 namespace {

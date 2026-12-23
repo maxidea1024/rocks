@@ -8,7 +8,7 @@ namespace rocks {
 
 class EditorPackageSet;
 
-// 생성기의 Build가 받는 문맥이다(Docs/Design/AssetSystem 23.3·23.6절). Build 동안만 유효하다.
+// 생성기의 Build가 받는 문맥이다(Docs/Design/AssetSystem 24.3·24.6절). Build 동안만 유효하다.
 struct DerivedAssetBuildContext {
     Allocator& allocator;
     // 열린 패키지 집합이다. Describe가 낸 의존은 이미 열려 있다. 다른 패키지를 더 열어도 된다.

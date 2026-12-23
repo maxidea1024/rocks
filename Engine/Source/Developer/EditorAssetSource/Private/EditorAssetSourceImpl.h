@@ -166,7 +166,7 @@ struct EditorAssetSource::Impl {
     // listener 칸과 부르는 순서(더한 순서의 칸 번호)다(AS5e1).
     Array<EditorListenerSlot> listeners;
     Array<uint32> listenerOrder;
-    // 저장하지 않은 파생 에셋 레시피다(AssetSystem 23.7절 — client들이 함께 쓴다).
+    // 저장하지 않은 파생 에셋 레시피다(AssetSystem 24.7절 — client들이 함께 쓴다).
     EditorDerivedRecipes derived;
     // 성공한 CreateClient가 한 번이라도 있었는지다(그 뒤 AddListener 거부).
     bool clientCreated = false;

@@ -16,4 +16,12 @@ namespace rocks::plume_compiler_detail {
 Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                              PlumeCompiledSystem& result) noexcept;
 
+// 보간 생성 link 입력(Update 문맥 갱신 — 08.18.3절 4)의 uniform 근원을 정한다. emitter는 slot
+// 번호다. link 자리는 Unbound이고, 결합 메시지는 버린다(같은 그래프의 None 갱신이 이미 냈다 —
+// 즉시 상수는 result.liveConstants에 같은 규칙으로 더한다). BindPlumeSystem 뒤에 부른다. 오류는
+// 할당 실패뿐이다.
+Result<void> BindPlumeLinkInput(const PlumeSystemCompileRequest& request,
+                                PlumeCompiledScript& script, int32 emitter, Guid emitterId,
+                                PlumeCompiledSystem& result) noexcept;
+
 } // namespace rocks::plume_compiler_detail

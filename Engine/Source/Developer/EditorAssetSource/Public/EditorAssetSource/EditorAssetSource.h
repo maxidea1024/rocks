@@ -96,7 +96,7 @@ struct EditorAssetSourceConfig {
     platform::FileSystem* files = nullptr;
     const ProjectLayout* layout = nullptr;
     // 셸 색인이다(갱신은 셸이 한다. 소스는 읽고, 파생 에셋의 가상 항목만
-    // 바꾼다 — AssetSystem 23.7절).
+    // 바꾼다 — AssetSystem 24.7절).
     AssetIndex* index = nullptr;
     // Initialize 동안 쥔 에셋 DB 잠금이다(IsHeldFor(layout)이 아니면 InvalidArgument). Initialize
     // 동안만 빌리고 저장하지 않는다(호스트는 Initialize 뒤 바로 놓는다 — RocksStrata 39장 개정 4).
@@ -147,7 +147,7 @@ struct EditorAssetSourceStats {
     // 살아 있는 client·handle 수다.
     usize clients = 0;
     usize handles = 0;
-    // 쥐고 있는 저장하지 않은 파생 에셋 레시피 수와 그 사용 수다(AssetSystem 23.7절).
+    // 쥐고 있는 저장하지 않은 파생 에셋 레시피 수와 그 사용 수다(AssetSystem 24.7절).
     usize derivedRecipes = 0;
     usize derivedUses = 0;
     // 상태별 준비 기록 수다.

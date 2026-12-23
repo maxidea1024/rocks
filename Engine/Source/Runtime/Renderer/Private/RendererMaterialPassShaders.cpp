@@ -1,4 +1,4 @@
-// 머티리얼 메시 pass가 쓸 셰이더 고르기다(Docs/Design/Renderer 23.5절·45.2.12절 TNR1d2 — 메시
+// 머티리얼 메시 pass가 쓸 셰이더 고르기다(Docs/Design/Renderer 24.5절·45.2.12절 TNR1d2 — 메시
 // 그리기와 지형 그리기가 같이 쓴다).
 #include <Renderer/RendererGpu.h>
 

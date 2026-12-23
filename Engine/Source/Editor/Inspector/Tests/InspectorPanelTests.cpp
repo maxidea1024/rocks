@@ -7,23 +7,10 @@
 // 더해지면 트리가 따라간다.
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
-#include "../Private/ComponentTree/ComponentTreeView.h"
-#include "../Private/InspectorActorLayout.h"
-#include "../Private/InspectorNameArea.h"
-#include "../Private/InspectorPanel.h"
-#include "InspectorTestFixture.h"
+#include "InspectorPanelTestSupport.h"
 
-#include <EditorBackend/Commands/EditCommands.h>
-#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
-#include <EditorBackend/WorldEditing/WorldDocument.h>
-#include <Inspector/InspectorClassLayout.h>
-#include <Inspector/InspectorValueEditors.h>
-#include <Inspector/InspectorView.h>
-#include <TestSupport/Test.h>
-#include <UiFramework/Lists/TreeView.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 
@@ -31,136 +18,13 @@ using namespace rocks;
 
 namespace inspector_panel_tests_file {
 
-using asset_test::AssetEnv;
-using asset_test::FixedId;
-using editor::CommandStatus;
 using editor::ComponentTreeView;
-using editor::InspectorClassLayouts;
-using editor::InspectorPanel;
-using editor::InspectorPreferences;
-using editor::InspectorValueEditors;
-using editor::InspectorViewState;
-using editor::SelectionMode;
-using editor_level_session_test::LevelScene;
-using editor_level_session_test::MainLevelId;
-using inspector_test_fixture::InspectorTestShaper;
+using editor::inspector_panel_test::AssetEnv;
+using editor::inspector_panel_test::InspectorPanelScene;
 
 namespace {
 
 constexpr StringView PanelTreePickTitle = "Clicking on Component (tree view)";
-
-// 레벨 장면의 패널과 Actor 둘이다(첫 Actor는 루트와 그 아래 컴포넌트).
-struct InspectorPanelScene {
-    explicit InspectorPanelScene(AssetEnv& env) noexcept
-        : scene(env), editors(env.allocator), layouts(env.allocator), state(env.allocator) {
-    }
-
-    ~InspectorPanelScene() {
-        panel.Reset();
-    }
-
-    bool Start(AssetEnv& env) noexcept {
-        auto shaper = SharedPtr<InspectorTestShaper>::TryMake(env.allocator, env.allocator);
-        if (!scene.Start(env) || !shaper || !editor::RegisterDefaultValueEditors(editors) ||
-            !editor::RegisterDefaultClassLayouts(layouts)) {
-            return false;
-        }
-
-        auto made = SharedPtr<InspectorPanel>::TryMake(
-            env.allocator, env.allocator, *scene.levels, shaper.Value(), ui::Platform{}, editors,
-            layouts, editor::InspectorAssetContext{}, StringView("Inspector"), state, preferences);
-        if (!made || !made.Value()->Initialize()) {
-            return false;
-        }
-
-        panel = made.Value();
-        return true;
-    }
-
-    // 레벨을 열고 Actor를 둔다.
-    bool OpenLevel() noexcept {
-        if (!scene.levels->Open(FixedId(MainLevelId))) {
-            return false;
-        }
-
-        first = scene.Spawn();
-        second = scene.Spawn();
-        if (first.IsNull() || second.IsNull()) {
-            return false;
-        }
-
-        root = scene.GiveRoot(first);
-        auto added = Level().AddComponent<SceneComponent>(first);
-        if (root.IsNull() || !added) {
-            return false;
-        }
-
-        child = added.Value();
-        const ObjectHandle under = root;
-        return Level()
-            .With<SceneComponent>(
-                child, [under](SceneComponent& value) noexcept { return value.AttachTo(under); })
-            .IsOk();
-    }
-
-    World& Level() noexcept {
-        return *scene.levels->GetWorld();
-    }
-
-    editor::WorldDocument& Document() noexcept {
-        return *scene.levels->Document();
-    }
-
-    bool Select(Span<const ObjectHandle> handles) noexcept {
-        return scene.levels->Commands()
-                   .Select(scene.Header(), {.mode = SelectionMode::Replace, .handles = handles})
-                   .status == CommandStatus::Success;
-    }
-
-    bool SelectionIs(Span<const ObjectHandle> expected) noexcept {
-        const Span<const ObjectHandle> actual = Document().Selection().Elements();
-        if (actual.Size() != expected.Size()) {
-            return false;
-        }
-
-        for (usize index = 0; index < actual.Size(); ++index) {
-            if (actual[index] != expected[index]) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    bool TreeShown() const noexcept {
-        return panel->Components()->GetVisibility() == ui::Visibility::Visible;
-    }
-
-    // 사용자가 트리에서 그 행 하나만 고른 것과 같다.
-    void PickRow(ObjectHandle object) noexcept {
-        ComponentTreeView& tree = *panel->Components();
-        const uint32 item = tree.Model().FindByObject(object);
-        REQUIRE(item != editor::ComponentTreeNoItem);
-        auto row = tree.Tree()->FindIndex(tree.Model().Item(item).key);
-        REQUIRE(row);
-        CHECK(tree.Tree()->NavigateToIndex(row.Value(), 0).IsOk());
-    }
-
-    StringView ShownName() const noexcept {
-        return panel->View()->NameArea()->NameLabel()->GetText();
-    }
-
-    LevelScene scene;
-    InspectorValueEditors editors;
-    InspectorClassLayouts layouts;
-    InspectorViewState state;
-    InspectorPreferences preferences;
-    SharedPtr<InspectorPanel> panel;
-    ObjectHandle first{};
-    ObjectHandle second{};
-    ObjectHandle root{};
-    ObjectHandle child{};
-};
 
 } // namespace
 

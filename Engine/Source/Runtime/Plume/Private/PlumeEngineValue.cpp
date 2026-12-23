@@ -68,11 +68,14 @@ constexpr EngineValueName EngineValueNames[] = {
     {"Emitter.RandomSeed", PlumeEngineValue::EmitterRandomSeed},
     {"Engine.Emitter.InstanceSeed", PlumeEngineValue::EmitterInstanceSeed},
     {"Emitter.SpawnGroup", PlumeEngineValue::EmitterSpawnGroup},
+    {"Emitter.SpawnInterval", PlumeEngineValue::EmitterSpawnInterval},
+    {"Emitter.InterpSpawnStartDt", PlumeEngineValue::EmitterInterpSpawnStartDt},
 };
 
 static_assert(sizeof(EngineValueNames) / sizeof(EngineValueNames[0]) == PlumeEngineValueCount);
 static_assert(PlumeEngineValueCount == PlumeEngineConstantCount);
-static_assert(static_cast<usize>(PlumeEngineValue::EmitterSpawnGroup) + 1 == PlumeEngineValueCount);
+static_assert(static_cast<usize>(PlumeEngineValue::EmitterInterpSpawnStartDt) + 1 ==
+              PlumeEngineValueCount);
 
 constexpr uint32 Vec3Components = 3;
 constexpr uint32 Vec4Components = 4;
@@ -186,6 +189,10 @@ uint32 EmitterValueBits(PlumeEngineValue value, const PlumeEngineValueContext& c
         return ScalarInt(emitter->instanceSeed, component);
     case PlumeEngineValue::EmitterSpawnGroup:
         return ScalarInt(emitter->spawnGroup, component);
+    case PlumeEngineValue::EmitterSpawnInterval:
+        return ScalarFloat(emitter->spawnInterval, component);
+    case PlumeEngineValue::EmitterInterpSpawnStartDt:
+        return ScalarFloat(emitter->interpStartDt, component);
     default:
         return 0u;
     }

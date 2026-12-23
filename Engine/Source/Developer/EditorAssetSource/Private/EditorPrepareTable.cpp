@@ -67,7 +67,7 @@ public:
                 }
             }
 
-            // 선언한 파생 에셋은 Hard 의존과 같다(23.5절). 풀리지 않은 것은 쿠킹 진단이 답한다.
+            // 선언한 파생 에셋은 Hard 의존과 같다(24.5절). 풀리지 않은 것은 쿠킹 진단이 답한다.
             for (const DerivedAssetEdge& edge : impl_.config.index->DerivedAssetsOf(entry.id)) {
                 if (edge.problem != DerivedAssetProblem::None) {
                     continue;

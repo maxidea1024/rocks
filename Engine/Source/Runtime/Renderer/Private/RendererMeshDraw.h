@@ -1,6 +1,6 @@
 // 메시 pass 그리기 하나의 기록 값과 그 pass 상태 도구다(Renderer 내부 — RendererGpu.cpp에서 옮겼다:
 // 메시 그리기와 지형 그리기(RendererTerrainGpu.cpp)가 같이 쓴다,
-// Docs/Design/Renderer 23.5절·45.2.10절).
+// Docs/Design/Renderer 24.5절·45.2.10절).
 #pragma once
 
 #include "RendererMaterialDraw.h"

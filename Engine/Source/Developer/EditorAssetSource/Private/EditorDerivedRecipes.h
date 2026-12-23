@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 에디터 소스의 저장하지 않은 레시피다(Docs/Design/AssetSystem 23.7절). 레시피마다 사용자 수를
+// 에디터 소스의 저장하지 않은 레시피다(Docs/Design/AssetSystem 24.7절). 레시피마다 사용자 수를
 // 세고, 셸 색인의 가상 항목을 디스크 태그와 이 목록에 맞춘다. 소스 소유 스레드에서만 쓴다. 준비
 // 스레드는 스냅숏만 보므로 일이 도는 동안에도 셸 색인을 풀 수 있다.
 class EditorDerivedRecipes final : public DerivedAssetRecipes {

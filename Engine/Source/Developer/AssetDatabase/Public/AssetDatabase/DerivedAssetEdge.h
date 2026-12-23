@@ -7,7 +7,7 @@
 
 namespace rocks {
 
-// 색인 항목 하나가 파생 에셋 하나를 쓴다는 선언이다(Docs/Design/AssetSystem 23.4절). 패키지의 저장
+// 색인 항목 하나가 파생 에셋 하나를 쓴다는 선언이다(Docs/Design/AssetSystem 24.4절). 패키지의 저장
 // 태그에서 읽는다. 쿠킹은 이것을 Hard 의존처럼 따라간다.
 struct DerivedAssetEdge {
     explicit DerivedAssetEdge(Allocator& allocator) noexcept : tag(allocator) {

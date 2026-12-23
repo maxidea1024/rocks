@@ -32,15 +32,13 @@ bool ConvertBuildScale(const Vec3d& scale, Vec3& out, uint32& negatives,
     float converted[BuildScaleAxes] = {};
     negatives = 0;
     for (uint32 axis = 0; axis < BuildScaleAxes; ++axis) {
-        const bool inRange =
-            math::Abs(axes[axis]) <= static_cast<double>(NumericLimits<float>::Max());
-        converted[axis] = inRange ? static_cast<float>(axes[axis]) : 0.0f;
-        if (!inRange || converted[axis] == 0.0f || !math::IsFinite(1.0f / converted[axis])) {
+        if (!IsMeshBuildScaleAxisValid(axes[axis])) {
             Fail(failure, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
                  MeshIssue::InvalidBuildScale, axis);
             return false;
         }
 
+        converted[axis] = static_cast<float>(axes[axis]);
         negatives += converted[axis] < 0.0f ? 1 : 0;
     }
 
@@ -204,6 +202,16 @@ struct BuildJob {
 };
 
 } // namespace
+
+bool IsMeshBuildScaleAxisValid(double value) noexcept {
+    // NaN은 비교가 거짓이라 여기서 걸린다.
+    if (!(math::Abs(value) <= static_cast<double>(NumericLimits<float>::Max()))) {
+        return false;
+    }
+
+    const float converted = static_cast<float>(value);
+    return converted != 0.0f && math::IsFinite(1.0f / converted);
+}
 
 Result<void> BuildStaticMeshLod(const StaticMeshBuildInput& input, StaticMeshBuildResult& out,
                                 MeshDiagnostic* failure) noexcept {

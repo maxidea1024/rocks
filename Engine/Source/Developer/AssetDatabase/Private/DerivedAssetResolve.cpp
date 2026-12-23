@@ -7,7 +7,7 @@
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 
-// 색인의 파생 에셋 풀기다(Docs/Design/AssetSystem 23.4절).
+// 색인의 파생 에셋 풀기다(Docs/Design/AssetSystem 24.4절).
 namespace rocks {
 
 namespace {

@@ -1,6 +1,6 @@
 // 머티리얼 메시 pass의 파이프라인 상태다(Renderer 내부 — RendererGpu.cpp에서 옮겼다: 메시
 // 그리기(recordMaterialDraws)와 지형 그리기(RendererTerrainGpu.cpp)가 같이 쓴다,
-// Docs/Design/Renderer 23.5절·45.2.12절).
+// Docs/Design/Renderer 24.5절·45.2.12절).
 #pragma once
 
 #include <Base/Types.h>

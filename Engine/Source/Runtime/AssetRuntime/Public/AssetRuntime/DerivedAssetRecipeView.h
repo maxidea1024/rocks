@@ -5,7 +5,7 @@
 
 namespace rocks {
 
-// 빌린 파생 에셋 레시피다(Docs/Design/AssetSystem 23.1절). 호출 동안만 쓴다. 쓰는 법은
+// 빌린 파생 에셋 레시피다(Docs/Design/AssetSystem 24.1절). 호출 동안만 쓴다. 쓰는 법은
 // DerivedAsset.h에 있다.
 struct DerivedAssetRecipeView {
     // 생성기 이름이다(ASCII 영문·숫자, 1–MaxDerivedAssetGeneratorBytes byte).

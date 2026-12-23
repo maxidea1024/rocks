@@ -9,7 +9,7 @@
 
 namespace rocks {
 
-// 파생 에셋 한 종류를 만드는 규칙이다(Docs/Design/AssetSystem 23.3절). 상태가 없는 객체이고 여러
+// 파생 에셋 한 종류를 만드는 규칙이다(Docs/Design/AssetSystem 24.3절). 상태가 없는 객체이고 여러
 // 스레드가 함께 부른다. 쿠킹 처리기 테이블(CookProcessorTable::AddDerivedGenerator)에 등록한다.
 //
 // 사용 예:

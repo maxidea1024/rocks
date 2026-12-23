@@ -4,6 +4,7 @@
 #include "PlumeCompilerLog.h"
 
 #include <Core/Encoding/ByteWriter.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
@@ -145,7 +146,24 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
     for (usize index = 0; index < script.uniforms.Size(); ++index) {
         const PlumeCompiledUniform& uniform = script.uniforms[index];
         const PlumeUniformSource& source = script.uniformSources[index];
-        auto written = CompiledWriteSourceIndex(compiled, uniform.name.View(), source, names);
+        // 이전 값 uniform(PREV_<이름>)의 User 근원 이름은 짝 이름이다(08.18.3절).
+        StringView sourceName = uniform.name.View();
+        if (source.previous) {
+            const bool allowed = script.role == PlumeScriptRole::ParticleSpawnInterpolated &&
+                                 (source.kind == PlumeUniformSourceKind::Engine ||
+                                  source.kind == PlumeUniformSourceKind::User ||
+                                  source.kind == PlumeUniformSourceKind::InstanceAttribute);
+            if (!allowed || !sourceName.StartsWith(PlumePreviousUniformPrefix,
+                                                   StringComparison::CaseSensitive)) {
+                return CompiledWriteInvalid("previous uniform source is not allowed");
+            }
+
+            sourceName = sourceName.SliceBytes(PlumePreviousUniformPrefix.ByteCount(),
+                                               sourceName.ByteCount() -
+                                                   PlumePreviousUniformPrefix.ByteCount());
+        }
+
+        auto written = CompiledWriteSourceIndex(compiled, sourceName, source, names);
         if (!written) {
             return Result<void>::Failure(written.Error());
         }
@@ -160,6 +178,7 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
         writer.WriteU32LE(static_cast<uint32>(source.kind));
         writer.WriteU32LE(static_cast<uint32>(written.Value()));
         writer.WriteU32LE(static_cast<uint32>(source.emitter));
+        writer.WriteU32LE(source.previous ? PlumeUniformSourcePreviousFlag : 0);
     }
 
     return Result<void>::Success();
@@ -244,7 +263,13 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
         scripts.WriteU32LE(flags);
         scripts.WriteU32LE(emitter.enabled ? CompiledWriteEmitterScripts : 0);
         if (emitter.enabled) {
-            CompiledWriteScript(scripts, PlumeScriptRole::ParticleSpawn, emitter.particleSpawn);
+            // 보간 생성 이미터는 link 결과 역할이다(08.18.3절).
+            CompiledWriteScript(scripts,
+                                emitter.particleSpawn.role ==
+                                        PlumeScriptRole::ParticleSpawnInterpolated
+                                    ? PlumeScriptRole::ParticleSpawnInterpolated
+                                    : PlumeScriptRole::ParticleSpawn,
+                                emitter.particleSpawn);
             CompiledWriteScript(scripts, PlumeScriptRole::ParticleUpdate, emitter.particleUpdate);
         }
 

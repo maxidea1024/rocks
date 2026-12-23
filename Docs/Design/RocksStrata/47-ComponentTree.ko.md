@@ -4,7 +4,7 @@
 
 ## 47. Inspector 컴포넌트 트리(CT 상세 설계)
 
-[29장](29-Inspector.ko.md) STD116이 "ST9b와 함께"로 미룬 구성 요소 트리의 기준이다. Actor를 고르면 Inspector 위쪽에 그 Actor의 컴포넌트를 보이고, 컴포넌트를 고르면 아래에 그 필드를 보인다. 상태: 개정 6(2026-12-22 — CT3 구현 세부 47.6.1). 개정 5(CT2 구현 세부 47.5.1). 개정 4(CT1 리뷰 반영: 잠긴 탭·접힘·다시 짓기 실패). 개정 3(CT1 구현 세부 47.4.1, 이름 줄 자리와 viewport 고르기를 UE대로 정정). 개정 2(CT2의 UE 동작 확인). 개정 1(초안). 사용자 보고: "인스펙터에서 액터안에 있는 컴포넌트 선택이 안되다보니, 기본 필드들만 보여지고 있음". 순서는 지금 묶음(ST9c1d·ST7f2·ST9c2b) push 뒤, UD2 앞이다(사용자 확정).
+[29장](29-Inspector/README.ko.md) STD116이 "ST9b와 함께"로 미룬 구성 요소 트리의 기준이다. Actor를 고르면 Inspector 위쪽에 그 Actor의 컴포넌트를 보이고, 컴포넌트를 고르면 아래에 그 필드를 보인다. 상태: 개정 8(2026-12-22 — CT3 리뷰 반영). 개정 7(CT3 구현에 맞춤). 개정 6(CT3 구현 세부 47.6.1). 개정 5(CT2 구현 세부 47.5.1). 개정 4(CT1 리뷰 반영: 잠긴 탭·접힘·다시 짓기 실패). 개정 3(CT1 구현 세부 47.4.1, 이름 줄 자리와 viewport 고르기를 UE대로 정정). 개정 2(CT2의 UE 동작 확인). 개정 1(초안). 사용자 보고: "인스펙터에서 액터안에 있는 컴포넌트 선택이 안되다보니, 기본 필드들만 보여지고 있음". 순서는 지금 묶음(ST9c1d·ST7f2·ST9c2b) push 뒤, UD2 앞이다(사용자 확정).
 
 ### 47.1 확인한 UE 5.8 사실
 
@@ -72,7 +72,7 @@ CT3에서 쓰는 사실은 다음과 같다.
 |---|---|---|---|
 | STD292 | **선택 집합은 UE와 같다.** 컴포넌트를 고르면 `[Actor, 컴포넌트…]`이고 Actor가 늘 함께 있다. 읽는 쪽은 새 도우미 `LevelSelectionView`로 Actor와 컴포넌트를 나눠 읽는다 | 컴포넌트 선택을 Inspector 안에만 둠(gizmo·되돌리기가 따르지 않는다) | 확정(권장안) |
 | STD293 | **트리는 `InspectorPanel`이 갖는다.** `InspectorView`는 대상만 받는다. 이름 줄은 보기가 만들되 `customNameArea`면 자기 자식으로 두지 않고 패널이 트리 위에 놓는다(UE와 같은 순서). 에셋 창·설정 창에는 트리가 없다 | `InspectorView` 안에 넣음 | 확정(권장안) |
-| STD294 | **Component에 EditorOnly 필드 `label`을 둔다.** 비면 선언 필드 이름이나 타입 이름을 보인다. 한 Actor 안에서 겹치면 번호를 붙인다 | 이름 바꾸기 없음 | 확정(권장안) |
+| STD294 | **Component에 EditorOnly 필드 `label`을 둔다.** 도구 이름은 `componentLabel`이다(파생 컴포넌트가 `label` 필드를 쓸 수 있게 `componentTags`처럼 앞말을 붙인다). 비면 선언 필드 이름이나 기본 이름(47.6.1절 3)을 보인다. 한 Actor 안에서 겹치면 번호를 붙인다 | 이름 바꾸기 없음 | 확정(권장안) |
 | STD295 | **gizmo는 고른 컴포넌트를 옮긴다.** 고른 것이 SceneComponent면 그 상대 Transform을 쓰고, 아니면 gizmo를 숨긴다. 루트를 고르면 Actor를 옮기는 것과 같다 | 늘 Actor를 옮김 | 확정(권장안) |
 | STD301 | **만들기와 이름 짓기는 되돌리기 둘이다.** 만들 때 겹치지 않는 이름이 이미 붙으므로 이름 편집은 고르는 일이다 | UE처럼 하나로 합침(글을 쓰는 동안 범위가 열려 다른 편집이 막힌다) | 확정(권장안) |
 
@@ -92,7 +92,7 @@ CT3에서 쓰는 사실은 다음과 같다.
 
 1. **`LevelSelectionView`**(EditorBackend `WorldEditing`)는 선택 원소를 고른 순서 그대로 Actor와 컴포넌트로 나눈다. 파괴 대기·이 World에 없는 것은 뺀다. `ManipulationRoots`는 옮길 SceneComponent 목록이다: 컴포넌트가 있으면 SceneComponent만(조상이 함께 골라졌으면 자식은 뺀다), 없으면 Actor들의 루트(조상 Actor가 함께 골라졌으면 뺀다)다.
 2. **클래스 아이콘**은 LevelEditor의 `PlacementCatalog`에서 EditorFramework `Style/ClassIcons`로 옮긴다. Inspector와 LevelEditor가 같은 표를 쓴다. 컴포넌트 타입 이름도 표에 넣는다(광원·모양·메시·데칼·안개·반사 캡처는 Actor 그림을 같이 쓰고, `Component`·`SceneComponent`·`CameraComponent`·`AudioComponent`는 새 SVG다). 타입 사슬을 올라 처음 만나는 이름이다. `ClassIconCache`가 타입마다 이름을 기억하고 찾지 못하면 Warning 한 번과 기본 그림이다.
-3. **행 이름.** 선언 subobject는 `이름 (필드 이름)`이고, 이름은 타입 표시 이름이다. 더한 컴포넌트는 타입 표시 이름뿐이다. Actor 행은 `{label} (Instance)`다(UE와 같은 글).
+3. **행 이름.** 선언 subobject는 `이름 (필드 이름)`이고, 이름은 타입 표시 이름이다. 더한 컴포넌트는 `label`이고, 비면 기본 이름이다(47.6.1절 3). Actor 행은 `{label} (Instance)`다(UE와 같은 글).
 4. **트리 키**는 객체 handle을 섞은 값이다. 새로 생긴 항목만 펼치고, 사용자가 접은 항목은 다시 지어도 접힌 채다. 접힌 부모 아래의 고른 컴포넌트는 고른 채로 남고 펼치면 다시 강조한다. 밖(viewport·되돌리기)에서 온 선택은 접힌 조상을 펼쳐 보인다. 트리를 짓지 못하면 Warning을 남기고 접었다가 다음 문서 바뀜에서 다시 짓는다.
 5. **맞추기.** 문서 선택이 바뀌면 트리 선택을 알림 없이 맞춘다. 사용자가 트리에서 고르면 `EditCommands::Select`(Replace `[Actor, 컴포넌트…]`) 한 번이다. Actor 행이 고른 것에 들어 있으면 Actor만 보낸다. 모두 풀린 선택은 보내지 않고 앞 선택으로 되돌린다.
 6. **비율**은 `InspectorUserSettings::componentTreeRatio`(0.05–0.95, 기본 0.2)다. 끌기가 끝날 때 한 번 저장한다. 탭 넷이 같은 값을 쓴다.
@@ -131,15 +131,15 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 
 #### 47.6.1 구현 세부
 
-1. **동작은 화면 없는 `ComponentActions`에 모은다**(EditorBackend `WorldEditing`). Inspector와 viewport가 같은 함수를 쓴다. 함수는 `Add`·`Rename`·`Delete`·`CheckAttach`·`Attach`·`Detach`이고 각각 되돌리기 하나다. 여러 명령이 드는 동작은 범위 하나로 묶고, 중간에 실패하면 범위를 취소한다.
+1. **동작은 화면 없는 `ComponentActions`에 모은다**(EditorBackend `WorldEditing`). Inspector와 viewport가 같은 함수를 쓴다. 함수는 `Add`·`Rename`·`Delete`·`Drop`이고 각각 되돌리기 하나다. 부착 판정은 `CheckAttachComponents`(10)이고, `Drop`이 판정대로 붙이거나 뗀다. 여러 명령이 드는 동작은 범위 하나로 묶고, 중간에 실패하면 범위를 취소한다.
 2. **`Component::label`.** `Actor::label`과 같은 규칙이다(EditorOnly, 상한 256 byte, 쿠킹 본문에 없음). 상한은 `WorldDocument::CheckEdit`이 건다. 비면 47.4.1의 이름을 보인다. 선언 subobject의 `label`은 화면에서 쓰지 않는다.
-3. **기본 이름.** 타입 표시 이름에서 끝의 "Component"를 뺀 것이다. 그 Actor의 다른 컴포넌트가 보이는 이름과 겹치면(ASCII 대소문자 무시) 1부터 가장 작은 번호를 붙인다. 기본 도형은 도형 이름이 바탕이다. 만들 때 `label`에 적는다.
+3. **기본 이름.** 타입의 도구 이름에서 끝의 "Component"를 뺀 것이다(UE처럼 클래스 이름이고 옮기지 않는다. 예: `PointLight`). 트리에 보이는 이름과 겹침을 보는 이름은 늘 같다(`ComponentActions::NameOf`). 그 Actor의 다른 컴포넌트가 보이는 이름과 겹치면(ASCII 대소문자 무시) 1부터 가장 작은 번호를 붙인다. 기본 도형은 도형 이름이 바탕이다. 만들 때 `label`에 적는다.
 4. **더하기(STD301).** 부모는 트리에서 고른 첫 SceneComponent다. SceneComponent가 아니거나 Actor 행이면 루트다. 상대 변환은 0으로 붙인다. 만든 것이 SceneComponent가 아니면 붙이지 않는다. 한 범위 "Add Component"에 생성·부착·이름·도형 메시·선택이 들어간다. 이어서 여는 이름 편집은 따로 기록한다. UE는 하나로 합치지만, 그러려면 사용자가 글을 쓰는 동안 범위를 열어 두어야 하고 그 사이 다른 편집이 모두 막힌다.
 5. **이름 겹침.** 선언 컴포넌트는 필드 이름으로 견준다. 더한 것은 `label`이고, 비었으면 3의 기본 이름이다.
-6. **더하기 목록 `ComponentCatalog`**(Inspector). 묶음 순서는 Common, Basic Shapes, 나머지 이름순이다. Common은 `StaticMeshComponent`·`SkeletalMeshComponent`·`PointLightComponent`·`AudioComponent`·`SceneComponent` 가운데 있는 것이고, 자기 묶음에도 나온다. 고를 수 있는 타입은 `Component` 파생이면서 Abstract·Deprecated·NotPlaceable·HiddenInPicker가 아닌 것이다. 엔진 컴포넌트에는 `ROCKS_CLASS`에 `Category`(UE `ClassGroup`)와 `DisplayName`(끝의 "Component"를 뺀 이름)을 적는다. UE에서 `BlueprintSpawnableComponent`가 아닌 것(입력·경로 따라가기·캐릭터 이동·반사 캡처 등)은 `HiddenInPicker`다. 기본값이 Static인 컴포넌트는 반사 캡처뿐이라, 목록에서 고른 것은 늘 부모에 붙일 수 있다. 도형 표는 LevelEditor의 `PlacementCatalog`와 같이 쓰도록 EditorFramework `Style/BasicShapes`로 옮긴다.
+6. **더하기 목록 `ComponentCatalog`**(Inspector). 묶음 순서는 Common, Basic Shapes, 나머지 이름순이다. Common은 `StaticMeshComponent`·`SkeletalMeshComponent`·`PointLightComponent`·`AudioComponent`·`SceneComponent` 가운데 있는 것이고, 자기 묶음에도 나온다. 고를 수 있는 타입은 `Component` 파생이면서 Abstract·Deprecated·NotPlaceable·HiddenInPicker가 아닌 것이다. 엔진 컴포넌트에는 `ROCKS_CLASS`에 `Category`(UE `ClassGroup`)와 `DisplayName`(끝의 "Component"를 뺀 이름)을 적는다. UE에서 `BlueprintSpawnableComponent`가 아닌 것(입력·경로 따라가기·캐릭터 이동·반사 캡처 등)은 `HiddenInPicker`다. 이 표시는 클래스 참조 필드의 고르기 목록에서도 그 타입을 뺀다. UE는 빼지 않지만, 지금 그런 타입을 받는 클래스 참조 필드는 없다. 생기면 "더하기 목록에만 없음" 표시를 따로 둔다. UE에 묶음이 없는 `CameraShakeSourceComponent`·`SplineNavModifierComponent`에는 묶음을 정해 주고, LOD Sync는 UE의 "Component" 대신 "Rendering"에 둔다. 기본값이 Static인 컴포넌트는 반사 캡처뿐이라, 목록에서 고른 것은 늘 부모에 붙일 수 있다. 도형 표는 LevelEditor의 `PlacementCatalog`와 같이 쓰도록 EditorFramework `Style/BasicShapes`로 옮긴다.
 7. **더하기 단추.** 이름 줄의 잠금 단추 왼쪽에 "Add"와 더하기 아이콘(SVG)이다. 툴팁은 "Adds a new component to this actor"다. Actor가 하나이고, WorldSettings가 아니고, Tryout 중이 아닐 때만 보인다. 목록은 폭 250, 높이 400까지이고 열리면 검색 칸에 초점이 간다. 위·아래와 Enter로 고른다. 검색은 이름과 묶음 이름을 본다.
-8. **이름 바꾸기.** 행의 이름 칸을 `InlineEditableText`로 바꾼다. 선언 subobject와 Actor 행은 읽기 전용이다. Actor 이름은 Outliner에서 바꾼다. 빈 이름은 `label`을 비운다. 겹친 이름과 너무 긴 이름은 거부하고 글을 보인다.
-9. **삭제.** 고른 것 가운데 지울 수 있는 것만 지운다. 하나도 없으면 명령이 꺼진다. 지운 뒤 고를 것은 47.1의 UE 규칙이고 같은 범위에 기록한다. 자식은 `DestroyObjects`가 부모에 다시 붙인다. viewport와 Edit 메뉴의 Delete도 컴포넌트가 골라져 있으면 이 함수를 쓴다. 지울 수 없는 컴포넌트뿐이면 Actor를 지우지 않고 명령이 꺼진다(UE도 Actor를 지우지 않는다).
+8. **이름 바꾸기.** 행의 이름 칸을 `InlineEditableText`로 바꾼다. 선언 subobject와 Actor 행은 읽기 전용이다. Actor 이름은 Outliner에서 바꾼다. 빈 이름은 `label`을 비운다. 겹친 이름과 너무 긴 이름은 거부하고 글을 보인다. 바꾸지 않은 이름은 다른 것과 같아도 거부하지 않는다.
+9. **삭제.** 고른 것 가운데 지울 수 있는 것만 지운다. 하나도 없으면 명령이 꺼진다. 지운 뒤 고를 것은 47.1의 UE 규칙이고 같은 범위에 기록한다. 자식은 `DestroyObjects`가 부모에 다시 붙인다. viewport에는 지금까지 Delete가 없었다. 레벨 viewport 패널이 셸 Generic의 Delete를 받아 `LevelSelection::Delete`를 부른다. 이 함수는 컴포넌트가 골라져 있으면 `ComponentActions::Delete`, 아니면 Actor 삭제를 쓴다. Tryout 중에는 꺼진다. Outliner의 Delete도 같은 함수다. UE Outliner도 자기 Delete가 없으면 레벨 선택을 지우는 `DELETE` 명령을 부른다(`ActorBrowsingMode.cpp`). 그래서 검색이나 접힘으로 보이지 않는 고른 Actor도 지우고, 컴포넌트가 골라져 있으면 컴포넌트를 지운다. Edit 메뉴의 Delete는 PA6에서 같은 함수에 잇는다. 지울 수 없는 컴포넌트뿐이면 Actor를 지우지 않고 명령이 꺼진다(UE도 Actor를 지우지 않는다).
 10. **부착 판정.** `ComponentAttachCheck`의 값마다 글이 하나다. 순서는 UE와 같다.
 
 | 판정 | 글 |
@@ -158,8 +158,8 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 받음 | Drop here to attach {Name} to {Target}. |
 
 여럿이면 받는 글은 "the selected components"를 쓴다. Actor 행에 놓으면 루트에 놓은 것과 같다. 고른 것 가운데 조상이 함께 있으면 자식은 빼고 옮긴다. 월드 변환은 지킨다(UE `KeepWorldTransform`). 놓는 순간 다시 판정한다.
-11. **두 번 누르기.** 세션 알림 `EditorLevelSession::RequestFrameSelection`을 새로 둔다. viewport 추적기가 받아 모든 원근 viewport를 선택에 맞춘다. Outliner의 두 번 누르기도 같은 길이다. Actor 행은 Actor에 맞춘다.
-12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Rename·Delete)과 viewport로 넘기는 키(37장 STD276)를 받는다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있고, 그때 고름은 그 탭만 바뀐다.
+11. **두 번 누르기.** 세션 알림 `EditorLevelSession::RequestFrame(objects)`를 새로 둔다. 레벨 viewport 패널마다 이 알림을 받아 자기 화면을 그 대상에 맞춘다. 트리는 누른 행의 객체를 보낸다(UE도 누른 컴포넌트를 넘긴다). 편집기 선택을 쓰지 않으므로 잠긴 탭에서도 누른 것에 맞춘다. Actor 행은 Actor에 맞춘다. Outliner는 지금 선택을 보내는 `RequestFrameSelection`을 부른다.
+12. **키와 문맥 메뉴.** 트리에 초점이 있으면 셸 Generic 명령(Rename·Delete)을 먼저 받고, 받지 않은 키는 viewport로 넘긴다(37장 STD276). Inspector는 LevelEditor 모듈을 모르므로 셸 객체 `LevelViewportKeys`(EditorFramework, `PanelContext::levelKeys`)로 보내고 LevelEditor가 받는 쪽을 건다. 문맥 메뉴는 Rename·Delete와 Undo·Redo다. Undo·Redo의 글은 File 메뉴·Outliner와 같은 `UndoMenuText`·`RedoMenuText`다. 행이 아닌 빈 자리를 누르면 메뉴를 열지 않는다. 잠긴 탭에서도 편집할 수 있다. 그때 `ComponentEditTarget::selects`가 거짓이라 편집기 선택은 그대로이고 그 탭의 고름만 바뀐다. 잠긴 탭에서 고른 것을 지우면 남은 고름을 보이고, 남은 것이 없으면 Actor를 보인다.
 13. **Tryout 중**에는 단추를 숨기고 이름·삭제·끌기를 끈다.
 
 ### 47.7 시험
@@ -170,6 +170,7 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 - EditorTests(CT2): 컴포넌트 범주가 Actor 속성에 나옴과 순서, 합친 범주, instance 둘이면 묶음 행과 persistId, 쓰기·되돌리기·기본값이 컴포넌트에 감, Actor 여럿의 같은 필드 묶기, 비운 필드 제외, 더한 컴포넌트 제외, 컴포넌트 배치가 instance에만 적용됨, 고른 컴포넌트의 Transform 행.
 - EditorTests(CT3): 더하기 자리(고른 것·루트·루트 없음·Scene이 아님), 기본 이름 번호, 이름 겹침·빈 이름·상한, 삭제 뒤 자식과 고를 것, 지울 수 없는 것이 섞인 선택, viewport Delete, 부착 판정 문구마다 양성·음성, 각각 되돌리기 하나와 중간 실패의 취소, 더하기 목록의 묶음 순서·검색·거름, 두 번 누르기 알림.
 - EngineTests: Component `label` 저장·다시 읽기, 쿠킹 본문에 없음.
+- self-test(CT3): 더하기 목록 캡처(InspectorAddComponent.ppm), Cube를 더한 뒤 열린 이름 편집 캡처(InspectorRenameComponent.ppm), 되돌리면 앞 트리.
 - 화면: 실제 에디터에서 큐브·점 광원·트리거를 놓고 컴포넌트를 골라 필드가 바뀌는지, 값을 바꾸면 viewport가 따라오는지 캡처한다.
 
 ### 47.8 단계
@@ -190,4 +191,6 @@ UE와 같다(47.1). 선언 subobject 컴포넌트의 범주를 Actor 속성에 �
 | 4 | 2026-12-22 | CT1 리뷰 반영(47.4·47.4.1 4·7): 접힘과 강조, 잠긴 탭의 사라진 컴포넌트, 짓기 실패 뒤 다시 짓기, 시각화 컴포넌트는 생길 때. UE와 다른 점: 컴포넌트를 고른 채 사각형으로 고르면 UE는 컴포넌트를, Rocks는 Actor를 고른다 |
 | 5 | 2026-12-22 | CT2: UE의 instance 묶음 행·Transform 숨김 확인(47.1), 구현 세부(47.5.1), 시험(47.7). 리뷰 반영: 파괴 대기 컴포넌트, 묶음 행의 처음 펼침과 고급 묶음 |
 | 6 | 2026-12-22 | CT3: UE 더하기 목록·이름·삭제 뒤 선택 확인(47.1), 구현 세부(47.6.1), STD301 |
-| 7 | 2026-12-23 | 직접 고른 컴포넌트의 외곽선 표시가 `SelectedComponent`로 바뀜(렌더 45.2.13절 TNR1e) |
+| 7 | 2026-12-22 | CT3 구현에 맞춤(47.6.1 1·9·11·12): 부착 판정과 `Drop`, viewport Delete가 새 명령임, 맞추기 알림은 viewport 패널이 받음, 키 전달 `LevelViewportKeys`, 잠긴 탭의 편집 |
+| 8 | 2026-12-22 | CT3 리뷰 반영(47.6.1 3·6·8·9·11): 보이는 이름과 겹침을 보는 이름을 하나로, 맞추기는 누른 것으로(잠긴 탭), 바꾸지 않은 이름은 받음, Outliner Delete, UE와 다른 묶음 |
+| 9 | 2026-12-23 | 직접 고른 컴포넌트의 외곽선 표시가 `SelectedComponent`로 바뀜(렌더 45.2.13절 TNR1e) |

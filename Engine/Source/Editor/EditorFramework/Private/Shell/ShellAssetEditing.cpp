@@ -1,7 +1,10 @@
 #include "ShellAssetEditing.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
@@ -10,8 +13,30 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// 함께 저장 알림 글자다(Docs/Design/MeshEditor 10.11절 4).
+constexpr TextLiteral AlsoSavedOneText =
+    Loc("Shell.AssetSave.AlsoSavedOne", "Saved {Name} and {Other}");
+constexpr TextLiteral AlsoSavedManyText =
+    Loc("Shell.AssetSave.AlsoSavedMany", "Saved {Name} and {Count} other assets");
+
+// 논리 경로의 마지막 이름이다.
+StringView AssetNameOf(StringView path) noexcept {
+    usize start = path.ByteCount();
+    while (start > 0 && path.Data()[start - 1] != '/') {
+        --start;
+    }
+
+    return path.SliceBytes(start, path.ByteCount() - start);
+}
+
+} // namespace
 
 ShellAssetEditing::ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets,
                                      EditorLevelSession& levels,
@@ -116,7 +141,12 @@ Result<AssetDocument*> ShellAssetEditing::Open(AssetId id, AssetDiagnostic* fail
     return document;
 }
 
-Result<void> ShellAssetEditing::Save(AssetId id, AssetDiagnostic* failure) noexcept {
+Result<void> ShellAssetEditing::Save(AssetId id, AssetDiagnostic* failure,
+                                     Array<AssetId>* alsoSaved) noexcept {
+    if (alsoSaved != nullptr) {
+        alsoSaved->Clear();
+    }
+
     if (!editing_.IsStarted()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -126,17 +156,76 @@ Result<void> ShellAssetEditing::Save(AssetId id, AssetDiagnostic* failure) noexc
         return Result<void>::Failure(scope.Error());
     }
 
-    auto saved = editing_.Save(id, scope.Value().Lock(), {}, nullptr, failure);
-    if (saved && autosave_ != nullptr && autosave_->IsStarted()) {
-        if (auto forgot = autosave_->ForgetPackage(id); !forgot) {
-            Log::Warning(LogEditorFramework,
-                         "The autosave entry of a saved asset could not be removed ({Error}); the "
-                         "next autosave tick removes it",
-                         ErrorCodeName(forgot.Error()));
-        }
+    Array<AssetId> own(allocator_);
+    Array<AssetId>& also = alsoSaved != nullptr ? *alsoSaved : own;
+    auto saved = editing_.Save(id, scope.Value().Lock(), {}, nullptr, failure, &also);
+    // 앞서 저장한 것은 id가 실패해도 저장됐다.
+    for (const AssetId each : also) {
+        ForgetAutosave(each);
+    }
+
+    if (saved) {
+        ForgetAutosave(id);
     }
 
     return saved;
+}
+
+void ShellAssetEditing::ForgetAutosave(AssetId id) noexcept {
+    if (autosave_ == nullptr || !autosave_->IsStarted()) {
+        return;
+    }
+
+    if (auto forgot = autosave_->ForgetPackage(id); !forgot) {
+        Log::Warning(LogEditorFramework,
+                     "The autosave entry of a saved asset could not be removed ({Error}); the next "
+                     "autosave tick removes it",
+                     ErrorCodeName(forgot.Error()));
+    }
+}
+
+StringView ShellAssetEditing::PathOf(AssetId id) const noexcept {
+    if (auto indexed = assets_.Service().Index().FindById(id); indexed) {
+        return indexed.Value()->path.View();
+    }
+
+    const EditorPackageInfo* info = assets_.Packages().Find(id);
+    return info != nullptr ? info->logicalPath.View() : StringView();
+}
+
+StringView ShellAssetEditing::FailedFirstPath(AssetId id,
+                                              const AssetDiagnostic& failure) const noexcept {
+    return failure.asset.IsNull() || failure.asset == id ? StringView() : PathOf(failure.asset);
+}
+
+void ShellAssetEditing::ReportAlsoSaved(AssetId id, Span<const AssetId> also, bool saved) noexcept {
+    if (also.IsEmpty()) {
+        return;
+    }
+
+    for (const AssetId each : also) {
+        Log::Info(LogEditorFramework,
+                  "'{Other}' was saved before '{Path}' because a reimport changed both",
+                  PathOf(each), PathOf(id));
+    }
+
+    // id가 실패했으면 실패 창이 뜬다 — 저장됐다는 알림을 함께 띄우지 않는다.
+    if (!saved || notifications_ == nullptr) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    const Text name = Text::FromValue(AssetNameOf(PathOf(id)));
+    info.text =
+        also.Size() == 1
+            ? Text::Format(AlsoSavedOneText,
+                           {{"Name", name.Clone()},
+                            {"Other", Text::FromValue(AssetNameOf(PathOf(also[0])))}})
+            : Text::Format(AlsoSavedManyText,
+                           {{"Name", name.Clone()}, {"Count", static_cast<uint64>(also.Size())}});
+    info.defaultState = ui::NotificationCompletionState::Success;
+    // 원인은 Add가 Warning으로 남긴다(STD93).
+    (void)notifications_->Add(Move(info));
 }
 
 Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept {

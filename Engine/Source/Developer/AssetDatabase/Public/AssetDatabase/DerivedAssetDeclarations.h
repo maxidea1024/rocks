@@ -12,7 +12,7 @@
 
 namespace rocks {
 
-// 색인의 패키지들이 저장 태그로 선언한 레시피를 모아 둔 것이다(Docs/Design/AssetSystem 23.7절).
+// 색인의 패키지들이 저장 태그로 선언한 레시피를 모아 둔 것이다(Docs/Design/AssetSystem 24.7절).
 // 색인을 자주 푸는 쪽(에디터 소스)이 쥐고 ResolveDerivedAssets에 준다. 태그는 색인의 Revision이
 // 바뀐 때만 다시 읽는다. 색인 하나에 하나씩 쓰고 색인의 소유 스레드에서 부른다.
 class ROCKS_ASSETDATABASE_API DerivedAssetDeclarations final {

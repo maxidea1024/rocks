@@ -151,6 +151,9 @@ using WorldSubsystemType = SubsystemType<WorldSubsystem>;
 ROCKS_WORLD_API bool WorldSubsystemGameOnly(const void* owner) noexcept;
 // Editor World에서만 참이다 — 편집 World 전용 형.
 ROCKS_WORLD_API bool WorldSubsystemEditorOnly(const void* owner) noexcept;
+// Game·Editor·Tryout·Preview World에서 참이다 — 에셋 미리보기 World에도 서야 하는 형(렌더 장면,
+// 에셋 로드 — Docs/Design/RocksStrata 48.4절 2). 게임 규칙·저장 형은 넣지 않는다.
+ROCKS_WORLD_API bool WorldSubsystemWithPreview(const void* owner) noexcept;
 
 // World 모듈의 리플렉션 타입(Level·Actor·Component·SceneComponent — WorldOnly)을 registration에
 // 등록한다(rocks::generated::World::RegisterModuleTypes — 의존 모듈 CoreTypeBindings의 struct를

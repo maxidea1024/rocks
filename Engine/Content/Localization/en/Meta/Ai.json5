@@ -633,7 +633,7 @@
       "context": "rocks::EnvQueryGeneratorPerceivedActors::searchRadius Help"
     },
     "2c76858d-f593-11a8-685b-3c7620e43ad1": {
-      "source": "Blackboard Component",
+      "source": "Blackboard",
       "context": "rocks::BlackboardComponent DisplayName"
     },
     "2cfb9af5-de0d-0ef2-6402-d397c468cca7": {
@@ -1397,7 +1397,7 @@
       "context": "rocks::BtDecoratorCooldown::coolDownTime DisplayName"
     },
     "64413f03-12a1-1f84-eaca-47f8ed2651f3": {
-      "source": "Ai Perception Stimuli Source Component",
+      "source": "AI Perception Stimuli Source",
       "context": "rocks::AiPerceptionStimuliSourceComponent DisplayName"
     },
     "647405b0-ef63-8928-e132-b103fb8deb9f": {
@@ -2033,7 +2033,7 @@
       "context": "rocks::EnvQueryTestTrace DisplayName"
     },
     "96a0e491-94b1-0c41-c9b9-23dbc0bf7ded": {
-      "source": "Behavior Tree Component",
+      "source": "Behavior Tree",
       "context": "rocks::BehaviorTreeComponent DisplayName"
     },
     "96a23495-eb12-9021-8fd4-70f310ec0532": {
@@ -2333,7 +2333,7 @@
       "context": "rocks::EnvQueryParametrizedRequest::queryTemplate Help"
     },
     "ac65c873-3cc7-1e6e-d409-2ba5278f5446": {
-      "source": "Ai Perception Component",
+      "source": "AI Perception",
       "context": "rocks::AiPerceptionComponent DisplayName"
     },
     "acc1c1ac-50c7-9eca-d6dd-b0e824a3a3d3": {

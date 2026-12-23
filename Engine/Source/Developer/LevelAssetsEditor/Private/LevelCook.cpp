@@ -550,7 +550,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         values.soft = Move(references.soft);
     }
 
-    // 저장 태그로 선언한 파생 에셋도 레벨이 참조한다(Docs/Design/AssetSystem 23.5절). 그래야 레벨과
+    // 저장 태그로 선언한 파생 에셋도 레벨이 참조한다(Docs/Design/AssetSystem 24.5절). 그래야 레벨과
     // 함께 로드되고 레벨이 있는 동안 메모리에 남는다. 값 본문에는 그 id가 없다.
     for (AssetId derived : context.derivedAssets) {
         AssetDiagnostic opened;

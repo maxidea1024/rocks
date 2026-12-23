@@ -28,6 +28,7 @@ namespace rocks::bake_extract {
 
 struct ExtractState;
 struct InstanceSurfaceInput;
+struct MaterialRecord;
 
 // 표면 너겟 키다(Docs/Design/Ignis 14.9.5절 "캐시"·14.9.9절 IG4a5d). 채널 값에 닿는 입력을 모두
 // 담는다. two-sided와 clip은 채널 값을 바꾸지 않아 넣지 않는다. 조합·텍스처·메시 부분은 한 번만
@@ -59,13 +60,21 @@ public:
     Result<ContentHash> MaterialDigest(uint32 combo,
                                        const bake_surface::BakeSurfacePlan& plan) noexcept;
 
+    // 하늘에 넣는 구름 머티리얼(ExtractState::cloudMaterial)의 요약이다. 상수 블록까지 평가한
+    // 것이어야 한다.
+    Result<ContentHash> CloudDigest() noexcept;
+
+    // 하늘에 찍는 sky 재질(ExtractState::skyMaterials의 number 번)의 요약이다. 조건은 같다.
+    Result<ContentHash> SkyDigest(uint32 number) noexcept;
+
     // ExtractState::meshes의 mesh 번 LOD의 빌드 자료 해시다(Initialize 없이도 부른다).
     Result<ContentHash> MeshDigest(uint32 mesh, uint32 lod) noexcept;
 
 private:
     Result<ContentHash> ComboDigest(uint32 combo) noexcept;
+    Result<ContentHash> RecordDigest(const MaterialRecord& record) noexcept;
     Result<ContentHash> TextureDigest(uint32 source) noexcept;
-    Result<void> WriteTextures(NuggetKeyWriter& writer, uint32 combo) noexcept;
+    Result<void> WriteTextures(NuggetKeyWriter& writer, const MaterialRecord& record) noexcept;
     Result<void> WriteTextureBuild(NuggetKeyWriter& writer,
                                    const bake_texture::BakeTextureSource& source) noexcept;
     Result<void> WriteHead(NuggetKeyWriter& writer, uint32 combo,

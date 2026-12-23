@@ -9,7 +9,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Object/ConstructionContext.h>
 
-// 색인의 가상 항목(파생 에셋)을 만들어 여는 구현이다(Docs/Design/AssetSystem 23.6절).
+// 색인의 가상 항목(파생 에셋)을 만들어 여는 구현이다(Docs/Design/AssetSystem 24.6절).
 namespace rocks {
 
 namespace {

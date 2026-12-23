@@ -889,7 +889,7 @@ private:
         return found.Value();
     }
 
-    // entry가 선언한 파생 에셋 하나다(23.5절). 풀린 것은 Hard처럼 따라가고, 풀리지 않은 것은
+    // entry가 선언한 파생 에셋 하나다(24.5절). 풀린 것은 Hard처럼 따라가고, 풀리지 않은 것은
     // entry의 오류다. 원본의 문제는 파생 항목 자신의 Hard 간선이 진단하고, 여기서는 어느 패키지의
     // 선언인지를 로그로 남긴다.
     void FollowDerived(const AssetIndexEntry& entry, const DerivedAssetEdge& edge) noexcept {
@@ -1014,7 +1014,7 @@ private:
                     Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry.asset);
                 }
             } else if (found.Value()->derived) {
-                // 뿌리로 넣으면 쿠킹하지 않는 레벨의 낡은 선언이 매니페스트에 남는다(23.5절).
+                // 뿌리로 넣으면 쿠킹하지 않는 레벨의 낡은 선언이 매니페스트에 남는다(24.5절).
                 Keep(existingDerived_.TryPushBack(entry.asset));
             } else if (IsNever(*found.Value())) {
                 Keep(out_.removed.TryPushBack(entry.asset));

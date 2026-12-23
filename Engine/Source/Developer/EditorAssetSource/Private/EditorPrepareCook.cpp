@@ -186,7 +186,7 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     targetRequest.types = config.types;
     targetRequest.settings = &impl.settings;
     targetRequest.engineContent = config.engineContent;
-    // 파생 에셋은 경로로 찾을 수 없으므로 id로 준다(23.5절).
+    // 파생 에셋은 경로로 찾을 수 없으므로 id로 준다(24.5절).
     targetRequest.assets = job.rootIds.View();
     // 프로파일별 의존 제외(AssetSystem 10.2절 "IG1c1 개정" — 소스는 호스트 프로파일로 쿠킹한다).
     targetRequest.processors = config.processors;
@@ -466,7 +466,7 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
     // 스냅숏(Thread): 셸 색인이 바뀌었으면 넘기기 전에 복사한다. 준비 스레드가 쉬고 소스 집합은
     // CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4). 실패하면 옛 스냅숏으로 쿠킹하지 않고
     // 그 기록이 실패다(스냅숏은 옛 판 그대로). 같은 layout이라 복사 실패는 할당 실패뿐이다.
-    // 파생 에셋의 가상 항목만 바뀌었으면 그 부분만 복사한다(23.7절).
+    // 파생 에셋의 가상 항목만 바뀌었으면 그 부분만 복사한다(24.7절).
     const AssetIndex& index = *impl.config.index;
     const bool entriesChanged =
         detail::EditorPrepareThreaded(impl) && impl.snapshot->Revision() != index.Revision();
@@ -504,7 +504,7 @@ void PerformEditorJob(EditorAssetSource::Impl& impl) noexcept {
     // 쿠킹 pass는 OnPrepared까지다(지형 14.6.1절): listener가 셰이더 묶음을 이 일의 cookKey로 다시
     // 만들 수 있다.
     CookPassScope pass(*impl.config.processors);
-    // listener가 파생 머티리얼을 열 수도 있으므로 아래의 닫기까지 건다(23.6절).
+    // listener가 파생 머티리얼을 열 수도 있으므로 아래의 닫기까지 건다(24.6절).
     const DerivedGeneratorScope generators(*impl.packages,
                                            impl.config.processors->DerivedGenerators());
     Result<void> ran = pass.Begin();

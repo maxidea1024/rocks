@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 이름 → 파생 에셋 생성기 테이블이다(Docs/Design/AssetSystem 23.3절). 생성기는 빌림이고 테이블보다
+// 이름 → 파생 에셋 생성기 테이블이다(Docs/Design/AssetSystem 24.3절). 생성기는 빌림이고 테이블보다
 // 오래 산다. 등록을 마친 뒤의 Find는 여러 스레드가 함께 불러도 된다.
 class ROCKS_ASSETDATABASE_API DerivedAssetGeneratorTable {
 public:

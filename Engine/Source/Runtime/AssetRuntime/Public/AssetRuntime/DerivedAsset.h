@@ -8,7 +8,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 
-// 파생 에셋의 레시피와 저장 태그다(Docs/Design/AssetSystem/23-DerivedAssets.ko.md 23.1·23.2절).
+// 파생 에셋의 레시피와 저장 태그다(Docs/Design/AssetSystem/24-DerivedAssets.ko.md 24.1·24.2절).
 // 파생 에셋은 다른 에셋 하나와 짧은 값에서 정해지는, 파일이 없는 에셋이다. 쿠커와 에디터 소스가
 // 레시피에서 메모리에 만든다. 패키지는 쓰는 레시피를 태그로 내고, 파생 id는 저장하지 않고
 // 레시피에서 계산한다(복제한 패키지의 태그는 사본 원본을 가리키므로 id도 따라 바뀐다).

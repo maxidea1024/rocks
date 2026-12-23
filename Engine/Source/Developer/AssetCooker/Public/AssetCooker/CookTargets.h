@@ -111,7 +111,7 @@ struct CookTargetRequest {
     // 부분 쿠킹의 인자 경로(에셋·디렉터리 — ClassifyCookPath 형식)다. Game에서 비면 전체 쿠킹이다.
     // EditorSource는 에셋 경로만 받는다.
     Span<const StringView> paths{};
-    // EditorSource의 뿌리 에셋 id다. 색인의 가상 항목(파생 에셋 — Docs/Design/AssetSystem 23.5절)은
+    // EditorSource의 뿌리 에셋 id다. 색인의 가상 항목(파생 에셋 — Docs/Design/AssetSystem 24.5절)은
     // 경로로 찾을 수 없어 id로 준다. 색인에 없으면 오류 MissingDependency(asset = 그 id)다.
     // Game에서 비지 않으면 InvalidArgument다.
     Span<const AssetId> assets{};
@@ -168,7 +168,7 @@ struct CookTargetSet {
 // InvalidPath, 같은 경로 원본 DuplicatePath, 원본과 대표 타입이 다르면 TypeMismatch, 판 자신이
 // 같은 id면 DuplicateAssetId(asset = 판)이고 그 판은 쿠킹하지 않는다. 에디터 소스 모드는 판을
 // 넣지 않는다.
-// 파생 에셋(Docs/Design/AssetSystem 23.5절): 대상이 저장 태그로 선언한 가상 항목은 Hard처럼
+// 파생 에셋(Docs/Design/AssetSystem 24.5절): 대상이 저장 태그로 선언한 가상 항목은 Hard처럼
 // 따라간다. 부분 쿠킹의 기존 매니페스트에 있는 가상 항목은 뿌리가 아니고, 선언으로 닿지 않으면
 // removed다. 대상의 선언이 풀리지 않으면 오류 진단이다(asset = 선언한 에셋): 태그 형식·값 거부
 // CorruptPackage, 모르는 생성기 UnsupportedVersion(related = 파생 id), 디스크 에셋과 같은 id

@@ -39,6 +39,12 @@ struct AppearanceReader {
 
             return Out::Success({{}, {}, {bytes, image.buffer_view->size}});
         }
+
+        // uri도 bufferView도 없는 그림은 잘못된 문서다(없는 파일이 아니다).
+        if (image.uri == nullptr) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
         StringView uri(image.uri);
         if (uri.StartsWith("data:")) {
             const auto comma = uri.Find(",");
@@ -74,6 +80,7 @@ struct AppearanceReader {
         return Out::Failure(ErrorCode::NotFound);
     }
 
+    // 그림 원본이 없으면(없어도 되는 외부 파일 — MeshEditor 10.12절 6) 성공이고 null이다.
     Result<ObjectHandle> Texture(const cgltf_texture& texture,
                                  material::SamplerType sampler) noexcept {
         using Out = Result<ObjectHandle>;
@@ -89,6 +96,10 @@ struct AppearanceReader {
         auto& allocator = mesh.source.GetAllocator();
         Array<uint8> scratch(allocator);
         auto source = Image(*texture.image, scratch);
+        if (!source && source.Error() == ErrorCode::NotFound) {
+            return Out::Success(ObjectHandle{});
+        }
+
         if (!source) {
             return Out::Failure(source.Error());
         }
@@ -188,6 +199,12 @@ struct AppearanceReader {
                 auto texture = Texture(*view.texture, sampler);
                 if (!texture) {
                     return Result<void>::Failure(texture.Error());
+                }
+
+                // 그림이 없으면 계수만 남는다. 곱할 그림을 전제한 법선·발광 계수는 뜻이 없어
+                // 기본값에 맡긴다.
+                if (texture.Value().IsNull() && (pin == "Normal" || pin == "EmissiveColor")) {
+                    return Result<void>::Success();
                 }
 
                 value.texture = texture.Value();
