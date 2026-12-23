@@ -20,8 +20,8 @@
 
 - 덮이지 않은 texel(라이트맵 UV 삼각형이 닿지 않음, 7.2절)은 덮음 0이다.
 - 표본점의 뒷면 hit 비율이 0.5를 넘는 texel(7.7절 유효성 — 벽 안에 든 texel)은 무효다. 무효 texel도 덮음 0으로 바꾼다. 값을 버리고 이웃에서 채운다. 검은 texel이 새어 나오지 않게 하기 위해서다.
-- 2단계 채우기: GPU Lightmass와 같이 2번 반복한다. 반복마다 덮음 0인 texel이 8방향 이웃 중 처음 만난 유효 texel(고정 순서: 위·아래·왼쪽·오른쪽·대각 넷) 값을 복사한다. denoise 입력이 0으로 끌려가지 않게 하는 용도다. 이 texel은 denoise 뒤 다시 덮음 0으로 돌아간다(최종 채우기는 6단계 dilation).
-- 무효 texel 수는 할당마다 빌드 보고에 남고, 할당의 10%를 넘으면 IGN013(Warning, 인스턴스 경로 — 4.6절)을 낸다. 대개 라이트맵 UV가 벽 안으로 들어간 경우다.
+- 2단계 채우기: GPU Lightmass와 같이 2번 반복한다. 반복마다 덮음 0인 texel이 8방향 이웃 중 처음 만난 유효 texel 값을 복사한다. 순서는 오른쪽 열을 아래·가운데·위, 가운데 열을 아래·위, 왼쪽 열을 아래·가운데·위다(UE가 마지막에 쓰는 이웃부터다). denoise 입력이 0으로 끌려가지 않게 하는 용도다. 이 texel은 denoise 뒤 다시 덮음 0으로 돌아간다(최종 채우기는 6단계 dilation).
+- 무효 texel 수는 할당마다 빌드 보고에 남고, 덮인 texel의 3/4을 넘으면 IGN013(Warning, 인스턴스 경로 — 4.6절)을 낸다. 물체가 거의 묻혔거나 법선이 뒤집힌 경우다. 기준을 더 낮추면 정상 장면에서 늘 경고가 난다. 바닥에 놓인 상자는 묻힌 밑면만으로 16%이고, 두께 있는 방의 벽은 바깥 면 때문에 34–67%다(Cornell box에서 잼).
 
 ### 10.2 seam
 
@@ -33,7 +33,7 @@
 - OIDN: Intel Open Image Denoise의 `RTLightmap` 필터다. CPU 장치만 쓴다(GPU 장치는 판·드라이버에 따라 결과가 달라진다). 색 계수(입사 조도)는 √ 톤매핑 후 걸고 제곱으로 되돌린다. 방향 SH(휘도 SH)는 `directional` 옵션으로 건다. UE와 같다(`GL/LightmapDenoising.cpp:7–63, 152–343`). 할당 크기는 64 단위로 올린 크기 등급마다 필터를 하나씩 재사용한다.
 - FireflyRemover: 5×5 창의 유효한 texel(자기 포함) 75%보다 1.01배 이상 밝으면 중앙값으로 바꾼다(UE `SimpleFireflyFilter`, `:86–150` — 세부 14.15.4절).
 - denoise하지 않는 것: 정적 그림자 SDF(UE도 하지 않음 — `GL/LightmapRenderer.cpp:3504–3506`), 볼륨 라이트맵. 하늘 가림 bent normal은 UE `DenoiseSkyBentNormal`(`:345–430`)과 같이 건다.
-- 결정성: OIDN은 아키텍처마다 명령 집합 하나(x64 SSE4.2, Arm64 NEON)로만 만들고(IGD97), 스레드 수가 결과를 바꾸지 않는다(14.15.5절). 그래서 x64 기계끼리는 결과가 같다. tiling을 정하는 필터 `maxMemoryMB`는 기계 메모리와 무관한 고정값 2048로 둔다. denoiser의 신원(판, 가중치와 패치의 해시)은 할당 파일과 게시한 자료의 백엔드 판에 들어간다. 스레드 수 불변은 13.10절 시험으로 확인한다.
+- 결정성: OIDN은 아키텍처마다 명령 집합 하나(x64 SSE4.2, Arm64 NEON)로만 만들고(IGD97), 스레드 수가 결과를 바꾸지 않는다(14.15.5절). 그래서 x64 기계끼리는 결과가 같다. tiling을 정하는 필터 `maxMemoryMB`는 기계 메모리와 무관한 고정값 2048로 둔다. denoiser의 신원(판, 원본·가중치 파일의 해시, ISPC 신원)은 할당 파일과 게시한 자료의 백엔드 판에 들어간다. 스레드 수 불변은 13.10절 시험으로 확인한다.
 - OIDN은 ThirdParty에 둔다(14.4·14.15.5절). OIDN을 쓸 수 없는 빌드(플랫폼 미지원)에서 `denoise` = `OnCompletion`·`denoiser` = `Oidn`이면 굽기는 시작 전에 IGN014 오류다(조용히 끄지 않는다).
 
 ### 10.4 인코딩·mip·dilation·압축
@@ -49,11 +49,11 @@
 
 | 텍스처 | 원본 형식 | 압축(데스크톱) | 압축 끔 |
 | --- | --- | --- | --- |
-| HQ 계수 | BGRA8 | BC3(alpha 있음) | BGRA8 |
-| LQ 계수 | BGRA8 | BC1(alpha 없음 — UE `CompressionNoAlpha`) | BGRA8 |
-| 하늘 가림 | BGRA8 | BC3 | BGRA8 |
+| HQ 계수 | RGBA8 | BC3(alpha 있음) | RGBA8 |
+| LQ 계수 | RGBA8 | BC1(alpha 없음 — UE `CompressionNoAlpha`) | RGBA8 |
+| 하늘 가림 | RGBA8 | BC3 | RGBA8 |
 | AO mask(IG11) | G8 | BC4 | G8 |
-| 정적 그림자 | G8·BGRA8 | 압축 없음(항상) | 같음 |
+| 정적 그림자 | G8·RGBA8 | 압축 없음(항상) | 같음 |
 
 - 모바일 대상의 형식은 텍스처 파이프라인의 플랫폼 대응(BC3 → ASTC·ETC2 RGBA, BC1 → ASTC·ETC2 RGB)이 정한다. Ignis는 압축 설정만 준다.
 - UE 근거: `EN/Private/LightMap.cpp:1433–1435`(하늘 가림), `:1511–1514`(AO mask BC4), `:1588–1589`(그림자 압축 없음), `:1632–1634`(계수, LQ는 alpha 없음).

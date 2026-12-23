@@ -10,7 +10,8 @@ BakeExtractResult::BakeExtractResult() noexcept
       volumeLevels(detail::IgnisAllocator()), instanceFingerprints(detail::IgnisAllocator()),
       lightFingerprints(detail::IgnisAllocator()), levelFingerprints(detail::IgnisAllocator()),
       bakedObjects(detail::IgnisAllocator()), allocationObjects(detail::IgnisAllocator()),
-      bakedLevels(detail::IgnisAllocator()), bakedLevelInstances(detail::IgnisAllocator()) {
+      bakedLevels(detail::IgnisAllocator()), bakedLevelInstances(detail::IgnisAllocator()),
+      publishLevels(detail::IgnisAllocator()) {
 }
 
 } // namespace rocks
