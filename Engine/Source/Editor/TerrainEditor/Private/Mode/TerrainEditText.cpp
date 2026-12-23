@@ -138,6 +138,14 @@ constexpr TextLiteral ExportNoticeFailed =
 constexpr TextLiteral ExportNoticeFormat =
     Loc("TerrainEditor.Transfer.ExportFormat",
         "The terrain cannot be written to a file with this extension.");
+constexpr TextLiteral ExportNoticeRegionChanged =
+    Loc("TerrainEditor.Region.ExportChanged",
+        "The copied data changed while the files were chosen. Export again.");
+constexpr TextLiteral ImportNoticeRegionMissing =
+    Loc("TerrainEditor.Region.MissingFile",
+        "Choose the gizmo heightmap file and a file for every checked layer.");
+constexpr TextLiteral ImportNoticeReason =
+    Loc("TerrainEditor.Transfer.FileReason", "{File}: {Reason}");
 constexpr TextLiteral ImportNoticeDone = Loc("TerrainEditor.Transfer.Imported", "Imported {File}.");
 constexpr TextLiteral ImportNoticeDoneFiles =
     Loc("TerrainEditor.Transfer.ImportedFiles", "Imported {Count} files.");
@@ -367,16 +375,33 @@ Text TerrainExportedText(StringView file, usize count) noexcept {
                      : ExportNoticeDone.Format({{"File", Text::FromValue(file)}});
 }
 
-Text TerrainExportClashText() noexcept {
-    return Text(ExportNoticeClash);
+Text TerrainExportProblemText(TerrainExportProblem problem) noexcept {
+    switch (problem) {
+    case TerrainExportProblem::UnknownFormat:
+        return Text(ExportNoticeFormat);
+    case TerrainExportProblem::Clash:
+        return Text(ExportNoticeClash);
+    case TerrainExportProblem::None:
+        break;
+    }
+
+    return {};
+}
+
+Text TerrainRegionExportChangedText() noexcept {
+    return Text(ExportNoticeRegionChanged);
+}
+
+Text TerrainRegionMissingFileText() noexcept {
+    return Text(ImportNoticeRegionMissing);
+}
+
+Text TerrainFileReasonText(StringView file, Text&& reason) noexcept {
+    return ImportNoticeReason.Format({{"File", Text::FromValue(file)}, {"Reason", Move(reason)}});
 }
 
 Text TerrainExportFailedText() noexcept {
     return Text(ExportNoticeFailed);
-}
-
-Text TerrainExportFormatText() noexcept {
-    return Text(ExportNoticeFormat);
 }
 
 Text TerrainImportedText(StringView file, usize count) noexcept {

@@ -9,6 +9,7 @@
 #include "../Tools/TerrainToolKind.h"
 #include "../Tools/TerrainToolMode.h"
 #include "../Tools/TerrainToolTable.h"
+#include "TerrainRegionExportSteps.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -103,8 +104,10 @@ public:
         browseRegion_ = Move(browse);
     }
 
-    // 복사한 높이를 내보내는 단추가 부를 함수다. 쓸 파일을 고르게 하고 ExportRegion을 부른다.
-    void SetOnSaveRegion(Delegate<void()>&& save) noexcept {
+    // 복사한 영역의 item을 내보낼 파일을 물을 함수다. folder에서 저장 창을 열고 고른 파일로
+    // ExportRegion을 부른다. 취소하면 부르지 않는다.
+    void SetOnSaveRegion(
+        Delegate<void(StringView folder, const TerrainRegionExport::Item& item)>&& save) noexcept {
         saveRegion_ = Move(save);
     }
 
@@ -122,12 +125,9 @@ public:
         }
     }
 
-    // 저장 창이 고른 path에 복사한 높이를 쓴다. 모드를 놓았으면 아무 일도 없다.
-    void ExportRegion(StringView path) noexcept {
-        if (mode_ != nullptr) {
-            mode_->ExportRegionFile(path);
-        }
-    }
+    // 저장 창이 고른 path를 지금 묻던 것의 파일로 정하고 다음 것을 묻는다. 모두 정했으면 쓴다.
+    // 모드를 놓았으면 아무 일도 없다.
+    void ExportRegion(StringView path) noexcept;
 
     // 칠 layer의 파일을 고르는 단추("...")가 부를 함수다. 인자는 칠 layer의 이름이다. Attach한 뒤에
     // 부른다.
@@ -436,6 +436,8 @@ private:
     void PressBrowseRegion() noexcept;
     void PressRegionImport() noexcept;
     void PressRegionExport() noexcept;
+    // 다음 파일을 묻거나, 모두 정했으면 쓴다.
+    void ContinueRegionExport() noexcept;
     void PressResize() noexcept;
     void PressBrowseExport() noexcept;
     void PressBrowseLayer(StringView layer) noexcept;
@@ -446,7 +448,8 @@ private:
     Delegate<void()> browse_;
     Delegate<void()> browseExport_;
     Delegate<void()> browseRegion_;
-    Delegate<void()> saveRegion_;
+    Delegate<void(StringView, const TerrainRegionExport::Item&)> saveRegion_;
+    TerrainRegionExportSteps regionExport_;
     editor::InspectorRowUi rowUi_;
     editor::InspectorRefreshRequest refresh_;
     // Target Layers 묶음의 목록이다. 모드를 놓으면 null이다.

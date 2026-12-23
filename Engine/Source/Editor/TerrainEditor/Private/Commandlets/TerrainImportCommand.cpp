@@ -3,18 +3,21 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Import/TerrainSampleReading.h"
 #include "../Import/TerrainFileTransfer.h"
 #include "../Import/TerrainImportReach.h"
 #include "../Mode/TerrainEditText.h"
 #include "../Mode/TerrainLayerBlock.h"
+#include "TerrainCommandFiles.h"
+#include "TerrainCommandImport.h"
 #include "TerrainCommandReport.h"
 #include "TerrainCommandTarget.h"
 #include "TerrainImportOptions.h"
 
 #include <Core/Error.h>
 #include <Core/Math/Rect.h>
+#include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -22,10 +25,9 @@
 #include <EditorFramework/Shell/ShellCommandletContext.h>
 #include <EditorFramework/Shell/ShellCommandletLevel.h>
 #include <Localization/Text.h>
-#include <Platform/File.h>
+#include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
-#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainImportPlacement.h>
 #include <World/World.h>
@@ -34,11 +36,11 @@ namespace rocks {
 
 namespace {
 
-// 열린 레벨의 target에 넣고 저장한다. reading은 연 파일이다.
+// 열린 레벨의 target에 넣고 저장한다. files는 연 파일들이다.
 Result<int32> ImportIntoLevel(const TerrainCommandReport& report,
                               editor::ShellCommandletContext& context, TerrainCommandTarget& target,
                               const TerrainImportOptions& options,
-                              TerrainHeightReading& reading) noexcept {
+                              TerrainCommandImport& files) noexcept {
     TerrainToolTarget& tool = target.Tool();
     if (const TerrainEditBlock block = TerrainLayerBlock(tool); block != TerrainEditBlock::None) {
         return report.FailedText(TerrainEditBlockText(block));
@@ -52,27 +54,28 @@ Result<int32> ImportIntoLevel(const TerrainCommandReport& report,
 
     const TerrainFileSize terrain{.width = space->extent.max.x - space->extent.min.x,
                                   .height = space->extent.max.y - space->extent.min.y};
-    reading.Read(platform::PhysicalFileSystem(), terrain);
-    if (reading.report.IsError()) {
-        return report.FailedText(reading.report.message);
+    if (auto read = files.Read(report, terrain);
+        !read || read.Value() != TerrainCommandReport::Success) {
+        return read;
     }
 
-    if (reading.report.outcome == TerrainFileOutcome::Warning) {
-        if (auto noted = report.NoteText(reading.report.message); !noted) {
-            return Result<int32>::Failure(noted.Error());
-        }
+    String names(TerrainAllocator());
+    if (auto listed = ListTerrainCommandFiles(options.file, options.weights.View(), names);
+        !listed) {
+        return Result<int32>::Failure(listed.Error());
     }
 
     // 인자의 자리는 편집기의 도구처럼 지형의 최소 모서리에서 센다.
     TerrainImportPlacement placement = options.placement;
     placement.position = space->extent.min + placement.position;
-    if (!ReachesTerrain(*space, placement, reading.image.size)) {
+    if (!ReachesTerrain(*space, placement, files.Size())) {
         return report.FailedText(TerrainImportOutsideText());
     }
 
-    const Result<IntRect> changed = ApplyTerrainImport(tool, &reading.image, {}, placement);
+    const Result<IntRect> changed =
+        ApplyTerrainImport(tool, files.Heights(), files.Weights(), placement);
     if (!changed) {
-        return report.Failed("the heights could not be imported ({}); the level was not saved",
+        return report.Failed("the files could not be imported ({}); the level was not saved",
                              ErrorCodeName(changed.Error()));
     }
 
@@ -80,12 +83,12 @@ Result<int32> ImportIntoLevel(const TerrainCommandReport& report,
         return report.Failed("the edit layers could not be merged; the level was not saved");
     }
 
-    const TerrainFileSize& file = reading.image.size;
+    const TerrainFileSize& file = files.Size();
     if (changed.Value().IsEmpty()) {
-        return report.Done("the layer '{}' of '{}' ({} x {}) already has the heights of {} ({} x "
+        return report.Done("the layer '{}' of '{}' ({} x {}) already has the values of {} ({} x "
                            "{}); the level was not saved",
                            target.LayerName(), target.TerrainName(), terrain.width, terrain.height,
-                           options.file, file.width, file.height);
+                           names.View(), file.width, file.height);
     }
 
     auto saved = editor::SaveCommandletLevel(context, report.Command(), options.level);
@@ -98,7 +101,7 @@ Result<int32> ImportIntoLevel(const TerrainCommandReport& report,
     }
 
     return report.Done("imported {} ({} x {}) into the layer '{}' of '{}' ({} x {}) and saved {}",
-                       options.file, file.width, file.height, target.LayerName(),
+                       names.View(), file.width, file.height, target.LayerName(),
                        target.TerrainName(), terrain.width, terrain.height, options.level);
 }
 
@@ -109,20 +112,20 @@ Result<int32> RunTerrainImportCommand(TerrainEditorWorldService& service,
                                       Span<const StringView> args) noexcept {
     const TerrainCommandReport report(context, TerrainImportCommandName);
     TerrainImportOptions options;
-    if (const auto wrong = TerrainImportOptions::Read(args, options)) {
-        return report.Misused(*wrong, TerrainImportOptions::Usage);
+    const auto wrong = TerrainImportOptions::Read(args, options);
+    if (!wrong) {
+        return Result<int32>::Failure(wrong.Error());
+    }
+
+    if (wrong.Value()) {
+        return report.Misused(*wrong.Value(), TerrainImportOptions::Usage);
     }
 
     // 레벨을 여는 것보다 싸다. 틀린 파일이면 바로 끝낸다.
-    TerrainHeightReading reading;
-    reading.flipY = options.flipY;
-    if (auto copied = reading.path.TryAssign(options.file); !copied) {
-        return Result<int32>::Failure(copied.Error());
-    }
-
-    reading.Open(platform::PhysicalFileSystem(), service.FileFormats().FindHeight(options.file));
-    if (reading.report.IsError()) {
-        return report.FailedText(reading.report.message);
+    TerrainCommandImport files;
+    if (auto read = files.Open(report, options, service.FileFormats());
+        !read || read.Value() != TerrainCommandReport::Success) {
+        return read;
     }
 
     auto opened = OpenCommandletLevel(context, report.Command(), options.level);
@@ -141,11 +144,13 @@ Result<int32> RunTerrainImportCommand(TerrainEditorWorldService& service,
     TerrainCommandTarget target(*context.levels.GetWorld(), service,
                                 context.levels.Document()->History());
     auto chosen = target.Choose(report, options.terrain, options.layer);
-    if (!chosen || chosen.Value() != TerrainCommandReport::Success) {
-        return chosen;
+    if (chosen && chosen.Value() == TerrainCommandReport::Success) {
+        chosen = files.ChooseLayers(report, options, target);
     }
 
-    return ImportIntoLevel(report, context, target, options, reading);
+    return chosen && chosen.Value() == TerrainCommandReport::Success
+               ? ImportIntoLevel(report, context, target, options, files)
+               : Move(chosen);
 }
 
 } // namespace rocks

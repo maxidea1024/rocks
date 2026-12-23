@@ -290,6 +290,23 @@ Result<bool> TerrainLayerInfoAssets::IsNamed(const AssetId& asset,
                           : Result<bool>::Success(EqualsIgnoringAsciiCase(name, layerName));
 }
 
+Result<void> TerrainLayerInfoAssets::ReadName(const AssetId& asset, String& out) const noexcept {
+    auto entry = session_.Service().Index().FindById(asset);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    if (!LayerInfoIs(*entry.Value())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView name = LayerInfoTagName(*entry.Value());
+    const StringView path = entry.Value()->path.View();
+    const usize folder = LayerInfoFolderBytes(path);
+    return out.TryAssign(name.IsEmpty() ? path.SliceBytes(folder, path.ByteCount() - folder)
+                                        : name);
+}
+
 Result<bool> TerrainLayerInfoAssets::ReadIsNamed(const AssetId& asset,
                                                  StringView layerName) const noexcept {
     using Read = Result<bool>;

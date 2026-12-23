@@ -31,6 +31,8 @@ constexpr TextLiteral FileDialogLayerTitle =
     Loc("TerrainEditor.FileDialog.Layer.Title", "Import Layer");
 constexpr TextLiteral FileDialogSaveLayerTitle =
     Loc("TerrainEditor.FileDialog.SaveLayer.Title", "Export Layer");
+constexpr TextLiteral FileDialogSaveNamedLayerTitle =
+    Loc("TerrainEditor.FileDialog.SaveNamedLayer.Title", "Export Layer {Name}");
 constexpr TextLiteral FileDialogTiledTitle = Loc("TerrainEditor.FileDialog.Tiled.Title", "Terrain");
 constexpr TextLiteral FileDialogTiledMessage =
     Loc("TerrainEditor.FileDialog.Tiled.Message", "Use ''{Name}'' Tiled Image?");
@@ -45,15 +47,30 @@ TerrainFileDialog::TerrainFileDialog(Allocator& allocator, const ui::Element& fr
 }
 
 Result<void> TerrainFileDialog::Open(StringView folder) noexcept {
-    return Post(folder, {}, false);
+    return Post(folder, {}, {}, false);
 }
 
-Result<void> TerrainFileDialog::Save(StringView folder, StringView file) noexcept {
+Result<void> TerrainFileDialog::Save(StringView folder, StringView file,
+                                     StringView layer) noexcept {
     const auto name = Path::FileName(file);
-    return Post(folder, name ? name.Value() : StringView(), true);
+    return Post(folder, name ? name.Value() : StringView(), layer, true);
 }
 
-Result<void> TerrainFileDialog::Post(StringView folder, StringView fileName, bool saves) noexcept {
+Text TerrainFileDialog::Title() const noexcept {
+    const bool isLayer = kind_ == TerrainFileDialogKind::Layer;
+    if (!isSaving_) {
+        return Text(isLayer ? FileDialogLayerTitle : FileDialogTitle);
+    }
+
+    if (!isLayer || layer_.IsEmpty()) {
+        return Text(isLayer ? FileDialogSaveLayerTitle : FileDialogSaveTitle);
+    }
+
+    return FileDialogSaveNamedLayerTitle.Format({{"Name", Text::FromValue(layer_.View())}});
+}
+
+Result<void> TerrainFileDialog::Post(StringView folder, StringView fileName, StringView layer,
+                                     bool saves) noexcept {
     const auto fail = [](ErrorCode error) noexcept {
         Log::Warning(LogTerrainEditor, "The terrain file dialog could not open: {Error}",
                      ErrorCodeName(error));
@@ -74,6 +91,10 @@ Result<void> TerrainFileDialog::Post(StringView folder, StringView fileName, boo
     }
 
     if (auto copied = fileName_.TryAssign(fileName); !copied) {
+        return fail(copied.Error());
+    }
+
+    if (auto copied = layer_.TryAssign(layer); !copied) {
         return fail(copied.Error());
     }
 
@@ -134,10 +155,7 @@ Result<bool> TerrainFileDialog::ShowDialog(const ui::SystemModalOwner& owner) no
     String title(allocator_);
     auto ready = BuildFilters();
     if (ready) {
-        const bool isLayer = kind_ == TerrainFileDialogKind::Layer;
-        const TextLiteral& opening = isLayer ? FileDialogLayerTitle : FileDialogTitle;
-        const TextLiteral& saving = isLayer ? FileDialogSaveLayerTitle : FileDialogSaveTitle;
-        ready = Resolve(Text(isSaving_ ? saving : opening), title);
+        ready = Resolve(Title(), title);
     }
 
     if (!ready) {

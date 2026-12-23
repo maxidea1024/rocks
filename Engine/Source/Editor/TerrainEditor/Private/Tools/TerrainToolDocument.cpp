@@ -714,7 +714,7 @@ Result<void> TerrainToolDocument::SetUsesHeightmapFile(bool uses) noexcept {
 
 Result<void> TerrainToolDocument::SetLayerFile(StringView layer,
                                                const TerrainLayerFileValues& values,
-                                               StringView title) noexcept {
+                                               StringView title, TerrainLayerFileSet set) noexcept {
     if (layer.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -732,22 +732,25 @@ Result<void> TerrainToolDocument::SetLayerFile(StringView layer,
             return Result<void>::Failure(settings.Error());
         }
 
-        if (TerrainLayerFileValues::Of(settings.Value()->FindLayerFile(layer)) == values) {
+        if (TerrainLayerFileValues::Of(settings.Value()->FindLayerFile(layer, set)) == values) {
             return Result<void>::Success();
         }
 
         if (auto copied =
-                CopyLayerFiles(settings.Value()->layerFiles, layer, values, allocator_, files);
+                CopyLayerFiles(settings.Value()->LayerFiles(set), layer, values, allocator_, files);
             !copied) {
             return copied;
         }
     }
 
-    const StringView names[] = {"layerFiles"};
+    const bool isRegion = set == TerrainLayerFileSet::Region;
+    const StringView names[] = {isRegion ? StringView("regionLayerFiles")
+                                         : StringView("layerFiles")};
     return Change(names, title,
                   Delegate<bool(TerrainToolSettings&)>::CreateLambda(
-                      [&files](TerrainToolSettings& settings) noexcept {
-                          settings.layerFiles = Move(files);
+                      [&files, isRegion](TerrainToolSettings& settings) noexcept {
+                          (isRegion ? settings.regionLayerFiles : settings.layerFiles) =
+                              Move(files);
                           return true;
                       }));
 }

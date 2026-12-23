@@ -69,6 +69,7 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "regionHeightBase",
                                       "regionHeightScale",
                                       "regionHeightmapFile",
+                                      "regionLayerFiles",
                                       "resizeQuadsPerSection",
                                       "resizeSectionsPerComponent",
                                       "resizeMode",
@@ -196,6 +197,7 @@ void TerrainPanelLayout::Detach() noexcept {
     }
 
     mode_ = nullptr;
+    regionExport_.Clear();
     cells_.Clear();
 }
 
@@ -573,9 +575,10 @@ void TerrainPanelLayout::Refresh() noexcept {
         EndDrag();
     }
 
-    const bool isTransfer = shape_.tool == TerrainToolKind::ImportExport;
+    const bool hasFileRows =
+        shape_.tool == TerrainToolKind::ImportExport || shape_.tool == TerrainToolKind::CopyPaste;
     const bool isNew = shape_.tool == TerrainToolKind::New;
-    if (!(CurrentShape() == shape_) || (isTransfer && fileRows_->IsStale()) ||
+    if (!(CurrentShape() == shape_) || (hasFileRows && fileRows_->IsStale()) ||
         (isNew && newRows_->IsStale())) {
         refresh_.Request();
         return;
@@ -583,7 +586,7 @@ void TerrainPanelLayout::Refresh() noexcept {
 
     SyncCells();
     layers_->Refresh();
-    if (isTransfer) {
+    if (hasFileRows) {
         fileRows_->Refresh();
     } else if (isNew) {
         newRows_->Refresh();

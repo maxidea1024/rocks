@@ -13,6 +13,7 @@
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainEditor/Tools/TerrainLayerFileSet.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSettings.h>
 #include <TerrainEditor/Tools/TerrainNewLayerSettings.h>
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
@@ -51,7 +52,7 @@ public:
     explicit TerrainToolSettings(Allocator& allocator) noexcept
         : material(allocator), newLayers(allocator), heightmapFile(allocator),
           heightmapExportFile(allocator), layerFiles(allocator), brushTexture(allocator),
-          regionHeightmapFile(allocator), layerInfoFolder(allocator) {
+          regionHeightmapFile(allocator), regionLayerFiles(allocator), layerInfoFolder(allocator) {
         brushTexture.asset = DefaultBrushTexture;
     }
 
@@ -63,9 +64,16 @@ public:
                              .componentCountY = componentCount.y};
     }
 
+    // 칠 layer마다의 파일 설정이다.
+    const Array<TerrainLayerFileSettings>& LayerFiles(TerrainLayerFileSet set) const noexcept {
+        return set == TerrainLayerFileSet::Region ? regionLayerFiles : layerFiles;
+    }
+
     // 칠 layer의 파일 설정이다(대소문자 무시). 기본값이면 null이다.
-    const TerrainLayerFileSettings* FindLayerFile(StringView layer) const noexcept {
-        for (const TerrainLayerFileSettings& file : layerFiles) {
+    const TerrainLayerFileSettings*
+    FindLayerFile(StringView layer,
+                  TerrainLayerFileSet set = TerrainLayerFileSet::Transfer) const noexcept {
+        for (const TerrainLayerFileSettings& file : LayerFiles(set)) {
             if (EqualsIgnoringAsciiCase(file.layerName.View(), layer)) {
                 return &file;
             }
@@ -264,6 +272,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Heightmap File",
                    Help = "The heightmap file to import into the region gizmo.")
     String regionHeightmapFile;
+
+    // 영역 상자로 칠 layer마다 읽어들일 파일이다(8.10.6절). 기본값이 아닌 것만 있고 importFile만
+    // 쓴다. 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Layer Files",
+                   Help = "The files that the paint layers of the region gizmo are imported from.")
+    Array<TerrainLayerFileSettings> regionLayerFiles;
 
     // Resize 도구가 만들 section 한 변의 quad 수다. 편집 모드가 도구를 켤 때 지금 지형의 값에서
     // 시작한다. 아래 값과 함께 지형마다 다른 값이라 저장하지 않는다.

@@ -68,6 +68,10 @@ public:
     // InvalidArgument, 태그 없는 에셋을 열거나 읽지 못한 오류.
     Result<bool> IsNamed(const AssetId& asset, StringView layerName) const noexcept;
 
+    // asset의 layer 이름을 out에 담는다. 태그가 없으면 에셋의 이름이다. 오류: 색인에 없으면
+    // NotFound, layer info가 아니면 InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> ReadName(const AssetId& asset, String& out) const noexcept;
+
 private:
     // 열어서 읽은 이름이 layerName인지다. 태그가 없을 때 쓴다.
     Result<bool> ReadIsNamed(const AssetId& asset, StringView layerName) const noexcept;

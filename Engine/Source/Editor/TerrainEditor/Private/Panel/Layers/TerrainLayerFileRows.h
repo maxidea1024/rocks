@@ -32,13 +32,13 @@ class Element;
 
 } // namespace ui
 
-// Import/Export 도구에서 칠 layer마다의 줄이다(Docs/Design/Terrain 8.10.6절 TN8e2 — UE
-// FLandscapeEditorCustomNodeBuilder_ImportExportLayers): 체크 상자, 그림, 이름 / 파일 칸. 값은 도구
-// 설정에 있고 편집 모드의 함수로 바꾼다.
+// Import/Export 도구와 Copy/Paste 상자에서 칠 layer마다의 줄이다(Docs/Design/Terrain 8.10.6절
+// TN8e2, TN8e4 — UE FLandscapeEditorCustomNodeBuilder_ImportExportLayers): 체크 상자, 그림, 이름 /
+// 파일 칸. 값은 도구 설정에 있고(TerrainEditMode::LayerFileSet) 편집 모드의 함수로 바꾼다.
 //
 // 사용 예(TerrainPanelLayout):
 //   rows->Attach(mode, commands);
-//   (void)rows->AddRows(layout, "Import Export");
+//   (void)rows->AddRows(layout, "Import Export");     // 묶음의 줄이면 MakeRows
 //   ...
 //   if (rows->IsStale()) { ... 다시 짓기를 부탁한다 ... } else { rows->Refresh(); }
 //   rows->Detach();    // 모드가 끝나기 전
@@ -66,6 +66,10 @@ public:
 
     // "Layers" 헤더와 칠 layer마다의 줄을 더한다. 오류: 할당 실패, 작성기의 오류.
     Result<void> AddRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
+    // 같은 줄들을 rows의 끝에 담는다. 줄의 tag는 이 객체의 것이고 다음 AddRows나 MakeRows까지
+    // 산다. 오류: 할당 실패.
+    Result<void> MakeRows(const editor::InspectorRowUi& ui,
+                          Array<editor::InspectorCustomRow>& rows) noexcept;
     // 지형의 칠 layer가 지은 줄과 다른지다.
     bool IsStale() const noexcept;
     // 살아 있는 칸을 지금 설정에 맞춘다.
@@ -75,6 +79,8 @@ private:
     // 줄 하나와 화면에 있는 칸이다.
     struct Row {
         TerrainFileLayer layer;
+        // 칠 layer의 이름에는 tag에 쓸 수 없는 글자가 있을 수 있어 번호를 쓴다.
+        String tag{TerrainAllocator()};
         // 파일 칸에 마지막으로 넣은 경로다.
         String shown{TerrainAllocator()};
         WeakPtr<ui::CheckBox> check;
@@ -85,8 +91,10 @@ private:
 
     using MakeCall = ElementResult (TerrainLayerFileRows::*)(Allocator&, Row&) noexcept;
 
-    Result<void> AddRow(editor::InspectorLayoutBuilder& layout, StringView category, const Row& row,
-                        usize index) noexcept;
+    // layer들과 tag를 rows_에 담는다.
+    Result<void> ReadRows() noexcept;
+    editor::InspectorCustomRow MakeHeading() noexcept;
+    editor::InspectorCustomRow MakeRow(const Row& row) noexcept;
     // 다시 지으면서 사라진 줄이면 null이다.
     Row* Find(Name layer) noexcept;
     template <MakeCall Make>

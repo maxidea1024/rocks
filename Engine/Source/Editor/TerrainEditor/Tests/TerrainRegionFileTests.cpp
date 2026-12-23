@@ -62,7 +62,7 @@ struct RegionFileScene : TransferScene {
     }
 
     void ExportRegion(StringView name) noexcept {
-        Mode()->ExportRegionFile(folder.Path(name));
+        StartRegionExport(name);
         FinishImport();
     }
 
@@ -70,11 +70,6 @@ struct RegionFileScene : TransferScene {
     static SharedPtr<const TerrainRegionClip> Clip() noexcept {
         auto clip = TerrainRegionText::Read(ModeTestClipboard().View());
         return clip ? Move(clip.Value()) : SharedPtr<const TerrainRegionClip>();
-    }
-
-    bool ShowsRegion(ui::NoticeKind kind, const Text& expected) noexcept {
-        const Optional<TerrainEditNotice> notice = Mode()->RegionFileNotice();
-        return notice && notice->kind == kind && IsSameText(notice->message, expected);
     }
 
     bool Paste() noexcept {
@@ -171,7 +166,7 @@ TEST(TerrainRegionFile_RoundTrip) {
 
     scene.ImportRegion("Peak.png");
     REQUIRE(mode.CanExportRegionFile());
-    mode.ExportRegionFile(scene.folder.Path("Out"));
+    scene.StartRegionExport("Out");
     CHECK(scene.ShowsRegion(ui::NoticeKind::Info, TerrainExportingText("Out.png")));
     CHECK(mode.NeedsTick() && !mode.CanExportRegionFile() && !mode.CanImportRegionFile());
     scene.FinishImport();
@@ -180,11 +175,12 @@ TEST(TerrainRegionFile_RoundTrip) {
     CHECK(TransferScene::IsSame(written, pattern));
 
     scene.ExportRegion("Out.txt");
-    CHECK(scene.ShowsRegion(ui::NoticeKind::Warning, TerrainExportFormatText()));
+    CHECK(scene.ShowsRegion(ui::NoticeKind::Warning,
+                            TerrainExportProblemText(TerrainExportProblem::UnknownFormat)));
     CHECK(scene.HasNoLogs());
 
     // 모드를 끝내면 쓰던 파일을 다 쓴다.
-    mode.ExportRegionFile(scene.folder.Path("Last.png"));
+    scene.StartRegionExport("Last.png");
     REQUIRE(scene.modes.Activate(editor::SelectionModeId));
     REQUIRE(scene.ReadImage("Last.png", written));
     CHECK(TransferScene::IsSame(written, pattern));
@@ -296,9 +292,13 @@ TEST(TerrainRegionFile_PanelCells) {
     REQUIRE(scene.WriteImage("Peak.png", pattern));
 
     const uint64 group = scene.RowKey("RegionFiles");
-    REQUIRE(group != 0 && scene.Rows().ChildCount(group) == 2);
+    // 가운데는 칠 layer의 줄들이다.
+    const auto rows = scene.Rows().ChildCount(group);
+    REQUIRE(group != 0 && rows > 3);
     CHECK(scene.IsRow(scene.Rows().ChildKey(group, 0), "RegionFile"));
-    CHECK(scene.IsRow(scene.Rows().ChildKey(group, 1), "RegionFileActions"));
+    CHECK(scene.IsRow(scene.Rows().ChildKey(group, 1), "LayerFiles"));
+    CHECK(scene.IsRow(scene.Rows().ChildKey(group, 2), "LayerFile0"));
+    CHECK(scene.IsRow(scene.Rows().ChildKey(group, rows - 1), "RegionFileActions"));
     const SharedPtr<ui::Element> fileCell = scene.MakeCell("RegionFile");
     const SharedPtr<ui::Element> actionCell = scene.MakeCell("RegionFileActions");
     auto* box = Part<ui::EditableTextBox>(fileCell);

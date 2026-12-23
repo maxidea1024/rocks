@@ -3,6 +3,7 @@
 
 #include "TerrainCommandOptions.h"
 
+#include <Core/Move.h>
 #include <Core/Text/NumberText.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 
@@ -10,6 +11,7 @@ namespace rocks {
 
 namespace {
 
+constexpr StringView ImportOptionFile("--file");
 constexpr StringView ImportOptionType("--type");
 constexpr StringView ImportOptionPosition("--position");
 
@@ -56,39 +58,46 @@ bool ParseImportPosition(StringView text, IntVec2& out) noexcept {
 
 } // namespace
 
-Optional<TerrainCommandUsage> TerrainImportOptions::Read(Span<const StringView> args,
-                                                         TerrainImportOptions& out) noexcept {
+Result<Optional<TerrainCommandUsage>>
+TerrainImportOptions::Read(Span<const StringView> args, TerrainImportOptions& out) noexcept {
+    using Read = Result<Optional<TerrainCommandUsage>>;
+    const auto refuse = [](StringView reason, StringView argument) noexcept {
+        return Read::Success(TerrainCommandUsage{.reason = reason, .argument = argument});
+    };
     StringView type;
     StringView position;
     TerrainCommandOption options[] = {{.name = "--level", .value = &out.level, .isRequired = true},
-                                      {.name = "--file", .value = &out.file, .isRequired = true},
+                                      {.name = ImportOptionFile, .value = &out.file},
+                                      {.name = "--weight", .pairs = &out.weights},
                                       {.name = "--terrain", .value = &out.terrain},
                                       {.name = "--layer", .value = &out.layer},
                                       {.name = ImportOptionType, .value = &type},
                                       {.name = ImportOptionPosition, .value = &position},
                                       {.name = "--flip-y", .flag = &out.flipY}};
-    if (const auto wrong = ReadTerrainCommandOptions(args, Span<TerrainCommandOption>(options))) {
-        return wrong;
+    auto read = ReadTerrainCommandOptions(args, Span<TerrainCommandOption>(options));
+    if (!read || read.Value()) {
+        return read;
+    }
+
+    if (out.file.IsEmpty() && out.weights.IsEmpty()) {
+        return refuse("missing argument", ImportOptionFile);
     }
 
     if (!type.IsEmpty() && !ParseImportType(type, out.placement.transform)) {
-        return TerrainCommandUsage{.reason = "must be original, expand, resample or subregion",
-                                   .argument = ImportOptionType};
+        return refuse("must be original, expand, resample or subregion", ImportOptionType);
     }
 
     if (position.IsEmpty()) {
-        return {};
+        return read;
     }
 
     if (!ParseImportPosition(position, out.placement.position)) {
-        return TerrainCommandUsage{.reason = "must be two whole numbers within 1048576 such as 0,0",
-                                   .argument = ImportOptionPosition};
+        return refuse("must be two whole numbers within 1048576 such as 0,0", ImportOptionPosition);
     }
 
     return out.placement.transform == TerrainImportTransform::Resample
-               ? Optional<TerrainCommandUsage>(TerrainCommandUsage{
-                     .reason = "is not used by --type=resample", .argument = ImportOptionPosition})
-               : Optional<TerrainCommandUsage>();
+               ? refuse("is not used by --type=resample", ImportOptionPosition)
+               : Move(read);
 }
 
 } // namespace rocks

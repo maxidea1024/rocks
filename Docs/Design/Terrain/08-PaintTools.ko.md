@@ -420,9 +420,30 @@ New 도구에 UE와 같은 차례로 더한다: Material, Layer Alphamap Type, D
 
 ##### 상자의 weight와 명령줄(TN8e4)
 
-- Copy/Paste의 "Gizmo Import / Export"에 "Layers" 줄들을 더한다. UE는 이름을 손으로 적는 배열(`FGizmoImportLayer{LayerFilename, LayerName, bNoImport}`)이고, 이름이 없는 layer면 말없이 버린다. Rocks는 지형의 칠 layer마다 체크 상자와 파일 칸이다(값은 `regionLayerFiles`). 크기는 높이 파일과 같아야 한다. 복사본의 weight는 파일의 값이고 비율은 1이다.
-- Export는 복사본에 든 것마다 저장 창을 차례로 연다: 높이, 그다음 layer마다(CP:575). 하나를 취소하면 아무것도 쓰지 않는다. 복사본이 높이만이면 지금과 같다.
-- `terrain-import`, `terrain-export`에 `--weight=<칠 layer>=<파일>`을 더한다. 여러 번 줄 수 있다. 같은 layer를 두 번 주면 사용법 오류다. `--weight`가 있으면 `--file`은 없어도 된다. 구멍은 `Visibility`다. 목록에 없거나 layer info가 없는 layer는 실행 실패다. 크기 규칙과 Transaction은 도구와 같은 함수(`ApplyTerrainImport`)를 쓴다.
+**상자의 줄.** Copy/Paste의 "Gizmo Import / Export"에서 높이 파일 다음에 "Layers" 줄들을 더한다. UE는 이름을 손으로 적는 배열(`FGizmoImportLayer{LayerFilename, LayerName, bNoImport}`)이고, 없는 이름이면 말없이 버린다. Rocks는 TN8e2의 줄을 그대로 쓴다: 지형의 칠 layer마다, 그리고 Visibility에 체크 상자와 파일 칸이다. 값은 도구 문서의 `regionLayerFiles`이고 `layerFiles`와 따로다. `importFile`만 쓴다. 단추의 이름은 UE처럼 "Import"와 "Export"다.
+
+**상자로 가져오기.**
+
+- 높이 파일은 반드시 있어야 한다(UE). 체크한 layer는 모두 파일이 있어야 하고, 하나라도 없으면 단추가 꺼지고 "Choose the gizmo heightmap file and a file for every checked layer."를 알린다. 높이 파일만 비어 있고 체크한 것이 없으면 알리지 않는다.
+- Import를 누르면 높이를 읽고, 그 크기로 weight를 읽는다. 읽기가 끝나야 까닭을 알 수 있으므로 줄의 오류 표시는 쓰지 않는다: 하나라도 읽지 못했거나 크기가 높이와 다르면(TN8e2의 문구) 아무것도 바꾸지 않고 그 까닭을 알린다. 앞선 것의 까닭이 먼저다. weight 파일의 까닭 앞에는 파일 이름을 붙인다("Grass.png: …").
+- 고른 것은 누른 때의 값이다. 읽는 동안 줄을 바꾸거나 파일을 다시 골라도 그 읽기는 그대로 간다. 버리는 때는 8.9.8절과 같다.
+- 복사본에는 높이와 체크한 layer가 든다. weight는 파일의 값이고 샘플마다의 비율은 1이다. 모두 0인 파일도 복사본의 layer다(값 배열은 비운다). 그래서 붙이면 그 layer를 지운다. 체크하지 않은 layer는 복사본에 없고 붙여도 그대로다.
+
+**상자의 내보내기.**
+
+- 복사본에 든 것마다 저장 창을 차례로 연다: 높이, 그다음 layer마다(CP:575). 칠이 하나도 없는 layer는 묻지 않는다. 지형의 칠 layer가 모두 복사본에 들므로 묻는 창이 칠하지 않은 layer만큼 늘기 때문이다. 처음 이름은 `Heightmap.png`와 `<layer 이름>.png`이고 창의 제목은 "Export Heightmap"과 "Export Layer <이름>"이다. 다음 창은 앞에서 고른 폴더에서 연다.
+- layer의 이름은 대상 지형의 목록에서 layer info로 찾는다. 목록에 없으면(다른 지형에서 복사함) layer info 에셋의 이름, 그것도 없으면 `AssetId`의 글이다. 구멍은 `Visibility`다.
+- 하나를 취소하면 아무것도 쓰지 않는다. 묻는 동안 복사본이 바뀌었으면 쓰지 않고 "The copied data changed while the files were chosen. Export again."을 알린다. 모드나 도구가 바뀌었으면 말없이 버린다.
+- 쓸 수 없는 확장자나 겹치는 파일은 TN8e2와 같은 문구를 알리고 하나도 쓰지 않는다. 한 파일을 쓰지 못해도 나머지는 쓴다.
+- 비율이 0인 샘플은 weight도 0이다. 비율이 1보다 작으면 복사한 값을 그대로 쓴다(UE도 비율을 곱하지 않는다).
+
+**명령줄.**
+
+- `terrain-import`, `terrain-export`에 `--weight=<칠 layer>=<파일>`을 더한다. 여러 번 줄 수 있다. 처음 `=`에서 나누므로 파일 이름에는 `=`이 있어도 된다. 이름이나 파일이 비었거나 같은 layer를 두 번 주면 사용법 오류다. layer 이름은 대소문자를 가리지 않는다.
+- `--weight`가 있으면 `--file`은 없어도 된다. 둘 다 없으면 사용법 오류다.
+- 구멍은 `Visibility`다. 지형에 같은 이름의 칠 layer가 있으면 그 layer다. 목록에 없으면 후보를 적고, layer info가 없으면 그렇다고 적고 실행 실패다.
+- 가져오기의 크기 기준은 TN8e2와 같다: 높이 파일(지형과 같은 크기 후보, 없으면 첫 후보), 높이가 없으면 처음 준 weight 파일. 다른 크기의 파일이 있으면 그 파일을 적고 실패한다. weight 파일의 까닭과 주의 앞에는 파일 이름을 붙인다. Transaction은 도구와 같은 함수(`ApplyTerrainImport`)를 쓰고 하나라도 실패하면 레벨을 저장하지 않는다.
+- 내보내기는 파일이 겹치거나 형식을 모르면 레벨을 열기 전에 실패한다. 한 파일을 쓰지 못해도 나머지는 쓰고, 종료 코드는 1이다.
 
 #### 8.10.7 시험
 
@@ -443,4 +464,4 @@ New 도구에 UE와 같은 차례로 더한다: Material, Layer Alphamap Type, D
 | 새 지형의 weight | 처음 edit layer의 값, 모두 0인 component, 나머지 방식의 참조 계산(섞지 않는 layer 포함), 잘못된 입력 |
 | 도구의 줄 | 체크와 파일의 undo, 이름이 돌아온 layer, 크기가 다른 파일, layer info가 없는 layer, 겹치는 내보낼 파일, 물음 한 번, 실패하면 모두 되돌림, 읽는 동안의 변경 |
 | 새 지형의 줄 | 머티리얼을 바꾼 뒤의 줄, Auto-Fill, 파일만 있고 layer info가 없음, 만든 지형의 목록과 weight |
-| 상자와 명령줄 | 왕복, 크기가 다른 파일, 저장 창의 취소, `--weight`의 사용법 오류, 저장한 레벨을 다시 열어 읽은 값 |
+| 상자와 명령줄 | 왕복, 크기가 다른 파일, 읽는 동안의 변경, 저장 창의 취소와 차례, 묻는 동안 바뀐 복사본, 칠이 없는 layer, `--weight`의 사용법 오류, 겹치는 파일, 저장한 레벨을 다시 열어 읽은 값 |

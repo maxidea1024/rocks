@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainFileLayer.h"
 #include "../Mode/TerrainEditBlock.h"
 #include "../Mode/TerrainEditChoice.h"
 #include "../Mode/TerrainEditText.h"
@@ -177,6 +178,41 @@ Result<int32> TerrainCommandTarget::ChooseLayer(const TerrainCommandReport& repo
     auto copied = layerName_.TryAssign(CommandLayerName(*pool, found->name, holder));
     return copied ? Result<int32>::Success(TerrainCommandReport::Success)
                   : Result<int32>::Failure(copied.Error());
+}
+
+Result<int32> TerrainCommandTarget::FindPaintLayer(const TerrainCommandReport& report,
+                                                   StringView name, AssetId& out) const noexcept {
+    Array<TerrainFileLayer> layers(TerrainAllocator());
+    if (auto collected = CollectTerrainFileLayers(tool_, layers); !collected) {
+        return report.Failed("the paint layers of '{}' could not be read ({})", TerrainName(),
+                             ErrorCodeName(collected.Error()));
+    }
+
+    // 구멍은 마지막이다. 이름이 Visibility인 칠 layer가 있으면 그것이 먼저다.
+    const auto shownName = [](const TerrainFileLayer& layer) noexcept {
+        return layer.IsVisibility() ? TerrainFileLayer::VisibilityName : layer.text.View();
+    };
+    for (const TerrainFileLayer& layer : layers) {
+        if (!EqualsIgnoringAsciiCase(shownName(layer), name)) {
+            continue;
+        }
+
+        out = layer.layerInfo;
+        return out.IsNull() ? report.Failed("the paint layer '{}' of '{}' has no layer info",
+                                            layer.text.View(), TerrainName())
+                            : Result<int32>::Success(TerrainCommandReport::Success);
+    }
+
+    auto printed =
+        report.Line(CommandletStream::Error, "the terrain '{}' has no paint layer named '{}'",
+                    TerrainName(), name);
+    for (usize index = 0; printed && index < layers.Size(); ++index) {
+        printed =
+            report.Line(CommandletStream::Error, "  paint layer '{}'", shownName(layers[index]));
+    }
+
+    return printed ? Result<int32>::Success(TerrainCommandReport::Failure)
+                   : Result<int32>::Failure(printed.Error());
 }
 
 } // namespace rocks

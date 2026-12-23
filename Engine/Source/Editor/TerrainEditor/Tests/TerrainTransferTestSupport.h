@@ -19,6 +19,7 @@
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/NoticeKind.h>
 
+#include "../Private/Import/TerrainRegionExport.h"
 #include "../Private/Tools/TerrainImportGizmo.h"
 #include "TerrainImportTestFolder.h"
 #include "TerrainPanelTestSupport.h"
@@ -174,6 +175,26 @@ struct TransferSceneOf : Base {
     void Import() noexcept {
         Mode()->ImportFiles(*host);
         FinishImport();
+    }
+
+    // 복사본을 시험 폴더의 names로 내보내기 시작한다: 높이, 칠 layer의 차례다. 내보낼 것이 없으면
+    // 아무 일도 없다.
+    template <typename... Names>
+    void StartRegionExport(const Names&... names) noexcept {
+        const StringView given[] = {names...};
+        TerrainRegionExport wanted;
+        CHECK(Mode()->CollectRegionExport(wanted));
+        CHECK(wanted.items.IsEmpty() || wanted.items.Size() == sizeof...(names));
+        for (usize index = 0; index < wanted.items.Size() && index < sizeof...(names); ++index) {
+            CHECK(wanted.items[index].path.TryAssign(folder.Path(given[index])));
+        }
+
+        Mode()->ExportRegionFiles(wanted);
+    }
+
+    bool ShowsRegion(ui::NoticeKind kind, const Text& expected) noexcept {
+        const Optional<TerrainEditNotice> notice = Mode()->RegionFileNotice();
+        return notice && notice->kind == kind && IsSameText(notice->message, expected);
     }
 
     // 지금 고른 edit layer의 높이다.

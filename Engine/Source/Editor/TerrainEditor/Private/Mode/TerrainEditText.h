@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Import/TerrainExportProblem.h"
 #include "../Tools/TerrainToolKind.h"
 #include "../Tools/TerrainToolMode.h"
 #include "TerrainEditBlock.h"
@@ -38,10 +39,10 @@ StringView TerrainFileDisplayName(StringView path) noexcept;
 Text TerrainExportingText(StringView file, usize count = 1) noexcept;
 Text TerrainExportedText(StringView file, usize count = 1) noexcept;
 Text TerrainExportFailedText() noexcept;
-// 두 줄이 같은 파일을 쓴다.
-Text TerrainExportClashText() noexcept;
-// 내보낼 파일의 확장자가 쓸 수 있는 형식이 아니다.
-Text TerrainExportFormatText() noexcept;
+// 고른 파일들을 쓸 수 없는 까닭이다. None이면 빈 글이다.
+Text TerrainExportProblemText(TerrainExportProblem problem) noexcept;
+// 복사본을 내보낼 파일을 묻는 동안 복사본이 바뀌었다.
+Text TerrainRegionExportChangedText() noexcept;
 Text TerrainImportedText(StringView file, usize count = 1) noexcept;
 // count개 파일의 값이 지형의 값과 모두 같다.
 Text TerrainImportUnchangedText(usize count = 1) noexcept;
@@ -56,6 +57,10 @@ Text TerrainTransferMissingFileText() noexcept;
 Text TerrainImportChangedText() noexcept;
 // 파일의 크기가 함께 가져올 다른 파일(other)과 다르다.
 Text TerrainImportMismatchText(const TerrainFileSize& file, const TerrainFileSize& other) noexcept;
+// 상자로 가져올 칠 layer를 체크했는데 높이나 그 layer의 파일을 정하지 않았다.
+Text TerrainRegionMissingFileText() noexcept;
+// 여러 파일 가운데 file의 까닭이다.
+Text TerrainFileReasonText(StringView file, Text&& reason) noexcept;
 // 칠 layer에 layer info가 없어 파일을 쓸 수 없다(UE).
 Text TerrainLayerFileNoInfoText() noexcept;
 // 파일이 놓인 자리에 component가 없다.

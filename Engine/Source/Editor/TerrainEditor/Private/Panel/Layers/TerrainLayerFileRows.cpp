@@ -1,4 +1,5 @@
-// Import/Export 도구에서 칠 layer마다의 줄(Docs/Design/Terrain 8.10.6절 TN8e2).
+// Import/Export 도구와 Copy/Paste 상자에서 칠 layer마다의 줄(Docs/Design/Terrain 8.10.6절 TN8e2,
+// TN8e4).
 #include "TerrainLayerFileRows.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -80,19 +81,58 @@ void TerrainLayerFileRows::Detach() noexcept {
 
 Result<void> TerrainLayerFileRows::AddRows(editor::InspectorLayoutBuilder& layout,
                                            StringView category) noexcept {
+    Array<editor::InspectorCustomRow> rows(allocator_);
+    auto added = MakeRows(layout.RowUi(), rows);
+    for (usize index = 0; added && index < rows.Size(); ++index) {
+        added = layout.AddCustomRow(category, Move(rows[index]));
+    }
+
+    return added;
+}
+
+Result<void> TerrainLayerFileRows::MakeRows(const editor::InspectorRowUi& ui,
+                                            Array<editor::InspectorCustomRow>& rows) noexcept {
+    commands_->SetRowUi(ui);
+    auto made = ReadRows();
+    if (made) {
+        ReadLayers();
+        made = rows.TryPushBack(MakeHeading());
+    }
+
+    for (usize index = 0; made && index < rows_.Size(); ++index) {
+        made = rows.TryPushBack(MakeRow(rows_[index]));
+    }
+
+    return made;
+}
+
+Result<void> TerrainLayerFileRows::ReadRows() noexcept {
     rows_.Clear();
-    commands_->SetRowUi(layout.RowUi());
     Array<TerrainFileLayer> layers(allocator_);
-    auto added = mode_->CollectFileLayers(layers);
-    if (added) {
-        added = rows_.TryReserve(layers.Size());
+    auto read = mode_->CollectFileLayers(layers);
+    if (read) {
+        read = rows_.TryReserve(layers.Size());
     }
 
-    if (!added) {
-        return added;
+    for (usize index = 0; read && index < layers.Size(); ++index) {
+        constexpr usize TagBytes = 32;
+        StringBuilder<TagBytes> tag(allocator_);
+        read = tag.TryAppendFormat("LayerFile{}", index);
+        Row row;
+        row.layer = Move(layers[index]);
+        if (read) {
+            read = row.tag.TryAssign(tag.View());
+        }
+
+        if (read) {
+            read = rows_.TryPushBack(Move(row));
+        }
     }
 
-    ReadLayers();
+    return read;
+}
+
+editor::InspectorCustomRow TerrainLayerFileRows::MakeHeading() noexcept {
     editor::InspectorCustomRow heading;
     heading.tag = "LayerFiles";
     heading.name = Text(FileRowsHeading);
@@ -103,31 +143,14 @@ Result<void> TerrainLayerFileRows::AddRows(editor::InspectorLayoutBuilder& layou
             return label ? ElementResult::Success(label.Value())
                          : ElementResult::Failure(label.Error());
         });
-    added = layout.AddCustomRow(category, Move(heading));
-    for (usize index = 0; added && index < layers.Size(); ++index) {
-        Row row;
-        row.layer = Move(layers[index]);
-        added = AddRow(layout, category, row, index);
-        (void)rows_.TryPushBack(Move(row)); // 자리를 확보했다
-    }
-
-    return added;
+    return heading;
 }
 
-Result<void> TerrainLayerFileRows::AddRow(editor::InspectorLayoutBuilder& layout,
-                                          StringView category, const Row& row,
-                                          usize index) noexcept {
-    // 칠 layer의 이름에는 tag에 쓸 수 없는 글자가 있을 수 있다.
-    constexpr usize TagBytes = 32;
-    StringBuilder<TagBytes> tag(allocator_);
-    if (auto made = tag.TryAppendFormat("LayerFile{}", index); !made) {
-        return Result<void>::Failure(made.Error());
-    }
-
+editor::InspectorCustomRow TerrainLayerFileRows::MakeRow(const Row& row) noexcept {
     const WeakPtr<TerrainLayerFileRows> weak = WeakFromThis();
     const Name layer = row.layer.name;
     editor::InspectorCustomRow custom;
-    custom.tag = tag.View();
+    custom.tag = row.tag.View();
     custom.name = FileRowName(row.layer);
     custom.makeName = MakeFactory<&TerrainLayerFileRows::MakeName>(layer);
     custom.makeValue = MakeFactory<&TerrainLayerFileRows::MakeFile>(layer);
@@ -142,7 +165,7 @@ Result<void> TerrainLayerFileRows::AddRow(editor::InspectorLayoutBuilder& layout
         const Row* now = self && self->mode_ != nullptr ? self->Find(layer) : nullptr;
         return now != nullptr && self->mode_->HasLayerFile(now->layer.text.View());
     });
-    return layout.AddCustomRow(category, Move(custom));
+    return custom;
 }
 
 TerrainLayerFileRows::Row* TerrainLayerFileRows::Find(Name layer) noexcept {
@@ -314,7 +337,8 @@ void TerrainLayerFileRows::Sync(Row& row) noexcept {
         return;
     }
 
-    const TerrainLayerFileSettings* file = settings.Value()->FindLayerFile(row.layer.text.View());
+    const TerrainLayerFileSettings* file =
+        settings.Value()->FindLayerFile(row.layer.text.View(), mode_->LayerFileSet());
     const bool hasInfo = !row.layer.layerInfo.IsNull();
     const bool isSelected = hasInfo && file != nullptr && file->isSelected;
     if (const SharedPtr<ui::CheckBox> check = row.check.Lock()) {
@@ -324,9 +348,9 @@ void TerrainLayerFileRows::Sync(Row& row) noexcept {
     }
 
     if (const SharedPtr<ui::EditableTextBox> box = row.box.Lock()) {
-        const StringView path = file == nullptr        ? StringView()
-                                : mode_->IsExporting() ? file->exportFile.View()
-                                                       : file->importFile.View();
+        const StringView path = file == nullptr              ? StringView()
+                                : mode_->ChoosesExportFile() ? file->exportFile.View()
+                                                             : file->importFile.View();
         LogFileRow(ShowTerrainPath(allocator_, commands_->RowUi().shaper, path, row.shown, *box));
         LogFileRow(box->SetError(isSelected ? mode_->LayerFileError(row.layer.name) : Text()));
         box->SetEnabled(isSelected);

@@ -459,7 +459,8 @@ TEST(TerrainTransferMode_ExportRefusals) {
     mode.SetExporting(true);
     mode.ChooseExportFile(scene.folder.Path("Out.txt"));
     CHECK(!mode.CanExportFiles());
-    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainExportFormatText()));
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning,
+                            TerrainExportProblemText(TerrainExportProblem::UnknownFormat)));
     mode.ExportFiles();
     CHECK(!mode.NeedsTick());
 

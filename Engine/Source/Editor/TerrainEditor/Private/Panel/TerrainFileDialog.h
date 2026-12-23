@@ -76,8 +76,9 @@ public:
     Result<void> Open(StringView folder) noexcept;
 
     // 이번 프레임이 끝난 뒤 저장 창을 folder에서 연다. file의 이름(폴더는 버린다)이 처음 채워진다.
-    // 규칙과 오류는 Open과 같다.
-    Result<void> Save(StringView folder, StringView file) noexcept;
+    // layer는 창의 제목에 보일 칠 layer의 이름이다(빈 값이면 보이지 않는다). 규칙과 오류는 Open과
+    // 같다.
+    Result<void> Save(StringView folder, StringView file, StringView layer = {}) noexcept;
 
     // 고른 파일을 받는다. 타일 가운데 하나면 먼저 묻는다: Yes는 타일 전체, No는 그 파일이고,
     // 답하지 않고 닫으면 고르지 않은 것이다. 폴더를 읽지 못하거나 물을 수 없으면 Warning을 남기고
@@ -85,7 +86,9 @@ public:
     void TakeFile(StringView path) noexcept;
 
 private:
-    Result<void> Post(StringView folder, StringView fileName, bool saves) noexcept;
+    Result<void> Post(StringView folder, StringView fileName, StringView layer,
+                      bool saves) noexcept;
+    Text Title() const noexcept;
     void Run(const ui::SystemModalOwner& owner) noexcept;
     void Deliver() noexcept;
     Result<bool> ShowDialog(const ui::SystemModalOwner& owner) noexcept;
@@ -111,6 +114,8 @@ private:
     bool isSaving_ = false;
     String folder_{TerrainAllocator()};
     String fileName_{TerrainAllocator()};
+    // 저장 창의 제목에 보일 이름이다.
+    String layer_{TerrainAllocator()};
     // Run이 고른 파일이다. Deliver가 꺼낸다.
     Array<String> files_{TerrainAllocator()};
     // 묻는 동안의 두 답이다.

@@ -70,7 +70,7 @@ TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService
     : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
       reader_(platform::PhysicalFileSystem()), weights_(platform::PhysicalFileSystem()),
       writer_(platform::PhysicalFileSystem()), clipboard_(platform),
-      regionFile_(platform::PhysicalFileSystem()) {
+      regionFile_(platform::PhysicalFileSystem(), service.FileFormats()) {
 }
 
 TerrainEditMode::~TerrainEditMode() {

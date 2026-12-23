@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <Terrain/TerrainAllocator.h>
 
 namespace rocks {
@@ -43,6 +44,17 @@ public:
     // 실패 코드를 돌려준다. 오류: 출력 실패, 할당 실패.
     Result<int32> Choose(const TerrainCommandReport& report, StringView terrain,
                          StringView layer) noexcept;
+
+    // 고른 지형의 칠 layer name의 layer info를 out에 담는다. 이름은 대소문자를 가리지 않고, 구멍은
+    // Visibility다. 없으면 후보와 까닭을, layer info가 없으면 까닭을 쓰고 실패 코드를 돌려준다.
+    // Choose가 성공한 뒤에 부른다. 오류: 출력 실패, 할당 실패.
+    //
+    // 사용 예:
+    //   AssetId grass;
+    //   auto found = target.FindPaintLayer(report, "Grass", grass);
+    //   if (!found || found.Value() != TerrainCommandReport::Success) { return found; }
+    Result<int32> FindPaintLayer(const TerrainCommandReport& report, StringView name,
+                                 AssetId& out) const noexcept;
 
     TerrainToolTarget& Tool() noexcept {
         return tool_;

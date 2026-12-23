@@ -291,7 +291,8 @@ TEST(TerrainLayerTransfer_ExportRoundTrip) {
     // 두 줄이 같은 파일을 쓸 수 없다. 대소문자는 가리지 않는다.
     mode.ChooseLayerFile("Grass", scene.folder.Path("out.PNG"));
     CHECK(!mode.CanExportFiles());
-    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainExportClashText()));
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning,
+                            TerrainExportProblemText(TerrainExportProblem::Clash)));
     mode.ChooseLayerFile("Grass", scene.folder.Path("OutGrass"));
     REQUIRE(mode.CanExportFiles() && !mode.TransferNotice());
     scene.WithSettings([&](const TerrainToolSettings& settings) noexcept {

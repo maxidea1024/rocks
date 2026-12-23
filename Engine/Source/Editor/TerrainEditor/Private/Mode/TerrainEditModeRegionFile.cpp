@@ -1,49 +1,34 @@
-// 지형 편집 모드의 Copy/Paste 상자의 높이 파일(Docs/Design/Terrain 8.9.8절 "상자의 파일").
+// 지형 편집 모드의 Copy/Paste 상자의 파일(Docs/Design/Terrain 8.9.8절 "상자의 파일", 8.10.6절
+// TN8e4).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Import/TerrainExportPath.h"
+#include "../Import/TerrainRegionExport.h"
+#include "../Layers/TerrainLayerInfoAssets.h"
 #include "../TerrainEditorLog.h"
+#include "TerrainEditText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
-#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
-#include <TerrainEditor/Tools/TerrainToolSettings.h>
-#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Region/TerrainRegionClip.h>
 
 namespace rocks {
-
-namespace {
-
-// document의 상자 파일을 out에 담는다. 읽지 못하면 Error 로그를 남기고 거짓이다.
-bool ReadRegionFilePath(const TerrainToolDocument& document, String& out) noexcept {
-    auto borrow = document.Read();
-    auto settings =
-        borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
-    const auto read = settings ? out.TryAssign(settings.Value()->regionHeightmapFile.View())
-                               : Result<void>::Failure(settings.Error());
-    if (!read) {
-        Log::Error(LogTerrainEditor, "The gizmo heightmap file setting could not be read: {Error}",
-                   ErrorCodeName(read.Error()));
-    }
-
-    return read.IsOk();
-}
-
-} // namespace
 
 // --- 가져오기
 
 void TerrainEditMode::ChooseRegionFile(StringView file) noexcept {
     KeepImportFolder(file);
+    regionFile_.ForgetNotice();
     // 실패는 문서가 로그로 남긴다.
     (void)document_->SetRegionFile(file);
     modes_.RequestUpdate();
@@ -55,21 +40,17 @@ bool TerrainEditMode::CanImportRegionFile() const noexcept {
         return false;
     }
 
-    String path(allocator_);
-    return ReadRegionFilePath(*document_, path) && !path.IsEmpty();
+    return ReadRegionFiles().HasEveryFile();
 }
 
 void TerrainEditMode::ImportRegionFile() noexcept {
     FinishPress();
     // 대상이 사라졌으면 도구가 바뀐다.
     RefreshStale();
-    String path(allocator_);
-    if (!CanImportRegionFile() || !ReadRegionFilePath(*document_, path)) {
-        return;
+    if (CanImportRegionFile()) {
+        regionFile_.StartReading(ReadRegionFiles());
+        modes_.RequestUpdate();
     }
-
-    regionFile_.StartReading(path.View(), service_.FileFormats().FindHeight(path.View()));
-    modes_.RequestUpdate();
 }
 
 void TerrainEditMode::UpdateRegionFile() noexcept {
@@ -94,8 +75,8 @@ void TerrainEditMode::UpdateRegionFile() noexcept {
 
 bool TerrainEditMode::KeepRegionFile() noexcept {
     if (!modes_.CanEdit()) {
-        Log::Warning(LogTerrainEditor, "The heightmap file was not imported into the region gizmo "
-                                       "because the level can no longer be edited");
+        Log::Warning(LogTerrainEditor, "The files were not imported into the region gizmo because "
+                                       "the level can no longer be edited");
         return false;
     }
 
@@ -103,8 +84,8 @@ bool TerrainEditMode::KeepRegionFile() noexcept {
                                                        ? TerrainRegionToolState::Read(*document_)
                                                        : Optional<TerrainRegionToolState>();
     if (!state) {
-        Log::Warning(LogTerrainEditor, "The heightmap file was not imported because the region "
-                                       "gizmo could not be placed on an edit layer of the terrain");
+        Log::Warning(LogTerrainEditor, "The files were not imported because the region gizmo "
+                                       "could not be placed on an edit layer of the terrain");
         return false;
     }
 
@@ -114,7 +95,7 @@ bool TerrainEditMode::KeepRegionFile() noexcept {
         regionFile_.MakeClip(Vec3d(math::Abs(size.x), math::Abs(size.y), math::Abs(size.z)));
     if (!clip) {
         Log::Error(LogTerrainEditor,
-                   "The heightmap file could not be imported into the region gizmo: {Error}",
+                   "The files could not be imported into the region gizmo: {Error}",
                    ErrorCodeName(clip.Error()));
         return false;
     }
@@ -134,21 +115,99 @@ bool TerrainEditMode::CanExportRegionFile() const noexcept {
            !regionFile_.IsBusy();
 }
 
-void TerrainEditMode::ExportRegionFile(StringView file) noexcept {
-    if (!CanExportRegionFile() || file.IsEmpty()) {
+Result<void> TerrainEditMode::CollectRegionExport(TerrainRegionExport& out) const noexcept {
+    out = {};
+    if (!CanExportRegionFile()) {
+        return Result<void>::Success();
+    }
+
+    Array<TerrainFileLayer> layers(allocator_);
+    auto collected = CollectFileLayers(layers);
+    if (collected) {
+        collected = out.items.TryPushBack({});
+    }
+
+    for (usize index = 0; collected && index < clip_->layers.Size(); ++index) {
+        const TerrainRegionClipLayer& copied = clip_->layers[index];
+        // 지형의 칠 layer가 모두 들어 있다. 칠하지 않은 것까지 묻지 않는다.
+        if (copied.weights.IsEmpty()) {
+            continue;
+        }
+
+        TerrainRegionExport::Item item;
+        item.layerInfo = copied.layerInfo;
+        collected = ReadRegionLayerName(copied.layerInfo, layers.View(), item.name);
+        if (collected) {
+            collected = out.items.TryPushBack(Move(item));
+        }
+    }
+
+    if (!collected) {
+        out = {};
+        return collected;
+    }
+
+    out.clipId = clip_->id;
+    return collected;
+}
+
+Result<void> TerrainEditMode::ReadRegionLayerName(const AssetId& layerInfo,
+                                                  Span<const TerrainFileLayer> layers,
+                                                  String& out) const noexcept {
+    for (const TerrainFileLayer& layer : layers) {
+        if (layer.layerInfo == layerInfo) {
+            return out.TryAssign(layer.IsVisibility() ? TerrainFileLayer::VisibilityName
+                                                      : layer.text.View());
+        }
+    }
+
+    // 다른 지형에서 복사한 것이다.
+    if (editor::EditorAssetSession* assets = services_->assets;
+        assets != nullptr && assets->IsOpen()) {
+        const TerrainLayerInfoAssets infos(*assets, preferences_->ProjectSettings());
+        auto named = infos.ReadName(layerInfo, out);
+        if (named || named.Error() == ErrorCode::OutOfMemory) {
+            return named;
+        }
+    }
+
+    constexpr usize AssetIdBytes = 36;
+    StringBuilder<AssetIdBytes> text(allocator_);
+    auto made = text.TryAppendFormat("{}", layerInfo);
+    return made ? out.TryAssign(text.View()) : Move(made);
+}
+
+void TerrainEditMode::ExportRegionFiles(const TerrainRegionExport& wanted) noexcept {
+    if (!CanExportRegionFile() || wanted.items.IsEmpty()) {
         return;
     }
 
-    String path(allocator_);
-    if (auto made = MakeTerrainExportPath(file, path); !made) {
-        Log::Error(LogTerrainEditor, "The copied heights could not be written to {File}: {Error}",
-                   file, ErrorCodeName(made.Error()));
-        return;
-    }
-
-    KeepImportFolder(path.View());
-    regionFile_.StartWriting(path.View(), service_.FileFormats().FindHeight(path.View()), *clip_);
     modes_.RequestUpdate();
+    if (!(wanted.clipId == clip_->id)) {
+        regionFile_.RefuseChangedClip();
+        return;
+    }
+
+    KeepImportFolder(wanted.items[wanted.items.Size() - 1].path.View());
+    regionFile_.StartWriting(wanted, *clip_);
+}
+
+// --- 알림
+
+Optional<TerrainEditNotice> TerrainEditMode::RegionFileNotice() const noexcept {
+    Optional<TerrainEditNotice> notice = regionFile_.Notice();
+    if (notice || kind_ != TerrainToolKind::CopyPaste) {
+        return notice;
+    }
+
+    const TerrainTransferSelection selection = ReadRegionFiles();
+    if (!selection.layers.IsEmpty() && !selection.HasEveryFile()) {
+        // 하나라도 체크했으면 빠진 파일로 단추가 꺼져 있다.
+        notice = TerrainEditNotice{.kind = ui::NoticeKind::Info,
+                                   .message = TerrainRegionMissingFileText()};
+    }
+
+    return notice;
 }
 
 } // namespace rocks

@@ -198,7 +198,8 @@ TEST(TerrainLayerTransferChange_ExportSharesSizeFile) {
     mode.ChooseExportFile(scene.folder.Path("Out.r16"));
     mode.ChooseLayerFile("Grass", scene.folder.Path("Out.r8"));
     CHECK(!mode.CanExportFiles());
-    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning, TerrainExportClashText()));
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning,
+                            TerrainExportProblemText(TerrainExportProblem::Clash)));
     mode.ChooseLayerFile("Grass", scene.folder.Path("Out.png"));
     CHECK(mode.CanExportFiles() && !mode.TransferNotice());
 }

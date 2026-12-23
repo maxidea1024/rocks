@@ -3,7 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "TerrainExportTarget.h"
+#include "TerrainExportFiles.h"
+#include "TerrainExportProblem.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -18,13 +19,14 @@ namespace {
 
 constexpr StringView ExportPathExtension("png");
 
-// target이 쓰는 파일을 비교할 모양으로 paths에 더한다.
-Result<void> ExportPathsOf(const TerrainExportTarget& target, Array<String>& paths) noexcept {
+// format으로 file에 쓸 때의 파일들을 비교할 모양으로 paths에 더한다.
+Result<void> ExportPathsOf(StringView file, const TerrainFileFormat& format,
+                           Array<String>& paths) noexcept {
     Array<String> written(TerrainAllocator());
-    auto listed = target.format->Companions(target.path, written);
+    auto listed = format.Companions(file, written);
     String path(TerrainAllocator());
     if (listed) {
-        listed = path.TryAssign(target.path);
+        listed = path.TryAssign(file);
     }
 
     if (listed) {
@@ -44,6 +46,35 @@ Result<void> ExportPathsOf(const TerrainExportTarget& target, Array<String>& pat
     return listed;
 }
 
+// file을 더했을 때의 까닭이다. 쓸 수 있으면 그 파일들을 paths에 더한다.
+template <class TSample>
+Result<TerrainExportProblem> ExportProblemOf(const TerrainSampleExport<TSample>& file,
+                                             Array<String>& paths) noexcept {
+    using Problem = Result<TerrainExportProblem>;
+    if (file.path.IsEmpty()) {
+        return Problem::Success(TerrainExportProblem::None);
+    }
+
+    if (!file.format || !file.format->CanWrite()) {
+        return Problem::Success(TerrainExportProblem::UnknownFormat);
+    }
+
+    const usize previous = paths.Size();
+    if (auto listed = ExportPathsOf(file.path.View(), *file.format.format, paths); !listed) {
+        return Problem::Failure(listed.Error());
+    }
+
+    for (usize added = previous; added < paths.Size(); ++added) {
+        for (usize index = 0; index < previous; ++index) {
+            if (EqualsIgnoringAsciiCase(paths[added].View(), paths[index].View())) {
+                return Problem::Success(TerrainExportProblem::Clash);
+            }
+        }
+    }
+
+    return Problem::Success(TerrainExportProblem::None);
+}
+
 } // namespace
 
 Result<void> MakeTerrainExportPath(StringView file, String& out) noexcept {
@@ -56,24 +87,33 @@ Result<void> MakeTerrainExportPath(StringView file, String& out) noexcept {
     return named ? out.TryAssign(named.Value().View()) : Result<void>::Failure(named.Error());
 }
 
-Result<bool> HasTerrainExportClash(Span<const TerrainExportTarget> targets) noexcept {
+Result<TerrainExportProblem> CheckTerrainExport(const TerrainExportFiles& files) noexcept {
+    using Problem = Result<TerrainExportProblem>;
     Array<String> paths(TerrainAllocator());
-    for (const TerrainExportTarget& target : targets) {
-        const usize previous = paths.Size();
-        if (auto listed = ExportPathsOf(target, paths); !listed) {
-            return Result<bool>::Failure(listed.Error());
+    TerrainExportProblem first = TerrainExportProblem::None;
+    // 형식이 먼저다. 겹침은 모두 본 뒤에 알린다.
+    const auto check = [&](const auto& file) noexcept {
+        const auto problem = ExportProblemOf(file, paths);
+        if (problem && (first == TerrainExportProblem::None ||
+                        problem.Value() == TerrainExportProblem::UnknownFormat)) {
+            first = problem.Value();
         }
 
-        for (usize added = previous; added < paths.Size(); ++added) {
-            for (usize index = 0; index < previous; ++index) {
-                if (EqualsIgnoringAsciiCase(paths[added].View(), paths[index].View())) {
-                    return Result<bool>::Success(true);
-                }
-            }
+        return problem ? Result<void>::Success() : Result<void>::Failure(problem.Error());
+    };
+    for (const TerrainSampleExport<uint16>& file : files.heights) {
+        if (auto checked = check(file); !checked) {
+            return Problem::Failure(checked.Error());
         }
     }
 
-    return Result<bool>::Success(false);
+    for (const TerrainSampleExport<uint8>& file : files.weights) {
+        if (auto checked = check(file); !checked) {
+            return Problem::Failure(checked.Error());
+        }
+    }
+
+    return Problem::Success(first);
 }
 
 } // namespace rocks

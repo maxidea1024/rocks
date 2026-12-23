@@ -3,29 +3,40 @@
 
 #include "TerrainCommandOptions.h"
 
+#include <Core/Move.h>
+
 namespace rocks {
 
 namespace {
 
+constexpr StringView ExportOptionFile("--file");
 constexpr StringView ExportOptionMerged("--merged");
 
 } // namespace
 
-Optional<TerrainCommandUsage> TerrainExportOptions::Read(Span<const StringView> args,
-                                                         TerrainExportOptions& out) noexcept {
+Result<Optional<TerrainCommandUsage>>
+TerrainExportOptions::Read(Span<const StringView> args, TerrainExportOptions& out) noexcept {
+    using Read = Result<Optional<TerrainCommandUsage>>;
     TerrainCommandOption options[] = {{.name = "--level", .value = &out.level, .isRequired = true},
-                                      {.name = "--file", .value = &out.file, .isRequired = true},
+                                      {.name = ExportOptionFile, .value = &out.file},
+                                      {.name = "--weight", .pairs = &out.weights},
                                       {.name = "--terrain", .value = &out.terrain},
                                       {.name = "--layer", .value = &out.layer},
                                       {.name = ExportOptionMerged, .flag = &out.isMerged}};
-    if (const auto wrong = ReadTerrainCommandOptions(args, Span<TerrainCommandOption>(options))) {
-        return wrong;
+    auto read = ReadTerrainCommandOptions(args, Span<TerrainCommandOption>(options));
+    if (!read || read.Value()) {
+        return read;
+    }
+
+    if (out.file.IsEmpty() && out.weights.IsEmpty()) {
+        return Read::Success(
+            TerrainCommandUsage{.reason = "missing argument", .argument = ExportOptionFile});
     }
 
     return out.isMerged && !out.layer.IsEmpty()
-               ? Optional<TerrainCommandUsage>(TerrainCommandUsage{
-                     .reason = "cannot be used with --layer", .argument = ExportOptionMerged})
-               : Optional<TerrainCommandUsage>();
+               ? Read::Success(TerrainCommandUsage{.reason = "cannot be used with --layer",
+                                                   .argument = ExportOptionMerged})
+               : Move(read);
 }
 
 } // namespace rocks

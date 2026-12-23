@@ -17,6 +17,7 @@
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainEditor/Tools/TerrainLayerFileSet.h>
 #include <TerrainEditor/Tools/TerrainNewPlacement.h>
 #include <TerrainEditor/Tools/TerrainRegionSnap.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
@@ -162,11 +163,12 @@ public:
     // Import/Export 도구가 높이를 가져오거나 내보낼지를 바꾼다(undo 하나). 같으면 기록이 없다.
     // 오류: 편집 명령의 거부와 실패(Warning).
     Result<void> SetUsesHeightmapFile(bool uses) noexcept;
-    // 칠 layer 하나의 파일 설정을 바꾼다(undo 하나). 기본값이면 목록에서 뺀다. 같으면 기록이 없다.
-    // values의 글은 지금 설정의 것이어도 된다. title은 undo 메뉴에 보이는 이름이다. 오류: 빈 이름은
-    // InvalidArgument, 편집 명령의 거부와 실패(Warning), 할당 실패 OutOfMemory.
+    // set에서 칠 layer 하나의 파일 설정을 바꾼다(undo 하나). 기본값이면 목록에서 뺀다. 같으면
+    // 기록이 없다. values의 글은 지금 설정의 것이어도 된다. title은 undo 메뉴에 보이는 이름이다.
+    // 오류: 빈 이름은 InvalidArgument, 편집 명령의 거부와 실패(Warning), 할당 실패 OutOfMemory.
     Result<void> SetLayerFile(StringView layer, const TerrainLayerFileValues& values,
-                              StringView title) noexcept;
+                              StringView title,
+                              TerrainLayerFileSet set = TerrainLayerFileSet::Transfer) noexcept;
     // New 도구의 칠 layer들의 값을 한 번에 바꾼다(undo 하나). 규칙은 SetLayerFile과 같다. 같은
     // layer가 둘이면 뒤의 것이 남는다.
     Result<void> SetNewLayers(Span<const TerrainNewLayerChange> changes, StringView title) noexcept;

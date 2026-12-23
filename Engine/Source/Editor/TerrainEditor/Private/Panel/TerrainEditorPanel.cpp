@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainFileLayer.h"
 #include "../Mode/TerrainEditMode.h"
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
@@ -19,6 +20,7 @@
 #include <Localization/Loc.h>
 #include <Meta/GeneratedType.h>
 #include <PlatformWindow/Clipboard.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <ToolElements/Controls/NoticeBox.h>
@@ -44,6 +46,8 @@ constexpr float PanelGap = 4;
 constexpr StringView PanelInspectorId("TerrainEditMode");
 // 복사한 높이를 내보낼 때 저장 창에 처음 채우는 이름이다.
 constexpr StringView PanelRegionFileName("Heightmap.png");
+// 칠 layer의 이름 뒤에 붙이는 확장자다.
+constexpr StringView PanelRegionLayerExtension(".png");
 
 constexpr TextLiteral PanelTargetTip =
     Loc("TerrainEditor.Panel.Target.ToolTip", "The terrain that the tools edit.");
@@ -161,12 +165,13 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     auto dialog = makeDialog(TerrainFileDialogKind::Heightmap);
     auto regionDialog = makeDialog(TerrainFileDialogKind::Heightmap);
     auto layerDialog = makeDialog(TerrainFileDialogKind::Layer);
+    auto regionLayerDialog = makeDialog(TerrainFileDialogKind::Layer);
     auto notice = SharedPtr<ui::NoticeBox>::TryMake(allocator_, allocator_, shaper_);
     auto description = ui::MakePlainLabel(
         allocator_, shaper_, TerrainToolDescription(mode_->Tool()), ui::NormalFontSize);
     auto targets = SharedPtr<ui::TextComboBox>::TryMake(allocator_, allocator_, shaper_);
-    if (!layout || !dialog || !regionDialog || !layerDialog || !notice || !description ||
-        !targets) {
+    if (!layout || !dialog || !regionDialog || !layerDialog || !regionLayerDialog || !notice ||
+        !description || !targets) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -192,11 +197,16 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
         layout_, &TerrainPanelLayout::ChooseLayerFile));
     layout_->SetOnBrowseRegion(
         Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::BrowseRegion));
-    layout_->SetOnSaveRegion(Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::SaveRegion));
+    layout_->SetOnSaveRegion(
+        Delegate<void(StringView, const TerrainRegionExport::Item&)>::CreateRaw(
+            this, &TerrainEditorPanel::SaveRegion));
     regionDialog_ = regionDialog.Value();
     regionDialog_->SetOnPicked(TerrainFileDialog::PickedCallback::CreateWeak(
         layout_, &TerrainPanelLayout::ChooseRegionFile));
     regionDialog_->SetOnSaved(
+        TerrainFileDialog::PickedCallback::CreateWeak(layout_, &TerrainPanelLayout::ExportRegion));
+    regionLayerDialog_ = regionLayerDialog.Value();
+    regionLayerDialog_->SetOnSaved(
         TerrainFileDialog::PickedCallback::CreateWeak(layout_, &TerrainPanelLayout::ExportRegion));
     notice_ = notice.Value();
     description_ = description.Value();
@@ -578,8 +588,8 @@ void TerrainEditorPanel::BrowseLayer(StringView layer) noexcept {
         return;
     }
 
-    // New 도구는 가져오기만 한다.
-    if (mode_->Tool() == TerrainToolKind::New || !mode_->IsExporting()) {
+    // New와 Copy/Paste 도구에서 정하는 것은 가져올 파일이다.
+    if (!mode_->ChoosesExportFile()) {
         // 실패는 창이 로그로 남긴다.
         (void)layerDialog_->Open(mode_->ImportFolder());
         return;
@@ -597,7 +607,9 @@ void TerrainEditorPanel::BrowseLayer(StringView layer) noexcept {
     // 지금 정한 파일의 이름으로 시작하고, 없으면 칠 layer의 이름이다(UE).
     const TerrainLayerFileSettings* file = settings.Value()->FindLayerFile(layer);
     const bool hasFile = file != nullptr && !file->exportFile.IsEmpty();
-    (void)layerDialog_->Save(mode_->ImportFolder(), hasFile ? file->exportFile.View() : layer);
+    const bool isVisibility = EqualsIgnoringAsciiCase(layer, EngineTerrainHoleLayerName);
+    const StringView name = isVisibility ? TerrainFileLayer::VisibilityName : layer;
+    (void)layerDialog_->Save(mode_->ImportFolder(), hasFile ? file->exportFile.View() : name);
 }
 
 void TerrainEditorPanel::BrowseRegion() noexcept {
@@ -607,11 +619,26 @@ void TerrainEditorPanel::BrowseRegion() noexcept {
     }
 }
 
-void TerrainEditorPanel::SaveRegion() noexcept {
-    if (mode_ != nullptr) {
+void TerrainEditorPanel::SaveRegion(StringView folder,
+                                    const TerrainRegionExport::Item& item) noexcept {
+    if (item.layerInfo.IsNull()) {
         // 실패는 창이 로그로 남긴다.
-        (void)regionDialog_->Save(mode_->ImportFolder(), PanelRegionFileName);
+        (void)regionDialog_->Save(folder, PanelRegionFileName);
+        return;
     }
+
+    constexpr usize NameBytes = 128;
+    StringBuilder<NameBytes> name(allocator_);
+    name.Append(item.name.View()).Append(PanelRegionLayerExtension);
+    if (auto made = name.Status(); !made) {
+        Log::Error(LogTerrainEditor,
+                   "The export file name of layer {Layer} could not be made: "
+                   "{Error}",
+                   item.name.View(), ErrorCodeName(made.Error()));
+        return;
+    }
+
+    (void)regionLayerDialog_->Save(folder, name.View(), item.name.View());
 }
 
 // --- 배치

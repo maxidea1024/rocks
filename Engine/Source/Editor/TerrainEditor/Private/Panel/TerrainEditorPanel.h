@@ -4,12 +4,14 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainRegionExport.h"
 #include "../Mode/TerrainEditChoice.h"
 #include "../Tools/TerrainToolMode.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <EditorViewport/Modes/EditorModeListener.h>
 #include <Inspector/InspectorAssetContext.h>
@@ -114,6 +116,12 @@ public:
     TerrainFileDialog* RegionFileDialog() const noexcept {
         return regionDialog_.Get();
     }
+    TerrainFileDialog* RegionLayerFileDialog() const noexcept {
+        return regionLayerDialog_.Get();
+    }
+    TerrainPanelLayout* Layout() const noexcept {
+        return layout_.Get();
+    }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -145,7 +153,7 @@ private:
     void BrowseExport() noexcept;
     void BrowseLayer(StringView layer) noexcept;
     void BrowseRegion() noexcept;
-    void SaveRegion() noexcept;
+    void SaveRegion(StringView folder, const TerrainRegionExport::Item& item) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -159,6 +167,8 @@ private:
     SharedPtr<TerrainFileDialog> layerDialog_;
     // 영역 상자의 파일을 고른다. 고른 것을 받는 곳이 다르다.
     SharedPtr<TerrainFileDialog> regionDialog_;
+    // 영역 상자의 칠 layer를 내보낼 파일을 고른다.
+    SharedPtr<TerrainFileDialog> regionLayerDialog_;
 
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::NoticeBox> notice_;

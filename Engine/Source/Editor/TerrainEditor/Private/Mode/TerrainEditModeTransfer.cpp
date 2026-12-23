@@ -1,12 +1,13 @@
 // 지형 편집 모드의 Import/Export 도구(Docs/Design/Terrain 8.9.8절 TN7g3, 8.10.6절 TN8e2): 체크와
-// 칠 layer의 파일, 내보내기, 알림. 가져오기는 TerrainEditModeImport.cpp가 한다.
+// 칠 layer의 파일(Copy/Paste 상자의 것도), 내보내기, 알림. 가져오기는 TerrainEditModeImport.cpp가
+// 한다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainExportFiles.h"
 #include "../Import/TerrainExportPath.h"
-#include "../Import/TerrainExportTarget.h"
+#include "../Import/TerrainExportProblem.h"
 #include "../Import/TerrainFileTransfer.h"
 #include "../Layers/TerrainNewLayer.h"
 #include "../Layers/TerrainNewLayerEditing.h"
@@ -71,24 +72,39 @@ TerrainTransferSelection TerrainEditMode::ReadFiles() const noexcept {
     return selection;
 }
 
-TerrainTransferSelection TerrainEditMode::ReadTransfer() const noexcept {
+template <class Read>
+TerrainTransferSelection TerrainEditMode::ReadSelection(const Read& read) const noexcept {
     TerrainTransferSelection selection;
     Array<TerrainFileLayer> layers(allocator_);
-    auto read = CollectFileLayers(layers);
-    if (read) {
+    auto listed = CollectFileLayers(layers);
+    if (listed) {
         auto borrow = document_->Read();
         auto settings =
             borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
-        read = settings ? selection.Read(*settings.Value(), layers.View(), isExporting_)
-                        : Result<void>::Failure(settings.Error());
+        listed = settings ? read(*settings.Value(), layers.View(), selection)
+                          : Result<void>::Failure(settings.Error());
     }
 
-    if (!read) {
+    if (!listed) {
         Log::Error(LogTerrainEditor, "The files to import or export could not be read: {Error}",
-                   ErrorCodeName(read.Error()));
+                   ErrorCodeName(listed.Error()));
     }
 
     return selection;
+}
+
+TerrainTransferSelection TerrainEditMode::ReadTransfer() const noexcept {
+    return ReadSelection([this](const TerrainToolSettings& settings,
+                                Span<const TerrainFileLayer> layers,
+                                TerrainTransferSelection& out) noexcept {
+        return out.Read(settings, layers, isExporting_);
+    });
+}
+
+TerrainTransferSelection TerrainEditMode::ReadRegionFiles() const noexcept {
+    return ReadSelection(
+        [](const TerrainToolSettings& settings, Span<const TerrainFileLayer> layers,
+           TerrainTransferSelection& out) noexcept { return out.ReadRegion(settings, layers); });
 }
 
 void TerrainEditMode::SetUsesHeightmapFile(bool uses) noexcept {
@@ -108,7 +124,7 @@ bool TerrainEditMode::HasLayerFile(StringView layer) const noexcept {
     auto borrow = document_->Read();
     auto settings =
         borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
-    return settings && settings.Value()->FindLayerFile(layer) != nullptr;
+    return settings && settings.Value()->FindLayerFile(layer, LayerFileSet()) != nullptr;
 }
 
 void TerrainEditMode::ResetLayerFile(StringView layer) noexcept {
@@ -119,7 +135,7 @@ void TerrainEditMode::ResetLayerFile(StringView layer) noexcept {
 void TerrainEditMode::ChooseLayerFile(StringView layer, StringView file) noexcept {
     // file은 도구 설정의 것일 수 있다.
     String path(allocator_);
-    const bool isExporting = isExporting_ && kind_ != TerrainToolKind::New;
+    const bool isExporting = ChoosesExportFile();
     const auto made = isExporting ? MakeTerrainExportPath(file, path) : path.TryAssign(file);
     if (!made) {
         Log::Error(LogTerrainEditor,
@@ -142,8 +158,8 @@ void TerrainEditMode::ChooseLayerFile(StringView layer, StringView file) noexcep
     }
 
     ChangeLayerFile(layer, TerrainChooseLayerFileTitle,
-                    [this, &path](TerrainLayerFileValues& values) noexcept {
-                        (isExporting_ ? values.exportFile : values.importFile) = path.View();
+                    [isExporting, &path](TerrainLayerFileValues& values) noexcept {
+                        (isExporting ? values.exportFile : values.importFile) = path.View();
                     });
 }
 
@@ -158,7 +174,10 @@ void TerrainEditMode::ForgetLayerReading(StringView layer) noexcept {
 template <class Change>
 void TerrainEditMode::ChangeLayerFile(StringView layer, StringView title,
                                       Change&& change) noexcept {
+    const TerrainLayerFileSet set = LayerFileSet();
+    // 앞의 결과는 바꾸기 전 파일의 것이다.
     transferNotice_ = {};
+    regionFile_.ForgetNotice();
     // 글은 도구 설정의 것이고, SetLayerFile이 바꾸기 전에 복사한다.
     TerrainLayerFileValues values;
     {
@@ -171,12 +190,12 @@ void TerrainEditMode::ChangeLayerFile(StringView layer, StringView title,
             return;
         }
 
-        values = TerrainLayerFileValues::Of(settings.Value()->FindLayerFile(layer));
+        values = TerrainLayerFileValues::Of(settings.Value()->FindLayerFile(layer, set));
     }
 
     change(values);
     // 실패는 문서가 로그로 남긴다.
-    (void)document_->SetLayerFile(layer, values, title);
+    (void)document_->SetLayerFile(layer, values, title, set);
     RefreshLayerFiles();
     modes_.RequestUpdate();
 }
@@ -234,9 +253,8 @@ Optional<TerrainEditNotice> TerrainEditMode::TransferNotice() const noexcept {
     const TerrainTransferSelection selection = ReadTransfer();
     if (isExporting_) {
         const ExportState state = ReadExport(selection);
-        if (state.hasUnknownFormat || state.hasClash) {
-            return show(ui::NoticeKind::Warning, state.hasUnknownFormat ? TerrainExportFormatText()
-                                                                        : TerrainExportClashText());
+        if (state.problem != TerrainExportProblem::None) {
+            return show(ui::NoticeKind::Warning, TerrainExportProblemText(state.problem));
         }
     } else if (const Optional<TerrainFileSize> size = ImportSize(selection);
                size && !importGizmo_->Touches(*size)) {
@@ -276,56 +294,38 @@ TerrainEditMode::ImportWarning(const TerrainTransferSelection& selection) const 
 
 // --- 내보내기
 
-TerrainEditMode::ExportState
-TerrainEditMode::ReadExport(const TerrainTransferSelection& selection) const noexcept {
-    ExportState state;
-    // 형식은 견주는 동안 산다.
-    TerrainHeightFormatRef heightFormat;
-    Array<TerrainWeightFormatRef> weightFormats(allocator_);
-    Array<TerrainExportTarget> targets(allocator_);
-    auto listed = targets.TryReserve(selection.Count());
-    if (listed) {
-        listed = weightFormats.TryReserve(selection.layers.Size());
-    }
-
-    if (!listed) {
-        Log::Error(LogTerrainEditor, "The export files could not be checked: {Error}",
-                   ErrorCodeName(listed.Error()));
-        return state;
-    }
-
-    const auto add = [&](StringView path, const TerrainFileFormat* format) noexcept {
-        if (path.IsEmpty()) {
-            return;
-        }
-
-        if (format != nullptr && format->CanWrite()) {
-            (void)targets.TryPushBack({.path = path, .format = format}); // 자리를 확보했다
-        } else {
-            state.hasUnknownFormat = true;
-        }
-    };
+Result<void> TerrainEditMode::ListExport(const TerrainTransferSelection& selection,
+                                         TerrainExportFiles& files) const noexcept {
     if (selection.usesHeightmap) {
-        heightFormat = service_.FileFormats().FindHeight(selection.heightmapFile.View());
-        add(selection.heightmapFile.View(), heightFormat.format.Get());
+        if (auto added = files.AddHeights(selection.heightmapFile.View(), service_.FileFormats());
+            !added) {
+            return added;
+        }
     }
 
     for (const TerrainTransferSelection::Layer& layer : selection.layers) {
-        TerrainWeightFormatRef format = service_.FileFormats().FindWeight(layer.file.View());
-        add(layer.file.View(), format.format.Get());
-        (void)weightFormats.TryPushBack(Move(format));
+        if (auto added = files.AddWeights(layer.file.View(), service_.FileFormats()); !added) {
+            return added;
+        }
     }
 
-    const auto clash = HasTerrainExportClash(targets.View());
-    if (!clash) {
-        Log::Error(LogTerrainEditor, "The export files could not be compared: {Error}",
-                   ErrorCodeName(clash.Error()));
-        return state;
+    return Result<void>::Success();
+}
+
+TerrainEditMode::ExportState
+TerrainEditMode::ReadExport(const TerrainTransferSelection& selection) const noexcept {
+    TerrainExportFiles files;
+    const auto listed = ListExport(selection, files);
+    const auto problem =
+        listed ? CheckTerrainExport(files) : Result<TerrainExportProblem>::Failure(listed.Error());
+    if (!problem) {
+        Log::Error(LogTerrainEditor, "The export files could not be checked: {Error}",
+                   ErrorCodeName(problem.Error()));
+        return {};
     }
 
-    state.hasClash = clash.Value();
-    state.isReady = selection.HasEveryFile() && !state.hasUnknownFormat && !state.hasClash;
-    return state;
+    return {.isReady = selection.HasEveryFile() && problem.Value() == TerrainExportProblem::None,
+            .problem = problem.Value()};
 }
 
 bool TerrainEditMode::CanExportFiles() const noexcept {
@@ -368,42 +368,18 @@ void TerrainEditMode::ExportFiles() noexcept {
 Result<void> TerrainEditMode::StartExport(const TerrainTransferSelection& selection) noexcept {
     // 쓰는 동안 지형을 고쳐도 모두 지금의 값이다.
     TerrainExportFiles files;
-    if (selection.usesHeightmap) {
-        TerrainSampleExport<uint16> file;
-        file.format = service_.FileFormats().FindHeight(selection.heightmapFile.View());
-        auto read = file.path.TryAssign(selection.heightmapFile.View());
-        if (read) {
-            read = ReadTerrainExportHeights(*target_, selection.usesEditLayer, file.image);
-        }
-
-        if (read) {
-            read = files.heights.TryPushBack(Move(file));
-        }
-
-        if (!read) {
-            return read;
-        }
+    auto read = ListExport(selection, files);
+    if (read && selection.usesHeightmap) {
+        read = ReadTerrainExportHeights(*target_, selection.usesEditLayer, files.heights[0].image);
     }
 
-    for (const TerrainTransferSelection::Layer& layer : selection.layers) {
-        TerrainSampleExport<uint8> file;
-        file.format = service_.FileFormats().FindWeight(layer.file.View());
-        auto read = file.path.TryAssign(layer.file.View());
-        if (read) {
-            read = ReadTerrainExportWeights(*target_, selection.usesEditLayer, layer.layerInfo,
-                                            file.image);
-        }
-
-        if (read) {
-            read = files.weights.TryPushBack(Move(file));
-        }
-
-        if (!read) {
-            return read;
-        }
+    for (usize index = 0; read && index < selection.layers.Size(); ++index) {
+        read =
+            ReadTerrainExportWeights(*target_, selection.usesEditLayer,
+                                     selection.layers[index].layerInfo, files.weights[index].image);
     }
 
-    return writer_.Start(Move(files));
+    return read ? writer_.Start(Move(files)) : Move(read);
 }
 
 void TerrainEditMode::ChooseExportFile(StringView file) noexcept {

@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
@@ -18,6 +19,9 @@ class TerrainToolTarget;
 
 // weight 파일을 가져오거나 내보낼 수 있는 칠 layer 하나다(Docs/Design/Terrain 8.10.6절 TN8e2).
 struct TerrainFileLayer {
+    // 구멍의 파일 이름과 명령줄의 이름이다. text는 내부 이름(EngineTerrainHoleLayerName)이다.
+    static constexpr StringView VisibilityName = "Visibility";
+
     // 칠한 양이 아니라 구멍인지다. 화면의 이름은 "Visibility"다.
     bool IsVisibility() const noexcept {
         return layerInfo == EngineTerrainHoleLayerId;

@@ -14,21 +14,12 @@ namespace rocks {
 
 namespace {
 
-Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const TerrainFileLayer> layers,
-                           bool isExporting, TerrainTransferSelection& out) noexcept {
-    out.usesHeightmap = settings.usesHeightmapFile;
-    out.flipY = settings.flipYAxis;
-    out.usesEditLayer = settings.exportEditLayer;
-    if (out.usesHeightmap) {
-        const String& heightmap =
-            isExporting ? settings.heightmapExportFile : settings.heightmapFile;
-        if (auto copied = out.heightmapFile.TryAssign(heightmap.View()); !copied) {
-            return copied;
-        }
-    }
-
+// set에서 체크한 layers를 out에 더한다.
+Result<void> ReadSelectedLayers(const TerrainToolSettings& settings,
+                                Span<const TerrainFileLayer> layers, TerrainLayerFileSet set,
+                                bool isExporting, TerrainTransferSelection& out) noexcept {
     for (const TerrainFileLayer& layer : layers) {
-        const TerrainLayerFileSettings* file = settings.FindLayerFile(layer.text.View());
+        const TerrainLayerFileSettings* file = settings.FindLayerFile(layer.text.View(), set);
         if (file == nullptr || !file->isSelected || layer.layerInfo.IsNull()) {
             continue;
         }
@@ -48,6 +39,22 @@ Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const Terra
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const TerrainFileLayer> layers,
+                           bool isExporting, TerrainTransferSelection& out) noexcept {
+    out.usesHeightmap = settings.usesHeightmapFile;
+    out.flipY = settings.flipYAxis;
+    out.usesEditLayer = settings.exportEditLayer;
+    if (out.usesHeightmap) {
+        const String& heightmap =
+            isExporting ? settings.heightmapExportFile : settings.heightmapFile;
+        if (auto copied = out.heightmapFile.TryAssign(heightmap.View()); !copied) {
+            return copied;
+        }
+    }
+
+    return ReadSelectedLayers(settings, layers, TerrainLayerFileSet::Transfer, isExporting, out);
 }
 
 Result<void> ReadNewSelection(const TerrainToolSettings& settings, Span<const TerrainNewLayer> rows,
@@ -93,6 +100,23 @@ Result<void> TerrainTransferSelection::ReadNew(const TerrainToolSettings& settin
                                                Span<const TerrainNewLayer> rows) noexcept {
     *this = {};
     auto read = ReadNewSelection(settings, rows, *this);
+    if (!read) {
+        *this = {};
+    }
+
+    return read;
+}
+
+Result<void>
+TerrainTransferSelection::ReadRegion(const TerrainToolSettings& settings,
+                                     Span<const TerrainFileLayer> fileLayers) noexcept {
+    *this = {};
+    usesHeightmap = true;
+    auto read = heightmapFile.TryAssign(settings.regionHeightmapFile.View());
+    if (read) {
+        read = ReadSelectedLayers(settings, fileLayers, TerrainLayerFileSet::Region, false, *this);
+    }
+
     if (!read) {
         *this = {};
     }

@@ -5,8 +5,9 @@
 
 namespace rocks {
 
-// Import/Export 도구가 칠 layer 하나에 쓰는 파일이다(Docs/Design/Terrain 8.10.6절 TN8e2 — UE
-// FLandscapeImportLayer). TerrainToolSettings::layerFiles에 기본값이 아닌 layer만 있고 이름으로
+// Import/Export 도구나 Copy/Paste 상자가 칠 layer 하나에 쓰는 파일이다(Docs/Design/Terrain 8.10.6절
+// — UE FLandscapeImportLayer, FGizmoImportLayer). TerrainToolSettings::layerFiles와
+// regionLayerFiles에 기본값이 아닌 layer만 있고 이름으로
 // 찾는다(TerrainToolSettings::FindLayerFile). 바꾸는 길은 TerrainToolDocument::SetLayerFile이다.
 ROCKS_STRUCT()
 struct TerrainLayerFileSettings {

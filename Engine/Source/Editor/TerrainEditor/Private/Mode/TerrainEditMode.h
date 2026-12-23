@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainExportProblem.h"
 #include "../Import/TerrainFileLayer.h"
 #include "../Import/TerrainFileWriter.h"
 #include "../Import/TerrainHeightReader.h"
@@ -60,6 +61,7 @@
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainEditor/Tools/TerrainLayerFileSet.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
 #include <TerrainTools/Brush/TerrainBrushDirection.h>
 #include <TerrainTools/Brush/TerrainBrushImage.h>
@@ -78,8 +80,10 @@ class TerrainNewLayerEditing;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
 class TerrainWorldDisplay;
+struct TerrainExportFiles;
 struct TerrainNewCreateLayer;
 struct TerrainRegionClip;
+struct TerrainRegionExport;
 
 namespace editor {
 
@@ -269,23 +273,36 @@ public:
     // 상자를 맞추는 간격을 바꾸고 바로 맞춘다(도구 설정의 undo 하나).
     void SetRegionSnap(TerrainRegionSnap snap) noexcept;
 
-    // --- 상자의 높이 파일(8.9.8절 "상자의 파일")
+    // --- 상자의 파일(8.9.8절 "상자의 파일", 8.10.6절 TN8e4)
 
-    // 상자로 읽어들일 파일을 정한다(도구 설정의 undo 하나). 읽는 것은 ImportRegionFile이 한다.
+    // 상자로 읽어들일 높이 파일을 정한다(도구 설정의 undo 하나). 칠 layer마다의 파일은
+    // SetLayerFileSelected와 ChooseLayerFile로 정한다. 읽는 것은 ImportRegionFile이 한다.
     void ChooseRegionFile(StringView file) noexcept;
-    // 정한 파일을 읽을 수 있는지다(Import 단추가 켜지는 때).
+    // 정한 파일을 읽을 수 있는지다(Import 단추가 켜지는 때): 높이 파일이 있고 체크한 칠 layer마다
+    // 파일이 있다.
     bool CanImportRegionFile() const noexcept;
     // 정한 파일을 작업 스레드에서 읽어 복사한 영역으로 삼는다. 상자는 그대로다. 읽을 수 없으면 아무
     // 일도 없다.
     void ImportRegionFile() noexcept;
     // 복사한 영역을 파일로 쓸 수 있는지다(Export 단추가 켜지는 때).
     bool CanExportRegionFile() const noexcept;
-    // 복사한 높이를 file에 쓴다. 확장자가 없으면 png다. 쓸 수 없으면 아무 일도 없다.
-    void ExportRegionFile(StringView file) noexcept;
-    // 상자의 파일을 읽거나 쓰는 중인지, 마지막 결과가 무엇인지다. 없으면 비어 있다.
-    Optional<TerrainEditNotice> RegionFileNotice() const noexcept {
-        return regionFile_.Notice();
-    }
+    // 복사한 영역에서 파일로 나갈 것을 out에 담는다. 파일은 비어 있고, 부르는 쪽이 저마다 정해
+    // ExportRegionFiles에 준다. 쓸 수 없는 때면 out은 비어 있다. 오류: 할당 실패 OutOfMemory, 이름
+    // 테이블이 없으면 NotReady.
+    //
+    // 사용 예:
+    //   TerrainRegionExport wanted;
+    //   if (mode.CollectRegionExport(wanted)) {
+    //       for (TerrainRegionExport::Item& item : wanted.items) { item.path = Ask(item); }
+    //       mode.ExportRegionFiles(wanted);
+    //   }
+    Result<void> CollectRegionExport(TerrainRegionExport& out) const noexcept;
+    // 복사한 영역을 wanted의 파일들에 쓴다. 확장자가 없으면 png다. wanted를 채운 뒤에 복사한 영역이
+    // 바뀌었으면 쓰지 않고 알린다. 쓸 수 없는 때면 아무 일도 없다.
+    void ExportRegionFiles(const TerrainRegionExport& wanted) noexcept;
+    // 상자의 파일을 읽거나 쓰는 중인지, 마지막 결과가 무엇인지, 빠진 파일이 있는지다. 없으면 비어
+    // 있다.
+    Optional<TerrainEditNotice> RegionFileNotice() const noexcept;
 
     // 포인터가 편집 viewport 위에 있는지다. 카메라를 끄는 동안에도 참이다.
     bool IsPointerInside() const noexcept {
@@ -374,7 +391,8 @@ public:
         return resizeFailed_;
     }
 
-    // --- Import/Export(8.9.8절, 8.10.6절). 높이 파일은 New와 함께 쓴다.
+    // --- Import/Export(8.9.8절, 8.10.6절). 높이 파일은 New와, 칠 layer의 체크와 파일은 Copy/Paste
+    // 상자와 함께 쓴다.
 
     // 가져올지(거짓) 내보낼지(참)다. 설정이 아니라 모드의 상태라 undo에 남지 않고, 모드를 껐다 켜도
     // 남는다.
@@ -382,6 +400,15 @@ public:
         return isExporting_;
     }
     void SetExporting(bool exporting) noexcept;
+    // ChooseLayerFile이 정하는 것이 내보낼 파일인지다. 가져올 파일이면 거짓이다.
+    bool ChoosesExportFile() const noexcept {
+        return kind_ == TerrainToolKind::ImportExport && isExporting_;
+    }
+    // 지금 도구의 칠 layer마다의 파일 설정이다. Copy/Paste 도구면 상자의 것이다.
+    TerrainLayerFileSet LayerFileSet() const noexcept {
+        return kind_ == TerrainToolKind::CopyPaste ? TerrainLayerFileSet::Region
+                                                   : TerrainLayerFileSet::Transfer;
+    }
 
     // 파일을 고를 수 있는 칠 layer다(CollectTerrainFileLayers). 패널의 줄이 된다.
     Result<void> CollectFileLayers(Array<TerrainFileLayer>& layers) const noexcept;
@@ -685,10 +712,8 @@ private:
     struct ExportState {
         // 모두 쓸 수 있다.
         bool isReady = false;
-        // 쓸 수 없는 확장자가 있다.
-        bool hasUnknownFormat = false;
-        // 둘이 같은 파일을 쓴다.
-        bool hasClash = false;
+        // 정한 파일을 쓸 수 없는 까닭이다.
+        TerrainExportProblem problem = TerrainExportProblem::None;
     };
 
     // 가져올 파일의 자리를 정하는 중인지다.
@@ -706,6 +731,11 @@ private:
     void NoteTransfer(ui::NoticeKind kind, Text&& message) noexcept;
     // 지금 체크한 것이다. 읽지 못하면 Error 로그와 아무것도 체크하지 않은 값이다.
     TerrainTransferSelection ReadTransfer() const noexcept;
+    // 상자로 읽어들일 것이다. 규칙은 ReadTransfer와 같다.
+    TerrainTransferSelection ReadRegionFiles() const noexcept;
+    // 도구 설정과 칠 layer로 read(설정, 칠 layer들, 담을 곳)를 부른다.
+    template <class Read>
+    TerrainTransferSelection ReadSelection(const Read& read) const noexcept;
     // 지금 도구가 가져올 것이다. New면 새 지형의 파일이고 아니면 ReadTransfer다.
     TerrainTransferSelection ReadFiles() const noexcept;
     // selection의 칠 layer마다 layer info가 있고, 파일이 읽을 수 있고 size 크기인지다.
@@ -738,6 +768,9 @@ private:
     void ImportNow(const TerrainTransferSelection& selection) noexcept;
     // 견주지 못하면 Error 로그와 쓸 수 없는 값이다.
     ExportState ReadExport(const TerrainTransferSelection& selection) const noexcept;
+    // selection의 파일마다의 경로와 형식을 files에 담는다. 값은 비어 있다.
+    Result<void> ListExport(const TerrainTransferSelection& selection,
+                            TerrainExportFiles& files) const noexcept;
     Result<void> StartExport(const TerrainTransferSelection& selection) noexcept;
     // 쓰기가 끝났다. 실패는 로그에도 남는다.
     void NoteExported() noexcept;
@@ -767,6 +800,10 @@ private:
     void UpdateRegionFile() noexcept;
     // 읽은 파일을 복사한 영역으로 삼는다. 삼지 못하면 로그를 남기고 거짓이다.
     bool KeepRegionFile() noexcept;
+    // 복사본의 칠 layer를 내보낼 파일에 쓸 이름이다: 대상 지형의 목록, 에셋, AssetId의 차례로
+    // 찾는다. layers는 CollectFileLayers의 것이다.
+    Result<void> ReadRegionLayerName(const AssetId& layerInfo, Span<const TerrainFileLayer> layers,
+                                     String& out) const noexcept;
     // 상자 전체를 붙일 수 없는 까닭이다.
     TerrainEditBlock PasteBlock() const noexcept;
     // 상자 전체를 붙이고 Copy/Paste 도구가 된다. 붙일 수 없는 까닭은 from이 붙은 창 위에 보인다.
