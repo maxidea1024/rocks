@@ -1,4 +1,5 @@
 #include "PlumeAllocator.h"
+#include "PlumeEmitterBoundsInputs.h"
 #include "PlumeLog.h"
 #include "PlumeProgramChecks.h"
 
@@ -174,7 +175,8 @@ PlumeScriptInputSources InstanceSources(PlumeSystemInstance& instance,
 } // namespace
 
 PlumeSystemBatch::PlumeSystemBatch() noexcept
-    : userNames_(detail::PlumeAllocator()), userTypes_(detail::PlumeAllocator()),
+    : name_(detail::PlumeAllocator()), tileResets_(detail::PlumeAllocator()),
+      userNames_(detail::PlumeAllocator()), userTypes_(detail::PlumeAllocator()),
       userValues_(detail::PlumeAllocator()), emitterSettings_(detail::PlumeAllocator()),
       emitterInitialStates_(detail::PlumeAllocator()), plans_(detail::PlumeAllocator()),
       spawnUniforms_(detail::PlumeAllocator()), updateUniforms_(detail::PlumeAllocator()),
@@ -208,13 +210,28 @@ PlumeSystemBatch::Create(const PlumeSystemSimSettings& settings) noexcept {
 
 Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings) noexcept {
     if (settings.compiled == nullptr ||
-        settings.emitters.Size() != settings.compiled->emitters.Size()) {
+        settings.emitters.Size() != settings.compiled->emitters.Size() ||
+        !settings.fixedBounds.IsWellFormed()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const PlumeEmitterSimSettings& emitter : settings.emitters) {
+        if (!emitter.fixedBounds.IsWellFormed()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     compiled_ = settings.compiled;
     determinism_ = settings.determinism;
     randomSeed_ = settings.randomSeed;
+    supportLargeWorld_ = settings.supportLargeWorld;
+    lwcTileUpdateMode_ = settings.lwcTileUpdateMode;
+    initialOwnerVelocityFromActor_ = settings.initialOwnerVelocityFromActor;
+    systemFixedBounds_ = settings.fixedBounds;
+    if (auto named = name_.TryAssign(settings.name); !named) {
+        return named;
+    }
+
     const PlumeCompiledSystemData& data = *compiled_;
     if (auto loaded = LoadSystemProgram(data.systemSpawn, data.instanceLayout, spawnProgram_);
         !loaded) {
@@ -315,6 +332,9 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         if (auto pushed = emitterSettings_.TryPushBack(emitter); !pushed) {
             return pushed;
         }
+
+        // 계산기 서술은 만드는 동안만 유효하다(이미터 스크립트가 열 번호로 풀어 둔다).
+        emitterSettings_[index].boundsCalculators = {};
 
         if (auto pushed = emitterInitialStates_.TryPushBack(state); !pushed) {
             return pushed;
@@ -442,6 +462,12 @@ PlumeSystemBatch::AddInstance(const PlumeInstanceSimSettings& instanceSettings,
         return InstanceResult::Failure(users.Error());
     }
 
+    // 실행 중 이미터 고정 경계 자리(무효 — 8.19.4절). ReInit이 이미터를 새로 만들어도 남는다.
+    if (auto resized = instance.emitterFixedBounds_.TryResize(compiled_->emitters.Size());
+        !resized) {
+        return InstanceResult::Failure(resized.Error());
+    }
+
     if (auto reserved = instances_.TryReserve(instances_.Size() + 1); !reserved) {
         return InstanceResult::Failure(reserved.Error());
     }
@@ -508,6 +534,13 @@ Result<void> PlumeSystemBatch::BuildEmitters(PlumeSystemInstance& instance) noex
 
 Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
                                                 PlumeResetMode mode) noexcept {
+    Result<void> reset = ResetInstance(instance, mode);
+    DispatchNotifications();
+    return reset;
+}
+
+Result<void> PlumeSystemBatch::ResetInstance(PlumeSystemInstance& instance,
+                                             PlumeResetMode mode) noexcept {
     // UE Activate → Reset(mode) — 8.17.4절. 알림 안에서 지운 인스턴스는 다시 쓸 수 없다.
     if (instance.removed_) {
         return Result<void>::Failure(ErrorCode::WrongContext);
@@ -532,8 +565,7 @@ Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
     }
 
     if (!LeaveLists(instance)) {
-        DispatchNotifications(); // 행 지우기 실패 — 묶음 Disabled로 알렸다
-        return Result<void>::Success();
+        return Result<void>::Success(); // 행 지우기 실패 — 묶음 Disabled로 알렸다
     }
 
     // 알리기 전에 다시 활성하면 그 알림은 빠진다(UE에서도 그 프레임에 완료되지 않는다).
@@ -564,6 +596,9 @@ Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
         for (const UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
             hasActiveEmitters = hasActiveEmitters || !emitter->IsComplete();
         }
+
+        // 활성화 경계는 ReInit 때만 정한다(UE InitEmitters — ResetAll·ResetSystem은 지난 값).
+        instance.localBounds_ = InitialBounds();
     } else {
         // ResetSimulation은 Disabled 아닌 이미터를 Active로 둔다.
         for (const UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
@@ -593,6 +628,9 @@ Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
         instance.previousValid_ = false;
     }
 
+    // tile은 다음 모으기에서 정한다(PUD147 — AddInstance는 SetTransform보다 먼저 활성한다).
+    instance.tilePending_ = true;
+
     instance.SetRequestedRaw(PlumeExecutionState::Active);
     if (hasActiveEmitters) {
         instance.SetActualExecutionState(PlumeExecutionState::Active);
@@ -604,7 +642,6 @@ Result<void> PlumeSystemBatch::ActivateInstance(PlumeSystemInstance& instance,
         FinishInstance(instance, true);
     }
 
-    DispatchNotifications();
     return Result<void>::Success();
 }
 
@@ -950,9 +987,19 @@ void PlumeSystemBatch::SetInstanceState(PlumeSystemInstance& instance,
     instance.state_ = state;
 }
 
+bool PlumeBatchTickArgsValid(const PlumeBatchTickArgs& args) noexcept {
+    const auto nonNegative = [](float value) noexcept {
+        return math::IsFinite(value) && value >= 0.0f;
+    };
+
+    return nonNegative(args.deltaTime) && nonNegative(args.worldDeltaTime) &&
+           math::IsFinite(args.lwcTileRecache) && args.lwcMaxTilesBeforeReset >= 0 &&
+           nonNegative(args.boundsDynamicSnap) && nonNegative(args.boundsDynamicExpand) &&
+           nonNegative(args.boundsFixedExpand);
+}
+
 Result<void> PlumeSystemBatch::Tick(const PlumeBatchTickArgs& args) noexcept {
-    if (!math::IsFinite(args.deltaTime) || args.deltaTime < 0.0f ||
-        !math::IsFinite(args.worldDeltaTime) || args.worldDeltaTime < 0.0f) {
+    if (!PlumeBatchTickArgsValid(args)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -974,9 +1021,8 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
 
     vmOptions_ = args.vmOptions;
     scheduler_ = args.scheduler;
-    const int32 existing = static_cast<int32>(running_.Size());
-    const int32 spawnCount = static_cast<int32>(pending_.Size());
-    if (existing + spawnCount == 0) {
+    const int32 runningBefore = static_cast<int32>(running_.Size());
+    if (runningBefore + static_cast<int32>(pending_.Size()) == 0) {
         return;
     }
 
@@ -986,11 +1032,27 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
     }
 
     for (PlumeSystemInstance* instance : running_) {
-        GatherFrame(*instance, args, existing);
+        if (auto gathered = GatherFrame(*instance, args, runningBefore); !gathered) {
+            Disable("could not gather the instance owner values", gathered.Error());
+            return;
+        }
     }
 
+    // tile 다시 정하기(8.19.3절 — Running 인스턴스만, 재설정한 인스턴스는 pending으로 옮겨 이번
+    // 프레임에 다시 모은다). 그래서 수는 그 뒤에 센다.
+    RecacheTiles(args);
+    if (disabled_) {
+        return;
+    }
+
+    const int32 existing = static_cast<int32>(running_.Size());
+    const int32 spawnCount = static_cast<int32>(pending_.Size());
     for (PlumeSystemInstance* instance : pending_) {
-        GatherFrame(*instance, args, existing);
+        if (auto gathered = GatherFrame(*instance, args, runningBefore); !gathered) {
+            Disable("could not gather the instance owner values", gathered.Error());
+            return;
+        }
+
         SetInstanceState(*instance, PlumeSystemInstanceState::Running);
         instance->row_ = static_cast<int32>(running_.Size());
         (void)running_.TryPushBack(instance); // 위에서 자리를 잡았다
@@ -1037,8 +1099,14 @@ void PlumeSystemBatch::TickFrame(const PlumeBatchTickArgs& args) noexcept {
     ++tickCount_;
 }
 
-void PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance, const PlumeBatchTickArgs& args,
-                                   int32 runningBefore) noexcept {
+Result<void> PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance,
+                                           const PlumeBatchTickArgs& args,
+                                           int32 runningBefore) noexcept {
+    // 소유자 변환·속도·tile(8.19.2절 — 나이를 늘리기 전, UE TickInstanceParameters_GameThread).
+    if (auto owner = GatherOwner(instance, args.deltaTime); !owner) {
+        return owner;
+    }
+
     PlumeEngineFrame& frame = instance.frame_;
     frame.worldDeltaTime = args.worldDeltaTime;
     frame.deltaTime = args.deltaTime;
@@ -1075,6 +1143,7 @@ void PlumeSystemBatch::GatherFrame(PlumeSystemInstance& instance, const PlumeBat
     frame.emitters = instance.emitterFrames_.View();
     instance.age_ += args.deltaTime;
     ++instance.tickCount_;
+    return Result<void>::Success();
 }
 
 Result<void> PlumeSystemBatch::FillParameters() noexcept {
@@ -1283,12 +1352,24 @@ void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
             instance, instance.frame_, instance.userIndices_.View(), instance.userWarnings_.View());
         sources.instances = instances;
         sources.instanceRow = static_cast<int32>(row);
+        // UE Tick_Concurrent: tick할 이미터가 없으면 경계도 그대로다.
+        bool hasTickingEmitters = false;
+        PlumeEmitterBoundsInputs bounds;
+        bounds.systemFixed = &systemFixedBounds_;
+        bounds.relativeTransform = &instance.relativeTransform_;
+        bounds.systemName = name_.View();
         for (usize index = 0; index < instance.emitters_.Size(); ++index) {
             PlumeEmitterInstance& emitter = *instance.emitters_[index];
             if (emitter.ShouldTick()) {
+                hasTickingEmitters = true;
+                bounds.emitterFixed = &instance.emitterFixedBounds_[index];
                 emitter.Tick(args.deltaTime, sources, instance.emitterFrames_[index],
-                             args.vmOptions, args.scheduler);
+                             args.vmOptions, args.scheduler, bounds);
             }
+        }
+
+        if (hasTickingEmitters) {
+            UpdateSystemBounds(instance, args);
         }
     }
 }

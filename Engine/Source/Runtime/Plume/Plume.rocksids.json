@@ -1032,6 +1032,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::initialOwnerVelocityFromActor",
+      "id": "14cc5301de004aceb3bd6320b6bbccee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::initialStreamingBounds",
       "id": "7aa0d446d4674b9ab12dc02e49c35d40",
       "aliases": [],
