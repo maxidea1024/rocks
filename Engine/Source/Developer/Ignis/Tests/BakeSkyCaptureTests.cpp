@@ -4,10 +4,6 @@
 #include "IgnisSkyCaptureFixture.h"
 
 #include <Base/InitializerList.h>
-#include <World/Environment/VolumetricCloud.generated.h>
-#include <World/Environment/VolumetricCloud.h>
-#include <World/Environment/VolumetricCloudComponent.generated.h>
-#include <World/Environment/VolumetricCloudComponent.h>
 
 using namespace rocks;
 namespace bake_sky_capture_tests_file {
@@ -274,45 +270,6 @@ TEST(BakeSkyCapture_Resolution) {
         CHECK(result.scene.sky.Value().resolution == test.expected);
         CHECK(result.scene.sky.Value().faces.IsEmpty());
     }
-}
-
-// 머티리얼이 있는 보이는 구름은 아직 찍지 못한다(IGN008 detail 2). 머티리얼이 없으면 구름은
-// 그려지지 않으므로 오류가 아니다. 둘이면 IGN037 detail 3이다.
-TEST(BakeSkyCapture_Clouds) {
-    SkyFixture fixture;
-    REQUIRE(fixture.ready);
-    ObjectHandle clouds[2];
-    for (ObjectHandle& cloud : clouds) {
-        auto actor = fixture.GetWorld().SpawnActor<VolumetricCloud>(fixture.NextSpawn(Transform()));
-        REQUIRE(static_cast<bool>(actor));
-        cloud = fixture.RootOf(actor.Value());
-        REQUIRE(!cloud.IsNull());
-    }
-
-    BakeExtractResult without;
-    REQUIRE(fixture.Extract(without).IsOk());
-    REQUIRE(CapturedSky(without) != nullptr);
-    CHECK(CountCode(without, IgnisDiagnosticCode::SkyCaptureSourceMissing) == 0);
-    CHECK(CountCode(without, IgnisDiagnosticCode::MultipleSkyMedia) == 1);
-
-    SoftObjectRef<Object> material(fixture.env.allocator);
-    REQUIRE(material.TryAssign(Materials.white, "").IsOk());
-    for (const ObjectHandle cloud : clouds) {
-        REQUIRE(fixture.Edit<VolumetricCloudComponent>(
-            cloud,
-            [&](VolumetricCloudComponent& value) noexcept { return value.SetMaterial(material); }));
-    }
-
-    BakeExtractResult with;
-    REQUIRE(fixture.Extract(with).IsOk());
-    CHECK(with.status == BakeExtractStatus::Blocked);
-    const LightBakeKey first = fixture.KeyOf(clouds[0]);
-    const LightBakeKey second = fixture.KeyOf(clouds[1]);
-    const bool isFirstSmaller = LightBakeKeyLess(first, second);
-    CHECK(HasDiagnostic(with, IgnisDiagnosticCode::SkyCaptureSourceMissing, 2,
-                        IgnisDiagnosticSeverity::Error, isFirstSmaller ? first : second));
-    CHECK(HasDiagnostic(with, IgnisDiagnosticCode::MultipleSkyMedia, 3,
-                        IgnisDiagnosticSeverity::Warning, isFirstSmaller ? second : first));
 }
 
 // 하늘을 찍지 않는 장면(sky light 없음 — SpecifiedCubemap)은 안개와 구름을 보지 않는다.

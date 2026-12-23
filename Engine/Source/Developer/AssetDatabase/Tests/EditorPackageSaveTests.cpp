@@ -346,6 +346,43 @@ TEST(EditorPackageSave_CloseTemporary) {
     set.SetCloseGuard(nullptr);
 }
 
+// 잠깐 연 사이 바뀐 패키지: 하나라도 dirty면 아무것도 닫지 않고 Busy다. 원래 열려 있던 패키지의
+// dirty와 파일이 아직 없는 새 패키지는 막지 않는다.
+TEST(EditorPackageSave_CloseTemporaryRefusesDirty) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(BaseId)));
+    Array<AssetId> before(env.allocator);
+    for (usize index = 0; index < set.Count(); ++index) {
+        REQUIRE(before.TryPushBack(set.At(index).id));
+    }
+
+    REQUIRE(set.MarkDirty(FixedId(BaseId)));
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const usize opened = set.Count();
+    REQUIRE(opened > before.Size());
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    auto refused = set.CloseTemporary(before.View());
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::Busy);
+    CHECK(set.Count() == opened);
+
+    REQUIRE(set.SetDirty(FixedId(HeroId), false));
+    auto path = ParseLogicalPath(env.allocator, "/Game/Fresh/Temporary");
+    REQUIRE(path);
+    REQUIRE(set.Create(path.Value(), TestAssetType(), FixedId(FreshId)));
+    REQUIRE(set.CloseTemporary(before.View()));
+    CHECK(set.Count() == before.Size());
+    const EditorPackageInfo* base = set.Find(FixedId(BaseId));
+    REQUIRE(base != nullptr);
+    CHECK(base->dirty);
+}
+
 // 새 패키지(7.1절 15): Create는 dirty·세대 1·파일 없음·논리 경로를 가진 정보를 만들고, 저장하지
 // 않은 bulk와 열린 패키지 참조를 담아 저장하면 부모 디렉터리를 만들어 NFC 이름 파일을 쓰고 색인에
 // 넣는다. 다시 열면 값·bulk·참조가 그대로다. 만들기 거부: type 0·Initialize 전 InvalidArgument,

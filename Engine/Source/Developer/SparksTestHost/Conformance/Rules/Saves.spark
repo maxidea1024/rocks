@@ -1,0 +1,110 @@
+class HeroSave : SaveData {
+    @save var Coins: int = 0;
+}
+
+class Progress : WorldService {
+    var Data: HeroSave?;
+    var Kept: LoadRequest<HeroSave>?;
+
+    on Awake() {
+        Data = Saves.New<HeroSave>();
+    }
+
+    on Enable() {
+        Data = Saves.New<HeroSave>();
+    }
+
+    on Start() {
+        Data = try await Saves.LoadOrNew<HeroSave>("Main");
+        let found = try await Saves.Exists("Main");
+        let request = Saves.List();
+        await Race(request);
+        _ = found;
+        try await Saves.Delete("Old");
+    }
+
+    on Tick(_: float) {
+        Store();
+        if (let hero = Data) {
+            Saves.SaveAndForget(hero, "Main");
+        }
+    }
+
+    on Disable() {
+        if (let hero = Data) {
+            Saves.SaveAndForget(hero, "Main");
+            let request = Saves.Save(hero, "Main");
+            _ = request.IsDone;
+        }
+    }
+
+    on Destroy() {
+        if (let hero = Data) {
+            Saves.SaveAndForget(hero, "Main");
+        }
+    }
+
+    fn Store() {
+        if (let hero = Data) {
+            Saves.Save(hero, "Main");
+            _ = Saves.Save(hero, "Main");
+            Saves.SaveAndForget(hero, "Main");
+        }
+    }
+
+    async fn Good() {
+        let hero = Data ?? return;
+        let request = Saves.Save(hero, "Main");
+        await Race(request, Delay(5.0, Clock.UI));
+        try await request;
+    }
+}
+
+fn Free(slot: string) {
+    _ = Saves.New<HeroSave>();
+    _ = slot;
+}
+
+class Contexts : ScriptableComponent {
+    var Data: SaveData?;
+
+    on Start() {
+        let read = Saves.Load<HeroSave>("Main");
+        let removed = Saves.Delete("Old");
+        await All(read, removed);
+    }
+
+    on FixedTick(_: float) {
+        _ = Saves.New<HeroSave>();
+    }
+
+    on Validate() {
+        _ = Saves.New<HeroSave>();
+    }
+
+    @pure fn Fresh(): bool {
+        _ = Saves.New<HeroSave>();
+        return true;
+    }
+
+    @worker fn Crunch(): int {
+        _ = Saves.New<HeroSave>();
+        return 0;
+    }
+
+    @deterministic fn Step(): int {
+        _ = Saves.New<HeroSave>();
+        return 0;
+    }
+}
+
+class Versioned : SaveData {
+    override fn DataVersion(): uint32 {
+        _ = Saves.New<HeroSave>();
+        return 1;
+    }
+
+    override fn OnLoaded(_: uint32) {
+        Saves.SaveAndForget(Saves.New<HeroSave>(), "Copy");
+    }
+}

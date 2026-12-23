@@ -24,7 +24,7 @@ public sealed record ReleaseExclusionResult(IReadOnlyList<CheckFailure> Failures
 
 /// <summary>
 /// Release 배제 정책이다(Docs/Design/ShaderSystem 9절, Docs/Design/BuildTargets 3.3절 BD20). 출시 타깃(Game·Client·Server, UE Shipping
-/// 대상)을 Release 구성의 각 플랫폼(Windows x64·macOS arm64·Android arm64 가운데 그 타깃 종류가 빌드되는 곳 — Server는 Android 제외)으로
+/// 대상)을 Release 구성의 각 플랫폼(Windows x64·macOS arm64·Android arm64 가운데 그 타깃 종류가 빌드되는 곳 — Server는 Windows만)으로
 /// 규칙 평가해 다음을 거부한다.
 /// <list type="bullet">
 /// <item><c>release-developer-module</c>: 모듈 도달 집합(켠 플러그인 모듈 포함)에 Developer 모듈(<see cref="NativeModuleInput.Type"/>)이 있다.</item>
@@ -112,7 +112,7 @@ public static class ReleaseExclusion
 
     /// <summary>
     /// 이 타깃 종류를 이 플랫폼의 Release로 평가하는가다(Docs/Design/BuildTargets 3.3절 BD20): 출시 타깃(Game·Client·Server)이고 그 종류가 이
-    /// 플랫폼에서 빌드된다(3.1절 표 — Server는 Android가 아니다). Editor·Program은 대상이 아니다.
+    /// 플랫폼에서 빌드된다(3.1절 표 — Server는 Windows만). Editor·Program은 대상이 아니다.
     /// </summary>
     public static bool Evaluates(TargetType type, NativePlatform platform) =>
         type is TargetType.Game or TargetType.Client or TargetType.Server && RuleLoader.SupportsPlatform(type, platform);

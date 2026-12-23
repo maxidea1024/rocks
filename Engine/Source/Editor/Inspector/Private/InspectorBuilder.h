@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InspectorNode.h"
+#include "InspectorPlatformValue.h"
 
 #include <Core/Containers/HashSet.h>
 #include <Core/Optional.h>
@@ -42,13 +43,32 @@ using InspectorShapeFunction = void (*)(void* user, uint32 group, PropertyPath p
 using InspectorShownFunction = bool (*)(void* user, uint32 group, const FieldSchema& field,
                                         PropertyPath ownerPath) noexcept;
 
+// 배열 하나의 대상별 원소 수 요약이다(29장 ST6d7): least는 가장 적은 수(읽지 못한 대상이 있으면 0),
+// hash는 대상 순서의 원소 수 해시다(읽기 실패도 섞는다).
+struct InspectorArrayCounts {
+    uint32 least = 0;
+    uint64 hash = 0;
+};
+
+// 배열 원소 수 질의다(필드 경로 행 — 대상마다 원소 수가 달라도 답한다).
+using InspectorArrayFunction = void (*)(void* user, uint32 group, PropertyPath path,
+                                        InspectorArrayCounts& out) noexcept;
+
+// 플랫폼별 값의 덮어쓰기 이름 질의다(29장 ST6d8 — mapPath는 덮어쓰기 Map 필드까지): 대상마다 읽어
+// 합집합과 해시를 out에 두고 참이다. 읽지 못한 대상이 있으면 거짓이다(덮어쓰기 행이 없다).
+using InspectorPlatformFunction = bool (*)(void* user, uint32 group, PropertyPath mapPath,
+                                           InspectorPlatformNames& out) noexcept;
+
 // 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다,
-// 보임 — 없으면 노출 규칙만 본다). group은 묻는 마디의 대상 묶음이다(0은 원본 대상, 경로는 그
+// 보임 — 없으면 노출 규칙만 본다, 배열 — 없으면 배열을 지나는 필드 경로 행이 없다, 플랫폼 — 없으면
+// 플랫폼별 값이 보통 struct 행이다). group은 묻는 마디의 대상 묶음이다(0은 원본 대상, 경로는 그
 // 묶음 객체 기준 — 29장 ST6d 세부 3).
 struct InspectorQueries {
     InspectorCountFunction count = nullptr;
     InspectorShapeFunction shape = nullptr;
     InspectorShownFunction shown = nullptr;
+    InspectorArrayFunction array = nullptr;
+    InspectorPlatformFunction platforms = nullptr;
     void* user = nullptr;
 };
 
@@ -77,12 +97,13 @@ struct InspectorBuildSection {
 
 // 짓는 쪽이 보는 사용자 정의 행·묶음이다(29장 ST6d4 — 원본 저장소 기록의 뷰, 기록 순서). parent는
 // 묶음 자식이면 묶음 기록 번호(아니면 InspectorNoCustom), shown은 보임 delegate 결과다(숨긴 행은
-// 마디가 없다).
+// 마디가 없다). field는 필드 경로 행의 경로 글이다(아니면 빈 글자).
 struct InspectorBuildCustom {
     StringView category{};
     // 기록한 작성기다(InspectorBuildSection::source와 같다).
     uint32 source = 0;
     StringView tag{};
+    StringView field{};
     uint32 parent = InspectorNoCustom;
     bool group = false;
     bool initiallyCollapsed = false;
@@ -116,13 +137,14 @@ struct InspectorBuildObject {
 // 담긴 struct 멤버가 자식이다(표가 그 lease를 쥔다 — ST6b3c3). 고급(Advanced)은 범주에 놓이는
 // 필드만 본다(struct 멤버 행은 고급이어도 보인다 — UE와 같다, ST6c1 세부 9). InlineToggle bool은
 // 행이 없고 짝 필드 행이 토글 행이다(마디 toggle — ST6c1 세부 5), 편집 위치·ShowIf는 queries가
-// 답한다(세부 3).
+// 답한다(세부 3). 플랫폼별 값 struct(필드·배열 원소·Map 값·Optional 안)는 기본값을 값으로 갖는
+// Value(Optional은 Optional) 마디이고 덮어쓰기 이름마다 Value 자식이 있다(ST6d8).
 class InspectorBuilder {
 public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
                      InspectorQueries queries = {}) noexcept
         : allocator_(allocator), types_(types), table_(table), queries_(queries),
-          sources_(allocator) {
+          sources_(allocator), pathRows_(allocator), pathSlots_(allocator) {
     }
 
     // base(클래스 lease)로 표를 다시 짓는다. 마디가 InspectorMaxNodes에 이르면 그 뒤 마디를 만들지
@@ -184,10 +206,29 @@ public:
         // 배치가 이 최상위 필드의 ClassReference 후보를 좁힌 클래스다(RestrictFieldClass — 없으면
         // 빈 TypeId, 아래 마디가 물려받는다).
         TypeId fieldClass{};
+        // 필드 경로 행(29장 ST6d7)과 그 아래다: 그 행 필드까지의 단계 수(0이면 보통 필드 행), 마디
+        // 키 씨앗, 그 행의 persistId(짓는 동안 산다).
+        uint32 rowDepth = 0;
+        uint64 rowSeed = 0;
+        StringView rowPersist{};
     };
 
 private:
     struct Entry;
+
+    // 스키마로 푼 필드 경로 행이다: frame은 끝 필드 앞까지의 경로·상태, counts는 지나는 배열들의
+    // 원소 수 해시다.
+    struct PathRow {
+        const FieldSchema* field = nullptr;
+        const TypeSchema* owner = nullptr;
+        StructView fieldStruct{};
+        Frame frame{};
+        uint64 counts = 0;
+        bool insideAtomic = false;
+    };
+
+    // pathSlots_의 "푼 경로가 없음"이다.
+    static constexpr uint32 NoPathRow = NumericLimits<uint32>::Max();
 
     // 행을 내는 쪽 하나다: 0은 보기 대상, 그다음은 객체 필드 묶음이다(instance는 그 필드 이름 —
     // 보기 대상이면 비어 있다).
@@ -231,13 +272,15 @@ private:
     // 사슬)의 표시 이름·도움말 Text를 node에 둔다(수집기와 같은 선언 타입 id).
     Result<void> FillFieldTexts(InspectorNode& node, const FieldSchema& field,
                                 const TypeSchema& owner) noexcept;
-    // 조상 lease ancestors_[from]부터 위로 field를 가진 가장 먼 조상 스키마다(from은 field를
+    // 조상 lease ancestors[from]부터 위로 field를 가진 가장 먼 조상 스키마다(from은 field를
     // 가진다).
     const TypeSchema& DeclaringAncestor(const FieldSchema& field, usize from) const noexcept;
     // source가 category를 숨기는지다(보기 대상의 배치가 숨긴 범주는 모든 source에서 숨는다).
     bool CategoryHidden(uint32 source, StringView category) const noexcept;
     InspectorCategoryPriority PriorityOf(StringView top) const noexcept;
     const Text* CategoryNameOf(StringView top) const noexcept;
+    // 범주의 고급 펼침이다(보기 대상 배치가 먼저 — 없으면 값 없음).
+    Optional<bool> ShowAdvancedOf(StringView top) const noexcept;
     // source가 top 범주에 낼 행이 있는지다(있어도 짓지 못한 구획이면 빈 묶음이 될 수 있다).
     bool HasRows(uint32 source, StringView top, Span<const Entry> entries) const noexcept;
     // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주면 거짓).
@@ -259,6 +302,27 @@ private:
     // 사용자 정의 마디 하나를 짓는다(묶음 자식이면 groupTag가 persistId·키에 섞인다).
     Result<uint32> AddCustomNode(uint32 custom, uint32 parent, StringView top,
                                  StringView groupTag) noexcept;
+    // 보일 필드 경로 행의 경로를 모두 푼다(범주를 정하기 전 — 풀지 못한 행은 범주도 만들지 않는다).
+    Result<void> ResolvePathRows() noexcept;
+    // 경로 행 하나를 푼다(맞지 않는 경로는 Warning, ShowIf 거짓은 조용히 — 둘 다 행 없음). 오류는
+    // 할당 실패다.
+    Result<void> ResolvePathRow(uint32 custom) noexcept;
+    // 경로 행이 지나는 배열 field의 번호 index를 확인하고 원소 수를 표에 기억한다(index가 모든
+    // 대상에 있으면 참).
+    Result<bool> CheckPathIndex(const FieldSchema& field, uint32 index, uint32 custom,
+                                PathRow& row) noexcept;
+    // 경로 행을 만들지 못한 까닭을 행마다 한 번 알린다.
+    void WarnPathRow(uint32 custom, StringView reason) noexcept;
+    // 필드 경로 행의 필드 마디(와 자식)를 짓는다.
+    Result<uint32> AddPathNode(uint32 custom, uint32 parent, StringView top,
+                               StringView groupTag) noexcept;
+    // 사용자 정의 기록의 마디를 짓는지다(보임이고, 필드 경로 행이면 경로를 풀었다).
+    bool CustomVisible(uint32 custom) const noexcept;
+    uint64 CustomSeed(uint64 keyTag, uint32 custom, StringView top,
+                      StringView groupTag) const noexcept;
+    // "{범주 자리}/{tag}"(묶음 자식은 "{범주 자리}/{묶음 tag}/{tag}")다(AssignCategoryPath).
+    Result<void> CustomPersistId(uint32 custom, StringView top, StringView groupTag,
+                                 String& out) const noexcept;
     // parent(범주 마디나 instance 묶음 행) 아래에서 범주 경로 path의 묶음 마디를 찾거나 짓는다.
     Result<uint32> FindOrAddGroups(uint32 parent, StringView path) noexcept;
     // owner는 field를 가진 타입(클래스·struct — 인라인 토글 bool을 찾는다)이다.
@@ -270,9 +334,18 @@ private:
     // Instanced 마디 index의 모양을 묻고, 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버를
     // 짓는다.
     Result<void> AddInstanced(uint32 index, Frame& frame) noexcept;
-    // Optional 마디 index의 모양을 묻고, 모든 대상이 set이고 안쪽이 값 struct면 멤버를 짓는다.
+    // Optional 마디 index의 모양을 묻고, 모든 대상이 set이고 안쪽이 값 struct면 멤버를
+    // 짓는다(seed는 그 마디 키 씨앗).
     Result<void> AddOptional(const FieldSchema& field, StructView innerStruct, uint32 index,
-                             Frame& frame) noexcept;
+                             uint64 seed, Frame& frame) noexcept;
+    // 채운 마디 index(플랫폼별 값 struct 자리 — frame은 그 값까지)를 머리 행으로 바꾸고 덮어쓰기
+    // 행을 짓는다(29장 ST6d8 — seed는 머리 키 씨앗).
+    Result<void> AddPlatforms(uint32 index, const InspectorPlatformFields& fields, uint64 seed,
+                              Frame& frame) noexcept;
+    // 머리 head 아래 덮어쓰기 행 하나다(frame은 그 이름의 Map 키 단계까지, name은 그 이름). 마디
+    // 상한이면 거짓이다.
+    Result<bool> AddPlatformOverride(uint32 head, const FieldSchema& map, StringView name,
+                                     bool partial, uint64 seed, const Frame& frame) noexcept;
     // 컨테이너 머리 container 아래 원소 마디를 짓는다(seed는 머리 키 씨앗).
     Result<void> AddElements(const FieldSchema& field, StructView elementStruct, uint32 container,
                              uint64 seed, Frame& frame) noexcept;
@@ -293,6 +366,9 @@ private:
     Array<Source> sources_;
     // 지금 필드를 모으거나 짓는 source다.
     uint32 currentSource_ = 0;
+    // 푼 필드 경로 행과, 사용자 정의 기록 번호마다 그 자리다(없으면 NoPathRow).
+    Array<PathRow> pathRows_;
+    Array<uint32> pathSlots_;
     const InspectorLayoutBuilder* layout_ = nullptr;
     Span<const InspectorBuildObject> objects_{};
     Span<const InspectorBuildSection> sections_{};

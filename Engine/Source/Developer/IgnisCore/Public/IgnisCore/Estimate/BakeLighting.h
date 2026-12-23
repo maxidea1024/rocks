@@ -34,6 +34,11 @@ public:
         return static_cast<uint32>(lights_.Size()) + (sky_.HasValue() ? 1u : 0u);
     }
 
+    // 하늘을 뺀 광원 수다. 번호는 BakeScene::lights와 같다.
+    uint32 LightCount() const noexcept {
+        return static_cast<uint32>(lights_.Size());
+    }
+
     bool IsSky(uint32 emitter) const noexcept {
         return emitter == lights_.Size();
     }

@@ -511,7 +511,14 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         }
 
         const bool wantEmpty = operation == PathOperation::Detach;
-        if (!cursor.box_ || cursor.box_->IsEmpty() != wantEmpty || cursor.box_ == cursor.rootBox_) {
+        if (cursor.place_ != nullptr) {
+            // 자리 찾기(PathRunner::BindPlace)는 게시된 객체의 최상위 필드만 받는다.
+            if (!wantEmpty || cursor.box_ || cursor.root_ != PathTarget::Kind::Object ||
+                path.steps.Size() != 1) {
+                return cursor.Fail(ErrorCode::InvalidArgument);
+            }
+        } else if (!cursor.box_ || cursor.box_->IsEmpty() != wantEmpty ||
+                   cursor.box_ == cursor.rootBox_) {
             return cursor.Fail(ErrorCode::InvalidArgument);
         }
     }
@@ -1338,7 +1345,8 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     } else if (cursor.topOps_->external != nullptr) {
         // 객체 밖 최상위 필드는 경로 thunk가 없다 — 여기에 오는 것은 최상위 하나의 Detach·Attach다
         // (읽기·변경은 위에서 상자 경유로 돌렸다).
-        if (steps.Size() != 1 ||
+        // 객체 밖 값은 자리가 없다.
+        if (steps.Size() != 1 || cursor.place_ != nullptr ||
             (operation != PathOperation::Detach && operation != PathOperation::Attach)) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
         }

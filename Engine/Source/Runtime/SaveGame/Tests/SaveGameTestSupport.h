@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Encoding/ByteWriter.h>
+#include <Core/Hash/Crc32.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Platform/Atomics.h>
@@ -128,6 +131,26 @@ struct SaveScratchDirectory {
     usize length = 0;
     bool created = false;
 };
+
+// 저장 파일을 더 새로운 엔진이 쓴 것으로 바꾼다(형식 버전을 올리고 헤더 검사값을 맞춘다).
+inline bool MakeNewer(const SaveScratchDirectory& folder, StringView relative) noexcept {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    if (!folder.Read(relative, file) || file.Size() < 8) {
+        return false;
+    }
+
+    // 6은 헤더 byte 수의 자리이고 헤더의 끝 4 byte가 검사값이다(SaveGame.ko.md 4절).
+    const usize headerBytes = file[6] | (static_cast<usize>(file[7]) << 8);
+    if (headerBytes < 12 || file.Size() < headerBytes) {
+        return false;
+    }
+
+    file[4] = 2;
+    ByteWriter(file).PatchLittleEndian<uint32>(
+        headerBytes - 4, Crc32(Span<const uint8>(file.Data(), headerBytes - 4)));
+    return folder.Write(relative, file.View());
+}
 
 // 실제 파일 시스템에 넘기되 정한 순번의 파일 연산부터(또는 그 하나만) 실패시킨다. FailFrom은 그
 // 순간 프로세스가 꺼진 것과 같다. 뒤의 정리도 하지 못하고, 쓰던 파일은 절반만 남는다.

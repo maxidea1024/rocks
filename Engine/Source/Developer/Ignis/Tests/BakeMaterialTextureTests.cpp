@@ -99,7 +99,7 @@ bool MakeChain(BakeTexture& texture, const LinearColor& color) noexcept {
 
 bool Scan(EvalFixture& f, BakeMaterialScan& scan) noexcept {
     return f.BuildModule(Span<const IrValueId>()) &&
-           ScanBakeMaterial(f.module, MaterialTraitsDesc{}, scan).IsOk();
+           ScanBakeMaterial(f.module, MaterialTraitsDesc{}, f.table, scan).IsOk();
 }
 
 const IrTexture& SlotOf(const EvalFixture& f, const BakeScanTexture& texture) noexcept {

@@ -43,6 +43,10 @@ public:
         return *history_;
     }
 
+    const TransactionHistory& History() const noexcept {
+        return *history_;
+    }
+
 private:
     ObjectRegistry& registry_;
     EditObservers observers_;

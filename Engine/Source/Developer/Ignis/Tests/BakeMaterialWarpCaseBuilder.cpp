@@ -65,8 +65,8 @@ material::IrValueId WarpCaseBuilder::Fail(ErrorCode error) noexcept {
     return material::NoIrValue;
 }
 
-material::IrValueId WarpCaseBuilder::Context(StringView name,
-                                             Span<const material::IrValueId> arguments) noexcept {
+material::IrValueId
+WarpCaseBuilder::ContextValue(StringView name, Span<const material::IrValueId> arguments) noexcept {
     using namespace warp_case_builder_file;
     const uint32 index = bake_material_test::ContextIndex(name);
     const Span<const material::MaterialContextValue> table = material::MaterialContextValues();
@@ -82,27 +82,27 @@ material::IrValueId WarpCaseBuilder::Context(StringView name,
 material::IrValueId WarpCaseBuilder::TexCoord(uint32 channel) noexcept {
     const uint32 channels[] = {channel};
     const material::IrValueId arguments[] = {Take(builder_.UIntConstant(channels))};
-    return Context("TexCoord", arguments);
+    return ContextValue("TexCoord", arguments);
 }
 
 material::IrValueId WarpCaseBuilder::VertexColor() noexcept {
-    return Context("VertexColor", {});
+    return ContextValue("VertexColor", {});
 }
 
 material::IrValueId WarpCaseBuilder::WorldPosition() noexcept {
-    return Context("WorldPosition", {});
+    return ContextValue("WorldPosition", {});
 }
 
 material::IrValueId WarpCaseBuilder::TangentToWorld() noexcept {
-    return Context("TangentToWorld", {});
+    return ContextValue("TangentToWorld", {});
 }
 
 material::IrValueId WarpCaseBuilder::CameraViewToTranslatedWorld() noexcept {
-    return Context("CameraViewToTranslatedWorld", {});
+    return ContextValue("CameraViewToTranslatedWorld", {});
 }
 
 material::IrValueId WarpCaseBuilder::PixelNormal() noexcept {
-    return Context("PixelNormal", {});
+    return ContextValue("PixelNormal", {});
 }
 
 material::IrValueId WarpCaseBuilder::Component(material::IrValueId value,

@@ -66,6 +66,8 @@ inline constexpr double VolumetricCloudGroundHemisphereIsotropic = 0.5;
 // 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000]로
 // 자른다)이다.
 inline constexpr double VolumetricCloudMaxCoefficient = 65000.0;
+// 빈 공간 건너뛰기 구의 반지름 ÷ slice 깊이다(UE 0.5 × 1.73 — 정육면체 대각의 절반).
+inline constexpr double VolumetricCloudSkippingRadiusScale = 0.5 * 1.73;
 // 반투명 위 구름(44.5f절 VC6h2)의 soft blending 거리 기본값(km — UE
 // r.VolumetricCloud.SoftBlendingDistanceOnTranslucent)과 아래 끝(UE FMath::Max(0.0001f, …)), 구름
 // 버퍼 UV 상한의 texel 여유(UE (n − 0.51) / n)다.
@@ -337,6 +339,21 @@ struct VolumetricCloudLight {
     Vec3d rawIlluminance;
     bool enabled = false;
 };
+
+// 구름이 표본마다 대기 투과율을 곱하는가다(44.5f절 VC6f — 구름
+// usePerSampleAtmosphericLightTransmittance ∧ 대기 있음).
+ROCKS_RENDERER_API bool
+VolumetricCloudUsesPerSampleAtmosphere(const RenderVolumetricCloudDesc& cloud,
+                                       const RenderSkyAtmosphereDesc& atmosphere) noexcept;
+
+// 대기 광원 하나의 구름 입력이다(44.5b절 VC2·44.5f절 VC6f — UE :644–663). rawIlluminance는
+// VolumetricCloudUsesPerSampleAtmosphere가 참이면 대기 밖 조도, 아니면 지면 투과율 뒤 조도다. 구름
+// 조도는 그 값 × 광원의 구름 산란 배율이고, 대기 광원 표본을 끄면 0이다.
+//
+// 예: view.lights[i] = MakeVolumetricCloudLight(*light, outerSpaceIlluminance, settings);
+ROCKS_RENDERER_API VolumetricCloudLight
+MakeVolumetricCloudLight(const RenderLightDesc& light, const Vec3d& rawIlluminance,
+                         const VolumetricCloudSettings& settings) noexcept;
 
 // view 하나의 구름 상수 입력이다.
 struct VolumetricCloudViewInputs {
@@ -662,8 +679,9 @@ ROCKS_RENDERER_API double VolumetricCloudShadowMapOctaveTransmittance(double opt
                                                                       double extinctionFactor,
                                                                       uint32 octave) noexcept;
 
-// 구 층 CPU 참조 입력이다(44.5b절 — 추적 PS와 같은 식, 층 안 상수 매질).
-struct VolumetricCloudLayerReferenceInput {
+// 구름 추적 CPU 참조의 매질을 뺀 입력이다(44.5b절 — 추적 PS와 같은 식). 매질은
+// TraceVolumetricCloudColumn(Renderer/VolumetricCloudTrace.h)이 따로 받는다.
+struct VolumetricCloudTraceInput {
     VolumetricCloudLayer layer;
     // 광선 원점(world km — 층 중심과 같은 공간, 원근은 카메라·직교는 픽셀 근평면 점)과 단위 광선
     // 방향이다.
@@ -680,18 +698,18 @@ struct VolumetricCloudLayerReferenceInput {
     double shadowSampleCount = 0.0;
     double shadowTracingDistanceCm = 0.0;
     double stopTracingTransmittanceThreshold = 0.0;
-    // 매질(1/m·albedo·발광 휘도/m·위상·다중 산란)이다.
-    Vec3d extinction;
-    Vec3d albedo;
-    Vec3d emissive;
-    double phaseG = 0.0;
-    double phaseG2 = 0.0;
-    double phaseBlend = 0.0;
+    // 머티리얼의 고급 출력(VolumetricAdvancedMaterialOutput) 정의다. advanced가 거짓이면 위상은
+    // 등방이고 다중 산란 항이 없다. perSamplePhase면 위상을 표본마다, 아니면 광선마다 한 번
+    // 읽는다. overridesAmbientOcclusion이면 먼 하늘빛에 바닥 가림 대신 매질의
+    // ambientOcclusion을 곱한다. clampsMultiScattering이면 산란 배율을 [0, 1]로 자른다.
+    // hasConservativeDensity면 매질이 층 밖의 점에서도 보수 밀도를 준다(밀도 0이면 그림자 행진이
+    // 멈추지 않고 건너뛴다).
     bool advanced = false;
-    double multiScatteringScattering = 1.0;
-    double multiScatteringExtinction = 1.0;
-    double multiScatteringPhase = 1.0;
     uint32 octaveCount = 0;
+    bool perSamplePhase = false;
+    bool overridesAmbientOcclusion = false;
+    bool clampsMultiScattering = false;
+    bool hasConservativeDensity = false;
     VolumetricCloudLight lights[RenderAtmosphereLightCount];
     // 먼 sky light 휘도와 sky light 바닥 가시성(1 − 가림)이다.
     Vec3d distantSkyLuminance;
@@ -721,6 +739,19 @@ struct VolumetricCloudLayerReferenceInput {
     // 투과율 — 멈춤 문턱으로 0을 만들기 전 값, 출력 투과율은 바꾸지 않는다). 없으면 덮지 않는다.
     VolumetricCloudAerialPerspectiveFunction aerialPerspective = nullptr;
     const void* aerialPerspectiveContext = nullptr;
+};
+
+// 층 안 매질이 상수인 CPU 참조 입력이다(매질은 1/m·albedo·발광 휘도/m·위상·다중 산란).
+struct VolumetricCloudLayerReferenceInput : VolumetricCloudTraceInput {
+    Vec3d extinction;
+    Vec3d albedo;
+    Vec3d emissive;
+    double phaseG = 0.0;
+    double phaseG2 = 0.0;
+    double phaseBlend = 0.0;
+    double multiScatteringScattering = 1.0;
+    double multiScatteringExtinction = 1.0;
+    double multiScatteringPhase = 1.0;
 };
 
 // 추적 PS 출력(노출 전 배율 1)이다: color = (휘도, 회색 투과율), depthKm = (앞 깊이, 깊이 버퍼

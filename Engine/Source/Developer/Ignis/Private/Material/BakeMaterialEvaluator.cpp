@@ -97,9 +97,18 @@ BakeMaterialEvaluator::BakeMaterialEvaluator(Allocator& allocator) noexcept
 
 Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
                                             Span<const material::IrValueId> roots,
+                                            const BakeContextTable& table,
                                             const BakeMaterialEvaluatorOptions& options) noexcept {
     prepared_ = false;
     failedValue_ = material::NoIrValue;
+    const uint32 pixelNormal = PixelNormalContextIndex();
+    if (pixelNormal >= table.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    pixelNormalContext_ = table.Rule(pixelNormal).source == BakeContextSource::Evaluator
+                              ? pixelNormal
+                              : NoContextIndex;
     values_ = module.Values();
     options_ = options;
     if (auto found = FindConstantBlock(module); !found) {
@@ -110,7 +119,7 @@ Result<void> BakeMaterialEvaluator::Prepare(const material::IrModule& module,
         return marked;
     }
 
-    if (auto allocated = AllocateSlots(); !allocated) {
+    if (auto allocated = AllocateSlots(table); !allocated) {
         return allocated;
     }
 
@@ -227,7 +236,7 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     normalRoot_ = material::NoIrValue;
     pixelNormalValue_ = material::NoIrValue;
     pixelNormalValue_ =
-        FindReachedBakeMaterialContext(values_, pixelReach_.View(), PixelNormalContextIndex());
+        FindReachedBakeMaterialContext(values_, pixelReach_.View(), pixelNormalContext_);
 
     if (pixelNormalValue_ != material::NoIrValue && results_.normal != material::NoIrValue) {
         normalRoot_ = results_.normal;
@@ -320,7 +329,7 @@ Result<void> BakeMaterialEvaluator::MarkStages(const material::IrModule& module,
     return Result<void>::Success();
 }
 
-Result<void> BakeMaterialEvaluator::AllocateSlots() noexcept {
+Result<void> BakeMaterialEvaluator::AllocateSlots(const BakeContextTable& table) noexcept {
     namespace evaluator = bake_material_evaluator;
     const usize count = values_.Size();
     if (auto sized = slots_.TryResize(count); !sized) {
@@ -342,8 +351,8 @@ Result<void> BakeMaterialEvaluator::AllocateSlots() noexcept {
         // Instance다 — 14.9.3절), 넓은 피연산자를 가진 값이 넓다.
         const material::IrValue& value = values_[id];
         bool wide = evaluator::VariesPerLane(value.frequency) ||
-                    (value.op == evaluator::IrOp::Extern &&
-                     ContextRule(static_cast<uint32>(value.immediate[0])).perLane);
+                    (value.op == evaluator::IrOp::Extern && value.immediate[0] < table.Size() &&
+                     table.Rule(static_cast<usize>(value.immediate[0])).perLane);
         // 상수 블록 값은 피연산자를 읽지 않는 묶음 공통 한 칸이다.
         const uint32 operands = constantLeaves_[id] != 0 ? 0 : value.operandCount;
         for (uint32 at = 0; at < operands; ++at) {
@@ -459,7 +468,7 @@ Result<void> BakeMaterialEvaluator::AllocateStageSlots() noexcept {
     }
 
     stage_.texCoordContext = TexCoordContextIndex();
-    stage_.pixelNormalContext = PixelNormalContextIndex();
+    stage_.pixelNormalContext = pixelNormalContext_;
     stage_.texCoordSource = options_.pixelTexCoordSource;
     for (uint32 channel = 0; channel < BakeMaterialTexCoordChannels; ++channel) {
         stage_.customizedUvs[channel] = results_.customizedUvs[channel];
