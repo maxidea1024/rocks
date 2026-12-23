@@ -6,6 +6,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
+#include <PlumeCompiler/PlumeSpawnLink.h>
 #include <PlumeCompiler/PlumeCompileConstant.h>
 #include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
@@ -85,6 +86,9 @@ struct PlumeScriptCompileRequest {
     bool localSpace = false;
     bool determinism = false;
     bool interpolatedSpawn = false;
+    // 보간 생성 link 문맥이다(08.18.3절 — 시스템 합성이 보간 이미터의 link 입력 컴파일에만 준다).
+    // 입자 단계가 아니면 None이어야 한다(아니면 UnsupportedRole).
+    PlumeSpawnLink spawnLink = PlumeSpawnLink::None;
     // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;

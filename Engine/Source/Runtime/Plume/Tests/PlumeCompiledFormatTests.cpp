@@ -134,6 +134,10 @@ TEST(Plume_CompiledFormatRejectsCorruptReads) {
     CHECK(mutate([](Array<uint8>& bytes) noexcept {
               PutU32(bytes, VersionOffset, PlumeCompiledFormatVersion + 1);
           }) == ErrorCode::Unsupported);
+    // 앞 판(판 4 — uniform 근원 표지 칸이 없던 판)도 읽지 않는다(이전 판 호환 없음 — 다시 쿠킹).
+    CHECK(mutate([](Array<uint8>& bytes) noexcept {
+              PutU32(bytes, VersionOffset, PlumeCompiledFormatVersion - 1);
+          }) == ErrorCode::Unsupported);
     CHECK(mutate([](Array<uint8>& bytes) noexcept {
               PutU32(bytes, CountOffset, PlumeCompiledSectionCount + 1);
           }) == ErrorCode::CorruptData);

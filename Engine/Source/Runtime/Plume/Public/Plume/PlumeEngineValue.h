@@ -7,7 +7,7 @@
 
 namespace rocks {
 
-// 엔진 상수 테이블(PlumeEngineConstants — 51개) 값마다 하나인 공급 종류다(Docs/Design/Plume/
+// 엔진 상수 테이블(PlumeEngineConstants — 53개) 값마다 하나인 공급 종류다(Docs/Design/Plume/
 // 08-Simulation/08.16-Pu5bSimulationCore.ko.md 8.16.3절). 이름 → 종류는 PlumeFindEngineValue가
 // 찾는다(테이블 차례에 기대지 않는다). 새 엔진 상수를 더하면 여기와 공급 함수를 함께 더한다(시험이
 // 테이블 전체를 돈다).
@@ -63,10 +63,12 @@ enum class PlumeEngineValue : uint8 {
     EmitterRandomSeed,
     EmitterInstanceSeed,
     EmitterSpawnGroup,
+    EmitterSpawnInterval,
+    EmitterInterpSpawnStartDt,
 };
 
 // 공급 종류 수다(= PlumeEngineConstantCount — 시험이 확인한다).
-inline constexpr usize PlumeEngineValueCount = 51;
+inline constexpr usize PlumeEngineValueCount = 53;
 
 // 엔진 상수 이름의 공급 종류다(이름은 정확히 같아야 한다 — 엔진 상수 테이블 찾기와 같다).
 // 오류: NotFound(테이블 밖 이름).

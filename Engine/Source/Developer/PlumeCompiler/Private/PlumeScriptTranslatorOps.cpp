@@ -744,9 +744,20 @@ uint32 PlumeScriptTranslator::OpConstant(const PlumeOpLowering& lowering, PlumeT
     }
 
     Array<PlumeIrValue> results(allocator_);
-    const PlumeIrValue value = lowering.form == PlumeOpForm::ExecIndex
-                                   ? builder_.ExecIndex()
-                                   : builder_.ConstantFloat(lowering.constant);
+    PlumeIrValue value = lowering.form == PlumeOpForm::ExecIndex
+                             ? builder_.ExecIndex()
+                             : builder_.ConstantFloat(lowering.constant);
+    // link 문맥의 보간 계수는 자리 값이다(UE HackSpawnInterp — 08.18.3절, None 문맥은 1).
+    if (request_.spawnLink != PlumeSpawnLink::None &&
+        lowering.name == PlumeSpawnInterpolationOpName) {
+        const uint32 slot = LinkSlotValue(PlumeLinkSlot::SpawnInterp);
+        if (values_[slot].IsError()) {
+            return slot;
+        }
+
+        value = Components(slot)[0];
+    }
+
     if (!results.TryPushBack(value)) {
         outOfMemory_ = true;
         return ErrorValue();

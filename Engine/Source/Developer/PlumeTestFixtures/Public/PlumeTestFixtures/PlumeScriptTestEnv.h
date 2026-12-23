@@ -21,6 +21,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeIrText.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
+#include <PlumeCompiler/PlumeSpawnLink.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
@@ -299,6 +300,7 @@ struct ScriptDoc {
         request.localSpace = localSpace;
         request.determinism = determinism;
         request.interpolatedSpawn = interpolatedSpawn;
+        request.spawnLink = spawnLink;
         request.rapidIteration = rapidIteration;
         request.rapidIterationValues = rapidIterationValues;
         request.optimize = optimize;
@@ -331,6 +333,8 @@ struct ScriptDoc {
     bool localSpace = false;
     bool determinism = false;
     bool interpolatedSpawn = false;
+    // 보간 생성 link 문맥이다(PU5d1 — 08.18.3절 요청 더함).
+    PlumeSpawnLink spawnLink = PlumeSpawnLink::None;
     // 갱신만 읽는 속성 미루기와 입자 생성 기본값이다(PU4f1b — 6.12.13절 요청 더함).
     bool deferMissingAttributes = false;
     Span<const PlumeMissingAttribute> missingDefaults;
@@ -420,18 +424,32 @@ struct VmRun {
         PlumeVmLoadRejection rejection;
         Need(static_cast<bool>(PlumeVmProgram::Load(bytecode, program, rejection)),
              "Plume script test program was rejected");
+        // 입력 열이 없는 프로그램(보간 생성 link 결과 — 08.18.3절)은 입력 열을 묶지 않는다.
+        const PlumeVmDataSetLayout& columns = program.DataSet(0);
+        const bool inputs = columns.inputs[static_cast<usize>(PlumeVmComponentKind::Float)] != 0 ||
+                            columns.inputs[static_cast<usize>(PlumeVmComponentKind::Int32)] != 0 ||
+                            columns.inputs[static_cast<usize>(PlumeVmComponentKind::Half)] != 0;
         for (uint32 index = 0; index < layout.FloatComponentCount(); ++index) {
-            data.AddFloatIn();
+            if (inputs) {
+                data.AddFloatIn();
+            }
+
             data.AddFloatOut();
         }
 
         for (uint32 index = 0; index < layout.Int32ComponentCount(); ++index) {
-            data.AddIntIn();
+            if (inputs) {
+                data.AddIntIn();
+            }
+
             data.AddIntOut();
         }
 
         for (uint32 index = 0; index < layout.HalfComponentCount(); ++index) {
-            data.AddHalfIn();
+            if (inputs) {
+                data.AddHalfIn();
+            }
+
             data.AddHalfOut();
         }
 

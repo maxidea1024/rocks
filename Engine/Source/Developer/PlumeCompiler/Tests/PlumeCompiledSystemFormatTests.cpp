@@ -7,6 +7,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeVm/PlumeVmProgram.h>
@@ -15,8 +16,9 @@
 // PU4e3a 결과 형식 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e3, 시험 목록 06.12.12절): 컴파일 결과 → byte → PlumeCompiledSystemData 왕복(바이트 코드·
 // layout 배치·uniform 근원·User 이름·즉시 상수·통계·비활성 이미터), 읽은 바이트 코드 Load, 같은
-// 입력 같은 byte·형식 버전 4·빈 즉시 상수 구역 없음·실패 결과 쓰기, 타입 칸은 이름 문자열, 엔진
-// 근원은 이름으로 결합, 읽기 실패면 out 그대로.
+// 입력 같은 byte·형식 버전 5·빈 즉시 상수 구역 없음·실패 결과 쓰기, 타입 칸은 이름 문자열, 엔진
+// 근원은 이름으로 결합, 읽기 실패면 out 그대로. 보간 생성 역할·이전 값 근원 왕복은 PU5d1이다
+// (08.18.3절).
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -112,7 +114,7 @@ bool FormatSameSource(const PlumeCompiledSystemData& data, StringView readName,
                       PlumeTypeId readType, const PlumeUniformSource& read, StringView writtenName,
                       PlumeTypeId writtenType, const PlumeUniformSource& written) noexcept {
     if (readName != writtenName || readType != writtenType || read.kind != written.kind ||
-        read.emitter != written.emitter) {
+        read.emitter != written.emitter || read.previous != written.previous) {
         return false;
     }
 
@@ -120,8 +122,19 @@ bool FormatSameSource(const PlumeCompiledSystemData& data, StringView readName,
         return read.index == written.index;
     }
 
+    // 이전 값(PREV_User.X)의 userNames 이름은 접두사를 뗀 근원 이름(User.X)이다.
+    StringView userName = writtenName;
+    if (written.previous) {
+        if (!userName.StartsWith(PlumePreviousUniformPrefix, StringComparison::CaseSensitive)) {
+            return false;
+        }
+
+        const usize prefix = PlumePreviousUniformPrefix.ByteCount();
+        userName = userName.SliceBytes(prefix, userName.ByteCount() - prefix);
+    }
+
     return read.index >= 0 && static_cast<usize>(read.index) < data.userNames.Size() &&
-           data.userNames[read.index].View() == writtenName;
+           data.userNames[read.index].View() == userName;
 }
 
 // 읽은 스크립트가 쓴 스크립트와 같은가(바이트 코드·통계·uniform·매개변수, User는 userNames로 이름
@@ -282,8 +295,73 @@ TEST(PlumeCompiler_CompiledFormatRoundTrip) {
     CHECK(a.particleUpdate.parameters.IsEmpty());
 }
 
+TEST(PlumeCompiler_CompiledFormatInterpolatedSpawn) {
+    // 보간 생성 이미터(08.18.3절): 입자 생성은 역할 ParticleSpawnInterpolated로 쓰고 읽으며, 이전
+    // 값 uniform의 근원은 짝 이름으로 결합한 값 + previous다 — 엔진 값(PREV_Engine.Time), User
+    // 값(PREV_User.Speed — userNames에는 User.Speed), 인스턴스 속성(PREV_A.Rate — 이미터 A의
+    // Emitter.Rate).
+    ScriptEnv env;
+    SystemEmitterDoc emitter(env);
+    emitter.WriteFloat(emitter.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+    emitter.Pass(emitter.emitterUpdate);
+    const Guid get = emitter.doc.MapGet(
+        {{"Engine.Time", "float"}, {"User.Speed", "float"}, {"Emitter.Rate", "float"}});
+    const Guid set = emitter.doc.MapSet(
+        {{"Particles.Age", "float"}, {"Particles.Speed", "float"}, {"Particles.Mass", "float"}});
+    emitter.doc.Connect(emitter.map, "Output", get, "Source");
+    emitter.doc.Connect(emitter.map, "Output", set, "Source");
+    emitter.doc.Connect(get, "Engine.Time", set, "Particles.Age");
+    emitter.doc.Connect(get, "User.Speed", set, "Particles.Speed");
+    emitter.doc.Connect(get, "Emitter.Rate", set, "Particles.Mass");
+    emitter.doc.Connect(set, "Dest", emitter.particleSpawn, "Source");
+    emitter.Pass(emitter.particleUpdate);
+    SystemDoc system(env);
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.Speed"), PlumeTypes::Float}};
+    system.userParameters = Span<const PlumeUserParameterDecl>(users);
+    PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+    emitters[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    REQUIRE(compiled.succeeded);
+    const Array<uint8> bytes = FormatWrite(compiled);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    REQUIRE(data.emitters.Size() == 1);
+    const PlumeCompiledScriptData& spawn = data.emitters[0].particleSpawn;
+    CHECK(FormatSameScript(data, spawn, compiled.emitters[0].particleSpawn,
+                           PlumeScriptRole::ParticleSpawnInterpolated));
+    CHECK(FormatSameScript(data, data.emitters[0].particleUpdate,
+                           compiled.emitters[0].particleUpdate, PlumeScriptRole::ParticleUpdate));
+    usize previousFound = 0;
+    for (const PlumeCompiledUniformData& uniform : spawn.uniforms) {
+        if (uniform.name.View() == "PREV_Engine.Time") {
+            ++previousFound;
+            CHECK(uniform.source.previous);
+            CHECK(uniform.source.kind == PlumeUniformSourceKind::Engine);
+            CHECK(PlumeEngineConstants()[static_cast<usize>(uniform.source.index)].name ==
+                  "Engine.Time");
+        }
+
+        if (uniform.name.View() == "PREV_User.Speed") {
+            ++previousFound;
+            CHECK(uniform.source.previous);
+            REQUIRE(uniform.source.kind == PlumeUniformSourceKind::User);
+            REQUIRE(uniform.source.index >= 0 &&
+                    static_cast<usize>(uniform.source.index) < data.userNames.Size());
+            CHECK(data.userNames[static_cast<usize>(uniform.source.index)].View() == "User.Speed");
+        }
+
+        if (uniform.name.View() == "PREV_A.Rate") {
+            ++previousFound;
+            CHECK(uniform.source.previous);
+            CHECK(uniform.source.kind == PlumeUniformSourceKind::InstanceAttribute);
+        }
+    }
+
+    CHECK(previousFound == 3);
+}
+
 TEST(PlumeCompiler_CompiledFormatDeterministic) {
-    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 4, 굽기(즉시 상수 없음)면 LiveConstants 구역이
+    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 5, 굽기(즉시 상수 없음)면 LiveConstants 구역이
     // 없다. 타입 칸은 등록표 이름 문자열이다(타입 번호가 아님).
     ScriptEnv env;
     FormatScene scene(env);
@@ -293,7 +371,7 @@ TEST(PlumeCompiler_CompiledFormatDeterministic) {
     ByteReader version(first.View());
     REQUIRE(version.Skip(FormatVersionOffset));
     CHECK(version.ReadU32LE() == PlumeCompiledFormatVersion);
-    CHECK(PlumeCompiledFormatVersion == 4);
+    CHECK(PlumeCompiledFormatVersion == 5);
 
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(first.View(), sections)));
