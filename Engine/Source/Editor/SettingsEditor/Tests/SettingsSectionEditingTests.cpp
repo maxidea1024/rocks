@@ -2,6 +2,7 @@
 #include "SettingsSectionTestSupport.h"
 
 #include "../Private/SettingsSession.h"
+#include "../Private/SettingsSessionHost.h"
 
 #include <Core/Module/ModuleEntry.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -116,7 +117,7 @@ TEST(SettingsSectionEditing_WritesThroughSharedSession) {
     auto first = scene.Edit(EditorSettingsType());
     REQUIRE(first);
     auto screen =
-        scene.sessions.host.Acquire(scene.fixture.config.Get(), scene.sessions.loader.Get());
+        scene.sessions.host->Acquire(scene.fixture.config.Get(), scene.sessions.loader.Get());
     REQUIRE(screen);
     auto shown = screen.Value()->Open(EditorSettingsType());
     REQUIRE(shown);
@@ -124,7 +125,7 @@ TEST(SettingsSectionEditing_WritesThroughSharedSession) {
     CHECK(&screen.Value()->Document() == &first.Value()->Document());
     auto second = scene.Edit(EditorSettingsType());
     REQUIRE(second);
-    CHECK(scene.sessions.host.Users() == 3);
+    CHECK(scene.sessions.host->Users() == 3);
 
     CHECK(first.Value()->CanWrite());
     REQUIRE(scene.SetGrid(*first.Value(), 24));
@@ -135,9 +136,9 @@ TEST(SettingsSectionEditing_WritesThroughSharedSession) {
 
     first.Value() = nullptr;
     second.Value() = nullptr;
-    CHECK(scene.sessions.host.Users() == 1);
-    scene.sessions.host.Release();
-    CHECK(scene.sessions.host.Session() == nullptr);
+    CHECK(scene.sessions.host->Users() == 1);
+    scene.sessions.host->Release();
+    CHECK(scene.sessions.host->Session() == nullptr);
 
     auto again = scene.Edit(EditorSettingsType());
     REQUIRE(again);
@@ -151,8 +152,8 @@ TEST(SettingsSectionEditing_ReadOnlyAndUnknownSection) {
     SectionScene scene;
     REQUIRE(scene.sessions.ready);
     CHECK(scene.Edit(GeneratedType<SettingsSectionObject>::Id()).Error() == ErrorCode::NotFound);
-    CHECK(scene.sessions.host.Users() == 0);
-    CHECK(scene.sessions.host.Session() == nullptr);
+    CHECK(scene.sessions.host->Users() == 0);
+    CHECK(scene.sessions.host->Session() == nullptr);
 
     auto editing = scene.Edit(EditorSettingsType());
     REQUIRE(editing);

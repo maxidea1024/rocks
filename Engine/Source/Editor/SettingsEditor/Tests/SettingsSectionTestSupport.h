@@ -1,8 +1,5 @@
 #pragma once
 
-#include "../Private/SessionSectionEditing.h"
-#include "../Private/SettingsSessionHost.h"
-
 #include <Config/ConfigContext.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -12,12 +9,19 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
+#include <SettingsEditor/SettingsSectionEditing.h>
 #include <SettingsEditor/SettingsSections.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
 
+namespace rocks::editor {
+
+class SettingsSessionHost;
+
+} // namespace rocks::editor
+
 // 설정 절 하나를 고치는 창구(SettingsSectionEditing)를 셸 없이 여는 시험 재료다. 설정 화면 밖에서
-// 그 창구를 쓰는 모듈의 시험도 쓴다.
+// 그 창구를 쓰는 모듈의 시험도 쓰므로 비공개 타입은 선언만 한다(구현은 cpp).
 namespace rocks::settings_section_test {
 
 // 사용자 층 폴더다(현재 폴더 아래 — 끝나면 지운다).
@@ -56,24 +60,19 @@ struct UserFolder {
 // 시험 모듈 하나를 싣는 로더와 그 형식으로 여는 설정 세션이다. table의 module이 설정 struct와
 // SettingsEditor 형식을 등록한다. config보다 먼저 부순다.
 struct SectionSessions {
-    SectionSessions(Allocator& allocator, ModuleTable table, const char* module) noexcept
-        : sections(allocator), host(allocator, sections, platform::PhysicalFileSystem()),
-          memory(allocator) {
-        auto created = ModuleLoader::TryCreate(allocator, table);
-        if (created) {
-            loader = Move(created.Value());
-            ready = loader->Load(module).IsOk();
-        }
-    }
+    SectionSessions(Allocator& allocator, ModuleTable table, const char* module) noexcept;
+    ~SectionSessions() noexcept;
 
+    SectionSessions(const SectionSessions&) = delete;
+    SectionSessions& operator=(const SectionSessions&) = delete;
+
+    // ready일 때만 부른다.
     Result<UniquePtr<editor::SettingsSectionEditing>> Edit(config::ConfigContext& config,
-                                                           TypeId type) noexcept {
-        return editor::SessionSectionEditing::Make(memory, host, config, *loader, type);
-    }
+                                                           TypeId type) noexcept;
 
     editor::SettingsSections sections;
     UniquePtr<ModuleLoader> loader;
-    editor::SettingsSessionHost host;
+    UniquePtr<editor::SettingsSessionHost> host;
     Allocator& memory;
     bool ready = false;
 };
