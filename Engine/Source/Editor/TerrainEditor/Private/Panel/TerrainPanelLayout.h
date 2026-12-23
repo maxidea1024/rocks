@@ -99,7 +99,6 @@ private:
         TerrainToolKind tool = TerrainToolKind::Select;
         bool isImporting = false;
         bool isTiled = false;
-        bool hasNotice = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
@@ -192,6 +191,7 @@ private:
     ElementResult MakeResolutionCell(Allocator& allocator) noexcept;
     ElementResult MakeTotalCell(Allocator& allocator) noexcept;
     ElementResult MakeNewButtons(Allocator& allocator) noexcept;
+    // 단추 아래의 알림이다. 알릴 것이 없으면 접힌다. 줄을 다시 짓지 않아야 끄는 칸이 살아남는다.
     ElementResult MakeNotice(Allocator& allocator) noexcept;
     ElementResult MakeSelectedCountCell(Allocator& allocator) noexcept;
     ElementResult MakeClearSelection(Allocator& allocator) noexcept;

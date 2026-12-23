@@ -118,6 +118,10 @@ public:
     bool IsReadingImport() const noexcept {
         return reader_.IsReading();
     }
+    // 읽었거나 읽고 있는 파일이 이것인지다.
+    bool IsImportFor(StringView path, bool flipY) const noexcept {
+        return reader_.IsFor(path, flipY);
+    }
     // 도구 설정의 파일을 읽은 결과다. 고르지 않았거나 읽는 중이면 null이다.
     const TerrainHeightReading* ImportReading() const noexcept {
         return reader_.Reading();

@@ -67,17 +67,26 @@ public:
     }
 };
 
-// 값 칸 하나를 왼쪽으로 끈다. Move마다 값이 줄어든다.
-void DragDown(ui::SpinBox& spin, int32 steps) noexcept {
-    constexpr float Step = 40.0f;
+constexpr float DragStep = 40.0f;
+
+// 값 칸 하나를 끈다. Move마다 step만큼 움직인다. 음수면 값이 줄어든다.
+void DragSpin(ui::SpinBox& spin, float step, int32 count) noexcept {
     (void)spin.OnPointerEvent({.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
-    float at = -Step;
-    for (int32 step = 0; step <= steps; ++step) {
+    float at = step;
+    for (int32 index = 0; index <= count; ++index) {
         (void)spin.OnPointerEvent({.type = ui::PointerEventType::Move, .position = {at, 4.0f}});
-        at -= Step;
+        at += step;
     }
 
-    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Up, .position = {at + Step, 4.0f}});
+    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Up, .position = {at - step, 4.0f}});
+}
+
+// 단추 아래의 알림이다. 접혀 있으면 null이다.
+ui::NoticeBox* ShownNotice(const SharedPtr<ui::Element>& actions) noexcept {
+    ui::NoticeBox* notice = Part<ui::NoticeBox>(actions);
+    CHECK(notice != nullptr);
+    return notice != nullptr && notice->GetVisibility() == ui::Visibility::Visible ? notice
+                                                                                   : nullptr;
 }
 
 } // namespace
@@ -120,7 +129,9 @@ TEST(TerrainEditorPanel_RowsFollowTool) {
     mode.ChooseImportFile("Missing_x<x>_y<y>.png", false);
     scene.FinishImport();
     REQUIRE(scene.Update());
-    CHECK(scene.RowKey("flipYAxis") != 0 && scene.RowKey("Notice") == 0);
+    CHECK(scene.RowKey("flipYAxis") != 0);
+    const SharedPtr<ui::Element> actions = scene.MakeCell("Actions");
+    CHECK(ShownNotice(actions) == nullptr);
 }
 
 // 크기 칸은 설정 문서의 undo 하나씩으로 바꾸고, 다른 칸이 새 값을 따라온다.
@@ -190,12 +201,16 @@ TEST(TerrainEditorPanel_DragIsOneUndo) {
     TransactionHistory& history = scene.Mode()->Settings().History();
 
     constexpr int32 DragSteps = 3;
-    DragDown(*entry->Spin(), DragSteps);
+    DragSpin(*entry->Spin(), -DragStep, DragSteps);
     CHECK(!history.IsOpen());
     CHECK(scene.Sizing().componentCountY == 1 && scene.Sizing().componentCountX == 8);
     CHECK(scene.SettingsUndo() == 1);
     CHECK(history.NextUndoTitle() == StringView("Change Terrain Resolution Y"));
     CHECK(entry->Value() == Optional<double>(64.0));
+
+    // 오른쪽으로 끌면 기본 크기보다 커진다.
+    DragSpin(*entry->Spin(), DragStep, DragSteps);
+    CHECK(scene.Sizing().componentCountY > 8 && scene.SettingsUndo() == 2);
 
     // 끄는 도중 모드가 끝나도 끌기가 열린 채 남지 않는다.
     (void)entry->Spin()->OnPointerEvent(
@@ -293,7 +308,7 @@ TEST(TerrainEditorPanel_ImportFile) {
     CHECK(!mode.IsReadingImport() && mode.ImportReading() == reading);
 
     // 지형보다 큰 파일이면 가운데만 쓴다고 알린다.
-    CHECK(scene.RowKey("Notice") == 0);
+    CHECK(ShownNotice(actions) == nullptr);
     TerrainSizing small = scene.Sizing();
     REQUIRE(folder.WriteHeights("Large.r16", 64, PanelHeight));
     type(folder.Path("Large.r16"));
@@ -302,19 +317,88 @@ TEST(TerrainEditorPanel_ImportFile) {
     small.componentCountX = 1;
     small.componentCountY = 1;
     REQUIRE(mode.Settings().SetSizing(small, "Test") && scene.Update());
-    REQUIRE(scene.RowKey("Notice") != 0);
-    const SharedPtr<ui::Element> notice = scene.MakeCell("Notice");
-    auto* cropped = Part<ui::NoticeBox>(notice);
+    const ui::NoticeBox* cropped = ShownNotice(actions);
     REQUIRE(cropped != nullptr);
     CHECK(cropped->Kind() == ui::NoticeKind::Info && !cropped->Message().IsEmpty());
 
-    // Fit To Data가 파일에 맞추면 알림도 사라진다. 다시 지은 줄의 단추를 누른다.
-    const SharedPtr<ui::Element> rebuilt = scene.MakeCell("Actions");
-    REQUIRE(Part<ui::Button>(rebuilt, 0) != nullptr);
-    PressElement(*Part<ui::Button>(rebuilt, 0));
+    // Fit To Data가 파일에 맞추면 알림도 사라진다. 알림이 생겨도 단추는 같은 것이다.
+    PressElement(*fit);
     CHECK(scene.Sizing().VertexCountX() == 64);
     REQUIRE(scene.Update());
-    CHECK(scene.RowKey("Notice") == 0);
+    CHECK(ShownNotice(actions) == nullptr);
+}
+
+// 크기를 끄는 동안 알림이 나타나도 끌기는 이어지고 undo는 하나다.
+TEST(TerrainEditorPanel_NoticeKeepsDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelScene scene(env);
+    REQUIRE(scene.Start(env, false) && scene.MakePanel());
+    TerrainEditMode& mode = *scene.Mode();
+    import_support::ImportTestFolder folder;
+    REQUIRE(folder.created && folder.WriteHeights("Peak.r16", 64, PanelHeight));
+    mode.SetImporting(true);
+    mode.ChooseImportFile(folder.Path("Peak.r16"), false);
+    scene.FinishImport();
+    constexpr TerrainSizing Wide{.subsectionSizeQuads = 7,
+                                 .numSubsections = 1,
+                                 .componentCountX = 20,
+                                 .componentCountY = 20};
+    REQUIRE(mode.Settings().SetSizing(Wide, "Test") && scene.Update());
+    const SharedPtr<ui::Element> actions = scene.MakeCell("Actions");
+    const SharedPtr<ui::Element> cell = scene.MakeCell("OverallResolution");
+    auto* entry = Part<ui::NumericEntryBox>(cell);
+    REQUIRE(entry != nullptr && entry->Spin() != nullptr);
+    CHECK(ShownNotice(actions) == nullptr);
+    const usize undo = scene.SettingsUndo();
+
+    ui::SpinBox& spin = *entry->Spin();
+    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
+    for (float at = -DragStep; at >= -3.0f * DragStep; at -= DragStep) {
+        (void)spin.OnPointerEvent({.type = ui::PointerEventType::Move, .position = {at, 4.0f}});
+        REQUIRE(scene.Update());
+        CHECK(mode.Settings().History().IsOpen());
+    }
+
+    CHECK(scene.Sizing().componentCountX == 1 && ShownNotice(actions) != nullptr);
+    (void)spin.OnPointerEvent(
+        {.type = ui::PointerEventType::Up, .position = {-3.0f * DragStep, 4.0f}});
+    CHECK(!mode.Settings().History().IsOpen());
+    CHECK(scene.Sizing().componentCountX == 1 && scene.SettingsUndo() == undo + 1);
+}
+
+// 읽는 중에는 설정이 아니라 읽고 있는 파일과 견준다. 앞 파일을 다시 치면 그 파일로 돌아간다.
+TEST(TerrainEditorPanel_RetypedFileWhileReading) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelScene scene(env);
+    REQUIRE(scene.Start(env, false) && scene.MakePanel());
+    TerrainEditMode& mode = *scene.Mode();
+    import_support::ImportTestFolder folder;
+    REQUIRE(folder.created && folder.WriteHeights("First.r16", 8, PanelHeight) &&
+            folder.WriteHeights("Second.r16", 16, PanelHeight));
+    String first(TerrainAllocator());
+    REQUIRE(first.TryAssign(folder.Path("First.r16")));
+    mode.SetImporting(true);
+    mode.ChooseImportFile(first.View(), false);
+    scene.FinishImport();
+    REQUIRE(scene.Update());
+    const SharedPtr<ui::Element> cell = scene.MakeCell("HeightmapFile");
+    auto* box = Part<ui::EditableTextBox>(cell);
+    REQUIRE(box != nullptr);
+
+    // 결과는 프레임마다 받으므로 아래의 두 확정 사이에 읽기가 끝나지 않는다.
+    mode.ChooseImportFile(folder.Path("Second.r16"), false);
+    REQUIRE(mode.IsReadingImport());
+    box->Editor().OnFocusReceived(PanelTestUser);
+    REQUIRE(box->Editor().SetText(first.View()));
+    box->Editor().OnFocusLost(PanelTestUser);
+    CHECK(mode.IsImportFor(first.View(), false));
+    scene.FinishImport();
+    REQUIRE(scene.Update());
+    scene.WithSettings([&](const TerrainToolSettings& settings) noexcept {
+        CHECK(settings.heightmapFile.View() == first.View());
+    });
 }
 
 // 크기 후보를 고르면 그 크기로 다시 읽고 배치도 맞춘다.
@@ -358,7 +442,7 @@ TEST(TerrainEditorPanel_Buttons) {
     PanelScene scene(env);
     REQUIRE(scene.Start(env, false) && scene.MakePanel() && scene.Update());
     TerrainEditMode& mode = *scene.Mode();
-    SharedPtr<ui::Element> actions = scene.MakeCell("Actions");
+    const SharedPtr<ui::Element> actions = scene.MakeCell("Actions");
     REQUIRE(Part<ui::Button>(actions, 0) != nullptr && Part<ui::Button>(actions, 1) != nullptr);
     PressElement(*Part<ui::Button>(actions, 0));
     CHECK(scene.SettingsUndo() == 1);
@@ -375,12 +459,8 @@ TEST(TerrainEditorPanel_Buttons) {
     }
 
     REQUIRE(scene.Update());
-    const SharedPtr<ui::Element> notice = scene.MakeCell("Notice");
-    REQUIRE(Part<ui::NoticeBox>(notice) != nullptr);
-    CHECK(Part<ui::NoticeBox>(notice)->Kind() == ui::NoticeKind::Error);
-
-    actions = scene.MakeCell("Actions");
-    REQUIRE(Part<ui::Button>(actions, 1) != nullptr);
+    REQUIRE(ShownNotice(actions) != nullptr);
+    CHECK(ShownNotice(actions)->Kind() == ui::NoticeKind::Error);
     PressElement(*Part<ui::Button>(actions, 1));
     CHECK(scene.tools.setup.Subsystem().InfoCount() == 1);
     CHECK(mode.Tool() == TerrainToolKind::Select);

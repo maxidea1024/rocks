@@ -82,7 +82,6 @@ constexpr TextLiteral PanelTotalTip =
     Loc("TerrainEditor.Panel.Total.ToolTip",
         "The total number of components that will be created for this terrain.");
 constexpr TextLiteral PanelActionsText = Loc("TerrainEditor.Panel.Actions", "Create or Import");
-constexpr TextLiteral PanelNoticeText = Loc("TerrainEditor.Panel.Notice", "Notice");
 constexpr TextLiteral PanelCroppedText =
     Loc("TerrainEditor.Panel.Cropped",
         "The heightmap file ({FileWidth}\u00D7{FileHeight}) is bigger than the terrain "
@@ -221,15 +220,6 @@ Result<void> TerrainPanelLayout::AddNewRows(editor::InspectorLayoutBuilder& layo
                         .isWhole = true});
     }
 
-    if (added && shape_.hasNotice) {
-        added = AddRow(layout, PanelNewCategory,
-                       {.tag = "Notice",
-                        .name = Text(PanelNoticeText),
-                        .toolTip = {},
-                        .make = &TerrainPanelLayout::MakeNotice,
-                        .isWhole = true});
-    }
-
     return added;
 }
 
@@ -361,7 +351,6 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     }
 
     shape.isImporting = mode_->IsImporting();
-    shape.hasNotice = CurrentNotice().HasValue();
     if (shape.isImporting) {
         Read([&](const TerrainToolSettings& settings) noexcept {
             shape.isTiled = TerrainFileTiles::IsPattern(settings.heightmapFile.View());

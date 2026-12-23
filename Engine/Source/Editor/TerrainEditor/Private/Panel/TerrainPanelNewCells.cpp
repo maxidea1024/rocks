@@ -29,6 +29,7 @@
 #include <UiFramework/Controls/VectorInputBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -260,8 +261,10 @@ void TerrainPanelLayout::ApplyFile(StringView path, bool isForced) noexcept {
     bool isSame = false;
     bool flipY = false;
     Read([&](const TerrainToolSettings& settings) noexcept {
-        isSame = settings.heightmapFile.View() == path;
         flipY = settings.flipYAxis;
+        // 읽는 중이면 설정에는 아직 앞 파일이 들어 있다.
+        isSame = mode_->IsReadingImport() ? mode_->IsImportFor(path, flipY)
+                                          : settings.heightmapFile.View() == path;
     });
     if (isForced || !isSame) {
         mode_->ChooseImportFile(path, flipY);
@@ -534,6 +537,11 @@ TerrainPanelLayout::MakePairEntry(Allocator& allocator, Pair pair, int32 axis) n
     if (made && pair == Pair::Resolution) {
         made = entry.SetValueRange(static_cast<double>(TerrainNewSizing::MinResolution),
                                    static_cast<double>(TerrainNewSizing::MaxResolution));
+        if (made) {
+            // 끌기의 범위는 따로 정한다. 정하지 않으면 0부터 100이다.
+            made = entry.SetSliderRange(static_cast<double>(TerrainNewSizing::MinResolution),
+                                        static_cast<double>(TerrainNewSizing::MaxResolution));
+        }
     }
 
     if (!made) {
@@ -586,6 +594,10 @@ void TerrainPanelLayout::SyncPairEntry(Pair pair, int32 axis, const TerrainSizin
     // component 수의 상한은 section 크기에 달렸다.
     const int32 highest = TerrainSizing::MaxComponentCount(sizing.ComponentSizeQuads());
     auto shown = box.SetValueRange(1.0, static_cast<double>(highest));
+    if (shown) {
+        shown = box.SetSliderRange(1.0, static_cast<double>(highest));
+    }
+
     if (shown) {
         shown = ShowNewNumber(box, axis == 0 ? sizing.componentCountX : sizing.componentCountY);
     }
@@ -644,8 +656,10 @@ void TerrainPanelLayout::ResetCount() noexcept {
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeNewButtons(Allocator& allocator) noexcept {
     const bool isImporting = shape_.isImporting;
+    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
     auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
     auto spacer = SharedPtr<ui::SizeBox>::TryMake(allocator, allocator);
+    auto notice = MakeNotice(allocator);
     auto size = isImporting ? MakeButton(allocator, Text(NewFitText), Text(NewFitTip), false,
                                          &TerrainPanelLayout::PressFit)
                             : MakeButton(allocator, Text(NewFillText), Text(NewFillTip), false,
@@ -653,8 +667,10 @@ TerrainPanelLayout::MakeNewButtons(Allocator& allocator) noexcept {
     auto create = MakeButton(allocator, Text(isImporting ? NewImportText : NewCreateText),
                              Text(isImporting ? NewImportTip : NewCreateTip), true,
                              &TerrainPanelLayout::PressCreate);
-    if (!row || !spacer || !size || !create) {
-        return ElementResult::Failure(!row      ? row.Error()
+    if (!stack || !row || !spacer || !notice || !size || !create) {
+        return ElementResult::Failure(!stack    ? stack.Error()
+                                      : !row    ? row.Error()
+                                      : !notice ? notice.Error()
                                       : !spacer ? spacer.Error()
                                       : !size   ? size.Error()
                                                 : create.Error());
@@ -669,11 +685,19 @@ TerrainPanelLayout::MakeNewButtons(Allocator& allocator) noexcept {
         made = row.Value()->TryAddSlot(create.Value(), {.before = NewCellGap});
     }
 
+    if (made) {
+        made = stack.Value()->TryAddSlot(row.Value(), {});
+    }
+
+    if (made) {
+        made = stack.Value()->TryAddSlot(notice.Value(), {.before = NewCellGap});
+    }
+
     if (!made) {
         return ElementResult::Failure(made.Error());
     }
 
-    return Keep(row.Value(),
+    return Keep(stack.Value(),
                 Delegate<void(const TerrainToolSettings&)>::CreateLambda(
                     [this, isImporting, sizeButton = size.Value().Get(),
                      createButton = create.Value().Get()](const TerrainToolSettings&) noexcept {
@@ -705,14 +729,8 @@ TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeNotice(Allocator& allo
         return ElementResult::Failure(box.Error());
     }
 
-    Optional<Notice> notice = CurrentNotice();
-    if (!notice) {
-        // 줄을 지은 뒤 까닭이 사라졌다. 다음 Refresh가 줄을 없앤다.
-        notice = Notice{};
-    }
-
     if (auto made = box.Value()->Initialize(
-            {.kind = notice->kind, .message = Move(notice->message), .fontSize = rowUi_.fontSize});
+            {.kind = ui::NoticeKind::Warning, .message = {}, .fontSize = rowUi_.fontSize});
         !made) {
         return ElementResult::Failure(made.Error());
     }
@@ -721,6 +739,8 @@ TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeNotice(Allocator& allo
                 Delegate<void(const TerrainToolSettings&)>::CreateLambda(
                     [this, target = box.Value().Get()](const TerrainToolSettings&) noexcept {
                         const Optional<Notice> now = CurrentNotice();
+                        target->SetVisibility(now ? ui::Visibility::Visible
+                                                  : ui::Visibility::Collapsed);
                         if (!now) {
                             return;
                         }

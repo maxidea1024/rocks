@@ -397,6 +397,28 @@ TEST(TerrainNewCreate_ToolChangeStopsRereading) {
     CHECK(scene.TerrainCount() == 1 && scene.Level().UndoCount() == 0);
 }
 
+// Transaction을 연 뒤에 만들기가 실패하면 Actor도 undo도 남기지 않는다.
+TEST(TerrainNewCreate_FailureLeavesNothing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CreateScene scene(env);
+    REQUIRE(scene.StartNew(env));
+    TerrainEditMode& mode = *scene.Mode();
+    // 유한한 scale이지만 반 크기를 곱하면 넘쳐 지형의 자리를 정할 수 없다.
+    constexpr double OverflowingScale = 1.0e308;
+    REQUIRE(mode.Settings().SetScaleAxis(0, OverflowingScale));
+    mode.CreateNewTerrain();
+    CHECK(scene.TerrainCount() == 0 && scene.Level().UndoCount() == 0);
+    CHECK(!scene.Level().IsOpen());
+    CHECK(mode.NewNotice() == TerrainNewNotice::CreateFailed);
+    CHECK(mode.Tool() == TerrainToolKind::New);
+
+    // 값을 고치면 바로 만들 수 있다.
+    REQUIRE(mode.Settings().SetScaleAxis(0, TerrainToolSettings::DefaultScale));
+    mode.CreateNewTerrain();
+    CHECK(scene.TerrainCount() == 1 && scene.Level().UndoCount() == 1);
+}
+
 TEST(TerrainNewCreate_RefusesWhileBusy) {
     AssetEnv env;
     REQUIRE(env.Ready());
