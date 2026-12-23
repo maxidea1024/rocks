@@ -54,6 +54,10 @@ constexpr double BridgeLinkY = 200.0;
 constexpr double BridgeLinkZ = 10.0;
 // 같은 셀을 올리고 내리는 횟수다.
 constexpr int ReloadRounds = 3;
+// EastHole의 구멍이 다시 짓게 하는 tile 수다. 동쪽 이웃 열(X 988부터)도 구멍의 여유 폭에 닿는다.
+constexpr uint64 EastHoleTiles = 2;
+// 그중 서쪽 바닥이 닿는 tile 수다. 이웃 열에는 서쪽 바닥(SeamX까지)이 닿지 않는다.
+constexpr uint64 SeamTiles = 1;
 // WalkerRunnerLayer의 Runner만 짓는 설정과, 두 agent를 modifier만 따르게 하는 설정이다.
 constexpr const char* RunnerLayer = R"({
   "Navigation": { "supportedAgents": [ { "name": "Runner", "agent": { "radius": 60 } } ] }
@@ -364,22 +368,21 @@ TEST(NavStreamedModifiers_NeighborFloorRepairsRebuiltTiles) {
 
     REQUIRE(!fixture.AddHole(EastHole).IsNull());
     REQUIRE(streamed.Settle());
-    const uint64 changed = navigation.TileRebuildCount();
-    REQUIRE(changed > 0u);
+    CHECK(navigation.TileRebuildCount() == EastHoleTiles);
     CHECK(!HasFloorAt(navigation, EastHole));
     CHECK(!HasFloorAt(navigation, SeamPoint));
 
     const ObjectHandle west = LoadWestCell(fixture, split);
     REQUIRE(!west.IsNull());
     REQUIRE(streamed.Settle());
-    CHECK(navigation.TileRebuildCount() == 2u * changed);
+    CHECK(navigation.TileRebuildCount() == EastHoleTiles + SeamTiles);
     CHECK(HasFloorAt(navigation, SeamPoint));
     CHECK(!HasFloorAt(navigation, EastHole));
     CHECK(HasFloorAt(navigation, WestHole));
 
     // 서쪽 셀이 내려가도 목록에 있는 tile은 그대로 둔다. 다시 지으면 바닥에 구멍이 난다.
     REQUIRE(streamed.Unload(west));
-    CHECK(navigation.TileRebuildCount() == 2u * changed);
+    CHECK(navigation.TileRebuildCount() == EastHoleTiles + SeamTiles);
     CHECK(HasFloorAt(navigation, SeamPoint));
     CHECK(navigation.BuildCount() == 0u);
 }
