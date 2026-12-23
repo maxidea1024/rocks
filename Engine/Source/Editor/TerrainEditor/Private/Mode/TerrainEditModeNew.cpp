@@ -263,6 +263,10 @@ void TerrainEditMode::FinishRereading(TerrainAfterReading next) noexcept {
             ImportNow(*reading);
         } else if (!isSameSize) {
             NoteTransfer(ui::NoticeKind::Warning, TerrainImportSizeChangedText());
+        } else {
+            Log::Warning(LogTerrainEditor, "The heightmap file was read again but not imported "
+                                           "because the terrain can no longer be edited");
+            NoteTransfer(ui::NoticeKind::Error, TerrainImportFailedText());
         }
 
         return;

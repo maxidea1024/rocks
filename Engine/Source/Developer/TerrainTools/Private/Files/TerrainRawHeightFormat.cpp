@@ -306,7 +306,7 @@ TerrainRawHeightFormat::EncodeHeights(StringView path, const TerrainFileSize& si
     sizeFile.onlyIfExists = IsSixteenBitPath(path) && size.width == size.height;
     TerrainEncodedFile values;
     if (!values.path.TryAssign(path) || !AppendLittleEndianHeights(heights, values.bytes) ||
-        !encoded.TryPushBack(Move(sizeFile)) || !encoded.TryPushBack(Move(values))) {
+        !encoded.TryPushBack(Move(values)) || !encoded.TryPushBack(Move(sizeFile))) {
         encoded.Clear();
         return TerrainFileMessages::OutOfMemory();
     }

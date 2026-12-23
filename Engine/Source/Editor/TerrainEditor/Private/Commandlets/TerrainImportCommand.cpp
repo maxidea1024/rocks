@@ -27,6 +27,7 @@
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
+#include <TerrainTools/World/TerrainImportPlacement.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -62,11 +63,14 @@ Result<int32> ImportIntoLevel(const TerrainCommandReport& report,
         }
     }
 
-    if (!ReachesTerrain(*space, options.placement, reading.image.size)) {
+    // 인자의 자리는 편집기의 도구처럼 지형의 최소 모서리에서 센다.
+    TerrainImportPlacement placement = options.placement;
+    placement.position = space->extent.min + placement.position;
+    if (!ReachesTerrain(*space, placement, reading.image.size)) {
         return report.FailedText(TerrainImportOutsideText());
     }
 
-    const Result<IntRect> changed = ApplyTerrainHeights(tool, reading.image, options.placement);
+    const Result<IntRect> changed = ApplyTerrainHeights(tool, reading.image, placement);
     if (!changed) {
         return report.Failed("the heights could not be imported ({}); the level was not saved",
                              ErrorCodeName(changed.Error()));

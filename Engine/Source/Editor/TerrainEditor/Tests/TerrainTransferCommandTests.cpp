@@ -7,15 +7,18 @@
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorFramework/Shell/ShellCommandletContext.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Files/TerrainHeightFile.h>
 #include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/World/TerrainComponentOps.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
 #include <TestSupport/Test.h>
@@ -66,6 +69,26 @@ struct CommandScene : ServiceTerrainScene {
     bool StartSaved(AssetEnv& env) noexcept {
         return StartEmpty(env) && SpawnTerrain(false) && Label(spawned.owner, CommandLabel) &&
                SaveAndClose();
+    }
+
+    // 최소 모서리가 (0, 0)이 아닌 지형이다: 왼쪽 위에 component를 더한다.
+    bool StartSavedBeforeOrigin(AssetEnv& env) noexcept {
+        if (!StartEmpty(env) || !SpawnTerrain(false) || !Label(spawned.owner, CommandLabel)) {
+            return false;
+        }
+
+        {
+            auto unrecorded = History().BeginUnrecorded();
+            TerrainDiscardChangeSink sink;
+            Array<ObjectHandle> added(level.allocator);
+            const IntVec2 keys[] = {IntVec2(-1, 0), IntVec2(-1, -1), IntVec2(0, -1)};
+            if (!unrecorded ||
+                !AddTerrainComponents(GetWorld(), OpsTerrainGuid(), keys, sink, added)) {
+                return false;
+            }
+        }
+
+        return SaveAndClose();
     }
 
     bool Label(ObjectHandle terrain, StringView label) noexcept {
@@ -209,6 +232,7 @@ TEST(TerrainTransferCommand_Options) {
     CHECK(IsWrong<Import>("--position", Level, File, StringView("--position=3")));
     CHECK(IsWrong<Import>("--position", Level, File, StringView("--position=3,4,5")));
     CHECK(IsWrong<Import>("--position", Level, File, StringView("--position=1.5,2")));
+    CHECK(IsWrong<Import>("--position", Level, File, StringView("--position=0,1048577")));
     CHECK(IsWrong<Import>("--position", Level, File, StringView("--type=resample"),
                           StringView("--position=0,0")));
 
@@ -282,6 +306,37 @@ TEST(TerrainTransferCommand_ChoosesLayerAndPlace) {
 
     CHECK(isRight);
     CHECK(IsAll(scene.SavedHeights(OpsBase), OpsBaseHeight));
+}
+
+// 자리는 지형의 최소 모서리에서 센다. 꺼낸 파일을 다시 넣으면 바뀌는 것이 없다.
+TEST(TerrainTransferCommand_CountsFromCorner) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE(scene.StartSavedBeforeOrigin(env));
+    const TerrainHeightImage before = scene.SavedHeights(OpsBase);
+    REQUIRE(before.IsValid() && before.size.width > OpsSide && before.size.height > OpsSide);
+    REQUIRE(scene.folder.WriteHeights("Small.r16", CommandSmallSide, CommandHeight));
+    CHECK(scene.Import(CommandLevel, scene.File("Small.r16"), StringView("--type=original"),
+                       StringView("--position=2,3")) == CommandDone);
+    const TerrainHeightImage after = scene.SavedHeights(OpsBase);
+    REQUIRE(after.size == before.size);
+    bool isRight = true;
+    for (int32 y = 0; y < after.size.height; ++y) {
+        for (int32 x = 0; x < after.size.width; ++x) {
+            const bool isInside =
+                x >= 2 && x < 2 + CommandSmallSide && y >= 3 && y < 3 + CommandSmallSide;
+            const IntVec2 at(x, y);
+            isRight =
+                isRight && HeightAt(after, at) == (isInside ? CommandHeight : HeightAt(before, at));
+        }
+    }
+
+    CHECK(isRight);
+    CHECK(scene.Export(CommandLevel, scene.File("Out.r16")) == CommandDone);
+    CHECK(scene.Import(CommandLevel, scene.File("Out.r16")) == CommandDone);
+    CHECK(scene.capture.out.View().Contains("the level was not saved",
+                                            StringComparison::CaseSensitive));
 }
 
 TEST(TerrainTransferCommand_ChoosesTerrain) {

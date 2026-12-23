@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 187)
+## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 188)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`, `EO`는 `LE/Public/LandscapeEditorObject.h`, `IH`는 `LE/Private/LandscapeImportHelper.cpp`, `IX`는 `LE/Private/LandscapeEditorDetailCustomization_ImportExport.cpp`, `CP`는 `LE/Private/LandscapeEditorDetailCustomization_CopyPaste.cpp`, `CH`는 `L/Public/LandscapeConfigHelper.h`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`다. 높이 파일을 찾고 읽는 규칙은 7.9.5절이다.
 
@@ -74,7 +74,8 @@ undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모
 
 - PNG는 16 bit 회색이다.
 - `.raw`는 little endian 값과, 크기를 적은 같은 이름의 `.json`이다(UE `WriteMetaData`). `.r16`은 정사각형이면 값만 쓴다(UE). 정사각형이 아니면 `.json`도 쓴다. 없으면 Rocks와 UE 모두 다시 읽지 못한다. 정사각형인데 옛 `.json`이 있으면 새 크기로 고쳐 쓴다. 두면 다시 읽을 때 크기가 어긋난다.
-- 임시 파일에 다 쓴 뒤 이름을 바꾼다(`WriteFileAtomically`). `.json`이 먼저다. 실패하면 원래 있던 값 파일은 그대로다. 없는 폴더는 만든다.
+- 두 파일을 모두 임시 파일에 다 쓴 뒤에 이름을 바꾼다(Core `AtomicFileReplacement`). 값 파일이 먼저다. 쓰다가 실패하거나 값 파일을 바꾸지 못하면(다른 프로그램이 연 파일 등) 원래 있던 두 파일이 그대로다. 없는 폴더는 만든다.
+- `.json`은 이름이 같은 `.raw`와 `.r16`이 함께 쓴다(UE의 규칙). 그래서 `Foo.raw`가 있는 폴더에 크기가 다른 `Foo.r16`을 쓰면 `Foo.raw`의 크기 정보도 바뀐다.
 - 결과는 읽기와 같은 `TerrainFileReport`다. UE는 쓰지 못해도 알리지 않는다.
 
 ### 가져오기와 내보내기의 계산(TN7g2)
@@ -119,7 +120,7 @@ UE의 파일 앞 체크 상자는 칠 layer 목록과 함께 고르기 위한 �
 
 1. 읽은 뒤에 파일이 바뀌었으면 다시 읽고 이어서 한다. 크기가 달라졌으면 멈추고 알린다(7.9.6절의 규칙).
 2. 파일의 크기가 지형과 다르면 창으로 묻는다: "The import size (W×H) does not match the current Terrain extent (W×H), if you continue it will be padded/clipped to fit". Cancel이면 아무 일도 없다. Subregion은 묻지 않는다(UE). Original은 늘이거나 자르지 않으므로 묻지 않는다. UE는 같은 문구로 묻는다.
-3. Transaction "Importing Terrain Heightmap" 하나로 쓰고 병합까지 끝낸다.
+3. Transaction "Importing Terrain Heightmap" 하나로 쓰고 병합까지 끝낸다. 병합이 끝나지 않으면 주의로 알린다. 높이는 들어가 있다. 다시 읽는 동안 편집할 수 없게 되었으면 넣지 않고 실패를 알린다.
 
 **자리.** 도구 문서의 값 `importPosition`이다. 지형의 최소 모서리에서 센 정점 수라서 지형이 바뀌면 (0, 0)이고, 도구를 바꿨다 돌아오면 그대로다. 내보낸 뒤에는 (0, 0)으로 돌린다(UE). 내보낸 파일을 다시 넣으면 제자리에 들어간다. gizmo는 X와 Y 이동만이고 정점에 맞춘다. 끌기 하나가 도구 문서의 undo 하나다. Resample이면 gizmo가 없다. UE는 자리가 최소 모서리에 고정된 gizmo를 보인다. gizmo의 높이는 그 자리의 지형 높이다.
 
@@ -155,7 +156,7 @@ RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=A
 
 - 지형이 하나면 `--terrain`을 생략한다. 이름은 Outliner의 이름이고 대소문자를 가린다. 둘 이상인데 없거나 이름이 겹치면 후보를 적고 실패한다. layer를 생략하면 맨 아래 layer다. layer 이름은 대소문자를 가리지 않는다(지형 안에서 그렇게 유일하다).
 - 종료 코드는 사용법 오류 2, 실행 실패 1, 성공 0이다. 진단은 표준 오류에 한 줄씩이다.
-- `--type`의 기본은 expand, `--position`의 기본은 0,0이다. resample은 자리를 보지 않으므로 `--position`과 함께 주면 사용법 오류다. `--merged`와 `--layer`도 함께 줄 수 없다. 모르는 인자, 두 번 준 인자, 빈 값도 사용법 오류다.
+- `--type`의 기본은 expand, `--position`의 기본은 0,0이다. 자리는 편집기의 도구처럼 지형의 최소 모서리에서 센 정점 수이고 범위도 같다(±1048576). resample은 자리를 보지 않으므로 `--position`과 함께 주면 사용법 오류다. `--merged`와 `--layer`도 함께 줄 수 없다. 모르는 인자, 두 번 준 인자, 빈 값도 사용법 오류다.
 - 편집기와 같은 함수를 부른다. 크기가 달라도 묻지 않고 출력에 적는다. 크기 후보가 여럿인 파일은 편집기처럼 지형과 같은 크기로 읽고, 같은 것이 없으면 첫 후보로 읽는다.
 - 가져오기는 병합하고 레벨을 저장한다. 파일이 지형에 닿지 않거나, layer를 고칠 수 없거나, 병합이 끝나지 않거나, 레벨이 읽기 전용이면 저장하지 않고 실패한다. 바뀐 정점이 없으면 저장하지 않고 성공한다.
 - 내보내기는 레벨을 저장하지 않는다. 확장자를 적지 않으면 편집기처럼 png다. `--merged`는 남은 병합을 먼저 끝낸다.
@@ -171,10 +172,10 @@ RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=A
 | Resize 크기 | 세 방식의 component 수, 홀수 차이의 내림, 음수에서 시작하는 지형, 상한, 같은 크기 거부 |
 | Resize 자료 | 정점마다의 참조 계산과 비교(높이, height alpha, weight, 구멍), layer가 여럿일 때, Expand 뒤 월드 높이가 옛 범위에서 같음, Resample 뒤 월드 크기가 같고 평평한 지형은 그대로, 빈 칸이 있는 지형의 component |
 | Resize 구조 | 공유 속성, 이름, layer 속성과 새 GUID, 참조 대상 레벨, undo와 redo 뒤의 값, 실패하면 옛 지형이 그대로 |
-| 파일 쓰기 | 형식마다 쓰고 읽은 값이 byte까지 같음, 정사각형이 아닌 `.raw`와 `.r16`, 옛 `.json`, 쓰지 못할 때 원래 파일 유지 |
+| 파일 쓰기 | 형식마다 쓰고 읽은 값이 byte까지 같음, 정사각형이 아닌 `.raw`와 `.r16`, 옛 `.json`, 쓰지 못할 때 원래 파일 유지(값 파일을 바꾸지 못하면 `.json`도 그대로) |
 | 가져오기 | 네 방식의 참조 계산, 지형 밖으로 걸친 자리, 닿지 않는 자리, 잠긴 layer, 다른 layer와 weight는 그대로, undo |
 | 내보내기 | edit layer와 병합의 값, 빈 칸, 내보낸 파일을 (0, 0)에 다시 넣으면 바뀌는 정점이 없음 |
 | 도구 | gizmo의 축과 정점 맞춤, 자리의 undo와 초기화, 묻는 창의 두 답, 묻지 않는 두 방식, 바뀐 파일, 쓰는 중에 모드 끝내기 |
 | 상자의 파일 | 왕복, 비율이 0인 샘플, 상한, 상자의 자리와 크기가 그대로, 높이 맞춤, 클립보드, 읽는 동안의 새 복사와 도구 바꾸기, 읽지 못한 파일, 복사본이 없을 때 |
 | 패널 | 도구와 방식마다의 줄, 단추가 꺼지는 때, 알림 |
-| 명령줄 | 종료 코드 0, 1, 2, 저장한 레벨을 다시 열어 읽은 값 |
+| 명령줄 | 종료 코드 0, 1, 2, 저장한 레벨을 다시 열어 읽은 값, 최소 모서리가 (0, 0)이 아닌 지형의 자리, 범위를 벗어난 자리 |

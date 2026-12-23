@@ -4,8 +4,9 @@
 #include "TerrainFileMessages.h"
 
 #include <Core/Assert.h>
-#include <Core/AtomicFileWrite.h>
+#include <Core/AtomicFileReplacement.h>
 #include <Core/Error.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/Path.h>
 #include <Localization/Loc.h>
@@ -23,6 +24,12 @@ constexpr TextLiteral HeightUnknownFormatText =
 constexpr TextLiteral HeightTileSizeText =
     Loc("TerrainTools.File.TileSize", "\"{File}\" does not have the same size as the other tiles.");
 
+// 임시 파일에 쓴 파일 하나다.
+struct StagedHeightFile {
+    const TerrainEncodedFile* encoded;
+    UniquePtr<AtomicFileReplacement> replacement;
+};
+
 bool HaveSameSizes(Span<const TerrainFileSize> left, Span<const TerrainFileSize> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -37,13 +44,21 @@ bool HaveSameSizes(Span<const TerrainFileSize> left, Span<const TerrainFileSize>
     return true;
 }
 
-TerrainFileReport WriteHeightFile(platform::FileSystem& files,
-                                  const TerrainEncodedFile& encoded) noexcept {
+// 이미 있을 때만 쓰는 파일이 없는지다. 있는지 알 수 없으면 있는 것으로 보고 쓴다.
+bool IsHeightFileSkipped(platform::FileSystem& files, const TerrainEncodedFile& encoded) noexcept {
+    if (!encoded.onlyIfExists) {
+        return false;
+    }
+
     const StringView path = encoded.path.View();
     platform::FileInfo info;
-    if (encoded.onlyIfExists && !files.Stat(path.Data(), path.ByteCount(), info)) {
-        return {};
-    }
+    return files.Stat(path.Data(), path.ByteCount(), info).code == platform::FileCode::NotFound;
+}
+
+// encoded를 임시 파일에 쓴다. 원래 파일은 replacement를 Commit할 때 바뀐다.
+TerrainFileReport StageHeightFile(const TerrainEncodedFile& encoded,
+                                  AtomicFileReplacement& replacement) noexcept {
+    const StringView path = encoded.path.View();
 
     const auto name = Path::FileName(path);
     const auto directory = Path::Directory(path);
@@ -53,10 +68,8 @@ TerrainFileReport WriteHeightFile(platform::FileSystem& files,
 
     // 폴더 없이 이름만 있으면 지금 폴더다.
     const bool isBare = name.Value().ByteCount() == path.ByteCount();
-    const auto written =
-        WriteFileAtomically(files, TerrainAllocator(), isBare ? StringView(".") : directory.Value(),
-                            name.Value(), encoded.bytes.View());
-    // 디렉터리의 동기화를 확인하지 못한 것(notDurable)은 알리지 않는다. 파일은 바뀌었다.
+    const auto written = replacement.Write(isBare ? StringView(".") : directory.Value(),
+                                           name.Value(), encoded.bytes.View());
     return written ? TerrainFileReport{} : TerrainFileMessages::WriteFailed(path, written.Error());
 }
 
@@ -81,8 +94,31 @@ TerrainFileReport TerrainHeightFile::Write(platform::FileSystem& files, StringVi
     Array<TerrainEncodedFile> encoded(TerrainAllocator());
     TerrainFileReport report =
         format->EncodeHeights(path, image.size, image.heights.View(), encoded);
+    // 모두 임시 파일에 다 쓴 뒤에 바꾼다. 쓰다가 실패하면 원래 파일들이 그대로 짝이 맞는다.
+    Array<StagedHeightFile> staged(TerrainAllocator());
     for (usize index = 0; index < encoded.Size() && !report.IsError(); ++index) {
-        report.Merge(WriteHeightFile(files, encoded[index]));
+        if (IsHeightFileSkipped(files, encoded[index])) {
+            continue;
+        }
+
+        auto replacement = UniquePtr<AtomicFileReplacement>::TryMake(TerrainAllocator(), files,
+                                                                     TerrainAllocator());
+        if (!replacement) {
+            return TerrainFileMessages::OutOfMemory();
+        }
+
+        report.Merge(StageHeightFile(encoded[index], *replacement.Value()));
+        if (!staged.TryPushBack({&encoded[index], Move(replacement.Value())})) {
+            return TerrainFileMessages::OutOfMemory();
+        }
+    }
+
+    for (usize index = 0; index < staged.Size() && !report.IsError(); ++index) {
+        // 디렉터리의 동기화를 확인하지 못한 것(notDurable)은 알리지 않는다. 파일은 바뀌었다.
+        if (auto replaced = staged[index].replacement->Commit(); !replaced) {
+            report.Merge(TerrainFileMessages::WriteFailed(staged[index].encoded->path.View(),
+                                                          replaced.Error()));
+        }
     }
 
     return report;

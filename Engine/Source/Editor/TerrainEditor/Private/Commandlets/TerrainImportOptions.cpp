@@ -4,6 +4,7 @@
 #include "TerrainCommandOptions.h"
 
 #include <Core/Text/NumberText.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
 
 namespace rocks {
 
@@ -34,7 +35,7 @@ bool ParseImportType(StringView text, TerrainImportTransform& out) noexcept {
     return false;
 }
 
-// "X,Y"다. 두 값은 부호 있는 정수다.
+// "X,Y"다. 두 값은 부호 있는 정수이고 편집기의 도구와 같은 범위다.
 bool ParseImportPosition(StringView text, IntVec2& out) noexcept {
     StringView left;
     StringView right;
@@ -48,8 +49,9 @@ bool ParseImportPosition(StringView text, IntVec2& out) noexcept {
         return false;
     }
 
+    constexpr int32 Max = TerrainToolSettings::MaxImportOffset;
     out = IntVec2(x.Value(), y.Value());
-    return true;
+    return out.x >= -Max && out.x <= Max && out.y >= -Max && out.y <= Max;
 }
 
 } // namespace
@@ -79,7 +81,7 @@ Optional<TerrainCommandUsage> TerrainImportOptions::Read(Span<const StringView> 
     }
 
     if (!ParseImportPosition(position, out.placement.position)) {
-        return TerrainCommandUsage{.reason = "must be two whole numbers such as 0,0",
+        return TerrainCommandUsage{.reason = "must be two whole numbers within 1048576 such as 0,0",
                                    .argument = ImportOptionPosition};
     }
 

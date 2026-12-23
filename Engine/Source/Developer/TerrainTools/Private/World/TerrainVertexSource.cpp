@@ -160,9 +160,9 @@ TerrainVertexPlace TerrainVertexSource::Find(IntVec2 vertex) const noexcept {
     IntVec2 cell(math::Min(local.x / quads_, cells_.x - 1),
                  math::Min(local.y / quads_, cells_.y - 1));
     if (!IsOwned(cell.x, cell.y)) {
-        // 칸의 경계에 있는 정점은 앞 칸도 갖는다.
-        const int32 left = local.x % quads_ == 0 && cell.x > 0 ? cell.x - 1 : cell.x;
-        const int32 above = local.y % quads_ == 0 && cell.y > 0 ? cell.y - 1 : cell.y;
+        // 칸의 첫 줄에 있는 정점은 앞 칸도 갖는다. 마지막 정점은 마지막 칸의 끝 줄이라 아니다.
+        const int32 left = local.x == cell.x * quads_ && cell.x > 0 ? cell.x - 1 : cell.x;
+        const int32 above = local.y == cell.y * quads_ && cell.y > 0 ? cell.y - 1 : cell.y;
         if (IsOwned(left, above)) {
             cell = IntVec2(left, above);
         } else if (IsOwned(cell.x, above)) {

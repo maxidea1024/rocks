@@ -158,6 +158,22 @@ TEST(TerrainFiles_WriteKeepsFileOnFailure) {
     CHECK(folder.HoldsText("Old.png", "old"));
 }
 
+// 값 파일을 바꾸지 못하면 크기 파일도 그대로라 옛 파일을 계속 읽을 수 있다.
+TEST(TerrainFiles_WriteKeepsPairOnFailure) {
+    WriteFolder folder;
+    REQUIRE(folder.created);
+    TerrainHeightImage image;
+    REQUIRE(MakeImage(6, 2, image));
+    // 값 파일의 자리에 폴더가 있어 바꿀 수 없다.
+    REQUIRE(folder.WriteImage("Taken.raw/Inside.png", image).outcome ==
+            TerrainFileOutcome::Success);
+    REQUIRE(folder.WriteText("Taken.json", "old"));
+    const TerrainFileReport blocked = folder.WriteImage("Taken.raw", image);
+    CHECK(blocked.IsError() && !blocked.message.IsEmpty());
+    CHECK(folder.HoldsText("Taken.json", "old"));
+    CHECK(folder.ReadsBack("Taken.raw/Inside.png", image));
+}
+
 // 쓰기를 만들지 않은 형식과 모르는 확장자는 까닭과 함께 거부한다.
 TEST(TerrainFiles_RefusesUnwritableFormat) {
     class ReadOnlyFormat final : public TerrainHeightFileFormat {

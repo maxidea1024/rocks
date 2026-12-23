@@ -97,6 +97,10 @@ constexpr TextLiteral ImportNoticeUnchanged = Loc(
 constexpr TextLiteral ImportNoticeFailed =
     Loc("TerrainEditor.Transfer.ImportFailed",
         "The heights could not be imported. The log has the reason.");
+constexpr TextLiteral ImportNoticeNotMerged =
+    Loc("TerrainEditor.Transfer.ImportNotMerged",
+        "The heights were imported, but the edit layers could not be merged. The log has the "
+        "reason.");
 constexpr TextLiteral ImportNoticeOutside =
     Loc("TerrainEditor.Transfer.ImportOutside",
         "The file does not cover any component of the terrain. Move the import position.");
@@ -300,6 +304,10 @@ Text TerrainReadingText() noexcept {
 
 Text TerrainImportFailedText() noexcept {
     return Text(ImportNoticeFailed);
+}
+
+Text TerrainImportNotMergedText() noexcept {
+    return Text(ImportNoticeNotMerged);
 }
 
 Text TerrainImportOutsideText() noexcept {

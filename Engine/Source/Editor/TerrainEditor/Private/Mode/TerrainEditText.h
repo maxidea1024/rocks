@@ -39,6 +39,8 @@ Text TerrainImportedText(StringView file) noexcept;
 // 파일의 값이 지형의 값과 모두 같다.
 Text TerrainImportUnchangedText() noexcept;
 Text TerrainImportFailedText() noexcept;
+// 높이는 들어갔지만 edit layer를 합치지 못해 화면이 아직 옛 모양이다.
+Text TerrainImportNotMergedText() noexcept;
 // 높이 파일을 읽는 중이다.
 Text TerrainReadingText() noexcept;
 // 파일이 놓인 자리에 component가 없다.

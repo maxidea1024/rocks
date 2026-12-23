@@ -211,6 +211,13 @@ void TerrainEditMode::ImportNow(const TerrainHeightReading& reading) noexcept {
         return;
     }
 
+    const TerrainWorldSubsystem* subsystem = target_->Subsystem();
+    if (subsystem != nullptr && subsystem->HasMergeRequests(target_->TerrainGuid())) {
+        // 까닭은 병합이 로그에 남겼다.
+        NoteTransfer(ui::NoticeKind::Warning, TerrainImportNotMergedText());
+        return;
+    }
+
     NoteTransfer(ui::NoticeKind::Info,
                  changed.Value().IsEmpty()
                      ? TerrainImportUnchangedText()
