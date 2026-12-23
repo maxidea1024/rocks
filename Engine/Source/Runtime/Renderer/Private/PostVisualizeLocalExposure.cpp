@@ -9,7 +9,7 @@ namespace rocks::render {
 namespace {
 
 // 이름 글자 하나의 서식 버퍼(UE FString::Printf — 가장 긴 이름 "Local Exposure (H=… / S=…)")다.
-constexpr usize LabelBytes = 96;
+constexpr usize LocalExposureLabelBytes = 96;
 
 double VisualizeSaturate(double value) noexcept {
     return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
@@ -18,21 +18,21 @@ double VisualizeSaturate(double value) noexcept {
 } // namespace
 
 LocalExposureVisualizationMode ClampLocalExposureVisualizationMode(int32 value) noexcept {
-    const int32 clamped =
-        value < 0 ? 0
-                  : (value >= LocalExposureVisualizationModeCount
-                         ? LocalExposureVisualizationModeCount - 1
-                         : value);
+    const int32 clamped = value < 0 ? 0
+                                    : (value >= LocalExposureVisualizationModeCount
+                                           ? LocalExposureVisualizationModeCount - 1
+                                           : value);
     return static_cast<LocalExposureVisualizationMode>(clamped);
 }
 
 uint32 LocalExposureOverviewTiles(bool fusion, Span<LocalExposureOverviewTile> out) noexcept {
     using Mode = LocalExposureVisualizationMode;
-    const LocalExposureOverviewTile bilateral[] = {
-        {0, Mode::LocalExposure}, {3, Mode::Thresholds},
-        {12, Mode::BaseLuminance}, {13, Mode::DetailLuminance}};
+    const LocalExposureOverviewTile bilateral[] = {{0, Mode::LocalExposure},
+                                                   {3, Mode::Thresholds},
+                                                   {12, Mode::BaseLuminance},
+                                                   {13, Mode::DetailLuminance}};
     const LocalExposureOverviewTile fused[] = {
-        {0, Mode::LocalExposure}, {3, Mode::Thresholds},    {12, Mode::FusionShadows},
+        {0, Mode::LocalExposure}, {3, Mode::Thresholds},        {12, Mode::FusionShadows},
         {13, Mode::FusionBase},   {14, Mode::FusionHighlights}, {15, Mode::FusionWeights}};
     const Span<const LocalExposureOverviewTile> tiles =
         fusion ? Span<const LocalExposureOverviewTile>(fused, 6)
@@ -63,19 +63,23 @@ uint32 AddLocalExposureOverviewLabels(PostCanvasText& canvas, IntVec2 outputSize
     const IntVec2 tileSize = VisualizeBufferTileSize(outputSize);
     uint32 added = 0;
     for (uint32 index = 0; index < count; ++index) {
-        char storage[LabelBytes];
+        char storage[LocalExposureLabelBytes];
         FixedStringBuilder label{Span<char>(storage)};
         bool formatted = true;
         switch (tiles[index].mode) {
         case LocalExposureVisualizationMode::LocalExposure:
-            formatted = label.TryAppendFormat("Local Exposure (H={:.2f} / S={:.2f})",
-                                              static_cast<float>(local.highlightContrast),
-                                              static_cast<float>(local.shadowContrast)).IsOk();
+            formatted = label
+                            .TryAppendFormat("Local Exposure (H={:.2f} / S={:.2f})",
+                                             static_cast<float>(local.highlightContrast),
+                                             static_cast<float>(local.shadowContrast))
+                            .IsOk();
             break;
         case LocalExposureVisualizationMode::Thresholds:
-            formatted = label.TryAppendFormat("Thresholds (H={:.2f} / S={:.2f})",
-                                              static_cast<float>(local.highlightThreshold),
-                                              static_cast<float>(local.shadowThreshold)).IsOk();
+            formatted = label
+                            .TryAppendFormat("Thresholds (H={:.2f} / S={:.2f})",
+                                             static_cast<float>(local.highlightThreshold),
+                                             static_cast<float>(local.shadowThreshold))
+                            .IsOk();
             break;
         case LocalExposureVisualizationMode::BaseLuminance:
             formatted = label.TryAppendFormat("Base Luminance").IsOk();

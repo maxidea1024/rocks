@@ -1,0 +1,43 @@
+// gather 픽셀 8 × 8(타일)의 CoC 범위를 구하는 CS다(엔진 셰이더 타입 DepthOfFieldCocFlattenCompute — Docs/Design/Renderer
+// 51.5.5절 PP2a1, UE DOFCocTileFlatten.usf). thread 하나가 타일 하나다. 출력:
+//   전경: (최소 CoC, 최대 CoC, 0, 0) — 모두 0 이하
+//   배경: (최대 CoC, 최소 CoC, 0보다 큰 최소 CoC(없으면 표지 값), 가까운 물체까지의 보수 거리 = 최소 CoC)
+// 입력(preprocess) 크기가 gather와 다르면 gather 픽셀 하나가 입력 넷을 모은다. 사각형 밖은 가장자리 픽셀이다.
+// root 상수는 DepthOfFieldCocFlattenRoot(C++ DepthOfFieldCocFlattenConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldCocFlattenParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldCocFlattenConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldCocFlattenCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 inputSize = DepthOfFieldCocFlattenRoot.flattenSizes.xy;
+    const int2 gatherSize = DepthOfFieldCocFlattenRoot.flattenSizes.zw;
+    const bool separateCoc = DepthOfFieldCocFlattenRoot.flattenOptions.x != 0;
+    const bool gatherFour = any(inputSize != gatherSize);
+    const uint sampleCount = gatherFour ? 4u : 1u;
+    const int2 tile = int2(id.xy);
+    if (all(tile * DepthOfFieldTileSide < gatherSize)) {
+        float2 foreground = float2(0.0, -DepthOfFieldUnreachable);
+        float3 background = float3(0.0, DepthOfFieldUnreachable, DepthOfFieldUnreachable);
+        for (int y = 0; y < DepthOfFieldTileSide; ++y) {
+            for (int x = 0; x < DepthOfFieldTileSide; ++x) {
+                const uint2 pixel = uint2(tile * DepthOfFieldTileSide + int2(x, y));
+                const int2 corner = int2((pixel * uint2(inputSize)) / uint2(gatherSize));
+                for (uint index = 0; index < sampleCount; ++index) {
+                    const int2 at = min(corner + DepthOfFieldSquare(index), inputSize - 1);
+                    const float4 value = dofCocInput.Load(int3(at, 0));
+                    const float coc = separateCoc ? value.x : value.w;
+                    const float front = min(coc, 0.0);
+                    const float back = max(coc, 0.0);
+                    foreground = float2(min(foreground.x, front), max(foreground.y, front));
+                    background = float3(max(background.x, back), min(background.y, back),
+                                        min(background.z, coc > 0.0 ? coc : DepthOfFieldUnreachable));
+                }
+            }
+        }
+
+        dofTileForegroundTarget[tile] = float4(foreground, 0.0, 0.0);
+        dofTileBackgroundTarget[tile] = float4(background, background.y);
+    }
+}

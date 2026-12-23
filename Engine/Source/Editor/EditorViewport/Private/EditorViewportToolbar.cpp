@@ -15,6 +15,7 @@
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 // 편집 viewport 툴바의 공용 콤보다(Docs/Design/RocksStrata 37.12절 6·48.4절 4).
 namespace rocks::editor {
@@ -51,6 +52,8 @@ constexpr TextLiteral EditorViewportOrthographicHeading =
 constexpr TextLiteral EditorViewportMovementHeading =
     Loc("EditorViewport.Toolbar.MovementHeading", "Movement");
 constexpr TextLiteral EditorViewportViewHeading = Loc("EditorViewport.Toolbar.ViewHeading", "View");
+constexpr TextLiteral EditorViewportExposureHeading =
+    Loc("EditorViewport.Toolbar.ExposureHeading", "Exposure");
 constexpr TextLiteral EditorViewportViewModeHeading =
     Loc("EditorViewport.Toolbar.ViewModeHeading", "View Mode");
 constexpr TextLiteral EditorViewportCommonShowFlagsHeading =
@@ -63,6 +66,12 @@ constexpr TextLiteral EditorViewportCameraSpeedLabel =
     Loc("EditorViewport.Toolbar.CameraSpeed", "Camera Speed");
 constexpr TextLiteral EditorViewportFovLabel =
     Loc("EditorViewport.Toolbar.FieldOfView", "Field of View");
+// 고정 노출 칸이다(UE AddExposureSection·BuildFixedEV100Menu).
+constexpr TextLiteral EditorViewportEv100Label = Loc("EditorViewport.Toolbar.FixedEV100", "EV100");
+constexpr TextLiteral EditorViewportEv100ToolTip =
+    Loc("EditorViewport.Toolbar.FixedEV100ToolTip",
+        "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * "
+        "2^EV100)");
 constexpr TextLiteral EditorViewportScrollSpeedLabel =
     Loc("EditorViewport.Toolbar.MouseScrollCameraSpeed", "Mouse Scroll Camera Speed");
 
@@ -116,6 +125,45 @@ void AddViewportCommand(ui::MenuBuilder& menu, const EditorViewportToolbarTarget
     }
 }
 
+// Camera 메뉴의 Exposure 묶음이다(렌더러 51.4.6절 PP1f5 — UE PopulateCameraMenu Auto Exposure).
+Result<void> FillExposure(ui::MenuBuilder& menu, Allocator& allocator,
+                          const EditorViewportToolbarTarget& target) noexcept {
+    EditorViewportView* view = target.view;
+    const EditorViewportExposure& exposure = view->Exposure();
+    auto ev100 = MakeViewportSpin(
+        allocator, target.shaper, ui::NumericKind::Float, exposure.ev100,
+        EditorViewportMinFixedEv100, EditorViewportMaxFixedEv100,
+        Delegate<void(double)>::CreateLambda([view](double value) noexcept {
+            // 값을 바꾸면 고정으로 간다(UE OnFixedEV100ValueChanged).
+            if (auto set = view->SetExposure({.fixed = true, .ev100 = static_cast<float>(value)});
+                !set) {
+                Log::Warning(LogEditorViewport,
+                             "The viewport exposure could not be changed ({Error})",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+    if (!ev100) {
+        return Result<void>::Failure(ev100.Error());
+    }
+
+    // 확정마다 알린다(끌기 중 값마다 사용자 파일을 쓰지 않는다).
+    ev100.Value()->SetOnCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
+        [view](double, ui::SpinCommitReason) noexcept { view->CommitExposure(); }));
+    // 게임 설정이면 값을 고칠 수 없다(UE IsFixedEV100Enabled). 메뉴는 열 때마다 다시 채운다.
+    ev100.Value()->SetEnabled(exposure.fixed);
+    if (auto tip = ui::SetTextToolTip(*ev100.Value(), allocator, target.shaper,
+                                      Text(EditorViewportEv100ToolTip));
+        !tip) {
+        return tip;
+    }
+
+    menu.BeginSection(Text(EditorViewportExposureHeading));
+    AddViewportCommand(menu, target, EditorViewportToggleGameExposureCommand,
+                       ui::MenuCheckKind::Check);
+    menu.AddWidget(Text(EditorViewportEv100Label), ev100.Value());
+    return Result<void>::Success();
+}
+
 Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
                         const EditorViewportToolbarTarget& target) noexcept {
     menu.BeginSection(Text(EditorViewportPerspectiveHeading));
@@ -161,7 +209,7 @@ Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
     // 화각은 원근에서만 보인다(UE PopulateCameraMenu — CameraFOV Visibility = IsPerspective).
     // 메뉴는 열 때마다 다시 채우므로 보기 종류를 바꾸면 따라간다.
     if (!navigation.Camera().IsPerspective()) {
-        return Result<void>::Success();
+        return FillExposure(menu, allocator, target);
     }
 
     auto fov = MakeViewportSpin(
@@ -179,7 +227,7 @@ Result<void> FillCamera(ui::MenuBuilder& menu, Allocator& allocator,
 
     menu.BeginSection(Text(EditorViewportViewHeading));
     menu.AddWidget(Text(EditorViewportFovLabel), fov.Value());
-    return Result<void>::Success();
+    return FillExposure(menu, allocator, target);
 }
 
 Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,

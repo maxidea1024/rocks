@@ -90,9 +90,13 @@ struct alignas(16) ViewConstants {
     float realTime = 0.0f;
     float prevRealTime = 0.0f;
     float deltaTime = 0.0f;
-    // 가까운 평면(cm — UE NearPlane)과 culling 부호(거울 view면 −1 — UE CullingSign)다.
+    // 가까운 평면(cm — UE NearPlane)이다.
     float nearPlane = 0.0f;
-    float cullingSign = 1.0f;
+    // 머티리얼 노드 DepthOfFieldFunction의 초점 거리(cm)다(Renderer 51.5.9절 PP2d — UE
+    // DepthOfFieldFocalDistance). 나머지 여섯 값은
+    // depthOfFieldFocalRegionBits·depthOfFieldNearTransitionBits와 간접광 배율 셋·lightGridZParams의 w다. GLES compute uniform
+    // 상한 때문에 View를 늘리지 않고 빈 칸을 쓴다.
+    float depthOfFieldFocalDistance = 0.0f;
     // 노출 전 배율과 그 역수다(RS6 노출 전에는 1).
     float preExposure = 1.0f;
     float oneOverPreExposure = 1.0f;
@@ -119,27 +123,35 @@ struct alignas(16) ViewConstants {
     // Shared/SubsurfaceProfileLayout.h SubsurfaceView*(Renderer 32.6.13절 RS9b2a — Deferred view는
     // SubsurfaceViewDualSpecular, profile 이중 반사 lobe — UE FORWARD_SHADING 0)이고, bit 4는
     // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다. bit 8·16·32·64는
-    // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3).
+    // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3). bit 128·256은
+    // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d).
     uint32 viewFlags = 0;
-    // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
-    // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
-    uint32 deferredShading = 0;
+    // 초점 구간(cm — 초점 뒤로 선명한 길이, UE DepthOfFieldFocalRegion)의 float bit다(상수 칸 하나에
+    // 형을 섞지 못한다 — 셰이더는 asfloat).
+    uint32 depthOfFieldFocalRegionBits = 0;
     // 편집 보기 모드(RenderViewMode 값 — Renderer 42.5a절 RN6a)다. 스칼라 묶음 끝의 빈 칸이라 벡터
     // 수가 늘지 않는다(GLES uniform 상한).
     uint32 viewMode = 0;
-    // 간접광 배율(선형 RGB, w 0 — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
+    // 초점 앞쪽 전이 거리(cm, 0.01 이상 — UE DepthOfFieldNearTransitionRegion)의
+    // float bit다(기본값은 0.01).
+    uint32 depthOfFieldNearTransitionBits = 0x3c23d70au;
+    // 간접광 배율(선형 RGB — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
     // PrecomputedIndirectLightingColorScale·PrecomputedIndirectSpecularColorScale)이다: 후처리
-    // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0).
-    shader::ShaderFloat4 indirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
+    // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0). w는
+    // DepthOfFieldFunction 값이다: 초점 뒤쪽 전이 거리(cm, 0.01 이상), 무한 배경의 흐림 반경, 1 ÷
+    // 거리 흐림 절반 거리(cm).
+    shader::ShaderFloat4 indirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.01f};
     shader::ShaderFloat4 precomputedIndirectLightingColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     shader::ShaderFloat4 precomputedIndirectSpecularColorScale = {1.0f, 1.0f, 1.0f, 0.0f};
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
-    // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
-    // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
+    // light grid pixel size, 반투명 그림자 표의 그림자 수(Renderer 52.12절 TLV6c3 — 0이면 없음)다
+    // (UE ForwardLightStruct NumDirectionalLights·NumLocalLights·LightGridPixelSizeShift — 셀
+    // 좌표는 나눗셈).
     shader::ShaderUint4 forwardLightCounts;
-    // light grid 셀 수 x·y·z와 예약 0이다(UE CulledGridSize).
+    // light grid 셀 수 x·y·z와 반투명 그림자 표의 광원 데이터 안 첫 float4 위치(52.12절 TLV6c3)다
+    // (UE CulledGridSize).
     shader::ShaderUint4 lightGridSize;
-    // light grid Z 분포 b·o·s와 예약 0이다(UE LightGridZParams).
+    // light grid Z 분포 b·o·s(UE LightGridZParams)와 DepthOfFieldFunction의 거리 흐림 반경이다.
     shader::ShaderFloat4 lightGridZParams;
     // 반사 capture(Renderer 30.3절 RS7b): x = 이 view가 capture face view인가(1이면 표면
     // fully-rough· 하늘 원반 끔 — UE RenderingReflectionCaptureMask), y = 셰이딩 capture 수, z =
@@ -277,6 +289,21 @@ struct alignas(16) SkyLightConstants {
     shader::ShaderFloat4 skyLightParameters;
 };
 
+// 물체별 반투명 그림자 깊이 상수 slot `TranslucentShadowDepth`다(Renderer 52.12절 TLV6c2 — 반투명
+// 그림자마다 블록 하나, 수명 PerFrame, Renderer/TranslucentShadows.h PackTranslucentShadowData의 행
+// 0–3). 셰이더 /Engine/Private/Shadow/TranslucentShadowDepth.rsf가 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucentShadowDepth")
+struct alignas(16) TranslucentShadowDepthConstants {
+    // translated world → 그림자 타일 clip x·y·w 행이다(clip = dot(float4(p, 1), 행)).
+    shader::ShaderFloat4 translucentShadowClipX;
+    shader::ShaderFloat4 translucentShadowClipY;
+    shader::ShaderFloat4 translucentShadowClipW;
+    // 선형 정규화 깊이 행(d = dot(float4(p, 1), 행))이다.
+    shader::ShaderFloat4 translucentShadowDepth;
+    // (1 ÷ subject 깊이 폭 — 머티리얼 시작 offset을 깊이 단위로, 0, 0, 0)이다.
+    shader::ShaderFloat4 translucentShadowParameters;
+};
+
 // 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명
 // PerFrame). HLSL 이름은 멤버 이름 그대로다(셰이더 /Engine/Private/Shadow/ShadowDepthCommon.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "ShadowDepth")
@@ -299,6 +326,27 @@ struct alignas(16) VoxelMaterialConstants {
     // view 0 translated world → slice clip이다(x·y: brick 면 16 voxel이 [−1, 1], z: slice 두께가
     // [0, 1] — 행 벡터 p·M).
     shader::ShaderFloat4x4 voxelTranslatedWorldToClip;
+};
+
+// 후처리 머티리얼 상수 slot `PostMaterial`이다(Renderer 51.9.6절 PP6c — pass마다 블록 하나, 수명
+// PerFrame). Renderer/PostMaterials.h가 채운다. 입력 칸 열은 PostProcessInput0–4와 사용자 텍스처
+// 0–4다. 셰이더 /Engine/Private/PostProcess/PostMaterialSupply.rsh.
+ROCKS_SHADER_PARAMETERS(Name = "PostMaterial")
+struct alignas(16) PostMaterialConstants {
+    // 출력 사각형의 (왼쪽 위 x·y, 1 ÷ 크기 x·y)다.
+    shader::ShaderFloat4 postMaterialOutput;
+    // (emissive 배율, 알파가 opacity면 1·이어 받는 입력의 알파면 0, 0, 0)이다.
+    shader::ShaderFloat4 postMaterialScale;
+    // 스텐실 시험의 (기준 값, 통과 관계 mask — 1 같음·2 기준이 작음·4 기준이 큼, 켬, 0)이다.
+    shader::ShaderUint4 postMaterialStencil;
+    // (velocity 텍스처 있음, 노출 텍스처 있음, 이어 받는 입력 칸, 0)이다. 이어 받는 입력은 앞
+    // 머티리얼의 결과가 들어오는 칸이다(보통 0, TranslucencyAfterDof는 1).
+    shader::ShaderUint4 postMaterialFlags;
+    // 현재 → 이전 jitter 없는 clip(행 벡터 p·M)이다.
+    shader::ShaderFloat4x4 postMaterialClipToPrevClip;
+    // 칸마다 (사각형 왼쪽 위 x·y, 크기 x·y)와 (텍스처 크기 x·y, 역수 x·y)다.
+    shader::ShaderFloat4 postMaterialRegions[10];
+    shader::ShaderFloat4 postMaterialExtents[10];
 };
 
 // 볼륨 구름 상수 slot `VolumetricCloud`다(Renderer 44.5b절 VC2 — view마다 블록 하나, 수명 PerFrame,
@@ -486,6 +534,16 @@ struct alignas(16) TranslucencyLightingVolumeResources {
     GraphTextureParameter<shader::ShaderTexture3D<>> directionalOuter;
 };
 
+// 물체별 반투명 그림자 atlas 자원 구조체다(Renderer 52.12절 TLV6c3 — 상수 없음, UE
+// FTranslucentSelfShadowUniformParameters Transmission0·1). Fourier 계수 두 면을 담은 RGBA16Float
+// 2D 배열 하나(층 = 2 × atlas 번호 + 면 — D3D11 SRV 예산 때문에 한 장)이고 bilinear clamp로 읽는다.
+// 그림자가 없는 프레임은 0인 1 × 1(층 둘)이다. pass 파라미터가 멤버 이름 translucentShadow로
+// 포함하면 HLSL 이름은 translucentShadow_atlas·translucentShadow_atlasSampler다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) TranslucentShadowResources {
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> atlas;
+};
+
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
 // FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
 // Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
@@ -649,6 +707,13 @@ inline constexpr uint32 ViewFlagPropagateAlpha = 1u << 3;
 inline constexpr uint32 ViewFlagSkyAtmosphereHoldout = 1u << 4;
 inline constexpr uint32 ViewFlagVolumetricCloudHoldout = 1u << 5;
 inline constexpr uint32 ViewFlagHeightFogHoldout = 1u << 6;
+// View 상수 viewFlags bit: 이 view가 Deferred다(UE FORWARD_SHADING 0, HLSL VIEW_FLAG_DEFERRED —
+// Renderer 34.2절 RS10f: 두 경로가 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact
+// shadow를 추적한다).
+inline constexpr uint32 ViewFlagDeferred = 1u << 7;
+// View 상수 viewFlags bit: 이 view가 거울 view다(UE CullingSign −1, HLSL VIEW_FLAG_MIRRORED). 양면
+// 머티리얼의 facing 부호를 뒤집는다.
+inline constexpr uint32 ViewFlagMirrored = 1u << 8;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -809,6 +874,25 @@ struct alignas(16) CloudShadowMapResources {
     GraphTextureParameter<shader::ShaderTexture2D<>> map1;
 };
 
+// 후처리 머티리얼 입력이다(Renderer 51.9.6절 PP6c). 입력과 사용자 텍스처는 bilinear clamp로 읽고,
+// 없는 입력은 1×1 검정이다. velocity와 노출은 정수 Load다(있는지는 PostMaterial 상수). 파라미터
+// 구조체가 멤버 이름 postMaterial로 포함하면 HLSL 이름은 postMaterial_input0 등이다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) PostMaterialResources {
+    GraphTextureParameter<shader::ShaderTexture2D<>> input0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input1;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input2;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input3;
+    GraphTextureParameter<shader::ShaderTexture2D<>> input4;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user1;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user2;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user3;
+    GraphTextureParameter<shader::ShaderTexture2D<>> user4;
+    GraphTextureParameter<shader::ShaderTexture2D<>> velocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> exposure;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
@@ -833,6 +917,11 @@ struct alignas(16) MeshPassParameters {
     // AO가 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
     // forwardLight.indirectOcclusion(흰 자리)과 다른 자원이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneAmbientOcclusion;
+    // SceneTextureLookup CustomDepth·CustomStencil id(Renderer 51.9.5절 PP6b — 투명·굴절·물 pass가
+    // 묶는다, 정수 Load)다. 깊이는 device Z, 스텐실은 정수 값이 G 채널이다. custom depth가 없으면
+    // 0인 1×1이다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneCustomDepth;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> sceneCustomStencil;
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
@@ -912,6 +1001,12 @@ struct alignas(16) MeshPassParameters {
     // view는 검정 1³)이다. 볼륨 조명 투명 pass(TranslucentVolumeVertex·Pixel)만 묶어 읽는다(HLSL
     // 이름 translucencyLightingVolume_ambientInner 등).
     TranslucencyLightingVolumeResources translucencyLightingVolume;
+    // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c3·c4)다. 볼륨 조명 투명 pass(self-shadow)와
+    // Forward+ 불투명 pass(불투명 받기 — D3D11·OpenGL ES 형식 밖)가 묶어 읽는다(HLSL 이름
+    // translucentShadow_atlas).
+    TranslucentShadowResources translucentShadow;
+    // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
+    PostMaterialResources postMaterial;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -963,6 +1058,9 @@ struct alignas(16) DeferredLightingParameters {
     // 이종 볼륨 AVSM 버퍼(47.5e절 HV6b — 직접광 PS, 버퍼 view slot 2, AVSM 맵이 없는 view는
     // 원소 넷 0)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
+    // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c4 — 직접광 PS가 그림자 광원의 표면 그림자에
+    // 건다, 짝 샘플러 bilinear clamp, 그림자가 없는 프레임은 빈 atlas)다.
+    TranslucentShadowResources translucentShadow;
 };
 
 // 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입
@@ -1686,6 +1784,120 @@ struct alignas(16) TranslucencyLightingVolumeTemporalConstants {
     shader::ShaderUint4 temporalMarkControl;
 };
 
+// 반투명 조명 볼륨 voxel 구 시각화 VS·PS의 자원이다(Renderer 52.12절 TLV7a — 엔진 타입
+// TranslucencyLightingVolumeVisualizeVertex·Pixel, UE FVisualizeTranslucencyVolumePS): 그리는
+// cascade의 ambient·directional(Load — PS만 읽는다)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeVisualize")
+struct alignas(16) TranslucencyLightingVolumeVisualizeParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<>> visualizeAmbient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> visualizeDirectional;
+};
+
+// 시각화 draw 상수다(96 byte — 셰이더는 TranslucencyLightingVolumeVisualizeRoot.<멤버>).
+// visualizeToClip = translated world → clip, visualizeMin = (cascade translated min, voxel 크기
+// cm), visualizeParameters = (구 반지름 cm, preExposure, Dim, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeVisualizeRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeVisualizeConstants {
+    shader::ShaderFloat4x4 visualizeToClip;
+    shader::ShaderFloat4 visualizeMin;
+    shader::ShaderFloat4 visualizeParameters;
+};
+
+// 보이는 voxel 수 CS의 자원·상수다(Renderer 52.12절 TLV7b2 — 엔진 타입
+// TranslucencyVolumeFrustumCullCompute, UE FFrustumCullVoxelsCS). 수는 raw 버퍼 uint 둘(inner·
+// outer)이다. 상수는 translated world 평면 다섯(n, d), cascade (min, voxel 크기), (Dim, 0, 0,
+// 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeFrustumCull")
+struct alignas(16) TranslucencyVolumeFrustumCullParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> cullVisibleCounts;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyVolumeFrustumCullRoot", RootConstants)
+struct alignas(16) TranslucencyVolumeFrustumCullConstants {
+    shader::ShaderFloat4 cullPlane0;
+    shader::ShaderFloat4 cullPlane1;
+    shader::ShaderFloat4 cullPlane2;
+    shader::ShaderFloat4 cullPlane3;
+    shader::ShaderFloat4 cullPlane4;
+    shader::ShaderFloat4 cullMinInner;
+    shader::ShaderFloat4 cullMinOuter;
+    shader::ShaderUint4 cullControl;
+};
+
+// debug 출력 CS의 자원·상수다(Renderer 52.12절 TLV7b2 — 엔진 타입
+// TranslucencyLightingVolumeDebugCompute, UE FDebugTranslucencyLightingVolumeCS): cascade의 소비
+// 표지 둘, 표지된 voxel 목록 둘(원소 0 개수), 보이는 voxel 수, 셰이더 print 항목 버퍼다. 상수는
+// cascade (min, voxel 크기)와 (Dim, 표지 있음, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeDebug")
+struct alignas(16) TranslucencyLightingVolumeDebugParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> debugMarksInner;
+    GraphTextureParameter<shader::ShaderTexture3D<uint32>> debugMarksOuter;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> debugVoxelsInner;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> debugVoxelsOuter;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> debugVisibleCounts;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> debugPrintEntries;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeDebugRoot", RootConstants)
+struct alignas(16) TranslucencyLightingVolumeDebugConstants {
+    shader::ShaderFloat4 debugMinInner;
+    shader::ShaderFloat4 debugMinOuter;
+    shader::ShaderUint4 debugControl;
+};
+
+// 셰이더 print(Renderer 52.12절 TLV7b1 — 원문 Debug/DebugPrint*.rsf, 버퍼 배치
+// Shared/DebugPrintLayout.h) 타입들의 자원·상수다. 머리 쓰기 CS: 항목 버퍼(raw)와 (해상도 xy, 0,
+// 0), 글자 (크기 xy, 간격 xy — 해상도로 나눈 값), 최대 (문자, 선, 삼각형, glyph)다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintClear")
+struct alignas(16) DebugPrintClearParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> printClearEntries;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintClearRoot", RootConstants)
+struct alignas(16) DebugPrintClearConstants {
+    shader::ShaderUint4 clearResolution;
+    shader::ShaderFloat4 clearFont;
+    shader::ShaderUint4 clearLimits;
+};
+
+// 숫자 펼치기 CS: 문자 칸을 읽고 glyph 칸에 쓴다(같은 버퍼).
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintExpand")
+struct alignas(16) DebugPrintExpandParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> printExpandEntries;
+};
+
+// 간접 인자 CS: 수 칸에서 DrawIndirectArguments 셋(선·삼각형·glyph)을 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintArgs")
+struct alignas(16) DebugPrintArgsParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> printArgsEntries;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        printArgsTarget;
+};
+
+// 선·삼각형 VS·PS: 항목 버퍼는 typed R32Uint view(VS)고 장면 깊이는 PS가 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintPrimitive")
+struct alignas(16) DebugPrintPrimitiveParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> printEntries;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> printSceneDepth;
+};
+
+// 선·삼각형 draw 상수다(112 byte): translated world → clip(jitter 없음), 출력·장면 사각형(min,
+// 크기), (장면 깊이 jitter 픽셀 xy, 종류 DebugPrintPrimitive*, 가려진 도형 그림 0·1)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintPrimitiveRoot", RootConstants)
+struct alignas(16) DebugPrintPrimitiveConstants {
+    shader::ShaderFloat4x4 printToClip;
+    shader::ShaderInt4 printOutputRect;
+    shader::ShaderInt4 printSceneRect;
+    shader::ShaderFloat4 printDraw;
+};
+
+// 글자 VS·PS: 항목 버퍼(VS)와 mini font(PS, R8Unorm 768 × 8)다.
+ROCKS_SHADER_PARAMETERS(Name = "DebugPrintText")
+struct alignas(16) DebugPrintTextParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> printTextEntries;
+    GraphTextureParameter<shader::ShaderTexture2D<>> printTextFont;
+};
+
 // 필터 CS의 dispatch별 상수다(16 byte — 셰이더는 TranslucencyLightingVolumeFilterRoot.<멤버>).
 // filterControl = (1 ÷ Dim, 0, 0, 0)이다(UE TexelSize).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeFilterRoot", RootConstants)
@@ -2044,6 +2256,21 @@ struct alignas(16) DistortionApplyMsaaParameters {
 ROCKS_SHADER_PARAMETERS(Name = "SceneColorCopy")
 struct alignas(16) SceneColorCopyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+};
+
+// 후처리 머티리얼 앞에 입력을 출력에 옮기는 PS의 그리기별 상수다(16 byte, Renderer 51.9.6절 PP6c —
+// 셰이더는 PostMaterialCopy.<멤버>, 입력은 PostMaterialCopySource).
+ROCKS_SHADER_PARAMETERS(Name = "PostMaterialCopy", RootConstants)
+struct alignas(16) PostMaterialCopyConstants {
+    // 출력 픽셀 중심 → 입력 texel의 (배율 x·y, 더하기 x·y)다. 크기가 같으면 배율이 1이다.
+    shader::ShaderFloat4 transform;
+};
+
+// custom stencil 복사 PS 파라미터 구조체다(Renderer 51.9.5절 PP6b — 엔진 타입
+// CustomStencilCopyPixel). 입력은 custom depth 텍스처의 스텐실 plane view다.
+ROCKS_SHADER_PARAMETERS(Name = "CustomStencilCopy")
+struct alignas(16) CustomStencilCopyParameters {
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> customStencilInput;
 };
 
 // 장면 색 복사 PS의 MSAA 판 파라미터 구조체다(Renderer 28.7절 RS5f — 엔진 타입
@@ -2530,6 +2757,66 @@ struct alignas(16) AmbientOcclusionParameters {
         aoTarget;
 };
 
+// illuminance 노출의 축소 휘도 CS 자원이다(Renderer 51.4.6절 PP1f4 — 엔진 타입
+// ExposureIlluminanceSetupCompute, UE FSetupExposureIlluminanceCS): 장면 색(Load)과 축소
+// 휘도(R32Float)다.
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminanceSetup")
+struct alignas(16) ExposureIlluminanceSetupParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> illuminanceSceneColor;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        illuminanceSetupTarget;
+};
+
+// 축소 휘도 CS의 dispatch별 상수다(64 byte — 셰이더는 ExposureIlluminanceSetupRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminanceSetupRoot", RootConstants)
+struct alignas(16) ExposureIlluminanceSetupConstants {
+    // illuminance 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceRect;
+    // 장면 색의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceSceneRect;
+    // 노출 휘도 가중 rgb와 휘도 하한(UE LuminanceMin)이다.
+    shader::ShaderFloat4 illuminanceWeights;
+    // 색에 곱하는 배율, 휘도에 곱하는 배율, 하한을 거는가(0·1)(나머지 0)다.
+    shader::ShaderFloat4 illuminanceScales;
+};
+
+// illuminance 노출의 계산 CS 자원이다(Renderer 51.4.6절 PP1f4 — 엔진 타입
+// ExposureIlluminanceCompute, UE FCalculateExposureIlluminanceCS): 장면 색·emissive 휘도(축소 CS
+// 출력)·깊이·GBuffer·PreintegratedGF는 Load로, 반투명 조명 볼륨은 bilinear clamp로 읽고
+// illuminance 휘도(R32Float)를 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminance")
+struct alignas(16) ExposureIlluminanceParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> illuminanceSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> illuminanceEmissive;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    // PreintegratedGF(128×32 RG — sky 자원)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
+    // 볼륨이 없는 view는 검은 1³이다.
+    TranslucencyLightingVolumeResources translucencyLightingVolume;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        illuminanceTarget;
+};
+
+// illuminance 계산 CS의 dispatch별 상수다(80 byte — 셰이더는 ExposureIlluminanceRoot.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "ExposureIlluminanceRoot", RootConstants)
+struct alignas(16) ExposureIlluminanceConstants {
+    // illuminance 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceRect;
+    // 장면 색의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 illuminanceSceneRect;
+    // 노출 휘도 가중 rgb와 휘도 하한(UE LuminanceMin)이다.
+    shader::ShaderFloat4 illuminanceWeights;
+    // 볼륨 표본 위치 bias(cm), 휘도 배율, albedo 휘도 하한, 장면 색 재구성(0·1)이다.
+    shader::ShaderFloat4 illuminanceMaterial;
+    // preExposure, 1 ÷ preExposure(나머지 0)다.
+    shader::ShaderFloat4 illuminanceScales;
+};
+
 // 후처리 histogram CS의 dispatch별 상수다(96 byte, Renderer 29.3절 RS6a — 생성 HLSL
 // /Engine/Generated/RendererShaders/PostHistogramConstants.rsh, 셰이더는 PostHistogram.<멤버>로
 // 읽는다). Renderer/PostChainGpu가 Renderer/PostExposure.h 파라미터로 채운다.
@@ -2586,18 +2873,7 @@ struct alignas(16) BasicEyeAdaptationConstants {
     shader::ShaderFloat4 curve;
 };
 
-// CombineLUT CS의 dispatch별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 CombineLut.<멤버>).
-ROCKS_SHADER_PARAMETERS(Name = "CombineLut", RootConstants)
-struct alignas(16) CombineLutConstants {
-    // filmic 기울기·toe·shoulder·black clip이다.
-    shader::ShaderFloat4 film;
-    // white clip, blue correction, 색역 확장, 곡선 양이다.
-    shader::ShaderFloat4 filmWhite;
-    // LUT 한 변 크기, 1 ÷ (크기 − 1)(나머지 0)이다.
-    shader::ShaderFloat4 lut;
-};
-
-// 후처리 tone map PS의 그리기별 상수다(112 byte, Renderer 29.4절 RS6a·29.8절 RS6c·46.4절 HO1 —
+// 후처리 tone map PS의 그리기별 상수다(128 byte, Renderer 29.4절 RS6a·29.8절 RS6c·46.4절 HO1 —
 // 셰이더는 PostTonemap.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
 struct alignas(16) PostTonemapConstants {
@@ -2605,7 +2881,8 @@ struct alignas(16) PostTonemapConstants {
     shader::ShaderInt4 rect;
     // 1 ÷ 출력 폭·높이, vignette 강도, 1 ÷ preExposure다.
     shader::ShaderFloat4 outputScale;
-    // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기, 부호화 값을 그대로 씀(0·1 — 1이면
+    // 화면 좌표(y는 아래가 +) → vignette 자리(y는 위가 +) 배율 x·y(ComputeVignetteSpace — y 배율은
+    // 음수), LUT 한 변 크기, 부호화 값을 그대로 씀(0·1 — 1이면
     // LDR 중간, 0이면 sRGB 표시 대상에 선형 — 29.8절)이다.
     shader::ShaderFloat4 vignette;
     // bloom 텍스처 폭·높이, bloom 있음(0·1)(나머지 0)이다(29.7절 RS6b).
@@ -2614,9 +2891,13 @@ struct alignas(16) PostTonemapConstants {
     shader::ShaderFloat4 finish;
     // 1 ÷ SceneColor 텍스처 폭·높이(grain UV), view 사각형 폭·높이(sharpen 이웃 clamp)다.
     shader::ShaderFloat4 grain;
-    // 알파 전파(0·1 — 출력 a = 장면 색 a, 아니면 1), 반전(0·1 — 사슬 마지막 단일 때만 1 − a)(나머지
-    // 0)이다(46.4절 HO1).
+    // 알파 전파(0·1 — 출력 a = 장면 색 a, 아니면 1), 반전(0·1 — 사슬 마지막 단일 때만 1 −
+    // a)(46.4절 HO1), LUT 칸 간격(0 로그·1 PQ — 51.8.3절 PP5a), 장면 색에 BloomApply 배율을
+    // 곱함(0·1 — 51.8.11절 PP5c)이다.
     shader::ShaderFloat4 alpha;
+    // LUT 값이 PQ 신호(0·1), 1 ÷ 표시 색 1.0의 nit, 그 색이 Rec.2020(0·1), gamma만 tone map의
+    // 지수다(51.8.15절 PP5d1).
+    shader::ShaderFloat4 display;
 };
 
 // FXAA PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c — 셰이더는 PostFxaa.<멤버>).
@@ -2676,13 +2957,16 @@ struct alignas(16) VisualizeBufferConstants {
 // UE PostProcessVisualizeHDR.usf). 출력 사각형 UV가 HDR·LDR 입력의 view UV다.
 ROCKS_SHADER_PARAMETERS(Name = "VisualizeHdr", RootConstants)
 struct alignas(16) VisualizeHdrConstants {
-    // 출력 사각형 min x·y, debug type(UE VisualizeDebugType), illuminance 계(0·1)다.
+    // illuminance 사각형 min x·y(51.4.6절 PP1f4 — 쓰지 않으면 0), debug type(UE
+    // VisualizeDebugType), illuminance 계(0·1)다.
     shader::ShaderInt4 area;
-    // 출력 사각형 폭·높이, 1 ÷ preExposure, 휘도 배율(UE LuminanceScale)이다.
+    // 출력 사각형(원점 — LDR 입력과 같은 크기) 폭·높이, 1 ÷ preExposure, 휘도 배율(UE
+    // LuminanceScale)이다.
     shader::ShaderFloat4 target;
     // HDR 장면 색 view 사각형 min x·y와 폭·높이다.
     shader::ShaderInt4 scene;
-    // HDR 장면 색 텍스처 폭·높이, LDR 입력(원점 사각형) 폭·높이다.
+    // HDR 장면 색 텍스처 폭·높이, illuminance 사각형 폭·높이(51.4.6절 PP1f4 — 0이면 illuminance를
+    // 쓰지 않는 view, 음수면 쓰지만 텍스처가 없는 view)다.
     shader::ShaderFloat4 extents;
     // histogram scale·bias, 낮은·높은 백분율(비율)이다.
     shader::ShaderFloat4 histogram;
@@ -2692,6 +2976,35 @@ struct alignas(16) VisualizeHdrConstants {
     shader::ShaderFloat4 film;
     // film whiteClip, 노출 휘도 가중 rgb(UE EyeAdaptation_LuminanceWeights — 51.4.6절 PP1f2)다.
     shader::ShaderFloat4 tone;
+};
+
+// DOF 가시화 PS의 그리기별 상수다(48 byte, Renderer 51.5.11절 PP2f — 셰이더는
+// VisualizeDepthOfField.<멤버>, UE PostProcessVisualizeDOF.usf).
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeDepthOfField", RootConstants)
+struct alignas(16) VisualizeDepthOfFieldConstants {
+    // 깊이 텍스처의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 depthRect;
+    // 출력(원점 사각형 — LDR 입력과 같은 크기) 폭·높이, 1 ÷ view 깊이 = device Z × z + w다.
+    shader::ShaderFloat4 target;
+    // 초점 거리, 초점 구간, 앞·뒤 전이 거리(cm)다.
+    shader::ShaderFloat4 focus;
+};
+
+// 움직임 가시화 PS 둘(motion blur·재투영)의 상수 블록이다(Renderer 51.6.8절 PP3d — 셰이더는
+// VisualizeMotion.<멤버>, 원문 /Engine/Private/PostProcess/VisualizeMotion.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "VisualizeMotion")
+struct alignas(16) VisualizeMotionConstants {
+    // 깊이·velocity 텍스처의 view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 depthRect;
+    // 출력(원점 사각형 — LDR 입력과 같은 크기) 폭·높이, 이전 프레임 색 텍스처의 폭·높이다.
+    shader::ShaderFloat4 target;
+    // motion blur 가시화 방식(0–2), 월드 격자를 그리는가, 직교 view인가, velocity가 있는가다.
+    shader::ShaderInt4 options;
+    // 카메라 월드 위치를 격자 주기(4096 cm)로 나눈 나머지(w 0)다.
+    shader::ShaderFloat4 worldOrigin;
+    // 현재 → 이전 clip 행렬과 clip → 카메라 상대 월드 행렬(둘 다 jitter 없음)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    shader::ShaderFloat4x4 clipToTranslatedWorld;
 };
 
 // histogram 행 축소 CS의 dispatch별 상수다(16 byte, Renderer 51.4.5절 PP1e3 — 셰이더는

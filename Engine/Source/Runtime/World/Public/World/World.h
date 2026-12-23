@@ -768,6 +768,17 @@ public:
     // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
     Result<void> SetRenderTerrainScene(RenderTerrainScene* scene) noexcept;
 
+    // --- 후처리 원천 목록(Docs/Design/Renderer 51.9.3절 — UE UWorld::PostProcessVolumes) ---
+    // 후처리 설정을 가진 등록된 컴포넌트다(PostProcessComponent). 컴포넌트가 Render 상태를 만들고
+    // 없앨 때 스스로 넣고 뺀다. 순서는 뜻이 없다. 섞기(CollectPostProcessLayers)와 에셋 준비
+    // (WorldIntegration)가 World 전체를 훑지 않고 이 목록만 본다.
+    // 넣기 오류: 할당 실패. 이미 있으면 그대로다. 없는 것을 빼면 무동작이다.
+    Result<void> AddPostProcessSource(ObjectHandle component) noexcept;
+    void RemovePostProcessSource(ObjectHandle component) noexcept;
+    Span<const ObjectHandle> PostProcessSources() const noexcept {
+        return postProcessSources_.View();
+    }
+
     WorldState State() const noexcept {
         return state_;
     }
@@ -3003,6 +3014,7 @@ private:
     static bool InSpawnBundle(const ActorRecord& record) noexcept {
         return !record.decoded || record.spawnedList;
     }
+
     // Component의 정리 hook(통로 Destroy → C++ OnDestroy)을 한 번 부른다(두 마커를 지운다).
     void RunComponentDestroyHooks(ObjectHandle component) noexcept;
     // 이 객체의 Tick을 켜도 되는지다(활성 적용 && 원하는 Tick && !Start 보류).
@@ -3426,6 +3438,7 @@ private:
     bool RunsGameplayHooks() const noexcept {
         return kind_ != WorldKind::Editor;
     }
+
     // SpawnActor·AddComponent가 만드는 객체가 Runtime 출처인지다(Docs/Design/Prefab 14.4절 — 게임
     // hook을 부르는 World에서 hook·Tick 안이거나 Playing·EndingPlay). Runtime 객체는 레벨·원형
     // 저장에서 빠진다.
@@ -3434,6 +3447,7 @@ private:
                (hookDepth_ != 0 || inTick_ || state_ == WorldState::Playing ||
                 state_ == WorldState::EndingPlay);
     }
+
     // World registry의 WorldOnly 생성 키다(World 내부 생성과 허가가 쓴다).
     const void* CreationKey() const noexcept {
         return &creationKeyTag_;
@@ -3686,6 +3700,8 @@ private:
     void* actorPlayObserverContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
+    // 후처리 원천이다(PostProcessSources).
+    Array<ObjectHandle> postProcessSources_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).
     Array<ObjectHandle> physicsVolumes_{allocator_};
     uint64 engineStageNanoseconds_[EngineStageCount] = {};

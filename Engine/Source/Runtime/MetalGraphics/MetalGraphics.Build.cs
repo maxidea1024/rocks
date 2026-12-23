@@ -43,7 +43,7 @@ public sealed class MetalGraphics : EngineModuleRules
             PrivateDependencies = PrivateDependencies,
             // Shaders arrive cooked (metallib from the shader library, ShaderSystem METAL_SM5). MSL source is
             // compiled at run time only as a fallback (newLibraryWithSource) when no metallib is supplied.
-            Frameworks = mac ? ["Metal", "QuartzCore", "Foundation", "AppKit"] : ios ? ["Metal", "QuartzCore", "Foundation", "UIKit"] : []
+            Frameworks = mac ? ["Metal", "QuartzCore", "Foundation", "CoreGraphics", "AppKit"] : ios ? ["Metal", "QuartzCore", "Foundation", "CoreGraphics", "UIKit"] : []
         };
     }
 }

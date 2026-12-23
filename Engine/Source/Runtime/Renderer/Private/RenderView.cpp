@@ -4,7 +4,15 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/DisplayOutput.h>
+#include <Renderer/PostDepthOfField.h>
+#include <Renderer/PostColor.h>
+#include <Renderer/PostConvolutionBloom.h>
+#include <Renderer/PostLens.h>
+#include <Renderer/PostMotionBlur.h>
+#include <Renderer/CustomDepth.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
@@ -122,6 +130,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "camera or time is not finite";
     }
 
+    if (!(desc.realDeltaTime >= 0.0f) || !math::IsFinite(desc.realDeltaTime)) {
+        return "real delta time is negative or not finite";
+    }
+
     if (desc.cullingSign != 1.0f) {
         return "mirrored views (cullingSign -1) are not supported before planar reflections";
     }
@@ -167,6 +179,56 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "exposure luminance method or curve LUT layout is out of range";
     }
 
+    if (!(exposure.ignoreMaterialsPositionBias >= 0.0f) ||
+        !math::IsFinite(exposure.ignoreMaterialsPositionBias) ||
+        !(exposure.ignoreMaterialsLuminanceScale >= 0.0f) ||
+        !math::IsFinite(exposure.ignoreMaterialsLuminanceScale) ||
+        !(exposure.ignoreMaterialsMinBaseColorLuminance >= 0.0f) ||
+        !math::IsFinite(exposure.ignoreMaterialsMinBaseColorLuminance) ||
+        exposure.ignoreMaterialsDownscaleFactor < MinExposureIlluminanceDownscaleFactor ||
+        exposure.ignoreMaterialsDownscaleFactor > MaxExposureIlluminanceDownscaleFactor) {
+        return "exposure illuminance bias, scale, base color limit or downscale factor is out of "
+               "range";
+    }
+
+    // DOF 품질 설정과 렌즈 값(51.5.2절 PP2)이다.
+    if (const char* reason =
+            ValidateDepthOfFieldSettings(desc.depthOfFieldSettings, desc.post.depthOfField)) {
+        return reason;
+    }
+
+    if (const char* reason =
+            ValidateMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur)) {
+        return reason;
+    }
+
+    if (const char* reason = ValidateCustomDepthSettings(desc.customDepthSettings)) {
+        return reason;
+    }
+
+    if (const char* reason = ValidateLensSettings(desc.lensSettings, desc.post.lens)) {
+        return reason;
+    }
+
+    if (const char* reason = ValidateBloomSettings(desc.bloomSettings, desc.post.bloomMethod,
+                                                   desc.post.convolutionBloom)) {
+        return reason;
+    }
+
+    if (const char* reason =
+            ValidateColorSettings(desc.colorSettings, desc.fade, desc.post.color)) {
+        return reason;
+    }
+
+    if (const char* reason = ValidateDisplayOutput(desc.displayOutput)) {
+        return reason;
+    }
+
+    if (!(desc.depthOfFieldInFocusDistance >= 0.0f) ||
+        !math::IsFinite(desc.depthOfFieldInFocusDistance)) {
+        return "depth of field in focus distance is negative or not finite";
+    }
+
     if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
         return "unknown render path";
     }
@@ -177,6 +239,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
 
     if (!math::IsFinite(desc.subsurfaceScale)) {
         return "subsurface scale is not finite";
+    }
+
+    if (!math::IsFinite(desc.translucencyAutoBeforeDepthOfField)) {
+        return "translucency before depth of field distance is not finite";
     }
 
     // 동적 GI·반사 방식 요청과 간접광 색·세기(35.2절 RS11a)다.
@@ -286,12 +352,33 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         view.post.antiAliasing = AntiAliasingMethod::None;
         view.post.bloomIntensity = 0.0f;
         view.post.sharpen = 0.0f;
-        view.post.vignetteIntensity = 0.0f;
         view.post.quantizationDither = false;
         view.post.exposureMethod = AutoExposureMethod::Manual;
         view.post.applyPhysicalCameraExposure = false;
     }
 
+    view.depthOfField = desc.depthOfField;
+    view.visualizeDepthOfField = desc.visualizeDepthOfField;
+    view.depthOfFieldInFocusDistance = desc.depthOfFieldInFocusDistance;
+    view.depthOfFieldSettings = desc.depthOfFieldSettings;
+    view.realtimeUpdate = desc.realtimeUpdate;
+    view.motionBlur = desc.motionBlur;
+    view.visualizeMotionBlur = desc.visualizeMotionBlur;
+    view.visualizeReprojection = desc.visualizeReprojection;
+    view.cameraMotionBlur = desc.cameraMotionBlur;
+    view.motionBlurSettings = desc.motionBlurSettings;
+    view.customDepthSettings = desc.customDepthSettings;
+    view.postMaterialSettings = desc.postMaterialSettings;
+    view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
+    view.lensDistortion = desc.lensDistortion;
+    view.lensSettings = desc.lensSettings;
+    view.bloomSettings = desc.bloomSettings;
+    ResolveLensSettings(desc, view.postProcessing, view.post);
+    view.colorSettings = desc.colorSettings;
+    view.displayOutput = desc.displayOutput;
+    view.fade = desc.fade;
+    view.visualizeColorGrading = desc.visualizeColorGrading;
+    ResolveColorSettings(desc, view.post);
     // 노출 선택(51.4.6절 PP1f1 — UE GetAutoExposureMethod·GetEyeAdaptationScalarParameters가 읽는
     // CVar·show flag·FExposureSettings·IsAutoExposureDebugMode의 !Lighting)이다. 결정된 방식을
     // post.exposureMethod에 써서 렌더러의 모든 소비자가 같은 방식을 본다.
@@ -312,11 +399,23 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     exposure.curveLutSamples = exposureSettings.curveLutSamples;
     exposure.curveLutMinX = exposureSettings.curveLutMinX;
     exposure.curveLutMaxX = exposureSettings.curveLutMaxX;
+    ExposureIlluminanceOptions& illuminance = exposure.illuminance;
+    illuminance.ignoreMaterials = exposureSettings.ignoreMaterials;
+    illuminance.reconstructFromSceneColor = exposureSettings.ignoreMaterialsReconstruct;
+    illuminance.evaluationPositionBias = exposureSettings.ignoreMaterialsPositionBias;
+    illuminance.luminanceScale = exposureSettings.ignoreMaterialsLuminanceScale;
+    illuminance.minBaseColorLuminance = exposureSettings.ignoreMaterialsMinBaseColorLuminance;
+    illuminance.usePrecalculatedIlluminance = exposureSettings.ignoreMaterialsPrecalculated;
+    illuminance.downscaleFactor = exposureSettings.ignoreMaterialsDownscaleFactor;
+    illuminance.debugOutput = exposureSettings.ignoreMaterialsDebug;
     view.post.exposureMethod = ResolveAutoExposureMethod(view.post.exposureMethod, exposure);
     // PostProcessing 끔(Unlit·Wireframe — RN6a)은 override가 있어도 수동이다(UE는 이때 최소
     // 사슬이라 노출 pass가 없다 — PP1f1 리뷰 S3-1).
     if (!view.postProcessing) {
         view.post.exposureMethod = AutoExposureMethod::Manual;
+        // 뒤에서 방식을 다시 정하는 곳(노출 파라미터·illuminance 노출)이 override로 되돌리지 않게
+        // 비운다.
+        exposure.methodOverride = ExposureNoMethodOverride;
     }
 
     // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).
@@ -360,6 +459,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.editorAllowSelectTranslucent =
         desc.editorAllowSelectTranslucent || desc.projection == ViewProjection::Orthographic;
     view.translucencySeparate = desc.translucencySeparate;
+    view.translucencyAutoBeforeDepthOfField = desc.translucencyAutoBeforeDepthOfField;
     view.alphaInvert = desc.alphaInvert;
     view.allowPrimitiveAlphaHoldout = desc.allowPrimitiveAlphaHoldout;
     view.cameraLocation = desc.cameraLocation;
@@ -431,6 +531,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.time = desc.time;
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
+    view.realDeltaTime = desc.realDeltaTime;
+    view.worldPaused = desc.worldPaused;
     view.preExposure = desc.preExposure;
     view.preExposureMode = desc.preExposureMode;
     view.preExposureOverride = desc.preExposureOverride;
@@ -443,6 +545,11 @@ void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
     low = {static_cast<float>(value.x - static_cast<double>(high.x)),
            static_cast<float>(value.y - static_cast<double>(high.y)),
            static_cast<float>(value.z - static_cast<double>(high.z))};
+}
+
+Vec3d ViewForwardOf(const RenderView& view) noexcept {
+    const Mat4d& matrix = view.translatedWorldToView;
+    return Vec3d(matrix.At(0, 2), matrix.At(1, 2), matrix.At(2, 2));
 }
 
 Vec4 ComputeInvDeviceZToWorldZTransform(const Mat4d& viewToClip) noexcept {
@@ -558,7 +665,6 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.prevRealTime = previous.realTime;
     out.deltaTime = current.deltaTime;
     out.nearPlane = static_cast<float>(current.nearPlane);
-    out.cullingSign = 1.0f;
     out.preExposure = current.preExposure;
     out.oneOverPreExposure = 1.0f / current.preExposure;
     out.firstPersonScale = 1.0f;
@@ -575,25 +681,37 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
     // 산란 마커(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
     // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
-    out.viewFlags = (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
-                    (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
-    out.deferredShading = current.renderPath == RenderPath::Deferred ? 1u : 0u;
+    // 거울 view(ViewFlagMirrored)는 planar 반사가 켠다(ValidateViewDesc가 그 전에는 거부한다).
+    out.viewFlags =
+        (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular | ViewFlagDeferred
+                                                    : 0u) |
+        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.viewMode = static_cast<uint32>(current.viewMode);
     // 간접광 배율 셋(35.2절 RS11a — UE
     // IndirectLightingColorScale·PrecomputedIndirect*ColorScale)이다.
     const IndirectLightingScales scales = ComputeIndirectLightingScales(
         current.post, ResolveIndirectLightingMethods(current.post, IndirectLightingCaps{}));
-    out.indirectLightingColorScale = {scales.indirect.x, scales.indirect.y, scales.indirect.z,
-                                      0.0f};
+    // w 넷과 스칼라 셋은 머티리얼 노드 DepthOfFieldFunction의 값이다(51.5.9절 PP2d — UE View
+    // DepthOfField*·CircleDOFParams). DOF를 끈 view에도 초점 값은 채운다(UE와 같다).
+    const PostDepthOfFieldSettings& lens = current.post.depthOfField;
+    const CircleDepthOfField circle = MakeCircleDepthOfField(current);
+    out.depthOfFieldFocalDistance = lens.focalDistance;
+    out.depthOfFieldFocalRegionBits = platform::BitCast<uint32>(lens.focalRegion);
+    out.depthOfFieldNearTransitionBits = platform::BitCast<uint32>(
+        math::Max(lens.nearTransitionRegion, MinDepthOfFieldTransition));
+    out.lightGridZParams.w = circle.blurRadius;
+    out.indirectLightingColorScale = {
+        scales.indirect.x, scales.indirect.y, scales.indirect.z,
+        math::Max(lens.farTransitionRegion, MinDepthOfFieldTransition)};
     out.precomputedIndirectLightingColorScale = {scales.precomputedDiffuse.x,
                                                  scales.precomputedDiffuse.y,
-                                                 scales.precomputedDiffuse.z, 0.0f};
+                                                 scales.precomputedDiffuse.z, circle.radius};
     out.precomputedIndirectSpecularColorScale = {scales.precomputedSpecular.x,
                                                  scales.precomputedSpecular.y,
-                                                 scales.precomputedSpecular.z, 0.0f};
+                                                 scales.precomputedSpecular.z, circle.blurExponent};
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
-    out.postVolumeUserFlags = 0;
+    out.postVolumeUserFlags = current.post.userFlags;
 }
 
 } // namespace rocks::render

@@ -10,8 +10,8 @@
 
 // UI 밖에서 내용이 바뀐 텍스처를 그리는 창만 다시 제출한다(Docs/Design/UiToolkit 41.18절): 그리기
 // 목록이 같아도 그 텍스처의 내용 revision이 창이 본 것보다 크면 창을 다시 제출하고, 그 텍스처를
-// 그리지 않는 창은 건너뛴다. UI가 스스로 올린 SVG atlas 페이지는 UI 밖 변경이 아니다(개정 36). OS 창
-// 대신 가짜 창을 쓰고 NullUiRenderer의 제출 대상 수로 센다.
+// 그리지 않는 창은 건너뛴다. UI가 스스로 올린 SVG atlas 페이지는 UI 밖 변경이 아니다(개정 36). OS
+// 창 대신 가짜 창을 쓰고 NullUiRenderer의 제출 대상 수로 센다.
 
 namespace rocks::ui {
 
@@ -197,8 +197,8 @@ TEST(UiWindowHost_UiAtlasUploadDoesNotResubmitOtherWindows) {
     auto changingNative = UniquePtr<FakeContentWindow>::TryMake(allocator);
     auto steadyNative = UniquePtr<FakeContentWindow>::TryMake(allocator);
     REQUIRE(changingNative && steadyNative);
-    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(changingNative.Value())),
-                        changing.Value(), Invariant("Changing")));
+    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(changingNative.Value())), changing.Value(),
+                        Invariant("Changing")));
     REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(steadyNative.Value())), steady.Value(),
                         Invariant("Steady")));
 
@@ -216,6 +216,31 @@ TEST(UiWindowHost_UiAtlasUploadDoesNotResubmitOtherWindows) {
     // UI 밖 변경은 그 텍스처를 그리는 창을 다시 제출한다.
     renderer.NoteTextureContentChanged(outside.Value());
     CHECK(StepTargets(windows, renderer) == 1);
+    CHECK(StepTargets(windows, renderer) == 0);
+}
+
+// 색각 설정이 바뀌면 그리기 목록이 같아도 모든 창을 한 번 다시 제출한다(Docs/Design/Renderer
+// 51.8.8절). 같은 설정을 다시 주면 제출하지 않는다.
+TEST(UiWindowHost_ColorVisionResubmitsEveryWindow) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    for (uint32 index = 0; index < 2; ++index) {
+        auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        auto native = UniquePtr<FakeContentWindow>::TryMake(allocator);
+        REQUIRE(root && native);
+        REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
+                            Invariant("ColorVision")));
+    }
+
+    CHECK(StepTargets(windows, renderer) == 2);
+    CHECK(StepTargets(windows, renderer) == 0);
+    const ColorVisionSettings settings{ColorVisionType::Protanope, 1.0f, true, false};
+    REQUIRE(windows.Renderer().SetColorVision(settings));
+    CHECK(StepTargets(windows, renderer) == 2);
+    CHECK(StepTargets(windows, renderer) == 0);
+    REQUIRE(windows.Renderer().SetColorVision(settings));
     CHECK(StepTargets(windows, renderer) == 0);
 }
 

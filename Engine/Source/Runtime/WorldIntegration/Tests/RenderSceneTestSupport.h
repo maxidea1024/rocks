@@ -92,6 +92,8 @@ struct FakeResources final : public RenderSceneResources {
         usize profileCount = 0;
         AssetId profileOverride{};
         material::SubsurfaceProfileSettings overrideSettings{};
+        // null이 아니면 Ready일 때 이 정보를 그대로 준다(후처리 머티리얼 — Renderer 51.9.7절).
+        const MaterialRenderInfo* materialInfo = nullptr;
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
         AssetId volumes[MaxVolumeSlots] = {};
         usize volumeCount = 0;
@@ -149,8 +151,14 @@ struct FakeResources final : public RenderSceneResources {
             return false;
         }
 
-        out.state = entry->state;
         const bool ready = entry->state == MaterialRenderState::Ready;
+        if (ready && entry->materialInfo != nullptr) {
+            out = *entry->materialInfo;
+            out.state = MaterialRenderState::Ready;
+            return true;
+        }
+
+        out.state = entry->state;
         out.desc = ready ? &materialDesc : nullptr;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
