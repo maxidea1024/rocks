@@ -1,6 +1,7 @@
 #pragma once
 
 #include <LevelAssets/LevelAsset.h>
+#include <LevelAssets/LevelInstanceRuntimeBehavior.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Actor.h>
@@ -31,11 +32,21 @@ public:
     explicit LevelInstanceActor(Allocator& allocator) noexcept;
     ~LevelInstanceActor() noexcept override;
 
-    // 읽을 레벨 패키지의 대표 에셋이다(객체 경로 없음). 비면 읽지 않는다. Soft 참조라 이 레벨과
-    // 함께 쿠킹되고 실행 때 따로 읽는다(16.42.3절 I9). 읽은 뒤 바꿔도 다시 읽지 않는다.
+    // 읽을 레벨 패키지의 대표 에셋이다(객체 경로 없음). 비면 읽지 않는다. Soft 참조라
+    // 실행 때 따로 읽는다(16.42.3절 I9). 읽은 뒤 바꿔도 다시 읽지 않는다.
     ROCKS_PROPERTY(Edit, Category = "LevelInstance",
                    Help = "Level package loaded at this actor's transform in game worlds.")
     SoftObjectRef<LevelAsset> level;
+
+    // 게임에서 읽는 법이다(Docs/Design/WorldStreaming 3.8절). 이 Actor가 스트리밍 레벨에 놓였을
+    // 때만 뜻이 있다: Embedded면 쿠킹이 안쪽 Actor를 바깥 셀에 나눠 담고 이 Actor는 게임에 없다(이
+    // Actor를 가리키는 참조는 쿠킹 경고와 null). 게임 코드가 안쪽 Level을 통째로 다뤄야 하면
+    // Standalone을 고른다.
+    ROCKS_PROPERTY(Edit, Category = "LevelInstance",
+                   Help =
+                       "How a streaming level loads this instance. Embedded splits its actors into "
+                       "the cells of the outer level. Standalone loads it as a separate level.")
+    LevelInstanceRuntimeBehavior runtimeBehavior = LevelInstanceRuntimeBehavior::Embedded;
 
 protected:
     // 등록 뒤 읽기를 Subsystem 줄에 넣는다(UE PostRegisterAllComponents → RegisterLevelInstance).

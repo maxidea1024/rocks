@@ -69,6 +69,9 @@ struct LevelSaveFields {
     // 스트리밍 여부와 기술자 행이다(Docs/Design/WorldStreaming 2.5절).
     bool streaming = false;
     Span<const StreamingActorDescriptor> streamingDescriptors;
+    // 굽는 레벨 인스턴스와 따로 읽는 레벨 인스턴스다(Docs/Design/WorldStreaming 3.8절 7·3.10절).
+    Span<const LevelInstanceRow> embeddedLevels;
+    Span<const LevelInstanceRow> standaloneLevels;
 };
 
 Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -110,6 +113,16 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 
     Array<StreamingActorDescriptor> descriptors(level.streamingDescriptors.GetAllocator());
     if (auto copied = CopyStreamingDescriptors(fields.streamingDescriptors, descriptors); !copied) {
+        return copied;
+    }
+
+    Array<LevelInstanceRow> embeddedLevels(level.embeddedLevels.GetAllocator());
+    if (auto copied = embeddedLevels.TryAppend(fields.embeddedLevels); !copied) {
+        return copied;
+    }
+
+    Array<LevelInstanceRow> standaloneLevels(level.standaloneLevels.GetAllocator());
+    if (auto copied = standaloneLevels.TryAppend(fields.standaloneLevels); !copied) {
         return copied;
     }
 #endif
@@ -167,6 +180,8 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 #if ROCKS_WITH_EDITOR_DATA
     level.placementTypes = Move(placementTypes);
     level.streamingDescriptors = Move(descriptors);
+    level.embeddedLevels = Move(embeddedLevels);
+    level.standaloneLevels = Move(standaloneLevels);
 #endif
     level.streaming = fields.streaming;
     level.objectCount = fields.encoded->description.objectCount;
@@ -215,6 +230,8 @@ struct PreparedLevelSave {
         fields.placementTypes = placementTypes.View();
         fields.streaming = streaming.enabled;
         fields.streamingDescriptors = streaming.descriptors.View();
+        fields.embeddedLevels = streaming.embeddedLevels.View();
+        fields.standaloneLevels = streaming.standaloneLevels.View();
         return fields;
     }
 
@@ -236,7 +253,8 @@ public:
     LevelCopyFields(Allocator& allocator, const LevelSaveFields& fields) noexcept
         : fields_(fields), types_(allocator), subobjects_(allocator), soft_(allocator),
           entities_(allocator), placementTypes_(allocator), componentData_(allocator),
-          descriptors_(allocator), hard_(allocator), editorOnly_(allocator) {
+          descriptors_(allocator), embeddedLevels_(allocator), standaloneLevels_(allocator),
+          hard_(allocator), editorOnly_(allocator) {
         fields_.previousHard = &hard_;
         fields_.previousEditorOnly = &editorOnly_;
     }
@@ -299,6 +317,18 @@ public:
                 return copied;
             }
 
+            Array<LevelInstanceRow> embeddedLevels(level.embeddedLevels.GetAllocator());
+            if (auto copied = embeddedLevels.TryAppend(level.embeddedLevels.View()); !copied) {
+                return copied;
+            }
+
+            Array<LevelInstanceRow> standaloneLevels(level.standaloneLevels.GetAllocator());
+            if (auto copied = standaloneLevels.TryAppend(level.standaloneLevels.View()); !copied) {
+                return copied;
+            }
+
+            embeddedLevels_ = Move(embeddedLevels);
+            standaloneLevels_ = Move(standaloneLevels);
             placementTypes_ = Move(placementTypes);
             descriptors_ = Move(descriptors);
 #endif
@@ -360,6 +390,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
         level.placementTypes = Move(placementTypes_);
         level.streamingDescriptors = Move(descriptors_);
+        level.embeddedLevels = Move(embeddedLevels_);
+        level.standaloneLevels = Move(standaloneLevels_);
 #endif
         level.streaming = streaming_;
         level.objectCount = objectCount_;
@@ -384,6 +416,8 @@ private:
     Array<Guid> placementTypes_;
     Array<LevelComponentData> componentData_;
     Array<StreamingActorDescriptor> descriptors_;
+    Array<LevelInstanceRow> embeddedLevels_;
+    Array<LevelInstanceRow> standaloneLevels_;
     Array<ObjectHandle> hard_;
     Array<ObjectHandle> editorOnly_;
     BulkDataRef body_{};

@@ -410,7 +410,12 @@ bool NetConnection::ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eli
             }
         } else if (HasFrameLength(frame.kind)) {
             NetBitReader content(frame.content);
-            if (!client_->OnFrame(*this, frame.kind, content) || content.HasFailed()) {
+            const NetFrameOutcome outcome = client_->OnFrame(*this, frame.kind, content);
+            if (outcome == NetFrameOutcome::Retry) {
+                return false;
+            }
+
+            if (outcome == NetFrameOutcome::Rejected || content.HasFailed()) {
                 ReportViolation(NetViolation::ClientRejected, static_cast<uint32>(frame.kind));
                 return false;
             }

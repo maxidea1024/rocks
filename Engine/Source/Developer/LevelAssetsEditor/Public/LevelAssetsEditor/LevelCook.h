@@ -54,7 +54,8 @@ class ConfigContext;
 // 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
 // 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
 // 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 판 5: 스트리밍
-// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). componentData 쿠킹 실패 진단의 detail 값
+// 레벨을 셀로 나눠 싣는다(Docs/Design/WorldStreaming 3장). 판 6: 스트리밍 레벨에 층 종류를 싣는다
+// (Docs/Design/WorldStreaming 3장 streamingLayerTypes). componentData 쿠킹 실패 진단의 detail 값
 // — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표 만들기·할당 실패 등 —
 // Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은 그 행의 에디터 표
 // 색인이다.
@@ -66,7 +67,7 @@ inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000005ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000007ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -98,7 +99,10 @@ public:
     // (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 그다음 component 쿠커 수(u32)와 쿠커마다
     // (TypeId 순) TypeId 16 byte와 WriteLevelKey다(Docs/Design/LevelPackage/07-ComponentData.ko.md
     // 7.4절). 그다음 월드 층 에셋마다의 id와 패키지 지문이다(Docs/Design/WorldStreaming 3.6절
-    // 규칙 6). 언제나 참이다. 오류: 등록 전 InvalidArgument, 쿠커의 오류, 할당 실패.
+    // 규칙 6). 그다음 스트리밍 레벨이면 셀에 굽는 레벨(태그 Level.EmbeddedLevel의 닫힘)마다의
+    // id·패키지 지문·쿠커 입력·층 입력이다(3.8절 7 — 그 레벨들의 본문 타입은 맨 앞 목록에 합친다).
+    // 언제나 참이다. 오류: 등록 전 InvalidArgument, 굽는 레벨이 색인에 없음 NotFound, 쿠커의 오류,
+    // 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
@@ -156,6 +160,11 @@ private:
     friend ROCKS_LEVELASSETSEDITOR_API Result<void>
     ConfigureLevelCookNavigation(LevelCookProcessor& processor,
                                  const config::ConfigContext* settings) noexcept;
+
+    // 레벨 하나의 배치 쿠커·componentData 쿠커·월드 층 입력을 쓴다(WriteDerivedKey — 이 레벨과 굽는
+    // 레벨마다).
+    Result<void> WriteLevelInputs(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                  const AssetIndex& index) const noexcept;
 
     Allocator* allocator_;
     // 등록이 건다(처리기 표의 등록소 — 바뀌면 지문 기억을 비운다).
