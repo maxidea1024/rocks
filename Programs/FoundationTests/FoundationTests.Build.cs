@@ -621,8 +621,9 @@ public abstract class TestsModule : ModuleRules
             .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>()),
             // The editor runner's single config test source (ConfigTestSupportSource) sees the config tests area like the config test group.
             .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>()),
-            // The editor runner's single render test source (RenderTestSupportSource) sees the RenderBase tests area like the RenderBase test group.
-            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", TestGroupModules.GetValueOrDefault("RenderBase", []), TestGroupInternals.GetValueOrDefault("RenderBase"))] : Array.Empty<SourceGroup>())];
+            // The editor runner's single render test source (RenderTestSupportSource) sees the RenderBase tests area. It needs RenderBase only, not the
+            // modules of the whole RenderBase test group (the shader parameter fixture is outside the EditorTests closure).
+            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
