@@ -173,14 +173,25 @@ int Usage() noexcept {
 
 // 쿠킹 루트 설정 인자의 앞부분이다(EngineAssets asset.cooked_root).
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
-constexpr StringView RenderPathSetting = "--set=render.path=";
-constexpr StringView DeferredRenderPathSetting = "--set=render.path=1";
-// 공중 항모 데모의 반투명 위 구름 거리다. 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을
-// 등진 불꽃과 유리 가장자리가 구름에 거의 덮이지 않는다(Docs/Design/SkyCarrierDemo.ko.md).
-constexpr StringView CloudOnTranslucentSetting =
-    "--set=render.volumetric_cloud.soft_blending_distance_on_translucent=";
-constexpr StringView SkyCarrierCloudOnTranslucentSetting =
-    "--set=render.volumetric_cloud.soft_blending_distance_on_translucent=0.06";
+// 공중 항모 데모가 직접 주지 않은 설정에 넣는 값이다(Docs/Design/SkyCarrierDemo.ko.md). prefix는
+// 등호까지의 앞부분(같은 설정을 직접 줬는지 본다), setting은 넣을 인자다.
+struct DefaultSetting {
+    StringView prefix;
+    StringView setting;
+};
+
+constexpr DefaultSetting SkyCarrierSettings[] = {
+    // 이 데모의 쿠킹은 Deferred 셰이더만 담는다(SkyCarrierContent/Config/CookSettings.json5).
+    {"--set=render.path=", "--set=render.path=1"},
+    // 반투명 위 구름 거리(km)다. 기체가 카메라에서 수백 m 안이라 기본 0.5 km로는 하늘을 등진 불꽃과
+    // 유리 가장자리가 구름에 거의 덮이지 않는다.
+    {"--set=render.volumetric_cloud.soft_blending_distance_on_translucent=",
+     "--set=render.volumetric_cloud.soft_blending_distance_on_translucent=0.06"},
+    // 구름 광선의 최소 표본 수다. 항모가 구름을 뚫는 동안 카메라와 갑판 사이가 수백 m라 기본값
+    // 2로는 표본이 몇 개뿐이고 갑판에 얼룩이 진다.
+    {"--set=render.volumetric_cloud.sample_min_count=",
+     "--set=render.volumetric_cloud.sample_min_count=64"},
+};
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
@@ -623,42 +634,29 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                                                   : "--sky hdri";
     const char* const contentProject = skyCarrier ? "SkyCarrierContent" : "TestContent";
     if (skyCarrier) {
-        // 이 데모의 쿠킹은 Deferred 셰이더만 담는다(SkyCarrierContent/Config/CookSettings.json5).
-        bool pathGiven = false;
-        bool cloudGiven = false;
-        for (rocks::usize index = 0; index < settingCount; ++index) {
-            pathGiven |= settingArguments[index].StartsWith(RenderPathSetting,
+        for (const DefaultSetting& added : SkyCarrierSettings) {
+            bool given = false;
+            for (rocks::usize index = 0; index < settingCount; ++index) {
+                given |= settingArguments[index].StartsWith(added.prefix,
                                                             rocks::StringComparison::CaseSensitive);
-            cloudGiven |= settingArguments[index].StartsWith(
-                CloudOnTranslucentSetting, rocks::StringComparison::CaseSensitive);
-        }
+            }
 
-        if (!cloudGiven) {
+            if (given) {
+                continue;
+            }
+
             if (settingCount == MaxSettingArguments) {
-                fprintf(stderr, "error: %s could not add the cloud blending setting\n",
-                        contentUser);
+                fprintf(stderr, "error: %s could not add %.*s\n", contentUser,
+                        static_cast<int>(added.setting.ByteCount()), added.setting.Data());
                 return 1;
             }
 
-            settingArguments[settingCount++] = SkyCarrierCloudOnTranslucentSetting;
-        }
-
-        if (!pathGiven) {
-            if (settingCount == MaxSettingArguments) {
-                fprintf(stderr, "error: %s could not add the render path setting\n", contentUser);
-                return 1;
-            }
-
-            settingArguments[settingCount++] = DeferredRenderPathSetting;
-        }
-
-        // 설정 파일(--config)의 값도 이 Session 층 값이 덮으므로 알린다.
-        if (!cloudGiven || !pathGiven) {
+            // 설정 파일(--config)의 값도 이 Session 층 값이 덮으므로 알린다.
+            settingArguments[settingCount++] = added.setting;
             fprintf(stderr,
-                    "note: %s uses%s%s (this overrides --config; pass --set to choose "
+                    "note: %s uses %.*s (this overrides --config; pass it yourself to choose "
                     "another value)\n",
-                    contentUser, pathGiven ? "" : " render.path=1",
-                    cloudGiven ? "" : " its own cloud blending distance on translucents");
+                    contentUser, static_cast<int>(added.setting.ByteCount()), added.setting.Data());
         }
     }
 

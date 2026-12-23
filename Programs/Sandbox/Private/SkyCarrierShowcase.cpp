@@ -64,6 +64,9 @@ constexpr float CloudShadowTracingKilometers = 4.0f;
 constexpr double SunPitchDegrees = -17.0;
 constexpr double SunYawDegrees = -128.0;
 constexpr float SunIntensityLux = 10.0f;
+// 해 원반 휘도 배율이다. 원반이 64000 상한 아래라야 가장자리를 부드럽게 깎는 식이 살아 있고, 번진
+// 빛도 하늘을 덮지 않는다.
+constexpr float SunDiskScale = 0.22f;
 // 배 전체(218 m)와 갑판 그림자가 들어가는 그림자 거리(cm)다.
 constexpr float SunShadowDistance = 60000.0f;
 constexpr rocks::int32 SunShadowCascades = 4;
@@ -608,6 +611,11 @@ rocks::Result<void> SpawnLighting(rocks::World& world) noexcept {
 
             if (result) {
                 result = light.SetDynamicShadowCascades(SunShadowCascades);
+            }
+
+            if (result) {
+                result = light.SetAtmosphereSunDiskColorScale(
+                    rocks::LinearColor(SunDiskScale, SunDiskScale, SunDiskScale));
             }
 
             // 배가 해를 가릴 때 가장자리로 햇살 줄기가 샌다.
