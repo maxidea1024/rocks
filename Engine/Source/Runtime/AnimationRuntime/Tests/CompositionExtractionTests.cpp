@@ -394,6 +394,93 @@ TEST(CompositionExtraction_States) {
     CHECK(fixture.hits.IsEmpty());
 }
 
+// 구간 이벤트는 시간을 나눠도 빠짐없이 이어지고 끝은 한 번만 닿는다.
+TEST(CompositionExtraction_StatesAcrossSplits) {
+    constexpr uint32 SliceCount = 48;
+    constexpr double Slice = 1.0 / 32.0;
+    // 자체 구간 이벤트의 번호와 시작, 끝이다. 섹션 경계(1초)에 걸쳐 있다.
+    constexpr uint32 StateEvent = 1;
+    constexpr double StateBegin = 0.75;
+    constexpr double StateEnd = 1.25;
+    ExtractionFixture fixture;
+    REQUIRE(fixture.BuildCombo());
+    uint32 endCount = 0;
+    for (uint32 index = 0; index < SliceCount; ++index) {
+        const double from = Slice * static_cast<double>(index);
+        const double to = from + Slice;
+        fixture.hits.Clear();
+        REQUIRE(fixture.Extract(StartAt(One, 0.0f, 1.0f), from, to));
+        uint32 found = 0;
+        for (const AnimationCompositionEventHit& hit : fixture.hits) {
+            if (hit.clip == Own && hit.eventIndex == StateEvent) {
+                ++found;
+                endCount += hit.reachedEnd ? 1 : 0;
+            }
+        }
+
+        const uint32 expected = to >= StateBegin && from < StateEnd ? 1 : 0;
+        CHECK(found == expected);
+    }
+
+    CHECK(endCount == 1);
+}
+
+// 시작 + 길이가 반올림 때문에 섹션 시작을 넘어도 구간은 앞 섹션에서 끝난다.
+TEST(CompositionExtraction_StateEndRounding) {
+    constexpr float StateBegin = 0.6f;
+    constexpr float StateLength = 0.1f;
+    constexpr float SectionStart = 0.7f;
+    ExtractionFixture fixture;
+    REQUIRE(fixture.ready && fixture.AddClip(1.0f) && fixture.AddTrack() &&
+            fixture.AddSegment(Swing, 0.0f, 1.0f, 1.0, 1) &&
+            fixture.AddEvent(fixture.data.events, StateBegin, StateLength) &&
+            fixture.AddSection("One", 0.0f, "Two") && fixture.AddSection("Two", SectionStart, "") &&
+            fixture.BuildTimeline());
+    const float sum = StateBegin + StateLength;
+    REQUIRE(sum > SectionStart);
+    CHECK(fixture.Matches(StartAt(One, 0.0f, 1.0f), WholeTime,
+                          {{Own, 0, 0, 0, 0, StateBegin, static_cast<double>(StateBegin)}}));
+    CHECK(fixture.Matches(StartAt(Two, SectionStart, 1.0f), WholeTime, {}));
+    CHECK(fixture.Matches(
+        StartAt(Two, 1.0f, -1.0f), WholeTime,
+        {{Own, 0, 0, 0, 0, SectionStart, 1.0 - static_cast<double>(SectionStart)}}));
+}
+
+// 쓰는 범위 바로 밖의 이벤트는 float로 바꾸면 경계와 같은 위치가 되더라도 나지 않는다.
+TEST(CompositionExtraction_OutsideEventRounding) {
+    constexpr uint32 LongLoops = 128;
+    constexpr float SectionStart = 128.0f;
+    constexpr float SectionEnd = 128.5f;
+    ExtractionFixture fixture;
+    REQUIRE(fixture.ready && fixture.AddClip(1.0f) && fixture.AddClip(1.0f));
+    Array<ClipEvent>& events = fixture.data.clips[Recover].data.events;
+    REQUIRE(fixture.AddEvent(events, 0.249999f) && fixture.AddEvent(events, 0.750001f) &&
+            fixture.AddTrack() && fixture.AddSegment(Swing, 0.0f, 1.0f, 1.0, LongLoops) &&
+            fixture.AddSegment(Recover, 0.25f, 0.75f, 1.0, 1) &&
+            fixture.AddSection("One", 0.0f, "") && fixture.AddSection("Two", SectionStart, "") &&
+            fixture.BuildTimeline());
+    REQUIRE(fixture.data.length == SectionEnd);
+    CHECK(fixture.Matches(StartAt(Two, SectionStart, 1.0f), WholeTime, {}));
+    CHECK(fixture.Matches(StartAt(Two, SectionEnd, -1.0f), WholeTime, {}));
+}
+
+// 거꾸로 움직이는 클립의 두 반복이 만나는 자리에 멈춰 있으면 뒤 반복의 구간 이벤트만 나온다.
+TEST(CompositionExtraction_StationaryLoopBoundary) {
+    constexpr float Meeting = 0.5f;
+    ExtractionFixture fixture;
+    REQUIRE(fixture.ready && fixture.AddClip(1.0f) &&
+            fixture.AddEvent(fixture.data.clips[Swing].data.events, 0.0f, 1.0f) &&
+            fixture.AddTrack() && fixture.AddSegment(Swing, 0.25f, 0.75f, -1.0, 2) &&
+            fixture.AddSection("One", 0.0f, "") && fixture.BuildTimeline());
+    AnimationCompositionRange still;
+    still.begin = Meeting;
+    still.end = Meeting;
+    REQUIRE(fixture.ranges.TryPushBack(still));
+    REQUIRE(ExtractAnimationCompositionEvents(fixture.data, StartAt(One, Meeting, 0.0f),
+                                              fixture.ranges.View(), fixture.hits));
+    CHECK(fixture.HitsAre({{Swing, 0, 0, 1, 0, Meeting, 0.0, false}}));
+}
+
 // 클립 하나를 그대로 놓은 컴포지션은 단일 클립 재생과 같은 이벤트를 낸다.
 TEST(CompositionExtraction_MatchesClipPlayback) {
     constexpr double Step = 3.0 / 64.0;

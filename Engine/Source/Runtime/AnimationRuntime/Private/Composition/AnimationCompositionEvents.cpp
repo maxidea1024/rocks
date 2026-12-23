@@ -55,6 +55,21 @@ AnimationCompositionPoint OwnEventPoint(const AnimationCompositionData& composit
     return point;
 }
 
+// 자체 구간 이벤트가 끝나는 점이다. 시작 + 길이의 반올림이 섹션 시작을 넘으면 앞 섹션의 구간이 그
+// 섹션으로 새므로, 허용 오차 안이면 섹션 시작에서 끝나는 것으로 본다.
+AnimationCompositionPoint OwnEventEndPoint(const AnimationCompositionData& composition,
+                                           const ClipEvent& event) noexcept {
+    const float end = event.time + event.duration;
+    for (const AnimationCompositionSection& section : composition.sections) {
+        const double gap = static_cast<double>(section.startTime) - static_cast<double>(end);
+        if (section.startTime > event.time && math::Abs(gap) <= AnimationCompositionTimeTolerance) {
+            return OwnEventPoint(composition, section.startTime);
+        }
+    }
+
+    return OwnEventPoint(composition, end);
+}
+
 // 범위 하나에 걸린 이벤트를 모은다. 자체 이벤트와 클립 이벤트가 같은 규칙을 쓴다.
 class AnimationCompositionEventCollector {
 public:
@@ -119,7 +134,7 @@ Result<void> AnimationCompositionEventCollector::CollectOwn() noexcept {
         const ClipEvent& event = composition_.events[index];
         const AnimationCompositionPoint low = OwnEventPoint(composition_, event.time);
         const AnimationCompositionPoint high =
-            event.duration > 0.0f ? OwnEventPoint(composition_, event.time + event.duration) : low;
+            event.duration > 0.0f ? OwnEventEndPoint(composition_, event) : low;
         AnimationCompositionEventHit hit;
         hit.eventIndex = index;
         if (auto added = AddIfHit(travel_, low, high, hit); !added) {
@@ -205,11 +220,14 @@ AnimationCompositionEventCollector::CollectLoop(const AnimationCompositionSegmen
         AnimationCompositionPoint point;
         point.position = static_cast<float>(exact);
         point.side = clipForward ? side : OppositeSide(side);
-        // 반복 안의 이벤트가 반올림 때문에 경계에 닿았으면 경계의 안쪽이다.
-        if (point.position == loopStart && exact > loops.Start(hit.loop)) {
-            point.side = AnimationCompositionPointSide::JustAfter;
-        } else if (point.position == loopEnd && exact < loops.End(hit.loop)) {
-            point.side = AnimationCompositionPointSide::JustBefore;
+        // 반올림 때문에 경계에 닿았으면 원래 있던 쪽이다. 반복 안의 이벤트는 경계의 안쪽이고, 쓰는
+        // 범위 밖의 이벤트는 바깥쪽이다.
+        if (point.position == loopStart && exact != loops.Start(hit.loop)) {
+            point.side = exact > loops.Start(hit.loop) ? AnimationCompositionPointSide::JustAfter
+                                                       : AnimationCompositionPointSide::JustBefore;
+        } else if (point.position == loopEnd && exact != loops.End(hit.loop)) {
+            point.side = exact < loops.End(hit.loop) ? AnimationCompositionPointSide::JustBefore
+                                                     : AnimationCompositionPointSide::JustAfter;
         }
 
         return point;
