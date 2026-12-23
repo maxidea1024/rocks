@@ -145,8 +145,9 @@ struct RenderSpriteSettings {
     bool pixelCoverage = false;
     // 카메라 축에서 HMD roll을 뺀다.
     bool removeHmdRoll = false;
-    // 머티리얼에 값을 주는 dynamic parameter 0–3의 bit다. 꺼진 것은 머티리얼 기본값을 쓴다.
-    uint8 dynamicParameterMask = 0;
+    // 머티리얼에 값을 주는 dynamic parameter의 성분 bit(번호 × 4 + 성분, 0–15)다. 꺼진 성분은
+    // 머티리얼 기본값을 쓴다(UE MaterialParamValidMask).
+    uint16 dynamicParameterMask = 0;
     // world 공간 입자 위치의 기준점(cm)이다.
     Vec3d worldOrigin{};
     // SubUV 가로·세로 수(1 이상)다.
