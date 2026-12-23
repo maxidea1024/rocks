@@ -1,0 +1,51 @@
+// 물체별 반투명 그림자 깊이 pass다(머티리얼 셰이더 타입 TranslucentShadowDepthVertex·TranslucentShadowDepthPixel —
+// Docs/Design/Renderer 52.12절 TLV6c2, UE TranslucentShadowDepthShaders.usf MainVS·MainOpacityPS). 반투명 blend
+// 머티리얼만 컴파일되고 경로를 가리지 않는다(렌더 경로 조건은 둘 다 거짓). 그림자 atlas 두 장(RGBA16F — Fourier 계수)에
+// 덧셈 blend로 쌓는다: 깊이 d = 선형 정규화 깊이 + 머티리얼 시작 offset ÷ subject 깊이 폭, 밀도 = opacity × 머티리얼
+// 그림자 밀도 배율, 적분 밀도 I = −2·log(max(1 − 밀도, 1e-5)), RT0 = (I, I·cos 2π(1, 2, 3)d), RT1 = (0, I·sin 2π(1, 2,
+// 3)d). 깊이는 rasterizer 깊이가 아니라 픽셀의 카메라 상대 위치에서 다시 구한다(위치에 선형 — 보간과 같다).
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucentShadowDepthConstants.rsh"
+
+// 머티리얼 그림자 밀도 배율·시작 offset(cm — UE TranslucentShadowDensityScale·TranslucentShadowStartOffset)의
+// float bit 값이다(번역이 반투명 blend 머티리얼에 낸다 — 정의는 uint, asfloat로 읽는다).
+#ifndef MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS
+#define MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS 0x3f000000u
+#endif
+#ifndef MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS
+#define MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS 0x42c80000u
+#endif
+
+static const float TranslucentShadowPi = 3.14159265358979323846;
+
+// 그림자 타일 clip이다(x·y·w 행 — z는 w/2로 두어 깊이로 자르지 않는다, 깊이 버퍼 없음).
+float4 TranslucentShadowClipPosition(float3 translatedWorldPosition) {
+    const float4 position = float4(translatedWorldPosition, 1.0);
+    const float w = dot(position, translucentShadowClipW);
+    return float4(dot(position, translucentShadowClipX), dot(position, translucentShadowClipY), 0.5 * w, w);
+}
+
+VertexInputVaryings TranslucentShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
+    MaterialVertexResult result;
+    const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
+    return VertexInputGetVaryings(input, intermediates, result, translated, TranslucentShadowClipPosition(translated));
+}
+
+void TranslucentShadowDepthPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                                 out float4 target0 : SV_Target0, out float4 target1 : SV_Target1) {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    const float density =
+        EvaluateMaterialOpacity(inputs) * asfloat(uint(MATERIAL_TRANSLUCENT_SHADOW_DENSITY_SCALE_BITS));
+    const float depth = dot(float4(varyings.translatedWorldPosition, 1.0), translucentShadowDepth) +
+                        asfloat(uint(MATERIAL_TRANSLUCENT_SHADOW_START_OFFSET_BITS)) * translucentShadowParameters.x;
+    float3 sines;
+    float3 cosines;
+    sincos(2.0 * TranslucentShadowPi * float3(1.0, 2.0, 3.0) * depth, sines, cosines);
+    const float integrated = -2.0 * log(max(1.0 - density, 0.00001));
+    target0 = float4(integrated, integrated * cosines);
+    target1 = float4(0.0, integrated * sines);
+}

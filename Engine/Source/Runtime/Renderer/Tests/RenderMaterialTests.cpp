@@ -482,6 +482,8 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
         CHECK(batches[index].section == expectedSections[index]);
         CHECK(indices[index] == bench.gpu.GpuRowOf(expectedRows[index]));
         CHECK(candidates[index] == 0u);
+        // 카메라가 원점이라 카메라 → 중심이 world bounds 중심이다(51.5.9절 PP2d).
+        CHECK(batches[index].cameraToBounds == bench.scene.WorldBounds(expectedRows[index]).origin);
     }
 
     // 상한이면 넘친 묶음을 센다.
@@ -1093,6 +1095,105 @@ TEST(RenderMaterial_BasePassBatchesSplitByDecalReceive) {
     base = bench.Batches(MeshPass::BasePass);
     REQUIRE(base.Size() == 2);
     CHECK(base[0].count == 2 && base[1].count == 2 && count(base, true) == 2);
+}
+
+// 시험: custom depth 항목(51.9.5절 PP6b)은 켠 행만 있다. 마스크·WPO·custom depth 쓰기를 켠 반투명은
+// section 머티리얼, 나머지 불투명은 머티리얼 없이 그리고, 쓰기를 켜지 않은 반투명은 없다.
+TEST(RenderMaterial_CustomDepthItemsFollowMaterials) {
+    Bench bench;
+    renderer_test::TestMaterialOptions maskedOptions;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterialOptions wpoOptions;
+    wpoOptions.usesWpo = true;
+    renderer_test::TestMaterialOptions waterOptions;
+    waterOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    waterOptions.usesWpo = true;
+    renderer_test::TestMaterialOptions glassOptions;
+    glassOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterialOptions writerOptions = glassOptions;
+    writerOptions.translucentCustomDepthWrites = true;
+    const renderer_test::TestMaterialOptions options[] = {
+        {}, maskedOptions, wpoOptions, waterOptions, glassOptions, writerOptions};
+    constexpr uint32 MaterialCount = 6;
+    renderer_test::TestMaterial materials[MaterialCount] = {
+        {bench.allocator, options[0]}, {bench.allocator, options[1]},
+        {bench.allocator, options[2]}, {bench.allocator, options[3]},
+        {bench.allocator, options[4]}, {bench.allocator, options[5]}};
+    for (uint32 index = 0; index < MaterialCount; ++index) {
+        REQUIRE(bench.AddMaterial(Material(index), materials[index]));
+    }
+
+    // 인스턴스 셋이 section 둘씩 머티리얼 여섯을 나눠 쓴다.
+    const RenderMaterialId pairs[3][2] = {
+        {Material(0), Material(1)}, {Material(2), Material(3)}, {Material(4), Material(5)}};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(pairs[0])},
+                                {Instance(1), InstanceWith(pairs[1])},
+                                {Instance(2), InstanceWith(pairs[2])}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.Batches(MeshPass::CustomDepth).IsEmpty());
+
+    const RenderInstanceId removed[] = {Instance(0), Instance(1), Instance(2)};
+    SceneChangeList removal;
+    removal.removes = removed;
+    REQUIRE(bench.Apply(removal));
+    RenderInstanceAdd enabled[] = {{Instance(0, 2), InstanceWith(pairs[0])},
+                                   {Instance(1, 2), InstanceWith(pairs[1])},
+                                   {Instance(2, 2), InstanceWith(pairs[2])}};
+    for (RenderInstanceAdd& add : enabled) {
+        add.desc.customDepth.enabled = true;
+    }
+
+    REQUIRE(bench.Add(enabled));
+    uint32 seen[MaterialCount] = {};
+    uint32 positionOnly = 0;
+    const Array<render::InstanceBatch> batches = bench.Batches(MeshPass::CustomDepth);
+    for (const render::InstanceBatch& batch : batches) {
+        CHECK(batch.count == 1 && batch.customStencilValue == 0);
+        if (batch.material.IsNull()) {
+            ++positionOnly;
+        } else {
+            REQUIRE(batch.material.slot.index < MaterialCount);
+            ++seen[batch.material.slot.index];
+        }
+    }
+
+    CHECK(batches.Size() == 5 && positionOnly == 1);
+    CHECK(seen[0] == 0 && seen[1] == 1 && seen[2] == 1 && seen[3] == 1 && seen[4] == 0 &&
+          seen[5] == 1);
+}
+
+// 시험: custom depth 묶음은 스텐실 값과 쓰기 방식이 같은 인스턴스만 합친다(51.9.5절 PP6b).
+TEST(RenderMaterial_CustomDepthBatchesSplitByStencil) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)},
+                                {Instance(3), InstanceWith(both)}};
+    for (RenderInstanceAdd& add : adds) {
+        add.desc.customDepth.enabled = true;
+        add.desc.customDepth.stencilValue = 200;
+    }
+
+    adds[2].desc.customDepth.stencilValue = 7;
+    adds[3].desc.customDepth.stencilMask = render::RenderStencilMask::Mask128;
+    REQUIRE(bench.Add(adds));
+    const Array<render::InstanceBatch> batches = bench.Batches(MeshPass::CustomDepth);
+    REQUIRE(batches.Size() == 6);
+    for (const render::InstanceBatch& batch : batches) {
+        const bool low = batch.customStencilValue == 7;
+        const bool masked = batch.customStencilMask == render::RenderStencilMask::Mask128;
+        CHECK(low || batch.customStencilValue == 200);
+        CHECK(batch.count == (low || masked ? 1u : 2u));
+        // 스텐실 bit가 base pass 표지로 풀리지 않는다.
+        CHECK(batch.receivesDecals && !batch.castContactShadow && !batch.alphaHoldout);
+    }
+
+    // 다른 pass는 나누지 않는다.
+    CHECK(bench.Batches(MeshPass::PositionDepth).Size() == 2);
 }
 
 // 시험: contact shadow 시전(34.2절 RS10e1 — RenderInstanceCastShadow ∧

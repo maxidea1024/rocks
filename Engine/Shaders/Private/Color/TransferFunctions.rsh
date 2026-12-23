@@ -60,6 +60,15 @@ float3 SrgbToLinear(float3 x) {
     return float3(SrgbToLinear(x.x), SrgbToLinear(x.y), SrgbToLinear(x.z));
 }
 
+// sRGB 곡선을 1 위로 잇고 음수는 원점 대칭으로 이은 것이다. HDR 표시 색의 중간 값에 쓴다. 0–1에서는 위의 함수와 같다.
+float3 LinearToSrgbExtended(float3 x) {
+    return sign(x) * LinearToSrgb(abs(x));
+}
+
+float3 SrgbToLinearExtended(float3 x) {
+    return sign(x) * SrgbToLinear(abs(x));
+}
+
 // 순수 감마 부호화 x^(1/gamma)·복호화 x^gamma다.
 float3 LinearToGamma(float3 x, float gamma) {
     return PowPositive(x, 1.0 / gamma);

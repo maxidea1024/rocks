@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Text/Name.h>
 #include <RenderData/RenderIds.h>
 
 // 렌더 머티리얼 기술이다(Docs/Design/Renderer 23.4절). 게임 lane이 머티리얼 에셋을 lease한 뒤
@@ -30,10 +31,20 @@ namespace rocks::material {
 struct MaterialArtifact;
 struct MaterialFormatArtifact;
 struct MaterialParameterInfo;
+struct MaterialPostProcessTraits;
 
 } // namespace rocks::material
 
 namespace rocks::render {
+
+// 인스턴스가 바꾼 사용자 장면 텍스처 이름이다(UE FUserSceneTextureOverride): 머티리얼의 이름 key를
+// value로 읽고 쓴다.
+struct RenderUserSceneTextureOverride {
+    Name key;
+    Name value;
+
+    bool operator==(const RenderUserSceneTextureOverride&) const noexcept = default;
+};
 
 struct RenderMaterialDesc {
     // 파라미터 값 표다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는 MS6).
@@ -62,6 +73,14 @@ struct RenderMaterialDesc {
     // binding)이다. packet arena이고 렌더러가 복사한다.
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // 후처리 머티리얼 속성이다(51.9.6절 PP6c). 인스턴스가 바꾼 자리와 priority는 이미 적용한
+    // 값이다. null이면 후처리로 그릴 수 없다. 렌더러가 복사한다.
+    const material::MaterialPostProcessTraits* postProcess = nullptr;
+    // 인스턴스의 사용자 장면 텍스처 이름 바꾸기다(없으면 빔). packet arena이고 렌더러가 복사한다.
+    Span<const RenderUserSceneTextureOverride> userSceneTextureOverrides;
+    // 사용자 장면 텍스처 이름 가운데 보통 장면 색을 뜻하는 것이다(UE NAME_SceneColor — 호스트가 그
+    // 이름 pool의 "SceneColor"를 준다). None이면 그런 이름이 없다.
+    Name sceneColorTextureName;
 };
 
 struct RenderMaterialAdd {
@@ -82,6 +101,10 @@ struct RenderMaterialUpdate {
     // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // referencedSparseVolumeTextureCount와 같아야 한다).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
+    // 후처리 속성과 이름 바꾸기 교체다(RenderMaterialDesc와 같은 규칙 — 수는 달라도 된다).
+    const material::MaterialPostProcessTraits* postProcess = nullptr;
+    Span<const RenderUserSceneTextureOverride> userSceneTextureOverrides;
+    Name sceneColorTextureName;
 };
 
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).

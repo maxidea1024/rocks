@@ -20,6 +20,7 @@
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
+#include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 
 namespace rocks {
@@ -93,6 +94,15 @@ public:
     // 연결을 직접 붙인다(엔진 서브시스템 없이 — 시험·도구). 붙어 있으면 옛 연결에서 뗀다. null이면
     // 뗀다.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
+
+    // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
+    // 층의 LUT·마스크·커브 같은 에셋을 post에 싣고, materials가 null이 아니면 후처리 머티리얼을 그
+    // 목록 뒤에 섞어 더한다. BuildFrame의 view 함수 안에서 부른다(보통은 ApplyWorldPostProcess가
+    // 부른다). 연결이 없으면 무동작이다.
+    void ApplyPostProcessAssets(Span<const PostProcessLayer> layers, render::PostSettings& post,
+                                Span<const render::ViewPostMaterial>* materials) noexcept;
+    // 커브 읽기 통지다(PostProcessAssetCache가 건 요청).
+    void PostProcessCurveReady(const ComponentAssetReady& ready) noexcept;
 
     // --- 컴포넌트 ---
     // component(StaticMeshComponent)를 대기 프리미티브로 넣는다. 연결이 없으면 null id다. 오류:
@@ -536,6 +546,7 @@ private:
     World* world_ = nullptr;
     RenderSceneConnection* connection_ = nullptr;
     render::RenderSceneId scene_{};
+    PostProcessAssetCache postProcessAssets_;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;

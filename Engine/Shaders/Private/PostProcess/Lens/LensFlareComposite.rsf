@@ -1,0 +1,51 @@
+// lens flare 상 여덟 개를 bloom에 더하는 CS다(엔진 셰이더 타입 LensFlareCompositeCompute — Docs/Design/Renderer
+// 51.7.4절 PP4b, UE PostProcessLensFlares.usf LensFlareCompositePS). 상마다 흐린 그림을 화면 가운데에서 늘이거나
+// 뒤집어 놓는다. root 상수는 LensFlareCompositeRoot(C++ LensFlareCompositeConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LensFlareCompositeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LensFlareCompositeParameters.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensFlareCommon.rsh"
+
+// 상 하나의 색이다. rg는 half 둘, b는 half 하나로 묶여 있다.
+float3 LensFlareTint(uint rg, uint b) {
+    return float3(f16tof32(rg & 0xFFFFu), f16tof32(rg >> 16u), f16tof32(b & 0xFFFFu));
+}
+
+// 화면 좌표 position에 놓인 상 하나다. inverseScale은 상 크기 배율의 역수다(음수면 뒤집힌다).
+float3 LensFlareImage(float2 position, float inverseScale, float3 tint) {
+    const float2 uv = position * inverseScale * 0.5 + 0.5;
+    const float2 inside = step(float2(0.0, 0.0), uv) * step(uv, float2(1.0, 1.0));
+    return lensFlareCompositeBlur.SampleLevel(lensFlareCompositeBlurSampler, uv, 0.0).rgb * tint *
+           (inside.x * inside.y);
+}
+
+[numthreads(8, 8, 1)]
+void LensFlareCompositeCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 size = LensFlareCompositeRoot.flareCompositeSize.xy;
+    const int2 target = int2(id.xy);
+    if (target.x < size.x && target.y < size.y) {
+        const float2 position = (float2(target) + 0.5) / float2(size) * 2.0 - 1.0;
+        const uint4 rg0 = LensFlareCompositeRoot.flareTintsRg0;
+        const uint4 rg1 = LensFlareCompositeRoot.flareTintsRg1;
+        const uint4 b = LensFlareCompositeRoot.flareTintsB;
+        const float4 scale0 = LensFlareCompositeRoot.flareInverseScales0;
+        const float4 scale1 = LensFlareCompositeRoot.flareInverseScales1;
+        float3 sum = LensFlareImage(position, scale0.x, LensFlareTint(rg0.x, b.x));
+        sum += LensFlareImage(position, scale0.y, LensFlareTint(rg0.y, b.x >> 16u));
+        sum += LensFlareImage(position, scale0.z, LensFlareTint(rg0.z, b.y));
+        sum += LensFlareImage(position, scale0.w, LensFlareTint(rg0.w, b.y >> 16u));
+        sum += LensFlareImage(position, scale1.x, LensFlareTint(rg1.x, b.z));
+        sum += LensFlareImage(position, scale1.y, LensFlareTint(rg1.y, b.z >> 16u));
+        sum += LensFlareImage(position, scale1.z, LensFlareTint(rg1.z, b.w));
+        sum += LensFlareImage(position, scale1.w, LensFlareTint(rg1.w, b.w >> 16u));
+        // 화면 끝과 화면보다 큰 상의 끝을 부드럽게 지운다.
+        const float mask = LensDiscMask(position) * LensDiscMask(position * 0.8);
+        float4 bloom = float4(0.0, 0.0, 0.0, 0.0);
+        if (LensFlareCompositeRoot.flareCompositeSize.z != 0) {
+            bloom = lensFlareCompositeBloom.Load(int3(target, 0));
+        }
+
+        lensFlareCompositeTarget[uint2(target)] =
+            float4(bloom.rgb + sum * LensFlareCompositeRoot.flareColor.rgb * mask, bloom.a);
+    }
+}

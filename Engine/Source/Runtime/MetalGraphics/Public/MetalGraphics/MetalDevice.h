@@ -23,10 +23,10 @@ namespace rocks::graphics {
 //   buffer 순으로 commit한다(D3D11·D3D12와 같은 GX8 순서). 각 command buffer 끝에 MTLSharedEvent
 //   값을 신호하며 그 값이 fence 값이다.
 // - 버퍼는 Shared 저장소(Apple silicon 통합 메모리)이고 초기 데이터는 생성 호출이 바로 쓴다.
-// 텍스처는
-//   Private 저장소이고 초기 픽셀·갱신은 업로드 ring(Shared MTLBuffer)에서 blit으로 올린다.
-// - 스왑체인은 창 내용 view의 CAMetalLayer(BGRA8Unorm_sRGB)다. 파이프라인 색 형식 RGBA8UnormSrgb는
-//   스왑체인 패스에서 BGRA8Unorm_sRGB 변형으로 그린다(Metal layer는 RGBA8 순서를 받지 않는다).
+//   텍스처는 Private 저장소이고 초기 픽셀·갱신은 업로드 ring(Shared MTLBuffer)에서 blit으로 올린다.
+// - 스왑체인은 창 내용 view의 CAMetalLayer다. Srgb 색 공간의 layer는 BGRA8Unorm_sRGB라(Metal
+//   layer는 RGBA8 순서를 받지 않는다) 파이프라인 색 형식 RGBA8UnormSrgb는 스왑체인 패스에서
+//   BGRA8Unorm_sRGB 변형으로 그린다.
 // - 셰이더는 쿠킹된 metallib(METAL_SM5, CreateShader)다. 그리기 상수는 buffer 0(set*Bytes), 정점
 //   stream n은 buffer 30 - n, 자원은 셰이더 layout의 Metal 인덱스다.
 // - 래스터 앞면은 화면 반시계(MTLWindingCounterClockwise)이고 PipelineDesc::cullMode를 따른다.

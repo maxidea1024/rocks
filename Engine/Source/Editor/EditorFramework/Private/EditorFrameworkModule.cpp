@@ -3,6 +3,7 @@
 #include "Home/HomeShell.h"
 #include "Console/ShellConsole.h"
 #include "Projects/RecentProjects.h"
+#include "Rendering/EditorHdrOutput.h"
 #include "Rendering/EditorLaneProcessor.h"
 #include "Rendering/ShellSceneConnection.h"
 #include "Shell/ProjectRebuildWindow.h"
@@ -974,6 +975,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::SetFrame(++frame->shellFrame);
         // 저장하지 않은 에셋 변경을 소스에 넘긴다(50.3절 — 같은 프레임의 소스 Tick이 쿠킹한다).
         frame->unsavedEdits->Tick();
+        UpdateEditorHdrOutput(frame->windows->Renderer());
         // 소스 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
         // 달라진 메시·조명 자료를 다시 읽는다(Ignis 14.9.10절 — 등록부 갱신은 그리기 앞이다).
