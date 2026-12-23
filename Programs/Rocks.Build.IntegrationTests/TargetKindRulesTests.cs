@@ -21,7 +21,7 @@ internal static class TargetKindRulesTests
             (TargetType.Game, NativePlatform.Android, true), (TargetType.Client, NativePlatform.Android, true),
             (TargetType.Editor, NativePlatform.Android, false), (TargetType.Server, NativePlatform.Android, false),
             (TargetType.Editor, NativePlatform.MacOS, true), (TargetType.Editor, NativePlatform.Windows, true),
-            (TargetType.Server, NativePlatform.Windows, true), (TargetType.Server, NativePlatform.MacOS, true),
+            (TargetType.Server, NativePlatform.Windows, true), (TargetType.Server, NativePlatform.MacOS, false),
             (TargetType.Client, NativePlatform.Windows, true), (TargetType.Client, NativePlatform.MacOS, true),
             (TargetType.Game, NativePlatform.Windows, true), (TargetType.Game, NativePlatform.MacOS, true),
             (TargetType.Program, NativePlatform.Windows, true), (TargetType.Program, NativePlatform.MacOS, true),
