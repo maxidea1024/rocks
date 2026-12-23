@@ -86,9 +86,9 @@
   - 설정 검사는 `RegisterTickFunction`과 같다(`Physics` phase 불가).
   - 결과는 `Result<void>`다. Actor·Component와의 선행 의존은 걸지 않는다. UE World 관리자에도 컴포넌트 선행이 없고, 의존 API `TickPoint`는 객체 대상뿐이다.
   - 오류:
-    - 이 World의 subsystem이 아님, 함수 번호 > 7: `InvalidArgument`.
+    - 이 World의 초기화된 subsystem이 아님(`Initialize` 안 포함 — 아직 목록에 없다), 함수 번호 ≥ 4: `InvalidArgument`.
     - 같은 번호가 이미 등록됨: `AlreadyExists`.
-    - World가 Initialized·Playing이 아님: `NotReady`. 검사는 등록 함수 처음에 한다. `Initialize`(World Initialized)·`PostInitialize`·`OnWorldBeginPlay`에서 부를 수 있다.
+    - World가 Initialized·Playing이 아님: `NotReady`. `PostInitialize`·`OnWorldBeginPlay`·게임 진행 중에 부를 수 있다.
 - `UnregisterSubsystemTickFunction(WorldSubsystem&, uint8)`, `SetSubsystemTickFunctionEnabled(WorldSubsystem&, uint8, bool)`.
 - 수명:
   - World는 `PreDeinitialize`·`Deinitialize`를 부르기 전에 그 subsystem의 항목을 모두 푼다.
@@ -96,7 +96,8 @@
 - 실행 조건:
   - World가 Playing일 때만 돈다.
   - pause 정책은 `tickWhenPaused`를 따른다.
-  - 함수 번호는 subsystem마다 0–7이다(Plume은 0–3을 쓴다).
+  - 함수 번호는 subsystem마다 0–3이다(`SubsystemTickFunctionCount` — 컴포넌트 보조 Tick과 같다).
+  - Playing이 아닌 World(Initialized의 Tick, EndPlay 뒤)에서는 등록이 남아도 건너뛴다.
 
 | ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
 

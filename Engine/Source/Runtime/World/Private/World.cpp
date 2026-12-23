@@ -892,6 +892,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         pendingStart_.Clear();
         pendingComponentStart_.Clear();
         tickables_.Clear();
+        // Subsystem Tick 함수는 PreDeinitialize 전에 푼다(16.8절 ERD195).
+        UnregisterSubsystemTickFunctions();
         lifeSpans_.Clear();
         if (initialized) {
             HookScope hooks(*this);
