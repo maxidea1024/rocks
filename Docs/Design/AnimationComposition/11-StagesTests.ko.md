@@ -10,17 +10,21 @@
 | ACM3 | 이벤트와 root motion 뽑기 | ACM2b |
 | ACM4 | 슬롯 블렌드 | ACM2b |
 | ACM5 | `AnimationCompositionPlayer`: 그룹 규칙, 정지, 이동, 즉시 이벤트, 통지 순서 | ACM3, ACM4 |
-| ACM6 | `SkeletalMeshComponent` 연결: API, 로드, 슬롯 레이어, `PlayClipInSlot`, 전용 서버(8.4절), 2.4절 이름 바꾸기, Sparks 노출 | ACM5 |
-| ACM7 | `RootMotionMode`와 `CharacterMovement` | ACM6 |
+| ACM6a | `SkeletalMeshComponent` 연결(6.9절): API, 로드와 대기, 시간 진행, 이벤트와 통지, 2.4절 이름 바꾸기 | ACM5 |
+| ACM6b | 슬롯 레이어(7.2절)와 pose. `BranchFilter`를 저장할 수 있게 만든다 | ACM6a |
+| ACM6c | `PlayClipInSlot` | ACM6b |
+| ACM6d | 전용 서버(8.4절): 시간만 진행하기, `triggerOnDedicatedServer` | ACM6a |
+| ACM6e | Sparks 노출 | ACM6c |
+| ACM7 | `RootMotionMode`와 `CharacterMovement` | ACM6b |
 | ACM8 | 필요한 본만 평가 | ACM4 |
 | ACM9 | UnrealExchange로 UE montage와 스켈레톤의 슬롯 그룹 가져오기 | ACM1 |
-| ACM10 | Strata 편집기 | ACM6, 레벨 밖 미리 보기 화면 |
-| ACM11a | 관성 블렌드, 본별 블렌드(Blend Profile) | ACM6 |
+| ACM10 | Strata 편집기 | ACM6b, 레벨 밖 미리 보기 화면 |
+| ACM11a | 관성 블렌드, 본별 블렌드(Blend Profile) | ACM6b |
 | ACM11b | 시간 늘이기(Time Stretch Curve) | ACM2b |
 | ACM11c | 동기 그룹과 마커, 컴포지션끼리 맞추기 | 애니메이션 그래프의 동기 그룹 |
 | ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |
 
-ACM6이 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네트워킹 NW20은 ACM7까지 필요하다. ACM11의 데이터 필드는 그 단계에서 더한다. 쓰지 않는 필드를 먼저 만들지 않는다. ACM9는 옮기지 못한 설정을 항목별로 경고한다.
+ACM6b가 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네트워킹 NW20은 ACM7까지 필요하다. ACM11의 데이터 필드는 그 단계에서 더한다. 쓰지 않는 필드를 먼저 만들지 않는다. ACM9는 옮기지 못한 설정을 항목별로 경고한다.
 
 ## 11.2 시험
 

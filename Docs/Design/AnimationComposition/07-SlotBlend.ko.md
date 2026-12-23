@@ -59,4 +59,4 @@ struct AnimationSlotLayer {
 - 재생한 컴포지션의 슬롯이 어느 레이어에도 없으면 시간, 이벤트, 통지는 정상으로 진행하고 pose만 바뀌지 않는다. 처음 한 번 Warning을 낸다.
 - 애니메이션 그래프를 쓰는 컴포넌트는 `slotLayers`를 읽지 않는다. 그래프의 슬롯 노드가 `EvaluateAnimationSlot`을 부른다.
 
-`BranchFilter`는 지금 리플렉션 타입이 아니므로 ACM6에서 저장 가능하게 만든다.
+`BranchFilter`는 지금 리플렉션 타입이 아니므로 ACM6b에서 저장 가능하게 만든다.

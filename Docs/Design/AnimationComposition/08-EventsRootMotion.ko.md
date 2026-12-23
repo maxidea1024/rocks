@@ -69,7 +69,7 @@ Transform3f ExtractAnimationCompositionRootMotion(
 ## 8.4 전용 서버
 
 - 시간만 진행하면 섹션, 이벤트, root motion, 통지가 모두 나온다. pose는 계산하지 않는다. `OnlyTickAnimationCompositionsWhenNotRendered`가 이 방식이다.
-- 지금 `VisibilityBasedPoseTick`은 값과 상관없이 항상 pose를 계산한다. 화면에 보이는지를 렌더러(RS12)가 아직 알려 주지 않기 때문이다. 전용 서버는 렌더링하지 않으므로 항상 "보이지 않음"이다. 그래서 서버 쪽은 RS12를 기다리지 않고 ACM6에서 구현한다. `triggerOnDedicatedServer`로 이벤트를 거르는 연결도 이때 한다.
+- 지금 `VisibilityBasedPoseTick`은 값과 상관없이 항상 pose를 계산한다. 화면에 보이는지를 렌더러(RS12)가 아직 알려 주지 않기 때문이다. 전용 서버는 렌더링하지 않으므로 항상 "보이지 않음"이다. 그래서 서버 쪽은 RS12를 기다리지 않고 ACM6d에서 구현한다. `triggerOnDedicatedServer`로 이벤트를 거르는 연결도 이때 한다.
 - 무기 판정처럼 특정 본의 위치가 필요하면 본 목록을 주고 `EvaluateAnimationCompositionBones`를 부른다. 그 본과 조상 본만 계산한다.
 - 전용 서버라고 해서 방식을 몰래 바꾸지 않는다. 컴포넌트 설정이 정한다.
 

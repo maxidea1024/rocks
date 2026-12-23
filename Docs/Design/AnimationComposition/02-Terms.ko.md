@@ -53,8 +53,8 @@
 | 지금 이름 | 바꿀 이름 | 때 |
 |---|---|---|
 | `AnimSlotGroup` | `AnimationSlotGroup` | ACM1 |
-| `VisibilityBasedPoseTick::OnlyTickMontagesWhenNotRendered` | `OnlyTickAnimationCompositionsWhenNotRendered` | ACM6 |
-| `VisibilityBasedPoseTick::OnlyTickMontagesAndRefreshBonesWhenPlayingMontages` | `OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying` | ACM6 |
+| `VisibilityBasedPoseTick::OnlyTickMontagesWhenNotRendered` | `OnlyTickAnimationCompositionsWhenNotRendered` | ACM6a |
+| `VisibilityBasedPoseTick::OnlyTickMontagesAndRefreshBonesWhenPlayingMontages` | `OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying` | ACM6a |
 
 - `Animation` 모듈에서 `Anim`으로 줄인 공개 타입은 `AnimSlotGroup`뿐이다.
 - 이름을 바꿀 때 리플렉션 ID(타입과 필드)의 이름과 `Engine/Content/Localization`의 문맥 이름을 함께 고친다. ID와 열거형의 숫자 값은 그대로다.
