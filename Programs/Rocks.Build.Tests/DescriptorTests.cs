@@ -179,9 +179,9 @@ internal static class DescriptorTests
         }
 
         // 콘텐츠 마운트 이름은 플러그인 이름이 될 수 없다(문장은 C++ PluginCatalog_ReservedNames와 같다).
-        foreach ((string name, string mount) in new[] { ("Game", "Game"), ("Engine", "Engine"), ("gAME", "Game") })
+        foreach ((string name, string mount, string folder) in new[] { ("Game", "Game", "Upper"), ("Engine", "Engine", "Engine"), ("gAME", "Game", "Mixed") })
         {
-            string root = Path.Combine(directory, "Reserved" + name);
+            string root = Path.Combine(directory, "Reserved" + folder);
             Write(root, $"{name}/{name}.rocksplugin", $"{{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"{name}\" }}");
             ExpectFailure(() => PluginCatalog.Discover([root]), "reserved plugin name " + name,
                 $"plugin name '{name}' is reserved for the '/{mount}' content mount.");
