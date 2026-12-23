@@ -1,5 +1,7 @@
 #include "SmartObjectWorldTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 #include <Base/Compiler.h>
 #include <Platform/PlatformMath.h>
 

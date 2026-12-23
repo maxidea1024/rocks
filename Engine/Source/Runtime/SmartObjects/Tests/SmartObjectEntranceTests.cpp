@@ -1,5 +1,7 @@
 #include "SmartObjectEntranceTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 #include <Platform/PlatformMath.h>
 
 // 자리의 입구를 모으고 고르는 규칙이다(Docs/Design/SmartObject 5.3–5.5절). 막힘은

@@ -1,6 +1,8 @@
 #include "../Private/SmartObjectsSettingsRegistration.h"
 #include "SmartObjectWorldTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Platform/PlatformMath.h>
 #include <SmartObjects/SmartObjectsModule.h>

@@ -1,5 +1,6 @@
 #include "InteractionNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <GameplayInteractions/Tasks/FindSlotEntranceTask.generated.h>
 #include <GameplayInteractions/Tasks/FindSlotEntranceTask.h>
 #include <GameplayInteractions/Tasks/FindSlotTask.generated.h>

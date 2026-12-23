@@ -1,5 +1,7 @@
 #include "SmartObjectWorldTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 예약·점유·해제·중단이다(Docs/Design/SmartObject 4.4·4.5절).
 namespace rocks::test {
 

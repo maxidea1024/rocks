@@ -16,6 +16,7 @@ public static partial class PolicyChecks
         // ConstructValue 자신과 RuntimeValueOps 사용 예 주석.
         "Core/Source/Runtime/ObjectRuntime/Public/Object/RuntimeTypeOps.h",
         // 클래스 객체 생성(RuntimeTypeOps::construct — 객체, struct 아님).
+        "Core/Source/Runtime/ObjectRuntime/Private/ClassDefaultInstance.cpp",
         "Core/Source/Runtime/ObjectRuntime/Private/ObjectRegistryCreate.cpp",
         "Core/Source/Runtime/ObjectSerialization/Private/ClassDefaults.cpp",
         // 함수 호출 frame(FunctionOps::construct).

@@ -1,5 +1,7 @@
 #include "SmartObjectEntranceTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 입구를 쓸 수 있는지 하나씩 확인하는 규칙이다(Docs/Design/SmartObject 5.4절 4·5번).
 namespace rocks::test {
 

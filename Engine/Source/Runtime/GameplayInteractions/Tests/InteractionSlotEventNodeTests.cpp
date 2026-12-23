@@ -1,5 +1,6 @@
 #include "InteractionNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <GameplayInteractions/InteractionModifyTiming.h>
 #include <GameplayInteractions/InteractionSlotUser.generated.h>
 #include <GameplayInteractions/InteractionSlotUser.h>

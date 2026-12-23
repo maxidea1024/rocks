@@ -1,5 +1,6 @@
 #include "GameplayInteractionTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <StateTree/Execution/StateTreeWeakExecutionContext.h>
 #include <StateTreeTestFixtures/TestExternalDataTask.generated.h>

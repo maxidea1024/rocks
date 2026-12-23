@@ -1,5 +1,6 @@
 #include "InteractionNodeTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <GameplayInteractions/Conditions/IsSlotHandleValidCondition.generated.h>
 #include <GameplayInteractions/Conditions/IsSlotHandleValidCondition.h>
 #include <GameplayInteractions/Conditions/SlotTagQueryCondition.generated.h>

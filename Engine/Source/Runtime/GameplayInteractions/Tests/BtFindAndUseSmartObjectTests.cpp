@@ -1,6 +1,7 @@
 #include "InteractionAgentTestSupport.h"
 #include "InteractionQueryTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <GameplayStateTree/Tests/BtRunStateTreeTestSupport.h>
 
 #include <AiTestFixtures/TestEqsGenerator.generated.h>

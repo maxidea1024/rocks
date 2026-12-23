@@ -1,5 +1,7 @@
 #include "SmartObjectParameterTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 #include <Base/Compiler.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>

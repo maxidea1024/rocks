@@ -1,5 +1,6 @@
 #include "InteractionAgentTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <GameplayTasks/Tasks/GameplayTaskClaimResource.h>
 #include <SmartObjectsTestFixtures/TestOtherBehavior.generated.h>
 #include <SmartObjectsTestFixtures/TestOtherBehavior.h>
