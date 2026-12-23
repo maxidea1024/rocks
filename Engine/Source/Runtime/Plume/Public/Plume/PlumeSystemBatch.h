@@ -45,13 +45,16 @@ struct PlumeCompiledSystemData;
 //   batch.Value()->RemoveInstance(instance);
 //
 // 오류(Create): compiled 없음·이미터 설정 수가 다름 InvalidArgument, 프로그램 적재 실패·데이터셋
-// 수·uniform 수·매개변수 layout·인스턴스 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남
-// CorruptData, 외부 함수가 있는 프로그램 Unsupported(PU7), 입력 계획 오류(PlumeScriptInputPlan),
-// 입자 스크립트 오류(PlumeEmitterScripts::Load — Active로 시작하는 이미터만 읽는다), OutOfMemory.
-// GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다. 이미터 실행 실패는 그 이미터만
-// Disabled와 경고 한 번이다(PlumeEmitterInstance).
+// 수·uniform 수·매개변수 layout·인스턴스 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남·
+// emitterOrder가 켜진 이미터의 순열이 아님(08.21.4절) CorruptData, 외부 함수가 있는 프로그램
+// Unsupported(PU7), 입력 계획 오류(PlumeScriptInputPlan), 입자 스크립트
+// 오류(PlumeEmitterScripts::Load — Active로 시작하는 이미터만 읽는다), OutOfMemory. GPU·보간 생성
+// 이미터는 Disabled로 두고 경고 로그를 한 번 낸다. 이미터 실행 실패는 그 이미터만 Disabled와 경고
+// 한 번이다(PlumeEmitterInstance).
+//
 // 실행 중 실패는 묶음 Disabled(모든 인스턴스 실제 Disabled·요청 Complete·이미터 강제 완료·묶음
 // 밖, 데이터셋 행 0)와 경고 한 번이고 Tick은 성공이다.
+//
 // 수명: settings.compiled와 이미터 설정의 estimate는 묶음보다 오래 살아야 한다. 인스턴스 포인터는
 // RemoveInstance나 묶음이 없어질 때까지 유효하다. 스레드: 한 스레드에서 쓴다.
 class ROCKS_PLUME_API PlumeSystemBatch {

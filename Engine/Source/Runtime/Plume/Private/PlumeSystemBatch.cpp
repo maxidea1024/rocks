@@ -228,6 +228,27 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
         }
     }
 
+    // 실행 순서는 켜진 이미터의 순열이다(읽기가 확인한다 — 손으로 만든 결과도 같은 계약).
+    const PlumeCompiledSystemData& order = *settings.compiled;
+    usize enabled = 0;
+    for (const PlumeCompiledEmitterData& emitter : order.emitters) {
+        enabled += emitter.enabled ? 1 : 0;
+    }
+
+    bool permutation = order.emitterOrder.Size() == enabled;
+    for (usize index = 0; permutation && index < order.emitterOrder.Size(); ++index) {
+        const int32 slot = order.emitterOrder[index];
+        permutation = slot >= 0 && static_cast<usize>(slot) < order.emitters.Size() &&
+                      order.emitters[static_cast<usize>(slot)].enabled;
+        for (usize earlier = 0; permutation && earlier < index; ++earlier) {
+            permutation = order.emitterOrder[earlier] != slot;
+        }
+    }
+
+    if (!permutation) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
     compiled_ = settings.compiled;
     determinism_ = settings.determinism;
     randomSeed_ = settings.randomSeed;
@@ -1432,8 +1453,8 @@ void PlumeSystemBatch::TransferResults() noexcept {
 }
 
 void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
-    // UE Tick_Concurrent: 끝난 인스턴스는 건너뛰고, tick할 이미터(ShouldTick)의 PreTick을 slot
-    // 차례로 모두 돈 뒤 Tick을 slot 차례로 돈다(PreTick은 ShouldTick을 바꾸지 않는다).
+    // UE Tick_Concurrent: 끝난 인스턴스는 건너뛰고, tick할 이미터(ShouldTick)의 PreTick을 실행
+    // 순서로 모두 돈 뒤 Tick을 실행 순서로 돈다(PreTick은 ShouldTick을 바꾸지 않는다).
     const ParticleBuffer* instances = instanceData_.CurrentData();
     for (usize row = 0; row < running_.Size(); ++row) {
         PlumeSystemInstance& instance = *running_[row];
@@ -1442,9 +1463,13 @@ void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
             continue;
         }
 
-        for (UniquePtr<PlumeEmitterInstance>& emitter : instance.emitters_) {
-            if (emitter->ShouldTick()) {
-                emitter->PreTick();
+        // 이미터는 컴파일 실행 순서(emitterOrder — 켜진 이미터만, 08.21.5절)로 돈다. 꺼진 이미터는
+        // tick하지 않는다(입자 데이터셋이 없다).
+        const Span<const int32> order = compiled_->emitterOrder.View();
+        for (const int32 slot : order) {
+            PlumeEmitterInstance& emitter = *instance.emitters_[static_cast<usize>(slot)];
+            if (emitter.ShouldTick()) {
+                emitter.PreTick();
             }
         }
 
@@ -1458,14 +1483,21 @@ void PlumeSystemBatch::TickEmitters(const PlumeBatchTickArgs& args) noexcept {
         bounds.systemFixed = &systemFixedBounds_;
         bounds.relativeTransform = &instance.relativeTransform_;
         bounds.systemName = name_.View();
-        for (usize index = 0; index < instance.emitters_.Size(); ++index) {
+        const Span<const UniquePtr<PlumeEmitterInstance>> emitters = instance.emitters_.View();
+        for (const int32 slot : order) {
+            const usize index = static_cast<usize>(slot);
             PlumeEmitterInstance& emitter = *instance.emitters_[index];
-            if (emitter.ShouldTick()) {
-                hasTickingEmitters = true;
-                bounds.emitterFixed = &instance.emitterFixedBounds_[index];
-                emitter.Tick(args.deltaTime, sources, instance.emitterFrames_[index],
-                             args.vmOptions, args.scheduler, bounds);
+            if (!emitter.ShouldTick()) {
+                // 쉬는 이미터는 자기 생성기 이벤트를 비운다(받는 쪽이 지난 이벤트를 다시 받지
+                // 않는다 — PUD157).
+                emitter.ClearEvents();
+                continue;
             }
+
+            hasTickingEmitters = true;
+            bounds.emitterFixed = &instance.emitterFixedBounds_[index];
+            emitter.Tick(args.deltaTime, emitters, sources, instance.emitterFrames_[index],
+                         args.vmOptions, args.scheduler, bounds);
         }
 
         if (hasTickingEmitters) {

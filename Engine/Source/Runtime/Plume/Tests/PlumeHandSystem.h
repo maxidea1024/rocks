@@ -536,6 +536,10 @@ inline void AddEmitter(PlumeCompiledSystemData& data, StringView name, bool enab
     emitter.Value()->executionState = stateColumn;
     if (enabled) {
         FillParticles(*emitter.Value(), options);
+        // 실행 순서는 켜진 이미터의 순열이다(묶음 Initialize 계약 — 08.21.4절). slot 차례로 둔다.
+        Need(static_cast<bool>(
+                 data.emitterOrder.TryPushBack(static_cast<int32>(data.emitters.Size() - 1))),
+             "emitter order failed");
     }
 }
 
