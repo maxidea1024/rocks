@@ -38,6 +38,7 @@
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
+#include <Renderer/RendererDistanceFields.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -551,11 +552,10 @@ ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
                                                    Span<const RenderViewResult> views) noexcept;
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
-// packet)의 SVT 스트리밍 소스를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased 정확히 한 번.
-// ApplyFrame을 부른 packet은 ApplyFrame이 놓는다). 그 packet의 다른 추가처럼 SVT 추가도 렌더러에
-// 닿지 않는다(호스트 장면과 렌더러 장면이 어긋난다 — 그 프레임 실패는 처리기가 Error로 남긴다).
-ROCKS_RENDERER_API void
-ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept;
+// packet)의 스트리밍 소스(SVT·메시 거리장)를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased
+// 정확히 한 번. ApplyFrame을 부른 packet은 ApplyFrame이 놓는다). 그 packet의 추가는 렌더러에 닿지
+// 않는다(호스트 장면과 렌더러 장면이 어긋난다 — 그 프레임 실패는 처리기가 Error로 남긴다).
+ROCKS_RENDERER_API void ReleaseUnappliedStreamSources(const RendererFramePacket& packet) noexcept;
 
 class ROCKS_RENDERER_API Renderer {
 public:
@@ -731,6 +731,19 @@ public:
 
     uint32 GetMaxAnisotropy() const noexcept {
         return maxAnisotropy_;
+    }
+
+    // 장면 거리장(37.5b절)이다. 장치 능력은 RendererLaneScenes가 준다.
+    void SetDistanceFieldCaps(const DistanceFieldCaps& caps) noexcept {
+        distanceFields_.SetCaps(caps);
+    }
+
+    RendererDistanceFields& DistanceFields() noexcept {
+        return distanceFields_;
+    }
+
+    const RendererDistanceFields& DistanceFields() const noexcept {
+        return distanceFields_;
     }
 
     // sparse volume texture GPU 자원을 만드는가다(48.8절 4 — 설정 render.sparse_volume_texture,
@@ -1005,7 +1018,9 @@ private:
     Result<void> AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      RenderViewResult& result, bool reflectionCapture,
                                      uint32& skipped) noexcept;
-    Result<void> AddMeshes(const SceneChangeList& changes) noexcept;
+    // 메시를 표에 넣고 거리장을 스트리밍에 준다. consumed는 처리한 추가 수다(그 거리장 소스는
+    // 스트리밍이 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류: 할당 실패.
+    Result<void> AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
@@ -1115,6 +1130,8 @@ private:
     RenderSparseVolumeTextureTable sparseVolumeTextures_;
     // 표 행을 가리키므로 표 뒤에 두어 먼저 지운다(소멸자가 진행 읽기를 기다리고 소스를 놓는다).
     SparseVolumeTextureStreaming sparseVolumeTextureStreaming_;
+    // 거리장 스트리밍과 장면마다의 객체 표다(37.5b절).
+    RendererDistanceFields distanceFields_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.

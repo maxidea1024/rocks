@@ -399,8 +399,8 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, AssetId material,
                                      render::RenderMaterialDesc& desc) const noexcept;
-    // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
-    void NoteSparseVolumeTextureAddsSent() noexcept;
+    // 이번 BuildFrame에 실은 메시·SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
+    void NoteStreamedAddsSent() noexcept;
     // 이번 BuildFrame의 추가 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
     // 보내지 않은 추가를 added로 만들지 않게).
     void ClearAddsInFlight() noexcept;

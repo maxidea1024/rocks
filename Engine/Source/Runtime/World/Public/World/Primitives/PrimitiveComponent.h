@@ -228,6 +228,15 @@ public:
         Change(affectDynamicIndirectLighting_, affects);
     }
 
+    // 숨어도 동적 간접 조명에 기여하는지다. affectDynamicIndirectLighting이 켜졌을 때만 쓴다.
+    bool AffectsIndirectLightingWhileHidden() const noexcept {
+        return affectIndirectLightingWhileHidden_;
+    }
+
+    void SetAffectIndirectLightingWhileHidden(bool affects) noexcept {
+        Change(affectIndirectLightingWhileHidden_, affects);
+    }
+
     bool AffectsDistanceFieldLighting() const noexcept {
         return affectDistanceFieldLighting_;
     }
@@ -1327,6 +1336,11 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "affectDynamicIndirectLighting", Edit, Advanced,
                    Category = "Lighting", Help = "Contribute to dynamic indirect lighting.")
     bool affectDynamicIndirectLighting_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "affectIndirectLightingWhileHidden", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "affectDynamicIndirectLighting",
+                   DisplayName = "Affect Indirect Lighting While Hidden",
+                   Help = "Keep contributing to indirect lighting while hidden.")
+    bool affectIndirectLightingWhileHidden_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "affectDistanceFieldLighting", Edit, Advanced,
                    Category = "Lighting",
                    Help = "Contribute to distance field lighting and shadows.")

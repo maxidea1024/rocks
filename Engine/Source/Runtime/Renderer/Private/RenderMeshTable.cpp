@@ -4,6 +4,7 @@
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <Platform/Fatal.h>
+#include <Renderer/MeshDistanceFieldData.h>
 
 namespace rocks::render {
 
@@ -138,6 +139,16 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
 
     if (!AreClothSectionsValid(desc)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (desc.distanceField != nullptr) {
+        if (desc.boneCount != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto valid = ValidateRenderMeshDistanceField(*desc.distanceField); !valid) {
+            return valid;
+        }
     }
 
     const RenderLocalBounds& bounds = desc.bounds;

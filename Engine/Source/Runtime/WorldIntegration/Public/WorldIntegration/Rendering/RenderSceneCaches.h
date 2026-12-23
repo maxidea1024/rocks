@@ -29,6 +29,8 @@ public:
     Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override;
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override;
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override;
+    void NoteMeshAddSent(const RenderMeshKey& mesh) noexcept override;
+    void NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept override;
     Result<void> AcquireMaterial(AssetId material) noexcept override;
     void ReleaseMaterial(AssetId material) noexcept override;
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override;

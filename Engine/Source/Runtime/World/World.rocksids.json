@@ -5099,6 +5099,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::affectIndirectLightingWhileHidden_",
+      "id": "11940857c38d490184ec462e1d0b7359",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::allowCullDistanceVolume_",
       "id": "900a1581967f46f695063485db82e988",
       "aliases": [],

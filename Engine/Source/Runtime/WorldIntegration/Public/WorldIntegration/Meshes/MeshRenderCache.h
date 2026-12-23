@@ -10,16 +10,20 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
+#include <WorldIntegration/Meshes/MeshDistanceFieldRenderDesc.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Meshes/SkinnedMeshRenderDesc.h>
 #include <WorldIntegration/Meshes/StaticMeshRenderDesc.h>
+#include <WorldIntegration/Streaming/StreamedBulkRenderStreamSource.h>
 
 namespace rocks {
 
 // 렌더 메시 키(에셋, LOD, 종류)마다 LOD 덩어리 버퍼 하나와 렌더 메시 기술을 만드는 캐시다
 // (Docs/Design/Renderer 23.7절 RS0b4a, 38.5d절 RS12d2 — TextureRenderCache와 같은 수명·통지 규칙).
 // 정적 메시는 StaticMesh LOD 0(MakeStaticMeshRenderDesc), skinned는 SkeletalMesh의 그 LOD(morph
-// CSR을 덩어리 뒤에 붙인다 — MakeSkinnedMeshRenderDesc)다.
+// CSR을 덩어리 뒤에 붙인다 — MakeSkinnedMeshRenderDesc)다. 거리장을 쿠킹한 정적 메시는 기술에
+// 거리장이 붙고(37.5b절), 고운 mip은 렌더러가 스트리밍 소스로 읽는다. 소스는 공유 계수라서,
+// 렌더러에 간 추가마다 NoteAddSent를, 거부된 packet이면 NoteAddUnsent를 부른다.
 //
 // 사용 예(게임 lane — 렌더 lane 소유자):
 //   MeshRenderCache meshes(allocator, assets.Manager(), lane);
@@ -61,6 +65,13 @@ public:
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
     // key 항목의 표시 값이다. 항목이 없으면 false다.
     bool Find(const RenderMeshKey& key, MeshRenderInfo& out) const noexcept;
+    // 이 키의 기술을 실은 추가를 packet에 넣었다(제출 전 한 번)·그 packet이 거부됐다. 거리장 소스의
+    // 렌더러 참조를 더하고 뺀다(소스가 없으면 무동작).
+    void NoteAddSent(const RenderMeshKey& key) noexcept;
+    void NoteAddUnsent(const RenderMeshKey& key) noexcept;
+    // 거리장 스트리밍 소스다(시험·진단 — 없으면 null).
+    const StreamedBulkRenderStreamSource*
+    DistanceFieldSourceOf(const RenderMeshKey& key) const noexcept;
     // 모든 handle을 Retire한 뒤 lease·티켓을 놓는다. 이후 Acquire는 ShuttingDown이다.
     void Shutdown() noexcept;
 
@@ -85,12 +96,19 @@ private:
         // 기술 저장소다(항목이 옮겨져도 desc 주소가 그대로다 — 종류에 맞는 하나만 있다).
         UniquePtr<StaticMeshRenderStreams> staticStreams;
         UniquePtr<SkinnedMeshRenderStreams> skinnedStreams;
+        // 거리장 기술과 고운 mip의 소스다(소스는 이 항목이 참조 하나를 쥔다).
+        UniquePtr<MeshDistanceFieldRenderStorage> distanceField;
+        StreamedBulkRenderStreamSource* distanceFieldSource = nullptr;
     };
 
     void OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease) noexcept;
     void Upload(const RenderMeshKey& key, Entry& entry) noexcept;
     void Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept;
     void RetireHandle(const RenderMeshKey& key, Entry& entry) noexcept;
+    // 고운 mip의 소스를 연다. 열지 못하면 가장 거친 mip만 쓰고 Warning이다.
+    void OpenDistanceFieldSource(const RenderMeshKey& key, Entry& entry,
+                                 Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept;
+    static void ReleaseDistanceFieldSource(Entry& entry) noexcept;
 
     static uint64 HandleKey(render::RenderHandle handle) noexcept {
         return (static_cast<uint64>(handle.slot.index) << 32) | handle.slot.generation;

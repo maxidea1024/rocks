@@ -553,8 +553,11 @@ Result<void> StoreStaticMeshDistanceField(const MeshDistanceFieldResult& field,
         return reserved;
     }
 
+    // 가장 거친 mip은 메시와 함께 읽고, 나머지는 렌더러가 따로 스트리밍한다(Renderer 37.5b절).
     for (const MeshDistanceFieldMipData& source : field.mips) {
-        auto added = bulk.Add(source.bytes.View());
+        const bool coarsest = &source == &field.mips.Last();
+        auto added = bulk.Add(source.bytes.View(), coarsest ? PackageBulkPlacement::Package
+                                                            : PackageBulkPlacement::Sidecar);
         if (!added) {
             return Result<void>::Failure(added.Error());
         }

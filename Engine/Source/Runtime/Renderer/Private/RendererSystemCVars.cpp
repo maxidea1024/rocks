@@ -82,6 +82,42 @@ constinit CVar<float> ParticlesRibbonMinErrorVar =
               "Niagara.Ribbon.Tessellation.MinAbsoluteError).")
         .Range(0.0f, 1000.0f);
 
+constinit CVar<int32> DistanceFieldsEnabledVar =
+    cvar::Var("render.distance_fields.enabled", 1)
+        .Help("Allow the renderer to keep mesh distance fields for the features that read them.")
+        .Range(0, 1);
+
+constinit CVar<int32> DistanceFieldsKeepSceneVar =
+    cvar::Var("render.distance_fields.keep_scene", 0)
+        .Help("Keep the scene distance fields even when no view needs them.")
+        .Range(0, 1);
+
+constinit CVar<int32> DistanceFieldsAtlasMaxDepthVar =
+    cvar::Var("render.distance_fields.atlas_max_depth",
+              static_cast<int32>(DistanceFieldSettings{}.atlasMaxDepth))
+        .Help("Depth of the distance field atlas, in bricks, where streaming of finer mips stops "
+              "(UE r.DistanceFields.BrickAtlasMaxSizeZ).")
+        .Range(1, 256);
+
+constinit CVar<int32> DistanceFieldsUploadLimitVar =
+    cvar::Var("render.distance_fields.upload_limit_kb",
+              static_cast<int32>(DistanceFieldSettings{}.uploadLimitBytes / 1024))
+        .Help("Largest amount of streamed distance field data uploaded in one frame, in KiB (UE "
+              "r.DistanceFields.TextureUploadLimitKBytes).")
+        .Range(1, 1048576);
+
+constinit CVar<int32> DistanceFieldsForceMipsVar =
+    cvar::Var("render.distance_fields.force_mips", 0)
+        .Help("Number of distance field mips every mesh loads, 0 decides by distance (UE "
+              "r.DistanceFields.Debug.ForceNumMips).")
+        .Range(0, 3);
+
+constinit CVar<float> DistanceFieldsSurfaceExpandVar =
+    cvar::Var("render.distance_fields.surface_expand", DistanceFieldSettings{}.surfaceExpand)
+        .Help("How far distance field surfaces are pushed out, in voxels, so that rays do not "
+              "miss surfaces between two voxels (UE r.DistanceFields.SurfaceBiasExpand).")
+        .Range(0.0f, 8.0f);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -463,7 +499,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::ParticlesMaxValuesVar, cvars::ParticlesRadixSortThresholdVar,
         cvars::ParticlesRibbonTessellationVar, cvars::ParticlesRibbonMaxTessellationVar,
         cvars::ParticlesRibbonMinAngleVar, cvars::ParticlesRibbonMaxScreenErrorVar,
-        cvars::ParticlesRibbonMinErrorVar);
+        cvars::ParticlesRibbonMinErrorVar, cvars::DistanceFieldsEnabledVar,
+        cvars::DistanceFieldsKeepSceneVar, cvars::DistanceFieldsAtlasMaxDepthVar,
+        cvars::DistanceFieldsUploadLimitVar, cvars::DistanceFieldsForceMipsVar,
+        cvars::DistanceFieldsSurfaceExpandVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -507,6 +546,15 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
         cvars::ParticlesRibbonMinAngleVar.Get() * (math::Pi<float> / 180.0f);
     settings.particles.ribbonMaxScreenError = cvars::ParticlesRibbonMaxScreenErrorVar.Get();
     settings.particles.ribbonMinError = cvars::ParticlesRibbonMinErrorVar.Get();
+    settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
+    settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
+    settings.distanceFields.atlasMaxDepth =
+        static_cast<uint32>(cvars::DistanceFieldsAtlasMaxDepthVar.Get());
+    settings.distanceFields.uploadLimitBytes =
+        static_cast<uint64>(cvars::DistanceFieldsUploadLimitVar.Get()) * 1024;
+    settings.distanceFields.forceMips =
+        static_cast<uint32>(cvars::DistanceFieldsForceMipsVar.Get());
+    settings.distanceFields.surfaceExpand = cvars::DistanceFieldsSurfaceExpandVar.Get();
     return settings;
 }
 

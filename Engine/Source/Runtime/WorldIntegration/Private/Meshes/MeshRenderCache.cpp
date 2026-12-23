@@ -116,6 +116,7 @@ Result<void> MeshRenderCache::Release(const RenderMeshKey& key) noexcept {
 
     // handle Retire → lease·티켓 놓기 순서다(RenderBase 6.5절).
     RetireHandle(key, *entry);
+    ReleaseDistanceFieldSource(*entry);
     (void)entries_.Erase(key);
     return Result<void>::Success();
 }
@@ -162,6 +163,7 @@ uint32 MeshRenderCache::Update() noexcept {
 
 void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
     ErrorCode error = ErrorCode::None;
+    Array<StreamedBulkRenderStreamSource::Part> distanceFieldParts(allocator_);
     // 덩어리를 읽어 기술을 만들고 올린다. extra는 덩어리 뒤에 붙일 구간(skinned morph CSR)이다.
     const auto upload = [&](Span<const uint8> bytes, uint64 totalBytes,
                             const auto& fillExtra) noexcept {
@@ -276,6 +278,28 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 return;
             }
 
+            if (asset.distanceField.IsPresent()) {
+                auto coarsest =
+                    packageValue.Value()->BulkBytes(asset.distanceField.mips.Last().data);
+                auto storage =
+                    UniquePtr<MeshDistanceFieldRenderStorage>::TryMake(allocator_, allocator_);
+                if (!coarsest || !storage) {
+                    error = !coarsest ? coarsest.Error() : storage.Error();
+                    return;
+                }
+
+                if (auto made =
+                        MakeMeshDistanceFieldRenderDesc(asset.distanceField, coarsest.Value(),
+                                                        *storage.Value(), distanceFieldParts);
+                    !made) {
+                    error = made.Error();
+                    return;
+                }
+
+                entry.distanceField = Move(storage.Value());
+                entry.staticStreams->desc.distanceField = &entry.distanceField->desc;
+            }
+
             upload(bytes.Value(), lod.data.rawBytes, [](uint8*) noexcept {});
             if (error == ErrorCode::None) {
                 entry.info.desc = &entry.staticStreams->desc;
@@ -381,7 +405,58 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
 
     if (error != ErrorCode::None) {
         Fail(key, entry, error);
+        return;
     }
+
+    // 소스는 manager.With 밖에서 연다.
+    if (!distanceFieldParts.IsEmpty()) {
+        OpenDistanceFieldSource(key, entry, distanceFieldParts.View());
+    }
+}
+
+void MeshRenderCache::OpenDistanceFieldSource(
+    const RenderMeshKey& key, Entry& entry,
+    Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept {
+    auto source = StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
+    if (!source) {
+        KeepCoarsestDistanceFieldMip(*entry.distanceField);
+        Log::Warning(LogMeshRenderCache,
+                     "The distance field of static mesh {Asset} cannot be streamed ({Error}); only "
+                     "its coarsest mip is used",
+                     key.asset, ErrorCodeName(source.Error()));
+        return;
+    }
+
+    entry.distanceFieldSource = source.Value();
+    entry.distanceField->desc.source = source.Value();
+}
+
+void MeshRenderCache::ReleaseDistanceFieldSource(Entry& entry) noexcept {
+    if (entry.distanceFieldSource != nullptr) {
+        entry.distanceFieldSource->Detach();
+        entry.distanceFieldSource->Drop();
+        entry.distanceFieldSource = nullptr;
+    }
+}
+
+void MeshRenderCache::NoteAddSent(const RenderMeshKey& key) noexcept {
+    const Entry* entry = entries_.Find(key);
+    if (entry != nullptr && entry->distanceFieldSource != nullptr) {
+        entry->distanceFieldSource->Retain();
+    }
+}
+
+void MeshRenderCache::NoteAddUnsent(const RenderMeshKey& key) noexcept {
+    const Entry* entry = entries_.Find(key);
+    if (entry != nullptr && entry->distanceFieldSource != nullptr) {
+        entry->distanceFieldSource->Drop();
+    }
+}
+
+const StreamedBulkRenderStreamSource*
+MeshRenderCache::DistanceFieldSourceOf(const RenderMeshKey& key) const noexcept {
+    const Entry* entry = entries_.Find(key);
+    return entry != nullptr ? entry->distanceFieldSource : nullptr;
 }
 
 void MeshRenderCache::Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept {
@@ -458,8 +533,10 @@ void MeshRenderCache::Shutdown() noexcept {
     }
 
     shutDown_ = true;
-    entries_.ForEach(
-        [this](const RenderMeshKey& key, Entry& entry) noexcept { RetireHandle(key, entry); });
+    entries_.ForEach([this](const RenderMeshKey& key, Entry& entry) noexcept {
+        RetireHandle(key, entry);
+        ReleaseDistanceFieldSource(entry);
+    });
     entries_.Clear();
     handles_.Clear();
 }

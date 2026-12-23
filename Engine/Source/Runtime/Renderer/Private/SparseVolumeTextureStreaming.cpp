@@ -1,12 +1,12 @@
 #include <Renderer/SparseVolumeTextureStreaming.h>
 
+#include "StreamReadSignal.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Platform/Atomics.h>
-#include <Platform/Sync.h>
 #include <Renderer/RendererLog.h>
 
 // sparse volume texture 스트리밍이다(Docs/Design/Renderer 48.9절 — UE
@@ -42,34 +42,6 @@ uint32 LowestSetBit(uint16 mask) noexcept {
     }
 
     return bit;
-}
-
-// 읽기 완료 자리다. 소스가 아무 스레드에서 오류를 두고 event를 켠 뒤 completed를 마지막으로
-// 발행한다 (Signal은 잠금을 푼 뒤에도 event를 건드리므로 completed를 본 뒤에야 칸을 다시 쓴다).
-struct StreamReadSignal {
-    platform::ManualResetEvent done;
-    uint32 completed = 0;
-    ErrorCode error = ErrorCode::None;
-};
-
-void CompleteStreamRead(RenderStreamRead& read, ErrorCode error) noexcept {
-    StreamReadSignal& signal = *static_cast<StreamReadSignal*>(read.owner);
-    signal.error = error;
-    signal.done.Signal();
-    platform::AtomicStore<platform::MemoryOrder::Release>(&signal.completed, 1u);
-}
-
-bool IsStreamReadComplete(const StreamReadSignal& signal) noexcept {
-    return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&signal.completed) != 0;
-}
-
-// complete를 기다린다. event 뒤 completed 발행까지는 소스 스레드의 몇 명령이다.
-void WaitStreamRead(StreamReadSignal& signal) noexcept {
-    (void)signal.done.Wait();
-    platform::SpinBackoff backoff;
-    while (!IsStreamReadComplete(signal)) {
-        backoff.Pause();
-    }
 }
 
 } // namespace
@@ -575,26 +547,6 @@ struct SparseVolumeTextureStreaming::Slot {
     // 소스의 complete를 아직 보지 못했다.
     bool inFlight = false;
 };
-
-namespace {
-
-Result<void> StartStreamRead(RenderStreamSource& source, RenderStreamRead& read,
-                             StreamReadSignal& signal, bool critical, bool& inFlight) noexcept {
-    signal.done.Reset();
-    signal.error = ErrorCode::None;
-    platform::AtomicStore<platform::MemoryOrder::Relaxed>(&signal.completed, 0u);
-    read.complete = &CompleteStreamRead;
-    read.owner = &signal;
-    inFlight = true;
-    auto started = source.Read(read, critical);
-    if (!started) {
-        inFlight = false;
-    }
-
-    return started;
-}
-
-} // namespace
 
 SparseVolumeTextureStreaming::SparseVolumeTextureStreaming(Allocator& allocator) noexcept
     : allocator_(&allocator), entries_(allocator), slots_(allocator), draining_(allocator),

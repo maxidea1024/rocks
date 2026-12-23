@@ -1680,6 +1680,53 @@ struct alignas(16) SparseVolumeTextureSampleConstants {
     shader::ShaderUint4 sampleControl;
 };
 
+// 거리장 brick 올리기 CS의 자원이다(Renderer 37.5b절 3.4 — 엔진 타입
+// DistanceFieldAtlasUploadCompute): brick마다 atlas brick 번호와 voxel byte 512개인 raw 버퍼 둘,
+// atlas(R8Unorm 3D) 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldAtlasUpload")
+struct alignas(16) DistanceFieldAtlasUploadParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> distanceFieldUploadBricks;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> distanceFieldUploadData;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        distanceFieldUploadTarget;
+};
+
+// 그 dispatch별 상수다(16 byte — 셰이더는 DistanceFieldAtlasUploadRoot.<멤버>). uploadControl =
+// (brick 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldAtlasUploadRoot", RootConstants)
+struct alignas(16) DistanceFieldAtlasUploadConstants {
+    shader::ShaderUint4 uploadControl;
+};
+
+// 늘린 거리장 atlas로 옮기는 CS의 자원이다(Renderer 37.5b절 3.4 — 엔진 타입
+// DistanceFieldAtlasCopyCompute): 이전 atlas(Load)와 새 atlas 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldAtlasCopy")
+struct alignas(16) DistanceFieldAtlasCopyParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldCopySource;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        distanceFieldCopyTarget;
+};
+
+// 장면 거리장 표본 대조 CS의 자원이다(Renderer 37.5b절 4 — 엔진 타입
+// DistanceFieldSampleCompute). 앞의 넷은 DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고
+// (atlas의 짝 샘플러는 bilinear clamp), 뒤의 둘은 표본 입력과 결과(표본마다 32 byte)인 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldSample")
+struct alignas(16) DistanceFieldSampleParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> distanceFieldSampleInputs;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> distanceFieldSampleResults;
+};
+
+// 그 dispatch별 상수다(16 byte — 셰이더는 DistanceFieldSampleRoot.<멤버>). sampleControl = (표본
+// 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldSampleRoot", RootConstants)
+struct alignas(16) DistanceFieldSampleConstants {
+    shader::ShaderUint4 sampleControl;
+};
+
 // 반투명 조명 볼륨 clear CS의 자원이다(Renderer 52.5절 TLV1 — 엔진 타입
 // TranslucencyLightingVolumeClearCompute, UE FClearTranslucentLightingVolumeCS): cascade 둘의
 // ambient·directional 쓰기 view(RGBA16Float 3D) 넷이다.

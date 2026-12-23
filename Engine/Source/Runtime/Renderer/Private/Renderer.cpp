@@ -43,9 +43,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
       materials_(allocator), sparseVolumeTextures_(allocator),
-      sparseVolumeTextureStreaming_(allocator), scenes_(allocator), gpuScenes_(allocator),
-      instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
+      sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), scenes_(allocator),
+      gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
+      editorPicks_(allocator), editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
@@ -130,6 +130,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     lightDistance_ = settings.lightDistance;
     viewDistanceScale_ = settings.viewDistanceScale;
     particleSettings_ = settings.particles;
+    distanceFields_.SetSettings(settings.distanceFields);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -148,26 +149,41 @@ Renderer::~Renderer() {
     }
 }
 
-void ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept {
-    for (const RenderSparseVolumeTextureAdd& add : packet.changes.sparseVolumeTextureAdds) {
-        if (add.desc.streamSource != nullptr) {
-            add.desc.streamSource->OnRendererReleased();
+namespace {
+
+// changes에서 처리하지 않은 추가(앞의 consumed개 뒤)의 스트리밍 소스를 놓는다.
+void ReleaseStreamSources(const SceneChangeList& changes, usize consumedVolumes,
+                          usize consumedMeshes) noexcept {
+    const Span<const RenderSparseVolumeTextureAdd> volumes = changes.sparseVolumeTextureAdds;
+    for (usize add = consumedVolumes; add < volumes.Size(); ++add) {
+        if (volumes[add].desc.streamSource != nullptr) {
+            volumes[add].desc.streamSource->OnRendererReleased();
+        }
+    }
+
+    const Span<const RenderMeshAdd> meshes = changes.meshAdds;
+    for (usize add = consumedMeshes; add < meshes.Size(); ++add) {
+        const RenderMeshDistanceFieldDesc* field = meshes[add].desc.distanceField;
+        if (field != nullptr && field->source != nullptr) {
+            field->source->OnRendererReleased();
         }
     }
 }
 
+} // namespace
+
+void ReleaseUnappliedStreamSources(const RendererFramePacket& packet) noexcept {
+    ReleaseStreamSources(packet.changes, 0, 0);
+}
+
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
-    // 넘겨받은 SVT 스트리밍 소스는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다. 추가 전에 실패해
-    // 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한 번).
+    // 넘겨받은 스트리밍 소스(SVT·메시 거리장)는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다.
+    // 추가 전에 실패해 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한
+    // 번).
     usize sparseVolumeTextureAddsConsumed = 0;
+    usize meshAddsConsumed = 0;
     ROCKS_ON_SCOPE_EXIT {
-        const Span<const RenderSparseVolumeTextureAdd> adds =
-            packet.changes.sparseVolumeTextureAdds;
-        for (usize add = sparseVolumeTextureAddsConsumed; add < adds.Size(); ++add) {
-            if (adds[add].desc.streamSource != nullptr) {
-                adds[add].desc.streamSource->OnRendererReleased();
-            }
-        }
+        ReleaseStreamSources(packet.changes, sparseVolumeTextureAddsConsumed, meshAddsConsumed);
     };
     // 입자 표는 packet의 묶음을 가리키므로 실패해 돌아가도 비운다(53.13절).
     bool particlesFinished = false;
@@ -267,7 +283,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 텍스처 Pending → Ready 등 기다리던 머티리얼을 다시 판정한다(인스턴스 적용 전 — 이번 프레임
     // 항목이 새 판정을 쓴다).
     materials_.RefreshWaiting();
-    if (auto added = AddMeshes(packet.changes); !added) {
+    if (auto added = AddMeshes(packet.changes, meshAddsConsumed); !added) {
         return added;
     }
 
@@ -312,6 +328,10 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     particles_.SetGpuRows(gpuScene);
+    // 장면 거리장(37.5b절 3.3)이다. GPU Scene 행을 쓰므로 그 갱신 뒤다.
+    if (auto updated = distanceFields_.Update(scene, gpuScene, packet.views, frame); !updated) {
+        return updated;
+    }
 
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
@@ -429,6 +449,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->Id() == id) {
             scenes_[index]->Clear(meshes_, materials_);
+            distanceFields_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
             for (usize entry = 0; entry < history_.Size(); ++entry) {
@@ -506,11 +527,25 @@ const GpuScene* Renderer::FindGpuScene(RenderSceneId id) const noexcept {
     return nullptr;
 }
 
-Result<void> Renderer::AddMeshes(const SceneChangeList& changes) noexcept {
+Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept {
     for (const RenderMeshAdd& add : changes.meshAdds) {
+        ++consumed;
+        const RenderMeshDistanceFieldDesc* field = add.desc.distanceField;
         auto added = meshes_.Add(add.id, add.desc);
+        if (added && field != nullptr) {
+            // 스트리밍이 거리장 소스를 받는다. 받지 못하면 메시도 뺀다.
+            added = distanceFields_.TrackMesh(add.id.slot.index, *field);
+            if (!added) {
+                (void)meshes_.Remove(add.id);
+            }
+        }
+
         if (added) {
             continue;
+        }
+
+        if (field != nullptr && field->source != nullptr) {
+            field->source->OnRendererReleased();
         }
 
         if (added.Error() == ErrorCode::OutOfMemory) {
@@ -533,6 +568,8 @@ void Renderer::RemoveMeshes(const SceneChangeList& changes) noexcept {
             Log::Error(LogRenderer,
                        "Render mesh remove ignored for mesh {Index}:{Generation}: {Error}",
                        id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+        } else {
+            distanceFields_.UntrackMesh(id.slot.index);
         }
     }
 }

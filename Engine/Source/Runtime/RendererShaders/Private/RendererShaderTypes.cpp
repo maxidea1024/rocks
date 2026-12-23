@@ -106,6 +106,12 @@ constexpr char UpdateSparseVolumeTextureSource[] =
     "/Engine/Private/SparseVolumeTexture/UpdateSparseVolumeTexture.rsf";
 constexpr char SparseVolumeTextureSampleSource[] =
     "/Engine/Private/SparseVolumeTexture/SparseVolumeTextureSample.rsf";
+constexpr char DistanceFieldAtlasUploadSource[] =
+    "/Engine/Private/DistanceField/DistanceFieldAtlasUpload.rsf";
+constexpr char DistanceFieldAtlasCopySource[] =
+    "/Engine/Private/DistanceField/DistanceFieldAtlasCopy.rsf";
+constexpr char DistanceFieldSampleSource[] =
+    "/Engine/Private/DistanceField/DistanceFieldSample.rsf";
 constexpr char TranslucencyLightingVolumeClearSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeClear.rsf";
 constexpr char TranslucencyLightingVolumeProbeSource[] =
@@ -2109,6 +2115,42 @@ constexpr shader::ShaderTypeDesc MakeSparseVolumeTextureSampleCompute() noexcept
 constexpr shader::ShaderTypeDesc SparseVolumeTextureSampleComputeDesc =
     MakeSparseVolumeTextureSampleCompute();
 
+// 장면 거리장 CS 셋(37.5b절 3.4)이다. OpenGL은 r8 image가 없고 거리장을 쓰지 않는다(RDD16).
+bool DistanceFieldShouldCompile(shader::VertexInputTypeId, uint32,
+                                const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL;
+}
+
+constexpr shader::ShaderParameterLayout DistanceFieldAtlasUploadLayouts[] = {
+    shader::ShaderParameterLayoutOf<DistanceFieldAtlasUploadParameters>(),
+    shader::ShaderParameterLayoutOf<DistanceFieldAtlasUploadConstants>()};
+constexpr shader::ShaderParameterLayout DistanceFieldAtlasCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<DistanceFieldAtlasCopyParameters>()};
+constexpr shader::ShaderParameterLayout DistanceFieldSampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<DistanceFieldSampleParameters>(),
+    shader::ShaderParameterLayoutOf<DistanceFieldSampleConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeDistanceFieldCompute(const shader::ShaderTypeName& type, const char* source, const char* entry,
+                         Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.shouldCompile = &DistanceFieldShouldCompile;
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistanceFieldAtlasUploadComputeDesc =
+    MakeDistanceFieldCompute(DistanceFieldAtlasUploadComputeType, DistanceFieldAtlasUploadSource,
+                             "DistanceFieldAtlasUploadCompute", DistanceFieldAtlasUploadLayouts);
+constexpr shader::ShaderTypeDesc DistanceFieldAtlasCopyComputeDesc =
+    MakeDistanceFieldCompute(DistanceFieldAtlasCopyComputeType, DistanceFieldAtlasCopySource,
+                             "DistanceFieldAtlasCopyCompute", DistanceFieldAtlasCopyLayouts);
+constexpr shader::ShaderTypeDesc DistanceFieldSampleComputeDesc =
+    MakeDistanceFieldCompute(DistanceFieldSampleComputeType, DistanceFieldSampleSource,
+                             "DistanceFieldSampleCompute", DistanceFieldSampleLayouts);
+
 // 반투명 조명 볼륨 clear·표본 대조 CS(52.5절 TLV1 — Deferred만, 볼륨은 Deferred view만 만든다)다.
 constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeClearLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeClearParameters>()};
@@ -3124,6 +3166,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SparseVolumeTextureUploadTilesComputeDesc,
     &SparseVolumeTexturePageTableUpdateComputeDesc,
     &SparseVolumeTextureSampleComputeDesc,
+    &DistanceFieldAtlasUploadComputeDesc,
+    &DistanceFieldAtlasCopyComputeDesc,
+    &DistanceFieldSampleComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

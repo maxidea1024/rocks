@@ -21,6 +21,14 @@ bool RenderSceneCaches::FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out)
     return meshes_.Find(mesh, out);
 }
 
+void RenderSceneCaches::NoteMeshAddSent(const RenderMeshKey& mesh) noexcept {
+    meshes_.NoteAddSent(mesh);
+}
+
+void RenderSceneCaches::NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept {
+    meshes_.NoteAddUnsent(mesh);
+}
+
 Result<void> RenderSceneCaches::AcquireMaterial(AssetId material) noexcept {
     return materials_.Acquire(material);
 }

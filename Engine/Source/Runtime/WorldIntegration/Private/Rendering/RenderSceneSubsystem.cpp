@@ -814,6 +814,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (component.IsSelfShadowOnly()) {
                     flags |= render::RenderInstanceSelfShadowOnly;
                 }
+
+                // 거리장 장면·동적 간접 조명(Renderer 37.5b절 RD2a — 앞 둘은 기본 참)이다.
+                if (!component.AffectsDistanceFieldLighting()) {
+                    flags |= render::RenderInstanceNoDistanceField;
+                }
+
+                if (!component.AffectsDynamicIndirectLighting()) {
+                    flags |= render::RenderInstanceNoDynamicIndirect;
+                }
+
+                if (component.AffectsIndirectLightingWhileHidden()) {
+                    flags |= render::RenderInstanceIndirectWhileHidden;
+                }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
         if (mark != EditorSelectionMark::None) {

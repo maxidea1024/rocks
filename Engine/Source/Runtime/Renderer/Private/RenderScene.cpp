@@ -1160,6 +1160,9 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
     bool worldOffsetActive = false;
     sections.pixelAnimation = false;
+    // 거리장 구성이다(37.5b절 1).
+    bool opaqueSection = false;
+    bool excludedSection = false;
     float worldOffsetExtent = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
@@ -1247,6 +1250,10 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                             (material->traits.usesWpo &&
                              (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
         worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
+
+        opaqueSection = opaqueSection || !TranslucentPassNeeded(material->traits);
+        excludedSection = excludedSection || SingleLayerWaterPassNeeded(material->traits) ||
+                          SkyPassNeeded(material->traits);
 
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
@@ -1345,8 +1352,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     skySections_ += sections.sky;
     ++drawItemRebuilds_;
     const float extent = worldOffsetActive ? worldOffsetExtent : 0.0f;
-    const bool changed =
-        extent != sections.worldOffsetExtent || worldOffsetActive != sections.worldOffsetActive;
+    const bool distanceField = opaqueSection && !excludedSection;
+    const bool changed = extent != sections.worldOffsetExtent ||
+                         worldOffsetActive != sections.worldOffsetActive ||
+                         distanceField != sections.distanceField;
+    sections.distanceField = distanceField;
     sections.worldOffsetActive = worldOffsetActive;
     sections.worldOffsetExtent = extent;
     if (changed) {

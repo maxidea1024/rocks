@@ -97,6 +97,12 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightDistance.minScreenRadius == render::LightDistanceSettings{}.minScreenRadius);
     CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
     CHECK(system.viewDistanceScale == 1.0);
+    const render::DistanceFieldSettings distanceFields;
+    CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
+    CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
+    CHECK(system.distanceFields.uploadLimitBytes == distanceFields.uploadLimitBytes);
+    CHECK(system.distanceFields.forceMips == 0);
+    CHECK(system.distanceFields.surfaceExpand == distanceFields.surfaceExpand);
 
     render::RendererDesc applied;
     render::RendererGpuDesc appliedGpu;
@@ -165,6 +171,12 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
     REQUIRE(Assign(context, "render.depth_prepass", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
+    REQUIRE(Assign(context, "render.distance_fields.upload_limit_kb", "64"));
+    REQUIRE(Assign(context, "render.distance_fields.force_mips", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.surface_expand", "1"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
 
@@ -194,6 +206,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.lightDistance.minScreenRadius == 0.5f);
     CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(system.viewDistanceScale == 0.5);
+    CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
+    CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
+    CHECK(system.distanceFields.uploadLimitBytes == 65536);
+    CHECK(system.distanceFields.surfaceExpand == 1.0f);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();

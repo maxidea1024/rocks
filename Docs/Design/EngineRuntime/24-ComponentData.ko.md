@@ -270,6 +270,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | `castFarShadow`·`castInsetShadow`·`castHiddenShadow`·`castCinematicShadow`·`castShadowAsTwoSided`·`selfShadowOnly` | 모두 거짓 | |
 | `castVolumetricTranslucentShadow` | 거짓 | |
 | `affectDynamicIndirectLighting`·`affectDistanceFieldLighting` | 참·참 | |
+| `affectIndirectLightingWhileHidden` | 거짓 | 숨은 메시를 그리지 않고 장면에만 남겨 거리장·간접 조명을 채운다(Renderer 37.5b절). `affectDynamicIndirectLighting`이 켜졌을 때만 |
 | `receiveMobileCsmShadows`·`singleSampleShadowFromStationaryLights` | 참·거짓 | |
 | `receivesDecals` | 참 | |
 | `renderInMainPass`·`renderInDepthPass` | 참·참 | |

@@ -24,6 +24,10 @@ public:
     virtual Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept = 0;
     virtual void ReleaseMesh(const RenderMeshKey& mesh) noexcept = 0;
     virtual bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept = 0;
+    // 메시 기술을 실은 추가를 packet에 넣었다(제출 전 한 번)·그 packet이 거부됐다(Commit(false)).
+    // 거리장 스트리밍 소스의 렌더러 참조다(37.5b절 — 렌더러는 받은 추가마다 소스를 한 번 놓는다).
+    virtual void NoteMeshAddSent(const RenderMeshKey& mesh) noexcept = 0;
+    virtual void NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept = 0;
     virtual Result<void> AcquireMaterial(AssetId material) noexcept = 0;
     virtual void ReleaseMaterial(AssetId material) noexcept = 0;
     virtual bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept = 0;

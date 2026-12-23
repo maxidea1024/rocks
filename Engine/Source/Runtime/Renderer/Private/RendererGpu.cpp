@@ -1,5 +1,6 @@
 #include <Renderer/RendererGpu.h>
 
+#include "OwnedBuffer.h"
 #include "RendererMaterialDraw.h"
 #include "RendererParticleGeometry.h"
 #include "RendererPostMaterials.h"
@@ -648,7 +649,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
-      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
+      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
+      distanceFields_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1462,6 +1464,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 장면 거리장 CS(37.5b절)다. 옛 쿠킹이거나 OpenGL이면 없다(거리장 준비가 알린다).
+    DistanceFieldShaders distanceFieldShaders;
+    if (auto opened = OpenDistanceFieldShaders(*allocator_, shaders, distanceFieldShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1659,6 +1668,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
     sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
+    distanceFields_.SetShaders(Move(distanceFieldShaders));
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
@@ -2967,6 +2977,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     sparseVolumeTextureGpu_.Clear();
+    distanceFields_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -3082,6 +3093,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeVoxelGrid_ = HeterogeneousVolumeVoxelGridShaders{};
     heterogeneousVolumePreshaded_ = UniquePtr<HeterogeneousVolumePreshadedShaders>{};
     sparseVolumeTextureShaders_ = SparseVolumeTextureShaders{};
+    distanceFields_.SetShaders(DistanceFieldShaders{});
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -3137,6 +3149,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
 
     // 줄이기만 하므로 실패하지 않는다.
     (void)decalSkipReports_.TryResize(kept);
+    distanceFields_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -5186,43 +5199,6 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     return entry;
 }
 
-Result<RenderHandle> RendererGpu::CreateOwnedBuffer(graphics::Device& device,
-                                                    RenderHandleTable& handles,
-                                                    graphics::BufferUsage usage,
-                                                    Span<const uint8> contents,
-                                                    const char* name) noexcept {
-    auto handle = handles.Reserve(RenderResourceKind::Buffer);
-    if (!handle) {
-        return Result<RenderHandle>::Failure(handle.Error());
-    }
-
-    graphics::BufferDesc desc;
-    desc.size = contents.Size();
-    desc.usage = usage;
-    auto buffer = device.CreateBuffer(desc, contents);
-    const auto abandon = [&handles, &handle, name](ErrorCode error) noexcept {
-        (void)handles.MarkFailed(handle.Value(), error);
-        if (auto begun = handles.BeginRetire(handle.Value());
-            !begun || !handles.Remove(handle.Value())) {
-            Log::Error(LogRenderer, "Renderer {Name} handle {Index} could not be removed", name,
-                       handle.Value().slot.index);
-        }
-    };
-
-    if (!buffer) {
-        abandon(buffer.Error());
-        return Result<RenderHandle>::Failure(buffer.Error());
-    }
-
-    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
-        device.Retire(buffer.Value());
-        abandon(bound.Error());
-        return Result<RenderHandle>::Failure(bound.Error());
-    }
-
-    return Result<RenderHandle>::Success(handle.Value());
-}
-
 Result<RenderHandle> RendererGpu::ParticleIndexBuffer(graphics::Device& device,
                                                       RenderHandleTable& handles,
                                                       RenderParticleShape shape) noexcept {
@@ -5948,6 +5924,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // sparse volume texture 갱신이 view pass보다 먼저다(48.8절 9 — UE BeginAsyncUpdate 자리).
     if (auto prepared = PrepareSparseVolumeTextures(device, handles, graph, cache, retired);
+        !prepared) {
+        return prepared;
+    }
+
+    // 장면 거리장도 view pass보다 먼저다(37.5b절 — UE UpdateGpuScene 뒤의 distance field 갱신
+    // 자리).
+    const DistanceFieldGpuFrame distanceFieldFrame{
+        device, handles, graph, cache, *shaders_, retired, renderer_->FrameNumber()};
+    if (auto prepared =
+            distanceFields_.Prepare(distanceFieldFrame, renderer_->DistanceFields(), scene);
         !prepared) {
         return prepared;
     }

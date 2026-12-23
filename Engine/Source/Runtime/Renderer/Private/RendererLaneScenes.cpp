@@ -139,6 +139,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         renderer_.SetMaxParticleDataElements(device.Caps().limits.texelBufferElements);
         // 방식 능력은 이 장치의 것이다(36.4a절 — 낮춤 판단이 적용 안에서 쓴다).
         renderer_.SetIndirectLightingCaps(gpu_.IndirectLightingCapsFor(device));
+        // 거리장 능력과 atlas 크기 상한도 이 장치의 것이다(37.5b절 RDD16).
+        renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device));
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         // 노출 readback 회수는 BuildViews(ApplyFrame) 앞이다(51.4.1절 — UE 지연 2프레임).
@@ -173,7 +175,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
                                      Array<RenderHandle>& retired) noexcept {
     if (!packetsApplied_) {
         for (const RendererFramePacket& packet : packets) {
-            ReleaseUnappliedSparseVolumeTextureSources(packet);
+            ReleaseUnappliedStreamSources(packet);
         }
     }
 

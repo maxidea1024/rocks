@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderBase/ProjectShaderSettings.h>
 #include <Renderer/DebugPrint.h>
+#include <Renderer/DistanceFieldSettings.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
@@ -87,6 +88,8 @@ struct RendererSystemSettings {
     double viewDistanceScale = 1.0;
     // render.particles.*다(53.13절).
     ParticleDrawSettings particles;
+    // render.distance_fields.*다(37.5b절).
+    DistanceFieldSettings distanceFields;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.

@@ -266,6 +266,18 @@ public:
         return rows_[row].pixelAnimation;
     }
 
+    // 머티리얼이 거리장에 넣을 수 있는 구성인가다(37.5b절 1 — UE StaticMeshSceneProxy):
+    // 불투명·마스크 section이 하나 이상이고 하늘·Single Layer Water section이 없다. 바뀌면 변경
+    // 행이 된다.
+    bool HasDistanceFieldMaterials(uint32 row) const noexcept {
+        return rows_[row].distanceField;
+    }
+
+    // 그리기 거리와 WPO 끄기 거리의 배율이다(SetViewDistanceScale).
+    double ViewDistanceScale() const noexcept {
+        return viewDistanceScale_;
+    }
+
     // WPO 끄기 거리 × 배율의 제곱(cm²)이다. 0이면 끄기 거리가 없다.
     double WorldOffsetDisableDistanceSquared(uint32 row) const noexcept;
 
@@ -494,6 +506,8 @@ private:
         float worldOffsetExtent = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
+        // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
+        bool distanceField = false;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).

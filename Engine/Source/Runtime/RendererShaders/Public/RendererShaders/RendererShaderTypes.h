@@ -495,6 +495,17 @@ ROCKS_SHADER_TYPE_NAME(SparseVolumeTexturePageTableUpdateComputeType,
 // 스레드, 파라미터 SparseVolumeTextureSample(버퍼 view slot 0 = 표본 입력, 쓰기 버퍼 slot 0 =
 // 결과)와 root 상수 SparseVolumeTextureSampleRoot다.
 ROCKS_SHADER_TYPE_NAME(SparseVolumeTextureSampleComputeType, "SparseVolumeTextureSampleCompute");
+// 장면 거리장 CS 셋이다(37.5b절 3.4 — OpenGL 밖의 형식). 원문
+// DistanceField/DistanceFieldAtlasUpload·DistanceFieldAtlasCopy·DistanceFieldSample.rsf:
+// - brick 올리기(8³ 스레드가 brick 하나): 버퍼 view slot 0·1 = brick 번호·voxel byte, 쓰기 텍스처
+//   slot 0 = atlas, root 상수 DistanceFieldAtlasUploadRoot,
+// - atlas 옮기기(8³ 스레드): 이전 atlas Load, 쓰기 텍스처 slot 0 = 새 atlas,
+// - 표본 대조(64 스레드 — 시험·진단): 버퍼 view slot 0–3 = 객체·에셋·칸 값·표본 입력, atlas, 쓰기
+// 버퍼
+//   slot 0 = 결과, root 상수 DistanceFieldSampleRoot.
+ROCKS_SHADER_TYPE_NAME(DistanceFieldAtlasUploadComputeType, "DistanceFieldAtlasUploadCompute");
+ROCKS_SHADER_TYPE_NAME(DistanceFieldAtlasCopyComputeType, "DistanceFieldAtlasCopyCompute");
+ROCKS_SHADER_TYPE_NAME(DistanceFieldSampleComputeType, "DistanceFieldSampleCompute");
 // 반투명 조명 볼륨 CS 둘(52.5절 TLV1 — Deferred만)이다. 원문
 // Lighting/TranslucencyLightingVolumeClear.rsf·TranslucencyLightingVolumeProbe.rsf: clear(4³
 // 스레드, 쓰기 텍스처 slot 0–3 = ambient inner·outer, directional inner·outer — UE
@@ -618,6 +629,18 @@ inline constexpr char SparseVolumePageTableUpdatesName[] = "sparseVolumePageTabl
 inline constexpr char SparseVolumePageTableName[] = "sparseVolumePageTable";
 inline constexpr char SparseVolumeSampleInputsName[] = "sparseVolumeSampleInputs";
 inline constexpr char SparseVolumeSampleResultsName[] = "sparseVolumeSampleResults";
+// 장면 거리장 자원의 이름이다(37.5b절 — 읽는 넷은 DistanceFieldSceneCommon.rsh의 계약이다).
+inline constexpr char DistanceFieldObjectsName[] = "distanceFieldObjects";
+inline constexpr char DistanceFieldAssetsName[] = "distanceFieldAssets";
+inline constexpr char DistanceFieldIndirectionName[] = "distanceFieldIndirection";
+inline constexpr char DistanceFieldUploadBricksName[] = "distanceFieldUploadBricks";
+inline constexpr char DistanceFieldUploadDataName[] = "distanceFieldUploadData";
+inline constexpr char DistanceFieldUploadTargetName[] = "distanceFieldUploadTarget";
+inline constexpr char DistanceFieldCopyTargetName[] = "distanceFieldCopyTarget";
+inline constexpr char DistanceFieldSampleInputsName[] = "distanceFieldSampleInputs";
+inline constexpr char DistanceFieldSampleResultsName[] = "distanceFieldSampleResults";
+// 표본 대조 CS의 묶음 스레드 수다.
+inline constexpr uint32 DistanceFieldSampleGroupSize = 64;
 // 올리기·page table CS 묶음 스레드 수다.
 inline constexpr uint32 SparseVolumeTextureUploadGroupSize = 64;
 // 격자 래스터 머티리얼 CS(47.5f절 HV7b1 — UE RasterizeBottomLevelOrthoGridCS, 단일 산란 원문)다.

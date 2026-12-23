@@ -37,6 +37,7 @@
 #include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
+#include <Renderer/DistanceFieldGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -1074,6 +1075,21 @@ public:
     // 이 렌더러가 장치에서 쓸 수 있는 동적 GI 방식 능력이다(36.4a절 — VoxelConeTracing 구현 참,
     // 장치는 VoxelConeTracingDeviceSupported). 호스트가 Renderer::SetIndirectLightingCaps로 넣는다.
     IndirectLightingCaps IndirectLightingCapsFor(const graphics::Device& device) const noexcept;
+
+    // 이 장치에서 쓸 수 있는 장면 거리장 능력이다(37.5b절 RDD16). 호스트가
+    // Renderer::SetDistanceFieldCaps로 넣는다.
+    DistanceFieldCaps DistanceFieldCapsFor(const graphics::Device& device) const noexcept {
+        return DistanceFieldCapsOf(device);
+    }
+
+    // 장면 거리장의 GPU 자원이다(37.5b절 3.4 — binding 조회, 시험·진단의 표본 대조).
+    DistanceFieldGpu& DistanceFields() noexcept {
+        return distanceFields_;
+    }
+
+    const DistanceFieldGpu& DistanceFields() const noexcept {
+        return distanceFields_;
+    }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
@@ -2621,12 +2637,6 @@ private:
     // 실패.
     Result<RenderHandle> ParticleIndexBuffer(graphics::Device& device, RenderHandleTable& handles,
                                              RenderParticleShape shape) noexcept;
-    // contents를 담은 렌더러 소유 버퍼를 만들어 handle로 준다. name은 Error에 쓰는 이름이다.
-    static Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device,
-                                                  RenderHandleTable& handles,
-                                                  graphics::BufferUsage usage,
-                                                  Span<const uint8> contents,
-                                                  const char* name) noexcept;
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -3180,6 +3190,8 @@ private:
     bool particleIndicesFailureReported_ = false;
     // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
     TerrainGeometryCache terrainGeometry_;
+    // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
+    DistanceFieldGpu distanceFields_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는
     // sink로 간다).
     SystemTextureHandles systemTextures_;

@@ -1,0 +1,507 @@
+#include <Renderer/DistanceFieldScene.h>
+
+#include <Core/Math/BoxSphereBounds.h>
+#include <Core/Math/MathUtility.h>
+#include <RenderData/RenderMeshDistanceField.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/MeshDistanceFieldStreaming.h>
+#include <Renderer/RenderScene.h>
+#include <Shared/DistanceFieldSceneLayout.h>
+
+// 장면의 거리장 객체 표다(Docs/Design/Renderer 37.5b절, UE DistanceFieldObjectManagement.cpp).
+namespace rocks::render {
+
+namespace {
+
+// 한 갱신에 원하는 mip 수를 다시 보는 객체 수의 하한과, 전체를 도는 갱신 수다.
+constexpr uint32 DistanceFieldScanMinimum = 4096;
+constexpr uint32 DistanceFieldScanFrames = 8;
+// 이보다 작은 변화(cm)는 바뀐 상자로 내지 않는다.
+constexpr double DistanceFieldMoveTolerance = 0.01;
+// 두 상자를 합친 반 크기가 이만큼(cm) 넘게 커지면 앞뒤 상자를 따로 낸다.
+constexpr double DistanceFieldMergeGrowth = 100.0;
+constexpr float UnlimitedDrawDistanceSquared = NumericLimits<float>::Max();
+constexpr uint32 MatrixColumnCount = 3;
+
+double MinimumAxisScale(const Mat4d& matrix) noexcept {
+    return math::Min(math::Min(matrix.GetScaledAxis(0).Length(), matrix.GetScaledAxis(1).Length()),
+                     matrix.GetScaledAxis(2).Length());
+}
+
+bool IsNearlySame(const Mat4d& a, const Mat4d& b) noexcept {
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            if (math::Abs(a.At(row, column) - b.At(row, column)) > DistanceFieldMoveTolerance) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool IsNearlySame(const Vec3d& a, const Vec3d& b) noexcept {
+    return math::Abs(a.x - b.x) <= DistanceFieldMoveTolerance &&
+           math::Abs(a.y - b.y) <= DistanceFieldMoveTolerance &&
+           math::Abs(a.z - b.z) <= DistanceFieldMoveTolerance;
+}
+
+Box<double> UnionOf(const Box<double>& a, const Box<double>& b) noexcept {
+    Box<double> out;
+    out.min = Vec3d(math::Min(a.min.x, b.min.x), math::Min(a.min.y, b.min.y),
+                    math::Min(a.min.z, b.min.z));
+    out.max = Vec3d(math::Max(a.max.x, b.max.x), math::Max(a.max.y, b.max.y),
+                    math::Max(a.max.z, b.max.z));
+    return out;
+}
+
+Box<double> FieldWorldBounds(const Vec3d& center, const Vec3d& extent,
+                             const Mat4d& localToWorld) noexcept {
+    const BoxSphereBounds<double> world = TransformBoxSphereBounds(
+        BoxSphereBounds<double>{center, extent, extent.Length()}, localToWorld);
+    Box<double> out;
+    out.min = world.origin - world.boxExtent;
+    out.max = world.origin + world.boxExtent;
+    return out;
+}
+
+bool TouchesRange(const Box<double>& bounds, const Vec3d& origin, double extent) noexcept {
+    return bounds.min.x <= origin.x + extent && bounds.max.x >= origin.x - extent &&
+           bounds.min.y <= origin.y + extent && bounds.max.y >= origin.y - extent &&
+           bounds.min.z <= origin.z + extent && bounds.max.z >= origin.z - extent;
+}
+
+// 행렬의 열 셋이다(dot(float4(p, 1), 열 j) = 결과 j).
+void WriteMatrixColumns(const Mat4d& matrix, shader::ShaderFloat4* out) noexcept {
+    for (uint32 column = 0; column < MatrixColumnCount; ++column) {
+        const int at = static_cast<int>(column);
+        out[column] = {static_cast<float>(matrix.At(0, at)), static_cast<float>(matrix.At(1, at)),
+                       static_cast<float>(matrix.At(2, at)), static_cast<float>(matrix.At(3, at))};
+    }
+}
+
+shader::ShaderFloat4 VectorFloat4(const Vec3d& value, float w) noexcept {
+    return {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z),
+            w};
+}
+
+uint32 ObjectFlagsOf(uint32 sceneFlags) noexcept {
+    const auto flag = [sceneFlags](uint32 bit, uint32 value) noexcept {
+        return (sceneFlags & bit) != 0 ? value : 0u;
+    };
+    return flag(RenderInstanceMovable, DistanceFieldObjectOftenMoving) |
+           flag(RenderInstanceCastShadow, DistanceFieldObjectCastShadow) |
+           flag(RenderInstanceVisible, DistanceFieldObjectVisible) |
+           flag(RenderInstanceIndirectWhileHidden, DistanceFieldObjectIndirectWhileHidden);
+}
+
+// 객체 칸을 쓴다(37.5b절 3.4). 변환을 뒤집을 수 없으면 거짓이다.
+bool WriteDistanceFieldObject(const RenderScene& scene, uint32 row, uint32 gpuRow,
+                              const MeshDistanceFieldStreaming& streaming, uint32 asset,
+                              const Box<double>& bounds, float surfaceExpand,
+                              shader::ShaderFloat4* out) noexcept {
+    const Vec3d& fieldCenter = streaming.Center(asset);
+    const Vec3d& fieldExtent = streaming.Extent(asset);
+    const Vec3d center = bounds.Center();
+    const Vec3d extent = bounds.HalfExtents();
+    shader::ShaderFloat3 high;
+    shader::ShaderFloat3 low;
+    SplitDoubleFloat(center, high, low);
+    const Vec3d origin(static_cast<double>(high.x), static_cast<double>(high.y),
+                       static_cast<double>(high.z));
+
+    // 상자 공간 → 메시 공간 → 상대 world다.
+    const double volumeToMesh = fieldExtent.MaxComponent();
+    const Mat4d volumeToWorld = Mat4d::Scale(Vec3d::Splat(volumeToMesh)) *
+                                Mat4d::Translation(fieldCenter) * scene.LocalToWorld(row) *
+                                Mat4d::Translation(-origin);
+    auto worldToVolume = volumeToWorld.TryInverse();
+    if (!worldToVolume || !worldToVolume.Value().IsFinite()) {
+        return false;
+    }
+
+    out[DistanceFieldObjectCenterHigh] = {high.x, high.y, high.z,
+                                          static_cast<float>(ObjectFlagsOf(scene.Flags(row)))};
+    out[DistanceFieldObjectCenterLow] = {low.x, low.y, low.z, static_cast<float>(extent.Length())};
+    out[DistanceFieldObjectExtent] =
+        VectorFloat4(extent, gpuRow == NoGpuSceneRow ? -1.0f : static_cast<float>(gpuRow));
+    WriteMatrixColumns(worldToVolume.Value(), out + DistanceFieldObjectWorldToVolume);
+    WriteMatrixColumns(volumeToWorld, out + DistanceFieldObjectVolumeToWorld);
+
+    // 광선이 두 voxel 사이의 표면도 맞히도록 표면을 조금 넓힌다. 거의 양면이면 음수로 알린다.
+    const Vec3d volumeExtent = fieldExtent * (1.0 / volumeToMesh);
+    const RenderMeshDistanceFieldMip& finest = streaming.Mips(asset)[0];
+    const Vec3d voxels(
+        static_cast<double>(finest.brickCountX) * RenderMeshDistanceFieldUniqueBrickSize,
+        static_cast<double>(finest.brickCountY) * RenderMeshDistanceFieldUniqueBrickSize,
+        static_cast<double>(finest.brickCountZ) * RenderMeshDistanceFieldUniqueBrickSize);
+    const double expand = (volumeExtent * static_cast<double>(surfaceExpand) / voxels).Length();
+    out[DistanceFieldObjectVolumeExtent] = VectorFloat4(
+        volumeExtent, static_cast<float>(streaming.IsMostlyTwoSided(asset) ? -expand : expand));
+
+    const DrawDistanceRange& range = scene.DrawDistance(row);
+    const double scale = scene.ViewDistanceScale();
+    const double farthest = math::Square(range.maximum * scale);
+    out[DistanceFieldObjectDrawDistance] = {
+        static_cast<float>(math::Square(math::Max(range.minimum, 0.0) * scale)),
+        range.maximum > 0.0 && farthest < static_cast<double>(UnlimitedDrawDistanceSquared)
+            ? static_cast<float>(farthest)
+            : UnlimitedDrawDistanceSquared,
+        static_cast<float>(asset), 0.0f};
+
+    const Vec3d axisScale(volumeToWorld.GetScaledAxis(0).Length(),
+                          volumeToWorld.GetScaledAxis(1).Length(),
+                          volumeToWorld.GetScaledAxis(2).Length());
+    out[DistanceFieldObjectVolumeScale] = VectorFloat4(
+        axisScale, static_cast<float>(math::Min(math::Min(axisScale.x, axisScale.y), axisScale.z)));
+    return true;
+}
+
+} // namespace
+
+bool IsDistanceFieldRow(const RenderScene& scene, uint32 row) noexcept {
+    const uint32 flags = scene.Flags(row);
+    if (scene.Kind(row) != RenderInstanceKind::StaticMesh ||
+        (flags & RenderInstanceNoDistanceField) != 0 || !scene.HasDistanceFieldMaterials(row)) {
+        return false;
+    }
+
+    // 숨은 객체는 그림자를 드리우거나 숨은 채 간접 조명에 기여할 때만 들어간다.
+    const bool shadow = (flags & RenderInstanceCastShadow) != 0;
+    const bool indirect = (flags & RenderInstanceNoDynamicIndirect) == 0;
+    const bool visible = (flags & RenderInstanceVisible) != 0;
+    const bool contributes =
+        shadow || (indirect && (visible || (flags & RenderInstanceIndirectWhileHidden) != 0));
+    return contributes &&
+           MinimumAxisScale(scene.LocalToWorld(row)) >= DistanceFieldMinObjectScale &&
+           scene.WorldBounds(row).sphereRadius < DistanceFieldMaxObjectRadius;
+}
+
+uint32 DistanceFieldWantedMips(const Box<double>& bounds,
+                               Span<const DistanceFieldViewRange> views) noexcept {
+    uint32 wanted = 1;
+    for (const DistanceFieldViewRange& view : views) {
+        if (TouchesRange(bounds, view.origin, view.threeMipExtent)) {
+            return RenderMeshDistanceFieldMips;
+        }
+
+        if (TouchesRange(bounds, view.origin, view.twoMipExtent)) {
+            wanted = 2;
+        }
+    }
+
+    return wanted;
+}
+
+DistanceFieldScene::DistanceFieldScene(Allocator& allocator) noexcept
+    : objects_(allocator), objectOfRow_(allocator), rows_(allocator), dirtyObjects_(allocator),
+      dirtyRanges_(allocator),
+      modified_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)} {
+}
+
+Result<void> DistanceFieldScene::Update(const RenderScene& scene, const GpuScene& gpuScene,
+                                        MeshDistanceFieldStreaming& streaming,
+                                        const DistanceFieldSceneInput& input) noexcept {
+    modified_[0].Clear();
+    modified_[1].Clear();
+    const bool follows = synced_ && scene.ApplyCount() == appliedCount_ + 1 &&
+                         scene.ViewDistanceScale() == viewDistanceScale_ &&
+                         input.surfaceExpand == surfaceExpand_;
+    if (!follows) {
+        Clear(streaming);
+    }
+
+    synced_ = false;
+    everythingChanged_ = !follows;
+    if (auto refreshed = Refresh(scene, gpuScene, streaming, input); !refreshed) {
+        return refreshed;
+    }
+
+    if (auto built = BuildDirtyRanges(); !built) {
+        return built;
+    }
+
+    appliedCount_ = scene.ApplyCount();
+    viewDistanceScale_ = scene.ViewDistanceScale();
+    surfaceExpand_ = input.surfaceExpand;
+    synced_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> DistanceFieldScene::Refresh(const RenderScene& scene, const GpuScene& gpuScene,
+                                         MeshDistanceFieldStreaming& streaming,
+                                         const DistanceFieldSceneInput& input) noexcept {
+    if (auto grown = objectOfRow_.TryEnsureCapacity(scene.RowCount()); !grown) {
+        return grown;
+    }
+
+    while (objectOfRow_.Size() < scene.RowCount()) {
+        (void)objectOfRow_.TryPushBack(NoDistanceFieldObject);
+    }
+
+    if (everythingChanged_) {
+        for (uint32 row = 0; row < scene.RowCount(); ++row) {
+            if (scene.IsRowAlive(row)) {
+                if (auto updated = UpdateRow(row, scene, gpuScene, streaming, input); !updated) {
+                    return updated;
+                }
+            }
+        }
+    } else {
+        for (const uint32 row : scene.RemovedRows()) {
+            if (const uint32 object = ObjectOf(row); object != NoDistanceFieldObject) {
+                if (auto removed = RemoveObject(object, streaming); !removed) {
+                    return removed;
+                }
+            }
+        }
+
+        for (const uint32 row : scene.DirtyRows()) {
+            if (scene.IsRowAlive(row)) {
+                if (auto updated = UpdateRow(row, scene, gpuScene, streaming, input); !updated) {
+                    return updated;
+                }
+            }
+        }
+    }
+
+    // GPU Scene 행이 늦게 배정된 객체다(장면 행은 바뀌지 않는다).
+    for (uint32 index = 0; waitingGpuRows_ != 0 && index < objects_.Size(); ++index) {
+        Object& object = objects_[index];
+        const uint32 gpuRow =
+            object.waitsForGpuRow ? gpuScene.GpuRowOf(object.sceneRow) : NoGpuSceneRow;
+        if (gpuRow == NoGpuSceneRow) {
+            continue;
+        }
+
+        if (auto marked = MarkDirty(index); !marked) {
+            return marked;
+        }
+
+        rows_[usize{index} * DistanceFieldObjectFloat4Count + DistanceFieldObjectExtent].w =
+            static_cast<float>(gpuRow);
+        object.waitsForGpuRow = false;
+        --waitingGpuRows_;
+    }
+
+    // view가 움직이면 원하는 mip 수가 바뀐다. 객체를 나눠 훑는다.
+    const uint32 count = ObjectCount();
+    if (!input.views.IsEmpty() && count != 0) {
+        const uint32 scan =
+            math::Min(count, math::Max(DistanceFieldScanMinimum, count / DistanceFieldScanFrames));
+        for (uint32 step = 0; step < scan; ++step) {
+            scanCursor_ = scanCursor_ + 1 < count ? scanCursor_ + 1 : 0;
+            Object& object = objects_[scanCursor_];
+            SetWanted(object, DistanceFieldWantedMips(object.bounds, input.views), streaming);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
+                                           const GpuScene& gpuScene,
+                                           MeshDistanceFieldStreaming& streaming,
+                                           const DistanceFieldSceneInput& input) noexcept {
+    uint32 index = ObjectOf(row);
+    const uint32 asset = IsDistanceFieldRow(scene, row)
+                             ? streaming.AssetOf(scene.Mesh(row).slot.index)
+                             : NoDistanceFieldAsset;
+    const bool moving = (scene.Flags(row) & RenderInstanceMovable) != 0;
+    if (index != NoDistanceFieldObject &&
+        (objects_[index].asset != asset || objects_[index].moving != moving)) {
+        if (auto removed = RemoveObject(index, streaming); !removed) {
+            return removed;
+        }
+
+        index = NoDistanceFieldObject;
+    }
+
+    if (asset == NoDistanceFieldAsset) {
+        return Result<void>::Success();
+    }
+
+    const Mat4d& localToWorld = scene.LocalToWorld(row);
+    const Box<double> bounds =
+        FieldWorldBounds(streaming.Center(asset), streaming.Extent(asset), localToWorld);
+    const uint32 gpuRow = gpuScene.GpuRowOf(row);
+    shader::ShaderFloat4 encoded[DistanceFieldObjectFloat4Count] = {};
+    if (!WriteDistanceFieldObject(scene, row, gpuRow, streaming, asset, bounds, input.surfaceExpand,
+                                  encoded)) {
+        return index != NoDistanceFieldObject ? RemoveObject(index, streaming)
+                                              : Result<void>::Success();
+    }
+
+    if (index == NoDistanceFieldObject) {
+        const usize count = objects_.Size() + 1;
+        if (auto grown = objects_.TryEnsureCapacity(count); !grown) {
+            return grown;
+        }
+
+        if (auto grown = rows_.TryEnsureCapacity(count * DistanceFieldObjectFloat4Count); !grown) {
+            return grown;
+        }
+
+        if (auto marked = MarkDirty(ObjectCount()); !marked) {
+            return marked;
+        }
+
+        if (auto added = AddModified(moving, bounds); !added) {
+            return added;
+        }
+
+        index = ObjectCount();
+        Object object;
+        object.sceneRow = row;
+        object.asset = asset;
+        object.moving = moving;
+        object.localToWorld = localToWorld;
+        object.bounds = bounds;
+        (void)objects_.TryPushBack(object);
+        (void)rows_.TryResize(count * DistanceFieldObjectFloat4Count);
+        objectOfRow_[row] = index;
+        streaming.AddObject(asset, object.wanted);
+    } else {
+        Object& object = objects_[index];
+        if (auto marked = MarkDirty(index); !marked) {
+            return marked;
+        }
+
+        const bool same = IsNearlySame(object.localToWorld, localToWorld) &&
+                          IsNearlySame(object.bounds.HalfExtents(), bounds.HalfExtents());
+        if (!same) {
+            // 조금 움직였으면 합친 상자 하나, 멀리 갔으면 앞뒤 상자 둘이다.
+            const Box<double> merged = UnionOf(object.bounds, bounds);
+            const Vec3d growth =
+                merged.HalfExtents() - object.bounds.HalfExtents() - bounds.HalfExtents();
+            const bool together = growth.MaxComponent() < DistanceFieldMergeGrowth;
+            if (auto added = AddModified(moving, together ? merged : object.bounds); !added) {
+                return added;
+            }
+
+            if (!together) {
+                if (auto added = AddModified(moving, bounds); !added) {
+                    return added;
+                }
+            }
+
+            object.localToWorld = localToWorld;
+            object.bounds = bounds;
+        }
+    }
+
+    Object& object = objects_[index];
+    const bool waits = gpuRow == NoGpuSceneRow;
+    waitingGpuRows_ += waits ? 1u : 0u;
+    waitingGpuRows_ -= object.waitsForGpuRow ? 1u : 0u;
+    object.waitsForGpuRow = waits;
+    for (uint32 at = 0; at < DistanceFieldObjectFloat4Count; ++at) {
+        rows_[usize{index} * DistanceFieldObjectFloat4Count + at] = encoded[at];
+    }
+
+    // 새로 왔거나 움직인 객체는 바로 본다.
+    if (!input.views.IsEmpty()) {
+        SetWanted(object, DistanceFieldWantedMips(bounds, input.views), streaming);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DistanceFieldScene::RemoveObject(uint32 object,
+                                              MeshDistanceFieldStreaming& streaming) noexcept {
+    // 할당이 필요한 것을 먼저 한다(실패하면 객체가 그대로다).
+    const Object removed = objects_[object];
+    const uint32 last = ObjectCount() - 1;
+    if (object != last) {
+        if (auto marked = MarkDirty(object); !marked) {
+            return marked;
+        }
+    }
+
+    if (auto added = AddModified(removed.moving, removed.bounds); !added) {
+        return added;
+    }
+
+    streaming.RemoveObject(removed.asset, removed.wanted);
+    waitingGpuRows_ -= removed.waitsForGpuRow ? 1u : 0u;
+    objectOfRow_[removed.sceneRow] = NoDistanceFieldObject;
+    if (object != last) {
+        objects_[object] = objects_[last];
+        objectOfRow_[objects_[object].sceneRow] = object;
+        for (uint32 at = 0; at < DistanceFieldObjectFloat4Count; ++at) {
+            rows_[usize{object} * DistanceFieldObjectFloat4Count + at] =
+                rows_[usize{last} * DistanceFieldObjectFloat4Count + at];
+        }
+    }
+
+    (void)objects_.TryPopBack();
+    (void)rows_.TryResize(usize{last} * DistanceFieldObjectFloat4Count);
+    return Result<void>::Success();
+}
+
+void DistanceFieldScene::Clear(MeshDistanceFieldStreaming& streaming) noexcept {
+    for (const Object& object : objects_) {
+        streaming.RemoveObject(object.asset, object.wanted);
+        objectOfRow_[object.sceneRow] = NoDistanceFieldObject;
+    }
+
+    objects_.Clear();
+    rows_.Clear();
+    dirtyObjects_.Clear();
+    dirtyRanges_.Clear();
+    modified_[0].Clear();
+    modified_[1].Clear();
+    waitingGpuRows_ = 0;
+    scanCursor_ = 0;
+    synced_ = false;
+}
+
+Result<void> DistanceFieldScene::AddModified(bool moving, const Box<double>& bounds) noexcept {
+    // 전체가 바뀌었으면 목록이 뜻이 없다.
+    return everythingChanged_ ? Result<void>::Success()
+                              : modified_[moving ? 1 : 0].TryPushBack(bounds);
+}
+
+Result<void> DistanceFieldScene::MarkDirty(uint32 object) noexcept {
+    return dirtyObjects_.TryPushBack(object);
+}
+
+void DistanceFieldScene::SetWanted(Object& object, uint32 wanted,
+                                   MeshDistanceFieldStreaming& streaming) noexcept {
+    if (object.wanted != wanted) {
+        streaming.ChangeObject(object.asset, object.wanted, wanted);
+        object.wanted = wanted;
+    }
+}
+
+Result<void> DistanceFieldScene::BuildDirtyRanges() noexcept {
+    dirtyRanges_.Clear();
+    dirtyObjects_.Sort();
+    const uint32 count = ObjectCount();
+    usize kept = 0;
+    for (usize index = 0; index < dirtyObjects_.Size(); ++index) {
+        const uint32 object = dirtyObjects_[index];
+        // 뒤에 빠진 자리와 같은 번호를 거른다.
+        if (object >= count || (kept != 0 && dirtyObjects_[kept - 1] == object)) {
+            continue;
+        }
+
+        dirtyObjects_[kept++] = object;
+        if (!dirtyRanges_.IsEmpty() &&
+            dirtyRanges_.Last().first + dirtyRanges_.Last().count == object) {
+            ++dirtyRanges_.Last().count;
+        } else if (auto pushed = dirtyRanges_.TryPushBack(ElementRange{object, 1}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return dirtyObjects_.TryResize(kept);
+}
+
+void DistanceFieldScene::MarkUploaded() noexcept {
+    dirtyObjects_.Clear();
+    dirtyRanges_.Clear();
+}
+
+} // namespace rocks::render

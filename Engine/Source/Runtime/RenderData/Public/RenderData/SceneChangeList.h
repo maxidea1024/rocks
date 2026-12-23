@@ -88,7 +88,13 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceCastInsetShadow = 1u << 13,
     // 자기 그림자만 드리운다(UE bSelfShadowOnly). 장면 전체 그림자에서 모두 빠지고, 물체별 그림자를
     // 이 인스턴스만 받는다.
-    RenderInstanceSelfShadowOnly = 1u << 14
+    RenderInstanceSelfShadowOnly = 1u << 14,
+    // 거리장 장면에 넣지 않는다(UE bAffectDistanceFieldLighting 거짓 — Renderer 37.5b절).
+    RenderInstanceNoDistanceField = 1u << 15,
+    // 동적 간접 조명에 기여하지 않는다(UE bAffectDynamicIndirectLighting 거짓).
+    RenderInstanceNoDynamicIndirect = 1u << 16,
+    // 숨어도 간접 조명에 기여한다(UE bAffectIndirectLightingWhileHidden).
+    RenderInstanceIndirectWhileHidden = 1u << 17
 };
 
 struct RenderInstanceDesc {
