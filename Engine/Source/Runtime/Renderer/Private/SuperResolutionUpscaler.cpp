@@ -8,6 +8,7 @@
 #include <RenderBase/ClearResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <Renderer/LensDistortionGpu.h>
+#include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
@@ -33,6 +34,7 @@ TraceScopeName SuperResolutionRejectName("Renderer.SuperResolutionRejectShading"
 TraceScopeName SuperResolutionSpatialName("Renderer.SuperResolutionSpatialAntiAliasing");
 TraceScopeName SuperResolutionUpdateName("Renderer.SuperResolutionUpdateHistory");
 TraceScopeName SuperResolutionResolveName("Renderer.SuperResolutionResolveHistory");
+TraceScopeName SuperResolutionVisualizeName("Renderer.SuperResolutionVisualize");
 
 // 이력 색(보통·알파나 정밀 이력)과 안쪽 텍스처의 형식이다. 셰이더의 image 형식과 같아야 한다.
 constexpr graphics::PixelFormat SuperResolutionColorFormat = graphics::PixelFormat::RG11B10Ufloat;
@@ -174,6 +176,13 @@ UpscalerComputePassInfo SuperResolutionPassInfo(uint32 index) noexcept {
         if ((permutation & SuperResolutionWriteOutputPermutation) != 0) {
             writes[2] = "tsrOutputTarget";
         }
+    } else if (permutationOf(SuperResolutionPass::VisualizeFirst,
+                             SuperResolutionVisualizePermutationCount, permutation)) {
+        fill(SuperResolutionVisualizeComputeType,
+             shader::ShaderParameterLayoutOf<SuperResolutionVisualizeParameters>(),
+             SuperResolutionVisualizeName, "super resolution visualization", permutation);
+        info.rootBytes = sizeof(SuperResolutionVisualizeConstants);
+        writes[0] = "tsrOutputTarget";
     } else {
         fill(SuperResolutionResolveHistoryComputeType,
              shader::ShaderParameterLayoutOf<SuperResolutionResolveHistoryParameters>(),
@@ -325,6 +334,10 @@ struct SuperResolutionUpscaler::Frame {
     GraphTexture closestDepth;
     GraphTexture jacobian;
     GraphTexture boundary;
+    // 가시화가 읽는 것이다. 만들지 않은 것은 null이다.
+    GraphTexture dilateMask;
+    GraphTexture decimateMask;
+    GraphTexture thinGeometry;
     // 렌즈 왜곡(54.8절)이다. 하지 않은 프레임의 LUT는 검정이다.
     bool lens = false;
     LensDistortionPlan lensDistortion;
@@ -842,6 +855,15 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         return output;
     }
 
+    if (inputs.visualization != nullptr) {
+        auto shown = AddVisualizationPasses(graph, cache, inputs, frame, output.Value());
+        if (!shown) {
+            return shown;
+        }
+
+        *inputs.visualization = shown.Value();
+    }
+
     if (auto stored = StoreHistory(graph, *context, frame); !stored) {
         return ResultType::Failure(stored.Error());
     }
@@ -1093,6 +1115,9 @@ Result<void> SuperResolutionUpscaler::AddShadingPasses(RenderGraph& graph, Pipel
     frame.boundary = field ? boundary.texture : filledMotion.texture;
     frame.rejection = rejection.texture;
     frame.edgeOffset = frame.black;
+    frame.dilateMask = dilateMask.texture;
+    frame.decimateMask = decimateMask.texture;
+    frame.thinGeometry = thinGeometry.texture;
     if (frame.plan.antiAliasingQuality == 0) {
         return Result<void>::Success();
     }
@@ -1183,6 +1208,96 @@ Result<GraphTexture> SuperResolutionUpscaler::AddHistoryPasses(RenderGraph& grap
     }
 
     return output;
+}
+
+Result<GraphTexture>
+SuperResolutionUpscaler::AddVisualizationPasses(RenderGraph& graph, PipelineCache& cache,
+                                                const UpscaleInputs& inputs, const Frame& frame,
+                                                GraphTexture output) const noexcept {
+    using ResultType = Result<GraphTexture>;
+    auto shown = CreateUpscalerTexture(
+        graph, static_cast<uint32>(frame.outputSize.x), static_cast<uint32>(frame.outputSize.y),
+        SuperResolutionFullColorFormat, "SuperResolutionVisualization");
+    if (!shown) {
+        return shown;
+    }
+
+    auto view = UpscalerWriteView(graph, shown.Value());
+    auto* parameters = graph.AllocateParameters<SuperResolutionVisualizeParameters>();
+    if (!view || parameters == nullptr) {
+        return ResultType::Failure(!view ? view.Error() : ErrorCode::OutOfMemory);
+    }
+
+    const PostSuperResolutionSettings& settings = inputs.superResolution;
+    const SuperResolutionVisualization visualization =
+        ResolveSuperResolutionVisualization(settings);
+    const bool overview = IsSuperResolutionOverview(visualization);
+    int32 tiles[SuperResolutionOverviewTileCount];
+    SuperResolutionOverviewTiles(visualization, settings, tiles);
+    const IntVec2 tileSize = VisualizeBufferTileSize(frame.outputSize);
+    const bool thin = !frame.thinGeometry.IsNull();
+    SuperResolutionVisualizeConstants constants;
+    constants.row0 = {tiles[0], tiles[1], tiles[2], tiles[3]};
+    constants.row1 = {tiles[4], tiles[5], tiles[6], tiles[7]};
+    constants.row2 = {tiles[8], tiles[9], tiles[10], tiles[11]};
+    constants.row3 = {tiles[12], tiles[13], tiles[14], tiles[15]};
+    constants.frame = {overview ? -1 : static_cast<int32>(visualization),
+                       (frame.request.flicker ? SUPER_RESOLUTION_VIEW_HAS_FLICKER : 0) |
+                           (thin ? SUPER_RESOLUTION_VIEW_HAS_THIN : 0),
+                       tileSize.x, tileSize.y};
+
+    const uint32 color = SuperResolutionIndex(SuperResolutionTexture::Color);
+    const uint32 validity = SuperResolutionIndex(SuperResolutionTexture::Validity);
+    const uint32 flickerHistory = SuperResolutionIndex(SuperResolutionTexture::Flicker);
+    UpscalerRead(parameters->sceneColor, inputs.color);
+    UpscalerRead(parameters->tsrTranslucency,
+                 inputs.separateTranslucency.IsNull() ? frame.black : inputs.separateTranslucency);
+    UpscalerRead(parameters->tsrOpaqueColor,
+                 inputs.preTranslucencyColor.IsNull() ? inputs.color : inputs.preTranslucencyColor);
+    UpscalerRead(parameters->tsrDilateMask, frame.dilateMask);
+    UpscalerRead(parameters->tsrFlickerHistory,
+                 frame.request.flicker ? frame.written[flickerHistory] : frame.black);
+    UpscalerRead(parameters->tsrOutput, output);
+    UpscalerRead(parameters->tsrLensLut, frame.lensLut);
+    UpscalerRead(parameters->tsrClosestDepth, frame.closestDepth);
+    UpscalerRead(parameters->tsrFilledReprojection, frame.reprojection);
+    UpscalerRead(parameters->tsrJacobian, frame.jacobian);
+    UpscalerRead(parameters->tsrBoundary, frame.boundary);
+    UpscalerRead(parameters->tsrThinGeometry, thin ? frame.thinGeometry : frame.black);
+    UpscalerRead(parameters->tsrDecimateMask, frame.decimateMask);
+    UpscalerRead(parameters->tsrRejection, frame.rejection);
+    UpscalerRead(parameters->tsrEdgeOffset, frame.edgeOffset);
+    UpscalerRead(parameters->tsrHistoryValidity, frame.written[validity]);
+    UpscalerRead(parameters->tsrResurrectedHistoryColor, frame.resurrected[color]);
+    UpscalerRead(parameters->tsrResurrectedLensLut, frame.resurrectedLensLut);
+    parameters->tsrOutputTarget.view = view.Value();
+
+    // 깜박임만 그리면 앞 pass가 쓸 것이 없고, 깜박임이 없으면 뒤 pass가 그렇다.
+    const bool onlyFlickering = visualization == SuperResolutionVisualization::Flickering;
+    const bool drawsFlickering =
+        onlyFlickering ||
+        (overview && visualization != SuperResolutionVisualization::FieldOverview);
+    const Span<const uint8> root(reinterpret_cast<const uint8*>(&constants), sizeof(constants));
+    const ComputeGroupCount groups =
+        SuperResolutionGroups(frame.outputSize, SUPER_RESOLUTION_GROUP_SIZE);
+    const uint32 first = static_cast<uint32>(SuperResolutionPass::VisualizeFirst);
+    if (!onlyFlickering) {
+        if (auto added =
+                shaders_.passes[first].Add(graph, cache, frame.constants, root, parameters, groups);
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+    }
+
+    if (drawsFlickering) {
+        if (auto added = shaders_.passes[first + SuperResolutionVisualizeFlickerPermutation].Add(
+                graph, cache, frame.constants, root, parameters, groups);
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+    }
+
+    return shown;
 }
 
 Result<void> SuperResolutionUpscaler::StoreHistory(RenderGraph& graph, Context& context,

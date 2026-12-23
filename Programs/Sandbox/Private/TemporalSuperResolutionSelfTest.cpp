@@ -12,11 +12,13 @@
 #include <Renderer/LensDistortion.h>
 #include <Renderer/LensDistortionGpu.h>
 #include <Renderer/PostChainGpu.h>
+#include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/SuperResolutionUpscaler.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/TemporalSuperResolutionMath.h>
 #include <Renderer/Upscaler.h>
+#include <Shared/SuperResolutionLayout.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -88,6 +90,9 @@ constexpr double MinLensPsnr = 22.0;
 constexpr double MinLensPanPsnr = 19.0;
 constexpr double MinLensKeptGain = 2.0;
 // GBuffer B.a에 쓰는 shading model이다: DefaultLit, TwoSidedFoliage.
+// 가시화 색의 허용 오차다(half float 반올림의 몇 배).
+constexpr double VisualizationTolerance = 2.0e-3;
+
 constexpr float SurfaceModel = 1.0f / 255.0f;
 constexpr float FoliageModel = 6.0f / 255.0f;
 // 반투명을 미리 합성한 결과와 따로 준 결과의 평균 거리다.
@@ -257,15 +262,18 @@ struct FrameDesc {
     render::PostSuperResolutionSettings settings;
     // 렌즈 왜곡이다. 꺼진 계획이면 곧은 화면이다.
     render::LensDistortionPlan lens;
+    // settings.visualizationMode의 가시화를 함께 그린다.
+    bool visualize = false;
 };
 
 class Harness {
 public:
     Harness(graphics::Device& device, Allocator& allocator, render::ShaderSet& shaders) noexcept
         : upscaler(allocator, device.Caps().limits.textureSize2D, &shaders), output(allocator),
-          builtInOutput(allocator), device_(device), allocator_(allocator), shaders_(shaders),
-          session_(device, allocator, &SuperResolutionCheck), color_(allocator), depth_(allocator),
-          velocity_(allocator), translucency_(allocator), gbuffer_(allocator), retired_(allocator) {
+          builtInOutput(allocator), shown(allocator), device_(device), allocator_(allocator),
+          shaders_(shaders), session_(device, allocator, &SuperResolutionCheck), color_(allocator),
+          depth_(allocator), velocity_(allocator), translucency_(allocator), gbuffer_(allocator),
+          retired_(allocator) {
     }
 
     ~Harness() {
@@ -306,6 +314,8 @@ public:
     render::SuperResolutionUpscaler upscaler;
     Image output;
     Image builtInOutput;
+    // 가시화 그림이다.
+    Image shown;
 
 private:
     struct FrameRun {
@@ -442,8 +452,15 @@ private:
                                                            pattern.panY - pattern.panStepY,
                                                            pattern.previousZoom);
         inputs.rotationalClipToPrevClip = inputs.clipToPrevClip;
+        render::GraphTexture visualization;
+        inputs.visualization = desc.visualize ? &visualization : nullptr;
         auto written = self.upscaler.AddPasses(graph, cache, inputs);
         if (!written || !captures.Add(written.Value(), self.output, OutputSize, true)) {
+            return false;
+        }
+
+        if (desc.visualize && (visualization.IsNull() ||
+                               !captures.Add(visualization, self.shown, OutputSize, true))) {
             return false;
         }
 
@@ -1122,6 +1139,156 @@ void CheckCut(Harness& harness, Allocator& allocator) noexcept {
                          "a retired view drops its history");
 }
 
+// 화소가 gray × (red, green, blue)인가다. gray는 그 자리 출력의 평균이고 가시화의 색은 그 배다.
+bool TintIs(const Image& shown, const Image& output, int32 x, int32 y,
+            const double (&tint)[3]) noexcept {
+    const double gray =
+        (static_cast<double>(output.At(x, y, 0)) + output.At(x, y, 1) + output.At(x, y, 2)) / 3.0;
+    bool same = true;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        same = same && math::Abs(shown.At(x, y, channel) - gray * tint[channel]) <=
+                           VisualizationTolerance * (1.0 + gray);
+    }
+
+    return same;
+}
+
+bool RunVisualized(Harness& harness, FrameDesc frame, uint32 frames) noexcept {
+    bool ok = true;
+    for (uint32 index = 0; ok && index < frames; ++index) {
+        frame.index = index;
+        frame.reset = index == 0;
+        ok = harness.Run(frame);
+    }
+
+    return ok;
+}
+
+// 가시화(54.9절 TS5d)는 출력과 이력을 바꾸지 않고, 색의 뜻이 값과 맞는다.
+void CheckVisualization(Harness& harness, Allocator& allocator) noexcept {
+    constexpr uint32 Frames = 24;
+    constexpr double Pink[3] = {1.0, 0.1, 0.5};
+    FrameDesc frame;
+    frame.renderSize = TwoThirdsSize;
+    frame.view = render::ViewId{SlotHandle{2, 1}};
+    Image plain(allocator);
+    if (!RunVisualized(harness, frame, Frames) || !plain.Resize(OutputSize, true)) {
+        SuperResolutionCheck(false, "the frames without visualization run");
+        return;
+    }
+
+    const auto forEachPixel = [](auto&& body) noexcept {
+        for (int32 y = 0; y < OutputSize.y; ++y) {
+            for (int32 x = 0; x < OutputSize.x; ++x) {
+                body(x, y);
+            }
+        }
+    };
+    forEachPixel([&](int32 x, int32 y) noexcept {
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            plain.Set(x, y, channel, harness.output.At(x, y, channel));
+        }
+    });
+
+    // 쌓인 표본: 첫 프레임은 빨강 쪽, 쌓인 뒤에는 녹색 쪽이다.
+    frame.view = render::ViewId{SlotHandle{3, 1}};
+    frame.visualize = true;
+    frame.settings.visualizationMode = SUPER_RESOLUTION_VIEW_SAMPLE_COUNT;
+    double greenShare[2] = {};
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        if (!RunVisualized(harness, frame, pass == 0 ? 1 : Frames)) {
+            SuperResolutionCheck(false, "the visualized frames run");
+            return;
+        }
+
+        bool mixes = true;
+        double red = 0.0;
+        double green = 0.0;
+        forEachPixel([&](int32 x, int32 y) noexcept {
+            const double gray = (static_cast<double>(harness.output.At(x, y, 0)) +
+                                 harness.output.At(x, y, 1) + harness.output.At(x, y, 2)) /
+                                3.0;
+            const double r = harness.shown.At(x, y, 0);
+            const double g = harness.shown.At(x, y, 1);
+            const double limit = VisualizationTolerance * (1.0 + gray);
+            // 빨강 (1, .1, .1)과 녹색 (.1, 1, .1)을 섞으면 두 채널의 합이 1.1, 파랑이 0.1이다.
+            mixes = mixes && math::Abs(r + g - 1.1 * gray) <= 2.0 * limit &&
+                    math::Abs(harness.shown.At(x, y, 2) - 0.1 * gray) <= limit;
+            red += r;
+            green += g;
+        });
+        SuperResolutionCheck(mixes, "the sample count view mixes red and green over the image");
+        greenShare[pass] = green / math::Max(red + green, 1.0e-6);
+    }
+
+    SuperResolutionCheck(greenShare[0] < 0.5 && greenShare[1] > greenShare[0],
+                         "the sample count view turns green while samples accumulate");
+    bool same = true;
+    forEachPixel([&](int32 x, int32 y) noexcept {
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            same = same && plain.At(x, y, channel) == harness.output.At(x, y, channel);
+        }
+    });
+    SuperResolutionCheck(same, "the visualization leaves the output and the history unchanged");
+
+    // 이력이 없는 프레임의 버림과, 끈 기능은 분홍이다.
+    const auto allPink = [&](int32 mode, uint32 frames) noexcept {
+        frame.settings.visualizationMode = mode;
+        bool pink = RunVisualized(harness, frame, frames);
+        forEachPixel([&](int32 x, int32 y) noexcept {
+            pink = pink && TintIs(harness.shown, harness.output, x, y, Pink);
+        });
+        return pink;
+    };
+    SuperResolutionCheck(allPink(SUPER_RESOLUTION_VIEW_REJECTION, 1),
+                         "the rejection view of a cut is pink");
+    frame.settings.resurrection = false;
+    frame.settings.flickering = false;
+    frame.settings.reprojectionField = false;
+    frame.settings.thinGeometry = false;
+    SuperResolutionCheck(allPink(SUPER_RESOLUTION_VIEW_RESURRECTION, 2),
+                         "the resurrection view is pink while it is off");
+    SuperResolutionCheck(allPink(SUPER_RESOLUTION_VIEW_FLICKERING, 2),
+                         "the flickering view is pink while it is off");
+    SuperResolutionCheck(allPink(SUPER_RESOLUTION_VIEW_FIELD, 2),
+                         "the field view is pink while it is off");
+
+    // Overview의 빈 칸은 출력 그대로이고, 값이 있는 칸 가운데는 다르다.
+    frame.settings = render::PostSuperResolutionSettings{};
+    frame.settings.visualizationMode =
+        static_cast<int32>(render::SuperResolutionVisualization::Overview);
+    if (!RunVisualized(harness, frame, Frames)) {
+        SuperResolutionCheck(false, "the overview frames run");
+        return;
+    }
+
+    int32 tiles[render::SuperResolutionOverviewTileCount];
+    render::SuperResolutionOverviewTiles(render::SuperResolutionVisualization::Overview,
+                                         frame.settings, tiles);
+    const IntVec2 tileSize = render::VisualizeBufferTileSize(OutputSize);
+    bool emptyKept = true;
+    uint32 changed[render::SuperResolutionOverviewTileCount] = {};
+    forEachPixel([&](int32 x, int32 y) noexcept {
+        const uint32 tile = static_cast<uint32>(
+            (y / tileSize.y) * render::VisualizeBufferTilesPerSide + x / tileSize.x);
+        bool equal = true;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            equal = equal && harness.shown.At(x, y, channel) == harness.output.At(x, y, channel);
+        }
+
+        changed[tile] += equal ? 0u : 1u;
+        emptyKept = emptyKept && (equal || tiles[tile] != render::SuperResolutionEmptyTile);
+    });
+    bool drawn = true;
+    for (uint32 tile = 0; tile < render::SuperResolutionOverviewTileCount; ++tile) {
+        drawn = drawn && (tiles[tile] == render::SuperResolutionEmptyTile ||
+                          changed[tile] * 2 > static_cast<uint32>(tileSize.x * tileSize.y));
+    }
+
+    SuperResolutionCheck(emptyKept, "empty overview tiles show the scene");
+    SuperResolutionCheck(drawn, "every used overview tile is drawn");
+}
+
 // 알파 전파는 원판 안 0과 밖 1을 정확히 지킨다.
 void CheckAlpha(Harness& harness) noexcept {
     constexpr uint32 Frames = 32;
@@ -1331,6 +1498,7 @@ uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& devi
         CheckRatioChange(harness, allocator);
         CheckCut(harness, allocator);
         CheckAlpha(harness);
+        CheckVisualization(harness, allocator);
         CheckLensStill(harness, allocator);
         CheckLensPan(harness, allocator);
         CheckLensChange(harness, allocator, false);

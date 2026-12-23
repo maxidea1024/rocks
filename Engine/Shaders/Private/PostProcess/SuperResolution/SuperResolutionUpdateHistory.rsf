@@ -46,20 +46,6 @@ int2 UpdatePlusOffset(uint index) {
     return index == 0u ? int2(0, 0) : (index <= 2u ? int2(along, 0) : int2(0, along));
 }
 
-// 이력 하나(앞 프레임 것 또는 되살린 것)의 유효도다. size는 크기와 역수다.
-float UpdateSampleValidity(Texture2D<float> source, float4 size, float2 uv) {
-    const float2 position = clamp(uv * size.xy, float2(0.5, 0.5), size.xy - 0.5);
-    const SuperResolutionBilinear at = SuperResolutionBilinearAt(position);
-    const int2 limit = int2(size.xy) - 1;
-    float validity = 0.0;
-    [unroll] for (uint index = 0u; index < 4u; ++index) {
-        const int2 texel = clamp(SuperResolutionBilinearPixel(at, index), int2(0, 0), limit);
-        validity += source.Load(int3(texel, 0)) * SuperResolutionBilinearWeight(at, index);
-    }
-
-    return validity;
-}
-
 // 이력 색을 이번 preExposure로 맞춘 값이다. 아주 밝은 화소 둘레의 음수·NaN은 bilinear 값으로 바꾼다.
 float4 UpdateSampleColor(Texture2D<float4> source, float4 size, float exposureScale, float2 uv) {
     const float2 border = 0.5 * size.zw;
@@ -155,10 +141,12 @@ void SuperResolutionUpdateHistoryCompute(uint3 id : SV_DispatchThreadID) {
         if (resurrected) {
             previousColor = UpdateSampleColor(tsrResurrectedHistoryColor, tsrResurrectedHistory,
                                               tsrResurrectedGuide.z, previousUv);
-            previousValidity = UpdateSampleValidity(tsrResurrectedHistoryValidity, tsrResurrectedHistory, previousUv);
+            previousValidity =
+                SuperResolutionSampleValidity(tsrResurrectedHistoryValidity, tsrResurrectedHistory, previousUv);
         } else {
             previousColor = UpdateSampleColor(tsrPreviousHistoryColor, tsrPreviousHistory, tsrBlend.w, previousUv);
-            previousValidity = UpdateSampleValidity(tsrPreviousHistoryValidity, tsrPreviousHistory, previousUv);
+            previousValidity =
+                SuperResolutionSampleValidity(tsrPreviousHistoryValidity, tsrPreviousHistory, previousUv);
         }
     }
 

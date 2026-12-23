@@ -53,6 +53,12 @@ inline constexpr uint32 SuperResolutionMaxPersistentFrames = 16;
 inline constexpr uint32 SuperResolutionMinPersistentInterval = 1;
 inline constexpr uint32 SuperResolutionMaxPersistentInterval = 1024;
 
+// 가시화 값(visualizationMode)의 범위와 기본이다. 뜻은 Renderer/PostVisualizeSuperResolution.h
+// SuperResolutionVisualization에 있다.
+inline constexpr int32 FirstSuperResolutionVisualizationMode = -3;
+inline constexpr int32 LastSuperResolutionVisualizationMode = 15;
+inline constexpr int32 DefaultSuperResolutionVisualizationMode = -1;
+
 struct PostSuperResolutionSettings {
     // 출력 화소 하나에 쌓는 표본 수([8, 32])다. 크면 정지 화면이 더 매끈하고 변화가 느리다.
     float historySampleCount = 16.0f;
@@ -124,6 +130,9 @@ struct PostSuperResolutionSettings {
     // 별도 반투명이 밝기의 이 몫([0, 1])을 넘으면 다음 프레임까지 풀지 않는다. 0이면 다음 프레임에
     // 남기지 않는다. thinGeometryTrimRelaxation을 끄면 쓰지 않는다.
     float thinGeometryTranslucencyThreshold = 0.6f;
+    // 안쪽 값을 색으로 보인다([−3, 15]). −1이면 ViewDesc::visualizeSuperResolution을 켠 view만
+    // 보인다.
+    int32 visualizationMode = DefaultSuperResolutionVisualizationMode;
 
     bool operator==(const PostSuperResolutionSettings&) const noexcept = default;
 };

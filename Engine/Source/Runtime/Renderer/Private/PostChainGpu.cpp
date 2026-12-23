@@ -27,6 +27,7 @@
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/PostVisualizeHdr.h>
+#include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/Upscaler.h>
 #include <Renderer/ViewResolution.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -1719,6 +1720,16 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.visualizeSuperResolution &&
+        (inputs.temporalAdapter == nullptr ||
+         inputs.temporalAdapter->Method() != TemporalUpscalerMethod::SuperResolution ||
+         !IsTemporalAntiAliasing(settings.antiAliasing))) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain got a super resolution visualization for a view that does "
+                   "not use super resolution; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 처리 해상도는 1/2·1/4·1/8, 축소 품질 둘은 Bilinear·High뿐이다(51.4.6절 PP1f3 — 설정 범위가
     // 막지만 사슬을 바로 쓰는 쪽도 막는다; 범위 밖 지수는 사슬 단 번호를 넘친다).
     const auto downsampleQualityValid = [](BloomDownsampleMode mode) noexcept {
@@ -1804,6 +1815,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
             temporal.historySize = IntVec2(0, 0);
         }
 
+        temporal.visualization =
+            inputs.visualizeSuperResolution ? &outputs.visualizeSuperResolutionPixels : nullptr;
         auto history = upscaler.AddPasses(graph, cache, temporal);
         if (!history) {
             return Result<PostChainOutputs>::Failure(history.Error());
@@ -1811,7 +1824,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
         outputs.temporalHistory = history.Value();
         outputs.temporalHistorySize = temporalSize;
-        chain.sceneColor = history.Value();
+        chain.sceneColor = outputs.visualizeSuperResolutionPixels.IsNull()
+                               ? history.Value()
+                               : outputs.visualizeSuperResolutionPixels;
         chain.sceneColorExtent = temporalSize;
         chain.viewRectMin = IntVec2(0, 0);
         chain.renderSize = temporalSize;
@@ -1926,9 +1941,11 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // 처리 해상도(51.4.6절 PP1f3 — UE r.PostProcessing.QuarterResolutionDownsample): histogram·
     // 지역 노출 grid·장면 사슬·bloom 사슬의 입력은 view 크기 ÷ 2^지수다.
     const uint32 processingExponent = PostProcessingResolutionExponent(chain.processingResolution);
+    // super resolution 가시화는 색으로 값을 읽으므로 빛 번짐을 더하지 않는다(54.9절).
+    const bool bloomAllowed = !chain.visualizeSuperResolution;
     // convolution bloom(51.8.11절 PP5c)이다. 셰이더가 없으면 Standard로 그린다.
     const PostConvolutionBloomInputs* const convolution =
-        !chain.gammaOnly && chain.convolutionBloom != nullptr &&
+        bloomAllowed && !chain.gammaOnly && chain.convolutionBloom != nullptr &&
                 chain.convolutionBloom->shaders != nullptr &&
                 chain.convolutionBloom->shaders->IsOpen() &&
                 chain.convolutionBloom->shaderSet != nullptr && ConvolutionBloomEnabled(settings)
@@ -1937,8 +1954,9 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool standardBloom = settings.bloomMethod == BloomMethod::Standard ||
                                (convolution == nullptr && ConvolutionBloomEnabled(settings));
     BloomPlan bloomPlan;
-    const bool bloomPlanned = standardBloom && PlanBloom(chain.viewRectMin, chain.renderSize,
-                                                         settings, bloomPlan, processingExponent);
+    const bool bloomPlanned =
+        bloomAllowed && standardBloom &&
+        PlanBloom(chain.viewRectMin, chain.renderSize, settings, bloomPlan, processingExponent);
     const IntVec2 halfSize = PostHalfResolutionSize(chain.viewRectMin, chain.renderSize);
     const IntVec2 processingSize =
         PostDownscaledSize(chain.viewRectMin, chain.renderSize, processingExponent);
@@ -1962,7 +1980,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     // pass를 거는가다(threshold가 있거나 지역 노출을 곱하면 — UE :1522–1527).
     const bool localBloom = chain.applyLocalExposureToBloom && local.enabled;
     // lens flare(51.7.4절 PP4b)는 bloom이 쓰는 사슬을 읽고, bloom 단이 모두 꺼져도 그린다.
-    const bool lensFlares = !chain.gammaOnly && chain.lens != nullptr &&
+    const bool lensFlares = bloomAllowed && !chain.gammaOnly && chain.lens != nullptr &&
                             chain.lens->shaders != nullptr && chain.lens->shaders->IsOpen() &&
                             LensFlareEnabled(settings, chain.lens->settings);
     const bool bloomChainNeeded = bloomPlanned || lensFlares;
@@ -2814,11 +2832,16 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool afterTonemapping =
         hasMaterials(material::BlendableLocation::SceneColorAfterTonemapping);
     const bool upscale = resized || replacesTonemap || afterTonemapping;
+    // super resolution 가시화의 칸 이름(54.9절)이다.
+    const bool labelsSuperResolution =
+        chain.visualizeSuperResolution &&
+        IsSuperResolutionOverview(ResolveSuperResolutionVisualization(settings.superResolution));
     // 알파 전파와 반전(46.4절 HO1): 반전은 마지막 단만 한다.
     const bool propagateAlpha = settings.propagateAlpha;
     PostChainStages stages;
     stages.fxaa = fxaa;
     stages.smaa = smaa;
+    stages.visualizeSuperResolution = labelsSuperResolution;
     stages.visualizeMotionBlur = visualizeMotionBlur;
     stages.visualizeDepthOfField = visualizeDof;
     stages.visualizeColorGrading = visualizeColorGrading;
@@ -3121,7 +3144,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
     if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
-        visualizeReprojection || overview) {
+        visualizeReprojection || overview || labelsSuperResolution) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -3148,6 +3171,30 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         pass.miniFont = miniFont;
         return AddPostCanvasTextPass(graph, cache, opened, pass, labels);
     };
+
+    // super resolution 가시화(54.9절 TS5d)는 업스케일러가 이미 그렸고 여기서는 이름만 쓴다.
+    if (labelsSuperResolution) {
+        PostStageTarget labelTarget = display;
+        if (lastStage != PostChainStage::VisualizeSuperResolution) {
+            auto ldr = CreateLdrTarget(graph, chain.renderSize, ldrFormat,
+                                       "PostVisualizeSuperResolutionLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            labelTarget = ldr.Value();
+            outputs.visualizeSuperResolutionLdr = labelTarget.texture;
+        }
+
+        PostCanvasText labels;
+        (void)AddSuperResolutionOverviewLabels(labels, chain.renderSize, settings.superResolution);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizeSuperResolution;
+        if (auto pass = addLabels(current, labelTarget, labels, invert); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = labelTarget.texture;
+    }
 
     VisualizeMotionSource motionSource;
     if (motionView != nullptr) {

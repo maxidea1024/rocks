@@ -32,10 +32,12 @@ ROCKS_SHADER_TYPE_NAME(SuperResolutionUpdateHistoryComputeType,
                        "SuperResolutionUpdateHistoryCompute");
 ROCKS_SHADER_TYPE_NAME(SuperResolutionResolveHistoryComputeType,
                        "SuperResolutionResolveHistoryCompute");
+// 가시화다(54.9절).
+ROCKS_SHADER_TYPE_NAME(SuperResolutionVisualizeComputeType, "SuperResolutionVisualizeCompute");
 
 // 순열 차원 이름이다. DilateVelocity는 (재투영 field), DecimateHistory는 (알파, 깜박임,
 // 되살리기), MeasureFlicker는 (가는 물체), RejectShading은 (알파, 깜박임, 되살리기, 가는 물체),
-// UpdateHistory는 (알파, 출력 쓰기) 순서다.
+// UpdateHistory는 (알파, 출력 쓰기), Visualize는 (깜박임만 그림) 순서다.
 inline constexpr char SuperResolutionAlphaDimension[] = "SUPER_RESOLUTION_ALPHA";
 inline constexpr char SuperResolutionFlickerDimension[] = "SUPER_RESOLUTION_FLICKER";
 inline constexpr char SuperResolutionResurrectionDimension[] = "SUPER_RESOLUTION_RESURRECTION";
@@ -51,5 +53,6 @@ inline constexpr uint32 SuperResolutionWriteOutputPermutation = 2;
 inline constexpr uint32 SuperResolutionFieldPermutation = 1;
 inline constexpr uint32 SuperResolutionThinFlickerPermutation = 1;
 inline constexpr uint32 SuperResolutionThinRejectPermutation = 8;
+inline constexpr uint32 SuperResolutionVisualizeFlickerPermutation = 1;
 
 } // namespace rocks::render

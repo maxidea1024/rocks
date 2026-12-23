@@ -223,6 +223,17 @@ constinit CVar<float> ThinTranslucencyVar =
               "r.TSR.ThinGeometryDetection.RejectTranslucency).")
         .Range(0.0f, 1.0f);
 
+constinit CVar<int32> VisualizationModeVar =
+    cvar::Var("render.tsr.visualization_mode", Defaults.visualizationMode)
+        .Help("Show what temporal super resolution does with the history, as colors over the image "
+              "(UE r.TSR.Visualize): -3 reprojection field overview; -2 overview; -1 overview in "
+              "views that turn the visualization on; 0 accumulated samples; 1 disocclusion; 2 "
+              "history rejection; 3 history clamp; 4 resurrection; 5 resurrected frame; 6 spatial "
+              "anti-aliasing; 7 flickering; 8 reprojection field; 9 field offset; 10 field offset "
+              "coverage; 11 field anti-aliasing; 12 field null jacobian; 13 field clamped "
+              "jacobian; 14 field dilated jacobian; 15 thin geometry.")
+        .Range(FirstSuperResolutionVisualizationMode, LastSuperResolutionVisualizationMode);
+
 } // namespace post_super_resolution_cvars_detail
 
 Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexcept {
@@ -239,7 +250,8 @@ Result<void> RegisterSuperResolutionCVars(config::ConfigContext& context) noexce
         cvars::ResurrectionIntervalVar, cvars::ThinGeometryVar, cvars::ThinRangeVar,
         cvars::ThinMaxRelaxationVar, cvars::ThinMinLineContrastVar, cvars::ThinLineFadeRateVar,
         cvars::ThinLineFadeRateInsideVar, cvars::ThinLineWeightVar, cvars::ThinTrimRelaxationVar,
-        cvars::ThinErrorMultiplierVar, cvars::ThinAffectFlickeringVar, cvars::ThinTranslucencyVar);
+        cvars::ThinErrorMultiplierVar, cvars::ThinAffectFlickeringVar, cvars::ThinTranslucencyVar,
+        cvars::VisualizationModeVar);
 }
 
 void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
@@ -279,6 +291,7 @@ void FillSuperResolutionSettings(PostSuperResolutionSettings& out) noexcept {
     out.thinGeometryErrorMultiplier = cvars::ThinErrorMultiplierVar.Get();
     out.thinGeometryAffectFlickering = cvars::ThinAffectFlickeringVar.Get();
     out.thinGeometryTranslucencyThreshold = cvars::ThinTranslucencyVar.Get();
+    out.visualizationMode = cvars::VisualizationModeVar.Get();
 }
 
 } // namespace rocks::render

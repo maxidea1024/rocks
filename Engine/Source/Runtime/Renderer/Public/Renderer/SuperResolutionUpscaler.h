@@ -14,7 +14,7 @@
 #include <Renderer/UpscalerComputePass.h>
 
 // 엔진의 temporal super resolution이다(Docs/Design/Renderer 54.2절 TS2 — UE 5.8 TSR). 셰이더는
-// SuperResolution*Compute 여덟이고, 계수는 TemporalSuperResolutionMath, 이력 수명 판단은
+// SuperResolution*Compute 아홉이고, 계수는 TemporalSuperResolutionMath, 이력 수명 판단은
 // SuperResolutionHistory가 정한다. render 사각형의 HDR 장면 색·깊이·velocity를 받아 출력 크기
 // RGBA16Float 장면 색을 돌려준다.
 //
@@ -36,6 +36,7 @@ inline constexpr uint32 SuperResolutionGuidePermutationCount = 8;
 inline constexpr uint32 SuperResolutionFlickerPermutationCount = 2;
 inline constexpr uint32 SuperResolutionRejectPermutationCount = 16;
 inline constexpr uint32 SuperResolutionUpdatePermutationCount = 4;
+inline constexpr uint32 SuperResolutionVisualizePermutationCount = 2;
 
 enum class SuperResolutionPass : uint32 {
     DilateVelocityFirst = 0,
@@ -45,11 +46,14 @@ enum class SuperResolutionPass : uint32 {
     RejectShadingFirst = MeasureFlickerFirst + SuperResolutionFlickerPermutationCount,
     SpatialAntiAliasing = RejectShadingFirst + SuperResolutionRejectPermutationCount,
     UpdateHistoryFirst,
-    ResolveHistory = UpdateHistoryFirst + SuperResolutionUpdatePermutationCount
+    ResolveHistory = UpdateHistoryFirst + SuperResolutionUpdatePermutationCount,
+    // 가시화다: 깜박임을 뺀 나머지, 깜박임.
+    VisualizeFirst
 };
 
 inline constexpr uint32 SuperResolutionPassCount =
-    static_cast<uint32>(SuperResolutionPass::ResolveHistory) + 1;
+    static_cast<uint32>(SuperResolutionPass::VisualizeFirst) +
+    SuperResolutionVisualizePermutationCount;
 
 // 이력 한 벌의 텍스처다.
 enum class SuperResolutionTexture : uint32 {
@@ -154,6 +158,10 @@ private:
                                   const UpscaleInputs& inputs, Frame& frame) const noexcept;
     Result<GraphTexture> AddHistoryPasses(RenderGraph& graph, PipelineCache& cache,
                                           const UpscaleInputs& inputs, Frame& frame) const noexcept;
+    // 안쪽 값을 output의 밝기에 색으로 곱한 새 텍스처다(54.9절).
+    Result<GraphTexture> AddVisualizationPasses(RenderGraph& graph, PipelineCache& cache,
+                                                const UpscaleInputs& inputs, const Frame& frame,
+                                                GraphTexture output) const noexcept;
     Result<void> StoreHistory(RenderGraph& graph, Context& context, const Frame& frame) noexcept;
     Context* FindContext(RenderSceneId scene, ViewId view) noexcept;
     void Retire(RenderHandle& handle) noexcept;

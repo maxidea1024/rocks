@@ -119,6 +119,42 @@ bool PlateMatches(const Array<uint8>& image, const Array<uint8>& reference, doub
     return matches;
 }
 
+// 마지막 줄 칸의 이름(노랑)이 있고, 빈 칸은 가시화하지 않은 view와 같은가다.
+void CheckOverview(const Array<uint8>& overview, const Array<uint8>& plain,
+                   SuperResolutionSceneCheck check) noexcept {
+    constexpr int32 TilesPerSide = 4;
+    constexpr uint8 LabelBright = 230;
+    constexpr uint8 LabelDark = 40;
+    const int32 tileWidth = SuperResolutionSceneSize.x / TilesPerSide;
+    const int32 tileHeight = SuperResolutionSceneSize.y / TilesPerSide;
+    uint32 labels = 0;
+    for (int32 y = tileHeight * (TilesPerSide - 1); y < SuperResolutionSceneSize.y; ++y) {
+        for (int32 x = 0; x < tileWidth * 2; ++x) {
+            const usize texel = (static_cast<usize>(y) * SuperResolutionSceneSize.x + x) * 4;
+            labels += overview[texel] >= LabelBright && overview[texel + 1] >= LabelBright &&
+                              overview[texel + 2] <= LabelDark
+                          ? 1u
+                          : 0u;
+        }
+    }
+
+    check(labels > 0, "scene TS the overview names its tiles");
+    // (2, 1) 칸은 비어 있고, 첫 줄 이름은 여기까지 내려오지 않는다. 왼쪽 칸에서 넘어온 이름이
+    // 지나가는 아래쪽 줄은 뺀다.
+    bool kept = true;
+    constexpr int32 LabelRows = 19;
+    for (int32 y = tileHeight; y < tileHeight * 2 - LabelRows; ++y) {
+        for (int32 x = tileWidth * 2; x < tileWidth * 3; ++x) {
+            const usize texel = (static_cast<usize>(y) * SuperResolutionSceneSize.x + x) * 4;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                kept = kept && overview[texel + channel] == plain[texel + channel];
+            }
+        }
+    }
+
+    check(kept, "scene TS empty overview tiles show the scene");
+}
+
 } // namespace
 
 render::ViewDesc MakeSuperResolutionSceneView(SuperResolutionSceneView kind) noexcept {
@@ -139,7 +175,8 @@ render::ViewDesc MakeSuperResolutionSceneView(SuperResolutionSceneView kind) noe
                              : kind == SuperResolutionSceneView::BuiltIn
                                  ? render::AntiAliasingMethod::TemporalAA
                                  : render::AntiAliasingMethod::TemporalSuperResolution;
-    if (kind == SuperResolutionSceneView::Kept) {
+    view.visualizeSuperResolution = kind == SuperResolutionSceneView::Overview;
+    if (kind == SuperResolutionSceneView::Kept || kind == SuperResolutionSceneView::Overview) {
         // 32프레임 안에 남긴 프레임을 한 바퀴 넘게 돈다.
         view.post.superResolution.reprojectionField = true;
         view.post.superResolution.resurrection = true;
@@ -217,6 +254,9 @@ void CheckSuperResolutionScene(const Array<uint8> (&images)[SuperResolutionScene
 
         check(different, "scene TS super resolution replaces the built-in TAA");
     }
+
+    CheckOverview(images[static_cast<uint32>(SuperResolutionSceneView::Overview)],
+                  images[static_cast<uint32>(SuperResolutionSceneView::Kept)], check);
 }
 
 } // namespace sandbox

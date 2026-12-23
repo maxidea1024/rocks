@@ -3318,6 +3318,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &super_resolution::SpatialAntiAliasingComputeDesc,
     &super_resolution::UpdateHistoryComputeDesc,
     &super_resolution::ResolveHistoryComputeDesc,
+    &super_resolution::VisualizeComputeDesc,
 };
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {

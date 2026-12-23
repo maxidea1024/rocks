@@ -37,3 +37,4 @@
 - 개정 19(2026-12-23): Renderer 개정 670(54.5절 TS4b) 반영 — `PostProcess/SuperResolution/`에 가는 물체 판정 `SuperResolutionDetectThinGeometry.rsf`와 순수 함수 `SuperResolutionThinGeometry.rsh`를 더했다. 깜박임·음영 비교에 `SUPER_RESOLUTION_THIN` 순열이 늘었다.
 - 개정 20(2026-12-23): Renderer 개정 672(54.7절 TS5b) 반영 — A07에 `BasePass/MotionVectorOffset.rsf`(엔진 타입 `MotionVectorOffsetPixel`)를 더했다. `VelocityMaterialPass.rsf`는 motion vector offset을 내는 머티리얼에서 대상을 둘 쓴다.
 - 개정 21(2026-12-24): Renderer 개정 673(54.8절 TS5c) 반영 — A17에 `PostProcess/Lens/LensWarp.rsf`(엔진 타입 `LensWarpCompute`)를 더했다. `SuperResolutionUpdateHistory.rsf`와 `MotionBlurFlatten.rsf`가 렌즈 왜곡 LUT를 읽는다.
+- 개정 22(2026-12-24): Renderer 개정 674(54.9절 TS5d) 반영 — A17에 `PostProcess/SuperResolution/SuperResolutionVisualize.rsf`(엔진 타입 `SuperResolutionVisualizeCompute`)와 `SuperResolutionFlicker.rsh`를 더했다. 가시화 칸의 테두리 식을 `VisualizeBuffer.rsf`에서 `PostProcess/VisualizeBufferTile.rsh`로 옮겨 둘이 함께 쓴다.

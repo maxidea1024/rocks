@@ -43,6 +43,7 @@
 #include <Renderer/PostVisualizeColorGrading.h>
 #include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
+#include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
@@ -15555,7 +15556,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // AfterMotionBlur는 1표본이고 TAA나 motion blur가 있는 view면 후처리 사슬이 그 뒤에
         // 합성하고, 아니면 여기서 한 번 더 합성한다(둘 다 없으면 UE도 그 사이에 단이 없다 — MSAA
         // view는 UE와 다름).
-        const bool drawsMotionBlur = DrawsMotionBlur(view, output);
+        // super resolution 가시화(54.9절 TS5d)를 하는 view는 흐리지 않는다(UE bVisualizeTSR).
+        const bool visualizesSuperResolution =
+            view.view.temporalAA && !view.skyLightCapture && !view.reflectionCapture &&
+            buffers.temporalUpscalerViews.MethodOf(view.view.id) ==
+                TemporalUpscalerMethod::SuperResolution &&
+            SuperResolutionVisualized(view.view.post.superResolution,
+                                      view.view.visualizeSuperResolution);
+        const bool drawsMotionBlur = !visualizesSuperResolution && DrawsMotionBlur(view, output);
         const bool afterMotionBlurInPost =
             !afterMotionBlurColor.IsNull() &&
             AfterMotionBlurComposedInPost(viewSamples, view.view.post.antiAliasing,
@@ -16127,6 +16135,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
                 // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).
                 post.lensDistortionShaders = lensDistortion_.IsOpen() ? &lensDistortion_ : nullptr;
+                post.visualizeSuperResolution = visualizesSuperResolution;
             }
 
             if (view.view.temporalAA) {

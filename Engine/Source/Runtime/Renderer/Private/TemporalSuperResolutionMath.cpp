@@ -61,7 +61,9 @@ bool IsValidSuperResolutionSettings(const PostSuperResolutionSettings& settings)
            SuperResolutionInRange(settings.thinGeometryErrorMultiplier,
                                   SuperResolutionMinThinErrorScale,
                                   SuperResolutionMaxThinErrorScale) &&
-           SuperResolutionInRange(settings.thinGeometryTranslucencyThreshold, 0.0f, 1.0f);
+           SuperResolutionInRange(settings.thinGeometryTranslucencyThreshold, 0.0f, 1.0f) &&
+           settings.visualizationMode >= FirstSuperResolutionVisualizationMode &&
+           settings.visualizationMode <= LastSuperResolutionVisualizationMode;
 }
 
 Result<SuperResolutionPlan> MakeSuperResolutionPlan(const PostSuperResolutionSettings& settings,

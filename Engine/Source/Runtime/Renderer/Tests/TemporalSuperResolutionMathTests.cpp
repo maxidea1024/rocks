@@ -361,7 +361,8 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         {"render.tsr.thin_geometry.affect_flickering", "false"},
         {"render.tsr.thin_geometry.reject_translucency", "0.375"},
         {"render.tsr.velocity.weight_clamping_sample_count", "8"},
-        {"render.tsr.velocity.weight_clamping_pixel_speed", "2"}};
+        {"render.tsr.velocity.weight_clamping_pixel_speed", "2"},
+        {"render.tsr.visualization_mode", "-3"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -388,7 +389,9 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
         {"render.tsr.thin_geometry.line_fade_rate", "-0.1"},
         {"render.tsr.thin_geometry.error_multiplier", "0"},
         {"render.tsr.thin_geometry.reject_translucency", "2"},
-        {"render.tsr.velocity.weight_clamping_pixel_speed", "0"}};
+        {"render.tsr.velocity.weight_clamping_pixel_speed", "0"},
+        {"render.tsr.visualization_mode", "-4"},
+        {"render.tsr.visualization_mode", "16"}};
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                   "render.tsr.force_separate_translucency", "false"));
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
@@ -426,6 +429,7 @@ TEST(RendererSettings_SuperResolutionDefaultsAndValues) {
     CHECK(read.thinGeometryLineWeight == 0.75f && !read.thinGeometryTrimRelaxation);
     CHECK(read.thinGeometryErrorMultiplier == 100.0f && !read.thinGeometryAffectFlickering);
     CHECK(read.thinGeometryTranslucencyThreshold == 0.375f);
+    CHECK(read.visualizationMode == -3);
 }
 
 // view 검사: 범위 밖 설정과, 업스케일러 방식으로 직접 고른 SuperResolution을 거부한다.
@@ -440,6 +444,9 @@ TEST(RenderView_RejectsSuperResolutionValuesOutOfRange) {
     CHECK(render::ValidateViewDesc(desc) != nullptr);
     desc = BasicView();
     desc.post.superResolution.flickeringPeriod = platform::PlatformMath::QuietNaN<float>();
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc = BasicView();
+    desc.post.superResolution.visualizationMode = 16;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
     desc = BasicView();
     desc.post.temporalUpscaler = render::TemporalUpscalerMethod::SuperResolution;

@@ -294,6 +294,10 @@ struct ViewDesc {
     bool visualizeMotionBlur = false;
     // 이전 프레임 재투영 가시화(UE show flag VisualizeReprojection — PP3e)다.
     bool visualizeReprojection = false;
+    // temporal super resolution 가시화(UE show flag VisualizeTSR — Renderer 54.9절 TS5d)다. 그
+    // 방식을 쓰는 view만 보이고, bloom과 motion blur를 그리지 않는다. 보일 값은 설정
+    // render.tsr.visualization_mode다.
+    bool visualizeSuperResolution = false;
     // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
     // 카메라 몫을 뺀다.
     bool cameraMotionBlur = true;

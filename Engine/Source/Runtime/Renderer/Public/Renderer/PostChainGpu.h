@@ -379,6 +379,10 @@ struct PostChainInputs {
     LensDistortionPlan lensDistortion;
     GraphTexture lensDistortionLut{};
     const LensDistortionShaders* lensDistortionShaders = nullptr;
+    // 업스케일러가 화면 대신 가시화(54.9절 TS5d)를 그리는가다. temporalAdapter가 엔진 super
+    // resolution인 view만 준다. bloom과 lens flare를 하지 않고, Overview면 톤 매핑 뒤에 칸 이름을
+    // 쓴다. motion blur는 부르는 쪽이 주지 않는다.
+    bool visualizeSuperResolution = false;
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA나 motion blur가 있는 view만 받는다(그 뒤 새 텍스처에 합성 — history는
     // 그대로). 둘 다 없는 view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).
@@ -413,6 +417,7 @@ enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
     Smaa,
+    VisualizeSuperResolution,
     VisualizeMotionBlur,
     VisualizeDepthOfField,
     VisualizeColorGrading,
@@ -426,6 +431,8 @@ enum class PostChainStage : uint8 {
 struct PostChainStages {
     bool fxaa = false;
     bool smaa = false;
+    // 칸 이름이 있는 Overview만 단이 있다.
+    bool visualizeSuperResolution = false;
     bool visualizeMotionBlur = false;
     bool visualizeDepthOfField = false;
     bool visualizeColorGrading = false;
@@ -440,16 +447,17 @@ struct PostChainStages {
 //   PostChainLastStage({}) == PostChainStage::Tonemap
 //   PostChainLastStage({.fxaa = true, .visualizeHdr = true}) == PostChainStage::VisualizeHdr
 constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexcept {
-    return stages.upscale                  ? PostChainStage::Upscale
-           : stages.visualizeReprojection  ? PostChainStage::VisualizeReprojection
-           : stages.visualizeLocalExposure ? PostChainStage::VisualizeLocalExposure
-           : stages.visualizeHdr           ? PostChainStage::VisualizeHdr
-           : stages.visualizeColorGrading  ? PostChainStage::VisualizeColorGrading
-           : stages.visualizeDepthOfField  ? PostChainStage::VisualizeDepthOfField
-           : stages.visualizeMotionBlur    ? PostChainStage::VisualizeMotionBlur
-           : stages.smaa                   ? PostChainStage::Smaa
-           : stages.fxaa                   ? PostChainStage::Fxaa
-                                           : PostChainStage::Tonemap;
+    return stages.upscale                    ? PostChainStage::Upscale
+           : stages.visualizeReprojection    ? PostChainStage::VisualizeReprojection
+           : stages.visualizeLocalExposure   ? PostChainStage::VisualizeLocalExposure
+           : stages.visualizeHdr             ? PostChainStage::VisualizeHdr
+           : stages.visualizeColorGrading    ? PostChainStage::VisualizeColorGrading
+           : stages.visualizeDepthOfField    ? PostChainStage::VisualizeDepthOfField
+           : stages.visualizeMotionBlur      ? PostChainStage::VisualizeMotionBlur
+           : stages.visualizeSuperResolution ? PostChainStage::VisualizeSuperResolution
+           : stages.smaa                     ? PostChainStage::Smaa
+           : stages.fxaa                     ? PostChainStage::Fxaa
+                                             : PostChainStage::Tonemap;
 }
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -546,6 +554,8 @@ struct PostChainOutputs {
     // motion blur 가시화·재투영 가시화(51.6.8절 PP3d·PP3e)도 같은 두 중간이다.
     GraphTexture visualizeMotionBlurPixels;
     GraphTexture visualizeMotionBlurLdr;
+    GraphTexture visualizeSuperResolutionPixels;
+    GraphTexture visualizeSuperResolutionLdr;
     GraphTexture visualizeReprojectionPixels;
     GraphTexture visualizeReprojectionLdr;
     // 재투영 가시화가 읽은 지금 프레임 LDR(PostLdrFormat, reprojectionColorSize 원점 사각형)이다.

@@ -29,6 +29,8 @@ inline constexpr char UpdateHistorySource[] =
     "/Engine/Private/PostProcess/SuperResolution/SuperResolutionUpdateHistory.rsf";
 inline constexpr char ResolveHistorySource[] =
     "/Engine/Private/PostProcess/SuperResolution/SuperResolutionResolveHistory.rsf";
+inline constexpr char VisualizeSource[] =
+    "/Engine/Private/PostProcess/SuperResolution/SuperResolutionVisualize.rsf";
 
 // GLES는 storage image 네 개와 묶음 thread 128개가 한도라 컴파일하지 않는다. 엔진 집합에 항목이
 // 없으면 어댑터가 지원 안 함으로 등록된다(54.0절 TSD4).
@@ -61,6 +63,10 @@ inline constexpr shader::ShaderParameterLayout UpdateHistoryLayouts[] = {
 inline constexpr shader::ShaderParameterLayout ResolveHistoryLayouts[] = {
     shader::ShaderParameterLayoutOf<SuperResolutionConstants>(),
     shader::ShaderParameterLayoutOf<SuperResolutionResolveHistoryParameters>()};
+inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<SuperResolutionConstants>(),
+    shader::ShaderParameterLayoutOf<SuperResolutionVisualizeConstants>(),
+    shader::ShaderParameterLayoutOf<SuperResolutionVisualizeParameters>()};
 
 inline constexpr shader::ShaderPermutationDimension DilateVelocityDimensions[] = {
     shader::ShaderPermutationDimension::Bool(SuperResolutionFieldDimension)};
@@ -78,6 +84,8 @@ inline constexpr shader::ShaderPermutationDimension RejectShadingDimensions[] = 
 inline constexpr shader::ShaderPermutationDimension UpdateHistoryDimensions[] = {
     shader::ShaderPermutationDimension::Bool(SuperResolutionAlphaDimension),
     shader::ShaderPermutationDimension::Bool(SuperResolutionWriteOutputDimension)};
+inline constexpr shader::ShaderPermutationDimension VisualizeDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(SuperResolutionFlickerDimension)};
 
 constexpr shader::ShaderTypeDesc
 MakeCompute(shader::ShaderTypeName name, StringView source,
@@ -115,5 +123,7 @@ inline constexpr shader::ShaderTypeDesc UpdateHistoryComputeDesc =
                 UpdateHistoryDimensions);
 inline constexpr shader::ShaderTypeDesc ResolveHistoryComputeDesc = MakeCompute(
     SuperResolutionResolveHistoryComputeType, ResolveHistorySource, ResolveHistoryLayouts);
+inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc = MakeCompute(
+    SuperResolutionVisualizeComputeType, VisualizeSource, VisualizeLayouts, VisualizeDimensions);
 
 } // namespace rocks::render::super_resolution

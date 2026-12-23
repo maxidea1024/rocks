@@ -116,6 +116,9 @@ struct RenderView {
     bool motionBlur = true;
     bool visualizeMotionBlur = false;
     bool visualizeReprojection = false;
+    // temporal super resolution 가시화(ViewDesc 값 그대로 — 54.9절 TS5d)다. 그리는가는 고른
+    // 업스케일러를 아는 RendererGpu가 정한다.
+    bool visualizeSuperResolution = false;
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.

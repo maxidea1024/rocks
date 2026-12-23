@@ -96,6 +96,20 @@ float SuperResolutionBilinearWeight(SuperResolutionBilinear at, uint index) {
     return x * y;
 }
 
+// 이력 하나의 유효도([0, 1])를 bilinear로 읽는다. size는 크기와 역수다.
+float SuperResolutionSampleValidity(Texture2D<float> source, float4 size, float2 uv) {
+    const float2 position = clamp(uv * size.xy, float2(0.5, 0.5), size.xy - 0.5);
+    const SuperResolutionBilinear at = SuperResolutionBilinearAt(position);
+    const int2 limit = int2(size.xy) - 1;
+    float validity = 0.0;
+    [unroll] for (uint index = 0u; index < 4u; ++index) {
+        const int2 texel = clamp(SuperResolutionBilinearPixel(at, index), int2(0, 0), limit);
+        validity += source.Load(int3(texel, 0)) * SuperResolutionBilinearWeight(at, index);
+    }
+
+    return validity;
+}
+
 // 이력 양자화에 쓰는 화소·프레임 난수([0, 1))다.
 float2 SuperResolutionRandom(int2 pixel) {
     return float2(TemporalRand3DPCG16(int3(pixel, int(tsrFlags.y))).xy) * TemporalRand16Scale;

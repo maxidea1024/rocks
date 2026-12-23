@@ -25,6 +25,8 @@ enum class SuperResolutionSceneView : rocks::uint8 {
     BuiltIn,
     // Deferred에 재투영 field·이력 되살리기(54.4절)와 가는 물체 판정(54.5절)을 켰다.
     Kept,
+    // Kept에 가시화 Overview(54.9절 TS5d)를 켰다. 칸 이름까지 그린다.
+    Overview,
     // 화면 비율 200%, AA 없음이다.
     Reference,
     Count

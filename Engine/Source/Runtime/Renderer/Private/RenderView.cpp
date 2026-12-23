@@ -395,6 +395,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.motionBlur = desc.motionBlur;
     view.visualizeMotionBlur = desc.visualizeMotionBlur;
     view.visualizeReprojection = desc.visualizeReprojection;
+    view.visualizeSuperResolution = desc.visualizeSuperResolution;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;

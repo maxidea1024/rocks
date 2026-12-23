@@ -2,16 +2,11 @@
 // 5.8 TSRShadingAnalysis.ush ComputeMoireError): 멈춘 화면에서 jitter 때문에 밝기가 오르내리는 화소(가는 격자)를 찾아
 // 그 진폭을 오차로 준다. 음영 비교가 그만큼의 차이를 이력을 버릴 까닭으로 보지 않는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionFlicker.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
 #include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionTile.rsh"
 #include "/Engine/Generated/RendererShaders/SuperResolutionMeasureFlickerParameters.rsh"
 
-// 한 프레임에 섞는 가장 작은 몫과 이력에 남는 몫이다(UE MinBlendFinal — C++ SuperResolutionMinBlend).
-static const float FlickerMinBlend = 0.05;
-static const float FlickerDecay = 1.0 - 0.05;
-// 기울기 이력 8 bit의 한 눈금과 세는 횟수의 한도다.
-static const float FlickerGradientStep = 1.0 / 127.0;
-static const float FlickerMaxCount = 20.0;
 static const float FlickerFilterWeight = 0.25;
 #if SUPER_RESOLUTION_THIN
 // 가는 물체 자리에서 기울기가 있다고 보는 가장 작은 값이다.
@@ -29,15 +24,12 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
     const float still = 1.0 - tsrDilateMask.Load(int3(inside, 0)).w;
     const float luma = SuperResolutionMeasureLuma(tsrOpaqueColor.Load(int3(tsrInputRect.xy + inside, 0)).rgb);
     const float4 opaque = sceneColor.Load(int3(tsrInputRect.xy + inside, 0));
-    const float sceneLuma = SuperResolutionMeasureLuma(opaque.rgb);
-    // 휘도를 잰 뒤 반투명이 바꾼 만큼이다.
-    float covered = max(abs(luma - sceneLuma) - 0.5 / 255.0, 0.0);
+    float4 translucency = float4(0.0, 0.0, 0.0, 1.0);
     if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
-        const float4 translucency = tsrTranslucency.Load(int3(tsrInputRect.xy + inside, 0));
-        const float composedLuma =
-            SuperResolutionMeasureLuma(SuperResolutionCompose(opaque, translucency).rgb);
-        covered = max(covered, max(abs(composedLuma - sceneLuma), saturate(1.0 - translucency.a)));
+        translucency = tsrTranslucency.Load(int3(tsrInputRect.xy + inside, 0));
     }
+
+    const float covered = SuperResolutionFlickerCovered(luma, opaque, translucency);
 
     const float4 previous = tsrReprojectedFlicker.Load(int3(inside, 0));
     const float previousLuma = previous.x * previous.x;
@@ -141,9 +133,8 @@ void SuperResolutionMeasureFlickerCompute(uint3 id : SV_GroupThreadID, uint3 gro
         const float storedCount = floor(count * (255.0 / FlickerMaxCount)) * (FlickerMaxCount / 255.0);
         const float variation =
             disoccluded ? 0.0 : (previousVariation + added.x) * storedCount * SuperResolutionSafeRcp(count);
-        const float fadeIn = saturate(count * countThreshold - 0.5);
         const float error =
-            (abs(variation) * SuperResolutionSafeRcp(count) + count * FlickerGradientStep) * fadeIn;
+            SuperResolutionFlickerSize(variation, count) * SuperResolutionFlickerCounted(count, countThreshold);
         tsrFlickerErrorTarget[uint2(pixel)] = saturate(error * still - covered);
         tsrFlickerHistoryTarget[uint2(pixel)] =
             float4(sqrt(finalLuma), newGradient * (127.0 / 255.0) + 127.0 / 255.0, variation,

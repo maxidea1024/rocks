@@ -246,6 +246,48 @@ struct alignas(16) SuperResolutionUpdateHistoryParameters {
         tsrOutputTarget;
 };
 
+// 가시화 CS의 상수다(54.9절). row0–3은 Overview의 왼쪽 위부터 네 칸씩 칸이 보이는 값
+// (SUPER_RESOLUTION_VIEW_*)이다. frame은 화면 전체가 보이는 값(−1이면 Overview),
+// SUPER_RESOLUTION_VIEW_HAS_* bit, 칸 폭·높이다.
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionVisualize", RootConstants)
+struct alignas(16) SuperResolutionVisualizeConstants {
+    shader::ShaderInt4 row0;
+    shader::ShaderInt4 row1;
+    shader::ShaderInt4 row2;
+    shader::ShaderInt4 row3;
+    shader::ShaderInt4 frame;
+};
+
+// 가시화 CS의 자원이다. FLICKER 순열은 앞의 다섯만, 나머지는 그 뒤만 읽는다(tsrOutput·tsrLensLut는
+// 둘 다).
+ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionVisualizeResources")
+struct alignas(16) SuperResolutionVisualizeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrTranslucency;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrOpaqueColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDilateMask;
+    // 이번 프레임이 쓴 깜박임 이력이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrFlickerHistory;
+    // 업스케일러가 화면에 내보낼 색이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrOutput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrLensLut;
+    GraphTextureParameter<shader::ShaderTexture2D<shader::ShaderFloat2>> tsrClosestDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrFilledReprojection;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrJacobian;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> tsrBoundary;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrThinGeometry;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrDecimateMask;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrRejection;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrEdgeOffset;
+    // 이번 프레임이 쓴 유효도다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> tsrHistoryValidity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrResurrectedHistoryColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> tsrResurrectedLensLut;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        tsrOutputTarget;
+};
+
 // 이력을 출력 크기로 줄이는 CS의 자원이다.
 ROCKS_SHADER_PARAMETERS(Name = "SuperResolutionResolveHistoryResources")
 struct alignas(16) SuperResolutionResolveHistoryParameters {

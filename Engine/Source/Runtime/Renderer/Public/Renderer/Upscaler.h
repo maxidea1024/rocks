@@ -162,6 +162,10 @@ struct UpscaleInputs {
     LensDistortionPlan lensDistortion;
     GraphTexture lensDistortionLut{};
     const LensDistortionShaders* lensDistortionShaders = nullptr;
+    // null이 아니면 엔진 super resolution이 가시화(54.9절)를 그려 여기에 넣는다. 화면에는 돌려주는
+    // 색 대신 이것을 보이고, 다음 프레임이 읽을 이력은 돌려준 색 그대로다. 다른 방식은 읽지
+    // 않는다.
+    GraphTexture* visualization = nullptr;
     // 알파 전파(46.4절 HO1 — PostSettings::propagateAlpha): 내장 temporal은 history 알파에 장면
     // 색 a를 섞고(antighost 끔), spatial은 입력 a를 UE ProcessAlpha로 쓴다. invertAlpha는 spatial
     // 출력 a = 1 − a다(전파가 켜졌을 때만).
