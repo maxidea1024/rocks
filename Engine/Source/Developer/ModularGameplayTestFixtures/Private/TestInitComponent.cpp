@@ -61,6 +61,19 @@ void TestInitComponent::OnInitStateChanging(ActorExtensionSubsystem&, tags::TagI
 
 void TestInitComponent::OnActorInitStateChanged(const InitStateChange& change) noexcept {
     ++heard;
+    const InitHeardAct now = heardAct;
+    heardAct = InitHeardAct::None;
+    switch (now) {
+    case InitHeardAct::None:
+        break;
+    case InitHeardAct::Unregister:
+        participation.Unregister(*this);
+        return;
+    case InitHeardAct::Watch:
+        (void)participation.Watch(*this, watchNext, {}, false);
+        return;
+    }
+
     if (change.feature != feature) {
         CheckDefaultInitialization();
     }

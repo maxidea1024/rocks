@@ -115,7 +115,7 @@ public:
                                    tags::TagId relativeTo = {}) noexcept;
 
     // 순서에서 state가 relative와 같거나 뒤인지다. relative가 비면 늘 참이고, state만 비면
-    // 거짓이다. 순서에 없는 태그가 있으면 거짓이다(처음 한 번 Warning).
+    // 거짓이다. 순서에 없는 태그가 있으면 둘이 같아도 거짓이다(처음 한 번 Warning).
     bool IsInitStateAtOrAfter(tags::TagId state, tags::TagId relative) const noexcept;
 
     // actor의 feature를 만들거나 구현 객체를 바꾼다. 상태는 그대로이고 알리지 않는다. implementer는
@@ -157,8 +157,8 @@ public:
                                      Array<ObjectHandle>& out) const noexcept;
 
     // actor의 기능(excluding 제외)을 구현한 IInitStateParticipant마다 CheckDefaultInitialization을
-    // 부른다. 그 안에서 다시 부르면 아무것도 하지 않는다. 오류: 게임 World가 아니면
-    // InvalidArgument, 할당 실패.
+    // 부른다. 그 안에서 다시 부르면 바로 돌아가고, 그 사이 상태가 바뀌었으면 바깥 부름이 모든
+    // 참여자를 한 번 더 돈다. 오류: 게임 World가 아니면 InvalidArgument, 할당 실패.
     Result<void> CheckInitStateParticipants(World& world, ObjectHandle actor,
                                             Name excluding = {}) noexcept;
 
@@ -166,6 +166,7 @@ public:
     // 부른다. callIfReached면 이미 그런 기능마다 등록 직후 한 번 부른다 — 다른 처리기 안이면 지금
     // 알림이 모두 끝난 뒤다. 등록하기 전에 바뀐 것은 알리지 않는다. 오류: 게임 World가 아니거나 빈
     // 처리기면 InvalidArgument, actor가 없으면 StaleHandle, 파괴 대기면 Destroyed, 할당 실패.
+    // 처리기 안에서 Engine을 바로 끝내지 않는다(프레임 끝에 끝내도록 요청한다).
     //
     // 사용 예:
     //   auto handler = InitStateHandler::TryCreate(
@@ -178,9 +179,9 @@ public:
                                                      InitStateHandler&& handler,
                                                      bool callIfReached) noexcept;
 
-    // actorClass와 그 파생의 모든 Actor를 본다(Actor 자신도 된다). 맵을 바꿔도 남는다. 한 변화는
-    // Actor 감시자, 클래스 감시자(파생 클래스부터) 순서로 듣는다. 오류: 빈 처리기, 빈 클래스,
-    // Actor 파생이 아님 InvalidArgument, 할당 실패.
+    // actorClass와 그 파생의 모든 Actor를 본다(Actor 자신도 된다). feature는 비워도 된다. 맵을
+    // 바꿔도 남는다. 한 변화는 Actor 감시자, 클래스 감시자(파생 클래스부터) 순서로 듣는다. 오류: 빈
+    // 처리기, 빈 클래스, Actor 파생이 아님 InvalidArgument, 할당 실패.
     Result<InitStateWatchHandle> WatchClassInitState(TypeId actorClass, Name feature,
                                                      tags::TagId required,
                                                      InitStateHandler&& handler,
@@ -203,6 +204,13 @@ public:
     void OnInstanceTick(GameInstance& game) noexcept override;
 
 private:
+    friend class InitStateParticipation;
+
+    // 참여자를 한 바퀴 돈다.
+    Result<void> CheckParticipantsOnce(World& world, ObjectHandle actor, Name excluding) noexcept;
+    // ChangeFeatureInitState를 부르기 전에 인자를 본다(detail::ActorInitStates::CheckStep).
+    Result<void> CheckInitStateStep(World& world, ObjectHandle actor, Name feature,
+                                    ObjectHandle implementer, tags::TagId state) const noexcept;
     Result<InitStateWatchHandle>
     MakeHandle(Result<SharedPtr<detail::InitStateWatch>>&& watch) noexcept;
 

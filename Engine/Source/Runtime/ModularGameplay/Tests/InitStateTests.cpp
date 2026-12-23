@@ -240,63 +240,88 @@ TEST(InitState_DescribeListsFeatures) {
 
 // 할당이 어디서 실패해도 상태는 옮겨지거나 그대로이고, 알리지 못한 것은 로그에 남는다.
 TEST(InitState_SurvivesAllocationFailures) {
-    ExtensionLogs logs;
-    StateTrace trace;
-    InitGame game;
-    REQUIRE(game.Begin());
-    ActorExtensionSubsystem& extensions = game.Extensions();
-    InitStateWatchHandle onClass =
-        game.WatchClass(ObjectTypeIdOf<Actor>(), {}, {}, game.Record('c', trace));
+    // 순번마다 새 게임을 쓴다. 앞에서 확보한 저장소가 실패할 자리를 가리지 않는다.
     bool failed = true;
     for (uint32 number = 1; failed; ++number) {
         REQUIRE(number < 60);
+        ExtensionLogs logs;
+        StateTrace trace;
+        InitGame game;
+        REQUIRE(game.Begin());
+        ActorExtensionSubsystem& extensions = game.Extensions();
+        InitStateWatchHandle onClass =
+            game.WatchClass(ObjectTypeIdOf<Actor>(), {}, {}, game.Record('c', trace));
         const ObjectHandle rock = game.Spawn<RockActor>();
+        const ObjectHandle other = game.Spawn<RockActor>();
         game.allocator.FailAt(number);
+        auto registered =
+            extensions.RegisterFeatureImplementer(game.Current(), other, game.b, other);
         auto changed = game.Change(rock, game.a, InitTestOne.Id());
         failed = game.allocator.failed;
         game.allocator.FailAt(0);
+        CHECK(registered.IsOk() == (extensions.ImplementerOf(other, game.b) == other));
+        CHECK(registered || registered.Error() == ErrorCode::OutOfMemory);
         if (changed) {
+            // 상태는 바뀌었고, 알리지 못했으면 로그가 있다.
+            const bool heard = trace.length != 0;
             CHECK(extensions.InitStateOf(rock, game.a) == InitTestOne.Id());
-            CHECK(trace.Took(failed ? "" : "cA1"));
-            CHECK(logs.Took(failed ? 1 : 0));
+            CHECK(trace.Took(heard ? "cA1" : ""));
+            CHECK(heard || (failed && registered));
+            CHECK(logs.Took(heard ? 0 : 1));
         } else {
-            CHECK(failed && changed.Error() == ErrorCode::OutOfMemory);
+            CHECK(failed && registered && changed.Error() == ErrorCode::OutOfMemory);
             CHECK(!extensions.InitStateOf(rock, game.a).IsValid());
             CHECK(trace.Took(""));
             CHECK(logs.Took(0));
         }
 
+        // 실패한 부름은 빈 기록을 남기지 않는다.
+        const uint32 kept = (registered ? 1 : 0) + (changed ? 1 : 0);
+        CHECK(game.Describes(kept == 2 ? "actors with features: 2" : "actors with features: 1"));
         REQUIRE(game.Change(rock, game.a, InitTestTwo.Id()));
         CHECK(trace.Took("cA2"));
-        REQUIRE(extensions.RemoveActorFeatures(game.Current(), rock));
+        CHECK(logs.Took(0));
     }
 
-    onClass.Reset();
     failed = true;
     for (uint32 number = 1; failed; ++number) {
         REQUIRE(number < 60);
+        ExtensionLogs logs;
+        StateTrace trace;
+        InitGame game;
+        REQUIRE(game.Begin());
         const ObjectHandle rock = game.Spawn<RockActor>();
+        const ObjectHandle bare = game.Spawn<SquireActor>();
         REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
+        InitStateHandler onBare = game.Record('b', trace);
         InitStateHandler onActor = game.Record('w', trace);
         InitStateHandler onEvery = game.Record('c', trace);
         game.allocator.FailAt(number);
+        // 기록이 없던 Actor, 이미 이른 기능이 있는 Actor, 클래스다.
+        InitStateWatchHandle bareWatch = game.Watch(bare, {}, {}, Move(onBare));
         InitStateWatchHandle actorWatch = game.Watch(rock, {}, {}, Move(onActor), true);
         InitStateWatchHandle classWatch =
-            game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, {}, Move(onEvery));
+            game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, {}, Move(onEvery), true);
         failed = game.allocator.failed;
         game.allocator.FailAt(0);
         // 감시를 얻고도 듣지 못했으면 로그가 있다.
-        const bool heard = trace.length != 0;
-        CHECK(trace.Took(heard ? "wA1" : ""));
-        CHECK(logs.Took(actorWatch.IsValid() && !heard ? 1 : 0));
-        CHECK(failed || (actorWatch.IsValid() && classWatch.IsValid() && heard));
+        const bool actorHeard = StringView(trace.text).Contains("wA1");
+        const bool classHeard = StringView(trace.text).Contains("cA1");
+        CHECK(trace.Took(actorHeard ? (classHeard ? "wA1cA1" : "wA1") : (classHeard ? "cA1" : "")));
+        const uint32 missed = (actorWatch.IsValid() && !actorHeard ? 1 : 0) +
+                              (classWatch.IsValid() && !classHeard ? 1 : 0);
+        CHECK(logs.Took(missed));
+        const uint32 watching = (bareWatch.IsValid() ? 1 : 0) + (actorWatch.IsValid() ? 1 : 0) +
+                                (classWatch.IsValid() ? 1 : 0);
+        CHECK(watching + missed == (failed ? 2u + 2 * missed : 3u));
+        CHECK(game.Describes(bareWatch.IsValid() ? "actors with features: 2"
+                                                 : "actors with features: 1"));
+        CHECK(game.Describes(classWatch.IsValid() ? "class watches: 1" : "class watches: 0"));
         REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
         CHECK(trace.Took(actorWatch.IsValid() ? (classWatch.IsValid() ? "wB1cB1" : "wB1")
                                               : (classWatch.IsValid() ? "cB1" : "")));
-        REQUIRE(extensions.RemoveActorFeatures(game.Current(), rock));
+        CHECK(logs.Took(0));
     }
-
-    CHECK(game.Describes("class watches: 0"));
 }
 
 } // namespace rocks::test::init_state_tests_file

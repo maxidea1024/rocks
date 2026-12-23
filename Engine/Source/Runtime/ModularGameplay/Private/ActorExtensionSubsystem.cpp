@@ -223,16 +223,28 @@ Result<void> ActorExtensionSubsystem::CheckInitStateParticipants(World& world, O
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 참여자가 서로를 부르면 끝나지 않으므로 안쪽 부름은 여기서 돌아가고, 그 사이 나아간 것이
+    // 있으면 바깥 부름이 모두를 다시 돈다.
+    const uint64 checking = initStates_->BeginCheckingOthers(actor);
+    if (checking == 0) {
+        return Result<void>::Success();
+    }
+
+    Result<void> checked = CheckParticipantsOnce(world, actor, excluding);
+    while (checked && initStates_->ShouldCheckOthersAgain(actor, checking)) {
+        checked = CheckParticipantsOnce(world, actor, {});
+    }
+
+    initStates_->EndCheckingOthers(actor, checking);
+    return checked;
+}
+
+Result<void> ActorExtensionSubsystem::CheckParticipantsOnce(World& world, ObjectHandle actor,
+                                                            Name excluding) noexcept {
     Array<ObjectHandle> implementers(*allocator_);
     if (auto collected = initStates_->CollectImplementers(actor, {}, excluding, implementers);
         !collected) {
         return collected;
-    }
-
-    // 참여자가 서로를 부르면 끝나지 않으므로 안쪽 부름은 무시한다.
-    const uint64 checking = initStates_->BeginCheckingOthers(actor);
-    if (checking == 0) {
-        return Result<void>::Success();
     }
 
     for (const ObjectHandle implementer : implementers) {
@@ -242,7 +254,7 @@ Result<void> ActorExtensionSubsystem::CheckInitStateParticipants(World& world, O
         }
 
         // 앞의 참여자가 지웠거나, interface를 구현하지 않은 객체(스크립트)일 수 있다.
-        if (world.GetOwningActor(implementer).IsNull() || world.IsPendingDestroy(implementer)) {
+        if (world.GetOwningActor(implementer).IsNull() || world.IsDestroyRequested(implementer)) {
             continue;
         }
 
@@ -257,8 +269,13 @@ Result<void> ActorExtensionSubsystem::CheckInitStateParticipants(World& world, O
         }
     }
 
-    initStates_->EndCheckingOthers(actor, checking);
     return Result<void>::Success();
+}
+
+Result<void> ActorExtensionSubsystem::CheckInitStateStep(World& world, ObjectHandle actor,
+                                                         Name feature, ObjectHandle implementer,
+                                                         tags::TagId state) const noexcept {
+    return initStates_->CheckStep(world, actor, feature, implementer, state);
 }
 
 Result<InitStateWatchHandle>

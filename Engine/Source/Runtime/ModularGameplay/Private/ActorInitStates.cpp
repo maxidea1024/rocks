@@ -3,6 +3,7 @@
 #include "ModularGameplayLog.h"
 
 #include <Core/Algorithms.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
@@ -24,12 +25,20 @@ constexpr usize MinFeatureActorPrune = 64;
 // 진단이 한 줄씩 보이는 Actor의 상한이다.
 constexpr usize MaxDescribedActors = 64;
 
+// 참여자를 이만큼 다시 돌아도 상태가 계속 바뀌면 그만둔다.
+constexpr uint32 MaxCheckPasses = 1024;
+
 } // namespace
 
 ActorInitStates::ActorInitStates(TypeRegistry& types, Allocator& allocator) noexcept
     : types_(types), allocator_(allocator), order_(allocator), actors_(allocator),
       classWatches_(allocator), chains_(allocator), changes_(allocator),
       pruneAt_(MinFeatureActorPrune) {
+}
+
+ActorInitStates::~ActorInitStates() noexcept {
+    // 처리기 안에서 게임을 끝냈다. 돌아갈 코드가 사라진 객체를 만지기 전에 멈춘다.
+    ROCKS_ASSERT(!processing_);
 }
 
 Result<void> ActorInitStates::OpenWorld(World& world) noexcept {
@@ -116,15 +125,19 @@ bool ActorInitStates::IsAtOrAfter(tags::TagId state, tags::TagId relative) const
         return stateIndex >= relativeIndex;
     }
 
-    if (!unknownReported_) {
-        unknownReported_ = true;
-        Log::Warning(LogModularGameplay,
-                     "Init state #{Tag} was compared but it is not in the state order; add it with "
-                     "RegisterInitState",
-                     stateIndex == IndexNone ? state.value : relative.value);
+    ReportUnknown(stateIndex == IndexNone ? state : relative);
+    return false;
+}
+
+void ActorInitStates::ReportUnknown(tags::TagId state) const noexcept {
+    if (unknownReported_) {
+        return;
     }
 
-    return false;
+    unknownReported_ = true;
+    Log::Warning(LogModularGameplay,
+                 "Init state #{Tag} is not in the state order; add it with RegisterInitState",
+                 state.value);
 }
 
 // --- Actor 기능 ---
@@ -280,6 +293,17 @@ const FeatureRecord* ActorInitStates::FindFeature(const FeatureActor& record,
     return nullptr;
 }
 
+Result<FeatureRecord*> ActorInitStates::AddFeature(FeatureActor& record, Name feature) noexcept {
+    FeatureRecord added;
+    added.name = feature;
+    added.serial = nextSerial_++;
+    if (auto pushed = record.features.TryPushBack(added); !pushed) {
+        return Result<FeatureRecord*>::Failure(pushed.Error());
+    }
+
+    return Result<FeatureRecord*>::Success(&record.features[record.features.Size() - 1]);
+}
+
 Result<void> ActorInitStates::RegisterFeature(World& world, ObjectHandle actor, Name feature,
                                               ObjectHandle implementer) noexcept {
     if (auto checked = CheckFeature(world, actor, feature, implementer); !checked) {
@@ -291,17 +315,34 @@ Result<void> ActorInitStates::RegisterFeature(World& world, ObjectHandle actor, 
         return Result<void>::Failure(record.Error());
     }
 
-    if (FeatureRecord* known = FindFeature(*record.Value(), feature)) {
-        known->implementer = implementer;
-        return Result<void>::Success();
+    FeatureRecord* known = FindFeature(*record.Value(), feature);
+    if (known == nullptr) {
+        auto added = AddFeature(*record.Value(), feature);
+        if (!added) {
+            DropEmptyActor(actor);
+            return Result<void>::Failure(added.Error());
+        }
+
+        known = added.Value();
     }
 
-    auto added = record.Value()->features.TryPushBack(FeatureRecord{feature, {}, implementer});
-    if (!added) {
-        DropEmptyActor(actor);
+    known->implementer = implementer;
+    return Result<void>::Success();
+}
+
+Result<void> ActorInitStates::CheckStep(World& world, ObjectHandle actor, Name feature,
+                                        ObjectHandle implementer,
+                                        tags::TagId state) const noexcept {
+    if (!state.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return added;
+    if (!order_.Contains(state)) {
+        ReportUnknown(state);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CheckFeature(world, actor, feature, implementer);
 }
 
 Result<void> ActorInitStates::ChangeState(World& world, ObjectHandle actor, Name feature,
@@ -327,22 +368,19 @@ Result<void> ActorInitStates::ChangeState(World& world, ObjectHandle actor, Name
     FeatureActor& record = *found.Value();
     FeatureRecord* known = FindFeature(record, feature);
     if (known == nullptr) {
-        if (auto added = record.features.TryPushBack(FeatureRecord{feature, {}, {}}); !added) {
+        auto added = AddFeature(record, feature);
+        if (!added) {
             DropEmptyActor(actor);
-            return added;
+            return Result<void>::Failure(added.Error());
         }
 
-        known = &record.features[record.features.Size() - 1];
+        known = added.Value();
     }
 
     known->state = state;
     known->implementer = implementer;
-    PendingChange change;
-    change.actor = actor;
-    change.actorSerial = record.serial;
-    change.feature = *known;
-    change.serial = nextSerial_++;
-    (void)changes_.TryPushBack(Move(change));
+    ++record.changeCount;
+    (void)QueueChange(MakeChange(actor, *known));
     ProcessChanges();
     return Result<void>::Success();
 }
@@ -443,12 +481,40 @@ Result<void> ActorInitStates::CollectImplementers(ObjectHandle actor, tags::TagI
 
 uint64 ActorInitStates::BeginCheckingOthers(ObjectHandle actor) noexcept {
     FeatureActor* record = actors_.Find(actor);
-    if (record == nullptr || record->checkingOthers) {
+    if (record == nullptr) {
+        return 0;
+    }
+
+    if (record->checkingOthers) {
+        record->checkAgain = true;
         return 0;
     }
 
     record->checkingOthers = true;
+    record->checkAgain = false;
+    record->checkPasses = 0;
+    record->checkedChanges = record->changeCount;
     return record->serial;
+}
+
+bool ActorInitStates::ShouldCheckOthersAgain(ObjectHandle actor, uint64 serial) noexcept {
+    FeatureActor* record = actors_.Find(actor);
+    if (record == nullptr || record->serial != serial || !record->checkAgain ||
+        record->changeCount == record->checkedChanges) {
+        return false;
+    }
+
+    if (++record->checkPasses == MaxCheckPasses) {
+        Log::Error(LogModularGameplay,
+                   "Init state participants of actor #{Actor} keep changing states; they are not "
+                   "checked again after {Limit} passes",
+                   actor.slot, MaxCheckPasses);
+        return false;
+    }
+
+    record->checkAgain = false;
+    record->checkedChanges = record->changeCount;
+    return true;
 }
 
 void ActorInitStates::EndCheckingOthers(ObjectHandle actor, uint64 serial) noexcept {
@@ -477,6 +543,7 @@ uint32 ActorInitStates::Remap(World& world, ActorRegenerationRemap remap, void* 
     uint32 changed = 0;
     usize lost = 0;
     Array<ObjectHandle> moving(allocator_);
+    Array<ObjectHandle> emptied(allocator_);
     for (auto [actor, record] : actors_) {
         // 새 객체는 OnAwake부터 다시 하므로 상태도 처음부터 나아간다.
         for (usize index = 0; index < record.features.Size();) {
@@ -487,9 +554,16 @@ uint32 ActorInitStates::Remap(World& world, ActorRegenerationRemap remap, void* 
             }
         }
 
-        if (replaced(actor) && !moving.TryPushBack(actor)) {
-            ++lost;
+        if (replaced(actor)) {
+            lost += moving.TryPushBack(actor) ? 0 : 1;
+        } else if (record.IsEmpty()) {
+            // 할당이 실패하면 빈 기록이 남지만 하는 일은 없다.
+            (void)emptied.TryPushBack(actor);
         }
+    }
+
+    for (const ObjectHandle actor : emptied) {
+        DropEmptyActor(actor);
     }
 
     for (const ObjectHandle old : moving) {
@@ -515,17 +589,22 @@ uint32 ActorInitStates::Remap(World& world, ActorRegenerationRemap remap, void* 
             watch->actor = fresh;
         }
 
-        if (actors_.Insert(fresh, Move(record))) {
+        record.checkingOthers = false;
+        auto inserted = actors_.Insert(fresh, Move(record));
+        if (inserted && inserted.Value() == InsertOutcome::Inserted) {
             ++changed;
-        } else {
-            ++lost;
+            continue;
+        }
+
+        ++lost;
+        for (const SharedPtr<InitStateWatch>& watch : record.watches) {
+            watch->removed = true;
         }
     }
 
     if (lost != 0) {
         Log::Error(LogModularGameplay,
-                   "{Count} regenerated actors of World {World} lost their init state records (out "
-                   "of memory)",
+                   "{Count} regenerated actors of World {World} lost their init state records",
                    lost, world.Name());
     }
 

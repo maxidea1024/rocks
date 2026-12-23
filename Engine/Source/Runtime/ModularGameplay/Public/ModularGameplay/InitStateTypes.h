@@ -38,8 +38,13 @@ struct InitStateChange {
 // 상태 변화를 받는 함수다. 안에서 상태를 또 바꾸면 그 알림은 지금 알림이 모두 끝난 뒤에 온다.
 using InitStateHandler = Function<void(const InitStateChange& change)>;
 
-// 한 번 알리기 시작해 이어서 처리하는 변화의 상한이다. 넘으면 남은 알림을 버리고 Error 로그를
-// 남긴다(상태는 이미 바뀌어 있다).
-inline constexpr uint32 MaxInitStateChangesPerRun = 65536;
+// 한 번 알리기 시작해 끝날 때까지 한 기능의 변화를 알리는 상한이다. 처리기들이 상태를 끝없이
+// 오가도 게임이 멈추지 않게 한다. 넘은 변화는 알리지 않고 Error 로그를 남긴다(상태는 이미 바뀌어
+// 있다). 다른 기능의 변화는 계속 알린다.
+inline constexpr uint32 MaxInitStateChangesPerFeature = 1024;
+
+// 처리기 안의 변화가 또 처리기를 불러 이어지는 깊이의 상한이다. 기능이나 Actor를 지웠다 새로
+// 만들기를 되풀이하는 처리기를 막는다. 넘으면 위와 같다.
+inline constexpr uint32 MaxInitStateChangeDepth = 65536;
 
 } // namespace rocks

@@ -162,15 +162,19 @@ ExtensionGame::ExtensionGame() noexcept {
 }
 
 ExtensionGame::~ExtensionGame() {
+    End();
+    HeroActor::prepare = nullptr;
+    HeroActor::forgetsToRemove = false;
+    Part::onAwake = nullptr;
+}
+
+void ExtensionGame::End() noexcept {
     if (engine) {
         CHECK(engine->Shutdown().IsOk());
     }
 
     engine.Reset();
     client.Reset();
-    HeroActor::prepare = nullptr;
-    HeroActor::forgetsToRemove = false;
-    Part::onAwake = nullptr;
 }
 
 Result<void> ExtensionGame::Start() noexcept {

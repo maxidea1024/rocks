@@ -144,11 +144,11 @@ TEST(InitState_ParticipantsPushEachOther) {
     REQUIRE(world.FinishSpawning(actor.Value()));
     REQUIRE(game.engine->RunFrame());
     CHECK(game.Extensions().HaveAllFeaturesReachedInitState(actor.Value(), InitTestFour.Id()));
-    // 스스로 한 번, 상대가 밀어서 한 번이다.
+    // 스스로 한 번, 상대가 밀어서 한 번, 그 사이 상태가 바뀌어 한 바퀴 더 돌며 한 번이다.
     const Counts one = CountsOf(game, first);
     const Counts two = CountsOf(game, second);
-    CHECK(one.checks == 2 && one.changes == 4 && one.heard == 0);
-    CHECK(two.checks == 2 && two.changes == 4 && two.heard == 0);
+    CHECK(one.checks == 3 && one.changes == 4 && one.heard == 0);
+    CHECK(two.checks == 3 && two.changes == 4 && two.heard == 0);
 
     // interface가 없는 구현 객체는 건너뛴다. 빼 달라는 기능도 부르지 않는다.
     auto part = world.AddComponent<Part>(actor.Value());
@@ -156,10 +156,128 @@ TEST(InitState_ParticipantsPushEachOther) {
     REQUIRE(
         game.Extensions().RegisterFeatureImplementer(world, actor.Value(), game.c, part.Value()));
     REQUIRE(game.Extensions().CheckInitStateParticipants(world, actor.Value(), game.a));
-    CHECK(CountsOf(game, second).checks == 3);
-    // second가 first를 밀려 해도 도는 중이라 무시한다.
-    CHECK(CountsOf(game, first).checks == 2);
+    CHECK(CountsOf(game, second).checks == 4);
+    // second가 first를 밀려 해도 도는 중이고, 바뀐 상태가 없으므로 다시 돌지도 않는다.
+    CHECK(CountsOf(game, first).checks == 3);
     CHECK(logs.Took(0));
+}
+
+// 밀어 주기만으로도 줄줄이 기다리는 참여자가 모두 나아간다: C는 A를, B는 C를 기다리고 B를 먼저
+// 본다.
+TEST(InitState_PushesReachWaitingChains) {
+    ExtensionLogs logs;
+    const Chain chain;
+    InitGame game;
+    REQUIRE(game.Begin());
+    const InitWait waitsB[] = {{InitTestTwo.Id(), game.c, InitTestTwo.Id()}};
+    const InitWait waitsC[] = {{InitTestTwo.Id(), game.a, InitTestTwo.Id()}};
+    Setup setups[3];
+    setups[0].feature = game.b;
+    setups[0].waits = waitsB;
+    setups[1].feature = game.c;
+    setups[1].waits = waitsC;
+    setups[2].feature = game.a;
+    World& world = game.Current();
+    auto actor = world.SpawnActorDeferred(ObjectTypeIdOf<RockActor>());
+    REQUIRE(actor);
+    for (Setup& setup : setups) {
+        setup.watches = false;
+        setup.pushesOthers = true;
+        REQUIRE(!Attach(game, actor.Value(), chain, setup).IsNull());
+    }
+
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    REQUIRE(game.engine->RunFrame());
+    CHECK(game.Extensions().HaveAllFeaturesReachedInitState(actor.Value(), InitTestFour.Id()));
+    CHECK(logs.Took(0));
+}
+
+// 사라지기로 한 참여자는 기다리던 것이 와도 넘어가는 일을 하지 않는다.
+TEST(InitState_LeavingParticipantsStayStill) {
+    ExtensionLogs logs;
+    const Chain chain;
+    InitGame game;
+    REQUIRE(game.Begin());
+    const InitWait waits[] = {{InitTestThree.Id(), game.b, InitTestTwo.Id()}};
+    Setup setup;
+    setup.feature = game.a;
+    setup.waits = waits;
+    World& world = game.Current();
+    auto actor = world.SpawnActorDeferred(ObjectTypeIdOf<RockActor>());
+    REQUIRE(actor);
+    const ObjectHandle part = Attach(game, actor.Value(), chain, setup);
+    REQUIRE(!part.IsNull());
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    REQUIRE(game.engine->RunFrame());
+    const Counts before = CountsOf(game, part);
+    CHECK(before.changes == 2);
+    REQUIRE(world.DestroyComponent(part));
+    REQUIRE(game.Change(actor.Value(), game.b, InitTestTwo.Id()));
+    REQUIRE(game.Extensions().CheckInitStateParticipants(world, actor.Value()));
+    const Counts after = CountsOf(game, part);
+    CHECK(after.changes == before.changes && after.heard == before.heard &&
+          after.checks == before.checks);
+    CHECK(game.Extensions().InitStateOf(actor.Value(), game.a) == InitTestTwo.Id());
+    CHECK(logs.Took(0));
+}
+
+// 순서에 없는 상태로는 넘어가는 일을 시작하지도 않는다. 처음 한 번 알린다.
+TEST(InitState_UnknownStatesStopBeforeTheWork) {
+    ExtensionLogs logs;
+    InitGame game;
+    REQUIRE(game.Begin());
+    const Chain chain;
+    const tags::TagId states[] = {InitTestOne.Id(), InitTestStranger.Id(), InitTestTwo.Id()};
+    World& world = game.Current();
+    auto actor = world.SpawnActorDeferred(ObjectTypeIdOf<RockActor>());
+    REQUIRE(actor);
+    Setup setup;
+    setup.feature = game.a;
+    const ObjectHandle part = Attach(game, actor.Value(), chain, setup);
+    REQUIRE(!part.IsNull());
+    REQUIRE(world.With<TestInitComponent>(part, [&states](TestInitComponent& component) noexcept {
+        component.chain = Span<const tags::TagId>(states);
+    }));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    REQUIRE(game.engine->RunFrame());
+    CHECK(CountsOf(game, part).changes == 1);
+    CHECK(logs.Took(0, 1));
+    REQUIRE(game.Extensions().CheckInitStateParticipants(world, actor.Value()));
+    CHECK(CountsOf(game, part).changes == 1);
+    auto moved = world.With<TestInitComponent>(part, [](TestInitComponent& component) noexcept {
+        return component.participation.TryChangeState(component, InitTestStranger.Id());
+    });
+    CHECK(moved.Error() == ErrorCode::InvalidArgument);
+    CHECK(game.Extensions().InitStateOf(actor.Value(), game.a) == InitTestOne.Id());
+    CHECK(logs.Took(0));
+}
+
+// 감시를 걸자마자 온 알림 안에서 참여를 그만두거나 다시 감시하면 나중 것이 남는다.
+TEST(InitState_WatchesChangeInsideTheirFirstCall) {
+    for (const bool watchesAgain : {false, true}) {
+        ExtensionLogs logs;
+        InitGame game;
+        REQUIRE(game.Begin());
+        World& world = game.Current();
+        const ObjectHandle rock = game.Spawn<RockActor>();
+        REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
+        REQUIRE(game.Change(rock, game.c, InitTestOne.Id()));
+        auto added = world.AddComponent<TestInitComponent>(rock);
+        REQUIRE(added);
+        const ObjectHandle part = added.Value();
+        REQUIRE(world.With<TestInitComponent>(part, [&](TestInitComponent& component) noexcept {
+            component.feature = game.a;
+            component.heardAct = watchesAgain ? InitHeardAct::Watch : InitHeardAct::Unregister;
+            component.watchNext = game.c;
+            return component.participation.Watch(component, game.b, {}, true);
+        }));
+        CHECK(CountsOf(game, part).heard == 1);
+        REQUIRE(game.Change(rock, game.b, InitTestTwo.Id()));
+        CHECK(CountsOf(game, part).heard == 1);
+        REQUIRE(game.Change(rock, game.c, InitTestTwo.Id()));
+        CHECK(CountsOf(game, part).heard == (watchesAgain ? 2u : 1u));
+        CHECK(logs.Took(0));
+    }
 }
 
 // 상태를 옮기는 일을 하다가 스스로 빠지거나 파괴를 요청하면 거기서 멈춘다.

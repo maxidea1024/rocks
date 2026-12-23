@@ -4,9 +4,11 @@
 #include <Base/InitializerList.h>
 #include <ModularGameplayTestFixtures/TestInitActor.generated.h>
 #include <ModularGameplayTestFixtures/TestInitActor.h>
+#include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
+#include <stdio.h>
 
 // 상태 감시와 알림 순서의 시험이다(Docs/Design/ModularGameplay 4.4절, MG3).
 namespace rocks::test::init_state_watch_tests_file {
@@ -185,30 +187,152 @@ TEST(InitState_LeavingActorsDropTheirChanges) {
     }
 }
 
-// 상태를 끝없이 오가는 처리기는 상한에서 멈추고, 그 뒤 변화는 다시 알린다.
+// 지운 기능을 같은 이름으로 다시 만들어도 옛 변화는 오지 않는다. Actor의 다른 기능은 그대로다.
+TEST(InitState_RemovedFeaturesDropTheirChanges) {
+    ExtensionLogs logs;
+    StateTrace trace;
+    InitGame game;
+    REQUIRE(game.Begin());
+    World& world = game.Current();
+    ActorExtensionSubsystem& extensions = game.Extensions();
+    const ObjectHandle rock = game.Spawn<RockActor>();
+    const auto part = world.AddComponent<Part>(rock);
+    REQUIRE(part);
+    REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
+    InitStateWatchHandle first =
+        game.Watch(rock, {}, {}, game.Handler([&](const InitStateChange& change) noexcept {
+            trace.Add('1', game.Letter(change.feature), change.state);
+            if (change.feature != game.a || change.state != InitTestOne.Id()) {
+                return;
+            }
+
+            CHECK(extensions
+                      .ChangeFeatureInitState(world, rock, game.a, part.Value(), InitTestTwo.Id())
+                      .IsOk());
+            CHECK(game.Change(rock, game.b, InitTestTwo.Id()).IsOk());
+            CHECK(extensions.RemoveFeatureImplementer(world, rock, part.Value()).IsOk());
+            CHECK(extensions.RegisterFeatureImplementer(world, rock, game.a, {}).IsOk());
+        }));
+    InitStateWatchHandle second = game.Watch(rock, {}, {}, game.Record('2', trace));
+    REQUIRE(extensions.ChangeFeatureInitState(world, rock, game.a, part.Value(), InitTestOne.Id()));
+    CHECK(trace.Took("1A11B22B2"));
+    REQUIRE(game.Change(rock, game.a, InitTestThree.Id()));
+    CHECK(trace.Took("1A32A3"));
+    CHECK(logs.Took(0));
+}
+
+// 처리기 안에서 다른 맵을 열면 옛 World의 남은 변화는 없던 일이 되고 새 World에서 다시 쓴다.
+TEST(InitState_HandlersMayOpenAnotherWorld) {
+    ExtensionLogs logs;
+    StateTrace trace;
+    InitGame game;
+    REQUIRE(game.Begin());
+    const ObjectHandle rock = game.Spawn<RockActor>();
+    bool opens = true;
+    InitStateWatchHandle onClass =
+        game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, {},
+                        game.Handler([&](const InitStateChange& change) noexcept {
+                            trace.Add('1', game.Letter(change.feature), change.state);
+                            if (opens) {
+                                opens = false;
+                                CHECK(game.Change(change.actor, game.b, InitTestOne.Id()).IsOk());
+                                CHECK(game.OpenAnotherWorld().IsOk());
+                            }
+                        }));
+    InitStateWatchHandle after =
+        game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, {}, game.Record('2', trace));
+    REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
+    CHECK(trace.Took("1A1"));
+    CHECK(game.Describes("actors with features: 0"));
+    REQUIRE(game.Change(game.Spawn<RockActor>(), game.a, InitTestTwo.Id()));
+    CHECK(trace.Took("1A22A2"));
+    CHECK(logs.Took(0));
+}
+
+// 상한은 기능마다 센다. 한 번에 알릴 것이 아무리 많아도 모두 알린다.
+TEST(InitState_AnnouncesLargeBatches) {
+    constexpr uint32 Actors = 700;
+    constexpr uint32 Features = 100;
+    ExtensionLogs logs;
+    InitGame game;
+    REQUIRE(game.Begin());
+    Name names[Features];
+    for (uint32 index = 0; index < Features; ++index) {
+        char text[16];
+        (void)snprintf(text, sizeof(text), "Batch%u", index);
+        auto name = game.Current().Objects().Names()->TryIntern(text);
+        REQUIRE(name);
+        names[index] = name.Value();
+    }
+
+    for (uint32 count = 0; count < Actors; ++count) {
+        const ObjectHandle rock = game.Spawn<RockActor>();
+        for (const Name name : names) {
+            REQUIRE(game.Change(rock, name, InitTestOne.Id()));
+        }
+    }
+
+    uint32 heard = 0;
+    InitStateWatchHandle late =
+        game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, InitTestOne.Id(),
+                        game.Handler([&heard](const InitStateChange&) noexcept { ++heard; }), true);
+    CHECK(late.IsValid() && heard == Actors * Features);
+    CHECK(logs.Took(0));
+}
+
+// 상태를 끝없이 오가는 처리기는 상한에서 멈춘다. 다른 기능의 변화와 그 뒤 변화는 알린다.
 TEST(InitState_StopsEndlessChanges) {
+    ExtensionLogs logs;
+    InitGame game;
+    REQUIRE(game.Begin());
+    const ObjectHandle rock = game.Spawn<RockActor>();
+    StateTrace trace;
+    InitStateWatchHandle other = game.Watch(rock, game.b, {}, game.Record('o', trace));
+    uint32 heard = 0;
+    InitStateWatchHandle endless =
+        game.Watch(rock, game.a, {}, game.Handler([&](const InitStateChange& change) noexcept {
+            ++heard;
+            const bool one = change.state == InitTestOne.Id();
+            CHECK(game.Change(rock, game.a, one ? InitTestTwo.Id() : InitTestOne.Id()).IsOk());
+            if (heard == MaxInitStateChangesPerFeature) {
+                CHECK(game.Change(rock, game.b, InitTestThree.Id()).IsOk());
+            }
+        }));
+    REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
+    CHECK(heard == MaxInitStateChangesPerFeature);
+    CHECK(trace.Took("oB3"));
+    CHECK(logs.Took(1));
+    // 다음 묶음에서는 다시 처음부터 센다.
+    heard = 0;
+    REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
+    CHECK(heard == MaxInitStateChangesPerFeature);
+    CHECK(trace.Took("oB3"));
+    CHECK(logs.Took(1));
+    endless.Reset();
+    other.Reset();
+    InitStateWatchHandle calm = game.Watch(rock, {}, {}, game.Record('w', trace));
+    REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
+    CHECK(trace.Took("wB1"));
+    CHECK(logs.Took(0));
+}
+
+// 기능을 지웠다 새로 만들기를 되풀이하는 처리기는 이어진 깊이에서 멈춘다.
+TEST(InitState_StopsEndlessRecreation) {
     ExtensionLogs logs;
     InitGame game;
     REQUIRE(game.Begin());
     const ObjectHandle rock = game.Spawn<RockActor>();
     uint32 heard = 0;
     InitStateWatchHandle endless =
-        game.Watch(rock, {}, {}, game.Handler([&](const InitStateChange& change) noexcept {
-            ++heard;
-            const bool one = change.state == InitTestOne.Id();
-            CHECK(
-                game.Change(change.actor, change.feature, one ? InitTestTwo.Id() : InitTestOne.Id())
-                    .IsOk());
-        }));
+        game.WatchClass(ObjectTypeIdOf<RockActor>(), {}, {},
+                        game.Handler([&](const InitStateChange& change) noexcept {
+                            ++heard;
+                            CHECK(game.Extensions().RemoveActorFeatures(change.world, rock).IsOk());
+                            CHECK(game.Change(rock, game.a, InitTestOne.Id()).IsOk());
+                        }));
     REQUIRE(game.Change(rock, game.a, InitTestOne.Id()));
-    CHECK(heard == MaxInitStateChangesPerRun);
+    CHECK(heard == MaxInitStateChangeDepth);
     CHECK(logs.Took(1));
-    endless.Reset();
-    StateTrace trace;
-    InitStateWatchHandle calm = game.Watch(rock, {}, {}, game.Record('w', trace));
-    REQUIRE(game.Change(rock, game.b, InitTestOne.Id()));
-    CHECK(trace.Took("wB1"));
-    CHECK(logs.Took(0));
 }
 
 // 재생성한 Actor는 남이 건 감시를 이어받고, 새로 만든 객체가 구현하던 기능은 처음부터 나아간다.
@@ -243,6 +367,7 @@ TEST(InitState_RegenerationMovesWatches) {
         // 새로 만들지 못한 Actor의 기록은 사라진다.
         const ObjectHandle ended[] = {fresh.Value()};
         REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+        const RegenerationSlot slot(world, fresh.Value());
         HandleMoves none{};
         REQUIRE(world.RemapRegeneratedHandles(&RemapMoves, &none));
         CHECK(!watch.IsValid() && game.Describes("actors with features: 0"));
@@ -250,20 +375,55 @@ TEST(InitState_RegenerationMovesWatches) {
     }
 }
 
+// 스스로 참여하는 Actor를 재생성하면 새 객체가 깨어나며 다시 등록하고 처음부터 나아간다.
+TEST(InitState_RegeneratedParticipantsStartOver) {
+    ExtensionLogs logs;
+    StateTrace trace;
+    InitGame game;
+    REQUIRE(game.Begin());
+    World& world = game.Current();
+    ActorExtensionSubsystem& extensions = game.Extensions();
+    modular_gameplay_fixture::SharedInitFeature = game.a;
+    const ObjectHandle old = game.Spawn<TestInitActor>();
+    const auto part = world.AddComponent<Part>(old);
+    REQUIRE(part);
+    REQUIRE(game.engine->RunFrame());
+    CHECK(extensions.ImplementerOf(old, game.a) == old);
+    const auto step = [&world](ObjectHandle actor, tags::TagId desired) noexcept {
+        auto changed = world.With<TestInitActor>(actor, [&](TestInitActor& value) noexcept {
+            return value.participation.TryChangeState(value, desired);
+        });
+        return changed && changed.Value();
+    };
+    CHECK(step(old, InitTestOne.Id()) && step(old, InitTestTwo.Id()));
+    InitStateWatchHandle watch = game.Watch(old, {}, {}, game.Record('w', trace));
+    auto fresh = Regenerate(game, old, part.Value(), []() noexcept {});
+    modular_gameplay_fixture::SharedInitFeature = {};
+    REQUIRE(fresh);
+    CHECK(watch.IsValid() && trace.Took(""));
+    CHECK(extensions.ImplementerOf(old, game.a).IsNull());
+    CHECK(extensions.ImplementerOf(fresh.Value(), game.a) == fresh.Value());
+    CHECK(!extensions.InitStateOf(fresh.Value(), game.a).IsValid());
+    CHECK(step(fresh.Value(), InitTestOne.Id()));
+    CHECK(trace.Took("wA1"));
+    REQUIRE(world.DestroyActor(fresh.Value()));
+    REQUIRE(game.engine->RunFrame());
+    CHECK(!watch.IsValid() && game.Describes("actors with features: 0"));
+    CHECK(logs.Took(0));
+}
+
 // 감시 handle은 게임보다 오래 살아도 된다.
 TEST(InitState_WatchHandlesOutliveTheGame) {
     ExtensionLogs logs;
     StateTrace trace;
-    InitStateWatchHandle onActor;
-    InitStateWatchHandle onClass;
-    {
-        InitGame game;
-        REQUIRE(game.Begin());
-        onActor = game.Watch(game.Spawn<RockActor>(), {}, {}, game.Record('w', trace));
-        onClass = game.WatchClass(ObjectTypeIdOf<Actor>(), {}, {}, game.Record('c', trace));
-        CHECK(onActor.IsValid() && onClass.IsValid());
-    }
-
+    InitGame game;
+    REQUIRE(game.Begin());
+    InitStateWatchHandle onActor =
+        game.Watch(game.Spawn<RockActor>(), {}, {}, game.Record('w', trace));
+    InitStateWatchHandle onClass =
+        game.WatchClass(ObjectTypeIdOf<Actor>(), {}, {}, game.Record('c', trace));
+    CHECK(onActor.IsValid() && onClass.IsValid());
+    game.End();
     CHECK(!onActor.IsValid() && !onClass.IsValid());
     CHECK(trace.Took("") && logs.Took(0));
 }

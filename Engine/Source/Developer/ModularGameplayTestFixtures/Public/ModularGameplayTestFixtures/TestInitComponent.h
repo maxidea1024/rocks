@@ -21,6 +21,14 @@ enum class InitChangingAct : uint8 {
     DestroyOwner
 };
 
+// TestInitComponent가 처음 듣는 변화 안에서 한 번 할 일이다.
+enum class InitHeardAct : uint8 {
+    None,
+    Unregister,
+    // watchNext를 감시한다.
+    Watch
+};
+
 // 초기화 상태 줄을 따라 나아가는 컴포넌트다(Docs/Design/ModularGameplay 4.5절). 시험이 깨어나기
 // 전에 이름·줄·기다릴 것을 정한다. 가리키는 배열은 시험이 객체보다 오래 둔다.
 ROCKS_CLASS()
@@ -60,6 +68,8 @@ public:
     ROCKS_NATIVE() InitChangingAct act = InitChangingAct::None;
     // act를 하는 상태다.
     ROCKS_NATIVE() tags::TagId actAt;
+    ROCKS_NATIVE() InitHeardAct heardAct = InitHeardAct::None;
+    ROCKS_NATIVE() Name watchNext;
 
     // 넘어간 횟수, 들은 변화, 밀린 횟수다.
     ROCKS_NATIVE() uint32 changes = 0;

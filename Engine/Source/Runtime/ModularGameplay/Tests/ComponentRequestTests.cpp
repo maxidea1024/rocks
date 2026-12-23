@@ -204,19 +204,15 @@ TEST(ComponentRequest_SurvivesMapChange) {
 // handle은 게임보다 오래 살아도 된다.
 TEST(ComponentRequest_HandlesOutliveTheGame) {
     EventTrace trace;
-    ComponentRequestHandle request;
-    ExtensionHandlerHandle handler;
-    {
-        ExtensionGame game;
-        REQUIRE(game.Start());
-        const ObjectHandle hero = game.Spawn<HeroActor>();
-        CHECK(!hero.IsNull());
-        request = game.Request<HeroActor, Part>();
-        handler = game.Listen(ObjectTypeIdOf<HeroActor>(), 'h', trace);
-        CHECK(request.IsValid() && handler.IsValid());
-        CHECK(trace.Took("h+"));
-    }
-
+    ExtensionGame game;
+    REQUIRE(game.Start());
+    const ObjectHandle hero = game.Spawn<HeroActor>();
+    CHECK(!hero.IsNull());
+    ComponentRequestHandle request = game.Request<HeroActor, Part>();
+    ExtensionHandlerHandle handler = game.Listen(ObjectTypeIdOf<HeroActor>(), 'h', trace);
+    CHECK(request.IsValid() && handler.IsValid());
+    CHECK(trace.Took("h+"));
+    game.End();
     // 게임이 끝나며 Actor가 수신을 그만두었다.
     CHECK(trace.Took("hR"));
     CHECK(!request.IsValid() && !handler.IsValid());

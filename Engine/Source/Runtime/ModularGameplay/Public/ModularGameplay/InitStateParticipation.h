@@ -42,14 +42,16 @@ public:
 
     // owner를 그 기능의 구현 객체로 등록한다. 상태는 바꾸지 않는다. 오류: 기능 이름이 비었으면
     // InvalidArgument, Actor가 이 World에 없으면 StaleHandle, 파괴 대기면 Destroyed, 할당 실패.
+    // 등록한 뒤 OnAwake가 실패를 돌려주면 OnDestroy가 오지 않으므로 그 전에 Unregister를 부른다.
+    // 잊으면 빈 상태의 기능이 남아 그 Actor의 HaveAllFeaturesReachedInitState가 늘 거짓이다.
     template <class Owner>
     Result<void> Register(Owner& owner) noexcept {
         return RegisterAs(Describe(owner, owner));
     }
 
     // 같은 Actor의 feature(비면 모든 기능)가 required(비면 모든 상태)에 이를 때마다 owner의
-    // OnActorInitStateChanged를 부른다. 감시는 하나다 — 다시 부르면 앞의 것을 바꾼다. 오류:
-    // ActorExtensionSubsystem::WatchActorInitState와 같다.
+    // OnActorInitStateChanged를 부른다. 감시는 하나다 — 다시 부르면 앞의 것을 바꾼다. 실패해도
+    // 앞의 감시는 풀려 있다. 오류: ActorExtensionSubsystem::WatchActorInitState와 같다.
     template <class Owner>
     Result<void> Watch(Owner& owner, Name feature, tags::TagId required,
                        bool callIfReached) noexcept {
@@ -57,8 +59,9 @@ public:
     }
 
     // owner의 기능을 desired로 옮긴다: CanChangeInitState → OnInitStateChanging → 상태 기록과
-    // 알림 순서다. 옮겼으면 참이고, 이미 그 상태거나 아직 갈 수 없으면 거짓이다. 오류:
-    // ActorExtensionSubsystem::ChangeFeatureInitState와 같다.
+    // 알림 순서다. 옮겼으면 참이고, 이미 그 상태거나 아직 갈 수 없거나 owner나 Actor가 사라지기로
+    // 했으면 거짓이다. 오류: ActorExtensionSubsystem::ChangeFeatureInitState와 같다. 할당 실패가
+    // 아니면 CanChangeInitState를 부르기 전에 돌려준다.
     template <class Owner>
     Result<bool> TryChangeState(Owner& owner, tags::TagId desired) noexcept {
         return TryChangeStateAs(Describe(owner, owner), desired);
@@ -73,7 +76,8 @@ public:
     }
 
     // 같은 Actor의 다른 참여자마다 CheckDefaultInitialization을 부른다. 자기가 나아간 뒤, 자기를
-    // 기다리던 기능을 밀어 준다. 참여자가 서로를 부르면 안쪽 부름은 무시한다.
+    // 기다리던 기능을 밀어 준다. 참여자가 서로를 부르면 안쪽 부름은 바로 돌아가고, 그 사이 나아간
+    // 기능이 있으면 바깥 부름이 모두를 다시 돈다.
     template <class Owner>
     Result<void> CheckOthers(Owner& owner) noexcept {
         return CheckOthersAs(Describe(owner, owner));
@@ -88,13 +92,13 @@ public:
 private:
     struct Participant {
         World& world;
-        IInitStateParticipant& interface;
+        IInitStateParticipant& participant;
         ObjectHandle actor;
         ObjectHandle self;
     };
 
-    static Participant Describe(Actor& owner, IInitStateParticipant& interface) noexcept;
-    static Participant Describe(Component& owner, IInitStateParticipant& interface) noexcept;
+    static Participant Describe(Actor& owner, IInitStateParticipant& participant) noexcept;
+    static Participant Describe(Component& owner, IInitStateParticipant& participant) noexcept;
 
     Result<void> RegisterAs(const Participant& who) noexcept;
     Result<void> WatchAs(const Participant& who, Name feature, tags::TagId required,
@@ -108,6 +112,8 @@ private:
     InitStateWatchHandle watch_;
     // Unregister마다 커진다. 옮기는 도중 스스로 빠졌는지를 안다.
     uint32 departures_ = 0;
+    // Watch와 Unregister마다 커진다. 감시를 거는 도중 더 나중의 감시가 생겼는지를 안다.
+    uint32 watchChanges_ = 0;
 };
 
 } // namespace rocks

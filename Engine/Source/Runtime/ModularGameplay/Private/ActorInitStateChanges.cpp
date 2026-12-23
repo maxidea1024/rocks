@@ -12,34 +12,57 @@
 // 초기화 상태의 감시와 알림이다(Docs/Design/ModularGameplay 4.4절).
 namespace rocks::detail {
 
+namespace {
+
+// 알린 변화가 이만큼 쌓이고 큐의 반을 넘으면 앞에서 버린다.
+constexpr usize MinDroppedInitStateChanges = 1024;
+
+// 알림이 끝난 큐가 이보다 크면 저장소를 돌려준다.
+constexpr usize MaxKeptInitStateChanges = 256;
+
+} // namespace
+
 // --- 감시 ---
 
-bool ActorInitStates::Matches(const InitStateWatch& watch,
-                              const FeatureRecord& feature) const noexcept {
-    return (watch.feature.IsNone() || watch.feature == feature.name) &&
-           IsAtOrAfter(feature.state, watch.required);
+bool ActorInitStates::Matches(const InitStateWatch& watch, Name feature,
+                              tags::TagId state) const noexcept {
+    return (watch.feature.IsNone() || watch.feature == feature) &&
+           IsAtOrAfter(state, watch.required);
 }
 
-Result<void> ActorInitStates::QueueReached(const FeatureActorKey& key,
+ActorInitStates::PendingChange ActorInitStates::MakeChange(ObjectHandle actor,
+                                                           const FeatureRecord& feature) noexcept {
+    PendingChange change;
+    change.actor = actor;
+    change.feature = feature.name;
+    change.featureSerial = feature.serial;
+    change.implementer = feature.implementer;
+    change.state = feature.state;
+    return change;
+}
+
+Result<void> ActorInitStates::QueueChange(PendingChange&& change) noexcept {
+    change.serial = nextSerial_++;
+    change.depth = depth_;
+    return changes_.TryPushBack(Move(change));
+}
+
+Result<void> ActorInitStates::QueueReached(ObjectHandle actor,
                                            const SharedPtr<InitStateWatch>& watch) noexcept {
-    const FeatureActor* record = actors_.Find(key.actor);
+    const FeatureActor* record = actors_.Find(actor);
     if (record == nullptr) {
         return Result<void>::Success();
     }
 
     for (const FeatureRecord& feature : record->features) {
-        if (!Matches(*watch, feature)) {
+        if (!Matches(*watch, feature.name, feature.state)) {
             continue;
         }
 
-        PendingChange change;
-        change.actor = key.actor;
-        change.actorSerial = key.serial;
-        change.feature = feature;
-        change.serial = nextSerial_++;
+        PendingChange change = MakeChange(actor, feature);
         change.only = watch;
-        if (auto pushed = changes_.TryPushBack(Move(change)); !pushed) {
-            return pushed;
+        if (auto queued = QueueChange(Move(change)); !queued) {
+            return queued;
         }
     }
 
@@ -78,9 +101,10 @@ Result<SharedPtr<InitStateWatch>> ActorInitStates::WatchActor(World& world, Obje
     }
 
     if (callIfReached) {
-        if (auto queued = QueueReached({actor, record.Value()->serial}, watch); !queued) {
-            // 이미 넣은 알림은 풀린 감시라 건너뛴다.
+        if (auto queued = QueueReached(actor, watch); !queued) {
+            // 이미 넣은 알림은 풀린 감시라 건너뛴다. 처리기 밖이면 지금 비운다.
             Release(watch);
+            ProcessChanges();
             return Output::Failure(queued.Error());
         }
 
@@ -144,8 +168,9 @@ Result<SharedPtr<InitStateWatch>> ActorInitStates::WatchClass(TypeId actorClass,
     }
 
     for (const FeatureActorKey& key : keys) {
-        if (auto queued = QueueReached(key, watch); !queued) {
+        if (auto queued = QueueReached(key.actor, watch); !queued) {
             Release(watch);
+            ProcessChanges();
             return Output::Failure(queued.Error());
         }
     }
@@ -193,26 +218,70 @@ void ActorInitStates::ProcessChanges() noexcept {
     }
 
     processing_ = true;
-    uint32 processed = 0;
+    ++run_;
+    usize dropped = 0;
     // 처리기가 큐에 더하거나 World를 닫아 비울 수 있으므로 하나씩 꺼낸다.
     while (nextChange_ < changes_.Size()) {
-        if (processed == MaxInitStateChangesPerRun) {
-            Log::Error(LogModularGameplay,
-                       "Init state handlers keep changing states; {Count} pending changes are not "
-                       "announced after {Limit} changes (last actor #{Actor})",
-                       changes_.Size() - nextChange_, MaxInitStateChangesPerRun,
-                       changes_[nextChange_].actor.slot);
-            break;
+        const PendingChange change = Move(changes_[nextChange_++]);
+        DropAnnounced();
+        FeatureRecord* const feature = FindChanged(change);
+        if (feature == nullptr || (change.only && change.only->removed)) {
+            continue;
         }
 
-        ++processed;
-        const PendingChange change = Move(changes_[nextChange_++]);
+        if (feature->announcedRun != run_) {
+            feature->announcedRun = run_;
+            feature->announced = 0;
+        }
+
+        if (feature->announced == MaxInitStateChangesPerFeature ||
+            change.depth == MaxInitStateChangeDepth) {
+            if (dropped++ == 0) {
+                const Result<NameLease> name = ReadName(change.feature);
+                Log::Error(LogModularGameplay,
+                           "Init state handlers keep changing feature {Feature} of actor #{Actor}; "
+                           "its further changes are not announced",
+                           TextOf(name), change.actor.slot);
+            }
+
+            continue;
+        }
+
+        ++feature->announced;
+        depth_ = change.depth + 1;
         Deliver(change);
     }
 
+    if (dropped > 1) {
+        Log::Error(LogModularGameplay, "{Count} init state changes were not announced", dropped);
+    }
+
     changes_.Clear();
+    if (changes_.Capacity() > MaxKeptInitStateChanges) {
+        changes_.Empty();
+    }
+
     nextChange_ = 0;
+    depth_ = 0;
     processing_ = false;
+}
+
+void ActorInitStates::DropAnnounced() noexcept {
+    if (nextChange_ >= MinDroppedInitStateChanges && nextChange_ * 2 >= changes_.Size()) {
+        (void)changes_.TryRemoveAt(0, nextChange_);
+        nextChange_ = 0;
+    }
+}
+
+FeatureRecord* ActorInitStates::FindChanged(const PendingChange& change) noexcept {
+    FeatureActor* record = actors_.Find(change.actor);
+    if (record == nullptr || !world_->HasActor(change.actor) ||
+        world_->IsDestroyRequested(change.actor)) {
+        return nullptr;
+    }
+
+    FeatureRecord* feature = FindFeature(*record, change.feature);
+    return feature != nullptr && feature->serial == change.featureSerial ? feature : nullptr;
 }
 
 Result<void> ActorInitStates::CollectWatches(const PendingChange& change,
@@ -224,7 +293,7 @@ Result<void> ActorInitStates::CollectWatches(const PendingChange& change,
     const FeatureActor& record = *actors_.Find(change.actor);
     const auto collect = [&](const Array<SharedPtr<InitStateWatch>>& list) noexcept {
         for (const SharedPtr<InitStateWatch>& watch : list) {
-            if (watch->serial < change.serial && Matches(*watch, change.feature)) {
+            if (watch->serial < change.serial && Matches(*watch, change.feature, change.state)) {
                 if (auto pushed = out.TryPushBack(watch); !pushed) {
                     return pushed;
                 }
@@ -254,19 +323,9 @@ Result<void> ActorInitStates::CollectWatches(const PendingChange& change,
 }
 
 void ActorInitStates::Deliver(const PendingChange& change) noexcept {
-    // 앞의 처리기가 Actor를 지웠거나 그 기록을 지웠으면 남은 알림도 없다.
-    const auto wanted = [&]() noexcept {
-        const FeatureActor* record = actors_.Find(change.actor);
-        return record != nullptr && record->serial == change.actorSerial &&
-               world_->HasActor(change.actor) && !world_->IsPendingDestroy(change.actor);
-    };
-    if (!wanted()) {
-        return;
-    }
-
     Array<SharedPtr<InitStateWatch>> watches(allocator_);
     if (auto collected = CollectWatches(change, watches); !collected) {
-        const Result<NameLease> name = ReadName(change.feature.name);
+        const Result<NameLease> name = ReadName(change.feature);
         Log::Error(LogModularGameplay,
                    "Watchers were not told that feature {Feature} of actor #{Actor} changed its "
                    "init state: {Error}",
@@ -275,14 +334,14 @@ void ActorInitStates::Deliver(const PendingChange& change) noexcept {
     }
 
     for (const SharedPtr<InitStateWatch>& watch : watches) {
-        if (!wanted()) {
+        // 앞의 처리기가 Actor나 기능을 지웠으면 남은 감시도 부르지 않는다.
+        if (FindChanged(change) == nullptr) {
             return;
         }
 
         if (!watch->removed) {
-            watch->handler(InitStateChange{*world_, change.actor, change.feature.name,
-                                           LiveImplementer(change.feature.implementer),
-                                           change.feature.state});
+            watch->handler(InitStateChange{*world_, change.actor, change.feature,
+                                           LiveImplementer(change.implementer), change.state});
         }
     }
 }

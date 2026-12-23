@@ -13,6 +13,23 @@ struct HandleMoves {
     ObjectHandle to[2];
 };
 
+// 끝낸 옛 Actor의 재생성 자리를 놓는다. 스크립트 다시 읽기는 묶음 끝에 성공과 실패를 가리지 않고
+// 놓는다.
+struct RegenerationSlot {
+    RegenerationSlot(World& owner, ObjectHandle ended) noexcept : world(owner), actor(ended) {
+    }
+
+    ~RegenerationSlot() {
+        world.ReleaseRegenerationSlot(actor);
+    }
+
+    RegenerationSlot(const RegenerationSlot&) = delete;
+    RegenerationSlot& operator=(const RegenerationSlot&) = delete;
+
+    World& world;
+    ObjectHandle actor;
+};
+
 inline ObjectHandle RemapMoves(void* user, ObjectHandle old) noexcept {
     const auto& moves = *static_cast<const HandleMoves*>(user);
     for (uint32 index = 0; index < 2; ++index) {
@@ -46,6 +63,7 @@ Result<ObjectHandle> Regenerate(ExtensionGame& game, ObjectHandle old, ObjectHan
         return Output::Failure(end.Error());
     }
 
+    const RegenerationSlot slot(world, old);
     meanwhile();
     auto fresh = world.SpawnActorForRegeneration(record.type, record);
     if (!fresh) {

@@ -190,6 +190,9 @@ struct ExtensionGame {
     ~ExtensionGame();
 
     Result<void> Start() noexcept;
+    // 게임을 끝낸다. allocator는 남으므로 handle이 게임보다 오래 사는 일을 시험할 수 있다. 소멸자도
+    // 부른다.
+    void End() noexcept;
     // 맵을 바꾼다.
     Result<void> OpenAnotherWorld(WorldKind kind = WorldKind::Game) noexcept;
     World& Current() noexcept;

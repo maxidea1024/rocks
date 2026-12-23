@@ -10,6 +10,7 @@ namespace rocks::test::init_state {
 
 using namespace actor_extension;
 using modular_gameplay_fixture::InitChangingAct;
+using modular_gameplay_fixture::InitHeardAct;
 using modular_gameplay_fixture::InitWait;
 using modular_gameplay_fixture::TestInitComponent;
 
