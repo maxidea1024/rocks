@@ -18,7 +18,8 @@ public:
 
     // 마지막으로 셰이핑한 run이다.
     Array<TextShapeRun> shapedRuns;
-    // 켜면 다음 셰이핑 한 번이 IoError다.
+    // 켜면 다음 본문 셰이핑(ShapeRuns) 한 번이 IoError다. 빈 글자의 줄 높이를 재는 Shape는
+    // 실패시키지 않는다.
     bool failNext = false;
 
     Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
@@ -29,7 +30,12 @@ public:
         }
 
         const TextShapeRun run[] = {{.byteEnd = view.source.ByteCount(), .font = {.size = size}}};
-        return ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
+        const bool failing = failNext;
+        failNext = false;
+        auto shaped =
+            ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
+        failNext = failing;
+        return shaped;
     }
 
     Result<void> ShapeRuns(Allocator&, TextLabel& label, StringView plain,
