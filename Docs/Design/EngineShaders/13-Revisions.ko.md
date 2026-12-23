@@ -29,3 +29,4 @@
 - 개정 11(2026-12-13): Renderer 개정 324(38.5c절 RS12c) 반영 — morph 누적을 정수 원자 합(SLD17 처음 안)에서 정점 기준 gather(고정 순서 가중 합)로 바꿨다. GLES 3.1 image atomic이 core가 아니어서다. 4.22절 파일 표를 `MorphGather.rsf`로 고쳤다.
 - 개정 12(2026-12-15): [지형](../Terrain/README.ko.md) 개정 1 반영 — 5장 A34 행의 지형 컴포넌트 이름을 `Terrain*`으로(UE Landscape 대응은 Terrain), 지형 정점 입력 범위는 지형 문서 3장.
 - 개정 13(2026-12-20): storage image 형식에 r8(`StorageImageFormat::R8` — `R8Unorm`)을 더했다(14.4절 4항 `ClearWritableCompute`·`GenerateMipsCompute` 형식 축 끝 — GLES core 형식이 아니라 GLES는 거른다). Renderer 개정 517(50.8절 UP4e run — FSR 누적·mask 작업 텍스처 clear가 Unsupported였다).
+- 개정 14(2026-12-23): Renderer 개정 661(53장 FU13a) 반영 — 후속 영역 A36 Plume(UE Niagara 대응, 시뮬레이션·정렬 compute 자리)을 더하고 SLQ3이 Plume 문서를 가리키게 했다. 입자 sprite 정점 입력과 값 읽기는 A05에 넣었다. UE 목록(12장)과 집계는 플러그인이 범위 밖이라 그대로다.

@@ -20,10 +20,10 @@
 |---|---|---|
 | half 정밀도 | `FP16Math`·lane·dual pixel 벡터화 대응, GLES mediump. 측정(형식별 속도·정밀도 손실) 뒤 결정 | 기본 영역 완료 뒤 측정 |
 | HDR 출력 | ACES 2.0 출력 변환, PQ·scRGB 출력, paper white·UI 휘도, HDR UI 합성 | EIP 26.4절 M5/M6 |
-| 후속 영역 A24–A35 | 4.24절 | 각 기능 스펙 |
+| 후속 영역 A24–A36 | 4.24절 | 각 기능 스펙 |
 | 각 영역 "들이지 않는 것(지금)" | 하드웨어 가림 질의, 셀 기반 GPU 장면 컬링, 넓은 필터 resolve, Bend 방식 화면 공간 그림자, ambient cubemap, 애니메이션 bank, 런타임 블록 압축, GPU 해시 표, 편집기 색 도구·메시 칠하기, GPU crash breadcrumb | 해당 기능이 필요해질 때 |
 | 벤더 확장 | AMD·Intel·NVIDIA 확장 — 표준 SM 6.x로 안 되는 기능이 생기면 | 필요할 때(결정 SLD13) |
-| 플러그인 셰이더 | Niagara·Water·PCG·TextureGraph 등 | CC 9절·기능 문서 |
+| 플러그인 셰이더 | Niagara(A36 — Plume 문서)·Water·PCG·TextureGraph 등 | CC 9절·기능 문서 |
 
 ### 9.3 다른 문서에 대한 요구
 
