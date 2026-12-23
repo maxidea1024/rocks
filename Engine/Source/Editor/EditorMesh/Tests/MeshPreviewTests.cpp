@@ -34,6 +34,7 @@
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -200,6 +201,40 @@ ShownMesh ReadShownMesh(World& world, MeshEditorKind kind) noexcept {
     return shown;
 }
 
+// 스킨 메시 미리보기에 LOD가 count개인 로드 사본을 넣는다(본 없음 — LOD 고르기만 본다).
+bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count) noexcept {
+    auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return false;
+    }
+
+    made.Value()->generation = 1;
+    for (uint32 lod = 0; lod < count; ++lod) {
+        SkinnedMeshLodInfo info(allocator);
+        info.hasData = true;
+        if (!made.Value()->lods.TryPushBack(Move(info))) {
+            return false;
+        }
+    }
+
+    const SharedPtr<const SkinnedMeshShared> shared(Move(made.Value()));
+    uint32 given = 0;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        auto component =
+            world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
+                return value.SkeletalMeshComponentHandle();
+            });
+        if (component) {
+            CHECK(world.With<SkeletalMeshComponent>(
+                component.Value(), [&](SkeletalMeshComponent& value) noexcept {
+                    return value.ApplyLoadedSkinnedMesh(value.GetSkinnedAsset().asset, shared);
+                }));
+            ++given;
+        }
+    });
+    return given == 1;
+}
+
 // 툴바의 LOD 콤보다. Show 단추 바로 뒤, Options 단추 앞에 있을 때만 준다(구분선은 건너뛴다).
 const ui::ToolBarBlock* LodCombo(const ui::ToolBar& bar) noexcept {
     const ui::ToolBarBlock* shown[3] = {};
@@ -319,6 +354,29 @@ TEST(MeshPreview_ShowsMeshAndFollowsLod) {
     }
 
     CHECK(worlds.made == 2u);
+}
+
+// 스킨 메시가 그리는 LOD는 고른 LOD를 따르고, 자동으로 돌아오면 LOD 0이다(앞 LOD에 머물지 않는다).
+// skinning 결과도 그 LOD의 것이다.
+TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
+    constexpr uint32 LodCount = 3;
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+    REQUIRE(bench.window && bench.window->Preview()->HasScene());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, LodCount));
+    const auto shows = [&](int32 chosen, int32 expected) noexcept {
+        bench.window->PreviewState().SetLod(chosen);
+        worlds.Frame();
+        const Optional<int32> drawn = bench.window->Preview()->ShownLod();
+        return drawn.HasValue() && drawn.Value() == expected;
+    };
+    CHECK(shows(MeshPreviewState::AutoLod, 0));
+    CHECK(shows(2, 2));
+    CHECK(shows(MeshPreviewState::AutoLod, 0));
+    CHECK(shows(1, 1));
 }
 
 // 미리보기가 프레임 갱신을 받지 못하면 장면을 놓고 실패 글을 보인다. 창은 열린다.

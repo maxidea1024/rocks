@@ -260,6 +260,8 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
                 return forced;
             }
 
+            // 자동은 정적 메시처럼 LOD 0이다. 렌더가 고른 값이 없으면 컴포넌트는 앞 LOD에 머문다.
+            value.SetDesiredLodFromRender(0);
             (void)value.UpdateLodStatus();
             if (value.LoadedSkinnedMesh() == nullptr ||
                 (value.HasSkinningFrame() && value.SkinningLod() == value.RenderLod())) {

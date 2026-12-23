@@ -264,8 +264,11 @@ TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
     rig.resources.waitingLod = 2;
     REQUIRE(force(3));
     CHECK(unchanged());
+    // 앞 LOD를 그리며 기다리는 것도 준비 중이다(반사 capture가 이 수를 본다).
+    CHECK(rig.scene->PendingPrimitives() == 1);
     REQUIRE(force(2));
     CHECK(unchanged());
+    CHECK(rig.scene->PendingPrimitives() == 0);
 
     // section 하나인 LOD로 돌아가면 머티리얼도 하나다.
     REQUIRE(force(1));

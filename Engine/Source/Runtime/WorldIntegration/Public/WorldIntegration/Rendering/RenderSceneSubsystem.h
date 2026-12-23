@@ -100,6 +100,9 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+    // 정적 메시의 RenderLod가 바뀌었을 수 있다고 알린다. 다음 Prepare가 새 LOD를 준비한다.
+    // skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는 무동작이다.
+    void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 표에 남아
@@ -278,6 +281,8 @@ private:
         // 바꿀 LOD의 메시·머티리얼이다. 모두 준비될 때까지 앞 LOD를 그린다(MeshEditor 13.3절
         // MXR17).
         PrimitiveUses next;
+        // LOD를 다시 볼 차례다. 바뀐 LOD로 옮길 때까지 남는다(MarkLodDirty).
+        bool lodDirty = false;
         render::RenderInstanceId instance;
         bool addSent = false;
         bool addInFlight = false;

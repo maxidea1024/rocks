@@ -340,6 +340,12 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     }
 }
 
+void RenderSceneSubsystem::MarkLodDirty(RenderPrimitiveId id) noexcept {
+    if (Primitive* primitive = Find(id); primitive != nullptr) {
+        primitive->lodDirty = true;
+    }
+}
+
 void RenderSceneSubsystem::ReleaseUses(PrimitiveUses& uses) noexcept {
     if (connection_ == nullptr) {
         return;
@@ -375,6 +381,7 @@ void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
     ReleaseUses(primitive);
     static_cast<PrimitiveUses&>(primitive) = Move(primitive.next);
     primitive.next = PrimitiveUses(allocator_);
+    primitive.lodDirty = false;
     primitive.state = PrimitiveState::Pending;
     primitive.instance = render::RenderInstanceId{};
     primitive.addSent = false;
@@ -430,7 +437,10 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     for (Primitive& primitive : primitives_) {
-        if (primitive.meshUsed) {
+        // 정적 메시는 많고 LOD가 드물게 바뀌므로 알린 것만 본다. skinned는 Tick이 LOD를 고른다.
+        if (primitive.meshUsed &&
+            (primitive.lodDirty || primitive.kind == RenderMeshKind::Skinned ||
+             primitive.state == PrimitiveState::Pending)) {
             UpdatePrimitiveLod(primitive);
         }
 
@@ -473,6 +483,7 @@ void RenderSceneSubsystem::UpdatePrimitiveLod(Primitive& primitive) noexcept {
     }
 
     if (wanted == primitive.mesh.lod) {
+        primitive.lodDirty = false;
         return;
     }
 
@@ -2224,7 +2235,9 @@ void RenderSceneSubsystem::ClearLights() noexcept {
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {
     uint32 count = 0;
     for (const Primitive& primitive : primitives_) {
-        count += primitive.state == PrimitiveState::Pending ? 1u : 0u;
+        // 앞 LOD를 그리며 새 LOD를 기다리는 것도 센다(반사 capture가 옛 모습을 담지 않게).
+        const bool waiting = primitive.state == PrimitiveState::Pending || primitive.next.meshUsed;
+        count += waiting ? 1u : 0u;
     }
 
     return count;
