@@ -206,3 +206,4 @@
 - [24.94 PU5g4 이벤트 런타임 구현 리뷰](24-Revisions/24.94-Pu5g4ImplementationReview.ko.md)
 - [24.95 PU5h World 연결·`EffectComponent` 설계 리뷰](24-Revisions/24.95-Pu5hDesignReview.ko.md)
 - [24.96 PU5h1 호스트 무리 tick·옮기기·setter 구현 리뷰](24-Revisions/24.96-Pu5h1ImplementationReview.ko.md)
+- [24.97 PU5h2 World subsystem·자산 → 실행 설정 구현 리뷰](24-Revisions/24.97-Pu5h2ImplementationReview.ko.md)

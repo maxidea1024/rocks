@@ -13,6 +13,7 @@
 #include <NodeGraph/NodePropertyReader.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeEmitter.generated.h>
+#include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeSystem.generated.h>
@@ -292,7 +293,7 @@ Result<PlumeEmitterVersion*> AssetRequestVersion(ObjectRegistry& objects,
     }
 
     const PlumeEmitter& value = *emitter.Value();
-    const Guid wanted = slot.emitterVersion == Guid{} ? value.exposedVersion : slot.emitterVersion;
+    const Guid wanted = PlumeSlotEmitterVersionId(slot, value);
     for (usize index = 0; index < value.versions.Size(); ++index) {
         Borrow<PlumeEmitterVersion> versionBorrow;
         auto version =
