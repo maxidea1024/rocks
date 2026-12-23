@@ -310,7 +310,7 @@ Result<void> TerrainEditMode::ShowBrush(const TerrainTool& tool,
         return found;
     }
 
-    return display->SetComponentBrush(target_->TerrainGuid(), brushComponents_.View());
+    return display->SetComponentBrush(target_->TerrainGuid(), brushComponents_.View(), true);
 }
 
 } // namespace rocks

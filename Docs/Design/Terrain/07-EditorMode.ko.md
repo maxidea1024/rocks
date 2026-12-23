@@ -139,8 +139,8 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | `SetViewMode(TerrainViewMode)` | Normal 0, LayerDebug 2, LayerDensity 3, LayerUsage 4, Lod 5, WireframeOnTop 6, LayerContribution 7(번호는 UE와 같다. 1은 없다) |
 | `SetToolsActive(bool)` | 편집 모드가 켜져 있는지. 꺼지면 선택, mask, 붓을 그리지 않고 LayerDebug와 LayerContribution은 Normal로 그린다. 값 자체는 남아 다시 켜면 복원된다(UE는 값을 Normal로 바꿨다가 되돌린다. 모드 밖에서 CVar를 읽으면 Rocks는 고른 값이 보인다) |
 | `SetToolDisplay(TerrainToolDisplay)` | 도구가 무엇을 보일지: `showRegion`, `showComponents`, `useMask`, `invertMask`(UE `ELandscapeEditRenderMode` bit) |
-| `SetBrush(지형 GUID, TerrainBrushDisplay)`·`ClearBrush()` | 원형 붓: 중심과 반경(정점 단위), 감쇠 비율, 모양(Linear·Smooth·Spherical·Tip), `canPaint` |
-| `SetComponentBrush(지형 GUID, component들)` | component 붓이 가리키는 component. 원형 붓과 하나만 있다 |
+| `SetBrush(지형 GUID, TerrainBrushDisplay)`·`ClearBrush()` | 원형 붓: 중심과 반경(정점 단위), 감쇠 비율, 모양(Linear·Smooth·Spherical·Tip), `canPaint`. 그림 붓이면 그림과 그 자리도 준다(8.9.4절) |
+| `SetComponentBrush(지형 GUID, component들, canPaint)` | component 붓이 가리키는 component. 원형 붓과 하나만 있다 |
 | `SetLayerDebugChannels(지형 GUID, layer 이름, bit)` | Layer Debug에서 그 layer를 보일 색(빨강 1, 초록 2, 파랑 4). 기본 0 |
 | `SetContribution(지형 GUID, TerrainContributionTarget)` | Layer Contribution의 대상: edit layer GUID와 높이 또는 칠 layer |
 
@@ -165,10 +165,11 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | `M_TerrainLayerDebug` | 불투명 Lit | `RedTexture`·`GreenTexture`·`BlueTexture`, `RedMask`·`GreenMask`·`BlueMask` | 색마다 weight 하나. 빛을 받아 굴곡이 보인다. 같은 색에 layer가 둘이면 배치의 뒤쪽이 이기고, 없으면 mask가 0이다(UE) |
 | `M_TerrainLayerUsage` | 불투명 Lit | `Color0`–`Color15`, `StripeCount`, `StripeQuads`, `Vertical`, `Origin` | component에 배치된 layer 색 줄무늬. 줄 너비는 CSQ / 16. 이웃 component는 가로와 세로를 번갈아 경계가 보인다(UE는 회전 파라미터로 번갈아 돌린다). layer info가 없는 배치는 빼고(UE), 남은 것이 없으면 검정 한 색이다. 16개를 넘으면 앞의 16개만 보인다. 구멍 layer는 자기 색(검정)이다. 줄은 component의 첫 정점(`Origin`)부터 세므로 첫 색이 늘 같은 자리다 |
 | `M_TerrainSelectedRegion` | 투명 Unlit | `DataTexture`, `HighlightColor`(1, 0.5, 0.5) | 값만큼 진하다. 최대 opacity 0.5 |
-| `M_TerrainSelectedComponent` | 투명 Unlit | `Color` | 단색 opacity 0.35. 선택은 주황, component 붓은 하늘색 |
+| `M_TerrainSelectedComponent` | 투명 Unlit | `Color` | 단색 opacity 0.35. 선택은 주황, component 붓은 하늘색, 칠할 수 없는 component 붓은 빨강 |
 | `M_TerrainMask` | 투명 Unlit | `DataTexture`, `Inverted` | 도구가 닿지 않는 곳을 검정 opacity 0.6으로 어둡게 한다 |
 | `M_TerrainContribution` | 투명 Unlit | `DataTexture` | 기여가 있는 곳을 값만큼 초록으로, 없는 곳은 검정 opacity 0.6 |
 | `M_TerrainBrush` | 투명 Unlit | `Center`, `Radius`, `Falloff`, `Shape`, `CanPaint` | 붓 값(8.1절 식)만큼 진한 색과 바깥 원 한 줄. 칠할 수 있으면 파랑, 없으면 빨강. 원 두께는 화면 미분으로 재서 거리와 관계없이 같다 |
+| `M_TerrainImageBrush` | 투명 Unlit | 위 다섯과 `BrushImage`, `ImageCenter`, `ImageAxes`, `ImageClip` | Alpha와 Pattern 붓(8.9.4절). 원의 값에 그림의 빨강을 곱한다. UV는 `ImageCenter` + `ImageAxes`(가로 한 정점의 U와 V, 세로 한 정점의 U와 V) × 가운데에서 떨어진 정점 수이고, `ImageClip`(작은 U와 V, 큰 U와 V) 밖은 0이다 |
 
 - 투명 머티리얼은 모두 depth of field 앞에서 그린다. 사용 대상은 `Terrain`이다.
 - Unlit 색은 노출로 나눈다(`Material.ViewProperty` PreExposure의 역수). 편집 view는 자동 노출이라 그대로 두면 밝은 장면에서 검게 묻힌다. 나누면 pass와 tone map이 곱하는 노출과 지워져 늘 같은 밝기로 보인다. Lit인 둘은 장면의 빛을 받으므로 나누지 않는다.
@@ -194,7 +195,8 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 - 렌더 연결이 없으면(번호 0) 기다린다. 실패가 아니므로 로그가 없고, 번호가 생기면 전체를 다시 정한다. 편집 World는 연결보다 먼저 생긴다.
 - 렌더 연결이 바뀌면 삽입 텍스처 값이 지워지므로 텍스처를 쓰는 머티리얼에 다시 정한다.
 - 한 번의 `Update()`는 두 단계다. 모든 지형의 옛 표시를 걷고 component 목록을 맞춘 다음에 보인다. 지형을 지웠다가 undo하면 색인은 새것인데 component의 handle은 같고, component가 다른 지형으로 옮겨 갈 수도 있어, 보인 뒤에 걷으면 새 표시까지 지워진다.
-- 원형 붓과 component 붓은 머티리얼이 다르다. 붓에 그대로 걸친 component라도 종류가 바뀌었으면 다시 보인다.
+- 원형 붓, 그림 붓, component 붓은 머티리얼이 다르다(칠할 수 없는 component 붓도 색이 달라 따로 센다). 붓에 그대로 걸친 component라도 종류가 바뀌었으면 다시 보인다.
+- 붓 그림의 텍스처는 그림 객체가 바뀔 때만 다시 만든다. 그림 붓이 사라지면 렌더 텍스처만 놓고 mip은 남겨, 포인터가 지형을 드나들 때 다시 계산하지 않는다.
 - 색인에서 빠진 component가 아직 있으면 머티리얼을 놓기 전에 표시를 비운다(`SetEditorDisplay({}, {})`). 다시 등록돼도 놓은 머티리얼을 보내지 않는다.
 - 실패(할당, 머티리얼 만들기)는 그 component를 앞 표시로 두고 Error를 한 번 남긴 뒤 다음 상태 변화 때 다시 한다. 프레임마다 되풀이하지 않는다. 붓 머티리얼, 지형의 자리, component 목록의 실패도 같다. 그 뒤 한 번이라도 성공하면 다음 실패는 새로 알린다.
 - 장면이 없는 World(전용 서버, 명령줄)에서는 아무것도 하지 않는다. World의 종류는 묻지 않는다. 에디터는 편집 World에만 만들고, 만든 표시는 편집 view에서만 보인다(쇼케이스는 게임 World에서 편집 view로 본다).
@@ -202,7 +204,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 #### 7.8.5 엔진 에셋
 
-- 원본은 `Engine/SourceArt/Editor/Terrain/make_terrain_editor.py`가 쓰는 `.rmaterial` 아홉이다. 그래프 도구는 산맥과 같은 `make_showcase.Graph`다. 엔진 원본이 Sandbox 스크립트에 기대지 않도록 `Graph`를 `Tools/Material/material_graph.py`로 옮기고 셋이 함께 쓴다.
+- 원본은 `Engine/SourceArt/Editor/Terrain/make_terrain_editor.py`가 쓰는 `.rmaterial` 열과 기본 붓 텍스처 `T_TerrainBrush.png`다. 그래프 도구는 산맥과 같은 `make_showcase.Graph`다. 엔진 원본이 Sandbox 스크립트에 기대지 않도록 `Graph`를 `Tools/Material/material_graph.py`로 옮기고 셋이 함께 쓴다.
 - id는 고정이고 `TerrainDisplayMaterials.h`에 있다. 게임 쿠킹에 들지 않도록 `EngineContent.json5`에는 넣지 않는다(액터 아이콘과 같다 — Strata 45.2절). 시험이 테이블과 저장소 에셋을 대조한다.
 
 #### 7.8.6 시험
@@ -214,6 +216,8 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | `TerrainWorldDisplay_Order` | 모두 켰을 때 순서, mask를 쓰면 영역 표시가 빠짐, 영역 없는 component의 mask, 반전 |
 | `TerrainWorldDisplay_Brush` | 붓 상자에 걸친 component만(가장자리가 경계 정점에 닿는 붓 포함), 움직이면 떠난 component가 비워짐, 멈춰 있으면 호출 0, 지형 밖(회전한 지형은 화면이라 `terrain-display`가 본다) |
 | `TerrainWorldDisplay_BrushKind` | 같은 component에서 원형 붓과 component 붓을 한 프레임에 바꿈(사이에 지우든 아니든) |
+| `TerrainWorldDisplay_ImageBrush` | 그림의 자리가 UV 값으로 바뀜, 움직이면 값만 바뀜, 그림이 바뀌면 텍스처 하나를 올리고 앞 것을 놓음, 그림 없는 붓과 오감, 잘못된 자리의 거부 |
+| `TerrainWorldDisplay_ImageBrushMips` | 큰 그림을 줄인 크기와 mip 수와 평균 |
 | `TerrainWorldDisplay_ToolsInactive` | 모드를 끄면 도구 표시가 사라지고 LayerDebug·LayerContribution이 Normal, 다시 켜면 복원 |
 | `TerrainWorldDisplay_Sharing` | 같은 값의 머티리얼을 나눔, 표시를 끄면 만든 머티리얼과 텍스처가 모두 놓임, 놓는 순서 |
 | `TerrainWorldDisplay_Reconnect` | 연결 번호가 바뀌면 텍스처와 값을 다시 만듦, 연결 없이 시작했다가 나중에 연결(Error 0) |
@@ -223,7 +227,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | `TerrainWorldDisplay_BrushFailures` | 붓 머티리얼을 만들지 못하면 멈춘 동안 다시 하지 않음, 다른 입력이 바뀌면 다시 함, 붓을 보이지 못한 component가 나중에 붓을 받아도 떠날 때 비워짐 |
 | `TerrainEditor_ViewModeCVar` | CVar 값이 표시에 닿음, 없는 값(1) 거부, World 끝에 걷힘 |
 | `TerrainDisplayMaterials_EngineAssets` | id와 저장소 에셋, 사용 대상, 파라미터 이름과 종류 |
-| SandboxSource 쇼케이스 `terrain-display`(모든 장치) | 15° 돌린 3 × 3 component 지형에 `TerrainWorldDisplay`로 보기 모드 여섯, 선택, mask와 반전, 원형 붓 둘(`Falloff` 0.5와 0), component 붓을 차례로 보이고 화면마다 그림을 남긴다. 표시 머티리얼은 게임에 쿠킹하지 않으므로 `--self-test` 장면이 아니라 실제 에셋을 읽는 소스 모드 쇼케이스다. Unlit 편집 view라 색이 머티리얼 값 그대로다. 4 픽셀마다 광선으로 정점 좌표를 구해 있어야 할 색을 계산하고(붓은 8.1절 식, 덧그린 것은 표시 없는 화면 위에 섞은 색) 채널 차이 8 안에서 맞는지 본다. 같은 표시를 켠 게임 view는 표시 없는 화면과 같아야 한다. 조명을 켠 편집 화면은 사람이 본다. wireframe 채우기가 없는 GL ES에서 그 화면은 NOT RUN이다 |
+| SandboxSource 쇼케이스 `terrain-display`(모든 장치) | 15° 돌린 3 × 3 component 지형에 `TerrainWorldDisplay`로 보기 모드 여섯, 선택, mask와 반전, 원형 붓 둘(`Falloff` 0.5와 0), 돌린 그림 붓 둘(Alpha와 Pattern), component 붓을 차례로 보이고 화면마다 그림을 남긴다. 표시 머티리얼은 게임에 쿠킹하지 않으므로 `--self-test` 장면이 아니라 실제 에셋을 읽는 소스 모드 쇼케이스다. Unlit 편집 view라 색이 머티리얼 값 그대로다. 4 픽셀마다 광선으로 정점 좌표를 구해 있어야 할 색을 계산하고(붓은 8.1절 식, 덧그린 것은 표시 없는 화면 위에 섞은 색) 채널 차이 8 안에서 맞는지 본다. 같은 표시를 켠 게임 view는 표시 없는 화면과 같아야 한다. 조명을 켠 편집 화면은 사람이 본다. wireframe 채우기가 없는 GL ES에서 그 화면은 NOT RUN이다 |
 
 **측정.** 32 × 32 component 지형에서 (1) 표시 없는 `Update()`, (2) 멈춘 붓, (3) 움직이는 반경 1 component 붓, (4) 전체 mask를 켠 첫 프레임, (5) 렌더러 `RecordTerrainDraw`를 전체 mask로, (6) LayerContribution을 켠 첫 프레임의 시간과 텍스처 메모리(CSQ 63과 255)를 잰다. (1)–(3)은 0.05 ms 아래가 목표다. (5)에서 자원 선언 찾기가 0.5 ms를 넘으면 배열 찾기로 바꾼다.
 
@@ -231,7 +235,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 - 카메라를 움직이는 동안 붓을 숨기는 것(붓 크기를 조절할 때는 예외 — `LandscapeEdModeBrushes.cpp:187–193`): 붓을 넘기는 모드의 몫이다(TN6b).
 - viewport 보기 메뉴의 "Terrain Visualizers"와 모드, 패널, Select 도구, 선택 undo: TN6b.
-- Mask 도구, 영역 undo, Alpha·Pattern 붓과 region gizmo의 표시: TN7(붓과 gizmo가 거기서 생긴다).
+- Mask 도구, 영역 undo, region gizmo의 표시: TN7(gizmo가 거기서 생긴다). Alpha와 Pattern 붓은 TN7c2가 더했다.
 - `landscape.ShowDirty`(편집한 정점 표시, 개발용): TN8에서 정한다. 편집 기록이 정점마다 남는 곳이 붓 도구이기 때문이다.
 - 충돌 보기(`CollisionPawn`·`CollisionVisibility`): 레벨 viewport의 보기 모드 단계(Strata) 몫이다.
 

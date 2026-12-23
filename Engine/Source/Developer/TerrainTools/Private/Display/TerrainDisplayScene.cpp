@@ -4,14 +4,17 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "TerrainDisplayBrushTexture.h"
 #include "TerrainDisplayScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <World/Materials/RenderMaterialScene.h>
@@ -24,6 +27,9 @@ namespace {
 
 // 붓 상자를 int32로 바꾸기 전에 자르는 값이다(지형 좌표는 이보다 훨씬 작다).
 constexpr double DisplayBrushLimit = 1.0e9;
+constexpr double DisplayHalfTexel = 0.5;
+// 되풀이하는 그림의 ImageClip이다(make_terrain_editor.py의 NO_CLIP).
+constexpr float DisplayNoClip = 1.0e9f;
 
 int32 DisplayFloorDivide(int32 value, int32 divisor) noexcept {
     const int32 quotient = value / divisor;
@@ -45,6 +51,48 @@ TerrainViewMode DisplayShownMode(const TerrainWorldDisplay::Inputs& inputs) noex
                                                                   : inputs.viewMode;
 }
 
+TerrainDisplayBrush DisplayShownBrush(const TerrainWorldDisplay::Inputs& inputs) noexcept {
+    if (!inputs.toolsActive || inputs.brushTerrain == Guid{}) {
+        return TerrainDisplayBrush::None;
+    }
+
+    if (inputs.circle.HasValue()) {
+        return inputs.circle->image ? TerrainDisplayBrush::Image : TerrainDisplayBrush::Circle;
+    }
+
+    return inputs.canPaintComponents ? TerrainDisplayBrush::Components
+                                     : TerrainDisplayBrush::RefusedComponents;
+}
+
+// 그림의 자리를 머티리얼의 UV로 바꾼다. UV는 렌더 텍스처를 줄여도 같다.
+void DisplayImageVectors(const TerrainBrushDisplay& brush,
+                         TerrainDisplayMaterialKey& key) noexcept {
+    const TerrainImagePlacement& placed = brush.placement;
+    const double width = static_cast<double>(placed.size.x);
+    const double height = static_cast<double>(placed.size.y);
+    Vec2d texel = placed.TexelAt(
+        Vec2d(static_cast<double>(brush.center.x), static_cast<double>(brush.center.y)));
+    LinearColor clip(-DisplayNoClip, -DisplayNoClip, DisplayNoClip, DisplayNoClip);
+    if (placed.repeats) {
+        texel = Vec2d(TerrainImagePlacement::Wrap(texel.x, placed.size.x),
+                      TerrainImagePlacement::Wrap(texel.y, placed.size.y));
+    } else {
+        // 끝 texel의 가운데까지다(TerrainImagePlacement::Covers).
+        const float halfU = static_cast<float>(DisplayHalfTexel / width);
+        const float halfV = static_cast<float>(DisplayHalfTexel / height);
+        clip = LinearColor(halfU, halfV, 1.0f - halfU, 1.0f - halfV);
+    }
+
+    key.vectorCount = 4;
+    key.vectors[1] =
+        LinearColor(static_cast<float>((texel.x + DisplayHalfTexel) / width),
+                    static_cast<float>((texel.y + DisplayHalfTexel) / height), 0.0f, 0.0f);
+    key.vectors[2] = LinearColor(
+        static_cast<float>(placed.axisX.x / width), static_cast<float>(placed.axisX.y / height),
+        static_cast<float>(placed.axisY.x / width), static_cast<float>(placed.axisY.y / height));
+    key.vectors[3] = clip;
+}
+
 } // namespace
 
 void TerrainDisplayScene::Update(const TerrainWorldDisplay::Inputs& inputs,
@@ -61,6 +109,7 @@ void TerrainDisplayScene::Update(const TerrainWorldDisplay::Inputs& inputs,
                       .names = *world_.Objects().Names(),
                       .connection = scene.ConnectionSerial(),
                       .mode = DisplayShownMode(inputs),
+                      .brush = DisplayShownBrush(inputs),
                       .refresh = connection_ != scene.ConnectionSerial() ||
                                  stateRevision_ != inputs.stateRevision ||
                                  (inputs.viewMode == TerrainViewMode::LayerUsage &&
@@ -87,12 +136,7 @@ void TerrainDisplayScene::Update(const TerrainWorldDisplay::Inputs& inputs,
         }
     }
 
-    if (!(inputs.toolsActive && inputs.circle.HasValue()) && brushMaterialUsers_ == 0 &&
-        !brushMaterial_.IsNull()) {
-        materials.ReleaseRuntimeMaterial(brushMaterial_);
-        brushMaterial_ = RuntimeMaterialId{};
-    }
-
+    ReleaseUnusedBrushes(frame);
     connection_ = frame.connection;
     stateRevision_ = inputs.stateRevision;
     brushRevision_ = inputs.brushRevision;
@@ -111,25 +155,34 @@ void TerrainDisplayScene::Clear() noexcept {
     }
 
     terrains_.Clear();
-    if (materials != nullptr && !brushMaterial_.IsNull()) {
-        materials->ReleaseRuntimeMaterial(brushMaterial_);
-    }
-
-    brushMaterial_ = RuntimeMaterialId{};
+    ReleaseBrush(scene, materials, circleBrush_);
+    ReleaseBrush(scene, materials, imageBrush_);
     ReportFailures();
 }
 
 void TerrainDisplayScene::UpdateBrushMaterial(const Frame& frame) noexcept {
-    if (!frame.inputs.toolsActive || !frame.inputs.circle.HasValue()) {
+    BrushMaterial* material = FindBrushMaterial(frame.brush);
+    if (material == nullptr) {
         return;
     }
 
-    const bool settled = brushFailed_ ? !frame.refresh : !brushMaterial_.IsNull();
+    // 연결이 바뀌면 삽입 텍스처의 값이 지워지므로 그림을 다시 준다.
+    const bool hasImage =
+        frame.brush != TerrainDisplayBrush::Image || brushTexture_.connection == frame.connection;
+    const bool settled = brushFailed_ ? !frame.refresh : !material->id.IsNull() && hasImage;
     if (settled && !frame.brushChanged) {
         return;
     }
 
-    const TerrainBrushDisplay& brush = frame.inputs.circle.Value();
+    auto applied = ApplyBrush(frame, frame.inputs.circle.Value(), *material);
+    brushFailed_ = !applied;
+    if (!applied) {
+        NoteFailure(applied.Error());
+    }
+}
+
+Result<void> TerrainDisplayScene::ApplyBrush(const Frame& frame, const TerrainBrushDisplay& brush,
+                                             BrushMaterial& material) noexcept {
     TerrainDisplayMaterialKey key;
     key.material = TerrainDisplayMaterial::Brush;
     key.vectorCount = 1;
@@ -139,11 +192,82 @@ void TerrainDisplayScene::UpdateBrushMaterial(const Frame& frame) noexcept {
     key.scalars[1] = brush.falloff;
     key.scalars[2] = static_cast<float>(brush.shape);
     key.scalars[3] = brush.canPaint ? 1.0f : 0.0f;
+    if (!brush.image) {
+        return TerrainDisplayMaterialCache::Apply(frame.materials, frame.names, key, material.id);
+    }
+
+    TerrainDisplayTextureUse next;
+    next.texture = brushTexture_.texture;
+    if (brushImage_.Get() != brush.image.Get()) {
+        auto made = MakeTerrainBrushTexture(*brush.image);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        next.texture = Move(made.Value());
+    }
+
+    if (auto acquired = next.texture->Acquire(frame.scene); !acquired) {
+        return acquired;
+    }
+
+    next.connection = frame.connection;
+    key.material = TerrainDisplayMaterial::ImageBrush;
+    DisplayImageVectors(brush, key);
+    key.textureCount = 1;
+    key.textures[0] = next.texture->RenderTexture();
     auto applied =
-        TerrainDisplayMaterialCache::Apply(frame.materials, frame.names, key, brushMaterial_);
-    brushFailed_ = !applied;
+        TerrainDisplayMaterialCache::Apply(frame.materials, frame.names, key, material.id);
     if (!applied) {
-        NoteFailure(applied.Error());
+        // 머티리얼은 아직 앞 텍스처를 가리킬 수 있다.
+        next.texture->Release(&frame.scene, next.connection);
+        return applied;
+    }
+
+    if (brushTexture_.connection != 0) {
+        brushTexture_.texture->Release(&frame.scene, brushTexture_.connection);
+    }
+
+    brushImage_ = brush.image;
+    brushTexture_ = Move(next);
+    return applied;
+}
+
+TerrainDisplayScene::BrushMaterial*
+TerrainDisplayScene::FindBrushMaterial(TerrainDisplayBrush brush) noexcept {
+    switch (brush) {
+    case TerrainDisplayBrush::Circle:
+        return &circleBrush_;
+    case TerrainDisplayBrush::Image:
+        return &imageBrush_;
+    case TerrainDisplayBrush::None:
+    case TerrainDisplayBrush::Components:
+    case TerrainDisplayBrush::RefusedComponents:
+        break;
+    }
+
+    return nullptr;
+}
+
+void TerrainDisplayScene::ReleaseUnusedBrushes(const Frame& frame) noexcept {
+    const BrushMaterial* shown = FindBrushMaterial(frame.brush);
+    for (BrushMaterial* material : {&circleBrush_, &imageBrush_}) {
+        if (material != shown && material->users == 0) {
+            ReleaseBrush(&frame.scene, &frame.materials, *material);
+        }
+    }
+}
+
+void TerrainDisplayScene::ReleaseBrush(RenderTerrainScene* scene, RenderMaterialScene* materials,
+                                       BrushMaterial& material) noexcept {
+    if (materials != nullptr && !material.id.IsNull()) {
+        materials->ReleaseRuntimeMaterial(material.id);
+    }
+
+    material.id = RuntimeMaterialId{};
+    if (&material == &imageBrush_ && brushTexture_.connection != 0) {
+        brushTexture_.texture->Release(scene, brushTexture_.connection);
+        brushTexture_.connection = 0;
     }
 }
 
@@ -340,16 +464,17 @@ void TerrainDisplayScene::PlaceBrush(const Frame& frame, TerrainState& terrain,
 }
 
 bool TerrainDisplayScene::IsUnderBrush(const Frame& frame, const TerrainState& terrain,
-                                       const TerrainDisplayComponent& entry) const noexcept {
-    if (!frame.inputs.toolsActive || frame.inputs.brushTerrain != terrain.guid) {
+                                       const TerrainDisplayComponent& entry) noexcept {
+    if (frame.brush == TerrainDisplayBrush::None || frame.inputs.brushTerrain != terrain.guid) {
         return false;
     }
 
-    if (!frame.inputs.circle.HasValue()) {
+    const BrushMaterial* material = FindBrushMaterial(frame.brush);
+    if (material == nullptr) {
         return frame.inputs.brushComponents.Contains(entry.component);
     }
 
-    return !brushMaterial_.IsNull() && entry.key.x >= terrain.brushMin.x &&
+    return !material->id.IsNull() && entry.key.x >= terrain.brushMin.x &&
            entry.key.x <= terrain.brushMax.x && entry.key.y >= terrain.brushMin.y &&
            entry.key.y <= terrain.brushMax.y;
 }
@@ -387,7 +512,7 @@ void TerrainDisplayScene::ShowAll(const Frame& frame, TerrainState& terrain,
     for (usize index = 0; index < terrain.components.Size(); ++index) {
         TerrainDisplayComponent& entry = terrain.components[index];
         Show(frame, terrain, info, entry);
-        if (entry.brushed) {
+        if (entry.brush != TerrainDisplayBrush::None) {
             // SyncComponents가 component 수만큼 자리를 잡아 두었다.
             const bool kept = terrain.brushed.TryPushBack(static_cast<uint32>(index)).IsOk();
             ROCKS_ASSERT(kept);
@@ -407,13 +532,14 @@ void TerrainDisplayScene::ShowStale(const Frame& frame, TerrainState& terrain,
 void TerrainDisplayScene::ShowTracked(const Frame& frame, TerrainState& terrain,
                                       const TerrainInfo& info, uint32 index) noexcept {
     TerrainDisplayComponent& entry = terrain.components[index];
-    const bool listed = entry.brushed;
+    const bool listed = entry.brush != TerrainDisplayBrush::None;
     Show(frame, terrain, info, entry);
-    if (entry.brushed == listed) {
+    const bool isBrushed = entry.brush != TerrainDisplayBrush::None;
+    if (isBrushed == listed) {
         return;
     }
 
-    if (entry.brushed) {
+    if (isBrushed) {
         // 한 번씩만 들어가므로 component 수를 넘지 않는다(자리는 SyncComponents가 잡았다).
         const bool pushed = terrain.brushed.TryPushBack(index).IsOk();
         ROCKS_ASSERT(pushed);
@@ -461,17 +587,16 @@ void TerrainDisplayScene::ShowBrush(const Frame& frame, TerrainState& terrain,
     }
 
     // 떠난 component를 지우고, 새로 걸친 component에 보인다. 그대로 걸친 component는 머티리얼의
-    // 값만 바뀌었으므로 손대지 않는다. 단, 원형 붓과 component 붓은 머티리얼이 다르다.
+    // 값만 바뀌었으므로 손대지 않는다. 단, 붓의 종류가 바뀌면 머티리얼이 다르다.
     usize kept = 0;
     for (usize at = 0; at < terrain.brushed.Size(); ++at) {
         const uint32 index = terrain.brushed[at];
         TerrainDisplayComponent& entry = terrain.components[index];
-        if (!IsUnderBrush(frame, terrain, entry) ||
-            entry.usesBrushMaterial != frame.inputs.circle.HasValue()) {
+        if (!IsUnderBrush(frame, terrain, entry) || entry.brush != frame.brush) {
             Show(frame, terrain, info, entry);
         }
 
-        if (entry.brushed) {
+        if (entry.brush != TerrainDisplayBrush::None) {
             terrain.brushed[kept++] = index;
         }
     }
@@ -479,7 +604,7 @@ void TerrainDisplayScene::ShowBrush(const Frame& frame, TerrainState& terrain,
     (void)terrain.brushed.TryResize(kept);
     for (const uint32 index : brushNext_) {
         const TerrainDisplayComponent& entry = terrain.components[index];
-        if (!entry.brushed && IsUnderBrush(frame, terrain, entry)) {
+        if (entry.brush == TerrainDisplayBrush::None && IsUnderBrush(frame, terrain, entry)) {
             ShowTracked(frame, terrain, info, index);
         }
     }
@@ -502,9 +627,11 @@ void TerrainDisplayScene::Drop(RenderTerrainScene* scene, RenderMaterialScene* m
     entry.materials.Clear();
     entry.weightmaps.Clear();
     ReleaseData(scene, entry);
-    brushMaterialUsers_ -= entry.usesBrushMaterial ? 1 : 0;
-    entry.usesBrushMaterial = false;
-    entry.brushed = false;
+    if (BrushMaterial* material = FindBrushMaterial(entry.brush)) {
+        --material->users;
+    }
+
+    entry.brush = TerrainDisplayBrush::None;
 }
 
 void TerrainDisplayScene::NoteFailure(ErrorCode error) noexcept {

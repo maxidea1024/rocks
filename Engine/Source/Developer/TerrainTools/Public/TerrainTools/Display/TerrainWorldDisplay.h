@@ -67,13 +67,14 @@ public:
     void SetToolDisplay(const TerrainToolDisplay& display) noexcept;
 
     // 원형 붓을 terrainGuid 지형 위에 보인다. component 붓은 사라진다. 오류(앞 붓 그대로): null
-    // GUID, 유한하지 않은 값, 0 이하의 반경, 0–1 밖의 falloff InvalidArgument.
+    // GUID, 유한하지 않은 값, 0 이하의 반경, 0–1 밖의 falloff, 그림과 크기가 다른 자리
+    // InvalidArgument.
     Result<void> SetBrush(const Guid& terrainGuid, const TerrainBrushDisplay& brush) noexcept;
 
-    // component 붓이 가리키는 component를 보인다. 원형 붓은 사라진다. 오류(앞 붓 그대로): null
-    // GUID나 null handle InvalidArgument, 할당 실패.
-    Result<void> SetComponentBrush(const Guid& terrainGuid,
-                                   Span<const ObjectHandle> components) noexcept;
+    // component 붓이 가리키는 component를 보인다. canPaint가 거짓이면 빨간색이다. 원형 붓은
+    // 사라진다. 오류(앞 붓 그대로): null GUID나 null handle InvalidArgument, 할당 실패.
+    Result<void> SetComponentBrush(const Guid& terrainGuid, Span<const ObjectHandle> components,
+                                   bool canPaint) noexcept;
     void ClearBrush() noexcept;
 
     // Layer Debug에서 terrainGuid 지형의 layerName을 보일 색이다. channels는 RedChannel,
@@ -116,6 +117,7 @@ public:
         // 원형 붓이다(없으면 component 붓).
         Optional<TerrainBrushDisplay> circle;
         HashSet<ObjectHandle> brushComponents{TerrainAllocator()};
+        bool canPaintComponents = true;
         Array<LayerChannels> debugChannels{TerrainAllocator()};
         Guid contributionTerrain{};
         TerrainContributionTarget contribution{};

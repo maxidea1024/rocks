@@ -47,12 +47,28 @@ void TerrainWorldDisplay::SetToolDisplay(const TerrainToolDisplay& display) noex
     }
 }
 
+namespace {
+
+bool DisplayIsFinite(const Vec2d& value) noexcept {
+    return math::IsFinite(value.x) && math::IsFinite(value.y);
+}
+
+bool DisplayCanShowImage(const TerrainBrushDisplay& brush) noexcept {
+    const TerrainImagePlacement& placed = brush.placement;
+    return placed.size == brush.image->Size() && DisplayIsFinite(placed.center) &&
+           DisplayIsFinite(placed.texel) && DisplayIsFinite(placed.axisX) &&
+           DisplayIsFinite(placed.axisY);
+}
+
+} // namespace
+
 Result<void> TerrainWorldDisplay::SetBrush(const Guid& terrainGuid,
                                            const TerrainBrushDisplay& brush) noexcept {
     const bool valid = terrainGuid != Guid{} && math::IsFinite(brush.center.x) &&
                        math::IsFinite(brush.center.y) && math::IsFinite(brush.radius) &&
                        brush.radius > 0.0f && brush.falloff >= 0.0f && brush.falloff <= 1.0f &&
-                       brush.shape <= TerrainBrushShape::Tip;
+                       brush.shape <= TerrainBrushShape::Tip &&
+                       (!brush.image || DisplayCanShowImage(brush));
     if (!valid) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -70,9 +86,11 @@ Result<void> TerrainWorldDisplay::SetBrush(const Guid& terrainGuid,
 }
 
 Result<void> TerrainWorldDisplay::SetComponentBrush(const Guid& terrainGuid,
-                                                    Span<const ObjectHandle> components) noexcept {
+                                                    Span<const ObjectHandle> components,
+                                                    bool canPaint) noexcept {
     bool valid = terrainGuid != Guid{};
-    bool same = inputs_.brushTerrain == terrainGuid && !inputs_.circle.HasValue();
+    bool same = inputs_.brushTerrain == terrainGuid && !inputs_.circle.HasValue() &&
+                inputs_.canPaintComponents == canPaint;
     for (const ObjectHandle component : components) {
         valid = valid && component != ObjectHandle{};
         same = same && inputs_.brushComponents.Contains(component);
@@ -100,6 +118,7 @@ Result<void> TerrainWorldDisplay::SetComponentBrush(const Guid& terrainGuid,
     inputs_.circle = NullOpt;
     inputs_.brushTerrain = terrainGuid;
     inputs_.brushComponents = Move(next);
+    inputs_.canPaintComponents = canPaint;
     ++inputs_.brushRevision;
     return Result<void>::Success();
 }

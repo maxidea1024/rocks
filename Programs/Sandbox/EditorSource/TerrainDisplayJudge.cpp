@@ -144,6 +144,10 @@ StringView TerrainDisplayJudge::NameOf(TerrainDisplayStage stage) noexcept {
         return "Brush";
     case TerrainDisplayStage::BrushHard:
         return "BrushHard";
+    case TerrainDisplayStage::BrushAlpha:
+        return "BrushAlpha";
+    case TerrainDisplayStage::BrushPattern:
+        return "BrushPattern";
     case TerrainDisplayStage::ComponentBrush:
         return "ComponentBrush";
     case TerrainDisplayStage::GameView:
@@ -274,12 +278,29 @@ bool TerrainDisplayJudge::ExpectBrush(const TerrainBrushDisplay& brush,
         return false;
     }
 
-    // 8.1절의 Smooth 식이다. 안쪽 원 안은 1, 바깥 원 밖은 0이다.
+    // 8.1절의 Smooth 식이다. 안쪽 원 안은 1, 바깥 원 밖은 0이다. 그림이 있으면 곱한다.
     const double fade = double{brush.radius} * brush.falloff;
     double left = distance < brush.radius ? 1.0 : 0.0;
     if (fade > 0.0) {
         left = math::Clamp((brush.radius - distance) / fade, 0.0, 1.0);
         left = left * left * (3.0 - 2.0 * left);
+    }
+
+    if (brush.image) {
+        const TerrainImagePlacement& placed = brush.placement;
+        const Vec2d texel = placed.TexelAt(Vec2d(probe.vertexX, probe.vertexY));
+        // 한 번 찍는 그림은 끝 texel의 가운데에서 바로 0이 된다. 그 경계는 견주지 않는다.
+        const double margin = DisplayRingMargin * math::Sqrt(placed.axisX.x * placed.axisX.x +
+                                                             placed.axisX.y * placed.axisX.y);
+        const auto isNearEnd = [margin](double at, int32 size) noexcept {
+            return math::Abs(at) < margin || math::Abs(at - (size - 1)) < margin;
+        };
+        if (!placed.repeats &&
+            (isNearEnd(texel.x, placed.size.x) || isNearEnd(texel.y, placed.size.y))) {
+            return false;
+        }
+
+        left *= placed.Covers(texel) ? double{brush.image->Sample(texel)} : 0.0;
     }
 
     out = DisplayOver(base, brush.canPaint ? DisplayBrushColor : DisplayRefusedColor,
@@ -336,8 +357,12 @@ bool TerrainDisplayJudge::Expect(TerrainDisplayStage stage, const TerrainDisplay
         return ExpectBrush(facts_.softBrush, probe, base, out);
     case TerrainDisplayStage::BrushHard:
         return ExpectBrush(facts_.hardBrush, probe, base, out);
+    case TerrainDisplayStage::BrushAlpha:
+        return ExpectBrush(facts_.alphaBrush, probe, base, out);
+    case TerrainDisplayStage::BrushPattern:
+        return ExpectBrush(facts_.patternBrush, probe, base, out);
     case TerrainDisplayStage::ComponentBrush:
-        out = facts.pointed ? DisplayOver(base, TerrainDisplayMaterials::ComponentBrushColor(),
+        out = facts.pointed ? DisplayOver(base, TerrainDisplayMaterials::ComponentBrushColor(true),
                                           DisplayComponentOpacity)
                             : base;
         return true;
