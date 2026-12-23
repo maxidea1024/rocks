@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 183)
+## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 184)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`, `EO`는 `LE/Public/LandscapeEditorObject.h`, `IH`는 `LE/Private/LandscapeImportHelper.cpp`, `IX`는 `LE/Private/LandscapeEditorDetailCustomization_ImportExport.cpp`, `CP`는 `LE/Private/LandscapeEditorDetailCustomization_CopyPaste.cpp`, `CH`는 `L/Public/LandscapeConfigHelper.h`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`다. 높이 파일을 찾고 읽는 규칙은 7.9.5절이다.
 
@@ -70,11 +70,11 @@ undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모
 
 ### 높이 파일 쓰기(TN7g2)
 
-`TerrainHeightFileFormat`에 쓰기를 더한다: `EncodeHeights(path, size, heights, TerrainEncodedFiles&)`. 결과는 파일마다의 경로와 byte다. 형식은 파일을 만지지 않고 `TerrainHeightFile::Write`가 쓴다. 쓰지 못하는 형식은 `CanWrite()`가 거짓이고 저장 창에 나오지 않는다.
+`TerrainHeightFileFormat`에 쓰기를 더한다: `EncodeHeights(path, size, heights, Array<TerrainEncodedFile>&)`. 결과는 파일마다의 경로, byte, 있을 때만 쓰는지다. 형식은 파일을 만지지 않고 `TerrainHeightFile::Write`가 쓴다. 쓰지 못하는 형식은 `CanWrite()`가 거짓이고(기본) 저장 창에 나오지 않는다.
 
 - PNG는 16 bit 회색이다.
 - `.raw`는 little endian 값과, 크기를 적은 같은 이름의 `.json`이다(UE `WriteMetaData`). `.r16`은 정사각형이면 값만 쓴다(UE). 정사각형이 아니면 `.json`도 쓴다. 없으면 Rocks와 UE 모두 다시 읽지 못한다. 정사각형인데 옛 `.json`이 있으면 새 크기로 고쳐 쓴다. 두면 다시 읽을 때 크기가 어긋난다.
-- 임시 파일에 다 쓴 뒤 이름을 바꾼다(`WriteFileAtomically`). `.json`이 먼저다. 실패하면 원래 있던 값 파일은 그대로다.
+- 임시 파일에 다 쓴 뒤 이름을 바꾼다(`WriteFileAtomically`). `.json`이 먼저다. 실패하면 원래 있던 값 파일은 그대로다. 없는 폴더는 만든다.
 - 결과는 읽기와 같은 `TerrainFileReport`다. UE는 쓰지 못해도 알리지 않는다.
 
 ### 가져오기와 내보내기의 계산(TN7g2)
@@ -91,9 +91,10 @@ undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모
 - UE의 Subregion은 나머지를 0, 곧 가장 낮은 높이로 채워 지형이 256 m(scale 100) 내려간다. edit layer에서 "값 없음"은 32768이므로 그 값을 쓴다.
 - component가 없는 정점은 건너뛴다. 바뀐 정점의 사각형만 쓰고 높이 병합을 예약한다. 하나도 바뀌지 않으면 undo도 없다.
 - 칠 제한은 보지 않는다(UE `None`). 고칠 수 없는 layer는 다른 도구와 같은 까닭으로 거부한다.
-- 파일의 크기와 값의 수가 다르면 `InvalidArgument`다.
+- 파일의 크기와 값의 수가 다르면 `InvalidArgument`다. Original이 아닌데 지형의 한 변이 파일의 상한(16384)보다 길면 `CapacityExceeded`다.
+- Resample은 정수로 계산한다. 크기가 같으면 값이 그대로다.
 
-**내보내기** `ReadTerrainHeights(World&, terrainGuid, 읽을 곳, TerrainHeightImage&)`. 읽을 곳은 edit layer 하나나 병합된 높이다. 지형의 정점 범위 전체이고 빈 칸은 위의 규칙이다. 아직 병합하지 않은 예약이 있으면 부르는 쪽이 먼저 병합한다.
+**내보내기** `ReadTerrainLayerHeights(World&, terrainGuid, layer, TerrainHeightImage&)`는 edit layer 하나의 값, `ReadTerrainMergedHeights(World&, terrainGuid, TerrainHeightImage&)`는 병합된 높이다. 지형의 정점 범위 전체이고 빈 칸은 위의 규칙이다. 아직 병합하지 않은 예약이 있으면 부르는 쪽이 먼저 병합한다.
 
 ### Import/Export 도구(TN7g3)
 

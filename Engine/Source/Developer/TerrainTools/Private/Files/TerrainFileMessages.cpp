@@ -13,19 +13,37 @@ constexpr TextLiteral FileNotFoundText =
     Loc("TerrainTools.File.NotFound", "\"{File}\" was not found.");
 constexpr TextLiteral FileReadFailedText =
     Loc("TerrainTools.File.ReadFailed", "\"{File}\" could not be read: {Error}.");
+constexpr TextLiteral FileWriteFailedText =
+    Loc("TerrainTools.File.WriteFailed", "\"{File}\" could not be written: {Error}.");
+constexpr TextLiteral FileNotWritableText = Loc(
+    "TerrainTools.File.NotWritable", "\"{File}\" is not a kind of file heights can be written to.");
 constexpr TextLiteral FileCorruptText =
     Loc("TerrainTools.File.Corrupt", "\"{File}\" is damaged and cannot be read.");
 constexpr TextLiteral FileTooLargeText =
     Loc("TerrainTools.File.TooLarge",
         "\"{File}\" is too large. A side can have at most {Limit} pixels.");
 constexpr TextLiteral FileOutOfMemoryText =
-    Loc("TerrainTools.File.OutOfMemory", "There is not enough memory to read the file.");
+    Loc("TerrainTools.File.OutOfMemory", "There is not enough memory for the file.");
 
 } // namespace
 
 Text TerrainFileMessages::FileName(StringView path) noexcept {
     const auto name = Path::FileName(path);
     return Text::FromValue(name ? name.Value() : path);
+}
+
+TerrainFileReport TerrainFileMessages::WriteFailed(StringView path, ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory
+               ? OutOfMemory()
+               : TerrainFileReport::Error(error,
+                                          FileWriteFailedText.Format(
+                                              {{"File", FileName(path)},
+                                               {"Error", Text::FromValue(ErrorCodeName(error))}}));
+}
+
+TerrainFileReport TerrainFileMessages::NotWritable(StringView path) noexcept {
+    return TerrainFileReport::Error(ErrorCode::Unsupported,
+                                    FileNotWritableText.Format({{"File", FileName(path)}}));
 }
 
 TerrainFileReport TerrainFileMessages::NotFound(StringView path) noexcept {

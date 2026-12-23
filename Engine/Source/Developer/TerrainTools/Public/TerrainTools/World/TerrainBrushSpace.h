@@ -9,6 +9,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Math/Transform.h>
 #include <Core/Optional.h>
+#include <TerrainTools/Files/TerrainFileSize.h>
 
 namespace rocks {
 
@@ -37,6 +38,9 @@ struct ROCKS_TERRAINTOOLS_API TerrainBrushSpace {
 
     // 이웃한 두 정점 사이의 거리(cm)다. X의 scale이고(UE) 0 이상이다.
     double VertexSpacing() const noexcept;
+
+    // extent의 정점 수다. 높이 파일로 다룰 수 있는 상한을 넘으면 빈 값이다.
+    Optional<TerrainFileSize> VertexSize() const noexcept;
 };
 
 } // namespace rocks

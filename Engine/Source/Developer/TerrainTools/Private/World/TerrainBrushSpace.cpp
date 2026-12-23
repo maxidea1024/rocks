@@ -34,6 +34,17 @@ double TerrainBrushSpace::VertexSpacing() const noexcept {
     return math::Abs(toWorld.scale.x);
 }
 
+Optional<TerrainFileSize> TerrainBrushSpace::VertexSize() const noexcept {
+    const int64 width = static_cast<int64>(extent.max.x) - extent.min.x;
+    const int64 height = static_cast<int64>(extent.max.y) - extent.min.y;
+    if (width > TerrainFileSize::MaxSide || height > TerrainFileSize::MaxSide) {
+        return NullOpt;
+    }
+
+    return TerrainFileSize{.width = static_cast<int32>(width),
+                           .height = static_cast<int32>(height)};
+}
+
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -2,12 +2,14 @@
 #include "TerrainRawHeightFormat.h"
 
 #include "TerrainFileMessages.h"
+#include "TerrainHeightBytes.h"
 
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
+#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
@@ -156,6 +158,42 @@ int32 SquareSide(uint64 count) noexcept {
     return static_cast<uint64>(low) * static_cast<uint64>(low) == count ? low : 0;
 }
 
+// path와 같은 이름의 .json에 둘 크기다(ReadSizeFile이 읽는다).
+Result<void> EncodeSizeFile(StringView path, const TerrainFileSize& size,
+                            TerrainEncodedFile& file) noexcept {
+    auto sizePath = Path::SetExtension(TerrainAllocator(), path, SizeFileExtension);
+    if (!sizePath) {
+        return Result<void>::Failure(sizePath.Error());
+    }
+
+    file.path = Move(sizePath.Value());
+    constexpr usize SizeTextBytes = 128;
+    StringBuilder<SizeTextBytes> text(TerrainAllocator());
+    JsonWriter writer(text);
+    // 도중의 오류는 Finish가 돌려준다.
+    (void)writer.BeginObject();
+    (void)writer.Key("width");
+    (void)writer.Int64(size.width);
+    (void)writer.Key("height");
+    (void)writer.Int64(size.height);
+    (void)writer.Key("bpp");
+    (void)writer.Int64(RawBitsPerPixel);
+    (void)writer.EndObject();
+    if (auto finished = writer.Finish(); !finished) {
+        return finished;
+    }
+
+    const StringView json = text.View();
+    return file.bytes.TryAppend(
+        Span<const uint8>(reinterpret_cast<const uint8*>(json.Data()), json.ByteCount()));
+}
+
+// 크기 없이도 정사각형으로 읽는 확장자인지다.
+bool IsSixteenBitPath(StringView path) noexcept {
+    const auto extension = Path::Extension(path);
+    return extension && EqualsIgnoringAsciiCase(extension.Value(), SixteenBitExtension);
+}
+
 } // namespace
 
 Text TerrainRawHeightFormat::Description() const noexcept {
@@ -193,8 +231,7 @@ TerrainFileReport TerrainRawHeightFormat::ReadSizes(platform::FileSystem& files,
     }
 
     if (!found) {
-        const auto extension = Path::Extension(path);
-        if (!extension || !EqualsIgnoringAsciiCase(extension.Value(), SixteenBitExtension)) {
+        if (!IsSixteenBitPath(path)) {
             return TerrainFileReport::Error(
                 ErrorCode::NotFound,
                 RawNeedsSizeFileText.Format({{"File", TerrainFileMessages::FileName(path)}}));
@@ -251,6 +288,27 @@ TerrainFileReport TerrainRawHeightFormat::ReadHeights(platform::FileSystem& file
     for (usize index = 0; index < heights.Size(); ++index) {
         heights[index] = static_cast<uint16>(bytes[index * RawBytesPerPixel] |
                                              (bytes[index * RawBytesPerPixel + 1] << 8));
+    }
+
+    return {};
+}
+
+TerrainFileReport
+TerrainRawHeightFormat::EncodeHeights(StringView path, const TerrainFileSize& size,
+                                      Span<const uint16> heights,
+                                      Array<TerrainEncodedFile>& encoded) const noexcept {
+    encoded.Clear();
+    TerrainEncodedFile sizeFile;
+    if (auto made = EncodeSizeFile(path, size, sizeFile); !made) {
+        return TerrainFileMessages::WriteFailed(path, made.Error());
+    }
+
+    sizeFile.onlyIfExists = IsSixteenBitPath(path) && size.width == size.height;
+    TerrainEncodedFile values;
+    if (!values.path.TryAssign(path) || !AppendLittleEndianHeights(heights, values.bytes) ||
+        !encoded.TryPushBack(Move(sizeFile)) || !encoded.TryPushBack(Move(values))) {
+        encoded.Clear();
+        return TerrainFileMessages::OutOfMemory();
     }
 
     return {};

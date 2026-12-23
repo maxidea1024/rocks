@@ -4,7 +4,10 @@
 #include "TerrainFileMessages.h"
 
 #include <Core/Assert.h>
+#include <Core/AtomicFileWrite.h>
+#include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Text/Path.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <Platform/Memory.h>
@@ -34,11 +37,55 @@ bool HaveSameSizes(Span<const TerrainFileSize> left, Span<const TerrainFileSize>
     return true;
 }
 
+TerrainFileReport WriteHeightFile(platform::FileSystem& files,
+                                  const TerrainEncodedFile& encoded) noexcept {
+    const StringView path = encoded.path.View();
+    platform::FileInfo info;
+    if (encoded.onlyIfExists && !files.Stat(path.Data(), path.ByteCount(), info)) {
+        return {};
+    }
+
+    const auto name = Path::FileName(path);
+    const auto directory = Path::Directory(path);
+    if (!name || !directory || name.Value().IsEmpty()) {
+        return TerrainFileMessages::WriteFailed(path, ErrorCode::InvalidArgument);
+    }
+
+    // 폴더 없이 이름만 있으면 지금 폴더다.
+    const bool isBare = name.Value().ByteCount() == path.ByteCount();
+    const auto written =
+        WriteFileAtomically(files, TerrainAllocator(), isBare ? StringView(".") : directory.Value(),
+                            name.Value(), encoded.bytes.View());
+    // 디렉터리의 동기화를 확인하지 못한 것(notDurable)은 알리지 않는다. 파일은 바뀌었다.
+    return written ? TerrainFileReport{} : TerrainFileMessages::WriteFailed(path, written.Error());
+}
+
 } // namespace
 
 TerrainHeightFile::TerrainHeightFile() noexcept
     : tiles_(TerrainAllocator()), watched_(TerrainAllocator()), tileSizes_(TerrainAllocator()),
       sizes_(TerrainAllocator()) {
+}
+
+TerrainFileReport TerrainHeightFile::Write(platform::FileSystem& files, StringView path,
+                                           const TerrainHeightFormatRef& format,
+                                           const TerrainHeightImage& image) noexcept {
+    if (!format) {
+        return TerrainFileMessages::NotWritable(path);
+    }
+
+    if (!image.IsValid()) {
+        return TerrainFileMessages::WriteFailed(path, ErrorCode::InvalidArgument);
+    }
+
+    Array<TerrainEncodedFile> encoded(TerrainAllocator());
+    TerrainFileReport report =
+        format->EncodeHeights(path, image.size, image.heights.View(), encoded);
+    for (usize index = 0; index < encoded.Size() && !report.IsError(); ++index) {
+        report.Merge(WriteHeightFile(files, encoded[index]));
+    }
+
+    return report;
 }
 
 TerrainFileReport TerrainHeightFile::Open(platform::FileSystem& files, StringView path,

@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <TerrainTools/Files/TerrainEncodedFile.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 
@@ -50,6 +51,19 @@ public:
     virtual TerrainFileReport ReadHeights(platform::FileSystem& files, StringView path,
                                           const TerrainFileSize& size,
                                           Array<uint16>& heights) const noexcept = 0;
+
+    // 이 형식으로 쓸 수 있는지다. 거짓이면 저장 창에 나오지 않는다.
+    virtual bool CanWrite() const noexcept {
+        return false;
+    }
+
+    // size 크기의 높이(행 우선)를 path에 둘 파일의 byte로 만든다. encoded를 먼저 비운다. 파일은
+    // 만지지 않는다. 함께 두는 파일(RAW의 .json)이 있으면 그것이 앞이고 path가 끝이다: 그
+    // 순서로 쓴다. size와 heights의 수는 맞아야 한다(계약). 쓸 수 없는 형식은 Unsupported
+    // Error다(기본). Error면 encoded는 비어 있다.
+    virtual TerrainFileReport EncodeHeights(StringView path, const TerrainFileSize& size,
+                                            Span<const uint16> heights,
+                                            Array<TerrainEncodedFile>& encoded) const noexcept;
 };
 
 } // namespace rocks

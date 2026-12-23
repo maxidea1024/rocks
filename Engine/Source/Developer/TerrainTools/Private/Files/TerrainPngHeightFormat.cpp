@@ -2,12 +2,15 @@
 #include "TerrainPngHeightFormat.h"
 
 #include "TerrainFileMessages.h"
+#include "TerrainHeightBytes.h"
 
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
+#include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <RasterCodec/RasterDecode.h>
+#include <RasterCodec/RasterEncode.h>
 #include <Terrain/TerrainAllocator.h>
 
 namespace rocks {
@@ -211,6 +214,29 @@ TerrainFileReport TerrainPngHeightFormat::ReadHeights(platform::FileSystem& file
     }
 
     return report;
+}
+
+TerrainFileReport
+TerrainPngHeightFormat::EncodeHeights(StringView path, const TerrainFileSize& size,
+                                      Span<const uint16> heights,
+                                      Array<TerrainEncodedFile>& encoded) const noexcept {
+    encoded.Clear();
+    Allocator& allocator = TerrainAllocator();
+    raster::RasterImage image(allocator);
+    image.format = raster::PixelFormat::G16;
+    image.width = static_cast<uint32>(size.width);
+    image.height = static_cast<uint32>(size.height);
+    TerrainEncodedFile file;
+    if (!file.path.TryAssign(path) || !AppendLittleEndianHeights(heights, image.pixels)) {
+        return TerrainFileMessages::OutOfMemory();
+    }
+
+    if (auto png = raster::EncodePng(image, allocator, file.bytes); !png) {
+        return TerrainFileMessages::WriteFailed(path, png.Error());
+    }
+
+    return encoded.TryPushBack(Move(file)) ? TerrainFileReport{}
+                                           : TerrainFileMessages::OutOfMemory();
 }
 
 } // namespace rocks

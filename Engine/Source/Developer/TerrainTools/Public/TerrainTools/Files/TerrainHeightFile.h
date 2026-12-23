@@ -9,6 +9,7 @@
 #include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/Files/TerrainFileTile.h>
 #include <TerrainTools/Files/TerrainHeightFormatRef.h>
+#include <TerrainTools/Files/TerrainHeightImage.h>
 
 namespace rocks {
 
@@ -19,7 +20,7 @@ class FileSystem;
 } // namespace platform
 
 // 가져올 높이 파일이다(Docs/Design/Terrain 7.9.5절 — UE FLandscapeImportHelper). 파일 하나나
-// 타일들을 열어 크기를 알아내고, 고른 크기로 읽어 하나로 붙인다.
+// 타일들을 열어 크기를 알아내고, 고른 크기로 읽어 하나로 붙인다. 쓰기는 Write 하나다(8.9.8절).
 //
 // 사용 예:
 //   TerrainHeightFile file;
@@ -33,6 +34,18 @@ class FileSystem;
 class ROCKS_TERRAINTOOLS_API TerrainHeightFile final {
 public:
     TerrainHeightFile() noexcept;
+
+    // image를 path에 쓴다. 형식이 함께 두는 파일도 쓴다. 폴더가 없으면 만든다. 임시 파일에 다 쓴
+    // 뒤 바꾸므로, 실패하면 path에 있던 파일은 그대로다. format이 null이거나 쓸 수 없는 형식이면
+    // Unsupported, 크기와 값의 수가 맞지 않는 image면 InvalidArgument Error다. 작업 스레드에서
+    // 불러도 된다.
+    //
+    // 사용 예:
+    //   TerrainFileReport report =
+    //       TerrainHeightFile::Write(files, path, formats.FindHeight(path), image);
+    static TerrainFileReport Write(platform::FileSystem& files, StringView path,
+                                   const TerrainHeightFormatRef& format,
+                                   const TerrainHeightImage& image) noexcept;
 
     // path의 타일을 찾고 크기를 읽는다. format이 null이면 모르는 형식 Error다. flipY는 타일의 세로
     // 순서를 뒤집는다(파일 하나면 뜻이 없다). 타일마다 크기 목록이 같아야 하고, 붙인 크기가

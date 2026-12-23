@@ -367,6 +367,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainImportTransform",
+      "id": "c493b6bb55724a64abc8cda57e346a73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainMirrorOperation",
       "id": "54e119e864734b3bb53e18f6174d7a84",
       "aliases": [],

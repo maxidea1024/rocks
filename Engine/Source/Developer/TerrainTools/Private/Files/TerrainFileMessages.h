@@ -14,6 +14,10 @@ struct TerrainFileMessages {
 
     // 파일을 읽는 함수의 오류를 까닭으로 바꾼다.
     static TerrainFileReport ReadFailed(StringView path, ErrorCode error) noexcept;
+    // 파일을 쓰는 함수의 오류를 까닭으로 바꾼다.
+    static TerrainFileReport WriteFailed(StringView path, ErrorCode error) noexcept;
+    // 쓸 수 없는 형식이다(Unsupported).
+    static TerrainFileReport NotWritable(StringView path) noexcept;
     static TerrainFileReport NotFound(StringView path) noexcept;
     static TerrainFileReport Corrupt(StringView path) noexcept;
     static TerrainFileReport TooLarge(StringView path) noexcept;
