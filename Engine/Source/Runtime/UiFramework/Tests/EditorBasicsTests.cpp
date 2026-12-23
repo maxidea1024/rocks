@@ -669,6 +669,17 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     REQUIRE(bench.Make(area.Value()));
     CHECK(!area.Value()->IsExpanded());
     CHECK(area.Value()->Rollout()->GetVisibility() == Visibility::Collapsed);
+    // 본문 brush를 주지 않으면 본문 틀은 칠하지 않고(흰 바탕이 아니다), 주면 그 brush다.
+    const auto* plainBody = ElementCast<Frame>(area.Value()->Rollout()->ChildAt(0));
+    REQUIRE(plainBody != nullptr && plainBody->GetStyleBrush());
+    CHECK(*plainBody->GetStyleBrush() == StyleBrush::None());
+    const StyleBrush bodyBrush = StyleBrush::Color(ThemeSlot::Recessed);
+    auto painted =
+        SharedPtr<ExpandableArea>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(painted && painted.Value()->Initialize({.bodyBrush = bodyBrush}));
+    const auto* paintedBody = ElementCast<Frame>(painted.Value()->Rollout()->ChildAt(0));
+    REQUIRE(paintedBody != nullptr && paintedBody->GetStyleBrush());
+    CHECK(*paintedBody->GetStyleBrush() == bodyBrush);
     const float collapsed = area.Value()->ComputeDesiredSize(1).y;
     const Vec2 head = BasicsBench::Center(*area.Value()->HeaderButton());
     REQUIRE(bench.Pointer(PointerEventType::Down, head));

@@ -47,6 +47,7 @@ ToolElements `DockWindowController`와 EditorFramework `ShellAssetEditors`를 �
    - 원본을 읽지 못한 LOD, 꺼진 섹션, 읽기 전용 문서면 콤보가 꺼진다.
    - `SectionState::cloth`(bool)를 천 번호와 천 LOD 번호로 바꾼다. 묶임이 바뀌면 행을 다시 짓지 않고 글과 Material Slot 콤보의 켜짐만 맞춘다.
 2. **Clothing 범주.** 12.1절 2의 묶음을 천마다 넣는다. 지금 숨긴 `clothing` 필드 행은 계속 숨긴다. 통계는 시뮬레이션 메시에서 읽는다. Fixed Verts는 `ClothSimMesh::fixedVertexCount`(켜진 Max Distance 마스크의 값이 `ClothFixedVertexThreshold`보다 작은 정점 수)이고, Simul Verts는 나머지다. 천 편집 함수가 마스크를 바꿀 때마다 쿠킹과 같은 함수로 이 수를 다시 세므로 원본에서도 맞다. 마스크 값을 쓰는 뒤 단계(칠하기 — MX6)도 이 규칙을 지킨다.
+   - 창이 좁아 통계 칸이 글보다 좁으면 칸 안에서 말줄임하고 전체 글을 툴팁으로 보인다. UE는 옆 칸과 겹친다.
    - 천이 없으면 범주가 없다.
    - 묶음 머리에는 값 칸이 없어, 머리 한 행 안에서 번호와 천 이름을 처음 열 비율(0.4:0.6)로 놓는다. 열 막대를 끌어도 따라가지 않는다.
    - 천이 32개를 넘거나 행 자리가 모자라면 넘친 천 대신 알림 행 하나와 Warning이다(보기의 묶음 수 상한이 64다).

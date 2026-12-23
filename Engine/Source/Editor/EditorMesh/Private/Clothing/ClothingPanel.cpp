@@ -45,7 +45,9 @@ constexpr TextLiteral ClothingNoSelectionText =
 
 // 탭 여백이다(UE SClothPaintTab 4).
 constexpr float ClothingPanelInset = 4.0f;
-constexpr float ClothingAreaGap = 2.0f;
+constexpr float ClothingAreaGap = 1.0f;
+// 영역 본문의 여백이다(UE SClothAssetSelector의 SExpandableArea Padding (0, 2)).
+constexpr Vec4 ClothingAreaBodyPadding{0, 2, 0, 2};
 constexpr Vec2 ClothingAddIconSize{16, 16};
 // DetailsSwitcher의 자식 차례다.
 constexpr usize ClothingHintPage = 0;
@@ -209,7 +211,16 @@ ClothingPanel::MakeArea(const Text& title, const SharedPtr<ui::Element>& control
     }
 
     if (ready) {
-        ready = area.Value()->Initialize({.header = line.Value(), .body = body});
+        ui::ExpandableAreaStyle style = ui::DefaultExpandableAreaStyle();
+        style.bodyPadding = ClothingAreaBodyPadding;
+        ready = area.Value()->SetStyle(style);
+    }
+
+    // 영역 바탕은 Details 범주 머리와 같다(UE "DetailsView.CategoryTop").
+    if (ready) {
+        ready = area.Value()->Initialize({.header = line.Value(),
+                                          .body = body,
+                                          .border = ui::StyleBrush::Color(ui::ThemeSlot::Header)});
     }
 
     return ready ? AreaResult::Success(area.Value()) : AreaResult::Failure(ready.Error());

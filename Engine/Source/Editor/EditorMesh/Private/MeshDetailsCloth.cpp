@@ -410,15 +410,27 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeClothStats(Allocator& allo
     }
 
     auto grid = SharedPtr<ui::UniformGrid>::TryMake(allocator, allocator);
-    if (!grid) {
-        return ElementResult::Failure(grid.Error());
+    auto marker = ui::MakeEllipsisMarker(allocator, rowUi_.shaper, rowUi_.fontSize);
+    if (!grid || !marker) {
+        return ElementResult::Failure(!grid ? grid.Error() : marker.Error());
     }
 
+    // 창이 좁으면 칸이 글보다 좁다. 옆 칸과 겹치지 않게 칸 안에서 줄이고, 줄인 칸은 전체 글을
+    // 툴팁으로 보인다(UE는 겹친다).
     const auto addCell = [&](const Text& text, uint32 row, uint32 column) noexcept -> Result<void> {
         auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, text, rowUi_.fontSize);
-        return label ? grid.Value()->TryAddSlot(label.Value(), row, column,
-                                                ui::StackAlignment::Center)
-                     : Result<void>::Failure(label.Error());
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        label.Value()->SetEllipsisMarker(marker.Value());
+        label.Value()->SetOverflow(ui::TextOverflow::End);
+        label.Value()->SetClipToBounds(true);
+        if (auto tipped = label.Value()->SetFullTextToolTip(true); !tipped) {
+            return tipped;
+        }
+
+        return grid.Value()->TryAddSlot(label.Value(), row, column, ui::StackAlignment::Center);
     };
 
     // LOD마다 두 줄이다: 위는 이름, 아래는 값("LOD n"은 값이 없다).

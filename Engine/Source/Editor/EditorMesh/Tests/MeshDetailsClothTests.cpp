@@ -331,6 +331,27 @@ TEST(MeshDetailsCloth_Category) {
         CHECK(label != nullptr && ShowsAs(label->BoundText(), cells[index]));
     }
 
+    // 넓으면 줄이지 않고, 좁으면 칸 안에서 말줄임해 옆 칸과 겹치지 않는다. 줄인 칸만 전체 글을
+    // 툴팁으로 보인다.
+    REQUIRE(stats->Prepass(1));
+    const Vec2 natural = stats->GetDesiredSize();
+    REQUIRE(stats->Arrange(ui::Geometry::Root(natural, {})));
+    for (usize index = 0; index < stats->ChildCount(); ++index) {
+        auto* label = ui::ElementCast<ui::TextLabel>(stats->ChildAt(index));
+        REQUIRE(label != nullptr);
+        CHECK(!label->IsElided() && !label->MakeToolTip());
+    }
+
+    const Vec2 narrow{natural.x * 0.5f, natural.y};
+    REQUIRE(stats->Arrange(ui::Geometry::Root(narrow, {})));
+    for (usize index = 0; index < stats->ChildCount(); ++index) {
+        CHECK(stats->ChildAt(index)->GetGeometry().size.x <= narrow.x / 5);
+    }
+
+    auto* narrowHead = ui::ElementCast<ui::TextLabel>(stats->ChildAt(5));
+    REQUIRE(narrowHead != nullptr);
+    CHECK(narrowHead->IsElided() && narrowHead->MakeToolTip());
+
     // 통계만 바뀌어도, 이름만 바뀌어도 다시 짓는다. LOD 0의 정점 셋이 모두 고정이 된다.
     REQUIRE(scene.EditBody(ClothFields, [](SkeletalMesh& mesh) noexcept {
         mesh.clothing[0].lods[0].simMesh.fixedVertexCount = 3;
