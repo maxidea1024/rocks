@@ -254,6 +254,13 @@ Result<void> MeshDetailsLayout::AddRows(InspectorLayoutBuilder& layout) noexcept
         row.tag = tag.View();
         row.filterText = name.Clone();
         row.name = Move(name);
+        row.makeName =
+            InspectorRowFactory::CreateLambda([weak, slot](Allocator& allocator) noexcept {
+                const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
+                return layout ? layout->MakeSlotName(allocator, slot,
+                                                     ElementNameText.Format({{"Index", slot}}))
+                              : Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+            });
         row.makeValue =
             InspectorRowFactory::CreateLambda([weak, slot](Allocator& allocator) noexcept {
                 const SharedPtr<MeshDetailsLayout> layout = weak.Lock();

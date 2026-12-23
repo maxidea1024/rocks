@@ -56,7 +56,9 @@ TEST(MeshDetailsSections_StaticCategoryAndRows) {
     CHECK(details.SectionKey(0, 1) != 0u);
     CHECK(details.KeyOf(0, "Sections/NoSections") == 0u);
     CHECK(details.Source().CanCopy(group));
-    CHECK(!details.NameCell(0, 0));
+    // 정적 메시 이름 칸은 이름과 강조·격리 체크다.
+    CHECK(FindCheck(details.NameCell(0, 0).Get(), "Highlight") != nullptr);
+    CHECK(FindCheck(details.NameCell(0, 0).Get(), "Generate Up To") == nullptr);
 
     SharedPtr<ui::Element> first = details.Value(0, 0);
     SharedPtr<ui::Element> second = details.Value(0, 1);
@@ -308,7 +310,7 @@ TEST(MeshDetailsSections_SkeletalCategories) {
     SharedPtr<ui::Element> name = details.NameCell(0, 0);
     CHECK(FindText(name.Get(), "Section 0") != nullptr);
     CHECK(FindCheck(name.Get(), "Generate Up To") != nullptr);
-    CHECK(!details.NameCell(1, 0));
+    CHECK(FindCheck(details.NameCell(1, 0).Get(), "Generate Up To") == nullptr);
 
     // 정적 메시 체크는 없다.
     SharedPtr<ui::Element> value = details.Value(0, 0);
@@ -586,10 +588,10 @@ TEST(MeshDetailsSections_AttachedViewRebuild) {
     Sections details(scene, MeshEditorKind::Skeletal);
     REQUIRE(details.ready);
     MenuBench bench(scene.allocator, details.view);
-    CHECK(!details.NameCell(1, 0));
+    CHECK(FindText(details.NameCell(1, 0).Get(), "Disabled") == nullptr);
     details.layout->SetSectionEnabled(1, 0, false);
     // 아직 옛 표다.
-    CHECK(!details.NameCell(1, 0));
+    CHECK(FindText(details.NameCell(1, 0).Get(), "Disabled") == nullptr);
     details.layout->SetSectionFlag(1, 0, SectionFlag::CastShadow, false);
     CHECK(!details.layout->FindSection(1, 0)->info.castShadow);
     bench.Frame();
@@ -602,7 +604,7 @@ TEST(MeshDetailsSections_AttachedViewRebuild) {
     details.Source().OnPaste(details.GroupKey(1));
     bench.Frame();
     bench.Frame();
-    CHECK(!details.NameCell(1, 0));
+    CHECK(FindText(details.NameCell(1, 0).Get(), "Disabled") == nullptr);
     CHECK(FindText(details.NameCell(1, 1).Get(), "Disabled") != nullptr);
 }
 
@@ -724,11 +726,12 @@ TEST(MeshDetailsSections_EnableDisable) {
     CHECK(TipShows(disabled, "The section will not be rendered."));
     CHECK(FindCheck(name.Get(), "Generate Up To") == nullptr);
 
-    // LOD 1 행은 이름 칸이 없다가 꺼지면 생긴다.
+    // 꺼지면 체크가 글로 바뀐다.
     details.layout->SetSectionEnabled(1, 1, false);
     CHECK(FindText(details.NameCell(1, 1).Get(), "Disabled") != nullptr);
     details.layout->SetSectionEnabled(1, 1, true);
-    CHECK(!details.NameCell(1, 1));
+    CHECK(FindText(details.NameCell(1, 1).Get(), "Disabled") == nullptr);
+    CHECK(FindCheck(details.NameCell(1, 1).Get(), "Highlight") != nullptr);
     REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
     CHECK(details.layout->FindSection(1, 1)->info.disabled);
 

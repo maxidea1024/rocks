@@ -204,7 +204,11 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
     DropStaleBuilds(next);
     shape_ = Move(next);
     ++rowGeneration_;
-    DropMissingLod();
+    if (auto dropped = DropMissing(); !dropped) {
+        return dropped;
+    }
+
+    shownPreviewLod_ = preview_->Lod();
     slotWidgets_.Clear();
     if (!slotWidgets_.TryResize(shape_.slots)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -370,7 +374,10 @@ void MeshDetailsLayout::OnRevisionChanged(const EditDocument& document, uint64 r
     const bool sameRows = next.SameRows(shape_);
     DropStaleBuilds(next);
     shape_ = Move(next);
-    DropMissingLod();
+    if (auto dropped = DropMissing(); !dropped) {
+        Warn("clear the marks of missing sections", dropped.Error());
+    }
+
     if (!sameRows) {
         ++rowGeneration_;
         // 다시 짓기는 다음 프레임일 수 있다. 그동안 초점을 잃은 옛 칸이 다른 LOD에 모으지 않게
@@ -774,6 +781,7 @@ void MeshDetailsLayout::Warn(StringView action, ErrorCode error) const noexcept 
 
 void MeshDetailsLayout::SyncWidgets() noexcept {
     SyncSlots();
+    SyncMarks();
     SyncLodSettings();
     for (uint32 lod = 0; lod < shape_.lods.Size(); ++lod) {
         for (uint32 section = 0; section < shape_.lods[lod].sections.Size(); ++section) {
