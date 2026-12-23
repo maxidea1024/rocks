@@ -1,0 +1,429 @@
+#include <Animation/ClipSource.h>
+#include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
+#include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
+#include <AnimationRuntime/Composition/AnimationCompositionData.h>
+#include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <AnimationRuntime/RequiredBones.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <TestSupport/MathTestSupport.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+
+#include <Base/InitializerList.h>
+
+// ACM4 시험이다(Docs/Design/AnimationComposition 7.1, 11.2절): 위치에서 클립 시간 찾기, 슬롯 하나의
+// 블렌드.
+namespace rocks::test {
+namespace animation_slot_tests_file {
+
+constexpr float Tolerance = 1.0e-4f;
+
+// 본 번호다.
+constexpr uint16 Root = 0;
+constexpr uint16 Child = 1;
+
+AnimationCompositionPlacedSegment Placed(const AnimationCompositionTrack& track, float clipStart,
+                                         float clipEnd, double rate, uint32 loops) noexcept {
+    AnimationCompositionPlacedSegment segment;
+    segment.loopCount = loops;
+    segment.clipStartTime = clipStart;
+    segment.clipEndTime = clipEnd;
+    segment.rate = rate;
+    segment.start = track.length;
+    segment.length = static_cast<double>(loops) *
+                     (static_cast<double>(clipEnd) - static_cast<double>(clipStart)) /
+                     math::Abs(rate);
+    return segment;
+}
+
+bool AddSegment(AnimationCompositionTrack& track, float clipStart, float clipEnd, double rate,
+                uint32 loops) noexcept {
+    const AnimationCompositionPlacedSegment segment =
+        Placed(track, clipStart, clipEnd, rate, loops);
+    track.length += segment.length;
+    return track.segments.TryPushBack(segment).IsOk();
+}
+
+bool IsAt(const AnimationCompositionTrack& track, float position, bool heldAtEnd, uint32 segment,
+          uint32 loop, double seconds) noexcept {
+    const auto found = FindAnimationCompositionClip(track, position, heldAtEnd);
+    return found && found->segment == segment && found->loop == loop && found->seconds == seconds;
+}
+
+// 트랙: [0, 1) 클립 0.25–0.75초를 두 번, [1, 2] 클립 0–1초를 두 배로 거꾸로 두 번.
+TEST(AnimationSlot_ClipPosition) {
+    SystemAllocator allocator;
+    AnimationCompositionTrack track(allocator);
+    CHECK(!FindAnimationCompositionClip(track, 0.0f, false));
+    REQUIRE(AddSegment(track, 0.25f, 0.75f, 1.0, 2) && AddSegment(track, 0.0f, 1.0f, -2.0, 2));
+    CHECK(IsAt(track, 0.0f, false, 0, 0, 0.25));
+    CHECK(IsAt(track, 0.125f, false, 0, 0, 0.375));
+    CHECK(IsAt(track, 0.875f, false, 0, 1, 0.625));
+    CHECK(IsAt(track, 1.25f, false, 1, 0, 0.5));
+    CHECK(IsAt(track, 1.625f, false, 1, 1, 0.75));
+
+    // 만나는 시간에는 뒤의 것, 끝에 머물러 있으면 앞의 것이다.
+    CHECK(IsAt(track, 0.5f, false, 0, 1, 0.25));
+    CHECK(IsAt(track, 0.5f, true, 0, 0, 0.75));
+    CHECK(IsAt(track, 1.0f, false, 1, 0, 1.0));
+    CHECK(IsAt(track, 1.0f, true, 0, 1, 0.75));
+    CHECK(IsAt(track, 1.5f, false, 1, 1, 1.0));
+    CHECK(IsAt(track, 1.5f, true, 1, 0, 0.0));
+
+    // 트랙의 끝과 그 뒤는 마지막 세그먼트의 끝이다.
+    CHECK(IsAt(track, 2.0f, false, 1, 1, 0.0));
+    CHECK(IsAt(track, 2.0f, true, 1, 1, 0.0));
+    CHECK(IsAt(track, 9.0f, false, 1, 1, 0.0));
+    CHECK(IsAt(track, 0.0f, true, 0, 0, 0.25));
+}
+
+// 세그먼트의 경계가 float로 나타낼 수 없는 자리여도 그 자리(반올림한 위치)는 뒤 세그먼트다.
+TEST(AnimationSlot_ClipPositionRounding) {
+    constexpr float ClipLength = 7.0f / 30.0f;
+    SystemAllocator allocator;
+    AnimationCompositionTrack track(allocator);
+    REQUIRE(AddSegment(track, 0.0f, ClipLength, 0.7f, 3) &&
+            AddSegment(track, 0.0f, ClipLength, 0.7f, 1));
+    const double boundary = track.segments[1].start;
+    const float position = static_cast<float>(boundary);
+    REQUIRE(static_cast<double>(position) < boundary);
+    CHECK(IsAt(track, position, false, 1, 0, 0.0));
+    const auto held = FindAnimationCompositionClip(track, position, true);
+    REQUIRE(held);
+    CHECK(held->segment == 0 && held->loop == 2 &&
+          Near(static_cast<float>(held->seconds), ClipLength, Tolerance));
+
+    // 반복이 시작하는 자리도 모두 그 반복의 처음이다.
+    for (uint32 loop = 0; loop < 3; ++loop) {
+        const double start = track.segments[0].length * static_cast<double>(loop) / 3.0;
+        const auto found = FindAnimationCompositionClip(track, static_cast<float>(start), false);
+        REQUIRE(found);
+        CHECK(found->segment == 0 && found->loop == loop);
+        CHECK(Near(static_cast<float>(found->seconds), 0.0f, Tolerance));
+    }
+}
+
+bool NearVector(const Vec3& value, const Vec3& expected) noexcept {
+    return Near(value.x, expected.x, Tolerance) && Near(value.y, expected.y, Tolerance) &&
+           Near(value.z, expected.z, Tolerance);
+}
+
+// 클립 하나를 트랙 하나에 놓은 컴포지션과 그 연결이다.
+struct SlotComposition {
+    explicit SlotComposition(Allocator& allocator) noexcept : data(allocator), binding(allocator) {
+    }
+
+    AnimationSlotPlayback Play(float position, float weight) const noexcept {
+        AnimationSlotPlayback playback;
+        playback.composition = &data;
+        playback.binding = &binding;
+        playback.position = position;
+        playback.weight = weight;
+        return playback;
+    }
+
+    AnimationCompositionData data;
+    AnimationCompositionBinding binding;
+};
+
+// 스켈레톤: root → child(기준 이동 (0, 10, 0)). 클립은 모두 1초다.
+// - hold: child (0, 20, 0), 커브 Glow 2·Heat 4.
+// - move: root (0, 0, 0) → (8, 0, 0), root motion을 켬.
+// - raise: 참조 pose 기준 가산. child (0, 13, 0)이라 차이는 (0, 3, 0)이고 커브 Glow 1이다.
+// 바탕은 child (4, 0, 0), 커브 Glow 6·Base 1이다.
+struct SlotFixture {
+    SlotFixture() noexcept
+        : names(allocator), mesh(allocator), skeleton(allocator), bones(allocator),
+          required(allocator), hold(allocator), move(allocator), raise(allocator),
+          source(allocator), out(allocator), sourceCurves(allocator), outCurves(allocator),
+          scratch(allocator) {
+        ready = names.Initialize(NamePoolConfig{}).IsOk() && AddBone("root", NoParentBone, 0.0) &&
+                AddBone("child", Root, 10.0) && BuildBones() && Require({Root, Child});
+        ready = ready && AddClip(hold, Child, {Vec3(0.0f, 20.0f, 0.0f)}) &&
+                AddCurve(hold.data.clips[0].data.playback.curves, "Glow", {2.0f}) &&
+                AddCurve(hold.data.clips[0].data.playback.curves, "Heat", {4.0f}) &&
+                AddClip(move, Root, {Vec3::Zero(), Vec3(8.0f, 0.0f, 0.0f)}) &&
+                AddClip(raise, Child, {Vec3(0.0f, 13.0f, 0.0f)}) &&
+                AddCurve(raise.data.clips[0].data.playback.curves, "Glow", {1.0f});
+        if (!ready) {
+            return;
+        }
+
+        move.data.clips[0].data.rootMotion.enable = true;
+        raise.data.tracks[0].additiveType = AdditiveType::LocalSpace;
+        raise.data.clips[0].data.additiveType = AdditiveType::LocalSpace;
+        raise.data.clips[0].data.additiveBasePose = AdditiveBasePose::RefPose;
+        ready = Bind(hold) && Bind(move) && Bind(raise) && source.TryResize(bones.BoneCount()) &&
+                out.TryResize(bones.BoneCount()) && sourceCurves.TrySet(N("Glow"), 6.0f) &&
+                sourceCurves.TrySet(N("Base"), 1.0f);
+        if (ready) {
+            source[Root] = Transform3f::Identity();
+            source[Child] = Transform3f(Quat::Identity(), Vec3(4.0f, 0.0f, 0.0f), Vec3::One());
+        }
+    }
+
+    Name N(StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        return name ? name.Value() : Name{};
+    }
+
+    bool AddBone(StringView text, int32 parent, double height) noexcept {
+        for (BoneHierarchy* hierarchy : {&mesh.bones, &skeleton.bones}) {
+            BoneInfo bone(allocator);
+            bone.name = N(text);
+            bone.parentIndex = parent;
+            if (!hierarchy->bones.TryPushBack(Move(bone)) ||
+                !hierarchy->referencePose.TryPushBack(
+                    Transform(Quatd::Identity(), Vec3d(0.0, height, 0.0), Vec3d::One()))) {
+                return false;
+            }
+        }
+
+        return skeleton.retargetModes.TryPushBack(BoneTranslationRetarget::Animation).IsOk();
+    }
+
+    bool BuildBones() noexcept {
+        PoseSkeletonReport report(allocator);
+        return BuildPoseSkeleton(mesh, skeleton, bones, report).IsOk();
+    }
+
+    bool Require(std::initializer_list<uint16> list) noexcept {
+        Array<uint16> lod(allocator);
+        for (const uint16 bone : list) {
+            if (!lod.TryPushBack(bone)) {
+                return false;
+            }
+        }
+
+        RequiredBonesInput input;
+        input.lodRequiredBones = lod.View();
+        return BuildRequiredBones(bones, input, required).IsOk();
+    }
+
+    // 1초마다 키가 하나인 이동 트랙을 가진 1초 클립과, 그것을 한 번 놓은 트랙을 만든다.
+    bool AddClip(SlotComposition& composition, uint16 bone,
+                 std::initializer_list<Vec3> translations) noexcept {
+        AnimationCompositionClip clip(allocator);
+        clip.data.playLength = 1.0f;
+        clip.data.playback.sampleRate = FrameRate::TryCreate(1, 1).Value();
+        clip.data.playback.sampleCount = 2;
+        ClipPlaybackTrack track(allocator);
+        for (const Vec3& translation : translations) {
+            if (!track.translation.TryPushBack(translation)) {
+                return false;
+            }
+        }
+
+        AnimationCompositionTrack slotTrack(allocator);
+        composition.data.length = 1.0f;
+        return track.rotation.TryPushBack(Quat::Identity()) &&
+               track.scale.TryPushBack(Vec3::One()) &&
+               clip.data.playback.trackToBone.TryPushBack(bone) &&
+               clip.data.playback.tracks.TryPushBack(Move(track)) &&
+               clip.data.skeletonReference.TryAppend(skeleton.bones.referencePose.View()) &&
+               composition.data.clips.TryPushBack(Move(clip)) &&
+               AddSegment(slotTrack, 0.0f, 1.0f, 1.0, 1) &&
+               composition.data.tracks.TryPushBack(Move(slotTrack));
+    }
+
+    // 키를 1초 간격으로 놓은 커브다.
+    bool AddCurve(Array<ClipCurve>& curves, StringView name,
+                  std::initializer_list<float> values) noexcept {
+        ClipCurve curve(allocator);
+        curve.name = N(name);
+        float time = 0.0f;
+        for (const float value : values) {
+            if (!curve.curve.TryAddKey(time, value)) {
+                return false;
+            }
+
+            time += 1.0f;
+        }
+
+        return curves.TryPushBack(Move(curve)).IsOk();
+    }
+
+    bool Bind(SlotComposition& composition) noexcept {
+        Array<AnimationCompositionBindingWarning> warnings(allocator);
+        return BuildAnimationCompositionBinding(bones, composition.data, composition.binding,
+                                                warnings)
+            .IsOk();
+    }
+
+    Result<void> Evaluate(std::initializer_list<AnimationSlotPlayback> list,
+                          AnimationSlotScratch& buffers, bool extractRootMotion = false) noexcept {
+        Array<AnimationSlotPlayback> playbacks(allocator);
+        for (const AnimationSlotPlayback& playback : list) {
+            if (auto pushed = playbacks.TryPushBack(playback); !pushed) {
+                return pushed;
+            }
+        }
+
+        return EvaluateAnimationSlot(bones, required, playbacks.View(), extractRootMotion,
+                                     source.View(), sourceCurves, out.View(), outCurves, buffers);
+    }
+
+    // 평가한 child의 이동이 expected인지다.
+    bool ChildIs(std::initializer_list<AnimationSlotPlayback> list, const Vec3& expected) noexcept {
+        return Evaluate(list, scratch).IsOk() && NearVector(out[Child].translation, expected) &&
+               NearVector(out[Child].scale, Vec3::One()) &&
+               Near(math::Abs(out[Child].rotation.w), 1.0f, Tolerance);
+    }
+
+    bool CurveIs(StringView name, float expected) noexcept {
+        return outCurves.Contains(N(name)) && Near(outCurves.Get(N(name)), expected, Tolerance);
+    }
+
+    SystemAllocator allocator;
+    NamePool names;
+    SkeletalMesh mesh;
+    Skeleton skeleton;
+    PoseSkeleton bones;
+    RequiredBones required;
+    SlotComposition hold;
+    SlotComposition move;
+    SlotComposition raise;
+    Array<Transform3f> source;
+    Array<Transform3f> out;
+    CurveSet sourceCurves;
+    CurveSet outCurves;
+    AnimationSlotScratch scratch;
+    bool ready = false;
+};
+
+// 바탕 S = (4, 0, 0), hold H = (0, 20, 0), raise의 차이 D = (0, 3, 0)이다. 가산의 가중도 합에
+// 들어간다(UE GetSlotWeight).
+TEST(AnimationSlot_Weights) {
+    SlotFixture fixture;
+    REQUIRE(fixture.ready);
+    const auto hold = [&](float weight) noexcept { return fixture.hold.Play(0.5f, weight); };
+    const auto raise = [&](float weight) noexcept { return fixture.raise.Play(0.5f, weight); };
+    // move의 child는 참조 pose (0, 10, 0)이다.
+    const auto move = [&](float weight) noexcept { return fixture.move.Play(0.0f, weight); };
+    CHECK(fixture.ChildIs({}, Vec3(4.0f, 0.0f, 0.0f)));
+    CHECK(fixture.ChildIs({hold(0.0f), raise(0.0f)}, Vec3(4.0f, 0.0f, 0.0f)));
+    // 0.25 H + 0.75 S
+    CHECK(fixture.ChildIs({hold(0.25f)}, Vec3(3.0f, 5.0f, 0.0f)));
+    CHECK(fixture.ChildIs({hold(1.0f)}, Vec3(0.0f, 20.0f, 0.0f)));
+    // 합이 2라 반씩이고 바탕은 없다.
+    CHECK(fixture.ChildIs({hold(1.0f), move(1.0f)}, Vec3(0.0f, 15.0f, 0.0f)));
+    // 0.5 H + 0.25 M + 0.25 S
+    CHECK(fixture.ChildIs({hold(0.5f), move(0.25f)}, Vec3(1.0f, 12.5f, 0.0f)));
+    // S + D
+    CHECK(fixture.ChildIs({raise(1.0f)}, Vec3(4.0f, 3.0f, 0.0f)));
+    // 0.25 H + 0.75 S + 0.5 D
+    CHECK(fixture.ChildIs({raise(0.5f), hold(0.25f)}, Vec3(3.0f, 6.5f, 0.0f)));
+    // 합이 2: 0.5 H + 0.5 S + 0.5 D
+    CHECK(fixture.ChildIs({hold(1.0f), raise(1.0f)}, Vec3(2.0f, 11.5f, 0.0f)));
+    // 가산 둘: 합이 2라 S + 0.5 D + 0.5 D
+    CHECK(fixture.ChildIs({raise(1.0f), raise(1.0f)}, Vec3(4.0f, 3.0f, 0.0f)));
+}
+
+// 커브도 같은 가중이고, 컴포지션의 커브가 클립의 같은 이름을 덮는다. 컴포지션의 커브는 트랙이 끝난
+// 뒤에도 타임라인 위치에서 읽는다.
+TEST(AnimationSlot_Curves) {
+    SlotFixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.AddCurve(fixture.hold.data.curves, "Heat", {0.0f, 3.0f, 8.0f}));
+    fixture.hold.data.length = 2.0f;
+    REQUIRE(fixture.Evaluate({fixture.hold.Play(2.0f, 0.25f)}, fixture.scratch));
+    CHECK(fixture.outCurves.Size() == 3);
+    CHECK(fixture.CurveIs("Glow", 0.25f * 2.0f + 0.75f * 6.0f) &&
+          fixture.CurveIs("Heat", 0.25f * 8.0f) && fixture.CurveIs("Base", 0.75f));
+
+    // 가산: 0.5 (Glow 1)을 더한다.
+    REQUIRE(fixture.Evaluate({fixture.raise.Play(0.5f, 0.5f)}, fixture.scratch));
+    CHECK(fixture.outCurves.Size() == 2);
+    CHECK(fixture.CurveIs("Glow", 6.5f) && fixture.CurveIs("Base", 1.0f));
+
+    // 재생이 없으면 앞의 결과가 남지 않고 바탕이 된다.
+    REQUIRE(fixture.Evaluate({}, fixture.scratch));
+    CHECK(fixture.outCurves.Size() == 2 && fixture.CurveIs("Glow", 6.0f));
+}
+
+// 위치에 맞는 클립 시간을 평가하고, root motion을 뽑는 재생이면 root를 고정한다.
+TEST(AnimationSlot_PositionAndRootLock) {
+    SlotFixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Evaluate({fixture.move.Play(0.5f, 1.0f)}, fixture.scratch));
+    CHECK(NearVector(fixture.out[Root].translation, Vec3(4.0f, 0.0f, 0.0f)));
+    REQUIRE(fixture.Evaluate({fixture.move.Play(7.0f, 1.0f)}, fixture.scratch));
+    CHECK(NearVector(fixture.out[Root].translation, Vec3(8.0f, 0.0f, 0.0f)));
+    REQUIRE(fixture.Evaluate({fixture.move.Play(0.5f, 1.0f)}, fixture.scratch, true));
+    CHECK(NearVector(fixture.out[Root].translation, Vec3::Zero()));
+}
+
+// 세그먼트가 없는 트랙은 참조 pose이고, 유효하지 않은 가산은 바탕을 바꾸지 않는다.
+TEST(AnimationSlot_EmptyTrackAndInvalidAdditive) {
+    SlotFixture fixture;
+    REQUIRE(fixture.ready);
+    fixture.hold.data.tracks[0].segments.Clear();
+    CHECK(fixture.ChildIs({fixture.hold.Play(0.5f, 1.0f)}, Vec3(0.0f, 10.0f, 0.0f)));
+    CHECK(fixture.outCurves.Size() == 0);
+
+    // 기준 클립이 필요한데 비어 있다.
+    fixture.raise.data.clips[0].data.additiveBasePose = AdditiveBasePose::Scaled;
+    CHECK(fixture.ChildIs({fixture.raise.Play(0.5f, 1.0f)}, Vec3(4.0f, 0.0f, 0.0f)));
+    CHECK(fixture.CurveIs("Glow", 6.0f));
+}
+
+// 평가 목록 밖의 본은 건드리지 않는다.
+TEST(AnimationSlot_RequiredBonesOnly) {
+    SlotFixture fixture;
+    REQUIRE(fixture.ready && fixture.Require({Root}));
+    const Vec3 marker(-7.0f, -7.0f, -7.0f);
+    fixture.out[Child].translation = marker;
+    REQUIRE(fixture.Evaluate({fixture.hold.Play(0.5f, 0.5f), fixture.raise.Play(0.5f, 0.5f)},
+                             fixture.scratch));
+    CHECK(fixture.out[Child].translation == marker);
+    REQUIRE(fixture.Evaluate({}, fixture.scratch));
+    CHECK(fixture.out[Child].translation == marker);
+}
+
+// 작업 버퍼를 다시 쓰면 할당하지 않는다. 어느 할당이 실패해도 오류를 돌려주고, 그 뒤 다시 부르면
+// 맞는 결과가 나온다.
+TEST(AnimationSlot_Allocation) {
+    constexpr uint32 MaxAttempts = 200;
+    SlotFixture fixture;
+    REQUIRE(fixture.ready);
+    const std::initializer_list<AnimationSlotPlayback> playbacks = {fixture.hold.Play(0.5f, 1.0f),
+                                                                    fixture.move.Play(0.0f, 0.5f),
+                                                                    fixture.raise.Play(0.5f, 0.5f)};
+    // 0.5 H + 0.25 M + 0.25 S + 0.25 D이다(합 2로 나눔). 바탕의 가중은 1 − 0.75다.
+    const Vec3 expected(1.0f, 13.25f, 0.0f);
+    NFailAllocator failing(fixture.allocator);
+    AnimationSlotScratch scratch(failing);
+    uint32 failures = 0;
+    for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        AnimationSlotScratch fresh(failing);
+        failing.FailOnAttempt(attempt);
+        const auto evaluated = fixture.Evaluate(playbacks, fresh);
+        failing.DisableFailure();
+        if (evaluated) {
+            break;
+        }
+
+        CHECK(evaluated.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(fixture.Evaluate(playbacks, fresh));
+        CHECK(NearVector(fixture.out[Child].translation, expected));
+        ++failures;
+    }
+
+    CHECK(failures > 0 && failures < MaxAttempts);
+
+    REQUIRE(fixture.Evaluate(playbacks, scratch));
+    const uint64 before = failing.Attempts();
+    REQUIRE(fixture.Evaluate(playbacks, scratch) &&
+            fixture.Evaluate({fixture.raise.Play(0.5f, 1.0f)}, scratch) &&
+            fixture.Evaluate(playbacks, scratch));
+    CHECK(failing.Attempts() == before);
+    CHECK(NearVector(fixture.out[Child].translation, expected));
+}
+
+} // namespace animation_slot_tests_file
+} // namespace rocks::test
