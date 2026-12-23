@@ -1,4 +1,5 @@
 #include "CopyRichTextStyles.h"
+#include <Core/Math/MathUtility.h>
 #include <UiWidget/Text/RichTextStyleSheetData.h>
 
 namespace rocks::ui {

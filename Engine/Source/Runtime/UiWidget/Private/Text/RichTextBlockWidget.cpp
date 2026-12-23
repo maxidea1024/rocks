@@ -1,6 +1,7 @@
 #include "../Extensions/ExtensionObjectName.h"
 #include "CopyRichTextStyles.h"
 #include <Core/Diagnostics/Log.h>
+#include <UiWidget/Text/RichTextBlockDecorator.generated.h>
 #include <UiWidget/Text/RichTextBlockWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 

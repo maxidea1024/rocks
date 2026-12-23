@@ -42,7 +42,7 @@ class ROCKS_UICONVERSATIONSAMPLE_API DialogueScreen : public ui::Screen {
 
 public:
     explicit DialogueScreen(Allocator& allocator) noexcept;
-    ~DialogueScreen() override;
+    ~DialogueScreen() noexcept;
 
     // script의 0번 대사부터 시작한다(대사 사본을 쥐므로 script는 놓아도 된다). 진행 중인 대화는
     // 버린다. 오류: 초기화 전 NotReady, 잘못된 대본 InvalidArgument(ConversationScript::Validate —

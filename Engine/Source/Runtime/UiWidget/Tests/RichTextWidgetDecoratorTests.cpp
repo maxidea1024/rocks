@@ -9,6 +9,7 @@
 #include <UiFramework/Text/RichText/RichText.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
+#include <UiWidget/Text/RichTextBlockDecorator.generated.h>
 #include <UiWidget/Text/RichTextWidgetDecorator.generated.h>
 
 // 데코레이터 클래스와 인라인 Widget 시험이다(Docs/Design/UiToolkit/53-Ut6Completion/

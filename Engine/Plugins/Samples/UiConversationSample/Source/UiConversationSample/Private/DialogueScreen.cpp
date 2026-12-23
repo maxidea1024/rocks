@@ -48,7 +48,7 @@ DialogueScreen::DialogueScreen(Allocator& allocator) noexcept
     InitDefaultVisibility(ui::WidgetVisibility::Visible);
 }
 
-DialogueScreen::~DialogueScreen() = default;
+DialogueScreen::~DialogueScreen() noexcept = default;
 
 Result<void> DialogueScreen::OnInitializeTree(ObjectRegistry& objects) noexcept {
     objects_ = &objects;
@@ -391,15 +391,15 @@ void DialogueScreen::FinishReveal(bool skipped) noexcept {
 void DialogueScreen::PresentChoices(bool shown) noexcept {
     ui::ScreenContainer* const container = Container();
     {
-        auto list = objects_->ResolveForWrite<ui::ListViewWidget>(objects_->OwnerAccess(),
-                                                                  FindNamed(DialogueChoicesName));
+        const ObjectHandle choices = FindNamed(DialogueChoicesName);
+        auto list = objects_->ResolveForWrite<ui::ListViewWidget>(objects_->OwnerAccess(), choices);
         if (!list) {
             Log::Error(LogDialogue, "The choice list could not be written ({Error})", list.Error());
             return;
         }
 
         ui::ListViewWidget& value = *list.Value().Get().Value();
-        const ObjectHandle target = shown ? list.Value().Handle() : ObjectHandle{};
+        const ObjectHandle target = shown ? choices : ObjectHandle{};
         if (auto set = value.SetVisibility(shown ? ui::WidgetVisibility::Visible
                                                  : ui::WidgetVisibility::Collapsed);
             !set) {

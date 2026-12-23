@@ -1,6 +1,7 @@
 #include <UiSampleContent/SandboxInputSample.h>
 
 #include <Base/InitializerList.h>
+#include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
 #include <Object/ObjectRegistry.h>
 #include <RasterCodec/RasterEncode.h>
