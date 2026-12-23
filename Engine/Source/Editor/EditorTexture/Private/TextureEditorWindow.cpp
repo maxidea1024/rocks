@@ -32,9 +32,7 @@
 #include <Texture/Texture.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
-#include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Commands.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // 텍스처 편집기 창이다(Docs/Design/TextureEditor.ko.md 3장·7.3절).
