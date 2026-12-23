@@ -656,11 +656,19 @@ TEST(TerrainToolSettings_PreferencesCheckStoredValues) {
     CHECK(preferences.Load().material.IsNull());
     CHECK(scene.Warnings() == 1);
 
-    // 색인에 없는 머티리얼은 저장하지 않는다.
-    CHECK(preferences.Save({.material = AssetId{Guid{1, 2}}, .brushComponentSize = 1}).Error() ==
-          ErrorCode::NotFound);
-    CHECK(scene.UserFile().View().IsEmpty());
-    CHECK(scene.Errors() == 1);
+    // 그 사이 지운 머티리얼과 붓 텍스처는 알리고 비운다. 나머지 설정은 저장한다.
+    TerrainToolPreferences::Values gone;
+    gone.material = AssetId{Guid{1, 2}};
+    gone.brushTexture = AssetId{Guid{3, 4}};
+    gone.brushComponentSize = 7;
+    REQUIRE(preferences.Save(gone));
+    CHECK(scene.Warnings() == 3);
+    CHECK(!scene.UserFile().View().IsEmpty());
+    const TerrainToolPreferences::Values kept = preferences.Load();
+    CHECK(kept.material == ToolTestCliffId);
+    CHECK(kept.brushTexture == TerrainToolSettings::DefaultBrushTexture);
+    CHECK(kept.brushComponentSize == 7);
+    CHECK(scene.Errors() == 0);
 }
 
 TEST(TerrainToolSettings_PreferencesWithoutPlaceToSave) {

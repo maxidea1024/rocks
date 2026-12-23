@@ -21,6 +21,7 @@ namespace {
 
 // 한 번에 푸는 texel 수다(한 줄은 넘을 수 있다). RGBA32F라 이 수의 16배 byte가 든다.
 constexpr uint32 BrushDecodeTexels = 1u << 20;
+constexpr uint32 BrushDecodeMinSide = 2;
 constexpr float BrushDecodeMax = 255.0f;
 
 // format에 channel이 없으면 Red다(UE).
@@ -74,6 +75,11 @@ DecodeTerrainBrushImage(const TextureSource& source, TextureSourceGamma gamma,
     constexpr uint32 Most = TerrainBrushImage::MaxSide;
     if (source.sizeX > Most || source.sizeY > Most) {
         return Made::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 한 줄뿐인 그림은 넓이가 없어 Alpha 붓이 아무 정점도 덮지 못한다.
+    if (source.sizeX < BrushDecodeMinSide || source.sizeY < BrushDecodeMinSide) {
+        return Made::Failure(ErrorCode::Unsupported);
     }
 
     const usize rowBytes = usize{TextureSourceTexelBytes(source.format)} * source.sizeX;

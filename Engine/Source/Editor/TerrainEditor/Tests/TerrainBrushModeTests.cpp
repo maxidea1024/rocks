@@ -259,6 +259,23 @@ TEST(TerrainBrushMode_NeedsImage) {
     CHECK(mode.Block() == TerrainEditBlock::None);
 }
 
+// 붓 텍스처가 바뀌면 포인터가 멈춰 있어도 보이는 그림을 다시 읽는다.
+TEST(TerrainBrushMode_TextureChangeRefreshes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    BrushScene scene(env);
+    REQUIRE(scene.StartImage(env, TerrainBrushKind::Alpha));
+    scene.Hover(scene.At(IntVec2(0, 0)));
+    const SharedPtr<const TerrainBrushImage> first = scene.Round().image;
+    REQUIRE(first);
+    REQUIRE(scene.Settle());
+    CHECK(scene.Round().image == first);
+    scene.tools.setup.service.BrushImages().PackagesChanged(
+        Span<const AssetId>(&BrushTestStampId, 1));
+    REQUIRE(scene.Settle());
+    CHECK(scene.Round().image && !(scene.Round().image == first));
+}
+
 // 서비스는 마지막 그림을 기억하고, 그 패키지가 바뀌거나 무엇이 바뀌었는지 모르면 다시 읽는다.
 TEST(TerrainBrushMode_ImagesAreRemembered) {
     AssetEnv env;
@@ -303,6 +320,10 @@ TEST(TerrainBrushMode_RotationCommands) {
         return list->IsEnabled(TerrainIncreaseBrushRotationCommand) &&
                list->IsEnabled(TerrainDecreaseBrushRotationCommand);
     };
+    // 따라 도는 동안에는 이 각도를 쓰지 않는다.
+    CHECK(!canRotate());
+    REQUIRE(scene.SetImage(
+        [](TerrainBrushImageValues& values) noexcept { values.followsStroke = false; }));
     CHECK(canRotate());
     const usize undo = scene.Settings().UndoCount();
     CHECK(list->Execute(TerrainIncreaseBrushRotationCommand));

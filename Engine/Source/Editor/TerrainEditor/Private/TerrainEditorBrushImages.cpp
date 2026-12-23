@@ -48,6 +48,10 @@ TerrainEditorBrushImages::Find(const AssetId& texture, TerrainImageChannel chann
 }
 
 void TerrainEditorBrushImages::PackagesChanged(Span<const AssetId> packages) noexcept {
+    if (texture_.IsNull()) {
+        return;
+    }
+
     bool isChanged = packages.IsEmpty();
     for (const AssetId& package : packages) {
         isChanged = isChanged || package == texture_;
@@ -55,6 +59,7 @@ void TerrainEditorBrushImages::PackagesChanged(Span<const AssetId> packages) noe
 
     if (isChanged) {
         Clear();
+        onDropped_.ExecuteIfBound();
     }
 }
 

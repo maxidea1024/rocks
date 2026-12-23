@@ -5,7 +5,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <TerrainTools/Brush/TerrainBrushImage.h>
@@ -48,6 +50,12 @@ public:
     // 비면 무엇이 바뀌었는지 모르는 것이라 늘 다시 읽는다.
     void PackagesChanged(Span<const AssetId> packages) noexcept;
 
+    // 읽은 그림이 낡아 버렸을 때(PackagesChanged) 부를 콜백이다. 편집 모드가 붓을 다시 보인다. 다시
+    // 주면 바꾸고, 빈 것을 주면 부르지 않는다. 콜백 안에서 에셋을 열지 않는다.
+    void SetOnDropped(Delegate<void()>&& callback) noexcept {
+        onDropped_ = Move(callback);
+    }
+
     // 기억한 그림을 놓는다. 붓이나 표시가 쥔 그림은 남는다.
     void Clear() noexcept;
 
@@ -60,6 +68,7 @@ private:
     AssetId texture_{};
     TerrainImageChannel channel_ = TerrainImageChannel::Red;
     SharedPtr<const TerrainBrushImage> image_;
+    Delegate<void()> onDropped_;
 };
 
 } // namespace rocks

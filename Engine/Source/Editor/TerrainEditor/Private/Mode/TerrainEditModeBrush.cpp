@@ -67,13 +67,14 @@ bool TerrainEditMode::UsesBrushFalloff() const noexcept {
 
 bool TerrainEditMode::CanRotateBrush() const noexcept {
     const TerrainBrushKind brush = BrushKind();
-    if (brush != TerrainBrushKind::Pattern) {
-        return brush == TerrainBrushKind::Alpha;
+    if (brush != TerrainBrushKind::Alpha && brush != TerrainBrushKind::Pattern) {
+        return false;
     }
 
-    // World 자리의 Pattern은 다른 각도를 쓴다.
+    // 따라 도는 Alpha와 World 자리의 Pattern은 이 각도를 쓰지 않는다.
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    return values && !values->brushImage.usesWorldSpace;
+    return values && !(brush == TerrainBrushKind::Alpha ? values->brushImage.followsStroke
+                                                        : values->brushImage.usesWorldSpace);
 }
 
 SharedPtr<const TerrainBrushImage>

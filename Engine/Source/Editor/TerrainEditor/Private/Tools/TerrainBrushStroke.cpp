@@ -151,6 +151,8 @@ void TerrainBrushStroke::Clear() noexcept {
     transaction_.Reset();
     sculpt_.Reset();
     positions_.Clear();
+    // 큰 그림을 다음 누름까지 쥐고 있지 않는다.
+    strokeBrush_ = {};
     isAbandoned_ = false;
 }
 

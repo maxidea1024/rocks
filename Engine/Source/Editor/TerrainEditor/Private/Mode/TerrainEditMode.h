@@ -117,7 +117,7 @@ public:
     void StepBrushFalloff(int32 step) noexcept;
     // 도구의 세기를 한 걸음 바꾼다. 높이를 고치는 도구가 아니면 아무 일도 없다.
     void StepBrushStrength(int32 step) noexcept;
-    // 붓 그림의 각도를 한 걸음 바꾼다. 그 값이 패널에 보이는 붓이 아니면 아무 일도 없다.
+    // 붓 그림의 각도를 한 걸음 바꾼다. 지금 붓이 그 값을 쓰지 않으면 아무 일도 없다.
     void StepBrushRotation(int32 step) noexcept;
 
     // 지금 도구를 쓸 수 없는 까닭이다.

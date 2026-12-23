@@ -115,6 +115,8 @@ TEST(TerrainBrushImage_DecodeRefusals) {
     CHECK(error(DecodeSource(TextureSourceFormat::G8, 0, 3)) == ErrorCode::NotFound);
     CHECK(error(DecodeSource(TextureSourceFormat::G8, Most + 1, 1)) == ErrorCode::CapacityExceeded);
     CHECK(error(DecodeSource(TextureSourceFormat::G8, 1, Most + 1)) == ErrorCode::CapacityExceeded);
+    CHECK(error(DecodeSource(TextureSourceFormat::G8, 1, 3)) == ErrorCode::Unsupported);
+    CHECK(error(DecodeSource(TextureSourceFormat::G8, 3, 1)) == ErrorCode::Unsupported);
     CHECK(error(DecodeSource(TextureSourceFormat::G8, 2, 2)) == ErrorCode::CorruptData);
 }
 

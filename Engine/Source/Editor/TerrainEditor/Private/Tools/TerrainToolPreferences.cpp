@@ -168,8 +168,9 @@ Result<void> TerrainToolPreferences::Save(const Values& values) noexcept {
 
     // 기본 텍스처는 비워 둔다.
     const bool isDefaultTexture = values.brushTexture == TerrainToolSettings::DefaultBrushTexture;
-    const Result<StringView> material = PathOf(values.material);
-    const Result<StringView> texture = PathOf(isDefaultTexture ? AssetId{} : values.brushTexture);
+    const Result<StringView> material = PathOf(values.material, "material");
+    const Result<StringView> texture =
+        PathOf(isDefaultTexture ? AssetId{} : values.brushTexture, "brush texture");
     if (!material || !texture) {
         return ToolPreferencesFailed("saved", !material ? material.Error() : texture.Error());
     }
@@ -234,14 +235,26 @@ float TerrainToolPreferences::BrushSizeClampMax() const noexcept {
                              TerrainSculptValues::MaxBrushRadius);
 }
 
-Result<StringView> TerrainToolPreferences::PathOf(const AssetId& asset) const noexcept {
+Result<StringView> TerrainToolPreferences::PathOf(const AssetId& asset,
+                                                  StringView what) const noexcept {
     if (asset.IsNull() || index_ == nullptr) {
         return Result<StringView>::Success(StringView());
     }
 
     auto entry = index_->FindById(asset);
-    return entry ? Result<StringView>::Success(entry.Value()->path.View())
-                 : Result<StringView>::Failure(entry.Error());
+    if (entry) {
+        return Result<StringView>::Success(entry.Value()->path.View());
+    }
+
+    if (entry.Error() != ErrorCode::NotFound) {
+        return Result<StringView>::Failure(entry.Error());
+    }
+
+    // 지운 에셋 하나 때문에 나머지 설정을 잃지 않는다.
+    Log::Warning(LogTerrainEditor,
+                 "The terrain {What} {Asset} no longer exists; it was left out of the settings",
+                 what, asset);
+    return Result<StringView>::Success(StringView());
 }
 
 AssetId TerrainToolPreferences::FindAsset(StringView path, StringView what) const noexcept {

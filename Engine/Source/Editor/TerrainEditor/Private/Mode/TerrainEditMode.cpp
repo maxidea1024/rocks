@@ -197,6 +197,8 @@ Result<void> TerrainEditMode::Listen() noexcept {
     }
 
     isListeningRevision_ = true;
+    service_.BrushImages().SetOnDropped(
+        Delegate<void()>::CreateLambda([this]() noexcept { MarkStale(); }));
     return Result<void>::Success();
 }
 
@@ -224,6 +226,7 @@ void TerrainEditMode::Exit() noexcept {
 }
 
 void TerrainEditMode::Stop() noexcept {
+    service_.BrushImages().SetOnDropped({});
     service_.BrushImages().Clear();
     if (target_) {
         ClearBrush();

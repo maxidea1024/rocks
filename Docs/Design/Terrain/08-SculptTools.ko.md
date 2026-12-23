@@ -226,7 +226,7 @@ Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 
 
 `TerrainToolSettings`에는 `brushTexture`(Texture, `SoftObjectRef<Texture2D>`)와 `brushComponentIncludesBorder`(Include Border, 참)를 더한다. 사용자 층에는 텍스처를 논리 경로로 저장한다(머티리얼과 같다). 저장된 경로가 비었으면 엔진의 기본 붓 텍스처 `/Engine/Editor/Terrain/T_TerrainBrush`다. 이 텍스처는 고정된 에셋 id(`TerrainToolSettings::DefaultBrushTexture`)로 가리키고, 저장할 때는 비워 둔다. 그래서 텍스처를 비워도 모드를 다시 켜면 기본 텍스처다(UE도 빈 값에 기본을 채운다). 색인에 없는 경로는 Warning을 남기고 비운다. 이 텍스처는 `make_terrain_editor.py`가 만드는 256×256 회색 그림이다(UE `DefaultAlphaTexture`는 바이너리 에셋이라 볼 수 없다).
 
-**텍스처 읽기(TN7c3).** Alpha나 Pattern 붓을 쓸 때 모드가 텍스처 패키지를 열고 원본을 풀어 `TerrainBrushImage`를 만든다. 텍스처나 channel이 바뀌면 다시 만든다. 텍스처를 비웠거나, 원본이 없거나, 읽지 못하면 붓을 쓸 수 없다: `TerrainEditBlock::NoBrushImage`이고 읽지 못한 까닭은 Error 로그로 한 번 남긴다. UE는 기본 텍스처로 조용히 바꾼다(11.2절). 이때 붓 자리에는 그림 없는 원을 칠할 수 없는 색으로 보인다. 가로나 세로가 8192를 넘는 그림은 읽지 않는다. 마지막에 읽은 그림 하나는 `TerrainEditorBrushImages`가 기억하고, 그 패키지가 바뀌었다는 알림이 오면 다시 읽는다.
+**텍스처 읽기(TN7c3).** Alpha나 Pattern 붓을 쓸 때 모드가 텍스처 패키지를 열고 원본을 풀어 `TerrainBrushImage`를 만든다. 텍스처나 channel이 바뀌면 다시 만든다. 텍스처를 비웠거나, 원본이 없거나, 읽지 못하면 붓을 쓸 수 없다: `TerrainEditBlock::NoBrushImage`이고 읽지 못한 까닭은 Error 로그로 한 번 남긴다. UE는 기본 텍스처로 조용히 바꾼다(11.2절). 이때 붓 자리에는 그림 없는 원을 칠할 수 없는 색으로 보인다. 가로나 세로가 8192를 넘거나 한 줄뿐인 그림은 읽지 않는다. 마지막에 읽은 그림 하나는 `TerrainEditorBrushImages`가 기억하고, 그 패키지가 바뀌었다는 알림이 오면 다시 읽는다.
 
 **따라 돌기.** `TerrainBrushDirection`이 포인터가 움직인 방향을 갖는다(BR:1597–1620). 앞에서 적은 자리에서 0.5정점 넘게 움직일 때마다 각도가 `atan2(−dy, dx)` 쪽으로 `min(10·지난 초, 1)`만큼 간다. UE는 두 각도를 그대로 섞어 ±180° 근처에서 한 바퀴를 돈다. Rocks는 가까운 쪽으로 돈다. 누르지 않고 지나가는 동안에도 돌아서 표시와 첫 적용의 각도가 같다. 시간은 창의 시계(`ui::Application::ReadClock`)로 재서 시험이 정할 수 있다.
 
@@ -244,7 +244,7 @@ Shift나 Super를 함께 누른 오른쪽 끌기는 카메라의 것이다. 키 
 | Apply Without Moving | 보임 | 보임 | 보임 | 보임 |
 | 그림 설정 줄 | | 위 테이블 | 위 테이블 | |
 
-**키.** `]`와 `[`는 Component 붓에서 칸 수를 바꾼다. 감쇠 키와 끌기의 세로는 Circle과 Pattern에서만 듣는다. 보이지 않는 값을 바꾸지 않으려는 것이다(UE는 바꾼다). 명령 Increase와 Decrease Alpha Brush Rotation을 더한다: `rotation`을 10°씩, −180에서 180까지. UE처럼 기본 키가 없다. Alpha와 지형에 붙인 Pattern에서만 듣는다. World 자리의 Pattern은 `worldRotation`을 쓰므로 듣지 않는다.
+**키.** `]`와 `[`는 Component 붓에서 칸 수를 바꾼다. 감쇠 키와 끌기의 세로는 Circle과 Pattern에서만 듣는다. 보이지 않는 값을 바꾸지 않으려는 것이다(UE는 바꾼다). 명령 Increase와 Decrease Alpha Brush Rotation을 더한다: `rotation`을 10°씩, −180에서 180까지. UE처럼 기본 키가 없다. 따라 돌지 않는 Alpha와 지형에 붙인 Pattern에서만 듣는다. 따라 도는 Alpha는 포인터의 방향을, World 자리의 Pattern은 `worldRotation`을 쓰므로 듣지 않는다(UE는 듣는다).
 
 **시험.** 세 붓의 식을 손으로 계산한 값과 견준다(회전, 가로와 세로가 다른 그림, 되풀이의 이음매, 음수 정점, World 원점과 돌린 지형, 지형 끝에서 자르기). 자리 식과 붓 값이 같은 texel을 읽음. Component 붓의 빈 칸과 경계 줄. 그림 없는 적용의 거부. 표시는 붓을 바꿀 때 텍스처를 한 번만 올리고 지우면 놓음. 모드는 도구마다의 붓 기억, 따라 돌기의 각도(시계를 정해서), 텍스처를 바꾸거나 비운 때, 붓마다 보이는 줄, 회전 명령의 끝 값.
 

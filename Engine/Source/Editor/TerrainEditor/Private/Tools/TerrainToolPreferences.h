@@ -71,7 +71,8 @@ public:
     Values Load() noexcept;
 
     // values가 Load가 돌려준 값과 다르면 사용자 층에 쓰고 저장한다. 사용자 층 폴더가
-    // 없으면(프로젝트 없음) 메모리에만 두고 Info를 한 번 남긴다. 오류(Error 로그): 층 입력 거부,
+    // 없으면(프로젝트 없음) 메모리에만 두고 Info를 한 번 남긴다. 머티리얼이나 붓 텍스처가 그 사이
+    // 지워졌으면 Warning을 남기고 그 경로만 비운다. 오류(Error 로그): 층 입력 거부,
     // Sync 실패, 저장 실패, 할당 실패.
     Result<void> Save(const Values& values) noexcept;
 
@@ -91,8 +92,9 @@ private:
     const TerrainSettings* ProjectSettings() const noexcept;
     // path의 에셋이다. what은 못 찾았을 때 로그에 적을 이름이다.
     AssetId FindAsset(StringView path, StringView what) const noexcept;
-    // asset의 패키지 경로다. null이면 비어 있다. 오류: 색인에 없으면 NotFound.
-    Result<StringView> PathOf(const AssetId& asset) const noexcept;
+    // asset의 패키지 경로다. null이면 비어 있다. 색인에 없으면 Warning을 남기고 비운다. what은
+    // 로그에 적을 이름이다. 오류: 색인을 읽지 못한 그 밖의 오류.
+    Result<StringView> PathOf(const AssetId& asset, StringView what) const noexcept;
     // values를 사용자 층 입력 글로 쓴다.
     Result<void> Write(StringBuilderBase& out, StringView material, StringView texture,
                        const Values& values) const noexcept;
