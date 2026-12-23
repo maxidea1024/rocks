@@ -141,7 +141,7 @@ MakeRendererGpuDesc(render::EngineRenderResources& resources,
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
                                const render::TemporalUpscalerRegistry* upscalers) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
-      captured_(allocator), scheduler_(allocator),
+      gpuTimes_(allocator), captured_(allocator), scheduler_(allocator),
       scenes_(allocator, MakeRendererDesc(scheduler_), MakeRendererGpuDesc(resources_, upscalers)),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
@@ -857,7 +857,8 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
 
     renderer.width_ = packet.width;
     renderer.height_ = packet.height;
-    render::RenderGraph graph(render::MakeRenderGraphDesc(context, *renderer.pool_));
+    render::RenderGraph graph(
+        render::MakeRenderGraphDesc(context, *renderer.pool_, &renderer.gpuTimes_));
     ScreenTarget target{swapChain, {}};
     const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
     bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);

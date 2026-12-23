@@ -8,6 +8,7 @@
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/GpuTrace.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
 #include <Meta/LaneTransfer.h>
@@ -251,6 +252,11 @@ public:
         return ui_;
     }
 
+    // 창 그래프의 GPU 계측 장부다(RenderBase 13절). 게임 lane이 거둔 통지를 Consume에 넘긴다.
+    render::GpuTrace& GpuTimes() noexcept {
+        return gpuTimes_;
+    }
+
     Result<void> OnLaneStart(render::RenderLaneContext& context) noexcept override;
     void OnLaneStop(render::RenderLaneContext& context) noexcept override;
 
@@ -368,6 +374,7 @@ private:
     ui::UiLaneRenderer ui_;
     UniquePtr<render::PipelineCache> cache_;
     UniquePtr<render::GraphResourcePool> pool_;
+    render::GpuTrace gpuTimes_;
     render::GraphicsPipelineRequest meshRequests_[2];
     render::GraphicsPipelineRequest tonemapRequest_;
     // 차원·성분 계열마다의 텍스처 표시 요청이다(ScreenRenderer.cpp InspectorKinds 순서).

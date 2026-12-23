@@ -1032,6 +1032,7 @@ void ScreenHost::ProcessNotices() noexcept {
         return;
     }
 
+    renderer_.GpuTimes().Consume(notices_.View());
     if (cache_ != nullptr) {
         (void)cache_->HandleNotices(notices_.View());
     }
@@ -1548,6 +1549,21 @@ Result<void> ScreenHost::CloseResources() noexcept {
 Result<void> ScreenHost::Stop() noexcept {
     if (!started_) {
         return Result<void>::Success();
+    }
+
+    // 마지막 프레임들의 GPU 시간까지 trace에 쓴다. 버린 구간이 있으면 pass별 통계가 치우치므로
+    // 알린다(Docs/Design/RenderBase 13절).
+    notices_.Clear();
+    if (lane_.Notices().TakeAll(notices_)) {
+        renderer_.GpuTimes().Consume(notices_.View());
+    }
+
+    const render::GpuTraceStats times = renderer_.GpuTimes().Stats();
+    if (times.invalid != 0) {
+        Log::Warning(LogSandboxScreen,
+                     "GPU trace lost {Invalid} scopes and frames ({Scopes} scopes and {Frames} "
+                     "frames were recorded); the per-pass GPU times are incomplete",
+                     times.invalid, times.scopesRecorded, times.framesRecorded);
     }
 
     auto stopped = lane_.Stop();
