@@ -218,7 +218,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld"],
         // The sound preview tests save sound packages in an editor asset session (EditorBackend/Tests/EditorAssetSessionTestSupport.h —
         // Docs/Design/AudioSystem section 3.60.5).
-        ["EditorAudio"] = ["AssetTestFixtures"],
+        ["EditorAudio"] = ["AssetTestFixtures", "ConfigTestFixtures"],
         // The graph screen session model tests open a graph test asset in an editor package set like the EditorBackend graph editing tests
         // (Docs/Design/NodeGraph section 11.4 NG5a).
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],

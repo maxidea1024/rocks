@@ -3,6 +3,20 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AudioInspectorUserSettings::keepEndedMs",
+      "id": "7150bb85d39d451db02923d39c98e190",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AudioInspectorUserSettings::showDecibels",
+      "id": "7c78194014184f2298927467b71ac478",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::SoundGraphEditorUserSettings::animateWires",
       "id": "4d6f8613a62b457fbb7a686d2132fd65",
       "aliases": [],
@@ -82,6 +96,13 @@
       "kind": "field",
       "name": "rocks::editor::SoundGraphEditorUserSettings::truePeakLimit",
       "id": "b4697fcb2e634a32abffc2d9414e58e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AudioInspectorUserSettings",
+      "id": "68a8d4cc99584d9b9786e34e4e711508",
       "aliases": [],
       "retired": false
     },

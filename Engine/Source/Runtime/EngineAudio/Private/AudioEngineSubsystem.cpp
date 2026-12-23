@@ -2555,6 +2555,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
     playback.asset = sound.Get()->asset;
     playback.revision = sound.Get()->revision;
     playback.order = nextPlaybackOrder_++;
+    playback.component = options.component;
     soundgraph::SoundGraphGeneratorFactory* graphFactory =
         sound.Get()->generator ? sound.Get()->generator.Get()->AsSoundGraph() : nullptr;
     playback.graph = graphFactory != nullptr ? graphFactory->Program()

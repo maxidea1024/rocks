@@ -4,14 +4,11 @@
 
 #include "SoundGraphEditorPreferences.h"
 
-#include "EditorAudioLog.h"
+#include "EditorAudioUserSetting.h"
 
 #include <Config/ConfigContext.h>
-#include <Config/UserConfig.h>
-#include <Core/Diagnostics/Log.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.generated.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
-#include <Platform/File.h>
 
 namespace rocks::editor {
 
@@ -94,31 +91,7 @@ void SoundGraphEditorPreferences::SetFlag(Flag flag, StringView target, bool val
         return;
     }
 
-    config::ConfigContext& config = *extensions_->EngineContext().settings;
-    Result<void> set = config::SetUserValue(config, target, value ? "true" : "false");
-    if (set) {
-        set = config.Sync();
-    }
-
-    if (!set) {
-        Log::Error(LogEditorAudio, "The sound graph editor setting could not be changed ({Error})",
-                   ErrorCodeName(set.Error()));
-        return;
-    }
-
-    auto saved = config::SaveUserConfig(config, platform::PhysicalFileSystem());
-    if (saved) {
-        return;
-    }
-
-    if (saved.Error() != ErrorCode::Unsupported) {
-        Log::Error(LogEditorAudio, "The sound graph editor setting could not be saved ({Error})",
-                   ErrorCodeName(saved.Error()));
-    } else if (!unsavedNoted_) {
-        Log::Info(LogEditorAudio, "There is no user settings folder; sound graph editor settings "
-                                  "are kept until Rocks Strata exits");
-        unsavedNoted_ = true;
-    }
+    (void)SaveEditorAudioSetting(*extensions_, target, value ? "true" : "false");
 }
 
 } // namespace rocks::editor

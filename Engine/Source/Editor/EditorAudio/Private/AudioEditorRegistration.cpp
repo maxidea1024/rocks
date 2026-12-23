@@ -88,7 +88,7 @@ AudioKindRow ModulationRow(TypeId type, TextLiteral text, ui::VectorImageKey ico
 
 AudioEditorRegistration::AudioEditorRegistration(Allocator& allocator) noexcept
     : allocator_(allocator), player_(allocator), mixes_(allocator), editors_(allocator),
-      mixEditor_(allocator), generatorEditors_(allocator) {
+      mixEditor_(allocator), generatorEditors_(allocator), inspector_(allocator) {
 }
 
 AudioEditorRegistration::~AudioEditorRegistration() noexcept {
@@ -119,9 +119,12 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
              player_.Tick();
              editors_.Tick();
              generatorEditors_.Tick();
+             // 이번 엔진 프레임의 스냅숏을 보인다.
+             inspector_.Tick();
          }),
          .needsFrames = Delegate<bool()>::CreateLambda([this]() noexcept {
-             return player_.NeedsFrames() || mixes_.NeedsFrames() || editors_.NeedsFrames();
+             return player_.NeedsFrames() || mixes_.NeedsFrames() || editors_.NeedsFrames() ||
+                    inspector_.NeedsFrames();
          }),
          .detach = Delegate<void()>::CreateLambda([this]() noexcept {
              mixes_.CloseSession();
@@ -168,6 +171,13 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     if (auto generators = generatorEditors_.Register(shell.extensions, lease); !generators) {
         Release();
         return generators;
+    }
+
+    if (auto inspector = inspector_.Register(
+            {.extensions = shell.extensions, .player = player_, .tryout = tryout_}, lease);
+        !inspector) {
+        Release();
+        return inspector;
     }
 
     const ui::VectorImageKey sound = ui::VectorImageKey::FromPath("AssetBrowser/Sound");
@@ -297,6 +307,7 @@ void AudioEditorRegistration::Release() noexcept {
     editors_.Release();
     mixEditor_.Release();
     generatorEditors_.Release();
+    inspector_.Release();
     tryout_.Release();
     frame_.Reset();
     mixes_.Detach();

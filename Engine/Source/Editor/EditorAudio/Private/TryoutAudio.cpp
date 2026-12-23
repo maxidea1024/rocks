@@ -54,6 +54,7 @@ void TryoutAudio::Release() noexcept {
     token_.Reset();
     // Tryout 프레임 안에서 놓으면 ending이 오지 않는다.
     audio_ = nullptr;
+    engine_ = nullptr;
     extensions_ = nullptr;
 }
 
@@ -71,6 +72,9 @@ void TryoutAudio::OnStarted(Engine& engine) noexcept {
         return;
     }
 
+    engine_ = &engine;
+    ++sessionSerial_;
+
     audio_->SetApplicationForeground(foreground_);
     if (!GameSoundEnabled(*extensions_)) {
         // 0은 늘 받는 값이다.
@@ -85,6 +89,7 @@ void TryoutAudio::OnStarted(Engine& engine) noexcept {
 
 void TryoutAudio::OnEnding(Engine&) noexcept {
     audio_ = nullptr;
+    engine_ = nullptr;
 }
 
 } // namespace rocks::editor

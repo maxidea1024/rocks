@@ -123,6 +123,12 @@ Result<void> SoundPreviewPlayer::StartEngine() noexcept {
 
     engine_ = Move(made.Value());
     ++engineSerial_;
+    // 이 엔진에는 에셋 서브시스템이 없다. 콘솔이 받은 경로는 에디터의 색인에서 찾는다.
+    if (AudioEngineSubsystem* audio = Audio(); audio != nullptr) {
+        audio->SetSoundPathResolver(AudioEngineSubsystem::SoundPathResolver::CreateLambda(
+            [this](StringView path) noexcept { return FindAsset(path); }));
+    }
+
     SetForeground(foreground_);
     return Result<void>::Success();
 }
@@ -451,6 +457,24 @@ Text SoundPreviewPlayer::NameOf(AssetId asset) const noexcept {
 
     auto text = TryFormat(allocator_, "{}", asset);
     return text ? Text::FromValue(text.Value().View()) : Text();
+}
+
+Result<AssetId> SoundPreviewPlayer::FindAsset(StringView path) const noexcept {
+    EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
+    const AssetIndex* index =
+        session != nullptr && session->IsOpen() ? session->Packages().Index() : nullptr;
+    if (index == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::NotReady);
+    }
+
+    auto parsed = ParseLogicalPath(allocator_, path);
+    if (!parsed) {
+        return Result<AssetId>::Failure(parsed.Error());
+    }
+
+    auto entry = index->FindByPath(parsed.Value());
+    return entry ? Result<AssetId>::Success(entry.Value()->id)
+                 : Result<AssetId>::Failure(entry.Error());
 }
 
 Text SoundPreviewPlayer::ReasonOf(const EditorSoundFailure& failure) const noexcept {

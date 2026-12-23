@@ -458,6 +458,8 @@ public:
     //   비운다. 오류: 할당 실패 OutOfMemory(그때는 켜지지 않는다 — EndInspection을 부르지 않는다).
     // - PlaybackSnapshots·ListenerSnapshots: 마지막으로 돌아온 묶음의 값이다(한 프레임 늦다). 다음
     //   프레임까지 유효하다.
+    // - HasPlaybackSnapshots: 켠 뒤 첫 묶음이 돌아왔는지다. 거짓인 동안 빈 스냅숏은 재생이 없다는
+    //   뜻이 아니다.
     // - PlaybackEnds: 켠 뒤 끝난 재생이다(오래된 것부터, MaxPlaybackEnds까지). 한 프레임 안에서
     //   시작하고 끝난 재생도 있다. 새것은 serial로 가린다.
     // 예:
@@ -472,6 +474,10 @@ public:
 
     Span<const AudioPlaybackSnapshot> PlaybackSnapshots() const noexcept {
         return playbackSnapshots_.View();
+    }
+
+    bool HasPlaybackSnapshots() const noexcept {
+        return snapshotsReceived_;
     }
 
     Span<const AudioListenerSnapshot> ListenerSnapshots() const noexcept {
@@ -501,6 +507,8 @@ public:
     // 그린다.
     // - VisualizationSettings: audio.visualize.* 값이다(설정 문맥이 없거나 디버그 그리기가 빠진
     //   빌드면 꺼짐).
+    // - RequestVisualization: audio.visualize가 0이어도 이 엔진에서는 그린다(에디터의 Audio
+    //   Inspector). 그동안 SetVisualizedPlayback으로 고른 재생은 감쇠 모양도 그린다.
     uint32 ReverbZoneCount() const noexcept {
         return static_cast<uint32>(reverbZones_.Size());
     }
@@ -509,6 +517,9 @@ public:
     void SetVisualizedPlayback(PlaybackHandle handle) noexcept;
     PlaybackHandle VisualizedPlayback() const noexcept;
     AudioVisualizationSettings VisualizationSettings() const noexcept;
+    void RequestVisualization(bool requested) noexcept {
+        visualizationRequested_ = requested;
+    }
 
     // 콘솔이 받은 글자(에셋 id 또는 "/Game/..." 경로)를 에셋으로 바꾼다. 경로는 resolver가 있으면
     // 그것이, 없으면 엔진의 에셋이 찾는다. 오류: 없는 경로 NotFound, 둘 다 없으면 NotReady.
@@ -521,8 +532,7 @@ public:
 
     // audio.* 콘솔 명령을 이 엔진이 받게 한다. 처음 시작할 때 한 번 한다. 설정 문맥 하나를 엔진
     // 여럿이 나눠 쓰면 마지막에 부른 엔진이 받는다. 그 엔진이 끝나면 명령을 받는 엔진이 없으므로
-    // 남은 엔진에서 다시 부른다(에디터의 Tryout이 끝난 뒤 미리듣기). 설정 문맥이 없으면 아무 일도
-    // 하지 않는다.
+    // 남은 엔진에서 다시 부른다. 설정 문맥이 없으면 아무 일도 하지 않는다.
     void BindConsoleCommands() noexcept;
 
     // 마이크 입력(3.57.45.6절 — UE AudioCapture). 게임 스레드 전용이다.
@@ -924,6 +934,8 @@ private:
         uint64 revision = 0;
         // 이 엔진에서 몇 번째로 재생했는지다(들여다보기 — 3.61.3절).
         uint64 order = 0;
+        // 재생을 낸 컴포넌트다(없으면 null).
+        ObjectHandle component;
         bool hasEvent = false;
         PlaybackEventKind lastKind = PlaybackEventKind::Started;
         PlaybackEndReason lastReason = PlaybackEndReason::None;
@@ -1232,6 +1244,7 @@ private:
     void CollectInspection(ControlBatch& batch) noexcept;
     void RecordPlaybackEnd(const GamePlayback& playback, const PlaybackEvent& event) noexcept;
     uint32 inspections_ = 0;
+    bool snapshotsReceived_ = false;
     Array<AudioPlaybackSnapshot> playbackSnapshots_;
     Array<AudioListenerSnapshot> listenerSnapshots_;
     Array<AudioPlaybackEnd> playbackEnds_;
@@ -1240,6 +1253,7 @@ private:
     SoundAudition audition_;
     bool auditionDirty_ = false;
     PlaybackHandle visualizedPlayback_;
+    bool visualizationRequested_ = false;
     // 콘솔의 경로 조회에 쓴다(에셋이 없는 실행이면 null). 오디오보다 뒤에 정리된다.
     EngineAssetsSubsystem* assets_ = nullptr;
     SoundPathResolver soundPathResolver_;

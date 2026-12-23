@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 206(2026-12-23): 3.61.5절 AU8b3 — `AudioInspector` 패널의 Playbacks와 Events 탭. 재생을 낸 컴포넌트(`PlayOptions::component`), 에디터에서 켜는 월드 표시(`RequestVisualization`), 켠 뒤 첫 스냅숏이 왔는지(`HasPlaybackSnapshots`), 사용자 설정 `Editor.AudioInspector`를 더함.
 - 개정 205(2026-12-23): 3.61.4절 AU8b2 — 재생, 가상 재생, 듣는 자리, 감쇠 모양, 리버브 영역을 월드에 그림(`audio.visualize.*`, 치트). 색을 선형과 dB로 나눔.
 - 개정 204(2026-12-23): 3.61절 AU8b 설계 — 재생 스냅숏(`BeginInspection`), 끄기와 하나만 듣기, 월드 표시(`audio.visualize.*`), `AudioInspector`(재생, 이벤트, 버스, 출력, 모듈레이션, 장치). AU8b1–b4로 나눔. 7장 차이 넷.
 - 개정 203(2026-12-23): 3.60c.6절 AU10h5e 구현 — SoundGraph 분석기 Loudness(ITU-R BS.1770-4, EBU Tech 3341·3342, 표본 사이 최대), Vectorscope, Spectrogram(`AssetEditorPreviewArgs::renderer`의 갱신 텍스처). 7장 차이 다섯. AU10h5 끝.

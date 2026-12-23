@@ -53,8 +53,6 @@ private:
 
     ShellExtensions* extensions_ = nullptr;
     SoundGraphEditorUserSettings own_{};
-    // 저장할 폴더가 없음을 이미 알렸다.
-    bool unsavedNoted_ = false;
 };
 
 } // namespace rocks::editor

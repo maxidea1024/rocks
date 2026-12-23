@@ -111,6 +111,7 @@ void AudioEngineSubsystem::EndInspection() noexcept {
         return;
     }
 
+    snapshotsReceived_ = false;
     playbackSnapshots_.Empty();
     listenerSnapshots_.Empty();
     playbackEnds_.Empty();
@@ -138,6 +139,7 @@ void AudioEngineSubsystem::CollectInspection(ControlBatch& batch) noexcept {
         return;
     }
 
+    snapshotsReceived_ = true;
     // 배열을 맞바꾼다(앞서 받은 배열은 묶음이 다시 쓴다).
     const auto exchange = [](auto& left, auto& right) noexcept {
         auto kept = Move(left);
@@ -147,7 +149,7 @@ void AudioEngineSubsystem::CollectInspection(ControlBatch& batch) noexcept {
     exchange(playbackSnapshots_, batch.playbackSnapshots);
     exchange(listenerSnapshots_, batch.listenerSnapshots);
 
-    // 순번은 게임 쪽이 안다. 그 사이 게임이 놓은 재생은 뺀다.
+    // 순번과 컴포넌트는 게임 쪽이 안다. 그 사이 게임이 놓은 재생은 뺀다.
     usize kept = 0;
     for (usize index = 0; index < playbackSnapshots_.Size(); ++index) {
         const GamePlayback* playback = FindLive(playbackSnapshots_[index].handle);
@@ -156,6 +158,7 @@ void AudioEngineSubsystem::CollectInspection(ControlBatch& batch) noexcept {
         }
 
         playbackSnapshots_[index].order = playback->order;
+        playbackSnapshots_[index].component = playback->component;
         if (kept != index) {
             playbackSnapshots_[kept] = playbackSnapshots_[index];
         }
@@ -181,6 +184,7 @@ void AudioEngineSubsystem::RecordPlaybackEnd(const GamePlayback& playback,
     AudioPlaybackEnd end;
     end.serial = nextPlaybackEndSerial_++;
     end.order = playback.order;
+    end.component = playback.component;
     end.handle = event.handle;
     end.asset = playback.asset;
     end.scene = AudioSceneId{playback.scene, playback.sceneEpoch};
@@ -247,8 +251,15 @@ PlaybackHandle AudioEngineSubsystem::VisualizedPlayback() const noexcept {
 
 AudioVisualizationSettings AudioEngineSubsystem::VisualizationSettings() const noexcept {
 #if ROCKS_DEBUG_DRAWING
-    return boundSettings_ != nullptr ? engine_audio_detail::VisualizationFromSettings()
-                                     : AudioVisualizationSettings{};
+    AudioVisualizationSettings settings = boundSettings_ != nullptr
+                                              ? engine_audio_detail::VisualizationFromSettings()
+                                              : AudioVisualizationSettings{};
+    if (visualizationRequested_) {
+        settings.enabled = true;
+        settings.attenuation = settings.attenuation || VisualizedPlayback().IsValid();
+    }
+
+    return settings;
 #else
     return AudioVisualizationSettings{};
 #endif

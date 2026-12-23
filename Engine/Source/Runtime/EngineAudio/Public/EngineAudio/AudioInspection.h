@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 
 // 도는 오디오 엔진을 들여다보는 값이다(Docs/Design/AudioSystem 3.61.3절). 월드
 // 표시(audio.visualize)와 에디터의 Audio Inspector가 쓴다. AudioEngineSubsystem::BeginInspection이
@@ -45,6 +46,8 @@ struct AudioPlaybackSnapshot {
     AudioSceneId scene;
     // 이 엔진에서 몇 번째로 재생했는지다(1부터).
     uint64 order = 0;
+    // 재생을 낸 컴포넌트다(PlayOptions::component — 없으면 null, 이미 파괴됐을 수 있다).
+    ObjectHandle component;
     PlaybackActivity activity = PlaybackActivity::Waiting;
     bool paused = false;
     // 끄기나 다른 소리의 solo 때문에 나가지 않는다. 아래 값은 끄지 않았을 때와 같고 peak만 0이다.
@@ -107,6 +110,7 @@ struct AudioReverbZoneSnapshot {
 struct AudioPlaybackEnd {
     uint64 serial = 0;
     uint64 order = 0;
+    ObjectHandle component;
     PlaybackHandle handle;
     AssetId asset;
     AudioSceneId scene;

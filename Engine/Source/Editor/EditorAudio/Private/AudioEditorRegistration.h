@@ -3,6 +3,7 @@
 #include "ControlGeneratorEditorRegistration.h"
 #include "ControlMixEditorRegistration.h"
 #include "EditorControlMixes.h"
+#include "Inspector/AudioInspectorRegistration.h"
 #include "SoundGraphEditorRegistration.h"
 #include "SoundPreviewPlayer.h"
 #include "TryoutAudio.h"
@@ -23,7 +24,8 @@ class ShellExtensions;
 
 // 오디오 에디터 모듈의 셸 등록이다(Docs/Design/AudioSystem 3.60.5절): 오디오 에셋 종류와 그
 // 미리듣기, 사운드 문맥 메뉴, 미리듣기와 편집기의 프레임 확장, SoundGraph, 컨트롤 믹스, 생성기
-// 편집기, Tryout의 게임 소리(3.60c.3절)를 올리고 놓는다. 소유 스레드 전용이다.
+// 편집기, Audio Inspector(3.61.5절), Tryout의 게임 소리(3.60c.3절)를 올리고 놓는다. 소유 스레드
+// 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
@@ -73,6 +75,10 @@ public:
         return mixes_;
     }
 
+    AudioInspectorRegistration& Inspector() noexcept {
+        return inspector_;
+    }
+
 private:
     // 오디오 종류 수다(종류 테이블과 같다).
     static constexpr usize KindCount = 21;
@@ -84,6 +90,7 @@ private:
     SoundGraphEditorRegistration editors_;
     ControlMixEditorRegistration mixEditor_;
     ControlGeneratorEditorRegistration generatorEditors_;
+    AudioInspectorRegistration inspector_;
     AssetKindToken kinds_[KindCount];
     MenuOwnerToken menus_;
     ShellExtensionToken frame_;

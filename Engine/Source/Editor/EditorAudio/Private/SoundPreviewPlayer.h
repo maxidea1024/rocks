@@ -134,6 +134,10 @@ public:
     // asset의 이름이다(논리 경로의 끝 — 색인에 없으면 id).
     Text NameOf(AssetId asset) const noexcept;
 
+    // "/Game/..." 경로의 에셋이다. 오류: 경로 규칙 위반 InvalidArgument, 없는 경로 NotFound, 열린
+    // 에셋 세션이 없음 NotReady.
+    Result<AssetId> FindAsset(StringView path) const noexcept;
+
     // 에디터가 앞 앱인지다. 뒤로 가면 소리를 audio.unfocused.volume만큼 줄인다. 처음은 참이다.
     void SetForeground(bool foreground) noexcept;
 

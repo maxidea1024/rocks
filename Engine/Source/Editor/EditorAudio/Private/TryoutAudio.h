@@ -55,12 +55,24 @@ public:
         return audio_;
     }
 
+    // 도는 세션의 Engine이다(없으면 null). World의 이름을 읽는 데 쓴다.
+    Engine* RunningEngine() const noexcept {
+        return engine_;
+    }
+
+    // 시작한 세션의 번호다. 세션마다 오른다. 0은 시작한 적이 없다.
+    uint64 SessionSerial() const noexcept {
+        return sessionSerial_;
+    }
+
 private:
     void OnStarted(Engine& engine) noexcept;
     void OnEnding(Engine& engine) noexcept;
 
     ShellExtensions* extensions_ = nullptr;
     AudioEngineSubsystem* audio_ = nullptr;
+    Engine* engine_ = nullptr;
+    uint64 sessionSerial_ = 0;
     bool foreground_ = true;
     Delegate<void(AudioEngineSubsystem&)> started_;
     ShellExtensionToken token_;
