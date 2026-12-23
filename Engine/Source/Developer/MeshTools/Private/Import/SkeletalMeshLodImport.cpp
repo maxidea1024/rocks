@@ -1,6 +1,8 @@
 #include <MeshTools/Import/SkeletalMeshLodImport.h>
 
 #include <MeshTools/Clothing/ClothingEditing.h>
+#include <MeshTools/Import/SkeletalContentImport.h>
+#include <MeshTools/Import/SkinWeightTransfer.h>
 #include <MeshTools/MeshSectionEditing.h>
 
 #include <Animation/BoneHierarchy.h>
@@ -260,18 +262,12 @@ Result<void> PrepareSkeletalLodSource(const SkeletalMesh& mesh,
                                : Result<void>::Success();
 }
 
-Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContext& context,
-                                   uint32 lod, MeshLodImportInput&& input,
-                                   Array<uint32>& unbound) noexcept {
-    const usize count = mesh.sourceLods.Size();
-    if (lod == 0 || lod > count) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+namespace {
 
-    if (lod == count && count >= SkeletalMeshMaxLods) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
+// 원본 LOD lod를 input으로 만들거나(lod == LOD 수) 바꾼다. 따로 넣은 LOD(1 이상)와 LOD 0의 형상만
+// 바꾸기가 함께 쓴다. 둘의 차이는 축소 설정과 파일 기록뿐이다(LOD 0은 둘 다 그대로다).
+Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& context, uint32 lod,
+                              MeshLodImportInput&& input, Array<uint32>& unbound) noexcept {
     Allocator& allocator = context.registry.ObjectAllocator();
     Array<int32> slots(allocator);
     if (auto matched = mesh_import::EnsureGroupSlots(context, mesh.materialSlots, input.groups,
@@ -294,7 +290,7 @@ Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContex
         return built;
     }
 
-    const bool added = lod == count;
+    const bool added = lod == mesh.sourceLods.Size();
     if (added) {
         SkeletalMeshSourceLod made(allocator);
         made.build.recomputeNormals = input.recomputeNormals;
@@ -331,16 +327,57 @@ Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContex
         }
     }
 
-    DisableReduction(target.reduction, lod);
+    const bool base = lod == 0;
+    if (!base) {
+        DisableReduction(target.reduction, lod);
+        target.importFile = Move(input.file);
+    }
+
     target.hasSource = true;
     target.source = Move(input.source);
     target.hasBakedSource = false;
     target.bakedSource = MeshSourceData(allocator);
-    target.importedWithBase = false;
-    target.importFile = Move(input.file);
+    target.importedWithBase = base;
     target.lodMaterialMap = Move(materialMap);
     mesh.sectionInfo = Move(sections);
     return AttachCloth(mesh, clothContext, lod, bindings.View(), previousOf.View(), unbound);
+}
+
+} // namespace
+
+Result<void> ImportSkeletalMeshLod(SkeletalMesh& mesh, const MeshLodImportContext& context,
+                                   uint32 lod, MeshLodImportInput&& input,
+                                   Array<uint32>& unbound) noexcept {
+    const usize count = mesh.sourceLods.Size();
+    if (lod == 0 || lod > count) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (lod == count && count >= SkeletalMeshMaxLods) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return ReplaceLodSource(mesh, context, lod, Move(input), unbound);
+}
+
+Result<uint32> PrepareSkeletalGeometry(const MeshSource& previous, MeshSource& source) noexcept {
+    RemoveSkinWeights(source);
+    return TransferSkinWeights(previous, source);
+}
+
+Result<void> ImportSkeletalGeometry(SkeletalMesh& mesh, const MeshLodImportContext& context,
+                                    MeshLodImportInput&& input, Array<uint32>& unbound) noexcept {
+    if (mesh.sourceLods.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto replaced = ReplaceLodSource(mesh, context, 0, Move(input), unbound); !replaced) {
+        return replaced;
+    }
+
+    mesh.contentSources.geometry = Move(input.file);
+    mesh.contentSources.last = SkeletalMeshContent::Geometry;
+    return Result<void>::Success();
 }
 
 } // namespace rocks

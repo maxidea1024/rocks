@@ -1,6 +1,6 @@
 ## 11. MX2d5 — 스킨 메시 Reimport Content
 
-상태: 설계(2026-12-23). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
+상태: 설계(2026-12-23), MX2d5a 구현(개정 33). 10.5절 MX2d5의 세부다. 스킨 메시의 형상만, 또는 스킨 가중치만 다른 파일에서 다시 읽는다. UE 근거의 줄임말은 K = `SkeletalMeshEditor.cpp`, IF = `InterchangeSkeletalMeshFactory.cpp`, SO = `SkeletalMeshOperations.cpp`(모두 UE 5.8)다.
 
 ### 11.1 UE 동작
 
@@ -45,18 +45,22 @@
 
 MeshTools에 둔다. 화면과 파일은 모른다.
 
-1. **`TransferSkinWeights(rig, geometry)`**: `rig`의 `SkinWeights`와 `SkinWeights-*`를 `geometry`에 옮긴다. `geometry`에 있던 가중치 속성은 모두 바꾼다.
+1. **`TransferSkinWeights(rig, geometry)`**(`Import/SkinWeightTransfer.h`): `rig`의 `SkinWeights`와 `SkinWeights-*`를 `geometry`에 옮긴다. `geometry`에 있던 같은 이름의 가중치는 바뀌고, `rig`에 없는 이름은 그대로 남는다. 모두 버리려면 먼저 `RemoveSkinWeights`를 부른다. `MeshSource`에 `RemoveAttribute`를 더한다.
    - 규칙은 11.1절 7이다. 가까운 정점은 `SpatialIndex`의 `LooseOctree`로 찾는다. 후보의 거리 합이 같으면 번호가 작은 정점이다(결과가 늘 같게).
-   - 정점 수와 정점 자리가 모두 같으면 번호대로 바로 옮긴다. 겹친 정점에서도 규칙과 결과가 같은지 시험으로 본다.
-   - 비유한 자리의 정점과 삼각형이 쓰지 않는 정점은 본 0에 가중치 1이다.
+   - 삼각형이 쓰는 `rig` 정점만 후보다. UE는 쓰지 않는 정점도 찾은 것으로 세어, 그 상자에서 멈추고 본 0에 붙인다.
+   - 옥트리에는 전체 상자의 중심을 원점, 반대각선을 1로 바꾼 자리를 넣는다. 메시 크기와 관계없이 설정이 하나다. 찾은 후보는 원래 자리로 다시 거른다.
+   - 정점 수와 정점 자리가 모두 같으면 번호대로 옮긴다. 같은 자리에 겹친 정점도 자기 값을 지킨다.
+   - 삼각형이 쓰지 않는 `geometry` 정점은 본 0에 가중치 1이다. 두 메시는 `ValidateMeshSource`를 통과한 것이라 비유한 자리는 없다.
    - 가까운 정점을 찾지 못해 본 0에 붙인 정점 수를 돌려준다. 삼각형이 쓰지 않는 정점은 세지 않는다. 0이 아니면 부르는 쪽이 Warning을 낸다. UE는 알리지 않는다.
    - `rig`에 삼각형이나 가중치가 없으면 InvalidArgument다.
-2. **`ImportSkeletalGeometry(mesh, context, input, unbound)`**: LOD 0의 원본을 바꾼다. 슬롯·섹션 정보·천 바인딩·`lodMaterialMap` 규칙은 `ImportSkeletalMeshLod`와 같고, 그 몸통을 함께 쓴다. 다른 점은 셋이다.
+2. **`PrepareSkeletalGeometry(previous, source)` → `ImportSkeletalGeometry(mesh, context, input, unbound)`**(`Import/SkeletalContentImport.h`): 앞 함수는 새 형상의 가중치를 지우고 옛 LOD 0의 것을 옮긴다. 뒤 함수는 LOD 0의 원본을 바꾼다. 슬롯·섹션 정보·천 바인딩·`lodMaterialMap` 규칙은 `ImportSkeletalMeshLod`와 같고, 그 몸통을 함께 쓴다. 다른 점은 셋이다.
    - 축소 설정·빌드 설정·화면 크기를 지킨다.
    - `importedWithBase`는 참으로 두고 `importFile`은 비워 둔다. `contentSources.geometry`에 파일을, `last`에 `Geometry`를 적는다.
    - 본·소켓·스켈레톤·프로필 목록은 그대로다. 파일의 소켓은 읽지 않는다(리더가 소켓을 주지 않는다).
-3. **`PlanSkeletalSkinWeights(mesh, bones, …)` → `ApplySkeletalSkinWeights(mesh, …)`**: 본 계층을 파일의 것으로 바꾸고 LOD 0 원본을 바꾼다. 앞 함수는 메시를 바꾸지 않고 검사와 새 값 만들기를 끝낸다.
-   - 다른 LOD의 영향·소켓·천이 쓰는 본·기준 본을 이름으로 새 번호에 맞춘다. 없으면 MXD25로 실패한다. LOD 원본을 고쳐야 하면 새 원본을 함께 돌려준다.
+3. **`PlanSkeletalSkin` → `StageSkeletalSkin` → `ApplySkeletalSkin`**(`Import/SkeletalSkinImport.h`): 본 계층을 파일의 것으로 바꾸고 LOD 0 원본의 가중치를 바꾼다. 첫 함수는 메시를 바꾸지 않고 검사와 새 값 만들기를 끝낸다. 둘째는 바뀐 원본을 열린 패키지에 두고, 셋째가 편집 안에서 쓴다. 편집이 실패하면 `UnstageSkeletalSkin`으로 뗀다.
+   - 부르는 쪽이 원본이 있는 모든 LOD를 `SkeletalSkinPlan::lods`에 읽어 둔다. 함수는 바뀌지 않은 LOD를 뺀다. 구운 원본도 같은 규칙으로 고친다.
+   - 다른 LOD의 영향·소켓·천이 쓰는 본·기준 본을 이름으로 새 번호에 맞춘다. 없으면 MXD25로 실패하고 `SkeletalSkinDiagnostic`에 까닭·본·주인(소켓이나 천)·LOD를 준다. 옛 메시에도 없던 본은 이번에 잃는 것이 아니므로 보지 않는다.
+   - 파일에 본이나 스킨 가중치가 없으면 실패한다.
    - 스켈레톤에 모자란 본은 `MergeBonesIntoSkeleton`으로 더한다. 부모가 어긋나면 실패한다. 스켈레톤이 없는 메시는 이 일을 건너뛴다.
    - 파일의 프로필 가운데 메시가 아는 것은 파일 것으로 바꾼다. 파일에 없는 프로필은 옛 것을 두고 본 번호만 맞춘다. 메시가 모르는 프로필은 지금의 임포트처럼 읽지 않는다.
    - 형상·모프·정점 색·UV는 그대로다. 메시의 기준 자세는 파일의 것이 된다(UE와 같다).
@@ -107,7 +111,9 @@ MeshTools에 둔다. 화면과 파일은 모른다.
 
 ### 11.7 시험
 
-- MeshTools: 같은 자리·가까운 자리·먼 자리, 겹친 정점을 삼각형으로 가르기, 거리 합이 같을 때, 쓰지 않는 정점, 비유한 자리, 가중치 없는 `rig`, 프로필, 형상 쓰기의 슬롯·섹션·천·보존 값, 스킨 쓰기의 본 순서 바뀜·본 더하기·부모 어긋남, 남는 LOD·소켓·천의 없는 본, 할당 실패마다 메시와 스켈레톤이 그대로.
+- MeshTools: 같은 자리·가까운 자리·먼 자리, 겹친 정점을 삼각형으로 가르기, 거리 합이 같을 때, 쓰지 않는 정점, 모든 정점이 한 자리, 원점에서 먼 메시, 가중치 없는 `rig`, 프로필, 형상 쓰기의 슬롯·섹션·천·보존 값, 스킨 쓰기의 본 순서 바뀜·본 더하기·부모 어긋남, 남는 LOD·소켓·천의 없는 본, 할당 실패(계획 단계는 메시와 스켈레톤을 읽기만 한다).
+- MeshTools 임포트: 재임포트가 두 파일의 기록을 지키고 `last`를 `All`로 되돌림.
+- EditorMesh(원본 두기): `StageSkeletalSkin`의 성공과 도중 실패(둔 bulk를 모두 뗌).
 - EditorBackend: `EditRecorded`의 성공·쓰기 실패·읽기 전용·실행 취소와 다시 하기, 문서 다시 읽기.
 - EditorMesh: 두 가지 펼침, 원본별 파일 고르기, 빈 기록, 새 파일, 취소, 마지막 내용, "+ LODs", 실패 글.
 - self-test: 원본이 하나일 때와 셋일 때의 펼침 캡처.

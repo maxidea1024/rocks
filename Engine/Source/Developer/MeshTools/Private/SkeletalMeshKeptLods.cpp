@@ -27,21 +27,6 @@ struct LoadedLod {
     MeshSource bakedSource;
 };
 
-// 옛 본 번호 → 새 본 번호 표를 만든다(없는 본은 NoParentBone). 번호가 하나라도 바뀌면 참이다.
-Result<bool> MapBones(const BoneHierarchy& old, const BoneHierarchy& bones,
-                      Array<int32>& out) noexcept {
-    bool changed = false;
-    for (usize index = 0; index < old.bones.Size(); ++index) {
-        const int32 bone = FindBoneIndex(bones, old.bones[index].name);
-        changed = changed || bone != static_cast<int32>(index);
-        if (auto pushed = out.TryPushBack(bone); !pushed) {
-            return Result<bool>::Failure(pushed.Error());
-        }
-    }
-
-    return Result<bool>::Success(changed);
-}
-
 // 옛 메시에서 남길 LOD를 고르고, 본 번호가 바뀌었으면 그 LOD의 원본을 읽는다. 원본을 읽다
 // 실패하면 failedLod가 그 LOD의 옛 번호다.
 Result<void> ReadKeptLods(AssetImportContext& context, ObjectHandle output, NamePool& names,

@@ -21,7 +21,7 @@
 | 3.1 위치 유한값(MA-D9) | `MeshSource_ValidRejectsNonFinitePosition` |
 | 3.1 요소 수 ≤ `MeshMaxElements`·묶음 수 ≤ `MeshMaxPolygonGroups`(경계 포함, 여섯 종류 모두 큰 할당 없이 — 3.7절 12) | `MeshSource_LoadRejectsFormatFields`, `MeshSource_LoadBoundsElementAllocations` |
 | 3.2 엔진 이름 속성 형태·대소문자·접두 | `MeshSource_ValidRejectsEngineAttributeShapes`, `MeshSource_LoadRejectsCaseOnlyDuplicateNames` |
-| 3.2 기본값(Color 흰색)·속성 추가 규칙 | `MeshSource_AttributeDefaults`, `MeshSource_AddAttributeRejectsBadArguments`, `MeshSource_AddAttributeNamesAreUniquePerElement` |
+| 3.2 기본값(Color 흰색)·속성 추가 규칙 | `MeshSource_AttributeDefaults`, `MeshSource_AddAttributeRejectsBadArguments`, `MeshSource_AddAttributeNamesAreUniquePerElement`, `MeshSource_RemoveAttribute` |
 | 3.2 스킨 가중치 상한·같은 본·boneIndex 범위 | `MeshSource_ValidRejectsAttributeValues`, `MeshSource_LoadRejectsInfluenceBytes` |
 | 3.2 정규화 잔차·동률 | `MeshSource_NormalizeWeightsResidual`, `MeshSource_SanitizeNormalizesWeights` |
 | 3.2 morph 희소 저장, `-0.0` 보존 | `MeshSource_SparseKeepsNegativeZero`, `MeshSource_StoreLoadRoundTrip`, `MeshSource_LoadRejectsSparseBytes`(+0.0 항목) |

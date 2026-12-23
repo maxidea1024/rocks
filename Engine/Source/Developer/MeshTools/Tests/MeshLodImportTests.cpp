@@ -1,10 +1,6 @@
-#include "SkinnedMeshTestSupport.h"
+#include "MeshLodImportTestSupport.h"
 
-#include <AssetRuntime/MemoryBulkSource.h>
 #include <Base/InitializerList.h>
-#include <Core/Memory/SystemAllocator.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -15,9 +11,6 @@
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/Import/SkeletalMeshLodImport.h>
 #include <MeshTools/MeshSectionEditing.h>
-#include <Object/ModuleRegistration.h>
-#include <Object/ObjectRegistry.h>
-#include <Object/ObjectRegistryOptions.h>
 #include <TestSupport/Test.h>
 
 // LOD 하나를 파일에서 읽은 원본으로 만들거나 바꾸는 규칙의 시험이다(Docs/Design/MeshEditor
@@ -28,100 +21,10 @@ namespace mesh_lod_import_tests_file {
 namespace {
 
 using namespace rocks::skinned_mesh_test;
+using mesh_lod_import_test::LodScene;
 
 // 메시 본은 사슬 ba → bb → bc이고, 파일의 본은 그 부분집합이 다른 번호로 온다.
 constexpr uint32 SceneBones = 3;
-
-template <class T>
-struct LodScene {
-    LodScene() noexcept
-        : types(allocator), registration(types, allocator), names(allocator), bulk(allocator) {
-        ready = RegisterMeshTypes(registration).IsOk() && names.Initialize().IsOk();
-        RegistryOptions options;
-        options.names = &names;
-        auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
-                                                       ContextId{0x4c4f4449ull, 1}, options);
-        if (made) {
-            registry = Move(made.Value());
-        }
-
-        if (!ready || registry.Get() == nullptr) {
-            ready = false;
-            return;
-        }
-
-        access = registry->OwnerAccess();
-        auto object = registry->template NewObject<T>(access, TypeIdOf<T>());
-        ready = object.IsOk();
-        if (ready) {
-            mesh = object.Value().Handle();
-            root = Move(object.Value());
-        }
-    }
-
-    ~LodScene() noexcept {
-        root.Reset();
-        registry.Reset();
-        CHECK(registration.Unregister());
-    }
-
-    // 메시의 쓰기 Borrow를 쥔 채 edit(mesh, context)를 부른다(편집 명령과 같다).
-    template <class Fn>
-    bool Edit(Fn&& edit) noexcept {
-        auto borrowed = registry->template ResolveForWrite<T>(access, mesh);
-        if (!borrowed) {
-            return false;
-        }
-
-        auto value = borrowed.Value().Get();
-        if (!value) {
-            return false;
-        }
-
-        const MeshLodImportContext context{*registry, access, mesh, names};
-        edit(*value.Value(), context);
-        return true;
-    }
-
-    bool AddSlot(T& value, StringView name) noexcept {
-        auto added = registry->AddElement(access, mesh, value.materialSlots);
-        if (!added) {
-            return false;
-        }
-
-        value.materialSlots[added.Value()].slotName = Intern(name);
-        value.materialSlots[added.Value()].importedSlotName = Intern(name);
-        return true;
-    }
-
-    Name Intern(StringView text) noexcept {
-        auto name = names.TryIntern(text);
-        return name ? name.Value() : Name{};
-    }
-
-    // quad 원본을 담은 입력이다.
-    MeshLodImportInput Input(const MeshSource& source, Span<const StringView> groups,
-                             Span<const StringView> previous) noexcept {
-        MeshLodImportInput input{.source = MeshSourceData(allocator),
-                                 .groups = groups,
-                                 .previousGroups = previous,
-                                 .file = MeshLodImportFile(allocator)};
-        CHECK(source.Store(bulk, names, input.source));
-        CHECK(input.file.root.TryAssign("Project") && input.file.path.TryAssign("Art/Lod.glb"));
-        return input;
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration registration;
-    NamePool names;
-    MemoryBulkSource bulk;
-    UniquePtr<ObjectRegistry> registry;
-    ObjectAccessContext access{};
-    ObjectHandle mesh{};
-    RootRef<T> root;
-    bool ready = false;
-};
 
 MeshSectionInfoEntry Section(int32 lod, int32 section, int32 slot, bool shadow) noexcept {
     MeshSectionInfoEntry entry;
