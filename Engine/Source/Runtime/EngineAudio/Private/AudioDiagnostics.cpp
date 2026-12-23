@@ -586,6 +586,7 @@ Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView 
     }
 
     capture_ = made.Value();
+    captureError_ = ErrorCode::NotReady;
     captureChannels_ = channels;
     captureRate_ = rate;
     return Result<void>::Success();
@@ -593,6 +594,11 @@ Result<void> AudioEngineSubsystem::StartOutputCapture(float seconds, StringView 
 
 bool AudioEngineSubsystem::IsOutputCaptureActive() const noexcept {
     return static_cast<bool>(capture_);
+}
+
+Result<void> AudioEngineSubsystem::LastOutputCaptureResult() const noexcept {
+    return captureError_ == ErrorCode::None ? Result<void>::Success()
+                                            : Result<void>::Failure(captureError_);
 }
 
 Result<void> AudioEngineSubsystem::StopOutputCapture() noexcept {
@@ -626,6 +632,7 @@ void AudioEngineSubsystem::DiscardOutputCapture() noexcept {
     Log::Warning(LogAudioDiagnostics,
                  "Audio output capture to {Path} was discarded because the device stopped",
                  capturePath_.View());
+    captureError_ = ErrorCode::Cancelled;
     capture_ = SharedPtr<AudioCaptureBuffer>{};
     captureStopRequested_ = false;
 }
@@ -650,16 +657,19 @@ void AudioEngineSubsystem::CollectDiagnostics(const ControlBatch& batch) noexcep
     if (batch.captureRejected) {
         Log::Warning(LogAudioDiagnostics, "Audio output capture could not start ({Error})",
                      ErrorCodeName(batch.captureError));
+        captureError_ = batch.captureError;
     } else if (auto written = audio::WriteWavFloatFile(
                    capturePath_.CStr(), CapturedSamples(batch.captureSamples), captureChannels_,
                    captureRate_, audio::StandardWavChannelMask(captureChannels_));
                written) {
         Log::Info(LogAudioDiagnostics, "Audio output capture written to {Path} ({Samples} samples)",
                   capturePath_.View(), CapturedSamples(batch.captureSamples).Size());
+        captureError_ = ErrorCode::None;
     } else {
         Log::Error(LogAudioDiagnostics,
                    "Audio output capture could not be written to {Path} ({Error})",
                    capturePath_.View(), ErrorCodeName(written.Error()));
+        captureError_ = written.Error();
     }
 
     capture_ = SharedPtr<AudioCaptureBuffer>{};

@@ -384,6 +384,9 @@ public:
     //   않는다. 오류: 진행 중 캡처 없음 NotFound, 장치 종료 뒤 NotReady, 할당 실패.
     // - BusMeters: 마지막 묶음의 버스 meter(Master 키 0 먼저 — meter가 꺼져 있으면 빈 목록).
     // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
+    // - LastOutputCaptureResult: 마지막으로 끝난 캡처의 결과다(IsOutputCaptureActive가 거짓이 된 뒤
+    //   본다). 파일을 썼으면 성공이다. 오류: 끝난 캡처가 없거나 진행 중 NotReady, 믹서가 거절한
+    //   오류, 파일 쓰기 오류, 장치가 멈춰 버림 Cancelled.
     Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
     // 박자 시계 표(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)다.
     Result<void> DescribeBeatClocks(StringBuilderBase& out) const noexcept;
@@ -405,6 +408,7 @@ public:
 
     Result<void> StopOutputCapture() noexcept;
     bool IsOutputCaptureActive() const noexcept;
+    Result<void> LastOutputCaptureResult() const noexcept;
 
     // 마이크 입력(3.57.45.6절 — UE AudioCapture). 게임 스레드 전용이다.
     // - MicrophonePermission: 지금 권한 상태다(backend가 없으면 Denied가 아니라 NotDetermined —
@@ -1004,6 +1008,8 @@ private:
     uint32 maxVoices_ = 0;
     SharedPtr<AudioCaptureBuffer> capture_;
     bool captureStopRequested_ = false;
+    // 마지막 캡처의 결과다(None이면 파일을 썼다).
+    ErrorCode captureError_ = ErrorCode::NotReady;
     // 장치 교체(3.50.8절): Null 복귀 재시도 시각이다.
     uint64 deviceRetryNanoseconds_ = 0;
     // 재시도 간격(ms)이다. Null 재시도가 실패할 때마다 두 배(상한 MaxDeviceRetryMs)다.
