@@ -2,6 +2,7 @@
 
 #include "CommandValidation.h"
 
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -16,13 +17,15 @@ namespace {
 constexpr StringView EditFieldsTitle = "Edit Fields";
 
 // 쓰기 문맥이다(EditObjects 쓰기 함수 — 대상마다 부른다). fields는 바뀐 대상에 통지할 최상위
-// 필드, unchanged는 apply가 바꾸지 않았다고 한 대상 수다.
+// 필드, unchanged는 apply가 바꾸지 않았다고 한 대상 수, recordFailures는 편집 전의 기록 실패 수다.
 struct FieldsWrite {
+    const TransactionHistory& history;
     ObjectRegistry& registry;
     const ObjectAccessContext& access;
     Span<const Guid> fields;
     const Delegate<Result<bool>(ObjectHandle, uint32)>& apply;
     uint32 unchanged = 0;
+    uint64 recordFailures = 0;
 };
 
 EditWrite WriteFields(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
@@ -31,6 +34,13 @@ EditWrite WriteFields(void* user, ObjectHandle object, uint32 objectIndex) noexc
     if (!write.apply.IsBound()) {
         return EditWrite{
             .state = EditWriteState::NotWritten, .changed = false, .error = ErrorCode::Destroyed};
+    }
+
+    // 이번 편집의 앞선 값을 기록하지 못했으면 undo로 돌릴 수 없으므로 쓰지 않는다.
+    if (write.history.RecordFailures() != write.recordFailures) {
+        return EditWrite{.state = EditWriteState::NotWritten,
+                         .changed = false,
+                         .error = write.history.LastRecordError()};
     }
 
     auto applied = write.apply.Execute(object, objectIndex);
@@ -129,15 +139,22 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
         return result;
     }
 
-    auto begun = history.Begin(title.IsEmpty() ? EditFieldsTitle : title);
+    const bool nested = history.IsOpen();
+    const StringView scopeTitle = title.IsEmpty() ? EditFieldsTitle : title;
+    auto begun = history.Begin(scopeTitle);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();
         return result;
     }
 
-    FieldsWrite write{
-        .registry = registry, .access = access, .fields = fields, .apply = apply, .unchanged = 0};
+    FieldsWrite write{.history = history,
+                      .registry = registry,
+                      .access = access,
+                      .fields = fields,
+                      .apply = apply,
+                      .unchanged = 0,
+                      .recordFailures = history.RecordFailures()};
     const EditRequest request{.objects = targets,
                               .items = Span<const EditItem>(items, fields.Size()),
                               .origin = ToEditOrigin(header.origin)};
@@ -152,7 +169,15 @@ CommandResult EditCommands::EditFields(const CommandHeader& header,
         }
     }
 
-    CloseScope(history, begun.Value());
+    // 쓴 대상 없이 실패했으면 일부 쓴 값을 되돌리고 기록을 남기지 않는다. 바깥 범위가 열려 있으면
+    // 취소가 바깥 편집까지 되돌리므로 기록에 남긴다.
+    const EditOutcome& outcome = result.outcome;
+    if (!nested && outcome.written == 0 && outcome.failed + outcome.partial > 0) {
+        (void)CancelFailedEdit(history, begun.Value(), scopeTitle);
+    } else {
+        CloseScope(history, begun.Value());
+    }
+
     result.revision = document->Revision();
     return result;
 }
