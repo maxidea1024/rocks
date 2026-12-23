@@ -72,6 +72,7 @@
 | NWD62 | 애니메이션은 재생 기록(기준 tick·위치·배율)을 상태로 복제하고 각자 재생한다. pose·이벤트·상태 기계는 보내지 않는다. 표준 컴포넌트 `NetAnimation` | 재생 중 대역이 없고 늦게 들어온 클라이언트도 맞는 위치에서 본다. RPC로 시작을 알리면 늦은 접속자가 놓친다(9.15절) |
 | NWD63 | 지정자가 없는 `Vec3`는 줄이지 않고 그대로 보낸다. 줄이려면 `NetPrecision`을 단다 | 기본을 1 cm로 두면 크기·방향·색이 조용히 망가진다. UE `FVector` 필드도 그대로 보낸다. 대역은 `net.schema`의 표시로 찾는다(6.3절) |
 | NWD64 | 컨테이너의 delta는 연산 기록이 아니라 원소마다의 변경 순번과 지운 키의 묘비로 만든다 | 연결마다 기록을 두지 않고 잃은 레코드도 보통 규칙으로 다시 보낸다. 순번 공백과 전체 재요청이 없다. 중간 삽입이 비싼 것은 받아들인다(6.16절) |
+| NWD65 | 객체 참조의 양자화 상태는 handle이 아니라 `NetObjectId`다 | 서버와 클라이언트의 상태가 같은 값이라 수렴 시험과 `checksum`이 바로 비교한다. 받는 쪽은 대상이 늦게 와도 번호를 잃지 않는다(6.17절) |
 
 ## 11.2 UE와 다른 점
 
@@ -110,7 +111,7 @@
 | NW3 | 신뢰 메시지·조각, 대역 예산과 적응, 주소 이동·경로 확인 | `reliable.*`·`rate.*`·`budget.*`, overlay 1 |
 | NW4 | 세션: `NetHost`, 접속 검증·승인, `NetMode::Client` 경로, `open`·`disconnect`, LAN 찾기, 상태 질의, Server 타깃 실행(BuildTargets BS7). 넷으로 나눈다: NW4a 세션 핵심(`NetSession`), NW4b 상태 질의·LAN 찾기, NW4c 엔진 연결(`NetGame`, 엔진 런타임 44.2·44.4·44.5절), NW4d Server 타깃 | `session.*`, 종료 사유, `net.status`, 접속 요약 로그 |
 | NW5 | schema(메타 컴파일러 지정자), 직렬화기, 양자화, 변경 통지, 상태 저장소 | `net.schema`, `verify_dirty`, `quantize.clamped` |
-| NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly` | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
+| NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달 | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계 | `net.why`, `net.grid`, `draw_scope`, `interest.*`·`priority.*` |
 | NW9 | 병렬과 규모: 수신 lane, 양자화·선직렬화·연결 작업 병렬, 공통 레코드, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 산정표(11.7절). 측정에 따라 Registered I/O·GSO | `tick.stage.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
