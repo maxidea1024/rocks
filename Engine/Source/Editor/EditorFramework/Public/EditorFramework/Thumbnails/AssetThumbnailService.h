@@ -173,6 +173,8 @@ private:
         // 마지막으로 쥔 쪽이 놓은 순서다(메모리에서 버릴 차례).
         uint64 released = 0;
         Stage stage = Stage::Settled;
+        // 대신 놓는 에셋이다(찾는 함수가 없으면 빈다).
+        AssetId subject{};
         // 지금 내용의 열쇠다. 없으면(hasKey 거짓) 그림이 없는 에셋이다.
         ContentHash key{};
         bool hasKey = false;
@@ -236,6 +238,8 @@ private:
     // 색인·등록이 바뀌었으면 모든 열쇠를 다시 셈하게 한다.
     void NoteChanges() noexcept;
     void UpdateKey(Entry& entry) noexcept;
+    // entry의 열쇠를 셈하고 대신 놓을 에셋을 찾는다. 놓을 것이 없으면 NotFound다.
+    Result<ContentHash> MakeKey(Entry& entry, const AssetThumbnailExtension& extension) noexcept;
     // 지금 열쇠가 만들지 못한 열쇠이고 다시 해 볼 까닭도 없는가다(STD346).
     bool HasFailedKey(const Entry& entry) const noexcept;
     void AdvanceReads() noexcept;

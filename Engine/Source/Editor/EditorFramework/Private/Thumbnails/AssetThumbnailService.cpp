@@ -222,12 +222,33 @@ void AssetThumbnailService::NoteChanges() noexcept {
     }
 }
 
+Result<ContentHash>
+AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& extension) noexcept {
+    entry.subject = AssetId{};
+    if (extension.findSubject.IsBound()) {
+        auto found = extension.findSubject.Execute(sources_.index, entry.asset);
+        if (!found) {
+            return Result<ContentHash>::Failure(found.Error());
+        }
+
+        if (found.Value().IsNull()) {
+            return Result<ContentHash>::Failure(ErrorCode::NotFound);
+        }
+
+        entry.subject = found.Value();
+    }
+
+    return MakeAssetThumbnailKey(
+        sources_.index, entry.asset, extension.version, closure_,
+        {.subject = entry.subject, .followsSoft = extension.followsSoftDependencies});
+}
+
 void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
     TypeId type{};
     const AssetThumbnailExtension* extension = FindExtension(entry.asset, type);
     ErrorCode error = ErrorCode::NotFound;
     if (extension != nullptr) {
-        auto key = MakeAssetThumbnailKey(sources_.index, entry.asset, extension->version, closure_);
+        auto key = MakeKey(entry, *extension);
         if (key) {
             entry.isKeyStale = false;
             entry.isUnsaved = MixEdits(key.Value());
@@ -603,6 +624,7 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
         .allocator = allocator_,
         .asset = entry.asset,
         .type = type,
+        .subject = entry.subject,
         .preview = sources_.preview,
         .assets = sources_.assets.IsBound() ? sources_.assets.Execute() : nullptr,
         .packages = sources_.packages,

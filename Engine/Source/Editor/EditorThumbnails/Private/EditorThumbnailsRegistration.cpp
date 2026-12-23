@@ -2,8 +2,15 @@
 
 #include "CurveThumbnail.h"
 #include "EditorThumbnailsLog.h"
+#include "PrefabThumbnail.h"
+#include "SkeletonSubject.h"
+#include "SkeletonThumbnail.h"
 #include "SoundThumbnail.h"
 
+#include <Animation/AnimationClip.generated.h>
+#include <Animation/AnimationClip.h>
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
 #include <Core/Containers/Span.h>
@@ -16,8 +23,29 @@
 #include <CurveAssets/VectorCurveAsset.generated.h>
 #include <CurveAssets/VectorCurveAsset.h>
 #include <Object/NativeClass.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabAsset.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// kind는 실패 로그에 넣는 이름이다.
+Result<void> RegisterThumbnailKind(ShellExtensions& extensions, Span<const TypeId> types,
+                                   StringView kind, AssetThumbnailExtension&& extension,
+                                   ShellExtensionToken& token) noexcept {
+    auto registered = extensions.RegisterAssetThumbnail(types, Move(extension));
+    if (!registered) {
+        Log::Error(LogEditorThumbnails, "The {Kind} thumbnails could not be registered ({Error})",
+                   kind, ErrorCodeName(registered.Error()));
+        return Result<void>::Failure(registered.Error());
+    }
+
+    token = Move(registered.Value());
+    return Result<void>::Success();
+}
+
+} // namespace
 
 Result<void> EditorThumbnailsRegistration::Register(ShellExtensions& extensions,
                                                     const ModuleLease& lease) noexcept {
@@ -28,37 +56,78 @@ Result<void> EditorThumbnailsRegistration::Register(ShellExtensions& extensions,
     const TypeId curves[] = {ObjectTypeIdOf<FloatCurveAsset>(), ObjectTypeIdOf<VectorCurveAsset>(),
                              ObjectTypeIdOf<ColorCurveAsset>()};
     const TypeId sounds[] = {ObjectTypeIdOf<SoundClip>()};
-    auto registeredCurves = extensions.RegisterAssetThumbnail(
-        Span<const TypeId>(curves),
+    const TypeId skeletons[] = {ObjectTypeIdOf<Skeleton>()};
+    const TypeId clips[] = {ObjectTypeIdOf<AnimationClip>()};
+    const TypeId prefabs[] = {ObjectTypeIdOf<PrefabAsset>()};
+    Result<void> registered = RegisterThumbnailKind(
+        extensions, curves, "curve",
         {.make = AssetThumbnailMaker::CreateLambda(
              [](const AssetThumbnailArgs& args) noexcept { return MakeCurveThumbnail(args); }),
          .version = CurveThumbnailVersion,
-         .lease = lease});
-    if (!registeredCurves) {
-        Log::Error(LogEditorThumbnails, "The curve thumbnails could not be registered ({Error})",
-                   ErrorCodeName(registeredCurves.Error()));
-        return Result<void>::Failure(registeredCurves.Error());
+         .lease = lease},
+        curves_);
+    if (registered) {
+        registered = RegisterThumbnailKind(
+            extensions, sounds, "sound",
+            {.make = AssetThumbnailMaker::CreateLambda(
+                 [](const AssetThumbnailArgs& args) noexcept { return MakeSoundThumbnail(args); }),
+             .version = SoundThumbnailVersion,
+             .lease = lease},
+            sounds_);
     }
 
-    // 실패로 나가면 앞의 등록도 놓인다.
-    auto registeredSounds = extensions.RegisterAssetThumbnail(
-        Span<const TypeId>(sounds),
-        {.make = AssetThumbnailMaker::CreateLambda(
-             [](const AssetThumbnailArgs& args) noexcept { return MakeSoundThumbnail(args); }),
-         .version = SoundThumbnailVersion,
-         .lease = lease});
-    if (!registeredSounds) {
-        Log::Error(LogEditorThumbnails, "The sound thumbnails could not be registered ({Error})",
-                   ErrorCodeName(registeredSounds.Error()));
-        return Result<void>::Failure(registeredSounds.Error());
+    if (registered) {
+        registered = RegisterThumbnailKind(
+            extensions, skeletons, "skeleton",
+            {.make = AssetThumbnailMaker::CreateLambda([](const AssetThumbnailArgs& args) noexcept {
+                 return MakeSkeletonThumbnail(args);
+             }),
+             .findSubject = AssetThumbnailSubjectFinder::CreateLambda(
+                 [](const AssetIndex& index, AssetId asset) noexcept {
+                     return FindSkeletonMesh(index, asset);
+                 }),
+             .version = SkeletonThumbnailVersion,
+             .lease = lease},
+            skeletons_);
     }
 
-    curves_ = Move(registeredCurves.Value());
-    sounds_ = Move(registeredSounds.Value());
-    return Result<void>::Success();
+    if (registered) {
+        registered = RegisterThumbnailKind(
+            extensions, clips, "animation",
+            {.make = AssetThumbnailMaker::CreateLambda([](const AssetThumbnailArgs& args) noexcept {
+                 return MakeAnimationThumbnail(args);
+             }),
+             .findSubject = AssetThumbnailSubjectFinder::CreateLambda(
+                 [](const AssetIndex& index, AssetId asset) noexcept {
+                     return FindClipMesh(index, asset);
+                 }),
+             .version = AnimationThumbnailVersion,
+             .lease = lease},
+            clips_);
+    }
+
+    if (registered) {
+        registered = RegisterThumbnailKind(
+            extensions, prefabs, "prefab",
+            {.make = AssetThumbnailMaker::CreateLambda(
+                 [](const AssetThumbnailArgs& args) noexcept { return MakePrefabThumbnail(args); }),
+             .followsSoftDependencies = true,
+             .version = PrefabThumbnailVersion,
+             .lease = lease},
+            prefabs_);
+    }
+
+    if (!registered) {
+        Release();
+    }
+
+    return registered;
 }
 
 void EditorThumbnailsRegistration::Release() noexcept {
+    prefabs_.Reset();
+    clips_.Reset();
+    skeletons_.Reset();
     sounds_.Reset();
     curves_.Reset();
 }

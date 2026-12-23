@@ -4,6 +4,10 @@
 #include "../Private/SoundThumbnail.h"
 #include "../Private/ThumbnailAssetLoad.h"
 
+#include <Animation/AnimationClip.generated.h>
+#include <Animation/AnimationClip.h>
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
@@ -16,6 +20,8 @@
 #include <CurveAssets/VectorCurveAsset.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
 #include <Object/NativeClass.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabAsset.h>
 #include <RasterCodec/RasterDecode.h>
 #include <TestSupport/Test.h>
 
@@ -190,6 +196,21 @@ TEST(EditorThumbnails_RegistersTypes) {
     REQUIRE(soundThumbnail != nullptr);
     CHECK(soundThumbnail->version == editor::SoundThumbnailVersion);
 
+    // 스켈레톤과 애니메이션은 대신 놓을 메시를 찾고, Prefab은 Soft로 가리키는 것도 본다.
+    const TypeId skeleton = ObjectTypeIdOf<Skeleton>();
+    const TypeId clip = ObjectTypeIdOf<AnimationClip>();
+    const TypeId prefab = ObjectTypeIdOf<PrefabAsset>();
+    const TypeId placed[] = {skeleton, clip, prefab};
+    for (const TypeId type : placed) {
+        const auto* thumbnail = extensions.FindAssetThumbnail(type);
+        REQUIRE(thumbnail != nullptr);
+        CHECK(thumbnail->findSubject.IsBound() == (type != prefab));
+        CHECK(thumbnail->followsSoftDependencies == (type == prefab));
+        // 무대가 없으면 만들지 못한다.
+        CHECK(thumbnail->make.Execute({.allocator = allocator, .asset = FixedId(1), .type = type})
+                  .Error() == ErrorCode::NotReady);
+    }
+
     CHECK(registration.Register(extensions, {}).Error() == ErrorCode::AlreadyExists);
     EditorThumbnailsRegistration other;
     CHECK(other.Register(extensions, {}).Error() == ErrorCode::AlreadyExists);
@@ -199,6 +220,9 @@ TEST(EditorThumbnails_RegistersTypes) {
     }
 
     CHECK(extensions.FindAssetThumbnail(sound) == nullptr);
+    for (const TypeId type : placed) {
+        CHECK(extensions.FindAssetThumbnail(type) == nullptr);
+    }
 
     REQUIRE(other.Register(extensions, {}));
     other.Release();

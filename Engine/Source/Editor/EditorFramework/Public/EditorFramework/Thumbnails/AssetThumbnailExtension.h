@@ -16,6 +16,7 @@
 
 namespace rocks {
 
+class AssetIndex;
 class AssetManager;
 class EditorPackageSet;
 
@@ -65,6 +66,8 @@ struct AssetThumbnailArgs {
     AssetId asset;
     // 색인이 아는 에셋 타입이다(등록한 타입의 파생일 수 있다).
     TypeId type;
+    // 대신 놓을 에셋이다(AssetThumbnailExtension::findSubject의 답 — 등록하지 않았으면 빈다).
+    AssetId subject{};
     AssetEditorPreviewArgs preview{};
     // 에셋 객체를 로드하는 viewport AssetManager다(없으면 null). 저장하지 않은 변경이 있으면 그
     // 모습을 준다. 일감보다 오래 산다.
@@ -83,6 +86,11 @@ struct AssetThumbnailArgs {
 using AssetThumbnailMaker =
     Delegate<Result<UniquePtr<AssetThumbnailJob>>(const AssetThumbnailArgs&)>;
 
+// asset을 보이려고 대신 놓을 에셋을 색인에서 찾는다(애니메이션을 입힐 메시 — 52.4절 14). 빈 id면
+// 놓을 것이 없다는 뜻이고 그림도 없다. 색인이 바뀔 때마다 다시 부르므로 파일을 읽지 않는다.
+using AssetThumbnailSubjectFinder =
+    Delegate<Result<AssetId>(const AssetIndex& index, AssetId asset)>;
+
 // 에셋 타입의 썸네일 등록이다(ShellExtensions::RegisterAssetThumbnail — 52장 STD344). version은
 // 그리는 법의 판이다. 같은 에셋의 그림이 달라지게 고치면 올린다 — 저장된 그림을 새로 만든다.
 // lease는 등록한 모듈의 코드 lease다(만든 일감이 사는 동안 서비스가 사본을 쥔다).
@@ -95,6 +103,11 @@ using AssetThumbnailMaker =
 //               .lease = context.Lease()});
 struct AssetThumbnailExtension {
     AssetThumbnailMaker make{};
+    // 비워도 된다. 찾은 에셋과 그 의존도 열쇠에 들어간다.
+    AssetThumbnailSubjectFinder findSubject{};
+    // 참이면 대상과, 닿은 에셋 가운데 대상과 같은 타입인 것의 Soft 의존도 열쇠에 넣는다(메시를
+    // Soft로 가리키는 컴포넌트를 담은 Prefab).
+    bool followsSoftDependencies = false;
     uint32 version = 1;
     ModuleLease lease{};
 };

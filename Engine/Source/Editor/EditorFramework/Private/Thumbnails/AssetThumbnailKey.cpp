@@ -62,15 +62,23 @@ void HashAsset(ContentHasher& hasher, const AssetIndex& index, AssetId asset) no
 } // namespace
 
 Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset,
-                                          uint32 painterVersion, Array<AssetId>& closure) noexcept {
+                                          uint32 painterVersion, Array<AssetId>& closure,
+                                          const AssetThumbnailKeyOptions& options) noexcept {
     closure.Clear();
-    if (auto target = index.FindById(asset); !target) {
+    const auto target = index.FindById(asset);
+    if (!target) {
         return Result<ContentHash>::Failure(target.Error());
     }
+
+    const TypeId targetType = target.Value()->type;
 
     Array<AssetId> pending(closure.GetAllocator());
     Array<const PackageDependencyEntry*> dependencies(closure.GetAllocator());
     Result<void> stored = pending.TryPushBack(asset);
+    if (stored && !options.subject.IsNull()) {
+        stored = pending.TryPushBack(options.subject);
+    }
+
     while (stored && !pending.IsEmpty()) {
         const AssetId current = pending[pending.Size() - 1];
         (void)pending.TryRemoveAt(pending.Size() - 1);
@@ -81,12 +89,17 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
         }
 
         stored = closure.TryInsert(current, place);
-        if (!stored || !index.FindById(current)) {
+        const auto entry = index.FindById(current);
+        if (!stored || !entry) {
             continue;
         }
 
+        const uint32 kinds =
+            options.followsSoft && entry.Value()->type == targetType
+                ? AssetThumbnailDependencyKinds | DependencyKindBit(PackageDependencyKind::Soft)
+                : AssetThumbnailDependencyKinds;
         dependencies.Clear();
-        stored = index.Dependencies(current, AssetThumbnailDependencyKinds, dependencies);
+        stored = index.Dependencies(current, kinds, dependencies);
         for (usize at = 0; stored && at < dependencies.Size(); ++at) {
             stored = pending.TryPushBack(dependencies[at]->asset);
         }
@@ -103,6 +116,8 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
     // 대상을 따로 넣는다. 서로를 가리키는 두 에셋은 닿는 집합이 같지만 그림이 다르다.
     HashInteger(hasher, asset.value.high);
     HashInteger(hasher, asset.value.low);
+    HashInteger(hasher, options.subject.value.high);
+    HashInteger(hasher, options.subject.value.low);
     for (const AssetId& reached : closure) {
         HashAsset(hasher, index, reached);
     }

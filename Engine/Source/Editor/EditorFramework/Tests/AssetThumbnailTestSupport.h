@@ -4,6 +4,8 @@
 #include "../Private/Thumbnails/AssetThumbnailKey.h"
 #include "../Private/Thumbnails/AssetThumbnailStore.h"
 
+#include <AssetTestFixtures/TestAssets.generated.h>
+#include <AssetTestFixtures/TestAssets.h>
 #include <Base/Compiler.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -38,6 +40,8 @@ using editor::ShellExtensionToken;
 inline constexpr uint64 AxleId = 3300;
 inline constexpr uint64 WheelId = 3301;
 inline constexpr uint64 CartId = 3302;
+inline constexpr uint64 InnerId = 3303;
+inline constexpr uint64 OuterId = 3304;
 inline constexpr uint64 FirstExtraId = 3400;
 inline constexpr int32 JobWidth = 8;
 inline constexpr int32 JobHeight = 4;
@@ -277,6 +281,21 @@ struct ThumbnailRig {
                                      RepresentativeOf(set, AxleId)) &&
                set.MarkDirty(FixedId(CartId)) &&
                set.Save(FixedId(CartId), scope.Value().Lock(), EditorSaveOptions{});
+    }
+
+    // target을 Soft로 가리키는 에셋을 text에 만들어 저장한다.
+    bool CreateSoftLink(StringView text, uint64 id, uint64 target) noexcept {
+        auto path = ParseLogicalPath(env.allocator, text);
+        auto scope = scene.session.BeginWrite();
+        EditorPackageSet& set = scene.session.Packages();
+        if (!path || !scope || !set.Create(path.Value(), TestAssetType(), FixedId(id))) {
+            return false;
+        }
+
+        auto* asset = Pointer<TestAsset>(set.Registry(), RepresentativeOf(set, id));
+        return asset != nullptr && asset->soft.TryAssign(FixedId(target), {}) &&
+               set.MarkDirty(FixedId(id)) &&
+               set.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
     }
 
     // EditableAsset 하나의 값을 바꾸어 저장한다.

@@ -2,6 +2,7 @@
 
 #include "EditorViewportLog.h"
 
+#include <Animation/AnimationClip.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
@@ -13,6 +14,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/SoftObjectRef.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.h>
@@ -33,6 +35,42 @@ namespace {
 
 // 스킨 메시의 자세를 계산하는 프레임 번호다(무대는 Tick하지 않으므로 늘 같은 값이다).
 constexpr uint64 MeshThumbnailPoseFrame = 1;
+// 뼈 선의 굵기와 관절 점의 크기다(픽셀).
+constexpr float MeshThumbnailBoneThickness = 2.0f;
+constexpr float MeshThumbnailJointSize = 5.0f;
+
+// 뼈를 부모의 관절에서 자기 관절까지의 선으로 그린다. 메시에 가려지지 않는다. 무대의 지속 선은 이
+// 일감만 쓴다.
+Result<void> DrawThumbnailBones(World& world, const SkeletalMeshComponent& component,
+                                Color color) noexcept {
+    auto* lines = world.GetSubsystem<LineBatchSubsystem>();
+    if (lines == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    LineBatcher& batcher = lines->Batcher(LineBatcherType::ForegroundPersistent);
+    batcher.Flush();
+    const PoseSkeleton& bones = component.LoadedSkinnedMesh()->bones;
+    const Span<const Transform3f> pose = component.ComponentSpaceTransforms();
+    const Mat4d toWorld = component.WorldMatrix();
+    const auto jointOf = [&pose, &toWorld](uint32 bone) noexcept {
+        return toWorld.TransformPoint(Vec3d(pose[bone].translation));
+    };
+    // 뒤의 가상 뼈는 그리지 않는다.
+    for (uint32 bone = 0; bone < bones.RawBoneCount() && bone < pose.Size(); ++bone) {
+        const Vec3d joint = jointOf(bone);
+        batcher.DrawPoint(joint, color, MeshThumbnailJointSize, DebugDepthGroup::Foreground,
+                          LineBatcherPersistentLifeTime);
+        const int32 parent = bones.ParentIndex(bone);
+        if (parent >= 0) {
+            batcher.DrawLine(jointOf(static_cast<uint32>(parent)), joint, color,
+                             DebugDepthGroup::Foreground, MeshThumbnailBoneThickness,
+                             LineBatcherPersistentLifeTime);
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 // Surface 도메인인가다. 특성을 읽지 못하면 오류다.
 Result<bool> IsSurfaceMaterial(const render::RenderMaterialDesc& desc) noexcept {
@@ -60,10 +98,10 @@ struct StaticMeshSubject {
         return actor.StaticMeshComponentHandle();
     }
 
-    static Result<void> Assign(StaticMeshComponent& component, AssetId mesh,
+    static Result<void> Assign(StaticMeshComponent& component, const MeshThumbnailDesc& desc,
                                Allocator& allocator) noexcept {
         SoftObjectRef<StaticMesh> reference(allocator);
-        if (auto assigned = reference.TryAssign(mesh, {}); !assigned) {
+        if (auto assigned = reference.TryAssign(desc.mesh, {}); !assigned) {
             return assigned;
         }
 
@@ -74,8 +112,15 @@ struct StaticMeshSubject {
         return component.HasLoadedMeshInfo();
     }
 
-    static Result<void> Pose(StaticMeshComponent& component) noexcept {
+    static bool IsPending(const StaticMeshComponent& component) noexcept {
+        return component.IsMeshLoadPending();
+    }
+
+    static Result<void> Pose(World& world, StaticMeshComponent& component,
+                             const MeshThumbnailDesc& desc) noexcept {
+        (void)world;
         (void)component;
+        (void)desc;
         return Result<void>::Success();
     }
 };
@@ -89,23 +134,62 @@ struct SkeletalMeshSubject {
         return actor.SkeletalMeshComponentHandle();
     }
 
-    static Result<void> Assign(SkeletalMeshComponent& component, AssetId mesh,
+    static Result<void> Assign(SkeletalMeshComponent& component, const MeshThumbnailDesc& desc,
                                Allocator& allocator) noexcept {
         SoftObjectRef<SkinnedAsset> reference(allocator);
-        if (auto assigned = reference.TryAssign(mesh, {}); !assigned) {
+        if (auto assigned = reference.TryAssign(desc.mesh, {}); !assigned) {
             return assigned;
         }
 
-        return component.SetSkinnedAsset(reference);
+        if (auto set = component.SetSkinnedAsset(reference); !set || desc.animation.IsNull()) {
+            return set;
+        }
+
+        // 메시를 바꾸면 재생이 처음 값으로 돌아가므로 메시 다음이다.
+        SoftObjectRef<AnimationAsset> clip(allocator);
+        if (auto assigned = clip.TryAssign(desc.animation, {}); !assigned) {
+            return assigned;
+        }
+
+        if (auto played = component.PlayAnimation(clip, false); !played) {
+            return played;
+        }
+
+        component.Stop();
+        return Result<void>::Success();
     }
 
     static bool IsLoaded(const SkeletalMeshComponent& component) noexcept {
         return component.LoadedSkinnedMesh() != nullptr;
     }
 
-    // 무대의 World는 Tick하지 않는다. 로드 직후의 기본 자세로 skinning을 한 번 계산한다.
-    static Result<void> Pose(SkeletalMeshComponent& component) noexcept {
-        return component.RefreshSkinning(MeshThumbnailPoseFrame);
+    static bool IsPending(const SkeletalMeshComponent& component) noexcept {
+        return component.IsMeshLoadPending() || component.IsClipLoadPending();
+    }
+
+    // 무대의 World는 Tick하지 않는다. 자세와 skinning을 한 번 계산한다.
+    static Result<void> Pose(World& world, SkeletalMeshComponent& component,
+                             const MeshThumbnailDesc& desc) noexcept {
+        if (!desc.animation.IsNull()) {
+            const AnimationClipShared* clip = component.LoadedClip();
+            if (clip == nullptr) {
+                // 로드하지 못한 까닭은 컴포넌트가 남겼다.
+                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            }
+
+            if (auto moved = component.SetPosition(clip->playLength * 0.5f, false); !moved) {
+                return moved;
+            }
+
+            component.RefreshBoneTransforms();
+        }
+
+        if (auto skinned = component.RefreshSkinning(MeshThumbnailPoseFrame); !skinned) {
+            return skinned;
+        }
+
+        return desc.showsBones ? DrawThumbnailBones(world, component, desc.boneColor)
+                               : Result<void>::Success();
     }
 };
 
@@ -122,6 +206,12 @@ public:
 
     ~MeshThumbnailJob() noexcept override {
         stage_.Stop();
+        if (desc_.showsBones) {
+            if (auto* lines = stage_.GetWorld().GetSubsystem<LineBatchSubsystem>()) {
+                lines->FlushPersistent();
+            }
+        }
+
         if (actor_.IsNull()) {
             return;
         }
@@ -165,7 +255,7 @@ public:
                     }
                 }
 
-                return Subject::Assign(value, desc_.mesh, allocator);
+                return Subject::Assign(value, desc_, allocator);
             });
     }
 
@@ -178,13 +268,14 @@ public:
             ErrorCode error = ErrorCode::None;
         };
 
-        auto read = stage_.GetWorld().template With<ComponentType>(
-            component_, [](ComponentType& value) noexcept {
+        World& world = stage_.GetWorld();
+        auto read = world.template With<ComponentType>(
+            component_, [this, &world](ComponentType& value) noexcept {
                 MeshState state;
-                state.isPending = value.IsMeshLoadPending();
+                state.isPending = Subject::IsPending(value);
                 state.isLoaded = Subject::IsLoaded(value);
-                if (state.isLoaded) {
-                    if (auto posed = Subject::Pose(value); !posed) {
+                if (state.isLoaded && !state.isPending) {
+                    if (auto posed = Subject::Pose(world, value, desc_); !posed) {
                         state.error = posed.Error();
                     }
 
@@ -198,10 +289,13 @@ public:
         }
 
         const MeshState& state = read.Value();
+        if (state.isPending) {
+            return Result<bool>::Success(false);
+        }
+
         if (!state.isLoaded) {
             // 로드하지 못한 까닭은 컴포넌트가 남겼다.
-            return state.isPending ? Result<bool>::Success(false)
-                                   : Result<bool>::Failure(ErrorCode::NotFound);
+            return Result<bool>::Failure(ErrorCode::NotFound);
         }
 
         if (state.error != ErrorCode::None) {

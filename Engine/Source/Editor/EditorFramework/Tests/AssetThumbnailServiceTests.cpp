@@ -43,6 +43,49 @@ TEST(AssetThumbnailKey_FollowsContentAndDependencies) {
           ErrorCode::NotFound);
 }
 
+// 대신 놓는 에셋과 거기서 닿는 에셋도 열쇠에 들어간다.
+TEST(AssetThumbnailKey_MixesSubject) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    Array<AssetId> closure(rig.env.allocator);
+    const auto keyWith = [&rig, &closure](uint64 subject) noexcept {
+        auto key = MakeAssetThumbnailKey(rig.Index(), FixedId(WheelId), 1, closure,
+                                         {.subject = FixedId(subject)});
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash withCart = keyWith(CartId);
+    REQUIRE(closure.Size() == 3);
+    CHECK(!(withCart == rig.KeyOf(WheelId)));
+    CHECK(!(withCart == keyWith(AxleId)));
+
+    REQUIRE(rig.Save(AxleId, 7));
+    CHECK(!(withCart == keyWith(CartId)));
+    // 색인에 없는 것도 "없음"으로 들어간다.
+    CHECK(!(keyWith(FirstExtraId) == rig.KeyOf(WheelId)));
+}
+
+// Soft 의존은 따르라고 한 때만, 대상과 같은 타입에서만 따른다.
+TEST(AssetThumbnailKey_FollowsSoftWhenAsked) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    REQUIRE(rig.CreateSoftLink("/Game/Kit/Inner", InnerId, WheelId));
+    REQUIRE(rig.CreateSoftLink("/Game/Kit/Outer", OuterId, InnerId));
+    Array<AssetId> closure(rig.env.allocator);
+    REQUIRE(MakeAssetThumbnailKey(rig.Index(), FixedId(OuterId), 1, closure));
+    CHECK(closure.Size() == 1);
+
+    auto followed =
+        MakeAssetThumbnailKey(rig.Index(), FixedId(OuterId), 1, closure, {.followsSoft = true});
+    REQUIRE(followed);
+    CHECK(closure.Size() == 3);
+    REQUIRE(rig.Save(WheelId, 9));
+    auto changed =
+        MakeAssetThumbnailKey(rig.Index(), FixedId(OuterId), 1, closure, {.followsSoft = true});
+    REQUIRE(changed);
+    CHECK(!(followed.Value() == changed.Value()));
+}
+
 TEST(AssetThumbnailService_PaintsOnceThenReadsFile) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
@@ -558,6 +601,54 @@ TEST(AssetThumbnailService_DirtyPackageStaysInMemory) {
     rig.Settle();
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
     CHECK(!rig.store.Has(rig.KeyOf(AxleId)));
+}
+
+// 대신 놓을 에셋을 찾는 종류는, 찾지 못하면 그림이 없고 생기거나 바뀌면 다시 만든다.
+TEST(AssetThumbnailService_FollowsSubject) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.token.Reset();
+    AssetId subject;
+    AssetId given;
+    auto extension = rig.Extension();
+    const AssetThumbnailMaker make = Move(extension.make);
+    extension.make =
+        AssetThumbnailMaker::CreateLambda([&make, &given](const AssetThumbnailArgs& args) noexcept {
+            given = args.subject;
+            return make.Execute(args);
+        });
+    extension.findSubject = editor::AssetThumbnailSubjectFinder::CreateLambda(
+        [&subject](const AssetIndex&, AssetId asset) noexcept {
+            CHECK(asset == FixedId(WheelId));
+            return Result<AssetId>::Success(subject);
+        });
+    const TypeId types[] = {GeneratedType<EditableAsset>::Id()};
+    auto registered = rig.extensions.RegisterAssetThumbnail(types, Move(extension));
+    REQUIRE(registered);
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
+    CHECK(rig.jobs.made.IsEmpty());
+
+    // 색인이 바뀌면 다시 찾는다.
+    subject = FixedId(CartId);
+    REQUIRE(rig.Save(AxleId, 3));
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(rig.jobs.made.Size() == 1);
+    CHECK(given == FixedId(CartId));
+
+    // 대신 놓는 에셋이 쓰는 것이 바뀌어도 다시 만든다.
+    REQUIRE(rig.Save(AxleId, 4));
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 2);
+
+    // 놓을 것이 사라지면 앞의 그림도 내린다.
+    subject = AssetId{};
+    REQUIRE(rig.Save(AxleId, 5));
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
+    CHECK(rig.jobs.made.Size() == 2);
 }
 
 // 등록이 없는 타입은 그 종류의 등록을 쓴다. 등록이 빠지면 일감을 놓고 그림을 내린다.
