@@ -135,7 +135,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | `FStateTreeNodeBase`·`FStateTreeTaskBase`·`FStateTreeConditionBase`·`FStateTreeEvaluatorBase`·`FStateTreeConsiderationBase`·`FStateTreePropertyFunctionBase` | 에셋 노드 `StateTreeNode`·`StateTreeTask`·`StateTreeCondition`·`StateTreeEvaluator`·`StateTreeConsideration`·`StateTreePropertyFunction`(리플렉션 클래스) + 실행 노드 `StateTreeRuntimeNode` 파생(C++ — SRD3) |
 | `FStateTreeInstanceData` | `StateTreeInstanceData` |
 | `FStateTreeExecutionContext`·`FStateTreeReadOnlyExecutionContext`·`FStateTreeMinimalExecutionContext`·`FStateTreeWeakExecutionContext`·`TStateTreeStrongExecutionContext` | `StateTreeExecutionContext`·`StateTreeReadOnlyExecutionContext`·(최소 문맥은 SR3에서 정함)·`StateTreeWeakExecutionContext`·`StateTreeStrongExecutionContext` |
-| `FStartParameters`·`FStateTreeExecutionExtension` | `StateTreeStartParameters`·`StateTreeExecutionExtension` |
+| `FStartParameters`·`FStateTreeExecutionExtension` | `StateTreeStartParameters`·`StateTreeTickScheduler` |
 | `EStateTreeRunStatus`·`EStateTreeStateType`·`EStateTreeStateSelectionBehavior`·`EStateTreeTransitionTrigger`·`EStateTreeTransitionType`·`EStateTreeTransitionPriority`·`EStateTreeTaskCompletionType`·`EStateTreeStateChangeType`·`EStateTreeFinishTaskType`·`EStateTreeExpressionOperand`·`EStateTreeSelectionFallback`·`EStateTreeTransitionChangeTypeRules`·`EStateTreeStateSelectionRules` | 같은 이름에서 `E`를 뗀다(`StateTreeRunStatus` 등) |
 | `FStateTreeStateHandle`·`FStateTreeIndex16`·`FStateTreeDataHandle` | `StateTreeStateHandle`·`StateTreeIndex16`·`StateTreeDataHandle` |
 | `FStateTreeActiveStates`·`FStateTreeExecutionFrame`·`FStateTreeTransitionResult` | `StateTreeActiveStates`·`StateTreeExecutionFrame`·`StateTreeTransitionResult` |
