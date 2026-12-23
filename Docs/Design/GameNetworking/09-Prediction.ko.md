@@ -207,7 +207,7 @@ Result<void> Overlap(NetViewTime time, const Sphere& sphere, const NetRewindFilt
 | 종류 | 동기화하는 것 | 재생하는 쪽 |
 | --- | --- | --- |
 | 이동(대기·걷기·달리기·점프·웅크림) | 따로 없다. 이미 복제되는 속도·이동 모드·조준 방향 | 각자 그 값으로 애니메이션을 고른다. 상태 기계의 상태나 섞기 가중은 보내지 않는다 |
-| 한 번 재생하는 동작(공격·재장전·피격·감정 표현. UE montage) | `NetAnimation`의 재생 기록 | 각자. 소유 클라이언트는 예측으로 먼저 시작한다 |
+| 한 번 재생하는 동작(공격·재장전·피격·감정 표현. `AnimationAction` — UE montage) | `NetAnimation`의 재생 기록 | 각자. 소유 클라이언트는 예측으로 먼저 시작한다 |
 | 클립 이벤트(UE notify — 발소리·이펙트) | 보내지 않는다 | 각자의 재생에서 나온다 |
 | 상태에 가까운 자세(무기 종류, 앉기, 조준) | 게임의 `Replicated` 필드 | 각자 그 값으로 고른다 |
 | ragdoll | 시작했다는 상태, 시작 tick, 충격(위치·방향·크기) | 각자 시뮬레이션한다. 몸이 놓인 위치가 판정에 쓰이면 root body 하나만 `NetTransform`으로 맞춘다 |
@@ -216,11 +216,11 @@ Result<void> Overlap(NetViewTime time, const Sphere& sphere, const NetRewindFilt
 
 | 필드 | 뜻 |
 | --- | --- |
-| `animation` | 클립이나 montage 에셋 참조. 토큰으로 보낸다(6.9절) |
+| `animation` | 클립이나 AnimationAction 에셋 참조. 토큰으로 보낸다(6.9절) |
 | `playId` (8 bit) | 재생마다 1 오른다. 같은 동작을 연달아 재생해도 새 재생으로 안다 |
 | `anchorTick`·`anchorPosition` | 이 tick에 이 위치였다. 시작, 구간 이동, 배율 변경, 멈춤 때마다 새로 적는다 |
 | `rate` | 재생 배율(멈춤은 0) |
-| `section`·`nextSection` | montage 구간과 다음 구간 |
+| `section`·`nextSection` | AnimationAction의 구간과 다음 구간 |
 | `blendIn`·`blendOut` | 섞는 시간 |
 | `stopTick` | 끝낸 tick. 없으면 끝까지 재생한다 |
 
@@ -246,6 +246,6 @@ Result<void> Overlap(NetViewTime time, const Sphere& sphere, const NetRewindFilt
 
 **UE와 다른 점.** UE 엔진의 montage 재생은 자동으로 복제되지 않는다. GameplayAbilities 플러그인이 `FGameplayAbilityRepAnimMontage`(에셋, 배율, 위치, 구간, `PlayInstanceId`, 예측 키)를 복제하고 위치 차이가 0.1 s를 넘으면 맞춘다. 여기서는 능력 시스템 없이도 쓰도록 엔진의 표준 컴포넌트로 두고, 위치 대신 기준 tick을 보내 재생 중 갱신을 없앤다.
 
-**단계.** 이동 애니메이션과 클립 하나의 `NetAnimation`은 NW12, montage의 슬롯·구간·root motion은 NW20이다. montage 재생은 아직 엔진에 없다([애니메이션 런타임](../AnimationRuntime/README.ko.md)의 뒤 단계).
+**단계.** 이동 애니메이션과 클립 하나의 `NetAnimation`은 NW12, `AnimationAction`의 슬롯·구간·root motion은 NW20이다. `AnimationAction`은 다른 세션이 설계 중이고(2026-12-23) 아직 엔진에 없다.
 
 **시험.** 늦은 접속과 범위 재진입에서 재생 위치, 이미 끝난 동작을 재생하지 않음, 손실·순서 바뀜 뒤 수렴, 같은 동작 연속 재생, 예측 성공·거절·재실행 중 중복 재생 없음, root motion 이동의 서버·클라이언트 일치, 이벤트가 한 번만 남, 판정 구간이 frame rate와 무관함, 에셋을 찾지 못함.

@@ -122,7 +122,7 @@
 | NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험, 용량 산정표 완성과 권장 구성의 24시간 확인(11.7절) | 패널 전체 |
 | NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`)과 ticket 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
 | NW19 | 매치메이킹 나머지: 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어 호스팅 매치, 재시작 복구(대기 증명·파티 증서·증서로 host 복구·결과 한 번만 반영), 계획된 종료, 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
-| NW20 | montage 동기화(9.15절): 슬롯·구간, 예측 재생, root motion 이동, ragdoll 시작 상태. 애니메이션 런타임의 montage 재생이 먼저 있어야 한다. 그것이 들어오면 순서와 무관하게 NW13 뒤 언제든 한다 | `net.anim.*`, `net.anim` |
+| NW20 | `AnimationAction`(UE montage) 동기화(9.15절): 슬롯·구간, 예측 재생, root motion 이동, ragdoll 시작 상태. `AnimationAction` 재생이 먼저 있어야 한다. 그것이 들어오면 순서와 무관하게 NW13 뒤 언제든 한다 | `net.anim.*`, `net.anim` |
 
 후속(단계 번호 없음, 필요가 확인되면 스펙부터): 물리 body 예측·재시뮬레이션(9.12절), 예측 생성(9.13절), 패킷 엔트로피 부호화·사전 학습(7.8절), 플랫폼 경로 provider(4.8절), 서버 거리 스트리밍(7.4절), 남의 입력 전달(9.9절).
 
@@ -181,7 +181,7 @@
 | 엔진 런타임 18장 | `NetMode::ListenServer` 삭제(NWD3), `Client` 경로(5.3절), `NetHost` 소유. 한 Engine에 GameInstance 여럿(인스턴스마다 `NetMode`·World·`NetHost`) — 플레이어 호스팅, Tryout 다중 클라이언트, `NetBot`의 `full` 방식(2.7절) |
 | 엔진 런타임 19–21장 | `ApproveJoin(const PlayerJoinInfo&)`, `NetPlayer`를 받는 `Login`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반(Sparks 이름 `SessionPlayer` — `ScriptName` 지정), 클라이언트 World의 BeginPlay 시점, 월드 전환 이어받기(`SaveForTravel`·`RestoreFromTravel`), 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절). 엔진 런타임 44장(네트워크 World, 2026-12-22 설계)이 받았고 그 장이 다르게 정한 것 여덟 가지는 이 문서 개정 5에 맞췄다. **추가 요청**: `GameInstance::OnMatchAssigned`와 결과 보고·보충 요청 입구(13.6절 — World가 열리기 전의 일이라 GameDirector가 아니라 GameInstance) |
 | 엔진 런타임 35장 | CR28: 이동을 `NetStep` 고정 스텝 경로 하나로(9.11절) |
-| 애니메이션 런타임(montage 단계를 설계할 때) | 재생 위치를 밖에서 정할 수 있는 montage 재생, 화면 pose 없이 시간 구간만으로 이벤트와 root motion 뽑기, 필요한 뼈만 계산하는 서버 pose(9.15절) |
+| `AnimationAction`(설계 중. 요청을 2026-12-23에 보냈다) | 재생 위치를 밖에서 정할 수 있는 재생, 상태 없이 시간으로 구간·위치 구하기, 화면 pose 없이 시간 구간만으로 이벤트와 root motion 뽑기, 필요한 뼈만 계산하는 서버 pose(9.15절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
 | 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
