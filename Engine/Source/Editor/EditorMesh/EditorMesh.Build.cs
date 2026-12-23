@@ -30,12 +30,14 @@ public sealed class EditorMesh : EngineModuleRules
     // and the LOD import), AssetDatabase (reading the source files), EditorFramework (the file dialog, progress and notifications).
     // Content import (section 11.4 MX2d5): Animation (the skeleton that gets the new bones).
     // Clothing tab (section 12.5 MX4c): PlatformWindow (the clipboard of the name boxes).
+    // Clothing creation panel (section 13.6 MX5c): PhysicsAssets (the type of the physics asset box).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
-        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation"
+        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
+        "PhysicsAssets"
     ];
 }

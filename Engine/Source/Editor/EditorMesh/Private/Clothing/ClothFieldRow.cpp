@@ -1,0 +1,67 @@
+#include "ClothFieldRow.h"
+
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 이름 칸과 값 칸의 비율과 여백이다(UE SSplitter 0.3·0.7, 왼쪽 여백 16·12).
+constexpr float ClothFieldNameShare = 0.3f;
+constexpr float ClothFieldValueShare = 0.7f;
+constexpr float ClothFieldNameInset = 16.0f;
+constexpr float ClothFieldValueInset = 12.0f;
+constexpr float ClothFieldRowGap = 2.0f;
+
+} // namespace
+
+Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
+                              const SharedPtr<ui::TextShaper>& shaper, const Text& name,
+                              const Text& toolTip, const SharedPtr<ui::Element>& value,
+                              bool fill) noexcept {
+    auto line =
+        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
+    auto label = ui::MakePlainLabel(allocator, shaper, name, ui::NormalFontSize);
+    if (!line || !label) {
+        return Result<void>::Failure(!line ? line.Error() : label.Error());
+    }
+
+    label.Value()->SetClipping(ui::ElementClipping::OnDemand);
+    Result<void> made = Result<void>::Success();
+    if (!toolTip.IsEmpty()) {
+        made = ui::SetTextToolTip(*label.Value(), allocator, shaper, toolTip);
+        if (made) {
+            made = ui::SetTextToolTip(*value, allocator, shaper, toolTip);
+        }
+    }
+
+    if (made) {
+        made = line.Value()->TryAddSlot(label.Value(), {.rule = ui::StackSizeRule::Fill,
+                                                        .weight = ClothFieldNameShare,
+                                                        .before = ClothFieldNameInset,
+                                                        .alignment = ui::StackAlignment::Center});
+    }
+
+    if (made) {
+        made = line.Value()->TryAddSlot(
+            value, {.rule = ui::StackSizeRule::Fill,
+                    .weight = ClothFieldValueShare,
+                    .before = ClothFieldValueInset,
+                    .after = ClothFieldNameInset,
+                    .alignment = ui::StackAlignment::Center,
+                    .mainAlignment = fill ? ui::StackAlignment::Fill : ui::StackAlignment::Start});
+    }
+
+    if (!made) {
+        return made;
+    }
+
+    return rows.TryAddSlot(line.Value(), {.before = ClothFieldRowGap, .after = ClothFieldRowGap});
+}
+
+} // namespace rocks::editor
