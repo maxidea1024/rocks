@@ -32,10 +32,62 @@ constinit NetStat StatReplMissedDirty{
     "net.repl.missed_dirty", NetStatKind::Counter, NetStatScope::Host,
     NetStatAlways,           NetStatUnit::Count,   "Fields found changed without being marked"};
 
+constinit NetStat StatReplRecordsSent{
+    "net.repl.records_sent", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,           NetStatUnit::Count,   "Object records sent, all connections"};
+
+constinit NetStat StatReplOversize{
+    "net.repl.oversize", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a packet"};
+
+constinit NetStat StatReplSlotsAwaitingReuse{"net.repl.slots_awaiting_reuse",
+                                             NetStatKind::Gauge,
+                                             NetStatScope::Host,
+                                             NetStatAlways,
+                                             NetStatUnit::Count,
+                                             "Destroyed objects some connection has not confirmed"};
+
+constinit NetStat StatReplCreated{"net.repl.created", NetStatKind::Counter,
+                                  NetStatScope::Host, NetStatAlways,
+                                  NetStatUnit::Count, "Objects created from received records"};
+
+constinit NetStat StatReplDestroyed{"net.repl.destroyed", NetStatKind::Counter,
+                                    NetStatScope::Host,   NetStatAlways,
+                                    NetStatUnit::Count,   "Objects destroyed by received records"};
+
+constinit NetStat StatReplCreateReplaced{
+    "net.repl.create_replaced", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Received creates that replaced a live object"};
+
+constinit NetStat StatReplDestroyUnknown{
+    "net.repl.destroy_unknown", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Received destroys of objects that do not exist"};
+
+constinit NetStat StatReplEpochSkipped{
+    "net.repl.epoch_skipped", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "State frames skipped, sent for another world"};
+
+constinit NetStat StatReplApplyRetry{
+    "net.repl.apply_retry", NetStatKind::Counter,
+    NetStatScope::Host,     NetStatAlways,
+    NetStatUnit::Count,     "Objects whose received values are written again later"};
+
+constinit NetStat StatReplApplyRejected{
+    "net.repl.apply_rejected", NetStatKind::Counter,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Received values the object did not take"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
-    NetStat* const stats[] = {&StatQuantizeClamped,  &StatQuantizeRejected, &StatReplObjects,
-                              &StatReplDirtyObjects, &StatReplQuantized,    &StatReplUnchanged,
-                              &StatReplMissedDirty};
+    NetStat* const stats[] = {
+        &StatQuantizeClamped,        &StatQuantizeRejected,   &StatReplObjects,
+        &StatReplDirtyObjects,       &StatReplQuantized,      &StatReplUnchanged,
+        &StatReplMissedDirty,        &StatReplRecordsSent,    &StatReplOversize,
+        &StatReplSlotsAwaitingReuse, &StatReplCreated,        &StatReplDestroyed,
+        &StatReplCreateReplaced,     &StatReplDestroyUnknown, &StatReplEpochSkipped,
+        &StatReplApplyRetry,         &StatReplApplyRejected};
     return NetStatRegistry::TryRegister(stats);
 }
 

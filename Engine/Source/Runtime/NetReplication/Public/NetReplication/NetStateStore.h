@@ -81,6 +81,11 @@ public:
         return HeadOf(ref).objects[ref.cell % ChunkObjects];
     }
 
+    // 받는 쪽은 상태를 먼저 읽고 객체를 나중에 만든다.
+    void SetObject(NetStateRef ref, ObjectHandle object) noexcept {
+        HeadOf(ref).objects[ref.cell % ChunkObjects] = object;
+    }
+
     Span<uint8> State(NetStateRef ref) noexcept {
         return StateOf(ref);
     }

@@ -341,8 +341,9 @@ public abstract class TestsModule : ModuleRules
         ["NetTransport"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The session tests join servers over the in-process network and read net.session values from a settings context.
         ["NetSession"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
-        // The registered type tests build schemas from the reflection fixture classes (Docs/Design/GameNetworking section 6.16).
-        ["NetReplication"] = ["CoreTypeBindings", "Localization", "ReflectionTestFixtures"],
+        // The registered type tests build schemas from the reflection fixture classes (Docs/Design/GameNetworking section 6.16). The object record
+        // tests also run over the in-process connection bed (section 6.17).
+        ["NetReplication"] = ["CoreTypeBindings", "Localization", "NetTestFixtures", "ReflectionTestFixtures"],
         ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
