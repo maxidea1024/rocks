@@ -42,6 +42,7 @@
 #include <SoundGraphTools/SoundGraphCatalog.h>
 #include <SoundGraphTools/SoundGraphSchema.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <UiCore/DragEvent.h>
 #include <UiFramework/Application/Commands.h>
 
