@@ -137,6 +137,42 @@ TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
     app.SetRoot({});
 }
 
+// 열 폭의 합이 머리보다 좁으면 마지막 열 오른쪽도 열 바탕으로 칠한다(머리 줄이 끊겨 보이지 않게).
+TEST(UiFramework_HeaderRowPaintsTheRestLikeAColumn) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    constexpr float ColumnWidth = 120.0f;
+    REQUIRE(header.AddColumn({.id = "Type",
+                              .label = Text::FromValue("Type"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = ColumnWidth}));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    const auto countReaching = [&](float width) noexcept {
+        PaintList list(allocator);
+        int32 found = 0;
+        if (!app.UpdatePaintCache(Geometry::Root({width, 40}, {}), 1) || !header.OnPaint(list, 0)) {
+            return -1;
+        }
+
+        // 바탕·구분선은 왼쪽 끝에서 시작한다. 남은 자리는 열 뒤에서 시작해 오른쪽 끝에 닿는다.
+        for (const PaintBox& box : list.Boxes()) {
+            const float left = box.geometry.render.Apply({}).x;
+            found += left >= ColumnWidth && HeaderNear(left + box.geometry.size.x, width) ? 1 : 0;
+        }
+
+        return found;
+    };
+    CHECK(countReaching(HeaderTestWidth) == 1);
+    CHECK(countReaching(ColumnWidth) == 0);
+    app.SetRoot({});
+}
+
 TEST(UiFramework_HeaderRowOpensColumnMenuOnRightReleaseAndTogglesAll) {
     SystemAllocator allocator;
     auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);

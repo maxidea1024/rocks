@@ -443,6 +443,26 @@ TEST(GraphView_NodePaintTitleStripe) {
                HasRegion(*add, list, divider, style.titleDividerColor, radius);
     };
 
+    // 띠는 테두리보다 나중에 그린다(테두리가 띠의 첫 픽셀을 덮지 않게).
+    REQUIRE(Paint(*add, list));
+    usize borderIndex = list.Boxes().Size();
+    usize stripeIndex = 0;
+    for (usize index = 0; index < list.Boxes().Size(); ++index) {
+        const ui::PaintBox& box = list.Boxes()[index];
+        if (box.roundedBox && Near(box.outlineWidth, style.bodyBorderWidth) &&
+            Near(box.geometry.size.x, add->Layout().size.x) &&
+            Near(box.geometry.size.y, add->Layout().size.y)) {
+            borderIndex = index;
+        }
+
+        if (SameColor(box.color, add->Content().titleColor) &&
+            Near(box.geometry.size.y, style.titleStripeHeight)) {
+            stripeIndex = index;
+        }
+    }
+
+    CHECK(borderIndex < stripeIndex);
+
     // 1:1에서는 스타일 두께 그대로다.
     CHECK(add->Detail() != editor::GraphDetail::Lowest);
     REQUIRE(style.titleStripeHeight >= onePixel());

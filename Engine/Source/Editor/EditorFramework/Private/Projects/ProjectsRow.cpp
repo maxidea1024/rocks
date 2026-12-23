@@ -15,7 +15,7 @@ namespace rocks::editor {
 namespace {
 
 // 행 안 여백과 두 줄·두 칸 사이 간격이다(Element Tree·Outliner 행과 같은 칸 간격).
-constexpr float ProjectsRowPadding = 6.0f;
+constexpr float ProjectsRowPadding = 8.0f;
 constexpr float ProjectsRowLineGap = 2.0f;
 constexpr float ProjectsRowCellGap = 8.0f;
 // 올린 행·번갈이 행 바탕의 불투명도다(Element Tree 행과 같다).

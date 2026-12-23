@@ -297,7 +297,7 @@ inline constexpr MetricKey<float> CommandBindingTableConfirmGapMetric{
     [](const StyleMetrics&) noexcept { return BindingConfirmGap; }};
 inline constexpr MetricKey<Vec4> ChordEditBoxPaddingMetric{
     "ChordEditBox.Padding", 16, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.small, m.spacing.xxSmall, m.spacing.xxSmall, m.spacing.xxSmall};
+        return Vec4{m.spacing.medium, m.spacing.xxSmall, m.spacing.xxSmall, m.spacing.xxSmall};
     }};
 inline constexpr MetricKey<Vec4> ChordEditBoxClearPaddingMetric{
     "ChordEditBox.ClearPadding", 17, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {

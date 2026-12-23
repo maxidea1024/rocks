@@ -28,8 +28,8 @@ namespace rocks::editor {
 namespace {
 
 // 단추 막대·안내 글 여백과 단추 사이 간격이다(Element Tree 위 줄과 같다).
-constexpr Vec4 ProjectsBarPadding{4, 4, 4, 4};
-constexpr float ProjectsButtonGap = 4.0f;
+constexpr Vec4 ProjectsBarPadding{8, 8, 8, 8};
+constexpr float ProjectsButtonGap = 8.0f;
 
 constexpr TextLiteral ProjectsOpenText = Loc("Shell.Projects.Open", "Open");
 constexpr TextLiteral ProjectsOpenToolTipText =

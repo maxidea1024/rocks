@@ -462,7 +462,27 @@ Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) n
             return Result<void>::Failure(made.Error());
         }
 
-        entry.content = AssetEditorContent{.element = Move(made.Value().element),
+        // 독 영역이 없는 창이라 내용 바탕을 여기서 칠한다(다른 편집기의 Details 탭과 같은 Panel).
+        auto panel = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+        Result<void> filled =
+            panel ? Result<void>::Success() : Result<void>::Failure(panel.Error());
+        if (filled) {
+            filled = panel.Value()->SetStyleBrush(ui::StyleBrush::Color(ui::ThemeSlot::Panel));
+        }
+
+        if (filled) {
+            filled = panel.Value()->TryAddChild(made.Value().element);
+        }
+
+        if (!filled) {
+            if (made.Value().release.IsBound()) {
+                made.Value().release.Execute();
+            }
+
+            return filled;
+        }
+
+        entry.content = AssetEditorContent{.element = Move(panel.Value()),
                                            .release = Move(made.Value().release),
                                            .lease = Move(made.Value().lease)};
         return Result<void>::Success();

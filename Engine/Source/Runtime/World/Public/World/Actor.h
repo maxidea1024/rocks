@@ -774,7 +774,7 @@ private:
     // SetEnabled).
     ROCKS_PROPERTY(
         ReadOnly, Notify, Apply = "OnEnabledAssigned", Name = "enabled", ScriptReadOnly, Edit,
-        Category = "Activation",
+        Category = "Activation", DisplayName = "Actor Enabled",
         Help = "Whether the actor is enabled. A disabled actor and its components do not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)

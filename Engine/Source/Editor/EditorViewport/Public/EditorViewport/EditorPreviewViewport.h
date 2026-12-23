@@ -134,6 +134,9 @@ public:
     // 장면은 보이지만 알릴 것이 있을 때 왼쪽 아래에 보이는 글이다(예: 마지막 변경을 보이지 못해
     // 앞의 모습이다). 빈 글이면 지운다. 가운데 안내 글이 있는 동안은 숨는다.
     void SetNotice(Text&& notice) noexcept;
+    // 장면은 그려지지만 보여 줄 것(머티리얼 셰이더 등)이 아직 준비 중인가다. 참이면 앞 그림이
+    // 있어도 "Preparing preview..."를 보인다. 기본은 거짓이다.
+    void SetPreparing(bool preparing) noexcept;
 
     // 알림 글이 지금 보이는가다(시험·진단).
     bool IsNoticeShown() const noexcept;
@@ -203,6 +206,7 @@ private:
     EditorPreviewScene* scene_ = nullptr;
     TargetBounds targetBounds_{};
     Text problem_{};
+    bool isPreparing_ = false;
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
     SharedPtr<ui::TextLabel> hint_{};

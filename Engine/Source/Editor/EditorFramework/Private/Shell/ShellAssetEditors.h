@@ -59,7 +59,7 @@ class ShellExtensions;
 class ShellProgress;
 
 // 기본 공장 창 크기다(논리 픽셀 — Details 하나라 세로로 길다, Strata 33.10절 4).
-inline constexpr uint32 GenericAssetEditorWidth = 480;
+inline constexpr uint32 GenericAssetEditorWidth = 720;
 inline constexpr uint32 GenericAssetEditorHeight = 640;
 
 // 공개 에셋 편집기 host다(Docs/Design/MaterialEditor 5.7절 ME1b2 — UE FAssetEditorToolkit·

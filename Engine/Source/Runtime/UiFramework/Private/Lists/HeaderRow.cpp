@@ -342,6 +342,7 @@ Vec2 HeaderRow::ComputeDesiredSize(float) const noexcept {
 
 Result<void> HeaderRow::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
+    columnsEnd_ = 0.0f;
     if (!splitter_) {
         return Result<void>::Success();
     }
@@ -352,6 +353,17 @@ Result<void> HeaderRow::Arrange(const Geometry& geometry) noexcept {
     const float width = math::Max(0.0f, geometry.size.x - scrollBarReserve_);
     auto arranged =
         splitter_->ArrangeIfNeeded(geometry.MakeChild({width, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    AffineTransform2D toLocal;
+    if (arranged && geometry.layout.TryInverse(toLocal)) {
+        for (const Column& column : columns_) {
+            if (column.visible) {
+                const Geometry& cell = column.cell->GetGeometry();
+                columnsEnd_ = math::Max(
+                    columnsEnd_, toLocal.Apply(cell.layout.Apply(Vec2{cell.size.x, 0.0f})).x);
+            }
+        }
+    }
+
     // 열 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — 26.9절).
     if (arranged && columnMenu_) {
         arranged = columnMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
@@ -366,6 +378,20 @@ Result<void> HeaderRow::OnPaint(PaintList& list, int32 layer) const noexcept {
         auto painted =
             list.TryAddBrush(whole, style_.background.Resolve(list.Theme(), list.ColorContext()),
                              LinearColor{1, 1, 1, 1}, layer);
+        if (!painted) {
+            return painted;
+        }
+    }
+
+    // 열 폭을 따로 정하면 마지막 열 오른쪽이 빈다. 열과 같은 바탕으로 이어 머리 줄이 끊겨 보이지
+    // 않게 한다(열 사이와 같은 틈을 둔다).
+    const float restLeft = columnsEnd_ + style_.splitter.handleSize;
+    const Vec2 rest{whole.size.x - restLeft, whole.size.y - style_.separatorThickness};
+    if (columnsEnd_ > 0.0f && rest.x > 0.0f && rest.y > 0.0f &&
+        style_.column.mode != BrushMode::None) {
+        auto painted = list.TryAddBrush(whole.MakeChild(rest, {1, 0, 0, 1, restLeft, 0}, {}, {}),
+                                        style_.column.Resolve(list.Theme(), list.ColorContext()),
+                                        LinearColor{1, 1, 1, 1}, layer);
         if (!painted) {
             return painted;
         }

@@ -480,6 +480,11 @@ TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
     CHECK(!viewport.IsNoticeShown());
     viewport.SetNotice(Invariant("Old version"));
     CHECK(viewport.IsNoticeShown());
+    // 보여 줄 것이 준비 중이면 앞 그림이 있어도 준비 글이 먼저다.
+    viewport.SetPreparing(true);
+    CHECK(viewport.Hint() == EditorPreviewHint::Preparing && !viewport.IsNoticeShown());
+    viewport.SetPreparing(false);
+    CHECK(viewport.Hint() == EditorPreviewHint::None && viewport.IsNoticeShown());
     viewport.SetNotice(Text());
     CHECK(!viewport.IsNoticeShown());
 }

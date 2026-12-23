@@ -766,20 +766,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         }
     }
 
-    // 제목 칸 위 가장자리 도메인 제목색 띠와 아래 구분선이다(MEG3 — 그라데이션 없음, Lowest도 같은
-    // 칸이 글자 대신이다). 띠도 본문 모양의 조각이라 위 모서리 곡선을 따른다.
-    if (style_.titleStripeHeight > 0.0f) {
-        const LinearColor stripe =
-            disabled ? WithAlpha(content_.titleColor, style_.disabledTitleTextAlpha)
-                     : content_.titleColor;
-        const float height = GraphNodeAtLeastOnePixel(geometry, style_.titleStripeHeight);
-        const Box2<float> band(title.min,
-                               {title.max.x, title.min.y + math::Min(height, title.Size().y)});
-        if (auto painted = fill(band, stripe); !painted) {
-            return painted;
-        }
-    }
-
+    // 제목 칸 아래 구분선이다(MEG3 — 위 가장자리 띠는 테두리 뒤에 그린다).
     if (style_.titleDividerWidth > 0.0f) {
         const float width =
             math::Min(GraphNodeAtLeastOnePixel(geometry, style_.titleDividerWidth), title.Size().y);
@@ -864,6 +851,21 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         if (auto painted = list.TryAddBrush(BoxGeometry(geometry, Box2<float>({0, 0}, size)),
                                             outline, LinearColor{1, 1, 1, 1}, layer);
             !painted) {
+            return painted;
+        }
+    }
+
+    // 제목 칸 위 가장자리의 도메인 제목색 띠다(MEG3 — 그라데이션 없음, Lowest도 같은 칸이 글자
+    // 대신이다). 본문 모양의 조각이라 위 모서리 곡선을 따른다. 테두리보다 나중에 그린다 — 테두리가
+    // 띠의 첫 픽셀을 덮으면 축소 화면의 1픽셀 띠가 통째로 가려진다.
+    if (style_.titleStripeHeight > 0.0f) {
+        const LinearColor stripe =
+            disabled ? WithAlpha(content_.titleColor, style_.disabledTitleTextAlpha)
+                     : content_.titleColor;
+        const float height = GraphNodeAtLeastOnePixel(geometry, style_.titleStripeHeight);
+        const Box2<float> band(title.min,
+                               {title.max.x, title.min.y + math::Min(height, title.Size().y)});
+        if (auto painted = fill(band, stripe); !painted) {
             return painted;
         }
     }

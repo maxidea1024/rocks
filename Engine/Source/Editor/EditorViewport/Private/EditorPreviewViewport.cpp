@@ -200,6 +200,13 @@ void EditorPreviewViewport::SetProblem(Text&& problem) noexcept {
     UpdateHint();
 }
 
+void EditorPreviewViewport::SetPreparing(bool preparing) noexcept {
+    if (isPreparing_ != preparing) {
+        isPreparing_ = preparing;
+        UpdateHint();
+    }
+}
+
 void EditorPreviewViewport::SetNotice(Text&& notice) noexcept {
     hasNotice_ = !notice.IsEmpty();
     if (!noticeLabel_) {
@@ -407,8 +414,8 @@ EditorPreviewHint EditorPreviewViewport::CurrentHint() const noexcept {
         return EditorPreviewHint::Unavailable;
     }
 
-    return framePending_ && !view_->HasSceneImage() ? EditorPreviewHint::Preparing
-                                                    : EditorPreviewHint::None;
+    return isPreparing_ || (framePending_ && !view_->HasSceneImage()) ? EditorPreviewHint::Preparing
+                                                                      : EditorPreviewHint::None;
 }
 
 void EditorPreviewViewport::UpdateHint() noexcept {

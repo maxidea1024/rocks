@@ -20,6 +20,13 @@ namespace {
 constexpr LogCategory LogToolBar{"ToolElements.ToolBar"};
 // 스타일을 다시 지을 때 초점을 옮겨 줄 사용자다(ClippingRow 정리와 같은 사용자 0).
 constexpr uint32 ToolBarFocusUser = 0;
+// 위젯 이름의 색이다. 스타일이 전경색을 물려받게 두면 옆 단추 글자와 같은 색으로 쓴다(이름은 단추
+// 밖에 있어 단추의 전경색을 받지 못한다).
+ColorRef WidgetLabelColor(const ToolBarStyle& style) noexcept {
+    const ColorRef inherited{ColorSource::Foreground};
+    return style.label.color == inherited ? style.button.normalForeground : style.label.color;
+}
+
 // 넘침 버튼 접근 이름이다(Docs/Design/UiToolkit 32.4절).
 constexpr TextLiteral OverflowAccessibleName = Loc("ToolElements.ToolBar.More", "More");
 
@@ -216,7 +223,7 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
                 return ElementResult::Failure(ErrorCode::OutOfMemory);
             }
 
-            label.Value()->SetColor(style.label.color);
+            label.Value()->SetColor(WidgetLabelColor(style));
             label.Value()->SetVisibility(Visibility::HitTestInvisible);
             // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
             auto built = padded.Value()->SetStyleBrush(StyleBrush::None());
@@ -406,7 +413,7 @@ Result<void> ToolBar::RestyleWidgetCell(usize index) noexcept {
         return done;
     }
 
-    cell.label->SetColor(CellStyle(cell).label.color);
+    cell.label->SetColor(WidgetLabelColor(CellStyle(cell)));
     done = cell.labelFrame->SetPadding(CellStyle(cell).widgetLabelPadding);
     if (done) {
         done = BindPlainLabel(*cell.label, shaper_, BlankIfEmpty(blocks_[index]->label),

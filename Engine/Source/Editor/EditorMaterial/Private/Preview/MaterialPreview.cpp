@@ -376,6 +376,7 @@ void MaterialPreview::UpdateSlots() noexcept {
 void MaterialPreview::UpdateProblem() noexcept {
     MaterialPreviewProblem problem = MaterialPreviewProblem::None;
     bool isOld = false;
+    bool isPreparing = false;
     if (!edited_.isSurface) {
         problem = MaterialPreviewProblem::Domain;
     } else {
@@ -398,9 +399,13 @@ void MaterialPreview::UpdateProblem() noexcept {
             problem = MaterialPreviewProblem::Material;
         } else {
             isOld = isKnown && info.refreshFailed;
+            // 셰이더가 서기 전에는 장면이 검거나 비어 보인다 — 준비 중임을 알린다.
+            isPreparing =
+                materials != nullptr && (!isKnown || info.state != MaterialRenderState::Ready);
         }
     }
 
+    viewport_->SetPreparing(isPreparing);
     if (isOld != isOld_) {
         isOld_ = isOld;
         viewport_->SetNotice(isOld ? Text(MaterialPreviewOldText) : Text());

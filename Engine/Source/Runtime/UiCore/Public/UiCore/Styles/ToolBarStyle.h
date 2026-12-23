@@ -51,7 +51,7 @@ inline constexpr float StatusBarToolBarIconSize = 16.0f;
 // 않는다(값만 같게 둔다).
 // 위젯 칸 라벨 여백 기본값이다(UE SWidgetBlock 라벨 칸 Padding (2, 0, 6, 0) + 글자 오른쪽
 // IconRightPadding 4 — SWidgetBlock.cpp 172·214–222행).
-inline constexpr Vec4 ToolBarWidgetLabelPadding{2.0f, 0.0f, 10.0f, 0.0f};
+inline constexpr Vec4 ToolBarWidgetLabelPadding{6.0f, 0.0f, 10.0f, 0.0f};
 
 struct ToolBarStyle {
     StyleBrush background{};

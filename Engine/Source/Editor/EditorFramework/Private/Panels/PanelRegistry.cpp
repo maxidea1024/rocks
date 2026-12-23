@@ -3,6 +3,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
 
@@ -140,6 +142,18 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
         Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})", id,
                    ErrorCodeName(header.Error()));
         return Result<ui::DockTabViews>::Failure(header.Error());
+    }
+
+    // 탭이 좁아지면 이름 끝을 줄인다(UE SDockTab LabelOverflowPolicy 기본값 Ellipsis). 실패해도
+    // 탭은 뜬다.
+    if (services_.shaper) {
+        if (auto shortened = ui::EnableEllipsis(*header.Value(), allocator, services_.shaper,
+                                                ui::FontStyle{}.size);
+            !shortened) {
+            Log::Warning(LogEditorFramework,
+                         "The tab name of panel '{Panel}' cannot be shortened ({Error})", id,
+                         ErrorCodeName(shortened.Error()));
+        }
     }
 
     // 탭 내용은 등록부가 든 자리다(id는 spawner가 쥔 고정 문자열이다).

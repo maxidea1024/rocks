@@ -1,6 +1,7 @@
 #include "ShellStatusBar.h"
 
 #include "ProgressWindowView.h"
+#include "ShellStatusRow.h"
 
 #include <Base/InitializerList.h>
 #include <Localization/Loc.h>
@@ -9,9 +10,9 @@
 #include <UiCore/Brush.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -20,6 +21,10 @@ namespace {
 
 // 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
 constexpr float StatusBarProgressListRowSpacing = 8.0f;
+// 진행 펼침 목록의 둘레 여백이다(메뉴 패널 여백 4는 글이 테두리에 붙어 보인다).
+constexpr Vec4 StatusBarProgressListPadding{8.0f, 8.0f, 8.0f, 8.0f};
+// 상태 글이 이보다 좁게 남으면 숨긴다(말줄임해도 읽을 글자가 남지 않는다).
+constexpr float StatusBarTextMinWidth = 80.0f;
 // 상태 표시줄 글이다.
 constexpr TextLiteral StatusReadyText = Loc("Shell.Status.Ready", "Ready");
 
@@ -76,13 +81,20 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
         return Result<ShellStatusBar>::Failure(statusLabel.Error());
     }
 
+    // 긴 글("Game modules not loaded" 등)은 좁은 창에서 말줄임한다.
+    if (auto ellipsis =
+            ui::EnableEllipsis(*statusLabel.Value(), allocator, shaper, ui::FontStyle{}.size);
+        !ellipsis) {
+        return Result<ShellStatusBar>::Failure(ellipsis.Error());
+    }
+
     auto progress = SharedPtr<StatusBarProgressArea>::TryMake(allocator, allocator, shaper);
     if (!progress) {
         return Result<ShellStatusBar>::Failure(progress.Error());
     }
 
     const StatusBarProgressListStyle listStyle{.background = menuStyle.Value().background,
-                                               .padding = menuStyle.Value().panelPadding,
+                                               .padding = StatusBarProgressListPadding,
                                                .width = progressWidth.Value(),
                                                .barHeight = progressBarHeight.Value(),
                                                .rowSpacing = StatusBarProgressListRowSpacing};
@@ -94,7 +106,7 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
         return Result<ShellStatusBar>::Failure(built.Error());
     }
 
-    auto statusRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    auto statusRow = SharedPtr<ShellStatusRow>::TryMake(allocator, allocator);
     auto toolBar = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
     auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     auto heightBox = SharedPtr<ui::SizeBox>::TryMake(allocator, allocator);
@@ -107,44 +119,43 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
 
     // 부품마다 구획으로 두른다: 왼쪽 서랍 단추 줄(칸마다 자기 구획 — UE 상태 표시줄 Content Drawer·
     // Output Log), 상태 글, 도구 막대, 오른쪽 진행 영역이다.
-    const auto addSection = [&](const SharedPtr<ui::Element>& content, Vec4 padding,
-                                ui::StackAlignment alignment,
-                                const ui::StackSlot& slot) noexcept -> Result<void> {
+    const auto makeSection =
+        [&](const SharedPtr<ui::Element>& content, Vec4 padding,
+            float minVisibleContentWidth) noexcept -> Result<SharedPtr<ui::Element>> {
         auto section = SharedPtr<ui::BarSection>::TryMake(allocator, allocator);
         if (!section) {
-            return Result<void>::Failure(section.Error());
+            return Result<SharedPtr<ui::Element>>::Failure(section.Error());
         }
 
-        if (auto ready = section.Value()->Initialize({.content = content,
-                                                      .background = sectionBrush.Value(),
-                                                      .margin = sectionMargin.Value(),
-                                                      .padding = padding,
-                                                      .verticalAlignment = alignment});
+        if (auto ready =
+                section.Value()->Initialize({.content = content,
+                                             .background = sectionBrush.Value(),
+                                             .margin = sectionMargin.Value(),
+                                             .padding = padding,
+                                             .verticalAlignment = ui::StackAlignment::Center,
+                                             .minVisibleContentWidth = minVisibleContentWidth});
             !ready) {
-            return ready;
+            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
         }
 
-        return statusRow.Value()->TryAddSlot(section.Value(), slot);
+        return Result<SharedPtr<ui::Element>>::Success(section.Value());
     };
-    Result<void> rowAdded = Result<void>::Success();
-    if (drawers) {
-        rowAdded = statusRow.Value()->TryAddSlot(drawers, ui::Auto);
+    // 짧은 상태 글은 다 들어갈 때만 보인다(좁은 창에서 한 글자만 남아 깨져 보이지 않게). 도구
+    // 막대는 줄이 자리를 주지 않으면(폭 0) 숨는다.
+    auto statusSection =
+        makeSection(statusLabel.Value(), sectionPadding.Value(), StatusBarTextMinWidth);
+    auto toolBarSection = makeSection(toolBar.Value(), {}, height.Value());
+    auto progressSection = makeSection(progress.Value()->Root(), sectionPadding.Value(), 0.0f);
+    if (!statusSection || !toolBarSection || !progressSection) {
+        return Result<ShellStatusBar>::Failure(!statusSection    ? statusSection.Error()
+                                               : !toolBarSection ? toolBarSection.Error()
+                                                                 : progressSection.Error());
     }
 
-    if (rowAdded) {
-        rowAdded = addSection(statusLabel.Value(), sectionPadding.Value(),
-                              ui::StackAlignment::Center, ui::Fill(1));
-    }
-
-    if (rowAdded) {
-        rowAdded = addSection(toolBar.Value(), {}, ui::StackAlignment::Center, ui::Auto);
-    }
-
-    if (rowAdded) {
-        rowAdded = addSection(progress.Value()->Root(), sectionPadding.Value(),
-                              ui::StackAlignment::Center, ui::Auto);
-    }
-
+    Result<void> rowAdded = statusRow.Value()->Initialize({.drawers = drawers,
+                                                           .status = statusSection.Value(),
+                                                           .toolBar = toolBarSection.Value(),
+                                                           .progress = progressSection.Value()});
     if (rowAdded) {
         rowAdded = heightBox.Value()->SetHeightOverride(height.Value());
     }

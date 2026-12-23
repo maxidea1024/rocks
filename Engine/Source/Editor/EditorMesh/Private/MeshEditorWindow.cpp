@@ -45,9 +45,9 @@ namespace rocks::editor {
 namespace {
 
 // 기본 배치다(6.1절·6.7절 4). 정적 메시는 UE v6 계수(viewport 0.7, 오른쪽 기둥 0.25)를 합으로 나눈
-// 몫, 스킨 메시는 UE v5의 오른쪽 0.2다(Toolbox·위 묶음 전 — MXD4).
+// 몫이다. 스킨 메시도 같은 몫이다(UE v5는 0.2 — 기본 창 폭에서는 슬롯·LOD 줄이 잘린다, MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
-constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
+constexpr float SkeletalMeshEditorDetailsShare = StaticMeshEditorDetailsShare;
 // Viewport 안내 글의 줄바꿈 폭이다(0 = 칸이 준 폭에서 나눈다 — TextLabel SetLayoutOptions).
 constexpr float MeshEditorHintWrapWidth = 0.0f;
 // 펼친 빌드 묶음의 self-test 캡처다.

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
@@ -577,6 +578,45 @@ TEST(ToolElements_BarSectionRejectsInvalidArguments) {
     REQUIRE(section.Value()->Initialize({.content = content.Value(), .background = panel}));
     CHECK(section.Value()->Initialize({.content = content.Value(), .background = panel}).Error() ==
           ErrorCode::AlreadyExists);
+}
+
+// 내용 폭이 최소 폭보다 좁은 구획은 바탕만 남기고 내용을 그리지 않는다(잘린 글 조각이 남지
+// 않게). 넓어지면 돌아온다. 최소 폭이 0인 구획과 최소 폭은 넘는 구획은 그대로 그린다.
+TEST(ToolElements_BarSectionHidesClippedContent) {
+    SystemAllocator allocator;
+    constexpr float Half = DrawerContentSize * 0.5f;
+    const struct {
+        float minimum;
+        bool hides;
+    } cases[] = {{0.0f, false},
+                 {Half * 0.5f, false},
+                 {Half + 1.0f, true},
+                 // 원하는 폭보다 큰 최소 폭은 원하는 폭으로 본다.
+                 {DrawerContentSize * 2.0f, true}};
+    for (const auto& [minimum, hides] : cases) {
+        auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto section = SharedPtr<BarSection>::TryMake(allocator, allocator);
+        REQUIRE(content && section);
+        content.Value()->SetDesiredSize({DrawerContentSize, DrawerContentSize});
+        REQUIRE(section.Value()->Initialize({.content = content.Value(),
+                                             .background = StyleBrush::Color(ThemeSlot::Panel),
+                                             .minVisibleContentWidth = minimum}));
+        Application app(allocator);
+        app.SetRoot(section.Value());
+        const auto paintedBoxes = [&](float width) noexcept -> usize {
+            const auto cache =
+                app.UpdatePaintCache(Geometry::Root({width, DrawerContentSize}, {}), 1);
+            return cache ? cache.Value()->List().Boxes().Size() : 0;
+        };
+        // 바탕과 내용 상자 둘이다.
+        CHECK(paintedBoxes(DrawerContentSize) == 2);
+        CHECK(!section.Value()->HidesContent());
+        CHECK(paintedBoxes(Half) == (hides ? 1u : 2u));
+        CHECK(section.Value()->HidesContent() == hides);
+        CHECK(paintedBoxes(DrawerContentSize) == 2);
+        CHECK(!section.Value()->HidesContent());
+        app.SetRoot({});
+    }
 }
 
 // FinishAnimations는 열기·닫기 애니메이션을 끝값으로 바로 끝낸다(닫힘은 층에서 뗀다).

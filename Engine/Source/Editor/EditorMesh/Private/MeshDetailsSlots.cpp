@@ -91,7 +91,7 @@ constexpr TextLiteral DeleteWarningText =
 
 // 슬롯 이름 칸 최소 폭이다. UE는 160(SMaterialSlotWidget MinDesiredWidth — PCH)이지만 창 기본 폭의
 // 값 칸보다 넓어 지우기 단추가 칸 밖으로 잘린다. 남는 폭은 어차피 이름 칸이 채운다.
-constexpr float SlotNameMinWidth = 72.0f;
+constexpr float SlotNameMinWidth = 40.0f;
 // 행 안 작은 아이콘 단추의 아이콘 크기다(Inspector 값 칸 아이콘과 같다).
 constexpr Vec2 SlotIconSize{12, 12};
 // 줄 안 칸 사이 여백이다.
