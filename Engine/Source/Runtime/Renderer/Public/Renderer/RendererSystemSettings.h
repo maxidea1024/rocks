@@ -84,6 +84,9 @@ struct RendererSystemSettings {
     LightDistanceSettings lightDistance;
     // render.view_distance_scale이다(53.5절 — 메시 그리기 거리와 WPO 끄기 거리의 배율).
     double viewDistanceScale = 1.0;
+    // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
+    // GraphResourcePool::SetTransientAliasing으로 넘긴다.
+    bool transientAliasing = true;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.

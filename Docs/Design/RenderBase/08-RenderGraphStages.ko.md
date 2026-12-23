@@ -8,7 +8,7 @@
 | RG2 | 프레임 안 풀 재사용(수명이 겹치지 않는 같은 desc), begin·end 분리 전이, 그래프 안 업로드 | RG1·GX8 | 겹치지 않는 수명의 같은 desc 자원이 실제 객체 하나를 공유, 분리 전이의 begin·end 위치가 기대 열과 일치(native split 없는 backend는 end 하나로 낮춘 열과 일치), 분리 전후 픽셀 동일 |
 | RG3 | 병렬 기록, render pass 병합(같은 attachment 연속 raster pass, UE `r.RDG.MergeRenderPasses` — subpass 없음, 개정 40) | RG2·CP2·GX11 | 병렬·직렬 결과 동일, 병합 구간 전이 0, GLES에서 병합 켬·끔 픽셀 동일 |
 | RG4 | async compute overlap(fork/join, 수명 연장, 병합과 배타) | RG3·GX1(async compute 표시) | 계획 API06 직렬·비동기 결과 일치, 실제 queue 겹침 계측. 설계·구현: 아래 "RG4 async compute 설계(개정 32)"(D3D12·그래프 구현, Vulkan compute queue 경로는 maintenance9 장치에서 후속) |
-| RG5 | transient aliasing. 지원하지 않는 backend는 풀 | RG4·GX12 | alias 켬·끔 픽셀 동일, transient 최대 사용량 감소 계측, 검증 오류 0. 설계·구현: 아래 "GX12·RG5 transient aliasing 설계(개정 33)"(D3D12·Vulkan, async 자원 aliasing은 설정으로만) |
+| RG5 | transient aliasing. 지원하지 않는 backend는 풀. `render.graph.transient_aliasing`(UE `r.RDG.TransientAllocator`)을 끄면 풀(개정 96) | RG4·GX12 | alias 켬·끔 픽셀 동일, transient 최대 사용량 감소 계측, 검증 오류 0. 설계·구현: 아래 "GX12·RG5 transient aliasing 설계(개정 33)"(D3D12·Vulkan, async 자원 aliasing은 설정으로만) |
 | (결정 R6) | copy queue | — | 확정(개정 32): 그래프 밖 업로드·스트리밍 계층. 그래프 단계 없음 |
 
 **구현(2026-11-17, RG1).** 새 모듈 `Engine/Source/Runtime/RenderGraph`(의존 RenderBase·Graphics·TraceCapture, 3절 배치). 계약은 [렌더 기반 구현](../../Implementation/RenderBase.ko.md) 9절이다. 선행 가운데 RB4(파라미터 구조체)·GX1·GX2·GX4는 아직 없으므로 범위를 줄여 앞당겼다(사용자 지시 "렌더 그래프도 미리 하자").
