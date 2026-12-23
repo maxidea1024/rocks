@@ -1,0 +1,56 @@
+// 셰이더 print의 글자 그리기다(엔진 셰이더 타입 DebugPrintTextVertex·DebugPrintTextPixel — Docs/Design/Renderer 52.12절
+// TLV7b1, UE ShaderPrintDraw.usf DrawSymbolsVS·DrawSymbolsPS). glyph마다 인스턴스 둘(그림자, 본체)이고 사각형 정점 여섯을
+// 정점 번호로 만든다. 표시 대상이 sRGB 형식이라 저장된 표시 색을 선형으로 되돌려 쓴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Debug/DebugPrintCommon.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintTextParameters.rsh"
+
+// 그림자 밀림(글자 크기 배율 — UE (0.2, −0.2), clip y가 위)이다.
+static const float2 DebugPrintShadowOffset = float2(0.2, -0.2);
+// 사각형 삼각형 둘의 꼭짓점(bit 1 = 오른쪽, bit 0 = 아래)이다.
+static const uint DebugPrintQuadCorners[6] = {0, 1, 2, 2, 1, 3};
+
+struct DebugPrintTextVaryings {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint code : TEXCOORD1;
+    nointerpolation float3 color : TEXCOORD2;
+};
+
+#if defined(ROCKS_VERTEX_SHADER)
+DebugPrintTextVaryings DebugPrintTextVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint glyphBase = DebugPrintGlyphBase(printTextEntries[DebugPrintMaxCharactersWord],
+                                               printTextEntries[DebugPrintMaxLinesWord],
+                                               printTextEntries[DebugPrintMaxTrianglesWord]);
+    const uint at = glyphBase + (instanceId >> 1u) * DebugPrintCharacterWords;
+    const bool shadow = (instanceId & 1u) == 0u;
+    const float2 fontSize = asfloat(
+        uint2(printTextEntries[DebugPrintFontSizeWord], printTextEntries[DebugPrintFontSizeWord + 1u]));
+    const float2 center = DebugPrintUnpackPosition(printTextEntries[at]);
+    const uint corner = DebugPrintQuadCorners[vertexId];
+    DebugPrintTextVaryings output;
+    output.uv = float2(float(corner >> 1u), float(corner & 1u));
+    // 글자 크기는 해상도로 나눈 값이라 clip 반폭이 곧 글자 폭이다(±크기 = 화면 폭의 크기 배).
+    const float2 local = float2(output.uv.x, 1.0 - output.uv.y) * 2.0 - 1.0;
+    float2 clip = local * fontSize + float2(center.x, 1.0 - center.y) * 2.0 - 1.0;
+    if (shadow) {
+        clip += fontSize * DebugPrintShadowOffset;
+    }
+
+    output.position = float4(clip, 0.0, 1.0);
+    output.code = printTextEntries[at + 1u];
+    output.color = shadow ? float3(0.0, 0.0, 0.0) : DebugPrintUnpackTypeColor(printTextEntries[at + 2u]);
+    return output;
+}
+#endif
+
+#if defined(ROCKS_PIXEL_SHADER)
+#define MINI_FONT_TEXTURE printTextFont
+#include "/Engine/Private/Common/MiniFont.rsh"
+
+float4 DebugPrintTextPixel(DebugPrintTextVaryings input) : SV_Target0 {
+    const float alpha = SampleMiniFont(int(input.code), int2(floor(input.uv * float(MiniFontCharacterRes))));
+    return float4(SrgbToLinear(input.color) * alpha, alpha);
+}
+#endif

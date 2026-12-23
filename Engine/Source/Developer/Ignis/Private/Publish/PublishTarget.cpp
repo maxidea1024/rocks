@@ -244,6 +244,11 @@ Result<void> AddPath(const AssetIndexEntry& entry, Array<String>& out) noexcept 
 
 } // namespace PublishTarget_cpp
 
+AssetId FindLinkedData(EditorPackageSet& packages, AssetId level) noexcept {
+    auto entry = packages.Index()->FindById(level);
+    return PublishTarget_cpp::LinkedData(packages, level, entry ? entry.Value() : nullptr);
+}
+
 Result<void> ResolvePublishTarget(EditorPackageSet& packages, AssetId level,
                                   PublishTarget& out) noexcept {
     using namespace PublishTarget_cpp;

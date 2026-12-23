@@ -46,6 +46,7 @@ enum class FingerprintKind : uint32 {
     Instance = 1,
     Light = 2,
     Level = 3,
+    Bake = 4,
 };
 
 // 지문 하나의 머리를 쓴다.

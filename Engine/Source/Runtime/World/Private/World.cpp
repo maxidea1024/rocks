@@ -287,6 +287,26 @@ Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::AddPostProcessSource(ObjectHandle component) noexcept {
+    for (const ObjectHandle source : postProcessSources_) {
+        if (source == component) {
+            return Result<void>::Success();
+        }
+    }
+
+    return postProcessSources_.TryPushBack(component);
+}
+
+void World::RemovePostProcessSource(ObjectHandle component) noexcept {
+    for (usize index = 0; index < postProcessSources_.Size(); ++index) {
+        if (postProcessSources_[index] == component) {
+            postProcessSources_[index] = postProcessSources_[postProcessSources_.Size() - 1];
+            (void)postProcessSources_.TryPopBack();
+            return;
+        }
+    }
+}
+
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
     if (settings_ == nullptr) {
         collisionProfiles_ = CollisionProfileTable(allocator_);
@@ -885,6 +905,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         for (EngineStageSlot& stage : engineStages_) {
             stage = {};
         }
+
         // 재생성 묶음이 놓지 않은 자리는 계약 위반이다(크게 알리고 장부 칸을 한 번 놓는다 — 32.76절
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
@@ -997,6 +1018,7 @@ WorldStats World::Stats() const noexcept {
             ++stats.pendingLifeSpans;
         }
     }
+
     for (uint32 index = 0; index < TickPhaseCount; ++index) {
         stats.phaseNanoseconds[index] = phaseNanoseconds_[index];
     }

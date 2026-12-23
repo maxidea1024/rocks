@@ -1,0 +1,76 @@
+// 색 보정 가시화의 세 그림에 쓸 칸을 세는 CS다(엔진 셰이더 타입 VisualizeColorGradingBinCompute — Docs/Design/Renderer
+// 51.8.7절 PP5b, UE ColorGradingParade.usf·ColorGradingVectorScope.usf·ColorGradingHistogram.usf의 Build 단계). 입력은
+// tone map 뒤 부호화 값이고, 버퍼는 앞 pass가 0으로 지웠다.
+//
+// root 상수 VisualizeColorGradingBinRoot(C++ VisualizeColorGradingBinConstants):
+//   - scopeBinSizes: 화면 폭·높이, parade 열 수, 열 하나가 평균하는 픽셀 열 수.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeColorGradingBinConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeColorGradingBinParameters.rsh"
+#include "/Engine/Private/PostProcess/Color/ColorScopes.rsh"
+
+// parade가 보이는 값의 범위다(UE MinValue·MaxValue).
+static const float ColorScopeParadeMinimum = -0.1;
+static const float ColorScopeParadeRange = 1.2;
+// BT.709 Cb·Cr이다.
+static const float3 ColorScopeBlueWeights = float3(-0.114572, -0.385428, 0.5);
+static const float3 ColorScopeRedWeights = float3(0.5, -0.454153, -0.045847);
+// 회색은 Cb·Cr이 두 칸의 정확히 사이다. 장치마다 갈리지 않게 늘 위 칸으로 보낸다.
+static const float ColorScopeTieOffset = 1.0 / 1024.0;
+
+// 0–1 값의 가장 가까운 칸이다.
+uint ColorScopeNearestBin(float value, float tieOffset) {
+    const float last = float(ColorScopeBins - 1u);
+    return uint(floor(min(saturate(value) * last + 0.5 + tieOffset, last)));
+}
+
+void ColorScopeCount(uint index, uint amount) {
+    uint previous = 0u;
+    scopeBinCounts.InterlockedAdd(index * 4u, amount, previous);
+}
+
+void ColorScopeCountHistogram(uint columns, uint channel, float value) {
+    uint previous = 0u;
+    uint ignored = 0u;
+    const uint index = ColorScopeHistogramIndex(columns, channel, ColorScopeNearestBin(value, 0.0));
+    scopeBinCounts.InterlockedAdd(index * 4u, 1u, previous);
+    scopeBinCounts.InterlockedMax(ColorScopeLargestIndex(columns, channel) * 4u, previous + 1u, ignored);
+}
+
+void ColorScopeCountParade(uint column, uint channel, float value) {
+    const float last = float(ColorScopeBins - 1u);
+    const float position = saturate((value - ColorScopeParadeMinimum) / ColorScopeParadeRange) * last;
+    const float share = frac(position);
+    ColorScopeCount(ColorScopeParadeIndex(column, channel, uint(floor(position))),
+                    uint((1.0 - share) * ColorScopeFraction));
+    ColorScopeCount(ColorScopeParadeIndex(column, channel, uint(ceil(position))), uint(share * ColorScopeFraction));
+}
+
+[numthreads(8, 8, 1)]
+void VisualizeColorGradingBinCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint4 sizes = uint4(VisualizeColorGradingBinRoot.scopeBinSizes);
+    const uint2 pixel = threadId.xy;
+    if (all(pixel < sizes.xy)) {
+        const float3 color = scopeBinColor.Load(int3(int2(pixel), 0)).rgb;
+        ColorScopeCountHistogram(sizes.z, 0u, color.r);
+        ColorScopeCountHistogram(sizes.z, 1u, color.g);
+        ColorScopeCountHistogram(sizes.z, 2u, color.b);
+
+        const uint blueBin = ColorScopeNearestBin(dot(color, ColorScopeBlueWeights) + 0.5, ColorScopeTieOffset);
+        const uint redBin = ColorScopeNearestBin(dot(color, ColorScopeRedWeights) + 0.5, ColorScopeTieOffset);
+        ColorScopeCount(ColorScopeVectorIndex(sizes.z, blueBin, redBin), 1u);
+
+        const uint column = pixel.x / sizes.w;
+        if (pixel.x == column * sizes.w && column < sizes.z) {
+            float3 sum = color;
+            for (uint offset = 1u; offset < sizes.w; ++offset) {
+                sum += scopeBinColor.Load(int3(int2(pixel.x + offset, pixel.y), 0)).rgb;
+            }
+
+            const float3 average = sum / float(sizes.w);
+            ColorScopeCountParade(column, 0u, average.r);
+            ColorScopeCountParade(column, 1u, average.g);
+            ColorScopeCountParade(column, 2u, average.b);
+        }
+    }
+}

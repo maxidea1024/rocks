@@ -144,6 +144,9 @@ private:
     uint64 fontSerialPainted_ = 0;
     // 이 창이 마지막으로 본 UI 렌더러 텍스처 내용 revision이다(Docs/Design/UiToolkit 41.18절).
     uint64 textureContentSeen_ = 0;
+    // 이 창이 마지막으로 그렸을 때의 UiRenderer::OutputRevision이다(색각 설정이 바뀌면 다시
+    // 그린다).
+    uint64 outputRevisionSeen_ = 0;
     // 창 서비스다(33.3절 — 만들지 못한 서비스는 비어 있고 그 기능이 꺼진다).
     SharedPtr<WindowTextInput> textInput_;
     SharedPtr<WindowCursor> cursor_;

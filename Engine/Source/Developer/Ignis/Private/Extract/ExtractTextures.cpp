@@ -26,12 +26,6 @@ namespace extract_textures {
 
 namespace {
 
-// IGN023·IGN030 detail이다: 1 하늘 cube, 2 IES 텍스처, 3 rect 광원의 source texture. IGN030은 위
-// 32bit에 원인 AssetDiagnosticCode를 둔다.
-constexpr uint64 SkyTextureDetail = 1;
-constexpr uint64 IesTextureDetail = 2;
-constexpr uint64 LightSourceTextureDetail = 3;
-constexpr uint32 CauseShift = 32;
 // RGBA32F texel 하나의 byte 수다.
 constexpr uint64 TexelBytes = 4 * sizeof(float);
 // 하늘 범위다(UE bClampToFP16 — 처리 cube는 FP16, MaxHalfFloat).
@@ -49,7 +43,7 @@ constexpr bake_texture::BakeTextureOptions FirstMipOptions{TextureLinearChannels
 // IGN030 detail이다(위 설명).
 uint64 TextureFailureDetail(uint64 texture,
                             const bake_texture::BakeTextureFailure& failure) noexcept {
-    return texture | (static_cast<uint64>(failure.cause) << CauseShift);
+    return texture | (static_cast<uint64>(failure.cause) << DiagnosticCauseShift);
 }
 
 // 풀 텍스처 하나다(에셋 단위 — 같은 에셋을 같은 곳에 쓰는 광원은 한 job을 나눈다). 게임 스레드가

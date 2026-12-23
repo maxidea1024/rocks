@@ -6,6 +6,7 @@
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/DisplayOutput.h>
 
 namespace sandbox::screen {
 
@@ -167,6 +168,19 @@ ScreenRenderer::~ScreenRenderer() noexcept = default;
 
 namespace {
 
+// 화면에 나올 view의 표시 색 형식이다. 화면 view가 없으면 SDR이다.
+graphics::PixelFormat ViewOutputFormat(const ScreenPacket& packet) noexcept {
+    for (const render::RendererFramePacket& scene : packet.scenes) {
+        for (const render::ViewDesc& view : scene.views) {
+            if (view.outputTarget.IsNull()) {
+                return render::DisplayOutputFormat(view.displayOutput);
+            }
+        }
+    }
+
+    return OutputFormat;
+}
+
 // layout의 PS 텍스처 slot이다(없으면 SetTexture가 무시하는 범위 밖 slot).
 uint32 TextureSlotOf(const shader::ShaderBindingLayout* layout, StringView name) noexcept {
     auto slot = layout != nullptr ? graphics::FindTextureSlot(*layout, name)
@@ -175,6 +189,15 @@ uint32 TextureSlotOf(const shader::ShaderBindingLayout* layout, StringView name)
 }
 
 } // namespace
+
+void ScreenTarget::Declare(render::GraphPassAccesses& accesses,
+                           const graphics::ClearColor& clear) const noexcept {
+    if (IsLayer()) {
+        accesses.RenderTarget(layer, render::GraphLoadAction::Clear, clear);
+    } else {
+        accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Clear, clear);
+    }
+}
 
 Result<void> ScreenRenderer::PrepareRequests() noexcept {
     render::ShaderSet* set = resources_.Shaders();
@@ -350,18 +373,19 @@ bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context) noexce
 
 // 그래프를 실행하고 capture를 읽는다(그래프 실패는 lane 실패로 남긴다).
 bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
-                                       render::RenderGraph& graph,
-                                       graphics::SwapChainHandle swapChain,
+                                       render::RenderGraph& graph, const ScreenTarget& target,
+                                       graphics::PixelFormat format,
                                        const ScreenPacket& packet) noexcept {
     if (!scenes_.IsOpen() || (packet.scenes.IsEmpty() && packet.removedScenes.IsEmpty())) {
         return false;
     }
 
     sceneOutputs_.Clear();
-    // 렌더러 후처리 사슬이 스왑체인에 바로 쓴다(Renderer 29.2절 RS6a — 첫 view가 지운다).
+    // 렌더러 후처리 사슬이 대상에 바로 쓴다(Renderer 29.2절 RS6a — 첫 view가 지운다).
     render::RendererDisplayTarget display;
-    display.swapChain = swapChain;
-    display.format = OutputFormat;
+    display.swapChain = target.swapChain;
+    display.texture = target.layer;
+    display.format = format;
     display.clear = packet.clear;
     scenes_.SetSubsurfaceSamplingChannel(packet.subsurfaceSamplingChannel);
     scenes_.SetMaxAnisotropy(packet.maxAnisotropy);
@@ -389,7 +413,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
 }
 
 bool ScreenRenderer::AddTonemapPass(render::RenderGraph& graph, render::GraphTexture sceneColor,
-                                    graphics::SwapChainHandle swapChain,
+                                    const ScreenTarget& target,
                                     const ScreenPacket& packet) noexcept {
     const render::TonemapConstants tonemap = packet.tonemap;
     auto bindTonemap = [sceneColor, tonemap,
@@ -398,9 +422,9 @@ bool ScreenRenderer::AddTonemapPass(render::RenderGraph& graph, render::GraphTex
         (void)pass.Commands().SetDrawConstants(Bytes(&tonemap, sizeof(tonemap)));
     };
     render::GraphPassAccesses present(graph);
-    present.Texture(sceneColor, graphics::ResourceAccess::SrvGraphics)
-        .SwapChainTarget(swapChain, render::GraphLoadAction::Clear, packet.clear);
-    // 이 pass가 스왑체인 첫 pass다(뒤 UI·capture pass는 Load).
+    present.Texture(sceneColor, graphics::ResourceAccess::SrvGraphics);
+    target.Declare(present, packet.clear);
+    // 이 pass가 대상의 첫 pass다(뒤 UI·capture pass는 Load).
     if (!graph.AddFullscreenPass(TonemapName, render::GraphPassFlags::None, present, *cache_,
                                  tonemapRequest_, bindTonemap)) {
         ++stats_.graphFailures;
@@ -460,8 +484,7 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
 
 // 텍스처 표시 view를 그린다(장면 대신 — 18.5절 6항).
 bool ScreenRenderer::AddInspectorPass(render::RenderFrameContext& context,
-                                      render::RenderGraph& graph,
-                                      graphics::SwapChainHandle swapChain,
+                                      render::RenderGraph& graph, const ScreenTarget& output,
                                       const ScreenPacket& packet) noexcept {
     const InspectorTexture& target = packet.inspector;
     render::BuiltinResources& builtins = resources_.Builtins();
@@ -521,8 +544,8 @@ bool ScreenRenderer::AddInspectorPass(render::RenderFrameContext& context,
         (void)pass.Commands().SetDrawConstants(Bytes(&constants, sizeof(constants)));
     };
     render::GraphPassAccesses present(graph);
-    present.SwapChainTarget(swapChain, render::GraphLoadAction::Clear, packet.clear);
-    // 이 pass가 스왑체인 첫 pass다. 빠지면 뒤 Load pass(UI·capture)가 모두 거부되므로 여기서
+    output.Declare(present, packet.clear);
+    // 이 pass가 대상의 첫 pass다. 빠지면 뒤 Load pass(UI·capture)가 모두 거부되므로 여기서
     // 끝낸다.
     if (!graph.AddFullscreenPass(InspectorName, render::GraphPassFlags::None, present, *cache_,
                                  inspectorRequests_[kind], bind)) {
@@ -534,7 +557,7 @@ bool ScreenRenderer::AddInspectorPass(render::RenderFrameContext& context,
 }
 
 bool ScreenRenderer::AddScenePasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                    graphics::SwapChainHandle swapChain,
+                                    const ScreenTarget& target,
                                     const ScreenPacket& packet) noexcept {
     render::BuiltinResources& builtins = resources_.Builtins();
     // 메시 파이프라인은 소유 스레드(이 자리)에서 만든다(그래프 기록 함수는 장치 생성을 하지
@@ -614,20 +637,62 @@ bool ScreenRenderer::AddScenePasses(render::RenderFrameContext& context, render:
                 commands.DrawIndexed(item.mesh->indexCount);
             }
         });
-    return AddTonemapPass(graph, sceneColor, swapChain, packet);
+    return AddTonemapPass(graph, sceneColor, target, packet);
+}
+
+bool ScreenRenderer::AddScene(render::RenderFrameContext& context, render::RenderGraph& graph,
+                              bool hdrWindow, const ScreenPacket& packet,
+                              ScreenTarget& target) noexcept {
+    // 장면 층을 만든다. 층이 필요 없으면 target은 스왑체인 그대로다.
+    const auto openTarget = [&](graphics::PixelFormat format) noexcept {
+        target.layer = {};
+        if (!hdrWindow && format == OutputFormat) {
+            return true;
+        }
+
+        graphics::TextureDesc desc;
+        desc.width = width_;
+        desc.height = height_;
+        desc.format = format;
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        desc.sampler.filter = graphics::Filter::Point;
+        desc.sampler.addressU = graphics::AddressMode::Clamp;
+        desc.sampler.addressV = graphics::AddressMode::Clamp;
+        auto created = graph.CreateTexture(desc, "ScreenSceneLayer");
+        if (!created) {
+            ++stats_.graphFailures;
+            return false;
+        }
+
+        target.layer = created.Value();
+        return true;
+    };
+    if (packet.inspecting) {
+        return openTarget(OutputFormat) && AddInspectorPass(context, graph, target, packet);
+    }
+
+    const graphics::PixelFormat format = ViewOutputFormat(packet);
+    if (!openTarget(format)) {
+        return false;
+    }
+
+    // Renderer 장면이 없으면 target은 비어 있다. 내장 장면은 SDR 형식으로 그린다.
+    return AddRendererScenes(context, graph, target, format, packet) ||
+           (openTarget(OutputFormat) && AddScenePasses(context, graph, target, packet));
 }
 
 usize ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                  ScreenPacket& packet) noexcept {
+                                  ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept {
     bool added = false;
     usize failed = 0;
     for (ui::UiFrameTarget& target : packet.ui.Targets()) {
         // 앞 pass(tone map·텍스처 표시)가 그린 백버퍼에 이어 그린다. 다른 창 대상은 이 그래프의
         // 스왑체인이 아니다. 그래프에 기록하기 전의 실패(창 불일치·모르는 창·크기 불일치)는 UI만
         // 뺀다. 그래프가 거부한 pass 선언은 그래프 오류로 남아 프레임 Execute가 실패한다.
-        auto result = target.window == packet.window
-                          ? ui_.AddPasses(graph, context, target, render::GraphLoadAction::Load)
-                          : Result<void>::Failure(ErrorCode::InvalidArgument);
+        auto result =
+            target.window == packet.window
+                ? ui_.AddPasses(graph, context, target, render::GraphLoadAction::Load, layers)
+                : Result<void>::Failure(ErrorCode::InvalidArgument);
         if (!result) {
             ++stats_.uiFailures;
             ++failed;
@@ -651,23 +716,60 @@ usize ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::R
     return failed;
 }
 
-graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContext& context,
-                                                       render::RenderGraph& graph,
-                                                       graphics::SwapChainHandle swapChain,
-                                                       const ScreenPacket& packet) noexcept {
+graphics::TextureHandle ScreenRenderer::CaptureTexture(render::RenderFrameContext& context,
+                                                       const ScreenPacket& packet) const noexcept {
     if (packet.capture.IsNull() || captureTargetWidth_ != width_ ||
         captureTargetHeight_ != height_) {
         return {};
     }
 
     auto texture = context.Handles().Texture(packet.capture);
-    if (!texture) {
+    return texture ? texture.Value() : graphics::TextureHandle{};
+}
+
+bool ScreenRenderer::AddLayerComposite(render::RenderFrameContext& context,
+                                       render::RenderGraph& graph, ui::UiWindowLayers& layers,
+                                       const ScreenPacket& packet,
+                                       graphics::TextureHandle& capture) noexcept {
+    capture = CaptureTexture(context, packet);
+    if (!capture.IsNull()) {
+        auto imported = graph.ImportTexture(packet.capture, "ScreenCapture");
+        if (!imported || !graph.ExportTexture(imported.Value())) {
+            ++stats_.graphFailures;
+            return false;
+        }
+
+        layers.capture = imported.Value();
+    }
+
+    if (auto added = ui_.AddWindowComposite(graph, context.Device(), packet.window, layers);
+        !added) {
+        ++stats_.graphFailures;
+        if (!compositeWarned_) {
+            compositeWarned_ = true;
+            Log::Error(LogSandboxScreen,
+                       "The scene and UI layers of the window could not be composited: {Error}; "
+                       "later failures are only counted",
+                       ErrorCodeName(added.Error()));
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+graphics::TextureHandle ScreenRenderer::AddCapturePass(render::RenderFrameContext& context,
+                                                       render::RenderGraph& graph,
+                                                       graphics::SwapChainHandle swapChain,
+                                                       const ScreenPacket& packet) noexcept {
+    const graphics::TextureHandle capture = CaptureTexture(context, packet);
+    if (capture.IsNull()) {
         return {};
     }
 
     // 창에 보일 byte(UI 포함, 방향 포함)를 그대로 복사한다. capture 텍스처는 같은 pass 안 복사라
     // 그래프에 선언하지 않는다(UiToolkit 18.4절 캡처 규칙 1) — 그래프가 볼 수 없는 부작용이다.
-    const graphics::TextureHandle capture = texture.Value();
     render::GraphPassAccesses accesses(graph);
     accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Load, {},
                              graphics::SwapChainEncoding::Raw);
@@ -716,15 +818,33 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         return;
     }
 
+    // 창이 놓인 화면에 맞춰 스왑체인의 색 공간을 정한다(Renderer 51.8.17절). 첫 pass 전이어야 한다.
+    auto colorSpace = renderer.ui_.UpdateWindowOutput(packet.window, context.Device());
+    if (!colorSpace) {
+        ++renderer.stats_.graphFailures;
+        Log::Error(LogSandboxScreen, "The window output could not be selected: {Error}",
+                   ErrorCodeName(colorSpace.Error()));
+        context.ReportFailure(colorSpace.Error());
+        renderer.DropSceneFrame(context, packet);
+        return;
+    }
+
     renderer.width_ = packet.width;
     renderer.height_ = packet.height;
     render::RenderGraph graph(render::MakeRenderGraphDesc(context, *renderer.pool_));
-    bool added = false;
-    if (packet.inspecting) {
-        added = renderer.AddInspectorPass(context, graph, swapChain, packet);
-    } else {
-        added = renderer.AddRendererScenes(context, graph, swapChain, packet) ||
-                renderer.AddScenePasses(context, graph, swapChain, packet);
+    ScreenTarget target{swapChain, {}};
+    const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
+    bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);
+    graphics::TextureHandle capture;
+    usize uiFailed = 0;
+    if (added && target.IsLayer()) {
+        ui::UiWindowLayers layers;
+        layers.scene = target.layer;
+        uiFailed = renderer.AddUiPasses(context, graph, packet, &layers);
+        added = renderer.AddLayerComposite(context, graph, layers, packet, capture);
+    } else if (added) {
+        uiFailed = renderer.AddUiPasses(context, graph, packet, nullptr);
+        capture = renderer.AddCapturePass(context, graph, swapChain, packet);
     }
 
     if (!added) {
@@ -733,9 +853,6 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         return;
     }
 
-    const usize uiFailed = renderer.AddUiPasses(context, graph, packet);
-    const graphics::TextureHandle capture =
-        renderer.AddCapturePass(context, graph, swapChain, packet);
     const bool finished =
         renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.

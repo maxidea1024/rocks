@@ -175,7 +175,7 @@ float4 PostFxaaPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_
         result = PostSampleClamped(LdrColor, size, posM);
     }
 
-    const float3 color = PostFxaa.quality.w > 0.5 ? SrgbToLinear(saturate(result.rgb)) : result.rgb;
+    const float3 color = PostFxaa.quality.w > 0.5 ? SrgbToLinearExtended(result.rgb) : result.rgb;
     float alpha = 1.0;
     if (PostFxaa.area.z != 0) {
         alpha = PostFxaa.area.w != 0 ? 1.0 - result.a : result.a;

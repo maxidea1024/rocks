@@ -63,7 +63,7 @@ C++와 HLSL이 같은 정의를 써야 하는 것만 둔다. 파일마다 `#prag
 | `ShaderStaticAssert.h` | C++는 `static_assert`, HLSL은 빈 매크로(HLSL 2018·FXC에 정적 검사 수단이 없다 — C++ 쪽이 같은 헤더를 검사, 7.8절, 개정 4). 메시지는 영어 | SL0 | `HLSLStaticAssert.h` |
 | `ReservedBindingSpaces.h` | Rocks 예약 register space 번호(루트 상수 space 3 등, SS 7.2절 2항) | SL0 | `HLSLReservedSpaces.h` |
 | `SurfaceEnums.h` | `ShadingModel`·`BlendMode`·`MaterialDomain` 번호표(RN 결정 RN5) | SL2 | `ShadingCommon.ush`의 번호 정의 |
-| `ViewLayout.h` | view 상수 블록 배치·플래그 | SL2 | `ViewDefinitions.h` |
+| `ViewLayout.h`·`ViewFlagDefinitions.h` | view 상수 블록 배치, view 플래그 bit(Deferred·거울 view — RN PP2d) | SL2 | `ViewDefinitions.h` |
 | `GpuSceneLayout.h` | 인스턴스·primitive 기록 배치(RN RS0 `GpuScene`) | SL2 | `SceneDefinitions.h` |
 | `InstanceCullingLayout.h` | 컬링 입출력·간접 인자 배치 | SL6 | `InstanceCullingDefinitions.h`·`SceneCullingDefinitions.h` |
 | `LightRecordLayout.h` | 광원 기록 배치·광원 종류 번호 | SL3 | `LightDefinitions.h`·`LightSceneData.h`·`LightViewData.h` |
