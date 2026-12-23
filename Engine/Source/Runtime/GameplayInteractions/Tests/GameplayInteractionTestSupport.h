@@ -514,8 +514,10 @@ struct InteractionUser {
 // 콜백 안에서 노드 id의 instance다. 그 노드의 상태가 활성이 아니면 nullptr이다.
 template <class Data>
 Data* InstanceIn(StateTreeExecutionContext& context, const Guid& id) noexcept {
+    // 노드는 자기 콜백에서만 문맥으로 instance를 읽으므로 실행 data에서 바로 읽는다.
     const StateTreeTemplate& tree = *context.CurrentTemplate();
-    return context.InstanceDataAs<Data>(tree.Node(tree.FindNode(id).value));
+    const StateTreeDataHandle handle = tree.Node(tree.FindNode(id).value).InstanceDataHandle();
+    return static_cast<Data*>(context.InstanceData().GetMutable(tree, handle));
 }
 
 // 나가는 노드가 AbortContext로 읽는 까닭이다.

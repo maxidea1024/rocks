@@ -69,10 +69,11 @@ struct AgentScene : InteractionScene {
             return false;
         }
 
-        // 바닥에 닿은 채로 걷는다.
+        // 바닥에 닿은 채로 걷는다. 충돌을 끄면 크기가 없는 agent가 되어 navmesh에서 자리를 찾지
+        // 못한다.
         const auto passable = world.Current().With<CapsuleComponent>(
             world.RootOf(agent.pawn), [](CapsuleComponent& capsule) noexcept {
-                return capsule.SetCollisionEnabled(CollisionEnabled::NoCollision).IsOk();
+                return capsule.SetCollisionResponseToAllChannels(CollisionResponse::Ignore).IsOk();
             });
         return passable && passable.Value() && world.Frames(SettleFrames);
     }

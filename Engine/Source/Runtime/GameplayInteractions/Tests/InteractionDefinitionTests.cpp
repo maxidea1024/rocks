@@ -115,24 +115,31 @@ TEST(InteractionDefinition_OverridesParameters) {
 
 // 상호작용 노드는 상호작용 스키마의 tree에만 놓을 수 있다.
 TEST(InteractionDefinition_NodesNeedTheInteractionSchema) {
-    for (const bool allowed : {true, false}) {
-        InteractionScene scene;
-        REQUIRE(scene.ready);
-        InteractionTree& tree = scene.tree;
-        auto& task = tree.Add<ModifySlotTagTask>(tree.root, "Modify");
-        task.tag = scene.Tag("State.Waiting");
-        REQUIRE(tree.BindOwnSlot<ModifySlotTagTaskInstanceData>(task.id, "targetSlot"));
-        const ObjectHandle condition =
-            tree.scene.Node<IsSlotHandleValidCondition>(tree.tree, "Valid");
-        REQUIRE(tree.scene.AddEnterCondition(tree.root, condition) &&
-                tree.BindOwnSlot<IsSlotHandleValidConditionInstanceData>(
-                    tree.Get<IsSlotHandleValidCondition>(condition)->id, "slot"));
-        REQUIRE(allowed || tree.Use(TypeIdOf<StateTreeAiComponentSchema>(), "ComponentSchema"));
-        TreeLogs logs(LogLevel::Warning);
-        LogInstallScope installed(logs.logs);
-        CHECK((tree.Build().Get() != nullptr) == allowed);
-        CHECK(logs.Count(LogLevel::Error, state_tree_test::OtherSchemaTemplate) ==
-              (allowed ? 0u : 2u));
+    // 컴파일은 첫 잘못에서 멈추므로 노드를 하나씩 놓는다.
+    for (const bool isTask : {true, false}) {
+        for (const bool allowed : {true, false}) {
+            InteractionScene scene;
+            REQUIRE(scene.ready);
+            InteractionTree& tree = scene.tree;
+            if (isTask) {
+                auto& task = tree.Add<ModifySlotTagTask>(tree.root, "Modify");
+                task.tag = scene.Tag("State.Waiting");
+                REQUIRE(tree.BindOwnSlot<ModifySlotTagTaskInstanceData>(task.id, "targetSlot"));
+            } else {
+                const ObjectHandle condition =
+                    tree.scene.Node<IsSlotHandleValidCondition>(tree.tree, "Valid");
+                REQUIRE(tree.scene.AddEnterCondition(tree.root, condition) &&
+                        tree.BindOwnSlot<IsSlotHandleValidConditionInstanceData>(
+                            tree.Get<IsSlotHandleValidCondition>(condition)->id, "slot"));
+            }
+
+            REQUIRE(allowed || tree.Use(TypeIdOf<StateTreeAiComponentSchema>(), "ComponentSchema"));
+            TreeLogs logs(LogLevel::Warning);
+            LogInstallScope installed(logs.logs);
+            CHECK((tree.Build().Get() != nullptr) == allowed);
+            CHECK(logs.Count(LogLevel::Error, state_tree_test::OtherSchemaTemplate) ==
+                  (allowed ? 0u : 1u));
+        }
     }
 }
 

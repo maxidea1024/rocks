@@ -297,7 +297,7 @@ TEST(SmartObjectComponent_ListenerCanDestroyTheActor) {
 TEST(SmartObjectComponent_DefinitionIsFixedWhileRegistered) {
     ConditionLogs logs;
     WorldScene scene;
-    REQUIRE(scene.Open());
+    REQUIRE(scene.Open() && scene.Shape());
     auto actor = scene.world->SpawnActor<Actor>();
     REQUIRE(actor);
     auto added = scene.world->AddComponent<SmartObjectComponent>(actor.Value());
@@ -399,7 +399,8 @@ TEST(SmartObjectComponent_DefinitionField) {
         return done && done.Value();
     };
     REQUIRE(again());
-    CHECK(!scene.ObjectOf(seat).IsSet() && scene.Pending(seat));
+    // 되돌린 값은 없는 에셋이라 기다릴 로드가 없다.
+    CHECK(!scene.ObjectOf(seat).IsSet() && !scene.Pending(seat));
     REQUIRE(scene.Settle());
     CHECK(!scene.ObjectOf(seat).IsSet() && !scene.DefinitionOf(seat));
 }

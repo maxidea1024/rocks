@@ -265,6 +265,11 @@ struct WorldScene {
     template <class T = Actor>
     ObjectHandle Seat(const Vec3d& place, ObjectHandle& component,
                       ObjectHandle level = {}) noexcept {
+        // World를 빌린 동안에는 정의의 registry를 읽을 수 없다.
+        if (!Shape()) {
+            return {};
+        }
+
         SpawnParams params;
         params.level = level;
         auto actor = world->SpawnActor<T>(params);
@@ -287,7 +292,7 @@ struct WorldScene {
                             On(component,
                                [&](SmartObjectComponent& value) noexcept {
                                    return value.SetRelativeLocation(place).IsOk() &&
-                                          value.SetDefinition(Shape()).IsOk();
+                                          value.SetDefinition(shape).IsOk();
                                }) &&
                             world->FinishAddingComponent(component).IsOk();
         return placed ? actor.Value() : ObjectHandle{};

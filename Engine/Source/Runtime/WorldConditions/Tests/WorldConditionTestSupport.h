@@ -55,7 +55,11 @@ public:
 
 // 시험 동안 Manual LogSystem에 capture를 붙인다. Warning 이상만 모은다.
 struct ConditionLogs {
-    ConditionLogs() noexcept : logs(allocator, MakeConfig()) {
+    ConditionLogs() noexcept : logs(allocator, MakeConfig()), installed(StartedLogs()) {
+    }
+
+    // 앞 시험이 남긴 알림을 비우고 logs를 시작한다. 설치하기 전에 시작해야 버린 기록이 없다.
+    LogSystem& StartedLogs() noexcept {
         {
             LogSystem reset(allocator, LogSystemConfig::ForTool());
             (void)reset.Start();
@@ -65,6 +69,8 @@ struct ConditionLogs {
         if (!logs.Start() || !logs.AddSink(capture)) {
             platform::Fatal("Manual log system did not start");
         }
+
+        return logs;
     }
 
     static LogSystemConfig MakeConfig() noexcept {
@@ -97,7 +103,7 @@ struct ConditionLogs {
     SystemAllocator allocator;
     ConditionLogCapture capture;
     LogSystem logs;
-    LogInstallScope installed{logs};
+    LogInstallScope installed;
 };
 
 // 살아 있는 블록 수를 세고 정한 번째 할당부터 실패하는 allocator다.
