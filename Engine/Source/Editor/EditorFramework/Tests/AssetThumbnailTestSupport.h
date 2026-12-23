@@ -7,6 +7,7 @@
 #include <Base/Compiler.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailService.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
@@ -24,6 +25,7 @@ using editor::AssetKindRegistry;
 using editor::AssetThumbnailArgs;
 using editor::AssetThumbnailJob;
 using editor::AssetThumbnailMaker;
+using editor::AssetThumbnailPixelJob;
 using editor::AssetThumbnailRead;
 using editor::AssetThumbnailService;
 using editor::AssetThumbnailState;
@@ -114,6 +116,10 @@ struct JobControl {
     uint32 drawn = 0;
     bool isReady = true;
     ErrorCode prepareError = ErrorCode::None;
+    // 참이면 픽셀을 직접 채우는 일감을 만든다.
+    bool paintsPixels = false;
+    uint32 painted = 0;
+    ErrorCode paintError = ErrorCode::None;
 };
 
 class FakeJob final : public AssetThumbnailJob {
@@ -143,6 +149,29 @@ public:
 
     Result<bool> IsDrawn() noexcept override {
         return Result<bool>::Success(true);
+    }
+
+private:
+    JobControl& control_;
+};
+
+// 렌더 타깃 없이 픽셀을 채우는 일감이다.
+class FakePixelJob final : public AssetThumbnailPixelJob {
+public:
+    explicit FakePixelJob(JobControl& control) noexcept : control_(control) {
+    }
+
+    Result<bool> Prepare(IntVec2& size) noexcept override {
+        size = IntVec2(JobWidth, JobHeight);
+        return Result<bool>::Success(control_.isReady);
+    }
+
+    Result<void> Paint(raster::RasterImage& image) noexcept override {
+        CHECK(image.format == raster::PixelFormat::RGBA8);
+        CHECK(image.pixels.Size() == static_cast<usize>(JobWidth * JobHeight) * 4);
+        ++control_.painted;
+        return control_.paintError == ErrorCode::None ? Result<void>::Success()
+                                                      : Result<void>::Failure(control_.paintError);
     }
 
 private:
@@ -216,6 +245,13 @@ struct ThumbnailRig {
                     [this](const AssetThumbnailArgs& args) noexcept {
                         using Made = Result<UniquePtr<AssetThumbnailJob>>;
                         CHECK(jobs.made.TryPushBack(args.asset));
+                        if (jobs.paintsPixels) {
+                            auto pixels = UniquePtr<FakePixelJob>::TryMake(args.allocator, jobs);
+                            return pixels ? Made::Success(
+                                                UniquePtr<AssetThumbnailJob>(Move(pixels.Value())))
+                                          : Made::Failure(pixels.Error());
+                        }
+
                         auto job = UniquePtr<FakeJob>::TryMake(args.allocator, jobs);
                         return job ? Made::Success(UniquePtr<AssetThumbnailJob>(Move(job.Value())))
                                    : Made::Failure(job.Error());

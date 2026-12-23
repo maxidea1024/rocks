@@ -6,6 +6,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
 
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Containers/Span.h>
@@ -428,6 +429,10 @@ Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
             return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (AssetThumbnailPixelJob* pixels = painting.job->AsPixelJob(); pixels != nullptr) {
+            return PaintPixels(*pixels, size, image);
+        }
+
         painting.width = static_cast<uint32>(size.x);
         painting.height = static_cast<uint32>(size.y);
         auto target = sources_.makeTarget.Execute(painting.width, painting.height);
@@ -483,6 +488,25 @@ Result<bool> AssetThumbnailService::StepPainting(Painting& painting,
     return Result<bool>::Success(true);
 }
 
+Result<bool> AssetThumbnailService::PaintPixels(AssetThumbnailPixelJob& job, IntVec2 size,
+                                                raster::RasterImage& image) noexcept {
+    const usize bytes =
+        static_cast<usize>(size.x) * static_cast<usize>(size.y) * ThumbnailBytesPerPixel;
+    image.format = raster::PixelFormat::RGBA8;
+    image.width = static_cast<uint32>(size.x);
+    image.height = static_cast<uint32>(size.y);
+    image.pixels.Clear();
+    if (auto sized = image.pixels.TryResize(bytes); !sized) {
+        return Result<bool>::Failure(sized.Error());
+    }
+
+    if (auto painted = job.Paint(image); !painted) {
+        return Result<bool>::Failure(painted.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 AssetThumbnailService::Entry* AssetThumbnailService::NextUnpainted() noexcept {
     Entry* next = nullptr;
     for (Entry& entry : entries_) {
@@ -525,17 +549,18 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
     painting.Value()->asset = entry.asset;
     painting.Value()->key = entry.key;
     painting.Value()->lease = extension->lease;
-    auto job = extension->make.Execute(
-        AssetThumbnailArgs{.allocator = allocator_,
-                           .asset = entry.asset,
-                           .type = type,
-                           .preview = sources_.preview,
-                           .stage = AssetThumbnailStageLender::CreateLambda(
-                               [this, using_ = &painting.Value()->usesStage]() noexcept {
-                                   *using_ = true;
-                                   return LendStage();
-                               }),
-                           .maxSize = static_cast<int32>(AssetThumbnailMaxSize)});
+    auto job = extension->make.Execute(AssetThumbnailArgs{
+        .allocator = allocator_,
+        .asset = entry.asset,
+        .type = type,
+        .preview = sources_.preview,
+        .assets = sources_.assets.IsBound() ? sources_.assets.Execute() : nullptr,
+        .stage = AssetThumbnailStageLender::CreateLambda(
+            [this, using_ = &painting.Value()->usesStage]() noexcept {
+                *using_ = true;
+                return LendStage();
+            }),
+        .maxSize = static_cast<int32>(AssetThumbnailMaxSize)});
     if (!job) {
         return Result<void>::Failure(job.Error());
     }

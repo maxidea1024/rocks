@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorViewport"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorThumbnails", "EditorViewport"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -237,6 +237,8 @@ public abstract class TestsModule : ModuleRules
         ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
         // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
+        // The thumbnail load tests load cooked packages through the AssetRuntime manager test rig (Docs/Design/RocksStrata section 52.6).
+        ["EditorThumbnails"] = ["AssetTestFixtures", "ContentHashing"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
         ["PlatformWindow"] = ["PlatformWindowTestFixtures"],
@@ -513,6 +515,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorFramework"] = ["AssetRuntime"],
         ["EditorMaterial"] = ["AssetRuntime"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        ["EditorThumbnails"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime"],

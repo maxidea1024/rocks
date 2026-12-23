@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Hash/ContentHash.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -18,6 +19,7 @@
 namespace rocks {
 
 class AssetIndex;
+class AssetManager;
 
 } // namespace rocks
 
@@ -92,8 +94,11 @@ public:
     using TargetMaker = Delegate<Result<ui::UiTextureId>(uint32 width, uint32 height)>;
     using TargetRelease = Delegate<void(ui::UiTextureId target)>;
 
-    // canPaint는 비워도 된다(막지 않음). editVersion·editRevision은 함께 비워도
-    // 된다(편집본 없음). 나머지는 있어야 한다.
+    // 지금의 viewport AssetManager를 찾는다(아직 서지 않았으면 null).
+    using AssetManagerFinder = Delegate<AssetManager*()>;
+
+    // canPaint는 비워도 된다(막지 않음). assets도 비워도 된다(에셋을 로드하는 일감은 실패한다).
+    // editVersion·editRevision은 함께 비워도 된다(편집본 없음). 나머지는 있어야 한다.
     struct Sources {
         const AssetIndex& index;
         const AssetKindRegistry& kinds;
@@ -103,6 +108,7 @@ public:
         TargetMaker makeTarget{};
         TargetRelease releaseTarget{};
         AssetEditorPreviewArgs preview{};
+        AssetManagerFinder assets{};
         PaintGate canPaint{};
         EditVersion editVersion{};
         EditRevision editRevision{};
@@ -226,6 +232,9 @@ private:
     bool HasOtherUnpainted(AssetId asset) const noexcept;
     // 만들던 것을 한 걸음 나아가게 한다. 그림을 image에 다 읽었으면 참이다.
     Result<bool> StepPainting(Painting& painting, raster::RasterImage& image) noexcept;
+    // image를 size로 만들고 job이 채우게 한다. 다 채웠으면 참이다.
+    static Result<bool> PaintPixels(AssetThumbnailPixelJob& job, IntVec2 size,
+                                    raster::RasterImage& image) noexcept;
     void StartPainting() noexcept;
     Result<void> BeginPainting(const Entry& entry) noexcept;
     // 만들던 것을 놓는다(렌더 타깃 포함).

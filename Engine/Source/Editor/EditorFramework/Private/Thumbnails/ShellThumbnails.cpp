@@ -42,6 +42,8 @@ ShellThumbnails::ShellThumbnails(Allocator& allocator, const Sources& sources) n
                         scenes->ReleaseRenderTarget(target);
                     }),
                 .preview = sources.preview,
+                .assets = AssetThumbnailService::AssetManagerFinder::CreateLambda(
+                    [this]() noexcept { return sceneConnection_.Manager(); }),
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return CanPaint(); }),
                 .editVersion = AssetThumbnailService::EditVersion::CreateLambda(
