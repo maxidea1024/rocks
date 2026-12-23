@@ -14,6 +14,8 @@ namespace rocks {
 // - randomSeed: 이미터 시드(Emitter.RandomSeed), instanceSeed: Engine.Emitter.InstanceSeed.
 // - age: 이미터 나이(Emitter.Age — 이미터 tick에서 나이 += dt 뒤).
 // - spawnGroup·executionCount: 그 실행 값(입자 생성 = 그 생성 정보, 입자 갱신 = 0·지난 입자 수).
+// - spawnInterval·interpStartDt: 그 생성 실행의 생성 정보 IntervalDt·InterpStartDt
+//   (Emitter.SpawnInterval·Emitter.InterpSpawnStartDt — 보간 생성, 08.18.4절. 생성 실행 밖은 0).
 // - localSpace·determinism: 이미터 설정 값.
 //
 // 사용 예:
@@ -30,6 +32,8 @@ struct PlumeEngineEmitterFrame {
     float age = 0.0f;
     int32 spawnGroup = 0;
     int32 executionCount = 0;
+    float spawnInterval = 0.0f;
+    float interpStartDt = 0.0f;
     bool localSpace = false;
     bool determinism = false;
 };

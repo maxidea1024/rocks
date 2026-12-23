@@ -12,7 +12,7 @@ namespace rocks {
 PlumeSystemInstance::PlumeSystemInstance() noexcept
     : users_({.userRedirection = true}), userIndices_(detail::PlumeAllocator()),
       userWarnings_(detail::PlumeAllocator()), emitters_(detail::PlumeAllocator()),
-      emitterFrames_(detail::PlumeAllocator()) {
+      emitterFrames_(detail::PlumeAllocator()), previousEmitterFrames_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemInstanceState PlumeSystemInstance::State() const noexcept {
@@ -112,6 +112,21 @@ int32 PlumeSystemInstance::RandomSeedOffset() const noexcept {
 
 const PlumeEngineFrame& PlumeSystemInstance::Frame() const noexcept {
     return frame_;
+}
+
+const PlumeEngineFrame& PlumeSystemInstance::PreviousFrame() const noexcept {
+    return previousValid_ ? previousFrame_ : frame_;
+}
+
+void PlumeSystemInstance::CopyPreviousFrame() noexcept {
+    // 이미터 값 배열은 같은 크기다(BuildEmitters가 둘을 함께 잡는다).
+    previousFrame_ = frame_;
+    for (usize index = 0; index < previousEmitterFrames_.Size(); ++index) {
+        previousEmitterFrames_[index] = emitterFrames_[index];
+    }
+
+    previousFrame_.emitters = previousEmitterFrames_.View();
+    previousValid_ = true;
 }
 
 void PlumeSystemInstance::SetActualExecutionState(PlumeExecutionState state) noexcept {
