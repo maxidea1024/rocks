@@ -1,3 +1,4 @@
+#include "AccessibilitySelfTest.h"
 #include "Budget/BudgetRunner.h"
 #include "DemoColorThemes.h"
 #include "DemoEditorSettings.h"
@@ -148,6 +149,9 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 // 픽셀 비교 장면을 그려 기준 PNG와 대조한다(Docs/Design/UiToolkit 49.4절 UO3a). 오프스크린
 // 소프트웨어 장치(WARP·lavapipe)로 돈다.
 constexpr StringView PixelCheckArgument = "--pixel-check";
+// 숨긴 갤러리 창을 다른 스레드의 OS 접근성 클라이언트로 읽고 조작한다(Docs/Design/UiToolkit
+// 53.14.7절).
+constexpr StringView AccessibilityCheckArgument = "--accessibility-check";
 // --pixel-check가 비교 대신 기준 PNG를 쓴다(D3D11 WARP·Thread lane에서 쓰고 눈으로 확인한다).
 constexpr StringView WriteReferenceArgument = "--write-reference";
 // UI 예산 측정 장면이다(Game·Editor·VirtualList — Docs/Design/UiToolkit 50.2절, 그 Widget 판
@@ -335,6 +339,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool frameStats = false;
     bool pixelCheck = false;
     bool writeReference = false;
+    bool accessibilityCheck = false;
     bool webImagesPriorityTest = false;
     StringView budgetScene;
     uint32 budgetFrames = budget::BudgetDefaultFrames;
@@ -438,6 +443,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             pixelCheck = true;
         }
 
+        if (argument == AccessibilityCheckArgument) {
+            accessibilityCheck = true;
+        }
+
         if (argument == WriteReferenceArgument) {
             writeReference = true;
         }
@@ -480,7 +489,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     const bool unattended = selfTest || snapshot || surfaceTest || pixelCheck ||
-                            !budgetScene.IsEmpty() || webImagesPriorityTest ||
+                            accessibilityCheck || !budgetScene.IsEmpty() || webImagesPriorityTest ||
                             !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
     auto textService = StartDemoTextService(context.Arguments(), unattended);
     if (!textService) {
@@ -516,7 +525,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     };
 
     const bool offscreen = snapshot || selfTest || surfaceTest || pixelCheck ||
-                           !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
+                           accessibilityCheck || !webImageTestUrl.IsEmpty() ||
+                           !webImagesGalleryTestUrl.IsEmpty();
     if (!offscreen) {
         (void)platform::EnableHighDpiAwareness();
     }
@@ -1043,6 +1053,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     desc.width = GalleryWidth;
     desc.height = GalleryHeight;
     desc.centerInWorkArea = true;
+    desc.visible = !accessibilityCheck;
     // 에디터처럼 OS 테두리 없이 제목 막대·창 버튼을 직접 그린다(Docs/Design/UiToolkit 9.1절 UW7b).
     desc.frame = platform::WindowFrame::Custom;
     auto window = platform::Window::Create(allocator, desc);
@@ -1056,21 +1067,24 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 8;
     }
 
-    if (auto saving = colorThemes.EnableSaving(); !saving) {
-        Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})",
-                     ErrorCodeName(saving.Error()));
-    }
+    // 접근성 확인은 사용자 파일을 읽지도 쓰지도 않는다.
+    if (!accessibilityCheck) {
+        if (auto saving = colorThemes.EnableSaving(); !saving) {
+            Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})",
+                         ErrorCodeName(saving.Error()));
+        }
 
-    if (auto saving = editorSettings.EnableSaving(); !saving) {
-        Log::Warning(LogUiDemo, "Editor setting changes will not be saved ({Error})",
-                     ErrorCodeName(saving.Error()));
+        if (auto saving = editorSettings.EnableSaving(); !saving) {
+            Log::Warning(LogUiDemo, "Editor setting changes will not be saved ({Error})",
+                         ErrorCodeName(saving.Error()));
+        }
     }
 
     // 갤러리 탭 배치다. 판이 다르거나 손상이면 기본 배치로 시작하고(26.13 D2 — 하위 호환 없음)
     // 손상 원본은 첫 저장 전에 남긴다.
     DemoSettingsFile layoutFile(allocator, LayoutFile, CorruptLayoutFile);
     bool exists = false;
-    if (layoutFile.Read(exists) && exists) {
+    if (!accessibilityCheck && layoutFile.Read(exists) && exists) {
         if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutFile.Bytes());
             !restored) {
             Log::Warning(LogUiDemo,
@@ -1107,6 +1121,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                     return MakeStyledLabel(allocator, shaper, title, style);
                 }));
         windows.SetFrameStats(frameStats);
+        windows.SetWindowsHidden(accessibilityCheck);
         windows.SetFontText(&font);
         // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
         windows.SetFontRasterPolicySource(
@@ -1213,6 +1228,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             Log::Error(LogUiDemo, "The dock window controller could not attach: {Error}",
                        ErrorCodeName(attached.Error()));
             return 9;
+        }
+
+        if (accessibilityCheck) {
+            return VerifyAccessibility(allocator, windows, *primary.Value(), gallery);
         }
 
         if (auto ran = windows.Run(); !ran) {

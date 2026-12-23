@@ -6,7 +6,7 @@ using Rocks.Build.Rules;
 // API directly — on Windows the OLE file drop probe that calls the IDropTarget registered on a hidden window with a fake IDataObject, and
 // the UI Automation client that reads and presses a window like a screen reader (section 53.14).
 // Native code lives in Private/<Platform>/ (platform boundary policy); other platforms return Unsupported. Only the EngineTests executable
-// depends on it.
+// and UiDemo --accessibility-check depend on it.
 public sealed class PlatformWindowTestFixtures : EngineModuleRules
 {
     protected override string Group => "Developer";
