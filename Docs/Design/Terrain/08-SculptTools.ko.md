@@ -18,7 +18,7 @@ Sculpt 도구 모드의 도구 12개와 붓을 만든다. 식의 근거는 8.1�
 | TN7f | region gizmo, Copy/Paste, Mirror | 식 대조 시험, 실제 화면 |
 | TN7g | 기존 지형에 가져오기, 내보내기, Resize, 명령줄 `terrain-import`와 `terrain-export` | 왕복 시험 |
 
-TN7f의 세부는 [8.9.7절](08-RegionTools.ko.md)이다. TN7g의 세부는 그 단계를 시작할 때 더한다.
+TN7f의 세부는 [8.9.7절](08-RegionTools.ko.md), TN7g의 세부는 [8.9.8절](08-ImportExport.ko.md)이다.
 
 ### 8.9.2 TN7a — 계산
 

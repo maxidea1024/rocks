@@ -117,7 +117,7 @@ UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·
 - **타일 가져오기.** 파일 이름의 `<x>`·`<y>`(또는 `<u>`·`<v>`) 자리 표시(정규식 `-?[0-9]+`)로 여러 파일을 한 지형으로 모은다(`LE/Private/LandscapeTiledImage.cpp:13–41`).
 - **alphamap 형식.** Additive(합이 1) · Layered(앞 layer의 나머지 — 마지막은 1)(`ELandscapeImportAlphamapType` — `L/Classes/LandscapeProxy.h:178–190`).
 - **새 지형 크기 맞추기.** 파일 크기에 맞는 component 배치를 UE `FLandscapeImportHelper`처럼 고르고 후보 목록을 보인다.
-- **기존 지형에 가져오기.** gizmo(8.7절) 위치를 기준으로 변환을 고른다(UE `ELandscapeImportTransformType` — `LE/Public/LandscapeImportHelper.h:49–57`): Original(원래 크기로 gizmo 자리에), Expand(gizmo 자리에서 지형을 채우게 늘림), Resample(지형에 맞게 다시 샘플링), Subregion(그림의 일부 영역만). 크기 바꾸기 도구의 Expand·Clip·Resample(8.5절)과 다르다.
+- **기존 지형에 가져오기.** gizmo의 자리를 기준으로 변환을 고른다(UE `ELandscapeImportTransformType` — `LE/Public/LandscapeImportHelper.h:49–57`): Original, Expand, Resample, Subregion. 식과 화면은 [8.9.8절](08-ImportExport.ko.md)이다. 크기 바꾸기 도구의 Expand·Clip·Resample(8.5절)과 다르다.
 - **가져오는 자리.** 고른 edit layer(또는 새 지형의 첫 layer)에 쓴다. Transaction "Importing Terrain Heightmap"·"Importing Terrain Layer"(UE `LandscapeEdMode.cpp:3456·3472`).
-- **내보내기**: 지형 전체·고른 영역(region gizmo)·고른 component. 선택지는 UE와 같다(`LandscapeEditorObject.h:626–660`): `exportEditLayer`(참이면 고른 edit layer, 거짓이면 병합 결과), `exportSingleFile`(거짓이면 region마다 타일 파일), `importExportMode`(LoadedOnly·All — 로드되지 않은 region 포함 여부), `flipYAxis`.
-- **명령줄**: `TerrainTools`의 계산으로 에디터 없이 가져오기·내보내기를 하는 commandlet `terrain-import`·`terrain-export`(기존 `asset-new`·`asset-set`과 같은 규칙 — 사용법 오류 2·실행 실패 1·성공 0, `--project`, 등록은 `Programs/Commandlet/Private/Common/CommandletHost.cpp`)를 둔다(시험과 자동화). 기록하지 않는 변경 sink(5.5절)를 쓴다.
+- **내보내기**([8.9.8절](08-ImportExport.ko.md)): 지형 전체와, Copy/Paste 상자의 복사본. 선택지는 UE와 같다(`LandscapeEditorObject.h:626–660`): `exportEditLayer`(참이면 고른 edit layer, 거짓이면 병합 결과). `exportSingleFile`(거짓이면 region마다 타일 파일), `importExportMode`(LoadedOnly·All — 로드되지 않은 region 포함 여부), 내보낼 때의 `flipYAxis`는 region이 생기는 TN12b다.
+- **명령줄**: 화면 없이 레벨을 열어 가져오기·내보내기를 하는 `RocksStrata --run=terrain-import`·`terrain-export`(사용법 오류 2·실행 실패 1·성공 0)를 둔다([8.9.8절](08-ImportExport.ko.md) — 시험과 자동화).
