@@ -88,8 +88,8 @@ Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexce
 Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) noexcept;
 
 // Text: 원문 글자 상자 + 고급 메뉴 단추(Localize·Code Text·Unlink·읽기 전용 줄 — Docs/Design/
-// Localization 6.4절 "LZ5c1 구현 규칙", UE STextPropertyEditableTextBox). 코드 문구·저장할 수 없는
-// 값이 섞이면 상자는 읽기 전용이다. 서식 오류는 상자 오류 표시다.
+// Localization 6.4절 "LZ5c1 구현 규칙", UE STextPropertyEditableTextBox). 코드 문구·잎 형태가 없는
+// 값(Format·숫자 이력)이 섞이면 상자는 읽기 전용이다. 서식 오류는 상자 오류 표시다.
 Result<InspectorValueCell> MakeTextValue(const InspectorValueArgs& args) noexcept;
 
 // String·Name 후보 콤보(Docs/Design/EditorMetadata 2.5절 Options — UE GetOptions,

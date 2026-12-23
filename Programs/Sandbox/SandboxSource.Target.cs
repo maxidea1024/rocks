@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Sandbox with editor data: the editor asset source mode (--editor-source=<project>) runs the engine on packages that the source cooks on demand
@@ -15,6 +16,10 @@ public sealed class SandboxSourceTarget : TargetRules
     public override bool WithEditorData => true;
 
     public override IReadOnlyList<string> Modules => ["SandboxSource"];
+
+    // The plugins that TestContent enables: the source opens and cooks packages whose types these modules define (Docs/Design/UiToolkit
+    // section 53.7.5).
+    public override IReadOnlyList<PluginReference> Plugins => [new("UiInventorySample", true)];
 
     public override bool CheckPublicHeaders => true;
 

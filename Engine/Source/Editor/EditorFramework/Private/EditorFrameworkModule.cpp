@@ -782,6 +782,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.settings != nullptr) {
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+        windows.SetHangulWrappingSource(
+            Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
     }
 
     // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.

@@ -302,6 +302,31 @@ TEST(RenderGraph_SwapChainBeginFailureSkipsThePresent) {
     CHECK(bench.device.ValidationErrorCount() == 0);
 }
 
+// encoding은 pass마다 장치에 그대로 넘어간다(UiToolkit 53.8절): 장면은 Srgb, 같은 백버퍼에 이어
+// 그리는 UI는 Raw이고 present는 마지막 pass에서 한 번이다. 즉시 실행 모드의 present 기록은 기본
+// Srgb다(그리기가 없다).
+TEST(RenderGraph_SwapChainPassesKeepTheirEncoding) {
+    GraphBench bench;
+    const graphics::SwapChainHandle swapChain = CreateSwapChain(bench);
+    RenderGraph graph(bench.Next());
+    GraphPassAccesses scene(graph);
+    scene.SwapChainTarget(swapChain);
+    REQUIRE(graph.AddPass(SceneName, GraphPassKind::Raster, GraphPassFlags::None, scene,
+                          DrawCount(SceneVertices)));
+    GraphPassAccesses overlay(graph);
+    overlay.SwapChainTarget(swapChain, GraphLoadAction::Load, {}, graphics::SwapChainEncoding::Raw);
+    REQUIRE(graph.AddPass(OverlayName, GraphPassKind::Raster, GraphPassFlags::None, overlay,
+                          DrawCount(OverlayVertices)));
+    REQUIRE(graph.Execute());
+    CHECK(bench.Count(Op::BeginFrame) == 2);
+    CHECK(BeginFrameValue(bench, 0) ==
+          RecordingDevice::SwapChainPassValue(LoadAction::Clear, false));
+    CHECK(BeginFrameValue(bench, 1) ==
+          RecordingDevice::SwapChainPassValue(LoadAction::Load, true,
+                                              graphics::SwapChainEncoding::Raw));
+    CHECK(bench.Count(Op::Present) == 1);
+}
+
 // 장치 규칙: Load는 그리는 중인 프레임(present하지 않은 기록 뒤)에만 받는다. present 뒤·처음·크기
 // 변경 뒤의 Load는 InvalidArgument다(그래프 밖에서 present한 스왑체인에 이어 쓰기를 거부한다).
 TEST(RenderGraph_SwapChainDeviceRejectsLoadAfterPresent) {

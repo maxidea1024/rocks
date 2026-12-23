@@ -52,6 +52,8 @@ struct UiMaterialPipelineKey {
     BlendMode blend = BlendMode::Opaque;
     UiMaterialTargetKind target = UiMaterialTargetKind::Window;
     graphics::PixelFormat format = graphics::PixelFormat::RGBA8UnormSrgb;
+    // 셰이더가 결과를 sRGB로 부호화한다(감마 대상이고 명령이 noEncode가 아님 — 53.8절 4항).
+    bool outputGamma = false;
     // stencil pass면 Ignore(zone 없는 명령)·Equal(zone 명령)과 pass 깊이 형식이다(45.7절 SH-F4b).
     UiStencilMode stencil = UiStencilMode::None;
     graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;

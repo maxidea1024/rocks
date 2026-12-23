@@ -353,6 +353,18 @@ Result<void> PathCursor::PublishKeys(Array<FieldValue>& keys) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> PathCursor::PublishReferences(Array<ObjectHandle>& elements) noexcept {
+    if (auto alive = CheckOwner(); !alive) {
+        return alive;
+    }
+
+    pin_.Reset();
+    // 옛 버퍼는 이 함수를 나갈 때(고정 밖) 반환한다.
+    Array<ObjectHandle> previous(Move(*references_));
+    *references_ = Move(elements);
+    return Result<void>::Success();
+}
+
 void PathCursor::PublishOutput(FieldValue& value) noexcept {
     if (output_) {
         *output_ = Move(value);
