@@ -6,7 +6,6 @@
 #include "../Private/Shell/ShellLightingPreferences.h"
 #include "../Private/Shell/ShellLightingResults.h"
 
-#include <AssetCooker/AssetCooker.module.generated.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/UniquePtr.h>
@@ -53,6 +52,9 @@ inline constexpr StringView LightingDataPath = "/Game/Maps/Lit_LightingData";
 inline constexpr Vec2 NoticeArea{800.0f, 600.0f};
 inline constexpr uint64 ProfileFileBytes = uint64{1} << 20;
 inline constexpr StringView LightingCatalogOwner = "ShellLightingTests";
+
+// 쿠킹 모듈의 리플렉션 타입을 등록한다.
+Result<void> RegisterLightingCookTypes(ModuleRegistration& modules) noexcept;
 
 struct LightingTryout final : ShellTryoutState {
     bool IsTryoutInProgress() const noexcept override {
@@ -160,7 +162,7 @@ struct LightingScene {
                RegisterWorldIntegrationTypes(env.modules).IsOk() &&
                RegisterTerrainTypes(env.modules).IsOk() &&
                RegisterMaterialTypes(env.modules).IsOk() &&
-               generated::AssetCooker::RegisterModuleTypes(env.modules).IsOk();
+               RegisterLightingCookTypes(env.modules).IsOk();
     }
 
     // 저장소의 호스트 프로필을 임시 엔진 폴더에 둔다.

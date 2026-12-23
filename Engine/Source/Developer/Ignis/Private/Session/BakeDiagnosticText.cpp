@@ -1,4 +1,5 @@
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/NumericLimits.h>
 #include <Core/Error.h>
 #include <Ignis/BakeDiagnosticText.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
@@ -16,7 +17,7 @@ namespace rocks {
 namespace bake_diagnostic_text {
 namespace {
 
-constexpr uint64 LowMask = 0xFFFFFFFFu;
+constexpr uint64 LowMask = NumericLimits<uint32>::Max();
 constexpr uint64 OperationMask = 0xFFu;
 constexpr uint64 BytesPerMiB = 1024 * 1024;
 
