@@ -45,11 +45,13 @@ public:
     virtual Result<void> OnActivating(GameFeatureActivation& activation) noexcept;
     virtual void OnDeactivating(GameFeatureDeactivation& deactivation) noexcept;
 
-    // 켜져 있는 동안 GameInstance가 생기고 사라질 때다. 켤 때 이미 있는 instance에도 부른다.
+    // 켜져 있는 동안 게임이 첫 World를 열 때와 끝날 때다. 켤 때 이미 있는 게임에는 모든 action의
+    // OnActivating 뒤에, 끌 때는 OnDeactivating 앞에 부른다. 켤 때 온 게임에서 실패하면 켜기가
+    // 실패하고, 나중에 온 게임에서 실패하면 그 게임에서만 이 기능이 빠진다.
     virtual Result<void> OnInstanceAdded(GameFeatureInstance& instance) noexcept;
     virtual void OnInstanceRemoved(GameFeatureInstance& instance) noexcept;
 
-    // instance가 다른 네트워크 모드의 World를 열 때다.
+    // instance가 앞과 다른 네트워크 모드의 World를 열 때다. 그 World의 Actor는 아직 없다.
     virtual void OnInstanceNetModeChanged(GameFeatureInstance& instance) noexcept;
 };
 

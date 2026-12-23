@@ -28,6 +28,15 @@ Result<void> RegisterExtensionType(TypeRegistry& types) noexcept {
     return registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
 }
 
+LogSystemConfig ExtensionLogConfig() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Debug;
+    return config;
+}
+
+} // namespace
+
 Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept {
     using Register = Result<void> (*)(TypeRegistry&) noexcept;
     constexpr Register all[] = {
@@ -45,15 +54,6 @@ Result<void> RegisterExtensionTypes(TypeRegistry& types) noexcept {
 
     return Result<void>::Success();
 }
-
-LogSystemConfig ExtensionLogConfig() noexcept {
-    LogSystemConfig config;
-    config.mode = LogMode::Manual;
-    config.globalMinimum = LogLevel::Debug;
-    return config;
-}
-
-} // namespace
 
 Result<void> HeroActor::OnAwake() noexcept {
     if (prepare != nullptr) {
@@ -226,7 +226,10 @@ ObjectHandle ExtensionGame::SpawnType(TypeId type) noexcept {
 }
 
 uint32 ExtensionGame::CountType(ObjectHandle actor, TypeId type) noexcept {
-    World& world = Current();
+    return CountComponents(Current(), actor, type);
+}
+
+uint32 CountComponents(World& world, ObjectHandle actor, TypeId type) noexcept {
     constexpr uint32 MaxComponents = 16;
     ObjectHandle components[MaxComponents];
     auto count = world.GetComponents(actor, components);

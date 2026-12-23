@@ -16,7 +16,8 @@ namespace rocks::detail {
 struct GameFeatureRecord {
     explicit GameFeatureRecord(Allocator& allocator) noexcept
         : name(allocator), dataPath(allocator), dependencies(allocator), extraTickets(allocator),
-          assets(allocator), extras(allocator), runs(allocator), lastError(allocator) {
+          assets(allocator), extras(allocator), runs(allocator), instances(allocator),
+          lastError(allocator) {
     }
 
     String name;
@@ -52,6 +53,8 @@ struct GameFeatureRecord {
     Array<AssetLease> extras;
     // action마다 하나다(Registered부터).
     Array<UniquePtr<GameFeatureActionRun>> runs;
+    // 이 기능의 action이 들어간 게임이다(Active에서만 있다). 넣은 순서다.
+    Array<GameFeatureInstance*> instances;
 
     // 켤 때 만들어 다 끌 때까지 쓴다. 끄는 길은 할당에 실패하지 않아야 하기 때문이다.
     SharedPtr<GameFeatureHoldList> holds;

@@ -12,8 +12,8 @@ void SetTestFeatureProbe(TestFeatureProbe* probe) noexcept {
 }
 
 Result<void> NotifyTestFeatureProbe(TestFeatureHook hook, StringView feature, StringView label,
-                                    GameFeatureDeactivation* deactivation) noexcept {
-    return ActiveProbe != nullptr ? ActiveProbe->OnFeatureHook(hook, feature, label, deactivation)
+                                    const TestFeatureProbe::Context& context) noexcept {
+    return ActiveProbe != nullptr ? ActiveProbe->OnFeatureHook(hook, feature, label, context)
                                   : Result<void>::Success();
 }
 
@@ -51,7 +51,22 @@ Result<void> TestFeatureRun::OnActivating(GameFeatureActivation&) noexcept {
 
 void TestFeatureRun::OnDeactivating(GameFeatureDeactivation& deactivation) noexcept {
     (void)NotifyTestFeatureProbe(TestFeatureHook::Deactivating, feature_.View(), label_.View(),
-                                 &deactivation);
+                                 {.deactivation = &deactivation});
+}
+
+Result<void> TestFeatureRun::OnInstanceAdded(GameFeatureInstance& instance) noexcept {
+    return NotifyTestFeatureProbe(TestFeatureHook::InstanceAdded, feature_.View(), label_.View(),
+                                  {.instance = &instance});
+}
+
+void TestFeatureRun::OnInstanceRemoved(GameFeatureInstance& instance) noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::InstanceRemoved, feature_.View(), label_.View(),
+                                 {.instance = &instance});
+}
+
+void TestFeatureRun::OnInstanceNetModeChanged(GameFeatureInstance& instance) noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::InstanceNetModeChanged, feature_.View(),
+                                 label_.View(), {.instance = &instance});
 }
 
 } // namespace rocks::game_feature_fixture

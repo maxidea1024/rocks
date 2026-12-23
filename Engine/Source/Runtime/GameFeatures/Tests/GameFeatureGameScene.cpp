@@ -1,13 +1,19 @@
 #include "GameFeatureGameScene.h"
 
+#include "../../ModularGameplay/Tests/ActorExtensionTestSupport.h"
 #include "../Private/GameFeatureSettings.h"
 
 #include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Error.h>
+#include <GameFeatures/GameFeatureActionAddComponents.generated.h>
+#include <GameFeatures/GameFeatureActionAddComponents.h>
 #include <GameFeatures/GameFeatureDeactivation.h>
+#include <GameFeatures/GameFeatureInstance.h>
 #include <GameFeatures/GameFeaturesModule.h>
 #include <GameFeaturesTestFixtures/GameFeaturesTestFixtures.module.generated.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <ModularGameplay/ActorExtensionSubsystem.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Thread.h>
 #include <stdio.h>
@@ -42,6 +48,12 @@ StringView HookWord(FeatureLog::Hook hook) noexcept {
         return "+on";
     case FeatureLog::Hook::Deactivating:
         return "-on";
+    case FeatureLog::Hook::InstanceAdded:
+        return "+join:";
+    case FeatureLog::Hook::InstanceRemoved:
+        return "-join:";
+    case FeatureLog::Hook::InstanceNetModeChanged:
+        return "~net:";
     default:
         return "-make";
     }
@@ -65,18 +77,20 @@ void FeatureLog::Add(StringView word) noexcept {
 }
 
 Result<void> FeatureLog::OnFeatureHook(Hook hook, StringView feature, StringView label,
-                                       GameFeatureDeactivation* deactivation) noexcept {
+                                       const Context& context) noexcept {
     StringBuilder<> who(allocator_);
     StringBuilder<> word(allocator_);
     CHECK(who.TryAppendFormat("{}.{}", feature, label));
-    CHECK(word.TryAppendFormat("{}{}", who.View(), HookWord(hook)));
+    CHECK(word.TryAppendFormat(
+        "{}{}{}", who.View(), HookWord(hook),
+        context.instance != nullptr ? NetModeName(context.instance->GetNetMode()) : ""));
     Add(word.View());
     if (hook == Hook::Deactivating) {
-        CHECK(deactivation->Feature() == feature);
+        CHECK(context.deactivation->Feature() == feature);
         // 이유 없이는 붙잡지 못한다.
-        CHECK(deactivation->Hold("").Error() == ErrorCode::InvalidArgument);
+        CHECK(context.deactivation->Hold("").Error() == ErrorCode::InvalidArgument);
         if (who.View() == holdAt || holdAt == "*") {
-            auto hold = deactivation->Hold(who.View());
+            auto hold = context.deactivation->Hold(who.View());
             CHECK(hold && hold.Value().IsValid() && holds.TryPushBack(Move(hold.Value())));
         }
     }
@@ -118,7 +132,22 @@ FeatureGame::FeatureGame(const char* tag) noexcept
     : disk(tag), log(disk.env.allocator), settings(test::config::DevelopmentRules()),
       definitions_(disk.env.allocator), warm_(disk.env.allocator) {
     typesReady_ = disk.env.Ready() && RegisterGameFeaturesTypes(disk.env.modules) &&
-                  generated::GameFeaturesTestFixtures::RegisterModuleTypes(disk.env.modules);
+                  generated::GameFeaturesTestFixtures::RegisterModuleTypes(disk.env.modules) &&
+                  test::actor_extension::RegisterExtensionTypes(disk.env.types);
+    static const GameInstanceSubsystemType subsystems[] = {ActorExtensionSubsystem::Type(),
+                                                           GameFeatureInstance::Type()};
+    game.subsystems = subsystems;
+    game.timeStep = {1.0 / 60.0, 0.25, 8};
+    game.defaultMap.name = "Harbor";
+    game.defaultMap.populateContext = this;
+    game.defaultMap.populate = [](World& world, PreparedLevel*, void* context) noexcept {
+        FeatureGame& scene = *static_cast<FeatureGame*>(context);
+        if (scene.onPopulate) {
+            scene.onPopulate(world);
+        }
+
+        return Result<void>::Success();
+    };
     game_feature_fixture::SetTestFeatureProbe(&log);
 }
 
@@ -172,19 +201,52 @@ GameFeatureData* FeatureGame::Add(StringView name, StringView needs, StringView 
             asset_test::WithBorrow<Action>(registry, action, [&](Action& value) noexcept {
                 return static_cast<bool>(value.label.TryAssign(label));
             });
-        const bool linked =
-            named && asset_test::WithBorrow<GameFeatureData>(
-                         registry, made->data, [&](GameFeatureData& value) noexcept {
-                             return static_cast<bool>(registry.InsertReferenceAt(
-                                 registry.OwnerAccess(), made->data, value.actions,
-                                 value.actions.Size(), action));
-                         });
-        if (!linked) {
+        if (!named || !Link(*made, action)) {
             return nullptr;
         }
     }
 
     return asset_test::Pointer<GameFeatureData>(registry, made->data);
+}
+
+FeatureGame::Definition* FeatureGame::FindDefinition(StringView name) noexcept {
+    for (Definition& definition : definitions_) {
+        if (definition.name.View() == name) {
+            return &definition;
+        }
+    }
+
+    return nullptr;
+}
+
+bool FeatureGame::Link(Definition& definition, ObjectHandle action) noexcept {
+    ObjectRegistry& registry = *disk.env.target;
+    return asset_test::WithBorrow<GameFeatureData>(
+        registry, definition.data, [&](GameFeatureData& value) noexcept {
+            return static_cast<bool>(registry.InsertReferenceAt(registry.OwnerAccess(),
+                                                                definition.data, value.actions,
+                                                                value.actions.Size(), action));
+        });
+}
+
+bool FeatureGame::AddComponents(StringView name,
+                                Span<const GameFeatureComponentEntry> entries) noexcept {
+    using Action = GameFeatureActionAddComponents;
+    ObjectRegistry& registry = *disk.env.target;
+    Definition* const definition = FindDefinition(name);
+    if (definition == nullptr) {
+        return false;
+    }
+
+    const ObjectHandle action =
+        asset_test::Make<Action>(registry, TypeIdOf<Action>(), definition->data, "Components");
+    return !action.IsNull() &&
+           asset_test::WithBorrow<Action>(registry, action,
+                                          [&](Action& value) noexcept {
+                                              return static_cast<bool>(
+                                                  value.components.TryAppend(entries));
+                                          }) &&
+           Link(*definition, action);
 }
 
 void FeatureGame::OmitData(StringView name) noexcept {
@@ -317,14 +379,17 @@ bool FeatureGame::PrepareSettings(const FeatureGameOptions& options) noexcept {
     };
     return RegisterEngineAssetsSettings(context).IsOk() &&
            detail::RegisterGameFeatureSettings(context).IsOk() &&
-           assign("asset.cooked_root", disk.Root()) && assign("asset.runtime_profile", "Windows") &&
+           assign("asset.cooked_root",
+                  options.cookedRoot.IsEmpty() ? disk.Root() : options.cookedRoot) &&
+           assign("asset.runtime_profile", "Windows") &&
            assign("game.features", options.overrides) &&
            assign("game.feature_hold_warning_ms", options.holdWarning) && context.Sync().IsOk() &&
            context.CompleteStartup().IsOk();
 }
 
 bool FeatureGame::Start(const FeatureGameOptions& options) noexcept {
-    if (!typesReady_ || !WriteProject() || !WriteAssets() || !PrepareSettings(options)) {
+    if (!typesReady_ || !WriteProject() || (options.cookedRoot.IsEmpty() && !WriteAssets()) ||
+        !PrepareSettings(options)) {
         return false;
     }
 
@@ -359,11 +424,26 @@ bool FeatureGame::Start(const FeatureGameOptions& options) noexcept {
     }
 
     engine = Move(made.Value());
-    const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType(),
-                                              GameFeatureSubsystem::Type()};
+    Array<EngineSubsystemType> subsystems(disk.env.allocator);
+    if (!subsystems.TryPushBack(EngineAssetsSubsystemType()) ||
+        !subsystems.TryPushBack(GameFeatureSubsystem::Type()) ||
+        !subsystems.TryAppend(options.subsystems)) {
+        return false;
+    }
+
+    if (options.play) {
+        auto player = UniquePtr<GameInstanceClient>::TryMake(disk.env.allocator, allocator, game);
+        if (!player) {
+            return false;
+        }
+
+        client = Move(player.Value());
+    }
+
     EngineConfig config =
-        engine_assets_test::MakeEngineConfig(&settings.Context(), subsystems, nullptr);
+        engine_assets_test::MakeEngineConfig(&settings.Context(), subsystems.View(), client.Get());
     config.registerModuleTypes = &RegisterFeatureGameTypes;
+    config.registerTypes = &test::actor_extension::RegisterExtensionTypes;
     if (!engine->Initialize(config)) {
         return false;
     }
@@ -413,6 +493,8 @@ bool FeatureGame::Stop() noexcept {
         engine.Reset();
     }
 
+    client.Reset();
+
     HostServices& services = test::ProcessModules().Services();
     if (offered_) {
         stopped = services.Unregister<ProjectPluginSet>(plugins_) && stopped;
@@ -460,6 +542,32 @@ bool FeatureGame::Reach(StringView feature, GameFeatureState target) noexcept {
 bool FeatureGame::IsAt(StringView feature, GameFeatureState state) const noexcept {
     const Optional<GameFeatureState> now = features->StateOf(feature);
     return now.HasValue() && now.Value() == state;
+}
+
+World& FeatureGame::Current() noexcept {
+    auto world = WithGame([](GameInstance& instance) noexcept {
+        return reinterpret_cast<uptr>(instance.CurrentWorld());
+    });
+    return *reinterpret_cast<World*>(world.Value());
+}
+
+bool FeatureGame::OpenNext(NetMode mode) noexcept {
+    MapDesc map = game.defaultMap;
+    map.name = "Island";
+    const auto opened = WithGame([&](GameInstance& instance) noexcept {
+        if (instance.GetNetMode() != mode) {
+            if (auto changed = instance.SetNetMode(mode); !changed) {
+                return changed;
+            }
+        }
+
+        return instance.OpenWorld(map);
+    });
+    return opened.IsOk();
+}
+
+uint32 FeatureGame::CountType(ObjectHandle actor, TypeId type) noexcept {
+    return test::actor_extension::CountComponents(Current(), actor, type);
 }
 
 bool FeatureGame::IsAssetLoaded(uint64 id) noexcept {

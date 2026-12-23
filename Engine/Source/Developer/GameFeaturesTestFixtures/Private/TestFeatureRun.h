@@ -8,7 +8,7 @@ namespace rocks::game_feature_fixture {
 
 // probe에 hook을 알린다. probe가 없으면 성공이다.
 Result<void> NotifyTestFeatureProbe(TestFeatureHook hook, StringView feature, StringView label,
-                                    GameFeatureDeactivation* deactivation = nullptr) noexcept;
+                                    const TestFeatureProbe::Context& context = {}) noexcept;
 
 // TestFeatureAction의 실행 객체다. 모든 hook을 probe에 알린다.
 class TestFeatureRun final : public GameFeatureActionRun {
@@ -27,6 +27,9 @@ public:
     void OnUnloading() noexcept override;
     Result<void> OnActivating(GameFeatureActivation& activation) noexcept override;
     void OnDeactivating(GameFeatureDeactivation& deactivation) noexcept override;
+    Result<void> OnInstanceAdded(GameFeatureInstance& instance) noexcept override;
+    void OnInstanceRemoved(GameFeatureInstance& instance) noexcept override;
+    void OnInstanceNetModeChanged(GameFeatureInstance& instance) noexcept override;
 
 private:
     String feature_;

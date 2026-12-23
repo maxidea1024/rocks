@@ -18,6 +18,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <GameFeatures/GameFeatureSubsystem.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
@@ -557,6 +558,9 @@ void ShellTryout::StartSession() noexcept {
     usize engineSubsystemCount = 0;
     if (tryoutContext != nullptr && assetSource_ != nullptr && assetSource_->IsRunning()) {
         engineSubsystems_[engineSubsystemCount++] = EngineAssetsSubsystemType();
+        // 게임 기능은 에셋으로 켜진다(Docs/Design/ModularGameplay 6.7절). 목록은 셸이 호스트
+        // 서비스에 올린 것이다.
+        engineSubsystems_[engineSubsystemCount++] = GameFeatureSubsystem::Type();
     }
 
     // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.

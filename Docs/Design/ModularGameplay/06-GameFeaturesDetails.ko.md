@@ -135,20 +135,28 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 
 - `GameFeatureInstance`는 `GameInstanceSubsystem`이고 모듈이 목록에 올린다. `ActorExtensionSubsystem`에 기댄다. 엔진에 `GameFeatureSubsystem`이 없으면 만들지 않는다.
 - 게임 World를 처음 열 때(`OnWorldOpening`) 먼저 `EnterInitialStates()`를 부른다. 그다음 켜진 기능의 실행 객체마다 `OnInstanceAdded`를 부른다. 이때는 다른 GameInstance Subsystem이 모두 있고 Actor는 아직 없다. 그 뒤에 켜진 기능은 켤 때 이미 있는 instance마다 부른다.
-- 켤 때 부른 `OnInstanceAdded`가 실패하면 켜기가 실패한다. 나중에 온 instance에서 실패하면 Error를 남기고 그 instance만 뺀다. 돌고 있는 기능을 다른 게임 때문에 끄지 않는다.
-- 다음 World를 다른 네트워크 모드로 열면 `OnInstanceNetModeChanged`를 부른다.
-- `GameFeatureInstance::GetSubsystem<T>()`가 그 게임의 Subsystem을, `GetNetMode()`가 지금 World의 모드를 준다.
+- 켤 때 부른 `OnInstanceAdded`가 실패하면 켜기가 실패한다. 나중에 온 instance에서 실패하면 Error를 남기고 그 기능에서 그 instance만 뺀다. 돌고 있는 기능을 다른 게임 때문에 끄지 않는다.
+- 나갈 때는 거꾸로다. 끄기는 instance마다 `OnInstanceRemoved`를 action의 역순으로 부르고 나서 `OnDeactivating`을 부른다. 그래서 컴포넌트가 먼저 떨어진다. 게임이 끝나면 그 instance에서만 나온다. 들어가지 못한 action에는 나가는 hook을 부르지 않는다.
+- 끄는 중(붙잡힘)인 기능에는 새 instance가 들어가지 않는다. 다시 켜질 때 함께 들어간다.
+- 다음 World를 다른 네트워크 모드로 열면 `OnInstanceNetModeChanged`를 부른다. 맵의 Actor가 놓이기 전이다. 모드가 그대로면 아무것도 부르지 않는다.
+- `GameFeatureInstance::GetSubsystem<T>()`가 그 게임의 Subsystem을, `GetNetMode()`가 지금 World의 모드를 준다. 게임이 끝나는 동안 `GetSubsystem`은 null이다.
+- 에디터의 Tryout Engine도 게임이므로 셸이 `EngineAssets`와 함께 `GameFeatureSubsystem`을 넣는다.
 
 ## 6.8 컴포넌트 action(MG6d)
 
 - 항목은 5.6절의 네 칸이다. 클래스 칸은 `ClassRef<Actor>`·`ClassRef<Component>`다.
+- 데이터 검사는 빈 클래스 칸, `Actor` 자신을 적은 항목, 어느 쪽에도 붙지 않는 항목, 같은 두 클래스를 다른 flag로 적은 항목(MGD6)을 알린다. 컴포넌트로 만들 수 없는 클래스(추상 등)는 켤 때 알린다.
 - 실행 객체는 instance마다 요청 handle 배열을 갖는다. `OnInstanceAdded`가 모드에 맞는 항목의 요청을 넣는다. 하나라도 실패하면 이 instance에 넣은 것을 놓고 그 오류를 돌려준다.
 - 모드가 바뀌면 필요 없어진 요청을 놓고 필요해진 요청을 넣는다. 계속 필요한 것은 그대로 둔다.
 - 놓은 요청의 컴포넌트는 `ActorExtensionSubsystem`이 뗀다(3.3절).
 
 ## 6.9 스크립트와 시험(MG6d)
 
-`World.System<GameFeatureSystem>()`: `IsActive(name) -> bool`, `StateOf(name) -> GameFeatureState?`, `SetTargetState(name, state) -> bool`(받아들였는지), event `StateChanged(name, state)`, `Failed(name, state)`.
+`World.System<GameFeatureSystem>()`: `IsActive(name) -> bool`, `StateOf(name) -> GameFeatureState?`, `SetTargetState(name, state) -> bool`(받아들였는지), event `StateChanged(feature, state)`, `Failed(feature, state)`.
+
+- 객체는 World마다 하나이고, 처음 얻은 뒤의 변화만 알린다. 기능의 상태는 엔진의 것이라 맵을 바꿔도 남는다.
+- `SetTargetState`가 거짓이면 이유가 Warning에 있다. 정책의 거절은 정책 검사가 남긴 것 하나뿐이다.
+- 편집 World이거나 엔진에 기능이 없으면 처음 한 번 Warning을 남기고 거짓과 빈 값을 준다.
 
 시험은 5.9절 목록에 다음을 더한다.
 
@@ -157,3 +165,5 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 - 쿠킹: 데이터 에셋이 저절로 뿌리가 됨, 없거나 빠지면 오류, 부분 쿠킹은 표시만, 대상에서 꺼지면 보지 않음, `Content` 없는 기능, 처리기가 null 항목·빠지는 클래스·action의 문제를 알림.
 - 걸음: 한 프레임 상한, hook 안의 목표 바꾸기, 목표를 서로 뒤집는 hook, 이미 그 상태인 요청의 답, 종료 때 붙잡힌 기능.
 - 시작: 첫 맵의 Actor가 컴포넌트를 처음부터 가짐, 하나가 실패해도 나머지가 켜짐.
+- 연결: 이미 있는 게임과 나중에 온 게임, 두 번째 게임에서 실패했을 때의 되돌리기, 모드가 바뀌는 맵, 끄는 중에 온 게임, 게임이 들어가는 길의 할당 실패.
+- 전체 흐름: 플러그인 콘텐츠를 진짜 쿠킹으로 굽고, 그 결과를 읽는 게임에서 켜고 끈다. 끄면 에셋이 내려간다.

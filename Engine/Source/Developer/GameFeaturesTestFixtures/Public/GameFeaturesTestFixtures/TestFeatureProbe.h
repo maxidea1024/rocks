@@ -6,6 +6,7 @@
 namespace rocks {
 
 class GameFeatureDeactivation;
+class GameFeatureInstance;
 
 namespace game_feature_fixture {
 
@@ -18,6 +19,9 @@ enum class TestFeatureHook : uint8 {
     Unloading,
     Activating,
     Deactivating,
+    InstanceAdded,
+    InstanceRemoved,
+    InstanceNetModeChanged,
     // 실행 객체가 사라졌다.
     Gone
 };
@@ -35,11 +39,18 @@ class TestFeatureProbe {
 public:
     virtual ~TestFeatureProbe() = default;
 
-    // feature의 action label이 hook에 왔다. 들어가는 hook(Create·Registering·Loading·Activating)의
-    // 실패는 그대로 기능에 돌려준다. 나머지의 결과는 버린다. deactivation은 Deactivating에서만
-    // 있다.
+    // hook에 딸린 것이다. 없는 hook에서는 null이다.
+    struct Context {
+        // Deactivating에서만 있다.
+        GameFeatureDeactivation* deactivation = nullptr;
+        // Instance로 시작하는 hook에서만 있다.
+        GameFeatureInstance* instance = nullptr;
+    };
+
+    // feature의 action label이 hook에 왔다. 들어가는 hook(Create·Registering·Loading·Activating·
+    // InstanceAdded)의 실패는 그대로 기능에 돌려준다. 나머지의 결과는 버린다.
     virtual Result<void> OnFeatureHook(TestFeatureHook hook, StringView feature, StringView label,
-                                       GameFeatureDeactivation* deactivation) noexcept = 0;
+                                       const Context& context) noexcept = 0;
 };
 
 // probe를 둔다. null이면 hook이 아무것도 하지 않는다. 기능이 있는 엔진보다 먼저 두고 나중에 치운다.

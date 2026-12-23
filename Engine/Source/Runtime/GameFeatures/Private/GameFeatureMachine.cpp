@@ -43,7 +43,7 @@ GameFeatureState NextState(GameFeatureState state) noexcept {
 GameFeatureMachine::GameFeatureMachine(Allocator& allocator, Engine& engine, AssetManager& assets,
                                        GameFeatureSubsystem& owner) noexcept
     : allocator_(allocator), engine_(engine), assets_(assets), owner_(owner), records_(allocator),
-      answers_(allocator) {
+      instances_(allocator), answers_(allocator) {
 }
 
 GameFeatureMachine::~GameFeatureMachine() = default;

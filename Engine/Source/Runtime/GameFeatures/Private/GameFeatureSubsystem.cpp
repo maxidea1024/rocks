@@ -96,6 +96,18 @@ void GameFeatureSubsystem::EnterInitialStates() noexcept {
     machine_->EnterInitialStates();
 }
 
+Result<void> GameFeatureSubsystem::AddInstance(GameFeatureInstance& instance) noexcept {
+    return machine_->AddInstance(instance);
+}
+
+void GameFeatureSubsystem::ChangeInstanceNetMode(GameFeatureInstance& instance) noexcept {
+    machine_->ChangeInstanceNetMode(instance);
+}
+
+void GameFeatureSubsystem::RemoveInstance(GameFeatureInstance& instance) noexcept {
+    machine_->RemoveInstance(instance);
+}
+
 Optional<GameFeatureState> GameFeatureSubsystem::StateOf(StringView feature) const noexcept {
     const detail::GameFeatureRecord* record = machine_->Find(feature);
     return record != nullptr ? Optional<GameFeatureState>(record->state)

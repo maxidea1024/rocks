@@ -150,6 +150,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ComponentRequestFlags",
+      "id": "c6ad9389412e4df0962fde1d34f40129",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::IInitStateParticipant",
       "id": "c08e439bef0a43708aa2100fe1533f78",
       "aliases": [],

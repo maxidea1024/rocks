@@ -10,6 +10,7 @@
 
 namespace rocks {
 
+class GameFeatureInstance;
 class StringBuilderBase;
 
 namespace detail {
@@ -67,10 +68,10 @@ public:
     Result<void> SetTargetState(StringView feature, GameFeatureState target,
                                 GameFeatureCallback&& done = {}) noexcept;
 
-    // 모든 기능을 시작 상태까지 올리고 돌아온다. 에셋은 기다려 읽는다. 첫 게임 World를 열기 직전에
-    // 한 번 부르고, 그 뒤의 호출은 아무것도 하지 않는다. 이미 SetTargetState를 받은 기능은 그 값을
-    // 따른다. 이르지 못한 기능은 Error를 남기고 나머지는 계속한다. action이나 알림 안에서는 부르지
-    // 않는다(무시하고 Error를 남긴다).
+    // 모든 기능을 시작 상태까지 올리고 돌아온다. 에셋은 기다려 읽는다. GameFeatureInstance가 첫
+    // 게임 World를 열 때 한 번 부르고, 그 뒤의 호출은 아무것도 하지 않는다. 이미 SetTargetState를
+    // 받은 기능은 그 값을 따른다. 이르지 못한 기능은 Error를 남기고 나머지는 계속한다. action이나
+    // 알림 안에서는 부르지 않는다(무시하고 Error를 남긴다).
     void EnterInitialStates() noexcept;
 
     // 지금 상태다. 없는 기능이면 빈 값이다.
@@ -97,6 +98,13 @@ public:
     MulticastDelegate<void(StringView, GameFeatureState, ErrorCode)> failed;
 
 private:
+    friend class GameFeatureInstance;
+
+    // 게임이 들고 날 때다(GameFeatureInstance만 부른다 — detail::GameFeatureMachine).
+    Result<void> AddInstance(GameFeatureInstance& instance) noexcept;
+    void ChangeInstanceNetMode(GameFeatureInstance& instance) noexcept;
+    void RemoveInstance(GameFeatureInstance& instance) noexcept;
+
     Allocator& allocator_;
     UniquePtr<detail::GameFeatureMachine> machine_;
 };

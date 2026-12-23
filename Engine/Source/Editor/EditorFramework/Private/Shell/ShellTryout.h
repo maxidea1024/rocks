@@ -66,8 +66,8 @@ class ShellSparksSave;
 // 수명: 로더·레벨·알림·원천은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
 // 세션을 그 자리에서 끝내고(Shutdown) Tryout 설정 문맥과 엔진 묶음을 놓는다. UI 스레드(로더 스레드)
 // 전용이다.
-// Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·SaveGame·ScriptGame).
-inline constexpr usize TryoutEngineSubsystemCapacity = 3;
+// Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·GameFeatures·SaveGame·ScriptGame).
+inline constexpr usize TryoutEngineSubsystemCapacity = 4;
 
 class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
 public:
@@ -234,8 +234,8 @@ private:
     WeakPtr<ui::NotificationItem> failureNotice_;
     // Play가 저장 compile을 기다리는 알림이다(32.101절 S1).
     WeakPtr<ui::NotificationItem> waitNotice_;
-    // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·SaveGame·ScriptGame — 세션 동안
-    // Engine이 가리킨다).
+    // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·GameFeatures·SaveGame·ScriptGame —
+    // 세션 동안 Engine이 가리킨다).
     EngineSubsystemType engineSubsystems_[TryoutEngineSubsystemCapacity]{};
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).

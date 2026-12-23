@@ -11,6 +11,7 @@ namespace rocks {
 
 class AssetManager;
 class Engine;
+class GameFeatureInstance;
 class GameFeaturePolicy;
 class ProjectPluginSet;
 
@@ -51,6 +52,14 @@ public:
 
     Result<void> SetTargetState(StringView feature, GameFeatureState target,
                                 GameFeatureCallback&& done) noexcept;
+
+    // 게임이 첫 World를 연다. 켜진 기능마다 instance를 넣는다. action이 실패한 기능은 Error를
+    // 남기고 이 instance에서만 뺀다. 오류(아무것도 바뀌지 않는다): action이나 알림 안이면 Busy,
+    // 할당 실패.
+    Result<void> AddInstance(GameFeatureInstance& instance) noexcept;
+    void ChangeInstanceNetMode(GameFeatureInstance& instance) noexcept;
+    // 게임이 끝난다. 넣지 않은 instance면 아무것도 하지 않는다.
+    void RemoveInstance(GameFeatureInstance& instance) noexcept;
 
     usize Count() const noexcept {
         return records_.Size();
@@ -116,6 +125,15 @@ private:
     void ReleaseAssets(GameFeatureRecord& record) noexcept;
     void ReleaseData(GameFeatureRecord& record) noexcept;
 
+    // instance를 모든 action에 넣는다. 실패하면 넣은 것을 되돌리고 failed에 그 순번을 쓴다. 자리는
+    // AddInstance가 잡아 두었다.
+    Result<void> Join(GameFeatureRecord& record, GameFeatureInstance& instance,
+                      usize& failed) noexcept;
+    // 앞의 count개 action에서 instance를 역순으로 뺀다.
+    void Leave(GameFeatureRecord& record, GameFeatureInstance& instance, usize count) noexcept;
+    // 모든 instance를 넣은 역순으로 뺀다.
+    void LeaveAll(GameFeatureRecord& record) noexcept;
+
     void SetState(usize index, GameFeatureState state) noexcept;
     // 걸음이 실패했다. 되돌리기는 부르는 쪽이 이미 했다.
     void Fail(usize index, GameFeatureState attempted, ErrorCode error, StringView reason) noexcept;
@@ -138,6 +156,8 @@ private:
     GameFeaturePolicy* policy_ = nullptr;
     // 의존 순서다(기대는 기능이 뒤).
     Array<UniquePtr<GameFeatureRecord>> records_;
+    // 게임 World를 연 적이 있는 게임이다.
+    Array<GameFeatureInstance*> instances_;
     // 자리는 SetTargetState가 미리 잡는다.
     Array<Answer> answers_;
     // 이 실행 파일이 쓰는 bundle이다.

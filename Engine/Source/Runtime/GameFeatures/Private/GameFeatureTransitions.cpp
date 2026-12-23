@@ -421,6 +421,15 @@ void GameFeatureMachine::EnterActive(usize index) noexcept {
         }
     }
 
+    for (GameFeatureInstance* const instance : instances_) {
+        usize failed = 0;
+        if (auto joined = Join(record, *instance, failed); !joined) {
+            Deactivate(record, record.runs.Size());
+            FailHook(index, GameFeatureState::Active, failed, joined.Error());
+            return;
+        }
+    }
+
     SetState(index, GameFeatureState::Active);
 }
 
@@ -440,6 +449,7 @@ void GameFeatureMachine::Deactivate(GameFeatureRecord& record, usize count) noex
     record.step = GameFeatureStep::WaitingForHolds;
     record.holdSeconds = 0.0;
     record.holdWarned = false;
+    LeaveAll(record);
     for (usize at = count; at-- > 0;) {
         record.runs[at]->OnDeactivating(deactivation);
     }
