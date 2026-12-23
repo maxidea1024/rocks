@@ -442,4 +442,12 @@ uint32 TwoSidedSignContextIndex() noexcept {
     return bake_material_context::IndexOf("TwoSidedSign");
 }
 
+uint32 CameraVectorContextIndex() noexcept {
+    return bake_material_context::IndexOf("CameraVector");
+}
+
+uint32 ReflectionVectorContextIndex() noexcept {
+    return bake_material_context::IndexOf("ReflectionVector");
+}
+
 } // namespace rocks::bake_material

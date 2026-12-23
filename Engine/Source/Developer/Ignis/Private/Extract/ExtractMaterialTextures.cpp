@@ -131,23 +131,18 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
     return Result<SlotCheck>::Success(check);
 }
 
-// 같은 텍스처를 읽는 앞 slot이 이미 실패했는지다(샘플러 출처만 다른 slot 둘 — 진단은 텍스처마다
-// 하나다).
-bool ReportedBefore(const material::IrModule& module,
-                    const bake_material::BakeMaterialValues& values,
-                    Span<const bake_material::BakeScanTexture> textures, usize at) noexcept {
-    const uint32 slot = textures[at].slot;
-    const material::IrTexture& current = module.Textures()[slot];
-    for (usize index = 0; index < at; ++index) {
-        const uint32 other = textures[index].slot;
-        if (values.slotSources[other] != bake_material::NoBakeTextureSource) {
+// 텍스처 자리들에 slot과 같은 자리이거나 같은 텍스처이면서 자료를 얻지 못한 것이 있는지다.
+bool HasFailed(const material::IrModule& module, const bake_material::BakeMaterialValues& values,
+               Span<const bake_material::BakeScanTexture> textures, const material::IrTexture& slot,
+               const ObjectHandle& texture) noexcept {
+    for (const bake_material::BakeScanTexture& scanned : textures) {
+        if (values.slotSources[scanned.slot] != bake_material::NoBakeTextureSource) {
             continue;
         }
 
-        const material::IrTexture& previous = module.Textures()[other];
-        const bool sameSlot = previous.source == current.source && previous.id == current.id;
-        const bool sameTexture = !values.slotTextures[slot].IsNull() &&
-                                 values.slotTextures[slot] == values.slotTextures[other];
+        const material::IrTexture& other = module.Textures()[scanned.slot];
+        const bool sameSlot = other.source == slot.source && other.id == slot.id;
+        const bool sameTexture = !texture.IsNull() && texture == values.slotTextures[scanned.slot];
         if (sameSlot || sameTexture) {
             return true;
         }
@@ -156,7 +151,10 @@ bool ReportedBefore(const material::IrModule& module,
     return false;
 }
 
-Result<void> ResolveRecord(TexturePass& pass, MaterialRecord& record) noexcept {
+// surface는 같은 재질을 표면으로 번역해 이미 해석한 기록이다(없으면 null). 거기서 알린 텍스처는
+// 다시 알리지 않는다. 진단은 재질과 텍스처마다 하나다.
+Result<void> ResolveRecord(TexturePass& pass, MaterialRecord& record,
+                           const MaterialRecord* surface = nullptr) noexcept {
     ExtractState& state = pass.state;
     if (!record.values) {
         return Result<void>::Success();
@@ -195,8 +193,20 @@ Result<void> ResolveRecord(TexturePass& pass, MaterialRecord& record) noexcept {
             continue;
         }
 
-        if (ReportedBefore(module, values, textures, index)) {
+        const material::IrTexture& slot = module.Textures()[texture.slot];
+        const ObjectHandle& handle = values.slotTextures[texture.slot];
+        if (HasFailed(module, values,
+                      Span<const bake_material::BakeScanTexture>(textures.Data(), index), slot,
+                      handle)) {
             continue;
+        }
+
+        if (surface != nullptr) {
+            const MaterialTranslationRecord& base = *state.translations[surface->translation];
+            if (HasFailed(base.translation.module, *surface->values, base.scan.textures.View(),
+                          slot, handle)) {
+                continue;
+            }
         }
 
         if (auto added = AddMaterialDiagnostic(
@@ -219,6 +229,19 @@ Result<void> ResolveMaterialTextures(ExtractState& state) noexcept {
                                                 HashMap<ObjectHandle, uint32>(state.allocator)};
     for (MaterialRecord& record : state.materials) {
         if (auto resolved = extract_material_textures::ResolveRecord(pass, record); !resolved) {
+            return resolved;
+        }
+    }
+
+    // sky 재질의 기록은 값이 있는 표면 조합마다 하나다.
+    for (const MaterialRecord& surface : state.materials) {
+        if (surface.skyMaterial == NoSkyMaterial) {
+            continue;
+        }
+
+        if (auto resolved = extract_material_textures::ResolveRecord(
+                pass, state.skyMaterials[surface.skyMaterial], &surface);
+            !resolved) {
             return resolved;
         }
     }
