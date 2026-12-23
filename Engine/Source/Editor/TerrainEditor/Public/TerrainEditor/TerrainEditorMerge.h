@@ -16,6 +16,7 @@
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorPropagation.h>
 
 namespace rocks {
@@ -53,6 +54,9 @@ class TransactionHistory;
 //   높이·weight, proxy가 함께 되살지 않은 TerrainComponent는 그 component를 예약한다(병합 결과
 //   merged는 기록되지 않아 스냅샷의 것이 낡을 수 있다 — UE ULandscapeComponent::PostEditUndo의
 //   RequestHeightmapUpdate·RequestWeightmapUpdate). 같은 통지 뒤 처리가 다시 만든다.
+// - component가 없어진 칸: 남은 이웃의 높이를 예약한다(7.9.3절 — TerrainEditorComponentWatch).
+//   처리 지점마다 예약이 있는지 보기 전에 칸 목록을 견준다. 그래서 지우기와 더하기의 undo처럼
+//   component가 어떻게 없어졌든 이웃의 경계 법선이 맞는다.
 // - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
 //   Warning이다(예약을 잃으면 화면이 낡는다).
 //
@@ -360,6 +364,8 @@ private:
     uint64 skippedSerial_ = 0;
     // region에 쓸 주인 편집 표시다.
     TerrainEditorPropagation propagation_;
+    // 없어진 component의 이웃을 찾는 칸 목록이다.
+    TerrainEditorComponentWatch componentWatch_;
     bool processing_ = false;
     bool newRequests_ = false;
     // 마지막에 처리한 렌더 예약 번호다(TerrainWorldSubsystem::RenderRequestSerial). 달 때 0이라

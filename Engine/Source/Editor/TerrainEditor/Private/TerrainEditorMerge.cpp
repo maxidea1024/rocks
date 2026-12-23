@@ -376,7 +376,7 @@ TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory&
                                        TerrainPaintLayerSource& paintLayers,
                                        TerrainCollisionSource& collision) noexcept
     : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
-      propagation_(world) {
+      propagation_(world), componentWatch_(world) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -433,6 +433,7 @@ Result<void> TerrainEditorMerge::Attach() noexcept {
     editLayersField_ = editLayers;
     relativeTransformField_ = relativeTransform;
     observers_ = observers;
+    componentWatch_.Rebase();
     return Result<void>::Success();
 }
 
@@ -453,6 +454,7 @@ void TerrainEditorMerge::Detach() noexcept {
     dragStopped_ = false;
     renderedSerial_ = 0;
     propagation_.Clear();
+    componentWatch_.Clear();
 }
 
 Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
@@ -470,6 +472,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         deferredPending_ = false;
         return Result<usize>::Success(0);
     }
+
+    (void)componentWatch_.Check();
 
     // 처리가 색인을 바꿀 수 있으므로 GUID를 먼저 모은다.
     Array<Guid> pending(TerrainAllocator());
@@ -1007,6 +1011,10 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         ReserveRevived(event.revived);
     }
 
+    if (componentWatch_.Check()) {
+        newRequests_ = true;
+    }
+
     // 재저장 목록은 병합 처리 여부와 상관없이 비운다(처리 구간을 열었으면 닫기 전에 — 통지가
     // 하나로 모인다).
     constexpr const char* where = "after an undo, redo, cancel or transaction end";
@@ -1041,6 +1049,10 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
     // 쓰면 이 Transaction의 undo가 region만 되돌린다).
     if (propagation_.AnyOf(id) && CanProcessNow(where)) {
         propagation_.FlushTransaction(id);
+    }
+
+    if (componentWatch_.Check()) {
+        newRequests_ = true;
     }
 
     if (!AnyRequests()) {
@@ -1103,7 +1115,15 @@ void TerrainEditorMerge::TickMerge() noexcept {
     }
 
     dragStopped_ = false;
-    if ((!newRequests_ && !deferredPending_ && !propagation_.Any()) || history_.IsOpen()) {
+    if (history_.IsOpen()) {
+        return;
+    }
+
+    if (componentWatch_.Check()) {
+        newRequests_ = true;
+    }
+
+    if (!newRequests_ && !deferredPending_ && !propagation_.Any()) {
         return;
     }
 
@@ -1170,6 +1190,8 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
         return;
     }
 
+    // 레벨이 들어온 뒤의 칸 목록이 새 기준이다.
+    componentWatch_.Rebase();
     if (history_.IsOpen()) {
         Log::Debug(LogTerrainEditor,
                    "Terrains were not checked at level open: a transaction is open");

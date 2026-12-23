@@ -245,7 +245,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 | TN6a4 | `TerrainEditor` 연결(CVar, layer 색 소스) |
 | TN6a5 | 쇼케이스 `terrain-display`, 측정 |
 
-### 7.9 TN6b 세부 — 편집 모드, 패널, Manage 도구(2026-12-23, 개정 151)
+### 7.9 TN6b 세부 — 편집 모드, 패널, Manage 도구(2026-12-23, 개정 152)
 
 지형 편집 모드를 켜고, 새 지형을 만들거나 높이 파일에서 가져오고, component를 고르고 더하고 지우는 데까지 만든다. 모드의 틀(`EditorMode`)은 [Strata 51장](../RocksStrata/51-EditorModes.ko.md)이 갖고 있다. 이 단계의 코드는 틀의 계약만 쓰므로 레벨 편집기 연결(TNR11b·c)과 따로 만들고 시험할 수 있다.
 
@@ -291,15 +291,15 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 | 함수 | 하는 일 |
 | --- | --- |
-| `AddTerrainComponents(world, terrainGuid, keys, sink)` | 빈 칸마다 `TerrainComponent`와 충돌 짝을 만든다. 이미 있는 칸은 건너뛴다. 만든 component 목록을 돌려준다 |
+| `AddTerrainComponents(world, terrainGuid, keys, sink, added)` | 빈 칸마다 `TerrainComponent`와 충돌 짝을 만든다. 이미 있는 칸은 건너뛴다. 만든 component를 만든 순서로 `added`에 담는다. 실패해도 그때까지 만든 것이 들어 있다 |
 | `RemoveTerrainComponents(world, terrainGuid, components, sink)` | component와 충돌 짝을 지운다 |
 | `TerrainComponentBrushKeys(position, componentSizeQuads, size)` | component 붓이 덮는 칸 사각형 |
-| `TerrainAddCandidates` | 더할 수 있는 칸과 네 모서리 높이. `Rebuild(edit)`, `Find(key)`, `RayCast(원점, 방향)`(지형 좌표) |
+| `TerrainAddCandidates` | 더할 수 있는 칸과 네 모서리 높이. `Rebuild(world, terrainGuid)`, `Find(key)`, `RayCast(원점, 방향)`(지형 좌표) |
 | `TerrainMissingHeights` | 빈 칸 하나의 높이 (CSQ + 1)²개 |
 
 **더하기.**
 
-1. 입력 검사: 지형과 주인이 색인에 있고, 칸이 겹치지 않고, 새 칸이 기존 component나 함께 더하는 칸에 이어진다. 더한 뒤 한 변이 새 지형의 상한(8.5절 TN2d3)을 넘지 않는다. 어기면 `InvalidArgument`와 Warning이고 아무것도 바꾸지 않는다. UE 함수는 이어짐을 보지 않지만 가리킬 수 있는 칸만 도구가 넘긴다. 붓이 1보다 크면 떨어진 칸이 섞일 수 있어 여기서 본다.
+1. 입력 검사: 지형과 주인이 색인에 있고, 칸이 겹치지 않고, 새 칸이 기존 component나 함께 더하는 칸에 이어진다. 더한 뒤 한 변이 새 지형의 상한(8.5절 TN2d3, `TerrainSizing::MaxComponentCount`)을 넘지 않는다. 이미 상한을 넘은 지형은 그 범위 안에만 더할 수 있다. 어기면 `InvalidArgument`와 Warning이고 아무것도 바꾸지 않는다. UE 함수는 이어짐을 보지 않지만 가리킬 수 있는 칸만 도구가 넘긴다. 붓이 1보다 크면 떨어진 칸이 섞일 수 있어 여기서 본다.
 2. 편집 소스를 모두 먼저 만든다. 주인의 edit layer마다 항목 하나를 넣는다. `supportsEditingTools`인 layer의 높이는 `TerrainMissingHeights`이고 나머지는 32768이다. weight와 alpha 평면은 없다(UE와 같다).
 3. sink의 새 구조 함수 `AddComponent(world, actor, type, prepare)`로 칸마다 component와 충돌 짝을 더한다. prepare는 등록 전에 `sectionBase`, 크기, 상대 위치, 편집 소스를 넣는다. `TerrainCreate`의 같은 코드를 함께 쓴다.
 4. 칸마다 색인의 두 칸 테이블(component, 충돌)에 들어왔는지 본다. 등록 실패는 로그로만 남고 더하기는 성공하기 때문이다(`TerrainCreateCheckRegistered`와 같은 까닭). 빠졌으면 `InvalidArgument`와 Error다.
@@ -313,7 +313,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 - 이웃한 변이 있으면 그 변의 높이다. 없으면 모서리 둘을 잇는 직선이다.
 - 모서리는 대각선 이웃, 변 이웃 순으로 얻는다. 없는 모서리는 이웃 모서리에서 옮긴다(UE `FillCornerValues`).
 - 안쪽은 가로로 이은 값과 세로로 이은 값을 가까운 변까지의 거리로 섞는다. float로 계산하고 버린다. 그래서 변의 값은 이웃과 똑같다.
-- 이웃은 **실제로 있는 component와 같은 호출에서 앞에 만든 칸**이다(행 우선). UE는 읽는 사각형 안의 빈 칸도 채운 값으로 이웃처럼 쓴다. 이웃한 빈 칸이 더 먼 component에서 받은 값까지 들어와, 읽는 사각형의 크기에 따라 결과가 달라진다. Rocks는 이것을 옮기지 않는다. 기존 component와 맞닿는 정점은 두 방식이 같다.
+- 이웃은 **실제로 있는 component와 같은 호출에서 앞에 만든 칸**이다. 만드는 순서는 행 우선이되 이웃이 있는 칸부터다. 이웃이 아직 없는 칸은 다음 차례로 미뤄, 뒤 칸을 거쳐서만 이어지는 칸도 높이를 이어 받는다. UE는 읽는 사각형 안의 빈 칸도 채운 값으로 이웃처럼 쓴다. 이웃한 빈 칸이 더 먼 component에서 받은 값까지 들어와, 읽는 사각형의 크기에 따라 결과가 달라진다. Rocks는 이것을 옮기지 않는다. 기존 component와 맞닿는 정점은 두 방식이 같다.
 
 **지우기.**
 
@@ -325,7 +325,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 지운 component의 heightmap과 weightmap 자리는 색인이 이미 돌려준다(3.10.3절). UE의 heightmap 나누기는 필요 없다.
 
-**undo와 redo.** component는 편집 소스까지 같은 handle로 되살아나고, 되살아난 것의 병합은 병합 처리기가 이미 예약한다(5.7절). 생긴 칸의 병합은 이웃의 경계 법선까지 다시 쓴다. **없어진** 칸의 이웃은 아직 맞추는 곳이 없다. 그래서 `TerrainEditorMerge`가 지형마다 마지막에 본 색인 번호(`TerrainInfo::Serial`), `ComponentsRevision`, 칸 집합을 갖고, 없어진 칸의 남은 이웃에 높이 병합을 예약한다. 이러면 undo뿐 아니라 다른 길로 component가 없어져도 맞는다.
+**undo와 redo.** component는 편집 소스까지 같은 handle로 되살아나고, 되살아난 것의 병합은 병합 처리기가 이미 예약한다(5.7절). 생긴 칸의 병합은 이웃의 경계 법선까지 다시 쓴다. **없어진** 칸의 이웃은 아직 맞추는 곳이 없다. 그래서 `TerrainEditorMerge`가 가진 `TerrainEditorComponentWatch`가 지형마다 마지막에 본 색인 번호(`TerrainInfo::Serial`), `ComponentsRevision`, 칸 집합을 갖고, 없어진 칸의 남은 이웃에 높이 병합을 예약한다. 이러면 undo뿐 아니라 다른 길로 component가 없어져도 맞는다.
 
 - 견주는 때는 처리 지점마다 예약이 있는지 보기 **전**이다: 기록부 알림, Transaction 닫기 직전, `Tick`(열린 Transaction이 없을 때), 저장 전, `ProcessPending` 시작.
 - 기준은 `Attach`와 레벨을 연 뒤(`CheckOpenedTerrains`)에 적는다. 그 뒤에 처음 본 지형과 색인 번호가 달라진 지형은 새 지형이라 기준만 적는다. 색인에서 사라진 지형의 기록은 버린다.
@@ -333,7 +333,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 **sink와 기록.** `TerrainChangeSink`에 구조 함수 둘을 더한다. 기본 구현은 기록하지 않는다(`AddComponentDeferred` → prepare → `FinishAddingComponent`, `DestroyComponent` → `World::Settle`). `DestroyComponent`는 요청만 하므로 정리까지 해야 색인에서 빠지고, 이웃 병합과 같은 칸 다시 더하기가 맞는다. 정리할 수 없으면(`CheckSettle`) 바꾸기 전에 그 오류다. 에디터 sink는 Strata 함수를 쓴다. 지금 `AddComponentRecorded`에는 등록 전 준비 단계가 없어 이 세션이 더한다: `AddComponentRecorded(history, world, actor, type, ComponentPrepare{function, user})`. 뜻은 `SpawnActorRecorded`의 준비 단계와 같다(redo는 prepare를 다시 부르지 않고, 실패하면 파괴를 요청하고 기록 없이 바뀐 것으로 알린다).
 
-**더할 수 있는 칸.** 어느 component의 여덟 이웃이고 비어 있는 칸이다. 모서리 높이는 병합 높이에서 얻는다. UE는 충돌 높이를 읽지만 충돌은 낮은 해상도일 수 있다. `RayCast`는 칸마다 삼각형 둘을 보고 가장 가까운 칸을 고른다. UE는 처음 맞은 칸을 쓴다. 지형이 접혀 보이는 각도에서는 뒤의 칸이 잡힐 수 있어 가장 가까운 것으로 바꿨다. `ComponentsRevision`이나 병합 결과가 바뀌면 다시 만든다.
+**더할 수 있는 칸.** 어느 component의 여덟 이웃이고 비어 있는 칸이다. 모서리 높이는 병합 높이에서 얻고, 높이를 하나도 얻지 못한 칸은 넣지 않는다. UE는 충돌 높이를 읽지만 충돌은 낮은 해상도일 수 있다. `RayCast`는 칸마다 삼각형 둘을 보고 가장 가까운 칸을 고른다. UE는 처음 맞은 칸을 쓴다. 지형이 접혀 보이는 각도에서는 뒤의 칸이 잡힐 수 있어 가장 가까운 것으로 바꿨다. `ComponentsRevision`이나 병합 결과가 바뀌면 다시 만든다.
 
 #### 7.9.4 TN6b2 — 설정과 모드
 
@@ -427,7 +427,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 | `TerrainMissingHeights_*` | 이웃 하나(변 넷, 대각선 넷), 둘(마주 봄, 이웃한 변), 넷 모두. UE 식으로 따로 옮긴 참조와 모든 정점 비교, 맞닿은 정점은 이웃과 같음, CSQ 7과 126 |
 | `TerrainComponentOps_Add*` | 등록 실패, 하나, 여러 칸(앞에 만든 칸을 이어 받음), 있는 칸 건너뜀, 떨어진 칸과 상한 거부, 음수 칸, edit layer 여럿(도구를 쓸 수 없는 layer는 32768), 충돌 짝, 병합 뒤 높이와 법선 |
 | `TerrainComponentOps_Remove*` | 가운데, 끝, 전부, 다른 지형의 component 거부, 이웃 법선이 처음부터 없던 지형과 같음, 지운 칸을 바로 다시 더함, 예산을 넘는 지우기의 Warning |
-| `TerrainEditorComponents_Undo*` | 더하기와 지우기의 undo, redo, 취소. handle과 편집 소스 byte, 이웃 법선, 수정됨 마커. prepare 실패 때 남는 것 없음. undo 바로 뒤 저장, 지형 삭제 → undo → 더하기 undo, 끌기 하나에서 두 번 더하기(뒤 칸이 앞 칸의 높이를 이어 받음) |
+| `TerrainEditorComponents_Undo*` | 더하기와 지우기의 undo, redo, 취소. handle과 편집 소스 byte, 이웃 법선. 수정됨 마커는 Strata의 기록 단계 시험이 본다. prepare 실패 때 남는 것 없음. undo 바로 뒤 저장, 도구 없이 지운 component의 이웃, 지형 삭제 → undo → 더하기 undo, 끌기 하나에서 두 번 더하기(뒤 칸이 앞 칸의 높이를 이어 받음) |
 | `ComponentPrepare_*` | Strata 함수: 준비 순서, 실패, Transaction 밖, redo가 prepare를 다시 부르지 않음 |
 | `TerrainAddCandidates_*` | 칸 집합(구멍 난 배치 포함), 모서리 높이, ray가 가장 가까운 칸, 빗나감 |
 | `TerrainBrush_ComponentKeys` | 크기 1, 2, 3과 음수 자리, 칸 경계 |
