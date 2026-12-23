@@ -122,7 +122,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
-| 20 | 2026-12-23 | 33.13절 10·11(구현): Inspector의 모든 에셋 칸이 Asset Browser에서 끌어 온 에셋을 받는다. 끌기 연산은 EditorFramework 공개 `AssetDragOperation`으로 옮김. struct 에셋 칸 `MakeAssetReferenceCell`과 `InspectorStructCellOptions`(MaterialEditor ME2c) |
+| 20 | 2026-12-23 | 33.13절 10·11(구현): Inspector의 모든 에셋 칸이 Asset Browser에서 끌어 온 에셋을 받는다. 끌기 연산은 공용 `AssetDragOperation`(22장 개정 32)이다. struct 에셋 칸 `MakeAssetReferenceCell`과 `InspectorStructCellOptions`(MaterialEditor ME2c) |
 | 19 | 2026-12-22 | 33.15절(구현): 에셋 창을 닫거나 에디터를 끝내기 전에 창 내용이 묻는다(`AssetEditorContent::hasUnapplied`·`confirmClose`), 끝내기 사슬은 에셋 창 → 레벨 → Save Content, 저장만 묻는 `ConfirmSave`를 나눔(MeshEditor 9.7절 요청 MXR13) |
 | 18 | 2026-12-17 | STD150·33.10절 4·6: 일반 에셋 창이 공개 에셋 편집기 host(`ShellAssetEditors`)의 기본 공장 `GenericAssetEditor`로 옮겨 가고 메뉴 막대·툴바·상태 표시줄이 생김(MaterialEditor 5.7절 ME1b2) |
 | 17 | 2026-12-12 | 교차 검증 반영: 33.3절 이름 정정(`ShellAssetWindows`·`AssetPicker` private·`AssetPickerDialogArgs`·`AssetCategoryText`·Save All 없음), 토큰 수명 문구, 33.4절 2(없는 형식 Info·종류별 Error 건너뜀)·3(닫을 때 묻지 않음, 닫는 중 창 되살리기)·10(글 표지, 메뉴 AssetId, 뿌리 기억), STD156(여러 뿌리·EditorOnly 켬), 33.5절 시험 틈, 33.6절 주의 넷 |
@@ -358,7 +358,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - self-test 캡처는 `InspectorAssetMenu.ppm` 대신 `AssetFieldMenu.ppm`이다: 에셋 창(M_DefaultSurface) 속성 표를 "Asset"으로 거르고 펼쳐 첫 에셋 칸 메뉴를 연다(Current Asset·Browse 구역이 그려졌는지 본 뒤 닫는다). 레벨 Inspector에는 에셋 칸이 있는 기본 액터가 없다.
    - 시험: EngineTests `UiFramework_ComboButtonOpensItsMenuWithComboLook`, EditorTests `InspectorAssetRef_Menu`(AcceptsAsset·참조 글·ParseAsset 경우·Copy/Clear/Paste·종류 등록부 Edit·가짜 공장 선택기), 기존 `InspectorAssetRef_*`·`InspectorAssetObject_*`는 메뉴 콤보로 고쳤다.
 10. **끌어 놓기**(개정 20 — 2026-12-23): Asset Browser에서 끌어 온 에셋을 Inspector 에셋 칸에 놓는다.
-   - 끌기 연산은 EditorFramework 공개 `DragDrop/AssetDragOperation`이다(Asset Browser의 `AssetBrowserDragOperation`을 옮기고 이름을 바꿨다 — 다른 패널도 받는다).
+   - 끌기 연산은 EditorFramework 공개 `DragDrop/AssetDragOperation`이다(22.5절 ST8a5c 1 — SoundGraph 편집기와 같이 쓴다). 칸은 경로가 아니라 끄는 항목의 에셋 id로 판정한다. id가 없는 항목(폴더)은 세지 않는다.
    - 에셋 하나를 끌 때만 받는다(UE와 같다 — `SAssetDropTarget`은 여럿이면 모른 척한다). 함께 끈 폴더는 세지 않는다. 칸이 받는 형이면 놓을 곳 테두리를, 아니면 거부 테두리를 보인다(`EditorDropHint`). 거부한 놓기는 값을 바꾸지 않는다. 읽기 전용 칸은 받지 않는다.
    - 놓기는 Transaction 하나다. AssetId·Soft·에셋 객체 참조·struct 에셋 칸이 모두 같다.
 11. **struct 에셋 칸**(개정 20): 에셋 id와 형 이름을 담은 struct(`MaterialAssetReference` 등)를 에셋 칸 하나로 보인다.

@@ -11,6 +11,10 @@ namespace {
 bool IsConsistent(const TextWireValue& value) noexcept {
     const bool localizedFields = value.textId != Guid{} || value.sourceRevision != 0;
     const bool key = !value.key.IsEmpty();
+    if ((value.form == TextWireForm::Composed) == value.history.IsEmpty()) {
+        return false;
+    }
+
     switch (value.form) {
     case TextWireForm::Empty:
         return value.source.ByteCount() == 0 && !localizedFields && !key;
@@ -21,6 +25,8 @@ bool IsConsistent(const TextWireValue& value) noexcept {
     case TextWireForm::CodeLiteral:
         return !localizedFields && key && value.key.ByteCount() <= TextWireMaxKeyBytes &&
                value.key.IsValidUtf8();
+    case TextWireForm::Composed:
+        return value.source.ByteCount() == 0 && !localizedFields && !key;
     }
 
     return false;
@@ -112,6 +118,13 @@ Result<void> WriteTextWire(ArchiveWriter& out, const TextWireValue& value) noexc
         used += 24;
     }
 
+    if (value.form == TextWireForm::Composed) {
+        StoreLittleEndian<uint64>(prefix + used, static_cast<uint64>(value.history.Size()));
+        used += detail::LengthPrefixBytes;
+        return detail::WireAccess::Append(out, Span<const uint8>(prefix, used), value.history,
+                                          false);
+    }
+
     Span<const uint8> source;
     if (value.form != TextWireForm::Empty) {
         StoreLittleEndian<uint64>(prefix + used, static_cast<uint64>(value.source.ByteCount()));
@@ -161,6 +174,21 @@ Result<TextWireValue> ReadTextWire(ArchiveReader& in) noexcept {
         }
 
         break;
+    case static_cast<uint8>(TextWireForm::Composed): {
+        auto history = in.ReadBytes();
+        if (history && !history.Value().IsEmpty()) {
+            TextWireValue composed;
+            composed.form = TextWireForm::Composed;
+            composed.history = history.Value();
+            return Result<TextWireValue>::Success(composed);
+        }
+
+        if (!history) {
+            value = Result<TextWireValue>::Failure(history.Error());
+        }
+
+        break;
+    }
     default:
         break;
     }

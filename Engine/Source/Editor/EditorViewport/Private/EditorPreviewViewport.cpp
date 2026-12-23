@@ -476,10 +476,13 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
         return false;
     }
 
-    if (framePending_ && !TryFrame() && !view_->HasSceneImage()) {
-        // 대상이 오기 전의 빈 바닥은 보이지 않는다(안내 글이 보인다).
+    if (framePending_) {
+        const bool isFramed = TryFrame();
         UpdateHint();
-        return false;
+        if (!isFramed && !view_->HasSceneImage()) {
+            // 대상이 오기 전의 빈 바닥은 보이지 않는다(안내 글이 보인다).
+            return false;
+        }
     }
 
     // 편집 view라야 격자(DrawSceneViewElements)를 받는다. 광원 아이콘은 편집 World에만 생기므로

@@ -1,4 +1,5 @@
 #include "SoundGraphCompilation.h"
+#include "SoundGraphSharedInputs.h"
 #include "SoundGraphPatchInterface.h"
 
 #include <ContentHashing/DeriveGuid.h>
@@ -365,6 +366,14 @@ SoundGraphCompilation::LoadPatch(uint32 index, uint32 parent,
         }
 
         if (valid) {
+            auto merged = MergeSharedInputs(entry.View(), entry.flattened, input_.catalog,
+                                            allocator_, entry.flat);
+            if (!merged) {
+                return Loaded::Failure(merged.Error());
+            }
+
+            entry.flattened = merged.Value();
+
             if (auto appended = patch_interface::AppendNodes(
                     entry.View().nodes.View(), input_.catalog, input_.names, allocator_, entry.pins,
                     entry.problems);

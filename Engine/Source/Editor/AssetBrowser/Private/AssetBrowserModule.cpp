@@ -288,6 +288,20 @@ private:
             }
         }
 
+        if (commandSet_.Find(AssetBrowserPreviewAssetsCommand) == nullptr) {
+            if (auto added = commandSet_.Add(
+                    AssetBrowserPreviewAssetsCommand, AssetBrowserPreviewAssetsCommandText,
+                    AssetBrowserPreviewAssetsToolTipText,
+                    {.primary = AssetBrowserPreviewAssetsChord, .secondary = {}},
+                    AssetBrowserCommandsCategoryText);
+                !added) {
+                Log::Error(LogAssetBrowser,
+                           "The Asset Browser commands could not be defined ({Error})",
+                           ErrorCodeName(added.Error()));
+                return added;
+            }
+        }
+
         auto token = shell_->Commands().RegisterSet(AssetBrowserCommandSetName, commandSet_,
                                                     context.Lease());
         if (!token) {

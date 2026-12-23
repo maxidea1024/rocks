@@ -18,6 +18,7 @@ class TextLabel;
 namespace rocks::editor {
 
 class AssetBrowserRowHost;
+class AssetPreviewOverlay;
 class AssetThumbnail;
 
 // 자산 보기 항목이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetRow, UE
@@ -57,7 +58,8 @@ public:
     AssetThumbnail* Thumbnail() const noexcept {
         return thumbnail_.Get();
     }
-
+    // 타일의 재생·정지 단추 부품이다(목록 행은 null — self-test).
+    AssetPreviewOverlay* PreviewOverlay() const noexcept;
     // 지금 목록 전체에서 column 열에 필요한 폭을 잰다(화면 밖 항목도 행 없이 잰다). 오류: 모르는
     // 열 InvalidArgument, 모르는 키 NotFound, 셰이핑 오류.
     static Result<float> MeasureListColumn(AssetBrowserRowHost& view, usize column) noexcept;
@@ -97,6 +99,8 @@ private:
     SharedPtr<ui::InlineEditableText> label_;
     SharedPtr<ui::TextLabel> type_;
     SharedPtr<ui::TextLabel> path_;
+    // 타일 썸네일 위 재생·정지 단추다(목록 행은 없다).
+    SharedPtr<AssetPreviewOverlay> preview_;
     ui::TableItem item_{};
     bool selected_ = false;
     bool initialized_ = false;

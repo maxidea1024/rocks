@@ -142,6 +142,7 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
     block->canExecute = Move(delegates.canExecute);
     block->isChecked = Move(delegates.isChecked);
     block->isVisible = Move(delegates.isVisible);
+    block->describe = Move(delegates.describe);
     Push(Move(block));
 }
 
@@ -176,6 +177,7 @@ void ToolBarBuilder::AddButton(const Text& label, VectorImageKey icon, MenuActio
     block->execute = Move(action.execute);
     block->canExecute = Move(action.canExecute);
     block->isChecked = Move(action.isChecked);
+    block->describe = Move(action.describe);
     block->overlayIcon = action.overlayIcon;
     block->overlayColor = action.overlayColor;
     Push(Move(block));

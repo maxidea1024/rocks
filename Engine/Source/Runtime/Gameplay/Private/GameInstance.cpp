@@ -1,3 +1,5 @@
+#include "PlayerLogin.h"
+
 #include <Input/InputSettings.h>
 #include <Config/CVarCommand.h>
 #include <Config/ConfigContext.h>
@@ -20,6 +22,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/Player.generated.h>
 #include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
 #include <LevelAssets/LevelAdopt.h>
@@ -122,7 +125,8 @@ void AppendLabel(World& world, ObjectHandle object, FixedStringBuilder& out) noe
 } // namespace
 
 GameInstance::GameInstance(Allocator& allocator) noexcept
-    : localPlayers_(allocator), pendingName_(allocator), pendingOptions_(allocator) {
+    : localPlayers_(allocator), remotePlayers_(allocator), pendingName_(allocator),
+      pendingOptions_(allocator) {
 }
 
 GameInstance::~GameInstance() noexcept = default;
@@ -186,10 +190,13 @@ Result<ObjectHandle> GameInstance::CreateLocalPlayer(int32 controllerId,
     // 되돌린다(UE RemoveLocalPlayer).
     if (spawnPlayerController && currentWorld_ != nullptr &&
         currentWorld_->State() == WorldState::Playing) {
-        if (auto logged = LoginPlayer(*currentWorld_, handle); !logged) {
+        bool left = false;
+        auto logged = LoginPlayer(*currentWorld_, handle, left);
+        if (!logged || left) {
+            // hook이 이미 지웠으면 NotFound다.
             auto removed = RemoveLocalPlayer(handle);
             (void)removed;
-            return Result<ObjectHandle>::Failure(logged.Error());
+            return Result<ObjectHandle>::Failure(logged ? ErrorCode::Cancelled : logged.Error());
         }
     }
 
@@ -225,45 +232,290 @@ Result<void> GameInstance::SetLocalPlayerInput(ObjectHandle player,
     return Result<void>::Success();
 }
 
-Result<void> GameInstance::LoginPlayer(World& world, ObjectHandle player) noexcept {
+Result<void> GameInstance::SetNetMode(NetMode mode) noexcept {
+    const auto switchable = [](NetMode value) noexcept {
+        return value == NetMode::Standalone || value == NetMode::Client;
+    };
+    if (!switchable(mode) || !switchable(netMode_)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (modeFixed_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    netMode_ = mode;
+    return Result<void>::Success();
+}
+
+Result<MapDesc> GameInstance::FindMap(StringView name) const noexcept {
+    if (config_->resolveMap != nullptr) {
+        return config_->resolveMap(name, config_->resolveMapContext);
+    }
+
+    return !name.IsEmpty() && name == config_->defaultMap.name
+               ? Result<MapDesc>::Success(config_->defaultMap)
+               : Result<MapDesc>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> GameInstance::LoginPlayer(ObjectHandle player) noexcept {
+    auto exists = WithPlayer(player, [](Player&) noexcept {});
+    if (!exists) {
+        return exists;
+    }
+
+    if (currentWorld_ == nullptr || currentWorld_->State() != WorldState::Playing) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto* gameplay = currentWorld_->GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr || gameplay->Director().IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    bool left = false;
+    auto logged = LoginPlayer(*currentWorld_, player, left);
+    return logged && left ? Result<void>::Failure(ErrorCode::Cancelled) : Move(logged);
+}
+
+Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
+    ObjectHandle controller;
+    auto unlinked = WithPlayer(player, [&controller](Player& value) noexcept {
+        if (value.loggingIn_) {
+            // 로그인 hook 안이다. 로그인이 끝나는 자리에서 내보낸다.
+            value.leaveRequested_ = true;
+            return;
+        }
+
+        controller = value.playerController_;
+        value.playerController_ = {};
+        value.playerState_ = {};
+    });
+    if (!unlinked) {
+        return unlinked;
+    }
+
+    if (currentWorld_ == nullptr || controller.IsNull() || !currentWorld_->HasActor(controller)) {
+        return Result<void>::Success();
+    }
+
+    return RemovePlayerController(*currentWorld_, controller);
+}
+
+Result<void> GameInstance::RemovePlayerController(World& world, ObjectHandle controller) noexcept {
+    // 끊긴 PlayerController는 Pawn도 지운다(UE RemoveLocalPlayer·PawnLeavingGame — 20.5절). 파괴는
+    // 프레임 끝이지만 Logout과 PlayerState 간직은 지금 한다 — 같은 프레임에 다시 들어와도 잇는다.
+    auto cleared = world.With<PlayerController>(controller, [](PlayerController& value) noexcept {
+        value.ClearPlayer();
+        value.LeaveGame(false);
+    });
+    (void)cleared;
+    return world.DestroyActor(controller);
+}
+
+void GameInstance::PruneRemotePlayers() noexcept {
+    usize index = 0;
+    while (index < remotePlayers_.Size()) {
+        auto linked = WithPlayer(remotePlayers_[index], [](Player& value) noexcept {
+            return !value.playerController_.IsNull();
+        });
+        if (linked && linked.Value()) {
+            ++index;
+            continue;
+        }
+
+        auto removed = remotePlayers_.TryRemoveAt(index);
+        (void)removed;
+    }
+}
+
+void GameInstance::ForgetPlayerControllers() noexcept {
+    const auto forget = [](Player& value) noexcept {
+        value.playerController_ = {};
+        value.playerState_ = {};
+    };
+    for (ObjectHandle player : localPlayers_.View()) {
+        auto cleared = WithPlayer(player, forget);
+        (void)cleared;
+    }
+
+    for (ObjectHandle player : remotePlayers_) {
+        auto cleared = WithPlayer(player, forget);
+        (void)cleared;
+    }
+
+    remotePlayers_.Clear();
+}
+
+Result<void> GameInstance::LoginPlayer(World& world, ObjectHandle player, bool& left) noexcept {
+    left = false;
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay == nullptr || gameplay->Director().IsNull()) {
         return Result<void>::Success();
     }
 
-    const ObjectHandle director = gameplay->Director();
+    ObjectHandle leaving;
+    auto started = WithPlayer(player, [&](Player& value) noexcept -> Result<void> {
+        if (value.loggingIn_) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        auto state = world.GetActorState(value.playerController_);
+        if (state && state.Value() != ActorState::PendingDestroy) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        leaving = state ? value.playerController_ : ObjectHandle{};
+        value.playerController_ = {};
+        value.playerState_ = {};
+        value.loggingIn_ = true;
+        value.leaveRequested_ = false;
+        return Result<void>::Success();
+    });
+    if (!started) {
+        return started;
+    }
+
+    if (!leaving.IsNull()) {
+        // 게임이 직접 파괴한 PlayerController의 정리가 아직이다. PlayerState를 이을 수 있게 먼저
+        // 내보낸다.
+        auto removed = RemovePlayerController(world, leaving);
+        (void)removed;
+    }
+
+    ObjectHandle controller;
+    ++loginDepth_;
+    auto logged = RunLogin(world, gameplay->Director(), player, controller);
+    --loginDepth_;
+
+    // hook이 LocalPlayer를 지웠으면 Player가 없을 수 있다.
+    bool stays = false;
+    auto finished = WithPlayer(player, [&stays](Player& value) noexcept {
+        stays = !value.leaveRequested_;
+        value.loggingIn_ = false;
+        value.leaveRequested_ = false;
+    });
+    if (!logged) {
+        return logged;
+    }
+
+    if (!finished || !stays) {
+        left = true;
+        if (finished) {
+            return LogoutPlayer(player);
+        }
+
+        return world.HasActor(controller) ? RemovePlayerController(world, controller)
+                                          : Result<void>::Success();
+    }
+
+    // PostLogin이 PlayerController를 파괴했다.
+    auto state = world.GetActorState(controller);
+    left = !state || state.Value() == ActorState::PendingDestroy;
+    return Result<void>::Success();
+}
+
+Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectHandle player,
+                                    ObjectHandle& created) noexcept {
+    bool local = false;
+    String accountId(engine_->GetAllocator());
+    String displayName(engine_->GetAllocator());
+    // hook이 Player의 값을 바꾸거나 Player를 놓아도 되게 복사해 쓴다.
+    auto joined = WithPlayer(player, [&](Player& value) noexcept -> Result<void> {
+        local = value.IsLocal();
+        const PlayerJoinInfo info = value.JoinInfo();
+        if (auto copied = accountId.TryAssign(info.accountId); !copied) {
+            return copied;
+        }
+
+        return displayName.TryAssign(info.displayName);
+    });
+    if (joined && !local) {
+        PruneRemotePlayers();
+        joined = remotePlayers_.TryPushBack(player);
+    }
+
+    if (!joined) {
+        return joined;
+    }
+
     const input::InputState* input = nullptr;
     uint32 gamepad = 0;
     input::InputUserSettings* settings = nullptr;
-    auto read = WithLocalPlayer(player, [&input, &gamepad, &settings](LocalPlayer& local) noexcept {
-        input = local.input_;
-        settings = &local.inputSettings_;
-        // 패드 번호는 ControllerId다(음수는 0 — Docs/Design/InputActions 5.1절).
-        gamepad = local.ControllerId() > 0 ? static_cast<uint32>(local.ControllerId()) : 0;
-    });
-    if (!read) {
-        return read;
+    if (local) {
+        auto read = WithLocalPlayer(player, [&](LocalPlayer& value) noexcept {
+            input = value.input_;
+            settings = &value.inputSettings_;
+            // 패드 번호는 ControllerId다(음수는 0 — Docs/Design/InputActions 5.1절).
+            gamepad = value.ControllerId() > 0 ? static_cast<uint32>(value.ControllerId()) : 0;
+        });
+        if (!read) {
+            return read;
+        }
     }
 
-    // 21.2절 8–9단계: Login → SetPlayer(양방향) → PostLogin(→ RestartPlayer → Possess).
-    auto controller = world.With<GameDirector>(
-        director, [player](GameDirector& value) noexcept { return value.Login(player); });
+    // 21.2절 8–9단계: Login → 잇기(양방향) → PostLogin(→ RestartPlayer → Possess). 간직해 둔
+    // PlayerState가 있으면 그 PlayerController가 잇는다(44.5절).
+    detail::PlayerLogin login;
+    login.player = player;
+    login.accountId = accountId.View();
+    login.remote = !local;
+    auto controller = world.With<GameDirector>(director, [&](GameDirector& value) noexcept {
+        // hook이 다른 사람을 로그인시킬 수 있다.
+        detail::PlayerLogin* const outer = value.login_;
+        value.login_ = &login;
+        auto made = value.Login(player);
+        value.login_ = outer;
+        if (!made) {
+            value.AbandonLogin(login);
+        }
+
+        return made;
+    });
     if (!controller) {
         return Result<void>::Failure(controller.Error());
     }
 
-    const ObjectHandle created = controller.Value();
-    auto linked = world.With<PlayerController>(
-        created, [player, input, gamepad, settings](PlayerController& value) noexcept {
+    created = controller.Value();
+    ObjectHandle playerState;
+    auto linked = world.With<PlayerController>(created, [&](PlayerController& value) noexcept {
+        if (local) {
             value.SetPlayer(player, input, gamepad, settings);
+        } else {
+            value.SetRemotePlayer(player);
+        }
+
+        playerState = value.PlayerStateHandle();
+    });
+    if (linked && !playerState.IsNull()) {
+        linked = world.With<PlayerState>(playerState, [&](PlayerState& value) noexcept {
+            if (auto copied = value.accountId_.TryAssign(accountId.View()); !copied) {
+                return copied;
+            }
+
+            return displayName.IsEmpty() ? Result<void>::Success()
+                                         : value.SetPlayerName(displayName.View());
         });
+    }
+
+    if (linked) {
+        linked = WithPlayer(player, [&](Player& value) noexcept {
+            value.playerController_ = controller.Value();
+            value.playerState_ = playerState;
+        });
+    }
+
     if (!linked) {
+        // 로그인하지 못한 PlayerController를 남기지 않는다.
+        login.controller = created;
+        auto abandoned = world.With<GameDirector>(
+            director, [&login](GameDirector& value) noexcept { value.AbandonLogin(login); });
+        (void)abandoned;
+        auto destroyed = world.DestroyActor(created);
+        (void)destroyed;
         return linked;
     }
 
-    auto noted = WithLocalPlayer(
-        player, [created](LocalPlayer& local) noexcept { local.playerController_ = created; });
-    (void)noted;
     return world.With<GameDirector>(
         director, [created](GameDirector& value) noexcept { value.PostLogin(created); });
 }
@@ -272,29 +524,98 @@ void GameInstance::CleanupPlayers(World& world) noexcept {
     // 21.3절: Pawn을 먼저, 그다음 PlayerController를 대기에 넣는다(UE LoadMap — UnrealEngine.cpp
     // :16245–16250). EndPlay가 넣은 순서대로 정리하므로 Logout이 PlayerController EndPlay 전에
     // 돈다.
-    for (ObjectHandle player : localPlayers_.View()) {
-        ObjectHandle controller;
-        auto read = WithLocalPlayer(player, [&controller](LocalPlayer& local) noexcept {
-            controller = local.playerController_;
-            local.playerController_ = {};
-        });
-        if (!read || controller.IsNull() || !world.HasActor(controller)) {
+    ForgetPlayerControllers();
+    auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr) {
+        return;
+    }
+
+    gameplay->closing_ = true;
+    // 목록은 정리 hook이 고칠 수 있어 index로 다시 읽는다. World Tick 밖의 파괴는 대기에만 들어가
+    // 목록을 바꾸지 않는다(EndPlay가 정리한다).
+    for (usize index = 0; index < gameplay->Controllers().Size(); ++index) {
+        const ObjectHandle controller = gameplay->Controllers()[index];
+        ObjectHandle pawnHandle;
+        auto read = world.With<PlayerController>(
+            controller, [&](PlayerController& value) noexcept { pawnHandle = value.PawnHandle(); });
+        if (!read) {
+            // AI Controller는 World EndPlay가 정리한다.
             continue;
         }
 
-        auto pawn = world.With<Controller>(
-            controller, [](Controller& value) noexcept { return value.PawnHandle(); });
-        if (pawn && !pawn.Value().IsNull()) {
+        if (!pawnHandle.IsNull()) {
             auto placed = world.With<Pawn>(
-                pawn.Value(), [](Pawn& value) noexcept { return value.IsPlacedInWorld(); });
+                pawnHandle, [](Pawn& value) noexcept { return value.IsPlacedInWorld(); });
             if (placed && !placed.Value()) {
-                auto destroyed = world.DestroyActor(pawn.Value());
+                auto destroyed = world.DestroyActor(pawnHandle);
                 (void)destroyed;
             }
         }
 
         auto destroyed = world.DestroyActor(controller);
         (void)destroyed;
+    }
+}
+
+void GameInstance::CloseSubsystems(World& world, usize count) noexcept {
+    const bool wasOpening = opening_;
+    opening_ = true;
+    for (usize index = count; index > 0; --index) {
+        services_->subsystems.At(index - 1)->OnWorldClosing(*this, world);
+    }
+
+    opening_ = wasOpening;
+}
+
+Result<void> GameInstance::AttachSubsystems(World& world, const MapDesc& map) noexcept {
+    // 게임 World만이다(44.12절 — 편집·미리보기·비활성 World는 부르지 않는다).
+    if (world.Kind() != WorldKind::Game && world.Kind() != WorldKind::Tryout) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < services_->subsystems.Count(); ++index) {
+        if (auto opened = services_->subsystems.At(index)->OnWorldOpening(*this, world, map);
+            !opened) {
+            CloseSubsystems(world, index);
+            return opened;
+        }
+    }
+
+    attachedWorld_ = &world;
+    return Result<void>::Success();
+}
+
+void GameInstance::DetachSubsystems(World& world) noexcept {
+    if (attachedWorld_ != &world) {
+        return;
+    }
+
+    attachedWorld_ = nullptr;
+    CloseSubsystems(world, services_->subsystems.Count());
+}
+
+void GameInstance::TickSubsystems() noexcept {
+    for (usize index = 0; index < services_->subsystems.Count(); ++index) {
+        services_->subsystems.At(index)->OnInstanceTick(*this);
+    }
+}
+
+void GameInstance::RunReplicatedBeginPlay() noexcept {
+    World* const world = currentWorld_;
+    auto* gameplay = world != nullptr ? world->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
+    if (gameplay == nullptr ||
+        gameplay->replicatedBeginPlay_ != ReplicatedBeginPlayState::Requested) {
+        return;
+    }
+
+    // 시작 hook 안의 OpenWorld가 시작 중인 World를 지우지 않게 여는 중으로 둔다.
+    opening_ = true;
+    auto begun = world->BeginPlay();
+    opening_ = false;
+    gameplay->replicatedBeginPlay_ =
+        begun ? ReplicatedBeginPlayState::Started : ReplicatedBeginPlayState::Failed;
+    if (!begun) {
+        LogOpenFailure(world->Name(), "ReplicatedBeginPlay", begun.Error());
     }
 }
 
@@ -314,22 +635,8 @@ Result<void> GameInstance::RemoveLocalPlayerAt(usize index) noexcept {
     // 중에도 목록·Index는 그대로다.
     ObjectRegistry& objects = engine_->Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
-    // 그 PlayerController를 끊고 파괴한다(UE RemoveLocalPlayer — 끊긴 PlayerController는 Pawn도
-    // 지운다, 20.5절).
-    ObjectHandle controller;
-    auto unlinked =
-        WithLocalPlayer(localPlayers_.View()[index], [&controller](LocalPlayer& player) noexcept {
-            controller = player.playerController_;
-            player.playerController_ = {};
-        });
-    (void)unlinked;
-    if (currentWorld_ != nullptr && !controller.IsNull() && currentWorld_->HasActor(controller)) {
-        auto cleared = currentWorld_->With<PlayerController>(
-            controller, [](PlayerController& value) noexcept { value.ClearPlayer(); });
-        (void)cleared;
-        auto destroyed = currentWorld_->DestroyActor(controller);
-        (void)destroyed;
-    }
+    auto loggedOut = LogoutPlayer(localPlayers_.View()[index]);
+    (void)loggedOut;
 
     auto removed = WithLocalPlayer(localPlayers_.View()[index], [](LocalPlayer& player) noexcept {
         player.subsystems_.Deinitialize(player);
@@ -407,9 +714,10 @@ Result<void> GameInstance::OpenWorld(const MapDesc& map) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 프레임 안(World Tick·loop hook)이면 다음 OnEngineTick으로 미룬다. OnEngineTick 안과 프레임
-    // 밖에서는 바로 연다(World 전환은 프레임 사이에서만 — 18.5절).
-    if (engine_->IsInFrame() && !inEngineTick_) {
+    // 프레임 안(World Tick·loop hook)이나 로그인 hook 안(그 World를 쓰는 중이다)이면 다음
+    // OnEngineTick으로 미룬다. OnEngineTick 안과 프레임 밖에서는 바로 연다(World 전환은 프레임
+    // 사이에서만 — 18.5절).
+    if ((engine_->IsInFrame() && !inEngineTick_) || loginDepth_ != 0) {
         // 둘 다 복사한 뒤에만 바꾼다(앞 요청과 섞이지 않게).
         String name(pendingName_.GetAllocator());
         String options(pendingOptions_.GetAllocator());
@@ -467,86 +775,119 @@ Result<void> GameInstance::RunPendingOpen() noexcept {
     return OpenWorldNow(map);
 }
 
-uint32 GameInstance::RemapLocalPlayers(void* owner, ActorRegenerationRemap remap,
-                                       void* user) noexcept {
+uint32 GameInstance::RemapPlayers(void* owner, ActorRegenerationRemap remap, void* user) noexcept {
     GameInstance& instance = *static_cast<GameInstance*>(owner);
     uint32 changed = 0;
     uint32 unvisited = 0;
     ErrorCode firstError = ErrorCode::None;
+    const auto visit = [&](ObjectHandle player) noexcept {
+        auto moved = instance.RemapPlayer(player, remap, user);
+        if (moved) {
+            changed += moved.Value();
+        } else if (unvisited++ == 0) {
+            firstError = moved.Error();
+        }
+    };
     for (ObjectHandle player : instance.localPlayers_.View()) {
-        // 새 PlayerController는 새로 만든 객체라 LocalPlayer 쪽 칸(입력 원천 등)이 비었다 —
-        // LoginPlayer 처럼 SetPlayer로 다시 잇는다(UE APlayerController::Player는 반사 참조라 새
-        // 객체에 옮는다).
-        ObjectHandle relinked;
-        const input::InputState* input = nullptr;
-        uint32 gamepad = 0;
-        input::InputUserSettings* settings = nullptr;
-        auto moved = instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
-            const uint32 ownerMoved = RemapRegenerationHandle(local.owner_, remap, user);
-            const uint32 controllerMoved =
-                RemapRegenerationHandle(local.playerController_, remap, user);
-            if (controllerMoved != 0) {
-                relinked = local.playerController_;
-                input = local.input_;
-                settings = &local.inputSettings_;
-                gamepad = local.ControllerId() > 0 ? static_cast<uint32>(local.ControllerId()) : 0;
-            }
-
-            return ownerMoved + controllerMoved;
+        auto owned = instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+            return RemapRegenerationHandle(local.owner_, remap, user);
         });
-        if (!moved) {
-            if (unvisited++ == 0) {
-                firstError = moved.Error();
-            }
+        changed += owned ? owned.Value() : 0;
+        visit(player);
+    }
 
-            continue;
-        }
+    for (ObjectHandle player : instance.remotePlayers_) {
+        visit(player);
+    }
 
-        changed += moved.Value();
-        if (relinked.IsNull()) {
-            continue;
-        }
-
-        World* const world = instance.currentWorld_;
-        Result<void> linked = Result<void>::Failure(ErrorCode::NotReady);
-        if (world != nullptr) {
-            linked = world->With<PlayerController>(
-                relinked, [player, input, gamepad, settings](PlayerController& value) noexcept {
-                    value.SetPlayer(player, input, gamepad, settings);
-                });
-        }
-
-        if (!linked) {
-            Log::Warning(LogGameplay,
-                         "Local player could not link its regenerated player controller ({Error}); "
-                         "the controller has no player input",
-                         ErrorCodeName(linked.Error()));
+    // 새 PlayerState가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
+    if (instance.currentWorld_ != nullptr) {
+        if (auto* gameplay = instance.currentWorld_->GetSubsystem<GameplayWorldSubsystem>()) {
+            gameplay->regeneratedStates_.Clear();
         }
     }
 
-    // 빌리지 못한 LocalPlayer는 옛 객체를 가리킬 수 있다(World 장부 순회와 같은 규칙 — c5d2-D4).
+    // 빌리지 못한 Player는 옛 객체를 가리킬 수 있다(World 장부 순회와 같은 규칙 — c5d2-D4).
     if (unvisited != 0) {
         Log::Warning(LogGameplay,
-                     "Regeneration could not visit {Count} local players to move their native "
-                     "handles; those handles may still point at ended objects ({Error})",
+                     "Regeneration could not visit {Count} players to move their native handles; "
+                     "those handles may still point at ended objects ({Error})",
                      unvisited, ErrorCodeName(firstError));
     }
 
     return changed;
 }
 
+Result<uint32> GameInstance::RemapPlayer(ObjectHandle player, ActorRegenerationRemap remap,
+                                         void* user) noexcept {
+    ObjectHandle controller;
+    ObjectHandle playerState;
+    bool local = false;
+    uint32 controllerMoved = 0;
+    auto moved = WithPlayer(player, [&](Player& value) noexcept {
+        controllerMoved = RemapRegenerationHandle(value.playerController_, remap, user);
+        const uint32 stateMoved = RemapRegenerationHandle(value.playerState_, remap, user);
+        controller = value.playerController_;
+        playerState = value.playerState_;
+        local = value.IsLocal();
+        return controllerMoved + stateMoved;
+    });
+    if (!moved || controllerMoved == 0) {
+        return moved;
+    }
+
+    // 새 PlayerController는 새로 만든 객체라 Player 쪽 칸(입력 원천 등)이 비었다 — LoginPlayer처럼
+    // 다시 잇는다(UE APlayerController::Player는 반사 참조라 새 객체에 옮는다). PlayerState는
+    // 그대로 살아 있고 새 PlayerController의 PostAwake가 잇는다.
+    const input::InputState* input = nullptr;
+    uint32 gamepad = 0;
+    input::InputUserSettings* settings = nullptr;
+    if (local) {
+        auto read = WithLocalPlayer(player, [&](LocalPlayer& value) noexcept {
+            input = value.input_;
+            settings = &value.inputSettings_;
+            gamepad = value.ControllerId() > 0 ? static_cast<uint32>(value.ControllerId()) : 0;
+        });
+        (void)read;
+    }
+
+    World* const world = currentWorld_;
+    Result<void> linked = Result<void>::Failure(ErrorCode::NotReady);
+    if (world != nullptr) {
+        linked = world->With<PlayerController>(controller, [&](PlayerController& value) noexcept {
+            if (local) {
+                value.SetPlayer(player, input, gamepad, settings);
+            } else {
+                value.SetRemotePlayer(player);
+            }
+
+            if (world->HasActor(playerState)) {
+                value.playerState_ = playerState;
+            }
+        });
+    }
+
+    if (!linked) {
+        Log::Warning(LogGameplay,
+                     "A player could not link its regenerated player controller ({Error}); the "
+                     "controller has no player",
+                     ErrorCodeName(linked.Error()));
+    }
+
+    return moved;
+}
+
 void GameInstance::AttachRegenerationListener(World& world) noexcept {
-    if (auto added = world.AddRegenerationHandleListener(&RemapLocalPlayers, this); !added) {
-        Log::Warning(
-            LogGameplay,
-            "Game instance could not register its local players for regeneration ({Error}); "
-            "their player controller handles will not follow regenerated objects",
-            ErrorCodeName(added.Error()));
+    if (auto added = world.AddRegenerationHandleListener(&RemapPlayers, this); !added) {
+        Log::Warning(LogGameplay,
+                     "Game instance could not register its players for regeneration ({Error}); "
+                     "their player controller handles will not follow regenerated objects",
+                     ErrorCodeName(added.Error()));
     }
 }
 
 void GameInstance::DetachRegenerationListener(World& world) noexcept {
-    if (auto removed = world.RemoveRegenerationHandleListener(&RemapLocalPlayers, this);
+    if (auto removed = world.RemoveRegenerationHandleListener(&RemapPlayers, this);
         !removed && removed.Error() != ErrorCode::NotFound) {
         Log::Warning(LogGameplay,
                      "Game instance could not remove its regeneration listener ({Error})",
@@ -567,6 +908,7 @@ void GameInstance::CloseCurrentWorld(EndPlayReason reason) noexcept {
     CleanupPlayers(*previous);
     auto ended = previous->EndPlay(reason);
     (void)ended;
+    DetachSubsystems(*previous);
     auto destroyed = engine_->DestroyWorld(previous, reason);
     // Busy(외부 보유권)면 Engine이 다음 프레임부터 다시 시도하고 기록한다.
     (void)destroyed;
@@ -574,7 +916,10 @@ void GameInstance::CloseCurrentWorld(EndPlayReason reason) noexcept {
 
 Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     opening_ = true;
-    auto finished = MakeScopeExit([this]() noexcept { opening_ = false; });
+    auto finished = MakeScopeExit([this]() noexcept {
+        opening_ = false;
+        modeFixed_ = false;
+    });
     Log::Info(LogGameplay, "Opening world {Map}", map.name);
     CloseCurrentWorld(EndPlayReason::LevelTransition);
 
@@ -601,16 +946,28 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     ObjectHandle preparedLevel;
     auto fail = [&](const char* stage, ErrorCode error) noexcept {
         LogOpenFailure(map.name, stage, error);
+        DetachSubsystems(*world);
         prepared.Reset();
         auto destroyed = engine_->DestroyWorld(world, EndPlayReason::Quit);
         (void)destroyed;
         return Result<void>::Failure(error);
     };
 
+    // 여기서부터 이 World의 모드가 정해진다(옛 World를 닫는 hook까지는 SetNetMode가 듣는다).
+    modeFixed_ = true;
+    // 클라이언트의 게임 World는 서버의 시작을 기다린다(RunReplicatedBeginPlay — 44.6절).
+    const bool waitsForServer = netMode_ == NetMode::Client &&
+                                (map.kind == WorldKind::Game || map.kind == WorldKind::Tryout);
     // 권한(Client가 아니면)을 알린다. GameplayWorldSubsystem은 Preview·Inactive World에는 없다.
     auto* gameplay = world->GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr) {
         gameplay->hasAuthority_ = netMode_ != NetMode::Client;
+        gameplay->waitsForServer_ = waitsForServer;
+    }
+
+    // Subsystem이 World에 붙는다(네트워크 — 44.4절).
+    if (auto attached = AttachSubsystems(*world, map); !attached) {
+        return fail("NetworkAttach", attached.Error());
     }
 
     // 맵 Level을 편입 전에 준비해 주 예약한다(21.2절 5a단계 — Director 선택이 맵의 WorldSettings를
@@ -705,12 +1062,7 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     auto unwind = [&](const char* failedStage, ErrorCode error) noexcept {
         currentWorld_ = nullptr;
         DetachRegenerationListener(*world);
-        for (ObjectHandle player : localPlayers_.View()) {
-            auto cleared = WithLocalPlayer(
-                player, [](LocalPlayer& local) noexcept { local.playerController_ = {}; });
-            (void)cleared;
-        }
-
+        ForgetPlayerControllers();
         return fail(failedStage, error);
     };
     Array<ObjectHandle> players(engine_->GetAllocator());
@@ -733,13 +1085,15 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
             continue;
         }
 
-        if (auto logged = LoginPlayer(*world, player); !logged) {
+        // hook이 내보낸 LocalPlayer는 PlayerController 없이 둔다.
+        bool left = false;
+        if (auto logged = LoginPlayer(*world, player, left); !logged) {
             return unwind("Login", logged.Error());
         }
     }
 
     // 편집·비활성 World는 시작하지 않는다(16.4절).
-    if (map.kind != WorldKind::Editor && map.kind != WorldKind::Inactive) {
+    if (map.kind != WorldKind::Editor && map.kind != WorldKind::Inactive && !waitsForServer) {
         if (auto begun = world->BeginPlay(); !begun) {
             return unwind("BeginPlay", begun.Error());
         }
@@ -1176,7 +1530,10 @@ void GameInstanceClient::OnWorldDestroyed(Engine&, World& world) noexcept {
     auto cleared = WithInstance([&world](GameInstance& game) noexcept {
         if (game.currentWorld_ == &world) {
             game.currentWorld_ = nullptr;
+            game.ForgetPlayerControllers();
         }
+
+        game.DetachSubsystems(world);
     });
     (void)cleared;
 }
@@ -1347,7 +1704,9 @@ void GameInstanceClient::OnEngineTick(Engine& engine) noexcept {
     auto ran = WithInstance([settings, gestures, hapticScale,
                              haptics](GameInstance& game) noexcept {
         game.inEngineTick_ = true;
+        game.TickSubsystems();
         auto opened = game.RunPendingOpen();
+        game.RunReplicatedBeginPlay();
         game.inEngineTick_ = false;
         // 실패는 OpenWorld가 기록했다. 현재 World는 없음이다.
         (void)opened;
@@ -1388,6 +1747,7 @@ void GameInstanceClient::OnEngineShutdown(Engine&) noexcept {
             game.CleanupPlayers(*game.currentWorld_);
             auto ended = game.currentWorld_->EndPlay(EndPlayReason::Quit);
             (void)ended;
+            game.DetachSubsystems(*game.currentWorld_);
             game.currentWorld_ = nullptr;
         }
 

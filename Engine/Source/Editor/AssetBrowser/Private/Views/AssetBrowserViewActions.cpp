@@ -2,6 +2,7 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
+#include "../Model/AssetBrowserAssetLookup.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserImportDialog.h"
@@ -13,6 +14,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -772,11 +774,11 @@ Result<void> AssetBrowserView::BuildBrowserCommands() noexcept {
     const ui::CommandSet* set =
         shellCommands_ != nullptr ? shellCommands_->FindSet(AssetBrowserCommandSetName) : nullptr;
     if (set == nullptr) {
-        // 모듈이 셋을 올리지 않은 실행(시험 셸)이다 — Reference Viewer 키와 메뉴 단축키 표시가
-        // 빈다.
+        // 모듈이 셋을 올리지 않은 실행(시험 셸)이다 — Reference Viewer·Preview Assets 키와 메뉴
+        // 단축키 표시가 빈다.
         Log::Warning(LogAssetBrowser,
                      "The Asset Browser has no {Set} command set; the Reference "
-                     "Viewer shortcut is unavailable",
+                     "Viewer and Preview Assets shortcuts are unavailable",
                      AssetBrowserCommandSetName);
         return Result<void>::Success();
     }
@@ -794,6 +796,18 @@ Result<void> AssetBrowserView::BuildBrowserCommands() noexcept {
                                    [self]() noexcept { self->ShowSelectionReferences(); }),
                                .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
                                    return self->CanShowSelectionReferences();
+                               })});
+        !mapped) {
+        return mapped;
+    }
+
+    if (auto mapped =
+            list.Value()->Map(AssetBrowserPreviewAssetsCommand,
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [self]() noexcept { self->PreviewSelection(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                   AssetId asset{};
+                                   return self->SelectedPreview(asset) != nullptr;
                                })});
         !mapped) {
         return mapped;
@@ -822,6 +836,48 @@ void AssetBrowserView::ShowSelectionReferences() noexcept {
         Log::Warning(LogAssetBrowser,
                      "The Asset Browser could not show the references of the selection ({Error})",
                      ErrorCodeName(shown.Error()));
+    }
+}
+
+AssetId AssetBrowserView::AssetIdOf(uint64 key) const noexcept {
+    return FindAssetOfViewKey(model_, key);
+}
+
+const AssetPreview* AssetBrowserView::SelectedPreview(AssetId& asset) const noexcept {
+    const ui::ListView* view = AssetView();
+    if (view == nullptr || kinds_ == nullptr) {
+        return nullptr;
+    }
+
+    for (const uint64 key : shown_) {
+        if (!view->IsSelected(key)) {
+            continue;
+        }
+
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+        if (!entry.IsValid() || entry.folder) {
+            continue;
+        }
+
+        const AssetPreview* preview =
+            kinds_->Preview(model_.Type(model_.ItemAt(entry.index).type).id);
+        if (preview == nullptr) {
+            continue;
+        }
+
+        asset = AssetIdOf(key);
+        if (!asset.IsNull()) {
+            return preview;
+        }
+    }
+
+    return nullptr;
+}
+
+void AssetBrowserView::PreviewSelection() noexcept {
+    AssetId asset{};
+    if (const AssetPreview* preview = SelectedPreview(asset)) {
+        preview->toggle.Execute(asset);
     }
 }
 
@@ -991,8 +1047,10 @@ bool AssetBrowserView::CheckActions() noexcept {
     const ui::PointerReply drag = BeginAssetDrag(asset->viewKey, {});
     auto* operation = ui::DragOperationCast<AssetDragOperation>(drag.beginDrag.Get());
     expect(drag.handled && operation != nullptr && operation->Paths().Size() == 1 &&
-               operation->Paths()[0] == asset->path.View() && operation->Assets().Size() == 1,
-           "dragging an asset carries its path");
+               operation->Paths()[0] == asset->path.View() &&
+               operation->Items()[0].asset == AssetIdOf(asset->viewKey) &&
+               operation->Items()[0].type == model_.Type(asset->type).id,
+           "dragging an asset carries its path, id and type");
     if (operation != nullptr) {
         const ui::DragEvent event{.pointer = {}, .modifiers = {}, .operation = drag.beginDrag};
         expect(DragOverFolder(folder.viewKey, event) == ui::DragOverReply::Reject &&

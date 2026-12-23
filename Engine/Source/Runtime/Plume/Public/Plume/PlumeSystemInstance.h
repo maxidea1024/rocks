@@ -4,9 +4,11 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Plume/PlumeBounds.h>
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeExecutionState.h>
@@ -31,7 +33,7 @@ using PlumeCompletionHandler = Delegate<void(PlumeSystemInstance& instance, bool
 // 사용 예:
 //   PlumeSystemInstance* instance = batch->AddInstance({}, stream).Value();
 //   instance->Users().SetFloat("User.Rate", 30.0f);
-//   instance->SetTransform(transform);
+//   (void)instance->SetTransform(transform); // 다음 Tick 모으기에 들어간다
 //   instance->SetCompletionHandler(PlumeCompletionHandler::CreateLambda(
 //       [](PlumeSystemInstance& done, bool) noexcept {
 //       (void)done.Activate(PlumeResetMode::ResetAll); }));
@@ -64,8 +66,13 @@ public:
     // 뽑기·PendingSpawn(다음 Tick에 생성), 없으면 곧바로 완료(알림 external 참)다. User 값·변환·
     // 시드 offset·완료 처리기는 남는다. ReInit은 이미터 객체를 새로 만든다(Emitter(i) 참조 무효).
     // 오류: 묶음 Disabled·알림 안에서 지운 인스턴스 WrongContext(None 모드는 묶음 Disabled에도
-    // 성공), ReInit 이미터 만들기 OutOfMemory
-    // (인스턴스는 실제·요청 Disabled로 남는다). 행 지우기 실패는 묶음 Disabled로 알리고 성공이다.
+    // 성공), ReInit 이미터 만들기 OutOfMemory(인스턴스는 실제·요청 Disabled로 남는다). 행 지우기
+    // 실패는 묶음 Disabled로 알리고 성공이다.
+    // warmup(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절): 쓸 warmup이 있으면 재설정 뒤 잠시 solo
+    // 묶음에서 그 수만큼 tick하고(그동안 Batch()가 바뀐다) 나이·tick 수를 0으로 둔다. 호스트 없는
+    // 묶음이면 WrongContext(아무것도 바꾸지 않는다), 호스트 설정이 tick 인자 조건을 어기면
+    // InvalidArgument, solo 만들기·옮기기 오류(옮기기 실패면 인스턴스는 solo에 남는다). warmup 중
+    // 처리기가 인스턴스를 지우면 돌아온 뒤 이 객체는 없을 수 있다.
     Result<void> Activate(PlumeResetMode mode) noexcept;
 
     // 비활성한다(UE Deactivate — 8.17.5절). immediate면 완료하지 않은 인스턴스를 곧바로 완료하고
@@ -97,9 +104,39 @@ public:
     // 상태가 Paused·PendingSpawnPaused다(UE IsPaused).
     bool IsPaused() const noexcept;
 
-    // 소유자 변환이다(Engine.Owner.* 값 — 다음 Tick의 프레임 값에 들어간다).
-    void SetTransform(const Transform& transform) noexcept;
+    // 소유자 세계 변환(double — cm)을 둔다. 엔진 프레임에 곧바로 쓰지 않고, 다음 Tick 모으기가
+    // tile 기준 상대 변환으로 Engine.Owner.* 값을 쓴다(Docs/Design/Plume/08-Simulation/
+    // 08.19-Pu5eSpaceAndBounds.ko.md 8.19.2절 — 그래서 Frame()에는 다음 Tick 뒤에 보인다).
+    //   if (auto set = instance->SetTransform(transform); !set) { ... }
+    // 오류: 이동·회전·크기에 NaN·무한 InvalidArgument(지난 값을 둔다).
+    Result<void> SetTransform(const Transform& transform) noexcept;
+    // 마지막으로 받은 세계 변환이다.
     const Transform& GetTransform() const noexcept;
+
+    // 소유 actor 속도(cm/s)를 둔다(UE 소유 actor GetVelocity — 기본 0). 이전 위치가 없는 첫
+    // 활성화 첫 Tick의 Engine.Owner.Velocity다(나머지 Tick은 이전 위치 차 — 8.19.1절).
+    // 오류: NaN·무한 InvalidArgument(지난 값을 둔다).
+    Result<void> SetOwnerVelocity(const Vec3d& velocity) noexcept;
+
+    // 지금 LWC tile이다(Engine.Owner.LWCTile xyz — 활성화 뒤 첫 Tick 모으기에서 정하고 tile
+    // 다시 정하기가 바꾼다. 시스템이 LWC를 쓰지 않으면 늘 0).
+    Vec3 LwcTile() const noexcept;
+
+    // 실행 중 이미터 고정 경계를 둔다(UE SetEmitterFixedBounds — 8.19.4절 우선순위 1). 무효
+    // 경계를 주면 지운다. 값은 모든 Activate 모드에서 남는다(인스턴스를 지우면 없어진다).
+    //   const Vec3d extent(50.0, 50.0, 50.0);
+    //   (void)instance->SetEmitterFixedBounds(0, PlumeBounds::FromMinMax(-extent, extent));
+    // 오류: emitter가 범위 밖이거나 bounds가 IsWellFormed가 아니면 InvalidArgument.
+    Result<void> SetEmitterFixedBounds(int32 emitter, const PlumeBounds& bounds) noexcept;
+
+    // 실행 중 시스템 고정 경계를 둔다(UE SetSystemFixedBounds — 시스템 경계 우선순위 1). 무효면
+    // 지운다. Activate 모드와 상관없이 남는다. 오류: IsWellFormed가 아니면 InvalidArgument.
+    Result<void> SetSystemFixedBounds(const PlumeBounds& bounds) noexcept;
+
+    // 시스템 경계다(UE LocalBounds — 소유자 로컬 공간, 렌더러가 세계로 옮긴다). 인스턴스 Tick
+    // 끝마다 다시 정하고(완료·일시정지 인스턴스는 그대로), ReInit·AddInstance가 활성화 경계로
+    // 둔다(8.19.4절).
+    const PlumeBounds& LocalBounds() const noexcept;
 
     // User 저장소다(userRedirection 켬 — 설정 userParameters로 만든다). 매개변수를 더하거나 빼면
     // RefreshUserIndices를 부른다(값만 바꾸면 부르지 않아도 된다).
@@ -119,6 +156,15 @@ public:
     int32 RandomSeed() const noexcept;
     int32 RandomSeedOffset() const noexcept;
 
+    // 지금 묶음이다(solo면 solo 묶음 — 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절. 옮기기가
+    // 바꾼다).
+    PlumeSystemBatch* Batch() const noexcept;
+
+    // solo 묶음에 있는가(PlumeSimulationHost::SetSolo·전진 중). IsForcedSolo는 SetSolo(참)로 둔
+    // 오래 가는 solo다(UE bForceSolo — ReInit 뒤에도 남는다).
+    bool IsSolo() const noexcept;
+    bool IsForcedSolo() const noexcept;
+
     // 마지막으로 모은 프레임 값이다(엔진 값 공급이 읽은 값 — 시험·디버거용).
     const PlumeEngineFrame& Frame() const noexcept;
     // 이전 프레임 값이다(보간 생성 엔진 이전 값 — 08.18.4절). 묶음 tick이 이 인스턴스의 이미터
@@ -128,6 +174,7 @@ public:
     const PlumeEngineFrame& PreviousFrame() const noexcept;
 
 private:
+    friend class PlumeSimulationHost;
     friend class PlumeSystemBatch;
 
     // UE SetActualExecutionState: Disabled면 바꾸지 않고, Active로 바뀌는 순간 Disabled 아닌
@@ -154,6 +201,18 @@ private:
     PlumeExecutionState actual_ = PlumeExecutionState::Inactive;
     PlumeExecutionState requested_ = PlumeExecutionState::Inactive;
     Transform transform_;
+    // 모으기가 만든 tile 기준 상대 변환이다(Mesh 경계 계산기 offset).
+    Transform relativeTransform_;
+    Vec3d ownerVelocityInput_ = Vec3d::Zero(); // SetOwnerVelocity 값
+    Vec3d ownerVelocity_ = Vec3d::Zero();      // 마지막으로 낸 소유자 속도(dt 0이면 그대로)
+    // 이전 위치(tile 기준 — UE PreviousLocation). 재설정은 지우지 않는다.
+    Vec3d previousLocation_ = Vec3d::Zero();
+    bool hasPreviousLocation_ = false;
+    Vec3 lwcTile_ = Vec3::Zero();
+    bool tilePending_ = false;              // 활성화 뒤 첫 모으기에서 tile을 정한다(PUD147)
+    Array<PlumeBounds> emitterFixedBounds_; // 실행 중 이미터 고정 경계(이미터 slot 차례)
+    PlumeBounds systemFixedBounds_;         // 실행 중 시스템 고정 경계
+    PlumeBounds localBounds_;
     PlumeEngineFrame frame_;
     PlumeEngineFrame previousFrame_;
     // previousFrame_이 한 번 이상 복사되었다(거짓이면 이전 값 읽기는 frame_ — UE
@@ -170,6 +229,13 @@ private:
     int32 randomSeed_ = 0;
     int32 randomSeedOffset_ = 0;
     int32 row_ = -1;
+    // warmup override(8.20.3절 — 수 −1이면 시스템 값).
+    int32 warmupTickCount_ = -1;
+    float warmupTickDelta_ = 0.0f;
+    bool forcedSolo_ = false;     // SetSolo(참)
+    int32 pinned_ = 0;            // 전진이 붙잡은 깊이(지워도 소멸을 미룬다)
+    bool handlerRunning_ = false; // 완료 처리기가 도는 중(그 동안 난 알림은 뒤로 미룬다)
+    uint32 gatherStamp_ = 0;      // 마지막으로 모은 묶음 프레임 표지(0 = 모은 적 없음)
 };
 
 } // namespace rocks

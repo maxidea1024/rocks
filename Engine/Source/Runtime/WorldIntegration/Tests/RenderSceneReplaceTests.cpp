@@ -18,8 +18,8 @@ using namespace rocks::test::render_scene_test_support;
 using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
 using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
 
-constexpr AssetId SecondMaterial{Guid{0x5253525000000000ull, 1}};
-constexpr AssetId SecondMesh{Guid{0x5253525000000000ull, 2}};
+constexpr AssetId ReplacementMaterial{Guid{0x5253525000000000ull, 1}};
+constexpr AssetId ReplacementMesh{Guid{0x5253525000000000ull, 2}};
 
 // 마지막 BuildFrame의 첫 packet 변경이다.
 const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
@@ -147,7 +147,7 @@ TEST(WorldIntegration_RenderSceneReplaceKeepsOldUntilReady) {
     constexpr double MovedX = 250.0;
     ReplaceRig rig;
     REQUIRE(rig.Show());
-    REQUIRE(rig.Reload(SecondMaterial));
+    REQUIRE(rig.Reload(ReplacementMaterial));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     CHECK(KeepsInstances(frame) && Changes(frame).pendingLoads >= 1);
@@ -169,7 +169,7 @@ TEST(WorldIntegration_RenderSceneReplaceKeepsOldUntilReady) {
     CHECK(Changes(frame).flagUpdates[0].id == rig.instance);
     rig.connection->Commit(true);
 
-    rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
     REQUIRE(rig.Frame(frame));
     REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
     CHECK(Changes(frame).removes[0] == rig.instance);
@@ -193,7 +193,7 @@ TEST(WorldIntegration_RenderSceneReplaceAgainWhileWaiting) {
     REQUIRE(rig.Show());
     RenderSceneFrame frame;
     for (int32 round = 0; round < 3; ++round) {
-        REQUIRE(rig.Reload(SecondMaterial));
+        REQUIRE(rig.Reload(ReplacementMaterial));
         REQUIRE(rig.Frame(frame));
         CHECK(KeepsInstances(frame));
         CHECK(rig.Draws(rig.instance));
@@ -201,7 +201,7 @@ TEST(WorldIntegration_RenderSceneReplaceAgainWhileWaiting) {
         rig.connection->Commit(true);
     }
 
-    rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
     REQUIRE(rig.Frame(frame));
     REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
     CHECK(Changes(frame).removes[0] == rig.instance);
@@ -229,7 +229,7 @@ TEST(WorldIntegration_RenderSceneReplaceAfterRejectedAdd) {
 TEST(WorldIntegration_RenderSceneReplaceComponentDestroyed) {
     ReplaceRig rig;
     REQUIRE(rig.Show());
-    REQUIRE(rig.Reload(SecondMaterial));
+    REQUIRE(rig.Reload(ReplacementMaterial));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     CHECK(KeepsInstances(frame));
@@ -270,7 +270,7 @@ TEST(WorldIntegration_RenderSceneReplaceLoadFailureDropsOld) {
         rig.component, [&](StaticMeshComponent& mesh) noexcept {
             // 다른 메시로 갔다가 돌아온다(되돌리기) — 렌더 상태는 다음 Tick에 한 번 다시 만든다.
             SoftObjectRef<StaticMesh> other(rig.allocator);
-            other.asset = SecondMesh;
+            other.asset = ReplacementMesh;
             SoftObjectRef<StaticMesh> same(rig.allocator);
             same.asset = MeshAsset;
             mesh.SetMobility(ComponentMobility::Movable);
@@ -304,11 +304,11 @@ TEST(WorldIntegration_RenderSceneReplaceKeepsLoads) {
     REQUIRE(rig.Show());
     RenderSceneFrame frame;
     for (int32 round = 0; round < 3; ++round) {
-        REQUIRE(rig.Reload(SecondMaterial));
+        REQUIRE(rig.Reload(ReplacementMaterial));
         REQUIRE(rig.Frame(frame));
         rig.connection->Commit(true);
-        CHECK(rig.resources.Find(SecondMaterial)->users == 1);
-        CHECK(rig.resources.Find(SecondMaterial)->releases == 0);
+        CHECK(rig.resources.Find(ReplacementMaterial)->users == 1);
+        CHECK(rig.resources.Find(ReplacementMaterial)->releases == 0);
     }
 }
 
@@ -319,7 +319,7 @@ TEST(WorldIntegration_RenderSceneReplaceOtherMeshDropsOld) {
     REQUIRE(IsTrue(rig.world->With<StaticMeshComponent>(
         rig.component, [&](StaticMeshComponent& mesh) noexcept {
             SoftObjectRef<StaticMesh> other(rig.allocator);
-            other.asset = SecondMesh;
+            other.asset = ReplacementMesh;
             mesh.SetMobility(ComponentMobility::Movable);
             return mesh.SetStaticMesh(other).IsOk();
         })));

@@ -73,7 +73,7 @@ public:
     void Confirm() noexcept;
     // 검색 칸이다(담는 쪽이 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
-    // 이 코드를 담은 모듈의 수명 표다(셸 공장이 준다 — 선택기가 살아 있는 동안 모듈을 내리지
+    // 이 코드를 담은 모듈의 수명 테이블이다(셸 공장이 준다 — 선택기가 살아 있는 동안 모듈을 내리지
     // 않는다).
     void KeepModule(ModuleLease lease) noexcept {
         lease_ = Move(lease);
@@ -100,6 +100,12 @@ public:
     Allocator& RowAllocator() const noexcept override {
         return allocator_;
     }
+
+    const AssetKindRegistry* Kinds() const noexcept override {
+        return kinds_;
+    }
+
+    AssetId AssetIdOf(uint64 key) const noexcept override;
 
     Span<const uint64> Shown() const noexcept override {
         return shown_.View();
@@ -134,8 +140,6 @@ private:
     void CollectAllowedCells() noexcept;
     // 지금 조건으로 목록을 모으고(고름 유지) 바닥줄을 맞춘다.
     void Refresh() noexcept;
-    // 목록 키의 에셋 id다(색인에 없으면 null).
-    AssetId IdOfKey(uint64 key) const noexcept;
     void UpdateFooter() noexcept;
     // 고른 것을 모아 callback으로 넘긴다.
     void Notify(const AssetPickerCallback& callback) const noexcept;

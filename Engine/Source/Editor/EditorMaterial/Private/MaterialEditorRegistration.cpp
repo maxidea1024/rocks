@@ -34,6 +34,7 @@
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
@@ -118,13 +119,6 @@ constexpr StringView MaterialEditorLineWiresEntry = "LineWires";
 constexpr TextLiteral MaterialEditorWiresText = Loc("MaterialEditor.ToolBar.Wires", "Wires");
 constexpr TextLiteral MaterialEditorWiresToolTip =
     Loc("MaterialEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
-constexpr ui::VectorImageKey MaterialEditorHomeIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/Home");
-constexpr ui::VectorImageKey MaterialEditorAutoArrangeIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/AutoArrange");
-constexpr ui::VectorImageKey MaterialEditorWireStyleIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/WireStyle");
-
 MenuEntryDesc
 MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey icon = {},
                            ui::MenuCheckKind check = ui::MenuCheckKind::None) noexcept {
@@ -366,10 +360,10 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     }
 
     if (added) {
-        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
-                               MaterialEditorCommandEntry(MaterialEditorHomeEntry,
-                                                          MaterialEditorHomeCommand,
-                                                          MaterialEditorHomeIcon));
+        added =
+            menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
+                           MaterialEditorCommandEntry(MaterialEditorHomeEntry,
+                                                      MaterialEditorHomeCommand, GraphHomeIcon));
     }
 
     // Auto Arrange는 캔버스 GraphEditor 목록에서 찾는다(창 내용 elementCommands — 세부 4).
@@ -377,7 +371,7 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
                                MaterialEditorCommandEntry(MaterialEditorAutoArrangeEntry,
                                                           GraphAutoArrangeCommand,
-                                                          MaterialEditorAutoArrangeIcon));
+                                                          GraphAutoArrangeIcon));
     }
 
     if (added) {
@@ -385,13 +379,13 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     }
 
     if (added) {
-        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
-                               {.kind = MenuEntryKind::SubMenu,
-                                .name = MaterialEditorWiresEntry,
-                                .label = Text(MaterialEditorWiresText),
-                                .action = {.icon = MaterialEditorWireStyleIcon,
-                                           .toolTip = Text(MaterialEditorWiresToolTip)},
-                                .subMenu = MaterialEditorWiresMenuName});
+        added = menus.AddEntry(
+            token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+            {.kind = MenuEntryKind::SubMenu,
+             .name = MaterialEditorWiresEntry,
+             .label = Text(MaterialEditorWiresText),
+             .action = {.icon = GraphWireStyleIcon, .toolTip = Text(MaterialEditorWiresToolTip)},
+             .subMenu = MaterialEditorWiresMenuName});
     }
 
     if (added) {

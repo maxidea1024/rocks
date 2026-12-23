@@ -7,6 +7,7 @@
 #include "AssetBrowserRowHost.h"
 #include "AssetBrowserViewMetrics.h"
 #include "AssetBrowserView.h"
+#include "AssetPreviewOverlay.h"
 
 #include <EditorFramework/Thumbnails/AssetThumbnail.h>
 
@@ -199,6 +200,20 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         }
     }
 
+    if (ready && tile) {
+        auto preview = SharedPtr<AssetPreviewOverlay>::TryMake(allocator_, allocator_, view_);
+        if (!preview) {
+            return Result<void>::Failure(preview.Error());
+        }
+
+        ready = preview.Value()->Initialize();
+        if (ready) {
+            ready = TryAddChild(preview.Value());
+        }
+
+        preview_ = Move(preview.Value());
+    }
+
     if (!ready) {
         return ready;
     }
@@ -244,6 +259,10 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
 
     item_ = item;
     hint_.Reset(*this);
+    if (preview_) {
+        preview_->Bind(item.key);
+    }
+
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
     auto bound = ShowPicture(values.asset, values.icon, values.tint, values.folder);
@@ -367,6 +386,10 @@ ui::TextLabel* AssetBrowserAssetRow::TypeLabel() const noexcept {
     return type_.Get();
 }
 
+AssetPreviewOverlay* AssetBrowserAssetRow::PreviewOverlay() const noexcept {
+    return preview_.Get();
+}
+
 Vec2 AssetBrowserAssetRow::ComputeDesiredSize(float) const noexcept {
     return {};
 }
@@ -387,6 +410,10 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
     const float inner = math::Max(0.0f, side - 2 * TileBorderWidth);
     auto arranged = PlaceAssetCell(*thumbnail_, tile.thumbnail, {TileBorderWidth, TileBorderWidth},
                                    {inner, inner});
+    if (arranged && preview_) {
+        arranged = PlaceAssetCell(*preview_, tile.thumbnail, {}, tile.thumbnail.size);
+    }
+
     // 이름 자리가 없는 크기에서 고치는 이름은 썸네일 아래쪽에 겹친다.
     const float nameTop =
         AssetTileInnerPadding + side + (HasVisibleCaption() ? TileCaptionGap : -TileNameHeight);

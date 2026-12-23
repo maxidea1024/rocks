@@ -150,7 +150,8 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
 
     Allocator& allocator = detail::IgnisAllocator();
     bake_extract::ExtractState state(world, options, allocator);
-    state.settings = BakeSceneSettingsFrom(values.settings, values.forceVolumeLightmapsOnly);
+    state.settings = BakeSceneSettingsFrom(values.settings, values.forceVolumeLightmapsOnly,
+                                           options.supportLowQualityLightmaps);
     state.cpuMemoryBudgetMiB =
         static_cast<uint32>(math::Max(values.settings.cpuMemoryBudgetMiB, 0));
 

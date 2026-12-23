@@ -10,6 +10,7 @@
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <Inspector/InspectorAssetEntryBox.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Platform/File.h>
@@ -38,6 +39,8 @@ using editor::AssetDocument;
 using editor::AssetEditing;
 using editor::EditCommands;
 using editor::EditDocuments;
+using editor::InspectorAssetEntryArgs;
+using editor::InspectorAssetEntryBox;
 using editor::InspectorAssetMenu;
 using editor::InspectorInstanceLayout;
 using editor::InspectorLayoutBuilder;
@@ -223,7 +226,7 @@ SharedPtr<InspectorObjectEntryBox> MakeBox(Scene& scene, InspectorObjectEntryArg
     return made ? made.Value() : SharedPtr<InspectorObjectEntryBox>{};
 }
 
-ui::StackPanel* LineOf(InspectorObjectEntryBox& box) noexcept {
+ui::StackPanel* LineOf(ui::Element& box) noexcept {
     auto* line = ui::ElementCast<ui::StackPanel>(box.ChildAt(LineChild));
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
@@ -421,6 +424,72 @@ TEST(InspectorObjectEntry_RefreshAndContent) {
     CHECK(
         InspectorObjectEntryBox::Make(scene.allocator, noShaper, owner.Args(AxleType())).Error() ==
         ErrorCode::InvalidArgument);
+}
+
+// 에셋 id 칸: 고르면 id만 주고 패키지를 열지 않는다. 같은 값, 다른 타입, 모르는 id는 부르지 않는다.
+// 색인에 없는 값은 "Missing Asset"이다. 꺼지면 고칠 수 없고 찾아가기는 된다.
+TEST(InspectorAssetEntry_PickAndClear) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    AssetId value{};
+    uint32 changes = 0;
+    bool enabled = true;
+    const auto make = [&](bool allowClear) noexcept {
+        return InspectorAssetEntryBox::Make(
+            scene.allocator, scene.RowUi(),
+            {.allowedType = AxleType(),
+             .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+             .onChanged =
+                 Delegate<void(AssetId)>::CreateLambda([&value, &changes](AssetId asset) noexcept {
+                     value = asset;
+                     ++changes;
+                 }),
+             .allowClear = allowClear,
+             .enabled = Delegate<bool()>::CreateLambda([&enabled]() noexcept { return enabled; })});
+    };
+    auto made = make(true);
+    REQUIRE(made.IsOk());
+    InspectorAssetEntryBox& box = *made.Value();
+    InspectorAssetMenu& menu = *box.Menu();
+    CHECK(LabelIs(menu, StringView("None")) && !menu.HasValue());
+
+    menu.Pick(FixedId(WheelId));
+    CHECK(changes == 1u && value == FixedId(WheelId));
+    CHECK(scene.assets.session.Packages().Find(FixedId(WheelId)) == nullptr);
+    CHECK(LabelIs(menu, StringView("Wheel")) && menu.Read().pickable);
+    menu.Pick(FixedId(WheelId));
+    menu.Pick(FixedId(CartId));
+    menu.Pick(FixedId(MissingId));
+    CHECK(changes == 1u && value == FixedId(WheelId));
+    menu.Copy();
+    menu.Clear();
+    CHECK(changes == 2u && value.IsNull());
+    REQUIRE(menu.CanPaste());
+    menu.Paste();
+    CHECK(changes == 3u && value == FixedId(WheelId));
+
+    enabled = false;
+    menu.Clear();
+    menu.Pick(FixedId(AxleId));
+    CHECK(changes == 3u && value == FixedId(WheelId));
+    REQUIRE(box.Refresh().IsOk());
+    ui::StackPanel* line = LineOf(box);
+    REQUIRE(line != nullptr);
+    CHECK(!line->ChildAt(ComboChild)->IsEnabled() && !line->ChildAt(UseChild)->IsEnabled());
+    CHECK(line->ChildAt(BrowseChild)->IsEnabled());
+    enabled = true;
+
+    value = FixedId(MissingId);
+    CHECK(LabelIs(menu, StringView("Missing Asset")));
+    auto kept = make(false);
+    REQUIRE(kept.IsOk());
+    CHECK(!kept.Value()->Menu()->IsClearable());
+    kept.Value()->Menu()->Clear();
+    CHECK(changes == 3u && value == FixedId(MissingId));
+
+    InspectorAssetEntryArgs unbound;
+    CHECK(InspectorAssetEntryBox::Make(scene.allocator, scene.RowUi(), Move(unbound)).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 배치 함수의 RowUi는 보기 셰이퍼·글자 크기·에셋 문맥이다(짓기 동안 원본이 채운다).

@@ -29,6 +29,7 @@
 #include <Object/NativeClass.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
@@ -81,26 +82,6 @@ MeshEditorTabs MeshEditorTabsOf(MeshEditorKind kind) noexcept {
 
     return {StaticMeshEditorViewportTab, StaticMeshEditorDetailsTab, StaticMeshEditorViewportText,
             StaticMeshEditorDetailsText, StaticMeshEditorDetailsShare};
-}
-
-// 탭 하나의 생성기다: 헤더는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
-// 창 내용이 쥔다). lease는 내용 코드를 독 영역이 사는 동안 보존한다(세부 — Inspector).
-Result<ui::DockTabSpawner> MakeMeshTabSpawner(Allocator& allocator,
-                                              SharedPtr<ui::TextShaper> shaper, TextLiteral title,
-                                              SharedPtr<ui::Element> content,
-                                              ModuleLease lease = {}) noexcept {
-    return ui::DockTabSpawner::TryCreateLambda(
-        allocator,
-        [shaper = Move(shaper), title, content = Move(content),
-         lease = Move(lease)](Allocator& tabAllocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(tabAllocator, shaper, Text(title), ui::FontStyle{});
-            if (!header) {
-                return Result<ui::DockTabViews>::Failure(header.Error());
-            }
-
-            return Result<ui::DockTabViews>::Success(
-                {.header = SharedPtr<ui::Element>(header.Value()), .content = content});
-        });
 }
 
 // element의 조상에 ancestor가 있는지 본다(탭 내용이 독 영역에 붙었는지).
@@ -258,9 +239,9 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
 
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper);
-    auto viewportSpawner = MakeMeshTabSpawner(allocator_, shaper, tabs.viewportText, viewport_);
-    auto detailsSpawner =
-        MakeMeshTabSpawner(allocator_, shaper, tabs.detailsText, details_.element, details_.lease);
+    auto viewportSpawner = ui::MakeDockTabSpawner(allocator_, shaper, tabs.viewportText, viewport_);
+    auto detailsSpawner = ui::MakeDockTabSpawner(allocator_, shaper, tabs.detailsText,
+                                                 details_.element, details_.lease);
     if (!viewportSpawner || !detailsSpawner) {
         return Result<void>::Failure(!viewportSpawner ? viewportSpawner.Error()
                                                       : detailsSpawner.Error());

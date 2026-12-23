@@ -10,11 +10,14 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Tests/TextContextTestSupport.h>
@@ -220,6 +223,88 @@ TEST(ToolElements_ToolBarCommandButtonsFollowCommandState) {
     CHECK(!fixture.grid && !grid->IsChecked());
     // Slim 버튼은 초점을 받지 않는다.
     CHECK(!save->SupportsKeyboardFocus());
+}
+
+// 동작이 상태를 말하면(describe) 툴팁이 명령 설명 대신 그 글이다. 비면 설명으로 돌아간다.
+TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool blocked = true;
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(fixture.commands->Map(
+        SaveId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                 .describe = Delegate<Text()>::CreateLambda([&blocked]() noexcept {
+                     return blocked ? Text(Invariant("Nothing to save")) : Text();
+                 })}));
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.SetLabelVisibility(false);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
+    builder.AddButton({}, icons::Search,
+                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                       .toolTip = Text(Invariant("Search")),
+                       .describe = Delegate<Text()>::CreateLambda([&blocked]() noexcept {
+                           return blocked ? Text(Invariant("Nothing to find")) : Text();
+                       })});
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* save = fixture.Button(0);
+    ToolBarButton* undo = fixture.Button(1);
+    ToolBarButton* search = fixture.Button(2);
+    REQUIRE(save && undo && search);
+    String tip(fixture.bench.allocator);
+    REQUIRE(ShownToolBarToolTip(*save, tip));
+    CHECK(tip.View() == "Nothing to save (Ctrl+S)");
+    REQUIRE(ShownToolBarToolTip(*undo, tip));
+    CHECK(tip.View() == "Undo");
+    REQUIRE(ShownToolBarToolTip(*search, tip));
+    CHECK(tip.View() == "Nothing to find");
+    blocked = false;
+    REQUIRE(ShownToolBarToolTip(*save, tip));
+    CHECK(tip.View() == "Save the level (Ctrl+S)");
+    REQUIRE(ShownToolBarToolTip(*search, tip));
+    CHECK(tip.View() == "Search");
+}
+
+// 메뉴의 명령 항목도 같은 상태 글을 툴팁으로 보인다. 툴팁은 열 때마다 새로 만든다.
+TEST(ToolElements_MenuToolTipFollowsDescribe) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    bool blocked = true;
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(fixture.commands->Map(
+        SaveId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                 .describe = Delegate<Text()>::CreateLambda([&blocked]() noexcept {
+                     return blocked ? Text(Invariant("Nothing to save")) : Text();
+                 })}));
+    Allocator* labels = &fixture.bench.allocator;
+    SharedPtr<TextShaper> shaper = fixture.bench.shaper;
+    auto context = SharedPtr<MenuContext>::TryMake(
+        fixture.bench.allocator, fixture.bench.allocator, fixture.bench.app,
+        MenuLabelFactory::CreateLambda(
+            [labels, shaper](const Text& text, const FontStyle& style) noexcept {
+                return MakeStyledLabel(*labels, shaper, text, style);
+            }));
+    REQUIRE(context);
+    MenuBuilder builder(context.Value(), nullptr);
+    builder.AddCommand(SaveId, *fixture.commands);
+    auto panel = builder.MakePanel();
+    REQUIRE(panel && panel.Value()->ChildCount() == 1);
+    Element& row = *panel.Value()->ChildAt(0);
+    auto blockedTip = row.MakeToolTip();
+    REQUIRE(blockedTip);
+    const TextLabel* label = FindToolBarLabel(*blockedTip.Value());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Nothing to save");
+    blocked = false;
+    auto usualTip = row.MakeToolTip();
+    REQUIRE(usualTip);
+    label = FindToolBarLabel(*usualTip.Value());
+    REQUIRE(label != nullptr);
+    CHECK(label->GetText() == "Save the level");
 }
 
 // 항목마다 목록을 주는 명령 버튼이다(메뉴 등록부가 채우기 문맥에서 찾은 목록 — UE ToolMenus

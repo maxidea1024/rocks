@@ -113,6 +113,8 @@ inline constexpr double TestPinValueLimit = 100.0;
 inline constexpr uint32 TestPinValueReason = 9;
 inline constexpr StringView TestPinValueMessage = "Test pin values stay below 100";
 inline constexpr StringView TestPinValueFields[4] = {"x", "y", "z", "w"};
+// Asset 편집기가 고르는 타입이다.
+inline constexpr TypeId TestPinAssetType{0x5445535441535345ull, 1};
 
 class TestSchema final : public GraphSchema {
 public:
@@ -134,6 +136,7 @@ public:
                                                                       : GraphPinValueKind::None;
         out.kind = kind;
         out.defaultValue.kind = kind;
+        out.assetType = kind == GraphPinValueKind::Asset ? TestPinAssetType : TypeId{};
         return Result<void>::Success();
     }
 
@@ -160,6 +163,9 @@ public:
             out.components[index] = static_cast<double>(component.Value());
         }
 
+        // 에셋 값은 id의 아래쪽을 첫 성분에 둔다.
+        out.asset = Guid{0, static_cast<uint64>(out.components[0])};
+
         return Result<void>::Success();
     }
 
@@ -178,8 +184,10 @@ public:
         }
 
         NodePropertyWriter writer(*query.allocator, GeneratedType<Vec4>::Schema());
+        const bool asset = value.kind == GraphPinValueKind::Asset;
         for (usize index = 0; index < 4; ++index) {
-            const float component = static_cast<float>(value.components[index]);
+            const float component = asset ? static_cast<float>(index == 0 ? value.asset.low : 0)
+                                          : static_cast<float>(value.components[index]);
             if (auto written = writer.WriteFloat(TestPinValueFields[index], component); !written) {
                 return written;
             }
@@ -308,6 +316,19 @@ public:
         return GraphSchema::FindPassThroughPins(view, graph, node, scratch, out);
     }
 
+    // 제목 hook이다: nodeTitle이 비지 않으면 그 글, titleError가 있으면 그 오류다.
+    Result<void> DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
+                                   String& out) const noexcept override {
+        if (titleError != ErrorCode::None) {
+            return Result<void>::Failure(titleError);
+        }
+
+        return nodeTitle.IsEmpty() ? GraphSchema::DescribeNodeTitle(node, allocator, out)
+                                   : out.TryAssign(nodeTitle);
+    }
+
+    StringView nodeTitle;
+    ErrorCode titleError = ErrorCode::None;
     Name domain;
     // 핀 값 hook을 켠다(기본 끔 — 값 편집기가 없는 노드 배치를 그대로 둔다). Vector 핀의 kind는
     // vectorKind다(Color로 바꿔 색 bracket을 시험한다).

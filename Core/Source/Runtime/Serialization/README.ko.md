@@ -49,7 +49,7 @@ unknown nonzero wire tag는 그대로 열거하고 skip할 수 있다. 알려진
 - Optional(14, `OptionalWire.h`): u8 present(0·1) + (1이면) u32 내부 tag + 내부 payload. `OptionalWireReader`(`Open`·`OpenField`·`IsSet`·`Inner`·`RecordBytes`·`Finish`)·`OptionalWireWriter`(`WriteUnset`·`BeginSet`·`End`).
 - Set(15, `SetWire.h`)·Map(16, `MapWire.h`): Set은 ValueArray 배치에 키 자리 tag, Map은 키 tag + 값 tag + count + (키, 값)들이다. reader·writer 규약(검사 순서·count 사전 검사·work 선청구·exact 검사·`Begin`/`Check`/`End`)은 ValueArray와 같다.
 - InstancedStruct(17, `InstancedStructWire.h`): 필드 값은 0 byte(비어 있음) 또는 Record 하나, 원소·Map 값 자리는 u64 길이 + 같은 내용. `ReadInstancedStructField`·`ReadInstancedStructElement`가 Record byte와 header의 schema·버전을 돌려준다.
-- Text(18, `TextWire.h`): u8 형태(0 비어 있음, 1 Invariant String, 2 Localized Guid + U64 + String). Localized의 textId·revision 0은 InvalidArgument다. `WriteTextWire`(고정 칸과 원문을 한 번에 붙인다 — 원문이 out 자신의 View를 가리켜도 된다)·`ReadTextWire`.
+- Text(18, `TextWire.h`): u8 형태(0 비어 있음, 1 Invariant String, 2 Localized Guid + U64 + String, 3 CodeLiteral 키 String + String, 4 Composed U64 길이 + 이력 byte). 이력 안은 Localization `TextHistory.h`가 본다. Localized의 textId·revision 0은 InvalidArgument다. `WriteTextWire`(고정 칸과 원문을 한 번에 붙인다 — 원문이 out 자신의 View를 가리켜도 된다)·`ReadTextWire`.
 - 중첩 Record: `ReadRecordHeader`는 envelope header만 검사한다(44 byte 미만은 magic보다 먼저 InvalidArgument, schema는 0만 본다 — 그 밖의 순서는 Open과 같다). 내용 Record는 `RecordReader::OpenNestedRecord`(이 Record 입력 안의 범위만, 같은 예산에 색인만 청구)로 연다. 내용을 넘길 때 그 byte는 Record 트리 안이면 다시 청구하지 않으므로 중첩해도 작업이 깊이 배수로 불어나지 않는다.
 - 복합 읽기는 실패하면 cursor를 되돌리고 `WriteTextWire`는 실패하면 out을 되돌린다. 제자리 writer는 실패하면 out을 버린다.
 

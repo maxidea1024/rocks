@@ -77,7 +77,14 @@ ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerE
             continue;
         }
 
-        if (!items.TryPushBack({.path = PathOfKey(shownKey), .folder = entry.folder})) {
+        // 다른 창이 받을 수 있게 id와 타입도 싣는다(폴더는 0이다).
+        AssetDragItem item{.path = PathOfKey(shownKey)};
+        if (!entry.folder) {
+            item.asset = AssetIdOf(shownKey);
+            item.type = model_.Type(model_.ItemAt(entry.index).type).id;
+        }
+
+        if (!items.TryPushBack(item)) {
             Log::Warning(LogAssetBrowser,
                          "The Asset Browser could not start a drag (out of memory)");
             return {};

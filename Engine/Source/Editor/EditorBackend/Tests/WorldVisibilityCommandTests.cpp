@@ -95,10 +95,6 @@ struct Fixture {
     WorldCommands commands;
 };
 
-} // namespace world_visibility_command_tests_file
-
-using namespace world_visibility_command_tests_file;
-
 // 숨기기는 기록 하나이고 문서 revision이 오르지 않는다. undo·redo가 바뀐 Actor만 옮긴다(이미
 // 숨어 있던 Actor는 undo 뒤에도 숨어 있다).
 TEST(WorldCommands_SetActorsHiddenRecordsOneStep) {
@@ -225,5 +221,7 @@ TEST(WorldCommands_SetActorsHiddenNestsAndSurvivesDelete) {
     REQUIRE(history.Undo());
     CHECK(!fixture.Hidden(first) && !fixture.Hidden(second));
 }
+
+} // namespace world_visibility_command_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

@@ -10,6 +10,7 @@
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeLibraryEnums.h>
+#include <Plume/PlumeLimits.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -61,6 +62,10 @@ constexpr double IhStepZ = 0.5;
 constexpr double IhPausedX = -500.0;
 constexpr double IhResetX = 300.0;
 constexpr double IhResetZ = -40.0;
+// rebase 시험(08.19-Pu5eSpaceAndBounds.ko.md 8.19.3절): 이 프레임부터 소유자가 tile 2(문턱 2
+// tile)로 건너가 Rebase한다.
+constexpr usize IhRebaseFrame = 4;
+constexpr double IhRebaseTiles = 2.0;
 
 constexpr StringView IhSpeedName = "User.Speed";
 constexpr StringView IhUniqueIdName = "Particles.UniqueID";
@@ -280,6 +285,7 @@ struct IhRun {
     static PlumeSimulationHostSettings HostSettings() noexcept {
         PlumeSimulationHostSettings settings;
         settings.seed = IhSeed;
+        settings.limitDeltaTime = false; // BenchDeltaTime 0.25를 그대로 쓴다(clamp 없음)
         return settings;
     }
 
@@ -383,6 +389,20 @@ public:
 
         SetPrevious(position);
         previousSpeed_ = speed;
+    }
+
+    // tile rebase다(8.19.2절 옮기기 루틴): 남은 입자 위치와 이전 위치에 float 이동량을 더한다.
+    void Rebase(const Vec3& shift) noexcept {
+        const float components[3] = {shift.x, shift.y, shift.z};
+        for (usize index = 0; index < count_; ++index) {
+            for (usize axis = 0; axis < 3; ++axis) {
+                particles_[index].position[axis] += components[axis];
+            }
+        }
+
+        for (usize axis = 0; axis < 3; ++axis) {
+            previousPosition_[axis] += components[axis];
+        }
     }
 
     // 첫 프레임 burst로 생긴 입자 수다.
@@ -506,7 +526,8 @@ bool IhSame(const PlumeEmitterInstance& emitter, const PlumeCompiledEmitterData&
 // 프레임 하나를 둘 다에 돈다: tick 전 위치·User.Speed를 두고 호스트 tick, 모델 한 프레임, 비교다.
 bool IhStep(IhRun& run, IhModel& model, const PlumeCompiledEmitterData& compiled, usize frame,
             const Vec3d& position, float speed, bool first) noexcept {
-    run.instance->SetTransform(IhTransform(position));
+    pct::Need(static_cast<bool>(run.instance->SetTransform(IhTransform(position))),
+              "interpolated host transform failed");
     pct::Need(static_cast<bool>(run.instance->Users().SetFloat(IhSpeedName, speed)),
               "interpolated host user value failed");
     pct::Need(static_cast<bool>(run.host.Tick(BenchDeltaTime)), "interpolated host tick failed");
@@ -580,7 +601,7 @@ TEST(PlumeCook_InterpolatedSpawnHostPause) {
     }
 
     REQUIRE(static_cast<bool>(run.instance->SetPaused(true)));
-    run.instance->SetTransform(IhTransform(Vec3d(IhPausedX, 0.0, 0.0)));
+    REQUIRE(static_cast<bool>(run.instance->SetTransform(IhTransform(Vec3d(IhPausedX, 0.0, 0.0)))));
     REQUIRE(static_cast<bool>(run.host.Tick(BenchDeltaTime)));
     CHECK(run.instance->PreviousFrame().ownerPosition ==
           Vec3(static_cast<float>(IhPosition(IhPauseFrame - 1).x),
@@ -597,7 +618,8 @@ TEST(PlumeCook_InterpolatedSpawnHostPause) {
 }
 
 // 재설정(PUD143 — UE ParametersValid): ResetSystem(달리는 인스턴스)은 결합을 두므로 이전 값이
-// 마지막 tick 값 그대로고, ResetAll은 결합을 재설정해 첫 tick의 이전 값이 그 tick의 지금 값이다.
+// 마지막 tick 값 그대로고, ResetAll은 결합을 재설정해 첫 tick의 이전 값이 그 tick의 지금 값이다
+// (SetTransform은 다음 모으기에 들어가므로 tick 전 Frame()은 마지막 tick 값 — 8.19.2절).
 // 재설정 뒤 첫 프레임은 새 인스턴스처럼 짧은 dt와 burst이고, burst 입자는 재설정 뒤 위치·새
 // User.Speed를 그대로 읽는다(재설정 전 값이 섞이지 않는다). 그 뒤 생성은 다시 움직이는 소유자에서
 // 보간한다.
@@ -619,13 +641,16 @@ TEST(PlumeCook_InterpolatedSpawnHostReset) {
 
     const Vec3d reset(IhResetX, 0.0, IhResetZ);
     const Vec3d last = IhPosition(IhResetFrame - 1);
-    run.instance->SetTransform(IhTransform(reset));
+    REQUIRE(static_cast<bool>(run.instance->SetTransform(IhTransform(reset))));
     REQUIRE(static_cast<bool>(run.instance->Activate(PlumeResetMode::ResetSystem)));
-    CHECK(run.instance->PreviousFrame().ownerPosition ==
-          Vec3(static_cast<float>(last.x), static_cast<float>(last.y), static_cast<float>(last.z)));
+    const Vec3 lastFloat(static_cast<float>(last.x), static_cast<float>(last.y),
+                         static_cast<float>(last.z));
+    CHECK(run.instance->PreviousFrame().ownerPosition == lastFloat);
+    CHECK(&run.instance->PreviousFrame() != &run.instance->Frame());
     REQUIRE(static_cast<bool>(run.instance->Activate(PlumeResetMode::ResetAll)));
-    CHECK(run.instance->PreviousFrame().ownerPosition ==
-          Vec3(static_cast<float>(IhResetX), 0.0f, static_cast<float>(IhResetZ)));
+    // 결합 재설정: 이전 값 읽기는 지금 값(마지막으로 모은 frame_)이다.
+    CHECK(&run.instance->PreviousFrame() == &run.instance->Frame());
+    CHECK(run.instance->Frame().ownerPosition == lastFloat);
     IhModel after(mode);
     for (usize frame = 0; frame < IhAfterResetFrames; ++frame) {
         same = IhStep(run, after, data.emitters[0], frame, IhPosition(frame + IhResetFrame),
@@ -635,6 +660,49 @@ TEST(PlumeCook_InterpolatedSpawnHostReset) {
 
     CHECK(same);
     CHECK(after.Total() > IhModel::BurstCount());
+}
+
+// tile rebase(8.19.3절 — PUD146 6): 소유자가 tile 2로 건너간 프레임에 이전 프레임 사본·남은 세계
+// 공간 입자가 새 tile로 옮겨지므로, 그 프레임 보간 생성은 옮긴 이전 위치와 새 tile 상대 위치
+// 사이에서 하고 남은 입자는 Sf만큼 옮겨진다(모델은 tile 상대 값으로 같은 float 연산을 한다).
+TEST(PlumeCook_InterpolatedSpawnHostRebase) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    const PlumeInterpolatedSpawnMode mode = PlumeInterpolatedSpawnMode::Interpolation;
+    IhCompile compile(bench, mode);
+    REQUIRE(compile.Clean());
+    const PlumeCompiledSystemData& data = compile.compiled.data;
+    IhRun run(data, mode);
+    IhModel model(mode);
+    const double tileSize = static_cast<double>(PlumeLwcTileSize);
+    const Vec3d far(IhRebaseTiles * tileSize, 0.0, 0.0);
+    bool same = true;
+    for (usize frame = 0; frame < IhFrames; ++frame) {
+        const bool moved = frame >= IhRebaseFrame;
+        const Vec3d world = moved ? IhPosition(frame) + far : IhPosition(frame);
+        if (frame == IhRebaseFrame) {
+            // S = (tile 0 − tile 2) × 크기, float 사본 Sf. 성분마다 tile 차 × 크기라 y·z는 +0이다
+            // (-far면 −0이 되어 −0 입자 성분이 런타임과 부호가 갈린다).
+            const Vec3d tileDelta(0.0 - IhRebaseTiles, 0.0 - 0.0, 0.0 - 0.0);
+            model.Rebase(Vec3(tileDelta * tileSize));
+        }
+
+        pct::Need(static_cast<bool>(run.instance->SetTransform(IhTransform(world))),
+                  "interpolated host transform failed");
+        pct::Need(static_cast<bool>(run.instance->Users().SetFloat(IhSpeedName, IhSpeedBefore)),
+                  "interpolated host user value failed");
+        pct::Need(static_cast<bool>(run.host.Tick(BenchDeltaTime)),
+                  "interpolated host tick failed");
+        const Vec3d relative = moved ? world - far : world;
+        model.Frame(frame == 0 ? IhShortDelta : BenchDeltaTime, BenchDeltaTime, relative,
+                    IhSpeedBefore);
+        same = IhSame(run.instance->Emitter(0), data.emitters[0], model, frame) && same;
+        CHECK(run.instance->LwcTile() ==
+              Vec3(moved ? static_cast<float>(IhRebaseTiles) : 0.0f, 0.0f, 0.0f));
+    }
+
+    CHECK(same);
+    CHECK(run.instance->TickCount() == static_cast<int32>(IhFrames));
 }
 
 // 설정·컴파일 불일치는 그 이미터만 Disabled + 경고다(두 방향 — 08.18.4절).

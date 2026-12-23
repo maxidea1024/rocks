@@ -7,6 +7,7 @@
 
 #include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
@@ -21,6 +22,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 
 // Inspector 에셋 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5): 디스크 임시 프로젝트
@@ -347,6 +349,19 @@ TEST(InspectorAssetRef_ValueCell) {
     source.SyncCells(nullptr);
     CHECK(menu->Label().SourcePattern() == StringView("Anchor") && menu->HasValue());
     CHECK(ButtonOf(*line, BrowseChild)->IsEnabled());
+
+    // 칸보다 긴 이름은 가운데를 줄인다. 넓어지면 그대로 보인다.
+    auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line->ChildAt(ComboChild));
+    REQUIRE(combo != nullptr);
+    const auto* name = ui::ElementCast<ui::TextLabel>(combo->ChildAt(0));
+    REQUIRE(name != nullptr && name->GetText() == "Anchor");
+    REQUIRE(line->Prepass(1.0f));
+    const Vec2 desired = line->GetDesiredSize();
+    const float hidden = name->GetDesiredSize().x * 0.5f;
+    REQUIRE(line->Arrange(ui::Geometry::Root({desired.x - hidden, desired.y}, {})));
+    CHECK(name->IsElided() && name->IsTruncated());
+    REQUIRE(line->Arrange(ui::Geometry::Root(desired, {})));
+    CHECK(!name->IsElided());
     menu->Clear();
     CHECK(ReadValue(source, IconRow, allocator).guid == Guid{});
 
@@ -531,18 +546,23 @@ TEST(InspectorAssetRef_Drop) {
     CHECK(line->OnDragOver(ui::DragEvent{}) == ui::DragOverReply::Unhandled);
     CHECK(!line->OnDrop(ui::DragEvent{}));
 
-    // 폴더는 경로가 에셋과 같아도 에셋이 아니다.
+    // 폴더는 경로가 에셋과 같아도 에셋이 아니다(id가 없다).
     const ui::DragEvent folder =
-        DragOf(scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor", .folder = true}});
+        DragOf(scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor"}});
     CHECK(line->OnDragOver(folder) == ui::DragOverReply::Unhandled && !line->OnDrop(folder));
-    const ui::DragEvent many = DragOf(
-        scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor"}, {.path = "/Game/Zeta/Bolt"}});
+    const editor::AssetDragItem anchor{.path = "/Game/Alpha/Anchor", .asset = FixedId(AnchorId)};
+    const editor::AssetDragItem bolt{.path = "/Game/Zeta/Bolt", .asset = FixedId(ZetaBoltId)};
+    const ui::DragEvent many = DragOf(scene.fixture, setup.shaper, {anchor, bolt});
     CHECK(line->OnDragOver(many) == ui::DragOverReply::Unhandled && !line->OnDrop(many));
+    // 끄는 사이에 사라진 에셋은 받지 않는다.
+    const ui::DragEvent missing =
+        DragOf(scene.fixture, setup.shaper,
+               {{.path = "/Game/Alpha/Missing", .asset = FixedId(MissingId)}});
+    CHECK(line->OnDragOver(missing) == ui::DragOverReply::Reject && !line->OnDrop(missing));
     CHECK(scene.fixture.History().UndoCount() == 0);
 
     const ui::DragEvent asset =
-        DragOf(scene.fixture, setup.shaper,
-               {{.path = "/Game/Alpha", .folder = true}, {.path = "/Game/Alpha/Anchor"}});
+        DragOf(scene.fixture, setup.shaper, {{.path = "/Game/Alpha"}, anchor});
     CHECK(line->OnDragOver(asset) == ui::DragOverReply::Accept);
     line->OnDragLeave(asset);
     REQUIRE(line->OnDrop(asset));
@@ -560,8 +580,7 @@ TEST(InspectorAssetRef_Drop) {
     auto locked = editor::InspectorAssetMenu::ForField(
         allocator, source.Handle(source.FindKey(IconRow)), {}, true);
     REQUIRE(locked.IsOk());
-    CHECK(locked.Value()->DroppedAsset("/Game/Alpha/Anchor").Error() ==
-          ErrorCode::PermissionDenied);
+    CHECK(locked.Value()->CheckDrop(FixedId(AnchorId)).Error() == ErrorCode::PermissionDenied);
 }
 
 // struct를 대신하는 에셋 칸(33.13절 11): 멤버 행이 없고 폭은 등록한 폭이다. 고르면 에셋과 형식
@@ -631,7 +650,7 @@ TEST(InspectorAssetRef_StructCell) {
     CHECK(source.ChildCount(key) == 2);
     line = MakeLine(scene.fixture, source, LinkRow, cell);
     REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
-    CHECK(MenuOf(*line)->DroppedAsset("/Game/Alpha/Anchor").Error() == ErrorCode::TypeMismatch);
+    CHECK(MenuOf(*line)->CheckDrop(FixedId(AnchorId)).Error() == ErrorCode::TypeMismatch);
     CHECK(setup.editors.UnregisterOwner("Tests") == 1);
 }
 

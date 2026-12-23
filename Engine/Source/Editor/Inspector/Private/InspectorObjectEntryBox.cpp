@@ -1,11 +1,8 @@
 #include "Editors/InspectorAssetLine.h"
-#include "Editors/InspectorAssetMenu.h"
 #include "InspectorAssetLookup.h"
-#include "InspectorLog.h"
+#include "InspectorEntryAssetValue.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <Core/Diagnostics/Log.h>
-#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Inspector/InspectorObjectEntryBox.h>
 #include <Object/TypeRegistry.h>
 
@@ -17,17 +14,14 @@ namespace {
 // 칸 줄과 아래 줄 사이 여백이다(값 칸 단추 여백과 같다).
 constexpr float EntryContentGap = InspectorValueButtonGap;
 
-// Warning 로그의 칸 이름이다.
-constexpr StringView EntryLogName = "an asset entry box";
-
-// 공개 에셋 칸 값 연결이다(getter·콜백 — 필드 행 연결과 같은 메뉴 동작).
-class EntryAssetValue final : public InspectorAssetValue {
+// 객체 handle 값 연결이다.
+class EntryObjectValue final : public InspectorEntryAssetValue {
 public:
-    EntryAssetValue(Allocator& allocator, const InspectorAssetContext& context,
-                    InspectorObjectEntryArgs&& args) noexcept
-        : allocator_(allocator), context_(context), allowedType_(args.allowedType),
-          current_(Move(args.current)), onChanged_(Move(args.onChanged)),
-          enabled_(Move(args.enabled)), allowClear_(args.allowClear) {
+    EntryObjectValue(Allocator& allocator, const InspectorAssetContext& context,
+                     InspectorObjectEntryArgs&& args) noexcept
+        : InspectorEntryAssetValue(allocator, context, args.allowedType, args.allowClear,
+                                   Move(args.enabled)),
+          current_(Move(args.current)), onChanged_(Move(args.onChanged)) {
     }
 
     Current Read() const noexcept override {
@@ -53,14 +47,6 @@ public:
         }
 
         return current;
-    }
-
-    bool IsReadOnly() const noexcept override {
-        return enabled_.IsBound() && !enabled_.Execute();
-    }
-
-    bool IsClearable() const noexcept override {
-        return allowClear_;
     }
 
     void Write(AssetId asset) noexcept override {
@@ -94,135 +80,9 @@ public:
         onChanged_.Execute(object);
     }
 
-    Result<bool> Accepts(AssetId asset) const noexcept override {
-        auto expected = Expected();
-        if (!expected) {
-            return Result<bool>::Failure(expected.Error());
-        }
-
-        return AcceptsAssetFor(TargetFor(expected), asset);
-    }
-
-    Result<void> DisplayName(AssetId asset, String& out) const noexcept override {
-        if (!AssetLookupOpen(context_)) {
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
-
-        return AppendAssetDisplayName(context_, asset, out);
-    }
-
-    Result<void> ReferenceText(String& out) const noexcept override {
-        auto asset = CurrentAsset();
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
-        }
-
-        return AppendAssetReferenceText(context_, Types(), asset.Value(), out);
-    }
-
-    Result<AssetId> Parse(StringView text) const noexcept override {
-        auto expected = Expected();
-        if (!expected) {
-            return Result<AssetId>::Failure(expected.Error());
-        }
-
-        return ParseAssetFor(TargetFor(expected), text);
-    }
-
-    Result<AssetId> Selected() const noexcept override {
-        auto expected = Expected();
-        if (!expected) {
-            return Result<AssetId>::Failure(expected.Error());
-        }
-
-        return SelectedAssetFor(TargetFor(expected));
-    }
-
-    Result<void> BrowseTo() const noexcept override {
-        if (context_.browsing == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotReady);
-        }
-
-        auto asset = CurrentAsset();
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
-        }
-
-        return ShowAssetInBrowser(context_, asset.Value());
-    }
-
-    bool CanEditAsset() const noexcept override {
-        auto asset = CurrentAsset();
-        return asset && CanOpenAssetEditor(context_, asset.Value());
-    }
-
-    Result<void> EditAsset() const noexcept override {
-        auto asset = CurrentAsset();
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
-        }
-
-        return OpenAssetEditor(context_, asset.Value());
-    }
-
-    InspectorAssetContext Context() const noexcept override {
-        return context_;
-    }
-
-    void Warn(StringView action, ErrorCode error) const noexcept override {
-        Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Error})", action,
-                     EntryLogName, ErrorCodeName(error));
-    }
-
 private:
-    TypeRegistry& Types() const noexcept {
-        return context_.assets->Packages().Registry().Types();
-    }
-
-    // 지금 값의 에셋이다(빈 값·모르는 패키지 NotFound, 세션 없음 NotReady).
-    Result<AssetId> CurrentAsset() const noexcept {
-        if (!AssetLookupOpen(context_)) {
-            return Result<AssetId>::Failure(ErrorCode::NotReady);
-        }
-
-        const Current current = Read();
-        if (current.asset.IsNull()) {
-            return Result<AssetId>::Failure(ErrorCode::NotFound);
-        }
-
-        return Result<AssetId>::Success(current.asset);
-    }
-
-    // 허용 타입 lease다(0이면 빈 lease — 모든 타입). 오류: 세션 없음 NotReady, 타입 조회 오류.
-    Result<TypeLease> Expected() const noexcept {
-        if (!AssetLookupOpen(context_)) {
-            return Result<TypeLease>::Failure(ErrorCode::NotReady);
-        }
-
-        if (allowedType_ == TypeId{}) {
-            return Result<TypeLease>::Success(TypeLease{});
-        }
-
-        return Types().Acquire(allowedType_);
-    }
-
-    // expected로 고르는 조건이다(expected가 살아 있는 동안 쓴다).
-    InspectorAssetTarget TargetFor(const Result<TypeLease>& expected) const noexcept {
-        return InspectorAssetTarget{.context = context_,
-                                    .types = Types(),
-                                    .meta = nullptr,
-                                    .expected = expected,
-                                    .name = EntryLogName,
-                                    .allocator = allocator_};
-    }
-
-    Allocator& allocator_;
-    InspectorAssetContext context_;
-    TypeId allowedType_{};
     Delegate<ObjectHandle()> current_;
     Delegate<void(ObjectHandle)> onChanged_;
-    Delegate<bool()> enabled_;
-    bool allowClear_ = true;
 };
 
 } // namespace
@@ -241,36 +101,28 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 허용 타입은 지을 때 본다(등록되지 않은 id면 후보가 늘 비므로 조용히 넘기지 않는다).
-    if (args.allowedType != TypeId{} && AssetLookupOpen(ui.assets)) {
-        auto allowed = ui.assets.assets->Packages().Registry().Types().Acquire(args.allowedType);
-        if (!allowed) {
-            return Out::Failure(allowed.Error());
-        }
-    }
-
+    const TypeId allowedType = args.allowedType;
     SharedPtr<ui::Element> content = Move(args.customContent);
-    auto value = SharedPtr<EntryAssetValue>::TryMake(allocator, allocator, ui.assets, Move(args));
+    auto value = SharedPtr<EntryObjectValue>::TryMake(allocator, allocator, ui.assets, Move(args));
     if (!value) {
         return Out::Failure(value.Error());
     }
 
-    auto menu = SharedPtr<InspectorAssetMenu>::TryMake(
-        allocator, allocator, SharedPtr<InspectorAssetValue>(Move(value.Value())), ui.platform);
-    if (!menu) {
-        return Out::Failure(menu.Error());
+    auto parts = MakeInspectorEntryParts(allocator, ui, allowedType,
+                                         SharedPtr<InspectorAssetValue>(Move(value.Value())));
+    if (!parts) {
+        return Out::Failure(parts.Error());
     }
 
-    auto line = InspectorAssetLine::Make(allocator, menu.Value(), ui.shaper, ui.fontSize);
     auto box = SharedPtr<InspectorObjectEntryBox>::TryMake(allocator, allocator);
-    if (!line || !box) {
-        return Out::Failure(!line ? line.Error() : box.Error());
+    if (!box) {
+        return Out::Failure(box.Error());
     }
 
     InspectorObjectEntryBox& self = *box.Value();
-    self.menu_ = menu.Value();
-    self.line_ = line.Value();
-    auto built = self.TryAddChild(line.Value());
+    self.menu_ = Move(parts.Value().menu);
+    self.line_ = Move(parts.Value().line);
+    auto built = self.TryAddChild(self.line_);
     if (built && content && self.line_->Thumbnail() != nullptr) {
         built = self.line_->AddContent(content, EntryContentGap);
     } else if (built && content) {

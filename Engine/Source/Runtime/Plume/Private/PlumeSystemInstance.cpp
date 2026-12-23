@@ -1,5 +1,6 @@
 #include "PlumeAllocator.h"
 
+#include <Core/Error.h>
 #include <Core/Move.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeScriptInputPlan.h>
@@ -10,9 +11,10 @@
 namespace rocks {
 
 PlumeSystemInstance::PlumeSystemInstance() noexcept
-    : users_({.userRedirection = true}), userIndices_(detail::PlumeAllocator()),
-      userWarnings_(detail::PlumeAllocator()), emitters_(detail::PlumeAllocator()),
-      emitterFrames_(detail::PlumeAllocator()), previousEmitterFrames_(detail::PlumeAllocator()) {
+    : emitterFixedBounds_(detail::PlumeAllocator()), users_({.userRedirection = true}),
+      userIndices_(detail::PlumeAllocator()), userWarnings_(detail::PlumeAllocator()),
+      emitters_(detail::PlumeAllocator()), emitterFrames_(detail::PlumeAllocator()),
+      previousEmitterFrames_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemInstanceState PlumeSystemInstance::State() const noexcept {
@@ -63,9 +65,64 @@ void PlumeSystemInstance::SetRequestedRaw(PlumeExecutionState state) noexcept {
     }
 }
 
-void PlumeSystemInstance::SetTransform(const Transform& transform) noexcept {
+Result<void> PlumeSystemInstance::SetTransform(const Transform& transform) noexcept {
+    // tile이 NaN이면 tile 판정이 늘 거짓이 되어 조용히 실패한다(8.19.2절).
+    if (!transform.translation.IsFinite() || !transform.rotation.IsFinite() ||
+        !transform.scale.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     transform_ = transform;
-    PlumeSetEngineOwnerTransform(frame_, transform);
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemInstance::SetOwnerVelocity(const Vec3d& velocity) noexcept {
+    if (!velocity.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ownerVelocityInput_ = velocity;
+    return Result<void>::Success();
+}
+
+PlumeSystemBatch* PlumeSystemInstance::Batch() const noexcept {
+    return batch_;
+}
+
+bool PlumeSystemInstance::IsSolo() const noexcept {
+    return batch_ != nullptr && batch_->IsSolo();
+}
+
+bool PlumeSystemInstance::IsForcedSolo() const noexcept {
+    return forcedSolo_;
+}
+
+Vec3 PlumeSystemInstance::LwcTile() const noexcept {
+    return lwcTile_;
+}
+
+Result<void> PlumeSystemInstance::SetEmitterFixedBounds(int32 emitter,
+                                                        const PlumeBounds& bounds) noexcept {
+    if (emitter < 0 || static_cast<usize>(emitter) >= emitterFixedBounds_.Size() ||
+        !bounds.IsWellFormed()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    emitterFixedBounds_[static_cast<usize>(emitter)] = bounds;
+    return Result<void>::Success();
+}
+
+Result<void> PlumeSystemInstance::SetSystemFixedBounds(const PlumeBounds& bounds) noexcept {
+    if (!bounds.IsWellFormed()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    systemFixedBounds_ = bounds;
+    return Result<void>::Success();
+}
+
+const PlumeBounds& PlumeSystemInstance::LocalBounds() const noexcept {
+    return localBounds_;
 }
 
 const Transform& PlumeSystemInstance::GetTransform() const noexcept {

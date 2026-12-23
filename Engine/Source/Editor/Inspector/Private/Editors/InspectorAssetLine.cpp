@@ -15,11 +15,24 @@ namespace rocks::editor {
 
 namespace {
 
-// 에셋 하나를 끄는 끌기다(아니면 null). 에셋이 여럿이거나 폴더뿐이면 칸은 모른 척한다(UE
-// SAssetDropTarget::GetDroppedAssets — 여럿 받기가 꺼져 있으면 하나일 때만 알아본다).
-AssetDragOperation* SingleAssetDrag(const ui::DragEvent& event) noexcept {
-    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
-    return operation != nullptr && operation->Assets().Size() == 1 ? operation : nullptr;
+// 끄는 에셋이 하나면 그 id다(아니면 null id). 폴더는 세지 않는다. 에셋이 여럿이거나 폴더뿐이면 칸은
+// 모른 척한다(UE SAssetDropTarget::GetDroppedAssets — 여럿 받기가 꺼져 있으면 하나일 때만
+// 알아본다).
+AssetId SingleDraggedAsset(const AssetDragOperation& operation) noexcept {
+    AssetId single{};
+    for (const AssetDragItem& item : operation.Items()) {
+        if (item.asset.IsNull()) {
+            continue;
+        }
+
+        if (!single.IsNull()) {
+            return AssetId{};
+        }
+
+        single = item.asset;
+    }
+
+    return single;
 }
 
 // UE 문구다(PropertyCustomizationHelpers.cpp "Use Selected Asset from the Content Browser"·"Browse
@@ -179,14 +192,14 @@ void InspectorAssetLine::SyncEnabled() noexcept {
 }
 
 ui::DragOverReply InspectorAssetLine::OnDragOver(const ui::DragEvent& event) noexcept {
-    auto* operation = SingleAssetDrag(event);
-    if (operation == nullptr || !menu_) {
+    auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    const AssetId asset = operation != nullptr ? SingleDraggedAsset(*operation) : AssetId{};
+    if (asset.IsNull() || !menu_) {
         return ui::DragOverReply::Unhandled;
     }
 
-    const ui::DragOverReply verdict = menu_->DroppedAsset(operation->Assets()[0])
-                                          ? ui::DragOverReply::Accept
-                                          : ui::DragOverReply::Reject;
+    const ui::DragOverReply verdict =
+        menu_->CheckDrop(asset) ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
     operation->SetVerdict(verdict);
     return hint_.Set(*this, verdict);
 }
@@ -200,17 +213,13 @@ void InspectorAssetLine::OnDragLeave(const ui::DragEvent& event) noexcept {
 
 bool InspectorAssetLine::OnDrop(const ui::DragEvent& event) noexcept {
     hint_.Reset(*this);
-    auto* operation = SingleAssetDrag(event);
-    if (operation == nullptr || !menu_) {
+    const auto* operation = ui::DragOperationCast<AssetDragOperation>(event.operation.Get());
+    const AssetId asset = operation != nullptr ? SingleDraggedAsset(*operation) : AssetId{};
+    if (asset.IsNull() || !menu_ || !menu_->CheckDrop(asset)) {
         return false;
     }
 
-    auto asset = menu_->DroppedAsset(operation->Assets()[0]);
-    if (!asset) {
-        return false;
-    }
-
-    menu_->Pick(asset.Value());
+    menu_->Pick(asset);
     return true;
 }
 

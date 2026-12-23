@@ -22,8 +22,10 @@ inline constexpr uint64 BakeTextureWorkingBytes = 2ull << 30;
 inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 
 // 굽기 장면 추출 인자다(Docs/Design/Ignis 14.8.4절).
-// - buildLevels: 라이트맵을 굽는 Level이다(굽기 집합). 비면 World에 편입된 Level 전부다. 그 밖
-//   Level의 메시는 가림·반사만 한다(OccluderOnly). 광원·하늘·볼륨은 늘 모든 Level에서 모은다.
+// - buildLevels: 라이트맵을 굽는 Level이다(굽기 집합). 비면 영구 Level을 뺀 전부다. 그 밖
+//   Level의 메시는 가림·반사만 한다(OccluderOnly). 영구 Level은 패키지가 없어 넣을 수 없다.
+//   광원·하늘·볼륨은 늘 모든 Level에서 모은다. Level 인스턴스의 결과는 주 Level 자료에 넣으므로 주
+//   Level을 구울 때 함께 굽는다. 인스턴스를 직접 넣으면 InvalidArgument다.
 // - packages: 메시·텍스처 원본을 여는 에디터 패키지 집합이다(필수 — Strata·commandlet의 열린
 //   집합). 추출이 새로 연 패키지는 끝에 닫는다.
 // - profile: 하늘 cube·IES 텍스처 빌드 규칙(LOD 그룹·형식 대상)의 프로필이다(필수 — Strata와
@@ -43,6 +45,8 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 // - evaluateSurfaces: 거짓이면 머티리얼 표면을 평가하지 않는다. 지문만 필요할 때(구운 결과가
 //   최신인지 확인) 쓴다. 지문은 같고, scene.materialSurfaces·instanceSurfaces의 채널이 비어
 //   굽기에 넘길 수 없다.
+// - supportLowQualityLightmaps: 라이트맵 LQ를 만드는지다(프로젝트 설정 StaticLightingSettings —
+//   호스트가 설정 문맥에서 읽어 넘긴다, 14.15.3절).
 // - cancel: 단계 사이와 하늘 capture의 texel 줄마다 본다. 취소하면 추출은 Cancelled 오류이고 결과는
 //   빈다.
 //
@@ -63,6 +67,7 @@ struct BakeExtractOptions {
     uint64 surfaceWorkingBytes = BakeSurfaceWorkingBytes;
     NuggetCache* nuggets = nullptr;
     bool evaluateSurfaces = true;
+    bool supportLowQualityLightmaps = true;
     CancelToken cancel;
 };
 

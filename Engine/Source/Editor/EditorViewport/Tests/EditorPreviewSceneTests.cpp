@@ -474,6 +474,7 @@ TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
             Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
     }));
     viewport.SetScene(bench.scene.Get());
+    // 대상에 맞춘 프레임부터 안내 글이 없다.
     (void)bench.SceneFrame();
     REQUIRE(viewport.Hint() == EditorPreviewHint::None);
     CHECK(!viewport.IsNoticeShown());

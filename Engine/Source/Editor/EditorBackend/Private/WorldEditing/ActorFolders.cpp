@@ -1,5 +1,7 @@
 #include <EditorBackend/WorldEditing/ActorFolders.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "ActorFolderWrite.h"

@@ -15,8 +15,8 @@ public sealed class EditorTexture : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // ObjectRuntime and MetaSchema: the texture editor user settings (their generated Settings reflection).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema"];
+    // ObjectRuntime, MetaSchema and CoreTypeBindings: the texture editor user settings (their generated Settings reflection).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings"];
 
     // ModuleLoader and EditorShellApi: the module entry and finding the shell. EditorFramework: the shell extensions, the menus and commands, and
     // the texture preview service. Config: the user settings. Inspector: the Texture Info rows of the details. EditorBackend and AssetDatabase:

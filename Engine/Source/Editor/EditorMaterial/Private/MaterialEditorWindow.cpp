@@ -42,6 +42,7 @@
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Docking/DockTabSpawners.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -66,26 +67,6 @@ constexpr StringView MaterialEditorSelfCheckConstant3 = "Constant3";
 constexpr TextLiteral MaterialEditorViewportText = Loc("MaterialEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral MaterialEditorDetailsText = Loc("MaterialEditor.Tab.Details", "Details");
 constexpr TextLiteral MaterialEditorGraphText = Loc("MaterialEditor.Tab.Graph", "Graph");
-
-// 탭 하나의 생성기다: 헤더는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
-// 창 내용이 쥔다). lease는 내용 코드를 독 영역이 사는 동안 보존한다(Details — Inspector).
-Result<ui::DockTabSpawner> MakeMaterialTabSpawner(Allocator& allocator,
-                                                  SharedPtr<ui::TextShaper> shaper,
-                                                  TextLiteral title, SharedPtr<ui::Element> content,
-                                                  ModuleLease lease = {}) noexcept {
-    return ui::DockTabSpawner::TryCreateLambda(
-        allocator,
-        [shaper = Move(shaper), title, content = Move(content),
-         lease = Move(lease)](Allocator& tabAllocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(tabAllocator, shaper, Text(title), ui::FontStyle{});
-            if (!header) {
-                return Result<ui::DockTabViews>::Failure(header.Error());
-            }
-
-            return Result<ui::DockTabViews>::Success(
-                {.header = SharedPtr<ui::Element>(header.Value()), .content = content});
-        });
-}
 
 // self-check 메모리 클립보드 대역이다(ME1c2b2 — OS 클립보드를 건드리지 않는다). SelfCheck가
 // 도는 동안만 그 지역 글을 가리킨다(소유 스레드 전용 — 그 밖에서는 null이라 읽기·쓰기가
@@ -285,11 +266,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     preview_ = Move(preview.Value());
     ui::DockManager& area = *docks.Value();
     area.SetTextShaper(shaper);
-    auto viewportSpawner = MakeMaterialTabSpawner(allocator_, shaper, MaterialEditorViewportText,
+    auto viewportSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorViewportText,
                                                   SharedPtr<ui::Element>(preview_->Viewport()));
-    auto detailsSpawner = MakeMaterialTabSpawner(allocator_, shaper, MaterialEditorDetailsText,
+    auto detailsSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorDetailsText,
                                                  details_.element, details_.lease);
-    auto graphSpawner = MakeMaterialTabSpawner(allocator_, shaper, MaterialEditorGraphText,
+    auto graphSpawner = ui::MakeDockTabSpawner(allocator_, shaper, MaterialEditorGraphText,
                                                SharedPtr<ui::Element>(canvas_));
     if (!viewportSpawner || !detailsSpawner || !graphSpawner) {
         return Result<void>::Failure(!viewportSpawner  ? viewportSpawner.Error()

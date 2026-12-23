@@ -1,5 +1,6 @@
 #include "EditorAssetSourceThreadSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <TestSupport/Test.h>
 

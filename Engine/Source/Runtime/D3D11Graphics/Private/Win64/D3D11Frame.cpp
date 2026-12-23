@@ -38,11 +38,11 @@ Result<CommandContext*> D3D11Device::BeginFrame(const SwapChainPassDesc& desc) n
     }
 
     Target target;
-    target.rtv = record->rtv.Get();
+    target.rtv = desc.encoding == SwapChainEncoding::Raw ? record->rawRtv.Get() : record->rtv.Get();
     target.resource = record->buffer.Get();
     target.width = record->width;
     target.height = record->height;
-    target.format = PixelFormat::RGBA8UnormSrgb;
+    target.format = SwapChainPassFormat(desc.encoding);
     target.colorCount = 1;
     target.rtvs[0] = target.rtv;
     PassDesc pass;
@@ -496,7 +496,7 @@ Result<void> D3D11Device::CopyPassTarget(TextureHandle destination) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 백버퍼(R8G8B8A8_UNORM)와 RenderTarget(R8G8B8A8_UNORM_SRGB)은 같은 typeless 묶음이라
+    // 백버퍼(R8G8B8A8_UNORM)와 RenderTarget(R8G8B8A8_UNORM·_SRGB)은 같은 typeless 묶음이라
     // CopyResource가 byte를 그대로 옮긴다. 기록 순서대로 실행되므로 앞 그리기가 모두 들어간다.
     deferred_->CopyResource(record->texture.Get(), target_.resource);
     return Result<void>::Success();

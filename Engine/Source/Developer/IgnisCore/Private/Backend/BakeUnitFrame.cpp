@@ -1,19 +1,17 @@
 #include "BakeUnitFrame.h"
 
-#include <Compression/Compression.h>
-#include <ContentHashing/ContentHasher.h>
 #include <IgnisCore/Backend/BakeDepthMapSize.h>
 #include <IgnisCore/Backend/BakeUnitData.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 
 #include "BakeFileArchive.h"
+#include "BakePackedFile.h"
 
 namespace rocks::ignis {
 
 namespace BakeUnitFrame_cpp {
 
 constexpr usize HeaderBytes = BakeUnitFrameHeaderBytes;
-constexpr int32 CompressionLevel = 3;
 
 void WritePreamble(BakeFileWriter& writer, const BakeUnitPreamble& preamble) noexcept {
     const BakeUnitFileHeader& header = preamble.header;
@@ -35,18 +33,6 @@ void WritePreamble(BakeFileWriter& writer, const BakeUnitPreamble& preamble) noe
     writer.U64(preamble.overflowRays);
     writer.U64(preamble.bodyBytes);
     writer.U64(preamble.packedBytes);
-}
-
-ContentHash HashOf(Span<const uint8> header, Span<const uint8> body) noexcept {
-    ContentHasher hasher;
-    hasher.Update(header);
-    hasher.Update(body);
-    return hasher.Finish();
-}
-
-// 헤더의 압축 크기는 zstd 판에 따라 달라지므로 해시에서 뺀다.
-Span<const uint8> HashedHeader(Span<const uint8> file) noexcept {
-    return file.Slice(0, HeaderBytes - sizeof(uint64));
 }
 
 Result<ContentHash> FailedWrite(ErrorCode error) noexcept {
@@ -137,28 +123,23 @@ Result<BakeUnitPreamble> ReadBakeUnitPreamble(Span<const uint8> file) noexcept {
 Result<ContentHash> WriteBakeUnitFrame(BakeUnitPreamble preamble, Span<const uint8> body,
                                        Array<uint8>& out) noexcept {
     using namespace BakeUnitFrame_cpp;
-    auto settings = CompressionSettings::TryMake(CompressionFormat::Zstd, CompressionLevel);
-    if (!settings) {
-        return FailedWrite(settings.Error());
+    auto packed = PackBakeBody(body, out.GetAllocator());
+    if (!packed) {
+        return FailedWrite(packed.Error());
     }
 
-    Allocator& allocator = out.GetAllocator();
-    Array<uint8> packed(allocator);
-    auto packedBytes = TryCompressAppend(settings.Value(), body, packed);
-    if (!packedBytes) {
-        return FailedWrite(packedBytes.Error());
-    }
-
+    const Span<const uint8> packedBody = packed.Value().View();
     preamble.bodyBytes = body.Size();
-    preamble.packedBytes = packedBytes.Value();
-    BakeFileWriter file(allocator);
-    if (auto reserved = file.Reserve(HeaderBytes + packed.Size() + ContentHash::Bytes); !reserved) {
+    preamble.packedBytes = packedBody.Size();
+    BakeFileWriter file(out.GetAllocator());
+    if (auto reserved = file.Reserve(HeaderBytes + packedBody.Size() + ContentHash::Bytes);
+        !reserved) {
         return FailedWrite(reserved.Error());
     }
 
     WritePreamble(file, preamble);
-    const ContentHash hash = HashOf(HashedHeader(file.View()), body);
-    file.Raw(packed.View());
+    const ContentHash hash = HashBakePackedFile(file.View(), body);
+    file.Raw(packedBody);
     file.Hash(hash);
     if (file.Error() != ErrorCode::None) {
         return FailedWrite(file.Error());
@@ -178,39 +159,22 @@ Result<BakeUnitBody> ReadBakeUnitFrame(Span<const uint8> file, BakeWorkUnitKind 
 
     BakeUnitBody out(allocator);
     out.preamble = preamble.Value();
-    if (file.Size() < HeaderBytes + ContentHash::Bytes ||
-        out.preamble.packedBytes != file.Size() - HeaderBytes - ContentHash::Bytes ||
-        out.preamble.header.unit.kind != kind || out.preamble.bodyBytes > maxBodyBytes) {
+    if (out.preamble.header.unit.kind != kind) {
         return FailedRead(ErrorCode::CorruptData);
     }
 
-    if (!out.bytes.TryResize(static_cast<usize>(out.preamble.bodyBytes))) {
-        return FailedRead(ErrorCode::OutOfMemory);
+    auto hash = UnpackBakeFile(file, HeaderBytes, out.preamble.packedBytes, out.preamble.bodyBytes,
+                               maxBodyBytes, out.bytes);
+    if (!hash) {
+        return FailedRead(hash.Error());
     }
 
-    const Span<const uint8> packed =
-        file.Slice(HeaderBytes, static_cast<usize>(out.preamble.packedBytes));
-    auto restored = TryDecompress(CompressionFormat::Zstd, packed,
-                                  Span<uint8>(out.bytes.Data(), out.bytes.Size()), allocator);
-    if (!restored) {
-        return FailedRead(restored.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
-                                                                     : ErrorCode::CorruptData);
-    }
-
-    BakeFileReader tail(file.Slice(file.Size() - ContentHash::Bytes, ContentHash::Bytes));
-    out.hash = tail.Hash();
-    if (restored.Value() != out.bytes.Size() ||
-        HashOf(HashedHeader(file), out.bytes.View()) != out.hash) {
-        return FailedRead(ErrorCode::CorruptData);
-    }
-
+    out.hash = hash.Value();
     return Result<BakeUnitBody>::Success(static_cast<BakeUnitBody&&>(out));
 }
 
 uint64 MaxBakeUnitFrameBytes(uint64 maxBodyBytes) noexcept {
-    auto packed = TryGetCompressBound(CompressionFormat::Zstd, static_cast<usize>(maxBodyBytes));
-    const uint64 packedBytes = packed ? packed.Value() : maxBodyBytes * 2;
-    return BakeUnitFrameHeaderBytes + packedBytes + ContentHash::Bytes;
+    return MaxBakePackedFileBytes(BakeUnitFrameHeaderBytes, maxBodyBytes);
 }
 
 } // namespace rocks::ignis

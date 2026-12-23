@@ -1,5 +1,7 @@
 #include <EditorBackend/WorldEditing/ActorFolderTree.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <World/Level.generated.h>

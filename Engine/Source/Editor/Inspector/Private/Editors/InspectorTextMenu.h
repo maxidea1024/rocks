@@ -21,9 +21,10 @@ enum class InspectorLocalizeState : uint8 {
 // 보고 대상별 요청을 만든다(바꿀 것이 없는 대상은 Keep).
 //
 // 대상 값의 종류: 빈 값·에셋 문구(Localized)·번역 안 함(Invariant)은 원문을 편집할 수 있고,
-// 코드 문구(CodeLiteral)는 원문이 키의 것이라 읽기 전용(Unlink로 에셋 문구가 된다), 저장할 수
-// 없는 값(Format·숫자 이력)은 아무 동작도 없다. 대상 가운데 하나라도 코드 문구나 저장할 수 없는
-// 값이면 원문 칸은 읽기 전용이다(UE IsSourceTextReadOnly).
+// 코드 문구(CodeLiteral)는 원문이 키의 것이라 읽기 전용(Unlink로 에셋 문구가 된다), 잎 형태가
+// 없는 값(Format·숫자 이력·메타데이터 문구 — TryGetPersistentForm이 실패)은 아무 동작도 없다.
+// 대상 가운데 하나라도 코드 문구나 잎 형태가 없는 값이면 원문 칸은 읽기 전용이다(UE
+// IsSourceTextReadOnly).
 //
 // 사용 예(값 칸 공장):
 //   auto state = SharedPtr<InspectorTextMenu>::TryMake(allocator, allocator, handle, readOnly);
@@ -74,8 +75,8 @@ public:
         return LocalizeState() == InspectorLocalizeState::On;
     }
 
-    // Localize·Code Text 동작을 할 수 있는지다(읽기 전용 행이 아니고 모든 대상이 저장할 수 있는
-    // 값).
+    // Localize·Code Text 동작을 할 수 있는지다(읽기 전용 행이 아니고 모든 대상에 잎 형태가
+    // 있음).
     bool CanChangeForm() const noexcept;
     // Unlink를 할 수 있는지다(CanChangeForm이고 코드 문구 대상이 있음).
     bool CanUnlink() const noexcept;

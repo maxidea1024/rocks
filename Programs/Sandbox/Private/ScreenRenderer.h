@@ -149,7 +149,7 @@ struct ScreenPacket {
     render::PostChainSettings postChain;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
-    // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,
+    // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8Unorm RenderTarget,
     // 스왑체인과 같은 크기)에 복사하고 lane이 captureSlot 자리에 읽어 둔다(self-test).
     render::RenderHandle capture;
     uint32 captureSlot = 0;

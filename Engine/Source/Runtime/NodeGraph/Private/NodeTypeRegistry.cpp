@@ -110,6 +110,14 @@ Result<void> GraphSchema::WriteNewNodeProperties(const GraphReadView& view,
     return hasProperties ? Result<void>::Failure(ErrorCode::Unsupported) : Result<void>::Success();
 }
 
+Result<void> GraphSchema::DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
+                                            String& out) const noexcept {
+    static_cast<void>(node);
+    static_cast<void>(allocator);
+    out.Clear();
+    return Result<void>::Success();
+}
+
 StringView GraphSchema::ConnectReasonMessage(uint32 reasonCode) const noexcept {
     static_cast<void>(reasonCode);
     return StringView();

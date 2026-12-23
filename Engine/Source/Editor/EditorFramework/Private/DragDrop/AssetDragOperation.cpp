@@ -1,17 +1,19 @@
 #include <EditorFramework/DragDrop/AssetDragOperation.h>
 
+#include <Core/Move.h>
+
 namespace rocks::editor {
 
 AssetDragOperation::AssetDragOperation(Allocator& allocator,
                                        SharedPtr<ui::TextShaper> shaper) noexcept
     : EditorDragOperation(Move(shaper)), allocator_(allocator), paths_(allocator),
-      views_(allocator), assets_(allocator) {
+      views_(allocator), items_(allocator) {
 }
 
 AssetDragOperation::~AssetDragOperation() noexcept = default;
 
 Result<void> AssetDragOperation::Initialize(Span<const AssetDragItem> items, Text label) noexcept {
-    if (!paths_.IsEmpty()) {
+    if (!items_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -19,9 +21,9 @@ Result<void> AssetDragOperation::Initialize(Span<const AssetDragItem> items, Tex
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 보기는 문자열을 가리키므로 배열을 먼저 다 잡는다(다시 잡으면 보기가 어긋난다).
+    // 보기가 문자열을 가리키므로 자리를 먼저 다 잡는다.
     if (!paths_.TryReserve(items.Size()) || !views_.TryReserve(items.Size()) ||
-        !assets_.TryReserve(items.Size())) {
+        !items_.TryReserve(items.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -35,24 +37,15 @@ Result<void> AssetDragOperation::Initialize(Span<const AssetDragItem> items, Tex
         (void)paths_.TryPushBack(Move(copy));
     }
 
-    for (usize index = 0; index < items.Size(); ++index) {
-        const StringView path = paths_[index].View();
+    for (usize at = 0; at < items.Size(); ++at) {
+        const StringView path = paths_[at].View();
         (void)views_.TryPushBack(path);
-        if (!items[index].folder) {
-            (void)assets_.TryPushBack(path);
-        }
+        (void)items_.TryPushBack(
+            AssetDragItem{.path = path, .asset = items[at].asset, .type = items[at].type});
     }
 
     SetLabel(Move(label));
     return Result<void>::Success();
-}
-
-Span<const StringView> AssetDragOperation::Paths() const noexcept {
-    return views_.View();
-}
-
-Span<const StringView> AssetDragOperation::Assets() const noexcept {
-    return assets_.View();
 }
 
 } // namespace rocks::editor

@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <IgnisCore/Backend/BakeAllocationResult.h>
 #include <IgnisCore/Backend/BakeBackend.h>
 #include <IgnisCore/Backend/BakeBudgetAllocator.h>
 #include <IgnisCore/Backend/BakeMemoryBudget.h>
@@ -19,7 +20,9 @@
 #include <Progress/ProgressCounter.h>
 #include <Task/WorkerScheduler.h>
 
+#include "BakeDenoiser.h"
 #include "BakeUnitStore.h"
+#include "FinishedAllocation.h"
 
 namespace rocks::ignis {
 
@@ -32,7 +35,7 @@ public:
         : desc_(desc), threads_(threads), system_(allocator), budget_(budgetBytes),
           allocator_(allocator, budget_), store_(platform::PhysicalFileSystem(), desc.outDirectory),
           scheduler_(allocator), diagnostics_(allocator), scene_(allocator_), units_(allocator_),
-          stored_(allocator_), pending_(allocator_), tiles_(allocator_) {
+          stored_(allocator_), pending_(allocator_), tiles_(allocator_), finished_(allocator_) {
     }
 
     BakeWorkerExit Run() noexcept;
@@ -70,6 +73,10 @@ private:
                         Span<const uint8> bytes) noexcept;
     // 단위 count개를 쓴 뒤 진행을 세고 시험 고리를 본다.
     ErrorCode FinishUnits(usize count) noexcept;
+    // 장면 설정이 고른 denoiser를 만든다. 없으면 IGN014다.
+    ErrorCode MakeDenoiser() noexcept;
+    // 단위 파일을 할당 파일로 바꾼다(Docs/Design/Ignis 14.15.2절).
+    ErrorCode FinishAllocations() noexcept;
     ErrorCode WriteResult() noexcept;
 
     ErrorCode StartProgress() noexcept;
@@ -80,7 +87,9 @@ private:
     void CountWork() noexcept;
     void RecordFailure(ErrorCode error) noexcept;
     ErrorCode RecordMismatches() noexcept;
-    ErrorCode RecordSamples(Span<const BakeSampleTotals> allocations) noexcept;
+    ErrorCode RecordSamples(Span<const BakeAllocationResult> allocations) noexcept;
+    // IGN013을 남긴다.
+    ErrorCode RecordInvalidTexels(uint32 allocation, const BakeAllocationResult& result) noexcept;
 
     ErrorCode RunPieces(usize count, Piece piece, const void* body) noexcept override;
     void AddProgress(uint64 work) noexcept override;
@@ -105,17 +114,25 @@ private:
     ContentHash sceneRevision_;
     // 백엔드는 장면을 가리키므로 장면보다 먼저 놓는다.
     UniquePtr<BakeBackend> backend_;
+    // 백엔드를 돌려준 뒤에도 결과 파일에 쓴다.
+    BakeBackendKind backendKind_ = BakeBackendKind::Cpu;
+    uint32 backendVersion_ = 0;
     Array<BakeWorkUnit> units_;
     // units_마다의 해시와 표본 수다.
     Array<StoredBakeUnit> stored_;
+    UniquePtr<BakeDenoiser> denoiser_;
     // 계산할 단위의 번호다(오름차순이라 라이트맵 단위가 먼저다).
     Array<uint32> pending_;
     // 지금 묶음이 쓰는 할당의 삼각형 목록이다.
     Array<BakeTileTriangles> tiles_;
+    // 할당마다의 후처리 결과다.
+    Array<FinishedAllocation> finished_;
     ProgressCounter counter_;
     uint32 targetSamples_ = 0;
     uint32 shadowSamples_ = 0;
     uint32 writtenUnits_ = 0;
+    // 실패를 이미 진단으로 남겼다. IGN017을 더하지 않는다.
+    bool isFailureRecorded_ = false;
 };
 
 } // namespace rocks::ignis

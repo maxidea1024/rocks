@@ -1,5 +1,7 @@
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 
+#include <Base/Compiler.h>
+
 #include "../Commands/CommandValidation.h"
 #include "ActorFolderWrite.h"
 #include "ActorVisibilityStep.h"

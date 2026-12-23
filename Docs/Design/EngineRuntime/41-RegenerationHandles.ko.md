@@ -20,9 +20,10 @@
 | Controller `tickMovement_`(Tick 간선을 건 Pawn 이동 component — 41.6절에서 더함) | 다시 걸기 — 이동 component만 재생성되면 옛 간선은 옛 객체와 함께 사라졌으므로 표지를 비우고 `AddPawnTickDependency(pawn_)`로 새 component에 다시 건다(가상 — AiController는 이동 → 경로 추종 간선 ERD127도) |
 | Pawn `controller_`·`playerInputComponent_`·`playerState_` | 값 |
 | PlayerState `pawn_` | 값 |
+| PlayerState 이름·계정·번호·표시 비트(반사 밖 값) | 옛 객체의 EndPlay가 `GameplayWorldSubsystem`에 남기고, 새 객체의 `RemapRegenerationHandles`가 옛 handle로 찾아 가져간다. 번호를 물려받았으므로 다시 매기지 않는다. 간직하던 것(비활성)이면 PostAwake가 GameDirector의 목록에 다시 넣는다(수명은 새로 센다) |
 | GameState `playerStates_` | 값(원소마다) |
 | GameDirector `gameState_` | 값. GameState가 재생성되면 옛 GameState의 EndPlay가 이 칸을 먼저 비우므로 새 GameState의 `OnFrameworkPostAwake`가 Director 칸이 비었으면 자기로 채운다(UE는 `GameMode::GameState` 반사 참조가 교체된다) |
-| PlayerController `localPlayer_`·`cameraDirector_`·`inputStack_`·`actorComponents_` | 값(배열은 원소마다 — 입력 스택은 차례만 쥔 목록이라 구독이 없다) + Controller 기반 |
+| PlayerController `player_`·`cameraDirector_`·`inputStack_`·`actorComponents_` | 값(배열은 원소마다 — 입력 스택은 차례만 쥔 목록이라 구독이 없다) + Controller 기반 |
 | CameraDirector `current_.target`·`pending_.target`·`notified_[2]` | 값 — 대상 칸과 받은 목록을 함께 옮겨 view target hook 짝(37.3절)을 지킨다(UE `ViewTarget`·`PendingViewTarget`은 반사 참조) |
 | CameraShakeModifier shake `source_` | 없음 — 원천 component의 `OnDestroy`가 그 원천의 shake를 바로 멈춘다(UE EndPlay와 같다 — 옛 원천이 재생성 End에서 끝난다) |
 | AiController `brain_`·`blackboard_`·`perceptionComponent_` | 값 + Controller 기반 |
@@ -41,6 +42,7 @@
 | BlackboardComponent `brain_` | 값 |
 | NavLinkCustomComponent `movingAgents_` | 값(원소마다) |
 | LocalPlayer `owner_`·`playerController_` | World 장부 밖 — GameInstance가 World에 LocalPlayer를 붙일 때 `World::AddRegenerationHandleListener(listener, GameInstance)`, 뗄 때 `RemoveRegenerationHandleListener`. listener는 모든 LocalPlayer의 두 칸을 옮기고, `playerController_`가 바뀌면 새 PlayerController에 `SetPlayer`(LocalPlayer의 입력 원천·패드·사용자 설정 — `LoginPlayer`와 같다, hook 없음)로 다시 잇는다. 빌리지 못한 LocalPlayer는 센 뒤 Warning 하나다 |
+| Player `playerController_`·`playerState_`(접속한 사람 포함) | 같은 listener. 재생성으로 끝나는 PlayerController(`World::IsEndedForRegeneration`)는 `Logout`을 부르지 않고 PlayerState를 파괴하지 않는다. listener가 새 PlayerController에 Player와 PlayerState를 넘기고 PostAwake가 Owner를 잇는다. GameInstance는 로그인한 원격 Player의 handle 목록을 갖는다(소유하지 않음) |
 | GameplayTask `owner_`·`component_`, AiTask `ownerController_`, AiTaskMoveTo `subscribedPathFollowing_`·`finishSubscription_` | 없음 — owner가 끝나면 task도 끝난다(`EndAllResourceConsumingTasksOwnedBy`·`GameplayTasksComponent::OnUnregister`). UE `UAITask::OwnerController`는 반사 참조라 옮지만 owner End가 task를 먼저 끝낸다. 경로 추종만 재생성되면 진행 중 MoveTo의 끝 구독은 사라진다(주의) |
 | Blackboard Object key 값, Perception `perceptualData_`·`stimuliToProcess_.source`, BT instance memory(`BtFocusMemory`·PlayAnimation mesh), EQS 질의 주인 | 없음 — UE도 반사 밖 값이다(끝난 Actor는 각자의 정리 — Perception `RemoveDeadData` 등 — 가 지운다) |
 
@@ -73,7 +75,7 @@ Gameplay `Tests/RegenerationHandleTests.cpp`(World `RemapRegeneratedHandles`에 
 ### 41.6 리뷰 반영(2026-12-15)
 
 - **실제 순서 전제**: 재생성은 옛 객체 End(Destroy hook) → 새 객체 생성 → handle 옮기기 → Finish 순서다(ScriptRuntime `ScriptReloadRegenerate`). 옛 객체의 End hook이 상대 칸을 먼저 끊는다 — Pawn End는 UnPossess(PlayerState 없는 AI Controller는 파괴), PlayerController End는 `ClearPlayer`·UnPossess, GameState End는 Director 칸을 비운다. UE도 옛 Actor를 먼저 지운 뒤(`EditorDestroyActor` → `Destroyed`가 `DetachFromControllerPendingDestroy`) 참조를 바꾸므로 빙의가 풀리는 것은 같다. 그래서 Controller `pawn_`·Pawn `controller_` 재정의는 주로 component 단독 재생성이나 End hook이 끊지 않는 쪽에 쓰인다.
-- **PlayerController 재연결**(41.2절 LocalPlayer 행): 새 PlayerController는 새 객체라 `localPlayer_`·입력 원천이 비었다. listener가 `SetPlayer`로 다시 잇는다(빠지면 입력이 죽고, 나중 파괴가 접속 끊김 갈래로 Pawn을 지운다).
+- **PlayerController 재연결**(41.2절 LocalPlayer 행): 새 PlayerController는 새 객체라 `player_`·입력 원천이 비었다. listener가 `SetPlayer`로 다시 잇는다(빠지면 입력이 죽고, 나중 파괴가 접속 끊김 갈래로 Pawn을 지운다).
 - **CameraDirector 대상 칸**: `notified_`만 옮기면 다음 대상 확인이 새 Actor에 짝 없는 EndViewTarget을 냈다 — 대상 칸 둘도 옮긴다.
 - **GameState → Director**: 새 GameState의 PostAwake가 비운 Director 칸을 채운다.
 - **이동 component 단독 재생성**: Controller가 간선을 건 이동 component(`tickMovement_`)를 기록해 옮겨지면 간선을 다시 걸고, 경로 추종은 `SetNavMovement`로 양방향을 다시 잇는다.

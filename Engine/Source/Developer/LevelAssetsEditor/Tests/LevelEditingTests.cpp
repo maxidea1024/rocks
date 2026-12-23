@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "RecordingNavigation.h"
 
+#include <Base/Compiler.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <AssetRuntime/DuplicatedTextId.h>

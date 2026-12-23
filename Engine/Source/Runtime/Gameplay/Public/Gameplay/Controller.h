@@ -109,7 +109,8 @@ public:
         return ignoreLookInput_ > 0;
     }
 
-    // 이 프로세스가 조종하는지다(UE IsLocalController — 네트워크 단계 전에는 늘 참, ERD86).
+    // 이 프로세스가 조종하는지다(UE IsLocalController). PlayerController는 접속한 사람의 것이면
+    // 거짓이다(Docs/Design/EngineRuntime 44.10절 ERD190).
     virtual bool IsLocalController() const noexcept {
         return true;
     }
@@ -237,7 +238,19 @@ protected:
     // PlayerState를 만들지다(PlayerController는 참, AiController 기본은 거짓).
     ROCKS_NATIVE() bool wantsPlayerState = false;
 
+    // 게임에 참여한 사람(Player)과 이어져 있는지다(PlayerController만).
+    virtual bool HasPlayer() const noexcept {
+        return false;
+    }
+
 private:
+    friend class GameDirector;
+    friend class GameInstance;
+
+    // GameDirector::Logout을 부르고 PlayerState를 간직하게 넘긴다(한 번만). 간직하지 않으면
+    // PlayerState는 EndPlay가 파괴한다. ending이면 World가 끝나는 중이라 간직하지 않는다.
+    void LeaveGame(bool ending) noexcept;
+
     // Pawn을 바꾸고 Tick 간선을 옮긴다(UE SetPawn).
     void SetPawn(ObjectHandle pawn) noexcept;
 
@@ -253,6 +266,7 @@ private:
     // 시점 입력 무시 수다(UE IgnoreLookInput — uint8, 영속하지 않음).
     static constexpr uint8 MaxIgnoreLookInput = 255;
     ROCKS_NATIVE() uint8 ignoreLookInput_ = 0;
+    ROCKS_NATIVE() bool leftGame_ = false;
 };
 
 } // namespace rocks

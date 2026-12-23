@@ -134,9 +134,9 @@ public:
     void Pick(AssetId asset) noexcept;
     void UseSelected() noexcept;
 
-    // 끌어 온 에셋의 논리 경로 path가 이 칸에 놓을 수 있으면 그 에셋이다. 오류: 읽기 전용
-    // PermissionDenied, 색인에 없음 NotFound, 맞지 않는 형식 TypeMismatch.
-    Result<AssetId> DroppedAsset(StringView path) const noexcept;
+    // 끌어 온 asset을 이 칸에 놓을 수 있는지다. 오류: 읽기 전용 PermissionDenied, 맞지 않는 형식
+    // TypeMismatch, 색인에 없음 등은 값 연결 Accepts의 오류다.
+    Result<void> CheckDrop(AssetId asset) const noexcept;
     void Browse() const noexcept;
     // 찾아가기는 모든 대상이 같은 비어 있지 않은 값을 가리킬 때만 켠다.
     bool CanBrowse() const noexcept;

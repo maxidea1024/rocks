@@ -5,6 +5,7 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
+#include <Ignis/BakedLightmapBuildDesc.h>
 #include <Ignis/RunBakeWorker.h>
 #include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
@@ -13,6 +14,7 @@
 #include <IgnisCore/Estimate/BakeGeometry.h>
 #include <IgnisCore/Estimate/BakeTexelPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
+#include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <IgnisRunner/RunBake.h>
 
@@ -33,6 +35,9 @@ struct CornellBakeDesc {
     int32 samples = 1;
     // 참이면 광원을 물리 렌더러와 같은 모양으로 둔다.
     bool isPhysicalLight = false;
+    // 누적 값과 견주는 시험이 많아 기본은 denoise하지 않는다.
+    LightBakeDenoiseMode denoise = LightBakeDenoiseMode::None;
+    LightBakeDenoiser denoiser = LightBakeDenoiser::FireflyRemover;
 };
 
 // Cornell box를 만들고 추출해 끝까지 굽는 시험 장면이다(Docs/Design/Ignis 14.10.13절).
@@ -47,7 +52,7 @@ public:
     CornellBoxBake() noexcept
         : folder_(fixture_.env.allocator), units_(fixture_.env.allocator),
           files_(fixture_.env.allocator), shadows_(fixture_.env.allocator),
-          depthMaps_(fixture_.env.allocator) {
+          depthMaps_(fixture_.env.allocator), allocations_(fixture_.env.allocator) {
     }
 
     // 장면을 만들고 추출해 장면 파일을 쓴다.
@@ -61,6 +66,8 @@ public:
 
         const bool isSet = fixture_.EditSettings([&](WorldSettings& settings) noexcept {
             settings.lightBakeSettings.giSamples = desc.samples;
+            settings.lightBakeSettings.denoise = desc.denoise;
+            settings.lightBakeSettings.denoiser = desc.denoiser;
         });
         if (!isSet || !fixture_.Extract(extracted_).IsOk()) {
             return false;
@@ -84,7 +91,7 @@ public:
         desc.threads = CornellBakeThreads;
         desc.memoryBudgetBytes = uint64{CornellBakeMemoryMiB} << 20;
         return ignis::RunBake(desc, fixture_.env.allocator) == ignis::BakeWorkerExit::Success &&
-               ReadUnits();
+               ReadResult() && ReadUnits();
     }
 
     // IgnisWorker 프로세스로 굽고 결과를 읽는다.
@@ -95,9 +102,17 @@ public:
         desc.outDirectory = folder_.Out();
         desc.threads = CornellBakeThreads;
         desc.memoryBudgetMiB = CornellBakeMemoryMiB;
-        BakeWorkerRunResult result;
-        return RunBakeWorker(desc, result) && result.status == BakeWorkerRunStatus::Ok &&
-               result.diagnostics.IsEmpty() && ReadUnits();
+        return RunBakeWorker(desc, run_) && run_.status == BakeWorkerRunStatus::Ok &&
+               run_.diagnostics.IsEmpty() && ReadUnits();
+    }
+
+    // 구운 할당 파일을 atlas로 모으는 입력이다. 이 객체를 가리킨다.
+    BakedLightmapBuildDesc AtlasDesc() const noexcept {
+        BakedLightmapBuildDesc desc;
+        desc.extracted = &extracted_;
+        desc.run = &run_;
+        desc.outDirectory = folder_.Out();
+        return desc;
     }
 
     const BakeScene& Scene() const noexcept {
@@ -121,6 +136,11 @@ public:
     // 정적 그림자 깊이 맵 단위의 결과다. Stationary 광원마다 하나다.
     Span<const ignis::BakeDepthMapUnitFile> DepthMaps() const noexcept {
         return depthMaps_.View();
+    }
+
+    // 후처리를 마친 할당이다. BakeScene::allocations와 번호가 같다.
+    Span<const ignis::BakedAllocationFile> Allocations() const noexcept {
+        return allocations_.View();
     }
 
     // 정적 그림자의 광원 상태와 texel 값만의 해시다.
@@ -191,6 +211,14 @@ public:
     // visit(CornellPart, Span<const BakeTexelPoint>, 조도)를 부른다.
     template <class Visit>
     bool ForEachVisibleTexel(Visit&& visit) noexcept {
+        return ForEachBakedTexel([&](CornellPart part, Span<const ignis::BakeTexelPoint> points,
+                                     const Vec3& irradiance, const ignis::BakedAllocation&,
+                                     usize) noexcept { visit(part, points, irradiance); });
+    }
+
+    // 위와 같고 그 texel이 든 할당과 할당 안 texel 번호도 준다.
+    template <class Visit>
+    bool ForEachBakedTexel(Visit&& visit) noexcept {
         for (usize index = 0; index < files_.Size(); ++index) {
             const ignis::BakeWorkUnit& unit = units_[index];
             CornellPart part = CornellPart::Divider;
@@ -206,7 +234,10 @@ public:
                     continue;
                 }
 
-                visit(part, own, IrradianceOf(value));
+                const ignis::BakedAllocation& baked = allocations_[unit.allocation].baked;
+                const usize x = unit.rect.x + texel % unit.rect.width;
+                const usize y = unit.rect.y + texel / unit.rect.width;
+                visit(part, own, IrradianceOf(value), baked, y * baked.key.width + x);
             }
         }
 
@@ -283,6 +314,23 @@ private:
             });
     }
 
+    // worker 프로세스 없이 구웠을 때 result.rigr을 직접 읽는다.
+    bool ReadResult() noexcept {
+        Array<uint8> bytes(fixture_.env.allocator);
+        if (!folder_.Read(ignis::BakeResultFileName, bytes)) {
+            return false;
+        }
+
+        auto file = ignis::ReadBakeResultFile(bytes.View(), fixture_.env.allocator);
+        if (!file) {
+            return false;
+        }
+
+        run_.file = Move(file.Value());
+        run_.status = BakeWorkerRunStatus::Ok;
+        return true;
+    }
+
     bool ReadUnits() noexcept {
         Allocator& allocator = fixture_.env.allocator;
         files_.Clear();
@@ -319,7 +367,33 @@ private:
             }
         }
 
-        return !files_.IsEmpty();
+        return !files_.IsEmpty() && ReadAllocations(lightCount);
+    }
+
+    bool ReadAllocations(uint32 lightCount) noexcept {
+        Allocator& allocator = fixture_.env.allocator;
+        allocations_.Clear();
+        Array<uint8> bytes(allocator);
+        for (uint32 index = 0; index < Scene().allocations.Size(); ++index) {
+            auto name = ignis::BakeAllocationFileName(index, allocator);
+            if (!name) {
+                return false;
+            }
+
+            auto path =
+                TryFormat(allocator, "{}/{}", ignis::BakeAllocationFolderName, name.Value().View());
+            if (!path || !folder_.Read(path.Value().View(), bytes)) {
+                return false;
+            }
+
+            auto file = ignis::ReadBakedAllocationFile(bytes.View(), lightCount, allocator);
+            if (!file || file.Value().baked.key.allocation != index ||
+                !allocations_.TryPushBack(Move(file.Value()))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     template <class File>
@@ -376,11 +450,13 @@ private:
 
     Fixture fixture_;
     BakeExtractResult extracted_;
+    BakeWorkerRunResult run_;
     ignis::test::BakeRunFolder folder_;
     Array<ignis::BakeWorkUnit> units_;
     Array<ignis::BakeUnitFile> files_;
     Array<ignis::BakeShadowUnitFile> shadows_;
     Array<ignis::BakeDepthMapUnitFile> depthMaps_;
+    Array<ignis::BakedAllocationFile> allocations_;
 };
 
 } // namespace rocks::ignis_extract_test
