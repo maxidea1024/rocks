@@ -40,7 +40,7 @@ usize CountText(StringView haystack, StringView text) noexcept {
 
 constexpr StringView BakedFallbackCode = "MaterialBakedFallback";
 constexpr StringView ResultChangedCode = "MaterialResultChanged";
-constexpr StringView OrphanedOutputWarning = "warning OrphanedOutput";
+constexpr StringView OrphanedOutputWarning = "OrphanedOutput";
 // 결과 2번의 보조 텍스처 수다(8.9절 10번 UX6b2 2).
 constexpr usize BakedOutputCount = 9;
 

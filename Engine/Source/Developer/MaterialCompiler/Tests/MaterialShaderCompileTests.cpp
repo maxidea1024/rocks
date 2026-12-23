@@ -1050,6 +1050,9 @@ bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& has
         properties.originType = static_cast<PositionOrigin>(origin);
         positions[origin] = fixture.Add("Material.ParticlePosition", env.Save(properties));
         (void)outputs.Add(fixture, positions[origin], "Result", MaterialPinType::Numeric);
+    }
+
+    for (uint8 origin = 0; origin < 2; ++origin) {
         for (bool toParticle : {false, true}) {
             const PositionTransformSpace world = origin == 0
                                                      ? PositionTransformSpace::World
@@ -1640,7 +1643,9 @@ TEST(MaterialParticleSupply_Compile) {
         REQUIRE(outcome == CorpusOutcome::Added);
     }
 
-    // 함수형 입자 값이 정말 원문에 남았는가(지워지면 컴파일이 아무것도 보이지 않는다).
+    // 함수형 입자 값이 정말 원문에 남았는가(지워지면 컴파일이 아무것도 보이지 않는다). 입자 벡터 →
+    // TranslatedWorld는 만드는 노드가 없어(벡터 변환은 World를 거친다 — UE도 같다) 시험 pass가 직접
+    // 부른다.
     const StringView pixelText = corpus.materials[0]->source.text.View();
     const StringView vertexText = corpus.materials[1]->source.text.View();
     for (StringView name :
@@ -1654,8 +1659,7 @@ TEST(MaterialParticleSupply_Compile) {
           StringView("MaterialContextTransformParticlePositionToTranslatedWorld("),
           StringView("MaterialContextTransformWorldVectorToParticle("),
           StringView("MaterialContextTransformParticleVectorToWorld("),
-          StringView("MaterialContextTransformTranslatedWorldVectorToParticle("),
-          StringView("MaterialContextTransformParticleVectorToTranslatedWorld(")}) {
+          StringView("MaterialContextTransformTranslatedWorldVectorToParticle(")}) {
         CHECK(pixelText.Contains(name, StringComparison::CaseSensitive));
         CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
     }

@@ -71,6 +71,11 @@ void MaterialTestFillParticleState(float seed) {
     MaterialPassParticle.worldToParticle3x3 = float3x3(0.0, seed, 0.0, seed, 0.0, 0.0, 0.0, 0.0, seed);
     MaterialPassParticle.originTranslated = float3(seed, seed, seed + 1.0);
 }
+
+// 노드가 만들지 않는 공급 함수를 직접 부른다. 벡터 변환 노드는 World를 거치므로 입자 벡터 →
+// TranslatedWorld는 생성 원문에 나오지 않는다.
+#define MATERIAL_TEST_PARTICLE_DIRECT_CALLS(c, value)                                                        \
+    MaterialContextTransformParticleVectorToTranslatedWorld(c, value)
 #endif
 
 #include "/Engine/Private/Material/MaterialCommon.rsh"
@@ -91,6 +96,9 @@ float4 MaterialTestVertex(uint vertexId : SV_VertexID) : SV_Position {
     EvaluateMaterialVertex(inputs, current);
     EvaluateMaterialVertexPrevious(inputs, previous);
     float3 total = current.worldPositionOffset + previous.worldPositionOffset;
+#if MATERIAL_TEST_PARTICLE_SUPPLY
+    total += MATERIAL_TEST_PARTICLE_DIRECT_CALLS(inputs, float(vertexId).xxx);
+#endif
     for (uint index = 0; index < MATERIAL_MAX_TEXCOORDS; ++index) {
         total.xy += current.customizedUvs[index];
     }
@@ -122,6 +130,9 @@ float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     result.z += EvaluateMaterialOpacity(inputs) + EvaluateMaterialOpacityMask(inputs) +
                 EvaluateMaterialPixelDepthOffset(inputs);
     result += EvaluateMaterialPreview(inputs);
+#if MATERIAL_TEST_PARTICLE_SUPPLY
+    result.xyz += MATERIAL_TEST_PARTICLE_DIRECT_CALLS(inputs, position.xyz);
+#endif
 #if defined(MATERIAL_HAS_CUSTOM_OUTPUT_BENTNORMAL0)
     result += EvaluateMaterialCustomOutput_BentNormal0(inputs);
 #endif
