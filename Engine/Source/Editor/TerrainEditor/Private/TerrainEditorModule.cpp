@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Mode/TerrainEditCommands.h"
 #include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
 
@@ -10,20 +11,25 @@
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <EditorFramework/Commands/CommandSetToken.h>
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorShellApi/EditorShell.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
+#include <UiFramework/Application/Commands.h>
 
 // TerrainEditor 모듈의 수명 객체다(Docs/Design/Terrain 5.7절 TN2d4c3): Startup이 셸의 편집 World
 // 서비스 목록에 지형 병합 서비스(TerrainEditorWorldService)를 등록하고, Shutdown이 등록 토큰을
-// 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 셸 뒤에 싣는 에디터 기능
+// 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 지형 편집 모드의 명령 셋도
+// 등록한다(7.9.4절 — 단축키 설정 화면에 보인다). 셸 뒤에 싣는 에디터 기능
 // 모듈이다(LoadingPhase PostEngineInit — Rocks Strata StrataFeatureModules).
 namespace rocks {
 
@@ -42,6 +48,13 @@ public:
             Log::Error(LogTerrainEditor, "The terrain editor needs the shell module {Module}",
                        StringView(editor::EditorShell::ModuleName));
             return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto registered = RegisterCommands(*shell, context); !registered) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain editor commands could not be registered: {Error}",
+                       ErrorCodeName(registered.Error()));
+            return registered;
         }
 
         auto made = UniquePtr<TerrainEditorWorldService>::TryMake(TerrainAllocator(),
@@ -82,9 +95,30 @@ public:
         token_.Reset();
         service_.Reset();
         notice_.Reset();
+        commandsToken_.Reset();
     }
 
 private:
+    Result<void> RegisterCommands(editor::EditorShell& shell,
+                                  ModuleStartContext& context) noexcept {
+        if (auto defined = DefineTerrainEditCommands(commandSet_); !defined) {
+            return defined;
+        }
+
+        auto token =
+            shell.Commands().RegisterSet(TerrainEditCommandSetName, commandSet_, context.Lease());
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    SystemAllocator allocator_;
+    // 토큰이 등록을 푼 뒤 부서진다.
+    ui::CommandSet commandSet_{allocator_};
+    editor::CommandSetToken commandsToken_;
     // 서비스의 콜백이 부르므로 서비스보다 먼저 선언된다.
     UniquePtr<TerrainEditorHoleNotice> notice_;
     // 서비스가 토큰보다 먼저 선언된다(소멸은 거꾸로 — 토큰이 등록을 푼 뒤 서비스가 부서진다).

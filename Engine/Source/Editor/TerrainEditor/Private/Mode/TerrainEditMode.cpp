@@ -1,0 +1,527 @@
+// 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력과 표시는
+// TerrainEditModeInput.cpp다.
+#include "TerrainEditMode.h"
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+#include "TerrainEditCommands.h"
+#include "TerrainEditDialogPrompter.h"
+
+#include <AssetDatabase/AssetService.h>
+#include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/Modes/EditorModeDesc.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <Localization/Loc.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/File.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainProxy.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.h>
+#include <TerrainTools/Display/TerrainWorldDisplay.h>
+#include <UiFramework/Application/Commands.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr Guid TerrainModeCommand{TerrainEditCommandDomain, 100};
+constexpr TextLiteral TerrainModeName = Loc("TerrainEditor.Mode.Name", "Terrain");
+constexpr ui::VectorImageKey TerrainModeIcon = ui::VectorImageKey::FromPath("Terrain/Mode");
+
+} // namespace
+
+TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService& service,
+                                 editor::EditorModeManager& modes,
+                                 UniquePtr<TerrainEditPrompter> prompter) noexcept
+    : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)) {
+}
+
+TerrainEditMode::~TerrainEditMode() {
+    Stop();
+}
+
+// --- 켜고 끄기
+
+Result<void> TerrainEditMode::Enter(const editor::PanelServices& services) noexcept {
+    Result<void> started = Start(services);
+    if (!started) {
+        Stop();
+    }
+
+    return started;
+}
+
+Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexcept {
+    editor::EditorLevelSession* levels = services.levels;
+    if (levels == nullptr || !levels->IsOpen() || levels->GetWorld() == nullptr ||
+        levels->Document() == nullptr || levels->Types() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    World& world = *levels->GetWorld();
+    editor::WorldDocument& level = *levels->Document();
+    const AssetIndex* index = services.assets != nullptr && services.assets->IsOpen()
+                                  ? &services.assets->Service().Index()
+                                  : nullptr;
+    auto preferences = UniquePtr<TerrainToolPreferences>::TryMake(
+        allocator_, services.settings, platform::PhysicalFileSystem(), index);
+    if (!preferences) {
+        return Result<void>::Failure(preferences.Error());
+    }
+
+    auto document = UniquePtr<TerrainToolDocument>::TryMake(allocator_, allocator_);
+    if (!document) {
+        return Result<void>::Failure(document.Error());
+    }
+
+    preferences_ = Move(preferences.Value());
+    const TerrainToolPreferences::Values stored = preferences_->Load();
+    const auto fill = [&stored](TerrainToolSettings& settings) noexcept {
+        settings.material.asset = stored.material;
+        settings.brushComponentSize = stored.brushComponentSize;
+    };
+    if (auto started = document.Value()->Start(*levels->Types(), world.Objects().Names(),
+                                               TerrainToolDocument::Fill::CreateLambda(fill));
+        !started) {
+        return started;
+    }
+
+    document_ = Move(document.Value());
+    auto target =
+        UniquePtr<TerrainToolTarget>::TryMake(allocator_, world, service_, level.History());
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    target_ = Move(target.Value());
+    auto newTool = UniquePtr<TerrainNewTool>::TryMake(allocator_, *document_);
+    if (!newTool) {
+        return Result<void>::Failure(newTool.Error());
+    }
+
+    new_ = Move(newTool.Value());
+    auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
+    if (!stroke) {
+        return Result<void>::Failure(stroke.Error());
+    }
+
+    stroke_ = Move(stroke.Value());
+    levelDocument_ = &level;
+    if (auto listening = Listen(); !listening) {
+        return listening;
+    }
+
+    services_ = &services;
+    BuildCommands(services);
+    if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
+        display->SetToolsActive(true);
+    }
+
+    // 지금 있는 지형은 새로 생긴 것이 아니다. New를 쓰다 끝낸 모드도 지형이 있으면 Select로
+    // 시작한다.
+    (void)TakeNewTerrain();
+    if (kind_ == TerrainToolKind::New) {
+        kind_ = TerrainToolKind::Select;
+    }
+
+    isSelectionStale_ = true;
+    RefreshTarget();
+    ChangeTool(kind_);
+    return Result<void>::Success();
+}
+
+Result<void> TerrainEditMode::Listen() noexcept {
+    if (auto added = levelDocument_->History().AddListener(*this); !added) {
+        return added;
+    }
+
+    isListeningHistory_ = true;
+    if (auto added = levelDocument_->Selection().AddListener(*this); !added) {
+        return added;
+    }
+
+    isListeningSelection_ = true;
+    if (auto added = document_->History().AddListener(*this); !added) {
+        return added;
+    }
+
+    isListeningSettings_ = true;
+    return Result<void>::Success();
+}
+
+void TerrainEditMode::Exit() noexcept {
+    FinishPress();
+    if (const Optional<TerrainToolPreferences::Values> values = ReadValues(); values) {
+        // 실패는 Save가 로그로 남긴다. 모드는 그대로 끝난다.
+        (void)preferences_->Save(*values);
+    }
+
+    Stop();
+}
+
+void TerrainEditMode::Stop() noexcept {
+    if (target_) {
+        ClearBrush();
+        if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
+            display->SetToolDisplay({});
+            display->SetToolsActive(false);
+        }
+    }
+
+    if (isListeningSettings_) {
+        document_->History().RemoveListener(*this);
+    }
+
+    if (isListeningSelection_) {
+        levelDocument_->Selection().RemoveListener(*this);
+    }
+
+    if (isListeningHistory_) {
+        levelDocument_->History().RemoveListener(*this);
+    }
+
+    isListeningSettings_ = false;
+    isListeningSelection_ = false;
+    isListeningHistory_ = false;
+    levelDocument_ = nullptr;
+    services_ = nullptr;
+
+    // 빌린 쪽부터 부순다.
+    commands_ = {};
+    stroke_.Reset();
+    new_.Reset();
+    target_.Reset();
+    document_.Reset();
+    preferences_.Reset();
+
+    press_ = Press::None;
+    hover_ = {};
+    hoverPixel_ = {};
+    known_.Clear();
+    brushKeys_.Clear();
+    brushComponents_.Clear();
+    isStale_ = false;
+    isSelectionStale_ = false;
+}
+
+void TerrainEditMode::BuildCommands(const editor::PanelServices& services) noexcept {
+    const ui::CommandSet* set = services.commands != nullptr
+                                    ? services.commands->FindSet(TerrainEditCommandSetName)
+                                    : nullptr;
+    if (set == nullptr) {
+        Log::Warning(LogTerrainEditor,
+                     "The terrain editor commands are not registered; terrain tools have no keys");
+        return;
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *set,
+                                                    services.commands->Bindings());
+    Result<void> mapped = list ? Result<void>::Success() : Result<void>::Failure(list.Error());
+    const auto map = [&](const Guid& id, const auto& run, bool repeat) noexcept {
+        if (mapped) {
+            mapped = list.Value()->Map(id, {.execute = Delegate<void()>::CreateLambda(run),
+                                            .canExecute = Delegate<bool()>::CreateLambda(
+                                                [this]() noexcept { return modes_.CanEdit(); }),
+                                            .repeat = repeat});
+        }
+    };
+    map(TerrainPreviousToolCommand, [this]() noexcept { StepTool(-1); }, false);
+    map(TerrainNextToolCommand, [this]() noexcept { StepTool(1); }, false);
+    map(TerrainDecreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(-1); }, true);
+    map(TerrainIncreaseBrushSizeCommand, [this]() noexcept { StepBrushSize(1); }, true);
+    if (!mapped) {
+        Log::Warning(LogTerrainEditor,
+                     "The terrain editor keys could not be connected: {Error}; terrain tools have "
+                     "no keys",
+                     ErrorCodeName(mapped.Error()));
+        return;
+    }
+
+    commands_ = Move(list.Value());
+}
+
+// --- 도구
+
+TerrainTool* TerrainEditMode::ActiveTool() noexcept {
+    switch (kind_) {
+    case TerrainToolKind::Select:
+        return &select_;
+    case TerrainToolKind::Add:
+        return &add_;
+    case TerrainToolKind::Delete:
+        return &delete_;
+    case TerrainToolKind::New:
+        break;
+    }
+
+    return nullptr;
+}
+
+bool TerrainEditMode::SetTool(TerrainToolKind kind) noexcept {
+    if (kind != TerrainToolKind::New && target_->Info() == nullptr) {
+        return false;
+    }
+
+    if (kind == kind_) {
+        return true;
+    }
+
+    FinishPress();
+    ChangeTool(kind);
+    modes_.RequestUpdate();
+    return true;
+}
+
+void TerrainEditMode::StepTool(int32 step) noexcept {
+    const int32 last = static_cast<int32>(TerrainToolKindCount) - 1;
+    const int32 next = math::Clamp(static_cast<int32>(kind_) + step, 0, last);
+    (void)SetTool(static_cast<TerrainToolKind>(next));
+}
+
+void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
+    ClearBrush();
+    kind_ = kind;
+    const TerrainTool* tool = ActiveTool();
+    if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
+        display->SetToolDisplay(tool != nullptr ? tool->Display() : TerrainToolDisplay{});
+    }
+
+    RefreshBrush();
+}
+
+Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noexcept {
+    auto borrow = document_->Read();
+    if (!borrow) {
+        Log::Error(LogTerrainEditor, "The terrain tool settings could not be read: {Error}",
+                   ErrorCodeName(borrow.Error()));
+        return {};
+    }
+
+    auto settings = borrow.Value().Get();
+    if (!settings) {
+        Log::Error(LogTerrainEditor, "The terrain tool settings could not be read: {Error}",
+                   ErrorCodeName(settings.Error()));
+        return {};
+    }
+
+    return TerrainToolPreferences::Values{.material = settings.Value()->material.asset,
+                                          .brushComponentSize =
+                                              settings.Value()->brushComponentSize};
+}
+
+int32 TerrainEditMode::BrushSize() const noexcept {
+    const Optional<TerrainToolPreferences::Values> values = ReadValues();
+    return values ? values->brushComponentSize : TerrainToolSettings::MinBrushComponentSize;
+}
+
+void TerrainEditMode::StepBrushSize(int32 step) noexcept {
+    // 실패는 문서가 로그로 남긴다. 바뀌면 문서의 알림이 붓을 다시 보게 한다.
+    (void)document_->SetBrushComponentSize(BrushSize() + step);
+}
+
+TerrainEditBlock TerrainEditMode::Block() const noexcept {
+    switch (modes_.Block()) {
+    case editor::EditorModeBlock::NoLevel:
+        return TerrainEditBlock::NoLevel;
+    case editor::EditorModeBlock::Tryout:
+        return TerrainEditBlock::Tryout;
+    case editor::EditorModeBlock::None:
+        break;
+    }
+
+    if (kind_ == TerrainToolKind::New) {
+        return TerrainEditBlock::None;
+    }
+
+    if (target_->Info() == nullptr) {
+        return TerrainEditBlock::NoTerrain;
+    }
+
+    const bool changes = kind_ == TerrainToolKind::Add || kind_ == TerrainToolKind::Delete;
+    return changes && !target_->HasOwner() ? TerrainEditBlock::NoOwner : TerrainEditBlock::None;
+}
+
+// --- 대상
+
+const Guid& TerrainEditMode::TerrainGuid() const noexcept {
+    return target_->TerrainGuid();
+}
+
+bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
+    const TerrainWorldSubsystem* subsystem = target_->Subsystem();
+    if (subsystem == nullptr || subsystem->FindInfo(terrainGuid) == nullptr) {
+        return false;
+    }
+
+    if (terrainGuid == target_->TerrainGuid()) {
+        return true;
+    }
+
+    FinishPress();
+    ClearBrush();
+    target_->SetTerrain(terrainGuid);
+    RefreshBrush();
+    modes_.RequestUpdate();
+    return true;
+}
+
+Guid TerrainEditMode::TerrainGuidOf(ObjectHandle actor) const noexcept {
+    // 지형이 아니거나 사라진 Actor면 실패한다.
+    const auto guid = target_->GetWorld().With<TerrainProxy>(
+        actor, [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
+    return guid ? guid.Value() : Guid{};
+}
+
+Guid TerrainEditMode::SelectedTerrain() const noexcept {
+    const Span<const ObjectHandle> selected = levelDocument_->Selection().Elements();
+    for (usize index = selected.Size(); index > 0; --index) {
+        const Guid guid = TerrainGuidOf(selected[index - 1]);
+        if (!(guid == Guid{})) {
+            return guid;
+        }
+    }
+
+    return Guid{};
+}
+
+Guid TerrainEditMode::TakeNewTerrain() noexcept {
+    const TerrainWorldSubsystem* subsystem = target_->Subsystem();
+    const usize count = subsystem != nullptr ? subsystem->InfoCount() : 0;
+    Guid found{};
+    for (usize index = 0; index < count; ++index) {
+        const Guid& guid = subsystem->InfoAt(index).TerrainGuid();
+        bool isKnown = false;
+        for (const Guid& known : known_) {
+            isKnown = isKnown || known == guid;
+        }
+
+        if (!isKnown) {
+            found = guid;
+        }
+    }
+
+    known_.Clear();
+    for (usize index = 0; index < count; ++index) {
+        if (auto added = known_.TryPushBack(subsystem->InfoAt(index).TerrainGuid()); !added) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain mode could not remember the terrains: {Error}",
+                       ErrorCodeName(added.Error()));
+            break;
+        }
+    }
+
+    return found;
+}
+
+void TerrainEditMode::RefreshTarget() noexcept {
+    const TerrainWorldSubsystem* subsystem = target_->Subsystem();
+    const Guid appeared = TakeNewTerrain();
+    const bool isPicking = isSelectionStale_;
+    isSelectionStale_ = false;
+    if (kind_ == TerrainToolKind::New && !(appeared == Guid{})) {
+        target_->SetTerrain(appeared);
+        ChangeTool(TerrainToolKind::Select);
+        return;
+    }
+
+    if (isPicking || target_->Info() == nullptr) {
+        const Guid picked = SelectedTerrain();
+        if (subsystem != nullptr && subsystem->FindInfo(picked) != nullptr) {
+            target_->SetTerrain(picked);
+        } else if (target_->Info() == nullptr) {
+            target_->SetTerrain(subsystem != nullptr && subsystem->InfoCount() > 0
+                                    ? subsystem->InfoAt(0).TerrainGuid()
+                                    : Guid{});
+        }
+    }
+
+    if (target_->Info() == nullptr && kind_ != TerrainToolKind::New) {
+        ChangeTool(TerrainToolKind::New);
+    }
+}
+
+// --- 알림
+
+void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    switch (event.kind) {
+    case editor::TransactionEventKind::Finalized:
+    case editor::TransactionEventKind::Canceled:
+    case editor::TransactionEventKind::UndoApplied:
+    case editor::TransactionEventKind::RedoApplied:
+    case editor::TransactionEventKind::Unrecorded:
+        // 적용하는 도중일 수 있어 여기서는 World를 읽지 않는다.
+        target_->InvalidateCandidates();
+        MarkStale();
+        break;
+    case editor::TransactionEventKind::Started:
+    case editor::TransactionEventKind::HistoryChanged:
+    case editor::TransactionEventKind::StepRecorded:
+        break;
+    }
+}
+
+void TerrainEditMode::OnSelectionChanged(const editor::SelectionSet& selection,
+                                         const editor::SelectionEvent& event) noexcept {
+    (void)selection;
+    (void)event;
+    isSelectionStale_ = true;
+    MarkStale();
+}
+
+void TerrainEditMode::MarkStale() noexcept {
+    isStale_ = true;
+    modes_.RequestUpdate();
+}
+
+// --- 등록
+
+Result<editor::EditorModeToken> RegisterTerrainEditMode(editor::EditorModeManager& modes,
+                                                        TerrainEditorWorldService& service,
+                                                        ModuleLease lease) noexcept {
+    const auto make =
+        [&modes, &service](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
+        using Made = Result<UniquePtr<editor::EditorMode>>;
+        auto prompter = UniquePtr<TerrainEditDialogPrompter>::TryMake(allocator, allocator);
+        if (!prompter) {
+            return Made::Failure(prompter.Error());
+        }
+
+        auto mode = UniquePtr<TerrainEditMode>::TryMake(allocator, allocator, service, modes,
+                                                        Move(prompter.Value()));
+        if (!mode) {
+            return Made::Failure(mode.Error());
+        }
+
+        return Made::Success(Move(mode.Value()));
+    };
+
+    return modes.Register(
+        {.id = TerrainEditMode::Id,
+         .displayName = Text(TerrainModeName),
+         .icon = TerrainModeIcon,
+         .command = TerrainModeCommand,
+         .order = TerrainEditMode::Order,
+         .make = Delegate<Result<UniquePtr<editor::EditorMode>>(Allocator&)>::CreateLambda(make),
+         .lease = Move(lease)});
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -1,0 +1,114 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "TerrainToolHit.h"
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Object/ObjectHandle.h>
+#include <TerrainTools/World/TerrainAddCandidates.h>
+
+namespace rocks {
+
+class TerrainEditorMerge;
+class TerrainEditorWorldService;
+class TerrainInfo;
+class TerrainSelection;
+class TerrainWorldDisplay;
+class TerrainWorldSubsystem;
+class World;
+
+namespace editor {
+
+class TransactionHistory;
+
+} // namespace editor
+
+// 도구가 일하는 지형 하나다(Docs/Design/Terrain 7.9.4절). 편집 World와 기록부를 빌리고, 대상 지형의
+// 색인·선택·표시를 찾아 주고, 월드 ray를 지형 자리로 바꾼다. 대상이 없거나 사라졌으면 찾는 함수가
+// null이나 빈 값을 돌려준다.
+//
+// 사용 예:
+//   TerrainToolTarget target(world, service, history);
+//   target.SetTerrain(terrainGuid);
+//   if (const auto hit = target.HitSurface(ray)) { ... hit->position ... }
+//
+// 수명: 빌린 셋이 더 오래 산다. 게임 스레드 전용이다.
+class TerrainToolTarget final {
+public:
+    TerrainToolTarget(World& world, TerrainEditorWorldService& service,
+                      editor::TransactionHistory& history) noexcept;
+
+    // 대상을 바꾼다. null GUID는 대상 없음이다.
+    void SetTerrain(const Guid& terrainGuid) noexcept;
+
+    const Guid& TerrainGuid() const noexcept {
+        return terrainGuid_;
+    }
+
+    World& GetWorld() const noexcept {
+        return world_;
+    }
+
+    editor::TransactionHistory& History() const noexcept {
+        return history_;
+    }
+
+    // 지형 색인 subsystem이다(없는 World면 null).
+    TerrainWorldSubsystem* Subsystem() const noexcept;
+    // 대상의 색인이다. 포인터는 그 지형이 색인에서 빠질 때까지 유효하다.
+    const TerrainInfo* Info() const noexcept;
+    TerrainSelection* Selection() const noexcept;
+    TerrainWorldDisplay* Display() const noexcept;
+    TerrainEditorMerge* Merge() const noexcept;
+
+    // 대상의 주인 Terrain Actor가 열린 레벨에 있는지다. 주인이 없으면 component를 만들거나 지울 수
+    // 없다.
+    bool HasOwner() const noexcept;
+
+    // component 한 변의 quad 수다. 대상이 없으면 0이다.
+    int32 ComponentSizeQuads() const noexcept;
+
+    // ray가 처음 만나는 지형 표면의 자리다. 구멍은 지나간다.
+    Optional<TerrainToolHit> HitSurface(const Ray<double>& ray) noexcept;
+    // 지형 표면과 더할 수 있는 칸 가운데 가까운 쪽의 자리다. 앞에 있는 지형에 가린 칸은 맞지
+    // 않는다.
+    Optional<TerrainToolHit> HitAddable(const Ray<double>& ray) noexcept;
+
+    // keys의 칸에 있는 component를 순서대로 out에 담는다(먼저 비운다). 빈 칸은 건너뛴다. 오류: 할당
+    // 실패 OutOfMemory(out은 빈다).
+    Result<void> ComponentsAt(Span<const IntVec2> keys, Array<ObjectHandle>& out) const noexcept;
+
+    // 더할 수 있는 칸이다. component가 늘거나 줄었으면 다시 만든다. 만들지 못하면 Error를 남기고
+    // 빈 목록이다.
+    const TerrainAddCandidates& Candidates() noexcept;
+
+    // 병합 높이가 바뀌었다. 다음 Candidates()가 다시 만든다.
+    void InvalidateCandidates() noexcept {
+        candidatesReady_ = false;
+    }
+
+private:
+    World& world_;
+    TerrainEditorWorldService& service_;
+    editor::TransactionHistory& history_;
+    Guid terrainGuid_{};
+    TerrainAddCandidates candidates_;
+    // candidates_를 만든 색인의 번호다.
+    uint64 candidatesSerial_ = 0;
+    uint64 candidatesRevision_ = 0;
+    bool candidatesReady_ = false;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

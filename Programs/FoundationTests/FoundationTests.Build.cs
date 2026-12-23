@@ -382,9 +382,9 @@ public abstract class TestsModule : ModuleRules
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
         // world fixtures, level assets, tags) and read layer info packages from its editor package set. The hole check tests (section 14.7.4
-        // TN5f2) make material packages there.
+        // TN5f2) make material packages there. The edit mode tests (section 7.9.8 TN6b2) lay out a viewport element with a manual clock.
         ["TerrainEditor"] = ["ConfigTestFixtures", "AssetTestFixtures", "WorldTestFixtures", "ContentHashing", "ObjectSerialization", "LevelAssets",
-            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material"],
+            "LevelAssetsEditor", "Tags", "AssetDatabase", "Material", "UiCore"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

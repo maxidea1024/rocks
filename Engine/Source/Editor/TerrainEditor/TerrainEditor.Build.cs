@@ -32,7 +32,9 @@ public sealed class TerrainEditor : EngineModuleRules
     // PhysicsAssets: the collision source reads physical material assets (ReadPhysicalBodyMaterial). ModuleLoader:
     // the module entry. EditorShellApi: finding the shell. EditorFramework: the shell module, so the module shuts down before the
     // shell's world service list that holds its registration token. EditorFramework, UiFramework and Localization also show the notice about
-    // holes that stay invisible (section 14.7.4).
+    // holes that stay invisible (section 14.7.4). EditorViewport: the terrain edit mode, its viewport input and its preview lines (section
+    // 7.9.4, stage TN6b2). ToolElements and PlatformWindow: the message box that tells why a tool cannot be used, and its clipboard.
+    // Input: the default keys of the mode commands.
     protected override string[] PrivateDependencies => ["Config", "AssetDatabase", "PhysicsAssets", "ModuleLoader", "EditorShellApi", "EditorFramework",
-        "Localization", "UiFramework"];
+        "EditorViewport", "Input", "Localization", "PlatformWindow", "ToolElements", "UiFramework"];
 }

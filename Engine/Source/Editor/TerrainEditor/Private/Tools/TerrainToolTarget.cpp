@@ -1,0 +1,175 @@
+// 지형 도구의 대상(Docs/Design/Terrain 7.9.4절).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+#include "TerrainToolTarget.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Math/Transform.h>
+#include <Platform/PlatformMath.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainWorldRayHit.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
+#include <World/World.h>
+
+namespace rocks {
+
+TerrainToolTarget::TerrainToolTarget(World& world, TerrainEditorWorldService& service,
+                                     editor::TransactionHistory& history) noexcept
+    : world_(world), service_(service), history_(history) {
+}
+
+void TerrainToolTarget::SetTerrain(const Guid& terrainGuid) noexcept {
+    if (terrainGuid_ == terrainGuid) {
+        return;
+    }
+
+    terrainGuid_ = terrainGuid;
+    candidates_.Clear();
+    candidatesReady_ = false;
+}
+
+TerrainWorldSubsystem* TerrainToolTarget::Subsystem() const noexcept {
+    return world_.GetSubsystem<TerrainWorldSubsystem>();
+}
+
+const TerrainInfo* TerrainToolTarget::Info() const noexcept {
+    const TerrainWorldSubsystem* subsystem = Subsystem();
+    return subsystem != nullptr && !(terrainGuid_ == Guid{}) ? subsystem->FindInfo(terrainGuid_)
+                                                             : nullptr;
+}
+
+TerrainSelection* TerrainToolTarget::Selection() const noexcept {
+    TerrainWorldSubsystem* subsystem = Subsystem();
+    return subsystem != nullptr && !(terrainGuid_ == Guid{})
+               ? subsystem->FindSelection(terrainGuid_)
+               : nullptr;
+}
+
+TerrainWorldDisplay* TerrainToolTarget::Display() const noexcept {
+    return service_.FindDisplay(world_);
+}
+
+TerrainEditorMerge* TerrainToolTarget::Merge() const noexcept {
+    return service_.Find(world_);
+}
+
+bool TerrainToolTarget::HasOwner() const noexcept {
+    const TerrainInfo* info = Info();
+    return info != nullptr && !info->Owner().IsNull();
+}
+
+int32 TerrainToolTarget::ComponentSizeQuads() const noexcept {
+    const TerrainInfo* info = Info();
+    return info != nullptr ? info->ComponentSizeQuads() : 0;
+}
+
+Optional<TerrainToolHit> TerrainToolTarget::HitSurface(const Ray<double>& ray) noexcept {
+    TerrainWorldSubsystem* subsystem = Subsystem();
+    if (Info() == nullptr || !ray.IsValid()) {
+        return {};
+    }
+
+    const auto hit = subsystem->RayCast(terrainGuid_, ray.origin, ray.direction,
+                                        platform::PlatformMath::Infinity<double>());
+    if (!hit) {
+        return {};
+    }
+
+    const Optional<Transform> frame = subsystem->TerrainToWorld(terrainGuid_);
+    if (!frame) {
+        return {};
+    }
+
+    const auto local = frame->TryInverseTransformPoint(hit->position);
+    if (!local) {
+        return {};
+    }
+
+    return TerrainToolHit{.position = Vec2d(local.Value().x, local.Value().y),
+                          .distance = hit->distance};
+}
+
+Optional<TerrainToolHit> TerrainToolTarget::HitAddable(const Ray<double>& ray) noexcept {
+    const Optional<TerrainToolHit> surface = HitSurface(ray);
+    if (Info() == nullptr || !ray.IsValid()) {
+        return surface;
+    }
+
+    const Optional<Transform> frame = Subsystem()->TerrainToWorld(terrainGuid_);
+    if (!frame) {
+        return surface;
+    }
+
+    const auto origin = frame->TryInverseTransformPoint(ray.origin);
+    const auto direction = frame->TryInverseTransformVector(ray.direction);
+    if (!origin || !direction) {
+        return surface;
+    }
+
+    const Optional<TerrainAddCandidateHit> cell =
+        Candidates().RayCast(origin.Value(), direction.Value());
+    if (!cell || (surface && surface->distance <= cell->distance)) {
+        return surface;
+    }
+
+    return TerrainToolHit{.position = Vec2d(cell->position.x, cell->position.y),
+                          .distance = cell->distance};
+}
+
+Result<void> TerrainToolTarget::ComponentsAt(Span<const IntVec2> keys,
+                                             Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    const TerrainInfo* info = Info();
+    if (info == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (const IntVec2 key : keys) {
+        const ObjectHandle component = info->FindComponent(key);
+        if (component.IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(component); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+const TerrainAddCandidates& TerrainToolTarget::Candidates() noexcept {
+    const TerrainInfo* info = Info();
+    if (info == nullptr) {
+        candidates_.Clear();
+        candidatesReady_ = false;
+        return candidates_;
+    }
+
+    if (candidatesReady_ && candidatesSerial_ == info->Serial() &&
+        candidatesRevision_ == info->ComponentsRevision()) {
+        return candidates_;
+    }
+
+    // 실패해도 같은 지형으로 다시 하지 않는다(칸이 바뀌거나 InvalidateCandidates 뒤에 한다).
+    candidatesReady_ = true;
+    candidatesSerial_ = info->Serial();
+    candidatesRevision_ = info->ComponentsRevision();
+    if (auto built = candidates_.Rebuild(world_, terrainGuid_); !built) {
+        Log::Error(LogTerrainEditor,
+                   "The cells that can be added to terrain {Terrain} could not be found: {Error}",
+                   terrainGuid_, ErrorCodeName(built.Error()));
+    }
+
+    return candidates_;
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

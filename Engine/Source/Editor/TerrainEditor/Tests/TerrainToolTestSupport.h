@@ -1,0 +1,103 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainSelection.h>
+#include <TestSupport/Test.h>
+
+#include "../../../Developer/TerrainTools/Tests/TerrainComponentOpsTestSupport.h"
+#include "../Private/Tools/TerrainToolTarget.h"
+#include "TerrainEditorServiceTestSupport.h"
+
+// 지형 편집 도구와 편집 모드 시험이 함께 쓰는 장면이다(Docs/Design/Terrain 7.9.8절): 열린 레벨에
+// 병합까지 끝난 3 × 2 지형이 있고, 칸 자리의 ray를 만들어 준다.
+namespace rocks::test::terrain_editor::tool_support {
+
+using namespace service_support;
+using namespace terrain_component_ops;
+
+inline constexpr int32 ToolSceneCountX = 3;
+inline constexpr int32 ToolSceneCountY = 2;
+inline constexpr usize ToolSceneCount = 6;
+// component 한 변의 길이(cm)와 (0, 0) 칸 모서리다. 지형 가운데가 월드 원점이다.
+inline constexpr double ToolSceneCell = 700.0;
+inline constexpr double ToolSceneMinX = -0.5 * ToolSceneCountX * ToolSceneCell;
+inline constexpr double ToolSceneMinY = -0.5 * ToolSceneCountY * ToolSceneCell;
+// 지형보다 높은 ray 시작 높이다.
+inline constexpr double ToolSceneRayHeight = 100000.0;
+
+struct ToolScene {
+    explicit ToolScene(AssetEnv& env) noexcept : setup(env) {
+    }
+
+    // 레벨을 연다. withTerrain이면 지형을 기록 없이 만든다.
+    bool Start(AssetEnv& env, bool withTerrain = true) noexcept {
+        if (!setup.Start(env, false) || !setup.Register() || !setup.OpenLevel()) {
+            return false;
+        }
+
+        if (withTerrain) {
+            guid = AddTerrain();
+        }
+
+        auto made = UniquePtr<TerrainToolTarget>::TryMake(TerrainAllocator(), setup.GetWorld(),
+                                                          setup.service, setup.History());
+        if (!made || (withTerrain && guid == Guid{})) {
+            return false;
+        }
+
+        target = Move(made.Value());
+        target->SetTerrain(guid);
+        return true;
+    }
+
+    Guid AddTerrain() noexcept {
+        auto scope = setup.History().BeginUnrecorded();
+        return scope ? PartsCreatePattern(setup.GetWorld(), ToolSceneCountX, ToolSceneCountY)
+                     : Guid{};
+    }
+
+    // key 칸 안의 월드 자리다. fraction은 칸 안의 비율이다.
+    static Vec3d CellPoint(IntVec2 key, Vec2d fraction = Vec2d(0.5, 0.5)) noexcept {
+        return Vec3d(ToolSceneMinX + (key.x + fraction.x) * ToolSceneCell,
+                     ToolSceneMinY + (key.y + fraction.y) * ToolSceneCell, 0.0);
+    }
+
+    // key 칸으로 똑바로 내려가는 ray다.
+    static Ray<double> CellRay(IntVec2 key, Vec2d fraction = Vec2d(0.5, 0.5)) noexcept {
+        const Vec3d point = CellPoint(key, fraction);
+        return Ray<double>{Vec3d(point.x, point.y, ToolSceneRayHeight), Vec3d(0.0, 0.0, -1.0)};
+    }
+
+    ObjectHandle Component(IntVec2 key) noexcept {
+        return PartsComponent(setup.GetWorld(), guid, key);
+    }
+
+    usize ComponentCount() noexcept {
+        const TerrainInfo* info = PartsInfo(setup.GetWorld(), guid);
+        return info != nullptr ? info->ComponentCount() : 0;
+    }
+
+    TerrainSelection& Selection() noexcept {
+        return *setup.Subsystem().FindSelection(guid);
+    }
+
+    bool IsSelected(IntVec2 key) noexcept {
+        return Selection().IsComponentSelected(Component(key));
+    }
+
+    ServiceTerrainScene setup;
+    Guid guid{};
+    UniquePtr<TerrainToolTarget> target;
+};
+
+} // namespace rocks::test::terrain_editor::tool_support
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -1,0 +1,19 @@
+#pragma once
+
+#include "../Tools/TerrainToolKind.h"
+#include "TerrainEditBlock.h"
+
+#include <Localization/Text.h>
+
+namespace rocks {
+
+// 지형 편집 모드가 화면에 보이는 글이다(Docs/Design/Terrain 7.9.4절). 패널과 메시지 창이 함께 쓴다.
+
+// 도구를 쓸 수 없는 까닭이다. None이면 빈 글이다.
+Text TerrainEditBlockText(TerrainEditBlock block) noexcept;
+
+// 도구의 이름과 한 줄 설명이다(UE 도구 막대의 이름과 툴팁).
+Text TerrainToolName(TerrainToolKind kind) noexcept;
+Text TerrainToolDescription(TerrainToolKind kind) noexcept;
+
+} // namespace rocks

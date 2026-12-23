@@ -1,0 +1,223 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Tools/TerrainAddTool.h"
+#include "../Tools/TerrainDeleteTool.h"
+#include "../Tools/TerrainNewTool.h"
+#include "../Tools/TerrainSelectTool.h"
+#include "../Tools/TerrainToolKind.h"
+#include "../Tools/TerrainToolPreferences.h"
+#include "../Tools/TerrainToolStroke.h"
+#include "../Tools/TerrainToolTarget.h"
+#include "TerrainEditBlock.h"
+#include "TerrainEditPrompter.h"
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/Selection/SelectionListener.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <EditorViewport/Modes/EditorMode.h>
+#include <EditorViewport/Modes/EditorModeToken.h>
+#include <TerrainEditor/Tools/TerrainToolDocument.h>
+
+namespace rocks {
+
+class TerrainEditorWorldService;
+
+namespace editor {
+
+class EditorModeManager;
+class WorldDocument;
+
+} // namespace editor
+
+// 지형 편집 모드다(Docs/Design/Terrain 7.9.4절 — UE FEdModeLandscape). viewport 입력을 받아 지금
+// 도구에 주고, 대상 지형과 도구 설정을 갖는다.
+//
+// - 대상: 고른 Terrain Actor의 지형이다. 고른 것이 없으면 첫 지형이고, 지형이 없으면 New 도구다.
+//   New를 쓰는 동안 지형이 생기면 그 지형의 Select 도구가 된다.
+// - 왼쪽 누름 하나가 레벨 undo 하나다. New의 끌기는 도구 문서의 undo다.
+// - 할 일이 없으면 NeedsTick이 거짓이라 편집기가 쉰다.
+//
+// 등록은 RegisterTerrainEditMode로 한다. 함수는 셸 UI 스레드에서 EditorModeManager가 부른다.
+class TerrainEditMode final : public editor::EditorMode,
+                              private editor::TransactionListener,
+                              private editor::SelectionListener {
+public:
+    static constexpr StringView Id = "Terrain";
+    static constexpr int32 Order = 300;
+
+    // service와 modes는 이 객체보다 오래 산다.
+    TerrainEditMode(Allocator& allocator, TerrainEditorWorldService& service,
+                    editor::EditorModeManager& modes,
+                    UniquePtr<TerrainEditPrompter> prompter) noexcept;
+    ~TerrainEditMode() override;
+
+    // 오류: 열린 레벨이 없으면 NotReady, 도구 문서를 만들지 못하거나 구독하지 못하면 그 오류.
+    Result<void> Enter(const editor::PanelServices& services) noexcept override;
+    void Exit() noexcept override;
+
+    // --- 패널과 명령이 쓰는 것. 모드가 켜진 동안만 부른다.
+
+    TerrainToolKind Tool() const noexcept {
+        return kind_;
+    }
+
+    // 도구를 바꾼다. 하던 누름은 먼저 끝낸다. 지형이 없는데 New가 아니면 거짓이고 그대로다.
+    bool SetTool(TerrainToolKind kind) noexcept;
+    // 도구 막대의 앞이나 뒤 도구로 옮긴다. 끝에서 멈춘다.
+    void StepTool(int32 step) noexcept;
+    // 붓 한 변의 칸 수를 step만큼 바꾼다.
+    void StepBrushSize(int32 step) noexcept;
+
+    // 지금 도구를 쓸 수 없는 까닭이다.
+    TerrainEditBlock Block() const noexcept;
+
+    // 대상 지형이다. 없으면 null GUID다.
+    const Guid& TerrainGuid() const noexcept;
+    // 대상을 바꾼다. 색인에 없는 GUID면 거짓이고 그대로다.
+    bool SetTerrain(const Guid& terrainGuid) noexcept;
+
+    TerrainToolDocument& Settings() noexcept {
+        return *document_;
+    }
+
+    // --- EditorMode
+
+    bool OnKey(editor::EditorViewportView& view,
+               const editor::EditorViewportKey& key) noexcept override;
+    bool OnPress(editor::EditorViewportView& view,
+                 const editor::EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(editor::EditorViewportView& view,
+                const editor::EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(editor::EditorViewportView& view,
+                   const editor::EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost(editor::EditorViewportView& view) noexcept override;
+    void OnHover(editor::EditorViewportView& view,
+                 const Optional<editor::EditorViewportPointer>& pointer) noexcept override;
+    bool NeedsTick() const noexcept override;
+    void Tick(editor::EditorViewportView& view, double seconds) noexcept override;
+    Optional<input::MouseCursor>
+    Cursor(const editor::EditorViewportView& view,
+           const editor::EditorViewportPointer& pointer) const noexcept override;
+    bool UsesTransformGizmo() const noexcept override;
+    editor::EditorViewportGizmoTarget* GizmoTarget() noexcept override;
+    bool AllowsSelection(ObjectHandle actor) const noexcept override;
+    editor::EditorModeEditState
+    EditCommandState(editor::EditorModeEdit edit) const noexcept override;
+    Result<void> AppendElements(const editor::EditorViewportView& view,
+                                editor::SceneViewElements& elements) noexcept override;
+    SharedPtr<const ui::CommandList> Commands() const noexcept override;
+
+private:
+    // 받은 왼쪽 누름이 하는 일이다.
+    enum class Press : uint8 {
+        None,
+        // 도구가 적용하는 중이다.
+        Stroke,
+        // New의 테두리를 끈다.
+        Border,
+        // 쓸 수 없는 도구다. 놓을 때 까닭을 보인다.
+        Blocked,
+        // 자리가 없었거나 취소했다. 뗄 때까지 버린다.
+        Ignored
+    };
+
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;
+    void OnSelectionChanged(const editor::SelectionSet& selection,
+                            const editor::SelectionEvent& event) noexcept override;
+
+    Result<void> Start(const editor::PanelServices& services) noexcept;
+    Result<void> Listen() noexcept;
+    void Stop() noexcept;
+    // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
+    void BuildCommands(const editor::PanelServices& services) noexcept;
+
+    TerrainTool* ActiveTool() noexcept;
+    // 사용자 층에 저장하는 도구 값의 지금 값이다. 읽지 못하면 Error 로그와 빈 값이다.
+    Optional<TerrainToolPreferences::Values> ReadValues() const noexcept;
+    int32 BrushSize() const noexcept;
+    // Ctrl 규칙(TerrainEditorControlType)이 이 누름을 받는지다.
+    bool AcceptsControl(bool control) const noexcept;
+
+    // 고른 Actor 가운데 마지막 지형이다. 없으면 null GUID다.
+    Guid SelectedTerrain() const noexcept;
+    Guid TerrainGuidOf(ObjectHandle actor) const noexcept;
+    // 색인과 선택을 보고 대상을 맞춘다.
+    void RefreshTarget() noexcept;
+    // 앞에서 본 뒤 색인에 새로 생긴 지형이다. 목록을 지금 것으로 바꾼다.
+    Guid TakeNewTerrain() noexcept;
+    void ChangeTool(TerrainToolKind kind) noexcept;
+
+    // 하던 누름을 마지막으로 받은 값으로 끝낸다. 뗄 때까지의 입력은 버린다.
+    void FinishPress() noexcept;
+    void CancelPress() noexcept;
+
+    // hoverPixel_의 ray를 view의 지금 카메라로 다시 만든다.
+    void RefreshHover(const editor::EditorViewportView& view) noexcept;
+    // 붓 아래를 다시 찾아 표시를 바꾼다.
+    void RefreshBrush() noexcept;
+    Result<void> ShowBrush(const TerrainTool& tool, const TerrainToolHit& hit) noexcept;
+    void ClearBrush() noexcept;
+    // 문서나 선택이 바뀌었다. 다음 Tick이나 입력이 대상과 붓을 다시 본다.
+    void MarkStale() noexcept;
+    // 바뀐 것이 있으면 병합을 마치고 대상을 맞춘다. 도구로 끄는 동안은 미룬다.
+    void RefreshStale() noexcept;
+
+    Allocator& allocator_;
+    TerrainEditorWorldService& service_;
+    editor::EditorModeManager& modes_;
+    UniquePtr<TerrainEditPrompter> prompter_;
+
+    // 켜진 동안만 있다.
+    const editor::PanelServices* services_ = nullptr;
+    editor::WorldDocument* levelDocument_ = nullptr;
+    UniquePtr<TerrainToolPreferences> preferences_;
+    UniquePtr<TerrainToolDocument> document_;
+    UniquePtr<TerrainToolTarget> target_;
+    UniquePtr<TerrainNewTool> new_;
+    UniquePtr<TerrainToolStroke> stroke_;
+    SharedPtr<ui::CommandList> commands_;
+    bool isListeningHistory_ = false;
+    bool isListeningSelection_ = false;
+    bool isListeningSettings_ = false;
+
+    TerrainSelectTool select_;
+    TerrainAddTool add_;
+    TerrainDeleteTool delete_;
+    TerrainToolKind kind_ = TerrainToolKind::Select;
+    Press press_ = Press::None;
+    // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).
+    Array<Guid> known_{TerrainAllocator()};
+
+    // 포인터가 있는 픽셀과 그 ray다. viewport 밖이거나 카메라를 끄는 동안은 비어 있다.
+    Optional<Vec2d> hoverPixel_;
+    Optional<Ray<double>> hover_;
+    // 붓이 덮은 칸이다.
+    Array<IntVec2> brushKeys_{TerrainAllocator()};
+    Array<ObjectHandle> brushComponents_{TerrainAllocator()};
+    bool isStale_ = false;
+    // 고른 Actor가 바뀌었다(대상을 그 지형으로 바꾼다).
+    bool isSelectionStale_ = false;
+};
+
+// 지형 편집 모드를 modes에 등록한다. 토큰을 놓으면 모드가 끝나고 부서진다. 오류는
+// EditorModeManager::Register의 것이다.
+//
+// 사용 예(모듈 Startup):
+//   auto token = RegisterTerrainEditMode(levelEditor->Modes(), *service_, context.Lease());
+Result<editor::EditorModeToken> RegisterTerrainEditMode(editor::EditorModeManager& modes,
+                                                        TerrainEditorWorldService& service,
+                                                        ModuleLease lease) noexcept;
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

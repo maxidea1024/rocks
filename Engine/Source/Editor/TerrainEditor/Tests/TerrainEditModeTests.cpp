@@ -1,0 +1,596 @@
+// 지형 편집 모드 시험이다(Docs/Design/Terrain 7.9.8절 — 에디터 데이터 빌드): 켜기와 끄기, 누름을
+// 받는 규칙, 대상 지형 따라가기, 막힌 까닭, 붓, Esc와 누름 상실, 명령, 선택과 편집 명령의 답.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/CommandSetToken.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportKey.h>
+#include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/Modes/EditorModeCall.h>
+#include <EditorViewport/Modes/EditorModeDesc.h>
+#include <EditorViewport/Modes/EditorModeListener.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <Localization/Loc.h>
+#include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TestSupport/Test.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
+
+#include "../Private/Mode/TerrainEditCommands.h"
+#include "../Private/Mode/TerrainEditMode.h"
+#include "TerrainToolTestSupport.h"
+
+namespace rocks::test::terrain_editor::edit_mode_tests_file {
+
+using namespace tool_support;
+using editor::EditorModeBlock;
+using editor::EditorModeCall;
+using editor::EditorModeManager;
+using editor::EditorModeToken;
+using editor::EditorViewportButton;
+using editor::EditorViewportPointer;
+using editor::EditorViewportView;
+
+namespace {
+
+constexpr TextLiteral ModeTestName = Loc("TerrainEditModeTests.Name", "Terrain");
+constexpr uint64 ModeTestCommandDomain = 0x5445525254455354ull;
+constexpr Vec2 ModeTestViewport{640.0f, 480.0f};
+// 한 픽셀이 10 cm인 위에서 본 화면이다. component 하나가 70픽셀이다.
+constexpr double ModeTestUnitsPerPixel = 10.0;
+
+// 창 대신 부른 까닭을 적는다.
+class CountingPrompter final : public TerrainEditPrompter {
+public:
+    explicit CountingPrompter(Array<TerrainEditBlock>& blocks) noexcept : blocks_(blocks) {
+    }
+
+    void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     TerrainEditBlock block) noexcept override {
+        (void)from;
+        (void)shaper;
+        CHECK(blocks_.TryPushBack(block));
+    }
+
+private:
+    Array<TerrainEditBlock>& blocks_;
+};
+
+// 모드 관리자가 다시 그리라고 알린 수다.
+class CountingUpdates final : public editor::EditorModeListener {
+public:
+    void OnUpdateRequested(EditorModeManager& manager) noexcept override {
+        (void)manager;
+        ++updates;
+    }
+
+    int32 updates = 0;
+};
+
+// 위에서 내려다보는 viewport 하나와 지형 모드를 둔 편집기다.
+struct ModeScene {
+    explicit ModeScene(AssetEnv& env) noexcept
+        : tools(env), app(env.allocator), commandSet(env.allocator), commands(env.allocator),
+          modes(env.allocator), blocks(env.allocator) {
+    }
+
+    ~ModeScene() {
+        modeToken.Reset();
+        modes.RemoveListener(updates);
+        app.SetRoot({});
+    }
+
+    bool Start(AssetEnv& env, bool withTerrain = true) noexcept {
+        return tools.Start(env, withTerrain) && MakeView(env.allocator) && MakeCommands() &&
+               modes.AddListener(updates).IsOk() && RegisterMode() &&
+               modes.Activate(TerrainEditMode::Id).IsOk() && Mode() != nullptr;
+    }
+
+    bool MakeView(Allocator& allocator) noexcept {
+        auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        auto made = SharedPtr<EditorViewportView>::TryMake(allocator, allocator, nullptr,
+                                                           editor::EditorViewportType::Top);
+        if (!root || !made || !root.Value()->TryAddChild(made.Value())) {
+            return false;
+        }
+
+        view = made.Value();
+        host = root.Value();
+        app.SetClock(clock.Function());
+        app.SetRoot(host);
+        app.BeginFrame();
+        if (!app.UpdatePaintCache(ui::Geometry::Root(ModeTestViewport, {}), 1)) {
+            return false;
+        }
+
+        return SetZoom(ModeTestUnitsPerPixel);
+    }
+
+    bool SetZoom(double unitsPerPixel) noexcept {
+        editor::EditorViewportCamera camera = view->Navigation().Camera();
+        camera.orthoZoom = unitsPerPixel * editor::EditorViewportOrthoZoomDivisor;
+        return view->Navigation().SetCamera(camera).IsOk();
+    }
+
+    bool MakeCommands() noexcept {
+        if (!DefineTerrainEditCommands(commandSet)) {
+            return false;
+        }
+
+        auto token = commands.RegisterSet(TerrainEditCommandSetName, commandSet);
+        if (!token) {
+            return false;
+        }
+
+        commandsToken = Move(token.Value());
+        return true;
+    }
+
+    bool RegisterMode() noexcept {
+        services.levels = tools.setup.level.levels.Get();
+        services.commands = &commands;
+        modes.SetServices(Delegate<const editor::PanelServices*()>::CreateLambda(
+            [this]() noexcept { return &services; }));
+        modes.SetBlockQuery(
+            Delegate<EditorModeBlock()>::CreateLambda([this]() noexcept { return block; }));
+        const auto make =
+            [this](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
+            using Made = Result<UniquePtr<editor::EditorMode>>;
+            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks);
+            if (!prompter) {
+                return Made::Failure(prompter.Error());
+            }
+
+            auto mode = UniquePtr<TerrainEditMode>::TryMake(
+                allocator, allocator, tools.setup.service, modes, Move(prompter.Value()));
+            return mode ? Made::Success(Move(mode.Value())) : Made::Failure(mode.Error());
+        };
+        auto token = modes.Register(
+            {.id = TerrainEditMode::Id,
+             .displayName = Text(ModeTestName),
+             .command = Guid{ModeTestCommandDomain, 1},
+             .order = TerrainEditMode::Order,
+             .make =
+                 Delegate<Result<UniquePtr<editor::EditorMode>>(Allocator&)>::CreateLambda(make)});
+        if (!token) {
+            return false;
+        }
+
+        modeToken = Move(token.Value());
+        return true;
+    }
+
+    TerrainEditMode* Mode() noexcept {
+        return static_cast<TerrainEditMode*>(modes.Active());
+    }
+
+    // key 칸 가운데를 가리키는 포인터다.
+    EditorViewportPointer At(IntVec2 key, Vec2d fraction = Vec2d(0.5, 0.5)) noexcept {
+        EditorViewportPointer pointer;
+        const auto projection =
+            editor::EditorViewportProjection::Make(view->Navigation().Camera(), view->PixelSize());
+        const Optional<Vec2d> pixel =
+            projection ? projection->WorldToPixel(ToolScene::CellPoint(key, fraction))
+                       : Optional<Vec2d>();
+        CHECK(pixel);
+        pointer.pixel = pixel ? *pixel : Vec2d();
+        return pointer;
+    }
+
+    bool Press(const EditorViewportPointer& pointer) noexcept {
+        EditorModeCall call(modes);
+        return call.Mode()->OnPress(*view, pointer);
+    }
+
+    void Drag(const EditorViewportPointer& pointer) noexcept {
+        EditorModeCall call(modes);
+        call.Mode()->OnDrag(*view, pointer);
+    }
+
+    void Release(const EditorViewportPointer& pointer) noexcept {
+        EditorModeCall call(modes);
+        call.Mode()->OnRelease(*view, pointer);
+    }
+
+    void Hover(const Optional<EditorViewportPointer>& pointer) noexcept {
+        EditorModeCall call(modes);
+        call.Mode()->OnHover(*view, pointer);
+    }
+
+    // 할 일이 있는 동안 프레임을 돌린다. 끝나지 않으면 거짓이다.
+    bool Settle() noexcept {
+        constexpr int32 MaxFrames = 8;
+        for (int32 frame = 0; frame < MaxFrames; ++frame) {
+            if (!Mode()->NeedsTick()) {
+                return true;
+            }
+
+            EditorModeCall call(modes);
+            call.Mode()->Tick(*view, 0.0);
+        }
+
+        return false;
+    }
+
+    bool Select(Span<const ObjectHandle> actors) noexcept {
+        auto& selection = tools.setup.level.levels->Document()->Selection();
+        return selection.Apply({.mode = editor::SelectionMode::Replace, .handles = actors})
+                   .IsOk() &&
+               Settle();
+    }
+
+    ToolScene tools;
+    ui::ManualClock clock;
+    ui::Application app;
+    SharedPtr<ui::Overlay> host;
+    SharedPtr<EditorViewportView> view;
+    ui::CommandSet commandSet;
+    editor::EditorCommands commands;
+    editor::CommandSetToken commandsToken;
+    editor::PanelServices services;
+    CountingUpdates updates;
+    EditorModeManager modes;
+    EditorModeBlock block = EditorModeBlock::None;
+    Array<TerrainEditBlock> blocks;
+    EditorModeToken modeToken;
+};
+
+} // namespace
+
+TEST(TerrainEditMode_StrokeThroughInput) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    TerrainEditMode& mode = *scene.Mode();
+    CHECK(mode.Tool() == TerrainToolKind::Select);
+    CHECK(mode.TerrainGuid() == scene.tools.guid);
+    CHECK(mode.Block() == TerrainEditBlock::None);
+    REQUIRE(scene.Settle());
+
+    // 끄는 자리는 모였다가 Tick이 적용한다. 놓으면 남은 자리까지 적용한다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    CHECK(scene.tools.IsSelected(IntVec2(0, 0)));
+    scene.Drag(scene.At(IntVec2(1, 0)));
+    CHECK(mode.NeedsTick());
+    CHECK(!scene.tools.IsSelected(IntVec2(1, 0)));
+    REQUIRE(scene.Settle());
+    CHECK(scene.tools.IsSelected(IntVec2(1, 0)));
+    scene.Release(scene.At(IntVec2(2, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == 3);
+    CHECK(scene.tools.setup.History().UndoCount() == 1);
+    CHECK(scene.tools.setup.History().NextUndoTitle() == StringView("Terrain Editing: Select"));
+
+    // 지형 밖의 누름은 먹고 아무 일도 하지 않는다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 5))));
+    scene.Drag(scene.At(IntVec2(0, 0)));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == 3);
+    // 할 일이 끝나면 프레임을 요구하지 않는다.
+    REQUIRE(scene.Settle());
+    CHECK(scene.tools.setup.EditorErrors() == 0 && scene.tools.setup.EditorWarnings() == 0);
+}
+
+TEST(TerrainEditMode_PressesItPassesOn) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+
+    EditorViewportPointer right = scene.At(IntVec2(0, 0));
+    right.button = EditorViewportButton::Right;
+    CHECK(!scene.Press(right));
+    EditorViewportPointer orbit = scene.At(IntVec2(0, 0));
+    orbit.modifiers.alt = true;
+    CHECK(!scene.Press(orbit));
+    // 기본 규칙은 Ctrl을 보지 않는다.
+    EditorViewportPointer control = scene.At(IntVec2(0, 0));
+    control.modifiers.control = true;
+    REQUIRE(scene.Press(control));
+    scene.Release(control);
+
+    // Tryout 동안은 넘긴다.
+    scene.block = EditorModeBlock::Tryout;
+    CHECK(scene.Mode()->Block() == TerrainEditBlock::Tryout);
+    CHECK(!scene.Press(scene.At(IntVec2(1, 0))));
+    CHECK(scene.Mode()->GizmoTarget() == nullptr);
+    CHECK(scene.blocks.IsEmpty());
+}
+
+TEST(TerrainEditMode_BlockDuringDragEndsStroke) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.block = EditorModeBlock::Tryout;
+    scene.Drag(scene.At(IntVec2(2, 0)));
+    CHECK(!scene.tools.setup.History().IsOpen());
+    scene.block = EditorModeBlock::None;
+    // 뗄 때까지의 입력은 버린다.
+    scene.Drag(scene.At(IntVec2(1, 0)));
+    scene.Release(scene.At(IntVec2(1, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == 1);
+}
+
+TEST(TerrainEditMode_EscapeAndLostPress) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Add));
+    const editor::EditorViewportKey escape{.key = input::Key::Escape, .down = true};
+    CHECK(!scene.Mode()->OnKey(*scene.view, escape));
+
+    REQUIRE(scene.Press(scene.At(IntVec2(3, 0))));
+    CHECK(scene.tools.ComponentCount() == ToolSceneCount + 1);
+    CHECK(scene.Mode()->OnKey(*scene.view, escape));
+    CHECK(scene.tools.ComponentCount() == ToolSceneCount);
+    scene.Drag(scene.At(IntVec2(3, 1)));
+    scene.Release(scene.At(IntVec2(3, 1)));
+    CHECK(scene.tools.ComponentCount() == ToolSceneCount);
+    CHECK(scene.tools.setup.History().UndoCount() == 0);
+
+    // 누름을 잃으면 모인 자리까지 확정한다.
+    REQUIRE(scene.Press(scene.At(IntVec2(3, 0))));
+    scene.Drag(scene.At(IntVec2(3, 1)));
+    {
+        EditorModeCall call(scene.modes);
+        call.Mode()->OnPressLost(*scene.view);
+    }
+
+    CHECK(scene.tools.ComponentCount() == ToolSceneCount + 2);
+    CHECK(scene.tools.setup.History().UndoCount() == 1);
+}
+
+TEST(TerrainEditMode_BrushFollowsPointer) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Add));
+    REQUIRE(scene.Settle());
+
+    const auto outlines = [&]() noexcept {
+        editor::SceneViewElements elements(env.allocator);
+        CHECK(scene.Mode()->AppendElements(*scene.view, elements));
+        return !elements.IsEmpty();
+    };
+    CHECK(!outlines());
+    scene.Hover(scene.At(IntVec2(3, 0)));
+    CHECK(outlines());
+    scene.Hover({});
+    CHECK(!outlines());
+
+    // 카메라를 끄는 동안은 붓이 없다.
+    scene.Hover(scene.At(IntVec2(3, 0)));
+    EditorViewportPointer right = scene.At(IntVec2(3, 0));
+    right.button = EditorViewportButton::Right;
+    CHECK(!scene.Press(right));
+    CHECK(!outlines());
+
+    // 누르지 않고 카메라가 움직이면 다시 찾으라고 알린다.
+    scene.Hover(scene.At(IntVec2(3, 0)));
+    CHECK(outlines() && !scene.Mode()->NeedsTick());
+    REQUIRE(scene.SetZoom(1000.0 * ModeTestUnitsPerPixel));
+    const int32 updates = scene.updates.updates;
+    (void)outlines();
+    CHECK(scene.updates.updates > updates);
+    REQUIRE(scene.Settle());
+    CHECK(!outlines());
+}
+
+TEST(TerrainEditMode_TargetFollowsWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env, false));
+    TerrainEditMode& mode = *scene.Mode();
+
+    // 지형이 없으면 New뿐이다.
+    CHECK(mode.Tool() == TerrainToolKind::New);
+    CHECK(mode.TerrainGuid() == Guid{});
+    CHECK(!mode.SetTool(TerrainToolKind::Select));
+    CHECK(mode.GizmoTarget() != nullptr);
+    CHECK(!mode.SetTerrain(Guid{1, 2}));
+
+    // 지형을 만들면 그 지형의 Select가 되고, 되돌리면 New로 돌아온다.
+    TransactionHistory& history = scene.tools.setup.History();
+    World& world = scene.tools.setup.GetWorld();
+    ObjectHandle owner{};
+    {
+        editor::TransactionScope scope(history, "Create Terrain");
+        REQUIRE(scope.IsOpen());
+        TerrainEditorChangeSink sink(history, world);
+        REQUIRE(sink.BeginOperation());
+        auto created = CreateTerrain(world, PartsParams(2, 2), {}, sink);
+        sink.EndOperation();
+        REQUIRE(created);
+        owner = created.Value();
+    }
+
+    REQUIRE(scene.Settle());
+    CHECK(mode.Tool() == TerrainToolKind::Select);
+    const Guid first = mode.TerrainGuid();
+    CHECK(!(first == Guid{}));
+    CHECK(mode.AllowsSelection(owner));
+    REQUIRE(history.Undo());
+    REQUIRE(scene.Settle());
+    CHECK(mode.Tool() == TerrainToolKind::New && mode.TerrainGuid() == Guid{});
+    REQUIRE(history.Redo());
+    REQUIRE(scene.Settle());
+    CHECK(mode.Tool() == TerrainToolKind::Select && mode.TerrainGuid() == first);
+
+    // 다른 지형 Actor를 고르면 대상이 바뀐다. 선택을 비워도 그대로다.
+    const Guid second = scene.tools.AddTerrain();
+    REQUIRE(!(second == Guid{}));
+    REQUIRE(scene.Settle());
+    CHECK(mode.TerrainGuid() == first);
+    const ObjectHandle other[] = {PartsInfo(world, second)->Owner()};
+    REQUIRE(scene.Select(other));
+    CHECK(mode.TerrainGuid() == second);
+    REQUIRE(scene.Select({}));
+    CHECK(mode.TerrainGuid() == second);
+    REQUIRE(mode.SetTerrain(first));
+    CHECK(mode.TerrainGuid() == first);
+}
+
+TEST(TerrainEditMode_NoOwnerPrompts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env, false));
+    ServiceTerrainScene& setup = scene.tools.setup;
+    ObjectHandle region{};
+    ObjectHandle component{};
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(setup.SpawnTerrain(false));
+        REQUIRE(setup.SpawnRegion(region, component));
+        REQUIRE(setup.GetWorld().DestroyActor(setup.spawned.owner));
+    }
+
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(scene.Settle());
+    REQUIRE(mode.SetTerrain(OpsTerrainGuid()));
+    REQUIRE(mode.SetTool(TerrainToolKind::Select));
+    CHECK(mode.Block() == TerrainEditBlock::None);
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
+    CHECK(mode.Block() == TerrainEditBlock::NoOwner);
+
+    // 누름을 먹고, 놓을 때 한 번 알린다. 취소한 누름은 알리지 않는다.
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    CHECK(scene.blocks.IsEmpty());
+    scene.Release(scene.At(IntVec2(0, 0)));
+    REQUIRE(scene.blocks.Size() == 1);
+    CHECK(scene.blocks[0] == TerrainEditBlock::NoOwner);
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    CHECK(mode.OnKey(*scene.view, {.key = input::Key::Escape, .down = true}));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    CHECK(scene.blocks.Size() == 1);
+}
+
+TEST(TerrainEditMode_Commands) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const SharedPtr<const ui::CommandList> list = mode.Commands();
+    REQUIRE(list);
+    const auto press = [&](input::Key key, bool repeat = false) noexcept {
+        return list->Process({.key = key}, repeat);
+    };
+
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Add);
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Delete);
+    // 끝에서 멈춘다.
+    CHECK(press(input::Key::Period) && mode.Tool() == TerrainToolKind::Delete);
+    CHECK(press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Add);
+
+    // 붓 크기는 누르고 있으면 되풀이된다.
+    CHECK(press(input::Key::RightBracket) && press(input::Key::RightBracket, true));
+    const auto brush = [&]() noexcept {
+        auto borrow = mode.Settings().Read();
+        CHECK(borrow);
+        auto settings = borrow.Value().Get();
+        return settings ? settings.Value()->brushComponentSize : 0;
+    };
+    CHECK(brush() == 3);
+    CHECK(press(input::Key::LeftBracket) && brush() == 2);
+
+    scene.block = EditorModeBlock::Tryout;
+    CHECK(!press(input::Key::Comma) && mode.Tool() == TerrainToolKind::Add);
+}
+
+TEST(TerrainEditMode_AnswersAndRestart) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    TerrainEditMode& mode = *scene.Mode();
+    using editor::EditorModeEdit;
+    using editor::EditorModeEditState;
+    CHECK(mode.EditCommandState(EditorModeEdit::Cut) == EditorModeEditState::Halt);
+    CHECK(mode.EditCommandState(EditorModeEdit::Delete) == EditorModeEditState::Skip);
+    CHECK(mode.EditCommandState(EditorModeEdit::Copy) == EditorModeEditState::Skip);
+    CHECK(!mode.UsesTransformGizmo() && mode.GizmoTarget() == nullptr);
+    const ObjectHandle owner = PartsInfo(scene.tools.setup.GetWorld(), scene.tools.guid)->Owner();
+    CHECK(mode.AllowsSelection(owner));
+    CHECK(!mode.AllowsSelection(ObjectHandle{}));
+
+    // 다시 켜면 앞 도구를 잇고, 고른 component는 남는다.
+    REQUIRE(scene.Press(scene.At(IntVec2(1, 1))));
+    scene.Release(scene.At(IntVec2(1, 1)));
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    CHECK(scene.modes.Active() == nullptr);
+    CHECK(scene.tools.IsSelected(IntVec2(1, 1)));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    CHECK(scene.Mode()->Tool() == TerrainToolKind::Delete);
+
+    // New를 쓰다 끄면 지형이 있을 때 Select로 시작한다.
+    REQUIRE(scene.Mode()->SetTool(TerrainToolKind::New));
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    CHECK(scene.Mode()->Tool() == TerrainToolKind::Select);
+
+    // 레벨을 닫기 전에 끝난다. 레벨이 없으면 켜지 않는다.
+    scene.modes.LeaveForWorldEnd();
+    CHECK(scene.modes.Active() == nullptr);
+    scene.tools.target.Reset();
+    REQUIRE(scene.tools.setup.level.levels->Close());
+    CHECK(scene.modes.Activate(TerrainEditMode::Id).Error() == ErrorCode::NotReady);
+    scene.services.levels = nullptr;
+    CHECK(scene.modes.Activate(TerrainEditMode::Id).Error() == ErrorCode::NotReady);
+    CHECK(scene.modes.Active() == nullptr);
+}
+
+TEST(TerrainEditMode_NewToolInput) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env, false));
+    // 8 × 8 새 지형(한 변 504 m)이 다 보인다. 한 픽셀이 2 m다.
+    REQUIRE(scene.SetZoom(200.0));
+    TerrainEditMode& mode = *scene.Mode();
+    const double edge = 4.0 * 6300.0;
+    const auto at = [&](double x) noexcept {
+        const auto projection = editor::EditorViewportProjection::Make(
+            scene.view->Navigation().Camera(), scene.view->PixelSize());
+        EditorViewportPointer pointer;
+        pointer.pixel = *projection->WorldToPixel(Vec3d(x, 0.0, 0.0));
+        return pointer;
+    };
+
+    CHECK(mode.Cursor(*scene.view, at(edge)) ==
+          Optional<input::MouseCursor>(input::MouseCursor::Hand));
+    CHECK(!mode.Cursor(*scene.view, at(0.0)));
+    // 테두리가 아닌 누름은 넘긴다.
+    CHECK(!scene.Press(at(0.0)));
+    REQUIRE(scene.Press(at(edge)));
+    scene.Drag(at(edge + 2.0 * 6300.0));
+    scene.Release(at(edge + 2.0 * 6300.0));
+    CHECK(mode.Settings().History().UndoCount() == 1);
+    CHECK(scene.tools.setup.History().UndoCount() == 0 && !scene.tools.setup.LevelDirty());
+    editor::SceneViewElements elements(env.allocator);
+    REQUIRE(mode.AppendElements(*scene.view, elements));
+    CHECK(!elements.IsEmpty());
+    REQUIRE(scene.Settle());
+}
+
+} // namespace rocks::test::terrain_editor::edit_mode_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

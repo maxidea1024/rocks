@@ -361,12 +361,12 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
   - `EditorModeManager::Block()`(Tryout, 레벨 없음)과 지형 없음: 누름을 넘긴다. 카메라가 움직인다(UE와 같다). New는 지형 없음을 보지 않는다.
   - 주인 없음: Add와 Delete가 누름을 받되 바꾸지 않고, 놓을 때 창으로 까닭을 보인다. UE는 막지 않아 일부만 바뀐다. Select는 그대로 된다. region이 숨은 레벨에 있을 때도 같은 창으로 막아야 하지만, 지금 Strata에는 레벨을 숨기는 기능이 없다. region의 레벨 상태를 보는 TN12b가 더한다.
   - 대상 layer를 고칠 수 없음: TN7과 TN8이 같은 창으로 더한다.
-- **누르기.** 왼쪽 단추이고 Alt가 없으면 모드가 받는다. Ctrl 규칙은 `terrainEditorControlType`(기본 IgnoreCtrl)이다. 오른쪽과 가운데 단추, Alt 누름은 카메라로 넘긴다. 누르면 자리를 구하고, 자리가 있으면 도구를 시작한다. 자리가 없으면 Select, Add, Delete는 누름을 먹고 아무것도 하지 않는다(UE와 같다. 넘기면 picking까지 가서 Actor 선택이 바뀐다). New는 테두리를 잡지 못한 누름을 넘긴다.
+- **누르기.** 왼쪽 단추이고 Alt가 없으면 모드가 받는다. Ctrl 규칙은 `terrainEditorControlType`(기본 IgnoreCtrl)이다. 오른쪽과 가운데 단추, Alt 누름은 카메라로 넘긴다. 누르면 자리를 구하고, 자리가 있으면 도구를 시작한다. 자리가 없으면 Select, Add, Delete는 누름을 먹고 뗄 때까지 아무것도 하지 않는다(UE와 같다. 넘기면 picking까지 가서 Actor 선택이 바뀐다). New는 테두리를 잡지 못한 누름을 넘긴다. 끄는 도중에 막히면(Tryout 시작) 그 누름을 확정하고 뗄 때까지 버린다.
 - **Transaction.** 누름 하나가 하나다. 도구가 처음 바꿀 때 열고, 놓거나 누름을 잃으면 닫는다. 바뀐 것이 없으면 취소한다. 제목은 "Terrain Editing: {도구 이름}"이다.
 - **적용.** 누를 때 한 번, 끄는 동안은 `OnDrag`마다 모은 자리를 `Tick`이 적용한다. 놓을 때 남은 자리를 적용한다. 멈춘 채 계속 적용하는 것은 TN7이 더한다. 적용 하나의 순서는 sink `BeginOperation` → 7.9.3절 함수 → `EndOperation` → `TerrainEditorMerge::ProcessPending`이다(5.4절). 끝나면 새 칸의 높이가 병합돼 있어 다음 적용이 `TerrainAddCandidates`를 맞게 다시 만든다. Manage 도구는 같은 칸에 두 번 적용해도 결과가 같다. 붓이 칸을 건너뛰지 않도록 앞 자리와 지금 자리를 잇는 선분을 따라 붓이 덮는 칸을 모두 적용한다(`TerrainComponentStrokeKeys`). 간격을 두고 찍는 방법은 모서리를 스치는 칸을 놓치므로, 붓 칸이 바뀌는 자리를 계산해서 찾는다. 지형을 벗어난 자리는 건너뛰고, 다시 들어온 자리부터 새로 잇는다. UE는 받은 자리만 적용해 빨리 끌면 칸이 빈다.
-- **키.** `,`와 `.`는 앞과 뒤 도구다(끝에서 멈춘다). `[`와 `]`는 붓 크기다. 명령은 `TerrainEditor` 묶음이고 `Commands()`로 준다. Esc는 하던 누름을 취소한다. UE에는 없지만 Rocks의 gizmo와 marquee가 그렇게 한다.
+- **키.** `,`와 `.`는 앞과 뒤 도구다(끝에서 멈춘다). `[`와 `]`는 붓 크기다. 명령은 `TerrainEditor` 묶음이고 `Commands()`로 준다. Esc는 하던 누름을 취소하고 뗄 때까지의 입력을 버린다. UE에는 없지만 Rocks의 gizmo와 marquee가 그렇게 한다. 명령 셋은 모듈이 등록하므로 단축키 설정 화면에 늘 보인다.
 - **gizmo와 선택.** Actor gizmo는 쓰지 않는다. New일 때만 자기 gizmo 대상을 준다. `AllowsSelection`은 `TerrainProxy`만 허락한다.
-- **표시.** 켜고 끌 때 `TerrainWorldDisplay::SetToolsActive`를 부른다. 도구마다 `TerrainToolDisplay`를 정한다. 카메라를 움직이는 동안과 포인터가 viewport를 떠나면 붓을 지운다(7.8.7절).
+- **표시.** 켜고 끌 때 `TerrainWorldDisplay::SetToolsActive`를 부른다. 도구마다 `TerrainToolDisplay`를 정한다. 카메라를 끄는 동안과 포인터가 viewport를 떠나면 붓을 지운다(7.8.7절). 휠처럼 누르지 않고 카메라를 움직이면 그리는 때에 알아채고 다음 `Tick`에 붓 자리를 다시 찾는다.
 - **편집 명령.** UE와 같다(`LandscapeEdMode.cpp:1494–1616`). Cut은 막고 나머지 넷은 넘긴다. 그래서 Delete 키는 고른 지형 Actor를 지운다. 도구가 먼저 받는 길(spline 점, 복사 영역)은 TN7과 TN10이 더한다.
 - **끝낼 때.** 하던 누름은 이미 끝나 있다. 설정을 저장하고 표시를 걷는다. component 선택은 남는다(UE와 같다).
 
@@ -376,12 +376,14 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 | 도구 | 자리 | 하는 일 | 표시 |
 | --- | --- | --- | --- |
-| New | 지형 없이 미리보기 평면과 ray | 테두리(변에서 바깥 칸의 1/3 안)를 끌면 그쪽 component 수가 바뀌고 반대쪽 변은 제자리다. 상한은 8.5절. gizmo는 자리, yaw, 크기(X = Y) | 모서리 (1, 0.5, 0), 변 (1, 1, 0), component (0, 0.85, 0), section (0, 0.4, 0). 안쪽 quad 선은 한 변이 화면에서 4픽셀보다 클 때만 그린다 |
+| New | 지형 없이 미리보기 평면과 ray | 테두리(변에서 바깥 칸의 1/3 안)를 끌면 그쪽 component 수가 바뀌고 반대쪽 변은 제자리다. 상한은 8.5절. gizmo는 자리, yaw, 크기(X = Y) | 모서리 (1, 0.5, 0), 변 (1, 1, 0), component (0, 0.85, 0), section (0, 0.4, 0). quad 선은 한 칸이 화면에서 4픽셀보다 큰 곳에만 그린다. 변 밖 8픽셀까지 잡힌다 |
 | Select | `RayCast` | 포인터 아래 칸이 골라져 있었으면 빼고 아니면 더한다. 끄는 동안 그대로다 | 고른 component, 붓 |
-| Add | `TerrainAddCandidates::RayCast` | 붓 칸 가운데 빈 칸을 더한다. 붓이 1보다 크면 이어진 칸만 | 초록 또는 빨강 테두리 |
+| Add | `TerrainAddCandidates::RayCast`와 `RayCast` 가운데 가까운 쪽 | 붓 칸 가운데 빈 칸을 더한다. 붓이 1보다 크면 이어진 칸만 | 초록 테두리. 주인이 없으면 빨강 |
 | Delete | `RayCast` | 누를 때 고른 것이 있으면 그것을 한 번 지우고 그 끌기에서는 더 지우지 않는다. 없으면 붓 아래를 지운다 | 고른 component, 붓 |
 
 UE의 Delete는 적용할 때마다 다시 정한다. 고른 것을 지운 뒤 포인터가 조금만 움직여도 붓 아래가 더 지워지므로 누를 때 정하는 것으로 바꿨다. 마지막 component까지 지우면 더할 수 있는 칸이 없다. 이때는 지형 Actor를 지우고 새로 만든다(UE와 같다).
+
+Add의 자리는 지형 표면도 함께 본다. 그러지 않으면 산에 가려 보이지 않는 뒤쪽 칸이 더해진다. 붓이 커서 후보 칸 너머까지 덮으면 그 칸의 테두리는 이어지는 칸의 모서리 높이를 물려받는다.
 
 UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면 선이 만 개를 넘어 화면이 한 색이 되므로 줄였다.
 
