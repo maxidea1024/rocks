@@ -2,6 +2,8 @@
 
 #include <TestSupport/Test.h>
 
+#include <Base/InitializerList.h>
+
 // 즉시 이벤트 시험이다(Docs/Design/AnimationComposition 6.6, 6.8, 8.2절): 프레임을 나누는 방법,
 // 이벤트가 놓인 쪽, 구간 이벤트의 끝, 처리기의 조작, 되풀이 한도.
 namespace rocks::test {
