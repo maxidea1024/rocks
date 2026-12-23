@@ -175,7 +175,7 @@ TEST(Primitive_DefaultsMatchUe) {
         CHECK(shape.ReceivesMobileCsmShadows() &&
               !shape.UsesSingleSampleShadowFromStationaryLights());
         CHECK(shape.AffectsDynamicIndirectLighting() && shape.AffectsDistanceFieldLighting());
-        CHECK(!shape.AffectsIndirectLightingWhileHidden());
+        CHECK(!shape.AffectsIndirectLightingWhileHidden() && !shape.IsEmissiveLightSource());
         CHECK(shape.ReceivesDecals() && shape.RendersInMainPass() && shape.RendersInDepthPass());
         CHECK(shape.IsVisibleInReflectionCaptures() && shape.IsVisibleInRealTimeSkyCaptures());
         CHECK(!shape.IsVisibleInSceneCaptureOnly() && !shape.IsHiddenInSceneCapture());

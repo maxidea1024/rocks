@@ -1,0 +1,167 @@
+#include "RadiaCVars.h"
+
+#include <Config/CVar.h>
+#include <Renderer/RadiaSettings.h>
+#include <Renderer/RendererSettings.h>
+
+// Radia 장면 설정이다(Docs/Design/Renderer 37.5f절 3.5 — UE r.LumenScene.*). 범위 밖 대입은
+// 거부한다.
+namespace rocks::render {
+
+namespace radia_cvars_detail {
+
+constexpr RadiaSettings Defaults;
+
+constinit CVar<bool> KeepSceneVar =
+    cvar::Var("render.radia.keep_scene", Defaults.keepScene)
+        .Help("Keep the Radia scene and its surface cache even when no view uses Radia.");
+
+constinit CVar<bool> FastCameraVar =
+    cvar::Var("render.radia.fast_camera", Defaults.fastCamera)
+        .Help("Tune the surface cache for a fast camera: lower resolution and more captures "
+              "in one frame (UE r.LumenScene.FastCameraMode).");
+
+constinit CVar<float> MinSizeVar =
+    cvar::Var("render.radia.mesh_cards.min_size", Defaults.minCardSize)
+        .Help("Meshes and cards whose face is smaller than this size, in centimeters, are "
+              "left out of the Radia scene (UE r.LumenScene.SurfaceCache.MeshCardsMinSize).")
+        .Range(0.0f, 100000.0f);
+
+constinit CVar<int32> AtlasSizeVar =
+    cvar::Var("render.radia.surface_cache.atlas_size", static_cast<int32>(Defaults.atlasSize))
+        .Help("Size of the surface cache atlas in texels along each axis (UE "
+              "r.LumenScene.SurfaceCache.AtlasSize).")
+        .Range(128, 8192);
+
+constinit CVar<int32> CapturesPerFrameVar =
+    cvar::Var("render.radia.surface_cache.captures_per_frame",
+              static_cast<int32>(Defaults.capturesPerFrame))
+        .Help("Surface cache pages captured in one frame (UE "
+              "r.LumenScene.SurfaceCache.CardCapturesPerFrame).")
+        .Range(1, 65536);
+
+constinit CVar<float> CaptureFactorVar =
+    cvar::Var("render.radia.surface_cache.capture_factor", Defaults.captureFactor)
+        .Help("How many times smaller than the surface cache atlas the area captured in one "
+              "frame can be (UE r.LumenScene.SurfaceCache.CardCaptureFactor).")
+        .Range(1.0f, 1024.0f);
+
+constinit CVar<float> CaptureMarginVar =
+    cvar::Var("render.radia.surface_cache.capture_margin", Defaults.captureMargin)
+        .Help("Distance in centimeters beyond the global distance field where cards are "
+              "still placed (UE r.LumenScene.SurfaceCache.CardCaptureMargin).")
+        .Range(0.0f, 1000000.0f);
+
+constinit CVar<int32> RemovesPerFrameVar =
+    cvar::Var("render.radia.surface_cache.removes_per_frame",
+              static_cast<int32>(Defaults.removesPerFrame))
+        .Help("Instances whose cards are removed in one frame (UE "
+              "r.LumenScene.SurfaceCache.RemovesPerFrame).")
+        .Range(1, 1048576);
+
+constinit CVar<float> RefreshFractionVar =
+    cvar::Var("render.radia.surface_cache.refresh_fraction", Defaults.refreshFraction)
+        .Help("Fraction of the capture budget that captures the oldest pages again to pick "
+              "up material animation (UE "
+              "r.LumenScene.SurfaceCache.CardCaptureRefreshFraction).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<bool> InvalidationVar =
+    cvar::Var("render.radia.surface_cache.invalidation", Defaults.invalidation)
+        .Help("Capture instances again right after their materials change (UE "
+              "r.LumenScene.SurfaceCache.CardCaptureEnableInvalidation).");
+
+constinit CVar<float> TexelDensityScaleVar =
+    cvar::Var("render.radia.surface_cache.texel_density_scale", Defaults.texelDensityScale)
+        .Help("Card resolution is this value times the card size divided by the distance to "
+              "the camera (UE r.LumenScene.SurfaceCache.CardTexelDensityScale).")
+        .Range(0.0f, 100000.0f);
+
+constinit CVar<float> MaxTexelDensityVar =
+    cvar::Var("render.radia.surface_cache.max_texel_density", Defaults.maxTexelDensity)
+        .Help("Largest number of surface cache texels for one centimeter of a card (UE "
+              "r.LumenScene.SurfaceCache.CardMaxTexelDensity).")
+        .Range(0.0001f, 100.0f);
+
+constinit CVar<int32> MinResolutionVar = cvar::Var("render.radia.surface_cache.min_resolution",
+                                                   static_cast<int32>(Defaults.minResolution))
+                                             .Help("Cards with a lower resolution are hidden (UE "
+                                                   "r.LumenScene.SurfaceCache.CardMinResolution).")
+                                             .Range(1, 1024);
+
+constinit CVar<int32> OrthographicMinResolutionVar =
+    cvar::Var("render.radia.surface_cache.orthographic_min_resolution",
+              static_cast<int32>(Defaults.orthographicMinResolution))
+        .Help("Replaces the minimum card resolution when a view is orthographic. 0 keeps it "
+              "(UE r.Lumen.Ortho.LumenSceneMinCardResolution).")
+        .Range(0, 1024);
+
+constinit CVar<int32> MaxResolutionVar =
+    cvar::Var("render.radia.surface_cache.max_resolution",
+              static_cast<int32>(Defaults.maxResolution))
+        .Help("Highest card resolution (UE r.LumenScene.SurfaceCache.CardMaxResolution).")
+        .Range(8, 2048);
+
+constinit CVar<int32> FixedResolutionVar =
+    cvar::Var("render.radia.surface_cache.fixed_resolution",
+              static_cast<int32>(Defaults.fixedResolution))
+        .Help("Gives every card this resolution. 0 uses the distance (UE "
+              "r.LumenScene.SurfaceCache.CardFixedDebugResolution).")
+        .Range(0, 2048);
+
+constinit CVar<int32> KeepUnusedFramesVar =
+    cvar::Var("render.radia.surface_cache.keep_unused_frames",
+              static_cast<int32>(Defaults.keepUnusedFrames))
+        .Help("Frames an unused high resolution page stays in the surface cache (UE "
+              "r.LumenScene.SurfaceCache.NumFramesToKeepUnusedPages).")
+        .Range(1, 65536);
+
+constinit CVar<bool> RecaptureEveryFrameVar =
+    cvar::Var("render.radia.surface_cache.recapture_every_frame", Defaults.recaptureEveryFrame)
+        .Help("Drop the surface cache and capture it again every frame, for debugging (UE "
+              "r.LumenScene.SurfaceCache.RecaptureEveryFrame).");
+
+constinit CVar<bool> FreezeVar = cvar::Var("render.radia.surface_cache.freeze", Defaults.freeze)
+                                     .Help("Stop placing, removing and capturing cards (UE "
+                                           "r.LumenScene.SurfaceCache.Freeze).");
+
+} // namespace radia_cvars_detail
+
+Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
+    namespace cvars = radia_cvars_detail;
+    return context.Register(
+        cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar, cvars::AtlasSizeVar,
+        cvars::CapturesPerFrameVar, cvars::CaptureFactorVar, cvars::CaptureMarginVar,
+        cvars::RemovesPerFrameVar, cvars::RefreshFractionVar, cvars::InvalidationVar,
+        cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar, cvars::MinResolutionVar,
+        cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar, cvars::FixedResolutionVar,
+        cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar);
+}
+
+RadiaSettings RadiaSettingsFromCVars() noexcept {
+    namespace cvars = radia_cvars_detail;
+    RadiaSettings settings;
+    settings.keepScene = cvars::KeepSceneVar.Get();
+    settings.fastCamera = cvars::FastCameraVar.Get();
+    settings.minCardSize = cvars::MinSizeVar.Get();
+    settings.atlasSize = static_cast<uint32>(cvars::AtlasSizeVar.Get());
+    settings.capturesPerFrame = static_cast<uint32>(cvars::CapturesPerFrameVar.Get());
+    settings.captureFactor = cvars::CaptureFactorVar.Get();
+    settings.captureMargin = cvars::CaptureMarginVar.Get();
+    settings.removesPerFrame = static_cast<uint32>(cvars::RemovesPerFrameVar.Get());
+    settings.refreshFraction = cvars::RefreshFractionVar.Get();
+    settings.invalidation = cvars::InvalidationVar.Get();
+    settings.texelDensityScale = cvars::TexelDensityScaleVar.Get();
+    settings.maxTexelDensity = cvars::MaxTexelDensityVar.Get();
+    settings.minResolution = static_cast<uint32>(cvars::MinResolutionVar.Get());
+    settings.orthographicMinResolution =
+        static_cast<uint32>(cvars::OrthographicMinResolutionVar.Get());
+    settings.maxResolution = static_cast<uint32>(cvars::MaxResolutionVar.Get());
+    settings.fixedResolution = static_cast<uint32>(cvars::FixedResolutionVar.Get());
+    settings.keepUnusedFrames = static_cast<uint32>(cvars::KeepUnusedFramesVar.Get());
+    settings.recaptureEveryFrame = cvars::RecaptureEveryFrameVar.Get();
+    settings.freeze = cvars::FreezeVar.Get();
+    return settings;
+}
+
+} // namespace rocks::render

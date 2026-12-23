@@ -1,0 +1,66 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks::render {
+
+// Radia 장면과 surface cache의 렌더러 설정이다(Docs/Design/Renderer 37.5f절 3.5 — CVar
+// render.radia.*, 괄호는 UE 이름).
+struct RadiaSettings {
+    // 쓰는 view가 없어도 장면을 유지한다.
+    bool keepScene = false;
+    // 빠른 카메라에 맞춰 해상도를 낮추고 한 프레임에 더 찍는다(r.LumenScene.FastCameraMode).
+    bool fastCamera = false;
+    // 앞면의 한 변이 이보다(cm) 작은 메시와 카드는 넣지 않는다(…SurfaceCache.MeshCardsMinSize).
+    float minCardSize = 10.0f;
+    // atlas 한 변의 texel 수다(…SurfaceCache.AtlasSize).
+    uint32 atlasSize = 4096;
+    // 한 프레임에 찍는 페이지 수다(…SurfaceCache.CardCapturesPerFrame).
+    uint32 capturesPerFrame = 300;
+    // atlas 넓이 ÷ 임시 캡처 atlas 넓이다(…SurfaceCache.CardCaptureFactor).
+    float captureFactor = 64.0f;
+    // 전역 거리장보다 이만큼(cm) 먼 카드까지 둔다(…SurfaceCache.CardCaptureMargin).
+    float captureMargin = 0.0f;
+    // 한 프레임에 카드를 빼는 인스턴스 수다(…SurfaceCache.RemovesPerFrame).
+    uint32 removesPerFrame = 512;
+    // 임시 캡처 atlas와 찍는 수 가운데 오래된 페이지를 다시 찍는 데 쓰는 비율이다
+    // (…SurfaceCache.CardCaptureRefreshFraction).
+    float refreshFraction = 0.125f;
+    // 머티리얼이 바뀐 인스턴스를 바로 다시 찍는다(…SurfaceCache.CardCaptureEnableInvalidation).
+    bool invalidation = true;
+    // 카드 해상도 = 이 값 × 카드 크기 ÷ 거리다(…SurfaceCache.CardTexelDensityScale).
+    float texelDensityScale = 100.0f;
+    // 카드 크기 1 cm마다의 texel 수 상한이다(…SurfaceCache.CardMaxTexelDensity).
+    float maxTexelDensity = 0.2f;
+    // 이보다 낮은 해상도의 카드는 숨긴다(…SurfaceCache.CardMinResolution). 직교 view가 있으면
+    // orthographicMinResolution을 쓰고, 그 값이 0이면 바꾸지 않는다
+    // (r.Lumen.Ortho.LumenSceneMinCardResolution).
+    uint32 minResolution = 4;
+    uint32 orthographicMinResolution = 1;
+    // 카드 해상도의 상한이다(…SurfaceCache.CardMaxResolution).
+    uint32 maxResolution = 512;
+    // 0이 아니면 거리와 상관없이 이 해상도를 쓴다(…SurfaceCache.CardFixedDebugResolution).
+    uint32 fixedResolution = 0;
+    // 고해상도 페이지를 이만큼의 프레임 동안 쓰지 않으면 버린다
+    // (…SurfaceCache.NumFramesToKeepUnusedPages).
+    uint32 keepUnusedFrames = 256;
+    // 프레임마다 모두 버리고 다시 찍는다(…SurfaceCache.RecaptureEveryFrame).
+    bool recaptureEveryFrame = false;
+    // 카드를 놓고 빼고 찍는 일을 멈춘다(…SurfaceCache.Freeze).
+    bool freeze = false;
+
+    bool operator==(const RadiaSettings&) const noexcept = default;
+};
+
+// atlas 한 변의 물리 페이지 수(1–64)와, 임시 캡처 atlas 한 변의 물리 페이지 수다. 캡처 atlas는 가장
+// 큰 카드 하나가 들어가고 atlas보다 크지 않다. resolution은 surface cache 해상도 배율이다.
+ROCKS_RENDERER_API uint32 RadiaAtlasPagesOf(const RadiaSettings& settings,
+                                            float resolution) noexcept;
+ROCKS_RENDERER_API uint32 RadiaCapturePagesOf(const RadiaSettings& settings,
+                                              float resolution) noexcept;
+
+// 배율과 빠른 카메라를 적용한 카드 해상도의 상한이다.
+ROCKS_RENDERER_API uint32 RadiaMaxCardResolutionOf(const RadiaSettings& settings,
+                                                   float resolution) noexcept;
+
+} // namespace rocks::render

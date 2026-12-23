@@ -10,6 +10,7 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
+#include <WorldIntegration/Meshes/MeshCardsRenderDesc.h>
 #include <WorldIntegration/Meshes/MeshDistanceFieldRenderDesc.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Meshes/SkinnedMeshRenderDesc.h>
@@ -98,6 +99,7 @@ private:
         UniquePtr<SkinnedMeshRenderStreams> skinnedStreams;
         // 거리장 기술과 고운 mip의 소스다(소스는 이 항목이 참조 하나를 쥔다).
         UniquePtr<MeshDistanceFieldRenderStorage> distanceField;
+        UniquePtr<MeshCardsRenderStorage> cards;
         StreamedBulkRenderStreamSource* distanceFieldSource = nullptr;
     };
 

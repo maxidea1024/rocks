@@ -273,6 +273,17 @@ public:
         return rows_[row].distanceField;
     }
 
+    // 머티리얼을 기다리는(Wait) section이 있는가다.
+    bool HasWaitingSections(uint32 row) const noexcept {
+        return rows_[row].waiting != 0;
+    }
+
+    // 행의 모습을 정하는 머티리얼의 배정·판정·렌더 상태를 다시 본 횟수다. 값이 바뀌었으면 찍어 둔
+    // 표면(Radia surface cache — 37.5f절)을 다시 찍는다.
+    uint64 MaterialStamp(uint32 row) const noexcept {
+        return rows_[row].materialStamp;
+    }
+
     // 그리기 거리와 WPO 끄기 거리의 배율이다(SetViewDistanceScale).
     double ViewDistanceScale() const noexcept {
         return viewDistanceScale_;
@@ -508,6 +519,8 @@ private:
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
         bool distanceField = false;
+        // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
+        uint64 materialStamp = 0;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).

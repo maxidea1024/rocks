@@ -5302,6 +5302,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::emissiveLightSource_",
+      "id": "c2f9a76e150d4697bf63fb32ba19d40e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::generateOverlapEvents_",
       "id": "fe66f2756dd7462fa13ae353dc287e74",
       "aliases": [],

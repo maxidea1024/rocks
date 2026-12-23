@@ -43,10 +43,11 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
       materials_(allocator), sparseVolumeTextures_(allocator),
-      sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), scenes_(allocator),
-      gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
-      editorPicks_(allocator), editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
-      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
+      sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), radia_(allocator),
+      scenes_(allocator), gpuScenes_(allocator), instanceIndices_(allocator),
+      instanceCandidates_(allocator), editorPicks_(allocator), editorPickInstanceIds_(allocator),
+      editorSelectedRows_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
+      maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
@@ -131,6 +132,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     viewDistanceScale_ = settings.viewDistanceScale;
     particleSettings_ = settings.particles;
     distanceFields_.SetSettings(settings.distanceFields);
+    radia_.SetSettings(settings.radia);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -333,6 +335,11 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
+    // Radia 장면(37.5f절 3.5)이다. 전역 거리장의 범위를 쓰므로 그 갱신 뒤다.
+    if (auto updated = radia_.Update(scene, distanceFields_, packet.views, frame); !updated) {
+        return updated;
+    }
+
     sceneConstants_ = ComputeSceneConstants(scene.Lights(), gpuScene.InstanceCount());
     // sky light 프레임 값과 장면 capture sky 계획(30.3절 RS7b5c2 — sky face view가 BuildViews에서
     // 반사 capture view 앞에 덧붙는다)이다.
@@ -450,6 +457,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
         if (scenes_[index]->Id() == id) {
             scenes_[index]->Clear(meshes_, materials_);
             distanceFields_.RemoveScene(id);
+            radia_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
             for (usize entry = 0; entry < history_.Size(); ++entry) {
@@ -532,10 +540,18 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
         ++consumed;
         const RenderMeshDistanceFieldDesc* field = add.desc.distanceField;
         auto added = meshes_.Add(add.id, add.desc);
+        if (added && add.desc.cards != nullptr) {
+            added = radia_.TrackMesh(add.id.slot.index, *add.desc.cards);
+            if (!added) {
+                (void)meshes_.Remove(add.id);
+            }
+        }
+
         if (added && field != nullptr) {
             // 스트리밍이 거리장 소스를 받는다. 받지 못하면 메시도 뺀다.
             added = distanceFields_.TrackMesh(add.id.slot.index, *field);
             if (!added) {
+                radia_.UntrackMesh(add.id.slot.index);
                 (void)meshes_.Remove(add.id);
             }
         }
@@ -570,6 +586,7 @@ void Renderer::RemoveMeshes(const SceneChangeList& changes) noexcept {
                        id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
         } else {
             distanceFields_.UntrackMesh(id.slot.index);
+            radia_.UntrackMesh(id.slot.index);
         }
     }
 }

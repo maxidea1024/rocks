@@ -94,7 +94,10 @@ enum RenderInstanceFlagBits : uint32 {
     // 동적 간접 조명에 기여하지 않는다(UE bAffectDynamicIndirectLighting 거짓).
     RenderInstanceNoDynamicIndirect = 1u << 16,
     // 숨어도 간접 조명에 기여한다(UE bAffectIndirectLightingWhileHidden).
-    RenderInstanceIndirectWhileHidden = 1u << 17
+    RenderInstanceIndirectWhileHidden = 1u << 17,
+    // 발광 표면이 광원 구실을 한다(UE bEmissiveLightSource). Radia가 작거나 먼 카드도
+    // 남긴다(Renderer 37.5f절).
+    RenderInstanceEmissiveLightSource = 1u << 18
 };
 
 struct RenderInstanceDesc {

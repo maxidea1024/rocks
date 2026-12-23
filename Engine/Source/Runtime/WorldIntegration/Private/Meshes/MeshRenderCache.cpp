@@ -300,6 +300,22 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 entry.staticStreams->desc.distanceField = &entry.distanceField->desc;
             }
 
+            if (asset.distanceField.IsPresent() && asset.cards.IsPresent()) {
+                auto storage = UniquePtr<MeshCardsRenderStorage>::TryMake(allocator_, allocator_);
+                if (!storage) {
+                    error = storage.Error();
+                    return;
+                }
+
+                if (auto made = MakeMeshCardsRenderDesc(asset.cards, *storage.Value()); !made) {
+                    error = made.Error();
+                    return;
+                }
+
+                entry.cards = Move(storage.Value());
+                entry.staticStreams->desc.cards = &entry.cards->desc;
+            }
+
             upload(bytes.Value(), lod.data.rawBytes, [](uint8*) noexcept {});
             if (error == ErrorCode::None) {
                 entry.info.desc = &entry.staticStreams->desc;

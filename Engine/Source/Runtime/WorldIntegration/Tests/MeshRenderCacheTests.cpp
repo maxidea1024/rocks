@@ -7,6 +7,8 @@
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Base/Endian.h>
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -53,6 +55,8 @@ constexpr uint32 FineCells = 8;
 constexpr uint32 FineFieldBytes = FineCells * 4 + 512;
 constexpr uint32 CoarseFieldBytes = 4 + 512;
 
+constexpr uint32 NoCard = NumericLimits<uint32>::Max();
+
 // 장면 메시 하나의 정의다.
 struct MeshNode {
     uint64 id = 0;
@@ -61,6 +65,8 @@ struct MeshNode {
     // 참이면 위치 형식이 Float4다(기술 계약 위반 InvalidArgument — 예약한 handle을 Retire).
     bool badPositions = false;
     FieldKind field = FieldKind::None;
+    // NoCard가 아니면 카드 하나를 이 방향으로 둔다(StaticMeshCardDirections 이상이면 손상).
+    uint32 cardDirection = NoCard;
 };
 
 // 정적 메시 키다(LOD 0 — Renderer 38.5d절 RS12d2).
@@ -194,6 +200,19 @@ struct MeshRig {
             MeshRenderSection section;
             section.materialIndex = 2;
             section.triangleCount = 2;
+            if (node.cardDirection != NoCard) {
+                StaticMeshCard card;
+                card.center = Vec3(0.0f, 0.0f, 45.0f);
+                card.halfExtent = Vec3(50.0f, 40.0f, 5.0f);
+                card.direction = node.cardDirection;
+                value.cards.bounds.min = Vec3d::Splat(-50.0);
+                value.cards.bounds.max = Vec3d::Splat(50.0);
+                value.cards.mostlyTwoSided = true;
+                if (!value.cards.cards.TryPushBack(card)) {
+                    return false;
+                }
+            }
+
             if (node.field != FieldKind::None &&
                 !FillDistanceField(value.distanceField, node.field, fineRef, coarseRef)) {
                 return false;
@@ -598,6 +617,34 @@ TEST(WorldIntegration_MeshRenderCacheDistanceField) {
     CHECK(source->References() == 1);
     CHECK(stream.Read(read, false).Error() == ErrorCode::ShuttingDown);
     stream.OnRendererReleased();
+}
+
+// 카드는 거리장이 있을 때만 기술에 실리고, 틀린 카드는 메시를 실패로 만든다(Renderer 37.5f절 3.1).
+TEST(WorldIntegration_MeshRenderCacheCards) {
+    constexpr uint64 MeshC = MeshB + 1;
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA, false, false, FieldKind::Streamed, 5u}));
+    REQUIRE(rig.AddMesh({MeshB, false, false, FieldKind::None, 5u}));
+    REQUIRE(rig.AddMesh({MeshC, false, false, FieldKind::Streamed, StaticMeshCardDirections}));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    for (const uint64 mesh : {MeshA, MeshB, MeshC}) {
+        REQUIRE(cache.Acquire(StaticKey(FixedId(mesh))));
+    }
+
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 3);
+    REQUIRE(rig.InfoOf(MeshA).desc != nullptr && rig.InfoOf(MeshB).desc != nullptr);
+    const render::RenderMeshCardsDesc* cards = rig.InfoOf(MeshA).desc->cards;
+    REQUIRE(cards != nullptr && cards->cards.Size() == 1);
+    CHECK(cards->boundsMin == Vec3(-50.0f, -50.0f, -50.0f) &&
+          cards->boundsMax == Vec3(50.0f, 50.0f, 50.0f) && cards->mostlyTwoSided);
+    CHECK(cards->cards[0].center == Vec3(0.0f, 0.0f, 45.0f) &&
+          cards->cards[0].halfExtent == Vec3(50.0f, 40.0f, 5.0f) && cards->cards[0].direction == 5);
+    CHECK(rig.InfoOf(MeshB).desc->cards == nullptr);
+    const MeshRenderInfo broken = rig.InfoOf(MeshC);
+    CHECK(broken.state == MeshRenderState::Failed && broken.error == ErrorCode::CorruptData);
 }
 
 // 고운 mip을 스트리밍할 수 없으면 가장 거친 mip만 쓰고, 기록 크기가 틀리면 메시가 실패한다.

@@ -1150,6 +1150,7 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
 
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
+    ++sections.materialStamp;
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;

@@ -164,6 +164,12 @@ public:
         return states_[clipmap].placed;
     }
 
+    // 빠른 카메라에서 민 원점이다(가장 큰 clipmap의 것 — UE GetGlobalDistanceFieldViewOrigin). 한
+    // 번도 갱신하지 않았으면 origin 그대로다.
+    Vec3d PushedOrigin(const Vec3d& origin) const noexcept {
+        return valid_ ? ClipmapOrigin(layout_.clipmapCount - 1, origin) : origin;
+    }
+
     Span<const GlobalDistanceFieldUpdateBox> Boxes(uint32 clipmap,
                                                    GlobalDistanceFieldLayer layer) const noexcept;
 

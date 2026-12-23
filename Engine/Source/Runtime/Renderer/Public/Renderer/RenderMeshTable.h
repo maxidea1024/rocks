@@ -101,7 +101,8 @@ private:
 // 어긋난 index offset의 그리기를 조용히 무시한다). 천 섹션(38.5e절 RS12e)은 skinned 메시·정점 수
 // 있음, section 번호 범위 안·엄격 증가, dataIndex 중복 없음, 영향 수 1·5, 정점 구간이 비지 않고
 // 메시 정점 안, requiredSimVertices > 0, 매핑 버퍼 있음·시작 byte 4의 배수여야 한다. 거리장(37.5b절
-// RD2a)은 정적 메시만이고 ValidateRenderMeshDistanceField를 통과해야 한다.
+// RD2a)은 정적 메시만이고 ValidateRenderMeshDistanceField를 통과해야 한다. 카드(37.5f절 RD3b)는
+// 거리장이 있는 메시만이고 ValidateRenderMeshCards를 통과해야 한다.
 ROCKS_RENDERER_API Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept;
 
 } // namespace rocks::render

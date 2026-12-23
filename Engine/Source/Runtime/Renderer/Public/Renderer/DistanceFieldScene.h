@@ -9,6 +9,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Renderer/DirtyElementList.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -94,7 +95,7 @@ public:
     }
 
     Span<const ElementRange> DirtyRows() const noexcept {
-        return dirtyRanges_.View();
+        return dirty_.Ranges();
     }
 
     void MarkUploaded() noexcept;
@@ -159,15 +160,12 @@ private:
     void UnlinkAsset(uint32 object) noexcept;
     // 새로 올라온 mip의 객체 상자를 낸다.
     Result<void> CollectRefined(const MeshDistanceFieldStreaming& streaming) noexcept;
-    Result<void> MarkDirty(uint32 object) noexcept;
-    Result<void> BuildDirtyRanges() noexcept;
     void SetWanted(Object& object, uint32 wanted, MeshDistanceFieldStreaming& streaming) noexcept;
 
     Array<Object> objects_;
     Array<uint32> objectOfRow_;
     Array<shader::ShaderFloat4> rows_;
-    Array<uint32> dirtyObjects_;
-    Array<ElementRange> dirtyRanges_;
+    DirtyElementList dirty_;
     // 0은 움직이지 않는 객체, 1은 움직일 수 있는 객체다.
     Array<Box<double>> modified_[2];
     Array<Box<double>> refined_[2];

@@ -9,6 +9,7 @@
 #include <Renderer/RendererSystemSettings.h>
 
 #include "GlobalDistanceFieldCVars.h"
+#include "RadiaCVars.h"
 
 // 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
 // ShadowSetup.cpp·ConsoleManager.cpp·SceneVisibility.cpp·ScreenSpaceRayTracing.cpp·MobileSSR.cpp·
@@ -485,6 +486,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterRadiaCVars(context); !registered) {
+        return registered;
+    }
+
     return context.Register(
         cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
         cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
@@ -570,6 +575,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.distanceFields.visualizeMonochrome =
         cvars::DistanceFieldsVisualizeMonochromeVar.Get() != 0;
     settings.distanceFields.global = GlobalDistanceFieldSettingsFromCVars();
+    settings.radia = RadiaSettingsFromCVars();
     return settings;
 }
 

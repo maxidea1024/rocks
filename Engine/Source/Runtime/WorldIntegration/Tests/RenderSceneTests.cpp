@@ -280,8 +280,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
 
-    // 거리장·간접 조명 기여 셋(Renderer 37.5b절 RD2a)이다.
+    // 거리장·간접 조명 기여 셋(Renderer 37.5b절 RD2a)과 발광 광원(37.5f절 RD3b)이다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetEmissiveLightSource(true);
         value.SetAffectDistanceFieldLighting(false);
         value.SetAffectDynamicIndirectLighting(false);
         value.SetAffectIndirectLightingWhileHidden(true);
@@ -290,8 +291,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     CHECK(flags ==
           (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
            render::RenderInstanceNoDistanceField | render::RenderInstanceNoDynamicIndirect |
-           render::RenderInstanceIndirectWhileHidden));
+           render::RenderInstanceIndirectWhileHidden | render::RenderInstanceEmissiveLightSource));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetEmissiveLightSource(false);
         value.SetAffectDistanceFieldLighting(true);
         value.SetAffectIndirectLightingWhileHidden(false);
     }));

@@ -7,6 +7,7 @@
 #include <GraphicsTypes/VertexFormat.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshClothSection.h>
+#include <RenderData/RenderMeshCards.h>
 #include <RenderData/RenderMeshDistanceField.h>
 
 // 렌더 메시 기술이다(Docs/Design/Renderer 22.5절). 게임 lane이 버퍼를 렌더 lane에 올린
@@ -106,6 +107,9 @@ struct RenderMeshDesc {
     // 거리장이다(Renderer 37.5b절 RD2a — 정적 메시만, 없으면 null). 가리키는 값은 추가를 적용할 때
     // 복사한다.
     const RenderMeshDistanceFieldDesc* distanceField = nullptr;
+    // Radia 카드다(Renderer 37.5f절 RD3b — 거리장이 있는 메시만, 없으면 null). 가리키는 값은 추가를
+    // 적용할 때 복사한다.
+    const RenderMeshCardsDesc* cards = nullptr;
 };
 
 } // namespace rocks::render

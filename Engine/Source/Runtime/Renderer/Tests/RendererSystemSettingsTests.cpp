@@ -104,6 +104,7 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.distanceFields.forceMips == 0);
     CHECK(system.distanceFields.surfaceExpand == distanceFields.surfaceExpand);
     CHECK(system.distanceFields.global == distanceFields.global);
+    CHECK(system.radia == render::RadiaSettings{});
 
     render::RendererDesc applied;
     render::RendererGpuDesc appliedGpu;
@@ -201,6 +202,25 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.global.not_covered_min_step_scale", "3"));
     REQUIRE(Assign(context, "render.distance_fields.global.dithered_step_threshold", "0.25"));
     REQUIRE(Assign(context, "render.distance_fields.global.dithered_trace_threshold", "0.75"));
+    REQUIRE(Assign(context, "render.radia.keep_scene", "1"));
+    REQUIRE(Assign(context, "render.radia.fast_camera", "1"));
+    REQUIRE(Assign(context, "render.radia.mesh_cards.min_size", "20"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.atlas_size", "2048"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.captures_per_frame", "100"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.capture_factor", "16"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.capture_margin", "500"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.removes_per_frame", "32"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.refresh_fraction", "0.25"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.invalidation", "0"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.texel_density_scale", "50"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.max_texel_density", "0.5"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.min_resolution", "8"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.orthographic_min_resolution", "0"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.max_resolution", "256"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.fixed_resolution", "64"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.keep_unused_frames", "32"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.recapture_every_frame", "1"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.freeze", "1"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
 
@@ -259,6 +279,27 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     globalField.ditheredStepThreshold = 0.25f;
     globalField.ditheredTraceThreshold = 0.75f;
     CHECK(system.distanceFields.global == globalField);
+    render::RadiaSettings radia;
+    radia.keepScene = true;
+    radia.fastCamera = true;
+    radia.minCardSize = 20.0f;
+    radia.atlasSize = 2048;
+    radia.capturesPerFrame = 100;
+    radia.captureFactor = 16.0f;
+    radia.captureMargin = 500.0f;
+    radia.removesPerFrame = 32;
+    radia.refreshFraction = 0.25f;
+    radia.invalidation = false;
+    radia.texelDensityScale = 50.0f;
+    radia.maxTexelDensity = 0.5f;
+    radia.minResolution = 8;
+    radia.orthographicMinResolution = 0;
+    radia.maxResolution = 256;
+    radia.fixedResolution = 64;
+    radia.keepUnusedFrames = 32;
+    radia.recaptureEveryFrame = true;
+    radia.freeze = true;
+    CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();

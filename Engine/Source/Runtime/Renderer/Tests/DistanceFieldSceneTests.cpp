@@ -1,4 +1,5 @@
 #include "MeshDistanceFieldTestData.h"
+#include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
@@ -27,53 +28,15 @@ namespace distance_field_scene_tests_file {
 
 using distance_field_test::Field;
 using distance_field_test::FieldSource;
+using renderer_test::BoxMesh;
+using renderer_test::BoxMeshId;
+using renderer_test::InstanceAddOf;
+using renderer_test::InstanceId;
+using renderer_test::PlainInstanceFlags;
+using renderer_test::TranslationOf;
 
 constexpr RenderSceneId Scene{11, 1, 0};
 constexpr uint32 FrameSlots = 2;
-constexpr uint32 PlainFlags = RenderInstanceVisible | RenderInstanceCastShadow;
-
-RenderInstanceId Instance(uint32 index, uint32 generation = 1) noexcept {
-    return RenderInstanceId{SlotHandle{index, generation}};
-}
-
-RenderMeshId MeshId(uint32 index = 0) noexcept {
-    return RenderMeshId{SlotHandle{index, 1}};
-}
-
-// 메시 상자가 거리장 상자와 같은 메시다.
-struct FieldMesh {
-    explicit FieldMesh(double extent) noexcept {
-        stream.buffer = RenderBufferRef{SlotHandle{0, 1}};
-        stream.stride = 12;
-        section = RenderMeshSection{0, 36};
-        desc.streams = Span<const RenderVertexStreamDesc>(&stream, 1);
-        desc.indices.buffer = RenderBufferRef{SlotHandle{1, 1}};
-        desc.sections = Span<const RenderMeshSection>(&section, 1);
-        desc.bounds.extent = Vec3d::Splat(extent);
-        desc.bounds.sphereRadius = desc.bounds.extent.Length();
-    }
-
-    RenderVertexStreamDesc stream;
-    RenderMeshSection section;
-    RenderMeshDesc desc;
-};
-
-RenderInstanceAdd AddOf(uint32 index, const Mat4d& localToWorld, uint32 flags = PlainFlags,
-                        RenderMeshId mesh = MeshId()) noexcept {
-    RenderInstanceAdd add;
-    add.id = Instance(index);
-    add.desc.mesh = mesh;
-    add.desc.localToWorld = localToWorld;
-    add.desc.actorWorldPosition = localToWorld.GetTranslation();
-    add.desc.flags = flags;
-    add.desc.sectionMaterials = renderer_test::DrawSectionMaterials;
-    return add;
-}
-
-Mat4d At(double x, double y = 0.0, double z = 0.0) noexcept {
-    return Mat4d::Translation(Vec3d(x, y, z));
-}
-
 // 반 크기 50 cm 구 메시 0(거리장 있음)과 메시 1(거리장 없음)이 있는 장면이다.
 struct Bench {
     explicit Bench(uint32 capacity = 64) noexcept
@@ -83,7 +46,8 @@ struct Bench {
           objects(allocator) {
         streaming.SetAtlasDepthLimit(32);
         ready = materials.ready && field.BuildSphere(50.0, 0.8, 4, 3) &&
-                meshes.Add(MeshId(), mesh.desc).IsOk() && meshes.Add(MeshId(1), mesh.desc).IsOk() &&
+                meshes.Add(BoxMeshId(), mesh.desc).IsOk() &&
+                meshes.Add(BoxMeshId(1), mesh.desc).IsOk() &&
                 streaming.Track(0, field.Desc(&source)).IsOk();
     }
 
@@ -122,7 +86,7 @@ struct Bench {
     }
 
     bool Remove(uint32 index) noexcept {
-        const RenderInstanceId id = Instance(index);
+        const RenderInstanceId id = InstanceId(index);
         SceneChangeList changes;
         changes.removes = Span<const RenderInstanceId>(&id, 1);
         return Apply(changes);
@@ -130,7 +94,7 @@ struct Bench {
 
     bool Move(uint32 index, const Mat4d& localToWorld) noexcept {
         RenderInstanceTransform transform;
-        transform.id = Instance(index);
+        transform.id = InstanceId(index);
         transform.localToWorld = localToWorld;
         transform.actorWorldPosition = localToWorld.GetTranslation();
         SceneChangeList changes;
@@ -147,7 +111,7 @@ struct Bench {
     SystemAllocator allocator;
     Field field;
     FieldSource source;
-    FieldMesh mesh;
+    BoxMesh mesh;
     RenderMeshTable meshes;
     renderer_test::ReadyMaterials materials;
     RenderScene scene;
@@ -167,11 +131,11 @@ TEST(DistanceFieldScene_IncludesContributingRows) {
         bool included;
     };
     const Case cases[] = {
-        {PlainFlags, true},
+        {PlainInstanceFlags, true},
         {RenderInstanceVisible, true},
         {RenderInstanceVisible | RenderInstanceNoDynamicIndirect, false},
-        {PlainFlags | RenderInstanceNoDynamicIndirect, true},
-        {PlainFlags | RenderInstanceNoDistanceField, false},
+        {PlainInstanceFlags | RenderInstanceNoDynamicIndirect, true},
+        {PlainInstanceFlags | RenderInstanceNoDistanceField, false},
         {RenderInstanceCastShadow, true},
         {0, false},
         {RenderInstanceIndirectWhileHidden, true},
@@ -184,7 +148,7 @@ TEST(DistanceFieldScene_IncludesContributingRows) {
     Array<RenderInstanceAdd> adds(bench.allocator);
     uint32 row = 0;
     for (const Case& entry : cases) {
-        REQUIRE(adds.TryPushBack(AddOf(row, At(row * 200.0), entry.flags)));
+        REQUIRE(adds.TryPushBack(InstanceAddOf(row, TranslationOf(row * 200.0), entry.flags)));
         ++row;
     }
 
@@ -192,12 +156,13 @@ TEST(DistanceFieldScene_IncludesContributingRows) {
     // 축 하나가 너무 납작함, 경계 반지름이 너무 큼, 그 바로 안쪽, 거리장이 없는 메시다.
     const double radius = bench.mesh.desc.bounds.sphereRadius;
     REQUIRE(adds.TryPushBack(
-        AddOf(row++, Mat4d::Scale(Vec3d(1.0, 1.0, 0.5 * DistanceFieldMinObjectScale)))));
+        InstanceAddOf(row++, Mat4d::Scale(Vec3d(1.0, 1.0, 0.5 * DistanceFieldMinObjectScale)))));
+    REQUIRE(adds.TryPushBack(InstanceAddOf(
+        row++, Mat4d::Scale(Vec3d::Splat(1.001 * DistanceFieldMaxObjectRadius / radius)))));
+    REQUIRE(adds.TryPushBack(InstanceAddOf(
+        row++, Mat4d::Scale(Vec3d::Splat(0.999 * DistanceFieldMaxObjectRadius / radius)))));
     REQUIRE(adds.TryPushBack(
-        AddOf(row++, Mat4d::Scale(Vec3d::Splat(1.001 * DistanceFieldMaxObjectRadius / radius)))));
-    REQUIRE(adds.TryPushBack(
-        AddOf(row++, Mat4d::Scale(Vec3d::Splat(0.999 * DistanceFieldMaxObjectRadius / radius)))));
-    REQUIRE(adds.TryPushBack(AddOf(row++, At(0.0), PlainFlags, MeshId(1))));
+        InstanceAddOf(row++, TranslationOf(0.0), PlainInstanceFlags, BoxMeshId(1))));
     REQUIRE(bench.Add(adds.View()));
 
     for (uint32 index = 0; index < first; ++index) {
@@ -210,7 +175,8 @@ TEST(DistanceFieldScene_IncludesContributingRows) {
     CHECK(bench.objects.ObjectOf(first + 3) == NoDistanceFieldObject);
 
     // 플래그가 바뀌면 다시 본다.
-    const RenderInstanceFlagsUpdate updates[] = {{Instance(0), 0}, {Instance(6), PlainFlags}};
+    const RenderInstanceFlagsUpdate updates[] = {{InstanceId(0), 0},
+                                                 {InstanceId(6), PlainInstanceFlags}};
     SceneChangeList changes;
     changes.flagUpdates = updates;
     REQUIRE(bench.Apply(changes));
@@ -243,7 +209,7 @@ TEST(DistanceFieldScene_MaterialsDecideTheRows) {
     REQUIRE(bench.materials.table.Add(ids[2], sky.Desc()));
     RenderInstanceAdd adds[3];
     for (uint32 index = 0; index < 3; ++index) {
-        adds[index] = AddOf(index, At(index * 200.0));
+        adds[index] = InstanceAddOf(index, TranslationOf(index * 200.0));
         adds[index].desc.sectionMaterials = Span<const RenderMaterialId>(&ids[index], 1);
     }
 
@@ -254,7 +220,7 @@ TEST(DistanceFieldScene_MaterialsDecideTheRows) {
 
     // 머티리얼을 바꾸면 다시 본다.
     RenderMaterialAssignment assignment;
-    assignment.instance = Instance(0);
+    assignment.instance = InstanceId(0);
     assignment.material = ids[1];
     SceneChangeList changes;
     changes.materialAssignments = Span<const RenderMaterialAssignment>(&assignment, 1);
@@ -266,7 +232,9 @@ TEST(DistanceFieldScene_MaterialsDecideTheRows) {
 TEST(DistanceFieldScene_RemovalMovesTheLastObject) {
     Bench bench;
     REQUIRE(bench.ready);
-    const RenderInstanceAdd adds[] = {AddOf(0, At(0.0)), AddOf(1, At(300.0)), AddOf(2, At(600.0))};
+    const RenderInstanceAdd adds[] = {InstanceAddOf(0, TranslationOf(0.0)),
+                                      InstanceAddOf(1, TranslationOf(300.0)),
+                                      InstanceAddOf(2, TranslationOf(600.0))};
     REQUIRE(bench.Add(adds));
     CHECK(bench.objects.ObjectCount() == 3 && bench.objects.EverythingChanged());
     REQUIRE(bench.objects.DirtyRows().Size() == 1);
@@ -297,15 +265,16 @@ TEST(DistanceFieldScene_RemovalMovesTheLastObject) {
 TEST(DistanceFieldScene_ResyncsAfterMissedApplies) {
     Bench bench;
     REQUIRE(bench.ready);
-    const RenderInstanceAdd first[] = {AddOf(0, At(0.0)), AddOf(1, At(300.0))};
+    const RenderInstanceAdd first[] = {InstanceAddOf(0, TranslationOf(0.0)),
+                                       InstanceAddOf(1, TranslationOf(300.0))};
     REQUIRE(bench.Add(first));
     bench.objects.MarkUploaded();
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(!bench.objects.EverythingChanged() && bench.objects.DirtyRows().IsEmpty());
 
     // 끈 동안 하나를 빼고 하나를 넣는다.
-    const RenderInstanceId removed = Instance(0);
-    const RenderInstanceAdd added = AddOf(2, At(900.0));
+    const RenderInstanceId removed = InstanceId(0);
+    const RenderInstanceAdd added = InstanceAddOf(2, TranslationOf(900.0));
     SceneChangeList missed;
     missed.removes = Span<const RenderInstanceId>(&removed, 1);
     missed.adds = Span<const RenderInstanceAdd>(&added, 1);
@@ -342,29 +311,30 @@ TEST(DistanceFieldScene_ReportsModifiedBounds) {
     REQUIRE(bench.ready);
     REQUIRE(bench.Apply(SceneChangeList{}));
     const Vec3d half = Vec3d::Splat(50.0);
-    const RenderInstanceAdd adds[] = {AddOf(0, At(0.0)),
-                                      AddOf(1, At(1000.0), PlainFlags | RenderInstanceMovable)};
+    const RenderInstanceAdd adds[] = {
+        InstanceAddOf(0, TranslationOf(0.0)),
+        InstanceAddOf(1, TranslationOf(1000.0), PlainInstanceFlags | RenderInstanceMovable)};
     REQUIRE(bench.Add(adds));
     REQUIRE(bench.objects.ModifiedStaticBounds().Size() == 1 &&
             bench.objects.ModifiedMovingBounds().Size() == 1);
     CHECK(SameBox(bench.objects.ModifiedStaticBounds()[0], Vec3d(), half));
     CHECK(SameBox(bench.objects.ModifiedMovingBounds()[0], Vec3d(1000.0, 0.0, 0.0), half));
 
-    REQUIRE(bench.Move(1, At(1040.0)));
+    REQUIRE(bench.Move(1, TranslationOf(1040.0)));
     CHECK(bench.objects.ModifiedStaticBounds().IsEmpty());
     REQUIRE(bench.objects.ModifiedMovingBounds().Size() == 1);
     CHECK(SameBox(bench.objects.ModifiedMovingBounds()[0], Vec3d(1020.0, 0.0, 0.0),
                   Vec3d(70.0, 50.0, 50.0)));
 
-    REQUIRE(bench.Move(1, At(5000.0)));
+    REQUIRE(bench.Move(1, TranslationOf(5000.0)));
     REQUIRE(bench.objects.ModifiedMovingBounds().Size() == 2);
     CHECK(SameBox(bench.objects.ModifiedMovingBounds()[0], Vec3d(1040.0, 0.0, 0.0), half));
     CHECK(SameBox(bench.objects.ModifiedMovingBounds()[1], Vec3d(5000.0, 0.0, 0.0), half));
 
     // 작은 이동은 모이면 알린다(마지막으로 알린 자리와 견준다).
-    REQUIRE(bench.Move(1, At(5000.006)));
+    REQUIRE(bench.Move(1, TranslationOf(5000.006)));
     CHECK(bench.objects.ModifiedMovingBounds().IsEmpty());
-    REQUIRE(bench.Move(1, At(5000.012)));
+    REQUIRE(bench.Move(1, TranslationOf(5000.012)));
     CHECK(bench.objects.ModifiedMovingBounds().Size() == 1);
 
     REQUIRE(bench.Remove(0));
@@ -372,7 +342,7 @@ TEST(DistanceFieldScene_ReportsModifiedBounds) {
     CHECK(SameBox(bench.objects.ModifiedStaticBounds()[0], Vec3d(), half));
 
     // 움직임 여부가 바뀌면 두 목록 모두에 나온다.
-    const RenderInstanceFlagsUpdate update{Instance(1), PlainFlags};
+    const RenderInstanceFlagsUpdate update{InstanceId(1), PlainInstanceFlags};
     SceneChangeList changes;
     changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
     REQUIRE(bench.Apply(changes));
@@ -386,11 +356,12 @@ TEST(DistanceFieldScene_RefinedBoundsFollowTheStreamedMips) {
     REQUIRE(bench.ready);
     const DistanceFieldViewRange view{};
     bench.views = Span<const DistanceFieldViewRange>(&view, 1);
-    const uint32 movingFlags = PlainFlags | RenderInstanceMovable;
+    const uint32 movingFlags = PlainInstanceFlags | RenderInstanceMovable;
     // 넷째는 숨어 있어 전역 거리장에 들어가지 않는다.
-    const RenderInstanceAdd adds[] = {AddOf(0, At(0.0)), AddOf(1, At(300.0), movingFlags),
-                                      AddOf(2, At(600.0)),
-                                      AddOf(3, At(900.0), RenderInstanceCastShadow)};
+    const RenderInstanceAdd adds[] = {
+        InstanceAddOf(0, TranslationOf(0.0)), InstanceAddOf(1, TranslationOf(300.0), movingFlags),
+        InstanceAddOf(2, TranslationOf(600.0)),
+        InstanceAddOf(3, TranslationOf(900.0), RenderInstanceCastShadow)};
     REQUIRE(bench.Add(adds));
     REQUIRE(bench.streaming.Update());
     bench.streaming.MarkUploaded();
@@ -419,7 +390,7 @@ TEST(DistanceFieldScene_RefinedBoundsFollowTheStreamedMips) {
           bench.objects.RefinedMovingBounds().IsEmpty());
 
     // 보임이 바뀌면 그 자리가 바뀐 자리로 나온다.
-    const RenderInstanceFlagsUpdate update{Instance(3), PlainFlags};
+    const RenderInstanceFlagsUpdate update{InstanceId(3), PlainInstanceFlags};
     SceneChangeList changes;
     changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
     REQUIRE(bench.Apply(changes));
@@ -452,7 +423,7 @@ TEST(DistanceFieldScene_WantedMipsFollowTheViews) {
     REQUIRE(bench.ready);
     Array<RenderInstanceAdd> adds(bench.allocator);
     for (uint32 index = 0; index < Count; ++index) {
-        REQUIRE(adds.TryPushBack(AddOf(index, At(0.0))));
+        REQUIRE(adds.TryPushBack(InstanceAddOf(index, TranslationOf(0.0))));
     }
 
     bench.views = one;
@@ -474,7 +445,7 @@ TEST(DistanceFieldScene_WantedMipsFollowTheViews) {
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(wanting(1) == 4096);
     bench.views = one;
-    REQUIRE(bench.Move(0, At(10.0)));
+    REQUIRE(bench.Move(0, TranslationOf(10.0)));
     CHECK(bench.objects.WantedMipsOf(bench.objects.ObjectOf(0)) == 1 && wanting(1) == Count);
 }
 
@@ -482,7 +453,8 @@ TEST(DistanceFieldScene_WantedMipsFollowTheViews) {
 TEST(DistanceFieldScene_FillsLateGpuRows) {
     Bench bench(1);
     REQUIRE(bench.ready);
-    const RenderInstanceAdd adds[] = {AddOf(0, At(0.0)), AddOf(1, At(300.0))};
+    const RenderInstanceAdd adds[] = {InstanceAddOf(0, TranslationOf(0.0)),
+                                      InstanceAddOf(1, TranslationOf(300.0))};
     REQUIRE(bench.Add(adds));
     REQUIRE(bench.objects.ObjectCount() == 2);
     CHECK(bench.RowOf(0)[DistanceFieldObjectExtent].w == 0.0f &&
@@ -518,7 +490,7 @@ TEST(DistanceFieldScene_ObjectRowsKeepPrecision) {
     for (const Case& entry : cases) {
         Bench bench;
         REQUIRE(bench.ready);
-        RenderInstanceAdd add = AddOf(0, entry.matrix);
+        RenderInstanceAdd add = InstanceAddOf(0, entry.matrix);
         add.desc.maxDrawDistance = 3000.0;
         add.desc.minDrawDistance = 20.0;
         REQUIRE(bench.Add(Span<const RenderInstanceAdd>(&add, 1)));
@@ -553,8 +525,8 @@ TEST(DistanceFieldScene_ObjectRowsKeepPrecision) {
     // 균일 배율이면 구까지의 해석 거리와 같다. 상자 밖은 상자까지의 거리만큼 크게 나올 수 있다.
     Bench bench;
     REQUIRE(bench.ready);
-    const RenderInstanceAdd add = AddOf(0, Mat4d::Scale(Vec3d::Splat(4.0)) * MakeRotation(turn) *
-                                               Mat4d::Translation(farPosition));
+    const RenderInstanceAdd add = InstanceAddOf(
+        0, Mat4d::Scale(Vec3d::Splat(4.0)) * MakeRotation(turn) * Mat4d::Translation(farPosition));
     REQUIRE(bench.Add(Span<const RenderInstanceAdd>(&add, 1)));
     const double voxel = bench.field.VoxelSize(0) * 200.0;
     for (const double distance : {130.0, 155.0, 160.0, 170.0}) {
@@ -609,7 +581,7 @@ struct RendererBench {
     Field field;
     // 렌더러가 소멸할 때 소스를 놓으므로 소스가 먼저다.
     FieldSource source;
-    FieldMesh mesh;
+    BoxMesh mesh;
     renderer_test::TestMaterial material;
     RenderMeshDistanceFieldDesc fieldDesc;
     Renderer renderer;
@@ -621,8 +593,8 @@ TEST(RendererDistanceFields_ActiveOnlyWhileRequested) {
     REQUIRE(bench.ready);
     const RenderMaterialAdd materialAdds[] = {
         {renderer_test::DrawMaterialId, bench.material.Desc()}};
-    const RenderMeshAdd meshAdds[] = {{MeshId(), bench.mesh.desc}};
-    const RenderInstanceAdd adds[] = {AddOf(0, At(0.0))};
+    const RenderMeshAdd meshAdds[] = {{BoxMeshId(), bench.mesh.desc}};
+    const RenderInstanceAdd adds[] = {InstanceAddOf(0, TranslationOf(0.0))};
     SceneChangeList changes;
     changes.materialAdds = materialAdds;
     changes.meshAdds = meshAdds;
@@ -665,7 +637,7 @@ TEST(RendererDistanceFields_ActiveOnlyWhileRequested) {
     REQUIRE(bench.Frame());
     REQUIRE(bench.renderer.RemoveScene(Scene));
     CHECK(fields.FindScene(Scene) == nullptr && bench.source.releases == 0);
-    const RenderMeshId removed[] = {MeshId()};
+    const RenderMeshId removed[] = {BoxMeshId()};
     SceneChangeList removal;
     removal.meshRemoves = removed;
     REQUIRE(bench.Frame(removal));
@@ -798,7 +770,7 @@ TEST(RendererDistanceFields_VisualizationRequestsTheFields) {
 TEST(RendererDistanceFields_RejectedMeshesReleaseTheSource) {
     RendererBench bench;
     REQUIRE(bench.ready);
-    const RenderMeshAdd first[] = {{MeshId(), bench.mesh.desc}};
+    const RenderMeshAdd first[] = {{BoxMeshId(), bench.mesh.desc}};
     SceneChangeList changes;
     changes.meshAdds = first;
     REQUIRE(bench.Frame(changes));
@@ -807,7 +779,7 @@ TEST(RendererDistanceFields_RejectedMeshesReleaseTheSource) {
     // 이미 있는 id다.
     FieldSource duplicate(bench.allocator, bench.field);
     RenderMeshDistanceFieldDesc duplicateField = bench.field.Desc(&duplicate);
-    RenderMeshAdd second[] = {{MeshId(), bench.mesh.desc}};
+    RenderMeshAdd second[] = {{BoxMeshId(), bench.mesh.desc}};
     second[0].desc.distanceField = &duplicateField;
     changes.meshAdds = second;
     REQUIRE(bench.Frame(changes));
@@ -817,7 +789,7 @@ TEST(RendererDistanceFields_RejectedMeshesReleaseTheSource) {
     FieldSource broken(bench.allocator, bench.field);
     RenderMeshDistanceFieldDesc brokenField = bench.field.Desc(&broken);
     brokenField.extent.x = 0.0;
-    RenderMeshAdd third[] = {{MeshId(4), bench.mesh.desc}};
+    RenderMeshAdd third[] = {{BoxMeshId(4), bench.mesh.desc}};
     third[0].desc.distanceField = &brokenField;
     changes.meshAdds = third;
     REQUIRE(bench.Frame(changes));
@@ -828,7 +800,7 @@ TEST(RendererDistanceFields_RejectedMeshesReleaseTheSource) {
     RenderMeshTable meshes(bench.allocator);
     RenderMeshDesc bones = bench.mesh.desc;
     bones.boneCount = 1;
-    CHECK(meshes.Add(MeshId(), bones).Error() == ErrorCode::InvalidArgument);
+    CHECK(meshes.Add(BoxMeshId(), bones).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace distance_field_scene_tests_file

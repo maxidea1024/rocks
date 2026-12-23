@@ -195,8 +195,7 @@ uint32 DistanceFieldWantedMips(const Box<double>& bounds,
 }
 
 DistanceFieldScene::DistanceFieldScene(Allocator& allocator) noexcept
-    : objects_(allocator), objectOfRow_(allocator), rows_(allocator), dirtyObjects_(allocator),
-      dirtyRanges_(allocator),
+    : objects_(allocator), objectOfRow_(allocator), rows_(allocator), dirty_(allocator),
       modified_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
       refined_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
       firstOfAsset_(allocator) {
@@ -224,7 +223,7 @@ Result<void> DistanceFieldScene::Update(const RenderScene& scene, const GpuScene
         return collected;
     }
 
-    if (auto built = BuildDirtyRanges(); !built) {
+    if (auto built = dirty_.BuildRanges(ObjectCount()); !built) {
         return built;
     }
 
@@ -281,7 +280,7 @@ Result<void> DistanceFieldScene::Refresh(const RenderScene& scene, const GpuScen
             continue;
         }
 
-        if (auto marked = MarkDirty(index); !marked) {
+        if (auto marked = dirty_.Mark(index); !marked) {
             return marked;
         }
 
@@ -355,7 +354,7 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
             return reserved;
         }
 
-        if (auto marked = MarkDirty(ObjectCount()); !marked) {
+        if (auto marked = dirty_.Mark(ObjectCount()); !marked) {
             return marked;
         }
 
@@ -378,7 +377,7 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
         streaming.AddObject(asset, object.wanted);
     } else {
         Object& object = objects_[index];
-        if (auto marked = MarkDirty(index); !marked) {
+        if (auto marked = dirty_.Mark(index); !marked) {
             return marked;
         }
 
@@ -434,7 +433,7 @@ Result<void> DistanceFieldScene::RemoveObject(uint32 object,
     const Object removed = objects_[object];
     const uint32 last = ObjectCount() - 1;
     if (object != last) {
-        if (auto marked = MarkDirty(object); !marked) {
+        if (auto marked = dirty_.Mark(object); !marked) {
             return marked;
         }
     }
@@ -471,8 +470,7 @@ void DistanceFieldScene::Clear(MeshDistanceFieldStreaming& streaming) noexcept {
 
     objects_.Clear();
     rows_.Clear();
-    dirtyObjects_.Clear();
-    dirtyRanges_.Clear();
+    dirty_.Clear();
     modified_[0].Clear();
     modified_[1].Clear();
     refined_[0].Clear();
@@ -572,10 +570,6 @@ DistanceFieldScene::CollectRefined(const MeshDistanceFieldStreaming& streaming) 
     return Result<void>::Success();
 }
 
-Result<void> DistanceFieldScene::MarkDirty(uint32 object) noexcept {
-    return dirtyObjects_.TryPushBack(object);
-}
-
 void DistanceFieldScene::SetWanted(Object& object, uint32 wanted,
                                    MeshDistanceFieldStreaming& streaming) noexcept {
     if (object.wanted != wanted) {
@@ -584,33 +578,8 @@ void DistanceFieldScene::SetWanted(Object& object, uint32 wanted,
     }
 }
 
-Result<void> DistanceFieldScene::BuildDirtyRanges() noexcept {
-    dirtyRanges_.Clear();
-    dirtyObjects_.Sort();
-    const uint32 count = ObjectCount();
-    usize kept = 0;
-    for (usize index = 0; index < dirtyObjects_.Size(); ++index) {
-        const uint32 object = dirtyObjects_[index];
-        // 뒤에 빠진 자리와 같은 번호를 거른다.
-        if (object >= count || (kept != 0 && dirtyObjects_[kept - 1] == object)) {
-            continue;
-        }
-
-        dirtyObjects_[kept++] = object;
-        if (!dirtyRanges_.IsEmpty() &&
-            dirtyRanges_.Last().first + dirtyRanges_.Last().count == object) {
-            ++dirtyRanges_.Last().count;
-        } else if (auto pushed = dirtyRanges_.TryPushBack(ElementRange{object, 1}); !pushed) {
-            return pushed;
-        }
-    }
-
-    return dirtyObjects_.TryResize(kept);
-}
-
 void DistanceFieldScene::MarkUploaded() noexcept {
-    dirtyObjects_.Clear();
-    dirtyRanges_.Clear();
+    dirty_.Clear();
 }
 
 } // namespace rocks::render

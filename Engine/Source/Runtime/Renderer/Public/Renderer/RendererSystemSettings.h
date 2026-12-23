@@ -4,6 +4,7 @@
 #include <RenderBase/ProjectShaderSettings.h>
 #include <Renderer/DebugPrint.h>
 #include <Renderer/DistanceFieldSettings.h>
+#include <Renderer/RadiaSettings.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
@@ -90,6 +91,8 @@ struct RendererSystemSettings {
     ParticleDrawSettings particles;
     // render.distance_fields.*다(37.5b절).
     DistanceFieldSettings distanceFields;
+    // render.radia.*다(37.5f절).
+    RadiaSettings radia;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.

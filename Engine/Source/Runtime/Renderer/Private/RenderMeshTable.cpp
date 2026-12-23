@@ -151,6 +151,16 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
         }
     }
 
+    if (desc.cards != nullptr) {
+        if (desc.distanceField == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto valid = ValidateRenderMeshCards(*desc.cards); !valid) {
+            return valid;
+        }
+    }
+
     const RenderLocalBounds& bounds = desc.bounds;
     if (!bounds.center.IsFinite() || !bounds.extent.IsFinite() ||
         !IsNonNegativeVector(bounds.extent) || !math::IsFinite(bounds.sphereRadius) ||

@@ -827,6 +827,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (component.AffectsIndirectLightingWhileHidden()) {
                     flags |= render::RenderInstanceIndirectWhileHidden;
                 }
+
+                if (component.IsEmissiveLightSource()) {
+                    flags |= render::RenderInstanceEmissiveLightSource;
+                }
             });
         // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
         if (mark != EditorSelectionMark::None) {

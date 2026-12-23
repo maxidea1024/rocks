@@ -39,6 +39,7 @@
 #include <Renderer/PostMaterials.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/RendererDistanceFields.h>
+#include <Renderer/RendererRadia.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
@@ -736,6 +737,7 @@ public:
     // 장면 거리장(37.5b절)이다. 장치 능력은 RendererLaneScenes가 준다.
     void SetDistanceFieldCaps(const DistanceFieldCaps& caps) noexcept {
         distanceFields_.SetCaps(caps);
+        radia_.SetSupported(caps.global);
     }
 
     RendererDistanceFields& DistanceFields() noexcept {
@@ -744,6 +746,15 @@ public:
 
     const RendererDistanceFields& DistanceFields() const noexcept {
         return distanceFields_;
+    }
+
+    // Radia 장면(37.5f절)이다.
+    RendererRadia& Radia() noexcept {
+        return radia_;
+    }
+
+    const RendererRadia& Radia() const noexcept {
+        return radia_;
     }
 
     // sparse volume texture GPU 자원을 만드는가다(48.8절 4 — 설정 render.sparse_volume_texture,
@@ -1132,6 +1143,8 @@ private:
     SparseVolumeTextureStreaming sparseVolumeTextureStreaming_;
     // 거리장 스트리밍과 장면마다의 객체 표다(37.5b절).
     RendererDistanceFields distanceFields_;
+    // 장면마다의 카드와 surface cache다(37.5f절).
+    RendererRadia radia_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
     // scenes_와 같은 번호의 GPU Scene이다.
