@@ -12,7 +12,7 @@
 | LZ4 | 서식 규칙(하위 단계 LZ4a–LZ4d — 테이블 아래): CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 테이블 크기 기록 |
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
-| LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임·복제가 함께 씀), LZ7c 받은 문구 읽기 `ReceivedText.h`(빠진 키를 알리지 않음 — 네트워킹 NW5가 씀) | 10장 조합 이력 두 행 |
+| LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임이 씀 — 복제는 wire 형태만 함께 쓰고 받은 값은 LZ7c로 읽음), LZ7c 받은 문구 읽기 `ReceivedText.h`(빠진 키를 알리지 않음 — 네트워킹 NW5가 씀) | 10장 조합 이력 두 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
