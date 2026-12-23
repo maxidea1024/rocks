@@ -101,7 +101,7 @@ schema 내용:
 - **`Text`는 이력째 보낸다.** 푼 글자를 보내면 받는 쪽이 자기 언어로 다시 풀 수 없다. 내용은 리플렉션 codec이 쓰는 wire `Text`(18, `<Serialization/TextWire.h>`)와 같다: 잎 문구는 비어 있음·Invariant·Localized·코드 문구(키 + 원문), 조합 문구(Format·Integer)는 `WriteTextHistory`의 byte다(Localization 4.9절 "LZ7 구현 규칙").
   - 상한은 이력 전체의 byte 수다. 상한을 넘거나 쓰기가 Unsupported인 메타데이터 문구면 권한 측이 그 필드를 보내지 않고 개발 빌드에서 필드 이름과 함께 경고한다. 문구를 자르거나 푼 글자로 바꿔 보내지 않는다.
   - 수신 측은 상한을 먼저 보고 `CheckTextHistory`로 검사한 뒤 만든다. 문법 위반(CorruptData)과 한도 초과(CapacityExceeded)는 위반이다(2.8절).
-  - 상대 빌드에 없는 코드 문구 키는 위반이 아니다. 함께 온 원문을 보인다. 이때 "빠진 키" 알림 기록을 쓰지 않는 읽기를 쓴다(11.5절 요청) — 상대가 지어낸 키로 기록 1,024개가 차면 진짜 빠진 키가 가려진다.
+  - 상대 빌드에 없는 코드 문구 키는 위반이 아니다. 함께 온 원문을 보인다. 이때 "빠진 키" 알림 기록을 쓰지 않는 읽기 `<Localization/ReceivedText.h>`를 쓴다(6.16절) — 상대가 지어낸 키로 기록 1,024개가 차면 진짜 빠진 키가 가려진다.
   - 변경 판정은 `Text::IsIdentical`이다.
 - 양자화한 결과가 이전과 같으면 변경으로 치지 않는다(6.5절). 정밀도보다 작은 떨림은 대역을 쓰지 않는다.
 - **`Predicted` 필드는 예측 정밀도로 저장한다.** 기본값: 위치·속도는 1/1024 단위(cm, cm/s), 회전은 성분 20 bit, 그 밖의 실수는 32 bit 그대로. 양쪽이 스텝 끝마다 이 정밀도로 맞추고 이어 가므로(9.4절) 정밀도가 거칠면 느린 움직임이 반올림에 먹힌다(1 cm 단위라면 60 Hz에서 초속 30 cm 아래의 이동이 매 tick 0이 된다). wire는 받는 연결에 따라 다르다: 조종 연결에는 예측 정밀도 그대로, 그 밖의 연결에는 필드의 `NetPrecision`(위치 기본 1 cm)으로 반올림해서 쓴다.
@@ -266,3 +266,51 @@ enum class NetRole : uint8 {
 | 동적 토큰 | 65,536 | `net.repl.max_tokens` |
 
 한도에 닿으면 등록·추가가 실패하고(`CapacityExceeded`) 로그와 카운터에 남는다. 조용히 다른 동작으로 바꾸지 않는다.
+
+## 6.16 NW5 구현 규칙
+
+NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸다.
+
+| 단계 | 내용 | 진단 |
+| --- | --- | --- |
+| NW5a | 모듈 `NetReplication`. 필드 직렬화기(6.3절 표), 양자화 상태, `NetSchema`와 해시. schema는 시험이 손으로 만든 서술에서 만든다 | `net.quantize.clamped` 계수와 경고 |
+| NW5b | 메타 컴파일러 지정자(6.2절 표)와 `FieldSchema::net`, 등록된 타입에서 `NetSchema` 만들기, 타입 지정자 | `net.schema [타입]` |
+| NW5c | 변경 표시(6.4절)와 `NetStateStore`(6.5절), 양자화 패스(한 스레드 — 병렬은 NW9) | `net.repl.*`의 dirty·양자화 계수 |
+| NW5d | 놓친 표시 찾기, 표준 타입 가운데 저장소만으로 되는 `NetArray`·`NetList`·`NetMap`·`NetSet` | `net.debug.verify_dirty` |
+
+`NetTimer`·`NetStopwatch`는 tick 시계가 생기는 NW11, `NetTransform`은 객체 등록부가 생기는 NW6에서 한다. RPC 표는 NW7에서 schema에 더한다.
+
+**의존 방향.** 복제 지정자는 데이터로만 싣는다: `FieldSchema::net`(`const FieldNetMeta*`, 복제 필드가 아니면 null, 등록이 깊게 복사)이 조건·그룹·범위·정밀도·양자화 방식·상한·`Predicted`를 담는다. `NetReplication`이 등록된 타입(`TypeLease`)을 읽어 `NetSchema`를 만든다. 그래서 복제 필드가 있는 모듈(World·Gameplay·게임)은 `NetReplication`에 의존하지 않고, Sparks 타입도 같은 `FieldSchema`를 거쳐 같은 길을 쓴다(NWD15).
+
+- 값은 `RuntimeFieldOps::storage`가 준 멤버 주소에서 읽는다. `Replicated` 필드는 종류와 무관하게 `storage`가 필수다(없으면 등록 InvalidArgument — `Notify`의 참조·컨테이너 필드와 같은 규칙). 생성 코드가 채운다. 필드마다 직렬화 함수를 생성하지 않는다.
+- `OnReplicated` 함수는 `RuntimeFieldOps::onReplicated` thunk로 싣는다(`Apply`와 같은 방식 — 오버로드·기반 함수·모양 검사 동일). 이전 값을 받는 모양이면 thunk가 상자의 이전 값을 넘긴다. 부르는 것은 NW6(7.11절)이다.
+
+**`NetSchema`.** 타입 등록 revision마다 하나를 처음 필요할 때 만든다. 필드 번호는 기반의 필드가 앞, 자기 필드가 선언 순서로 뒤다(`Notify` 번호와 같은 배치 — CN-D2). 만들 수 없는 필드(지원하지 않는 종류, 상한 초과)는 등록 때가 아니라 schema를 만들 때 필드 이름과 함께 실패한다. 메타 컴파일러가 아는 것은 컴파일 때 먼저 막는다.
+
+- 양자화 상태는 필드마다 고정 크기·정렬된 칸이다. 가변 길이 값(`String`·`Text`·컨테이너)의 칸은 블록 handle이다.
+- 해시의 정규 표현은 little-endian byte 열이다: 형식 번호, 타입 ID, 필드마다 (필드 ID, 직렬화기 번호, 종류·대상 타입 ID, 범위·정밀도의 비트, 방식, 상한, 조건, 그룹 이름, `Predicted`, `NetSplit`). struct는 멤버를 같은 방식으로 잇는다.
+
+**지정자 규칙**(메타 컴파일러 오류):
+
+- 나머지 지정자는 `Replicated`와 함께만 쓴다. `Replicated`는 클래스 필드에만 쓴다. struct 멤버에는 `NetRange`·`NetPrecision`·`NetQuantize`·`NetMaxCount`만 쓸 수 있고, 그 struct를 복제할 때 적용된다.
+- `EditorOnly`·이벤트·bitfield·`Digest256`·`InstancedStruct`·`PropertyBag` 필드에는 쓸 수 없다. `Transient`와는 함께 쓸 수 있다(저장하지 않지만 복제하는 값).
+- `NetRange`는 정수·실수 필드와 그 원소에, `NetPrecision`은 실수·벡터에 쓴다. 정수의 `NetRange`는 타입 폭 안이어야 하고, 실수의 `NetRange`는 `NetPrecision`과 함께 쓴다. 칸 수가 2^32를 넘으면 오류다.
+- `NetCondition`은 하나만 쓴다. `NetGroup`과는 함께 쓸 수 있다(둘 다 맞아야 보낸다).
+
+**변경 표시.** hot 레코드의 남은 bit 하나를 `netRegistered`로 쓴다. 이 bit는 복제 등록부가 켜고 끈다.
+
+- Registry는 `NetReplication`을 모른다. `ObjectRegistry::SetNetDirtySink(sink)`로 (handle, 필드 번호)를 받는 함수 하나를 건다. bit가 꺼진 객체의 비용은 bit 검사 하나다.
+- 표시를 세우는 자리: 생성 setter 끝(대입이 일어났을 때만), 리플렉션·경로 쓰기, Registry 참조·컨테이너 API, `ROCKS_NET_DIRTY(field)`. 앞의 셋은 `Notify` 통지와 같은 지점이고 통지 구독자 유무와 무관하게 돈다.
+- 필드 번호는 `TypeLease::NetFieldIndex(id)`가 준다. setter는 상수 ID를 넘기고 번호 조회는 bit가 켜진 객체에서만 한다.
+- 등록된 뒤 복제를 멈추거나 객체가 회수되면 bit를 먼저 끈다.
+
+**놓친 표시 찾기**는 6.4절대로다. 양자화한 결과를 비교하므로 정밀도보다 작은 차이는 알리지 않는다.
+
+**시험**: 형식마다 경계값·왕복·범위 밖 비트 거부·잘린 입력, 같은 값의 byte가 항상 같음, 정밀도별 최대 오차, schema 해시의 바뀌는 조건과 바뀌지 않는 조건 전부, 지정자 규칙마다 통과·거부, 쓰기 경로마다 표시(등록 전·후, 같은 값, 실패한 쓰기), 저장소의 칸 재사용과 순번, 할당 실패 때 이전 상태 유지, `verify_dirty`가 직접 대입을 찾음.
+
+**받은 Text 읽기**(Localization LZ7c, c7f8fced4, `<Localization/ReceivedText.h>`, Localization 04장 4.9절).
+
+- 잎 코드 문구는 `ReadReceivedCodeText(key, receivedSource)`, 조합 이력은 `ReadReceivedTextHistory(bytes)`로 읽는다. 쓰기는 `WriteTextHistory`다. 모르는 키를 로그에도 알린 키 기록에도 남기지 않는다.
+- 받은 byte를 리플렉션 codec(wire Text)의 복원에 넘기지 않는다. 그 복원은 저장된 데이터용이라 빠진 키를 기록한다. struct 멤버·배열의 Text도 NW5의 필드 직렬화기가 원소마다 위 함수로 읽는다(codec 복원이 꼭 필요하면 Localization에 "받은 값" 문맥 표시를 요청).
+- 받은 문구를 `Text::Format`의 pattern으로 쓰지 않는다(인자 불일치가 Fatal).
+- Invariant 잎은 크기와 UTF-8을 먼저 검사한 뒤 `Text::FromValue`에 넘긴다(어긴 글자는 Fatal).
