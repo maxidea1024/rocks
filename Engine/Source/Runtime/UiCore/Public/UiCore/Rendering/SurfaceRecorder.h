@@ -60,6 +60,18 @@ public:
     // Record가 실패하면 스스로 부른다.
     void InvalidateCaptures() noexcept;
 
+    // UI 기록은 그대로인데 화면이 바뀌는 내용을 담은 표면을 다음 Record에서 다시 캡처하게 한다:
+    // UI 밖에서 다시 그려진 텍스처(UiRenderer::TextureContentRevision — 외부 장면 등)와,
+    // materialsChanged면 머티리얼로 그린 상자다. 내용 변화를 따르는 표면(그림자 마스크,
+    // OffscreenLayer 무효화 규칙)만 고른다. 위상만 쓰는 레이어는 자기 차례를 기다린다. Record 바로
+    // 앞에 부른다.
+    //   materialsChanged: 이번에 값이 바뀐 머티리얼이
+    //   있는지(UiRenderer::HasPendingMaterialUpdates).
+    void CaptureChangedContent(bool materialsChanged) noexcept;
+    // 글리프·아이콘 올리기로 오른 내용 revision을 지난 것으로 친다(UI 밖 변경이 아니다).
+    // beforeUpload는 올리기 전 UiRenderer::TextureContentRevision()이다.
+    void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
+
     // 이 객체가 가진 렌더 타깃 수다(시험·누수 확인).
     usize RenderTargetCount() const noexcept;
 
@@ -78,6 +90,13 @@ private:
                                       UiTextureSampling sampling,
                                       UiTargetBlendSpace blendSpace) noexcept;
     void ReleaseTarget(Entry& entry) noexcept;
+    // element의 표면 항목이다. 없으면 nullptr다.
+    Entry* FindEntry(const Element* element) const noexcept;
+    // entry가 pass를 쌓은 뒤, 그 텍스처를 담는 바깥 표면(마스크, 안쪽을 따라 캡처하는 보관 표면)도
+    // 이번에 다시 캡처하게 한다.
+    void NotifyOuterSurfaces(const Entry& entry) noexcept;
+    // 지금 트리의 어느 요소도 요청하지 않는 post buffer 타깃을 놓는다.
+    void ReleaseUnusedPostBuffers() noexcept;
     // entry를 감싸는 보관 표면이 이번 프레임에 다시 캡처하는지다(없으면 true).
     bool EnclosingCaptures(const Entry& entry, uint64 frame) const noexcept;
 
@@ -89,6 +108,8 @@ private:
     Array<Entry*> order_;
     WeakPtr<Element> root_;
     uint64 revision_ = 0;
+    // 마지막 CaptureChangedContent가 본 텍스처 내용 revision이다.
+    uint64 textureContentSeen_ = 0;
     // 이번 Record의 프레임 시각이다.
     FrameTime time_{};
     VectorImageResolver* vectorImages_ = nullptr;

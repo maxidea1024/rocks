@@ -98,6 +98,10 @@ const PaintCacheStats& CacheRoot::LastUpdate() const noexcept {
     return stats_;
 }
 
+bool CacheRoot::HasEveryFrameContent() const noexcept {
+    return !volatileEntries_.IsEmpty();
+}
+
 int32 CacheRoot::HighestLayer() const noexcept {
     return highest_;
 }

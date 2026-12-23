@@ -1164,6 +1164,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::OffscreenLayerWidget::renderOnInvalidation_",
+      "id": "fbec029f11374645b490efdb329963e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::OffscreenLayerWidget::renderOnPhase_",
+      "id": "96027ed2151f4c01acf34c5ff035d282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::OffscreenLayerWidget::retainRendering_",
+      "id": "e181a98bf8c34ee2994c0863c681185b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::OffscreenLayerWidget::textureParameter_",
       "id": "318c51ce84fa4eac8cd9e15dfaf6c4fc",
       "aliases": [

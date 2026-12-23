@@ -49,13 +49,16 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     }
 
     const usize pendingBefore = buffer.PendingPassCount();
+    children_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates());
     auto prepared = children_.Record(root, frame, width, height, buffer);
     if (!prepared) {
         return Result<bool>::Failure(prepared.Error());
     }
 
+    // 아래에서 실패하면 호출자가 쌓인 pass를 버린다. 이번에 캡처한 표면은 다음에 다시 그린다.
     auto cache = component.WindowApplication().UpdateArrangedPaintCache();
     if (!cache) {
+        children_.InvalidateCaptures();
         return Result<bool>::Failure(cache.Error());
     }
 
@@ -66,6 +69,7 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     }
 
     if (auto updated = batch_.Update(*cache.Value()); !updated) {
+        children_.InvalidateCaptures();
         return Result<bool>::Failure(updated.Error());
     }
 
@@ -73,18 +77,21 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
         auto made = renderer_.CreateRenderTarget(width, height, UiTextureSampling::Premultiplied,
                                                  UiTargetBlendSpace::Linear);
         if (!made) {
+            children_.InvalidateCaptures();
             return Result<bool>::Failure(made.Error());
         }
 
         surface_ = made.Value();
     } else if (size_ != size) {
         if (auto resized = renderer_.ResizeRenderTarget(surface_, width, height); !resized) {
+            children_.InvalidateCaptures();
             return Result<bool>::Failure(resized.Error());
         }
     }
 
     if (auto added = buffer.AddRetainedPass(surface_, width, height, WorldWidgetClear, batch_);
         !added) {
+        children_.InvalidateCaptures();
         return Result<bool>::Failure(added.Error());
     }
 

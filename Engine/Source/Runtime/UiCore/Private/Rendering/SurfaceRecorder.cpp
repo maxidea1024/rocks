@@ -156,6 +156,98 @@ void SurfaceRecorder::InvalidateCaptures() noexcept {
     }
 }
 
+void SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
+    const uint64 now = renderer_.TextureContentRevision();
+    if (now == textureContentSeen_ && !materialsChanged) {
+        return;
+    }
+
+    for (const auto& entry : entries_) {
+        const auto node = entry->widget.Lock();
+        const WidgetSurface* surface = node ? node->GetWidgetSurface() : nullptr;
+        if (!surface || surface->SurfaceKind() != WidgetSurfaceKind::RetainedContent ||
+            (surface->ReplacesContent() && !surface->FollowsInnerSurfaces())) {
+            continue;
+        }
+
+        for (const DrawCommand& command : entry->batch.Commands()) {
+            if ((materialsChanged && !command.material.IsNull()) ||
+                (!command.resource.IsNull() &&
+                 renderer_.TextureContentRevision(command.resource) > textureContentSeen_)) {
+                entry->forceCapture = true;
+                break;
+            }
+        }
+    }
+
+    textureContentSeen_ = now;
+}
+
+void SurfaceRecorder::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
+    if (textureContentSeen_ >= beforeUpload) {
+        textureContentSeen_ = renderer_.TextureContentRevision();
+    }
+}
+
+void SurfaceRecorder::ReleaseUnusedPostBuffers() noexcept {
+    const auto release = [this](PostBufferGroup& group, const Element* owner) noexcept {
+        uint32 used = 0;
+        for (const Entry* entry : order_) {
+            const auto node = entry->widget.Lock();
+            const WidgetSurface* surface = node ? node->GetWidgetSurface() : nullptr;
+            if (surface && surface->SurfaceKind() == WidgetSurfaceKind::PostBuffer &&
+                entry->enclosing.Lock().Get() == owner) {
+                used |= surface->RequestedPostBuffers();
+            }
+        }
+
+        for (uint32 i = 0; i < PostBufferChannelCount; ++i) {
+            if ((used & (1u << i)) == 0 && !group.targets[i].IsNull()) {
+                renderer_.ReleaseTexture(group.targets[i]);
+                group.targets[i] = {};
+                group.widths[i] = 0;
+                group.heights[i] = 0;
+            }
+        }
+    };
+    if (postBuffers_) {
+        release(*postBuffers_, nullptr);
+    }
+
+    for (const auto& entry : entries_) {
+        if (const auto node = entry->widget.Lock()) {
+            release(entry->postBuffers, node.Get());
+        }
+    }
+}
+
+SurfaceRecorder::Entry* SurfaceRecorder::FindEntry(const Element* element) const noexcept {
+    for (const auto& entry : entries_) {
+        if (entry->widget.Lock().Get() == element) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+void SurfaceRecorder::NotifyOuterSurfaces(const Entry& entry) noexcept {
+    // order_는 자손이 먼저라 바깥 표면은 이 뒤에 갱신된다.
+    if (const auto owner = entry.maskOwner.Lock()) {
+        if (Entry* mask = FindEntry(owner.Get())) {
+            mask->forceCapture = true;
+        }
+    }
+
+    const auto outer = entry.enclosing.Lock();
+    const WidgetSurface* surface = outer ? outer->GetWidgetSurface() : nullptr;
+    if (surface && surface->FollowsInnerSurfaces()) {
+        if (Entry* retainer = FindEntry(outer.Get())) {
+            retainer->forceCapture = true;
+        }
+    }
+}
+
 Result<void> SurfaceRecorder::Discover(const SharedPtr<Element>& node,
                                        const SharedPtr<Element>& enclosingRetainer,
                                        const SharedPtr<Element>& maskOwner) noexcept {
@@ -166,16 +258,15 @@ Result<void> SurfaceRecorder::Discover(const SharedPtr<Element>& node,
 
     // 자손을 대신 보이는 보관 표면만 자손 표면을 묶는다. 모양 그림자 마스크처럼 자손이 창에 직접
     // 그려지는 표면 아래의 자손 표면은 바깥 묶음에 남는다(45.6절 2항).
+    // 보관을 끈 표면(OffscreenLayer::SetRetainRendering)은 보통 컨테이너라 자손의 바깥 묶음을
+    // 바꾸지 않는다. 마스크는 지금 표면을 원하지 않아도(보이지 않는 그림자) 주인으로 적는다:
+    // 그림자를 켜는 것은 그리기 계획을 바꾸지 않아 여기로 다시 오지 않는다.
     auto* source = node->GetWidgetSurface();
-    const auto enclosing = source && source->SurfaceKind() == WidgetSurfaceKind::RetainedContent &&
-                                   source->ReplacesContent()
+    const bool content = source && source->SurfaceKind() == WidgetSurfaceKind::RetainedContent;
+    const auto enclosing = content && source->ReplacesContent() && source->WantsManagedSurface()
                                ? node
                                : enclosingRetainer;
-    const auto childMaskOwner =
-        source && source->SurfaceKind() == WidgetSurfaceKind::RetainedContent &&
-                !source->ReplacesContent()
-            ? node
-            : maskOwner;
+    const auto childMaskOwner = content && !source->ReplacesContent() ? node : maskOwner;
     for (const auto& child : node->ActiveChildren()) {
         if (auto result = Discover(child, enclosing, childMaskOwner); !result) {
             return result;
@@ -235,17 +326,10 @@ bool SurfaceRecorder::EnclosingCaptures(const Entry& entry, uint64 frame) const 
         return true;
     }
 
-    const Entry* outerEntry = nullptr;
-    for (const auto& candidate : entries_) {
-        if (candidate->widget.Lock().Get() == outer.Get()) {
-            outerEntry = candidate.Get();
-            break;
-        }
-    }
-
+    const Entry* outerEntry = FindEntry(outer.Get());
     auto* surface = outer->GetWidgetSurface();
-    if (!outerEntry || !surface || outerEntry->Managed().IsNull() ||
-        surface->ManagedSurface() != outerEntry->Managed()) {
+    if (!outerEntry || !surface || surface->FollowsInnerSurfaces() || outerEntry->forceCapture ||
+        outerEntry->Managed().IsNull() || surface->ManagedSurface() != outerEntry->Managed()) {
         return true;
     }
 
@@ -518,6 +602,7 @@ Result<bool> SurfaceRecorder::Record(const SharedPtr<Element>& root, uint64 fram
         root_ = root;
     }
 
+    const bool regrouped = revision_ != root->PaintPlanRevision();
     bool changed = false;
     for (Entry* entry : order_) {
         const usize passesBefore = buffer.Passes().Size();
@@ -528,22 +613,21 @@ Result<bool> SurfaceRecorder::Record(const SharedPtr<Element>& root, uint64 fram
             return updated;
         }
 
-        // 안쪽 표면을 다시 그렸으면 그 handle을 복사해 그리는 마스크도 다시 캡처한다(order_는
-        // 자손이 먼저라 주인은 뒤에 갱신된다 — 45.6절 10항).
+        // 안쪽 표면을 다시 그렸으면 그 handle을 복사해 그리는 마스크와, 안쪽 변화를 따르는 바깥
+        // 보관 표면도 다시 캡처한다(45.6절 10항·53.10.3절 4항).
         if (buffer.Passes().Size() > passesBefore) {
-            if (const auto owner = entry->maskOwner.Lock()) {
-                for (const auto& candidate : entries_) {
-                    if (candidate->widget.Lock().Get() == owner.Get()) {
-                        candidate->forceCapture = true;
-                        break;
-                    }
-                }
-            }
+            NotifyOuterSurfaces(*entry);
         }
 
         // 안쪽 표면만 변한 프레임에는 바깥 보관 표면이 다음 캡처를 마칠 때까지 대상을 다시 그릴
         // 필요가 없다.
         changed |= updated.Value() && !entry->enclosing.Lock();
+    }
+
+    // 묶음이 바뀌었을 수 있으면 아무도 쓰지 않는 post buffer 타깃을 놓는다(레이어 보관을 끄고 켜면
+    // 채널이 레이어 묶음과 대상 묶음 사이를 옮겨 다닌다). 요소는 위에서 이미 새 handle을 받았다.
+    if (regrouped) {
+        ReleaseUnusedPostBuffers();
     }
 
     revision_ = root->PaintPlanRevision();

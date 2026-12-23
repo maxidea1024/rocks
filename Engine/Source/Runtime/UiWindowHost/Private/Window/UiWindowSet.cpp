@@ -938,6 +938,14 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
 
     host.stats_.Mark(FrameStage::Layout);
 
+    // 보관 표면은 자식 기록이 바뀌어야 다시 그리므로, 기록이 그대로인 변화는 여기서 알린다
+    // (Docs/Design/UiToolkit 53.10.3절 8항): 거리장으로 바뀐 글리프, UI 밖에서 다시 그려진 텍스처,
+    // 값이 바뀐 머티리얼.
+    if (host.fontSerialPainted_ != fontCommitSerial_) {
+        host.surfaces_.InvalidateCaptures();
+    }
+
+    host.surfaces_.CaptureChangedContent(renderer_.HasPendingMaterialUpdates());
     auto prepared = host.surfaces_.Record(host.content_, host.frameNumber_++, host.window_->Width(),
                                           host.window_->Height(), buffer);
     if (!prepared) {
@@ -1041,9 +1049,15 @@ void UiWindowSet::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
 
     for (usize i = 0; i < windows_.SlotCount(); ++i) {
         const SlotHandle handle = windows_.HandleAt(i);
-        if (!handle.IsNull() && windows_[handle]->textureContentSeen_ >= beforeUpload) {
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        if (windows_[handle]->textureContentSeen_ >= beforeUpload) {
             windows_[handle]->textureContentSeen_ = now;
         }
+
+        windows_[handle]->surfaces_.AdvanceTextureContentSeen(beforeUpload);
     }
 }
 

@@ -56,6 +56,9 @@ public:
     int32 HighestLayer() const noexcept;
     uint64 Revision() const noexcept;
     const PaintCacheStats& LastUpdate() const noexcept;
+    // 기록에 매 프레임 다시 그리는 항목(volatile 요소)이 있는지다. 보관 표면이 내용이 스스로
+    // 바뀌는지 볼 때 쓴다(Docs/Design/UiToolkit 53.10.3절).
+    bool HasEveryFrameContent() const noexcept;
 
     // 직전 판에서 정점만 바뀐 경우의 명령 범위다. 순서·자원·clip이 바뀌면 전체 배치를 만든다.
     bool CanUpdateVertices(uint64 previousRevision) const noexcept;
