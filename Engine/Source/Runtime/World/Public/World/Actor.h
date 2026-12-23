@@ -832,9 +832,11 @@ private:
     ROCKS_PROPERTY(EditorOnly, Edit, Name = "worldLayers", Category = "Actor Streaming",
                    Help = "World layers this actor belongs to.")
     Array<SoftObjectRef<Object>> worldLayers_;
-    // 편집기 임시 숨김이다(44.4.2절 1 — 리플렉션 필드가 아니라 저장·복제·Details에 없다).
-    ROCKS_NATIVE() bool temporarilyHiddenInEditor_ = false;
 #endif
+    // 편집기 임시 숨김이다(44.4.2절 1 — 리플렉션 필드가 아니라 저장·복제·Details에 없다). 자리는
+    // 모든 빌드에 있고 쿠킹 빌드에서는 늘 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 —
+    // RMC2501).
+    ROCKS_NATIVE() bool temporarilyHiddenInEditor_ = false;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;

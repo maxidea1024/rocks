@@ -190,7 +190,7 @@ StatusBar (EditorFramework 셸 — 주 창·에셋 에디터 창)
 
 #### 44.4.2 UD2 세부(개정 6·8)
 
-**1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`(`#if ROCKS_WITH_EDITOR_DATA`)와 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`를 둔다.
+**1. 숨김 상태(World).** `Actor`에 `ROCKS_NATIVE() bool temporarilyHiddenInEditor_`를 둔다. 자리는 모든 빌드에 있다(리플렉션 선언은 조건 블록 안에 둘 수 없다 — RMC2501). 읽고 쓰는 `IsTemporarilyHiddenInEditor`·`SetTemporarilyHiddenInEditor`는 `#if ROCKS_WITH_EDITOR_DATA` 안에 있어 쿠킹 빌드에서는 늘 거짓이다.
 - 리플렉션 필드가 아니다. 저장·복제·Tryout 복제·Details에 저절로 나오지 않는다(STD272의 "transient"를 가장 좁게 지킨다).
 - setter는 값이 바뀌면 이 Actor의 SceneComponent마다 보임 바뀜(`NotifyVisibilityChanged`)을 알린다. 부착 자식은 건드리지 않는다(전파는 편집기 몫 — UE도 항목마다 준다).
 
@@ -346,7 +346,7 @@ UE 확인(개정 11):
   - `HeaderRow` 아이콘 열 머리와 열 메뉴 이름.
 - EditorBackend: dirty 없는 기록(UE `SaveToTransactionBuffer(bMarkDirty=false)`)과 transient·EditorOnly 필드 기록 확인. 문서 revision이 오르지 않는 바뀜도 Outliner가 다시 그리도록 알림을 정한다(24장 STD64).
 - (취소 — 44.4.2 2) 렌더 SP-RN3: 에디터 숨김 표시(`SetEditorHidden(ObjectHandle, bool)` — SP-RN2 선택 표시와 같은 자리, 에디터 view만, 게임·Tryout view는 무시). picking 결과에서도 뺀다. SP-RN2가 push된 뒤 요청한다.
-- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor_`는 `#if ROCKS_WITH_EDITOR_DATA` 안의 native 값이다(44.4.2 1 — Components 세션에 알림).
+- Actor(`Engine/Source/Runtime` World·Components): `temporarilyHiddenInEditor_`는 native 값이고 접근 함수만 `#if ROCKS_WITH_EDITOR_DATA` 안에 있다(44.4.2 1 — Components 세션에 알림).
 - 고칠 문서: 24장 STD63(눈 열)·STD64(정렬에 보임)·STD69(견본 눈은 이 장으로), 21장 STD39(콘솔 입력), 20장 STD161(설정 넘김·주 창 앞으로), 11장 차이표(빠진 열·Play 모드·Spawn player at·Multiplayer Options·Advanced Settings), 35장(Play Options 메뉴), 26장(숨기기 명령).
 
 ### 44.7 단계
