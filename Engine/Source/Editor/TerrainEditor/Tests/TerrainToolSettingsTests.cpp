@@ -2,7 +2,7 @@
 // 설정 문서(처음 값·두 번 시작·붓 크기 자르기와 undo·redo·같은 값은 기록 없음·새 지형 자리의 상한과
 // 거부·끌기 하나가 undo 하나·취소·Sculpt 값의 자르기와 거부), 사용자 층 저장(왕복·쓰지 않은 값·범위
 // 밖 붓·프로젝트 기본 머티리얼·붓 그림과 텍스처·없는 경로 Warning·사용자 폴더 없음·문맥 없음),
-// 기본 붓 텍스처의 id, Ctrl 규칙.
+// 기본 붓 텍스처의 id, Ctrl 규칙, 가져올 자리와 내보낼 파일(8.9.8절).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -676,6 +676,87 @@ TEST(TerrainToolSettings_PreferencesKeepResizeMode) {
     }
 
     CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+TEST(TerrainToolSettings_PreferencesKeepImportTransform) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    CHECK(scene.Preferences().Load().importTransform == TerrainImportTransform::Expand);
+    for (const TerrainImportTransform transform :
+         {TerrainImportTransform::Original, TerrainImportTransform::Resample,
+          TerrainImportTransform::Subregion}) {
+        TerrainToolPreferences preferences = scene.Preferences();
+        TerrainToolPreferences::Values values = preferences.Load();
+        values.importTransform = transform;
+        REQUIRE(preferences.Save(values));
+        // 자리와 파일은 지형과 작업마다 다른 값이라 저장하지 않는다.
+        const String saved = scene.UserFile();
+        CHECK(!saved.View().Contains("importPosition") && !saved.View().Contains("heightmap"));
+
+        REQUIRE(scene.MakeConfig(env.allocator, true));
+        REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                        saved.View()));
+        REQUIRE(scene.config->Sync());
+        TerrainToolPreferences reloaded = scene.Preferences();
+        CHECK((reloaded.Load() == values));
+    }
+
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+// 가져올 자리와 내보낼 파일은 undo 하나씩이고, 모드가 되돌린 자리는 undo에 남지 않는다.
+TEST(TerrainToolSettings_ImportPositionAndExportFile) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto position = [&document]() noexcept {
+        auto borrow = document.Read();
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        CHECK(settings);
+        return settings ? settings.Value()->importPosition : IntVec2();
+    };
+    REQUIRE(document.PlaceImportPosition(IntVec2(3, -2)));
+    CHECK(position() == IntVec2(3, -2) && document.History().UndoCount() == 0);
+    REQUIRE(document.SetImportPosition(IntVec2(5, 6), "Test"));
+    REQUIRE(document.SetImportPosition(IntVec2(5, 6), "Test"));
+    CHECK(position() == IntVec2(5, 6) && document.History().UndoCount() == 1);
+    REQUIRE(document.History().Undo());
+    CHECK(position() == IntVec2(3, -2));
+
+    constexpr int32 Max = TerrainToolSettings::MaxImportOffset;
+    REQUIRE(document.SetImportPosition(IntVec2(Max + 1, -Max - 1), "Test"));
+    CHECK(position() == IntVec2(Max, -Max));
+    {
+        // 끌기 안에서는 모드가 옮기지 않는다.
+        TransactionScope drag(document.History(), "Drag");
+        CHECK(document.PlaceImportPosition(IntVec2()).Error() == ErrorCode::Busy);
+        CHECK(drag.Cancel());
+    }
+
+    CHECK(position() == IntVec2(Max, -Max));
+
+    const usize undo = document.History().UndoCount();
+    REQUIRE(document.SetExportFile("Peak.png") && document.SetExportFile("Peak.png"));
+    CHECK(document.History().UndoCount() == undo + 1);
+    {
+        auto borrow = document.Read();
+        REQUIRE(borrow);
+        auto settings = borrow.Value().Get();
+        REQUIRE(settings);
+        CHECK(settings.Value()->heightmapExportFile.View() == "Peak.png");
+        CHECK(settings.Value()->exportEditLayer);
+    }
+
+    REQUIRE(document.History().Undo());
+    auto borrow = document.Read();
+    REQUIRE(borrow);
+    auto settings = borrow.Value().Get();
+    REQUIRE(settings);
+    CHECK(settings.Value()->heightmapExportFile.IsEmpty());
 }
 
 // 새 크기는 undo 하나씩이고, 처음 값으로 되돌리는 것은 undo에 남지 않는다.

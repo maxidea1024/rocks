@@ -2,7 +2,9 @@
 
 #include "TerrainEditBlock.h"
 
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <TerrainTools/Files/TerrainFileSize.h>
 
 namespace rocks {
 
@@ -13,7 +15,7 @@ class TextShaper;
 
 } // namespace ui
 
-// 도구를 쓰지 못한 까닭을 창으로 알린다(Docs/Design/Terrain 7.9.4절). 편집기는
+// 도구를 쓰지 못한 까닭을 창으로 알리고, 하기 전에 묻는다(Docs/Design/Terrain 7.9.4절). 편집기는
 // TerrainEditDialogPrompter를, 시험은 부른 수를 세는 것을 쓴다.
 class TerrainEditPrompter {
 public:
@@ -22,6 +24,12 @@ public:
     // from이 붙은 창 위에 보인다. shaper는 셸의 글자 재료다.
     virtual void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                              TerrainEditBlock block) noexcept = 0;
+
+    // 크기가 지형과 다른 높이 파일을 맞춰 넣어도 되는지 묻는다(8.9.8절). 계속한다고 답할 때만
+    // accept를 부른다. 묻지 못하면 부르지 않는다.
+    virtual void AskImportSize(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                               const TerrainFileSize& file, const TerrainFileSize& terrain,
+                               Delegate<void()>&& accept) noexcept = 0;
 };
 
 } // namespace rocks

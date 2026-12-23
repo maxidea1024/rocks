@@ -533,7 +533,7 @@ TEST(TerrainEditMode_ImportFileFitsSizing) {
     CHECK(state().isPeak && state().flipY && isSame(state().sizing, fitted));
     CHECK(history.UndoCount() == 1);
     REQUIRE(mode.ImportReading() != nullptr);
-    CHECK((mode.ImportReading()->size == TerrainFileSize{.width = Side, .height = Side}));
+    CHECK((mode.ImportReading()->image.size == TerrainFileSize{.width = Side, .height = Side}));
 
     // undo는 읽은 것을 버리고 redo는 다시 읽는다. 둘 다 기록을 늘리지 않는다.
     REQUIRE(history.Undo());
@@ -543,7 +543,7 @@ TEST(TerrainEditMode_ImportFileFitsSizing) {
     scene.FinishImport();
     CHECK(state().isPeak && isSame(state().sizing, fitted));
     REQUIRE(mode.ImportReading() != nullptr);
-    CHECK(mode.ImportReading()->heights.Size() == static_cast<usize>(Side) * Side);
+    CHECK(mode.ImportReading()->image.heights.Size() == static_cast<usize>(Side) * Side);
     CHECK(history.UndoCount() == 1);
 
     // 읽지 못한 파일은 경로만 바뀌고 까닭이 남는다.

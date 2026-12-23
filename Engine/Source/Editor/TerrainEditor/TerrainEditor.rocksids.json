@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::importTransform",
+      "id": "65ae5664add44bedb8335a602c439bb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::material",
       "id": "c17b495eaf0b470bb358ea5ade1483ec",
       "aliases": [],
@@ -150,6 +157,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::exportEditLayer",
+      "id": "6e50ce1e17ed4ab886e1626e29b07c96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::flipYAxis",
       "id": "ac2fe273d2e640798f1656faf5baaeae",
       "aliases": [],
@@ -157,8 +171,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::heightmapExportFile",
+      "id": "9644057ec83e40168e23b1a4610b9df2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::heightmapFile",
       "id": "6b49dff0aa9b4599a6c3f565c6782b5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::importPosition",
+      "id": "72807114afe846f68866b0960b52774a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::importTransform",
+      "id": "008d6efc30884e80801bcc1cc11c1c7f",
       "aliases": [],
       "retired": false
     },

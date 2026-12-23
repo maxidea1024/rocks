@@ -28,6 +28,7 @@ constexpr ContextId TerrainToolContext{0x54455252544f4f4c, 1};
 constexpr StringView TerrainToolBrushTitle("Change Brush Size");
 constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
 constexpr StringView TerrainToolImportTitle("Change Heightmap File");
+constexpr StringView TerrainToolExportTitle("Change Heightmap Export File");
 constexpr StringView TerrainToolScaleTitle("Change Terrain Scale");
 constexpr StringView TerrainToolFillTitle("Terrain Fill World");
 constexpr usize TerrainToolMaxFields = 5;
@@ -89,6 +90,15 @@ bool StoreResizeSections(int32 quads, int32 sections, TerrainToolSettings& setti
         settings.resizeQuadsPerSection != quads || settings.resizeSectionsPerComponent != sections;
     settings.resizeQuadsPerSection = quads;
     settings.resizeSectionsPerComponent = sections;
+    return isChanged;
+}
+
+// 바뀌었는지를 돌려준다.
+bool StoreImportPosition(const IntVec2& position, TerrainToolSettings& settings) noexcept {
+    constexpr int32 Max = TerrainToolSettings::MaxImportOffset;
+    const IntVec2 kept(math::Clamp(position.x, -Max, Max), math::Clamp(position.y, -Max, Max));
+    const bool isChanged = !(settings.importPosition == kept);
+    settings.importPosition = kept;
     return isChanged;
 }
 
@@ -547,6 +557,40 @@ Result<void> TerrainToolDocument::SetImport(StringView file, bool flipY,
                           settings.heightmapFile = Move(path);
                           settings.flipYAxis = flipY;
                           StoreSizing(wanted, settings);
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetImportPosition(const IntVec2& position,
+                                                    StringView title) noexcept {
+    const StringView names[] = {"importPosition"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&position](TerrainToolSettings& settings) noexcept {
+                          return StoreImportPosition(position, settings);
+                      }));
+}
+
+Result<void> TerrainToolDocument::PlaceImportPosition(const IntVec2& position) noexcept {
+    return Place(Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+        [&position](TerrainToolSettings& settings) noexcept {
+            return StoreImportPosition(position, settings);
+        }));
+}
+
+Result<void> TerrainToolDocument::SetExportFile(StringView file) noexcept {
+    String path(allocator_);
+    if (auto copied = path.TryAssign(file); !copied) {
+        return copied;
+    }
+
+    const StringView names[] = {"heightmapExportFile"};
+    return Change(names, TerrainToolExportTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&path](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged =
+                              !(settings.heightmapExportFile.View() == path.View());
+                          settings.heightmapExportFile = Move(path);
                           return isChanged;
                       }));
 }

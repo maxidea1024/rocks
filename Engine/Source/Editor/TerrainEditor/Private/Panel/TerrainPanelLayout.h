@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"
+#include "../Mode/TerrainEditNotice.h"
 #include "../Tools/TerrainToolKind.h"
 
 #include <Base/Types.h>
@@ -27,7 +28,6 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
-#include <UiFramework/Controls/NoticeKind.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/SpinCommitReason.h>
 
@@ -44,6 +44,7 @@ namespace ui {
 class Button;
 class EditableTextBox;
 class TextComboBox;
+struct SegmentOption;
 
 } // namespace ui
 
@@ -85,10 +86,22 @@ public:
         browse_ = Move(browse);
     }
 
+    // 내보낼 파일을 고르는 단추("...")가 부를 함수다.
+    void SetOnBrowseExport(Delegate<void()>&& browse) noexcept {
+        browseExport_ = Move(browse);
+    }
+
     // 파일 창이 고른 path를 가져올 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
     void ChooseFile(StringView path) noexcept {
         if (mode_ != nullptr) {
             ApplyFile(path, true);
+        }
+    }
+
+    // 저장 창이 고른 path를 내보낼 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
+    void ChooseExport(StringView path) noexcept {
+        if (mode_ != nullptr) {
+            mode_->ChooseExportFile(path);
         }
     }
 
@@ -103,6 +116,8 @@ private:
     struct Shape {
         TerrainToolKind tool = TerrainToolKind::Select;
         bool isImporting = false;
+        // Import/Export 도구가 내보내는 중이다.
+        bool isExporting = false;
         bool isTiled = false;
         // 선택 영역의 줄이 보인다.
         bool showsMask = false;
@@ -113,12 +128,6 @@ private:
         bool isWorldPattern = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
-    };
-
-    // 단추 아래의 알림이다.
-    struct Notice {
-        ui::NoticeKind kind = ui::NoticeKind::Warning;
-        Text message;
     };
 
     // 화면에 남아 있는 칸 하나다. sync는 element가 살아 있을 때만 불린다.
@@ -158,7 +167,7 @@ private:
     };
 
     Shape CurrentShape() const noexcept;
-    Optional<Notice> CurrentNotice() const noexcept;
+    Optional<TerrainEditNotice> CurrentNotice() const noexcept;
     // 설정을 읽는다. 읽지 못하면 Error 로그를 남기고 call을 부르지 않는다.
     template <typename Call>
     void Read(const Call& call) const noexcept {
@@ -189,11 +198,20 @@ private:
     static Result<void> AddField(editor::InspectorLayoutBuilder& layout, StringView category,
                                  StringView field) noexcept;
     Result<void> AddNewRows(editor::InspectorLayoutBuilder& layout) noexcept;
-    Result<void> AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    // 가져올 파일의 칸과, 그 파일의 크기 후보와 타일의 차례다. New와 Import가 함께 쓴다.
+    Result<void> AddFileRow(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
+    Result<void> AddFileSizeRows(editor::InspectorLayoutBuilder& layout,
+                                 StringView category) noexcept;
     Result<void> AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddBrushRows(editor::InspectorLayoutBuilder& layout) noexcept;
     // Resize의 줄이다. 값 칸은 "Original"과 "New" 두 칸으로 나뉜다.
     Result<void> AddResizeRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    // Import/Export의 줄이다.
+    Result<void> AddTransferRows(editor::InspectorLayoutBuilder& layout) noexcept;
+    Result<void> AddImportFields(editor::InspectorLayoutBuilder& layout,
+                                 StringView category) noexcept;
+    Result<void> AddExportFields(editor::InspectorLayoutBuilder& layout,
+                                 StringView category) noexcept;
     // Sculpt 탭의 도구들이다. 경사로와 Mirror에는 붓과 영역의 줄이 없다.
     Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
@@ -208,6 +226,10 @@ private:
                        Delegate<void(const TerrainToolSettings&)>&& sync) noexcept;
     void SyncCells() noexcept;
 
+    // 모드의 두 상태를 고르는 칸이다. options의 값은 0과 1이고 isOn과 choose가 그 값을 읽고 쓴다.
+    ElementResult MakeModeSwitch(Allocator& allocator, Span<const ui::SegmentOption> options,
+                                 bool (TerrainEditMode::*isOn)() const noexcept,
+                                 void (TerrainEditMode::*choose)(bool) noexcept) noexcept;
     ElementResult MakeSourceSwitch(Allocator& allocator) noexcept;
     ElementResult MakeFileCell(Allocator& allocator) noexcept;
     ElementResult MakeFileSizeCell(Allocator& allocator) noexcept;
@@ -249,6 +271,9 @@ private:
     ElementResult MakeResizeResolutionCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeTotalCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeButtons(Allocator& allocator) noexcept;
+    ElementResult MakeTransferSwitch(Allocator& allocator) noexcept;
+    ElementResult MakeExportFileCell(Allocator& allocator) noexcept;
+    ElementResult MakeTransferButtons(Allocator& allocator) noexcept;
     // 같은 너비의 두 칸이다.
     static ElementResult MakeResizePair(Allocator& allocator, ElementResult&& original,
                                         ElementResult&& next) noexcept;
@@ -308,6 +333,8 @@ private:
     Result<void> SetFileToolTip(ui::EditableTextBox& box, Allocator& allocator) noexcept;
     void SyncFile(const TerrainToolSettings& settings, ui::EditableTextBox& box) noexcept;
     void SyncFileSizes(ui::TextComboBox& combo) noexcept;
+    Result<void> SetExportToolTip(ui::EditableTextBox& box) noexcept;
+    void SyncExportFile(const TerrainToolSettings& settings, ui::EditableTextBox& box) noexcept;
 
     void ResetScale() noexcept;
     void ResetSectionSize() noexcept;
@@ -329,10 +356,13 @@ private:
     void PressRegionFitHeights() noexcept;
     void PressRegionClear() noexcept;
     void PressResize() noexcept;
+    void PressBrowseExport() noexcept;
+    void PressTransfer() noexcept;
 
     Allocator& allocator_;
     TerrainEditMode* mode_ = nullptr;
     Delegate<void()> browse_;
+    Delegate<void()> browseExport_;
     editor::InspectorRowUi rowUi_;
     editor::InspectorRefreshRequest refresh_;
     // 마지막으로 지은 줄의 것이다.
@@ -348,8 +378,12 @@ private:
     WeakPtr<ui::Element> rampButton_;
     // Mirror의 Apply 단추다.
     WeakPtr<ui::Element> mirrorButton_;
+    // Import나 Export 단추다.
+    WeakPtr<ui::Element> transferButton_;
     // 파일 칸에 마지막으로 넣은 경로다. 고치는 중인 글을 덮지 않는다.
     String shownPath_{TerrainAllocator()};
+    // 내보낼 파일 칸의 것이다.
+    String shownExportPath_{TerrainAllocator()};
 };
 
 template <typename Change>

@@ -1,7 +1,7 @@
 // 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력은
 // TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 경사로는 TerrainEditModeRamp.cpp,
-// Mirror는 TerrainEditModeMirror.cpp, 영역 복사는 TerrainEditModeRegion.cpp, 가져오기와 새 지형은
-// TerrainEditModeNew.cpp다.
+// Mirror는 TerrainEditModeMirror.cpp, 영역 복사는 TerrainEditModeRegion.cpp, 새 지형과 파일 읽기는
+// TerrainEditModeNew.cpp, Import/Export는 TerrainEditModeTransfer.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -64,7 +64,8 @@ TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService
                                  UniquePtr<TerrainEditPrompter> prompter,
                                  const ui::Platform& platform) noexcept
     : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
-      reader_(platform::PhysicalFileSystem()), clipboard_(platform) {
+      reader_(platform::PhysicalFileSystem()), writer_(platform::PhysicalFileSystem()),
+      clipboard_(platform) {
 }
 
 TerrainEditMode::~TerrainEditMode() {
@@ -117,6 +118,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.mirror = stored.mirror;
         settings.region = stored.region;
         settings.resizeMode = stored.resizeMode;
+        settings.importTransform = stored.importTransform;
         if (*kept) {
             const TerrainRegionToolState& state = **kept;
             settings.regionLocation = state.box.location;
@@ -169,6 +171,12 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     region_ = Move(region.Value());
+    auto importGizmo = UniquePtr<TerrainImportGizmo>::TryMake(allocator_, *document_, *target_);
+    if (!importGizmo) {
+        return Result<void>::Failure(importGizmo.Error());
+    }
+
+    importGizmo_ = Move(importGizmo.Value());
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -269,6 +277,12 @@ void TerrainEditMode::Exit() noexcept {
 }
 
 void TerrainEditMode::Stop() noexcept {
+    // 쓰던 파일은 버리지 않는다.
+    if (writer_.Finish() && writer_.Report().IsError()) {
+        Log::Error(LogTerrainEditor, "The terrain heights could not be written to {File}: {Error}",
+                   writer_.Path(), ErrorCodeName(writer_.Report().error));
+    }
+
     // 켜다가 실패했으면 앞에 둔 상자를 그대로 둔다.
     if (document_) {
         keptRegion_ =
@@ -317,6 +331,7 @@ void TerrainEditMode::Stop() noexcept {
     sizing_.Reset();
     brush_.Reset();
     stroke_.Reset();
+    importGizmo_.Reset();
     region_.Reset();
     mirror_.Reset();
     ramp_.Reset();
@@ -333,8 +348,10 @@ void TerrainEditMode::Stop() noexcept {
     isPointerInside_ = false;
     reader_.Clear();
     isChoosingImport_ = false;
-    isCreatingAfterRead_ = false;
+    afterReading_ = TerrainAfterReading::None;
     newNotice_ = TerrainNewNotice::None;
+    importQuestion_ = {};
+    transferNotice_ = {};
     resizeFailed_ = false;
     known_.Clear();
     noted_.Clear();
@@ -412,6 +429,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Delete:
         return &delete_;
     case TerrainToolKind::New:
+    case TerrainToolKind::ImportExport:
     case TerrainToolKind::Resize:
     case TerrainToolKind::Sculpt:
     case TerrainToolKind::Erase:
@@ -468,6 +486,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     ramp_->Clear();
     mirror_->End();
     region_->End();
+    EndTransfer();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     if (kind == TerrainToolKind::Mirror && MirrorPoint() == Optional<Vec2d>(Vec2d())) {
@@ -478,7 +497,7 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
         PlaceResize();
     }
 
-    isCreatingAfterRead_ = false;
+    afterReading_ = TerrainAfterReading::None;
     newNotice_ = TerrainNewNotice::None;
     const Optional<TerrainToolPreferences::Values> values =
         UsesBrush() ? ReadValues() : Optional<TerrainToolPreferences::Values>();
@@ -512,6 +531,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .mirror = value.mirror,
         .region = value.region,
         .resizeMode = value.resizeMode,
+        .importTransform = value.importTransform,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt};
 }
 
@@ -820,11 +840,13 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         ramp_->Clear();
         mirror_->End();
         region_->End();
+        EndTransfer();
     }
 
     target_->SetTerrain(terrainGuid);
     if (isChanged) {
         PlaceMirrorPoint();
+        PlaceImport();
         // 복사본이 있으면 상자를 그대로 둔다. 다른 지형에 붙이려는 것이다.
         if (!clip_) {
             ResetRegion();
@@ -883,6 +905,12 @@ void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) 
         event.kind == editor::TransactionEventKind::Finalized) {
         stroke_->OnTransactionEnded(event.id);
         brush_->OnTransactionEnded(event.id);
+    }
+
+    // 되돌린 가져오기를 했다고 보이지 않는다.
+    if (event.kind == editor::TransactionEventKind::UndoApplied ||
+        event.kind == editor::TransactionEventKind::RedoApplied) {
+        transferNotice_ = {};
     }
 
     OnHistoryEvent(event.kind);

@@ -6,11 +6,13 @@
 
 #include "../Import/TerrainHeightReader.h"
 #include "../Import/TerrainHeightReading.h"
+#include "../Import/TerrainHeightWriter.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
 #include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainHeightRange.h"
+#include "../Tools/TerrainImportGizmo.h"
 #include "../Tools/TerrainMirrorTool.h"
 #include "../Tools/TerrainNewTool.h"
 #include "../Tools/TerrainRampTool.h"
@@ -25,8 +27,10 @@
 #include "../Tools/TerrainToolStroke.h"
 #include "../Tools/TerrainToolTable.h"
 #include "../Tools/TerrainToolTarget.h"
+#include "TerrainAfterReading.h"
 #include "TerrainEditBlock.h"
 #include "TerrainEditChoice.h"
+#include "TerrainEditNotice.h"
 #include "TerrainEditPrompter.h"
 #include "TerrainNewNotice.h"
 #include "TerrainViewMemory.h"
@@ -239,12 +243,13 @@ public:
         return *preferences_;
     }
 
-    // 가져올 높이 파일을 고른다(7.9.5절). 작업 스레드에서 읽고, 읽기가 끝나면 도구 설정의 경로와
-    // 파일에 맞는 새 지형 크기가 undo 하나로 바뀐다. 읽지 못한 파일은 경로만 바뀌고 까닭이
-    // ImportReading에 남는다. 빈 path는 고른 것을 지운다. 끝나면 다시 그리라고 알린다.
+    // 가져올 높이 파일을 고른다(7.9.5절). 작업 스레드에서 읽고, 읽기가 끝나면 도구 설정의 경로가
+    // undo 하나로 바뀐다. New 도구면 파일에 맞는 새 지형 크기도 함께 바뀐다. 읽지 못한 파일은
+    // 경로만 바뀌고 까닭이 ImportReading에 남는다. 빈 path는 고른 것을 지운다. 끝나면 다시 그리라고
+    // 알린다.
     void ChooseImportFile(StringView path, bool flipY) noexcept;
-    // 읽은 파일을 다른 크기 후보로 다시 읽는다. 끝나면 그 크기에 맞는 새 지형 크기가 된다(undo
-    // 하나). 읽은 파일이 없거나 이미 그 크기면 아무 일도 없다.
+    // 읽은 파일을 다른 크기 후보로 다시 읽는다. New 도구면 끝나고 그 크기에 맞는 새 지형 크기가
+    // 된다(undo 하나). 읽은 파일이 없거나 이미 그 크기면 아무 일도 없다.
     void ChooseImportSize(const TerrainFileSize& size) noexcept;
     // 마지막으로 고른 파일의 폴더다. 고른 적이 없으면 비어 있다. 모드를 껐다 켜도 남는다.
     StringView ImportFolder() const noexcept {
@@ -298,6 +303,36 @@ public:
     bool HasResizeFailed() const noexcept {
         return resizeFailed_;
     }
+
+    // --- Import/Export(8.9.8절). 파일은 New와 함께 쓴다.
+
+    // 가져올지(거짓) 내보낼지(참)다. 설정이 아니라 모드의 상태라 undo에 남지 않고, 모드를 껐다 켜도
+    // 남는다.
+    bool IsExporting() const noexcept {
+        return isExporting_;
+    }
+    void SetExporting(bool exporting) noexcept;
+
+    // ImportHeights가 지금 일을 할 수 있는지다(단추가 켜지는 때): 파일을 읽었고 그 자리에
+    // component가 있다. 고칠 수 없는 layer는 ImportHeights가 알린다.
+    bool CanImportHeights() const noexcept;
+    // 읽은 파일을 대상 지형의 고른 edit layer에 넣는다. 레벨의 undo 하나다. 넣을 수 없는 까닭과,
+    // 크기가 달라 맞춰 넣어도 되는지 묻는 창은 from이 붙은 창 위에 보인다. 파일이 읽은 뒤에
+    // 바뀌었으면 다시 읽고 끝나는 대로 넣는다. 결과는 TransferNotice에 남는다. CanImportHeights가
+    // 거짓이면 아무 일도 없다.
+    void ImportHeights(const ui::Element& from) noexcept;
+
+    // ExportHeights가 지금 일을 할 수 있는지다(단추가 켜지는 때).
+    bool CanExportHeights() const noexcept;
+    // 도구 설정대로 대상 지형의 높이를 파일로 쓴다. 높이는 바로 읽고, 쓰는 일은 작업 스레드가
+    // 한다. 쓰는 동안 모드를 끝내면 다 쓸 때까지 기다린다. 결과는 TransferNotice에 남는다.
+    // CanExportHeights가 거짓이면 아무 일도 없다.
+    void ExportHeights() noexcept;
+    // 내보낼 파일을 정한다(도구 설정의 undo 하나). 확장자가 없으면 .png를 붙인다. 빈 file은 고른
+    // 것을 지운다.
+    void ChooseExportFile(StringView file) noexcept;
+    // 패널에 보일 알림이다: 쓰는 중, 할 수 없는 까닭, 마지막 결과, 파일의 주의. 없으면 비어 있다.
+    Optional<TerrainEditNotice> TransferNotice() const noexcept;
 
     // --- EditorMode
 
@@ -432,8 +467,11 @@ private:
     void KeepImportFolder(StringView path) noexcept;
     // 읽은 파일에 맞는 크기다. 읽지 못했으면 비어 있다.
     Optional<TerrainSizing> ChooseImportSizing(const TerrainHeightReading& reading) const noexcept;
-    // 바뀐 파일을 다시 읽었다. 크기가 그대로면 지형을 만든다.
-    void FinishRereading() noexcept;
+    // 바뀐 파일을 같은 크기로 다시 읽기 시작한다. 읽고 나면 next를 한다. 읽은 파일이 있을 때만
+    // 부른다. 시작하지 못하면 Error 로그와 거짓이다.
+    bool ReadAgain(TerrainAfterReading next) noexcept;
+    // 바뀐 파일을 다시 읽었다. 크기가 그대로면 하려던 next를 한다.
+    void FinishRereading(TerrainAfterReading next) noexcept;
     // 지금 설정으로 지형을 만들고 고른다. reading이 null이면 평평하다.
     void CreateNow(const TerrainHeightReading* reading) noexcept;
 
@@ -494,6 +532,45 @@ private:
     void PlaceResize() noexcept;
     // 도구 설정의 새 크기다. 읽지 못하면 Error 로그와 빈 값이다.
     Optional<TerrainResize> WantedResize() const noexcept;
+
+    struct ImportQuestion;
+
+    // 내보내기 설정이다.
+    struct ExportState {
+        bool hasFile = false;
+        // 확장자가 쓸 수 있는 형식이다.
+        bool canWrite = false;
+        // 고른 edit layer만 내보낸다.
+        bool usesLayer = true;
+
+        bool HasUnknownFormat() const noexcept {
+            return hasFile && !canWrite;
+        }
+    };
+
+    // 가져올 파일의 자리를 정하는 중인지다.
+    bool IsPlacingImport() const noexcept {
+        return kind_ == TerrainToolKind::ImportExport && !isExporting_;
+    }
+    // 자리를 끄던 것을 끝내고, 물음과 알림과 다시 읽고 하려던 가져오기를 버린다.
+    void EndTransfer() noexcept;
+    // 가져올 자리를 지형의 모서리로 되돌린다. undo에 남지 않는다.
+    void PlaceImport() noexcept;
+    void NoteTransfer(ui::NoticeKind kind, Text&& message) noexcept;
+    // 파일을 넣을 수 없는 까닭이다.
+    TerrainEditBlock ImportBlock() const noexcept;
+    // 크기가 다른 파일을 늘이거나 잘라 맞춘다면 물을 것이다. 묻지 않아도 되면 비어 있다.
+    Optional<ImportQuestion> ImportSizeQuestion(const TerrainHeightReading& reading) const noexcept;
+    // 물음에 계속한다고 답했다.
+    void AcceptImportSize() noexcept;
+    // 바뀐 파일이면 다시 읽고, 아니면 바로 넣는다. CanImportHeights가 참일 때만 부른다.
+    void ContinueImport() noexcept;
+    void ImportNow(const TerrainHeightReading& reading) noexcept;
+    // 읽지 못하면 Error 로그와 파일이 없는 값이다.
+    ExportState ReadExport() const noexcept;
+    Result<void> StartExport() noexcept;
+    // 쓰기가 끝났다. 실패는 로그에도 남는다.
+    void NoteExported() noexcept;
 
     // Copy와 Paste 명령을 모드가 하는 도구인지다.
     bool UsesRegionCommands() const noexcept;
@@ -584,6 +661,7 @@ private:
     UniquePtr<TerrainRampTool> ramp_;
     UniquePtr<TerrainMirrorTool> mirror_;
     UniquePtr<TerrainRegionGizmo> region_;
+    UniquePtr<TerrainImportGizmo> importGizmo_;
     UniquePtr<TerrainToolStroke> stroke_;
     UniquePtr<TerrainBrushStroke> brush_;
     // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.
@@ -646,12 +724,19 @@ private:
     // 읽기가 끝나면 도구 설정을 바꾼다(ChooseImportFile). 아니면 설정에 있는 파일을 다시 읽는
     // 것이다.
     bool isChoosingImport_ = false;
-    // 바뀐 파일을 다시 읽는 중이고, 끝나면 지형을 만든다. rereadSize_는 바뀌기 전의 크기다.
-    bool isCreatingAfterRead_ = false;
+    // 바뀐 파일을 다시 읽는 중이면 끝나고 할 일이다. rereadSize_는 바뀌기 전의 크기다.
+    TerrainAfterReading afterReading_ = TerrainAfterReading::None;
     TerrainFileSize rereadSize_;
+
+    TerrainHeightWriter writer_;
+    // 답을 기다리는 물음이다. 놓으면 답을 듣지 않는다.
+    SharedPtr<ImportQuestion> importQuestion_;
+    // 마지막으로 가져오거나 내보낸 결과다.
+    Optional<TerrainEditNotice> transferNotice_;
 
     // 모드를 껐다 켜도 남는다(저장하지 않는다).
     bool isImporting_ = false;
+    bool isExporting_ = false;
     String importFolder_{TerrainAllocator()};
     TerrainNewNotice newNotice_ = TerrainNewNotice::None;
     bool resizeFailed_ = false;

@@ -128,9 +128,9 @@ TEST(TerrainHeightReader_ReadsInBackground) {
     const TerrainHeightReading* reading = reader.Reading();
     REQUIRE(reading != nullptr);
     CHECK(!reading->report.IsError() && reading->flipY);
-    CHECK(reading->size == GatedWide);
-    REQUIRE(reading->heights.Size() == 2);
-    CHECK(reading->heights[0] == GatedHeight && reading->heights[1] == GatedHeight);
+    CHECK(reading->image.size == GatedWide);
+    REQUIRE(reading->image.heights.Size() == 2);
+    CHECK(reading->image.heights[0] == GatedHeight && reading->image.heights[1] == GatedHeight);
     CHECK(reader.IsFor(scene.folder.Path("Slow.gate"), true));
 
     // 남은 결과는 형식을 쥐지 않는다. 자기 경로로 다시 읽을 수 있다.
@@ -151,13 +151,13 @@ TEST(TerrainHeightReader_ReadsWantedSize) {
     REQUIRE(reader.Start(path, false, scene.format, GatedTall));
     ReaderScene::Finish(reader);
     REQUIRE(reader.Reading() != nullptr);
-    CHECK(reader.Reading()->size == GatedTall && reader.Reading()->heights.Size() == 2);
+    CHECK(reader.Reading()->image.size == GatedTall && reader.Reading()->image.heights.Size() == 2);
     CHECK(reader.Reading()->file.Sizes().Size() == 2);
     REQUIRE(reader.Start(scene.folder.Path("Fast.gate"), false, scene.format,
                          TerrainFileSize{.width = 7, .height = 7}));
     ReaderScene::Finish(reader);
     REQUIRE(reader.Reading() != nullptr);
-    CHECK(reader.Reading()->size == GatedWide);
+    CHECK(reader.Reading()->image.size == GatedWide);
 }
 
 TEST(TerrainHeightReader_NewerReadWins) {
@@ -226,7 +226,7 @@ TEST(TerrainHeightReader_ReportsProblems) {
     ReaderScene::Finish(reader);
     REQUIRE(reader.Reading() != nullptr);
     CHECK(reader.Reading()->report.error == ErrorCode::Unsupported);
-    CHECK(reader.Reading()->heights.IsEmpty());
+    CHECK(reader.Reading()->image.heights.IsEmpty());
 
     REQUIRE(scene.Start(reader, "Missing.gate"));
     ReaderScene::Finish(reader);

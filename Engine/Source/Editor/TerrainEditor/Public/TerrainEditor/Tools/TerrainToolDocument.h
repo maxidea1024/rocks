@@ -144,6 +144,16 @@ public:
     // 크기는 그대로다. 같으면 기록이 없다. 오류: 허용 범위 밖 sizing은 InvalidArgument, 편집 명령의
     // 거부와 실패(Warning), 할당 실패 OutOfMemory.
     Result<void> SetImport(StringView file, bool flipY, const TerrainSizing* sizing) noexcept;
+    // 가져올 파일을 놓는 자리(지형의 최소 모서리에서 센 정점 수)를 바꾼다(undo 하나).
+    // TerrainToolSettings::MaxImportOffset으로 자른다. 같으면 기록이 없다. title은 undo 메뉴에
+    // 보이는 이름이다. 오류: 편집 명령의 거부와 실패(Warning).
+    Result<void> SetImportPosition(const IntVec2& position, StringView title) noexcept;
+    // 같은 값을 undo에 남기지 않고 바꾼다. 편집 모드가 지형의 모서리로 되돌릴 때만 쓴다. 오류:
+    // 이 문서의 끌기나 undo가 진행 중이면 Busy(바꾸지 않는다).
+    Result<void> PlaceImportPosition(const IntVec2& position) noexcept;
+    // 높이를 내보낼 파일을 바꾼다(undo 하나). 같으면 기록이 없다. 오류: 편집 명령의 거부와
+    // 실패(Warning), 할당 실패 OutOfMemory.
+    Result<void> SetExportFile(StringView file) noexcept;
 
 private:
     class SettingsDocument;

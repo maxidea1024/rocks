@@ -5,7 +5,9 @@
 #include "TerrainEditBlock.h"
 #include "TerrainNewNotice.h"
 
+#include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/World/TerrainResizeRefusal.h>
 
 namespace rocks {
@@ -23,6 +25,24 @@ Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept;
 Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept;
 // 바꾸다 실패했다는 글이다.
 Text TerrainResizeFailedText() noexcept;
+
+// Import/Export 도구의 알림이다(8.9.8절). file은 폴더를 뺀 파일 이름이다.
+Text TerrainExportingText(StringView file) noexcept;
+Text TerrainExportedText(StringView file) noexcept;
+Text TerrainExportFailedText() noexcept;
+// 내보낼 파일의 확장자가 쓸 수 있는 형식이 아니다.
+Text TerrainExportFormatText() noexcept;
+Text TerrainImportedText(StringView file) noexcept;
+// 파일의 값이 지형의 값과 모두 같다.
+Text TerrainImportUnchangedText() noexcept;
+Text TerrainImportFailedText() noexcept;
+// 파일이 놓인 자리에 component가 없다.
+Text TerrainImportOutsideText() noexcept;
+// 읽은 뒤에 파일의 크기가 바뀌었다.
+Text TerrainImportSizeChangedText() noexcept;
+// 파일과 지형의 크기가 다른데 계속할지 묻는 글이다(UE).
+Text TerrainImportSizeQuestion(const TerrainFileSize& file,
+                               const TerrainFileSize& terrain) noexcept;
 
 // 도구의 이름과 한 줄 설명이다(UE 도구 막대의 이름과 툴팁).
 Text TerrainToolName(TerrainToolKind kind) noexcept;

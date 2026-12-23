@@ -136,6 +136,7 @@ private:
     void ChooseToolMode(TerrainToolMode mode) noexcept;
     void ChooseTarget(int32 index) noexcept;
     void Browse() noexcept;
+    void BrowseExport() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

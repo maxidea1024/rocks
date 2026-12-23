@@ -50,10 +50,19 @@ inline constexpr Vec2 ModeTestViewport{640.0f, 480.0f};
 // 한 픽셀이 10 cm인 위에서 본 화면이다. component 하나가 70픽셀이다.
 inline constexpr double ModeTestUnitsPerPixel = 10.0;
 
-// 창 대신 부른 까닭을 적는다.
+// 크기가 다른 파일을 넣을지 물은 것이다. 시험이 답한다: accept를 부르거나 그대로 둔다(Cancel).
+struct ImportSizeQuestion {
+    int32 count = 0;
+    TerrainFileSize file;
+    TerrainFileSize terrain;
+    Delegate<void()> accept;
+};
+
+// 창 대신 부른 까닭과 물음을 적는다.
 class CountingPrompter final : public TerrainEditPrompter {
 public:
-    explicit CountingPrompter(Array<TerrainEditBlock>& blocks) noexcept : blocks_(blocks) {
+    CountingPrompter(Array<TerrainEditBlock>& blocks, ImportSizeQuestion& question) noexcept
+        : blocks_(blocks), question_(question) {
     }
 
     void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
@@ -63,8 +72,18 @@ public:
         CHECK(blocks_.TryPushBack(block));
     }
 
+    void AskImportSize(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                       const TerrainFileSize& file, const TerrainFileSize& terrain,
+                       Delegate<void()>&& accept) noexcept override {
+        (void)from;
+        (void)shaper;
+        question_ = {
+            .count = question_.count + 1, .file = file, .terrain = terrain, .accept = Move(accept)};
+    }
+
 private:
     Array<TerrainEditBlock>& blocks_;
+    ImportSizeQuestion& question_;
 };
 
 // 시험이 쓰는 클립보드다. 진짜 클립보드는 건드리지 않는다. 비어 있으면 글자가 없는 것이다.
@@ -173,7 +192,7 @@ struct ModeScene {
         const auto make =
             [this](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
             using Made = Result<UniquePtr<editor::EditorMode>>;
-            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks);
+            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks, question);
             if (!prompter) {
                 return Made::Failure(prompter.Error());
             }
@@ -251,7 +270,7 @@ struct ModeScene {
         return false;
     }
 
-    // 가져올 파일을 다 읽고 할 일이 없어질 때까지 프레임을 돌린다.
+    // 가져올 파일을 다 읽거나 내보낼 파일을 다 쓰고 할 일이 없어질 때까지 프레임을 돌린다.
     void FinishImport() noexcept {
         while (Mode()->NeedsTick() || Mode()->IsReadingImport()) {
             {
@@ -283,6 +302,7 @@ struct ModeScene {
     EditorModeManager modes;
     EditorModeBlock block = EditorModeBlock::None;
     Array<TerrainEditBlock> blocks;
+    ImportSizeQuestion question;
     EditorModeToken modeToken;
 };
 

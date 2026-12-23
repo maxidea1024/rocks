@@ -1,10 +1,12 @@
 // 지형 패널의 설정 줄(Docs/Design/Terrain 7.9.6절): 줄의 차례, 값 맞추기, component 붓 묶음. 새
-// 지형의 칸은 TerrainPanelNewCells.cpp, Sculpt 탭의 줄은 TerrainPanelSculptRows.cpp다.
+// 지형의 칸은 TerrainPanelNewCells.cpp, Import/Export의 줄은 TerrainPanelTransferCells.cpp, Sculpt
+// 탭의 줄은 TerrainPanelSculptRows.cpp다.
 #include "TerrainPanelLayout.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"
+#include "../Mode/TerrainEditNotice.h"
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
@@ -45,6 +47,10 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "material",
                                       "heightmapFile",
                                       "flipYAxis",
+                                      "importTransform",
+                                      "importPosition",
+                                      "heightmapExportFile",
+                                      "exportEditLayer",
                                       "brushComponentSize",
                                       "sculpt",
                                       "mirrorPoint",
@@ -158,6 +164,10 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
         return AddNewRows(layout);
     }
 
+    if (shape_.tool == TerrainToolKind::ImportExport) {
+        return AddTransferRows(layout);
+    }
+
     if (shape_.tool == TerrainToolKind::Resize) {
         return AddResizeRows(layout);
     }
@@ -240,7 +250,10 @@ Result<void> TerrainPanelLayout::AddNewRows(editor::InspectorLayoutBuilder& layo
     }
 
     if (added && shape_.isImporting) {
-        added = AddImportRows(layout);
+        added = AddFileRow(layout, PanelNewCategory);
+        if (added) {
+            added = AddFileSizeRows(layout, PanelNewCategory);
+        }
     }
 
     for (const StringView field :
@@ -266,25 +279,23 @@ Result<void> TerrainPanelLayout::AddNewRows(editor::InspectorLayoutBuilder& layo
     return added;
 }
 
-Result<void> TerrainPanelLayout::AddImportRows(editor::InspectorLayoutBuilder& layout) noexcept {
-    auto added = AddRow(layout, PanelNewCategory,
-                        {.tag = "HeightmapFile",
-                         .name = Text(PanelFileText),
-                         .toolTip = Text(PanelFileTip),
-                         .make = &TerrainPanelLayout::MakeFileCell});
-    if (added) {
-        added = AddRow(layout, PanelNewCategory,
-                       {.tag = "HeightmapResolution",
-                        .name = Text(PanelFileSizeText),
-                        .toolTip = Text(PanelFileSizeTip),
-                        .make = &TerrainPanelLayout::MakeFileSizeCell});
-    }
+Result<void> TerrainPanelLayout::AddFileRow(editor::InspectorLayoutBuilder& layout,
+                                            StringView category) noexcept {
+    return AddRow(layout, category,
+                  {.tag = "HeightmapFile",
+                   .name = Text(PanelFileText),
+                   .toolTip = Text(PanelFileTip),
+                   .make = &TerrainPanelLayout::MakeFileCell});
+}
 
-    if (added && shape_.isTiled) {
-        added = AddField(layout, PanelNewCategory, "flipYAxis");
-    }
-
-    return added;
+Result<void> TerrainPanelLayout::AddFileSizeRows(editor::InspectorLayoutBuilder& layout,
+                                                 StringView category) noexcept {
+    auto added = AddRow(layout, category,
+                        {.tag = "HeightmapResolution",
+                         .name = Text(PanelFileSizeText),
+                         .toolTip = Text(PanelFileSizeTip),
+                         .make = &TerrainPanelLayout::MakeFileSizeCell});
+    return added && shape_.isTiled ? AddField(layout, category, "flipYAxis") : Move(added);
 }
 
 Result<void> TerrainPanelLayout::AddSizeRows(editor::InspectorLayoutBuilder& layout) noexcept {
@@ -389,7 +400,8 @@ TerrainSizing TerrainPanelLayout::Sizing() const noexcept {
 
 TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     Shape shape{.tool = mode_->Tool()};
-    if (shape.tool != TerrainToolKind::New) {
+    const bool isTransfer = shape.tool == TerrainToolKind::ImportExport;
+    if (shape.tool != TerrainToolKind::New && !isTransfer) {
         shape.showsMask = shape.tool == TerrainToolKind::Mask ||
                           (ShowsTerrainRegionMask(shape.tool) && mode_->HasSelectedRegion());
         shape.hasHoleless =
@@ -404,7 +416,8 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
         return shape;
     }
 
-    shape.isImporting = mode_->IsImporting();
+    shape.isExporting = isTransfer && mode_->IsExporting();
+    shape.isImporting = isTransfer ? !shape.isExporting : mode_->IsImporting();
     if (shape.isImporting) {
         Read([&](const TerrainToolSettings& settings) noexcept {
             shape.isTiled = TerrainFileTiles::IsPattern(settings.heightmapFile.View());
@@ -414,7 +427,12 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     return shape;
 }
 
-Optional<TerrainPanelLayout::Notice> TerrainPanelLayout::CurrentNotice() const noexcept {
+Optional<TerrainEditNotice> TerrainPanelLayout::CurrentNotice() const noexcept {
+    using Notice = TerrainEditNotice;
+    if (shape_.tool == TerrainToolKind::ImportExport) {
+        return mode_->TransferNotice();
+    }
+
     if (shape_.tool == TerrainToolKind::Resize) {
         if (mode_->HasResizeFailed()) {
             return Notice{.kind = ui::NoticeKind::Error, .message = TerrainResizeFailedText()};
@@ -444,14 +462,14 @@ Optional<TerrainPanelLayout::Notice> TerrainPanelLayout::CurrentNotice() const n
     }
 
     const TerrainSizing sizing = Sizing();
-    if (reading->size.width <= sizing.VertexCountX() &&
-        reading->size.height <= sizing.VertexCountY()) {
+    if (reading->image.size.width <= sizing.VertexCountX() &&
+        reading->image.size.height <= sizing.VertexCountY()) {
         return {};
     }
 
     return Notice{.kind = ui::NoticeKind::Info,
-                  .message = PanelCroppedText.Format({{"FileWidth", reading->size.width},
-                                                      {"FileHeight", reading->size.height},
+                  .message = PanelCroppedText.Format({{"FileWidth", reading->image.size.width},
+                                                      {"FileHeight", reading->image.size.height},
                                                       {"Width", sizing.VertexCountX()},
                                                       {"Height", sizing.VertexCountY()}})};
 }

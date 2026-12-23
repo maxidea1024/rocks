@@ -427,7 +427,7 @@ TEST(TerrainEditorPanel_ChoosesImportSize) {
     CHECK(mode.IsReadingImport());
     scene.FinishImport();
     REQUIRE(scene.Update());
-    REQUIRE(mode.ImportReading() != nullptr && mode.ImportReading()->size == PanelTall);
+    REQUIRE(mode.ImportReading() != nullptr && mode.ImportReading()->image.size == PanelTall);
     CHECK(sizes->SelectedIndex() == 1);
     CHECK(scene.Sizing().VertexCountY() >= PanelTall.height);
     CHECK(scene.Sizing().componentCountY > scene.Sizing().componentCountX);

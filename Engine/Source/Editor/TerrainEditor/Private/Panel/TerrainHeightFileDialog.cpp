@@ -1,4 +1,4 @@
-// 높이 파일을 고르는 창(Docs/Design/Terrain 7.9.6절).
+// 높이 파일을 고르는 창(Docs/Design/Terrain 7.9.6절과 8.9.8절).
 #include "TerrainHeightFileDialog.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -10,6 +10,7 @@
 #include <Core/Error.h>
 #include <Core/Text/Path.h>
 #include <DesktopDialogs/OpenFileDialog.h>
+#include <DesktopDialogs/SaveFileDialog.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Clipboard.h>
@@ -24,6 +25,8 @@ namespace rocks {
 namespace {
 
 constexpr TextLiteral FileDialogTitle = Loc("TerrainEditor.FileDialog.Title", "Import Heightmap");
+constexpr TextLiteral FileDialogSaveTitle =
+    Loc("TerrainEditor.FileDialog.Save.Title", "Export Heightmap");
 constexpr TextLiteral FileDialogTiledTitle = Loc("TerrainEditor.FileDialog.Tiled.Title", "Terrain");
 constexpr TextLiteral FileDialogTiledMessage =
     Loc("TerrainEditor.FileDialog.Tiled.Message", "Use ''{Name}'' Tiled Image?");
@@ -37,6 +40,16 @@ TerrainHeightFileDialog::TerrainHeightFileDialog(Allocator& allocator, const ui:
 }
 
 Result<void> TerrainHeightFileDialog::Open(StringView folder) noexcept {
+    return Post(folder, {}, false);
+}
+
+Result<void> TerrainHeightFileDialog::Save(StringView folder, StringView file) noexcept {
+    const auto name = Path::FileName(file);
+    return Post(folder, name ? name.Value() : StringView(), true);
+}
+
+Result<void> TerrainHeightFileDialog::Post(StringView folder, StringView fileName,
+                                           bool saves) noexcept {
     const auto fail = [](ErrorCode error) noexcept {
         Log::Warning(LogTerrainEditor, "The heightmap file dialog could not open: {Error}",
                      ErrorCodeName(error));
@@ -56,6 +69,10 @@ Result<void> TerrainHeightFileDialog::Open(StringView folder) noexcept {
         return fail(copied.Error());
     }
 
+    if (auto copied = fileName_.TryAssign(fileName); !copied) {
+        return fail(copied.Error());
+    }
+
     // 고른 파일은 모달 범위를 닫은 뒤 넘긴다. 물음 창이 그 밖에서 열린다.
     const SharedPtr<TerrainHeightFileDialog> self = SharedFromThis();
     auto posted =
@@ -66,6 +83,7 @@ Result<void> TerrainHeightFileDialog::Open(StringView folder) noexcept {
     }
 
     isPending_ = true;
+    isSaving_ = saves;
     return posted;
 }
 
@@ -85,6 +103,10 @@ Result<void> TerrainHeightFileDialog::BuildFilters() noexcept {
     // 이름 배열이 자리를 옮기지 않게 먼저 잡는다.
     auto built = names_.TryReserve(formats.Size());
     for (usize index = 0; built && index < formats.Size(); ++index) {
+        if (isSaving_ && !formats[index]->CanWrite()) {
+            continue;
+        }
+
         String name(allocator_);
         built = Resolve(formats[index]->Description(), name);
         if (built) {
@@ -92,7 +114,8 @@ Result<void> TerrainHeightFileDialog::BuildFilters() noexcept {
         }
 
         if (built) {
-            built = filters_.TryPushBack({names_[index].View(), formats[index]->Extensions()});
+            built = filters_.TryPushBack(
+                {names_[names_.Size() - 1].View(), formats[index]->Extensions()});
         }
     }
 
@@ -103,15 +126,34 @@ Result<bool> TerrainHeightFileDialog::ShowDialog(const ui::SystemModalOwner& own
     String title(allocator_);
     auto ready = BuildFilters();
     if (ready) {
-        ready = Resolve(Text(FileDialogTitle), title);
+        ready = Resolve(Text(isSaving_ ? FileDialogSaveTitle : FileDialogTitle), title);
     }
 
     if (!ready) {
         return Result<bool>::Failure(ready.Error());
     }
 
+    const platform::NativeWindowHandle parent{owner.window, owner.instance};
+    if (isSaving_) {
+        desktop_dialogs::SaveFileDialogArgs saving;
+        saving.parent = parent;
+        saving.title = title.View();
+        saving.initialDirectory = folder_.View();
+        saving.defaultFileName = fileName_.View();
+        saving.filters = filters_.View();
+        String chosen(allocator_);
+        auto shown = desktop_dialogs::ShowSaveFileDialog(allocator_, saving, chosen);
+        if (shown && shown.Value()) {
+            if (auto kept = files_.TryPushBack(Move(chosen)); !kept) {
+                return Result<bool>::Failure(kept.Error());
+            }
+        }
+
+        return shown;
+    }
+
     desktop_dialogs::OpenFileDialogArgs args;
-    args.parent = platform::NativeWindowHandle{owner.window, owner.instance};
+    args.parent = parent;
     args.title = title.View();
     args.initialDirectory = folder_.View();
     args.filters = filters_.View();
@@ -135,7 +177,11 @@ void TerrainHeightFileDialog::Deliver() noexcept {
 
     const String file = Move(files_[0]);
     files_.Clear();
-    TakeFile(file.View());
+    if (isSaving_) {
+        saved_.ExecuteIfBound(file.View());
+    } else {
+        TakeFile(file.View());
+    }
 }
 
 void TerrainHeightFileDialog::TakeFile(StringView path) noexcept {

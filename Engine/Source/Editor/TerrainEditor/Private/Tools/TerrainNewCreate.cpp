@@ -76,8 +76,8 @@ Result<ObjectHandle> TerrainNewCreate::Run(TerrainToolTarget& target,
     World& world = target.GetWorld();
     Array<uint16> heights(TerrainAllocator());
     if (reading != nullptr) {
-        if (auto fitted = TerrainImportSizing::Fit(reading->heights.View(), reading->size,
-                                                   params.sizing, heights);
+        if (auto fitted = TerrainImportSizing::Fit(reading->image.heights.View(),
+                                                   reading->image.size, params.sizing, heights);
             !fitted) {
             Log::Error(LogTerrainEditor,
                        "The heightmap file {File} could not be fitted to the new terrain: {Error}",

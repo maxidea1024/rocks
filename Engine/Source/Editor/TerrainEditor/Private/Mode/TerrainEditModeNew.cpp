@@ -5,6 +5,7 @@
 
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainNewCreate.h"
+#include "TerrainEditText.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -56,7 +57,8 @@ void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
 
     KeepImportFolder(path.View());
     newNotice_ = TerrainNewNotice::None;
-    isCreatingAfterRead_ = false;
+    transferNotice_ = {};
+    afterReading_ = TerrainAfterReading::None;
     StartReading(path.View(), flipY);
     isChoosingImport_ = reader_.IsReading();
     if (!isChoosingImport_) {
@@ -81,7 +83,7 @@ void TerrainEditMode::KeepImportFolder(StringView path) noexcept {
 
 void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
     const TerrainHeightReading* reading = reader_.Reading();
-    if (reading == nullptr || reading->report.IsError() || reading->size == size) {
+    if (reading == nullptr || reading->report.IsError() || reading->image.size == size) {
         return;
     }
 
@@ -96,7 +98,8 @@ void TerrainEditMode::ChooseImportSize(const TerrainFileSize& size) noexcept {
     }
 
     newNotice_ = TerrainNewNotice::None;
-    isCreatingAfterRead_ = false;
+    transferNotice_ = {};
+    afterReading_ = TerrainAfterReading::None;
     StartReading(path.View(), flipY, wanted);
     isChoosingImport_ = reader_.IsReading();
     modes_.RequestUpdate();
@@ -109,9 +112,10 @@ void TerrainEditMode::UpdateImport() noexcept {
         return;
     }
 
-    if (isCreatingAfterRead_) {
-        isCreatingAfterRead_ = false;
-        FinishRereading();
+    if (afterReading_ != TerrainAfterReading::None) {
+        const TerrainAfterReading next = afterReading_;
+        afterReading_ = TerrainAfterReading::None;
+        FinishRereading(next);
         return;
     }
 
@@ -124,7 +128,9 @@ void TerrainEditMode::UpdateImport() noexcept {
         return;
     }
 
-    const Optional<TerrainSizing> sizing = ChooseImportSizing(*reading);
+    // 다른 도구에서는 새 지형의 크기를 바꾸지 않는다.
+    const Optional<TerrainSizing> sizing =
+        kind_ == TerrainToolKind::New ? ChooseImportSizing(*reading) : Optional<TerrainSizing>();
     // 실패는 문서가 로그로 남긴다.
     (void)document_->SetImport(reading->path.View(), reading->flipY, sizing ? &*sizing : nullptr);
 }
@@ -138,8 +144,8 @@ TerrainEditMode::ChooseImportSizing(const TerrainHeightReading& reading) const n
     auto borrow = document_->Read();
     auto settings =
         borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
-    return settings ? Optional<TerrainSizing>(
-                          TerrainImportSizing::Choose(reading.size, settings.Value()->Sizing()))
+    return settings ? Optional<TerrainSizing>(TerrainImportSizing::Choose(
+                          reading.image.size, settings.Value()->Sizing()))
                     : Optional<TerrainSizing>();
 }
 
@@ -180,7 +186,7 @@ void TerrainEditMode::RefreshImport() noexcept {
     }
 
     // 다시 읽던 파일이 아니다(undo가 경로를 바꿨다).
-    isCreatingAfterRead_ = false;
+    afterReading_ = TerrainAfterReading::None;
     StartReading(path.View(), flipY);
 }
 
@@ -192,7 +198,7 @@ void TerrainEditMode::SetImporting(bool importing) noexcept {
     }
 
     isImporting_ = importing;
-    isCreatingAfterRead_ = false;
+    afterReading_ = TerrainAfterReading::None;
     newNotice_ = TerrainNewNotice::None;
     modes_.RequestUpdate();
 }
@@ -218,24 +224,31 @@ void TerrainEditMode::CreateNewTerrain() noexcept {
         return;
     }
 
-    // 읽기를 시작하면 reading이 사라진다.
-    String path(allocator_);
-    if (auto copied = path.TryAssign(reading->path.View()); !copied) {
-        Log::Error(LogTerrainEditor, "The changed heightmap file could not be read again: {Error}",
-                   ErrorCodeName(copied.Error()));
+    if (!ReadAgain(TerrainAfterReading::Create)) {
         newNotice_ = TerrainNewNotice::CreateFailed;
-        modes_.RequestUpdate();
-        return;
     }
 
-    rereadSize_ = reading->size;
-    StartReading(path.View(), reading->flipY, rereadSize_);
-    isCreatingAfterRead_ = reader_.IsReading();
-    newNotice_ = isCreatingAfterRead_ ? TerrainNewNotice::None : TerrainNewNotice::CreateFailed;
     modes_.RequestUpdate();
 }
 
-void TerrainEditMode::FinishRereading() noexcept {
+bool TerrainEditMode::ReadAgain(TerrainAfterReading next) noexcept {
+    // 읽기를 시작하면 reading이 사라진다.
+    const TerrainHeightReading& reading = *reader_.Reading();
+    const bool flipY = reading.flipY;
+    String path(allocator_);
+    if (auto copied = path.TryAssign(reading.path.View()); !copied) {
+        Log::Error(LogTerrainEditor, "The changed heightmap file could not be read again: {Error}",
+                   ErrorCodeName(copied.Error()));
+        return false;
+    }
+
+    rereadSize_ = reading.image.size;
+    StartReading(path.View(), flipY, rereadSize_);
+    afterReading_ = reader_.IsReading() ? next : TerrainAfterReading::None;
+    return reader_.IsReading();
+}
+
+void TerrainEditMode::FinishRereading(TerrainAfterReading next) noexcept {
     modes_.RequestUpdate();
     const TerrainHeightReading* reading = reader_.Reading();
     if (reading == nullptr || reading->report.IsError()) {
@@ -243,7 +256,19 @@ void TerrainEditMode::FinishRereading() noexcept {
         return;
     }
 
-    if (reading->size == rereadSize_) {
+    const bool isSameSize = reading->image.size == rereadSize_;
+    if (next == TerrainAfterReading::Import) {
+        // 읽는 동안 편집할 수 없게 되었으면 넣지 않는다.
+        if (isSameSize && CanImportHeights()) {
+            ImportNow(*reading);
+        } else if (!isSameSize) {
+            NoteTransfer(ui::NoticeKind::Warning, TerrainImportSizeChangedText());
+        }
+
+        return;
+    }
+
+    if (isSameSize) {
         // 읽는 동안 Tryout이 시작했으면 만들지 않는다.
         if (CanCreateNewTerrain()) {
             CreateNow(reading);

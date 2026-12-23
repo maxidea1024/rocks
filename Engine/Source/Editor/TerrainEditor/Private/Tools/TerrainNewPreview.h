@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainPreviewLines.h"
+
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Terrain/TerrainSizing.h>
@@ -26,7 +28,7 @@ class SceneViewElements;
 //   auto drawn = TerrainNewPreview::Append(placement, settings.Sizing(), projection, elements);
 struct TerrainNewPreview {
     // 모서리에서 다른 색으로 보이는 길이다(component 한 변에 대한 비).
-    static constexpr double CornerLength = 1.0 / 3.0;
+    static constexpr double CornerLength = TerrainPreviewLines::CornerLength;
 
     // 가운데를 원점으로 하고 한 칸이 quad 하나인 좌표에서 world로 가는 변환이다.
     static Transform Frame(const TerrainNewPlacement& placement) noexcept;

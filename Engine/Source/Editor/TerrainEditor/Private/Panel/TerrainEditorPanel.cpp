@@ -52,6 +52,8 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
     switch (kind) {
     case TerrainToolKind::New:
         return ui::VectorImageKey::FromPath("Terrain/New");
+    case TerrainToolKind::ImportExport:
+        return ui::VectorImageKey::FromPath("Terrain/ImportExport");
     case TerrainToolKind::Select:
         return ui::VectorImageKey::FromPath("Terrain/Select");
     case TerrainToolKind::Add:
@@ -160,6 +162,10 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     dialog_ = dialog.Value();
     dialog_->SetOnPicked(TerrainHeightFileDialog::PickedCallback::CreateWeak(
         layout_, &TerrainPanelLayout::ChooseFile));
+    layout_->SetOnBrowseExport(
+        Delegate<void()>::CreateRaw(this, &TerrainEditorPanel::BrowseExport));
+    dialog_->SetOnSaved(TerrainHeightFileDialog::PickedCallback::CreateWeak(
+        layout_, &TerrainPanelLayout::ChooseExport));
     notice_ = notice.Value();
     description_ = description.Value();
     targets_ = targets.Value();
@@ -515,6 +521,24 @@ void TerrainEditorPanel::Browse() noexcept {
         // 실패는 창이 로그로 남긴다.
         (void)dialog_->Open(mode_->ImportFolder());
     }
+}
+
+void TerrainEditorPanel::BrowseExport() noexcept {
+    if (mode_ == nullptr) {
+        return;
+    }
+
+    auto borrow = mode_->Settings().Read();
+    auto settings =
+        borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+    if (!settings) {
+        Log::Error(LogTerrainEditor, "The terrain panel could not read the tool settings: {Error}",
+                   ErrorCodeName(settings.Error()));
+        return;
+    }
+
+    // 지금 정한 파일의 이름으로 시작한다. 실패는 창이 로그로 남긴다.
+    (void)dialog_->Save(mode_->ImportFolder(), settings.Value()->heightmapExportFile.View());
 }
 
 // --- 배치

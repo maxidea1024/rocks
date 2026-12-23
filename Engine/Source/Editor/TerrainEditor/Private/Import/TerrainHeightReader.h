@@ -29,7 +29,7 @@ class FileSystem;
 //   ...
 //   if (reader.Update()) {                        // 프레임마다
 //       const TerrainHeightReading& done = *reader.Reading();
-//       if (!done.report.IsError()) { Use(done.size, done.heights.View()); }
+//       if (!done.report.IsError()) { Use(done.image); }
 //   }
 //
 // 스레드: 모든 함수는 만든 스레드에서 부른다. files는 이 객체보다 오래 살고 여러 스레드가 함께 써도

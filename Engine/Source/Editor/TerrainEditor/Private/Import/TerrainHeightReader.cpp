@@ -82,8 +82,8 @@ Result<void> TerrainHeightReader::Start(StringView path, bool flipY, TerrainHeig
             result.report = result.file.Open(files, result.path.View(), Move(format), result.flipY);
             if (!result.report.IsError() && !context.IsCancellationRequested()) {
                 const usize index = SizeIndex(result.file.Sizes(), size);
-                result.size = result.file.Sizes()[index];
-                result.report.Merge(result.file.Read(files, index, result.heights));
+                result.image.size = result.file.Sizes()[index];
+                result.report.Merge(result.file.Read(files, index, result.image.heights));
             }
 
             // 결과는 오래 남는다. 형식의 모듈까지 붙들지 않는다.

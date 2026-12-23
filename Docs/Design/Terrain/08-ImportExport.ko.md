@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 184)
+## 8.9.8 TN7g — Resize, 가져오기, 내보내기(2026-12-24, 개정 185)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`, `EO`는 `LE/Public/LandscapeEditorObject.h`, `IH`는 `LE/Private/LandscapeImportHelper.cpp`, `IX`는 `LE/Private/LandscapeEditorDetailCustomization_ImportExport.cpp`, `CP`는 `LE/Private/LandscapeEditorDetailCustomization_CopyPaste.cpp`, `CH`는 `L/Public/LandscapeConfigHelper.h`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`다. 높이 파일을 찾고 읽는 규칙은 7.9.5절이다.
 
@@ -111,7 +111,7 @@ Manage 탭의 도구다. UE의 이름은 "Import Export"이고, 화면의 줄은
 | Flip Y Axis | 가져오기이고 타일 파일일 때만 |
 | Export Edit Layer | 내보내기: 켜면(기본) 고른 edit layer, 끄면 병합된 높이 |
 | 단추 | Import 또는 Export |
-| 알림 | 파일의 Warning, 결과나 실패한 까닭 |
+| 알림 | 쓰는 중, 지금 할 수 없는 까닭(닿는 component가 없음, 쓸 수 없는 확장자), 마지막 결과나 실패한 까닭, 파일의 Warning 가운데 앞의 것 하나 |
 
 UE의 파일 앞 체크 상자는 칠 layer 목록과 함께 고르기 위한 것이라 목록이 생기는 TN8이 더한다. 지금은 높이가 늘 골라진 것과 같다.
 
@@ -125,7 +125,7 @@ UE의 파일 앞 체크 상자는 칠 layer 목록과 함께 고르기 위한 �
 
 **그림**(CT의 `DrawHUD`·`Render`, New와 같은 색). 파일이 덮는 사각형의 테두리와 모서리, 그 안의 component 격자를 그리고, 파일 밖에 있는 지형의 component는 파란 테두리로 그린다. Resample이면 지형 전체가 파일의 사각형이다. 내보내기에서는 그리지 않는다.
 
-**내보내기.** 파일 이름이 있고 확장자가 쓸 수 있는 형식이면 켜진다. 확장자가 없으면 `.png`를 붙인다(IX:530). 저장 창의 형식 목록은 쓸 수 있는 형식이고 마지막 폴더에서 연다. 높이는 게임 스레드에서 읽고, 압축하고 쓰는 일은 작업 스레드가 한다(`TerrainHeightWriter`). 쓰는 동안 단추가 꺼지고 알림이 "Exporting…"이다. 쓰는 중에 모드를 끝내면 다 쓸 때까지 기다린다. 읽기와 달리 버리지 않는다.
+**내보내기.** 파일 이름이 있고 확장자가 쓸 수 있는 형식이면 켜진다. 확장자가 없으면 `.png`를 붙인다(IX:530). 저장 창의 형식 목록은 쓸 수 있는 형식이고 마지막 폴더에서 연다. 높이는 게임 스레드에서 읽고, 압축하고 쓰는 일은 작업 스레드가 한다(`TerrainHeightWriter`). 쓰는 동안 단추가 꺼지고 알림이 "Exporting…"이다. 쓰는 중에 모드를 끝내면 다 쓸 때까지 기다린다. 읽기와 달리 버리지 않는다. 병합된 높이를 내보낼 때는 남은 병합을 먼저 하고, 그래도 남으면 옛 값을 쓰지 않고 실패를 알린다.
 
 `TerrainHeightReader`는 New와 함께 쓴다. 파일을 고를 때 New의 배치까지 바꾸는 것은 New에서만이다.
 

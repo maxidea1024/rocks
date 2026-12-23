@@ -64,8 +64,8 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     }
 
     RefreshStale();
-    if (kind_ == TerrainToolKind::Resize) {
-        return false; // 패널만 쓴다. 누름은 선택으로 간다(UE)
+    if (kind_ == TerrainToolKind::Resize || kind_ == TerrainToolKind::ImportExport) {
+        return false; // 패널과 gizmo만 쓴다. 누름은 선택으로 간다(UE)
     }
 
     const TerrainEditBlock block = Block();
@@ -283,6 +283,8 @@ bool TerrainEditMode::CancelCurrent() noexcept {
         mirror_->Cancel();
     } else if (region_->IsDragging()) {
         region_->Cancel();
+    } else if (importGizmo_->IsDragging()) {
+        importGizmo_->Cancel();
     } else if (!ramp_->Points().IsEmpty()) {
         ramp_->Clear();
     } else {
@@ -351,7 +353,7 @@ void TerrainEditMode::RefreshStale() noexcept {
 }
 
 bool TerrainEditMode::NeedsTick() const noexcept {
-    if (reader_.IsReading()) {
+    if (reader_.IsReading() || writer_.IsWriting()) {
         return true;
     }
 
@@ -385,6 +387,10 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
     }
 
     UpdateImport();
+    if (writer_.Update()) {
+        NoteExported();
+    }
+
     const bool wasStale = isStale_;
     RefreshStale();
     // 포인터는 다른 viewport에 있을 수 있다. 그때 ray는 그 viewport가 그릴 때 맞춘다.
@@ -439,6 +445,13 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
 
     if (kind_ == TerrainToolKind::CopyPaste) {
         return region_->AppendElements(clip_.Get(), elements);
+    }
+
+    if (kind_ == TerrainToolKind::ImportExport) {
+        const TerrainHeightReading* reading = isExporting_ ? nullptr : reader_.Reading();
+        return reading != nullptr && !reading->report.IsError()
+                   ? importGizmo_->AppendElements(reading->image.size, elements)
+                   : Result<void>::Success();
     }
 
     // 붓 도구의 붓은 지형 표시가 그린다.
@@ -511,6 +524,8 @@ editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
         return mirror_.Get();
     case TerrainToolKind::CopyPaste:
         return region_.Get();
+    case TerrainToolKind::ImportExport:
+        return isExporting_ ? nullptr : importGizmo_.Get();
     default:
         return nullptr;
     }

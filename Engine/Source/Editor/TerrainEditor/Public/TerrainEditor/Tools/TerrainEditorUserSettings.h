@@ -6,6 +6,7 @@
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -60,6 +61,11 @@ struct TerrainEditorUserSettings {
 
     // Resize 도구가 새 component 크기를 지형에 맞추는 방식이다(모르는 값은 읽을 때 Expand가 된다).
     ROCKS_PROPERTY(UserConfig) TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
+
+    // Import/Export 도구가 크기가 다른 파일을 넣는 방식이다(모르는 값은 읽을 때 Expand가 된다).
+    // 놓는 자리는 저장하지 않는다.
+    ROCKS_PROPERTY(UserConfig)
+    TerrainImportTransform importTransform = TerrainImportTransform::Expand;
 
     // 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingSculpt = true;

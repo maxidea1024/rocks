@@ -27,8 +27,9 @@ enum class AppReturnType : uint8;
 
 } // namespace ui
 
-// 높이 파일을 고르는 창이다(Docs/Design/Terrain 7.9.6절 — UE OnHeightmapFilenameButtonClicked).
-// 등록된 높이 형식으로 OS 파일 창을 열고, 고른 파일이 타일 가운데 하나면 타일 전체를 쓸지 묻는다.
+// 높이 파일을 고르는 창이다(Docs/Design/Terrain 7.9.6절과 8.9.8절 — UE
+// OnHeightmapFilenameButtonClicked). 등록된 높이 형식으로 OS 파일 창을 연다. 열 파일이 타일 가운데
+// 하나면 타일 전체를 쓸지 묻는다. 저장할 파일은 쓸 수 있는 형식만 보이고 묻지 않는다.
 //
 // 사용 예:
 //   auto dialog = SharedPtr<TerrainHeightFileDialog>::TryMake(allocator, allocator, panel, shaper,
@@ -56,6 +57,11 @@ public:
         picked_ = Move(picked);
     }
 
+    // Save로 고른 경로를 받는다.
+    void SetOnSaved(PickedCallback&& saved) noexcept {
+        saved_ = Move(saved);
+    }
+
     // 물음을 메시지 창 대신 받는다(시험).
     void SetOnAsk(AskCallback&& ask) noexcept {
         ask_ = Move(ask);
@@ -65,15 +71,21 @@ public:
     // 이미 열기로 했으면 Busy, 창에 붙지 않았으면 Unsupported, 할당 실패 OutOfMemory.
     Result<void> Open(StringView folder) noexcept;
 
+    // 이번 프레임이 끝난 뒤 저장 창을 folder에서 연다. file의 이름(폴더는 버린다)이 처음 채워진다.
+    // 규칙과 오류는 Open과 같다.
+    Result<void> Save(StringView folder, StringView file) noexcept;
+
     // 고른 파일을 받는다. 타일 가운데 하나면 먼저 묻는다: Yes는 타일 전체, No는 그 파일이고,
     // 답하지 않고 닫으면 고르지 않은 것이다. 폴더를 읽지 못하거나 물을 수 없으면 Warning을 남기고
     // 그 파일을 쓴다.
     void TakeFile(StringView path) noexcept;
 
 private:
+    Result<void> Post(StringView folder, StringView fileName, bool saves) noexcept;
     void Run(const ui::SystemModalOwner& owner) noexcept;
     void Deliver() noexcept;
     Result<bool> ShowDialog(const ui::SystemModalOwner& owner) noexcept;
+    // 저장할 때는 쓸 수 있는 형식만 담는다.
     Result<void> BuildFilters() noexcept;
     Result<void> Resolve(const Text& text, String& out) const noexcept;
     Result<void> Ask(Text&& message) noexcept;
@@ -84,10 +96,14 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     const TerrainFileFormatRegistry& formats_;
     PickedCallback picked_;
+    PickedCallback saved_;
     AskCallback ask_;
 
     bool isPending_ = false;
+    // 저장 창이다.
+    bool isSaving_ = false;
     String folder_{TerrainAllocator()};
+    String fileName_{TerrainAllocator()};
     // Run이 고른 파일이다. Deliver가 꺼낸다.
     Array<String> files_{TerrainAllocator()};
     // 묻는 동안의 두 답이다.

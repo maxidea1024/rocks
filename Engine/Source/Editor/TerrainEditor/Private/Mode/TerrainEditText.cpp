@@ -1,6 +1,7 @@
 // 지형 편집 모드의 화면 글(Docs/Design/Terrain 7.9.4절).
 #include "TerrainEditText.h"
 
+#include <Base/InitializerList.h>
 #include <Localization/Loc.h>
 
 namespace rocks {
@@ -76,6 +77,34 @@ constexpr TextLiteral NewNoticeFailed =
     Loc("TerrainEditor.New.CreateFailed",
         "The terrain could not be created. The Output Log has the details.");
 
+constexpr TextLiteral ExportNoticeWriting =
+    Loc("TerrainEditor.Transfer.Exporting", "Exporting {File}\u2026");
+constexpr TextLiteral ExportNoticeDone =
+    Loc("TerrainEditor.Transfer.Exported", "Exported the heights to {File}.");
+constexpr TextLiteral ExportNoticeFailed =
+    Loc("TerrainEditor.Transfer.ExportFailed",
+        "The heights could not be exported. The log has the reason.");
+constexpr TextLiteral ExportNoticeFormat =
+    Loc("TerrainEditor.Transfer.ExportFormat",
+        "Heights cannot be written to a file with this extension.");
+constexpr TextLiteral ImportNoticeDone =
+    Loc("TerrainEditor.Transfer.Imported", "Imported the heights from {File}.");
+constexpr TextLiteral ImportNoticeUnchanged = Loc(
+    "TerrainEditor.Transfer.ImportUnchanged", "The terrain already has the heights of the file.");
+constexpr TextLiteral ImportNoticeFailed =
+    Loc("TerrainEditor.Transfer.ImportFailed",
+        "The heights could not be imported. The log has the reason.");
+constexpr TextLiteral ImportNoticeOutside =
+    Loc("TerrainEditor.Transfer.ImportOutside",
+        "The file does not cover any component of the terrain. Move the import position.");
+constexpr TextLiteral ImportNoticeFileSize =
+    Loc("TerrainEditor.Transfer.ImportFileSizeChanged",
+        "The heightmap file changed to another size. Check the placement, then import again.");
+constexpr TextLiteral ImportSizeQuestionText =
+    Loc("TerrainEditor.Transfer.ImportSize.Message",
+        "The import size ({FileWidth}\u00D7{FileHeight}) does not match the current Terrain "
+        "extent ({Width}\u00D7{Height}), if you continue it will be padded/clipped to fit");
+
 constexpr TextLiteral NewToolNameText = Loc("TerrainEditor.Tool.New", "New");
 constexpr TextLiteral NewToolTipText =
     Loc("TerrainEditor.Tool.New.Description", "Create or import a new terrain.");
@@ -91,6 +120,10 @@ constexpr TextLiteral DeleteToolNameText = Loc("TerrainEditor.Tool.Delete", "Del
 constexpr TextLiteral DeleteToolTipText =
     Loc("TerrainEditor.Tool.Delete.Description",
         "Delete the selected terrain components, or the ones under the brush.");
+constexpr TextLiteral ImportExportToolNameText =
+    Loc("TerrainEditor.Tool.ImportExport", "Import Export");
+constexpr TextLiteral ImportExportToolTipText = Loc("TerrainEditor.Tool.ImportExport.Description",
+                                                    "Import or export the heights of the terrain.");
 constexpr TextLiteral ResizeToolNameText = Loc("TerrainEditor.Tool.Resize", "Resize");
 constexpr TextLiteral ResizeToolTipText =
     Loc("TerrainEditor.Tool.Resize.Description", "Change the component size of the terrain.");
@@ -229,6 +262,50 @@ Text TerrainResizeFailedText() noexcept {
     return Text(ResizeNoticeFailed);
 }
 
+Text TerrainExportingText(StringView file) noexcept {
+    return ExportNoticeWriting.Format({{"File", Text::FromValue(file)}});
+}
+
+Text TerrainExportedText(StringView file) noexcept {
+    return ExportNoticeDone.Format({{"File", Text::FromValue(file)}});
+}
+
+Text TerrainExportFailedText() noexcept {
+    return Text(ExportNoticeFailed);
+}
+
+Text TerrainExportFormatText() noexcept {
+    return Text(ExportNoticeFormat);
+}
+
+Text TerrainImportedText(StringView file) noexcept {
+    return ImportNoticeDone.Format({{"File", Text::FromValue(file)}});
+}
+
+Text TerrainImportUnchangedText() noexcept {
+    return Text(ImportNoticeUnchanged);
+}
+
+Text TerrainImportFailedText() noexcept {
+    return Text(ImportNoticeFailed);
+}
+
+Text TerrainImportOutsideText() noexcept {
+    return Text(ImportNoticeOutside);
+}
+
+Text TerrainImportSizeChangedText() noexcept {
+    return Text(ImportNoticeFileSize);
+}
+
+Text TerrainImportSizeQuestion(const TerrainFileSize& file,
+                               const TerrainFileSize& terrain) noexcept {
+    return ImportSizeQuestionText.Format({{"FileWidth", file.width},
+                                          {"FileHeight", file.height},
+                                          {"Width", terrain.width},
+                                          {"Height", terrain.height}});
+}
+
 Text TerrainToolModeName(TerrainToolMode mode) noexcept {
     return Text(mode == TerrainToolMode::Manage ? ManageModeNameText : SculptModeNameText);
 }
@@ -241,6 +318,8 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
     switch (kind) {
     case TerrainToolKind::New:
         return Text(NewToolNameText);
+    case TerrainToolKind::ImportExport:
+        return Text(ImportExportToolNameText);
     case TerrainToolKind::Select:
         return Text(SelectToolNameText);
     case TerrainToolKind::Add:
@@ -282,6 +361,8 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
     switch (kind) {
     case TerrainToolKind::New:
         return Text(NewToolTipText);
+    case TerrainToolKind::ImportExport:
+        return Text(ImportExportToolTipText);
     case TerrainToolKind::Select:
         return Text(SelectToolTipText);
     case TerrainToolKind::Add:

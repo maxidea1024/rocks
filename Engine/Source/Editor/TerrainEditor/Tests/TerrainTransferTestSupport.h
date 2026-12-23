@@ -1,0 +1,214 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Optional.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorViewport/Modes/EditorModeCall.h>
+#include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Files/TerrainFileFormatRegistry.h>
+#include <TerrainTools/Files/TerrainHeightFile.h>
+#include <TerrainTools/Files/TerrainHeightImage.h>
+#include <TerrainTools/World/TerrainHeightExport.h>
+#include <TerrainTools/World/TerrainImportTransform.generated.h>
+#include <TerrainTools/World/TerrainImportTransform.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Controls/NoticeKind.h>
+
+#include "../Private/Tools/TerrainImportGizmo.h"
+#include "TerrainImportTestFolder.h"
+#include "TerrainPanelTestSupport.h"
+
+// Import/Export 도구를 켠 지형 편집 모드의 장면이다(Docs/Design/Terrain 8.9.8절 TN7g3). 도구와
+// 패널의 시험이 함께 쓴다.
+namespace rocks::test::terrain_editor::transfer_support {
+
+using namespace panel_support;
+using import_support::ImportTestFolder;
+
+// 시험 지형의 정점(0–21 × 0–14)이다.
+inline constexpr TerrainFileSize TransferTestExtent{.width = 22, .height = 15};
+inline constexpr TerrainFileSize TransferTestSmall{.width = 8, .height = 8};
+// TerrainToolSettings::importTransform과 exportEditLayer의 id다(TerrainEditor.rocksids.json).
+inline constexpr Guid TransferTestTransformField{0x008d6efc30884e80ull, 0x801bcc1cc11c1c7full};
+inline constexpr Guid TransferTestLayerField{0x6e50ce1e17ed4ab8ull, 0x86e1626e29b07c96ull};
+
+struct TransferScene : PanelScene {
+    using PanelScene::PanelScene;
+
+    bool StartTransfer(AssetEnv& env) noexcept {
+        return folder.created && Start(env) && Settle() &&
+               Mode()->SetTool(TerrainToolKind::ImportExport) && Settle();
+    }
+
+    TransactionHistory& Level() noexcept {
+        return tools.setup.History();
+    }
+
+    TransactionHistory& Settings() noexcept {
+        return Mode()->Settings().History();
+    }
+
+    // 도구의 gizmo다. 내보내기면 null이다. 다른 도구에서는 부르지 않는다.
+    TerrainImportGizmo* Gizmo() noexcept {
+        return static_cast<TerrainImportGizmo*>(Mode()->GizmoTarget());
+    }
+
+    IntVec2 Position() noexcept {
+        IntVec2 position;
+        WithSettings([&](const TerrainToolSettings& settings) noexcept {
+            position = settings.importPosition;
+        });
+        return position;
+    }
+
+    bool SetPosition(IntVec2 position) noexcept {
+        return Mode()->Settings().SetImportPosition(position, "Test").IsOk();
+    }
+
+    // 패널의 칸과 같은 명령으로 바꾼다.
+    bool SetTransform(TerrainImportTransform transform) noexcept {
+        FieldValue value(TerrainAllocator());
+        value.kind = ValueKind::Enum;
+        value.type = GeneratedType<TerrainImportTransform>::Id();
+        value.signedInteger = static_cast<int64>(transform);
+        return SetField(TransferTestTransformField, value);
+    }
+
+    bool SetExportsLayer(bool exportsLayer) noexcept {
+        FieldValue value(TerrainAllocator());
+        value.kind = ValueKind::Bool;
+        value.boolean = exportsLayer;
+        return SetField(TransferTestLayerField, value);
+    }
+
+    bool SetField(const Guid& field, const FieldValue& value) noexcept {
+        TerrainToolDocument& settings = Mode()->Settings();
+        const ObjectHandle target = settings.Settings();
+        editor::CommandHeader header;
+        header.requestId = ++requests;
+        header.document = settings.Document().Id();
+        const PathStep step{field};
+        return settings.Commands()
+            .SetProperty(header, Span<const ObjectHandle>(&target, 1),
+                         PropertyPath{Span<const PathStep>(&step, 1)}, value)
+            .IsSuccess();
+    }
+
+    bool Key(const editor::EditorViewportKey& key) noexcept {
+        EditorModeCall call(modes);
+        return call.Mode()->OnKey(*view, key);
+    }
+
+    // 정점마다 다른 값이다.
+    static uint16 PatternHeight(IntVec2 at) noexcept {
+        return static_cast<uint16>(20000 + at.x * 37 + at.y * 101);
+    }
+
+    static TerrainHeightImage Pattern(const TerrainFileSize& size) noexcept {
+        TerrainHeightImage image;
+        image.size = size;
+        CHECK(image.heights.TryReserve(size.Count()));
+        for (int32 y = 0; y < size.height; ++y) {
+            for (int32 x = 0; x < size.width; ++x) {
+                CHECK(image.heights.TryPushBack(PatternHeight(IntVec2(x, y))));
+            }
+        }
+
+        return image;
+    }
+
+    static TerrainHeightImage Flat(const TerrainFileSize& size, uint16 height) noexcept {
+        TerrainHeightImage image = Pattern(size);
+        for (uint16& value : image.heights) {
+            value = height;
+        }
+
+        return image;
+    }
+
+    bool WriteImage(StringView name, const TerrainHeightImage& image) noexcept {
+        const StringView path = folder.Path(name);
+        return TerrainHeightFile::Write(ImportTestFolder::Files(), path,
+                                        tools.setup.service.FileFormats().FindHeight(path), image)
+                   .outcome == TerrainFileOutcome::Success;
+    }
+
+    bool ReadImage(StringView name, TerrainHeightImage& image) noexcept {
+        const StringView path = folder.Path(name);
+        TerrainHeightFile file;
+        if (file.Open(ImportTestFolder::Files(), path,
+                      tools.setup.service.FileFormats().FindHeight(path), false)
+                .IsError()) {
+            return false;
+        }
+
+        image.size = file.Sizes()[0];
+        return !file.Read(ImportTestFolder::Files(), 0, image.heights).IsError();
+    }
+
+    // 파일을 골라 다 읽는다.
+    bool Choose(StringView name) noexcept {
+        Mode()->ChooseImportFile(folder.Path(name), false);
+        FinishImport();
+        const TerrainHeightReading* reading = Mode()->ImportReading();
+        return reading != nullptr && !reading->report.IsError();
+    }
+
+    // 단추를 누르고, 다시 읽을 파일이 있으면 끝까지 기다린다.
+    void Import() noexcept {
+        Mode()->ImportHeights(*host);
+        FinishImport();
+    }
+
+    // 지금 고른 edit layer의 높이다.
+    TerrainHeightImage Layer() noexcept {
+        TerrainHeightImage image;
+        CHECK(ReadTerrainLayerHeights(tools.setup.GetWorld(), Mode()->TerrainGuid(),
+                                      tools.target->EditLayer(), image));
+        CHECK(image.size == TransferTestExtent);
+        return image;
+    }
+
+    TerrainHeightImage Merged() noexcept {
+        TerrainHeightImage image;
+        CHECK(ReadTerrainMergedHeights(tools.setup.GetWorld(), Mode()->TerrainGuid(), image));
+        return image;
+    }
+
+    static bool IsSame(const TerrainHeightImage& left, const TerrainHeightImage& right) noexcept {
+        if (!(left.size == right.size) || left.heights.Size() != right.heights.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < left.heights.Size(); ++index) {
+            if (left.heights[index] != right.heights[index]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool ShowsNotice(ui::NoticeKind kind, const Text& expected) noexcept {
+        const Optional<TerrainEditNotice> notice = Mode()->TransferNotice();
+        return notice && notice->kind == kind && IsSameText(notice->message, expected);
+    }
+
+    static bool IsSameText(const Text& left, const Text& right) noexcept {
+        SourceTextContextProvider source;
+        auto shown = ResolveText(right, source.Acquire());
+        return shown && PanelShowsAs(left, shown.Value().value.View());
+    }
+
+    ImportTestFolder folder;
+    uint64 requests = 1000;
+};
+
+} // namespace rocks::test::terrain_editor::transfer_support
+
+#endif // ROCKS_WITH_EDITOR_DATA

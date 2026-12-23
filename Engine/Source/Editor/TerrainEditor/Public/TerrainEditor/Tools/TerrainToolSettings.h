@@ -13,6 +13,7 @@
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeMode.h>
@@ -34,13 +35,16 @@ public:
     static constexpr int32 MinBrushComponentSize = 1;
     static constexpr int32 MaxBrushComponentSize = 64;
     static constexpr double DefaultScale = 100.0;
+    // importPosition이 지형에서 떨어질 수 있는 정점 수다. 정점 좌표의 계산이 넘치지 않는다.
+    static constexpr int32 MaxImportOffset = 1 << 20;
     // 엔진의 기본 붓 텍스처 `/Engine/Editor/Terrain/T_TerrainBrush`다(make_terrain_editor.py가
     // 만든다).
     static constexpr AssetId DefaultBrushTexture{
         Guid{0xbcd9156566225ab0ull, 0x86639f26710c7719ull}};
 
     explicit TerrainToolSettings(Allocator& allocator) noexcept
-        : material(allocator), heightmapFile(allocator), brushTexture(allocator) {
+        : material(allocator), heightmapFile(allocator), heightmapExportFile(allocator),
+          brushTexture(allocator) {
         brushTexture.asset = DefaultBrushTexture;
     }
 
@@ -112,6 +116,30 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Flip Y Axis",
                    Help = "Whether to flip the Y coordinate of the imported file.")
     bool flipYAxis = false;
+
+    // 있는 지형에 크기가 다른 파일을 넣는 방식이다(8.9.8절).
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Import Type",
+                   Help = "How the imported file is fitted to a terrain of another size.")
+    TerrainImportTransform importTransform = TerrainImportTransform::Expand;
+
+    // 파일의 첫 값이 놓이는 자리다. 지형의 최소 모서리에서 센 정점 수라서 지형마다 다른 값이고
+    // 저장하지 않는다. 쓰는 쪽은 MaxImportOffset으로 자른다.
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Import Position",
+                   EnableIf = "importTransform != TerrainImportTransform::Resample",
+                   Help = "Where the first value of the file goes, in vertices from the first "
+                          "corner of the terrain.")
+    IntVec2 importPosition;
+
+    // 높이를 내보낼 파일이다.
+    ROCKS_PROPERTY(Edit, Category = "Export", DisplayName = "Heightmap Export File",
+                   Help = "The file that the heights of the terrain are written to.")
+    String heightmapExportFile;
+
+    // 고른 edit layer만 내보내는지다. 끄면 모든 layer를 병합한 높이다.
+    ROCKS_PROPERTY(Edit, Category = "Export", DisplayName = "Export Selected Edit Layer",
+                   Help = "When enabled, exports the selected edit layer. When disabled, exports "
+                          "the blended result of every edit layer.")
+    bool exportEditLayer = true;
 
     // component 붓의 한 변 칸 수다.
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Size", Min = 1, Max = 64,

@@ -90,17 +90,25 @@ constexpr StringView NewResolutionTitles[] = {"Change Terrain Resolution X",
 
 TerrainPanelLayout::ElementResult
 TerrainPanelLayout::MakeSourceSwitch(Allocator& allocator) noexcept {
+    const ui::SegmentOption options[] = {
+        {.value = 0, .text = Text(NewCreateSourceText), .toolTip = Text(NewCreateSourceTip)},
+        {.value = 1, .text = Text(NewImportSourceText), .toolTip = Text(NewImportSourceTip)}};
+    return MakeModeSwitch(allocator, Span<const ui::SegmentOption>(options),
+                          &TerrainEditMode::IsImporting, &TerrainEditMode::SetImporting);
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeModeSwitch(Allocator& allocator, Span<const ui::SegmentOption> options,
+                                   bool (TerrainEditMode::*isOn)() const noexcept,
+                                   void (TerrainEditMode::*choose)(bool) noexcept) noexcept {
     auto control = SharedPtr<ui::SegmentedControl>::TryMake(allocator, allocator, rowUi_.shaper);
     if (!control) {
         return ElementResult::Failure(control.Error());
     }
 
-    const ui::SegmentOption options[] = {
-        {.value = 0, .text = Text(NewCreateSourceText), .toolTip = Text(NewCreateSourceTip)},
-        {.value = 1, .text = Text(NewImportSourceText), .toolTip = Text(NewImportSourceTip)}};
-    const uint64 initial[] = {mode_->IsImporting() ? 1u : 0u};
+    const uint64 initial[] = {(mode_->*isOn)() ? 1u : 0u};
     ui::SegmentedControl& segments = *control.Value();
-    if (auto made = segments.Initialize({.options = Span<const ui::SegmentOption>(options),
+    if (auto made = segments.Initialize({.options = options,
                                          .initial = Span<const uint64>(initial),
                                          .fontSize = rowUi_.fontSize});
         !made) {
@@ -109,20 +117,21 @@ TerrainPanelLayout::MakeSourceSwitch(Allocator& allocator) noexcept {
 
     const WeakPtr<TerrainPanelLayout> weak = WeakFromThis();
     segments.SetOnValueChanged(
-        ui::SegmentedControl::ValueHandler::CreateLambda([weak](uint64 value) noexcept {
+        ui::SegmentedControl::ValueHandler::CreateLambda([weak, choose](uint64 value) noexcept {
             if (const SharedPtr<TerrainPanelLayout> self = weak.Lock();
                 self && self->mode_ != nullptr) {
-                self->mode_->SetImporting(value != 0);
+                (self->mode_->*choose)(value != 0);
             }
         }));
-    return Keep(control.Value(),
-                Delegate<void(const TerrainToolSettings&)>::CreateLambda(
-                    [this, target = control.Value().Get()](const TerrainToolSettings&) noexcept {
-                        const uint64 value = mode_->IsImporting() ? 1u : 0u;
-                        if (!target->HasValue(value)) {
-                            LogSync(target->SetValues(Span<const uint64>(&value, 1)));
-                        }
-                    }));
+    return Keep(
+        control.Value(),
+        Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+            [this, isOn, target = control.Value().Get()](const TerrainToolSettings&) noexcept {
+                const uint64 value = (mode_->*isOn)() ? 1u : 0u;
+                if (!target->HasValue(value)) {
+                    LogSync(target->SetValues(Span<const uint64>(&value, 1)));
+                }
+            }));
 }
 
 // --- 파일
@@ -310,7 +319,7 @@ void TerrainPanelLayout::SyncFileSizes(ui::TextComboBox& combo) noexcept {
     for (usize index = 0; made && index < sizes.Size(); ++index) {
         auto key = TryFormat(allocator_, "{}x{}", sizes[index].width, sizes[index].height);
         made = key ? texts.TryPushBack(Move(key.Value())) : Result<void>::Failure(key.Error());
-        if (sizes[index] == reading->size) {
+        if (sizes[index] == reading->image.size) {
             selected = static_cast<int32>(index);
         }
     }
@@ -345,7 +354,7 @@ void TerrainPanelLayout::ApplyFileSize(usize index) noexcept {
 
     // 읽기를 시작하면 reading이 사라진다.
     const TerrainFileSize size = reading->file.Sizes()[index];
-    if (size != reading->size) {
+    if (size != reading->image.size) {
         mode_->ChooseImportSize(size);
     }
 }
@@ -698,7 +707,7 @@ TerrainPanelLayout::ElementResult TerrainPanelLayout::MakeNotice(Allocator& allo
     return Keep(box.Value(),
                 Delegate<void(const TerrainToolSettings&)>::CreateLambda(
                     [this, target = box.Value().Get()](const TerrainToolSettings&) noexcept {
-                        const Optional<Notice> now = CurrentNotice();
+                        const Optional<TerrainEditNotice> now = CurrentNotice();
                         target->SetVisibility(now ? ui::Visibility::Visible
                                                   : ui::Visibility::Collapsed);
                         if (!now) {
