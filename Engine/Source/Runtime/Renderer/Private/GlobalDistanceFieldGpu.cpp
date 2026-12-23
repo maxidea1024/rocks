@@ -343,7 +343,7 @@ void GlobalDistanceFieldGpu::SetShaders(GlobalDistanceFieldShaders&& shaders) no
     shadersMissingReported_ = false;
 }
 
-Result<void> GlobalDistanceFieldGpu::Prepare(const DistanceFieldGpuFrame& frame,
+Result<void> GlobalDistanceFieldGpu::Prepare(const SceneGpuFrame& frame,
                                              RendererDistanceFields& fields,
                                              const DistanceFieldGpu& objects,
                                              RenderSceneId scene) noexcept {
@@ -413,7 +413,7 @@ Result<void> GlobalDistanceFieldGpu::Prepare(const DistanceFieldGpuFrame& frame,
     return result;
 }
 
-Result<void> GlobalDistanceFieldGpu::PrepareView(const DistanceFieldGpuFrame& frame,
+Result<void> GlobalDistanceFieldGpu::PrepareView(const SceneGpuFrame& frame,
                                                  GlobalDistanceFieldViewState& state,
                                                  const GlobalDistanceFieldSettings& settings,
                                                  const DistanceFieldBinding& objects,
@@ -493,7 +493,7 @@ Result<void> GlobalDistanceFieldGpu::PrepareView(const DistanceFieldGpuFrame& fr
     return Result<void>::Success();
 }
 
-Result<bool> GlobalDistanceFieldGpu::ImportResources(const DistanceFieldGpuFrame& frame,
+Result<bool> GlobalDistanceFieldGpu::ImportResources(const SceneGpuFrame& frame,
                                                      ViewEntry& entry) noexcept {
     using Out = Result<bool>;
     // 같은 그래프에서 이미 두었다(이번에 만든 것은 그래프가 끝나야 Ready다).
@@ -533,7 +533,7 @@ Result<bool> GlobalDistanceFieldGpu::ImportResources(const DistanceFieldGpuFrame
     return Out::Success(true);
 }
 
-Result<void> GlobalDistanceFieldGpu::CreateResources(const DistanceFieldGpuFrame& frame,
+Result<void> GlobalDistanceFieldGpu::CreateResources(const SceneGpuFrame& frame,
                                                      const GlobalDistanceFieldLayout& layout,
                                                      ViewEntry& entry) noexcept {
     ReleaseEntry(entry, frame.retired);
@@ -608,7 +608,7 @@ Result<void> GlobalDistanceFieldGpu::CreateResources(const DistanceFieldGpuFrame
     return result;
 }
 
-Result<void> GlobalDistanceFieldGpu::ResetPages(const DistanceFieldGpuFrame& frame,
+Result<void> GlobalDistanceFieldGpu::ResetPages(const SceneGpuFrame& frame,
                                                 const ViewEntry& entry) noexcept {
     auto table = GlobalFieldRawView(frame.graph, entry.pageTable, graphics::ViewAccess::ReadWrite);
     auto freePages =
@@ -639,7 +639,7 @@ Result<void> GlobalDistanceFieldGpu::ResetPages(const DistanceFieldGpuFrame& fra
         GlobalFieldInitializePassName);
 }
 
-Result<void> GlobalDistanceFieldGpu::UpdateLayer(const DistanceFieldGpuFrame& frame,
+Result<void> GlobalDistanceFieldGpu::UpdateLayer(const SceneGpuFrame& frame,
                                                  const LayerUpdate& update,
                                                  const ViewEntry& entry) noexcept {
     RenderGraph& graph = frame.graph;
@@ -852,7 +852,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateLayer(const DistanceFieldGpuFrame& fr
                     {pageArguments.Value().buffer, GlobalDistanceFieldCompositeArguments});
 }
 
-Result<void> GlobalDistanceFieldGpu::UpdateMip(const DistanceFieldGpuFrame& frame, uint32 clipmap,
+Result<void> GlobalDistanceFieldGpu::UpdateMip(const SceneGpuFrame& frame, uint32 clipmap,
                                                const GlobalDistanceFieldClipmap& placed,
                                                ViewEntry& entry) noexcept {
     // 다섯 단계를 두 텍스처에 번갈아 쓴다. 홀수이므로 마지막이 남겨 둘 텍스처다.
@@ -926,7 +926,7 @@ Result<void> GlobalDistanceFieldGpu::UpdateMip(const DistanceFieldGpuFrame& fram
     return Result<void>::Success();
 }
 
-Result<void> GlobalDistanceFieldGpu::BuildBinding(const DistanceFieldGpuFrame& frame,
+Result<void> GlobalDistanceFieldGpu::BuildBinding(const SceneGpuFrame& frame,
                                                   const GlobalDistanceFieldViewState& state,
                                                   const GlobalDistanceFieldSettings& settings,
                                                   ViewEntry& entry) noexcept {
@@ -1001,9 +1001,8 @@ bool GlobalDistanceFieldGpu::FindBinding(RenderSceneId scene, ViewId view,
     return false;
 }
 
-Result<void> GlobalDistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& frame,
-                                                  RenderSceneId scene, ViewId view,
-                                                  GraphBufferView inputs, uint32 count,
+Result<void> GlobalDistanceFieldGpu::RecordSample(const SceneGpuFrame& frame, RenderSceneId scene,
+                                                  ViewId view, GraphBufferView inputs, uint32 count,
                                                   GraphBufferView results) noexcept {
     GlobalDistanceFieldBinding binding;
     if (!shaders_.IsOpen() || !FindBinding(scene, view, binding)) {
@@ -1031,9 +1030,8 @@ Result<void> GlobalDistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& f
         GlobalFieldSamplePassName);
 }
 
-Result<void> GlobalDistanceFieldGpu::RecordTrace(const DistanceFieldGpuFrame& frame,
-                                                 RenderSceneId scene, ViewId view,
-                                                 GraphBufferView inputs, uint32 count,
+Result<void> GlobalDistanceFieldGpu::RecordTrace(const SceneGpuFrame& frame, RenderSceneId scene,
+                                                 ViewId view, GraphBufferView inputs, uint32 count,
                                                  GraphBufferView results) noexcept {
     GlobalDistanceFieldBinding binding;
     if (!shaders_.IsOpen() || !FindBinding(scene, view, binding)) {

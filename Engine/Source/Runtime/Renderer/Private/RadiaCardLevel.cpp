@@ -1,7 +1,8 @@
 #include <Renderer/RadiaCardLevel.h>
 
 #include <Core/Math/MathUtility.h>
-#include <Platform/PlatformMath.h>
+
+#include "PowerOfTwo.h"
 
 namespace rocks::render {
 
@@ -12,8 +13,7 @@ uint32 RadiaAspectBias(float longer, float shorter) noexcept {
     constexpr float MaxAspect = 1048576.0f;
     const float aspect = shorter > 0.0f ? math::Min(longer / shorter, MaxAspect) : MaxAspect;
     const uint32 rounded = math::Max(static_cast<uint32>(aspect + 0.5f), 1u);
-    const uint32 log2 = 31u - platform::PlatformMath::CountLeadingZeros32(rounded);
-    return math::Min(log2, RadiaCardLevelCount - 1);
+    return math::Min(FloorLog2(rounded), RadiaCardLevelCount - 1);
 }
 
 float RadiaPageBorder(uint32 pages) noexcept {

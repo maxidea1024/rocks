@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "OwnedBuffer.h"
+#include "PowerOfTwo.h"
 #include "RendererMaterialDraw.h"
 #include "RendererParticleGeometry.h"
 #include "RendererPostMaterials.h"
@@ -577,16 +578,6 @@ void ExecuteHzb(GraphPassContext& pass, const HzbDispatch& dispatch) noexcept {
     commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
 }
 
-// 2의 거듭제곱으로 올린 값이다(1 이상).
-uint32 RoundUpToPowerOfTwo(uint32 value) noexcept {
-    uint32 result = 1;
-    while (result < value) {
-        result <<= 1;
-    }
-
-    return result;
-}
-
 // view 장면 색의 용도다(23.5절 RB5). 볼륨 구름 직접 배치 CS가 장면 색을 읽고 섞으면(44.5g절 VC8b —
 // VolumetricCloudSceneColorStorage) Storage를 더한다.
 graphics::TextureUsage SceneColorUsageFor(graphics::Device& device, const RenderViewResult& view,
@@ -650,7 +641,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
-      distanceFields_(allocator), globalDistanceFields_(allocator) {
+      distanceFields_(allocator), globalDistanceFields_(allocator), radiaScenes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1487,6 +1479,21 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // Radia 장면 표의 대조 CS(37.5f절 4.2)다. 옛 쿠킹이거나 OpenGL이면 없다.
+    RadiaSceneShaders radiaSceneShaders;
+    if (auto opened = OpenRadiaSceneShaders(*allocator_, shaders, radiaSceneShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    // Radia 카드 배치 시각화(37.5f절 4.3)다. 옛 쿠킹이거나 OpenGL이면 없다(켠 view에서 Warning 한
+    // 번).
+    RadiaCardPlacementShaders radiaCardPlacement;
+    if (auto opened = OpenRadiaCardPlacement(*allocator_, shaders, radiaCardPlacement);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1688,6 +1695,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     globalDistanceFields_.SetShaders(Move(globalDistanceFieldShaders));
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
+    radiaScenes_.SetShaders(Move(radiaSceneShaders));
+    radiaCardPlacement_ = Move(radiaCardPlacement);
+    radiaVisualizeReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
@@ -2998,6 +3008,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     sparseVolumeTextureGpu_.Clear();
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
+    radiaScenes_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -3116,6 +3127,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFields_.SetShaders(DistanceFieldShaders{});
     globalDistanceFields_.SetShaders(GlobalDistanceFieldShaders{});
     distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
+    radiaScenes_.SetShaders(RadiaSceneShaders{});
+    radiaCardPlacement_ = RadiaCardPlacementShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -3173,6 +3186,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     (void)decalSkipReports_.TryResize(kept);
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
+    radiaScenes_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -5953,18 +5967,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 장면 거리장도 view pass보다 먼저다(37.5b절 — UE UpdateGpuScene 뒤의 distance field 갱신
     // 자리).
-    const DistanceFieldGpuFrame distanceFieldFrame{
+    const SceneGpuFrame sceneFrame{
         device, handles, graph, cache, *shaders_, retired, renderer_->FrameNumber()};
-    if (auto prepared =
-            distanceFields_.Prepare(distanceFieldFrame, renderer_->DistanceFields(), scene);
+    if (auto prepared = distanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(), scene);
         !prepared) {
         return prepared;
     }
 
-    if (auto prepared = globalDistanceFields_.Prepare(
-            distanceFieldFrame, renderer_->DistanceFields(), distanceFields_, scene);
+    if (auto prepared = globalDistanceFields_.Prepare(sceneFrame, renderer_->DistanceFields(),
+                                                      distanceFields_, scene);
         !prepared) {
         return prepared;
+    }
+
+    // Radia 표다(37.5f절 4.1 — UE UpdateLumenScene의 업로드 자리).
+    if (const GpuScene* gpuRows = renderer_->FindGpuScene(scene); gpuRows != nullptr) {
+        if (auto prepared = radiaScenes_.Prepare(sceneFrame, renderer_->Radia(), *gpuRows, scene);
+            !prepared) {
+            return prepared;
+        }
     }
 
     SceneBuffers& buffers = *found;
@@ -15654,6 +15675,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 visualize.monochrome = renderer_->DistanceFields().Settings().visualizeMonochrome;
                 if (auto added = AddDistanceFieldVisualizePasses(
                         graph, cache, *shaders_, distanceFieldVisualize_, visualize);
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
+        // Radia 카드 배치 시각화(37.5f절 4.3 — 같은 자리)다.
+        if (view.view.radiaVisualization == RadiaVisualization::CardPlacement && !captureView &&
+            !output.sceneColor.IsNull()) {
+            RadiaSceneBinding radiaBinding;
+            const RadiaScene* radiaScene = renderer_->Radia().FindScene(scene);
+            const bool found =
+                radiaScene != nullptr &&
+                radiaScenes_.FindBinding(scene, renderer_->FrameNumber(), radiaBinding);
+            if (!radiaCardPlacement_.IsOpen() || !found) {
+                if (!radiaVisualizeReported_) {
+                    radiaVisualizeReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "Renderer cannot draw the Radia card placement: {Reason}; the "
+                                 "scene is drawn as usual (reported once)",
+                                 radiaCardPlacement_.IsOpen()
+                                     ? "the scene has no Radia scene (not supported by the device)"
+                                     : "the engine shader set has no Radia visualization shaders");
+                }
+            } else {
+                if (auto selected = SelectRadiaPlacementCards(
+                        *radiaScene, renderer_->Radia().Settings().placement,
+                        view.view.cameraLocation, radiaPlacementCards_);
+                    !selected) {
+                    return selected;
+                }
+
+                RadiaCardPlacementInputs visualize;
+                visualize.radiaCards = radiaBinding.cards;
+                visualize.cards = radiaPlacementCards_.View();
+                visualize.translatedWorldToClip = ToShaderMatrix(view.view.translatedWorldToClip);
+                visualize.translatedOrigin = view.view.cameraLocation;
+                visualize.sceneColor = output.sceneColor;
+                visualize.sceneDepth = depth.Value();
+                visualize.depthFormat = sceneDepthFormat_;
+                visualize.viewRectMin = view.view.viewRectMin;
+                visualize.renderSize = view.view.renderSize;
+                if (auto added = AddRadiaCardPlacementPass(graph, cache, *shaders_,
+                                                           radiaCardPlacement_, visualize);
                     !added) {
                     return added;
                 }

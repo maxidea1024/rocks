@@ -11,7 +11,11 @@ namespace rocks::render {
 
 Result<void> RendererRadia::Update(const RenderScene& scene, RendererDistanceFields& distanceFields,
                                    Span<const ViewDesc> views, uint64 frame) noexcept {
-    const bool requested = settings_.keepScene;
+    bool requested = settings_.keepScene;
+    for (const ViewDesc& view : views) {
+        requested = requested || view.radiaVisualization != RadiaVisualization::None;
+    }
+
     if (requested && !supported_ && !unsupportedReported_) {
         unsupportedReported_ = true;
         Log::Warning(LogRenderer, "Radia needs a device that can build the global distance field; "

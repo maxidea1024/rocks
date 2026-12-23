@@ -106,6 +106,15 @@ enum class DistanceFieldVisualization : uint8 {
 inline constexpr uint8 LastDistanceFieldVisualization =
     static_cast<uint8>(DistanceFieldVisualization::Global);
 
+// Radia 시각화다(Renderer 37.5f절 4.3 — UE r.Lumen.Visualize.CardPlacement). CardPlacement는
+// 메시마다 놓은 surface cache 카드의 상자를 그린다.
+enum class RadiaVisualization : uint8 {
+    None = 0,
+    CardPlacement = 1
+};
+inline constexpr uint8 LastRadiaVisualization =
+    static_cast<uint8>(RadiaVisualization::CardPlacement);
+
 // view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
 // r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·
 // r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange·r.AutoExposure.LuminanceMethod·
@@ -313,6 +322,9 @@ struct ViewDesc {
     // 장면 색을 거리장 그림으로 덮는다(Renderer 37.5d절 RD2c — 에디터 보기 메뉴·시험). 켜면 필요한
     // 거리장을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    // 장면 위에 Radia의 상태를 그린다(Renderer 37.5f절 4.3 — 에디터 보기 메뉴·시험). 켜면 Radia
+    // 장면을 만들고, 끄면 몇 초 뒤에 놓는다. 만들 수 없으면 한 번 알리고 장면을 그대로 그린다.
+    RadiaVisualization radiaVisualization = RadiaVisualization::None;
     // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
     // 카메라 몫을 뺀다.
     bool cameraMotionBlur = true;

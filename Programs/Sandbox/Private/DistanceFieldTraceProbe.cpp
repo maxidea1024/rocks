@@ -93,7 +93,7 @@ bool DistanceFieldTraceProbe::AddPass(render::RenderGraph& graph, const Record& 
 }
 
 bool DistanceFieldTraceProbe::RecordObjects(render::DistanceFieldGpu& gpu,
-                                            const render::DistanceFieldGpuFrame& frame,
+                                            const render::SceneGpuFrame& frame,
                                             const render::RendererDistanceFields& fields,
                                             render::RenderSceneId scene,
                                             Span<const UniquePtr<FieldMesh>> meshes) noexcept {
@@ -173,7 +173,7 @@ bool DistanceFieldTraceProbe::RecordObjects(render::DistanceFieldGpu& gpu,
 }
 
 bool DistanceFieldTraceProbe::RecordGlobal(
-    render::GlobalDistanceFieldGpu& gpu, const render::DistanceFieldGpuFrame& frame,
+    render::GlobalDistanceFieldGpu& gpu, const render::SceneGpuFrame& frame,
     render::RenderSceneId scene, const render::ViewDesc& view,
     const render::GlobalDistanceFieldLayout& layout) noexcept {
     inputs_.Clear();

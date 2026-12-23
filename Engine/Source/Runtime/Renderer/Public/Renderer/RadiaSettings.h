@@ -4,6 +4,18 @@
 
 namespace rocks::render {
 
+// 카드 배치 시각화가 그릴 카드다(CVar render.radia.visualize.*).
+struct RadiaPlacementSettings {
+    // 인스턴스의 경계까지 이 거리(cm) 안의 카드만 그린다(r.Lumen.Visualize.CardPlacementDistance).
+    float maxDistance = 5000.0f;
+    // 메시의 카드 목록에서 이 번호만 그린다(음수면 모두 — …CardPlacementIndex).
+    int32 card = -1;
+    // 이 방향(−X, +X, −Y, +Y, −Z, +Z)을 보는 카드만 그린다(음수면 모두).
+    int32 direction = -1;
+
+    bool operator==(const RadiaPlacementSettings&) const noexcept = default;
+};
+
 // Radia 장면과 surface cache의 렌더러 설정이다(Docs/Design/Renderer 37.5f절 3.5 — CVar
 // render.radia.*, 괄호는 UE 이름).
 struct RadiaSettings {
@@ -48,6 +60,7 @@ struct RadiaSettings {
     bool recaptureEveryFrame = false;
     // 카드를 놓고 빼고 찍는 일을 멈춘다(…SurfaceCache.Freeze).
     bool freeze = false;
+    RadiaPlacementSettings placement{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

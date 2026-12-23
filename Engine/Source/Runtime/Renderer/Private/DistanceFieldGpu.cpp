@@ -5,7 +5,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
-#include <Platform/Memory.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <Renderer/DistanceFieldScene.h>
 #include <Renderer/MeshDistanceFieldStreaming.h>
@@ -34,7 +33,6 @@ TraceScopeName DistanceFieldSamplePassName("Renderer.DistanceFieldSample");
 TraceScopeName DistanceFieldTracePassName("Renderer.DistanceFieldTrace");
 
 constexpr uint32 DistanceFieldAtlasSide = DistanceFieldAtlasBricksPerAxis * DistanceFieldBrickSize;
-constexpr uint64 MinimumDistanceFieldTableBytes = 4096;
 
 static_assert(DistanceFieldAtlasBricksPerAxis == MeshDistanceFieldAtlasBricksPerAxis &&
                   DistanceFieldBrickSize == RenderMeshDistanceFieldBrickSize &&
@@ -151,8 +149,7 @@ void DistanceFieldGpu::SetShaders(DistanceFieldShaders&& shaders) noexcept {
     shadersMissingReported_ = false;
 }
 
-Result<void> DistanceFieldGpu::Prepare(const DistanceFieldGpuFrame& frame,
-                                       RendererDistanceFields& fields,
+Result<void> DistanceFieldGpu::Prepare(const SceneGpuFrame& frame, RendererDistanceFields& fields,
                                        RenderSceneId scene) noexcept {
     if (!fields.IsActive()) {
         Release(frame.retired);
@@ -204,18 +201,18 @@ Result<void> DistanceFieldGpu::Prepare(const DistanceFieldGpuFrame& frame,
         entry = &scenes_.Last();
     }
 
-    TableUpload upload;
+    SceneTableContents upload;
     upload.bytes = engine_compute::BytesOf(objects->Rows());
     upload.dirty = objects->DirtyRows();
     upload.strideBytes = DistanceFieldObjectFloat4Count * sizeof(shader::ShaderFloat4);
     upload.format = graphics::PixelFormat::RGBA32Float;
     upload.name = "DistanceFieldObjects";
-    if (auto uploaded = UploadTable(frame, entry->objects, upload); !uploaded) {
+    if (auto uploaded = entry->objects.Update(frame, *allocator_, upload); !uploaded) {
         return uploaded;
     }
 
     objects->MarkUploaded();
-    auto view = ImportTable(frame, entry->objects, upload);
+    auto view = entry->objects.Import(frame, upload);
     if (!view) {
         return Result<void>::Failure(view.Error());
     }
@@ -226,7 +223,7 @@ Result<void> DistanceFieldGpu::Prepare(const DistanceFieldGpuFrame& frame,
     return shared;
 }
 
-Result<void> DistanceFieldGpu::PrepareShared(const DistanceFieldGpuFrame& frame,
+Result<void> DistanceFieldGpu::PrepareShared(const SceneGpuFrame& frame,
                                              MeshDistanceFieldStreaming& streaming) noexcept {
     auto state = frame.handles.State(atlas_);
     if (atlas_.IsNull() || !state || state.Value() != RenderResourceState::Ready) {
@@ -259,32 +256,32 @@ Result<void> DistanceFieldGpu::PrepareShared(const DistanceFieldGpuFrame& frame,
         return uploaded;
     }
 
-    TableUpload assets;
+    SceneTableContents assets;
     assets.bytes = engine_compute::BytesOf(streaming.AssetRows());
     assets.dirty = streaming.DirtyAssets();
     assets.strideBytes = DistanceFieldAssetFloat4Count * sizeof(shader::ShaderFloat4);
     assets.format = graphics::PixelFormat::RGBA32Float;
     assets.name = "DistanceFieldAssets";
     assets.all = tablesStale_;
-    TableUpload indirection;
+    SceneTableContents indirection;
     indirection.bytes = engine_compute::BytesOf(streaming.Indirection());
     indirection.dirty = streaming.DirtyIndirection();
     indirection.strideBytes = sizeof(uint32);
     indirection.format = graphics::PixelFormat::R32Uint;
     indirection.name = "DistanceFieldIndirection";
     indirection.all = tablesStale_;
-    if (auto uploaded = UploadTable(frame, assets_, assets); !uploaded) {
+    if (auto uploaded = assets_.Update(frame, *allocator_, assets); !uploaded) {
         return uploaded;
     }
 
-    if (auto uploaded = UploadTable(frame, indirection_, indirection); !uploaded) {
+    if (auto uploaded = indirection_.Update(frame, *allocator_, indirection); !uploaded) {
         return uploaded;
     }
 
     tablesStale_ = false;
     streaming.MarkUploaded();
-    auto assetView = ImportTable(frame, assets_, assets);
-    auto indirectionView = ImportTable(frame, indirection_, indirection);
+    auto assetView = assets_.Import(frame, assets);
+    auto indirectionView = indirection_.Import(frame, indirection);
     if (!assetView || !indirectionView) {
         return Result<void>::Failure(!assetView ? assetView.Error() : indirectionView.Error());
     }
@@ -298,8 +295,7 @@ Result<void> DistanceFieldGpu::PrepareShared(const DistanceFieldGpuFrame& frame,
     return updated;
 }
 
-Result<void> DistanceFieldGpu::PrepareAtlas(const DistanceFieldGpuFrame& frame,
-                                            uint32 depth) noexcept {
+Result<void> DistanceFieldGpu::PrepareAtlas(const SceneGpuFrame& frame, uint32 depth) noexcept {
     GraphTexture previous;
     if (!atlas_.IsNull()) {
         auto imported = frame.graph.ImportTexture(atlas_, "DistanceFieldAtlas");
@@ -359,7 +355,7 @@ Result<void> DistanceFieldGpu::PrepareAtlas(const DistanceFieldGpuFrame& frame,
     return Result<void>::Success();
 }
 
-Result<void> DistanceFieldGpu::UploadBricks(const DistanceFieldGpuFrame& frame,
+Result<void> DistanceFieldGpu::UploadBricks(const SceneGpuFrame& frame,
                                             const MeshDistanceFieldStreaming& streaming) noexcept {
     const Span<const uint32> bricks = streaming.UploadBricks();
     if (bricks.IsEmpty()) {
@@ -389,95 +385,6 @@ Result<void> DistanceFieldGpu::UploadBricks(const DistanceFieldGpuFrame& frame,
         frame.graph, frame.cache, frame.shaders, shaders_.upload.entry, *shaders_.upload.map,
         DistanceFieldUploadBindingNames(), parameters, constants, GraphTextureView{},
         WrapGroupCount(count), DistanceFieldUploadPassName);
-}
-
-Result<void> DistanceFieldGpu::UploadTable(const DistanceFieldGpuFrame& frame, TableBuffer& table,
-                                           const TableUpload& upload) noexcept {
-    const uint64 bytes = upload.bytes.Size();
-    if (table.handle.IsNull() || bytes > table.capacityBytes) {
-        const uint64 limit = uint64{frame.device.Caps().limits.texelBufferElements} *
-                             graphics::GetPixelFormatInfo(upload.format).blockBytes;
-        if (bytes > limit) {
-            if (!tableTooLargeReported_) {
-                tableTooLargeReported_ = true;
-                Log::Error(LogRenderer,
-                           "{Name} needs {Bytes} bytes and the device allows {Limit}; the scene "
-                           "has no distance fields (reported once)",
-                           upload.name, bytes, limit);
-            }
-
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
-        }
-
-        uint64 capacity = MinimumDistanceFieldTableBytes;
-        while (capacity < bytes) {
-            capacity *= 2;
-        }
-
-        capacity = math::Min(capacity, limit);
-        Array<uint8> contents(*allocator_);
-        if (auto sized = contents.TryResize(static_cast<usize>(capacity)); !sized) {
-            return sized;
-        }
-
-        platform::MemoryZero(contents.Data(), contents.Size());
-        if (bytes != 0) {
-            platform::MemoryCopy(contents.Data(), upload.bytes.Data(), upload.bytes.Size());
-        }
-
-        auto created =
-            CreateOwnedBuffer(frame.device, frame.handles, graphics::BufferUsage::ShaderRead,
-                              contents.View(), upload.name);
-        if (!created) {
-            return Result<void>::Failure(created.Error());
-        }
-
-        HandBackResource(table.handle, frame.retired, upload.name);
-        table.handle = created.Value();
-        table.capacityBytes = capacity;
-        return Result<void>::Success();
-    }
-
-    auto buffer = frame.handles.Buffer(table.handle);
-    if (!buffer) {
-        return Result<void>::Failure(buffer.Error());
-    }
-
-    if (upload.all) {
-        return bytes == 0 ? Result<void>::Success()
-                          : frame.device.UpdateBuffer(buffer.Value(), 0, upload.bytes);
-    }
-
-    for (const ElementRange& range : upload.dirty) {
-        // 표가 줄었으면 그 밖의 구간은 읽는 곳이 없다.
-        const uint64 first = uint64{range.first} * upload.strideBytes;
-        const uint64 end = math::Min(first + uint64{range.count} * upload.strideBytes, bytes);
-        if (first >= end) {
-            continue;
-        }
-
-        if (auto updated = frame.device.UpdateBuffer(
-                buffer.Value(), first,
-                Span<const uint8>(upload.bytes.Data() + first, static_cast<usize>(end - first)));
-            !updated) {
-            return updated;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<GraphBufferView> DistanceFieldGpu::ImportTable(const DistanceFieldGpuFrame& frame,
-                                                      const TableBuffer& table,
-                                                      const TableUpload& upload) noexcept {
-    auto imported = frame.graph.ImportBuffer(table.handle, upload.name);
-    if (!imported) {
-        return Result<GraphBufferView>::Failure(imported.Error());
-    }
-
-    graphics::BufferViewDesc view;
-    view.format = upload.format;
-    return frame.graph.CreateBufferView(imported.Value(), view);
 }
 
 void DistanceFieldGpu::ReportSettled(const MeshDistanceFieldStreaming& streaming) noexcept {
@@ -514,7 +421,7 @@ bool DistanceFieldGpu::FindBinding(RenderSceneId scene, DistanceFieldBinding& ou
     return false;
 }
 
-Result<void> DistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& frame, RenderSceneId scene,
+Result<void> DistanceFieldGpu::RecordSample(const SceneGpuFrame& frame, RenderSceneId scene,
                                             GraphBufferView inputs, uint32 count,
                                             GraphBufferView results) noexcept {
     DistanceFieldBinding binding;
@@ -543,7 +450,7 @@ Result<void> DistanceFieldGpu::RecordSample(const DistanceFieldGpuFrame& frame, 
         DistanceFieldSamplePassName);
 }
 
-Result<void> DistanceFieldGpu::RecordTrace(const DistanceFieldGpuFrame& frame, RenderSceneId scene,
+Result<void> DistanceFieldGpu::RecordTrace(const SceneGpuFrame& frame, RenderSceneId scene,
                                            GraphBufferView inputs, uint32 count,
                                            GraphBufferView results) noexcept {
     DistanceFieldBinding binding;
@@ -574,7 +481,7 @@ Result<void> DistanceFieldGpu::RecordTrace(const DistanceFieldGpuFrame& frame, R
 void DistanceFieldGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& retired) noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index].scene == scene) {
-            HandBackResource(scenes_[index].objects.handle, retired, "DistanceFieldObjects");
+            scenes_[index].objects.Release(retired, "DistanceFieldObjects");
             (void)scenes_.TryRemoveAt(index);
             return;
         }
@@ -583,15 +490,13 @@ void DistanceFieldGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& ret
 
 void DistanceFieldGpu::Release(Array<RenderHandle>& retired) noexcept {
     for (SceneEntry& entry : scenes_) {
-        HandBackResource(entry.objects.handle, retired, "DistanceFieldObjects");
+        entry.objects.Release(retired, "DistanceFieldObjects");
     }
 
     scenes_.Clear();
     HandBackResource(atlas_, retired, "distance field atlas");
-    HandBackResource(assets_.handle, retired, "DistanceFieldAssets");
-    HandBackResource(indirection_.handle, retired, "DistanceFieldIndirection");
-    assets_ = TableBuffer{};
-    indirection_ = TableBuffer{};
+    assets_.Release(retired, "DistanceFieldAssets");
+    indirection_.Release(retired, "DistanceFieldIndirection");
     atlasDepth_ = 0;
     graphAtlas_ = GraphTexture{};
     graphAssets_ = GraphBufferView{};

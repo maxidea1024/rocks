@@ -121,6 +121,7 @@ struct RenderView {
     bool visualizeSuperResolution = false;
     // 거리장 시각화(ViewDesc 값 그대로 — 37.5d절 RD2c)다. capture view는 그리지 않는다.
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
+    RadiaVisualization radiaVisualization = RadiaVisualization::None;
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.

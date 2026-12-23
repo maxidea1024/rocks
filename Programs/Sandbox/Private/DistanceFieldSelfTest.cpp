@@ -246,7 +246,7 @@ void CompareSamples(const SceneRun& run, Span<const ShaderFloat4> results) noexc
 }
 
 // 표본 pass 하나를 넣고 결과 버퍼를 내보낸다.
-bool AddSamplePass(render::RendererGpu& gpu, const render::DistanceFieldGpuFrame& frame,
+bool AddSamplePass(render::RendererGpu& gpu, const render::SceneGpuFrame& frame,
                    SceneRun& run) noexcept {
     render::RenderGraph& graph = frame.graph;
     graphics::BufferDesc inputDesc;
@@ -348,8 +348,7 @@ void RunFrames(graphics::Device& device, Allocator& allocator, render::ShaderSet
         graphDesc.arena = &arena;
         graphDesc.frame = frameNumber;
         render::RenderGraph graph(graphDesc);
-        const render::DistanceFieldGpuFrame frame{device, handles, graph,      cache,
-                                                  set,    retired, frameNumber};
+        const render::SceneGpuFrame frame{device, handles, graph, cache, set, retired, frameNumber};
         for (uint32 scene = 0; ok && scene < SceneCount; ++scene) {
             render::RendererFramePacket packet;
             packet.scene = runs[scene].id;

@@ -199,7 +199,15 @@ public:
         return dirtyCards_;
     }
 
+    const DirtyElementList& DirtyCards() const noexcept {
+        return dirtyCards_;
+    }
+
     DirtyElementList& DirtyPages() noexcept {
+        return dirtyPages_;
+    }
+
+    const DirtyElementList& DirtyPages() const noexcept {
         return dirtyPages_;
     }
 

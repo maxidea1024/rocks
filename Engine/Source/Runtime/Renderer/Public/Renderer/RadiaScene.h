@@ -95,7 +95,7 @@ struct RadiaCard {
 // 사용 예(렌더 lane — 장면 적용 뒤):
 //   (void)radia.Update(scene, meshCards, input);
 //   for (const RadiaCapture& capture : radia.SurfaceCache().Captures()) { ... }
-//   ... DirtyMeshCards()·DirtyRows()와 surface cache의 바뀐 구간을 올린다 ...
+//   (void)tables.Update(radia, gpuScene);            // 셰이더가 읽는 표(RadiaSceneTables)
 //   radia.MarkUploaded();
 //
 // 스레드: 렌더 lane 전용이다.
@@ -150,14 +150,14 @@ public:
         return cards_[index];
     }
 
-    // 해상도에 쓰는 바뀐 표다(MarkUploaded 뒤에 바뀐 것). 카드·페이지는 SurfaceCache에 있다.
-    Span<const ElementRange> DirtyMeshCards() const noexcept {
-        return dirtyMeshCards_.Ranges();
+    // 카드를 놓은 인스턴스의 world 경계다. index는 쓰는 번호여야 한다.
+    const Box<double>& MeshCardsBounds(uint32 index) const noexcept {
+        return groups_[groupOfRow_[meshCards_[index].sceneRow]].bounds;
     }
 
-    // 카드 묶음 번호가 바뀐 장면 행이다.
-    Span<const ElementRange> DirtyRows() const noexcept {
-        return dirtyRows_.Ranges();
+    // MarkUploaded 뒤에 바뀐 카드 묶음이다. 바뀐 카드와 페이지는 SurfaceCache에 있다.
+    Span<const ElementRange> DirtyMeshCards() const noexcept {
+        return dirtyMeshCards_.Ranges();
     }
 
     RadiaSurfaceCache& SurfaceCache() noexcept {
@@ -229,7 +229,6 @@ private:
     ElementRangeAllocator cardRanges_;
     RadiaSurfaceCache cache_;
     DirtyElementList dirtyMeshCards_;
-    DirtyElementList dirtyRows_;
     // 프레임마다 다시 채우는 목록이다.
     Array<Placement> placements_;
     Array<uint32> removals_;

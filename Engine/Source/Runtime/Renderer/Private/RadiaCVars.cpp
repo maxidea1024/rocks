@@ -125,6 +125,25 @@ constinit CVar<bool> FreezeVar = cvar::Var("render.radia.surface_cache.freeze", 
                                      .Help("Stop placing, removing and capturing cards (UE "
                                            "r.LumenScene.SurfaceCache.Freeze).");
 
+constinit CVar<float> VisualizeCardDistanceVar =
+    cvar::Var("render.radia.visualize.card_distance", Defaults.placement.maxDistance)
+        .Help("The card placement view draws the cards of instances closer than this distance, in "
+              "centimeters (UE r.Lumen.Visualize.CardPlacementDistance).")
+        .Range(0.0f, 1.0e7f);
+
+constinit CVar<int32> VisualizeCardIndexVar =
+    cvar::Var("render.radia.visualize.card_index", Defaults.placement.card)
+        .Help("The card placement view draws only the card with this number in its mesh. -1 draws "
+              "every card (UE r.Lumen.Visualize.CardPlacementIndex).")
+        .Range(-1, 31);
+
+constinit CVar<int32> VisualizeCardDirectionVar =
+    cvar::Var("render.radia.visualize.card_direction", Defaults.placement.direction)
+        .Help("The card placement view draws only the cards that face this mesh axis: 0 = -X, 1 = "
+              "+X, 2 = -Y, 3 = +Y, 4 = -Z, 5 = +Z. -1 draws every card (UE "
+              "r.Lumen.Visualize.CardPlacementOrientation).")
+        .Range(-1, 5);
+
 } // namespace radia_cvars_detail
 
 Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
@@ -135,7 +154,9 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::RemovesPerFrameVar, cvars::RefreshFractionVar, cvars::InvalidationVar,
         cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar, cvars::MinResolutionVar,
         cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar, cvars::FixedResolutionVar,
-        cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar);
+        cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar,
+        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
+        cvars::VisualizeCardDirectionVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -161,6 +182,9 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.keepUnusedFrames = static_cast<uint32>(cvars::KeepUnusedFramesVar.Get());
     settings.recaptureEveryFrame = cvars::RecaptureEveryFrameVar.Get();
     settings.freeze = cvars::FreezeVar.Get();
+    settings.placement.maxDistance = cvars::VisualizeCardDistanceVar.Get();
+    settings.placement.card = cvars::VisualizeCardIndexVar.Get();
+    settings.placement.direction = cvars::VisualizeCardDirectionVar.Get();
     return settings;
 }
 

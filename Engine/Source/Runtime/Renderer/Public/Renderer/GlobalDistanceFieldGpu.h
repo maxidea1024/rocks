@@ -19,7 +19,7 @@ namespace rocks::render {
 class DistanceFieldGpu;
 class RendererDistanceFields;
 struct DistanceFieldBinding;
-struct DistanceFieldGpuFrame;
+struct SceneGpuFrame;
 struct GlobalDistanceFieldViewState;
 
 // 전역 거리장 CS들이다(Docs/Design/Renderer 37.5c절 3.3). 옛 쿠킹이면 열리지 않는다(IsOpen 거짓).
@@ -89,7 +89,7 @@ public:
     // 장면에서 이번에 갱신한 view들의 pass를 넣는다. 더는 쓰지 않는 view의 자원을 놓는다. 장면에
     // 거리장 객체가 없으면 그 view는 binding이 없고, 생기면 처음부터 만든다. 오류: 할당·장치
     // 자원·pass 만들기 실패(그 view는 binding이 없고, 다음 갱신이 처음부터 다시 만든다).
-    Result<void> Prepare(const DistanceFieldGpuFrame& frame, RendererDistanceFields& fields,
+    Result<void> Prepare(const SceneGpuFrame& frame, RendererDistanceFields& fields,
                          const DistanceFieldGpu& objects, RenderSceneId scene) noexcept;
 
     // 마지막 Prepare가 준비한 view의 전역 거리장이다. 없으면 거짓이다.
@@ -99,13 +99,13 @@ public:
     // 표본 대조 CS를 넣는다(시험·진단 — DistanceField/GlobalDistanceFieldSample.rsf). inputs는
     // 표본마다 16 byte, results는 32 byte인 raw view다. 오류: binding이 없으면 NotFound, count
     // 0이면 InvalidArgument.
-    Result<void> RecordSample(const DistanceFieldGpuFrame& frame, RenderSceneId scene, ViewId view,
+    Result<void> RecordSample(const SceneGpuFrame& frame, RenderSceneId scene, ViewId view,
                               GraphBufferView inputs, uint32 count,
                               GraphBufferView results) noexcept;
 
     // 추적 대조 CS를 넣는다(시험·진단 — DistanceField/GlobalDistanceFieldTraceSample.rsf). inputs는
     // 광선마다 64 byte, results는 32 byte인 raw view다. 오류는 RecordSample과 같다.
-    Result<void> RecordTrace(const DistanceFieldGpuFrame& frame, RenderSceneId scene, ViewId view,
+    Result<void> RecordTrace(const SceneGpuFrame& frame, RenderSceneId scene, ViewId view,
                              GraphBufferView inputs, uint32 count,
                              GraphBufferView results) noexcept;
 
@@ -136,22 +136,20 @@ private:
 
     ViewEntry* FindEntry(RenderSceneId scene, ViewId view) noexcept;
     void ReleaseEntry(ViewEntry& entry, Array<RenderHandle>& retired) noexcept;
-    Result<void> PrepareView(const DistanceFieldGpuFrame& frame,
-                             GlobalDistanceFieldViewState& state,
+    Result<void> PrepareView(const SceneGpuFrame& frame, GlobalDistanceFieldViewState& state,
                              const GlobalDistanceFieldSettings& settings,
                              const DistanceFieldBinding& objects, ViewEntry& entry) noexcept;
     // 자원을 이 그래프에 둔다. 만든 것을 잃었으면 거짓이다.
-    Result<bool> ImportResources(const DistanceFieldGpuFrame& frame, ViewEntry& entry) noexcept;
-    Result<void> CreateResources(const DistanceFieldGpuFrame& frame,
+    Result<bool> ImportResources(const SceneGpuFrame& frame, ViewEntry& entry) noexcept;
+    Result<void> CreateResources(const SceneGpuFrame& frame,
                                  const GlobalDistanceFieldLayout& layout,
                                  ViewEntry& entry) noexcept;
-    Result<void> ResetPages(const DistanceFieldGpuFrame& frame, const ViewEntry& entry) noexcept;
-    Result<void> UpdateLayer(const DistanceFieldGpuFrame& frame, const LayerUpdate& update,
+    Result<void> ResetPages(const SceneGpuFrame& frame, const ViewEntry& entry) noexcept;
+    Result<void> UpdateLayer(const SceneGpuFrame& frame, const LayerUpdate& update,
                              const ViewEntry& entry) noexcept;
-    Result<void> UpdateMip(const DistanceFieldGpuFrame& frame, uint32 clipmap,
+    Result<void> UpdateMip(const SceneGpuFrame& frame, uint32 clipmap,
                            const GlobalDistanceFieldClipmap& placed, ViewEntry& entry) noexcept;
-    Result<void> BuildBinding(const DistanceFieldGpuFrame& frame,
-                              const GlobalDistanceFieldViewState& state,
+    Result<void> BuildBinding(const SceneGpuFrame& frame, const GlobalDistanceFieldViewState& state,
                               const GlobalDistanceFieldSettings& settings,
                               ViewEntry& entry) noexcept;
 

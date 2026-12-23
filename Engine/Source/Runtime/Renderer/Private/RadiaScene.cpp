@@ -3,10 +3,11 @@
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
-#include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/RadiaMeshCardTable.h>
 #include <Renderer/RenderScene.h>
+
+#include "PowerOfTwo.h"
 
 // 장면 카드다(Docs/Design/Renderer 37.5f절, UE LumenSceneRendering.cpp:434·686과
 // LumenMeshCards.cpp:995).
@@ -36,14 +37,6 @@ constexpr double RadiaMinCardDistance = 100.0;
 // 요청의 거리 구간이 시작하는 거리와, 이미 보이는 카드를 멀게 치는 거리(cm)다.
 constexpr double RadiaNearRequestDistance = 1000.0;
 constexpr double RadiaResizeDistance = 2500.0;
-
-uint32 FloorLog2Of(uint32 value) noexcept {
-    return 31u - platform::PlatformMath::CountLeadingZeros32(value);
-}
-
-uint32 RoundUpToPowerOfTwo(uint32 value) noexcept {
-    return value <= 1 ? 1u : 1u << (FloorLog2Of(value - 1) + 1);
-}
 
 Vec3d AxisLengths(const Mat4d& matrix) noexcept {
     return Vec3d(matrix.GetScaledAxis(0).Length(), matrix.GetScaledAxis(1).Length(),
@@ -167,9 +160,8 @@ bool IsRadiaRow(const RenderScene& scene, uint32 row) noexcept {
 RadiaScene::RadiaScene(Allocator& allocator) noexcept
     : groups_(allocator), groupOfRow_(allocator), meshCards_(allocator), cards_(allocator),
       cardRanges_(allocator, RadiaMaxCards), cache_(allocator), dirtyMeshCards_(allocator),
-      dirtyRows_(allocator), placements_(allocator), removals_(allocator),
-      levelRequests_(allocator), requests_(allocator), localViews_(allocator),
-      allocator_(&allocator) {
+      placements_(allocator), removals_(allocator), levelRequests_(allocator), requests_(allocator),
+      localViews_(allocator), allocator_(&allocator) {
 }
 
 void RadiaScene::Clear() noexcept {
@@ -181,14 +173,12 @@ void RadiaScene::Clear() noexcept {
     cards_.Clear();
     cardRanges_ = ElementRangeAllocator(*allocator_, RadiaMaxCards);
     dirtyMeshCards_.Clear();
-    dirtyRows_.Clear();
     ++resetCount_;
     synced_ = false;
 }
 
 void RadiaScene::MarkUploaded() noexcept {
     dirtyMeshCards_.Clear();
-    dirtyRows_.Clear();
     cache_.DirtyCards().Clear();
     cache_.DirtyPages().Clear();
 }
@@ -310,10 +300,6 @@ Result<void> RadiaScene::Refresh(const RenderScene& scene, const RadiaMeshCardTa
     }
 
     if (auto built = dirtyMeshCards_.BuildRanges(meshCards_.SlotCount()); !built) {
-        return built;
-    }
-
-    if (auto built = dirtyRows_.BuildRanges(scene.RowCount()); !built) {
         return built;
     }
 
@@ -570,10 +556,6 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
         ++written;
     }
 
-    if (auto marked = dirtyRows_.Mark(row); !marked) {
-        return marked;
-    }
-
     return TransformCards(index);
 }
 
@@ -593,11 +575,7 @@ Result<void> RadiaScene::RemoveMeshCards(uint32 groupIndex) noexcept {
     cardRanges_.Free(firstCard, cardCount);
     meshCards_.Free(index);
     group.meshCards = NoRadiaMeshCards;
-    if (auto marked = dirtyMeshCards_.Mark(index); !marked) {
-        return marked;
-    }
-
-    return dirtyRows_.Mark(group.sceneRow);
+    return dirtyMeshCards_.Mark(index);
 }
 
 Result<void> RadiaScene::TransformCards(uint32 index) noexcept {
@@ -684,7 +662,7 @@ Result<void> RadiaScene::SelectCardLevel(uint32 index, const RadiaMeshCards& own
 
     LevelRequest request;
     request.card = index;
-    request.level = math::Clamp(FloorLog2Of(snapped), RadiaMinCardLevel, RadiaMaxCardLevel);
+    request.level = math::Clamp(FloorLog2(snapped), RadiaMinCardLevel, RadiaMaxCardLevel);
     const uint32 accepted = cache_.AcceptedLevel(index);
     if (request.level == accepted) {
         return Result<void>::Success();
@@ -699,7 +677,7 @@ Result<void> RadiaScene::SelectCardLevel(uint32 index, const RadiaMeshCards& own
     }
 
     const double beyond = math::Clamp(priority - RadiaNearRequestDistance, 1.0, 2.0e9);
-    request.bin = math::Min(FloorLog2Of(static_cast<uint32>(beyond)), DistanceBins - 1);
+    request.bin = math::Min(FloorLog2(static_cast<uint32>(beyond)), DistanceBins - 1);
     ++binCounts_[request.bin];
     return levelRequests_.TryPushBack(request);
 }

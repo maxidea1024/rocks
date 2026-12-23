@@ -247,8 +247,8 @@ private:
                   .IsOk();
         Check(ok_, "the scene is applied and its passes are recorded");
         if (ok_ && samples_) {
-            const render::DistanceFieldGpuFrame frame{device_, handles_, graph, cache_,
-                                                      set_,    retired_, frame_};
+            const render::SceneGpuFrame frame{device_, handles_, graph, cache_,
+                                              set_,    retired_, frame_};
             ok_ = AddSamplePass(frame);
             Check(ok_, "the sample pass is recorded");
             const render::GlobalDistanceFieldViewState* state = State();
@@ -287,7 +287,7 @@ private:
     }
 
     // clipmap마다 고루 놓은 표본 자리를 만들고 표본 CS를 넣는다.
-    bool AddSamplePass(const render::DistanceFieldGpuFrame& frame) noexcept {
+    bool AddSamplePass(const render::SceneGpuFrame& frame) noexcept {
         const render::GlobalDistanceFieldViewState* state = State();
         inputs_.Clear();
         if (state == nullptr || !inputs_.TryReserve(GlobalFieldSampleCount)) {

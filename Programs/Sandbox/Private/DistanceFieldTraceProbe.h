@@ -35,15 +35,15 @@ public:
 
     // 장면의 객체마다 고루 광선을 쏜다. 기대값은 지금의 CPU 표로 바로 계산한다.
     bool RecordObjects(rocks::render::DistanceFieldGpu& gpu,
-                       const rocks::render::DistanceFieldGpuFrame& frame,
+                       const rocks::render::SceneGpuFrame& frame,
                        const rocks::render::RendererDistanceFields& fields,
                        rocks::render::RenderSceneId scene,
                        rocks::Span<const rocks::UniquePtr<FieldMesh>> meshes) noexcept;
 
     // view의 전역 거리장에 clipmap마다 고루 놓은 광선을 쏜다.
     bool RecordGlobal(rocks::render::GlobalDistanceFieldGpu& gpu,
-                      const rocks::render::DistanceFieldGpuFrame& frame,
-                      rocks::render::RenderSceneId scene, const rocks::render::ViewDesc& view,
+                      const rocks::render::SceneGpuFrame& frame, rocks::render::RenderSceneId scene,
+                      const rocks::render::ViewDesc& view,
                       const rocks::render::GlobalDistanceFieldLayout& layout) noexcept;
 
     // 결과를 되읽고 버퍼를 retired에 넘긴다. GPU 완료를 기다린 뒤 부른다.

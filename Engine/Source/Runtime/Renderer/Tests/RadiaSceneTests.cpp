@@ -1,4 +1,5 @@
 #include "MeshDistanceFieldTestData.h"
+#include "RadiaTestScene.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
 
@@ -28,151 +29,16 @@ using namespace rocks::render;
 
 namespace radia_scene_tests_file {
 
+using renderer_test::BoxCards;
 using renderer_test::BoxMesh;
 using renderer_test::BoxMeshId;
 using renderer_test::InstanceAddOf;
 using renderer_test::InstanceId;
 using renderer_test::PlainInstanceFlags;
 using renderer_test::TranslationOf;
+using Bench = renderer_test::RadiaBench;
 
-constexpr RenderSceneId Scene{12, 1, 0};
-
-// 정육면체의 면마다 카드 하나를 둔다. 카드 두께는 반 크기의 5분의 1이다.
-struct BoxCards {
-    explicit BoxCards(float extent) noexcept {
-        for (uint32 direction = 0; direction < RenderMeshCardDirections; ++direction) {
-            const float side = (direction & 1u) != 0 ? 0.9f * extent : -0.9f * extent;
-            RenderMeshCard& card = cards[direction];
-            card.center = direction / 2 == 0   ? Vec3(side, 0.0f, 0.0f)
-                          : direction / 2 == 1 ? Vec3(0.0f, side, 0.0f)
-                                               : Vec3(0.0f, 0.0f, side);
-            card.halfExtent = Vec3(extent, extent, 0.1f * extent);
-            card.direction = direction;
-        }
-
-        desc.boundsMin = Vec3(-extent, -extent, -extent);
-        desc.boundsMax = Vec3(extent, extent, extent);
-        desc.cards = cards;
-    }
-
-    BoxCards(const BoxCards&) = delete;
-    BoxCards& operator=(const BoxCards&) = delete;
-
-    RenderMeshCard cards[RenderMeshCardDirections];
-    RenderMeshCardsDesc desc;
-};
-
-// 반 크기 50 cm 정육면체 메시 0(카드 있음)과 1(카드 없음)이 있는 장면이다. view 하나가 원점에 있다.
-struct Bench {
-    Bench() noexcept
-        : mesh(50.0), cards(50.0f), meshes(allocator), materials(allocator),
-          scene(allocator, Scene), table(allocator), radia(allocator) {
-        view.maxDistance = 20000.0;
-        // 오래된 페이지를 다시 찍는 일은 따로 시험한다.
-        settings.refreshFraction = 0.0f;
-        ready = materials.ready && meshes.Add(BoxMeshId(), mesh.desc).IsOk() &&
-                meshes.Add(BoxMeshId(1), mesh.desc).IsOk() && table.Track(0, cards.desc).IsOk();
-    }
-
-    ~Bench() {
-        scene.Clear(meshes, materials);
-    }
-
-    bool ApplyScene(const SceneChangeList& changes = {}) noexcept {
-        ++frame;
-        const bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk();
-        scene.RebuildRowsUsing(materials.table.Changed(), materials, frame);
-        materials.table.ClearChanged();
-        return applied;
-    }
-
-    RadiaSceneInput Input() const noexcept {
-        RadiaSceneInput input;
-        input.views = hasView ? Span<const RadiaSceneView>(&view, 1) : Span<const RadiaSceneView>();
-        input.settings = settings;
-        input.resolution = resolution;
-        input.frame = frame;
-        return input;
-    }
-
-    bool Apply(const SceneChangeList& changes = {}) noexcept {
-        return ApplyScene(changes) && radia.Update(scene, table, Input()).IsOk();
-    }
-
-    bool Add(Span<const RenderInstanceAdd> adds) noexcept {
-        SceneChangeList changes;
-        changes.adds = adds;
-        return Apply(changes);
-    }
-
-    bool Add(const RenderInstanceAdd& add) noexcept {
-        return Add(Span<const RenderInstanceAdd>(&add, 1));
-    }
-
-    bool Move(uint32 index, const Mat4d& localToWorld) noexcept {
-        RenderInstanceTransform transform;
-        transform.id = InstanceId(index);
-        transform.localToWorld = localToWorld;
-        transform.actorWorldPosition = localToWorld.GetTranslation();
-        SceneChangeList changes;
-        changes.transforms = Span<const RenderInstanceTransform>(&transform, 1);
-        return Apply(changes);
-    }
-
-    bool SetFlags(uint32 index, uint32 flags) noexcept {
-        const RenderInstanceFlagsUpdate update{InstanceId(index), flags};
-        SceneChangeList changes;
-        changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
-        return Apply(changes);
-    }
-
-    // 요청한 단계가 모두 받아들여질 때까지 진행한다.
-    bool Settle() noexcept {
-        for (uint32 step = 0; step < 64; ++step) {
-            if (!Apply()) {
-                return false;
-            }
-
-            if (radia.SurfaceCache().Captures().IsEmpty()) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // 행의 direction쪽 카드의 단계다(카드가 없으면 0).
-    uint32 LevelOf(uint32 row, uint32 direction) const noexcept {
-        const uint32 index = radia.MeshCardsOf(row);
-        if (index == NoRadiaMeshCards) {
-            return 0;
-        }
-
-        const RadiaMeshCards& owner = radia.MeshCards(index);
-        for (uint32 card = owner.firstCard; card < owner.firstCard + owner.cardCount; ++card) {
-            if (radia.Card(card).direction == direction) {
-                return radia.SurfaceCache().BaseLevel(card);
-            }
-        }
-
-        return 0;
-    }
-
-    SystemAllocator allocator;
-    BoxMesh mesh;
-    BoxCards cards;
-    RenderMeshTable meshes;
-    renderer_test::ReadyMaterials materials;
-    RenderScene scene;
-    RadiaMeshCardTable table;
-    RadiaScene radia;
-    RadiaSceneView view;
-    RadiaSettings settings;
-    float resolution = 1.0f;
-    uint64 frame = 0;
-    bool hasView = true;
-    bool ready = false;
-};
+constexpr RenderSceneId Scene = renderer_test::RadiaTestSceneId;
 
 TEST(RadiaScene_IncludesContributingRows) {
     struct Case {
@@ -396,19 +262,18 @@ TEST(RadiaScene_ChangesKeepOrReplaceTheCards) {
     Bench bench;
     REQUIRE(bench.ready && bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
     CHECK(bench.radia.SurfaceCache().Captures().Size() == 6);
-    CHECK(!bench.radia.DirtyMeshCards().IsEmpty() && !bench.radia.DirtyRows().IsEmpty());
+    CHECK(!bench.radia.DirtyMeshCards().IsEmpty());
     bench.radia.MarkUploaded();
     REQUIRE(bench.Apply());
     CHECK(bench.radia.SurfaceCache().Captures().IsEmpty());
-    CHECK(bench.radia.DirtyMeshCards().IsEmpty() && bench.radia.DirtyRows().IsEmpty() &&
+    CHECK(bench.radia.DirtyMeshCards().IsEmpty() &&
           bench.radia.SurfaceCache().DirtyCards().Ranges().IsEmpty() &&
           bench.radia.SurfaceCache().DirtyPages().Ranges().IsEmpty());
 
     // 옮기면 표면은 그대로이고 카드 표만 바뀐다.
     const uint32 index = bench.radia.MeshCardsOf(0);
     REQUIRE(bench.Move(0, TranslationOf(20.0)));
-    CHECK(bench.radia.MeshCardsOf(0) == index && bench.radia.SurfaceCache().Captures().IsEmpty() &&
-          bench.radia.DirtyRows().IsEmpty());
+    CHECK(bench.radia.MeshCardsOf(0) == index && bench.radia.SurfaceCache().Captures().IsEmpty());
     REQUIRE(bench.radia.DirtyMeshCards().Size() == 1);
     CHECK(bench.radia.SurfaceCache().DirtyCards().Ranges().Size() == 1 &&
           bench.radia.SurfaceCache().DirtyPages().Ranges().IsEmpty());
@@ -722,6 +587,19 @@ TEST(RendererRadia_ActiveOnlyWhileRequested) {
     CHECK(radia.IsActive());
     REQUIRE(bench.Frame());
     CHECK(!radia.IsActive() && radia.FindScene(Scene) == nullptr);
+
+    // 카드 배치를 그리는 view도 장면을 켠다.
+    bench.view.radiaVisualization = RadiaVisualization::CardPlacement;
+    REQUIRE(bench.Frame());
+    CHECK(radia.IsActive() && radia.FindScene(Scene)->PlacedCount() == 1);
+    bench.view.radiaVisualization = static_cast<RadiaVisualization>(LastRadiaVisualization + 1);
+    CHECK(ValidateViewDesc(bench.view) != nullptr);
+    bench.view.radiaVisualization = RadiaVisualization::None;
+    for (uint64 frame = 0; frame <= RadiaKeepFrames; ++frame) {
+        REQUIRE(bench.Frame());
+    }
+
+    CHECK(!radia.IsActive());
 
     // 켜져 있지 않은 동안 바뀐 메시도 안다. 같은 번호를 카드 없는 메시가 이어 쓴다.
     const RenderInstanceId instance = InstanceId(0);

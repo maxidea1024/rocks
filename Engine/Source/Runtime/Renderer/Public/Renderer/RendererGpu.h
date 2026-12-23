@@ -49,6 +49,8 @@
 #include <Renderer/VolumetricFogGpu.h>
 #include <Renderer/LightShaftGpu.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/RadiaCardPlacementGpu.h>
+#include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -1100,6 +1102,15 @@ public:
 
     const GlobalDistanceFieldGpu& GlobalDistanceFields() const noexcept {
         return globalDistanceFields_;
+    }
+
+    // 장면마다의 Radia 표다(37.5f절 4.1 — binding 조회, 시험·진단의 표 대조).
+    RadiaSceneGpu& RadiaScenes() noexcept {
+        return radiaScenes_;
+    }
+
+    const RadiaSceneGpu& RadiaScenes() const noexcept {
+        return radiaScenes_;
     }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
@@ -2988,6 +2999,9 @@ private:
     // 알렸는가(한 번)다.
     DistanceFieldVisualizeShaders distanceFieldVisualize_;
     bool distanceFieldVisualizeReported_ = false;
+    // Radia 카드 배치 시각화 셰이더(37.5f절 4.3)다. 알림은 위와 같다.
+    RadiaCardPlacementShaders radiaCardPlacement_;
+    bool radiaVisualizeReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;
@@ -3208,6 +3222,10 @@ private:
     // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
     DistanceFieldGpu distanceFields_;
     GlobalDistanceFieldGpu globalDistanceFields_;
+    // 장면마다의 Radia 표다(37.5f절 4.1).
+    RadiaSceneGpu radiaScenes_;
+    // 카드 배치 시각화가 view마다 다시 채우는 카드 목록이다.
+    Array<uint32> radiaPlacementCards_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는
     // sink로 간다).
     SystemTextureHandles systemTextures_;
