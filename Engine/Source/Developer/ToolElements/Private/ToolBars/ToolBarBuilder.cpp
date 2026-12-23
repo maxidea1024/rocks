@@ -127,7 +127,8 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
 
     const bool checkable = check != MenuCheckKind::None || commands->IsCheckable(id);
     const Text noLabel;
-    const Text& commandLabel = labelOverride.IsEmpty() ? info->label : labelOverride;
+    const Text commandLabel =
+        labelOverride.IsEmpty() ? commands->LabelOf(id) : labelOverride.Clone();
     auto block = NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
                           iconOnly ? noLabel : commandLabel, icon,
                           toolTip.IsEmpty() ? info->description.Clone() : toolTip.Clone());
@@ -143,6 +144,11 @@ void ToolBarBuilder::AddCommandFrom(Guid id, const CommandList* commands, MenuCh
     block->isChecked = Move(delegates.isChecked);
     block->isVisible = Move(delegates.isVisible);
     block->describe = Move(delegates.describe);
+    // 항목이 정한 글과 아이콘만 있는 단추는 바뀌지 않는다.
+    if (labelOverride.IsEmpty() && !iconOnly) {
+        block->liveLabel = Move(delegates.label);
+    }
+
     Push(Move(block));
 }
 

@@ -63,6 +63,25 @@ constexpr TextLiteral SkeletalReimportLodsNewFileToolTip =
         "file for LODs).");
 constexpr TextLiteral ReimportOptionsText =
     Loc("MeshEditor.ToolBar.ReimportOptions", "Reimport Options");
+// 천 칠하기 토글이다(UE ClothPaintingModule.cpp·ClothPaintToolCommands.cpp).
+constexpr StringView ClothPaintEntry = "ClothPaint";
+constexpr TextLiteral ClothPaintText =
+    Loc("SkeletalMeshEditor.Commands.ClothPaint", "Enable Cloth Paint");
+constexpr TextLiteral ClothPaintToolTip =
+    Loc("SkeletalMeshEditor.Commands.ClothPaintToolTip",
+        "Toggles between selection and clothing paint modes.");
+constexpr TextLiteral ClothPaintActivateText =
+    Loc("SkeletalMeshEditor.ClothPaint.Activate", "Activate Cloth Paint");
+constexpr TextLiteral ClothPaintActivateToolTip =
+    Loc("SkeletalMeshEditor.ClothPaint.ActivateToolTip",
+        "Activate the cloth paint tool, and open the Clothing window to allow selection of the "
+        "clothing assets and of their paint targets.");
+constexpr TextLiteral ClothPaintDeactivateText =
+    Loc("SkeletalMeshEditor.ClothPaint.Deactivate", "Deactivate Cloth Paint");
+constexpr TextLiteral ClothPaintDeactivateToolTip =
+    Loc("SkeletalMeshEditor.ClothPaint.DeactivateToolTip",
+        "Deactivate the cloth paint tool, and go back to the current selection mode.");
+constexpr ui::VectorImageKey ClothPaintIcon = ui::VectorImageKey::FromPath("MeshEditor/ClothPaint");
 constexpr ui::VectorImageKey ReimportMeshIcon = ui::VectorImageKey::FromPath("MeshEditor/Reimport");
 
 // 편집기 하나의 id와 메뉴 이름이다.
@@ -114,6 +133,34 @@ Result<void> AddSkeletalReimportOptions(MenuRegistry& menus, const MenuOwnerToke
          })});
 }
 
+// 창의 천 칠하기를 켜고 끄는 명령이다. 글과 도움말이 켜짐을 따른다(14.6절 1). owned는 명령 셋이다
+// (목록은 셋을 참조로 쥔다 — 목록이 부서질 때 함께 놓는다).
+Result<void> MapClothPaint(ui::CommandList& list, const SharedPtr<ui::CommandSet>& owned,
+                           const WeakPtr<MeshEditorWindow>& weak) noexcept {
+    const auto active = [weak]() noexcept {
+        const SharedPtr<MeshEditorWindow> window = weak.Lock();
+        return window && window->IsClothPaintActive();
+    };
+    return list.Map(SkeletalMeshClothPaintCommand,
+                    {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                         if (const SharedPtr<MeshEditorWindow> window = weak.Lock()) {
+                             window->SetClothPaintActive(!window->IsClothPaintActive());
+                         }
+                     }),
+                     .canExecute = Delegate<bool()>::CreateLambda([weak, owned]() noexcept {
+                         const SharedPtr<MeshEditorWindow> window = weak.Lock();
+                         return window && window->Clothing() != nullptr;
+                     }),
+                     .isChecked = Delegate<bool()>::CreateLambda(active),
+                     .describe = Delegate<Text()>::CreateLambda([active]() noexcept {
+                         return Text(active() ? ClothPaintDeactivateToolTip
+                                              : ClothPaintActivateToolTip);
+                     }),
+                     .label = Delegate<Text()>::CreateLambda([active]() noexcept {
+                         return Text(active() ? ClothPaintDeactivateText : ClothPaintActivateText);
+                     })});
+}
+
 Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner, MeshEditorKind kind,
                              const MeshEditorRegistration& windows) noexcept {
     const MeshEditorCommandNames& names = NamesOf(kind);
@@ -144,6 +191,13 @@ Result<void> RegisterToolBar(MenuRegistry& menus, const MenuOwnerToken& owner, M
     }
 
     if (added && kind == MeshEditorKind::Skeletal) {
+        added =
+            menus.AddEntry(owner, names.toolBar, MeshEditorToolBarSection,
+                           command(ClothPaintEntry, SkeletalMeshClothPaintCommand, ClothPaintIcon));
+        if (!added) {
+            return added;
+        }
+
         return AddSkeletalReimportOptions(menus, owner, windows);
     }
 
@@ -184,9 +238,12 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
         {names.reimportNewFile, ReimportMeshNewFileText, ReimportMeshNewFileToolTip},
         {names.reimportLods, ReimportLodsText, ReimportLodsToolTip},
         {names.reimportLodsNewFile, ReimportLodsNewFileText, names.lodsNewFileToolTip},
+        {SkeletalMeshClothPaintCommand, ClothPaintText, ClothPaintToolTip},
     };
     for (const Row& row : rows) {
-        if (set.Find(row.id) != nullptr) {
+        const bool skipped =
+            row.id == SkeletalMeshClothPaintCommand && kind != MeshEditorKind::Skeletal;
+        if (skipped || set.Find(row.id) != nullptr) {
             continue;
         }
 
@@ -271,6 +328,10 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
                      return CanReimportMesh(
                          weak, {.content = LastMeshContent(weak), .withLods = withLods});
                  })});
+    }
+
+    if (mapped && kind == MeshEditorKind::Skeletal) {
+        mapped = MapClothPaint(*made.Value(), set, weak);
     }
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))

@@ -3,6 +3,8 @@
 #include "ClothDetailsLayout.h"
 #include "ClothingPanel.h"
 #include "ClothingState.h"
+#include "Paint/ClothPaintPanel.h"
+#include "Paint/ClothPaintPanelSetup.h"
 
 #include <Core/Move.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -13,6 +15,15 @@
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
+
+namespace {
+
+ui::Platform ClothingPlatform() noexcept {
+    return ui::Platform{.readClipboardText = &platform::ReadClipboardText,
+                        .writeClipboardText = &platform::WriteClipboardText};
+}
+
+} // namespace
 
 ClothingTab::ClothingTab(Allocator& allocator) noexcept : allocator_(allocator) {
 }
@@ -42,6 +53,7 @@ void ClothingTab::Release() noexcept {
     }
 
     started_ = false;
+    paint_.SetActive(false);
     ReleaseContent();
     args_ = {};
 }
@@ -69,6 +81,7 @@ Result<SharedPtr<ui::Element>> ClothingTab::Content() noexcept {
         return ElementResult::Failure(ErrorCode::NotReady);
     }
 
+    paint_.SetActive(false);
     if (!panel_) {
         if (auto built = Build(); !built) {
             ReleaseContent();
@@ -124,11 +137,30 @@ Result<void> ClothingTab::Build() noexcept {
     return panel_->Initialize(
         {.state = state_,
          .shaper = args_.details.shaper,
-         .platform = ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                                  .writeClipboardText = &platform::WriteClipboardText},
+         .platform = ClothingPlatform(),
          .commands = args_.commands,
          .details = details_.element,
-         .onSynced = Delegate<void()>::CreateRaw(layout_.Get(), &ClothDetailsLayout::Sync)});
+         .onSynced = Delegate<void()>::CreateRaw(layout_.Get(), &ClothDetailsLayout::Sync),
+         .paint = &paint_,
+         .makePaint = Delegate<Result<SharedPtr<ClothPaintPanel>>()>::CreateRaw(
+             this, &ClothingTab::MakePaintPanel)});
+}
+
+Result<SharedPtr<ClothPaintPanel>> ClothingTab::MakePaintPanel() noexcept {
+    using PanelResult = Result<SharedPtr<ClothPaintPanel>>;
+    auto panel = SharedPtr<ClothPaintPanel>::TryMake(allocator_, allocator_, args_.details.shaper,
+                                                     ClothingPlatform());
+    if (!panel) {
+        return PanelResult::Failure(panel.Error());
+    }
+
+    ClothPaintPanelSetup setup;
+    setup.commands = args_.commands;
+    setup.state = state_;
+    setup.mode = &paint_;
+    FindClothPaintSettings(args_.paint, args_.settings, setup);
+    auto ready = panel.Value()->Initialize(Move(setup));
+    return ready ? PanelResult::Success(Move(panel.Value())) : PanelResult::Failure(ready.Error());
 }
 
 ClothingPanel* ClothingTab::Panel() const noexcept {

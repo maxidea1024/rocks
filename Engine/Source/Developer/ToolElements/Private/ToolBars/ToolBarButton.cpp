@@ -34,7 +34,8 @@ ButtonStyle ToggleButtonStyle(const CheckBoxStyle& toggle, const ButtonStyle& bu
 } // namespace
 
 ToolBarButton::ToolBarButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : Button(allocator), allocator_(allocator), shaper_(Move(shaper)), checked_(*this, false) {
+    : Button(allocator), allocator_(allocator), shaper_(Move(shaper)), checked_(*this, false),
+      label_(*this) {
 }
 
 Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
@@ -49,13 +50,15 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
     }
 
     const ToolBarStyle& style = *args.style;
+    SharedPtr<TextLabel> label;
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
                                        .overlayIcon = args.block->overlayIcon,
                                        .overlayColor = args.block->overlayColor,
                                        .label = args.block->label.Clone(),
-                                       .showLabel = args.showLabel});
+                                       .showLabel = args.showLabel,
+                                       .madeLabel = &label});
     if (!content) {
         return Result<void>::Failure(content.Error());
     }
@@ -96,6 +99,12 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
     if (toggle && block->isChecked.IsBound()) {
         checked_.Assign(Delegate<bool()>::CreateLambda(
             [block]() noexcept { return block->isChecked.Execute(); }));
+    }
+
+    if (args.showLabel && block->liveLabel.IsBound()) {
+        label_.Bind(Move(label), shaper_, style.label.font.size,
+                    Delegate<Text()>::CreateLambda(
+                        [block]() noexcept { return block->liveLabel.Execute(); }));
     }
 
     // 툴팁은 보일 때 만든다(바인딩이 실행 중에 바뀐다). 설명도 명령도 없으면 툴팁이 없다(UE와
@@ -206,6 +215,12 @@ Text ToolBarButton::DefaultAccessibleText() const noexcept {
     // 아이콘만 보여도 이름은 라벨이다(라벨이 비면 툴팁).
     if (!block_) {
         return Text();
+    }
+
+    if (block_->liveLabel.IsBound()) {
+        if (Text live = block_->liveLabel.Execute(); !live.IsEmpty()) {
+            return live;
+        }
     }
 
     return (block_->label.IsEmpty() ? block_->toolTip : block_->label).Clone();

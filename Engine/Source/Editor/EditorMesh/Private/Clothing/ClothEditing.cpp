@@ -12,6 +12,8 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Localization/Loc.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <MeshTools/Clothing/ClothPaintOps.h>
+#include <MeshTools/Clothing/ClothPaintTopology.h>
 #include <MeshTools/Clothing/ClothingEditing.h>
 #include <Object/ObjectRegistry.h>
 
@@ -51,6 +53,41 @@ bool SameValues(Span<const float> a, Span<const float> b) noexcept {
     }
 
     return true;
+}
+
+// 마스크 값을 모든 정점에서 한 번 고르게 한 것을 out에 쓴다.
+Result<void> SmoothedMaskValues(Allocator& allocator, const ClothingLod& lod,
+                                const ClothWeightMap& mask, float strength,
+                                Array<float>& out) noexcept {
+    const uint32 vertexCount = static_cast<uint32>(lod.simMesh.positions.Size());
+    ClothPaintTopology topology(allocator);
+    if (auto built = topology.Build(lod.simMesh.indices.View(), vertexCount); !built) {
+        return built;
+    }
+
+    Array<uint32> vertices(allocator);
+    if (auto reserved = vertices.TryReserve(vertexCount); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 vertex = 0; vertex < vertexCount; ++vertex) {
+        if (auto added = vertices.TryPushBack(vertex); !added) {
+            return added;
+        }
+    }
+
+    if (auto reserved = out.TryReserve(mask.values.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const float value : mask.values) {
+        if (auto added = out.TryPushBack(value); !added) {
+            return added;
+        }
+    }
+
+    return SmoothClothVertices(topology, vertices.View(), strength,
+                               Span<float>(out.Data(), out.Size()));
 }
 
 // 데이터 함수의 답을 바꿈 여부로 옮긴다.
@@ -267,6 +304,33 @@ bool ClothEditing::CopyMask(uint32 cloth, uint32 lod, uint32 from, uint32 to) no
 
                 return ChangedIfOk(CopyClothMask(mesh, context, cloth, lod, from, to));
             }));
+}
+
+bool ClothEditing::SmoothMask(uint32 cloth, uint32 lod, uint32 mask, float strength) noexcept {
+    Allocator* allocator = &allocator_;
+    return Edit(
+        "Painting Cloth Property Values", false,
+        ClothChange::CreateLambda([allocator, cloth, lod, mask,
+                                   strength](SkeletalMesh& mesh,
+                                             const ClothEditContext& context) noexcept {
+            const ClothWeightMap* map = FindClothMask(mesh, cloth, lod, mask);
+            if (map == nullptr) {
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            Array<float> values(*allocator);
+            if (auto smoothed = SmoothedMaskValues(*allocator, mesh.clothing[cloth].lods[lod], *map,
+                                                   strength, values);
+                !smoothed) {
+                return Result<bool>::Failure(smoothed.Error());
+            }
+
+            if (SameValues(map->values.View(), values.View())) {
+                return Result<bool>::Success(false);
+            }
+
+            return ChangedIfOk(SetClothMaskValues(mesh, context, cloth, lod, mask, values.View()));
+        }));
 }
 
 bool ClothEditing::SetDeformer(uint32 cloth, uint32 lod,

@@ -11,6 +11,8 @@
 #include "ClothingPanel.h"
 #include "ClothingState.h"
 #include "ClothingTab.h"
+#include "Paint/ClothPaintMode.h"
+#include "Paint/ClothPaintPanel.h"
 
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -33,9 +35,10 @@ namespace rocks::editor {
 
 namespace {
 
-// 천을 고르기 전과 고른 뒤의 self-test 캡처다.
+// 천을 고르기 전, 고른 뒤, 칠하기를 켠 뒤의 self-test 캡처다.
 constexpr StringView ClothingHintCaptureName = "SkeletalMeshClothingHint.ppm";
 constexpr StringView ClothingCaptureName = "SkeletalMeshClothing.ppm";
+constexpr StringView ClothPaintCaptureName = "SkeletalMeshClothPaint.ppm";
 constexpr StringView SelfCheckClothNames[] = {"Cloak", "Belt"};
 constexpr StringView SelfCheckMaskName = "Reach";
 constexpr uint32 SelfCheckVertices = 3;
@@ -137,6 +140,23 @@ bool ShowsRows(const ClothList& list, uint32 rows, StringView name) noexcept {
            list.FindRow(rows - 1) != nullptr && list.FindRow(rows) == nullptr;
 }
 
+// 칠하기를 켜면 설정 칸이 패널에 보이는지 보고 캡처한 뒤 끈다.
+void CheckClothPaint(ClothingTab& tab, const PanelSelfCheckContext& context,
+                     bool& passed) noexcept {
+    tab.Paint().SetActive(true);
+    const bool drawn = context.drawFrames.Execute() && context.drawFrames.Execute();
+    const ClothPaintPanel* const paint = tab.Panel()->PaintPanel();
+    ClothingSelfExpect(drawn && paint != nullptr && paint->HasSettings() &&
+                           paint->GetGeometry().size.y > 0.0f,
+                       "the paint settings show while painting is on", passed);
+    if (context.capture.IsBound()) {
+        ClothingSelfExpect(context.capture.Execute(ClothPaintCaptureName),
+                           "the capture of the paint settings is written", passed);
+    }
+
+    tab.Paint().SetActive(false);
+}
+
 } // namespace
 
 bool CheckClothingTab(const ClothingSelfCheckArgs& args,
@@ -171,6 +191,8 @@ bool CheckClothingTab(const ClothingSelfCheckArgs& args,
         ClothingSelfExpect(context.capture.Execute(ClothingCaptureName),
                            "the capture of a selected cloth is written", passed);
     }
+
+    CheckClothPaint(args.tab, context, passed);
 
     ClothingSelfExpect(args.docks.CloseTab(SkeletalMeshEditorClothingTab).IsOk() &&
                            context.drawFrames.Execute(),

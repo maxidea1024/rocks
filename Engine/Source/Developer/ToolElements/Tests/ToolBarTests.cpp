@@ -258,6 +258,47 @@ TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
     CHECK(tip.View() == "Search");
 }
 
+// 글이 상태에 따라 바뀌는 명령(label)은 단추 글과 접근 이름이 따라온다. 항목이 글을 정했으면 그
+// 글이 남고, 빈 글이면 명령 이름이다. 넘침 메뉴와 같은 MenuBuilder 항목은 열 때의 글이다.
+TEST(ToolElements_ToolBarLabelFollowsState) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    StringView shown = "Activate";
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(
+        fixture.commands->Map(SaveId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                                       .label = Delegate<Text()>::CreateLambda([&shown]() noexcept {
+                                           return shown.IsEmpty() ? Text() : Text::FromValue(shown);
+                                       })}));
+    CHECK(fixture.commands->HasLiveLabel(SaveId) && !fixture.commands->HasLiveLabel(UndoId));
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus, Text(Invariant("Fixed")));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* live = fixture.Button(0);
+    ToolBarButton* fixed = fixture.Button(1);
+    REQUIRE(live && fixed);
+    const TextLabel* label = FindToolBarLabel(*live);
+    const TextLabel* fixedLabel = FindToolBarLabel(*fixed);
+    REQUIRE(label != nullptr && fixedLabel != nullptr);
+    REQUIRE(fixture.bench.Frame());
+    CHECK(label->GetText() == "Activate");
+    const float narrow = label->GetDesiredSize().x;
+    shown = "Deactivate the tool";
+    REQUIRE(fixture.bench.Frame());
+    CHECK(label->GetText() == "Deactivate the tool");
+    CHECK(label->GetDesiredSize().x > narrow);
+    CHECK(live->DefaultAccessibleText().IsIdentical(Text::FromValue("Deactivate the tool")));
+    CHECK(fixedLabel->GetText() == "Fixed");
+    shown = {};
+    REQUIRE(fixture.bench.Frame());
+    CHECK(label->GetText() == "Save");
+}
+
 // 메뉴의 명령 항목도 같은 상태 글을 툴팁으로 보인다. 툴팁은 열 때마다 새로 만든다.
 TEST(ToolElements_MenuToolTipFollowsDescribe) {
     ToolBarFixture fixture;

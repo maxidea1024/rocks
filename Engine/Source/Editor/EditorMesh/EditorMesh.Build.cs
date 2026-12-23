@@ -15,7 +15,8 @@ public sealed class EditorMesh : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    protected override string[] PublicDependencies => ["Core"];
+    // MetaSchema, ObjectRuntime: the generated reflection of the cloth paint user settings (section 14.6 MX6b).
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor)
     // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area, the tab labels and
@@ -30,12 +31,14 @@ public sealed class EditorMesh : EngineModuleRules
     // and the LOD import), AssetDatabase (reading the source files), EditorFramework (the file dialog, progress and notifications).
     // Content import (section 11.4 MX2d5): Animation (the skeleton that gets the new bones).
     // Clothing tab (section 12.5 MX4c): PlatformWindow (the clipboard of the name boxes).
+    // Cloth paint settings (section 14.6 MX6b): SettingsEditor (edits the user settings through the settings screen session).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
-        "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
+        "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
-        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
-        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation"
+        "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
+        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
+        "SettingsEditor"
     ];
 }

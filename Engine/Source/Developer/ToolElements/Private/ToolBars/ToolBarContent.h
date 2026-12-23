@@ -8,6 +8,7 @@
 
 namespace rocks::ui {
 
+class TextLabel;
 class TextShaper;
 
 // 툴바 버튼 내용(아이콘 + 글자)이다(Docs/Design/UiToolkit 32.4절 — UE SToolBarButtonBlock
@@ -26,6 +27,8 @@ struct ToolBarContentArgs {
     bool showLabel = true;
     // 아이콘 크기 덮어쓰기다(넘침 버튼 펼침 아이콘 16 — 비우면 스타일 iconSize).
     Optional<float> iconSize{};
+    // 만든 칸 글자를 받을 자리다(글을 나중에 바꾸는 단추 — 필요 없으면 null).
+    SharedPtr<TextLabel>* madeLabel = nullptr;
 };
 
 Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,

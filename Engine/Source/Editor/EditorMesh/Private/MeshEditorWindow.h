@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Clothing/Paint/ClothPaintServices.h"
 #include "Preview/MeshPreviewState.h"
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
@@ -54,6 +55,8 @@ struct MeshEditorWindowArgs {
     const EditorCommands* commands = nullptr;
     // Preview Scene Settings 탭을 만든다. null이면 그 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
+    // 천 칠하기 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있다.
+    ClothPaintServices clothPaint{};
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
@@ -124,6 +127,12 @@ public:
     ClothingTab* Clothing() const noexcept {
         return released_ ? nullptr : clothing_.Get();
     }
+
+    // 천 칠하기가 켜져 있는지다(Clothing 탭을 닫으면 꺼진 것이다 — 14.6절 1).
+    bool IsClothPaintActive() const noexcept;
+    // 천 칠하기를 켜고 끈다. 켜면 Clothing 탭을 열고 앞으로 가져온다. 탭을 열지 못하면 Warning을
+    // 남기고 켜지 않는다. 정적 메시이거나 Release 뒤에는 아무것도 하지 않는다.
+    void SetClothPaintActive(bool active) noexcept;
 
     // Preview Scene Settings 탭이다(뷰포트 모듈이 없거나 Build 전·Release 뒤에는 null).
     PreviewSceneTab* PreviewScene() const noexcept {

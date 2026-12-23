@@ -116,6 +116,7 @@ Result<void> MeshEditorRegistration::Register(const Shell& shell, ModuleLease le
     readers_ = shell.readers;
     commands_ = &shell.commands;
     viewports_ = shell.viewports;
+    clothPaint_ = shell.clothPaint;
     return Result<void>::Success();
 }
 
@@ -125,6 +126,7 @@ void MeshEditorRegistration::Release() noexcept {
     readers_ = nullptr;
     commands_ = nullptr;
     viewports_ = nullptr;
+    clothPaint_ = {};
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
@@ -244,7 +246,8 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
                                             .extensions = extensions_,
                                             .readers = readers_,
                                             .commands = commands_,
-                                            .viewports = viewports_});
+                                            .viewports = viewports_,
+                                            .clothPaint = clothPaint_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

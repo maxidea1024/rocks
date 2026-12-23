@@ -69,6 +69,8 @@ public:
     // 켜면 같은 천 LOD에서 대상이 같은 다른 마스크가 꺼진다.
     bool SetMaskEnabled(uint32 cloth, uint32 lod, uint32 mask, bool enabled) noexcept;
     bool CopyMask(uint32 cloth, uint32 lod, uint32 from, uint32 to) noexcept;
+    // 마스크의 모든 정점을 이웃 평균 쪽으로 strength(0–1)만큼 한 번 옮긴다(14.6절 6).
+    bool SmoothMask(uint32 cloth, uint32 lod, uint32 mask, float strength) noexcept;
     bool SetDeformer(uint32 cloth, uint32 lod, const ClothSnapshot::Deformer& deformer) noexcept;
 
 private:

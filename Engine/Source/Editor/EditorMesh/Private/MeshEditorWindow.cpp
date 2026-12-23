@@ -416,7 +416,9 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     if (auto started = made.Value()->Start({.details = editor.details,
                                             .extensions = args.extensions,
                                             .window = editor.window,
-                                            .commands = args.commands});
+                                            .commands = args.commands,
+                                            .paint = args.clothPaint,
+                                            .settings = editor.preview.settings});
         !started) {
         return started;
     }
@@ -485,6 +487,37 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
     return area.RegisterSpawner(MeshEditorTabsOf(args.kind).previewScene,
                                 Text(MeshEditorPreviewSceneText), {}, ui::DockRole::Panel, true,
                                 true, Move(spawner.Value()));
+}
+
+bool MeshEditorWindow::IsClothPaintActive() const noexcept {
+    return !released_ && clothing_ && clothing_->Paint().IsActive() &&
+           docks_->IsOpen(SkeletalMeshEditorClothingTab);
+}
+
+void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
+    if (released_ || !clothing_) {
+        return;
+    }
+
+    if (active) {
+        // 닫힌 탭을 열면 내용이 칠하기를 끄므로 탭이 먼저다.
+        auto shown = docks_->IsOpen(SkeletalMeshEditorClothingTab)
+                         ? Result<void>::Success()
+                         : docks_->OpenTab(SkeletalMeshEditorClothingTab);
+        if (shown) {
+            shown = docks_->ActivateTab(SkeletalMeshEditorClothingTab);
+        }
+
+        if (!shown) {
+            Log::Warning(LogEditorMesh,
+                         "The cloth paint tool needs the Clothing tab, which could not be opened "
+                         "({Error})",
+                         ErrorCodeName(shown.Error()));
+            return;
+        }
+    }
+
+    clothing_->Paint().SetActive(active);
 }
 
 bool MeshEditorWindow::HasUnapplied() const noexcept {

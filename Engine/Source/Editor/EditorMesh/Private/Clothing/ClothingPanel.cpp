@@ -5,6 +5,8 @@
 #include "ClothDeformerSettings.h"
 #include "ClothMaskList.h"
 #include "ClothingState.h"
+#include "Paint/ClothPaintMode.h"
+#include "Paint/ClothPaintPanel.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -71,6 +73,16 @@ void ClothingPanel::Disconnect() noexcept {
         state_->SetOnChanged({});
     }
 
+    if (paint_ != nullptr) {
+        paint_->SetOnChanged({});
+        paint_ = nullptr;
+    }
+
+    if (paintPanel_) {
+        paintPanel_->Release();
+    }
+
+    makePaint_ = {};
     onSynced_ = {};
 }
 
@@ -88,6 +100,8 @@ Result<void> ClothingPanel::Initialize(Args&& args) noexcept {
     platform_ = args.platform;
     commands_ = args.commands;
     onSynced_ = Move(args.onSynced);
+    paint_ = args.paint;
+    makePaint_ = Move(args.makePaint);
     auto areas =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
     auto scroll = SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_);
@@ -126,6 +140,10 @@ Result<void> ClothingPanel::Initialize(Args&& args) noexcept {
 
     splitter_ = splitter.Value();
     state_->SetOnChanged(Delegate<void()>::CreateRaw(this, &ClothingPanel::Sync));
+    if (paint_ != nullptr) {
+        paint_->SetOnChanged(Delegate<void()>::CreateRaw(this, &ClothingPanel::SyncPaint));
+    }
+
     Sync();
     return Result<void>::Success();
 }
@@ -366,7 +384,31 @@ void ClothingPanel::Sync() noexcept {
                      ErrorCodeName(ready.Error()));
     }
 
+    SyncPaint();
     onSynced_.ExecuteIfBound();
+}
+
+void ClothingPanel::SyncPaint() noexcept {
+    if (paint_ == nullptr) {
+        return;
+    }
+
+    const bool active = paint_->IsActive();
+    if (active && !paintPanel_ && makePaint_.IsBound()) {
+        auto made = makePaint_.Execute();
+        auto placed = made ? splitter_->AddSlot(made.Value()) : Result<void>::Failure(made.Error());
+        if (placed) {
+            paintPanel_ = Move(made.Value());
+        } else {
+            Log::Warning(LogEditorMesh, "The cloth paint settings could not be made: {Error}",
+                         ErrorCodeName(placed.Error()));
+        }
+    }
+
+    if (paintPanel_) {
+        paintPanel_->SetVisibility(active ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+        paintPanel_->Sync();
+    }
 }
 
 Vec2 ClothingPanel::ComputeDesiredSize(float scale) const noexcept {
@@ -412,6 +454,10 @@ ui::ExpandableArea* ClothingPanel::MaskArea() const noexcept {
 
 ui::ExpandableArea* ClothingPanel::DeformerArea() const noexcept {
     return deformerArea_.Get();
+}
+
+ClothPaintPanel* ClothingPanel::PaintPanel() const noexcept {
+    return paintPanel_.Get();
 }
 
 ui::Switcher* ClothingPanel::DetailsSwitcher() const noexcept {

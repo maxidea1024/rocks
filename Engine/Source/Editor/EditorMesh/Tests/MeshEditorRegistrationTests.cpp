@@ -107,7 +107,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
     }
 
-    // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7).
+    // 명령 셋 둘에는 재임포트 넷씩이, 스킨 메시에는 천 칠하기도 있고 부모가 없다(6.6절·10.13절·
+    // 10.14절 7·14.6절 1).
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -121,7 +122,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 4 &&
+    CHECK(skeletalSet->Commands().Size() == 5 &&
+          skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportLodsCommand) != nullptr &&
@@ -142,14 +144,18 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     for (const ToolBarRow& row : toolBars) {
         Array<editor::MenuOutlineItem> outline(allocator);
         REQUIRE(shell.menus.Outline(row.toolBar, outline));
-        REQUIRE(outline.Size() == 3);
+        // 스킨 메시에는 천 칠하기 토글이 뒤에 있다(14.6절 1).
+        const bool skeletal = row.toolBar == editor::SkeletalMeshEditorToolBarName;
+        REQUIRE(outline.Size() == (skeletal ? 4 : 3));
+        CHECK(!skeletal || (outline[3].entry == editor::MenuEntryKind::Command &&
+                            outline[3].name == StringView("ClothPaint")));
         CHECK(outline[0].kind == editor::MenuOutlineKind::Section &&
               outline[0].name == editor::MeshEditorToolBarSection);
         CHECK(outline[1].entry == editor::MenuEntryKind::Command &&
               outline[2].entry == editor::MenuEntryKind::SubMenu && outline[2].subMenu == row.menu);
         Array<editor::MenuOutlineItem> options(allocator);
         REQUIRE(shell.menus.Outline(row.menu, options));
-        if (row.toolBar == editor::SkeletalMeshEditorToolBarName) {
+        if (skeletal) {
             REQUIRE(options.Size() == 2);
             CHECK(options[0].kind == editor::MenuOutlineKind::Section &&
                   options[1].kind == editor::MenuOutlineKind::DynamicFill);

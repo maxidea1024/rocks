@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Inspector/InspectorStructRows.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Inspector/InspectorViewState.h>
@@ -20,7 +21,7 @@
 // Inspector 필드 경로 행·고급 펼침 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 9 ST6d7): 배열
 // 원소 멤버·struct 경로 행의 읽기·쓰기·되돌리기·복사·실행 취소, 묶음 안 순서와 이름·검색 글, 숨긴
 // 필드, enabled와 EnableIf·ShowIf, 키와 persistId, 대상마다 다른 원소 수, 원소 수가 바뀔 때, 오류와
-// Warning, InstancedStruct 안(ST6d9), SetShowAdvanced.
+// Warning, InstancedStruct 안(ST6d9), SetShowAdvanced, struct 필드 펼치기(ST6d10).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -897,6 +898,66 @@ TEST(InspectorPathRow_BuilderRules) {
     CHECK(layout.SetShowAdvanced("Paths", false).IsOk());
     REQUIRE(layout.ShowAdvancedOf("Paths").HasValue());
     CHECK(!layout.ShowAdvancedOf("Paths").Value());
+}
+
+// ST6d10: struct의 필드마다 선언 차례로 경로 행을 하나씩 더한다. 범주가 없는 필드와 거른 필드는
+// 빠지고 고급 필드는 고급 행이다. 빈 경로는 기준 타입 자신이다.
+TEST(InspectorPathRow_StructFieldRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto lease = fixture.types.Acquire(GeneratedType<InspectorPathProbeComponent>::Id());
+    REQUIRE(lease.IsOk());
+    const ObjectAccessContext access = fixture.world->Access();
+    const auto make = [&]() noexcept {
+        return InspectorLayoutBuilder(fixture.allocator, lease.Value(), {},
+                                      fixture.world->Objects(), access);
+    };
+    const TypeSchema& schema = GeneratedType<InspectorPathProbeComponent>::Schema();
+    InspectorLayoutBuilder inner = make();
+    REQUIRE(editor::AddStructFieldRows(inner, {.path = "value.items[2]", .schema = &schema}));
+    constexpr StringView Names[] = {"entries", "single", "pair",  "tint",      "table",
+                                    "plain",   "rare",   "boxed", "boxedShown"};
+    const Span<const StringView> names(Names);
+    usize found = 0;
+    for (const InspectorLayoutBuilder::Custom& row : inner.Customs()) {
+        // 부모(Component)의 필드는 다른 범주다.
+        if (row.category.View() != StringView("Paths")) {
+            continue;
+        }
+
+        REQUIRE(found < names.Size());
+        const StringView name = names[found++];
+        CHECK(row.tag.View() == name);
+        CHECK(row.row.advanced == (name == StringView("rare")));
+        CHECK(row.field.View().StartsWith("value.items[2]."));
+        CHECK(row.field.View().EndsWith(name));
+    }
+
+    CHECK(found == names.Size());
+
+    CHECK(inner.CategoryDisplayNameOf("Paths") != nullptr);
+
+    InspectorLayoutBuilder own = make();
+    REQUIRE(editor::AddStructFieldRows(
+        own, {.schema = &schema,
+              .filter = Delegate<bool(const FieldSchema&)>::CreateLambda(
+                  [](const FieldSchema& field) noexcept {
+                      const Span<const char> name = EffectiveToolName(field);
+                      return StringView(name.Data(), name.Size()) == StringView("plain");
+                  })}));
+    REQUIRE(own.Customs().Size() == 1u);
+    CHECK(own.Customs()[0].field.View() == StringView("plain"));
+
+    // 범주가 없는 필드뿐이면 행이 없다. 묶음 범주("A|B")는 받지 않는다.
+    InspectorLayoutBuilder none = make();
+    CHECK(editor::AddStructFieldRows(
+              none, {.path = "single", .schema = &GeneratedType<InspectorPathEntry>::Schema()})
+              .IsOk());
+    CHECK(none.Customs().IsEmpty());
+    CHECK(editor::AddStructFieldRows(
+              none, {.schema = &GeneratedType<world_fixture::InspectorProbeComponent>::Schema()})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(editor::AddStructFieldRows(none, {}).Error() == ErrorCode::InvalidArgument);
 }
 
 // SetShowAdvanced는 저장된 펼침보다 먼저고, 다시 지을 때마다 그 값으로 돌아간다. 사용자가 누른
