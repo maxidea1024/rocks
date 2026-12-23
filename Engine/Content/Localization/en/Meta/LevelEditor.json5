@@ -8,6 +8,10 @@
       "source": "Viewports",
       "context": "rocks::editor::LevelViewportUserSettings::viewports DisplayName"
     },
+    "0975a2d1-85a7-45a9-daa2-b79a776e0fec": {
+      "source": "What the Outliner shows.",
+      "context": "rocks::editor::OutlinerUserSettings Help"
+    },
     "188884d3-a9d9-d1aa-6e4d-2fcf4dd12c01": {
       "source": "Per-viewport level editor viewport state.",
       "context": "rocks::editor::LevelViewportUserSettings Help"
@@ -44,6 +48,10 @@
       "source": "How the mouse and keyboard move level editor viewport cameras.",
       "context": "rocks::editor::LevelViewportControlSettings Help"
     },
+    "af92b940-f275-01aa-741b-8a81298331a1": {
+      "source": "Hide Empty Folders",
+      "context": "rocks::editor::OutlinerUserSettings::hideEmptyFolders DisplayName"
+    },
     "cadc4bbf-2cc2-0d5a-7541-d9a850d8847f": {
       "source": "Invert the direction of middle mouse panning in viewports.",
       "context": "rocks::editor::LevelViewportControlSettings::invertMiddleMousePan Help"
@@ -51,6 +59,10 @@
     "ce28aac5-e984-8d74-5436-05fef7d23c09": {
       "source": "Level Viewport",
       "context": "rocks::editor::LevelViewportUserSettings DisplayName"
+    },
+    "f17597be-8034-50f2-1da5-0efb99678617": {
+      "source": "Outliner",
+      "context": "rocks::editor::OutlinerUserSettings DisplayName"
     },
     "fc200876-98dc-1402-d3ee-5ffe1e98ae42": {
       "source": "Recently Placed",
