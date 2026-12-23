@@ -1942,7 +1942,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 입자 색인은 view마다 정렬·컬링한다(53.13절). capture view는 불투명·masked만 그려 정렬하지
     // 않는다.
     particles_.BeginView(ParticleSortView{result.view.cameraLocation, ViewForwardOf(result.view),
-                                          !reflectionCapture});
+                                          !reflectionCapture, result.view.lodDistanceFactor});
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
         !editor) {

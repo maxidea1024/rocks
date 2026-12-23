@@ -61,6 +61,10 @@ void RunLayeredTableProbes(ProbeContext& context, rocks::graphics::Device& devic
 // 기준과 대조한다.
 void RunParticleSpriteProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
 
+// ParticleRibbonProbes.rsf(ribbon 입자의 위치·축·법선·정점 번호·UV)를 돌리고 UE 정의의 double
+// 기준과 대조한다.
+void RunParticleRibbonProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;
+
 // UtilityProbes.rsf PS probe(Catmull–Rom 5 tap·정수 bilinear·texel 중심·LUT 표본)를 돌리고
 // 대조한다.
 void RunUtilityProbes(ProbeContext& context, rocks::graphics::Device& device) noexcept;

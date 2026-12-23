@@ -1166,6 +1166,9 @@ ROCKS_SHADER_TYPE_NAME(TerrainVertexInputName, "Terrain");
 // FNiagaraSpriteVertexFactory). 머티리얼 pass만 있다: 카메라를 보고 도는 정점이라 위치 전용
 // 셰이더로 그리지 않는다.
 ROCKS_SHADER_TYPE_NAME(PlumeSpriteVertexInputName, "PlumeSprite");
+// 입자 ribbon 정점 입력 타입이다(53.13b절 FU13b — 사용 대상 "PlumeRibbon", UE
+// FNiagaraRibbonVertexFactory). pass 규칙은 PlumeSprite와 같다.
+ROCKS_SHADER_TYPE_NAME(PlumeRibbonVertexInputName, "PlumeRibbon");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1312,7 +1315,7 @@ HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits)
 ROCKS_RENDERERSHADERS_API bool
 ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
-// 이 정점 입력으로 그릴 때 pass를 고르는 traits다(53.13절 FU13). PlumeSprite는 정점이 view마다
+// 이 정점 입력으로 그릴 때 pass를 고르는 traits다(53.13절 FU13). 입자 입력은 정점이 view마다
 // 달라 usesWpo가 켜진 머티리얼처럼 depth·velocity·그림자·hit proxy·Wireframe을 모두 머티리얼 pass로
 // 그린다(UE RendersPrimitivesAsCameraFacing). 다른 입력은 traits 그대로다. 셰이더 거르기, 묶음
 // 판정, 렌더러가 여는 pass가 이 함수를 같이 쓴다.

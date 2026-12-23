@@ -241,6 +241,8 @@ constexpr char ClothDeformSource[] = "/Engine/Private/Skinning/ClothDeform.rsf";
 constexpr char TerrainVertexInputSource[] = "/Engine/Private/VertexInput/TerrainVertexInput.rsh";
 constexpr char PlumeSpriteVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeSpriteVertexInput.rsh";
+constexpr char PlumeRibbonVertexInputSource[] =
+    "/Engine/Private/VertexInput/PlumeRibbonVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -280,10 +282,16 @@ bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
 }
 
-// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯과 PlumeSprite — 53.13절 FU13)인가다.
+// 입자 정점 입력(53.13절 FU13 — PlumeSprite·PlumeRibbon)인가다. 정점이 view마다 달라 머티리얼
+// pass만 있다.
+bool IsParticleVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return vertexInputType == PlumeSpriteVertexInputName.hash ||
+           vertexInputType == PlumeRibbonVertexInputName.hash;
+}
+
+// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯과 입자)인가다.
 bool IsMaterialPassVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
-    return IsDrawnVertexInput(vertexInputType) ||
-           vertexInputType == PlumeSpriteVertexInputName.hash;
+    return IsDrawnVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType);
 }
 
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
@@ -447,13 +455,12 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
-// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시와 PlumeSprite 정점
+// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시와 입자 정점
 // 입력만이다(지형은 velocity pass에 없다).
 bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
-    return (IsMeshVertexInput(vertexInputType) ||
-            vertexInputType == PlumeSpriteVertexInputName.hash) &&
+    return (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
            MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
                                                              permutationId, format);
 }
@@ -3269,6 +3276,8 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource,
                                         shader::ShaderTypeOwner::Engine)};
 
 } // namespace
@@ -3446,7 +3455,7 @@ material::MaterialShaderTraitsFixed
 MaterialTraitsForVertexInput(const material::MaterialShaderTraitsFixed& traits,
                              shader::VertexInputTypeId vertexInputType) noexcept {
     material::MaterialShaderTraitsFixed result = traits;
-    result.usesWpo = traits.usesWpo || vertexInputType == PlumeSpriteVertexInputName.hash;
+    result.usesWpo = traits.usesWpo || IsParticleVertexInput(vertexInputType);
     return result;
 }
 
@@ -3520,9 +3529,9 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
-    const bool velocity = (IsMeshVertexInput(vertexInputType) ||
-                           vertexInputType == PlumeSpriteVertexInputName.hash) &&
-                          (all || DepthPassVertexNeeded(traits));
+    const bool velocity =
+        (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
+        (all || DepthPassVertexNeeded(traits));
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&

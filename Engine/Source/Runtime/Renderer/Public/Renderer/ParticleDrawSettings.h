@@ -12,6 +12,15 @@ struct ParticleDrawSettings {
     // 입자가 이보다 많으면 radix 정렬, 아니면 비교 정렬이다(UE Niagara.RadixSortThreshold — -1이면
     // 늘 비교 정렬). 결과는 같다.
     int32 radixSortThreshold = 400;
+    // ribbon 구간 나누기다(53.13b절 FU13b — UE Niagara.Ribbon.Tessellation.*). 끄면 한 구간이 한
+    // 번이다(고정 나눔은 그대로 한다).
+    bool ribbonTessellation = true;
+    uint32 ribbonMaxTessellation = 16;
+    // 나누지 않는 각(라디안)이다. CVar는 도다.
+    float ribbonMinAngle = 0.2617994f;
+    // 곡선과 직선의 차이 상한이다: 화면 비율과 절대 길이(cm) 가운데 큰 쪽.
+    float ribbonMaxScreenError = 0.002f;
+    float ribbonMinError = 0.5f;
 };
 
 } // namespace rocks::render

@@ -46,15 +46,34 @@ float ParticleComponent(ParticleValueRange range, uint offset, uint component, u
     return present ? value : fallback;
 }
 
-// 속성 하나의 앞 componentCount 성분이다(나머지 칸은 기본값). attribute와 componentCount는 상수로 부른다.
-float4 ParticleAttribute(ParticleValueRange range, uint attribute, uint componentCount, uint particleIndex) {
-    const uint4 offsets = ParticleRecordLoad(ParticleSpriteRecordOffsetsUint4 + (attribute >> 2));
+// 속성 하나의 앞 componentCount 성분이다(나머지 칸은 기본값). 표의 첫 칸(offsetsSlot·defaultsSlot)은 레코드 모양이
+// 정한다. attribute와 componentCount는 상수로 부른다.
+float4 ParticleValue(ParticleValueRange range, uint offsetsSlot, uint defaultsSlot, uint attribute,
+                     uint componentCount, uint particleIndex) {
+    const uint4 offsets = ParticleRecordLoad(offsetsSlot + (attribute >> 2));
     const uint offset = offsets[attribute & 3u];
-    float4 value = asfloat(ParticleRecordLoad(ParticleSpriteRecordDefaultsUint4 + attribute));
+    float4 value = asfloat(ParticleRecordLoad(defaultsSlot + attribute));
     [unroll]
     for (uint component = 0u; component < componentCount; ++component) {
         value[component] = ParticleComponent(range, offset, component, particleIndex, value[component]);
     }
 
     return value;
+}
+
+// 그리기의 GPU Scene 행이다(모든 레코드의 같은 칸 — 픽셀 단계는 이 값만 필요할 때 레코드 전체를 읽지 않는다).
+uint ParticleGpuSceneRow() {
+    return ParticleRecordLoad(ParticleSpriteRecordHeaderUint4).w;
+}
+
+// 그리기 안 instance 번호의 입자 번호다(정렬·컬링 색인이 있으면 particleData 안 색인 목록에서 읽는다).
+// instanceListOffset은 그 목록의 첫 dword 번호다.
+uint ParticleInstanceIndex(uint instanceId) {
+    uint particleIndex = instanceId;
+    [branch]
+    if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_PARTICLE_IDENTITY) == 0u) {
+        particleIndex = ParticleDataWord(MeshDraw.instanceListOffset + instanceId);
+    }
+
+    return particleIndex;
 }

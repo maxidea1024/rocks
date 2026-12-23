@@ -461,7 +461,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                                         ? setup.viewIndex
                                         : static_cast<uint32>(distanceGroup.firstView);
         const RenderView& camera = Views()[particleView].view;
-        particles_.BeginView(ParticleSortView{camera.cameraLocation, ViewForwardOf(camera), false});
+        particles_.BeginView(ParticleSortView{camera.cameraLocation, ViewForwardOf(camera), false,
+                                              camera.lodDistanceFactor});
         // 정적 몫 → 움직임 몫 순으로 pass마다 묶음을 붙인다.
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {

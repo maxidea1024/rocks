@@ -259,6 +259,30 @@ constexpr RenderMeshSection SpriteCutoutSection{6, 18};
 constexpr uint32 SpriteCutoutVertexCount = 8;
 // sprite 머티리얼의 UV 채널 수다(프레임 A·B와 크기 부호를 뺀 A·B).
 constexpr uint32 SpriteTexCoordCount = 4;
+// ribbon 단면 사각형 하나의 정점 번호다(53.13b절 FU13b). 정점은 (구간 시작, 첫 단면 정점)·(시작,
+// 둘째)·(끝, 첫)·(끝, 둘째)다(ParticleRibbonMath.rsh). 버퍼는 사각형 MaxRenderRibbonSlicePairs개다.
+constexpr uint16 RibbonPairIndices[] = {0, 1, 2, 1, 3, 2};
+constexpr uint32 RibbonIndicesPerPair = 6;
+constexpr uint32 RibbonVerticesPerPair = 4;
+static_assert(MaxRenderRibbonSlicePairs * RibbonVerticesPerPair <= 0x1'0000u);
+// ribbon 머티리얼의 UV 채널 수(UV0·UV1)다.
+constexpr uint32 RibbonTexCoordCount = 2;
+
+// 모양의 정점 입력 타입이다(이름은 머티리얼 사용 대상 이름과 같다).
+const shader::ShaderTypeName& ParticleVertexInputOf(RenderParticleShape shape) noexcept {
+    return shape == RenderParticleShape::Ribbon ? PlumeRibbonVertexInputName
+                                                : PlumeSpriteVertexInputName;
+}
+
+// 그리기의 index 구간이다.
+RenderMeshSection ParticleSection(const ParticleDraw& particle) noexcept {
+    if (particle.shape == RenderParticleShape::Ribbon) {
+        return RenderMeshSection{0, particle.slicePairs * RibbonIndicesPerPair};
+    }
+
+    return particle.vertexCount == SpriteCutoutVertexCount ? SpriteCutoutSection
+                                                           : SpriteQuadSection;
+}
 
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
 // 사이 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수
@@ -2951,13 +2975,17 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
         defaultStreamVertices_ = 0;
     }
 
-    if (!spriteIndices_.IsNull()) {
-        if (auto pushed = retired.TryPushBack(spriteIndices_); !pushed) {
-            Log::Error(LogRenderer, "Renderer sprite index buffer handle could not be handed back "
-                                    "for retire");
+    for (RenderHandle& indices : particleIndices_) {
+        if (indices.IsNull()) {
+            continue;
         }
 
-        spriteIndices_ = RenderHandle{};
+        if (auto pushed = retired.TryPushBack(indices); !pushed) {
+            Log::Error(LogRenderer, "Renderer particle index buffer handle could not be handed "
+                                    "back for retire");
+        }
+
+        indices = RenderHandle{};
     }
 
     terrainGeometry_.Release(retired);
@@ -5076,18 +5104,23 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         entry->terrain = Move(terrain.Value());
     }
 
-    // 입자 sprite용 pass(53.13절 FU13): 묶음이 PlumeSprite pass를 모두 가질 때만 연다(없으면 입자
+    // 입자용 pass(53.13절 FU13): 묶음이 그 정점 입력의 pass를 모두 가질 때만 연다(없으면 입자
     // 그리기가 엔진 기본 머티리얼로 대체한다).
-    if (!meshless &&
-        MaterialBundlePasses(*project_, found->bundleId, PlumeSpriteVertexInputName.hash,
-                             found->traits) == MaterialBundleState::Complete) {
-        auto sprite = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
-        if (!sprite) {
+    for (uint32 shape = 0; !meshless && shape < ParticleShapeCount; ++shape) {
+        const uint64 particleInput =
+            ParticleVertexInputOf(static_cast<RenderParticleShape>(shape)).hash;
+        if (MaterialBundlePasses(*project_, found->bundleId, particleInput, found->traits) !=
+            MaterialBundleState::Complete) {
+            continue;
+        }
+
+        auto particle = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!particle) {
             return fail("out of memory");
         }
 
-        meshInput = PlumeSpriteVertexInputName.hash;
-        target = sprite.Value().Get();
+        meshInput = particleInput;
+        target = particle.Value().Get();
         target->id = id;
         target->revision = found->revision;
         target->shadingModels = found->traits.shadingModels;
@@ -5095,7 +5128,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             return fail(reason);
         }
 
-        entry->sprite = Move(sprite.Value());
+        entry->particles[shape] = Move(particle.Value());
     }
 
     if (!entry->textures.TryResize(textureCount) ||
@@ -5183,18 +5216,38 @@ Result<RenderHandle> RendererGpu::CreateOwnedBuffer(graphics::Device& device,
     return Result<RenderHandle>::Success(handle.Value());
 }
 
-Result<RenderHandle> RendererGpu::SpriteIndexBuffer(graphics::Device& device,
-                                                    RenderHandleTable& handles) noexcept {
-    if (!spriteIndices_.IsNull()) {
-        return Result<RenderHandle>::Success(spriteIndices_);
+Result<RenderHandle> RendererGpu::ParticleIndexBuffer(graphics::Device& device,
+                                                      RenderHandleTable& handles,
+                                                      RenderParticleShape shape) noexcept {
+    RenderHandle& indices = particleIndices_[static_cast<uint32>(shape)];
+    if (!indices.IsNull()) {
+        return Result<RenderHandle>::Success(indices);
+    }
+
+    Array<uint16> ribbon(*allocator_);
+    Span<const uint16> contents(SpriteIndices);
+    if (shape == RenderParticleShape::Ribbon) {
+        const uint32 count = MaxRenderRibbonSlicePairs * RibbonIndicesPerPair;
+        if (auto resized = ribbon.TryResize(count); !resized) {
+            return Result<RenderHandle>::Failure(resized.Error());
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            const uint32 firstVertex = index / RibbonIndicesPerPair * RibbonVerticesPerPair;
+            ribbon[index] =
+                static_cast<uint16>(firstVertex + RibbonPairIndices[index % RibbonIndicesPerPair]);
+        }
+
+        contents = ribbon.View();
     }
 
     auto handle = CreateOwnedBuffer(
         device, handles, graphics::BufferUsage::Index,
-        Span<const uint8>(reinterpret_cast<const uint8*>(SpriteIndices), sizeof(SpriteIndices)),
-        "sprite index buffer");
+        Span<const uint8>(reinterpret_cast<const uint8*>(contents.Data()),
+                          contents.Size() * sizeof(uint16)),
+        shape == RenderParticleShape::Ribbon ? "ribbon index buffer" : "sprite index buffer");
     if (handle) {
-        spriteIndices_ = handle.Value();
+        indices = handle.Value();
     }
 
     return handle;
@@ -7146,21 +7199,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (particle != nullptr) {
-                if (material != nullptr && material->sprite == nullptr) {
-                    if (!material->spriteFallbackReported) {
-                        material->spriteFallbackReported = true;
+                const uint32 shape = static_cast<uint32>(particle->shape);
+                if (material != nullptr && material->particles[shape] == nullptr) {
+                    if (!material->particleFallbackReported[shape]) {
+                        material->particleFallbackReported[shape] = true;
+                        const StringView input = ParticleVertexInputOf(particle->shape).name;
                         Log::Warning(LogRenderer,
-                                     "Render material {Index}:{Generation} has no PlumeSprite "
-                                     "shaders (its usage does not list PlumeSprite); opaque "
+                                     "Render material {Index}:{Generation} has no {Input} "
+                                     "shaders (its usage does not list {Usage}); opaque "
                                      "particles using it are drawn with the engine default "
                                      "material and translucent ones are not drawn",
-                                     batch.material.slot.index, batch.material.slot.generation);
+                                     batch.material.slot.index, batch.material.slot.generation,
+                                     input, input);
                     }
 
                     material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
                 }
 
-                passes = material == nullptr ? nullptr : material->sprite.Get();
+                passes = material == nullptr ? nullptr : material->particles[shape].Get();
             }
 
             // 묶음이 덮어쓴 머티리얼 값이다. 엔진 기본 머티리얼로 바꿔 그리면 쓰지 않는다.
@@ -7324,12 +7380,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             RenderHandle indexHandle;
             if (particle != nullptr) {
-                auto indices = SpriteIndexBuffer(device, handles);
+                auto indices = ParticleIndexBuffer(device, handles, particle->shape);
                 if (!indices) {
-                    if (!spriteIndicesFailureReported_) {
-                        spriteIndicesFailureReported_ = true;
+                    if (!particleIndicesFailureReported_) {
+                        particleIndicesFailureReported_ = true;
                         Log::Error(LogRenderer,
-                                   "Renderer sprite index buffer could not be created: {Error}; "
+                                   "Renderer particle index buffer could not be created: {Error}; "
                                    "particles are not drawn",
                                    ErrorCodeName(indices.Error()));
                     }
@@ -7337,7 +7393,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     continue;
                 }
 
-                spriteIndicesFailureReported_ = false;
+                particleIndicesFailureReported_ = false;
                 indexHandle = indices.Value();
             } else {
                 indexHandle = RenderHandle{mesh->indices.buffer.slot};
@@ -7693,10 +7749,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.textureCount = textureBindings;
             bound.sparseVolumes = sparseBindings.Value().Data();
             bound.sparseVolumeCount = sparseVolumeBindings;
-            sections.Value()[0] = particle == nullptr ? mesh->sections[batch.section]
-                                  : particle->vertexCount == SpriteCutoutVertexCount
-                                      ? SpriteCutoutSection
-                                      : SpriteQuadSection;
+            sections.Value()[0] =
+                particle == nullptr ? mesh->sections[batch.section] : ParticleSection(*particle);
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();
             draw.streamCount = layout.streamCount;
@@ -7708,7 +7762,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.material = drawMaterial.Value();
             if (particle != nullptr) {
                 draw.indexFormat = graphics::IndexFormat::UInt16;
-                draw.texCoordCount = SpriteTexCoordCount;
+                draw.texCoordCount = particle->shape == RenderParticleShape::Ribbon
+                                         ? RibbonTexCoordCount
+                                         : SpriteTexCoordCount;
                 draw.direct = true;
                 draw.particleIdentity = batch.offset == ParticleIdentityIndices;
                 draw.instanceOffset = draw.particleIdentity ? 0u : batch.offset;

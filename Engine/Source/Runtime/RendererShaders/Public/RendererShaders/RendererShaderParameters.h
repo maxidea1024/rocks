@@ -205,10 +205,10 @@ struct alignas(16) SceneResources {
     // 입력만 읽는다: 레코드는 MeshDrawConstants::vertexInputRecord, LOD 블록 시작(float 번호)은
     // MeshDrawConstants::instanceListOffset이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> terrainData;
-    // 입자 자료(RGBA32Uint — Renderer 53.13절 FU13a, Renderer::Particles())다: 묶음 레코드(uint4
-    // ParticleSpriteRecordUint4Count개)와 그 레코드가 가리키는 float·half 값, cutout 정점이다. 입자
-    // 그리기가 없으면 1원소 0이다. PlumeSprite 정점 입력만 읽는다: 레코드는
-    // MeshDrawConstants::vertexInputRecord다.
+    // 입자 자료(RGBA32Uint — Renderer 53.13절 FU13a·53.13b절, Renderer::Particles())다: 묶음
+    // 레코드(ParticleSpriteRecordLayout.h·ParticleRibbonRecordLayout.h)와 그 레코드가 가리키는
+    // float·half 값, cutout 정점, ribbon 표다. 입자 그리기가 없으면 1원소 0이다. 입자 정점 입력만
+    // 읽는다: 레코드는 MeshDrawConstants::vertexInputRecord다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> particleData;
 };
 

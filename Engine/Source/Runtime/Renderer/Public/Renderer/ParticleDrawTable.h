@@ -8,14 +8,16 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderParticles.h>
+#include <RenderData/RenderRibbonBatch.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/ParticleDrawSettings.h>
 #include <Renderer/ParticleMaterialOverrides.h>
 #include <Renderer/ParticleSort.h>
 
-// 한 프레임의 입자 그리기다(Docs/Design/Renderer 53.13절 FU13). 묶음을 검사하고, 값·레코드·정렬
-// 색인을 장면 자원 particleData 하나(RGBA32Uint)로 모으고, 묶음의 pass 항목을 장면의 Particles 행에
-// 싣는다. 그 뒤는 메시와 같은 묶음 함수(InstanceBatches)가 view·pass마다 그리기를 만든다.
+// 한 프레임의 입자 그리기다(Docs/Design/Renderer 53.13절 FU13·53.13b절). 묶음을 검사하고,
+// 값·레코드·정렬 색인·ribbon 구간 목록을 장면 자원 particleData 하나(RGBA32Uint)로 모으고, 묶음의
+// pass 항목을 장면의 Particles 행에 싣는다. 그 뒤는 메시와 같은 묶음 함수(InstanceBatches)가
+// view·pass마다 그리기를 만든다.
 //
 // 사용 순서(프레임마다, 렌더 lane):
 //   table.Build(packet.particles, settings, maxElements, materials, scene, frame);
@@ -40,8 +42,11 @@ struct ParticleDraw {
     // particleData 안 레코드 첫 원소(uint4 번호)다.
     uint32 recordElement = 0;
     uint32 count = 0;
-    // 정점 수(4·8)다.
+    RenderParticleShape shape = RenderParticleShape::Sprite;
+    // sprite의 정점 수(4·8)다.
     uint32 vertexCount = 4;
+    // ribbon 단면의 사각형 수(1–MaxRenderRibbonSlicePairs)다.
+    uint32 slicePairs = 0;
     bool translucent = false;
     bool castShadow = false;
     // 머티리얼 매개변수 덮어쓰기(MaterialOverrides의 벌 번호)다. 엔진 기본 머티리얼로 바꿔 그리면
@@ -51,18 +56,21 @@ struct ParticleDraw {
     const RenderParticleBatch* batch = nullptr;
 };
 
-// 정렬·거리 컬링을 하는 view다.
+// 정렬·거리 컬링과 ribbon 나눔을 정하는 view다.
 struct ParticleSortView {
     Vec3d origin{};
     Vec3d forward = Vec3d(1.0, 0.0, 0.0);
     // 거짓이면 정렬하지 않는다(그림자 view — 컬링은 그대로 한다).
     bool sort = true;
+    // RenderView::lodDistanceFactor다(ribbon 나눔 수).
+    double lodDistanceFactor = 1.0;
 };
 
-// 그리기 하나가 읽는 입자 색인이다.
+// 그리기 하나가 읽는 목록이다. sprite면 입자 색인, ribbon이면 나눔 수와 구간 목록(53.13b절 3)이다.
 struct ParticleIndexRange {
-    // particleData 안 색인 시작(dword 번호)이다. ParticleIdentityIndices면 목록이 없다.
+    // particleData 안 목록 시작(dword 번호)이다. ParticleIdentityIndices면 목록이 없다.
     uint32 start = ParticleIdentityIndices;
+    // 그릴 instance 수다(sprite는 입자, ribbon은 구간의 나눔).
     uint32 count = 0;
 };
 
@@ -89,8 +97,8 @@ public:
     // 그대로 다시 쓴다.
     ROCKS_RENDERER_API void BeginView(const ParticleSortView& view) noexcept;
 
-    // 그리기 하나의 입자 색인이다. count가 0이면 그릴 입자가 없다(모두 컬링되었거나 색인을 올릴
-    // 자리가 없다). 오류: 할당 실패.
+    // 그리기 하나의 목록이다. count가 0이면 그릴 것이 없다(모두 컬링되었거나 목록을 올릴 자리가
+    // 없다). 오류: 할당 실패.
     ROCKS_RENDERER_API Result<ParticleIndexRange> Indices(uint32 draw,
                                                           const RenderScene& scene) noexcept;
 
@@ -130,6 +138,9 @@ private:
     const char* BatchViolation(const RenderParticleBatch& batch, const RenderScene& scene,
                                const RenderMaterialTable& materials) const noexcept;
     void ReportViolation(usize batch, const char* reason) noexcept;
+    // 묶음이 읽는 속성이 모두 값 배열 안에 있는가다.
+    static bool AttributesFit(const RenderParticleBatch& batch, usize floatCount,
+                              usize halfCount) noexcept;
     // 값이 올린 구간 안에 있는가다.
     bool ValuesUploaded(const RenderParticleBatch& batch) const noexcept;
     // 그릴 머티리얼이다(대체면 엔진 기본 머티리얼 — 그릴 수 없으면 null id).
@@ -137,8 +148,17 @@ private:
                                     const RenderMaterialTable& materials) noexcept;
     void AppendItems(uint32 draw, const RenderMaterialTable& materials, const RenderScene& scene,
                      Array<DrawItemKey>& items) noexcept;
+    // 레코드와, tableStart(dword)부터 그 묶음의 표(cutout 정점이나 ribbon 표)를 쓴다.
     void WriteRecord(const RenderParticleBatch& batch, uint32 recordElement,
-                     uint32 cutoutStart) noexcept;
+                     uint32 tableStart) noexcept;
+    void WriteSpriteRecord(const RenderParticleBatch& batch, uint32 recordElement,
+                           uint32 cutoutStart) noexcept;
+    Result<ParticleIndexRange> SpriteIndices(const ParticleDraw& particle,
+                                             const RenderScene& scene) noexcept;
+    Result<ParticleIndexRange> RibbonSegments(const ParticleDraw& particle,
+                                              const RenderScene& scene) noexcept;
+    // 목록 count개(dword)를 particleData 끝에 더할 자리가 있는가다(없으면 센다).
+    bool HasListRoom(uint64 count) noexcept;
     float ReadComponent(const RenderParticleBatch& batch, uint32 offset, uint32 component,
                         uint32 particle, float fallback) const noexcept;
     bool IsVisible(const RenderParticleBatch& batch, uint32 particle,
@@ -153,9 +173,9 @@ private:
     ParticleMaterialOverrides materialOverrides_;
     // 엔진 기본 머티리얼로 바꿔 그린다고 이미 알린 머티리얼이다.
     Array<RenderMaterialId> substitutedReported_;
+    ParticleDrawSettings settings_;
     ParticleSortView view_;
     uint32 viewSerial_ = 0;
-    int32 radixSortThreshold_ = 0;
     // words_ 안 float·half 값의 시작 dword와 올린 수다.
     uint32 floatStart_ = 0;
     uint32 floatCount_ = 0;

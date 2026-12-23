@@ -369,28 +369,34 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     CHECK(count(*clothRecord, cloth) == 1);
     CHECK(count(*clothRecord, staticMesh) == 1);
 
-    // 입자 sprite 입력도 같다(개정 167 — Renderer 53.13절 FU13).
-    const uint64 sprite = shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName);
-    REQUIRE(variants.Setup(
-        2, scene.material, 1, [](ObjectRegistry& names, MaterialInstance& value) noexcept {
-            auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
-            auto removedSkinned = names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
-            auto added = names.Names()->TryIntern(material::PlumeSpriteVertexInputName);
-            return removedStatic && removedSkinned && added &&
-                   value.traitOverrides.removedVertexInputs.TryPushBack(removedStatic.Value())
-                       .IsOk() &&
-                   value.traitOverrides.removedVertexInputs.TryPushBack(removedSkinned.Value())
-                       .IsOk() &&
-                   value.traitOverrides.addedVertexInputs.TryPushBack(added.Value()).IsOk();
-        }));
-    CookOut spriteVariant(scene.env.allocator);
-    REQUIRE(variants.Cook(2, spriteVariant));
-    const MaterialShaderBundleRecord* spriteRecord =
-        variants.Record(VariantScene::FirstIdValue + 2);
-    REQUIRE(spriteRecord != nullptr);
-    CHECK(count(*spriteRecord, skinned) == 0);
-    CHECK(count(*spriteRecord, sprite) == 1);
-    CHECK(count(*spriteRecord, staticMesh) == 1);
+    // 입자 입력도 같다(개정 167 — Renderer 53.13절 FU13).
+    const StringView particleInputs[] = {material::PlumeSpriteVertexInputName,
+                                         material::PlumeRibbonVertexInputName};
+    for (usize index = 0; index < 2; ++index) {
+        const StringView particleName = particleInputs[index];
+        const usize slot = 2 + index;
+        REQUIRE(variants.Setup(
+            slot, scene.material, 1,
+            [particleName](ObjectRegistry& names, MaterialInstance& value) noexcept {
+                auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
+                auto removedSkinned =
+                    names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
+                auto added = names.Names()->TryIntern(particleName);
+                auto& traits = value.traitOverrides;
+                return removedStatic && removedSkinned && added &&
+                       traits.removedVertexInputs.TryPushBack(removedStatic.Value()).IsOk() &&
+                       traits.removedVertexInputs.TryPushBack(removedSkinned.Value()).IsOk() &&
+                       traits.addedVertexInputs.TryPushBack(added.Value()).IsOk();
+            }));
+        CookOut particleVariant(scene.env.allocator);
+        REQUIRE(variants.Cook(slot, particleVariant));
+        const MaterialShaderBundleRecord* particleRecord =
+            variants.Record(VariantScene::FirstIdValue + slot);
+        REQUIRE(particleRecord != nullptr);
+        CHECK(count(*particleRecord, skinned) == 0);
+        CHECK(count(*particleRecord, shader::ShaderTypeNameHash(particleName)) == 1);
+        CHECK(count(*particleRecord, staticMesh) == 1);
+    }
 }
 
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를

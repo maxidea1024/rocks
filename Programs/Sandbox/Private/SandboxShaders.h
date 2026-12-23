@@ -235,6 +235,10 @@ inline constexpr ShaderTypeDesc LayeredDecalProbe =
 inline constexpr ShaderTypeDesc ParticleSpriteProbe =
     EngineShaderComputeProbeType("EngineShaderParticleSpriteProbe", "ParticleSpriteProbe",
                                  "/Plugin/EngineShaderTests/Particles/ParticleSpriteProbes.rsf");
+// ribbon 입자의 위치·축·법선 식 probe다(Docs/Design/Renderer 53.13b절 FU13b).
+inline constexpr ShaderTypeDesc ParticleRibbonProbe =
+    EngineShaderComputeProbeType("EngineShaderParticleRibbonProbe", "ParticleRibbonProbe",
+                                 "/Plugin/EngineShaderTests/Particles/ParticleRibbonProbes.rsf");
 
 // 그룹 연산 probe의 그룹 스레드 수(PROBE_GROUP_SIZE 값 순서)다.
 inline constexpr rocks::uint32 GroupOperationProbeSizes[] = {64, 256, 100};

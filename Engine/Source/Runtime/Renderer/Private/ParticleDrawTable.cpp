@@ -1,22 +1,27 @@
 #include <Renderer/ParticleDrawTable.h>
 
+#include "ParticleRecordWriter.h"
+#include "ParticleRibbonRecords.h"
+
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/ParticleRibbonTessellation.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/ParticleRibbonRecordLayout.h>
 #include <Shared/ParticleSpriteRecordLayout.h>
 
 namespace rocks::render {
 
+using namespace particle_records;
+
 namespace {
 
-constexpr uint32 ParticleWordsPerElement = 4;
-constexpr uint32 ParticleRecordWords = ParticleSpriteRecordUint4Count * ParticleWordsPerElement;
 // cutout 정점 하나(실수 둘)의 dword 수다.
 constexpr uint32 ParticleCutoutVertexWords = 2;
 // 묶음 하나가 낼 수 있는 항목 수의 상한이다(불투명 여섯 + custom depth).
@@ -37,54 +42,20 @@ static_assert(static_cast<uint32>(RenderSpriteAlignment::CustomAlignment) ==
 static_assert(static_cast<uint32>(RenderSpriteNormals::Cylindrical) ==
               ParticleSpriteNormalsCylindrical);
 
-uint32 FloatWord(float value) noexcept {
-    return platform::BitCast<uint32>(value);
+// 묶음 하나의 레코드 크기(uint4 수)와 표 크기(dword 수)다.
+uint32 RecordElements(const RenderParticleBatch& batch) noexcept {
+    return batch.shape == RenderParticleShape::Ribbon ? ParticleRibbonRecordUint4Count
+                                                      : ParticleSpriteRecordUint4Count;
 }
 
-// 레코드의 uint4 한 칸을 쓴다.
-void WriteFloat4(uint32* record, uint32 slot, float x, float y, float z, float w) noexcept {
-    uint32* const out = record + slot * ParticleWordsPerElement;
-    out[0] = FloatWord(x);
-    out[1] = FloatWord(y);
-    out[2] = FloatWord(z);
-    out[3] = FloatWord(w);
-}
-
-// first부터 stride 간격 성분 components개를 count개 입자가 읽을 때 size 안에 있는가다.
-bool ParticleRangeFits(uint32 first, uint32 stride, uint32 offset, uint32 components, uint32 count,
-                       usize size) noexcept {
-    const uint64 last = static_cast<uint64>(first) +
-                        (static_cast<uint64>(offset) + components - 1u) * stride + count - 1u;
-    return last < size;
-}
-
-// 속성 하나가 값 배열 안에 있는가다(없으면 참).
-bool AttributeFits(const RenderParticleBatch& batch, uint32 offset, uint32 components,
-                   usize floatCount, usize halfCount) noexcept {
-    if (offset == RenderParticleNoAttribute) {
-        return true;
+usize TableWords(const RenderParticleBatch& batch) noexcept {
+    if (batch.shape == RenderParticleShape::Ribbon) {
+        return RibbonTableWords(*batch.ribbon);
     }
 
-    const bool half = (offset & RenderParticleHalfAttribute) != 0;
-    const uint32 element = offset & ~RenderParticleHalfAttribute;
-    return half ? ParticleRangeFits(batch.firstHalf, batch.halfStride, element, components,
-                                    batch.count, halfCount)
-                : ParticleRangeFits(batch.firstValue, batch.floatStride, element, components,
-                                    batch.count, floatCount);
-}
-
-// 묶음의 모든 속성이 값 배열 안에 있는가다.
-bool AttributesFit(const RenderParticleBatch& batch, usize floatCount, usize halfCount) noexcept {
-    for (uint32 index = 0; index < RenderSpriteAttributeCount; ++index) {
-        const uint32 components =
-            RenderSpriteAttributeComponents(static_cast<RenderSpriteAttribute>(index));
-        if (!AttributeFits(batch, batch.attributes.offsets[index], components, floatCount,
-                           halfCount)) {
-            return false;
-        }
-    }
-
-    return AttributeFits(batch, batch.sort.customAttribute, 1, floatCount, halfCount);
+    return batch.sprite.cutoutVertexCount != 0
+               ? batch.sprite.cutoutVertices.Size() * ParticleCutoutVertexWords
+               : 0;
 }
 
 const char* SpriteSettingsViolation(const RenderSpriteSettings& sprite) noexcept {
@@ -151,7 +122,7 @@ const char* ParticleDrawTable::BatchViolation(const RenderParticleBatch& batch,
         return "the material id is not live";
     }
 
-    if (batch.shape != RenderParticleShape::Sprite) {
+    if (static_cast<uint32>(batch.shape) >= ParticleShapeCount) {
         return "the particle shape is unknown";
     }
 
@@ -159,13 +130,20 @@ const char* ParticleDrawTable::BatchViolation(const RenderParticleBatch& batch,
         return "the simulation delta time is not a finite value of zero or more";
     }
 
+    const bool ribbon = batch.shape == RenderParticleShape::Ribbon;
+    if (const char* reason =
+            ribbon ? RibbonViolation(batch) : SpriteSettingsViolation(batch.sprite);
+        reason != nullptr) {
+        return reason;
+    }
+
     if (!AttributesFit(batch, particles_.values.Size(), particles_.halfValues.Size())) {
         return "an attribute is outside the particle value arrays";
     }
 
     if (batch.cull.visibilityTagAttribute != RenderParticleNoAttribute &&
-        !ParticleRangeFits(batch.firstInt, batch.intStride, batch.cull.visibilityTagAttribute, 1,
-                           batch.count, particles_.intValues.Size())) {
+        !RangeFits(batch.firstInt, batch.intStride, batch.cull.visibilityTagAttribute, 1,
+                   batch.count, particles_.intValues.Size())) {
         return "the visibility tag is outside the particle integer values";
     }
 
@@ -174,7 +152,25 @@ const char* ParticleDrawTable::BatchViolation(const RenderParticleBatch& batch,
         return "the material override range is outside the override array";
     }
 
-    return SpriteSettingsViolation(batch.sprite);
+    return nullptr;
+}
+
+bool ParticleDrawTable::AttributesFit(const RenderParticleBatch& batch, usize floatCount,
+                                      usize halfCount) noexcept {
+    if (batch.shape == RenderParticleShape::Ribbon) {
+        return RibbonAttributesFit(batch, floatCount, halfCount);
+    }
+
+    for (uint32 index = 0; index < RenderSpriteAttributeCount; ++index) {
+        const uint32 components =
+            RenderSpriteAttributeComponents(static_cast<RenderSpriteAttribute>(index));
+        if (!AttributeFits(batch, batch.attributes.offsets[index], components, floatCount,
+                           halfCount)) {
+            return false;
+        }
+    }
+
+    return AttributeFits(batch, batch.sort.customAttribute, 1, floatCount, halfCount);
 }
 
 void ParticleDrawTable::ReportViolation(usize batch, const char* reason) noexcept {
@@ -230,14 +226,17 @@ RenderMaterialId ParticleDrawTable::ChooseMaterial(usize batch, RenderMaterialId
     return materials.EngineDefault();
 }
 
-// 묶음의 pass 항목이다(5.1절). sprite 정점은 카메라를 보고 돌아 위치 전용 셰이더로 그릴 수 없으므로
+// 묶음의 pass 항목이다(5.1절). 입자 정점은 카메라를 보고 돌아 위치 전용 셰이더로 그릴 수 없으므로
 // 늘 머티리얼 pass다. items는 묶음마다 ParticleItemsPerBatch칸이 확보되어 있다.
 void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& materials,
                                     const RenderScene& scene, Array<DrawItemKey>& items) noexcept {
     ParticleDraw& particle = draws_[draw];
     const RenderMaterial& material = *materials.Find(particle.material);
     const material::MaterialShaderTraitsFixed& traits = material.traits;
-    const graphics::CullMode cull = material.state.twoSided ? graphics::CullMode::None
+    const bool drawBackFaces =
+        material.state.twoSided || (particle.shape == RenderParticleShape::Ribbon &&
+                                    particle.batch->ribbon->settings.drawBackFaces);
+    const graphics::CullMode cull = drawBackFaces ? graphics::CullMode::None
                                     : scene.NegativeDeterminant(particle.sceneRow)
                                         ? graphics::CullMode::Front
                                         : graphics::CullMode::Back;
@@ -290,15 +289,31 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
 }
 
 void ParticleDrawTable::WriteRecord(const RenderParticleBatch& batch, uint32 recordElement,
-                                    uint32 cutoutStart) noexcept {
-    uint32* const record =
-        words_.Data() + static_cast<usize>(recordElement) * ParticleWordsPerElement;
+                                    uint32 tableStart) noexcept {
+    if (batch.shape == RenderParticleShape::Ribbon) {
+        WriteRibbon(batch, ValueStarts{floatStart_, halfStart_}, words_.Data(), recordElement,
+                    tableStart);
+        return;
+    }
+
+    WriteSpriteRecord(batch, recordElement, tableStart);
+    if (batch.sprite.cutoutVertexCount == 0) {
+        return;
+    }
+
+    uint32 at = tableStart;
+    for (const Vec2& vertex : batch.sprite.cutoutVertices) {
+        words_[at++] = FloatWord(vertex.x);
+        words_[at++] = FloatWord(vertex.y);
+    }
+}
+
+void ParticleDrawTable::WriteSpriteRecord(const RenderParticleBatch& batch, uint32 recordElement,
+                                          uint32 cutoutStart) noexcept {
+    uint32* const record = words_.Data() + static_cast<usize>(recordElement) * WordsPerElement;
     const RenderSpriteSettings& sprite = batch.sprite;
-    uint32* const values = record + ParticleSpriteRecordValuesUint4 * ParticleWordsPerElement;
-    values[0] = floatStart_ + batch.firstValue;
-    values[1] = batch.floatStride;
-    values[2] = halfStart_ * 2u + batch.firstHalf;
-    values[3] = batch.halfStride;
+    WriteValueRange(record + ParticleSpriteRecordValuesUint4 * WordsPerElement, batch,
+                    ValueStarts{floatStart_, halfStart_});
 
     const uint32 flags = (sprite.localSpace ? ParticleSpriteFlagLocalSpace : 0u) |
                          (sprite.accurateMotion ? ParticleSpriteFlagAccurateMotion : 0u) |
@@ -309,7 +324,7 @@ void ParticleDrawTable::WriteRecord(const RenderParticleBatch& batch, uint32 rec
                          (static_cast<uint32>(sprite.facing) << ParticleSpriteFacingShift) |
                          (static_cast<uint32>(sprite.normals) << ParticleSpriteNormalsShift) |
                          (sprite.cutoutVertexCount << ParticleSpriteCutoutShift);
-    uint32* const header = record + ParticleSpriteRecordHeaderUint4 * ParticleWordsPerElement;
+    uint32* const header = record + ParticleSpriteRecordHeaderUint4 * WordsPerElement;
     header[0] = flags;
     header[1] = sprite.dynamicParameterMask;
     header[2] = cutoutStart;
@@ -343,7 +358,7 @@ void ParticleDrawTable::WriteRecord(const RenderParticleBatch& batch, uint32 rec
     const Vec3& axis = sprite.normalsAxis;
     WriteFloat4(record, ParticleSpriteRecordNormalAxisUint4, axis.x, axis.y, axis.z, 0.0f);
 
-    uint32* const offsets = record + ParticleSpriteRecordOffsetsUint4 * ParticleWordsPerElement;
+    uint32* const offsets = record + ParticleSpriteRecordOffsetsUint4 * WordsPerElement;
     for (uint32 index = 0; index < RenderSpriteAttributeCount; ++index) {
         offsets[index] = batch.attributes.offsets[index];
         const Vec4& value = batch.attributes.defaults[index];
@@ -362,12 +377,13 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
     }
 
     particles_ = particles;
-    radixSortThreshold_ = settings.radixSortThreshold;
-    maxWords_ = static_cast<uint64>(maxElements) * ParticleWordsPerElement;
+    settings_ = settings;
+    maxWords_ = static_cast<uint64>(maxElements) * WordsPerElement;
 
-    // 검사를 통과한 묶음의 레코드와 cutout 정점 크기를 먼저 정한다.
+    // 검사를 통과한 묶음의 레코드와 표(cutout 정점·ribbon 표) 크기를 먼저 정한다.
     Array<uint32> accepted(words_.GetAllocator());
-    usize cutoutWords = 0;
+    usize recordWords = 0;
+    usize tableWords = 0;
     for (usize index = 0; index < particles.batches.Size(); ++index) {
         const RenderParticleBatch& batch = particles.batches[index];
         if (batch.count == 0) {
@@ -383,13 +399,11 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
             return pushed;
         }
 
-        cutoutWords += batch.sprite.cutoutVertexCount != 0
-                           ? batch.sprite.cutoutVertices.Size() * ParticleCutoutVertexWords
-                           : 0;
+        recordWords += static_cast<usize>(RecordElements(batch)) * WordsPerElement;
+        tableWords += TableWords(batch);
     }
 
-    const usize recordWords = accepted.Size() * ParticleRecordWords;
-    const uint64 fixedWords = recordWords + cutoutWords;
+    const uint64 fixedWords = recordWords + tableWords;
     // 값은 CVar 상한과 장치 상한 안에서 앞부분만 올린다. 그 밖을 읽는 묶음은 버린다.
     const uint64 room = maxWords_ > fixedWords ? maxWords_ - fixedWords : 0;
     const uint64 valueRoom = math::Min(room, static_cast<uint64>(settings.maxValues));
@@ -399,13 +413,14 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
                                                static_cast<uint64>(particles.halfValues.Size())));
     floatStart_ = static_cast<uint32>(recordWords);
     halfStart_ = floatStart_ + floatCount_;
-    const uint32 cutoutStart = halfStart_ + (halfCount_ + 1u) / 2u;
+    const uint32 tableStart = halfStart_ + (halfCount_ + 1u) / 2u;
     if (fixedWords > maxWords_) {
         droppedBatches_ += accepted.Size();
         accepted.Clear();
+        tableWords = 0;
     }
 
-    if (auto resized = words_.TryResize(static_cast<usize>(cutoutStart) + cutoutWords); !resized) {
+    if (auto resized = words_.TryResize(static_cast<usize>(tableStart) + tableWords); !resized) {
         return resized;
     }
 
@@ -418,7 +433,8 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
         words_[halfStart_ + index / 2] = particles.halfValues[index] | (second << 16);
     }
 
-    uint32 cutoutAt = cutoutStart;
+    uint32 recordAt = 0;
+    uint32 tableAt = tableStart;
     for (const uint32 index : accepted) {
         const RenderParticleBatch& batch = particles.batches[index];
         if (!ValuesUploaded(batch)) {
@@ -443,8 +459,12 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
         ParticleDraw draw;
         draw.sceneRow = batch.object.slot.index;
         draw.material = material;
-        draw.recordElement = static_cast<uint32>(draws_.Size()) * ParticleSpriteRecordUint4Count;
+        draw.recordElement = recordAt;
         draw.count = batch.count;
+        draw.shape = batch.shape;
+        draw.slicePairs = batch.shape == RenderParticleShape::Ribbon
+                              ? static_cast<uint32>(batch.ribbon->slicePairs.Size())
+                              : 0;
         draw.vertexCount = batch.sprite.cutoutVertexCount == 8 ? 8u : 4u;
         draw.castShadow = batch.castShadow;
         draw.batch = &batch;
@@ -464,13 +484,9 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
             return pushed;
         }
 
-        WriteRecord(batch, draw.recordElement, cutoutAt);
-        if (batch.sprite.cutoutVertexCount != 0) {
-            for (const Vec2& vertex : batch.sprite.cutoutVertices) {
-                words_[cutoutAt++] = FloatWord(vertex.x);
-                words_[cutoutAt++] = FloatWord(vertex.y);
-            }
-        }
+        WriteRecord(batch, recordAt, tableAt);
+        recordAt += RecordElements(batch);
+        tableAt += static_cast<uint32>(TableWords(batch));
     }
 
     // 물체마다 묶음을 (순서 힌트, 묶음 번호) 순으로 모아 장면 행에 싣는다.
@@ -537,7 +553,7 @@ void ParticleDrawTable::SetGpuRows(const GpuScene& gpuScene) noexcept {
     for (const ParticleDraw& draw : draws_) {
         const usize header =
             (static_cast<usize>(draw.recordElement) + ParticleSpriteRecordHeaderUint4) *
-            ParticleWordsPerElement;
+            WordsPerElement;
         const uint32 gpuRow = gpuScene.GpuRowOf(draw.sceneRow);
         // 대기 중인 행은 묶음 함수가 그리지 않는다.
         words_[header + 3] = gpuRow == NoGpuSceneRow ? 0u : gpuRow;
@@ -547,7 +563,7 @@ void ParticleDrawTable::SetGpuRows(const GpuScene& gpuScene) noexcept {
 void ParticleDrawTable::BeginView(const ParticleSortView& view) noexcept {
     // 같은 view면 만든 색인을 다시 쓴다(그림자 view 여럿이 한 카메라로 거리를 잰다).
     if (viewSerial_ != 0 && view_.sort == view.sort && view_.origin == view.origin &&
-        view_.forward == view.forward) {
+        view_.forward == view.forward && view_.lodDistanceFactor == view.lodDistanceFactor) {
         return;
     }
 
@@ -603,6 +619,65 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
     }
 
     const ParticleDraw& particle = draws_[draw];
+    Result<ParticleIndexRange> range = particle.shape == RenderParticleShape::Ribbon
+                                           ? RibbonSegments(particle, scene)
+                                           : SpriteIndices(particle, scene);
+    if (range) {
+        cached.view = viewSerial_;
+        cached.range = range.Value();
+    }
+
+    return range;
+}
+
+bool ParticleDrawTable::HasListRoom(uint64 count) noexcept {
+    if (words_.Size() + count <= maxWords_) {
+        return true;
+    }
+
+    ++droppedBatches_;
+    if (!capReported_) {
+        capReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Render particle index lists do not fit in the device buffer; the batches "
+                     "are not drawn (reported once)");
+    }
+
+    return false;
+}
+
+Result<ParticleIndexRange> ParticleDrawTable::RibbonSegments(const ParticleDraw& particle,
+                                                             const RenderScene& scene) noexcept {
+    const RenderRibbonBatch& ribbon = *particle.batch->ribbon;
+    const uint32 segments = RibbonSegmentCount(ribbon);
+    ParticleIndexRange range;
+    if (segments == 0) {
+        return Result<ParticleIndexRange>::Success(range);
+    }
+
+    const BoxSphereBounds<double>& bounds = scene.WorldBounds(particle.sceneRow);
+    const uint32 subSegments = RibbonTessellationFactor(
+        ribbon.tessellation, settings_,
+        DistanceToBounds(bounds.origin, bounds.boxExtent, view_.origin), view_.lodDistanceFactor);
+    const uint64 instances = static_cast<uint64>(segments) * subSegments;
+    if (instances >= ParticleIdentityIndices || !HasListRoom(static_cast<uint64>(segments) + 1u)) {
+        return Result<ParticleIndexRange>::Success(range);
+    }
+
+    range.start = static_cast<uint32>(words_.Size());
+    if (auto resized = words_.TryResize(words_.Size() + segments + 1u); !resized) {
+        return Result<ParticleIndexRange>::Failure(resized.Error());
+    }
+
+    range.count = static_cast<uint32>(instances);
+    // 리본마다의 순서는 투명일 때만 본다(UE와 같다).
+    WriteRibbonSegments(ribbon, subSegments, view_.sort && particle.translucent, view_.origin,
+                        words_.Data() + range.start);
+    return Result<ParticleIndexRange>::Success(range);
+}
+
+Result<ParticleIndexRange> ParticleDrawTable::SpriteIndices(const ParticleDraw& particle,
+                                                            const RenderScene& scene) noexcept {
     const RenderParticleBatch& batch = *particle.batch;
     const uint32 position =
         batch.attributes.offsets[static_cast<uint32>(RenderSpriteAttribute::Position)];
@@ -616,10 +691,9 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
         (customSort ? batch.sort.customAttribute : position) != RenderParticleNoAttribute;
     const bool culled = batch.cull.visibilityTagAttribute != RenderParticleNoAttribute ||
                         batch.cull.distanceCulling;
-    cached.view = viewSerial_;
-    cached.range = ParticleIndexRange{ParticleIdentityIndices, particle.count};
+    ParticleIndexRange range{ParticleIdentityIndices, particle.count};
     if (!sorted && !culled) {
-        return Result<ParticleIndexRange>::Success(cached.range);
+        return Result<ParticleIndexRange>::Success(range);
     }
 
     if (auto resized = entries_.TryResize(particle.count); !resized) {
@@ -659,27 +733,19 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
         entries_[kept++] = ParticleSortEntry{key, index};
     }
 
-    cached.range.count = kept;
+    range.count = kept;
     if (kept == 0) {
-        return Result<ParticleIndexRange>::Success(cached.range);
+        return Result<ParticleIndexRange>::Success(range);
     }
 
-    if (words_.Size() + kept > maxWords_) {
-        ++droppedBatches_;
-        cached.range.count = 0;
-        if (!capReported_) {
-            capReported_ = true;
-            Log::Warning(LogRenderer,
-                         "Render particle index lists do not fit in the device buffer; the batches "
-                         "are not drawn (reported once)");
-        }
-
-        return Result<ParticleIndexRange>::Success(cached.range);
+    if (!HasListRoom(kept)) {
+        range.count = 0;
+        return Result<ParticleIndexRange>::Success(range);
     }
 
     if (sorted) {
-        const bool radix =
-            radixSortThreshold_ >= 0 && kept > static_cast<uint32>(radixSortThreshold_);
+        const int32 threshold = settings_.radixSortThreshold;
+        const bool radix = threshold >= 0 && kept > static_cast<uint32>(threshold);
         if (radix) {
             if (auto resized = scratch_.TryResize(kept); !resized) {
                 return Result<ParticleIndexRange>::Failure(resized.Error());
@@ -690,16 +756,16 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
                       Span<ParticleSortEntry>(scratch_.Data(), radix ? kept : 0), radix);
     }
 
-    cached.range.start = static_cast<uint32>(words_.Size());
+    range.start = static_cast<uint32>(words_.Size());
     if (auto resized = words_.TryResize(words_.Size() + kept); !resized) {
         return Result<ParticleIndexRange>::Failure(resized.Error());
     }
 
     for (uint32 index = 0; index < kept; ++index) {
-        words_[cached.range.start + index] = entries_[index].index;
+        words_[range.start + index] = entries_[index].index;
     }
 
-    return Result<ParticleIndexRange>::Success(cached.range);
+    return Result<ParticleIndexRange>::Success(range);
 }
 
 Result<void> ParticleDrawTable::EndFrame() noexcept {
@@ -709,8 +775,7 @@ Result<void> ParticleDrawTable::EndFrame() noexcept {
         draw.batch = nullptr;
     }
 
-    const usize padded = (words_.Size() + ParticleWordsPerElement - 1) / ParticleWordsPerElement *
-                         ParticleWordsPerElement;
+    const usize padded = (words_.Size() + WordsPerElement - 1) / WordsPerElement * WordsPerElement;
     return words_.TryResize(padded);
 }
 

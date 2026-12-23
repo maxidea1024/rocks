@@ -1,6 +1,7 @@
 #include "RendererSystemCVars.h"
 
 #include <Config/CVar.h>
+#include <Core/Math/MathUtility.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
@@ -51,6 +52,35 @@ constinit CVar<int32> ParticlesRadixSortThresholdVar =
               "ones a comparison sort. -1 always uses the comparison sort (UE "
               "Niagara.RadixSortThreshold).")
         .Range(-1, 16 * 1024 * 1024);
+
+constinit CVar<bool> ParticlesRibbonTessellationVar =
+    cvar::Var("render.particles.ribbon.tessellation", true)
+        .Help("Splits ribbon segments by curvature and distance. Ribbons with a constant "
+              "tessellation factor keep it (UE Niagara.Ribbon.Tessellation.Enabled).");
+
+constinit CVar<int32> ParticlesRibbonMaxTessellationVar =
+    cvar::Var("render.particles.ribbon.max_tessellation", 16)
+        .Help("Splits per ribbon segment at most (UE Niagara.Ribbon.Tessellation.MaxInterp).")
+        .Range(1, 256);
+
+constinit CVar<float> ParticlesRibbonMinAngleVar =
+    cvar::Var("render.particles.ribbon.min_angle", 15.0f)
+        .Help("Ribbon segments that turn or twist by more than this angle in degrees are split. "
+              "0 always splits to the maximum (UE Niagara.Ribbon.Tessellation.MinAngle, which is "
+              "in radians).")
+        .Range(0.0f, 180.0f);
+
+constinit CVar<float> ParticlesRibbonMaxScreenErrorVar =
+    cvar::Var("render.particles.ribbon.max_screen_error", 0.002f)
+        .Help("Allowed distance between a ribbon and its curve as a fraction of the screen (UE "
+              "Niagara.Ribbon.Tessellation.MaxErrorScreenPercentage).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> ParticlesRibbonMinErrorVar =
+    cvar::Var("render.particles.ribbon.min_error", 0.5f)
+        .Help("Allowed distance between a ribbon and its curve in centimeters at any distance (UE "
+              "Niagara.Ribbon.Tessellation.MinAbsoluteError).")
+        .Range(0.0f, 1000.0f);
 
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
@@ -430,7 +460,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
         cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
         cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
-        cvars::ParticlesMaxValuesVar, cvars::ParticlesRadixSortThresholdVar);
+        cvars::ParticlesMaxValuesVar, cvars::ParticlesRadixSortThresholdVar,
+        cvars::ParticlesRibbonTessellationVar, cvars::ParticlesRibbonMaxTessellationVar,
+        cvars::ParticlesRibbonMinAngleVar, cvars::ParticlesRibbonMaxScreenErrorVar,
+        cvars::ParticlesRibbonMinErrorVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -467,6 +500,13 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
     settings.particles.maxValues = static_cast<uint32>(cvars::ParticlesMaxValuesVar.Get());
     settings.particles.radixSortThreshold = cvars::ParticlesRadixSortThresholdVar.Get();
+    settings.particles.ribbonTessellation = cvars::ParticlesRibbonTessellationVar.Get();
+    settings.particles.ribbonMaxTessellation =
+        static_cast<uint32>(cvars::ParticlesRibbonMaxTessellationVar.Get());
+    settings.particles.ribbonMinAngle =
+        cvars::ParticlesRibbonMinAngleVar.Get() * (math::Pi<float> / 180.0f);
+    settings.particles.ribbonMaxScreenError = cvars::ParticlesRibbonMaxScreenErrorVar.Get();
+    settings.particles.ribbonMinError = cvars::ParticlesRibbonMinErrorVar.Get();
     return settings;
 }
 

@@ -156,6 +156,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.view_distance_scale", "0.5"));
     REQUIRE(Assign(context, "render.particles.max_values", "1024"));
     REQUIRE(Assign(context, "render.particles.radix_sort_threshold", "-1"));
+    REQUIRE(Assign(context, "render.particles.ribbon.tessellation", "false"));
+    REQUIRE(Assign(context, "render.particles.ribbon.max_tessellation", "8"));
+    REQUIRE(Assign(context, "render.particles.ribbon.min_angle", "90"));
+    REQUIRE(Assign(context, "render.particles.ribbon.max_screen_error", "0.25"));
+    REQUIRE(Assign(context, "render.particles.ribbon.min_error", "2"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
@@ -169,6 +174,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
     CHECK(system.particles.maxValues == 1024 && system.particles.radixSortThreshold == -1);
+    CHECK(!system.particles.ribbonTessellation && system.particles.ribbonMaxTessellation == 8);
+    CHECK(system.particles.ribbonMaxScreenError == 0.25f &&
+          system.particles.ribbonMinError == 2.0f);
+    CHECK(system.particles.ribbonMinAngle > 1.57f && system.particles.ribbonMinAngle < 1.58f);
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
     CHECK(system.roughRefraction.maxScreenPercent == 10.0f);

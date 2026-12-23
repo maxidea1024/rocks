@@ -7,7 +7,7 @@
 // translatedWorldToView의 앞 방향은 그림자 view다(HackOverrideViewMatrixForShadows).
 #pragma once
 
-#include "/Engine/Private/Particles/ParticleSpriteMath.rsh"
+#include "/Engine/Private/Particles/ParticleSpace.rsh"
 #include "/Engine/Private/Particles/ParticleValues.rsh"
 
 struct ParticleSpriteRecord {
@@ -17,8 +17,7 @@ struct ParticleSpriteRecord {
     uint materialParameterMask;
     uint cutoutStart;
     uint gpuSceneRow;
-    float3 originHigh;
-    float3 originLow;
+    ParticleSpace space;
     float deltaSeconds;
     float macroUvRadius;
     float4 subImageSize;
@@ -41,10 +40,11 @@ ParticleSpriteRecord LoadParticleSpriteRecord() {
     record.cutoutStart = header.z;
     record.gpuSceneRow = header.w;
     const float4 originHigh = asfloat(ParticleRecordLoad(ParticleSpriteRecordOriginHighUint4));
-    record.originHigh = originHigh.xyz;
+    record.space.local = (record.flags & ParticleSpriteFlagLocalSpace) != 0u;
+    record.space.originHigh = originHigh.xyz;
     record.deltaSeconds = originHigh.w;
     const float4 originLow = asfloat(ParticleRecordLoad(ParticleSpriteRecordOriginLowUint4));
-    record.originLow = originLow.xyz;
+    record.space.originLow = originLow.xyz;
     record.macroUvRadius = originLow.w;
     record.subImageSize = asfloat(ParticleRecordLoad(ParticleSpriteRecordSubImageUint4));
     const float4 facing = asfloat(ParticleRecordLoad(ParticleSpriteRecordFacingUint4));
@@ -59,21 +59,10 @@ ParticleSpriteRecord LoadParticleSpriteRecord() {
     return record;
 }
 
-// 그리기의 GPU Scene 행이다(픽셀 단계는 이 값만 필요할 때 레코드 전체를 읽지 않는다).
-uint ParticleSpriteGpuSceneRow() {
-    return ParticleRecordLoad(ParticleSpriteRecordHeaderUint4).w;
-}
-
-// 그리기 안 instance 번호의 입자 번호다(정렬·컬링 색인이 있으면 particleData 안 색인 목록에서 읽는다).
-// instanceListOffset은 그 목록의 첫 dword 번호다.
-uint ParticleSpriteIndex(uint instanceId) {
-    uint particleIndex = instanceId;
-    [branch]
-    if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_PARTICLE_IDENTITY) == 0u) {
-        particleIndex = ParticleDataWord(MeshDraw.instanceListOffset + instanceId);
-    }
-
-    return particleIndex;
+// sprite 레코드의 속성 하나다(ParticleValue).
+float4 ParticleSpriteValue(ParticleValueRange range, uint attribute, uint componentCount, uint particleIndex) {
+    return ParticleValue(range, ParticleSpriteRecordOffsetsUint4, ParticleSpriteRecordDefaultsUint4, attribute,
+                         componentCount, particleIndex);
 }
 
 uint ParticleSpriteAlignment(ParticleSpriteRecord record) {
@@ -98,41 +87,7 @@ bool ParticlePositionIsFinite(float3 position) {
     return exponents.x != 0x7F800000u && exponents.y != 0x7F800000u && exponents.z != 0x7F800000u;
 }
 
-// ---- 공간 바꾸기 ----
-
-bool ParticleSpriteIsLocal(ParticleSpriteRecord record) {
-    return (record.flags & ParticleSpriteFlagLocalSpace) != 0u;
-}
-
-// 시뮬레이션 위치의 카메라 상대 위치다(UE SimToWorldPos + PreViewTranslation).
-float3 ParticleTranslatedWorldPosition(ParticleSpriteRecord record, GpuSceneInstance instance, float3 position) {
-    precise const float3 world =
-        (record.originHigh - cameraPositionHigh) + ((record.originLow - cameraPositionLow) + position);
-    const float3 local = GpuSceneTranslatedWorldPosition(instance, position);
-    return ParticleSpriteIsLocal(record) ? local : world;
-}
-
-float3 ParticlePreviousTranslatedWorldPosition(ParticleSpriteRecord record, GpuSceneInstance instance,
-                                               float3 position) {
-    precise const float3 world =
-        (record.originHigh - prevCameraPositionHigh) + ((record.originLow - prevCameraPositionLow) + position);
-    const float3 local = GpuScenePreviousTranslatedWorldPosition(instance, position);
-    return ParticleSpriteIsLocal(record) ? local : world;
-}
-
-// 시뮬레이션 벡터의 월드 벡터다(local 공간이면 scale을 뺀 회전만 — UE SimToWorldVec·LocalToWorldVec).
-float3 ParticleVectorToWorld(ParticleSpriteRecord record, float3x3 localToWorld, float3 value) {
-    const float3 rotated = value.x * ParticleSafeNormalize(localToWorld[0]) +
-                           value.y * ParticleSafeNormalize(localToWorld[1]) +
-                           value.z * ParticleSafeNormalize(localToWorld[2]);
-    return ParticleSpriteIsLocal(record) ? rotated : value;
-}
-
 // ---- 기저 ----
-
-float3 ParticleMatrixColumn(float4x4 value, uint column) {
-    return float3(value[0][column], value[1][column], value[2][column]);
-}
 
 // sprite의 오른쪽·위(UV +v) 축이다(UE GetTangents). translatedPosition은 입자 중심의 카메라 상대 위치이고
 // 카메라는 원점이다. 이전 프레임도 현재 view의 축을 쓴다(UE와 같다).
@@ -184,7 +139,7 @@ struct ParticleSpriteParticle {
 };
 
 float ParticleSpriteRotationOf(ParticleSpriteRecord record, uint attribute, uint particleIndex) {
-    const float degrees = ParticleAttribute(record.values, attribute, 1u, particleIndex).x;
+    const float degrees = ParticleSpriteValue(record.values, attribute, 1u, particleIndex).x;
     return radians(degrees) * record.rotationScale + record.rotationBias;
 }
 
@@ -192,41 +147,41 @@ ParticleSpriteParticle LoadParticleSprite(ParticleSpriteRecord record, GpuSceneI
     const ParticleValueRange values = record.values;
     const float3x3 localToWorld = GpuSceneLocalToWorldLinear(instance);
     ParticleSpriteParticle particle;
-    const float3 position = ParticleAttribute(values, ParticleSpriteAttributePosition, 3u, particleIndex).xyz;
+    const float3 position = ParticleSpriteValue(values, ParticleSpriteAttributePosition, 3u, particleIndex).xyz;
     particle.finite = ParticlePositionIsFinite(position);
     particle.position = particle.finite ? position : float3(0.0, 0.0, 0.0);
-    particle.translatedPosition = ParticleTranslatedWorldPosition(record, instance, particle.position);
+    particle.translatedPosition = ParticleTranslatedWorldPosition(record.space, instance, particle.position);
     particle.velocity = ParticleVectorToWorld(
-        record, localToWorld, ParticleAttribute(values, ParticleSpriteAttributeVelocity, 3u, particleIndex).xyz);
-    particle.size = ParticleAttribute(values, ParticleSpriteAttributeSize, 2u, particleIndex).xy;
-    particle.uvScale = ParticleAttribute(values, ParticleSpriteAttributeUvScale, 2u, particleIndex).xy;
-    particle.pivot = ParticleAttribute(values, ParticleSpriteAttributePivot, 2u, particleIndex).xy;
-    particle.subImage = ParticleAttribute(values, ParticleSpriteAttributeSubImage, 1u, particleIndex).x;
+        record.space, localToWorld,
+        ParticleSpriteValue(values, ParticleSpriteAttributeVelocity, 3u, particleIndex).xyz);
+    particle.size = ParticleSpriteValue(values, ParticleSpriteAttributeSize, 2u, particleIndex).xy;
+    particle.uvScale = ParticleSpriteValue(values, ParticleSpriteAttributeUvScale, 2u, particleIndex).xy;
+    particle.pivot = ParticleSpriteValue(values, ParticleSpriteAttributePivot, 2u, particleIndex).xy;
+    particle.subImage = ParticleSpriteValue(values, ParticleSpriteAttributeSubImage, 1u, particleIndex).x;
     particle.rotation = ParticleSpriteRotationOf(record, ParticleSpriteAttributeRotation, particleIndex);
     const float3 customFacing = ParticleSafeNormalize(ParticleVectorToWorld(
-        record, localToWorld, ParticleAttribute(values, ParticleSpriteAttributeFacing, 3u, particleIndex).xyz));
+        record.space, localToWorld, ParticleSpriteValue(values, ParticleSpriteAttributeFacing, 3u, particleIndex).xyz));
     particle.customAlignment = ParticleSafeNormalize(ParticleVectorToWorld(
-        record, localToWorld, ParticleAttribute(values, ParticleSpriteAttributeAlignment, 3u, particleIndex).xyz));
+        record.space, localToWorld,
+        ParticleSpriteValue(values, ParticleSpriteAttributeAlignment, 3u, particleIndex).xyz));
     particle.cameraOffset = ParticleSafeNormalize(-particle.translatedPosition) *
-                            ParticleAttribute(values, ParticleSpriteAttributeCameraOffset, 1u, particleIndex).x;
+                            ParticleSpriteValue(values, ParticleSpriteAttributeCameraOffset, 1u, particleIndex).x;
     particle.basis = ParticleSpriteTangents(record, particle.translatedPosition, particle.rotation, customFacing,
                                             particle.customAlignment,
                                             ParticleSafeNormalizeOr(particle.velocity, float3(0.0, 0.0, 1.0)));
 
-    // 정밀이 아니면 이전 위치는 현재 위치에서 속도만큼 되돌린 월드 위치다(UE DeltaSeconds 근사).
-    const float3 currentWorld = (cameraPositionHigh - prevCameraPositionHigh) +
-                                ((cameraPositionLow - prevCameraPositionLow) + particle.translatedPosition);
-    particle.previousTranslatedPosition = currentWorld - particle.velocity * record.deltaSeconds;
+    particle.previousTranslatedPosition =
+        ParticleApproximatePreviousPosition(particle.translatedPosition, particle.velocity, record.deltaSeconds);
     particle.previousCameraOffset = particle.cameraOffset;
     if ((record.flags & ParticleSpriteFlagAccurateMotion) != 0u) {
         const float3 previousPosition =
-            ParticleAttribute(values, ParticleSpriteAttributePreviousPosition, 3u, particleIndex).xyz;
+            ParticleSpriteValue(values, ParticleSpriteAttributePreviousPosition, 3u, particleIndex).xyz;
         const bool previousFinite = ParticlePositionIsFinite(previousPosition);
         particle.previousTranslatedPosition = ParticlePreviousTranslatedWorldPosition(
-            record, instance, previousFinite ? previousPosition : particle.position);
+            record.space, instance, previousFinite ? previousPosition : particle.position);
         particle.previousCameraOffset =
             ParticleSafeNormalize(-particle.previousTranslatedPosition) *
-            ParticleAttribute(values, ParticleSpriteAttributePreviousCameraOffset, 1u, particleIndex).x;
+            ParticleSpriteValue(values, ParticleSpriteAttributePreviousCameraOffset, 1u, particleIndex).x;
     }
 
     return particle;
@@ -249,7 +204,7 @@ float2 ParticleSpriteCoverage(ParticleSpriteRecord record, float3 translatedPosi
 }
 
 float4 ParticleSpriteColor(ParticleSpriteRecord record, uint particleIndex, float coverage) {
-    const float4 color = ParticleAttribute(record.values, ParticleSpriteAttributeColor, 4u, particleIndex);
+    const float4 color = ParticleSpriteValue(record.values, ParticleSpriteAttributeColor, 4u, particleIndex);
     return color * coverage * record.coverageBlend + color * (1.0 - record.coverageBlend);
 }
 
@@ -302,16 +257,16 @@ float3 ParticleSpritePreviousCornerOffset(ParticleSpriteRecord record, GpuSceneI
     const ParticleValueRange values = record.values;
     const float3x3 localToWorld = GpuScenePreviousLocalToWorldLinear(instance);
     const float3 velocity = ParticleVectorToWorld(
-        record, localToWorld,
-        ParticleAttribute(values, ParticleSpriteAttributePreviousVelocity, 3u, particleIndex).xyz);
-    const float2 size = ParticleAttribute(values, ParticleSpriteAttributePreviousSize, 2u, particleIndex).xy;
-    const float2 pivot = ParticleAttribute(values, ParticleSpriteAttributePreviousPivot, 2u, particleIndex).xy;
+        record.space, localToWorld,
+        ParticleSpriteValue(values, ParticleSpriteAttributePreviousVelocity, 3u, particleIndex).xyz);
+    const float2 size = ParticleSpriteValue(values, ParticleSpriteAttributePreviousSize, 2u, particleIndex).xy;
+    const float2 pivot = ParticleSpriteValue(values, ParticleSpriteAttributePreviousPivot, 2u, particleIndex).xy;
     const float3 facing = ParticleSafeNormalize(ParticleVectorToWorld(
-        record, localToWorld,
-        ParticleAttribute(values, ParticleSpriteAttributePreviousFacing, 3u, particleIndex).xyz));
+        record.space, localToWorld,
+        ParticleSpriteValue(values, ParticleSpriteAttributePreviousFacing, 3u, particleIndex).xyz));
     const float3 alignment = ParticleSafeNormalize(ParticleVectorToWorld(
-        record, localToWorld,
-        ParticleAttribute(values, ParticleSpriteAttributePreviousAlignment, 3u, particleIndex).xyz));
+        record.space, localToWorld,
+        ParticleSpriteValue(values, ParticleSpriteAttributePreviousAlignment, 3u, particleIndex).xyz));
     const float rotation =
         ParticleSpriteRotationOf(record, ParticleSpriteAttributePreviousRotation, particleIndex);
     const ParticleSpriteBasis basis =

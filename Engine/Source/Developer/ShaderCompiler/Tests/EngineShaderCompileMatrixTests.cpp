@@ -61,6 +61,7 @@ constexpr char OperatorProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredOper
 constexpr char ConversionProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredConversionProbes.rsf";
 constexpr char ClosureProbes[] = "/Plugin/EngineShaderTests/Layered/LayeredClosureProbes.rsf";
 constexpr char SpriteProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleSpriteProbes.rsf";
+constexpr char RibbonProbes[] = "/Plugin/EngineShaderTests/Particles/ParticleRibbonProbes.rsf";
 constexpr char ComputeProbes[] = "/Plugin/EngineShaderTests/Common/ComputeProbes.rsf";
 constexpr char UtilityProbes[] = "/Plugin/EngineShaderTests/Utility/UtilityProbes.rsf";
 
@@ -96,6 +97,7 @@ constexpr TestEntry TestEntries[] = {
     {ConversionProbes, "LayeredConversionProbe", ShaderStageCompute, {}},
     {ClosureProbes, "LayeredClosureProbe", ShaderStageCompute, {}},
     {SpriteProbes, "ParticleSpriteProbe", ShaderStageCompute, {}},
+    {RibbonProbes, "ParticleRibbonProbe", ShaderStageCompute, {}},
     {ComputeProbes, "WriteDispatchArgumentsProbe", ShaderStageCompute, {}},
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe64},
     {ComputeProbes, "GroupOperationsProbe", ShaderStageCompute, GroupProbe256},

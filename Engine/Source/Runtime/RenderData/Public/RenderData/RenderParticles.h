@@ -10,7 +10,7 @@
 
 // 입자 그리기의 프레임 값이다(Docs/Design/Renderer 53.13절 FU13). 효과 시스템(Plume)이 프레임
 // arena에 입자 값(SoA)과 묶음 목록을 두고 RendererFramePacket::particles로 넘긴다. 렌더러는 값
-// 버퍼를 한 번 올리고 정점 입력 셰이더(PlumeSprite)가 정점을 펼친다.
+// 버퍼를 한 번 올리고 정점 입력 셰이더(PlumeSprite·PlumeRibbon)가 정점을 펼친다.
 //
 // 물체는 RenderInstanceKind::Particles 장면 행이다(위치·bounds·플래그). 묶음 하나는 효과 렌더러
 // 하나이고 자기 물체를 가리킨다. 묶음이 없는 프레임에는 그 물체를 그리지 않는다.
@@ -29,15 +29,21 @@
 //   packet.particles.batches = Span<const render::RenderParticleBatch>(&batch, 1);
 namespace rocks::render {
 
+struct RenderRibbonBatch;
+
 // 속성이 없다는 offset이다(기본값을 읽는다). half bit보다 먼저 본다.
 inline constexpr uint32 RenderParticleNoAttribute = 0xFFFF'FFFFu;
 // halfValues의 성분 번호라는 표시다(UE NiagaraParticleAccess.ush의 최상위 bit).
 inline constexpr uint32 RenderParticleHalfAttribute = 1u << 31;
 
-// 입자 모양이다. Ribbon·Mesh는 FU13b·c가 더한다.
+// 입자 모양이다. Mesh는 FU13c가 더한다.
 enum class RenderParticleShape : uint8 {
-    Sprite = 0
+    Sprite = 0,
+    // 입자를 잇는 띠다(RenderRibbonBatch.h, 53.13b절 FU13b).
+    Ribbon = 1
 };
+
+inline constexpr uint32 ParticleShapeCount = 2;
 
 // sprite 묶음의 속성이다. 번호는 셰이더 레코드(ParticleSpriteRecordLayout.h)와 같다. Previous*는
 // 이전 프레임 값이다(RenderSpriteSettings::accurateMotion일 때만 읽는다).
@@ -239,13 +245,17 @@ struct RenderParticleBatch {
     bool hitProxy = true;
     // 거짓이면 입자의 velocity를 쓰지 않는다(그 픽셀은 카메라 움직임만 — UE motion vector 끔).
     bool velocity = true;
+    // sprite만 쓴다(ribbon은 기본값이어야 한다).
     RenderParticleSort sort;
     RenderParticleCull cull;
     // RenderParticleFrame::materialOverrides 안 구간이다.
     uint32 firstOverride = 0;
     uint32 overrideCount = 0;
+    // Sprite 모양의 값이다.
     RenderSpriteAttributes attributes;
     RenderSpriteSettings sprite;
+    // Ribbon 모양의 값이다(프레임 arena). Ribbon이면 null일 수 없다.
+    const RenderRibbonBatch* ribbon = nullptr;
 };
 
 struct RenderParticleFrame {
