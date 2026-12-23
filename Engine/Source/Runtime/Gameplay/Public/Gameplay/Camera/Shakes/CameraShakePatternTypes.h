@@ -5,9 +5,11 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Gameplay/Camera/Shakes/CameraShakePlaySpace.h>
+#include <World/PostProcess/PostProcessSettings.h>
 
 namespace rocks {
 
+class CameraDirector;
 struct CameraView;
 
 // shake 길이 종류다(UE ECameraShakeDurationType — 37.8.2절). Fixed만 경과 시간으로 끝난다.
@@ -56,6 +58,9 @@ struct CameraShakePatternUpdateParams {
     double dynamicScale = 1.0;
     CameraShakePlaySpace playSpace = CameraShakePlaySpace::CameraLocal;
     Rotator<double> userPlaySpaceRotation;
+    // 후처리 결과를 받을 Director다(UE CameraManager — Composite가 자식 결과를 적용할 때 쓴다).
+    // null이면 view에 쓴다.
+    CameraDirector* director = nullptr;
 };
 
 // 패턴 결과 표지다(UE ECameraShakePatternUpdateResultFlags).
@@ -68,7 +73,8 @@ struct CameraShakeResultFlags {
     static constexpr uint8 SkipAutoPlaySpace = 1u << 2u;
 };
 
-// 패턴 결과다(UE FCameraShakePatternUpdateResult): 위치(cm)·회전(도)·fov(도) 오프셋과 표지.
+// 패턴 결과다(UE FCameraShakePatternUpdateResult): 위치(cm)·회전(도)·fov(도) 오프셋과 표지, 후처리
+// 층. 후처리는 postProcessBlendWeight가 0보다 클 때만 적용한다.
 struct CameraShakePatternUpdateResult {
     // 오프셋에 배율을 곱한다(UE ApplyScale — 절대 결과는 곱하지 않는다).
     void ApplyScale(double scale) noexcept {
@@ -80,11 +86,14 @@ struct CameraShakePatternUpdateResult {
         rotation =
             Rotator<double>(rotation.pitch * scale, rotation.yaw * scale, rotation.roll * scale);
         fov *= scale;
+        postProcessBlendWeight *= static_cast<float>(scale);
     }
 
     Vec3d location;
     Rotator<double> rotation;
     double fov = 0.0;
+    PostProcessSettings postProcessSettings;
+    float postProcessBlendWeight = 0.0f;
     uint8 flags = 0;
 };
 

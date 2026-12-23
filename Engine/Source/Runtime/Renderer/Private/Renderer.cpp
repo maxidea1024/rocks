@@ -12,12 +12,15 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostLens.h>
+#include <Renderer/PostVisualizeMotion.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Shared/AlphaHoldoutDefinitions.h>
+#include <Shared/ViewFlagDefinitions.h>
 
 namespace rocks::render {
 
@@ -29,6 +32,9 @@ static_assert(ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
 static_assert(ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
 static_assert(ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
 static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
+// view 종류 bit(HLSL Shared/ViewFlagDefinitions.h — 51.5.9절 PP2d)도 같다.
+static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
+static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -41,9 +47,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
-      translucencyLightingVolume_(desc.translucencyLightingVolume), lightShaft_(desc.lightShaft),
-      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
-      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      translucencyLightingVolume_(desc.translucencyLightingVolume), debugPrint_(desc.debugPrint),
+      lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
+      history_(allocator), heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator),
       translucentShadows_(allocator), terrain_(allocator), capturePlan_(allocator),
@@ -51,8 +57,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
       lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
       lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0),
+      lightFunctionReported_(allocator), postMaterialReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetSparseVolumeTextures(&sparseVolumeTextures_);
@@ -68,6 +74,11 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     }
 
     // desc 값은 CVar 범위를 거치지 않는다(52.6절 개정 562 — 범위 밖 Dim은 매 프레임 clear 실패다).
+    if (ClampDebugPrintSettings(debugPrint_)) {
+        Log::Warning(LogRenderer, "RendererDesc::debugPrint has values outside the CVar ranges; "
+                                  "they were clamped");
+    }
+
     if (ClampTranslucencyLightingVolumeSettings(translucencyLightingVolume_)) {
         Log::Warning(LogRenderer,
                      "Translucency lighting volume settings are outside the CVar ranges; they are "
@@ -289,11 +300,13 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     BuildSimpleElements(packet);
     auto shadows = BuildShadows(scene, gpuScene);
     if (shadows) {
-        shadows = BuildTranslucentShadows(scene);
+        shadows = BuildTranslucentShadows(scene, gpuScene);
     }
 
     if (!shadows) {
         translucentShadows_.shadows.Clear();
+        translucentShadows_.batches.Clear();
+        translucentShadows_.ranges.Clear();
         translucentShadows_.atlasCount = 0;
         viewCount_ = 0;
         instanceIndices_.Clear();
@@ -1008,12 +1021,16 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
             (ROCKS_DEBUG_DRAWING
                  ? 0u
                  : SimpleElementCollectionBit(RenderSimpleElementCollection::Debug));
+        // 색 보정 가시화(51.8.7절 PP5b)는 장면 색만 보이게 합성 요소를 그리지 않는다.
         const uint32 compositeMask =
-            (ROCKS_DEBUG_DRAWING ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
-                                 : 0u) |
-            (result.view.editorView
-                 ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
-                 : 0u);
+            result.view.visualizeColorGrading
+                ? 0u
+                : (ROCKS_DEBUG_DRAWING
+                       ? SimpleElementCollectionBit(RenderSimpleElementCollection::Debug)
+                       : 0u) |
+                      (result.view.editorView
+                           ? SimpleElementCollectionBit(RenderSimpleElementCollection::Editor)
+                           : 0u);
         const IntVec2 outputSize = result.view.outputSize.x > 0 && result.view.outputSize.y > 0
                                        ? result.view.outputSize
                                        : result.view.renderSize;
@@ -1145,6 +1162,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                 inputs.overrideValue = built.preExposureOverride;
                 inputs.manualExposure = exposure.manual;
                 inputs.fixedExposure = static_cast<float>(FixedExposureScale(exposure));
+                inputs.tintLuminance = SceneColorTintLuminance(built.post.lens);
                 if (exposureFeedback_ != nullptr) {
                     inputs.feedback = exposureFeedback_->ExposureFeedbackOf(packet.scene, built.id);
                 }
@@ -1215,6 +1233,16 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             !added) {
             return added;
         }
+
+        if (auto gathered = GatherPostMaterials(desc, views_[viewCount_ - 1]); !gathered) {
+            return gathered;
+        }
+
+        // motion blur 시간 배율은 cut에도 이어진다(51.6.3절 PP3 — UE ViewState).
+        views_[viewCount_ - 1].motionBlurTime =
+            NextMotionBlurTime(entry != nullptr ? entry->motionBlurTime : MotionBlurTimeState{},
+                               view.post.motionBlur.targetFps, view.realDeltaTime, view.worldPaused,
+                               view.offlineRender);
     }
 
     if (auto picks = FinishEditorPicks(scene, gpuScene); !picks) {
@@ -1250,9 +1278,11 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         if (ViewHistoryEntry* entry = FindHistory(scene.Id(), view.id)) {
             entry->previous = view;
             entry->sceneFrame = sceneFrame;
+            entry->motionBlurTime = views_[index].motionBlurTime;
         } else {
             // 용량을 먼저 확보했으므로 실패하지 않는다.
-            (void)history_.TryPushBack(ViewHistoryEntry{scene.Id(), view.id, view, sceneFrame});
+            (void)history_.TryPushBack(ViewHistoryEntry{scene.Id(), view.id, view, sceneFrame,
+                                                        views_[index].motionBlurTime});
         }
     }
 
@@ -1271,7 +1301,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     RenderViewResult& result = *next.Value();
     result.view = view;
+    result.postMaterials.Clear();
+    result.postMaterialConstants.Clear();
     result.historyReset = historyReset;
+    result.motionBlurTime = MotionBlurTimeState{};
+    result.previousViewHash =
+        MotionBlurVisualized(view) ? VisualizedViewHash(historyReset ? view : previous) : 0u;
     result.editorHitProxy = false;
     if (!reflectionCapture) {
         ResolveEditorPicks(result, static_cast<uint32>(viewCount_ - 1));
@@ -1497,7 +1532,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
     result.lightShaftTemporal = lightShaft_.allowTemporalAntiAliasing &&
                                 result.view.post.antiAliasing == AntiAliasingMethod::TemporalAA;
-    if (lightShaft_.enabled && result.view.lighting) {
+    // 이 표시를 켠 view는 가시화를 가리지 않게 그리지 않는다(51.5.11절 PP2f, 51.6.8절 PP3d).
+    const bool visualizing = result.view.visualizeDepthOfField || result.view.visualizeHdr ||
+                             result.view.visualizeMotionBlur;
+    if (lightShaft_.enabled && result.view.lighting && !visualizing) {
         const RenderLightTable& shaftLights = scene.Lights();
         for (uint32 row = 0; row < shaftLights.RowCount(); ++row) {
             if (!shaftLights.IsRowAlive(row)) {
@@ -1646,9 +1684,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
                                            result.lightGrid.localCount, gridLayout.pixelSize, 0u};
     result.constants.lightGridSize = {gridLayout.sizeX, gridLayout.sizeY, gridLayout.sizeZ, 0u};
-    result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
-                                         static_cast<float>(gridLayout.zParams.o),
-                                         static_cast<float>(gridLayout.zParams.s), 0.0f};
+    // w는 FillViewConstants가 채운 거리 흐림 반경이라 그대로 둔다(51.5.9절 PP2d).
+    result.constants.lightGridZParams = {
+        static_cast<float>(gridLayout.zParams.b), static_cast<float>(gridLayout.zParams.o),
+        static_cast<float>(gridLayout.zParams.s), result.constants.lightGridZParams.w};
     // 반사 capture 상수(30.3절 RS7b3): capture view 마커(AddReflectionCaptureViews가 1로), capture
     // 수, 데이터 시작, cube 최대 mip(log₂N)이다.
     result.constants.reflectionCaptureParameters = {
@@ -1701,6 +1740,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
+    result.customDepthBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
@@ -1751,10 +1791,17 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // velocity는 간추리기 네 목록의 마지막이다(RendererGpu가 view 항목 범위를 네 목록이 잇닿는
     // 것으로 본다 — 투명·굴절 묶음보다 먼저 붙인다, 28.4.2절 RS5c3 구현에서 고침).
     if (!result.historyReset) {
-        auto velocity = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                              MeshPass::Velocity, maxInstanceIndices_, *allocator_,
-                                              instanceIndices_, result.velocityBatches, true,
-                                              &instanceCandidates_, InstanceCandidateFinalGroup);
+        // 화면에서 작은 물체는 카메라 움직임만 쓴다(51.6.7절 PP3c — UE도 motion blur를 끈 view에
+        // 적용한다).
+        const float perObjectSize = result.view.post.motionBlur.perObjectSize;
+        InstanceScreenSizeLimit sizeLimit;
+        sizeLimit.viewOrigin = result.view.cameraLocation;
+        sizeLimit.viewToClip = result.view.viewToClip;
+        sizeLimit.minScreenRadiusSquared = math::Square(perObjectSize * 0.5f / 100.0f);
+        auto velocity = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,
+            *allocator_, instanceIndices_, result.velocityBatches, true, &instanceCandidates_,
+            InstanceCandidateFinalGroup, perObjectSize > 0.0f ? &sizeLimit : nullptr);
         if (!velocity) {
             return Result<void>::Failure(velocity.Error());
         }
@@ -1792,6 +1839,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += water.Value();
+    // custom depth(51.9.5절 PP6b)는 가려진 물체도 그린다(간추리지 않는다 — UE와 같다).
+    if (result.view.customDepthSettings.mode != 0) {
+        auto customDepth = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::CustomDepth, maxInstanceIndices_,
+            *allocator_, instanceIndices_, result.customDepthBatches, false, &instanceCandidates_,
+            InstanceCandidateUnculledGroup);
+        if (!customDepth) {
+            return Result<void>::Failure(customDepth.Error());
+        }
+
+        skipped += customDepth.Value();
+    }
+
     // 볼륨 머티리얼 voxel화(40.5i절 VF5)는 볼륨 안개를 그리는 view만이다(간추리지 않는다).
     if (result.volumetricFog.enabled) {
         auto voxelize = AppendInstanceBatches(
@@ -1935,7 +1995,10 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     // 선택 깊이(49.5절)는 보이는 선택·하위 선택 행의 hit proxy 항목 전부다(반투명 포함 — UE
     // bUseSelectionOutline 기본 참).
     editorSelectedRows_.Clear();
-    for (const uint32 row : result.visibleRows) {
+    // 색 보정 가시화(51.8.7절 PP5b)는 외곽선을 그리지 않는다.
+    const Span<const uint32> outlined =
+        result.view.visualizeColorGrading ? Span<const uint32>() : result.visibleRows.View();
+    for (const uint32 row : outlined) {
         if ((scene.Flags(row) & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) !=
             0) {
             if (auto pushed = editorSelectedRows_.TryPushBack(row); !pushed) {
@@ -2097,6 +2160,97 @@ Result<void> Renderer::BuildLightProfileAtlas(const RenderScene& scene) noexcept
                      LightProfileAtlasMaxProfiles, overflow);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::GatherPostMaterials(const ViewDesc& desc,
+                                           RenderViewResult& result) noexcept {
+    const RenderView& view = result.view;
+    if (!view.postProcessing || !view.postMaterialSettings.enabled) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = result.postMaterials.TryReserve(desc.postMaterials.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 머티리얼마다 처음 한 번만 알린다.
+    const auto firstReport = [this](RenderMaterialId id) noexcept {
+        for (const RenderMaterialId& earlier : postMaterialReported_) {
+            if (earlier == id) {
+                return false;
+            }
+        }
+
+        // 기록하지 못하면 다시 알릴 수 있다(로그가 늘 뿐 값은 같다).
+        (void)postMaterialReported_.TryPushBack(id);
+        return true;
+    };
+
+    for (usize index = 0; index < desc.postMaterials.Size(); ++index) {
+        const ViewPostMaterial& entry = desc.postMaterials[index];
+        const RenderMaterialId id = entry.material;
+        if (id.IsNull()) {
+            continue;
+        }
+
+        // 아직 준비되지 않은 머티리얼은 이번 프레임에만 뺀다(알리지 않는다).
+        const RenderMaterial* material = materials_.Find(id);
+        const char* reason = nullptr;
+        if (material == nullptr) {
+            reason = "the material is not in the renderer";
+        } else if (material->verdict == RenderMaterialVerdict::Wait) {
+            continue;
+        } else if (material->verdict != RenderMaterialVerdict::Draw) {
+            reason = "the material cannot be drawn";
+        } else if (material->traits.domain != MaterialDomain::PostProcess) {
+            reason = "the material domain is not PostProcess";
+        } else if (!material->hasPostProcess) {
+            reason = "the host did not send its post process settings";
+        }
+
+        if (reason != nullptr) {
+            if (firstReport(id)) {
+                Log::Warning(LogRenderer,
+                             "Post process material {Index}:{Generation} is not drawn: {Reason}",
+                             id.slot.index, id.slot.generation, reason);
+            }
+
+            continue;
+        }
+
+        PostMaterialItem item;
+        item.material = id;
+        item.location = material->postProcess.location;
+        item.priority = material->postProcess.priority;
+        item.order = static_cast<uint32>(index);
+        // 이 view만의 값이면 상수를 따로 평가한다(51.9.7절 PP6d).
+        if (!entry.parameterValues.IsEmpty()) {
+            const usize offset = result.postMaterialConstants.Size();
+            if (auto evaluated = materials_.EvaluateConstants(id, entry.parameterValues,
+                                                              result.postMaterialConstants);
+                evaluated) {
+                item.constantOffset = static_cast<uint32>(offset);
+                item.constantCount =
+                    static_cast<uint32>(result.postMaterialConstants.Size() - offset);
+            } else if (evaluated.Error() == ErrorCode::OutOfMemory) {
+                return evaluated;
+            } else if (firstReport(id)) {
+                Log::Warning(LogRenderer,
+                             "Post process material {Index}:{Generation} got {Count} parameter "
+                             "values for one view but they do not fit the material ({Error}); it "
+                             "is drawn with its own values",
+                             id.slot.index, id.slot.generation, entry.parameterValues.Size(),
+                             ErrorCodeName(evaluated.Error()));
+            }
+        }
+
+        if (auto pushed = result.postMaterials.TryPushBack(item); !pushed) {
+            return pushed;
+        }
+    }
+
+    SortPostMaterials(result.postMaterials.View());
     return Result<void>::Success();
 }
 

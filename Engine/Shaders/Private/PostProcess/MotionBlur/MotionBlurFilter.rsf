@@ -1,0 +1,393 @@
+// 장면 색을 움직임 방향으로 흐리는 CS다(엔진 셰이더 타입 MotionBlurFilterCompute — Docs/Design/Renderer 51.6.6절 PP3b,
+// UE MotionBlurApply.usf·MotionBlurFilterTileClassify.usf). 16 × 16 픽셀 타일마다 둘레 velocity 타일의 범위로 흐리는
+// 방법(등급)을 고르고, group(8 × 8 픽셀)이 자기 타일의 등급을 바로 구한다. 등급은 큰 값이 이긴다.
+//   0·1 모두 같이 움직임: 방향을 따라 평균한다(반해상도·전체).
+//   2·3 섞여 있음: 표본마다 깊이와 움직임으로 이 픽셀까지 번지는지 가중한다(반해상도·전체).
+//   4   방향이 둘: 방향마다 따로 모아 깊이 순서로 겹친다.
+// 반해상도는 2 × 2 픽셀마다 한 번 모은다. root 상수는 MotionBlurFilterRoot(C++ MotionBlurFilterConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurFilterParameters.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurFilterConstants.rsh"
+#include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
+#include "/Engine/Private/PostProcess/MotionBlur/MotionBlurCommon.rsh"
+
+static const uint MotionBlurClassGatherHalf = 0u;
+static const uint MotionBlurClassGather = 1u;
+static const uint MotionBlurClassWeightedHalf = 2u;
+static const uint MotionBlurClassWeighted = 3u;
+static const uint MotionBlurClassTwoDirections = 4u;
+// 표본 수의 단위다.
+static const int MotionBlurSampleStep = 4;
+// 앞뒤를 가르는 깊이 차이(cm)의 역수다.
+static const float MotionBlurDepthScale = 1.0;
+
+groupshared uint motionBlurSharedClass;
+groupshared uint motionBlurSharedSamples;
+groupshared uint motionBlurSharedUniform;
+// 흐린 색과 중심 색의 비율이다.
+groupshared float4 motionBlurSharedBlur[64];
+groupshared float motionBlurSharedCenter[64];
+
+// 타일 하나의 움직임(직교 좌표, 색 픽셀)이다.
+struct MotionBlurTile {
+    float2 smallest;
+    float2 largest;
+    float2 second;
+};
+
+struct MotionBlurResult {
+    float4 color;
+    // 중심 색에 곱하는 비율이다.
+    float center;
+};
+
+// 픽셀 하나를 모으는 값이다.
+struct MotionBlurGather {
+    // 중심(색 사각형 안의 픽셀 좌표)과 방향 하나의 가장 긴 움직임이다.
+    float2 place;
+    float2 velocity;
+    // 표본 자리의 잡음([−0.5, 0.5))이다.
+    float jitter;
+    // 양쪽 표본 쌍의 수(표본 수 ÷ 2)다.
+    int pairCount;
+};
+
+// 펴진 velocity 한 점(길이, 각, 깊이)이다.
+struct MotionBlurSurface {
+    float reach;
+    float angle;
+    float depth;
+};
+
+MotionBlurTile MotionBlurLoadTile(int2 tile) {
+    const int2 bounded = clamp(tile, int2(0, 0), MotionBlurFilterRoot.filterTiles.xy - 1);
+    const float4 range = motionBlurFilterRange0.Load(int3(bounded, 0));
+    MotionBlurTile result;
+    result.smallest = range.xy;
+    result.largest = range.zw;
+#if MOTION_BLUR_DIRECTIONS > 1
+    result.second = motionBlurFilterRange1.Load(int3(bounded, 0)).xy;
+#else
+    result.second = float2(0.0, 0.0);
+#endif
+    return result;
+}
+
+bool MotionBlurUniformTile(MotionBlurTile tile) {
+    return dot(tile.smallest, tile.smallest) > MotionBlurUniformRatio * dot(tile.largest, tile.largest);
+}
+
+// velocity 타일 하나가 바라는 등급이다.
+uint MotionBlurSuggestClass(MotionBlurTile tile) {
+    const float limit = MotionBlurMinLength * MotionBlurMinLength;
+    const float reach = dot(tile.largest, tile.largest);
+    const float samples = float(MotionBlurFilterRoot.filterTiles.z);
+    const bool halfRes = MotionBlurFilterRoot.filterTiles.w != 0 && reach > samples * samples;
+    const uint gather = halfRes ? MotionBlurClassGatherHalf : MotionBlurClassGather;
+    const uint weighted = halfRes ? MotionBlurClassWeightedHalf : MotionBlurClassWeighted;
+    uint suggested = MotionBlurUniformTile(tile) ? gather : weighted;
+    suggested = dot(tile.second, tile.second) >= limit ? MotionBlurClassTwoDirections : suggested;
+    return reach < limit ? MotionBlurClassGatherHalf : suggested;
+}
+
+// 색 타일의 등급이다. 타일 잡음이 이웃 타일을 읽으므로 둘레까지 본다.
+uint MotionBlurTileClass(int2 colorTile) {
+    const int2 middle = int2((float2(colorTile) + 0.5) * MotionBlurFilterRoot.filterOptions.x);
+    uint highest = MotionBlurClassGatherHalf;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            highest = max(highest, MotionBlurSuggestClass(MotionBlurLoadTile(middle + int2(x, y))));
+        }
+    }
+
+    return highest;
+}
+
+// 색 픽셀 자리의 velocity 픽셀이다.
+int2 MotionBlurVelocityPixel(float2 place) {
+    const float2 size = MotionBlurFilterRoot.filterExtent.zw;
+    const float2 scaled = place / float2(MotionBlurFilterRoot.filterRect.zw) * size;
+    return int2(clamp(scaled, float2(0.5, 0.5), size - 0.5));
+}
+
+MotionBlurSurface MotionBlurLoadSurface(float2 place) {
+    const float3 encoded = motionBlurFilterFlat.Load(int3(MotionBlurVelocityPixel(place), 0)).xyz;
+    MotionBlurSurface surface;
+    surface.reach = encoded.x;
+    surface.angle = MotionBlurDecodeAngle(encoded.y);
+    surface.depth = encoded.z;
+    return surface;
+}
+
+float2 MotionBlurClampPlace(float2 place) {
+    return clamp(place, float2(0.5, 0.5), float2(MotionBlurFilterRoot.filterRect.zw) - 0.5);
+}
+
+float4 MotionBlurSampleColor(float2 place) {
+    const float2 uv = (place + float2(MotionBlurFilterRoot.filterRect.xy)) * MotionBlurFilterRoot.filterExtent.xy;
+    return motionBlurFilterColor.SampleLevel(motionBlurFilterColorSampler, uv, 0.0);
+}
+
+float4 MotionBlurDivide(float4 total, float weight) {
+    return weight > 0.0 ? max(total / weight, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// 모두 같이 움직이는 곳: 양쪽 표본의 평균이다.
+MotionBlurResult MotionBlurAverage(MotionBlurGather gather) {
+    float4 total = float4(0.0, 0.0, 0.0, 0.0);
+    for (int pairIndex = 0; pairIndex < gather.pairCount; ++pairIndex) {
+        const float2 reach = (float(pairIndex) + 0.5 + float2(gather.jitter, -gather.jitter)) / float(gather.pairCount);
+        total += MotionBlurSampleColor(MotionBlurClampPlace(gather.place + reach.x * gather.velocity));
+        total += MotionBlurSampleColor(MotionBlurClampPlace(gather.place - reach.y * gather.velocity));
+    }
+
+    MotionBlurResult result;
+    result.color = total / float(gather.pairCount * 2);
+    result.center = 0.0;
+    return result;
+}
+
+// 길이 reach(픽셀)로 움직이는 표면이 표본 거리 offset(표본 단위)까지 번지는 정도다.
+float MotionBlurSpread(float reach, float offset, float pixelToSample) {
+    return saturate(pixelToSample * reach - max(offset - 1.0, 0.0));
+}
+
+// 움직임 방향이 모으는 방향과 맞는 정도다(0.1 rad까지 1, 0.35 rad부터 0).
+float MotionBlurAlong(float angle, float blurAngle) {
+    return saturate(1.0 - max(MotionBlurRelativeAngle(angle, blurAngle) - 0.1, 0.0) * 4.0);
+}
+
+// 앞에 있는 쪽(중심 또는 표본)이 이 거리까지 번지는 정도다.
+float MotionBlurFrontWeight(float centerDepth, float centerSpread, float sampleDepth, float sampleSpread) {
+    const float behind = MotionBlurDepthScale * (sampleDepth - centerDepth);
+    return saturate(0.5 + behind) * centerSpread + saturate(0.5 - behind) * sampleSpread;
+}
+
+// 거울 표본 둘의 가중이다. 앞에 있고 길게 움직이는 쪽의 가중을 둘 다 쓴다.
+float2 MotionBlurMirror(float2 weights, MotionBlurSurface first, MotionBlurSurface other) {
+    const bool deeper = first.depth > other.depth;
+    const bool shorter = first.reach < other.reach;
+    const float firstWeight = (deeper && shorter) ? weights.y : weights.x;
+    return float2(firstWeight, (deeper || shorter) ? weights.y : firstWeight);
+}
+
+// 한 방향: 표본마다 앞에 있는 쪽이 번지는지로 가중하고, 번지지 않은 만큼 중심 색을 남긴다.
+MotionBlurResult MotionBlurWeighted(MotionBlurGather gather) {
+    const int stepCount = gather.pairCount;
+    const float pixelToSample = float(stepCount) / max(length(gather.velocity), 1.0e-6);
+    const MotionBlurSurface center = MotionBlurLoadSurface(gather.place);
+    float4 total = float4(0.0, 0.0, 0.0, 0.0);
+    float weight = 0.0;
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+        const float offset = float(stepIndex) + 0.5;
+        const float2 reach = (offset + float2(gather.jitter, -gather.jitter)) / float(stepCount);
+        const float2 firstPlace = MotionBlurClampPlace(gather.place + reach.x * gather.velocity);
+        const float2 otherPlace = MotionBlurClampPlace(gather.place - reach.y * gather.velocity);
+        const MotionBlurSurface first = MotionBlurLoadSurface(firstPlace);
+        const MotionBlurSurface other = MotionBlurLoadSurface(otherPlace);
+        const float centerSpread = MotionBlurSpread(center.reach, offset, pixelToSample);
+        const float2 weights = MotionBlurMirror(
+            float2(MotionBlurFrontWeight(center.depth, centerSpread, first.depth,
+                                         MotionBlurSpread(first.reach, offset, pixelToSample)),
+                   MotionBlurFrontWeight(center.depth, centerSpread, other.depth,
+                                         MotionBlurSpread(other.reach, offset, pixelToSample))),
+            first, other);
+        total += weights.x * MotionBlurSampleColor(firstPlace) + weights.y * MotionBlurSampleColor(otherPlace);
+        weight += weights.x + weights.y;
+    }
+
+    MotionBlurResult result;
+    result.color = total / float(gather.pairCount * 2);
+    result.center = 1.0 - weight / float(gather.pairCount * 2);
+    return result;
+}
+
+#if MOTION_BLUR_DIRECTIONS > 1
+// 방향 하나를 모은 합이다. 깊이는 중심 깊이에서 잰다(큰 깊이의 제곱에서 정밀도를 잃지 않는다).
+struct MotionBlurDirection {
+    float4 color;
+    float colorWeight;
+    // 앞의 것이 비켜서 드러난 곳(구멍)의 색과 가중이다.
+    float4 holeColor;
+    float holeWeight;
+    float depth;
+    float depthSquared;
+    float depthWeight;
+};
+
+// 방향 directionIndex가 두 걸음마다 하나씩 모은다. spacing은 표본 간격(걸음)이다.
+MotionBlurDirection MotionBlurGatherDirection(MotionBlurGather gather, MotionBlurSurface center, int directionIndex,
+                                              float spacing) {
+    const int stepCount = gather.pairCount;
+    const float pixelToSample = float(stepCount) / max(length(gather.velocity), 1.0e-6);
+    const float blurAngle = MotionBlurToPolar(gather.velocity).y;
+    const float centerAlong = MotionBlurAlong(center.angle, blurAngle);
+    MotionBlurDirection direction;
+    direction.color = float4(0.0, 0.0, 0.0, 0.0);
+    direction.colorWeight = 0.0;
+    direction.holeColor = float4(0.0, 0.0, 0.0, 0.0);
+    direction.holeWeight = 0.0;
+    direction.depth = 0.0;
+    direction.depthSquared = 0.0;
+    direction.depthWeight = 0.0;
+    for (int stepIndex = directionIndex; stepIndex < stepCount; stepIndex += 2) {
+        const float2 offsets = float(stepIndex) + 0.5 + float2(gather.jitter, -gather.jitter) * spacing;
+        const float2 reach = offsets / float(stepCount);
+        const float frontOffset = float(directionIndex + stepIndex) + 0.5;
+        const float2 firstPlace = MotionBlurClampPlace(gather.place + reach.x * gather.velocity);
+        const float2 otherPlace = MotionBlurClampPlace(gather.place - reach.y * gather.velocity);
+        const MotionBlurSurface first = MotionBlurLoadSurface(firstPlace);
+        const MotionBlurSurface other = MotionBlurLoadSurface(otherPlace);
+        const float firstAlong = MotionBlurAlong(first.angle, blurAngle);
+        const float otherAlong = MotionBlurAlong(other.angle, blurAngle);
+        const float2 spread = float2(MotionBlurSpread(first.reach, offsets.x, pixelToSample) * firstAlong,
+                                     MotionBlurSpread(other.reach, offsets.x, pixelToSample) * otherAlong);
+        const float centerSpread = MotionBlurSpread(center.reach, frontOffset, pixelToSample) * centerAlong;
+        const float2 front = MotionBlurMirror(
+            float2(MotionBlurFrontWeight(center.depth, centerSpread, first.depth,
+                                         MotionBlurSpread(first.reach, frontOffset, pixelToSample) * firstAlong),
+                   MotionBlurFrontWeight(center.depth, centerSpread, other.depth,
+                                         MotionBlurSpread(other.reach, frontOffset, pixelToSample) * otherAlong)),
+            first, other);
+        const float2 hole = saturate(front - spread);
+        const float4 firstColor = MotionBlurSampleColor(firstPlace);
+        const float4 otherColor = MotionBlurSampleColor(otherPlace);
+        const float2 depths = float2(first.depth, other.depth) - center.depth;
+        direction.color += spread.x * firstColor + spread.y * otherColor;
+        direction.colorWeight += spread.x + spread.y;
+        direction.holeColor += hole.x * firstColor + hole.y * otherColor;
+        direction.holeWeight += hole.x + hole.y;
+        direction.depth += dot(front, depths);
+        direction.depthSquared += dot(front, depths * depths);
+        direction.depthWeight += front.x + front.y;
+    }
+
+    return direction;
+}
+
+// 방향 하나의 불투명도다. perSample은 1 ÷ 이 방향의 표본 수다.
+float MotionBlurOpacity(float colorWeight, float depthWeight, float perSample) {
+    return min(saturate(colorWeight * perSample * 2.0), depthWeight * perSample * 2.0);
+}
+
+// 두 방향을 깊이 순서로 겹친다. second의 길이가 짧으면 두 방향 모두 velocity를 따라 모아 하나로 합친다.
+MotionBlurResult MotionBlurTwoDirections(MotionBlurGather gather, float2 second) {
+    const bool single = length(second) < MotionBlurMinLength;
+    const float spacing = single ? 1.0 : 2.0;
+    const MotionBlurSurface center = MotionBlurLoadSurface(gather.place);
+    MotionBlurDirection major = MotionBlurGatherDirection(gather, center, 0, spacing);
+    MotionBlurGather minorGather = gather;
+    minorGather.velocity = single ? gather.velocity : second;
+    MotionBlurDirection minor = MotionBlurGatherDirection(minorGather, center, 1, spacing);
+
+    // 구멍은 주 방향에서 드러난 색으로 메운다. 주 방향에 없으면 둘째 방향의 것이다.
+    const bool majorHole = major.holeWeight > 0.0;
+    const float4 hole = majorHole ? MotionBlurDivide(major.holeColor, major.holeWeight)
+                                  : MotionBlurDivide(minor.holeColor, minor.holeWeight);
+    // 주 방향의 깊이가 넓게 퍼져 있으면 둘째 방향이 그 사이에 있으므로 비친다.
+    const float majorDepth = major.depthWeight > 0.0 ? major.depth / major.depthWeight : 0.0;
+    const float majorSquared = major.depthWeight > 0.0 ? major.depthSquared / major.depthWeight : 0.0;
+    const float minorDepth = minor.depthWeight > 0.0 ? minor.depth / minor.depthWeight : 0.0;
+    const float variance = max(majorSquared - majorDepth * majorDepth, 0.0);
+    const float apart = variance + (minorDepth - majorDepth) * (minorDepth - majorDepth);
+    const float translucency = apart > 0.0 ? saturate(2.0 * variance / apart) : 0.0;
+
+    major.color += single ? minor.color : float4(0.0, 0.0, 0.0, 0.0);
+    major.colorWeight += single ? minor.colorWeight : 0.0;
+    major.holeWeight += single ? minor.holeWeight : 0.0;
+    minor.color = single ? float4(0.0, 0.0, 0.0, 0.0) : minor.color;
+    minor.colorWeight = single ? 0.0 : minor.colorWeight;
+    minor.holeWeight = single ? 0.0 : minor.holeWeight;
+
+    const float perSample = (single ? 1.0 : 2.0) / float(gather.pairCount * 2);
+    const float majorWeight = major.colorWeight + major.holeWeight;
+    const float4 majorColor = MotionBlurDivide(major.color + major.holeWeight * hole, majorWeight);
+    const float majorOpacity = MotionBlurOpacity(major.colorWeight, major.depthWeight, perSample);
+    const float4 minorHole = lerp(majorColor, hole, majorWeight > 0.0 ? translucency : 1.0);
+    const float4 minorColor =
+        MotionBlurDivide(minor.color + minor.holeWeight * minorHole, minor.colorWeight + minor.holeWeight);
+    const float minorOpacity =
+        MotionBlurOpacity(minor.colorWeight, minor.depthWeight, perSample) * (1.0 - translucency);
+
+    const float opacity = majorOpacity + minorOpacity;
+    MotionBlurResult result;
+    result.center = saturate(1.0 - majorOpacity) * saturate(1.0 - minorOpacity);
+    result.color = (majorColor * majorOpacity + minorColor * minorOpacity) *
+                   (opacity > 0.0 ? (1.0 - result.center) / opacity : 0.0);
+    return result;
+}
+#endif
+
+[numthreads(8, 8, 1)]
+void MotionBlurFilterCompute(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID,
+                             uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    if (index == 0u) {
+        motionBlurSharedClass = MotionBlurTileClass(int2(group.xy / 2u));
+        motionBlurSharedSamples = 0u;
+        motionBlurSharedUniform = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint tileClass = motionBlurSharedClass;
+    const bool halfRes = tileClass == MotionBlurClassGatherHalf || tileClass == MotionBlurClassWeightedHalf;
+    const bool gathers = !halfRes || ((id.x | id.y) & 1u) == 0u;
+    // 잡음 자리와 모으는 중심이다. 반해상도는 네 픽셀의 가운데다.
+    const uint2 noisePixel = halfRes ? id.xy / 2u : id.xy;
+    const float2 place = halfRes ? float2(noisePixel * 2u) + 1.0 : float2(id.xy) + 0.5;
+    const float2 noisePlace = float2(noisePixel) + float2(MotionBlurFilterRoot.filterRect.xy);
+    const float2 noise = float2(ScreenRayInterleavedGradientNoise(noisePlace, 0u),
+                                ScreenRayInterleavedGradientNoise(noisePlace, 1u)) - 0.5;
+    // 타일 경계가 보이지 않게 이웃 타일과 섞어 읽는다.
+    const float2 velocityPlace = float2(MotionBlurVelocityPixel(place)) + 0.5;
+    const float2 tilePlace = velocityPlace / float(MotionBlurTileSide) + noise * 0.5;
+    const MotionBlurTile tile = MotionBlurLoadTile(int2(floor(tilePlace)));
+    const float reach = length(tile.largest);
+    const int wanted = clamp(MotionBlurSampleStep * int(ceil(reach / float(MotionBlurSampleStep))),
+                             MotionBlurSampleStep, MotionBlurFilterRoot.filterTiles.z);
+    if (gathers) {
+        InterlockedMax(motionBlurSharedSamples, uint(wanted));
+        InterlockedAdd(motionBlurSharedUniform, MotionBlurUniformTile(tile) ? 1u : 0u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (gathers) {
+        MotionBlurGather gather;
+        gather.place = place;
+        gather.velocity = tile.largest;
+        gather.jitter = noise.x;
+        gather.pairCount = int(motionBlurSharedSamples / 2u);
+        const bool uniformGroup = motionBlurSharedUniform == (halfRes ? 16u : 64u);
+        MotionBlurResult result;
+        result.color = float4(0.0, 0.0, 0.0, 0.0);
+        result.center = 1.0;
+        if (reach >= MotionBlurMinLength) {
+            if (tileClass <= MotionBlurClassGather || uniformGroup) {
+                result = MotionBlurAverage(gather);
+            }
+#if MOTION_BLUR_DIRECTIONS > 1
+            else if (tileClass == MotionBlurClassTwoDirections) {
+                result = MotionBlurTwoDirections(gather, tile.second);
+            }
+#endif
+            else {
+                result = MotionBlurWeighted(gather);
+            }
+        }
+
+        motionBlurSharedBlur[index] = result.color;
+        motionBlurSharedCenter[index] = result.center;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < MotionBlurFilterRoot.filterRect.zw)) {
+        const uint2 source = halfRes ? local.xy & 6u : local.xy;
+        const uint sourceIndex = source.y * 8u + source.x;
+        const float4 center = motionBlurFilterColor.Load(int3(pixel + MotionBlurFilterRoot.filterRect.xy, 0));
+        float4 color = center * motionBlurSharedCenter[sourceIndex] + motionBlurSharedBlur[sourceIndex];
+        // 알파를 화면 밖으로 보내는 view는 0·1에 아주 가까운 알파를 맞춘다(8비트 저장의 254 ÷ 255까지).
+        const float snapped = color.a > 0.995 ? 1.0 : (color.a < 0.005 ? 0.0 : color.a);
+        color.a = MotionBlurFilterRoot.filterOptions.y > 0.5 ? snapped : color.a;
+        motionBlurFilterTarget[pixel] = color;
+    }
+}

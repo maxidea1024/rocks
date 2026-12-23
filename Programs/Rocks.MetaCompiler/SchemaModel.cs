@@ -41,6 +41,10 @@ internal sealed class FieldModel
 
     public required PropertySpec Spec { get; init; }
 
+    // 선언한 클래스의 Replicated 필드 가운데 선언 순서다(Docs/Design/GameNetworking 6.16절 — FieldNetMeta::order). 이 모듈 필드는
+    // NetSpecifiers.Validate가, import 필드는 descriptor가 채운다.
+    public uint NetOrder { get; set; }
+
     // 값 종류(ValueKind 이름)다. 배열 필드는 "Array", Optional 필드는 "Optional", Map·Set 필드는 "Map"·"Set"이고 원소·내부·값 종류는
     // ElementKind, Map 키 종류는 KeyKind다.
     public string Kind { get; set; } = "Opaque";
@@ -219,11 +223,13 @@ internal static class ArrayRules
     private static readonly (string Template, string Container)[] Containers =
     [
         ("rocks::Array", Array),
+        ("rocks::NetArray", Array),
+        ("rocks::NetList", Array),
         ("rocks::ObjectRefArray", ObjectRefArray),
         ("rocks::StructRefArray", StructRefArray)
     ];
 
-    // spelling이 rocks::Array<…>·rocks::ObjectRefArray<…>·rocks::StructRefArray<…>면 (컨테이너, 원소 철자)를 돌려준다
+    // spelling이 rocks::Array<…>(NetArray·NetList 포함)·rocks::ObjectRefArray<…>·rocks::StructRefArray<…>면 (컨테이너, 원소 철자)를 돌려준다
     // (아니면 null). 템플릿 인자는 꺾쇠 깊이로 나누며 인자가 정확히 하나여야 한다(ObjectRefArray<>의 원소 철자는 "").
     public static (string Container, string Element)? Split(string spelling)
     {
@@ -405,14 +411,23 @@ internal static class MapRules
 
     public const string Set = "Set";
 
-    // spelling이 rocks::OrderedMap<K, V>면 (Map, K, V), rocks::OrderedSet<T>면 (Set, T, null)을 돌려준다(desugar 철자, 앞의 :: 허용 —
+    // C++ 컨테이너 철자의 템플릿 이름, 컨테이너 이름, 키·값 인자 수다. Net… 은 원소 단위로 복제하는 컨테이너다(GameNetworking 6.12절).
+    private static readonly (string Template, string Container, int Count)[] Containers =
+    [
+        ("rocks::OrderedMap", Map, 2),
+        ("rocks::OrderedSet", Set, 1),
+        ("rocks::NetMap", Map, 2),
+        ("rocks::NetSet", Set, 1)
+    ];
+
+    // spelling이 rocks::OrderedMap<K, V>·NetMap<K, V>면 (Map, K, V), rocks::OrderedSet<T>·NetSet<T>면 (Set, T, null)을 돌려준다(desugar 철자, 앞의 :: 허용 —
     // 아니면 null). Clang이 기본 템플릿 인자를 출력하면 그 인자가 기본 정책(rocks::SeededHash<K>·rocks::Equal<K>)일 때만 받는다(다른 해시·
     // 같음 정책이면 Unsupported 이유를 policy에 담는다).
     public static (string Container, string Key, string? Value, string? Policy)? Split(string spelling)
     {
         string text = spelling.Trim();
         text = text.StartsWith("::", StringComparison.Ordinal) ? text[2..] : text;
-        foreach ((string template, string container, int count) in new[] { ("rocks::OrderedMap", Map, 2), ("rocks::OrderedSet", Set, 1) })
+        foreach ((string template, string container, int count) in Containers)
         {
             if (!text.StartsWith(template + "<", StringComparison.Ordinal) || !text.EndsWith('>'))
             {

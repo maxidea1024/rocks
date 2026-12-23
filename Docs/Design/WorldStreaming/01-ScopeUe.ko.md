@@ -108,7 +108,7 @@
 | Prefab PF9d | 레벨 인스턴스를 바깥 셀에 굽기 | 3.8절, WS7 |
 | Terrain TN12b·TN14 | region을 셀의 공간 로드 Actor로, 격자 크기는 지형이 따로 | 3.4절(격자 선택), 5.4절 요청 |
 | Terrain 9장 · LevelPackage LP-D24 | 쿠커의 레벨 사이 이웃 조회 | 3.1절 — 스트리밍 레벨은 원본이 한 레벨이라 같은 레벨 행으로 보인다 |
-| Navigation ND22 | World 단위 tile 목록 | 3.6절 셀 표의 navigation 칸(WS8 요청) |
+| Navigation ND22 | World 단위 tile 목록 | 3.11절 공간 자료와 [내비게이션](../Navigation/08-StreamingCells.ko.md) 8장 ND64 |
 | 물리 10장 | 셀 크기에 묶인 region 격자 | 2.2절 격자 값 공개 |
 | LevelPackage LP-D12 | 로드 시간 분할 | 4.6절 — 셀 단위가 분할이다(편입은 셀마다 한 번) |
 | Components CM11 | `StreamingSourceComponent` 데이터 | 2.6절 |

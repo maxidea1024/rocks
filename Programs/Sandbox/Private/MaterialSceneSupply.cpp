@@ -49,7 +49,7 @@ constexpr rocks::uint32 SupplySceneDepthId = 1;
 constexpr rocks::uint32 SupplyAmbientOcclusionId = 24;
 constexpr rocks::uint32 SupplySeparateTranslucencyId = 9;
 constexpr rocks::uint32 SupplyCustomDepthId = 13;
-// custom depth가 없을 때의 device Z다(UE DepthDummy — Shared/SceneSupplyLayout.h와 같다).
+// custom depth가 없을 때의 device Z다(UE DepthDummy — 렌더러가 묶는 1×1 먼 깊이).
 constexpr float SupplyCustomDepthDummyDeviceZ = 0.0f;
 
 // 틀린 조회 판이다(28.7절 개정 226). 판마다 결과를 허용 오차보다 크게 바꾼 픽셀을 센다.

@@ -43,6 +43,7 @@ struct LevelLightingValues {
     uint64 seed = 0;
     String backendVersion;
     uint64 levelFingerprint = 0;
+    uint64 bakeFingerprint = 0;
     LightBakeBackend bakedBackend = LightBakeBackend::Cpu;
     LightBakeQuality bakedQuality = LightBakeQuality::Medium;
     LightBakeWorldSettings bakedSettings;

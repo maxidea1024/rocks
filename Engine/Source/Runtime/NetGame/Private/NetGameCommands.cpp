@@ -1,6 +1,7 @@
 #include "NetGameCommands.h"
 
 #include <Base/NumericLimits.h>
+#include <Config/ConfigContext.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetGame/NetGameSettings.h>
@@ -65,6 +66,22 @@ Result<void> RunStatus(cvar::CommandContext& context) noexcept {
     return described ? context.Write(text.View()) : Result<void>::Failure(described.Error());
 }
 
+// "<타입>": 도구 이름이다.
+Result<void> RunSchema(cvar::CommandContext& context, StringView typeName) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (typeName.IsEmpty()) {
+        return context.Write("usage: net.schema <class>\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    auto described = host->DescribeSchema(typeName, text);
+    return described ? context.Write(text.View()) : Result<void>::Failure(described.Error());
+}
+
 // "<연결> [문구]"
 Result<void> RunKick(cvar::CommandContext& context, StringView arguments) noexcept {
     NetHost* host = HostOf(context);
@@ -98,16 +115,20 @@ constinit cvar::ConsoleCommand StatusCommand =
 constinit cvar::ConsoleCommand KickCommand =
     cvar::Command<&RunKick>("net.kick")
         .Help("Remove a player from the server: net.kick 3 Too many team kills");
+constinit cvar::ConsoleCommand SchemaCommand =
+    cvar::Command<&RunSchema>("net.schema")
+        .Help("Print how a class is replicated, or why it cannot be: net.schema Pawn");
 
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
-    return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand);
+    return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
+                            SchemaCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
-    static const cvar::ConsoleCommand* const List[] = {&OpenCommand, &DisconnectCommand,
-                                                       &StatusCommand, &KickCommand};
+    static const cvar::ConsoleCommand* const List[] = {
+        &OpenCommand, &DisconnectCommand, &StatusCommand, &KickCommand, &SchemaCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

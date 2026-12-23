@@ -1,0 +1,283 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+#include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetReferenceCodec.h>
+#include <NetReplication/NetValueNode.h>
+
+namespace rocks::net {
+
+inline constexpr usize NetMaxSchemaFields = 256;
+inline constexpr usize NetMaxSchemaGroups = 8;
+inline constexpr usize NetMaxStateBytes = 64 * 1024;
+// 컨테이너 필드 하나가 가장 클 때의 bit 수 상한이다(2 KiB). 원소가 하나인 Optional에는 걸지 않는다.
+inline constexpr uint64 NetMaxContainerBits = 16 * 1024;
+// 원소 단위로 복제하는 컨테이너(NetArray·NetList·NetMap·NetSet)의 상한이다. 원소 하나와, 전체를 한
+// 번에 보낼 때의 bit 수다(6.16절).
+inline constexpr uint64 NetMaxKeyedEntryBits = 16 * 1024;
+inline constexpr uint64 NetMaxKeyedBits = 2 * 1024 * 1024;
+inline constexpr uint32 NetDefaultKeyedCount = 1024;
+inline constexpr uint32 NetDefaultStringBytes = 1024;
+inline constexpr uint32 NetDefaultElementCount = 64;
+inline constexpr uint32 NetMaxElementCount = 65'535;
+// Predicted 벡터를 상태에 담는 단위다(6.3절). 지정한 정밀도가 더 작으면 그것을 쓴다.
+inline constexpr double NetPredictedPrecision = 1.0 / 1024.0;
+inline constexpr uint32 NetPredictedRotationBits = 20;
+// 상태 칸의 정렬이다. 상태 buffer는 이 정렬이어야 한다.
+inline constexpr usize NetStateAlignment = 8;
+
+// 필드마다 bit 하나다.
+struct NetFieldMask {
+    static constexpr usize WordBits = 64;
+    static constexpr usize WordCount = NetMaxSchemaFields / WordBits;
+
+    uint64 words[WordCount] = {};
+
+    void Set(usize field) noexcept {
+        words[field / WordBits] |= uint64{1} << (field % WordBits);
+    }
+
+    bool Test(usize field) const noexcept {
+        return (words[field / WordBits] >> (field % WordBits) & 1) != 0;
+    }
+
+    bool IsEmpty() const noexcept {
+        return (words[0] | words[1] | words[2] | words[3]) == 0;
+    }
+
+    friend constexpr bool operator==(const NetFieldMask&, const NetFieldMask&) noexcept = default;
+};
+
+// 레코드를 받는 쪽이다. Predicted 필드를 어느 정밀도로 싣는지가 갈린다.
+enum class NetAudience : uint8 {
+    Controller, // 이 객체를 조종하고 예측하는 연결. 상태 그대로
+    Observer,   // 나머지. 필드에 지정한 방식
+};
+
+struct NetSchemaField {
+    Guid id{};
+    StringView name{};
+    // 원본 필드의 번호다. NetSplit으로 나뉜 필드는 같은 번호를 나눠 갖는다.
+    uint32 source = 0;
+    // 나뉜 필드면 원본 필드 값에서 이 멤버의 주소를 구한다. 아니면 null이다.
+    void* (*memberAddress)(void* fieldValue) noexcept = nullptr;
+    uint32 node = 0;
+    NetFieldCondition condition = NetFieldCondition::None;
+    // Groups()의 번호다. 없으면 NoGroup이다.
+    uint8 group = 0;
+    bool predicted = false;
+
+    static constexpr uint8 NoGroup = 0xFF;
+};
+
+// schema를 만들지 못한 이유다. 만드는 동안만 유효한 입력의 이름을 가리킨다.
+struct NetSchemaFailure {
+    StringView field{};      // 문제가 있는 최상위 필드
+    StringView member{};     // struct 안이면 그 멤버
+    const char* reason = ""; // 영어 한 문장
+};
+
+struct NetSchemaSource {
+    TypeId type{};
+    StringView name{};
+    // 기반의 필드가 앞, 자기 필드가 선언 순서로 뒤다. 이 순서가 필드 번호다.
+    Span<const NetValueShape> fields{};
+};
+
+struct NetValueContext {
+    // 참조·이름·에셋·클래스 값이 있는 schema면 필요하다(없으면 Fatal).
+    NetReferenceCodec* references = nullptr;
+    // 호스트 통계다. 없으면 세지 않는다.
+    NetStatBlock* stats = nullptr;
+    // 게임 값에 새로 만드는 Optional·정적 배열 원소의 allocator다(보통 객체 allocator). 없으면
+    // NetAllocator다. 문자열과 다른 컨테이너는 자기 allocator를 쓴다.
+    Allocator* valueAllocator = nullptr;
+    // Quantize가 원소 단위 컨테이너의 바뀐 원소에 적는 순번이다(WriteSince). 0이면 이력을 만들지
+    // 않는다: 쿠킹된 값이거나 받는 쪽이다. 이력이 있는 상태에 0으로 양자화하면 안 된다.
+    uint32 revision = 0;
+};
+
+// 한 타입의 복제 schema다(Docs/Design/GameNetworking 6.2·6.16절). 필드 표와, 게임 값 ↔ 양자화 상태
+// ↔ bit 변환을 갖는다.
+//
+// 상태는 StateSize() byte이고 NetStateAlignment로 정렬한다. 쓰기 전에 InitializeState로
+// 채운다(0으로 지우기만 하면 항등이 아닌 회전이나 선언하지 않은 enum 값이 된다). 문자열과
+// 컨테이너는 상태 밖 블록을 가지므로 버리기 전에 ReleaseState를 부른다. byte로 복사하면 안 된다.
+//
+// 만든 뒤에는 바뀌지 않는다. 서로 다른 상태에 대한 호출은 여러 스레드에서 함께 할 수
+// 있다(references와 stats는 호출자가 나눈다).
+//
+// 사용 예:
+//   NetSchemaFailure failure;
+//   auto schema = NetSchema::TryMake(source, &failure);
+//   ...
+//   auto changed = schema.Value()->Quantize(field, &actor.charge, state, context);
+//   if (changed && changed.Value()) { MarkChanged(field); }
+//   schema.Value()->Write(field, state, writer, NetAudience::Observer, context);
+class NetSchema {
+public:
+    // 오류: 지정자나 모양이 맞지 않으면 InvalidArgument, 복제할 수 없는 종류면 Unsupported, 상한을
+    // 넘으면 CapacityExceeded, OutOfMemory. failure에 필드와 이유를 남긴다.
+    ROCKS_NETREPLICATION_API static Result<UniquePtr<NetSchema>>
+    TryMake(const NetSchemaSource& source, NetSchemaFailure* failure = nullptr) noexcept;
+
+    // TryMake가 쓴다.
+    explicit NetSchema(Allocator& allocator) noexcept;
+    NetSchema(const NetSchema&) = delete;
+    NetSchema& operator=(const NetSchema&) = delete;
+
+    TypeId Type() const noexcept {
+        return type_;
+    }
+
+    StringView Name() const noexcept {
+        return name_.View();
+    }
+
+    // 양쪽 빌드가 같은 배치로 주고받는지 비교하는 값이다. 이름은 들어가지 않는다(그룹 이름은
+    // 들어간다).
+    const ContentHash& Hash() const noexcept {
+        return hash_;
+    }
+
+    Span<const NetSchemaField> Fields() const noexcept {
+        return fields_.View();
+    }
+
+    Span<const NetValueNode> Nodes() const noexcept {
+        return nodes_.View();
+    }
+
+    const NetValueNode& FieldNode(usize field) const noexcept {
+        return nodes_[fields_[field].node];
+    }
+
+    Span<const String> Groups() const noexcept {
+        return groups_.View();
+    }
+
+    usize StateSize() const noexcept {
+        return stateSize_;
+    }
+
+    // 소유 연결·그 밖의 연결의 갱신 레코드에 실릴 수 있는 필드다. InitialOnly는 빠져 있다.
+    const NetFieldMask& OwnerFields() const noexcept {
+        return ownerFields_;
+    }
+
+    const NetFieldMask& OtherFields() const noexcept {
+        return otherFields_;
+    }
+
+    const NetFieldMask& InitialFields() const noexcept {
+        return initialFields_;
+    }
+
+    const NetFieldMask& PredictedFields() const noexcept {
+        return predictedFields_;
+    }
+
+    const NetFieldMask& GroupFields(usize group) const noexcept {
+        ROCKS_ASSERT(group < NetMaxSchemaGroups);
+        return groupFields_[group];
+    }
+
+    // 새 상태를 필드마다 기본값으로 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈 문자열과 컨테이너.
+    // 0이 범위에 없으면 가장 가까운 끝이다. 언제나 상대가 받아들이는 값이다. 이미 쓴 상태면 먼저
+    // ReleaseState를 부른다.
+    ROCKS_NETREPLICATION_API void InitializeState(Span<uint8> state) const noexcept;
+
+    // 상태가 가진 블록을 모두 돌려주고 0으로 지운다. 다시 쓰려면 InitializeState를 부른다.
+    ROCKS_NETREPLICATION_API void ReleaseState(Span<uint8> state) const noexcept;
+
+    // 게임 값을 양자화해 상태에 넣는다. value는 원본 필드의 주소다. 결과는 상태가 바뀌었는지다.
+    // 실패하면 상태는 그대로다. 오류: 상한을 넘은 문자열·컨테이너와 이력 한도를 넘은 Text는
+    // CapacityExceeded, 보낼 수 없는 Text는 Unsupported, OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<bool> Quantize(usize field, const void* value,
+                                                   Span<uint8> state,
+                                                   const NetValueContext& context) const noexcept;
+
+    // 상태를 게임 값에 쓴다. value는 원본 필드의 주소다. 컨테이너와 문자열은 실패하면 이전 내용이
+    // 남지만, struct는 앞 멤버까지 바뀌어 있을 수 있다.
+    ROCKS_NETREPLICATION_API Result<void> Dequantize(usize field, Span<const uint8> state,
+                                                     void* value,
+                                                     const NetValueContext& context) const noexcept;
+
+    ROCKS_NETREPLICATION_API void Write(usize field, Span<const uint8> state, NetBitWriter& writer,
+                                        NetAudience audience,
+                                        const NetValueContext& context) const noexcept;
+
+    // 순번 since까지 받은 상대에게 보낸다. 원소 단위 컨테이너는 그 뒤에 바뀐 원소와 지운 키만 싣고,
+    // 다른 형식은 Write와 같은 bit이다. since가 0이거나, 지운 키의 기록을 이미 버렸거나, 전체보다
+    // 나을 것이 없으면 전체를 싣는다. 어느 쪽이든 Read로 읽는다.
+    //
+    // 받는 쪽 상태는 since 이후 이 상태까지의 어느 시점이어도 된다(여러 번 적용해도 같다).
+    // since보다 앞선 상태면 옛 원소가 남고, 그래서 상한을 넘는 만큼 새 원소를 받지 않는다. 받는
+    // 쪽이 실제로 가진 순번부터 다시 보내면 같아진다.
+    //
+    // 사용 예:
+    //   schema.WriteSince(field, state, connection.sentRevision, writer, audience, context);
+    ROCKS_NETREPLICATION_API void WriteSince(usize field, Span<const uint8> state, uint32 since,
+                                             NetBitWriter& writer, NetAudience audience,
+                                             const NetValueContext& context) const noexcept;
+
+    // 상대가 보낸 값을 상태에 넣는다. 결과는 상태가 바뀌었는지다. 실패하면 상태는 그대로이고
+    // reader는 언제나 실패가 된다(값 중간에 멈췄으므로 뒤 필드를 읽을 수 없다). 오류: 틀린 bit는
+    // CorruptData, OutOfMemory는 상대의 잘못이 아니다.
+    ROCKS_NETREPLICATION_API Result<bool> Read(usize field, NetBitReader& reader, Span<uint8> state,
+                                               NetAudience audience,
+                                               const NetValueContext& context) const noexcept;
+
+    // 두 상태에서 이 필드가 같은지다.
+    ROCKS_NETREPLICATION_API bool IsSame(usize field, Span<const uint8> left,
+                                         Span<const uint8> right) const noexcept;
+
+    // 게임 값을 양자화하면 지금 상태와 같은지다(NetStateCapture::VerifyDirty). 상태를 바꾸지 않고
+    // 잘림과 거절을 세지도 알리지도 않는다. 오류는 Quantize와 같다.
+    ROCKS_NETREPLICATION_API Result<bool> Matches(usize field, const void* value,
+                                                  Span<const uint8> state,
+                                                  const NetValueContext& context) const noexcept;
+
+    // 표시 없이 바뀐 것을 하나 세고 그 전까지의 수를 돌려준다.
+    uint64 CountMissed(usize field) const noexcept;
+
+    // 범위로 잘린 횟수와 거절한 횟수다(필드별, 이 프로세스에서).
+    ROCKS_NETREPLICATION_API uint64 ClampedCount(usize field) const noexcept;
+    ROCKS_NETREPLICATION_API uint64 RejectedCount(usize field) const noexcept;
+
+private:
+    friend class NetSchemaBuilder;
+
+    // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수, 표시를 놓친 횟수.
+    static constexpr usize CounterCount = 3;
+
+    void ReportClamped(usize field, const NetValueContext& context) const noexcept;
+    void ReportRejected(usize field, ErrorCode error,
+                        const NetValueContext& context) const noexcept;
+    // scratch(새 값)로 상태를 바꾼다. 같으면 새 값을 버리고 거짓이다.
+    bool Adopt(const NetValueNode& node, uint8* cell, uint8* scratch) const noexcept;
+
+    Allocator* allocator_;
+    TypeId type_{};
+    String name_;
+    String fieldNames_; // 필드 이름을 이어 붙인 글자. fields_의 name이 가리킨다
+    Array<NetSchemaField> fields_;
+    Array<NetValueNode> nodes_;
+    Array<String> groups_;
+    // InitializeState가 복사하는 상태다.
+    Array<uint64> initialState_;
+    // 필드마다 CounterCount개다. 원자적으로 더한다.
+    mutable Array<uint64> counters_;
+    NetFieldMask ownerFields_{};
+    NetFieldMask otherFields_{};
+    NetFieldMask initialFields_{};
+    NetFieldMask predictedFields_{};
+    NetFieldMask groupFields_[NetMaxSchemaGroups] = {};
+    usize stateSize_ = 0;
+    ContentHash hash_{};
+};
+
+} // namespace rocks::net

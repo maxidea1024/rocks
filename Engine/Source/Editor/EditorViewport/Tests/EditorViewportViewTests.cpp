@@ -78,8 +78,8 @@ struct ViewportBench {
 
     // 수정키 눌림을 Application에 알린다(처리 여부와 무관하게 수정키 상태가 바뀐다).
     bool Modifier(input::Key key, bool down) noexcept {
-        return static_cast<bool>(
-            app.RouteKey(0, down ? input::InputEvent::KeyDown(key) : input::InputEvent::KeyUp(key)));
+        return static_cast<bool>(app.RouteKey(0, down ? input::InputEvent::KeyDown(key)
+                                                      : input::InputEvent::KeyUp(key)));
     }
 
     bool Wheel(Vec2 position, float notches) noexcept {
@@ -118,10 +118,17 @@ struct RecordingInteraction final : public editor::EditorViewportInteraction {
         return takeLeft;
     }
 
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {}
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {}
-    void OnLeftLost() noexcept override {}
-    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {}
+    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
+    }
+
+    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
+    }
+
+    void OnLeftLost() noexcept override {
+    }
+
+    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
+    }
 
     void OnClick(const editor::EditorViewportClick& click) noexcept override {
         ++clicks;
@@ -141,6 +148,32 @@ struct RecordingInteraction final : public editor::EditorViewportInteraction {
 };
 
 } // namespace
+
+// 노출 덮어쓰기(렌더러 51.4.6절 PP1f5): 바뀔 때만 다시 그리고, 범위 밖·유한하지 않은 값은
+// 거부하며 앞 값을 둔다.
+TEST(EditorViewport_ViewExposure) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    CHECK(view.Exposure() == editor::EditorViewportExposure{});
+    const uint64 before = view.RedrawChanges();
+    REQUIRE(view.SetExposure({.fixed = true, .ev100 = 4.0f}));
+    CHECK(view.RedrawChanges() == before + 1);
+    REQUIRE(view.SetExposure({.fixed = true, .ev100 = 4.0f}));
+    CHECK(view.RedrawChanges() == before + 1);
+
+    constexpr float invalid[] = {editor::EditorViewportMinFixedEv100 - 0.5f,
+                                 editor::EditorViewportMaxFixedEv100 + 0.5f,
+                                 platform::PlatformMath::QuietNaN<float>()};
+    for (const float ev100 : invalid) {
+        auto rejected = view.SetExposure({.fixed = true, .ev100 = ev100});
+        CHECK(!rejected);
+        CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(view.Exposure().ev100 == 4.0f);
+    CHECK(view.RedrawChanges() == before + 1);
+}
 
 TEST(EditorViewport_ViewArrangeAndRealtime) {
     ViewportBench bench(EditorViewportType::Perspective);
@@ -546,18 +579,22 @@ TEST(EditorViewport_ViewMarqueePerspective) {
     REQUIRE(bench.Modifier(input::Key::LeftControl, true));
     REQUIRE(bench.Modifier(input::Key::LeftAlt, true));
     // 문턱 전 뗌은 왼쪽 클릭이다.
-    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
     CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(101.0f, 100.0f), input::MouseButton::Left));
     CHECK(hook.marquees == 0);
     const int32 clicks = hook.clicks;
     CHECK(clicks >= 1);
     CHECK(hook.lastClick.button == EditorViewportButton::Left);
 
-    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Down, Vec2(100.0f, 100.0f), input::MouseButton::Left));
     CHECK(!view.Navigation().AnyButtonDown());
-    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(101.0f, 100.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Move, Vec2(101.0f, 100.0f), input::MouseButton::Left));
     CHECK(!view.IsMarqueeActive());
-    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(150.0f, 130.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Move, Vec2(150.0f, 130.0f), input::MouseButton::Left));
     CHECK(view.IsMarqueeActive());
     CHECK(Near(view.MarqueeStart().x, 100.0));
     CHECK(Near(view.MarqueeStart().y, 100.0));
@@ -573,12 +610,14 @@ TEST(EditorViewport_ViewMarqueePerspective) {
         CHECK(list.Boxes().Size() == 11u);
     }
 
-    CHECK(bench.Pointer(ui::PointerEventType::Move, Vec2(400.0f, -50.0f), input::MouseButton::Left));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Move, Vec2(400.0f, -50.0f), input::MouseButton::Left));
     CHECK(Near(view.MarqueeEnd().x, 319.0));
     CHECK(Near(view.MarqueeEnd().y, 0.0));
 
     // 켜진 동안 다른 단추는 삼킨다.
-    CHECK(bench.Pointer(ui::PointerEventType::Down, Vec2(400.0f, -50.0f), input::MouseButton::Right));
+    CHECK(
+        bench.Pointer(ui::PointerEventType::Down, Vec2(400.0f, -50.0f), input::MouseButton::Right));
     CHECK(!view.Navigation().AnyButtonDown());
     CHECK(bench.Pointer(ui::PointerEventType::Up, Vec2(400.0f, -50.0f), input::MouseButton::Right));
     CHECK(view.IsMarqueeActive());

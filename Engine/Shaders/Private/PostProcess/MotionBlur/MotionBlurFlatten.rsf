@@ -1,0 +1,57 @@
+// 깊이와 velocity를 텍스처 하나로 펴는 CS다(엔진 셰이더 타입 MotionBlurFlattenCompute — Docs/Design/Renderer 51.6.5절
+// PP3b, UE MotionBlurVelocityFlatten.usf). 출력(원점 사각형): 흐림 한쪽의 길이(색 픽셀), 각([0, 1]), view 깊이(cm), 0.
+// 대각선 네 픽셀 가운데 카메라에 가장 가까운 것의 움직임을 써서, 앞 물체의 흐림이 윤곽을 한 픽셀 덮는다.
+// root 상수는 MotionBlurFlattenRoot(C++ MotionBlurFlattenConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurFlattenParameters.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurFlattenConstants.rsh"
+#include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+#include "/Engine/Private/PostProcess/MotionBlur/MotionBlurCommon.rsh"
+
+// half 텍스처에 담을 수 있는 가장 큰 깊이다(그보다 먼 곳은 서로 비교하지 않는다).
+static const float MotionBlurMaxDepth = 65504.0;
+
+int2 MotionBlurFlattenTexel(int2 pixel) {
+    const int4 rect = MotionBlurFlattenRoot.flattenRect;
+    return rect.xy + clamp(pixel, int2(0, 0), rect.zw - 1);
+}
+
+float MotionBlurFlattenDepth(int2 pixel) {
+    return motionBlurSceneDepth.Load(int3(MotionBlurFlattenTexel(pixel), 0));
+}
+
+// 이 픽셀 자리에서 deviceZ에 있는 멈춘 점의 부호화 velocity(이전 − 현재 viewport UV)다.
+float2 MotionBlurCameraVelocity(int2 pixel, float deviceZ) {
+    const float2 uv = (float2(pixel) + 0.5) / float2(MotionBlurFlattenRoot.flattenRect.zw);
+    const float4 clip = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, deviceZ, 1.0);
+    const float2 velocity = EncodeVelocity(clip, mul(clip, MotionBlurFlattenRoot.flattenClipToPrevClip));
+    // 직교 view는 카메라가 조금만 돌아도 먼 면이 크게 움직이므로 깊이로 줄인다.
+    return MotionBlurFlattenRoot.flattenOptions.x != 0 ? velocity * deviceZ : velocity;
+}
+
+[numthreads(8, 8, 1)]
+void MotionBlurFlattenCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < MotionBlurFlattenRoot.flattenRect.zw)) {
+        const float leftTop = MotionBlurFlattenDepth(pixel + int2(-1, -1));
+        const float rightTop = MotionBlurFlattenDepth(pixel + int2(1, -1));
+        const float leftBottom = MotionBlurFlattenDepth(pixel + int2(-1, 1));
+        const float rightBottom = MotionBlurFlattenDepth(pixel + int2(1, 1));
+        // 가까운 쪽이 큰 값이다. 같으면 오른쪽 아래다.
+        const bool upper = max(leftTop, rightTop) > max(leftBottom, rightBottom);
+        const bool left = upper ? leftTop > rightTop : leftBottom > rightBottom;
+        const int2 nearest = pixel + int2(left ? -1 : 1, upper ? -1 : 1);
+        const float deviceZ = MotionBlurFlattenDepth(nearest);
+        const float2 written = motionBlurSceneVelocity.Load(int3(MotionBlurFlattenTexel(nearest), 0)).xy;
+        const float2 camera = MotionBlurCameraVelocity(pixel, deviceZ);
+        float2 velocity = written.x < VelocityNotWrittenMarker ? written : camera;
+        // 카메라 움직임을 흐리지 않는 view는 물체가 스스로 움직인 만큼만 남긴다.
+        velocity -= MotionBlurFlattenRoot.flattenOptions.y != 0 ? camera : float2(0.0, 0.0);
+        const float2 polar = MotionBlurToPolar(velocity * MotionBlurFlattenRoot.flattenScale.xy);
+        const float4 transform = MotionBlurFlattenRoot.flattenDepth;
+        // Common/DeviceDepth.rsh ConvertFromDeviceZ와 같은 식이다(원근·직교).
+        const float viewDepth = deviceZ * transform.x + transform.y + 1.0 / (deviceZ * transform.z - transform.w);
+        motionBlurFlatTarget[pixel] = float4(min(polar.x, MotionBlurFlattenRoot.flattenScale.z),
+                                             MotionBlurEncodeAngle(polar.y), min(viewDepth, MotionBlurMaxDepth), 0.0);
+    }
+}

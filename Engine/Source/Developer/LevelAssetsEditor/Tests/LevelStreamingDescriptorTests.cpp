@@ -13,13 +13,11 @@
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <ObjectSerialization/ObjectGraph.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/LevelScript.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/World.h>
-#include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
@@ -46,7 +44,6 @@ constexpr uint64 CopyId = 5481;
 constexpr uint64 NightCopyId = 5484;
 constexpr uint64 GroupCopyId = 5485;
 constexpr double BoundsTolerance = 1.0e-6;
-constexpr Guid MovedInstance{0x4d4f5645ull, 1};
 
 bool NearPoint(const Vec3d& value, double x, double y, double z) noexcept {
     return fabs(value.x - x) <= BoundsTolerance && fabs(value.y - y) <= BoundsTolerance &&
@@ -215,7 +212,7 @@ TEST(LevelStreaming_DescriptorBounds) {
 }
 
 // 격자·층·공간 로드 값과 맵 설정이 저장 왕복한다. 층은 정렬·중복 없음이고, Actor 층은 EditorOnly,
-// 맵 설정 층은 Hard 의존이다.
+// 맵 설정 층은 Soft 의존이다.
 TEST(LevelStreaming_DescriptorFieldsRoundTrip) {
     DescriptorScene scene("level-streaming-fields");
     REQUIRE(scene.ready);
@@ -244,7 +241,7 @@ TEST(LevelStreaming_DescriptorFieldsRoundTrip) {
     }));
     const Guid entity = scene.world->GetEntityId(actor);
     REQUIRE(scene.Save());
-    CHECK(DependencyOf(scene.project, MainId, NightId) == PackageDependencyKind::Hard);
+    CHECK(DependencyOf(scene.project, MainId, NightId) == PackageDependencyKind::Soft);
     CHECK(DependencyOf(scene.project, MainId, RainId) == PackageDependencyKind::EditorOnly);
 
     for (uint32 pass = 0; pass < 2; ++pass) {
@@ -405,30 +402,11 @@ TEST(LevelStreaming_DescriptorsUseLevelCoordinates) {
     DescriptorScene scene("level-streaming-moved");
     REQUIRE(scene.ready);
     World& editor = *scene.world;
-    // 빈 레벨을 옮겨 편입하고 Main 패키지의 레벨로 삼는다.
-    REQUIRE(editor.DestroyLevel(scene.level));
-    REQUIRE(editor.Settle());
-    auto source = editor.CreateLevel("Source");
-    REQUIRE(source);
-    auto bytes =
-        SaveObjectGraph(scene.env.allocator, editor.Objects(), editor.Access(), source.Value());
-    REQUIRE(bytes);
-    auto permit = editor.BeginExternalCreation();
-    REQUIRE(permit);
-    ObjectGraphLoadOptions options;
-    options.worldOnlyCreationKey = permit.Value().CreationKey();
-    auto loaded = LoadObjectGraph(scene.env.allocator, editor.Objects(), scene.env.types,
-                                  editor.Access(), bytes.Value().View(), options);
-    REQUIRE(loaded);
-    scene.level = loaded.Value().Handle();
-    LevelAdoptOptions adopt;
-    adopt.levelInstanceGuid = MovedInstance;
-    adopt.levelAsset = FixedId(MainId);
-    adopt.levelTransform.translation = Vec3d(1000.0, 0.0, 0.0);
+    Transform moved;
+    moved.translation = Vec3d(1000.0, 0.0, 0.0);
     // yaw 90도다: 레벨 +X가 World +Y로 간다.
-    adopt.levelTransform.rotation = Quatd(0.0, 0.0, sqrt(0.5), sqrt(0.5));
-    REQUIRE(editor.AdoptLevel(Move(loaded.Value()), Move(adopt)));
-    permit.Value().Release();
+    moved.rotation = Quatd(0.0, 0.0, sqrt(0.5), sqrt(0.5));
+    REQUIRE(AdoptMovedMain(scene, moved));
 
     const ObjectHandle box = scene.Spawn<Actor>();
     const ObjectHandle point = scene.Spawn<Actor>();

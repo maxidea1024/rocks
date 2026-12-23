@@ -24,6 +24,11 @@ namespace {
 
 constexpr int32 SpawnPerFrame = 2;
 constexpr float Lifetime = 3.0f;
+// CarryIds 시험: 처음 만드는 입자 수, 처리하지 않는 앞 행 수, Particles.ID 열(int32 성분 0)이다.
+constexpr int32 CarrySpawn = 4;
+constexpr int32 CarryUntouched = 2;
+constexpr uint32 CarryIdColumn = 0;
+constexpr int32 CarryBrokenId = -1;
 
 Allocator& TestAllocator() noexcept {
     static SystemAllocator allocator;
@@ -747,6 +752,73 @@ TEST(Plume_ParticleSetRunsVmFramesWithIdReuse) {
     }
 
     CHECK(set.IdTableSize() == 8);
+}
+
+TEST(Plume_ParticleSetCarryIds) {
+    // 이벤트 처리기 버퍼(08.21.5절 영속 ID): SpawnedIds를 지우지 않고 열고(BeginSimulate(true,
+    // false)), 기존 행을 옮긴 뒤 처리하지 않는 앞 행의 ID를 새 표에 옮기고 maxUsedId를 다시 센다.
+    // 나머지 행은 갱신 실행이 update_id로 채운다.
+    PlumeDataSetLayout layout;
+    BuildAgeIdLayout(layout);
+    ParticleSet set;
+    REQUIRE(static_cast<bool>(set.Init(layout)));
+    const PlumeVmProgram spawn = BuildSpawnProgram();
+    const PlumeVmProgram update = BuildUpdateProgram();
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    REQUIRE(static_cast<bool>(set.Allocate(CarrySpawn)));
+    REQUIRE(static_cast<bool>(set.BeginIdUpdate(CarrySpawn)));
+    REQUIRE(static_cast<bool>(Run(spawn, set.MakeVmBinding(0, false), CarrySpawn)));
+    set.EndIdUpdate();
+    set.SetDestinationCount(CarrySpawn);
+    set.EndSimulate();
+    REQUIRE(set.SpawnedIds().Size() == static_cast<usize>(CarrySpawn));
+
+    REQUIRE(static_cast<bool>(set.BeginSimulate(true, false)));
+    REQUIRE(static_cast<bool>(set.Allocate(CarrySpawn, true)));
+    CHECK(set.MaxUsedId() == -1);
+    // 앞 행 수가 쓰기 버퍼 행보다 많으면 거부한다.
+    CHECK(set.CarryIds(CarryIdColumn, CarrySpawn + 1).Error() == ErrorCode::WrongContext);
+    REQUIRE(static_cast<bool>(set.CarryIds(CarryIdColumn, CarryUntouched)));
+    const ParticleBuffer& destination = *set.DestinationData();
+    int32 carriedMax = -1;
+    for (int32 row = 0; row < CarryUntouched; ++row) {
+        const int32 id = destination.Int32Component(CarryIdColumn)[row];
+        CHECK(destination.IdToIndex()[static_cast<usize>(id)] == row);
+        carriedMax = id > carriedMax ? id : carriedMax;
+    }
+
+    CHECK(set.MaxUsedId() == carriedMax);
+    REQUIRE(static_cast<bool>(set.BeginIdUpdate(0)));
+    // ID 갱신이 열린 동안은 거부한다.
+    CHECK(set.CarryIds(CarryIdColumn, CarryUntouched).Error() == ErrorCode::WrongContext);
+    const int32 rest = CarrySpawn - CarryUntouched;
+    auto updated =
+        Run(update,
+            set.MakeVmBinding(CarryUntouched, CarryUntouched, ParticleBindingInput::Current), rest);
+    REQUIRE(static_cast<bool>(updated));
+    REQUIRE(updated.Value().outputCount[0] == rest);
+    set.EndIdUpdate();
+    set.SetDestinationCount(CarrySpawn);
+    set.EndSimulate();
+    // SpawnedIds는 그대로이고 모든 행이 표에 있으며 maxUsedId는 모든 ID를 덮는다.
+    CHECK(set.SpawnedIds().Size() == static_cast<usize>(CarrySpawn));
+    const ParticleBuffer& data = *set.CurrentData();
+    int32 maxId = -1;
+    for (int32 row = 0; row < CarrySpawn; ++row) {
+        const int32 id = data.Int32Component(CarryIdColumn)[row];
+        CHECK(data.IdToIndex()[static_cast<usize>(id)] == row);
+        maxId = id > maxId ? id : maxId;
+    }
+
+    CHECK(set.MaxUsedId() == maxId);
+
+    // 앞 행의 ID가 표 밖(손상)이면 CorruptData다. 기본 BeginSimulate는 SpawnedIds를 지운다.
+    REQUIRE(static_cast<bool>(set.BeginSimulate()));
+    CHECK(set.SpawnedIds().IsEmpty());
+    REQUIRE(static_cast<bool>(set.Allocate(CarrySpawn, true)));
+    set.DestinationData()->Int32Component(CarryIdColumn)[0] = CarryBrokenId;
+    CHECK(set.CarryIds(CarryIdColumn, CarryUntouched).Error() == ErrorCode::CorruptData);
+    set.EndSimulate(false);
 }
 
 TEST(Plume_ParticleAllocationModes) {

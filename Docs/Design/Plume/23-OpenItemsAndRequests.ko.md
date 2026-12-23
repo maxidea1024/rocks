@@ -57,6 +57,10 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO18 | (닫음 — 8.18.2절: 보간 스크립트의 생성 부분은 역할 `ParticleSpawn`으로 번역한다) 생성 판정(`spawn_`)에 보간 생성 `ParticleSpawnInterpolated`가 없다(UE `IsSpawnScript`는 넣는다). 지금 그 역할은 `UnsupportedRole`이라 차이가 없다 | 보간 생성 단계를 열 때(PU5) | 판정에 넣는다. 넣지 않으면 PUD108 Binding(Initialize Particle Ribbon 거리)이 `UnsupportedFeature`(24.47절) |
 | PUO19 | 컴파일 태그(PUD118)의 쿠킹 데이터와 실행 조회(UE `GetCompilerTag` — 상수 byte, 아니면 스크립트 즉시 상수 저장소, 그다음 override 저장소)와 매개변수 이름 바꾸기 때 태그 이름 갱신(UE NiagaraScript.cpp 3691–3712) | 첫 소비자: 디버그 그리기 데이터 인터페이스(PU8 — UE에서 태그를 읽는 곳은 여기뿐) | 지금은 컴파일 결과·합성 결과까지만 담는다 |
 | PUO20 | 입력 표시 메타데이터: UE `UNiagaraScriptVariable` 메타데이터의 `EditCondition`·`VisibleCondition`·`bInlineEditConditionToggle`·`bAdvancedDisplay`·설명·`EditorSortPriority`·`WidgetCustomization`(정수 입력 `EnumStyle` 경우 이름 — Scale Color 1.1 `Scale Mode` 등)·`DisplayInOverviewStack` 등. 저장 자리는 PUO10의 변수 메타데이터 칸(버전 `variables`)이고, 변환기가 옮긴다(지금은 static switch 변수 정렬 값과 Input `callSortPriority`만). PUO10 "나머지 메타데이터" 중 표시 몫을 떼어 앞당긴 항목이다 | 스택 편집기(PU16 — 16장 입력 조건·고급 접기·정수 이름 표시) 착수 전: 저장 칸·변환기 옮기기·라이브러리 다시 만들기 | 그 전엔 원본에 없다. 실행·golden에는 영향이 없다(편집기 표시만) — 6.12.21절 PU4f4. 06.12.15절·06.12.17절의 고급 표시·설명·조건 미룸도 이 항목이다 |
+| PUO21 | `EffectComponent.autoManageAttachment`(UE 자동 부착 — 활성 때 부모에 붙이고 완료 때 떼기, 위치·회전·크기 규칙) | PU12 앞 별도 세부 | 그 전엔 필드 저장만, 기본이 아니면 활성 때 경고 한 번(8.22.1절) |
+| PUO22 | 겹침 실행(UE `Overlapping` pass — `requireCurrentFrameData = false` 시스템이 프레임 끝까지 다른 일과 겹침) | 비동기 묶음 실행 설계 때 | 그 전엔 phase 항목 안에서 끝남, 실효 phase 규칙(`ForceFirst`)만 UE와 같음(8.22.6절) |
+| PUO23 | 컴포넌트 풀(UE `UNiagaraComponentPool`·`ENCPoolMethod`) | PU12 규모 | 그 전엔 `AutoRelease`는 경고 한 번 뒤 None, `ManualRelease`는 `Unsupported`(8.22.8절 PUD165) |
+| PUO24 | 마지막 phase 뒤(PreRender·완료 알림) 활성한 인스턴스의 같은 프레임 생성(UE `PostActorTick` `Spawn_GameThread`, WM 1455–1463) — 묶음 안 새 인스턴스만 도는 spawn pass 필요 | PUO22와 함께 | 그 전엔 다음 프레임 `PrePhysics`에 처음 돈다(한 프레임 늦음, 8.22.3절) |
 
 ## 23.3 미확인 목록
 

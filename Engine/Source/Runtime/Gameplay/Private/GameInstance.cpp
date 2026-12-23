@@ -32,6 +32,7 @@
 #include <Platform/File.h>
 #include <Platform/Fatal.h>
 #include <World/DiagnosticText.h>
+#include <World/Streaming/WorldStreamingMode.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <World/WorldSubsystemCatalog.h>
@@ -41,6 +42,22 @@
 namespace rocks {
 
 namespace {
+
+// 서버는 원격 플레이어가 어디에 있어도 되게 셀을 모두 읽는다(UE 서버 스트리밍의 기본값 —
+// Docs/Design/WorldStreaming 4.9절).
+WorldStreamingMode StreamingModeOf(NetMode mode) noexcept {
+    switch (mode) {
+    case NetMode::DedicatedServer:
+        return WorldStreamingMode::AllCellsWithoutClientOnly;
+    case NetMode::ListenServer:
+        return WorldStreamingMode::AllCells;
+    case NetMode::Standalone:
+    case NetMode::Client:
+        break;
+    }
+
+    return WorldStreamingMode::BySources;
+}
 
 // OpenWorld 실패를 단계 이름과 함께 한 번 기록한다.
 void LogOpenFailure(StringView map, const char* stage, ErrorCode error) noexcept {
@@ -610,12 +627,20 @@ void GameInstance::RunReplicatedBeginPlay() noexcept {
 
     // 시작 hook 안의 OpenWorld가 시작 중인 World를 지우지 않게 여는 중으로 둔다.
     opening_ = true;
-    auto begun = world->BeginPlay();
+    // 플레이어 둘레의 셀이 들어온 채로 시작한다(OpenWorldNow와 같다 — Docs/Design/WorldStreaming
+    // 4.7.3절).
+    const char* stage = "Streaming";
+    auto begun = world->BlockTillStreamed(StreamingBlockScope::AllCells);
+    if (begun) {
+        stage = "ReplicatedBeginPlay";
+        begun = world->BeginPlay();
+    }
+
     opening_ = false;
     gameplay->replicatedBeginPlay_ =
         begun ? ReplicatedBeginPlayState::Started : ReplicatedBeginPlayState::Failed;
     if (!begun) {
-        LogOpenFailure(world->Name(), "ReplicatedBeginPlay", begun.Error());
+        LogOpenFailure(world->Name(), stage, begun.Error());
     }
 }
 
@@ -965,6 +990,9 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
         gameplay->waitsForServer_ = waitsForServer;
     }
 
+    // Subsystem hook과 맵 준비가 보기 전에 정한다(44.12절 순서 1).
+    world->SetStreamingMode(StreamingModeOf(netMode_));
+
     // Subsystem이 World에 붙는다(네트워크 — 44.4절).
     if (auto attached = AttachSubsystems(*world, map); !attached) {
         return fail("NetworkAttach", attached.Error());
@@ -1093,7 +1121,14 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     }
 
     // 편집·비활성 World는 시작하지 않는다(16.4절).
+    // 서버의 시작을 기다리는 클라이언트는 RunReplicatedBeginPlay가 셀을 기다리고 시작한다(44.12절).
     if (map.kind != WorldKind::Editor && map.kind != WorldKind::Inactive && !waitsForServer) {
+        // 플레이어 둘레의 셀이 들어온 채로 시작한다(UE AGameMode::StartPlay 앞의
+        // BlockTillLevelStreamingCompleted — Docs/Design/WorldStreaming 4.7.3절).
+        if (auto streamed = world->BlockTillStreamed(StreamingBlockScope::AllCells); !streamed) {
+            return unwind("Streaming", streamed.Error());
+        }
+
         if (auto begun = world->BeginPlay(); !begun) {
             return unwind("BeginPlay", begun.Error());
         }

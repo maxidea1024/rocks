@@ -1,0 +1,95 @@
+// 셰이더 print의 선·삼각형 그리기다(엔진 셰이더 타입 DebugPrintPrimitiveVertex·DebugPrintPrimitivePixel —
+// Docs/Design/Renderer 52.12절 TLV7b1, UE ShaderPrintDrawPrimitive.usf). 후처리·편집 합성 뒤 표시 대상(sRGB 형식)에
+// 그리므로 저장된 표시 색을 선형으로 되돌려 쓴다. 정점은 항목 버퍼에서 인스턴스마다 읽는다.
+//
+// root 상수 DebugPrintPrimitiveRoot(C++ DebugPrintPrimitiveConstants):
+//   - printToClip: translated world → clip(jitter 없음),
+//   - printOutputRect·printSceneRect: 출력·장면 사각형(min, 크기),
+//   - printDraw: (장면 깊이 jitter 픽셀 xy, 종류 DebugPrintPrimitive*, 가려진 도형 그림 0·1).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Debug/DebugPrintCommon.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintPrimitiveConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DebugPrintPrimitiveParameters.rsh"
+
+// 가려진 조각의 색 배율이다(UE 0.4).
+static const float DebugPrintOccludedScale = 0.4;
+
+struct DebugPrintPrimitiveVaryings {
+    float4 position : SV_Position;
+    float4 color : TEXCOORD0;
+};
+
+#if defined(ROCKS_VERTEX_SHADER)
+DebugPrintPrimitiveVaryings DebugPrintPrimitiveVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint maxCharacters = printEntries[DebugPrintMaxCharactersWord];
+    const uint maxLines = printEntries[DebugPrintMaxLinesWord];
+    uint entry;
+    uint colorAt;
+    uint spaceAt;
+    if (uint(DebugPrintPrimitiveRoot.printDraw.z) == DebugPrintPrimitiveLine) {
+        // 선은 끝점마다 색이 있고 화면 공간 표지는 끝 색 알파의 가장 낮은 bit다.
+        entry = DebugPrintLineBase(maxCharacters) + instanceId * DebugPrintLineWords;
+        colorAt = entry + vertexId * 4u + 3u;
+        spaceAt = entry + 7u;
+    } else {
+        entry = DebugPrintTriangleBase(maxCharacters, maxLines) + instanceId * DebugPrintTriangleWords;
+        colorAt = entry + 3u;
+        spaceAt = entry + 7u;
+    }
+
+    const uint at = entry + vertexId * 4u;
+    const float3 position = asfloat(uint3(printEntries[at], printEntries[at + 1u], printEntries[at + 2u]));
+    DebugPrintPrimitiveVaryings output;
+    if ((printEntries[spaceAt] & 1u) != 0u) {
+        output.position = float4(position.x * 2.0 - 1.0, 1.0 - position.y * 2.0, 1.0, 1.0);
+    } else {
+        output.position = mul(float4(position, 1.0), DebugPrintPrimitiveRoot.printToClip);
+    }
+
+    output.color = DebugPrintUnpackColor(printEntries[colorAt]);
+    return output;
+}
+#endif
+
+#if defined(ROCKS_PIXEL_SHADER)
+// 장면 깊이를 render 픽셀 연속 좌표에서 겹선형으로 읽는다(SimpleElementComposite.rsf와 같은 식).
+float DebugPrintSceneDepth(float2 position) {
+    const int2 rectMin = DebugPrintPrimitiveRoot.printSceneRect.xy;
+    const int2 rectMax = rectMin + DebugPrintPrimitiveRoot.printSceneRect.zw - 1;
+    const float2 texel = position - 0.5;
+    const float2 base = floor(texel);
+    const float2 weight = texel - base;
+    const int2 low = clamp(int2(base), rectMin, rectMax);
+    const int2 high = clamp(int2(base) + 1, rectMin, rectMax);
+    const float d00 = printSceneDepth.Load(int3(low.x, low.y, 0));
+    const float d10 = printSceneDepth.Load(int3(high.x, low.y, 0));
+    const float d01 = printSceneDepth.Load(int3(low.x, high.y, 0));
+    const float d11 = printSceneDepth.Load(int3(high.x, high.y, 0));
+    return lerp(lerp(d00, d10, weight.x), lerp(d01, d11, weight.x), weight.y);
+}
+
+float4 DebugPrintPrimitivePixel(DebugPrintPrimitiveVaryings input) : SV_Target0 {
+    const float4 draw = DebugPrintPrimitiveRoot.printDraw;
+    const int4 outputRect = DebugPrintPrimitiveRoot.printOutputRect;
+    const int4 sceneRect = DebugPrintPrimitiveRoot.printSceneRect;
+    const float2 uv = (input.position.xy - float2(outputRect.xy)) / float2(outputRect.zw);
+    const float sceneDepth = DebugPrintSceneDepth(float2(sceneRect.xy) + uv * float2(sceneRect.zw) + draw.xy);
+    float3 color = input.color.rgb;
+    float alpha = input.color.a;
+    // reversed Z다. 화면 공간 도형은 깊이 1이라 가려지지 않는다.
+    if (input.position.z < sceneDepth) {
+        // 가려진 선은 체커 한 칸 걸러 그린다(UE bCheckerboardEnabled — 선만).
+        const uint2 pixel = uint2(input.position.xy);
+        const bool skipped =
+            uint(draw.z) == DebugPrintPrimitiveLine && ((pixel.x ^ pixel.y) & 1u) == 0u;
+        if (draw.w == 0.0 || skipped) {
+            discard;
+        }
+
+        color *= DebugPrintOccludedScale;
+    }
+
+    return float4(SrgbToLinear(color) * alpha, alpha);
+}
+#endif

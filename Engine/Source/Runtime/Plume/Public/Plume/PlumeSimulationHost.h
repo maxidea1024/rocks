@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Plume/PlumeAgeDriver.h>
+#include <Plume/PlumeBatchTickArgs.h>
 #include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeSystemInstance.h>
@@ -102,8 +103,51 @@ public:
     // 시간 += dt 뒤 묶음마다 Tick(8.16.6절 1–7단계)을 더한 차례로 돈다. dt < 1e-8이면 이미터
     // tick만 건너뛴다(시스템 스크립트·나이·tick 수는 돈다). 묶음 인자의 LWC·경계 값은 호스트
     // 설정에서 온다. 오류: dt나 호스트 설정 값이 PlumeBatchTickArgsValid를 어기면
-    // InvalidArgument(시간·묶음 그대로).
+    // InvalidArgument(시간·묶음 그대로), 완료 처리기 안(Busy)이거나 열린 프레임 중이면
+    // WrongContext(아무것도 바꾸지 않는다).
     Result<void> Tick(float deltaTime) noexcept;
+
+    // 무리 tick(08.22-Pu5hWorldAndComponent.ko.md 8.22.2절): 프레임을 열고 무리마다 그 번호
+    // (PlumeSystemSimSettings::tickGroup) 묶음만 돈 뒤 닫는다. World 연결이 phase 항목마다 무리
+    // 하나를 돈다. 프레임 동안 묶음 집합이 같으면 묶음마다 받는 인자가 Tick과 같아 결과가 bit까지
+    // 같다.
+    //   (void)host.BeginFrame(1.0f / 60.0f);
+    //   (void)host.TickGroup(0);
+    //   (void)host.TickGroup(3);
+    //   (void)host.EndFrame();
+    // BeginFrame은 Tick의 앞부분이다(인자 검사, solo 묶음 거두기, 시간 += dt, 인자를 프레임 동안
+    // 쥔다). 오류: dt가 음수·NaN·무한이거나 호스트 설정 값이 PlumeBatchTickArgsValid를 어기면
+    // InvalidArgument, 알림 중(Busy)이거나 이미 열린 프레임이면 WrongContext(둘 다 아무것도 바꾸지
+    // 않는다).
+    // 열린 프레임 동안 호스트 Tick과 호스트 묶음의 직접 Tick은 WrongContext다. 무리 사이에는
+    // AddSystem·RemoveSystem·AddInstance·MoveInstance·solo API를 부를 수 있다.
+    Result<void> BeginFrame(float deltaTime) noexcept;
+
+    // 번호가 group인 묶음을 더한 차례로 BeginFrame 인자로 돈다. 무리 사이에 더한 묶음은 그 무리가
+    // 아직 돌지 않았으면 이번 프레임에 돈다. 무리 tick 안(완료 처리기)에서 더한 묶음은 다음
+    // 프레임부터 돈다. 오류: 열린 프레임이 없음·이번 프레임에 이미 돈 무리·알림 중이면
+    // WrongContext, 무리 기록을 늘리지 못하면 OutOfMemory(둘 다 아무 묶음도 돌지 않는다). 묶음
+    // Tick 오류(BeginFrame이 인자를 검사했으므로 생기지 않는다)는 앞 묶음이 돈 채로 돌려준다.
+    Result<void> TickGroup(uint32 group) noexcept;
+
+    // 프레임을 닫는다. 오류: 열린 프레임이 없거나 알림 중이면 WrongContext.
+    Result<void> EndFrame() noexcept;
+
+    // 열린 프레임(BeginFrame–EndFrame 사이)인가.
+    bool IsFrameOpen() const noexcept;
+
+    // 인스턴스를 같은 컴파일 결과의 다른 묶음으로 옮긴다(UE TransferInstance — 실효 tick 무리가
+    // 바뀔 때, 8.22.2절). 인스턴스 상태(입자·이벤트·매개변수·시드 offset·나이·tick 수)는 그대로이고
+    // 묶음 상태(묶음 tick 수 — 시스템 VM 시드, 고정 틱 누적)는 옮기지 않는다. 이미 그 묶음이면
+    // 아무것도 하지 않는다. 꺼진 묶음으로 옮긴 인스턴스는 Disabled가 되고 그 알림을 돌린다.
+    // 이미터마다 설정(시드·할당·경계·추정·공간)은 대상 묶음 것을 쓴다. 열린 프레임에서 이미 돈
+    // 무리의 묶음을 아직 돌지 않은 무리로 옮기면 그 프레임에 두 번 돈다 — 부르는 쪽(World 연결)이
+    // 늦어지는 옮기기만 프레임 중에 하고 빨라지는 옮기기는 프레임 끝에 한다(8.22.3절).
+    //   (void)host.MoveInstance(*instance, *laterBatch);
+    // 오류: 다른 컴파일 결과(또는 이미터 스크립트 유무가 다름)·다른 호스트·solo(인스턴스나 대상
+    // 묶음)면 InvalidArgument, 알림 중·지운 인스턴스·꺼진 묶음에서 옮기기면 WrongContext, 행
+    // 옮기기 오류(모두 아무것도 바꾸지 않는다).
+    Result<void> MoveInstance(PlumeSystemInstance& instance, PlumeSystemBatch& target) noexcept;
 
     // 누적 시간이다(시작 0 — Tick마다 dt를 더한 뒤 묶음에 Engine.Time·Engine.RealTime으로 준다).
     float Time() const noexcept;
@@ -156,6 +200,10 @@ private:
     float time_ = 0.0f;
     float realTime_ = 0.0f;
     bool ticking_ = false;
+    // 열린 프레임(BeginFrame–EndFrame), 그 인자와 이번 프레임에 돈 무리다.
+    bool frameOpen_ = false;
+    PlumeBatchTickArgs frameArgs_;
+    Array<uint32> frameGroups_;
     int32 advanceDepth_ = 0; // ManualTick·MultiTick·전진 깊이(0일 때만 solo 묶음을 거둔다)
     const PlumeSystemBatch* tickingBatch_ = nullptr; // Tick이 지금 도는 묶음
 };
