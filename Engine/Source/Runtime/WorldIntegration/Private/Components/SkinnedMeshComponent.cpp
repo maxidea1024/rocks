@@ -1210,6 +1210,7 @@ void SkinnedMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcep
                 // 파생은 TypeMismatch로 온다(38.1절).
                 Log::Warning(LogSkinnedMeshLoad, "Skinned mesh {Asset} failed to load: {Error}",
                              ready.asset, ErrorCodeName(error));
+                component.OnSkinnedMeshLoadFailed();
                 return;
             }
 
@@ -1222,6 +1223,10 @@ void SkinnedMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcep
                 Log::Error(LogSkinnedMeshLoad,
                            "Skinned mesh {Asset} load copy was rejected: {Error}", ready.asset,
                            ErrorCodeName(applied.Error()));
+            }
+
+            if (!applied) {
+                component.OnSkinnedMeshLoadFailed();
             }
         });
 }

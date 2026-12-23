@@ -698,6 +698,12 @@ protected:
     virtual void OnSkinnedMeshChanged() noexcept {
     }
 
+    // 요청한 메시를 로드하거나 넣지 못한 뒤 부른다. 파생이 메시를 기다리던 일을 끝낸다
+    // (SkeletalMeshComponent 컴포지션 재생 — Docs/Design/AnimationComposition 6.9절). 기본은
+    // 무동작.
+    virtual void OnSkinnedMeshLoadFailed() noexcept {
+    }
+
     // physics asset override 참조·사본이 바뀌어 물리 상태를 다시 만들기 직전에 부른다(등록 전에도
     // — SetPhysicsAsset·ApplyLoadedPhysicsAsset). 메시 사본 교체는 OnSkinnedMeshChanged다. 파생이
     // physics asset에 묶은 요청을 맞춘다(SkeletalMeshComponent body override — PhysicsModule

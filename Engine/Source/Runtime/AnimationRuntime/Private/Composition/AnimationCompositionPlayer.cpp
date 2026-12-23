@@ -62,7 +62,9 @@ AnimationCompositionPlayer::Play(const AnimationCompositionPlaySource& source,
             const bool sameGroup =
                 settings.stopOthersInGroup && other->Data().slotGroup == instance.Data().slotGroup;
             const bool bothMove = other->Data().hasRootMotion && instance.Data().hasRootMotion;
-            if (!other->IsEnded() && (sameGroup || bothMove)) {
+            // 로드를 오래 기다린 재생이 나중에 요청한 재생을 끊지 않는다(6.3절).
+            const bool isEarlier = other->Handle().id < handle.id;
+            if (isEarlier && !other->IsEnded() && (sameGroup || bothMove)) {
                 other->Interrupt(instance.CurrentBlend(), now_);
             }
         }

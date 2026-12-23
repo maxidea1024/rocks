@@ -55,7 +55,9 @@ public:
     AnimationCompositionPlayer& operator=(const AnimationCompositionPlayer&) = delete;
 
     // source를 재생하고 6.3절의 규칙으로 다른 재생을 끊는다. 끊긴 재생은 새 재생의 블렌드로
-    // 내려간다. handle은 미리 만들어 둔 핸들이고 비어 있으면 새로 만든다.
+    // 내려간다. handle은 미리 만들어 둔 핸들이고 비어 있으면 새로 만든다. 핸들을 만든 차례가 요청한
+    // 차례다: handle보다 나중에 만든 핸들의 재생은 끊지 않는다. root motion이 있는 재생을 늦게
+    // 시작할 때는 root motion이 있는 나중 재생이 없는지 부르는 쪽이 먼저 본다.
     //
     // 계약(ROCKS_ASSERT): source의 data와 binding은 비어 있지 않고, handle은 이 재생기에 없다.
     Result<AnimationCompositionHandle> Play(const AnimationCompositionPlaySource& source,

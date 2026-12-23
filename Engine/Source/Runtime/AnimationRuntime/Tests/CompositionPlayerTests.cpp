@@ -56,6 +56,25 @@ TEST(CompositionPlayer_WholePlay) {
     CHECK(fixture.player.Stop(handle).Error() == ErrorCode::StaleHandle);
 }
 
+// 핸들을 먼저 만들고 늦게 시작한 재생은 나중에 만든 핸들의 재생을 끊지 않는다.
+TEST(CompositionPlayer_LateStartKeepsNewer) {
+    PlayerFixture fixture;
+    const MutableData data = fixture.Make("Body");
+    REQUIRE(data);
+    const AnimationCompositionHandle earlier = fixture.Play(data);
+    const AnimationCompositionHandle late = AnimationCompositionHandle::Create();
+    AnimationCompositionPlaySettings together;
+    together.stopOthersInGroup = false;
+    const AnimationCompositionHandle newer = fixture.Play(data, together);
+    REQUIRE(!earlier.IsNull() && !newer.IsNull());
+    AnimationCompositionPlaySource source;
+    source.data = data;
+    source.binding = fixture.binding;
+    REQUIRE(fixture.player.Play(source, {}, late));
+    CHECK(fixture.IsIn(earlier, BlendPhase::Stopped));
+    CHECK(fixture.IsIn(newer, BlendPhase::In) && fixture.IsIn(late, BlendPhase::In));
+}
+
 // 시간을 어떻게 나눠도 같은 이벤트와 같은 통지가 나온다. 한 프레임에 끝까지 가도 같다.
 TEST(CompositionPlayer_SplitsAgree) {
     // 끝(2초)을 넘겨 나눗셈의 반올림과 무관하게 끝나게 한다.

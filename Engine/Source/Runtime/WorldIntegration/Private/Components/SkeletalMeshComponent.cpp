@@ -16,13 +16,15 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
 
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
-    : SkinnedMeshComponent(allocator), clipEvent(allocator), physicsTeleported(allocator),
+    : SkinnedMeshComponent(allocator), clipEvent(allocator), animationCompositionChanged(allocator),
+      allAnimationCompositionsEnded(allocator), physicsTeleported(allocator),
       constraintBroken(allocator), animationToPlay_(allocator), currentClip_(allocator),
       clipBinding_(allocator), clipBindingReport_(allocator), clipLocal_(allocator),
       clipRequired_(allocator), clipExcludedBones_(allocator), clipEventHits_(allocator),

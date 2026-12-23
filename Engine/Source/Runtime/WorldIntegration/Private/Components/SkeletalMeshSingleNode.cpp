@@ -26,6 +26,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
+
 namespace rocks {
 
 namespace {
@@ -201,10 +203,15 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 void SkeletalMeshComponent::OnUnregister() noexcept {
     // UE OnUnregister → UninitializeAnimation(AnimInstance.cpp:481–503): 활성 구간마다 끝을 낸다.
     // World 철거 중(TearingDown·Destroyed)에는 처리기를 부르지 않고 비운다(Rocks).
+    const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
+                             GetWorld().State() == WorldState::Destroyed;
     if (singleNodeActive_) {
-        const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
-                                 GetWorld().State() == WorldState::Destroyed;
         StopSingleNode(!tearingDown);
+    }
+
+    if (animationCompositions_) {
+        animationCompositions_->Reset(*this, tearingDown);
+        animationCompositions_->ReleaseEntries(*this);
     }
 
     ReleaseBodyOverrides();
@@ -227,6 +234,10 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
         RecreateClothingActorsForLifetime();
     } else {
         ReleaseAllClothingResources();
+    }
+
+    if (animationCompositions_) {
+        animationCompositions_->OnMeshChanged(*this);
     }
 }
 
@@ -300,6 +311,11 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     if (singleNodeActive_ && enableAnimation_) {
         StopSingleNode(true);
         StartSingleNode();
+    }
+
+    // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 montage를 끝낸다.
+    if (animationCompositions_) {
+        animationCompositions_->Reset(*this, false);
     }
 }
 

@@ -6,6 +6,8 @@
 #include <AnimationRuntime/ClipEventDispatch.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/ClipEventStateTracker.h>
+#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
+#include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
 #include <Cloth/ClothCollisionData.h>
@@ -14,6 +16,7 @@
 #include <Core/Delegate.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Optional.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <PhysicsAssets/PhysicsAsset/ConstraintProfileValues.h>
@@ -25,6 +28,11 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/AnimationClipShared.h>
+#include <WorldIntegration/Components/AnimationCompositionBlendOverride.h>
+#include <WorldIntegration/Components/AnimationCompositionChange.h>
+#include <WorldIntegration/Components/AnimationCompositionPlayOptions.h>
+#include <WorldIntegration/Components/AnimationCompositionShared.h>
+#include <WorldIntegration/Components/AnimationCompositionStatus.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
@@ -39,7 +47,9 @@
 
 namespace rocks {
 
+class AnimationComposition;
 class ClothSimulationInteractor;
+class SkeletalMeshAnimationCompositions;
 class SkeletalMeshClothInstance;
 struct ClothEnvironmentBody;
 struct ClothSimulationUpdate;
@@ -765,6 +775,89 @@ public:
     Result<void> ApplyLoadedClip(AssetId requested,
                                  SharedPtr<const AnimationClipShared> shared) noexcept;
 
+    // --- 애니메이션 컴포지션(Docs/Design/AnimationComposition 6.1·6.9절 — UE Montage_*) ---
+    // 단일 클립과 상관없이 재생한다. 시간은 단일 클립과 같은 조건에서 흐른다(pauseAnims·
+    // noSkeletonUpdate·enableAnimation, globalAnimRateScale). 처리기 안에서도 부를 수 있다.
+    //
+    // 조작 함수의 오류: 끝났거나 다른 컴포넌트의 핸들이면 StaleHandle, 끊긴 재생에 할 수 없는
+    // 일이면 Unsupported, 로드를 기다리는 재생의 섹션·위치면 NotReady, 값이 잘못되면
+    // InvalidArgument, 없는 섹션이면 NotFound, 할당 실패는 그 오류다. 실패하면 상태는 그대로다.
+
+    // composition을 재생한다. 이미 로드됐으면 이 호출 안에서 시작하고, 아니면 로드한 뒤 시작한다.
+    // 어느 쪽이든 핸들을 돌려주고, 핸들마다 마지막 통지로 Ended나 NotStarted를 정확히 한 번 낸다.
+    //
+    // 사용 예:
+    //   auto attack = mesh.PlayAnimationComposition(attackAsset);
+    //   if (!attack) { return attack.Error(); }
+    //   (void)mesh.SetNextAnimationCompositionSection(attack.Value(), swing1, swing2);
+    //
+    // 오류: 등록되지 않았거나 enableAnimation이 꺼졌거나 다른 pose를 따르는 중이거나 World에 에셋
+    // loader가 없으면 Unsupported, 메시나 Custom 커브가 없으면 NotReady, 스켈레톤이 다르면
+    // TypeMismatch, 로드를 기다리는 컴포지션이 너무 많으면 CapacityExceeded, 잘못된 참조·설정이면
+    // InvalidArgument, 없는 섹션이면 NotFound, 로드 요청·읽기·할당의 오류.
+    Result<AnimationCompositionHandle>
+    PlayAnimationComposition(const SoftObjectRef<AnimationComposition>& composition,
+                             const AnimationCompositionPlayOptions& options = {}) noexcept;
+
+    // 재생하지 않고 로드만 해 둔다. 등록을 해제할 때까지 쥔다(재생에 쓴 것과 함께 32개까지 —
+    // 넘으면 오래전에 쓴 것부터 놓는다). 오류: PlayAnimationComposition의 참조·로드 오류, 등록되지
+    // 않았으면 Unsupported.
+    Result<void>
+    PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition) noexcept;
+
+    // 재생 자료를 넣고 그것을 기다리던 재생을 시작한다(시험과 AssetManager 없는 호스트가 부른다).
+    // 오류: null이면 InvalidArgument, 등록되지 않았으면 Unsupported, 자리가 없으면
+    // CapacityExceeded, 할당 실패.
+    Result<void>
+    ApplyLoadedAnimationComposition(AssetId composition,
+                                    SharedPtr<const AnimationCompositionShared> shared) noexcept;
+
+    // 재생을 블렌드 아웃해 끝낸다. blendOut이 없으면 에셋의 블렌드 아웃이다. 로드를 기다리던
+    // 재생이면 시작하지 않는다. 오류는 위 공통 오류와 Custom 커브가 로드돼 있지 않으면 NotReady다.
+    Result<void> StopAnimationComposition(
+        AnimationCompositionHandle handle,
+        const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;
+    Result<void> StopAnimationCompositionsInGroup(
+        Name slotGroup, const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;
+    Result<void> StopAllAnimationCompositions(
+        const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;
+
+    // 섹션의 시작(역재생이면 끝)으로 간다.
+    Result<void> JumpToAnimationCompositionSection(AnimationCompositionHandle handle,
+                                                   Name section) noexcept;
+    // section 다음에 갈 섹션을 이 재생에서만 바꾼다. next가 비어 있으면 연결을 끊는다.
+    Result<void> SetNextAnimationCompositionSection(AnimationCompositionHandle handle, Name section,
+                                                    Name next) noexcept;
+    // 타임라인 위치(초)로 간다. fireEvents면 두 위치 사이의 일반 이벤트를 다음 Tick에 낸다.
+    Result<void> SetAnimationCompositionPosition(AnimationCompositionHandle handle, float seconds,
+                                                 bool fireEvents) noexcept;
+    Result<void> SetAnimationCompositionPlayRate(AnimationCompositionHandle handle,
+                                                 float rate) noexcept;
+    Result<void> SetAnimationCompositionPaused(AnimationCompositionHandle handle,
+                                               bool paused) noexcept;
+
+    // 재생의 지금 상태다. 끝난 재생이면 비어 있다.
+    Optional<AnimationCompositionStatus>
+    FindAnimationComposition(AnimationCompositionHandle handle) const noexcept;
+    // 재생 중에 바꾼 섹션 연결을 섹션 순서로 out에 담는다.
+    Result<void>
+    CopyAnimationCompositionLinkOverrides(AnimationCompositionHandle handle,
+                                          Array<AnimationCompositionLink>& out) const noexcept;
+    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. 없으면 null이다.
+    AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
+
+    // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
+    // 온다.
+    //
+    // 사용 예: AnimationCompositionChange.h.
+    ROCKS_PROPERTY(Category = "Animation", Params = "mesh,change")
+    Event<WeakObjectRef<SkeletalMeshComponent>, const AnimationCompositionChange&>
+        animationCompositionChanged;
+    // 마지막 재생의 Ended를 낸 뒤 진행 중인 재생이 하나도 없다(UE OnAllMontageInstancesEnded).
+    // 로드를 기다리는 재생은 세지 않는다.
+    ROCKS_PROPERTY(Category = "Animation", Params = "mesh")
+    Event<WeakObjectRef<SkeletalMeshComponent>> allAnimationCompositionsEnded;
+
     // --- 래그돌 물리 상태(Docs/Design/PhysicsModule 9.5절 — UE InitArticulated·Bodies) ---
     // GetPhysicsAsset() 사본의 body마다 장면 body를, constraint마다 장면 constraint를 만든다.
     // 상태가 생기고 지워질 때 componentPhysicsStateChanged가 나간다.
@@ -1221,8 +1314,10 @@ protected:
     Result<void> OnRegister() noexcept override;
     // 단일 노드를 끝내고(클립 요청·사본을 놓는다) 기반 해제를 한다.
     void OnUnregister() noexcept override;
-    // 메시 사본이 바뀌면 binding을 다시 만든다.
+    // 메시 사본이 바뀌면 binding을 다시 만들고 컴포지션 재생을 새 메시에 맞춘다.
     void OnSkinnedMeshChanged() noexcept override;
+    // 메시를 기다리던 컴포지션 재생을 끝낸다.
+    void OnSkinnedMeshLoadFailed() noexcept override;
     // 천 시작 항목(ClothStartTickFunction)이다(UE TickClothing — 13.3.7절): 진행·되돌림.
     void OnTickFunction(uint8 function, const TickContext& context) noexcept override;
     // 시작 처리의 주 Tick 등록 뒤 천 항목 등록을 판정한다(UE RegisterComponentTickFunctions).
@@ -1310,6 +1405,9 @@ protected:
     bool CouplesTransformWithBody() const noexcept override;
 
 private:
+    // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
+    friend class SkeletalMeshAnimationCompositions;
+
     // ForEachBodyBelow의 판정 값이다.
     struct BodiesBelow {
         bool active = false;
@@ -1485,6 +1583,11 @@ private:
     void FinalizeDeferredPose() noexcept;
     // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
     void TickSingleNodePose(const TickContext& context) noexcept;
+    // 컴포지션 재생 상태를 처음 쓸 때 만든다. 오류: 할당 실패.
+    Result<void> EnsureAnimationCompositions() noexcept;
+    // 컴포지션 재생의 프레임 앞(시간·즉시 이벤트)과 뒤(이벤트·통지)다.
+    void BeginAnimationCompositionTick(const TickContext& context) noexcept;
+    void EndAnimationCompositionTick() noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
@@ -1700,6 +1803,9 @@ private:
     ROCKS_NATIVE() CurveSet clipCurves_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
+
+    // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;
 
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;

@@ -3,6 +3,41 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionChange::composition",
+      "id": "720456dadb2543d7bbde4b4cced46783",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionChange::interrupted",
+      "id": "d07c494f5f2d403dab0e22bc55ab2c94",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionChange::kind",
+      "id": "348ae61ad9774ae7a2b3764ffd3c6644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionChange::reason",
+      "id": "f0174f40bba941d194cca3a55217f8e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationCompositionChange::section",
+      "id": "e56eaa68ab68431e84e78f12b4f231ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ArrowComponent::arrowColor_",
       "id": "4f1d92f7517b4e8d8ac9f655d135372e",
       "aliases": [],
@@ -339,6 +374,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::immediate",
+      "id": "bea32d6776fc47beb4e7e4a5ea906b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshClipEvent::instanceId",
       "id": "ac9e628d11c04359afc3919021238090",
       "aliases": [],
@@ -381,6 +423,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::allAnimationCompositionsEnded",
+      "id": "98e01ee008dd493997f19ea2dd6e01b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::allowAnimCurveEvaluation_",
       "id": "e3ae2163fd6547a8a750aa59a69c941d",
       "aliases": [],
@@ -390,6 +439,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::allowClothActors_",
       "id": "57648c82222f4a22b90dae4abd15694b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::animationCompositionChanged",
+      "id": "f049c26e47d14839b4256ac5ba79bac4",
       "aliases": [],
       "retired": false
     },
@@ -1300,6 +1356,27 @@
       "kind": "subobject",
       "name": "rocks::StaticMeshActor::staticMeshComponent",
       "id": "c5ad09bc20c64113b18e9ebf5f74c86b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionChange",
+      "id": "db3f16ae344f4a8195f47c8773490c3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionChangeKind",
+      "id": "e7be1db6686e4159a455ca35e503b8af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionNotStartedReason",
+      "id": "70502bc47b8e4bc9992758add27a665b",
       "aliases": [],
       "retired": false
     },
