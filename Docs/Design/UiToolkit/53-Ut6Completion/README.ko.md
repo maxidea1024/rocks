@@ -71,3 +71,4 @@
 | [53.13 UH8 세부 설계](53.13-Uh8Design.ko.md) | 코드 편집 요소 — UH8a 문서와 강조, UH8b CodeView, UH8c 들여쓰기·괄호·주석, UH8d 찾기·바꾸기, UH8e 진단과 갤러리 |
 | [53.14 UH9 세부 설계](53.14-Uh9Design.ko.md) | Windows 접근성 다리 — UH9a 요소의 값과 동작, UH9b 스냅샷과 UIA provider, UH9c 연결과 이벤트, UH9d 편집 칸의 글자, UH9e 실제 창 확인 |
 | [53.15 UH10 판정 마감](53.15-Uh10Verdict.ko.md) | B12 묶음·필수 견본·머티리얼 UI 영역·예산을 한 번에 돌리는 순서와 결과 |
+| [53.16 목록 행 모양과 창 기본 전경색](53.16-RowForeground.ko.md) | 목록이 칠하는 행 바탕과 글자색, 창의 기본 글자색, 초점·올림 경로 알림 |

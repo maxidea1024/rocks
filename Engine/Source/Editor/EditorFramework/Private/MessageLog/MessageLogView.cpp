@@ -116,6 +116,9 @@ Result<void> MessageLogView::Initialize() noexcept {
     rowMenu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &MessageLogView::MakeRowMenu));
     MessageLogView* self = this;
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    categories_->SetRowPainting(ui::ListRowPainting::TextColor);
+    messages_->SetRowPainting(ui::ListRowPainting::TextColor);
     categories_->SetSelectionMode(ui::ListSelectionMode::Single);
     categories_->SetOnSelectionChanged(
         Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {

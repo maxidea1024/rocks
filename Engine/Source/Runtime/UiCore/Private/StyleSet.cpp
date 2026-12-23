@@ -586,6 +586,14 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
         added = styles.Set<TableRowStyle>("ComboBox.Row", detail::MakeComboBoxRowStyle(metrics));
     }
 
+    if (added) {
+        added = styles.Set<TableRowStyle>("TableView.Row", detail::MakeTableRowStyle());
+    }
+
+    if (added) {
+        added = styles.Set<TableRowStyle>("SimpleTableView.Row", detail::MakeSimpleTableRowStyle());
+    }
+
     // 경로 표시 조각 버튼(UE "BreadcrumbButton" — 26.7절).
     if (added) {
         added =

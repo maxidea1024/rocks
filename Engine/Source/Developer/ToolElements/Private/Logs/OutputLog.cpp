@@ -169,6 +169,12 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     body_ = body.Value();
     rowMenu_ = menu.Value();
     rowMenu_->SetMenuFactory(MenuAnchor::MenuFactory::CreateRaw(this, &OutputLog::MakeRowMenu));
+    // 글 상자처럼 보인다: 줄 바탕과 올림 바탕이 없고 고른 줄만 칠한다(바탕은 OnPaint가 그린다).
+    TableRowStyle lines = DefaultSimpleTableRowStyle();
+    lines.evenRowHovered = lines.evenRow;
+    lines.oddRowHovered = lines.oddRow;
+    lines.selectedText = lines.text;
+    list_->SetRowStyle(lines);
     list_->SetSelectionMode(ListSelectionMode::Multi);
 
     // 실패한 단계를 남긴다(원인을 바로 알 수 있게).

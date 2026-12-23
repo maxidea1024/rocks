@@ -33,6 +33,8 @@ ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept;
 ChartStyle MakeChartStyle(const StyleMetrics& metrics) noexcept;
 CodeEditorStyle MakeCodeEditorStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept;
+TableRowStyle MakeTableRowStyle() noexcept;
+TableRowStyle MakeSimpleTableRowStyle() noexcept;
 EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexcept;
 SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
 SegmentedControlStyle MakeSegmentedControlStyle(const StyleMetrics& metrics) noexcept;

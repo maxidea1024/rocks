@@ -342,6 +342,9 @@ public:
     // revision은 같은 테마 객체의 값이 바뀔 때마다 늘린다(지역 캐시가 주소만으로는 바뀐 것을
     // 모른다).
     void SetTheme(const ThemeColors* theme, uint64 revision = 0) noexcept;
+    // 이제 그릴 루트가 물려받는 전경색이다(창 전경색 — Docs/Design/UiToolkit 53.16.2절). Clear가
+    // 흰색으로 돌리므로 Clear 뒤, 루트를 그리기 전에 부른다.
+    void SetRootForeground(LinearColor color) noexcept;
     const ThemeColors& Theme() const noexcept;
 
     // 벡터 brush를 래스터 자리로 바꿀 resolver다(Docs/Design/UiToolkit 17.2절). nullptr이면 벡터

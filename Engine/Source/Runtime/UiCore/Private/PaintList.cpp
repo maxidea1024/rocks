@@ -1324,6 +1324,10 @@ VectorImageResolver* PaintList::GetVectorImageResolver() const noexcept {
     return vectorImages_;
 }
 
+void PaintList::SetRootForeground(LinearColor color) noexcept {
+    foreground_ = color;
+}
+
 void PaintList::SetTheme(const ThemeColors* theme, uint64 revision) noexcept {
     theme_ = theme;
     themeRevision_ = revision;

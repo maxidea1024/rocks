@@ -217,6 +217,13 @@ ROCKS_UICORE_API const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept;
 // 콤보 펼침 목록 행 스타일이다(UE "ComboBox.Row" — 1620–1640행: 바탕 없음·올림 Color(Primary),
 // 선택 행 바탕 없음·올림 Primary, 초점 선택 RB(Transparent, 4, Select, 1), 글자 White).
 ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
+// 목록 행 스타일이다(UE "TableView.Row" — StarshipCoreStyle.cpp 2174–2196행: 바탕 Recessed, 올림
+// SelectHover, 선택 Select, 초점 없는 선택 SelectInactive, 글자 Foreground, 선택 글자
+// ForegroundHover).
+ROCKS_UICORE_API const TableRowStyle& DefaultTableRowStyle() noexcept;
+// 바탕 없는 목록 행 스타일이다(UE "SimpleTableView.Row" — 메뉴나 팝업처럼 바탕을 이미 칠한 곳에
+// 놓는 목록. 선택 글자는 ForegroundInverted).
+ROCKS_UICORE_API const TableRowStyle& DefaultSimpleTableRowStyle() noexcept;
 
 // 숫자 입력 글자 칸 여백과 채움 막대 안쪽 여백이다(UE "SpinBox" TextPadding (7, 2.5)·InsetPadding
 // 1).

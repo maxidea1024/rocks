@@ -53,6 +53,25 @@ const ThemeColors& Application::Theme() const noexcept {
     return theme_;
 }
 
+Result<void> Application::SetForegroundColor(ColorRef color) noexcept {
+    const bool rooted =
+        color.source == ColorSource::Specified || color.source == ColorSource::Theme;
+    if (!rooted || !color.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (foreground_ != color) {
+        foreground_ = color;
+        ThemeChanged();
+    }
+
+    return Result<void>::Success();
+}
+
+ColorRef Application::GetForegroundColor() const noexcept {
+    return foreground_;
+}
+
 void Application::SetVectorImageResolver(VectorImageResolver* resolver) noexcept {
     if (vectorImages_ == resolver) {
         return;
@@ -987,6 +1006,7 @@ Result<void> Application::BuildPaintList(const Geometry& geometry, float layoutS
     list.SetTheme(&theme_, themeRevision_);
     list.SetVectorImageResolver(vectorImages_);
     list.SetFrameTime(frameTime_);
+    list.SetRootForeground(foreground_.Resolve(theme_, {}));
     auto painted = root_->Paint(list, 0);
     if (painted) {
         painted = hitGrid_.Update(root_);
@@ -1018,7 +1038,7 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
     SyncVectorRevision();
     RepaintMovedDebugHighlight();
     cache_.SetFrameTime(frameTime_);
-    auto updated = cache_.Update(*root_, 0);
+    auto updated = cache_.Update(*root_, 0, foreground_.Resolve(theme_, {}));
     if (updated) {
         updated = hitGrid_.Update(root_);
     }
@@ -1348,6 +1368,7 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
         target->OnFocusReceived(userId);
     }
 
+    NotifyFocusWithin(userId, previous.Get(), target.Get());
     focusChanging_ = false;
     DrainDeferredReleases();
     // 툴팁 층을 닫는 일은 트리를 바꾸므로 초점 알림이 모두 끝난 뒤에 한다. 미룬 놓기가 새 초점을
@@ -2399,6 +2420,37 @@ Result<void> Application::BuildPath(Element* target, const SharedPtr<Element>& r
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+bool Application::IsFocusWithin(const Element& target) const noexcept {
+    for (const auto& entry : focus_) {
+        const auto holder = entry.target.Lock();
+        if (holder && holder->IsWithin(target)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void Application::NotifyFocusWithin(uint32 user, Element* previous, Element* next) noexcept {
+    for (Element* node = previous; node;) {
+        Element* parent = node->Parent();
+        if (!next || !next->IsWithin(*node)) {
+            node->OnFocusWithinChanged(user, false);
+        }
+
+        node = parent;
+    }
+
+    for (Element* node = next; node;) {
+        Element* parent = node->Parent();
+        if (!previous || !previous->IsWithin(*node)) {
+            node->OnFocusWithinChanged(user, true);
+        }
+
+        node = parent;
+    }
+}
+
 void Application::ClearAllFocus() noexcept {
     if (focusChanging_) {
         return;
@@ -2418,6 +2470,7 @@ void Application::ClearAllFocus() noexcept {
 
         if (previous) {
             previous->OnFocusLost(userId);
+            NotifyFocusWithin(userId, previous.Get(), nullptr);
         }
     }
 
@@ -2494,6 +2547,7 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
 
         if (target) {
             target->OnFocusLost(userId);
+            NotifyFocusWithin(userId, target.Get(), nullptr);
         }
     }
 
@@ -2550,6 +2604,7 @@ void Application::DrainDeferredReleases() noexcept {
                 }
 
                 wanted->OnFocusLost(pending.userId);
+                NotifyFocusWithin(pending.userId, wanted.Get(), nullptr);
                 break;
             }
         }

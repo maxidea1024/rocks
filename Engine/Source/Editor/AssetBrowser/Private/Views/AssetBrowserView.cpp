@@ -528,7 +528,6 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }
 
     if (ready) {
-        tiles.Value()->SetSelectionOverlayEnabled(false);
         ready = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
     }
 
@@ -599,6 +598,8 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }));
     ui::ListView* views[] = {tiles.Value().Get(), list.Value().Get()};
     for (ui::ListView* view : views) {
+        // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+        view->SetRowPainting(ui::ListRowPainting::TextColor);
         view->SetSelectionMode(ui::ListSelectionMode::Multi);
         view->SetOnSelectionChanged(
             Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {

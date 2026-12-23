@@ -382,6 +382,10 @@ public:
     input::MouseCursor ResolveMouseCursor(Vec2 position) const noexcept;
     virtual void OnMouseEnter(uint32 user) noexcept;
     virtual void OnMouseLeave(uint32 user) noexcept;
+    // 자식 child의 올림이 바뀐 뒤 부모에 온다(child의 OnMouseEnter·OnMouseLeave 바로 뒤 —
+    // Docs/Design/UiToolkit 53.16.4절). 자식의 올림 모양을 대신 그리는 부모(ListView의 행 바탕)가
+    // 다시 그리기를 요청한다. 트리는 바꾸지 않는다. 기본은 아무것도 하지 않는다.
+    virtual void OnChildHoverChanged(Element& child) noexcept;
     virtual input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept;
 
     // 기본 구현은 이벤트를 소비하지 않는다.
@@ -463,6 +467,15 @@ public:
     virtual void OnFocusReceived(uint32) noexcept;
 
     virtual void OnFocusLost(uint32) noexcept;
+
+    // user의 초점이 이 요소나 그 자손으로 들어왔거나(within 참) 그 밖으로 나갔다(거짓 —
+    // Docs/Design/UiToolkit 53.16.4절, UE SWidget::OnFocusChanging이 경로에 알리는 것과 같은
+    // 쓰임). 자손 사이에서 옮긴 초점은 알리지 않는다. OnFocusLost·OnFocusReceived 뒤에 오고, 알림
+    // 안의 SetFocus는 Busy로 거절된다. 트리는 바꾸지 않는다. 기본은 아무것도 하지 않는다.
+    //
+    // 사용 예(목록 — 초점이 없으면 선택 바탕이 옅어진다):
+    //   void OnFocusWithinChanged(uint32, bool) noexcept override { InvalidatePaint(); }
+    virtual void OnFocusWithinChanged(uint32 user, bool within) noexcept;
 
     // 초점을 쥔 채 이 요소(또는 조상)가 비활성이 되었거나(enabled 거짓) 다시 활성이 되었다
     // (Docs/Design/UiToolkit 20.5절). 초점은 그대로라 OnFocusLost는 오지 않는다. 비활성인 동안
@@ -569,6 +582,16 @@ public:
     // 수 있고, 바꿀 때 InvalidatePaint를 부른다. 잘못된 ColorRef는 InvalidArgument다.
     Result<void> SetForegroundColor(ColorRef color) noexcept;
     virtual ColorRef GetForegroundColor() const noexcept;
+    // 부모가 이 자식에게만 다른 전경색을 물려준다(목록이 선택한 행의 글자색을 줄 때 —
+    // Docs/Design/UiToolkit 53.16.2절). 기본은 ColorSource::Foreground(부모 값 그대로)다. 이 요소
+    // 자신의 GetForegroundColor는 이 값 위에서 풀리므로, 스스로 색을 정하는 요소(버튼)는 자기 색을
+    // 지킨다. 부모가 정하는 값이라 자식 자신이나 사용자는 SetForegroundColor를 쓴다. 자식을 떼는
+    // 부모는 기본값으로 돌려놓는다. 잘못된 ColorRef는 InvalidArgument다.
+    //
+    // 사용 예(부모 패널):
+    //   (void)row.SetInheritedForeground(selected ? style.selectedText : style.text);
+    Result<void> SetInheritedForeground(ColorRef color) noexcept;
+    ColorRef GetInheritedForeground() const noexcept;
 
 protected:
     // 그릴 때 자식에게 물려줄 전경색이다. disabled는 이 요소나 조상이 비활성인지다(UE는 비활성이면
@@ -853,8 +876,8 @@ private:
     // 이면 아직이다(문맥 없는 호스트의 0과 구별해 처음 한 번은 꼭 부른다).
     uint64 textRevision_ = NotAppliedTextRevision;
 
-    // 부모 전경색 inherited 아래에서 이 요소가 자식에게 물려줄 전경색이다. disabled는 이 요소나
-    // 조상이 비활성인지다.
+    // 부모 전경색 inherited 아래에서 이 요소가 자식에게 물려줄 전경색이다(부모가 이 요소에만 준
+    // SetInheritedForeground를 먼저 푼다). disabled는 이 요소나 조상이 비활성인지다.
     LinearColor ResolveForeground(const ThemeColors& theme, LinearColor inherited,
                                   bool disabled) const noexcept;
     Result<void> PaintSubtree(PaintList& list, int32 layer, int32& highest, CacheRoot* cache,
@@ -910,6 +933,7 @@ private:
     uint8 cursorOverride_ = NoCursorOverride;
     float renderOpacity_ = 1;
     ColorRef foregroundColor_{ColorSource::Foreground};
+    ColorRef inheritedForeground_{ColorSource::Foreground};
     bool hasRenderTransform_ = false;
     Vec2 desiredSize_{};
     Vec2 desiredSeenByParent_{};

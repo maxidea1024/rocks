@@ -173,6 +173,15 @@ public:
     // 만든다. BuildPaintList에 넘긴 목록은 이 Application의 테마를 빌린다.
     void SetTheme(const ThemeColors& theme) noexcept;
     const ThemeColors& Theme() const noexcept;
+    // 루트가 물려받는 전경색이다(UE SWindow::SetForegroundColor — Docs/Design/UiToolkit 53.16.2절).
+    // 색을 정하지 않은 글자와 아이콘이 이 색으로 그려진다. 기본은 흰색이고(게임 화면), 창
+    // (UiWindow)은 ThemeSlot::Foreground를 준다. 물려받을 부모가 없으므로 Specified·Theme 말고는
+    // InvalidArgument다. 바꾸면 그리기 캐시를 모두 다시 만든다.
+    //
+    // 사용 예(창 없이 창 내용을 찍는 캡처):
+    //   (void)app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
+    Result<void> SetForegroundColor(ColorRef color) noexcept;
+    ColorRef GetForegroundColor() const noexcept;
 
     // 벡터 brush(SVG 아이콘)를 래스터 자리로 바꿀 resolver다(Docs/Design/UiToolkit 17.2절 —
     // 렌더러의 VectorImageAtlas). resolver는 이 Application보다 오래 살아야 한다. resolver가
@@ -345,6 +354,9 @@ public:
     // 어느 사용자든 target(또는 그 자손) 위에 포인터를 두고 있는지다(hover 경로 조회 — 진입·이탈
     // 통지를 세지 않으므로 통지 중 경로가 바뀌어도 어긋나지 않는다).
     bool IsHoveredByAnyUser(const Element& target) const noexcept;
+    // 어느 사용자든 초점이 target이나 그 자손에 있는지다(UE HasFocusedDescendants와
+    // HasAnyUserFocus를 함께 본 것 — 목록이 선택 바탕의 짙고 옅음을 고를 때).
+    bool IsFocusWithin(const Element& target) const noexcept;
     void ClearHover(uint32 user) noexcept;
     // 창이 그 사용자의 커서를 잃었을 때(MouseLeave·PointerCaptureLost) 합성 이동 기억을 지운다
     // (Docs/Design/UiToolkit 20.14절). 다음 실제 마우스 사건까지 그 사용자에게 합성 이동을 보내지
@@ -824,6 +836,7 @@ private:
     SharedPtr<Application*> context_;
     Allocator& allocator_;
     ThemeColors theme_{};
+    ColorRef foreground_ = ColorRef::Specified({1, 1, 1, 1});
     // SetTheme마다 늘린다(지역 캐시가 같은 주소의 테마 값이 바뀐 것을 알게 한다).
     uint64 themeRevision_ = 0;
     VectorImageResolver* vectorImages_ = nullptr;
@@ -844,6 +857,9 @@ private:
         Array<WeakPtr<Element>> path;
     };
     Result<void> UpdateHover(uint32 user, Element* hit, const SharedPtr<Element>& scope) noexcept;
+    // 초점이 previous에서 next로 옮긴 것을 두 경로에 알린다(Element::OnFocusWithinChanged — 공통
+    // 조상은 빼고, 나감 먼저). focusChanging_ 안에서 부른다.
+    static void NotifyFocusWithin(uint32 user, Element* previous, Element* next) noexcept;
     // capture를 잡은 순간 그 사용자의 hover 경로를 captor 경로로 줄인다 — captor의 자손 등 captor
     // 조상이 아닌 요소가 나감을 받는다(UE ProcessReply의 capture 설정, SlateApplication.cpp
     // 3497–3535행).

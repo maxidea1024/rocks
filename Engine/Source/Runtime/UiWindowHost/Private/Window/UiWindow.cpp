@@ -11,6 +11,9 @@ UiWindow::UiWindow(Allocator& allocator, UiRenderer& renderer, UniquePtr<platfor
     : renderer_(renderer), window_(Move(window)), content_(content), app_(allocator),
       adapter_(app_), queue_(allocator), held_(allocator), consumed_(allocator), batch_(allocator),
       surfaces_(allocator, renderer), shownTitle_(allocator) {
+    // 색을 정하지 않은 글자는 테마 전경색이다(UE SWindow DefaultForeground — 53.16.2절). 테마 색은
+    // 루트가 받는 소스라 실패하지 않는다.
+    (void)app_.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::Foreground));
     app_.SetRoot(content_);
     // 팝업(메뉴·툴팁·콤보)은 그 앵커가 놓인 모니터의 작업 영역 안에만 놓인다(UW7d). UI 좌표는
     // client 픽셀과 같다. 등록에 실패하면 팝업이 창 경계만 지킨다.

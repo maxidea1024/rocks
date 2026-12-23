@@ -14,6 +14,9 @@ namespace {
 
 constexpr LogCategory LogList{"UiFramework.ListView"};
 
+// 따로 정하지 않은 목록의 행 스타일 이름이다(UE와 같은 이름).
+constexpr StringView TableViewRowStyleKey = "TableView.Row";
+
 // 두 번 누르기 횟수다(PointerEvent::clickCount).
 constexpr uint8 DoubleClickCount = 2;
 // Measured 배치에서 잰 높이를 반영해 다시 맞추는 최대 횟수다.
@@ -164,13 +167,6 @@ bool ListView::IsSelectOnSpace() const noexcept {
     return selectOnSpace_;
 }
 
-void ListView::SetSelectionOverlayEnabled(bool enabled) noexcept {
-    if (selectionOverlayEnabled_ != enabled) {
-        selectionOverlayEnabled_ = enabled;
-        InvalidatePaint();
-    }
-}
-
 Result<void> ListView::SetWheelMultiplier(float multiplier) noexcept {
     if (!math::IsFinite(multiplier) || multiplier < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -319,6 +315,7 @@ void ListView::KeepTopItemInPlace(uint32 columns) noexcept {
 void ListView::SelectionChanged(SelectionCause cause) noexcept {
     InvalidatePaint();
     for (usize i = 0; i < items_.Size(); ++i) {
+        SyncRowForeground(i);
         source_.SetRowSelected(*ChildAt(i), items_[i], IsSelected(items_[i].key));
     }
 
@@ -680,6 +677,8 @@ void ListView::RecycleRow(usize index) noexcept {
     const TableItem item = items_[index];
     const uint32 kind = rowKinds_[index];
     (void)Element::RemoveChild(*row);
+    // 목록이 물려준 글자색을 거둔다(원본이 행을 다른 곳에 쓸 수 있다). 기본값은 실패하지 않는다.
+    (void)row->SetInheritedForeground(ColorRef{ColorSource::Foreground});
     NoteListRow(false);
     (void)items_.TryRemoveAt(index);
     (void)rowKinds_.TryRemoveAt(index);
@@ -794,6 +793,7 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
         }
     }
 
+    SyncRowForeground(position);
     source_.SetRowSelected(*row, item, IsSelected(item.key));
     row->UpdateBoundAttributes();
     return Result<void>::Success();
@@ -877,6 +877,7 @@ Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
             }
 
             if (done) {
+                SyncRowForeground(position);
                 source_.SetRowSelected(child, item, IsSelected(item.key));
                 ++stats_.rowsKept;
             }
@@ -1002,6 +1003,15 @@ bool ListView::IsOverInnerBar(Vec2 position) const noexcept {
 
 void ListView::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
+    if (!rowStyleExplicit_) {
+        const TableRowStyle* found = host.FindStyle<TableRowStyle>(TableViewRowStyleKey);
+        const TableRowStyle& next = found ? *found : DefaultTableRowStyle();
+        if (!(rowStyle_ == next)) {
+            rowStyle_ = next;
+            RowLookChanged();
+        }
+    }
+
     if (barPaddingExplicit_) {
         return;
     }
@@ -1366,7 +1376,8 @@ Optional<uint32> ListView::FindSelectableFrom(int64 index, int64 step) const noe
 }
 
 Result<void> ListView::FinishArrangement() noexcept {
-    if (!selected_.IsEmpty()) {
+    // 행 바탕은 목록이 그리므로 행 자리가 바뀌면 다시 그린다.
+    if (rowPainting_ == ListRowPainting::Styled) {
         InvalidatePaint();
     }
 
@@ -1610,37 +1621,6 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
         }
 
         y += height;
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> ListView::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
-    if (selectionOverlayEnabled_ && !selected_.IsEmpty()) {
-        // Overlay 배치면 행이 막대 밑까지 가므로 선택 바탕은 막대 왼쪽에서 자른다(막대를 덮지 않게
-        // — 선택 바탕은 자식 뒤에 그린다).
-        const Geometry& whole = GetGeometry();
-        AffineTransform2D inverse;
-        const bool clip = bar_ && bar_->GetVisibility() == Visibility::Visible &&
-                          barPlacement_ == ScrollBarPlacement::Overlay &&
-                          whole.layout.TryInverse(inverse);
-        const float barLeft = clip ? inverse.Apply(bar_->GetGeometry().layout.Apply({})).x : 0.0f;
-        for (usize i = 0; i < items_.Size(); ++i) {
-            if (IsSelected(items_[i].key)) {
-                Geometry box = ChildAt(i)->GetGeometry();
-                if (clip) {
-                    const Vec2 origin = inverse.Apply(box.layout.Apply({}));
-                    const float width = math::Max(0.0f, math::Min(box.size.x, barLeft - origin.x));
-                    box = whole.MakeChild({width, box.size.y}, {1, 0, 0, 1, origin.x, origin.y}, {},
-                                          {});
-                }
-
-                auto added = list.TryAddBox({box, {0.18f, 0.42f, 0.78f, 0.18f}, layer});
-                if (!added) {
-                    return added;
-                }
-            }
-        }
     }
 
     return Result<void>::Success();
