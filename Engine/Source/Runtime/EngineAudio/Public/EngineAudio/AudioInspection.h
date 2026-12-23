@@ -1,8 +1,10 @@
 #pragma once
 
+#include <AudioAssets/AttenuationTypes.h>
 #include <Base/Types.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/VolumeShape.h>
 #include <Core/Result.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <Object/AssetId.h>
@@ -25,6 +27,17 @@ enum class PlaybackActivity : uint8 {
     Stopping
 };
 
+// 감쇠의 모양과 크기다(SoundAttenuation의 값 그대로 — 월드 표시가 그린다).
+struct AudioAttenuationArea {
+    SoundAttenuationShape shape = SoundAttenuationShape::Sphere;
+    // 성분의 뜻은 SoundAttenuationShape에 있다.
+    Vec3 extents;
+    float falloffDistance = 0.0f;
+    float coneOffset = 0.0f;
+    float coneSphereRadius = 0.0f;
+    float coneSphereFalloffDistance = 0.0f;
+};
+
 // 재생 하나의 한 순간이다. 크기는 모두 선형이다.
 struct AudioPlaybackSnapshot {
     PlaybackHandle handle;
@@ -45,10 +58,15 @@ struct AudioPlaybackSnapshot {
     // 그 scene의 듣는 자리까지의 거리와 최대 가청 거리다(cm — 감쇠가 없으면 maxDistance는 0).
     float distance = 0.0f;
     float maxDistance = 0.0f;
+    // 거리로 감쇠하는지와 그 모양이다(거짓이면 area는 뜻이 없다).
+    bool attenuated = false;
+    AudioAttenuationArea area;
     // voice 배정에 쓰는 크기(3.41.1절)와 거기 든 배수들이다.
     float volume = 0.0f;
     float attenuation = 1.0f;
     float occlusionVolume = 1.0f;
+    // 마지막 차폐 질의의 답이다.
+    bool occluded = false;
     float focusVolume = 1.0f;
     float concurrencyScale = 1.0f;
     float lowPassHz = 0.0f;
@@ -73,6 +91,16 @@ struct AudioListenerSnapshot {
     Quatd rotation = Quatd::Identity();
     // 듣는 자리가 든 리버브 영역이다(RegisterReverbZone의 id, 0은 없음).
     uint64 reverbZone = 0;
+};
+
+// 등록된 리버브 영역 하나다(ReverbZoneAt).
+struct AudioReverbZoneSnapshot {
+    uint64 id = 0;
+    AudioSceneId scene;
+    VolumeShape shape;
+    float priority = 0.0f;
+    // 이 영역의 리버브를 쓰는지다(거짓이면 안팎 볼륨과 버스 설정만 있다).
+    bool applyReverb = true;
 };
 
 // 끝난 재생 하나다. serial은 1씩 커진다. 마지막으로 본 serial보다 큰 것이 새것이다.

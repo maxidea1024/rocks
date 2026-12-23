@@ -947,6 +947,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.everAssigned = false;
     record.occlusionPending = false;
     record.occlusionChecked = false;
+    record.occluded = false;
     record.occlusionSequence = 0;
     record.occlusionCheckFrame = now;
     record.occlusionVolume.Set(1.0f);

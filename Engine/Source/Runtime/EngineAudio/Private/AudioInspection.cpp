@@ -1,4 +1,5 @@
 #include "AudioDeviceContext.h"
+#include "AudioEngineSettingsInternal.h"
 #include "ControlBatch.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -221,6 +222,38 @@ void AudioEngineSubsystem::ClearMutesAndSolos() noexcept {
     audition_.Clear();
 }
 
+AudioReverbZoneSnapshot AudioEngineSubsystem::ReverbZoneAt(uint32 index) const noexcept {
+    AudioReverbZoneSnapshot snapshot;
+    if (index >= reverbZones_.Size()) {
+        return snapshot;
+    }
+
+    const GameReverbZone& zone = reverbZones_[index];
+    snapshot.id = zone.id;
+    snapshot.scene = zone.scene;
+    snapshot.shape = zone.shape;
+    snapshot.priority = zone.value->priority;
+    snapshot.applyReverb = zone.value->applyReverb;
+    return snapshot;
+}
+
+void AudioEngineSubsystem::SetVisualizedPlayback(PlaybackHandle handle) noexcept {
+    visualizedPlayback_ = handle;
+}
+
+PlaybackHandle AudioEngineSubsystem::VisualizedPlayback() const noexcept {
+    return FindLive(visualizedPlayback_) != nullptr ? visualizedPlayback_ : PlaybackHandle{};
+}
+
+AudioVisualizationSettings AudioEngineSubsystem::VisualizationSettings() const noexcept {
+#if ROCKS_DEBUG_DRAWING
+    return boundSettings_ != nullptr ? engine_audio_detail::VisualizationFromSettings()
+                                     : AudioVisualizationSettings{};
+#else
+    return AudioVisualizationSettings{};
+#endif
+}
+
 Result<AssetId> AudioEngineSubsystem::ResolveSoundAsset(StringView text) const noexcept {
     if (auto parsed = AssetId::TryParse(text)) {
         return parsed;
@@ -321,8 +354,21 @@ void AudioDeviceContext::FillInspection(ControlBatch& batch, uint64 now) noexcep
             snapshot.attenuation = record.spatial.attenuationGain;
         }
 
+        if (record.placement != PlayPlacement::NonSpatial && playable.attenuation.HasValue() &&
+            playable.attenuation.Value().attenuate) {
+            const SoundAttenuation& attenuation = playable.attenuation.Value();
+            snapshot.attenuated = true;
+            snapshot.area.shape = attenuation.shape;
+            snapshot.area.extents = attenuation.shapeExtents;
+            snapshot.area.falloffDistance = attenuation.distance.falloffDistance;
+            snapshot.area.coneOffset = attenuation.coneOffset;
+            snapshot.area.coneSphereRadius = attenuation.coneSphereRadius;
+            snapshot.area.coneSphereFalloffDistance = attenuation.coneSphereFalloffDistance;
+        }
+
         snapshot.volume = record.estimate;
         snapshot.occlusionVolume = record.occlusionVolume.At(RecordNow(record, now));
+        snapshot.occluded = record.occluded;
         snapshot.focusVolume = record.focus.volume;
         snapshot.concurrencyScale = record.concurrencyScale;
         snapshot.lowPassHz = params.lowPassCutoffHz;

@@ -33,6 +33,7 @@
 #include <EngineAudio/AudioInspection.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
+#include <EngineAudio/AudioVisualization.h>
 #include <EngineAudio/SignalBusListener.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <SoundGraph/SoundGraphParameterValue.h>
@@ -493,6 +494,21 @@ public:
     const SoundAudition& Audition() const noexcept {
         return audition_;
     }
+
+    // 월드 표시(3.61.4절 AU8b2 — AudioWorldSubsystem이 그린다).
+    // - ReverbZoneCount·ReverbZoneAt: 등록된 영역이다(모든 scene). 범위 밖이면 id 0이다.
+    // - SetVisualizedPlayback: 감쇠 모양을 이 재생만 그리게 한다. 끝났거나 빈 handle이면 모두
+    // 그린다.
+    // - VisualizationSettings: audio.visualize.* 값이다(설정 문맥이 없거나 디버그 그리기가 빠진
+    //   빌드면 꺼짐).
+    uint32 ReverbZoneCount() const noexcept {
+        return static_cast<uint32>(reverbZones_.Size());
+    }
+
+    AudioReverbZoneSnapshot ReverbZoneAt(uint32 index) const noexcept;
+    void SetVisualizedPlayback(PlaybackHandle handle) noexcept;
+    PlaybackHandle VisualizedPlayback() const noexcept;
+    AudioVisualizationSettings VisualizationSettings() const noexcept;
 
     // 콘솔이 받은 글자(에셋 id 또는 "/Game/..." 경로)를 에셋으로 바꾼다. 경로는 resolver가 있으면
     // 그것이, 없으면 엔진의 에셋이 찾는다. 오류: 없는 경로 NotFound, 둘 다 없으면 NotReady.
@@ -1223,6 +1239,7 @@ private:
     uint64 nextPlaybackOrder_ = 1;
     SoundAudition audition_;
     bool auditionDirty_ = false;
+    PlaybackHandle visualizedPlayback_;
     // 콘솔의 경로 조회에 쓴다(에셋이 없는 실행이면 null). 오디오보다 뒤에 정리된다.
     EngineAssetsSubsystem* assets_ = nullptr;
     SoundPathResolver soundPathResolver_;

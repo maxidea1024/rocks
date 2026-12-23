@@ -387,6 +387,8 @@ private:
         // ramp target)이다.
         bool occlusionPending = false;
         bool occlusionChecked = false;
+        // 마지막 차폐 질의의 답이다(들여다보기 — 3.61.3절).
+        bool occluded = false;
         // 마지막 요청 순번이다(늦게 온 옛 요청의 응답을 새 요청의 답으로 받지 않게).
         uint32 occlusionSequence = 0;
         uint64 occlusionCheckFrame = 0;

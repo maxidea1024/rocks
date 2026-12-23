@@ -194,6 +194,51 @@ constinit cvar::CVar<int32> FocusInitializeOnFirstUpdateVar =
             "interpolates from out of focus. Read every frame.")
         .Range(0, 1);
 
+// 월드 표시(3.61.4절, UE Audio3dVisualize·au.3dVisualize.*)다. 벽 너머의 소리를 보이므로 치트다.
+constinit cvar::CVar<int32> VisualizeVar =
+    cvar::Var("audio.visualize", 0)
+        .Help("1 draws playing sounds in the world. Read every frame.")
+        .Range(0, 1)
+        .Cheat();
+
+constinit cvar::CVar<int32> VisualizeModeVar =
+    cvar::Var("audio.visualize.mode", static_cast<int32>(AudioVisualizationMode::Volume))
+        .Help("Sound color: 0 none, 1 volume, 2 volume in dB, 3 distance, 4 one color per "
+              "playback, 5 occlusion.")
+        .Range(static_cast<int32>(AudioVisualizationMode::Off),
+               static_cast<int32>(AudioVisualizationMode::Occlusion))
+        .Cheat();
+
+constinit cvar::CVar<int32> VisualizeSourceVar =
+    cvar::Var("audio.visualize.source", static_cast<int32>(AudioVisualizationSource::All))
+        .Help("Sounds to draw: 0 all, 1 only sounds on components, 2 only the others.")
+        .Range(static_cast<int32>(AudioVisualizationSource::All),
+               static_cast<int32>(AudioVisualizationSource::Others))
+        .Cheat();
+
+constinit cvar::CVar<int32> VisualizeVirtualVar =
+    cvar::Var("audio.visualize.virtual", 1)
+        .Help("1 also draws virtual sounds as blue crosses.")
+        .Range(0, 1)
+        .Cheat();
+
+constinit cvar::CVar<int32> VisualizeListenersVar = cvar::Var("audio.visualize.listeners", 0)
+                                                        .Help("1 also draws the audio listener.")
+                                                        .Range(0, 1)
+                                                        .Cheat();
+
+constinit cvar::CVar<int32> VisualizeAttenuationVar =
+    cvar::Var("audio.visualize.attenuation", 0)
+        .Help("1 also draws the attenuation shapes of playing sounds.")
+        .Range(0, 1)
+        .Cheat();
+
+constinit cvar::CVar<int32> VisualizeReverbVar =
+    cvar::Var("audio.visualize.reverb", 0)
+        .Help("1 also draws reverb zones; the zone the listener is in is yellow.")
+        .Range(0, 1)
+        .Cheat();
+
 // 차폐(3.42.7절, UE
 // DefaultOcclusionCheckInterval·au.DisableOcclusion·au.EnableOcclusionFilterScale).
 constinit cvar::CVar<float> OcclusionCheckIntervalVar =
@@ -317,6 +362,18 @@ GraphSettings GraphFromSettings() noexcept {
     return settings;
 }
 
+AudioVisualizationSettings VisualizationFromSettings() noexcept {
+    AudioVisualizationSettings settings;
+    settings.enabled = VisualizeVar.Get() != 0;
+    settings.mode = static_cast<AudioVisualizationMode>(VisualizeModeVar.Get());
+    settings.source = static_cast<AudioVisualizationSource>(VisualizeSourceVar.Get());
+    settings.virtualPlaybacks = VisualizeVirtualVar.Get() != 0;
+    settings.listeners = VisualizeListenersVar.Get() != 0;
+    settings.attenuation = VisualizeAttenuationVar.Get() != 0;
+    settings.reverbZones = VisualizeReverbVar.Get() != 0;
+    return settings;
+}
+
 VirtualizationSettings VirtualizationFromSettings() noexcept {
     VirtualizationSettings settings;
     settings.enabled = VirtualEnabledVar.Get() != 0;
@@ -350,7 +407,8 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar,
         GraphSeedVar, GraphBudgetPercentVar, GraphBudgetBlocksVar, SubtitlesEnabledVar,
         AudioGraphsCommand, AudioInputsCommand, AudioMuteCommand, AudioSoloCommand,
-        AudioClearMutesCommand);
+        AudioClearMutesCommand, VisualizeVar, VisualizeModeVar, VisualizeSourceVar,
+        VisualizeVirtualVar, VisualizeListenersVar, VisualizeAttenuationVar, VisualizeReverbVar);
 }
 
 uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {

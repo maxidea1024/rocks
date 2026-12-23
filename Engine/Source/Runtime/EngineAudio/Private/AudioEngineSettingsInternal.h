@@ -9,6 +9,7 @@
 #include <Config/CVarGroup.h>
 #include <Config/CVarHandle.h>
 #include <Core/Diagnostics/LogCategory.h>
+#include <EngineAudio/AudioVisualization.h>
 
 // EngineAudio 안에서 같이 쓰는 CVar 핸들·상수·로그 범주다(3.35.10절).
 namespace rocks {
@@ -115,6 +116,8 @@ inline constexpr float MaxVirtualUpdateSeconds = 60.0f;
 
 // audio.virtual.* CVar 값을 묶음 값으로 모은다(설정 문맥이 있을 때만 부른다).
 VirtualizationSettings VirtualizationFromSettings() noexcept;
+// audio.visualize.* 값이다(3.61.4절 — 설정 문맥이 있을 때만 부른다).
+AudioVisualizationSettings VisualizationFromSettings() noexcept;
 // audio.graph.* 값이다(3.57.5·3.57.8절).
 GraphSettings GraphFromSettings() noexcept;
 inline constexpr float DefaultGraphBudgetPercent = 50.0f;
