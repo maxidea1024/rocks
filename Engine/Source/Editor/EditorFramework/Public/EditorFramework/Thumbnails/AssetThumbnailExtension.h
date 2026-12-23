@@ -12,7 +12,15 @@
 #include <Object/AssetId.h>
 #include <UiCore/Rendering/UiTexture.h>
 
+namespace rocks {
+
+class AssetManager;
+
+} // namespace rocks
+
 namespace rocks::editor {
+
+class AssetThumbnailPixelJob;
 
 // 썸네일 하나를 만드는 일감이다(Docs/Design/RocksStrata 52.4절 7). 편집기 모듈이 자기 에셋 타입의
 // 그리는 법을 구현하고, 썸네일 서비스가 프레임마다 Prepare → Draw(한 번) → IsDrawn 순으로 부른다.
@@ -30,6 +38,12 @@ public:
     virtual Result<void> Draw(ui::UiTextureId target) noexcept = 0;
     // Draw가 건 그리기가 프레임에 실렸는가다. 참이면 서비스가 target을 읽는다.
     virtual Result<bool> IsDrawn() noexcept = 0;
+
+    // 픽셀을 직접 채우는 일감이면 자기 자신이다. 그때는 Prepare 다음에 Draw·IsDrawn 대신 Paint를
+    // 부른다.
+    virtual AssetThumbnailPixelJob* AsPixelJob() noexcept {
+        return nullptr;
+    }
 };
 
 // 무대를 빌리는 함수다. 처음이면 만든다. 무대는 일감보다 오래 산다. 오류: 무대를 등록한 모듈이
@@ -43,6 +57,9 @@ struct AssetThumbnailArgs {
     // 색인이 아는 에셋 타입이다(등록한 타입의 파생일 수 있다).
     TypeId type;
     AssetEditorPreviewArgs preview{};
+    // 에셋 객체를 로드하는 viewport AssetManager다(없으면 null). 저장하지 않은 변경이 있으면 그
+    // 모습을 준다. 일감보다 오래 산다.
+    AssetManager* assets = nullptr;
     // 장면으로 그리는 일감이 쓰는 무대다(만드는 함수 안에서 부른다).
     AssetThumbnailStageLender stage{};
     // 그림 긴 변의 최대 픽셀 수다.

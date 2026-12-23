@@ -325,6 +325,34 @@ TEST(AssetThumbnailService_DropsStaleRead) {
     CHECK(rig.store.Has(rig.KeyOf(AxleId)));
 }
 
+// 픽셀을 직접 채우는 일감은 렌더 타깃과 읽기 없이 끝난다. 채우지 못하면 실패다.
+TEST(AssetThumbnailService_PaintsPixelsWithoutTarget) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.jobs.paintsPixels = true;
+    rig.jobs.isReady = false;
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    for (uint32 step = 0; step < 4; ++step) {
+        rig.service->Tick(rig.now);
+    }
+
+    CHECK(rig.jobs.painted == 0);
+    CHECK(rig.renderer.LiveTextures() == 0);
+    rig.jobs.isReady = true;
+    rig.service->Tick(rig.now);
+    // 같은 Tick에 그림이 되고 텍스처는 그 그림 하나다.
+    CHECK(rig.jobs.painted == 1);
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+    CHECK(rig.renderer.LiveTextures() == 1);
+    CHECK(rig.store.Has(rig.KeyOf(AxleId)));
+
+    rig.jobs.paintError = ErrorCode::InvalidArgument;
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
+    CHECK(!rig.store.Has(rig.KeyOf(WheelId)));
+}
+
 // 등록이 없는 타입은 그 종류의 등록을 쓴다. 등록이 빠지면 일감을 놓고 그림을 내린다.
 TEST(AssetThumbnailService_FollowsRegistrations) {
     ThumbnailRig rig;

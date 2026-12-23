@@ -1,6 +1,6 @@
 # Rocks Strata — 52. 에셋 썸네일(ST8b 상세 설계)
 
-개정 7(2026-12-23 — ST8b1–ST8b4 리뷰 반영). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
+개정 9(2026-12-23 — ST8b5b 커브, 픽셀을 직접 채우는 일감). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
 
 ## 52. 에셋 썸네일
 
@@ -20,6 +20,9 @@ UE 5.8(`Engine/Source/Editor/` 아래):
 | 궤도 각은 메시가 Pitch −11.25·Yaw −157.5, 머티리얼은 구에 Pitch −35·Yaw −180이다. 이 yaw는 물체를 돌리는 각이라 카메라 yaw는 `90 − 궤도 yaw`다(메시 −112.5, 머티리얼 −90). UI 머티리얼처럼 평면이어야 하는 것은 정면 평면이다. 메시는 LOD 0으로 고정한다 | `SceneThumbnailInfo.cpp`, `SceneThumbnailInfoWithPrimitive.cpp`, `ThumbnailHelpers.cpp` |
 | 텍스처는 화면에 그대로 그린다. cube는 2:1로 펼친다. 알파는 UI 묶음 텍스처에서만 바둑판 위에 섞는다 | `TextureThumbnailRenderer.cpp` |
 | 타일 크기는 Tiny부터 Huge까지 여섯이고 Ctrl+휠로 바꾼다 | `SAssetView.cpp` 253행, 2956행 |
+| 스칼라·벡터 커브는 검은 바탕에 채널마다 선 하나다(벡터는 빨강·초록·파랑). 키가 둘보다 적으면 가운데 가로선이다 | `CurveThumbnailRenderer.cpp` |
+| 색 커브는 시간 0–1의 색을 왼쪽에서 오른쪽으로 칠한 띠다 | `CurveLinearColor.cpp` `DrawThumbnail` |
+| 소리는 세로줄마다 그 구간 표본 크기의 평균을 채널 가운데에서 위아래로 그린다 | `SoundWaveThumbnailRenderer.cpp` |
 
 Rocks 코드:
 
@@ -54,6 +57,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
   ├ 파일: Intermediate/Thumbnails/<앞 두 글자>/<열쇠>.png — 읽기·쓰기는 워커
   └ 만들기: 한 번에 하나(편집기 모듈이 등록한 일감)
         ├ 텍스처: 텍스처 미리보기 그리기 길
+        ├ 커브: CPU에서 픽셀을 직접 채움(EditorThumbnails)
         └ 장면: 무대 하나(EditorViewport가 등록 — EditorPreviewScene)
 ```
 
@@ -89,6 +93,8 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - `IsDrawn()`: 그리기가 프레임에 실렸으면 참이다. 그 뒤 서비스가 읽는다.
 - 어느 단계든 오류면 그 열쇠는 실패다(STD346). 일감을 놓으면 쥔 것을 모두 놓는다.
 - 만드는 동안 열쇠가 바뀌었으면 결과를 버리고 처음부터 다시 한다.
+- GPU가 필요 없는 그림은 `AssetThumbnailPixelJob`이다. `Prepare` 뒤에 `Draw`·`IsDrawn` 대신 `Paint(image)`가 RGBA8 이미지를 채운다. 렌더 타깃을 만들지 않고 읽기도 걸지 않는다.
+- 에셋 객체가 필요한 일감은 `AssetThumbnailArgs::assets`(viewport `AssetManager`)로 비동기 로드한다. 저장하지 않은 변경도 이 길로 보인다(50장).
 
 **8. 저장소.** 읽기는 한 번에 여덟까지 워커 하나에 맡긴다. PNG는 256을 넘거나 RGBA8이 아니면 깨진 것으로 본다. 읽은 파일의 수정 시각이 하루보다 오래됐으면 지금으로 바꾼다(정리 순서가 쓴 순서를 따른다).
 
@@ -110,6 +116,13 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 에셋 선택기의 타일은 Medium이다.
 - `ListView`는 Ctrl+휠을 처리하지 않고 바깥에 넘긴다(UE `STableViewBase::OnMouseWheel`).
 
+**12. 커브 그리기.** 전용 편집기가 없는 종류의 그리는 법은 새 에디터 모듈 `EditorThumbnails`가 등록한다. 크기는 256 × 256이고 바탕은 불투명한 검정이다.
+- 스칼라 커브는 회색 선 하나, 벡터 커브는 X 빨강·Y 초록·Z 파랑 선이다. 가로는 모든 채널의 키 시간 범위, 세로는 값 범위(`TryGetTimeRange`·`TryGetValueRange`)이고 네 변에 10분의 1씩 비운다.
+- 값 범위가 0이면 가운데 가로선이다. 키가 없는 채널은 그리지 않는다. 모든 채널에 키가 없으면 회색 가운데 선 하나다.
+- 선 두께는 3픽셀이고 가장자리를 부드럽게 한다. UE의 1.5픽셀은 타일로 줄이면 흐려진다.
+- 색 커브는 시간 0–1의 색 띠다(조정값 적용). 알파는 보이지 않는다. 1을 넘는 색은 1로 자른다.
+- 값이 유한하지 않은 커브는 실패다(STD346).
+
 ### 52.5 단계
 
 | 단계 | 내용 | 완료 조건 |
@@ -118,7 +131,11 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 | ST8b2 | 썸네일 World, 정적 메시·머티리얼·머티리얼 instance | 세 종류의 타일 그림을 캡처해 UE와 비교한다. 쓰는 텍스처를 고치면 그림이 바뀐다 |
 | ST8b3 | `AssetThumbnail` 요소를 선택기·Inspector 에셋 칸에 놓기, 저장하지 않은 변경 | 세 자리에서 같은 그림이 보인다. 편집기에서 색을 바꾸면 타일도 바뀐다 |
 | ST8b4 | 타일 크기 여섯(View Options 메뉴, Ctrl+휠, 사용자 설정에 저장) | 크기를 바꾸고 다시 띄워도 남는다 |
-| ST8b5 | 나머지 종류: 스킨 메시, 커브, 글꼴, 소리 파형, 레벨(저장할 때 화면), Plume, Prefab | 종류마다 캡처한다 |
+| ST8b5a | 스킨 메시: 정적 메시와 같은 무대·카메라에 기본 자세로 세운다. 무대의 World는 Tick하지 않으므로 로드 뒤 일감이 skinning을 한 번 계산한다 | 뼈대가 있는 메시의 타일을 캡처한다 |
+| ST8b5b | 픽셀을 직접 채우는 일감, `EditorThumbnails` 모듈, 커브 셋 | 커브 셋의 타일을 캡처한다 |
+| ST8b5c | 소리 파형. 쿠킹한 소리에는 원본 PCM이 없으므로 에디터 패키지의 원본을 워커가 읽는다 | 소리 타일을 캡처한다. 긴 소리를 만드는 동안 화면이 멈추지 않는다 |
+| ST8b5d | Skeleton·애니메이션·Prefab(무대) | 종류마다 캡처한다 |
+| ST8b5e | 레벨(저장할 때 화면), 글꼴, Plume | 종류마다 캡처한다 |
 
 선행은 AP2·AP3a·AP3b·TE1이다. 에셋마다 저장하는 카메라 방향(UE Edit Mode)과 마우스를 올렸을 때 실시간으로 움직이는 그림은 ST8b5 뒤에 정한다.
 
@@ -129,6 +146,7 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 메모리·파일: 토큰이 쥔 그림은 남음, 상한을 넘으면 오래된 것부터 버림, 깨진 PNG를 지우고 다시 만듦, 쓰다 끊긴 임시 파일을 읽지 않음.
 - 서비스 시험은 만들기와 읽기를 가짜로 바꿔 순서를 직접 진행한다. 시간을 기다리지 않는다.
 - self-test: 텍스처(`/Engine/Editor/Sprites`)·정적 메시(`/Engine/BasicShapes`)·머티리얼(`/Engine/Editor/Preview`) 폴더를 차례로 열고, 그림이 모두 준비되면 타일을 `AssetThumbnails.ppm`·`AssetThumbnailMeshes.ppm`·`AssetThumbnailMaterials.ppm`으로 찍는다. 이어서 가장 작은 크기와 가장 큰 크기를 `AssetThumbnailsTiny.ppm`·`AssetThumbnailsHuge.ppm`으로 찍고 이름의 보임을 본다.
+- 커브: 빈 커브·키 하나·값 범위 0의 선 자리, 채널 색, 계단 보간의 세로 선, 색 띠의 양 끝, 유한하지 않은 값의 실패, 픽셀 일감이 렌더 타깃을 만들지 않음.
 - 설정: 단계마다 저장하고 다시 읽은 값이 같음, 붙지 않은 동안은 자기 값.
 
 ### 52.7 개정 이력
@@ -142,3 +160,5 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 | 5 | 2026-12-23 | ST8b3 구현 세부: 저장하지 않은 변경은 편집본 번호를 열쇠에 섞고 메모리에만 둠(STD345, 2), 새 판으로 바꾸는 중에는 만들지 않음(STD347), Inspector 에셋 칸(10) |
 | 6 | 2026-12-23 | ST8b4 구현 세부(11): 단계 값, Tiny의 툴팁과 이름 고치기, 저장하는 설정, Ctrl+휠을 목록이 바깥에 넘김 |
 | 7 | 2026-12-23 | 리뷰 반영: 열린 메뉴는 만들기를 막지 않음과 편집본 먼저(STD343), 차례 넘기기(STD348), 미리 읽기를 뺌(1), 무대 에셋과 판 번호(2), 폴더 정리 시점(9), 휠 모으기와 한 번만의 맞춤(11) |
+| 8 | 2026-12-23 | ST8b5를 a(스킨 메시)와 b(나머지)로 나눔. ST8b5a 구현 |
+| 9 | 2026-12-23 | ST8b5b를 커브로 좁히고 나머지를 c·d·e로 나눔. 픽셀을 직접 채우는 일감과 에셋 로드(7), 커브 그리기(12), `EditorThumbnails` 모듈 |
