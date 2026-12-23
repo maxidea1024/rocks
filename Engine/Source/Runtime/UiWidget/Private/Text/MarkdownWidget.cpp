@@ -19,7 +19,7 @@ Result<SharedPtr<Element>> MarkdownWidget::BuildElement(ObjectRegistry& objects)
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
-    shaper_ = tree.Value().Get().Value()->GetTextShaper();
+    shaper_ = tree.Value().Get().Value()->FindTextShaper(objects);
     auto view = SharedPtr<MarkdownView>::TryMake(allocator_, allocator_, shaper_);
     if (!view) {
         shaper_.Reset();
@@ -30,7 +30,7 @@ Result<SharedPtr<Element>> MarkdownWidget::BuildElement(ObjectRegistry& objects)
     auto ready = element.Initialize({.font = {.size = fontSize_}});
     if (ready) {
         // 선택·복사는 WidgetTree의 클립보드를 쓴다(28.6절).
-        element.SetPlatform(tree.Value().Get().Value()->GetPlatform());
+        element.SetPlatform(tree.Value().Get().Value()->FindPlatform(objects));
         element.SetSelectable(selectable_);
     }
 

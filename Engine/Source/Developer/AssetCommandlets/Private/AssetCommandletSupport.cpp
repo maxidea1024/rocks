@@ -26,6 +26,33 @@ bool FailOnOutOfMemory(ErrorCode error, Result<int32>& failure) noexcept {
 
 } // namespace
 
+bool CollectPluginModules(CommandletOutput& output, Allocator& allocator, StringView command,
+                          const ProjectLayout& layout, const ModuleLoader& modules,
+                          ProjectPluginModules& plugins, Result<int32>& failure) noexcept {
+    if (auto collected = plugins.Collect(layout, modules); !collected) {
+        if (!FailOnOutOfMemory(collected.Error(), failure)) {
+            failure = Fail(output, allocator, command, 1, "{}: {}",
+                           ErrorCodeName(collected.Error()), plugins.ErrorText());
+        }
+
+        return false;
+    }
+
+    for (const StringView name : plugins.NotLinked()) {
+        // 종료 코드를 바꾸지 않는 줄이다(쓰기 실패만 명령 오류).
+        auto warned = Fail(output, allocator, command, 0,
+                           "warning: {}: plugin module is not linked into this host; its asset "
+                           "types are not available",
+                           name);
+        if (!warned) {
+            failure = Move(warned);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool OpenProject(CommandletOutput& output, Allocator& allocator, StringView command,
                  StringView project, StringView engineDirectory, ProjectLayout& layout,
                  Result<int32>& failure, AssetSessionScope scope) noexcept {
@@ -251,6 +278,15 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
                                  ErrorCodeName(held.Error()), session.layout.Root(), what);
             return false;
         }
+    }
+
+    if (scope != AssetSessionScope::EngineOnly) {
+        if (!CollectPluginModules(output, allocator, command, session.layout,
+                                  *session.context->modules, session.plugins, failure)) {
+            return false;
+        }
+
+        session.types.SetExtraModules(session.plugins.Linked());
     }
 
     if (auto started = session.types.Start(); !started) {

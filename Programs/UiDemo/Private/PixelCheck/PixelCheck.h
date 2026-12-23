@@ -1,13 +1,14 @@
 #pragma once
 
+#include "PixelSandboxScenes.h"
+
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
-#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <TextLayout/CompositeFont.h>
 
 namespace rocks::ui {
 
-class Element;
 class FontText;
 class UiRenderer;
 class VectorImageAtlas;
@@ -37,19 +38,16 @@ struct PixelCheckOptions {
     bool software = false;
     StringView adapter;
     StringView lane;
-    // 장면 `SandboxHud`의 루트(TestContent 쿠킹 HUD — PixelSandboxHud.h, Docs/Design/UiToolkit/
-    // 51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 1항)다. null이면 sandboxHudCookRoot에 쿠킹이
-    // 없다는 뜻이다: 대조는 Warning 뒤 그 장면만 건너뛰고, 기준 쓰기는 실패다.
-    SharedPtr<Element> sandboxHud;
-    StringView sandboxHudCookRoot;
-    // 쿠킹은 있으나 읽지 못했다(낡은 쿠킹 — 원인은 로드가 Error로 남겼다). 그 장면만 실패로 세고
-    // 다른 장면은 그대로 판정한다(51.10절 UG6b 1항, 개정 54).
-    bool sandboxHudFailed = false;
+    // 테이블 장면 뒤에 보는 쿠킹 장면(TestContent의 Sandbox 화면 — PixelSandboxScenes.h)과 그 쿠킹
+    // 루트다. 쿠킹이 없는 장면은 대조면 Warning 뒤 건너뛰고 기준 쓰기면 실패다. 읽지 못한 장면(낡은
+    // 쿠킹)은 그 장면만 실패로 세고 다른 장면은 그대로 판정한다.
+    Span<const CookedPixelScene> cookedScenes;
+    StringView cookRoot;
 };
 
-// UV6 픽셀 비교를 한다(Docs/Design/UiToolkit 49.4절 UO3a–UO3c — `UiDemo --pixel-check`). 장면 테이블
-// (PixelScenes)의 장면마다 수동 시계 앱으로 배치해 오프스크린 타깃에 그리고(RecordAndCapture —
-// 갤러리 스냅샷과 같은 길) 읽은 RGBA8을 본다.
+// UV6 픽셀 비교를 한다(Docs/Design/UiToolkit 49.4절 UO3a–UO3c — `UiDemo --pixel-check`). 장면
+// 테이블 (PixelScenes)의 장면마다 수동 시계 앱으로 배치해 오프스크린 타깃에 그리고(RecordAndCapture
+// — 갤러리 스냅샷과 같은 길) 읽은 RGBA8을 본다.
 // - 표면 경로 장면(PixelSceneSurfaces::Require)은 표면 pass가 없으면 실패다.
 // - 허용 영역 마스크가 있는 장면은 먼저 clip 누수를 센다(PixelMask — 마스크 밖·회전 경계 띠 밖
 //   화소가 바탕색과 다르면 누수). 누수가 하나라도 있으면 그 장면은 실패다(기준 쓰기도 하지 않고

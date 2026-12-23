@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <TextLayout/LineBreaks.h>
 #include <TextLayout/TextShaper.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 
@@ -99,7 +100,79 @@ bool Boundaries(Fixture& fixture, text::TextBoundaryKind kind, StringView text, 
     return true;
 }
 
+bool LineBreaks(Fixture& fixture, StringView text, StringView culture, text::HangulWrapping hangul,
+                Span<const usize> expected) noexcept {
+    Array<usize> found(fixture.allocator);
+    if (!text::FindLineBreaks(*fixture.backend, text, culture, hangul, found) ||
+        found.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < expected.Size(); ++index) {
+        if (found[index] != expected[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
+
+// 한글 줄바꿈(UiToolkit 20장): 단어 단위는 앞뒤가 모두 한글 음절인 줄 경계만 뺀다.
+TEST(TextLayoutBackend_LineBreaksKeepHangulWordsTogether) {
+    Fixture fixture;
+    REQUIRE(fixture.Create());
+    using enum text::HangulWrapping;
+
+    // 공백 뒤만 남는다. 음절 단위는 ICU 경계 그대로다.
+    const usize words[] = {13, 23, 26};
+    CHECK(LineBreaks(fixture, "방앗간에 닿아야 해", "ko", Word, words));
+    CHECK(LineBreaks(fixture, "방앗간에 닿아야 해", "", Word, words));
+    const usize syllables[] = {3, 6, 9, 13, 16, 19, 23, 26};
+    CHECK(LineBreaks(fixture, "방앗간에 닿아야 해", "ko", Syllable, syllables));
+    CHECK(Boundaries(fixture, text::TextBoundaryKind::Line, "방앗간에 닿아야 해", "ko", syllables));
+
+    // 한글과 다른 글자 사이의 경계는 남는다.
+    const usize latin[] = {6, 7, 13};
+    CHECK(LineBreaks(fixture, "가나A다라", "ko", Word, latin));
+    const usize han[] = {3, 6, 9};
+    CHECK(LineBreaks(fixture, "한漢글", "ko", Word, han));
+
+    // 금칙: 여는 괄호 뒤·닫는 괄호 앞·마침표 앞에서는 나누지 않는다.
+    const usize brackets[] = {6, 14};
+    CHECK(LineBreaks(fixture, "가나(다라)", "ko", Word, brackets));
+    const usize period[] = {11, 17};
+    CHECK(LineBreaks(fixture, "가나다. 라마", "ko", Word, period));
+
+    // 강제 줄바꿈 뒤 경계는 남는다.
+    const usize newline[] = {4, 7};
+    CHECK(LineBreaks(fixture, "가\n나", "ko", Word, newline));
+}
+
+// 한글 음절이 아닌 글자(한자·가나·자모)의 경계는 두 방식이 같다(UE IsHangul 범위).
+TEST(TextLayoutBackend_LineBreaksLeaveOtherScriptsAlone) {
+    Fixture fixture;
+    REQUIRE(fixture.Create());
+    const usize cjk[] = {3, 6, 9};
+    // 조합형 자모 두 음절(U+1100 U+1161 U+1102 U+1161)이다.
+    constexpr StringView Jamo = "\xE1\x84\x80\xE1\x85\xA1\xE1\x84\x82\xE1\x85\xA1";
+    const usize jamo[] = {6, 12};
+    for (const text::HangulWrapping method :
+         {text::HangulWrapping::Word, text::HangulWrapping::Syllable}) {
+        CHECK(LineBreaks(fixture, "日本語", "ja", method, cjk));
+        CHECK(LineBreaks(fixture, "你好吗", "zh", method, cjk));
+        CHECK(LineBreaks(fixture, "かなカ", "ja", method, cjk));
+        CHECK(LineBreaks(fixture, Jamo, "ko", method, jamo));
+        CHECK(LineBreaks(fixture, "", "ko", method, {}));
+    }
+
+    // 잘못된 UTF-8은 backend의 InvalidArgument 그대로다.
+    Array<usize> found(fixture.allocator);
+    auto bad = text::FindLineBreaks(*fixture.backend, StringView("\xFF", 1), "ko",
+                                    text::HangulWrapping::Word, found);
+    CHECK(!bad && bad.Error() == ErrorCode::InvalidArgument);
+}
 
 TEST(TextLayoutBackend_BoundariesUseIcuData) {
     Fixture fixture;
