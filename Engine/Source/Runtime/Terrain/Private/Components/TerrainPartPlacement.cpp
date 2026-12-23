@@ -41,7 +41,10 @@ Result<void> PlaceTerrainPart(PrimitiveComponent& part, StringView kind, ObjectH
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (part.Parent().IsNull()) {
+    // 부모가 없던 부품의 transform은 주인 기준이 아니다(지운 component를 되살릴 때는 떼면서 남은
+    // World transform이다). 어긋난 자료가 아니므로 Warning 없이 자리를 정한다.
+    const bool arrivedDetached = part.Parent().IsNull();
+    if (arrivedDetached) {
         if (auto attached = part.AttachTo(root); !attached) {
             Log::Error(LogTerrain,
                        "{Kind} at section ({X}, {Y}) rejected: it could not be attached to its "
@@ -67,11 +70,15 @@ Result<void> PlaceTerrainPart(PrimitiveComponent& part, StringView kind, ObjectH
         return Result<void>::Success();
     }
 
-    Log::Warning(LogTerrain,
-                 "{Kind} at section ({X}, {Y}) had relative location ({OldX}, {OldY}, {OldZ}) "
-                 "that disagrees with its section base; moved to ({NewX}, {NewY}, 0)",
-                 kind, sectionBase.x, sectionBase.y, current.translation.x, current.translation.y,
-                 current.translation.z, expected.translation.x, expected.translation.y);
+    if (!arrivedDetached) {
+        Log::Warning(LogTerrain,
+                     "{Kind} at section ({X}, {Y}) had relative location ({OldX}, {OldY}, {OldZ}) "
+                     "that disagrees with its section base; moved to ({NewX}, {NewY}, 0)",
+                     kind, sectionBase.x, sectionBase.y, current.translation.x,
+                     current.translation.y, current.translation.z, expected.translation.x,
+                     expected.translation.y);
+    }
+
     if (auto moved = part.SetRelativeTransform(expected); !moved) {
         Log::Error(LogTerrain,
                    "{Kind} at section ({X}, {Y}) rejected: its relative transform could not be "

@@ -69,14 +69,19 @@ Term TransformTerm(GraphFixture& fixture, Term base, const AxisSpec& axis) noexc
                         Constant2(fixture, axis.panU, axis.panV));
 }
 
+// float2 좌표를 Emissive에 이을 수 있게 셋째 성분 0을 붙인다(float2는 float3로 바뀌지 않는다).
+Term PadToFloat3(GraphFixture& fixture, Term coords) noexcept {
+    return CombineTerms(fixture, "Material.Append", coords, Term{AddConstant(fixture, 0.0f)});
+}
+
 // properties의 노드가 expected(GraphFixture&)가 짠 식과 IR hash까지 같은가다.
 template <typename ExpectedFn>
 bool CoordsMatch(TerrainNodeEnv& scene, const TerrainLayerCoordsProperties& properties,
                  ExpectedFn&& expected) noexcept {
     GraphFixture left(scene.env);
-    GraphMath(left).Emit(CoordsNode(left, properties));
+    GraphMath(left).Emit(PadToFloat3(left, CoordsNode(left, properties)));
     GraphFixture right(scene.env);
-    GraphMath(right).Emit(expected(right));
+    GraphMath(right).Emit(PadToFloat3(right, expected(right)));
     MaterialTranslation out(scene.env.allocator);
     MaterialTranslation builtin(scene.env.allocator);
     return scene.Translate(left, out) && scene.Translate(right, builtin) && out.succeeded &&

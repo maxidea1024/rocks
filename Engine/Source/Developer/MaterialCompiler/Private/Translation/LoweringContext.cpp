@@ -682,14 +682,6 @@ Result<IrValueId> LoweringContext::ContextValue(StringView name,
         frequency = IrFrequency::Vertex;
     }
 
-    if (translator_.Context() == EvaluationContext::Pixel && value.name == StringView("TexCoord") &&
-        arguments.Size() == 1) {
-        const IrValue& slot = Builder().Value(arguments[0]);
-        if (slot.op == IrOp::Constant) {
-            translator_.NotePixelTexCoord(static_cast<uint32>(slot.immediate[0]));
-        }
-    }
-
     const IrExternVariant variant =
         translator_.Context() == EvaluationContext::VertexPrevious && value.hasPrevious
             ? IrExternVariant::Previous

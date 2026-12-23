@@ -576,6 +576,7 @@ TEST(TerrainEditor_CollisionReserveLayerInfo) {
     ReserveCollisionTable table;
     TerrainEditorMerge merge(world, editor.History(), paint, table);
     REQUIRE(merge.Attach());
+    REQUIRE(scene.Subsystem().RequestFullMerge(ReserveGrassTerrainGuid, ReserveSettleKinds));
     ReserveSettle(editor, merge);
     const uint32 calls = table.layerCalls;
     REQUIRE(calls > 0u);

@@ -352,14 +352,12 @@ TEST(WorldIntegration_RenderSceneEditorSelectionGroupsByActor) {
     CHECK(first != outlineOf(frame.packets[0].changes.adds[1].desc.flags));
     rig.connection->Commit(true);
 
-    // Selected → SelectedComponent는 색이 같아도 묶음이 바뀌므로 갱신이 간다. 다른 컴포넌트는
-    // 그대로다.
+    // SelectedComponent는 Actor의 묶음에서 자기 묶음으로 옮긴다. 컴포넌트가 하나뿐이면 빈 번호를
+    // 그대로 다시 받고 색도 같으므로 보낼 것이 없다.
     rig.scene->SetEditorSelection(mesh, EditorSelectionMark::SelectedComponent);
     CHECK(rig.scene->GetEditorSelection(mesh) == EditorSelectionMark::SelectedComponent);
     REQUIRE(rig.Frame(frame));
-    REQUIRE(frame.packets[0].changes.flagUpdates.Size() == 1);
-    CHECK((frame.packets[0].changes.flagUpdates[0].flags & SelectionBits) ==
-          render::RenderInstanceEditorSelected);
+    CHECK(frame.packets[0].changes.flagUpdates.IsEmpty());
     rig.connection->Commit(true);
     REQUIRE(rig.Settle());
 }

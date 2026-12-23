@@ -1,8 +1,9 @@
 #pragma once
 
 // 지형 component 더하기와 지우기 시험의 공용 틀이다(Docs/Design/Terrain 7.9.8절 — 에디터 데이터
-// 빌드): 작은 지형 만들기, 병합 처리, component의 병합 높이와 법선 비교. TerrainComponentOpsTests,
-// TerrainAddCandidatesTests, TerrainEditorComponentsTests가 쓴다.
+// 빌드): 작은 지형 만들기, 병합 처리, component의 편집 소스와 병합 결과 비교.
+// TerrainComponentAddTests, TerrainComponentRemoveTests, TerrainAddCandidatesTests,
+// TerrainEditorComponentsTests가 쓴다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -103,15 +104,39 @@ inline ObjectHandle PartsComponent(World& world, const Guid& guid, IntVec2 key) 
     return info != nullptr ? info->FindComponent(key) : ObjectHandle{};
 }
 
-// component 하나의 병합 결과와 첫 edit layer 높이의 사본이다.
+// component 하나의 편집 소스와 병합 결과의 사본이다.
 struct PartsValues {
     IntVec2 key;
     ObjectHandle component{};
+    // 첫 edit layer의 높이다.
     Array<uint16> layerHeights{TerrainAllocator()};
+    // 모든 edit layer 항목이다(높이, weight, alpha).
+    Array<TerrainEditLayerData> layers{TerrainAllocator()};
     Array<uint16> heights{TerrainAllocator()};
     Array<uint8> normalX{TerrainAllocator()};
     Array<uint8> normalY{TerrainAllocator()};
+    // 병합 weight 평면을 순서대로 이은 것과 그 칠 layer다.
+    Array<AssetId> weightLayers{TerrainAllocator()};
+    Array<uint8> weights{TerrainAllocator()};
 };
+
+inline bool PartsCopyLayers(const TerrainComponentEditData& data, PartsValues& out) noexcept {
+    for (const TerrainEditLayerData& layer : data.layers) {
+        auto copy = layer.TryClone();
+        if (!copy || !out.layers.TryPushBack(Move(copy.Value()))) {
+            return false;
+        }
+    }
+
+    for (const TerrainMergedWeights& merged : data.merged.weights) {
+        if (!out.weightLayers.TryPushBack(merged.layerInfo) ||
+            !out.weights.TryAppend(merged.weights.View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 // 지형의 모든 component 값을 행 우선으로 읽는다.
 inline bool PartsRead(World& world, const Guid& guid, Array<PartsValues>& out) noexcept {
@@ -128,7 +153,7 @@ inline bool PartsRead(World& world, const Guid& guid, Array<PartsValues>& out) n
         values.key = *info->ComponentKey(component);
         auto read = world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
             const TerrainComponentEditData* data = value.EditData();
-            return data != nullptr && !data->layers.IsEmpty() &&
+            return data != nullptr && !data->layers.IsEmpty() && PartsCopyLayers(*data, values) &&
                    values.layerHeights.TryAppend(data->layers[0].heights.View()).IsOk() &&
                    values.heights.TryAppend(data->merged.heights.View()).IsOk() &&
                    values.normalX.TryAppend(data->merged.normalX.View()).IsOk() &&
@@ -157,7 +182,22 @@ bool PartsSameArray(const Array<T>& left, const Array<T>& right) noexcept {
     return true;
 }
 
-// 두 지형의 칸, 병합 높이, 법선이 모두 같은지다. withHandles면 component handle과 layer 높이도
+// 두 component의 모든 edit layer 항목이 같은지다.
+inline bool PartsSameLayers(const PartsValues& left, const PartsValues& right) noexcept {
+    if (left.layers.Size() != right.layers.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.layers.Size(); ++index) {
+        if (!OpsSameEntry(left.layers[index], right.layers[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 두 지형의 칸과 병합 결과가 모두 같은지다. withHandles면 component handle과 편집 소스 전체도
 // 견준다(같은 지형의 앞뒤 비교).
 inline bool PartsSame(const Array<PartsValues>& left, const Array<PartsValues>& right,
                       bool withHandles) noexcept {
@@ -169,12 +209,13 @@ inline bool PartsSame(const Array<PartsValues>& left, const Array<PartsValues>& 
         const PartsValues& a = left[index];
         const PartsValues& b = right[index];
         if (!(a.key == b.key) || !PartsSameArray(a.heights, b.heights) ||
-            !PartsSameArray(a.normalX, b.normalX) || !PartsSameArray(a.normalY, b.normalY)) {
+            !PartsSameArray(a.normalX, b.normalX) || !PartsSameArray(a.normalY, b.normalY) ||
+            !PartsSameArray(a.weightLayers, b.weightLayers) ||
+            !PartsSameArray(a.weights, b.weights)) {
             return false;
         }
 
-        if (withHandles &&
-            (a.component != b.component || !PartsSameArray(a.layerHeights, b.layerHeights))) {
+        if (withHandles && (a.component != b.component || !PartsSameLayers(a, b))) {
             return false;
         }
     }

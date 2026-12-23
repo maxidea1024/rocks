@@ -548,6 +548,33 @@ TEST(Terrain_ComponentRelativeLocationIsAlignedWithWarning) {
     REQUIRE(world.Shutdown());
 }
 
+// 부모 없이 온 component의 transform은 주인 기준이 아니므로(되살린 component는 World transform을
+// 갖는다) Warning 없이 제자리에 둔다(2.2절 등록 규칙 4).
+TEST(Terrain_DetachedComponentIsPlacedWithoutWarning) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto terrain = world.SpawnActorDeferred<Terrain>();
+    REQUIRE(terrain);
+    auto part = world.AddComponent<TerrainComponent>(terrain.Value());
+    REQUIRE(part);
+    const Transform elsewhere(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(5.0, 6.0, 7.0),
+                              Vec3d(2.0, 2.0, 2.0));
+    REQUIRE(TerrainActorPlace(world, part.Value(), ObjectHandle{}, {TerrainActorComponentQuads, 0},
+                              elsewhere));
+    REQUIRE(world.FinishSpawning(terrain.Value()));
+    CHECK(TerrainActorRegistered(world, part.Value()));
+    CHECK(TerrainActorParent(world, part.Value()) == TerrainActorRoot(world, terrain.Value()));
+    auto placed = TerrainActorRelative(world, part.Value());
+    REQUIRE(placed);
+    CHECK(
+        TerrainActorSameTransform(placed.Value(), TerrainActorAt(TerrainActorComponentQuads, 0.0)));
+    CHECK(logs.Warnings() == 0);
+    CHECK(logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 // 에디터 데이터 빌드: 등록 때 주인 렌더 값 15개가 모두 component에 들어가고(UE
 // UpdatedSharedPropertiesFromActor), 주인 필드 편집 뒤·undo 뒤 모든 component에 다시 들어간다(UE

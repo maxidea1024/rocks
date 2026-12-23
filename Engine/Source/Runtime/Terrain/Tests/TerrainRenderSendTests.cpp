@@ -612,16 +612,17 @@ TEST(Terrain_RenderSendAfterFieldEdits) {
         value.kind = ValueKind::Int32;
         value.signedInteger = number;
         const ObjectHandle targets[] = {target};
-        REQUIRE(EditField(world.Objects(), world.Access(), targets, path.View(), value,
-                          EditChangeKind::Committed, EditOrigin::User));
+        auto edited = EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                                EditChangeKind::Committed, EditOrigin::User);
+        // 쓰기가 거절되어도 Success다. 쓰인 객체 수로 확인한다.
+        REQUIRE(edited);
+        CHECK(edited.Value().written == 1);
     };
 
     const usize from = rig.scene.callCount;
     edit(ObjectTypeIdOf<TerrainComponent>(), pair.components[0], "forcedLod", 1);
     CHECK(rig.scene.Find(SendPairBases[0])->desc.forcedLod == 1);
     CHECK(rig.scene.Find(SendPairBases[1])->desc.forcedLod == -1);
-    edit(ObjectTypeIdOf<TerrainComponent>(), pair.components[0], "translucencySortPriority", 3);
-    CHECK(rig.scene.Find(SendPairBases[0])->desc.translucencySortPriority == 3);
     edit(ObjectTypeIdOf<Terrain>(), pair.terrain, "maxLodLevel", 0);
     CHECK(rig.scene.Find(SendPairBases[1])->desc.lastLodIndex == 0);
 
@@ -637,6 +638,14 @@ TEST(Terrain_RenderSendAfterFieldEdits) {
     CHECK(rig.materials.RuntimeMaterialParent(
               rig.scene.Find(SendPairBases[0])->materials[0].runtime) == combination.Value());
     CHECK(rig.scene.Count(SendCall::RemoveComponent, from) == 0);
+
+    // PrimitiveComponent의 필드는 setter로만 바꾼다. 다음 갱신 지점에서 새 값으로 그린다.
+    REQUIRE(world.With<TerrainComponent>(pair.components[0], [](TerrainComponent& value) noexcept {
+        value.SetTranslucencySortPriority(3);
+    }));
+    REQUIRE(world.Tick(SendStep));
+    REQUIRE(rig.scene.Find(SendPairBases[0]) != nullptr);
+    CHECK(rig.scene.Find(SendPairBases[0])->desc.translucencySortPriority == 3);
     REQUIRE(world.Shutdown());
 }
 #endif

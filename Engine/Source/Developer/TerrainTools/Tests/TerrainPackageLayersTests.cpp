@@ -171,6 +171,8 @@ public:
         out = BodyMaterial{};
         out.source = physicalMaterial;
         out.friction = LayersStoneFriction;
+        // 에셋의 필드는 float이라 기본값도 float을 거친 값이다.
+        out.restitution = static_cast<float>(DefaultPhysicalMaterialRestitution);
         return Result<void>::Success();
     }
 

@@ -164,11 +164,6 @@ public:
                                      const nodegraph::GraphNode& consumer, Name pin,
                                      bool& connected) noexcept;
 
-    // 픽셀 문맥이 TexCoord(index)를 읽었다(CustomizedUv 수 — 6.9절 MS2b4a).
-    void NotePixelTexCoord(uint32 index) noexcept {
-        pixelTexCoords_ = index + 1 > pixelTexCoords_ ? index + 1 : pixelTexCoords_;
-    }
-
     // 번역 대상이다. field를 읽은 항목으로 기록한다(6.9절 MS2b3).
     const MaterialTranslationTarget& Target(MaterialTargetField field) noexcept {
         out_.consultedTarget |= ToMask(field);
@@ -434,6 +429,9 @@ private:
     // 출력 노드 Attributes 핀의 칸이다(연결이 없으면 비어 있다 — 6.12절 MS2e1).
     Result<void> AttributesFromOutput(LoweringContext& context,
                                       Array<MaterialAttributeEntry>& entries) noexcept;
+    // 픽셀 진입점의 결과에서 닿는 TexCoord의 최대 상수 색인 + 1이다(CustomizedUv 수 — 6.9절
+    // MS2b4a). 번역만 하고 결과에 쓰지 않은 값(BreakAttributes의 안 쓰는 출력 등)은 세지 않는다.
+    Result<uint32> CountPixelTexCoords() noexcept;
     // CustomizedUv 출력 핀의 정점 결과다(픽셀 문맥 뒤 — 6.9절 MS2b4a).
     Result<void> TranslateCustomizedUvs(const nodegraph::GraphNode& output) noexcept;
     // 보간 성분 수 V9 검사다(모듈을 만든 뒤).
@@ -649,8 +647,6 @@ private:
     HashMap<PinKey, IrValueId, PinKeyHash> outputsVirtualTexture_;
     HashMap<Guid, NodeState> statesVirtualTexture_;
     bool virtualTextureScope_ = false;
-    // 픽셀 문맥이 쓴 TexCoord의 최대 상수 색인 + 1이다(CustomizedUv 수 — 6.9절 MS2b4a).
-    uint32 pixelTexCoords_ = 0;
     // 엔진 노드와 등록한 모듈 노드(MaterialTranslationInput::nodes)의 lowering 함수다.
     HashMap<Name, NodeLowering> lowerings_;
     // 늦은 입력 노드 종류 → 계획에 넣는 입력 키 원문이다.

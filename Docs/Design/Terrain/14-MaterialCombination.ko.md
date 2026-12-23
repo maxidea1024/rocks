@@ -324,7 +324,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - 빈 weightmap을 열 수 없으면 동기화는 Error를 남기고 NotFound로 실패한다. 참조가 빠진 채 저장하지 않는다. 쿠킹은 번역의 InvalidProperty 진단이 같은 에셋을 이름으로 알린다.
 - 저장하지 않고 만들어진 instance(파생 에셋)도 같은 함수를 부른다(TN5d1).
 
-**GL ES.** 결합 sampler라 weightmap마다 텍스처 slot을 하나 쓴다. 한도를 넘으면 기존 검사의 쿠킹 오류다(`MaterialCook_TextureBudgetPerFormat`과 같은 길). 셰이더가 쓰는 엔진 텍스처를 뺀 남은 slot 수는 시험이 잰다.
+**GL ES.** 결합 sampler라 weightmap마다 텍스처 slot을 하나 쓴다. 한도를 넘으면 기존 검사의 쿠킹 오류다(`MaterialCook_TextureBudgetPerFormat`과 같은 길). 한도는 셰이더 하나에 16장이다. 다른 텍스처를 하나 쓰는 StaticMesh 머티리얼은 weightmap 15장까지 컴파일된다(2026-12-23 측정, `MaterialCook_LayerWeightGlesTextureSlots`). 엔진 텍스처를 쓰는 pass가 더해지면 이 수가 줄고 시험이 실패한다.
 
 **Unreal 교환.** UE instance의 `TerrainLayerWeightParameters`는 지금처럼 UnsupportedSetting 경고로 남긴다. 이 값은 UE가 레벨 안에서 만드는 조합 instance에만 있고, Rocks는 레시피에서 조합을 다시 만든다(TN5d).
 

@@ -4,6 +4,8 @@
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
+#include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <Platform/Memory.h>
@@ -172,6 +174,24 @@ struct TerrainExchangeScene {
         return text && HasEdge(env, attempt, from, "Result", to, text.Value().View());
     }
 
+    // 값이 value인 Constant 노드다(노드는 id 순이라 덤프의 순서로는 고를 수 없다).
+    const nodegraph::GraphNode* FindConstant(const Attempt& attempt, float value) noexcept {
+        auto name = env.names.TryFind("Material.Constant");
+        auto lease = env.types.AcquireValueType(GeneratedType<material::ConstantProperties>::Id(),
+                                                TypeKind::Struct);
+        for (const nodegraph::GraphNode& node : Main(attempt).nodes) {
+            material::ConstantProperties properties;
+            if (name && lease && node.type == name.Value() &&
+                LoadStructRecord(allocator, env.objects, env.access, node.properties.bytes.View(),
+                                 lease.Value(), &properties) &&
+                properties.r == value) {
+                return &node;
+            }
+        }
+
+        return nullptr;
+    }
+
     bool NameIs(Name name, StringView text) noexcept {
         auto found = env.names.TryFind(text);
         return found && found.Value() == name;
@@ -225,9 +245,10 @@ TEST(UnrealExchange_TerrainMaterialNodes) {
         scene.Translate(attempt);
         REQUIRE(attempt.prepared && attempt.error == ErrorCode::None);
         CHECK(SchemaClean(scene.env, allocator, attempt));
-        const nodegraph::GraphNode* a = FindType(scene.env, attempt, "Material.Constant", 0);
-        const nodegraph::GraphNode* b = FindType(scene.env, attempt, "Material.Constant", 1);
-        const nodegraph::GraphNode* c = FindType(scene.env, attempt, "Material.Constant", 2);
+        const nodegraph::GraphNode* a = scene.FindConstant(attempt, 0.25f);
+        const nodegraph::GraphNode* b = scene.FindConstant(attempt, 0.5f);
+        const nodegraph::GraphNode* c = scene.FindConstant(attempt, 0.75f);
+        REQUIRE(a != nullptr && b != nullptr && c != nullptr);
         const nodegraph::GraphNode* blend = scene.Find(attempt, TerrainLayerBlendNodeType);
         const nodegraph::GraphNode* weight = scene.Find(attempt, TerrainLayerWeightNodeType);
         const nodegraph::GraphNode* select = scene.Find(attempt, TerrainLayerSwitchNodeType);

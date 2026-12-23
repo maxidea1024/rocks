@@ -250,7 +250,9 @@ TEST(TerrainMaterialCombination_BuildsMatchingInstance) {
 
         const Array<uint8> bytes =
             asset_test::Write(allocator, registry, package.Value(), asset_test::EditorOptions());
-        auto contents = ReadPackage(allocator, bytes.View(), PackageReadOptions{});
+        PackageReadOptions reading;
+        reading.expectedKind = PackageKind::Editor;
+        auto contents = ReadPackage(allocator, bytes.View(), reading);
         REQUIRE(contents);
         CHECK(!contents.Value().dependencies.IsEmpty());
         for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {

@@ -516,7 +516,7 @@ TEST(MaterialCook_LayerWeightCompilesPerFormat) {
 // weightmap 수를 고정한다. 수가 바뀌면 엔진 셰이더가 쓰는 텍스처 수가 바뀐 것이다(지형 14.6.2절의
 // 값도 고친다).
 TEST(MaterialCook_LayerWeightGlesTextureSlots) {
-    constexpr uint32 GlesWeightmaps = 8;
+    constexpr uint32 GlesWeightmaps = 15;
     constexpr uint32 SampledTextureLimit = 16;
     WeightedMaterialCompiler compiler("materialcooklayerslots");
     if (!compiler.available) {

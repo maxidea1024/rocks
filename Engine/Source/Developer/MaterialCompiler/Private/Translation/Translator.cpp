@@ -2,6 +2,7 @@
 
 #include <MaterialSchema/MaterialParameterMetadata.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -1780,6 +1781,55 @@ Result<void> Translator::AttributesFromOutput(LoweringContext& context,
     return Result<void>::Success();
 }
 
+Result<uint32> Translator::CountPixelTexCoords() noexcept {
+    const Span<const IrValue> values = builder_.Values();
+    Array<bool> reached(allocator_);
+    if (auto sized = reached.TryResize(values.Size()); !sized) {
+        return Result<uint32>::Failure(sized.Error());
+    }
+
+    for (bool& item : reached) {
+        item = false;
+    }
+
+    for (const IrResult& result : results_) {
+        const bool vertexStage = result.entry == IrEntry::Vertex ||
+                                 result.entry == IrEntry::VertexPrevious ||
+                                 result.entry == IrEntry::CustomOutputVertex ||
+                                 result.entry == IrEntry::CustomOutputVertexPrevious;
+        if (!vertexStage) {
+            reached[result.value] = true;
+        }
+    }
+
+    // 피연산자 번호는 늘 그 값보다 작으므로 큰 번호부터 내려가면 한 번에 퍼진다. 보간 값 아래는
+    // 정점에서 읽으므로 세지 않는다.
+    uint32 count = 0;
+    const Span<const MaterialContextValue> table = MaterialContextValues();
+    for (usize index = values.Size(); index > 0; --index) {
+        const IrValue& value = values[index - 1];
+        if (!reached[index - 1] || value.op == IrOp::Interpolate) {
+            continue;
+        }
+
+        for (uint8 operand = 0; operand < value.operandCount; ++operand) {
+            reached[value.operands[operand]] = true;
+        }
+
+        if (value.op != IrOp::Extern || value.operandCount != 1 ||
+            table[static_cast<usize>(value.immediate[0])].name != StringView("TexCoord")) {
+            continue;
+        }
+
+        const IrValue& slot = values[value.operands[0]];
+        if (slot.op == IrOp::Constant) {
+            count = math::Max(count, static_cast<uint32>(slot.immediate[0]) + 1);
+        }
+    }
+
+    return Result<uint32>::Success(count);
+}
+
 Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& output) noexcept {
     // UE: 픽셀이 쓰는 UV 채널 수만큼 정점 단계로 컴파일하고, i < NumCustomizedUVs이고 연결이 있으면
     // 그 값, 아니면 정점 TexCoord(i) 그대로(HLSLMaterialTranslator.cpp:1684–1697,
@@ -1787,6 +1837,11 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
     const MaterialNodeDefinition* definition = input_.catalog.Find(output.type);
     if (definition == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pixelTexCoords = CountPixelTexCoords();
+    if (!pixelTexCoords) {
+        return Result<void>::Failure(pixelTexCoords.Error());
     }
 
     context_ = EvaluationContext::Vertex;
@@ -1810,7 +1865,7 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
             }
         }
 
-        if (index >= pixelTexCoords_) {
+        if (index >= pixelTexCoords.Value()) {
             continue;
         }
 

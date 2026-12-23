@@ -1,6 +1,6 @@
 // 지형 component 더하기 시험이다(Docs/Design/Terrain 7.9.8절 — 에디터 데이터 빌드): 이웃에서 이어
 // 받은 높이와 충돌 짝, 만드는 순서, 병합 예약, 한 번에 만든 지형과 같은 병합 결과, layer마다의
-// 항목, 입력 거부, sink 실패와 색인 거부, component 붓이 덮는 칸.
+// 항목, 입력 거부, 편집 소스 없는 이웃, sink 실패와 색인 거부, component 붓이 덮는 칸.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -93,6 +93,36 @@ public:
     usize failAt = OpsNeverFail;
     bool steal = false;
 };
+
+// 편집 소스 없이 자리와 크기만 정하는 준비다.
+class AddBarePrepare final : public TerrainComponentPrepare {
+public:
+    explicit AddBarePrepare(IntVec2 key) noexcept : base{key.x * PartsQuads, key.y * PartsQuads} {
+    }
+
+    Result<void> Prepare(World& world, ObjectHandle component) noexcept override {
+        return world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+            value.sectionBase = base;
+            value.componentSizeQuads = PartsQuads;
+            value.subsectionSizeQuads = PartsQuads;
+            value.numSubsections = 1;
+        });
+    }
+
+    IntVec2 base;
+};
+
+// 도구를 거치지 않고 key 칸에 편집 소스 없는 component를 두고 예약을 비운다.
+bool AddBareComponent(AddScene& scene, const Guid& guid, IntVec2 key) noexcept {
+    World& world = scene.GetWorld();
+    AddBarePrepare prepare(key);
+    TerrainDiscardChangeSink sink;
+    auto made = sink.AddComponent(world, PartsInfo(world, guid)->Owner(),
+                                  ObjectTypeIdOf<TerrainComponent>(), prepare);
+    TerrainMergeBatch batch;
+    return made && PartsComponent(world, guid, key) == made.Value() &&
+           scene.Subsystem().TakeMergeRequests(guid, batch).IsOk();
+}
 
 // 두 평면의 겹치는 열(왼쪽 평면의 마지막 열과 오른쪽 평면의 첫 열)이 같은지다.
 bool AddSameColumn(const Array<uint16>& left, const Array<uint16>& right) noexcept {
@@ -321,6 +351,63 @@ TEST(TerrainComponentOps_AddRefusals) {
     Array<ObjectHandle> added(TerrainAllocator());
     CHECK(AddTerrainComponents(world, row, beside, sink, added));
     CHECK(added.Size() == 1);
+}
+
+// 이미 상한을 넘은 지형은 그 범위 안에만 더할 수 있다.
+TEST(TerrainComponentOps_AddInsideOversizedTerrain) {
+    AddScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Guid guid = PartsCreatePattern(world, 1, 1);
+    REQUIRE(guid != Guid{});
+    REQUIRE(AddBareComponent(scene, guid, IntVec2{AddLimit, 0}));
+    const IntVec2 before[] = {{-1, 0}};
+    AddRefused(scene, guid, before, "exceed the limit");
+    const IntVec2 beyond[] = {{AddLimit + 1, 0}};
+    AddRefused(scene, guid, beyond, "exceed the limit");
+
+    const IntVec2 inside[] = {{1, 0}, {0, 1}};
+    TerrainDiscardChangeSink sink;
+    Array<ObjectHandle> added(TerrainAllocator());
+    CHECK(AddTerrainComponents(world, guid, inside, sink, added));
+    CHECK(added.Size() == 2);
+}
+
+TEST(TerrainComponentOps_AddFarFromOrigin) {
+    AddScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Guid guid = PartsCreatePattern(world, 1, 1);
+    REQUIRE(guid != Guid{});
+    // 끝 정점까지 int32에 드는 마지막 칸이다.
+    constexpr int32 Last = NumericLimits<int32>::Max() / PartsQuads - 1;
+    const ObjectHandle first[] = {PartsComponent(world, guid, IntVec2{0, 0})};
+    TerrainDiscardChangeSink sink;
+    REQUIRE(RemoveTerrainComponents(world, guid, first, sink));
+    REQUIRE(AddBareComponent(scene, guid, IntVec2{Last, 0}));
+    const IntVec2 beyond[] = {{Last + 1, 0}};
+    AddRefused(scene, guid, beyond, "too far from the terrain origin");
+}
+
+// 편집 소스가 없는 이웃의 높이는 이을 수 없다. 조용히 평평하게 만들지 않고 아무것도 더하지 않는다.
+TEST(TerrainComponentOps_AddBesideMissingData) {
+    AddScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Guid guid = PartsCreatePattern(world, 1, 1);
+    REQUIRE(guid != Guid{});
+    REQUIRE(AddBareComponent(scene, guid, IntVec2{1, 0}));
+    const IntVec2 keys[] = {{2, 0}};
+    AddProbeSink sink;
+    Array<ObjectHandle> added(TerrainAllocator());
+    const auto result = AddTerrainComponents(world, guid, keys, sink, added);
+    REQUIRE(!result);
+    CHECK(result.Error() == ErrorCode::InvalidArgument);
+    CHECK(added.IsEmpty());
+    CHECK(sink.calls == 0);
+    CHECK(!scene.Subsystem().HasMergeRequests(guid));
+    CHECK(scene.logs.ToolErrors() == 1);
+    CHECK(scene.logs.LastToolError().Contains(StringView("read the heights of a neighbor")));
 }
 
 // sink가 실패하면 그 오류와 Error 하나이고, 앞에 만든 것은 added에 남는다.

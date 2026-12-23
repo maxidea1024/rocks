@@ -1190,8 +1190,11 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
         return;
     }
 
-    // 레벨이 들어온 뒤의 칸 목록이 새 기준이다.
-    componentWatch_.Rebase();
+    // 들어온 지형은 기준만 적고, 이미 있던 지형에서 없어진 칸은 놓치지 않는다.
+    if (componentWatch_.Check()) {
+        newRequests_ = true;
+    }
+
     if (history_.IsOpen()) {
         Log::Debug(LogTerrainEditor,
                    "Terrains were not checked at level open: a transaction is open");

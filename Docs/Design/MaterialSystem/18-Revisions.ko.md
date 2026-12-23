@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 160 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. 159는 다른 작업이 쓴다 |
 | 158 | 2026-12-23 | 8.4절·12.8절: 지형 태그 `TerrainMaterial`(`TerrainMaterialTagKey`)과 그 정점 입력 유도(TNR4a)를 없앰. 지형이 그리는 조합 머티리얼이 `Terrain`을 스스로 갖는다(지형 14.7.1절). 시험 `MaterialCook_UsageDerivationTerrain`도 뺌 |
 | 157 | 2026-12-22 | 9.3절 지형 layer weight 접수와 구현(요청 TNR4 — 지형 14.6.2절): `MaterialInstance::staticLayerWeights`, 이름이 키인 번역 입력, 그래프에 노드가 없는 파라미터와 그 출처, 예약된 이름의 ParameterConflict. 12.9절: 번역 키 배치 11, 너겟 값 5, `AddMaterialVariantReferences`. 정적 파라미터 값의 키는 모르는 종류를 InvalidArgument로 거부한다. 19장 지형 노드 8개(지형 14.6.3절): 이름 `Landscape.*` → `Terrain.*`, 등록 모듈 `TerrainMaterial`. 에셋 참조 역할 `PhysicalMaterial`(Build 의존, 번역 키에는 AssetId만), 노드 정의의 새 노드 속성 hook `newProperties` |
 | 156 | 2026-12-22 | Ignis IG4a3b·IG4a5 접수와 SVT 병합: 파라미터 표·연결은 쿠킹 처리기에서 뺀 공개 클래스 `MaterialTranslationLinker`가 만든다(SVT 번호 공간 포함). `ApplyMaterialInstanceOverrides`는 참조 표 `MaterialReferenceTables`를 받는다. `MPQ-LightBake`는 충족 |
