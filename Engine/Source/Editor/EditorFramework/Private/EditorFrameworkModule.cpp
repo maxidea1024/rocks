@@ -490,6 +490,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                            .unsavedEdits = unsavedEdits,
                                            .packages = assets.Session().Packages()});
     thumbnails.Start(assets.Session().Layout().IntermediateDirectory());
+    levels.SetSavedHandler(ShellLevels::SavedHandler::CreateLambda(
+        [&thumbnails](AssetId level) noexcept { thumbnails.RefreshLevel(level); }));
+    ROCKS_ON_SCOPE_EXIT {
+        levels.SetSavedHandler({});
+    };
     // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5, 20.10절 STD162). 패널 내용(Asset Browser 보기)이
     // 걸고 떼며 앞에 내기는 그 보기의 PanelContext::host(등록부)가 하므로 등록부보다 먼저 만들어
     // 나중에 부순다.

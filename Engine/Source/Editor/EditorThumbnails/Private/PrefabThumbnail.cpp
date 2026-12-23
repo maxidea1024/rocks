@@ -1,10 +1,8 @@
 #include "PrefabThumbnail.h"
 
-#include "EditorThumbnailsLog.h"
 #include "ThumbnailAssetLoad.h"
 
 #include <Core/Containers/Array.h>
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
@@ -40,18 +38,8 @@ public:
     }
 
     ~PrefabThumbnailJob() noexcept override {
-        stage_.Stop();
-        World& world = stage_.GetWorld();
-        for (const ObjectHandle actor : actors_) {
-            // 부모와 함께 이미 사라진 Actor도 있다.
-            auto destroyed = world.DestroyActor(actor);
-            if (!destroyed && destroyed.Error() != ErrorCode::StaleHandle &&
-                destroyed.Error() != ErrorCode::Destroyed) {
-                Log::Warning(LogEditorThumbnails,
-                             "A prefab thumbnail actor could not be taken off the stage ({Error})",
-                             ErrorCodeName(destroyed.Error()));
-            }
-        }
+        // World 장부(prefabs_)가 사는 동안 거둔다.
+        stage_.TakeOff(actors_.View());
     }
 
     Result<void> Start(AssetId prefab, TypeId type) noexcept {
@@ -195,7 +183,6 @@ private:
     // 스킨 메시를 세우고 카메라를 맞춘다.
     Result<void> Frame() noexcept {
         World& world = stage_.GetWorld();
-        // leader의 자세가 follower보다 먼저여야 하므로 자세를 모두 구한 뒤 skinning을 계산한다.
         for (const ObjectHandle mesh : meshes_) {
             // SkeletalMeshComponent가 아니면 하지 않는다.
             (void)world.With<SkeletalMeshComponent>(

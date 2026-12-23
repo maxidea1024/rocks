@@ -72,6 +72,16 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
 
     const TypeId targetType = target.Value()->type;
 
+    ContentHasher hasher;
+    HashInteger(hasher, AssetThumbnailKeyVersion);
+    HashInteger(hasher, painterVersion);
+    // 대상을 따로 넣는다. 서로를 가리키는 두 에셋은 닿는 집합이 같지만 그림이 다르다.
+    HashInteger(hasher, asset.value.high);
+    HashInteger(hasher, asset.value.low);
+    if (options.isSnapshot) {
+        return Result<ContentHash>::Success(hasher.Finish());
+    }
+
     Array<AssetId> pending(closure.GetAllocator());
     Array<const PackageDependencyEntry*> dependencies(closure.GetAllocator());
     Result<void> stored = pending.TryPushBack(asset);
@@ -110,12 +120,6 @@ Result<ContentHash> MakeAssetThumbnailKey(const AssetIndex& index, AssetId asset
         return Result<ContentHash>::Failure(stored.Error());
     }
 
-    ContentHasher hasher;
-    HashInteger(hasher, AssetThumbnailKeyVersion);
-    HashInteger(hasher, painterVersion);
-    // 대상을 따로 넣는다. 서로를 가리키는 두 에셋은 닿는 집합이 같지만 그림이 다르다.
-    HashInteger(hasher, asset.value.high);
-    HashInteger(hasher, asset.value.low);
     HashInteger(hasher, options.subject.value.high);
     HashInteger(hasher, options.subject.value.low);
     for (const AssetId& reached : closure) {

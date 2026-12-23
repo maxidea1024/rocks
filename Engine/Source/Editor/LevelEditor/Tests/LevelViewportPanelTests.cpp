@@ -3,6 +3,7 @@
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Selection/LevelEditorCommands.h"
+#include "../Private/Viewport/LevelThumbnail.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
@@ -369,6 +370,59 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     CHECK(scene.tracker.Size() == 0);
     CHECK(!scene.tracker.CurrentCamera().HasValue());
     REQUIRE(scene.levels->Close(true));
+}
+
+// 레벨 썸네일은 viewport 가운데의 정사각형을 담는다(52.4절 16).
+TEST(LevelThumbnail_CropsViewportToSquare) {
+    constexpr int32 ImageSize = 256;
+    constexpr double Tolerance = 1.0e-9;
+    EditorViewportCamera camera;
+    camera.fovDegrees = 90.0;
+    // 가로가 두 배면 정사각형의 화각은 세로 화각이다.
+    EditorViewportCamera cropped = LevelThumbnailCamera(camera, IntVec2(800, 400), ImageSize);
+    CHECK(math::Abs(math::Tan(math::DegreesToRadians(cropped.fovDegrees * 0.5)) - 0.5) <=
+          Tolerance);
+    CHECK(cropped.perspective.location == camera.perspective.location);
+    CHECK(LevelThumbnailCamera(camera, IntVec2(400, 800), ImageSize).fovDegrees == 90.0);
+    CHECK(LevelThumbnailCamera(camera, IntVec2(), ImageSize).fovDegrees == 90.0);
+
+    // 직교는 짧은 변의 길이가 그림 한 변에 담긴다.
+    camera.type = EditorViewportType::Top;
+    cropped = LevelThumbnailCamera(camera, IntVec2(800, 400), ImageSize);
+    CHECK(math::Abs(cropped.OrthoUnitsPerPixel() * ImageSize -
+                    camera.OrthoUnitsPerPixel() * 400.0) <= Tolerance);
+}
+
+// 지금 viewport에 열린 레벨만 찍을 수 있다.
+TEST(LevelThumbnail_NeedsOpenLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    const auto errorOf = [&scene, &env](uint64 level) noexcept {
+        return MakeLevelThumbnail({.allocator = env.allocator, .asset = FixedId(level), .type = {}},
+                                  scene.tracker)
+            .Error();
+    };
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    auto panel = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->Initialize());
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    CHECK(errorOf(ViewportPanelLevelId + 1) == ErrorCode::Unsupported);
+    // 맞는 레벨이면 장면 렌더 서비스가 있어야 한다.
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::NotReady);
+    REQUIRE(scene.levels->Close(true));
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+    panel.Value().Reset();
 }
 
 // Outliner Actor 줄 더블클릭의 길이다(37.15절 3 — UE MoveViewportCamerasToActor, 모든 viewport):

@@ -6,6 +6,8 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/World.h>
 #include <World/WorldTypes.h>
 
@@ -228,6 +230,28 @@ TEST(AssetThumbnailStage_SharedAndReleasedWhenIdle) {
     rig.jobs.isReady = true;
     rig.Settle();
     CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+}
+
+// 일감이 거둔 Actor는 Tick 없이도 World에서 바로 사라진다.
+TEST(AssetThumbnailStage_TakeOffClearsWorld) {
+    StageRig staged;
+    REQUIRE(staged.Prepare());
+    REQUIRE(staged.world->Initialize());
+    FakeStage stage(staged.control, *staged.world);
+    auto first = staged.world->SpawnActor<Actor>();
+    auto second = staged.world->SpawnActor<Actor>();
+    REQUIRE(first);
+    REQUIRE(second);
+    const ObjectHandle actors[] = {first.Value(), second.Value()};
+    // 하나는 이미 사라졌다.
+    REQUIRE(staged.world->DestroyActor(first.Value()));
+    stage.TakeOff(actors);
+    CHECK(staged.world->IsSettled());
+    CHECK(!staged.world->With<Actor>(second.Value(), [](Actor&) noexcept {}));
+    // 다시 거두어도 된다.
+    stage.TakeOff(actors);
+    stage.TakeOff({});
+    CHECK(staged.world->IsSettled());
 }
 
 // 무대를 등록한 모듈이 빠지면 일감을 먼저 부수고 무대를 바로 놓는다.

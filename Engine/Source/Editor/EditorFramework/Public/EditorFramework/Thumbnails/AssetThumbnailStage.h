@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Math/Shapes.h>
@@ -7,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <Object/ObjectHandle.h>
 #include <UiCore/Rendering/UiTexture.h>
 #include <World/World.h>
 
@@ -25,14 +27,14 @@ struct AssetThumbnailPose {
 // 장면으로 그리는 썸네일이 돌려 쓰는 무대다(Docs/Design/RocksStrata 52.4절 3). World 하나와
 // 빛·하늘·바닥·카메라이고, 썸네일 서비스가 하나를 쥐고 일감에 차례로 빌려준다. 일감은 World에
 // 대상을 놓고, 경계를 알면 Frame, 렌더 타깃을 받으면 Draw, IsDrawn이 참이면 끝이다. 끝나거나
-// 그만두는 일감은 Stop을 부르고 놓은 대상을 거둔다.
+// 그만두는 일감은 TakeOff로 놓은 대상을 거둔다.
 //
 // 사용 예(일감):
 //   auto stage = args.stage.Execute();   // 처음이면 서비스가 만든다
 //   auto actor = stage.Value()->GetWorld().SpawnActor<StaticMeshActor>();
 //   ...메시가 로드되면 stage->Frame({.bounds = box, .radius = r, .pitch = p, .yaw = y});
 //   ...Draw에서 stage->Draw(target), IsDrawn에서 stage->IsDrawn()...
-//   stage->Stop();   // 일감 소멸 — 그 뒤 DestroyActor
+//   stage->TakeOff(Span<const ObjectHandle>(&actor, 1));   // 일감 소멸
 //
 // 스레드: UI 스레드 전용이다.
 class ROCKS_EDITORFRAMEWORK_API AssetThumbnailStage {
@@ -48,6 +50,11 @@ public:
     virtual bool IsDrawn() const noexcept = 0;
     // 그리기를 멈춘다(여러 번 불러도 된다).
     virtual void Stop() noexcept = 0;
+
+    // 그리기를 멈추고 actors를 World에서 없앤다. 무대의 World는 Tick하지 않으므로 파괴 정리까지
+    // 여기서 끝낸다. 남겨 두면 다음 썸네일에 겹쳐 보인다. 부모와 함께 이미 사라진 Actor는
+    // 건너뛴다. 실패하면 Warning을 남긴다.
+    void TakeOff(Span<const ObjectHandle> actors) noexcept;
 };
 
 using AssetThumbnailStageMaker = Delegate<Result<UniquePtr<AssetThumbnailStage>>(

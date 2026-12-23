@@ -129,6 +129,11 @@ public:
     // 바뀐 Tick의 끝에 한 번 부른다(그 안에서 요청하거나 토큰을 놓지 않는다). 오류: 빈 id
     // InvalidArgument, 할당 실패.
     Result<AssetThumbnailToken> Request(AssetId asset, ChangeHandler&& onChanged = {}) noexcept;
+    // asset의 그림을 지금 모습으로 새로 만든다(찍어 두는 그림 — AssetThumbnailExtension::
+    // isSnapshot). 쥔 쪽이 없어도 끝까지 만들어 파일에 둔다. 만들 때까지, 그리고 만들지 못하면
+    // 앞의 그림이 남는다. 오류: 빈 id InvalidArgument, 할당 실패.
+    //   (void)thumbnails.Refresh(level);   // 레벨을 저장한 뒤
+    Result<void> Refresh(AssetId asset) noexcept;
     // 지금 보일 그림이다. 요청한 적이 없는 에셋은 Unavailable이다.
     AssetThumbnailView Find(AssetId asset) const noexcept;
 
@@ -179,6 +184,10 @@ private:
         ContentHash key{};
         bool hasKey = false;
         bool isKeyStale = true;
+        // 찍어 두는 그림이다(Refresh 없이는 만들지 않는다).
+        bool isSnapshot = false;
+        // Refresh가 새로 만들라고 했고 아직 끝나지 않았다.
+        bool isRefreshing = false;
         // key가 저장하지 않은 변경의 것이다(파일을 읽지도 쓰지도 않는다 — STD345).
         bool isUnsaved = false;
         ContentHash readKey{};
@@ -230,6 +239,15 @@ private:
     };
 
     void Release(uint64 handle) noexcept;
+    // asset의 항목이다. 없으면 만든다.
+    Result<Entry*> EnsureEntry(AssetId asset) noexcept;
+    // 그림을 준비할 까닭이 있는가다.
+    static bool IsWanted(const Entry& entry) noexcept {
+        return entry.holders > 0 || entry.isRefreshing;
+    }
+
+    // 파일에 그림이 없는 항목의 다음 단계를 정한다.
+    void NoteMissing(Entry& entry) noexcept;
     // 토큰을 다 놓은 에셋도 메모리에 그림이 남아 있으면 항목이 있다.
     Entry* FindEntry(AssetId asset) noexcept;
     const Entry* FindEntry(AssetId asset) const noexcept;

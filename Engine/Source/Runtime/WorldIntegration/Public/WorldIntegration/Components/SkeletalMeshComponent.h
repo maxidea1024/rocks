@@ -737,9 +737,9 @@ public:
     Result<void> SetPosition(float seconds, bool fireEvents = true) noexcept;
     float Position() const noexcept;
 
-    // 지금 재생 위치의 pose를 바로 평가한다(UE RefreshBoneTransforms). Tick하지 않는 World(에셋
-    // 썸네일)가 SetPosition 뒤에 부른다. 이어서 RefreshSkinning을 불러야 화면에 나온다. 단일 노드가
-    // 아니거나 follower면 무동작이다.
+    // 지금 재생 위치의 pose와 morph 가중치를 바로 평가한다(UE RefreshBoneTransforms). Tick하지 않는
+    // World(에셋 썸네일)가 SetPosition 뒤에 부른다. 이어서 RefreshSkinning을 불러야 화면에 나온다.
+    // 단일 노드가 아니거나 follower면 무동작이다.
     //
     // 사용 예:
     //   (void)mesh.SetPosition(clip->playLength * 0.5f, false);

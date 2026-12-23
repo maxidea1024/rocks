@@ -227,6 +227,7 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
     if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
         EvaluateSingleNodePose();
+        RefreshMorphTargets();
     }
 }
 

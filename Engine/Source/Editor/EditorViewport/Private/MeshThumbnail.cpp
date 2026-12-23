@@ -1,9 +1,7 @@
 #include <EditorViewport/MeshThumbnail.h>
 
-#include "EditorViewportLog.h"
-
 #include <Animation/AnimationClip.h>
-#include <Core/Diagnostics/Log.h>
+#include <Core/Containers/Span.h>
 #include <Core/Move.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <Material/MaterialBase.h>
@@ -205,22 +203,13 @@ public:
     }
 
     ~MeshThumbnailJob() noexcept override {
-        stage_.Stop();
         if (desc_.showsBones) {
             if (auto* lines = stage_.GetWorld().GetSubsystem<LineBatchSubsystem>()) {
                 lines->FlushPersistent();
             }
         }
 
-        if (actor_.IsNull()) {
-            return;
-        }
-
-        if (auto destroyed = stage_.GetWorld().DestroyActor(actor_); !destroyed) {
-            Log::Warning(LogEditorViewport,
-                         "The thumbnail mesh could not be taken off the stage ({Error})",
-                         ErrorCodeName(destroyed.Error()));
-        }
+        stage_.TakeOff(Span<const ObjectHandle>(&actor_, actor_.IsNull() ? 0 : 1));
     }
 
     // 무대에 메시를 놓는다. 실패해도 놓은 것은 소멸자가 거둔다.

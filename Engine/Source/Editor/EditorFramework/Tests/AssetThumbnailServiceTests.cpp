@@ -86,6 +86,29 @@ TEST(AssetThumbnailKey_FollowsSoftWhenAsked) {
     CHECK(!(followed.Value() == changed.Value()));
 }
 
+// 찍어 두는 그림의 열쇠는 내용이 바뀌어도 같다.
+TEST(AssetThumbnailKey_SnapshotIgnoresContent) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    Array<AssetId> closure(rig.env.allocator);
+    const auto keyOf = [&rig, &closure](uint64 id, uint32 version) noexcept {
+        auto key =
+            MakeAssetThumbnailKey(rig.Index(), FixedId(id), version, closure, {.isSnapshot = true});
+        CHECK(key);
+        CHECK(closure.IsEmpty());
+        return key ? key.Value() : ContentHash{};
+    };
+    const ContentHash cart = keyOf(CartId, 1);
+    CHECK(!(cart == keyOf(AxleId, 1)));
+    CHECK(!(cart == keyOf(CartId, 2)));
+    CHECK(!(cart == rig.KeyOf(CartId)));
+    REQUIRE(rig.Save(AxleId, 8));
+    CHECK(cart == keyOf(CartId, 1));
+    CHECK(
+        MakeAssetThumbnailKey(rig.Index(), FixedId(FirstExtraId), 1, closure, {.isSnapshot = true})
+            .Error() == ErrorCode::NotFound);
+}
+
 TEST(AssetThumbnailService_PaintsOnceThenReadsFile) {
     ThumbnailRig rig;
     REQUIRE(rig.Prepare());
@@ -649,6 +672,100 @@ TEST(AssetThumbnailService_FollowsSubject) {
     rig.Settle();
     CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
     CHECK(rig.jobs.made.Size() == 2);
+}
+
+// 찍어 두는 그림은 Refresh가 있을 때만 만들고, 찍지 못하면 앞의 그림이 남는다.
+TEST(AssetThumbnailService_SnapshotPaintsOnlyOnRefresh) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.token.Reset();
+    auto extension = rig.Extension();
+    extension.isSnapshot = true;
+    const TypeId types[] = {GeneratedType<EditableAsset>::Id()};
+    auto registered = rig.extensions.RegisterAssetThumbnail(types, Move(extension));
+    REQUIRE(registered);
+
+    // 파일에 없으면 그림이 없다. 일감도 만들지 않는다.
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Pending);
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Unavailable);
+    CHECK(rig.jobs.made.IsEmpty());
+
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(rig.jobs.made.Size() == 1);
+    CHECK(rig.store.saved.Size() == 1);
+
+    // 내용이 바뀌어도 그대로다.
+    const ui::UiTextureId first = rig.service->Find(FixedId(WheelId)).texture;
+    REQUIRE(rig.Save(WheelId, 6));
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 1);
+    CHECK(rig.service->Find(FixedId(WheelId)).texture == first);
+
+    // 새로 찍는 동안에도, 찍지 못해도 앞의 그림이 보인다.
+    rig.jobs.isReady = false;
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    rig.service->Tick(rig.now);
+    CHECK(rig.service->Find(FixedId(WheelId)).texture == first);
+    rig.jobs.prepareError = ErrorCode::Unsupported;
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 2);
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(rig.service->Find(FixedId(WheelId)).texture == first);
+
+    // 찍던 중에 다시 부르면 처음부터 다시 찍는다.
+    rig.jobs.prepareError = ErrorCode::None;
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    rig.service->Tick(rig.now);
+    CHECK(rig.jobs.made.Size() == 3);
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    CHECK(rig.jobs.live == 0);
+    rig.jobs.isReady = true;
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 4);
+    CHECK(rig.store.saved.Size() == 2);
+    CHECK(!(rig.service->Find(FixedId(WheelId)).texture == first));
+    CHECK(rig.service->Refresh(AssetId{}).Error() == ErrorCode::InvalidArgument);
+}
+
+// 보는 쪽이 없어도 새로 찍어 파일에 둔다. 찍지 못하면 파일의 앞 그림이 그대로다.
+TEST(AssetThumbnailService_RefreshNeedsNoHolder) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    rig.token.Reset();
+    auto extension = rig.Extension();
+    extension.isSnapshot = true;
+    const TypeId types[] = {GeneratedType<EditableAsset>::Id()};
+    auto registered = rig.extensions.RegisterAssetThumbnail(types, Move(extension));
+    REQUIRE(registered);
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    CHECK(rig.service->HasPendingWork());
+    rig.Settle();
+    CHECK(rig.jobs.made.Size() == 1);
+    CHECK(rig.store.saved.Size() == 1);
+
+    // 저장하지 않은 변경이 있어도 찍은 것은 파일에 둔다.
+    REQUIRE(rig.scene.session.Packages().MarkDirty(FixedId(WheelId)));
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    rig.Settle();
+    CHECK(rig.store.saved.Size() == 2);
+
+    rig.jobs.prepareError = ErrorCode::Unsupported;
+    REQUIRE(rig.service->Refresh(FixedId(WheelId)));
+    rig.Settle();
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    rig.Settle();
+    CHECK(rig.StateOf(WheelId) == AssetThumbnailState::Ready);
+    CHECK(rig.store.saved.Size() == 2);
+
+    // 그리는 법이 없는 에셋은 바로 끝난다.
+    registered.Value().Reset();
+    REQUIRE(rig.service->Refresh(FixedId(AxleId)));
+    rig.Settle();
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Unavailable);
 }
 
 // 등록이 없는 타입은 그 종류의 등록을 쓴다. 등록이 빠지면 일감을 놓고 그림을 내린다.

@@ -1,11 +1,13 @@
 #include "ShellSelfTestScenes.h"
 
 #include "ShellCapture.h"
+#include "ShellLevels.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailService.h>
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
@@ -133,6 +135,22 @@ bool StepUntilSceneReady(ui::UiWindowSet& windows,
     }
 
     return true;
+}
+
+// asset의 썸네일이 나올 때까지 Step한다(상한을 넘거나 만들지 못하면 거짓).
+bool StepUntilThumbnailReady(ui::UiWindowSet& windows, const AssetThumbnailService& thumbnails,
+                             AssetId asset) noexcept {
+    const uint64 frequency = platform::MonotonicTickFrequency();
+    const uint64 start = platform::MonotonicTicks();
+    while (thumbnails.Find(asset).state == AssetThumbnailState::Pending) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) /
+                               static_cast<double>(frequency);
+        if (elapsed > ViewportSceneReadySeconds || !windows.Step()) {
+            return false;
+        }
+    }
+
+    return thumbnails.Find(asset).state == AssetThumbnailState::Ready;
 }
 
 // 안개 Actor의 root 설정을 바꾼다(채널 우세 색).
@@ -265,8 +283,10 @@ bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
 }
 
 bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, PanelRegistry& panels,
-                              EditorLevelSession& levels, ShellSceneRendering& scenes,
+                              ShellLevels& shellLevels, ShellSceneRendering& scenes,
+                              AssetThumbnailService* thumbnails,
                               const ViewportPanelCheck& panelCheck) noexcept {
+    EditorLevelSession& levels = shellLevels.Session();
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -317,6 +337,10 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(fog && SetViewportSceneFog(*world, fog.Value(), 1) &&
                StepUntilViewportShows(windows, scenes, rgba, 1),
            "the level viewport shows the changed fog color");
+
+    expect(thumbnails != nullptr && shellLevels.SaveLevel() &&
+               StepUntilThumbnailReady(windows, *thumbnails, levels.LevelId()),
+           "saving the level takes its thumbnail from the viewport");
 
     ui::UiWindow* primary = windows.Primary();
     ShellImage shown(allocator);

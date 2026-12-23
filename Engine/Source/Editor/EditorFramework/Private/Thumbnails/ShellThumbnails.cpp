@@ -76,6 +76,15 @@ void ShellThumbnails::Start(StringView intermediate) noexcept {
     }
 }
 
+void ShellThumbnails::RefreshLevel(AssetId level) noexcept {
+    if (auto refreshed = service_.Refresh(level); !refreshed) {
+        Log::Warning(LogEditorFramework,
+                     "The thumbnail of level {Level} could not be taken ({Error}); the last one "
+                     "stays",
+                     level, ErrorCodeName(refreshed.Error()));
+    }
+}
+
 bool ShellThumbnails::CanPaint() noexcept {
     if (tryout_.HasSession() || sceneConnection_.HasPendingWork()) {
         return false;

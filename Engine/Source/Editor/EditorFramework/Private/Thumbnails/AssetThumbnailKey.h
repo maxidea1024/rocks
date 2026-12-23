@@ -20,6 +20,8 @@ struct AssetThumbnailKeyOptions {
     AssetId subject{};
     // 대상과 같은 타입인 에셋은 Soft 의존도 따른다.
     bool followsSoft = false;
+    // 내용과 의존을 넣지 않는다. 에셋 id와 판 번호만의 열쇠이고 closure는 빈다.
+    bool isSnapshot = false;
 };
 
 // 에셋 썸네일의 열쇠다(Docs/Design/RocksStrata 52장 STD341). 대상과 Hard·Build 의존으로 닿는 모든

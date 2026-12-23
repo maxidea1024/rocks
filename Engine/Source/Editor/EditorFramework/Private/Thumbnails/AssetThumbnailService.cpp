@@ -97,16 +97,13 @@ Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset,
         return Result<AssetThumbnailToken>::Failure(reserved.Error());
     }
 
-    Entry* entry = FindEntry(asset);
-    if (entry == nullptr) {
-        if (auto added = entries_.TryPushBack(Entry{.asset = asset}); !added) {
-            return Result<AssetThumbnailToken>::Failure(added.Error());
-        }
-
-        entry = &entries_[entries_.Size() - 1];
+    auto ensured = EnsureEntry(asset);
+    if (!ensured) {
+        return Result<AssetThumbnailToken>::Failure(ensured.Error());
     }
 
-    if (entry->holders == 0) {
+    Entry* entry = ensured.Value();
+    if (!IsWanted(*entry)) {
         entry->order = nextOrder_++;
     }
 
@@ -117,6 +114,49 @@ Result<AssetThumbnailToken> AssetThumbnailService::Request(AssetId asset,
     (void)holders_.TryPushBack(
         Holder{.handle = handle, .asset = asset, .onChanged = Move(onChanged)});
     return Result<AssetThumbnailToken>::Success(AssetThumbnailToken(link_, handle, asset));
+}
+
+Result<AssetThumbnailService::Entry*> AssetThumbnailService::EnsureEntry(AssetId asset) noexcept {
+    if (Entry* entry = FindEntry(asset); entry != nullptr) {
+        return Result<Entry*>::Success(entry);
+    }
+
+    if (auto added = entries_.TryPushBack(Entry{.asset = asset}); !added) {
+        return Result<Entry*>::Failure(added.Error());
+    }
+
+    return Result<Entry*>::Success(&entries_[entries_.Size() - 1]);
+}
+
+Result<void> AssetThumbnailService::Refresh(AssetId asset) noexcept {
+    if (asset.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto ensured = EnsureEntry(asset);
+    if (!ensured) {
+        return Result<void>::Failure(ensured.Error());
+    }
+
+    // 만들던 것은 앞의 모습이다. 처음부터 다시 만든다.
+    if (painting_ && painting_->asset == asset) {
+        DropPainting();
+    }
+
+    Entry& entry = *ensured.Value();
+    if (!IsWanted(entry)) {
+        entry.order = nextOrder_++;
+    }
+
+    entry.isRefreshing = true;
+    entry.isKeyStale = true;
+    entry.hasFailed = false;
+    if (entry.hasKey && entry.stage == Stage::Settled) {
+        entry.stage = Stage::Unpainted;
+    }
+
+    hasPendingWork_ = true;
+    return Result<void>::Success();
 }
 
 void AssetThumbnailService::Release(uint64 handle) noexcept {
@@ -224,7 +264,14 @@ void AssetThumbnailService::NoteChanges() noexcept {
 
 Result<ContentHash>
 AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& extension) noexcept {
-    entry.subject = AssetId{};
+    entry.isSnapshot = extension.isSnapshot;
+    if (extension.isSnapshot) {
+        entry.subject = AssetId{};
+        return MakeAssetThumbnailKey(sources_.index, entry.asset, extension.version, closure_,
+                                     {.isSnapshot = true});
+    }
+
+    AssetId subject{};
     if (extension.findSubject.IsBound()) {
         auto found = extension.findSubject.Execute(sources_.index, entry.asset);
         if (!found) {
@@ -235,12 +282,18 @@ AssetThumbnailService::MakeKey(Entry& entry, const AssetThumbnailExtension& exte
             return Result<ContentHash>::Failure(ErrorCode::NotFound);
         }
 
-        entry.subject = found.Value();
+        subject = found.Value();
     }
 
-    return MakeAssetThumbnailKey(
+    auto key = MakeAssetThumbnailKey(
         sources_.index, entry.asset, extension.version, closure_,
-        {.subject = entry.subject, .followsSoft = extension.followsSoftDependencies});
+        {.subject = subject, .followsSoft = extension.followsSoftDependencies});
+    if (key) {
+        // 실패하면 앞의 열쇠가 그대로이므로 그 열쇠의 대상도 그대로 둔다.
+        entry.subject = subject;
+    }
+
+    return key;
 }
 
 void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
@@ -282,6 +335,7 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
 
     entry.isKeyStale = false;
     entry.hasKey = false;
+    entry.isRefreshing = false;
     if (entry.stage != Stage::Reading) {
         entry.stage = Stage::Settled;
     }
@@ -289,6 +343,17 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
     Hide(entry);
     // 그림이 없던 항목도 Pending에서 Unavailable로 바뀐다.
     entry.hasChanged = true;
+}
+
+void AssetThumbnailService::NoteMissing(Entry& entry) noexcept {
+    if (entry.isSnapshot && !entry.isRefreshing) {
+        // 찍어 둔 것이 없다. 다음 Refresh가 만든다.
+        entry.stage = Stage::Settled;
+        entry.hasChanged = true;
+        return;
+    }
+
+    entry.stage = HasFailedKey(entry) ? Stage::Settled : Stage::Unpainted;
 }
 
 bool AssetThumbnailService::HasFailedKey(const Entry& entry) const noexcept {
@@ -319,11 +384,12 @@ void AssetThumbnailService::AdvanceReads() noexcept {
         }
 
         if (read == AssetThumbnailRead::Missing) {
-            entry.stage = HasFailedKey(entry) ? Stage::Settled : Stage::Unpainted;
+            NoteMissing(entry);
             continue;
         }
 
-        entry.stage = Stage::Settled;
+        // 새로 만드는 동안에도 앞의 그림을 보인다.
+        entry.stage = entry.isRefreshing ? Stage::Unpainted : Stage::Settled;
         if (auto shown = Show(entry, image); !shown) {
             Fail(entry, entry.key, shown.Error());
         }
@@ -333,8 +399,9 @@ void AssetThumbnailService::AdvanceReads() noexcept {
 void AssetThumbnailService::StartReads() noexcept {
     uint32 pending = 0;
     for (Entry& entry : entries_) {
-        if (entry.stage == Stage::Wanted && entry.isUnsaved) {
-            // 저장하지 않은 변경의 그림은 파일에 없다.
+        // 저장하지 않은 변경의 그림은 파일에 없다. 보일 그림이 있으면 새로 찍기 전에 읽지 않는다.
+        const bool hasImage = entry.texture != ui::NoUiTexture;
+        if (entry.stage == Stage::Wanted && (entry.isUnsaved || (entry.isRefreshing && hasImage))) {
             entry.stage = Stage::Unpainted;
         }
 
@@ -344,7 +411,7 @@ void AssetThumbnailService::StartReads() noexcept {
     while (pending < MaxPendingReads) {
         Entry* next = nullptr;
         for (Entry& entry : entries_) {
-            const bool isCandidate = entry.stage == Stage::Wanted && entry.holders > 0;
+            const bool isCandidate = entry.stage == Stage::Wanted && IsWanted(entry);
             if (isCandidate && (next == nullptr || entry.order < next->order)) {
                 next = &entry;
             }
@@ -356,7 +423,7 @@ void AssetThumbnailService::StartReads() noexcept {
 
         // 저장소에 맡기지 못하면(정지·할당 실패) 파일이 없는 것과 같다. 새로 만든다.
         if (!sources_.store.BeginRead(next->key)) {
-            next->stage = Stage::Unpainted;
+            NoteMissing(*next);
             continue;
         }
 
@@ -429,6 +496,7 @@ void AssetThumbnailService::AdvancePainting() noexcept {
         return;
     }
 
+    entry->isRefreshing = false;
     entry->stage = Stage::Settled;
     ++painted_;
     if (entry->isUnsaved || isUnsaved) {
@@ -474,7 +542,7 @@ void AssetThumbnailService::YieldPainting(Entry* entry) noexcept {
 
 bool AssetThumbnailService::HasOtherUnpainted(AssetId asset) const noexcept {
     for (const Entry& entry : entries_) {
-        if (!(entry.asset == asset) && entry.holders > 0 && entry.stage == Stage::Unpainted) {
+        if (!(entry.asset == asset) && IsWanted(entry) && entry.stage == Stage::Unpainted) {
             return true;
         }
     }
@@ -577,7 +645,7 @@ Result<bool> AssetThumbnailService::PaintPixels(AssetThumbnailPixelJob& job, Int
 AssetThumbnailService::Entry* AssetThumbnailService::NextUnpainted() noexcept {
     Entry* next = nullptr;
     for (Entry& entry : entries_) {
-        const bool isCandidate = entry.stage == Stage::Unpainted && entry.holders > 0;
+        const bool isCandidate = entry.stage == Stage::Unpainted && IsWanted(entry);
         if (isCandidate && (next == nullptr || entry.order < next->order)) {
             next = &entry;
         }
@@ -619,7 +687,7 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
     painting.Value()->indexRevision = indexRevision_;
     const EditorPackageInfo* package =
         sources_.packages != nullptr ? sources_.packages->Find(entry.asset) : nullptr;
-    painting.Value()->isUnsaved = package != nullptr && package->dirty;
+    painting.Value()->isUnsaved = !extension->isSnapshot && package != nullptr && package->dirty;
     auto job = extension->make.Execute(AssetThumbnailArgs{
         .allocator = allocator_,
         .asset = entry.asset,
@@ -802,6 +870,17 @@ void AssetThumbnailService::DropStage() noexcept {
 }
 
 void AssetThumbnailService::Fail(Entry& entry, const ContentHash& key, ErrorCode error) noexcept {
+    if (entry.isRefreshing) {
+        Log::Info(LogEditorFramework,
+                  "The thumbnail of asset {Asset} could not be taken again ({Error}); the last one "
+                  "stays",
+                  entry.asset, ErrorCodeName(error));
+        entry.isRefreshing = false;
+        // 앞의 그림은 파일에 남아 있을 수 있다.
+        entry.stage = entry.texture != ui::NoUiTexture ? Stage::Settled : Stage::Wanted;
+        return;
+    }
+
     if (error == ErrorCode::Unsupported) {
         Log::Info(LogEditorFramework, "Asset {Asset} has no thumbnail; its type icon is shown",
                   entry.asset);
@@ -877,7 +956,7 @@ void AssetThumbnailService::Trim() noexcept {
     // 않도록 남긴다.
     for (usize at = entries_.Size(); at > 0; --at) {
         const Entry& entry = entries_[at - 1];
-        const bool isUnused = entry.holders == 0 && entry.texture == ui::NoUiTexture;
+        const bool isUnused = !IsWanted(entry) && entry.texture == ui::NoUiTexture;
         const bool isPainting = painting_ && painting_->asset == entry.asset;
         if (isUnused && !isPainting && !entry.hasFailed && entry.stage != Stage::Reading) {
             (void)entries_.TryRemoveAt(at - 1);
@@ -893,7 +972,7 @@ void AssetThumbnailService::Tick(double now) noexcept {
     for (Entry& entry : entries_) {
         // 만드는 중인 것은 쥔 쪽이 없어도 셈한다. 상관없는 에셋이 바뀌었다고 버리지 않는다.
         const bool isPainting = painting_ && painting_->asset == entry.asset;
-        if (entry.isKeyStale && (entry.holders > 0 || isPainting)) {
+        if (entry.isKeyStale && (IsWanted(entry) || isPainting)) {
             UpdateKey(entry);
         }
     }
@@ -928,7 +1007,7 @@ void AssetThumbnailService::NotePendingWork() noexcept {
     for (const Entry& entry : entries_) {
         const bool isReading = entry.stage == Stage::Reading;
         const bool isWaiting =
-            entry.holders > 0 && (entry.stage == Stage::Wanted || entry.isKeyStale);
+            IsWanted(entry) && (entry.stage == Stage::Wanted || entry.isKeyStale);
         hasPendingWork_ = hasPendingWork_ || isReading || isWaiting;
     }
 
