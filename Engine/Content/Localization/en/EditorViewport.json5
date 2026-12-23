@@ -188,8 +188,17 @@
     "EditorViewport.Toolbar.CommonShowFlagsHeading": {
       "source": "Common Show Flags"
     },
+    "EditorViewport.Toolbar.ExposureHeading": {
+      "source": "Exposure"
+    },
     "EditorViewport.Toolbar.FieldOfView": {
       "source": "Field of View"
+    },
+    "EditorViewport.Toolbar.FixedEV100": {
+      "source": "EV100"
+    },
+    "EditorViewport.Toolbar.FixedEV100ToolTip": {
+      "source": "Sets the exposure value of the camera using the specified EV100. Exposure = 1 / (1.2 * 2^EV100)"
     },
     "EditorViewport.Toolbar.MouseScrollCameraSpeed": {
       "source": "Mouse Scroll Camera Speed"
