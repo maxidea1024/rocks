@@ -533,6 +533,10 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
         return linked;
     }
 
+    // PostLogin이 Pawn을 만들기 전이다(UE ReceivedPlayer도 SetPlayer 안이다).
+    (void)world.With<PlayerController>(
+        created, [](PlayerController& value) noexcept { value.NotifyReceivedPlayer(); });
+
     return world.With<GameDirector>(
         director, [created](GameDirector& value) noexcept { value.PostLogin(created); });
 }

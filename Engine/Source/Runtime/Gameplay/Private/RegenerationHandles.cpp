@@ -107,7 +107,8 @@ uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
     const uint32 changed = RemapRegenerationHandle(player_, remap, user) +
                            RemapRegenerationHandle(cameraDirector_, remap, user) +
                            RemapGameplayHandles(inputStack_, remap, user) +
-                           RemapGameplayHandles(actorComponents_, remap, user);
+                           RemapGameplayHandles(actorComponents_, remap, user) +
+                           RemapGameplayHandles(controllerComponents_, remap, user);
     return changed + Controller::RemapRegenerationHandles(remap, user);
 }
 

@@ -137,6 +137,11 @@ public:
         return view_;
     }
 
+    // UpdateCamera가 한 번이라도 돌아 View가 뜻을 갖는지다(UE GetCameraCacheTime > 0).
+    bool HasView() const noexcept {
+        return viewCached_;
+    }
+
     // 그 앞 프레임의 결과다(같은 프레임에 두 번 갱신해도 앞 프레임 값을 지킨다).
     const CameraView& LastFrameView() const noexcept {
         return lastFrameView_;

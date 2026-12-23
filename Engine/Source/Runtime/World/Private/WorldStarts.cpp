@@ -53,12 +53,24 @@ void World::StartComponent(ObjectHandle component) noexcept {
     // — Tick은 CompleteExternalStart까지 켜지 않는다.
     const RuntimeExternalInstanceOps* startOps = nullptr;
     auto started = With<Component>(component, [&](Component& value) noexcept {
+        value.OnFrameworkStart();
+        // 앞 hook이 끄거나 파괴했으면 시작하지 않는다. 다시 켜질 때 큐에 들어간다.
+        if (value.state_ != ComponentState::Initialized || !value.enabledApplied_) {
+            return false;
+        }
+
         value.OnStart();
         if (value.externalAwake_ && value.enabledApplied_ &&
             value.state_ == ComponentState::Initialized) {
             startOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Start);
         }
+
+        return true;
     });
+    if (started && !started.Value()) {
+        return;
+    }
+
     if (started && startOps != nullptr) {
         ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Start);
         if (RunExternalLifecycle(component, *startOps, call) == ExternalLifecycleOutcome::Pending) {

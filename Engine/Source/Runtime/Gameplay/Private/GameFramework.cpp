@@ -654,6 +654,7 @@ Result<void> GameState::HandleBeginPlay() noexcept {
     }
 
     matchStarted_ = true;
+    NotifyGameStarted();
     return Result<void>::Success();
 }
 

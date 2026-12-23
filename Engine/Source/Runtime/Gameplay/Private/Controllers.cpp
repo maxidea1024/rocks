@@ -373,7 +373,7 @@ PlayerController::PlayerController(Allocator& allocator) noexcept
     : Controller(allocator), streamingSourceShapes(allocator), actionInput_(allocator),
       actionBindings_(allocator), haptics_(allocator), inputAssets_(allocator),
       inputStack_(allocator), inputLayers_(allocator), stackConsumed_(allocator),
-      actorComponents_(allocator) {
+      actorComponents_(allocator), controllerComponents_(allocator), tickedComponents_(allocator) {
     wantsPlayerState = true;
     // pause 중에도 Tick한다(UE PlayerController.cpp:204 — TickPlayerInput·Tick).
     PrimaryTick().tick = true;
@@ -463,6 +463,7 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
         }
 
         OnPlayerTick(context);
+        TickControllerComponents(context);
     }
 
     OnControllerTick(context);

@@ -31,6 +31,26 @@ bool PlayerController::StreamingSourceViewPoint(Vec3d& location,
     return ActorEyesViewPoint(location, rotation);
 }
 
+bool PlayerController::PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
+    if (!cameraDirector_.IsNull()) {
+        auto viewed =
+            GetWorld().With<CameraDirector>(cameraDirector_, [&](CameraDirector& camera) noexcept {
+                if (!camera.HasView()) {
+                    return false;
+                }
+
+                location = camera.View().location;
+                rotation = camera.View().rotation;
+                return true;
+            });
+        if (viewed && viewed.Value()) {
+            return true;
+        }
+    }
+
+    return StreamingSourceViewPoint(location, rotation);
+}
+
 Result<void> PlayerController::AppendStreamingSources(Array<StreamingSource>& out) const noexcept {
     if (!streamingSourceEnabled || !HasWorld()) {
         return Result<void>::Success();
