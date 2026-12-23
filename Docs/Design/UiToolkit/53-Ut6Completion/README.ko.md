@@ -68,3 +68,4 @@
 | [53.10 UH5 세부 설계](53.10-Uh5Design.ko.md) | cache·retained 활용과 UI 통계 — UH5a CachePanel, UH5b 보관 갱신 규칙, UH5c 통계, UH5d 견본·측정 |
 | [53.11 UH6 세부 설계](53.11-Uh6Design.ko.md) | 월드 공간 위젯과 HDR UI — UH6a 컴포넌트, UH6b World 서브시스템, UH6c 상호작용, UH6d 플레이어 입력, UH6e 장면 표시, UH6f HDR |
 | [53.12 UH7 세부 설계](53.12-Uh7Design.ko.md) | 곡선·그라데이션 편집기 — UH7a 곡선 소스와 스플라인, UH7b·c CurveView, UH7d GradientEditor, UH7e 분포 값 상자, UH7f 시간 눈금과 트랙 lane, UH7g 갤러리 |
+| [53.13 UH8 세부 설계](53.13-Uh8Design.ko.md) | 코드 편집 요소 — UH8a 문서와 강조, UH8b CodeView, UH8c 들여쓰기·괄호·주석, UH8d 찾기·바꾸기, UH8e 진단과 갤러리 |
