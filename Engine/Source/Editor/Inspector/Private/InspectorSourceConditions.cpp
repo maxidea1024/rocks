@@ -170,11 +170,15 @@ void InspectorSource::ReadConditions() noexcept {
         }
     }
 
-    // 부모가 앞 번호라(마디는 부모 다음에 만든다) 한 번 훑기로 꺼짐이 아래로 이어진다.
+    // 부모가 앞 번호라(마디는 부모 다음에 만든다) 한 번 훑기로 꺼짐이 아래로 이어진다. 다시 지을
+    // 표의 EnableIf도 평가하지 않고 앞선 판정을 둔다(사라진 원소·형이 바뀐 상자의 멤버는 실패한다).
     for (InspectorNode& node : table_.nodes) {
-        node.condition = EditConditionResult::True;
-        if (!node.pathStale && IsFieldNode(node) && node.field->editor != nullptr &&
-            !node.field->editor->enableIf.ops.IsEmpty()) {
+        if (!structureChanged_) {
+            node.condition = EditConditionResult::True;
+        }
+
+        if (!structureChanged_ && !node.pathStale && IsFieldNode(node) &&
+            node.field->editor != nullptr && !node.field->editor->enableIf.ops.IsEmpty()) {
             // 평가 실패는 켜짐이다(EditorMetadata 3.4절 — 로그는 평가 함수가 낸다).
             auto evaluated =
                 EvaluateCondition(node.group, *node.field, node.field->editor->enableIf,

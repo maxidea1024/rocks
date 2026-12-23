@@ -35,6 +35,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView ClothingCategory = "Clothing";
+constexpr TextLiteral ClothCategoryText = Loc("MeshEditor.Details.Cloth.Category", "Clothing");
 constexpr TextLiteral ClothNoneText = Loc("MeshEditor.Details.Cloth.None", "None");
 constexpr TextLiteral ClothEntryText =
     Loc("MeshEditor.Details.Cloth.Entry", "{Name} - LOD{ClothLod}");
@@ -308,7 +309,8 @@ Result<void> MeshDetailsLayout::AddClothing(InspectorLayoutBuilder& layout,
         return Result<void>::Success();
     }
 
-    if (auto edited = layout.EditCategory(ClothingCategory, InspectorCategoryPriority::Default);
+    if (auto edited = layout.EditCategory(ClothingCategory, InspectorCategoryPriority::Default,
+                                          Text(ClothCategoryText));
         !edited) {
         return edited;
     }

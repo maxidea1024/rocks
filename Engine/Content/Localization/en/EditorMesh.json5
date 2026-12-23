@@ -203,6 +203,9 @@
     "MeshEditor.Details.Cloth.BoneWeights": {
       "source": "Bone Weights"
     },
+    "MeshEditor.Details.Cloth.Category": {
+      "source": "Clothing"
+    },
     "MeshEditor.Details.Cloth.Entry": {
       "source": "{Name} - LOD{ClothLod}"
     },

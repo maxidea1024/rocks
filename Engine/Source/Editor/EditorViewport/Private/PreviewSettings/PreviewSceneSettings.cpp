@@ -306,6 +306,8 @@ void PreviewSceneSettings::Refresh() noexcept {
     // 실패한 채로 두면 같은 오류가 프레임마다 남는다. 다음 변경에서 다시 한다.
     stale_ = false;
     seenRevision_ = revision;
+    // 행의 편집 명령은 쓸 수 있을 때만 준다. 바뀌면 행을 다시 잇는다.
+    showingRows_ = showingRows_ && writable == writable_;
     writable_ = writable;
     const auto* settings = static_cast<const AssetPreviewSettings*>(editing_->Value());
     if (settings == nullptr) {
@@ -410,8 +412,9 @@ Result<void> PreviewSceneSettings::ShowSelected() noexcept {
     }
 
     const ObjectHandle objects[] = {editing_->Object()};
-    auto shown = inspector_->SetTargets(
-        {.document = &editing_->Document(), .commands = &editing_->Commands(), .objects = objects});
+    auto shown = inspector_->SetTargets({.document = &editing_->Document(),
+                                         .commands = writable_ ? &editing_->Commands() : nullptr,
+                                         .objects = objects});
     showingRows_ = static_cast<bool>(shown);
     return shown;
 }
