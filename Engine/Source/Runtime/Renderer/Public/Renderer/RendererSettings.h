@@ -138,6 +138,10 @@
 //   필름 효과의 품질과 Panini 왜곡 열이다(51.7.2절 PP4 — UE r.SceneColorFringe*·r.FilmGrain*·
 //   r.LensFlareQuality·r.LensDistortion.*, 이름·기본·범위는 Private/PostLensCVars.cpp). 호스트가
 //   FillViewLensSettings로 ViewDesc::lensSettings에 준다.
+// - render.anti_aliasing.method·upscale.*·smaa.*(실행 중 변경): anti-aliasing 방식, spatial upscale
+//   필터와 선명화, SMAA 품질·가장자리·가시화다(53.8절 FU8 — UE r.AntiAliasingMethod·r.Upscale.*·
+//   r.SMAA.*, 이름·기본·범위는 Private/PostAntiAliasingCVars.cpp). 호스트가
+//   FillPostAntiAliasingSettings로 ViewDesc::post에 준다.
 // - render.bloom.screen_percentage(실행 중 변경, 10–100, 기본 100)·cache_kernel(0·1, 기본 1):
 //   convolution bloom의 해상도와 커널 캐시다(51.8.11절 PP5c — UE r.Bloom.ScreenPercentage·
 //   CacheKernel). 호스트가 FillViewBloomSettings로 ViewDesc::bloomSettings에 준다.
@@ -380,6 +384,10 @@ ROCKS_RENDERER_API void FillViewPostMaterialSettings(ViewPostMaterialSettings& o
 // 설정 render.scene_color_fringe.*·film_grain.*·lens_flare.*·lens_distortion.* 값을 view 렌즈
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewLensSettings(ViewLensSettings& out) noexcept;
+
+// 설정 render.anti_aliasing.method·upscale.*·smaa.* 값을 후처리 설정의 같은 뜻 필드에 담는다
+// (53.8절 FU8 — 호스트가 ViewDesc::post를 채운다. 등록 전이면 기본값이다). 나머지 필드는 그대로다.
+ROCKS_RENDERER_API void FillPostAntiAliasingSettings(PostSettings& out) noexcept;
 
 // 설정 render.bloom.screen_percentage·cache_kernel 값을 view convolution bloom 설정에 담는다
 // (51.8.11절 PP5c — 호스트가 ViewDesc::bloomSettings를 채운다. 등록 전이면 기본값이다).

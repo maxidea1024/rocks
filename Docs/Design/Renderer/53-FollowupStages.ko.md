@@ -1,6 +1,6 @@
 # 53. 후속 묶음 설계(FU1–FU12)
 
-상태: 렌더러 개정 654(2026-12-23 — FU1–FU7 구현. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 655(2026-12-23 — FU1–FU8 구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -327,3 +327,63 @@
 - **UE와 다른 점(FUD12).** UE의 `r.Decal.NormalReprojectionEnabled`(기본 끔)는 이전 프레임 GBuffer 법선을 재투영해 면 법선을 다듬는다. DBuffer decal을 쓰는 Rocks의 Forward+에는 GBuffer 법선이 없어 두지 않는다.
 
 **시험.** 단위: 깊이로 되살린 법선(기운 평면, 깊이 경계, view 가장자리), 깊이 사본이 필요한 조건. 화면: 장면 DS(`MaterialSceneDecalSupply`)를 Deferred와 Forward+로 그린다. decal 둘이 읽은 깊이·custom depth·stencil·법선을 CPU 값과 대조하고, AO decal을 건 뒤 굴절 판의 누적 offset이 깊이·AO·법선에서 계산한 값과 같은지 본다.
+
+## 53.8 FU8 — upscale 필터·SMAA·responsive AA(개정 655)
+
+**목표.** 네 가지를 마친다.
+
+- 내장 upscale에 UE의 남은 필터 셋과 선명화를 더한다.
+- SMAA를 더한다. FXAA보다 가장자리를 덜 흐리고, 이력이 없어 잔상이 없다.
+- 반투명 재질의 `responsiveAntialiasing`은 값만 있고 렌더러가 읽지 않는다. 켜면 TAA가 그 화소의 이력을 덜 쓰게 한다.
+- 색 있는 가장자리로 AA와 선명화의 채널 가중을 대조한다. 지금 시험 장면은 회색이라 가중이 틀려도 통과한다.
+
+**upscale 필터.** `UpscaleMethod`의 번호를 UE `r.Upscale.Quality`와 같게 맞춘다. 렌즈 왜곡의 재표본도 같은 필터를 쓴다.
+
+| 값 | 필터 | 표본(bilinear) |
+|---|---|---|
+| 0 Nearest | 가장 가까운 texel | 1 |
+| 1 Bilinear | bilinear | 1 |
+| 2 Directional | 네 모서리 평균으로 가장자리 방향을 구해 그 방향으로 흐리고 선명화 | 6 |
+| 3 CatmullRom(기본) | 모서리를 뺀 Catmull-Rom | 5 |
+| 4 Lanczos | Lanczos 3, 모서리 셋씩을 뺀다 | 13 |
+| 5 Gaussian | 반지름 3 Gaussian에서 Laplacian을 뺀다 | 32 |
+
+- Gaussian이 빼는 양은 softness × (1 − 입력 넓이 ÷ 출력 넓이)다. `render.upscale.softness`(기본 1, [0, 1])가 정한다. 렌즈 왜곡은 크기가 같으므로 빼지 않는다.
+- `render.upscale.sharpening`(기본 0, [0, 1])은 필터를 거친 출력에 건다. 휘도 Y = R + 2G + B에 (4Y − 이웃 넷의 합) × 세기를 더하고 색차는 그대로 둔다. 크기를 바꾸는 upscale에서만 건다.
+- UE의 `SmoothStep`은 보조 upscale 전용이고 `Area`는 모바일 축소 전용이라 두지 않는다.
+
+**SMAA.** `AntiAliasingMethod::Smaa`(UE 번호 5)다. Jimenez 등의 SMAA 1x를 그대로 옮긴다(MIT — 옮긴 셰이더와 테이블 코드에 저작권 문구를 남긴다). 자리는 FXAA와 같고 셋으로 나눈다.
+
+| pass | 입력 | 출력 |
+|---|---|---|
+| 가장자리 | tone map 전 장면 색(pre-exposure를 곱한 값) | RG8 — 왼쪽·위 가장자리 |
+| 가중 | 가장자리, 넓이 테이블 | RGBA8 — 이웃과 섞는 비율 |
+| 섞기 | tone map 결과, 가중 | tone map과 같은 형식 |
+
+- 품질은 `render.smaa.quality`(기본 2)다. 값은 셰이더 상수로 준다.
+
+| 품질 | 임계값 | 직선 탐색 | 대각선 탐색 | 모서리 둥글림 |
+|---|---|---|---|---|
+| 0 | 0.15 | 4 | 없음 | 없음 |
+| 1 | 0.1 | 8 | 없음 | 없음 |
+| 2 | 0.1 | 16 | 8 | 25 |
+| 3 | 0.05 | 32 | 16 | 25 |
+
+- `render.smaa.edge_mode`는 가장자리를 색(0, 기본)이나 휘도(1)로 찾는다.
+- `render.smaa.visualization`은 가장자리(1), 가중(2), 가중이 있는 화소를 빨강으로 칠한 화면(3)을 보인다.
+- 넓이 테이블(160×80, RG8)은 첫 사용 때 CPU가 계산해 텍스처 하나로 두고 다시 쓴다. 원본 테이블과 byte까지 같다. 탐색 길이 테이블은 두지 않고 셰이더가 같은 값을 계산한다.
+- 알파는 1이다. 알파를 전파하는 view는 색과 같은 비율로 섞는다.
+
+**responsive AA.** 재질의 `responsiveAntialiasing`을 켠 반투명은 장면 깊이의 stencil에 bit 하나(1 << 3)를 쓴다. TAA는 화소에 가장 가까운 입력 texel의 bit가 켜져 있으면 이번 프레임의 비율을 1/4로 올린다(보통 0.04).
+
+- 대상은 TAA를 쓰는 1표본 view의 Standard와 AfterDOF 반투명이다. AfterMotionBlur, 곱하기, holdout pass는 TAA 뒤에 합치거나 색을 새로 그리지 않으므로 쓰지 않는다.
+- 해당하는 재질이 없으면 pass와 셰이더 입력이 지금과 같다.
+
+**CVar.** `render.anti_aliasing.method`(0 없음, 1 FXAA, 2 TAA — 기본, 5 SMAA), `render.upscale.quality`와 위 값들이다. 호스트가 `FillPostAntiAliasingSettings`로 view의 후처리 설정에 채운다. view 출력 사각형이 표시 대상을 벗어나면 렌더러는 대상 형식이 다를 때와 같이 Error를 남기고 그 프레임을 그리지 않는다.
+
+- **UE와 다른 점(FUD13).** UE의 선명화는 compute 그룹 16×16 안의 이웃만 정확하고 경계는 `r.Upscale.SharpeningQuality`로 근사한다. Rocks는 pixel shader에서 이웃 넷을 모두 같은 필터로 구한다. 경계가 없으므로 품질 값도 두지 않는다.
+- **UE와 다른 점(FUD14).** UE의 SMAA는 stencil로 가장자리 화소만 골라 가중을 계산한다. Rocks는 stencil 없이 가장자리가 0인 화소에서 바로 0을 쓴다. 결과는 같다.
+- **UE와 다른 점(FUD15).** UE의 반투명 pass는 깊이는 읽기 전용, stencil은 쓰기로 묶는다. Rocks의 깊이 attachment는 둘을 나누지 않으므로 bit를 쓰는 pass는 깊이를 쓰기로 묶고(깊이 쓰기는 끈다), 그 pass가 장면 깊이를 읽으면 53.7절의 깊이 사본을 읽는다.
+- **UE와 다른 점(FUD16).** UE의 Lanczos는 첫 가중만 다른 다섯의 절반 배율이라 좌우가 다르고, 출력 화소가 입력 texel 중심에 오면 0으로 나눈다. Rocks는 여섯 가중에 같은 식을 쓴다.
+
+**시험.** 단위: 넓이 테이블의 byte 합과 표본, 필터 가중(합 1, 손 계산), 설정의 CVar 전달과 범위 거부, 출력 사각형 검사, responsive bit를 쓰는 조건. 화면: 마무리 프레임 시험에 색 있는 가장자리 장면을 더해 여섯 필터, 선명화, FXAA, SMAA(품질 넷, 색·휘도)를 CPU 참조와 대조한다. TAA 시험은 bit가 켜진 영역의 비율이 CPU 참조와 같은지 본다. 장면 RA는 두 렌더 경로에서 반투명 판 넷(DOF 앞·뒤 × 켬·끔)을 그려, TAA view의 stencil bit가 켠 판이 보이는 화소에만 있고 AA가 없는 view에는 없는지 본다.

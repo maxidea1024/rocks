@@ -2,6 +2,9 @@
 
 #include "CpuDisplayColor.h"
 #include "SandboxShaders.h"
+#include "SmaaReference.h"
+#include "UpscaleReference.h"
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
@@ -21,6 +24,7 @@
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostSmaa.h>
 #include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
@@ -60,7 +64,9 @@ enum class ScenePattern : uint8 {
     Spots,
     Edges,
     Window,
-    Hdr
+    Hdr,
+    // 채널마다 다른 색의 가장자리(53.8절 FU8)다.
+    Colors
 };
 
 struct SceneDesc {
@@ -262,6 +268,44 @@ double SceneValue(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
     return SpotsBackground * scale;
 }
 
+// Colors 장면의 색이다: 어두운 바탕, 완만한 계단, 대각선, 얇은 가로 막대, 휘도가 같고 색만 다른
+// 두 사각형이다. 마지막 둘의 경계는 휘도 가장자리가 아니다.
+constexpr double ColorBackground[3] = {0.02, 0.04, 0.06};
+constexpr double ColorStair[3] = {0.9, 0.3, 0.1};
+constexpr double ColorDiagonal[3] = {0.1, 0.5, 0.9};
+constexpr double ColorBar[3] = {0.2, 0.8, 0.3};
+constexpr double ColorEqualLumaA[3] = {0.6, 0.1, 0.1};
+constexpr double ColorEqualLumaB[3] = {0.1, 0.24863, 0.1};
+// 휘도가 같은 두 사각형의 자리(view 픽셀)다.
+constexpr int32 EqualLumaMinX = 6;
+constexpr int32 EqualLumaMiddleX = 12;
+constexpr int32 EqualLumaMaxX = 18;
+constexpr int32 EqualLumaMinY = 17;
+constexpr int32 EqualLumaMaxY = 26;
+
+double ColorSceneValue(const SceneDesc& scene, int32 x, int32 y, double scale,
+                       uint32 channel) noexcept {
+    const int32 localX = x - scene.viewMinX;
+    const int32 localY = y - scene.viewMinY;
+    if (localX < 0 || localY < 0 || localX >= scene.viewWidth || localY >= scene.viewHeight) {
+        return OutsideValue;
+    }
+
+    const double* color = ColorBackground;
+    if (5 * localY < localX) {
+        color = ColorStair;
+    } else if (localX + localY > scene.viewWidth + scene.viewHeight / 3) {
+        color = ColorDiagonal;
+    } else if (localY == 12 && localX >= 4 && localX < 24) {
+        color = ColorBar;
+    } else if (localY >= EqualLumaMinY && localY < EqualLumaMaxY && localX >= EqualLumaMinX &&
+               localX < EqualLumaMaxX) {
+        color = localX < EqualLumaMiddleX ? ColorEqualLumaA : ColorEqualLumaB;
+    }
+
+    return color[channel] * scale;
+}
+
 double RoundHalf(double value) noexcept {
     return static_cast<double>(platform::PlatformMath::HalfToFloat(
         platform::PlatformMath::FloatToHalf(static_cast<float>(value))));
@@ -275,6 +319,10 @@ double SceneTexel(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
 // 장면 texel의 한 채널(채널 배율을 곱한다)이다.
 double SceneChannelTexel(const SceneDesc& scene, int32 x, int32 y, double scale,
                          uint32 channel) noexcept {
+    if (scene.pattern == ScenePattern::Colors) {
+        return RoundHalf(ColorSceneValue(scene, x, y, scale, channel) * PreExposure);
+    }
+
     return RoundHalf(SceneValue(scene, x, y, scale) * scene.tint[channel] * PreExposure);
 }
 
@@ -1086,13 +1134,11 @@ render::RenderHandle CreateScene(Rig& rig, const SceneDesc& scene, double scale,
 
     for (uint32 y = 0; y < scene.height; ++y) {
         for (uint32 x = 0; x < scene.width; ++x) {
-            const double value =
-                SceneValue(scene, static_cast<int32>(x), static_cast<int32>(y), scale) *
-                PreExposure;
             const usize base = (static_cast<usize>(y) * scene.width + x) * 4;
             for (uint32 channel = 0; channel < 3; ++channel) {
-                texels[base + channel] = platform::PlatformMath::FloatToHalf(
-                    static_cast<float>(value * scene.tint[channel]));
+                texels[base + channel] =
+                    platform::PlatformMath::FloatToHalf(static_cast<float>(SceneChannelTexel(
+                        scene, static_cast<int32>(x), static_cast<int32>(y), scale, channel)));
             }
 
             const int32 local = static_cast<int32>(x) - scene.viewMinX;
@@ -2584,9 +2630,10 @@ void CpuFxaa(const LdrImage& image, int32 x, int32 y, FxaaTies& ties, float (&ou
     }
 }
 
-// PostUpscale.rsf의 CPU 식이다(출력 사각형 안 local 픽셀 하나, 자르기 전).
-void CpuUpscale(const LdrImage& image, render::UpscaleMethod method, IntVec2 outputSize,
-                int32 localX, int32 localY, float (&out)[3]) noexcept {
+// PostUpscale.rsf 필터의 CPU 식이다(출력 사각형 안 local 픽셀 하나, 자르기 전, 선명화 앞).
+void CpuUpscaleFilter(const LdrImage& image, const render::PostSettings& settings,
+                      IntVec2 outputSize, int32 localX, int32 localY, float (&out)[3]) noexcept {
+    const render::UpscaleMethod method = settings.upscaleMethod;
     const float sizeX = static_cast<float>(image.width);
     const float sizeY = static_cast<float>(image.height);
     const float u = (static_cast<float>(localX) + 0.5f) / static_cast<float>(outputSize.x);
@@ -2604,6 +2651,28 @@ void CpuUpscale(const LdrImage& image, render::UpscaleMethod method, IntVec2 out
     if (method == render::UpscaleMethod::Bilinear) {
         for (uint32 channel = 0; channel < 3; ++channel) {
             out[channel] = LdrSampleClamped(image, u, v, channel);
+        }
+
+        return;
+    }
+
+    if (method != render::UpscaleMethod::CatmullRom) {
+        const auto load = [&](int32 x, int32 y) noexcept {
+            UpscaleColor color;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                color.channel[channel] = double{image.Load(x, y, channel)};
+            }
+
+            return color;
+        };
+        const double areaRatio = static_cast<double>(image.width) * image.height /
+                                 (static_cast<double>(outputSize.x) * outputSize.y);
+        const UpscaleColor color =
+            UpscaleFilterReference(method, load, (localX + 0.5) * image.width / outputSize.x,
+                                   (localY + 0.5) * image.height / outputSize.y,
+                                   settings.upscaleSoftness * (1.0 - areaRatio));
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = static_cast<float>(color.channel[channel]);
         }
 
         return;
@@ -2641,6 +2710,33 @@ void CpuUpscale(const LdrImage& image, render::UpscaleMethod method, IntVec2 out
     }
 }
 
+// 필터와 선명화다. 선명화는 휘도(R + 2G + B)가 이웃 출력 픽셀 넷(사각형 안으로 자름)과 다른 만큼
+// 세 채널을 같이 옮긴다.
+void CpuUpscale(const LdrImage& image, const render::PostSettings& settings, IntVec2 outputSize,
+                int32 localX, int32 localY, float (&out)[3]) noexcept {
+    CpuUpscaleFilter(image, settings, outputSize, localX, localY, out);
+    if (settings.upscaleSharpening <= 0.0f) {
+        return;
+    }
+
+    const auto luma = [](const float (&color)[3]) noexcept {
+        return color[0] + 2.0f * color[1] + color[2];
+    };
+    const int32 steps[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    float excess = 4.0f * luma(out);
+    for (const auto& step : steps) {
+        float neighbor[3];
+        CpuUpscaleFilter(image, settings, outputSize,
+                         ClampIndex(localX + step[0], outputSize.x - 1),
+                         ClampIndex(localY + step[1], outputSize.y - 1), neighbor);
+        excess -= luma(neighbor);
+    }
+
+    for (float& channel : out) {
+        channel += excess * settings.upscaleSharpening * 0.25f;
+    }
+}
+
 // 부호화 결과를 sRGB 표시 대상에 쓴 8 bit 값이다(셰이더가 saturate 뒤 선형으로 되돌리고 view가
 // 다시 부호화한다).
 int FinishEncoded8(float encoded) noexcept {
@@ -2669,14 +2765,18 @@ struct FinishView {
 
 struct FinishViewResult {
     explicit FinishViewResult(Allocator& allocator) noexcept
-        : tonemapLdr(allocator), fxaaLdr(allocator), visualizeLdr(allocator),
-          visualizeHdrLdr(allocator) {
+        : tonemapLdr(allocator), fxaaLdr(allocator), smaaLdr(allocator), smaaEdges(allocator),
+          smaaWeights(allocator), visualizeLdr(allocator), visualizeHdrLdr(allocator) {
     }
 
     float exposure[4] = {};
     // render 크기 RGBA8 LDR 중간이다(그 단이 마지막 pass면 빈 배열).
     Array<uint8> tonemapLdr;
     Array<uint8> fxaaLdr;
+    Array<uint8> smaaLdr;
+    // SMAA 중간 결과(render 크기 — RG8 가장자리, RGBA8 가중)다.
+    Array<uint8> smaaEdges;
+    Array<uint8> smaaWeights;
     Array<uint8> visualizeLdr;
     Array<uint8> visualizeHdrLdr;
 };
@@ -2694,11 +2794,17 @@ struct FinishResult {
     FinishViewResult second;
 };
 
-bool ReadRgba8(Rig& rig, render::RenderHandle handle, IntVec2 size, Array<uint8>& out) noexcept {
+bool ReadImage(Rig& rig, render::RenderHandle handle, IntVec2 size, usize texelBytes,
+               Array<uint8>& out) noexcept {
     auto texture = rig.handles.Texture(handle);
-    return texture && out.TryResize(static_cast<usize>(size.x) * static_cast<usize>(size.y) * 4) &&
+    return texture &&
+           out.TryResize(static_cast<usize>(size.x) * static_cast<usize>(size.y) * texelBytes) &&
            rig.device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(out.Data(), out.Size()))
                .IsOk();
+}
+
+bool ReadRgba8(Rig& rig, render::RenderHandle handle, IntVec2 size, Array<uint8>& out) noexcept {
+    return ReadImage(rig, handle, size, 4, out);
 }
 
 // view 하나·둘(같은 출력 텍스처 — 첫 view clear, 둘째 Load)의 사슬 한 프레임이다. 노출 이력은 없다
@@ -2712,6 +2818,7 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
     render::RenderHandle exposures[MaxViews];
     render::RenderHandle tonemaps[MaxViews];
     render::RenderHandle fxaas[MaxViews];
+    render::RenderHandle smaas[MaxViews][3];
     render::RenderHandle visualizes[MaxViews];
     render::RenderHandle hdrVisualizes[MaxViews];
     render::RenderHandle displayHandle;
@@ -2788,6 +2895,16 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
                 fxaas[index] = exported ? exported.Value() : render::RenderHandle{};
             }
 
+            const render::GraphTexture smaaTextures[] = {
+                chain.Value().smaaLdr, chain.Value().smaa.edges, chain.Value().smaa.weights};
+            for (usize item = 0; ok && item < 3; ++item) {
+                if (!smaaTextures[item].IsNull()) {
+                    auto exported = graph.ExportTexture(smaaTextures[item]);
+                    ok = exported.IsOk();
+                    smaas[index][item] = exported ? exported.Value() : render::RenderHandle{};
+                }
+            }
+
             if (ok && !chain.Value().visualizeLdr.IsNull()) {
                 auto exported = graph.ExportTexture(chain.Value().visualizeLdr);
                 ok = exported.IsOk();
@@ -2837,6 +2954,16 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
             ok = ReadRgba8(rig, fxaas[index], renderSize, outputs[index]->fxaaLdr);
         }
 
+        Array<uint8>* const smaaOutputs[] = {&outputs[index]->smaaLdr, &outputs[index]->smaaEdges,
+                                             &outputs[index]->smaaWeights};
+        for (usize item = 0; item < 3; ++item) {
+            smaaOutputs[item]->Clear();
+            if (ok && !smaas[index][item].IsNull()) {
+                ok = ReadImage(rig, smaas[index][item], renderSize, item == 1 ? 2 : 4,
+                               *smaaOutputs[item]);
+            }
+        }
+
         outputs[index]->visualizeLdr.Clear();
         if (ok && !visualizes[index].IsNull()) {
             ok = ReadRgba8(rig, visualizes[index], renderSize, outputs[index]->visualizeLdr);
@@ -2859,6 +2986,10 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
         rig.Retire(exposures[index]);
         rig.Retire(tonemaps[index]);
         rig.Retire(fxaas[index]);
+        for (const render::RenderHandle handle : smaas[index]) {
+            rig.Retire(handle);
+        }
+
         rig.Retire(visualizes[index]);
         rig.Retire(hdrVisualizes[index]);
     }
@@ -2870,6 +3001,9 @@ void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
 constexpr SceneDesc EdgesSmallScene{48, 40, 3, 5, 40, 30, ScenePattern::Edges};
 constexpr SceneDesc EdgesOddScene{64, 48, 1, 1, 61, 45, ScenePattern::Edges};
 constexpr SceneDesc EdgesLargeScene{64, 48, 0, 0, 64, 48, ScenePattern::Edges};
+// 색 있는 장면(53.8절 FU8)이다: 작은 view와 큰 view.
+constexpr SceneDesc ColorsSmallScene{48, 40, 3, 5, 40, 30, ScenePattern::Colors};
+constexpr SceneDesc ColorsLargeScene{80, 64, 2, 1, 72, 56, ScenePattern::Colors};
 // 출력 텍스처의 출력 사각형 둘레 여백(clear 검정이 남는지 본다)이다.
 constexpr int32 FinishMargin = 3;
 // dither 켬과 끔의 차 허용(표시 허용 + dither 1/255 — 29.8절 시험 (d))이다.
@@ -3107,18 +3241,180 @@ void CheckFxaaDisplay(const FinishResult& frame, const FinishView& view,
 void CheckUpscaleDisplay(const FinishResult& frame, const FinishView& view,
                          const Array<uint8>& input, const char* what) noexcept {
     const LdrImage ldr{view.scene->viewWidth, view.scene->viewHeight, input.Data()};
-    const render::UpscaleMethod method = view.settings->upscaleMethod;
     const uint32 bad = CountRectMismatches(
         frame, view.outputMin, view.outputSize,
         [&](int32 x, int32 y, int (&expected)[3]) noexcept {
             float color[3];
-            CpuUpscale(ldr, method, view.outputSize, x, y, color);
+            CpuUpscale(ldr, *view.settings, view.outputSize, x, y, color);
             for (uint32 channel = 0; channel < 3; ++channel) {
                 expected[channel] = FinishEncoded8(color[channel]);
             }
         },
         what);
     Check(bad == 0, what);
+}
+
+// SMAA 가장자리의 CPU 식이다(두 색의 차 — 휘도 차 또는 채널 차의 최댓값). 값은 장면 색 그대로다.
+double SmaaSceneDelta(const SceneDesc& scene, double scale, bool luma, IntVec2 a,
+                      IntVec2 b) noexcept {
+    constexpr double Weights[3] = {0.2126, 0.7152, 0.0722};
+    double lumaDelta = 0.0;
+    double largest = 0.0;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const auto load = [&](IntVec2 texel) noexcept {
+            return SceneChannelTexel(
+                scene, scene.viewMinX + ClampIndex(texel.x, scene.viewWidth - 1),
+                scene.viewMinY + ClampIndex(texel.y, scene.viewHeight - 1), scale, channel);
+        };
+        const double delta = load(a) - load(b);
+        lumaDelta += delta * Weights[channel];
+        largest = math::Max(largest, math::Abs(delta));
+    }
+
+    return luma ? math::Abs(lumaDelta) : largest;
+}
+
+// 왼쪽(axis (1, 0))이나 위(axis (0, 1)) 가장자리다. 이웃의 가장 큰 차의 절반보다 약하면 버린다.
+bool SmaaSceneEdge(const SceneDesc& scene, double scale, const render::PostSmaaSettings& settings,
+                   IntVec2 at, IntVec2 axis) noexcept {
+    const bool luma = settings.edgeMode == render::SmaaEdgeMode::Luma;
+    const double threshold = double{render::MakeSmaaPreset(settings.quality).threshold};
+    const auto delta = [&](IntVec2 a, IntVec2 b) noexcept {
+        return SmaaSceneDelta(scene, scale, luma, a, b);
+    };
+    const IntVec2 previous = at - axis;
+    const double own = delta(at, previous);
+    if (own < threshold) {
+        return false;
+    }
+
+    double largest = 0.0;
+    const IntVec2 axes[] = {IntVec2(1, 0), IntVec2(0, 1)};
+    for (const IntVec2 step : axes) {
+        const IntVec2 before = at - step;
+        largest = math::Max(largest, delta(at, before));
+        largest = math::Max(largest, delta(at, at + step));
+        largest = math::Max(largest, delta(luma ? before : at, before - step));
+    }
+
+    return 2.0 * own >= largest;
+}
+
+// SMAA 세 pass를 본다: 가장자리 = CPU(장면 색), 가중 = 참조(GPU 가장자리) ±1/255, 색 = CPU 섞기(GPU
+// 가중·tone map LDR)다.
+void CheckSmaa(const FinishView& view, const FinishViewResult& result, const Array<uint8>& shown,
+               Span<const uint8> area, const char* what) noexcept {
+    const SceneDesc& scene = *view.scene;
+    const render::PostSmaaSettings& settings = view.settings->smaa;
+    const IntVec2 size(scene.viewWidth, scene.viewHeight);
+    const usize texels = static_cast<usize>(size.x) * static_cast<usize>(size.y);
+    const bool complete = result.smaaEdges.Size() == texels * 2 &&
+                          result.smaaWeights.Size() == texels * 4 &&
+                          result.tonemapLdr.Size() == texels * 4 && shown.Size() == texels * 4;
+    Check(complete, "the SMAA edges, weights and colors read back");
+    if (!complete) {
+        return;
+    }
+
+    const render::SmaaPreset preset = render::MakeSmaaPreset(settings.quality);
+    const SmaaEdgeMap edges{size.x, size.y, result.smaaEdges.Data()};
+    const LdrImage ldr{size.x, size.y, result.tonemapLdr.Data()};
+    const auto weightAt = [&](int32 x, int32 y, uint32 channel) noexcept {
+        const usize texel = static_cast<usize>(ClampIndex(y, size.y - 1)) * size.x +
+                            static_cast<usize>(ClampIndex(x, size.x - 1));
+        return result.smaaWeights[texel * 4 + channel] / 255.0;
+    };
+    uint32 edgeCount = 0;
+    uint32 blendedCount = 0;
+    uint32 badEdges = 0;
+    uint32 badWeights = 0;
+    uint32 badColors = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            const usize texel = static_cast<usize>(y) * size.x + x;
+            const bool left =
+                SmaaSceneEdge(scene, view.scale, settings, IntVec2(x, y), IntVec2(1, 0));
+            const bool top =
+                SmaaSceneEdge(scene, view.scale, settings, IntVec2(x, y), IntVec2(0, 1));
+            edgeCount += (left ? 1u : 0u) + (top ? 1u : 0u);
+            const uint8* edge = result.smaaEdges.Data() + texel * 2;
+            if ((edge[0] != (left ? 255 : 0) || edge[1] != (top ? 255 : 0)) && badEdges++ == 0) {
+                printf("    %s edge (%d, %d): GPU (%d, %d) CPU (%d, %d)\n", what, x, y, edge[0],
+                       edge[1], left ? 255 : 0, top ? 255 : 0);
+            }
+
+            double weights[4];
+            SmaaReferenceWeights(edges, preset, area, x, y, weights);
+            bool weightsMatch = true;
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                const double difference =
+                    weightAt(x, y, channel) - math::Min(weights[channel], 1.0);
+                weightsMatch = weightsMatch && math::Abs(difference) <= 1.01 / 255.0;
+            }
+
+            if (!weightsMatch && badWeights++ == 0) {
+                printf("    %s weights (%d, %d): GPU (%.4f, %.4f, %.4f, %.4f) CPU (%.4f, %.4f, "
+                       "%.4f, %.4f)\n",
+                       what, x, y, weightAt(x, y, 0), weightAt(x, y, 1), weightAt(x, y, 2),
+                       weightAt(x, y, 3), weights[0], weights[1], weights[2], weights[3]);
+            }
+
+            // 왼쪽·위는 제 몫, 오른쪽·아래는 그 이웃이 이 화소와 섞이는 몫이다.
+            const double toRight = weightAt(x + 1, y, 3);
+            const double toBottom = weightAt(x, y + 1, 1);
+            const double toLeft = weightAt(x, y, 2);
+            const double toTop = weightAt(x, y, 0);
+            const bool horizontal = math::Max(toRight, toLeft) > math::Max(toBottom, toTop);
+            const double ahead = horizontal ? toRight : toBottom;
+            const double behind = horizontal ? toLeft : toTop;
+            const int32 stepX = horizontal ? 1 : 0;
+            const int32 stepY = horizontal ? 0 : 1;
+            blendedCount += ahead + behind > 0.0 ? 1u : 0u;
+            int expected[3];
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double center = double{ldr.Load(x, y, channel)};
+                double color = center;
+                if (ahead + behind > 0.0) {
+                    const double next = double{ldr.Load(x + stepX, y + stepY, channel)};
+                    const double previous = double{ldr.Load(x - stepX, y - stepY, channel)};
+                    color = (ahead * math::Lerp(center, next, ahead) +
+                             behind * math::Lerp(center, previous, behind)) /
+                            (ahead + behind);
+                }
+
+                expected[channel] = FinishEncoded8(static_cast<float>(color));
+            }
+
+            const uint8* actual = shown.Data() + texel * 4;
+            if (!PixelNear(actual, expected, DisplayTolerance) && badColors++ == 0) {
+                printf("    %s color (%d, %d): GPU (%d, %d, %d) CPU (%d, %d, %d)\n", what, x, y,
+                       actual[0], actual[1], actual[2], expected[0], expected[1], expected[2]);
+            }
+        }
+    }
+
+    Check(edgeCount > 0 && blendedCount > 0, "the SMAA scene has edges and blended pixels");
+    Check(badEdges == 0, "the SMAA edges equal the CPU edges of the scene color");
+    Check(badWeights == 0, "the SMAA weights equal the CPU reference");
+    Check(badColors == 0, "the SMAA color equals the CPU blend");
+}
+
+// 표시 대상의 view 사각형만 뽑는다.
+bool CopyDisplayRect(const FinishResult& frame, const FinishView& view,
+                     Array<uint8>& out) noexcept {
+    const usize row = static_cast<usize>(view.outputSize.x) * 4;
+    if (!out.TryResize(row * static_cast<usize>(view.outputSize.y))) {
+        return false;
+    }
+
+    for (int32 y = 0; y < view.outputSize.y; ++y) {
+        const usize from =
+            (static_cast<usize>(y + view.outputMin.y) * frame.extent.x + view.outputMin.x) * 4;
+        platform::MemoryCopy(out.Data() + row * static_cast<usize>(y), frame.display.Data() + from,
+                             row);
+    }
+
+    return true;
 }
 
 // 두 RGBA8 배열의 채널 차가 tolerance 안인지 보고 바뀐 픽셀 수를 돌려준다.
@@ -6804,7 +7100,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                   "FXAA is deterministic (the same frame twice is bit-identical)");
         }
 
-        // (b) upscale 세 방식 × 확대·홀수 확대·축소, 출력 min은 8의 배수가 아니다.
+        // (b) upscale 여섯 방식 × 확대·홀수 확대·축소, 출력 min은 8의 배수가 아니다.
         struct UpscaleCase {
             const SceneDesc* scene;
             IntVec2 outputSize;
@@ -6812,9 +7108,10 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         const UpscaleCase upscaleCases[] = {{&EdgesSmallScene, IntVec2(64, 48)},
                                             {&EdgesOddScene, IntVec2(100, 73)},
                                             {&EdgesLargeScene, IntVec2(40, 30)}};
-        const render::UpscaleMethod methods[] = {render::UpscaleMethod::Nearest,
-                                                 render::UpscaleMethod::Bilinear,
-                                                 render::UpscaleMethod::CatmullRom};
+        const render::UpscaleMethod methods[] = {
+            render::UpscaleMethod::Nearest,     render::UpscaleMethod::Bilinear,
+            render::UpscaleMethod::Directional, render::UpscaleMethod::CatmullRom,
+            render::UpscaleMethod::Lanczos,     render::UpscaleMethod::Gaussian};
         for (const render::UpscaleMethod method : methods) {
             render::PostSettings upscale = plain;
             upscale.upscaleMethod = method;
@@ -6838,6 +7135,134 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                                     "the upscaled display equals the CPU upscale");
                 Check(OutsideIsClear(finish, Span<const FinishView>(&view, 1)),
                       "upscale leaves the outside of the output rectangle cleared");
+            }
+        }
+
+        // 색 있는 장면(53.8절 FU8): 필터 여섯을 선명화 0·0.6으로, Gaussian의 softness 절반,
+        // FXAA의 채널을 본다.
+        for (const render::UpscaleMethod method : methods) {
+            for (const float sharpening : {0.0f, 0.6f}) {
+                render::PostSettings upscale = plain;
+                upscale.upscaleMethod = method;
+                upscale.upscaleSharpening = sharpening;
+                upscale.upscaleSoftness = sharpening > 0.0f ? 0.5f : 1.0f;
+                const FinishView view{&ColorsSmallScene, finishScale,
+                                      &upscale,          IntVec2(FinishMargin, FinishMargin),
+                                      IntVec2(67, 47),   0};
+                const IntVec2 extent(67 + FinishMargin * 2, 47 + FinishMargin * 2);
+                RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+                if (finish.ok) {
+                    CheckUpscaleDisplay(finish, view, finish.first.tonemapLdr,
+                                        "the upscaled colors equal the CPU upscale");
+                }
+            }
+        }
+
+        {
+            const FinishView view{&ColorsSmallScene,
+                                  finishScale,
+                                  &fxaa,
+                                  IntVec2(FinishMargin, FinishMargin),
+                                  IntVec2(40, 30),
+                                  0};
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), fxaaExtent, finish);
+            if (finish.ok) {
+                CheckFxaaDisplay(finish, view, finish.first,
+                                 "the FXAA of a colored scene equals the CPU FXAA");
+            }
+        }
+
+        // SMAA(53.8절 FU8): 품질 넷 × 색·휘도를 표시 대상에 바로, 그리고 upscale 앞의 LDR 중간으로
+        // 본다.
+        Array<uint8> smaaArea(allocator);
+        const bool smaaTable =
+            smaaArea.TryResize(render::SmaaAreaBytes) &&
+            render::BuildSmaaAreaTexels(Span<uint8>(smaaArea.Data(), smaaArea.Size()));
+        Check(smaaTable, "the SMAA area table is built");
+        Array<uint8> shown(allocator);
+        for (uint32 quality = 0; smaaTable && quality <= render::LastSmaaQuality; ++quality) {
+            for (const render::SmaaEdgeMode mode :
+                 {render::SmaaEdgeMode::Color, render::SmaaEdgeMode::Luma}) {
+                render::PostSettings smaa = plain;
+                smaa.antiAliasing = render::AntiAliasingMethod::Smaa;
+                smaa.smaa.quality = quality;
+                smaa.smaa.edgeMode = mode;
+                const FinishView view{&ColorsLargeScene,
+                                      finishScale,
+                                      &smaa,
+                                      IntVec2(FinishMargin, FinishMargin),
+                                      IntVec2(72, 56),
+                                      0};
+                const IntVec2 extent(72 + FinishMargin * 2, 56 + FinishMargin * 2);
+                RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+                if (finish.ok && CopyDisplayRect(finish, view, shown)) {
+                    CheckSmaa(view, finish.first, shown, smaaArea.View(), "the SMAA display");
+                    Check(OutsideIsClear(finish, Span<const FinishView>(&view, 1)),
+                          "SMAA leaves the outside of the output rectangle cleared");
+                    // 휘도가 같은 두 사각형의 경계는 색으로만 가장자리다.
+                    const usize middle =
+                        (static_cast<usize>(EqualLumaMinY + 4) * 72 + EqualLumaMiddleX) * 2;
+                    Check((finish.first.smaaEdges[middle] != 0) ==
+                              (mode == render::SmaaEdgeMode::Color),
+                          "only the color mode finds an edge between colors of equal luminance");
+                }
+            }
+        }
+
+        if (smaaTable) {
+            render::PostSettings smaa = plain;
+            smaa.antiAliasing = render::AntiAliasingMethod::Smaa;
+            smaa.upscaleMethod = render::UpscaleMethod::Lanczos;
+            FinishView view{&ColorsSmallScene,
+                            finishScale,
+                            &smaa,
+                            IntVec2(FinishMargin, FinishMargin),
+                            IntVec2(64, 48),
+                            0};
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                CheckSmaa(view, finish.first, finish.first.smaaLdr, smaaArea.View(),
+                          "the SMAA LDR intermediate");
+                CheckUpscaleDisplay(finish, view, finish.first.smaaLdr,
+                                    "the upscale after SMAA equals the CPU upscale");
+            }
+
+            // 가시화는 중간 결과를 그대로 보인다: 가장자리(r·g), 가중, 섞는 화소의 빨강.
+            smaa.upscaleMethod = render::UpscaleMethod::Nearest;
+            view.outputSize = IntVec2(40, 30);
+            for (const render::SmaaVisualization mode :
+                 {render::SmaaVisualization::Edges, render::SmaaVisualization::Weights,
+                  render::SmaaVisualization::Blended}) {
+                smaa.smaa.visualization = mode;
+                RunFinishFrame(rig, Span<const FinishView>(&view, 1), fxaaExtent, finish);
+                if (!finish.ok || !CopyDisplayRect(finish, view, shown)) {
+                    continue;
+                }
+
+                uint32 bad = 0;
+                uint32 red = 0;
+                for (usize texel = 0; texel < shown.Size() / 4; ++texel) {
+                    const uint8* pixel = shown.Data() + texel * 4;
+                    const uint8* edge = finish.first.smaaEdges.Data() + texel * 2;
+                    const uint8* weight = finish.first.smaaWeights.Data() + texel * 4;
+                    const int edges[3] = {edge[0], edge[1], 0};
+                    const int weights[3] = {weight[0], weight[1], weight[2]};
+                    const int marked[3] = {255, 0, 0};
+                    if (mode == render::SmaaVisualization::Blended) {
+                        red += PixelNear(pixel, marked, 0) ? 1u : 0u;
+                    } else {
+                        bad += PixelNear(pixel,
+                                         mode == render::SmaaVisualization::Edges ? edges : weights,
+                                         DisplayTolerance)
+                                   ? 0u
+                                   : 1u;
+                    }
+                }
+
+                Check(bad == 0, "the SMAA visualization shows the edges and the weights");
+                Check(mode != render::SmaaVisualization::Blended || red > 0,
+                      "the SMAA visualization marks blended pixels red");
             }
         }
 

@@ -64,6 +64,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.postPreExposedOutput ? 1 : 0);
     writer.WriteU8(traits.isSky ? 1 : 0);
     writer.WriteU8(traits.alwaysEvaluatesWpo ? 1 : 0);
+    writer.WriteU8(traits.responsiveAntialiasing ? 1 : 0);
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -128,6 +129,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     const uint8 postPreExposedOutput = reader.ReadU8();
     const uint8 isSky = reader.ReadU8();
     const uint8 alwaysEvaluatesWpo = reader.ReadU8();
+    const uint8 responsiveAntialiasing = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
@@ -140,7 +142,8 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
         forwardScreenSpaceReflections > LastForwardScreenSpaceReflectionUse || contactShadows > 1 ||
         translucencyLightingMode > LastTranslucencyLightingMode ||
         translucentCustomDepthWrites > 1 || postPreExposedOutput > 1 || isSky > 1 ||
-        alwaysEvaluatesWpo > 1 || out.customOutputCount > reader.Remaining() / NameLengthBytes) {
+        alwaysEvaluatesWpo > 1 || responsiveAntialiasing > 1 ||
+        out.customOutputCount > reader.Remaining() / NameLengthBytes) {
         return false;
     }
 
@@ -157,6 +160,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     out.postPreExposedOutput = postPreExposedOutput == 1;
     out.isSky = isSky == 1;
     out.alwaysEvaluatesWpo = alwaysEvaluatesWpo == 1;
+    out.responsiveAntialiasing = responsiveAntialiasing == 1;
     out.surface.materialType = static_cast<SurfaceMaterialType>(surfaceType);
     out.surface.complexity = static_cast<SurfaceComplexity>(complexity);
     out.surface.simplified = simplified == 1;
@@ -231,6 +235,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.postPreExposedOutput = fixed.postPreExposedOutput;
     out.isSky = fixed.isSky;
     out.alwaysEvaluatesWpo = fixed.alwaysEvaluatesWpo;
+    out.responsiveAntialiasing = fixed.responsiveAntialiasing;
     out.customOutputs.Clear();
     for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();

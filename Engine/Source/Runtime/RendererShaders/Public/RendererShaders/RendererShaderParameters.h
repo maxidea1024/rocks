@@ -2990,6 +2990,18 @@ struct alignas(16) PostFxaaConstants {
     shader::ShaderFloat4 quality;
 };
 
+// SMAA PS 셋의 그리기별 상수다(48 byte, Renderer 53.8절 FU8 — 셰이더는 PostSmaa.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "PostSmaa", RootConstants)
+struct alignas(16) PostSmaaConstants {
+    // 가장자리 pass: 장면 색 사각형 min x·y, 휘도로 찾는가(0·1), 0이다. 섞는 pass: 출력 사각형 min
+    // x·y, 가시화(SmaaVisualization 값), 선형으로 되돌림(0·1)이다.
+    shader::ShaderInt4 area;
+    // 알파 전파(0·1), 반전(0·1), 직선·대각선 탐색 걸음 수(대각선 0이면 찾지 않는다)다.
+    shader::ShaderInt4 options;
+    // 폭·높이(= render 크기), 가장자리 임계값, 모서리에서 남기는 비율(1이면 줄이지 않는다)이다.
+    shader::ShaderFloat4 extents;
+};
+
 // canvas 글자 PS의 그리기별 상수다(48 byte, Renderer 51.4.5절 PP1e1 — 셰이더는
 // PostCanvasText.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostCanvasText", RootConstants)
@@ -3093,7 +3105,7 @@ struct alignas(16) PostHistogramReduceConstants {
     shader::ShaderUint4 rows;
 };
 
-// spatial upscale PS의 그리기별 상수다(48 byte, Renderer 29.8절 RS6c·46.4절 HO1 — 셰이더는
+// spatial upscale PS의 그리기별 상수다(64 byte, Renderer 29.8절 RS6c·46.4절 HO1 — 셰이더는
 // PostUpscale.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostUpscale", RootConstants)
 struct alignas(16) PostUpscaleConstants {
@@ -3103,6 +3115,8 @@ struct alignas(16) PostUpscaleConstants {
     shader::ShaderFloat4 sizes;
     // 알파 전파(0·1 — UE ProcessAlpha, 아니면 1), 반전(0·1)(나머지 0)이다(46.4절 HO1).
     shader::ShaderInt4 alpha;
+    // Gaussian에서 빼는 Laplacian의 양, 선명화 세기(53.8절 FU8)(나머지 0)다.
+    shader::ShaderFloat4 resample;
 };
 
 // TAA 뒤 AfterMotionBlur 합성 CS의 dispatch별 상수다(48 byte, Renderer 28.4.2절 RS5c3 — 셰이더는
@@ -3133,7 +3147,7 @@ struct alignas(16) PostTemporalAAConstants {
     // jitter x·y(render 픽셀), 프레임 번호 mod 8(양자화), 1 ÷ preExposure다.
     shader::ShaderFloat4 jitterExposure;
     // history 텍스처 폭·높이, preExposure 보정(이번 ÷ history), 마커 bit(1 cut, 2 노출 있음, 4
-    // velocity 없음, 8 알파 전파 — 46.4절 HO1)다.
+    // velocity 없음, 8 알파 전파 — 46.4절 HO1, 16 스텐실 responsive AA — 53.8절)다.
     shader::ShaderFloat4 history;
 };
 

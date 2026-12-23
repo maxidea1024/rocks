@@ -112,6 +112,7 @@ struct MaterialShaderTraitsFixed {
     bool postPreExposedOutput = false;
     bool isSky = false;
     bool alwaysEvaluatesWpo = false;
+    bool responsiveAntialiasing = false;
 };
 
 } // namespace rocks::material

@@ -792,6 +792,14 @@ inline constexpr char PostBloomApplyName[] = "BloomApply";
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
 ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
 inline constexpr char PostLdrColorName[] = "LdrColor";
+// SMAA PS 셋(53.8절 FU8 — PostSmaaConstants)이다. 가장자리는 SceneColor, 가중은 SmaaEdges·SmaaArea,
+// 섞기는 LdrColor·SmaaEdges·SmaaWeights를 읽는다. VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(PostSmaaEdgePixelType, "PostSmaaEdgePixel");
+ROCKS_SHADER_TYPE_NAME(PostSmaaWeightPixelType, "PostSmaaWeightPixel");
+ROCKS_SHADER_TYPE_NAME(PostSmaaBlendPixelType, "PostSmaaBlendPixel");
+inline constexpr char SmaaEdgesName[] = "SmaaEdges";
+inline constexpr char SmaaWeightsName[] = "SmaaWeights";
+inline constexpr char SmaaAreaName[] = "SmaaArea";
 // canvas 글자 PS(51.4.5절 PP1e1 — PostCanvasTextConstants, 읽기 LdrColor·MiniFontTexture·
 // CanvasLines·CanvasChars)다. VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(PostCanvasTextPixelType, "PostCanvasTextPixel");
@@ -860,8 +868,8 @@ ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposePixelType, "TranslucentHoldoutCo
 ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposeMsaaPixelType,
                        "TranslucentHoldoutComposeMsaaPixel");
 // TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
-// SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
-// GTemporalAATileSize 8)이다.
+// SceneVelocity·History·Exposure·SceneStencil, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한
+// 변(UE GTemporalAATileSize 8)이다.
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAUpsampleComputeType, "PostTemporalAAUpsampleCompute");
 // TAA Main CS(29.9절 RS6d2 — 같은 소스·상수·slot, 출력 = render 크기)다.
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAMainComputeType, "PostTemporalAAMainCompute");
@@ -872,6 +880,7 @@ inline constexpr char PostTemporalTargetName[] = "TemporalTarget";
 inline constexpr char PostSceneDepthName[] = "SceneDepth";
 inline constexpr char PostSceneVelocityName[] = "SceneVelocity";
 inline constexpr char PostHistoryName[] = "History";
+inline constexpr char PostSceneStencilName[] = "SceneStencil";
 inline constexpr uint32 PostTemporalAAGroupSide = 8;
 // bloom CS group 한 변이다.
 inline constexpr uint32 BloomGroupSide = 8;

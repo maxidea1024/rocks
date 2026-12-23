@@ -893,6 +893,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
     }
 
+    render::FillPostAntiAliasingSettings(out.post);
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     // TemporalAA 자리 업스케일러·품질 모드는 설정

@@ -206,6 +206,13 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    // NaN도 거부한다(53.8절 FU8).
+    if (!(desc.post.upscaleSoftness >= 0.0f && desc.post.upscaleSoftness <= 1.0f) ||
+        !(desc.post.upscaleSharpening >= 0.0f && desc.post.upscaleSharpening <= 1.0f) ||
+        desc.post.smaa.quality > LastSmaaQuality) {
+        return "upscale softness, sharpening or SMAA quality is out of range";
+    }
+
     if (const char* reason = ValidateLensSettings(desc.lensSettings, desc.post.lens)) {
         return reason;
     }

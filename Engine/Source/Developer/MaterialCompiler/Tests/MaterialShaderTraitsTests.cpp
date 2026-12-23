@@ -60,13 +60,22 @@ TEST(MaterialShaderTraits_DerivedFromMathGraph) {
         MakeMaterialShaderTraits(glassOut, translucent, MaterialQualityLevel::None, glassTraits));
     CHECK(!glassTraits.writesVelocity);
     CHECK(!glassTraits.castsShadow);
+    CHECK(!glassTraits.responsiveAntialiasing);
     CHECK(glassTraits.translucencyPass == TranslucencyPass::AfterMotionBlur);
     translucent.outputTranslucentVelocity = true;
     translucent.castDynamicShadowAsMasked = true;
+    translucent.responsiveAntialiasing = true;
     REQUIRE(
         MakeMaterialShaderTraits(glassOut, translucent, MaterialQualityLevel::None, glassTraits));
     CHECK(glassTraits.writesVelocity);
     CHECK(glassTraits.castsShadow);
+    CHECK(glassTraits.responsiveAntialiasing);
+    // 반투명이 아니면 값을 버린다.
+    MaterialTraitsDesc opaqueResponsive = Traits();
+    opaqueResponsive.responsiveAntialiasing = true;
+    REQUIRE(MakeMaterialShaderTraits(glassOut, opaqueResponsive, MaterialQualityLevel::None,
+                                     glassTraits));
+    CHECK(!glassTraits.responsiveAntialiasing);
 
     // 실패한 번역은 거부한다.
     MaterialTranslation failed(env.allocator);
@@ -142,6 +151,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.postPreExposedOutput = true;
     traits.isSky = true;
     traits.alwaysEvaluatesWpo = true;
+    traits.responsiveAntialiasing = true;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -198,6 +208,7 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(fixed.postPreExposedOutput && read.postPreExposedOutput);
     CHECK(fixed.isSky && read.isSky);
     CHECK(fixed.alwaysEvaluatesWpo && read.alwaysEvaluatesWpo);
+    CHECK(fixed.responsiveAntialiasing && read.responsiveAntialiasing);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·closure 표면의 모델
     // 집합(37–40번 — 버전 14)·decal 쓰기(41번)·decal 응답(42번 — 버전 4)·ClearCoat
@@ -207,7 +218,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     // contact shadow(52번 — 버전 10, 34.2절 RS10f)·반투명 조명 방식(53번 — 버전 11, 52.12절
     // TLV6a, 6 이상)·반투명 custom depth(54번 — 버전 12, 51.9.5절)·후처리 출력 pre-exposure(55번 —
     // 버전 13, 51.9.6절)·하늘(56번 — 버전 15, 53.2절)·늘
-    // WPO 평가(57번 — 버전 16, 53.5절)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // WPO 평가(57번 — 버전 16, 53.5절)·responsive AA(58번 — 버전 17, 53.8절)를 망가뜨리면
+    // CorruptData, 잘린 바이트도 같다.
     REQUIRE(bytes[41] == traits.decalWrites);
     REQUIRE(bytes[42] == static_cast<uint8>(traits.decalResponse));
     REQUIRE(bytes[43] == 1);
@@ -223,7 +235,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     REQUIRE(bytes[55] == 1);
     REQUIRE(bytes[56] == 1);
     REQUIRE(bytes[57] == 1);
-    const usize corruptAt[] = {0, 4, 9, 40, 41, 42, 43, 44, 49, 50, 51, 52, 53, 54, 55, 56, 57};
+    REQUIRE(bytes[58] == 1);
+    const usize corruptAt[] = {0, 4, 9, 40, 41, 42, 43, 44, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));

@@ -139,6 +139,10 @@ inline constexpr graphics::PixelFormat RendererSceneDepthFormats[] = {
 // 장면 스텐실의 decal 수신 bit다(UE STENCIL_RECEIVE_DECAL_BIT_ID 7 — 30.5절 RS7d0). base pass가
 // decal을 받는 인스턴스에 쓰고 decal pass가 읽는다.
 inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
+// 장면 스텐실의 responsive AA bit다(UE STENCIL_TEMPORAL_RESPONSIVE_AA_BIT_ID 3 — 53.8절).
+// responsiveAntialiasing 반투명이 쓰고 TAA가 읽는다(PostTemporalAA.rsf TemporalResponsiveStencil과
+// 같은 값).
+inline constexpr uint8 RendererStencilResponsiveAA = 1u << 3;
 
 // velocity 형식이다(22.9절 테이블). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
 inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
@@ -470,6 +474,8 @@ struct RendererDisplayTarget {
     bool written = false;
     // 스왑체인 대신 쓸 그래프 텍스처다(창의 장면 층 — 51.8.17절). swapChain과 하나만 준다.
     GraphTexture texture{};
+    // 대상의 크기(픽셀)다. 주면 view 출력 사각형이 그 안에 있는지 검사한다(0이면 하지 않는다).
+    IntVec2 size;
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -1452,6 +1458,10 @@ private:
         Array<ReprojectionColorEntry> previousReprojectionColor;
         // 준비해 둔 convolution bloom 커널이다(51.8.11절 PP5c). 한 프레임 쓰지 않으면 회수한다.
         Array<BloomKernelEntry> bloomKernels;
+        // SMAA 넓이 테이블이다(53.8절 FU8 — 처음 쓰는 프레임에 만들고 계속 둔다). 그래프 텍스처는
+        // 이번 그래프에서 처음 쓸 때 채운다.
+        RenderHandle smaaArea;
+        GraphTexture smaaAreaTexture{};
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1799,6 +1809,13 @@ private:
     // 한다.
     static void BeginBloomKernelFrame(const RenderHandleTable& handles, SceneBuffers& buffers,
                                       Array<RenderHandle>& retired) noexcept;
+
+    // SMAA를 쓰는 view의 넓이 테이블(53.8절 FU8)을 채운다. 없으면 만들어 export한다.
+    Result<void> PrepareSmaa(RenderGraph& graph, SceneBuffers& buffers,
+                             const RenderViewResult& view, PostChainInputs& post) noexcept;
+    // Ready가 아닌 넓이 테이블을 retired로 넘긴다. retired에는 자리가 있어야 한다.
+    static void BeginSmaaFrame(const RenderHandleTable& handles, SceneBuffers& buffers,
+                               Array<RenderHandle>& retired) noexcept;
 
     // 후처리 사슬의 톤 매핑 LUT 입력(51.8절 PP5a)을 채운다. 섞을 LUT 텍스처 가운데 Ready이고 폭이
     // 높이²인 2D만 import한다. 아니면 그 가중을 원래 색에 더하고 자리마다 Warning을 한 번 남긴다.

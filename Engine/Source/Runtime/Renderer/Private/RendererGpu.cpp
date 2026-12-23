@@ -217,11 +217,11 @@ constexpr uint8 DefaultStreamWhite = 0xFF;
 // 공용 기본 stream의 처음 정점 수다(그 뒤 2의 거듭제곱으로 늘린다).
 constexpr uint32 MinDefaultStreamVertices = 1024;
 
-// base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
-// 스텐실 Always·통과 Replace, 쓰기 mask는 수신 bit만, 기준 값은 그리기마다, 30.5절 RS7d0).
-graphics::DepthStencilState WithReceiveDecalStencil(graphics::DepthStencilState state) noexcept {
+// 깊이 상태에 스텐실 bit 하나의 쓰기를 더한다(UE SetDepthStencilStateForBasePass — 스텐실
+// Always·통과 Replace, 쓰기 mask는 그 bit만, 기준 값은 그리기마다, 30.5절 RS7d0·53.8절 FU8).
+graphics::DepthStencilState WithStencilBit(graphics::DepthStencilState state, uint8 bit) noexcept {
     state.stencilTest = true;
-    state.stencilWriteMask = RendererStencilReceiveDecal;
+    state.stencilWriteMask = bit;
     graphics::StencilFace face;
     face.compare = graphics::CompareFunction::Always;
     face.pass = graphics::StencilOperation::Replace;
@@ -278,7 +278,8 @@ struct DrawBatch {
     GraphBuffer indirectArgs;
     uint32 firstArg = 0;
     // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0.
-    // custom depth pass — 물체의 스텐실 값, 51.9.5절 PP6b).
+    // custom depth pass — 물체의 스텐실 값, 51.9.5절 PP6b. 투명 pass — responsive AA 재질이면
+    // RendererStencilResponsiveAA, 53.8절).
     // 스텐실을 쓰지 않는 파이프라인은 무시한다.
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
@@ -2207,6 +2208,18 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     scene.bloomKernels.Clear();
+    if (!scene.smaaArea.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.smaaArea); !pushed) {
+            Log::Error(LogRenderer,
+                       "SMAA area table handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.smaaArea.slot.index, ErrorCodeName(pushed.Error()));
+        }
+
+        scene.smaaArea = RenderHandle{};
+        scene.smaaAreaTexture = GraphTexture{};
+    }
+
     for (const SubsurfaceHistoryEntry& entry : scene.latestSubsurfaceHistory) {
         if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
             Log::Error(LogRenderer,
@@ -5730,7 +5743,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             2 * buffers.latestVolumetricCloudShadow.Size() +
             3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
-            6);
+            7);
         !reserved) {
         return reserved;
     }
@@ -5972,6 +5985,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     buffers.latestReprojectionColor.Clear();
     BeginBloomKernelFrame(handles, buffers, retired);
+    BeginSmaaFrame(handles, buffers, retired);
     // 직전 Burley 품질 history(32.9.5절 RS9b4b2): 이번 프레임에도 있고 handle이 Ready인 view만.
     // UE처럼 historyReset에도 남긴다(OffScreen 판정이 막는다). extent는 import 때 본다.
     buffers.previousSubsurfaceHistory.Clear();
@@ -6792,6 +6806,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 그 투명 pass 기록이 볼륨 조명 셰이더를 고른 그리기를 냈는가다(볼륨·파란 잡음을 그때만
     // 묶는다).
     bool translucentVolumeDrawn = false;
+    // 투명 pass가 responsive AA 스텐실을 쓰는가(53.8절 FU8)다. 투명 pass 기록 직전에 정한다.
+    bool translucentResponsivePass = false;
+    const auto usesResponsiveAA = [&](RenderMaterialId ref) noexcept {
+        const RenderMaterial* table = renderer_->Materials().Find(ref);
+        return table != nullptr && table->traits.responsiveAntialiasing;
+    };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
@@ -7029,6 +7049,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
+            const bool responsiveStencil = pass == MeshPass::Translucent &&
+                                           translucentResponsivePass &&
+                                           usesResponsiveAA(batch.material);
             GraphicsPipelineRequest request;
             request.set = shaders.vertexSet;
             request.vertexEntry = shaders.vertexEntry;
@@ -7057,7 +7080,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // 하늘은 깊이를 쓰지 않고 decal도 받지 않는다(UE SkyPassRendering.cpp —
                 // DepthRead·GreaterEqual).
                 request.state.depthStencil =
-                    pass == MeshPass::Sky ? DepthRead() : WithReceiveDecalStencil(depth);
+                    pass == MeshPass::Sky ? DepthRead()
+                                          : WithStencilBit(depth, RendererStencilReceiveDecal);
             } else if (pass == MeshPass::Translucent) {
                 // 투명(28.3절): SceneColor 하나, 깊이 시험만(쓰기 없음), 머티리얼 블렌드 모드의
                 // UE 블렌드다.
@@ -7071,7 +7095,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         : ThinTranslucentBlend::None,
                     translucentBlend);
                 request.state.depthStencil =
-                    withoutDepth ? graphics::DepthStencilState{} : DepthRead();
+                    withoutDepth        ? graphics::DepthStencilState{}
+                    : responsiveStencil ? WithStencilBit(DepthRead(), RendererStencilResponsiveAA)
+                                        : DepthRead();
             } else if (pass == MeshPass::TranslucencyVolumeMark) {
                 // voxel 표지(52.11절 TLV5b2 — UE 깊이 시험 없음·기본 블렌드): 버리는 색 대상 하나
                 // (쓰기 마스크 0), 깊이 없음, PS storage image 둘(쓰기 slot 0 inner·1 outer)이다.
@@ -7336,6 +7362,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals
                                         ? RendererStencilReceiveDecal
                                     : pass == MeshPass::CustomDepth ? batch.customStencilValue
+                                    : responsiveStencil             ? RendererStencilResponsiveAA
                                                                     : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
             draw.selfShadowOnly = pass == MeshPass::BasePass && batch.selfShadowOnly;
@@ -10606,6 +10633,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // usedSceneTextures는 그 pass 머티리얼들의 id 집합이다 — 읽지 않으면 빈 1×1이다. texture
         // view가 없는 장치는 처음 읽는 pass 앞에서 스텐실을 한 번 옮긴다.
         GraphTextureView customStencilView{};
+        // 깊이 텍스처의 스텐실을 셰이더가 읽는 view다(값은 G 채널). texture view가 없는 장치에 복사
+        // 셰이더가 없으면 null이다.
+        const auto stencilReadView = [&](GraphTexture source) noexcept -> Result<GraphTextureView> {
+            const bool copies = !device.Caps().features.textureViewRanges;
+            if (copies && !customStencilCopy_.pixel.IsOpen()) {
+                if (!customStencilCopyMissingReported_) {
+                    customStencilCopyMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "CustomStencilCopyPixel is missing from the engine shader set "
+                               "(recook the engine shaders); materials read custom stencil 0 and "
+                               "responsive anti-aliasing is off on this device (reported once)");
+                }
+
+                return Result<GraphTextureView>::Success(GraphTextureView{});
+            }
+
+            auto stencil = CreateCustomStencilView(graph, source);
+            if (stencil && copies) {
+                stencil = AddCustomStencilCopyPass(graph, cache, *shaders_, customStencilCopy_,
+                                                   stencil.Value(),
+                                                   IntVec2(static_cast<int32>(depthDesc.width),
+                                                           static_cast<int32>(depthDesc.height)));
+            }
+
+            return stencil;
+        };
         const auto bindCustomDepth = [&](MeshPassParameters& target, GraphPassAccesses& accesses,
                                          uint32 usedSceneTextures) noexcept -> Result<void> {
             const bool available = !output.customDepth.IsNull();
@@ -10618,33 +10671,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 depthTexture = sceneColorCopyBlack;
             }
 
-            const bool copiesStencil = !device.Caps().features.textureViewRanges;
             bool readsStencil = available && SceneTexturesReadCustomStencil(usedSceneTextures);
-            if (readsStencil && copiesStencil && !customStencilCopy_.pixel.IsOpen()) {
-                readsStencil = false;
-                if (!customStencilCopyMissingReported_) {
-                    customStencilCopyMissingReported_ = true;
-                    Log::Error(LogRenderer,
-                               "CustomStencilCopyPixel is missing from the engine shader set "
-                               "(recook the engine shaders); materials read custom stencil 0 on "
-                               "this device (reported once)");
-                }
-            }
-
             if (readsStencil && customStencilView.IsNull()) {
-                auto stencil = CreateCustomStencilView(graph, output.customDepth);
-                if (stencil && copiesStencil) {
-                    stencil = AddCustomStencilCopyPass(
-                        graph, cache, *shaders_, customStencilCopy_, stencil.Value(),
-                        IntVec2(static_cast<int32>(depthDesc.width),
-                                static_cast<int32>(depthDesc.height)));
-                }
-
+                auto stencil = stencilReadView(output.customDepth);
                 if (!stencil) {
                     return Result<void>::Failure(stencil.Error());
                 }
 
                 customStencilView = stencil.Value();
+                readsStencil = !customStencilView.IsNull();
             }
 
             if (!readsStencil && emptyCustomStencil.IsNull()) {
@@ -10663,12 +10698,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
         // 깊이를 attachment로 묶은 pass가 읽을 장면 깊이다(53.7절 FU7). OpenGL 계열에서 두 텍스처가
-        // 같으면 R32Float 사본이다. 깊이를 쓰는 pass 뒤에는 depthReadCopy를 비워 다시 만들게 한다.
+        // 같으면 R32Float 사본이다. 스텐실을 쓰느라 쓰기로 묶은 pass(attachedWritable)는 어디서나
+        // 사본이다. 깊이를 쓰는 pass 뒤에는 depthReadCopy를 비워 다시 만들게 한다.
         GraphTexture depthReadCopy{};
-        const auto readableDepth = [&](GraphTexture attached,
-                                       GraphTexture& read) noexcept -> Result<void> {
+        const auto readableDepth = [&](GraphTexture attached, GraphTexture& read,
+                                       bool attachedWritable = false) noexcept -> Result<void> {
             read = depth.Value();
-            if (!SceneDepthReadNeedsCopy(device.Info().backend, attached == read)) {
+            const bool same = attached == read;
+            if (!(same && attachedWritable) &&
+                !SceneDepthReadNeedsCopy(device.Info().backend, same)) {
                 return Result<void>::Success();
             }
 
@@ -10687,6 +10725,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             read = depthReadCopy;
             return Result<void>::Success();
         };
+        // 이 view의 투명 pass가 responsive AA bit를 썼는가(53.8절 FU8)다.
+        bool responsiveStencilWritten = false;
         // screenAmbientOcclusion은 AmbientOcclusion stage만 쓴다.
         const auto addDecals =
             [&](DecalRenderStage stage,
@@ -13747,16 +13787,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // TPT_TranslucencyStandardModulate).
         // 투명 pass가 읽는 반투명 조명 볼륨(52.12절 TLV6a — 처음 투명 pass에서 정한다)이다.
         TranslucencyLightingVolumeTextures translucentVolumeLighting;
+        // responsive AA(53.8절 FU8)는 내장 TAA를 쓰는 1표본 view의 Standard·AfterDOF pass만 쓴다.
+        const bool responsiveView =
+            view.view.temporalAA && viewSamples == 1 &&
+            buffers.temporalUpscalerViews.MethodOf(view.view.id) == TemporalUpscalerMethod::Builtin;
+        const auto writesResponsive = [&](Span<const InstanceBatch> batches) noexcept {
+            for (const InstanceBatch& batch : batches) {
+                if (responsiveView && usesResponsiveAA(batch.material)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
         const auto addTranslucentPass =
             [&](TraceScopeName& passName, Span<const InstanceBatch> batches,
                 const GraphColorTarget& translucentColor, const char* passLabel,
-                TranslucentBlendPass blendPass, bool depthTest = true) noexcept -> Result<void> {
+                TranslucentBlendPass blendPass, bool depthTest = true,
+                bool responsive = false) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
+            translucentResponsivePass = responsive;
             translucentVolumeView = deferred;
             translucentVolumeDrawn = false;
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
                                                false, false, !depthTest, blendPass);
             translucentVolumeView = false;
+            translucentResponsivePass = false;
             MeshPassParameters* translucentParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto translucentFailures = graph.Arena().TryNew<PassFailures>();
@@ -13932,8 +13988,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 translucentDepth.texture = depthAttachment;
                 translucentDepth.depthLoad = GraphLoadAction::Load;
                 translucentDepth.stencilLoad = GraphLoadAction::Load;
-                translucentDepth.readOnly = true;
+                // 스텐실을 쓰는 pass는 쓰기로 묶는다. 깊이 쓰기는 파이프라인이 끈다(FUD15).
+                translucentDepth.readOnly = !responsive;
                 translucentAccesses.DepthTarget(translucentDepth);
+                responsiveStencilWritten = responsiveStencilWritten || responsive;
             }
 
             translucentAccesses.ColorTarget(translucentColor)
@@ -13958,8 +14016,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // scene 공급(28.7절 RS5f)이다: 장면 깊이(1표본)와 부호화 색 복사본(bilinear clamp).
             if (translucentSceneReads) {
                 GraphTexture readDepth{};
-                if (auto readable =
-                        readableDepth(depthTest ? depthAttachment : GraphTexture{}, readDepth);
+                if (auto readable = readableDepth(depthTest ? depthAttachment : GraphTexture{},
+                                                  readDepth, responsive);
                     !readable) {
                     return readable;
                 }
@@ -14029,7 +14087,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (auto added = addTranslucentPass(TranslucentPassName, standardBatches.View(),
                                                 translucentColor, "translucent pass",
-                                                TranslucentBlendPass::Standard);
+                                                TranslucentBlendPass::Standard, true,
+                                                writesResponsive(standardBatches.View()));
                 !added) {
                 return added;
             }
@@ -14065,7 +14124,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorTarget.clear = SeparatedTranslucencyColorClear;
             if (auto added = addTranslucentPass(TranslucentAfterDofPassName, afterDofBatches.View(),
                                                 colorTarget, "translucent after DOF pass",
-                                                TranslucentBlendPass::Separated);
+                                                TranslucentBlendPass::Separated, true,
+                                                writesResponsive(afterDofBatches.View()));
                 !added) {
                 return added;
             }
@@ -15065,6 +15125,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return prepared;
             }
 
+            if (auto prepared = PrepareSmaa(graph, buffers, view, post); !prepared) {
+                return prepared;
+            }
+
             // 톤 매핑 LUT 입력(51.8절 PP5a)도 같다.
             PostColorInputs colorInputs;
             if (auto prepared =
@@ -15111,6 +15175,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (view.view.temporalAA) {
                 post.temporal.depth = output.depth;
                 post.temporal.velocity = output.velocity;
+                if (responsiveStencilWritten && post.temporalAdapter == nullptr) {
+                    auto stencil = stencilReadView(output.depth);
+                    if (!stencil) {
+                        return Result<void>::Failure(stencil.Error());
+                    }
+
+                    post.temporal.stencil = stencil.Value();
+                }
+
                 post.temporal.clipToPrevClip = view.clipToPrevClip;
                 post.temporal.jitter = view.view.temporalJitter;
                 post.temporal.reset = view.historyReset;
@@ -15224,6 +15297,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                "Renderer display target format {Format} is not the "
                                "post chain output format; the view is not displayed",
                                graphics::PixelFormatName(display->format));
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                const IntVec2 outputMax = view.view.outputRectMin + view.view.outputSize;
+                if (display->size != IntVec2(0, 0) &&
+                    (view.view.outputRectMin.x < 0 || view.view.outputRectMin.y < 0 ||
+                     outputMax.x > display->size.x || outputMax.y > display->size.y)) {
+                    Log::Error(LogRenderer,
+                               "Renderer view output rectangle ({MinX}, {MinY})-({MaxX}, {MaxY}) "
+                               "is outside the {Width}x{Height} display target; the view is not "
+                               "displayed",
+                               view.view.outputRectMin.x, view.view.outputRectMin.y, outputMax.x,
+                               outputMax.y, display->size.x, display->size.y);
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 

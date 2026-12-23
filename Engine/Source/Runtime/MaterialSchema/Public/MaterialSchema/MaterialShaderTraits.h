@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 16;
+inline constexpr uint32 MaterialShaderTraitsVersion = 17;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -113,6 +113,9 @@ struct MaterialShaderTraits {
     // bAlwaysEvaluateWorldPositionOffset, 생성 정의 MATERIAL_ALWAYS_EVALUATE_WPO, 버전 16). WPO가
     // 없으면 false다.
     bool alwaysEvaluatesWpo = false;
+    // 반투명이 TAA 이력을 덜 쓰게 한다(Renderer 53.8절 FU8 — UE bEnableResponsiveAA, 버전 17).
+    // 반투명 blend만 값이 있다. 셰이더는 읽지 않는다.
+    bool responsiveAntialiasing = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

@@ -4,6 +4,7 @@
 #include "MaterialSceneAmbientOcclusion.h"
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecalSupply.h"
+#include "MaterialSceneResponsive.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
@@ -322,6 +323,9 @@ enum class TestMaterial : uint8 {
     DecalSupplyProbe,
     DecalSupplyNormal,
     RefractionSupply,
+    // 장면 RA(반응 AA 스텐실 — 53.8절 FU8)다.
+    ResponsiveBeforeDof,
+    ResponsiveAfterDof,
     Count
 };
 
@@ -452,7 +456,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_DecalSupplyReceiver",
     "/Game/Materials/M_DecalSupplyProbe",
     "/Game/Materials/M_DecalSupplyNormal",
-    "/Game/Materials/M_RefractionSupply"};
+    "/Game/Materials/M_RefractionSupply",
+    "/Game/Materials/M_ResponsiveBeforeDof",
+    "/Game/Materials/M_ResponsiveAfterDof"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -485,7 +491,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.5f, 0.25f, 0.125f},
     {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f}, {0.9f, 0.2f, 0.1f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1606,9 +1612,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 110, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 112, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12371,6 +12379,133 @@ void RunDecalSupplyScene(graphics::Device& device, Allocator& allocator,
     close();
     if (complete) {
         CheckDecalSupplyScene(frames[0], frames[1], distortion, &Check);
+    }
+}
+
+// 장면 RA(반응 AA 스텐실 — 53.8절 FU8, MaterialSceneResponsive.h)를 그리고 대조한다.
+constexpr render::RenderSceneId ResponsiveSceneId{62, 1, 0};
+
+void RunResponsiveScene(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& cube, render::RenderPath path,
+                        Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RA renderer opens with its material context");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId instanceMaterials[ResponsiveObjectCount] = {
+        MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::ResponsiveBeforeDof),
+        MaterialIdOf(TestMaterial::Translucent),
+        MaterialIdOf(TestMaterial::ResponsiveAfterDof),
+        MaterialIdOf(TestMaterial::TranslucentAfterDof)};
+    render::RenderInstanceAdd instances[ResponsiveObjectCount];
+    for (uint32 index = 0; index < ResponsiveObjectCount; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld =
+            ResponsiveObjectTransform(static_cast<ResponsiveObject>(index));
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    render::ViewDesc views[ResponsiveViewCount];
+    for (uint32 index = 0; index < ResponsiveViewCount; ++index) {
+        views[index] = MakeResponsiveView(path, index);
+    }
+
+    render::RendererFramePacket packet;
+    packet.scene = ResponsiveSceneId;
+    packet.views = Span<const render::ViewDesc>(views, ResponsiveViewCount);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, ResponsiveObjectCount);
+    constexpr uint64 Frame = FirstFrame + 1;
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = Frame;
+    Array<render::RenderHandle> retired(allocator);
+    render::RenderHandle exported[ResponsiveViewCount];
+    bool ok = opened;
+    if (ok) {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, Frame).IsOk() &&
+             gpu.UploadScene(device, handles, ResponsiveSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, ResponsiveSceneId, outputs, retired)
+                 .IsOk() &&
+             outputs.Size() == ResponsiveViewCount;
+        Check(ok, "scene RA applies, uploads and adds the scene passes");
+        for (uint32 index = 0; ok && index < ResponsiveViewCount; ++index) {
+            auto handle = graph.ExportTexture(outputs[index].depth);
+            ok = handle.IsOk();
+            exported[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene RA graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene RA frame");
+    for (uint32 index = 0; index < ResponsiveViewCount; ++index) {
+        if (ok) {
+            const IntVec2 size = views[index].bufferSize;
+            Array<uint8> stencil(allocator);
+            auto depth = handles.Texture(exported[index]);
+            const bool read = depth && stencil.TryResize(static_cast<usize>(size.x) * size.y) &&
+                              device.ReadTexture(depth.Value(), 0, 1, stencil.View()).IsOk();
+            Check(read, "the scene RA stencil plane reads back");
+            if (read) {
+                CheckResponsiveScene(path, index, stencil, &Check);
+            }
+        }
+
+        RetireHandle(device, handles, exported[index], removals);
+    }
+
+    for (const render::RenderHandle handle : retired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
     }
 }
 
@@ -26214,6 +26349,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                         *resources.ProjectShaders(),
                                         cooked.Host().SharedConstantSlots(), content, cube,
                                         supplyPath, removals);
+                }
+
+                // 장면 RA(반응 AA 스텐실 — 53.8절 FU8): 같은 두 렌더 경로다.
+                for (const render::RenderPath responsivePath : skyPaths) {
+                    RunResponsiveScene(device, allocator, handles, *resources.Shaders(),
+                                       *resources.ProjectShaders(),
+                                       cooked.Host().SharedConstantSlots(), content, cube,
+                                       responsivePath, removals);
                 }
 
                 // 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3): 같은 두 렌더 경로다.

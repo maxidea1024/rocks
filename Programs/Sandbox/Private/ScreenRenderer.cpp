@@ -392,6 +392,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     display.texture = target.layer;
     display.format = format;
     display.clear = packet.clear;
+    display.size = IntVec2(static_cast<int32>(width_), static_cast<int32>(height_));
     scenes_.SetSubsurfaceSamplingChannel(packet.subsurfaceSamplingChannel);
     scenes_.SetMaxAnisotropy(packet.maxAnisotropy);
     scenes_.SetSparseVolumeTexturesEnabled(packet.sparseVolumeTextures);

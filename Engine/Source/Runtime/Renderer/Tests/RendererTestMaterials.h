@@ -36,6 +36,8 @@ struct TestMaterialOptions {
     bool usesPdo = false;
     // 인스턴스의 WPO 끄기를 무시한다(53.5절 FU5).
     bool alwaysEvaluatesWpo = false;
+    // 반투명이 responsive AA bit를 쓴다(53.8절 FU8).
+    bool responsiveAntialiasing = false;
     // 최대 WPO 변위(cm)다(0 = 제한 없음).
     float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
@@ -87,6 +89,7 @@ struct TestMaterial {
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
         traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
+        traits.responsiveAntialiasing = options.responsiveAntialiasing;
         maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();

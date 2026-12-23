@@ -4,6 +4,7 @@
 #include "PostBloomCVars.h"
 #include "DisplayOutputCVars.h"
 #include "PostColorCVars.h"
+#include "PostAntiAliasingCVars.h"
 #include "PostLensCVars.h"
 #include "PostMotionBlurCVars.h"
 #include "CustomDepthCVars.h"
@@ -1918,6 +1919,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     if (auto registered = RegisterLensCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAntiAliasingCVars(context); !registered) {
         return registered;
     }
 

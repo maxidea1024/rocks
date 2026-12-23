@@ -189,6 +189,7 @@ constexpr char LocalExposureFusionSetupSource[] =
 constexpr char LocalExposureFusionBlendSource[] =
     "/Engine/Private/PostProcess/LocalExposureFusionBlend.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
+constexpr char PostSmaaSource[] = "/Engine/Private/PostProcess/PostSmaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char PostCanvasTextSource[] = "/Engine/Private/PostProcess/PostCanvasText.rsf";
 constexpr char VisualizeLocalExposureSource[] =
@@ -2780,6 +2781,8 @@ constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
 constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
     shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
+constexpr shader::ShaderParameterLayout PostSmaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostSmaaConstants>()};
 constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
 constexpr shader::ShaderParameterLayout PostCanvasTextLayouts[] = {
@@ -2878,6 +2881,15 @@ constexpr shader::ShaderTypeDesc PostTemporalAALightShaftComputeDesc = MakePostC
     shader::ShaderStageCompute, PostTemporalAALayouts);
 constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
     PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
+constexpr shader::ShaderTypeDesc PostSmaaEdgePixelDesc =
+    MakePostChainType(PostSmaaEdgePixelType, PostSmaaSource, "PostSmaaEdgePixel",
+                      shader::ShaderStagePixel, PostSmaaLayouts);
+constexpr shader::ShaderTypeDesc PostSmaaWeightPixelDesc =
+    MakePostChainType(PostSmaaWeightPixelType, PostSmaaSource, "PostSmaaWeightPixel",
+                      shader::ShaderStagePixel, PostSmaaLayouts);
+constexpr shader::ShaderTypeDesc PostSmaaBlendPixelDesc =
+    MakePostChainType(PostSmaaBlendPixelType, PostSmaaSource, "PostSmaaBlendPixel",
+                      shader::ShaderStagePixel, PostSmaaLayouts);
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
     MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
                       shader::ShaderStagePixel, PostUpscaleLayouts);
@@ -3129,6 +3141,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &BloomDownsampleComputeDesc,
     &BloomBlurComputeDesc,
     &PostFxaaPixelDesc,
+    &PostSmaaEdgePixelDesc,
+    &PostSmaaWeightPixelDesc,
+    &PostSmaaBlendPixelDesc,
     &PostUpscalePixelDesc,
     &PostCanvasTextPixelDesc,
     &VisualizeLocalExposurePixelDesc,
