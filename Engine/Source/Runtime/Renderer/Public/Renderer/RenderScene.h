@@ -94,9 +94,10 @@ public:
 
     // changed 머티리얼을 쓰는 살아 있는 행의 section 판정·그리기 항목을 다시 만든다(머티리얼
     // 판정·렌더 상태가 바뀐 뒤 — 렌더러가 부른다). 최대 WPO 변위가 바뀐 행은 변경 행이 된다
-    // (53.5절). frame에 적용한 장면이면 이번 변경 행 목록에, 아니면 다음 적용의 목록에 넣는다.
+    // (53.5절). applying은 지금 적용하는 장면인가다. 참이면 이번 변경 행 목록에, 거짓이면(같은
+    // 프레임에 먼저 적용을 끝낸 장면도) 다음 적용의 목록에 넣는다.
     void RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                          const RenderMaterialTable& materials, uint64 frame) noexcept;
+                          const RenderMaterialTable& materials, bool applying) noexcept;
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(render.view_distance_scale — 53.5절). 바뀌면 다음
     // 적용이 끄기 거리가 있는 행을 변경 행으로 둔다(GPU Scene 항목이 배율을 곱한 값이다).

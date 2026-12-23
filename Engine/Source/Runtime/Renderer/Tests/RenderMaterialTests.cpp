@@ -104,7 +104,7 @@ struct Bench {
         ++frame;
         // 렌더러와 같은 순서다(머티리얼 변화 반영 뒤 GPU Scene 갱신).
         bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk();
-        scene.RebuildRowsUsing(materials.Changed(), materials, frame);
+        scene.RebuildRowsUsing(materials.Changed(), materials, true);
         materials.ClearChanged();
         applied = applied && gpu.Update(scene, meshes, frame).IsOk();
         gpu.MarkUploaded();
@@ -513,6 +513,19 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     CHECK(bench.scene.WorldOffsetExtent(0) == 45.0f && bench.scene.WorldOffsetExtent(2) == 45.0f);
     CHECK(bench.scene.WorldOffsetExtent(1) == 0.0f && bench.scene.WorldOffsetExtent(5) == 30.0f);
     CHECK(bench.scene.WorldBounds(0).boxExtent == Vec3d(95.0, 95.0, 95.0));
+
+    // 같은 프레임에 이미 적용을 끝낸 장면은 다음 적용의 변경 행이다(뒤 packet이 머티리얼을 바꾼
+    // 경우).
+    update.maxWorldPositionOffset = 60.0f;
+    REQUIRE(bench.materials.Update(update));
+    const usize dirtyBefore = bench.scene.DirtyRows().Size();
+    bench.scene.RebuildRowsUsing(bench.materials.Changed(), bench.materials, false);
+    bench.materials.ClearChanged();
+    CHECK(bench.scene.DirtyRows().Size() == dirtyBefore);
+    CHECK(bench.scene.WorldOffsetExtent(0) == 60.0f);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.scene.DirtyRows().Size() == 2);
+    CHECK(bench.scene.DirtyRows()[0] == 0 && bench.scene.DirtyRows()[1] == 2);
     CHECK(bench.scene.DirtyRows().Size() == 2);
 }
 

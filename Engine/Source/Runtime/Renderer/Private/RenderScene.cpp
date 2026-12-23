@@ -681,21 +681,19 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 }
 
 void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                                   const RenderMaterialTable& materials, uint64 frame) noexcept {
+                                   const RenderMaterialTable& materials, bool applying) noexcept {
     if (changed.IsEmpty() && !materials.ContextChanged()) {
         return;
     }
 
-    // 변위 한도가 바뀐 행을 어느 적용의 변경 행으로 둘지 정한다.
-    const bool applied = frame == lastFrame_;
     const usize dirtyCount = dirtyRows_.Size();
     const auto rebuild = [&](uint32 row) noexcept {
         if (!RebuildDrawItems(row, materials)) {
             return;
         }
 
-        if (applied) {
-            MarkShapeDirty(row, frame);
+        if (applying) {
+            MarkShapeDirty(row, lastFrame_);
         } else {
             dirtyPending_[row] = true;
             anyDirtyPending_ = true;

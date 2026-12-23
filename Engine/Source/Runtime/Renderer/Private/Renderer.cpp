@@ -285,7 +285,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     RemoveMaterials(packet.changes);
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
-    ApplyMaterialChanges(frame);
+    ApplyMaterialChanges(packet.scene);
     frame_ = frame;
     lastScene_ = packet.scene;
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
@@ -695,14 +695,14 @@ void Renderer::RemoveProfiles(const SceneChangeList& changes) noexcept {
                      materialContractViolations_);
 }
 
-void Renderer::ApplyMaterialChanges(uint64 frame) noexcept {
+void Renderer::ApplyMaterialChanges(RenderSceneId applying) noexcept {
     // 머티리얼은 렌더러 전역이라 모든 장면의 행을 다시 만든다(이번 packet 장면만이 아니다).
     if (!materials_.Changed().IsEmpty() || materials_.ContextChanged()) {
         ++materialRevision_;
     }
 
     for (UniquePtr<RenderScene>& scene : scenes_) {
-        scene->RebuildRowsUsing(materials_.Changed(), materials_, frame);
+        scene->RebuildRowsUsing(materials_.Changed(), materials_, scene->Id() == applying);
     }
 
     materials_.ClearChanged();
