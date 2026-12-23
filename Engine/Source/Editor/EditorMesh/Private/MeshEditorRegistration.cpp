@@ -44,7 +44,7 @@ constexpr TextLiteral SkeletalMeshEditorDisplayText =
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
 constexpr uint32 MeshEditorLayoutVersion = 1;
-// 정적 메시 썸네일의 카메라 방향(도 — UE 궤도 −11.25·−157.5)과 그리는 법의 판이다(그림이 달라지게
+// 메시 썸네일의 카메라 방향(도 — UE 궤도 −11.25·−157.5)과 그리는 법의 판이다(그림이 달라지게
 // 고치면 올린다).
 constexpr double MeshThumbnailPitch = -11.25;
 constexpr double MeshThumbnailYaw = -112.5;
@@ -119,7 +119,8 @@ void MeshEditorRegistration::Release() noexcept {
 }
 
 void MeshEditorRegistration::ReleaseTokens() noexcept {
-    thumbnail_.Reset();
+    skeletalThumbnail_.Reset();
+    staticThumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다).
     staticEditor_.Reset();
     skeletalEditor_.Reset();
@@ -216,23 +217,40 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
 
 Result<void> MeshEditorRegistration::RegisterThumbnail(const Shell& shell,
                                                        const ModuleLease& lease) noexcept {
-    const TypeId types[] = {ObjectTypeIdOf<StaticMesh>()};
-    auto thumbnail = shell.extensions.RegisterAssetThumbnail(
-        Span<const TypeId>(types),
-        {.make = AssetThumbnailMaker::CreateLambda([](const AssetThumbnailArgs& args) noexcept {
-             return MakeMeshThumbnail(
-                 args, {.mesh = args.asset, .pitch = MeshThumbnailPitch, .yaw = MeshThumbnailYaw});
-         }),
-         .version = MeshThumbnailVersion,
-         .lease = lease});
-    if (!thumbnail) {
-        Log::Error(LogEditorMesh, "The static mesh thumbnails could not be registered ({Error})",
-                   ErrorCodeName(thumbnail.Error()));
-        return Result<void>::Failure(thumbnail.Error());
+    const auto add = [&shell, &lease](TypeId type, MeshThumbnailKind kind,
+                                      ShellExtensionToken& token) noexcept -> Result<void> {
+        const TypeId types[] = {type};
+        auto thumbnail = shell.extensions.RegisterAssetThumbnail(
+            Span<const TypeId>(types),
+            {.make =
+                 AssetThumbnailMaker::CreateLambda([kind](const AssetThumbnailArgs& args) noexcept {
+                     return MakeMeshThumbnail(args, {.mesh = args.asset,
+                                                     .kind = kind,
+                                                     .pitch = MeshThumbnailPitch,
+                                                     .yaw = MeshThumbnailYaw});
+                 }),
+             .version = MeshThumbnailVersion,
+             .lease = lease});
+        if (!thumbnail) {
+            return Result<void>::Failure(thumbnail.Error());
+        }
+
+        token = Move(thumbnail.Value());
+        return Result<void>::Success();
+    };
+    Result<void> added =
+        add(ObjectTypeIdOf<StaticMesh>(), MeshThumbnailKind::Static, staticThumbnail_);
+    if (added) {
+        added =
+            add(ObjectTypeIdOf<SkeletalMesh>(), MeshThumbnailKind::Skeletal, skeletalThumbnail_);
     }
 
-    thumbnail_ = Move(thumbnail.Value());
-    return Result<void>::Success();
+    if (!added) {
+        Log::Error(LogEditorMesh, "The mesh thumbnails could not be registered ({Error})",
+                   ErrorCodeName(added.Error()));
+    }
+
+    return added;
 }
 
 Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,

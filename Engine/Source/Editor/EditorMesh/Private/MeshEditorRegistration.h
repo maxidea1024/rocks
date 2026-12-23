@@ -93,7 +93,8 @@ private:
     AssetKindToken skeletalKind_;
     ShellExtensionToken staticEditor_;
     ShellExtensionToken skeletalEditor_;
-    ShellExtensionToken thumbnail_;
+    ShellExtensionToken staticThumbnail_;
+    ShellExtensionToken skeletalThumbnail_;
     CommandSetToken staticCommandsToken_;
     CommandSetToken skeletalCommandsToken_;
 };

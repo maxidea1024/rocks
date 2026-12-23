@@ -9,12 +9,17 @@
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <Mesh/SkeletalMesh/SkinnedAsset.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Object/SoftObjectRef.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <World/World.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
@@ -25,6 +30,9 @@
 namespace rocks::editor {
 
 namespace {
+
+// 스킨 메시의 자세를 계산하는 프레임 번호다(무대는 Tick하지 않으므로 늘 같은 값이다).
+constexpr uint64 MeshThumbnailPoseFrame = 1;
 
 // Surface 도메인인가다. 특성을 읽지 못하면 오류다.
 Result<bool> IsSurfaceMaterial(const render::RenderMaterialDesc& desc) noexcept {
@@ -43,7 +51,69 @@ Result<bool> IsSurfaceMaterial(const render::RenderMaterialDesc& desc) noexcept 
     return Result<bool>::Success(traits.domain == MaterialDomain::Surface);
 }
 
+// 정적 메시를 놓는 법이다(MeshThumbnailJob의 Subject).
+struct StaticMeshSubject {
+    using ActorType = StaticMeshActor;
+    using ComponentType = StaticMeshComponent;
+
+    static ObjectHandle ComponentOf(const StaticMeshActor& actor) noexcept {
+        return actor.StaticMeshComponentHandle();
+    }
+
+    static Result<void> Assign(StaticMeshComponent& component, AssetId mesh,
+                               Allocator& allocator) noexcept {
+        SoftObjectRef<StaticMesh> reference(allocator);
+        if (auto assigned = reference.TryAssign(mesh, {}); !assigned) {
+            return assigned;
+        }
+
+        return component.SetStaticMesh(reference);
+    }
+
+    static bool IsLoaded(const StaticMeshComponent& component) noexcept {
+        return component.HasLoadedMeshInfo();
+    }
+
+    static Result<void> Pose(StaticMeshComponent& component) noexcept {
+        (void)component;
+        return Result<void>::Success();
+    }
+};
+
+// 스킨 메시를 놓는 법이다.
+struct SkeletalMeshSubject {
+    using ActorType = SkeletalMeshActor;
+    using ComponentType = SkeletalMeshComponent;
+
+    static ObjectHandle ComponentOf(const SkeletalMeshActor& actor) noexcept {
+        return actor.SkeletalMeshComponentHandle();
+    }
+
+    static Result<void> Assign(SkeletalMeshComponent& component, AssetId mesh,
+                               Allocator& allocator) noexcept {
+        SoftObjectRef<SkinnedAsset> reference(allocator);
+        if (auto assigned = reference.TryAssign(mesh, {}); !assigned) {
+            return assigned;
+        }
+
+        return component.SetSkinnedAsset(reference);
+    }
+
+    static bool IsLoaded(const SkeletalMeshComponent& component) noexcept {
+        return component.LoadedSkinnedMesh() != nullptr;
+    }
+
+    // 무대의 World는 Tick하지 않는다. 로드 직후의 기본 자세로 skinning을 한 번 계산한다.
+    static Result<void> Pose(SkeletalMeshComponent& component) noexcept {
+        return component.RefreshSkinning(MeshThumbnailPoseFrame);
+    }
+};
+
+template <typename Subject>
 class MeshThumbnailJob final : public AssetThumbnailJob {
+    using ActorType = typename Subject::ActorType;
+    using ComponentType = typename Subject::ComponentType;
+
 public:
     MeshThumbnailJob(AssetThumbnailStage& stage, ShellSceneRendering& scenes,
                      const MeshThumbnailDesc& desc, int32 size) noexcept
@@ -66,41 +136,36 @@ public:
     // 무대에 메시를 놓는다. 실패해도 놓은 것은 소멸자가 거둔다.
     Result<void> Place(Allocator& allocator) noexcept {
         World& world = stage_.GetWorld();
-        auto actor = world.SpawnActor<StaticMeshActor>();
+        auto actor = world.SpawnActor<ActorType>();
         if (!actor) {
             return Result<void>::Failure(actor.Error());
         }
 
         actor_ = actor.Value();
-        auto component = world.With<StaticMeshActor>(actor_, [](StaticMeshActor& value) noexcept {
-            return value.StaticMeshComponentHandle();
-        });
+        auto component = world.With<ActorType>(
+            actor_, [](ActorType& value) noexcept { return Subject::ComponentOf(value); });
         if (!component) {
             return Result<void>::Failure(component.Error());
         }
 
         component_ = component.Value();
-        SoftObjectRef<StaticMesh> mesh(allocator);
         SoftObjectRef<MaterialBase> material(allocator);
-        Result<void> assigned = mesh.TryAssign(desc_.mesh, {});
         const bool hasMaterial = !desc_.material.IsNull();
-        if (assigned && hasMaterial) {
-            assigned = material.TryAssign(desc_.material, {});
+        if (hasMaterial) {
+            if (auto assigned = material.TryAssign(desc_.material, {}); !assigned) {
+                return assigned;
+            }
         }
 
-        if (!assigned) {
-            return assigned;
-        }
-
-        return world.With<StaticMeshComponent>(
-            component_, [&mesh, &material, hasMaterial](StaticMeshComponent& value) noexcept {
+        return world.With<ComponentType>(
+            component_, [this, &allocator, &material, hasMaterial](ComponentType& value) noexcept {
                 if (hasMaterial) {
                     if (auto set = value.SetMaterial(0, material); !set) {
                         return set;
                     }
                 }
 
-                return value.SetStaticMesh(mesh);
+                return Subject::Assign(value, desc_.mesh, allocator);
             });
     }
 
@@ -110,14 +175,19 @@ public:
             bool isPending = false;
             bool isLoaded = false;
             ComponentBounds bounds{};
+            ErrorCode error = ErrorCode::None;
         };
 
-        auto read = stage_.GetWorld().With<StaticMeshComponent>(
-            component_, [](StaticMeshComponent& value) noexcept {
+        auto read = stage_.GetWorld().template With<ComponentType>(
+            component_, [](ComponentType& value) noexcept {
                 MeshState state;
                 state.isPending = value.IsMeshLoadPending();
-                state.isLoaded = value.HasLoadedMeshInfo();
+                state.isLoaded = Subject::IsLoaded(value);
                 if (state.isLoaded) {
+                    if (auto posed = Subject::Pose(value); !posed) {
+                        state.error = posed.Error();
+                    }
+
                     state.bounds = value.Bounds();
                 }
 
@@ -132,6 +202,10 @@ public:
             // 로드하지 못한 까닭은 컴포넌트가 남겼다.
             return state.isPending ? Result<bool>::Success(false)
                                    : Result<bool>::Failure(ErrorCode::NotFound);
+        }
+
+        if (state.error != ErrorCode::None) {
+            return Result<bool>::Failure(state.error);
         }
 
         const ComponentBounds& bounds = state.bounds;
@@ -217,6 +291,24 @@ private:
     int32 size_ = 0;
 };
 
+template <typename Subject>
+Result<UniquePtr<AssetThumbnailJob>> PlaceMeshThumbnail(const AssetThumbnailArgs& args,
+                                                        AssetThumbnailStage& stage,
+                                                        const MeshThumbnailDesc& desc) noexcept {
+    using Made = Result<UniquePtr<AssetThumbnailJob>>;
+    auto job = UniquePtr<MeshThumbnailJob<Subject>>::TryMake(
+        args.allocator, stage, *args.preview.scenes, desc, args.maxSize);
+    if (!job) {
+        return Made::Failure(job.Error());
+    }
+
+    if (auto placed = job.Value()->Place(args.allocator); !placed) {
+        return Made::Failure(placed.Error());
+    }
+
+    return Made::Success(UniquePtr<AssetThumbnailJob>(Move(job.Value())));
+}
+
 } // namespace
 
 Result<UniquePtr<AssetThumbnailJob>> MakeMeshThumbnail(const AssetThumbnailArgs& args,
@@ -231,17 +323,9 @@ Result<UniquePtr<AssetThumbnailJob>> MakeMeshThumbnail(const AssetThumbnailArgs&
         return Made::Failure(stage.Error());
     }
 
-    auto job = UniquePtr<MeshThumbnailJob>::TryMake(args.allocator, *stage.Value(),
-                                                    *args.preview.scenes, desc, args.maxSize);
-    if (!job) {
-        return Made::Failure(job.Error());
-    }
-
-    if (auto placed = job.Value()->Place(args.allocator); !placed) {
-        return Made::Failure(placed.Error());
-    }
-
-    return Made::Success(UniquePtr<AssetThumbnailJob>(Move(job.Value())));
+    return desc.kind == MeshThumbnailKind::Skeletal
+               ? PlaceMeshThumbnail<SkeletalMeshSubject>(args, *stage.Value(), desc)
+               : PlaceMeshThumbnail<StaticMeshSubject>(args, *stage.Value(), desc);
 }
 
 } // namespace rocks::editor
