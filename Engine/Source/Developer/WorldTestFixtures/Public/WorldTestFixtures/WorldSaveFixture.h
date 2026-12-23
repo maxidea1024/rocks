@@ -136,7 +136,7 @@ public:
     // OnAwake가 본 coins다.
     ROCKS_PROPERTY(Transient) int32 coinsAtAwake = -1;
 
-private:
+protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<WorldSaveBattery> battery;
 };
 
