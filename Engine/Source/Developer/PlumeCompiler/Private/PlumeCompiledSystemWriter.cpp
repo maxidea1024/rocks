@@ -9,6 +9,7 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeCompiledEmitter.h>
 
 namespace rocks {
 
@@ -20,8 +21,11 @@ constexpr usize CompiledWriteBytecodeAlignment = 8;
 // 이미터 표지 bit다.
 constexpr uint32 CompiledWriteEnabledFlag = 1u << 0;
 constexpr uint32 CompiledWritePersistentIdsFlag = 1u << 1;
-// 활성 이미터의 스크립트 수다(입자 생성·갱신).
+// 활성 이미터의 기본 스크립트 수다(입자 생성·갱신 — 처리기 스크립트가 그 뒤에 온다).
 constexpr uint32 CompiledWriteEmitterScripts = 2;
+// 처리기 표지 bit다(08.21.4절).
+constexpr uint32 CompiledWriteRandomSpawnFlag = 1u << 0;
+constexpr uint32 CompiledWriteUpdateInitialFlag = 1u << 1;
 
 Result<void> CompiledWriteInvalid(const char* cause) noexcept {
     Log::Error(LogPlumeCompiler, "Plume compiled system was not written: {Cause}", cause);
@@ -234,7 +238,8 @@ struct CompiledWriteSections {
     explicit CompiledWriteSections(Allocator& allocator) noexcept
         : systemScripts(allocator), emitterScripts(allocator), particleLayouts(allocator),
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
-          stats(allocator) {
+          stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
+          emitterOrder(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -244,6 +249,9 @@ struct CompiledWriteSections {
     Array<uint8> parameterLayouts;
     Array<uint8> liveConstants;
     Array<uint8> stats;
+    Array<uint8> eventGenerators;
+    Array<uint8> eventHandlers;
+    Array<uint8> emitterOrder;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -261,7 +269,14 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
             (emitter.enabled ? CompiledWriteEnabledFlag : 0) |
             (emitter.enabled && emitter.persistentIds ? CompiledWritePersistentIdsFlag : 0);
         scripts.WriteU32LE(flags);
-        scripts.WriteU32LE(emitter.enabled ? CompiledWriteEmitterScripts : 0);
+        if (emitter.eventHandlerScripts.Size() != emitter.eventHandlers.Size()) {
+            return CompiledWriteInvalid("event handler scripts do not match the handlers");
+        }
+
+        const usize handlerScripts = emitter.enabled ? emitter.eventHandlerScripts.Size() : 0;
+        scripts.WriteU32LE(emitter.enabled
+                               ? CompiledWriteEmitterScripts + static_cast<uint32>(handlerScripts)
+                               : 0);
         if (emitter.enabled) {
             // 보간 생성 이미터는 link 결과 역할이다(08.18.3절).
             CompiledWriteScript(scripts,
@@ -271,6 +286,9 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
                                     : PlumeScriptRole::ParticleSpawn,
                                 emitter.particleSpawn);
             CompiledWriteScript(scripts, PlumeScriptRole::ParticleUpdate, emitter.particleUpdate);
+            for (const PlumeCompiledScript& handler : emitter.eventHandlerScripts) {
+                CompiledWriteScript(scripts, PlumeScriptRole::ParticleEvent, handler);
+            }
         }
 
         scripts.WriteU32LE(static_cast<uint32>(emitter.executionState));
@@ -302,9 +320,20 @@ Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
     }
 
     for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
-        if (emitter.enabled && (!scripts.TryPushBack(&emitter.particleSpawn) ||
-                                !scripts.TryPushBack(&emitter.particleUpdate))) {
+        if (!emitter.enabled) {
+            continue;
+        }
+
+        if (!scripts.TryPushBack(&emitter.particleSpawn) ||
+            !scripts.TryPushBack(&emitter.particleUpdate)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 처리기 스크립트는 이미터 입자 생성·갱신 뒤다(08.21.4절).
+        for (const PlumeCompiledScript& handler : emitter.eventHandlerScripts) {
+            if (!scripts.TryPushBack(&handler)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
     }
 
@@ -359,6 +388,57 @@ Result<void> CompiledWriteLiveConstants(const PlumeCompiledSystem& compiled,
     return writer.Status();
 }
 
+// 이벤트 생성기·처리기·실행 순서 구역이다(08.21.4절 — 이벤트가 없어도 쓴다).
+Result<void> CompiledWriteEvents(const PlumeCompiledSystem& compiled,
+                                 CompiledWriteSections& sections) noexcept {
+    ByteWriter generators(sections.eventGenerators);
+    ByteWriter handlers(sections.eventHandlers);
+    generators.WriteU32LE(static_cast<uint32>(compiled.emitters.Size()));
+    handlers.WriteU32LE(static_cast<uint32>(compiled.emitters.Size()));
+    for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
+        generators.WriteU32LE(static_cast<uint32>(emitter.eventGenerators.Size()));
+        for (const PlumeCompiledEventGenerator& generator : emitter.eventGenerators) {
+            CompiledWriteText(generators, generator.name.View());
+            if (!CompiledWriteLayout(generators, generator.layout)) {
+                return CompiledWriteInvalid("event payload type is not registered");
+            }
+
+            generators.WriteU32LE(static_cast<uint32>(generator.spawnDataSet));
+            generators.WriteU32LE(static_cast<uint32>(generator.updateDataSet));
+        }
+
+        handlers.WriteU32LE(static_cast<uint32>(emitter.eventHandlers.Size()));
+        for (const PlumeCompiledEventHandler& handler : emitter.eventHandlers) {
+            handlers.WriteU64LE(handler.id.high);
+            handlers.WriteU64LE(handler.id.low);
+            handlers.WriteU32LE(static_cast<uint32>(handler.mode));
+            handlers.WriteU32LE(static_cast<uint32>(handler.spawnNumber));
+            handlers.WriteU32LE(static_cast<uint32>(handler.maxEventsPerFrame));
+            handlers.WriteU32LE(static_cast<uint32>(handler.minSpawnNumber));
+            handlers.WriteU32LE((handler.randomSpawnNumber ? CompiledWriteRandomSpawnFlag : 0) |
+                                (handler.updateInitialValues ? CompiledWriteUpdateInitialFlag : 0));
+            handlers.WriteU32LE(static_cast<uint32>(handler.sourceEmitter));
+            handlers.WriteU32LE(static_cast<uint32>(handler.sourceGenerator));
+        }
+    }
+
+    ByteWriter order(sections.emitterOrder);
+    order.WriteU32LE(static_cast<uint32>(compiled.emitterOrder.Size()));
+    for (const int32 slot : compiled.emitterOrder) {
+        order.WriteU32LE(static_cast<uint32>(slot));
+    }
+
+    if (auto status = generators.Status(); !status) {
+        return status;
+    }
+
+    if (auto status = handlers.Status(); !status) {
+        return status;
+    }
+
+    return order.Status();
+}
+
 } // namespace
 
 Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
@@ -397,6 +477,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWriteEvents(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
@@ -404,7 +488,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::SystemLayout, sections.systemLayout.View()},
         {PlumeCompiledSection::ParameterLayouts, sections.parameterLayouts.View()},
         {PlumeCompiledSection::LiveConstants, sections.liveConstants.View()},
-        {PlumeCompiledSection::Stats, sections.stats.View()}};
+        {PlumeCompiledSection::Stats, sections.stats.View()},
+        {PlumeCompiledSection::EventGenerators, sections.eventGenerators.View()},
+        {PlumeCompiledSection::EventHandlers, sections.eventHandlers.View()},
+        {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()}};
     if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
         !written) {
         return written;

@@ -109,6 +109,15 @@ public:
 
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
+
+    // World::RegisterSubsystemTickFunction으로 등록한 Tick 함수 function(0–3)이 그 단계에서 불린다
+    // (Docs/Design/EngineRuntime 16.8절 ERD195 — UE World 관리자가 거는 Actor 없는 FTickFunction).
+    // context.phase가 등록한 단계다. 등록·해제·켜짐 바꾸기는 이 안에서도 된다(해제·끄기는 남은
+    // 실행에서 바로 빠지고, 등록은 다음 단계 경계부터다).
+    virtual void OnTickFunction(World&, uint8 function, const TickContext& context) noexcept {
+        static_cast<void>(function);
+        static_cast<void>(context);
+    }
 };
 
 // World BeginPlay의 시작을 위임받는 쪽이다(Gameplay의 GameplayWorldSubsystem — 19.5절).
@@ -1324,6 +1333,48 @@ public:
 
     // 보조 Tick 항목이 등록돼 있는지다(아닌 대상·범위 밖 번호는 거짓).
     bool IsTickFunctionRegistered(ObjectHandle component, uint8 function) const noexcept;
+
+    // --- WorldSubsystem Tick 함수(Docs/Design/EngineRuntime 16.8절 ERD195) ---
+
+    // 이 World의 Subsystem Tick 함수 function(0–3)을 settings 단계에 등록한다. 그 단계마다
+    // WorldSubsystem::OnTickFunction이 불린다(UE World 관리자가 tick 그룹마다 거는 FTickFunction).
+    // Actor·Component와 같은 스케줄러·pause 정책(tickWhenPaused)을 쓰고, 선행 의존은 걸지 않는다
+    // (UE World 관리자에도 없다). 게임 진행 중(Playing)에만 돈다(tickable Subsystem의 OnTick과
+    // 달리 Initialized World의 Tick에서는 돌지 않는다). 등록 반영은 다음 단계 경계부터다.
+    // Subsystem 초기화가 모두 끝난 뒤에만 부를 수 있다: PostInitialize·OnWorldBeginPlay·게임 진행
+    // 중(어느 Subsystem의 Initialize 안이든 InvalidArgument — 초기화 되돌림에 항목이 남지 않게).
+    //
+    // 사용 예(Subsystem PostInitialize에서):
+    //   TickFunctionSettings settings;
+    //   settings.phase = TickPhase::PostPhysics;
+    //   if (auto registered = world.RegisterSubsystemTickFunction(*this, 1, settings); !registered)
+    //   {
+    //       ...
+    //   }
+    //
+    // 오류(실패하면 아무것도 바꾸지 않는다): 이 World의 초기화된 Subsystem이 아니거나, Subsystem
+    // 초기화 중이거나, 번호 ≥
+    // SubsystemTickFunctionCount, 잘못된 설정(Physics·범위 밖 단계, 음수·비유한 interval)은
+    // InvalidArgument, World가 Initialized·Playing이 아니면 NotReady, 이미 등록됐으면
+    // AlreadyExists, 할당 실패 OutOfMemory다.
+    // 수명: World 종료(TearingDown)가 PreDeinitialize 전에 모든 Subsystem 항목을 푼다.
+    Result<void> RegisterSubsystemTickFunction(WorldSubsystem& subsystem, uint8 function,
+                                               const TickFunctionSettings& settings) noexcept;
+
+    // Subsystem Tick 함수 등록을 푼다(실행 중이면 남은 실행에서 바로 빠진다). 오류: 이 World의
+    // Subsystem이 아니거나 번호 범위 밖 InvalidArgument, 등록돼 있지 않으면 NotFound.
+    Result<void> UnregisterSubsystemTickFunction(WorldSubsystem& subsystem,
+                                                 uint8 function) noexcept;
+
+    // Subsystem Tick 함수를 켜거나 끈다(꺼진 항목은 실행하지 않는다 — 실행 중인 단계에서도 아직
+    // 돌지 않은 항목이면 바로 반영된다). 오류는
+    // UnregisterSubsystemTickFunction과 같다.
+    Result<void> SetSubsystemTickFunctionEnabled(WorldSubsystem& subsystem, uint8 function,
+                                                 bool enabled) noexcept;
+
+    // Subsystem Tick 함수가 등록돼 있는지다(아닌 Subsystem·범위 밖 번호는 거짓).
+    bool IsSubsystemTickFunctionRegistered(const WorldSubsystem& subsystem,
+                                           uint8 function) const noexcept;
 
     // 외부 instance 수명 통로의 Start가 끝났다(ScriptRuntime 11장 14절 EI3b1a): 통로 Start가
     // Pending을 돌려줘 보류한 object(Actor·Component)의 Tick 보류를 풀고, 활성이고 Tick이 켜져
@@ -2808,6 +2859,12 @@ private:
     };
 
     void ExecuteTick(const TickTarget& target, const TickContext& context) noexcept override;
+    // Subsystem Tick 함수(16.8절 ERD195)를 실행한다(ExecuteTick의 TickKindSubsystem 갈래).
+    void ExecuteSubsystemTick(const TickTarget& target, const TickContext& context) noexcept;
+    // subsystem의 초기화 순서 번호를 slot에 넣는다. 이 World의 초기화된 Subsystem이 아니면 거짓.
+    bool FindSubsystemSlot(const WorldSubsystem& subsystem, usize& slot) const noexcept;
+    // 모든 Subsystem Tick 함수를 푼다(종료 — PreDeinitialize 전).
+    void UnregisterSubsystemTickFunctions() noexcept;
     Result<ObjectHandle> CreateLevelInternal(StringView name, bool persistent) noexcept;
     LevelRecord* FindLevelRecord(ObjectHandle level) noexcept;
     const LevelRecord* FindLevelRecord(ObjectHandle level) const noexcept;
@@ -3479,6 +3536,9 @@ private:
     uint64 lifeSpanCounter_ = 0;
     // IsTickable()이 참인 Subsystem이다(초기화 순서, Deinitialize 전에 비운다).
     Array<WorldSubsystem*> tickables_{allocator_};
+    // Subsystem Tick 함수 handle이다(번호 = 초기화 순서 × SubsystemTickFunctionCount + 함수 —
+    // 첫 등록 때 Subsystem 수만큼 잡는다, 종료가 비운다).
+    Array<TickHandle> subsystemTicks_{allocator_};
     Span<const WorldSubsystemType> subsystemTypes_;
     TimeStepPolicy timeStep_;
     SlotArray<ActorRecord> actors_;

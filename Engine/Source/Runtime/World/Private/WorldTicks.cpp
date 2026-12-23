@@ -458,6 +458,12 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
         return;
     }
 
+    if (target.kind == detail::TickKindSubsystem) {
+        ExecuteSubsystemTick(target, context);
+        return;
+    }
+
+    ROCKS_ASSERT(target.kind == detail::TickKindComponent);
     const RuntimeExternalInstanceOps* ops = nullptr;
     auto called = With<Component>(target.object, [&](Component& component) noexcept {
         // 파괴 대기·비활성 Component와 소유 Actor가 활성 Playing이 아닌 경우는 건너뛴다.
