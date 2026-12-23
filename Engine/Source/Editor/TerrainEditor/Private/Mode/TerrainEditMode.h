@@ -145,7 +145,24 @@ private:
         Ignored
     };
 
+    // 도구 설정 문서의 기록부를 듣는다. 레벨 기록부와 Transaction id가 겹치므로 따로 듣는다.
+    class SettingsListener final : public editor::TransactionListener {
+    public:
+        explicit SettingsListener(TerrainEditMode& mode) noexcept : mode_(mode) {
+        }
+
+        void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override {
+            mode_.OnHistoryEvent(event.kind);
+        }
+
+    private:
+        TerrainEditMode& mode_;
+    };
+
+    // 레벨 기록부의 알림이다.
     void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;
+    // 두 기록부에 공통인 일이다.
+    void OnHistoryEvent(editor::TransactionEventKind kind) noexcept;
     void OnSelectionChanged(const editor::SelectionSet& selection,
                             const editor::SelectionEvent& event) noexcept override;
 
@@ -165,7 +182,7 @@ private:
     // 도구 설정이 가리키는 파일을 읽었거나 읽고 있는지 보고, 아니면 읽는다(undo와 redo가 경로를
     // 바꾼 때).
     void RefreshImport() noexcept;
-    // 끝난 읽기를 받는다.
+    // 끝난 읽기를 받는다. 설정 문서에서 끌기가 열려 있으면 끝날 때까지 미룬다.
     void UpdateImport() noexcept;
     void StartReading(StringView path, bool flipY) noexcept;
 
@@ -214,6 +231,7 @@ private:
     bool isListeningHistory_ = false;
     bool isListeningSelection_ = false;
     bool isListeningSettings_ = false;
+    SettingsListener settingsListener_{*this};
 
     TerrainSelectTool select_;
     TerrainAddTool add_;

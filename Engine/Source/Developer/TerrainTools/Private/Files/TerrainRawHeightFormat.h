@@ -11,6 +11,7 @@ class TerrainRawHeightFormat final : public TerrainHeightFileFormat {
 public:
     Text Description() const noexcept override;
     Span<const StringView> Extensions() const noexcept override;
+    Result<void> Companions(StringView path, Array<String>& companions) const noexcept override;
     TerrainFileReport ReadSizes(platform::FileSystem& files, StringView path,
                                 Array<TerrainFileSize>& sizes) const noexcept override;
     TerrainFileReport ReadHeights(platform::FileSystem& files, StringView path,

@@ -72,7 +72,9 @@ Result<void> TerrainToolTransaction::Run(const Edit& edit) noexcept {
 }
 
 void TerrainToolTransaction::Close() noexcept {
+    isEnding_ = true;
     scope_.Reset();
+    isEnding_ = false;
 }
 
 void TerrainToolTransaction::Cancel() noexcept {
@@ -80,19 +82,18 @@ void TerrainToolTransaction::Cancel() noexcept {
         return;
     }
 
-    isCancelling_ = true;
+    isEnding_ = true;
     if (auto cancelled = scope_->Cancel(); !cancelled) {
         Log::Error(LogTerrainEditor, "\"{Title}\" could not be cancelled: {Error}", title_,
                    ErrorCodeName(cancelled.Error()));
     }
 
-    isCancelling_ = false;
-    scope_.Reset();
+    Close();
     ProcessMerge();
 }
 
-bool TerrainToolTransaction::IsTakenBy(uint64 canceledId) const noexcept {
-    return scope_ != nullptr && !isCancelling_ && scope_->Id() == canceledId;
+bool TerrainToolTransaction::IsTakenBy(uint64 endedId) const noexcept {
+    return scope_ != nullptr && !isEnding_ && scope_->Id() == endedId;
 }
 
 void TerrainToolTransaction::Abandon() noexcept {

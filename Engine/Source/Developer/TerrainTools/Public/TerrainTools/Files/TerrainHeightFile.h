@@ -2,12 +2,13 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
-#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/Files/TerrainFileTile.h>
-#include <TerrainTools/Files/TerrainHeightFileFormat.h>
+#include <TerrainTools/Files/TerrainHeightFormatRef.h>
 
 namespace rocks {
 
@@ -37,7 +38,7 @@ public:
     // 순서를 뒤집는다(파일 하나면 뜻이 없다). 타일마다 크기 목록이 같아야 하고, 붙인 크기가
     // TerrainFileSize의 상한을 넘으면 Error다. Error면 Sizes()는 비어 있다.
     TerrainFileReport Open(platform::FileSystem& files, StringView path,
-                           SharedPtr<const TerrainHeightFileFormat> format, bool flipY) noexcept;
+                           TerrainHeightFormatRef format, bool flipY) noexcept;
 
     // 붙인 전체의 크기 후보다.
     Span<const TerrainFileSize> Sizes() const noexcept {
@@ -49,28 +50,39 @@ public:
     }
 
     // Sizes()[index] 크기로 읽어 heights에 담는다(행 우선). index는 Sizes().Size()보다
-    // 작다(계약). Error면 heights는 비어 있다.
+    // 작고 ReleaseFormat을 부르기 전이다(계약). Error면 heights는 비어 있다.
     TerrainFileReport Read(platform::FileSystem& files, usize index,
                            Array<uint16>& heights) const noexcept;
 
-    // 연 뒤에 파일이 바뀌었거나 사라졌는지다(타일마다 크기와 고친 시각을 본다). 읽은 값을 오래 쥐는
-    // 쪽이 쓰기 직전에 부른다.
+    // 다 읽었다. 형식을 놓아 그 모듈이 내려갈 수 있게 한다. Sizes와 HasChanged는 그대로 쓴다.
+    void ReleaseFormat() noexcept {
+        format_ = {};
+    }
+
+    // 연 뒤에 파일이 바뀌었거나 사라졌는지다. 타일마다, 그리고 형식이 함께 읽는 파일(RAW의
+    // .json)마다 크기와 고친 시각을 본다. 열지 않았거나 열지 못했으면 늘 참이다. 읽은 값을 오래
+    // 쥐는 쪽이 쓰기 직전에 부른다.
     bool HasChanged(platform::FileSystem& files) const noexcept;
 
 private:
-    // 파일 하나를 연 때의 모습이다.
-    struct Stamp {
+    // 읽은 파일 하나를 연 때의 모습이다.
+    struct WatchedFile {
+        static WatchedFile Look(platform::FileSystem& files, StringView path) noexcept;
+
+        String path{TerrainAllocator()};
+        // 없는 파일이 생기는 것도 바뀐 것이다.
+        bool exists = false;
         uint64 bytes = 0;
         int64 modifiedTicks = 0;
     };
 
-    TerrainFileReport ReadStamps(platform::FileSystem& files) noexcept;
+    void Close() noexcept;
+    TerrainFileReport Watch(platform::FileSystem& files) noexcept;
     TerrainFileReport ReadSizes(platform::FileSystem& files, StringView path) noexcept;
 
-    SharedPtr<const TerrainHeightFileFormat> format_;
+    TerrainHeightFormatRef format_;
     Array<TerrainFileTile> tiles_;
-    // tiles_와 차례가 같다.
-    Array<Stamp> stamps_;
+    Array<WatchedFile> watched_;
     IntVec2 tileCount_;
     // 타일 하나의 크기 후보다. sizes_와 차례가 같다.
     Array<TerrainFileSize> tileSizes_;

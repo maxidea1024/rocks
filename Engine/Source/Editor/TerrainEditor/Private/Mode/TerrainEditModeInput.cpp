@@ -315,11 +315,8 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
         }
     }
 
-    // 테두리를 끄는 동안은 도구 문서의 undo가 열려 있다. 받는 일은 놓은 뒤로 미룬다.
-    if (press_ != Press::Border) {
-        UpdateImport();
-    }
-
+    UpdateImport();
+    const bool wasStale = isStale_;
     RefreshStale();
     // 포인터는 다른 viewport에 있을 수 있다. 그때 ray는 그 viewport가 그릴 때 맞춘다.
     if (hoverView_ == &view) {
@@ -328,6 +325,10 @@ void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noe
 
     RefreshBrush();
     view.RequestRedraw();
+    if (wasStale && hoverView_ != nullptr && hoverView_ != &view) {
+        // 붓이 다른 viewport에 보인다.
+        modes_.RequestUpdate();
+    }
 }
 
 Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& view,

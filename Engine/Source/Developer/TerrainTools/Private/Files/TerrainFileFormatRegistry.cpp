@@ -45,38 +45,37 @@ Result<void> TerrainFileFormatRegistry::AddDefaults() noexcept {
     return AddHeight(Move(raw).Value());
 }
 
-Result<void>
-TerrainFileFormatRegistry::AddHeight(SharedPtr<const TerrainHeightFileFormat> format) noexcept {
+Result<void> TerrainFileFormatRegistry::AddHeight(SharedPtr<const TerrainHeightFileFormat> format,
+                                                  ModuleLease lease) noexcept {
     if (!format || format->Extensions().IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (const StringView extension : format->Extensions()) {
-        for (const SharedPtr<const TerrainHeightFileFormat>& other : heights_) {
-            if (HasFileExtension(*other, extension)) {
+        for (const TerrainHeightFormatRef& other : heights_) {
+            if (HasFileExtension(*other.format, extension)) {
                 return Result<void>::Failure(ErrorCode::AlreadyExists);
             }
         }
     }
 
-    return heights_.TryPushBack(Move(format));
+    return heights_.TryPushBack(TerrainHeightFormatRef(Move(format), Move(lease)));
 }
 
 void TerrainFileFormatRegistry::RemoveHeight(const TerrainHeightFileFormat& format) noexcept {
     for (usize index = 0; index < heights_.Size(); ++index) {
-        if (heights_[index].Get() == &format) {
+        if (heights_[index].format.Get() == &format) {
             (void)heights_.TryRemoveAt(index);
             return;
         }
     }
 }
 
-SharedPtr<const TerrainHeightFileFormat>
-TerrainFileFormatRegistry::FindHeight(StringView path) const noexcept {
+TerrainHeightFormatRef TerrainFileFormatRegistry::FindHeight(StringView path) const noexcept {
     const auto extension = Path::Extension(path);
     if (extension && !extension.Value().IsEmpty()) {
-        for (const SharedPtr<const TerrainHeightFileFormat>& format : heights_) {
-            if (HasFileExtension(*format, extension.Value())) {
+        for (const TerrainHeightFormatRef& format : heights_) {
+            if (HasFileExtension(*format.format, extension.Value())) {
                 return format;
             }
         }

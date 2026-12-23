@@ -61,10 +61,10 @@ public:
     // 이 누름이 바꾼 것을 모두 되돌린다. 열지 않았으면 아무 일도 없다.
     void Cancel() noexcept;
 
-    // 다른 쪽이 취소한 id가 이 누름의 Transaction인지다(Canceled 알림에서 묻는다). 스스로 취소하는
-    // 동안은 거짓이다.
-    bool IsTakenBy(uint64 canceledId) const noexcept;
-    // 다른 쪽이 이미 취소한 Transaction을 놓는다(값은 되돌아가 있다).
+    // 다른 쪽이 끝낸 id가 이 누름의 Transaction인지다(대상 기록부의 Canceled와 Finalized 알림에서
+    // 묻는다). 스스로 끝내는 동안은 거짓이다.
+    bool IsTakenBy(uint64 endedId) const noexcept;
+    // 다른 쪽이 이미 끝낸 Transaction을 놓는다.
     void Abandon() noexcept;
 
 private:
@@ -74,7 +74,8 @@ private:
     TerrainToolTarget& target_;
     StringView title_;
     UniquePtr<editor::TransactionScope> scope_;
-    bool isCancelling_ = false;
+    // 스스로 확정하거나 취소하는 중이다.
+    bool isEnding_ = false;
 };
 
 } // namespace rocks

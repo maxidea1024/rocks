@@ -64,6 +64,15 @@ private:
     TestGate& proceed_;
 };
 
+// 시험이 중간에 끝나도 멈춘 읽기를 보내 준다. 읽는 쪽보다 뒤에 만들어 먼저 부서지게 한다.
+struct OpenGateOnExit {
+    ~OpenGateOnExit() {
+        gate.Open();
+    }
+
+    TestGate& gate;
+};
+
 struct ReaderScene {
     ReaderScene() noexcept {
         auto made = SharedPtr<GatedHeightFormat>::TryMake(allocator, arrived, proceed);
@@ -100,6 +109,7 @@ TEST(TerrainHeightReader_ReadsInBackground) {
     ReaderScene scene;
     REQUIRE(scene.ready);
     TerrainHeightReader reader(ImportTestFolder::Files());
+    const OpenGateOnExit guard{scene.proceed};
     CHECK(!reader.IsReading() && !reader.Update() && reader.Reading() == nullptr);
 
     REQUIRE(scene.Start(reader, "Slow.gate", true));
@@ -119,12 +129,21 @@ TEST(TerrainHeightReader_ReadsInBackground) {
     REQUIRE(reading->heights.Size() == 2);
     CHECK(reading->heights[0] == GatedHeight && reading->heights[1] == GatedHeight);
     CHECK(reader.IsFor(scene.folder.Path("Slow.gate"), true));
+
+    // 남은 결과는 형식을 쥐지 않는다. 자기 경로로 다시 읽을 수 있다.
+    CHECK(scene.format.UseCount() == 1);
+    REQUIRE(reader.Start(reading->path.View(), true, scene.format));
+    ReaderScene::Finish(reader);
+    REQUIRE(reader.Reading() != nullptr);
+    CHECK(reader.IsFor(scene.folder.Path("Slow.gate"), true));
+    CHECK(!reader.Reading()->report.IsError());
 }
 
 TEST(TerrainHeightReader_NewerReadWins) {
     ReaderScene scene;
     REQUIRE(scene.ready);
     TerrainHeightReader reader(ImportTestFolder::Files());
+    const OpenGateOnExit guard{scene.proceed};
     REQUIRE(scene.Start(reader, "Slow.gate"));
     scene.arrived.Wait();
     REQUIRE(scene.Start(reader, "Fast.gate"));
@@ -145,6 +164,7 @@ TEST(TerrainHeightReader_ClearDropsReading) {
     ReaderScene scene;
     REQUIRE(scene.ready);
     TerrainHeightReader reader(ImportTestFolder::Files());
+    const OpenGateOnExit guard{scene.proceed};
     REQUIRE(scene.Start(reader, "Slow.gate"));
     scene.arrived.Wait();
     reader.Clear();
@@ -165,6 +185,7 @@ TEST(TerrainHeightReader_DestroysWhileReading) {
     REQUIRE(scene.ready);
     {
         TerrainHeightReader reader(ImportTestFolder::Files());
+        const OpenGateOnExit guard{scene.proceed};
         REQUIRE(scene.Start(reader, "Slow.gate"));
         scene.arrived.Wait();
         // 뒤에 선 읽기는 시작하지 않아도 된다.

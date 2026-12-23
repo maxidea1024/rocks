@@ -288,9 +288,9 @@ TEST(TerrainEditorTools_CanceledElsewhereEndsQuietly) {
         REQUIRE(history.IsOpen());
         const uint64 id = history.OpenId();
         REQUIRE(history.Cancel(id));
-        stroke.OnTransactionCanceled(id + 1);
+        stroke.OnTransactionEnded(id + 1);
         CHECK(!stroke.HasPending());
-        stroke.OnTransactionCanceled(id);
+        stroke.OnTransactionEnded(id);
         CHECK(stroke.HasPending());
         stroke.AddRay(ToolScene::CellRay(IntVec2(1, 0)));
         stroke.Apply();

@@ -32,9 +32,12 @@ struct ROCKS_TERRAINTOOLS_API TerrainFileTiles {
                                   Array<TerrainFileTile>& tiles, IntVec2& count) noexcept;
 
     // 고른 파일이 타일 가운데 하나면(이름이 x0_y0이나 u1_v1 꼴이고 이웃 타일이 있다) 자리 표시가 든
-    // 경로를 pattern에 준다. 아니면 pattern은 비어 있다. 오류: 폴더를 읽지 못함, 할당 실패.
+    // 경로를 pattern에 준다. 아니면 pattern은 비어 있다. 축마다 가장 작은 수가 0이면 0부터 세는
+    // 표시, 아니면 1부터 세는 표시다. 빠진 타일이 있는지는 Find가 알린다. 오류: 폴더를 읽지 못함,
+    // 할당 실패.
     //
-    // 예: "Maps/Alps_x0_y3.png" → "Maps/Alps_x<x>_y<y>.png".
+    // 예: "Maps/Alps_x0_y3.png" → "Maps/Alps_x<x>_y<y>.png", x와 y가 1부터면
+    // "Maps/Alps_x<u>_y<v>.png".
     static Result<void> MakePattern(platform::FileSystem& files, StringView path,
                                     String& pattern) noexcept;
 };

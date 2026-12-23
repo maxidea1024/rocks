@@ -3,6 +3,8 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
@@ -28,6 +30,15 @@ public:
     virtual Text Description() const noexcept = 0;
     // 점 없는 소문자 확장자들이다(예 "png").
     virtual Span<const StringView> Extensions() const noexcept = 0;
+
+    // path와 함께 읽는 파일들의 경로를 companions에 담는다(먼저 비운다). 읽지 못했거나 아직 없는
+    // 파일도 담는다. 그 파일이 생기거나 바뀌면 path를 다시 읽어야 한다. 기본은 없다. 오류: 할당
+    // 실패.
+    virtual Result<void> Companions(StringView path, Array<String>& companions) const noexcept {
+        (void)path;
+        companions.Clear();
+        return Result<void>::Success();
+    }
 
     // 파일이 가질 수 있는 크기를 sizes에 담는다(먼저 비운다). 파일이 크기를 적어 두면 하나다.
     // Error가 아니면 하나 이상이다.

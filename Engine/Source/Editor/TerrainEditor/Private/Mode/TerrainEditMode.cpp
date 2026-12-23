@@ -165,7 +165,7 @@ Result<void> TerrainEditMode::Listen() noexcept {
     }
 
     isListeningSelection_ = true;
-    if (auto added = document_->History().AddListener(*this); !added) {
+    if (auto added = document_->History().AddListener(settingsListener_); !added) {
         return added;
     }
 
@@ -195,7 +195,7 @@ void TerrainEditMode::Stop() noexcept {
     }
 
     if (isListeningSettings_) {
-        document_->History().RemoveListener(*this);
+        document_->History().RemoveListener(settingsListener_);
     }
 
     if (isListeningSelection_) {
@@ -342,8 +342,14 @@ int32 TerrainEditMode::BrushSize() const noexcept {
 }
 
 void TerrainEditMode::StepBrushSize(int32 step) noexcept {
-    // 실패는 문서가 로그로 남긴다. 바뀌면 문서의 알림이 붓을 다시 보게 한다.
-    (void)document_->SetBrushComponentSize(BrushSize() + step);
+    // 끝에 닿은 채 누르고 있는 key가 빈 편집을 쌓지 않게 한다.
+    const int32 now = BrushSize();
+    const int32 next = math::Clamp(now + step, TerrainToolSettings::MinBrushComponentSize,
+                                   TerrainToolSettings::MaxBrushComponentSize);
+    if (next != now) {
+        // 실패는 문서가 로그로 남긴다. 바뀌면 문서의 알림이 붓을 다시 보게 한다.
+        (void)document_->SetBrushComponentSize(next);
+    }
 }
 
 TerrainEditBlock TerrainEditMode::Block() const noexcept {
@@ -491,19 +497,29 @@ void TerrainEditMode::StartReading(StringView path, bool flipY) noexcept {
     }
 }
 
-void TerrainEditMode::ChooseImportFile(StringView path, bool flipY) noexcept {
-    StartReading(path, flipY);
+void TerrainEditMode::ChooseImportFile(StringView file, bool flipY) noexcept {
+    // file은 버릴 결과나 설정의 것일 수 있다.
+    String path(allocator_);
+    if (auto copied = path.TryAssign(file); !copied) {
+        Log::Error(LogTerrainEditor, "The heightmap file {File} could not be chosen: {Error}", file,
+                   ErrorCodeName(copied.Error()));
+        return;
+    }
+
+    StartReading(path.View(), flipY);
     isChoosingImport_ = reader_.IsReading();
     if (!isChoosingImport_) {
         // 비웠거나 시작하지 못했다. 실패는 문서가 로그로 남긴다.
-        (void)document_->SetImport(path, flipY, nullptr);
+        (void)document_->SetImport(path.View(), flipY, nullptr);
     }
 
     modes_.RequestUpdate();
 }
 
 void TerrainEditMode::UpdateImport() noexcept {
-    if (!reader_.Update()) {
+    // 끌기(테두리, gizmo, 패널의 값) 안에서 바꾸면 그 undo에 섞이고, 끌기의 다음 걸음이 새 크기를
+    // 덮어쓴다.
+    if (document_->History().IsOpen() || !reader_.Update()) {
         return;
     }
 
@@ -569,12 +585,18 @@ void TerrainEditMode::RefreshImport() noexcept {
 // --- 알림
 
 void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
-    if (event.kind == editor::TransactionEventKind::Canceled) {
-        // Tryout이 시작하면서 끌던 편집을 취소했을 수 있다. 다음 Tick이 누름을 끝낸다.
-        stroke_->OnTransactionCanceled(event.id);
+    // Tryout이 시작하면서 끌던 편집을 취소했을 수 있다(취소하지 못한 것은 확정된다). 다음 Tick이
+    // 누름을 끝낸다.
+    if (event.kind == editor::TransactionEventKind::Canceled ||
+        event.kind == editor::TransactionEventKind::Finalized) {
+        stroke_->OnTransactionEnded(event.id);
     }
 
-    switch (event.kind) {
+    OnHistoryEvent(event.kind);
+}
+
+void TerrainEditMode::OnHistoryEvent(editor::TransactionEventKind kind) noexcept {
+    switch (kind) {
     case editor::TransactionEventKind::Finalized:
     case editor::TransactionEventKind::Canceled:
     case editor::TransactionEventKind::UndoApplied:

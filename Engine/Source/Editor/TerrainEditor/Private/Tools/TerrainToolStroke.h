@@ -55,14 +55,15 @@ public:
     // 포인터가 지나간 자리를 모은다. 진행 중이 아니면 버린다.
     void AddRay(const Ray<double>& ray) noexcept;
 
-    // Apply를 불러야 하는지다: 적용할 자리가 남았거나, 다른 쪽이 이 누름을 취소했다.
+    // Apply를 불러야 하는지다: 적용할 자리가 남았거나, 다른 쪽이 이 누름을 끝냈다.
     bool HasPending() const noexcept {
         return !rays_.IsEmpty() || isAbandoned_;
     }
 
-    // 기록부가 id Transaction을 취소했다(알림 안에서 부른다). 이 누름의 것이면 적어 두고, 다음
-    // Apply, End, Cancel이 고른 것을 되돌린 뒤 조용히 끝낸다.
-    void OnTransactionCanceled(uint64 id) noexcept;
+    // 대상의 기록부가 id Transaction을 취소하거나 확정했다(알림 안에서 부른다). 이 누름의 것이고
+    // 스스로 끝낸 것이 아니면 적어 두고, 다음 Apply, End, Cancel이 고른 것을 되돌린 뒤 조용히
+    // 끝낸다. id는 기록부마다 따로 세므로 다른 기록부의 것을 주면 안 된다.
+    void OnTransactionEnded(uint64 id) noexcept;
 
     // 모은 자리를 적용한다.
     void Apply() noexcept;
@@ -72,7 +73,7 @@ public:
     void Cancel() noexcept;
 
 private:
-    // 다른 쪽이 취소한 누름이면 끝내고 참이다.
+    // 다른 쪽이 끝낸 누름이면 치우고 참이다.
     bool FinishAbandoned() noexcept;
     // keys_의 겹치는 칸을 빼고 적용한 뒤 비운다.
     Result<void> ApplyKeys() noexcept;

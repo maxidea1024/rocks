@@ -5,6 +5,7 @@
 
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
+#include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/Path.h>
 #include <Localization/Loc.h>
@@ -163,6 +164,17 @@ Text TerrainRawHeightFormat::Description() const noexcept {
 
 Span<const StringView> TerrainRawHeightFormat::Extensions() const noexcept {
     return RawExtensions;
+}
+
+Result<void> TerrainRawHeightFormat::Companions(StringView path,
+                                                Array<String>& companions) const noexcept {
+    companions.Clear();
+    auto sizePath = Path::SetExtension(TerrainAllocator(), path, SizeFileExtension);
+    if (!sizePath) {
+        return Result<void>::Failure(sizePath.Error());
+    }
+
+    return companions.TryPushBack(Move(sizePath.Value()));
 }
 
 TerrainFileReport TerrainRawHeightFormat::ReadSizes(platform::FileSystem& files, StringView path,

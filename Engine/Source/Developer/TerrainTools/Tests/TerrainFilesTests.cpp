@@ -368,7 +368,15 @@ TEST(TerrainFiles_MakesPatternOfTile) {
         StringView pattern;
     };
 
-    const Case cases[] = {{"Max2_x0_y3.r16", "Max2_x<x>_y<y>.r16"},
+    // 1부터 센 격자와, 빠진 줄이 있는 격자다.
+    REQUIRE(WriteTile(folder, "One_x1_y1.r16", 1));
+    REQUIRE(WriteTile(folder, "One_x2_y1.r16", 1));
+    REQUIRE(WriteTile(folder, "Zero_x0_y0.r16", 1));
+    REQUIRE(WriteTile(folder, "Zero_x0_y1.r16", 1));
+
+    const Case cases[] = {{"Max2_x0_y3.r16", "Max2_x<x>_y<v>.r16"},
+                          {"One_x2_y1.r16", "One_x<u>_y<v>.r16"},
+                          {"Zero_x0_y1.r16", "Zero_x<x>_y<y>.r16"},
                           {"V1_U1.r16", "V<v>_U<u>.r16"},
                           {"Alone_x0_y0.r16", ""},
                           {"Plain.r16", ""}};
@@ -384,6 +392,14 @@ TEST(TerrainFiles_MakesPatternOfTile) {
         CHECK(pattern.View() == folder.Path(one.pattern));
         CHECK(TerrainFileTiles::IsPattern(pattern.View()));
     }
+
+    // 만든 경로로 바로 열린다.
+    Array<TerrainFileTile> tiles(folder.allocator);
+    IntVec2 count;
+    CHECK(!TerrainFileTiles::Find(FileTestFolder::Files(), folder.Path("One_x<u>_y<v>.r16"), false,
+                                  tiles, count)
+               .IsError());
+    CHECK(count == IntVec2(2, 1));
 
     CHECK(!TerrainFileTiles::IsPattern("Maps<x>/Plain.png"));
 }
@@ -424,7 +440,7 @@ TEST(TerrainFiles_RegistryHoldsFormats) {
     CHECK(formats.AddDefaults().Error() == ErrorCode::AlreadyExists);
     CHECK(formats.HeightFormats().Size() == 2);
     CHECK(formats.FindHeight("Maps/A.PNG"));
-    CHECK(formats.FindHeight("A.r16") == formats.FindHeight("A.raw"));
+    CHECK(formats.FindHeight("A.r16").format == formats.FindHeight("A.raw").format);
     CHECK(!formats.FindHeight("A.tif"));
     CHECK(!formats.FindHeight("png"));
     CHECK(!formats.FindHeight(""));
@@ -443,10 +459,36 @@ TEST(TerrainFiles_RegistryHoldsFormats) {
     REQUIRE(made);
     const SharedPtr<const TerrainHeightFileFormat> own = made.Value();
     REQUIRE(formats.AddHeight(own));
-    CHECK(formats.FindHeight("A.tif") == own);
+    CHECK(formats.FindHeight("A.tif").format == own);
     formats.RemoveHeight(*own);
     formats.RemoveHeight(*own);
     CHECK(!formats.FindHeight("A.tif"));
+
+    // 등록부와 찾은 쪽이 모두 놓아야 모듈이 내려갈 수 있다. 놓는 순서는 형식이 먼저다.
+    struct Module {
+        const SharedPtr<const TerrainHeightFileFormat>& format;
+        int32 leases = 0;
+        // 마지막 lease를 놓을 때 형식을 쥔 수다.
+        usize formatUses = 0;
+    };
+
+    Module module{.format = own};
+    auto lease = ModuleLease::Acquire(
+        &module, [](void* context) noexcept { ++static_cast<Module*>(context)->leases; },
+        [](void* context) noexcept {
+            Module& released = *static_cast<Module*>(context);
+            --released.leases;
+            released.formatUses = released.format.UseCount();
+        });
+    REQUIRE(lease);
+    REQUIRE(formats.AddHeight(own, Move(lease).Value()));
+    CHECK(module.leases == 1);
+    TerrainHeightFormatRef found = formats.FindHeight("A.tif");
+    CHECK(module.leases == 2);
+    formats.RemoveHeight(*own);
+    CHECK(module.leases == 1);
+    found = {};
+    CHECK(module.leases == 0 && module.formatUses == 1);
     CHECK(formats.HeightFormats().Size() == 2);
 }
 
@@ -475,6 +517,40 @@ TEST(TerrainFiles_NoticesChangedTiles) {
     CHECK(!file.HasChanged(FileTestFolder::Files()));
     const StringView removed = folder.Path("T_x0_y0.r16");
     REQUIRE(FileTestFolder::Files().Delete(removed.Data(), removed.ByteCount()));
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+}
+
+TEST(TerrainFiles_NoticesChangedSizeFile) {
+    FileTestFolder folder;
+    REQUIRE(folder.created);
+    TerrainFileFormatRegistry formats;
+    REQUIRE(formats.AddDefaults());
+    const uint16 heights[] = {1, 2, 3, 4};
+    REQUIRE(folder.WriteRaw("Peak.r16", heights));
+    TerrainHeightFile file;
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+    const auto open = [&](StringView name) noexcept {
+        return file.Open(FileTestFolder::Files(), folder.Path(name), formats.FindHeight(name),
+                         false);
+    };
+
+    // 없던 크기 파일이 생기고, 내용이 바뀌고, 사라지는 것을 모두 본다.
+    REQUIRE(!open("Peak.r16").IsError());
+    CHECK(!file.HasChanged(FileTestFolder::Files()));
+    REQUIRE(folder.WriteText("Peak.json", "{\"width\": 4, \"height\": 1, \"bpp\": 16}"));
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+    REQUIRE(!open("Peak.r16").IsError());
+    file.ReleaseFormat();
+    CHECK(!file.HasChanged(FileTestFolder::Files()));
+    REQUIRE(folder.WriteText("Peak.json", "{\"width\":  1, \"height\": 4, \"bpp\": 16}"));
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+    REQUIRE(!open("Peak.r16").IsError());
+    const StringView removed = folder.Path("Peak.json");
+    REQUIRE(FileTestFolder::Files().Delete(removed.Data(), removed.ByteCount()));
+    CHECK(file.HasChanged(FileTestFolder::Files()));
+
+    // 열지 못한 파일은 다시 열어 봐야 안다.
+    CHECK(open("Missing.r16").IsError());
     CHECK(file.HasChanged(FileTestFolder::Files()));
 }
 

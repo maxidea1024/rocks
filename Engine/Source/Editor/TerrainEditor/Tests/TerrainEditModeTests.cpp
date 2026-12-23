@@ -382,6 +382,38 @@ TEST(TerrainEditMode_TryoutCancelsStroke) {
     CHECK(scene.tools.setup.EditorErrors() == 0 && scene.tools.setup.EditorWarnings() == 0);
 }
 
+TEST(TerrainEditMode_SettingsHistoryIsSeparate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Settle());
+    TransactionHistory& level = scene.tools.setup.History();
+    TransactionHistory& settings = scene.Mode()->Settings().History();
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    REQUIRE(level.IsOpen());
+
+    // 두 기록부는 id를 따로 센다. 설정의 빈 편집이 같은 id로 끝나도 레벨의 누름은 그대로다.
+    uint64 id = 0;
+    while (id < level.OpenId()) {
+        editor::TransactionScope empty(settings, "Empty");
+        REQUIRE(empty.IsOpen());
+        id = settings.OpenId();
+    }
+
+    REQUIRE(id == level.OpenId());
+    REQUIRE(scene.Settle());
+    REQUIRE(level.IsOpen());
+    scene.Release(scene.At(IntVec2(1, 0)));
+    CHECK(scene.tools.Selection().ComponentCount() == 2);
+    CHECK(!level.IsOpen() && level.UndoCount() == 1);
+
+    // 끝에 닿은 붓 크기는 편집을 만들지 않는다.
+    scene.Mode()->StepBrushSize(-1);
+    editor::TransactionScope next(settings, "Next");
+    CHECK(settings.OpenId() == id + 1);
+}
+
 TEST(TerrainEditMode_KeepsOnlyTerrainSelected) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -598,6 +630,58 @@ TEST(TerrainEditMode_ImportFileFitsSizing) {
     REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
     CHECK(!scene.Mode()->IsReadingImport() && scene.Mode()->ImportReading() == nullptr);
     REQUIRE(scene.Settle());
+}
+
+TEST(TerrainEditMode_ImportWaitsForDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env, false));
+    REQUIRE(scene.Settle());
+    import_support::ImportTestFolder folder;
+    constexpr int32 Side = 190;
+    REQUIRE(folder.created && folder.Write("Peak.r16", Side * Side * sizeof(uint16)));
+    TerrainEditMode& mode = *scene.Mode();
+    TransactionHistory& history = mode.Settings().History();
+    const auto sizing = [&]() noexcept {
+        auto borrow = mode.Settings().Read();
+        CHECK(borrow);
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        return settings ? settings.Value()->Sizing() : TerrainSizing{};
+    };
+    const TerrainSizing before = sizing();
+    const TerrainSizing fitted =
+        TerrainImportSizing::Choose({.width = Side, .height = Side}, before);
+    REQUIRE(before.componentCountX != fitted.componentCountX);
+
+    // 이동 gizmo를 끄는 동안에는 읽기가 끝나도 받지 않는다.
+    editor::EditorViewportGizmoTarget* gizmo = mode.GizmoTarget();
+    REQUIRE(gizmo != nullptr);
+    REQUIRE(gizmo->Begin(editor::EditorViewportGizmoPart::TranslateX, {}));
+    mode.ChooseImportFile(folder.Path("Peak.r16"), false);
+    constexpr int32 DragFrames = 4;
+    for (int32 frame = 1; frame <= DragFrames; ++frame) {
+        {
+            EditorModeCall call(scene.modes);
+            call.Mode()->Tick(*scene.view, 0.0);
+        }
+
+        CHECK(mode.IsReadingImport() && mode.NeedsTick());
+        editor::EditorViewportGizmoDelta delta;
+        delta.translation = Vec3d(100.0 * frame, 0.0, 0.0);
+        REQUIRE(gizmo->Apply(delta));
+        CHECK(sizing().componentCountX == before.componentCountX);
+    }
+
+    // 놓은 뒤에 받아 undo가 따로 남는다.
+    gizmo->End();
+    CHECK(history.UndoCount() == 1);
+    scene.FinishImport();
+    CHECK(sizing().componentCountX == fitted.componentCountX);
+    CHECK(sizing().subsectionSizeQuads == fitted.subsectionSizeQuads);
+    CHECK(history.UndoCount() == 2);
+    CHECK(scene.tools.setup.EditorErrors() == 0 && scene.tools.setup.EditorWarnings() == 0);
 }
 
 TEST(TerrainEditMode_HoverBelongsToOneView) {

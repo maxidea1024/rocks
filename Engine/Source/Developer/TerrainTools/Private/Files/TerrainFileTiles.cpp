@@ -257,11 +257,9 @@ Result<void> ReplaceTileNumbers(StringView path, usize nameStart, const TileNumb
 struct TileNaming {
     char column = 'x';
     char row = 'y';
-    StringView columnToken;
-    StringView rowToken;
 };
 
-constexpr TileNaming TileNamings[] = {{'x', 'y', "<x>", "<y>"}, {'u', 'v', "<u>", "<v>"}};
+constexpr TileNaming TileNamings[] = {{'x', 'y'}, {'u', 'v'}};
 
 } // namespace
 
@@ -290,8 +288,8 @@ Result<void> TerrainFileTiles::MakePattern(platform::FileSystem& files, StringVi
             continue;
         }
 
-        if (auto replaced = ReplaceTileNumbers(path, nameStart, column, naming.columnToken, row,
-                                               naming.rowToken, pattern);
+        // 먼저 0부터 센 것으로 모아 가장 작은 수를 본다.
+        if (auto replaced = ReplaceTileNumbers(path, nameStart, column, "<x>", row, "<y>", pattern);
             !replaced) {
             pattern.Clear();
             return replaced;
@@ -305,12 +303,25 @@ Result<void> TerrainFileTiles::MakePattern(platform::FileSystem& files, StringVi
             return collected;
         }
 
+        pattern.Clear();
         // 자신뿐이면 타일이 아니라 이름에 수가 든 파일이다.
-        if (tiles.Size() > 1) {
-            return Result<void>::Success();
+        if (tiles.Size() <= 1) {
+            continue;
         }
 
-        pattern.Clear();
+        IntVec2 first = tiles[0].position;
+        for (const TerrainFileTile& tile : tiles) {
+            first.x = math::Min(first.x, tile.position.x);
+            first.y = math::Min(first.y, tile.position.y);
+        }
+
+        auto replaced = ReplaceTileNumbers(path, nameStart, column, first.x == 0 ? "<x>" : "<u>",
+                                           row, first.y == 0 ? "<y>" : "<v>", pattern);
+        if (!replaced) {
+            pattern.Clear();
+        }
+
+        return replaced;
     }
 
     return Result<void>::Success();

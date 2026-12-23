@@ -4,7 +4,6 @@
 #include "TerrainFileMessages.h"
 
 #include <Core/Assert.h>
-#include <Core/FileError.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
@@ -38,29 +37,24 @@ bool HaveSameSizes(Span<const TerrainFileSize> left, Span<const TerrainFileSize>
 } // namespace
 
 TerrainHeightFile::TerrainHeightFile() noexcept
-    : tiles_(TerrainAllocator()), stamps_(TerrainAllocator()), tileSizes_(TerrainAllocator()),
+    : tiles_(TerrainAllocator()), watched_(TerrainAllocator()), tileSizes_(TerrainAllocator()),
       sizes_(TerrainAllocator()) {
 }
 
 TerrainFileReport TerrainHeightFile::Open(platform::FileSystem& files, StringView path,
-                                          SharedPtr<const TerrainHeightFileFormat> format,
-                                          bool flipY) noexcept {
-    format_ = Move(format);
-    tiles_.Clear();
-    stamps_.Clear();
-    tileCount_ = {};
-    tileSizes_.Clear();
-    sizes_.Clear();
-    if (!format_) {
+                                          TerrainHeightFormatRef format, bool flipY) noexcept {
+    Close();
+    if (!format) {
         return TerrainFileReport::Error(
             ErrorCode::Unsupported,
             HeightUnknownFormatText.Format({{"File", TerrainFileMessages::FileName(path)}}));
     }
 
+    format_ = Move(format);
     TerrainFileReport report = TerrainFileTiles::Find(files, path, flipY, tiles_, tileCount_);
     if (!report.IsError()) {
         // 읽기 전에 적는다. 읽는 도중에 바뀐 파일도 바뀐 것으로 본다.
-        report.Merge(ReadStamps(files));
+        report.Merge(Watch(files));
     }
 
     if (!report.IsError()) {
@@ -68,30 +62,51 @@ TerrainFileReport TerrainHeightFile::Open(platform::FileSystem& files, StringVie
     }
 
     if (report.IsError()) {
-        tiles_.Clear();
-        stamps_.Clear();
-        tileCount_ = {};
-        tileSizes_.Clear();
-        sizes_.Clear();
+        Close();
     }
 
     return report;
 }
 
-TerrainFileReport TerrainHeightFile::ReadStamps(platform::FileSystem& files) noexcept {
+void TerrainHeightFile::Close() noexcept {
+    format_ = {};
+    tiles_.Clear();
+    watched_.Clear();
+    tileCount_ = {};
+    tileSizes_.Clear();
+    sizes_.Clear();
+}
+
+TerrainHeightFile::WatchedFile TerrainHeightFile::WatchedFile::Look(platform::FileSystem& files,
+                                                                    StringView path) noexcept {
+    WatchedFile seen;
+    platform::FileInfo info;
+    if (files.Stat(path.Data(), path.ByteCount(), info)) {
+        seen.exists = true;
+        seen.bytes = info.size;
+        seen.modifiedTicks = info.modifiedTicks;
+    }
+
+    return seen;
+}
+
+TerrainFileReport TerrainHeightFile::Watch(platform::FileSystem& files) noexcept {
+    // 없는 파일은 크기를 읽을 때 형식이 까닭과 함께 알린다.
+    const auto add = [&](StringView path) noexcept {
+        WatchedFile seen = WatchedFile::Look(files, path);
+        return seen.path.TryAssign(path) && watched_.TryPushBack(Move(seen));
+    };
+    Array<String> companions(TerrainAllocator());
     for (const TerrainFileTile& tile : tiles_) {
-        platform::FileInfo info;
         const StringView tilePath = tile.path.View();
-        if (const platform::FileStatus stated =
-                files.Stat(tilePath.Data(), tilePath.ByteCount(), info);
-            !stated) {
-            return TerrainFileMessages::ReadFailed(tilePath, FileErrorCode(stated));
+        if (!add(tilePath) || !format_->Companions(tilePath, companions)) {
+            return TerrainFileMessages::OutOfMemory();
         }
 
-        if (auto added =
-                stamps_.TryPushBack({.bytes = info.size, .modifiedTicks = info.modifiedTicks});
-            !added) {
-            return TerrainFileMessages::OutOfMemory();
+        for (const String& companion : companions) {
+            if (!add(companion.View())) {
+                return TerrainFileMessages::OutOfMemory();
+            }
         }
     }
 
@@ -99,17 +114,15 @@ TerrainFileReport TerrainHeightFile::ReadStamps(platform::FileSystem& files) noe
 }
 
 bool TerrainHeightFile::HasChanged(platform::FileSystem& files) const noexcept {
-    for (usize index = 0; index < tiles_.Size(); ++index) {
-        platform::FileInfo info;
-        const StringView tilePath = tiles_[index].path.View();
-        if (!files.Stat(tilePath.Data(), tilePath.ByteCount(), info) ||
-            info.size != stamps_[index].bytes ||
-            info.modifiedTicks != stamps_[index].modifiedTicks) {
+    for (const WatchedFile& then : watched_) {
+        const WatchedFile now = WatchedFile::Look(files, then.path.View());
+        if (now.exists != then.exists || now.bytes != then.bytes ||
+            now.modifiedTicks != then.modifiedTicks) {
             return true;
         }
     }
 
-    return false;
+    return watched_.IsEmpty();
 }
 
 TerrainFileReport TerrainHeightFile::ReadSizes(platform::FileSystem& files,
@@ -150,7 +163,7 @@ TerrainFileReport TerrainHeightFile::ReadSizes(platform::FileSystem& files,
 
 TerrainFileReport TerrainHeightFile::Read(platform::FileSystem& files, usize index,
                                           Array<uint16>& heights) const noexcept {
-    ROCKS_ASSERT(index < sizes_.Size());
+    ROCKS_ASSERT(index < sizes_.Size() && format_);
     heights.Clear();
     const TerrainFileSize& tileSize = tileSizes_[index];
     if (!IsTiled()) {

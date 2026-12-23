@@ -2,10 +2,12 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <TerrainTools/Files/TerrainHeightFileFormat.h>
+#include <TerrainTools/Files/TerrainHeightFormatRef.h>
 
 namespace rocks {
 
@@ -16,9 +18,10 @@ namespace rocks {
 // 사용 예:
 //   TerrainFileFormatRegistry formats;
 //   if (auto ready = formats.AddDefaults(); !ready) { return ready; }
-//   const SharedPtr<const TerrainHeightFileFormat> format = formats.FindHeight("Peak.png");
+//   const TerrainHeightFormatRef format = formats.FindHeight("Peak.png");
 //
-// 형식은 공유하므로 찾은 뒤 등록부에서 빠져도 쓸 수 있다. 등록부는 소유 스레드 전용이다.
+// 찾은 형식은 등록부에서 빠져도 쓸 수 있고, 쥔 동안 그 모듈이 내려가지 않는다. 등록부는 소유
+// 스레드 전용이다.
 class ROCKS_TERRAINTOOLS_API TerrainFileFormatRegistry final {
 public:
     TerrainFileFormatRegistry() noexcept;
@@ -29,22 +32,24 @@ public:
     // 이 모듈의 형식(PNG, R16·RAW)을 더한다. 오류: AddHeight의 것.
     Result<void> AddDefaults() noexcept;
 
-    // 형식을 더한다. 오류: 빈 포인터나 확장자 없음 InvalidArgument, 이미 있는 확장자
-    // AlreadyExists, 할당 실패 OutOfMemory.
-    Result<void> AddHeight(SharedPtr<const TerrainHeightFileFormat> format) noexcept;
+    // 형식을 더한다. 내려갈 수 있는 모듈은 자기 lease를 주고 Shutdown에서 RemoveHeight를
+    // 부른다. lease가 비어 있으면 내려가지 않는 코드로 본다. 오류: 빈 포인터나 확장자 없음
+    // InvalidArgument, 이미 있는 확장자 AlreadyExists, 할당 실패 OutOfMemory.
+    Result<void> AddHeight(SharedPtr<const TerrainHeightFileFormat> format,
+                           ModuleLease lease = {}) noexcept;
     // 더한 형식을 뺀다. 없으면 아무 일도 없다.
     void RemoveHeight(const TerrainHeightFileFormat& format) noexcept;
 
     // 더한 순서의 형식들이다.
-    Span<const SharedPtr<const TerrainHeightFileFormat>> HeightFormats() const noexcept {
+    Span<const TerrainHeightFormatRef> HeightFormats() const noexcept {
         return heights_.View();
     }
 
-    // path의 확장자(대소문자 무시)를 읽는 형식이다. 없으면 null이다.
-    SharedPtr<const TerrainHeightFileFormat> FindHeight(StringView path) const noexcept;
+    // path의 확장자(대소문자 무시)를 읽는 형식이다. 없으면 비어 있다.
+    TerrainHeightFormatRef FindHeight(StringView path) const noexcept;
 
 private:
-    Array<SharedPtr<const TerrainHeightFileFormat>> heights_;
+    Array<TerrainHeightFormatRef> heights_;
 };
 
 } // namespace rocks

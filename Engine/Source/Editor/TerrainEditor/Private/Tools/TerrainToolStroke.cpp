@@ -139,7 +139,7 @@ Result<void> TerrainToolStroke::ApplyPending() noexcept {
     return ApplyKeys();
 }
 
-void TerrainToolStroke::OnTransactionCanceled(uint64 id) noexcept {
+void TerrainToolStroke::OnTransactionEnded(uint64 id) noexcept {
     isAbandoned_ = isAbandoned_ || (IsActive() && transaction_->IsTakenBy(id));
 }
 

@@ -39,21 +39,21 @@ Result<void> TerrainHeightReader::StartScheduler() noexcept {
 }
 
 Result<void> TerrainHeightReader::Start(StringView path, bool flipY,
-                                        SharedPtr<const TerrainHeightFileFormat> format) noexcept {
+                                        TerrainHeightFormatRef format) noexcept {
+    // path가 지울 결과의 것일 수 있어 먼저 복사한다.
+    auto made = SharedPtr<TerrainHeightReading>::TryMake(TerrainAllocator());
+    Result<void> copied =
+        made ? made.Value()->path.TryAssign(path) : Result<void>::Failure(made.Error());
     Clear();
+    if (!copied) {
+        return copied;
+    }
+
     if (auto started = StartScheduler(); !started) {
         return started;
     }
 
-    auto made = SharedPtr<TerrainHeightReading>::TryMake(TerrainAllocator());
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
     SharedPtr<TerrainHeightReading> reading = Move(made.Value());
-    if (auto copied = reading->path.TryAssign(path); !copied) {
-        return copied;
-    }
 
     reading->flipY = flipY;
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
@@ -65,13 +65,14 @@ Result<void> TerrainHeightReader::Start(StringView path, bool flipY,
 
             TerrainHeightReading& result = *reading;
             result.report = result.file.Open(files, result.path.View(), Move(format), result.flipY);
-            if (result.report.IsError() || context.IsCancellationRequested()) {
-                return;
+            if (!result.report.IsError() && !context.IsCancellationRequested()) {
+                // 형식이 크기를 여럿 내면 첫째다(지금 형식은 하나만 낸다).
+                result.size = result.file.Sizes()[0];
+                result.report.Merge(result.file.Read(files, 0, result.heights));
             }
 
-            // 형식이 크기를 여럿 내면 첫째다(지금 형식은 하나만 낸다).
-            result.size = result.file.Sizes()[0];
-            result.report.Merge(result.file.Read(files, 0, result.heights));
+            // 결과는 오래 남는다. 형식의 모듈까지 붙들지 않는다.
+            result.file.ReleaseFormat();
         });
     if (!body) {
         return Result<void>::Failure(body.Error());
