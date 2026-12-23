@@ -25,13 +25,25 @@ struct SoundGraphEditorUserSettings {
                    Help = "Shows the level of each channel in the Analyzers tab.")
     bool showMeter = true;
 
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers", DisplayName = "Show Loudness",
+                   Help = "Shows the perceived loudness in the Analyzers tab.")
+    bool showLoudness = false;
+
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers", DisplayName = "Show Oscilloscope",
                    Help = "Shows the waveform in the Analyzers tab.")
     bool showOscilloscope = true;
 
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers", DisplayName = "Show Vectorscope",
+                   Help = "Shows the left channel against the right channel in the Analyzers tab.")
+    bool showVectorscope = false;
+
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers", DisplayName = "Show Spectrum",
                    Help = "Shows the level of each frequency in the Analyzers tab.")
     bool showSpectrum = true;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers", DisplayName = "Show Spectrogram",
+                   Help = "Shows the level of each frequency over time in the Analyzers tab.")
+    bool showSpectrogram = false;
 
     // 오실로스코프가 보일 시간이다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers",
@@ -48,6 +60,17 @@ struct SoundGraphEditorUserSettings {
                    DisplayName = "Oscilloscope Trigger Threshold", Min = -1, Max = 1,
                    Help = "The sample value that the trigger looks for.")
     float scopeThreshold = 0.0f;
+
+    // Loudness 막대에 긋는 선이다(UE LoudnessScaleTarget의 기본값, EBU R 128의 목표).
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers",
+                   DisplayName = "Target Loudness in LUFS", Min = -60, Max = 0,
+                   Help = "The loudness that the line in the Loudness analyzer marks.")
+    float loudnessTarget = -23.0f;
+
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Analyzers",
+                   DisplayName = "True Peak Limit in dBTP", Min = -60, Max = 12,
+                   Help = "The Loudness analyzer shows a true peak above this value as an error.")
+    float truePeakLimit = -1.0f;
 };
 
 } // namespace rocks::editor

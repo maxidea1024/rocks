@@ -15,15 +15,14 @@ namespace rocks::editor {
 namespace {
 
 constexpr uint32 FftSize = 4096;
-// 이만큼 새 소리가 와야 다시 분석한다.
-constexpr uint32 HopFrames = 512;
 constexpr float HannMean = 0.5f;
 
 } // namespace
 
 SoundSpectrum::SoundSpectrum(Allocator& allocator) noexcept
     : allocator_(allocator), history_(allocator), window_(allocator), input_(allocator),
-      real_(allocator), imaginary_(allocator), power_(allocator), bands_(allocator) {
+      real_(allocator), imaginary_(allocator), power_(allocator), latest_(allocator),
+      bands_(allocator) {
 }
 
 Result<void> SoundSpectrum::Reset(uint32 channels, uint32 sampleRate) noexcept {
@@ -54,8 +53,10 @@ Result<void> SoundSpectrum::Reset(uint32 channels, uint32 sampleRate) noexcept {
         return sized;
     }
 
-    if (auto sized = bands_.TryResize(SpectrumBandCount); !sized) {
-        return sized;
+    for (Array<float>* buffer : {&latest_, &bands_}) {
+        if (auto sized = buffer->TryResize(SpectrumBandCount); !sized) {
+            return sized;
+        }
     }
 
     for (uint32 index = 0; index < FftSize; ++index) {
@@ -72,7 +73,7 @@ Result<void> SoundSpectrum::Reset(uint32 channels, uint32 sampleRate) noexcept {
 void SoundSpectrum::Restart() noexcept {
     oldest_ = 0;
     pending_ = 0;
-    for (Array<float>* values : {&history_, &bands_}) {
+    for (Array<float>* values : {&history_, &latest_, &bands_}) {
         for (float& value : *values) {
             value = 0.0f;
         }
@@ -83,7 +84,9 @@ void SoundSpectrum::Clear() noexcept {
     channels_ = 0;
     oldest_ = 0;
     pending_ = 0;
+    analyses_ = 0;
     history_.Clear();
+    latest_.Clear();
     bands_.Clear();
 }
 
@@ -102,10 +105,14 @@ void SoundSpectrum::Process(const float* const* samples, uint32 frames) noexcept
 
     oldest_ = (oldest_ + (frames - skipped)) % FftSize;
     pending_ += frames;
-    if (pending_ >= HopFrames) {
+    if (pending_ >= SpectrumHopFrames) {
         Analyze(pending_);
         pending_ = 0;
     }
+}
+
+uint32 SoundSpectrum::FramesToAnalysis() const noexcept {
+    return SpectrumHopFrames - pending_;
 }
 
 float SoundSpectrum::EdgeHz(float band) const noexcept {
@@ -143,8 +150,11 @@ void SoundSpectrum::Analyze(uint32 elapsed) noexcept {
     for (uint32 band = 0; band < SpectrumBandCount; ++band) {
         const float edge = static_cast<float>(band);
         const float amplitude = math::Sqrt(BandPower(EdgeHz(edge), EdgeHz(edge + 1.0f)));
+        latest_[band] = amplitude;
         bands_[band] = math::Max(amplitude, bands_[band] * decay);
     }
+
+    ++analyses_;
 }
 
 float SoundSpectrum::BandPower(float lowHz, float highHz) const noexcept {

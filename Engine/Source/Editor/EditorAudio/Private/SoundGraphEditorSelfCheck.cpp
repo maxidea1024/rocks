@@ -3,6 +3,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "Analyzers/SoundAnalyzers.h"
+#include "Analyzers/SoundSpectrogramView.h"
+#include "SoundGraphEditorPreferences.h"
 #include "SoundGraphEditorWindow.h"
 
 #include "EditorAudioLog.h"
@@ -72,9 +74,11 @@ constexpr double SelfCheckToneGain = 0.01;
 constexpr uint32 SelfCheckToneChannels = 2;
 constexpr StringView SelfCheckPlayingCapture = "SoundGraphPlayingWindow.ppm";
 constexpr StringView SelfCheckAnalyzersCapture = "SoundGraphAnalyzersWindow.ppm";
-// 분석기 화면에 넣는 사인파 둘(왼쪽 -6 dB, 오른쪽 -12 dB)이다. 소리로 내지 않는다.
+constexpr StringView SelfCheckMoreAnalyzersCapture = "SoundGraphMoreAnalyzersWindow.ppm";
+// 분석기 화면에 넣는 사인파 둘(왼쪽 -6 dB, 오른쪽 -12 dB)이다. 오른쪽은 끝으로 갈수록 높아진다.
+// 소리로 내지 않는다.
 constexpr uint32 SelfCheckAnalyzerRate = 48000;
-constexpr uint32 SelfCheckAnalyzerFrames = SelfCheckAnalyzerRate / 2;
+constexpr uint32 SelfCheckAnalyzerFrames = SelfCheckAnalyzerRate * 5;
 constexpr float SelfCheckLeftHertz = 440.0f;
 constexpr float SelfCheckRightHertz = 2640.0f;
 // 연결선에 세기가 보이기를 기다리는 상한이다. 판정은 상태로 하고 끝나지 않을 때만 쓴다.
@@ -477,17 +481,45 @@ bool SoundGraphEditorWindow::SelfCheckAnalyzers(const PanelSelfCheckContext& con
     }
 
     float* const channels[] = {samples.Data(), samples.Data() + SelfCheckAnalyzerFrames};
+    float leftTurns = 0.0f;
+    float rightTurns = 0.0f;
     for (uint32 frame = 0; frame < SelfCheckAnalyzerFrames; ++frame) {
-        const float turns = math::TwoPi<float> * static_cast<float>(frame) /
-                            static_cast<float>(SelfCheckAnalyzerRate);
-        channels[0][frame] = 0.5f * math::Sin(turns * SelfCheckLeftHertz);
-        channels[1][frame] = 0.25f * math::Sin(turns * SelfCheckRightHertz);
+        const float rising =
+            static_cast<float>(frame) / static_cast<float>(SelfCheckAnalyzerFrames);
+        channels[0][frame] = 0.5f * math::Sin(math::TwoPi<float> * leftTurns);
+        channels[1][frame] = 0.25f * math::Sin(math::TwoPi<float> * rightTurns);
+        leftTurns += SelfCheckLeftHertz / static_cast<float>(SelfCheckAnalyzerRate);
+        rightTurns += SelfCheckRightHertz * rising / static_cast<float>(SelfCheckAnalyzerRate);
+        leftTurns -= math::Floor(leftTurns);
+        rightTurns -= math::Floor(rightTurns);
     }
 
     analyzers_->Process(channels, SelfCheckAnalyzerFrames);
     const bool captured = context.capture.Execute(SelfCheckAnalyzersCapture);
+
+    // 처음에 숨은 셋만 보였다가 되돌린다. 사람이 쓰는 세션에서도 돌 수 있다.
+    bool shows[SoundAnalyzerKindCount] = {};
+    for (usize index = 0; index < SoundAnalyzerKindCount; ++index) {
+        const SoundAnalyzerKind kind = static_cast<SoundAnalyzerKind>(index);
+        shows[index] = preferences_->ShowsAnalyzer(kind);
+        preferences_->SetShowsAnalyzer(kind, kind == SoundAnalyzerKind::Loudness ||
+                                                 kind == SoundAnalyzerKind::Vectorscope ||
+                                                 kind == SoundAnalyzerKind::Spectrogram);
+    }
+
+    const bool drawn = context.drawFrames.Execute();
+    const bool shown = analyzersPanel_.IsShown(SoundAnalyzerKind::Loudness) &&
+                       analyzersPanel_.IsShown(SoundAnalyzerKind::Vectorscope) &&
+                       analyzersPanel_.Spectrogram()->Texture() != ui::NoUiTexture;
+    const bool capturedMore = context.capture.Execute(SelfCheckMoreAnalyzersCapture);
+    for (usize index = 0; index < SoundAnalyzerKindCount; ++index) {
+        preferences_->SetShowsAnalyzer(static_cast<SoundAnalyzerKind>(index), shows[index]);
+    }
+
     analyzers_->Clear();
-    return Expect(captured, "the analyzers are captured");
+    return Expect(captured, "the analyzers are captured") &&
+           Expect(drawn && shown, "the other analyzers are shown") &&
+           Expect(capturedMore, "the other analyzers are captured");
 }
 
 bool SoundGraphEditorWindow::AddSelfCheckNode(StringView displayName, Guid& node) noexcept {

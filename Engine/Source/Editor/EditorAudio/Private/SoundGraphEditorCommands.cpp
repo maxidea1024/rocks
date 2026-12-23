@@ -117,7 +117,10 @@ Result<void> MapSoundAnalyzers(ui::CommandList& list,
     constexpr Row Rows[] = {
         {SoundGraphEditorShowMeterCommand, SoundAnalyzerKind::Meter},
         {SoundGraphEditorShowOscilloscopeCommand, SoundAnalyzerKind::Oscilloscope},
-        {SoundGraphEditorShowSpectrumCommand, SoundAnalyzerKind::Spectrum}};
+        {SoundGraphEditorShowSpectrumCommand, SoundAnalyzerKind::Spectrum},
+        {SoundGraphEditorShowLoudnessCommand, SoundAnalyzerKind::Loudness},
+        {SoundGraphEditorShowVectorscopeCommand, SoundAnalyzerKind::Vectorscope},
+        {SoundGraphEditorShowSpectrogramCommand, SoundAnalyzerKind::Spectrogram}};
     SoundGraphEditorPreferences* preferences = args.preferences;
     const WeakPtr<GraphCanvas> canvas = args.canvas;
     for (const Row& row : Rows) {

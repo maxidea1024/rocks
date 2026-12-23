@@ -47,7 +47,9 @@ protected:
         // 가로선과 왼쪽 글자다. 자리는 위에서 잰다.
         Left,
         // 세로선과 아래 글자다. 자리는 왼쪽에서 잰다.
-        Bottom
+        Bottom,
+        // 선 없이 아래 글자다.
+        BottomText
     };
 
     SoundAnalyzerView(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper,

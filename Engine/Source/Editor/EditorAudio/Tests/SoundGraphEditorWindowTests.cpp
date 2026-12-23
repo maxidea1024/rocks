@@ -101,7 +101,7 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
 
     const ui::CommandSet* set = scene.commands.FindSet(editor::SoundGraphEditorCommandSetName);
     REQUIRE(set != nullptr);
-    CHECK(set->Parent() == &scene.sets.graphEditor && set->Commands().Size() == 11);
+    CHECK(set->Parent() == &scene.sets.graphEditor && set->Commands().Size() == 14);
     const ui::CommandInfo* toggle = set->Find(editor::SoundGraphEditorTogglePlaybackCommand);
     REQUIRE(toggle != nullptr);
     CHECK(toggle->defaults.primary == ui::KeyChord{.key = input::Key::Space});
@@ -131,8 +131,13 @@ TEST(EditorAudio_SoundGraphCommandSetAndToolBars) {
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorToolBarName, graph));
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphPatchEditorToolBarName, patch));
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorWiresMenuName, wires));
-    const StringView analyzers[] = {editor::SoundGraphEditorAnalyzersSection, "Meter",
-                                    "Oscilloscope", "Spectrum"};
+    const StringView analyzers[] = {editor::SoundGraphEditorAnalyzersSection,
+                                    "Meter",
+                                    "Loudness",
+                                    "Oscilloscope",
+                                    "Vectorscope",
+                                    "Spectrum",
+                                    "Spectrogram"};
     CHECK(OutlineIs(scene.allocator, scene.menus, editor::SoundGraphEditorAnalyzersMenuName,
                     analyzers));
 

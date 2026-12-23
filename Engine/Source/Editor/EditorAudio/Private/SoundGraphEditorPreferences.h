@@ -39,6 +39,7 @@ public:
 
     // Analyzers 탭에 이 분석기를 보일지다.
     bool ShowsAnalyzer(SoundAnalyzerKind kind) const noexcept;
+    bool ShowsAnyAnalyzer() const noexcept;
     // 실패는 SetAnimatesWires와 같다.
     void SetShowsAnalyzer(SoundAnalyzerKind kind, bool shows) noexcept;
 

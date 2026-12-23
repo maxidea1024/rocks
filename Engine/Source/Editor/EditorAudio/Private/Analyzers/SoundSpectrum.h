@@ -9,6 +9,8 @@
 namespace rocks::editor {
 
 inline constexpr uint32 SpectrumBandCount = 128;
+// 이만큼 새 소리가 와야 다시 분석한다.
+inline constexpr uint32 SpectrumHopFrames = 512;
 inline constexpr float SpectrumMinHz = 20.0f;
 inline constexpr float SpectrumMaxHz = 20000.0f;
 inline constexpr float SpectrumReleaseMs = 300.0f;
@@ -32,13 +34,26 @@ public:
     void Restart() noexcept;
     // 띠가 없는 상태로 돌아간다.
     void Clear() noexcept;
-    // samples는 Reset에 준 채널 수만큼이다.
+    // samples는 Reset에 준 채널 수만큼이다. 한 번에 많아야 한 번 분석한다.
     void Process(const float* const* samples, uint32 frames) noexcept;
 
     // 낮은 주파수부터 띠마다의 진폭이다.
     Span<const float> Bands() const noexcept {
         return bands_.View();
     }
+
+    // 마지막 분석의 값이다. 앞 값에서 내려오는 중이 아닌 그대로다(SoundSpectrogram이 쓴다).
+    Span<const float> LatestBands() const noexcept {
+        return latest_.View();
+    }
+
+    // 지금까지 분석한 수다.
+    uint64 Analyses() const noexcept {
+        return analyses_;
+    }
+
+    // 다음 분석까지 더 와야 할 frame 수다. 이만큼씩 넣으면 분석 사이가 일정하다.
+    uint32 FramesToAnalysis() const noexcept;
 
     // 띠 가운데의 주파수다.
     float BandHz(uint32 band) const noexcept;
@@ -70,7 +85,9 @@ private:
     Array<float> imaginary_;
     // bin마다 채널 가운데 가장 큰 전력이다.
     Array<float> power_;
+    Array<float> latest_;
     Array<float> bands_;
+    uint64 analyses_ = 0;
 };
 
 } // namespace rocks::editor

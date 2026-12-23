@@ -519,6 +519,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    commands.Bindings(), shaper.Value(), &assetBrowsing, headless,
                                    {.worlds = &previewWorlds,
                                     .scenes = &scenes,
+                                    .renderer = &renderer,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});

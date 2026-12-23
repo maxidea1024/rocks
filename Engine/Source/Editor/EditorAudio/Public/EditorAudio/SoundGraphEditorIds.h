@@ -42,6 +42,9 @@ inline constexpr Guid SoundGraphEditorAnimateWiresCommand{SoundGraphEditorComman
 inline constexpr Guid SoundGraphEditorShowMeterCommand{SoundGraphEditorCommandDomain, 9};
 inline constexpr Guid SoundGraphEditorShowOscilloscopeCommand{SoundGraphEditorCommandDomain, 10};
 inline constexpr Guid SoundGraphEditorShowSpectrumCommand{SoundGraphEditorCommandDomain, 11};
+inline constexpr Guid SoundGraphEditorShowLoudnessCommand{SoundGraphEditorCommandDomain, 12};
+inline constexpr Guid SoundGraphEditorShowVectorscopeCommand{SoundGraphEditorCommandDomain, 13};
+inline constexpr Guid SoundGraphEditorShowSpectrogramCommand{SoundGraphEditorCommandDomain, 14};
 
 inline constexpr StringView SoundGraphEditorToolBarName = "AssetEditor.SoundGraphEditor.ToolBar";
 inline constexpr StringView SoundGraphPatchEditorToolBarName =

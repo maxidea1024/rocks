@@ -11,7 +11,8 @@
 #include <TestSupport/Test.h>
 
 // 분석기 계산의 시험이다(Docs/Design/AudioSystem 3.60c.6절): Meter의 채널마다의 값과 머무는 최대,
-// Oscilloscope의 창과 trigger 자리, Spectrum의 봉우리 자리와 크기, 유한하지 않은 표본.
+// Oscilloscope의 창과 trigger 자리, Spectrum의 봉우리 자리와 크기, Spectrogram의 이력,
+// Vectorscope의 창, 끝난 뒤의 Loudness, 유한하지 않은 표본.
 namespace sound_analyzer_tests_file {
 
 using namespace rocks;
@@ -279,6 +280,81 @@ TEST(EditorAudio_SoundSpectrumFallsSlowly) {
     REQUIRE(spectrum.Reset(1, 16000));
     CHECK(spectrum.TopHz() == 8000.0f);
     CHECK(spectrum.BandHz(editor::SpectrumBandCount - 1) < 8000.0f);
+}
+
+TEST(EditorAudio_SoundSpectrogramHistory) {
+    SystemAllocator allocator;
+    editor::SoundAnalyzers analyzers(allocator);
+    CHECK(analyzers.Spectrogram().IsEmpty());
+    REQUIRE(analyzers.Reset(2, Rate));
+    const editor::SoundSpectrogram& history = analyzers.Spectrogram();
+    REQUIRE(!history.IsEmpty());
+    constexpr uint32 Newest = editor::SpectrogramColumnCount - 1;
+    CHECK(Near(history.Seconds(), 5.46f, 0.01f) && history.Level(Newest, 0) == 0);
+
+    // 묶음의 크기와 상관없이 512 frame마다 한 줄이다.
+    ToneSource tone({0.5f, 1000.0f}, {0.5f, 1000.0f});
+    float* const* samples = tone.Next();
+    uint64 revision = history.Revision();
+    analyzers.Process(samples, 300);
+    CHECK(history.Revision() == revision);
+    analyzers.Process(samples, 212);
+    CHECK(history.Revision() == revision + 1);
+    Array<float> longer(allocator);
+    REQUIRE(longer.TryResize(Block * 4));
+    float* const both[] = {longer.Data(), longer.Data()};
+    revision = history.Revision();
+    analyzers.Process(both, Block * 4);
+    CHECK(history.Revision() == revision + 4);
+
+    // 새 줄은 오른쪽 끝에 서고 옛 줄은 왼쪽으로 밀린다.
+    REQUIRE(analyzers.Reset(2, Rate));
+    Feed(analyzers, tone, 0.2f);
+    const uint32 band = LoudestBand(analyzers.Spectrum());
+    CHECK(history.Level(Newest, band) > 200 && history.Level(Newest, band + 30) < 60);
+    CHECK(history.Level(0, band) == 0);
+    ToneSource silence({}, {});
+    Feed(analyzers, silence, 0.2f);
+    CHECK(history.Level(Newest, band) == 0);
+    CHECK(history.Level(Newest - 20, band) > 200);
+
+    // 소리가 끝나도 이력은 남는다.
+    analyzers.Clear();
+    CHECK(!history.IsEmpty() && history.Level(Newest - 20, band) > 200);
+}
+
+TEST(EditorAudio_SoundVectorscopeWindow) {
+    SystemAllocator allocator;
+    editor::SoundAnalyzers analyzers(allocator);
+    REQUIRE(analyzers.Reset(2, Rate));
+    ToneSource tone({0.5f, 440.0f}, {0.25f, 440.0f});
+    Feed(analyzers, tone, 0.1f);
+    const editor::SoundOscilloscope& scope = analyzers.Vectorscope();
+    CHECK(scope.WindowFrames() == Rate * 30 / 1000 && !scope.IsTriggered());
+    CHECK(Near(scope.Sample(1, 100), scope.Sample(0, 100) * 0.5f, 0.001f));
+    // 오실로스코프의 설정은 건드리지 않는다.
+    analyzers.SetScopeSettings({.windowMs = 5.0f});
+    CHECK(scope.WindowFrames() == Rate * 30 / 1000);
+}
+
+TEST(EditorAudio_SoundAnalyzersKeepLoudness) {
+    SystemAllocator allocator;
+    editor::SoundAnalyzers analyzers(allocator);
+    REQUIRE(analyzers.Reset(2, Rate));
+    ToneSource tone({0.5f, 1000.0f}, {0.5f, 1000.0f});
+    Feed(analyzers, tone, 1.0f);
+    REQUIRE(analyzers.Loudness().Values().integrated.HasValue());
+    const float integrated = *analyzers.Loudness().Values().integrated;
+    // 끝난 소리의 값은 다음 Reset까지 남는다.
+    analyzers.Clear();
+    CHECK(analyzers.Loudness().Values().integrated == Optional<float>(integrated));
+    analyzers.RestartLoudness();
+    CHECK(!analyzers.Loudness().Values().integrated);
+    REQUIRE(analyzers.Reset(2, Rate));
+    Feed(analyzers, tone, 1.0f);
+    CHECK(analyzers.Loudness().Values().integrated.HasValue());
+    analyzers.BeginLoudness();
+    CHECK(!analyzers.Loudness().Values().integrated);
 }
 
 TEST(EditorAudio_SoundAnalyzersCleanSamples) {

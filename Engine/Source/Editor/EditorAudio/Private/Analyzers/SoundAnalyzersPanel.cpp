@@ -8,7 +8,9 @@
 #include "SoundAnalyzers.h"
 #include "SoundMeterView.h"
 #include "SoundOscilloscopeView.h"
+#include "SoundSpectrogramView.h"
 #include "SoundSpectrumView.h"
+#include "SoundVectorscopeView.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -25,14 +27,35 @@ namespace rocks::editor {
 namespace {
 
 constexpr TextLiteral MeterText = Loc("SoundAnalyzers.Meter", "Meter");
+constexpr TextLiteral LoudnessText = Loc("SoundAnalyzers.Loudness", "Loudness");
 constexpr TextLiteral OscilloscopeText = Loc("SoundAnalyzers.Oscilloscope", "Oscilloscope");
+constexpr TextLiteral VectorscopeText = Loc("SoundAnalyzers.Vectorscope", "Vectorscope");
 constexpr TextLiteral SpectrumText = Loc("SoundAnalyzers.Spectrum", "Spectrum");
+constexpr TextLiteral SpectrogramText = Loc("SoundAnalyzers.Spectrogram", "Spectrogram");
 constexpr TextLiteral NoneText = Loc("SoundAnalyzers.NoneShown", "No analyzers are shown");
 constexpr float SectionGap = 4.0f;
 constexpr float SectionMinHeight = 60.0f;
 constexpr float MeterShare = 1.2f;
-constexpr float OscilloscopeShare = 1.0f;
-constexpr float SpectrumShare = 1.0f;
+constexpr float DefaultShare = 1.0f;
+
+bool ShowsSection(const SoundGraphEditorUserSettings& settings, SoundAnalyzerKind kind) noexcept {
+    switch (kind) {
+    case SoundAnalyzerKind::Meter:
+        return settings.showMeter;
+    case SoundAnalyzerKind::Loudness:
+        return settings.showLoudness;
+    case SoundAnalyzerKind::Oscilloscope:
+        return settings.showOscilloscope;
+    case SoundAnalyzerKind::Vectorscope:
+        return settings.showVectorscope;
+    case SoundAnalyzerKind::Spectrum:
+        return settings.showSpectrum;
+    case SoundAnalyzerKind::Spectrogram:
+        return settings.showSpectrogram;
+    }
+
+    return false;
+}
 
 void Show(ui::Element& element, bool shown) noexcept {
     const ui::Visibility visibility = shown ? ui::Visibility::Visible : ui::Visibility::Collapsed;
@@ -43,13 +66,17 @@ void Show(ui::Element& element, bool shown) noexcept {
 
 } // namespace
 
-SoundAnalyzersPanel::SoundAnalyzersPanel(Allocator& allocator) noexcept : allocator_(allocator) {
+SoundAnalyzersPanel::SoundAnalyzersPanel(Allocator& allocator) noexcept
+    : allocator_(allocator), loudness_(allocator) {
 }
 
-SoundAnalyzersPanel::~SoundAnalyzersPanel() noexcept = default;
+SoundAnalyzersPanel::~SoundAnalyzersPanel() noexcept {
+    Release();
+}
 
 Result<void> SoundAnalyzersPanel::Initialize(const SharedPtr<ui::TextShaper>& shaper,
-                                             const SharedPtr<SoundAnalyzers>& analyzers) noexcept {
+                                             const SharedPtr<SoundAnalyzers>& analyzers,
+                                             ui::UiRenderer* renderer) noexcept {
     if (root_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -62,11 +89,14 @@ Result<void> SoundAnalyzersPanel::Initialize(const SharedPtr<ui::TextShaper>& sh
     analyzers_ = analyzers;
     const SharedPtr<const SoundAnalyzers> read = analyzers;
     auto root = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    auto sections = SharedPtr<ui::Splitter>::TryMake(allocator_, allocator_);
+    auto splitter = SharedPtr<ui::Splitter>::TryMake(allocator_, allocator_);
     auto meter = SharedPtr<SoundMeterView>::TryMake(allocator_, allocator_, shaper, read);
     auto scope = SharedPtr<SoundOscilloscopeView>::TryMake(allocator_, allocator_, shaper, read);
+    auto vector = SharedPtr<SoundVectorscopeView>::TryMake(allocator_, allocator_, shaper, read);
     auto spectrum = SharedPtr<SoundSpectrumView>::TryMake(allocator_, allocator_, shaper, read);
-    if (!root || !sections || !meter || !scope || !spectrum) {
+    auto spectrogram =
+        SharedPtr<SoundSpectrogramView>::TryMake(allocator_, allocator_, shaper, read);
+    if (!root || !splitter || !meter || !scope || !vector || !spectrum || !spectrogram) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -75,42 +105,67 @@ Result<void> SoundAnalyzersPanel::Initialize(const SharedPtr<ui::TextShaper>& sh
         return Result<void>::Failure(none.Error());
     }
 
-    sections_ = sections.Value();
-    sections_->SetOrientation(ui::StackDirection::Vertical);
+    splitter_ = Move(splitter.Value());
+    splitter_->SetOrientation(ui::StackDirection::Vertical);
     auto ready = meter.Value()->Initialize();
     if (ready) {
+        ready = loudness_.Initialize(shaper, analyzers);
+    }
+
+    if (ready) {
         ready = scope.Value()->Initialize();
+    }
+
+    if (ready) {
+        ready = vector.Value()->Initialize();
     }
 
     if (ready) {
         ready = spectrum.Value()->Initialize();
     }
 
-    if (!ready) {
-        return ready;
-    }
-
-    auto meterSection = AddSection(MeterText, MeterShare, meter.Value());
-    if (!meterSection) {
-        return Result<void>::Failure(meterSection.Error());
-    }
-
-    auto scopeSection = AddSection(OscilloscopeText, OscilloscopeShare, scope.Value());
-    if (!scopeSection) {
-        return Result<void>::Failure(scopeSection.Error());
-    }
-
-    auto spectrumSection = AddSection(SpectrumText, SpectrumShare, spectrum.Value());
-    if (!spectrumSection) {
-        return Result<void>::Failure(spectrumSection.Error());
-    }
-
-    ready = root.Value()->TryAddSlot(none.Value(), {.before = SectionGap,
-                                                    .after = SectionGap,
-                                                    .crossBefore = SectionGap,
-                                                    .crossAfter = SectionGap});
     if (ready) {
-        ready = root.Value()->TryAddSlot(sections_, {.rule = ui::StackSizeRule::Fill});
+        ready = spectrogram.Value()->Initialize(renderer);
+    }
+
+    if (ready) {
+        ready = AddSection(SoundAnalyzerKind::Meter, MeterText, MeterShare, meter.Value());
+    }
+
+    if (ready) {
+        ready =
+            AddSection(SoundAnalyzerKind::Loudness, LoudnessText, DefaultShare, loudness_.Root());
+    }
+
+    if (ready) {
+        ready = AddSection(SoundAnalyzerKind::Oscilloscope, OscilloscopeText, DefaultShare,
+                           scope.Value());
+    }
+
+    if (ready) {
+        ready = AddSection(SoundAnalyzerKind::Vectorscope, VectorscopeText, DefaultShare,
+                           vector.Value());
+    }
+
+    if (ready) {
+        ready =
+            AddSection(SoundAnalyzerKind::Spectrum, SpectrumText, DefaultShare, spectrum.Value());
+    }
+
+    if (ready) {
+        ready = AddSection(SoundAnalyzerKind::Spectrogram, SpectrogramText, DefaultShare,
+                           spectrogram.Value());
+    }
+
+    if (ready) {
+        ready = root.Value()->TryAddSlot(none.Value(), {.before = SectionGap,
+                                                        .after = SectionGap,
+                                                        .crossBefore = SectionGap,
+                                                        .crossAfter = SectionGap});
+    }
+
+    if (ready) {
+        ready = root.Value()->TryAddSlot(splitter_, {.rule = ui::StackSizeRule::Fill});
     }
 
     if (!ready) {
@@ -120,26 +175,31 @@ Result<void> SoundAnalyzersPanel::Initialize(const SharedPtr<ui::TextShaper>& sh
     none_ = Move(none.Value());
     meter_ = Move(meter.Value());
     oscilloscope_ = Move(scope.Value());
+    vectorscope_ = Move(vector.Value());
     spectrum_ = Move(spectrum.Value());
-    meterSection_ = Move(meterSection.Value());
-    oscilloscopeSection_ = Move(scopeSection.Value());
-    spectrumSection_ = Move(spectrumSection.Value());
+    spectrogram_ = Move(spectrogram.Value());
     root_ = Move(root.Value());
     return Result<void>::Success();
 }
 
-Result<SharedPtr<ui::Element>>
-SoundAnalyzersPanel::AddSection(TextLiteral name, float share,
-                                const SharedPtr<ui::Element>& view) noexcept {
-    using Made = Result<SharedPtr<ui::Element>>;
+void SoundAnalyzersPanel::Release() noexcept {
+    if (spectrogram_) {
+        spectrogram_->Release();
+    }
+
+    root_.Reset();
+}
+
+Result<void> SoundAnalyzersPanel::AddSection(SoundAnalyzerKind kind, TextLiteral name, float share,
+                                             const SharedPtr<ui::Element>& view) noexcept {
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     if (!stack) {
-        return Made::Failure(stack.Error());
+        return Result<void>::Failure(stack.Error());
     }
 
     auto title = ui::MakePlainLabel(allocator_, shaper_, Text(name), ui::NormalFontSize);
     if (!title) {
-        return Made::Failure(title.Error());
+        return Result<void>::Failure(title.Error());
     }
 
     title.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
@@ -155,11 +215,19 @@ SoundAnalyzersPanel::AddSection(TextLiteral name, float share,
     }
 
     if (added) {
-        added = sections_->AddSlot(stack.Value(), {.value = share, .minSize = SectionMinHeight});
+        added = splitter_->AddSlot(stack.Value(), {.value = share, .minSize = SectionMinHeight});
     }
 
-    return added ? Made::Success(SharedPtr<ui::Element>(stack.Value()))
-                 : Made::Failure(added.Error());
+    if (added) {
+        sections_[static_cast<usize>(kind)] = stack.Value();
+    }
+
+    return added;
+}
+
+bool SoundAnalyzersPanel::IsShown(SoundAnalyzerKind kind) const noexcept {
+    const SharedPtr<ui::Element>& section = sections_[static_cast<usize>(kind)];
+    return section && section->GetVisibility() == ui::Visibility::Visible;
 }
 
 void SoundAnalyzersPanel::Update(const SoundGraphEditorUserSettings& settings) noexcept {
@@ -167,16 +235,19 @@ void SoundAnalyzersPanel::Update(const SoundGraphEditorUserSettings& settings) n
         return;
     }
 
-    Show(*meterSection_, settings.showMeter);
-    Show(*oscilloscopeSection_, settings.showOscilloscope);
-    Show(*spectrumSection_, settings.showSpectrum);
-    Show(*none_, !settings.showMeter && !settings.showOscilloscope && !settings.showSpectrum);
+    bool any = false;
+    for (usize index = 0; index < SoundAnalyzerKindCount; ++index) {
+        const bool shown = ShowsSection(settings, static_cast<SoundAnalyzerKind>(index));
+        Show(*sections_[index], shown);
+        any = any || shown;
+    }
 
+    Show(*none_, !any);
     const float windowMs = analyzers_->Oscilloscope().Settings().windowMs;
     analyzers_->SetScopeSettings({.windowMs = settings.scopeWindowMs,
                                   .trigger = settings.scopeTrigger,
                                   .threshold = settings.scopeThreshold});
-    analyzers_->SetAnalyzesSpectrum(settings.showSpectrum);
+    analyzers_->SetAnalyzesSpectrum(settings.showSpectrum || settings.showSpectrogram);
     if (windowMs != analyzers_->Oscilloscope().Settings().windowMs) {
         if (auto shown = oscilloscope_->ShowWindowLength(); !shown) {
             Log::Warning(LogEditorAudio,
@@ -186,8 +257,15 @@ void SoundAnalyzersPanel::Update(const SoundGraphEditorUserSettings& settings) n
     }
 
     meter_->Refresh();
+    loudness_.Update(settings.loudnessTarget, settings.truePeakLimit);
     oscilloscope_->Refresh();
+    vectorscope_->Refresh();
     spectrum_->Refresh();
+    // 보이지 않는 그림은 올리지 않는다. 다시 보이면 그때 이력을 올린다.
+    if (settings.showSpectrogram) {
+        spectrogram_->Upload();
+        spectrogram_->Refresh();
+    }
 }
 
 } // namespace rocks::editor

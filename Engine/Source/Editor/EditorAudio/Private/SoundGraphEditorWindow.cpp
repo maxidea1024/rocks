@@ -309,7 +309,9 @@ SoundGraphEditorWindow::BuildAnalyzers(const SoundGraphEditorWindowArgs& args) n
     }
 
     analyzers_ = Move(analyzers.Value());
-    if (auto ready = analyzersPanel_.Initialize(args.editor->details.shaper, analyzers_); !ready) {
+    if (auto ready = analyzersPanel_.Initialize(args.editor->details.shaper, analyzers_,
+                                                args.editor->preview.renderer);
+        !ready) {
         return ready;
     }
 
@@ -400,9 +402,8 @@ void SoundGraphEditorWindow::Update() noexcept {
 
     if (analyzers_ && docks_) {
         const SoundGraphEditorUserSettings& settings = preferences_->Values();
-        analyzerFeed_.Update(
-            docks_->IsActive(SoundGraphEditorAnalyzersTab) &&
-            (settings.showMeter || settings.showOscilloscope || settings.showSpectrum));
+        analyzerFeed_.Update(docks_->IsActive(SoundGraphEditorAnalyzersTab) &&
+                             preferences_->ShowsAnyAnalyzer());
         analyzersPanel_.Update(settings);
     }
 
@@ -612,6 +613,7 @@ void SoundGraphEditorWindow::Release() noexcept {
     }
 
     analyzerFeed_.Stop();
+    analyzersPanel_.Release();
     values_.Stop();
     live_.Stop();
     checker_.Stop();

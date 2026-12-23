@@ -102,7 +102,18 @@ constexpr CommandRow CommandRows[] = {
          "Shows the waveform in the Analyzers tab.")},
     {SoundGraphEditorShowSpectrumCommand, Loc("SoundGraphEditor.Commands.ShowSpectrum", "Spectrum"),
      Loc("SoundGraphEditor.Commands.ShowSpectrumToolTip",
-         "Shows the level of each frequency in the Analyzers tab.")}};
+         "Shows the level of each frequency in the Analyzers tab.")},
+    {SoundGraphEditorShowLoudnessCommand, Loc("SoundGraphEditor.Commands.ShowLoudness", "Loudness"),
+     Loc("SoundGraphEditor.Commands.ShowLoudnessToolTip",
+         "Shows the perceived loudness in the Analyzers tab.")},
+    {SoundGraphEditorShowVectorscopeCommand,
+     Loc("SoundGraphEditor.Commands.ShowVectorscope", "Vectorscope"),
+     Loc("SoundGraphEditor.Commands.ShowVectorscopeToolTip",
+         "Shows the left channel against the right channel in the Analyzers tab.")},
+    {SoundGraphEditorShowSpectrogramCommand,
+     Loc("SoundGraphEditor.Commands.ShowSpectrogram", "Spectrogram"),
+     Loc("SoundGraphEditor.Commands.ShowSpectrogramToolTip",
+         "Shows the level of each frequency over time in the Analyzers tab.")}};
 
 constexpr ui::VectorImageKey RefreshPatchNodesIcon =
     ui::VectorImageKey::FromPath("SoundGraphEditor/RefreshPatchNodes");
@@ -248,8 +259,11 @@ Result<void> AddAnalyzersMenu(MenuRegistry& menus, const MenuOwnerToken& owner) 
     };
 
     constexpr Row Rows[] = {{"Meter", SoundGraphEditorShowMeterCommand},
+                            {"Loudness", SoundGraphEditorShowLoudnessCommand},
                             {"Oscilloscope", SoundGraphEditorShowOscilloscopeCommand},
-                            {"Spectrum", SoundGraphEditorShowSpectrumCommand}};
+                            {"Vectorscope", SoundGraphEditorShowVectorscopeCommand},
+                            {"Spectrum", SoundGraphEditorShowSpectrumCommand},
+                            {"Spectrogram", SoundGraphEditorShowSpectrogramCommand}};
     for (const Row& row : Rows) {
         if (auto added = menus.AddEntry(
                 owner, SoundGraphEditorAnalyzersMenuName, SoundGraphEditorAnalyzersSection,

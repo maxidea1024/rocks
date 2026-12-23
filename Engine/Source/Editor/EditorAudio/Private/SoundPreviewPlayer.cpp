@@ -122,6 +122,7 @@ Result<void> SoundPreviewPlayer::StartEngine() noexcept {
     }
 
     engine_ = Move(made.Value());
+    ++engineSerial_;
     SetForeground(foreground_);
     return Result<void>::Success();
 }

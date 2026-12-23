@@ -5,11 +5,11 @@
 #include "SoundSpectrumView.h"
 
 #include "SoundAnalyzers.h"
+#include "SoundFrequencyScale.h"
 #include "SoundLevelScale.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
-#include <Platform/PlatformMath.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::editor {
@@ -19,12 +19,6 @@ namespace {
 constexpr SoundLevelScale SpectrumScale{.bottomDb = -60.0f, .topDb = 12.0f};
 constexpr float CurveThickness = 1.5f;
 constexpr float FillOpacity = 0.25f;
-
-// 주파수의 가로 자리다(0에서 1). 표본율이 낮아 위쪽이 비어도 눈금은 그대로다.
-float Place(float hertz) noexcept {
-    return platform::PlatformMath::Log(hertz / SpectrumMinHz) /
-           platform::PlatformMath::Log(SpectrumMaxHz / SpectrumMinHz);
-}
 
 } // namespace
 
@@ -56,7 +50,8 @@ Result<void> SoundSpectrumView::Initialize() noexcept {
                                {1000.0f, Loc("SoundAnalyzers.Hertz1000", "1 kHz")},
                                {10000.0f, Loc("SoundAnalyzers.Hertz10000", "10 kHz")}};
     for (const Row& row : frequencies) {
-        if (auto added = AddMark(MarkSide::Bottom, Place(row.value), Text(row.text)); !added) {
+        if (auto added = AddMark(MarkSide::Bottom, FrequencyPlace(row.value), Text(row.text));
+            !added) {
             return added;
         }
     }
@@ -74,7 +69,7 @@ Result<void> SoundSpectrumView::PaintPlot(ui::PaintList& list, const ui::Geometr
 
     Vec2 curve[SpectrumBandCount];
     for (uint32 band = 0; band < SpectrumBandCount; ++band) {
-        curve[band] = {plot.size.x * Place(spectrum.BandHz(band)),
+        curve[band] = {plot.size.x * FrequencyPlace(spectrum.BandHz(band)),
                        plot.size.y * (1.0f - SpectrumScale.FromLinear(bands[band]))};
     }
 

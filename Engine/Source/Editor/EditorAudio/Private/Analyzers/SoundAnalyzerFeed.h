@@ -23,6 +23,8 @@ struct SoundAnalyzerFeedArgs {
     SoundPreviewPlayer* player = nullptr;
     SharedPtr<SoundAnalyzers> analyzers;
     AssetId asset{};
+    // 버스에서 받아 두는 소리의 길이다. 셸이 잠깐 멈춰도 끊기지 않게 48 kHz에서 1초를 둔다.
+    uint32 capacityFrames = 48000;
 };
 
 // 미리듣기 재생의 소리를 분석기에 넣는다(Docs/Design/AudioSystem 3.60c.6절). 재생을 신호 버스
@@ -64,13 +66,16 @@ private:
     bool Drain() noexcept;
 
     SoundAnalyzerFeedArgs args_{};
-    // listener_와 heard_를 준 엔진이다. 다른 엔진으로 바뀌면 듣던 것을 놓는다.
+    // listener_와 heard_를 준 엔진과 그 번호다. 다른 엔진으로 바뀌면 듣던 것을 놓는다.
     AudioEngineSubsystem* audio_ = nullptr;
+    uint64 engine_ = 0;
     SignalBusListener listener_;
     // 듣거나 듣지 못한 재생이다.
     PlaybackHandle heard_;
     // 재생이 끝난 뒤 소리가 오지 않은 Update 수다.
     uint32 quietUpdates_ = 0;
+    // 마지막으로 본 버린 블록 수다.
+    uint64 dropped_ = 0;
     Array<float> samples_;
 };
 

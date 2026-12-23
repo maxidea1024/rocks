@@ -159,6 +159,10 @@ Result<void> SoundAnalyzerView::OnPaint(ui::PaintList& list, int32 layer) const 
     const ui::LineStyle grid{
         .color = theme.Get(ui::ThemeSlot::White25), .thickness = GridThickness, .antialias = false};
     for (const Mark& mark : marks_) {
+        if (mark.side == MarkSide::BottomText) {
+            continue;
+        }
+
         const bool horizontal = mark.side == MarkSide::Left;
         const float at = math::Round((horizontal ? size.y : size.x) * mark.position);
         const Vec2 line[] = {horizontal ? Vec2{0.0f, at} : Vec2{at, 0.0f},

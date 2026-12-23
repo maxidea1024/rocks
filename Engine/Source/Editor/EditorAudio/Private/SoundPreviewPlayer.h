@@ -152,6 +152,11 @@ public:
     // 만든 Engine의 오디오 서브시스템이다(없으면 null — 시험).
     AudioEngineSubsystem* Audio() const noexcept;
 
+    // 만든 Engine의 번호다. 새로 만들 때마다 오른다. 0은 만든 적이 없다.
+    uint64 EngineSerial() const noexcept {
+        return engineSerial_;
+    }
+
 private:
     void HandleEnded() noexcept;
     // 보낸 교체가 오디오 쪽에서 실패했으면 한 번 알리고 재료를 놓는다. 다음 편집은 전체 준비부터
@@ -177,6 +182,7 @@ private:
     EditorSoundPreparer preparer_;
     EngineSubsystemType subsystems_[1]{};
     UniquePtr<Engine> engine_;
+    uint64 engineSerial_ = 0;
     bool foreground_ = true;
     AssetId playing_{};
     PlaybackHandle handle_;

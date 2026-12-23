@@ -29,6 +29,15 @@ AnalyzerFlag FlagOf(SoundAnalyzerKind kind) noexcept {
     switch (kind) {
     case SoundAnalyzerKind::Meter:
         break;
+    case SoundAnalyzerKind::Loudness:
+        return {&SoundGraphEditorUserSettings::showLoudness,
+                "Editor.SoundGraphEditor.showLoudness"};
+    case SoundAnalyzerKind::Vectorscope:
+        return {&SoundGraphEditorUserSettings::showVectorscope,
+                "Editor.SoundGraphEditor.showVectorscope"};
+    case SoundAnalyzerKind::Spectrogram:
+        return {&SoundGraphEditorUserSettings::showSpectrogram,
+                "Editor.SoundGraphEditor.showSpectrogram"};
     case SoundAnalyzerKind::Oscilloscope:
         return {&SoundGraphEditorUserSettings::showOscilloscope,
                 "Editor.SoundGraphEditor.showOscilloscope"};
@@ -62,6 +71,16 @@ void SoundGraphEditorPreferences::SetAnimatesWires(bool animates) noexcept {
 
 bool SoundGraphEditorPreferences::ShowsAnalyzer(SoundAnalyzerKind kind) const noexcept {
     return Values().*FlagOf(kind).flag;
+}
+
+bool SoundGraphEditorPreferences::ShowsAnyAnalyzer() const noexcept {
+    for (usize index = 0; index < SoundAnalyzerKindCount; ++index) {
+        if (ShowsAnalyzer(static_cast<SoundAnalyzerKind>(index))) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void SoundGraphEditorPreferences::SetShowsAnalyzer(SoundAnalyzerKind kind, bool shows) noexcept {

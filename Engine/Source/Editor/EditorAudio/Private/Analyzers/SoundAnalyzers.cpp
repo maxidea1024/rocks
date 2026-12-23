@@ -4,6 +4,7 @@
 
 #include "SoundAnalyzers.h"
 
+#include <Audio/AudioFormat.h>
 #include <Audio/Decibels.h>
 #include <Core/Math/MathUtility.h>
 
@@ -17,7 +18,9 @@ constexpr float SilentDecibels = -80.0f;
 } // namespace
 
 SoundAnalyzers::SoundAnalyzers(Allocator& allocator) noexcept
-    : meter_(allocator), oscilloscope_(allocator), spectrum_(allocator) {
+    : meter_(allocator), oscilloscope_(allocator), vectorscope_(allocator), spectrum_(allocator),
+      spectrogram_(allocator), loudness_(allocator) {
+    vectorscope_.SetSettings({.windowMs = VectorscopeWindowMs, .trigger = SoundScopeTrigger::None});
 }
 
 Result<void> SoundAnalyzers::Reset(uint32 channels, uint32 sampleRate) noexcept {
@@ -29,11 +32,27 @@ Result<void> SoundAnalyzers::Reset(uint32 channels, uint32 sampleRate) noexcept 
     }
 
     if (ready) {
+        ready = vectorscope_.Reset(channels, sampleRate);
+    }
+
+    if (ready) {
         ready = spectrum_.Reset(channels, sampleRate);
     }
 
-    if (!ready) {
+    if (ready) {
+        ready = spectrogram_.Reset(sampleRate);
+    }
+
+    if (ready) {
+        ready = loudness_.Reset(channels, sampleRate);
+    }
+
+    if (ready) {
+        loudness_.Begin();
+    } else {
         Clear();
+        spectrogram_.Clear();
+        loudness_.Clear();
     }
 
     return ready;
@@ -44,7 +63,23 @@ void SoundAnalyzers::Clear() noexcept {
     channels_ = 0;
     meter_.Clear();
     oscilloscope_.Clear();
+    vectorscope_.Clear();
     spectrum_.Clear();
+    loudness_.Finish();
+}
+
+void SoundAnalyzers::BeginLoudness() noexcept {
+    ++revision_;
+    loudness_.Begin();
+}
+
+void SoundAnalyzers::RestartLoudness() noexcept {
+    ++revision_;
+    loudness_.Restart();
+}
+
+void SoundAnalyzers::FinishLoudness() noexcept {
+    loudness_.Finish();
 }
 
 void SoundAnalyzers::Process(float* const* samples, uint32 frames) noexcept {
@@ -64,8 +99,27 @@ void SoundAnalyzers::Process(float* const* samples, uint32 frames) noexcept {
     ++revision_;
     meter_.Process(samples, frames);
     oscilloscope_.Process(samples, frames);
-    if (analyzesSpectrum_) {
-        spectrum_.Process(samples, frames);
+    vectorscope_.Process(samples, frames);
+    loudness_.Process(samples, frames);
+    if (!analyzesSpectrum_) {
+        return;
+    }
+
+    // 분석마다 Spectrogram에 한 줄을 더한다. 온 묶음의 크기와 상관없이 줄 사이가 일정하다.
+    const float* channels[audio::MaxOutputChannels] = {};
+    for (uint32 begin = 0; begin < frames;) {
+        const uint32 count = math::Min(frames - begin, spectrum_.FramesToAnalysis());
+        for (uint32 channel = 0; channel < channels_; ++channel) {
+            channels[channel] = samples[channel] + begin;
+        }
+
+        const uint64 analyses = spectrum_.Analyses();
+        spectrum_.Process(channels, count);
+        if (spectrum_.Analyses() != analyses) {
+            spectrogram_.Add(spectrum_.LatestBands());
+        }
+
+        begin += count;
     }
 }
 
