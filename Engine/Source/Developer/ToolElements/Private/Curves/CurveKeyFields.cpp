@@ -1,3 +1,5 @@
+#include "CurveFieldValue.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
@@ -13,9 +15,6 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogCurveFields{"ToolElements.Curves"};
-// 칸이 보이는 소수 자릿수와 그 자릿수에서 같아 보이는 차이다.
-constexpr int32 CurveFieldDigits = 6;
-constexpr double CurveFieldTolerance = 0.5e-6;
 
 constexpr TextLiteral CurveFieldTimeText =
     Loc("ToolElements.CurveKeyFields.Time", "Time", {.note = "Label: time of the selected key."});
@@ -147,8 +146,7 @@ void CurveKeyFields::Refresh() noexcept {
 
 void CurveKeyFields::Commit(bool time, double entered) noexcept {
     const Optional<double> now = time ? view_->SelectionInfo().time : view_->SelectionInfo().value;
-    // 칸은 반올림한 글자를 보인다. 고치지 않고 나갔을 때 그 글자로 키를 옮기지 않는다.
-    if (!now || math::Abs(entered - *now) > CurveFieldTolerance) {
+    if (!now || !IsSameFieldValue(entered, *now)) {
         if (auto set = time ? view_->SetSelectedTime(entered) : view_->SetSelectedValue(entered);
             !set) {
             Log::Warning(LogCurveFields, "The curve key {Field} could not be set: {Error}",

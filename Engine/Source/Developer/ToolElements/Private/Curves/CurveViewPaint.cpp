@@ -2,6 +2,7 @@
 #include "CurveHandleDrag.h"
 #include "CurveKeyDrag.h"
 #include "CurveKeyInsertion.h"
+#include "CurvePaint.h"
 #include "CurveViewTrack.h"
 
 #include <Core/Math/MathUtility.h>
@@ -57,20 +58,6 @@ VectorImageKey KeyIcon(CurveInterp interp) noexcept {
     }
 
     return icons::CurveKeyCubic;
-}
-
-Result<void> PaintSolid(PaintList& list, const Geometry& geometry, const Box2<float>& box,
-                        LinearColor color, int32 layer) noexcept {
-    Brush solid;
-    solid.mode = BrushMode::Image;
-    return list.TryAddBrush(
-        geometry.MakeChild(box.max - box.min, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {}), solid,
-        color, layer);
-}
-
-LinearColor WithAlpha(LinearColor color, float alpha) noexcept {
-    color.a *= alpha;
-    return color;
 }
 
 } // namespace

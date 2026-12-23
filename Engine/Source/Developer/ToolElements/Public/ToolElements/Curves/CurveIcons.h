@@ -18,4 +18,16 @@ inline constexpr VectorImageKey CurveKeyConstant =
 inline constexpr VectorImageKey CurveKeyLinear = VectorImageKey::FromPath("CurveEditor/KeyLinear");
 inline constexpr VectorImageKey CurveKeyCubic = VectorImageKey::FromPath("CurveEditor/KeyCubic");
 
+// 그라데이션 정지점 그림의 크기와, 그 안에서 색을 칠하는 칸이다(UE HandleWidth·HandleHeight).
+inline constexpr Vec2 GradientStopSize{13.0f, 16.0f};
+inline constexpr Vec2 GradientStopSwatchSize{7.0f, 7.0f};
+// 그림 끝(막대에 닿는 쪽의 반대)에서 색 칸까지다.
+inline constexpr float GradientStopSwatchInset = 3.0f;
+// 아래를 가리킨다(색 줄).
+inline constexpr VectorImageKey GradientStopDown =
+    VectorImageKey::FromPath("CurveEditor/GradientStopDown");
+// 위를 가리킨다(불투명도 줄).
+inline constexpr VectorImageKey GradientStopUp =
+    VectorImageKey::FromPath("CurveEditor/GradientStopUp");
+
 } // namespace rocks::ui::icons
