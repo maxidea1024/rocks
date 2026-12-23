@@ -129,8 +129,8 @@
 | `bIsBlendable` | 1203 | `traits.postProcess.blendable` | 필드(효과는 Renderer) | PostProcess |
 | `PreshaderGap` | 1207 | — | 다른 곳 | UE preshader 버퍼 내부 값(9.4 상수 식은 형식이 다름) |
 | `RefractionDepthBias` | 1211 | `traits.refractionDepthBias` | 필드(효과는 Renderer) | Renderer RS5 |
-| `MaxWorldPositionOffsetDisplacement` | 1219 | `traits.maxWorldPositionOffset` | 필드(효과는 Renderer) | Renderer bounds·culling |
-| `bAlwaysEvaluateWorldPositionOffset` | 1226 | `traits.alwaysEvaluateWorldPositionOffset` | 필드(효과는 Renderer) | Renderer WPO 거리 비활성 |
+| `MaxWorldPositionOffsetDisplacement` | 1219 | `traits.maxWorldPositionOffset` | 필드(효과는 Renderer) | Renderer 53.5절(끝남 — 자르기·bounds·occlusion) |
+| `bAlwaysEvaluateWorldPositionOffset` | 1226 | `traits.alwaysEvaluateWorldPositionOffset` | 필드(효과는 Renderer) | Renderer 53.5절(끝남 — 끄기 거리 무시) |
 | `StateId` | 1238 | — | 다른 곳 | Rocks는 semantic hash(5.5)·번역 키(12.2) |
 | `bSavedCachedExpressionData_DEPRECATED` | 1273 | — | 제외 | deprecated |
 | `ReferencedTextureGuids` | 1278 | — | 다른 곳 | 텍스처 참조는 Hard 참조 보고(4.4) |

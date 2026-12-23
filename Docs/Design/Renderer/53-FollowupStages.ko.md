@@ -1,6 +1,6 @@
 # 53. 후속 묶음 설계(FU1–FU12)
 
-상태: 렌더러 개정 651(2026-12-23 — FU1–FU4 구현. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 652(2026-12-23 — FU1–FU5 구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -12,7 +12,7 @@
 | FU2 | RS-T27·T28·T29·T30 | isSky 재질의 sky pass, capture에서 하늘 처리, AP 볼륨 지평선 확인 |
 | FU3 | RS-T9(품질·그림자 view 문맥)·T10·T19 | 그림자 품질 등급, 양면·자기 그림자 전용 시전, capture 그림자 분리 |
 | FU4 | RS-T1·T2·T4·T5 | 텔레포트 velocity, 텍스처 크기 공급, 광원 거리 fade, light grid 넘침 진단 |
-| FU5 | RS-T11(bounds·배경) | 최대 WPO 변위 bounds, 배경 프리미티브의 occlusion 제외 |
+| FU5 | RS-T11(bounds) | 최대 WPO 변위와 bounds, WPO 끄기 거리, 머티리얼 velocity, 메시 그리기 거리 |
 | FU6 | RS-T13 | 대기 불투명 그림자, 픽셀 transmittance, holdout, 직교 보정, sky 재질의 대기 노드 값 공급(런타임 pass는 0이라 돔이 검다), 구름 pass의 fade 노드 값(UE 1, Rocks 0) — 뒤 둘은 Ignis 대조에서 찾음 |
 | FU7 | RS-T23·T24 | decal의 SceneTexture 공급, OpenGL 계열 깊이 사본, 굴절 누적 대조 |
 | FU8 | RS-T15·T16·T17(TSR 제외) | 나머지 upscale 필터, SMAA, responsive AA, 색 있는 AA 대조 |
@@ -200,3 +200,45 @@
 - **UE와 다른 점(FUD6).** UE는 GPU 메시지 버퍼를 읽고, 넘치면 용량도 자동으로 키운다(`r.Forward.LightGridAllocator…`). Rocks는 알리기만 한다. 용량은 시작 설정이다.
 
 **시험.** 단위: velocity 표지의 수명(받아들임·거부), 텍스처 크기 표의 수 검사와 상수 재평가, fade 식의 경계값과 가시 목록, 직교 view, 배율 CVar, 넘침 값 부호화와 Warning 조건. 화면: 텍스처 크기 노드 장면이 hook 없이 같은 결과를 낸다. 광원 거리 fade는 값이 광원 색에만 곱해지므로 light grid 단위 시험이 색 배율까지 본다.
+
+## 53.5 FU5 — WPO bounds·머티리얼 velocity·그리기 거리(개정 652)
+
+**목표.** 정점을 움직이는(WPO) 메시를 UE와 같은 규칙으로 다룬다. 지금은 넷이 빠져 있다.
+
+- 최대 변위 값이 렌더러에 오지 않아, WPO 메시는 화면 밖 판정이 틀릴 수 있고 HZB occlusion에서는 늘 빠진다.
+- 컴포넌트의 "WPO 평가"와 "WPO 끄기 거리"가 렌더러에 오지 않는다.
+- 마스크·WPO·PDO section은 velocity를 쓰지 않는다(결정 RB7). 흔들리는 풀잎에 motion blur가 없고 시간 누적에 잔상이 남는다.
+- 메시 컴포넌트의 그리기 거리가 렌더러에 오지 않는다.
+
+**최대 변위.** 머티리얼 traits의 `maxWorldPositionOffset`(인스턴스 override 포함)을 `RenderMaterialDesc`·`RenderMaterialUpdate`로 보낸다. 값은 cm이고 0이면 제한이 없다.
+
+- 정점 셰이더가 현재와 이전 오프셋을 성분마다 [−최대, 최대]로 자른다(UE `ClampWorldPositionOffset`). 자르는 값은 인스턴스가 가진 모든 section의 최댓값이다(UE `MaxWPOExtent`).
+- 켜진 WPO가 있으면 world bounds를 그 값만큼 늘린다. 상자는 +E, 구 반지름은 +E√3이다(UE `PadBounds`). 가시 판정·그림자·HZB가 늘린 bounds를 쓴다.
+- HZB occlusion에서 빼는 인스턴스는 둘이다. 켜진 WPO가 있는데 E가 0인 것과, custom depth를 그리는 것이다(UE `CanBeOccluded`).
+
+**WPO 끄기.** `RenderInstanceDesc`에 `evaluateWorldPositionOffset`과 `worldPositionOffsetDisableDistance`(cm, 0이면 없음)를 둔다.
+
+- 평가를 끄면 오프셋이 0이다. 카메라에서 bounds 중심까지의 거리가 끄기 거리 × `render.view_distance_scale` 이상이어도 0이다.
+- 머티리얼의 `alwaysEvaluateWorldPositionOffset`이 켜져 있으면 두 조건을 무시한다. 이 값은 셰이더 정의(`MATERIAL_ALWAYS_EVALUATE_WPO`)라 부모 머티리얼에서만 정한다(UE와 같다).
+- 이전 오프셋도 같은 판정을 쓴다. UE도 판정은 현재 프레임 값 하나다.
+
+**GPU Scene.** 인스턴스 항목에 float4 하나를 더한다. x는 E, y는 (끄기 거리 × 배율)², 나머지는 0이다. 평가 끔은 인스턴스 표지 한 bit다. 지형처럼 이 값을 채우지 않는 행은 0이라 "평가함, 제한 없음"이다. HZB culling 셰이더는 local 상자를 E ÷ 축 배율만큼 늘린다. 배율이 바뀌면 끄기 거리가 있는 행을 다시 올린다.
+
+**머티리얼 velocity.** pass `MaterialVelocity`와 셰이더 `VelocityMaterialVertex`·`VelocityMaterialPixel`을 더한다.
+
+- 대상은 마스크·WPO·PDO section이다. 나머지는 위치 전용 velocity 그대로다.
+- 그리는 조건은 UE와 같다. 움직인 인스턴스이거나 켜진 WPO가 있는 인스턴스다. WPO는 물체가 서 있어도 쓴다. 정적 메시의 `worldPositionOffsetWritesVelocity`를 끄면 움직인 프레임에만 쓴다(`RenderInstanceDesc::worldPositionOffsetWritesVelocity`).
+- 마스크는 색 pass와 같은 규칙으로 버린다. PDO는 기록한 깊이에서 되구한 view 깊이 이동을 현재와 이전 clip의 w에 같이 더한다. 직교 투영은 화면 위치가 깊이와 무관해 바꾸지 않는다.
+- 이전 프레임 위치는 빈 보간 자리로 보낸다. WPO가 없으면 5, 있으면 15다(머티리얼 보간은 넷까지라 15는 늘 비어 있다).
+- 깊이는 읽기만 한다. 셰이더 묶음이 없으면 엔진 기본 머티리얼로 대체하는 기존 규칙을 따른다.
+- 하늘과 물은 지금처럼 쓰지 않는다. 반투명 velocity(`outputTranslucentVelocity`)는 TSR 단계(TS)에서 한다. 지형의 WPO bounds와 velocity는 지형 세션 몫이다.
+
+**그리기 거리.** `RenderInstanceDesc`에 `minDrawDistance`를 더하고, 컴포넌트의 `EffectiveMaxDrawDistance`·`MinDrawDistance`를 채운다. 거리는 카메라에서 bounds 중심까지다. D > 최대 × 배율이거나 D < 최소 × 배율이면 그리지 않는다. 배율은 `render.view_distance_scale`이다. 원근 그림자도 같다. cascade는 자기 view로, local 그림자는 그 묶음의 모든 view에서 빠질 때만 뺀다.
+
+| CVar | UE | 기본 |
+|---|---|---|
+| `render.view_distance_scale` | `r.ViewDistanceScale` | 1 |
+
+- **UE와 다른 점(FUD7).** (1) UE는 배경 프리미티브(`bTreatAsBackgroundForOcclusion`)를 base pass 끝으로 미룬다. 그리는 순서만 바뀌고 그림은 같아서 최적화 단계로 보낸다. `bUseAsOccluder`도 depth prepass가 모든 불투명을 그리므로 영향이 없다. (2) UE는 화각에 따라 그리기 거리를 바꾸는 배율이 있다. 기본값에서 효과가 없어 두지 않는다.
+
+**시험.** 단위: 최대 변위의 부모·override 해석, bounds 늘림과 occlusion 제외 규칙, GPU Scene 항목 값, velocity 항목과 묶음(서 있는 WPO, 움직인 마스크), 그리기 거리의 경계값과 배율, 그림자 후보, 컴포넌트에서 desc까지. 화면: 장면 WV(`MaterialSceneVelocity`)가 움직인 마스크·WPO 메시의 velocity를 CPU 값과 대조하고, 변위 제한과 평가 끔을 확인한다(Deferred·Forward+).

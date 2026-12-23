@@ -92,11 +92,11 @@ struct InstanceScreenSizeLimit {
 
 // visibleRows(오름차순 장면 행)를 pass의 그리기 항목 키로 묶어 indices·batches 끝에 붙인다.
 // maxIndices는 indices 전체 상한(texelBufferElements)이다. 성공 값은 상한 때문에 건너뛴 묶음 수다.
-// scratch는 정렬용 임시 목록을 할당한다. movingOnly면 IsInstanceMoving인 행만 넣는다(velocity pass
-// — 22.9절). candidates가 있으면 indices에 붙인 항목마다 (visibleRows 안 번호 | candidateGroup)을
-// 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서 그보다 작은 행을
-// 뺀다. hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 넣지 않는다(주 pass 묶음이
-// RenderInstanceNoMainPass를 준다 — Renderer 53.2절). 오류: 할당 실패.
+// scratch는 정렬용 임시 목록을 할당한다. movingOnly면 HasInstanceVelocity인 행만 넣는다(velocity
+// pass — 22.9절). candidates가 있으면 indices에 붙인 항목마다 (visibleRows 안 번호 |
+// candidateGroup)을 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서
+// 그보다 작은 행을 뺀다. hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 넣지 않는다(주 pass
+// 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                       Span<const uint32> visibleRows, MeshPass pass, usize maxIndices,
@@ -120,8 +120,13 @@ AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
 
 // velocity를 그릴 만큼 움직였는가다(현재·이전 local→world 행렬 성분 차의 최댓값 > 1e-4 — UE
 // VelocityRendering.cpp:899–915, Renderer 22.9절). 이번 프레임에 pose가 바뀐 skinned 행도
-// 움직인다(RenderScene::IsSkinMoving — 38.5b절 RS12b). movingOnly 묶음이 이 행만 넣는다.
+// 움직인다(RenderScene::IsSkinMoving — 38.5b절 RS12b).
 ROCKS_RENDERER_API bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept;
+
+// velocity를 쓰는 행인가다(53.5절 — UE PrimitiveHasVelocityForFrame): 움직였거나, 켜진 WPO가 있고
+// 그 인스턴스가 WPO velocity를 끄지 않았다. WPO는 물체가 서 있어도 정점을 움직일 수 있다.
+// movingOnly 묶음이 이 행만 넣는다.
+ROCKS_RENDERER_API bool HasInstanceVelocity(const RenderScene& scene, uint32 row) noexcept;
 
 // IsInstanceMoving의 허용 오차다.
 inline constexpr double VelocityMoveTolerance = 1e-4;

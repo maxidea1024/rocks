@@ -27,6 +27,17 @@
 #define VERTEX_INPUT_MATERIAL_PASS 1
 #include "/Engine/Generated/VertexInput.rsh"
 
+#if MATERIAL_USES_WPO
+// 인스턴스의 WPO 끄기와 최대 변위를 적용한 오프셋이다(Renderer 53.5절 FU5 — UE GetMaterialWorldPositionOffset).
+float3 MeshPassLimitWorldOffset(GpuSceneInstance instance, float3 offset) {
+    float3 limited = GpuSceneClampWorldOffset(instance, offset);
+#if !MATERIAL_ALWAYS_EVALUATE_WPO
+    limited = GpuSceneEvaluatesWorldOffset(instance) ? limited : float3(0.0, 0.0, 0.0);
+#endif
+    return limited;
+}
+#endif
+
 // 머티리얼 정점 함수(WPO)를 거친 카메라 상대 위치다. 모든 머티리얼 VS가 이 함수 하나로 위치를 만든다
 // (21.3절 위치 불변 — depth·base pass의 Equal 깊이).
 float3 MeshPassMaterialTranslatedPosition(VertexInputAttributes input, VertexInputIntermediates intermediates,
@@ -35,6 +46,7 @@ float3 MeshPassMaterialTranslatedPosition(VertexInputAttributes input, VertexInp
     result = (MaterialVertexResult)0;
     EvaluateMaterialVertex(inputs, result);
 #if MATERIAL_USES_WPO
+    result.worldPositionOffset = MeshPassLimitWorldOffset(intermediates.instance, result.worldPositionOffset);
     precise const float3 translated = intermediates.translatedWorldPosition + result.worldPositionOffset;
 #else
     precise const float3 translated = intermediates.translatedWorldPosition;

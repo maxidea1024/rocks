@@ -172,14 +172,14 @@ public:
 
     // --- World Position Offset ---
 
-    int32 WorldPositionOffsetDisableDistance() const noexcept {
+    int32 WorldPositionOffsetDisableDistance() const noexcept override {
         return worldPositionOffsetDisableDistance_;
     }
 
     // 0 = 끄지 않음(cm). 오류: 음수.
     Result<void> SetWorldPositionOffsetDisableDistance(int32 distance) noexcept;
 
-    bool EvaluatesWorldPositionOffset() const noexcept {
+    bool EvaluatesWorldPositionOffset() const noexcept override {
         return evaluateWorldPositionOffset_;
     }
 
@@ -187,7 +187,7 @@ public:
         Change(evaluateWorldPositionOffset_, evaluate);
     }
 
-    bool WorldPositionOffsetWritesVelocity() const noexcept {
+    bool WorldPositionOffsetWritesVelocity() const noexcept override {
         return worldPositionOffsetWritesVelocity_;
     }
 

@@ -19,8 +19,8 @@
 
 // RS0b2 시험이다(Docs/Design/Renderer 23.4절): 적용 순서(다시 묶은 뒤 옛 머티리얼 제거, 사용 중
 // 제거 거부), 머티리얼·section 판정, section 수 불일치 거부, Skip section이 모든 pass에서 빠짐,
-// 양면·단면 컬 분리, 마스크 section의 velocity 제외, 묶음 정렬 결정성, 렌더 lane 상수, 문맥·텍스처
-// 변화의 다시 만들기.
+// 양면·단면 컬 분리, 마스크 section의 머티리얼 velocity, 최대 WPO 변위와 bounds, 묶음 정렬 결정성,
+// 렌더 lane 상수, 문맥·텍스처 변화의 다시 만들기.
 using namespace rocks;
 
 namespace render_material_tests_file {
@@ -102,10 +102,11 @@ struct Bench {
 
     bool Apply(const SceneChangeList& changes) noexcept {
         ++frame;
-        const bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk() &&
-                             gpu.Update(scene, meshes, frame).IsOk();
-        scene.RebuildRowsUsing(materials.Changed(), materials);
+        // 렌더러와 같은 순서다(머티리얼 변화 반영 뒤 GPU Scene 갱신).
+        bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk();
+        scene.RebuildRowsUsing(materials.Changed(), materials, frame);
         materials.ClearChanged();
+        applied = applied && gpu.Update(scene, meshes, frame).IsOk();
         gpu.MarkUploaded();
         return applied;
     }
@@ -395,8 +396,8 @@ TEST(RenderMaterial_CullSplitsTwoSidedSections) {
     CHECK(base[0].material == Material(0) && base[1].material == Material(1));
 }
 
-// 시험 6: 마스크 section은 머티리얼 depth로 가고 velocity에서 빠진다(결정 RB7).
-TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
+// 시험 6: 마스크 section은 머티리얼 depth와 머티리얼 velocity로 간다(53.5절 FU5).
+TEST(RenderMaterial_MaskedSectionUsesMaterialVelocity) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions maskedOptions;
@@ -411,27 +412,108 @@ TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
     REQUIRE(bench.Add(adds));
     const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
     // 마스크 section의 그림자는 머티리얼 그림자 depth다(26.5절 — 마스크·WPO).
-    // section 0은 다섯(HitProxy 포함 — 49.4절 SP-RN2a), section 1은 여섯이다.
-    REQUIRE(items.Size() == 11);
+    // section마다 여섯이다(HitProxy 포함 — 49.4절 SP-RN2a).
+    REQUIRE(items.Size() == 12);
     CHECK(items[0] ==
           (DrawItemKey{MeshPass::MaterialDepth, Mesh, graphics::CullMode::Back, Material(0), 0}));
-    CHECK(items[1].pass == MeshPass::BasePass && items[1].section == 0);
-    CHECK(items[2] ==
+    CHECK(items[1] == (DrawItemKey{MeshPass::MaterialVelocity, Mesh, graphics::CullMode::Back,
+                                   Material(0), 0}));
+    CHECK(items[2].pass == MeshPass::BasePass && items[2].section == 0);
+    CHECK(items[3] ==
           (DrawItemKey{MeshPass::ShadowMaterial, Mesh, graphics::CullMode::Back, Material(0), 0}));
     // 마스크만인(WPO 아님) section의 Wireframe은 머티리얼 없음이다(42.5c절 RN6c — UE도 위치를
     // 바꾸지 않는 머티리얼은 WireframeMaterial로 바꾼다).
-    CHECK(items[3] == (DrawItemKey{MeshPass::Wireframe, Mesh, graphics::CullMode::None, {}, 0}));
+    CHECK(items[4] == (DrawItemKey{MeshPass::Wireframe, Mesh, graphics::CullMode::None, {}, 0}));
     // 마스크 section의 hit proxy는 section 머티리얼이다(49.4절 — UE TryAddMeshBatch).
-    CHECK(items[4] ==
+    CHECK(items[5] ==
           (DrawItemKey{MeshPass::HitProxy, Mesh, graphics::CullMode::Back, Material(0), 0}));
-    CHECK(items[5].pass == MeshPass::PositionDepth && items[6].pass == MeshPass::Velocity &&
-          items[6].section == 1);
-    CHECK(items[8].pass == MeshPass::ShadowDepth && items[8].material.IsNull());
-    CHECK(items[9].pass == MeshPass::Wireframe && items[9].section == 1);
-    CHECK(items[10].pass == MeshPass::HitProxy && items[10].section == 1 &&
-          items[10].material.IsNull());
-    CHECK(bench.scene.VelocityExcludedSections() == 1);
+    CHECK(items[6].pass == MeshPass::PositionDepth && items[7].pass == MeshPass::Velocity &&
+          items[7].section == 1);
+    CHECK(items[9].pass == MeshPass::ShadowDepth && items[9].material.IsNull());
+    CHECK(items[10].pass == MeshPass::Wireframe && items[10].section == 1);
+    CHECK(items[11].pass == MeshPass::HitProxy && items[11].section == 1 &&
+          items[11].material.IsNull());
     CHECK(bench.Batches(MeshPass::Velocity).Size() == 1);
+    CHECK(bench.Batches(MeshPass::MaterialVelocity).Size() == 1);
+    // 마스크만 쓰면 서 있는 동안 velocity가 없다.
+    CHECK(!render::HasInstanceVelocity(bench.scene, 0));
+}
+
+// 최대 WPO 변위(53.5절 FU5): 켜진 WPO가 있으면 모든 section의 최댓값만큼 bounds가 늘고, 서 있어도
+// velocity를 쓴다. 평가를 끄면 둘 다 없지만 "늘 평가" 머티리얼은 켜진 채다. 켜진 WPO인데 제한이
+// 없으면 HZB occlusion에서 빠진다. 머티리얼의 제한이 바뀌면 GPU Scene 행을 다시 올린다.
+TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions wavingOptions;
+    wavingOptions.usesWpo = true;
+    wavingOptions.maxWorldPositionOffset = 20.0f;
+    renderer_test::TestMaterialOptions stillOptions;
+    stillOptions.maxWorldPositionOffset = 30.0f;
+    renderer_test::TestMaterialOptions alwaysOptions;
+    alwaysOptions.usesWpo = true;
+    alwaysOptions.alwaysEvaluatesWpo = true;
+    renderer_test::TestMaterial waving(bench.allocator, wavingOptions);
+    renderer_test::TestMaterial still(bench.allocator, stillOptions);
+    renderer_test::TestMaterial always(bench.allocator, alwaysOptions);
+    REQUIRE(bench.AddMaterial(Material(0), waving));
+    REQUIRE(bench.AddMaterial(Material(1), still));
+    REQUIRE(bench.AddMaterial(Material(2), always));
+    const RenderMaterialId mixed[] = {Material(0), Material(1)};
+    const RenderMaterialId stillOnly[] = {Material(1), Material(1)};
+    const RenderMaterialId unlimited[] = {Material(2), Material(1)};
+    render::RenderInstanceDesc off = InstanceWith(mixed);
+    off.evaluateWorldPositionOffset = false;
+    render::RenderInstanceDesc quiet = InstanceWith(mixed);
+    quiet.worldPositionOffsetWritesVelocity = false;
+    render::RenderInstanceDesc forced = InstanceWith(unlimited);
+    forced.evaluateWorldPositionOffset = false;
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)},
+                                      {Instance(1), off},
+                                      {Instance(2), quiet},
+                                      {Instance(3), InstanceWith(stillOnly)},
+                                      {Instance(4), InstanceWith(unlimited)},
+                                      {Instance(5), forced}};
+    REQUIRE(bench.Add(adds));
+    const struct {
+        bool active;
+        float extent;
+        bool velocity;
+        bool exempt;
+    } expected[] = {{true, 30.0f, true, false},  {false, 0.0f, false, false},
+                    {true, 30.0f, false, false}, {false, 0.0f, false, false},
+                    {true, 30.0f, true, false},  {true, 30.0f, true, false}};
+    for (uint32 row = 0; row < 6; ++row) {
+        CHECK(bench.scene.WorldOffsetActive(row) == expected[row].active);
+        CHECK(bench.scene.WorldOffsetExtent(row) == expected[row].extent);
+        CHECK(render::HasInstanceVelocity(bench.scene, row) == expected[row].velocity);
+        CHECK(bench.scene.OcclusionExempt(row) == expected[row].exempt);
+        const double pad = static_cast<double>(expected[row].extent);
+        const BoxSphereBounds<double>& bounds = bench.scene.WorldBounds(row);
+        CHECK(bounds.boxExtent == Vec3d(50.0 + pad, 50.0 + pad, 50.0 + pad));
+        CHECK(math::Abs(bounds.sphereRadius - (86.6 + pad * math::Sqrt(3.0))) < 1e-9);
+    }
+
+    // 두 section 모두 제한이 없으면 bounds는 그대로이고 occlusion에서 뺀다.
+    const render::RenderMaterialAssignment rebind[] = {{Instance(4), 1, Material(2)}};
+    SceneChangeList changes;
+    changes.materialAssignments = rebind;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.scene.WorldOffsetActive(4) && bench.scene.WorldOffsetExtent(4) == 0.0f);
+    CHECK(bench.scene.OcclusionExempt(4));
+    CHECK(bench.scene.WorldBounds(4).boxExtent == Vec3d(50.0, 50.0, 50.0));
+    CHECK(bench.scene.DirtyRows().Size() == 1 && bench.scene.DirtyRows()[0] == 4);
+
+    // 제한만 바꾼 교체다: 그 머티리얼로 켜진 행의 최댓값이 바뀌면 변경 행이다.
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.maxWorldPositionOffset = 45.0f;
+    REQUIRE(bench.materials.Update(update));
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.scene.WorldOffsetExtent(0) == 45.0f && bench.scene.WorldOffsetExtent(2) == 45.0f);
+    CHECK(bench.scene.WorldOffsetExtent(1) == 0.0f && bench.scene.WorldOffsetExtent(5) == 30.0f);
+    CHECK(bench.scene.WorldBounds(0).boxExtent == Vec3d(95.0, 95.0, 95.0));
+    CHECK(bench.scene.DirtyRows().Size() == 2);
 }
 
 // 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은

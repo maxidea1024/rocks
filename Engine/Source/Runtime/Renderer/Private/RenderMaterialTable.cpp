@@ -1,6 +1,7 @@
 #include <Renderer/RenderMaterialTable.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <MaterialRuntime/MaterialArtifactSelection.h>
 #include <MaterialRuntime/MaterialConstantInputs.h>
 #include <MaterialRuntime/MaterialRuntime.h>
@@ -263,7 +264,8 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         desc.textureExtents.Size() != desc.textures.Size() ||
         desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
         desc.toonProfiles.Size() != desc.toonProfileCount ||
-        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount) {
+        desc.sparseVolumeTextures.Size() != desc.referencedSparseVolumeTextureCount ||
+        !math::IsFinite(desc.maxWorldPositionOffset) || desc.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -326,6 +328,7 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
     }
 
     material.sceneColorTextureName = desc.sceneColorTextureName;
+    material.maxWorldPositionOffset = desc.maxWorldPositionOffset;
     material.sparseVolumeTextures.Clear();
     (void)material.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
     material.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
@@ -384,7 +387,8 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         update.textureExtents.Size() != update.textures.Size() ||
         update.subsurfaceProfiles.Size() != material.subsurfaceProfileCount ||
         update.toonProfiles.Size() != material.toonProfileCount ||
-        update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount) {
+        update.sparseVolumeTextures.Size() != material.referencedSparseVolumeTextureCount ||
+        !math::IsFinite(update.maxWorldPositionOffset) || update.maxWorldPositionOffset < 0.0f) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -422,6 +426,10 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
     texturesChanged =
         texturesChanged || !(material.sceneColorTextureName == update.sceneColorTextureName);
     material.sceneColorTextureName = update.sceneColorTextureName;
+    // 변위 한도는 행의 bounds와 GPU Scene 항목을 바꾸므로 바뀐 머티리얼로 센다.
+    texturesChanged =
+        texturesChanged || material.maxWorldPositionOffset != update.maxWorldPositionOffset;
+    material.maxWorldPositionOffset = update.maxWorldPositionOffset;
 
     if (auto copied = CopyTextures(material, update.textures, update.textureExtents); !copied) {
         return copied;

@@ -34,7 +34,7 @@ pass 셰이더(.rsf, Renderer 스펙)                 MaterialCommon.rsh와 Vert
 |---|---|
 | `MATERIAL_DOMAIN_SURFACE` 등 영역 하나 = 1 | 영역 |
 | `MATERIAL_BLEND_OPAQUE`·`_MASKED`·`_TRANSLUCENT`·`_ADDITIVE`·`_MODULATE`·`_ALPHA_COMPOSITE` 하나 = 1 | 블렌드 모드(Renderer 14.2절) |
-| `MATERIAL_TWO_SIDED`, `MATERIAL_USES_WPO`, `MATERIAL_USES_PREVIOUS_WPO`, `MATERIAL_USES_PIXEL_DEPTH_OFFSET`, `MATERIAL_USES_OPACITY_MASK`, `MATERIAL_USE_ALPHA_TO_COVERAGE` | 기능 표지(0·1) |
+| `MATERIAL_TWO_SIDED`, `MATERIAL_USES_WPO`, `MATERIAL_USES_PREVIOUS_WPO`, `MATERIAL_ALWAYS_EVALUATE_WPO`(인스턴스의 WPO 끄기를 무시 — Renderer 53.5절), `MATERIAL_USES_PIXEL_DEPTH_OFFSET`, `MATERIAL_USES_OPACITY_MASK`, `MATERIAL_USE_ALPHA_TO_COVERAGE` | 기능 표지(0·1) |
 | `MATERIAL_USES_NOISE_TEXTURES` | 결과에서 닿는 Noise 호출이 LUT 함수(SimplexTex·GradientTex·GradientTex3D)를 쓰는가(0·1). view는 공급하고 noise 시스템 텍스처는 공급하지 않는 pass에서 `MaterialCommon.rsh`가 `#error`로 막는다(6.13절 MS2f3) |
 | `MATERIAL_SHADING_MODELS`, `MATERIAL_SINGLE_SHADING_MODEL` | 쓰는 shading model 집합 비트(번호는 Renderer 14.2절)와, 하나뿐이면 그 번호. Renderer가 그 분기만 컴파일한다(Renderer 14.4절) |
 | `MATERIAL_NUM_TEXCOORDS`, `MATERIAL_NUM_INTERPOLANT_VECTORS`, `MATERIAL_NUM_CUSTOMIZED_UVS` | 정점 입력에서 읽을 UV 채널 수, 머티리얼이 쓰는 보간 `float4` 수 |

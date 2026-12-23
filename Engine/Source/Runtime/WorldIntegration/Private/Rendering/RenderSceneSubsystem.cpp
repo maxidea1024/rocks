@@ -726,12 +726,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         uint32 flags = 0;
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
+        render::RenderInstanceDesc distances;
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
                 // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
                 wireframeColor = component.WireframeColorForSceneProxy();
+                // 그리기 거리와 WPO 평가(Renderer 53.5절 FU5)다. setter가 render state를 다시
+                // 만들어 늘 추가로 실린다.
+                distances.maxDrawDistance = component.EffectiveMaxDrawDistance();
+                distances.minDrawDistance = component.MinDrawDistance();
+                distances.evaluateWorldPositionOffset = component.EvaluatesWorldPositionOffset();
+                distances.worldPositionOffsetDisableDistance =
+                    component.WorldPositionOffsetDisableDistance();
+                distances.worldPositionOffsetWritesVelocity =
+                    component.WorldPositionOffsetWritesVelocity();
                 // custom depth(Renderer 51.9.5절 PP6b)다. setter가 render state를 다시 만들어
                 // 늘 추가로 실린다.
                 customDepth.enabled = component.RendersCustomDepth();
@@ -832,6 +842,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.flags = flags;
             entry.desc.wireframeColor = wireframeColor;
             entry.desc.customDepth = customDepth;
+            entry.desc.maxDrawDistance = distances.maxDrawDistance;
+            entry.desc.minDrawDistance = distances.minDrawDistance;
+            entry.desc.evaluateWorldPositionOffset = distances.evaluateWorldPositionOffset;
+            entry.desc.worldPositionOffsetDisableDistance =
+                distances.worldPositionOffsetDisableDistance;
+            entry.desc.worldPositionOffsetWritesVelocity =
+                distances.worldPositionOffsetWritesVelocity;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {

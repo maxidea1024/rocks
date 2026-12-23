@@ -161,6 +161,8 @@ struct RenderMaterial {
     material::MaterialPostProcessTraits postProcess;
     Array<RenderUserSceneTextureOverride> userSceneTextureOverrides;
     Name sceneColorTextureName;
+    // 최대 WPO 변위(cm, 0이면 제한 없음 — 53.5절)다.
+    float maxWorldPositionOffset = 0.0f;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;

@@ -2599,6 +2599,14 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // 인스턴스의 WPO 끄기를 무시하는가다(Renderer 53.5절 FU5 — UE
+    // ALWAYS_EVALUATE_WORLD_POSITION_OFFSET).
+    if (auto defined = Flag("MATERIAL_ALWAYS_EVALUATE_WPO",
+                            usesOffset && traits_.alwaysEvaluateWorldPositionOffset);
+        !defined) {
+        return defined;
+    }
+
     if (auto defined = Flag("MATERIAL_USES_PIXEL_DEPTH_OFFSET", usesDepthOffset); !defined) {
         return defined;
     }

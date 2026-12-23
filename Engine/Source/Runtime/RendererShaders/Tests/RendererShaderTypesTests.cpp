@@ -153,7 +153,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
-    REQUIRE(types.Size() == 291);
+    REQUIRE(types.Size() == 293);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -281,6 +281,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         uint32 renderPaths;
     } pathTypes[] = {{"DepthPassVertex", 0},
                      {"DepthPassPixel", 0},
+                     {"VelocityMaterialVertex", 0},
+                     {"VelocityMaterialPixel", 0},
                      {"ForwardOpaqueVertex", shader::ShaderRenderPathForwardPlus},
                      {"ForwardOpaquePixel", shader::ShaderRenderPathForwardPlus},
                      {"GBufferVertex", shader::ShaderRenderPathDeferred},
@@ -950,6 +952,9 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
 TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* depthVertex = FindType("DepthPassVertex");
     const shader::ShaderTypeDesc* depthPixel = FindType("DepthPassPixel");
+    const shader::ShaderTypeDesc* velocityVertex = FindType("VelocityMaterialVertex");
+    const shader::ShaderTypeDesc* velocityPixel = FindType("VelocityMaterialPixel");
+    REQUIRE(velocityVertex != nullptr && velocityPixel != nullptr);
     const shader::ShaderTypeDesc* forwardVertex = FindType("ForwardOpaqueVertex");
     const shader::ShaderTypeDesc* forwardPixel = FindType("ForwardOpaquePixel");
     const shader::ShaderTypeDesc* gbufferVertex = FindType("GBufferVertex");
@@ -1093,6 +1098,19 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                      facts) == expectDepthVertex);
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                     facts) == expectDepthPixel);
+                            // 머티리얼 velocity는 prepass의 머티리얼 depth와 같은 조건이고 지형
+                            // 정점 입력에는 없다(53.5절 FU5).
+                            const bool expectVelocity =
+                                supported &&
+                                (defaultMaterial || render::DepthPassVertexNeeded(fixed));
+                            for (const shader::ShaderTypeDesc* velocity :
+                                 {velocityVertex, velocityPixel}) {
+                                CHECK(velocity->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                      facts) == expectVelocity);
+                                CHECK(!velocity->materialShouldCompile(
+                                    bytes.View(), render::TerrainVertexInputName.hash, 0, facts));
+                            }
+
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts) == opaque);
                             CHECK(forwardPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -1401,6 +1419,7 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "#define MATERIAL_TWO_SIDED " << (variant.twoSided ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_WPO " << (variant.wpo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_PREVIOUS_WPO " << (variant.wpo ? 1 : 0) << "\n"
+         << "#define MATERIAL_ALWAYS_EVALUATE_WPO 0\n"
          << "#define MATERIAL_USES_PIXEL_DEPTH_OFFSET " << (variant.pdo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_OPACITY_MASK " << (variant.masked ? 1 : 0) << "\n"
          << "#define MATERIAL_USE_ALPHA_TO_COVERAGE " << (variant.alphaToCoverage ? 1 : 0) << "\n"

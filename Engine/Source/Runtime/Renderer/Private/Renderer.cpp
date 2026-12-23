@@ -121,6 +121,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     skyLightTimeSlice_ = settings.skyLightTimeSlice;
     lightAtlases_ = settings.lightAtlases;
     lightDistance_ = settings.lightDistance;
+    viewDistanceScale_ = settings.viewDistanceScale;
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -255,6 +256,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return added;
     }
 
+    scene.SetViewDistanceScale(viewDistanceScale_);
     if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, materials_, frame);
         !applied) {
         return applied;
@@ -278,7 +280,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     RemoveMaterials(packet.changes);
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
-    ApplyMaterialChanges();
+    ApplyMaterialChanges(frame);
     frame_ = frame;
     lastScene_ = packet.scene;
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
@@ -688,14 +690,14 @@ void Renderer::RemoveProfiles(const SceneChangeList& changes) noexcept {
                      materialContractViolations_);
 }
 
-void Renderer::ApplyMaterialChanges() noexcept {
+void Renderer::ApplyMaterialChanges(uint64 frame) noexcept {
     // 머티리얼은 렌더러 전역이라 모든 장면의 행을 다시 만든다(이번 packet 장면만이 아니다).
     if (!materials_.Changed().IsEmpty() || materials_.ContextChanged()) {
         ++materialRevision_;
     }
 
     for (UniquePtr<RenderScene>& scene : scenes_) {
-        scene->RebuildRowsUsing(materials_.Changed(), materials_);
+        scene->RebuildRowsUsing(materials_.Changed(), materials_, frame);
     }
 
     materials_.ClearChanged();
@@ -709,19 +711,6 @@ void Renderer::ApplyMaterialChanges() noexcept {
                 "but none is set or it cannot be drawn (send engineDefaultMaterial after the "
                 "engine start gate loads it)",
                 scene->MissingDefaultSections());
-        }
-    }
-
-    if (!velocityExclusionLogged_) {
-        for (const UniquePtr<RenderScene>& scene : scenes_) {
-            if (scene->VelocityExcludedSections() != 0) {
-                velocityExclusionLogged_ = true;
-                Log::Info(LogRenderer,
-                          "Masked, world position offset or pixel depth offset sections are left "
-                          "out of the velocity pass until material velocity shaders exist (RS1); "
-                          "their pixels keep the camera motion");
-                break;
-            }
         }
     }
 }
@@ -1405,6 +1394,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     RenderViewResult& result = *next.Value();
     result.view = view;
+    result.view.viewDistanceScale = viewDistanceScale_;
     result.postMaterials.Clear();
     result.postMaterialConstants.Clear();
     result.historyReset = historyReset;
@@ -1857,6 +1847,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.
     result.batches.Clear();
     result.velocityBatches.Clear();
+    result.materialVelocityBatches.Clear();
     result.materialDepthBatches.Clear();
     result.baseBatches.Clear();
     result.skyBatches.Clear();
@@ -1937,16 +1928,24 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         sizeLimit.viewOrigin = result.view.cameraLocation;
         sizeLimit.viewToClip = result.view.viewToClip;
         sizeLimit.minScreenRadiusSquared = math::Square(perObjectSize * 0.5f / 100.0f);
-        auto velocity = AppendInstanceBatches(
-            scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,
-            *allocator_, instanceIndices_, result.velocityBatches, true, &instanceCandidates_,
-            InstanceCandidateFinalGroup, perObjectSize > 0.0f ? &sizeLimit : nullptr,
-            RenderInstanceNoMainPass);
+        const auto append = [&](MeshPass pass, Array<InstanceBatch>& out) noexcept {
+            return AppendInstanceBatches(
+                scene, gpuScene, result.visibleRows.View(), pass, maxInstanceIndices_, *allocator_,
+                instanceIndices_, out, true, &instanceCandidates_, InstanceCandidateFinalGroup,
+                perObjectSize > 0.0f ? &sizeLimit : nullptr, RenderInstanceNoMainPass);
+        };
+        auto velocity = append(MeshPass::Velocity, result.velocityBatches);
         if (!velocity) {
             return Result<void>::Failure(velocity.Error());
         }
 
-        skipped += velocity.Value();
+        // 머티리얼 velocity(53.5절)는 위치 전용 묶음 바로 뒤다.
+        auto material = append(MeshPass::MaterialVelocity, result.materialVelocityBatches);
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+
+        skipped += velocity.Value() + material.Value();
     }
 
     // 투명(28.3절)은 view마다 뒤 → 앞이다.

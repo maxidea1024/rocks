@@ -68,7 +68,7 @@
   - 위치 전용 depth·velocity: (mesh, cull)마다 항목이고 그 컬의 `Draw` section 목록을 갖는다. 컬은 section 머티리얼의 양면 여부(양면이면 None)와 행렬식 부호로 정한다(21.3절 — UE `DepthRendering.cpp:1016–1017`). 같은 메시에 컬이 둘이면 항목이 둘이다.
   - 저장 구조: `RenderScene`의 그리기 항목 캐시는 행 × 고정 pass 수 배열에서 행마다 가변 목록(section 수에 비례)으로 바뀐다(인스턴스 추가·메시 교체·머티리얼 배정·행렬식 부호가 바뀔 때만 다시 만든다 — 22.3절).
 - **pass 분류(21.4절, UE `FDepthPassMeshProcessor`·`DepthRendering.h:93–98, 136`).** `Draw` section마다: 머티리얼이 WPO·PDO·마스크 가운데 하나를 쓰면 머티리얼 depth pass(`DepthPassVertex`·마스크·PDO면 `DepthPassPixel`), 아니면 위치 전용 depth. base pass는 모든 `Draw` section(`ForwardOpaque*`).
-- **velocity(RS0b — 결정 RB7).** 위치 전용 velocity 그대로다. 마스크·WPO·PDO section은 velocity 묶음에서 뺀다(위치 전용 VS·PS는 clip·변위가 없어 틀린 값을 쓴다 — 표지로 남아 소비자가 카메라 이동분을 쓴다). 그런 section이 있으면 렌더러마다 Info 한 번. 머티리얼 velocity 타입은 RS1 뒤(17장 표에 이 조건을 적는다).
+- **velocity(RS0b — 결정 RB7).** 위치 전용 velocity 그대로다. 마스크·WPO·PDO section은 velocity 묶음에서 뺀다(위치 전용 VS·PS는 clip·변위가 없어 틀린 값을 쓴다 — 표지로 남아 소비자가 카메라 이동분을 쓴다). 그런 section이 있으면 렌더러마다 Info 한 번. 머티리얼 velocity 타입은 FU5가 더했다(53.5절) — 이제 그 section도 velocity를 쓴다.
 - **쿠킹 데이터 검증(머티리얼 EC4c — rocks-55, 2026-12-01, MaterialSystem 개정 55 11.3절).** 렌더 lane이 `materialAdds`의 머티리얼 렌더 데이터를 만들 때 한 번 `material::ValidateCookedMaterial(parameters, artifacts, formatArtifacts, referencedTextures.Size(), parameterCollections.Size())`(`<MaterialSchema/MaterialArtifactValidation.h>`)를 부른다. 에셋 로더에 실패 가능한 클래스 로드 hook이 없어 쓰는 쪽이 검증하기로 했다. 실패(`CorruptData`)면 그 머티리얼은 자원 Failed다 — section 판정 `Skip`(RS0b5부터 기본 머티리얼 대체), Log Error 한 번(머티리얼 이름·원인). 시험: 손상된 artifact(파라미터 표 범위 밖 offset)가 Failed·Skip이 된다.
 - **Renderer 머티리얼 표.** `RenderMaterialTable`(id → desc·렌더 상태·묶음 판정·상수 바이트·사용자 수). 판정 = `RendererSupportsMaterial`(21.4절) ∧ 컬렉션 미사용 ∧ RS0b1 묶음 완결. 상수는 추가·갱신 때 `EvaluateMaterialConstants`로 채운다(렌더 lane, 결정적).
 - **구현 세부(개정 32 — RS0b2 착수).**
@@ -236,7 +236,7 @@
 | RB4 | section 단위 판정을 모든 pass 앞에 두고 머티리얼 단위로 대체한다(21.4절), RS0b5 전에는 모든 pass에서 빼고 Warning 한 번 | 보이지 않는 occluder 방지, 조용한 대체 없음 |
 | RB5 | 장면 색 `RGBA16Float`, tone map은 화면 마일스톤 엔진 `TonemapPixel` | 후처리(RS6) 전 최소 |
 | RB6 | Renderer lane 처리기는 Renderer 모듈, 게임 lane 송신은 WorldIntegration | 엔진 층 최소(렌더 쪽·월드 쪽 분리) |
-| RB7 | RS0b의 velocity는 위치 전용 그대로, 마스크·WPO·PDO section은 velocity에서 뺀다(머티리얼 velocity 타입은 뒤) | Unlit 단계, 틀린 velocity 대신 표지 |
+| RB7 | RS0b의 velocity는 위치 전용 그대로, 마스크·WPO·PDO section은 velocity에서 뺀다(FU5 — 53.5절에서 머티리얼 velocity로 대체) | Unlit 단계, 틀린 velocity 대신 표지 |
 | RB8 | 법선·tangent는 머티리얼 pass 필수, 색·UV는 공용 기본 stream | VERTEX 공급 tangent 기저, UE `FLocalVertexFactory` |
 
 ### 23.10 RS0b6 — 엔진 셰이더 집합 교체(개정 403, 구현 기록 개정 405)

@@ -52,6 +52,7 @@ struct BundleSet {
                                type.hash == render::GBufferPixelType.hash ||
                                type.hash == render::LayeredGBufferPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
+                               type.hash == render::VelocityMaterialPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
@@ -153,14 +154,16 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
                                        render::StaticMeshVertexInputName.hash,
                                        traits) == render::MaterialBundleState::Incomplete);
 
-    // 마스크·WPO는 그림자 depth 둘도 요구한다(26.5절 RS3b). 마스크·양면·WPO·PDO는 hit proxy
-    // 머티리얼 셋도 요구한다(49장 SP-RN2 — HitProxyMaterialNeeded).
+    // 마스크·WPO·PDO는 머티리얼 velocity 둘(53.5절 FU5)과 그림자 depth 둘도 요구한다(26.5절 RS3b).
+    // 마스크·양면·WPO·PDO는 hit proxy 머티리얼 셋도 요구한다(49장 SP-RN2 — HitProxyMaterialNeeded).
     const shader::ShaderTypeName allPasses[] = {render::DepthPassVertexType,
                                                 render::DepthPassPixelType,
                                                 render::ForwardOpaqueVertexType,
                                                 render::ForwardOpaquePixelType,
                                                 render::ShadowDepthVertexType,
                                                 render::ShadowDepthPixelType,
+                                                render::VelocityMaterialVertexType,
+                                                render::VelocityMaterialPixelType,
                                                 render::HitProxyMaterialVertexType,
                                                 render::HitProxyMaterialPixelType,
                                                 render::EditorSelectionMaterialPixelType};
@@ -177,6 +180,13 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     REQUIRE(noShadow.ready);
     CHECK(Judge(noShadow, masked) == render::MaterialBundleState::Incomplete);
     CHECK(Judge(noShadow, traits) == render::MaterialBundleState::Complete);
+    // depth·base·그림자가 있어도 velocity 둘이 없으면 엔진 기본 머티리얼은 불완전이다(위 표의 앞
+    // 여섯은 velocity 앞까지다).
+    BundleSet noVelocity(Span<const shader::ShaderTypeName>(allPasses, 6));
+    REQUIRE(noVelocity.ready);
+    material::MaterialShaderTraitsFixed engineOnly = UnlitTraits();
+    engineOnly.engineDefaultMaterial = true;
+    CHECK(Judge(noVelocity, engineOnly) == render::MaterialBundleState::Incomplete);
 
     // WPO만 쓰면 DepthPassVertex와 Wireframe 머티리얼 둘(42.5c절 RN6c)·hit proxy 머티리얼 셋만
     // 있으면 되고, PDO는 depth 둘을 요구한다. 엔진 기본 머티리얼은 depth 넷을 모두 요구한다.
@@ -189,7 +199,8 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     const shader::ShaderTypeName vertexDepth[] = {
         render::DepthPassVertexType,        render::ForwardOpaqueVertexType,
         render::ForwardOpaquePixelType,     render::ShadowDepthVertexType,
-        render::ShadowDepthPixelType,       render::WireframeMaterialVertexType,
+        render::ShadowDepthPixelType,       render::VelocityMaterialVertexType,
+        render::VelocityMaterialPixelType,  render::WireframeMaterialVertexType,
         render::WireframeMaterialPixelType, render::HitProxyMaterialVertexType,
         render::HitProxyMaterialPixelType,  render::EditorSelectionMaterialPixelType};
     BundleSet vertexOnly(vertexDepth);
@@ -266,8 +277,10 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
 
     const shader::ShaderTypeName deferredAll[] = {
-        render::DepthPassVertexType, render::DepthPassPixelType,    render::GBufferVertexType,
-        render::GBufferPixelType,    render::ShadowDepthVertexType, render::ShadowDepthPixelType};
+        render::DepthPassVertexType,        render::DepthPassPixelType,
+        render::GBufferVertexType,          render::GBufferPixelType,
+        render::ShadowDepthVertexType,      render::ShadowDepthPixelType,
+        render::VelocityMaterialVertexType, render::VelocityMaterialPixelType};
     BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
     REQUIRE(deferredDefault.ready);
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);

@@ -56,7 +56,24 @@ uint32 ExcludedShadowCasterFlags(ShadowViewKind kind) noexcept {
 
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     return (scene.Flags(row) & RenderInstanceMovable) != 0 ||
-           scene.Kind(row) == RenderInstanceKind::SkinnedMesh || scene.OcclusionExempt(row);
+           scene.Kind(row) == RenderInstanceKind::SkinnedMesh || scene.WorldOffsetActive(row);
+}
+
+bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
+                                Span<const RenderViewResult> views) noexcept {
+    if (range.IsUnlimited() || views.IsEmpty()) {
+        return true;
+    }
+
+    for (const RenderViewResult& result : views) {
+        const RenderView& view = result.view;
+        if (view.projection != ViewProjection::Perspective ||
+            IsWithinDrawDistance(origin - view.cameraLocation, range, view.viewDistanceScale)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView, usize viewCount,
@@ -104,6 +121,11 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
             }
 
             const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+            if (!ShadowCasterInDrawDistance(bounds.origin, scene.DrawDistance(row),
+                                            views.Slice(firstView, viewCount))) {
+                continue;
+            }
+
             double radius = 0.0;
             for (usize viewIndex = firstView; viewIndex < endView; ++viewIndex) {
                 radius = math::Max(radius, TranslucentShadowScreenRadius(views[viewIndex].view,
@@ -342,6 +364,14 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         const uint32 excluded = ExcludedShadowCasterFlags(setup.kind);
+        // 그리기 거리를 보는 view다(53.5절): cascade는 자기 view, local은 묶음의 view 전부,
+        // VoxelSun은 없다(voxel 주입은 view와 무관하다).
+        const ShadowViewGroup& distanceGroup = shadows_.groups[setup.group];
+        const Span<const RenderViewResult> distanceViews =
+            setup.kind == ShadowViewKind::VoxelSun ? Span<const RenderViewResult>()
+            : setup.kind == ShadowViewKind::Cascade
+                ? Views().Slice(setup.viewIndex, 1)
+                : Views().Slice(distanceGroup.firstView, distanceGroup.viewCount);
         const Array<uint32>* source = &candidates;
         if (setup.kind == ShadowViewKind::PointFace) {
             if (!pointReady || pointRow != setup.lightRow) {
@@ -390,7 +420,9 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
 
             const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
-            if (!ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)) {
+            if (!ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius) ||
+                !ShadowCasterInDrawDistance(bounds.origin, scene.DrawDistance(row),
+                                            distanceViews)) {
                 continue;
             }
 

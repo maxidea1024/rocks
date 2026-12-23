@@ -111,6 +111,7 @@ struct MaterialShaderTraitsFixed {
     bool translucentCustomDepthWrites = false;
     bool postPreExposedOutput = false;
     bool isSky = false;
+    bool alwaysEvaluatesWpo = false;
 };
 
 } // namespace rocks::material

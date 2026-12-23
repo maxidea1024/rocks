@@ -14,6 +14,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
+#include <Material/MaterialWorldOffsetResolution.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
@@ -342,6 +343,13 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             return;
         }
 
+        auto worldOffset = ResolveMaterialMaxWorldPositionOffset(registry, access, object);
+        if (!worldOffset) {
+            error = worldOffset.Error();
+            return;
+        }
+
+        desc.maxWorldPositionOffset = worldOffset.Value();
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.toonProfileCount = static_cast<uint32>(storage.profiles.toonAssets.Size());

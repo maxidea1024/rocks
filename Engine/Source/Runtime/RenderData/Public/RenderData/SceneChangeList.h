@@ -97,6 +97,17 @@ struct RenderInstanceDesc {
     uint32 flags = RenderInstanceVisible;
     // 최대 그리기 거리(cm — bounds 원점과 카메라 거리, 0 = 무한)다.
     double maxDrawDistance = 0.0;
+    // 최소 그리기 거리(cm — 이보다 가까우면 그리지 않는다, 0 = 없음)다.
+    double minDrawDistance = 0.0;
+    // 머티리얼의 WPO를 계산하는가다(UE bEvaluateWorldPositionOffset — Renderer 53.5절 FU5).
+    // 거짓이면 정점이 움직이지 않는다. 머티리얼이 "늘 평가"를 켰으면 이 값과 끄기 거리를 무시한다.
+    bool evaluateWorldPositionOffset = true;
+    // 카메라에서 bounds 중심까지 이 거리(cm) 이상이면 WPO를 끈다(UE
+    // WorldPositionOffsetDisableDistance, 0 = 없음). 렌더러의 render.view_distance_scale을 곱한다.
+    double worldPositionOffsetDisableDistance = 0.0;
+    // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
+    // 거짓이면 물체가 움직인 프레임에만 쓴다.
+    bool worldPositionOffsetWritesVelocity = true;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).

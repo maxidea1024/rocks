@@ -49,6 +49,8 @@ struct RenderView {
     Vec3d cameraLocation;
     // 거리로 고르는 것의 배율(ViewDesc::lodDistanceFactor — 53.4절)이다.
     double lodDistanceFactor = 1.0;
+    // 그리기 거리 배율이다(render.view_distance_scale — 53.5절). 렌더러가 채운다.
+    double viewDistanceScale = 1.0;
     Mat4d translatedWorldToView;
     Mat4d viewToTranslatedWorld;
     Mat4d viewToClip;

@@ -34,6 +34,10 @@ struct TestMaterialOptions {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // 인스턴스의 WPO 끄기를 무시한다(53.5절 FU5).
+    bool alwaysEvaluatesWpo = false;
+    // 최대 WPO 변위(cm)다(0 = 제한 없음).
+    float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
     bool translucentCustomDepthWrites = false;
     // 하늘 머티리얼이다(53.2절 FU2).
@@ -82,6 +86,8 @@ struct TestMaterial {
         traits.usesOpacityMask = options.usesOpacityMask;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
+        maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
         material::MaterialArtifact& artifact = artifacts[0];
@@ -189,6 +195,7 @@ struct TestMaterial {
         desc.textureExtents = textureExtents.View();
         desc.subsurfaceProfileCount = subsurfaceProfileCount;
         desc.toonProfileCount = toonProfileCount;
+        desc.maxWorldPositionOffset = maxWorldPositionOffset;
         return desc;
     }
 
@@ -201,6 +208,7 @@ struct TestMaterial {
     uint32 collectionCount = 0;
     uint32 subsurfaceProfileCount = 0;
     uint32 toonProfileCount = 0;
+    float maxWorldPositionOffset = 0.0f;
     bool ready = false;
 };
 

@@ -25,7 +25,7 @@
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
 // RegisterSettings가 호스트 설정 읽기 전에 등록한다.
 //
-// - render.gpu_scene.max_instances(Boot, 기본 262,144 — 46 MB): 장면마다 GPU Scene 행 수
+// - render.gpu_scene.max_instances(Boot, 기본 262,144 — 50 MB): 장면마다 GPU Scene 행 수
 // 상한이다.
 //   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
 // - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —

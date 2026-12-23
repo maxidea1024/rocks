@@ -101,6 +101,9 @@ struct RenderMaterialDesc {
     // 사용자 장면 텍스처 이름 가운데 보통 장면 색을 뜻하는 것이다(UE NAME_SceneColor — 호스트가 그
     // 이름 pool의 "SceneColor"를 준다). None이면 그런 이름이 없다.
     Name sceneColorTextureName;
+    // 최대 WPO 변위(cm)다(Docs/Design/Renderer 53.5절 FU5). 0이면 제한이 없다. 인스턴스가 바꾼 값은
+    // 이미 적용한 값이다(ResolveMaterialMaxWorldPositionOffset). 유한한 0 이상이어야 한다.
+    float maxWorldPositionOffset = 0.0f;
 };
 
 struct RenderMaterialAdd {
@@ -129,6 +132,8 @@ struct RenderMaterialUpdate {
     const material::MaterialPostProcessTraits* postProcess = nullptr;
     Span<const RenderUserSceneTextureOverride> userSceneTextureOverrides;
     Name sceneColorTextureName;
+    // 최대 WPO 변위 교체다(RenderMaterialDesc와 같은 규칙).
+    float maxWorldPositionOffset = 0.0f;
 };
 
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).

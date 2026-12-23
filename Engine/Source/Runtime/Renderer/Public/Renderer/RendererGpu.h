@@ -1947,7 +1947,7 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
-              shadow(allocator), wireframe(allocator), hitProxy(allocator),
+              velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), voxel(allocator), translucent(allocator),
               translucentVolume(allocator), translucencyVolumeMark(allocator),
               translucentShadowDepth(allocator), distortion(allocator), water(allocator),
@@ -1987,6 +1987,9 @@ private:
         LayeredMaterialUse layeredUse;
         MaterialPassShaders depth;
         bool hasDepth = false;
+        // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO, 엔진 기본 머티리얼)다.
+        MaterialPassShaders velocity;
+        bool hasVelocity = false;
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;

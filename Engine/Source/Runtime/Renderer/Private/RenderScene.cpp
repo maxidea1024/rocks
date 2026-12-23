@@ -44,6 +44,14 @@ DrawItemKey CustomDepthItem(const material::MaterialShaderTraitsFixed& traits, R
                : DrawItemKey{MeshPass::CustomDepth, mesh, cull, {}, section};
 }
 
+// 배율 0의 WPO 끄기 거리²(cm²)다(0은 끄기 거리가 없다는 뜻이다).
+constexpr double MinDisableDistanceSquared = 1e-6;
+
+// 유한한 0 이상 거리인가다.
+bool IsFiniteDistance(double value) noexcept {
+    return math::IsFinite(value) && value >= 0.0;
+}
+
 // 아래 둘은 용량을 먼저 확보한 배열만 부른다(실패하지 않는다 — Reserve).
 template <typename T>
 void ResizeReserved(Array<T>& values, usize size) noexcept {
@@ -120,13 +128,16 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
       flags_(allocator), wireframeColor_(allocator), customDepth_(allocator),
-      maxDrawDistance_(allocator), worldBounds_(allocator), negativeDeterminant_(allocator),
-      dirtyFrame_(allocator), shapeFrame_(allocator), transformFrame_(allocator),
-      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
-      cloths_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
+      drawDistance_(allocator), evaluateWorldOffset_(allocator),
+      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
+      meshBounds_(allocator), worldBounds_(allocator), dirtyPending_(allocator),
+      negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
+      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
+      skins_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
+      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
+      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
+      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -179,8 +190,13 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(flags_, rows);
     ensure(wireframeColor_, rows);
     ensure(customDepth_, rows);
-    ensure(maxDrawDistance_, rows);
+    ensure(drawDistance_, rows);
+    ensure(evaluateWorldOffset_, rows);
+    ensure(worldOffsetWritesVelocity_, rows);
+    ensure(worldOffsetDisableDistance_, rows);
+    ensure(meshBounds_, rows);
     ensure(worldBounds_, rows);
+    ensure(dirtyPending_, rows);
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
     ensure(shapeFrame_, rows);
@@ -207,8 +223,13 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(flags_, rows);
     ResizeReserved(wireframeColor_, rows);
     ResizeReserved(customDepth_, rows);
-    ResizeReserved(maxDrawDistance_, rows);
+    ResizeReserved(drawDistance_, rows);
+    ResizeReserved(evaluateWorldOffset_, rows);
+    ResizeReserved(worldOffsetWritesVelocity_, rows);
+    ResizeReserved(worldOffsetDisableDistance_, rows);
+    ResizeReserved(meshBounds_, rows);
     ResizeReserved(worldBounds_, rows);
+    ResizeReserved(dirtyPending_, rows);
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(shapeFrame_, rows);
@@ -379,8 +400,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         if (!desc.localToWorld.IsFinite() || !desc.actorWorldPosition.IsFinite() ||
-            !math::IsFinite(desc.maxDrawDistance) || desc.maxDrawDistance < 0.0) {
-            Violation("add", add.id, "transform or draw distance is not finite");
+            !IsFiniteDistance(desc.maxDrawDistance) || !IsFiniteDistance(desc.minDrawDistance) ||
+            !IsFiniteDistance(desc.worldPositionOffsetDisableDistance)) {
+            Violation("add", add.id,
+                      "transform or a distance is not finite, or a distance is "
+                      "negative");
             continue;
         }
 
@@ -408,7 +432,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         flags_[row] = desc.flags;
         wireframeColor_[row] = desc.wireframeColor;
         customDepth_[row] = desc.customDepth;
-        maxDrawDistance_[row] = desc.maxDrawDistance;
+        drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
+        evaluateWorldOffset_[row] = desc.evaluateWorldPositionOffset;
+        worldOffsetWritesVelocity_[row] = desc.worldPositionOffsetWritesVelocity;
+        worldOffsetDisableDistance_[row] = desc.worldPositionOffsetDisableDistance;
+        dirtyPending_[row] = false;
         transformFrame_[row] = 0;
         teleportFrame_[row] = 0;
         kind_[row] = desc.kind;
@@ -437,7 +465,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         meshes.AddUser(desc.mesh);
         ++liveCount_;
         UpdateWorldState(row, meshes);
-        RebuildDrawItems(row, materials);
+        (void)RebuildDrawItems(row, materials);
         MarkShapeDirty(row, frame);
     }
 
@@ -473,7 +501,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         const bool wasNegative = negativeDeterminant_[row];
         UpdateWorldState(row, meshes);
         if (negativeDeterminant_[row] != wasNegative) {
-            RebuildDrawItems(row, materials);
+            (void)RebuildDrawItems(row, materials);
         }
 
         MarkShapeDirty(row, frame);
@@ -605,8 +633,12 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         sections.materials[assignment.section] = assignment.material;
-        RebuildDrawItems(row, materials);
-        // GPU 항목은 그대로지만 그리는 모양은 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
+        // GPU 항목은 최대 WPO 변위가 바뀔 때만 다시 올린다(53.5절).
+        if (RebuildDrawItems(row, materials)) {
+            MarkDirty(row, frame);
+        }
+
+        // 그리는 모양은 늘 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
         shapeFrame_[row] = frame;
     }
 
@@ -619,6 +651,26 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
     }
 
+    // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행이다(53.5절).
+    if (anyDirtyPending_ || viewDistanceScaleChanged_) {
+        for (uint32 row = 0; row < alive_.Size(); ++row) {
+            if (!alive_[row]) {
+                continue;
+            }
+
+            if (dirtyPending_[row]) {
+                MarkShapeDirty(row, frame);
+            } else if (viewDistanceScaleChanged_ && worldOffsetDisableDistance_[row] > 0.0) {
+                MarkShapeDirty(row, frame);
+            }
+
+            dirtyPending_[row] = false;
+        }
+
+        anyDirtyPending_ = false;
+        viewDistanceScaleChanged_ = false;
+    }
+
     movedLastFrame_.Clear();
     (void)movedLastFrame_.TryAppend(movedThisFrame_.View());
     movedThisFrame_.Clear();
@@ -629,17 +681,37 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 }
 
 void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                                   const RenderMaterialTable& materials) noexcept {
+                                   const RenderMaterialTable& materials, uint64 frame) noexcept {
     if (changed.IsEmpty() && !materials.ContextChanged()) {
         return;
     }
+
+    // 변위 한도가 바뀐 행을 어느 적용의 변경 행으로 둘지 정한다.
+    const bool applied = frame == lastFrame_;
+    const usize dirtyCount = dirtyRows_.Size();
+    const auto rebuild = [&](uint32 row) noexcept {
+        if (!RebuildDrawItems(row, materials)) {
+            return;
+        }
+
+        if (applied) {
+            MarkShapeDirty(row, frame);
+        } else {
+            dirtyPending_[row] = true;
+            anyDirtyPending_ = true;
+        }
+    };
 
     // 판정 문맥이 바뀌면 모든 행이다(23.6절 — 머티리얼 없는 section의 Wait·MissingDefault).
     if (materials.ContextChanged()) {
         for (uint32 row = 0; row < alive_.Size(); ++row) {
             if (alive_[row]) {
-                RebuildDrawItems(row, materials);
+                rebuild(row);
             }
+        }
+
+        if (dirtyRows_.Size() != dirtyCount) {
+            dirtyRows_.Sort();
         }
 
         return;
@@ -665,8 +737,12 @@ void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
         }
 
         if (uses) {
-            RebuildDrawItems(row, materials);
+            rebuild(row);
         }
+    }
+
+    if (dirtyRows_.Size() != dirtyCount) {
+        dirtyRows_.Sort();
     }
 }
 
@@ -946,21 +1022,43 @@ void RenderScene::UpdateWorldState(uint32 row, const RenderMeshTable& meshes) no
     const RenderMesh* mesh = meshes.Find(mesh_[row]);
     const BoxSphereBounds<double> local{mesh->bounds.center, mesh->bounds.extent,
                                         mesh->bounds.sphereRadius};
-    worldBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
+    meshBounds_[row] = TransformBoxSphereBounds(local, localToWorld_[row]);
+    UpdatePaddedBounds(row);
     negativeDeterminant_[row] = localToWorld_[row].Determinant() < 0.0;
 }
 
-void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
+void RenderScene::UpdatePaddedBounds(uint32 row) noexcept {
+    const double pad = rows_[row].worldOffsetExtent;
+    BoxSphereBounds<double>& bounds = worldBounds_[row];
+    bounds = meshBounds_[row];
+    if (pad > 0.0) {
+        bounds.boxExtent = bounds.boxExtent + Vec3d(pad, pad, pad);
+        bounds.sphereRadius += pad * math::Sqrt(3.0);
+    }
+}
+
+double RenderScene::WorldOffsetDisableDistanceSquared(uint32 row) const noexcept {
+    const double distance = worldOffsetDisableDistance_[row];
+    if (distance <= 0.0) {
+        return 0.0;
+    }
+
+    // 배율이 0이면 늘 꺼진다. 0은 "끄기 거리 없음"이라 아주 작은 값으로 둔다.
+    return math::Max(math::Square(distance * viewDistanceScale_), MinDisableDistanceSquared);
+}
+
+bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
-    velocityExcluded_ -= sections.velocityExcluded;
-    sections.velocityExcluded = 0;
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;
     sections.waiting = 0;
     skySections_ -= sections.sky;
     sections.sky = 0;
-    sections.occlusionExempt = false;
+    // 그리는 모든 section의 켜진 WPO와 최대 변위다(UE bAnyMaterialHasWorldPositionOffset·
+    // MaxWPOExtent — 변위는 WPO가 없는 머티리얼의 값도 센다).
+    bool worldOffsetActive = false;
+    float worldOffsetExtent = 0.0f;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
     const graphics::CullMode objectCull =
@@ -1043,6 +1141,11 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             continue;
         }
 
+        worldOffsetActive = worldOffsetActive ||
+                            (material->traits.usesWpo &&
+                             (evaluateWorldOffset_[row] || material->traits.alwaysEvaluatesWpo));
+        worldOffsetExtent = math::Max(worldOffsetExtent, material->maxWorldPositionOffset);
+
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
             material->state.twoSided ? graphics::CullMode::None : objectCull;
@@ -1088,7 +1191,6 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // 하늘 section(53.2절 FU2)은 base pass 끝에서 깊이 쓰기 없이 그린다. 그림자도 없다(UE
         // ShouldIncludeMaterialInDefaultOpaquePass — 모든 불투명 pass가 하늘을 뺀다).
         if (SkyPassNeeded(material->traits)) {
-            sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
             (void)sections.items.TryPushBack(
                 DrawItemKey{MeshPass::Sky, mesh_[row], cull, id, section});
             (void)sections.items.TryPushBack(
@@ -1100,19 +1202,15 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         const bool materialDepth = DepthPassVertexNeeded(material->traits);
-        sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
         const RenderMeshId mesh = mesh_[row];
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section});
-        // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰므로 뺀다(결정 RB7).
-        if (materialDepth) {
-            ++sections.velocityExcluded;
-        } else {
-            (void)sections.items.TryPushBack(
-                DrawItemKey{MeshPass::Velocity, mesh, cull, {}, section});
-        }
-
+        // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰므로 머티리얼
+        // velocity다(53.5절).
+        (void)sections.items.TryPushBack(
+            materialDepth ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
+                          : DrawItemKey{MeshPass::Velocity, mesh, cull, {}, section});
         (void)sections.items.TryPushBack(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section});
         // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
         (void)sections.items.TryPushBack(
@@ -1124,11 +1222,20 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
             HitProxyItem(MeshPass::HitProxy, material->traits, mesh, cull, id, section));
     }
 
-    velocityExcluded_ += sections.velocityExcluded;
     missingDefault_ += sections.missingDefault;
     waiting_ += sections.waiting;
     skySections_ += sections.sky;
     ++drawItemRebuilds_;
+    const float extent = worldOffsetActive ? worldOffsetExtent : 0.0f;
+    const bool changed =
+        extent != sections.worldOffsetExtent || worldOffsetActive != sections.worldOffsetActive;
+    sections.worldOffsetActive = worldOffsetActive;
+    sections.worldOffsetExtent = extent;
+    if (changed) {
+        UpdatePaddedBounds(row);
+    }
+
+    return changed;
 }
 
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
@@ -1142,8 +1249,6 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
         }
     }
 
-    velocityExcluded_ -= sections.velocityExcluded;
-    sections.velocityExcluded = 0;
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;

@@ -208,6 +208,7 @@ constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepth
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
+constexpr char VelocityMaterialSource[] = "/Engine/Private/BasePass/VelocityMaterialPass.rsf";
 constexpr char WireframeSource[] = "/Engine/Private/BasePass/WireframePass.rsf";
 constexpr char WireframeMaterialSource[] = "/Engine/Private/BasePass/WireframeMaterialPass.rsf";
 constexpr char HitProxySource[] = "/Engine/Private/Editor/HitProxyPass.rsf";
@@ -433,6 +434,23 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
     VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
+
+// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시 정점
+// 입력만이다(지형은 velocity pass에 없다).
+bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
+                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    return IsMeshVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
+                                                             permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc =
+    MakeMaterialPass(VelocityMaterialVertexType, VelocityMaterialSource, "VelocityMaterialVertex",
+                     shader::ShaderStageVertex, &VelocityMaterialShouldCompile, 0);
+constexpr shader::ShaderTypeDesc VelocityMaterialPixelDesc =
+    MakeMaterialPass(VelocityMaterialPixelType, VelocityMaterialSource, "VelocityMaterialPixel",
+                     shader::ShaderStagePixel, &VelocityMaterialShouldCompile, 0);
 // 편집 Wireframe(42.5c절 RN6c)이다: 엔진 타입 둘(정점 입력 축)과 WPO 머티리얼 타입 둘이다.
 constexpr shader::ShaderTypeDesc WireframeVertexDesc = MakeEngineMeshPass(
     WireframeVertexType, WireframeSource, "WireframeVertex", shader::ShaderStageVertex);
@@ -2901,6 +2919,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
+    &VelocityMaterialVertexDesc,
+    &VelocityMaterialPixelDesc,
     &WireframeVertexDesc,
     &WireframePixelDesc,
     &WireframeMaterialVertexDesc,
@@ -3446,6 +3466,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
+    const bool velocity =
+        IsMeshVertexInput(vertexInputType) && (all || DepthPassVertexNeeded(traits));
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&
@@ -3462,6 +3484,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || CustomDepthMaterialNeeded(traits)) &&
         present(DepthPassPixelDesc, all || CustomDepthPixelNeeded(traits)) &&
+        present(VelocityMaterialVertexDesc, velocity) &&
+        present(VelocityMaterialPixelDesc, velocity) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(WireframeMaterialVertexDesc, WireframeMaterialNeeded(traits)) &&

@@ -295,6 +295,45 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     rig.connection->Commit(true);
 }
 
+// 그리기 거리와 WPO 값(Renderer 53.5절 FU5)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
+TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    render::RenderInstanceDesc desc;
+    const auto added = [&]() noexcept {
+        RenderSceneFrame frame;
+        if (!rig.Frame(frame) || frame.packets.Size() != 1 ||
+            frame.packets[0].changes.adds.Size() != 1) {
+            return false;
+        }
+
+        desc = frame.packets[0].changes.adds[0].desc;
+        rig.connection->Commit(true);
+        return true;
+    };
+    REQUIRE(added());
+    CHECK(desc.minDrawDistance == 0.0 && desc.maxDrawDistance == 0.0);
+    CHECK(desc.evaluateWorldPositionOffset && desc.worldPositionOffsetWritesVelocity &&
+          desc.worldPositionOffsetDisableDistance == 0.0);
+
+    REQUIRE(
+        rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
+            CHECK(value.SetMinDrawDistance(50.0f) && value.SetDesiredMaxDrawDistance(4000.0f) &&
+                  value.SetWorldPositionOffsetDisableDistance(2500));
+            value.SetEvaluateWorldPositionOffset(false);
+            value.SetWorldPositionOffsetWritesVelocity(false);
+        }));
+    REQUIRE(added());
+    CHECK(desc.minDrawDistance == 50.0 && desc.maxDrawDistance == 4000.0);
+    CHECK(!desc.evaluateWorldPositionOffset && !desc.worldPositionOffsetWritesVelocity &&
+          desc.worldPositionOffsetDisableDistance == 2500.0);
+}
+
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
 TEST(WorldIntegration_RenderSceneSendsCustomDepth) {
     SceneRig rig;

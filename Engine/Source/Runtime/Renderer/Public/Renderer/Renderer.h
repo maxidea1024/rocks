@@ -14,6 +14,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/DebugPrint.h>
+#include <Renderer/DrawDistance.h>
 #include <Renderer/EditorPickPlan.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
@@ -265,8 +266,8 @@ struct ShadowViewBatches {
 };
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
-// 후보 아님). RenderInstanceMovable, skinned 인스턴스, WPO 머티리얼 section이 있는 행
-// (RenderScene::OcclusionExempt)이면 참이다. row는 살아 있는 행이다.
+// 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
+// (RenderScene::WorldOffsetActive)이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
 
 // atlas 하나를 나눠 쓰는 그림자 묶음이다(53.3절 — RS-T19). 묶음 0은 화면 view들이고 capture view는
@@ -348,14 +349,14 @@ struct RenderViewResult {
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
-          translucentBatches(allocator), distortionBatches(allocator), waterBatches(allocator),
-          wireframeBatches(allocator), customDepthBatches(allocator),
-          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
-          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator),
-          postMaterials(allocator), postMaterialConstants(allocator) {
+          materialVelocityBatches(allocator), materialDepthBatches(allocator),
+          baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
+          distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
+          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
+          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
+          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
+          hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
+          terrainDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -443,6 +444,9 @@ struct RenderViewResult {
     Array<InstanceBatch> batches;
     // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.
     Array<InstanceBatch> velocityBatches;
+    // 머티리얼 velocity(53.5절 — 마스크·WPO·PDO section) 묶음이다. velocityBatches 바로 뒤에
+    // 붙는다.
+    Array<InstanceBatch> materialVelocityBatches;
     // 머티리얼 depth 묶음(마스크·WPO·PDO section — 23.4절)이다. prepass를 끄면 GPU가 쓰지 않는다.
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
@@ -512,6 +516,13 @@ struct RenderViewResult {
     // 값을 바꾼 후처리 머티리얼의 상수다(PostMaterialItem::constantOffset — 51.9.7절 PP6d).
     Array<float> postMaterialConstants;
 };
+
+// 그림자 후보가 그리기 거리 안인가다(53.5절 FU5 — UE ShadowSetup.cpp의 caster 거리 거르기). views
+// 가운데 하나라도 거리 안이면 참이다. 직교 view는 거리로 거르지 않는다. cascade는 자기 view 하나를,
+// local 그림자는 묶음의 모든 view를 넘긴다. origin은 후보 bounds의 월드 중심이다.
+ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
+                                                   const DrawDistanceRange& range,
+                                                   Span<const RenderViewResult> views) noexcept;
 
 // 렌더러에 적용하지 못한 packet(lane이 열리지 않음·장면 기록 전 실패 — ApplyFrame을 부르지 않은
 // packet)의 SVT 스트리밍 소스를 놓는다(48.9절 1 수명 — 소스마다 OnRendererReleased 정확히 한 번.
@@ -961,7 +972,7 @@ private:
     Result<void> AddSparseVolumeTextures(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
-    void ApplyMaterialChanges() noexcept;
+    void ApplyMaterialChanges(uint64 frame) noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
@@ -1130,7 +1141,6 @@ private:
     // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
     const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
-    bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
     bool directionalCapLogged_ = false;
     ShadowSettings shadowSettings_;
@@ -1143,6 +1153,7 @@ private:
     LocalLightAtlasSettings lightAtlases_;
     // local 광원 거리 fade 설정(53.4절)이다.
     LightDistanceSettings lightDistance_;
+    double viewDistanceScale_ = 1.0;
     // SetSystemSettings가 범위 밖 값을 잘랐음을 알렸는가(Warning 한 번)다.
     bool systemSettingsClampReported_ = false;
     ShadowFrame shadows_;

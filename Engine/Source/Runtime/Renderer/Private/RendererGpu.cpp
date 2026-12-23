@@ -4738,6 +4738,26 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasDepth = true;
         }
 
+        // 머티리얼 velocity(53.5절 FU5): 마스크·WPO·PDO와 엔진 기본 머티리얼이다(VS·PS 모두 Project
+        // 집합).
+        if (!meshless &&
+            (found->traits.engineDefaultMaterial || DepthPassVertexNeeded(found->traits))) {
+            auto velocityVertex = project_->FindMaterialEntry(
+                found->bundleId, VelocityMaterialVertexType.hash, meshInput);
+            auto velocityPixel = project_->FindMaterialEntry(
+                found->bundleId, VelocityMaterialPixelType.hash, meshInput);
+            if (!velocityVertex || !velocityPixel) {
+                return "material velocity shaders are missing";
+            }
+
+            if (!OpenMaterialPass(*project_, velocityVertex.Value(), *project_,
+                                  velocityPixel.Value(), textureCount, target->velocity)) {
+                return "material velocity binding maps could not be built";
+            }
+
+            target->hasVelocity = true;
+        }
+
         // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project
         // 집합).
         if (!meshless &&
@@ -6906,6 +6926,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
                  !passes->hasDepth) ||
+                (pass == MeshPass::MaterialVelocity && !passes->hasVelocity) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
@@ -6920,10 +6941,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
-            // Error 한 번). Deferred view의 머티리얼 depth(gbuffer = Deferred view)도 같이 뺀다.
+            // Error 한 번). Deferred view의 머티리얼 depth·velocity(gbuffer = Deferred view)도 같이
+            // 뺀다.
             bool writesGBufferD = false;
             const bool layered = gbuffer && layeredView;
-            if (pass == MeshPass::MaterialDepth && gbuffer && !layered &&
+            if ((pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity) &&
+                gbuffer && !layered &&
                 GBufferDrawFailure(*passes, true, device.Caps().features) != 0) {
                 continue;
             }
@@ -6938,8 +6961,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial  ? passes->shadow
-                : pass == MeshPass::VoxelMaterial ? passes->voxel
+                pass == MeshPass::ShadowMaterial     ? passes->shadow
+                : pass == MeshPass::MaterialVelocity ? passes->velocity
+                : pass == MeshPass::VoxelMaterial    ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
                 : translucentVolumeDraw                    ? passes->translucentVolume
@@ -7116,6 +7140,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
                 request.state.depthStencil = DepthReadWrite();
+            } else if (pass == MeshPass::MaterialVelocity) {
+                // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = RendererSceneVelocityFormat;
+                request.state.depthStencil = DepthRead();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -9038,9 +9067,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         culling.entryCandidates = entryCandidates.Value();
         culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
         {
-            const Array<InstanceBatch>* lists[] = {&view.batches, &view.materialDepthBatches,
-                                                   &view.velocityBatches, &view.baseBatches,
-                                                   &view.skyBatches};
+            const Array<InstanceBatch>* lists[] = {
+                &view.batches,         &view.materialDepthBatches,
+                &view.velocityBatches, &view.materialVelocityBatches,
+                &view.baseBatches,     &view.skyBatches};
             uint32 begin = culling.totalIndices;
             uint32 end = 0;
             for (const Array<InstanceBatch>* list : lists) {
@@ -9260,18 +9290,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             return args;
         };
-        const auto copyDraws = [&](Span<const DrawBatch> source) noexcept -> Result<DrawBatch*> {
-            auto copied =
-                graph.Arena().TryNewArray<DrawBatch>(source.Size() > 0 ? source.Size() : 1u);
-            if (!copied) {
-                return Result<DrawBatch*>::Failure(copied.Error());
+        // 위치 전용 묶음 뒤에 머티리얼 묶음을 이어 한 목록으로 만든다(depth prepass·velocity).
+        const auto joinDraws = [&](Span<const DrawBatch> position,
+                                   Span<const DrawBatch> material) noexcept -> Result<DrawBatch*> {
+            const usize count = position.Size() + material.Size();
+            auto joined = graph.Arena().TryNewArray<DrawBatch>(count > 0 ? count : 1u);
+            if (!joined) {
+                return Result<DrawBatch*>::Failure(joined.Error());
             }
 
-            for (usize index = 0; index < source.Size(); ++index) {
-                copied.Value()[index] = source[index];
+            usize at = 0;
+            for (const DrawBatch& draw : position) {
+                joined.Value()[at++] = draw;
             }
 
-            return Result<DrawBatch*>::Success(copied.Value().Data());
+            for (const DrawBatch& draw : material) {
+                joined.Value()[at++] = draw;
+            }
+
+            return Result<DrawBatch*>::Success(joined.Value().Data());
         };
 
         // depth prepass(23.5절): 위치 전용 묶음, 그다음 머티리얼 depth 묶음(마스크·WPO·PDO)이다.
@@ -9298,21 +9335,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
-            auto combined = graph.Arena().TryNewArray<DrawBatch>(count > 0 ? count : 1u);
+            auto combined = joinDraws(positionDraws.Value(), materialDepthDraws);
             if (!combined) {
                 return Result<void>::Failure(combined.Error());
             }
 
-            usize at = 0;
-            for (const DrawBatch& draw : positionDraws.Value()) {
-                combined.Value()[at++] = draw;
-            }
-
-            for (const DrawBatch& draw : materialDepthDraws) {
-                combined.Value()[at++] = draw;
-            }
-
-            auto args = makeIndirect(combined.Value().Data(), count, list);
+            auto args = makeIndirect(combined.Value(), count, list);
             MeshPassParameters* depthParameters = graph.AllocateParameters<MeshPassParameters>();
             if (!args || depthParameters == nullptr) {
                 return Result<void>::Failure(!args ? args.Error() : ErrorCode::OutOfMemory);
@@ -9342,7 +9370,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             MeshPassRecord depthRecord = record;
             depthRecord.parameters = depthParameters;
-            depthRecord.draws = Span<const DrawBatch>(combined.Value().Data(), count);
+            depthRecord.draws = Span<const DrawBatch>(combined.Value(), count);
             if (auto added = graph.AddPass(DepthPrepassName, GraphPassKind::Raster,
                                            GraphPassFlags::None, depthAccesses,
                                            [depthRecord](GraphPassContext& pass) noexcept {
@@ -10544,7 +10572,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
-        // RA8). 마커로 지우고 움직인 인스턴스만 장면 깊이와 같은 표본에 쓴다.
+        // RA8). 마커로 지우고 움직였거나 켜진 WPO가 있는 인스턴스만 장면 깊이와 같은 표본에 쓴다.
+        // 위치 전용 묶음 뒤에 머티리얼 묶음(마스크·WPO·PDO — 53.5절 FU5)을 그린다.
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
             auto velocityDraws = recordDraws(MeshPass::Velocity, view.velocityBatches.View(),
@@ -10553,7 +10582,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(velocityDraws.Error());
             }
 
-            auto velocityCopy = copyDraws(velocityDraws.Value());
+            Span<const DrawBatch> materialVelocityDraws;
+            if (materials) {
+                auto made = recordMaterialDraws(MeshPass::MaterialVelocity,
+                                                view.materialVelocityBatches.View(),
+                                                velocityAccesses, deferred);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                materialVelocityDraws = made.Value();
+            }
+
+            const usize velocityCount = velocityDraws.Value().Size() + materialVelocityDraws.Size();
+            auto velocityCopy = joinDraws(velocityDraws.Value(), materialVelocityDraws);
             MeshPassParameters* velocityParameters = graph.AllocateParameters<MeshPassParameters>();
             if (!velocityCopy || velocityParameters == nullptr) {
                 return Result<void>::Failure(!velocityCopy ? velocityCopy.Error()
@@ -10561,7 +10603,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             auto velocityArgs =
-                makeIndirect(velocityCopy.Value(), velocityDraws.Value().Size(), finalList.Value());
+                makeIndirect(velocityCopy.Value(), velocityCount, finalList.Value());
             if (!velocityArgs) {
                 return Result<void>::Failure(velocityArgs.Error());
             }
@@ -10622,8 +10664,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             MeshPassRecord velocityRecord = record;
             velocityRecord.parameters = velocityParameters;
-            velocityRecord.draws =
-                Span<const DrawBatch>(velocityCopy.Value(), velocityDraws.Value().Size());
+            velocityRecord.draws = Span<const DrawBatch>(velocityCopy.Value(), velocityCount);
             velocityRecord.slotMap = velocityShaders_.slotMap;
             velocityRecord.resourceMap = velocityShaders_.resourceMap.Get();
             velocityRecord.failures = velocityFailures.Value();

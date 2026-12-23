@@ -93,6 +93,10 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
     return false;
 }
 
+bool HasInstanceVelocity(const RenderScene& scene, uint32 row) noexcept {
+    return scene.WorldOffsetWritesVelocity(row) || IsInstanceMoving(scene, row);
+}
+
 Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                         Span<const uint32> visibleRows, MeshPass pass,
                                         const Vec3d& cameraLocation, usize maxIndices,
@@ -188,7 +192,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
     for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
         const uint32 row = visibleRows[candidate];
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
-        if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row)) ||
+        if (gpuRow == NoGpuSceneRow || (movingOnly && !HasInstanceVelocity(scene, row)) ||
             (scene.Flags(row) & hiddenFlags) != 0) {
             continue;
         }

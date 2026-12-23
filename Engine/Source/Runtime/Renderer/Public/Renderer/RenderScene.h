@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/DrawDistance.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/RenderClothSlot.h>
 #include <Renderer/RenderLightTable.h>
@@ -85,16 +86,24 @@ public:
     Result<void> Reserve(const SceneChangeList& changes) noexcept;
 
     // 인스턴스 명령을 적용한다(frame은 렌더러 프레임 번호 — 1부터, 적용마다 커진다). 변경 행·제거
-    // 행 목록을 이번 프레임 것으로 바꾼다. 머티리얼 배정은 GPU Scene 행을 바꾸지 않으므로 변경 행이
-    // 아니다(그리기 항목만 다시 만든다). 오류: InvalidArgument(frame이 지난 적용 번호 이하 — 0
-    // 포함), 할당 실패(적용 전에 용량을 확보하므로 장면은 그대로다).
+    // 행 목록을 이번 프레임 것으로 바꾼다. 머티리얼 배정은 그리기 항목만 다시 만들고, 최대 WPO
+    // 변위가 바뀔 때만 변경 행이 된다(53.5절). 오류: InvalidArgument(frame이 지난 적용 번호 이하 —
+    // 0 포함), 할당 실패(적용 전에 용량을 확보하므로 장면은 그대로다).
     Result<void> ApplyInstanceChanges(const SceneChangeList& changes, RenderMeshTable& meshes,
                                       RenderMaterialTable& materials, uint64 frame) noexcept;
 
     // changed 머티리얼을 쓰는 살아 있는 행의 section 판정·그리기 항목을 다시 만든다(머티리얼
-    // 판정·렌더 상태가 바뀐 뒤 — 렌더러가 부른다).
+    // 판정·렌더 상태가 바뀐 뒤 — 렌더러가 부른다). 최대 WPO 변위가 바뀐 행은 변경 행이 된다
+    // (53.5절). frame에 적용한 장면이면 이번 변경 행 목록에, 아니면 다음 적용의 목록에 넣는다.
     void RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                          const RenderMaterialTable& materials) noexcept;
+                          const RenderMaterialTable& materials, uint64 frame) noexcept;
+
+    // 그리기 거리와 WPO 끄기 거리의 배율이다(render.view_distance_scale — 53.5절). 바뀌면 다음
+    // 적용이 끄기 거리가 있는 행을 변경 행으로 둔다(GPU Scene 항목이 배율을 곱한 값이다).
+    void SetViewDistanceScale(double scale) noexcept {
+        viewDistanceScaleChanged_ = viewDistanceScaleChanged_ || viewDistanceScale_ != scale;
+        viewDistanceScale_ = scale;
+    }
 
     // 모든 인스턴스를 지운다(메시·머티리얼 사용자 수를 내린다 — 장면을 버리기 전에 부른다). 제거 행
     // 목록은 지운 행이다.
@@ -212,11 +221,35 @@ public:
         return customDepth_[row];
     }
 
-    double MaxDrawDistance(uint32 row) const noexcept {
-        return maxDrawDistance_[row];
+    const DrawDistanceRange& DrawDistance(uint32 row) const noexcept {
+        return drawDistance_[row];
     }
 
-    // world bounds다(메시 local bounds × localToWorld — Core TransformBoxSphereBounds).
+    // 정점을 움직이는(WPO) 머티리얼이 켜져 있는가다(53.5절 — 끄기 거리는 view마다 셰이더가 본다).
+    bool WorldOffsetActive(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive;
+    }
+
+    // 켜진 WPO의 최대 변위(cm)다. WPO가 꺼져 있거나 제한이 없으면 0이다.
+    float WorldOffsetExtent(uint32 row) const noexcept {
+        return rows_[row].worldOffsetExtent;
+    }
+
+    // 인스턴스가 WPO를 평가하는가다(RenderInstanceDesc::evaluateWorldPositionOffset).
+    bool EvaluatesWorldOffset(uint32 row) const noexcept {
+        return evaluateWorldOffset_[row];
+    }
+
+    // 서 있어도 WPO velocity를 쓰는가다(켜진 WPO가 있고 desc가 끄지 않았다 — 53.5절).
+    bool WorldOffsetWritesVelocity(uint32 row) const noexcept {
+        return WorldOffsetActive(row) && worldOffsetWritesVelocity_[row];
+    }
+
+    // WPO 끄기 거리 × 배율의 제곱(cm²)이다. 0이면 끄기 거리가 없다.
+    double WorldOffsetDisableDistanceSquared(uint32 row) const noexcept;
+
+    // world bounds다(메시 local bounds × localToWorld — Core TransformBoxSphereBounds, 켜진 WPO의
+    // 최대 변위만큼 늘린 값 — 53.5절).
     const BoxSphereBounds<double>& WorldBounds(uint32 row) const noexcept {
         return worldBounds_[row];
     }
@@ -239,15 +272,16 @@ public:
     }
 
     // 행의 그리기 항목이다(Draw section마다 pass별 — section 순, 같은 section 안은 PositionDepth·
-    // MaterialDepth·Velocity·BasePass 순).
+    // MaterialDepth·Velocity·MaterialVelocity·BasePass 순).
     Span<const DrawItemKey> DrawItems(uint32 row) const noexcept {
         return rows_[row].items.View();
     }
 
-    // HZB occlusion 판정에서 빼는가(Draw section에 WPO 머티리얼이 있다 — bounds 밖으로 움직일 수
-    // 있다, Renderer 27.3절)다.
+    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): 변위 한도가 없는 WPO가 켜져
+    // 있거나(bounds 밖으로 움직일 수 있다) custom depth를 그린다.
     bool OcclusionExempt(uint32 row) const noexcept {
-        return rows_[row].occlusionExempt;
+        return (rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f) ||
+               customDepth_[row].enabled;
     }
 
     // section 순 머티리얼과 판정이다.
@@ -257,11 +291,6 @@ public:
 
     Span<const SectionState> SectionStates(uint32 row) const noexcept {
         return rows_[row].states.View();
-    }
-
-    // 지금 velocity에서 빠진 Draw section 수다(마스크·WPO·PDO — 결정 RB7, 렌더러가 Info 한 번).
-    uint64 VelocityExcludedSections() const noexcept {
-        return velocityExcluded_;
     }
 
     // 지금 대체가 필요한데 기본 머티리얼이 없는 section 수다(23.6절 — 렌더러가 Fatal).
@@ -397,7 +426,11 @@ private:
     // 모양 변경 프레임을 적고 변경 행으로 둔다.
     void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
     void UpdateWorldState(uint32 row, const RenderMeshTable& meshes) noexcept;
-    void RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
+    // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
+    void UpdatePaddedBounds(uint32 row) noexcept;
+    // section 판정과 그리기 항목을 다시 만든다. 켜진 WPO나 최대 변위가 바뀌었으면 참이다(GPU Scene
+    // 항목과 bounds가 바뀐다 — 53.5절).
+    bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 행 하나의 section 머티리얼·판정·그리기 항목이다(Reserve가 용량을 확보한다).
@@ -409,16 +442,15 @@ private:
         Array<RenderMaterialId> materials;
         Array<SectionState> states;
         Array<DrawItemKey> items;
-        // 지금 velocity에서 빠진 section 수다.
-        uint32 velocityExcluded = 0;
         // 지금 MissingDefault인 section 수다.
         uint32 missingDefault = 0;
         // 지금 Wait인 section 수다.
         uint32 waiting = 0;
         // Sky 항목을 가진 section 수다(53.2절 FU2).
         uint32 sky = 0;
-        // Draw section에 WPO 머티리얼이 있는가(occlusion 제외 — 27.3절)다.
-        bool occlusionExempt = false;
+        // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
+        bool worldOffsetActive = false;
+        float worldOffsetExtent = 0.0f;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
@@ -485,8 +517,15 @@ private:
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
     Array<RenderCustomDepthDesc> customDepth_;
-    Array<double> maxDrawDistance_;
+    Array<DrawDistanceRange> drawDistance_;
+    Array<bool> evaluateWorldOffset_;
+    Array<bool> worldOffsetWritesVelocity_;
+    Array<double> worldOffsetDisableDistance_;
+    // WPO 변위를 더하기 전의 world bounds다.
+    Array<BoxSphereBounds<double>> meshBounds_;
     Array<BoxSphereBounds<double>> worldBounds_;
+    // 다음 적용이 변경 행으로 둘 행이다(적용 밖에서 바뀐 행).
+    Array<bool> dirtyPending_;
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
@@ -518,11 +557,13 @@ private:
     uint64 applyCount_ = 0;
     uint64 contractViolations_ = 0;
     uint64 drawItemRebuilds_ = 0;
-    uint64 velocityExcluded_ = 0;
     uint64 missingDefault_ = 0;
     uint64 waiting_ = 0;
     uint64 skySections_ = 0;
     uint32 pendingLoads_ = 0;
+    double viewDistanceScale_ = 1.0;
+    bool viewDistanceScaleChanged_ = false;
+    bool anyDirtyPending_ = false;
 };
 
 } // namespace rocks::render

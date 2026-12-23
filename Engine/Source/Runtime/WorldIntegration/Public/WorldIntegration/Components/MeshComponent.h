@@ -104,6 +104,24 @@ public:
     // 재정의)는 render state를 다시 만든다.
     virtual Color WireframeColorForSceneProxy() const noexcept;
 
+    // --- World Position Offset(Renderer 53.5절 FU5) ---
+
+    // 렌더 등록이 싣는 값이다. StaticMeshComponent·SkinnedMeshComponent가 자기 property로
+    // 재정의한다. 머티리얼의 WPO를 계산하는가다.
+    virtual bool EvaluatesWorldPositionOffset() const noexcept {
+        return true;
+    }
+
+    // 카메라에서 이 거리(cm) 이상이면 WPO를 끈다(0 = 끄지 않음).
+    virtual int32 WorldPositionOffsetDisableDistance() const noexcept {
+        return 0;
+    }
+
+    // 서 있어도 WPO velocity를 쓰는가다.
+    virtual bool WorldPositionOffsetWritesVelocity() const noexcept {
+        return true;
+    }
+
     // --- override 머티리얼 로드(물리 몫 — PhysicsModule 7.1.32절 PH7b1b) ---
 
     // override 슬롯 index 머티리얼의 물리 재질 값이다(받은 값이 있을 때만 — override가 없거나 아직

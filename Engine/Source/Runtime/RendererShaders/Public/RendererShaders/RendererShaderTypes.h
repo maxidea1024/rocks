@@ -918,6 +918,11 @@ ROCKS_SHADER_TYPE_NAME(IlluminanceMeterStampGBufferDPixelType,
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
+// 머티리얼 velocity(53.5절 FU5 — /Engine/Private/BasePass/VelocityMaterialPass.rsf, UE
+// VelocityShader.usf): 마스크·WPO·PDO 머티리얼과 엔진 기본 머티리얼이 메시 정점 입력으로
+// 컴파일한다.
+ROCKS_SHADER_TYPE_NAME(VelocityMaterialVertexType, "VelocityMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(VelocityMaterialPixelType, "VelocityMaterialPixel");
 // 편집 보기 모드 Wireframe(Renderer 42.5c절 RN6c, 원문 /Engine/Private/BasePass/WireframePass.rsf —
 // 엔진 타입, 정점 입력 축)이다. 머티리얼 없는 section을 인스턴스 Wireframe 색으로 그린다.
 ROCKS_SHADER_TYPE_NAME(WireframeVertexType, "WireframeVertex");
@@ -1201,6 +1206,7 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 // pass 타입별 판정이다(21.4절). 지원 머티리얼이 아니면 늘 false다.
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
+// 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)도 같은 조건이다(53.5절 FU5).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절, AlphaHoldout — 46.7절

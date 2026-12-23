@@ -22,6 +22,7 @@
 #include <Material/MaterialModule.h>
 #include <Material/MaterialPhysicalMaterial.h>
 #include <Material/MaterialPostProcessResolution.h>
+#include <Material/MaterialWorldOffsetResolution.h>
 #include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
@@ -1568,6 +1569,7 @@ TEST(Material_PostProcessChain) {
             value.traits.postProcess.location = location;
             value.traits.postProcess.priority = 4;
             value.traits.postProcess.outputAlpha = true;
+            value.traits.maxWorldPositionOffset = 60.0f;
             return true;
         });
     };
@@ -1577,6 +1579,7 @@ TEST(Material_PostProcessChain) {
         source, parent, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorAfterDepthOfField;
             value.traitOverrides.blendablePriority = -3;
+            value.traitOverrides.maxWorldPositionOffset = 25.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
                    source.SetReference(access, parent, value.parent, root).IsOk();
@@ -1592,6 +1595,7 @@ TEST(Material_PostProcessChain) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, locked, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorBeforeBloom;
+            value.traitOverrides.maxWorldPositionOffset = -5.0f;
             return source.SetReference(access, locked, value.parent, replacing).IsOk();
         }));
 
@@ -1619,11 +1623,24 @@ TEST(Material_PostProcessChain) {
     CHECK(other && !other.Value());
     CHECK(ResolveMaterialPostProcess(source, access, ObjectHandle{}, traits, overrides).Error() ==
           ErrorCode::InvalidArgument);
+    // 최대 WPO 변위(Renderer 53.5절): 루트 값, 부모 인스턴스 override, 그 값을 물려받는 잎, 0
+    // 이하는 제한 없음(0)이다.
+    const auto limit = [&](ObjectHandle target) noexcept {
+        auto resolved = ResolveMaterialMaxWorldPositionOffset(source, access, target);
+        return resolved ? resolved.Value() : -1.0f;
+    };
+    CHECK(limit(root) == 60.0f && limit(surface) == 0.0f);
+    CHECK(limit(parent) == 25.0f && limit(leaf) == 25.0f);
+    CHECK(limit(locked) == 0.0f);
+    CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, parent, [&](MaterialInstance& value) noexcept {
             return source.SetReference(access, parent, value.parent, leaf).IsOk();
         }));
     CHECK(ResolveMaterialPostProcess(source, access, leaf, traits, overrides).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, leaf).Error() ==
           ErrorCode::CorruptData);
 }
 

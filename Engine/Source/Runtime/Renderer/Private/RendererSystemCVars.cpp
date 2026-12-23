@@ -33,6 +33,12 @@ constinit CVar<float> LightMaxDrawDistanceScaleVar =
               "r.LightMaxDrawDistanceScale).")
         .Range(0.0f, 1000.0f);
 
+constinit CVar<float> ViewDistanceScaleVar =
+    cvar::Var("render.view_distance_scale", 1.0f)
+        .Help("Scale of the minimum and maximum draw distance of meshes and terrain and of the "
+              "world position offset disable distance (UE r.ViewDistanceScale).")
+        .Range(0.0f, 1000.0f);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -355,7 +361,7 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
         cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
         cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
-        cvars::LightMaxDrawDistanceScaleVar);
+        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -380,6 +386,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.lightAtlases = LocalLightAtlasSettingsFromCVars();
     settings.lightDistance.minScreenRadius = cvars::LightMinScreenRadiusVar.Get();
     settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
+    settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
     return settings;
 }
 

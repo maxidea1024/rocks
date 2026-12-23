@@ -77,6 +77,8 @@ struct RendererSystemSettings {
     LocalLightAtlasSettings lightAtlases;
     // render.light.min_screen_radius·max_draw_distance_scale이다(53.4절).
     LightDistanceSettings lightDistance;
+    // render.view_distance_scale이다(53.5절 — 메시 그리기 거리와 WPO 끄기 거리의 배율).
+    double viewDistanceScale = 1.0;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.
