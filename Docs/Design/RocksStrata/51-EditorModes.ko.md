@@ -6,7 +6,7 @@
 
 레벨 편집기에서 한 가지 일에 집중하는 상태(지형 편집, 식생 칠하기 등)를 기능 모듈이 더하는 틀이다. 모드는 viewport 입력을 먼저 받고, 자기 화면을 Modes 패널에 넣고, 장면 위에 표시를 그리고, 편집 명령을 가로챌 수 있다. 첫 사용자는 지형 편집 모드다([지형](../Terrain/07-EditorMode.ko.md) 7.3절의 요구, 요청 번호 TNR11).
 
-상태: 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
+상태: 개정 9(2026-12-23 — 편집 명령이 명령을 낸 요소를 함께 넘김: 모드가 까닭을 창으로 보임). 개정 8(2026-12-23 — 모드의 gizmo 대상을 끄는 동안 Esc는 끌기를 되돌림). 개정 7(2026-12-23 — gizmo 대상이 자기에게 보일 gizmo의 모드를 정함). 개정 6(2026-12-23 — TNR11c 리뷰 반영: Selection을 떠날 때의 알림, 움직이는 기본 단축키. 모드가 고른 것을 Inspector에 보이는 `RequestInspect`). 개정 5(2026-12-23 — TNR11c 구현: 모드 명령과 콤보, Modes 패널과 탭, 이 셋의 단위 시험과 실제 셸 검사). 개정 4(2026-12-23 — TNR11b 구현: 숨긴 gizmo 부위, Tryout이 바뀐 알림, 편집 명령을 묻는 곳 하나, View Modes 메뉴에 항목 더하기). 개정 3(2026-12-23 — 모드가 자기 gizmo 대상을 주면 gizmo가 모드보다 먼저). 개정 2(2026-12-23 — 리뷰 반영: 모든 단추를 모드가 먼저 받음, 모드 전용 gizmo 대상, 커서, 켤 때 셸 재료, 레벨 닫기 순서, 누름·키의 주인). 개정 1(2026-12-23 — 첫 판, 지형 세션이 쓰고 구현한다). 결정 번호는 STD330부터 쓴다.
 
 ### 51.1 확인한 UE 5.8 사실
 
@@ -100,7 +100,8 @@ public:
     virtual EditorViewportGizmoTarget* GizmoTarget() noexcept;        // Actor 대신 움직일 것. 기본 없음
     virtual bool AllowsSelection(ObjectHandle actor) const noexcept;  // 기본 참
     virtual EditorModeEditState EditCommandState(EditorModeEdit) const noexcept;  // 기본 Skip
-    virtual void RunEditCommand(EditorModeEdit) noexcept;             // Process일 때만 온다
+    // Process일 때만 온다. from은 명령을 낸 요소다(창을 띄울 자리).
+    virtual void RunEditCommand(EditorModeEdit, const ui::Element& from) noexcept;
 
     virtual Result<void> AppendElements(const EditorViewportView&, SceneViewElements&) noexcept;
     virtual SharedPtr<const ui::CommandList> Commands() const noexcept;  // null이면 없음

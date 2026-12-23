@@ -23,6 +23,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
+#include <TerrainEditor/Tools/TerrainRegionToolValues.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.generated.h>
 #include <TerrainTools/World/TerrainMirrorValues.generated.h>
@@ -42,6 +43,7 @@ constexpr StringView ToolPreferencesTexture = "brushTexture";
 constexpr StringView ToolPreferencesImage = "brushImage";
 constexpr StringView ToolPreferencesSculpt = "sculpt";
 constexpr StringView ToolPreferencesMirror = "mirror";
+constexpr StringView ToolPreferencesRegion = "region";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
 // 사용자 층 입력의 출처 이름이다(진단에 보인다).
 constexpr StringView ToolPreferencesSource = "<Terrain Tools>";
@@ -123,6 +125,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(ToolPreferencesWriteStruct(objects_, writer, values.sculpt));
     next(writer.Key(ToolPreferencesMirror));
     next(ToolPreferencesWriteStruct(objects_, writer, values.mirror));
+    next(writer.Key(ToolPreferencesRegion));
+    next(ToolPreferencesWriteStruct(objects_, writer, values.region));
     next(writer.Key(ToolPreferencesWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingSculpt));
     next(writer.EndObject());
@@ -151,6 +155,7 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         loaded_.brushImage = ToolPreferencesCheck(user->brushImage, "brush texture");
         loaded_.sculpt = ToolPreferencesCheck(user->sculpt, "sculpt");
         loaded_.mirror = ToolPreferencesCheck(user->mirror, "mirror");
+        loaded_.region = ToolPreferencesCheck(user->region, "copy and paste");
     }
 
     const TerrainSettings* project = ProjectSettings();

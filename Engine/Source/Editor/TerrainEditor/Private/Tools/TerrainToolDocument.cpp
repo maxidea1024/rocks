@@ -55,6 +55,35 @@ bool IsFiniteVector(const Vec3d& value) noexcept {
            platform::PlatformMath::IsFinite(value.z);
 }
 
+bool IsRegionBox(const TerrainRegionBox& box) noexcept {
+    return IsFiniteVector(box.location) && IsFiniteVector(box.size) &&
+           platform::PlatformMath::IsFinite(box.yaw) && box.size.z > 0.0;
+}
+
+bool IsRegionFit(const TerrainRegionHeightFit& heights) noexcept {
+    return platform::PlatformMath::IsFinite(heights.base) &&
+           platform::PlatformMath::IsFinite(heights.scale) && heights.scale != 0.0;
+}
+
+// 아래 둘은 바뀌었는지를 돌려준다.
+bool StoreRegionBox(const TerrainRegionBox& box, TerrainToolSettings& settings) noexcept {
+    const bool isChanged = !(settings.regionLocation == box.location) ||
+                           settings.regionRotation != box.yaw || !(settings.regionSize == box.size);
+    settings.regionLocation = box.location;
+    settings.regionRotation = box.yaw;
+    settings.regionSize = box.size;
+    return isChanged;
+}
+
+bool StoreRegionHeights(const TerrainRegionHeightFit& heights,
+                        TerrainToolSettings& settings) noexcept {
+    const bool isChanged =
+        settings.regionHeightBase != heights.base || settings.regionHeightScale != heights.scale;
+    settings.regionHeightBase = heights.base;
+    settings.regionHeightScale = heights.scale;
+    return isChanged;
+}
+
 } // namespace
 
 // Registry 하나와 설정 객체 하나를 다루는 편집 문서다.
@@ -280,6 +309,76 @@ Result<void> TerrainToolDocument::PlaceMirrorPoint(const Vec2d& point) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    return Place(Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+        [&point](TerrainToolSettings& settings) noexcept {
+            const bool isChanged = !(settings.mirrorPoint == point);
+            settings.mirrorPoint = point;
+            return isChanged;
+        }));
+}
+
+Result<void> TerrainToolDocument::SetRegionBox(const TerrainRegionBox& box,
+                                               StringView title) noexcept {
+    if (!IsRegionBox(box)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"regionLocation", "regionRotation", "regionSize"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&box](TerrainToolSettings& settings) noexcept {
+                          return StoreRegionBox(box, settings);
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetRegionHeights(const TerrainRegionHeightFit& heights,
+                                                   StringView title) noexcept {
+    if (!IsRegionFit(heights)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"regionHeightBase", "regionHeightScale"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&heights](TerrainToolSettings& settings) noexcept {
+                          return StoreRegionHeights(heights, settings);
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetRegionSnap(TerrainRegionSnap snap, const TerrainRegionBox* box,
+                                                StringView title) noexcept {
+    if (box != nullptr && !IsRegionBox(*box)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"region", "regionLocation", "regionRotation", "regionSize"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [snap, box](TerrainToolSettings& settings) noexcept {
+                          const bool isMoved = box != nullptr && StoreRegionBox(*box, settings);
+                          const bool isChanged = settings.region.snap != snap;
+                          settings.region.snap = snap;
+                          return isMoved || isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::PlaceRegion(const TerrainRegionBox& box,
+                                              const TerrainRegionHeightFit& heights) noexcept {
+    // 빈 상자는 놓지 않음이다.
+    if (!(box.size == Vec3d::Zero() ? IsFiniteVector(box.location) : IsRegionBox(box)) ||
+        !IsRegionFit(heights)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Place(Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+        [&box, &heights](TerrainToolSettings& settings) noexcept {
+            const bool isMoved = StoreRegionBox(box, settings);
+            return StoreRegionHeights(heights, settings) || isMoved;
+        }));
+}
+
+Result<void>
+TerrainToolDocument::Place(const Delegate<bool(TerrainToolSettings&)>& apply) noexcept {
     // 빌린 것을 먼저 놓고 구간을 닫는다. 닫을 때 가는 알림이 설정을 읽는다.
     auto unrecorded = History().BeginUnrecorded();
     if (!unrecorded) {
@@ -297,9 +396,7 @@ Result<void> TerrainToolDocument::PlaceMirrorPoint(const Vec2d& point) noexcept 
         return Result<void>::Failure(settings.Error());
     }
 
-    TerrainToolSettings& values = *settings.Value();
-    if (!(values.mirrorPoint == point)) {
-        values.mirrorPoint = point;
+    if (apply.Execute(*settings.Value())) {
         History().NoteUnrecorded();
     }
 

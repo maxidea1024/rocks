@@ -3,6 +3,9 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Core/Error.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandSetToken.h>
@@ -21,6 +24,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Application/Platform.h>
 #include <UiFramework/Layout/Overlay.h>
 
 #include "../Private/Mode/TerrainEditCommands.h"
@@ -63,6 +67,22 @@ private:
     Array<TerrainEditBlock>& blocks_;
 };
 
+// 시험이 쓰는 클립보드다. 진짜 클립보드는 건드리지 않는다. 비어 있으면 글자가 없는 것이다.
+inline String& ModeTestClipboard() noexcept {
+    static SystemAllocator allocator;
+    static String text(allocator);
+    return text;
+}
+
+inline Result<void> ReadModeTestClipboard(String& output) noexcept {
+    return ModeTestClipboard().IsEmpty() ? Result<void>::Failure(ErrorCode::NotFound)
+                                         : output.TryAssign(ModeTestClipboard().View());
+}
+
+inline Result<void> WriteModeTestClipboard(StringView text) noexcept {
+    return ModeTestClipboard().TryAssign(text);
+}
+
 // 모드 관리자가 다시 그리라고 알린 수다.
 class CountingUpdates final : public editor::EditorModeListener {
 public:
@@ -79,6 +99,7 @@ struct ModeScene {
     explicit ModeScene(AssetEnv& env) noexcept
         : tools(env), app(env.allocator), commandSet(env.allocator), commands(env.allocator),
           modes(env.allocator), blocks(env.allocator) {
+        ModeTestClipboard().Clear();
     }
 
     ~ModeScene() {
@@ -150,7 +171,9 @@ struct ModeScene {
             }
 
             auto mode = UniquePtr<TerrainEditMode>::TryMake(
-                allocator, allocator, tools.setup.service, modes, Move(prompter.Value()));
+                allocator, allocator, tools.setup.service, modes, Move(prompter.Value()),
+                ui::Platform{.readClipboardText = &ReadModeTestClipboard,
+                             .writeClipboardText = &WriteModeTestClipboard});
             return mode ? Made::Success(Move(mode.Value())) : Made::Failure(mode.Error());
         };
         auto token = modes.Register(

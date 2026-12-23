@@ -678,7 +678,8 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
 
     LevelViewportPanel* self = this;
     edits_.Initialize(
-        {.modes = args_.modes,
+        {.owner = this,
+         .modes = args_.modes,
          .tryout = args_.tryout,
          .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
              return self->IsDraggingGizmo() ||

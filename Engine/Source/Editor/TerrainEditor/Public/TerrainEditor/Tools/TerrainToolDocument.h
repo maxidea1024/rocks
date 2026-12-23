@@ -18,8 +18,11 @@
 #include <Object/ObjectRegistry.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainNewPlacement.h>
+#include <TerrainEditor/Tools/TerrainRegionSnap.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/Region/TerrainRegionBox.h>
+#include <TerrainTools/Region/TerrainRegionHeightFit.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -95,6 +98,21 @@ public:
     // 아니라 편집 모드가 지형에 맞추어 놓는 처음 값에만 쓴다. 같으면 아무 일도 없다. 오류: 유한하지
     // 않은 값은 InvalidArgument, 이 문서의 끌기나 undo가 진행 중이면 Busy(둘 다 바꾸지 않는다).
     Result<void> PlaceMirrorPoint(const Vec2d& point) noexcept;
+    // 영역 상자를 바꾼다(undo 하나). 같으면 기록이 없다. title은 undo 메뉴에 보이는 이름이다. 오류:
+    // 유한하지 않은 값과 0 이하인 높이는 InvalidArgument(바꾸지 않는다), 편집 명령의 거부와
+    // 실패(Warning).
+    Result<void> SetRegionBox(const TerrainRegionBox& box, StringView title) noexcept;
+    // 복사본의 높이를 상자에 맞추는 값을 바꾼다. 규칙과 오류는 SetRegionBox와 같다(0 scale도
+    // InvalidArgument).
+    Result<void> SetRegionHeights(const TerrainRegionHeightFit& heights, StringView title) noexcept;
+    // 상자를 맞추는 간격을 바꾼다(undo 하나). box가 null이 아니면 그 간격에 맞춘 상자도 함께
+    // 바뀐다. 규칙과 오류는 SetRegionBox와 같다.
+    Result<void> SetRegionSnap(TerrainRegionSnap snap, const TerrainRegionBox* box,
+                               StringView title) noexcept;
+    // 영역 상자와 높이 맞춤을 undo에 남기지 않고 바꾼다. 편집 모드가 지형이나 새 복사본에 맞추어
+    // 놓는 값에만 쓴다. 빈 상자(크기 0)는 놓지 않음이다. 규칙과 오류는 PlaceMirrorPoint와 같다.
+    Result<void> PlaceRegion(const TerrainRegionBox& box,
+                             const TerrainRegionHeightFit& heights) noexcept;
     // 새 지형의 자리와 component 수를 한 번에 바꾼다(undo 하나). component 수는 지금 section 크기의
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).
@@ -122,6 +140,9 @@ public:
 
 private:
     class SettingsDocument;
+
+    // apply가 바꾸는 값을 undo에 남기지 않는다. apply는 바뀌었는지를 돌려준다.
+    Result<void> Place(const Delegate<bool(TerrainToolSettings&)>& apply) noexcept;
 
     Result<void> Make(TypeRegistry& types, NamePool* names, const Fill& fill) noexcept;
     void Stop() noexcept;

@@ -266,8 +266,8 @@ CopyTerrainRegion(World& world, const Guid& terrainGuid, const Guid& layerGuid,
 
     clip.id = id.Value();
     clip.samples = samples;
-    clip.spacing = Vec2d(frame.size.x * space->VertexSpacing() / samples.x,
-                         frame.size.y * space->VertexSpacing() / samples.y);
+    clip.size = Vec3d(frame.size.x * space->VertexSpacing(), frame.size.y * space->VertexSpacing(),
+                      box.size.z);
     if (options.copiesAllLayers) {
         if (auto listed = RegionCopyLayers(*space->info, clip.layers); !listed) {
             return CopyResult::Failure(listed.Error());

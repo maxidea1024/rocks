@@ -1,6 +1,7 @@
 #include "LevelEditCommands.h"
 
 #include <Base/Guid.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
@@ -29,6 +30,7 @@ constexpr LevelEditCommand LevelEditCommandTable[] = {
 } // namespace
 
 void LevelEditCommands::Initialize(Args&& args) noexcept {
+    ROCKS_ASSERT(args.owner != nullptr);
     args_ = Move(args);
 }
 
@@ -89,7 +91,7 @@ void LevelEditCommands::Run(EditorModeEdit edit) const noexcept {
 
     {
         EditorModeCall call(*args_.modes);
-        call.Mode()->RunEditCommand(edit);
+        call.Mode()->RunEditCommand(edit, *args_.owner);
     }
 
     // 명령은 viewport 입력 밖에서도 온다. 모드의 표시와 Tick 여부를 다시 보게 한다.

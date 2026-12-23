@@ -82,7 +82,8 @@ Result<void> EditorModesPanel::BuildCommands() noexcept {
         return Result<void>::Failure(list.Error());
     }
 
-    edits_.Initialize({.modes = args_.modes,
+    edits_.Initialize({.owner = this,
+                       .modes = args_.modes,
                        .tryout = context_.tryout,
                        .isDraggingGizmo = Delegate<bool()>::CreateLambda([this]() noexcept {
                            return args_.tracker != nullptr && args_.tracker->IsDraggingGizmo();

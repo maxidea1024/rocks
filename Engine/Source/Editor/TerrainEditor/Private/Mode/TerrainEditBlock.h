@@ -34,6 +34,8 @@ enum class TerrainEditBlock : uint8 {
     NoRampPoints,
     // Mirror의 선이 지형의 안쪽을 지나지 않는다(8.9.7절).
     NoMirrorLine,
+    // 붙일 복사한 영역이 없다. 붙이려 할 때만 본다(8.9.7절).
+    NoCopiedRegion,
     // 붓 아래에 구멍을 보일 수 없는 component가 있다. 자리에 달린 까닭이라 누를 때만 본다(8.9.6절).
     NoHoleMaterial
 };

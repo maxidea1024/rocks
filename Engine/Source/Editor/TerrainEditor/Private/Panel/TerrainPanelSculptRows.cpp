@@ -107,6 +107,7 @@ constexpr uint32 SculptSmoothOnly = SculptToolBit(TerrainToolKind::Smooth);
 constexpr uint32 SculptErosionOnly = SculptToolBit(TerrainToolKind::Erosion);
 constexpr uint32 SculptHydroOnly = SculptToolBit(TerrainToolKind::HydroErosion);
 constexpr uint32 SculptNoiseOnly = SculptToolBit(TerrainToolKind::Noise);
+constexpr uint32 SculptPasteOnly = SculptToolBit(TerrainToolKind::CopyPaste);
 
 // 줄이 보이는 붓이다. Pattern은 그림이 지형에 붙었는지 World 자리인지에 따라 줄이 다르다.
 constexpr uint32 SculptCircle = 1u << 0;
@@ -154,7 +155,8 @@ static_assert(sizeof(SculptKindButtons) / sizeof(SculptKindButtons[0]) == Terrai
 enum class SculptCell : uint8 {
     Default,
     FlattenHeight,
-    TerraceInterval
+    TerraceInterval,
+    RegionSnap
 };
 
 struct SculptFieldRow {
@@ -169,7 +171,10 @@ struct SculptFieldRow {
 
 // 차례는 UE ULandscapeEditorObject의 선언 순서다.
 constexpr SculptFieldRow SculptToolFields[] = {
-    {.tag = "strength", .field = "sculpt.strength", .tools = SculptRepeatingTool},
+    {.tag = "strength",
+     .field = "sculpt.strength",
+     .tools = SculptRepeatingTool,
+     .brushes = SculptEveryBrush & ~SculptRegion},
     {.tag = "combinesLayers",
      .field = "sculpt.combinesLayers",
      .tools = SculptSmoothOnly | SculptFlattenOnly | SculptErosionOnly | SculptHydroOnly |
@@ -210,21 +215,32 @@ constexpr SculptFieldRow SculptToolFields[] = {
     {.tag = "rainScale", .field = "sculpt.rainScale", .tools = SculptHydroOnly},
     {.tag = "hydroDetailScale", .field = "sculpt.hydroDetailScale", .tools = SculptHydroOnly},
     {.tag = "noiseMode", .field = "sculpt.noiseMode", .tools = SculptNoiseOnly},
-    {.tag = "noiseScale", .field = "sculpt.noiseScale", .tools = SculptNoiseOnly}};
+    {.tag = "noiseScale", .field = "sculpt.noiseScale", .tools = SculptNoiseOnly},
+    {.tag = "pasteMode", .field = "region.pasteMode", .tools = SculptPasteOnly},
+    {.tag = "copiesAllLayers", .field = "region.copiesAllLayers", .tools = SculptPasteOnly},
+    {.tag = "regionLocation", .field = "regionLocation", .tools = SculptPasteOnly},
+    {.tag = "regionRotation", .field = "regionRotation", .tools = SculptPasteOnly},
+    {.tag = "regionSize", .field = "regionSize", .tools = SculptPasteOnly},
+    {.tag = "snap",
+     .field = "region.snap",
+     .tools = SculptPasteOnly,
+     .cell = SculptCell::RegionSnap},
+    {.tag = "smoothsEdge", .field = "region.smoothsEdge", .tools = SculptPasteOnly}};
 
 constexpr SculptFieldRow SculptBrushFields[] = {
     {.tag = "brushComponentSize", .field = "brushComponentSize", .brushes = SculptComponent},
     {.tag = "includesBorder", .field = "brushComponentIncludesBorder", .brushes = SculptComponent},
     {.tag = "brushFalloff",
      .field = "sculpt.brushFalloff",
-     .brushes = SculptCircle | SculptPattern},
+     .brushes = SculptCircle | SculptPattern | SculptRegion},
     {.tag = "usesClay",
      .field = "sculpt.usesClay",
      .tools = SculptToolBit(TerrainToolKind::Sculpt),
      .brushes = SculptRound},
     {.tag = "applyWithoutMoving",
      .field = "applyWithoutMovingSculpt",
-     .tools = SculptRepeatingTool},
+     .tools = SculptRepeatingTool,
+     .brushes = SculptEveryBrush & ~SculptRegion},
     // 그림 설정의 차례는 UE FLandscapeEditorDetailCustomization_AlphaBrush와 같다.
     {.tag = "brushTexture", .field = "brushTexture", .brushes = SculptAlpha | SculptPattern},
     {.tag = "channel", .field = "brushImage.channel", .brushes = SculptAlpha | SculptPattern},
@@ -315,6 +331,10 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
         added = AddMirrorRows(layout, SculptToolCategory);
     }
 
+    if (added && tool == TerrainToolKind::CopyPaste) {
+        added = AddRegionButtons(layout, SculptToolCategory);
+    }
+
     if (added && shape_.hasHoleless) {
         added = AddRow(layout, SculptToolCategory,
                        {.tag = "HoleNotice",
@@ -330,6 +350,8 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
             return MakeFactory(&TerrainPanelLayout::MakeFlattenHeightCell);
         case SculptCell::TerraceInterval:
             return MakeFactory(&TerrainPanelLayout::MakeTerraceIntervalCell);
+        case SculptCell::RegionSnap:
+            return MakeFactory(&TerrainPanelLayout::MakeRegionSnapCell);
         case SculptCell::Default:
             break;
         }

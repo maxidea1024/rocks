@@ -1,6 +1,7 @@
 // 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력은
 // TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 경사로는 TerrainEditModeRamp.cpp,
-// Mirror는 TerrainEditModeMirror.cpp, 가져오기와 새 지형은 TerrainEditModeNew.cpp다.
+// Mirror는 TerrainEditModeMirror.cpp, 영역 복사는 TerrainEditModeRegion.cpp, 가져오기와 새 지형은
+// TerrainEditModeNew.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -34,6 +35,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <PlatformWindow/Clipboard.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/World/TerrainInfo.h>
@@ -43,6 +45,7 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
+#include <TerrainTools/Region/TerrainRegionClip.h>
 #include <UiFramework/Application/Commands.h>
 #include <World/World.h>
 
@@ -58,9 +61,10 @@ constexpr ui::VectorImageKey TerrainModeIcon = ui::VectorImageKey::FromPath("Ter
 
 TerrainEditMode::TerrainEditMode(Allocator& allocator, TerrainEditorWorldService& service,
                                  editor::EditorModeManager& modes,
-                                 UniquePtr<TerrainEditPrompter> prompter) noexcept
+                                 UniquePtr<TerrainEditPrompter> prompter,
+                                 const ui::Platform& platform) noexcept
     : allocator_(allocator), service_(service), modes_(modes), prompter_(Move(prompter)),
-      reader_(platform::PhysicalFileSystem()) {
+      reader_(platform::PhysicalFileSystem()), clipboard_(platform) {
 }
 
 TerrainEditMode::~TerrainEditMode() {
@@ -103,7 +107,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
 
     preferences_ = Move(preferences.Value());
     const TerrainToolPreferences::Values stored = preferences_->Load();
-    const auto fill = [&stored](TerrainToolSettings& settings) noexcept {
+    const auto fill = [&stored, kept = &keptRegion_](TerrainToolSettings& settings) noexcept {
         settings.material.asset = stored.material;
         settings.brushComponentSize = stored.brushComponentSize;
         settings.brushComponentIncludesBorder = stored.brushComponentIncludesBorder;
@@ -111,6 +115,16 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.brushImage = stored.brushImage;
         settings.sculpt = stored.sculpt;
         settings.mirror = stored.mirror;
+        settings.region = stored.region;
+        if (*kept) {
+            const TerrainRegionToolState& state = **kept;
+            settings.regionLocation = state.box.location;
+            settings.regionRotation = state.box.yaw;
+            settings.regionSize = state.box.size;
+            settings.regionHeightBase = state.heights.base;
+            settings.regionHeightScale = state.heights.scale;
+        }
+
         settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
     };
     if (auto started = document.Value()->Start(*levels->Types(), world.Objects().Names(),
@@ -148,6 +162,12 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     mirror_ = Move(mirror.Value());
+    auto region = UniquePtr<TerrainRegionGizmo>::TryMake(allocator_, *document_, *target_);
+    if (!region) {
+        return Result<void>::Failure(region.Error());
+    }
+
+    region_ = Move(region.Value());
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -183,6 +203,9 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     SelectOnly(SelectedTerrainActor());
     isSelectionStale_ = true;
     RefreshTarget();
+    // 켜 있지 않은 동안 다른 창이 복사했거나 다른 레벨이 열렸을 수 있다.
+    ImportRegion();
+    ResetDistantRegion();
     ChangeTool(kind_);
     // 켤 때는 보내지 않는다. Inspector는 레벨 선택인 지형 Actor를 보인다.
     NoteSelectedComponents();
@@ -245,6 +268,12 @@ void TerrainEditMode::Exit() noexcept {
 }
 
 void TerrainEditMode::Stop() noexcept {
+    keptRegion_ = document_ && clip_ ? TerrainRegionToolState::Read(*document_)
+                                     : Optional<TerrainRegionToolState>();
+    if (keptRegion_ && !keptRegion_->isPlaced) {
+        keptRegion_ = {};
+    }
+
     service_.BrushImages().SetOnDropped({});
     service_.BrushImages().Clear();
     service_.HoleMasks().SetOnDropped({});
@@ -284,6 +313,7 @@ void TerrainEditMode::Stop() noexcept {
     sizing_.Reset();
     brush_.Reset();
     stroke_.Reset();
+    region_.Reset();
     mirror_.Reset();
     ramp_.Reset();
     new_.Reset();
@@ -336,9 +366,7 @@ void TerrainEditMode::BuildCommands(const editor::PanelServices& services) noexc
         mapWhen(id, run, [this]() noexcept { return modes_.CanEdit(); }, repeat);
     };
     const auto mapStrength = [&](const Guid& id, const auto& run) noexcept {
-        const auto canRun = [this]() noexcept {
-            return modes_.CanEdit() && UsesTerrainBrushStrength(kind_);
-        };
+        const auto canRun = [this]() noexcept { return modes_.CanEdit() && UsesBrushStrength(); };
         mapWhen(id, run, canRun, true);
     };
     map(TerrainPreviousToolCommand, [this]() noexcept { StepTool(-1); }, false);
@@ -389,6 +417,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::Noise:
     case TerrainToolKind::Visibility:
     case TerrainToolKind::Mirror:
+    case TerrainToolKind::CopyPaste:
     case TerrainToolKind::Mask:
         break;
     }
@@ -432,10 +461,13 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     direction_.ForgetPosition();
     ramp_->Clear();
     mirror_->End();
+    region_->End();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
     if (kind == TerrainToolKind::Mirror && MirrorPoint() == Optional<Vec2d>(Vec2d())) {
         PlaceMirrorPoint();
+    } else if (kind == TerrainToolKind::CopyPaste) {
+        (void)EnsureRegionPlaced();
     }
 
     isCreatingAfterRead_ = false;
@@ -470,6 +502,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .brushImage = value.brushImage,
         .sculpt = value.sculpt,
         .mirror = value.mirror,
+        .region = value.region,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt};
 }
 
@@ -777,11 +810,16 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         direction_.ForgetPosition();
         ramp_->Clear();
         mirror_->End();
+        region_->End();
     }
 
     target_->SetTerrain(terrainGuid);
     if (isChanged) {
         PlaceMirrorPoint();
+        // 복사본이 있으면 상자를 그대로 둔다. 다른 지형에 붙이려는 것이다.
+        if (!clip_) {
+            ResetRegion();
+        }
     }
 }
 
@@ -909,8 +947,10 @@ Result<editor::EditorModeToken> RegisterTerrainEditMode(editor::EditorModeManage
             return Made::Failure(prompter.Error());
         }
 
+        const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                                    .writeClipboardText = &platform::WriteClipboardText};
         auto mode = UniquePtr<TerrainEditMode>::TryMake(allocator, allocator, service, modes,
-                                                        Move(prompter.Value()));
+                                                        Move(prompter.Value()), platform);
         if (!mode) {
             return Made::Failure(mode.Error());
         }

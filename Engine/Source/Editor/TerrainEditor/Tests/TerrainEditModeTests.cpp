@@ -875,7 +875,7 @@ TEST(TerrainEditMode_AnswersAndRestart) {
     using editor::EditorModeEditState;
     CHECK(mode.EditCommandState(EditorModeEdit::Cut) == EditorModeEditState::Halt);
     CHECK(mode.EditCommandState(EditorModeEdit::Delete) == EditorModeEditState::Skip);
-    CHECK(mode.EditCommandState(EditorModeEdit::Copy) == EditorModeEditState::Skip);
+    CHECK(mode.EditCommandState(EditorModeEdit::Copy) == EditorModeEditState::Process);
     CHECK(!mode.UsesTransformGizmo() && mode.GizmoTarget() == nullptr);
     const ObjectHandle owner = PartsInfo(scene.tools.setup.GetWorld(), scene.tools.guid)->Owner();
     CHECK(mode.AllowsSelection(owner));

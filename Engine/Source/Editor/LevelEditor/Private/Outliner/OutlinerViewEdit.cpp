@@ -403,7 +403,8 @@ Result<void> OutlinerView::BuildCommands() noexcept {
     if (mapped) {
         // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3). 편집 모드에 먼저 묻는다.
         edits_.Initialize(
-            {.modes = modes_,
+            {.owner = this,
+             .modes = modes_,
              .tryout = menuContext_.tryout,
              .isDraggingGizmo = Delegate<bool()>::CreateLambda([self]() noexcept {
                  return self->viewports_ != nullptr && self->viewports_->IsDraggingGizmo();

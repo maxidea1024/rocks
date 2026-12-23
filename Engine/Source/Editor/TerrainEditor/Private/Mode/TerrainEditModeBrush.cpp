@@ -7,6 +7,7 @@
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainBrushSizing.h"
 #include "../Tools/TerrainHoleEffect.h"
+#include "../Tools/TerrainPasteEffect.h"
 #include "../Tools/TerrainRegionEffect.h"
 #include "../Tools/TerrainSculptEffect.h"
 
@@ -25,6 +26,7 @@
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
+#include <TerrainTools/Region/TerrainRegionClip.h>
 #include <TerrainTools/World/TerrainBrushSpace.h>
 #include <TerrainTools/World/TerrainComponentOps.h>
 #include <UiFramework/Application/Application.h>
@@ -65,7 +67,12 @@ bool TerrainEditMode::SetBrushKind(TerrainBrushKind kind) noexcept {
 
 bool TerrainEditMode::UsesBrushFalloff() const noexcept {
     const TerrainBrushKind brush = BrushKind();
-    return UsesBrush() && (brush == TerrainBrushKind::Circle || brush == TerrainBrushKind::Pattern);
+    return UsesBrush() && (brush == TerrainBrushKind::Circle ||
+                           brush == TerrainBrushKind::Pattern || brush == TerrainBrushKind::Region);
+}
+
+bool TerrainEditMode::UsesBrushStrength() const noexcept {
+    return UsesTerrainBrushStrength(kind_) && BrushKind() != TerrainBrushKind::Region;
 }
 
 bool TerrainEditMode::CanRotateBrush() const noexcept {
@@ -96,6 +103,8 @@ TerrainEditMode::MakeBrush(const TerrainToolPreferences::Values& values) const n
     brush.strokeAngle = direction_.Angle();
     brush.componentSize = values.brushComponentSize;
     brush.includesBorder = values.brushComponentIncludesBorder;
+    // 상자는 붙일 때 TerrainPasteEffect가 준다.
+    brush.smoothsRegion = values.region.smoothsEdge;
     return brush;
 }
 
@@ -129,6 +138,10 @@ Result<UniquePtr<TerrainBrushEffect>> TerrainEditMode::MakeBrushEffect() noexcep
         return keep(UniquePtr<TerrainRegionEffect>::TryMake(allocator_, *target_));
     }
 
+    if (kind_ == TerrainToolKind::CopyPaste) {
+        return keep(MakePasteEffect());
+    }
+
     const Optional<TerrainSculptTool> tool = TerrainSculptToolOf(kind_);
     ROCKS_ASSERT(tool.HasValue());
     return keep(UniquePtr<TerrainSculptEffect>::TryMake(allocator_, *target_, *tool,
@@ -139,6 +152,10 @@ Result<TerrainEditBlock>
 TerrainEditMode::PlaceBlock(const TerrainToolHit& hit,
                             const TerrainToolPreferences::Values& values) noexcept {
     using Checked = Result<TerrainEditBlock>;
+    if (kind_ == TerrainToolKind::CopyPaste) {
+        return Checked::Success(clip_ ? TerrainEditBlock::None : TerrainEditBlock::NoCopiedRegion);
+    }
+
     if (kind_ != TerrainToolKind::Visibility) {
         return Checked::Success(TerrainEditBlock::None);
     }
@@ -161,6 +178,11 @@ TerrainEditMode::PlaceBlock(const TerrainToolHit& hit,
 
 void TerrainEditMode::BeginBrush(const Ray<double>& ray, bool isShift) noexcept {
     const Optional<TerrainToolHit> hit = target_->HitSurface(ray);
+    if (hit && kind_ == TerrainToolKind::CopyPaste) {
+        ImportRegion();
+        (void)EnsureRegionPlaced();
+    }
+
     const Optional<TerrainToolPreferences::Values> values =
         hit ? ReadValues() : Optional<TerrainToolPreferences::Values>();
     if (!values) {
@@ -228,7 +250,8 @@ int32 TerrainEditMode::BrushSize() const noexcept {
 
 void TerrainEditMode::StepBrushSize(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    if (!values || step == 0 || kind_ == TerrainToolKind::Mirror) {
+    if (!values || step == 0 || kind_ == TerrainToolKind::Mirror ||
+        BrushKind() == TerrainBrushKind::Region) {
         return;
     }
 
@@ -267,7 +290,7 @@ void TerrainEditMode::StepBrushFalloff(int32 step) noexcept {
 
 void TerrainEditMode::StepBrushStrength(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    if (!values || step == 0 || !UsesTerrainBrushStrength(kind_)) {
+    if (!values || step == 0 || !UsesBrushStrength()) {
         return;
     }
 
@@ -364,6 +387,9 @@ void TerrainEditMode::ShowToolDisplay(const TerrainToolPreferences::Values* valu
     TerrainToolDisplay shown;
     if (const TerrainTool* tool = ActiveTool()) {
         shown = tool->Display();
+    } else if (kind_ == TerrainToolKind::CopyPaste && !HasSelectedRegion()) {
+        // 영역이 없으면 복사할 때 맞출 component를 보인다(UE).
+        shown.showComponents = true;
     } else if (values != nullptr && kind_ != TerrainToolKind::Visibility) {
         // 구멍을 내는 동안에는 영역을 보이지 않는다(UE).
         shown = {.showRegion = true,
@@ -417,6 +443,11 @@ void TerrainEditMode::RefreshToolBrush() noexcept {
 
     // 영역 설정은 붓이 지형 밖에 있어도 바로 보인다.
     ShowToolDisplay(&*values);
+    if (BrushKind() == TerrainBrushKind::Region) {
+        ClearBrush(); // 상자가 붓이다
+        return;
+    }
+
     TerrainWorldDisplay* display = target_->Display();
     const Optional<TerrainToolHit> hit = hover_ && display != nullptr && modes_.CanEdit()
                                              ? target_->HitSurface(*hover_)

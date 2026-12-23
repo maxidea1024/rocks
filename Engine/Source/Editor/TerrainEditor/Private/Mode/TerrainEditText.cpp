@@ -41,6 +41,10 @@ constexpr TextLiteral EditBlockNoMirrorLine =
     Loc("TerrainEditor.Blocked.NoMirrorLine",
         "Cannot mirror because the mirror point is not inside the terrain. Press \"Recenter\" to "
         "move it to the center.");
+constexpr TextLiteral EditBlockNoCopiedRegion =
+    Loc("TerrainEditor.Blocked.NoCopiedRegion",
+        "There is no copied region to paste. Place the region gizmo and press \"Copy Data to "
+        "Gizmo\", or select an area of the terrain and copy it.");
 constexpr TextLiteral EditBlockNoHoleMaterial =
     Loc("TerrainEditor.Blocked.NoHoleMaterial",
         "Holes cannot be painted here because the component or terrain material under the brush "
@@ -109,6 +113,11 @@ constexpr TextLiteral MirrorToolTipText =
     Loc("TerrainEditor.Tool.Mirror.Description",
         "Copy one side of a terrain to the other side so that you can easily mirror or rotate the "
         "terrain geometry along the X or Y axis.");
+constexpr TextLiteral CopyPasteToolNameText = Loc("TerrainEditor.Tool.CopyPaste", "Copy/Paste");
+constexpr TextLiteral CopyPasteToolTipText =
+    Loc("TerrainEditor.Tool.CopyPaste.Description",
+        "Copy terrain data from one area to another, or to another terrain. Move the region gizmo "
+        "over an area, copy the data to the gizmo, then move the gizmo and paste with the brush.");
 constexpr TextLiteral MaskToolNameText = Loc("TerrainEditor.Tool.Mask", "Region Selection");
 constexpr TextLiteral MaskToolTipText =
     Loc("TerrainEditor.Tool.Mask.Description",
@@ -151,6 +160,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockNoRampPoints);
     case TerrainEditBlock::NoMirrorLine:
         return Text(EditBlockNoMirrorLine);
+    case TerrainEditBlock::NoCopiedRegion:
+        return Text(EditBlockNoCopiedRegion);
     case TerrainEditBlock::NoHoleMaterial:
         return Text(EditBlockNoHoleMaterial);
     case TerrainEditBlock::None:
@@ -211,6 +222,8 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(VisibilityToolNameText);
     case TerrainToolKind::Mirror:
         return Text(MirrorToolNameText);
+    case TerrainToolKind::CopyPaste:
+        return Text(CopyPasteToolNameText);
     case TerrainToolKind::Mask:
         return Text(MaskToolNameText);
     }
@@ -248,6 +261,8 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(VisibilityToolTipText);
     case TerrainToolKind::Mirror:
         return Text(MirrorToolTipText);
+    case TerrainToolKind::CopyPaste:
+        return Text(CopyPasteToolTipText);
     case TerrainToolKind::Mask:
         return Text(MaskToolTipText);
     }

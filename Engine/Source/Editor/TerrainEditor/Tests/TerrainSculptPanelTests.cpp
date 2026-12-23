@@ -16,6 +16,8 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/SegmentedControl.h>
+#include <UiFramework/Controls/SelectionCause.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "TerrainHoleMaterialTestSupport.h"
@@ -283,6 +285,80 @@ TEST(TerrainSculptPanel_MirrorCells) {
     REQUIRE(scene.blocks.Size() == 1);
     CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked);
     CHECK(level.UndoCount() == undo + 1);
+}
+
+// Copy/Paste의 줄은 UE의 차례다. Region 붓에는 세기와 크기가 없다.
+TEST(TerrainSculptPanel_RegionCopyRows) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(mode.SetTool(TerrainToolKind::CopyPaste) && scene.Update());
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind", "BrushShape"}}));
+    CHECK(scene.HasCategory(1, "Tool Settings",
+                            {{"strength", "pasteMode", "copiesAllLayers", "regionLocation",
+                              "regionRotation", "regionSize", "snap", "smoothsEdge", "RegionCopy",
+                              "RegionFit", "RegionFitHeights", "RegionClear"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings",
+                            {{"BrushRadius", "brushFalloff", "applyWithoutMoving"}}));
+
+    REQUIRE(mode.SetBrushKind(TerrainBrushKind::Region) && scene.Update());
+    CHECK(scene.HasCategory(0, "Terrain Editor", {{"BrushKind"}}));
+    CHECK(scene.HasCategory(
+        1, "Tool Settings",
+        {{"pasteMode", "copiesAllLayers", "regionLocation", "regionRotation", "regionSize", "snap",
+          "smoothsEdge", "RegionCopy", "RegionFit", "RegionFitHeights", "RegionClear"}}));
+    CHECK(scene.HasCategory(2, "Brush Settings", {{"brushFalloff"}}));
+}
+
+TEST(TerrainSculptPanel_RegionCopyCells) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(mode.SetTool(TerrainToolKind::CopyPaste) && scene.Update());
+    const SharedPtr<ui::Element> cells[] = {
+        scene.MakeCell("RegionCopy"), scene.MakeCell("RegionFit"),
+        scene.MakeCell("RegionFitHeights"), scene.MakeCell("RegionClear")};
+    ui::Button* buttons[] = {Part<ui::Button>(cells[0]), Part<ui::Button>(cells[1]),
+                             Part<ui::Button>(cells[2]), Part<ui::Button>(cells[3])};
+    for (const ui::Button* button : buttons) {
+        REQUIRE(button != nullptr);
+    }
+
+    REQUIRE(scene.Update());
+    CHECK(buttons[0]->IsEnabled() && !buttons[1]->IsEnabled());
+    CHECK(!buttons[2]->IsEnabled() && !buttons[3]->IsEnabled());
+    PressElement(*buttons[0]);
+    REQUIRE(scene.Update());
+    CHECK(mode.HasCopiedRegion() && buttons[2]->IsEnabled() && buttons[3]->IsEnabled());
+    const usize undo = scene.SettingsUndo();
+    PressElement(*buttons[2]);
+    CHECK(scene.SettingsUndo() == undo + 1);
+    PressElement(*buttons[3]);
+    REQUIRE(scene.Update());
+    CHECK(!mode.HasCopiedRegion() && !buttons[2]->IsEnabled());
+
+    const float chosen[] = {1.0f};
+    REQUIRE(scene.tools.Selection().WriteRegion(IntVec2(3, 3), IntVec2(3, 3), chosen));
+    scene.modes.RequestUpdate();
+    REQUIRE(scene.Update());
+    CHECK(buttons[1]->IsEnabled());
+    PressElement(*buttons[1]);
+    CHECK(mode.Settings().History().NextUndoTitle() == StringView("Fit Gizmo to Selected Regions"));
+
+    // 간격 칸은 상자도 함께 맞춘다. undo는 하나다.
+    const SharedPtr<ui::Element> cell = scene.MakeCell("snap");
+    auto* combo = Part<ui::TextComboBox>(cell);
+    REQUIRE(combo != nullptr && combo->SelectedIndex() == 0);
+    const usize before = scene.SettingsUndo();
+    REQUIRE(combo->Select(2, ui::SelectionCause::Pointer));
+    CHECK(scene.SettingsUndo() == before + 1);
+    CHECK(mode.Settings().History().NextUndoTitle() == StringView("Change Region Gizmo Snap"));
+    REQUIRE(mode.Settings().History().Undo() && scene.Update());
+    CHECK(combo->SelectedIndex() == 0);
 }
 
 TEST(TerrainSculptPanel_RowsFollowBrush) {

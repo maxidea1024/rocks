@@ -8,15 +8,19 @@ namespace {
 constexpr TerrainToolKind ToolTableManage[] = {TerrainToolKind::New, TerrainToolKind::Select,
                                                TerrainToolKind::Add, TerrainToolKind::Delete};
 constexpr TerrainToolKind ToolTableSculpt[] = {
-    TerrainToolKind::Sculpt,       TerrainToolKind::Erase, TerrainToolKind::Smooth,
-    TerrainToolKind::Flatten,      TerrainToolKind::Ramp,  TerrainToolKind::Erosion,
-    TerrainToolKind::HydroErosion, TerrainToolKind::Noise, TerrainToolKind::Visibility,
-    TerrainToolKind::Mirror,       TerrainToolKind::Mask};
+    TerrainToolKind::Sculpt,       TerrainToolKind::Erase,     TerrainToolKind::Smooth,
+    TerrainToolKind::Flatten,      TerrainToolKind::Ramp,      TerrainToolKind::Erosion,
+    TerrainToolKind::HydroErosion, TerrainToolKind::Noise,     TerrainToolKind::Visibility,
+    TerrainToolKind::Mirror,       TerrainToolKind::CopyPaste, TerrainToolKind::Mask};
 // Component는 Sculpt만 쓰고 끝에 있다. 다른 도구는 앞의 셋이나 하나를 쓴다.
 constexpr TerrainBrushKind ToolTableBrushes[] = {TerrainBrushKind::Circle, TerrainBrushKind::Alpha,
                                                  TerrainBrushKind::Pattern,
                                                  TerrainBrushKind::Component};
 constexpr usize ToolTableRoundBrushCount = 3;
+// 영역을 붙이는 붓이다(UE BrushSet_Gizmo).
+constexpr TerrainBrushKind ToolTablePasteBrushes[] = {
+    TerrainBrushKind::Circle, TerrainBrushKind::Alpha, TerrainBrushKind::Pattern,
+    TerrainBrushKind::Region};
 
 } // namespace
 
@@ -47,6 +51,7 @@ Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept {
         return TerrainSculptTool::Noise;
     case TerrainToolKind::Visibility:
     case TerrainToolKind::Mirror:
+    case TerrainToolKind::CopyPaste:
     case TerrainToolKind::Mask:
     case TerrainToolKind::Ramp:
     case TerrainToolKind::New:
@@ -72,6 +77,8 @@ Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Visibility:
     case TerrainToolKind::Mask:
         return every.Left(ToolTableRoundBrushCount);
+    case TerrainToolKind::CopyPaste:
+        return Span<const TerrainBrushKind>(ToolTablePasteBrushes);
     case TerrainToolKind::Erase:
         return every.Left(1);
     case TerrainToolKind::Ramp:

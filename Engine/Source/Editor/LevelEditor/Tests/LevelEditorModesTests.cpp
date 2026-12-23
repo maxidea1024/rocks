@@ -19,6 +19,7 @@
 #include <EditorViewport/Modes/EditorModeListener.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -47,7 +48,7 @@ struct UpdateCounter final : EditorModeListener {
 // 모드 하나와 편집 명령이다.
 struct EditScene {
     explicit EditScene(Allocator& allocator) noexcept
-        : modes(allocator), script(allocator), set(allocator) {
+        : owner(allocator), modes(allocator), script(allocator), set(allocator) {
     }
 
     ~EditScene() {
@@ -64,7 +65,8 @@ struct EditScene {
 
         token = Move(registered.Value());
         edits.Initialize(
-            {.modes = &modes,
+            {.owner = &owner,
+             .modes = &modes,
              .tryout = &tryout,
              .isDraggingGizmo =
                  Delegate<bool()>::CreateLambda([this]() noexcept { return isDragging; }),
@@ -73,6 +75,7 @@ struct EditScene {
         return modes.Activate("A").IsOk() && script.Take("E");
     }
 
+    ui::Overlay owner;
     EditorModeManager modes;
     ModeScript script;
     ui::CommandSet set;
@@ -118,6 +121,7 @@ TEST(LevelEditorModes_EditCommandAnswers) {
     }
 
     CHECK(scene.script.Take("ZZZZZ"));
+    CHECK(scene.script.editFrom == &scene.owner);
     CHECK(scene.deletes == 1);
     CHECK(scene.updates.updates == updates + 5);
 

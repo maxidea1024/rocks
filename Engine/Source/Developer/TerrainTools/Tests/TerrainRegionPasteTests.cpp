@@ -159,7 +159,7 @@ bool PasteSameClip(const TerrainRegionClip& left, const TerrainRegionClip& right
 
         return true;
     };
-    if (left.id != right.id || left.samples != right.samples || left.spacing != right.spacing ||
+    if (left.id != right.id || left.samples != right.samples || left.size != right.size ||
         !same(left.heights, right.heights) || !same(left.ratios, right.ratios) ||
         left.layers.Size() != right.layers.Size()) {
         return false;
@@ -188,7 +188,8 @@ TEST(Terrain_RegionCopyExact) {
     const ClipPointer clip = scene.Copy(box);
     REQUIRE(clip && clip->IsValid());
     CHECK(clip->samples == IntVec2(6, 4) && clip->ratios.IsEmpty());
-    CHECK(math::Abs(clip->spacing.x - 100.0) < 1.0e-9 && clip->id != Guid{});
+    CHECK(math::Abs(clip->size.x - 600.0) < 1.0e-9 && math::Abs(clip->size.y - 400.0) < 1.0e-9);
+    CHECK(clip->size.z == box.size.z && clip->id != Guid{});
     REQUIRE(clip->layers.Size() == 3);
     CHECK(clip->layers[0].layerInfo == OpsGrass && clip->layers[0].weights.IsEmpty());
     REQUIRE(clip->layers[1].layerInfo == OpsRock && clip->layers[1].weights.Size() == 24);
@@ -524,7 +525,7 @@ TEST(Terrain_RegionPasteAmounts) {
     TerrainRegionClip half;
     half.id = Guid{1, 2};
     half.samples = clip->samples;
-    half.spacing = clip->spacing;
+    half.size = clip->size;
     REQUIRE(half.heights.TryAppend(clip->heights.View()));
     REQUIRE(half.ratios.TryResize(half.heights.Size()));
     for (float& ratio : half.ratios) {
@@ -552,7 +553,7 @@ TEST(Terrain_RegionPasteUnknownLayers) {
     TerrainRegionClip clip;
     clip.id = Guid{5, 6};
     clip.samples = IntVec2(2, 1);
-    clip.spacing = Vec2d(100.0, 100.0);
+    clip.size = Vec3d(200.0, 100.0, 100.0);
     REQUIRE(clip.heights.TryResize(2));
     for (const AssetId& layerInfo : {PasteUnknownLayer, EngineTerrainHoleLayerId, OpsRock}) {
         TerrainRegionClipLayer layer;
@@ -690,6 +691,13 @@ TEST(Terrain_RegionTextDamage) {
         CHECK(!TerrainRegionText::FindId(other) && isCorrupt(other));
     }
 
+    // Windows 클립보드를 거치면 줄바꿈이 CRLF다.
+    String windows(TerrainAllocator());
+    REQUIRE(windows.TryAssign(text) && windows.TryReplace("\n", "\r\n"));
+    const auto carried = TerrainRegionText::Read(windows.View());
+    REQUIRE(carried);
+    CHECK(PasteSameClip(*carried.Value(), *clip));
+
     // 모르는 판도 복사본인 것은 알지만 읽지 않는다.
     String newer(TerrainAllocator());
     REQUIRE(newer.TryAssign(text));
@@ -702,7 +710,7 @@ TEST(Terrain_RegionClipValidity) {
     CHECK(!clip.IsValid() && !clip.FitHeights());
     clip.id = Guid{1, 1};
     clip.samples = IntVec2(2, 2);
-    clip.spacing = Vec2d(1.0, 1.0);
+    clip.size = Vec3d(1.0, 1.0, 1.0);
     REQUIRE(clip.heights.TryResize(4) && clip.ratios.TryResize(4));
     // 높이가 모두 같으면 맞출 것이 없다.
     CHECK(clip.IsValid() && !clip.FitHeights());
@@ -718,9 +726,9 @@ TEST(Terrain_RegionClipValidity) {
     clip.heights[3] = 1.5f;
     CHECK(!clip.IsValid());
     clip.heights[3] = 0.0f;
-    clip.spacing.x = 0.0;
+    clip.size.z = 0.0;
     CHECK(!clip.IsValid());
-    clip.spacing.x = 1.0;
+    clip.size.z = 1.0;
     clip.samples.x = 3;
     CHECK(!clip.IsValid());
     clip.samples.x = 2;

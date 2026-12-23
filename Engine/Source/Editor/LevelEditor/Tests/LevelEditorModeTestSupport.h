@@ -54,6 +54,8 @@ struct ModeScript {
     bool usesTransformGizmo = true;
     bool allowsSelection = true;
     EditorModeEditState editState = EditorModeEditState::Skip;
+    // 마지막 편집 명령을 낸 요소다(같은지 볼 때만 쓴다).
+    const ui::Element* editFrom = nullptr;
     EditorViewportGizmoTarget* target = nullptr;
     SharedPtr<const ui::CommandList> commands;
     // 마지막으로 온 hover 자리다.
@@ -151,8 +153,9 @@ public:
         return script_.editState;
     }
 
-    void RunEditCommand(EditorModeEdit) noexcept override {
+    void RunEditCommand(EditorModeEdit, const ui::Element& from) noexcept override {
         script_.Add('Z');
+        script_.editFrom = &from;
     }
 
     SharedPtr<const ui::CommandList> Commands() const noexcept override {

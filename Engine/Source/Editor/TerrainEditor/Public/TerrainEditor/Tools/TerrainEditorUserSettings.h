@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
+#include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -52,6 +53,9 @@ struct TerrainEditorUserSettings {
 
     // Mirror 도구의 값이다(범위 밖 값은 읽을 때 자른다). 선의 자리는 저장하지 않는다.
     ROCKS_PROPERTY(UserConfig) TerrainMirrorValues mirror;
+
+    // Copy/Paste 도구의 값이다(모르는 값은 읽을 때 기본값이 된다). 상자의 자리는 저장하지 않는다.
+    ROCKS_PROPERTY(UserConfig) TerrainRegionToolValues region;
 
     // 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingSculpt = true;

@@ -12,6 +12,7 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainTools/Region/TerrainRegionClip.h>
 
 namespace rocks {
 
@@ -276,6 +277,8 @@ bool TerrainEditMode::CancelCurrent() noexcept {
         ramp_->Cancel(); // gizmo로 끄는 중이다
     } else if (mirror_->IsDragging()) {
         mirror_->Cancel();
+    } else if (region_->IsDragging()) {
+        region_->Cancel();
     } else if (!ramp_->Points().IsEmpty()) {
         ramp_->Clear();
     } else {
@@ -430,6 +433,10 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return mirror_->AppendElements(elements);
     }
 
+    if (kind_ == TerrainToolKind::CopyPaste) {
+        return region_->AppendElements(clip_.Get(), elements);
+    }
+
     // 붓 도구의 붓은 지형 표시가 그린다.
     TerrainTool* tool = ActiveTool();
     return tool == nullptr || brushKeys_.IsEmpty()
@@ -498,6 +505,8 @@ editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
         return ramp_.Get();
     case TerrainToolKind::Mirror:
         return mirror_.Get();
+    case TerrainToolKind::CopyPaste:
+        return region_.Get();
     default:
         return nullptr;
     }
@@ -506,12 +515,6 @@ editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
 bool TerrainEditMode::AllowsSelection(ObjectHandle actor) const noexcept {
     // Mirror의 누름은 아무것도 고르지 않는다(UE IsSelectionAllowed).
     return kind_ != TerrainToolKind::Mirror && !(TerrainGuidOf(actor) == Guid{});
-}
-
-editor::EditorModeEditState
-TerrainEditMode::EditCommandState(editor::EditorModeEdit edit) const noexcept {
-    return edit == editor::EditorModeEdit::Cut ? editor::EditorModeEditState::Halt
-                                               : editor::EditorModeEditState::Skip;
 }
 
 SharedPtr<const ui::CommandList> TerrainEditMode::Commands() const noexcept {

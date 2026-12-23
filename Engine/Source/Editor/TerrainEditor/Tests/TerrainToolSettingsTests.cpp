@@ -7,6 +7,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Tools/TerrainRegionToolState.h"
 #include "../Private/Tools/TerrainToolPreferences.h"
 #include "TerrainEditorServiceTestSupport.h"
 #include "TerrainEditorTestSupport.h"
@@ -623,6 +624,71 @@ TEST(TerrainToolSettings_MirrorPoint) {
     }
 
     CHECK(point() == Vec2d(10.5, 7.0));
+}
+
+TEST(TerrainToolSettings_PreferencesKeepRegion) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.region == TerrainRegionToolValues{});
+    values.region.pasteMode = TerrainPasteMode::Lower;
+    values.region.copiesAllLayers = false;
+    values.region.snap = TerrainRegionSnap::Vertex;
+    values.region.smoothsEdge = false;
+    REQUIRE(preferences.Save(values));
+    // 상자의 자리는 레벨의 것이라 저장하지 않는다.
+    const String saved = scene.UserFile();
+    CHECK(!saved.View().Contains("regionLocation") && !saved.View().Contains("regionSize"));
+
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK((reloaded.Load() == values));
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+// 상자를 놓는 것은 undo에 남지 않고, 옮기는 것과 간격을 바꾸는 것은 하나씩이다.
+TEST(TerrainToolSettings_RegionBox) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto state = [&document]() noexcept {
+        const Optional<TerrainRegionToolState> read = TerrainRegionToolState::Read(document);
+        CHECK(read);
+        return read ? *read : TerrainRegionToolState{};
+    };
+    CHECK(!state().isPlaced);
+    const TerrainRegionBox placed{Vec3d(1.0, 2.0, 3.0), 10.0, Vec3d(100.0, -200.0, 50.0)};
+    const TerrainRegionBox moved{Vec3d(5.0, 2.0, 3.0), 20.0, Vec3d(100.0, 200.0, 50.0)};
+    const TerrainRegionHeightFit heights{0.25, 2.0};
+    REQUIRE(document.PlaceRegion(placed, heights));
+    CHECK(state().isPlaced && state().box == placed && state().heights == heights);
+    CHECK(document.History().UndoCount() == 0);
+
+    REQUIRE(document.SetRegionBox(moved, "Move") && document.SetRegionBox(moved, "Move"));
+    CHECK(document.History().UndoCount() == 1 && state().box == moved);
+    REQUIRE(document.SetRegionSnap(TerrainRegionSnap::Vertex, &placed, "Snap"));
+    CHECK(document.History().UndoCount() == 2);
+    CHECK(state().values.snap == TerrainRegionSnap::Vertex && state().box == placed);
+    REQUIRE(document.History().Undo());
+    CHECK(state().values.snap == TerrainRegionSnap::None && state().box == moved);
+    REQUIRE(document.SetRegionHeights({}, "Heights"));
+    CHECK(state().heights == TerrainRegionHeightFit{});
+
+    // 놓지 않은 것으로 돌린다.
+    REQUIRE(document.PlaceRegion({}, {}));
+    CHECK(!state().isPlaced);
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    CHECK(
+        document.SetRegionBox({Vec3d(nan, 0.0, 0.0), 0.0, Vec3d(1.0, 1.0, 1.0)}, "Move").Error() ==
+        ErrorCode::InvalidArgument);
+    CHECK(document.SetRegionHeights({nan, 1.0}, "Heights").Error() == ErrorCode::InvalidArgument);
 }
 
 // 붓 그림 값은 struct 하나로, 텍스처는 경로로 저장된다. 기본 텍스처는 비워 둔다.

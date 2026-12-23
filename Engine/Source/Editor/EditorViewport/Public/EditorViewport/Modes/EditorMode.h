@@ -99,8 +99,9 @@ public:
     // 편집 명령을 어떻게 할지다. 메뉴와 툴바가 켜짐을 물을 때도 불리므로 빠르고 부수 효과가 없어야
     // 한다.
     virtual EditorModeEditState EditCommandState(EditorModeEdit edit) const noexcept;
-    // 편집 명령을 한다. EditCommandState가 Process일 때만 온다.
-    virtual void RunEditCommand(EditorModeEdit edit) noexcept;
+    // 편집 명령을 한다. EditCommandState가 Process일 때만 온다. from은 명령을 낸 요소(viewport,
+    // Outliner, Modes 패널)다. 명령이 창을 띄워야 하면 그 위에 띄운다.
+    virtual void RunEditCommand(EditorModeEdit edit, const ui::Element& from) noexcept;
 
     // 장면 위에 그릴 선과 삼각형을 낸다(레벨 viewport마다, 그리는 프레임마다).
     virtual Result<void> AppendElements(const EditorViewportView& view,

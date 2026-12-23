@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 179)
+## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 180)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `MT`는 `LE/Private/LandscapeEdModeMirrorTool.cpp`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다. 구조와 설정, 붓의 공통 규칙은 8.9.2–8.9.6절이다.
 
@@ -62,7 +62,7 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 
 `TerrainRegionFrame`이 상자를 지형의 정점 좌표로 옮긴다. 복사, 붙이기, Region 붓, 그림이 같은 계산을 쓴다. 각도와 크기는 지형의 로컬 공간에서 재므로 scale이 음수인 지형에서도 맞다. `TerrainRegionPlacement`가 상자를 놓는 규칙이다(처음 자리, 고른 곳, 맞추기, snap).
 
-**복사본** `TerrainRegionClip`: 샘플 수, 샘플 간격(cm), 샘플마다 비율(0–1)과 높이(상자 바닥이 0, 천장이 1), 칠 layer마다 weight(없으면 높이만), 그리고 자기 id다. weight는 한 byte로 반올림한다. 모두 1인 비율과 모두 0인 weight는 빈 배열이다. 한 번 만들면 바뀌지 않는다.
+**복사본** `TerrainRegionClip`: 샘플 수, 복사한 상자의 크기(cm, 높이도), 샘플마다 비율(0–1)과 높이(상자 바닥이 0, 천장이 1), 칠 layer마다 weight(없으면 높이만), 그리고 자기 id다. weight는 한 byte로 반올림한다. 모두 1인 비율과 모두 0인 weight는 빈 배열이다. 한 번 만들면 바뀌지 않는다.
 
 **복사** `CopyTerrainRegion(world, 지형, layer, box, options)`(CT:1010–1260):
 
@@ -87,13 +87,17 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 
 **Region 붓의 값**(BR:838–937). `TerrainStrokeBrush`의 종류 하나(`TerrainBrushKind::Region`)이고 자리는 보지 않는다. 상자 안의 정점이 1이다. 변에 딱 닿은 정점은 들지 않는다(UE). `smoothsRegionEdge`면 `brushFalloff`로 가장자리를 줄인다. `T = (|gx|, |gy| · W / H)`, `F = W/2 · falloff`, `S = W/2 − F`일 때 `|T| > S`인 곳은 축마다 `1 − clamp((|Tᵢ| − S · |Tᵢ| / |T|) / F)`를 곱한 `r`의 `r²(3 − 2r)`이다. 끝으로 선택 영역의 mask를 곱한다. UE의 식은 상자의 가운데가 반 칸 어긋난다(BR:888). Rocks는 가운데를 맞춘다.
 
-**클립보드.** 복사하면 한 줄 헤더와 압축한 자료(Zstd, Base64)를 글자로 클립보드에 넣는다(`TerrainRegionText`). 헤더에는 형식 이름, 판, id가 있고 크기와 layer id는 압축한 자료에 있다. 자료의 checksum이 손상을 찾는다. 압축하기 전 256 MiB까지다. 다른 편집기 창에 붙일 수 있다(UE `ExportToClipboard`). 편집 모드를 켤 때와 붙이기 전에 헤더의 id만 보고, 가진 것과 다르면 읽어들인다. UE는 상자 Actor를 만들 때만 읽어서, 켜 둔 편집기는 다른 창의 복사를 받지 못한다. 손상된 글자는 `CorruptData`이고 Warning을 남기며 가진 복사본은 그대로다. 클립보드에 쓰지 못해도 복사본은 남고 Warning을 남긴다.
+**클립보드.** 복사하면 한 줄 헤더와 압축한 자료(Zstd, Base64)를 글자로 클립보드에 넣는다(`TerrainRegionText`). 헤더에는 형식 이름, 판, id가 있고 크기와 layer id는 압축한 자료에 있다. 자료의 checksum이 손상을 찾는다. 압축하기 전 256 MiB까지다. 다른 편집기 창에 붙일 수 있다(UE `ExportToClipboard`). 편집 모드를 켤 때, Paste 전, Copy/Paste 도구의 붓을 누르기 전에 헤더의 id만 보고, 가진 것과 다르면 읽어들인다. 읽어들이면 상자의 크기를 복사한 상자의 크기로 하고(자리와 회전은 그대로) 높이 맞춤을 0과 1로 되돌린다. 이 맞추기는 undo에 남지 않는다. UE는 상자 Actor를 만들 때만 읽어서, 켜 둔 편집기는 다른 창의 복사를 받지 못한다. 손상된 글자는 `CorruptData`이고 Warning을 남기며 가진 복사본은 그대로다. 클립보드에 쓰지 못해도 복사본은 남고 Warning을 남긴다.
 
 ### 편집기(TN7f3)
 
 **상자의 자리.** 대상 지형이 바뀌고 복사본이 없으면 지형 가운데에 component 하나 크기로 놓는다(GA:708–745). 복사본이 있으면 그대로 둔다. 높이는 그 자리 정점의 최소와 최대에 로컬 3씩 더한 것이다. 최소와 최대는 고른 edit layer의 값이다. UE는 병합된 충돌 높이를 써서, 아래 layer 위에 더하는 layer를 복사하면 값이 상자 밖으로 잘린다.
 
-**gizmo** `TerrainRegionGizmo`(도구가 CopyPaste일 때만). 자리는 상자 천장의 가운데다. 이동 XYZ, 회전 Z, 크기 XYZ다. 끌기 하나가 도구 문서의 undo 하나다. `regionSnap`이 Component나 Vertex면 상자의 첫 샘플을 지형의 그 간격에 맞추고 회전을 90도에 맞춘다. UE는 상자의 가운데를 맞춘다. 그러면 짝수 크기 상자의 샘플이 정점에서 반 칸 어긋나 복사가 흐려지고, component를 덮은 상자가 component의 경계에서 벗어난다. UE는 로컬 Z도 같은 간격에 맞춘다. 높이를 component 크기로 뛰게 할 까닭이 없어 따르지 않는다. 설정을 바꾸는 순간에도 맞춘다(UE).
+- 가운데에 component가 없으면 첫 component에 놓는다. component가 하나도 없으면 상자가 없다.
+- 도구가 Copy/Paste가 아닐 때 지형이 바뀌면 상자를 "아직 놓지 않음"(크기 0)으로 돌려 두고, 그 도구를 켜거나 복사할 때 놓는다. 놓는 것은 undo에 남지 않는다.
+- 편집 모드를 껐다 켜면 복사본과 함께 상자의 자리도 돌아온다. 복사본이 없거나, 돌아온 상자가 대상 지형에 닿지 않으면(다른 레벨을 열었을 때) 다시 놓는다.
+
+**gizmo** `TerrainRegionGizmo`(도구가 CopyPaste일 때만). 자리는 상자 천장의 가운데다. 이동 XYZ, 회전 Z, 크기 XYZ이고 viewport에서 고른 gizmo의 모드를 그대로 쓴다. 축은 늘 상자의 축이다. 크기를 바꾸면 바닥의 가운데가 제자리이고, X나 Y를 0 너머로 끌면 뒤집힌다. 높이는 뒤집히지 않고 1 cm에서 멈춘다. Esc는 끌기를 되돌린다. 끌기 하나가 도구 문서의 undo 하나다. `regionSnap`이 Component나 Vertex면 상자의 첫 샘플을 지형의 그 간격에 맞추고 회전을 90도에 맞춘다. UE는 상자의 가운데를 맞춘다. 그러면 짝수 크기 상자의 샘플이 정점에서 반 칸 어긋나 복사가 흐려지고, component를 덮은 상자가 component의 경계에서 벗어난다. UE는 로컬 Z도 같은 간격에 맞춘다. 높이를 component 크기로 뛰게 할 까닭이 없어 따르지 않는다. 설정을 바꾸는 순간에도 맞춘다(UE). 설정과 상자가 undo 하나로 바뀐다.
 
 **명령.**
 
@@ -101,13 +105,15 @@ UE의 상자는 레벨에 놓이는 임시 Actor(`ALandscapeGizmoActiveActor`)�
 | --- | --- | --- |
 | Copy(Ctrl+C) | Select, Mask, Copy/Paste 도구 | 상자를 영역(없으면 고른 component)에 맞추고, 복사하고, Copy/Paste 도구가 된다(EM:1700–1725). 고른 것이 없으면 상자는 그대로다. 레벨의 undo는 없다 |
 | Paste(Ctrl+V) | 같음 | 상자 전체를 붙이고 Copy/Paste 도구가 된다. Transaction "Terrain Editing: Region Copy/Paste" 하나다. 고칠 수 없는 layer거나 복사본이 없으면 창으로 까닭을 보인다(`NoCopiedRegion`) |
-| 붓 누름 | Copy/Paste 도구 | 붓이 지나간 곳에만 붙인다. Region 붓이면 누름 하나가 상자 전체다 |
+| 붓 누름 | Copy/Paste 도구 | 붓이 지나간 곳에만 붙인다. Region 붓이면 누름 하나가 상자 전체이고, 끌어도 되풀이하지 않는다. 복사본이 없으면 붓을 붙일 수 없는 색으로 그리고, 누르면 까닭을 창으로 보인다 |
 
 다른 도구에서는 두 명령을 레벨에 넘긴다(UE). Cut은 지금처럼 막는다.
 
-**단추**(Tool Settings, UE 차례와 문구): "Copy Data to Gizmo"(상자를 그대로 두고 복사), "Fit Gizmo to Selected Regions", "Fit Height Values to Gizmo Size", "Clear Gizmo Data". 셋째는 복사본 높이의 최소와 최대가 상자의 바닥과 천장이 되게 하는 값(`regionHeightBase`, `regionHeightScale`)을 도구 문서에 쓴다. 새로 복사하면 0과 1로 돌아간다. UE는 앞 값이 남아 새 복사본이 어긋난다. 넷째는 복사본을 버리고, 클립보드에 있는 것이 지형 영역이면 함께 비운다. 복사본이 없으면 셋째와 넷째 단추는 꺼진다.
+창은 명령을 낸 화면 위에 떠야 하므로 `EditorMode::RunEditCommand`가 그 요소를 함께 받는다(RocksStrata 51장). 복사할 것이 상자 안에 없으면 Warning을 남기고 가진 복사본을 지키며 도구도 그대로다.
 
-**설정 줄.** Tool Strength, Paste Mode, "Gizmo copy/paste all layers", Gizmo Location, Gizmo Rotation, Gizmo Size, "Snap Gizmo to Terrain grid", "Use Smooth Gizmo Brush", 그리고 다른 붓 도구와 같은 붓 줄과 Select Mask 줄이다. Region 붓이면 붓 크기와 모양 줄, Tool Strength가 없고 감쇠는 있다. UE는 상자의 회전과 크기를 Actor의 Details에서 보인다. Paste Mode, 전부 복사, snap, 부드러운 가장자리는 사용자 설정에 저장하고 상자는 저장하지 않는다.
+**단추**(Tool Settings, UE 차례와 문구): "Copy Data to Gizmo"(상자를 그대로 두고 복사), "Fit Gizmo to Selected Regions", "Fit Height Values to Gizmo Size", "Clear Gizmo Data". 셋째는 복사본 높이의 최소와 최대가 상자의 바닥과 천장이 되게 하는 값(`regionHeightBase`, `regionHeightScale`)을 도구 문서에 쓴다. 새로 복사하면 0과 1로 돌아간다. UE는 앞 값이 남아 새 복사본이 어긋난다. 넷째는 복사본을 버리고, 클립보드에 있는 것이 지형 영역이면 함께 비운다. 복사본이 없으면 셋째와 넷째 단추는 꺼지고, 고른 영역과 component가 없으면 둘째 단추가 꺼진다.
+
+**설정 줄.** Tool Strength, Paste Mode, "Gizmo copy/paste all layers", Gizmo Location, Gizmo Rotation, Gizmo Size, "Snap Gizmo to Terrain grid", "Use Smooth Gizmo Brush", 그리고 다른 붓 도구와 같은 붓 줄과 Select Mask 줄이다. Region 붓이면 붓 크기와 모양 줄, Tool Strength, 움직이지 않아도 적용이 없고 감쇠는 있다. 크기와 세기 단축키도 없다. UE는 상자의 회전과 크기를 Actor의 Details에서 보인다. Paste Mode, 전부 복사, snap, 부드러운 가장자리는 사용자 설정에 저장하고 상자는 저장하지 않는다.
 
 **붓.** Circle, Alpha, Pattern, Region이다(UE `BrushSet_Gizmo`). `TerrainBrushKind::Region`을 더한다. 이 붓은 이 도구에만 있다.
 

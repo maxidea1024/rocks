@@ -30,8 +30,8 @@ bool TerrainRegionClip::IsValid() const noexcept {
     const bool hasSize =
         samples.x > 0 && samples.y > 0 && samples.x <= MaxSide && samples.y <= MaxSide &&
         static_cast<int64>(samples.x) * static_cast<int64>(samples.y) <= MaxSamples;
-    if (!hasSize || !math::IsFinite(spacing.x) || !math::IsFinite(spacing.y) ||
-        !(spacing.x > 0.0) || !(spacing.y > 0.0)) {
+    if (!hasSize || !math::IsFinite(size.x) || !math::IsFinite(size.y) || !math::IsFinite(size.z) ||
+        !(size.x > 0.0) || !(size.y > 0.0) || !(size.z > 0.0)) {
         return false;
     }
 

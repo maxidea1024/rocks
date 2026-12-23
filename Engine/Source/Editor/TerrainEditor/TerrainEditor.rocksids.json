@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::region",
+      "id": "fd7ffd31679b42ce9b5f8b5811ac473f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::sculpt",
       "id": "8bba8aeb4a6c402abc4a7ebb8e9f6eb0",
       "aliases": [],
@@ -61,6 +68,34 @@
       "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::terrainEditorControlType",
       "id": "101ebfcc2a84466880ae8d86facd69ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::copiesAllLayers",
+      "id": "9641ed08d6984f6b88dcbad0b371b214",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::pasteMode",
+      "id": "077adaeb07e04e2bbe3f28f258dba2a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::smoothsEdge",
+      "id": "a8bac4104f304ba2a09221a6b28bee52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::snap",
+      "id": "16cc9296d5f546a5afee110db9875373",
       "aliases": [],
       "retired": false
     },
@@ -157,6 +192,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::region",
+      "id": "2bd899e777214c52b22b8a147f7defcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionHeightBase",
+      "id": "7ddf1363e20640998c8721e64ca64bf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionHeightScale",
+      "id": "2679950f169c416b8e827c15f364a0d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionLocation",
+      "id": "a8dfcbfaae244301b2addcfe15513b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionRotation",
+      "id": "797aa11975b04aeb93bacf3c348333f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionSize",
+      "id": "ca8e49c907d94411bbea68aae2667057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::rotation",
       "id": "cbde2bf1dc4e4c278acb45bf54090b70",
       "aliases": [],
@@ -194,6 +271,20 @@
       "kind": "type",
       "name": "rocks::TerrainEditorUserSettings",
       "id": "77d742edc9b94a639ea13c6c250b05b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainRegionSnap",
+      "id": "00172a0558b94e7da788aa26be4855fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainRegionToolValues",
+      "id": "6a2cae99d3dd43d3a8a1bb019ef0f763",
       "aliases": [],
       "retired": false
     },

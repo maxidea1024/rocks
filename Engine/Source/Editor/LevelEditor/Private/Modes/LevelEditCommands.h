@@ -9,6 +9,7 @@ namespace rocks::ui {
 
 class CommandList;
 class CommandSet;
+class Element;
 
 } // namespace rocks::ui
 
@@ -26,7 +27,8 @@ class ShellTryoutState;
 // - Skip이면 Delete는 원래 동작(deleteSelection)이고 나머지는 꺼진다.
 //
 // 사용 예(패널 — 명령 목록보다 먼저 선언한다):
-//   edits_.Initialize({.modes = args_.modes, .tryout = args_.tryout, .isDraggingGizmo = ...,
+//   edits_.Initialize({.owner = this, .modes = args_.modes, .tryout = args_.tryout,
+//   .isDraggingGizmo = ...,
 //                      .canDelete = ..., .deleteSelection = ...});
 //   auto mapped = edits_.Map(*list, *genericSet);
 //
@@ -34,6 +36,8 @@ class ShellTryoutState;
 class LevelEditCommands final {
 public:
     struct Args {
+        // 명령을 내는 요소다. 비우면 안 된다(계약). 모드가 창을 띄울 때 이 요소의 창 위에 띄운다.
+        const ui::Element* owner = nullptr;
         // null이면 모드가 없다.
         EditorModeManager* modes = nullptr;
         const ShellTryoutState* tryout = nullptr;

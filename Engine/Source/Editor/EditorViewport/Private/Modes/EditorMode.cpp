@@ -87,8 +87,9 @@ EditorModeEditState EditorMode::EditCommandState(EditorModeEdit edit) const noex
     return EditorModeEditState::Skip;
 }
 
-void EditorMode::RunEditCommand(EditorModeEdit edit) noexcept {
+void EditorMode::RunEditCommand(EditorModeEdit edit, const ui::Element& from) noexcept {
     (void)edit;
+    (void)from;
 }
 
 Result<void> EditorMode::AppendElements(const EditorViewportView& view,

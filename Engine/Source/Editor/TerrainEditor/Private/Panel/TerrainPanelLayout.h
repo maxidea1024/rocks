@@ -195,6 +195,9 @@ private:
     Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     Result<void> AddMirrorRows(editor::InspectorLayoutBuilder& layout,
                                StringView category) noexcept;
+    // Copy/Paste의 단추 줄이다. 설정 줄은 다른 도구처럼 테이블에 있다.
+    Result<void> AddRegionButtons(editor::InspectorLayoutBuilder& layout,
+                                  StringView category) noexcept;
 
     // 만든 칸을 기억하고 지금 값을 넣는다.
     ElementResult Keep(const SharedPtr<ui::Element>& element,
@@ -230,6 +233,11 @@ private:
     ElementResult MakeRampHint(Allocator& allocator) noexcept;
     ElementResult MakeRampButtons(Allocator& allocator) noexcept;
     ElementResult MakeMirrorButtons(Allocator& allocator) noexcept;
+    ElementResult MakeRegionCopy(Allocator& allocator) noexcept;
+    ElementResult MakeRegionFit(Allocator& allocator) noexcept;
+    ElementResult MakeRegionFitHeights(Allocator& allocator) noexcept;
+    ElementResult MakeRegionClear(Allocator& allocator) noexcept;
+    ElementResult MakeRegionSnapCell(Allocator& allocator) noexcept;
     Result<void> SyncFlattenHeight(const TerrainSculptValues& sculpt,
                                    ui::NumericEntryBox& box) noexcept;
     // cm를 끌거나 치는 칸이다. 큰 값은 m나 km로 보인다.
@@ -293,6 +301,10 @@ private:
     void PressAddRamp() noexcept;
     void PressRecenterMirror() noexcept;
     void PressApplyMirror() noexcept;
+    void PressRegionCopy() noexcept;
+    void PressRegionFit() noexcept;
+    void PressRegionFitHeights() noexcept;
+    void PressRegionClear() noexcept;
 
     Allocator& allocator_;
     TerrainEditMode* mode_ = nullptr;

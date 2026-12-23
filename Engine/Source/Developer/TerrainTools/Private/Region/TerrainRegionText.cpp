@@ -1,7 +1,7 @@
 // 복사본의 클립보드 글자(Docs/Design/Terrain 8.9.7절).
 //
 // 압축하기 전의 자료(little-endian, 빈틈없이):
-//   Guid id, int32 samples.x, int32 samples.y, double spacing.x, double spacing.y,
+//   Guid id, int32 samples.x, int32 samples.y, double size.x, double size.y, double size.z,
 //   uint32 비율이 있는지, uint32 layer 수,
 //   float 높이[n], (있으면) float 비율[n],
 //   layer마다: Guid layerInfo, uint32 칠이 있는지, (있으면) uint8 weight[n]
@@ -110,9 +110,9 @@ Result<void> RegionTextDecode(RegionTextReader& reader, TerrainRegionClip& clip)
     uint32 hasRatios = 0;
     uint32 layerCount = 0;
     if (!reader.Take(clip.id) || !reader.Take(clip.samples.x) || !reader.Take(clip.samples.y) ||
-        !reader.Take(clip.spacing.x) || !reader.Take(clip.spacing.y) || !reader.Take(hasRatios) ||
-        !reader.Take(layerCount) || clip.samples.x < 1 || clip.samples.y < 1 ||
-        clip.samples.x > TerrainRegionClip::MaxSide ||
+        !reader.Take(clip.size.x) || !reader.Take(clip.size.y) || !reader.Take(clip.size.z) ||
+        !reader.Take(hasRatios) || !reader.Take(layerCount) || clip.samples.x < 1 ||
+        clip.samples.y < 1 || clip.samples.x > TerrainRegionClip::MaxSide ||
         clip.samples.y > TerrainRegionClip::MaxSide) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -180,8 +180,9 @@ Result<String> TerrainRegionText::Write(const TerrainRegionClip& clip) noexcept 
         writer.Add(clip.id);
         writer.Add(clip.samples.x);
         writer.Add(clip.samples.y);
-        writer.Add(clip.spacing.x);
-        writer.Add(clip.spacing.y);
+        writer.Add(clip.size.x);
+        writer.Add(clip.size.y);
+        writer.Add(clip.size.z);
         writer.Add(static_cast<uint32>(clip.ratios.IsEmpty() ? 0 : 1));
         writer.Add(static_cast<uint32>(clip.layers.Size()));
         writer.AddAll(clip.heights);
@@ -269,8 +270,12 @@ Optional<Guid> TerrainRegionText::FindId(StringView text) noexcept {
 Result<SharedPtr<const TerrainRegionClip>> TerrainRegionText::Read(StringView text) noexcept {
     using ReadResult = Result<SharedPtr<const TerrainRegionClip>>;
     const Optional<Guid> id = FindId(text);
-    const usize body =
-        RegionTextStart.ByteCount() + RegionTextVersion.ByteCount() + RegionTextIdLength;
+    usize body = RegionTextStart.ByteCount() + RegionTextVersion.ByteCount() + RegionTextIdLength;
+    // Windows 클립보드는 줄바꿈을 CRLF로 바꾼다.
+    if (body < text.ByteCount() && text.Data()[body] == '\r') {
+        ++body;
+    }
+
     if (!id || text.ByteCount() <= body || text.Data()[body] != '\n' ||
         StringView(text.Data() + RegionTextStart.ByteCount(), RegionTextVersion.ByteCount()) !=
             RegionTextVersion) {

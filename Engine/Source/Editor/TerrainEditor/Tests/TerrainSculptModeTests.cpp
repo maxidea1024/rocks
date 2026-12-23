@@ -42,10 +42,10 @@ TEST(TerrainSculptMode_ModesRememberTools) {
     mode.StepTool(-1);
     CHECK(mode.Tool() == TerrainToolKind::Sculpt);
     const TerrainToolKind order[] = {
-        TerrainToolKind::Erase, TerrainToolKind::Smooth,     TerrainToolKind::Flatten,
-        TerrainToolKind::Ramp,  TerrainToolKind::Erosion,    TerrainToolKind::HydroErosion,
-        TerrainToolKind::Noise, TerrainToolKind::Visibility, TerrainToolKind::Mirror,
-        TerrainToolKind::Mask,  TerrainToolKind::Mask};
+        TerrainToolKind::Erase,     TerrainToolKind::Smooth,     TerrainToolKind::Flatten,
+        TerrainToolKind::Ramp,      TerrainToolKind::Erosion,    TerrainToolKind::HydroErosion,
+        TerrainToolKind::Noise,     TerrainToolKind::Visibility, TerrainToolKind::Mirror,
+        TerrainToolKind::CopyPaste, TerrainToolKind::Mask,       TerrainToolKind::Mask};
     for (const TerrainToolKind next : order) {
         mode.StepTool(1);
         CHECK(mode.Tool() == next);

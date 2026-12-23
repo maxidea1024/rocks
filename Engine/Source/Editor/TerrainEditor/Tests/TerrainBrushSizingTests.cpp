@@ -83,8 +83,10 @@ TEST(TerrainBrushSizing_ToolTable) {
             // 경사로는 점 둘로, Mirror는 선 하나로 만들어 붓이 없다.
             const bool hasBrush = mode == TerrainToolMode::Sculpt &&
                                   kind != TerrainToolKind::Ramp && kind != TerrainToolKind::Mirror;
-            const bool isHeight =
-                hasBrush && kind != TerrainToolKind::Visibility && kind != TerrainToolKind::Mask;
+            // 붙이기는 칠도 고친다.
+            const bool isHeight = hasBrush && kind != TerrainToolKind::Visibility &&
+                                  kind != TerrainToolKind::Mask &&
+                                  kind != TerrainToolKind::CopyPaste;
             CHECK(TerrainSculptToolOf(kind).HasValue() == isHeight);
             // 구멍은 있거나 없으므로 세기가 없다.
             const bool hasStrength = hasBrush && kind != TerrainToolKind::Visibility;
@@ -100,6 +102,9 @@ TEST(TerrainBrushSizing_ToolTable) {
     CHECK(*TerrainSculptToolOf(TerrainToolKind::Flatten) == TerrainSculptTool::Flatten);
     CHECK(TerrainBrushesOf(TerrainToolKind::Sculpt).Size() == TerrainBrushKindCount - 1);
     CHECK(TerrainBrushesOf(TerrainToolKind::Erase).Size() == 1);
+    const Span<const TerrainBrushKind> paste = TerrainBrushesOf(TerrainToolKind::CopyPaste);
+    REQUIRE(paste.Size() == 4);
+    CHECK(paste[3] == TerrainBrushKind::Region);
     for (const TerrainToolKind kind :
          {TerrainToolKind::Smooth, TerrainToolKind::Flatten, TerrainToolKind::Erosion,
           TerrainToolKind::HydroErosion, TerrainToolKind::Noise, TerrainToolKind::Visibility,

@@ -11,6 +11,7 @@
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainEditor/Tools/TerrainRegionToolValues.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -47,6 +48,11 @@ public:
                              .numSubsections = sectionsPerComponent,
                              .componentCountX = componentCount.x,
                              .componentCountY = componentCount.y};
+    }
+
+    // 영역 상자를 놓았는지다. 크기 0이 놓지 않음이다.
+    bool HasRegion() const noexcept {
+        return !(regionSize == Vec3d::Zero());
     }
 
     // 새 지형의 section 한 변 quad 수다(TerrainSizing의 허용 값).
@@ -133,6 +139,35 @@ public:
     // Mirror 도구의 값이다.
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Mirror")
     TerrainMirrorValues mirror;
+
+    // Copy/Paste 도구의 값이다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Region")
+    TerrainRegionToolValues region;
+
+    // 영역 상자 바닥의 가운데(World)다. 아래 다섯은 지형과 복사본마다 다른 값이라 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Location",
+                   Units = "Centimeters", Help = "The center of the bottom of the region gizmo.")
+    Vec3d regionLocation;
+
+    // 영역 상자가 지형에 대해 돈 각도다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Rotation",
+                   Units = "Degrees",
+                   Help = "The rotation of the region gizmo around the Z axis of the terrain.")
+    double regionRotation = 0.0;
+
+    // 영역 상자의 크기다. 0이면 아직 놓지 않았고, 편집 모드가 도구를 켤 때 놓는다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Size",
+                   Units = "Centimeters",
+                   Help = "The size of the region gizmo. A negative X or Y flips the pasted data "
+                          "along that axis.")
+    Vec3d regionSize;
+
+    // 복사본의 높이를 상자에 맞추는 값이다(TerrainRegionHeightFit). 패널에는 줄이 없다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Height Base")
+    double regionHeightBase = 0.0;
+
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Gizmo Height Scale")
+    double regionHeightScale = 1.0;
 
     // 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Apply Without Moving",

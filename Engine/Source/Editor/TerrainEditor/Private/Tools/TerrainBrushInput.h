@@ -16,7 +16,8 @@ struct TerrainStrokeBrush;
 struct TerrainBrushInput {
     const TerrainSculptValues& values;
     const TerrainStrokeBrush& brush;
-    // 앞 적용 뒤에 모은 자리다. 비어 있지 않다.
+    // 앞 적용 뒤에 모은 자리다. 누름이면 비어 있지 않다. Paste 명령은 자리를 보지 않는 Region
+    // 붓으로 비워 준다.
     Span<const TerrainBrushPosition> positions;
     // 앞 적용에서 지난 시간(초)이다.
     double seconds;

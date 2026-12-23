@@ -8,7 +8,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
-#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Region/TerrainRegionClipLayer.h>
@@ -29,8 +29,9 @@ struct ROCKS_TERRAINTOOLS_API TerrainRegionClip {
     // 복사할 때마다 다르다. 클립보드의 글자가 이미 가진 복사본인지 이 값으로 안다.
     Guid id;
     IntVec2 samples;
-    // 샘플 사이의 거리(cm)다. 다른 편집기에서 받은 복사본의 처음 크기를 정하는 데 쓴다.
-    Vec2d spacing;
+    // 복사한 상자의 크기(cm, 모두 0보다 큼)다. 다른 편집기에서 받은 복사본의 상자를 이 크기로
+    // 놓는다.
+    Vec3d size;
     // 상자의 바닥이 0, 천장이 1이다.
     Array<float> heights{TerrainAllocator()};
     // 샘플마다 얼마나 복사되었는지(0–1)다. 비어 있으면 모두 1이다.

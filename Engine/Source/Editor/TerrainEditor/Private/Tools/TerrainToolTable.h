@@ -12,7 +12,7 @@
 namespace rocks {
 
 // 도구가 드는 탭과 순서, 높이를 고치는 도구의 종류, 그리고 도구가 쓸 수 있는 붓이다(Docs/Design/
-// Terrain 8.9.3–8.9.6절).
+// Terrain 8.9.3–8.9.7절).
 //
 // 사용 예:
 //   for (const TerrainToolKind kind : TerrainToolsOf(TerrainToolMode::Sculpt)) { ... 단추 하나 ...
@@ -25,7 +25,7 @@ TerrainToolMode TerrainToolModeOf(TerrainToolKind kind) noexcept;
 Span<const TerrainToolKind> TerrainToolsOf(TerrainToolMode mode) noexcept;
 
 // 붓으로 높이를 고치는 도구면 그 종류다. 아니면 비어 있다(경사로와 Mirror는
-// 붓을 쓰지 않고, Visibility와 Mask는 높이를 고치지 않는다).
+// 붓을 쓰지 않고, Visibility와 Mask는 높이를 고치지 않고, Copy/Paste는 칠도 고친다).
 Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept;
 
 // kind가 쓸 수 있는 붓을 단추 순서로 준다(UE ValidBrushes). 첫 붓이 처음 붓이다. 비어 있으면
@@ -33,7 +33,8 @@ Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept;
 Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept;
 
 // 붓의 세기(TerrainSculptValues::strength)를 쓰는 도구인지다. 구멍은 있거나 없으므로 Visibility는
-// 쓰지 않는다. 붓이 없는 경사로와 Mirror도 쓰지 않는다.
+// 쓰지 않는다. 붓이 없는 경사로와 Mirror도 쓰지 않는다. Copy/Paste는 참이지만 Region 붓은 세기를
+// 보지 않는다.
 bool UsesTerrainBrushStrength(TerrainToolKind kind) noexcept;
 
 // 선택 영역을 붓의 mask로 쓰는 설정을 보이는 도구인지다(UE SupportsMask). Visibility는 거짓이지만

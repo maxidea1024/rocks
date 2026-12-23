@@ -14,6 +14,9 @@
 #include "../Tools/TerrainMirrorTool.h"
 #include "../Tools/TerrainNewTool.h"
 #include "../Tools/TerrainRampTool.h"
+#include "../Tools/TerrainRegionClipboard.h"
+#include "../Tools/TerrainRegionGizmo.h"
+#include "../Tools/TerrainRegionToolState.h"
 #include "../Tools/TerrainSelectTool.h"
 #include "../Tools/TerrainToolHit.h"
 #include "../Tools/TerrainToolKind.h"
@@ -33,6 +36,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -49,10 +53,13 @@
 #include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <TerrainTools/World/TerrainStrokeBrush.h>
+#include <UiFramework/Application/Platform.h>
 
 namespace rocks {
 
 class TerrainEditorWorldService;
+class TerrainPasteEffect;
+struct TerrainRegionClip;
 
 namespace editor {
 
@@ -79,10 +86,11 @@ public:
     static constexpr StringView Id = "Terrain";
     static constexpr int32 Order = 300;
 
-    // service와 modes는 이 객체보다 오래 산다.
+    // service와 modes는 이 객체보다 오래 산다. platform은 복사한 영역을 주고받는 클립보드다. 시험은
+    // 진짜 클립보드 대신 가짜를 준다.
     TerrainEditMode(Allocator& allocator, TerrainEditorWorldService& service,
-                    editor::EditorModeManager& modes,
-                    UniquePtr<TerrainEditPrompter> prompter) noexcept;
+                    editor::EditorModeManager& modes, UniquePtr<TerrainEditPrompter> prompter,
+                    const ui::Platform& platform) noexcept;
     ~TerrainEditMode() override;
 
     // 오류: 열린 레벨이 없으면 NotReady, 도구 문서를 만들지 못하거나 구독하지 못하면 그 오류.
@@ -116,11 +124,11 @@ public:
     bool SetBrushKind(TerrainBrushKind kind) noexcept;
 
     // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 다른 붓은 반경, 경사로는 폭이다.
-    // 도구 설정의 undo 하나다. 크기가 없는 Mirror에서는 아무 일도 없다.
+    // 도구 설정의 undo 하나다. 크기가 없는 Mirror와 Region 붓에서는 아무 일도 없다.
     void StepBrushSize(int32 step) noexcept;
-    // 붓의 감쇠를 한 걸음 바꾼다. 감쇠를 쓰는 붓(Circle, Pattern)이 아니면 아무 일도 없다.
+    // 붓의 감쇠를 한 걸음 바꾼다. 감쇠를 쓰는 붓(Circle, Pattern, Region)이 아니면 아무 일도 없다.
     void StepBrushFalloff(int32 step) noexcept;
-    // 도구의 세기를 한 걸음 바꾼다. 세기를 쓰지 않는 도구면 아무 일도 없다.
+    // 도구의 세기를 한 걸음 바꾼다. 세기를 쓰지 않는 도구나 붓이면 아무 일도 없다.
     void StepBrushStrength(int32 step) noexcept;
     // 붓 그림의 각도를 한 걸음 바꾼다. 지금 붓이 그 값을 쓰지 않으면 아무 일도 없다.
     void StepBrushRotation(int32 step) noexcept;
@@ -188,6 +196,28 @@ public:
     // 선을 지형 가운데로 옮긴다(도구 설정의 undo 하나). Mirror 도구가 아니거나 편집할 수 없으면
     // 아무 일도 없다.
     void RecenterMirror() noexcept;
+
+    // --- Copy/Paste(8.9.7절). 아래 동작은 Copy/Paste 도구가 아니거나, 편집할 수 없거나, 상자를
+    // 끄는 중이면 아무 일도 없다.
+
+    // 복사한 영역이 있는지다(높이를 맞추고 비우는 단추가 켜지는 때).
+    bool HasCopiedRegion() const noexcept {
+        return !!clip_;
+    }
+    // 상자를 맞출 선택 영역이나 고른 component가 있는지다(맞추기 단추가 켜지는 때).
+    bool CanFitRegion() const noexcept;
+    // 상자 안을 복사하고 클립보드에도 넣는다. fitsSelection이면 상자를 먼저 고른 곳에 맞춘다(도구
+    // 설정의 undo 하나). Select와 Mask 도구에서도 듣고, 끝나면 Copy/Paste 도구가 된다. 복사할 것이
+    // 없으면 Warning을 남기고 앞의 복사본을 지킨다.
+    void CopyRegion(bool fitsSelection) noexcept;
+    // 상자를 선택 영역이나 고른 component에 맞춘다(도구 설정의 undo 하나).
+    void FitRegion() noexcept;
+    // 복사한 높이의 최소와 최대를 상자의 바닥과 천장에 맞춘다(도구 설정의 undo 하나).
+    void FitRegionHeights() noexcept;
+    // 복사한 영역을 버린다. 클립보드에 지형 영역이 있으면 함께 비운다.
+    void ClearCopiedRegion() noexcept;
+    // 상자를 맞추는 간격을 바꾸고 바로 맞춘다(도구 설정의 undo 하나).
+    void SetRegionSnap(TerrainRegionSnap snap) noexcept;
 
     // 포인터가 편집 viewport 위에 있는지다. 카메라를 끄는 동안에도 참이다.
     bool IsPointerInside() const noexcept {
@@ -272,6 +302,7 @@ public:
     bool AllowsSelection(ObjectHandle actor) const noexcept override;
     editor::EditorModeEditState
     EditCommandState(editor::EditorModeEdit edit) const noexcept override;
+    void RunEditCommand(editor::EditorModeEdit edit, const ui::Element& from) noexcept override;
     Result<void> AppendElements(const editor::EditorViewportView& view,
                                 editor::SceneViewElements& elements) noexcept override;
     SharedPtr<const ui::CommandList> Commands() const noexcept override;
@@ -345,6 +376,8 @@ private:
     Optional<TerrainToolPreferences::Values> ReadValues() const noexcept;
     int32 BrushSize() const noexcept;
     bool UsesBrushFalloff() const noexcept;
+    // 지금 도구와 붓이 세기를 쓰는지다. Region 붓은 상자를 그대로 붙인다.
+    bool UsesBrushStrength() const noexcept;
     bool CanRotateBrush() const noexcept;
     // values의 붓 텍스처를 읽은 그림이다. 그림을 쓰지 않는 붓이거나 읽지 못하면 비어 있다.
     SharedPtr<const TerrainBrushImage>
@@ -354,12 +387,15 @@ private:
     // 지금 도구의 누름 하나가 고칠 것이다. 붓 도구일 때만 부른다. 오류: 할당 실패.
     Result<UniquePtr<TerrainBrushEffect>> MakeBrushEffect() noexcept;
     // hit에 붓을 댈 수 없는 까닭이다: Visibility가 구멍을 보일 수 없는 component를 덮으면
-    // NoHoleMaterial이다. 다른 도구는 늘 None이다. 오류는 TerrainHoleEffect::CanApply의 것이다.
+    // NoHoleMaterial, Copy/Paste에 복사한 영역이 없으면 NoCopiedRegion이다. 다른 도구는 늘
+    // None이다. 오류는 TerrainHoleEffect::CanApply의 것이다.
     Result<TerrainEditBlock> PlaceBlock(const TerrainToolHit& hit,
                                         const TerrainToolPreferences::Values& values) noexcept;
-    // 포인터가 멈춰 있어도 이어서 적용하는지다. 구멍은 같은 자리에 또 내도 같다.
+    // 포인터가 멈춰 있어도 이어서 적용하는지다. 구멍은 같은 자리에 또 내도 같고, Region 붓은 누름
+    // 하나에 한 번만 붙인다.
     bool AppliesWithoutMoving(const TerrainToolPreferences::Values& values) const noexcept {
-        return values.applyWithoutMovingSculpt && kind_ != TerrainToolKind::Visibility;
+        return values.applyWithoutMovingSculpt && kind_ != TerrainToolKind::Visibility &&
+               BrushKind() != TerrainBrushKind::Region;
     }
     // 포인터가 움직인 방향을 Alpha 붓의 각도로 적는다.
     void TrackDirection(const editor::EditorViewportView& view) noexcept;
@@ -433,6 +469,31 @@ private:
     Optional<Vec2d> MirrorPoint() const noexcept;
     // 선을 대상 지형의 처음 자리에 놓는다. undo에 남지 않는다.
     void PlaceMirrorPoint() noexcept;
+
+    // Copy와 Paste 명령을 모드가 하는 도구인지다.
+    bool UsesRegionCommands() const noexcept;
+    // 처음 놓는 상자다: 지형 가운데의 component 하나. 복사본이 있으면 크기는 복사한 상자의 것이다.
+    // 놓을 곳이 없으면 비어 있다.
+    Optional<TerrainRegionBox> DefaultRegion() const noexcept;
+    // 선택 영역이나 고른 component에 맞춘 상자다. 고른 것이 없으면 비어 있다.
+    Optional<TerrainRegionBox> SelectedRegion() const noexcept;
+    // 상자를 아직 놓지 않았으면 처음 자리에 놓는다. 상자가 없으면 거짓이다. 아래 셋과 함께 undo에
+    // 남지 않는다.
+    bool EnsureRegionPlaced() noexcept;
+    // 상자를 놓지 않은 것으로 돌리고, Copy/Paste 도구면 처음 자리에 놓는다.
+    void ResetRegion() noexcept;
+    // 상자가 대상 지형에 닿지 않으면 ResetRegion이다.
+    void ResetDistantRegion() noexcept;
+    // clip을 가진 복사본으로 하고 높이 맞춤을 되돌린다. null이면 버린다.
+    void KeepRegionClip(SharedPtr<const TerrainRegionClip>&& clip) noexcept;
+    // 클립보드에 새 복사본이 있으면 받고 상자를 그 크기로 바꾼다.
+    void ImportRegion() noexcept;
+    // 상자 전체를 붙일 수 없는 까닭이다.
+    TerrainEditBlock PasteBlock() const noexcept;
+    // 상자 전체를 붙이고 Copy/Paste 도구가 된다. 붙일 수 없는 까닭은 from이 붙은 창 위에 보인다.
+    void PasteRegion(const ui::Element& from) noexcept;
+    // 지금 상자와 설정으로 붙이는 것이다. 오류: 상자나 복사본이 없으면 NotReady, 할당 실패.
+    Result<UniquePtr<TerrainPasteEffect>> MakePasteEffect() noexcept;
     // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.
     void UpdateBrushValues() noexcept;
     bool CanPickFlattenHeight() const noexcept;
@@ -494,6 +555,7 @@ private:
     UniquePtr<TerrainNewTool> new_;
     UniquePtr<TerrainRampTool> ramp_;
     UniquePtr<TerrainMirrorTool> mirror_;
+    UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainToolStroke> stroke_;
     UniquePtr<TerrainBrushStroke> brush_;
     // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.
@@ -565,6 +627,11 @@ private:
     String importFolder_{TerrainAllocator()};
     TerrainNewNotice newNotice_ = TerrainNewNotice::None;
     TerrainViewMemory view_;
+
+    // 복사한 영역이다. 모드를 껐다 켜도 남고, 그때 상자도 keptRegion_으로 돌아온다.
+    TerrainRegionClipboard clipboard_;
+    SharedPtr<const TerrainRegionClip> clip_;
+    Optional<TerrainRegionToolState> keptRegion_;
 };
 
 // 지형 편집 모드를 modes에 등록한다. 토큰을 놓으면 모드가 끝나고 부서진다. 오류는
