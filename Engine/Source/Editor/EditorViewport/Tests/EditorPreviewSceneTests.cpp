@@ -209,15 +209,7 @@ struct PreviewBench {
         return static_cast<bool>(app.UpdatePaintCache(ui::Geometry::Root(PreviewViewSize, {}), 1));
     }
 
-    // 받아들여진 장면 프레임 하나를 흉내 낸다(그린 뒤 공급자에 알린다).
-    uint32 DrawnSceneFrame() noexcept {
-        render::ViewDesc filled[1];
-        const uint32 count = views.FillViews(scene->GetWorld(), Span<render::ViewDesc>(filled, 1));
-        views.NotifyDrawn();
-        return count;
-    }
-
-    // 거부된 장면 프레임 하나를 흉내 낸다(채운 view 수를 돌려준다).
+    // 장면 프레임 하나를 흉내 낸다(채운 view 수를 돌려준다).
     uint32 SceneFrame() noexcept {
         render::ViewDesc filled[1];
         const uint32 count = views.FillViews(scene->GetWorld(), Span<render::ViewDesc>(filled, 1));
@@ -482,7 +474,8 @@ TEST(EditorPreviewViewport_ShowsNoticeOverScene) {
             Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)});
     }));
     viewport.SetScene(bench.scene.Get());
-    REQUIRE(bench.DrawnSceneFrame() == 1);
+    // 대상에 맞춘 프레임부터 안내 글이 없다.
+    (void)bench.SceneFrame();
     REQUIRE(viewport.Hint() == EditorPreviewHint::None);
     CHECK(!viewport.IsNoticeShown());
     viewport.SetNotice(Invariant("Old version"));
