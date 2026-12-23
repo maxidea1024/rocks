@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -16,6 +17,7 @@
 #include <TerrainEditor/TerrainEditorHoleCheck.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
+#include <TerrainMaterial/TerrainMaterialLayers.h>
 #include <TerrainTools/Display/TerrainWorldDisplay.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
@@ -65,6 +67,21 @@ TerrainEditorHoleCheck* TerrainEditorWorldService::FindHoleCheck(const World& wo
 TerrainWorldDisplay* TerrainEditorWorldService::FindDisplay(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].display.Get() : nullptr;
+}
+
+Result<void> TerrainEditorWorldService::CollectMaterialLayers(const AssetId& material,
+                                                              NamePool& names,
+                                                              Array<Name>& out) noexcept {
+    out.Clear();
+    auto opened = TerrainEditorOpenAsset(services_, material);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    auto collected = CollectTerrainMaterialLayers(*opened.Value().set,
+                                                  opened.Value().representative, names, out);
+    return collected ? Result<void>::Success()
+                     : Result<void>::Failure(TerrainEditorAssetClassError(collected.Error()));
 }
 
 usize TerrainEditorWorldService::IndexOf(const World& world) const noexcept {

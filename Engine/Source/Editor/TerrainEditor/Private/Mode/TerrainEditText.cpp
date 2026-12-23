@@ -18,6 +18,14 @@ constexpr TextLiteral EditBlockNoOwner =
         "The Terrain actor that owns this terrain is not loaded, so components cannot be added or "
         "deleted. Load the level that contains it.");
 
+constexpr TextLiteral NewNoticeFileSize =
+    Loc("TerrainEditor.New.FileSizeChanged",
+        "The heightmap file now has a different size, so the terrain size was chosen again. Check "
+        "it and import again.");
+constexpr TextLiteral NewNoticeFailed =
+    Loc("TerrainEditor.New.CreateFailed",
+        "The terrain could not be created. The Output Log has the details.");
+
 constexpr TextLiteral NewToolNameText = Loc("TerrainEditor.Tool.New", "New");
 constexpr TextLiteral NewToolTipText =
     Loc("TerrainEditor.Tool.New.Description", "Create or import a new terrain.");
@@ -47,6 +55,19 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
     case TerrainEditBlock::NoOwner:
         return Text(EditBlockNoOwner);
     case TerrainEditBlock::None:
+        break;
+    }
+
+    return Text();
+}
+
+Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept {
+    switch (notice) {
+    case TerrainNewNotice::FileSizeChanged:
+        return Text(NewNoticeFileSize);
+    case TerrainNewNotice::CreateFailed:
+        return Text(NewNoticeFailed);
+    case TerrainNewNotice::None:
         break;
     }
 

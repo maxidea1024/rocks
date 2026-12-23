@@ -39,6 +39,38 @@ struct ImportTestFolder {
         return StringView(path, builder.ByteCount());
     }
 
+    void Delete(StringView name) noexcept {
+        const StringView target = Path(name);
+        (void)Files().Delete(target.Data(), target.ByteCount());
+    }
+
+    // 값이 height인 한 변 side 정점의 R16 파일을 쓴다.
+    bool WriteHeights(StringView name, int32 side, uint16 height) noexcept {
+        const StringView target = Path(name);
+        platform::File file;
+        if (!file.Open(Files(), target.Data(), target.ByteCount(),
+                       platform::FileOpenMode::CreateAlways)) {
+            return false;
+        }
+
+        for (int32 index = 0; index < side * side; ++index) {
+            if (!file.WriteAll(&height, sizeof(height)).status) {
+                return false;
+            }
+        }
+
+        return static_cast<bool>(file.Close());
+    }
+
+    bool WriteText(StringView name, StringView text) noexcept {
+        const StringView target = Path(name);
+        platform::File file;
+        return file.Open(Files(), target.Data(), target.ByteCount(),
+                         platform::FileOpenMode::CreateAlways) &&
+               file.WriteAll(text.Data(), text.ByteCount()).status &&
+               static_cast<bool>(file.Close());
+    }
+
     // 0으로 채운 bytes 크기 파일을 쓴다.
     bool Write(StringView name, usize bytes) noexcept {
         const StringView target = Path(name);

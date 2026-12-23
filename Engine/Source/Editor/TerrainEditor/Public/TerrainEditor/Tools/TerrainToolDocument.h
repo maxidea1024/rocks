@@ -76,6 +76,22 @@ public:
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).
     Result<void> SetPlacement(const TerrainNewPlacement& placement) noexcept;
+    // 새 지형의 scale 한 축(0–2)을 바꾼다. X와 Y는 함께 바뀌고, 0은 앞 값의 부호를 지킨 ±1이
+    // 된다(UE SetScale). 오류: 유한하지 않은 값은 InvalidArgument, 편집 명령의 거부와
+    // 실패(Warning).
+    Result<void> SetScaleAxis(int32 axis, double value) noexcept;
+    // 새 지형의 크기를 한 번에 바꾼다(undo 하나). component 수는 상한으로 자른다. 같으면 기록이
+    // 없다. title은 undo 메뉴에 보이는 이름이다. 오류: 유효하지 않은 section 크기는
+    // InvalidArgument, 편집 명령의 거부와 실패(Warning).
+    //
+    // 사용 예:
+    //   TerrainSizing sizing = settings.Sizing();
+    //   sizing.numSubsections = 2;
+    //   (void)document.SetSizing(sizing, "Change Sections Per Component");
+    Result<void> SetSizing(const TerrainSizing& sizing, StringView title) noexcept;
+    // 새 지형을 원점에 두고 월드를 덮는 크기로 바꾼다(undo 하나, 상한까지). 오류: 편집 명령의
+    // 거부와 실패(Warning).
+    Result<void> FillWorld() noexcept;
     // 가져올 높이 파일과 그에 맞는 새 지형 크기를 한 번에 바꾼다(undo 하나). sizing이 null이면
     // 크기는 그대로다. 같으면 기록이 없다. 오류: 허용 범위 밖 sizing은 InvalidArgument, 편집 명령의
     // 거부와 실패(Warning), 할당 실패 OutOfMemory.

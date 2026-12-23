@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"
+#include "TerrainNewSizing.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -27,7 +28,23 @@ constexpr ContextId TerrainToolContext{0x54455252544f4f4c, 1};
 constexpr StringView TerrainToolBrushTitle("Change Brush Size");
 constexpr StringView TerrainToolPlacementTitle("Change New Terrain Placement");
 constexpr StringView TerrainToolImportTitle("Change Heightmap File");
+constexpr StringView TerrainToolScaleTitle("Change Terrain Scale");
+constexpr StringView TerrainToolFillTitle("Terrain Fill World");
 constexpr usize TerrainToolMaxFields = 5;
+constexpr int32 TerrainToolScaleAxes = 3;
+
+bool IsSameSizing(const TerrainSizing& left, const TerrainSizing& right) noexcept {
+    return left.subsectionSizeQuads == right.subsectionSizeQuads &&
+           left.numSubsections == right.numSubsections &&
+           left.componentCountX == right.componentCountX &&
+           left.componentCountY == right.componentCountY;
+}
+
+void StoreSizing(const TerrainSizing& sizing, TerrainToolSettings& settings) noexcept {
+    settings.quadsPerSection = sizing.subsectionSizeQuads;
+    settings.sectionsPerComponent = sizing.numSubsections;
+    settings.componentCount = IntVec2(sizing.componentCountX, sizing.componentCountY);
+}
 
 bool IsFiniteVector(const Vec3d& value) noexcept {
     return platform::PlatformMath::IsFinite(value.x) && platform::PlatformMath::IsFinite(value.y) &&
@@ -234,6 +251,57 @@ Result<void> TerrainToolDocument::SetPlacement(const TerrainNewPlacement& placem
                       }));
 }
 
+Result<void> TerrainToolDocument::SetScaleAxis(int32 axis, double value) noexcept {
+    if (axis < 0 || axis >= TerrainToolScaleAxes || !platform::PlatformMath::IsFinite(value)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"scale"};
+    return Change(names, TerrainToolScaleTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [axis, value](TerrainToolSettings& settings) noexcept {
+                          const Vec3d scale =
+                              TerrainNewSizing::WithScaleAxis(settings.scale, axis, value);
+                          const bool isChanged = !(settings.scale == scale);
+                          settings.scale = scale;
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::SetSizing(const TerrainSizing& sizing,
+                                            StringView title) noexcept {
+    if (!TerrainSizing::IsValidSubsectionSizeQuads(sizing.subsectionSizeQuads) ||
+        !TerrainSizing::IsValidNumSubsections(sizing.numSubsections)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TerrainSizing wanted = TerrainNewSizing::Clamped(sizing);
+    const StringView names[] = {"quadsPerSection", "sectionsPerComponent", "componentCount"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&wanted](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = !IsSameSizing(settings.Sizing(), wanted);
+                          StoreSizing(wanted, settings);
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::FillWorld() noexcept {
+    const StringView names[] = {"componentCount", "location"};
+    return Change(names, TerrainToolFillTitle,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [](TerrainToolSettings& settings) noexcept {
+                          const TerrainSizing now = settings.Sizing();
+                          const TerrainSizing filled =
+                              TerrainNewSizing::FillWorld(now, settings.scale);
+                          const bool isChanged =
+                              !IsSameSizing(now, filled) || !(settings.location == Vec3d::Zero());
+                          StoreSizing(filled, settings);
+                          settings.location = Vec3d::Zero();
+                          return isChanged;
+                      }));
+}
+
 Result<void> TerrainToolDocument::SetImport(StringView file, bool flipY,
                                             const TerrainSizing* sizing) noexcept {
     if (sizing != nullptr) {
@@ -254,19 +322,12 @@ Result<void> TerrainToolDocument::SetImport(StringView file, bool flipY,
                       [&path, flipY, sizing](TerrainToolSettings& settings) noexcept {
                           const TerrainSizing now = settings.Sizing();
                           const TerrainSizing& wanted = sizing != nullptr ? *sizing : now;
-                          const bool isChanged =
-                              !(settings.heightmapFile.View() == path.View()) ||
-                              settings.flipYAxis != flipY ||
-                              now.subsectionSizeQuads != wanted.subsectionSizeQuads ||
-                              now.numSubsections != wanted.numSubsections ||
-                              now.componentCountX != wanted.componentCountX ||
-                              now.componentCountY != wanted.componentCountY;
+                          const bool isChanged = !(settings.heightmapFile.View() == path.View()) ||
+                                                 settings.flipYAxis != flipY ||
+                                                 !IsSameSizing(now, wanted);
                           settings.heightmapFile = Move(path);
                           settings.flipYAxis = flipY;
-                          settings.quadsPerSection = wanted.subsectionSizeQuads;
-                          settings.sectionsPerComponent = wanted.numSubsections;
-                          settings.componentCount =
-                              IntVec2(wanted.componentCountX, wanted.componentCountY);
+                          StoreSizing(wanted, settings);
                           return isChanged;
                       }));
 }

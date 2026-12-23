@@ -2,6 +2,7 @@
 
 #include "../Tools/TerrainToolKind.h"
 #include "TerrainEditBlock.h"
+#include "TerrainNewNotice.h"
 
 #include <Localization/Text.h>
 
@@ -11,6 +12,9 @@ namespace rocks {
 
 // 도구를 쓸 수 없는 까닭이다. None이면 빈 글이다.
 Text TerrainEditBlockText(TerrainEditBlock block) noexcept;
+
+// 새 지형을 만들지 못한 까닭이다. None이면 빈 글이다.
+Text TerrainNewNoticeText(TerrainNewNotice notice) noexcept;
 
 // 도구의 이름과 한 줄 설명이다(UE 도구 막대의 이름과 툴팁).
 Text TerrainToolName(TerrainToolKind kind) noexcept;

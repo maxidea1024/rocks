@@ -297,6 +297,60 @@ TEST(TerrainToolSettings_PlacementLimitsAndRefusals) {
     CHECK(restored.scale.z == TerrainToolSettings::DefaultScale);
 }
 
+TEST(TerrainToolSettings_SizingAndScale) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto sizing = [&]() noexcept {
+        auto borrow = document.Read();
+        CHECK(borrow);
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        return settings ? settings.Value()->Sizing() : TerrainSizing{};
+    };
+
+    // section이 커지면 component 수가 새 상한으로 잘린다. undo 하나다.
+    TerrainSizing wide = sizing();
+    wide.componentCountX = TerrainSizing::MaxComponentCount(wide.ComponentSizeQuads());
+    REQUIRE(document.SetSizing(wide, "Change Size"));
+    wide.subsectionSizeQuads = 255;
+    wide.numSubsections = 2;
+    REQUIRE(document.SetSizing(wide, "Change Section Size"));
+    CHECK(sizing().componentCountX == TerrainSizing::MaxComponentCount(510));
+    CHECK(sizing().subsectionSizeQuads == 255 && sizing().numSubsections == 2);
+    CHECK(document.History().UndoCount() == 2);
+    CHECK(document.History().NextUndoTitle() == StringView("Change Section Size"));
+    REQUIRE(document.SetSizing(sizing(), "Change Size"));
+    CHECK(document.History().UndoCount() == 2);
+    wide.subsectionSizeQuads = 64;
+    CHECK(document.SetSizing(wide, "Change Size").Error() == ErrorCode::InvalidArgument);
+    REQUIRE(document.History().Undo());
+    CHECK(sizing().subsectionSizeQuads == TerrainSizing::DefaultSubsectionSizeQuads);
+
+    // 0은 받지 않고, X와 Y는 함께 바뀐다.
+    REQUIRE(document.SetScaleAxis(1, -40.0));
+    CHECK((PlacementOf(document).scale == Vec3d(-40.0, -40.0, TerrainToolSettings::DefaultScale)));
+    REQUIRE(document.SetScaleAxis(0, 0.0));
+    CHECK((PlacementOf(document).scale == Vec3d(-1.0, -1.0, TerrainToolSettings::DefaultScale)));
+    CHECK(document.SetScaleAxis(3, 1.0).Error() == ErrorCode::InvalidArgument);
+    CHECK(document.SetScaleAxis(2, platform::PlatformMath::QuietNaN<double>()).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 월드 채우기는 자리와 수를 undo 하나로 바꾼다.
+    TerrainNewPlacement moved = PlacementOf(document);
+    moved.location = Vec3d(10.0, 20.0, 30.0);
+    REQUIRE(document.SetPlacement(moved));
+    const usize undo = document.History().UndoCount();
+    REQUIRE(document.FillWorld());
+    CHECK(document.History().UndoCount() == undo + 1);
+    CHECK(PlacementOf(document).location == Vec3d::Zero());
+    CHECK(sizing().componentCountY ==
+          TerrainSizing::MaxComponentCount(TerrainSizing::DefaultComponentSizeQuads));
+    REQUIRE(document.FillWorld());
+    CHECK(document.History().UndoCount() == undo + 1);
+}
+
 TEST(TerrainToolSettings_ImportFileIsOneTransaction) {
     AssetEnv env;
     REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));

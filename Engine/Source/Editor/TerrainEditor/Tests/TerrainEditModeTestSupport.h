@@ -1,0 +1,259 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/CommandSetToken.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/Modes/EditorModeCall.h>
+#include <EditorViewport/Modes/EditorModeDesc.h>
+#include <EditorViewport/Modes/EditorModeListener.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
+#include <Localization/Loc.h>
+#include <Platform/Thread.h>
+#include <TestSupport/Test.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
+
+#include "../Private/Mode/TerrainEditCommands.h"
+#include "../Private/Mode/TerrainEditMode.h"
+#include "TerrainToolTestSupport.h"
+
+// 지형 편집 모드를 켠 편집기 장면이다(Docs/Design/Terrain 7.9.8절). 모드, 새 지형 만들기, 패널의
+// 시험이 함께 쓴다.
+namespace rocks::test::terrain_editor::edit_mode_support {
+
+using namespace tool_support;
+using editor::EditorModeBlock;
+using editor::EditorModeCall;
+using editor::EditorModeManager;
+using editor::EditorModeToken;
+using editor::EditorViewportButton;
+using editor::EditorViewportPointer;
+using editor::EditorViewportView;
+
+inline constexpr TextLiteral ModeTestName = Loc("TerrainEditModeTests.Name", "Terrain");
+inline constexpr uint64 ModeTestCommandDomain = 0x5445525254455354ull;
+inline constexpr Vec2 ModeTestViewport{640.0f, 480.0f};
+// 한 픽셀이 10 cm인 위에서 본 화면이다. component 하나가 70픽셀이다.
+inline constexpr double ModeTestUnitsPerPixel = 10.0;
+
+// 창 대신 부른 까닭을 적는다.
+class CountingPrompter final : public TerrainEditPrompter {
+public:
+    explicit CountingPrompter(Array<TerrainEditBlock>& blocks) noexcept : blocks_(blocks) {
+    }
+
+    void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     TerrainEditBlock block) noexcept override {
+        (void)from;
+        (void)shaper;
+        CHECK(blocks_.TryPushBack(block));
+    }
+
+private:
+    Array<TerrainEditBlock>& blocks_;
+};
+
+// 모드 관리자가 다시 그리라고 알린 수다.
+class CountingUpdates final : public editor::EditorModeListener {
+public:
+    void OnUpdateRequested(EditorModeManager& manager) noexcept override {
+        (void)manager;
+        ++updates;
+    }
+
+    int32 updates = 0;
+};
+
+// 위에서 내려다보는 viewport 하나와 지형 모드를 둔 편집기다.
+struct ModeScene {
+    explicit ModeScene(AssetEnv& env) noexcept
+        : tools(env), app(env.allocator), commandSet(env.allocator), commands(env.allocator),
+          modes(env.allocator), blocks(env.allocator) {
+    }
+
+    ~ModeScene() {
+        modeToken.Reset();
+        modes.RemoveListener(updates);
+        app.SetRoot({});
+    }
+
+    bool Start(AssetEnv& env, bool withTerrain = true) noexcept {
+        return tools.Start(env, withTerrain) && MakeView(env.allocator) && MakeCommands() &&
+               modes.AddListener(updates).IsOk() && RegisterMode() &&
+               modes.Activate(TerrainEditMode::Id).IsOk() && Mode() != nullptr;
+    }
+
+    bool MakeView(Allocator& allocator) noexcept {
+        auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        auto made = SharedPtr<EditorViewportView>::TryMake(allocator, allocator, nullptr,
+                                                           editor::EditorViewportType::Top);
+        if (!root || !made || !root.Value()->TryAddChild(made.Value())) {
+            return false;
+        }
+
+        view = made.Value();
+        host = root.Value();
+        app.SetClock(clock.Function());
+        app.SetRoot(host);
+        app.BeginFrame();
+        if (!app.UpdatePaintCache(ui::Geometry::Root(ModeTestViewport, {}), 1)) {
+            return false;
+        }
+
+        return SetZoom(ModeTestUnitsPerPixel);
+    }
+
+    bool SetZoom(double unitsPerPixel) noexcept {
+        editor::EditorViewportCamera camera = view->Navigation().Camera();
+        camera.orthoZoom = unitsPerPixel * editor::EditorViewportOrthoZoomDivisor;
+        return view->Navigation().SetCamera(camera).IsOk();
+    }
+
+    bool MakeCommands() noexcept {
+        if (!DefineTerrainEditCommands(commandSet)) {
+            return false;
+        }
+
+        auto token = commands.RegisterSet(TerrainEditCommandSetName, commandSet);
+        if (!token) {
+            return false;
+        }
+
+        commandsToken = Move(token.Value());
+        return true;
+    }
+
+    bool RegisterMode() noexcept {
+        services.levels = tools.setup.level.levels.Get();
+        services.commands = &commands;
+        modes.SetServices(Delegate<const editor::PanelServices*()>::CreateLambda(
+            [this]() noexcept { return &services; }));
+        modes.SetBlockQuery(
+            Delegate<EditorModeBlock()>::CreateLambda([this]() noexcept { return block; }));
+        const auto make =
+            [this](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
+            using Made = Result<UniquePtr<editor::EditorMode>>;
+            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks);
+            if (!prompter) {
+                return Made::Failure(prompter.Error());
+            }
+
+            auto mode = UniquePtr<TerrainEditMode>::TryMake(
+                allocator, allocator, tools.setup.service, modes, Move(prompter.Value()));
+            return mode ? Made::Success(Move(mode.Value())) : Made::Failure(mode.Error());
+        };
+        auto token = modes.Register(
+            {.id = TerrainEditMode::Id,
+             .displayName = Text(ModeTestName),
+             .command = Guid{ModeTestCommandDomain, 1},
+             .order = TerrainEditMode::Order,
+             .make =
+                 Delegate<Result<UniquePtr<editor::EditorMode>>(Allocator&)>::CreateLambda(make)});
+        if (!token) {
+            return false;
+        }
+
+        modeToken = Move(token.Value());
+        return true;
+    }
+
+    TerrainEditMode* Mode() noexcept {
+        return static_cast<TerrainEditMode*>(modes.Active());
+    }
+
+    // key 칸 가운데를 가리키는 포인터다.
+    EditorViewportPointer At(IntVec2 key, Vec2d fraction = Vec2d(0.5, 0.5)) noexcept {
+        EditorViewportPointer pointer;
+        const auto projection =
+            editor::EditorViewportProjection::Make(view->Navigation().Camera(), view->PixelSize());
+        const Optional<Vec2d> pixel =
+            projection ? projection->WorldToPixel(ToolScene::CellPoint(key, fraction))
+                       : Optional<Vec2d>();
+        CHECK(pixel);
+        pointer.pixel = pixel ? *pixel : Vec2d();
+        return pointer;
+    }
+
+    bool Press(const EditorViewportPointer& pointer) noexcept {
+        EditorModeCall call(modes);
+        return call.Mode()->OnPress(*view, pointer);
+    }
+
+    void Drag(const EditorViewportPointer& pointer) noexcept {
+        EditorModeCall call(modes);
+        call.Mode()->OnDrag(*view, pointer);
+    }
+
+    void Release(const EditorViewportPointer& pointer) noexcept {
+        EditorModeCall call(modes);
+        call.Mode()->OnRelease(*view, pointer);
+    }
+
+    void Hover(const Optional<EditorViewportPointer>& pointer) noexcept {
+        EditorModeCall call(modes);
+        call.Mode()->OnHover(*view, pointer);
+    }
+
+    // 할 일이 있는 동안 프레임을 돌린다. 끝나지 않으면 거짓이다.
+    bool Settle() noexcept {
+        constexpr int32 MaxFrames = 8;
+        for (int32 frame = 0; frame < MaxFrames; ++frame) {
+            if (!Mode()->NeedsTick()) {
+                return true;
+            }
+
+            EditorModeCall call(modes);
+            call.Mode()->Tick(*view, 0.0);
+        }
+
+        return false;
+    }
+
+    // 가져올 파일을 다 읽고 할 일이 없어질 때까지 프레임을 돌린다.
+    void FinishImport() noexcept {
+        while (Mode()->NeedsTick() || Mode()->IsReadingImport()) {
+            {
+                EditorModeCall call(modes);
+                call.Mode()->Tick(*view, 0.0);
+            }
+
+            platform::YieldThread();
+        }
+    }
+
+    bool Select(Span<const ObjectHandle> actors) noexcept {
+        auto& selection = tools.setup.level.levels->Document()->Selection();
+        return selection.Apply({.mode = editor::SelectionMode::Replace, .handles = actors})
+                   .IsOk() &&
+               Settle();
+    }
+
+    ToolScene tools;
+    ui::ManualClock clock;
+    ui::Application app;
+    SharedPtr<ui::Overlay> host;
+    SharedPtr<EditorViewportView> view;
+    ui::CommandSet commandSet;
+    editor::EditorCommands commands;
+    editor::CommandSetToken commandsToken;
+    editor::PanelServices services;
+    CountingUpdates updates;
+    EditorModeManager modes;
+    EditorModeBlock block = EditorModeBlock::None;
+    Array<TerrainEditBlock> blocks;
+    EditorModeToken modeToken;
+};
+
+} // namespace rocks::test::terrain_editor::edit_mode_support
+
+#endif // ROCKS_WITH_EDITOR_DATA

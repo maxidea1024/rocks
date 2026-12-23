@@ -16,6 +16,7 @@
 #include "../Tools/TerrainToolTarget.h"
 #include "TerrainEditBlock.h"
 #include "TerrainEditPrompter.h"
+#include "TerrainNewNotice.h"
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
@@ -24,6 +25,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/Documents/DocumentListener.h>
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorViewport/Modes/EditorMode.h>
@@ -104,6 +106,26 @@ public:
         return reader_.Reading();
     }
 
+    // --- 새 지형 만들기(7.9.6절)
+
+    // 새로 만들지(거짓) 파일에서 가져올지(참)다. 설정이 아니라 모드의 상태라 undo에 남지 않는다.
+    bool IsImporting() const noexcept {
+        return isImporting_;
+    }
+    void SetImporting(bool importing) noexcept;
+
+    // CreateNewTerrain이 지금 일을 할 수 있는지다(단추가 켜지는 때).
+    bool CanCreateNewTerrain() const noexcept;
+    // 도구 설정대로 지형을 만들고, 만든 지형의 Select 도구가 된다. 레벨의 undo 하나다. 가져올
+    // 파일이 읽은 뒤에 바뀌었으면 다시 읽고 끝나는 대로 만든다. 만들지 못한 까닭은 NewNotice에
+    // 남는다. CanCreateNewTerrain이 거짓이면 아무 일도 없다.
+    void CreateNewTerrain() noexcept;
+    TerrainNewNotice NewNotice() const noexcept {
+        return newNotice_;
+    }
+    // 읽은 파일에 맞는 새 지형 크기를 다시 고른다(undo 하나). 읽은 파일이 없으면 아무 일도 없다.
+    void FitToImport() noexcept;
+
     // --- EditorMode
 
     bool OnKey(editor::EditorViewportView& view,
@@ -145,8 +167,9 @@ private:
         Ignored
     };
 
-    // 도구 설정 문서의 기록부를 듣는다. 레벨 기록부와 Transaction id가 겹치므로 따로 듣는다.
-    class SettingsListener final : public editor::TransactionListener {
+    // 도구 설정 문서와 그 기록부를 듣는다. 레벨 기록부와 Transaction id가 겹치므로 따로 듣는다.
+    class SettingsListener final : public editor::TransactionListener,
+                                   public editor::DocumentListener {
     public:
         explicit SettingsListener(TerrainEditMode& mode) noexcept : mode_(mode) {
         }
@@ -154,6 +177,9 @@ private:
         void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override {
             mode_.OnHistoryEvent(event.kind);
         }
+
+        void OnRevisionChanged(const editor::EditDocument& document,
+                               uint64 revision) noexcept override;
 
     private:
         TerrainEditMode& mode_;
@@ -185,6 +211,12 @@ private:
     // 끝난 읽기를 받는다. 설정 문서에서 끌기가 열려 있으면 끝날 때까지 미룬다.
     void UpdateImport() noexcept;
     void StartReading(StringView path, bool flipY) noexcept;
+    // 읽은 파일에 맞는 크기다. 읽지 못했으면 비어 있다.
+    Optional<TerrainSizing> ChooseImportSizing(const TerrainHeightReading& reading) const noexcept;
+    // 바뀐 파일을 다시 읽었다. 크기가 그대로면 지형을 만든다.
+    void FinishRereading() noexcept;
+    // 지금 설정으로 지형을 만들고 고른다. reading이 null이면 평평하다.
+    void CreateNow(const TerrainHeightReading* reading) noexcept;
 
     // 고른 Actor 가운데 마지막 지형이다. 없으면 null handle이다.
     ObjectHandle SelectedTerrainActor() const noexcept;
@@ -231,6 +263,7 @@ private:
     bool isListeningHistory_ = false;
     bool isListeningSelection_ = false;
     bool isListeningSettings_ = false;
+    bool isListeningRevision_ = false;
     SettingsListener settingsListener_{*this};
 
     TerrainSelectTool select_;
@@ -257,6 +290,13 @@ private:
     // 읽기가 끝나면 도구 설정을 바꾼다(ChooseImportFile). 아니면 설정에 있는 파일을 다시 읽는
     // 것이다.
     bool isChoosingImport_ = false;
+    // 바뀐 파일을 다시 읽는 중이고, 끝나면 지형을 만든다. rereadSize_는 바뀌기 전의 크기다.
+    bool isCreatingAfterRead_ = false;
+    TerrainFileSize rereadSize_;
+
+    // 모드를 껐다 켜도 남는다(저장하지 않는다).
+    bool isImporting_ = false;
+    TerrainNewNotice newNotice_ = TerrainNewNotice::None;
 };
 
 // 지형 편집 모드를 modes에 등록한다. 토큰을 놓으면 모드가 끝나고 부서진다. 오류는

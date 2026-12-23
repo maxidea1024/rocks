@@ -113,6 +113,13 @@ public:
         return fileFormats_;
     }
 
+    // material(머티리얼 패키지)이 쓰는 칠 layer의 이름을 names의 이름으로 out에 담는다(7.9.6절).
+    // 저장하지 않은 편집도 보인다. 오류(out은 빈다): 패키지를 열지 못한 오류, 머티리얼이 아니면
+    // InvalidArgument, CollectTerrainMaterialLayers의 그 밖의 오류. 서비스 목록이 에셋을 열 수 있는
+    // 자리에서 부른다.
+    Result<void> CollectMaterialLayers(const AssetId& material, NamePool& names,
+                                       Array<Name>& out) noexcept;
+
     // 충돌 값 소스다(처리기가 빌린다).
     TerrainEditorCollisionSource& Collision() noexcept {
         return collision_;
