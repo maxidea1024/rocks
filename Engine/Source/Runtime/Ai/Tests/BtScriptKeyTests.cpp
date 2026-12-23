@@ -123,7 +123,7 @@ class Everything : BtScriptTask {
         if (BlackboardValueAsInt(Ammo) == 12) {
             Passed = Passed + 2;
         }
-        if (Math.NearlyEqual(BlackboardValueAsFloat(Ratio), 0.75, 0.001)) {
+        if (Math.NearlyEqual(float(BlackboardValueAsFloat(Ratio)), 0.75, 0.001)) {
             Passed = Passed + 4;
         }
         if (BlackboardValueAsEnum(Mode) == 2) {
@@ -198,7 +198,7 @@ class ByName : BtScriptTask {
             if (board.ValueAsBool("Flag") && board.ValueAsInt("ammo") == 12) {
                 Passed = Passed + 1;
             }
-            if (Math.NearlyEqual(board.ValueAsFloat("Ratio"), 0.75, 0.001) &&
+            if (Math.NearlyEqual(float(board.ValueAsFloat("Ratio")), 0.75, 0.001) &&
                 board.ValueAsEnum("Mode") == 2) {
                 Passed = Passed + 2;
             }
