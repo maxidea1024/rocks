@@ -13,6 +13,7 @@
 #pragma once
 
 #include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
+#include "/Engine/Private/Math/LobeVariance.rsh"
 #include "/Engine/Private/Math/ScalarMath.rsh"
 
 // 0 나눔을 막는 값이다.
@@ -27,9 +28,6 @@ static const float LayeredMinimumNoV = 1.0e-4;
 static const float LayeredVolumeBlendStart = 0.04;
 static const float LayeredVolumeBlendRate = 3.0;
 static const float LayeredMaximumDielectricF0 = 0.99;
-// 거칠기 ↔ lobe 분산(Belcour 2018 식 6)의 지수와 거칠기 상한이다.
-static const float LayeredVarianceExponent = 1.1;
-static const float LayeredVarianceMaximumRoughness = 0.999;
 
 // 연산 트리의 마디 하나(closure나 연산의 결과)다. throughput·transmittance는 덮인 부분의 값이다.
 struct LayeredNode {
@@ -64,15 +62,6 @@ void PrepareLayeredSlab(inout LayeredSlab slab, bool isBottom) {
         slab.meanFreePath = RescaleLayeredMeanFreePath(slab.meanFreePath, slab.thickness);
         slab.state = WithLayeredScatterKind(slab.state, LayeredScatterSimpleVolume);
     }
-}
-
-float LayeredRoughnessToVariance(float roughness) {
-    const float spread = PowPositive(clamp(roughness, 0.0, LayeredVarianceMaximumRoughness), LayeredVarianceExponent);
-    return spread / (1.0 - spread);
-}
-
-float LayeredVarianceToRoughness(float variance) {
-    return PowPositive(variance / (1.0 + variance), 1.0 / LayeredVarianceExponent);
 }
 
 // 매질 안 시선의 cos이다. 공기에서 F0가 뜻하는 굴절률의 매질로 꺾는다. 꺾지 않으면 비스듬한 시선의
@@ -114,7 +103,7 @@ LayeredNode LayeredSlabNode(LayeredSlab slab, float coverage, float NoV, float s
     // 단순 clear coat의 둘째 거칠기는 이 층의 아래 lobe라 퍼짐에 넣지 않는다.
     const bool haze = HasLayeredState(slab.state, LayeredStateHaze) && !slab.simpleClearCoat;
     const float roughness = haze ? lerp(slab.roughness, slab.hazeRoughness, slab.hazeWeight) : slab.roughness;
-    node.variance = LayeredRoughnessToVariance(roughness) * coverage;
+    node.variance = LobeRoughnessToVariance(roughness) * coverage;
     return node;
 }
 
@@ -204,7 +193,7 @@ void PlaceBelow(inout LayeredPlacement placement, LayeredNode top, bool trackRou
     placement.topWeight *= 1.0 - covered;
     if (trackRoughness) {
         const float passed = covered * dot(top.transmittance, float3(1.0, 1.0, 1.0) / 3.0);
-        const float variance = LayeredRoughnessToVariance(placement.roughness) + top.variance * passed;
-        placement.roughness = LayeredVarianceToRoughness(variance);
+        const float variance = LobeRoughnessToVariance(placement.roughness) + top.variance * passed;
+        placement.roughness = LobeVarianceToRoughness(variance);
     }
 }

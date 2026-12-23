@@ -2834,6 +2834,13 @@ Result<void> SourceWriter::Run() noexcept {
         if (auto end = Raw("\n"); !end) {
             return end;
         }
+
+        // 거친 굴절(Renderer 53.10절)이 표면 coverage 대신 1로 섞는다. 기본 방식은 쓰지 않는다.
+        if (traits_.refractionCoverageMode == RefractionCoverageMode::CoverageIgnored) {
+            if (auto flag = Flag("MATERIAL_REFRACTION_COVERAGE_IGNORED", true); !flag) {
+                return flag;
+            }
+        }
     }
 
     if (auto usage = UsageDefines(); !usage) {

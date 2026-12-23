@@ -50,8 +50,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
       translucencyLightingVolume_(desc.translucencyLightingVolume), debugPrint_(desc.debugPrint),
-      lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
-      history_(allocator), heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      lightShaft_(desc.lightShaft), roughRefraction_(desc.roughRefraction),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
@@ -115,6 +116,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     volumetricFog_ = settings.volumetricFog;
     localFogVolume_ = settings.localFogVolume;
     lightShaft_ = settings.lightShaft;
+    roughRefraction_ = settings.roughRefraction;
     heterogeneousVolume_ = settings.heterogeneousVolume;
     translucencyLightingVolume_ = settings.translucencyLightingVolume;
     debugPrint_ = settings.debugPrint;
@@ -1683,6 +1685,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.lightShaftFirstPassDistance = lightShaft_.firstPassDistance;
     result.lightShaftTemporal = lightShaft_.allowTemporalAntiAliasing &&
                                 result.view.post.antiAliasing == AntiAliasingMethod::TemporalAA;
+    result.roughRefraction = roughRefraction_;
     // 이 표시를 켠 view는 가시화를 가리지 않게 그리지 않는다(51.5.11절 PP2f, 51.6.8절 PP3d).
     const bool visualizing = result.view.visualizeDepthOfField || result.view.visualizeHdr ||
                              result.view.visualizeMotionBlur;

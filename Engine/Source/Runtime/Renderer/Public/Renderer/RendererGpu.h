@@ -1000,6 +1000,16 @@ public:
         return lastFrameLightShaftHistories_;
     }
 
+    // 마지막 AddScenePasses에서 배경을 흐린 굴절 view 수와, 그 가운데 배경 TAA history를 이어 쓴
+    // view 수다(53.10절 FU10 — 시험·진단).
+    uint32 LastFrameRoughRefractionViews() const noexcept {
+        return lastFrameRoughRefractionViews_;
+    }
+
+    uint32 LastFrameRoughRefractionHistories() const noexcept {
+        return lastFrameRoughRefractionHistories_;
+    }
+
     // 마지막 AddScenePasses에서 볼륨 안개 history를 이어 쓴 view 수다(40.5c절 VF3 — 시험·진단).
     uint32 LastFrameVolumetricFogHistoryViews() const noexcept {
         return lastFrameVolumetricFogHistoryViews_;
@@ -1254,6 +1264,15 @@ private:
         IntVec2 size;
     };
 
+    // view 하나의 export한 거친 굴절 배경 TAA 결과(원점 사각형)와 그 크기·노출 전 배율이다(53.10절
+    // FU10). historyReset이면 버린다.
+    struct RoughRefractionHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 size;
+        float preExposure = 1.0f;
+    };
+
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
     // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
     // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
@@ -1357,6 +1376,7 @@ private:
               latestSubsurfaceHistory(allocator), previousSubsurfaceHistory(allocator),
               latestVolumetricFog(allocator), previousVolumetricFog(allocator),
               latestLightShaft(allocator), previousLightShaft(allocator),
+              latestRoughRefraction(allocator), previousRoughRefraction(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
               toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator), voxelViews(allocator) {
@@ -1473,6 +1493,8 @@ private:
         Array<VolumetricFogHistoryEntry> previousVolumetricFog;
         Array<LightShaftHistoryEntry> latestLightShaft;
         Array<LightShaftHistoryEntry> previousLightShaft;
+        Array<RoughRefractionHistoryEntry> latestRoughRefraction;
+        Array<RoughRefractionHistoryEntry> previousRoughRefraction;
         // 마지막 AddScenePasses가 export한 볼륨 구름 재구성 결과와 이어 쓸 직전 것이다(44.5c절
         // VC3).
         Array<VolumetricCloudHistoryEntry> latestVolumetricCloud;
@@ -2244,6 +2266,9 @@ private:
                                         Array<ImportedBuffer>& imported) noexcept;
     // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
     void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
+
+    // 이 장치에서 거친 굴절(53.10절 FU10)을 그릴 수 있는가다. 거짓이면 Warning을 한 번 남긴다.
+    bool RoughRefractionUsable(const graphics::Device& device) noexcept;
     // Renderer::GetMaxAnisotropy(호스트가 준 render.max_anisotropy)를 장치 기본 이방성으로
     // 준다(33.2절 — 장면 pass 앞). 0(주지 않음)이면 장치를 건드리지 않는다. 장치가 Busy면
     // (다른 lane이 기록 중) 다음 프레임에 다시 준다. 다른 실패는 값마다 한 번 Warning을 남기고
@@ -2706,6 +2731,8 @@ private:
     uint32 lastFrameExposureReadbacksCollected_ = 0;
     uint32 lastFrameVolumetricFogHistoryViews_ = 0;
     uint32 lastFrameLightShaftHistories_ = 0;
+    uint32 lastFrameRoughRefractionViews_ = 0;
+    uint32 lastFrameRoughRefractionHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 헤더 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
@@ -3039,6 +3066,9 @@ private:
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion_;
+    // 거친 굴절의 배경 pass와, 장치가 받지 못함을 알렸는가(53.10절 FU10 — Warning 한 번)다.
+    RoughRefractionShaders roughRefraction_;
+    bool roughRefractionUnsupportedReported_ = false;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
     // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.

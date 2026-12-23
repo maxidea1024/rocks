@@ -123,7 +123,7 @@
 | `NeuralProfileId` | 1180 | `neuralProfile : SoftAssetRef` | 필드 + TODO | MPQ-NeuralProfile |
 | `RefractionMode_DEPRECATED` | 1183 | — | 제외 | deprecated |
 | `RefractionMethod` | 1187 | `traits.refractionMethod` | 필드(효과는 Renderer) | Renderer RS5 |
-| `RefractionCoverageMode` | 1191 | `traits.refractionCoverageMode` | 필드(효과는 Renderer) | Renderer RS5 |
+| `RefractionCoverageMode` | 1191 | `traits.refractionCoverageMode` | 필드(효과는 Renderer) | Renderer 53.10절 |
 | `PixelDepthOffsetMode` | 1195 | `traits.pixelDepthOffsetMode` | 필드 | 번역(PDO 방향 해석) |
 | `BlendablePriority` | 1199 | `traits.postProcess.priority` | 필드(효과는 Renderer) | PostProcess |
 | `bIsBlendable` | 1203 | `traits.postProcess.blendable` | 필드(효과는 Renderer) | PostProcess |

@@ -6,6 +6,7 @@
 #include "MaterialSceneDecalSupply.h"
 #include "MaterialSceneCaptureRefresh.h"
 #include "MaterialSceneResponsive.h"
+#include "MaterialSceneRoughRefraction.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneDepthOfField.h"
 #include "MaterialSceneCustomDepth.h"
@@ -327,6 +328,9 @@ enum class TestMaterial : uint8 {
     // 장면 RA(반응 AA 스텐실 — 53.8절 FU8)다.
     ResponsiveBeforeDof,
     ResponsiveAfterDof,
+    // 거친 굴절 둘(53.10절 FU10 — 장면 RR만 쓴다): 굴절 coverage를 쓰는 것과 쓰지 않는 것이다.
+    RoughRefraction,
+    RoughRefractionIgnored,
     Count
 };
 
@@ -459,7 +463,9 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_DecalSupplyNormal",
     "/Game/Materials/M_RefractionSupply",
     "/Game/Materials/M_ResponsiveBeforeDof",
-    "/Game/Materials/M_ResponsiveAfterDof"};
+    "/Game/Materials/M_ResponsiveAfterDof",
+    "/Game/Materials/M_RoughRefraction",
+    "/Game/Materials/M_RoughRefractionIgnored"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -492,7 +498,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.5f, 0.25f, 0.125f},
     {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f}, {0.9f, 0.2f, 0.1f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f}, {0.9f, 0.2f, 0.1f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1615,9 +1622,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 112, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 114, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12381,6 +12390,183 @@ void RunDecalSupplyScene(graphics::Device& device, Allocator& allocator,
     if (complete) {
         CheckDecalSupplyScene(frames[0], frames[1], distortion, &Check);
     }
+}
+
+// 장면 RR(거친 굴절 — 53.10절 FU10, MaterialSceneRoughRefraction.h)을 그리고 대조한다. samples는
+// 렌더러에 요청하는 MSAA 표본 수다.
+constexpr render::RenderSceneId RoughRefractionSceneId{64, 1, 0};
+
+Vec3d ConstantEmissiveOf(TestMaterial material) noexcept {
+    const float* color = ConstantEmissive[static_cast<uint32>(material)];
+    return Vec3d(static_cast<double>(color[0]), static_cast<double>(color[1]),
+                 static_cast<double>(color[2]));
+}
+
+void RunRoughRefractionScene(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                             const MaterialMesh& cube, render::RenderPath path, uint32 samples,
+                             Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RR renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const TestMaterial materials[RoughRefractionObjectCount] = {
+        TestMaterial::UnlitConstant, TestMaterial::TwoSided, TestMaterial::RoughRefractionIgnored,
+        TestMaterial::RoughRefraction};
+    render::RenderMaterialId instanceMaterials[RoughRefractionObjectCount];
+    render::RenderInstanceAdd instances[RoughRefractionObjectCount];
+    for (uint32 index = 0; index < RoughRefractionObjectCount; ++index) {
+        instanceMaterials[index] = MaterialIdOf(materials[index]);
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld = RoughRefractionTransform(
+            static_cast<RoughRefractionObject>(index), RoughRefractionFrame::WideBlur);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    const RoughRefractionWall wall{ConstantEmissiveOf(materials[0]),
+                                   ConstantEmissiveOf(materials[1])};
+    const char* const label = path == render::RenderPath::Deferred ? "Deferred"
+                              : samples > 1                        ? "Forward+ MSAA"
+                                                                   : "Forward+";
+    bool complete = true;
+    for (uint32 step = 0; complete && step < RoughRefractionFrameCount; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const RoughRefractionFrame kind = static_cast<RoughRefractionFrame>(step);
+        const render::ViewDesc view = MakeRoughRefractionView(path, kind);
+        render::RendererSystemSettings settings;
+        settings.roughRefraction = RoughRefractionSceneSettings(kind);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        constexpr uint32 FirstPanel = static_cast<uint32>(RoughRefractionObject::UpperPanel);
+        constexpr uint32 PanelCount = RoughRefractionObjectCount - FirstPanel;
+        render::RenderInstanceTransform transforms[PanelCount];
+        for (uint32 index = 0; index < PanelCount; ++index) {
+            render::RenderInstanceTransform& transform = transforms[index];
+            transform.id = instances[FirstPanel + index].id;
+            transform.localToWorld = RoughRefractionTransform(
+                static_cast<RoughRefractionObject>(FirstPanel + index), kind);
+            transform.actorWorldPosition = transform.localToWorld.GetTranslation();
+            transform.teleport = true;
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = RoughRefractionSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, RoughRefractionObjectCount);
+        } else {
+            packet.changes.transforms =
+                Span<const render::RenderInstanceTransform>(transforms, PanelCount);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RoughRefractionSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RoughRefractionSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && renderer.Views().Size() == 1;
+            Check(ok, "scene RR applies, uploads and adds the scene passes");
+            if (ok) {
+                const bool blurred = kind != RoughRefractionFrame::BlurOff;
+                const bool continued = kind == RoughRefractionFrame::TemporalContinue;
+                Check(gpu.LastFrameRoughRefractionViews() == (blurred ? 1u : 0u),
+                      "scene RR blurs refraction only while the setting is on");
+                Check(gpu.LastFrameRoughRefractionHistories() == (continued ? 1u : 0u),
+                      "scene RR continues the refraction history of the previous frame");
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene RR color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene RR graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RR frame");
+        if (ok) {
+            const usize bytes =
+                static_cast<usize>(view.bufferSize.x) * static_cast<usize>(view.bufferSize.y) * 8;
+            Array<uint8> color(allocator);
+            ok = ReadExported(device, handles, exported, bytes, color);
+            Check(ok, "scene RR color reads back");
+            if (ok) {
+                CheckRoughRefraction(label, kind, renderer.Views()[0].view, wall, color, &Check);
+            }
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        complete = ok;
+    }
+
+    close();
 }
 
 // 장면 RC(실행 중 반사 capture 갱신 — 53.9절 FU9, MaterialSceneCaptureRefresh.h)를 그리고 대조한다.
@@ -26537,6 +26723,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        cooked.Host().SharedConstantSlots(), content, cube,
                                        responsivePath, removals);
                 }
+
+                // 장면 RR(거친 굴절 — 53.10절 FU10): 두 렌더 경로와 Forward+ 4표본이다.
+                for (const render::RenderPath refractionPath : skyPaths) {
+                    RunRoughRefractionScene(device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            refractionPath, 1, removals);
+                }
+
+                RunRoughRefractionScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, cube,
+                                        render::RenderPath::ForwardPlus, 4, removals);
 
                 // 장면 RC(실행 중 반사 capture 갱신 — 53.9절 FU9): 같은 두 렌더 경로다.
                 for (const render::RenderPath refreshPath : skyPaths) {

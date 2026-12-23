@@ -12,6 +12,7 @@
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderLightTable.h>
+#include <Renderer/RoughRefraction.h>
 #include <Renderer/ScreenSpaceReflections.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
@@ -63,6 +64,8 @@ struct RendererSystemSettings {
     VolumetricFogSettings volumetricFog;
     LocalFogVolumeSettings localFogVolume;
     LightShaftSettings lightShaft;
+    // render.refraction.*다(53.10절).
+    RoughRefractionSettings roughRefraction;
     HeterogeneousVolumeSettings heterogeneousVolume;
     TranslucencyLightingVolumeSettings translucencyLightingVolume;
     DebugPrintSettings debugPrint;

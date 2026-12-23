@@ -178,6 +178,30 @@ TEST(MaterialSourceWriter_MathGolden) {
     CHECK(Contains(generated.source.text.View(), "#define MATERIAL_USES_OPACITY_MASK 1\n"));
 }
 
+// 굴절 coverage를 쓰지 않는 방식만 정의를 낸다(Renderer 53.10절 FU10).
+TEST(MaterialSourceWriter_RefractionCoverageDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    MaterialTraitsDesc traits = Traits(BlendMode::Translucent);
+    traits.usesDistortion = true;
+    traits.refractionMethod = RefractionMethod::IndexOfRefraction;
+    const StringView define("#define MATERIAL_REFRACTION_COVERAGE_IGNORED 1\n");
+    Generated accounted(env.allocator);
+    REQUIRE(Generate(fixture, traits, accounted));
+    CHECK(Contains(accounted.source.text.View(), "#define MATERIAL_REFRACTION_DEPTH_BIAS "));
+    CHECK(!Contains(accounted.source.text.View(), define));
+    traits.refractionCoverageMode = RefractionCoverageMode::CoverageIgnored;
+    Generated ignored(env.allocator);
+    REQUIRE(Generate(fixture, traits, ignored));
+    CHECK(Contains(ignored.source.text.View(), define));
+    // 굴절하지 않는 머티리얼은 방식을 쓰지 않는다.
+    traits.usesDistortion = false;
+    Generated plain(env.allocator);
+    REQUIRE(Generate(fixture, traits, plain));
+    CHECK(!Contains(plain.source.text.View(), define));
+}
+
 // Renderer 31.10절 RS8c1: MATERIAL_USE_ALPHA_TO_COVERAGE는 alphaToCoverage·Surface·Masked일 때만
 // 1이다 (UE IsUsingAlphaToCoverage).
 TEST(MaterialSourceWriter_AlphaToCoverageDefine) {

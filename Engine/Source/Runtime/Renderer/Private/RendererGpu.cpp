@@ -1513,6 +1513,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    RoughRefractionShaders roughRefraction;
+    if (auto opened = OpenRoughRefraction(*allocator_, shaders, roughRefraction); !opened) {
+        return opened;
+    }
+
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy;
     if (auto opened = OpenSceneColorCopy(*allocator_, shaders, slots, sceneColorCopy); !opened) {
@@ -1634,6 +1639,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
+    roughRefraction_ = Move(roughRefraction);
     sceneColorCopy_ = Move(sceneColorCopy);
     customStencilCopy_ = Move(customStencilCopy);
     customStencilCopyMissingReported_ = false;
@@ -2286,6 +2292,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestLightShaft.Clear();
     scene.previousLightShaft.Clear();
+    for (const RoughRefractionHistoryEntry& entry : scene.latestRoughRefraction) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "Rough refraction history handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestRoughRefraction.Clear();
+    scene.previousRoughRefraction.Clear();
     for (const VolumetricCloudHistoryEntry& entry : scene.latestVolumetricCloud) {
         // closest 색(44.5g절 VC8c)은 min/max 갈래만 있다.
         const RenderHandle cloudHandles[] = {entry.color, entry.depth, entry.secondary};
@@ -2984,6 +3001,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceAtlasFormat_ = graphics::PixelFormat::Unknown;
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
+    roughRefraction_ = RoughRefractionShaders{};
+    roughRefractionUnsupportedReported_ = false;
     sceneColorCopy_ = SceneColorCopyShaders{};
     customStencilCopy_ = CustomStencilCopyShaders{};
     shadowCacheCopy_ = FullscreenPixelShader{};
@@ -3724,6 +3743,22 @@ void RendererGpu::ApplyMaxAnisotropy(graphics::Device& device) noexcept {
                  "render.max_anisotropy {Value} was not applied to the device: {Error}; samplers "
                  "keep the default max anisotropy {Current}",
                  wanted, ErrorCodeName(applied.Error()), device.DefaultMaxAnisotropy());
+}
+
+bool RendererGpu::RoughRefractionUsable(const graphics::Device& device) noexcept {
+    if (SupportsRoughRefraction(device)) {
+        return true;
+    }
+
+    if (!roughRefractionUnsupportedReported_) {
+        roughRefractionUnsupportedReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Renderer draws refraction without blur (render.refraction.blur is on): the "
+                     "device cannot blend RG16Float and R16Float targets with different "
+                     "operations");
+    }
+
+    return false;
 }
 
 void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept {
@@ -5692,6 +5727,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     lastFramePostMaterials_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
     lastFrameLightShaftHistories_ = 0;
+    lastFrameRoughRefractionViews_ = 0;
+    lastFrameRoughRefractionHistories_ = 0;
     lastFrameShadowCacheModes_.Clear();
     // 앞 프레임 picking 결과를 게시하지 않았다(처리기가 RendererLaneScenes::FinishFrame을 부르지
     // 않았다 — 49.4절 SP-RN2a): 그 요청은 결과를 받지 못한다.
@@ -5788,7 +5825,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.latestReprojectionColor.Size() +
             BloomKernelTextureCount * buffers.bloomKernels.Size() +
             2 * buffers.latestVolumetricFog.Size() + buffers.latestLightShaft.Size() +
-            3 * buffers.latestVolumetricCloud.Size() +
+            buffers.latestRoughRefraction.Size() + 3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() +
             3 * TranslucencyLightingVolumeCascadeCount *
                 buffers.latestTranslucencyLightingVolume.Size() +
@@ -6109,6 +6146,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestLightShaft.Clear();
+    // 직전 거친 굴절 배경 TAA 결과(53.10절 FU10)다. 규칙은 광선 축과 같다.
+    buffers.previousRoughRefraction.Clear();
+    for (const RoughRefractionHistoryEntry& entry : buffers.latestRoughRefraction) {
+        auto state = handles.State(entry.handle);
+        const bool usable = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (usable && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousRoughRefraction.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "Rough refraction history of view {Index} dropped (the list could "
+                               "not grow): {Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestRoughRefraction.Clear();
     // 직전 볼륨 구름 재구성 결과(44.5c절 VC3 — UE bHistoryValid = !camera cut && 직전 RT 있음):
     // 이번 프레임에도 있고 이어지는 view의 Ready handle만. 크기는 쓸 때 본다.
     buffers.previousVolumetricCloud.Clear();
@@ -6857,6 +6915,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     bool translucentVolumeDrawn = false;
     // 투명 pass가 responsive AA 스텐실을 쓰는가(53.8절 FU8)다. 투명 pass 기록 직전에 정한다.
     bool translucentResponsivePass = false;
+    // 굴절 누적 pass가 거친 굴절의 대상 둘도 쓰는가(53.10절 FU10)다. 그 pass 기록 직전에 정한다.
+    bool distortionRoughPass = false;
     const auto usesResponsiveAA = [&](RenderMaterialId ref) noexcept {
         const RenderMaterial* table = renderer_->Materials().Find(ref);
         return table != nullptr && table->traits.responsiveAntialiasing;
@@ -7187,6 +7247,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 additive.sourceAlpha = graphics::BlendFactor::One;
                 additive.destinationAlpha = graphics::BlendFactor::One;
                 request.state.blend[0] = additive;
+                if (distortionRoughPass) {
+                    // 분산·coverage는 더하고 거리는 가장 가까운 것을 남긴다(53.10절 FU10).
+                    request.state.colorTargetCount = 3;
+                    request.state.colorFormats[1] = RoughRefractionVarianceFormat;
+                    request.state.blend[1] = additive;
+                    request.state.colorFormats[2] = RoughRefractionDistanceFormat;
+                    graphics::ColorTargetBlend nearest = additive;
+                    nearest.colorOperation = graphics::BlendOperation::Min;
+                    nearest.alphaOperation = graphics::BlendOperation::Min;
+                    request.state.blend[2] = nearest;
+                }
+
                 request.state.depthStencil = graphics::DepthStencilState{};
             } else if (pass == MeshPass::Wireframe) {
                 // 편집 Wireframe(42.5c절 RN6c — WPO 머티리얼): 장면 색 하나, 깊이 시험·쓰기다.
@@ -13517,6 +13589,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // MSAA 장면 색의 1표본 사본이다. 장면 색은 그대로 두므로 뒤 pass가 이어 그릴 수 있다.
+        const auto resolvedSceneColorCopy = [&](const char* name) noexcept -> Result<GraphTexture> {
+            graphics::TextureDesc resolvedDesc;
+            resolvedDesc.width = depthDesc.width;
+            resolvedDesc.height = depthDesc.height;
+            resolvedDesc.format = RendererSceneColorFormat;
+            resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto resolvedColor = graph.CreateTexture(resolvedDesc, name);
+            if (!resolvedColor) {
+                return resolvedColor;
+            }
+
+            MsaaResolveInputs resolve;
+            resolve.sampleCount = viewSamples;
+            resolve.viewRectMin = view.view.viewRectMin;
+            resolve.renderSize = view.view.renderSize;
+            resolve.colorSource = output.sceneColor;
+            resolve.colorTarget = resolvedColor.Value();
+            resolve.colorFormat = RendererSceneColorFormat;
+            resolve.colorClear = RendererSceneColorClear;
+            if (auto resolved =
+                    AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                !resolved) {
+                return Result<GraphTexture>::Failure(resolved.Error());
+            }
+
+            return resolvedColor;
+        };
         // illuminance 노출의 휘도(51.4.6절 PP1f4 — UE AddCalculateExposureIlluminancePass:
         // 안개·구름 합성 뒤, 이종 볼륨·반투명 앞)다. post 사슬의 histogram이 센다.
         if (illuminanceExposure) {
@@ -13558,29 +13658,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // resolve한다.
                 GraphTexture color = output.sceneColor;
                 if (viewSamples > 1) {
-                    graphics::TextureDesc resolvedDesc;
-                    resolvedDesc.width = depthDesc.width;
-                    resolvedDesc.height = depthDesc.height;
-                    resolvedDesc.format = RendererSceneColorFormat;
-                    resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
-                    auto resolvedColor =
-                        graph.CreateTexture(resolvedDesc, "ExposureIlluminanceSceneColor");
+                    auto resolvedColor = resolvedSceneColorCopy("ExposureIlluminanceSceneColor");
                     if (!resolvedColor) {
                         return Result<void>::Failure(resolvedColor.Error());
-                    }
-
-                    MsaaResolveInputs resolve;
-                    resolve.sampleCount = viewSamples;
-                    resolve.viewRectMin = view.view.viewRectMin;
-                    resolve.renderSize = view.view.renderSize;
-                    resolve.colorSource = output.sceneColor;
-                    resolve.colorTarget = resolvedColor.Value();
-                    resolve.colorFormat = RendererSceneColorFormat;
-                    resolve.colorClear = RendererSceneColorClear;
-                    if (auto resolved =
-                            AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
-                        !resolved) {
-                        return resolved;
                     }
 
                     color = resolvedColor.Value();
@@ -14257,6 +14337,137 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 거친 굴절의 배경(53.10절 FU10)이다: 반투명 뒤 장면 색에 TAA를 걸고 밉마다 흐린다. TAA는
+        // view의 안티에일리어싱 방식과 상관없이 이어지는 view에서 돈다(UE
+        // AddTemporalAAPass(RefractionBlur)).
+        const auto addRoughRefractionBackground =
+            [&](RoughRefractionApplyInputs& rough) noexcept -> Result<void> {
+            const RoughRefractionSettings& settings = view.roughRefraction;
+            const IntVec2 textureSize(static_cast<int32>(depthDesc.width),
+                                      static_cast<int32>(depthDesc.height));
+            RoughRefractionBackgroundInputs background;
+            background.color = output.sceneColor;
+            background.colorRectMin = view.view.viewRectMin;
+            background.depth = output.depth;
+            background.depthRectMin = view.view.viewRectMin;
+            background.renderSize = view.view.renderSize;
+            background.clipToView = view.view.clipToView;
+            background.maxLuminance = settings.maxLuminance;
+            if (viewSamples > 1) {
+                auto resolvedColor = resolvedSceneColorCopy("RefractionSceneColor");
+                if (!resolvedColor) {
+                    return Result<void>::Failure(resolvedColor.Error());
+                }
+
+                background.color = resolvedColor.Value();
+            }
+
+            if (settings.temporalAntiAliasing && !captureView) {
+                if (!post_.ready) {
+                    if (auto opened = OpenPostChain(*allocator_, *shaders_, cache, post_);
+                        !opened) {
+                        return opened;
+                    }
+                }
+
+                UpscaleInputs temporal;
+                temporal.color = background.color;
+                temporal.colorRectMin = view.view.viewRectMin;
+                temporal.colorExtent = textureSize;
+                temporal.renderSize = view.view.renderSize;
+                temporal.outputSize = view.view.renderSize;
+                temporal.depth = output.depth;
+                temporal.motion = output.velocity;
+                temporal.preExposure = view.view.preExposure;
+                temporal.clipToPrevClip = view.clipToPrevClip;
+                temporal.jitter = view.view.temporalJitter;
+                temporal.resetHistory = view.historyReset;
+                temporal.frameIndex = view.view.frameIndex;
+                for (const ExposureEntry& entry : buffers.temporalExposure) {
+                    if (!(entry.view == view.view.id) || !importedExposure.IsNull()) {
+                        continue;
+                    }
+
+                    auto exposure = graph.ImportTexture(entry.handle, "RefractionExposure");
+                    if (!exposure) {
+                        return Result<void>::Failure(exposure.Error());
+                    }
+
+                    importedExposure = exposure.Value();
+                    importedExposureHandle = entry.handle;
+                }
+
+                temporal.exposure = importedExposure;
+                for (const RoughRefractionHistoryEntry& entry : buffers.previousRoughRefraction) {
+                    if (entry.view == view.view.id) {
+                        auto history = graph.ImportTexture(entry.handle, "RefractionHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        temporal.history = history.Value();
+                        temporal.historySize = entry.size;
+                        temporal.historyPreExposure = entry.preExposure;
+                        ++lastFrameRoughRefractionHistories_;
+                        break;
+                    }
+                }
+
+                auto filtered =
+                    TemporalUpscaler(post_.temporalMain, false).AddPasses(graph, cache, temporal);
+                if (!filtered) {
+                    return Result<void>::Failure(filtered.Error());
+                }
+
+                if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+                    return reserved;
+                }
+
+                auto handle = graph.ExportTexture(filtered.Value());
+                if (!handle) {
+                    return Result<void>::Failure(handle.Error());
+                }
+
+                const RoughRefractionHistoryEntry exported{
+                    view.view.id, handle.Value(), view.view.renderSize, view.view.preExposure};
+                if (auto pushed = buffers.latestRoughRefraction.TryPushBack(exported); !pushed) {
+                    // 위에서 자리를 확보했다.
+                    (void)retired.TryPushBack(exported.handle);
+                    return pushed;
+                }
+
+                background.color = filtered.Value();
+                background.colorRectMin = IntVec2(0, 0);
+            }
+
+            rough.maxMip = static_cast<float>(RoughRefractionMaxMip(
+                static_cast<double>(settings.maxScreenPercent), view.view.renderSize.x));
+            rough.dithering = settings.dithering;
+            background.mipCount =
+                RoughRefractionMipCount(static_cast<double>(rough.maxMip), view.view.renderSize);
+            auto made = AddRoughRefractionBackgroundPasses(graph, device, cache, *shaders_,
+                                                           roughRefraction_, background);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
+            if (systemTextures_.blueNoise.IsNull()) {
+                return Result<void>::Failure(ErrorCode::NotReady);
+            }
+
+            auto blueNoise = ImportTextureOnce(device, handles, graph, importedTextures,
+                                               systemTextures_.blueNoise);
+            if (!blueNoise) {
+                return Result<void>::Failure(blueNoise.Error());
+            }
+
+            rough.background = made.Value();
+            rough.blueNoise = blueNoise.Value();
+            ++lastFrameRoughRefractionViews_;
+            return Result<void>::Success();
+        };
+
         // 굴절(28.4절 RS5c — 투명 뒤, 두 경로): 누적 pass가 offset을 모으고 적용 pass가
         // SceneColor를 다시 쓴다(분리 반투명이면 합성판 — 28.4.1절).
         if (distortionDraws) {
@@ -14271,9 +14482,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(distortionTexture.Error());
             }
 
+            // 거친 굴절(53.10절 FU10)이면 분산·coverage와 표면 거리를 함께 모은다.
+            const bool roughRefraction = view.roughRefraction.blur && RoughRefractionUsable(device);
+            RoughRefractionApplyInputs roughInputs;
+            if (roughRefraction) {
+                distortionDesc.format = RoughRefractionVarianceFormat;
+                auto varianceTexture =
+                    graph.CreateTexture(distortionDesc, "RefractionVarianceCoverage");
+                distortionDesc.format = RoughRefractionDistanceFormat;
+                auto distanceTexture = graph.CreateTexture(distortionDesc, "RefractionDistance");
+                if (!varianceTexture || !distanceTexture) {
+                    return Result<void>::Failure(!varianceTexture ? varianceTexture.Error()
+                                                                  : distanceTexture.Error());
+                }
+
+                roughInputs.varianceCoverage = varianceTexture.Value();
+                roughInputs.distance = distanceTexture.Value();
+            }
+
             GraphPassAccesses distortionAccesses(graph);
+            distortionRoughPass = roughRefraction;
             auto drawsOf = recordMaterialDraws(MeshPass::Distortion, view.distortionBatches.View(),
                                                distortionAccesses);
+            distortionRoughPass = false;
             MeshPassParameters* distortionParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto distortionFailures = graph.Arena().TryNew<PassFailures>();
@@ -14335,8 +14566,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphColorTarget distortionColor;
             distortionColor.texture = distortionTexture.Value();
             distortionColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-            distortionAccesses.ColorTarget(distortionColor)
-                .Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
+            distortionAccesses.ColorTarget(distortionColor);
+            if (roughRefraction) {
+                GraphColorTarget varianceColor;
+                varianceColor.texture = roughInputs.varianceCoverage;
+                varianceColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+                GraphColorTarget distanceColor;
+                distanceColor.texture = roughInputs.distance;
+                distanceColor.clear =
+                    graphics::ClearColor{RoughRefractionMaximumDistance, 0.0f, 0.0f, 0.0f};
+                distortionAccesses.ColorTarget(varianceColor).ColorTarget(distanceColor);
+            }
+
+            distortionAccesses.Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
@@ -14378,6 +14620,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             apply.translucentTransmittance = separatedTransmittance;
             // holdout view는 holdout 합성이 쓴 alpha를 그대로 둔다(46.8절 HO5).
             apply.preserveAlpha = (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
+            if (roughRefraction) {
+                if (auto background = addRoughRefractionBackground(roughInputs); !background) {
+                    return background;
+                }
+
+                apply.rough = roughInputs;
+            }
+
             if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
                 !added) {
                 return added;
@@ -14398,28 +14648,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // MSAA 색 resolve(31.3절 13 — 휘도 가중, 한 번)다. 뒤 pass는 1표본 장면 색을 읽는다.
         uint32 composeSamples = viewSamples;
         const auto resolveSceneColor = [&]() noexcept -> Result<void> {
-            graphics::TextureDesc resolvedDesc;
-            resolvedDesc.width = depthDesc.width;
-            resolvedDesc.height = depthDesc.height;
-            resolvedDesc.format = RendererSceneColorFormat;
-            resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
-            auto resolvedColor = graph.CreateTexture(resolvedDesc, "SceneColor");
+            auto resolvedColor = resolvedSceneColorCopy("SceneColor");
             if (!resolvedColor) {
                 return Result<void>::Failure(resolvedColor.Error());
-            }
-
-            MsaaResolveInputs resolve;
-            resolve.sampleCount = viewSamples;
-            resolve.viewRectMin = view.view.viewRectMin;
-            resolve.renderSize = view.view.renderSize;
-            resolve.colorSource = output.sceneColor;
-            resolve.colorTarget = resolvedColor.Value();
-            resolve.colorFormat = RendererSceneColorFormat;
-            resolve.colorClear = RendererSceneColorClear;
-            if (auto resolved =
-                    AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
-                !resolved) {
-                return resolved;
             }
 
             output.sceneColorMsaa = output.sceneColor;

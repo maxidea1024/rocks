@@ -17,6 +17,7 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "RoughRefractionShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -3217,6 +3218,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &lens::LensDistortionLutComputeDesc,
     &lens::LensDistortionPixelDesc,
     &lens::HitProxyDistortComputeDesc,
+    // 거친 굴절(53.10절 FU10)이다.
+    &rough_refraction::CopyComputeDesc,
+    &rough_refraction::FilterComputeDesc,
+    &rough_refraction::ApplyPixelDesc,
+    &rough_refraction::ApplyCompositePixelDesc,
+    &rough_refraction::ApplyMsaaPixelDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,

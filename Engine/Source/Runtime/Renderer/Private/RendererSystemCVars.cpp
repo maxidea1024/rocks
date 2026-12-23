@@ -256,6 +256,37 @@ constinit CVar<float> ReflectionCaptureSmoothBlendTimeVar =
               "0 switches at once (UE r.ReflectionCapture.Runtime.SmoothBlendTime).")
         .Range(0.0f, 60.0f);
 
+constinit CVar<int32> RefractionBlurVar =
+    cvar::Var("render.refraction.blur", 0)
+        .Help("Blur what is seen through rough refractive materials by their roughness and the "
+              "distance behind them (UE r.Refraction.Blur).")
+        .Range(0, 1);
+
+constinit CVar<float> RefractionBlurMaxScreenPercentVar =
+    cvar::Var("render.refraction.blur_max_screen_percent",
+              RoughRefractionSettings{}.maxScreenPercent)
+        .Help("Largest standard deviation of the refraction blur, in percent of the view width "
+              "(UE r.Refraction.Blur.MaxStandardDeviationInScreenRatio).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<int32> RefractionBlurTemporalVar =
+    cvar::Var("render.refraction.blur_temporal_aa", 1)
+        .Help("Filter the background of blurred refraction over time before it is blurred (UE "
+              "r.Refraction.Blur.TemporalAA).")
+        .Range(0, 1);
+
+constinit CVar<float> RefractionBlurMaxLuminanceVar =
+    cvar::Var("render.refraction.blur_max_luminance", RoughRefractionSettings{}.maxLuminance)
+        .Help("Largest exposed color that goes into the refraction blur; lower values stop small "
+              "bright spots from flickering (UE r.Refraction.Blur.MaxExposedLuminance).")
+        .Range(0.001f, 65504.0f);
+
+constinit CVar<float> RefractionBlurDitheringVar =
+    cvar::Var("render.refraction.blur_dithering", RoughRefractionSettings{}.dithering)
+        .Help("Noise added to the refraction lookup, as a factor of the blur width, to hide the "
+              "texels of the blurred background (UE r.Refraction.Blur.DitheringScaleFactor).")
+        .Range(0.0f, 4.0f);
+
 constinit CVar<int32> SsrQualityVar =
     cvar::Var("render.ssr.quality", static_cast<int32>(DefaultScreenSpaceReflectionQuality))
         .Help("Highest screen space reflection quality, 0 turns it off (UE r.SSR.Quality).")
@@ -378,12 +409,14 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
         cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
         cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
-        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
-        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
-        cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
-        cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
-        cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
-        cvars::ViewDistanceScaleVar);
+        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
+        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
+        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
+        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
+        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
+        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
+        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
+        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -395,6 +428,11 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.volumetricFog = VolumetricFogSettingsFromCVars();
     settings.localFogVolume = LocalFogVolumeSettingsFromCVars();
     settings.lightShaft = LightShaftSettingsFromCVars();
+    settings.roughRefraction.blur = cvars::RefractionBlurVar.Get() != 0;
+    settings.roughRefraction.maxScreenPercent = cvars::RefractionBlurMaxScreenPercentVar.Get();
+    settings.roughRefraction.temporalAntiAliasing = cvars::RefractionBlurTemporalVar.Get() != 0;
+    settings.roughRefraction.maxLuminance = cvars::RefractionBlurMaxLuminanceVar.Get();
+    settings.roughRefraction.dithering = cvars::RefractionBlurDitheringVar.Get();
     settings.heterogeneousVolume = HeterogeneousVolumeSettingsFromCVars();
     settings.translucencyLightingVolume = TranslucencyLightingVolumeSettingsFromCVars();
     settings.debugPrint = DebugPrintSettingsFromCVars();

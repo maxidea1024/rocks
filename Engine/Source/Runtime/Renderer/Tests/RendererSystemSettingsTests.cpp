@@ -69,6 +69,11 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.volumetricFog.gridPixelSize == desc.volumetricFog.gridPixelSize);
     CHECK(system.localFogVolume.enabled == desc.localFogVolume.enabled);
     CHECK(system.lightShaft.downsampleFactor == desc.lightShaft.downsampleFactor);
+    CHECK(system.roughRefraction.blur == desc.roughRefraction.blur);
+    CHECK(system.roughRefraction.maxScreenPercent == desc.roughRefraction.maxScreenPercent);
+    CHECK(system.roughRefraction.temporalAntiAliasing == desc.roughRefraction.temporalAntiAliasing);
+    CHECK(system.roughRefraction.maxLuminance == desc.roughRefraction.maxLuminance);
+    CHECK(system.roughRefraction.dithering == desc.roughRefraction.dithering);
     CHECK(system.heterogeneousVolume.enabled == desc.heterogeneousVolume.enabled);
     CHECK(system.translucencyLightingVolume.dim == desc.translucencyLightingVolume.dim);
     CHECK(system.debugPrint.maxCharacters == desc.debugPrint.maxCharacters);
@@ -130,6 +135,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.per_object", "0"));
     REQUIRE(Assign(context, "render.shadow.object.depth_bias", "5"));
     REQUIRE(Assign(context, "render.shadow.object.max_count", "9"));
+    REQUIRE(Assign(context, "render.refraction.blur", "1"));
+    REQUIRE(Assign(context, "render.refraction.blur_max_screen_percent", "10"));
+    REQUIRE(Assign(context, "render.refraction.blur_temporal_aa", "0"));
+    REQUIRE(Assign(context, "render.refraction.blur_max_luminance", "4"));
+    REQUIRE(Assign(context, "render.refraction.blur_dithering", "0"));
     REQUIRE(Assign(context, "render.ssr.quality", "1"));
     REQUIRE(Assign(context, "render.ssr.temporal", "1"));
     REQUIRE(Assign(context, "render.ssr.forward_intensity", "0"));
@@ -157,6 +167,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
+    CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
+    CHECK(system.roughRefraction.maxScreenPercent == 10.0f);
+    CHECK(system.roughRefraction.maxLuminance == 4.0f);
+    CHECK(system.roughRefraction.dithering == 0.0f);
     CHECK(system.screenSpaceReflectionQuality == 1 && system.screenSpaceReflectionTemporal);
     CHECK(system.forwardScreenSpaceReflectionIntensity == 0.0f);
     CHECK(system.reflectionCapturesPerFrame == 0);

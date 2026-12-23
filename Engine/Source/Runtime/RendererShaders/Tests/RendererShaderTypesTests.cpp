@@ -17,6 +17,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/RoughRefractionShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
 #include <ShaderCompiler/ShaderPreprocessor.h>
@@ -153,7 +154,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // (PP2f), motion blur 타입 여섯(51.6절 PP3b)과 움직임 가시화 PS 둘(PP3d·PP3e), 렌즈·필름 타입
     // 일곱(51.7절 PP4), ACES 출력 변환 LUT CS 둘(51.8절 PP5a), custom stencil 복사 PS(51.9.5절
     // PP6b)와 후처리 머티리얼 PS·입력 복사 PS(51.9.6절 PP6c)가 더해졌다.
-    REQUIRE(types.Size() == 293);
+    // 거친 굴절 타입 다섯(53.10절 FU10)이 더해졌다.
+    REQUIRE(types.Size() == 309);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -461,6 +463,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         return type->name == StringView("HeightFogMsaaPixel") ||
                type->name == StringView("SkyAtmosphereMsaaPixel") ||
                type->name == StringView("DistortionApplyMsaaPixel") ||
+               type->name == StringView("RoughRefractionApplyMsaaPixel") ||
                type->name == StringView("SceneColorCopyMsaaPixel") ||
                type->name == StringView("TranslucencyComposeMsaaPixel") ||
                type->name == StringView("TranslucencyComposePassthroughMsaaPixel") ||
@@ -648,11 +651,11 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize TranslucencyComposeTypeCount = 2;
         // 반투명 holdout 초기화·합성 PS 둘(46.7절 HO4)이다.
         constexpr usize TranslucentHoldoutTypeCount = 2;
-        // 하늘·안개·굴절 적용 표본별 PS 셋, 장면 색 복사 MSAA 판 하나, 분리 반투명 합성 MSAA 판
-        // 둘(alpha 통과 — HO5), 볼륨 구름 합성 MSAA 판 넷(기본·MinMax·Nearest·Holdout)과 반투명
-        // holdout MSAA 판 둘(HO4) × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절
-        // RS5c3·44.5f절 VC6g·46장 — 기본 경로 Forward+)이다.
-        constexpr usize MsaaPassCombinationCount = 12 * 2;
+        // 하늘·안개·굴절 적용·거친 굴절 적용 표본별 PS 넷, 장면 색 복사 MSAA 판 하나, 분리 반투명
+        // 합성 MSAA 판 둘(alpha 통과 — HO5), 볼륨 구름 합성 MSAA 판
+        // 넷(기본·MinMax·Nearest·Holdout)과 반투명 holdout MSAA 판 둘(HO4) × 표본 수 퍼뮤테이션
+        // 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절 RS5c3·44.5f절 VC6g·46장 — 기본 경로 Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 13 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
         // 광원 profile atlas와 toon profile atlas의 채우기 PS 하나씩이다.
@@ -691,6 +694,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize VolumetricCloudTypeCount = 18;
         // 하늘 capture 구름 합성 PS 하나(44.5f절 VC6d1 — 모든 경로)다.
         constexpr usize SkyCloudComposeTypeCount = 1;
+        // 거친 굴절 CS 둘과 적용 PS 둘(53.10절 FU10 — 표본별 판은 MSAA 판 수에 든다)이다.
+        constexpr usize RoughRefractionTypeCount = 4;
         // 편집 picking 모음 CS 단계 일곱과 선택 외곽선 PS 하나(49장 SP-RN2)다.
         constexpr usize EditorPickTypeCount = 8;
         const usize expectedCount =
@@ -698,16 +703,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
             VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
             expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
-            HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-            PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
-            SceneColorCopyTypeCount + TranslucencyComposeTypeCount + TranslucentHoldoutTypeCount +
-            MsaaPassCombinationCount + RectLightAtlasTypeCount + ProfileAtlasTypeCount +
-            VoxelizeTypeCount + LightShaftTypeCount + VolumetricFogVoxelizeTypeCount +
-            VolumetricCloudTypeCount + expected.fsrCombinations + SkyCloudComposeTypeCount +
-            EditorPickTypeCount + DebugPrintTypeCount + DepthOfFieldTypeCount +
-            MotionBlurTypeCount + LensTypeCount + ConvolutionBloomTypeCount +
-            expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
-            expected.illuminanceMeterStampCombinations;
+            HeightFogTypeCount + DistortionApplyTypeCount + RoughRefractionTypeCount +
+            SkyAtmosphereTypeCount + PostChainTypeCount + SkyLightCaptureTypeCount +
+            DecalVertexTypeCount + SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
+            TranslucentHoldoutTypeCount + MsaaPassCombinationCount + RectLightAtlasTypeCount +
+            ProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
+            VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount + expected.fsrCombinations +
+            SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
+            DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
+            ConvolutionBloomTypeCount + expected.heterogeneousVolumeCombinations +
+            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -800,6 +805,8 @@ TEST(RendererShaders_SampleRatePassTypes) {
         {"HeightFogMsaaPixel", "HeightFogPixel", render::HeightFogMsaaPixelType},
         {"SkyAtmosphereMsaaPixel", "SkyAtmospherePixel", render::SkyAtmosphereMsaaPixelType},
         {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType},
+        {"RoughRefractionApplyMsaaPixel", "RoughRefractionApplyPixel",
+         render::RoughRefractionApplyMsaaPixelType},
         {"TranslucencyComposeMsaaPixel", "TranslucencyComposePixel",
          render::TranslucencyComposeMsaaPixelType},
         {"TranslucencyComposePassthroughMsaaPixel", "TranslucencyComposePassthroughPixel",
