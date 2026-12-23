@@ -21,6 +21,13 @@ public:
     bool interactive = false;
     uint64 tipRevision = 0;
     SharedPtr<Element::ToolTipFactory> tip;
+    // 부품이 스스로 단 툴팁이다(tip이 없을 때 쓴다).
+    SharedPtr<Element::ToolTipFactory> ownTip;
+
+    // 지금 쓰는 툴팁이다. 없으면 null이다.
+    const SharedPtr<Element::ToolTipFactory>& ShownTip() const noexcept {
+        return tip ? tip : ownTip;
+    }
     SharedPtr<UiHostServices> host;
     UniquePtr<VisibilityAttribute> visibility;
     // 평가 중에 풀린 묶음이다(그 갱신이 끝나면 해제한다 — 루프가 잡은 다음 묶음일 수 있다).
@@ -485,8 +492,35 @@ Result<void> Element::SetToolTipFactory(ToolTipFactory&& factory, const Text& de
     return Result<void>::Success();
 }
 
+Result<void> Element::SetOwnToolTipFactory(ToolTipFactory&& factory) noexcept {
+    if (!semantics_ && !factory) {
+        return Result<void>::Success();
+    }
+
+    if (auto ready = EnsureSemantics(); !ready) {
+        return ready;
+    }
+
+    SharedPtr<ToolTipFactory> retained;
+    if (factory) {
+        auto made = SharedPtr<ToolTipFactory>::TryMake(children_.GetAllocator(), Move(factory));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        retained = Move(made.Value());
+    }
+
+    semantics_->ownTip = Move(retained);
+    if (!semantics_->tip) {
+        ++semantics_->tipRevision;
+    }
+
+    return Result<void>::Success();
+}
+
 bool Element::HasToolTip() const noexcept {
-    return semantics_ && semantics_->tip && semantics_->tip->IsBound();
+    return semantics_ && semantics_->ShownTip() && semantics_->ShownTip()->IsBound();
 }
 
 bool Element::IsToolTipInteractive() const noexcept {
@@ -498,7 +532,8 @@ uint64 Element::ToolTipRevision() const noexcept {
 }
 
 Result<SharedPtr<Element>> Element::MakeToolTip() noexcept {
-    auto factory = semantics_ ? semantics_->tip : SharedPtr<ToolTipFactory>{};
+    const SharedPtr<ToolTipFactory> factory =
+        semantics_ ? semantics_->ShownTip() : SharedPtr<ToolTipFactory>{};
     return factory && factory->IsBound() ? factory->Execute()
                                          : Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
 }

@@ -342,6 +342,15 @@ public:
     using ToolTipFactory = Delegate<Result<SharedPtr<Element>>()>;
     Result<void> SetToolTipFactory(ToolTipFactory&& factory, const Text& description = Text(),
                                    bool interactive = false) noexcept;
+    // 부품이 자기 내용으로 스스로 만드는 툴팁이다(링크 주소, 잘린 글자의 전체 글자). 쓰는 쪽이
+    // SetToolTipFactory로 정한 툴팁이 있으면 그것이 먼저이고, 떼면 다시 이것이다. 다시 달면 열린
+    // 툴팁이 새 내용으로 바뀐다. 할당 실패는 OutOfMemory다.
+    //
+    // 사용 예(글자 부품의 생성자·초기화):
+    //   (void)SetOwnToolTipFactory(ToolTipFactory::CreateLambda([this]() noexcept {
+    //       return MakeFullTextToolTip();
+    //   }));
+    Result<void> SetOwnToolTipFactory(ToolTipFactory&& factory) noexcept;
     bool HasToolTip() const noexcept;
     bool IsToolTipInteractive() const noexcept;
     Result<SharedPtr<Element>> MakeToolTip() noexcept;

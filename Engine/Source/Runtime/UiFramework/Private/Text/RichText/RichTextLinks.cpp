@@ -314,7 +314,7 @@ Result<void> RichText::ActivateLink(usize index) noexcept {
 
 Result<void> RichText::InstallToolTip() noexcept {
     // 툴팁 칸은 늘 단다 — href 툴팁을 꺼도 잘린 글자의 전체 글자 툴팁은 남는다(27.9절).
-    return SetToolTipFactory(
+    return SetOwnToolTipFactory(
         ToolTipFactory::CreateLambda([this]() noexcept { return MakeLinkToolTip(); }));
 }
 
