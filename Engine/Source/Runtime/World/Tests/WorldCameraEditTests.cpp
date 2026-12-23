@@ -27,6 +27,9 @@ constexpr const char* CameraFieldsWithoutApply[] = {"fieldOfView_",
                                                     "aspectRatio_",
                                                     "constrainAspectRatio_",
                                                     "usePawnControlRotation_",
+                                                    "postProcessSettings_",
+                                                    "postProcessAssets_",
+                                                    "postProcessBlendWeight_",
                                                     "filmback_",
                                                     "lensSettings_",
                                                     "focusSettings_",
@@ -63,6 +66,13 @@ TEST(CameraEdit_ClampsToTheUnrealRange) {
                           [](const Camera& camera) noexcept { return camera.OrthoWidth(); }));
     CHECK(Settles<Camera>(rig, "aspectRatio", 0.0, Camera::MinEditedAspectRatio,
                           [](const Camera& camera) noexcept { return camera.AspectRatio(); }));
+    CHECK(Settles<Camera>(
+        rig, "postProcessSettings.bloomIntensity", -2.0f, 0.0f,
+        [](const Camera& camera) noexcept { return camera.PostProcess().bloomIntensity; }));
+    CHECK(Settles<Camera>(rig, "postProcessAssets.colorGradingIntensity", 2.5f, 1.0f,
+                          [](const Camera& camera) noexcept {
+                              return camera.PostProcessAssetValues().colorGradingIntensity;
+                          }));
 }
 
 TEST(CinematicCameraEdit_FocalLengthStaysInsideTheLens) {

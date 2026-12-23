@@ -69,6 +69,8 @@ float2 UiMaterialViewportUvOf(MaterialInputs c) {
 #define MaterialPassPixelPosition(c) UiMaterialPixelPositionOf((c))
 #define MaterialPassViewportUv(c) UiMaterialViewportUvOf((c))
 #define MaterialPassScalarBlueNoise(c) (0.0)
+// UI에는 DOF가 없다(Renderer 51.5.9절 PP2d).
+#define MaterialPassDepthOfFieldFunction(c, a0, a1) (0.0)
 
 // 머티리얼 noise LUT 시스템 텍스처다(Docs/Design/UiToolkit 41.17절 — UE Slate 머티리얼이 묶는
 // View.PerlinNoiseGradientTexture·PerlinNoise3DTexture). UiLaneRenderer가 RenderBase 내장 팩 텍스처

@@ -77,6 +77,7 @@ ui::Application ── Paint ──► PaintList ──► DrawBatch
   - 창 대상은 `SwapChainTarget(swapChain, windowLoad, clear)`다. UI만 그리면 Clear(clear 색은 창 바탕), 같은 그래프의 앞 pass(장면)가 그린 백버퍼 위면 Load다. present는 그래프가 그 스왑 체인의 마지막 pass 뒤에 한 번 낸다(Deferred는 그 pass 기록 끝, Immediate는 따로 낸 present 기록 — RenderBase 8절). 스왑 체인 크기가 대상 크기와 다르면(게임 lane의 크기 변경 작업이 실패했거나 아직 반영 전) Clear일 때만 기록 전에 lane에서 맞춘다. Load면 앞 pass가 이미 옛 크기로 그렸으므로 `InvalidArgument`로 거부한다(호출자가 장면 pass 전에 맞춘다). 그래도 실패하면 그 대상만 실패한다. 시험: UiDemo self-test(`VerifyWindowPresents`)가 숨은 창의 실제 스왑 체인(D3D11 WARP)으로 UI만 그린 그래프의 present 1회(`GraphStats::presents`·`Device::PresentCount`), 첫 pass Load 거부(present 없음), Load인데 크기가 다르면 `InvalidArgument`를 본다.
   - 명령이 텍스처 id를 가졌는데 handle이 없거나(모르는·해제된 id) 아직 Ready가 아니면 그 명령을 건너뛴다. 단색으로 그리지 않는다.
   - pass 안의 명령 순회는 지금 `DrawBatchRenderer::Draw`(clip·둥근 상자·`CopyPassTarget` 흐림)를 그대로 쓴다. 배경 흐림(`BlurBackdrop`·`BlurToBuffer`)은 18.9절대로 그 명령 지점에서 pass를 나누고 Dual Kawase 사슬을 그래프 pass로 넣는다.
+- HDR 창(`UiRenderer::SetHdrOutput`, Renderer 51.8.17절): 창 대상이 스왑 체인 대신 UI 층에 그리고 `AddWindowComposite`가 장면 층과 합친다. 장면을 직접 그리는 호스트는 `UiWindowLayers`를 준다. SDR 창의 경로는 그대로다.
 - pass 안 캡처의 세 규칙:
   - (1) 배경·post buffer 복사 대상은 그래프 밖 lane 소유 장치 텍스처로 두고 import하지 않는다. 같은 pass 안에서 CopyDest와 읽기가 함께 일어나 그래프가 거부하기 때문이다. post buffer 렌더 타깃은 게임 lane이 만든 `UiTextureId`의 handle이지만, 그 pass에서는 선언 없이 장치 handle로 쓴다.
   - (2) pipeline과 배경 텍스처는 `AddPasses`에서(기록 함수 밖에서) 준비한다. 병렬 기록 함수는 장치 생성을 부를 수 없다.

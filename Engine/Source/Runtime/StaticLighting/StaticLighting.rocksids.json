@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelLightingData::bakeFingerprint",
+      "id": "1ac08827576d4661b80acffe1dc84f53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelLightingData::bakeSceneRevision",
       "id": "8c768a11e42f4be7a99a048bf2c09191",
       "aliases": [],

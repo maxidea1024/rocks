@@ -5,7 +5,8 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
-#include <World/Camera/Lens/CameraLensView.h>
+#include <World/PostProcess/PostProcessAssets.h>
+#include <World/PostProcess/PostProcessSettings.h>
 #include <World/SceneComponent.h>
 
 namespace rocks {
@@ -42,8 +43,13 @@ struct CameraViewInfo {
     Vec2d offCenterProjectionOffset;
     // 원근 near clip(cm)이다. 0 이하면 전역 값이다(UE PerspectiveNearClipPlane −1).
     double perspectiveNearClipPlane = DefaultPerspectiveNearClipPlane;
-    // 렌즈(DOF) 값이다(시네마틱 카메라가 채운다 — 37.11.5절).
-    CameraLensView lens;
+    // 카메라 후처리다(UE FMinimalViewInfo PostProcessSettings·PostProcessBlendWeight — Renderer
+    // 51.9.4절). 표지가 켜진 필드만 볼륨 위에 섞인다. 시네마틱 카메라는 렌즈(DOF) 값을 여기에
+    // 쓴다(37.11.5절).
+    PostProcessSettings postProcessSettings;
+    float postProcessBlendWeight = 1.0f;
+    // 후처리 텍스처·커브를 가진 CameraComponent다(null이면 에셋이 없다).
+    ObjectHandle postProcessSource;
 
     static constexpr double DefaultPerspectiveNearClipPlane = -1.0;
 };
@@ -78,7 +84,8 @@ public:
     static constexpr double MinEditedAspectRatio = 0.1;
     static constexpr double MaxEditedAspectRatio = 100.0;
 
-    explicit CameraComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    explicit CameraComponent(Allocator& allocator) noexcept
+        : SceneComponent(allocator), postProcessAssets_(allocator) {
     }
 
     double FieldOfView() const noexcept {
@@ -127,6 +134,37 @@ public:
         ChangeField(&CameraComponent::AssignUsePawnControlRotation, use);
     }
 
+    // 이 카메라로 볼 때 볼륨 위에 섞는 후처리 숫자 설정이다(UE PostProcessSettings — Renderer
+    // 51.9.4절). 표지가 켜진 필드만 쓴다.
+    const PostProcessSettings& PostProcess() const noexcept {
+        return postProcessSettings_;
+    }
+
+    // 오류: 범위 밖(IsValidPostProcessSettings 거짓 — InvalidArgument, 바뀌지 않는다).
+    //
+    // 사용 예(카메라를 한 단계 밝게):
+    //   PostProcessSettings settings = camera.PostProcess();
+    //   settings.overrideAutoExposureBias = true;
+    //   settings.autoExposureBias = 2.0f;
+    //   (void)camera.SetPostProcess(settings);
+    Result<void> SetPostProcess(const PostProcessSettings& settings) noexcept;
+
+    // 카메라 후처리의 텍스처·커브다(LUT·렌즈 먼지 등).
+    const PostProcessAssets& PostProcessAssetValues() const noexcept {
+        return postProcessAssets_;
+    }
+
+    // 오류: 규칙에 안 맞는 참조·범위 밖 숫자(InvalidArgument), OutOfMemory. 실패하면 바뀌지 않는다.
+    Result<void> SetPostProcessAssets(const PostProcessAssets& assets) noexcept;
+
+    // 카메라 후처리 전체의 가중치다(0이면 쓰지 않는다).
+    float PostProcessBlendWeight() const noexcept {
+        return postProcessBlendWeight_;
+    }
+
+    // 오류: 비유한(UE는 UIMin·UIMax [0, 1]뿐이다 — 섞을 때 1 넘는 값을 1로 자른다).
+    Result<void> SetPostProcessBlendWeight(float weight) noexcept;
+
     // view 값을 채운다(UE GetCameraView — CameraComponent.cpp:418). 파생은 재정의해 흔들림 등을
     // 더할 수 있다(기본: 월드 Transform·필드 값, out.hasControlRotation 입력은 위 설명). 파생이
     // 상태(초점 보간 등)를 고칠 수 있어 const가 아니다.
@@ -146,6 +184,10 @@ protected:
     static Guid FieldOfViewField() noexcept;
     static Guid AspectRatioField() noexcept;
 #endif
+    // Render 상태는 World 후처리 원천 목록에 있는 것이다(에셋을 미리 준비한다 — Renderer 51.9.4절).
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "fieldOfView", Edit, Category = "Camera Settings",
@@ -177,6 +219,19 @@ private:
                    Help = "Use the view rotation of the controlling pawn.")
     bool usePawnControlRotation_ = false;
     ROCKS_SETTER(AssignUsePawnControlRotation, usePawnControlRotation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessSettings", Edit, Category = "Post Process",
+                   FlattenStruct)
+    PostProcessSettings postProcessSettings_;
+    ROCKS_SETTER(AssignPostProcessSettings, postProcessSettings_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessAssets", Edit, Category = "Post Process",
+                   FlattenStruct)
+    PostProcessAssets postProcessAssets_;
+    ROCKS_SETTER(AssignPostProcessAssets, postProcessAssets_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessBlendWeight", Edit,
+                   Category = "Post Process", SliderMin = 0, SliderMax = 1,
+                   Help = "Weight of the camera post process settings. One is full.")
+    float postProcessBlendWeight_ = 1.0f;
+    ROCKS_SETTER(AssignPostProcessBlendWeight, postProcessBlendWeight_)
 };
 
 } // namespace rocks

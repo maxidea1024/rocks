@@ -67,6 +67,23 @@ struct SystemEmitterDoc {
         return set;
     }
 
+    // map → set{name} → WriteEvent{eventName, payload "Value" float = payload} → output이다
+    // (PU5g2 — 조건 핀은 기본값 없음 = 참). WriteEvent 노드 id다.
+    Guid WriteEventChain(Guid output, StringView name, float value, StringView eventName,
+                         float payload) noexcept {
+        Guid node;
+        StringView pin;
+        Front(output, node, pin);
+        const Guid set = doc.MapSet({{name, "float"}});
+        doc.SetValue(set, name, FloatBytes({value}));
+        const Guid write = doc.Event(PlumeNodeKind::WriteEvent, eventName, {{"Value", "float"}});
+        doc.SetValue(write, "Value", FloatBytes({payload}));
+        doc.Connect(node, pin, set, "Source");
+        doc.Connect(set, "Dest", write, "Source");
+        doc.Connect(write, "Dest", output, "Source");
+        return write;
+    }
+
     // 정규 순서로 두고 slot 원소를 만든다(문서는 원소보다 오래 산다).
     PlumeSystemCompileEmitter Entry(uint64 index, StringView name) noexcept {
         doc.Canonicalize();
@@ -244,4 +261,16 @@ inline void SystemDefaultChains(SystemEmitterDoc& emitter) noexcept {
     emitter.WriteFloat(emitter.particleSpawn, "Particles.Age", SystemSpawnAge);
     emitter.WriteFloat(emitter.particleUpdate, "Particles.Mass", SystemUpdateMass);
 }
+
+// SystemDefaultChains와 같되 입자 갱신이 Mass를 쓴 뒤 이벤트 eventName(payload "Value" float =
+// payload)을 쓴다(PU5g2). WriteEvent 노드 id다.
+inline Guid SystemEventChains(SystemEmitterDoc& emitter, StringView eventName,
+                              float payload) noexcept {
+    emitter.WriteFloat(emitter.emitterSpawn, "Emitter.Rate", SystemEmitterRate);
+    emitter.Pass(emitter.emitterUpdate);
+    emitter.WriteFloat(emitter.particleSpawn, "Particles.Age", SystemSpawnAge);
+    return emitter.WriteEventChain(emitter.particleUpdate, "Particles.Mass", SystemUpdateMass,
+                                   eventName, payload);
+}
+
 } // namespace rocks::plume_compiler_test

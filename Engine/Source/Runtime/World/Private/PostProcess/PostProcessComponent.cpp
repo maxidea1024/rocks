@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/PostProcess/PostProcessAssets.generated.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/PostProcess/PostProcessSettings.generated.h>
@@ -22,6 +23,38 @@ Result<void> PostProcessComponent::SetSettings(const PostProcessSettings& settin
     }
 
     return AssignSettings(settings);
+}
+
+Result<void> PostProcessComponent::SetAssets(const PostProcessAssets& assets) noexcept {
+    if (!assets.IsValid()) {
+        return component_checks::Invalid();
+    }
+
+    // 에셋 준비(WorldIntegration)는 프레임마다 지금 값을 보므로 따로 알리지 않는다.
+    return AssignAssets(assets);
+}
+
+bool PostProcessComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || SceneComponent::WantsSystemState(kind);
+}
+
+Result<void> PostProcessComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return SceneComponent::CreateSystemState(kind);
+    }
+
+    return HasWorld() ? GetWorld().AddPostProcessSource(Handle()) : Result<void>::Success();
+}
+
+void PostProcessComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        SceneComponent::DestroySystemState(kind);
+        return;
+    }
+
+    if (HasWorld()) {
+        GetWorld().RemovePostProcessSource(Handle());
+    }
 }
 
 Result<void> PostProcessComponent::SetPriority(float priority) noexcept {
@@ -132,6 +165,10 @@ Result<void> PostProcessComponent::SettleEditedField(Guid field) noexcept {
         PostProcessSettings settings = settings_;
         ClampPostProcessSettings(settings);
         return AssignSettings(settings);
+    }
+
+    if (field == Type::NotifyId<&PostProcessComponent::assets_>() && assets_.ClampValues()) {
+        return NotifyChanged<&PostProcessComponent::assets_>();
     }
 
     return SceneComponent::SettleEditedField(field);

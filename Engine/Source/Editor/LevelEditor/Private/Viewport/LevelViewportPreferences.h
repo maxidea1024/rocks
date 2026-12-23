@@ -39,8 +39,10 @@ inline constexpr StringView LevelViewportDefaultKey = "LevelViewport0";
 //   if (context.settings != nullptr) {
 //       attached = preferences.Attach(*context.settings, platform::PhysicalFileSystem()).IsOk();
 //   }
-//   const bool realtime = preferences.Realtime(LevelViewportDefaultKey).ValueOr(true);
-//   (void)preferences.SetRealtime(LevelViewportDefaultKey, false);
+//   LevelViewportInstanceSettings value =
+//       preferences.Viewport(LevelViewportDefaultKey).ValueOr(LevelViewportInstanceSettings());
+//   value.realtime = false;
+//   (void)preferences.SetViewport(LevelViewportDefaultKey, value);
 //   ...
 //   if (attached) {
 //       preferences.Release();
@@ -55,20 +57,21 @@ public:
     LevelViewportPreferences(const LevelViewportPreferences&) = delete;
     LevelViewportPreferences& operator=(const LevelViewportPreferences&) = delete;
 
-    // 지금 값이다(붙었으면 config의 값, 아니면 자기 값). 참조는 다음 SetRealtime·Attach·Release까지
+    // 지금 값이다(붙었으면 config의 값, 아니면 자기 값). 참조는 다음 SetViewport·Attach·Release까지
     // 쓴다.
     const LevelViewportUserSettings& Values() const noexcept;
 
-    // key viewport의 저장된 Realtime이다(저장값이 없으면 비어 있다 — 패널이 기본을 정한다).
-    Optional<bool> Realtime(StringView key) const noexcept;
+    // key viewport의 저장값이다(없으면 비어 있다 — 패널이 기본을 정한다).
+    Optional<LevelViewportInstanceSettings> Viewport(StringView key) const noexcept;
 
-    // key viewport의 Realtime을 바꾼다. 붙었으면 사용자 층 입력
+    // key viewport의 값 전부를 바꾼다(UE SaveConfig처럼 viewport 상태를 통째로 쓴다). 붙었으면
+    // 사용자 층 입력
     // `{"LevelViewport":{"viewports":{"<key>":{"realtime":...}, ...}}}`(지금 viewport 값 전부 —
     // 입력은 태그로 바뀌어 쌓이지 않는다)을 전용 태그(LevelViewportPreferencesTag)로 바꿔 넣고
     // Sync한 뒤 사용자 파일을 저장한다. 사용자 층 폴더가 없으면(봉인·프로젝트 없음) 메모리 값만
     // 두고 Info 한 번이다. 오류(Error를 남긴다): 빈 key는 InvalidArgument, 입력 글 만들기·층 입력
     // 거부·Sync 실패(값은 그대로), 저장 실패(Sync한 메모리 값은 남는다), 할당 실패.
-    Result<void> SetRealtime(StringView key, bool realtime) noexcept;
+    Result<void> SetViewport(StringView key, const LevelViewportInstanceSettings& value) noexcept;
 
     // config 문맥을 붙인다(참조 수를 센다). config·files는 마지막 Release까지 산다. 오류: 이미 다른
     // 문맥이 붙었으면 InvalidArgument(Error), 문맥에 LevelViewportUserSettings가 등록되지 않았으면

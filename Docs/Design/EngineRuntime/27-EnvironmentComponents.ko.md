@@ -74,7 +74,7 @@ UE `C/DecalComponent.cpp:233–512`. 필드: `sortOrder` 0, `fadeScreenSize` 0.0
 
 UE `C/PostProcessComponent.cpp:16–24`. 필드: `settings`(`PostProcessSettings`), `priority` 0, `blendRadius` 100 cm [0, ∞), `blendWeight` 1(UE `UIMin`뿐 — 혼합이 [0, 1]로 다룬다), `postProcessEnabled` 참(UE `bEnabled` — Component 활성 `enabled`와 이름이 겹쳐 바꿨다), `unbound` 참(UE 컴포넌트 기본 — 볼륨 Actor는 거짓).
 
-`PostProcessSettings`(UE `FPostProcessSettings` — `Engine/Classes/Engine/Scene.h:711`, 기본 `Scene.cpp:398`)의 다음 묶음을 넣는다. 각 값은 `override…` 플래그(UE `bOverride_X`, 기본 거짓)와 짝이다.
+`PostProcessSettings`(UE `FPostProcessSettings` — `Engine/Classes/Engine/Scene.h:711`, 기본 `Scene.cpp:398`)에서 Rocks에 대응 기능이 있는 숫자·색·방식 값을 모두 갖는다(2026-12-22 Renderer 51.9.2절 PP6a1 — 넣지 않는 것과 이유도 그 절). 아래는 처음 묶음이고, 나머지(구간별 색 보정, bloom 단·convolution, 지역 노출, vignette·grain·flare 모양, AO·DOF 나머지, SSR, 간접광·반사 방식, path tracing 표본 수·bounce)의 이름·기본값·범위는 UE와 같다. 필드 목록은 `World/Private/PostProcess/PostProcessFields.h` 표 하나이고 섞기·표지 합치기·범위 검사가 이 표를 쓴다. 각 값은 `override…` 플래그(UE `bOverride_X`, 기본 거짓)와 짝이다.
 - 흰색 균형: `temperatureType`(`TemperatureMethod { WhiteBalance, ColorTemperature }`), `whiteTemp` 6500, `whiteTint` 0.
 - 색 보정 전역: `colorSaturation`·`colorContrast`·`colorGamma`·`colorGain` (1, 1, 1, 1), `colorOffset` 0 (Vec4d, w = 휘도).
 - 톤 매핑: `tonemappingMethod`(`TonemappingMethod { Filmic, StandardAces }`), `filmSlope` 0.88, `filmToe` 0.55, `filmShoulder` 0.26, `filmBlackClip` 0, `filmWhiteClip` 0.04.
@@ -105,7 +105,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 | UE | 사유 |
 |---|---|
-| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `ColorGradingLUT`·`BloomDirtMask`·`BloomConvolutionTexture`·`AutoExposureMeterMask`·`VignetteTexture`·커브·`WeightedBlendables` | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
+| Fog `InscatteringColorCubemap`, Decal `DecalMaterial`, 반사 `PostProcessMaterial`, 후처리 `WeightedBlendables`(후처리 텍스처·커브는 2026-12-22 `PostProcessAssets`로 들어왔다 — Renderer 51.9.3절) | 에셋 참조 — World 위 모듈(`WorldIntegration`)에서 |
 | 후처리의 나머지 묶음(색 보정 Shadows·Midtones·Highlights, Local exposure, Lumen·레이 트레이싱, Path tracing, Bloom convolution 세부, 렌즈·DOF 세부, Mobile 전용 등 — UE `bOverride_*` 206개 중 위 목록 밖) | 각 렌더 기능(RS6 후처리)과 함께. 들인 묶음은 Forward+·Deferred 1차 후처리 범위다 |
 | `r.DefaultFeature.*` cvar로 정하는 기준값(LensFlare 기본 0 등) | CVar 체계에 렌더 기본 기능 cvar가 생길 때(RS6) |
 | `APostProcessVolume`(brush 볼륨) | 볼륨 Actor(brush) 체계 |
@@ -133,11 +133,11 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 
 | 필드 | `Apply` |
 |---|---|
-| 대기, 높이 안개, decal, 반사 캡처, 후처리 `settings` | Render 다시 보내기 표시 |
+| 대기, 높이 안개, decal, 반사 캡처 | Render 다시 보내기 표시 |
 | 지역 안개, 구름, 이종 볼륨의 `frame` | 렌더 값만 다시 보낸다 |
 | `decalSize`, 이종 볼륨의 해상도·프레임 변환·중심 | bounds 버림, Render 다시 보내기 표시 |
 | 스프링 암의 모든 필드 | 팔 끝 다시 계산을 `Rebuild` 효과로 미룬다 |
-| 카메라의 모든 필드, 후처리의 나머지, 밀도 볼륨의 밉 범위, 이종 볼륨의 시작·끝 프레임, `destroyOwnerAfterFade` | 없음(쓸 때 읽는다) |
+| 카메라와 후처리의 모든 필드(렌더가 프레임마다 후처리 원천의 지금 값을 읽는다), 밀도 볼륨의 밉 범위, 이종 볼륨의 시작·끝 프레임, `destroyOwnerAfterFade` | 없음(쓸 때 읽는다) |
 
 - `Rebuild`는 24.3.10절의 `Physics` 효과를 고친 이름이다. 물리 body뿐 아니라 컴포넌트가 스스로 다시 만드는 일에 쓴다.
 - 스프링 암을 편집하거나 undo하면 다음 편집 프레임에 자식이 새 팔 끝으로 간다. 충돌 검사와 지연은 하지 않는다. UE는 `bTickInEditor`가 참이라 편집기에서도 Tick마다 둘 다 하므로, 벽 앞의 팔 길이가 다르게 보인다. 실행 중 API는 다음 Tick에 맡긴다.
@@ -165,6 +165,7 @@ Actor: `SphereReflectionCapture`(root Sphere), `BoxReflectionCapture`(root 상�
 | 지역 안개, 구름 | 실행 중 setter가 자르는 범위 |
 | 이종 볼륨의 네 배율, `frameRate`, 해상도 | 0.01 이상, 0 이상, 1 이상 |
 | 밀도 볼륨의 밉 범위 | 0–3. 편집한 쪽을 다른 쪽에 맞춘다 |
+| 후처리 `assets`의 LUT 강도·머티리얼 가중치, cubemap 세기 | 0–1, 0 이상 |
 | `blendRadius` | 0 이상 |
 
 | 번호 | 결정 | 까닭 |

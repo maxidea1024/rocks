@@ -1,0 +1,444 @@
+// bake-lighting을 이 프로세스에서 부르는 시험이다(Docs/Design/Ignis 14.16.10절 "명령"). worker는
+// 진짜 IgnisWorker 프로세스다. 구운 값이 맞는지는 Ignis의 시험이 보고, 여기서는 저장된 자료가
+// 게시하지 않은 결과와 같은지, 무엇을 바꾸고 바꾸지 않는지, 종료 코드를 본다.
+#include "../../AssetCommandlets/Tests/AssetCommandletTestSupport.h"
+#include "../Private/BakeLightingReport.h"
+#include "CornellBoxContent.h"
+
+#include <Base/InitializerList.h>
+#include <Core/FileRead.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
+#include <IgnisCommandlets/BakeLightingCommandlet.h>
+#include <Platform/File.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabPlacement.h>
+#include <PrefabEditor/PrefabEditing.h>
+#include <PrefabEditor/PrefabPlacementSync.h>
+#include <ProductAssetHooks/ProductAssetHooks.h>
+#include <Progress/ProgressHub.h>
+#include <StaticLighting/LevelLightingData.generated.h>
+#include <StaticLighting/LevelLightingData.h>
+#include <TestSupport/Environment.h>
+#include <TestSupport/Test.h>
+#include <stdio.h>
+
+namespace rocks::bake_lighting_commandlet_tests_file {
+
+namespace {
+
+using namespace rocks::bake_lighting_test;
+using namespace rocks::commandlet_test;
+
+constexpr StringView LevelFile = "Content/Maps/CornellBox.rasset";
+constexpr StringView LightingFile = "Content/Maps/CornellBox_LightingData.rasset";
+constexpr StringView MeshFile = "Content/CornellBox/SM_CornellCube.rasset";
+constexpr StringView LevelArgument = "--level=/Game/Maps/CornellBox";
+constexpr AssetId BlockPrefabId{Guid{CornellContentHigh, 6}};
+constexpr Guid BlockInstance{CornellContentHigh, 7};
+constexpr uint64 MaxFileBytes = 64ull * 1024 * 1024;
+// 값이 아니라 흐름을 보므로 거칠게 굽는다.
+constexpr CornellContentOptions QuickContent{8, 8, 1};
+constexpr StringView ExitEarly[] = {"--test-hooks", "--test-exit-after=1"};
+constexpr StringView WaitForCancel[] = {"--test-hooks", "--test-wait-cancel-after=1"};
+// 이 변수가 있으면 그 프로젝트에 Cornell box 레벨을 저장한다.
+constexpr const char* ContentProjectVariable = "ROCKS_CORNELL_BOX_PROJECT";
+
+// 디스크 프로젝트와 명령의 문맥이다.
+struct BakeScene {
+    explicit BakeScene(const char* tag) noexcept : project(tag), captured(allocator) {
+        assets.allocator = &allocator;
+        assets.modules = &test::ProcessModules();
+        assets.typeHooks.registerHooks = &RegisterProductTypeHooks;
+        command.assets = &assets;
+        ready = project.ready;
+    }
+
+    // project를 쓰기로 연다.
+    bool OpenForWrite(StringView directory, EditSession& session) noexcept {
+        auto failure = Result<int32>::Success(1);
+        CommandletOutput output = captured.Output();
+        const bool isOpen = OpenSession(output, allocator, "cornell-box", directory, StringView(),
+                                        StringView(), true, session, failure);
+        PrintProblems();
+        return isOpen;
+    }
+
+    // project에 레벨을 저장한다.
+    bool SaveContent(StringView directory, const CornellContentOptions& options) noexcept {
+        EditSession session(assets);
+        return OpenForWrite(directory, session) &&
+               CornellBoxContent(allocator, session, options).Save();
+    }
+
+    // 프로젝트 인자를 더해 부른다. 실행 오류면 -1이다.
+    int32 Run(std::initializer_list<StringView> given) noexcept {
+        captured.out.Clear();
+        captured.error.Clear();
+        String projectArgument(allocator);
+        CHECK((projectArgument.TryAssign("--project=") &&
+               projectArgument.TryAppend(project.root.Root())));
+        Array<StringView> args(allocator);
+        CHECK(args.TryAppend(Span<const StringView>(given.begin(), given.size())));
+        CHECK(args.TryPushBack(projectArgument.View()));
+        CommandletOutput output = captured.Output();
+        auto code = RunBakeLightingCommand(&command, args.View(), output);
+        return code ? code.Value() : -1;
+    }
+
+    void PrintProblems() const noexcept {
+        printf("%.*s", static_cast<int>(captured.error.ByteCount()), captured.error.Data());
+    }
+
+    // 상대 경로의 파일을 읽는다. 없으면 빈 배열이다.
+    Array<uint8> Read(StringView relative) noexcept {
+        Array<uint8> bytes(allocator);
+        bool exists = false;
+        auto path = TryFormat(allocator, "{}/{}", project.root.Root(), relative);
+        CHECK((path && ReadWholeFile(platform::PhysicalFileSystem(), path.Value().View(),
+                                     MaxFileBytes, bytes, exists)));
+        return bytes;
+    }
+
+    SystemAllocator allocator;
+    CommandScene project;
+    AssetCommandContext assets;
+    BakeLightingCommandContext command;
+    Captured captured;
+    bool ready = false;
+};
+
+bool IsSame(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    return left.Size() == right.Size() &&
+           platform::MemoryCompare(left.Data(), right.Data(), left.Size()) == 0;
+}
+
+StringView TextOf(const Array<uint8>& bytes) noexcept {
+    return StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+}
+
+// 저장된 레벨을 다시 열어 fn(World&, 레벨, 세션)을 부른다.
+template <class Fn>
+bool WithSavedLevel(BakeScene& scene, StringView directory, AssetId id, Fn&& fn) noexcept {
+    EditSession session(scene.assets);
+    auto failure = Result<int32>::Success(1);
+    CommandletOutput output = scene.captured.Output();
+    if (!OpenSession(output, scene.allocator, "cornell-box", directory, StringView(), StringView(),
+                     false, session, failure)) {
+        return false;
+    }
+
+    BakeLightingWorld world(scene.allocator);
+    AssetDiagnostic diagnostic;
+    if (!world.Open(session, nullptr, {})) {
+        return false;
+    }
+
+    auto level = world.OpenLevel(id, true, diagnostic);
+    if (!level || level.Value().readOnly) {
+        return false;
+    }
+
+    fn(world.Get(), level.Value(), session);
+    return true;
+}
+
+// 진행 줄이다. 출력 스레드에서 온다.
+void CountLine(void* context, StringView) noexcept {
+    platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(static_cast<uint32*>(context), 1u);
+}
+
+// 추출이 끝나 굽고 있으면 참이다. 굽는 단계의 작업은 Background이고 추출은 Blocking이다.
+bool IsBaking(void* context) noexcept {
+    ProgressSnapshot snapshot(*static_cast<Allocator*>(context));
+    uint64 cursor = 0;
+    if (!ProgressHub::Get().Snapshot(snapshot, cursor)) {
+        return false;
+    }
+
+    for (const ProgressTaskView& task : snapshot.tasks) {
+        if (task.parent == NoProgressTask &&
+            task.presentation == ProgressPresentation::Background) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 낮은 블록을 prefab으로 만들어 레벨에 하나 더 놓고 저장한다.
+Result<void> PlaceBlockPrefab(BakeScene& scene, EditSession& session) noexcept {
+    EditorPackageSet& packages = session.service->Packages();
+    auto path = ParseLogicalPath(scene.allocator, "/Game/CornellBox/P_Block");
+    BakeLightingWorld world(scene.allocator);
+    AssetDiagnostic diagnostic;
+    if (!path || !world.Open(session, nullptr, {})) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto level = world.OpenLevel(CornellLevelId, true, diagnostic);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    if (auto made = packages.Create(path.Value(), GeneratedType<PrefabAsset>::Id(), BlockPrefabId);
+        !made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const ObjectHandle roots[] = {world.Get().FindActorByEntityId(ignis_test::detail::CornellEntity(
+        static_cast<uint64>(CornellPart::ShortBlock), CornellContentSeed))};
+    auto prefab = SavePrefab(scene.allocator, packages, session.lock, world.Get(),
+                             MakePrefabBodySaveInput(roots), BlockPrefabId);
+    if (!prefab) {
+        return Result<void>::Failure(prefab.Error());
+    }
+
+    PrefabArchetypeCache cache(scene.allocator);
+    PrefabEditorArchetypes source{&packages, &cache, &session.types.Types(), &scene.allocator};
+    const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(source);
+    auto archetype = archetypes.resolve(BlockPrefabId, nullptr, archetypes.user);
+    if (!archetype) {
+        return Result<void>::Failure(archetype.Error());
+    }
+
+    PrefabPlacement placement(scene.allocator);
+    placement.instanceGuid = BlockInstance;
+    placement.baseRevision = archetype.Value().archetype->ResolvedRevision();
+    if (auto assigned = placement.prefab.TryAssign(BlockPrefabId, StringView()); !assigned) {
+        return assigned;
+    }
+
+    auto sync = PrefabPlacementSync::Create(scene.allocator, world.Placements());
+    if (!sync) {
+        return Result<void>::Failure(sync.Error());
+    }
+
+    if (auto placed = SpawnPrefabPlacement(world.Placements(), level.Value().level, placement);
+        !placed) {
+        return Result<void>::Failure(placed.Error());
+    }
+
+    if (auto settled = world.Get().Settle(); !settled) {
+        return settled;
+    }
+
+    auto saved = SaveLevel(scene.allocator, packages, session.lock, world.Get(),
+                           level.Value().level, CornellLevelId, &diagnostic);
+    return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
+}
+
+} // namespace
+
+// 게시하지 않으면 프로젝트가 그대로이고, 구우면 같은 결과가 저장된다. 다시 구울 것이 없으면 쉰다.
+TEST(BakeLightingCommand_BakesAndSkips) {
+    BakeScene scene("BakeLighting");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    const Array<uint8> level = scene.Read(LevelFile);
+    REQUIRE(!level.IsEmpty());
+
+    // 에디터가 프로젝트를 쥐고 있어도 된다.
+    auto folder = TryFormat(scene.allocator, "--out-only={}/Out", scene.project.root.Root());
+    REQUIRE(folder);
+    {
+        EditSession holder(scene.assets);
+        REQUIRE(scene.OpenForWrite(scene.project.root.Root(), holder));
+        CHECK(scene.Run({LevelArgument, folder.Value().View()}) == 0);
+        scene.PrintProblems();
+        CHECK(scene.Run({LevelArgument}) == BakeLightingCheckFailed);
+    }
+
+    CHECK(!scene.project.Exists(LightingFile));
+    CHECK(IsSame(level, scene.Read(LevelFile)));
+    const Array<uint8> table = scene.Read("Out/lightmaps.json");
+    REQUIRE(!table.IsEmpty());
+
+    CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
+    scene.PrintProblems();
+    CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 7 objects, 1 atlases"));
+    CHECK(scene.captured.out.View().Contains("bake-lighting: succeeded in"));
+    REQUIRE(scene.project.Exists(LightingFile));
+    CHECK(!IsSame(level, scene.Read(LevelFile)));
+
+    // 저장된 레벨이 자료를 가리키고, 그 결과는 게시하지 않은 것과 같다.
+    AssetId lighting{};
+    char checksum[ContentHash::HexBytes + 1] = {};
+    CHECK(WithSavedLevel(
+        scene, scene.project.root.Root(), CornellLevelId,
+        [&](World& world, const LevelOpenResult& opened, EditSession& session) noexcept {
+            auto data = world.GetLevelLightingData(opened.level);
+            REQUIRE((data && !data.Value().IsNull()));
+            lighting = data.Value();
+            EditorPackageSet& packages = session.service->Packages();
+            auto package = packages.Open(lighting);
+            REQUIRE(package);
+            auto object = packages.Registry().FindChild(packages.Access(), package.Value(), "");
+            REQUIRE(object);
+            auto borrowed =
+                packages.Registry().Resolve<LevelLightingData>(packages.Access(), object.Value());
+            REQUIRE(borrowed);
+            auto value = borrowed.Value().Get();
+            REQUIRE(value);
+            CHECK((value.Value()->Validate() && value.Value()->instances.Size() == 7));
+            value.Value()->checksum.ToHex(checksum);
+        }));
+    CHECK(!lighting.IsNull());
+    CHECK(TextOf(table).Contains(checksum));
+
+    const Array<uint8> baked = scene.Read(LightingFile);
+    CHECK(scene.Run({LevelArgument, "--if-stale"}) == 0);
+    CHECK(scene.captured.out.View().Contains("up to date"));
+    CHECK(IsSame(baked, scene.Read(LightingFile)));
+
+    // 다시 구우면 자료만 바뀐다. 레벨은 이미 그 자료를 가리킨다. jsonl이면 표준 출력에는 진행 줄만
+    // 나가고 표도 표준 오류로 간다.
+    const Array<uint8> linked = scene.Read(LevelFile);
+    uint32 lines = 0;
+    scene.command.progress.jsonlWrite = &CountLine;
+    scene.command.progress.jsonlContext = &lines;
+    CHECK(scene.Run({LevelArgument, "--if-stale", "--seed=5", "--progress=jsonl"}) == 0);
+    CHECK(!IsSame(baked, scene.Read(LightingFile)));
+    CHECK(IsSame(linked, scene.Read(LevelFile)));
+    CHECK(scene.captured.out.IsEmpty());
+    CHECK(scene.captured.error.View().Contains("/Game/Maps/CornellBox: 7 objects"));
+    CHECK(scene.captured.error.View().Contains("bake-lighting: succeeded in"));
+    CHECK(lines > 0);
+}
+
+// 레벨에 놓은 prefab도 굽는다.
+TEST(BakeLightingCommand_BakesPlacedPrefabs) {
+    BakeScene scene("BakeLightingPrefab");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    {
+        EditSession session(scene.assets);
+        REQUIRE(scene.OpenForWrite(scene.project.root.Root(), session));
+        REQUIRE(PlaceBlockPrefab(scene, session));
+    }
+
+    CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
+    scene.PrintProblems();
+    CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 8 objects"));
+}
+
+// 종료 코드와 그 까닭이다. 실패는 프로젝트를 바꾸지 않는다.
+TEST(BakeLightingCommand_ReportsFailures) {
+    BakeScene scene("BakeLightingFailures");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    CommandletOutput output = scene.captured.Output();
+    auto unbound = RunBakeLightingCommand(nullptr, Span<const StringView>(), output);
+    CHECK((!unbound && unbound.Error() == ErrorCode::InvalidArgument));
+
+    const StringView help[] = {"--help"};
+    scene.captured.out.Clear();
+    auto helped = RunBakeLightingCommand(&scene.command, Span<const StringView>(help), output);
+    CHECK((helped && helped.Value() == 0));
+    CHECK(scene.captured.out.View().StartsWith("usage: bake-lighting"));
+
+    CHECK(scene.Run({}) == BakeLightingCheckFailed);
+    CHECK(scene.captured.error.View().Contains("--level is missing"));
+    CHECK(scene.captured.error.View().Contains("usage: bake-lighting"));
+
+    // 레벨이 없거나, 이름이 틀렸거나, 레벨이 아니다.
+    CHECK(scene.Run({"--level=/Game/Maps/Missing"}) == BakeLightingCheckFailed);
+    CHECK(scene.captured.error.View().Contains("/Game/Maps/Missing: no package"));
+    CHECK(scene.Run({"--level=CornellBox"}) == BakeLightingCheckFailed);
+    CHECK(scene.Run({"--level=/Game/CornellBox/SM_CornellCube"}) == BakeLightingCheckFailed);
+    CHECK(scene.captured.error.View().Contains("/Game/CornellBox/SM_CornellCube"));
+
+    CHECK(scene.Run({LevelArgument, "--backend=Gpu"}) == BakeLightingCheckFailed);
+    CHECK(scene.captured.error.View().Contains("IGN016 error"));
+
+    scene.command.workerPath = "no-such-worker.exe";
+    CHECK(scene.Run({LevelArgument}) == BakeLightingCheckFailed);
+    CHECK(scene.captured.error.View().Contains("IGN017 error"));
+
+    scene.command.workerPath = {};
+    scene.command.extraWorkerArguments = Span<const StringView>(ExitEarly);
+    CHECK(scene.Run({LevelArgument}) == BakeLightingComputeFailed);
+    CHECK(scene.captured.error.View().Contains("IGN017 error"));
+
+    // Ctrl-C다. 굽기 시작한 뒤에 누르고, worker는 취소를 기다리므로 먼저 끝나지 않는다.
+    scene.command.extraWorkerArguments = Span<const StringView>(WaitForCancel);
+    scene.command.progress.terminationRequested = &IsBaking;
+    scene.command.progress.terminationContext = &scene.allocator;
+    CHECK(scene.Run({LevelArgument}) == CommandletCancelledExitCode);
+    CHECK(scene.captured.out.View().Contains("bake-lighting: cancelled in"));
+    CHECK(!scene.project.Exists(LightingFile));
+
+    // 에셋이 사라져 저장할 수 없는 레벨은 굽기 전에 거부한다.
+    scene.command.extraWorkerArguments = {};
+    scene.command.progress = {};
+    REQUIRE(scene.project.RemoveFile(MeshFile));
+    CHECK(scene.Run({LevelArgument}) == BakeLightingCheckFailed);
+    scene.PrintProblems();
+    CHECK(scene.captured.error.View().Contains("MissingDependency"));
+}
+
+// 굽지 못한 까닭과 남은 일을 이름으로 적는다.
+TEST(BakeLightingReport_NamesEverything) {
+    BakeScene scene("BakeLightingReport");
+    REQUIRE((scene.ready && scene.SaveContent(scene.project.root.Root(), QuickContent)));
+    CHECK(WithSavedLevel(scene, scene.project.root.Root(), CornellLevelId,
+                         [&](World& world, const LevelOpenResult&, EditSession& session) noexcept {
+                             LightBakeOutcome outcome;
+                             outcome.result = LightBakeResult::PublishFailed;
+                             BakeDiagnostic diagnostic(scene.allocator);
+                             diagnostic.code = IgnisDiagnosticCode::WorkerFailed;
+                             diagnostic.severity = IgnisDiagnosticSeverity::Warning;
+                             diagnostic.asset = CornellContentMaterials.red;
+                             REQUIRE(outcome.diagnostics.TryPushBack(Move(diagnostic)));
+                             BakePublishLevelResult failed;
+                             failed.level = CornellLevelId;
+                             failed.error = ErrorCode::PermissionDenied;
+                             REQUIRE(outcome.levels.TryPushBack(Move(failed)));
+                             REQUIRE(outcome.staleLevels.TryPushBack(CornellStationaryLevelId));
+                             scene.captured.out.Clear();
+                             scene.captured.error.Clear();
+                             CommandletOutput output = scene.captured.Output();
+                             BakeLightingReport report{scene.allocator, output,
+                                                       CommandletStream::Output, world,
+                                                       session.service->Index()};
+                             REQUIRE(report.Write(outcome));
+                         }));
+    const StringView error = scene.captured.error.View();
+    CHECK(error.Contains("IGN017 warning: /Game/CornellBox/M_Red: "));
+    CHECK(
+        error.Contains("PermissionDenied: /Game/Maps/CornellBox: cannot save the baked lighting"));
+    CHECK(error.Contains("warning: /Game/Maps/CornellBoxStationary: "));
+    CHECK(scene.captured.out.View().Contains("bake-lighting: "));
+}
+
+// Cornell box 레벨을 저장하는 도구다. ROCKS_CORNELL_BOX_PROJECT가 있으면 그 프로젝트에 쓴다. 이미
+// 있는 레벨과 에셋은 먼저 지운다. 예:
+//   ROCKS_CORNELL_BOX_PROJECT=Programs/Sandbox/TestContent EngineTests --filter CornellBoxContent_
+//   RocksCommandlet bake-lighting --project=Programs/Sandbox/TestContent
+//   --level=/Game/Maps/CornellBox
+TEST(CornellBoxContent_SavesLevels) {
+    BakeScene scene("CornellBoxContent");
+    StringBuilder<512> given(scene.allocator);
+    (void)test::ReadEnvironmentVariable(ContentProjectVariable, given);
+    const StringView directory = given.View().IsEmpty() ? scene.project.root.Root() : given.View();
+    REQUIRE((scene.ready && scene.SaveContent(directory, {})));
+    for (const AssetId id : {CornellLevelId, CornellStationaryLevelId}) {
+        CHECK(WithSavedLevel(
+            scene, directory, id,
+            [&](World& world, const LevelOpenResult& opened, EditSession&) noexcept {
+                // 벽 다섯, 블록 둘, 광원, 볼륨, PlayerStart, WorldSettings다.
+                CHECK(opened.actors == 11);
+                const ObjectHandle light = world.FindActorByEntityId(
+                    ignis_test::detail::CornellEntity(CornellLightRole, CornellContentSeed));
+                REQUIRE(!light.IsNull());
+                auto component = ignis_test::detail::LightComponentOf(world, light);
+                REQUIRE(component);
+                CHECK(world.With<SceneComponent>(
+                    component.Value(), [&](SceneComponent& value) noexcept {
+                        CHECK(value.Mobility() == (id == CornellLevelId
+                                                       ? ComponentMobility::Static
+                                                       : ComponentMobility::Stationary));
+                    }));
+            }));
+    }
+}
+
+} // namespace rocks::bake_lighting_commandlet_tests_file

@@ -361,8 +361,9 @@ TEST(PlumeCompiler_CompiledFormatInterpolatedSpawn) {
 }
 
 TEST(PlumeCompiler_CompiledFormatDeterministic) {
-    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 5, 굽기(즉시 상수 없음)면 LiveConstants 구역이
-    // 없다. 타입 칸은 등록표 이름 문자열이다(타입 번호가 아님).
+    // 두 번 컴파일·두 번 쓰면 같은 byte, 형식 버전 6, 굽기(즉시 상수 없음)면 LiveConstants 구역이
+    // 없다. 이벤트가 없어도 이벤트 구역 셋은 있다(08.21.4절). 타입 칸은 등록표 이름 문자열이다(타입
+    // 번호가 아님).
     ScriptEnv env;
     FormatScene scene(env);
     const Array<uint8> first = FormatWrite(scene.Compile(true));
@@ -371,13 +372,16 @@ TEST(PlumeCompiler_CompiledFormatDeterministic) {
     ByteReader version(first.View());
     REQUIRE(version.Skip(FormatVersionOffset));
     CHECK(version.ReadU32LE() == PlumeCompiledFormatVersion);
-    CHECK(PlumeCompiledFormatVersion == 5);
+    CHECK(PlumeCompiledFormatVersion == 6);
 
     PlumeCompiledSections sections;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystem(first.View(), sections)));
     CHECK(!sections.Get(PlumeCompiledSection::LiveConstants).IsEmpty());
     CHECK(sections.Get(PlumeCompiledSection::PortBindings).IsEmpty());
     CHECK(sections.Get(PlumeCompiledSection::RendererBindings).IsEmpty());
+    CHECK(!sections.Get(PlumeCompiledSection::EventGenerators).IsEmpty());
+    CHECK(!sections.Get(PlumeCompiledSection::EventHandlers).IsEmpty());
+    CHECK(!sections.Get(PlumeCompiledSection::EmitterOrder).IsEmpty());
 
     const PlumeCompiledSystem baked = scene.Compile(false);
     CHECK(baked.liveConstants.IsEmpty());

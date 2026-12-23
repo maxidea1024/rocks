@@ -16,16 +16,16 @@
 ### 12.2 headless(`bake-lighting`)
 
 ```
-Commandlet bake-lighting --project=<.rproject> --level=<레벨 경로>[,<레벨 경로>...] [--only-levels=<레벨 경로>,...]
+Commandlet bake-lighting --project=<폴더> --level=<레벨 경로>[,<레벨 경로>...] [--only-levels=<레벨 경로>,...]
     [--quality=Preview|Medium|High|Production] [--backend=Auto|Cpu|Gpu]
     [--out-only=<폴더>] [--seed=<정수>] [--no-denoise] [--if-stale] [--keep-intermediate]
-    [--threads=<수>] [--memory-budget-mib=<수>]
+    [--threads=<수>] [--memory-budget-mib=<수>] [--wait=<ms>] [--progress=jsonl | --no-progress]
 ```
 
-- `--level`의 첫 레벨이 주 Level이고 나머지는 그 World에 단독 편입한다(에디터에서 연 상태와 같다). `--only-levels`는 Build Lighting Only Selected Levels와 같다.
+- `--level`의 첫 레벨이 주 Level이고 나머지는 그 World에 단독 편입한다(에디터에서 연 상태와 같다). 완전히 열리지 않은 레벨은 굽지 않는다(14.16.5절). `--only-levels`는 Build Lighting Only Selected Levels와 같다.
 - 에디터와 같은 검사·추출·배치·머티리얼 굽기·worker·게시 코드를 쓴다(계획 14.10절 "같은 validator·scene snapshot·seed·작업 manifest" — manifest 몫은 단위 파일 헤더가 한다, 14.10.12절).
-- `--out-only`는 게시하지 않고 결과 파일만 쓴다(CI 대조용). 종료 코드: 0 성공, 1 검사 오류, 2 계산 실패, 3 게시 실패, 130 취소. 옵션의 뜻은 14.16.5절이다.
-- 진행은 콘솔 줄과(`ConsoleProgressReporter`) `--progress-jsonl` 기계 판독 줄로 낸다.
+- `--out-only`는 게시하지 않고 결과 파일만 쓴다(CI 대조용). 종료 코드: 0 성공(이미 최신인 것 포함), 1 잘못된 인자나 검사 오류, 2 계산 실패, 3 게시 실패, 130 취소. 옵션의 뜻은 14.16.5절이다.
+- 진행은 콘솔 줄(`ConsoleProgressReporter`)과 `--progress=jsonl` 기계 판독 줄로 낸다(진행 보고 9.5절의 공용 인자).
 
 ### 12.3 중단·재개
 

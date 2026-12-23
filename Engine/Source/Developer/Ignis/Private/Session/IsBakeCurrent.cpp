@@ -1,0 +1,196 @@
+#include "IsBakeCurrent.h"
+
+#include "../Fingerprint/BakeFingerprints.h"
+#include "../IgnisAllocator.h"
+#include "../OpenPackages.h"
+#include "../Publish/PublishTarget.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Ignis/BakeExtractResult.h>
+#include <Object/ObjectRegistry.h>
+#include <StaticLighting/LevelLightingData.generated.h>
+#include <StaticLighting/LevelLightingData.h>
+
+namespace rocks::bake_session {
+
+namespace IsBakeCurrent_cpp {
+
+namespace {
+
+bool HasNoLighting(const LevelLightingData& data) noexcept {
+    return data.atlases.IsEmpty() && data.instances.IsEmpty() && data.lights.IsEmpty() &&
+           data.volumes.IsEmpty();
+}
+
+bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extracted,
+                   StringView workerVersion) noexcept {
+    if (!data.Validate()) {
+        return false;
+    }
+
+    if (extracted.status == BakeExtractStatus::Disabled) {
+        return HasNoLighting(data);
+    }
+
+    // 항목과 Level마다의 지문은 모두 bakeFingerprint에 들어 있다.
+    return data.fingerprintVersion == bake_extract::BakeFingerprintVersion &&
+           data.bakeFingerprint == extracted.bakeFingerprint &&
+           data.backendVersion.View() == workerVersion &&
+           data.bakedSettings == LightBakeWorldSettingsFrom(extracted.scene.settings);
+}
+
+// 자료를 열어 fn(data)의 답을 돌려준다. 열 수 없으면 거짓, 텍스처가 하나라도 사라졌으면
+// whenIncomplete다.
+template <class Fn>
+Result<bool> TestData(EditorPackageSet& packages, AssetId id, bool whenIncomplete,
+                      Fn&& fn) noexcept {
+    auto package = packages.Open(id);
+    if (!package) {
+        return package.Error() == ErrorCode::OutOfMemory
+                   ? Result<bool>::Failure(ErrorCode::OutOfMemory)
+                   : Result<bool>::Success(false);
+    }
+
+    if (!packages.Find(id)->unresolved.IsEmpty()) {
+        return Result<bool>::Success(whenIncomplete);
+    }
+
+    auto object = packages.Registry().FindChild(packages.Access(), package.Value(), "");
+    if (!object) {
+        return Result<bool>::Success(false);
+    }
+
+    auto borrowed =
+        packages.Registry().Resolve<LevelLightingData>(packages.Access(), object.Value());
+    if (!borrowed) {
+        return Result<bool>::Success(false);
+    }
+
+    auto data = borrowed.Value().Get();
+    return Result<bool>::Success(data && fn(*data.Value()));
+}
+
+Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,
+                            uint32 level, StringView workerVersion) noexcept {
+    bake_publish::PublishTarget target(detail::IgnisAllocator());
+    auto resolved =
+        bake_publish::ResolvePublishTarget(packages, extracted.publishLevels[level], target);
+    if (!resolved || target.isNewData || !target.isLinked) {
+        // 한 번도 굽지 않은 Level에는 지울 조명이 없다.
+        const bool isCurrent =
+            extracted.status == BakeExtractStatus::Disabled && resolved && !target.isLinked;
+        return !resolved && resolved.Error() == ErrorCode::OutOfMemory
+                   ? Result<bool>::Failure(ErrorCode::OutOfMemory)
+                   : Result<bool>::Success(isCurrent);
+    }
+
+    return TestData(packages, target.data, false, [&](const LevelLightingData& data) noexcept {
+        return IsDataCurrent(data, extracted, workerVersion);
+    });
+}
+
+bool HasSameLevels(const LevelLightingData& data, const BakeExtractResult& extracted) noexcept {
+    if (data.bakedLevels.Size() != extracted.bakedLevels.Size() ||
+        data.bakedLevelInstances.Size() != extracted.bakedLevelInstances.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < data.bakedLevels.Size(); ++index) {
+        if (data.bakedLevels[index] != extracted.bakedLevels[index].value) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < data.bakedLevelInstances.Size(); ++index) {
+        if (data.bakedLevelInstances[index] != extracted.bakedLevelInstances[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IsDataStale(const LevelLightingData& data, const BakeExtractResult& extracted) noexcept {
+    if (extracted.status == BakeExtractStatus::Disabled) {
+        return data.Validate() && !HasNoLighting(data);
+    }
+
+    return data.Validate() && HasSameLevels(data, extracted) &&
+           (data.fingerprintVersion != bake_extract::BakeFingerprintVersion ||
+            data.bakeFingerprint != extracted.bakeFingerprint);
+}
+
+Result<bool> IsLevelStale(EditorPackageSet& packages, const BakeExtractResult& extracted,
+                          AssetId level) noexcept {
+    // 쓸 수 있는지는 보지 않는다. 읽기 전용인 자료도 낡을 수 있다.
+    const AssetId data = bake_publish::FindLinkedData(packages, level);
+    if (data.IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
+    return TestData(packages, data, true, [&](const LevelLightingData& lighting) noexcept {
+        return IsDataStale(lighting, extracted);
+    });
+}
+
+} // namespace
+
+} // namespace IsBakeCurrent_cpp
+
+Result<bool> IsBakeCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,
+                           StringView workerVersion) noexcept {
+    using namespace IsBakeCurrent_cpp;
+    Array<AssetId> before(detail::IgnisAllocator());
+    if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    auto current = Result<bool>::Success(true);
+    for (uint32 level = 0; level < extracted.publishLevels.Size() && current && current.Value();
+         ++level) {
+        current = IsLevelCurrent(packages, extracted, level, workerVersion);
+    }
+
+    if (auto closed = packages.CloseTemporary(before.View()); !closed) {
+        return Result<bool>::Failure(closed.Error());
+    }
+
+    return current;
+}
+
+Result<void> ListStaleLevels(EditorPackageSet& packages, const BakeExtractResult& extracted,
+                             Array<AssetId>& out) noexcept {
+    using namespace IsBakeCurrent_cpp;
+    Array<AssetId> before(detail::IgnisAllocator());
+    if (auto listed = detail::ListOpenPackages(packages, before); !listed) {
+        return listed;
+    }
+
+    auto added = Result<void>::Success();
+    for (const AssetId& level : extracted.bakedLevels) {
+        if (extracted.publishLevels.Contains(level)) {
+            continue;
+        }
+
+        auto isStale = IsLevelStale(packages, extracted, level);
+        if (!isStale) {
+            added = Result<void>::Failure(isStale.Error());
+            break;
+        }
+
+        if (isStale.Value()) {
+            added = out.TryPushBack(level);
+            if (!added) {
+                break;
+            }
+        }
+    }
+
+    if (auto closed = packages.CloseTemporary(before.View()); !closed) {
+        return closed;
+    }
+
+    return added;
+}
+
+} // namespace rocks::bake_session

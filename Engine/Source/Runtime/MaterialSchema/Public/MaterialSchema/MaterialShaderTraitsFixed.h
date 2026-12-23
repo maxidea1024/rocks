@@ -108,6 +108,8 @@ struct MaterialShaderTraitsFixed {
     bool contactShadows = false;
     TranslucencyLightingMode translucencyLightingMode =
         TranslucencyLightingMode::SurfacePerPixelLighting;
+    bool translucentCustomDepthWrites = false;
+    bool postPreExposedOutput = false;
 };
 
 } // namespace rocks::material

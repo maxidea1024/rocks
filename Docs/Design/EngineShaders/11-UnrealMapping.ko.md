@@ -51,9 +51,10 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Color/ColorGrading.rsh` | `TonemapCommon.ush`·`PostProcessCombineLUTs.usf`(색 보정 부분) |
 | `Color/LutCoordinates.rsh` | `TonemapCommon.ush`·`PostProcessTonemap.usf`(LUT 좌표) |
 | `Color/DisplayEncoding.rsh` | `TonemapCommon.ush`(출력 장치 부호화) |
-| `Color/AcesOutputTransform.rsh`(후속) | `ACES/ACESCommon.ush`, `ACESOutputTransform.ush`, `ACESTonescale.ush`, `ACESDisplayEncoding.ush`, `ACESUtilities.ush` |
+| `Color/AcesOutputTransform2.rsh` | `ACES/ACESCommon.ush`, `ACESOutputTransform.ush`, `ACESTonescale.ush`, `ACESDisplayEncoding.ush`, `ACESUtilities.ush` |
+| `Color/AcesOutputTransform1.rsh` | `ACES/ACES_v1.3.ush` |
 | `Color/ColorMaps.rsh` | `ColorMap.ush`, `Visualization.ush` |
-| `Color/ColorVisionDeficiency.rsh` | `ColorDeficiency.ush` |
+| `Ui/UiColorVision.rsf`(행렬은 CPU — `UiCore/Rendering/ColorVision.h`) | `ColorDeficiency.ush` |
 | `Color/ColorDifference.rsh` | `ColorDifference.ush` |
 | `Shading/MicrofacetTerms.rsh`·`DiffuseTerms.rsh` | `BRDF.ush` |
 | `Shading/EnvironmentBrdf.rsh` | `BRDF.ush`(환경 BRDF 부분) |
@@ -142,10 +143,31 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `PostProcess/ExposureCommon.rsh` | `EyeAdaptationCommon.ush`, `PostProcessExposureMaterial.ush` |
 | `PostProcess/LuminanceHistogram.rsf` | `PostProcessHistogram.usf`, `PostProcessHistogramReduce.usf`, `PostProcessHistogramCommon.ush`, `Histogram.usf` |
 | `PostProcess/AutoExposure.rsf` | `PostProcessEyeAdaptation.usf`, `PostProcessEyeAdaptationUtils.usf` |
+| `PostProcess/DepthOfField/DepthOfFieldBokehLut.rsf`·`DepthOfFieldTileGather.rsh`·`DepthOfFieldGather.rsf`·`DepthOfFieldPostfilter.rsf` | `DiaphragmDOF/DOFBokehLUT.usf`, `DOFGatherTileSuggest.ush`, `DOFGatherPass.usf`·`DOFGatherKernel.ush`·`DOFGatherAccumulator.ush`·`DOFGatherCommon.ush`, `DOFPostfiltering.usf` |
+| `PostProcess/DepthOfField/DepthOfFieldScatterCommon.rsh`·`DepthOfFieldScatterSelect.rsf`·`DepthOfFieldScatterPack.rsf`·`DepthOfFieldScatter.rsf` | `DiaphragmDOF/DOFReduce.usf`·`DOFHybridScatterCompilation.ush`·`DOFHybridScatterCompilation.usf`·`DOFHybridScatterCommon.ush`, `DOFHybridScatterVertexShader.usf`·`DOFHybridScatterPixelShader.usf` |
+| `PostProcess/DepthOfField/DepthOfFieldPetzval.rsh`, `DepthOfFieldScatter.rsf`(`DEPTH_OF_FIELD_SCATTER_LENS`) | `DiaphragmDOF/DOFGatherKernel.ush`(Petzval), `DOFHybridScatterVertexShader.usf`(`CalcPetzvalTransform`), `DOFVignetteCommon.ush` |
+| `PostProcess/DepthOfField/DepthOfFieldRecombine.rsf` | `DiaphragmDOF/DOFRecombine.usf` |
+| `PostProcess/MotionBlur/MotionBlurFlatten.rsf`·`MotionBlurTileReduce.rsf` | `MotionBlur/MotionBlurVelocityFlatten.usf`·`.ush` |
+| `PostProcess/MotionBlur/MotionBlurTileGather.rsf`·`MotionBlurTileScatter.rsf`(`MotionBlurTileSweep.rsh`) | `MotionBlur/MotionBlurTileGather.usf`, `MotionBlurTileScatter.usf` |
+| `PostProcess/MotionBlur/MotionBlurFilter.rsf`, `MotionBlurCommon.rsh` | `MotionBlur/MotionBlurApply.usf`, `MotionBlurFilterTileClassify.usf`, `MotionBlurCommon.ush` |
+| `PostProcess/Lens/FilmGrainReduce.rsf`, `PostLensCommon.rsh` | `PostProcessing/FilmGrainReduce.usf`·`FilmGrainPackConstants.usf`, `PostProcessTonemap.usf`·`PostProcessCommon.ush`(vignette·grain) |
+| `PostProcess/Lens/LensFlareBlur.rsf`, `LensFlareComposite.rsf`(`LensFlareCommon.rsh`) | `PostProcessLensFlares.usf` |
+| `PostProcess/Lens/LensDistortionLut.rsf`, `LensDistortion.rsf`(`LensDistortionCommon.rsh`), `HitProxyDistort.rsf` | `PaniniProjection.usf`, `PostProcessUpscale.usf`(`DIM_LENS_DISTORTION`)·`LensDistortion.ush`, `SceneHitProxyRendering.cpp`(hit proxy 복사) |
+| `PostProcess/VisualizeMotionBlur.rsf`, `VisualizeReprojection.rsf`(`VisualizeMotion.rsh`) | `MotionBlur/MotionBlurVisualize.usf`, `VisualizeMotionVectors.usf`(`ReprojectionAlignment`) |
+| `PostProcess/VisualizeDepthOfField.rsf` | `PostProcessVisualizeDOF.usf` |
+| `PostProcess/TemporalAACommon.rsh`·`DepthOfField/DepthOfFieldTemporal.rsf` | `TemporalAA.usf`(TAA_PASS_CONFIG 5·6) |
+| `PostProcess/DepthOfField/DepthOfFieldCommon.rsh`·`DepthOfFieldSetup.rsf`·`DepthOfFieldCocFlatten.rsf`·`DepthOfFieldCocDilate.rsf`·`DepthOfFieldDownsample.rsf`·`DepthOfFieldReduce.rsf` | `DiaphragmDOF/DOFCommon.ush`·`DOFDownsample.ush`, `DOFSetup.usf`·`DOFCocTileFlatten.usf`·`DOFCocTileDilate.usf`·`DOFDownsample.usf`·`DOFReduce.usf` |
+| `PostProcess/ExposureIlluminanceCommon.rsh`·`ExposureIlluminanceSetup.rsf`·`ExposureIlluminance.rsf` | `PostProcessEyeAdaptation.usf`(`SetupExposureIlluminance`·`CalculateExposureIlluminance`), `PostProcessExposureMaterial.ush` |
 | `PostProcess/BloomGaussian.rsf` | `PostProcessBloom.usf` |
-| `PostProcess/BuildColorLut.rsf` | `PostProcessCombineLUTs.usf`, `PostProcessCombineLUTsInner.usf` |
+| `PostProcess/Bloom/BloomKernelReduce.rsf` | `Bloom/BloomFindKernelCenter.usf`, `BloomSurveyMaxScatterDispersion.usf`, `BloomSurveyKernelCenterEnergy.usf`, `BloomReduceKernelSurvey.usf`, `BloomSumScatterDispersionEnergy.usf` |
+| `PostProcess/Bloom/BloomKernelFilter.rsf` | `Bloom/BloomClampKernel.usf`, `BloomDownsampleKernel.usf` |
+| `PostProcess/Bloom/BloomKernelResize.rsf` | `Bloom/BloomResizeKernel.usf` |
+| `PostProcess/Bloom/BloomConvolutionApply.rsf` | `Bloom/BloomFinalizeApplyConstants.usf`, `BloomPackKernelConstants.usf` |
+| `PostProcess/Bloom/BloomFft.rsf` | `GPUFastFourierTransform.usf`, `GPUFastFourierTransformCore.ush` |
+| `PostProcess/Color/CombineLut.rsf` | `PostProcessCombineLUTs.usf` |
+| `PostProcess/Color/VisualizeColorGradingBin.rsf`·`VisualizeColorGradingDraw.rsf`(`ColorScopes.rsh`) | `Tools/ColorGradingHistogram.usf`, `ColorGradingParade.usf`, `ColorGradingVectorScope.usf` |
+| `PostProcess/Color/AcesOutputLut1.rsf`·`AcesOutputLut2.rsf`(`ColorLutValues.rsh`·`AcesOutputLutCommon.rsh`) | `PostProcessCombineLUTsInner.usf` |
 | `PostProcess/TonemapPass.rsf` | `PostProcessTonemap.usf`, `PostProcessDeviceEncodingOnly.usf` |
-| `PostProcess/FilmGrain.rsf` | `PostProcessing/FilmGrainReduce.usf`, `FilmGrainPackConstants.usf` |
 | `PostProcess/Fxaa.rsf` | `FXAAShader.usf`, `Fxaa3_11.ush` |
 | `PostProcess/TemporalAntiAliasing.rsf` | `TemporalAA.usf` |
 | `PostProcess/SpatialUpscale.rsf` | `PostProcessUpscale.usf`, `PostProcessMitchellNetravali.usf` |
@@ -165,19 +187,19 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Utility/PlaceholderShaders.rsf` | `NullPixelShader.usf`, `SolidColorPixelShader.ush`, `MissingShaderPixelShader.usf` |
 | `Ui/UiCommon.rsh`·`UiElements.rsf`·`GlyphSampling.rsh` | `SlateShaderCommon.ush`, `SlateVertexShader.usf`, `SlateElementPixelShader.usf` |
 | `Ui/UiClipMask.rsf` | `SlateMaskingShader.usf` |
-| `Ui/UiPostEffects.rsf` | `SlatePostProcessPixelShader.usf`, `SlatePostProcessColorDeficiencyPixelShader.usf` |
+| `Ui/UiBackdropBlurChain.rsf` | `SlatePostProcessPixelShader.usf` |
+| `Ui/UiColorVision.rsf` | `SlatePostProcessColorDeficiencyPixelShader.usf` |
 | `Ui/UiComposite.rsf` | `CompositeUIPixelShader.usf` |
 | `Ui/SimpleElements.rsf` | `SimpleElementVertexShader.usf`, `SimpleElementPixelShader.usf`, `SimpleElementHitProxyPixelShader.usf`, `SimpleElementColorChannelMaskPixelShader.usf`, `SimpleElementTexture2DPreviewPixelShader.usf`, `SimpleElementVolumeTexturePreviewPixelShader.usf` |
 | `Debug/TextureInspector.rsf` | `Tools/VisualizeTexture.usf`, `Tools/DebugAlphaChannel.usf` |
 | `Debug/GpuMessages.rsh`·`.rsf` | `GPUMessaging.usf`, `GPUMessaging.ush` |
-| `Debug/ShaderDebugPrint.rsh`·`DebugPrintDraw.rsf` | `ShaderPrint.ush`, `ShaderPrintCommon.ush`, `ShaderPrintDraw.usf`, `ShaderPrintDrawPrimitive.usf`, `MiniFontCommon.ush`, `PrintValue.ush` |
+| `Debug/ShaderDebugPrint.rsh`·`DebugPrintCommon.rsh`·`DebugPrint{Clear,Expand,Args,Primitive,Text}.rsf` | `ShaderPrint.ush`, `ShaderPrintCommon.ush`, `ShaderPrintDraw.usf`, `ShaderPrintDrawPrimitive.usf`, `MiniFontCommon.ush`, `PrintValue.ush` |
 | `Debug/VisualizeBuffers.rsf` | `PostProcessVisualizeBuffer.usf`, `PostProcessVisualizeHDR.usf`, `PostProcessGBufferHints.usf`, `PostProcessTestImage.usf` |
 | `Debug/DebugViewModes.rsf`·`.rsh` | `DebugViewModeCommon.ush`, `DebugViewModeVertexShader.usf`, `DebugViewModePixelShader.usf`, `ShaderComplexityApplyPixelShader.usf`, `QuadOverdraw.ush`, `QuadComplexityAccumulatePixelShader.usf`, `LightMapDensityShader.usf` |
 | `Debug/VisualizeLighting.rsf` | `VisualizeShadingModels.usf`, `StationaryLightOverlapShaders.usf`, `VisualizeVolumetricLightmap.usf`, `Tools/VisualizeLightShape.usf` |
 | `Debug/DebugLines.rsf`·`IconSprites.rsf` | — (UE는 동적 메시·단순 요소로 그린다) |
 | `Debug/EditorComposite.rsf` | `PostProcessCompositePrimitives.usf`, `PostProcessSelectionOutline.usf`, `MeshEdges.usf` |
 | `Debug/HitProxy.rsf` | `HitProxyVertexShader.usf`, `HitProxyPixelShader.usf`, `HitProxyCopy.usf` |
-| `Debug/ColorScopes.rsf`(후속) | `Tools/ColorGradingHistogram.usf`, `ColorGradingParade.usf`, `ColorGradingVectorScope.usf` |
 | `Debug/MeshPainting.rsf`(후속) | `MeshPaintVertexShader.usf`, `MeshPaintPixelShader.usf`, `MeshPaintTextureCommon.ush`, `meshpaintdilatevertexshader.usf`, `meshpaintdilatepixelshader.usf` |
 | `Compute/GroupPrefixSum.rsh`·`GlobalPrefixSum.rsf` | `ThreadGroupPrefixSum.ush` |
 | `Compute/GroupReduction.rsh` | `ReductionCommon.ush` |

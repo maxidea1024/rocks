@@ -3,9 +3,9 @@
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
-#include <World/Camera/Lens/CameraLensView.h>
 #include <World/Camera/Lens/CinematicFocusState.h>
 #include <World/Camera/Lens/CinematicLensSetup.h>
+#include <World/PostProcess/PostProcessSettings.h>
 
 namespace rocks {
 
@@ -18,7 +18,7 @@ namespace rocks {
 //   info.fieldOfView = CinematicLens::HorizontalFieldOfView(setup);
 //   info.aspectRatio = CinematicLens::AspectRatio(setup);
 //   CinematicLens::UpdateLensView(setup, focusState, dt, info.location, forward, tracked,
-//   info.lens);
+//                                 info.postProcessSettings);
 //
 // 스레드: 순수 계산이라 어느 스레드에서도 부를 수 있다.
 class ROCKS_WORLD_API CinematicLens {
@@ -80,11 +80,12 @@ public:
                                        const Vec3d& forward,
                                        const Transform* trackedActor) noexcept;
 
-    // view 렌즈 값을 채우고 초점 상태를 나아가게 한다(UE UpdateCameraLens). resetInterpolation은
+    // view 후처리의 렌즈(DOF) 필드와 그 표지를 채우고 초점 상태를 나아가게 한다(UE
+    // UpdateCameraLens — 다른 후처리 필드는 건드리지 않는다). resetInterpolation은
     // 내리지 않는다(Component가 view 계산 끝에 내린다).
     static void UpdateLensView(const CinematicLensSetup& setup, CinematicFocusState& state,
                                double deltaSeconds, const Vec3d& viewLocation, const Vec3d& forward,
-                               const Transform* trackedActor, CameraLensView& out) noexcept;
+                               const Transform* trackedActor, PostProcessSettings& out) noexcept;
 };
 
 } // namespace rocks

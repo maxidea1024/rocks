@@ -1,0 +1,91 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/TypeKey.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <EnginePlume/PlumeSystemRuntimeInput.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeEmitterSimSettings.h>
+#include <Plume/PlumeSimUserParameter.h>
+#include <Plume/PlumeSystemSimSettings.h>
+
+namespace rocks {
+
+// 한 PlumeSystem 자산 판의 공유 실행 데이터다(Docs/Design/Plume/08-Simulation/
+// 08.22-Pu5hWorldAndComponent.ko.md 8.22.4·8.22.11절 — UE에서는 컴포넌트들이 UNiagaraSystem 하나를
+// 함께 쓰는 자리). 같은 자산 판의 모든 효과 컴포넌트가 하나를 나눠 쓰고, PlumeWorldSubsystem
+// 묶음 표의 키다. 넣은 뒤 바꾸지 않는다(ComponentAssetShared 계약).
+// - compiled: 읽은 컴파일 결과다.
+// - settings: 묶음 설정 틀이다. compiled·userParameters·emitters·name이 이 값 안을 가리킨다.
+//   묶음마다 복사해 tickGroup과 이미터 estimate만 바꾼다(estimate는 실행 중 바뀌므로 World
+//   subsystem 기록에 둔다 — 여기서는 비어 있다).
+// - emitters: 이미터 설정(slot 차례).
+// - userParameters: 값 타입 User 매개변수의 선언과 기본값(Object·DataPort는 PU7 — 건너뛴다).
+// - requireCurrentFrameData: 실효 phase 계산에 쓴다(거짓이면 ForceFirst — 8.22.6절).
+//
+// 사용 예(통지 안 — 보통은 ReadPlumeSystemRuntimeData가 한다):
+//   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);
+//   if (!made) { /* 컴포넌트를 활성하지 않는다 */ }
+//
+// 수명: SharedPtr로 나눠 쥔다. 옮기거나 복사할 수 없다(settings가 자기 안을 가리킨다). World
+// subsystem은 묶음이 남아 있는 동안 참조를 쥐어 compiled가 묶음보다 오래 살게 한다(8.16절 계약).
+// 스레드: 넣은 뒤에는 읽기만 하므로 어느 스레드에서든 읽을 수 있다.
+struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared {
+    explicit PlumeSystemRuntimeData(Allocator& allocator) noexcept;
+    ~PlumeSystemRuntimeData() override;
+
+    PlumeSystemRuntimeData(const PlumeSystemRuntimeData&) = delete;
+    PlumeSystemRuntimeData& operator=(const PlumeSystemRuntimeData&) = delete;
+
+    String name;
+    PlumeCompiledSystemData compiled;
+    PlumeSystemSimSettings settings;
+    Array<PlumeEmitterSimSettings> emitters;
+    Array<PlumeSimUserParameter> userParameters;
+    bool requireCurrentFrameData = true;
+
+    // userParameters의 이름·값 원본이다(userParameters가 가리킨다).
+    Array<String> userNames;
+    Array<uint8> userBytes;
+};
+
+// 읽은 컴파일 결과와 자산 필드로 공유 실행 데이터를 만든다(8.22.4절 변환 테이블). 자산 관리자 없이
+// 부를 수 있는 순수 변환이다. 경고(객체 User 값, 렌더러 경계 계산 없는 Dynamic 경계 이미터 —
+// 렌더러는 PU6)는 여기서 한 번 낸다.
+//
+// 사용 예:
+//   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);
+//   SharedPtr<const PlumeSystemRuntimeData> data = Move(made.Value());
+//
+// 오류(Error 로그 하나와 함께 — compiled는 소비된다): system·names 없음 InvalidArgument, 이미터 판
+// 수(= slot 수)와 compiled 이미터 수가 다름·찾지 못한 판(nullptr) CorruptData, 시스템
+// 또는 이미터 fixedBounds가 min > max·비유한 InvalidArgument, fixedTick 비유한·warmup 수 음수·
+// warmup 간격 비유한 InvalidArgument, User 매개변수 저장 형식 오류(LoadPlumeParameters와 같은
+// 코드 — 모르는 타입 NotFound, 크기·값 CorruptData, 중복 AlreadyExists 등), 할당 실패
+// OutOfMemory.
+ROCKS_ENGINEPLUME_API Result<SharedPtr<PlumeSystemRuntimeData>>
+MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled, const PlumeSystemRuntimeInput& input,
+                           Allocator& allocator) noexcept;
+
+// 준비 통지 안에서 공유 실행 데이터를 얻는다(8.22.4절). 같은 대표 객체에 이미 있으면 그것을
+// 돌려주고, 없으면 대표 객체(PlumeSystem)를 열어 compiled bulk를 읽고(ReadPlumeCompiledSystemData)
+// 이미터 판을 찾아 MakePlumeSystemRuntimeData로 만든 뒤 공유 값으로 넣는다. 넣기에 실패하면
+// Warning을 남기고 만든 값을 돌려준다(그 통지만 나누지 못한다).
+//
+// 사용 예(컴포넌트 통지 함수 안):
+//   auto data = ReadPlumeSystemRuntimeData(ready);
+//   if (!data) { /* Error 로그는 이미 났다 — 활성하지 않는다 */ }
+//
+// 오류: 실패 통지면 그 error, 대표 객체 열기·bulk 읽기(스트리밍 bulk Unsupported 포함) 오류,
+// compiled 형식 오류(ReadPlumeCompiledSystemData), 변환 오류(MakePlumeSystemRuntimeData).
+ROCKS_ENGINEPLUME_API Result<SharedPtr<const PlumeSystemRuntimeData>>
+ReadPlumeSystemRuntimeData(const ComponentAssetReady& ready) noexcept;
+
+} // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::PlumeSystemRuntimeData, ROCKS_ENGINEPLUME_API)

@@ -151,6 +151,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 물체별 반투명 그림자 atlas는 직접광 pass만 읽는다(52.12절 TLV6c4 — 없으면 빈 atlas).
+    if (!reflection && inputs.translucentShadowAtlas.IsNull()) {
+        Log::Error(LogRenderer,
+                   "Renderer deferred lighting pass needs the translucent shadow atlas (an empty "
+                   "one when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -219,6 +227,9 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->heterogeneousVolumeShadowMaps.sampler =
             SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
         parameters->heterogeneousVolumeShadowAvsm.view = inputs.heterogeneousVolumeShadowAvsm;
+        parameters->translucentShadow.atlas.texture = inputs.translucentShadowAtlas;
+        parameters->translucentShadow.atlas.sampler =
+            SamplerOverride::Of(TranslucentShadowAtlasSampler());
     }
 
     GraphColorTarget color;
@@ -254,8 +265,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
 
         accesses
             .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
-            .BufferView(inputs.heterogeneousVolumeShadowAvsm,
-                        graphics::ResourceAccess::SrvGraphics);
+            .BufferView(inputs.heterogeneousVolumeShadowAvsm, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics);
     }
 
     DeferredLightingRecord record{

@@ -20,6 +20,8 @@
 #include <World/Environment/VolumetricCloudComponent.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.generated.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.h>
+#include <World/PostProcess/PostProcessAssets.generated.h>
+#include <World/PostProcess/PostProcessAssets.h>
 #include <World/PostProcess/PostProcessComponent.generated.h>
 #include <World/PostProcess/PostProcessComponent.h>
 #include <World/Tests/ComponentEditRig.h>
@@ -47,6 +49,8 @@ constexpr const char* FieldsWithoutApply[] = {"canCharacterStepUpOn_",
                                               "destroyOwnerAfterFade_",
                                               "allowedMipLevelMin_",
                                               "allowedMipLevelMax_",
+                                              "settings_",
+                                              "assets_",
                                               "priority_",
                                               "blendRadius_",
                                               "blendWeight_",
@@ -168,6 +172,24 @@ TEST(EnvironmentEdit_PostProcessAndDensityClamp) {
         CHECK(Settles<Volume>(
             rig, "settings.motionBlurAmount", 3.0f, 1.0f,
             [](const Volume& volume) noexcept { return volume.Settings().motionBlurAmount; }));
+        CHECK(Settles<Volume>(
+            rig, "settings.blueCorrection", 3.0f, 1.0f,
+            [](const Volume& volume) noexcept { return volume.Settings().blueCorrection; }));
+        CHECK(Settles<Volume>(
+            rig, "assets.colorGradingIntensity", 2.5f, 1.0f,
+            [](const Volume& volume) noexcept { return volume.Assets().colorGradingIntensity; }));
+        CHECK(Settles<Volume>(
+            rig, "assets.ambientCubemapIntensity", -1.0f, 0.0f,
+            [](const Volume& volume) noexcept { return volume.Assets().ambientCubemapIntensity; }));
+        REQUIRE(rig.Of<Volume>([&rig](Volume& volume) noexcept {
+            PostProcessAssets assets(*rig.allocator);
+            return assets.weightedBlendables.TryPushBack(WeightedBlendable(*rig.allocator)) &&
+                   volume.SetAssets(assets);
+        }));
+        CHECK(Settles<Volume>(rig, "assets.weightedBlendables[0].weight", 7.0f, 1.0f,
+                              [](const Volume& volume) noexcept {
+                                  return volume.Assets().weightedBlendables[0].weight;
+                              }));
     }
 
     // 편집한 쪽을 다른 쪽에 맞춘다.

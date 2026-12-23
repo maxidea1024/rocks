@@ -87,12 +87,13 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 - 머티리얼은 사용 대상(`VertexInputUsage`)에 `PlumeSprite`·`PlumeRibbon`·`PlumeMesh`(+ decal·volume은 기존 영역)를 가져야 한다(UE `bUsedWithNiagaraSprites`·`bUsedWithNiagaraRibbons`·`bUsedWithNiagaraMeshParticles`). 없을 때 편집기는 자동으로 켜거나 머티리얼을 dirty로 만들지 않고 진단과 "사용 대상에 추가" 명령만 낸다(MaterialSystem 8.4절 편집기 보조, 결정 MD6 — UE는 자동으로 켠다). 쿠킹·실행 중 없으면 기본 머티리얼로 그리면서 **오류 진단**을 낸다(조용한 대체 금지).
 - 쿠킹 유도는 메시와 같다: 머티리얼을 Hard로 참조하는 효과 자산은 렌더러 종류마다 패키지 태그 `VertexInputType`(`PlumeSprite`·`PlumeRibbon`·`PlumeMesh`)을 낸다(MaterialSystem 12.8절 MS3g). 쿠커는 이 태그로 필요한 정점 입력 셰이더만 만든다.
 - 정점 입력 타입 셋(`PlumeSpriteVertexInput`·`PlumeRibbonVertexInput`·`PlumeMeshVertexInput`)이 머티리얼 문맥의 particle 공급 값을 채운다. 공급 기능은 `Particle` 하나이고 정점 입력 타입은 `MATERIAL_SUPPLY_PARTICLE` 칸을 채운다. 공급하지 않는 칸은 UE 기본값이다(MaterialSystem 6.9절 문맥 값 표 — PUR2 확인 결과 아래 값이 모두 있다: ParticleColor·ParticlePosition·ParticleRadius·ParticleSize·ParticleSpriteRotation·ParticleSubUv·ParticleRelativeTime·ParticleRandom·ParticleDirection·ParticleSpeed·ParticleMotionBlurFade·DynamicParameter 0–3·ParticleMacroUV·SphericalParticleOpacity 등). 값과 입자 속성 binding 대응은 UE 정점 팩터리(`NIV/Public/Niagara*VertexFactory.h`, `NISH/Private/Niagara*VertexFactory.ush`)와 같다.
-- 머티리얼 매개변수 binding(10.2절)은 동적 머티리얼 인스턴스를 만들지 않고 렌더러 상수로 넣는다.
+- 머티리얼 매개변수 binding(10.2절)은 동적 머티리얼 인스턴스를 만들지 않고 렌더러 상수로 넣는다. 묶음마다 {`RenderMaterialDesc::parameters` 순 번호, Vec4f 값, 텍스처} 목록을 넘기고 렌더러가 상수를 다시 평가한다(Renderer 53.13절, 결정 FUD32).
+- static bool binding은 셰이더 순열을 바꾸므로 실행 중에 넘기지 않는다. binding 원천은 Plume static 값(컴파일 때 상수)만 허용하고, 쿠킹 때 그 값으로 머티리얼 인스턴스를 정해 렌더러 머티리얼로 쓴다. 입자 속성이나 실행 중 매개변수에 묶으면 컴파일 오류다(조용히 무시하지 않는다).
 
 ## 10.9 정렬·반투명
 
 - 반투명 렌더러는 Renderer 반투명 pass(28장)의 그리기 항목이다. 효과 하나가 primitive 하나로 정렬되고(우선순위·거리 offset — 4.2절 렌더 override), 효과 안에서는 입자 정렬이다.
-- CPU 정렬: 시뮬레이션 마무리 뒤 worker에서 정렬 키(view 깊이·거리·custom) 정렬. 여러 view(분할 화면·VR)는 view마다 정렬.
+- CPU 정렬: 렌더러가 view마다 렌더 lane에서 정렬한다(Renderer 53.13절 FU13, 결정 FUD31). view 목록은 렌더 lane만 알기 때문이다. Plume은 정렬 방식·정렬 속성 offset·반투명일 때만 여부를 묶음에 넣는다. 입자 컬링(visibility tag int32 값, 카메라 거리 min·max)도 같은 단계에서 렌더러가 한다(UE `SortAndCullIndices`, `NI/Private/NiagaraRenderer.cpp:882`). Plume은 컬링 켬·tag offset·값·거리 범위를 넘긴다. 입자 값은 float·int32·half 블록을 그대로 넘기고, 블록마다 stride를 따로 준다(5.6절).
 - GPU 정렬: 정렬 키 생성 셰이더 + 공용 정렬(A21). CPU 이미터도 입자 수가 문턱을 넘으면 GPU 정렬로 넘길 수 있다. 문턱은 CVar `plume.GpuSorting.CpuToGpuThreshold`이고 기본 −1(끔)이다(UE `Niagara.GPUSorting.CPUToGPUThreshold`, `NIV/Private/NiagaraSortingGPU.cpp:13`). 메시 GPU 컬링 문턱도 같은 방식이다.
 - 불투명 렌더러는 정렬하지 않는다(`sortOnlyWhenTranslucent`).
 

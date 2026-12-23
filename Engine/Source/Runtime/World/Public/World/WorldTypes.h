@@ -201,6 +201,9 @@ enum class TickHook : uint8 {
 // Component 하나의 보조 Tick 항목 수다(번호 0–3 — 15.6절).
 inline constexpr uint8 ComponentTickFunctionCount = 4;
 
+// WorldSubsystem 하나의 Tick 함수 수다(번호 0–3 — 16.8절 ERD195, Component 보조 항목과 같다).
+inline constexpr uint8 SubsystemTickFunctionCount = 4;
+
 // 보조 Tick 항목 번호의 의존 지점 hook이다. 범위 밖 번호는 계약 위반이다.
 //
 // 사용 예:
@@ -431,6 +434,9 @@ namespace detail {
 // Tick 대상 종류와 hook 번호다. World 구현 전용이다(hook 번호는 TickHook 값과 같다).
 inline constexpr uint8 TickKindActor = 0;
 inline constexpr uint8 TickKindComponent = 1;
+// WorldSubsystem Tick 함수다(16.8절 ERD195 — TickTarget::slot이 Subsystem 초기화 순서 번호,
+// object는 빈 handle).
+inline constexpr uint8 TickKindSubsystem = 2;
 inline constexpr uint8 TickHookUpdate = 0;
 inline constexpr uint8 TickHookFixed = 1;
 inline constexpr uint8 TickHookLate = 2;

@@ -85,6 +85,8 @@ struct RenderView {
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    float realDeltaTime = 0.0f;
+    bool worldPaused = false;
     // 이번 프레임 노출 전 배율이다. Automatic이면 MakeRenderView 뒤 렌더러가 정한다(51.4.1절 PP1a —
     // Renderer::BuildViews, View 상수를 채우기 전).
     float preExposure = 1.0f;
@@ -97,6 +99,41 @@ struct RenderView {
     PostSettings post;
     // 노출 선택(CVar·show flag·고정 노출·디버그 보기 — 51.4.6절 PP1f1)이다.
     EyeAdaptationOptions eyeAdaptation;
+    // 피사계 심도 show flag·가시화·품질 설정(ViewDesc 값 그대로 — 51.5.2절 PP2)이다. 그리는가는
+    // DepthOfFieldEnabled(Renderer/PostDepthOfField.h)다.
+    bool depthOfField = true;
+    bool visualizeDepthOfField = false;
+    float depthOfFieldInFocusDistance = 0.0f;
+    ViewDepthOfFieldSettings depthOfFieldSettings;
+    // motion blur 값(ViewDesc 같은 이름 — 51.6.2절 PP3)이다. post.motionBlur는
+    // ResolveMotionBlurSettings로 덮어쓴 값이고, 그리는가는
+    // MotionBlurEnabled(Renderer/PostMotionBlur.h)다.
+    bool realtimeUpdate = false;
+    bool motionBlur = true;
+    bool visualizeMotionBlur = false;
+    bool visualizeReprojection = false;
+    bool cameraMotionBlur = true;
+    ViewMotionBlurSettings motionBlurSettings;
+    // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.
+    ViewCustomDepthSettings customDepthSettings;
+    // 후처리 머티리얼 설정(51.9.6절 PP6c — ViewDesc 값 그대로)이다. 그릴 목록은
+    // RenderViewResult::postMaterials다.
+    ViewPostMaterialSettings postMaterialSettings;
+    // 렌즈 품질과 왜곡 설정(ViewDesc 값 그대로 — 51.7.2절 PP4)이다. show flag와 품질은 post.lens와
+    // post.vignetteIntensity에 이미 적용했다(ResolveLensSettings).
+    bool lensDistortion = true;
+    ViewLensSettings lensSettings;
+    // convolution bloom 품질(ViewDesc 값 그대로 — 51.8.11절 PP5c)이다.
+    ViewBloomSettings bloomSettings;
+    // 톤 매핑 LUT 설정과 화면 fade(ViewDesc 값 그대로 — 51.8.2절 PP5a)다. show flag는 post.color와
+    // film* 값에 이미 적용했다(ResolveColorSettings).
+    ViewColorSettings colorSettings;
+    ViewFade fade;
+    // 화면 값의 종류(ViewDesc 값 그대로 — 51.8.15절 PP5d1)다.
+    ViewDisplayOutput displayOutput;
+    // 색 보정 가시화(ViewDesc::visualizeColorGrading — 51.8.7절 PP5b)다. 그리는가는
+    // ColorGradingVisualized(Renderer/PostVisualizeColorGrading.h)다.
+    bool visualizeColorGrading = false;
     // 편집 보기 모드와 파생값이다(42.5a절 RN6a): lighting이 거짓이면 조명·AO·SSR·subsurface·GI·
     // 안개·대기 하늘을 그리지 않고, postProcessing이 거짓이면 post를
     // AA·bloom·sharpen·vignette·grain·dither 없음·수동 노출로 바꾸고 tone map은 gamma만이다(UE
@@ -148,6 +185,9 @@ struct RenderView {
     // AfterDOF·AfterMotionBlur 분리 반투명 설정이다(28.4.2절 RS5c3 — 실제 사용은 capture face
     // view를 뺀 판정, 기본 켬 — UE와 같다).
     bool translucencySeparate = true;
+    // DOF view가 초점 뒤 AfterDOF 반투명을 DOF 앞에 그리는 거리다(51.5.9절 PP2d —
+    // ViewDesc::translucencyAutoBeforeDepthOfField).
+    float translucencyAutoBeforeDepthOfField = 0.5f;
     // 출력 알파 반전이다(46.4절 HO1 — ViewDesc::alphaInvert).
     bool alphaInvert = false;
     // primitive alpha holdout 허용이다(46.5절 HO2 — ViewDesc::allowPrimitiveAlphaHoldout).
@@ -190,6 +230,11 @@ ROCKS_RENDERER_API void MakeEditorViewConstants(const RenderView& view, const Vi
 // double 행렬을 셰이더 float 행렬로 옮긴다(같은 행·열 — 행 벡터 p·M 규약 그대로). 예:
 // constants.clipToPrevClip = render::ToShaderMatrix(result.clipToPrevClip).
 ROCKS_RENDERER_API shader::ShaderFloat4x4 ToShaderMatrix(const Mat4d& matrix) noexcept;
+
+// view 전방(+Z)의 world 방향(단위)이다.
+//
+// 예: const double distance = Dot(center - view.cameraLocation, render::ViewForwardOf(view));
+ROCKS_RENDERER_API Vec3d ViewForwardOf(const RenderView& view) noexcept;
 
 // double 값을 상위·하위 float로 나눈다(high = float(v), low = float(v − high) — UE FDFScalar).
 ROCKS_RENDERER_API void SplitDoubleFloat(const Vec3d& value, shader::ShaderFloat3& high,
