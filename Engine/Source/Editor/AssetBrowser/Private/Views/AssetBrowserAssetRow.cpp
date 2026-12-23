@@ -5,6 +5,7 @@
 #include "AssetBrowserClipboard.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserRowHost.h"
+#include "AssetBrowserViewMetrics.h"
 #include "AssetBrowserView.h"
 
 #include <EditorFramework/Thumbnails/AssetThumbnail.h>
@@ -21,6 +22,7 @@
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -29,12 +31,9 @@ namespace rocks::editor {
 
 namespace {
 
-// 타일·목록 칸 수치다(견본과 같다 — UE SAssetView 기본 타일, 썸네일 64).
-constexpr Vec2 TileIconSize{64, 64};
+// 타일·목록 칸 수치다(견본과 같다 — 타일 크기는 AssetTileMetrics).
 constexpr Vec2 ListIconSize{16, 16};
 constexpr float AssetCellGap = 4.0f;
-constexpr float TileOuterMargin = 4.0f;
-constexpr float TileInnerPadding = 7.0f;
 constexpr float TileCaptionGap = 3.0f;
 constexpr float TileNameHeight = 19.0f;
 constexpr float TileCornerRadius = 3.0f;
@@ -52,13 +51,14 @@ struct AssetTileGeometry {
 };
 
 AssetTileGeometry GetAssetTileGeometry(const ui::Geometry& slot) noexcept {
-    const Vec2 cardSize{math::Max(0.0f, slot.size.x - 2 * TileOuterMargin),
-                        math::Max(0.0f, slot.size.y - 2 * TileOuterMargin)};
+    const Vec2 cardSize{math::Max(0.0f, slot.size.x - 2 * AssetTileOuterMargin),
+                        math::Max(0.0f, slot.size.y - 2 * AssetTileOuterMargin)};
     const ui::Geometry card =
-        slot.MakeChild(cardSize, {1, 0, 0, 1, TileOuterMargin, TileOuterMargin}, {}, {});
-    const float side = math::Max(0.0f, cardSize.x - 2 * TileInnerPadding);
+        slot.MakeChild(cardSize, {1, 0, 0, 1, AssetTileOuterMargin, AssetTileOuterMargin}, {}, {});
+    const float side = math::Max(0.0f, cardSize.x - 2 * AssetTileInnerPadding);
     return {card,
-            card.MakeChild({side, side}, {1, 0, 0, 1, TileInnerPadding, TileInnerPadding}, {}, {})};
+            card.MakeChild({side, side}, {1, 0, 0, 1, AssetTileInnerPadding, AssetTileInnerPadding},
+                           {}, {})};
 }
 
 Result<void> PlaceAssetCell(ui::Element& child, const ui::Geometry& row, Vec2 at,
@@ -157,8 +157,12 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
              [self](StringView text, ui::TextCommitReason reason) noexcept {
                  self->view_.CommitRename(self->Key(), text, reason);
              }),
-         .onExitEditingMode = Delegate<void()>::CreateLambda(
-             [self]() noexcept { self->label_->SetReadOnly(true); })});
+         .onExitEditingMode = Delegate<void()>::CreateLambda([self]() noexcept {
+             self->label_->SetReadOnly(true);
+             if (!self->HasVisibleCaption()) {
+                 self->label_->SetVisibility(ui::Visibility::Collapsed);
+             }
+         })});
     if (ready && tile) {
         ui::TextLabel* name = label.Value()->Label();
         auto marker = ui::MakeEllipsisMarker(allocator_, shaper, ui::NormalFontSize);
@@ -241,16 +245,14 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     item_ = item;
     hint_.Reset(*this);
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
-    const Vec2 iconSize = tile ? TileIconSize : ListIconSize;
     const SharedPtr<ui::TextShaper>& shaper = view_.Shaper();
-    const ui::StyleBrush icon = ui::StyleBrush::Svg(values.icon, iconSize, values.tint);
-    auto bound = tile ? thumbnail_->Show({.asset = values.asset,
-                                          .icon = icon,
-                                          .tint = values.tint,
-                                          .hasStrip = !values.folder})
-                      : icon_->SetStyleBrush(icon);
+    auto bound = ShowPicture(values.asset, values.icon, values.tint, values.folder);
     if (bound) {
         bound = label_->SetText(values.name);
+    }
+
+    if (bound) {
+        bound = SyncCaption(values.name);
     }
 
     if (bound) {
@@ -270,6 +272,58 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
 
     InvalidateLayout();
     return bound;
+}
+
+Result<void> AssetBrowserAssetRow::ShowPicture(AssetId asset, ui::VectorImageKey icon,
+                                               ui::ThemeSlot tint, bool isFolder) noexcept {
+    if (mode_ != AssetBrowserViewMode::Tiles) {
+        return icon_->SetStyleBrush(ui::StyleBrush::Svg(icon, ListIconSize, tint));
+    }
+
+    const float side = AssetTileMetricsOf(view_.ThumbnailSize()).icon;
+    return thumbnail_->Show({.asset = asset,
+                             .icon = ui::StyleBrush::Svg(icon, {side, side}, tint),
+                             .tint = tint,
+                             .hasStrip = !isFolder});
+}
+
+Result<void> AssetBrowserAssetRow::SyncCaption(StringView name) noexcept {
+    if (mode_ != AssetBrowserViewMode::Tiles) {
+        return Result<void>::Success();
+    }
+
+    const bool hasCaption = AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
+    label_->SetVisibility(hasCaption || label_->IsInEditMode() ? ui::Visibility::Visible
+                                                               : ui::Visibility::Collapsed);
+    type_->SetVisibility(hasCaption ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    // 이름이 없는 크기에서는 타일의 툴팁이 이름이다.
+    return ui::SetTextToolTip(*this, allocator_, view_.Shaper(),
+                              hasCaption ? Text() : Text::FromValue(name));
+}
+
+void AssetBrowserAssetRow::ApplyThumbnailSize() noexcept {
+    RowValues values;
+    if (mode_ != AssetBrowserViewMode::Tiles || !initialized_ ||
+        !FindRowValues(view_, item_.key, values)) {
+        return;
+    }
+
+    auto applied = ShowPicture(values.asset, values.icon, values.tint, values.folder);
+    if (applied) {
+        applied = SyncCaption(values.name);
+    }
+
+    if (!applied) {
+        Log::Warning(LogAssetBrowser, "Asset Browser row {Key} could not be resized ({Error})",
+                     item_.key, ErrorCodeName(applied.Error()));
+    }
+
+    InvalidateLayout();
+}
+
+bool AssetBrowserAssetRow::HasVisibleCaption() const noexcept {
+    return mode_ == AssetBrowserViewMode::Tiles &&
+           AssetTileMetricsOf(view_.ThumbnailSize()).hasCaption;
 }
 
 void AssetBrowserAssetRow::SetSelected(bool selected) noexcept {
@@ -294,6 +348,8 @@ void AssetBrowserAssetRow::BeginEditing(uint32 user) noexcept {
     }
 
     label_->SetReadOnly(false);
+    // 가장 작은 타일도 이름을 고치는 동안은 이름이 보인다.
+    label_->SetVisibility(ui::Visibility::Visible);
     label_->EnterEditingMode(user);
 }
 
@@ -325,15 +381,18 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
     const float inner = math::Max(0.0f, side - 2 * TileBorderWidth);
     auto arranged = PlaceAssetCell(*thumbnail_, tile.thumbnail, {TileBorderWidth, TileBorderWidth},
                                    {inner, inner});
-    const float nameTop = TileInnerPadding + side + TileCaptionGap;
+    // 이름 자리가 없는 크기에서 고치는 이름은 썸네일 아래쪽에 겹친다.
+    const float nameTop =
+        AssetTileInnerPadding + side + (HasVisibleCaption() ? TileCaptionGap : -TileNameHeight);
     if (arranged) {
-        arranged =
-            PlaceAssetCell(*label_, tile.card, {TileInnerPadding, nameTop}, {side, TileNameHeight});
+        arranged = PlaceAssetCell(*label_, tile.card, {AssetTileInnerPadding, nameTop},
+                                  {side, TileNameHeight});
     }
 
     if (arranged) {
-        arranged = PlaceAssetCell(*type_, tile.card, {TileInnerPadding, nameTop + TileNameHeight},
-                                  {side, type_->GetDesiredSize().y});
+        arranged =
+            PlaceAssetCell(*type_, tile.card, {AssetTileInnerPadding, nameTop + TileNameHeight},
+                           {side, type_->GetDesiredSize().y});
     }
 
     return arranged;

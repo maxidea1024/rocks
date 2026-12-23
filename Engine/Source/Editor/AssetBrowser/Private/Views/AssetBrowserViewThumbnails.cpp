@@ -62,7 +62,7 @@ bool AssetBrowserView::CheckThumbnails(const PanelSelfCheckContext& context) noe
         passed = CheckThumbnailFolder(context, folder.asset, folder.capture) && passed;
     }
 
-    return passed;
+    return CheckThumbnailSizes(context) && passed;
 }
 
 bool AssetBrowserView::CheckThumbnailFolder(const PanelSelfCheckContext& context, StringView asset,

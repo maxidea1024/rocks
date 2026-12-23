@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Actions/AssetBrowserActionKind.h"
+#include "../AssetBrowserPreferences.h"
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserFileDialogPurpose.h"
 #include "AssetBrowserRowHost.h"
@@ -154,6 +155,12 @@ public:
         thumbnails_ = thumbnails;
     }
 
+    // 보기 방식과 타일 크기를 저장하는 설정 문맥이다(셸 PanelContext::settings — Initialize 전에
+    // 준다, 이 보기보다 오래 산다). null이면 바꾼 값이 이 보기에만 남는다.
+    void SetSettings(config::ConfigContext* settings) noexcept {
+        settingsContext_ = settings;
+    }
+
     // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
 
@@ -253,6 +260,10 @@ public:
         return mode_;
     }
 
+    AssetThumbnailSize ThumbnailSize() const noexcept override {
+        return thumbnailSize_;
+    }
+
     bool ShowsEngineContent() const noexcept {
         return showEngine_;
     }
@@ -267,6 +278,11 @@ public:
     bool Back() noexcept;
     bool Forward() noexcept;
     void SetViewMode(AssetBrowserViewMode mode) noexcept;
+    // 타일 크기를 바꾼다(52.4절 11). 맨 위에 보이던 타일이 맨 위에 남는다.
+    void SetThumbnailSize(AssetThumbnailSize size) noexcept;
+    // 사용자가 고른 보기 방식과 크기다: 바꾸고 사용자 설정에 저장한다.
+    void ChooseViewMode(AssetBrowserViewMode mode) noexcept;
+    void ChooseThumbnailSize(AssetThumbnailSize size) noexcept;
     // 형식 필터를 켜고 끈다(이름 집합 — OR, 22.5절 ST8a4 3).
     void SetTypeFilter(StringView typeName, bool enabled) noexcept;
     bool IsTypeFilterEnabled(StringView typeName) const noexcept;
@@ -538,6 +554,8 @@ private:
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
     // 타일 썸네일 검사다(52.6절 — 텍스처 폴더의 그림이 모두 나타남, 캡처).
     bool CheckThumbnails(const PanelSelfCheckContext& context) noexcept;
+    // 가장 작은 타일과 가장 큰 타일을 찍고 이름의 보임을 본다(지금 폴더 — 끝나면 크기를 되돌린다).
+    bool CheckThumbnailSizes(const PanelSelfCheckContext& context) noexcept;
     // asset이 있는 폴더 하나를 열고 그림이 모두 나타나면 capture에 찍는다.
     bool CheckThumbnailFolder(const PanelSelfCheckContext& context, StringView asset,
                               StringView capture) noexcept;
@@ -579,6 +597,13 @@ private:
     // 산다).
     ui::MenuAction TypeFilterAction(StringView name) noexcept;
     Result<SharedPtr<ui::Element>> MakeSettingsMenu() noexcept;
+    // Settings 메뉴의 Thumbnails 묶음을 더한다.
+    void AddThumbnailMenu(ui::MenuBuilder& menu) noexcept;
+    void AttachPreferences() noexcept;
+    // 타일 폭과 높이를 지금 크기로 정한다.
+    void ApplyTileSize() noexcept;
+    // 타일 위의 Ctrl+휠이면 크기를 한 단계 바꾸고 참이다.
+    bool ResizeByWheel(const ui::PointerEvent& event) noexcept;
     // 모델을 다시 만들고 키로 지금 폴더·이력·선택·스크롤을 되찾는다(22.5절 ST8a4 10).
     void Rebuild() noexcept;
     // 목록을 다시 모아 보기에 채운다(keepScroll이면 맨 위 항목 키로 스크롤을 되돌린다).
@@ -704,7 +729,10 @@ private:
     String query_;
     // 켜진 형식 이름이다(OR).
     Array<String> typeFilter_;
+    config::ConfigContext* settingsContext_ = nullptr;
+    AssetBrowserPreferences preferences_;
     AssetBrowserViewMode mode_ = AssetBrowserViewMode::Tiles;
+    AssetThumbnailSize thumbnailSize_ = AssetThumbnailSize::Medium;
     AssetBrowserSortColumn sortColumn_ = AssetBrowserSortColumn::Name;
     bool sortAscending_ = true;
     bool showEngine_ = true;

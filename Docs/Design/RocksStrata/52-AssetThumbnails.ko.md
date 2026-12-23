@@ -1,6 +1,6 @@
 # Rocks Strata — 52. 에셋 썸네일(ST8b 상세 설계)
 
-개정 5(2026-12-23 — ST8b3 구현 세부). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
+개정 6(2026-12-23 — ST8b4 구현 세부). [22장](22-AssetBrowser.ko.md) Asset Browser의 타일, 에셋 선택기, Inspector 에셋 칸이 함께 쓰는 썸네일의 기준이다. 선행 요청 SP-RN4(썸네일 렌더와 캐시)를 이 장이 대신한다. 새 렌더 요청은 없다. 장면은 [48장](48-AssetPreview.ko.md) 미리보기 바탕을, 텍스처는 [텍스처 편집기](../TextureEditor.ko.md)의 그리기 길을 쓴다.
 
 ## 52. 에셋 썸네일
 
@@ -99,6 +99,15 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 문맥(`InspectorAssetContext::thumbnails`)에 서비스가 없으면 콤보와 단추가 한 줄이다.
 - 에셋 편집기 창의 Details도 같은 서비스를 받는다(`AssetDetailsArgs::thumbnails`).
 
+**11. 타일 크기.** 여섯 단계이고 썸네일의 한 변은 64·80·96·112·128·160이다(UE `UpdateThumbnailSizeValue`의 단계 값). 기본은 Medium(96)이다. 종류 그림은 그 3분의 2다.
+- Settings 메뉴의 Thumbnails 묶음에서 고르거나, 타일 위에서 Ctrl+휠로 한 칸에 한 단계씩 바꾼다. 목록 보기에서는 바꾸지 않는다.
+- UE 새 모양의 단계 사이 확대(휠 한 칸에 0.4단계)는 두지 않는다. 메뉴의 표시와 실제 크기가 늘 같다.
+- Tiny는 이름과 형식 글이 없다. 타일의 툴팁이 이름을 보인다. 이름을 고치는 동안은 썸네일 아래쪽에 이름 칸이 겹쳐 나온다.
+- 크기를 바꿔도 맨 위에 보이던 타일이 맨 위에 남고, 고치던 이름도 이어진다.
+- 보기 방식과 크기는 사용자 설정(`AssetBrowserUserSettings`, Editor branch의 AssetBrowser 절)에 저장한다. 새로 여는 보기가 마지막 값을 쓴다. 이미 열린 다른 보기는 그대로다(UE도 브라우저마다 따로다).
+- 에셋 선택기의 타일은 Medium이다.
+- `ListView`는 Ctrl+휠을 처리하지 않고 바깥에 넘긴다(UE `STableViewBase::OnMouseWheel`).
+
 ### 52.5 단계
 
 | 단계 | 내용 | 완료 조건 |
@@ -117,7 +126,8 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 - 줄: 보이는 것 먼저, 한 번에 하나, 사라진 요청 빼기, Tryout·끌기 중 시작하지 않음, 실패한 열쇠를 다시 만들지 않음.
 - 메모리·파일: 토큰이 쥔 그림은 남음, 상한을 넘으면 오래된 것부터 버림, 깨진 PNG를 지우고 다시 만듦, 쓰다 끊긴 임시 파일을 읽지 않음.
 - 서비스 시험은 만들기와 읽기를 가짜로 바꿔 순서를 직접 진행한다. 시간을 기다리지 않는다.
-- self-test: 텍스처(`/Engine/Editor/Sprites`)·정적 메시(`/Engine/BasicShapes`)·머티리얼(`/Engine/Editor/Preview`) 폴더를 차례로 열고, 그림이 모두 준비되면 타일을 `AssetThumbnails.ppm`·`AssetThumbnailMeshes.ppm`·`AssetThumbnailMaterials.ppm`으로 찍는다.
+- self-test: 텍스처(`/Engine/Editor/Sprites`)·정적 메시(`/Engine/BasicShapes`)·머티리얼(`/Engine/Editor/Preview`) 폴더를 차례로 열고, 그림이 모두 준비되면 타일을 `AssetThumbnails.ppm`·`AssetThumbnailMeshes.ppm`·`AssetThumbnailMaterials.ppm`으로 찍는다. 이어서 가장 작은 크기와 가장 큰 크기를 `AssetThumbnailsTiny.ppm`·`AssetThumbnailsHuge.ppm`으로 찍고 이름의 보임을 본다.
+- 설정: 단계마다 저장하고 다시 읽은 값이 같음, 붙지 않은 동안은 자기 값.
 
 ### 52.7 개정 이력
 
@@ -128,3 +138,4 @@ AssetThumbnailService (EditorFramework, 셸이 하나 가짐)
 | 3 | 2026-12-23 | 요소와 Asset Browser 타일을 ST8b3에서 ST8b1로 앞당김(폴더를 열어 확인하려면 필요하다). 요소 규칙(6): 변경 통지, 비율, 폴더 카드 |
 | 4 | 2026-12-23 | ST8b2 구현 세부(3): 무대 하나를 돌려 쓰기, 카메라 yaw 바로잡기(궤도 각은 카메라 각이 아니다 — 48장 미리보기도 같이), Surface 밖 도메인, 셰이더 실패 |
 | 5 | 2026-12-23 | ST8b3 구현 세부: 저장하지 않은 변경은 편집본 번호를 열쇠에 섞고 메모리에만 둠(STD345, 2), 새 판으로 바꾸는 중에는 만들지 않음(STD347), Inspector 에셋 칸(10) |
+| 6 | 2026-12-23 | ST8b4 구현 세부(11): 단계 값, Tiny의 툴팁과 이름 고치기, 저장하는 설정, Ctrl+휠을 목록이 바깥에 넘김 |

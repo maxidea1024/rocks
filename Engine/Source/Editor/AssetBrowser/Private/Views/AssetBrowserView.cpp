@@ -177,6 +177,8 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         return resolved;
     }
 
+    AttachPreferences();
+    thumbnailSize_ = preferences_.Values().thumbnailSize;
     // 엔진 전용이면 엔진 콘텐츠를 늘 보인다(22.5절 ST8a4 9).
     engineOnly_ = session_.IsEngineOnly();
     showEngine_ = engineOnly_;
@@ -231,7 +233,7 @@ Result<void> AssetBrowserView::Initialize() noexcept {
                    ErrorCodeName(rebuilt.Error()));
     }
 
-    SetViewMode(AssetBrowserViewMode::Tiles);
+    SetViewMode(preferences_.Values().viewMode);
     // 처음 폴더는 프로젝트 /Game, 엔진 전용 /Engine이다(22.5절 ST8a4 8).
     Navigate(model_.FindFolderByPath(engineOnly_ ? EngineMount : GameMount), true);
     return Result<void>::Success();
@@ -529,11 +531,11 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
 
     if (ready) {
         tiles.Value()->SetSelectionOverlayEnabled(false);
-        ready = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
+        ready = tiles.Value()->SetTileWidth(AssetTileMetricsOf(thumbnailSize_).Width(), false);
     }
 
     if (ready) {
-        ready = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
+        ready = tiles.Value()->SetRowHeight(AssetTileMetricsOf(thumbnailSize_).Height());
     }
 
     if (ready) {
@@ -1105,7 +1107,8 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
 
     ui::ListView* view = AssetView();
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
-    const double rowHeight = tile ? AssetBrowserTileHeight : AssetBrowserListRowHeight;
+    const double rowHeight =
+        tile ? AssetTileMetricsOf(thumbnailSize_).Height() : AssetBrowserListRowHeight;
     const uint32 columns = view->ItemsPerLine();
     // 맨 위 항목 키와 그 안 거리를 적어 둔다(22.5절 ST8a4 10 — Fixed 높이라 목록이 키로 잡지
     // 않는다).
@@ -1349,13 +1352,14 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
     menu.BeginSection(ViewTypeText);
     const auto mode = [self](AssetBrowserViewMode value) noexcept -> ui::MenuAction {
         return {.execute = Delegate<void()>::CreateLambda(
-                    [self, value]() noexcept { self->SetViewMode(value); }),
+                    [self, value]() noexcept { self->ChooseViewMode(value); }),
                 .isChecked = Delegate<bool()>::CreateLambda(
                     [self, value]() noexcept { return self->mode_ == value; }),
                 .check = ui::MenuCheckKind::Radio};
     };
     menu.AddEntry(TilesText, mode(AssetBrowserViewMode::Tiles));
     menu.AddEntry(ListText, mode(AssetBrowserViewMode::List));
+    AddThumbnailMenu(menu);
     menu.BeginSection(ContentSectionText);
     menu.AddEntry(ShowEngineText, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                                        self->SetShowEngineContent(!self->showEngine_);

@@ -8,7 +8,10 @@
 #include "Views/AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
+#include <AssetBrowser/AssetBrowserUserSettings.generated.h>
+#include <AssetBrowser/AssetBrowserUserSettings.h>
 #include <AssetDatabase/AssetService.h>
+#include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Diagnostics/Log.h>
@@ -79,6 +82,7 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     panel.Value()->SetNotifications(context.notifications);
     // 타일 그림은 셸 썸네일 서비스가 만든다(52장).
     panel.Value()->SetThumbnails(context.thumbnails);
+    panel.Value()->SetSettings(context.settings);
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",
@@ -164,6 +168,11 @@ bool CheckReferenceViewerPanel(ui::Element& content,
 
 class AssetBrowserModule final : public ModuleImplementation {
 public:
+    // Asset Browser 사용자 설정(Editor branch AssetBrowser 절 — 52.4절 11)을 등록한다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<AssetBrowserUserSettings>();
+    }
+
     AssetBrowserModule() noexcept : commandSet_(allocator_), roots_(allocator_) {
     }
 

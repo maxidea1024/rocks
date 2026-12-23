@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetBrowser/AssetBrowserUserSettings.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -39,6 +40,11 @@ public:
     // 타일 그림을 만드는 썸네일 서비스다(없으면 null — 종류 그림만 보인다, 52장).
     virtual AssetThumbnailService* Thumbnails() const noexcept {
         return nullptr;
+    }
+
+    // 타일 크기 단계다(52.4절 11 — 크기를 바꾸지 않는 본체는 Medium이다).
+    virtual AssetThumbnailSize ThumbnailSize() const noexcept {
+        return AssetThumbnailSize::Medium;
     }
 
     // 폴더 카드 이름·형식 글자다(폴더 카드가 없는 본체는 빈 글).

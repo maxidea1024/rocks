@@ -111,9 +111,10 @@ Result<void> AssetPicker::BuildParts() noexcept {
         auto tiles = SharedPtr<ui::TileView>::TryMake(allocator_, allocator_, *source_);
         if (tiles) {
             tiles.Value()->SetSelectionOverlayEnabled(false);
-            auto sized = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
+            const AssetTileMetrics metrics = AssetTileMetricsOf(ThumbnailSize());
+            auto sized = tiles.Value()->SetTileWidth(metrics.Width(), false);
             if (sized) {
-                sized = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
+                sized = tiles.Value()->SetRowHeight(metrics.Height());
             }
 
             view = sized ? Result<SharedPtr<ui::ListView>>::Success(tiles.Value())

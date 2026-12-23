@@ -406,6 +406,7 @@ void AssetBrowserView::RequestReveal(uint64 key, bool rename, uint32 user) noexc
         return;
     }
 
+    view->SetScrollIntoViewAlignment(ui::ScrollIntoViewAlignment::Nearest);
     if (auto scrolled = view->ScrollIndexIntoView(index.Value()); !scrolled) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not scroll to item {Key} ({Error})",
                      key, ErrorCodeName(scrolled.Error()));
@@ -852,6 +853,10 @@ ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    if (ResizeByWheel(event)) {
+        return {.handled = true};
+    }
+
     ui::ListView* view = AssetView();
     if (!view || !contextMenu_ || event.source != ui::PointerSource::Mouse ||
         event.button != input::MouseButton::Right ||

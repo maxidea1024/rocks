@@ -2096,6 +2096,12 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
         return {};
     }
 
+    // Ctrl+휠은 바깥(타일 크기·확대)의 것이다(UE STableViewBase::OnMouseWheel).
+    if (const Application* app = Application::Find(*this);
+        app != nullptr && app->IsControlDown(event.userId)) {
+        return {};
+    }
+
     // 한 칸 높이는 고정 행 높이, Measured면 추정 행 높이다.
     const float step =
         heightMode_ == ListRowHeightMode::Measured ? EstimatedRowHeight() : rowHeight_;
