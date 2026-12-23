@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
+#include <LevelAssetsEditor/TryoutLevelStreaming.h>
 #include <World/World.h>
 
 // Tryout 레벨 복제다(Docs/Design/RocksStrata/35-Tryout.ko.md STD176 — UE
@@ -42,11 +43,12 @@ namespace rocks {
 
 class LevelScriptRegistryBinder;
 
-// 편집 World에서 쓴 Tryout 복제 본문이다(값만 가진다 — 어느 Registry에도 묶이지 않는다).
+// 편집 World에서 쓴 Tryout 복제 본문이다(어느 Registry에도 묶이지 않는다). streaming.hooks만
+// 빌린 것이다.
 struct TryoutLevelBody {
     explicit TryoutLevelBody(Allocator& allocator) noexcept
         : bytes(allocator), types(allocator), subobjects(allocator), nativeData(allocator),
-          nativeNodes(allocator) {
+          nativeNodes(allocator), streaming(allocator) {
     }
 
     // 레벨 패키지 id다(패키지 없는 Level이면 null — 로그와 Tryout Level의 GetLevelAsset).
@@ -70,11 +72,13 @@ struct TryoutLevelBody {
     // 편집 World의 주 Level이었는지다(World::MainLevel — Tryout에서도 주 Level로 편입한다,
     // Docs/Design/WorldSettings 4.3절).
     bool main = false;
-    // native 편집 데이터 블록(용도 Tryout — 40.8절 3)과 그 노드 목록이다(레코드 색인이
-    // nativeNodes를 가리킨다 — 같은 레벨 값 entityGuid와 Actor 아래 이름 경로). hook 있는 노드가
-    // 없으면 둘 다 빈다.
-    Array<uint8> nativeData;
+    // native 편집 데이터(용도 Tryout — 40.8절 3)와 그 노드다. 같은 순서이고 노드마다 블록 하나다
+    // (셀로 나누면 노드가 자기 셀과 함께 읽힌다). 노드는 같은 레벨 값 entityGuid와 Actor 아래 이름
+    // 경로다. hook 있는 노드가 없으면 둘 다 빈다.
+    Array<Array<uint8>> nativeData;
     Array<EntityRef> nativeNodes;
+    // 레벨을 스트리밍 셀로 나눌 값이다(TryoutLevelCells.h — EncodeLevelStreamingForTryout).
+    TryoutLevelStreaming streaming;
 };
 
 // Tryout World 편입 결과다.

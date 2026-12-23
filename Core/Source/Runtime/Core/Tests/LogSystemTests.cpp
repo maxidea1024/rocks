@@ -834,7 +834,7 @@ TEST(LogSystemDoesNotAllocateAfterStart) {
         REQUIRE(logs.Start().IsOk());
         const uint64 afterStart = allocator.Allocations();
         REQUIRE(test::WaitForLogWriter(logs));
-        sink.records = 0;
+        sink.Clear();
         const uint64 news = test::OperatorNewCalls();
         {
             LogInstallScope installed(logs);

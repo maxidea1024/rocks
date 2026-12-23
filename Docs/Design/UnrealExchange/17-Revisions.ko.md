@@ -64,3 +64,4 @@
 - 개정 62(2026-12-18): 천 데이터(20장 — 천 시뮬레이션 CXR5·CX9c, 물리 세션). UX10a 추출(섹션 바인딩 새 키 `clothBindings`, golden 도우미), UX10b 임포트(`MeshClothingAssets` 행을 코드가 봄, 2.8절 정규화 — 구현에서 정한 점: `assetGuid` 모양, 시뮬레이션 `WeightMaps`는 버림(쿠킹이 칠한 map에서 만든다), Rocks에 없는 map 대상 경고, 천 본문 detail = 천 번호·바인딩 detail = LOD, golden 전 합성 덤프 시험, 리뷰 반영 — GUID 칸은 UE `FGuid`대로 int32라 공용 `ReadUnrealGuid`로 읽음). PhysicsAsset 교환은 범위 밖으로 남김(20.3절).
 - 개정 63(2026-12-22): 8.7절 6번에 후속 UX11을 적었다(MaterialSystem MS11c 알림 — 옛 루트를 `Material.Output` 고전 핀에 바로 잇고 `UseConstant` 값은 `inputDefaults`에 쓴다). 구현은 뒤에 한다.
 - 개정 64(2026-12-23): 지형 머티리얼 노드 8개(8.7절 15번 — 지형 세션 TN5c2). 원소가 핀을 만드는 배열 규칙(결정적 원소 id, 번호로 핀 맞추기, 입력 수 검사)과 구멍 layer 이름.
+- 개정 65(2026-12-23): UX6b3(8.9절 10번) — `PreviousTags`로 결과 변화 판정, `MaterialResultChanged` detail, 고아 출력은 서비스 몫(결과 2번으로 돌아오면 이어받음), 자식 인스턴스 목록은 하지 않음(Log 경고 문구로 대신). 12-07에 멈춘 설계를 옮겨 마무리함.

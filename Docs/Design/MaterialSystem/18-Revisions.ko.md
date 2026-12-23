@@ -4,7 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 160 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. |
+| 171 | 2026-12-23 | 6장: 맞춤 UV로 넘기는 채널 수는 픽셀 결과에서 닿는 TexCoord만 세어 정한다. 내리는 동안 읽은 것을 모두 세면 `BreakAttributes`가 모든 출력을 내리므로 쓰지 않는 UV까지 여덟 채널을 보간했다. 번역 너겟 값 6. |
+| 160 | 2026-12-23 | Plume 요청(PU6 선행): 6.9절 "입자 공급 함수" — `MATERIAL_SUPPLY_PARTICLE`의 `MaterialPass<이름>` 함수를 공용 헤더 `MaterialPassParticleSupply.rsh`가 정의하고 정점 입력은 `MaterialPassParticle`만 채운다. 8.4절 Plume 사용 대상 이름 상수 셋. 16절 MRD20(메시의 구형 불투명도) |
 | 159 | 2026-12-23 | 6.8절 "머티리얼 설정 규칙"(Ignis 요청): UE `FinalCompileValidation`에서 빠져 있던 오류 여덟 — `isSky`·`allowNegativeEmissive`·AbsorptionMedium 둘은 진단 109, LightFunction·Volume·DeferredDecal 블렌드 모드와 Modulate + AfterMotionBlur는 새 진단 110 `DomainBlendRule`. 번역 키·쿠킹 설정 키에 `MaterialTranslationRuleVersion` |
 | 158 | 2026-12-23 | 8.4절·12.8절: 지형 태그 `TerrainMaterial`(`TerrainMaterialTagKey`)과 그 정점 입력 유도(TNR4a)를 없앰. 지형이 그리는 조합 머티리얼이 `Terrain`을 스스로 갖는다(지형 14.7.1절). 시험 `MaterialCook_UsageDerivationTerrain`도 뺌 |
 | 157 | 2026-12-22 | 9.3절 지형 layer weight 접수와 구현(요청 TNR4 — 지형 14.6.2절): `MaterialInstance::staticLayerWeights`, 이름이 키인 번역 입력, 그래프에 노드가 없는 파라미터와 그 출처, 예약된 이름의 ParameterConflict. 12.9절: 번역 키 배치 11, 너겟 값 5, `AddMaterialVariantReferences`. 정적 파라미터 값의 키는 모르는 종류를 InvalidArgument로 거부한다. 19장 지형 노드 8개(지형 14.6.3절): 이름 `Landscape.*` → `Terrain.*`, 등록 모듈 `TerrainMaterial`. 에셋 참조 역할 `PhysicalMaterial`(Build 의존, 번역 키에는 AssetId만), 노드 정의의 새 노드 속성 hook `newProperties` |

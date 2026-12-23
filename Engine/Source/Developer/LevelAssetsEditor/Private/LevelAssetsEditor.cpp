@@ -3,6 +3,8 @@
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Containers/HashMap.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
@@ -21,6 +23,7 @@
 #include <World/World.h>
 
 #include "LevelComponentRows.h"
+#include "LevelEmbeddedLevels.h"
 #include "LevelEntityOrder.h"
 #include "LevelScriptBind.h"
 
@@ -45,6 +48,47 @@ StringView Decimal(uint32 value, char (&buffer)[16]) noexcept {
 
     return StringView(buffer + at, sizeof(buffer) - at);
 }
+
+bool AssetOrderLess(const AssetId& left, const AssetId& right) noexcept {
+    return level_entity_order::Less(left.value, right.value);
+}
+
+// id를 값으로 하는 태그 key를 더한다.
+Result<void> AddAssetTag(AssetTagSink& sink, StringView key, const AssetId& id) noexcept {
+    char storage[GuidTextBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    if (auto formatted = text.TryAppendFormat("{}", id); !formatted) {
+        return formatted;
+    }
+
+    return sink.Add(key, text.View());
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// rows의 레벨마다 key 태그 하나를 더한다(id 순 — 같은 레벨을 가리키는 행은 하나다).
+Result<void> AddLevelTags(AssetTagSink& sink, StringView key,
+                          const Array<LevelInstanceRow>& rows) noexcept {
+    Array<AssetId> levels(rows.GetAllocator());
+    for (const LevelInstanceRow& row : rows) {
+        if (auto pushed = levels.TryPushBack(row.level); !pushed) {
+            return pushed;
+        }
+    }
+
+    algo::Sort(levels.View(), &AssetOrderLess);
+    for (usize index = 0; index < levels.Size(); ++index) {
+        if (index != 0 && levels[index] == levels[index - 1]) {
+            continue;
+        }
+
+        if (auto added = AddAssetTag(sink, key, levels[index]); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+#endif
 
 Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
@@ -88,13 +132,14 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
     // 조명 자료 대상이다(Docs/Design/Ignis 14.6.9절 IG1c2 — 레벨 쿠킹 처리기가 Follow로 판정).
     const AssetId lighting = value.Value()->lightingData.asset;
     if (!lighting.IsNull()) {
-        char storage[GuidTextBytes];
-        FixedStringBuilder text{Span<char>(storage)};
-        if (auto formatted = text.TryAppendFormat("{}", lighting); !formatted) {
-            return formatted;
+        if (auto added = AddAssetTag(sink, LevelLightingDataTagKey, lighting); !added) {
+            return added;
         }
+    }
 
-        if (auto added = sink.Add(LevelLightingDataTagKey, text.View()); !added) {
+    // 스트리밍 여부와 굽는 레벨이다(Docs/Design/WorldStreaming 3.8절 7).
+    if (value.Value()->streaming) {
+        if (auto added = sink.Add(LevelStreamingTagKey, "1"); !added) {
             return added;
         }
     }
@@ -141,6 +186,17 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
+    }
+
+    if (auto added = AddLevelTags(sink, LevelEmbeddedLevelTagKey, value.Value()->embeddedLevels);
+        !added) {
+        return added;
+    }
+
+    if (auto added =
+            AddLevelTags(sink, LevelStandaloneLevelTagKey, value.Value()->standaloneLevels);
+        !added) {
+        return added;
     }
 #endif
 
@@ -329,7 +385,8 @@ Result<ObjectHandle> FindDuplicateAsset(void* user, AssetId asset) noexcept {
 struct LevelCopySource {
     explicit LevelCopySource(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), rows(allocator), componentData(allocator),
-          references(allocator), descriptors(allocator) {
+          references(allocator), descriptors(allocator), embeddedLevels(allocator),
+          standaloneLevels(allocator) {
     }
 
     BulkDataRef body{};
@@ -347,6 +404,9 @@ struct LevelCopySource {
     Array<ObjectHandle> references;
     // 스트리밍 기술자 행 사본이다(복제 hook이 entity·references를 사본 값으로 바꾼다).
     Array<StreamingActorDescriptor> descriptors;
+    // 레벨 인스턴스 행 사본이다(복제 hook이 entity와 묶음 레벨 id를 사본 값으로 바꾼다).
+    Array<LevelInstanceRow> embeddedLevels;
+    Array<LevelInstanceRow> standaloneLevels;
 };
 
 // 원본 레벨 대표 칸을 out에 옮긴다. withRows가 거짓이면 행은 옮기지 않는다(기록 hook — 행을 쓰지
@@ -402,6 +462,14 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
 #if ROCKS_WITH_EDITOR_DATA
     if (auto copied = CopyStreamingDescriptors(level.streamingDescriptors.View(), out.descriptors);
         !copied) {
+        return copied;
+    }
+
+    if (auto copied = out.embeddedLevels.TryAppend(level.embeddedLevels.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = out.standaloneLevels.TryAppend(level.standaloneLevels.View()); !copied) {
         return copied;
     }
 #endif
@@ -702,7 +770,7 @@ class LevelDuplicateFields final : public AssetDuplicateFields {
 public:
     explicit LevelDuplicateFields(Allocator& allocator) noexcept
         : entityLevels(allocator), componentData(allocator), streamingDescriptors(allocator),
-          lightingData(allocator) {
+          embeddedLevels(allocator), standaloneLevels(allocator), lightingData(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -725,6 +793,8 @@ public:
     Array<LevelEntityLevel> entityLevels;
     Array<LevelComponentData> componentData;
     Array<StreamingActorDescriptor> streamingDescriptors;
+    Array<LevelInstanceRow> embeddedLevels;
+    Array<LevelInstanceRow> standaloneLevels;
     // 사본의 조명 자료다(늘 비어 있다 — 다른 레벨의 자료를 공유하지 않는다, Entity Guid도 다시
     // 매겨져 맞지 않는다: Docs/Design/Ignis 14.6.7절).
     SoftObjectRef<LevelLightingData> lightingData;
@@ -753,6 +823,12 @@ private:
         Array<StreamingActorDescriptor> heldRows = Move(pointer.Value()->streamingDescriptors);
         pointer.Value()->streamingDescriptors = Move(streamingDescriptors);
         streamingDescriptors = Move(heldRows);
+        Array<LevelInstanceRow> heldLevels = Move(pointer.Value()->embeddedLevels);
+        pointer.Value()->embeddedLevels = Move(embeddedLevels);
+        embeddedLevels = Move(heldLevels);
+        heldLevels = Move(pointer.Value()->standaloneLevels);
+        pointer.Value()->standaloneLevels = Move(standaloneLevels);
+        standaloneLevels = Move(heldLevels);
 #endif
         SoftObjectRef<LevelLightingData> heldLighting = Move(pointer.Value()->lightingData);
         pointer.Value()->lightingData = Move(lightingData);
@@ -760,10 +836,6 @@ private:
         return Result<void>::Success();
     }
 };
-
-bool DuplicateLayerLess(const AssetId& left, const AssetId& right) noexcept {
-    return level_entity_order::Less(left.value, right.value);
-}
 
 // 원본 기술자 행의 entity·references를 사본 값으로 바꾸고 다시 정렬한다(Docs/Design/WorldStreaming
 // 2.5절). Actor는 본문의 entityGuid와, 배치는 본문의 인스턴스 Guid와 같은 변환이다. 참조는 가리키는
@@ -804,7 +876,7 @@ Result<void> RemapCopyDescriptors(AssetId original, AssetId fresh,
             layer = RemapPackageAssetId(group, layer);
         }
 
-        algo::Sort(row.worldLayers.View(), &DuplicateLayerLess);
+        algo::Sort(row.worldLayers.View(), &AssetOrderLess);
     }
 
     algo::Sort(rows.View(), &StreamingDescriptorLess);
@@ -916,17 +988,47 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     }
 
     algo::Sort(source.componentData.View(), &LevelComponentDataLess);
-    if (auto mapped = RemapCopyDescriptors(
-            source.original, context.asset,
-            context.group != nullptr ? context.group->Table() : Span<const PackageAssetRemap>{},
-            source.descriptors);
+    const Span<const PackageAssetRemap> group =
+        context.group != nullptr ? context.group->Table() : Span<const PackageAssetRemap>{};
+    // 배치가 펼친 인스턴스 행의 entity는 배치 행과 같은 변환이다(원본 행을 바꾸기 전에 본다).
+    HashSet<Guid, SeededHash<Guid>> placed(allocator);
+    for (const StreamingActorDescriptor& row : source.descriptors) {
+        if (row.kind == StreamingDescriptorKind::Placement) {
+            if (auto added = placed.Add(row.entity); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    const auto copiedLevel = [&](AssetId level) noexcept {
+        return level == source.original ? context.asset : RemapPackageAssetId(group, level);
+    };
+    for (LevelInstanceRow& row : source.standaloneLevels) {
+        row.entity = placed.Contains(row.entity)
+                         ? DuplicatedPlacementGuid(context.asset, row.entity)
+                         : DuplicatedEntityGuid(context.asset, row.entity);
+        row.level = copiedLevel(row.level);
+    }
+
+    algo::Sort(source.standaloneLevels.View(), &level_detail::StandaloneLevelRowLess);
+    if (auto mapped =
+            RemapCopyDescriptors(source.original, context.asset, group, source.descriptors);
         !mapped) {
         return mapped;
     }
 
+    // 본문의 레벨 인스턴스 Actor가 사본 entityGuid를 갖고, 함께 복제한 레벨과 사본 자신을 사본 id로
+    // 가리키므로 같게 바꾼다.
+    for (LevelInstanceRow& embedded : source.embeddedLevels) {
+        embedded.entity = DuplicatedEntityGuid(context.asset, embedded.entity);
+        embedded.level = copiedLevel(embedded.level);
+    }
+
+    algo::Sort(source.embeddedLevels.View(), &level_detail::LevelInstanceRowLess);
+
     // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
     if (changedRows != 0 || !source.componentData.IsEmpty() || !source.descriptors.IsEmpty() ||
-        source.lit) {
+        !source.embeddedLevels.IsEmpty() || !source.standaloneLevels.IsEmpty() || source.lit) {
         auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
         if (!fields) {
             return Result<void>::Failure(fields.Error());
@@ -935,6 +1037,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         fields.Value()->entityLevels = Move(source.rows);
         fields.Value()->componentData = Move(source.componentData);
         fields.Value()->streamingDescriptors = Move(source.descriptors);
+        fields.Value()->embeddedLevels = Move(source.embeddedLevels);
+        fields.Value()->standaloneLevels = Move(source.standaloneLevels);
         if (auto given = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(fields.Value())));
             !given) {
             return given;
