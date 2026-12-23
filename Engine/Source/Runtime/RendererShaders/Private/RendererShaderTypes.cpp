@@ -461,14 +461,14 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 
-// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시와 입자 정점
-// 입력만이다(지형은 velocity pass에 없다).
+// 머티리얼 velocity의 거르기다(53.5절 FU5·54.6절 TS5a): 메시와 입자 정점 입력만이다(지형은
+// velocity pass에 없다).
 bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
                                    shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                                    const shader::ShaderFormatFacts& format) noexcept {
     return (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
-           MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
-                                                             permutationId, format);
+           MaterialPassShouldCompile<&VelocityMaterialNeeded>(traitsBytes, vertexInputType,
+                                                              permutationId, format);
 }
 
 constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc =
@@ -3459,6 +3459,20 @@ bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) no
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
+bool TranslucentVelocityPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return TranslucentPassNeeded(traits) && traits.writesVelocity;
+}
+
+bool OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return DepthPassVertexNeeded(traits) ||
+           (traits.usesTemporalResponsiveness && !TranslucentPassNeeded(traits) &&
+            !SingleLayerWaterPassNeeded(traits) && !SkyPassNeeded(traits));
+}
+
+bool VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return OpaqueMaterialVelocityNeeded(traits) || TranslucentVelocityPassNeeded(traits);
+}
+
 bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesWpo;
 }
@@ -3574,7 +3588,7 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
     const bool velocity =
         (IsMeshVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType)) &&
-        (all || DepthPassVertexNeeded(traits));
+        (all || VelocityMaterialNeeded(traits));
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&

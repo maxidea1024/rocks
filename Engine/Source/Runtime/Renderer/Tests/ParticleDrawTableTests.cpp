@@ -359,6 +359,38 @@ TEST(ParticleDrawTable_VolumeMaterialsFillTheFog) {
     CHECK(bench.table.Draws().IsEmpty() && bench.table.ContractViolations() == 1);
 }
 
+// velocity를 켠 반투명 머티리얼의 입자만 반투명 velocity 항목을 갖는다(54.6절 TS5a). 묶음의
+// velocity 설정은 불투명 입자의 velocity만 끈다.
+TEST(ParticleDrawTable_TranslucentVelocityFollowsTheMaterial) {
+    Bench bench;
+    renderer_test::TestMaterialOptions plainOptions;
+    plainOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterialOptions velocityOptions = plainOptions;
+    velocityOptions.writesVelocity = true;
+    const renderer_test::TestMaterial plain(bench.allocator, plainOptions);
+    const renderer_test::TestMaterial velocity(bench.allocator, velocityOptions);
+    REQUIRE(plain.ready && velocity.ready);
+    REQUIRE(bench.materials.table.Add(Material(1), plain.Desc()));
+    REQUIRE(bench.materials.table.Add(Material(2), velocity.Desc()));
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+
+    const float values[6] = {};
+    RenderParticleBatch batch = PositionBatch(2);
+    batch.velocity = false;
+    batch.material = Material(1);
+    REQUIRE(bench.Build(FrameOf(values, batch)));
+    CHECK(bench.Batches(render::MeshPass::Translucent).Size() == 1);
+    CHECK(bench.Batches(render::MeshPass::TranslucentVelocity).IsEmpty());
+
+    batch.material = Material(2);
+    REQUIRE(bench.Build(FrameOf(values, batch)));
+    const Array<render::InstanceBatch> drawn = bench.Batches(render::MeshPass::TranslucentVelocity);
+    REQUIRE(drawn.Size() == 1);
+    CHECK(drawn[0].material == Material(2) && drawn[0].particleDraw == 0);
+    CHECK(bench.Batches(render::MeshPass::MaterialVelocity).IsEmpty());
+}
+
 // 상한을 넘은 값을 읽는 묶음만 버린다.
 TEST(ParticleDrawTable_ValueLimitDropsLaterBatches) {
     Bench bench;

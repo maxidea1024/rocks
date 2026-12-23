@@ -6,6 +6,9 @@
 // MeshDraw.drawFlags bit(C++ MeshDrawFlagPixelAnimation): 이 velocity 그리기의 머티리얼이 화면에서 움직이는
 // 무늬를 가진다(UE HasPixelAnimation).
 #define MESH_DRAW_FLAG_PIXEL_ANIMATION 128
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagVelocityFromDepth): 이 반투명 velocity 그리기는 깊이만 쓰고 velocity에
+// 쓰지 않음 표지를 쓴다(Docs/Design/Renderer 54.6절).
+#define MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH 256
 
 #if defined(ROCKS_SHADER_MODEL_MAJOR)
 #define ROCKS_VELOCITY_CONSTANT static const float
@@ -26,8 +29,11 @@ ROCKS_VELOCITY_CONSTANT VelocityMinClipW = 1.0e-6f;
 ROCKS_VELOCITY_CONSTANT VelocityMaxDepthRatio = 60000.0f;
 // 깊이 비의 분모 하한이다(reversed-Z 무한 far에서 0으로 나누지 않는다).
 ROCKS_VELOCITY_CONSTANT VelocityMinDeviceZ = 1.0e-30f;
-// 화소 표시(w)다: 화소 애니메이션이 있는 머티리얼이다.
+// 화소 표시(w)의 bit 0 값이다: 화소 애니메이션이 있는 머티리얼이거나 temporal 반응성이 0보다 크다. 읽는 쪽은
+// w가 이 값 이상인지 본다.
 ROCKS_VELOCITY_CONSTANT VelocityPixelAnimation = 1.0f;
+// bit 1 값이다(bit 0과 함께만 쓴다): temporal 반응성이 0.5보다 크다. 가시화만 읽는다(54.6절).
+ROCKS_VELOCITY_CONSTANT VelocityStrongResponsiveness = 2.0f;
 
 #undef ROCKS_VELOCITY_CONSTANT
 

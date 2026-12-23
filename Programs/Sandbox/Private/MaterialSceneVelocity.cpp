@@ -82,6 +82,23 @@ double Error(const Sample& sample, double x, double y) noexcept {
     return sample.written ? math::Max(math::Abs(sample.x - x), math::Abs(sample.y - y)) : 1.0;
 }
 
+Mat4d VelocityObjectTransform(uint32 index, uint32 step) noexcept {
+    const VelocitySceneObject object = static_cast<VelocitySceneObject>(index);
+    const double moved = Moves(object) ? MoveStep * static_cast<double>(step) : 0.0;
+    return Mat4d::Translation(Vec3d(FaceDistance + CubeHalf, CenterY(object) + moved, 0.0));
+}
+
+void SetVelocityObjectOffset(uint32 index, render::RenderInstanceDesc& desc) noexcept {
+    const VelocitySceneObject object = static_cast<VelocitySceneObject>(index);
+    desc.evaluateWorldPositionOffset = object != VelocitySceneObject::WavingOff;
+    desc.worldPositionOffsetDisableDistance =
+        object == VelocitySceneObject::WavingFar ? FarDisableDistance : 0.0;
+}
+
+// velocity는 화면 이동, depth는 깊이 비와 화소 표시다(VelocitySceneReadback).
+void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth, bool limited,
+                        VelocitySceneCheck check) noexcept;
+
 } // namespace
 
 render::ViewDesc MakeVelocitySceneView(render::RenderPath path, uint32 step) noexcept {
@@ -104,16 +121,28 @@ render::ViewDesc MakeVelocitySceneView(render::RenderPath path, uint32 step) noe
     return view;
 }
 
-Mat4d VelocitySceneTransform(VelocitySceneObject object, uint32 step) noexcept {
-    const double moved = Moves(object) ? MoveStep * static_cast<double>(step) : 0.0;
-    return Mat4d::Translation(Vec3d(FaceDistance + CubeHalf, CenterY(object) + moved, 0.0));
+VelocitySceneCase MaterialVelocitySceneCase(bool limited) noexcept {
+    VelocitySceneCase result;
+    result.name = "scene WV";
+    result.id = render::RenderSceneId{59, 1, 0};
+    result.objectCount = VelocitySceneObjectCount;
+    result.transform = &VelocityObjectTransform;
+    result.setup = &SetVelocityObjectOffset;
+    result.offsetLimit = limited ? VelocitySceneOffsetLimit : 0.0f;
+    if (limited) {
+        result.check = [](const VelocitySceneReadback& read, VelocitySceneCheck check) noexcept {
+            CheckVelocityScene(read.velocity, read.velocityDepth, true, check);
+        };
+    } else {
+        result.check = [](const VelocitySceneReadback& read, VelocitySceneCheck check) noexcept {
+            CheckVelocityScene(read.velocity, read.velocityDepth, false, check);
+        };
+    }
+
+    return result;
 }
 
-void SetVelocitySceneOffset(VelocitySceneObject object, render::RenderInstanceDesc& desc) noexcept {
-    desc.evaluateWorldPositionOffset = object != VelocitySceneObject::WavingOff;
-    desc.worldPositionOffsetDisableDistance =
-        object == VelocitySceneObject::WavingFar ? FarDisableDistance : 0.0;
-}
+namespace {
 
 void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth, bool limited,
                         VelocitySceneCheck check) noexcept {
@@ -235,5 +264,7 @@ void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth,
     check(depthError <= DepthRatioTolerance && flagged > 0 && misplaced == 0,
           "scene WV only the animated mesh writes the pixel animation flag");
 }
+
+} // namespace
 
 } // namespace sandbox

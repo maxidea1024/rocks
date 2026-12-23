@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 18;
+inline constexpr uint32 MaterialShaderTraitsVersion = 19;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -119,6 +119,15 @@ struct MaterialShaderTraits {
     // 표면이 화면에서 움직이는 무늬를 가진다(Renderer 54.1절 TS1 — UE bHasPixelAnimation, 버전 18).
     // Surface 영역의 Opaque·Masked만 값이 있다. 렌더러가 velocity에 표시를 쓴다.
     bool hasPixelAnimation = false;
+    // 반투명이 깊이만 쓰고 velocity는 그 깊이와 카메라 이동으로 구하게 한다(Renderer 54.6절 TS5a —
+    // UE bIsTranslucencyVelocityFromDepth, 버전 19). writesVelocity인 반투명만 값이 있다.
+    bool velocityFromDepth = false;
+    // 화소마다의 temporal 반응성을 낸다(TemporalResponsivenessOutput 결과가 있다 — Renderer 54.6절,
+    // 버전 19). 불투명·Masked면 서 있어도 머티리얼 velocity로 그린다.
+    bool usesTemporalResponsiveness = false;
+    // 화소마다의 motion vector offset을 낸다(MotionVectorWorldOffsetOutput 결과가 있다 — Renderer
+    // 54.7절 TS5b, 버전 19).
+    bool usesMotionVectorOffset = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

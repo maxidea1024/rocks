@@ -260,8 +260,8 @@ public:
         return WorldOffsetActive(row) && worldOffsetWritesVelocity_[row];
     }
 
-    // 화소 애니메이션 머티리얼로 그리는 section이 있는가다(54.1절 5 — UE
-    // AnyMaterialHasPixelAnimation). 서 있어도 velocity를 쓴다.
+    // 화소 애니메이션 머티리얼(54.1절 5 — UE AnyMaterialHasPixelAnimation)이나 temporal 반응성을
+    // 내는 불투명 머티리얼(54.6절)로 그리는 section이 있는가다. 서 있어도 velocity를 쓴다.
     bool HasPixelAnimation(uint32 row) const noexcept {
         return rows_[row].pixelAnimation;
     }

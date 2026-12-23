@@ -114,6 +114,9 @@ struct MaterialShaderTraitsFixed {
     bool alwaysEvaluatesWpo = false;
     bool responsiveAntialiasing = false;
     bool hasPixelAnimation = false;
+    bool velocityFromDepth = false;
+    bool usesTemporalResponsiveness = false;
+    bool usesMotionVectorOffset = false;
 };
 
 } // namespace rocks::material

@@ -1074,6 +1074,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                             traits.engineDefaultMaterial = (flags & 8u) != 0;
                             traits.usesDistortion = (flags & 16u) != 0;
                             traits.translucentCustomDepthWrites = (flags & 32u) != 0;
+                            // 반투명 velocity와 temporal 반응성(54.6절)도 flags로 돌린다.
+                            traits.writesVelocity = (flags & 2u) != 0;
+                            traits.usesTemporalResponsiveness = (flags & 16u) != 0;
                             // 반투명 조명 방식 여섯을 flags로 돌린다(52.12절 TLV6a).
                             traits.translucencyLightingMode =
                                 static_cast<TranslucencyLightingMode>(flags % 6u);
@@ -1141,11 +1144,24 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                      facts) == expectDepthVertex);
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                     facts) == expectDepthPixel);
-                            // 머티리얼 velocity는 prepass의 머티리얼 depth와 같은 조건이고 지형
-                            // 정점 입력에는 없다(53.5절 FU5).
+                            // 머티리얼 velocity는 prepass의 머티리얼 depth 조건에 temporal
+                            // 반응성을 더하고, 반투명은 켰을 때만이다. 지형 정점 입력에는
+                            // 없다(53.5절 FU5·54.6절 TS5a).
                             const bool expectVelocity =
                                 supported &&
-                                (defaultMaterial || render::DepthPassVertexNeeded(fixed));
+                                (defaultMaterial ||
+                                 (translucent ? traits.writesVelocity
+                                              : !water && (traits.usesWpo || traits.usesPdo ||
+                                                           traits.usesOpacityMask ||
+                                                           traits.usesTemporalResponsiveness)));
+                            if (domain == MaterialDomain::Surface) {
+                                CHECK(render::TranslucentVelocityPassNeeded(fixed) ==
+                                      (translucent && traits.writesVelocity));
+                                CHECK(render::VelocityMaterialNeeded(fixed) ==
+                                      (render::TranslucentVelocityPassNeeded(fixed) ||
+                                       render::OpaqueMaterialVelocityNeeded(fixed)));
+                            }
+
                             for (const shader::ShaderTypeDesc* velocity :
                                  {velocityVertex, velocityPixel}) {
                                 CHECK(velocity->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -1170,11 +1186,11 @@ TEST(RendererShaders_MaterialFilterTable) {
                                         render::CustomDepthMaterialNeeded(particleTraits))));
                                 CHECK(depthPixel->materialShouldCompile(bytes.View(), particle, 0,
                                                                         facts) == expectDepthPixel);
-                                CHECK(
-                                    velocityVertex->materialShouldCompile(bytes.View(), particle, 0,
-                                                                          facts) ==
-                                    (supported && (defaultMaterial ||
-                                                   render::DepthPassVertexNeeded(particleTraits))));
+                                CHECK(velocityVertex->materialShouldCompile(bytes.View(), particle,
+                                                                            0, facts) ==
+                                      (supported &&
+                                       (defaultMaterial ||
+                                        (translucent ? traits.writesVelocity : !water))));
                             }
 
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,

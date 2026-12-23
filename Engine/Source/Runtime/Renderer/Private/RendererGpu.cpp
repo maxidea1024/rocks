@@ -66,6 +66,7 @@ static_assert(RendererVelocityNotWrittenMarker == VelocityNotWrittenMarker &&
                   RendererVelocityMinClipW == VelocityMinClipW,
               "Renderer velocity constants must match Shared/VelocityLayout.h");
 static_assert(MeshDrawFlagPixelAnimation == MESH_DRAW_FLAG_PIXEL_ANIMATION);
+static_assert(MeshDrawFlagVelocityFromDepth == MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH);
 
 namespace {
 
@@ -129,6 +130,7 @@ TraceScopeName TranslucentHoldoutPassName("Renderer.TranslucentHoldout");
 constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
+TraceScopeName TranslucentVelocityPassName("Renderer.TranslucentVelocity");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 TraceScopeName TranslucentShadowDepthPassName("Renderer.TranslucentShadowDepth");
 TraceScopeName ShadowCacheStaticPassName("Renderer.ShadowCacheStatic");
@@ -316,6 +318,8 @@ struct DrawBatch {
     bool particleIdentity = false;
     // 화소 애니메이션 머티리얼의 velocity 그리기다(54.1절 5 — 그리기 flag).
     bool pixelAnimation = false;
+    // velocity를 깊이로만 구하는 반투명 velocity 그리기다(54.6절 TS5a — 그리기 flag).
+    bool velocityFromDepth = false;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;
@@ -509,7 +513,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u) |
             (draw.selfShadowOnly ? MeshDrawFlagSelfShadowOnly : 0u) |
             (draw.particleIdentity ? MeshDrawFlagParticleIdentity : 0u) |
-            (draw.pixelAnimation ? MeshDrawFlagPixelAnimation : 0u);
+            (draw.pixelAnimation ? MeshDrawFlagPixelAnimation : 0u) |
+            (draw.velocityFromDepth ? MeshDrawFlagVelocityFromDepth : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
@@ -4905,9 +4910,9 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasDepth = true;
         }
 
-        // 머티리얼 velocity(53.5절 FU5): 마스크·WPO·PDO와 엔진 기본 머티리얼이다(VS·PS 모두 Project
-        // 집합).
-        if (!meshless && (traits.engineDefaultMaterial || DepthPassVertexNeeded(traits))) {
+        // 머티리얼 velocity(53.5절 FU5·54.6절 TS5a): 마스크·WPO·PDO·temporal 반응성, velocity를 켠
+        // 반투명과 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합).
+        if (!meshless && (traits.engineDefaultMaterial || VelocityMaterialNeeded(traits))) {
             auto velocityVertex = project_->FindMaterialEntry(
                 found->bundleId, VelocityMaterialVertexType.hash, meshInput);
             auto velocityPixel = project_->FindMaterialEntry(
@@ -7119,6 +7124,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMaterial* table = renderer_->Materials().Find(ref);
         return table != nullptr && table->traits.hasPixelAnimation;
     };
+    const auto velocityFromDepth = [&](RenderMaterialId ref) noexcept {
+        const RenderMaterial* table = renderer_->Materials().Find(ref);
+        return table != nullptr && table->traits.velocityFromDepth;
+    };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
@@ -7281,7 +7290,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
                  !passes->hasDepth) ||
-                (pass == MeshPass::MaterialVelocity && !passes->hasVelocity) ||
+                ((pass == MeshPass::MaterialVelocity || pass == MeshPass::TranslucentVelocity) &&
+                 !passes->hasVelocity) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
@@ -7316,9 +7326,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const MaterialPassShaders& shaders =
-                pass == MeshPass::ShadowMaterial     ? passes->shadow
-                : pass == MeshPass::MaterialVelocity ? passes->velocity
-                : pass == MeshPass::VoxelMaterial    ? passes->voxel
+                pass == MeshPass::ShadowMaterial        ? passes->shadow
+                : pass == MeshPass::MaterialVelocity    ? passes->velocity
+                : pass == MeshPass::TranslucentVelocity ? passes->velocity
+                : pass == MeshPass::VoxelMaterial       ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
                 : translucentVolumeDraw                    ? passes->translucentVolume
@@ -7551,6 +7562,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = sceneVelocityFormat_;
                 request.state.depthStencil = DepthRead();
+            } else if (pass == MeshPass::TranslucentVelocity) {
+                // 반투명 velocity(54.6절 TS5a): velocity를 덮어쓰고 깊이도 쓴다(1표본).
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = sceneVelocityFormat_;
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -7592,7 +7608,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ||
                         pass == MeshPass::TranslucencyVolumeMark ||
                         pass == MeshPass::TranslucentShadowDepth || IsEditorMeshPass(pass) ||
-                        pass == MeshPass::CustomDepth
+                        pass == MeshPass::CustomDepth || pass == MeshPass::TranslucentVelocity
                     ? 1u
                     : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
@@ -7788,6 +7804,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.selfShadowOnly = pass == MeshPass::BasePass && batch.selfShadowOnly;
             draw.pixelAnimation =
                 pass == MeshPass::MaterialVelocity && hasPixelAnimation(material->id);
+            draw.velocityFromDepth =
+                pass == MeshPass::TranslucentVelocity && velocityFromDepth(material->id);
             draw.alphaHoldout =
                 (basePass || pass == MeshPass::Translucent || pass == MeshPass::SingleLayerWater) &&
                 batch.alphaHoldout;
@@ -14989,6 +15007,107 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     graph, cache, output.sceneColor, heterogeneousVolumes, view.view, bindings);
                 !composed) {
                 return composed;
+            }
+        }
+
+        // 반투명 velocity(54.6절 TS5a — UE RenderVelocities(EVelocityPass::Translucent)): 켠
+        // 반투명의 깊이와 velocity를 1표본 장면 깊이·velocity에 쓴다. 뒤 pass(DOF·TAA·motion
+        // blur·후처리 머티리얼)는 반투명 표면의 깊이를 본다.
+        if (drawMaterials && !view.translucentVelocityBatches.IsEmpty()) {
+            GraphPassAccesses accesses(graph);
+            auto drawsOf = recordMaterialDraws(MeshPass::TranslucentVelocity,
+                                               view.translucentVelocityBatches.View(), accesses);
+            MeshPassParameters* passParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto failures = graph.Arena().TryNew<PassFailures>();
+            if (!drawsOf || passParameters == nullptr || !failures) {
+                return Result<void>::Failure(!drawsOf ? drawsOf.Error() : ErrorCode::OutOfMemory);
+            }
+
+            if (!drawsOf.Value().IsEmpty()) {
+                // 깊이를 쓰기로 묶으므로 머티리얼은 깊이 사본을 읽는다. SceneColor는 0이다.
+                GraphTexture readDepth{};
+                if (auto readable = readableDepth(depth.Value(), readDepth, true); !readable) {
+                    return readable;
+                }
+
+                if (auto black = sceneColorCopyBlackOf(); !black) {
+                    return black;
+                }
+
+                *passParameters = *parameters;
+                passParameters->sceneDepth.texture = readDepth;
+                passParameters->sceneColorCopy.texture = sceneColorCopyBlack;
+                passParameters->sceneColorCopy.sampler =
+                    SamplerOverride::Of(SceneColorCopySampler());
+                uint32 usedSceneTextures = 0;
+                for (const InstanceBatch& batch : view.translucentVelocityBatches.View()) {
+                    if (const RenderMaterial* table = renderer_->Materials().Find(batch.material)) {
+                        usedSceneTextures |= table->traits.usedSceneTextures;
+                    }
+                }
+
+                if (auto bound = bindSceneTextures(
+                        *passParameters, accesses, SceneTexturesReadGBuffer(usedSceneTextures),
+                        SceneTexturesReadAmbientOcclusion(usedSceneTextures), usedSceneTextures);
+                    !bound) {
+                    return bound;
+                }
+
+                // 이력이 이어지지 않는 view는 velocity 출력이 없다. 깊이만 남기고 버릴 대상을
+                // 만든다.
+                GraphColorTarget velocityTarget;
+                velocityTarget.texture = output.velocity;
+                velocityTarget.load = GraphLoadAction::Load;
+                if (output.velocity.IsNull()) {
+                    graphics::TextureDesc unusedDesc;
+                    unusedDesc.width = depthDesc.width;
+                    unusedDesc.height = depthDesc.height;
+                    unusedDesc.format = sceneVelocityFormat_;
+                    unusedDesc.usage = graphics::TextureUsage::RenderTarget;
+                    auto unused = graph.CreateTexture(unusedDesc, "TranslucentVelocityUnused");
+                    if (!unused) {
+                        return Result<void>::Failure(unused.Error());
+                    }
+
+                    velocityTarget.texture = unused.Value();
+                    velocityTarget.load = GraphLoadAction::Clear;
+                    velocityTarget.clear =
+                        graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
+                }
+
+                GraphDepthTarget depthTarget;
+                depthTarget.texture = depth.Value();
+                depthTarget.depthLoad = GraphLoadAction::Load;
+                depthTarget.stencilLoad = GraphLoadAction::Load;
+                accesses.ColorTarget(velocityTarget)
+                    .DepthTarget(depthTarget)
+                    .Texture(readDepth, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sceneColorCopyBlack, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(parameters->sceneResources.instanceIndices.view,
+                                graphics::ResourceAccess::SrvGraphics);
+
+                MeshPassRecord passRecord = record;
+                passRecord.parameters = passParameters;
+                passRecord.draws = drawsOf.Value();
+                passRecord.failures = failures.Value();
+                passRecord.passLabel = "translucent velocity pass";
+                if (auto added = graph.AddPass(TranslucentVelocityPassName, GraphPassKind::Raster,
+                                               GraphPassFlags::None, accesses,
+                                               [passRecord](GraphPassContext& pass) noexcept {
+                                                   ExecuteMeshPass(pass, passRecord);
+                                               });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                // 깊이가 바뀌었으니 뒤에서 읽는 사본은 다시 만든다.
+                depthReadCopy = GraphTexture{};
             }
         }
 

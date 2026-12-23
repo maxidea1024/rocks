@@ -480,6 +480,69 @@ TEST(RenderMaterial_PixelAnimationWritesVelocity) {
     }
 }
 
+// 반투명 velocity와 temporal 반응성(54.6절 TS5a): 켠 반투명 section만 TranslucentVelocity 항목을
+// 갖고 서 있어도 묶음이 있다. 반응성을 내는 불투명 section은 머티리얼 velocity로 그리되 깊이는 위치
+// 전용 그대로이고, 서 있어도 velocity를 쓴다.
+TEST(RenderMaterial_TranslucentVelocityItems) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions plainOptions;
+    plainOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterialOptions velocityOptions = plainOptions;
+    velocityOptions.writesVelocity = true;
+    renderer_test::TestMaterialOptions responsiveOptions;
+    responsiveOptions.usesTemporalResponsiveness = true;
+    renderer_test::TestMaterial plain(bench.allocator, plainOptions);
+    renderer_test::TestMaterial velocity(bench.allocator, velocityOptions);
+    renderer_test::TestMaterial responsive(bench.allocator, responsiveOptions);
+    REQUIRE(bench.AddMaterial(Material(0), plain));
+    REQUIRE(bench.AddMaterial(Material(1), velocity));
+    REQUIRE(bench.AddMaterial(Material(2), responsive));
+    const RenderMaterialId glass[] = {Material(0), Material(1)};
+    const RenderMaterialId solid[] = {Material(2), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(glass)},
+                                      {Instance(1), InstanceWith(solid)}};
+    REQUIRE(bench.Add(adds));
+    uint32 velocityItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.pass != MeshPass::Velocity && item.pass != MeshPass::MaterialVelocity);
+        if (item.pass == MeshPass::TranslucentVelocity) {
+            ++velocityItems;
+            CHECK(item == (DrawItemKey{MeshPass::TranslucentVelocity, Mesh,
+                                       graphics::CullMode::Back, Material(1), 1}));
+        }
+    }
+
+    CHECK(velocityItems == 1);
+    CHECK(!render::HasInstanceVelocity(bench.scene, 0));
+    CHECK(!bench.scene.HasPixelAnimation(0));
+
+    uint32 materialItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(1)) {
+        CHECK(item.pass != MeshPass::Velocity && item.pass != MeshPass::TranslucentVelocity &&
+              item.pass != MeshPass::MaterialDepth);
+        if (item.pass == MeshPass::MaterialVelocity) {
+            ++materialItems;
+            CHECK(item.material == Material(2));
+        }
+    }
+
+    CHECK(materialItems == 2);
+    CHECK(bench.scene.HasPixelAnimation(1) && render::HasInstanceVelocity(bench.scene, 1));
+
+    Array<uint32> rows(bench.allocator);
+    REQUIRE(rows.TryPushBack(0u) && rows.TryPushBack(1u));
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> batches(bench.allocator);
+    auto skipped = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(),
+                                                    render::MeshPass::TranslucentVelocity, Vec3d(),
+                                                    1024, bench.allocator, indices, batches);
+    REQUIRE(skipped && skipped.Value() == 0);
+    REQUIRE(batches.Size() == 1);
+    CHECK(batches[0].pass == MeshPass::TranslucentVelocity && batches[0].material == Material(1) &&
+          batches[0].section == 1 && batches[0].count == 1);
+}
+
 // 최대 WPO 변위(53.5절 FU5): 켜진 WPO가 있으면 모든 section의 최댓값만큼 bounds가 늘고, 서 있어도
 // velocity를 쓴다. 평가를 끄면 둘 다 없지만 "늘 평가" 머티리얼은 켜진 채다. 켜진 WPO인데 제한이
 // 없으면 HZB occlusion에서 빠진다. 머티리얼의 제한이 바뀌면 GPU Scene 행을 다시 올린다.

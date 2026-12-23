@@ -295,6 +295,10 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
             add(MeshPass::Distortion);
         }
 
+        if (TranslucentVelocityPassNeeded(traits)) {
+            add(MeshPass::TranslucentVelocity);
+        }
+
         if (hitProxy) {
             add(MeshPass::HitProxyTranslucent);
         }

@@ -758,6 +758,9 @@ inline constexpr uint32 MeshDrawFlagObjectRow = 1u << 6;
 // 그리기 flag bit: 이 velocity 그리기의 머티리얼이 화면에서 움직이는 무늬를 가진다(Renderer 54.1절
 // 5 — UE HasPixelAnimation, HLSL MESH_DRAW_FLAG_PIXEL_ANIMATION). velocity w에 표시를 쓴다.
 inline constexpr uint32 MeshDrawFlagPixelAnimation = 1u << 7;
+// 그리기 flag bit: 이 반투명 velocity 그리기가 깊이만 쓰고 velocity에 "쓰지 않음" 표지를
+// 쓴다(Renderer 54.6절 TS5a — HLSL MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH).
+inline constexpr uint32 MeshDrawFlagVelocityFromDepth = 1u << 8;
 // View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.

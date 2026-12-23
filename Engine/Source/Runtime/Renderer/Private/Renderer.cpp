@@ -1943,6 +1943,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.hasSkyMaterial = false;
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
+    result.translucentVelocityBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
     result.customDepthBatches.Clear();
@@ -2062,6 +2063,18 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += distortion.Value();
+    // 반투명 velocity(54.6절 TS5a)는 깊이를 쓰므로 historyReset view에도 있고 화면 크기 한계도
+    // 없다.
+    auto translucentVelocity = AppendTranslucentBatches(
+        scene, gpuScene, result.visibleRows.View(), MeshPass::TranslucentVelocity,
+        result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+        result.translucentVelocityBatches, &instanceCandidates_, RenderInstanceNoMainPass,
+        &particles_);
+    if (!translucentVelocity) {
+        return Result<void>::Failure(translucentVelocity.Error());
+    }
+
+    skipped += translucentVelocity.Value();
     // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
     auto water = AppendTranslucentBatches(
         scene, gpuScene, result.visibleRows.View(), MeshPass::SingleLayerWater,

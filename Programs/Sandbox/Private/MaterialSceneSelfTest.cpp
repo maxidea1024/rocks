@@ -16,6 +16,7 @@
 #include "MaterialSceneSky.h"
 #include "MaterialSceneSkyValues.h"
 #include "MaterialSceneToon.h"
+#include "MaterialSceneTranslucentVelocity.h"
 #include "MaterialSceneVelocity.h"
 #include "SceneVelocityReadback.h"
 #include "MaterialSceneMotionBlur.h"
@@ -350,6 +351,10 @@ enum class TestMaterial : uint8 {
     VolumeParticle,
     // 장면 WV의 화소 애니메이션 물체(54.1절 TS1)가 쓴다.
     PixelAnimation,
+    // 장면 TV(반투명 velocity와 temporal 반응성 — 54.6절 TS5a)의 물체 셋이다.
+    TranslucentVelocity,
+    TranslucentVelocityFromDepth,
+    TemporalResponsiveness,
     Count
 };
 
@@ -491,7 +496,10 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_ParticleTranslucent",
     "/Game/Materials/M_ParticleMasked",
     "/Game/Materials/M_VolumeParticle",
-    "/Game/Materials/M_PixelAnimation"};
+    "/Game/Materials/M_PixelAnimation",
+    "/Game/Materials/M_TranslucentVelocity",
+    "/Game/Materials/M_TranslucentVelocityFromDepth",
+    "/Game/Materials/M_TemporalResponsiveness"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -527,7 +535,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.5f, 0.75f}};
+    {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1660,9 +1668,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 121, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 124, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12301,16 +12312,18 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
-// 장면 WV(머티리얼 velocity와 WPO 제한·끄기 — 53.5절 FU5, MaterialSceneVelocity.h)를 그리고
-// 대조한다. limited면 물결 재질에 최대 WPO 변위를 준다.
-constexpr render::RenderSceneId VelocitySceneId{59, 1, 0};
-
-void RunVelocityScene(graphics::Device& device, Allocator& allocator,
+// velocity 장면(WV — 53.5절 FU5, TV — 54.6절 TS5a, MaterialSceneVelocity.h) 하나를 그리고 대조한다.
+// samples가 1보다 크면 Forward+ MSAA다.
+void RunVelocityScene(const VelocitySceneCase& scene,
+                      Span<const render::RenderMaterialId> instanceMaterials,
+                      graphics::Device& device, Allocator& allocator,
                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                       render::ShaderSet& projectShaders,
                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                      const MaterialMesh& cube, render::RenderPath path, bool limited,
+                      const MaterialMesh& cube, render::RenderPath path, uint32 samples,
                       Array<render::RenderHandle>& removals) noexcept {
+    printf("    %s: %s, %u samples\n", scene.name,
+           path == render::RenderPath::Deferred ? "Deferred" : "Forward+", samples);
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -12326,10 +12339,13 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
-    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+    const bool opened = scene.objectCount <= MaxVelocitySceneObjects &&
+                        instanceMaterials.Size() == scene.objectCount &&
+                        gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
-    Check(opened, "the scene WV renderer opens with its material context");
+    Check(opened, "the velocity scene renderer opens with its material context");
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -12346,43 +12362,41 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    if (limited) {
-        for (uint32 index = 0; index < materialAddCount; ++index) {
-            if (materialAdds[index].id == MaterialIdOf(TestMaterial::WaveOffset)) {
-                materialAdds[index].desc.maxWorldPositionOffset = VelocitySceneOffsetLimit;
-            }
+    for (uint32 index = 0; index < materialAddCount; ++index) {
+        if (scene.offsetLimit > 0.0f &&
+            materialAdds[index].id == MaterialIdOf(TestMaterial::WaveOffset)) {
+            materialAdds[index].desc.maxWorldPositionOffset = scene.offsetLimit;
         }
     }
 
-    const render::RenderMaterialId instanceMaterials[VelocitySceneObjectCount] = {
-        MaterialIdOf(TestMaterial::Masked),     MaterialIdOf(TestMaterial::WaveOffset),
-        MaterialIdOf(TestMaterial::WaveOffset), MaterialIdOf(TestMaterial::WaveOffset),
-        MaterialIdOf(TestMaterial::Pdo),        MaterialIdOf(TestMaterial::PixelAnimation)};
-    render::RenderInstanceAdd instances[VelocitySceneObjectCount];
-    render::RenderInstanceTransform transforms[VelocitySceneObjectCount];
-    for (uint32 index = 0; index < VelocitySceneObjectCount; ++index) {
-        const VelocitySceneObject object = static_cast<VelocitySceneObject>(index);
+    render::RenderInstanceAdd instances[MaxVelocitySceneObjects];
+    render::RenderInstanceTransform transforms[MaxVelocitySceneObjects];
+    for (uint32 index = 0; index < scene.objectCount; ++index) {
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[0].id;
-        instance.desc.localToWorld = VelocitySceneTransform(object, 0);
+        instance.desc.localToWorld = scene.transform(index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         instance.desc.sectionMaterials =
             Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
-        SetVelocitySceneOffset(object, instance.desc);
-        const Mat4d moved = VelocitySceneTransform(object, 1);
+        if (scene.setup != nullptr) {
+            scene.setup(index, instance.desc);
+        }
+
+        const Mat4d moved = scene.transform(index, 1);
         transforms[index] =
             render::RenderInstanceTransform{instance.id, moved, moved.GetTranslation(), false};
     }
 
-    Array<uint8> velocity(allocator);
-    Array<uint8> velocityDepth(allocator);
+    VelocitySceneReadback read(allocator);
+    // 깊이 plane을 float로 읽으므로 다른 형식이면 깊이를 보지 않는다.
+    const bool readsDepth = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
     bool complete = true;
     for (uint32 step = 0; complete && step < VelocitySceneFrames; ++step) {
         const uint64 frame = FirstFrame + 1 + step;
         const render::ViewDesc view = MakeVelocitySceneView(path, step);
         render::RendererFramePacket packet;
-        packet.scene = VelocitySceneId;
+        packet.scene = scene.id;
         packet.views = Span<const render::ViewDesc>(&view, 1);
         if (step == 0) {
             packet.changes.materialAdds =
@@ -12390,9 +12404,11 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds = instances;
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances, scene.objectCount);
         } else {
-            packet.changes.transforms = transforms;
+            packet.changes.transforms =
+                Span<const render::RenderInstanceTransform>(transforms, scene.objectCount);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -12403,29 +12419,36 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported;
+        render::RenderHandle exportedDepth;
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
             ok = renderer.ApplyFrame(packet, frame).IsOk() &&
-                 gpu.UploadScene(device, handles, VelocitySceneId).IsOk() &&
-                 gpu.AddScenePasses(device, handles, graph, cache, VelocitySceneId, outputs,
-                                    frameRetired)
+                 gpu.UploadScene(device, handles, scene.id).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, scene.id, outputs, frameRetired)
                      .IsOk() &&
                  outputs.Size() == 1;
-            Check(ok, "scene WV applies, uploads and adds the scene passes");
+            Check(ok, "the velocity scene applies, uploads and adds the scene passes");
+            if (ok && readsDepth) {
+                auto handle = graph.ExportTexture(outputs[0].depth);
+                ok = handle.IsOk();
+                exportedDepth = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "the velocity scene depth exports");
+            }
+
             if (ok && step + 1 == VelocitySceneFrames) {
                 ok = !outputs[0].velocity.IsNull();
                 auto handle = ok ? graph.ExportTexture(outputs[0].velocity)
                                  : Result<render::RenderHandle>::Failure(ErrorCode::NotFound);
                 ok = handle.IsOk();
                 exported = handle ? handle.Value() : render::RenderHandle{};
-                Check(ok, "scene WV velocity exports");
+                Check(ok, "the velocity scene velocity exports");
             }
 
             auto executed =
                 ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-            Check(executed.IsOk(), "the scene WV graph executes");
+            Check(executed.IsOk(), "the velocity scene graph executes");
             if (!executed && ok) {
                 printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                        graph.LastError().Data());
@@ -12434,14 +12457,23 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
             ok = executed.IsOk();
         }
 
-        Check(device.WaitIdle().IsOk(), "the device finishes the scene WV frame");
-        if (ok && !exported.IsNull()) {
-            const usize pixels =
-                static_cast<usize>(VelocitySceneSize.x) * static_cast<usize>(VelocitySceneSize.y);
-            ok = ReadSceneVelocity(device, handles, exported, pixels, velocity, &velocityDepth);
-            Check(ok, "scene WV velocity reads back");
+        Check(device.WaitIdle().IsOk(), "the device finishes the velocity scene frame");
+        const usize pixels =
+            static_cast<usize>(VelocitySceneSize.x) * static_cast<usize>(VelocitySceneSize.y);
+        if (ok && !exportedDepth.IsNull()) {
+            auto depth = handles.Texture(exportedDepth);
+            ok = depth && read.depth[step].TryResize(pixels * sizeof(float)) &&
+                 device.ReadTexture(depth.Value(), 0, 0, read.depth[step].View()).IsOk();
+            Check(ok, "the velocity scene depth reads back");
         }
 
+        if (ok && !exported.IsNull()) {
+            ok = ReadSceneVelocity(device, handles, exported, pixels, read.velocity,
+                                   &read.velocityDepth);
+            Check(ok, "the velocity scene velocity reads back");
+        }
+
+        RetireHandle(device, handles, exportedDepth, removals);
         RetireHandle(device, handles, exported, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
@@ -12452,7 +12484,7 @@ void RunVelocityScene(graphics::Device& device, Allocator& allocator,
 
     close();
     if (complete) {
-        CheckVelocityScene(velocity, velocityDepth, limited, &Check);
+        scene.check(read, &Check);
     }
 }
 
@@ -27614,13 +27646,42 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 WV(머티리얼 velocity와 WPO 제한·끄기 — 53.5절 FU5): 두 렌더 경로, 변위
                 // 제한이 없는 것과 있는 것이다.
+                const render::RenderMaterialId velocityMaterials[] = {
+                    MaterialIdOf(TestMaterial::Masked),
+                    MaterialIdOf(TestMaterial::WaveOffset),
+                    MaterialIdOf(TestMaterial::WaveOffset),
+                    MaterialIdOf(TestMaterial::WaveOffset),
+                    MaterialIdOf(TestMaterial::Pdo),
+                    MaterialIdOf(TestMaterial::PixelAnimation)};
                 for (const render::RenderPath velocityPath : skyPaths) {
                     for (uint32 limited = 0; limited < 2; ++limited) {
-                        RunVelocityScene(device, allocator, handles, *resources.Shaders(),
+                        RunVelocityScene(MaterialVelocitySceneCase(limited != 0), velocityMaterials,
+                                         device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube,
-                                         velocityPath, limited != 0, removals);
+                                         velocityPath, 1, removals);
                     }
+                }
+
+                // 장면 TV(반투명 velocity와 temporal 반응성 — 54.6절 TS5a): Deferred, Forward+,
+                // Forward+ MSAA 4.
+                const render::RenderMaterialId translucentVelocityMaterials[] = {
+                    MaterialIdOf(TestMaterial::TranslucentVelocity),
+                    MaterialIdOf(TestMaterial::TranslucentVelocityFromDepth),
+                    MaterialIdOf(TestMaterial::Translucent),
+                    MaterialIdOf(TestMaterial::TemporalResponsiveness)};
+                const struct {
+                    render::RenderPath path;
+                    uint32 samples;
+                } translucentVelocityRuns[] = {{render::RenderPath::Deferred, 1},
+                                               {render::RenderPath::ForwardPlus, 1},
+                                               {render::RenderPath::ForwardPlus, 4}};
+                for (const auto& run : translucentVelocityRuns) {
+                    RunVelocityScene(TranslucentVelocitySceneCase(), translucentVelocityMaterials,
+                                     device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube, run.path,
+                                     run.samples, removals);
                 }
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh

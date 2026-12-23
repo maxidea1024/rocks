@@ -933,8 +933,8 @@ ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
 // 머티리얼 velocity(53.5절 FU5 — /Engine/Private/BasePass/VelocityMaterialPass.rsf, UE
-// VelocityShader.usf): 마스크·WPO·PDO 머티리얼과 엔진 기본 머티리얼이 메시 정점 입력으로
-// 컴파일한다.
+// VelocityShader.usf): VelocityMaterialNeeded 머티리얼과 엔진 기본 머티리얼이 메시 정점 입력으로
+// 컴파일한다. 반투명 velocity(54.6절)도 이 타입이다.
 ROCKS_SHADER_TYPE_NAME(VelocityMaterialVertexType, "VelocityMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityMaterialPixelType, "VelocityMaterialPixel");
 // 편집 보기 모드 Wireframe(Renderer 42.5c절 RN6c, 원문 /Engine/Private/BasePass/WireframePass.rsf —
@@ -1230,9 +1230,20 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 // pass 타입별 판정이다(21.4절). 지원 머티리얼이 아니면 늘 false다.
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
-// 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)도 같은 조건이다(53.5절 FU5).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 불투명·Masked section을 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)로
+// 그리는가다(53.5절 FU5): DepthPassVertexNeeded이거나 temporal 반응성을 낸다(54.6절 TS5a). 물과
+// 하늘은 velocity가 없다.
+ROCKS_RENDERERSHADERS_API bool
+OpaqueMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 반투명 velocity pass(깊이와 velocity를 함께 쓴다 — 54.6절 TS5a)에 그리는가다: 투명 블렌드이고
+// 머티리얼이 켰다(writesVelocity).
+ROCKS_RENDERERSHADERS_API bool
+TranslucentVelocityPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 위 둘 가운데 하나다 — VelocityMaterialVertex·VelocityMaterialPixel 타입의 컴파일 조건.
+ROCKS_RENDERERSHADERS_API bool
+VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절, AlphaHoldout — 46.7절
 // HO4)인가다. 투명 머티리얼은 투명 pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
 ROCKS_RENDERERSHADERS_API bool

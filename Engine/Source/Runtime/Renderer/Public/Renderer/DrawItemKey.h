@@ -68,12 +68,16 @@ enum class MeshPass : uint8 {
     // 하늘 메시(53.2절 FU2 — UE EMeshPass::SkyPass, isSky section만)다. base pass 셰이더로 base
     // pass의 마지막에 그리고 깊이는 시험만 한다. depth·velocity·base·그림자 항목이 없다.
     Sky = 18,
-    // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO section, VelocityMaterialVertex·
-    // VelocityMaterialPixel)다. 움직인 행과 켜진 WPO가 있는 행만 그린다.
-    MaterialVelocity = 19
+    // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO·temporal 반응성 section,
+    // VelocityMaterialVertex· VelocityMaterialPixel)다. 움직인 행과 켜진 WPO·화소 표시가 있는 행만
+    // 그린다.
+    MaterialVelocity = 19,
+    // 반투명 velocity(54.6절 TS5a — 머티리얼이 켠 반투명 section만, UE
+    // EMeshPass::TranslucentVelocity)다. 반투명 뒤에 깊이와 velocity를 함께 쓰고 서 있어도 그린다.
+    TranslucentVelocity = 20
 };
 
-inline constexpr uint32 MeshPassCount = 20;
+inline constexpr uint32 MeshPassCount = 21;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

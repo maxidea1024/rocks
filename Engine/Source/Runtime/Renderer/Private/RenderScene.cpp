@@ -1267,6 +1267,11 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     DrawItemKey{MeshPass::Distortion, mesh_[row], cull, id, section});
             }
 
+            if (TranslucentVelocityPassNeeded(material->traits)) {
+                (void)sections.items.TryPushBack(
+                    DrawItemKey{MeshPass::TranslucentVelocity, mesh_[row], cull, id, section});
+            }
+
             (void)sections.items.TryPushBack(
                 WireframeItem(material->traits, mesh_[row], cull, id, section));
             (void)sections.items.TryPushBack(HitProxyItem(
@@ -1308,15 +1313,17 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}
                           : DrawItemKey{MeshPass::PositionDepth, mesh, cull, {}, section});
-        // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰므로 머티리얼
-        // velocity다(53.5절). 위치 전용 항목은 화소 애니메이션 머티리얼만 번호를 갖는다(54.1절 5 —
-        // 그 묶음의 그리기가 표시를 쓴다).
+        // 마스크·WPO·PDO section은 위치 전용 velocity가 틀린 값을 쓰고 temporal 반응성은 머티리얼이
+        // 화소마다 정하므로(54.6절) 머티리얼 velocity다(53.5절). 위치 전용 항목은 화소 애니메이션
+        // 머티리얼만 번호를 갖는다(54.1절 5 — 그 묶음의 그리기가 표시를 쓴다).
+        const bool materialVelocity = OpaqueMaterialVelocityNeeded(material->traits);
         const bool pixelAnimation = material->traits.hasPixelAnimation;
-        sections.pixelAnimation = sections.pixelAnimation || pixelAnimation;
+        sections.pixelAnimation = sections.pixelAnimation || pixelAnimation ||
+                                  material->traits.usesTemporalResponsiveness;
         (void)sections.items.TryPushBack(
-            materialDepth ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
-                          : DrawItemKey{MeshPass::Velocity, mesh, cull,
-                                        pixelAnimation ? id : RenderMaterialId{}, section});
+            materialVelocity ? DrawItemKey{MeshPass::MaterialVelocity, mesh, cull, id, section}
+                             : DrawItemKey{MeshPass::Velocity, mesh, cull,
+                                           pixelAnimation ? id : RenderMaterialId{}, section});
         (void)sections.items.TryPushBack(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section});
         // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
         (void)sections.items.TryPushBack(
