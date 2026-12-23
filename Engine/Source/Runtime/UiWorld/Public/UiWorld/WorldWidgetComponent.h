@@ -9,7 +9,7 @@ namespace rocks::ui {
 
 // X축 앞쪽에서 보는 YZ 평면이다. UI의 오른쪽은 로컬 -Y, 아래쪽은 -Z이며 한 픽셀은 로컬 1cm다.
 // 입력과 화면 투영은 호출자가 전달한 플레이어의 레이·뷰를 사용한다. GPU 장치를 소유하지 않는다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "World Widget", Category = "User Interface")
 class ROCKS_UIWORLD_API WorldWidgetComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 public:

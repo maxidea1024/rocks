@@ -414,6 +414,9 @@ private:
         }
 
         panel.Value()->AttachSettings(context.settings);
+        panel.Value()->SetShell({.commands = context.commands,
+                                 .tryout = context.tryout,
+                                 .levelKeys = context.levelKeys});
         if (auto ready = panel.Value()->Initialize(); !ready) {
             Log::Error(LogInspector, "The Inspector panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ComponentTree/ComponentTreeHost.h"
+#include "InspectorPanelShell.h"
 #include "InspectorPreferencesUse.h"
 
 #include <Core/Memory/SharedPtr.h>
@@ -16,6 +18,7 @@
 
 namespace rocks::ui {
 
+class ActionButton;
 class Splitter;
 class TextShaper;
 
@@ -34,6 +37,7 @@ class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
 class WorldDocument;
+struct ComponentCatalogEntry;
 struct PanelSelfCheckContext;
 
 // 셸 Inspector 패널 내용이다(Docs/Design/RocksStrata 29장 STD107 — UE Details 탭). 열린 레벨
@@ -45,11 +49,14 @@ struct PanelSelfCheckContext;
 //
 // Actor가 정확히 하나면 이름 줄과 속성 사이에 컴포넌트 트리를 둔다(47장 STD293 — UE SActorDetails:
 // 이름 줄, 세로 splitter의 트리와 속성). 속성 대상은 고른 컴포넌트들이고 없으면 Actor다. 트리에서
-// 고르면 편집기 선택이 `[Actor, 컴포넌트…]`로 바뀐다. 잠긴 탭의 트리는 자기 속성만 바꾼다.
+// 고르면 편집기 선택이 `[Actor, 컴포넌트…]`로 바뀐다. 잠긴 탭의 트리는 자기 속성만 바꾼다. 이름
+// 줄의 "Add" 단추로 컴포넌트를 더하고, 트리에서 이름 바꾸기·지우기·부착을 한다(47.6절 — 이 패널이
+// 트리의 편집 host다).
 class InspectorPanel final : public ui::Element,
                              private EditorLevelSessionListener,
                              private SelectionListener,
-                             private DocumentListener {
+                             private DocumentListener,
+                             private ComponentTreeHost {
     ROCKS_UI_ELEMENT(InspectorPanel, ui::Element)
 
 public:
@@ -69,6 +76,11 @@ public:
         preferencesUse_.Attach(preferences_, settings);
     }
 
+    // 컴포넌트 편집에 쓰는 셸 부품이다. Initialize 앞에 부른다(부르지 않으면 셸 키·Tryout이 없다).
+    void SetShell(const InspectorPanelShell& shell) noexcept {
+        shell_ = shell;
+    }
+
     InspectorView* View() const noexcept {
         return view_.Get();
     }
@@ -77,6 +89,15 @@ public:
     ComponentTreeView* Components() const noexcept {
         return components_.Get();
     }
+
+    // 컴포넌트 더하기 단추다(시험).
+    ui::ActionButton* AddButton() const noexcept {
+        return add_.Get();
+    }
+
+    // entry의 컴포넌트를 보이는 Actor에 더하고 고른 뒤 이름 편집을 연다(더하기 목록이 부른다).
+    // 부모는 고른 첫 SceneComponent다(없으면 루트). 실패는 Warning이고 아무것도 바뀌지 않는다.
+    void AddComponent(const ComponentCatalogEntry& entry) noexcept;
 
     // 셸 self-test 검사다(29.5절): 레벨 상태와 보기가 맞는지, self-test 프로젝트면 레벨을 만들어
     // Actor 하나를 고르고 값을 바꿔 Transaction 제목·Undo·다시 보이기를 보고
@@ -102,6 +123,19 @@ private:
                         Span<const ObjectHandle> components) noexcept;
     // 트리에 actor와 고른 components를 보인다(actor가 null이면 접는다).
     void ShowComponents(ObjectHandle actor, Span<const ObjectHandle> components) noexcept;
+    // ComponentTreeHost다(InspectorPanelComponents.cpp).
+    ComponentEditTarget EditTarget() noexcept override;
+    bool CanEdit() const noexcept override;
+    const EditorCommands* ShellCommands() const noexcept override;
+    void FrameObject(ObjectHandle object) noexcept override;
+    bool ProcessLevelKey(const ui::KeyChord& chord, bool repeat) noexcept override;
+
+    // 이름 줄에 더하기 단추를 단다. 오류: 부품·할당 오류.
+    Result<void> BuildAddButton() noexcept;
+    Result<SharedPtr<ui::Element>> MakeAddMenu() noexcept;
+    // 더하기 단추가 보이는지다: Actor 하나를 보이고, WorldSettings가 아니고, 바꿀 수 있다.
+    bool ShowsAddButton() const noexcept;
+
     // 사용자가 트리에서 골랐다(비면 Actor 행).
     void OnComponentsPicked(Span<const ObjectHandle> components) noexcept;
     // 사용자 설정의 트리 높이 몫이다(0.05–0.95로 자른다).
@@ -113,6 +147,9 @@ private:
     // 잠금 흐름이다(열린 레벨에서 보기가 Actor 하나를 보일 때 — 29장 ST6d3a).
     bool CheckLock() noexcept;
     bool CheckComponentTree(const PanelSelfCheckContext& context, ObjectHandle actor) noexcept;
+    // 컴포넌트 편집 흐름이다(47.6절 CT3): 더하기 목록을 열어 캡처하고, 기본 도형 Cube를 더하면
+    // 메시가 든 컴포넌트가 선택되고 이름 편집이 열리며, 되돌리면 앞 트리다.
+    bool CheckComponentEdit(const PanelSelfCheckContext& context, ObjectHandle actor) noexcept;
     // Actor 속성의 컴포넌트 범주 흐름이다(47.5절 CT2): 점 광원을 Spawn해 고르면 컴포넌트 필드가
     // Actor 행과 같은 격자에 보인다.
     bool CheckComponentFields(const PanelSelfCheckContext& context) noexcept;
@@ -140,6 +177,8 @@ private:
     SharedPtr<ui::Element> nameArea_;
     SharedPtr<ui::Splitter> split_;
     SharedPtr<ComponentTreeView> components_;
+    SharedPtr<ui::ActionButton> add_;
+    InspectorPanelShell shell_{};
     // 레벨 선택을 나눠 읽는 칸이다.
     LevelSelectionView selected_;
     // 끄는 동안의 splitter 칸 값이다(끝나면 설정에 한 번 쓴다).

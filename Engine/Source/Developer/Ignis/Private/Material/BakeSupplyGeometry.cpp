@@ -33,7 +33,9 @@ BakeNoScaleAxes NoScaleAxesOf(const BakeSupplyInstance& instance) noexcept {
 }
 
 uint32 TriangleOf(const BakeSupplyState& state, uint32 lane) noexcept {
-    return state.place.quads[bake_material_supply_geometry::QuadOf(lane)].triangle;
+    return state.place.points.IsEmpty()
+               ? state.place.quads[bake_material_supply_geometry::QuadOf(lane)].triangle
+               : state.place.points[lane].triangle;
 }
 
 bool SampleOf(const BakeSupplyState& state, const BakeMaterialBatch& batch, uint32 lane,
@@ -103,6 +105,11 @@ Vec2d GridPositionOf(const BakeSupplyState& state, const BakeMaterialBatch& batc
     using namespace bake_material_supply_geometry;
     if (batch.kind == BakeMaterialBatchKind::Vertex) {
         return Vec2d(TexelCenter, TexelCenter);
+    }
+
+    // 점의 화면 자리는 격자에서 나오지 않는다. 꼭짓점의 자리는 카메라가 있는 공급이 정한다.
+    if (batch.kind == BakeMaterialBatchKind::Point) {
+        return state.place.points[lane].position;
     }
 
     if (batch.corner < BakeMaterialCorners) {

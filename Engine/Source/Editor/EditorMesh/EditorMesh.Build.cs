@@ -3,7 +3,7 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Mesh editors (Docs/Design/MeshEditor section 6, MX1): registers the StaticMesh and SkeletalMesh asset kinds and the static and skeletal
-// mesh asset editors (windows with a dock area of a Viewport placeholder and a Details tab on the shell asset editor host). Loaded at run
+// mesh asset editors (windows with a dock area of a preview viewport and a Details tab on the shell asset editor host). Loaded at run
 // time by the RocksStrata host (StrataFeatureModules, DynamicModules) after EditorMaterial.
 public sealed class EditorMesh : EngineModuleRules
 {
@@ -20,6 +20,8 @@ public sealed class EditorMesh : EngineModuleRules
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor)
     // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area, the tab labels and
     // the delete warning dialog. TextLayout: the wrapped viewport hint. Localization: the tab and kind names.
+    // EditorViewport, World, WorldIntegration: the static mesh preview (Docs/Design/RocksStrata section 48). PlatformBase: the self-test
+    // wait limit.
     // Details (section 8 MX2b1): Inspector (instanced layout, custom rows, asset entry box), EditorBackend (document listener, EditFields),
     // MeshTools and MeshSource (section slot rules and the source polygon group slot names), AssetRuntime (the package bulk),
     // AssetDatabase (asset names and the reference text resolver of the copy text), Material (the MaterialBase type), Config (the overlay
@@ -29,6 +31,7 @@ public sealed class EditorMesh : EngineModuleRules
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
         "TextLayout", "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
-        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture"
+        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
+        "EditorViewport", "World", "WorldIntegration", "PlatformBase"
     ];
 }

@@ -547,17 +547,20 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+    // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
+    // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
+    constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         72 + PrimitiveBakeFields, true},
+         72 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         76 + PrimitiveBakeFields, true},
-        {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 77 + PrimitiveBakeFields,
-         false},
+         76 + PrimitiveBakeFields + ComponentEditorFields, true},
+        {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         77 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         77 + PrimitiveBakeFields, false},
+         77 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         78 + PrimitiveBakeFields, false},
+         78 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, true},
         {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
          false},

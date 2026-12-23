@@ -16,7 +16,7 @@ namespace rocks {
 //   (void)density.SetAllowedMipLevelRange(0, 1);   // 이 영역은 가장 세밀하게
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Volume Lightmap Density Volume", HiddenInPicker)
 class ROCKS_WORLD_API VolumeLightmapDensityVolumeComponent final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

@@ -65,7 +65,7 @@
       "context": "rocks::ReverbZoneComponent::priority Help"
     },
     "363dcb98-705e-19d2-7c2d-17ebe3a301ae": {
-      "source": "Audio Component",
+      "source": "Audio",
       "context": "rocks::AudioComponent DisplayName"
     },
     "3dda8dfa-5a45-8724-1a61-032846980427": {
@@ -75,6 +75,10 @@
     "40c8995c-80ec-96fb-5a32-cc4a24863838": {
       "source": "Auto Destroy",
       "context": "rocks::AudioComponent::autoDestroy DisplayName"
+    },
+    "42d08a18-004b-188c-1d21-c966452ade9e": {
+      "source": "Audio",
+      "context": "Category Audio"
     },
     "44bd1c40-8a50-ea34-38c7-9031f0f535f6": {
       "source": "Occlusion",
@@ -117,7 +121,7 @@
       "context": "rocks::ZoneInteriorSettings DisplayName"
     },
     "864934ba-0b64-6741-0432-f70cfdc5ba0d": {
-      "source": "Reverb Zone Component",
+      "source": "Reverb Zone",
       "context": "rocks::ReverbZoneComponent DisplayName"
     },
     "8ecf5ef8-bad4-6a6c-3ecb-8dbe329d365b": {

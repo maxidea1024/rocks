@@ -16,6 +16,17 @@ SkyLayer ToLayer(const render::SkyAtmospherePixel& pixel) noexcept {
     return SkyLayer{.luminance = pixel.luminance, .transmittance = pixel.transmittance};
 }
 
+// 면의 clip 위치를 world 축으로 옮긴다(역방향 z, 무한 원평면 — clip = (x, y, 근평면, z)). 방향만
+// 쓰므로 근평면의 값은 아무 양수나 된다.
+Mat4d ClipToTranslatedWorld(const bake_material::BakeSkyCamera& camera) noexcept {
+    Mat4d matrix = Mat4d::Zero();
+    matrix.SetRow(0, Vec4d(camera.right.x, camera.right.y, camera.right.z, 0.0));
+    matrix.SetRow(1, Vec4d(camera.up.x, camera.up.y, camera.up.z, 0.0));
+    matrix.SetRow(2, Vec4d(0.0, 0.0, 0.0, 1.0));
+    matrix.SetRow(3, Vec4d(camera.forward.x, camera.forward.y, camera.forward.z, 0.0));
+    return matrix;
+}
+
 } // namespace SkyAir_cpp
 
 SkyAir::SkyAir(const ExtractState& state) noexcept : state_(&state), luts_(state.allocator) {
@@ -38,7 +49,7 @@ Result<void> SkyAir::Prepare() noexcept {
             return built;
         }
 
-        // 앞 방향은 sky view LUT의 기준 축만 정하고, 여기서는 그 LUT를 쓰지 않는다.
+        // 앞 방향은 sky view LUT의 기준 축만 정한다. cube는 면이 여섯이라 하나로 고정한다.
         view_ = render::ComputeSkyAtmosphereViewData(atmosphere, sky.position, Vec3d::UnitX(),
                                                      sky.distanceThreshold);
         fogInputs.heightFogContribution = atmosphere.heightFogContribution;
@@ -49,12 +60,9 @@ Result<void> SkyAir::Prepare() noexcept {
                 continue;
             }
 
-            const Vec3d transmittance =
-                render::ComputeSkyTransmittanceAtGround(atmosphere, sun->direction);
             fogInputs.lightPresent[index] = true;
             fogInputs.lightIlluminanceOnGround[index] =
-                Vec3d(sun->color.x * transmittance.x, sun->color.y * transmittance.y,
-                      sun->color.z * transmittance.z);
+                state_->atmosphereSuns[index]->groundIlluminance;
             fogInputs.lightDirection[index] = sun->direction;
         }
 
@@ -67,6 +75,79 @@ Result<void> SkyAir::Prepare() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> SkyAir::PrepareMaterials(const bake_material::BakeSkyReads& reads) noexcept {
+    reads_ = reads;
+    // 광원 0이 없으면 주 directional의 방향이다(14.14.5절).
+    if (const DirectionalRecord* main = state_->mainDirectional; main != nullptr) {
+        materialLights_.mainDirection = main->desc.direction;
+        materialLights_.mainIlluminance = main->groundIlluminance;
+        materialLights_.directions[0] = main->desc.direction;
+    }
+
+    for (uint32 index = 0; index < render::RenderAtmosphereLightCount; ++index) {
+        if (const DirectionalRecord* sun = state_->atmosphereSuns[index]; sun != nullptr) {
+            materialLights_.directions[index] = sun->desc.direction;
+            materialLights_.groundIlluminance[index] = sun->groundIlluminance;
+        }
+    }
+
+    materialLights_.distantLight = distantLight_;
+    if (!state_->atmosphere.present || !reads.viewLuminance) {
+        return Result<void>::Success();
+    }
+
+    return render::BuildSkyViewLut(state_->atmosphere, view_, lights_, luts_, luts_.skyView,
+                                   &cloudShadow_);
+}
+
+Result<void> SkyAir::BeginFace(uint32 face) noexcept {
+    const SkyRecord& sky = state_->skies[0];
+    camera_ = bake_material::MakeBakeSkyCamera(sky.position, face, sky.distanceThreshold);
+    if (!state_->atmosphere.present || !reads_.aerialPerspective) {
+        return Result<void>::Success();
+    }
+
+    return render::BuildSkyAerialPerspectiveVolume(state_->atmosphere, view_, lights_,
+                                                   SkyAir_cpp::ClipToTranslatedWorld(camera_),
+                                                   luts_, luts_.aerialPerspective, &cloudShadow_);
+}
+
+Vec3d SkyAir::ViewLuminance(const Vec3d& direction) const noexcept {
+    if (!state_->atmosphere.present) {
+        return Vec3d();
+    }
+
+    return render::SampleSkyViewLut(state_->atmosphere, view_, luts_.skyView.View(),
+                                    direction.NormalizedOr(Vec3d::UnitZ()));
+}
+
+Vec3d SkyAir::LightIlluminance(const Vec3d& translatedCm, uint32 light) const noexcept {
+    const DirectionalRecord* sun = state_->atmosphereSuns[light];
+    if (sun == nullptr) {
+        return Vec3d();
+    }
+
+    const Vec3d& color = sun->desc.color;
+    if (!state_->atmosphere.present) {
+        return color;
+    }
+
+    const Vec3d planetPositionKm =
+        (translatedCm - view_.planetCenterTranslated) * render::SkyKilometersPerCentimeter;
+    const Vec3d transmittance = TransmittanceToLight(light, planetPositionKm);
+    return Vec3d(color.x * transmittance.x, color.y * transmittance.y, color.z * transmittance.z);
+}
+
+Vec4d SkyAir::AerialPerspective(const Vec3d& translatedCm, const Vec2d& ndc) const noexcept {
+    if (!state_->atmosphere.present) {
+        return Vec4d(0.0, 0.0, 0.0, 1.0);
+    }
+
+    return render::SampleSkyAerialPerspective(view_, luts_.aerialPerspective.View(), translatedCm,
+                                              ndc.x, ndc.y, view_.aerialPerspectiveStartDepthKm,
+                                              render::SkyAerialPerspectiveNearFadeInvKm);
 }
 
 SkyLayer SkyAir::Sky(const Vec3d& direction) const noexcept {

@@ -59,7 +59,7 @@ struct CameraViewInfo {
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Camera", Category = "Camera")
 class ROCKS_WORLD_API CameraComponent : public SceneComponent {
     ROCKS_GENERATED_BODY()
 

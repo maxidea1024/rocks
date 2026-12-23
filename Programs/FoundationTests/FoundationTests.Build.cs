@@ -257,8 +257,9 @@ public abstract class TestsModule : ModuleRules
         ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
         // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
         // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5). The World Settings panel tests
-        // (section 41.3) open levels with the EditorBackend level session test support.
-        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
+        // (section 41.3) open levels with the EditorBackend level session test support. The component catalog tests list the mesh component
+        // types (WorldIntegration, section 47.6.1).
+        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
         // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12). The Shapes placement tests

@@ -358,7 +358,7 @@ struct CharacterMovementSettings {
 //   // 입력 바인딩: character.AddMovementInput(forward, axis); character.Jump();
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(DisplayName = "Character Movement", HiddenInPicker)
 class ROCKS_GAMEPLAY_API CharacterMovementComponent : public PawnMovementComponent,
                                                       public IRvoAvoidance {
     ROCKS_GENERATED_BODY()

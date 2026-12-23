@@ -146,11 +146,12 @@ StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) n
 struct ViewportPanelScene {
     explicit ViewportPanelScene(AssetEnv& env) noexcept
         : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
-          commands(env.allocator), set(env.allocator), play(env.allocator), views(env.allocator),
-          tracker(env.allocator) {
+          commands(env.allocator), set(env.allocator), play(env.allocator), generic(env.allocator),
+          views(env.allocator), tracker(env.allocator) {
     }
 
     ~ViewportPanelScene() {
+        genericToken.Reset();
         playToken.Reset();
         token.Reset();
         levels.Reset();
@@ -190,6 +191,18 @@ struct ViewportPanelScene {
         }
 
         playToken = Move(playRegistered.Value());
+        if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
+                         {.primary = {.key = input::Key::Delete}, .secondary = {}},
+                         Invariant("Test"))) {
+            return false;
+        }
+
+        auto genericRegistered = commands.RegisterSet(GenericCommandSetName, generic);
+        if (!genericRegistered) {
+            return false;
+        }
+
+        genericToken = Move(genericRegistered.Value());
         return true;
     }
 
@@ -209,8 +222,10 @@ struct ViewportPanelScene {
     EditorCommands commands;
     ui::CommandSet set;
     ui::CommandSet play;
+    ui::CommandSet generic;
     CommandSetToken token;
     CommandSetToken playToken;
+    CommandSetToken genericToken;
     SceneViewRegistry views;
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;
@@ -364,7 +379,7 @@ TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
 
     // 레벨이 없으면 아무 일도 없다.
     const Vec3d start = first.Value()->Viewport().Navigation().Camera().perspective.location;
-    scene.tracker.FrameSelectionInAll();
+    scene.levels->RequestFrameSelection();
     CHECK(first.Value()->Viewport().Navigation().Camera().perspective.location == start);
 
     REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
@@ -373,7 +388,7 @@ TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
                                               ObjectTypeIdOf<Actor>(), "Actor",
                                               Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
     REQUIRE(placed.IsSuccess());
-    scene.tracker.FrameSelectionInAll();
+    scene.levels->RequestFrameSelection();
     const LevelViewportPanel* panels[] = {first.Value().Get(), second.Value().Get()};
     for (const LevelViewportPanel* panel : panels) {
         CHECK(panel->Viewport().Navigation().Camera().perspective.lookAt ==
@@ -383,6 +398,74 @@ TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
     first.Value().Reset();
     second.Value().Reset();
     CHECK(scene.tracker.Size() == 0);
+    REQUIRE(scene.levels->Close(true));
+}
+
+// 레벨 세션의 맞추기 요청(Inspector 트리 두 번 누르기)과 Delete 키다(47.6.1절 9·11).
+TEST(LevelViewportPanel_FrameRequestAndDeleteKey) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    const auto pressDelete = [&panel]() noexcept {
+        return panel
+            .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Delete),
+                                     .chord = {.key = input::Key::Delete}})
+            .IsHandled();
+    };
+
+    // 레벨이 없으면 둘 다 아무 일도 없다.
+    scene.levels->RequestFrameSelection();
+    CHECK(!pressDelete());
+
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    CHECK(!pressDelete());
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    auto placed = OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                              ObjectTypeIdOf<Actor>(), "Actor",
+                                              Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
+    REQUIRE(placed.IsSuccess());
+    scene.levels->RequestFrameSelection();
+    CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
+          Vec3d(ViewportPanelActorX, 0.0, 0.0));
+
+    // 선택하지 않은 것에도 맞춘다(잠긴 Inspector 탭의 두 번 누르기). 선택은 그대로다.
+    auto elsewhere = OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                                 ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    REQUIRE(elsewhere.IsSuccess());
+    scene.levels->RequestFrameSelection();
+    CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt == Vec3d());
+    const ObjectHandle asked[] = {placed.created};
+    scene.levels->RequestFrame(asked);
+    CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
+          Vec3d(ViewportPanelActorX, 0.0, 0.0));
+    CHECK(scene.levels->Document()->Selection().Elements()[0] == elsewhere.created);
+
+    // Tryout 중에는 지우지 않는다.
+    tryout.inProgress = true;
+    CHECK(!pressDelete());
+    tryout.inProgress = false;
+    CHECK(pressDelete());
+    World* world = scene.levels->GetWorld();
+    CHECK(world->GetOwningActor(elsewhere.created).IsNull() ||
+          world->IsPendingDestroy(elsewhere.created));
+    CHECK(!world->GetOwningActor(placed.created).IsNull());
+    CHECK(!pressDelete());
+
+    made.Value().Reset();
     REQUIRE(scene.levels->Close(true));
 }
 

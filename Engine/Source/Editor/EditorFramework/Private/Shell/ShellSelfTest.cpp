@@ -46,6 +46,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
@@ -115,6 +116,7 @@
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
@@ -238,6 +240,8 @@ constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
     {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
      "SkeletalMeshWindow.ppm", false},
 };
+// 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
+constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -3190,6 +3194,57 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     }
 }
 
+// 정적 메시 미리보기 검사다(48장 48.7절 AP4 — 에셋 원천과 장면 연결이 준비된 뒤): 엔진 큐브를 정적
+// 메시 편집기로 열고, 메시와 배경이 모두 로드되면 창을 찍는다(StaticMeshPreview.ppm — 편집기 모듈의
+// 창 내용 검사가 기다리고 찍는다). 창을 닫으면 미리보기 World가 렌더 장면 연결에서 빠진다.
+void CheckStaticMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                            AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                            const ShellExtensions& extensions, ShellSceneRendering& scenes,
+                            const auto& expect) noexcept {
+    if (assetEditors == nullptr || scenes.SceneConnection() == nullptr) {
+        expect(false, "the static mesh preview has its editor host and scene connection");
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, StaticMeshPreviewSelfTestPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the engine cube is in the /Engine index");
+        return;
+    }
+
+    const TypeId type = found.Value()->type;
+    const AssetId id = found.Value()->id;
+    const usize worlds = scenes.SceneConnection()->WorldCount();
+    const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    ui::UiWindow* window = assetEditors->FindWindow(id);
+    ui::Element* content = assetEditors->FindContent(id);
+    expect(opened && window != nullptr && content != nullptr,
+           "the engine cube opens in the static mesh editor");
+    if (window != nullptr && content != nullptr) {
+        expect(scenes.SceneConnection()->WorldCount() == worlds + 1,
+               "the static mesh editor adds one preview World");
+        const auto capture = [&allocator, &windows, window](StringView fileName) noexcept {
+            ShellImage image(allocator);
+            return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, image) &&
+                   WriteShellCapture(allocator, image, fileName);
+        };
+        const PanelSelfCheckContext context{
+            .capture = PanelSelfCheckCapture::CreateLambda(capture),
+            .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+                [&windows]() noexcept { return DrawShellFrames(windows); })};
+        expect(extensions.RunAssetEditorSelfCheck(type, *content, context),
+               "the static mesh preview shows the engine cube");
+        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+                   assetEditors->FindWindow(id) == nullptr,
+               "the static mesh editor window closes");
+    }
+
+    expect(scenes.SceneConnection()->WorldCount() == worlds,
+           "closing the static mesh editor removes its preview World");
+}
+
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시해도 물음에 들지 않음을 본다(쓰기 보호 — MaterialEditor 5.7절 ME1b4 세부 8). 이어서
 // 머티리얼 창 검사가 열어 둔 `/Game` 사본(copy — self-test 프로젝트만)을 dirty로 표시하고(저장하지
@@ -3938,6 +3993,8 @@ int32 RunShellSelfTest(
             "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             settings, assets.Names(), expect);
+        CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
+                               expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");
