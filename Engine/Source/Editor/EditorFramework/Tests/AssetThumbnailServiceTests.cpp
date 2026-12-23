@@ -418,6 +418,148 @@ TEST(AssetThumbnailService_WorkKeepsLease) {
     CHECK(leases.Load<platform::MemoryOrder::Acquire>() == 0);
 }
 
+namespace {
+
+// 취소할 때까지 끝나지 않는 계산을 맡기는 일감의 등록이다. EditableAsset의 그리는 법을 대신한다.
+struct EndlessWork {
+    explicit EndlessWork(ThumbnailRig& owner) noexcept : rig(owner) {
+    }
+
+    bool Register() noexcept {
+        rig.token.Reset();
+        const TypeId types[] = {GeneratedType<EditableAsset>::Id()};
+        auto registered = rig.extensions.RegisterAssetThumbnail(
+            types, {.make = AssetThumbnailMaker::CreateLambda(
+                        [this](const AssetThumbnailArgs& args) noexcept { return Make(args); })});
+        if (!registered) {
+            return false;
+        }
+
+        rig.token = Move(registered.Value());
+        return true;
+    }
+
+    Result<UniquePtr<AssetThumbnailJob>> Make(const AssetThumbnailArgs& args) noexcept {
+        using Made = Result<UniquePtr<AssetThumbnailJob>>;
+        ++made;
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            args.allocator, [this](WorkerTaskContext& context) noexcept {
+                running.FetchAdd<platform::MemoryOrder::AcquireRelease>(1);
+                while (!context.IsCancellationRequested()) {
+                    // 취소 말고는 끝나지 않는다.
+                }
+
+                running.FetchSub<platform::MemoryOrder::AcquireRelease>(1);
+            });
+        if (!body) {
+            return Made::Failure(body.Error());
+        }
+
+        auto submitted = args.work.Execute(Move(body.Value()));
+        if (!submitted) {
+            return Made::Failure(submitted.Error());
+        }
+
+        auto job = UniquePtr<FakeJob>::TryMake(args.allocator, rig.jobs);
+        return job ? Made::Success(UniquePtr<AssetThumbnailJob>(Move(job.Value())))
+                   : Made::Failure(job.Error());
+    }
+
+    uint32 Running() const noexcept {
+        return running.Load<platform::MemoryOrder::Acquire>();
+    }
+
+    ThumbnailRig& rig;
+    uint32 made = 0;
+    platform::Atomic<uint32> running{0};
+};
+
+// Kit 폴더를 to로 옮긴다.
+bool MoveKit(ThumbnailRig& rig, StringView to) noexcept {
+    auto scope = rig.scene.session.BeginWrite();
+    AssetMoveResult moved;
+    return scope && rig.scene.session.Service().Move(scope.Value().Lock(), "/Game/Kit", to, moved);
+}
+
+} // namespace
+
+// 폴더를 옮기기 전에 맡긴 읽기를 멈춘다. 돌아왔을 때 도는 계산이 없고, 다음 Tick에 다시 만든다.
+TEST(AssetThumbnailService_MoveStopsWork) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    EndlessWork work(rig);
+    REQUIRE(work.Register());
+    rig.jobs.isReady = false;
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    while (work.Running() == 0) {
+        rig.service->Tick(rig.now);
+    }
+
+    CHECK(work.made == 1);
+    REQUIRE(MoveKit(rig, "/Game/Parts"));
+    CHECK(work.Running() == 0);
+    CHECK(rig.jobs.live == 0);
+
+    rig.service->Tick(rig.now);
+    CHECK(work.made == 2);
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Pending);
+    rig.service.Reset();
+    CHECK(work.Running() == 0);
+}
+
+// 맡긴 계산이 끝나지 않은 동안은 차례를 넘기지 않는다(버리면 처음부터 다시 한다).
+TEST(AssetThumbnailService_UnfinishedWorkKeepsTurn) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    EndlessWork work(rig);
+    REQUIRE(work.Register());
+    rig.jobs.isReady = false;
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    AssetThumbnailToken wheel = rig.Request(WheelId);
+    constexpr uint32 LongEnough = 2000;
+    for (uint32 step = 0; step < LongEnough; ++step) {
+        rig.service->Tick(rig.now);
+    }
+
+    CHECK(work.made == 1);
+    rig.service.Reset();
+}
+
+// 읽던 파일이 옮겨져 실패하면 내용이 같아도 다시 만든다. 색인이 그대로면 다시 하지 않는다.
+TEST(AssetThumbnailService_RetriesReadAfterMove) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    EndlessWork work(rig);
+    REQUIRE(work.Register());
+    rig.jobs.prepareError = ErrorCode::NotFound;
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    rig.Settle();
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Unavailable);
+    CHECK(work.made == 1);
+    rig.Settle();
+    CHECK(work.made == 1);
+
+    const ContentHash before = rig.KeyOf(AxleId);
+    REQUIRE(MoveKit(rig, "/Game/Parts"));
+    CHECK(rig.KeyOf(AxleId) == before);
+    rig.jobs.prepareError = ErrorCode::None;
+    rig.Settle();
+    CHECK(work.made == 2);
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+    rig.service.Reset();
+}
+
+// 편집본을 만들지 못한 저장하지 않은 패키지의 그림은 저장된 내용의 열쇠로 파일에 쓰지 않는다.
+TEST(AssetThumbnailService_DirtyPackageStaysInMemory) {
+    ThumbnailRig rig;
+    REQUIRE(rig.Prepare());
+    REQUIRE(rig.scene.session.Packages().MarkDirty(FixedId(AxleId)));
+    AssetThumbnailToken axle = rig.Request(AxleId);
+    rig.Settle();
+    CHECK(rig.StateOf(AxleId) == AssetThumbnailState::Ready);
+    CHECK(!rig.store.Has(rig.KeyOf(AxleId)));
+}
+
 // 등록이 없는 타입은 그 종류의 등록을 쓴다. 등록이 빠지면 일감을 놓고 그림을 내린다.
 TEST(AssetThumbnailService_FollowsRegistrations) {
     ThumbnailRig rig;

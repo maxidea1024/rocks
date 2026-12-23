@@ -212,6 +212,7 @@ struct ThumbnailRig {
                 .store = store,
                 .makeTarget = MakeTarget(),
                 .releaseTarget = ReleaseTarget(),
+                .packages = &scene.session.Packages(),
                 .canPaint = AssetThumbnailService::PaintGate::CreateLambda(
                     [this]() noexcept { return isGateOpen; }),
                 .editVersion = AssetThumbnailService::EditVersion::CreateLambda(

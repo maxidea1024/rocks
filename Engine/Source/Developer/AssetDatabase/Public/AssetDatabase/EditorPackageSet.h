@@ -15,6 +15,7 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistry.h>
@@ -736,6 +737,17 @@ public:
     Result<void> DetachUnder(AssetMount mount, StringView fromFile,
                              AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 집합 밖에서 패키지 파일을 읽는 쪽(ReadPackageBulkFile을 부르는 워커)을 멈출 함수를 건다(비면
+    // 뗀다). DetachUnder가 먼저 부른다. Windows는 안의 파일이 하나라도 열려 있으면 폴더의 이름을
+    // 바꾸지 못하기 때문이다. 받는 쪽은 돌아가기 전에 연 파일을 모두 닫는다. 하나만 건다(덮어쓴다).
+    // 거는 쪽이 자기 수명이 끝나기 전에 뗀다.
+    //
+    // 사용 예:
+    //   set.SetOutsideReadStop(Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
+    void SetOutsideReadStop(Delegate<void()>&& stop) noexcept {
+        outsideReadStop_ = Move(stop);
+    }
+
     // `/Engine` 쓰기 구간을 연다·닫는다(4.7절 5 "EC1b 구현 세부" 1). 바깥 구간이 엔진 쓰기 잠금을
     // 잡고(config.engineWriteWaitMilliseconds 대기 — 못 잡으면 Busy) 안쪽은 깊이만 센다. 엔진 전용
     // 배치(주 잠금이 엔진 잠금)·엔진 디렉터리 없는 배치는 잡지 않는다. 오류: AcquireEngine의 오류.
@@ -1045,6 +1057,8 @@ private:
     bool creating_ = false;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
+    // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(SetOutsideReadStop — 없으면 빈다).
+    Delegate<void()> outsideReadStop_;
     // 저장이 실행 취소 기록을 물을 곳이다(SetUndoRetention — 없으면 null).
     const EditorPackageUndoRetention* undoRetention_ = nullptr;
 };

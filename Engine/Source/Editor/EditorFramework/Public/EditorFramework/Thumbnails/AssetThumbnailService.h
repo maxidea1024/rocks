@@ -183,6 +183,10 @@ private:
         // 만들지 못한 열쇠다(STD346).
         ContentHash failedKey{};
         bool hasFailed = false;
+        // 읽던 파일이 옮겨지거나 바뀌어 실패했을 수 있다. 그때의 색인 판(failedRevision)이 바뀌면
+        // 같은 열쇠라도 다시 해 본다.
+        bool isFailureRetriable = false;
+        uint64 failedRevision = 0;
         // 오래 걸려 다음 것에 차례를 넘긴 적이 있다(로그는 처음 한 번만).
         bool hasYielded = false;
         ui::UiTextureId texture{};
@@ -211,7 +215,13 @@ private:
         uint64 capture = 0;
         // 시작한 뒤 지난 Tick 수다(STD348).
         uint32 ticks = 0;
+        // 시작할 때의 색인 판이다.
+        uint64 indexRevision = 0;
         bool usesStage = false;
+        // 워커에 계산을 맡겼다.
+        bool usesWork = false;
+        // 저장하지 않은 변경이 있는 패키지에서 만든다(파일에 쓰지 않는다).
+        bool isUnsaved = false;
         bool isDrawing = false;
         // capture를 걸었고 아직 가져가지 않았다.
         bool isCapturing = false;
@@ -226,8 +236,8 @@ private:
     // 색인·등록이 바뀌었으면 모든 열쇠를 다시 셈하게 한다.
     void NoteChanges() noexcept;
     void UpdateKey(Entry& entry) noexcept;
-    // 지금 열쇠가 만들지 못한 열쇠인가다(STD346).
-    static bool HasFailedKey(const Entry& entry) noexcept;
+    // 지금 열쇠가 만들지 못한 열쇠이고 다시 해 볼 까닭도 없는가다(STD346).
+    bool HasFailedKey(const Entry& entry) const noexcept;
     void AdvanceReads() noexcept;
     void StartReads() noexcept;
     void AdvancePainting() noexcept;
@@ -249,6 +259,10 @@ private:
     // 일감이 맡긴 계산을 워커에 건다(처음이면 워커를 띄운다). lease는 body가 부서질 때까지 쥔다.
     Result<WorkerTaskHandle> SubmitWork(const ModuleLease& lease,
                                         Function<void(WorkerTaskContext&)>&& body) noexcept;
+    // 끝나지 않은 계산이 있는가다. 끝난 것의 핸들은 놓는다.
+    bool HasUnfinishedWork() noexcept;
+    // 맡긴 계산을 모두 취소하고 끝나기를 기다린다. 만들던 것은 버리고 다음 Tick에 다시 시작한다.
+    void StopWork() noexcept;
     // 일감에 무대를 빌려준다(없으면 만든다).
     Result<AssetThumbnailStage*> LendStage() noexcept;
     // 만들던 일감이 무대를 쓰지 않고 쉰 지 오래면 놓는다.
@@ -285,6 +299,8 @@ private:
     // 일감의 계산을 돌린다. 소멸자가 멈춘 뒤에 나머지가 부서진다.
     WorkerScheduler workers_;
     bool hasWorkers_ = false;
+    // 맡긴 계산 가운데 끝났는지 아직 보지 않은 것이다.
+    Array<WorkerTaskHandle> work_;
     // 읽기를 건 채 버린 그림의 읽기 번호다.
     Array<uint64> abandoned_;
     uint64 indexRevision_ = 0;

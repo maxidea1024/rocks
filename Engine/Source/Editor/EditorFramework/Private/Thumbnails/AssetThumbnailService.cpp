@@ -9,6 +9,7 @@
 #include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -41,15 +42,23 @@ struct LeasedWork {
 
 AssetThumbnailService::AssetThumbnailService(Allocator& allocator, Sources&& sources) noexcept
     : allocator_(allocator), sources_(Move(sources)), entries_(allocator), holders_(allocator),
-      closure_(allocator), workers_(allocator), abandoned_(allocator),
+      closure_(allocator), workers_(allocator), work_(allocator), abandoned_(allocator),
       indexRevision_(sources_.index.Revision()), kindRevision_(sources_.kinds.Revision()),
       editRevision_(sources_.editRevision.IsBound() ? sources_.editRevision.Execute() : 0),
       extensionRevision_(sources_.extensions.AssetThumbnailRevision()) {
+    if (sources_.packages != nullptr) {
+        sources_.packages->SetOutsideReadStop(
+            Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
+    }
 }
 
 AssetThumbnailService::~AssetThumbnailService() noexcept {
     if (link_) {
         link_->service = nullptr;
+    }
+
+    if (sources_.packages != nullptr) {
+        sources_.packages->SetOutsideReadStop({});
     }
 
     DropPainting();
@@ -223,6 +232,11 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
             entry.isKeyStale = false;
             entry.isUnsaved = MixEdits(key.Value());
             if (entry.hasKey && entry.key == key.Value()) {
+                if (entry.stage == Stage::Settled && entry.hasFailed && !HasFailedKey(entry)) {
+                    entry.hasFailed = false;
+                    entry.stage = Stage::Unpainted;
+                }
+
                 return;
             }
 
@@ -256,8 +270,9 @@ void AssetThumbnailService::UpdateKey(Entry& entry) noexcept {
     entry.hasChanged = true;
 }
 
-bool AssetThumbnailService::HasFailedKey(const Entry& entry) noexcept {
-    return entry.hasFailed && entry.failedKey == entry.key;
+bool AssetThumbnailService::HasFailedKey(const Entry& entry) const noexcept {
+    return entry.hasFailed && entry.failedKey == entry.key &&
+           !(entry.isFailureRetriable && entry.failedRevision != indexRevision_);
 }
 
 void AssetThumbnailService::AdvanceReads() noexcept {
@@ -371,6 +386,9 @@ void AssetThumbnailService::AdvancePainting() noexcept {
     }
 
     const ContentHash key = painting.key;
+    const bool isUnsaved = painting.isUnsaved;
+    const bool isRetriable = painting.usesWork;
+    const uint64 startRevision = painting.indexRevision;
     DropPainting();
     if (!isCurrent) {
         return;
@@ -378,6 +396,10 @@ void AssetThumbnailService::AdvancePainting() noexcept {
 
     if (!done) {
         Fail(*entry, key, done.Error());
+        // 워커가 읽던 파일이 그 사이 옮겨졌으면 열쇠는 그대로다(열쇠는 경로를 보지 않는다).
+        entry->isFailureRetriable = isRetriable;
+        entry->failedRevision = startRevision;
+        entry->isKeyStale = isRetriable && startRevision != indexRevision_;
         return;
     }
 
@@ -388,7 +410,7 @@ void AssetThumbnailService::AdvancePainting() noexcept {
 
     entry->stage = Stage::Settled;
     ++painted_;
-    if (entry->isUnsaved) {
+    if (entry->isUnsaved || isUnsaved) {
         return;
     }
 
@@ -405,6 +427,11 @@ void AssetThumbnailService::AdvancePainting() noexcept {
 }
 
 void AssetThumbnailService::YieldPainting(Entry* entry) noexcept {
+    // 맡긴 계산은 끝이 있고, 버리면 처음부터 다시 한다. 앞의 일감이 버리고 간 계산도 기다린다.
+    if (painting_->usesWork && HasUnfinishedWork()) {
+        return;
+    }
+
     ++painting_->ticks;
     // 읽기를 걸었으면 곧 끝난다. 기다리는 것이 없으면 계속 만든다.
     if (entry == nullptr || painting_->ticks < MaxPaintingTicks || painting_->isCapturing ||
@@ -568,6 +595,10 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
     painting.Value()->asset = entry.asset;
     painting.Value()->key = entry.key;
     painting.Value()->lease = extension->lease;
+    painting.Value()->indexRevision = indexRevision_;
+    const EditorPackageInfo* package =
+        sources_.packages != nullptr ? sources_.packages->Find(entry.asset) : nullptr;
+    painting.Value()->isUnsaved = package != nullptr && package->dirty;
     auto job = extension->make.Execute(AssetThumbnailArgs{
         .allocator = allocator_,
         .asset = entry.asset,
@@ -576,7 +607,9 @@ Result<void> AssetThumbnailService::BeginPainting(const Entry& entry) noexcept {
         .assets = sources_.assets.IsBound() ? sources_.assets.Execute() : nullptr,
         .packages = sources_.packages,
         .work = AssetThumbnailWork::CreateLambda(
-            [this, lease = &extension->lease](Function<void(WorkerTaskContext&)>&& body) noexcept {
+            [this, lease = &extension->lease, using_ = &painting.Value()->usesWork](
+                Function<void(WorkerTaskContext&)>&& body) noexcept {
+                *using_ = true;
                 return SubmitWork(*lease, Move(body));
             }),
         .stage = AssetThumbnailStageLender::CreateLambda(
@@ -611,13 +644,68 @@ AssetThumbnailService::SubmitWork(const ModuleLease& lease,
         hasWorkers_ = true;
     }
 
+    (void)HasUnfinishedWork();
+    if (auto reserved = work_.TryEnsureCapacity(work_.Size() + 1); !reserved) {
+        return Submitted::Failure(reserved.Error());
+    }
+
     auto leased = Function<void(WorkerTaskContext&)>::TryCreate(
         allocator_, LeasedWork{.lease = lease, .body = Move(body)});
     if (!leased) {
         return Submitted::Failure(leased.Error());
     }
 
-    return workers_.Submit(Move(leased.Value()));
+    auto submitted = workers_.Submit(Move(leased.Value()));
+    if (!submitted) {
+        return submitted;
+    }
+
+    auto kept = submitted.Value().Clone();
+    if (!kept) {
+        (void)submitted.Value().RequestCancel();
+        return Submitted::Failure(kept.Error());
+    }
+
+    // 위에서 확보했으므로 실패하지 않는다.
+    (void)work_.TryPushBack(Move(kept.Value()));
+    return submitted;
+}
+
+bool AssetThumbnailService::HasUnfinishedWork() noexcept {
+    for (usize at = work_.Size(); at > 0; --at) {
+        const auto status = work_[at - 1].Status();
+        const bool isUnfinished = status && (status.Value().state == WorkerTaskState::Pending ||
+                                             status.Value().state == WorkerTaskState::Running ||
+                                             status.Value().state == WorkerTaskState::Completing);
+        if (!isUnfinished) {
+            (void)work_.TryRemoveAt(at - 1);
+        }
+    }
+
+    return !work_.IsEmpty();
+}
+
+void AssetThumbnailService::StopWork() noexcept {
+    if (!HasUnfinishedWork()) {
+        return;
+    }
+
+    if (painting_ && painting_->usesWork) {
+        DropPainting();
+    }
+
+    for (const WorkerTaskHandle& task : work_) {
+        (void)task.RequestCancel();
+    }
+
+    for (const WorkerTaskHandle& task : work_) {
+        if (auto waited = task.Wait(); !waited) {
+            Log::Error(LogEditorFramework, "A thumbnail read could not be stopped ({Error})",
+                       ErrorCodeName(waited.Error()));
+        }
+    }
+
+    work_.Clear();
 }
 
 void AssetThumbnailService::DropPainting() noexcept {

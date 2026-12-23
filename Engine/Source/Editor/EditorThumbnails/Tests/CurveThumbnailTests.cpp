@@ -156,7 +156,8 @@ TEST(CurveThumbnail_ExtrapolationLeavesImage) {
     REQUIRE(level.TryAddKey(10.0f, 1.0f));
     ThumbnailImage drawn;
     REQUIRE(PaintCurveLines(curve, drawn.image));
-    CHECK(drawn.At(PlotFirst, PlotLast - 1).r > 0);
+    // 초록이 뒤에 덮으므로 두 선이 떨어진 자리에서 본다.
+    CHECK(drawn.At(PlotFirst + 4, PlotMiddle).r > 0);
     for (uint32 y = 0; y < ImageSize; ++y) {
         CHECK(drawn.At(PlotMiddle, y).r == 0);
     }
