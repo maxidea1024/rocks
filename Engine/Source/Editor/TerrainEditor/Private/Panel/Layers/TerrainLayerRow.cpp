@@ -218,6 +218,8 @@ ui::PointerReply TerrainLayerRow::OnDragDetected(const ui::PointerEvent&) noexce
     }
 
     pressed_.Reset();
+    // 고른 줄의 이름을 누르면 잠시 뒤 고치기가 시작된다. 끌기로 바뀌었으면 시작하지 않는다.
+    name_->CancelPendingEnter();
     auto drag = SharedPtr<TerrainLayerDragOperation>::TryMake(allocator_, commands_->RowUi().shaper,
                                                               mode->TerrainGuid(), layer_);
     if (!drag) {

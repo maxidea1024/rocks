@@ -333,8 +333,12 @@ Result<void> TerrainLayerRow::MakeChannelLine(ui::VerticalStack& lines) noexcept
     const SharedPtr<TerrainLayerCommands> commands = commands_;
     if (made) {
         made = channels.Value()->BindVisibility(
-            Delegate<ui::Visibility()>::CreateLambda([commands]() noexcept {
-                return commands->ShowsDebug() ? ui::Visibility::Visible : ui::Visibility::Collapsed;
+            Delegate<ui::Visibility()>::CreateLambda([commands, layer = layer_]() noexcept {
+                // layer info가 없으면 칠이 없어 보일 것도 없다(UE).
+                const TerrainLayerEntry* entry = commands->Find(layer);
+                return commands->ShowsDebug() && entry != nullptr && entry->hasLayerInfo
+                           ? ui::Visibility::Visible
+                           : ui::Visibility::Collapsed;
             }));
     }
 

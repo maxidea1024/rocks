@@ -173,8 +173,9 @@ void InlineEditableText::EnterEditingMode(uint32 user) noexcept {
         return;
     }
 
-    // 끌기 등 포인터를 쥔 요소가 있으면 시작하지 않는다(UE HasAnyMouseCaptor).
-    if (app->HasAnyPointerCapture()) {
+    // 포인터를 쥔 요소가 있으면 시작하지 않는다(UE HasAnyMouseCaptor). 끌어 놓기는 시작할 때
+    // capture를 놓으므로 따로 본다.
+    if (app->HasAnyPointerCapture() || app->IsDragging(user)) {
         return;
     }
 

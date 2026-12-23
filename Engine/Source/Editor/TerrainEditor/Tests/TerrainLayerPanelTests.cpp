@@ -31,11 +31,13 @@
 #include "../Private/Panel/Layers/TerrainLayerRow.h"
 #include "../Private/Panel/Layers/TerrainLayerSection.h"
 #include "../Private/Panel/Layers/TerrainLayerThumbnail.h"
+#include "TerrainHoleMaterialTestSupport.h"
 #include "TerrainPaintLayersTestSupport.h"
 #include "TerrainPanelTestSupport.h"
 
 namespace rocks::test::terrain_editor::layer_panel_tests_file {
 
+using namespace hole_material_support;
 using namespace panel_support;
 using namespace paint_layers_support;
 
@@ -193,6 +195,28 @@ struct LayerPanelScene : PanelSceneOf<LayersScene> {
         return Show();
     }
 
+    // 찾기 칸의 글자를 모두 지우고 text를 친다. 치는 동안 늦춘 알림까지 받는다.
+    bool TypeFilter(StringView text) noexcept {
+        constexpr double FilterDelaySeconds = 0.3;
+        auto* filter = Part<ui::SearchBox>(list);
+        if (filter == nullptr ||
+            !app.SetFocus(PanelTestUser, filter->Box()->Editor(), ui::FocusCause::Pointer)) {
+            return false;
+        }
+
+        filter->Box()->Editor().SelectAllText();
+        if (text.IsEmpty()) {
+            (void)app.RouteKey(PanelTestUser, input::InputEvent::KeyDown(input::Key::Backspace));
+        }
+
+        for (const char letter : text) {
+            (void)app.RouteKey(PanelTestUser, input::InputEvent::Text(static_cast<uint32>(letter)));
+        }
+
+        clock.Advance(FilterDelaySeconds);
+        return filter->GetText() == text && Frame() && Show();
+    }
+
     SharedPtr<ui::Element> header;
     SharedPtr<ui::Element> list;
 };
@@ -233,7 +257,14 @@ TEST(TerrainLayerPanel_RowsShowLayers) {
     CHECK(!grass->CreateButton()->IsEnabled() && bare->CreateButton()->IsEnabled());
     CHECK(grass->SubtractiveBox()->GetVisibility() == ui::Visibility::Visible);
     CHECK(bare->SubtractiveBox()->GetVisibility() == ui::Visibility::Collapsed);
+    // 그림은 머티리얼이 쓰는 layer인지를 보인다.
+    CHECK(grass->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetUnknown"));
+    REQUIRE(MakeHoleMaterial(scene.tools.setup, HoleMaskedPath, HoleMaskedId, true));
+    REQUIRE(scene.AddLayerNode(HoleMaskedId, 1, "Grass"));
+    REQUIRE(SetGroundMaterial(scene.tools.setup, scene.Info().Owner(), HoleMaskedId));
+    REQUIRE(scene.Show());
     CHECK(grass->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetWeight"));
+    CHECK(rock->Thumbnail()->Icon() == ui::VectorImageKey::FromPath("Terrain/TargetUnknown"));
     CHECK(!grass->BlendLabel()->GetText().IsEmpty());
     CHECK(!(grass->BlendLabel()->GetText() == rock->BlendLabel()->GetText()));
 
@@ -328,7 +359,8 @@ TEST(TerrainLayerPanel_FillsInfos) {
     REQUIRE(scene.StartPanel(env));
     REQUIRE(scene.Mode()->Settings().SetLayerInfoFolder(true, "/Game/Layers"));
     REQUIRE(scene.Show());
-    auto* folder = Part<ui::EditableTextBox>(scene.MakeCell("layerInfoFolder"));
+    const SharedPtr<ui::Element> folderCell = scene.MakeCell("layerInfoFolder");
+    auto* folder = Part<ui::EditableTextBox>(folderCell);
     REQUIRE(folder != nullptr);
     CHECK(folder->Editor().GetText() == "/Game/Layers" && folder->Editor().IsReadOnly());
 
@@ -336,7 +368,14 @@ TEST(TerrainLayerPanel_FillsInfos) {
     REQUIRE(fill != nullptr && fill->IsEnabled());
     PressElement(*fill);
     REQUIRE(scene.layerQuestion.fillCount == 1);
+    // 이름이 맞는 에셋이 없고 만들지도 않으면 그대로다.
     scene.layerQuestion.fill.Execute(TerrainAutoFillOptions{});
+    REQUIRE(scene.Show());
+    CHECK(scene.InfoOf("Bare").IsNull() && scene.ShowsNotice(LayerNotice::Missing));
+
+    PressElement(*fill);
+    REQUIRE(scene.layerQuestion.fillCount == 2);
+    scene.layerQuestion.fill.Execute(TerrainAutoFillOptions{.createsMissing = true});
     REQUIRE(scene.Show());
     CHECK(!scene.InfoOf("Bare").IsNull());
     CHECK(!scene.ShowsNotice(LayerNotice::Missing));
@@ -372,14 +411,12 @@ TEST(TerrainLayerPanel_Filters) {
     REQUIRE(env.Ready());
     LayerPanelScene scene(env);
     REQUIRE(scene.StartPanel(env));
-    auto* filter = Part<ui::SearchBox>(scene.list);
-    REQUIRE(filter != nullptr);
-    REQUIRE(filter->SetText("ro") && scene.Show());
+    REQUIRE(scene.TypeFilter("ro"));
     CHECK(scene.ShowsLayers({{"Rock"}}));
     CHECK(scene.HeaderText() == "3 Target Layers");
-    REQUIRE(filter->SetText("nothing") && scene.Show());
+    REQUIRE(scene.TypeFilter("nothing"));
     CHECK(scene.View().Rows().IsEmpty() && scene.ShowsNotice(LayerNotice::Filtered));
-    REQUIRE(filter->SetText("") && scene.Show());
+    REQUIRE(scene.TypeFilter(""));
     CHECK(scene.View().Rows().Size() == 3 && !scene.ShowsNotice(LayerNotice::Filtered));
 
     (void)scene.Layers().Clear(scene.Layer("Grass"));
@@ -422,7 +459,14 @@ TEST(TerrainLayerPanel_DragsRows) {
     const SharedPtr<TerrainLayerRow> bare = scene.Row("Bare");
     REQUIRE(grass && bare);
 
+    // 고른 줄의 이름을 누르면 이름 고치기를 기다리고, 끌기가 시작되면 그만둔다.
+    LayerPanelScene::Click(*grass, input::MouseButton::Left);
+    ui::InlineEditableText& name = *grass->NameText();
+    (void)name.OnPointerEvent(
+        LayerPanelScene::PointerAt(name, ui::PointerEventType::Down, input::MouseButton::Left));
+    CHECK(name.HasPendingEnter());
     ui::DragEvent down = LayerPanelScene::DragOver(*grass, *bare);
+    CHECK(!name.HasPendingEnter());
     CHECK(bare->DropsBelow() == Optional<bool>(true));
     bare->OnDragLeave(down);
     CHECK(!bare->DropsBelow());

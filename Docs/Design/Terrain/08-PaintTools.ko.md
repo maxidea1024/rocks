@@ -259,7 +259,7 @@ UE의 자리와 흐름을 그대로 따른다(TL). 세 단계다.
 | 섞기 방식 | 이름 오른쪽의 글이다. 이름 있는 묶음이면 묶음 이름을 덧붙인다 |
 | layer info | 이름이 같은 에셋만 고를 수 있는 에셋 칸, 만들기(없을 때만 켜짐), 지우기 |
 | Subtractive Blend | 고른 edit layer에서 빼기로 섞는지다. layer info가 있을 때만 보인다 |
-| None, R, G, B | Layer Debug 보기에서만 보인다. 한 채널은 한 layer만 갖는다 |
+| None, R, G, B | Layer Debug 보기에서 layer info가 있는 줄에만 보인다. 한 채널은 한 layer만 갖는다 |
 
 - 누르면 칠할 layer가 된다. 단추나 칸을 누른 것은 줄을 고르지 않는다.
 - 그림의 툴팁은 이름, Blend Method, Blend Group의 이름이다. layer info가 없으면 없다. UE는 묶음의 색도 툴팁에 그리지만, 그 색은 그림의 띠가 늘 보이므로 글만 둔다.
