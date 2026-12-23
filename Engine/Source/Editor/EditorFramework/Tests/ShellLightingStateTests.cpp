@@ -7,6 +7,7 @@
 #include "ShellLightingTestSupport.h"
 
 #include <Config/ConfigContext.h>
+#include <Config/ConfigLoader.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
@@ -90,6 +91,8 @@ struct LightingConfig {
         config = Move(made.Value());
         REQUIRE(config->Initialize());
         REQUIRE(config->RegisterSettings<LightingBuildUserSettings>());
+        // 앞 실행이 저장한 사용자 파일을 읽는다.
+        REQUIRE(config::LoadConfigFiles(*config, platform::PhysicalFileSystem()));
         REQUIRE(config->Sync());
     }
 

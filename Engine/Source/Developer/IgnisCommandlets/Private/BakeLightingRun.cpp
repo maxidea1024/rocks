@@ -277,7 +277,8 @@ LightBakeRequest BakeLightingRun::MakeRequest() noexcept {
     LightBakeRequest request;
     request.buildLevels = buildLevels_.View();
     request.assets = session_.service.Get();
-    request.lock = &session_.lock;
+    // --out-only는 프로젝트를 읽기로만 열어 잠금을 잡지 않는다.
+    request.lock = session_.lock.IsHeldFor(session_.layout) ? &session_.lock : nullptr;
     request.intermediateDirectory = session_.layout.IntermediateDirectory();
     request.profile = &profile_;
     request.formats = formats_.View();

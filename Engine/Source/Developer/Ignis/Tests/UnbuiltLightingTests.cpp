@@ -40,7 +40,8 @@ struct InstalledProvider {
 // 등록부를 가진 World에 편입한 Cornell box다. 자료 LitAId는 바닥과 천장 광원만 굽었다.
 struct UnbuiltScene {
     UnbuiltScene() noexcept : lit(fixture.env), provider(fixture.set), installed(provider) {
-        ready = fixture.ready && fixture.Build() && Cook() && MakeWorld();
+        ready = fixture.ready && RegisterStaticLightingTypes(fixture.env.modules).IsOk() &&
+                fixture.Build() && Cook() && MakeWorld();
     }
 
     bool Cook() noexcept {
