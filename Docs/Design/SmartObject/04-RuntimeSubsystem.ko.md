@@ -15,7 +15,7 @@ UE 5.8 원본: `SOM/Private/SmartObjectSubsystem.cpp`·`SmartObjectRuntime.cpp`�
 | `SmartObjectUserHandle` | 예약마다 새로 주는 번호(uint32). 0은 빈 값이고, 한 바퀴 돌면 0을 건너뛴다 |
 | `SmartObjectClaimHandle` | 자리 handle + 사용자 번호. 예약 token이다 |
 
-넷 다 `ROCKS_STRUCT(ScriptType)` 값이다. blackboard의 Struct key, StateTree 문맥 data, Sparks가 그대로 쓴다. 저장하지 않는 값이다. 저장 데이터에 들어가면 로드한 뒤 옛 세대라 무효가 된다.
+넷 다 `ROCKS_STRUCT(ScriptType)` 값이다. blackboard의 Struct key, StateTree 문맥 data, Sparks가 그대로 쓴다. 저장하지 않는 값이다. 필드가 모두 Transient라 저장 데이터에 들어가도 로드하면 빈 값이다. 번호와 세대는 실행마다 처음부터 다시 세므로, 저장하면 다른 객체를 가리킬 수 있기 때문이다.
 
 ### 4.2 `SmartObjectSubsystem`
 

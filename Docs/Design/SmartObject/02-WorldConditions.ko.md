@@ -50,10 +50,10 @@ UE 5.8 원본: `WC/Public/WorldConditionBase.h`·`WorldConditionQuery.h`·`World
 
 ### 2.4 문맥 값
 
-`WorldConditionContext(ObjectRegistry&, access, layout)`에 값을 이름이나 번호로 넣는다. 다른 layout으로 만든 식에 넘기면 Error 뒤 거짓이다.
+`WorldConditionContext(ObjectRegistry&, access, layout)`에 값을 이름이나 번호로 넣는다. 다른 layout으로 만든 식에 넘기면 Error 뒤 거짓이다(조건이 없는 식은 문맥을 보지 않는다).
 
 - struct 값은 `{TypeId, const void*}`를 빌린다. 객체 값은 `ObjectHandle`이다.
-- 서비스는 `context.SetService<T>(T&)`와 `FindService<T>()`다. 열쇠는 `TypeKeyOf<T>()`다. World·`SmartObjectSubsystem`처럼 리플렉션하지 않는 것을 이 길로 준다(UE는 subsystem 객체를 문맥 data로 준다). 서비스는 4개까지다.
+- 서비스는 `context.SetService<T>(T&)`와 `FindService<T>()`다. 열쇠는 `TypeKeyOf<T>()`다. World·`SmartObjectSubsystem`처럼 리플렉션하지 않는 것을 이 길로 준다(UE는 subsystem 객체를 문맥 data로 준다). 서비스는 4개까지다. 넣는 모듈과 찾는 모듈이 다르면 그 형식이 `ROCKS_DECLARE_NATIVE_TYPE_KEY`를 가져야 한다. 없으면 Modular 빌드에서 열쇠가 모듈마다 다르다. `World`의 선언은 SMO4에서 더한다.
 - 형식이 서술과 다르면 넣지 않고 거짓이다.
 
 ### 2.5 상태와 평가
@@ -67,7 +67,10 @@ UE 5.8 원본: `WC/Public/WorldConditionBase.h`·`WorldConditionQuery.h`·`World
 | `IsTrue(context)` | 식의 답. 활성이 아니면 Error 뒤 거짓. 빈 식은 활성 여부와 관계없이 참 |
 | `Deactivate(context)` | 활성인 조건을 거꾸로 `Deactivate`하고 캐시를 지운다 |
 
-조건의 콜백 안에서 같은 상태의 함수를 부르면 Error 뒤 아무것도 하지 않는다(거짓).
+조건의 콜백 안에서 같은 상태의 함수를 부르면 Error 뒤 아무것도 하지 않는다(거짓, `Initialize`는 `Busy`).
+
+- 콜백이 상태를 없애도 안전하다. 활성화하던 중이면 활성화한 조건을 거꾸로 비활성화하고 거짓이다. 비활성화하던 중이면 남은 조건까지 비활성화한다. 평가하던 중이면 활성인 채 없앤 것이므로 Error다.
+- 콜백이 같은 문맥으로 다른 상태를 평가해도 된다. 문맥은 부르고 있는 조건을 기억했다가 되돌린다.
 
 `IsTrue`의 순서(UE `FWorldConditionContext::IsTrue`):
 
