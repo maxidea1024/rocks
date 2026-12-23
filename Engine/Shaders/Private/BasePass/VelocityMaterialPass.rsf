@@ -41,7 +41,8 @@ VertexInputVaryings VelocityMaterialVertex(VertexInputAttributes input, uint ins
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
     VertexInputVaryings varyings =
-        VertexInputGetVaryings(input, intermediates, result, translated, GpuSceneClipPosition(translated));
+        VertexInputGetVaryings(input, intermediates, result, translated,
+                               MeshPassRasterClipPosition(intermediates, translated));
     VertexInputSetPreviousPosition(varyings, VelocityPreviousTranslatedPosition(input, intermediates));
     return varyings;
 }
@@ -94,7 +95,7 @@ VelocityMaterialVaryings VelocityMaterialVertex(VertexInputAttributes input, uin
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
     VelocityMaterialVaryings varyings;
-    varyings.position = GpuSceneClipPosition(translated);
+    varyings.position = MeshPassRasterClipPosition(intermediates, translated);
     varyings.currentClip = VelocityCurrentClip(translated);
     varyings.previousClip = VelocityPreviousClip(VelocityPreviousTranslatedPosition(input, intermediates));
     return varyings;

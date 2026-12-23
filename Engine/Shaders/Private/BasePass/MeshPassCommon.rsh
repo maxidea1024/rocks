@@ -16,12 +16,20 @@
 #define MATERIAL_SUPPLY_LIGHT 1
 #define MATERIAL_SUPPLY_SKY 1
 
+// 정점 입력이 더하는 공급 기능(입자)을 머티리얼 문맥보다 먼저 정한다(53.13절 4.2). 본문은 아래에서 다시 include한다.
+#define VERTEX_INPUT_DECLARE_SUPPLY 1
+#include "/Engine/Generated/VertexInput.rsh"
+#undef VERTEX_INPUT_DECLARE_SUPPLY
+
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSkySupply.rsh"
 // scene 공급(28.7절 RS5f)은 pass 원문이 MATERIAL_SUPPLY_SCENE을 정의했을 때만이다(투명·굴절 누적).
 #if MATERIAL_SUPPLY_SCENE
 #include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
+#endif
+#if MATERIAL_SUPPLY_PARTICLE
+#include "/Engine/Private/BasePass/MaterialPassParticleSupply.rsh"
 #endif
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 #include "/Engine/Private/Common/AlphaHoldout.rsh"
@@ -67,12 +75,19 @@ float4 MeshPassClipPosition(float3 translated) {
     return clipPosition;
 }
 
+// 정점 입력이 정한 래스터 위치의 clip 위치다(구 불투명도 sprite만 표면 위치와 다르다 — 53.13절, UE
+// VertexFactoryGetRasterizedWorldPosition).
+float4 MeshPassRasterClipPosition(VertexInputIntermediates intermediates, float3 translated) {
+    return MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated));
+}
+
 // 머티리얼 VS의 픽셀 입력 전체다.
 VertexInputVaryings MeshPassMaterialVertex(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
-    return VertexInputGetVaryings(input, intermediates, result, translated, MeshPassClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated,
+                                  MeshPassRasterClipPosition(intermediates, translated));
 }
 
 // 머티리얼 VS의 픽셀 입력 전체와 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer
@@ -83,14 +98,16 @@ VertexInputVaryings MeshPassMaterialVertexWithNormal(VertexInputAttributes input
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
     worldNormal = VertexInputGetWorldNormal(intermediates);
-    return VertexInputGetVaryings(input, intermediates, result, translated, MeshPassClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated,
+                                  MeshPassRasterClipPosition(intermediates, translated));
 }
 
 // 머티리얼 VS의 clip 위치만이다(픽셀 셰이더가 머티리얼 값을 읽지 않는 depth — UE TDepthOnlyVS의 위치 전용 출력).
 float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
-    return MeshPassClipPosition(MeshPassMaterialTranslatedPosition(input, intermediates, result));
+    return MeshPassRasterClipPosition(intermediates,
+                                      MeshPassMaterialTranslatedPosition(input, intermediates, result));
 }
 
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.

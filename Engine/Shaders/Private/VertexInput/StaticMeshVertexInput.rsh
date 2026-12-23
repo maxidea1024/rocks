@@ -20,6 +20,8 @@
 //   float3 VertexInputGetPreviousPosition(VertexInputVaryings)  (VERTEX_INPUT_PREVIOUS_POSITION 1만)
 //   MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings, bool isFrontFace)
 //   void VertexInputFinishMaterialInputs(inout MaterialInputs)  (EvaluateMaterialNormal → 반사 벡터)
+// 첫 include(VERTEX_INPUT_DECLARE_SUPPLY)는 공급 기능만 정한다 — 이 정점 입력은 더하는 기능이 없다(53.13절 4.2).
+#if !defined(VERTEX_INPUT_DECLARE_SUPPLY)
 #pragma once
 
 #include "/Engine/Shared/ViewFlagDefinitions.h"
@@ -281,6 +283,20 @@ float3 VertexInputGetPreviousPosition(VertexInputVaryings varyings) {
 }
 #endif
 
+// 그리는 물체의 GPU Scene 행이다(pass가 varyings.instanceIndex 대신 부른다).
+uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
+    return varyings.instanceIndex;
+}
+
+// 래스터할 위치와 정점 조명을 구할 위치다(sprite 정점 입력만 다르다 — 53.13절).
+float3 VertexInputGetRasterPosition(VertexInputIntermediates intermediates, float3 translatedWorldPosition) {
+    return translatedWorldPosition;
+}
+
+float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
+    return varyings.translatedWorldPosition;
+}
+
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·CustomizedUv)를 둔다(21.6.1절). pixelNormal·
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
@@ -381,4 +397,5 @@ void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
         -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
 }
 
+#endif
 #endif

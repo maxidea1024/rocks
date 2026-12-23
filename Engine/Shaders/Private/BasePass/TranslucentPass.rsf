@@ -192,7 +192,7 @@ float4 TranslucentHoldoutAccumulation(bool holdout, float coverage, float fogTra
 float3 TranslucentSelfShadowDiffuse(float4 volume, MaterialInputs inputs, ShadingParameters shading,
                                     VertexInputVaryings varyings) {
     uint base;
-    if (!FindTranslucentSelfShadow(varyings.instanceIndex, base)) {
+    if (!FindTranslucentSelfShadow(VertexInputGetInstanceIndex(varyings), base)) {
         return volume.rgb * shading.diffuseColor;
     }
 
@@ -316,8 +316,8 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
     float3 innerUv;
     float3 outerUv;
     float lerpFactor;
-    ComputeTranslucencyVolumeUvs(space, varyings.translatedWorldPosition, float3(0.0, 0.0, 0.0), innerUv, outerUv,
-                                 lerpFactor);
+    ComputeTranslucencyVolumeUvs(space, VertexInputGetVertexLightingPosition(varyings), float3(0.0, 0.0, 0.0),
+                                 innerUv, outerUv, lerpFactor);
     varyings.translucencyVolumeAmbient =
         SampleTranslucencyVolumeAmbient(translucencyLightingVolume_ambientInner,
                                         translucencyLightingVolume_ambientInnerSampler,
@@ -364,7 +364,7 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
     // 정점 forward 확산 직접광(52.12절 TLV6b2 — UE GetForwardDirectLightingForVertexLighting, 대표 directional은 정점
     // 구름 그림자를 곱한다)이다.
     varyings.translucencyVertexDiffuse = ForwardVertexDirectLighting(
-        varyings.translatedWorldPosition, vertexNormal, varyings.position, varyings.tangentToWorld0.w);
+        VertexInputGetVertexLightingPosition(varyings), vertexNormal, varyings.position, varyings.tangentToWorld0.w);
 #endif
     return varyings;
 }
