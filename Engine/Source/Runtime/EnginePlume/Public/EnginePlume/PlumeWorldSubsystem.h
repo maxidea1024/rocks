@@ -24,14 +24,20 @@ namespace rocks {
 // 08.22-Pu5hWorldAndComponent.ko.md 8.22.3절).
 inline constexpr uint32 PlumePhaseCount = 4;
 
+// Plume phase 번호다(묶음 키·AddEffect·SetEffectPhase의 phase 인자).
+inline constexpr uint32 PlumePrePhysicsPhase = 0;
+inline constexpr uint32 PlumePostPhysicsPhase = 1;
+inline constexpr uint32 PlumeLateUpdatePhase = 2;
+inline constexpr uint32 PlumePreRenderPhase = 3;
+
 // Plume phase 번호(0–3)의 World tick 단계다. 범위 밖이면 PreRender다.
 constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
     switch (phase) {
-    case 0:
+    case PlumePrePhysicsPhase:
         return TickPhase::PrePhysics;
-    case 1:
+    case PlumePostPhysicsPhase:
         return TickPhase::PostPhysics;
-    case 2:
+    case PlumeLateUpdatePhase:
         return TickPhase::LateUpdate;
     default:
         return TickPhase::PreRender;
@@ -43,9 +49,10 @@ constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
 // subsystem tick 함수를 걸어 phase 항목 0에서 프레임을 열고(BeginFrame) 항목마다 그 phase 무리를
 // 돈 뒤(TickGroup) 마지막 항목에서 닫는다(EndFrame). 묶음 표의 키는 (공유 실행 데이터, phase)다.
 //
-// 호스트가 World subsystem 목록에 넣는다(전용 서버 호스트는 넣지 않는다 — 그러면 효과는
-// 활성되지 않는다, PUD159):
-//   config.worldSubsystems.TryPushBack(PlumeWorldSubsystem::Type());
+// EnginePlume 모듈이 시작 때 WorldSubsystemCatalog에 올린다(모듈을 적재한 대상의 World에 생긴다).
+// 전용 서버 대상은 모듈을 링크하지 않아 subsystem이 없고, 그러면 효과는 활성되지 않는다(PUD159).
+// 모듈을 적재하지 않는 시험·도구는 World 설명에 직접 넣는다:
+//   desc.subsystems = Span<const WorldSubsystemType>(types);   // PlumeWorldSubsystem::Type() 포함
 //
 // 사용 예(효과 컴포넌트가 활성할 때):
 //   PlumeWorldSubsystem* plume = world.GetSubsystem<PlumeWorldSubsystem>();
