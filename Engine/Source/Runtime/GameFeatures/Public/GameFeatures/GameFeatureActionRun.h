@@ -19,9 +19,10 @@ class GameFeatureInstance;
 // 사용 예:
 //   class FishingWeatherRun final : public GameFeatureActionRun {
 //   public:
-//       Result<void> OnActivating(GameFeatureActivation&) noexcept override;   // 등록하고 token을
-//       쥔다 void OnDeactivating(GameFeatureDeactivation&) noexcept override;       // token을
-//       놓는다
+//       // 등록하고 token을 갖는다.
+//       Result<void> OnActivating(GameFeatureActivation&) noexcept override;
+//       // token을 놓는다.
+//       void OnDeactivating(GameFeatureDeactivation&) noexcept override;
 //   };
 //
 // 스레드: 모든 hook은 게임 스레드에서, World Tick 밖에서 부른다.

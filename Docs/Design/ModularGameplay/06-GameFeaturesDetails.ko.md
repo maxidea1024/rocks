@@ -96,37 +96,45 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 - 에셋을 기다리는 걸음은 다음 프레임에 이어 본다. 기다리는 동안 목표가 아래로 바뀌면 요청을 취소하고 앞 상태에 남는다.
 - hook 안의 `SetTargetState`는 목표만 바꾼다. 지금 도는 걸음이 끝난 뒤에 본다.
 
-**실패.** 걸음이 실패하면 그 걸음에서 성공한 hook을 역순으로 되돌리고 앞 상태에 남는다. `wanted`를 지금 상태로 바꾸고, 이유를 Error 로그와 `LastError`에 남긴다. F를 기다리던 기대는 기능도 `DependencyFailed`로 실패한다. 그 이유에 F의 이름을 적는다.
+**실패.** 걸음이 실패하면 그 걸음에서 성공한 hook을 역순으로 되돌리고 앞 상태에 남는다. 켜기를 되돌리는 `OnDeactivating`도 끄기를 붙잡을 수 있다. 그때는 token이 풀릴 때까지 다음 걸음을 시작하지 않는다.
+
+- F의 `wanted`가 지금 상태보다 높으면 지금 상태로 낮추고, 이유를 Error 로그와 `LastError`에 남긴다. 다음에 성공한 요청을 받으면 `LastError`를 비운다.
+- F에 기대는 기능(건너 기대는 것 포함) 가운데 F가 머문 상태보다 높은 것을 바라는 기능도 `DependencyFailed`로 실패한다. `wanted`를 F가 머문 상태로 낮추고 이유에 F의 이름을 적는다. 기대는 기능이 어디까지 갔는지에 결과가 좌우되지 않게 하려고 자기 상태가 아니라 F의 상태를 쓴다.
+- 스스로 다시 시도하지 않는다. 의존으로 다시 끌려 올라가는 일도 없다. 끌어 올릴 기능의 `wanted`를 함께 낮췄기 때문이다.
 
 **사용자가 낮출 때(MGD9).** F의 `wanted`를 낮추면 F에 기대는 기능(건너 기대는 것 포함) 가운데 `wanted`가 더 높은 것을 같은 상태로 낮춘다. 이름 목록을 Info로 남긴다.
 
-**답.** `done`은 상태가 바뀌는 자리(`OnFrameBegin`)에서만 부른다. 부른 함수 안에서 바로 오지 않는다. 이미 그 상태여도 다음 프레임에 온다. 새 요청이 오면 앞의 답은 `Cancelled`다. 엔진이 끝나면 `ShuttingDown`이다. 의존 때문에 F가 `wanted`보다 위에 남아 있어도 답은 성공이다. 요청한 상태를 만족하기 때문이다.
+**답.** `done`은 상태가 바뀌는 자리(`OnFrameBegin`)에서만 부른다. 부른 함수 안에서 바로 오지 않는다. 이미 그 상태여도 다음 프레임에 온다. 새 요청이 오거나 MGD9로 `wanted`가 낮아지면 앞의 답은 `Cancelled`다. 엔진이 끝나면 `ShuttingDown`이다. 의존 때문에 F가 `wanted`보다 위에 남아 있어도 답은 성공이다. 요청한 상태를 만족하기 때문이다. 요청이 오류를 돌려주면 `done`은 부르지 않고 호출자에게 남는다.
 
-**시작.** 첫 GameInstance가 시작할 때 모든 기능의 시작 상태까지 가고 나서 돌아온다. 에셋은 기다려 읽는다. 그래서 첫 맵의 Actor는 시작 때 켜는 기능을 처음부터 받는다. UE는 순서를 보장하지 않아 게임마다 따로 기다려야 한다(MGD13). 시작 상태에 이르지 못한 기능은 Error를 남기고 게임은 계속 시작한다.
+**시작.** `EnterInitialStates()`가 모든 기능의 시작 상태까지 가고 나서 돌아온다. 첫 게임 World를 열기 직전에 한 번 부른다(6.7절). 그때는 `PostEngineInit` 단계 모듈까지 시작해 action 클래스가 모두 등록되어 있다. 그 전에 `SetTargetState`를 받은 기능은 그 값을 따른다. 에셋은 기다려 읽는다. 프레임 안이면 읽는 동안만 `EngineBlockingSection`을 연다. hook은 그 밖에서 부른다. 그래서 첫 맵의 Actor는 시작 때 켜는 기능을 처음부터 받는다. UE는 순서를 보장하지 않아 게임마다 따로 기다려야 한다(MGD13). 시작 상태에 이르지 못한 기능은 Error를 남기고 게임은 계속 시작한다.
 
-**종료.** `BeginShutdown`에서 모든 기능을 `Installed`로 내린다. 끄기를 붙잡은 token은 기다리지 않고 이유를 Info로 남긴다. 그 뒤의 `SetTargetState`는 `ShuttingDown`이다. World와 `AssetManager`가 아직 살아 있는 때라 lease와 컴포넌트 요청을 정상으로 놓는다.
+**종료.** `BeginShutdown`에서 모든 기능을 `Installed`로 내린다. 로드 중인 요청은 취소하고, 끄기를 붙잡은 token은 기다리지 않고 이유를 Info로 남긴다. 그 뒤의 `SetTargetState`는 `ShuttingDown`이다. World와 `AssetManager`가 아직 살아 있는 때라 lease와 컴포넌트 요청을 정상으로 놓는다.
 
-**순서.** `GameFeatureSubsystem`은 `EngineAssetsSubsystem`에 기댄다. 그래서 그 프레임에 끝난 로드를 같은 프레임에 본다. 엔진은 Subsystem의 `OnFrameBegin`을 GameInstance Tick보다 먼저 부른다.
+**순서.** `GameFeatureSubsystem`은 `EngineAssetsSubsystem`에 기댄다. 그래서 그 프레임에 끝난 로드를 같은 프레임에 본다. 엔진은 Subsystem의 `OnFrameBegin`을 GameInstance Tick보다 먼저 부른다. 호스트는 엔진 Subsystem 목록에 둘을 함께 넣는다.
+
+**읽기.** `Registered`로 갈 때 `/<기능>/<기능>`을 `GameFeatureData`로 요청한다. `Loaded`로 갈 때 `LoadPrimaryAsset`에 이 실행 파일이 쓰는 bundle 가운데 있는 것만 넘긴다. Client 타깃은 `Client`, Server 타깃은 `Server`, Game과 Editor 타깃은 둘 다다. 타깃 종류는 `ProjectPluginSet::TargetType()`이 준다. 정책의 `ExtraPreloadAssets`는 따로 요청한다. 시작 때 기다려 읽으려고 `AssetManager::LoadPrimaryBlocking`을 더한다.
+
+**조회.** 기능 목록은 `Count()`·`At(index)`가 준다. `At`은 이름, 지금 상태, `wanted`, 목표, 가는 중인지, 마지막 오류를 값으로 돌려준다. 5.3절의 `Features()`를 대신한다. 상태를 두 벌로 갖지 않기 위해서다.
 
 ## 6.5 끄기 붙잡기(MG6c)
 
 - `GameFeatureDeactivation::Hold(reason)`이 이동만 되는 `GameFeatureHold`를 준다. 놓으면 풀린다. `OnDeactivating` 동안에만 부를 수 있다.
 - 모든 action의 `OnDeactivating`을 부른 뒤 token이 남았으면 그 걸음은 가는 중이다. 상태는 아직 `Active`이고 `IsActive`는 거짓이다.
 - 붙잡는 동안 다시 켜라고 하면 token이 모두 풀린 뒤 `Loaded`를 거쳐 다시 켠다.
-- 10초(`game.feature_hold_warning_ms`)가 지나면 이유 목록을 Warning으로 한 번 남긴다. 시간은 실제 시간이다. 게임이 멈춰 있어도 센다.
+- 10초(`game.feature_hold_warning_ms`)가 지나면 이유 목록을 Warning으로 한 번 남긴다. 시간은 엔진 프레임의 실제 시간이다. 게임이 멈춰 있어도 센다. 0이면 알리지 않는다.
 - token은 subsystem보다 오래 살아도 된다.
 
 ## 6.6 정책·설정·진단(MG6c)
 
-- 정책은 `HostServices`에 올리는 `GameFeaturePolicy` 객체 하나다. 없으면 모두 허락하고 기술자의 시작 상태를 쓴다. `IsAllowed`는 `Installed`보다 위로 올리려 할 때 묻는다. 의존 때문에 올라가는 기능도 묻는다.
-- 시작 상태를 바꾸는 값은 CVar `game.features`(문자열, 시작 때 한 번 읽음)다. `--set=game.features=Fishing:Active,Racing:Installed`처럼 준다. 5.7절의 전용 명령줄 인자는 두지 않는다. 같은 일을 하는 길이 둘이 되기 때문이다. 모르는 기능이나 상태 이름은 시작 오류다. 정책이 이것보다 세다.
-- 콘솔 명령은 `game.listfeatures`(이름, 지금·목표 상태, 기대는 기능, 붙잡은 이유, 마지막 오류)와 `game.setfeature <이름> <상태>`다. 명령 이름의 첫 마디는 정해진 목록에 있어야 하므로 5.7절의 이름을 이것으로 고친다.
-- 알림 `stateChanged`·`failed`는 걸음이 끝난 뒤 보낸다.
+- 정책은 `HostServices`에 올리는 `GameFeaturePolicy` 객체 하나다. 없으면 모두 허락하고 기술자의 시작 상태를 쓴다. `IsAllowed`는 `Installed`보다 위로 올리려 할 때 묻는다. 의존 때문에 올라가는 기능도 묻는다. 하나라도 거절하면 `SetTargetState`가 `Unsupported`를 바로 돌려주고 아무것도 바꾸지 않는다. 거절한 기능과 이유는 Warning으로 남긴다.
+- 시작 상태를 바꾸는 값은 CVar `game.features`(문자열, 시작 때 한 번 읽음)다. `--set=game.features=Fishing:Active,Racing:Installed`처럼 준다. 5.7절의 전용 명령줄 인자는 두지 않는다. 같은 일을 하는 길이 둘이 되기 때문이다. 모르는 기능이나 상태 이름, 같은 기능을 두 번 적은 값은 시작 오류다. 정책이 이것보다 세다.
+- 콘솔 명령은 `game.listfeatures`(이름, 지금·목표 상태, 기대는 기능, 붙잡은 이유, 마지막 오류)와 `game.setfeature <이름> <상태>`(치트)다. 명령 이름의 첫 마디는 정해진 목록에 있어야 하므로 5.7절의 이름을 이것으로 고친다.
+- 알림 `stateChanged`·`failed`는 걸음이 끝난 뒤 보낸다. 받는 쪽은 그 안에서 `SetTargetState`를 불러도 된다. 구독을 끊는 것도 된다.
 
 ## 6.7 GameInstance 연결(MG6d)
 
 - `GameFeatureInstance`는 `GameInstanceSubsystem`이고 모듈이 목록에 올린다. `ActorExtensionSubsystem`에 기댄다. 엔진에 `GameFeatureSubsystem`이 없으면 만들지 않는다.
-- 게임 World를 처음 열 때(`OnWorldOpening`) 켜진 기능의 실행 객체마다 `OnInstanceAdded`를 부른다. 이때는 다른 GameInstance Subsystem이 모두 있고 Actor는 아직 없다. 그 뒤에 켜진 기능은 켤 때 이미 있는 instance마다 부른다.
+- 게임 World를 처음 열 때(`OnWorldOpening`) 먼저 `EnterInitialStates()`를 부른다. 그다음 켜진 기능의 실행 객체마다 `OnInstanceAdded`를 부른다. 이때는 다른 GameInstance Subsystem이 모두 있고 Actor는 아직 없다. 그 뒤에 켜진 기능은 켤 때 이미 있는 instance마다 부른다.
 - 켤 때 부른 `OnInstanceAdded`가 실패하면 켜기가 실패한다. 나중에 온 instance에서 실패하면 Error를 남기고 그 instance만 뺀다. 돌고 있는 기능을 다른 게임 때문에 끄지 않는다.
 - 다음 World를 다른 네트워크 모드로 열면 `OnInstanceNetModeChanged`를 부른다.
 - `GameFeatureInstance::GetSubsystem<T>()`가 그 게임의 Subsystem을, `GetNetMode()`가 지금 World의 모드를 준다.

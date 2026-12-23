@@ -12,6 +12,9 @@ public sealed class GameFeatures : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // AssetRuntime: the asset base of the data asset.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime"];
+    // AssetRuntime: the asset base of the data asset. Engine: GameFeatureSubsystem is an engine subsystem.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Engine"];
+
+    // Projects: the enabled plugins the host lists. EngineAssets: the asset manager. ModuleLoader: the host services.
+    protected override string[] PrivateDependencies => ["Config", "EngineAssets", "ModuleLoader", "Projects"];
 }

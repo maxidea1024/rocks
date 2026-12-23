@@ -375,7 +375,9 @@ public abstract class TestsModule : ModuleRules
             "SparksTestHost"],
         // The game feature data tests (Docs/Design/ModularGameplay section 6.9, MG6b) build data assets with the actions of the fixture module in the
         // asset test registries, and the cook processor tests cook them like the asset cooker does.
-        ["GameFeatures"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "GameFeaturesTestFixtures"],
+        // The state machine tests (MG6c) run an engine with the feature subsystem on cooked data packages, a project descriptor and a settings context.
+        ["GameFeatures"] = ["AssetDatabase", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "GameFeaturesTestFixtures",
+            "ModuleLoader", "Projects"],
         ["GameFeaturesCook"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "GameFeatures", "GameFeaturesTestFixtures"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],

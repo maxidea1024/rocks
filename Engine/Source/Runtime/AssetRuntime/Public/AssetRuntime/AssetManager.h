@@ -518,6 +518,19 @@ public:
                                                 AssetScope* scope = nullptr,
                                                 AssetDiagnostic* failure = nullptr) noexcept;
 
+    // LoadPrimaryAsset의 결과가 나올 때까지 기다려 묶음 lease를 준다(시작·도구·시험 전용 —
+    // LoadBlocking과 같은 자리에서만 된다). site는 동기 대기 기록에 남는 정적 문자열이다.
+    //
+    // 사용 예:
+    //   const StringView bundles[] = {"Client"};
+    //   auto lease = manager.LoadPrimaryBlocking(feature, bundles, "GameFeatures.Start");
+    //
+    // 오류: LoadBlocking의 자리 오류(WrongThread·WrongContext·ShuttingDown), LoadPrimaryAsset의
+    // 인자 오류, 구성원의 처음 로드 실패(오류·진단 — 대표 먼저, 그다음 AssetId 순).
+    Result<PrimaryAssetLease> LoadPrimaryBlocking(AssetId asset, Span<const StringView> bundles,
+                                                  const char* site,
+                                                  AssetDiagnostic* failure = nullptr) noexcept;
+
     // 묶음 티켓의 준비 callback이다(구성 요청이 모두 끝나면 다음 Pump에서 한 번). 오류는 티켓
     // OnReady와 같다.
     Result<void> OnReady(PrimaryAssetTicket& ticket, TaskLane lane,

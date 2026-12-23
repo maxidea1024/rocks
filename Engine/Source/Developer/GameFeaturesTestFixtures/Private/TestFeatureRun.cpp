@@ -1,0 +1,57 @@
+#include "TestFeatureRun.h"
+
+namespace rocks::game_feature_fixture {
+namespace {
+
+TestFeatureProbe* ActiveProbe = nullptr;
+
+} // namespace
+
+void SetTestFeatureProbe(TestFeatureProbe* probe) noexcept {
+    ActiveProbe = probe;
+}
+
+Result<void> NotifyTestFeatureProbe(TestFeatureHook hook, StringView feature, StringView label,
+                                    GameFeatureDeactivation* deactivation) noexcept {
+    return ActiveProbe != nullptr ? ActiveProbe->OnFeatureHook(hook, feature, label, deactivation)
+                                  : Result<void>::Success();
+}
+
+TestFeatureRun::~TestFeatureRun() {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::Gone, feature_.View(), label_.View());
+}
+
+Result<void> TestFeatureRun::Name(StringView feature, StringView label) noexcept {
+    if (auto named = feature_.TryAssign(feature); !named) {
+        return named;
+    }
+
+    return label_.TryAssign(label);
+}
+
+Result<void> TestFeatureRun::OnRegistering() noexcept {
+    return NotifyTestFeatureProbe(TestFeatureHook::Registering, feature_.View(), label_.View());
+}
+
+void TestFeatureRun::OnUnregistering() noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::Unregistering, feature_.View(), label_.View());
+}
+
+Result<void> TestFeatureRun::OnLoading() noexcept {
+    return NotifyTestFeatureProbe(TestFeatureHook::Loading, feature_.View(), label_.View());
+}
+
+void TestFeatureRun::OnUnloading() noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::Unloading, feature_.View(), label_.View());
+}
+
+Result<void> TestFeatureRun::OnActivating(GameFeatureActivation&) noexcept {
+    return NotifyTestFeatureProbe(TestFeatureHook::Activating, feature_.View(), label_.View());
+}
+
+void TestFeatureRun::OnDeactivating(GameFeatureDeactivation& deactivation) noexcept {
+    (void)NotifyTestFeatureProbe(TestFeatureHook::Deactivating, feature_.View(), label_.View(),
+                                 &deactivation);
+}
+
+} // namespace rocks::game_feature_fixture

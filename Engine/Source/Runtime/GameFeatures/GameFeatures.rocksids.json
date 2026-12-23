@@ -42,6 +42,13 @@
       "id": "8113429d43384cb3b25b7de982c422bf",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureState",
+      "id": "c2619359992e42e4a1c958acdb440642",
+      "aliases": [],
+      "retired": false
     }
   ]
 }

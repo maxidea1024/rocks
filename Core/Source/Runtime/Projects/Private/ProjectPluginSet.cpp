@@ -87,6 +87,7 @@ Result<void> ProjectPluginSet::Load(StringView projectDirectory,
 Result<void> ProjectPluginSet::Resolve(const PluginResolveContext& context) noexcept {
     error_[0] = '\0';
     if (!hasProject_) {
+        targetType_ = context.targetType;
         return Result<void>::Success();
     }
 
@@ -103,6 +104,7 @@ Result<void> ProjectPluginSet::Resolve(const PluginResolveContext& context) noex
         return Fail(resolved.Error(), enabled_.ErrorText());
     }
 
+    targetType_ = context.targetType;
     return Result<void>::Success();
 }
 

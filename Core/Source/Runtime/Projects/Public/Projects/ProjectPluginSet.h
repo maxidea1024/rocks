@@ -61,6 +61,12 @@ public:
         return enabled_;
     }
 
+    // 마지막으로 성공한 Resolve가 받은 타깃 종류다(한 적이 없으면 Game). 실행 파일이 클라이언트
+    // 쪽과 서버 쪽 콘텐츠 가운데 무엇을 쓰는지 여기서 안다.
+    DescriptorTargetType TargetType() const noexcept {
+        return targetType_;
+    }
+
     // 켜진 플러그인 수와 index번째(의존 순서 — 기대는 플러그인이 뒤) 기술자·출처다. index가 범위
     // 밖이면 Fatal이다.
     usize Count() const noexcept {
@@ -92,6 +98,7 @@ private:
     ProjectDescriptor project_;
     PluginCatalog catalog_;
     EnabledPluginSet enabled_;
+    DescriptorTargetType targetType_ = DescriptorTargetType::Game;
     char error_[ErrorTextBytes]{};
     bool loaded_ = false;
     bool hasProject_ = false;

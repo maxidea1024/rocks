@@ -81,6 +81,7 @@ TEST(ProjectPluginSet_WithoutAProjectIsEmpty) {
     REQUIRE(plugins.Load(StringView(), StringView()));
     REQUIRE(plugins.Resolve(MakePluginContext(DescriptorTargetType::Server)));
     CHECK(plugins.Count() == 0 && plugins.Catalog().Count() == 0);
+    CHECK(plugins.TargetType() == DescriptorTargetType::Server);
     CHECK(plugins.ErrorText().IsEmpty());
 }
 
@@ -113,8 +114,10 @@ TEST(ProjectPluginSet_ListsEnabledPluginsInDependencyOrder) {
     CHECK(directories.Size() == 4);
 
     // 문맥을 바꿔 다시 해석하면 목록이 바뀐다.
+    CHECK(plugins.TargetType() == DescriptorTargetType::Game);
     REQUIRE(plugins.Resolve(ServerContext));
     REQUIRE(plugins.Count() == 3);
+    CHECK(plugins.TargetType() == DescriptorTargetType::Server);
     bool boats = false;
     for (usize index = 0; index < plugins.Count(); ++index) {
         boats = boats || plugins.At(index).Name() == StringView("Boats");

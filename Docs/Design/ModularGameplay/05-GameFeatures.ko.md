@@ -63,7 +63,8 @@ public:
     Optional<GameFeatureState> StateOf(StringView feature) const noexcept;
     bool IsActive(StringView feature) const noexcept;
     StringView LastError(StringView feature) const noexcept;
-    Span<const GameFeatureInfo> Features() const noexcept;
+    usize Count() const noexcept;
+    GameFeatureInfo At(usize index) const noexcept;
 };
 ```
 

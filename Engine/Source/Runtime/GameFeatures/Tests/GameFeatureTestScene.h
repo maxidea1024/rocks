@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <GameFeatures/GameFeatureAction.generated.h>
 #include <GameFeatures/GameFeatureData.generated.h>
 #include <GameFeatures/GameFeatureData.h>
 #include <GameFeaturesTestFixtures/TestEditorFeatureAction.generated.h>

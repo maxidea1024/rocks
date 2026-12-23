@@ -1,0 +1,163 @@
+#pragma once
+
+#include "GameFeatureTestScene.h"
+
+#include <Core/Function.h>
+#include <Engine/Engine.h>
+#include <EngineAssets/Tests/EngineAssetsTestSupport.h>
+#include <GameFeatures/GameFeatureHold.h>
+#include <GameFeatures/GameFeaturePolicy.h>
+#include <GameFeatures/GameFeatureSubsystem.h>
+#include <GameFeaturesTestFixtures/TestFeatureProbe.h>
+#include <Projects/ProjectPluginSet.h>
+#include <Projects/Tests/ProjectTestTree.h>
+
+// 기능을 가진 게임 하나를 진짜 Engine으로 띄우는 시험 장면이다(Docs/Design/ModularGameplay 6.9절).
+// 기능마다 플러그인 기술자와 쿠킹한 데이터 패키지를 임시 폴더에 쓴다. 에셋은 시작할 때 모두 올려
+// 둔다. 그래서 요청은 언제나 다음 프레임에 끝나고, 프레임 수로 단언해도 된다.
+namespace rocks::game_feature_test {
+
+// hook과 상태 알림과 답을 일어난 차례대로 한 줄에 적는다. 낱말 사이는 빈칸 하나다.
+//   Fish.a+make  실행 객체를 만들었다(+reg +load +on은 들어가는 hook, -on -load -reg는 나오는 hook,
+//                -make는 사라졌다)
+//   Fish=Active  상태가 바뀌었다
+//   Fish!Active:NotFound  Active로 가지 못했다
+//   up:ok        Answer("up")으로 만든 답이 성공이다(up:Cancelled는 그 오류다)
+class FeatureLog final : public game_feature_fixture::TestFeatureProbe {
+public:
+    using Hook = game_feature_fixture::TestFeatureHook;
+
+    explicit FeatureLog(Allocator& allocator) noexcept
+        : holds(allocator), allocator_(allocator), text_(allocator) {
+    }
+
+    Result<void> OnFeatureHook(Hook hook, StringView feature, StringView label,
+                               GameFeatureDeactivation* deactivation) noexcept override;
+
+    // 적은 것이 expected와 같은지다. 다르면 둘을 출력한다. 비교한 뒤 비운다.
+    bool Took(StringView expected) noexcept;
+    void Clear() noexcept {
+        text_.Clear();
+    }
+
+    StringView Text() const noexcept {
+        return text_.View();
+    }
+
+    void Add(StringView word) noexcept;
+    // 답을 tag로 적는 callback이다.
+    GameFeatureCallback Answer(StringView tag) noexcept;
+
+    // 이 hook을 error로 실패시킨다(None이면 끈다). label은 `Fish.a`다.
+    StringView failAt;
+    Hook failHook = Hook::Create;
+    ErrorCode failure = ErrorCode::None;
+    // 끄는 hook에서 붙잡을 action이다(`Fish.a`, 모두면 `*`). 비면 붙잡지 않는다. 이유는 그
+    // 이름이다.
+    StringView holdAt;
+    // hook을 적은 뒤 부른다.
+    Function<void(Hook, StringView)> onHook;
+    Array<GameFeatureHold> holds;
+
+private:
+    Allocator& allocator_;
+    String text_;
+};
+
+struct FeatureGameOptions {
+    DescriptorTargetType target = DescriptorTargetType::Game;
+    // CVar game.features의 값이다.
+    StringView overrides{};
+    // CVar game.feature_hold_warning_ms의 값이다. 비면 기본값이다.
+    StringView holdWarning{};
+    GameFeaturePolicy* policy = nullptr;
+    // 엔진이 쓸 allocator다. null이면 시스템 allocator다.
+    Allocator* allocator = nullptr;
+    // 거짓이면 플러그인 목록을 올리지 않는다.
+    bool offerPlugins = true;
+    // 거짓이면 에셋을 미리 올려 두지 않는다.
+    bool warm = true;
+};
+
+class FeatureGame {
+public:
+    // tag는 임시 폴더 이름에 들어간다(시험마다 다르게).
+    explicit FeatureGame(const char* tag) noexcept;
+    ~FeatureGame();
+    FeatureGame(const FeatureGame&) = delete;
+    FeatureGame& operator=(const FeatureGame&) = delete;
+
+    // 기능 하나를 더한다(Start 전). needs는 쉼표로 이은 기대는 플러그인, labels는 action 하나에 한
+    // 글자다. 돌려준 데이터를 Start 전에 고쳐도 된다. 실패하면 null이다.
+    GameFeatureData* Add(StringView name, StringView needs = "", StringView labels = "a",
+                         StringView initial = "Installed") noexcept;
+    // 기능이 아닌 플러그인이다.
+    bool AddPlugin(StringView name, StringView needs = "") noexcept;
+    // 데이터를 쿠킹하지 않는다.
+    void OmitData(StringView name) noexcept;
+    // 쿠킹한 데이터의 bundle이다. ids는 장면의 에셋(1·2·3)이고 오름차순이다.
+    bool Bundle(StringView name, StringView bundle, Span<const uint64> ids) noexcept;
+    // index번째 action이다.
+    game_feature_fixture::TestFeatureAction* Action(GameFeatureData& data, usize index) noexcept;
+
+    bool Start(const FeatureGameOptions& options = {}) noexcept;
+    // 엔진을 끝낸다. 여러 번 불러도 된다.
+    bool Stop() noexcept;
+
+    bool Frame(uint32 count = 1) noexcept;
+    // 목표를 정한다. 답은 tag로 기록에 적힌다(빈 tag면 답을 받지 않는다). 오류를 돌려준다.
+    ErrorCode Go(StringView feature, GameFeatureState target, StringView tag = "") noexcept;
+    // 목표를 정하고 거기 이를 때까지 프레임을 돌린다.
+    bool Reach(StringView feature, GameFeatureState target) noexcept;
+    bool IsAt(StringView feature, GameFeatureState state) const noexcept;
+    // 장면의 에셋 id가 메모리에 있는지다(미리 올려 두지 않은 게임에서만 뜻이 있다).
+    bool IsAssetLoaded(uint64 id) noexcept;
+
+    engine_assets_test::DiskScene disk;
+    FeatureLog log;
+    GameFeatureSubsystem* features = nullptr;
+    UniquePtr<Engine> engine;
+    test::config::ConfigFixture settings;
+
+private:
+    struct Definition {
+        explicit Definition(Allocator& allocator) noexcept
+            : name(allocator), needs(allocator), initial(allocator), cooked(allocator),
+              bundles(allocator) {
+        }
+
+        struct BundleOf {
+            explicit BundleOf(Allocator& allocator) noexcept : name(allocator), ids(allocator) {
+            }
+
+            String name;
+            Array<uint64> ids;
+        };
+
+        String name;
+        String needs;
+        String initial;
+        uint64 id = 0;
+        bool isFeature = false;
+        bool hasData = false;
+        RootRef<Package> package;
+        ObjectHandle data{};
+        Array<uint8> cooked;
+        Array<BundleOf> bundles;
+    };
+
+    Definition* AddDefinition(StringView name, StringView needs) noexcept;
+    bool WriteProject() noexcept;
+    bool WriteAssets() noexcept;
+    bool PrepareSettings(const FeatureGameOptions& options) noexcept;
+
+    Array<Definition> definitions_;
+    Array<AssetLease> warm_;
+    projects_test::ProjectTestTree tree_;
+    ProjectPluginSet plugins_;
+    GameFeaturePolicy* policy_ = nullptr;
+    bool offered_ = false;
+    bool typesReady_ = false;
+};
+
+} // namespace rocks::game_feature_test
