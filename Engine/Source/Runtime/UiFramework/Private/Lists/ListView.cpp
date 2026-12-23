@@ -139,6 +139,11 @@ double ListView::MaxScrollOffset() const noexcept {
     return maxOffset_;
 }
 
+double ListView::ScrollDistanceRemaining() const noexcept {
+    // SetScrollOffset은 다음 배치에서 잘리므로 그 전에는 끝을 넘어 있을 수 있다.
+    return math::Max(0.0, maxOffset_ - offset_);
+}
+
 void ListView::SetPointerScrolling(bool enabled) noexcept {
     pointerScrolling_ = enabled;
 }

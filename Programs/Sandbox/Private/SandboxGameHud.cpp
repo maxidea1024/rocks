@@ -17,6 +17,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/InputContext.generated.h>
+#include <UiConversationSample/ConversationSampleNames.h>
 #include <UiInventorySample/InventorySampleNames.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
@@ -53,7 +54,8 @@ struct SandboxHudOwner {
 } // namespace
 
 SandboxGameHud::SandboxGameHud(Allocator& allocator, platform::Window& window) noexcept
-    : allocator_(allocator), host_(window), viewport_(allocator, host_), inventory_(allocator) {
+    : allocator_(allocator), host_(window), viewport_(allocator, host_), inventory_(allocator),
+      conversation_(allocator) {
 }
 
 SandboxGameHud::~SandboxGameHud() noexcept {
@@ -157,6 +159,11 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(ready.Error());
     }
 
+    if (auto ready = PrepareConversation(manager); !ready) {
+        contextLease_ = AssetLease{};
+        return Result<bool>::Failure(ready.Error());
+    }
+
     if (auto created = viewport_.Create(); !created) {
         Log::Error(LogSandboxHud, "The game viewport UI could not be created: {Error}",
                    ErrorCodeName(created.Error()));
@@ -252,9 +259,14 @@ void SandboxGameHud::Hide() noexcept {
     // 때 AddActionMapping이 AlreadyExists다. 붙이기 전에 실패했으면 NotFound다(할 일 없음).
     const bool inventory = inventory_.IsReady();
     const AssetId mapped[] = {
-        jumpAction_, pauseAction_, inventory_.OpenAction(),
+        jumpAction_,
+        pauseAction_,
+        inventory_.OpenAction(),
         inventory ? AssetId{inventory_sample::InventoryUseActionId} : AssetId{},
-        inventory ? AssetId{inventory_sample::InventoryViewActionId} : AssetId{}};
+        inventory ? AssetId{inventory_sample::InventoryViewActionId} : AssetId{},
+        conversation_.Kind() == SandboxConversationKind::Dialogue
+            ? AssetId{conversation_sample::ConversationContinueActionId}
+            : AssetId{}};
     for (const AssetId& action : mapped) {
         if (action.IsNull()) {
             continue;
@@ -272,8 +284,9 @@ void SandboxGameHud::Hide() noexcept {
     (void)viewport_.App().SetAssetResolver(nullptr);
     // Detach가 화면 스택 등록을 지운다(창을 떼면 등록이 모두 지워진다 — AddScreens).
     subsystem_->Detach();
-    // inventory 화면은 HUD 화면 스택 아래 객체라 HUD보다 먼저 놓는다.
+    // 견본 화면들은 HUD 화면 스택 아래 객체라 HUD보다 먼저 놓는다.
     inventory_.Release(engine_->Objects());
+    conversation_.Release(engine_->Objects());
     hud_.Reset();
     contextLease_ = AssetLease{};
     screen_ = nullptr;
@@ -426,6 +439,19 @@ Result<void> SandboxGameHud::PrepareInventory(AssetManager& manager) noexcept {
     return ready ? Result<void>::Success() : Result<void>::Failure(ready.Error());
 }
 
+Result<void> SandboxGameHud::PrepareConversation(AssetManager& manager) noexcept {
+    if (conversationKind_ == SandboxConversationKind::None) {
+        return Result<void>::Success();
+    }
+
+    if (!shaper_) {
+        Log::Error(LogSandboxHud, "--conversation needs text fonts, which are not loaded");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return conversation_.Prepare(manager, conversationKind_);
+}
+
 Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
     {
         ObjectRegistry& objects = engine.Objects();
@@ -495,9 +521,20 @@ Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
             return jump;
         }
 
-        if (auto pause = screens.AddActionMapping({Guid{}, pauseAction_.value, 0});
-            !pause || !inventory_.IsReady()) {
+        if (auto pause = screens.AddActionMapping({Guid{}, pauseAction_.value, 0}); !pause) {
             return pause;
+        }
+
+        if (conversation_.Kind() == SandboxConversationKind::Dialogue) {
+            if (auto next = screens.AddActionMapping(
+                    {Guid{}, conversation_sample::ConversationContinueActionId, 0});
+                !next) {
+                return next;
+            }
+        }
+
+        if (!inventory_.IsReady()) {
+            return Result<void>::Success();
         }
 
         const Guid actions[] = {inventory_.OpenAction().value,
@@ -526,6 +563,46 @@ bool SandboxGameHud::OpenInventory() noexcept {
     }
 
     return true;
+}
+
+template <class Fn>
+Result<void> SandboxGameHud::WithWorld(Fn&& fn) noexcept {
+    if (client_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    World* world = nullptr;
+    auto borrowed = client_->WithInstance(
+        [&world](GameInstance& game) noexcept { world = game.CurrentWorld(); });
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    return world != nullptr ? fn(*world) : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool SandboxGameHud::OpenConversation() noexcept {
+    auto opened = WithWorld([this](World& world) noexcept {
+        return conversation_.Open(engine_->Objects(), screens_, world);
+    });
+    if (!opened) {
+        Log::Error(LogSandboxHud, "The conversation sample could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    return static_cast<bool>(opened);
+}
+
+void SandboxGameHud::UpdateConversation() noexcept {
+    if (conversation_.Kind() == SandboxConversationKind::None) {
+        return;
+    }
+
+    // World를 바꾸는 중이면 볼 자막이 없다.
+    (void)WithWorld([this](World& world) noexcept {
+        conversation_.Update(world);
+        return Result<void>::Success();
+    });
 }
 
 bool SandboxGameHud::OpenPauseMenu() noexcept {
@@ -580,12 +657,16 @@ Result<SandboxGameHudActionBarState> SandboxGameHud::ActionBarState() noexcept {
     const BoundActionBarWidget& value = *bar.Value().Get().Value();
     state.entries = value.ChildCount();
     auto stack = objects.Resolve<ui::ScreenStackWidget>(access, screens_);
-    const ObjectHandle inventory = inventory_.Screen();
-    const bool inventoryOpen =
-        stack && !inventory.IsNull() && stack.Value().Get().Value()->ActiveScreen() == inventory;
-    state.expected = inventoryOpen
-                         ? SandboxInventoryActionCount
-                         : SandboxGameHudActionCount + (inventory_.IsReady() ? usize{1} : usize{0});
+    const ObjectHandle active =
+        stack ? stack.Value().Get().Value()->ActiveScreen() : ObjectHandle{};
+    if (!active.IsNull() && active == inventory_.Screen()) {
+        state.expected = SandboxInventoryActionCount;
+    } else if (!active.IsNull() && active == conversation_.Screen()) {
+        state.expected = conversation_.ActionCount();
+    } else {
+        state.expected = SandboxGameHudActionCount + (inventory_.IsReady() ? usize{1} : usize{0});
+    }
+
     for (usize index = 0; index < state.entries; ++index) {
         auto entry = value.EntryAt(objects, index);
         auto button = entry ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())

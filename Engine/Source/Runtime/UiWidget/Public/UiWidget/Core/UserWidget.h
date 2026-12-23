@@ -154,6 +154,11 @@ public:
     virtual void OnInitialized() noexcept;
     virtual void OnPreConstruct() noexcept;
     virtual void OnConstruct() noexcept;
+    // Construct된 Element가 Application이 있는 트리에 붙었다(붙을 때마다, 첫 배치 전 — 확장
+    // OnHostAttached 다음). OnConstruct에서는 아직 붙지 않았을 수 있으므로 Application::Find가
+    // 필요한 일(프레임 타이머 걸기, 맨 아래로 넘기기)은 여기서 한다. Rocks hook이다(UE에 없다 —
+    // Docs/Design/UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md 53.9.5절 4항).
+    virtual void OnHostAttached() noexcept;
 
     // true 또는 handled를 반환하면 해당 입력의 상위 위젯 전파를 끝낸다.
     virtual bool OnPreviewKey(uint32 user, const input::InputEvent& event) noexcept;
@@ -202,8 +207,9 @@ private:
                                                             UserWidget&) noexcept) noexcept;
     // Destruct 순서다(UE NativeDestruct): 애니메이션 정지 → 사용자 OnDestruct → 확장 OnDestruct.
     void RunDestruct(ObjectRegistry& objects) noexcept;
-    // Element가 호스트 묶음 있는 트리에 붙은 뒤 첫 배치 전에 확장 OnHostAttached를
-    // 부른다(Construct된 동안만 — 53.5.2절 8항). UserWidgetRoot가 UserWidgetTeardown을 거쳐 부른다.
+    // Element가 호스트 묶음 있는 트리에 붙은 뒤 첫 배치 전에 확장과 사용자의
+    // OnHostAttached를 부른다(Construct된 동안만 — 53.5.2절 8항). UserWidgetRoot가
+    // UserWidgetTeardown을 거쳐 부른다.
     void NotifyHostAttached(ObjectRegistry& objects) noexcept;
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "extensions")
     ObjectRefArray<UserWidgetExtension> extensions_;

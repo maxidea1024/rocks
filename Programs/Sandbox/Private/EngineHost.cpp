@@ -322,6 +322,8 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
+        bool conversationWhenReady = false;
         // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
         EnginePadInjection padInjections[MaxEnginePadInjections] = {};
         usize padInjectionCount = 0;
@@ -545,6 +547,10 @@ public:
                 brushesLoading_ = brushes_->Update();
             }
 
+            if (hud_ != nullptr) {
+                hud_->UpdateConversation();
+            }
+
             UpdateHudReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
             if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
@@ -702,6 +708,10 @@ private:
                     "The HUD action bar is ready at frame {Frame}: {Entries} entries, {Icons} "
                     "icons shown",
                     pumped_, state.Value().entries, state.Value().iconsShown);
+                if (options_.conversationWhenReady) {
+                    // 원인은 OpenConversation이 Error로 남긴다.
+                    (void)hud_->OpenConversation();
+                }
             } else if (pumped_ == options_.hudReadyDeadline && !hudReadyWarned_) {
                 hudReadyWarned_ = true;
                 Log::Error(LogSandboxHost,
@@ -1271,6 +1281,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterHudReady = options.captureAfterHudReady;
         hookOptions.hudReadyDeadline = options.frames;
+        hookOptions.conversationWhenReady = options.conversation != SandboxConversationKind::None;
         for (usize index = 0; index < options.padInjectionCount; ++index) {
             hookOptions.padInjections[index] = options.padInjections[index];
         }
@@ -1612,6 +1623,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             made.Value()->SetAssetResolver(uiBrushes.Get());
             made.Value()->SetTextShaper(fonts ? fonts->Shaper() : SharedPtr<ui::TextShaper>{});
             made.Value()->RequireInventory(options.inventory);
+            made.Value()->RequireConversation(options.conversation);
         }
 
         auto shown = made ? made.Value()->Show(engine, client, *screenHost, options.hud)
@@ -1633,6 +1645,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     // `--inventory`: 첫 프레임 전에 연다(원인은 OpenInventory가 남긴다).
     if (options.inventory && (!hud || !hud->OpenInventory())) {
+        releaseHud();
+        (void)engine.Shutdown();
+        return 1;
+    }
+
+    // `--conversation`: 준비 캡처가 아니면 첫 프레임 전에 연다(원인은 OpenConversation이 남긴다).
+    if (options.conversation != SandboxConversationKind::None &&
+        (!hud || (options.captureAfterHudReady == 0 && !hud->OpenConversation()))) {
         releaseHud();
         (void)engine.Shutdown();
         return 1;
@@ -3753,10 +3773,12 @@ bool SandboxLinesInOrder(StringView text, Span<const StringView> lines) noexcept
     return true;
 }
 
-// HUD 위 화면 자식 실행 하나다(일시 정지 메뉴·inventory): HUD 창 엔진에 injections를 준비 프레임
-// 기준으로 넣고 준비 뒤 captureAfter 프레임에 capture를 찍는다.
+// HUD 위 화면 자식 실행 하나다(일시 정지 메뉴·inventory·대화 견본): HUD 창 엔진에 injections를 준비
+// 프레임 기준으로 넣고 준비 뒤 captureAfter 프레임에 capture를 찍는다. extra가 비어 있지 않으면
+// 인자 하나로 더하고, frameLimit은 준비되지 않을 때의 상한 프레임이다.
 ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char* const> injections,
-                           StringView captureAfter, char* errorText, usize errorBytes) noexcept {
+                           StringView captureAfter, char* errorText, usize errorBytes,
+                           StringView extra = {}, uint32 frameLimit = PauseMenuFrames) noexcept {
     SystemAllocator allocator;
     String assignment(allocator);
     if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root)) {
@@ -3765,7 +3787,7 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
 
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
-    (void)framesText.TryAppendFormat("{}", PauseMenuFrames);
+    (void)framesText.TryAppendFormat("{}", frameLimit);
     platform::ProcessArgument arguments[PauseMenuMaxArguments] = {
         {"--engine", 8},
         {"--window", 8},
@@ -3782,6 +3804,10 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
         {captureAfter.Data(), captureAfter.ByteCount()},
         {assignment.CStr(), assignment.View().ByteCount()}};
     usize count = 14;
+    if (!extra.IsEmpty()) {
+        arguments[count++] = {extra.Data(), extra.ByteCount()};
+    }
+
     for (const char* injection : injections) {
         if (count + 2 > PauseMenuMaxArguments) {
             return ChildRun{};
@@ -3994,6 +4020,159 @@ uint32 CheckSandboxInventory() noexcept {
     return 0;
 }
 
+// 대화 견본 검사(Docs/Design/UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md 53.9.5절 19항) 하나의
+// 값이다. 견본은 준비 프레임 R에 열리므로 주입 프레임이 대사·자막 시간과 같은 기준이다.
+struct ConversationCheck {
+    // 출력에 쓰는 이름과 `--conversation` 인자다.
+    const char* name;
+    StringView argument;
+    // 흐름 실행의 주입·캡처 프레임과, 순서대로 나와야 하는 줄·나오면 안 되는 줄이다.
+    Span<const char* const> flowInjections;
+    StringView flowCaptureAfter;
+    Span<const StringView> lines;
+    StringView absent;
+    // 캡처 실행의 주입·캡처 프레임이다(그림은 사람이 아니라 만든 쪽이 직접 본다).
+    Span<const char* const> shotInjections;
+    StringView shotCaptureAfter;
+    // 캡처 파일 이름이다(쿠킹 루트 두 단계 위에 쓴다).
+    const char* flowCapture;
+    const char* shotCapture;
+};
+
+// 자막은 6초를 흘려야 하므로 상한을 넉넉히 둔다.
+constexpr uint32 ConversationFrames = 960;
+
+// 대화: 0번을 건너뛰고 다음으로 → 1번은 끝까지 기다렸다가 다음으로 → 2번을 건너뛰고 둘째 선택지 →
+// 4번을 건너뛰고 끝낸다.
+constexpr const char* const DialogueFlowInjections[] = {"4:South",   "10:South",     "110:South",
+                                                        "116:South", "124:DPadDown", "130:South",
+                                                        "136:South", "142:South"};
+constexpr StringView DialogueFlowLines[] = {
+    "[Info][ConversationSample] Dialogue started with 5 lines",
+    "[Info][ConversationSample] Line 0 started",
+    "[Info][ConversationSample] Line 0 skipped to the end",
+    "[Info][ConversationSample] Line 1 started",
+    "[Info][ConversationSample] Line 1 is fully shown",
+    "[Info][ConversationSample] Line 2 started",
+    "[Info][ConversationSample] Line 2 skipped to the end",
+    "[Info][ConversationSample] Line 2: chose 1",
+    "[Info][ConversationSample] Line 4 started",
+    "[Info][ConversationSample] Line 4 skipped to the end",
+    "[Info][ConversationSample] Dialogue finished"};
+constexpr const char* const DialogueShotInjections[] = {"4:South", "10:South", "110:South",
+                                                        "116:South", "124:DPadDown"};
+// 채팅: 쓰다 만 글자를 보내기 버튼으로 보내고, 빈 입력란에서 한 번 더 눌러도 보내지 않으며, 닫는다.
+constexpr const char* const ChatFlowInjections[] = {"4:DPadRight", "10:South", "16:DPadRight",
+                                                    "22:South", "30:East"};
+constexpr StringView ChatFlowLines[] = {"[Info][ConversationSample] Chat opened with 3 messages",
+                                        "[Info][ConversationSample] Message sent, 4 messages",
+                                        "[Info][ConversationSample] Chat closed with 4 messages"};
+constexpr const char* const ChatShotInjections[] = {"4:DPadRight", "10:South"};
+// 자막: 이어지는 두 줄, 밀리는 낮은 우선순위(2 → 3), 함께 보이는 다른 종류(4), 뜨지 않는 5번이다.
+constexpr StringView SubtitleFlowLines[] = {
+    "[Info][ConversationSample] Subtitle reel started with 6 cues",
+    "[Info][ConversationSample] Subtitle 0 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle 1 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle 2 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle 4 is visible as closed caption",
+    "[Info][ConversationSample] Subtitle 3 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle reel finished"};
+
+constexpr ConversationCheck ConversationChecks[] = {
+    {"dialogue skips, advances, takes the second choice and finishes with the pad",
+     "--conversation=dialogue", DialogueFlowInjections, "150", DialogueFlowLines,
+     "[Info][ConversationSample] Line 3 started", DialogueShotInjections, "130",
+     "/../../SandboxDialogueFlow.png", "/../../SandboxDialogue.png"},
+    {"chat sends the draft once with the send button and closes with the pad",
+     "--conversation=chat", ChatFlowInjections, "36", ChatFlowLines,
+     "[Info][ConversationSample] Message sent, 5 messages", ChatShotInjections, "18",
+     "/../../SandboxChatFlow.png", "/../../SandboxChat.png"},
+    {"subtitles appear in order, by priority and by type", "--conversation=subtitles",
+     Span<const char* const>(), "390", SubtitleFlowLines,
+     "[Info][ConversationSample] Subtitle 5 is visible", Span<const char* const>(), "270",
+     "/../../SandboxSubtitlesFlow.png", "/../../SandboxSubtitles.png"}};
+
+// 대화 견본 하나를 흐름 실행과 캡처 실행으로 본다. 실패 수(0·1)나 NOT RUN(2)이다.
+uint32 CheckConversation(StringView root, const ConversationCheck& check) noexcept {
+    SystemAllocator allocator;
+    String flowCapture(allocator);
+    String shotCapture(allocator);
+    if (!flowCapture.TryAppend(root) || !flowCapture.TryAppend(check.flowCapture) ||
+        !shotCapture.TryAppend(root) || !shotCapture.TryAppend(check.shotCapture)) {
+        printf("  [FAIL] engine host: sandbox %s (could not build the arguments)\n", check.name);
+        return 1;
+    }
+
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun flow =
+        RunPauseMenuChild(root, flowCapture.View(), check.flowInjections, check.flowCaptureAfter,
+                          errorText, sizeof(errorText), check.argument, ConversationFrames);
+    if (flow.unsupported) {
+        printf("  [NOT RUN] engine host: sandbox %s (this platform cannot start processes)\n",
+               check.name);
+        return 2;
+    }
+
+    const bool flowClean =
+        flow.exited && flow.code == 0 &&
+        !flow.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool ordered = SandboxLinesInOrder(flow.stderrText, check.lines);
+    const bool absent = !flow.stderrText.Contains(check.absent, StringComparison::CaseSensitive);
+    const bool flowPassed = flowClean && ordered && absent;
+    printf("  [%s] engine host: sandbox %s (D3D12)\n", flowPassed ? "PASS" : "FAIL", check.name);
+    if (!flowPassed) {
+        printf("    exit %u, no error lines %d, lines in order %d, no unexpected line %d, "
+               "stderr:\n%.*s\n",
+               flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, absent ? 1 : 0,
+               static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
+        return 1;
+    }
+
+    const ChildRun shot =
+        RunPauseMenuChild(root, shotCapture.View(), check.shotInjections, check.shotCaptureAfter,
+                          errorText, sizeof(errorText), check.argument, ConversationFrames);
+    raster::DecodeResult decoded(allocator);
+    const bool captured =
+        shot.exited && shot.code == 0 && LoadPng(allocator, shotCapture.CStr(), decoded);
+    const bool shotClean =
+        !shot.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool shotPassed = captured && shotClean;
+    printf("  [%s] engine host: sandbox conversation capture (%s)\n", shotPassed ? "PASS" : "FAIL",
+           shotCapture.CStr());
+    if (!shotPassed) {
+        printf("    exit %u, captured %d, no error lines %d, stderr:\n%.*s\n", shot.code,
+               captured ? 1 : 0, shotClean ? 1 : 0, static_cast<int>(shot.stderrText.ByteCount()),
+               shot.stderrText.Data());
+        return 1;
+    }
+
+    return 0;
+}
+
+// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이나 글꼴이
+// 없으면 NOT RUN(2), 하나라도 실패하면 1이다.
+uint32 CheckSandboxConversations() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox conversations (no TestContent cook)\n");
+        return 2;
+    }
+
+    if (!SandboxFonts::IsSupported()) {
+        printf("  [NOT RUN] engine host: sandbox conversations (this build has no text fonts)\n");
+        return 2;
+    }
+
+    uint32 result = 0;
+    for (const ConversationCheck& check : ConversationChecks) {
+        const uint32 checked = CheckConversation(root.View(), check);
+        result = checked == 1 || result == 1 ? 1 : math::Max(result, checked);
+    }
+
+    return result;
+}
+
 // HUD 화소 검사(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 3항)의 값이다.
 // 기준은 UiDemo `--pixel-check` 장면 SandboxHud의 기준 이미지(쿠킹 루트 기준 상대 경로)이고,
 // 동작 표시줄 자리(오른쪽 아래 — UiDemo에는 플레이어가 없어 빈다)는 대조에서 뺀다.
@@ -4127,8 +4306,12 @@ uint32 RunGameHudSelfTest() noexcept {
     const uint32 input = CheckHudUiOnlyInput();
     const uint32 menu = CheckSandboxPauseMenu();
     const uint32 inventory = CheckSandboxInventory();
+    const uint32 conversations = CheckSandboxConversations();
     const uint32 pixels = CheckSandboxHudPixels();
-    return hud == 1 || input == 1 || menu == 1 || inventory == 1 || pixels == 1 ? 1u : hud;
+    return hud == 1 || input == 1 || menu == 1 || inventory == 1 || conversations == 1 ||
+                   pixels == 1
+               ? 1u
+               : hud;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {

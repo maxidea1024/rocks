@@ -36,6 +36,7 @@
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
+#include <UiConversationSampleTools/ConversationSampleContentCommandlet.h>
 #include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfImporterSet.h>
@@ -460,6 +461,14 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered = registry.Register({inventory_sample::InventoryContentCommandName,
                                     "Write the inventory sample screen assets and save them.",
                                     &inventory_sample::RunInventoryContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered =
+        registry.Register({conversation_sample::ConversationContentCommandName,
+                           "Write the dialogue and chat sample assets and save them.",
+                           &conversation_sample::RunConversationContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

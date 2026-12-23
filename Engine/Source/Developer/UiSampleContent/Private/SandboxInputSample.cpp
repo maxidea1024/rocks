@@ -1,12 +1,11 @@
 #include <UiSampleContent/SandboxInputSample.h>
 
 #include <Base/InitializerList.h>
-#include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
-#include <Localization/CodeTextId.h>
 #include <Object/ObjectRegistry.h>
 #include <RasterCodec/RasterEncode.h>
 #include <UiRender/VectorImageRaster.h>
+#include <UiSampleContent/WidgetAssetBuilder.h>
 #include <UiScreens/InputIconSet.generated.h>
 
 namespace rocks::ui {
@@ -128,37 +127,19 @@ Result<void> EncodeSandboxIcon(Allocator& allocator, const SandboxIconImage& ima
     return raster::EncodePng(raster, allocator, png);
 }
 
-// asset(InputAction)에 Boolean 값과 고정 id 문구 description을 준다.
-Result<void> BuildSandboxAction(ObjectRegistry& objects, ObjectHandle asset, Guid textId,
-                                StringView displayName) noexcept {
-    const ObjectAccessContext access = objects.OwnerAccess();
-    ObjectAccessScope scope(access);
-    auto borrow = objects.ResolveForWrite<input::InputAction>(access, asset);
-    if (!borrow) {
-        return Result<void>::Failure(borrow.Error());
-    }
-
-    auto name = Text::Localized(textId, CodeTextSourceRevision(displayName), displayName);
-    if (!name) {
-        return Result<void>::Failure(name.Error());
-    }
-
-    input::InputAction& action = *borrow.Value().Get().Value();
-    action.settings.description = Move(name.Value());
-    action.settings.valueType = input::InputValueType::Boolean;
-    return Result<void>::Success();
-}
-
 Result<void> BuildSandboxJumpAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
-    return BuildSandboxAction(objects, asset, SandboxJumpTextId, SandboxJumpDisplayName);
+    return commandlet_host::BuildButtonAction(objects, asset, SandboxJumpTextId,
+                                              SandboxJumpDisplayName);
 }
 
 Result<void> BuildSandboxPauseAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
-    return BuildSandboxAction(objects, asset, SandboxPauseTextId, SandboxPauseDisplayName);
+    return commandlet_host::BuildButtonAction(objects, asset, SandboxPauseTextId,
+                                              SandboxPauseDisplayName);
 }
 
 Result<void> BuildSandboxInventoryAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
-    return BuildSandboxAction(objects, asset, SandboxInventoryTextId, SandboxInventoryDisplayName);
+    return commandlet_host::BuildButtonAction(objects, asset, SandboxInventoryTextId,
+                                              SandboxInventoryDisplayName);
 }
 
 Result<void> BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle context,
