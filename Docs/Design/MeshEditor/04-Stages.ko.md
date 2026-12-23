@@ -49,7 +49,9 @@
 | MXR12 | Strata(29장 Inspector) | `PerPlatformFloat`·`PerPlatformInt32`·`PerPlatformBool` 행을 UE 모양으로: 머리 행의 기본값 칸과 덮어쓰기 더하기 메뉴, 덮어쓰기마다 값 칸과 지우기 단추 행(UE `FPerPlatformPropertyCustomNodeBuilder`). 메시뿐 아니라 텍스처 등 모든 Details에 적용된다. **구현**(29장 ST6d8 — 물리 세션) | MX2c 전 |
 | MXR13 | Strata(33장 에셋 창·끝내기 사슬) | 에셋 편집기 창을 닫기 전에 묻는 연결점 `AssetEditorContent::hasUnapplied`·`confirmClose`와 에디터 끝내기 사슬의 에셋 창 물음(UE `OnRequestClose`·`CanCloseManager` — 9.7절, 계약은 RocksStrata 33.15절). **구현**(물리 세션) | MX2c2 |
 | MXR14 | 에셋 시스템(7장 저장)·Strata(19장) | 실행 취소 기록이 남은 패키지를 저장할 때 참조가 끊긴 bulk를 메모리에 남겨, 저장 뒤 실행 취소가 원본 메시를 되찾게 하기(9.8절 5). **구현**(물리 세션). 설계는 AssetSystem 23장(UB1·UB2) | MX2c3 |
-| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함) | MX5 |
+| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함). 렌더 세션과 합의: MXR15·MXR16과 함께 물리 세션이 구현(MX5r) | MX5 |
+| MXR15 | 렌더(49장) | picking 점 결과에 섹션 번호(13.3절). 물리 세션이 구현 | MX5b |
+| MXR16 | 렌더(49장) | 인스턴스마다 섹션 숨김과 외곽선에서 빼기(13.3절 — MXR2의 섹션 숨기기를 대신한다). 물리 세션이 구현 | MX5b·MX6 |
 
 ### 4.4 시험
 
@@ -67,4 +69,5 @@
   - `disabled`: 쿠킹 렌더 섹션에 실림, 섹션 쿠킹 키가 바뀜, 삼각형은 그대로.
   - 실패하면 메시 바이트가 그대로(직렬화 비교).
 - **MX4:** EditorTests — 콤보 항목 글("None", "{이름} - LOD{n}")과 고르기 → 바인딩·undo·redo, 묶기 실패 때 "None". self-test — Clothing 탭 열기(떠 있는 창), 마스크 행. 스냅샷 직접 확인.
-- **MX5–MX9:** 단계 세부에서 정한다(화면은 스냅샷을 직접 본다, 비동기는 완료 이벤트로 기다린다).
+- **MX5:** 13.9절.
+- **MX6–MX9:** 단계 세부에서 정한다(화면은 스냅샷을 직접 본다, 비동기는 완료 이벤트로 기다린다).
