@@ -3133,6 +3133,14 @@ void WakeMessageWait() noexcept {
     }
 }
 
+bool IsApplicationForeground() noexcept {
+    // 포커스가 옮겨 가는 동안은 앞 창이 없을 수 있다. 그때는 앞이 아니다.
+    const HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    return window != nullptr && GetWindowThreadProcessId(window, &process) != 0 &&
+           process == GetCurrentProcessId();
+}
+
 bool EnableHighDpiAwareness() noexcept {
     return SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE;
 }

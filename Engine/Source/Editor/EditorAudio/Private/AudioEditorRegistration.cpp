@@ -23,6 +23,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
+#include <PlatformWindow/Window.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
 #include <SoundGraph/SoundGraphPatch.generated.h>
@@ -65,6 +66,9 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     auto frame = shell.extensions.RegisterFrameExtension(
         {.owner = "EditorAudio",
          .update = Delegate<void()>::CreateLambda([this]() noexcept {
+             const bool foreground = platform::IsApplicationForeground();
+             player_.SetForeground(foreground);
+             tryout_.SetForeground(foreground);
              player_.Tick();
              editors_.Tick();
          }),
@@ -80,6 +84,13 @@ Result<void> AudioEditorRegistration::Register(const Shell& shell, ModuleLease l
     }
 
     frame_ = Move(frame.Value());
+    if (auto tryout = tryout_.Register(shell.extensions, lease); !tryout) {
+        Log::Error(LogEditorAudio, "The Tryout game sound could not be registered ({Error})",
+                   ErrorCodeName(tryout.Error()));
+        Release();
+        return tryout;
+    }
+
     if (auto editors = editors_.Register({.extensions = shell.extensions,
                                           .kinds = shell.kinds,
                                           .commands = shell.commands,
@@ -164,6 +175,7 @@ void AudioEditorRegistration::Release() noexcept {
 
     // 편집기 창이 재생기를 쓰므로 재생기보다 먼저 놓는다.
     editors_.Release();
+    tryout_.Release();
     frame_.Reset();
     player_.Detach();
     registered_ = false;

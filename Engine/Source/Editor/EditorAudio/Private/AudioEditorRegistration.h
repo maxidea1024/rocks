@@ -2,6 +2,7 @@
 
 #include "SoundGraphEditorRegistration.h"
 #include "SoundPreviewPlayer.h"
+#include "TryoutAudio.h"
 
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Result.h>
@@ -18,7 +19,8 @@ class MenuRegistry;
 class ShellExtensions;
 
 // 오디오 에디터 모듈의 셸 등록이다(Docs/Design/AudioSystem 3.60.5절): 오디오 에셋 종류와 그
-// 미리듣기, 사운드 문맥 메뉴, 미리듣기와 편집기의 프레임 확장, SoundGraph 편집기를 올리고 놓는다.
+// 미리듣기, 사운드 문맥 메뉴, 미리듣기와 편집기의 프레임 확장, SoundGraph 편집기, Tryout의 게임
+// 소리(3.60c.3절)를 올리고 놓는다.
 // 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
@@ -45,11 +47,12 @@ public:
     AudioEditorRegistration(const AudioEditorRegistration&) = delete;
     AudioEditorRegistration& operator=(const AudioEditorRegistration&) = delete;
 
-    // 프레임 확장, 편집기, 종류, 메뉴를 올린다. 오류: 두 번 AlreadyExists, 각 등록의 오류(올린 것은
-    // 모두 놓는다).
+    // 프레임 확장, Tryout 소리, 편집기, 종류, 메뉴를 올린다. 오류: 두 번 AlreadyExists, 각 등록의
+    // 오류(올린 것은 모두 놓는다).
     Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
 
-    // 메뉴, 종류, 편집기, 프레임 확장을 놓는다. 재생 중이면 끝낸다. 올리지 않았으면 할 일이 없다.
+    // 메뉴, 종류, 편집기, Tryout 소리, 프레임 확장을 놓는다. 재생과 도는 Tryout을 끝낸다. 올리지
+    // 않았으면 할 일이 없다.
     void Release() noexcept;
 
     bool IsRegistered() const noexcept {
@@ -60,11 +63,16 @@ public:
         return player_;
     }
 
+    TryoutAudio& Tryout() noexcept {
+        return tryout_;
+    }
+
 private:
     // 오디오 종류 수다(종류 테이블과 같다).
     static constexpr usize KindCount = 6;
 
     SoundPreviewPlayer player_;
+    TryoutAudio tryout_;
     SoundGraphEditorRegistration editors_;
     AssetKindToken kinds_[KindCount];
     MenuOwnerToken menus_;

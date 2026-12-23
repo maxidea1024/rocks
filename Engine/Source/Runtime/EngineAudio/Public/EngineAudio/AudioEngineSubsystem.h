@@ -686,6 +686,19 @@ public:
         foreground_ = foreground;
     }
 
+    // 이 엔진의 전체 음량에 잠시 곱하는 값이다(UE SetTransientPrimaryVolume). 저장하지 않고
+    // audio.master.volume은 그대로다. 게임이 그 값을 바꿔도 이 배수는 남는다. 다음 프레임 끝부터
+    // 걸리고, 첫 프레임 전에 정하면 소리가 새지 않는다. 기본은 1이다. 유한하지 않거나 0–1 밖이면
+    // InvalidArgument이고 앞 값이 남는다.
+    //
+    // 사용 예(에디터가 게임 소리를 끈다):
+    //   (void)audio->SetTransientMasterVolume(0.0f);
+    Result<void> SetTransientMasterVolume(float volume) noexcept;
+
+    float TransientMasterVolume() const noexcept {
+        return transientMasterVolume_;
+    }
+
     // 엔진 디코더 테이블이다(Docs/Design/AudioSystem 3.37.1절). Initialize가 내장 PCM16·ADPCM에
     // 호스트 디코더 등록부(AudioDecoderRegistry — codec 모듈이 Startup에서 채운다)의 factory를 더해
     // 만든다. 장치가 없는 실행에서도 만든다. 쿠킹 데이터 디코드(SoundClip::LoadCookedPcm)에 넘긴다.
@@ -1145,6 +1158,7 @@ private:
     // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
     audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
+    float transientMasterVolume_ = 1.0f;
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).
     bool hasSettings_ = false;

@@ -125,6 +125,9 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
         CHECK(shell.HasPlaybackMenu(each.type) == each.preview);
     }
 
+    CHECK(shell.extensions.TryoutExtensionCount() == 1);
+    CHECK(registration.Tryout().Audio() == nullptr);
+
     // 재생하기 전에는 엔진이 없고 재생 중인 것도 없다.
     const editor::AssetPreview* preview = shell.kinds.Preview(ObjectTypeIdOf<SoundClip>());
     REQUIRE(preview != nullptr);
@@ -139,6 +142,7 @@ TEST(EditorAudio_RegistersKindsWithPreview) {
 
     registration.Release();
     CHECK(!registration.IsRegistered() && shell.kinds.Count() == 0);
+    CHECK(shell.extensions.TryoutExtensionCount() == 0);
     REQUIRE(other.Register(shell.Shell(), {}));
     other.Release();
     CHECK(shell.kinds.Count() == 0);

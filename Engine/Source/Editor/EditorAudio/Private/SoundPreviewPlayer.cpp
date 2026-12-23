@@ -117,6 +117,7 @@ Result<void> SoundPreviewPlayer::StartEngine(EditorAssetSession& session) noexce
     }
 
     engine_ = Move(made.Value());
+    SetForeground(foreground_);
     return Result<void>::Success();
 }
 
@@ -374,6 +375,13 @@ void SoundPreviewPlayer::ForgetPlayback() noexcept {
 bool SoundPreviewPlayer::NeedsFrames() const noexcept {
     const AudioEngineSubsystem* audio = Audio();
     return audio != nullptr && audio->Stats().livePlaybacks != 0;
+}
+
+void SoundPreviewPlayer::SetForeground(bool foreground) noexcept {
+    foreground_ = foreground;
+    if (AudioEngineSubsystem* audio = Audio(); audio != nullptr) {
+        audio->SetApplicationForeground(foreground);
+    }
 }
 
 void SoundPreviewPlayer::Tick() noexcept {

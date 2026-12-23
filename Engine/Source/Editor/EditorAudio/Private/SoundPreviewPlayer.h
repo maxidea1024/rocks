@@ -130,6 +130,9 @@ public:
     // asset의 이름이다(논리 경로의 끝 — 색인에 없으면 id).
     Text NameOf(AssetId asset) const noexcept;
 
+    // 에디터가 앞 앱인지다. 뒤로 가면 소리를 audio.unfocused.volume만큼 줄인다. 처음은 참이다.
+    void SetForeground(bool foreground) noexcept;
+
     // 재생 중이거나 사라지는 소리가 남았으면 엔진 프레임 하나를 돈다.
     void Tick() noexcept;
     bool NeedsFrames() const noexcept;
@@ -167,6 +170,7 @@ private:
     EditorSoundPreparer preparer_;
     EngineSubsystemType subsystems_[1]{};
     UniquePtr<Engine> engine_;
+    bool foreground_ = true;
     AssetId playing_{};
     PlaybackHandle handle_;
     // 재생을 시작한 스냅숏의 출력 채널 수다.

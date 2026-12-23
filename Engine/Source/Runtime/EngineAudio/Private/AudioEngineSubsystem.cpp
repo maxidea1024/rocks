@@ -2656,7 +2656,16 @@ float AudioEngineSubsystem::MasterGainTarget(Engine& engine) const noexcept {
         unfocused = UnfocusedVolumeVar.Get();
     }
 
-    return volume * (foreground_ ? 1.0f : unfocused);
+    return volume * transientMasterVolume_ * (foreground_ ? 1.0f : unfocused);
+}
+
+Result<void> AudioEngineSubsystem::SetTransientMasterVolume(float volume) noexcept {
+    if (!math::IsFinite(volume) || volume < 0.0f || volume > 1.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    transientMasterVolume_ = volume;
+    return Result<void>::Success();
 }
 
 void AudioEngineSubsystem::SubmitCurrent() noexcept {

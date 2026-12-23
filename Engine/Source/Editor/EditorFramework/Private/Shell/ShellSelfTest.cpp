@@ -4029,9 +4029,9 @@ int32 RunShellSelfTest(
         expect(static_cast<bool>(pickDirector), "the Sparks Director pick is prepared");
         const TryoutDirectorPick noPick;
         const TryoutDirectorPick& pick = pickDirector ? pickDirector.Value() : noPick;
-        expect(
-            RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings, pick),
-            "the Tryout checks pass");
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
+                                 settings, pick),
+               "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             settings, assets.Names(), expect);
         CheckStaticMeshPreview(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
