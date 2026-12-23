@@ -241,6 +241,50 @@ TEST(TerrainSculptPanel_RampCells) {
     CHECK(!add->IsEnabled());
 }
 
+// Mirror의 줄은 UE의 차례다. Apply는 선이 지형 안에 있어야 켜진다.
+TEST(TerrainSculptPanel_MirrorCells) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SculptPanelScene scene(env);
+    REQUIRE(scene.StartSculpt(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(mode.SetTool(TerrainToolKind::Mirror) && scene.Update());
+    REQUIRE(scene.Rows().RootCount() == 1);
+    CHECK(scene.HasCategory(
+        0, "Tool Settings",
+        {{"mirrorPoint", "mirror.operation", "MirrorButtons", "mirror.smoothingWidth"}}));
+    const SharedPtr<ui::Element> cell = scene.MakeCell("MirrorButtons");
+    auto* recenter = Part<ui::Button>(cell, 0);
+    auto* apply = Part<ui::Button>(cell, 1);
+    REQUIRE(recenter != nullptr && apply != nullptr);
+    REQUIRE(scene.Update());
+    CHECK(recenter->IsEnabled() && apply->IsEnabled());
+
+    REQUIRE(mode.Settings().SetMirrorPoint(Vec2d(-3.0, 2.0), "Test") && scene.Update());
+    CHECK(!apply->IsEnabled());
+    PressElement(*recenter);
+    REQUIRE(scene.Update());
+    CHECK(apply->IsEnabled());
+    CHECK(mode.Settings().History().NextUndoTitle() == StringView("Center Mirror Point"));
+
+    TransactionHistory& level = scene.tools.setup.History();
+    const usize undo = level.UndoCount();
+    PressElement(*apply);
+    CHECK(level.UndoCount() == undo + 1);
+    CHECK(level.NextUndoTitle() == StringView("Terrain Editing: Mirror Terrain"));
+    REQUIRE(scene.Update());
+
+    // 까닭은 창으로 알린다.
+    REQUIRE(SetTerrainEditLayerLocked(
+        scene.tools.setup.GetWorld(),
+        PartsInfo(scene.tools.setup.GetWorld(), scene.tools.guid)->Owner(),
+        scene.tools.target->EditLayer(), true));
+    PressElement(*apply);
+    REQUIRE(scene.blocks.Size() == 1);
+    CHECK(scene.blocks[0] == TerrainEditBlock::LayerLocked);
+    CHECK(level.UndoCount() == undo + 1);
+}
+
 TEST(TerrainSculptPanel_RowsFollowBrush) {
     AssetEnv env;
     REQUIRE(env.Ready());

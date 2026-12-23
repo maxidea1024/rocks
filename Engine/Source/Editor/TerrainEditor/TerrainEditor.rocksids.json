@@ -45,6 +45,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::mirror",
+      "id": "c0ebc8010d4e4b3f82024d4e37d38bc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::sculpt",
       "id": "8bba8aeb4a6c402abc4a7ebb8e9f6eb0",
       "aliases": [],
@@ -124,6 +131,20 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::material",
       "id": "9f2a4eab07d64318bdd688a3bc6f3349",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::mirror",
+      "id": "4700fe30ab8d4c6abdc2c405bd5f14fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::mirrorPoint",
+      "id": "19dd4bbc30bd411ba2f3088620e32cbf",
       "aliases": [],
       "retired": false
     },

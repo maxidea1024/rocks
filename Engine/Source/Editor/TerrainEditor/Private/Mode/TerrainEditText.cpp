@@ -37,6 +37,10 @@ constexpr TextLiteral EditBlockNoBrushImage = Loc(
 constexpr TextLiteral EditBlockNoRampPoints =
     Loc("TerrainEditor.Blocked.NoRampPoints",
         "Cannot apply ramp, make sure 2 control points are used.");
+constexpr TextLiteral EditBlockNoMirrorLine =
+    Loc("TerrainEditor.Blocked.NoMirrorLine",
+        "Cannot mirror because the mirror point is not inside the terrain. Press \"Recenter\" to "
+        "move it to the center.");
 constexpr TextLiteral EditBlockNoHoleMaterial =
     Loc("TerrainEditor.Blocked.NoHoleMaterial",
         "Holes cannot be painted here because the component or terrain material under the brush "
@@ -100,6 +104,11 @@ constexpr TextLiteral VisibilityToolTipText =
     Loc("TerrainEditor.Tool.Visibility.Description",
         "Mask out the visibility and collision of areas of the terrain. Click to cut holes, "
         "Shift+Click to fill them. The material needs a Terrain Visibility Mask node.");
+constexpr TextLiteral MirrorToolNameText = Loc("TerrainEditor.Tool.Mirror", "Mirror");
+constexpr TextLiteral MirrorToolTipText =
+    Loc("TerrainEditor.Tool.Mirror.Description",
+        "Copy one side of a terrain to the other side so that you can easily mirror or rotate the "
+        "terrain geometry along the X or Y axis.");
 constexpr TextLiteral MaskToolNameText = Loc("TerrainEditor.Tool.Mask", "Region Selection");
 constexpr TextLiteral MaskToolTipText =
     Loc("TerrainEditor.Tool.Mask.Description",
@@ -140,6 +149,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockNoBrushImage);
     case TerrainEditBlock::NoRampPoints:
         return Text(EditBlockNoRampPoints);
+    case TerrainEditBlock::NoMirrorLine:
+        return Text(EditBlockNoMirrorLine);
     case TerrainEditBlock::NoHoleMaterial:
         return Text(EditBlockNoHoleMaterial);
     case TerrainEditBlock::None:
@@ -198,6 +209,8 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(NoiseToolNameText);
     case TerrainToolKind::Visibility:
         return Text(VisibilityToolNameText);
+    case TerrainToolKind::Mirror:
+        return Text(MirrorToolNameText);
     case TerrainToolKind::Mask:
         return Text(MaskToolNameText);
     }
@@ -233,6 +246,8 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(NoiseToolTipText);
     case TerrainToolKind::Visibility:
         return Text(VisibilityToolTipText);
+    case TerrainToolKind::Mirror:
+        return Text(MirrorToolTipText);
     case TerrainToolKind::Mask:
         return Text(MaskToolTipText);
     }

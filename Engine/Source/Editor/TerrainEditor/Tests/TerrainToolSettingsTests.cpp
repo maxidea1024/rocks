@@ -556,6 +556,75 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     CHECK(scene.Warnings() == 1 && scene.Errors() == 0);
 }
 
+// Mirror의 방식과 폭은 저장하고, 지형마다 다른 선의 자리는 저장하지 않는다.
+TEST(TerrainToolSettings_PreferencesKeepMirror) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.mirror == TerrainMirrorValues{});
+    values.mirror.operation = TerrainMirrorOperation::RotatePlusYToMinusY;
+    values.mirror.smoothingWidth = 12;
+    REQUIRE(preferences.Save(values));
+    const String saved = scene.UserFile();
+    CHECK(!saved.View().Contains("mirrorPoint"));
+
+    REQUIRE(scene.MakeConfig(env.allocator, true));
+    REQUIRE(config::AddUserFileText(*scene.config, config::UserChangeTag, "Editor", "<saved>",
+                                    saved.View()));
+    REQUIRE(scene.config->Sync());
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK((reloaded.Load() == values));
+    REQUIRE(scene.Assign("Editor.TerrainEditor.mirror.smoothingWidth", "1000000"));
+    const TerrainMirrorValues clamped = reloaded.Load().mirror;
+    CHECK(clamped.smoothingWidth == TerrainMirrorValues::MaxSmoothingWidth);
+    CHECK(clamped.operation == TerrainMirrorOperation::RotatePlusYToMinusY);
+    CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
+}
+
+// 편집 모드가 놓는 처음 자리는 undo에 남지 않는다. 문서의 revision은 올라 화면이 따라온다.
+TEST(TerrainToolSettings_MirrorPoint) {
+    AssetEnv env;
+    REQUIRE(env.Ready() && RegisterToolTestTypes(env.modules));
+    TerrainToolDocument document(env.allocator);
+    REQUIRE(document.Start(env.types, &env.names, {}));
+    const auto point = [&document]() noexcept {
+        auto borrow = document.Read();
+        CHECK(borrow);
+        auto settings =
+            borrow ? borrow.Value().Get() : Result<TerrainToolSettings*>::Failure(borrow.Error());
+        return settings ? settings.Value()->mirrorPoint : Vec2d();
+    };
+    const uint64 revision = document.Document().Revision();
+    REQUIRE(document.PlaceMirrorPoint(Vec2d(10.5, 7.0)));
+    CHECK(point() == Vec2d(10.5, 7.0));
+    CHECK(document.History().UndoCount() == 0);
+    const uint64 placed = document.Document().Revision();
+    CHECK(placed > revision);
+    REQUIRE(document.PlaceMirrorPoint(Vec2d(10.5, 7.0)));
+    CHECK(document.Document().Revision() == placed);
+
+    REQUIRE(document.SetMirrorPoint(Vec2d(3.0, 7.0), "Move"));
+    REQUIRE(document.SetMirrorPoint(Vec2d(3.0, 7.0), "Move"));
+    CHECK(document.History().UndoCount() == 1);
+    CHECK(document.History().NextUndoTitle() == StringView("Move"));
+    REQUIRE(document.History().Undo());
+    CHECK(point() == Vec2d(10.5, 7.0));
+
+    const Vec2d bad(platform::PlatformMath::QuietNaN<double>(), 0.0);
+    CHECK(document.SetMirrorPoint(bad, "Move").Error() == ErrorCode::InvalidArgument);
+    CHECK(document.PlaceMirrorPoint(bad).Error() == ErrorCode::InvalidArgument);
+    {
+        editor::TransactionScope drag(document.History(), "Drag");
+        REQUIRE(drag.IsOpen());
+        CHECK(document.PlaceMirrorPoint(Vec2d(1.0, 1.0)).Error() == ErrorCode::Busy);
+    }
+
+    CHECK(point() == Vec2d(10.5, 7.0));
+}
+
 // 붓 그림 값은 struct 하나로, 텍스처는 경로로 저장된다. 기본 텍스처는 비워 둔다.
 TEST(TerrainToolSettings_PreferencesKeepBrushImage) {
     AssetEnv env;

@@ -80,8 +80,9 @@ TEST(TerrainBrushSizing_ToolTable) {
         CHECK(!tools.IsEmpty());
         for (const TerrainToolKind kind : tools) {
             CHECK(TerrainToolModeOf(kind) == mode);
-            // 경사로는 점 둘로 만들어 붓이 없다.
-            const bool hasBrush = mode == TerrainToolMode::Sculpt && kind != TerrainToolKind::Ramp;
+            // 경사로는 점 둘로, Mirror는 선 하나로 만들어 붓이 없다.
+            const bool hasBrush = mode == TerrainToolMode::Sculpt &&
+                                  kind != TerrainToolKind::Ramp && kind != TerrainToolKind::Mirror;
             const bool isHeight =
                 hasBrush && kind != TerrainToolKind::Visibility && kind != TerrainToolKind::Mask;
             CHECK(TerrainSculptToolOf(kind).HasValue() == isHeight);

@@ -1,4 +1,4 @@
-// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절, 8.9.3–8.9.6절).
+// 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절, 8.9.3–8.9.7절).
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -80,6 +80,10 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
 
     // 자리가 없어도 누름을 먹는다. 넘기면 선택까지 가서 고른 Actor가 바뀐다.
     press_ = Press::Ignored;
+    if (kind_ == TerrainToolKind::Mirror) {
+        return true; // gizmo와 단추, Enter만 쓴다
+    }
+
     const Ray<double> ray = projection->PixelToRay(pointer.pixel);
     if (block != TerrainEditBlock::None) {
         // Sculpt 탭의 도구는 지형을 누른 때만 까닭을 알린다(UE).
@@ -242,15 +246,16 @@ bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
 
     bool isTaken = false;
     const bool isPlain = !key.modifiers.control && !key.modifiers.alt;
+    const bool isRamp = kind_ == TerrainToolKind::Ramp;
     if (key.key == input::Key::Escape) {
         isTaken = CancelCurrent();
-    } else if (kind_ == TerrainToolKind::Ramp && isPlain && modes_.CanEdit()) {
+    } else if (isPlain && modes_.CanEdit() && (isRamp || kind_ == TerrainToolKind::Mirror)) {
         if (key.key == input::Key::Enter) {
             isTaken = true;
             if (!key.repeat) {
-                ApplyRamp(view);
+                isRamp ? ApplyRamp(view) : ApplyMirror(view);
             }
-        } else if (key.key == input::Key::End) {
+        } else if (isRamp && key.key == input::Key::End) {
             isTaken = SnapRampPoint();
         }
     }
@@ -269,6 +274,8 @@ bool TerrainEditMode::CancelCurrent() noexcept {
         EndFlattenPick(false);
     } else if (ramp_->IsDragging()) {
         ramp_->Cancel(); // gizmo로 끄는 중이다
+    } else if (mirror_->IsDragging()) {
+        mirror_->Cancel();
     } else if (!ramp_->Points().IsEmpty()) {
         ramp_->Clear();
     } else {
@@ -419,6 +426,10 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return AppendRamp(elements);
     }
 
+    if (kind_ == TerrainToolKind::Mirror) {
+        return mirror_->AppendElements(elements);
+    }
+
     // 붓 도구의 붓은 지형 표시가 그린다.
     TerrainTool* tool = ActiveTool();
     return tool == nullptr || brushKeys_.IsEmpty()
@@ -480,15 +491,21 @@ editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
         return nullptr;
     }
 
-    if (kind_ == TerrainToolKind::Ramp) {
+    switch (kind_) {
+    case TerrainToolKind::New:
+        return new_.Get();
+    case TerrainToolKind::Ramp:
         return ramp_.Get();
+    case TerrainToolKind::Mirror:
+        return mirror_.Get();
+    default:
+        return nullptr;
     }
-
-    return kind_ == TerrainToolKind::New ? new_.Get() : nullptr;
 }
 
 bool TerrainEditMode::AllowsSelection(ObjectHandle actor) const noexcept {
-    return !(TerrainGuidOf(actor) == Guid{});
+    // Mirror의 누름은 아무것도 고르지 않는다(UE IsSelectionAllowed).
+    return kind_ != TerrainToolKind::Mirror && !(TerrainGuidOf(actor) == Guid{});
 }
 
 editor::EditorModeEditState

@@ -1,4 +1,4 @@
-// 지형 패널의 Sculpt 탭 줄(Docs/Design/Terrain 8.9.3–8.9.6절): 도구와 붓마다 보이는 설정, 붓
+// 지형 패널의 Sculpt 탭 줄(Docs/Design/Terrain 8.9.3–8.9.7절): 도구와 붓마다 보이는 설정, 붓
 // 종류와 감쇠 모양 단추, 붓 크기 칸, 선택 영역을 비우는 단추.
 #include "TerrainPanelLayout.h"
 
@@ -96,7 +96,7 @@ constexpr uint32 SculptToolBit(TerrainToolKind tool) noexcept {
 }
 
 constexpr uint32 SculptRampOnly = SculptToolBit(TerrainToolKind::Ramp);
-constexpr uint32 SculptEveryBrushTool = ~SculptRampOnly;
+constexpr uint32 SculptEveryBrushTool = ~(SculptRampOnly | SculptToolBit(TerrainToolKind::Mirror));
 // 구멍은 있거나 없으므로 정도와 되풀이를 정하는 줄이 없다.
 constexpr uint32 SculptRepeatingTool =
     SculptEveryBrushTool & ~SculptToolBit(TerrainToolKind::Visibility);
@@ -303,6 +303,10 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
 
     if (added && tool == TerrainToolKind::Ramp) {
         added = AddRampRows(layout, SculptToolCategory);
+    }
+
+    if (added && tool == TerrainToolKind::Mirror) {
+        added = AddMirrorRows(layout, SculptToolCategory);
     }
 
     if (added && shape_.hasHoleless) {

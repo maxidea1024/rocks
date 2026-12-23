@@ -1,6 +1,6 @@
 // 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력은
 // TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 경사로는 TerrainEditModeRamp.cpp,
-// 가져오기와 새 지형은 TerrainEditModeNew.cpp다.
+// Mirror는 TerrainEditModeMirror.cpp, 가져오기와 새 지형은 TerrainEditModeNew.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -110,6 +110,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.brushTexture.asset = stored.brushTexture;
         settings.brushImage = stored.brushImage;
         settings.sculpt = stored.sculpt;
+        settings.mirror = stored.mirror;
         settings.applyWithoutMovingSculpt = stored.applyWithoutMovingSculpt;
     };
     if (auto started = document.Value()->Start(*levels->Types(), world.Objects().Names(),
@@ -141,6 +142,12 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     // 단추와 다른 viewport가 옮긴 점을 따라온다.
     ramp_->SetOnGizmoMoved(
         Delegate<void()>::CreateLambda([this]() noexcept { modes_.RequestUpdate(); }));
+    auto mirror = UniquePtr<TerrainMirrorTool>::TryMake(allocator_, *document_, *target_);
+    if (!mirror) {
+        return Result<void>::Failure(mirror.Error());
+    }
+
+    mirror_ = Move(mirror.Value());
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -277,6 +284,7 @@ void TerrainEditMode::Stop() noexcept {
     sizing_.Reset();
     brush_.Reset();
     stroke_.Reset();
+    mirror_.Reset();
     ramp_.Reset();
     new_.Reset();
     target_.Reset();
@@ -380,6 +388,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::HydroErosion:
     case TerrainToolKind::Noise:
     case TerrainToolKind::Visibility:
+    case TerrainToolKind::Mirror:
     case TerrainToolKind::Mask:
         break;
     }
@@ -422,8 +431,13 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     pickedFlatten_ = {};
     direction_.ForgetPosition();
     ramp_->Clear();
+    mirror_->End();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
+    if (kind == TerrainToolKind::Mirror && MirrorPoint() == Optional<Vec2d>(Vec2d())) {
+        PlaceMirrorPoint();
+    }
+
     isCreatingAfterRead_ = false;
     newNotice_ = TerrainNewNotice::None;
     const Optional<TerrainToolPreferences::Values> values =
@@ -455,6 +469,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .brushTexture = value.brushTexture.asset,
         .brushImage = value.brushImage,
         .sculpt = value.sculpt,
+        .mirror = value.mirror,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt};
 }
 
@@ -755,14 +770,19 @@ Guid TerrainEditMode::TakeNewTerrain() noexcept {
 }
 
 void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
-    if (!(terrainGuid == target_->TerrainGuid())) {
+    const bool isChanged = !(terrainGuid == target_->TerrainGuid());
+    if (isChanged) {
         pickedFlatten_ = {};
         flattenCenter_ = {};
         direction_.ForgetPosition();
         ramp_->Clear();
+        mirror_->End();
     }
 
     target_->SetTerrain(terrainGuid);
+    if (isChanged) {
+        PlaceMirrorPoint();
+    }
 }
 
 void TerrainEditMode::RefreshTarget() noexcept {

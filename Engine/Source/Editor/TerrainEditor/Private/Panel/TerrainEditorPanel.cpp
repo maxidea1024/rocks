@@ -76,6 +76,8 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
         return ui::VectorImageKey::FromPath("Terrain/Noise");
     case TerrainToolKind::Visibility:
         return ui::VectorImageKey::FromPath("Terrain/Visibility");
+    case TerrainToolKind::Mirror:
+        return ui::VectorImageKey::FromPath("Terrain/Mirror");
     case TerrainToolKind::Mask:
         return ui::VectorImageKey::FromPath("Terrain/Mask");
     }

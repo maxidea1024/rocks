@@ -11,7 +11,7 @@ constexpr TerrainToolKind ToolTableSculpt[] = {
     TerrainToolKind::Sculpt,       TerrainToolKind::Erase, TerrainToolKind::Smooth,
     TerrainToolKind::Flatten,      TerrainToolKind::Ramp,  TerrainToolKind::Erosion,
     TerrainToolKind::HydroErosion, TerrainToolKind::Noise, TerrainToolKind::Visibility,
-    TerrainToolKind::Mask};
+    TerrainToolKind::Mirror,       TerrainToolKind::Mask};
 // Component는 Sculpt만 쓰고 끝에 있다. 다른 도구는 앞의 셋이나 하나를 쓴다.
 constexpr TerrainBrushKind ToolTableBrushes[] = {TerrainBrushKind::Circle, TerrainBrushKind::Alpha,
                                                  TerrainBrushKind::Pattern,
@@ -46,6 +46,7 @@ Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Noise:
         return TerrainSculptTool::Noise;
     case TerrainToolKind::Visibility:
+    case TerrainToolKind::Mirror:
     case TerrainToolKind::Mask:
     case TerrainToolKind::Ramp:
     case TerrainToolKind::New:
@@ -74,6 +75,7 @@ Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Erase:
         return every.Left(1);
     case TerrainToolKind::Ramp:
+    case TerrainToolKind::Mirror:
     case TerrainToolKind::New:
     case TerrainToolKind::Select:
     case TerrainToolKind::Add:

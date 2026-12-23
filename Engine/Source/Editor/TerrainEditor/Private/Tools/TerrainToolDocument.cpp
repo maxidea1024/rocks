@@ -46,6 +46,10 @@ void StoreSizing(const TerrainSizing& sizing, TerrainToolSettings& settings) noe
     settings.componentCount = IntVec2(sizing.componentCountX, sizing.componentCountY);
 }
 
+bool IsFinitePoint(const Vec2d& value) noexcept {
+    return platform::PlatformMath::IsFinite(value.x) && platform::PlatformMath::IsFinite(value.y);
+}
+
 bool IsFiniteVector(const Vec3d& value) noexcept {
     return platform::PlatformMath::IsFinite(value.x) && platform::PlatformMath::IsFinite(value.y) &&
            platform::PlatformMath::IsFinite(value.z);
@@ -254,6 +258,52 @@ Result<void> TerrainToolDocument::SetBrushImage(const TerrainBrushImageValues& v
                           settings.brushImage = wanted;
                           return isChanged;
                       }));
+}
+
+Result<void> TerrainToolDocument::SetMirrorPoint(const Vec2d& point, StringView title) noexcept {
+    if (!IsFinitePoint(point)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"mirrorPoint"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [&point](TerrainToolSettings& settings) noexcept {
+                          const bool isChanged = !(settings.mirrorPoint == point);
+                          settings.mirrorPoint = point;
+                          return isChanged;
+                      }));
+}
+
+Result<void> TerrainToolDocument::PlaceMirrorPoint(const Vec2d& point) noexcept {
+    if (!IsFinitePoint(point)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 빌린 것을 먼저 놓고 구간을 닫는다. 닫을 때 가는 알림이 설정을 읽는다.
+    auto unrecorded = History().BeginUnrecorded();
+    if (!unrecorded) {
+        return Result<void>::Failure(unrecorded.Error());
+    }
+
+    const ObjectAccessContext access = objects_->OwnerAccess();
+    auto borrow = objects_->ResolveForWrite<TerrainToolSettings>(access, settings_.Handle());
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto settings = borrow.Value().Get();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    TerrainToolSettings& values = *settings.Value();
+    if (!(values.mirrorPoint == point)) {
+        values.mirrorPoint = point;
+        History().NoteUnrecorded();
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> TerrainToolDocument::SetPlacement(const TerrainNewPlacement& placement) noexcept {

@@ -228,7 +228,7 @@ int32 TerrainEditMode::BrushSize() const noexcept {
 
 void TerrainEditMode::StepBrushSize(int32 step) noexcept {
     const Optional<TerrainToolPreferences::Values> values = ReadValues();
-    if (!values || step == 0) {
+    if (!values || step == 0 || kind_ == TerrainToolKind::Mirror) {
         return;
     }
 
@@ -309,7 +309,8 @@ bool TerrainEditMode::PressSizing(const editor::EditorViewportView& view,
 
     RefreshStale();
     // 붓이 없는 도구다.
-    if (kind_ == TerrainToolKind::New || kind_ == TerrainToolKind::Ramp) {
+    if (kind_ == TerrainToolKind::New || kind_ == TerrainToolKind::Ramp ||
+        kind_ == TerrainToolKind::Mirror) {
         return false;
     }
 

@@ -25,6 +25,7 @@
 #include <TerrainEditor/Tools/TerrainEditorUserSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.generated.h>
+#include <TerrainTools/World/TerrainMirrorValues.generated.h>
 #include <TerrainTools/World/TerrainSculptValues.generated.h>
 
 namespace rocks {
@@ -40,10 +41,11 @@ constexpr StringView ToolPreferencesBorder = "brushComponentIncludesBorder";
 constexpr StringView ToolPreferencesTexture = "brushTexture";
 constexpr StringView ToolPreferencesImage = "brushImage";
 constexpr StringView ToolPreferencesSculpt = "sculpt";
+constexpr StringView ToolPreferencesMirror = "mirror";
 constexpr StringView ToolPreferencesWithoutMoving = "applyWithoutMovingSculpt";
 // 사용자 층 입력의 출처 이름이다(진단에 보인다).
 constexpr StringView ToolPreferencesSource = "<Terrain Tools>";
-// 입력 글의 처음 칸이다. 경로 둘(상한이 저마다 256 byte)과 두 묶음의 필드들이 들어간다.
+// 입력 글의 처음 칸이다. 경로 둘(상한이 저마다 256 byte)과 묶음들의 필드가 들어간다.
 constexpr usize ToolPreferencesTextBytes = 2048;
 // 설정 문맥이 없을 때(시험)의 BrushSizeUiMax다. TerrainSettings::brushSizeUiMax의 기본값이다.
 constexpr float ToolPreferencesBrushSizeUiMax = 8192.0f;
@@ -119,6 +121,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(ToolPreferencesWriteStruct(objects_, writer, values.brushImage));
     next(writer.Key(ToolPreferencesSculpt));
     next(ToolPreferencesWriteStruct(objects_, writer, values.sculpt));
+    next(writer.Key(ToolPreferencesMirror));
+    next(ToolPreferencesWriteStruct(objects_, writer, values.mirror));
     next(writer.Key(ToolPreferencesWithoutMoving));
     next(writer.Bool(values.applyWithoutMovingSculpt));
     next(writer.EndObject());
@@ -146,6 +150,7 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         loaded_.brushComponentIncludesBorder = user->brushComponentIncludesBorder;
         loaded_.brushImage = ToolPreferencesCheck(user->brushImage, "brush texture");
         loaded_.sculpt = ToolPreferencesCheck(user->sculpt, "sculpt");
+        loaded_.mirror = ToolPreferencesCheck(user->mirror, "mirror");
     }
 
     const TerrainSettings* project = ProjectSettings();

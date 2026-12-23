@@ -122,17 +122,20 @@ struct SculptModeScene : ModeScene {
         return SetField(field, value);
     }
 
-    // 패널의 칸과 같은 명령으로 바꾼다.
     bool SetField(const Guid& field, const FieldValue& value) noexcept {
-        TerrainToolDocument& settings = Mode()->Settings();
         const PathStep step{field};
+        return SetField(Span<const PathStep>(&step, 1), value);
+    }
+
+    // 패널의 칸과 같은 명령으로 바꾼다. steps는 TerrainToolSettings에서 시작하는 경로다.
+    bool SetField(Span<const PathStep> steps, const FieldValue& value) noexcept {
+        TerrainToolDocument& settings = Mode()->Settings();
         const ObjectHandle target = settings.Settings();
         editor::CommandHeader header;
         header.requestId = ++requests;
         header.document = settings.Document().Id();
         return settings.Commands()
-            .SetProperty(header, Span<const ObjectHandle>(&target, 1),
-                         PropertyPath{Span<const PathStep>(&step, 1)}, value)
+            .SetProperty(header, Span<const ObjectHandle>(&target, 1), PropertyPath{steps}, value)
             .IsSuccess();
     }
 

@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Material/MaterialBase.h>
@@ -11,6 +12,7 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 #include <Texture/Texture.h>
 
@@ -120,6 +122,17 @@ public:
     // Sculpt 도구들의 값이다.
     ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Sculpt")
     TerrainSculptValues sculpt;
+
+    // Mirror 도구의 선이 지나는 자리(정점 좌표)다. (0, 0)은 정하지 않음이다: 편집 모드가 도구를 켤
+    // 때 지형 가운데로 옮긴다(UE). 지형마다 다른 값이라 저장하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Mirror Point",
+                   Help = "Location of the mirror plane, defaults to the center of the terrain. "
+                          "Doesn't normally need to be changed!")
+    Vec2d mirrorPoint;
+
+    // Mirror 도구의 값이다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Mirror")
+    TerrainMirrorValues mirror;
 
     // 누른 채 멈춰 있어도 이어서 적용한다.
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Apply Without Moving",

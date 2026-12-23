@@ -11,6 +11,7 @@
 #include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
 #include "../Tools/TerrainHeightRange.h"
+#include "../Tools/TerrainMirrorTool.h"
 #include "../Tools/TerrainNewTool.h"
 #include "../Tools/TerrainRampTool.h"
 #include "../Tools/TerrainSelectTool.h"
@@ -31,6 +32,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -114,7 +116,7 @@ public:
     bool SetBrushKind(TerrainBrushKind kind) noexcept;
 
     // 붓을 한 걸음 키우거나(양수) 줄인다: component 붓은 칸 수, 다른 붓은 반경, 경사로는 폭이다.
-    // 도구 설정의 undo 하나다.
+    // 도구 설정의 undo 하나다. 크기가 없는 Mirror에서는 아무 일도 없다.
     void StepBrushSize(int32 step) noexcept;
     // 붓의 감쇠를 한 걸음 바꾼다. 감쇠를 쓰는 붓(Circle, Pattern)이 아니면 아무 일도 없다.
     void StepBrushFalloff(int32 step) noexcept;
@@ -175,12 +177,24 @@ public:
     // 점을 모두 지운다.
     void ResetRamp() noexcept;
 
+    // --- Mirror(8.9.7절)
+
+    // 선이 지형의 안쪽을 지나 적용할 수 있는지다(단추가 켜지는 때). 고칠 수 없는 layer는
+    // ApplyMirror가 알린다.
+    bool CanApplyMirror() const noexcept;
+    // 지형의 한쪽을 선 너머로 옮긴다. 레벨의 undo 하나다. 옮길 수 없는 까닭은 from이 붙은 창 위에
+    // 보인다. Mirror 도구가 아니거나 선을 끄는 중이면 아무 일도 없다.
+    void ApplyMirror(const ui::Element& from) noexcept;
+    // 선을 지형 가운데로 옮긴다(도구 설정의 undo 하나). Mirror 도구가 아니거나 편집할 수 없으면
+    // 아무 일도 없다.
+    void RecenterMirror() noexcept;
+
     // 포인터가 편집 viewport 위에 있는지다. 카메라를 끄는 동안에도 참이다.
     bool IsPointerInside() const noexcept {
         return isPointerInside_;
     }
-    // Esc가 하는 일이다: 하던 누름을 취소하고, 없으면 목표 높이 고르기를 취소하거나 경사로의 점을
-    // 지운다. 취소할 것이 없으면 거짓이다.
+    // Esc가 하는 일이다: 하던 누름을 취소하고, 없으면 목표 높이 고르기나 gizmo 끌기를 취소하거나
+    // 경사로의 점을 지운다. 취소할 것이 없으면 거짓이다.
     bool CancelCurrent() noexcept;
 
     TerrainToolDocument& Settings() noexcept {
@@ -413,6 +427,12 @@ private:
     bool SnapRampPoint() noexcept;
     void StepRampWidth(const TerrainToolPreferences::Values& now, int32 step) noexcept;
     Result<void> AppendRamp(editor::SceneViewElements& elements) noexcept;
+    // Mirror를 적용할 수 없는 까닭이다.
+    TerrainEditBlock MirrorBlock() const noexcept;
+    // 도구 설정의 선 자리다. 읽지 못하면 Error 로그와 빈 값이다.
+    Optional<Vec2d> MirrorPoint() const noexcept;
+    // 선을 대상 지형의 처음 자리에 놓는다. undo에 남지 않는다.
+    void PlaceMirrorPoint() noexcept;
     // 누름이 쓸 설정을 지금 도구 설정으로 바꾼다.
     void UpdateBrushValues() noexcept;
     bool CanPickFlattenHeight() const noexcept;
@@ -473,6 +493,7 @@ private:
     UniquePtr<TerrainToolTarget> target_;
     UniquePtr<TerrainNewTool> new_;
     UniquePtr<TerrainRampTool> ramp_;
+    UniquePtr<TerrainMirrorTool> mirror_;
     UniquePtr<TerrainToolStroke> stroke_;
     UniquePtr<TerrainBrushStroke> brush_;
     // 붓 크기를 끄는 동안의 도구 설정 Transaction이다.

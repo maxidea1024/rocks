@@ -36,6 +36,9 @@ struct ROCKS_TERRAINTOOLS_API TerrainMirrorValues {
 
     // 범위 밖의 값을 가장 가까운 끝으로 바꾼 사본이다. 모르는 operation은 기본값이 된다.
     TerrainMirrorValues Clamped() const noexcept;
+
+    friend bool operator==(const TerrainMirrorValues&,
+                           const TerrainMirrorValues&) noexcept = default;
 };
 
 } // namespace rocks

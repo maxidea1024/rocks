@@ -11,6 +11,7 @@
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>
+#include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -53,6 +54,7 @@ public:
         AssetId brushTexture = TerrainToolSettings::DefaultBrushTexture;
         TerrainBrushImageValues brushImage{};
         TerrainSculptValues sculpt{};
+        TerrainMirrorValues mirror{};
         // 멈춘 채 누르고 있어도 이어서 적용한다.
         bool applyWithoutMovingSculpt = true;
 

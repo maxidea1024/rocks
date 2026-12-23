@@ -2,7 +2,7 @@
 
 [목차](README.ko.md) · [8장 편집 도구](08-EditorTools.ko.md) · [8.9 Sculpt 도구](08-SculptTools.ko.md)
 
-## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 177)
+## 8.9.7 TN7f — Mirror, 영역 gizmo, Copy/Paste(2026-12-23, 개정 178)
 
 `CT`는 UE `LE/Private/LandscapeEdModeComponentTools.cpp`, `MT`는 `LE/Private/LandscapeEdModeMirrorTool.cpp`, `GA`는 `L/Private/LandscapeGizmoActor.cpp`, `BR`은 `LE/Private/LandscapeEdModeBrushes.cpp`, `EM`은 `LE/Private/LandscapeEdMode.cpp`다. 구조와 설정, 붓의 공통 규칙은 8.9.2–8.9.6절이다.
 
@@ -30,12 +30,13 @@
 
 - 값은 가장 가까운 정수로 반올림한다. UE는 버린다. 버리면 이미 대칭인 지형도 섞는 자리에서 1씩 낮아진다.
 - 높이와, layer가 가진 모든 칠 layer의 weight와 구멍을 옮긴다(UE는 `Layers` 전부이고 Visibility도 든다). height alpha와 weight alpha는 다른 도구처럼 건드리지 않는다.
-- 소스 쪽에 component가 없는 정점: 높이는 이웃에서 이어 받은 값이다(UE, 8.9.2절의 격자). weight는 그대로 둔다. 0으로 지우면 칠이 없는 땅이 된다.
+- 소스 쪽에 component가 없는 정점: 높이는 이웃에서 이어 받은 값이다(UE, 8.9.2절의 격자). weight는 그대로 둔다. 0으로 지우면 칠이 없는 땅이 된다. 이어 받을 이웃 component도 없으면 높이도 그대로 둔다.
+- 선이 가운데가 아니면 소스 자리가 지형의 정점 범위를 벗어날 수 있다. 그때 높이는 가장 가까운 끝 정점의 값이고 weight는 그대로다.
 - 도착 쪽에 component가 없는 정점은 쓰지 않는다.
 
 **계산의 자리**(`TerrainTools`). `Sculpt/TerrainMirror`(`operation`, `line`, `blendWidth`, 정점 범위)가 높이와 weight에 같은 식을 쓴다. `World/TerrainMirrorOps`의 `MirrorTerrain(world, 지형, layer, values, point, sink)`가 읽고, 바뀐 정점만 쓰고, 병합을 예약한다. 결과는 바뀐 정점의 사각형이다. 칠 layer는 하나씩 읽고 써서 평면 하나만큼의 메모리만 쓴다. 고칠 수 없는 layer와 오류의 약속은 `AddTerrainRamp`와 같다.
 
-**설정.** `TerrainMirrorValues`(`operation`, `smoothingWidth`)는 사용자 설정에 저장한다. 점(`mirrorPoint`, 정점 좌표)은 도구 문서에만 있다(UE `Transient`). 도구를 켤 때 점이 (0, 0)이거나, 대상 지형이 바뀌면 지형 가운데가 된다. 앞은 UE와 같고, 뒤는 다르다. UE는 앞 지형의 점을 그대로 쓴다.
+**설정.** `TerrainMirrorValues`(`operation`, `smoothingWidth`)는 사용자 설정에 저장한다. 점(`mirrorPoint`, 정점 좌표)은 도구 문서에만 있다(UE `Transient`). 도구를 켤 때 점이 (0, 0)이거나, 대상 지형이 바뀌면 지형 가운데가 된다. 앞은 UE와 같고, 뒤는 다르다. UE는 앞 지형의 점을 그대로 쓴다. 이 자동 맞추기는 undo에 남지 않는다. Mirror가 아닌 도구에서 지형이 바뀌면 점을 (0, 0)으로 돌려 두고, 다음에 Mirror를 켤 때 가운데가 된다. 지형을 바꾼 뒤 앞의 점 옮기기를 undo하면 그때의 점이 돌아온다.
 
 **도구.** `TerrainMirrorTool`이 도구 문서의 점을 gizmo로 옮긴다.
 
@@ -44,6 +45,7 @@
 | gizmo | 이동만, 선에 수직인 축 하나만 보인다. 축은 늘 지형의 회전을 따르고, +에서 −로 옮기는 방식이면 반대로 향한다. 자리는 선의 가운데에서 땅보다 10 m 위다. 끌기 하나가 도구 문서의 undo 하나다 |
 | Enter, Apply | 적용한다. Transaction "Terrain Editing: Mirror Terrain" 하나다. 고칠 수 없는 layer면 창으로 까닭을 보인다 |
 | Recenter | 점을 지형 가운데로 옮긴다(도구 문서의 undo 하나) |
+| Esc | 끌던 gizmo를 처음 자리로 되돌린다 |
 | 누르기 | 아무 일도 하지 않는다. 다른 Actor도 고르지 않는다(UE `IsSelectionAllowed` 거짓) |
 
 점이 지형 밖이거나 끝이면 Apply가 꺼지고, Enter는 `TerrainEditBlock::NoMirrorLine` 창을 띄운다. UE는 아무 말 없이 끝낸다.

@@ -7,6 +7,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -86,6 +87,14 @@ public:
     // Alpha와 Pattern 붓이 그림을 놓는 값을 한 번에 바꾼다(undo 하나). 규칙과 오류는 SetSculpt와
     // 같다.
     Result<void> SetBrushImage(const TerrainBrushImageValues& values, StringView title) noexcept;
+    // Mirror 선이 지나는 자리(정점 좌표)를 바꾼다(undo 하나). 같으면 기록이 없다. title은 undo
+    // 메뉴에 보이는 이름이다. 오류: 유한하지 않은 값은 InvalidArgument(바꾸지 않는다), 편집 명령의
+    // 거부와 실패(Warning).
+    Result<void> SetMirrorPoint(const Vec2d& point, StringView title) noexcept;
+    // Mirror 선의 자리를 undo에 남기지 않고 바꾼다. 문서의 revision은 오른다. 사용자가 고른 값이
+    // 아니라 편집 모드가 지형에 맞추어 놓는 처음 값에만 쓴다. 같으면 아무 일도 없다. 오류: 유한하지
+    // 않은 값은 InvalidArgument, 이 문서의 끌기나 undo가 진행 중이면 Busy(둘 다 바꾸지 않는다).
+    Result<void> PlaceMirrorPoint(const Vec2d& point) noexcept;
     // 새 지형의 자리와 component 수를 한 번에 바꾼다(undo 하나). component 수는 지금 section 크기의
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).

@@ -18,7 +18,7 @@ enum class TerrainEditBlock : uint8 {
     NoOwner,
 
     // 아래는 Sculpt 탭의 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
-    // 경사로는 점을 놓을 때가 아니라 적용할 때 본다.
+    // 경사로와 Mirror는 적용할 때 본다.
 
     // 고칠 edit layer가 없다.
     NoLayer,
@@ -32,6 +32,8 @@ enum class TerrainEditBlock : uint8 {
     NoBrushImage,
     // 경사로의 점이 둘이 아니거나 같은 자리다(8.9.5절).
     NoRampPoints,
+    // Mirror의 선이 지형의 안쪽을 지나지 않는다(8.9.7절).
+    NoMirrorLine,
     // 붓 아래에 구멍을 보일 수 없는 component가 있다. 자리에 달린 까닭이라 누를 때만 본다(8.9.6절).
     NoHoleMaterial
 };
