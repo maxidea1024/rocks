@@ -422,6 +422,11 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
+        added = styles.Set<ButtonStyle>(SimpleLabelButtonStyleName,
+                                        detail::MakeSimpleLabelButtonStyle(metrics));
+    }
+
+    if (added) {
         added = styles.Set<ButtonStyle>("NoBorder", NoBorderButtonStyle());
     }
 

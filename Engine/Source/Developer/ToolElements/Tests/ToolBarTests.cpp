@@ -1177,6 +1177,7 @@ TEST(ToolElements_ToolBarOverlayAndComboEnabled) {
                        .overlayIcon = icons::Check,
                        .overlayColor = green});
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.SetNextBlockDownArrow(false);
     builder.AddComboButton(Invariant("More"), icons::Ellipsis, comboFill(), Invariant("More tip"),
                            comboCanExecute());
     ToolBarBuilder solo(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
@@ -1213,6 +1214,8 @@ TEST(ToolElements_ToolBarOverlayAndComboEnabled) {
     // 겹침은 그 블록 하나만이다.
     CHECK(toolbar.BlockAt(2)->overlayIcon == icons::Check);
     CHECK(toolbar.BlockAt(3)->overlayIcon == VectorImageKey{});
+    // SetNextBlockDownArrow(false)도 다음 블록 하나만이다.
+    CHECK(toolbar.BlockAt(0)->downArrow && !toolbar.BlockAt(4)->downArrow);
     CHECK(toolbar.BlockAt(4)->overlayIcon == VectorImageKey{});
     REQUIRE(soloBar.Value()->BlockCount() == 1 && !soloBar.Value()->IsOverflowing());
     auto* combo = ElementCast<ToolBarComboButton>(soloBar.Value()->BlockElement(0));

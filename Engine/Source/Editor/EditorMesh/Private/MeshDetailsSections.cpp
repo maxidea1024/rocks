@@ -334,7 +334,7 @@ Result<SharedPtr<ui::CheckBox>> MakeCheck(Allocator& allocator, const InspectorR
         text.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     }
 
-    auto made = check.Value()->TryAddChild(text.Value());
+    auto made = check.Value()->AddLabel(text.Value());
     if (made) {
         made = check.Value()->SetState(CheckOf(checked));
     }

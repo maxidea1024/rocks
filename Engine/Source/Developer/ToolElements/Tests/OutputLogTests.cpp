@@ -16,6 +16,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Tests/BasicsBench.h>
 #include <UiFramework/Tests/TextContextTestSupport.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // Output Log 시험이다(Docs/Design/UiToolkit 37.5절): 줄 나눔(빈 줄·CR·CRLF·탭)·글자, 수준별 색,
@@ -46,7 +47,8 @@ struct OutputLogBench {
     SharedPtr<OutputLog> log;
     Array<String> commands{bench.allocator};
 
-    bool Make(bool withInput = true, SharedPtr<RingLogSink> shared = {}) noexcept {
+    bool Make(bool withInput = true, SharedPtr<RingLogSink> shared = {},
+              SharedPtr<Element> barEnd = {}) noexcept {
         bench.shaper = MakeShaper(bench.allocator);
         auto view =
             SharedPtr<OutputLog>::TryMake(bench.allocator, bench.allocator, bench.shaper,
@@ -68,6 +70,7 @@ struct OutputLogBench {
 
         log = view.Value();
         OutputLog::Args args{.sink = sink};
+        args.barEnd = barEnd;
         if (withInput) {
             args.onCommand =
                 Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
@@ -243,6 +246,18 @@ TEST(ToolElements_OutputLogFollowsTailLikeUnreal) {
 
 // 입력 확정은 onCommand로 가고 상자를 비운다. 빈 입력은 보내지 않는다. 입력이 없으면 입력 줄이
 // 없다.
+// barEnd는 검색·Filters 줄의 오른쪽 끝에 놓인다(서랍의 Dock in Layout 단추 — RocksStrata 44.4.5절).
+TEST(ToolElements_OutputLogPutsTheBarEndInItsTopBar) {
+    OutputLogBench bench;
+    auto end = SharedPtr<Frame>::TryMake(bench.bench.allocator, bench.bench.allocator);
+    REQUIRE(end);
+    end.Value()->SetDesiredSize({20, 20});
+    REQUIRE(bench.Make(true, {}, end.Value()));
+    REQUIRE(end.Value()->Parent() != nullptr);
+    const Element& bar = *end.Value()->Parent();
+    CHECK(bar.ChildAt(bar.ChildCount() - 1) == end.Value().Get() && bar.ChildCount() == 3);
+}
+
 TEST(ToolElements_OutputLogCommitsCommands) {
     OutputLogBench bench;
     REQUIRE(bench.Make());

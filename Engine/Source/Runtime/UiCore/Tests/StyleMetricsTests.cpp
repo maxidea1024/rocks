@@ -155,6 +155,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     // 이름이 같아도 형식이 다르면 다른 항목이다.
     CHECK(!editor.Find<ButtonStyle>(SimpleButtonStyleName));
     CHECK(!core.Find<ActionButtonStyle>(SimpleButtonStyleName));
+    CHECK(*core.Find<ButtonStyle>(SimpleLabelButtonStyleName) == SimpleLabelButtonStyle());
     CHECK(*core.Find<ComboButtonStyle>(SimpleComboButtonStyleName) ==
           DefaultSimpleComboButtonStyle());
     CHECK(*core.Find<CheckBoxStyle>("ToggleButtonCheckbox") == DefaultToggleButtonCheckBoxStyle());
@@ -382,7 +383,7 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(slim->button.normalPadding == Vec4(10, 5, 10, 5));
     CHECK(slim->button.pressedPadding == Vec4(10, 6, 10, 4));
     CHECK(slim->comboButton.downArrowPadding == Vec4(1.5f, 0, 3, 0));
-    CHECK(slim->wrapButton.padding == SlimToolBarWrapPadding);
+    CHECK(slim->wrapButton.padding == slim->buttonPadding);
     const ActionButtonStyle* action = editor.Find<ActionButtonStyle>(ActionButtonStyleName);
     REQUIRE(action);
     CHECK(action->contentPadding == Vec4(3, 1.5f, 3, 1.5f));

@@ -92,6 +92,9 @@ public:
     // 다음에 더하는 블록 하나의 겹침 아이콘이다(UE FSlateIcon overlay — 44.4.1 5). 아이콘 위에 같은
     // 크기로 color 색을 겹쳐 그린다. 빈 키면 겹침이 없다.
     void SetNextBlockOverlay(VectorImageKey icon, ColorRef color) noexcept;
+    // 다음에 더하는 콤보 하나가 아래 화살표를 보이는가다(처음 보인다). 톱니처럼 그림만으로 메뉴임을
+    // 아는 단추가 끈다(Docs/Design/RocksStrata 44.4.5절). 콤보가 아닌 블록은 무시한다.
+    void SetNextBlockDownArrow(bool shown) noexcept;
     // 생성자에 준 명령 목록이다(없으면 null). AddCommand는 이 목록에서 찾으므로, 메뉴 등록부처럼
     // 명령 항목을 넣기 전에 정의가 있는지 미리 볼 때 쓴다(없는 id는 빌더 상태를 NotFound로 둔다).
     const CommandList* Commands() const noexcept {
@@ -132,6 +135,7 @@ private:
     String nextStyle_;
     VectorImageKey nextOverlay_{};
     ColorRef nextOverlayColor_{ColorSource::Foreground};
+    bool nextDownArrow_ = true;
     // BeginSection 뒤 첫 블록 앞에 구분선을 넣을지다(UE bSectionNeedsToBeApplied).
     bool sectionPending_ = false;
     bool sectionSeparator_ = false;

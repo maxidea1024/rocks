@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
 #include <Platform/Memory.h>
+#include <ShaderCore/ShaderLibrary.h>
 #include <stdio.h>
 
 // 개발 실행의 형식 라이브러리와 다시 만들기(Docs/Design/ShaderSystem 16.3절 SSD69–SSD71)다. 규칙은
@@ -61,19 +62,19 @@ ShaderBundleDropReason ReasonOf(ShaderLibraryBundleProblemKind kind) noexcept {
     return ShaderBundleDropReason::Inconsistent;
 }
 
-// 실패한 컴파일에서 뺄 묶음을 정한다: 정규화 문제(BundleFailed)면 그 묶음들, job 실패(DependencyFailed)
-// 면 모든 실패 job이 머티리얼 job일 때 그 묶음들이다. 엔진 job이 하나라도 실패했거나 다른 오류면
-// 되살릴 수 없다.
+// 실패한 컴파일에서 뺄 묶음을 정한다: 정규화 문제(BundleFailed)면 그 묶음들, job
+// 실패(DependencyFailed) 면 모든 실패 job이 머티리얼 job일 때 그 묶음들이다. 엔진 job이 하나라도
+// 실패했거나 다른 오류면 되살릴 수 없다.
 Result<void> DecideDrops(const Result<void>& compiled, const ShaderLibraryCookReport& report,
                          DropDecision& decision) noexcept {
     decision.recoverable = false;
     decision.drops.Clear();
-    const bool bundleFailed =
-        !report.formats.IsEmpty() &&
-        report.formats[0].outcome == ShaderLibraryCookOutcome::BundleFailed;
+    const bool bundleFailed = !report.formats.IsEmpty() &&
+                              report.formats[0].outcome == ShaderLibraryCookOutcome::BundleFailed;
     if (bundleFailed) {
         for (const ShaderLibraryBundleProblem& problem : report.bundleProblems) {
-            if (problem.bundleId == EngineShaderBundleId || HasDrop(decision.drops, problem.bundleId)) {
+            if (problem.bundleId == EngineShaderBundleId ||
+                HasDrop(decision.drops, problem.bundleId)) {
                 continue;
             }
 
@@ -205,7 +206,7 @@ struct ShaderLibraryReloader::State {
             }
 
             if (compiled) {
-                return Result<void>::Success();
+                return DropEmptyBundles(out);
             }
 
             for (const ShaderLibraryCookFormat& line : cooked.formats) {
@@ -247,6 +248,48 @@ struct ShaderLibraryReloader::State {
         }
 
         return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    // 만든 라이브러리에 항목이 하나도 없는 묶음을 받아들인 목록에서 뺀다(NoShaders). 라이브러리
+    // byte는 그대로다. 오류: 라이브러리를 열지 못함 CorruptData, 할당 실패.
+    Result<void> DropEmptyBundles(BundleCompile& out) noexcept {
+        using namespace library_reloader_detail;
+        if (out.accepted.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        ShaderLibraryView view;
+        if (!view.Open(out.bytes.View())) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        Array<MaterialShaderBundle> kept(allocator);
+        for (const MaterialShaderBundle& bundle : out.accepted) {
+            const uint64 id = MaterialShaderBundleId(bundle.shaderSetId);
+            bool found = false;
+            for (uint32 index = 0; !found && index < view.EntryCount(); ++index) {
+                found = view.Entry(index).key.bundleId == id;
+            }
+
+            if (found) {
+                if (!kept.TryPushBack(bundle)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                continue;
+            }
+
+            ShaderDroppedBundle drop;
+            drop.bundleId = id;
+            drop.asset = bundle.asset;
+            drop.reason = ShaderBundleDropReason::NoShaders;
+            if (!HasDrop(out.dropped, id) && !out.dropped.TryPushBack(drop)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        out.accepted = Move(kept);
+        return Result<void>::Success();
     }
 
     // 받아들인 묶음을 형식에 저장할 사본으로 만든다(libraryGate 밖 — 바꾸기는 호출자가 잠금 아래).
@@ -399,6 +442,8 @@ const char* ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept {
         return "Inconsistent";
     case ShaderBundleDropReason::UnknownVertexInput:
         return "UnknownVertexInput";
+    case ShaderBundleDropReason::NoShaders:
+        return "NoShaders";
     }
 
     return "unknown";

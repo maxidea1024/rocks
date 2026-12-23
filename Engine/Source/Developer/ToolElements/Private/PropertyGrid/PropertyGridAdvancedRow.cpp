@@ -77,8 +77,11 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
         return spaced;
     }
 
-    auto icon = arrow_->SetStyleBrush(StyleBrush::Svg(
-        expanded_ ? icons::CaretDown : icons::CaretRight, AdvancedArrowSize, ThemeSlot::White25));
+    // 화살표는 흐린 전경색이다(UE SDetailAdvancedDropdownNode).
+    StyleBrush arrow = StyleBrush::Svg(expanded_ ? icons::CaretDown : icons::CaretRight,
+                                       AdvancedArrowSize, ThemeSlot::Foreground);
+    arrow.fill = ColorRef{ColorSource::SubduedForeground};
+    auto icon = arrow_->SetStyleBrush(arrow);
     if (!icon) {
         return icon;
     }

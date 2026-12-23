@@ -43,8 +43,6 @@ inline constexpr float SlimToolBarSeparatorPaddingY = -5.0f;
 // 상태 표시줄 툴바 값이다(UE 1985–1986행 — 라벨 여백 (5, 5, 0, 5), 아이콘 16).
 inline constexpr Vec4 StatusBarToolBarLabelPadding{5.0f, 5.0f, 0.0f, 5.0f};
 inline constexpr float StatusBarToolBarIconSize = 16.0f;
-inline constexpr Vec4 SlimToolBarWrapPadding{0.0f, -6.0f, -4.0f, -6.0f};
-inline constexpr float SlimToolBarWrapButtonPaddingX = 6.0f;
 
 // 툴바 스타일이다(UE FToolBarStyle — SlateCore ToolBarStyle.h 71–290행, Docs/Design/UiToolkit
 // 32.2절). 칸 여백: 버튼·토글은 buttonPadding 좌우(UE SToolBarButtonBlock 508행), 콤보는

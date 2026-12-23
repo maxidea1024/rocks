@@ -72,6 +72,7 @@ Result<SharedPtr<ui::Button>> OutlinerView::MakeCreateFolderButton() noexcept {
     if (ready) {
         ready = button.Value()->Construct({.content = icon.Value(),
                                            .style = ui::SimpleButtonStyle(),
+                                           .contentPadding = OutlinerBarButtonPadding,
                                            .horizontalAlignment = ui::StackAlignment::Center,
                                            .verticalAlignment = ui::StackAlignment::Center});
     }

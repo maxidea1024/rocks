@@ -100,7 +100,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
-    hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
 
     // 원격 접속이면 끈다(STD308 — 레벨 viewport와 같은 규칙).

@@ -176,7 +176,7 @@ Result<void> AssetPicker::BuildParts() noexcept {
         }));
     list.SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->Confirm(); }));
-    footer.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    footer.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     stack_ = stack.Value();
     searchBox_ = search.Value();
     view_ = view.Value();

@@ -22,6 +22,7 @@
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <GraphView/GraphCanvas.h>
@@ -56,7 +57,7 @@ namespace {
 constexpr StringView DocumentField = "document";
 constexpr StringView LayoutField = "layout";
 // 왼쪽 기둥의 폭 비율이다(UE MetaSound 편집기 기본 배치).
-constexpr float LeftColumnShare = 0.15f;
+constexpr float LeftColumnShare = 0.25f;
 // 왼쪽 기둥에서 Members가 차지하는 높이 비율이다.
 constexpr float MembersShare = 0.5f;
 
@@ -393,6 +394,18 @@ Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs
     if (ready) {
         ready = area.RegisterSpawner(SoundGraphEditorGraphTab, Text(GraphTabText), {},
                                      ui::DockRole::Panel, true, true, Move(graph.Value()));
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(SoundGraphEditorDetailsTab, panel_icons::Details);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(SoundGraphEditorMembersTab, panel_icons::Members);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(SoundGraphEditorGraphTab, panel_icons::Graph);
     }
 
     if (ready) {

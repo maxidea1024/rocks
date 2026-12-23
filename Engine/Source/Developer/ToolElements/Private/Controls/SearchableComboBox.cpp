@@ -77,21 +77,24 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
 
     options_ = Move(copied.Value());
     opening_ = Move(args.onOpening);
+    emptyText_ = Move(args.emptyText);
     combo_ = combo.Value();
-    auto built =
-        combo_->Construct({.count = options_.Size(),
-                           .selected = args.selected,
-                           .makeOption = ComboBox::MakeOption::CreateLambda(
-                               [this](usize index, bool) noexcept { return MakeOption(index); }),
-                           .makeHeader = ComboBox::MakeHeader::CreateLambda(
-                               [this]() noexcept { return MakeHeader(); }),
-                           .onSelectionChanged = Move(args.onSelectionChanged),
-                           // 펼칠 때마다 바깥이 항목을 다시 둘 기회를 주고 검색 글자를 비운다(UE
-                           // SSearchableComboBox OnMenuOpenChanged).
-                           .onOpening = Delegate<void()>::CreateLambda([this]() noexcept {
-                               opening_.ExecuteIfBound();
-                               ApplyFilter({});
-                           })});
+    auto built = combo_->Construct(
+        {.count = options_.Size(),
+         .selected = args.selected,
+         .makeOption = ComboBox::MakeOption::CreateLambda(
+             [this](usize index, bool) noexcept { return MakeOption(index); }),
+         .makeHeader =
+             ComboBox::MakeHeader::CreateLambda([this]() noexcept { return MakeHeader(); }),
+         .onSelectionChanged = Move(args.onSelectionChanged),
+         // 펼칠 때마다 바깥이 항목을 다시 둘 기회를 주고 검색 글자를 비운다(UE
+         // SSearchableComboBox OnMenuOpenChanged).
+         .onOpening = Delegate<void()>::CreateLambda([this]() noexcept {
+             opening_.ExecuteIfBound();
+             ApplyFilter({});
+         }),
+         .makeEmpty =
+             ComboBox::MakeEmpty::CreateLambda([this]() noexcept { return MakeEmpty(); })});
     if (!built) {
         return built;
     }
@@ -175,10 +178,45 @@ Result<SharedPtr<Element>> SearchableComboBox::MakeOption(usize index) noexcept 
 
     // 항목은 값이지만 묶는다 — 목록 행(트리 안)이라 글꼴 언어가 바뀌면 스스로 다시
     // 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). Text 할당 실패는 InvalidArgument로 온다.
-    auto label =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(options_[index].View()), fontSize_);
+    return MakeLabel(Text::FromValue(options_[index].View()));
+}
+
+Result<SharedPtr<Element>> SearchableComboBox::MakeEmpty() noexcept {
+    return emptyText_.IsEmpty() ? Result<SharedPtr<Element>>::Success({}) : MakeLabel(emptyText_);
+}
+
+Result<void> SearchableComboBox::SetEmptyText(const Text& text) noexcept {
+    if (!combo_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (text.IsIdentical(emptyText_)) {
+        return Result<void>::Success();
+    }
+
+    Text previous = Move(emptyText_);
+    emptyText_ = text.Clone();
+    if (combo_->SelectedIndex() >= 0) {
+        return Result<void>::Success();
+    }
+
+    auto shown = combo_->RefreshDisplay();
+    if (!shown) {
+        emptyText_ = Move(previous);
+    }
+
+    return shown;
+}
+
+Result<SharedPtr<Element>> SearchableComboBox::MakeLabel(const Text& text) noexcept {
+    auto label = MakePlainLabel(allocator_, shaper_, text, fontSize_);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
+    }
+
+    // 칸보다 긴 고른 값이 화살표를 덮지 않게 끝을 줄인다.
+    if (auto ellipsis = EnableEllipsis(*label.Value(), allocator_, shaper_, fontSize_); !ellipsis) {
+        return Result<SharedPtr<Element>>::Failure(ellipsis.Error());
     }
 
     return Result<SharedPtr<Element>>::Success(label.Value());

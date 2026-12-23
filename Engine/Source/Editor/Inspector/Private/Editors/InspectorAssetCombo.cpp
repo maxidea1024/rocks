@@ -57,16 +57,10 @@ Result<void> InspectorAssetCombo::Initialize() noexcept {
     }
 
     // 칸보다 긴 이름은 가운데를 줄인다(UE bEnableMiddleEllipsis). 화살표와 옆 단추를 덮지 않는다.
-    auto marker = ui::MakeEllipsisMarker(allocator_, shaper_, fontSize_);
-    if (!marker) {
-        return Result<void>::Failure(marker.Error());
-    }
-
     label_ = label.Value();
-    label_->SetEllipsisMarker(marker.Value());
-    label_->SetOverflow(ui::TextOverflow::Middle);
-    label_->SetClipToBounds(true);
-    if (auto ready = label_->SetFullTextToolTip(true); !ready) {
+    if (auto ready =
+            ui::EnableEllipsis(*label_, allocator_, shaper_, fontSize_, ui::TextOverflow::Middle);
+        !ready) {
         return ready;
     }
 

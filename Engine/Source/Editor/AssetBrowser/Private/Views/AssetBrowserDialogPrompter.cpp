@@ -547,8 +547,7 @@ void AssetBrowserDialogPrompter::ResolveImportConflict(const AssetBrowserImportC
                 : !label ? Result<void>::Failure(label.Error())
                          : Result<void>::Success();
         if (shown) {
-            label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-            shown = check.Value()->TryAddChild(label.Value());
+            shown = check.Value()->AddLabel(label.Value());
         }
 
         if (shown) {

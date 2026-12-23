@@ -208,7 +208,7 @@ MeshEditorWindow::MakeViewportHint(const SharedPtr<ui::TextShaper>& shaper) noex
 
     // 스킨 메시 Viewport 자리 글이다(미리보기는 MX5): 머티리얼 편집기 자리 글과 같은 모양(흐린 색,
     // 가운데 정렬·칸 폭 줄바꿈, 테마 간격 단계만큼 띄움, 투명 brush).
-    hint.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     if (auto wrapped = hint.Value()->SetLayoutOptions(MeshEditorHintWrapWidth,
                                                       text::TextAlignment::Center, true);
         !wrapped) {

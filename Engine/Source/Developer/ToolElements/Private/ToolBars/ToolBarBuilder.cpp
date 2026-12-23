@@ -81,8 +81,10 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
             block->overlayColor = nextOverlayColor_;
         }
 
+        block->downArrow = nextDownArrow_;
         nextOverlay_ = VectorImageKey{};
         nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+        nextDownArrow_ = true;
     }
 
     status_ = blocks_.TryPushBack(Move(block));
@@ -318,10 +320,15 @@ void ToolBarBuilder::SetNextBlockOverlay(VectorImageKey icon, ColorRef color) no
     nextOverlayColor_ = color;
 }
 
+void ToolBarBuilder::SetNextBlockDownArrow(bool shown) noexcept {
+    nextDownArrow_ = shown;
+}
+
 void ToolBarBuilder::DropNextBlockLook() noexcept {
     nextStyle_ = String(allocator_);
     nextOverlay_ = VectorImageKey{};
     nextOverlayColor_ = ColorRef{ColorSource::Foreground};
+    nextDownArrow_ = true;
 }
 
 Result<SharedPtr<ToolBar>> ToolBarBuilder::MakeToolBar() noexcept {

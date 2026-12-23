@@ -46,6 +46,7 @@ constexpr StringView AssetRefreshBeforeMaterial = "/Engine/Editor/Tests/M_AssetR
 constexpr StringView AssetRefreshAfterMaterial = "/Engine/Editor/Tests/M_AssetRefreshAfter";
 constexpr StringView AssetRefreshBeforeFileName = "AssetRefreshBefore.ppm";
 constexpr StringView AssetRefreshAfterFileName = "AssetRefreshAfter.ppm";
+constexpr StringView AssetRefreshStrayFileName = "AssetRefreshStray.ppm";
 // 화면이 멎거나 바뀌기를 기다리는 상한(초)이다. 넘으면 실패다. 셰이더를 처음 컴파일하는 시간을
 // 넉넉히 덮는다.
 constexpr double AssetRefreshWaitSeconds = 300.0;
@@ -222,7 +223,7 @@ bool ChangeMaterialAndSave(Allocator& allocator, ShellAssets& assets,
 }
 
 // 바뀌는 동안의 화면이 모두 before와 after의 색 사이인지다. 크기가 다른 화면이 있으면 거짓이다.
-bool CheckTransition(const ShellImage& before, const ShellImage& after,
+bool CheckTransition(Allocator& allocator, const ShellImage& before, const ShellImage& after,
                      Span<const ShellImage> frames) noexcept {
     const uint32 difference = ChangedPixels(before, after);
     for (const ShellImage& frame : frames) {
@@ -234,8 +235,15 @@ bool CheckTransition(const ShellImage& before, const ShellImage& after,
         const uint32 stray = StrayPixels(before, after, frame);
         if (stray > difference / AssetRefreshStrayDivisor) {
             Log::Error(LogEditorFramework,
-                       "{Stray} of {Changed} changing pixels have another color", stray,
-                       difference);
+                       "{Stray} of {Changed} changing pixels have another color (frame {Index} of "
+                       "{Count})",
+                       stray, difference, static_cast<uint64>(&frame - frames.Data()),
+                       static_cast<uint64>(frames.Size()));
+            // 어떤 색이 끼었는지 볼 수 있게 그 화면을 남긴다.
+            if (!WriteShellCapture(allocator, frame, AssetRefreshStrayFileName)) {
+                Log::Error(LogEditorFramework, "The stray preview frame could not be written");
+            }
+
             return false;
         }
     }
@@ -313,7 +321,7 @@ bool RunAssetRefreshSelfTest(Allocator& allocator, ui::UiWindowSet& windows, She
             expect(WriteShellCapture(allocator, before, AssetRefreshBeforeFileName) &&
                        WriteShellCapture(allocator, after, AssetRefreshAfterFileName),
                    "the preview captures are written");
-            expect(CheckTransition(before, after, toAfter.View()),
+            expect(CheckTransition(allocator, before, after, toAfter.View()),
                    "the preview shows only the old or the new material while it updates");
         }
     }

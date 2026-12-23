@@ -404,6 +404,9 @@ bool OutlinerView::CheckActorOptions(ObjectHandle parent, ObjectHandle child,
     const uint32 user = application->LastInputUser();
     // 메뉴·Attach To 하위 메뉴를 다시 열고 선택기 초점 일을 한다(선택기 — 없으면 null).
     const auto openPicker = [&]() noexcept -> OutlinerActorPicker* {
+        // 앞 검사가 둔 포인터가 메뉴 행 위에 있으면 다음 프레임에 그 행의 하위 메뉴가 대신 열린다.
+        // 메뉴 밖(창 왼쪽 위)으로 옮긴다.
+        (void)application->RoutePointer({.type = ui::PointerEventType::Move, .position = Vec2{}});
         attachTo = openMenu()
                        ? FindActorOptionsSelfTestRow(items.View(), ActorOptionsSelfTestAttachTo)
                        : nullptr;

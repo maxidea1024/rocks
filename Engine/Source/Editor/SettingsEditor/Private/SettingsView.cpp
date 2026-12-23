@@ -212,7 +212,7 @@ Result<void> SettingsView::BuildParts() noexcept {
                                                  text::TextAlignment::Left);
     }
 
-    description.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    description.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     notice.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Warning));
     notice.Value()->SetVisibility(ui::Visibility::Collapsed);
     const ui::StackSlot header{.before = SettingsViewHeaderMargin,
@@ -311,7 +311,7 @@ Result<void> SettingsView::BuildHeaderRows(ui::VerticalStack& details) noexcept 
                          ErrorCodeName(asked.Error()));
         }
     }));
-    saveLabel.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    saveLabel.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     const ui::StackSlot centered{.alignment = ui::StackAlignment::Center};
     const ui::StackSlot after{.before = SettingsViewHeaderGap * 2,
                               .alignment = ui::StackAlignment::Center};
@@ -361,7 +361,10 @@ Result<void> SettingsView::BuildHeaderRows(ui::VerticalStack& details) noexcept 
     }
 
     if (ready) {
-        ready = details.TryAddSlot(actionRow.Value(), line);
+        // 단추는 위 글(알림·저장 경로)과 한 단계 더 띄운다(글줄처럼 붙으면 눌린 듯 보인다).
+        ui::StackSlot actions = line;
+        actions.before = SettingsViewHeaderGap * 2;
+        ready = details.TryAddSlot(actionRow.Value(), actions);
     }
 
     if (!ready) {

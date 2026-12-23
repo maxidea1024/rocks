@@ -142,7 +142,7 @@ public:
 5. **STD161 — 서랍 내용은 패널 내용 함수로 만든 서랍 전용 인스턴스다.**
    - `PanelRegistry::MakeContent(id, allocator, host, panel)`가 탭 없이 내용만 만든다. 독 탭과 별개 인스턴스다(UE 서랍 전용 Content Browser와 같다). 탭 기록(`Content`)은 바꾸지 않는다. 처음 열 때 만들어 셸 끝(`DrawerBar::ReleaseContents` — 독 영역 내용과 같은 때, 모듈 내리기 전)까지 다시 쓴다.
    - 내용 문맥 `PanelContext`는 그 내용을 앞에 내는 자리 `host`(`PanelHost::Reveal(panel)`)와 `panel` id를 갖는다. 독 탭은 등록부와 패널 id(`PanelRegistry`가 `PanelHost`다 — `Reveal` = `Open`)이고, 서랍 내용은 셸 서랍 자리(`Reveal` = 그 서랍 열기)와 서랍 id다.
-   - 서랍 몸체 위쪽 머리 줄 오른쪽에 "Dock in Layout" 단추를 둔다(UE는 내용 도구 막대에 둔다 — 셸 서랍 머리는 모든 패널에 공통이라 패널마다 넣지 않는다). 누르면 `PanelRegistry::Open(id)` 뒤 서랍을 닫는다. 설정 복사(UE Content Browser)는 하지 않는다(한계).
+   - 서랍 몸체 위쪽 머리 줄 오른쪽에 "Dock in Layout" 단추를 둔다(개정: 44.4.5절 — 머리 줄 없이 내용 도구 줄 오른쪽 끝의 아이콘 단추다). 누르면 `PanelRegistry::Open(id)` 뒤 서랍을 닫는다. 설정 복사(UE Content Browser)는 하지 않는다(한계).
    - Output Log 내용의 `ShellOutputLog::view`는 독 탭 것만 기억한다(서랍 인스턴스는 `MakeContent`가 기억하지 않는다 — self-test는 탭을 본다).
 6. **STD162 — 에셋 브라우저 연결은 보기 여럿을 받는다**(UE `ContentBrowserSingleton` 주 브라우저 — 가장 최근에 쓴 브라우저):
    - `ShellAssetBrowsing::AddProvider(provider, host, panel)`는 보기를 주 provider로 건다(host·panel은 그 보기의 `PanelContext` 자리, host가 있는데 panel이 비면 `InvalidArgument`). 이미 걸린 보기는 자리를 바꾸고 주 provider로 올린다. 옛 `SetProvider`·`SetPanelOpener`는 없앤다.
@@ -152,7 +152,7 @@ public:
 7. **STD163 — 셸 연결**:
    - 상태 표시줄 왼쪽(Ready 글 앞, 간격 8)에 `DrawerBar`를 둔다. Content Drawer(아이콘 `Common/BrowseContent`, 내용 Asset Browser 패널, 초점 검색 칸)와 Output Log(아이콘 `Common/OutputLog` 새로 그림, 내용 Output Log 패널)를 순서대로 둔다. 단추 순서는 `DrawerDesc::order`(`PanelDrawerOrderContent` 0·`PanelDrawerOrderOutputLog` 10 — 등록 시점과 무관)다.
    - 확장 서랍: `PanelExtension::drawer`(`PanelDrawer` — id·단추 글·툴팁·아이콘·초점 선택·order·`revealsAssets`)를 채우면 `ShellExtensions::Attach(panels, drawers)`가 서랍 자리(`PanelDrawerHost` — 셸 `ShellDrawers`)에 단다. 토큰을 놓거나 `Detach`하면 패널보다 먼저 서랍을 뗀다(서랍 내용 = 모듈 코드를 먼저 놓는다). 서랍 자리가 거절하면 Error이고 패널은 남는다. Asset Browser 확장은 `openOnRegister = false`와 Content Drawer 서랍을 등록한다(확장이 없으면 서랍도 없다).
-   - `ShellDrawers`(셸 — `PanelHost`이자 `PanelDrawerHost`): 서랍 내용은 머리 줄(오른쪽 Dock in Layout) + `PanelRegistry::MakeContent(panel, allocator, this, 서랍 id)`다. `revealsAssets` 서랍(하나)은 `ShellAssetBrowsing::SetFallbackRevealer`를 건다. 소멸자가 서랍을 모두 떼고 대체 보이기·창 명령을 뗀다.
+   - `ShellDrawers`(셸 — `PanelHost`이자 `PanelDrawerHost`): 서랍 내용은(도킹 단추는 `PanelContext::barEnd`로 내용 도구 줄에 — 44.4.5절) `PanelRegistry::MakeContent(panel, allocator, this, 서랍 id)`다. `revealsAssets` 서랍(하나)은 `ShellAssetBrowsing::SetFallbackRevealer`를 건다. 소멸자가 서랍을 모두 떼고 대체 보이기·창 명령을 뗀다.
    - `SearchBox`는 받은 초점을 안쪽 상자로 넘긴다(`FocusDelegate` — UE `SSearchBox`, Content Drawer 검색 칸 초점에 필요).
    - 명령(`Strata.MainFrame`): `MainFrameContentDrawerCommand` "Open Content Drawer" Ctrl+Space, `MainFrameOutputLogDrawerCommand` "Open Output Log Drawer" Alt+~(Grave). 둘 다 토글이다. 주 창 명령 목록에 묶는다.
    - 기본 배치 판 7: 아래 묶음을 없앤다(Output Log·Asset Browser 기본 닫힘 — UE와 같다). 가운데 뷰포트와 오른쪽 기둥만 남는다. Window 메뉴로 열면 뷰포트 아래 닫힌 자리에 열린다(개정 8 — 20.12절 STD168).

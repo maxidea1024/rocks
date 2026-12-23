@@ -74,6 +74,11 @@ Result<SharedPtr<ui::MenuAnchor>> OutlinerView::MakeSettingsButton() noexcept {
     }
 
     if (ready) {
+        ready = anchor.Value()->SetContentPadding(OutlinerBarButtonPadding);
+        anchor.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
+    }
+
+    if (ready) {
         ready = ui::SetTextToolTip(*anchor.Value(), allocator_, shaper_, SettingsToolTipText);
     }
 

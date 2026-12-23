@@ -145,10 +145,11 @@ public:
 
     // id 패널 내용만 만든다(탭 없이 — 상태 표시줄 서랍, 20.10절 STD161). host·panel은 그 내용이 든
     // 자리다(PanelContext::host·panel — panel 문자열은 셸 수명 동안 산다). 만든 내용은 Content가
-    // 기억하지 않는다(독 탭 것만 — self-test가 탭을 본다). 오류: 모르는 id NotFound, 내용 함수의
-    // 오류(Error 로그).
+    // 기억하지 않는다(독 탭 것만 — self-test가 탭을 본다). barEnd는 내용의 도구 줄 끝에 둘
+    // 요소다(PanelContext::barEnd). 오류: 모르는 id NotFound, 내용 함수의 오류(Error 로그).
     Result<SharedPtr<ui::Element>> MakeContent(StringView id, Allocator& allocator, PanelHost* host,
-                                               StringView panel) noexcept;
+                                               StringView panel,
+                                               const SharedPtr<ui::Element>& barEnd = {}) noexcept;
 
     // 패널을 relativeTo 패널 옆(side)에 열어 붙인다(기본 배치 만들기 — share는 새 패널의 비율,
     // Center는 같은 탭 묶음). 모르는 id는 NotFound, 그 밖은 독 영역 Dock의 오류다(relativeTo가 열려
@@ -209,7 +210,8 @@ private:
     Result<ui::DockTabViews> Spawn(StringView id, Allocator& allocator) noexcept;
     // 항목 내용을 셸 재료로 만든다(host·panel은 그 자리 — 실패는 Error 로그).
     Result<SharedPtr<ui::Element>> Build(Entry& entry, Allocator& allocator, PanelHost* host,
-                                         StringView panel) noexcept;
+                                         StringView panel,
+                                         const SharedPtr<ui::Element>& barEnd) noexcept;
 
     Allocator& allocator_;
     ui::DockManager& area_;

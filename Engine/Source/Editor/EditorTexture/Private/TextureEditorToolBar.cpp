@@ -122,7 +122,7 @@ Result<void> SetToolBarToolTip(ui::Element& element, Allocator& allocator,
 ui::CheckBoxStyle ChannelButtonStyle(ui::ThemeSlot color) noexcept {
     ui::CheckBoxStyle style = ui::DefaultToggleButtonCheckBoxAltStyle();
     const ui::ColorRef on = ui::ColorRef::FromTheme(color);
-    style.foreground = ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
+    style.foreground = ui::ColorRef{ui::ColorSource::SubduedForeground};
     style.checkedForeground = on;
     style.checkedHoveredForeground = on;
     style.checkedPressedForeground = on;

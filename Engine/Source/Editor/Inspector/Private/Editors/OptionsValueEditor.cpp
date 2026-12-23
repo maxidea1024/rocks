@@ -272,6 +272,33 @@ struct OptionsEdit {
         return Result<void>::Success();
     }
 
+    // 고름이 없을 때 머리 글이다: 다르면 "Multiple Values", 빈 값 항목이 없는 글자 붙은 칸의 빈
+    // 값이면 labeler("")의 글자다(빈 값이 뜻하는 것 — 예: 지금 쓰는 언어). labeler 실패는 칸마다
+    // Warning 한 번 뒤 빈칸이다.
+    Text EmptyText(const InspectorValueArgs& args) noexcept {
+        if (undetermined || unread || !labeled || empty != InspectorEmptyOption::Hidden ||
+            !shown.IsEmpty()) {
+            return InspectorEmptyComboText(args);
+        }
+
+        String text(*allocator);
+        auto made = labeler.IsBound() ? labeler.Execute(StringView{}, text)
+                                      : Result<void>::Failure(ErrorCode::NotFound);
+        if (made) {
+            return text.IsEmpty() ? Text{} : Text::FromValue(text.View());
+        }
+
+        if (!labelWarned) {
+            labelWarned = true;
+            Log::Warning(LogInspector,
+                         "The Inspector could not name the empty value of {Field} ({Error}); the "
+                         "option shows no text",
+                         FieldName(), ErrorCodeName(made.Error()));
+        }
+
+        return Text{};
+    }
+
     // 지금 값의 항목 번호다(다르거나 빈 값이 후보에 없으면 −1 — 고름 없음).
     int32 SelectedIndex() const noexcept {
         if (undetermined || unread) {
@@ -404,7 +431,8 @@ Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool 
                               "keeps its previous options",
                               ErrorCodeName(rebuilt.Error()));
              }
-         })});
+         }),
+         .emptyText = state.EmptyText(args)});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
@@ -426,6 +454,10 @@ Result<InspectorValueCell> MakeOptionsCell(const InspectorValueArgs& args, bool 
 
         if (auto composed = shared->Compose(); !composed) {
             return composed;
+        }
+
+        if (auto emptied = shown->SetEmptyText(shared->EmptyText(next)); !emptied) {
+            return emptied;
         }
 
         const int32 selected = shared->SelectedIndex();

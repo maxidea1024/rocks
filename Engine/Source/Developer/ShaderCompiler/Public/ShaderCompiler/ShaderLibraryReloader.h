@@ -103,10 +103,14 @@ enum class ShaderBundleDropReason : uint8 {
     // 묶음 정규화 문제다(ShaderLibraryBundleProblemKind와 같은 뜻).
     Collision,
     Inconsistent,
-    UnknownVertexInput
+    UnknownVertexInput,
+    // 컴파일은 됐지만 그 묶음의 셰이더가 하나도 없다(예: 정점 입력을 하나도 켜지 않은 머티리얼).
+    // 렌더러가 찾을 항목이 영영 생기지 않으므로 받아들인 묶음으로 치지 않는다. 오류는 아니다.
+    NoShaders
 };
 
-ROCKS_SHADERCOMPILER_API const char* ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
+ROCKS_SHADERCOMPILER_API const char*
+ShaderBundleDropReasonName(ShaderBundleDropReason reason) noexcept;
 
 // 뺀 머티리얼 묶음 하나다(묶음 id마다 한 번 — asset은 그 묶음의 첫 머티리얼).
 struct ShaderDroppedBundle {
@@ -196,8 +200,9 @@ public:
                          ShaderBundleRebuildReport& report,
                          const ShaderCompileControl& control = {}) noexcept;
 
-    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에 둔다(out은
-    // 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만 OutOfMemory다.
+    // formatId 라이브러리에 든 머티리얼 묶음 id(받아들인 것 — 정렬 없음, 중복 없음)를 out에
+    // 둔다(out은 먼저 비운다). 만들지 않은 형식이면 빈 목록이다. 짧은 잠금만 잡는다. 할당 실패만
+    // OutOfMemory다.
     Result<void> ReadyBundles(StringView formatId, Array<uint64>& out) const noexcept;
 
     // bundleId가 formatId 라이브러리에 든 머티리얼 묶음인가(할당 없음, 짧은 잠금).

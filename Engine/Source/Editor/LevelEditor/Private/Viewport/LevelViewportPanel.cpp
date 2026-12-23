@@ -173,7 +173,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         [picker]() noexcept { picker->viewport_->RequestRedraw(); }));
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
-    hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
 
     // Realtime 초깃값은 처리기를 달기 전에 둔다(시작 값을 다시 저장하지 않는다 — STD197·STD203).

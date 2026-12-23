@@ -143,7 +143,7 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     }
 
     // 탭 내용은 등록부가 든 자리다(id는 spawner가 쥔 고정 문자열이다).
-    auto content = Build(*entry, allocator, this, id);
+    auto content = Build(*entry, allocator, this, id, {});
     if (!content) {
         return Result<ui::DockTabViews>::Failure(content.Error());
     }
@@ -152,20 +152,21 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
 }
 
-Result<SharedPtr<ui::Element>> PanelRegistry::MakeContent(StringView id, Allocator& allocator,
-                                                          PanelHost* host,
-                                                          StringView panel) noexcept {
+Result<SharedPtr<ui::Element>>
+PanelRegistry::MakeContent(StringView id, Allocator& allocator, PanelHost* host, StringView panel,
+                           const SharedPtr<ui::Element>& barEnd) noexcept {
     Entry* entry = Find(id);
     if (entry == nullptr) {
         Log::Warning(LogEditorFramework, "Panel '{Panel}' is not registered", id);
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
     }
 
-    return Build(*entry, allocator, host, panel);
+    return Build(*entry, allocator, host, panel, barEnd);
 }
 
 Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& allocator,
-                                                    PanelHost* host, StringView panel) noexcept {
+                                                    PanelHost* host, StringView panel,
+                                                    const SharedPtr<ui::Element>& barEnd) noexcept {
     const PanelContext context{.allocator = allocator,
                                .shaper = services_.shaper,
                                .assets = services_.assets,
@@ -188,7 +189,8 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .startupProject = services_.startupProject,
                                .levelKeys = services_.levelKeys,
                                .host = host,
-                               .panel = panel};
+                               .panel = panel,
+                               .barEnd = barEnd};
     auto content = entry.makeContent.Execute(context);
     if (!content) {
         Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})",

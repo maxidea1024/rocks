@@ -71,7 +71,7 @@ Result<void> ProjectsRow::Bind(ui::TableItem item, const Content& content) noexc
     item_ = item;
     missing_ = content.missing;
     // 없는 경로의 행은 모두 흐리다. 있으면 시각·경로만 흐리다(이름이 먼저 눈에 든다).
-    const ui::ColorRef dim = ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
+    const ui::ColorRef dim = ui::ColorRef{ui::ColorSource::SubduedForeground};
     const ui::ColorRef normal = ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
     name_->SetColor(missing_ ? dim : normal);
     opened_->SetColor(dim);

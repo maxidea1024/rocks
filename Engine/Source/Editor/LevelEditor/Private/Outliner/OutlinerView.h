@@ -94,6 +94,8 @@ inline constexpr ui::VectorImageKey OutlinerFolderOpenIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/FolderOpen");
 inline constexpr ui::VectorImageKey OutlinerCreateFolderIcon =
     ui::VectorImageKey::FromPath("Outliner/CreateFolder");
+// 검색 줄 오른쪽 단추(폴더 만들기·설정)의 그림 둘레 여백이다(단순 버튼 여백에 더한다).
+inline constexpr Vec4 OutlinerBarButtonPadding{2.0f, 1.0f, 2.0f, 1.0f};
 inline constexpr ui::ThemeSlot OutlinerFolderIconColor = ui::ThemeSlot::AccentFolder;
 inline constexpr TextLiteral OutlinerFolderTypeText = Loc("Outliner.Folder.Type", "Folder");
 

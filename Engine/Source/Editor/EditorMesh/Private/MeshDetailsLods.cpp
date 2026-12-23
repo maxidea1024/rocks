@@ -280,6 +280,13 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodCombo(Allocator& alloca
         return ElementResult::Failure(!label ? label.Error() : made.Error());
     }
 
+    // 좁은 칸에서 글자가 화살표를 덮지 않게 끝을 줄인다.
+    if (auto ellipsis =
+            ui::EnableEllipsis(*label.Value(), allocator, rowUi_.shaper, rowUi_.fontSize);
+        !ellipsis) {
+        return ElementResult::Failure(ellipsis.Error());
+    }
+
     // 메뉴 함수는 콤보가 쥐므로 콤보 주소는 늘 살아 있다.
     ui::ComboButton* combo = made.Value().Get();
     auto built = combo->Construct(

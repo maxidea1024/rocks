@@ -260,6 +260,19 @@ Result<void> InspectorSource::ClassChoices(uint64 key,
     return TypeChoices(key, ValueKind::ClassReference, out);
 }
 
+Result<Text> InspectorSource::ClassName(uint64 key, TypeId type) const noexcept {
+    if (table_.Find(key) == nullptr) {
+        return Result<Text>::Failure(ErrorCode::NotFound);
+    }
+
+    auto lease = Registry().Types().Acquire(type);
+    if (!lease) {
+        return Result<Text>::Failure(lease.Error());
+    }
+
+    return TypeDisplayName(lease.Value().Schema());
+}
+
 bool InspectorSource::HasValueOptions(const InspectorNode& node) noexcept {
     const bool textValue =
         node.value.kind == ValueKind::Utf8String || node.value.kind == ValueKind::Name;

@@ -15,6 +15,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
@@ -77,6 +78,8 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     panel.Value()->SetSaving(context.saving);
     // 끌어 놓기 결과·실패 알림은 셸 알림 목록이다(36장 36.3절 21).
     panel.Value()->SetNotifications(context.notifications);
+    // 서랍이면 도구 줄 끝에 배치 단추가 온다(44.4.5절).
+    panel.Value()->SetBarEnd(context.barEnd);
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",
@@ -310,7 +313,8 @@ private:
                        .displayName = ReferenceViewerNameText,
                        .owner = AssetBrowserModuleName,
                        .makeContent = PanelContentFactory::CreateRaw(
-                           this, &AssetBrowserModule::MakeReferenceViewer)},
+                           this, &AssetBrowserModule::MakeReferenceViewer),
+                       .icon = panel_icons::ReferenceViewer},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckReferenceViewerPanel),
              .openOnRegister = false});

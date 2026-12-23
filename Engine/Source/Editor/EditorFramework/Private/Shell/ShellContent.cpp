@@ -5,6 +5,7 @@
 #include "ToolPartsGallery.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -107,7 +108,7 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                 return Result<SharedPtr<ui::Element>>::Failure(view.Error());
             }
 
-            ui::OutputLog::Args args{.sink = source->sink};
+            ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
             ShellConsole* console = source->console;
             if (context.panel == ShellOutputLogPanelId && console != nullptr &&
                 console->IsAvailable()) {
@@ -291,18 +292,18 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
                      "The host gave no log ring; the Output Log panel shows a notice instead");
     }
 
-    PanelDesc descs[] = {
-        {.id = ShellOutputLogPanelId,
-         .displayName = OutputLogNameText,
-         .owner = ShellModuleName,
-         .makeContent = log.sink
-                            ? OutputLogPanel(log)
-                            : HintPanel(makeLabel, OutputLogUnavailableText, hintPadding.Value()),
-         .icon = ui::icons::OutputLog},
-        {.id = PartsPanelId,
-         .displayName = ToolPartsNameText,
-         .owner = ShellModuleName,
-         .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value())}};
+    PanelDesc descs[] = {{.id = ShellOutputLogPanelId,
+                          .displayName = OutputLogNameText,
+                          .owner = ShellModuleName,
+                          .makeContent = log.sink ? OutputLogPanel(log)
+                                                  : HintPanel(makeLabel, OutputLogUnavailableText,
+                                                              hintPadding.Value()),
+                          .icon = ui::icons::OutputLog},
+                         {.id = PartsPanelId,
+                          .displayName = ToolPartsNameText,
+                          .owner = ShellModuleName,
+                          .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value()),
+                          .icon = panel_icons::Parts}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {

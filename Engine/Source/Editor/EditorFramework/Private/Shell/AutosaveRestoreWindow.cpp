@@ -277,8 +277,7 @@ Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
             return Result<void>::Failure(check.Error());
         }
 
-        path.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-        built = check.Value()->TryAddChild(path.Value());
+        built = check.Value()->AddLabel(path.Value());
         if (built) {
             built = check.Value()->SetState(ui::CheckState::Checked);
         }

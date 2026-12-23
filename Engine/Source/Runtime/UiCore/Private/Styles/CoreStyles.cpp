@@ -82,8 +82,8 @@ ButtonStyle MakeSimpleButtonStyle(const StyleMetrics& metrics) noexcept {
 
 ButtonStyle MakeSimpleLabelButtonStyle(const StyleMetrics& metrics) noexcept {
     ButtonStyle simple = MakeSimpleButtonStyle(metrics);
-    simple.normalPadding = {metrics.spacing.small, metrics.spacing.hairline, metrics.spacing.small,
-                            metrics.spacing.hairline};
+    simple.normalPadding = {metrics.spacing.medium, metrics.spacing.hairline,
+                            metrics.spacing.medium, metrics.spacing.hairline};
     simple.pressedPadding = PressedPadding(simple.normalPadding);
     return simple;
 }
@@ -355,8 +355,9 @@ ComboButtonStyle MakeComboButtonStyle(const StyleMetrics& metrics) noexcept {
 }
 
 ComboButtonStyle MakeSimpleComboButtonStyle(const StyleMetrics& metrics) noexcept {
+    // 글자와 화살표가 있으므로 여백은 글자가 있는 단순 버튼과 같다(44.4.5절).
     ComboButtonStyle combo = MakeComboButtonStyle(metrics);
-    combo.button = MakeSimpleButtonStyle(metrics);
+    combo.button = MakeSimpleLabelButtonStyle(metrics);
     return combo;
 }
 

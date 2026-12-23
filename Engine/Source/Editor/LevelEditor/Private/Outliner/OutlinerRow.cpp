@@ -137,7 +137,7 @@ Result<void> OutlinerRow::Initialize() noexcept {
     current_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen));
     current_->SetVisibility(ui::Visibility::Collapsed);
     type_ = type.Value();
-    type_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    type_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     type_->SetVisibility(ui::Visibility::HitTestInvisible);
     // 열 칸은 넘치면 칸 경계에서 자른다(UE SMultiColumnTableRow 칸 OnDemand — 긴 이름이 Type 열을
     // 덮지 않게).
@@ -145,6 +145,14 @@ Result<void> OutlinerRow::Initialize() noexcept {
     worldLabel_->SetClipping(ui::ElementClipping::OnDemand);
     current_->SetClipping(ui::ElementClipping::OnDemand);
     type_->SetClipping(ui::ElementClipping::OnDemand);
+    // 긴 레벨 이름은 "…"로 줄인다(전체 이름은 BindWorld가 다는 툴팁에 있다).
+    auto marker = ui::MakeEllipsisMarker(allocator_, view_.Shaper(), ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    worldLabel_->SetEllipsisMarker(marker.Value());
+    worldLabel_->SetOverflow(ui::TextOverflow::End);
     initialized_ = true;
     return Result<void>::Success();
 }

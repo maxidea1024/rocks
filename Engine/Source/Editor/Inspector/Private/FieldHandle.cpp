@@ -99,6 +99,14 @@ Result<void> FieldHandle::ClassChoices(Array<InspectorTypeChoice>& out) const no
     return source_->ClassChoices(key_, out);
 }
 
+Result<Text> FieldHandle::ClassName(TypeId type) const noexcept {
+    if (source_ == nullptr) {
+        return Result<Text>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ClassName(key_, type);
+}
+
 Result<void> FieldHandle::ValueOptions(Array<String>& out) const noexcept {
     if (source_ == nullptr) {
         out.Clear();

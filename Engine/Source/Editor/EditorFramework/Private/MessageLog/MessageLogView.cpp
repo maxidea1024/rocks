@@ -202,10 +202,10 @@ Result<void> MessageLogView::BuildRight(ui::Splitter& splitter) noexcept {
     showIcon.Value()->SetDesiredSize(ui::icons::Icon16);
     showIcon.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
     showLabel.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    status_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    status_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     status_->SetClipToBounds(true);
     status_->SetVisibility(ui::Visibility::Collapsed);
-    emptyHint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    emptyHint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     emptyHint_->SetVisibility(ui::Visibility::Collapsed);
     Result<void> built = showIcon.Value()->SetStyleBrush(
         ui::StyleBrush::Svg(ui::icons::Filter, ui::icons::Icon16, ui::ThemeSlot::Foreground));
@@ -227,7 +227,7 @@ Result<void> MessageLogView::BuildRight(ui::Splitter& splitter) noexcept {
     }
 
     if (built) {
-        built = show_->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
+        built = show_->SetThemeStyle(ui::SimpleLabelButtonStyleName, ui::SimpleLabelButtonStyle);
     }
 
     if (built) {

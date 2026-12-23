@@ -14,10 +14,13 @@ namespace rocks::ui {
 //
 // 사용 예:
 //   auto check = SharedPtr<CheckBox>::TryMake(allocator, allocator);
-//   check.Value()->TryAddChild(label);                 // 상자 오른쪽 레이블
+//   check.Value()->AddLabel(label);                    // 상자 오른쪽 레이블
 //   check.Value()->SetOnChanged(Delegate<void(CheckState)>::CreateLambda(...));
 // SetThemeCheckBoxStyle 대체 스타일을 내주는 함수다(ButtonStyleSource와 같은 규칙).
 using CheckBoxStyleSource = const CheckBoxStyle& (*)() noexcept;
+
+// 체크 상자와 그 글자 레이블의 사이다(CheckBox::AddLabel).
+inline constexpr float CheckBoxLabelGap = 4.0f;
 
 class ROCKS_UIFRAMEWORK_API CheckBox : public Button {
     ROCKS_UI_ELEMENT(CheckBox, Button)
@@ -39,6 +42,15 @@ public:
     Result<void> SetThemeCheckBoxStyle(StringView name, CheckBoxStyleSource fallback) noexcept;
     const CheckBoxStyle& GetCheckBoxStyle() const noexcept;
     ColorRef GetForegroundColor() const noexcept override;
+
+    // 글자 레이블을 상자 오른쪽에 CheckBoxLabelGap만큼 띄워 넣는다(그냥 TryAddChild하면 글자가
+    // 상자에 붙는다). 레이블은 누름을 받지 않는다 — 글자를 눌러도 체크가 바뀐다. 오류: null
+    // InvalidArgument, TryAddChild 오류.
+    //
+    // 사용 예:
+    //   auto label = MakePlainLabel(allocator, shaper, Text(ApplyToAllText), NormalFontSize);
+    //   if (label) { (void)check->AddLabel(label.Value()); }
+    Result<void> AddLabel(const SharedPtr<Element>& label) noexcept;
 
     CheckState GetState() const noexcept;
     // 상태를 준다. 묶음(BindState)이 있으면 푼다. Count 같은 잘못된 값이면 InvalidArgument다.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <UiCore/ColorRef.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
 
@@ -10,7 +11,7 @@ namespace rocks::editor {
 struct ReferenceViewerRowLook {
     ui::VectorImageKey icon{};
     ui::ThemeSlot tint = ui::ThemeSlot::Foreground;
-    ui::ThemeSlot nameColor = ui::ThemeSlot::Foreground;
+    ui::ColorRef nameColor{.source = ui::ColorSource::Theme, .slot = ui::ThemeSlot::Foreground};
 };
 
 } // namespace rocks::editor

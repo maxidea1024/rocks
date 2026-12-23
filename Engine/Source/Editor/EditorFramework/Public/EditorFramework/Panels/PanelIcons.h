@@ -10,6 +10,13 @@ inline constexpr ui::VectorImageKey Viewport = ui::VectorImageKey::FromPath("Tab
 inline constexpr ui::VectorImageKey Outliner = ui::VectorImageKey::FromPath("Tabs/Outliner");
 inline constexpr ui::VectorImageKey Details = ui::VectorImageKey::FromPath("Tabs/Details");
 inline constexpr ui::VectorImageKey Graph = ui::VectorImageKey::FromPath("Tabs/Graph");
+inline constexpr ui::VectorImageKey ElementTree = ui::VectorImageKey::FromPath("Tabs/ElementTree");
+inline constexpr ui::VectorImageKey KeyboardShortcuts =
+    ui::VectorImageKey::FromPath("Tabs/KeyboardShortcuts");
+inline constexpr ui::VectorImageKey Members = ui::VectorImageKey::FromPath("Tabs/Members");
+inline constexpr ui::VectorImageKey Parts = ui::VectorImageKey::FromPath("Tabs/Parts");
+inline constexpr ui::VectorImageKey ReferenceViewer =
+    ui::VectorImageKey::FromPath("Tabs/ReferenceViewer");
 inline constexpr ui::VectorImageKey MessageLog = ui::VectorImageKey::FromPath("Tabs/MessageLog");
 // 주 툴바 Settings 메뉴의 그림을 함께 쓴다.
 inline constexpr ui::VectorImageKey WorldSettings =

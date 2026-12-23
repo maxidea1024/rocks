@@ -245,7 +245,7 @@ inline constexpr MetricKey<float> MessageDialogApplyToAllGapMetric{
     [](const StyleMetrics& m) noexcept { return m.spacing.xLarge; }};
 inline constexpr MetricKey<Vec4> CustomDialogRootPaddingMetric{
     "CustomDialog.RootPadding", 10, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.small, m.spacing.small, m.spacing.small, m.spacing.small};
+        return Vec4{m.spacing.medium, m.spacing.medium, m.spacing.medium, m.spacing.medium};
     }};
 inline constexpr MetricKey<Vec4> CustomDialogButtonAreaPaddingMetric{
     "CustomDialog.ButtonAreaPadding", 11, MetricOwner::EditorStyle,

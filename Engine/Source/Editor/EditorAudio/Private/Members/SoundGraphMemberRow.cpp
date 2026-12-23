@@ -105,7 +105,7 @@ Result<void> SoundGraphMemberRow::Initialize() noexcept {
     label_ = label.Value();
     unnamed_ = unnamed.Value();
     unnamed_->SetVisibility(ui::Visibility::Collapsed);
-    unnamed_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    unnamed_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     return Result<void>::Success();
 }
 

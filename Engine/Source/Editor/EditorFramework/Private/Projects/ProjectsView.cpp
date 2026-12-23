@@ -84,7 +84,7 @@ Result<void> ProjectsView::Initialize() noexcept {
     source_ = source.Value();
     stack_ = stack.Value();
     emptyHint_ = hint.Value();
-    emptyHint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    emptyHint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     emptyHint_->SetVisibility(ui::Visibility::Collapsed);
     auto list = SharedPtr<ui::ListView>::TryMake(allocator_, allocator_, source_.ToSharedRef());
     if (!list) {

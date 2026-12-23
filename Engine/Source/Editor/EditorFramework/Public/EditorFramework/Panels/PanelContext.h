@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <UiCore/Element.h>
 
 namespace rocks::ui {
 
@@ -115,6 +116,10 @@ struct PanelContext {
     // 패널).
     PanelHost* host = nullptr;
     StringView panel{};
+    // 자리가 도구 줄 오른쪽 끝에 두기를 바라는 요소다(서랍의 Dock in Layout 단추 — Docs/Design/
+    // RocksStrata 44.4.5절). 도구 줄이 있는 내용은 이것을 줄 끝에 붙인다. 붙이지 않으면(Parent가
+    // null) 자리가 내용 위에 줄을 하나 두고 거기에 놓는다. 독 탭이면 null이다.
+    SharedPtr<ui::Element> barEnd{};
 };
 
 } // namespace rocks::editor

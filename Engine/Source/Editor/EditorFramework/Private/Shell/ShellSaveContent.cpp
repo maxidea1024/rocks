@@ -319,8 +319,7 @@ Result<void> ShellSaveContent::AddRow(ui::VerticalStack& column,
 
     // 이름 글이 고르기 칸의 레이블이다(글을 눌러도 고른다 — 처음 켜짐, UE와 같다).
     MakeSaveContentSubdued(*path.Value());
-    name.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    Result<void> built = check.Value()->TryAddChild(name.Value());
+    Result<void> built = check.Value()->AddLabel(name.Value());
     if (built) {
         built = check.Value()->SetState(ui::CheckState::Checked);
         ShellSaveContent* self = this;

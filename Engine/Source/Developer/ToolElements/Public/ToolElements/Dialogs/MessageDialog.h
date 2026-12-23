@@ -40,6 +40,7 @@ public:
         AppMessageCategory category = AppMessageCategory::Warning;
         AppMessageType type = AppMessageType::Ok;
         Text message{};
+        // 비우면 "Message"다(UE FMessageDialog 기본 제목).
         Text title{};
         // 메시지를 이 폭에서 줄바꿈한다(UE WrapMessageAt 512).
         float wrapMessageAt = 512;

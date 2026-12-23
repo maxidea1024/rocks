@@ -175,6 +175,7 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
              .style = &style,
              .comboStyle = block->settings ? &style.settingsComboButton : nullptr,
              .showLabel = showLabel && !block->settings,
+             .hasDownArrow = block->downArrow,
              .focusable = kind_ == ToolBarKind::Normal});
         if (made) {
             made = combo.Value()->SetSlotPlacement(

@@ -61,8 +61,10 @@ constexpr float BarGap = 4.0f;
 constexpr ui::VectorImageKey BackIcon = ui::VectorImageKey::FromPath("Common/ChevronLeft");
 constexpr ui::VectorImageKey ForwardIcon = ui::VectorImageKey::FromPath("Common/ChevronRight");
 constexpr ui::VectorImageKey ImportIcon = ui::VectorImageKey::FromPath("Common/Import");
-// Import 단추 아이콘과 글자 사이다.
-constexpr float ImportIconGap = 4.0f;
+// 도구 줄 단추의 그림과 글자 사이다(Import·Filters).
+constexpr float ToolIconGap = 4.0f;
+// 그림만 있는 도구 단추의 그림 둘레 여백이다(단순 버튼 여백에 더한다).
+constexpr Vec4 ToolIconPadding{2.0f, 1.0f, 2.0f, 1.0f};
 
 // 패널 문구다(현지화 — 원문 + 안정 키, 22.5절 ST8a4 7).
 constexpr TextLiteral SettingsText = Loc("AssetBrowser.Settings", "Settings");
@@ -250,6 +252,7 @@ Result<SharedPtr<ui::Button>> AssetBrowserView::MakeIconButton(ui::VectorImageKe
     if (ready) {
         ready = button.Value()->Construct({.content = frame.Value(),
                                            .style = ui::SimpleButtonStyle(),
+                                           .contentPadding = ToolIconPadding,
                                            .horizontalAlignment = ui::StackAlignment::Center,
                                            .verticalAlignment = ui::StackAlignment::Center});
     }
@@ -257,16 +260,43 @@ Result<SharedPtr<ui::Button>> AssetBrowserView::MakeIconButton(ui::VectorImageKe
     return ready ? Move(button) : Result<SharedPtr<ui::Button>>::Failure(ready.Error());
 }
 
-Result<SharedPtr<ui::MenuAnchor>> AssetBrowserView::MakeTextMenu(const Text& label) noexcept {
-    auto text = ui::MakePlainLabel(allocator_, shaper_, label, ui::NormalFontSize);
+Result<SharedPtr<ui::MenuAnchor>> AssetBrowserView::MakeToolMenu(ui::VectorImageKey icon,
+                                                                 const Text& label) noexcept {
+    const bool labelled = !label.IsEmpty();
+    auto image = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     auto anchor = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
-    if (!text || !anchor) {
-        return Result<SharedPtr<ui::MenuAnchor>>::Failure(!text ? text.Error() : anchor.Error());
+    if (!image || !row || !anchor) {
+        return Result<SharedPtr<ui::MenuAnchor>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = anchor.Value()->Construct({.content = text.Value()});
+    image.Value()->SetDesiredSize(ToolIconSize);
+    auto ready = image.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(icon, ToolIconSize, ui::ThemeSlot::Foreground));
     if (ready) {
-        ready = anchor.Value()->SetStyle(ui::SimpleButtonStyle());
+        ready = row.Value()->TryAddSlot(image.Value(), {.alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready && labelled) {
+        auto text = ui::MakePlainLabel(allocator_, shaper_, label, ui::NormalFontSize);
+        ready =
+            text ? row.Value()->TryAddSlot(text.Value(), {.before = ToolIconGap,
+                                                          .alignment = ui::StackAlignment::Center})
+                 : Result<void>::Failure(text.Error());
+    }
+
+    if (ready) {
+        ready = anchor.Value()->Construct({.content = row.Value()});
+    }
+
+    if (ready) {
+        ready = anchor.Value()->SetStyle(labelled ? ui::SimpleLabelButtonStyle()
+                                                  : ui::SimpleButtonStyle());
+    }
+
+    if (ready) {
+        ready = anchor.Value()->SetContentPadding(labelled ? Vec4{} : ToolIconPadding);
+        anchor.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
     }
 
     return ready ? Move(anchor) : Result<SharedPtr<ui::MenuAnchor>>::Failure(ready.Error());
@@ -287,7 +317,7 @@ Result<SharedPtr<ui::Button>> AssetBrowserView::MakeImportButton() noexcept {
         ui::StyleBrush::Svg(ImportIcon, ToolIconSize, ui::ThemeSlot::Foreground));
     if (ready) {
         ready = row.Value()->TryAddSlot(
-            icon.Value(), {.after = ImportIconGap, .alignment = ui::StackAlignment::Center});
+            icon.Value(), {.after = ToolIconGap, .alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
@@ -296,7 +326,7 @@ Result<SharedPtr<ui::Button>> AssetBrowserView::MakeImportButton() noexcept {
 
     if (ready) {
         ready = button.Value()->Construct({.content = row.Value(),
-                                           .style = ui::SimpleButtonStyle(),
+                                           .style = ui::SimpleLabelButtonStyle(),
                                            .horizontalAlignment = ui::StackAlignment::Center,
                                            .verticalAlignment = ui::StackAlignment::Center});
     }
@@ -327,7 +357,8 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
     auto back = MakeIconButton(BackIcon);
     auto forward = MakeIconButton(ForwardIcon);
     auto path = SharedPtr<ui::Breadcrumb>::TryMake(allocator_, allocator_, shaper_);
-    auto settings = MakeTextMenu(SettingsText);
+    // Settings는 톱니만 보인다(44.4.5절). 이름은 툴팁과 접근 이름이다.
+    auto settings = MakeToolMenu(ui::icons::Settings, {});
     if (!bar || !back || !forward || !path || !settings) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -341,6 +372,15 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
     settings.Value()->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeSettingsMenu));
     settings.Value()->SetPlacement(ui::MenuPlacement::BelowRight);
+    if (ready) {
+        ready = settings.Value()->SetAccessibility(SettingsText, {}, ui::AccessibleBehavior::Custom,
+                                                   ui::AccessibleBehavior::Auto, false);
+    }
+
+    if (ready) {
+        ready = ui::SetTextToolTip(*settings.Value(), allocator_, shaper_, SettingsText);
+    }
+
     back.Value()->SetOnClicked(
         Delegate<void()>::CreateLambda([self]() noexcept { (void)self->Back(); }));
     forward.Value()->SetOnClicked(
@@ -369,6 +409,11 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
     if (ready) {
         ready = bar.Value()->TryAddSlot(
             settings.Value(), {.before = BarGap, .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready && barEnd_) {
+        ready = bar.Value()->TryAddSlot(
+            barEnd_, {.before = BarGap, .alignment = ui::StackAlignment::Center});
     }
 
     if (ready) {
@@ -454,7 +499,7 @@ Result<void> AssetBrowserView::BuildSources() noexcept {
 Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     auto right = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto filterBar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    auto filters = MakeTextMenu(FiltersText);
+    auto filters = MakeToolMenu(ui::icons::Filter, FiltersText);
     auto search =
         SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, AssetBrowserClipboard());
     auto tileSource =
@@ -482,7 +527,7 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }
 
     AssetBrowserView* self = this;
-    footer.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    footer.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     auto ready = search.Value()->Initialize(
         {.fontSize = ui::NormalFontSize,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(

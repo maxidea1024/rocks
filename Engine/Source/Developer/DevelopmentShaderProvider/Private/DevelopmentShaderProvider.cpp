@@ -866,12 +866,22 @@ struct DevelopmentShaderProvider::State {
             }
 
             for (const ShaderDroppedBundle& drop : report.dropped) {
-                notice.succeeded = false;
                 ++dropped;
-                Log::Error(LogDevelopmentShaderProvider,
-                           "Material {Asset} shaders for {Format} were left out ({Reason}); it "
-                           "draws with the default material until it compiles",
-                           drop.asset, format.View(), ShaderBundleDropReasonName(drop.reason));
+                if (drop.reason == ShaderBundleDropReason::NoShaders) {
+                    // 컴파일 실패가 아니라 쓰임을 켜지 않은 머티리얼이다(기다리지 않게 실패로
+                    // 둔다).
+                    Log::Warning(LogDevelopmentShaderProvider,
+                                 "Material {Asset} has no shaders for {Format} (it may use no "
+                                 "vertex input); it draws with the default material",
+                                 drop.asset, format.View());
+                } else {
+                    notice.succeeded = false;
+                    Log::Error(LogDevelopmentShaderProvider,
+                               "Material {Asset} shaders for {Format} were left out ({Reason}); "
+                               "it draws with the default material until it compiles",
+                               drop.asset, format.View(), ShaderBundleDropReasonName(drop.reason));
+                }
+
                 auto added = failed.TryEmplaceBack(allocator);
                 if (!added || !added.Value()->formatId.TryAssign(format.View())) {
                     continue;

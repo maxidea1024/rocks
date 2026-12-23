@@ -36,6 +36,7 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include "BasicsBench.h"
@@ -148,8 +149,8 @@ TEST(UiFramework_AccessibleStateReportsCheckAndExpansion) {
 
 // 버튼 스타일 값(UE StarshipCoreStyle.cpp 1457–1458·1489–1491·1511행).
 TEST(UiFramework_ActionButtonBaseStyles) {
-    CHECK(SimpleLabelButtonStyle().normalPadding == Vec4(4, 1, 4, 1));
-    CHECK(SimpleLabelButtonStyle().pressedPadding == Vec4(4, 2, 4, 0));
+    CHECK(SimpleLabelButtonStyle().normalPadding == Vec4(8, 1, 8, 1));
+    CHECK(SimpleLabelButtonStyle().pressedPadding == Vec4(8, 2, 8, 0));
     CHECK(SimpleLabelButtonStyle().hovered == SimpleButtonStyle().hovered);
     CHECK(PrimaryIconButtonStyle().normalPadding == Vec4(4, 1.5f, 4, 1.5f));
     CHECK(PrimaryIconButtonStyle().normal == PrimaryButtonStyle().normal);
@@ -772,6 +773,62 @@ TEST(UiFramework_TextComboBoxTracksTextSelection) {
     const StringView gone[] = {"Ultra"};
     REQUIRE(combo.Value()->SetOptions(gone));
     CHECK(combo.Value()->SelectedIndex() == -1 && lastIndex == -1 && lastText.IsEmpty());
+}
+
+namespace {
+
+// 콤보 머리에 보이는 글자다(없으면 빈 글자).
+StringView ComboHeaderText(const TextComboBox& combo) noexcept {
+    const ComboBox* inner = combo.Combo();
+    const auto* label = inner != nullptr && inner->ChildCount() > 0
+                            ? ElementCast<TextLabel>(inner->ChildAt(0))
+                            : nullptr;
+    return label != nullptr ? label->GetText() : StringView{};
+}
+
+} // namespace
+
+// 고름이 없으면 머리에 emptyText를 보이고, 고르면 선택지 글자로 바뀌며, 선택지가 사라져 고름이
+// 풀리면 다시 emptyText다. 문구를 바꾸면 고름이 없을 때만 바로 다시 보인다(고름 사건은 없다).
+TEST(UiFramework_TextComboBoxShowsEmptyTextWithoutASelection) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto made = SharedPtr<TextComboBox>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && made);
+    TextComboBox& combo = *made.Value();
+    CHECK(combo.SetEmptyText(Invariant("Early")).Error() == ErrorCode::NotReady);
+    const StringView options[] = {"Low", "High"};
+    int32 events = 0;
+    REQUIRE(
+        combo.Initialize({.options = options,
+                          .onSelectionChanged = TextComboBox::SelectionHandler::CreateLambda(
+                              [&events](int32, StringView, SelectionCause) noexcept { ++events; }),
+                          .emptyText = Invariant("Multiple Values")}));
+    CHECK(ComboHeaderText(combo) == "Multiple Values");
+    REQUIRE(combo.SetEmptyText(Invariant("Other")));
+    CHECK(ComboHeaderText(combo) == "Other" && events == 0);
+    REQUIRE(combo.Select(1));
+    CHECK(ComboHeaderText(combo) == "High" && events == 1);
+    REQUIRE(combo.SetEmptyText(Invariant("Gone")));
+    CHECK(ComboHeaderText(combo) == "High");
+    const StringView rest[] = {"Low"};
+    REQUIRE(combo.SetOptions(rest));
+    CHECK(combo.SelectedIndex() == -1 && ComboHeaderText(combo) == "Gone");
+    REQUIRE(combo.SetEmptyText(Text()));
+    CHECK(ComboHeaderText(combo).IsEmpty());
+}
+
+// EnableEllipsis는 표지·넘침 정책·자르기·전체 글 툴팁을 한 번에 건다.
+TEST(UiFramework_EnableEllipsisSetsUpTheLabel) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    REQUIRE(shaper);
+    auto label = MakePlainLabel(allocator, shaper, Text::FromValue("A long asset name"), 10);
+    REQUIRE(label);
+    REQUIRE(EnableEllipsis(*label.Value(), allocator, shaper, 10));
+    CHECK(label.Value()->GetOverflow() == TextOverflow::End);
+    CHECK(label.Value()->HasToolTip());
+    CHECK(EnableEllipsis(*label.Value(), allocator, {}, 10).Error() == ErrorCode::InvalidArgument);
 }
 
 namespace {
