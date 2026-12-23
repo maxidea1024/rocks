@@ -3,8 +3,10 @@ using Rocks.Build.Rules;
 
 // Engine side of Plume (Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md, module table 03-TermsAndModules): the
 // PlumeWorldSubsystem runs the system batches of one World in the Plume tick phases (UE FNiagaraWorldManager) and the shared runtime
-// data turns a loaded PlumeSystem asset into simulation settings. Later stages add EffectComponent, the spawn helpers and the scene
-// bridge. Runtime module: dedicated server hosts leave the subsystem out of their World subsystem list.
+// data turns a loaded PlumeSystem asset into simulation settings. EffectComponent (PU5h3) plays a system on a scene
+// component; later stages add the spawn helpers and the scene bridge. Runtime module: the module start offers the subsystem to the World
+// subsystem catalog, so only targets that load this module get it. Client targets link it at PU6; the dedicated server target must
+// not link it (PUD159), so its worlds have no subsystem and effects stay inactive.
 public sealed class EnginePlume : EngineModuleRules
 {
     protected override string ModuleName => "EnginePlume";
@@ -16,6 +18,7 @@ public sealed class EnginePlume : EngineModuleRules
     // ComponentAssetShared base of the shared runtime data and the ready notice.
     protected override string[] PublicDependencies => ["World", "Plume", "EngineAssets"];
 
-    // AssetRuntime: the package bulk bytes of the compiled system. ObjectRuntime: resolving the asset objects of a lease.
-    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime"];
+    // AssetRuntime: the package bulk bytes of the compiled system. ObjectRuntime: resolving the asset objects of a lease. ModuleLoader: the
+    // module start context that finds the World subsystem catalog.
+    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime", "ModuleLoader"];
 }
