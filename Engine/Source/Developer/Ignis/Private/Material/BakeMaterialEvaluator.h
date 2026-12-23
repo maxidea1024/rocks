@@ -30,8 +30,8 @@ class IrModule;
 // 단계(14.9.2절 IG4a2b): 평가는 정점 단계와 픽셀 단계다. 정점 루트(Interpolate 피연산자, 픽셀
 // TexCoord가 읽는 CustomizedUv 결과)를 격자 묶음이면 삼각형 꼭짓점 0–2마다(공급은 batch.corner로
 // 꼭짓점을 받는다), 정점 묶음이면 한 번 평가한다. 픽셀 단계는 무게중심으로 보간한 값을 쓴다.
-// PixelNormal이 닿으면 Normal 결과를 먼저 평가해 대표 노멀로 둔다. Pending을 고른 담는 칸
-// (batch.resultLanes)이 있으면 계약 위반이다.
+// PixelNormal이나 ReflectionVector가 닿으면 Normal 결과를 먼저 평가해 대표 노멀로 둔다. Pending을
+// 고른 담는 칸 (batch.resultLanes)이 있으면 계약 위반이다.
 //
 // 사용 예:
 //   BakeMaterialEvaluator evaluator(allocator);
@@ -101,13 +101,15 @@ private:
 
     // 모든 값의 피연산자 수·순서를 보고 상수 블록 멤버(잎)를 찾는다.
     Result<void> FindConstantBlock(const material::IrModule& module) noexcept;
-    Result<void> MarkStages(const material::IrModule& module,
-                            Span<const material::IrValueId> roots) noexcept;
+    Result<void> MarkStages(const material::IrModule& module, Span<const material::IrValueId> roots,
+                            const BakeContextTable& table) noexcept;
     Result<void> AllocateSlots(const BakeContextTable& table) noexcept;
     Result<void> AllocateStageSlots() noexcept;
     void EvaluateAll() noexcept;
     Result<void> EvaluateVertexStage() noexcept;
     Result<void> EvaluatePixelNormal() noexcept;
+    // 대표 노멀로 ReflectionVector를 만든다.
+    Result<void> EvaluateReflection() noexcept;
     Result<void> CheckPending() noexcept;
     void ResetVertexComputed() noexcept;
     Result<void> Visit(material::IrValueId root) noexcept;
@@ -138,7 +140,7 @@ private:
     // 꼭짓점 c의 값 id 칸이 [c × 값 수 + id]다(정점 루트만 words가 있다).
     Array<BakeMaterialSlot> cornerSlots_;
     Array<uint32> cornerWords_;
-    // 대표 노멀(Float3)과 TwoSidedSign(Float1) 칸의 word다.
+    // 대표 노멀, TwoSidedSign, 카메라 벡터, 반사 벡터 칸의 word다(뒤의 둘은 하늘 용도만).
     Array<uint32> normalWords_;
     // 닿은 Pending(번호 오름차순)과 값마다의 Pending별 칸 mask([id × Pending 수 + p])다.
     Array<material::IrValueId> pendings_;
@@ -149,15 +151,20 @@ private:
     // 평가기가 Normal 결과로 채우는 PixelNormal 문맥 값의 번호다. 규칙이 PixelNormal을 공급에
     // 맡기면(구름) NoContextIndex다.
     uint32 pixelNormalContext_ = NoContextIndex;
+    // 대표 노멀과 CameraVector로 만드는 ReflectionVector의 번호다(하늘 용도만 — 14.14.4절).
+    uint32 reflectionContext_ = NoContextIndex;
     BakeMaterialStageResults results_;
     BakeMaterialStageState stage_;
-    // 대표 노멀 단계가 평가하는 Normal 결과다(PixelNormal이 닿지 않거나 결과가 없으면 NoIrValue).
+    // 대표 노멀 단계가 평가하는 Normal 결과다(evaluatorValue_가 없거나 결과가 없으면 NoIrValue).
     material::IrValueId normalRoot_ = material::NoIrValue;
-    // 닿은 PixelNormal 문맥 값 가운데 가장 작은 번호다(대표 노멀 단계 실패의 값).
-    material::IrValueId pixelNormalValue_ = material::NoIrValue;
+    // 닿은 PixelNormal·ReflectionVector 가운데 가장 작은 번호다(대표 노멀 단계 실패의 값).
+    material::IrValueId evaluatorValue_ = material::NoIrValue;
     // 대표 노멀 부호 공급 호출에 넘기는 IR 값이다(Extern TwoSidedSign — 모듈에 없는 값).
     material::IrValue twoSidedSign_;
     BakeMaterialSlot signSlot_;
+    // 반사 벡터를 만들 때 공급에 넘기는 IR 값이다(Extern CameraVector — 모듈에 없는 값).
+    material::IrValue cameraVector_;
+    BakeMaterialSlot cameraSlot_;
     // 공급에 넘기는 묶음 복사본이다(corner만 평가기가 쓴다).
     BakeMaterialBatch batch_;
     BakeMaterialInputs* inputs_ = nullptr;

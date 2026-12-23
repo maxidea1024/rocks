@@ -4,12 +4,16 @@
   "culture": "en",
   "domain": "GameplayTasks",
   "texts": {
+    "001043c3-e2a6-75cb-2606-17e1c2929455": {
+      "source": "Gameplay Tasks",
+      "context": "Category Gameplay Tasks"
+    },
     "805f397b-3b68-3490-66e1-1ecab16e94ea": {
       "source": "Flags",
       "context": "rocks::GameplayResourceSet::flags DisplayName"
     },
     "8c5fb99e-f312-791b-1079-29eab2385e47": {
-      "source": "Gameplay Tasks Component",
+      "source": "Gameplay Tasks",
       "context": "rocks::GameplayTasksComponent DisplayName"
     },
     "c25852ef-6d33-d0d8-4d7d-7e066962651b": {

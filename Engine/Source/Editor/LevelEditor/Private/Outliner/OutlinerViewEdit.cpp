@@ -6,6 +6,7 @@
 #include "OutlinerViewWarnings.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelEditorCommands.h"
+#include "../Selection/LevelSelection.h"
 #include "../Viewport/LevelViewportTracker.h"
 
 #include <EditorBackend/Commands/EditCommands.h>
@@ -17,6 +18,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Commands/HistoryMenuText.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
@@ -25,7 +27,6 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Text/CommonText.h>
 
 // Outliner 본체의 편집 부분이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 11):
 // 선택 동기, 이름 바꾸기·지우기, 문맥 메뉴(Undo·Redo), 키·오른쪽 버튼.
@@ -36,22 +37,6 @@ namespace {
 // 이름 편집 오류다(UE FActorTreeItem::ValidateLabel — 24.5절 세부 11).
 constexpr TextLiteral EmptyNameText = Loc("Outliner.Rename.Empty", "The name cannot be empty");
 constexpr TextLiteral LongNameText = Loc("Outliner.Rename.TooLong", "The name is too long");
-
-// 문맥 메뉴 기록 글이다(셸 Edit 메뉴와 같다 — Rename·Delete 글은 명령 정의가 낸다).
-constexpr TextLiteral UndoText = ui::CommonText::Undo;
-constexpr TextLiteral UndoTitleText = Loc("Outliner.Menu.UndoTitle", "Undo {Title}");
-constexpr TextLiteral RedoText = ui::CommonText::Redo;
-constexpr TextLiteral RedoTitleText = Loc("Outliner.Menu.RedoTitle", "Redo {Title}");
-
-// 기록부 다음 제목이 있으면 "Undo <제목>", 없으면 "Undo"다(셸 메뉴와 같다).
-Text OutlinerStepText(const TextLiteral& plain, const TextLiteral& titled,
-                      StringView title) noexcept {
-    if (title.IsEmpty()) {
-        return plain;
-    }
-
-    return Text::Format(titled, {{"Title", Text::FromValue(title)}});
-}
 
 } // namespace
 
@@ -382,14 +367,8 @@ void OutlinerView::BeginRename(uint32 user, bool deferred) noexcept {
 }
 
 void OutlinerView::DeleteSelection() noexcept {
-    WorldDocument* document = session_.Document();
-    Array<ObjectHandle> actors(allocator_);
-    if (document == nullptr || !SelectedActors(actors) || actors.IsEmpty()) {
-        return;
-    }
-
-    WarnOutlinerCommand(OutlinerActions::Delete(Target(), document->Revision(), actors.View()),
-                        "delete the actors");
+    // viewport의 Delete와 같은 길이다(47.6.1절 9 — 컴포넌트를 골랐으면 컴포넌트를 지운다).
+    WarnOutlinerCommand(LevelSelection::Delete(Target()), "delete the selection");
 }
 
 Result<void> OutlinerView::BuildCommands() noexcept {
@@ -422,23 +401,14 @@ Result<void> OutlinerView::BuildCommands() noexcept {
                                               OutlinerNoItem;
                                })});
     if (mapped) {
-        // 고른 Actor가 있을 때다(World 줄만이면 꺼짐 — 41.4절 3).
-        mapped = list.Value()->Map(GenericDeleteCommand,
-                                   {.execute = Delegate<void()>::CreateLambda(
-                                        [self]() noexcept { self->DeleteSelection(); }),
-                                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                        if (!self->session_.IsOpen() || !self->tree_) {
-                                            return false;
-                                        }
-
-                                        for (const uint64 key : self->tree_->SelectedKeys()) {
-                                            if (self->model_.FindByKey(key) != OutlinerNoItem) {
-                                                return true;
-                                            }
-                                        }
-
-                                        return false;
-                                    })});
+        // 지울 것을 골랐을 때다(World 줄만이면 꺼짐 — 41.4절 3).
+        mapped = list.Value()->Map(
+            GenericDeleteCommand,
+            {.execute =
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
+             .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                 return self->session_.IsOpen() && LevelSelection::CanDelete(self->Target());
+             })});
     }
 
     if (!mapped) {
@@ -633,16 +603,14 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
     const ui::KeyChord redoChord =
         commands_ ? CommandShortcut(*commands_, GenericRedoCommand) : ui::KeyChord{};
     const WorldDocument* document = session_.Document();
-    const StringView undoTitle = document != nullptr ? document->History().NextUndoTitle() : "";
-    const StringView redoTitle = document != nullptr ? document->History().NextRedoTitle() : "";
     menu.AddEntry(
-        OutlinerStepText(UndoText, UndoTitleText, undoTitle),
+        UndoMenuText(document),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(true); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(true); })},
         undoChord);
     menu.AddEntry(
-        OutlinerStepText(RedoText, RedoTitleText, redoTitle),
+        RedoMenuText(document),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(false); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(false); })},

@@ -19,7 +19,7 @@ Result<void> OpDerivative(const BakeMaterialEvalContext& context, const material
     const BakeMaterialSlot& source = context.Operand(value, 0);
     const uint32 components = EvalElements(value.type);
     const uint32 lanes = context.Lanes(out);
-    const bool quads = batch.kind == BakeMaterialBatchKind::Grid;
+    const bool quads = batch.HasQuads();
     const bool horizontal = value.op == material::IrOp::Ddx;
     for (uint32 lane = 0; lane < lanes; ++lane) {
         uint32* result = out.Lane(lane);

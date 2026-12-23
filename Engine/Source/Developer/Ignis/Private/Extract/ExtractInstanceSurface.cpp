@@ -6,14 +6,12 @@
 
 namespace rocks::bake_extract {
 
-namespace {
-
-namespace extract_instance_surface {
-
-bake_material::BakeSupplyInstance InstanceValues(const MeshComponent& component, uint32 subIndex,
-                                                 const MeshAsset& asset) noexcept {
+bake_material::BakeSupplyInstance SupplyInstanceOf(const ExtractState& state,
+                                                   const InstanceRecord& record) noexcept {
+    const MeshComponent& component = state.meshComponents[record.component];
+    const MeshAsset& asset = state.meshes[component.mesh];
     bake_material::BakeSupplyInstance values;
-    values.localToWorld = InstanceWorld(component, subIndex);
+    values.localToWorld = InstanceWorld(component, record.subIndex);
     if (auto inverse = values.localToWorld.TryInverse(); inverse) {
         values.worldToLocal = inverse.Value();
     } else {
@@ -32,9 +30,20 @@ bake_material::BakeSupplyInstance InstanceValues(const MeshComponent& component,
     return values;
 }
 
-} // namespace extract_instance_surface
-
-} // namespace
+bake_material::BakeSupplyMesh SupplyMeshOf(const StaticMeshBuildResult& built,
+                                           uint32 lightmapChannel) noexcept {
+    bake_material::BakeSupplyMesh mesh;
+    mesh.indices = built.indices.View();
+    mesh.positions = built.positions.View();
+    mesh.normals = built.normals.View();
+    mesh.tangents = built.tangents.View();
+    mesh.binormalSigns = built.binormalSigns.View();
+    mesh.texCoordChannels = built.texCoordChannels;
+    mesh.texCoords = built.texCoords.View();
+    mesh.colors = built.colors.View();
+    mesh.lightmapChannel = lightmapChannel;
+    return mesh;
+}
 
 InstanceSurfaceInput InstanceSurfaceInputOf(const ExtractState& state, const BakeScene& scene,
                                             const BakeInstanceSurface& surface) noexcept {
@@ -56,7 +65,7 @@ InstanceSurfaceInput InstanceSurfaceInputOf(const ExtractState& state, const Bak
     input.firstTriangle = section.firstIndex / 3;
     input.triangleCount = section.triangleCount;
     input.lightmapChannel = asset.lightmapChannel;
-    input.instance = extract_instance_surface::InstanceValues(component, record.subIndex, asset);
+    input.instance = SupplyInstanceOf(state, record);
     return input;
 }
 

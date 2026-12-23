@@ -8,6 +8,7 @@
 #include <Input/InputEvent.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 
 // Inspector 컴포넌트 트리 시험이다(Docs/Design/RocksStrata 47.4절 — 창 없이): 행 순서(Actor →
@@ -184,10 +185,16 @@ TEST(ComponentTreeModel_NamesActorByLabel) {
                                    TextContextSnapshot::Source(), fixture.allocator);
     CHECK(shown.View() == StringView("Main Door (Instance)"));
 
-    // 더한 컴포넌트는 형식 이름만이다(선언 필드가 없다).
+    // 더한 컴포넌트는 기본 이름이다(선언 필드가 없다). 이름이 있으면 그 이름이다.
     const String component = ShownText(model.Item(model.FindByObject(tree.loose)).name,
                                        TextContextSnapshot::Source(), fixture.allocator);
-    CHECK(component.View() == StringView("Scene Component"));
+    CHECK(component.View() == StringView("Scene"));
+    REQUIRE(fixture.world->With<Component>(
+        tree.loose, [](Component& value) noexcept { return value.SetLabel("Handle"); }));
+    REQUIRE(model.Rebuild(*fixture.world, tree.actor));
+    const String labelled = ShownText(model.Item(model.FindByObject(tree.loose)).name,
+                                      TextContextSnapshot::Source(), fixture.allocator);
+    CHECK(labelled.View() == StringView("Handle"));
 }
 
 TEST(ComponentTreeModel_ComparesTrees) {

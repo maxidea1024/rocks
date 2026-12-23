@@ -99,7 +99,7 @@ UE 교환 묶음(UnrealExchange)으로 같은 장면을 UE 5.8에서 GPU Lightma
 - 같은 레벨을 Strata Build Lighting과 `bake-lighting`으로 각각 구우면 `BakeScene` revision과 결과 checksum이 같다(같은 seed·설정·백엔드).
 - 같은 굽기를 같은 프로세스(에디터)에서 10회 반복한다: 매회 checksum 같음, 끝난 뒤 에셋 lease 수·살아 있는 객체 수·`StaticLighting` 등록부 항목 수·프로세스 메모리(작업 집합)가 첫 회 뒤 값으로 돌아온다(메모리는 허용 폭 안 — 할당자 캐시 때문).
 - 취소·worker 실패·게시 실패 각각 뒤에도 같은 값이 돌아온다. worker 프로세스는 남지 않는다(자식 프로세스 목록 대조).
-- 스레드 수 불변: worker 스레드 1·4·전체로 구운 checksum이 같다(Embree BVH·동률 hit·OIDN TBB — 3.5·8.2·10.3절). 겹친 동일 평면 기하가 있는 장면을 넣는다.
+- 스레드 수 불변: worker 스레드 1·4·전체로 구운 checksum이 같다(Embree BVH·동률 hit·OIDN — 3.5·8.2·10.3절). 겹친 동일 평면 기하가 있는 장면을 넣는다.
 - GPU 없는 전체 굽기(계획 14.10절): `bake-lighting --backend=Cpu`가 Graphics 장치를 하나도 만들지 않고(장치 생성 계수 0) 검사·굽기·후처리·게시를 끝낸다.
 - 판정은 명시 gate(굽기 완료 신호) 뒤에 한다. 시간 대기에 기대지 않는다.
 

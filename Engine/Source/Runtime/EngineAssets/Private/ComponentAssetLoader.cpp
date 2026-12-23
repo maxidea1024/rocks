@@ -37,6 +37,7 @@ WorldSubsystemType ComponentAssetLoader::Type() noexcept {
     WorldSubsystemType type;
     type.key = SubsystemKeyOf<ComponentAssetLoader>();
     type.name = "ComponentAssetLoader";
+    type.shouldCreate = &WorldSubsystemWithPreview;
     type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
         auto created = UniquePtr<ComponentAssetLoader>::TryMake(allocator, allocator);
         if (!created) {
