@@ -60,7 +60,7 @@ Result<CommandContext*> GlesDevice::BeginFrame(const SwapChainPassDesc& desc) no
     pass_.framebuffer = raw && rawByCopy_ ? record->rawFramebuffer : record->framebuffer;
     pass_.width = record->width;
     pass_.height = record->height;
-    pass_.format = SwapChainPassFormat(desc.encoding);
+    pass_.format = SwapChainPassFormat(desc.encoding, SwapChainColorSpace::Srgb);
     pass_.swapChain = handle;
     pass_.raw = raw;
     pass_.colorCount = 1;

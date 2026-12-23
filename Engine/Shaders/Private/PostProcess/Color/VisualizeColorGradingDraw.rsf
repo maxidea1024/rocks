@@ -1,0 +1,187 @@
+// 색 보정 가시화 화면을 그리는 CS다(엔진 셰이더 타입 VisualizeColorGradingDrawCompute — Docs/Design/Renderer 51.8.7절
+// PP5b, UE ColorGradingParade.usf·ColorGradingVectorScope.usf·ColorGradingHistogram.usf의 Draw 단계와 canvas 선). 장면
+// 색을 옮기고 RGB parade(오른쪽 아래)·vector scope(왼쪽 아래)·histogram(오른쪽 위)을 덮는다. UE는 네 배 크기로 그려 밉
+// 2를 읽는다 — 여기서는 픽셀마다 4 × 4 표본을 평균한다. 값은 부호화 값이다.
+//
+// root 상수 VisualizeColorGradingDrawRoot(C++ VisualizeColorGradingDrawConstants):
+//   - scopeDrawSizes: 화면 폭·높이, parade 열 수, parade 눈금 판의 폭,
+//   - scopeDrawParade: parade 왼쪽 위 x·y, 폭·높이(0이면 그리지 않는다),
+//   - scopeDrawVector: vector scope 왼쪽 위 x·y, 한 변, 0,
+//   - scopeDrawHistogram: histogram 왼쪽 위 x·y, 폭·높이.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeColorGradingDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeColorGradingDrawParameters.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/PostProcess/Color/ColorScopes.rsh"
+
+static const uint ColorScopeSamples = 4;
+// UE Brightness·DesaturationPower·Gamma(1 ÷ 표시 gamma)다.
+static const float ColorScopeBrightness = 50.0;
+static const float ColorScopeBleedPower = 2.5;
+static const float ColorScopeDisplayPower = 1.0 / 2.2;
+static const float ColorScopeParadeScale = 0.99;
+static const uint ColorScopeParadeTicks = 13;
+static const int ColorScopeParadeTickLength = 5;
+static const float ColorScopeLineAlpha = 0.2;
+static const float ColorScopeRadialIntervals = 71.0;
+static const float ColorScopeRadialColor = 0.3;
+static const float ColorScopeTwoPi = 6.283185307;
+
+float3 ColorScopeWhite() {
+    return float3(1.0, 1.0, 1.0);
+}
+
+float ColorScopeCountAt(uint index) {
+    return float(scopeDrawCounts.Load(index * 4u));
+}
+
+float3 ColorScopeChannel(uint channel) {
+    return float3(channel == 0u ? 1.0 : 0.0, channel == 1u ? 1.0 : 0.0, channel == 2u ? 1.0 : 0.0);
+}
+
+// 표본 자리 s(0 … span/2 − 1)의 가운데가 드는 칸이다: round((2s + 1) ÷ span × 1023).
+uint ColorScopeSampleBin(uint position, uint span) {
+    return ((2u * position + 1u) * (ColorScopeBins - 1u) + span / 2u) / span;
+}
+
+float3 ColorScopeParadeSample(uint2 at, uint2 extent) {
+    // 가로를 셋으로 나눈 채널과 그 안의 열이다.
+    const uint columns = uint(VisualizeColorGradingDrawRoot.scopeDrawSizes.z);
+    const uint span = 2u * extent.x;
+    const uint across = 3u * (2u * at.x + 1u);
+    const uint channel = across / span;
+    const uint column = (across - channel * span) * columns / span;
+    const uint bin = (2u * (extent.y - 1u - at.y) + 1u) * (ColorScopeBins / 2u) / extent.y;
+    const float height = float(VisualizeColorGradingDrawRoot.scopeDrawSizes.y);
+    const float counted = ColorScopeCountAt(ColorScopeParadeIndex(column, channel, bin)) / ColorScopeFraction;
+    const float own = counted / height * ColorScopeBrightness * ColorScopeParadeScale;
+    // 넘치는 값은 다른 채널로 번져 흰색이 된다.
+    const float bleed = PowPositive(own, ColorScopeBleedPower);
+    const float3 linearColor = lerp(float3(bleed, bleed, bleed), float3(own, own, own), ColorScopeChannel(channel));
+    return PowPositive(linearColor, ColorScopeDisplayPower);
+}
+
+float3 ColorScopeVectorSample(uint2 at, uint extent) {
+    const uint span = 2u * extent;
+    const uint blueBin = ColorScopeSampleBin(at.x, span);
+    const uint redBin = ColorScopeSampleBin(extent - 1u - at.y, span);
+    // 가로가 Cb, 위쪽이 Cr이다(UE의 90도 회전).
+    const float blueDifference = (float(at.x) + 0.5) / float(extent) - 0.5;
+    const float redDifference = 0.5 - (float(at.y) + 0.5) / float(extent);
+    const float fade = 1.0 - 2.0 * length(float2(blueDifference, redDifference));
+    const float luma = 0.2 * fade * fade;
+    float3 color = saturate(float3(luma + 1.5748 * redDifference,
+                                   luma - 0.187324 * blueDifference - 0.468124 * redDifference,
+                                   luma + 1.8556 * blueDifference));
+    const float gray = PowPositive(dot(color, float3(0.333, 0.333, 0.333)), ColorScopeBleedPower);
+    color = max(color, float3(gray, gray, gray));
+    const uint columns = uint(VisualizeColorGradingDrawRoot.scopeDrawSizes.z);
+    const float height = float(VisualizeColorGradingDrawRoot.scopeDrawSizes.y);
+    const float density = ColorScopeCountAt(ColorScopeVectorIndex(columns, blueBin, redBin)) / height;
+    return PowPositive(color * (density * ColorScopeBrightness), ColorScopeDisplayPower);
+}
+
+float3 ColorScopeHistogramSample(uint2 at, uint2 extent) {
+    const uint columns = uint(VisualizeColorGradingDrawRoot.scopeDrawSizes.z);
+    const uint bin = ColorScopeSampleBin(at.x, 2u * extent.x);
+    const uint span = 2u * extent.y;
+    const uint up = 3u * (2u * (extent.y - 1u - at.y) + 1u);
+    const uint channel = up / span;
+    const float height = float(up - channel * span) / float(span);
+    const float largest = max(ColorScopeCountAt(ColorScopeLargestIndex(columns, channel)), 1.0);
+    const float bar = ColorScopeCountAt(ColorScopeHistogramIndex(columns, channel, bin)) / largest;
+    return ColorScopeChannel(channel) * (height < bar ? 1.0 : 0.0);
+}
+
+// kind 0 parade, 1 vector scope, 2 histogram이다.
+float3 ColorScopeAverage(int kind, int2 local, int2 extent) {
+    const uint2 first = uint2(local) * ColorScopeSamples;
+    const uint2 samples = uint2(extent) * ColorScopeSamples;
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop] for (uint index = 0u; index < ColorScopeSamples * ColorScopeSamples; ++index) {
+        const uint2 at = first + uint2(index % ColorScopeSamples, index / ColorScopeSamples);
+        if (kind == 0) {
+            sum += ColorScopeParadeSample(at, samples);
+        } else if (kind == 1) {
+            sum += ColorScopeVectorSample(at, samples.x);
+        } else {
+            sum += ColorScopeHistogramSample(at, samples);
+        }
+    }
+
+    return sum / float(ColorScopeSamples * ColorScopeSamples);
+}
+
+// parade 왼쪽 끝의 눈금 선이 이 픽셀을 덮는가다.
+bool ColorScopeParadeTick(int2 local, int height) {
+    bool covered = false;
+    [loop] for (uint tick = 0u; tick < ColorScopeParadeTicks; ++tick) {
+        const int row = min(int(tick * uint(height) / (ColorScopeParadeTicks - 1u)), height - 1);
+        covered = covered || row == local.y;
+    }
+
+    return covered && local.x < ColorScopeParadeTickLength;
+}
+
+// vector scope 둘레의 방사선이 이 픽셀을 덮는 정도다.
+float ColorScopeRadialTick(int2 local, int extent) {
+    const float radius = float(uint(extent) / 2u);
+    const float2 offset = float2(local) + 0.5 - radius;
+    // 가장 가까운 눈금이다. 0번은 아래쪽이다.
+    const float turn = atan2(offset.x, offset.y) / ColorScopeTwoPi;
+    const float tick = floor((turn < 0.0 ? turn + 1.0 : turn) * ColorScopeRadialIntervals + 0.5);
+    const float angle = tick / ColorScopeRadialIntervals * ColorScopeTwoPi;
+    const float2 direction = float2(sin(angle), cos(angle));
+    const float inner = fmod(tick, 2.0) < 0.5 ? 0.98 : 0.95;
+    const float along = clamp(dot(offset, direction), inner * radius, radius);
+    return saturate(1.0 - length(offset - direction * along));
+}
+
+[numthreads(8, 8, 1)]
+void VisualizeColorGradingDrawCompute(uint3 threadId : SV_DispatchThreadID) {
+    const int2 pixel = int2(threadId.xy);
+    const int4 sizes = VisualizeColorGradingDrawRoot.scopeDrawSizes;
+    if (all(pixel < sizes.xy)) {
+        const float4 scene = scopeDrawColor.Load(int3(pixel, 0));
+        float3 color = scene.rgb;
+        bool covered = false;
+
+        const int4 parade = VisualizeColorGradingDrawRoot.scopeDrawParade;
+        const int2 paradeAt = pixel - parade.xy;
+        if (paradeAt.x >= -sizes.w && paradeAt.x < parade.z && paradeAt.y >= 0 && paradeAt.y < parade.w) {
+            covered = true;
+            color = float3(0.0, 0.0, 0.0);
+            if (paradeAt.x >= 0) {
+                color = ColorScopeAverage(0, paradeAt, parade.zw);
+                color = lerp(color, ColorScopeWhite(),
+                             ColorScopeParadeTick(paradeAt, parade.w) ? ColorScopeLineAlpha : 0.0);
+            }
+        }
+
+        const int4 scope = VisualizeColorGradingDrawRoot.scopeDrawVector;
+        const int2 scopeAt = pixel - scope.xy;
+        if (all(scopeAt >= int2(0, 0)) && all(scopeAt < scope.zz)) {
+            covered = true;
+            const float ring = LinearToSrgb(ColorScopeRadialColor);
+            color = lerp(ColorScopeAverage(1, scopeAt, scope.zz), float3(ring, ring, ring),
+                         ColorScopeRadialTick(scopeAt, scope.z));
+        }
+
+        const int4 histogram = VisualizeColorGradingDrawRoot.scopeDrawHistogram;
+        const int2 histogramAt = pixel - histogram.xy;
+        if (all(histogramAt >= int2(0, 0)) && all(histogramAt < histogram.zw)) {
+            covered = true;
+            const uint rows = uint(histogram.w);
+            const bool ruled = histogramAt.y == int(rows / 3u) || histogramAt.y == int(rows * 2u / 3u);
+            color = lerp(ColorScopeAverage(2, histogramAt, histogram.zw), ColorScopeWhite(),
+                         ruled ? ColorScopeLineAlpha : 0.0);
+        }
+
+        // 그림이 없는 픽셀은 1보다 밝은 색도 그대로 둔다.
+        if (covered) {
+            color = saturate(color);
+        }
+
+        scopeDrawTarget[threadId.xy] = float4(color, covered ? 1.0 : scene.a);
+    }
+}

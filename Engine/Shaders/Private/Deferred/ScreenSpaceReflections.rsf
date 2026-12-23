@@ -15,6 +15,7 @@
 #include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionParameters.rsh"
 #include "/Engine/Shared/VelocityLayout.h"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
 
 static const float SsrPi = 3.14159265358979323846;
 static const float SsrMirrorRoughness = 0.1;
@@ -56,26 +57,6 @@ float4 SsrHitColor(float3 hitUvz) {
 }
 
 // ---- 여러 ray 품질의 GGX 표본(UE MonteCarlo.ush·RandomPCG.ush) ----
-
-// UE Rand3DPCG16이다.
-uint3 SsrRand3DPcg16(int3 p) {
-    uint3 v = uint3(p);
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v >> 16u;
-}
-
-// UE Hammersley16이다.
-float2 SsrHammersley16(uint index, uint count, uint2 random) {
-    const float e1 = frac(float(index) / float(count) + float(random.x) * (1.0 / 65536.0));
-    const float e2 = float((reversebits(index) >> 16u) ^ random.y) * (1.0 / 65536.0);
-    return float2(e1, e2);
-}
 
 // UE GetTangentBasis(Frisvad)다 — 행 X·Y·Z.
 float3x3 SsrTangentBasis(float3 tangentZ) {
@@ -159,7 +140,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     float4 color = float4(0.0, 0.0, 0.0, 0.0);
     if (rays > 1u) {
         const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
-        const uint2 random = SsrRand3DPcg16(int3(pixel, int(frameIndexMod8))).xy;
+        const uint2 random = HashPcg3D16(int3(pixel, int(frameIndexMod8))).xy;
         const float3x3 basis = SsrTangentBasis(n);
         const float3 tangentV = mul(basis, v);
         const bool mirror = roughness < SsrMirrorRoughness;
@@ -169,7 +150,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         }
 
         [loop] for (uint ray = 0u; ray < rays; ++ray) {
-            const float2 e = SsrHammersley16(ray, rays, random);
+            const float2 e = Hammersley16(ray, rays, random);
             const float3 h = mul(SsrSampleVisibleGgx(e, a, tangentV), basis);
             float3 l = 2.0 * dot(v, h) * h - v;
             if (mirror) {

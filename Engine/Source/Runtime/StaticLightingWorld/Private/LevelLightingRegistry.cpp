@@ -847,6 +847,7 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
 #endif
     --stats_.pending;
     ++stats_.registered;
+    ++stats_.registrations;
     // 올린 순서로 찾도록 배열 끝으로 옮긴다(뒤 자료를 한 칸씩 당겨 할당이 없다 — 주소는
     // UniquePtr라 그대로다).
     if (const usize index = FindDataIndex(data.level); index != LevelLightingNoIndex) {

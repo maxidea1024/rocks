@@ -39,7 +39,7 @@ inline constexpr uint32 LevelLightingDataFormatVersion = 3;
 //   허용), brickSize가 0이면 벽돌 층이 모두 빈다.
 //
 // 에디터 데이터 빌드만 가진 헤더(bakeSceneRevision·checksum·seed·backendVersion·
-// levelFingerprint·bakedBackend·bakedQuality·bakedSettings·fingerprintVersion·bakedLevels·bakedLevelInstances)는
+// levelFingerprint·bakeFingerprint·bakedBackend·bakedQuality·bakedSettings·fingerprintVersion·bakedLevels·bakedLevelInstances)는
 // 굽기 재현과 최신성 판단(3.5·12.3·12.5·14.9.10절)에 쓰고 쿠킹 패키지에는 없다. bakedBackend는
 // 실제로 쓴 Cpu·Gpu다(Auto는 Validate가 CorruptData로 거부한다).
 //
@@ -83,6 +83,11 @@ public:
     // 레벨 입력 지문(12.5절)이다.
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
     uint64 levelFingerprint = 0;
+
+    // 굽기 전체의 입력 지문이다: World에 있던 모든 Level의 지문과 저품질 라이트맵 여부(14.16.4절).
+    // 이 Level의 빛은 다른 Level에도 달렸으므로 최신인지는 이것으로 본다. 0은 모름이다.
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")
+    uint64 bakeFingerprint = 0;
 
     // 실제로 쓴 굽기 백엔드다(Cpu·Gpu — 14.8.1절).
     ROCKS_PROPERTY(EditorOnly, ReadOnly, DisplayOnly, Category = "Lighting Data")

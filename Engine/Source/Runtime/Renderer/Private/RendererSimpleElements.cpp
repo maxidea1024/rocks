@@ -563,7 +563,7 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
         request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
         request.state.topology = topology;
         request.state.colorTargetCount = 1;
-        request.state.colorFormats[0] = RendererDisplayFormat;
+        request.state.colorFormats[0] = inputs.outputFormat;
         // 정점 알파로 섞는다(39.5b절 — 반투명 편집 선, 알파 255는 불투명과 같다).
         SetBlend(request.state, AlphaBlend());
         request.state.drawConstantBytes = sizeof(SimpleElementCompositeConstants);

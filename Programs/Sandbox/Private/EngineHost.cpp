@@ -614,6 +614,16 @@ public:
 
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
+        // 낸 프레임이 끝난 뒤에 캐시를 놓는다. packet의 메시 추가는 캐시가 쥔 section 목록을
+        // 가리킨다.
+        if (screen_ != nullptr) {
+            if (auto finished = screen_->FinishFrames(); !finished) {
+                Log::Error(LogSandboxHost,
+                           "The render lane did not finish its frames at shutdown ({Error})",
+                           ErrorCodeName(finished.Error()));
+            }
+        }
+
         // UI 해석기가 먼저 놓는다(머티리얼이 잡은 텍스처 → 캐시 Release — UiAssetBrushes 수명).
         if (brushes_ != nullptr) {
             brushes_->Shutdown();
@@ -625,10 +635,6 @@ public:
 
         if (textures_ != nullptr) {
             textures_->Release();
-        }
-
-        if (screen_ != nullptr) {
-            screen_->BlockFrames();
         }
     }
 
@@ -1210,7 +1216,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     UniquePtr<ui::UiAssetBrushes> uiBrushes;
     UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
-        auto created = CreateSandboxWindow(allocator, splash == nullptr);
+        auto created = CreateSandboxWindow(allocator, splash == nullptr && !options.hiddenWindow);
         if (!created) {
             return 1;
         }
@@ -1722,9 +1728,24 @@ struct ChildRun {
     StringView stderrText;
 };
 
+// 자식 인자 수의 상한이다(--hidden-window 자리 포함).
+constexpr usize MaxChildArguments = 64;
+
+// 자식의 창은 늘 숨긴다. 자체 검사가 도는 동안 사람이 쓰는 화면과 포커스를 빼앗지 않는다.
 ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorText,
                   usize errorCapacity) noexcept {
     ChildRun child;
+    platform::ProcessArgument childArguments[MaxChildArguments] = {};
+    if (arguments.Size() >= MaxChildArguments) {
+        return child;
+    }
+
+    for (usize index = 0; index < arguments.Size(); ++index) {
+        childArguments[index] = arguments[index];
+    }
+
+    constexpr StringView HiddenWindow = "--hidden-window";
+    childArguments[arguments.Size()] = {HiddenWindow.Data(), HiddenWindow.ByteCount()};
     char executable[4096];
     usize executableBytes = 0;
     if (!platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
@@ -1734,8 +1755,8 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     platform::ProcessStartInfo info;
     info.executable = executable;
     info.executableBytes = executableBytes;
-    info.arguments = arguments.Data();
-    info.argumentCount = arguments.Size();
+    info.arguments = childArguments;
+    info.argumentCount = arguments.Size() + 1;
     info.output = platform::ProcessStreamMode::Null;
     info.error = platform::ProcessStreamMode::Pipe;
     platform::ProcessRunOptions run;
@@ -1942,6 +1963,7 @@ int CheckWindowLifecycle(Allocator& allocator) noexcept {
     constexpr uint32 PumpCount = 3;
     platform::WindowDesc desc;
     desc.title = "Rocks Sandbox self-test";
+    desc.visible = false;
     desc.width = WindowWidth;
     desc.height = WindowHeight;
     auto window = platform::Window::Create(allocator, desc);

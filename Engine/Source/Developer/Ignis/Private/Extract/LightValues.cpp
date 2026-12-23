@@ -1,5 +1,7 @@
 #include "LightValues.h"
 
+#include "IsComponent.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -21,12 +23,6 @@ namespace rocks::bake_extract {
 namespace light_values {
 
 namespace {
-
-// handle이 T(또는 파생)인지다.
-template <class T>
-bool IsA(World& world, ObjectHandle handle) noexcept {
-    return world.Resolve<T>(handle).IsOk();
-}
 
 // 행렬 축의 단위 벡터다(길이 0이면 fallback).
 Vec3 UnitAxis(const Mat4d& matrix, int axis, const Vec3& fallback) noexcept {

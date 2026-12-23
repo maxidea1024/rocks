@@ -12,14 +12,23 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PostBloom.h>
+#include <Renderer/PostConvolutionBloomGpu.h>
 #include <Renderer/PostCanvasText.h>
+#include <Renderer/PostColorGpu.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLocalExposure.h>
+#include <Renderer/PostLensGpu.h>
+#include <Renderer/PostMaterialSource.h>
+#include <Renderer/PostMotionBlurGpu.h>
+#include <Renderer/PostVisualizeColorGradingGpu.h>
+#include <Renderer/PostVisualizeDepthOfFieldGpu.h>
+#include <Renderer/PostVisualizeMotionGpu.h>
 #include <Renderer/PostVisualizeLocalExposure.h>
 #include <Renderer/Upscaler.h>
 
 // 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–d). view 하나의
-// SceneColor를 TAA(RS6d — AA가 TemporalAA면, 출력 크기 history가 그 뒤 장면 색) → histogram(PC6) →
+// SceneColor를 TAA(RS6d — AA가 TemporalAA면, 출력 크기 history가 그 뒤 장면 색) → motion
+// blur(51.6.7절 PP3c — 켜진 view만) → AfterMotionBlur 반투명 합성 → histogram(PC6) →
 // 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) → 지역 노출 가시화(51.4.5절 PP1e2 —
 // 켜진 view만) → spatial upscale(PC10)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를
 // 읽어 적응한다. 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처의 출력 사각형이다.
@@ -27,7 +36,7 @@
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다 사슬 하나):
 //   render::PostChainShaders post;
-//   render::OpenPostChain(engineSet, cache, post);
+//   render::OpenPostChain(allocator, engineSet, cache, post);
 //   render::PostChainInputs inputs;
 //   inputs.sceneColor = sceneColor;  inputs.sceneColorExtent = bufferSize;  inputs.viewRectMin =
 //   ...;  inputs.renderSize = ...; inputs.settings = &view.post;  inputs.deltaTime =
@@ -37,14 +46,10 @@
 //   graph.ExportTexture(outputs.Value().exposure);   // 다음 프레임 이력
 namespace rocks::render {
 
-// 표시 색 형식이다(29.2절 — 선형 값을 쓰고 sRGB 부호화는 대상 view가 한다).
-inline constexpr graphics::PixelFormat RendererDisplayFormat =
-    graphics::PixelFormat::RGBA8UnormSrgb;
 // 노출 텍스처(1×1 — (노출 배율, 목표 배율, 평균 휘도, 보정)), histogram(폭 bucket 수, 행 group),
-// LUT 형식이다(29.3·29.4절).
+// 형식이다(29.3·29.4절).
 inline constexpr graphics::PixelFormat PostExposureFormat = graphics::PixelFormat::RGBA32Float;
 inline constexpr graphics::PixelFormat PostHistogramFormat = graphics::PixelFormat::R32Float;
-inline constexpr graphics::PixelFormat PostLutFormat = graphics::PixelFormat::RGBA16Float;
 // 노출 readback 판 형식이다(51.4.1절 PP1a — float bit를 byte 넷으로, 장치 readback의 4 byte texel
 // RenderTarget 계약·GLES image rgba8).
 inline constexpr graphics::PixelFormat PostExposureReadbackFormat =
@@ -56,8 +61,6 @@ inline constexpr graphics::PixelFormat ExposureCurveLutFormat = graphics::PixelF
 // 지역 노출 bilateral grid 형식이다(51.4.3절 PP1c1 — UE PF_G32R32F는 GLES image 형식이 아니라서
 // RGBA32Float, zw는 쓰지 않는다).
 inline constexpr graphics::PixelFormat LocalExposureGridFormat = graphics::PixelFormat::RGBA32Float;
-// tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
-inline constexpr graphics::PixelFormat PostLdrFormat = graphics::PixelFormat::RGBA8Unorm;
 // mini font·canvas 글자 표 형식이다(51.4.5절 PP1e1 — 업로드만 한다): mini font(UE r 채널 텍스처),
 // 줄 표(위치·색 — 정수 위치가 float로 정확), 문자 표(ASCII ÷ 255)다.
 inline constexpr graphics::PixelFormat MiniFontFormat = graphics::PixelFormat::R8Unorm;
@@ -74,7 +77,8 @@ inline constexpr float PostQuantizationDither = 1.0f / 255.0f;
 struct PostChainShaders {
     graphics::PipelineHandle histogram;
     graphics::PipelineHandle eyeAdaptation;
-    graphics::PipelineHandle combineLut;
+    // 톤 매핑 LUT CS들(51.8절 PP5a)이다.
+    PostColorShaders color;
     graphics::PipelineHandle bloomDownsample;
     graphics::PipelineHandle bloomBlur;
     // 노출 readback 판 CS(51.4.1절 PP1a)와 노출 읽기 slot이다.
@@ -91,6 +95,10 @@ struct PostChainShaders {
     uint32 basicMaskSlot = 0;
     uint32 eyeCurveSlot = 0;
     uint32 histogramMaskSlot = 0;
+    // histogram CS의 진단 출력 판(51.4.6절 PP1f4)과 그 읽기 slot이다.
+    graphics::PipelineHandle histogramDebug;
+    uint32 histogramDebugSceneColorSlot = 0;
+    uint32 histogramDebugMaskSlot = 0;
     // 지역 노출(51.4.3절 PP1c1): grid CS·blurred 입력 log 휘도 CS와 입력 slot, 노출 CS 둘의 상수
     // 블록 LocalExposure slot이다.
     graphics::PipelineHandle localExposureGrid;
@@ -118,25 +126,24 @@ struct PostChainShaders {
     uint32 fusionBlendCoarserSlot = 0;
     uint32 fusionBlendPreviousSlot = 0;
     uint32 tonemapFusionSlot = 0;
+    // tone map의 렌즈 텍스처 slot(먼지 mask·vignette·grain·grain 합)과 상수 블록 PostLens
+    // slot(51.7.3절 PP4a)이다.
+    uint32 tonemapLensTextureSlots[PostLensTextureCount] = {};
+    uint32 tonemapLensSlot = 0;
+    // 아래 요청들의 색 대상 형식은 그릴 때 대상의 형식으로 바꾼다.
     GraphicsPipelineRequest tonemapRequest;
-    // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
-    GraphicsPipelineRequest tonemapLdrRequest;
     GraphicsPipelineRequest fxaaRequest;
-    GraphicsPipelineRequest fxaaLdrRequest;
     GraphicsPipelineRequest upscaleRequest;
-    // canvas 글자 PS(51.4.5절 PP1e1)의 표시·LDR 출력과 읽기 slot(입력 LDR·mini font·줄 표·문자
-    // 표)이다.
+    // canvas 글자 PS(51.4.5절 PP1e1)와 읽기 slot(입력 LDR·mini font·줄 표·문자 표)이다.
     GraphicsPipelineRequest canvasRequest;
-    GraphicsPipelineRequest canvasLdrRequest;
     uint32 canvasInputSlot = 0;
     uint32 canvasFontSlot = 0;
     uint32 canvasLinesSlot = 0;
     uint32 canvasCharsSlot = 0;
-    // 지역 노출 가시화 PS(51.4.5절 PP1e2)의 표시·LDR 출력과 읽기 slot(HDR 장면 색·LDR·노출·grid·
+    // 지역 노출 가시화 PS(51.4.5절 PP1e2)와 읽기 slot(HDR 장면 색·LDR·노출·grid·
     // blurred·fusion 결과·노출 셋·가중)·상수 블록 LocalExposure slot, 칸 섞기 PS(LDR — UE CW_RGB
     // SourceAlpha·InverseSourceAlpha)와 칸 텍스처 slot이다.
     GraphicsPipelineRequest visualizeRequest;
-    GraphicsPipelineRequest visualizeLdrRequest;
     uint32 visualizeHdrSlot = 0;
     uint32 visualizeLdrSlot = 0;
     uint32 visualizeExposureSlot = 0;
@@ -156,8 +163,14 @@ struct PostChainShaders {
     uint32 visualizeHdrExposureSlot = 0;
     uint32 visualizeHdrHistogramSlot = 0;
     uint32 visualizeHdrFontSlot = 0;
+    uint32 visualizeHdrIlluminanceSlot = 0;
     graphics::PipelineHandle histogramReduce;
     uint32 histogramReduceInputSlot = 0;
+    // DOF 가시화 PS(51.5.11절 PP2f — LDR 중간에만 쓴다)다.
+    VisualizeDepthOfFieldShaders visualizeDepthOfField;
+    ColorScopeShaders visualizeColorGrading;
+    // 움직임 가시화 PS 둘(51.6.8절 PP3d·PP3e)이다.
+    VisualizeMotionShaders visualizeMotion;
     // TAA MainUpsampling(RS6d1)과 Main(RS6d2 — PostSettings::temporalUpsampling 거짓)이다.
     TemporalUpscalerShaders temporal;
     TemporalUpscalerShaders temporalMain;
@@ -170,6 +183,7 @@ struct PostChainShaders {
     uint32 tonemapExposureSlot = 0;
     uint32 tonemapLutSlot = 0;
     uint32 tonemapBloomSlot = 0;
+    uint32 tonemapBloomApplySlot = 0;
     uint32 bloomInputSlot = 0;
     uint32 bloomExposureSlot = 0;
     uint32 bloomFilterSlot = 0;
@@ -202,8 +216,40 @@ struct PostTemporalInputs {
     bool reset = true;
 };
 
+// 사슬 안 motion blur의 입력이다(51.6.7절 PP3c). 포인터는 사슬을 넣는 동안만 유효하면 된다.
+struct PostMotionBlurInputs {
+    // OpenMotionBlur가 연 셰이더와 그 셰이더 집합이다.
+    const MotionBlurShaders* shaders = nullptr;
+    ShaderSet* shaderSet = nullptr;
+    // 품질·길이와 투영을 읽는다.
+    const RenderView* view = nullptr;
+    // 1표본 device Z·velocity다. 사각형은 PostChainInputs::viewRectMin·renderSize다.
+    GraphTexture depth{};
+    GraphTexture velocity{};
+    // RenderViewResult::clipToPrevClip과 motionBlurTime.timeScale이다.
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    float timeScale = 1.0f;
+};
+
 // view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
 class TemporalUpscalerAdapter;
+
+// 움직임 가시화 입력(51.6.8절 PP3d·PP3e)이다.
+struct PostMotionVisualizationInputs {
+    // MotionBlurVisualized인 view만(아니면 null)이다. 켜면 FXAA를 하지 않고, gamma만 사슬은 그리지
+    // 않는다.
+    const MotionBlurVisualization* motionBlur = nullptr;
+    // RenderView::visualizeReprojection이다. gamma만 사슬도 그린다(UE는 후처리 분기 밖이다).
+    bool reprojection = false;
+    // sceneColor와 같은 view 사각형의 1표본 device Z와 velocity(없으면 null)다.
+    GraphTexture depth{};
+    GraphTexture velocity{};
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    bool orthographic = false;
+    // 이전 프레임의 PostChainOutputs::reprojectionColor와 그 크기다. null이면 지금 색을 쓴다.
+    GraphTexture previousColor{};
+    IntVec2 previousColorSize;
+};
 
 struct PostChainInputs {
     GraphTexture sceneColor;
@@ -261,12 +307,24 @@ struct PostChainInputs {
     int32 eyeAdaptationVisualizeDebugType = 0;
     float visualizeLuminanceScale = 1.0f;
     bool illuminanceMeter = false;
+    // DOF 가시화(51.5.11절 PP2f — DepthOfFieldVisualized인 view만, 아니면 null)와 장면 깊이다.
+    // 깊이는 sceneColor와 같은 view 사각형의 1표본 device Z다. 켜면 FXAA를 하지 않는다. gamma만
+    // 사슬은 가시화하지 않는다.
+    const DepthOfFieldVisualization* depthOfFieldVisualization = nullptr;
+    GraphTexture sceneDepth{};
+    // 색 보정 가시화(51.8.7절 PP5b — ColorGradingVisualized)다. gamma만 사슬은 가시화하지 않는다.
+    bool visualizeColorGrading = false;
     // view 노출 선택(51.4.6절 PP1f1 — RenderView::eyeAdaptation)이다. 노출 파라미터는
     // ComputeEyeAdaptationParameters(settings, eyeAdaptation)다.
     EyeAdaptationOptions eyeAdaptation;
-    // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
-    // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
-    // 다르면 spatial upscale, 29.8절)다.
+    // illuminance 노출 텍스처(51.4.6절 PP1f4 — Renderer/ExposureIlluminanceGpu.h, extent는
+    // ExposureIlluminanceExtent(sceneColorExtent), 사각형은 ExposureIlluminanceViewRect)다.
+    // eyeAdaptation.illuminance가 켜진 histogram 노출 view의 histogram이 이것을 센다. null이면 전체
+    // 해상도 장면 색(TAA 앞)을 센다(UE UsePrecalculatedIlluminance 0).
+    GraphTexture exposureIlluminance{};
+    // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(형식
+    // DisplayOutputFormat(color->output), 렌더 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는
+    // outputSize((0, 0)이면 renderSize — 다르면 spatial upscale, 29.8절)다.
     graphics::SwapChainHandle swapChain{};
     GraphTexture outputTexture{};
     IntVec2 outputRectMin;
@@ -298,37 +356,70 @@ struct PostChainInputs {
     float upscalerSharpness = 0.0f;
     GraphTexture preTranslucencyColor{};
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
-    // null이면 없음이다. TAA view만 받는다(TAA 뒤 새 텍스처에 합성 — history는 그대로). TAA가 아닌
-    // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다). MainUpsampling·원점 아닌
-    // view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
+    // null이면 없음이다. TAA나 motion blur가 있는 view만 받는다(그 뒤 새 텍스처에 합성 — history는
+    // 그대로). 둘 다 없는 view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).
+    // MainUpsampling·원점 아닌 view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
     GraphTexture afterMotionBlurTranslucency{};
+    // TAA 뒤 motion blur다(51.6.7절 PP3c). null이면 하지 않는다.
+    const PostMotionBlurInputs* motionBlur = nullptr;
+    // 움직임 가시화(51.6.8절 PP3d·PP3e)다. null이면 둘 다 하지 않는다.
+    const PostMotionVisualizationInputs* motionVisualization = nullptr;
+    // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
+    // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
+    const PostLensInputs* lens = nullptr;
+    // convolution bloom(51.8.11절 PP5c)이다. settings가 Convolution인데 null이면 Standard로 그린다.
+    const PostConvolutionBloomInputs* convolutionBloom = nullptr;
+    // 톤 매핑 LUT 입력(51.8절 PP5a)이다. null이면 기본 view 설정이고 LUT 텍스처가 없다.
+    const PostColorInputs* color = nullptr;
+    // 후처리 머티리얼(51.9.6절 PP6c)이다. null이면 없다. 사슬이 부르는 자리는 SSR 입력(TAA 뒤),
+    // bloom 앞, tone map 대신, tone map 뒤 넷이다. gamma만 사슬은 부르지 않는다. tone map 자리의
+    // 머티리얼이 있으면 크기가 같아도 마지막 단은 upscale이다.
+    PostMaterialSource* materials = nullptr;
     // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
     // view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
 };
 
-// 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → HDR 가시화(51.4.5절 PP1e3) → 지역 노출
-// 가시화(PP1e2) → spatial upscale — UE PostProcessing.cpp:2055·2069 순서).
+// 표시 대상에 쓰는 사슬 단이다. 값 순서가 도는 순서다(29.8절 — UE PostProcessing.cpp:1687·1697·
+// 2055·2069·2111).
 enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
+    VisualizeMotionBlur,
+    VisualizeDepthOfField,
+    VisualizeColorGrading,
     VisualizeHdr,
     VisualizeLocalExposure,
+    VisualizeReprojection,
     Upscale,
 };
 
-// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다: upscale > 지역 노출 가시화 > HDR 가시화 > FXAA >
-// tone map 중 있는 첫 단이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는 upscale이 늘
-// 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
-//   PostChainLastStage(true, false) == PostChainStage::Fxaa
-//   PostChainLastStage(true, false, true) == PostChainStage::VisualizeLocalExposure
-//   PostChainLastStage(true, false, false, true) == PostChainStage::VisualizeHdr
-constexpr PostChainStage PostChainLastStage(bool fxaa, bool upscale, bool visualize = false,
-                                            bool visualizeHdr = false) noexcept {
-    return upscale        ? PostChainStage::Upscale
-           : visualize    ? PostChainStage::VisualizeLocalExposure
-           : visualizeHdr ? PostChainStage::VisualizeHdr
-                          : (fxaa ? PostChainStage::Fxaa : PostChainStage::Tonemap);
+// tone map 뒤에 도는 단이다(tone map은 늘 돈다).
+struct PostChainStages {
+    bool fxaa = false;
+    bool visualizeMotionBlur = false;
+    bool visualizeDepthOfField = false;
+    bool visualizeColorGrading = false;
+    bool visualizeHdr = false;
+    bool visualizeLocalExposure = false;
+    bool visualizeReprojection = false;
+    bool upscale = false;
+};
+
+// 사슬의 마지막 단(표시 대상에 쓰는 pass)이다. 알파 반전(46.4절 HO1)은 이 단 하나만 한다(UE는
+// upscale이 늘 마지막이고 AlphaInvert pass가 가시화 뒤에 돈다).
+//   PostChainLastStage({}) == PostChainStage::Tonemap
+//   PostChainLastStage({.fxaa = true, .visualizeHdr = true}) == PostChainStage::VisualizeHdr
+constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexcept {
+    return stages.upscale                  ? PostChainStage::Upscale
+           : stages.visualizeReprojection  ? PostChainStage::VisualizeReprojection
+           : stages.visualizeLocalExposure ? PostChainStage::VisualizeLocalExposure
+           : stages.visualizeHdr           ? PostChainStage::VisualizeHdr
+           : stages.visualizeColorGrading  ? PostChainStage::VisualizeColorGrading
+           : stages.visualizeDepthOfField  ? PostChainStage::VisualizeDepthOfField
+           : stages.visualizeMotionBlur    ? PostChainStage::VisualizeMotionBlur
+           : stages.fxaa                   ? PostChainStage::Fxaa
+                                           : PostChainStage::Tonemap;
 }
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -337,6 +428,9 @@ struct PostChainOutputs {
     // 채운다, 51.4.5절 PP1e3).
     GraphTexture histogram;
     uint32 histogramRows = 0;
+    // histogram이 센 휘도(51.4.6절 PP1f4 — R32Float, histogram 입력 사각형 크기, 진단 출력을 켠
+    // view만 — 아니면 null)다. 짝수가 아닌 끝 행·열은 0이다.
+    GraphTexture histogramDebug;
     // half-res 장면 색(PostBloomFormat, PostHalfResolutionSize, 원점 사각형 — 51.4.2절 PP1b1)이다.
     // histogram도 bloom도 없으면 null이다.
     GraphTexture halfResSceneColor;
@@ -377,12 +471,22 @@ struct PostChainOutputs {
     // readback으로 요청한다.
     GraphTexture exposureReadback;
     GraphTexture lut;
-    // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절).
+    // ACES 출력 변환 LUT(51.8.4절 PP5a)다. filmic이면 null이다.
+    GraphTexture acesLut;
+    // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절). lens flare를 그렸으면 bloom에
+    // lens flare를 더한 것이다(51.7.4절 PP4b — bloom이 없어도 있다).
     GraphTexture bloom;
     IntVec2 bloomSize;
-    // tone map·FXAA·지역 노출 가시화의 LDR 중간(render 크기 PostLdrFormat, 원점 사각형 — 29.8절,
-    // 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에 직접 쓰면) 또는 그 단이 없으면
-    // null이다.
+    // convolution bloom의 배율 텍스처(ConvolutionBloomResult::apply)와 이 프레임에 쓴 커널이다. 그
+    // 방식이 아니면 null이다. 호출자가 커널을 export해 다음 프레임에 prepared로 줄 수 있다.
+    GraphTexture bloomApply;
+    BloomKernelTextures bloomKernel;
+    // lens flare가 bloom을 받기 전의 bloom과 보케를 그린 그림이다. lens flare가 없으면 null이다.
+    GraphTexture bloomBeforeLensFlare;
+    GraphTexture lensFlareBlur;
+    // tone map(또는 그것을 대신한 머티리얼)·FXAA·지역 노출 가시화의 LDR 중간(render 크기
+    // PostLdrFormat, 원점 사각형 — 29.8절, 51.4.5절 PP1e2)이다. 그 단이 마지막 pass면(표시 대상에
+    // 직접 쓰면) 또는 그 단이 없으면 null이다.
     GraphTexture tonemapLdr;
     GraphTexture fxaaLdr;
     GraphTexture visualizeLdr;
@@ -398,20 +502,43 @@ struct PostChainOutputs {
     GraphTexture visualizeHdrHistogram;
     GraphTexture visualizeHdrPixels;
     GraphTexture visualizeHdrLdr;
+    // DOF 가시화(51.5.11절 PP2f): PS 출력 LDR 중간(글자 줄 전)과 단 출력 LDR 중간(뒤에 다른 단이
+    // 있을 때 — 아니면 null)이다. 꺼져 있으면 null이다.
+    GraphTexture visualizeDepthOfFieldPixels;
+    GraphTexture visualizeDepthOfFieldLdr;
+    // 색 보정 가시화(51.8.7절 PP5b)의 글자 앞 색과, 뒤 단이 있을 때 글자까지 얹은 LDR 중간이다.
+    GraphTexture visualizeColorGradingPixels;
+    GraphTexture visualizeColorGradingLdr;
+    // motion blur 가시화·재투영 가시화(51.6.8절 PP3d·PP3e)도 같은 두 중간이다.
+    GraphTexture visualizeMotionBlurPixels;
+    GraphTexture visualizeMotionBlurLdr;
+    GraphTexture visualizeReprojectionPixels;
+    GraphTexture visualizeReprojectionLdr;
+    // 재투영 가시화가 읽은 지금 프레임 LDR(PostLdrFormat, reprojectionColorSize 원점 사각형)이다.
+    // 호출자가 다음 프레임 previousColor로 export한다. 꺼져 있으면 null이다.
+    GraphTexture reprojectionColor;
+    IntVec2 reprojectionColorSize;
     // TAA 출력(새 history — TemporalAAHistoryFormat, 원점 사각형)과 그 크기(MainUpsampling은 출력
     // 크기, Main은 render 크기)다. TAA가 아니면 null이다. 호출자가 다음 프레임 history로
     // export한다.
     GraphTexture temporalHistory;
     IntVec2 temporalHistorySize;
-    // TAA 뒤 AfterMotionBlur 합성 결과(temporalHistory와 같은 크기 — 28.4.2절 RS5c3)다. 합성이
-    // 없으면 null이다.
+    // motion blur 결과(MotionBlurFormat, 원점 사각형 — TAA 출력 크기, TAA가 없으면 render 크기)다.
+    // 하지 않았으면 null이다.
+    GraphTexture motionBlurred;
+    // TAA·motion blur 뒤 AfterMotionBlur 합성 결과(그 앞 장면 색과 같은 크기 — 28.4.2절 RS5c3)다.
+    // 합성이 없으면 null이다.
     GraphTexture translucencyComposed;
+    // SSR 입력 자리의 머티리얼이 만든 색과 그 사각형이다(51.9.6절 PP6c). 없으면 null이다. 호출자가
+    // 다음 프레임 SSR이 추적하는 색으로 export한다.
+    GraphTexture screenSpaceReflectionInput;
+    PostMaterialRect screenSpaceReflectionInputRect;
 };
 
 // 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더
 // 쿠킹이 오래됨) NotFound, 파이프라인 오류 — 모두 Log Error와 그 오류다.
-ROCKS_RENDERER_API Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
-                                              PostChainShaders& out) noexcept;
+ROCKS_RENDERER_API Result<void> OpenPostChain(Allocator& allocator, ShaderSet& shaders,
+                                              PipelineCache& cache, PostChainShaders& out) noexcept;
 
 // view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·SceneColor 크기
 // 없음·출력 없음·render ÷ 출력 비가 [0.01, 4] 밖·모르는 AA 방식·TAA 입력 오류 InvalidArgument(Log
@@ -425,8 +552,8 @@ AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShad
 // 그 그래프의 canvas pass들이 같이 쓴다. 실패: 그래프 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddMiniFontTexture(RenderGraph& graph) noexcept;
 
-// canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 PostLdrFormat 원점 사각형(장치 부호화 값),
-// 출력은 displayOutput이면 RendererDisplayFormat(선형으로 되돌려 쓴다) 아니면 PostLdrFormat이다.
+// canvas 글자 pass 입력이다(51.4.5절 PP1e1). 입력은 원점 사각형(부호화 값)이다. displayOutput이면
+// 출력에 선형으로 되돌려 쓴다. 출력 형식은 output의 표시 대상 또는 중간 형식이다.
 // swapChain이 null이 아니면 output 대신 그 스왑체인에 쓴다(51.4.5절 PP1e2 — 사슬 표시 대상).
 struct PostCanvasPassInputs {
     GraphTexture input{};
@@ -435,6 +562,7 @@ struct PostCanvasPassInputs {
     graphics::SwapChainHandle swapChain{};
     IntVec2 outputMin;
     bool displayOutput = false;
+    ViewDisplayOutput displaySettings;
     // 출력 load다: 출력 사각형을 다 덮으면 DontCare(기본), 여백을 지우려면 Clear, 앞 pass가 그린
     // 출력에 이어 그리면 Load(그래프의 생산 전 읽기 검사를 받는다).
     GraphLoadAction load = GraphLoadAction::DontCare;

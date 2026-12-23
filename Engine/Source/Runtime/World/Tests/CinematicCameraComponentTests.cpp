@@ -392,9 +392,12 @@ TEST(CinematicCamera_View) {
     CHECK(view.constrainAspectRatio);
     CHECK(view.perspectiveNearClipPlane == CameraViewInfo::DefaultPerspectiveNearClipPlane);
     CHECK(view.offCenterProjectionOffset.x == 0.0 && view.offCenterProjectionOffset.y == 0.0);
-    CHECK(view.lens.overrideFocalDistance && view.lens.focalDistance == 100000.0);
-    CHECK(view.lens.overrideFstop && view.lens.fstop == 2.8);
-    CHECK(view.lens.overrideSensorWidth && Near(view.lens.sensorWidth, DefaultWidth));
+    CHECK(view.postProcessSettings.overrideDepthOfFieldFocalDistance &&
+          view.postProcessSettings.depthOfFieldFocalDistance == 100000.0);
+    CHECK(view.postProcessSettings.overrideDepthOfFieldFstop &&
+          view.postProcessSettings.depthOfFieldFstop == 2.8f);
+    CHECK(view.postProcessSettings.overrideDepthOfFieldSensorWidth &&
+          view.postProcessSettings.depthOfFieldSensorWidth == static_cast<float>(DefaultWidth));
 
     CHECK(fixture.With(camera, [](CinematicCameraComponent& value) noexcept -> Result<void> {
         CHECK(value.CurrentFocusDistance() == 100000.0);
@@ -415,12 +418,12 @@ TEST(CinematicCamera_View) {
     CHECK(Near(view.offCenterProjectionOffset.x, 0.2));
     // 보간: 앞 view가 재설정을 내렸으니 FInterpTo다.
     const double interpolated = math::FInterpTo(100000.0, 1000.0, 0.1, 8.0);
-    CHECK(Near(view.lens.focalDistance, interpolated, 1.0e-6));
+    CHECK(view.postProcessSettings.depthOfFieldFocalDistance == static_cast<float>(interpolated));
     // camera cut 뒤에는 바로 맞춘다.
     CHECK(fixture.With(camera,
                        [](CinematicCameraComponent& value) noexcept { value.NotifyCameraCut(); }));
     view = fixture.View(camera, 0.1);
-    CHECK(view.lens.focalDistance == 1000.0);
+    CHECK(view.postProcessSettings.depthOfFieldFocalDistance == 1000.0);
 }
 
 // 37.13.3절: 추적 초점(다른 Actor·자기 Actor)과 control rotation 앞 방향.
@@ -445,7 +448,7 @@ TEST(CinematicCamera_TrackingFocus) {
     track(target, Vec3d(100.0, 0.0, 0.0));
     CameraViewInfo view = fixture.View(camera);
     // 카메라 앞 방향 (1, 0, 0)이라 앞 성분만 — 800.
-    CHECK(Near(view.lens.focalDistance, 800.0, 1.0e-6));
+    CHECK(Near(view.postProcessSettings.depthOfFieldFocalDistance, 800.0, 1.0e-3));
 
     // control rotation 입력(yaw 90)이 있으면 앞 방향이 (0, 1, 0)이다 — Component는 돌지 않았다.
     CHECK(fixture.With(camera, [](CinematicCameraComponent& value) noexcept {
@@ -455,25 +458,25 @@ TEST(CinematicCamera_TrackingFocus) {
     input.hasControlRotation = true;
     input.controlRotation = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
     view = fixture.View(camera, Step, input);
-    CHECK(Near(view.lens.focalDistance, 400.0, 1.0e-6));
+    CHECK(Near(view.postProcessSettings.depthOfFieldFocalDistance, 400.0, 1.0e-3));
     CHECK(Near(view.rotation.RotateVector(Vec3d(1.0, 0.0, 0.0)).y, 1.0, 1.0e-12));
 
     // 자기 Actor 추적(자기 root 안 오프셋 (0, 250, 0) — 앞 (0, 1, 0)으로 250).
     track(owner, Vec3d(0.0, 250.0, 0.0));
     view = fixture.View(camera, Step, input);
-    CHECK(Near(view.lens.focalDistance, 250.0, 1.0e-6));
+    CHECK(Near(view.postProcessSettings.depthOfFieldFocalDistance, 250.0, 1.0e-3));
 
     // 파괴 대기 대상(정리 전 같은 프레임)은 없는 것으로 본다 — 오프셋 (0, 700, 0)이 월드 점.
     track(target, Vec3d(0.0, 700.0, 0.0));
     REQUIRE(fixture.world->DestroyActor(target));
     REQUIRE(fixture.world->GetActorState(target).Value() == ActorState::PendingDestroy);
     view = fixture.View(camera, Step, input);
-    CHECK(Near(view.lens.focalDistance, 700.0, 1.0e-6));
+    CHECK(Near(view.postProcessSettings.depthOfFieldFocalDistance, 700.0, 1.0e-3));
 
     // 대상이 없으면 오프셋이 월드 점이다.
     track(ObjectHandle{}, Vec3d(0.0, 600.0, 0.0));
     view = fixture.View(camera, Step, input);
-    CHECK(Near(view.lens.focalDistance, 600.0, 1.0e-6));
+    CHECK(Near(view.postProcessSettings.depthOfFieldFocalDistance, 600.0, 1.0e-3));
 }
 
 // 37.13.3절: 잘못된 저장값이면 Error 한 번·기본 view, 고치면 정상, 다시 잘못되면 Error 한 번 더.
@@ -498,7 +501,7 @@ TEST(CinematicCamera_InvalidStoredValueView) {
     breakFilm();
     CameraViewInfo view = fixture.View(camera);
     CHECK(view.fieldOfView == CameraComponent::DefaultFieldOfView);
-    CHECK(!view.lens.overrideFocalDistance);
+    CHECK(!view.postProcessSettings.overrideDepthOfFieldFocalDistance);
     (void)fixture.View(camera);
     (void)logs.Pump();
     CHECK(counter.errors == 1u);

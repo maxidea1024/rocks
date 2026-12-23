@@ -104,8 +104,8 @@ TEST(SceneSupply_PointTexelAndLookup) {
     const IntVec2 low = render::ScenePointTexel(Vec2d(-0.1, -0.5), size);
     CHECK(low.x == 0 && low.y == 0);
 
-    // SceneDepth·CustomDepth·AmbientOcclusion(24 — 화면 AO)은 네 채널 복제(UE float → float4),
-    // SeparateTranslucency는 1, CustomStencil(25)은 0이다. GBuffer가 없는 자리(0 표본 — Forward+
+    // SceneDepth·CustomDepth·AmbientOcclusion(24 — 화면 AO)·CustomStencil(25)은 네 채널 복제(UE
+    // float → float4), SeparateTranslucency는 1이다. GBuffer가 없는 자리(0 표본 — Forward+
     // view의 1×1 검정)의 WorldNormal(8)은 UE 대체 값 (−1, −1, −1, 0)이다.
     render::SceneTextureLookupInputs inputs;
     inputs.sceneDepth = 350.0;
@@ -122,6 +122,9 @@ TEST(SceneSupply_PointTexelAndLookup) {
     CHECK(Near(occlusion.x, 0.625) && Near(occlusion.w, 0.625));
     const Vec4d stencil = render::SceneTextureLookupValue(25u, inputs);
     CHECK(Near(stencil.x, 0.0) && Near(stencil.w, 0.0));
+    inputs.customStencil = 200.0;
+    const Vec4d written = render::SceneTextureLookupValue(25u, inputs);
+    CHECK(Near(written.x, 200.0) && Near(written.w, 200.0));
     const Vec4d normal = render::SceneTextureLookupValue(8u, inputs);
     CHECK(Near(normal.x, -1.0) && Near(normal.y, -1.0) && Near(normal.z, -1.0) &&
           Near(normal.w, 0.0));
@@ -222,6 +225,11 @@ TEST(SceneSupply_GBufferLookupMatchesUnrealDecode) {
     CHECK(render::SceneTexturesReadAmbientOcclusion((1u << 1) | (1u << 24)));
     CHECK(!render::SceneTexturesReadAmbientOcclusion((1u << 1) | (1u << 8) | (1u << 25)));
     CHECK(!render::SceneTexturesReadAmbientOcclusion(0u));
+    // custom depth(13)와 custom stencil(25)은 따로 묶는다(51.9.5절 PP6b).
+    CHECK(render::SceneTexturesReadCustomDepth(1u << 13));
+    CHECK(!render::SceneTexturesReadCustomDepth((1u << 1) | (1u << 25)));
+    CHECK(render::SceneTexturesReadCustomStencil(1u << 25));
+    CHECK(!render::SceneTexturesReadCustomStencil((1u << 13) | (1u << 24)));
 }
 
 // 렌더 타깃 byte → GPU Load 값이다(A RGB10A2, C sRGB).

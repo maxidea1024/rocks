@@ -2,6 +2,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
+#include <UiRender/UiHdrSettings.h>
 #include <UiRender/UiShaderTypes.h>
 
 namespace rocks::ui {
@@ -15,6 +16,11 @@ constexpr LogCategory LogUiRender{"UiRender"};
 // 모듈 시작 실패다.
 class UiRenderModule final : public ModuleImplementation {
 public:
+    // 설정 render.hdr.ui.*다(Docs/Design/Renderer 51.8.17절).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return RegisterUiHdrSettings(context);
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         if (auto registered = shaders_.Startup(context); !registered) {
             Log::Error(LogUiRender, "UI shader types could not be registered: {Error}",
