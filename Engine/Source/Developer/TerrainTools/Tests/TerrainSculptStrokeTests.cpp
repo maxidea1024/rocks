@@ -1,11 +1,13 @@
-// 붓 도구의 적용 시험이다(Docs/Design/Terrain 8.9.2절 — 에디터 데이터 빌드): 다섯 도구가 World의
-// layer와 병합 결과를 바꾸는지, 되돌리기, 병합 예약, 선택 영역, Flatten의 기준 높이, 거부.
+// 붓 도구의 적용 시험이다(Docs/Design/Terrain 8.9.2절과 8.9.5절 — 에디터 데이터 빌드): 일곱 도구가
+// World의 layer와 병합 결과를 바꾸는지, 되돌리기, 병합 예약, 선택 영역, Flatten의 기준 높이, 칠
+// layer의 단단함, 거부.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Core/Math/MathUtility.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <TerrainTools/Brush/TerrainBrushPosition.h>
+#include <TerrainTools/World/TerrainLayerHardnessSource.h>
 #include <TerrainTools/World/TerrainSculptStroke.h>
 #include <TerrainTools/World/TerrainSculptTool.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -38,6 +40,49 @@ Result<IntRect> StrokeOnce(SculptScene& scene, TerrainSculptStroke& stroke,
     const TerrainBrushPosition positions[] = {{position, isInverted}};
     return stroke.Apply(scene.GetWorld(), values, TerrainStrokeBrush{}, positions, StrokeSeconds,
                         sink);
+}
+
+// 바위 하나의 단단함만 아는 소스다.
+class StrokeHardness final : public TerrainLayerHardnessSource {
+public:
+    Result<float> FindHardness(const AssetId& layerInfo) noexcept override {
+        ++asked;
+        return layerInfo == OpsRock && isKnown ? Result<float>::Success(1.0f)
+                                               : Result<float>::Failure(ErrorCode::NotFound);
+    }
+
+    int32 asked = 0;
+    bool isKnown = true;
+};
+
+// layer의 모든 정점을 바위로 칠하고 병합한다.
+bool StrokePaintRock(SculptScene& scene, const Guid& layer, int32 lastVertex) noexcept {
+    World& world = scene.GetWorld();
+    Array<uint8> weights(TerrainAllocator());
+    const usize width = static_cast<usize>(lastVertex) + 1;
+    if (!weights.TryResize(width * width)) {
+        return false;
+    }
+
+    for (uint8& weight : weights) {
+        weight = 255;
+    }
+
+    {
+        TerrainDiscardChangeSink discard;
+        auto edit = TerrainWorldEdit::Open(world, scene.guid, discard);
+        if (!edit ||
+            !edit.Value().Data().WriteWeights(
+                layer, OpsRock, {IntVec2(0, 0), IntVec2(lastVertex, lastVertex)}, weights.View())) {
+            return false;
+        }
+    }
+
+    OpsPaintTable paint;
+    return scene.Subsystem().RequestFullMerge(scene.guid, TerrainMergeKind::Weightmap).IsOk() &&
+           TerrainWorldMerge::Process(world, scene.guid, paint, TerrainTestCollision(),
+                                      world.Access())
+               .IsOk();
 }
 
 } // namespace
@@ -89,7 +134,7 @@ TEST(Terrain_SculptStrokeRaises) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
-// 다섯 도구가 붓 안만 바꾸고 되돌리면 처음과 같다.
+// 일곱 도구가 붓 안만 바꾸고 되돌리면 처음과 같다.
 TEST(Terrain_SculptStrokeEveryTool) {
     SculptScene scene(3, 3, true);
     REQUIRE(scene.ready);
@@ -103,10 +148,11 @@ TEST(Terrain_SculptStrokeEveryTool) {
     };
 
     const Case cases[] = {
-        {TerrainSculptTool::Sculpt, false, false}, {TerrainSculptTool::Sculpt, true, false},
-        {TerrainSculptTool::Erase, false, false},  {TerrainSculptTool::Smooth, false, false},
-        {TerrainSculptTool::Smooth, false, true},  {TerrainSculptTool::Flatten, false, false},
-        {TerrainSculptTool::Noise, false, false},
+        {TerrainSculptTool::Sculpt, false, false},       {TerrainSculptTool::Sculpt, true, false},
+        {TerrainSculptTool::Erase, false, false},        {TerrainSculptTool::Smooth, false, false},
+        {TerrainSculptTool::Smooth, false, true},        {TerrainSculptTool::Flatten, false, false},
+        {TerrainSculptTool::Noise, false, false},        {TerrainSculptTool::Erosion, false, false},
+        {TerrainSculptTool::HydroErosion, false, false},
     };
     for (const Case& entry : cases) {
         TerrainSculptValues values = StrokeValues();
@@ -114,6 +160,9 @@ TEST(Terrain_SculptStrokeEveryTool) {
         values.smoothsDetail = entry.smoothsDetail;
         // 작은 붓의 잡음도 높이 단위로 보이게 한다.
         values.noiseScale = 5.0f;
+        values.erosionThreshold = 10;
+        values.rainAmount = 512;
+        values.rainMode = TerrainRainMode::Everywhere;
         values.strength = entry.tool == TerrainSculptTool::Noise ? 10.0f : 1.0f;
         UndoSink sink;
         TerrainSculptStroke stroke(entry.tool, scene.guid, scene.base);
@@ -228,6 +277,57 @@ TEST(Terrain_SculptStrokeCombinesLayers) {
     CHECK(scene.MergedHeight(7, 7) == old + moved);
 }
 
+// Erosion은 칠 layer가 단단한 곳을 깎지 않는다. 합쳐 계산하면 다른 edit layer의 칠도 본다.
+TEST(Terrain_SculptStrokeLayerHardness) {
+    SculptScene scene(2, 2, true);
+    REQUIRE(scene.ready);
+    const Guid upper = scene.AddLayer(1.0f);
+    REQUIRE(upper != Guid{});
+    REQUIRE(StrokePaintRock(scene, upper, 2 * PartsQuads));
+    TerrainSculptValues values = StrokeValues();
+    values.usesLayerHardness = true;
+    // 문턱이 0이면 뒤에 더하는 잡음도 0이다.
+    values.erosionThreshold = 0;
+    StrokeHardness hardness;
+    TerrainSculptStroke stroke(TerrainSculptTool::Erosion, scene.guid, scene.base);
+    UndoSink sink;
+    auto without = StrokeOnce(scene, stroke, values, Vec2d(7.0, 7.0), false, sink);
+    REQUIRE(!without);
+    CHECK(without.Error() == ErrorCode::InvalidArgument);
+
+    stroke.SetHardnessSource(&hardness);
+    auto hard = StrokeOnce(scene, stroke, values, Vec2d(7.0, 7.0), false, sink);
+    REQUIRE(hard);
+    CHECK(hard.Value().IsEmpty());
+    CHECK(sink.records.IsEmpty());
+    CHECK(hardness.asked == 1);
+
+    // 이 layer에는 칠이 없으므로 묻지 않고 깎는다.
+    values.combinesLayers = false;
+    auto alone = StrokeOnce(scene, stroke, values, Vec2d(7.0, 7.0), false, sink);
+    REQUIRE(alone);
+    CHECK(!alone.Value().IsEmpty());
+    CHECK(hardness.asked == 1);
+    sink.Undo(scene.GetWorld());
+
+    values.combinesLayers = true;
+    CHECK(scene.logs.ToolErrors() == 0);
+    hardness.isKnown = false;
+    auto unknown = StrokeOnce(scene, stroke, values, Vec2d(7.0, 7.0), false, sink);
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(sink.records.IsEmpty());
+    CHECK(scene.logs.ToolErrors() == 1);
+
+    // 단단함을 쓰지 않으면 묻지 않는다.
+    values.usesLayerHardness = false;
+    const int32 asked = hardness.asked;
+    auto ignored = StrokeOnce(scene, stroke, values, Vec2d(7.0, 7.0), false, sink);
+    REQUIRE(ignored);
+    CHECK(!ignored.Value().IsEmpty());
+    CHECK(hardness.asked == asked);
+}
+
 // 선택 영역 안만 바꾸고, 뒤집으면 밖만 바꾼다. usesRegion이 거짓이면 영역을 보지 않는다.
 TEST(Terrain_SculptStrokeRegion) {
     SculptScene scene(2, 2, false);
@@ -257,6 +357,37 @@ TEST(Terrain_SculptStrokeRegion) {
     CHECK(apply() == 2);
     values.usesRegion = false;
     CHECK(apply() == 3);
+}
+
+// 침식과 Ramp의 설정도 범위로 자른다. 기본값은 이미 범위 안이다.
+TEST(Terrain_SculptValuesClampErosion) {
+    const TerrainSculptValues defaults;
+    CHECK(defaults.IsValid());
+    CHECK(defaults.Clamped() == defaults);
+    TerrainSculptValues values;
+    values.erosionThreshold = -1;
+    values.erosionIterations = 0;
+    values.erosionNoiseScale = 0.0f;
+    values.rainAmount = 1000;
+    values.sedimentCapacity = 0.0f;
+    values.hydroIterations = 301;
+    values.rainScale = 513.0f;
+    values.hydroDetailScale = 1.0f;
+    values.rampWidth = 0.0f;
+    values.rampSideFalloff = 1.5f;
+    CHECK(!values.IsValid());
+    const TerrainSculptValues clamped = values.Clamped();
+    CHECK(clamped.IsValid());
+    CHECK(clamped.erosionThreshold == 0);
+    CHECK(clamped.erosionIterations == 1);
+    CHECK(clamped.erosionNoiseScale == 1.0f);
+    CHECK(clamped.rainAmount == 512);
+    CHECK(clamped.sedimentCapacity == 0.1f);
+    CHECK(clamped.hydroIterations == 300);
+    CHECK(clamped.rainScale == 512.0f);
+    CHECK(clamped.hydroDetailScale == 0.99f);
+    CHECK(clamped.rampWidth == 1.0f);
+    CHECK(clamped.rampSideFalloff == 1.0f);
 }
 
 // World의 다른 편집이 진행 중이면 아무것도 바꾸지 않는다.
@@ -309,6 +440,10 @@ TEST(Terrain_SculptStrokeRefuses) {
                  ErrorCode::InvalidArgument));
     broken = StrokeValues();
     broken.noiseScale = 0.5f;
+    CHECK(failed(TerrainSculptStroke(tool, scene.guid, scene.base), broken,
+                 ErrorCode::InvalidArgument));
+    broken = StrokeValues();
+    broken.rainScale = 0.0f;
     CHECK(failed(TerrainSculptStroke(tool, scene.guid, scene.base), broken,
                  ErrorCode::InvalidArgument));
     CHECK(failed(TerrainSculptStroke(tool, Guid{3, 4}, scene.base), StrokeValues(),

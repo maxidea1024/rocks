@@ -96,6 +96,25 @@ Result<LinearColor> TerrainLayerReading::ReadUsageColor(ObjectRegistry& registry
     return Result<LinearColor>::Success(pointer.Value()->layerUsageDebugColor);
 }
 
+Result<float> TerrainLayerReading::ReadHardness(ObjectRegistry& registry,
+                                                const ObjectAccessContext& access,
+                                                ObjectHandle layerInfo) noexcept {
+    auto info = registry.Resolve<TerrainLayerInfo>(access, layerInfo);
+    if (!info) {
+        return Result<float>::Failure(TerrainLayerClassError(info.Error()));
+    }
+
+    auto pointer = info.Value().Get();
+    if (!pointer) {
+        return Result<float>::Failure(pointer.Error());
+    }
+
+    const float hardness = pointer.Value()->hardness;
+    return hardness >= 0.0f && hardness <= 1.0f
+               ? Result<float>::Success(hardness)
+               : Result<float>::Failure(ErrorCode::InvalidArgument);
+}
+
 Result<void> TerrainLayerReading::ReadBodyMaterial(ObjectRegistry& registry,
                                                    const ObjectAccessContext& access,
                                                    ObjectHandle physicalMaterial,

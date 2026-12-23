@@ -82,6 +82,10 @@ StringView TerrainSculptTitle(TerrainSculptTool tool) noexcept {
         return "Terrain Editing: Flatten";
     case TerrainSculptTool::Noise:
         return "Terrain Editing: Noise";
+    case TerrainSculptTool::Erosion:
+        return "Terrain Editing: Erosion";
+    case TerrainSculptTool::HydroErosion:
+        return "Terrain Editing: Hydro Erosion";
     }
 
     return "Terrain Editing";

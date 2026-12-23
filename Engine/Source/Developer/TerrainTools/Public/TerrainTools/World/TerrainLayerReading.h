@@ -45,6 +45,10 @@ struct ROCKS_TERRAINTOOLS_API TerrainLayerReading {
                                               const ObjectAccessContext& access,
                                               ObjectHandle layerInfo) noexcept;
 
+    // layer info의 단단함이다(hardness — Erosion 도구, 8.9.5절). 값이 0–1 밖이면 InvalidArgument다.
+    static Result<float> ReadHardness(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle layerInfo) noexcept;
+
     // 물리 재질의 값이다(ReadPhysicalBodyMaterial과 같고, 다른 클래스는 InvalidArgument다).
     static Result<void> ReadBodyMaterial(ObjectRegistry& registry,
                                          const ObjectAccessContext& access,

@@ -115,6 +115,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSculptValues::erosionIterations",
+      "id": "05b673f718df4471886592164bbea023",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::erosionNoiseMode",
+      "id": "6f601e3e3fe64d798155ec1b6175c555",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::erosionNoiseScale",
+      "id": "f71060d8f35941e49f75722b00a1557d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::erosionThreshold",
+      "id": "9f2c6c942a8042078fb2412ae6998772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSculptValues::flattenHeight",
       "id": "d1d39129888e424d8ad0335ed55e24be",
       "aliases": [],
@@ -131,6 +159,20 @@
       "kind": "field",
       "name": "rocks::TerrainSculptValues::followsSlope",
       "id": "7cd6d2ea4d0c4d398b20852d7f184d15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::hydroDetailScale",
+      "id": "febc21a7968c450a94add316e92289ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::hydroIterations",
+      "id": "9bb1d453989943059dfff7931be19db7",
       "aliases": [],
       "retired": false
     },
@@ -164,6 +206,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSculptValues::rainAmount",
+      "id": "2ac97064fd7545c28fa965414c5218bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::rainMode",
+      "id": "3607d678f8e24b5686e833b2806820b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::rainScale",
+      "id": "cdb2cca6945f4d978f7268cb51f98337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::rampSideFalloff",
+      "id": "70f9a2c4f8ec4751b7bba9a437c4dd78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::rampWidth",
+      "id": "bf4963c8adb04c548164d0b712ab812f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::sedimentCapacity",
+      "id": "1005f5525cac455a8449d99c1d936c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSculptValues::showsFlattenPreview",
       "id": "e41a6bb71a724faf957a6ddfcc7d9e0b",
       "aliases": [],
@@ -180,6 +264,13 @@
       "kind": "field",
       "name": "rocks::TerrainSculptValues::smoothsDetail",
       "id": "46cd6df24afc4506a27d1dfb9b79379a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::smoothsHydro",
+      "id": "61e55a3e620a4827ba8e444bf3eb6141",
       "aliases": [],
       "retired": false
     },
@@ -215,6 +306,13 @@
       "kind": "field",
       "name": "rocks::TerrainSculptValues::usesFlattenHeight",
       "id": "60e003368b144fcc803e7226a2897398",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::usesLayerHardness",
+      "id": "f496195159bb4613ba59d534ee49cb27",
       "aliases": [],
       "retired": false
     },
@@ -257,6 +355,13 @@
       "kind": "type",
       "name": "rocks::TerrainNoiseMode",
       "id": "d54bcdb82ef44cafa044208e5d0b6b90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainRainMode",
+      "id": "896d5e67d1da4d13a69f20506d6ca2cf",
       "aliases": [],
       "retired": false
     },

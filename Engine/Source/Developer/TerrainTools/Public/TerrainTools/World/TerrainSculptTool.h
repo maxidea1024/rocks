@@ -4,7 +4,7 @@
 
 namespace rocks {
 
-// 붓으로 높이를 고치는 도구다(Docs/Design/Terrain 8.9.2절).
+// 붓으로 높이를 고치는 도구다(Docs/Design/Terrain 8.9.2절과 8.9.5절).
 enum class TerrainSculptTool : uint8 {
     // 올린다. Shift를 누르면 내린다.
     Sculpt,
@@ -15,7 +15,11 @@ enum class TerrainSculptTool : uint8 {
     // 고른 높이로 맞춘다.
     Flatten,
     // 잡음을 더한다.
-    Noise
+    Noise,
+    // 가파른 곳을 무너뜨린다.
+    Erosion,
+    // 비를 내려 물길을 판다.
+    HydroErosion
 };
 
 } // namespace rocks
