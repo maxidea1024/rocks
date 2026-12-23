@@ -13,10 +13,11 @@ enum class VisibilityBasedPoseTick : uint8 {
     AlwaysTickPoseAndRefreshBones = 0,
     // 늘 Tick하고, 본 변환은 보일 때만 갱신한다.
     AlwaysTickPose = 1,
-    // 보이면 Tick·본 갱신, 안 보이면 montage를 재생할 때만 montage와 본 갱신.
-    OnlyTickMontagesAndRefreshBonesWhenPlayingMontages = 2,
-    // 보이면 Tick·본 갱신, 안 보이면 montage만 갱신.
-    OnlyTickMontagesWhenNotRendered = 3,
+    // 보이면 Tick·본 갱신, 안 보이면 애니메이션 컴포지션을 재생할 때만 그 시간을 진행하고 본을
+    // 갱신한다.
+    OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying = 2,
+    // 보이면 Tick·본 갱신, 안 보이면 애니메이션 컴포지션의 시간만 진행한다.
+    OnlyTickAnimationCompositionsWhenNotRendered = 3,
     // 보일 때만 Tick하고 본을 갱신한다.
     OnlyTickPoseWhenRendered = 4,
 };

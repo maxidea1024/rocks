@@ -49,7 +49,7 @@
 | `worldPositionOffsetDisableDistance` | int32 | 0 (cm) | 0 = 끄지 않음 |
 | `evaluateWorldPositionOffset` | bool | 참 | |
 | `disallowNanite`·`forceDisableNanite` | bool | 거짓 | `forceDisableNanite`는 편집 노출 없음(UE `UPROPERTY()`) |
-| `visibilityBasedPoseTick` | `VisibilityBasedPoseTick` | `AlwaysTickPoseAndRefreshBones` | 안 보일 때 Tick·본 갱신(UE `EVisibilityBasedAnimTickOption` 다섯 값 그대로: `AlwaysTickPoseAndRefreshBones`·`AlwaysTickPose`·`OnlyTickMontagesAndRefreshBonesWhenPlayingMontages`·`OnlyTickMontagesWhenNotRendered`·`OnlyTickPoseWhenRendered`). UE는 `Config` 속성이라 ini가 클래스 기본값을 바꿀 수 있다 — Rocks는 클래스 기본값 레코드(편집 Archetype)로 바꾼다. 적용은 CM7e |
+| `visibilityBasedPoseTick` | `VisibilityBasedPoseTick` | `AlwaysTickPoseAndRefreshBones` | 안 보일 때 Tick·본 갱신(UE `EVisibilityBasedAnimTickOption` 다섯 값과 같은 순서: `AlwaysTickPoseAndRefreshBones`·`AlwaysTickPose`·`OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying`·`OnlyTickAnimationCompositionsWhenNotRendered`·`OnlyTickPoseWhenRendered` — 셋째와 넷째 이름은 AnimationComposition 2.4절). UE는 `Config` 속성이라 ini가 클래스 기본값을 바꿀 수 있다 — Rocks는 클래스 기본값 레코드(편집 Archetype)로 바꾼다. 적용은 CM7e |
 | `skinWeightProfileOnRenderThread` | bool | 거짓 | skin weight profile 관리를 렌더 lane에서만(RS12) |
 | `useBoundsFromLeaderPoseComponent` | bool | 거짓 | follower가 leader bounds를 쓴다(CM7c3) |
 | `includeComponentLocationIntoBounds` | bool | 거짓 | bounds에 컴포넌트 위치를 넣는다(CM7b) |
