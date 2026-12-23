@@ -4,6 +4,7 @@
 
 #include <Ai/Eqs/EnvQuery.generated.h>
 #include <Ai/Eqs/EnvQuery.h>
+#include <Ai/Eqs/EnvQueryGenerator.generated.h>
 #include <Ai/Eqs/EnvQueryOption.generated.h>
 #include <Ai/Eqs/EnvQueryOption.h>
 #include <AiTestFixtures/TestEqsGenerator.generated.h>

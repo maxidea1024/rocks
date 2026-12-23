@@ -7,6 +7,7 @@
 #include <Ai/BehaviorTree/BtBuildContext.h>
 #include <Ai/BehaviorTree/Runtime/BtInstance.h>
 #include <Ai/BehaviorTree/Values/ValueOrBlackboardKeyBool.h>
+#include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <Ai/Eqs/EnvQueryManager.h>
 #include <Ai/Eqs/EnvQueryResult.h>
