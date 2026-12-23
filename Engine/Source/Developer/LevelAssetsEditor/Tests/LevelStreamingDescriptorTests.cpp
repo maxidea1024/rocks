@@ -212,7 +212,7 @@ TEST(LevelStreaming_DescriptorBounds) {
 }
 
 // 격자·층·공간 로드 값과 맵 설정이 저장 왕복한다. 층은 정렬·중복 없음이고, Actor 층은 EditorOnly,
-// 맵 설정 층은 Hard 의존이다.
+// 맵 설정 층은 Soft 의존이다.
 TEST(LevelStreaming_DescriptorFieldsRoundTrip) {
     DescriptorScene scene("level-streaming-fields");
     REQUIRE(scene.ready);
@@ -241,7 +241,7 @@ TEST(LevelStreaming_DescriptorFieldsRoundTrip) {
     }));
     const Guid entity = scene.world->GetEntityId(actor);
     REQUIRE(scene.Save());
-    CHECK(DependencyOf(scene.project, MainId, NightId) == PackageDependencyKind::Hard);
+    CHECK(DependencyOf(scene.project, MainId, NightId) == PackageDependencyKind::Soft);
     CHECK(DependencyOf(scene.project, MainId, RainId) == PackageDependencyKind::EditorOnly);
 
     for (uint32 pass = 0; pass < 2; ++pass) {

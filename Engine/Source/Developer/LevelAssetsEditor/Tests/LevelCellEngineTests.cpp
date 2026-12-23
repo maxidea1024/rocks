@@ -5,6 +5,7 @@
 #include <EngineAssets/Tests/EngineAssetsTestSupport.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/PlayerController.generated.h>
 #include <World/Streaming/StreamingSource.h>
 #include <World/Streaming/IStreamingSourceProvider.h>
 #include <WorldStreaming/WorldStreamingSubsystem.h>
@@ -162,11 +163,28 @@ TEST(LevelCellEngine_BlocksWithRealAssets) {
     map.world->RequestStreamingBlock(StreamingBlockScope::AllCells);
     REQUIRE(engine.RunFrame());
     CHECK(streaming->CellState(second) == StreamingCellState::Activated);
-    CHECK(streaming->CellState(BeginPlayProbe::firstCell) == StreamingCellState::Unloaded);
+    // 로컬 플레이어도 소스다. 원점에 있는 동안 첫 셀을 붙든다.
+    CHECK(streaming->CellState(BeginPlayProbe::firstCell) == StreamingCellState::Activated);
     CHECK(streaming->Stats().blocks == 2);
     CHECK(streaming->Stats().failedCells == 0);
     // 셀을 넣는 일은 구간 밖이라 게임 hook이 동기 로드를 하지 못한다.
     CHECK(!map.adoptedInSection);
+
+    // 플레이어 소스를 끄면 남은 소스가 고르지 않는 첫 셀이 다음 프레임에 내려간다.
+    uint32 players = 0;
+    const auto turnOff = [](PlayerController& player) noexcept {
+        player.streamingSourceEnabled = false;
+    };
+    map.world->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (map.world->With<PlayerController>(actor, turnOff)) {
+            ++players;
+        }
+    });
+    CHECK(players == 1);
+    REQUIRE(engine.RunFrame());
+    CHECK(streaming->CellState(BeginPlayProbe::firstCell) == StreamingCellState::Unloaded);
+    CHECK(streaming->CellState(second) == StreamingCellState::Activated);
+    CHECK(streaming->Stats().blocks == 2);
 
     // 구간 안의 편입은 거절되고, 준비한 레벨은 그대로 다시 쓸 수 있다.
     SoftObjectRef<LevelAsset> level(allocator);

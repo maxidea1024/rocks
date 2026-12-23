@@ -126,7 +126,8 @@ protected:
 // — prefab 복제가 사본 nodeInfo·contentRevision을 바꾼다, UE PostDuplicate 대응). 복제 쓰기가
 // writer 전에 원본 대표 객체에 Write를 부르고, 쓰기의 모든 출구에서 Restore를 부른다(Write가
 // 성공했을 때만 — 실패한 Write는 아무것도 바꾸지 않아야 한다). 그래서 메모리 원본은 쓰기 동안만
-// 바뀐다. 태그·Build 의존 hook은 그 앞에서 원본 값으로 불리므로 그 hook이 보는 칸은 바꾸지 않는다.
+// 바뀐다. 복제는 Write 뒤에 태그·Build 의존 hook을 다시 불러 사본 값으로 만든다(제자리 문구
+// 재발급은 다시 부르지 않는다 — 그 hook이 보는 칸을 바꾸지 않는다).
 // 값은 ObjectRegistry::ResolveForWrite로, 참조는 Registry 참조 API로 쓴다 — 트랜잭션 기록·통지·
 // dirty·편집 세대를 만들지 않는다(EditorCopyFields와 같다. 다른 점은 Restore가 성공한 Write 뒤에만
 // 불린다는 것이다).

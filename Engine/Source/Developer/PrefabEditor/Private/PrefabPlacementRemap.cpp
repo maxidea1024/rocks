@@ -489,8 +489,8 @@ Result<const EntityRemapAssets*> MakePlacementPrefabs(Allocator& allocator,
     return Out::Success(&out.assets);
 }
 
-Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& element, Guid fresh,
-                    Array<EntityRemap>& out) noexcept {
+Result<void> DeriveEntities(const EntityRemapAssets* assets, const InstancedStruct<>& element,
+                            Guid fresh, Array<EntityRemap>& out) noexcept {
     const PrefabPlacement* placement = element.Get<PrefabPlacement>();
     if (placement == nullptr) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
@@ -529,6 +529,18 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     }
 
     return Result<void>::Success();
+}
+
+// 원형은 assets의 Registry에 있다. 다시 매기는 본문의 임시 Registry scope 안에서 불러도(레벨 굽기)
+// 그 문맥으로 읽는다.
+Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& element, Guid fresh,
+                    Array<EntityRemap>& out) noexcept {
+    if (assets == nullptr || assets->access == nullptr) {
+        return DeriveEntities(assets, element, fresh, out);
+    }
+
+    ObjectAccessScope scope(*assets->access);
+    return DeriveEntities(assets, element, fresh, out);
 }
 
 bool LocalPairLess(const EntityRemap& left, const EntityRemap& right) noexcept {

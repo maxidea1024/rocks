@@ -85,7 +85,7 @@ UE `URuntimePartitionLHGrid`에 해당한다(1.2.1·1.2.2절).
 
 | 칸 | 형 | 기본 | 뜻 |
 | --- | --- | --- | --- |
-| `layer` | `SoftObjectRef<WorldLayerAsset>` | null | 층 에셋 |
+| `layer` | `SoftObjectRef<WorldLayerAsset>` | null | 층 에셋. `LazyLoad` 칸이라 레벨의 Soft 의존이다(런타임은 층을 id로만 다룬다 — 3.6절) |
 | `initialState` | `WorldLayerState` | `Unloaded` | 게임 시작 상태(UE `InitialRuntimeState` 기본 Unloaded — `DataLayerInstance.cpp:34`) |
 | `parent` | `int32` | −1 | 부모 층 번호(이 목록의 앞 원소). 실효 상태 = 부모 사슬 최솟값 |
 | `priority` | `int32` | 0 | 셀 정렬에 더하는 값(UE 층 우선순위 — `...HashSetStreamingGeneration.cpp:167-168`) |

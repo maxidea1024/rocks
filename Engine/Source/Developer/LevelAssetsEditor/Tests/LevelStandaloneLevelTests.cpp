@@ -304,9 +304,13 @@ TEST(LevelStandalone_BoundsFollowScale) {
         {9500.0, Vec3d(0.0, 1.0, 1.0), Vec3d(9500.0, 500.0, 0.0), Vec3d(9500.0, 500.0, 0.0)},
     };
     for (const Case& value : cases) {
-        Transform at = MoveTo(value.x, 500.0);
-        at.scale = value.scale;
-        REQUIRE(!StandaloneAt(scene, scene.level, InnerId, at).IsNull());
+        const ObjectHandle actor =
+            StandaloneAt(scene, scene.level, InnerId, MoveTo(value.x, 500.0));
+        REQUIRE(!actor.IsNull());
+        // 배율 0인 자리에는 spawn할 수 없다.
+        REQUIRE(scene.world->With<SceneComponent>(
+            RootOf(scene, actor),
+            [&](SceneComponent& root) noexcept { return root.SetRelativeScale(value.scale); }));
     }
 
     REQUIRE(scene.Save());
@@ -340,10 +344,11 @@ TEST(LevelStandalone_BoundsCountCycleOnce) {
     REQUIRE(scene.Save());
     const BoundsCook cook(scene, 26);
     REQUIRE(cook.ok);
-    // Inner는 자기 상자와 100 옮긴 Nested, Nested는 자기 상자와 300 옮긴 Inner다.
-    CHECK(cook.HasBox(Vec3d(3090.0, 90.0, -10.0), Vec3d(3210.0, 110.0, 10.0)));
-    CHECK(cook.HasBox(Vec3d(5090.0, 90.0, -10.0), Vec3d(5410.0, 110.0, 10.0)));
-    CHECK(cook.HasBox(Vec3d(7090.0, 90.0, -10.0), Vec3d(7210.0, 110.0, 10.0)));
+    // Inner는 자기 상자와 100 옮긴 Nested, Nested는 자기 상자와 300 옮긴 Inner다. 고리를 끊은
+    // 인스턴스는 그 Actor의 자리(두 이동의 합 400)만 센다.
+    CHECK(cook.HasBox(Vec3d(3090.0, 90.0, -10.0), Vec3d(3500.0, 110.0, 10.0)));
+    CHECK(cook.HasBox(Vec3d(5090.0, 90.0, -10.0), Vec3d(5500.0, 110.0, 10.0)));
+    CHECK(cook.HasBox(Vec3d(7090.0, 90.0, -10.0), Vec3d(7500.0, 110.0, 10.0)));
 }
 
 // 스트리밍을 켠 안쪽 레벨은 주 Level로만 읽으므로 세지 않고 한 번 알린다.

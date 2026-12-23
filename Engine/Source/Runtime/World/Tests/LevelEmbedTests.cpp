@@ -23,7 +23,7 @@
 // 규칙으로 바깥 레벨 끝에 합친다. 거부는 두 Level을 그대로 둔다.
 namespace rocks::level_embed_tests_file {
 
-using world_fixture::ColliderLevelScript;
+using world_fixture::PlainLevelScript;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 using world_fixture::SavePlacement;
@@ -405,11 +405,14 @@ TEST(LevelEmbed_RefusesAttachmentToInnerScript) {
     const ObjectHandle child = fixture.Spawn(fixture.innerSource, 11, Vec3d(10.0, 0.0, 0.0));
     REQUIRE(!child.IsNull());
     auto script = fixture.world->SetLevelScript(fixture.innerSource,
-                                                ClassRef<LevelScript>::Of<ColliderLevelScript>());
+                                                ClassRef<LevelScript>::Of<PlainLevelScript>());
     REQUIRE(script);
-    auto root = fixture.world->With<Actor>(
-        script.Value(), [](Actor& value) noexcept { return value.RootComponent(); });
-    REQUIRE(root && !root.Value().IsNull() && fixture.Attach(child, root.Value()));
+    auto root = fixture.world->AddComponent<SaveComponent>(script.Value());
+    REQUIRE(root);
+    REQUIRE(fixture.world->With<Actor>(script.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value());
+    }));
+    REQUIRE(fixture.Attach(child, root.Value()));
     REQUIRE(fixture.Detach());
     const ObjectHandle actor = fixture.ActorOf(fixture.inner.Handle(), 11);
     REQUIRE(!actor.IsNull());

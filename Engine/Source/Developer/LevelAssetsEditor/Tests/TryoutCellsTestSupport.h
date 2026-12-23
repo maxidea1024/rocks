@@ -4,6 +4,7 @@
 #include "LevelStreamingTestSupport.h"
 
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
@@ -20,9 +21,11 @@ using world_fixture::SaveActor;
 
 // Tryout Engine의 타입 Registry와 World다(편집기와 다른 Registry, 같은 모듈 집합).
 struct TryoutHost {
-    explicit TryoutHost(WorldKind kind) noexcept : types(allocator), modules(types, allocator) {
-        if (!asset_test::RegisterAssetTestTypes(modules) || !RegisterWorldTypes(modules) ||
-            !RegisterLevelAssetsTypes(modules) || !RegisterFixtureTypes(modules)) {
+    explicit TryoutHost(WorldKind kind) noexcept
+        : names(allocator), types(allocator), modules(types, allocator) {
+        if (!names.Initialize() || !asset_test::RegisterAssetTestTypes(modules) ||
+            !RegisterWorldTypes(modules) || !RegisterLevelAssetsTypes(modules) ||
+            !RegisterFixtureTypes(modules)) {
             return;
         }
 
@@ -31,6 +34,7 @@ struct TryoutHost {
         desc.kind = kind;
         desc.context = {0x545259434cull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.objects.names = &names;
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (made && made.Value()->Initialize()) {
             world = Move(made.Value());
@@ -47,6 +51,8 @@ struct TryoutHost {
     }
 
     SystemAllocator allocator;
+    // 편집기와 다른 이름 풀이다.
+    NamePool names;
     TypeRegistry types;
     ModuleRegistration modules;
     UniquePtr<World> world;
