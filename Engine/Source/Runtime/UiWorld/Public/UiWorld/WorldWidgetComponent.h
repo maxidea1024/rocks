@@ -96,9 +96,15 @@ public:
 
     // 양방향 레이를 면에 투사한다. 평행·후방이거나 원통에 닿지 않으면 NotFound다. 경계 밖 좌표는
     // capture에 쓰인다. 원통이면 두 교점 가운데 호 위의 것을 고르고, 둘 다 밖이면 먼 쪽이다.
-    Result<Vec2> RayToLocal(Vec3d origin, Vec3d direction) const noexcept;
+    // distance를 주면 맞은 점이 origin + direction × distance가 되는 값을 적는다.
+    Result<Vec2> RayToLocal(Vec3d origin, Vec3d direction,
+                            double* distance = nullptr) const noexcept;
     Result<bool> RoutePointerRay(Vec3d origin, Vec3d direction, PointerEvent event) noexcept;
+    // 키·글자·패드 상태를 위젯 창의 focus로 보낸다. 처리했으면 참이다.
     Result<bool> RouteVirtualKey(uint32 userId, const input::InputEvent& event) noexcept;
+    // 이 컴포넌트와 소유 Actor가 모두 켜져 있는지다. Actor만 꺼도 위젯은 보이거나 입력을 받지
+    // 않는다.
+    bool IsWidgetActive() const noexcept;
 
     // 화면 공간 위젯을 그 플레이어의 canvas에 놓는다. 컴포넌트 위치를 view로 투영한 픽셀을 정수로
     // 맞추고(위젯이 픽셀 맞춤을 껐으면 그대로) scale(UI 1 단위의 픽셀)로 나눈다. orderByDistance면
@@ -136,7 +142,8 @@ private:
     void RefreshShape() noexcept;
     // 면의 로컬 y 너비다(원통이면 현의 길이 — UE ComputeComponentWidth).
     double PlaneWidth() const noexcept;
-    Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray) const noexcept;
+    Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
+                                    double* distance) const noexcept;
     Result<void> EnsureRoot() noexcept;
     void DetachLayer() noexcept;
     // 창을 비운다. 가져온 Element는 owner 위젯의 명시 ReleaseElements로 푼다(UE

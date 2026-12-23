@@ -128,7 +128,7 @@ Result<WorldWidgetClipPlane>
 WorldWidgetPresenter::Project(const WorldWidgetComponent& component,
                               const Mat4d& viewProjection) const noexcept {
     const auto root = component.WindowRoot();
-    if (!component.IsEnabled() || component.IsScreenSpace() || !root || surface_.IsNull() ||
+    if (!component.IsWidgetActive() || component.IsScreenSpace() || !root || surface_.IsNull() ||
         root_.Lock().Get() != root.Get() || size_ != component.CurrentDrawSize()) {
         return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
     }

@@ -47,6 +47,8 @@ struct WorldWidgetSubsystem::Entry {
     double windowTime = 0.0;
     // 마지막으로 화면에 들어온 실제 시각이다.
     double lastSeen = 0.0;
+    // lastDraw가 뜻이 있는지다(크기가 0이라 그리지 못한 프레임도 시각은 잰다).
+    bool timed = false;
     WidgetTimingPolicy timing = WidgetTimingPolicy::RealTime;
     bool drawn = false;
     bool seen = false;
@@ -104,6 +106,7 @@ void WorldWidgetSubsystem::DetachRenderer() noexcept {
         entry->presenter.Reset();
         // 새 렌더러에서는 처음부터 다시 그린다.
         entry->drawn = false;
+        entry->timed = false;
     }
 
     renderer_ = nullptr;
@@ -260,6 +263,11 @@ Result<uint32> WorldWidgetSubsystem::PlaceScreenWidgets() noexcept {
     ObjectAccessScope scope(access);
     uint32 placed = 0;
     for (const ObjectHandle handle : handles) {
+        // 위젯 코드가 화면을 뗐으면 그 화면에 더 놓지 않는다.
+        if (viewport_ != &viewport) {
+            break;
+        }
+
         auto borrowed = objects.ResolveForWrite<WorldWidgetComponent>(access, handle);
         if (!borrowed) {
             continue;
@@ -319,12 +327,21 @@ void WorldWidgetSubsystem::DetachViewport() noexcept {
 }
 
 void WorldWidgetSubsystem::OnViewportDestroyed() noexcept {
-    ReleasePlayers();
     viewport_ = nullptr;
+    ReleasePlayers();
+    // 떼는 동안 위젯 코드가 컴포넌트를 만들거나 지울 수 있다. 지운 것은 표시만 하고 끝에 거둔다.
+    const bool nested = visiting_;
+    visiting_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        visiting_ = nested;
+        if (!nested) {
+            SweepRemoved();
+        }
+    };
     ObjectAccessScope scope(world_->Access());
-    for (const auto& entry : entries_) {
-        auto component = world_->Objects().ResolveForWrite<WorldWidgetComponent>(world_->Access(),
-                                                                                 entry->component);
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        auto component = world_->Objects().ResolveForWrite<WorldWidgetComponent>(
+            world_->Access(), entries_[index]->component);
         if (component) {
             component.Value().Get().Value()->RemoveFromScreen();
         }
@@ -332,6 +349,7 @@ void WorldWidgetSubsystem::OnViewportDestroyed() noexcept {
 }
 
 void WorldWidgetSubsystem::ReleasePlayers() noexcept {
+    ++releaseCount_;
     ObjectAccessScope scope(world_->Access());
     // 놓는 동안 처리기가 목록을 바꿀 수 있어 먼저 비운다.
     Array<PointerSlot> pointers = Move(pointers_);
@@ -415,7 +433,13 @@ void WorldWidgetSubsystem::RefreshPointers() noexcept {
 
         const ObjectHandle hovered = slot.pointer.Hovered();
         const Vec2 local = slot.local;
+        const uint32 releases = releaseCount_;
         AimPointer(slot);
+        if (releases != releaseCount_) {
+            slot.pointer.Reset(*world_, slot.user);
+            return;
+        }
+
         StorePointer(slot);
         // 위젯이나 카메라가 움직였을 때만 이동을 합성한다(UE는 프레임마다 합성한다).
         if (slot.pointer.Hovered() != hovered || slot.local != local) {
@@ -431,9 +455,17 @@ void WorldWidgetSubsystem::AimPointer(PointerSlot& slot) noexcept {
     if (view != nullptr && view->RayThrough(slot.position, origin, direction)) {
         slot.pointer.SetRay(origin, direction);
         HitResult hit;
+        QueryParams params;
+        // 장면 물체는 보이는 모양대로 가린다(UE GetHitResultAtScreenPosition bTraceComplex).
+        params.traceComplex = true;
+        // 자기 화면 밖(나눈 화면의 옆 칸, 끌어서 나간 곳)에서는 새로 가리키지 않는다.
+        const Vec2 inside = slot.position - view->rectMin;
+        const bool onScreen = inside.x >= 0 && inside.y >= 0 && inside.x < view->rectSize.x &&
+                              inside.y < view->rectSize.y;
         // 가까운 것 하나만 본다. 장면 물체가 가리면 위젯은 받지 않는다.
-        if (LineTraceFirst(*world_, origin, origin + direction * WorldWidgetPointerReach,
-                           QueryFilter::ByChannel(CollisionChannel::Visibility), {}, hit)) {
+        if (onScreen &&
+            LineTraceFirst(*world_, origin, origin + direction * WorldWidgetPointerReach,
+                           QueryFilter::ByChannel(CollisionChannel::Visibility), params, hit)) {
             auto component =
                 world_->Objects().Resolve<WorldWidgetComponent>(world_->Access(), hit.component);
             if (component) {
@@ -443,7 +475,7 @@ void WorldWidgetSubsystem::AimPointer(PointerSlot& slot) noexcept {
                 const bool running =
                     !world_->IsFramePaused() || widget.GetTickSettings().tickWhenPaused;
                 if (front && running && !widget.IsScreenSpace() && widget.ReceivesHardwareInput() &&
-                    widget.IsEnabled() && widget.IsVisible() && !widget.GetWidget().IsNull()) {
+                    widget.IsWidgetActive() && widget.IsVisible() && !widget.GetWidget().IsNull()) {
                     target = hit.component;
                     if (auto local = widget.RayToLocal(origin, direction)) {
                         slot.local = local.Value();
@@ -469,7 +501,14 @@ Result<bool> WorldWidgetSubsystem::RoutePointer(uint32 player, uint32 user,
     WorldWidgetPointer& pointer = slot.pointer;
     slot.position = event.position;
     slot.overScene = true;
+    const uint32 releases = releaseCount_;
     AimPointer(slot);
+    if (releases != releaseCount_) {
+        // hover를 잃은 위젯의 처리기가 플레이어를 놓았다. 이 사건을 받을 곳이 없다.
+        pointer.Reset(*world_, user);
+        return Result<bool>::Success(false);
+    }
+
     auto routed = Result<bool>::Success(false);
     if (event.type == PointerEventType::Down) {
         auto held = EnsureFocus(player, user);
@@ -478,11 +517,17 @@ Result<bool> WorldWidgetSubsystem::RoutePointer(uint32 player, uint32 user,
         }
 
         WorldWidgetFocus focus = held.Value()->focus;
-        if (pointer.Hovered().IsNull()) {
-            // 위젯이 아닌 곳을 눌렀다.
+        const uint32 clears = focusClearCount_;
+        if (pointer.Hovered().IsNull() && !pointer.HasCapture(*world_, user)) {
+            // 위젯이 아닌 곳을 눌렀다. 다른 단추로 끌고 있는 중이면 그 위젯이 받는다.
             focus.MoveTo(*world_, user, {});
         } else {
             routed = pointer.Press(*world_, user, focus, event.button, event.clickCount);
+        }
+
+        if (releases != releaseCount_ || clears != focusClearCount_) {
+            // 처리기가 focus를 지웠다. 그 뒤에 얻은 focus도 놓는다.
+            focus.MoveTo(*world_, user, {});
         }
 
         for (auto& entry : focuses_) {
@@ -492,6 +537,12 @@ Result<bool> WorldWidgetSubsystem::RoutePointer(uint32 player, uint32 user,
         }
     } else {
         routed = pointer.Route(*world_, user, event);
+    }
+
+    if (releases != releaseCount_) {
+        // 처리기가 플레이어를 놓았다. 목록에 칸이 없으므로 여기서 누름을 취소한다.
+        pointer.Reset(*world_, user);
+        return routed;
     }
 
     // 뗀 손가락은 아무것도 가리키지 않는다.
@@ -570,12 +621,28 @@ bool WorldWidgetSubsystem::HasFocus(uint32 player) const noexcept {
 }
 
 void WorldWidgetSubsystem::ClearFocus(uint32 player, uint32 user) noexcept {
+    ++focusClearCount_;
     ObjectAccessScope scope(world_->Access());
     for (auto& slot : focuses_) {
         if (slot.player == player) {
-            slot.focus.MoveTo(*world_, user, {});
+            // focus 잃음 처리기가 목록을 바꿀 수 있어 사본으로 옮긴다.
+            WorldWidgetFocus focus = slot.focus;
+            slot.focus.Forget();
+            focus.MoveTo(*world_, user, {});
+            return;
         }
     }
+}
+
+Result<void> WorldWidgetSubsystem::NoteGamepad(uint32 player, uint32 user,
+                                               const input::InputEvent& event) noexcept {
+    auto held = EnsureFocus(player, user);
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    held.Value()->focus.NoteGamepad(event);
+    return Result<void>::Success();
 }
 
 bool WorldWidgetSubsystem::IsOnAnyScreen(const WorldWidgetComponent& component) const noexcept {
@@ -588,8 +655,8 @@ bool WorldWidgetSubsystem::IsOnAnyScreen(const WorldWidgetComponent& component) 
     return false;
 }
 
-Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent& component,
-                                             uint64 frame, UiDrawBuffer& buffer) noexcept {
+bool WorldWidgetSubsystem::ShouldDraw(Entry& entry,
+                                      const WorldWidgetComponent& component) const noexcept {
     const GameClock& clock = world_->Clock();
     const double real = clock.UnscaledTimeSeconds();
     if (IsOnAnyScreen(component)) {
@@ -607,17 +674,14 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
 
     const bool recent = entry.seen && real - entry.lastSeen <= WorldWidgetOffscreenSeconds;
     const double interval = component.RedrawInterval() / WorldWidgetMillisecondsPerSecond;
-    if (!component.IsEnabled() || !component.IsVisible() || component.GetWidget().IsNull() ||
-        (entry.drawn && !recent && !component.TicksWhenOffscreen()) ||
-        (entry.drawn && now - entry.lastDraw < interval) ||
-        (component.IsManualRedraw() && !component.IsRedrawRequested())) {
-        if (entry.presenter) {
-            entry.presenter->SkipFrame();
-        }
+    return component.IsWidgetActive() && component.IsVisible() && !component.GetWidget().IsNull() &&
+           (!entry.drawn || recent || component.TicksWhenOffscreen()) &&
+           (!entry.drawn || now - entry.lastDraw >= interval) &&
+           (!component.IsManualRedraw() || component.IsRedrawRequested());
+}
 
-        return Result<bool>::Success(false);
-    }
-
+Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent& component,
+                                             uint64 frame, UiDrawBuffer& buffer) noexcept {
     if (!entry.presenter) {
         auto made = UniquePtr<WorldWidgetPresenter>::TryMake(allocator_, allocator_, *renderer_);
         if (!made) {
@@ -627,7 +691,10 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
         entry.presenter = Move(made.Value());
     }
 
-    const double delta = entry.drawn && now > entry.lastDraw ? now - entry.lastDraw : 0.0;
+    const GameClock& clock = world_->Clock();
+    const double now = entry.timing == WidgetTimingPolicy::GameTime ? clock.GameTimeSeconds()
+                                                                    : clock.UnscaledTimeSeconds();
+    const double delta = entry.timed && now > entry.lastDraw ? now - entry.lastDraw : 0.0;
     const usize before = buffer.PendingPassCount();
     // 그리는 동안 다시 부탁하면 다음 프레임에 그린다.
     component.TakeRedrawRequest();
@@ -641,6 +708,14 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
 
     entry.windowTime += delta;
     entry.lastDraw = now;
+    entry.timed = true;
+    const Vec2 size = component.CurrentDrawSize();
+    if (size.x <= 0 || size.y <= 0) {
+        // 원하는 크기가 아직 0이라 그린 것이 없다. 부탁을 남겨 크기가 생기면 그린다.
+        component.RequestRedraw();
+        return prepared;
+    }
+
     entry.drawn = true;
     return prepared;
 }
@@ -677,6 +752,14 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
 
         auto& component = *borrowed.Value().Get().Value();
         if (component.IsScreenSpace()) {
+            continue;
+        }
+
+        if (!ShouldDraw(*entry, component)) {
+            if (entry->presenter) {
+                entry->presenter->SkipFrame();
+            }
+
             continue;
         }
 

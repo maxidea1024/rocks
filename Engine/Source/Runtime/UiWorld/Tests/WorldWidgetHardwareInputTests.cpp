@@ -141,10 +141,211 @@ TEST(UiWorld_MouseClicksHardwareInputWidgets) {
     CHECK(bench.Up(50, 5) == InputRoute::ToUi);
     CHECK(panel.clicks == 1);
     CHECK(bench.Down(50, 5) == InputRoute::ToGame);
+    CHECK(bench.Up(50, 5) == InputRoute::ToGame);
+    CHECK(!bench.viewport.IsCaptured());
 
     // 떨어진 화면은 월드 위젯을 부르지 않는다.
     bench.widgets->DetachViewport();
     CHECK(bench.Down(50, 40) == InputRoute::ToGame);
+    CHECK(bench.Up(50, 40) == InputRoute::ToGame);
+    CHECK(panel.clicks == 1);
+}
+
+TEST(UiWorld_DragsKeepTheirWorldWidget) {
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel panel;
+    REQUIRE(bench.MakeHardwarePanel(0, panel));
+
+    // 끌어 나간 곳에서 누른 다른 단추도 끄는 위젯의 것이다. focus도 남는다.
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    CHECK(bench.Send(input::InputEvent::MouseMove(50, 5)) == InputRoute::ToUi);
+    CHECK(bench.Send(input::InputEvent::MouseDown(input::MouseButton::Right, 50, 5)) ==
+          InputRoute::ToUi);
+    CHECK(bench.widgets->HasFocus(0));
+    CHECK(bench.Send(input::InputEvent::MouseUp(input::MouseButton::Right, 50, 5)) ==
+          InputRoute::ToUi);
+    CHECK(bench.Send(input::InputEvent::MouseMove(50, 40)) == InputRoute::ToUi);
+    CHECK(bench.Up(50, 40) == InputRoute::ToUi);
+    CHECK(panel.clicks == 1);
+
+    // 커서가 창을 나가도 누름은 남고, 누르지 않았으면 hover만 지운다.
+    input::InputEvent leave;
+    leave.type = input::InputEventType::MouseLeave;
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    (void)bench.Send(leave);
+    CHECK(bench.Send(input::InputEvent::MouseMove(50, 40)) == InputRoute::ToUi);
+    CHECK(bench.Up(50, 40) == InputRoute::ToUi);
+    CHECK(panel.clicks == 2);
+    CHECK(bench.IsHovered(panel));
+    (void)bench.Send(leave);
+    CHECK(!bench.IsHovered(panel));
+
+    // 창 focus를 잃으면 누름을 취소한다.
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    (void)bench.Send(input::InputEvent::FocusLost());
+    (void)bench.Up(50, 40);
+    CHECK(panel.clicks == 2);
+}
+
+TEST(UiWorld_ViewportCaptureReleasesWorldWidgets) {
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel panel;
+    REQUIRE(bench.MakeHardwarePanel(0, panel));
+    (void)bench.Send(input::InputEvent::MouseMove(50, 40));
+    REQUIRE(bench.IsHovered(panel));
+    // capture한 화면의 포인터는 게임 몫이다. 멈춘 마우스도 다시 가리키지 않는다.
+    bench.viewport.CaptureNow();
+    REQUIRE(bench.viewport.IsCaptured());
+    CHECK(!bench.IsHovered(panel));
+    REQUIRE(bench.widgets->PlaceScreenWidgets());
+    CHECK(!bench.IsHovered(panel));
+    (void)bench.Down(50, 40);
+    (void)bench.Up(50, 40);
+    CHECK(panel.clicks == 0);
+
+    // 입력을 무시하기 시작하면 누름을 취소한다.
+    bench.viewport.SetInputState({}, true);
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    ViewportInputState ignored;
+    ignored.ignoreInput = true;
+    bench.viewport.SetInputState(ignored, false);
+    CHECK(!bench.IsHovered(panel));
+    bench.viewport.SetInputState({}, false);
+    (void)bench.Up(50, 40);
+    CHECK(panel.clicks == 0);
+}
+
+// 위젯 처리기는 입력이 오는 도중에 화면을 떼거나, focus를 지우거나, 플레이어를 지울 수 있다. 그
+// 뒤에 누름이나 focus가 주인 없이 남지 않아야 한다.
+TEST(UiWorld_WorldWidgetHandlersMayReleaseTheirInput) {
+    enum class Action : uint8 {
+        None,
+        Detach,
+        ClearFocus,
+        RemovePlayer
+    };
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel panel;
+    REQUIRE(bench.MakeHardwarePanel(0, panel));
+    Action action = Action::None;
+    const ObjectHandle player = bench.player;
+    REQUIRE(bench.Edit<ButtonWidget>(panel.button, [&](ButtonWidget& button) noexcept {
+        auto bound = button.OnPressed().TryAddLambda([&]() noexcept {
+            switch (action) {
+            case Action::None:
+                break;
+            case Action::Detach:
+                bench.widgets->DetachViewport();
+                break;
+            case Action::ClearFocus:
+                CHECK(bench.viewport.ClearUserFocus(player));
+                break;
+            case Action::RemovePlayer:
+                CHECK(bench.viewport.RemovePlayerLayer(player));
+                break;
+            }
+        });
+        return bound ? Result<void>::Success() : Result<void>::Failure(bound.Error());
+    }));
+    // 위젯 창에 누름과 focus가 남았는지다.
+    const auto isHeld = [&]() noexcept {
+        bool held = true;
+        CHECK(bench.Edit<WorldWidgetComponent>(
+            panel.component, [&](WorldWidgetComponent& widget) noexcept {
+                auto& app = widget.WindowApplication();
+                held = app.HasPointerCapture(PointerSource::Mouse, 0, 0) || app.GetFocus(0);
+                return Result<void>::Success();
+            }));
+        return held;
+    };
+
+    action = Action::ClearFocus;
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    CHECK(!bench.widgets->HasFocus(0));
+    CHECK(bench.Up(50, 40) == InputRoute::ToUi);
+    CHECK(!isHeld());
+    CHECK(panel.clicks == 1);
+
+    action = Action::Detach;
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    CHECK(!isHeld());
+    CHECK(bench.Up(50, 40) == InputRoute::ToGame);
+    CHECK(panel.clicks == 1);
+    REQUIRE(bench.widgets->AttachViewport(bench.viewport));
+
+    action = Action::RemovePlayer;
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    CHECK(!isHeld());
+    CHECK(bench.viewport.RouteInput(player, input::InputEvent::MouseMove(50, 40)).Error() ==
+          ErrorCode::NotFound);
+
+    // 다시 더한 플레이어는 처음부터 누른다.
+    action = Action::None;
+    REQUIRE(bench.viewport.AddPlayerLayer(player));
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    CHECK(bench.Up(50, 40) == InputRoute::ToUi);
+    CHECK(panel.clicks == 2);
+}
+
+TEST(UiWorld_GamepadsDriveTheFocusedWorldWidget) {
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel panel;
+    REQUIRE(bench.MakeHardwarePanel(0, panel));
+    const auto pad = [&](bool south) noexcept {
+        input::GamepadSnapshot state;
+        state.connected = true;
+        state.buttons = south ? 1u << static_cast<uint32>(input::GamepadButton::South) : 0;
+        return bench.Send(input::InputEvent::Gamepad(0, state));
+    };
+    CHECK(pad(true) == InputRoute::ToGame);
+    (void)bench.Down(50, 40);
+    (void)bench.Up(50, 40);
+    CHECK(panel.clicks == 1);
+    REQUIRE(bench.widgets->HasFocus(0));
+
+    // focus를 얻기 전부터 누르고 있던 단추는 새 누름이 아니다.
+    (void)pad(true);
+    (void)pad(false);
+    CHECK(panel.clicks == 1);
+    CHECK(pad(true) == InputRoute::ToUi);
+    (void)pad(false);
+    CHECK(panel.clicks == 2);
+
+    // 누른 채 focus를 잃으면 눌리지 않고, 다음 누름은 게임 몫이다.
+    (void)pad(true);
+    REQUIRE(bench.viewport.ClearUserFocus(bench.player));
+    (void)pad(false);
+    CHECK(panel.clicks == 2);
+    CHECK(pad(true) == InputRoute::ToGame);
+}
+
+TEST(UiWorld_DisabledActorsHideTheirWorldWidgets) {
+    HardwareBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel panel;
+    REQUIRE(bench.MakeHardwarePanel(0, panel));
+    ObjectHandle owner;
+    REQUIRE(bench.Edit<WorldWidgetComponent>(panel.component,
+                                             [&](WorldWidgetComponent& widget) noexcept {
+                                                 owner = widget.GetOwner();
+                                                 return Result<void>::Success();
+                                             }));
+    const auto enable = [&](bool enabled) noexcept {
+        return bench.Edit<Actor>(owner, [&](Actor& actor) noexcept {
+            return actor.SetEnabled(enabled);
+        }) && bench.Step();
+    };
+    REQUIRE(enable(false));
+    CHECK(bench.Down(50, 40) == InputRoute::ToGame);
+    CHECK(bench.Up(50, 40) == InputRoute::ToGame);
+    CHECK(panel.clicks == 0);
+    REQUIRE(enable(true));
+    CHECK(bench.Down(50, 40) == InputRoute::ToUi);
+    CHECK(bench.Up(50, 40) == InputRoute::ToUi);
     CHECK(panel.clicks == 1);
 }
 
@@ -238,6 +439,17 @@ TEST(UiWorld_WorldWidgetsShareKeyboardFocusWithTheScreen) {
     CHECK(panel.clicks == before);
     CHECK(!bench.widgets->HasFocus(0));
 
+    // focus를 받지 않는 화면 단추를 눌러도 월드 위젯은 focus를 놓는다.
+    REQUIRE(bench.viewport.App().SetFocus(0, SharedPtr<Element>{}));
+    button->SetFocusable(false);
+    (void)bench.Down(50, 40);
+    (void)bench.Up(50, 40);
+    CHECK(panel.clicks == before + 1);
+    REQUIRE(bench.widgets->HasFocus(0));
+    (void)bench.Down(5, 5);
+    (void)bench.Up(5, 5);
+    CHECK(!bench.widgets->HasFocus(0));
+
     // focus를 받지 않는 위젯도 눌린다.
     REQUIRE(bench.Edit<WorldWidgetComponent>(panel.component,
                                              [](WorldWidgetComponent& widget) noexcept {
@@ -246,7 +458,7 @@ TEST(UiWorld_WorldWidgetsShareKeyboardFocusWithTheScreen) {
                                              }));
     (void)bench.Down(50, 40);
     (void)bench.Up(50, 40);
-    CHECK(panel.clicks == before + 1);
+    CHECK(panel.clicks == before + 2);
     CHECK(!bench.widgets->HasFocus(0));
 }
 

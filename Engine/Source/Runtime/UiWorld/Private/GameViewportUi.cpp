@@ -41,6 +41,11 @@ bool IsWindowEvent(input::InputEventType type) noexcept {
     }
 }
 
+// 무엇을 누르는 사건이다(손가락 포함).
+bool IsPress(input::InputEventType type) noexcept {
+    return type == input::InputEventType::MouseDown || type == input::InputEventType::TouchBegan;
+}
+
 // 포인터 사건이다(capture 상태 기계가 본다).
 bool IsPointerEvent(input::InputEventType type) noexcept {
     switch (type) {
@@ -79,7 +84,9 @@ GameViewportUi::~GameViewportUi() noexcept {
     }
 
     if (worldInput_ != nullptr) {
-        Exchange(worldInput_, nullptr)->OnViewportDestroyed();
+        ViewportWorldInput* input = worldInput_;
+        worldInput_ = nullptr;
+        input->OnViewportDestroyed();
     }
 
     ReleaseCapture();
@@ -210,29 +217,40 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
             continue;
         }
 
-        auto& layer = entries_[index].layer;
-        if (layer->ChildCount() != 0) {
+        const PlayerEntry removed = entries_[index];
+        if (removed.layer->ChildCount() != 0) {
             Log::Error(LogGameViewportUi,
                        "A player layer still holds {Count} widgets; remove them before the layer",
-                       layer->ChildCount());
+                       removed.layer->ChildCount());
             return Result<void>::Failure(ErrorCode::Busy);
         }
 
-        const uint32 user = entries_[index].user;
+        // 놓는 동안 focus·hover 처리기가 플레이어를 더하거나 지울 수 있으므로 목록에서 먼저 뺀다.
+        // 순서를 지킨다(PlayerLayerAt은 더한 순서다).
+        if (auto erased = entries_.TryRemoveAt(index); !erased) {
+            return erased;
+        }
+
         if (worldInput_ != nullptr) {
             worldInput_->ReleasePlayers();
         }
 
-        (void)players_->RemoveChild(*layer);
-        if (auto& widgets = entries_[index].worldWidgets) {
-            (void)players_->RemoveChild(*widgets);
+        (void)players_->RemoveChild(*removed.layer);
+        if (removed.worldWidgets) {
+            (void)players_->RemoveChild(*removed.worldWidgets);
         }
 
-        (void)app_.SetFocus(user, SharedPtr<ui::Element>{});
-        app_.ClearHover(user);
-        app_.ForgetPointer(user);
-        // 순서를 지킨다(PlayerLayerAt은 더한 순서다).
-        return entries_.TryRemoveAt(index);
+        // 처리기가 같은 번호로 새 플레이어를 더했으면 그 플레이어의 상태를 건드리지 않는다.
+        for (const auto& entry : entries_) {
+            if (entry.user == removed.user) {
+                return Result<void>::Success();
+            }
+        }
+
+        (void)app_.SetFocus(removed.user, SharedPtr<ui::Element>{});
+        app_.ClearHover(removed.user);
+        app_.ForgetPointer(removed.user);
+        return Result<void>::Success();
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
@@ -490,6 +508,10 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
 
         if (worldInput_ != nullptr) {
             worldInput_->LeavePointers(index);
+            // 누름 취소 처리기가 이 플레이어를 지웠으면 라우터도 없다.
+            if (FindPlayer(player) == nullptr) {
+                return Result<InputRoute>::Success(InputRoute::ToUi);
+            }
         }
 
         auto blocked = RouteUnhandled(router, event);
@@ -529,12 +551,13 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
             router->NoteHandled(event);
         }
 
-        LeaveWorldPointer(index, event);
-        SyncWorldFocus(index, event.userId);
+        // 처리기가 다른 플레이어를 지웠으면 번호가 바뀌었다.
+        LeaveWorldPointer(PlayerIndex(player), event);
+        SyncWorldFocus(PlayerIndex(player), event.userId, IsPress(event.type));
         return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
-    auto world = RouteWorldPointer(index, event, false);
+    auto world = RouteWorldPointer(PlayerIndex(player), event, false);
     if (!world) {
         return Result<InputRoute>::Failure(world.Error());
     }
@@ -594,8 +617,20 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     // InputKey로 간다 — 라우터가 있으면 라우터가 먼저 보고(동작·focus 없는 navigation·뒤로·차단),
     // 없으면 게임이다.
     const bool focused = static_cast<bool>(app_.GetFocus(event.userId));
+    if (worldInput_ != nullptr && event.type == input::InputEventType::GamepadState) {
+        if (auto noted = worldInput_->NoteGamepad(PlayerIndex(player), event.userId, event);
+            !noted) {
+            return Result<InputRoute>::Failure(noted.Error());
+        }
+    }
+
+    SyncWorldFocus(PlayerIndex(player), event.userId);
+    // 월드 위젯의 focus 잃음 처리기가 플레이어를 지웠을 수 있다.
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     const uint32 index = PlayerIndex(player);
-    SyncWorldFocus(index, event.userId);
     if (!focused && worldInput_ != nullptr && worldInput_->HasFocus(index)) {
         auto world = worldInput_->RouteKey(index, event.userId, event);
         if (!world) {
@@ -701,6 +736,7 @@ Result<bool> GameViewportUi::RouteWorldPointer(uint32 player, const input::Input
     // 처리하지 않아도 화면 UI 요소가 위에 있으면 가려진 것이다.
     if (!captured && app_.HitTest(position) != nullptr) {
         LeaveWorldPointer(player, event);
+        SyncWorldFocus(player, event.userId, IsPress(event.type));
         return Result<bool>::Success(false);
     }
 
@@ -737,7 +773,9 @@ Result<bool> GameViewportUi::RouteWorldPointer(uint32 player, const input::Input
 
     auto handled = worldInput_->RoutePointer(player, event.userId, pointer);
     // 누름으로 월드 위젯이 focus를 얻었으면 화면 UI의 focus는 없다.
-    if (handled && pointer.type == ui::PointerEventType::Down && worldInput_->HasFocus(player)) {
+    // 처리기가 창구를 뗐을 수 있다.
+    if (handled && pointer.type == ui::PointerEventType::Down && worldInput_ != nullptr &&
+        worldInput_->HasFocus(player)) {
         (void)app_.SetFocus(event.userId, SharedPtr<ui::Element>{});
     }
 
@@ -753,16 +791,32 @@ void GameViewportUi::LeaveWorldPointer(uint32 player, const input::InputEvent& e
     }
 }
 
-void GameViewportUi::SyncWorldFocus(uint32 player, uint32 user) noexcept {
-    if (worldInput_ != nullptr && app_.GetFocus(user)) {
+void GameViewportUi::LeaveWorldPointers(bool mouseOnly) noexcept {
+    // 취소 처리기가 플레이어를 지우거나 창구를 뗄 수 있어 매번 다시 본다.
+    for (uint32 index = 0; index < entries_.Size() && worldInput_ != nullptr; ++index) {
+        if (mouseOnly) {
+            worldInput_->LeavePointer(index, ui::PointerSource::Mouse, 0);
+        } else {
+            worldInput_->LeavePointers(index);
+        }
+    }
+}
+
+void GameViewportUi::SyncWorldFocus(uint32 player, uint32 user, bool pressed) noexcept {
+    if (worldInput_ != nullptr && (pressed || app_.GetFocus(user))) {
         worldInput_->ClearFocus(player, user);
     }
 }
 
 Result<void> GameViewportUi::RouteWindow(const input::InputEvent& routed) noexcept {
-    // 창이 포인터를 잃었다. 마우스는 첫 플레이어 몫이다.
-    if (worldInput_ != nullptr && !entries_.IsEmpty()) {
-        worldInput_->LeavePointers(0);
+    // 화면 UI(InputAdapter)와 같은 규칙이다: 창 focus를 잃으면 모든 누름을 취소하고, 포인터
+    // capture를 잃으면 마우스만 취소하고, 커서가 창을 나가면 누르고 있지 않은 마우스의 hover만
+    // 지운다. 마우스는 첫 플레이어 몫이다.
+    if (routed.type == input::InputEventType::FocusLost) {
+        LeaveWorldPointers(false);
+    } else if (routed.type == input::InputEventType::PointerCaptureLost ||
+               (routed.type == input::InputEventType::MouseLeave && !WorldHasCapture(0, routed))) {
+        LeaveWorldPointers(true);
     }
 
     if (routed.type == input::InputEventType::FocusLost) {
@@ -780,6 +834,11 @@ void GameViewportUi::NoteGamepadState(ObjectHandle player,
                                       const input::InputEvent& event) noexcept {
     if (event.type != input::InputEventType::GamepadState) {
         return;
+    }
+
+    if (worldInput_ != nullptr && !player.IsNull() && FindPlayer(player) != nullptr) {
+        // 할당에 실패하면 다음 패드 사건이 다시 알린다.
+        (void)worldInput_->NoteGamepad(PlayerIndex(player), FindPlayer(player)->user, event);
     }
 
     // 플레이어가 있으면 그 사용자로 맞춘다 — 라우팅이 이미 맞춘 상태와 navigation 설정이 같아 다시
@@ -857,6 +916,11 @@ void GameViewportUi::SetInputState(const ViewportInputState& state, bool release
     if (releaseCapture || state_.ignoreInput ||
         state_.captureMode == ui::MouseCaptureMode::NoCapture) {
         captured_ = false;
+    }
+
+    // 입력을 무시하는 동안 월드 위젯이 눌리거나 가리켜진 채 남지 않게 한다.
+    if (state_.ignoreInput) {
+        LeaveWorldPointers(false);
     }
 
     SyncWindow();
@@ -997,6 +1061,7 @@ void GameViewportUi::BeginCapture(Vec2 anchor, bool relative) noexcept {
     captureAnchor_ = anchor;
     // 이 뒤 포인터는 UI를 거치지 않으므로 UI의 누름·hover 상태를 지운다.
     app_.CancelPointers(ui::PointerSource::Mouse);
+    LeaveWorldPointers(true);
     SyncWindow();
 }
 

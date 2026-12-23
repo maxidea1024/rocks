@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -88,10 +89,55 @@ TEST(UiWorld_InteractionKeepsVirtualUsersApart) {
     // 누르지 않은 포인터의 놓음은 아무 일도 하지 않는다.
     CHECK(!bench.Release(second));
     CHECK(panel.clicks == 0);
+    // 단추를 먼저 누른 사용자가 놓을 때까지 다른 사용자의 누름과 놓음은 그 누름을 끝내지 않는다.
+    (void)bench.Press(second);
+    (void)bench.Release(second);
+    CHECK(panel.clicks == 0);
+    CHECK(bench.Release(first));
+    CHECK(panel.clicks == 1);
     CHECK(bench.Press(second));
     CHECK(bench.Release(second));
-    CHECK(bench.Release(first));
-    CHECK(panel.clicks >= 1);
+    CHECK(panel.clicks == 2);
+}
+
+TEST(UiWorld_InteractionSendsKeysTextAndWheelToItsWidget) {
+    InteractionBench bench;
+    REQUIRE(bench.ready);
+    InteractionBench::Panel panel;
+    REQUIRE(bench.MakePanel(0, panel));
+    const ObjectHandle pointer = bench.MakePointer(0, 0);
+    REQUIRE(!pointer.IsNull());
+    REQUIRE(bench.Aim(pointer, 0));
+    const auto enter = [&]() noexcept {
+        bool handled = false;
+        CHECK(bench.Edit<WorldWidgetInteractionComponent>(
+            pointer, [&](WorldWidgetInteractionComponent& laser) noexcept {
+                auto sent = laser.PressAndReleaseKey(input::Key::Enter);
+                handled = sent && sent.Value();
+                return sent ? Result<void>::Success() : Result<void>::Failure(sent.Error());
+            }));
+        return handled;
+    };
+    // 누르기 전에는 focus가 없다.
+    CHECK(!enter());
+    CHECK(panel.clicks == 0);
+    CHECK(bench.Press(pointer));
+    CHECK(bench.Release(pointer));
+    CHECK(enter());
+    CHECK(panel.clicks == 2);
+    // 단추는 글자와 휠을 쓰지 않는다. 오류는 아니다.
+    REQUIRE(bench.Edit<WorldWidgetInteractionComponent>(
+        pointer, [&](WorldWidgetInteractionComponent& laser) noexcept {
+            CHECK(laser.FocusedWidget() == panel.component);
+            auto text = laser.SendText("ab");
+            CHECK(text && !text.Value());
+            auto wheel = laser.ScrollWheel(1);
+            CHECK(wheel && !wheel.Value());
+            CHECK(laser.ScrollWheel(platform::PlatformMath::QuietNaN<float>()).Error() ==
+                  ErrorCode::InvalidArgument);
+            return Result<void>::Success();
+        }));
+    CHECK(panel.clicks == 2);
 }
 
 TEST(UiWorld_InteractionStopsAtBlockersButNotAtItsOwnActor) {
@@ -101,10 +147,16 @@ TEST(UiWorld_InteractionStopsAtBlockersButNotAtItsOwnActor) {
     REQUIRE(bench.MakePanel(0, panel));
     const ObjectHandle pointer = bench.MakePointer(0, 0);
     REQUIRE(!pointer.IsNull());
-    const auto addBox = [&](ObjectHandle actor, double x) noexcept {
+    const auto addBox = [&](ObjectHandle actor, ObjectHandle parent, double x) noexcept {
         const ObjectHandle box = bench.Add<BoxComponent>(actor);
         return !box.IsNull() &&
                bench.Edit<BoxComponent>(box, [&](BoxComponent& component) noexcept {
+                   if (!parent.IsNull()) {
+                       if (auto attached = component.AttachTo(parent); !attached) {
+                           return attached;
+                       }
+                   }
+
                    auto profiled = component.SetCollisionProfileName("BlockAll");
                    return profiled ? component.SetRelativeLocation({x, 0, 0}) : Move(profiled);
                });
@@ -115,11 +167,13 @@ TEST(UiWorld_InteractionStopsAtBlockersButNotAtItsOwnActor) {
             hand = laser.GetOwner();
             return Result<void>::Success();
         }));
-    // 자기 Actor의 상자는 광선을 막지 않는다(뿌리가 돌아 있어 로컬 +X가 앞이다).
-    REQUIRE(addBox(hand, 20));
+    // 자기 Actor의 뿌리에 붙은 상자는 광선을 막지 않는다(포인터가 돌아 있어 로컬 +X가 앞이다).
+    REQUIRE(bench.Edit<Actor>(
+        hand, [&](Actor& actor) noexcept { return actor.SetRootComponent(pointer); }));
+    REQUIRE(addBox(hand, pointer, 20));
     REQUIRE(bench.Aim(pointer, 0));
     CHECK(bench.Hovered(pointer) == panel.component);
-    REQUIRE(addBox({}, 50));
+    REQUIRE(addBox({}, {}, 50));
     REQUIRE(bench.Step());
     CHECK(bench.Hovered(pointer).IsNull());
 }

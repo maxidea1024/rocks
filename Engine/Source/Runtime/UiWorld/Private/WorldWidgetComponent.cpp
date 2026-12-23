@@ -1,9 +1,11 @@
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/UiWorld.module.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <Collision/CollisionShape.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <World/Actor.generated.h>
 #include <World/World.h>
 
 namespace rocks::ui {
@@ -335,8 +337,18 @@ void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcep
     }
 }
 
+bool WorldWidgetComponent::IsWidgetActive() const noexcept {
+    if (!IsEnabled() || !HasWorld()) {
+        return false;
+    }
+
+    auto& objects = GetWorld().Objects();
+    auto owner = objects.Resolve<Actor>(objects.OwnerAccess(), GetOwner());
+    return owner && owner.Value().Get().Value()->IsEnabled();
+}
+
 Result<void> WorldWidgetComponent::EnsureRoot() noexcept {
-    if (!IsEnabled() || !HasWorld() || widget_.Handle().IsNull()) {
+    if (!IsWidgetActive() || widget_.Handle().IsNull()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -414,9 +426,10 @@ void WorldWidgetComponent::OnDisable() noexcept {
     ResetWindow(widget_.Handle());
 }
 
-void WorldWidgetComponent::OnDestroy(EndPlayReason) noexcept {
+void WorldWidgetComponent::OnDestroy(EndPlayReason reason) noexcept {
     ResetWindow(widget_.Handle());
     window_.Shutdown();
+    MeshComponent::OnDestroy(reason);
 }
 
 void WorldWidgetComponent::PlaneCorners(Vec3d& topLeft, Vec3d& topRight,
@@ -429,7 +442,8 @@ void WorldWidgetComponent::PlaneCorners(Vec3d& topLeft, Vec3d& topRight,
     bottomLeft = transform.TransformPoint({0, y, z - size.y});
 }
 
-Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction) const noexcept {
+Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction,
+                                              double* distance) const noexcept {
     if (!origin.IsFinite() || !direction.IsFinite()) {
         return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
     }
@@ -442,30 +456,34 @@ Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction) con
     const auto at = inverse.Value().TransformPoint(origin);
     const auto ray = inverse.Value().TransformVector(direction);
     if (geometryMode_ == WidgetGeometryMode::Cylinder) {
-        return CylinderRayToLocal(at, ray);
+        return CylinderRayToLocal(at, ray, distance);
     }
 
     if (ray.x == 0) {
         return Result<Vec2>::Failure(ErrorCode::NotFound);
     }
 
-    const double distance = -at.x / ray.x;
-    if (distance < 0 || !math::IsFinite(distance)) {
+    const double along = -at.x / ray.x;
+    if (along < 0 || !math::IsFinite(along)) {
         return Result<Vec2>::Failure(ErrorCode::NotFound);
     }
 
-    const auto hit = at + ray * distance;
+    const auto hit = at + ray * along;
     Vec2 local{static_cast<float>(double(pivot_.x) * currentDrawSize_.x - hit.y),
                static_cast<float>(double(pivot_.y) * currentDrawSize_.y - hit.z)};
     if (!local.IsFinite()) {
         return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (distance != nullptr) {
+        *distance = along;
+    }
+
     return Result<Vec2>::Success(local);
 }
 
-Result<Vec2> WorldWidgetComponent::CylinderRayToLocal(const Vec3d& at,
-                                                      const Vec3d& ray) const noexcept {
+Result<Vec2> WorldWidgetComponent::CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
+                                                      double* distance) const noexcept {
     if (currentDrawSize_.x <= 0) {
         return Result<Vec2>::Failure(ErrorCode::NotFound);
     }
@@ -486,19 +504,23 @@ Result<Vec2> WorldWidgetComponent::CylinderRayToLocal(const Vec3d& at,
     const double distances[] = {(-halfB + root) / a, (-halfB - root) / a};
     bool found = false;
     Vec2 local;
-    for (const double distance : distances) {
-        if (distance < 0 || !math::IsFinite(distance)) {
+    for (const double along : distances) {
+        if (along < 0 || !math::IsFinite(along)) {
             continue;
         }
 
-        const double angle = math::Atan2(y - ray.y * distance, x - ray.x * distance);
+        const double angle = math::Atan2(y - ray.y * along, x - ray.x * along);
         const double ratio = angle / arc.angle + 0.5;
         const Vec2 candidate(
             static_cast<float>(ratio * currentDrawSize_.x),
-            static_cast<float>(double(pivot_.y) * currentDrawSize_.y - at.z - ray.z * distance));
+            static_cast<float>(double(pivot_.y) * currentDrawSize_.y - at.z - ray.z * along));
         if (!found || (ratio >= 0 && ratio <= 1)) {
             local = candidate;
             found = true;
+            if (distance != nullptr) {
+                *distance = along;
+            }
+
             // 먼 교점이 호 위면 가까운 교점은 원의 열린 쪽이거나, 180도 원통의 반대쪽 끝이다.
             if (ratio >= 0 && ratio <= 1) {
                 break;
@@ -548,6 +570,10 @@ Result<bool> WorldWidgetComponent::RouteVirtualKey(uint32 userId,
         return Result<bool>::Failure(ready.Error());
     }
 
+    if (event.type == input::InputEventType::GamepadState) {
+        return window_.RouteGamepadState(userId, event.gamepadIndex, event.gamepad);
+    }
+
     return window_.RouteKey(userId, event);
 }
 
@@ -569,7 +595,7 @@ Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId,
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!IsEnabled() || !IsVisible() || clip.w <= 0) {
+    if (!IsWidgetActive() || !IsVisible() || clip.w <= 0) {
         DetachLayer();
         return Result<bool>::Success(false);
     }

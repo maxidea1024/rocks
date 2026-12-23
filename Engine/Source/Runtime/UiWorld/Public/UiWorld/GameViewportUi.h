@@ -224,6 +224,9 @@ public:
     // 가운데다. 입력 무시나 capture 없음 모드면 아무것도 하지 않는다.
     void CaptureNow() noexcept;
     bool IsCaptured() const noexcept;
+    // viewport가 키보드 focus를 가졌는지다(창 focus가 있고, 첫 플레이어의 focus가 화면 UI에도 월드
+    // 위젯에도 없음 — UE FSceneViewport::HasFocus). 이때 키는 게임으로 간다.
+    bool ViewportHasFocus() const noexcept;
     // 그 플레이어의 UI focus를 비운다(viewport focus — UE GameOnly SetUserFocus(viewport)). 없는
     // 플레이어는 NotFound다.
     Result<void> ClearUserFocus(ObjectHandle player) noexcept;
@@ -251,8 +254,6 @@ private:
     const PlayerEntry* FirstControllerPlayer() const noexcept;
     // capture 규칙이 보는 PC 커서 표시다(UE PC && ShouldShowMouseCursor — PC가 없으면 거짓).
     bool CaptureSeesCursor() const noexcept;
-    // viewport가 키보드 focus를 가졌는지다(창 focus가 있고 첫 플레이어에게 UI focus가 없음).
-    bool ViewportHasFocus() const noexcept;
     // 커서가 보이는지다(UE GetCursor — 창 focus도 capture도 없으면 보임, PC가 없으면 보임).
     bool CursorShown() const noexcept;
     bool CaptureStartsOn(input::MouseButton button) const noexcept;
@@ -295,8 +296,11 @@ private:
                                    bool captured) noexcept;
     bool WorldHasCapture(uint32 player, const input::InputEvent& event) noexcept;
     void LeaveWorldPointer(uint32 player, const input::InputEvent& event) noexcept;
-    // 화면 UI가 focus를 얻었으면 월드 위젯의 focus를 지운다.
-    void SyncWorldFocus(uint32 player, uint32 user) noexcept;
+    // 모든 플레이어의 월드 위젯 포인터를 놓는다(mouseOnly면 손가락은 둔다).
+    void LeaveWorldPointers(bool mouseOnly) noexcept;
+    // 화면 UI가 focus를 얻었거나 pressed(화면 UI를 눌렀다 — 그 요소가 focus를 받지 않아도)면 월드
+    // 위젯의 focus를 지운다.
+    void SyncWorldFocus(uint32 player, uint32 user, bool pressed = false) noexcept;
     // player의 layer 번호다. 있는 플레이어여야 한다.
     uint32 PlayerIndex(ObjectHandle player) const noexcept;
     // 창 사건을 viewport 상태(focus·capture)와 UI에 알린다(routed.userId는 정해 둔 사용자).

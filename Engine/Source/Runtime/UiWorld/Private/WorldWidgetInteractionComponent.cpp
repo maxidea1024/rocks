@@ -5,6 +5,7 @@
 #include <Engine/Engine.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/PlayerController.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
@@ -145,8 +146,9 @@ void WorldWidgetInteractionComponent::OnDisable() noexcept {
     ReleaseInput();
 }
 
-void WorldWidgetInteractionComponent::OnDestroy(EndPlayReason) noexcept {
+void WorldWidgetInteractionComponent::OnDestroy(EndPlayReason reason) noexcept {
     ReleaseInput();
+    SceneComponent::OnDestroy(reason);
 }
 
 const WorldWidgetPlayerView* WorldWidgetInteractionComponent::OwnerPlayerView() const noexcept {
@@ -264,7 +266,7 @@ WorldWidgetInteractionComponent::CollectIgnored(Array<ObjectHandle>& ignored) co
 
 bool WorldWidgetInteractionComponent::CanInteract(
     const WorldWidgetComponent& component) const noexcept {
-    return component.IsEnabled() && component.IsVisible() && !component.IsScreenSpace() &&
+    return component.IsWidgetActive() && component.IsVisible() && !component.IsScreenSpace() &&
            !component.GetWidget().IsNull() &&
            (!GetWorld().IsFramePaused() || component.GetTickSettings().tickWhenPaused);
 }
@@ -395,9 +397,14 @@ Result<void> WorldWidgetInteractionComponent::UpdatePointer() noexcept {
         auto component =
             GetWorld().Objects().Resolve<WorldWidgetComponent>(GetWorld().Access(), traced.Value());
         if (component) {
-            if (auto local =
-                    component.Value().Get().Value()->RayToLocal(rayOrigin_, rayDirection_)) {
+            const auto& widget = *component.Value().Get().Value();
+            double distance = 0.0;
+            if (auto local = widget.RayToLocal(rayOrigin_, rayDirection_, &distance)) {
                 localHit_ = local.Value();
+                // 원통의 충돌은 상자라 맞은 점을 휜 면 위로 옮긴다(UE GetCylinderHitLocation).
+                if (widget.GeometryMode() == WidgetGeometryMode::Cylinder) {
+                    lastHit_.impactPoint = rayOrigin_ + rayDirection_ * distance;
+                }
             }
         }
     }

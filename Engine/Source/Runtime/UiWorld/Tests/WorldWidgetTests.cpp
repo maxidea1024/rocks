@@ -8,6 +8,7 @@
 #include <World/Actor.generated.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/WorldWidgetPresenter.h>
+#include <World/World.h>
 
 namespace rocks::ui {
 

@@ -3,39 +3,6 @@
 
 namespace rocks::ui {
 
-void WorldWidgetFocus::MoveTo(World& world, uint32 user, ObjectHandle component) noexcept {
-    if (component_ == component) {
-        return;
-    }
-
-    if (auto old =
-            world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), component_)) {
-        auto& widget = *old.Value().Get().Value();
-        (void)widget.WindowApplication().SetFocus(user, SharedPtr<Element>{});
-        widget.RequestRedraw();
-    }
-
-    component_ = component;
-}
-
-Result<bool> WorldWidgetFocus::RouteKey(World& world, uint32 user,
-                                        const input::InputEvent& event) noexcept {
-    if (component_.IsNull()) {
-        return Result<bool>::Success(false);
-    }
-
-    auto component =
-        world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), component_);
-    if (!component) {
-        component_ = {};
-        return Result<bool>::Success(false);
-    }
-
-    auto& widget = *component.Value().Get().Value();
-    widget.RequestRedraw();
-    return widget.RouteVirtualKey(user, event);
-}
-
 void WorldWidgetPointer::SetRay(const Vec3d& origin, const Vec3d& direction) noexcept {
     origin_ = origin;
     direction_ = direction;
@@ -48,6 +15,10 @@ bool WorldWidgetPointer::SetHovered(World& world, uint32 user, ObjectHandle comp
 
     const ObjectHandle previous = hovered_;
     hovered_ = component;
+    if (source_ != PointerSource::Mouse) {
+        return true;
+    }
+
     if (auto old =
             world.Objects().ResolveForWrite<WorldWidgetComponent>(world.Access(), previous)) {
         auto& widget = *old.Value().Get().Value();

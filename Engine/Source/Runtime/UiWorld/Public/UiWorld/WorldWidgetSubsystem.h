@@ -9,6 +9,12 @@
 #include <UiWorld/WorldWidgetPresenter.h>
 #include <World/World.h>
 
+namespace rocks {
+
+class GameViewportUi;
+
+} // namespace rocks
+
 namespace rocks::ui {
 
 class WorldWidgetComponent;
@@ -103,6 +109,8 @@ public:
     void LeavePointers(uint32 player) noexcept override;
     Result<bool> RouteKey(uint32 player, uint32 user,
                           const input::InputEvent& event) noexcept override;
+    Result<void> NoteGamepad(uint32 player, uint32 user,
+                             const input::InputEvent& event) noexcept override;
     bool HasFocus(uint32 player) const noexcept override;
     void ClearFocus(uint32 player, uint32 user) noexcept override;
     void ReleasePlayers() noexcept override;
@@ -147,6 +155,8 @@ private:
     void RefreshPointers() noexcept;
     // 지금 목록의 handle 사본을 만든다(위젯 코드가 도는 동안 목록이 바뀐다).
     Result<void> Snapshot(Array<ObjectHandle>& handles) const noexcept;
+    // 지금 그릴 때가 됐는지다. 화면에 들어온 시각과 시계 바꿈도 여기서 적는다.
+    bool ShouldDraw(Entry& entry, const WorldWidgetComponent& component) const noexcept;
     // 위젯 하나를 그린다. 참이면 다시 그렸다.
     Result<bool> DrawEntry(Entry& entry, WorldWidgetComponent& component, uint64 frame,
                            UiDrawBuffer& buffer) noexcept;
@@ -164,6 +174,10 @@ private:
     GameViewportUi* viewport_ = nullptr;
     Array<PointerSlot> pointers_;
     Array<FocusSlot> focuses_;
+    // ReleasePlayers와 ClearFocus가 불린 횟수다. 위젯 처리기가 도는 동안 바뀌었으면 들고 있던
+    // 사본의 누름과 focus를 목록에 되돌리지 않고 놓는다.
+    uint32 releaseCount_ = 0;
+    uint32 focusClearCount_ = 0;
     // 순회 중이다. 그동안 해제된 항목은 표시만 하고 끝에 지운다.
     bool visiting_ = false;
 };

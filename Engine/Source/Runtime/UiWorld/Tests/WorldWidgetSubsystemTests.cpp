@@ -161,6 +161,24 @@ TEST(UiWorld_WorldWidgetsRedrawOnTheirIntervalAndRequest) {
     REQUIRE(bench.Step(0.1));
     CHECK(NearTime(bench.TimeOf(panel).current, 0.6));
 
+    // 원하는 크기가 0이면 그린 것이 없으므로 부탁이 남는다. 크기가 생기면 그린다.
+    const auto requested = [&](bool desired) noexcept {
+        bool pending = false;
+        CHECK(bench.Edit(panel, [&](WorldWidgetComponent& widget) noexcept {
+            widget.SetDrawAtDesiredSize(desired);
+            widget.RequestRedraw();
+            return Result<void>::Success();
+        }));
+        CHECK(bench.Step(0.1));
+        CHECK(bench.Edit(panel, [&](WorldWidgetComponent& widget) noexcept {
+            pending = widget.IsRedrawRequested();
+            return Result<void>::Success();
+        }));
+        return pending;
+    };
+    CHECK(requested(true));
+    CHECK(!requested(false));
+
     bench.widgets->DetachRenderer();
     CHECK(bench.widgets->Resource(panel).IsNull());
 }

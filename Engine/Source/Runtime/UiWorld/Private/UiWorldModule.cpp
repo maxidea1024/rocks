@@ -1,7 +1,10 @@
 #include <Config/ConfigContext.h>
 #include <Core/Module/ModuleEntry.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleStartContext.h>
 #include <UiWorld/InputIconSettings.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
+#include <World/SubsystemCatalogOffer.h>
 #include <World/WorldSubsystemCatalog.h>
 
 namespace rocks {
