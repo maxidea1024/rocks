@@ -24,7 +24,8 @@ class RequiredBones;
 //       !done) { return done; }
 //
 // 인자:
-// - playbacks는 이 슬롯을 쓰는 재생을 시작한 순서로 담는다.
+// - playbacks는 이 슬롯을 쓰는 재생을 시작한 순서로 담는다. 세그먼트가 없는 트랙은 이 슬롯을 쓰지
+//   않는 것으로 보고 건너뛴다(UE IsValidSlot).
 // - extractRootMotion이 참이면 rootMotion.enable을 켠 클립의 root를 고정한다.
 // - source와 out의 길이는 bones의 본 수다. 필요 본의 평가 목록 칸만 읽고 쓴다.
 //

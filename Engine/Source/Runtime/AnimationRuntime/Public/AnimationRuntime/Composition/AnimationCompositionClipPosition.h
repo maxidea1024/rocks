@@ -18,7 +18,7 @@ struct AnimationCompositionClipPosition {
 };
 
 // position(타임라인 초)에서 재생되는 클립 시간이다. 두 세그먼트나 두 반복이 만나는 시간에는 뒤의
-// 것이고, heldAtEnd면 앞의 것이다. 트랙이 끝난 뒤에는 마지막 세그먼트의 끝이다. 할당하지 않는다.
+// 것이고, atSectionEnd면 앞의 것이다. 트랙이 끝난 뒤에는 마지막 세그먼트의 끝이다. 할당하지 않는다.
 //
 // 사용 예:
 //   if (const auto found = FindAnimationCompositionClip(track, position, false)) {
@@ -26,9 +26,10 @@ struct AnimationCompositionClipPosition {
 //       ... // composition.clips[clip]을 found->seconds에서 평가한다
 //   }
 //
-// 인자: heldAtEnd는 정방향 재생이 끝에 닿아 머물러 있는지다. 결과: 세그먼트가 없으면 비어 있다.
+// 인자: atSectionEnd는 position이 재생 중인 섹션의 끝과 같은지다. 재생 방향은 상관없다.
+// 결과: 세그먼트가 없으면 비어 있다.
 ROCKS_ANIMATIONRUNTIME_API Optional<AnimationCompositionClipPosition>
 FindAnimationCompositionClip(const AnimationCompositionTrack& track, float position,
-                             bool heldAtEnd) noexcept;
+                             bool atSectionEnd) noexcept;
 
 } // namespace rocks

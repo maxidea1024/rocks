@@ -7,7 +7,6 @@
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
 #include <AnimationRuntime/CurveBlend.h>
-#include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
@@ -41,6 +40,11 @@ public:
                               CurveSet& outCurves) noexcept;
 
 private:
+    // 세그먼트가 없는 트랙은 슬롯을 쓰지 않는 것과 같다(UE UAnimMontage::IsValidSlot).
+    static bool UsesSlot(const AnimationSlotPlayback& playback) noexcept {
+        return !playback.composition->tracks[playback.track].segments.IsEmpty();
+    }
+
     static AdditiveType Additive(const AnimationSlotPlayback& playback) noexcept {
         return playback.composition->tracks[playback.track].additiveType;
     }
@@ -76,6 +80,10 @@ Result<void> AnimationSlotEvaluator::Prepare(Span<const AnimationSlotPlayback> p
         ROCKS_ASSERT(playback.composition != nullptr && playback.binding != nullptr);
         ROCKS_ASSERT(playback.track < playback.composition->tracks.Size());
         ROCKS_ASSERT(math::IsFinite(playback.weight) && playback.weight >= 0.0f);
+        if (!UsesSlot(playback)) {
+            continue;
+        }
+
         totalWeight_ += playback.weight;
         blended += Additive(playback) == AdditiveType::None ? 1 : 0;
     }
@@ -125,7 +133,7 @@ Result<void> AnimationSlotEvaluator::Blend(Span<const AnimationSlotPlayback> pla
     float sourceWeight = 1.0f;
     for (const AnimationSlotPlayback& playback : playbacks) {
         const float weight = Weight(playback);
-        if (Additive(playback) != AdditiveType::None) {
+        if (!UsesSlot(playback) || Additive(playback) != AdditiveType::None) {
             continue;
         }
 
@@ -170,7 +178,8 @@ Result<void> AnimationSlotEvaluator::AddAdditives(Span<const AnimationSlotPlayba
     for (const AnimationSlotPlayback& playback : playbacks) {
         const AdditiveType type = Additive(playback);
         const float weight = Weight(playback);
-        if (type == AdditiveType::None || !animation_runtime_detail::IsRelevantWeight(weight)) {
+        if (!UsesSlot(playback) || type == AdditiveType::None ||
+            !animation_runtime_detail::IsRelevantWeight(weight)) {
             continue;
         }
 
@@ -193,11 +202,10 @@ Result<void> AnimationSlotEvaluator::Evaluate(const AnimationSlotPlayback& playb
     CurveSet& curves = scratch_.curves[at];
     curves.Clear();
     const Optional<AnimationCompositionClipPosition> position = FindAnimationCompositionClip(
-        composition.tracks[playback.track], playback.position, playback.heldAtEnd);
-    if (!position) {
-        // 세그먼트가 없는 트랙은 가산이 아니다.
-        ResetToReferencePose(bones_, required_.Evaluate(), PoseAt(at));
-    } else if (auto evaluated = EvaluateClip(playback, *position, PoseAt(at), curves); !evaluated) {
+        composition.tracks[playback.track], playback.position, playback.atSectionEnd);
+    // 세그먼트가 없는 트랙은 앞에서 건너뛰었다.
+    ROCKS_ASSERT(position);
+    if (auto evaluated = EvaluateClip(playback, *position, PoseAt(at), curves); !evaluated) {
         return evaluated;
     }
 
@@ -220,14 +228,16 @@ Result<void> AnimationSlotEvaluator::EvaluateClip(const AnimationSlotPlayback& p
     const AnimationClipData& clip = composition.clips[index].data;
     const ClipBinding& binding = playback.binding->clips[index];
     ClipPoseContext context;
-    context.seconds = position.seconds;
+    // 쓰는 범위의 끝은 클립 길이를 허용 오차만큼 넘을 수 있다. 커브는 넘은 시간을 외삽하므로
+    // 자른다.
+    context.seconds = math::Min(position.seconds, static_cast<double>(clip.playLength));
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
     context.extractRootMotion = extractRootMotion_;
     if (clip.additiveType == AdditiveType::None) {
         EvaluateClipPose(bones_, binding, clip.playback, required_, context, local,
                          scratch_.component.View());
-        return EvaluateClipCurveSet(clip.playback, position.seconds, curves);
+        return EvaluateClipCurveSet(clip.playback, context.seconds, curves);
     }
 
     // 유효하지 않은 가산 입력은 항등과 빈 커브가 된다. 알리는 일은 재생하는 쪽이 한 번 한다.
@@ -235,7 +245,7 @@ Result<void> AnimationSlotEvaluator::EvaluateClip(const AnimationSlotPlayback& p
         AnimationCompositionAdditiveInput(composition, *playback.binding, index);
     (void)EvaluateAdditiveClipPose(bones_, binding, clip.playback, required_, context, input, local,
                                    scratch_.component.View(), scratch_.baseLocal.View());
-    return EvaluateAdditiveClipCurves(clip.playback, position.seconds, input, curves,
+    return EvaluateAdditiveClipCurves(clip.playback, context.seconds, input, curves,
                                       scratch_.baseCurves);
 }
 

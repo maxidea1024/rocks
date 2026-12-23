@@ -7,16 +7,16 @@ namespace rocks {
 
 Optional<AnimationCompositionClipPosition>
 FindAnimationCompositionClip(const AnimationCompositionTrack& track, float position,
-                             bool heldAtEnd) noexcept {
+                             bool atSectionEnd) noexcept {
     if (track.segments.IsEmpty()) {
         return NullOpt;
     }
 
     // start에서 시작하는 것이 position에서 이미 재생되는지다. position이 float이므로 경계도 float로
     // 비교한다.
-    const auto hasStarted = [position, heldAtEnd](double start) noexcept {
+    const auto hasStarted = [position, atSectionEnd](double start) noexcept {
         const float rounded = static_cast<float>(start);
-        return heldAtEnd ? rounded < position : rounded <= position;
+        return atSectionEnd ? rounded < position : rounded <= position;
     };
 
     AnimationCompositionClipPosition out;
