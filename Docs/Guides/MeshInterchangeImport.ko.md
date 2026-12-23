@@ -1,16 +1,16 @@
 # USD·glTF 메시 임포트
 
-`UsdImporter`와 `GltfImporter`는 에디터 데이터가 있는 타깃에서 기본 활성화되는 Developer 플러그인이다. Commandlet에서 확장자로 선택하면 LOD 0을 가진 StaticMesh를 만든다. 스킨을 가져올 때는 임포터 이름을 지정한다.
+`UsdImporter`와 `GltfImporter`는 에디터 데이터가 있는 타깃에서 기본 활성화되는 Developer 플러그인이다. 에디터의 Import와 Commandlet이 같은 규칙으로 LOD 0을 가진 메시를 만든다. 임포터 이름을 주지 않으면 파일 내용으로 정한다: 스킨이 있으면 SkeletalMesh, 없으면 StaticMesh다. glTF는 메시를 단 노드의 skin, USD는 Skeleton prim이나 `skel:skeleton` 관계를 본다. `--importer=`로 이름을 주면 그대로 쓴다.
 
 ```text
 RocksCommandlet asset-import /Game/Props/Panel Sources/Panel.usda
 RocksCommandlet asset-import /Game/Props/Chair Sources/Chair.glb
-RocksCommandlet asset-import /Game/Actors/Rig Sources/Rig.usda --importer=usd_skeletal_mesh
-RocksCommandlet asset-import /Game/Actors/Hero Sources/Hero.glb --importer=gltf_skeletal_mesh
+RocksCommandlet asset-import /Game/Actors/Rig Sources/Rig.usda
+RocksCommandlet asset-import /Game/Actors/Hero Sources/Hero.glb
 RocksCommandlet asset-reimport /Game/Actors/Hero
 ```
 
-외부 파일은 소스 역할로 지정한다. glTF의 번호는 문서의 buffers와 images 배열 인덱스다. USDA의 image 번호는 지원하는 셰이더에서 처음 등장하는 고유 파일 경로 순서로 0부터 부여한다. 재임포트는 등록한 소스의 파일과 해시를 사용한다.
+문서가 가리키는 외부 파일(glTF buffer·image, USD 텍스처)은 문서 옆에서 자동으로 찾는다. buffer가 없으면 임포트가 실패하고, 그림이 없으면 텍스처 없는 머티리얼을 만들고 `MissingSourceIgnored` 경고를 남긴다. 다른 자리의 파일을 쓰려면 소스 역할로 지정한다. glTF의 번호는 문서의 buffers와 images 배열 인덱스다. USDA의 image 번호는 지원하는 셰이더에서 처음 등장하는 고유 파일 경로 순서로 0부터 부여한다. 문서가 가리키지 않는 역할을 주면 거부한다. 재임포트는 문서가 지금 가리키는 파일을 먼저 쓰고, 문서 옆에 없으면 기록한 파일을 쓴다. 그 파일의 이름이 문서와 다르면 `RecordedSourceUsed` 경고를 남긴다. 재임포트 때 그림이 잠시 없으면 기록과 텍스처는 그대로 두므로, 파일을 되돌리고 다시 재임포트하면 된다. 새 파일로 바꾸는 재임포트는 새 파일 옆에서만 찾는다.
 
 ```text
 RocksCommandlet asset-import /Game/Props/Lamp --importer=gltf_static_mesh --source.source=Sources/Lamp.gltf --source.buffer:0=Sources/Lamp.bin --source.image:0=Sources/Albedo.png
@@ -19,7 +19,7 @@ RocksCommandlet asset-import /Game/Props/Wall --importer=usd_static_mesh --sourc
 
 | 항목 | glTF 2.0 | USD |
 | --- | --- | --- |
-| 입력 | JSON glTF·GLB, 내장 bufferView·Base64·명시한 외부 버퍼와 이미지 | 단일 USDA 텍스트 레이어와 명시한 외부 이미지. ASCII `.usd`도 가능 |
+| 입력 | JSON glTF·GLB, 내장 bufferView·Base64·외부 버퍼와 이미지 | 단일 USDA 텍스트 레이어와 외부 이미지. ASCII `.usd`도 가능 |
 | 기하 | 정적 메시 한 개의 삼각형 primitive, indexed·non-indexed, 메시 로컬 좌표에서 센티미터로 변환 | Mesh 한 개의 삼각형·사각형, 축·단위·면 방향과 코너 법선. 사각형은 삼각분할 |
 | UV·정점 속성 | 최대 8개 UV 채널, 법선·탄젠트와 부호·COLOR_0. 텍스처별 UV 번호 보존 | st 계열 UV와 별도 indices, constant·uniform·vertex·varying·faceVarying 보간. 면 코너 UV와 이미지 상하 방향 변환 |
 | 표면과 슬롯 | primitive별 metallic-roughness PBR. 기본색, 금속·거칠기, AO, 법선, 발광, 알파, 양면 속성 | 메시·조상 바인딩과 face GeomSubset. USD Preview Surface 상수와 UVTexture·PrimvarReader 연결, 채널 선택, 색 공간과 래핑 |
@@ -36,6 +36,6 @@ RocksCommandlet asset-import /Game/Props/Wall --importer=usd_static_mesh --sourc
 
 ## 검증
 
-`python Extras/MeshImport/test_import.py <RocksCommandlet>`은 여섯 종류의 원본을 임포트하고 재임포트한다. 스킨과 클립의 Skeleton 참조, 본별 표본 크기, 실패 시 패키지 보존도 확인한다. `python Extras/MeshImport/test_appearance.py <RocksCommandlet> --cook`은 두 포맷의 복수 재질, 텍스처 픽셀 해시, UV 채널 수, 실제 표면 그래프 연결, 재임포트 및 Windows 쿠킹을 검사한다.
+`python Extras/MeshImport/test_import.py <RocksCommandlet>`은 일곱 종류의 원본을 임포트하고 재임포트한다. 스킨과 클립의 Skeleton 참조, 본별 표본 크기, 실패 시 패키지 보존도 확인한다. `python Extras/MeshImport/test_appearance.py <RocksCommandlet> --cook`은 두 포맷의 복수 재질, 텍스처 픽셀 해시, UV 채널 수, 실제 표면 그래프 연결, 재임포트, 외부 그림 자동 찾기와 없는 그림, Windows 쿠킹을 검사한다.
 
 Sandbox에서 쿠킹된 StaticMesh는 `--preview-mesh <AssetId>`로 선택한다. 선택적으로 `--preview-placement x y z pitch yaw roll scale`로 배치한다. 이 경로는 정적 메시용이다. 스킨 임포트 결과의 AnimationClip 재생은 별도의 런타임 검증이 필요하다.

@@ -87,3 +87,32 @@ async fn LoadPreviews() {                          // 진행률이 필요할 때
 - **다른 셀의 Actor:** `@edit var Target: Door?`가 다른 셀의 Actor를 가리키면 SoftEntityId로 저장되고, 셀이 상주할 때 자동 해석되며 unload되면 null이다. `on Target.Opened()` 연결도 이를 따른다. 셀 unload는 그 셀 객체들의 정상 Disable·Destroy(§5.1 종료 경로 표)이며 scope revoke가 아니다.
 - **data layer(full):** `World.SetDataLayer(layer, DataLayerState.Active)`는 서버 전용이며 복제·저장되는 World 상태다. 준비는 `await World.DataLayerReady(layer)`로 기다린다. late join 클라이언트는 현재 상태를 받는다.
 - **컷씬 준비:** `await World.Sequencer.Prepare(seq)`는 shot 예측으로 texture mip·오디오 chunk를 미리 상주시킨다. 일반 로드의 준비 mask에는 이것이 포함되지 않는다(전체 계획 §9.5).
+
+### 7.6 저장(`Saves`)
+
+~~~text
+class HeroSave : SaveData {
+    @save var Coins = 0;
+    fn AddCoins(amount: int) { Coins += amount; }
+}
+
+class Progress : WorldService {
+    var Data: HeroSave?;
+
+    on Start() { Data = try await Saves.LoadOrNew<HeroSave>("Main"); }
+    async fn Autosave() {
+        let data = Data ?? return;
+        try await Saves.Save(data, "Main");
+    }
+}
+~~~
+
+- 저장 객체는 엔진 class `SaveData`를 상속한 class다. `@save`와 `@edit` 필드를 저장한다. 표시 없는 `var`는 저장하지 않는다.
+- `Load`·`LoadOrNew`·`Save`·`Exists`·`Delete`·`List`는 요청 handle을 돌려주며 §7.3의 규칙을 모두 따른다. 값이 없는 `Save`·`Delete`는 `LoadRequest<void>`이고 `await`의 결과는 `Result<void>`다. 요청을 만드는 것은 실패하지 않는다.
+- `Save`는 부른 순간의 값을 담는다. 돌아온 뒤 객체를 바꿔도 그 저장은 달라지지 않는다. 요청은 순서대로 처리하므로 저장 뒤의 읽기는 그 저장을 본다.
+- 실행이 취소되거나 handle을 놓아도 저장과 지우기는 끝까지 한다. 읽기 결과는 버린다.
+- `SaveAndForget`은 결과를 받지 않는 저장이다. 기다릴 수 없는 `on Disable`·`on Destroy`의 마지막 저장에 쓴다. 실패는 로그에 남는다. `Save`의 결과를 버리는 것은 S0901이다.
+- `LoadOrNew`는 저장이 없을 때만 새 객체를 만든다. 깨진 저장은 오류이므로 새 저장으로 덮이지 않는다.
+- 저장 객체는 스크립트의 어느 필드·지역 변수·컨테이너가 가리키는 동안 산다. 그 밖의 수명 규칙(§4.3)은 같다. World가 끝나면 사라지므로 새 World에서 다시 읽는다.
+- 오류: `NotFound`(저장이 없음), `InvalidArgument`(슬롯 이름 규칙 — 영문자·숫자·`_`·`-` 1–64자), `Unsupported`(더 새로운 게임의 저장), `LoadFailed`(깨짐·읽기 실패), `Failed`(쓰기·지우기·목록 실패).
+- 엔진 쪽 계약과 파일 형식은 [SaveGame](../SaveGame.ko.md)에 있다.

@@ -41,6 +41,14 @@ struct SaveDataLoadOptions {
     TypeId expectedType{};
     // 만든 객체의 Outer다. 비어 있으면 Outer가 없다.
     ObjectHandle outer{};
+    // 필드를 모두 채운 뒤, OnLoaded 전에 부른다(값 보정). 실패하면 읽기도 그 오류로 실패한다.
+    // null이면 부르지 않는다.
+    Result<void> (*beforeLoaded)(void* context, ObjectHandle object) noexcept = nullptr;
+    // OnLoaded가 돌아온 뒤에 부른다(변환이 끝까지 되었는지 확인). 실패하면 읽기도 그 오류로
+    // 실패한다. null이면 부르지 않는다.
+    Result<void> (*afterLoaded)(void* context, ObjectHandle object) noexcept = nullptr;
+    // 두 함수에 넘기는 값이다. 읽기가 끝날 때까지 산다.
+    void* hookContext = nullptr;
 };
 
 // data의 필드를 content에 담고 description의 종류, 클래스, 데이터 버전을 채운다(저장 시각은 바꾸지

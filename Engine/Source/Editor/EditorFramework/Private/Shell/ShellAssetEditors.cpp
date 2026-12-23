@@ -50,6 +50,12 @@ constexpr TextLiteral AssetEditorOpenFailedText =
 constexpr TextLiteral AssetEditorSaveFailedText =
     Loc("AssetWindow.Error.Save", "The asset could not be saved ({Error}, {Diagnostic}).");
 
+// 재임포트가 함께 고쳐 먼저 저장해야 하는 다른 에셋이 실패했다(MeshEditor 10장 MXD20).
+constexpr TextLiteral AssetEditorSaveFirstFailedText =
+    Loc("AssetWindow.Error.SaveFirst",
+        "The asset could not be saved. {Other} must be saved first, but it could not be saved "
+        "({Error}, {Diagnostic}).");
+
 Text AssetEditorFailureText(const TextLiteral& pattern, ErrorCode error,
                             const AssetDiagnostic& diagnostic) noexcept {
     return Text::Format(pattern,
@@ -872,13 +878,146 @@ bool ShellAssetEditors::ShouldCloseWindow(ui::UiWindow& window) noexcept {
     return entry != nullptr && entry->closing;
 }
 
-Result<void> ShellAssetEditors::OnWindowClosing(ui::UiWindow& window, bool) noexcept {
-    // 묻지 않는다(UE 에셋 편집기 — 패키지는 dirty로 남고 나가기 물음이 묻는다).
-    if (Entry* entry = FindWindowEntry(window)) {
-        ReleaseDocument(*entry);
+Result<void> ShellAssetEditors::OnWindowClosing(ui::UiWindow& window,
+                                                bool closeRequested) noexcept {
+    Entry* entry = FindWindowEntry(window);
+    if (entry == nullptr) {
+        return Result<void>::Success();
     }
 
+    // 저장은 묻지 않는다(UE 에셋 편집기 — 패키지는 dirty로 남고 나가기 물음이 묻는다). 적용하지
+    // 않은 값만 묻는다(Strata 33.15절 2). 이미 닫기로 한 창과 셸 끝은 묻지 않는다.
+    if (closeRequested && CommitAndCheckUnapplied(*entry)) {
+        // 앱 전체 끝내기(WM_QUIT·Mac Quit)는 모든 창에 닫기를 요청한다. 여기서 이 창만 물으면 주
+        // 창의 끝내기가 "이미 묻는 중"으로 버려지므로 주 창 guard의 사슬에 맡긴다(33.15절 2).
+        if (primary_ != nullptr && primary_->NativeWindow().IsCloseRequested()) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        if (IsPrompting()) {
+            Log::Info(LogEditorFramework,
+                      "A close question is already open; the window close request is ignored");
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        // 바로 참을 답했으면(물을 것이 없어짐) closing이 켜져 있다 — 이번에 닫는다.
+        if (!AskClose(*entry) || !entry->closing) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
+    ReleaseDocument(*entry);
     return Result<void>::Success();
+}
+
+bool ShellAssetEditors::CommitAndCheckUnapplied(Entry& entry) noexcept {
+    if (entry.closing || entry.document == nullptr || entry.window == nullptr ||
+        !entry.content.hasUnapplied.IsBound()) {
+        return false;
+    }
+
+    if (auto cleared = entry.window->App().SetFocus(0, SharedPtr<ui::Element>{}); !cleared) {
+        Log::Warning(LogEditorFramework,
+                     "The focused field could not be committed before closing ({Error})",
+                     ErrorCodeName(cleared.Error()));
+    }
+
+    // 확정이 이 창의 문서를 닫게 했을 수 있다.
+    return entry.content.hasUnapplied.IsBound() && entry.content.hasUnapplied.Execute();
+}
+
+bool ShellAssetEditors::HasUnapplied() noexcept {
+    bool found = false;
+    // 하나를 찾아도 나머지 창의 치던 칸을 마저 확정한다.
+    for (UniquePtr<Entry>& entry : entries_) {
+        found = CommitAndCheckUnapplied(*entry) || found;
+    }
+
+    return found;
+}
+
+void ShellAssetEditors::ConfirmClose(Continuation&& next) noexcept {
+    if (IsPrompting()) {
+        Log::Info(LogEditorFramework, "A close question is already open; the request is ignored");
+        return;
+    }
+
+    ++chain_;
+    chainOpen_ = true;
+    chainNext_ = Move(next);
+    AskNextInChain();
+}
+
+bool ShellAssetEditors::AskClose(Entry& entry) noexcept {
+    const uint64 ticket = ++askTicket_;
+    asking_ = &entry;
+    ShellAssetEditors* self = this;
+    auto asked = entry.content.confirmClose.Execute(AssetEditorCloseReply::CreateLambda(
+        [self, ticket](bool close) noexcept { self->AnswerClose(ticket, close); }));
+    if (asked) {
+        return true;
+    }
+
+    Log::Warning(LogEditorFramework,
+                 "The asset window could not ask about its unapplied changes ({Error}); it stays "
+                 "open",
+                 ErrorCodeName(asked.Error()));
+    if (askTicket_ == ticket) {
+        asking_ = nullptr;
+    }
+
+    return false;
+}
+
+void ShellAssetEditors::AnswerClose(uint64 ticket, bool close) noexcept {
+    // 창이 다른 까닭으로 닫힌 뒤나 두 번째로 온 답은 버린다.
+    if (asking_ == nullptr || ticket != askTicket_) {
+        return;
+    }
+
+    Entry* entry = asking_;
+    asking_ = nullptr;
+    if (!chainOpen_) {
+        entry->closing = entry->closing || close;
+        return;
+    }
+
+    if (close) {
+        AskNextInChain();
+    } else {
+        StopChain();
+    }
+}
+
+void ShellAssetEditors::AskNextInChain() noexcept {
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = *entries_[at];
+        if (entry.askedChain == chain_ || !CommitAndCheckUnapplied(entry)) {
+            continue;
+        }
+
+        entry.askedChain = chain_;
+        if (!hidden_) {
+            entry.window->NativeWindow().ShowAndActivate();
+        }
+
+        if (!AskClose(entry)) {
+            StopChain();
+        }
+
+        // 나머지는 답이 온 뒤에 묻는다(AnswerClose).
+        return;
+    }
+
+    chainOpen_ = false;
+    Continuation next = Move(chainNext_);
+    next.ExecuteIfBound();
+}
+
+void ShellAssetEditors::StopChain() noexcept {
+    Log::Info(LogEditorFramework, "Closing was canceled by an asset window");
+    chainOpen_ = false;
+    chainNext_ = {};
 }
 
 void ShellAssetEditors::OnWindowRemoved(ui::UiWindow& window) noexcept {
@@ -949,6 +1088,16 @@ void ShellAssetEditors::OnAssetEditorReleasing(TypeId type) noexcept {
 }
 
 void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
+    // 답을 기다리던 창이 없어진다: 늦은 답을 버리고 끝내기 사슬을 멈춘다(Strata 33.15절 3).
+    if (asking_ == &entry) {
+        asking_ = nullptr;
+        if (chainOpen_) {
+            StopChain();
+        }
+    }
+
+    entry.content.hasUnapplied = {};
+    entry.content.confirmClose = {};
     // 배치는 내용을 놓기 전에 한 번 저장한다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝).
     SaveLayout(entry);
     if (entry.content.release.IsBound()) {
@@ -1102,11 +1251,30 @@ void ShellAssetEditors::Save(AssetId id) noexcept {
     }
 
     AssetDiagnostic failure;
-    if (auto saved = editing_.Save(id, &failure); !saved) {
-        Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})",
-                   id, ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
-        ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure));
+    Array<AssetId> also(allocator_);
+    auto saved = editing_.Save(id, &failure, &also);
+    editing_.ReportAlsoSaved(id, also.View(), static_cast<bool>(saved));
+    if (saved) {
+        return;
     }
+
+    if (const StringView other = editing_.FailedFirstPath(id, failure); !other.IsEmpty()) {
+        Log::Error(
+            LogEditorFramework,
+            "The asset {Id} could not be saved because '{Other}', which must be saved first, "
+            "failed ({Error}, {Diagnostic})",
+            id, other, ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
+        ShowError(
+            Text::Format(AssetEditorSaveFirstFailedText,
+                         {{"Other", Text::FromValue(other)},
+                          {"Error", Text::FromValue(ErrorCodeName(saved.Error()))},
+                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.code))}}));
+        return;
+    }
+
+    Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})", id,
+               ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
+    ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure));
 }
 
 bool ShellAssetEditors::CanSave(AssetId id) const noexcept {

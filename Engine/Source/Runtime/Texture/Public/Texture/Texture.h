@@ -155,7 +155,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Level Of Detail", DisplayName = "Texture Group")
     TextureGroup lodGroup = TextureGroup::World;
     // 플랫폼별 축소 비율이다(UE FPerPlatformFloat Downscale — 12.18 TP3, 키는 TargetProfile id).
-    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", Advanced) PerPlatformFloat downscale;
+    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", Advanced, Min = 0, Max = 8)
+    PerPlatformFloat downscale;
     ROCKS_PROPERTY(Edit, Category = "Level Of Detail", Advanced)
     TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
     ROCKS_PROPERTY(Edit, Category = "Texture")

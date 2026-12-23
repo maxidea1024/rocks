@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
@@ -27,6 +28,9 @@ inline constexpr usize DefaultMaxTransactions = 100;
 inline constexpr usize DefaultMaxTransactionBoxes = 65536;
 // 구조 기록 스냅샷 byte 예산의 기본값이다(17.8절 — 상자 수와 따로 센다).
 inline constexpr usize DefaultMaxTransactionSnapshotBytes = usize(64) * 1024 * 1024;
+// 저장 뒤 실행 취소가 되찾도록 패키지가 쥔 bulk의 상한이다(Docs/Design/AssetSystem 23.4절 3). 큰
+// 메시 하나가 스냅샷 예산을 넘겨 방금 한 편집까지 밀어내지 않게 따로 둔다.
+inline constexpr uint64 DefaultMaxRetainedBulkBytes = uint64(1024) * 1024 * 1024;
 // 동시에 열린 편집(관찰자 OnBeforeEdit와 OnAfterEdit 사이) 수의 상한이다. 편집 중첩은 hook·관찰자
 // 안의 재귀라 얕다 — 넘으면 Fatal(관찰자 재귀 폭주, 17.11절 ST4c3b).
 inline constexpr usize MaxNestedEdits = 64;
@@ -59,6 +63,7 @@ struct TransactionLimits {
     usize maxTransactions = DefaultMaxTransactions;
     usize maxBoxes = DefaultMaxTransactionBoxes;
     usize maxSnapshotBytes = DefaultMaxTransactionSnapshotBytes;
+    uint64 maxRetainedBulkBytes = DefaultMaxRetainedBulkBytes;
 };
 
 // 강한 참조 끊기의 영수증이다(TransactionHistory::CutStrongReferences가 채우고 RevertCut이
@@ -88,13 +93,16 @@ private:
     friend class TransactionHistory;
 
     // 영수증 기록이 없음(Transaction 기록을 가리킨다)이다.
-    static constexpr usize NoSpare = static_cast<usize>(-1);
+    static constexpr usize NoSpare = IndexNone;
 
     struct Entry {
         ObjectHandle owner{};
         Guid field{};
         // spares_ 색인 또는 NoSpare(열린 값 단계의 기록).
         usize spare = NoSpare;
+        // 끊은 뒤 owner의 변경 표지다(ObjectRegistry::MutationStamp — 원소 struct 배열의 값 멤버
+        // 변경은 handle 비교로 드러나지 않는다). 읽지 못했으면 0이다.
+        uint64 stamp = 0;
     };
 
     Array<Entry> entries_;
@@ -303,6 +311,26 @@ public:
     // 모든 Transaction의 구조 단계가 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
     usize SnapshotBytes() const noexcept;
 
+    // package를 건드린 Transaction(되돌린 것·예산으로 떼어 둔 것 포함)의 가장 오래된 id와 가장 새
+    // id다(AssetSystem 23.4절 2 — 저장이 bulk를 남길지 정한다). 없으면 거짓이고 값을 쓰지 않는다.
+    // 패키지 추적기(SetPackageTracker)가 걸린 동안의 기록만 안다. 패키지를 다 적지 못한
+    // Transaction(할당 실패)은 모든 패키지를 건드린 것으로 본다.
+    bool PackageRange(AssetId package, uint64& oldest, uint64& newest) const noexcept;
+
+    // 실행 취소·다시 하기·Cancel로 기록을 객체에 적용한 횟수다(늘기만 한다 — Reset도 되돌리지
+    // 않는다).
+    uint64 AppliedCount() const noexcept {
+        return appliedCount_;
+    }
+
+    // 가장 오래 남은 Transaction id를 받아 그 기록들이 되찾을 수 있는 bulk byte 수를 주는 함수를
+    // 건다(비면 뗀다). 새 Transaction을 열 때 그 값이 TransactionLimits::maxRetainedBulkBytes를
+    // 넘으면 오래된 것부터 버린다. 함수 안에서 기록부를 바꾸면 안 된다.
+    using RetainedBulkQuery = Delegate<uint64(uint64)>;
+    void SetRetainedBulkQuery(RetainedBulkQuery&& query) noexcept {
+        retainedBulk_ = Move(query);
+    }
+
     // 기록부가 기록을 담는 allocator다(구조 진입점이 기록을 같은 allocator로 만든다).
     Allocator& GetAllocator() const noexcept {
         return allocator_;
@@ -429,6 +457,24 @@ public:
                                       EdgeFilter edge, void* user,
                                       CutReceipt* receipt = nullptr) noexcept;
 
+    // object의 저장되는 최상위 필드(Transient와 이벤트를 뺀 모두)의 지금 내용을 열린 Transaction에
+    // 확정 기록으로 넣는다(UE Modify — Docs/Design/MeshEditor 10.9절). 편집 진입점을 거치지 않고
+    // 객체를 통째로 고치는 도구(재임포트)가 고치기 직전에 부른다. 하위 객체는 따라가지 않는다. 같은
+    // 값 단계에 이미 기록된 필드는 그 옛 기록을 둔다(첫 기록 규칙). 객체의 패키지를 적고 dirty로
+    // 둔다. 관찰자는 부르지 않는다 — 고친 쪽이 끝난 뒤 스스로 다시 읽게 알린다.
+    //
+    // 오류: CheckStructuralEntry의 오류(열린 Transaction 없음 NotFound, 적용 중·열린 편집·준비
+    // 구간 Busy), 죽은 객체 StaleHandle, 기록할 수 없는 필드의 오류(필드 이름을 Error 로그에
+    // 남긴다), 할당 실패. 실패하면 Transaction과 dirty는 그대로다 — 호출자는 객체를 고치지 않는다.
+    //
+    // 사용 예(재임포트):
+    //   TransactionScope scope(history, title);
+    //   for (const ObjectHandle output : outputs) {
+    //       if (auto recorded = history.RecordObject(output); !recorded) { return recorded; }
+    //   }
+    //   ... 임포터가 output의 필드를 바로 고친다 ...
+    Result<void> RecordObject(ObjectHandle object) noexcept;
+
     // receipt의 끊기를 되돌린다: 끊기 전 기록으로 되쓰고(ApplyUndo — 관찰자는 origin Undo로 받는다)
     // 그 끊기가 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께
     // 기록으로 남는다(Transaction의 undo·Cancel이 되돌린다). 끝나면 영수증은 빈다. 끊긴 대상이
@@ -538,7 +584,8 @@ private:
     Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
     // 참조 기록의 handle을 다시 고정하고(null·기록부 구조 단계가 덮는 것·중복 제외) 예산 계수를
     // 서로 다른 handle 수로 다시 센다. 실패는 Warning이다.
-    void PinReferences(Transaction& transaction, TransactionField& field) noexcept;
+    // 고정하지 못한 대상이 있으면 Warning을 남기고 처음 오류를 돌려준다.
+    Result<void> PinReferences(const Transaction& transaction, TransactionField& field) noexcept;
     // 적용할 대상들의 참조 필드 지금 내용(교환 뒤 기록에 들어올 handle)을 out에 고정한다(적용
     // 동안의 다리 고정). 오류: 할당 실패(그때 아무것도 쓰지 않았다).
     Result<void> PinCurrentReferences(Transaction& transaction,
@@ -658,6 +705,8 @@ private:
     // 패키지 dirty 추적기(19.3절)와 다음 Unrecorded 통지의 패키지다(MarkPackages가 모은다 —
     // 할당 실패면 unrecordedUnknown_로 "모름" 통지).
     PackageDirtyTracker* tracker_ = nullptr;
+    RetainedBulkQuery retainedBulk_;
+    uint64 appliedCount_ = 0;
     Array<AssetId> unrecordedPackages_;
     bool unrecordedUnknown_ = false;
     Array<TransactionListener*> listeners_;

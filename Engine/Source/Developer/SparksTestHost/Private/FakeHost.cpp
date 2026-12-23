@@ -748,6 +748,67 @@ uint64 FakeHost::StartLoad(uint64 assetLo, uint64 assetHi) noexcept {
     return request;
 }
 
+VmFaultKind FakeHost::CallSaves(VmHostCall& call, StringView name) noexcept {
+    constexpr StringView Prefix = "Saves.";
+    const StringView function = FakeBaseName(name);
+    const bool creates = function == "Saves.New";
+    const bool forgets = function == "Saves.SaveAndForget";
+    const bool writes = forgets || function == "Saves.Save";
+    const bool named = !creates && function != "Saves.List";
+    if ((!forgets || writes) && call.Refs().Size() < 1) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    StringBuilder<128> text(*allocator_);
+    text.Append("saves ")
+        .Append(StringView(name.Data() + Prefix.ByteCount(), name.ByteCount() - Prefix.ByteCount()))
+        .Append("(");
+    if (writes) {
+        if (!IsAlive(call.Refs()[0])) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        FormatHandle(text, call.Refs()[0]);
+        text.Append(", ");
+    }
+
+    if (named) {
+        if (call.Buffers().Size() < 1 || call.Buffers()[0] == nullptr) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        text.Append("\"").Append(VmStringOf(call.Buffers()[0])).Append("\"");
+    }
+
+    text.Append(") -> ");
+    if (forgets) {
+        text.Append("void");
+    } else {
+        // `New<HeroSave>`의 결과 타입은 타입 인자다.
+        const usize open = function.ByteCount() + 1;
+        const uint64 made =
+            creates ? NewObject(name.ByteCount() > open
+                                    ? StringView(name.Data() + open, name.ByteCount() - open - 1)
+                                    : StringView())
+                    : NewLoadRequest();
+        if (made == 0) {
+            call.Fail(ErrorCode::OutOfMemory);
+            return VmFaultKind::None;
+        }
+
+        call.Refs()[0] = made;
+        FormatHandle(text, made);
+    }
+
+    if (text.HasFailed()) {
+        outOfMemory_ = true;
+        return VmFaultKind::None;
+    }
+
+    Record(text.View());
+    return VmFaultKind::None;
+}
+
 VmHost::LoadState FakeHost::WatchLoad(uint64 request, bool take, VmLoadOutcome& out) noexcept {
     for (FakeLoad& load : loads_) {
         if (load.request == request && !load.released) {
@@ -759,6 +820,7 @@ VmHost::LoadState FakeHost::WatchLoad(uint64 request, bool take, VmLoadOutcome& 
             out.value = load.value;
             out.buffer = load.buffer;
             out.error = load.error;
+            out.kind = load.kind;
             return load.done ? LoadState::Ready : LoadState::Pending;
         }
     }
@@ -773,6 +835,7 @@ bool FakeHost::CompleteLoad(uint64 request, const VmLoadOutcome& outcome) noexce
             load.value = outcome.value;
             load.buffer = outcome.buffer;
             load.error = outcome.error;
+            load.kind = outcome.kind;
             return true;
         }
     }
@@ -997,6 +1060,11 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
 
         call.Refs()[0] = request;
         return VmFaultKind::None;
+    }
+
+    if (binding.kind == BytecodeRefKind::LanguageFunction &&
+        FakeBaseName(binding.name.View()).StartsWith("Saves.")) {
+        return CallSaves(call, binding.name.View());
     }
 
     // 로드 진행(a3a-D3 — 가짜는 원소를 세지 않는다: 끝났으면 1, 아니면 0).

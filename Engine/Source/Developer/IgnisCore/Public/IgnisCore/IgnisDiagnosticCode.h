@@ -18,7 +18,6 @@ enum class IgnisDiagnosticCode : uint16 {
     MaterialUnsupportedOperation = 5,
     ImportanceVolumeMissing = 6,
     StationaryChannelOverflow = 7,
-    SkyCaptureSourceMissing = 8,
     LodLightmapUvMismatch = 9,
     TargetNotBakedYet = 10,
     LightFunctionIgnored = 11,
@@ -48,14 +47,18 @@ enum class IgnisDiagnosticCode : uint16 {
     SkyCaptureEmpty = 35,
     SkyCapturePrimitiveSkipped = 36,
     MultipleSkyMedia = 37,
+    SkyCloudPartlyIgnored = 38,
 };
 
 // 가장 큰 진단 번호다(4.6절 테이블의 끝).
-inline constexpr uint16 IgnisDiagnosticCodeMax = 37;
+inline constexpr uint16 IgnisDiagnosticCodeMax = 38;
 
-// value가 정해진 진단 번호(1–IgnisDiagnosticCodeMax)인지다.
+// 비워 둔 번호다(하늘 capture가 구름을 넣기 전에 쓰던 진단). 다시 쓰지 않는다.
+inline constexpr uint16 IgnisRetiredDiagnosticCode = 8;
+
+// value가 정해진 진단 번호(1–IgnisDiagnosticCodeMax, 비워 둔 번호 제외)인지다.
 constexpr bool IsKnownIgnisDiagnosticCode(uint16 value) noexcept {
-    return value >= 1 && value <= IgnisDiagnosticCodeMax;
+    return value >= 1 && value <= IgnisDiagnosticCodeMax && value != IgnisRetiredDiagnosticCode;
 }
 
 } // namespace rocks

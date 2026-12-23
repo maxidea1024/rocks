@@ -14,7 +14,7 @@ class ShellSaveContent;
 // 셸의 폴더 저장 구현이다(Docs/Design/RocksStrata 36장 36.3절 13 — ShellContentSaving). 에셋
 // 패키지는 Save Content 물음의 행 목록·저장(ShellSaveContent — 실패 대화상자 포함), 레벨은 편집
 // 레벨 세션의 dirty·경로와 saveLevel(셸은 ShellLevels::SaveLevel — 저장 실패 대화상자 포함)로 한다.
-// 저장 물음(ConfirmSaveDirty)은 나가기 사슬(ShellExitPrompts::ConfirmDiscard)에 넘긴다.
+// 저장 물음(ConfirmSaveDirty)은 저장 물음 사슬(ShellExitPrompts::ConfirmSave)에 넘긴다.
 //
 // 사용 예(셸):
 //   ShellFolderSaving folderSaving(allocator, assetEditing.IsStarted() ? &saveContent : nullptr,

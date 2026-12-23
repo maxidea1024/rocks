@@ -5,6 +5,7 @@
 #include <IgnisCore/Texture/BakeCube.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/VolumetricCloud.h>
 #include <World/Environment/HeightFog.generated.h>
 #include <World/Environment/HeightFog.h>
 #include <World/Environment/HeightFogComponent.generated.h>
@@ -23,6 +24,7 @@
 #include <World/Lights/SkyLightComponent.h>
 #include <WorldIntegration/Rendering/RenderHeightFogReader.h>
 #include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
+#include <WorldIntegration/Rendering/RenderVolumetricCloudReader.h>
 
 // CapturedScene 하늘 시험의 장면과 기준 값이다(Docs/Design/Ignis 14.12.8절 — 시험 지원, 공개 헤더가
 // 아니다): 원점의 sky light 하나에 상자·광원·대기·안개를 더하고, 구운 cube의 texel을 방향으로
@@ -369,6 +371,9 @@ inline render::RenderLightDesc SunDescOf(SkyFixture& fixture, ObjectHandle compo
             const LinearColor color = light.LinearLightColor() * light.Intensity();
             desc.color = Vec3d(color.r, color.g, color.b);
             desc.direction = -light.Direction();
+            desc.atmosphereSunLightIndex =
+                light.IsAtmosphereSunLight() ? light.AtmosphereSunLightIndex() : -1;
+            FillRenderCloudLight(light, desc);
             return Result<void>::Success();
         });
     return desc;
@@ -423,12 +428,66 @@ public:
         return true;
     }
 
+    // 이 뒤의 하늘과 공중 원근에 구름 그림자를 넣는다. 문맥은 이 객체보다 오래 살아야 한다.
+    void SetCloudShadow(const render::SkyCloudShadowSampler& shadow) noexcept {
+        cloudShadow_ = shadow;
+    }
+
+    const Vec3d& DistantLight() const noexcept {
+        return distant_;
+    }
+
+    // 행성 중심 기준 위치(km)에서 대기 광원 쪽의 투과율이다.
+    Vec3d TransmittanceToLight(uint32 light, const Vec3d& planetPositionKm) const noexcept {
+        return render::ComputeSkyAtmosphereTransmittance(
+            atmosphere_, luts_.transmittance.View(), planetPositionKm, lights_[light].direction);
+    }
+
+    // 회색 투과율이 cloudTransmittance인 구름의 휘도 cloud에 distance(cm)까지의 대기와 안개를
+    // 덮는다.
+    Vec3d CoverCloud(const render::RenderVolumetricCloudDesc& desc, const Vec3d& direction,
+                     double distance, double cloudTransmittance,
+                     const Vec3d& cloud) const noexcept {
+        const double coverage = 1.0 - cloudTransmittance;
+        const double distanceKm = distance * render::SkyKilometersPerCentimeter;
+        Vec3d value = cloud;
+        if (atmosphere_.present) {
+            const bool isSplit = desc.aerialPerspectiveRayleighScatteringStartDistanceKm > 0.0f ||
+                                 desc.aerialPerspectiveMieScatteringStartDistanceKm > 0.0f;
+            const auto startOf = [](float start, float fade) noexcept {
+                return render::SkyAerialComponentStart{
+                    .startKm = start,
+                    .fadeInvKm = render::VolumetricCloudAerialPerspectiveFadeInverse(fade)};
+            };
+            const render::SkyAtmospherePixel air =
+                isSplit
+                    ? render::EvaluateSkySeparatedAerialPerspective(
+                          atmosphere_, view_, lights_, luts_, direction, distanceKm,
+                          startOf(desc.aerialPerspectiveRayleighScatteringStartDistanceKm,
+                                  desc.aerialPerspectiveRayleighScatteringFadeDistanceKm),
+                          startOf(desc.aerialPerspectiveMieScatteringStartDistanceKm,
+                                  desc.aerialPerspectiveMieScatteringFadeDistanceKm),
+                          &cloudShadow_)
+                    : render::EvaluateSkyAerialPerspective(atmosphere_, view_, lights_, luts_,
+                                                           direction, distanceKm, &cloudShadow_);
+            value = air.luminance * coverage + value * air.transmittance;
+        }
+
+        if (fogDesc_.present) {
+            const render::HeightFogSample fog = Fog(direction, distance);
+            value = fog.color * coverage + value * fog.transmittance;
+        }
+
+        return value;
+    }
+
     Vec3d Atmosphere(const Vec3d& direction) const noexcept {
         if (!atmosphere_.present) {
             return Vec3d();
         }
 
-        return render::EvaluateSkyAtmosphereRayMarch(atmosphere_, view_, lights_, luts_, direction)
+        return render::EvaluateSkyAtmosphereRayMarch(atmosphere_, view_, lights_, luts_, direction,
+                                                     &cloudShadow_)
             .luminance;
     }
 
@@ -451,9 +510,9 @@ public:
     Vec3d Through(const Vec3d& direction, double distance, const Vec3d& surface) const noexcept {
         Vec3d value = surface;
         if (atmosphere_.present) {
-            const render::SkyAtmospherePixel air =
-                render::EvaluateSkyAerialPerspective(atmosphere_, view_, lights_, luts_, direction,
-                                                     distance * render::SkyKilometersPerCentimeter);
+            const render::SkyAtmospherePixel air = render::EvaluateSkyAerialPerspective(
+                atmosphere_, view_, lights_, luts_, direction,
+                distance * render::SkyKilometersPerCentimeter, &cloudShadow_);
             value = air.luminance + surface * air.transmittance;
         }
 
@@ -487,6 +546,7 @@ private:
     render::SkyAtmosphereLuts luts_;
     Vec3d distant_;
     render::HeightFogConstants fog_ = render::NoHeightFogConstants();
+    render::SkyCloudShadowSampler cloudShadow_;
 };
 
 } // namespace rocks::ignis_extract_test

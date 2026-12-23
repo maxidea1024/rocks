@@ -28,12 +28,15 @@
 #include <World/LightBake/LightBakeVolumeShape.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.generated.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderHeightFogReader.h>
 #include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
+#include <WorldIntegration/Rendering/RenderVolumetricCloudReader.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
@@ -306,10 +309,19 @@ Result<void> CollectMedium(ExtractState& state, ObjectHandle actor, ObjectHandle
 }
 
 // 렌더 장면에 있는 directional을 적는다. light와 skyOnlyLight는 그 광원의 번호다.
-Result<void> CollectDirectional(ExtractState& state, const LightValues& values,
-                                const LightBakeKey& key, uint32 light,
+Result<void> CollectDirectional(ExtractState& state, ObjectHandle component,
+                                const LightValues& values, const LightBakeKey& key, uint32 light,
                                 uint32 skyOnlyLight) noexcept {
     DirectionalRecord record;
+    auto read = state.world.With<DirectionalLightComponent>(
+        component, [&record](DirectionalLightComponent& value) noexcept {
+            FillRenderCloudLight(value, record.desc);
+        });
+    if (!read) {
+        return read;
+    }
+
+    record.component = component;
     record.key = key;
     record.desc.kind = render::RenderLightKind::Directional;
     record.desc.direction = -Vec3d(values.light.direction);
@@ -317,6 +329,9 @@ Result<void> CollectDirectional(ExtractState& state, const LightValues& values,
     record.desc.color = Vec3d(color.r, color.g, color.b);
     record.desc.atmosphereSunLightIndex = values.atmosphereSunIndex;
     record.desc.forwardShadingPriority = values.forwardShadingPriority;
+    // Static 광원은 실시간 그림자가 없다.
+    const bool isStatic = values.bakeable && values.light.mobility == BakeLightMobility::Static;
+    record.desc.castShadows = values.castsRealTimeShadow && !isStatic;
     record.light = light;
     record.skyOnlyLight = skyOnlyLight;
     return state.directionals.TryPushBack(record);
@@ -349,7 +364,8 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
             isBaked ? static_cast<uint32>(state.lights.Size()) : DirectionalRecord::NotUsed;
         const uint32 skyOnlyLight = isSkyOnly ? static_cast<uint32>(state.skyOnlyLights.Size())
                                               : DirectionalRecord::NotUsed;
-        if (auto added = CollectDirectional(state, values, key.Value(), light, skyOnlyLight);
+        if (auto added =
+                CollectDirectional(state, component, values, key.Value(), light, skyOnlyLight);
             !added) {
             return added;
         }
@@ -424,6 +440,8 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
                                                  MinSkyDistanceThreshold);
             record.emissiveOnly = value.CapturesEmissiveOnly();
             record.cubemap = value.Cubemap().asset;
+            record.cloudOcclusion.present = true;
+            FillRenderCloudAmbientOcclusion(value, record.cloudOcclusion);
             record.cubemapAngle = value.SourceCubemapAngle();
             record.cubemapResolution = static_cast<uint32>(value.CubemapResolution());
             emptyCubemap = record.cubemap.IsNull();
@@ -609,8 +627,9 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
         return CollectMedium<VolumetricCloudComponent>(
             state, actor, component, state.clouds,
             [](VolumetricCloudComponent& value, CloudRecord& record) noexcept {
-                record.hasMaterial = !value.Material().asset.IsNull();
-                return true;
+                record.desc = MakeRenderVolumetricCloudDesc(value);
+                record.material = value.Material().asset;
+                return record.desc.present;
             });
     }
 

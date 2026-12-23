@@ -144,7 +144,7 @@ struct Task {
         BakeMaterialEvaluator evaluator(allocator);
         if (auto prepared = evaluator.Prepare(
                 *evaluation.module, Span<const material::IrValueId>(present, presentCount),
-                plan.options);
+                *evaluation.table, plan.options);
             !prepared) {
             if (prepared.Error() == ErrorCode::OutOfMemory) {
                 error = prepared.Error();

@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // OpenGL ES 3.2 graphics backend (ShaderSystem P11, Docs/Design/OpenGLESGraphics.ko.md). Private/Common holds the
@@ -8,6 +9,9 @@ using Rocks.Build.Rules;
 public sealed class OpenGLGraphics : EngineModuleRules
 {
     protected override string ModuleName => "OpenGLGraphics";
+
+    // Dedicated servers create no graphics device (Docs/Design/BuildTargets section 3.7).
+    protected override ModuleType ModuleType => ModuleType.ClientOnly;
 
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
@@ -23,6 +27,7 @@ public sealed class OpenGLGraphics : EngineModuleRules
         return new()
         {
             Name = ModuleName,
+            Type = ModuleType,
             ModuleDirectory = ModuleDirectory,
             // The unity batch of this module is verified on Windows only (the Android sources are built by no target whose compile
             // database the development host can produce yet).

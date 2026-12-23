@@ -55,14 +55,14 @@ namespace Rocks.Build.Cli
         // 선행 타깃의 안쪽 빌드다).
         // knownToolchain은 같은 옵션으로 이미 찾은 툴체인이다(선행 타깃 빌드가 주 빌드의 것을 받는다 — 툴체인 탐색의 프로세스 탐침·VS 환경 준비를 한 빌드에서
         // 두 번 하지 않는다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
-        // sdkEditorVariant면 SDK 내보내기가 부른 Editor 타깃의 build다(Docs/Design/RocksStrata 30.4절 1). 빌드가 끝나면 그 구성의 Editor 변형으로
-        // 조립에 더한다.
+        // sdkVariant가 Editor·Server면 SDK 내보내기가 부른 그 변형 타깃의 build다(Docs/Design/RocksStrata 30.4절 1, Docs/Design/BuildTargets 3.7절
+        // BS7b). 빌드가 끝나면 그 구성의 변형으로 조립에 더한다.
         internal static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken, UnityProfileRun? profile,
-            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null, bool sdkEditorVariant = false)
+            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null, SdkVariant? sdkVariant = null)
         {
-            if (sdkEditorVariant && (sdkAssembly is null || args.Length == 0 || args[0] != "build"))
+            if (sdkVariant is not null && (sdkVariant == SdkVariant.Game || sdkAssembly is null || args.Length == 0 || args[0] != "build"))
             {
-                throw new ArgumentException("An SDK Editor variant build is a build that an SDK export assembles.");
+                throw new ArgumentException("An SDK Editor or Server variant build is a build that an SDK export assembles.");
             }
 
             if (args.Length == 0)
@@ -93,7 +93,7 @@ namespace Rocks.Build.Cli
                 // 게임 프로젝트의 Sparks 단계만 돈다(편집기 저장 경로 — Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절).
                 SparksCommand.Name => SparksCommand.Options,
                 // 설치 SDK 내보내기는 데스크톱만이다: platform·android-*·ios-*·adb가 표에 없어 파싱이 거부한다.
-                "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
+                "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
@@ -325,11 +325,20 @@ namespace Rocks.Build.Cli
 
             // SDK Editor 변형은 Modular·Editor 매크로 조합·구성 기본 로그 하한 타깃이다(Docs/Design/RocksStrata 30.4절 1 — 게임 Editor 타깃이 이
             // 엔진 모듈 공유 라이브러리를 그대로 쓴다).
-            if (sdkEditorVariant && (rules.Target.LinkType != NativeLinkType.Modular ||
+            if (sdkVariant == SdkVariant.Editor && (rules.Target.LinkType != NativeLinkType.Modular ||
                 !rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Editor).Defines) || rules.Target.LogCompiledMinimum is not null))
             {
                 throw new ArgumentException($"Target {targetName}: the SDK Editor variant is exported from a Modular Editor target with the " +
                     "configuration default LogCompiledMinimum.");
+            }
+
+            // SDK Server 변형은 Monolithic·클라이언트 코드 없음·구성 기본 로그 하한 타깃이고, 게임이 정적으로 링크하므로 옆에 실을 선행 타깃 파일이 없다
+            // (Docs/Design/BuildTargets 3.7절 BS7b).
+            if (sdkVariant == SdkVariant.Server && (rules.Target.Type != TargetType.Server || rules.Target.LinkType != NativeLinkType.Monolithic ||
+                rules.Target.LogCompiledMinimum is not null || rules.Target.PrerequisiteTargets.Count != 0))
+            {
+                throw new ArgumentException($"Target {targetName}: the SDK Server variant is exported from a Monolithic Server target with the " +
+                    "configuration default LogCompiledMinimum and no prerequisite targets.");
             }
 
             // 선행 타깃(Docs/Design/BuildTargets 3.11절)은 build·test가 주 타깃의 메타 생성 전에 따로 빌드한다. 계획만·파일 하나 컴파일·묶음
@@ -572,7 +581,7 @@ namespace Rocks.Build.Cli
                 }
 
                 // Editor 변형: 선행 타깃 출력의 bin 파일(ShaderCompileWorker — 엔진 코드가 실행 파일 옆에서 찾는다)을 실행 파일 옆에 함께 싣는다.
-                if (sdkEditorVariant)
+                if (sdkVariant == SdkVariant.Editor)
                 {
                     string[] companions = [.. prerequisiteTargets.SelectMany(prerequisite =>
                     {
@@ -584,6 +593,12 @@ namespace Rocks.Build.Cli
                     })];
                     await sdkAssembly!.AddEditorVariantAsync(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName, output,
                         companions, InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result, cancellationToken);
+                }
+
+                if (sdkVariant == SdkVariant.Server)
+                {
+                    sdkAssembly!.AddServerVariant(root, configuration, toolchain, engineVersion, evidence.SourceBefore, targetName,
+                        InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result);
                 }
 
                 // Android APK 프로그램(AndroidPackage)은 링크한 lib<이름>.so를 APK로 묶는다(Docs/Design/AndroidPlatform.ko.md 7절).

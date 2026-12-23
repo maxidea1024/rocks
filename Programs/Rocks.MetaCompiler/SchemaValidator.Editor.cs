@@ -517,9 +517,10 @@ internal static partial class SchemaValidator
         NumberClass common = NumberClass.None;
         foreach (FieldModel member in structure.Fields)
         {
-            NumberClass memberClass = member.Kind == "Struct" && member.Reference is string inner
+            // 컨테이너 멤버는 원소로, Map은 값으로 본다(PerPlatformFloat의 perPlatform — EditorMetadata 2.4절).
+            NumberClass memberClass = member.TargetKind == "Struct" && member.Reference is string inner
                 ? StructNumberClass(find(inner), find, depth + 1)
-                : ClassOfKind(member.Kind);
+                : ClassOfKind(member.TargetKind);
             if (memberClass == NumberClass.None || (common != NumberClass.None && memberClass != common))
             {
                 return NumberClass.None;
@@ -597,6 +598,10 @@ internal static partial class SchemaValidator
         if (hasNumbers)
         {
             ValidateEditorNumbers(field, editor, numbers, where, find);
+            if (field.TargetKind == "Struct" && field.Reference is string structure)
+            {
+                ValidateInnerRanges(field, numbers, where, find(structure), find, 0);
+            }
         }
 
         // 표시 문구 Text도 여러 줄 입력을 받는다(EditorMetadata 2.2절 MultiLine — UE FText MultiLine과 같다).
@@ -667,13 +672,13 @@ internal static partial class SchemaValidator
         {
             foreach (FieldModel member in structure.Fields)
             {
-                if (member.Kind == "Struct" && member.Reference is string inner && depth < 16)
+                if (member.TargetKind == "Struct" && member.Reference is string inner && depth < 16)
                 {
                     Collect(find(inner), depth + 1);
                 }
-                else if (!kinds.Contains(member.Kind))
+                else if (!kinds.Contains(member.TargetKind))
                 {
-                    kinds.Add(member.Kind);
+                    kinds.Add(member.TargetKind);
                 }
             }
         }
@@ -788,6 +793,56 @@ internal static partial class SchemaValidator
         if (effectiveLow is not null && effectiveHigh is not null && Compare(effectiveLow, effectiveHigh) >= 0)
         {
             throw new MetadataException($"{where}: the slider range is empty or inverted ({effectiveLow} is not below {effectiveHigh})", "RMC3407").At(field.Site);
+        }
+    }
+
+    // struct 필드의 강제 범위와 안 멤버의 강제 범위가 겹치는지다(EditorMetadata 2.3절 5). 겹치지 않으면 어떤 값도 둘을 함께 지킬 수
+    // 없다.
+    private static void ValidateInnerRanges(FieldModel field, NumberClass numbers, string where, ClassModel structure, Func<string, ClassModel> find, int depth)
+    {
+        bool integer = numbers is NumberClass.Signed or NumberClass.Unsigned;
+        bool Disjoint(string low, bool exclusiveLow, string high, bool exclusiveHigh)
+        {
+            if (low.Length == 0 || high.Length == 0)
+            {
+                return false;
+            }
+
+            int order;
+            if (integer)
+            {
+                // 정수가 아닌 토큰은 그 필드 자신의 검사가 알린다.
+                if (!decimal.TryParse(low, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal lowValue) ||
+                    !decimal.TryParse(high, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal highValue))
+                {
+                    return false;
+                }
+
+                order = lowValue.CompareTo(highValue);
+            }
+            else
+            {
+                order = EditorSpecifiers.ParseReal(low).CompareTo(EditorSpecifiers.ParseReal(high));
+            }
+
+            return order > 0 || (order == 0 && (exclusiveLow || exclusiveHigh));
+        }
+
+        FieldEditorSpec outer = field.Spec.Editor;
+        foreach (FieldModel member in structure.Fields)
+        {
+            FieldEditorSpec inner = member.Spec.Editor;
+            if (Disjoint(outer.Min, outer.HasFlag("ExclusiveMin"), inner.Max, inner.HasFlag("ExclusiveMax")) ||
+                Disjoint(inner.Min, inner.HasFlag("ExclusiveMin"), outer.Max, outer.HasFlag("ExclusiveMax")))
+            {
+                throw new MetadataException($"{where}: the range does not overlap the range of {member.Owner}::{member.Name} inside the struct", "RMC3407",
+                    "A range on a struct field applies to every number in the struct (Docs/Design/EditorMetadata section 2.3).").At(field.Site);
+            }
+
+            if (depth < 16 && member.TargetKind == "Struct" && member.Reference is string nested)
+            {
+                ValidateInnerRanges(field, numbers, where, find(nested), find, depth + 1);
+            }
         }
     }
 

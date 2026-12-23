@@ -16,8 +16,6 @@ namespace {
 constexpr uint64 AtmosphereMedium = 1;
 constexpr uint64 FogMedium = 2;
 constexpr uint64 CloudMedium = 3;
-// IGN008 detail이다: 2 볼륨 구름(IG6d3 전).
-constexpr uint64 CloudNotCaptured = 2;
 
 // 키가 가장 작은 것이다. 비었으면 null이다. 나머지마다 IGN037을 낸다(렌더러는 등록 순서로 고르지만
 // 그 순서는 결정적이지 않다 — 결정 IGD35와 같은 규칙).
@@ -122,13 +120,15 @@ Result<void> SelectSkyMedia(ExtractState& state) noexcept {
         return Result<void>::Failure(cloud.Error());
     }
 
-    if (cloud.Value() == nullptr || !cloud.Value()->hasMaterial) {
-        return Result<void>::Success();
+    const CloudRecord* chosen = cloud.Value();
+    if (chosen != nullptr && !chosen->material.IsNull()) {
+        state.cloud = chosen->desc;
+        state.cloudMaterial.material = chosen->material;
+        state.cloudMaterial.firstUser = chosen->component;
+        state.cloudMaterial.firstUserKey = chosen->key;
     }
 
-    return AddDiagnostic(state, IgnisDiagnosticCode::SkyCaptureSourceMissing,
-                         IgnisDiagnosticSeverity::Error, cloud.Value()->component,
-                         cloud.Value()->key, CloudNotCaptured);
+    return Result<void>::Success();
 }
 
 Result<void> ApplyAtmosphere(ExtractState& state) noexcept {
