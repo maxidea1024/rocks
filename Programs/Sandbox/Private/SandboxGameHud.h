@@ -151,8 +151,9 @@ public:
     // 거짓이다.
     bool OpenConversation() noexcept;
 
-    // 프레임마다 부른다: 자막 견본이 보이는 줄의 바뀜을 로그로 남긴다.
-    void UpdateConversation() noexcept;
+    // 프레임마다 부른다: 자막 견본이 보이는 줄의 바뀜을 로그로 남기고, 앞 프레임이 창 기록을 다시
+    // 만들며 옮겨 쓴 캐시 판 수를 모은다(Hide가 로그 한 줄로 낸다 — 53.10.5절 1항).
+    void Update() noexcept;
 
     // 동작 표시줄의 지금 상태다. 오류: 띄우지 않았음 NotReady, 표시줄을 읽지 못함(Resolve의 오류).
     Result<SandboxGameHudActionBarState> ActionBarState() noexcept;
@@ -186,6 +187,11 @@ private:
     // 처리했다(실패는 Error 로그 뒤 거짓 — 누름이 게임에 간다).
     bool OpenPauseMenu() noexcept;
 
+    void UpdateConversation() noexcept;
+
+    // 띄운 동안 창 기록을 다시 만든 프레임 수와 그때 옮겨 쓴 캐시 판 수다.
+    uint64 paintRebuilds_ = 0;
+    uint64 reusedBranches_ = 0;
     Allocator& allocator_;
     SandboxViewportHost host_;
     GameViewportUi viewport_;

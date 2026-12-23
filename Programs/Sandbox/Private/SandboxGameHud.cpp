@@ -259,6 +259,12 @@ void SandboxGameHud::Hide() noexcept {
         return;
     }
 
+    Log::Info(LogSandboxHud,
+              "Game HUD paint cache: {Reused} branches reused in {Rebuilds} rebuilds",
+              reusedBranches_, paintRebuilds_);
+    paintRebuilds_ = 0;
+    reusedBranches_ = 0;
+
     if (screen_ != nullptr) {
         screen_->AttachGameViewport(nullptr);
     }
@@ -601,6 +607,15 @@ bool SandboxGameHud::OpenConversation() noexcept {
     }
 
     return static_cast<bool>(opened);
+}
+
+void SandboxGameHud::Update() noexcept {
+    UpdateConversation();
+    if (subsystem_ != nullptr) {
+        const ui::UiFrameStatistics& frame = viewport_.Statistics();
+        paintRebuilds_ += frame.Get(ui::UiStatistic::PaintRebuilds);
+        reusedBranches_ += frame.Get(ui::UiStatistic::PaintReusedBranches);
+    }
 }
 
 void SandboxGameHud::UpdateConversation() noexcept {

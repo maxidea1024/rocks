@@ -553,7 +553,7 @@ public:
             }
 
             if (hud_ != nullptr) {
-                hud_->UpdateConversation();
+                hud_->Update();
             }
 
             UpdateHudReadyCapture(engine);
@@ -3833,6 +3833,12 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
     return RunChild(Span<const platform::ProcessArgument>(arguments, count), errorText, errorBytes);
 }
 
+// HUD를 내릴 때 남기는 캐시 재사용 줄과, 한 번도 재사용하지 못했을 때의
+// 줄이다(SandboxGameHud::Hide).
+constexpr StringView HudPaintCacheLine = "[Info][Sandbox.Hud] Game HUD paint cache: ";
+constexpr StringView HudPaintCacheUnusedLine =
+    "[Info][Sandbox.Hud] Game HUD paint cache: 0 branches";
+
 // 일시 정지 메뉴 검사다(UG6a 4항): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름
 // 실행은 메뉴 열기·설정 화면·체크·뒤로 두 번의 로그 순서와 Resume 클릭이 없음(초점이 Settings로
 // 옮겨졌다)을, 캡처 실행은 메뉴가 열린 채 찍힌 캡처(SandboxPauseMenu.png — 그림은 사람이 본다)를
@@ -3871,14 +3877,20 @@ uint32 CheckSandboxPauseMenu() noexcept {
     const bool ordered = SandboxLinesInOrder(flow.stderrText, PauseMenuFlowLines);
     const bool noResume =
         !flow.stderrText.Contains(PauseMenuResumeLine, StringComparison::CaseSensitive);
-    const bool flowPassed = flowClean && ordered && noResume;
+    // 메뉴를 여닫는 동안 HUD의 고정 부분은 다시 기록하지 않고 옮겨 쓴다(53.10.5절 1항).
+    const bool reused =
+        flow.stderrText.Contains(HudPaintCacheLine, StringComparison::CaseSensitive) &&
+        !flow.stderrText.Contains(HudPaintCacheUnusedLine, StringComparison::CaseSensitive);
+    const bool flowPassed = flowClean && ordered && noResume && reused;
     printf("  [%s] engine host: sandbox pause menu opens with the pad, moves the focus, toggles "
            "the pad setting and goes back twice (D3D12)\n",
            flowPassed ? "PASS" : "FAIL");
     if (!flowPassed) {
-        printf("    exit %u, no error lines %d, lines in order %d, no resume %d, stderr:\n%.*s\n",
-               flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, noResume ? 1 : 0,
-               static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
+        printf(
+            "    exit %u, no error lines %d, lines in order %d, no resume %d, HUD cache reused %d, "
+            "stderr:\n%.*s\n",
+            flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, noResume ? 1 : 0, reused ? 1 : 0,
+            static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
         return 1;
     }
 

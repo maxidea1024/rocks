@@ -7,6 +7,7 @@
 #include "EditorWidgetBudgetScene.h"
 #include "GameBudgetScene.h"
 #include "GameWidgetBudgetScene.h"
+#include "GameWidgetCacheBudgetScene.h"
 #include "VirtualListBudgetScene.h"
 #include "VirtualListWidgetBudgetScene.h"
 
@@ -73,6 +74,7 @@ constexpr BudgetSceneEntry BudgetScenes[] = {
     {"GameWidget", "Saved/UiDemo/Budget/GameWidget.rtrace", "GameWidget.json"},
     {"EditorWidget", "Saved/UiDemo/Budget/EditorWidget.rtrace", "EditorWidget.json"},
     {"VirtualListWidget", "Saved/UiDemo/Budget/VirtualListWidget.rtrace", "VirtualListWidget.json"},
+    {"GameWidgetCache", "Saved/UiDemo/Budget/GameWidgetCache.rtrace", "GameWidgetCache.json"},
 };
 
 enum class BudgetSceneId : uint8 {
@@ -81,7 +83,8 @@ enum class BudgetSceneId : uint8 {
     VirtualList,
     GameWidget,
     EditorWidget,
-    VirtualListWidget
+    VirtualListWidget,
+    GameWidgetCache
 };
 
 const BudgetSceneEntry* FindBudgetScene(StringView name, BudgetSceneId& id) noexcept {
@@ -127,6 +130,11 @@ Result<UniquePtr<BudgetScene>> MakeBudgetScene(Allocator& allocator, BudgetScene
     }
     case BudgetSceneId::VirtualListWidget: {
         auto made = UniquePtr<VirtualListWidgetBudgetScene>::TryMake(allocator);
+        return made ? Result<UniquePtr<BudgetScene>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<BudgetScene>>::Failure(made.Error());
+    }
+    case BudgetSceneId::GameWidgetCache: {
+        auto made = UniquePtr<GameWidgetCacheBudgetScene>::TryMake(allocator, allocator);
         return made ? Result<UniquePtr<BudgetScene>>::Success(Move(made.Value()))
                     : Result<UniquePtr<BudgetScene>>::Failure(made.Error());
     }
