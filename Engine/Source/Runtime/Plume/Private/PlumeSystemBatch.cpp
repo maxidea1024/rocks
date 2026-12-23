@@ -259,6 +259,7 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
     fixedTick_ = settings.fixedTick;
     warmupTickCount_ = settings.warmupTickCount;
     warmupTickDelta_ = settings.warmupTickDelta;
+    tickGroup_ = settings.tickGroup;
     if (auto named = name_.TryAssign(settings.name); !named) {
         return named;
     }
@@ -712,6 +713,12 @@ Result<void> PlumeSystemBatch::ResetInstanceCore(PlumeSystemInstance& instance,
             emitter.MutableFrame().instanceSeed = seeds[index];
         } else {
             emitter.ResetSimulation(mode == PlumeResetMode::ResetAll, seeds[index]);
+            // 이미터 시드는 재설정마다 지금 시드 offset으로 다시 정한다(UE ResetSimulation — 꺼진
+            // 이미터는 건너뛴다, 8.22.2절 SetRandomSeedOffset).
+            if (emitter.ExecutionState() != PlumeExecutionState::Disabled) {
+                emitter.MutableFrame().randomSeed = PlumeSeedWithOffset(
+                    emitterSettings_[index].randomSeed, instance.randomSeedOffset_);
+            }
         }
     }
 

@@ -101,6 +101,11 @@ private:
     // 최대 할당 기록은 추정값으로 시작한다. 오류: OutOfMemory.
     Result<void> InitializeParticles(const PlumeEmitterScripts& scripts) noexcept;
 
+    // 묶은 입자 스크립트를 같은 컴파일 결과의 다른 묶음 것으로 바꾼다(PlumeSimulationHost::
+    // MoveInstance — 원래 묶음이 먼저 없어져도 가리키지 않게, 8.22.2절). 입자·uniform은 그대로다.
+    // 할당 추정이 다르면 옛 추정의 기록을 지우고 새 추정에 지금까지의 최대 할당을 알린다.
+    void RebindScripts(const PlumeEmitterScripts& scripts) noexcept;
+
     Span<PlumeSpawnRequest> MutableSpawnRequests() noexcept;
 
     // 생성 요청 수를 정하고 모두 0으로 둔다. 오류: OutOfMemory.

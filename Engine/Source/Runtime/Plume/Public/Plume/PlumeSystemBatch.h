@@ -105,8 +105,9 @@ public:
     //   args.deltaTime = args.worldDeltaTime = 1.0f / 60.0f;
     //   (void)batch->Tick(args);
     // 오류: args가 PlumeBatchTickArgsValid를 어김 InvalidArgument(아무것도 바꾸지 않는다), 완료
-    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음)·solo 묶음(호스트 ManualTick으로
-    // 돈다) WrongContext. 실행 실패는 오류가 아니라 묶음 Disabled로 알린다.
+    // 알림 안에서 부름·호스트가 다른 묶음을 도는 중(호스트 묶음)·호스트의 열린 프레임 중(무리
+    // tick만 돌린다 — 8.22.2절)·solo 묶음(호스트 ManualTick으로 돈다) WrongContext. 실행 실패는
+    // 오류가 아니라 묶음 Disabled로 알린다.
     Result<void> Tick(const PlumeBatchTickArgs& args) noexcept;
 
     // 실행 실패로 묶음이 꺼졌는가(그 뒤 Tick은 아무것도 하지 않고 AddInstance는 WrongContext다.
@@ -147,6 +148,9 @@ public:
 
     // 고정 틱 간격이다(settings.fixedTick — 없으면 프레임 dt로 돈다, 8.20.2절).
     const Optional<float>& FixedTick() const noexcept;
+
+    // 호스트 무리 번호다(settings.tickGroup — solo 묶음은 home 값, 8.22.2절).
+    uint32 TickGroup() const noexcept;
 
 private:
     friend class PlumeSimulationHost;
@@ -260,6 +264,9 @@ private:
     // instance를 지금 묶음(instance.batch_)에서 이 묶음으로 옮긴다(UE TransferInstance — 상태
     // 다섯). 오류: 행 붙이기·지우기·목록 늘리기 실패(아무것도 바꾸지 않는다 — 붙인 행은 되돌린다).
     Result<void> TransferInstance(PlumeSystemInstance& instance) noexcept;
+    // 같은 컴파일 결과 묶음 사이로 옮긴 instance의 이미터가 이 묶음 입자 스크립트를 가리키게
+    // 한다(PlumeSimulationHost::MoveInstance — 8.22.2절).
+    void RebindEmitterScripts(PlumeSystemInstance& instance) noexcept;
     // 이미터 index의 입자 스크립트다(solo는 home 것 — Active로 시작하지 않는 이미터는 nullptr).
     const PlumeEmitterScripts* EmitterScripts(usize index) const noexcept;
     // instance가 활성할 때 쓸 warmup이다(인스턴스 override −1이면 시스템 값). 돌 warmup이 있으면
@@ -331,6 +338,10 @@ private:
     // warmup 시스템 값(8.20.3절).
     int32 warmupTickCount_ = 0;
     float warmupTickDelta_ = 0.0f;
+    // 호스트 무리 번호와, 열린 프레임의 무리 tick 안에서 더해져 그 프레임에 돌지 않는 표시다
+    // (8.22.2절 — EndFrame이 지운다).
+    uint32 tickGroup_ = 0;
+    bool skipFrame_ = false;
     // solo 묶음의 home이다(없으면 home 묶음).
     PlumeSystemBatch* home_ = nullptr;
     // 호스트 ManualTick·MultiTick·전진이 이 묶음을 쥐고 있는 깊이다(RemoveSystem·Tick이 거절한다).

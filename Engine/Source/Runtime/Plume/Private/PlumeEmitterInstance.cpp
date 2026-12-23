@@ -122,6 +122,27 @@ PlumeEmitterInstance::InitializeParticles(const PlumeEmitterScripts& scripts) no
     return Result<void>::Success();
 }
 
+void PlumeEmitterInstance::RebindScripts(const PlumeEmitterScripts& scripts) noexcept {
+    ParticleAllocationEstimate* const previous =
+        scripts_ != nullptr ? scripts_->Settings().estimate : nullptr;
+    const PlumeEmitterSimSettings& settings = scripts.Settings();
+    scripts_ = &scripts;
+    if (previous == settings.estimate) {
+        return;
+    }
+
+    if (previous != nullptr) {
+        previous->Forget(ReporterKey());
+    }
+
+    // 새 추정은 최대치가 커질 때만 알림을 받으므로 지금까지의 최대치를 바로
+    // 알린다(AutomaticEstimate만 — Tick의 알림 규칙과 같다).
+    if (settings.allocation == ParticleAllocationMode::AutomaticEstimate &&
+        settings.estimate != nullptr && maxAllocation_ > 0) {
+        (void)settings.estimate->Report(ReporterKey(), maxAllocation_);
+    }
+}
+
 Span<const PlumeSpawnRequest> PlumeEmitterInstance::SpawnRequests() const noexcept {
     return spawnRequests_.View();
 }
