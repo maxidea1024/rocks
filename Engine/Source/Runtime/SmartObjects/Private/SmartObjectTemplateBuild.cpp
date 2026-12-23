@@ -1,3 +1,4 @@
+#include "SmartObjectDefinitionCopy.h"
 #include "SmartObjectsLog.h"
 
 #include <Core/Containers/HashMap.h>
@@ -7,6 +8,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <PropertyBinding/PropertyBagOverrides.h>
 #include <SmartObjects/SmartObjectBehaviorDefinition.generated.h>
 #include <SmartObjects/SmartObjectBuildContext.h>
 #include <SmartObjects/SmartObjectConditionSchema.generated.h>
@@ -72,6 +75,10 @@ public:
     }
 
     Result<void> Run() noexcept {
+        if (auto checked = CheckParameters(); !checked) {
+            return checked;
+        }
+
         const Span<const ObjectHandle> slots = definition_.slots.View();
         if (slots.IsEmpty()) {
             if (auto added = Add(IssueKind::NoSlots); !added) {
@@ -119,6 +126,34 @@ private:
     Result<void> Add(IssueKind kind, uint32 slot = SmartObjectDefinitionIssue::NoSlot,
                      uint32 item = 0) noexcept {
         return out_.TryPushBack(SmartObjectDefinitionIssue{kind, slot, item});
+    }
+
+    // 실행 사본은 World마다가 아니라 에셋마다 나누므로 World의 객체를 가리키는 값을 담지 못한다.
+    Result<void> CheckParameters() noexcept {
+        const Span<const PropertyBagPropertyDesc> descs = definition_.parameters.Descs();
+        for (usize index = 0; index < descs.Size(); ++index) {
+            bool worldObject = descs[index].valueType == PropertyBagPropertyType::Object;
+            if (descs[index].valueType == PropertyBagPropertyType::Struct) {
+                auto type =
+                    assets_.Types().AcquireValueType(descs[index].valueTypeId, TypeKind::Struct);
+                if (!type) {
+                    return Result<void>::Failure(type.Error());
+                }
+
+                worldObject = type.Value().Struct().ContainsWeakReference();
+            }
+
+            if (worldObject) {
+                if (auto added =
+                        Add(IssueKind::UnsupportedParameter, SmartObjectDefinitionIssue::NoSlot,
+                            static_cast<uint32>(index));
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 객체와 자리에 같이 있는 칸이다.
@@ -236,6 +271,45 @@ private:
     Array<LinkToCheck> links_;
 };
 
+Result<void> CheckDefinition(ObjectRegistry& assets, const ObjectAccessContext& access,
+                             ObjectHandle definition,
+                             Array<SmartObjectDefinitionIssue>& out) noexcept {
+    return ReadSmartObjectAsset<SmartObjectDefinition>(
+        assets, access, definition, [&](const SmartObjectDefinition& data) noexcept {
+            DefinitionCheck check(assets, access, data, out);
+            return check.Run();
+        });
+}
+
+// binding이 있으면 parameters의 값을 넣은 사본을 copy에 만들고, 실행 사본이 읽을 정의를 검사한다.
+// 읽을 정의를 돌려준다.
+Result<ObjectHandle> PrepareDefinition(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                       ObjectHandle definition, bool bound,
+                                       const PropertyBag& parameters,
+                                       SmartObjectDefinitionCopy& copy,
+                                       Array<SmartObjectDefinitionIssue>& out) noexcept {
+    using Output = Result<ObjectHandle>;
+    ObjectHandle source = definition;
+    if (bound) {
+        if (auto made = copy.Make(definition, parameters, out); !made) {
+            if (made.Error() == ErrorCode::OutOfMemory) {
+                return Output::Failure(made.Error());
+            }
+
+            // 파괴된 자리가 있는 정의는 복제할 수 없다. 까닭은 원래 정의의 검사가 안다.
+            const usize found = out.Size();
+            auto checked = CheckDefinition(assets, access, definition, out);
+            return checked && out.Size() != found ? Output::Success(definition)
+                                                  : Output::Failure(made.Error());
+        }
+
+        source = copy.Definition();
+    }
+
+    auto checked = CheckDefinition(assets, access, source, out);
+    return checked ? Output::Success(source) : Output::Failure(checked.Error());
+}
+
 } // namespace
 
 // 정의 하나의 실행 사본을 만드는 동안의 상태다. 검사를 마친 정의만 받는다.
@@ -244,16 +318,21 @@ public:
     SmartObjectTemplateBuilder(ObjectRegistry& assets, const ObjectAccessContext& access,
                                const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : assets_(assets), access_(access), dictionary_(dictionary), allocator_(allocator),
-          context_(assets, access, allocator) {
+          context_(assets, access, allocator), copy_(assets, access, allocator) {
     }
 
-    Result<SharedPtr<const SmartObjectTemplate>> Build(ObjectHandle handle) noexcept;
+    Result<SharedPtr<const SmartObjectTemplate>> Build(ObjectHandle handle,
+                                                       const PropertyBag* parameters) noexcept;
 
 private:
     using BehaviorList = Array<SmartObjectTemplate::Behavior>;
 
     Result<void> NameOutput(ObjectHandle handle) noexcept;
-    Result<void> Validate(ObjectHandle handle) noexcept;
+    // 매개변수 값을 정한다. bound는 binding이 있는지다.
+    Result<void> SetParameters(ObjectHandle handle, const PropertyBag* parameters,
+                               bool& bound) noexcept;
+    // 검사를 마친, 실행 사본이 읽을 정의다.
+    Result<ObjectHandle> Validate(ObjectHandle handle, bool bound) noexcept;
     void WarnUnknownTags(uint32 count) noexcept;
     Result<void> ReadTags(const tags::TagSet& source, tags::TagIdSet& out) noexcept;
     Result<void> CopyTagQuery(const tags::TagQuery& source, tags::TagQuery& out) noexcept;
@@ -316,6 +395,7 @@ private:
     const tags::TagDictionary& dictionary_;
     Allocator& allocator_;
     SmartObjectBuildContext context_;
+    SmartObjectDefinitionCopy copy_;
     SmartObjectTemplate* output_ = nullptr;
     ErrorCode firstError_ = ErrorCode::None;
     bool layoutFailed_ = false;
@@ -342,12 +422,38 @@ Result<void> SmartObjectTemplateBuilder::NameOutput(ObjectHandle handle) noexcep
         });
 }
 
-Result<void> SmartObjectTemplateBuilder::Validate(ObjectHandle handle) noexcept {
-    Array<SmartObjectDefinitionIssue> issues(allocator_);
-    if (auto checked = ValidateSmartObjectDefinition(assets_, access_, handle, issues); !checked) {
-        return checked;
-    }
+Result<void> SmartObjectTemplateBuilder::SetParameters(ObjectHandle handle,
+                                                       const PropertyBag* parameters,
+                                                       bool& bound) noexcept {
+    return ReadSmartObjectAsset<SmartObjectDefinition>(
+        assets_, access_, handle, [&](const SmartObjectDefinition& definition) noexcept {
+            bound = !definition.parameterBindings.IsEmpty();
+            const PropertyBag none;
+            Array<Guid> skipped(allocator_);
+            auto merged = PropertyBagOverrides::Merge(parameters != nullptr ? *parameters : none,
+                                                      definition.parameters, skipped, allocator_);
+            if (!merged) {
+                return Result<void>::Failure(merged.Error());
+            }
 
+            output_->parameters_ = Move(merged.Value());
+            for (const Guid& id : skipped) {
+                Log::Warning(LogSmartObjects,
+                             "Smart Object ({Asset}) parameter {Id} does not match the given "
+                             "values. The default value is used",
+                             output_->Name(), id);
+            }
+
+            return Result<void>::Success();
+        });
+}
+
+Result<ObjectHandle> SmartObjectTemplateBuilder::Validate(ObjectHandle handle,
+                                                          bool bound) noexcept {
+    using Output = Result<ObjectHandle>;
+    Array<SmartObjectDefinitionIssue> issues(allocator_);
+    auto source =
+        PrepareDefinition(assets_, access_, handle, bound, output_->parameters_, copy_, issues);
     ErrorCode error = ErrorCode::None;
     for (const SmartObjectDefinitionIssue& issue : issues) {
         if (issue.slot == SmartObjectDefinitionIssue::NoSlot) {
@@ -365,7 +471,8 @@ Result<void> SmartObjectTemplateBuilder::Validate(ObjectHandle handle) noexcept 
         }
     }
 
-    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+    // 준비하지 못했어도 그때까지 찾은 잘못은 알렸다.
+    return !source || error == ErrorCode::None ? Move(source) : Output::Failure(error);
 }
 
 void SmartObjectTemplateBuilder::WarnUnknownTags(uint32 count) noexcept {
@@ -682,7 +789,7 @@ SmartObjectTemplateBuilder::FillObject(const SmartObjectDefinition& definition) 
 }
 
 Result<SharedPtr<const SmartObjectTemplate>>
-SmartObjectTemplateBuilder::Build(ObjectHandle handle) noexcept {
+SmartObjectTemplateBuilder::Build(ObjectHandle handle, const PropertyBag* parameters) noexcept {
     using Made = Result<SharedPtr<const SmartObjectTemplate>>;
     auto made = SharedPtr<SmartObjectTemplate>::TryMake(allocator_, dictionary_, allocator_);
     if (!made) {
@@ -695,12 +802,18 @@ SmartObjectTemplateBuilder::Build(ObjectHandle handle) noexcept {
     }
 
     context_.definitionName_ = output_->Name();
-    if (auto checked = Validate(handle); !checked) {
-        return Made::Failure(checked.Error());
+    bool bound = false;
+    if (auto set = SetParameters(handle, parameters, bound); !set) {
+        return Made::Failure(set.Error());
+    }
+
+    auto source = Validate(handle, bound);
+    if (!source) {
+        return Made::Failure(source.Error());
     }
 
     auto filled = ReadSmartObjectAsset<SmartObjectDefinition>(
-        assets_, access_, handle,
+        assets_, access_, source.Value(),
         [&](const SmartObjectDefinition& definition) noexcept { return FillObject(definition); });
     if (!filled) {
         return Made::Failure(filled.Error());
@@ -717,19 +830,35 @@ Result<void> ValidateSmartObjectDefinition(ObjectRegistry& assets,
                                            const ObjectAccessContext& access,
                                            ObjectHandle definition,
                                            Array<SmartObjectDefinitionIssue>& out) noexcept {
-    return ReadSmartObjectAsset<SmartObjectDefinition>(
+    Allocator& allocator = out.GetAllocator();
+    PropertyBag parameters;
+    bool bound = false;
+    auto read = ReadSmartObjectAsset<SmartObjectDefinition>(
         assets, access, definition, [&](const SmartObjectDefinition& data) noexcept {
-            DefinitionCheck check(assets, access, data, out);
-            return check.Run();
+            bound = !data.parameterBindings.IsEmpty();
+            auto cloned = data.parameters.TryClone(allocator);
+            if (!cloned) {
+                return Result<void>::Failure(cloned.Error());
+            }
+
+            parameters = Move(cloned.Value());
+            return Result<void>::Success();
         });
+    if (!read) {
+        return read;
+    }
+
+    SmartObjectDefinitionCopy copy(assets, access, allocator);
+    auto prepared = PrepareDefinition(assets, access, definition, bound, parameters, copy, out);
+    return prepared ? Result<void>::Success() : Result<void>::Failure(prepared.Error());
 }
 
 Result<SharedPtr<const SmartObjectTemplate>>
 BuildSmartObjectTemplate(ObjectRegistry& assets, const ObjectAccessContext& access,
                          ObjectHandle definition, const tags::TagDictionary& dictionary,
-                         Allocator& allocator) noexcept {
+                         Allocator& allocator, const PropertyBag* parameters) noexcept {
     SmartObjectTemplateBuilder builder(assets, access, dictionary, allocator);
-    return builder.Build(definition);
+    return builder.Build(definition, parameters);
 }
 
 } // namespace rocks

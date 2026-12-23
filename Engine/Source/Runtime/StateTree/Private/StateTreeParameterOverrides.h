@@ -31,11 +31,6 @@ public:
     // values의 값을 parameters의 같은 id로 옮긴다. 형식이 맞지 않는 id는 Skipped에 더한다.
     Result<void> Apply(const PropertyBag& values, PropertyBag& parameters) noexcept;
 
-    // defaults의 사본에 values의 값을 같은 id로 얹는다. 없거나 형식이 맞지 않아 얹지 못한 id는
-    // skipped에 더한다. values는 Keep이 남긴 것이다.
-    static Result<PropertyBag> Merge(const PropertyBag& values, const PropertyBag& defaults,
-                                     Array<Guid>& skipped, Allocator& allocator) noexcept;
-
     Span<const Guid> Skipped() const noexcept {
         return skipped_.View();
     }

@@ -14,10 +14,11 @@ public sealed class SmartObjects : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime and CoreTypeBindings: the reflected asset and slot classes (Vec3d, Rotator). AssetRuntime: the Asset base. Tags: tag sets and
-    // queries. World: the Actor context data of the selection conditions. WorldConditions: the condition expressions.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Tags", "World", "WorldConditions"];
+    // queries. World: the Actor context data of the selection conditions. WorldConditions: the condition expressions. PropertyBinding: the
+    // stored paths of the definition parameter bindings.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Tags", "World", "WorldConditions", "PropertyBinding"];
 
-    // Ai: the nav agent of a slot user. Config: the default policies of new definitions and the CVars. EngineAssets: the loader of component definition assets. SpatialIndex: the
-    // index of smart object bounds.
-    protected override string[] PrivateDependencies => ["Ai", "Config", "EngineAssets", "SpatialIndex"];
+    // Ai: the nav agent of a slot user. Config: the default policies of new definitions and the CVars. EngineAssets: the loader of component definition assets. ObjectSerialization: the
+    // temporary definition copy that parameters are written to. SpatialIndex: the index of smart object bounds.
+    protected override string[] PrivateDependencies => ["Ai", "Config", "EngineAssets", "ObjectSerialization", "SpatialIndex"];
 }

@@ -7,6 +7,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
+#include <SmartObjects/SmartObjectDefinitionParameters.h>
 #include <SmartObjects/SmartObjectEvent.h>
 #include <SmartObjects/SmartObjectHandle.h>
 #include <SmartObjects/SmartObjectTemplate.h>
@@ -50,6 +51,23 @@ public:
     // Object로 등록한 동안이면 Warning 뒤 Busy, 할당 실패. 로드 실패는 Warning이고 정의 없음과
     // 같다.
     Result<void> SetDefinitionAsset(const SoftObjectRef<SmartObjectDefinition>& asset) noexcept;
+
+    // 정의 에셋의 매개변수 가운데 이 컴포넌트가 바꿀 값이다(7.3절).
+    const SmartObjectDefinitionParameters& DefinitionParameters() const noexcept {
+        return definitionParameters_;
+    }
+
+    // 매개변수 값을 바꾼다. 에셋이 있고 World에 등록되어 있으면 바로 다시 로드한다. 값이 같은
+    // 컴포넌트는 실행 사본을 나눠 쓴다. 정의에 없거나 형식이 다른 값은 로드할 때 Warning이고
+    // 기본값을 쓴다. SetDefinition으로 둔 정의에는 쓰지 않는다. 오류는 SetDefinitionAsset과 같다.
+    //
+    // 사용 예(활동 태그만 다른 벤치. tagId는 정의의 그 매개변수 id다):
+    //   SmartObjectDefinitionParameters changes(allocator);
+    //   changes.values = Move(parametersOfTheBench);
+    //   (void)changes.overrides.TryPushBack(tagId);
+    //   if (auto set = value.SetDefinitionParameters(changes); !set) { return set; }
+    Result<void>
+    SetDefinitionParameters(const SmartObjectDefinitionParameters& parameters) noexcept;
 
     // 코드로 만든 정의를 둔다. 에셋 참조는 비운다. World의 SmartObjectSubsystem::Dictionary()로
     // 만든 사본이어야 한다. World에 등록되어 있으면 바로, 아니면 등록할 때 Smart Object로 등록한다.
@@ -106,6 +124,7 @@ private:
     // 정의를 바꿀 수 있는지다. 등록한 동안이면 Warning을 남긴다.
     bool CanChangeDefinition() const noexcept;
     void OnDefinitionAssigned() noexcept;
+    void OnParametersAssigned() noexcept;
     // 가진 정의를 버리고 에셋을 로드한다. World에 등록하기 전이면 등록할 때 한다.
     void ReloadDefinition() noexcept;
     void RequestDefinition() noexcept;
@@ -123,10 +142,17 @@ private:
                    Help = "Slots and behaviors this actor offers to other actors.")
     SoftObjectRef<SmartObjectDefinition> definitionAsset_;
     ROCKS_SETTER(AssignDefinitionAsset, definitionAsset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnParametersAssigned", Name = "definitionParameters",
+                   Edit, Category = "Smart Object",
+                   Help = "Values this actor changes in the smart object definition.")
+    SmartObjectDefinitionParameters definitionParameters_;
+    ROCKS_SETTER(AssignDefinitionParameters, definitionParameters_)
 
     ROCKS_NATIVE() SharedPtr<const SmartObjectTemplate> definition_;
-    // definitionAsset_이 바뀌었고 아직 다시 로드하지 않았다.
+    // 에셋이나 그 매개변수가 바뀌었고 아직 다시 로드하지 않았다.
     ROCKS_NATIVE() bool definitionEdited_ = false;
+    // 매개변수 필드에 값이 들어갔다. SetDefinitionParameters가 본다.
+    ROCKS_NATIVE() bool parametersAssigned_ = false;
     // World에 등록하기 시작해서 풀기 시작할 때까지다. IsRegistered는 OnRegister 안에서 거짓이다.
     ROCKS_NATIVE() bool active_ = false;
     // subsystem이 묶고 푼다.

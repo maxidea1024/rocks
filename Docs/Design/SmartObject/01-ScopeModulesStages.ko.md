@@ -33,7 +33,7 @@
 | 모듈(`Engine/Source/Runtime/`) | 하는 일 | 의존 |
 |---|---|---|
 | `WorldConditions` | 조건 식(UE `WorldConditions`) | ObjectRuntime |
-| `SmartObjects` | 정의·subsystem·컴포넌트·입구·EQS(UE `SmartObjectsModule`) | WorldConditions, World, Tags, Gameplay, Ai, SpatialIndex, AssetRuntime, EngineAssets. SMO8에서 PropertyBinding과 WorldStreaming이 더해진다 |
+| `SmartObjects` | 정의·subsystem·컴포넌트·입구·EQS(UE `SmartObjectsModule`) | WorldConditions, World, Tags, Gameplay, Ai, SpatialIndex, AssetRuntime, EngineAssets, PropertyBinding, ObjectSerialization. SMO8b에서 WorldStreaming이 더해진다 |
 | `GameplayInteractions` | StateTree로 상호작용하기(UE `GameplayInteractionsModule`과 `GameplayBehaviorSmartObjectsModule`의 task), 스크립트 함수와 스크립트 조건(7.2절) | SmartObjects, StateTree, GameplayStateTree, Ai, ScriptRuntime |
 
 스크립트 묶음은 `GameplayInteractions`에 둔다. `UseSmartObject`가 이 모듈의 AI task를 쓰므로 `SmartObjects`에 두면 순환이 된다. `WorldConditions`도 스크립트를 모른다.
@@ -79,7 +79,8 @@
 | SMO5 | 입구·검증 filter·`SmartObjectUserComponent` | 5 | SMO3 |
 | SMO6 | `GameplayInteractions`: 행동 정의, 스키마, 노드, AI task, behavior tree task | 6 | SMO3, SMO5 |
 | SMO7 | EQS 생성기, Sparks 함수와 event | 7.1·7.2 | SMO4, SMO6 |
-| SMO8 | 정의 매개변수와 override, 모음(언로드돼도 남는 객체) | 7.3·7.4 | SMO3, 월드 스트리밍 |
+| SMO8a | 정의 매개변수와 컴포넌트마다 바꾸는 값 | 7.3 | SMO3 |
+| SMO8b | 모음(언로드돼도 남는 객체) | 7.4 | SMO3, 월드 스트리밍 |
 
 ### 1.6 결정
 
@@ -109,3 +110,4 @@
 | 6 | SMO5 구현에서 정했다(2026-12-23). filter 값은 생성자만 실행한 인스턴스에서 읽고 `profile`은 `String`이다(5.2절). 준비의 세부와 오류, `keepUpright`·`UpdateEntrance`·`QueryEntrances`의 규칙(5.4절), 입구·충돌·연결의 검사(3.6절), 음수 scale의 자리 위치(5.1절) |
 | 7 | SMO6 구현에서 정했다(2026-12-23). 문맥 data `AiController`와 노드가 요구하는 스키마(6.1절), `InteractionRunner`의 미룬 멈춤과 없어지는 Actor(6.2절), 가까운 입구 고르기, 멈춘 동안의 이동, 끝내기를 미룬 task의 수명(6.3절), 질의 결과의 확인과 중단한 질의, 늘 기다리는 노드(6.4절), 노드의 시점과 태그 규칙(6.5절). Smart Object EQS item은 SMO6에서 먼저 만들었다(7.1절) |
 | 8 | SMO7 구현에서 정했다(2026-12-23). 생성기의 사용자 규칙과 실패(7.1절), `World.System<T>()`로 얻는 `SmartObjectSystem`의 함수 목록, 끝을 알리는 `SmartObjectUse`, 스크립트 조건과 `ScriptWorldAccess`(7.2절) |
+| 9 | SMO8a를 설계하고 구현했다(2026-12-23). 매개변수의 저장·적용·나눠 쓰기와 잘못된 binding의 목록(7.3절), StateTree와 같이 쓰는 경로·복사·바꾼 값의 규칙을 `PropertyBinding`으로 옮김. SMO8을 a·b로 나눔(1.5절). 스크립트의 `FindInActors`를 `FindInActor`로 바꿈(7.2절) |

@@ -7,6 +7,11 @@
 #include <GameplayInteractions/Tasks/InteractionTask.generated.h>
 #include <GameplayInteractions/Tasks/ModifySlotTagTask.generated.h>
 #include <GameplayInteractions/Tasks/ModifySlotTagTask.h>
+#include <PropertyBinding/PropertyBindingSegment.generated.h>
+#include <PropertyBinding/PropertyBindingSegment.h>
+#include <SmartObjects/SmartObjectParameterBinding.generated.h>
+#include <SmartObjects/SmartObjectParameterBinding.h>
+#include <StateTree/StateTreeReference.generated.h>
 
 // StateTree를 돌리는 행동의 정의와 상호작용 스키마의 시험이다(Docs/Design/SmartObject 6.1절).
 namespace rocks::test {
@@ -111,6 +116,58 @@ TEST(InteractionDefinition_OverridesParameters) {
               (overrides ? GivenValue : DefaultValue));
         CHECK(user.Stop());
     }
+}
+
+// 정의의 매개변수가 행동이 돌리는 tree의 매개변수에 닿는다. tree는 정의 밖의 에셋이라 그대로다.
+TEST(InteractionDefinition_ParameterReachesTheTree) {
+    using namespace state_tree_parameter_test;
+    InteractionScene scene;
+    REQUIRE(scene.ready);
+    InteractionTree& tree = scene.tree;
+    const Guid globals = AddGlobals(tree, DefaultValue);
+    REQUIRE(globals != Guid{} && FeedNode(tree, globals, scene.probe->id));
+    StateTreeInteractionBehavior& behavior = scene.definition.AddInteraction(tree.tree);
+    REQUIRE(MakeValueBag(tree, DefaultValue, behavior.stateTree.parameters));
+    REQUIRE(behavior.stateTree.parameterOverrides.TryPushBack(BagField(0)));
+
+    SmartObjectDefinition& data = scene.definition.Data();
+    REQUIRE(MakeValueBag(tree, GivenValue, data.parameters));
+    ObjectRegistry& registry = tree.scene.registry;
+    const ObjectHandle asset = scene.definition.asset;
+    REQUIRE(asset_test::WithBorrow<SmartObjectDefinition>(
+        registry, asset, [&](SmartObjectDefinition& value) noexcept {
+            auto index = registry.AddElement(tree.scene.access, asset, value.parameterBindings);
+            if (!index) {
+                return false;
+            }
+
+            SmartObjectParameterBinding& binding = value.parameterBindings[index.Value()];
+            return binding.source.TryPushBack(BagValue()).IsOk() &&
+                   binding.path
+                       .TryPushBack(FieldSegment<StateTreeInteractionBehavior>(tree, "stateTree"))
+                       .IsOk() &&
+                   binding.path.TryPushBack(FieldSegment<StateTreeReference>(tree, "parameters"))
+                       .IsOk() &&
+                   binding.path.TryPushBack(BagValue()).IsOk() &&
+                   registry
+                       .SetElementReference(tree.scene.access, asset, value.parameterBindings,
+                                            index.Value(), binding.target,
+                                            value.defaultBehaviors[0])
+                       .IsOk();
+        }));
+    scene.definition.AddSlot();
+    const auto built = scene.definition.Build(scene.tags.dictionary);
+    REQUIRE(built);
+    const auto* const made = static_cast<const StateTreeInteractionRuntime*>(
+        built.Value()->FindBehavior(0, TypeIdOf<StateTreeInteractionBehavior>()));
+    REQUIRE(made != nullptr && made->Tree());
+    CHECK(ValueOf(behavior.stateTree.parameters) == DefaultValue);
+
+    REQUIRE(scene.Open());
+    InteractionUser user(scene);
+    REQUIRE(user.Sit(scene.Slot()) && user.Start() == StateTreeRunStatus::Running);
+    CHECK(scene.tree.log.Find("T", TestCall::EnterState).value == GivenValue);
+    CHECK(user.Stop());
 }
 
 // 상호작용 노드는 상호작용 스키마의 tree에만 놓을 수 있다.

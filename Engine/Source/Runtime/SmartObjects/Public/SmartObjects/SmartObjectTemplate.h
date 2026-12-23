@@ -14,6 +14,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectHandle.h>
+#include <Object/PropertyBag.h>
 #include <Object/TypeLease.h>
 #include <SmartObjects/SmartObjectDefinitionIssue.h>
 #include <SmartObjects/SmartObjectRuntimeBehavior.h>
@@ -27,6 +28,7 @@ namespace rocks {
 struct ObjectAccessContext;
 class ObjectRegistry;
 
+struct SmartObjectDefinitionParameters;
 struct SmartObjectSlotEntrance;
 struct SmartObjectSlotUserCollision;
 
@@ -140,6 +142,11 @@ public:
         return definitionData_.View();
     }
 
+    // 이 사본을 만들 때 쓴 매개변수 값이다. 매개변수가 없는 정의면 비었다(7.3절).
+    const PropertyBag& Parameters() const noexcept {
+        return parameters_;
+    }
+
     // 객체 원점과 모든 자리를 담는 상자다(객체 기준).
     const Box<double>& LocalBounds() const noexcept {
         return localBounds_;
@@ -156,13 +163,15 @@ private:
     tags::TagQuery userTagFilter_;
     SharedPtr<const WorldConditionContextLayout> conditionLayout_;
     SharedPtr<const WorldConditionTemplate> preconditions_;
+    PropertyBag parameters_;
     Box<double> localBounds_;
     SmartObjectTagFilteringPolicy userTagsFilteringPolicy_ =
         SmartObjectTagFilteringPolicy::Override;
 };
 
-// 정의의 잘못을 모두 out에 넣는다(3.6절). 비면 맞는 정의다. 조건과 행동을 만들 수 있는지는
-// BuildSmartObjectTemplate이 본다. 오류: 에셋을 읽지 못함, 할당 실패.
+// 정의의 잘못을 모두 out에 넣는다(3.6절). 비면 맞는 정의다. 매개변수 binding이 있으면 기본값을 넣은
+// 결과를 본다. 조건과 행동을 만들 수 있는지는 BuildSmartObjectTemplate이 본다. 오류: 에셋을 읽지
+// 못함, 할당 실패.
 //
 // 사용 예(편집기):
 //   Array<SmartObjectDefinitionIssue> issues(allocator);
@@ -174,9 +183,24 @@ ValidateSmartObjectDefinition(ObjectRegistry& assets, const ObjectAccessContext&
                               ObjectHandle definition,
                               Array<SmartObjectDefinitionIssue>& out) noexcept;
 
+// 정의의 매개변수 기본값에 changes의 바꿀 값만 얹는다(7.3절). 정의에 없거나 형식이 다른 것은
+// Warning 뒤 기본값이다. 오류: 에셋을 읽지 못함, 할당 실패.
+//
+// 사용 예:
+//   auto parameters = MergeSmartObjectParameters(assets, access, definition, changes, allocator);
+//   if (!parameters) { return parameters.Error(); }
+//   auto made = BuildSmartObjectTemplate(assets, access, definition, dictionary, allocator,
+//                                        &parameters.Value());
+ROCKS_SMARTOBJECTS_API Result<PropertyBag>
+MergeSmartObjectParameters(ObjectRegistry& assets, const ObjectAccessContext& access,
+                           ObjectHandle definition, const SmartObjectDefinitionParameters& changes,
+                           Allocator& allocator) noexcept;
+
 // 정의 에셋의 실행 사본을 만든다. 잘못은 모두 Error로 알린 뒤 InvalidArgument(자리가 너무 많으면
 // CapacityExceeded)다. 조건이나 행동을 만들지 못하면 그 오류다. 사전에 없는 태그는 Warning 뒤 뺀다.
-// dictionary는 사본보다 오래 살아야 한다.
+// dictionary는 사본보다 오래 살아야 한다. parameters는 정의의 매개변수 값이고, 없으면 기본값이다.
+// 정의에 매개변수 binding이 있으면 만드는 동안 assets에 정의의 임시 사본이 있다. 정의는 바꾸지
+// 않는다.
 //
 // 사용 예:
 //   auto made = BuildSmartObjectTemplate(assets, access, definition, dictionary, allocator);
@@ -184,6 +208,6 @@ ValidateSmartObjectDefinition(ObjectRegistry& assets, const ObjectAccessContext&
 ROCKS_SMARTOBJECTS_API Result<SharedPtr<const SmartObjectTemplate>>
 BuildSmartObjectTemplate(ObjectRegistry& assets, const ObjectAccessContext& access,
                          ObjectHandle definition, const tags::TagDictionary& dictionary,
-                         Allocator& allocator) noexcept;
+                         Allocator& allocator, const PropertyBag* parameters = nullptr) noexcept;
 
 } // namespace rocks

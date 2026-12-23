@@ -7,7 +7,6 @@
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/PropertyBag.h>
-#include <Object/PropertyBagLayout.h>
 #include <Object/PropertyBagLayouts.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
@@ -827,98 +826,44 @@ Result<bool> StateTreeBindingCompiler::CheckEventPayload(Side& side,
 
 bool StateTreeBindingCompiler::ConvertPath(Span<const StateTreeBindingSegment> segments,
                                            const void* value, Side& side) noexcept {
-    if (segments.Size() > MaxPropertyPathSteps) {
+    usize failedStep = 0;
+    const PropertyPathError failure = side.Assign(segments, &failedStep);
+    if (failure == PropertyPathError::TooDeep) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: failed to resolve binding path of {Count} "
                    "segments: {Reason}",
                    compiler_.AssetName(), target_.label.View(), segments.Size(),
-                   PropertyPathErrorName(PropertyPathError::TooDeep));
+                   PropertyPathErrorName(failure));
         compiler_.Fail(ErrorCode::InvalidArgument);
         return false;
     }
 
-    side.stepCount = segments.Size();
-    for (usize index = 0; index < segments.Size(); ++index) {
-        const StateTreeBindingSegment& segment = segments[index];
-        if (segment.arrayIndex == StateTreeBindingNoIndex) {
-            side.steps[index] = PathStep{segment.field};
-        } else if (segment.arrayIndex >= 0) {
-            side.steps[index] = PathStep{segment.field, static_cast<uint32>(segment.arrayIndex),
-                                         PathSelector::Index};
-        } else {
-            Log::Error(LogStateTree,
-                       "State Tree ({Asset}) {Owner}: failed to resolve binding path: "
-                       "array index {Index} is negative",
-                       compiler_.AssetName(), target_.label.View(), segment.arrayIndex);
-            compiler_.Fail(ErrorCode::InvalidArgument);
-            return false;
-        }
-
-        side.instanced[index] = segment.instancedType;
+    if (failure != PropertyPathError::None) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) {Owner}: failed to resolve binding path: "
+                   "array index {Index} is negative",
+                   compiler_.AssetName(), target_.label.View(), segments[failedStep].arrayIndex);
+        compiler_.Fail(ErrorCode::InvalidArgument);
+        return false;
     }
 
     return value == nullptr || FillInstancedFromValue(side, value);
 }
 
-// 노드 instance 기본값을 경로대로 따라가 InstancedStruct·PropertyBag에 지금 담긴 형식을 쓴다(UE
-// UpdateSegmentsFromValue — 저장된 형식은 쓰지 않는다). 따라갈 수 없으면 그 단계 형식을 비워 둔다
-// (풀기가 InstancedEmpty 등으로 알린다).
+// 노드 instance 기본값에서 InstancedStruct·PropertyBag에 지금 담긴 형식을 채운다(UE
+// UpdateSegmentsFromValue).
 bool StateTreeBindingCompiler::FillInstancedFromValue(Side& side, const void* value) noexcept {
-    for (usize index = 0; index < side.stepCount; ++index) {
-        side.instanced[index] = TypeId{};
+    if (side.ReadInstancedTypes(types_, side.root, value)) {
+        return true;
     }
 
-    for (usize index = 0; index + 1 < side.stepCount; ++index) {
-        ValueLocation prefix;
-        const PropertyPath path{Span<const PathStep>(side.steps, index + 1)};
-        auto resolved = ResolveValueLocation(types_, side.root, path,
-                                             Span<const TypeId>(side.instanced, index + 1), prefix);
-        if (!resolved) {
-            return true;
-        }
-
-        const bool bag = prefix.Kind() == ValueKind::PropertyBag;
-        if (!bag &&
-            (prefix.Kind() != ValueKind::InstancedStruct || prefix.InstancedContent() == nullptr)) {
-            continue;
-        }
-
-        // 읽기만 한다(값 자리 단계는 쓰기 가능한 주소를 받는다).
-        void* at = ResolveValueSteps(prefix.Steps(), const_cast<void*>(value));
-        if (at == nullptr) {
-            return true;
-        }
-
-        if (bag) {
-            const PropertyBag& content = *static_cast<const PropertyBag*>(at);
-            if (content.IsEmpty()) {
-                continue;
-            }
-
-            side.instanced[index] = content.StructType().Id();
-
-            // 경로는 id로 지금 배치를 연다. 멤버 형식이 바뀌기 전의 값이면 자리가 어긋난다.
-            auto current = types_.PropertyBags().AcquireById(side.instanced[index]);
-            if (!current || PropertyBagLayoutOf(current.Value()) != content.Layout()) {
-                const String text = PathText(side);
-                Log::Error(LogStateTree,
-                           "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has "
-                           "an outdated layout",
-                           compiler_.AssetName(), target_.label.View(), text.View());
-                compiler_.Fail(ErrorCode::TypeMismatch);
-                return false;
-            }
-
-            continue;
-        }
-
-        const TypeLease* type = nullptr;
-        if (prefix.InstancedContent()(at, type) != nullptr && type != nullptr) {
-            side.instanced[index] = type->Id();
-        }
-    }
-
-    return true;
+    const String text = PathText(side);
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) {Owner}: property bag in binding path {Path} has "
+               "an outdated layout",
+               compiler_.AssetName(), target_.label.View(), text.View());
+    compiler_.Fail(ErrorCode::TypeMismatch);
+    return false;
 }
 
 Result<bool> StateTreeBindingCompiler::ResolveSide(Side& side) noexcept {

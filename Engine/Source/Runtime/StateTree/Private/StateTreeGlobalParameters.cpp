@@ -2,6 +2,7 @@
 #include "StateTreeParameterOverrides.h"
 
 #include <Core/Containers/Array.h>
+#include <PropertyBinding/PropertyBagOverrides.h>
 #include <StateTree/StateTreeGlobalParameters.h>
 #include <StateTree/StateTreeTemplate.h>
 
@@ -47,8 +48,8 @@ Result<PropertyBag> MakeStateTreeGlobalParameters(TypeRegistry& types,
     }
 
     Array<Guid> skipped(allocator);
-    auto parameters = StateTreeParameterOverrides::Merge(kept.Value(), templ.DefaultParameters(),
-                                                         skipped, allocator);
+    auto parameters =
+        PropertyBagOverrides::Merge(kept.Value(), templ.DefaultParameters(), skipped, allocator);
     if (parameters) {
         ReportReferences(templ, selected.References());
         ReportReferences(templ, selected.HoldingReferences());

@@ -38,7 +38,24 @@ struct SmartObjectDefinitionIssue {
         // 쓴다.
         InvalidUserCollision,
         // definitionData의 item번째 SmartObjectSlotLink의 linkedSlotId가 비었거나 정의에 없다.
-        UnknownLinkedSlot
+        UnknownLinkedSlot,
+        // parameters의 item번째 형식이 World의 객체를 가리킨다.
+        UnsupportedParameter,
+        // 여기부터 parameterBindings의 item번째 잘못이다. source가 비었거나 첫 단계가
+        // parameters에 없다.
+        UnknownParameter,
+        // target이 비었거나 이 정의의 객체가 아니다.
+        InvalidBindingTarget,
+        // 경로가 가리키는 값이 없거나, 저장하지 않는 값이거나, 고칠 수 없는 값이다.
+        InvalidBindingPath,
+        // 정의의 매개변수와 조건 스키마, 자리의 id는 대상이 아니다.
+        ReservedBindingTarget,
+        // 매개변수의 형식을 대상에 넣을 수 없다. 하위 객체의 목록도 그렇다.
+        IncompatibleBinding,
+        // 형식은 맞지만 대상을 담은 struct의 검증이 값을 받지 않는다.
+        RejectedBindingValue,
+        // 앞의 binding과 대상이 같다.
+        RepeatedBinding
     };
 
     static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();

@@ -6,8 +6,11 @@
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#include <Object/PropertyBag.h>
+#include <Object/StructRefArray.h>
 #include <SmartObjects/SmartObjectBehaviorDefinition.h>
 #include <SmartObjects/SmartObjectConditionSchema.h>
+#include <SmartObjects/SmartObjectParameterBinding.h>
 #include <SmartObjects/SmartObjectSlotDefinition.h>
 #include <SmartObjects/SmartObjectTagFilteringPolicy.h>
 #include <SmartObjects/SmartObjectTagMergingPolicy.h>
@@ -33,7 +36,8 @@ class ROCKS_SMARTOBJECTS_API SmartObjectDefinition final : public Asset {
 public:
     explicit SmartObjectDefinition(Allocator& allocator) noexcept
         : slots(allocator), defaultBehaviors(allocator), preconditions(allocator),
-          userTagFilter(allocator), activityTags(allocator), definitionData(allocator) {
+          userTagFilter(allocator), activityTags(allocator), definitionData(allocator),
+          parameterBindings(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "SmartObject")
@@ -57,6 +61,12 @@ public:
     SmartObjectTagMergingPolicy activityTagsMergingPolicy = SmartObjectTagMergingPolicy::Override;
     // 객체 단위의 자유 값이다. 예: 게임이 정한 가격이나 아이콘.
     ROCKS_PROPERTY(Edit, Category = "SmartObject") Array<InstancedStruct<>> definitionData;
+    // 정의를 쓰는 컴포넌트가 바꿀 수 있는 값과 그 기본값이다(7.3절). World의 객체를 가리키는
+    // 형식은 받지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "SmartObject") PropertyBag parameters;
+    // 매개변수를 정의 안의 값에 넣는 규칙이다. 적힌 순서대로 넣는다.
+    ROCKS_PROPERTY(Edit, Category = "SmartObject")
+    StructRefArray<SmartObjectParameterBinding> parameterBindings;
 };
 
 // 새로 만든 정의에 프로젝트 설정의 정책과 기본 조건 스키마를 채운다. 에셋을 만드는 쪽(편집기)이 한

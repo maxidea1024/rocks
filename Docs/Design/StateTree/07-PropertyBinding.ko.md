@@ -104,7 +104,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 |---|---|---|
 | `StateTreePropertyBinding` | `FStateTreePropertyPathBinding` | `StateTreeBindingPath source`, `StateTreeBindingPath target` |
 | `StateTreeBindingPath` | `FPropertyBindingPath` | `Guid structId`(binding 소스·대상 id — 노드 id·문맥 data id·매개변수 id(8.4절)), `Array<StateTreeBindingSegment> segments` |
-| `StateTreeBindingSegment` | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(`StateTreeBindingNoIndex`(−1) = 원소 아님, 그 밖의 음수는 컴파일 Error), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
+| `StateTreeBindingSegment`(= `PropertyBindingSegment` — `PropertyBinding` 모듈) | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(`StateTreeBindingNoIndex`(−1) = 원소 아님, 그 밖의 음수는 컴파일 Error), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
 
 - 세그먼트는 이름이 아니라 필드 id다. UE는 이름과 redirect로 옛 경로를 고치지만 Rocks 필드 id는 이름을 바꿔도 같다.
 - 출력 binding 여부는 저장하지 않는다. 컴파일이 대상 경로 첫 멤버의 `BindOutput`으로 정한다(UE는 저장한 마커를 대상 메타와 대조해 Info 로그로 고친다 — 고칠 저장 값이 없다).

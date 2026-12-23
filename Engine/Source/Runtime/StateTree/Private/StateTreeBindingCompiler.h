@@ -12,6 +12,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <Object/ValueLocation.h>
+#include <PropertyBinding/PropertyBindingPath.h>
 #include <PropertyBinding/PropertyCopyRules.h>
 #include <StateTree/StateTreeBindingSegment.h>
 #include <StateTree/StateTreePropertyCopy.h>
@@ -46,14 +47,10 @@ public:
                                   const TypeSchema& schema, TypeMatch matches) noexcept;
 
 private:
-    // 경로 한쪽(소스 또는 대상)을 푼 결과다. instanced는 경로 단계마다 InstancedStruct·PropertyBag
-    // 단계의 담긴 형식이다.
-    struct Side {
+    // 경로 한쪽(소스 또는 대상)을 푼 결과다.
+    struct Side : PropertyBindingPath {
         TypeLease root;
         ValueLocation location;
-        PathStep steps[MaxPropertyPathSteps];
-        TypeId instanced[MaxPropertyPathSteps];
-        usize stepCount = 0;
         // 객체 소스(문맥 data 클래스·interface) 통째다. 객체의 멤버면 거짓이고 아래 단계가 있다.
         bool object = false;
         // 소스가 거치는 객체 단계의 template pool 구간이다(12.10절). 있으면 root·steps·location은

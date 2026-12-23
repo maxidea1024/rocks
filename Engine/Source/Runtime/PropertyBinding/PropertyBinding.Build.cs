@@ -3,7 +3,9 @@ using Rocks.Build.Rules;
 
 // Property binding module (Docs/Design/AiRuntime section 14.9): the shared part of the UE PropertyBindingUtils counterpart. It decides whether one
 // value can be copied into another, copies it (promotion, containers, references and property bag slots) and links a property bag member to a
-// field of an object. StateTree bindings and the script nodes of StateTree and behavior trees use it. It has no reflected types.
+// field of an object. It also holds the stored binding path segment (reflected), its resolution and the merge of parameter overrides. StateTree
+// bindings, smart object parameters and the script nodes of StateTree and behavior trees use it. Module registration is
+// rocks::generated::PropertyBinding::RegisterModuleTypes and the identity spec is PropertyBinding.rocksids.json.
 public sealed class PropertyBinding : EngineModuleRules
 {
     protected override string ModuleName => "PropertyBinding";

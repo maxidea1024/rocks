@@ -103,6 +103,22 @@ const char* DescribeSmartObjectIssue(SmartObjectDefinitionIssue::Kind kind) noex
         return "a user collision has an unusable capsule size";
     case Kind::UnknownLinkedSlot:
         return "a slot link points to a slot that is not in the definition";
+    case Kind::UnsupportedParameter:
+        return "a parameter type can hold a reference to a world object";
+    case Kind::UnknownParameter:
+        return "a parameter binding has a source that is not a parameter of the definition";
+    case Kind::InvalidBindingTarget:
+        return "a parameter binding has a target that is not an object of the definition";
+    case Kind::InvalidBindingPath:
+        return "a parameter binding has a path that does not lead to a value that can be set";
+    case Kind::ReservedBindingTarget:
+        return "a parameter binding targets a value that parameters can't change";
+    case Kind::IncompatibleBinding:
+        return "a parameter binding has a source and a target with incompatible types";
+    case Kind::RejectedBindingValue:
+        return "a parameter has a value that the target of a binding does not accept";
+    case Kind::RepeatedBinding:
+        return "a parameter binding has the same target as another one";
     }
 
     return "unknown problem";

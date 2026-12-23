@@ -78,6 +78,7 @@ UE 5.8 원본: `SOM/Public/SmartObjectDefinition.h`, `SOM/Private/SmartObjectDef
 - 태그 질의의 모양이 깨졌다(`IsWellFormed`). 조건이 있는데 스키마가 없다. 조건 식 만들기의 오류(2.3절).
 - 행동이나 스키마를 읽지 못한다. 행동이 실행 몫을 만들지 못한다. 정의 값이 복사할 수 없는 형식이다. 이 셋은 그 오류 코드를 준다.
 - 위치나 방향이 유한하지 않다.
+- 매개변수와 binding의 오류(7.3절의 목록).
 
 편집기는 같은 검사를 `ValidateSmartObjectDefinition`으로 불러 목록을 보여 준다.
 

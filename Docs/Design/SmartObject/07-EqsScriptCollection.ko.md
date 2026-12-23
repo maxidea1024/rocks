@@ -102,11 +102,64 @@ class SeatFinder : AiController {
 
 **시험.** `World.System`은 ScriptRuntime 15장. 여기서는 Sparks 패키지를 컴파일해 World에서 돌린다: 함수마다 되는 경우와 없는 자리, 예약 경쟁, 태그 목록 셋, `Use`의 성공·걷기 실패·`Abort`·바로 끝나는 tree의 `await`, World 끝, 컴포넌트 event handler, 스크립트 조건의 참·거짓·오류·`inputs`·조건 안의 찾기와 고치기 거부, 자기 자리에 닿는 찾기, 스크립트의 찾기가 부르는 스크립트 조건, 클래스가 나중에 등록된 조건.
 
-### 7.3 정의 매개변수(SMO8)
+### 7.3 정의 매개변수(SMO8a)
 
-정의에 `PropertyBag parameters`와 binding 목록을 더하고, 컴포넌트가 값을 바꾼다. 예: 벤치 정의 하나로 자리의 활동 태그만 다르게 쓴다. UE는 바꾼 값마다 에셋을 복제한다. Rocks는 값의 해시마다 실행 사본을 하나 더 만들어 같이 쓴다. binding의 경로·복사는 `PropertyBinding` 모듈을 쓴다. 대상은 자리 필드, 정의 값, 조건·행동의 필드다.
+벤치 정의 하나로 자리의 활동 태그나 행동의 값만 다르게 쓴다. 정의가 매개변수와 binding을 갖고, 컴포넌트가 매개변수의 값을 바꾼다.
 
-### 7.4 모음(SMO8)
+**정의가 저장하는 것**(`SmartObjectDefinition`):
+
+| 필드 | 뜻 |
+|---|---|
+| `parameters` | 매개변수의 이름·형식·기본값(`PropertyBag`). |
+| `parameterBindings` | 매개변수를 넣을 자리의 목록(`SmartObjectParameterBinding`) |
+
+`SmartObjectParameterBinding`(struct): `source`(묶음 안 경로 — 첫 단계는 매개변수의 id), `target`(값을 받을 객체 — 정의 자신이거나 정의의 하위 객체: 자리, 조건, 행동), `path`(그 객체 안 경로). 경로 한 단계는 `PropertyBindingSegment`(필드 id, 배열 원소 번호, 담긴 struct 형식)다. StateTree의 `StateTreeBindingSegment`를 `PropertyBinding` 모듈로 옮긴 것이고 형식 id는 그대로다.
+
+**컴포넌트가 저장하는 것**(`SmartObjectComponent`): `definitionParameters` 하나다. 형식은 struct `SmartObjectDefinitionParameters`이고, 값 묶음 `values`와 바꿀 매개변수의 id 목록 `overrides`를 갖는다. 규칙은 StateTree의 것(StateTree 11.17절)과 같다: 목록에 없는 매개변수는 정의의 기본값이고, 기본값이 바뀌면 따라간다. 코드에서는 `SetDefinitionParameters(parameters)`로 통째로 둔다. 등록한 동안에는 `Busy`다(4.9절과 같다). 코드가 `SetDefinition`으로 준 실행 사본에는 적용하지 않는다. 그 사본은 만들 때 이미 매개변수를 넣었다.
+
+**적용.** UE는 바꾼 값마다 정의 에셋을 World 안에 복제하고 복제본에 값을 쓴다. Rocks도 복제본에 쓰지만 실행 사본을 만드는 동안만 둔다.
+
+1. 정의의 기본값에 바꿀 값을 얹는다. 정의에 없는 id와 형식이 다른 값은 Warning이고 기본값을 쓴다. 저장한 struct의 형식이 이제 없어도 그렇다.
+2. binding이 있으면 정의와 그 하위 객체를 같은 Registry의 임시 패키지에 복제한다(`ObjectGraph`). 정의 밖을 가리키는 참조는 그대로 둔다. 예: 행동이 가리키는 StateTree. 저장하지 않는(`Transient`) 값은 복제본에 오지 않는다. binding이 없으면 복제하지 않는다. 복제할 객체의 수에는 직렬화의 기본 한도를 적용하지 않는다. 자리가 많은 정의도 매개변수를 쓸 수 있다.
+3. binding을 목록 순서대로 복사한다. 복사할 수 있는지와 수의 변환은 `PropertyCopyRules`를 따른다(StateTree 7.7절).
+4. 복제본을 검사하고(3.6절) 실행 사본을 만든 뒤 복제본을 버린다.
+
+- 바꾼 값이 없어도 기본값을 적용한다. 매개변수의 기본값과 자리의 값이 다르면 매개변수가 이긴다(UE와 같다).
+- 원래 정의는 고치지 않는다. 편집기가 연 에셋일 수 있다.
+- 만든 사본은 `Parameters()`로 적용한 값을 준다.
+
+**나눠 쓰기.** 값이 같은 컴포넌트는 사본 하나를 같이 쓴다. 정의 에셋마다 약한 참조의 목록을 두고, 바꿀 값을 얹은 묶음의 해시와 값이 모두 같은 사본을 찾는다. 그래서 기본값과 같은 값을 준 컴포넌트는 바꾸지 않은 컴포넌트와 같은 사본을 쓴다. UE는 해시만 비교한다. 아무도 쓰지 않는 사본은 바로 없어지고, 목록의 빈 칸은 다음에 더할 때 지운다.
+
+- 비교하지 못하면(예: 형식이 비교를 지원하지 않음) Warning이고, 그 컴포넌트는 자기 사본을 따로 만든다.
+- 만들지 못한 결과는 목록에 두지 않는다. 같은 값을 쓰는 다음 컴포넌트가 다시 만들어 보고 같은 오류를 알린다.
+- 편집기에서 에셋을 그 자리에서 고치면, 고치기 전의 사본을 쓰는 컴포넌트가 있는 동안에는 새로 온 컴포넌트도 그 사본을 쓴다. 에셋을 다시 로드하면 새 사본을 만든다.
+
+**잘못된 binding은 만들기 Error다**(3.6절의 목록에 더한다):
+
+- `UnsupportedParameter`: World의 객체를 가리키는 매개변수다(아래).
+- `UnknownParameter`: `source`의 첫 단계가 매개변수에 없다.
+- `InvalidBindingTarget`: `target`이 비었거나 정의의 것이 아니다.
+- `InvalidBindingPath`: 경로를 풀지 못하거나 비었다. 배열 원소 번호가 범위 밖이거나 담긴 struct의 형식이 다른 경우와, 읽기 전용(`ReadOnly`)·저장하지 않는(`Transient`)·편집기 전용(`EditorOnly`) 필드도 그렇다. 실행 때의 schema에는 `Edit` 표시가 없어 그것은 보지 않는다.
+- `ReservedBindingTarget`: 정의의 `parameters`·`parameterBindings`·`conditionSchema`, 조건 스키마 객체의 모든 필드, 자리의 `id`. 정체와 매개변수 자신은 바꾸지 못한다.
+- `IncompatibleBinding`: 형식이 맞지 않는다. 하위 객체를 담은 칸(자리·행동·조건의 목록)도 그렇다. 목록을 바꾸는 매개변수는 없다.
+- `RejectedBindingValue`: 형식은 맞지만 받는 쪽의 값 검사(`Validate`)가 거절했다. 컴포넌트가 바꾼 값 때문에도 난다.
+- `RepeatedBinding`: 같은 객체의 같은 경로에 두 번 쓴다. 한쪽이 다른 쪽을 품는 경로(태그 목록과 그 원소)는 되고, 뒤의 것이 이긴다.
+
+검사는 매개변수를 넣은 결과를 본다. 기본값이 자리를 못 쓰게 만들면 자리의 Error가 난다. 정의를 복제하지 못하면(예: 파괴된 자리를 가리킴) 원래 정의의 Error를 알린다.
+
+**받지 않는 매개변수.** World의 객체를 가리키는 형식(`Object`)과 그런 참조를 담은 struct. 정의의 사본은 World마다가 아니라 에셋마다 나눈다. UE는 World마다 복제해서 받는다. 필요하면 사용자 값(4.10절)으로 준다.
+
+**UE와 다른 것.**
+
+| 자리 | UE | Rocks |
+|---|---|---|
+| 복사하지 못한 binding | 로그를 남기고 그대로 쓴다 | 만들기 Error다 |
+| 형식이 다른 묶음 | Error 로그 | 그 값만 Warning이고 기본값을 쓴다 |
+| 객체 매개변수 | 받는다 | 받지 않는다(위) |
+
+시험: 자리·정의·조건·행동·`definitionData` 안의 값, 수의 변환, 배열 원소, 기본값만 있는 정의, 바꾼 값과 바꾸지 않은 값, 모르는 id와 다른 형식, 값이 같은 컴포넌트 둘과 다른 컴포넌트, 기본값과 같은 값을 준 컴포넌트, 원래 정의가 그대로인지, 정의 밖 참조가 그대로인지, 만든 뒤 복제본이 남지 않는지, 위의 Error마다 하나, 직렬화의 기본 한도보다 자리가 많은 정의, 할당 실패를 차례로 넣었을 때 `OutOfMemory`만 나고 남는 객체가 없는지.
+
+### 7.4 모음(SMO8b)
 
 월드 스트리밍에서 언로드된 레벨의 객체도 찾을 수 있게 하는 목록이다(UE `ASmartObjectPersistentCollection`). 예: 마을에 가까이 가기 전에 군중이 벤치를 예약한다.
 

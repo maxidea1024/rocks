@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SmartObjectComponent::definitionParameters_",
+      "id": "82822ff241494a1fa87150e4ddc357a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SmartObjectComponent::onSmartObjectEvent",
       "id": "b5b35fa529584af1b08017811fbfb7c5",
       "aliases": [],
@@ -94,6 +101,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SmartObjectDefinition::parameterBindings",
+      "id": "6e7b8d06684842a792ca54d83eab9a9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectDefinition::parameters",
+      "id": "3bc47cf185154dd99c6d99e03b85231c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SmartObjectDefinition::preconditions",
       "id": "bdcf11bccf774aa5a2fecdea2aaf0ea8",
       "aliases": [],
@@ -117,6 +138,20 @@
       "kind": "field",
       "name": "rocks::SmartObjectDefinition::userTagsFilteringPolicy",
       "id": "4535f85d45b54cbdb013517cba90040d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectDefinitionParameters::overrides",
+      "id": "ab8bbf749a324b968be41632252cc447",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectDefinitionParameters::values",
+      "id": "60a37eda006544d2998f42dacfe2fbb7",
       "aliases": [],
       "retired": false
     },
@@ -173,6 +208,27 @@
       "kind": "field",
       "name": "rocks::SmartObjectHandle::index",
       "id": "44343de0ddc64937951b36fa821296db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectParameterBinding::path",
+      "id": "4f4b9c0f2fdf45509de31b60cb3b46fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectParameterBinding::source",
+      "id": "e896a542d30443cbb3321dd1cd12d32b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SmartObjectParameterBinding::target",
+      "id": "1ba1fb5b49aa41588f03bb205c2018e7",
       "aliases": [],
       "retired": false
     },
@@ -675,6 +731,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SmartObjectDefinitionParameters",
+      "id": "0cf6499b1f9a48a7ab89f2046568e9ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SmartObjectEntranceHandle",
       "id": "634d85a674b44dc183ca4c3649282df9",
       "aliases": [],
@@ -712,6 +775,13 @@
       "kind": "type",
       "name": "rocks::SmartObjectLocationType",
       "id": "84d7a48ff8ed428cb4044756e6367431",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SmartObjectParameterBinding",
+      "id": "f644264ad28a41e989e653c37cce3c17",
       "aliases": [],
       "retired": false
     },

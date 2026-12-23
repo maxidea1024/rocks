@@ -1,12 +1,12 @@
+#include "SmartObjectTemplateLoad.h"
 #include "SmartObjectsLog.h"
 
 #include <Base/Compiler.h>
-#include <AssetRuntime/AssetManager.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <Meta/GeneratedType.h>
-#include <Object/ObjectRegistry.h>
 #include <Platform/Atomics.h>
 #include <SmartObjects/SmartObjectActorUser.generated.h>
 #include <SmartObjects/SmartObjectActorUser.h>
@@ -21,64 +21,9 @@
 // Actor를 Smart Object로 만드는 컴포넌트다(Docs/Design/SmartObject 4.9절).
 namespace rocks {
 
-namespace {
-
-// 같은 정의 에셋을 로드한 컴포넌트들이 나누는 실행 사본이다(EngineRuntime 33.5절).
-struct SmartObjectTemplateShared final : ComponentAssetShared {
-    SharedPtr<const SmartObjectTemplate> definition;
-};
-
-// 로드한 에셋의 실행 사본을 찾거나 만든다. 오류: 사본 만들기의 오류(까닭은 이미 로그에 있다),
-// 에셋 열기 오류.
-Result<SharedPtr<const SmartObjectTemplate>>
-ReadSharedTemplate(const ComponentAssetReady& ready,
-                   const tags::TagDictionary& dictionary) noexcept {
-    using Output = Result<SharedPtr<const SmartObjectTemplate>>;
-    if (const auto found = ready.loader->FindShared<SmartObjectTemplateShared>(ready)) {
-        return Output::Success(found->definition);
-    }
-
-    ErrorCode failure = ErrorCode::None;
-    SharedPtr<const SmartObjectTemplate> definition;
-    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
-        ObjectRegistry& registry = ready.manager->Registry();
-        auto built = BuildSmartObjectTemplate(registry, registry.OwnerAccess(), object, dictionary,
-                                              *ready.allocator);
-        if (built) {
-            definition = Move(built.Value());
-        } else {
-            failure = built.Error();
-        }
-    });
-    if (!opened) {
-        failure = opened.Error();
-    }
-
-    if (failure != ErrorCode::None) {
-        return Output::Failure(failure);
-    }
-
-    auto shared = SharedPtr<SmartObjectTemplateShared>::TryMake(*ready.allocator);
-    ErrorCode shareError = shared ? ErrorCode::None : shared.Error();
-    if (shared) {
-        shared.Value()->definition = definition;
-        if (auto added = ready.loader->AddShared(ready, Move(shared.Value())); !added) {
-            shareError = added.Error();
-        }
-    }
-
-    if (shareError != ErrorCode::None) {
-        Log::Warning(LogSmartObjects, "Smart object definition {Asset} is not shared: {Error}",
-                     ready.asset, ErrorCodeName(shareError));
-    }
-
-    return Output::Success(Move(definition));
-}
-
-} // namespace
-
 SmartObjectComponent::SmartObjectComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator), onSmartObjectEvent(allocator), definitionAsset_(allocator) {
+    : SceneComponent(allocator), onSmartObjectEvent(allocator), definitionAsset_(allocator),
+      definitionParameters_(allocator) {
 }
 
 SmartObjectComponent::~SmartObjectComponent() noexcept = default;
@@ -128,6 +73,35 @@ Result<void> SmartObjectComponent::SetDefinitionAsset(
     return Result<void>::Success();
 }
 
+Result<void> SmartObjectComponent::SetDefinitionParameters(
+    const SmartObjectDefinitionParameters& parameters) noexcept {
+    if (!CanChangeDefinition()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    parametersAssigned_ = false;
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignDefinitionParameters(parameters);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    if (!assigned) {
+        if (!parametersAssigned_) {
+            return assigned;
+        }
+
+        WarnFieldNotify(assigned.Error());
+    }
+
+    // 코드가 둔 정의에는 매개변수가 없다.
+    if (!definitionAsset_.IsNull()) {
+        ReloadDefinition();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void>
 SmartObjectComponent::SetDefinition(SharedPtr<const SmartObjectTemplate> definition) noexcept {
     if (auto cleared = SetDefinitionAsset(
@@ -147,6 +121,13 @@ SmartObjectComponent::SetDefinition(SharedPtr<const SmartObjectTemplate> definit
 void SmartObjectComponent::OnDefinitionAssigned() noexcept {
     definitionEdited_ = true;
     DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SmartObjectComponent::OnParametersAssigned() noexcept {
+    parametersAssigned_ = true;
+    if (!definitionAsset_.IsNull()) {
+        OnDefinitionAssigned();
+    }
 }
 
 void SmartObjectComponent::ReloadDefinition() noexcept {
@@ -175,8 +156,9 @@ void SmartObjectComponent::ApplyEditEffects(uint8 effects) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
 bool SmartObjectComponent::CanEditField(const EditQuery& query) const noexcept {
     using Type = GeneratedType<SmartObjectComponent>;
-    if (query.memberField == Type::NotifyId<&SmartObjectComponent::definitionAsset_>() &&
-        object_.IsSet()) {
+    if (object_.IsSet() &&
+        (query.memberField == Type::NotifyId<&SmartObjectComponent::definitionAsset_>() ||
+         query.memberField == Type::NotifyId<&SmartObjectComponent::definitionParameters_>())) {
         return false;
     }
 
@@ -248,8 +230,24 @@ void SmartObjectComponent::OnDefinitionReady(const ComponentAssetReady& ready) n
     ErrorCode error = ready.error;
     SharedPtr<const SmartObjectTemplate> definition;
     const auto* objects = ready.world->GetSubsystem<SmartObjectSubsystem>();
+    // World를 빌린 동안에는 에셋 Registry에 닿지 못하므로 바꿀 값을 먼저 꺼낸다.
+    SmartObjectDefinitionParameters changes(*ready.allocator);
+    if (error == ErrorCode::None) {
+        bool found = false;
+        auto copied = ready.world->With<SmartObjectComponent>(
+            ready.component, [&](SmartObjectComponent& component) noexcept {
+                found = true;
+                return changes.TryAssign(component.definitionParameters_, *ready.allocator);
+            });
+        if (!found) {
+            return;
+        }
+
+        error = copied ? ErrorCode::None : copied.Error();
+    }
+
     if (error == ErrorCode::None && objects != nullptr) {
-        auto read = ReadSharedTemplate(ready, objects->Dictionary());
+        auto read = ReadSharedSmartObjectTemplate(ready, changes, objects->Dictionary());
         if (read) {
             definition = Move(read.Value());
         } else {
@@ -276,6 +274,8 @@ void SmartObjectComponent::ApplyLoadedDefinition(
         return;
     }
 
+    // 통지가 지금 값을 읽었으므로 미룬 다시 로드는 할 일이 없다.
+    definitionEdited_ = false;
     definition_ = Move(definition);
     RegisterSmartObject();
 }

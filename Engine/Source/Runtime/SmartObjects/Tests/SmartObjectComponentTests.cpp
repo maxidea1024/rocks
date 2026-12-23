@@ -1,9 +1,6 @@
-#include "SmartObjectWorldTestSupport.h"
-
-#include <Ai/Tests/AiCookedSceneSupport.h>
+#include "SmartObjectAssetTestSupport.h"
 
 #include <Base/Compiler.h>
-#include <EngineAssets/ComponentAssetSlots.h>
 #include <SmartObjectsTestFixtures/TestMoodUser.generated.h>
 #include <SmartObjectsTestFixtures/TestMoodUser.h>
 #include <World/Tests/ComponentEditTestSupport.h>
@@ -20,7 +17,6 @@ using namespace smart_object_test;
 using Reason = SmartObjectChangeReason;
 using State = SmartObjectSlotState;
 
-constexpr uint64 CookedContextHigh = 0x534d4f434f4f4bull; // "SMOCOOK"
 constexpr uint64 MissingDefinition = 0x3f;
 
 // 컴포넌트의 event를 받은 기록이다.
@@ -40,114 +36,6 @@ struct ComponentEvents {
     EventLog log;
     // 마지막 event의 상대 Actor다.
     ObjectHandle interactor;
-};
-
-// 쿠킹한 정의 에셋 하나와 그것을 로드하는 게임 World다.
-struct AssetSeatScene {
-    // 엔진이 끝난 뒤에 결합을 푼다.
-    struct NativeTagBinding {
-        ~NativeTagBinding() {
-            tags::UnbindNativeTags(dictionary);
-        }
-
-        const tags::TagDictionary& dictionary;
-    };
-
-    // 로드 중에 끝난 요청의 통지 함수는 엔진보다 오래 사는 AssetManager가 쥔다. 그래서 엔진
-    // 메모리도 에셋 쪽 allocator에서 받는다.
-    AssetSeatScene() noexcept
-        : definitions(PackageKind::Cooked), binding{definitions.tags.dictionary},
-          cooked(definitions.env, CookedContextHigh), world(&definitions.env.allocator) {
-    }
-
-    bool Open() noexcept {
-        if (!definitions.Ready() || definitions.Slot(1).IsNull() ||
-            !definitions.Add(definitions.definition, &SmartObjectDefinition::defaultBehaviors,
-                             definitions.Behavior<TestSlotBehavior>(1)) ||
-            !tags::BindNativeTags(definitions.tags.dictionary).bound) {
-            return false;
-        }
-
-        auto package =
-            definitions.registry.TryPin<Package>(definitions.access, definitions.package.Handle());
-        if (!package || !cooked.Add(Move(package.Value()), DefinitionScene::DefinitionId) ||
-            !cooked.Publish()) {
-            return false;
-        }
-
-        world.subsystems[1] = SmartObjectSubsystem::Type();
-        world.config.sharedTags = &definitions.tags.dictionary;
-        return world.Start(*cooked.manager).IsOk();
-    }
-
-    // 정의 id를 가리키는 컴포넌트가 있는 Actor를 만든다. 실패하면 빈 값이다.
-    ObjectHandle Seat(uint64 id, ObjectHandle& component) noexcept {
-        World& current = world.Current();
-        auto actor = current.SpawnActorDeferred<Actor>();
-        if (!actor) {
-            return {};
-        }
-
-        auto added = current.AddComponent<SmartObjectComponent>(actor.Value());
-        if (!added) {
-            return {};
-        }
-
-        component = added.Value();
-        const auto set = current.With<SmartObjectComponent>(
-            component, [&](SmartObjectComponent& value) noexcept {
-                SoftObjectRef<SmartObjectDefinition> asset(world.allocator);
-                return asset.TryAssign(asset_test::FixedId(id), StringView()).IsOk() &&
-                       value.SetDefinitionAsset(asset).IsOk();
-            });
-        return set && set.Value() && current.FinishSpawning(actor.Value()) ? actor.Value()
-                                                                           : ObjectHandle{};
-    }
-
-    // component로 bool 함수를 부른다. 컴포넌트가 없으면 거짓이다.
-    template <class Action>
-    bool On(ObjectHandle component, Action&& action) noexcept {
-        auto result = world.Current().With<SmartObjectComponent>(component, action);
-        return result && result.Value();
-    }
-
-    bool Pending(ObjectHandle component) noexcept {
-        return On(component,
-                  [](SmartObjectComponent& value) noexcept { return value.IsLoadPending(); });
-    }
-
-    SmartObjectHandle ObjectOf(ObjectHandle component) noexcept {
-        SmartObjectHandle object;
-        (void)On(component, [&](SmartObjectComponent& value) noexcept {
-            object = value.SmartObject();
-            return true;
-        });
-        return object;
-    }
-
-    SharedPtr<const SmartObjectTemplate> DefinitionOf(ObjectHandle component) noexcept {
-        SharedPtr<const SmartObjectTemplate> definition;
-        (void)On(component, [&](SmartObjectComponent& value) noexcept {
-            definition = value.Definition();
-            return true;
-        });
-        return definition;
-    }
-
-    SmartObjectSubsystem& Objects() noexcept {
-        return *world.Current().GetSubsystem<SmartObjectSubsystem>();
-    }
-
-    // 로드를 끝내고 두 frame을 돈다.
-    bool Settle() noexcept {
-        return cooked.Settle() && world.engine->RunFrame() && world.engine->RunFrame();
-    }
-
-    ConditionLogs logs;
-    DefinitionScene definitions;
-    NativeTagBinding binding;
-    ai_cooked::AiCookedScene cooked;
-    ai_cooked::AiAssetWorld world;
 };
 
 } // namespace
@@ -374,7 +262,7 @@ TEST(SmartObjectComponent_DefinitionField) {
     ComponentEditTarget target{&world, &world.Objects().Types(), &scene.world.allocator, seat,
                                GeneratedType<SmartObjectComponent>::Id()};
     CHECK(BrokenEditFields<SmartObjectComponent>(target) == 0);
-    CHECK(target.CanEdit("definitionAsset"));
+    CHECK(target.CanEdit("definitionAsset") && target.CanEdit("definitionParameters"));
 
     // 편집하면 다시 로드하고, 등록한 동안은 편집할 수 없다.
     EditRecorder recorder(target);
@@ -383,7 +271,8 @@ TEST(SmartObjectComponent_DefinitionField) {
     world.FlushDeferredEditEffects();
     CHECK(scene.Pending(seat));
     REQUIRE(scene.Settle());
-    CHECK(scene.ObjectOf(seat).IsSet() && !target.CanEdit("definitionAsset"));
+    CHECK(scene.ObjectOf(seat).IsSet() && !target.CanEdit("definitionAsset") &&
+          !target.CanEdit("definitionParameters"));
 
     // 등록한 동안의 undo는 다음 등록부터 쓴다.
     const SmartObjectHandle object = scene.ObjectOf(seat);
@@ -403,6 +292,31 @@ TEST(SmartObjectComponent_DefinitionField) {
     CHECK(!scene.ObjectOf(seat).IsSet() && !scene.Pending(seat));
     REQUIRE(scene.Settle());
     CHECK(!scene.ObjectOf(seat).IsSet() && !scene.DefinitionOf(seat));
+}
+
+// 기다리는 동안 편집했어도 끝난 로드가 지금 값이면 그대로 등록하고, 미룬 다시 로드는 하지 않는다.
+TEST(SmartObjectComponent_EditWhileLoading) {
+    using namespace component_edit_test_support;
+    AssetSeatScene scene;
+    REQUIRE(scene.Open());
+    ObjectHandle seat;
+    REQUIRE(!scene.Seat(DefinitionScene::DefinitionId, seat).IsNull() && scene.Pending(seat));
+    World& world = scene.world.Current();
+    ComponentEditTarget target{&world, &world.Objects().Types(), &scene.world.allocator, seat,
+                               GeneratedType<SmartObjectComponent>::Id()};
+    REQUIRE(
+        target.EditAsset("definitionAsset", asset_test::FixedId(MissingDefinition)) &&
+        target.EditAsset("definitionAsset", asset_test::FixedId(DefinitionScene::DefinitionId)));
+    REQUIRE(scene.Settle());
+    world.FlushDeferredEditEffects();
+    const SmartObjectHandle object = scene.ObjectOf(seat);
+    CHECK(object.IsSet() && scene.logs.Total() == 0);
+
+    // 다음 등록도 같은 사본을 쓴다.
+    REQUIRE(scene.On(seat, [&](SmartObjectComponent& value) noexcept {
+        return scene.Objects().Unregister(value).IsOk() && scene.Objects().Register(value).IsOk();
+    }));
+    CHECK(scene.ObjectOf(seat).IsSet() && !scene.Pending(seat));
 }
 #endif
 

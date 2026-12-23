@@ -1,4 +1,4 @@
-#include "SmartObjectTestSupport.h"
+#include "SmartObjectParameterTestSupport.h"
 
 #include "../Private/SmartObjectsSettingsRegistration.h"
 
@@ -115,7 +115,12 @@ bool FillDefinition(DefinitionScene& scene) noexcept {
     slot->offset = SlotOffset;
     slot->rotation = Rotator<double>(0.0, 90.0, 0.0);
     slot->enabled = false;
-    return FillEngineData(scene, second) && scene.Require(definition.userTagFilter, "Player") &&
+    return AddParameter(scene, definition.parameters, 1, "Price", PropertyBagPropertyType::Int32) &&
+           definition.parameters.SetInt64("Price", SlotPrice).IsOk() &&
+           Bind(scene, 1, first,
+                {{TypeIdOf<SmartObjectSlotDefinition>(), "definitionData", 0},
+                 {TypeIdOf<TestSlotData>(), "price"}}) &&
+           FillEngineData(scene, second) && scene.Require(definition.userTagFilter, "Player") &&
            scene.AddTag(definition.activityTags, "Sit") &&
            scene.AddData(definition.definitionData, DefinitionPrice) &&
            scene.Add(scene.definition, &SmartObjectDefinition::defaultBehaviors,
@@ -215,6 +220,16 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     REQUIRE(condition != nullptr);
     CHECK(condition->conditionOperator == WorldConditionOperator::Or);
     CHECK(condition->expressionDepth == ConditionDepth && condition->invert);
+
+    // 매개변수와 binding이다.
+    const auto price = loaded->parameters.GetInt64("Price");
+    CHECK(price && price.Value() == SlotPrice);
+    REQUIRE(loaded->parameterBindings.Size() == 1);
+    const SmartObjectParameterBinding& binding = loaded->parameterBindings[0];
+    CHECK(binding.target.Handle() == loaded->slots[0]);
+    REQUIRE(binding.source.Size() == 1 && binding.path.Size() == 2);
+    CHECK(binding.source[0].field == ParameterId(1));
+    CHECK(binding.path[0].arrayIndex == 0 && binding.path[1].arrayIndex == PropertyBindingNoIndex);
 
     // 다시 저장한 byte가 같다.
     auto contents =

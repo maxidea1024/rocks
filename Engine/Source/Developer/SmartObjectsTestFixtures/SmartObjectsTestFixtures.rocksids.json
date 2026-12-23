@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::smart_object_fixture::TestCheckedData::level",
+      "id": "7952a9a7e37748e595484504738e2c6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::smart_object_fixture::TestIntrudingUser::slotHandle",
       "id": "b278a8d6ab4b437dac6e1a65e98e3423",
       "aliases": [],
@@ -96,6 +103,13 @@
       "kind": "type",
       "name": "rocks::smart_object_fixture::TestAbstractFilter",
       "id": "24b51b9f8b2541fb9342ca51a8768ede",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::smart_object_fixture::TestCheckedData",
+      "id": "3b36d8fc3ec54a22966e7cec99d46a80",
       "aliases": [],
       "retired": false
     },
