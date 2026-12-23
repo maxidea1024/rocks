@@ -30,7 +30,15 @@ static_assert(sizeof(UiMaterialShapeNames) / sizeof(UiMaterialShapeNames[0]) ==
                   UiMaterialShapeCount,
               "UiMaterialShapeNames must list every UiMaterialShape");
 constexpr shader::ShaderPermutationDimension UiMaterialPixelDimensions[] = {
-    shader::ShaderPermutationDimension::Enum("UI_MATERIAL_SHAPE", UiMaterialShapeNames)};
+    shader::ShaderPermutationDimension::Enum("UI_MATERIAL_SHAPE", UiMaterialShapeNames),
+    shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA")};
+
+// 그림을 만드는 픽셀 셰이더의 순열이다(53.8절 4항). 순서는 UiPixelPermutation과 같다.
+constexpr shader::ShaderPermutationDimension UiOutputDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA")};
+constexpr shader::ShaderPermutationDimension UiSourceDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA"),
+    shader::ShaderPermutationDimension::Bool("UI_SOURCE_GAMMA")};
 
 constexpr shader::ShaderTypeDesc Vertex(shader::ShaderTypeName name, StringView path) noexcept {
     return shader::MakeShaderTypeDesc(name, path, name.name, shader::ShaderStageVertex,
@@ -40,6 +48,22 @@ constexpr shader::ShaderTypeDesc Vertex(shader::ShaderTypeName name, StringView 
 constexpr shader::ShaderTypeDesc Pixel(shader::ShaderTypeName name, StringView path) noexcept {
     return shader::MakeShaderTypeDesc(name, path, name.name, shader::ShaderStagePixel,
                                       shader::ShaderTypeOwner::Engine);
+}
+
+// 대상 공간에 맞춰 부호화하는 픽셀 셰이더다.
+constexpr shader::ShaderTypeDesc OutputPixel(shader::ShaderTypeName name,
+                                             StringView path) noexcept {
+    shader::ShaderTypeDesc desc = Pixel(name, path);
+    desc.permutation.dimensions = UiOutputDimensions;
+    return desc;
+}
+
+// 읽는 텍스처의 공간도 고르는 픽셀 셰이더다.
+constexpr shader::ShaderTypeDesc SourcePixel(shader::ShaderTypeName name,
+                                             StringView path) noexcept {
+    shader::ShaderTypeDesc desc = Pixel(name, path);
+    desc.permutation.dimensions = UiSourceDimensions;
+    return desc;
 }
 
 // UI 머티리얼 pass 타입이다(정점 입력 축 없음 — UE FMaterialShader).
@@ -58,12 +82,13 @@ constexpr shader::ShaderTypeDesc MaterialPixelPass() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc SolidVertexDesc = Vertex(UiSolidVertexType, ElementsPath);
-constexpr shader::ShaderTypeDesc SolidPixelDesc = Pixel(UiSolidPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc SolidPixelDesc = OutputPixel(UiSolidPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc ImageVertexDesc = Vertex(UiImageVertexType, ElementsPath);
-constexpr shader::ShaderTypeDesc ImagePixelDesc = Pixel(UiImagePixelType, ElementsPath);
-constexpr shader::ShaderTypeDesc MaskPixelDesc = Pixel(UiMaskPixelType, ElementsPath);
-constexpr shader::ShaderTypeDesc RetainedPixelDesc = Pixel(UiRetainedPixelType, ElementsPath);
-constexpr shader::ShaderTypeDesc AlphaMaskPixelDesc = Pixel(UiAlphaMaskPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc ImagePixelDesc = SourcePixel(UiImagePixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc MaskPixelDesc = OutputPixel(UiMaskPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc RetainedPixelDesc = SourcePixel(UiRetainedPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc AlphaMaskPixelDesc =
+    OutputPixel(UiAlphaMaskPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc BlurVertexDesc = Vertex(UiBlurVertexType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurPixelDesc = Pixel(UiBlurPixelType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurResamplePixelDesc =
@@ -78,15 +103,16 @@ constexpr shader::ShaderTypeDesc GlassVertexDesc = Vertex(UiGlassVertexType, Gla
 constexpr shader::ShaderTypeDesc GlassPixelDesc = Pixel(UiGlassPixelType, GlassPath);
 constexpr shader::ShaderTypeDesc RoundedBoxVertexDesc =
     Vertex(UiRoundedBoxVertexType, RoundedBoxPath);
-constexpr shader::ShaderTypeDesc RoundedBoxPixelDesc = Pixel(UiRoundedBoxPixelType, RoundedBoxPath);
+constexpr shader::ShaderTypeDesc RoundedBoxPixelDesc =
+    OutputPixel(UiRoundedBoxPixelType, RoundedBoxPath);
 constexpr shader::ShaderTypeDesc LineVertexDesc = Vertex(UiLineVertexType, LinesPath);
-constexpr shader::ShaderTypeDesc LinePixelDesc = Pixel(UiLinePixelType, LinesPath);
+constexpr shader::ShaderTypeDesc LinePixelDesc = OutputPixel(UiLinePixelType, LinesPath);
 constexpr shader::ShaderTypeDesc DistanceFieldTextVertexDesc =
     Vertex(UiDistanceFieldTextVertexType, DistanceFieldTextPath);
 constexpr shader::ShaderTypeDesc SdfTextPixelDesc =
-    Pixel(UiSdfTextPixelType, DistanceFieldTextPath);
+    OutputPixel(UiSdfTextPixelType, DistanceFieldTextPath);
 constexpr shader::ShaderTypeDesc MsdfTextPixelDesc =
-    Pixel(UiMsdfTextPixelType, DistanceFieldTextPath);
+    OutputPixel(UiMsdfTextPixelType, DistanceFieldTextPath);
 constexpr shader::ShaderTypeDesc PlaneVertexDesc = Vertex(UiWorldPlaneVertexType, PlanePath);
 constexpr shader::ShaderTypeDesc PlanePixelDesc = Pixel(UiWorldPlanePixelType, PlanePath);
 constexpr shader::ShaderTypeDesc PlaneVelocityPixelDesc =
@@ -124,8 +150,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&SolidVertexDesc,
                                                    &HdrCompositePixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
-                                            const shader::ShaderTypeName& type) noexcept {
-    auto entry = shaders.FindEntry(type.hash);
+                                            const shader::ShaderTypeName& type,
+                                            uint32 permutation) noexcept {
+    auto entry = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!entry) {
         return Result<graphics::ShaderHandle>::Failure(entry.Error());
     }
@@ -195,17 +222,16 @@ Result<uint32> UiPixelConstantBufferSlot(render::ShaderSet& shaders,
     return graphics::FindConstantBufferSlot(*layout, name);
 }
 
-Result<graphics::PipelineHandle> CreateUiPipeline(graphics::Device& device,
-                                                  render::ShaderSet& shaders,
-                                                  const shader::ShaderTypeName& vertex,
-                                                  const shader::ShaderTypeName& pixel,
-                                                  graphics::PipelineDesc desc) noexcept {
-    auto vs = DeviceShader(shaders, vertex);
+Result<graphics::PipelineHandle>
+CreateUiPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                 const shader::ShaderTypeName& vertex, const shader::ShaderTypeName& pixel,
+                 graphics::PipelineDesc desc, uint32 pixelPermutation) noexcept {
+    auto vs = DeviceShader(shaders, vertex, 0);
     if (!vs) {
         return Result<graphics::PipelineHandle>::Failure(vs.Error());
     }
 
-    auto ps = DeviceShader(shaders, pixel);
+    auto ps = DeviceShader(shaders, pixel, pixelPermutation);
     if (!ps) {
         return Result<graphics::PipelineHandle>::Failure(ps.Error());
     }

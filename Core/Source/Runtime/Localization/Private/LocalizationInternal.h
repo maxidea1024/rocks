@@ -13,8 +13,8 @@ enum class TextKind : uint8 {
     Invariant,
     Localized,
     Format,
-    // Text::Integer의 locale 독립 ASCII 10진 표기다(해석은 Invariant와 같고, 저장할 수 있는 형태가
-    // 아닌 것만 다르다 — 리플렉션 B9l TryGetPersistentForm).
+    // Text::Integer의 locale 독립 ASCII 10진 표기다(해석은 Invariant와 같고, 저장은 잎 형태가
+    // 아니라 이력으로 한다 — TextHistory.h).
     Integer,
     // Format에 넘긴 숫자 인자다(정수·실수). 해석이 언어 규칙으로 표기하고 복수형을 고른다. source는
     // locale 독립 10진 표기다(비교·진단용).
@@ -208,6 +208,17 @@ uint64 InternedLiteralAddressCapacity() noexcept;
 // 프로세스 수명 allocator이고, 시험이 ScopedTextAllocatorOverride로 바꾼 동안은 그
 // allocator다(실패를 돌려준다).
 Allocator& CurrentTextAllocator() noexcept;
+
+// 노드 하나(참조 1)를 지금 문구 allocator에 만든다. 기본 문구 allocator는 실패하면 Fatal이므로
+// 실패는 시험이 ScopedTextAllocatorOverride로 바꾼 동안에만 돌아온다(아래 만들기 함수들도 같다).
+Result<TextNode*> NewTextNode(TextKind kind) noexcept;
+// 원문을 가진 노드다. source는 검사(UTF-8·한도)를 마친 값이다.
+Result<TextNode*> NewTextSourceNode(TextKind kind, StringView source) noexcept;
+// kind는 Integer(Text::Integer — ASCII 표기) 또는 Number(서식 숫자 인자)다.
+Result<TextNode*> NewSignedTextNode(int64 value, TextKind kind) noexcept;
+// 부호 없는 정수·실수의 서식 숫자 인자(Number)다.
+Result<TextNode*> NewUnsignedTextNode(uint64 value) noexcept;
+Result<TextNode*> NewRealTextNode(double value) noexcept;
 
 Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;

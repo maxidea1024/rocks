@@ -2461,6 +2461,10 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    if (auto checked = CheckMaterialSettings(); !checked) {
+        return checked;
+    }
+
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
     }

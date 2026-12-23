@@ -2,6 +2,7 @@
 
 #include <Core/Guid.h>
 #include <Core/Text/Name.h>
+#include <GraphView/GraphAssetField.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphPinValue.h>
 
@@ -32,6 +33,9 @@ public:
     // 키 초점을 캔버스로 돌려준다(편집기 Esc — GD-V56). 돌려주지 못하면(Application 밖·초점
     // 거부) Warning을 남기고 false다.
     virtual bool ReturnPinValueFocus(uint32 user) noexcept = 0;
+    // 에셋을 고르는 칸을 만든다. 호스트가 공장을 주지 않았으면 element가 비어 있다. 오류: 공장의
+    // 오류.
+    virtual Result<GraphAssetField> MakeAssetField(GraphAssetFieldArgs&& args) noexcept = 0;
 
 protected:
     ~GraphPinValueSink() noexcept = default;

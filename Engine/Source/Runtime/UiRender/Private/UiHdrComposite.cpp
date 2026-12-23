@@ -1,4 +1,5 @@
 #include "UiTargetFormat.h"
+#include "UiTargetSpace.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <RenderBase/FullscreenPass.h>
@@ -131,7 +132,8 @@ Result<void> UiHdrComposite::AddPass(render::RenderGraph& graph, graphics::Devic
     }
 
     if (!inputs.swapChain.IsNull()) {
-        accesses.SwapChainTarget(inputs.swapChain, render::GraphLoadAction::DontCare);
+        accesses.SwapChainTarget(inputs.swapChain, render::GraphLoadAction::DontCare, {},
+                                 detail::SwapChainEncodingOf(inputs.format));
     } else {
         accesses.RenderTarget(inputs.target, render::GraphLoadAction::DontCare);
     }

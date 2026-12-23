@@ -7,6 +7,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Text/String.h>
 #include <DedicatedServer/ServerLoop.h>
+#include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/GameStartConfig.h>
 #include <HostConfig/HostSettings.h>
@@ -14,6 +15,7 @@
 #include <LogHost/LogHost.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetGame/NetInstanceSubsystem.h>
 #include <NetSession/NetSessionSettings.h>
 #include <Projects/EngineDirectory.h>
 #include <Projects/ProjectLocation.h>
@@ -154,6 +156,24 @@ int FailServerStage(StringView stage, ErrorCode error) noexcept {
     return ServerExitFailed;
 }
 
+net::NetTickStats ReadLoopStats(void* context) noexcept {
+    const ServerLoopStats& stats = static_cast<const ServerLoop*>(context)->Stats();
+    return {.droppedTicks = stats.droppedTicks,
+            .overrunTicks = stats.overrunTicks,
+            .lastTickNs = stats.lastTickNanoseconds,
+            .measuredHz = stats.measuredTickRate};
+}
+
+// 루프가 잰 값을 net.tick.* 통계로 낸다. 네트워크 Subsystem을 뺀 게임이면 아무 일도 없다.
+void PublishLoopStats(GameInstanceClient& client, ServerLoop& loop) noexcept {
+    auto published = client.WithInstance([&loop](GameInstance& game) noexcept {
+        if (auto* network = game.GetSubsystem<net::NetInstanceSubsystem>()) {
+            network->Host().SetTickStatsSource(&ReadLoopStats, &loop);
+        }
+    });
+    (void)published;
+}
+
 // 엔진을 만들어 끝까지 돌린다. 모듈의 호스트 단계가 시작해 있어야 한다.
 int RunServerEngine(const ServerRun& run) noexcept {
     Allocator& allocator = run.context.DefaultAllocator();
@@ -212,6 +232,7 @@ int RunServerEngine(const ServerRun& run) noexcept {
         return ServerExitFailed;
     }
 
+    PublishLoopStats(client, loop);
     Log::Info(LogDedicatedServer, "{Server} is running map {Map} at {TickRate} ticks per second",
               StringView(run.desc.name), start.Game().defaultMap.name, loop.TickRate());
     const bool ran = static_cast<bool>(engine.Run());

@@ -8,6 +8,8 @@
 //
 // 엔트리: UiDistanceFieldTextVertex, UiSdfTextPixel(한 채널 거리), UiMsdfTextPixel(rgb 중앙값).
 
+#include "/Engine/Private/Ui/UiOutput.rsh"
+
 struct UiDistanceFieldConstants {
     float4 screen;
     float4 params;
@@ -54,7 +56,7 @@ float4 UiDistanceFieldColor(UiDistanceFieldOutput input, float distance) {
     const float screenDistance = (distance - Draw.params.z) * UiDistanceFieldScreenSpread(input.uv);
     float4 color = input.color;
     color.a *= saturate(screenDistance + 0.5);
-    return color;
+    return UiOutputColor(color);
 }
 
 float4 UiSdfTextPixel(UiDistanceFieldOutput input) : SV_Target0 {

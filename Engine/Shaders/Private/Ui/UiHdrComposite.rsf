@@ -4,7 +4,7 @@
 //
 // 텍스처(둘 다 대상 크기, Load로 읽는다):
 //   UiHdrScene: 선형 sRGB 원색, 1.0 = paper white. 1보다 밝거나 음수일 수 있다.
-//   UiHdrLayer: 선형 sRGB 원색, 알파를 미리 곱한 UI다.
+//   UiHdrLayer: sRGB로 부호화한 값끼리 섞고 알파를 미리 곱한 UI다(UiToolkit 53.8절 감마 대상).
 //
 // 그리기 상수:
 //   row0–row2: xyz는 색각 행렬의 행이다. w는 차례로 장면 1.0의 nit, UI 1.0의 nit, UI 신호의 곡선(1이면
@@ -66,21 +66,21 @@ float3 UiBlendNits(float3 scene, float4 ui) {
     return result;
 }
 
-// 두 층을 0–1에서 덮은 SDR 색(선형 sRGB)이다. SDR 창에 그린 것과 같다.
+// 두 층을 0–1에서 덮은 SDR 색이다. 부호화한 값끼리 섞어 SDR 창에 그린 것과 같다.
 float3 UiCompositeSdr(float3 scene, float4 layer) {
-    float3 color = saturate(scene) * (1.0 - layer.a) + layer.rgb;
+    float3 color = LinearToSrgb(saturate(scene)) * (1.0 - layer.a) + layer.rgb;
     if (Draw.options.z > 0.5) {
-        color = UiApplyColorVision(color);
+        color = float3(dot(Draw.row0.xyz, color), dot(Draw.row1.xyz, color), dot(Draw.row2.xyz, color));
     }
 
     color = saturate(color);
-    return lerp(color, LinearToSrgb(color), Draw.options.w);
+    return lerp(SrgbToLinear(color), color, Draw.options.w);
 }
 
 float3 UiCompositeHdr(float2 pixel, float3 scene, float4 layer) {
     const float inverseAlpha = layer.a > 0.0 ? 1.0 / layer.a : 0.0;
     const float3 straight = saturate(layer.rgb * inverseAlpha);
-    const float3 light = lerp(PowPositive(LinearToSrgb(straight), UiSignalGamma), straight, Draw.row2.w);
+    const float3 light = lerp(PowPositive(straight, UiSignalGamma), SrgbToLinear(straight), Draw.row2.w);
     const float4 ui = float4(mul(Rec709ToRec2020, light) * Draw.row1.w, layer.a);
     float3 nits = UiBlendNits(mul(Rec709ToRec2020, scene) * Draw.row0.w, ui);
     if (Draw.options.z > 0.5) {

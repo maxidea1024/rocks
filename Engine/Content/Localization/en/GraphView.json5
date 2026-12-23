@@ -348,6 +348,9 @@
     "GraphView.PinValue.Change": {
       "source": "Change Pin Value"
     },
+    "GraphView.PinValue.ChangeAsset": {
+      "source": "Change Asset Pin Value"
+    },
     "GraphView.PinValue.ChangeBool": {
       "source": "Change Bool Pin Value"
     },

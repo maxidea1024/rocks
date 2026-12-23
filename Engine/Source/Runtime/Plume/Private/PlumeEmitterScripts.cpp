@@ -99,12 +99,19 @@ Result<void> PlumeEmitterScripts::Load(const PlumeCompiledSystemData& data, int3
         }
     }
 
+    if (auto bound = boundsCalculators_.Bind(settings.boundsCalculators, emitter.particleLayout);
+        !bound) {
+        return bound;
+    }
+
     spawnInput_ = HasNoInputs(spawnProgram_.DataSet(ScriptParticleDataSet))
                       ? ParticleBindingInput::None
                       : ParticleBindingInput::Destination;
     compiled_ = &emitter;
     emitterIndex_ = emitterIndex;
     settings_ = settings;
+    // 서술은 Load 동안만 유효하다(열 번호로 풀어 boundsCalculators_에 두었다).
+    settings_.boundsCalculators = {};
     return Result<void>::Success();
 }
 
@@ -138,6 +145,10 @@ const PlumeScriptInputPlan& PlumeEmitterScripts::SpawnPlan() const noexcept {
 
 const PlumeScriptInputPlan& PlumeEmitterScripts::UpdatePlan() const noexcept {
     return plans_[UpdatePlanIndex];
+}
+
+const PlumeEmitterBoundsCalculators& PlumeEmitterScripts::BoundsCalculators() const noexcept {
+    return boundsCalculators_;
 }
 
 } // namespace rocks

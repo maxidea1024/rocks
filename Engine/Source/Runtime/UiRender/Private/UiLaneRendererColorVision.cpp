@@ -1,4 +1,5 @@
 #include "UiTargetFormat.h"
+#include "UiTargetSpace.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <RenderBase/FullscreenPass.h>
@@ -91,7 +92,8 @@ Result<void> UiLaneRenderer::AddColorVisionPass(render::RenderGraph& graph,
     }
 
     render::GraphPassAccesses accesses(graph);
-    accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Load);
+    accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Load, {},
+                             detail::SwapChainEncodingOf(format_));
     if (accesses.Error() != ErrorCode::None) {
         return Result<void>::Failure(accesses.Error());
     }

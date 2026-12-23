@@ -713,7 +713,7 @@ Result<void> DecodeEntries(const ErasedMapShape& shape, ConstructionContext* con
             return reported;
         }
 
-        if (!TryAdd(textBytes, parsed.text.ByteCount(), textBytes)) {
+        if (!TryAdd(textBytes, ParsedTextBytes(parsed), textBytes)) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 

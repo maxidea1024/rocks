@@ -188,7 +188,7 @@ TEST(InspectorText_CommitKeepsForms) {
 }
 
 // 메뉴 동작: Localize 끄기·켜기(바꿀 것이 없는 대상은 그대로), Code Text 고르기(원문 읽기 전용),
-// Unlink(같은 원문의 새 id), 읽기 전용 줄, 읽기 전용 행·저장할 수 없는 값의 거부.
+// Unlink(같은 원문의 새 id), 읽기 전용 줄, 읽기 전용 행·잎 형태가 없는 값의 거부.
 TEST(InspectorText_MenuActions) {
     CodeRegistryScope registryScope;
     Fixture fixture;
@@ -272,7 +272,7 @@ TEST(InspectorText_MenuActions) {
     CHECK(!menu.CanUnlink());
     CHECK(menu.Unlink().Error() == ErrorCode::PermissionDenied);
 
-    // 저장할 수 없는 값(숫자 이력)은 모든 동작이 꺼진다.
+    // 잎 형태가 없는 값(숫자 이력)은 모든 동작이 꺼진다.
     SetLabel(fixture, probe, Text::Integer(3));
     source.ReadValues();
     REQUIRE(menu.Refresh().IsOk());

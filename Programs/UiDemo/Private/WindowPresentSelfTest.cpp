@@ -2,6 +2,8 @@
 #include "SurfaceSelfTest.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/ScopeExit.h>
 #include <PlatformWindow/Window.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/PaintList.h>
@@ -118,7 +120,8 @@ bool DrawWithColorVision(render::RenderFrameContext& context, UiLaneRenderer& ui
         }
 
         render::GraphPassAccesses accesses(graph);
-        accesses.SwapChainTarget(ui.WindowSwapChain(target.window), render::GraphLoadAction::Load);
+        accesses.SwapChainTarget(ui.WindowSwapChain(target.window), render::GraphLoadAction::Load,
+                                 {}, graphics::SwapChainEncoding::Raw);
         auto added = graph.AddPass(ColorVisionCaptureName, render::GraphPassKind::Raster,
                                    render::GraphPassFlags::HasSideEffects, accesses,
                                    [capture, &copied](render::GraphPassContext& pass) noexcept {
@@ -174,7 +177,7 @@ StringView CheckColorVision(render::RenderFrameContext& context, UiLaneRenderer&
     graphics::TextureDesc desc;
     desc.width = target.width;
     desc.height = target.height;
-    desc.format = graphics::PixelFormat::RGBA8UnormSrgb;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
     desc.usage = graphics::TextureUsage::RenderTarget;
     auto capture = context.Device().CreateTexture(desc, {});
     if (!capture) {
@@ -209,6 +212,100 @@ StringView CheckColorVision(render::RenderFrameContext& context, UiLaneRenderer&
     ui.SetColorVision(previous);
     context.Device().Retire(capture.Value());
     return failed;
+}
+
+// 창에 그린 byte를 읽는 검사의 바탕·반투명 색, 허용 오차(byte)다.
+constexpr Color WindowBackdrop{0x10, 0x10, 0x14, 0xFF};
+constexpr Color WindowBlendColor{0xFF, 0xFF, 0xFF, 0x0D};
+constexpr float WindowBlendTolerance = 1.0f;
+constexpr usize WindowRgbaBytes = 4;
+TraceScopeName WindowReadbackName("WindowReadback");
+// 회전 clip의 기울기(cos·sin — 약 10도)와 창을 모두 덮는 한 변이다.
+constexpr float ClipCosine = 0.98480775f;
+constexpr float ClipSine = 0.17364818f;
+constexpr float ClipSide = 200.0f;
+
+bool SameWithinTolerance(Span<const uint8> a, Span<const uint8> b) noexcept {
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < a.Size(); ++index) {
+        if (math::Abs(static_cast<int32>(a[index]) - static_cast<int32>(b[index])) > 1) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// WindowBackdrop으로 지운 창에 반투명 상자(와 오른쪽 아래 불투명 상자)를 그리고, 창에 보이는 byte를
+// 읽는다. rotatedClip이면 창을 모두 덮는 회전 clip 안에서 그린다(그림은 같고 창 pass만 중간
+// 텍스처를 거친다 — 45.7절 SH-F4).
+bool ReadWindowFrame(render::RenderFrameContext& context, render::GraphResourcePool& pool,
+                     UiLaneRenderer& ui, const UiFrameTarget& window, bool rotatedClip,
+                     Array<uint8>& rgba) noexcept {
+    const Vec2 size{static_cast<float>(window.width), static_cast<float>(window.height)};
+    PaintList list(ui.GetAllocator());
+    const Geometry clip =
+        Geometry::Root({ClipSide, ClipSide}, {ClipCosine, -ClipSine, ClipSine, ClipCosine,
+                                              (size.x - ClipSide * (ClipCosine - ClipSine)) / 2,
+                                              (size.y - ClipSide * (ClipCosine + ClipSine)) / 2});
+    if (rotatedClip && !list.PushClip(clip)) {
+        return false;
+    }
+
+    const PaintBox translucent{Geometry::Root(size, {}), LinearColor::FromSRGB(WindowBlendColor),
+                               0};
+    const PaintBox opaque{Geometry::Root({4, 4}, {1, 0, 0, 1, size.x - 6, size.y - 6}),
+                          BlurProbeColor, 1};
+    DrawBatch batch(ui.GetAllocator());
+    Array<UiFrameTexture> textures(ui.GetAllocator());
+    if (!list.TryAddBox(translucent) || !list.TryAddBox(opaque) || !batch.Build(list) ||
+        (batch.ClipZones().Size() != 0) != rotatedClip ||
+        !textures.TryResize(batch.Commands().Size())) {
+        return false;
+    }
+
+    UiFrameTarget target = window;
+    target.clear = LinearColor::FromSRGB(WindowBackdrop);
+    target.batch.vertices = batch.Vertices();
+    target.batch.indices = batch.Indices();
+    target.batch.commands = batch.Commands();
+    target.batch.clipZones = batch.ClipZones();
+    target.batch.textures = textures.View();
+
+    graphics::Device& device = context.Device();
+    graphics::TextureDesc desc;
+    desc.width = window.width;
+    desc.height = window.height;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto copy = device.CreateTexture(desc, {});
+    if (!copy) {
+        return false;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        device.Retire(copy.Value());
+    };
+    render::RenderGraph graph(render::MakeRenderGraphDesc(context, pool));
+    if (!ui.AddPasses(graph, context, target)) {
+        return false;
+    }
+
+    render::GraphPassAccesses accesses(graph);
+    accesses.SwapChainTarget(ui.WindowSwapChain(window.window), render::GraphLoadAction::Load, {},
+                             graphics::SwapChainEncoding::Raw);
+    const graphics::TextureHandle destination = copy.Value();
+    auto added = graph.AddPass(WindowReadbackName, render::GraphPassKind::Raster,
+                               render::GraphPassFlags::HasSideEffects, accesses,
+                               [destination](render::GraphPassContext& pass) noexcept {
+                                   (void)pass.Commands().CopyPassTarget(destination);
+                               });
+    return added && graph.Execute() &&
+           rgba.TryResize(static_cast<usize>(window.width) * window.height * WindowRgbaBytes) &&
+           device.ReadPixels(destination, rgba.View());
 }
 
 // 렌더 lane 프레임에서 창 pass의 스왑 체인 공유 규칙을 본다(Docs/Design/UiToolkit 18.4절 —
@@ -287,6 +384,30 @@ void CheckWindowPresentOnLane(render::RenderFrameContext& context,
 
         if (ui.BackdropCopyFailures() != failures) {
             return finish("a window backdrop blur could not copy the swap chain back buffer");
+        }
+    }
+
+    {
+        // 창에 보이는 byte: 회전 clip이 있으면 중간 텍스처를 거쳐 백버퍼로 옮긴다. 바로 그린
+        // 프레임과 같고, 반투명은 부호화된 값으로 섞인다(53.8절).
+        Array<uint8> direct(ui.GetAllocator());
+        Array<uint8> throughTarget(ui.GetAllocator());
+        if (!ReadWindowFrame(context, pool, ui, target, false, direct) ||
+            !ReadWindowFrame(context, pool, ui, target, true, throughTarget)) {
+            return finish("a window frame could not be read back");
+        }
+
+        if (!SameWithinTolerance(direct.View(), throughTarget.View())) {
+            return finish("a window frame with a rotated clip differs from the direct frame");
+        }
+
+        const usize center =
+            (static_cast<usize>(task.height / 2) * task.width + task.width / 2) * WindowRgbaBytes;
+        const float alpha = static_cast<float>(WindowBlendColor.a) / 255.0f;
+        const float expected = static_cast<float>(WindowBlendColor.r) * alpha +
+                               static_cast<float>(WindowBackdrop.r) * (1.0f - alpha);
+        if (math::Abs(static_cast<float>(direct[center]) - expected) > WindowBlendTolerance) {
+            return finish("a translucent box on the window is not blended in encoded values");
         }
     }
 

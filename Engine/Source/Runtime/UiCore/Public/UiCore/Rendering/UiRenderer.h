@@ -44,8 +44,9 @@ public:
     virtual Result<void> DestroyWindowSurface(UiWindowSurfaceId surface) noexcept = 0;
 
     // 텍스처를 만든다. pixels는 비었거나(렌더 타깃·나중에 채울 갱신 텍스처) 위에서 아래 순서의 전체
-    // 픽셀(width × height × 형식 byte)이다. 크기가 틀리거나 렌더 타깃이 픽셀을 받거나 Rgba8Srgb가
-    // 아니거나 형식이 External(바깥 텍스처 — 구현의 등록 함수로 잇는다)이면 InvalidArgument다.
+    // 픽셀(width × height × 형식 byte)이다. 크기가 틀리거나 렌더 타깃이 픽셀을 받거나 형식이
+    // Rgba8·Rgba8Srgb가 아니거나 External(바깥 텍스처 — 구현의 등록 함수로 잇는다)이면
+    // InvalidArgument다.
     virtual Result<UiTextureId> CreateTexture(const UiTextureDesc& desc,
                                               Span<const uint8> pixels) noexcept = 0;
     // 내용 전체를 바꾼다(영역 갱신은 Graphics 업로드 ring GX8 뒤). 정적 텍스처·렌더 타깃은
@@ -162,9 +163,11 @@ public:
     // 값이 달라지면 목록이 같아도 다시 제출한다.
     uint64 OutputRevision() const noexcept;
 
-    // 렌더 타깃(UiTextureUsage::RenderTarget, 형식 Rgba8Srgb)을 만든다.
-    Result<UiTextureId> CreateRenderTarget(uint32 width, uint32 height,
-                                           UiTextureSampling sampling) noexcept;
+    // 렌더 타깃(UiTextureUsage::RenderTarget)을 만든다. blendSpace가 형식을 정한다(Gamma는 Rgba8,
+    // Linear는 Rgba8Srgb). 창에 보일 UI는 Gamma, 3D 장면이 그리거나 읽는 타깃은 Linear다.
+    Result<UiTextureId>
+    CreateRenderTarget(uint32 width, uint32 height, UiTextureSampling sampling,
+                       UiTargetBlendSpace blendSpace = UiTargetBlendSpace::Gamma) noexcept;
 
     // 그리기 버퍼를 얻는다(UE AcquireDrawBuffer). 비워져 있다. 반환하기 전에 다시 얻으면 Busy다.
     Result<UiDrawBuffer*> AcquireDrawBuffer() noexcept;

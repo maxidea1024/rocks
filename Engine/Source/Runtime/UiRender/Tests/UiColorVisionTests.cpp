@@ -57,7 +57,7 @@ TEST(UiRender_ColorVisionAddsOneWindowPass) {
                                                &testing::FillUiLayout);
     REQUIRE(shaders.ready && swapped.ready);
     REQUIRE(bench.Start());
-    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::BgraWindow));
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::LinearWindow));
     const usize fixedPipelines = bench.device.LivePipelines();
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -97,7 +97,7 @@ TEST(UiRender_ColorVisionAddsOneWindowPass) {
         CHECK(bench.device.PresentCount() == presents + 1);
         // 사본은 창 형식이고, 오프스크린 대상에는 걸지 않는다.
         REQUIRE(bench.device.CopyPassTargetFormats().Size() == 1);
-        CHECK(bench.device.CopyPassTargetFormats()[0] == testing::BgraWindow);
+        CHECK(bench.device.CopyPassTargetFormats()[0] == testing::LinearWindow);
         CHECK(bench.device.LivePipelines() == fixedPipelines + 1);
         REQUIRE(draw());
         CHECK(bench.device.LivePipelines() == fixedPipelines + 1);

@@ -132,7 +132,7 @@ view 하나의 후처리는 볼륨 다음에 카메라 쪽 층을 쌓아 정한�
 PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "control rotation 그대로 FaceRotation"을 바꾼다:
 
 1. 입력 전달 뒤 무시 수가 0보다 크면 모은 입력을 0으로 한다(UE `PostProcessInput` — `PC:2783`).
-2. pause가 아니고 `IsLocalController()`면(네트워크 단계 전에는 늘 참 — ERD86): view = `ControlRotation()`, delta = 모은 입력. CameraDirector가 있으면 `ProcessViewRotation(dt, view, delta)`: modifier(37.4절) → `view += delta` → 시점 제한. `SetControlRotation(view)` → 조종 Pawn이 있으면 `FaceRotation(view, dt)`. Pawn이 없어도(관전·대기) control rotation은 바뀐다(UE와 같다).
+2. pause가 아니고 `IsLocalController()`면(접속한 사람의 것만 거짓 — ERD190): view = `ControlRotation()`, delta = 모은 입력. CameraDirector가 있으면 `ProcessViewRotation(dt, view, delta)`: modifier(37.4절) → `view += delta` → 시점 제한. `SetControlRotation(view)` → 조종 Pawn이 있으면 `FaceRotation(view, dt)`. Pawn이 없어도(관전·대기) control rotation은 바뀐다(UE와 같다).
 3. pause여도 모은 입력을 0으로 한다(UE pause 경로 `PC:5512`·`TickActor` 끝 `PC:5688` — 재개 때 몰아 들어가지 않는다).
 
 시점 제한(UE `LimitViewPitch`·`Yaw`·`Roll` — `PCM:1104–1120`): 축마다 `Rotator::ClampAxis(ClampAngle(angle, min, max))`. 결과는 [0, 360)이다(pitch −30은 330으로 남는다 — UE와 같다. 이 값을 읽는 Rocks 코드는 헤엄 탈출 pitch 비교 하나이고 UE `CheckWaterJump`도 같은 값을 비교한다). 편집 속성 `viewPitchMin`·`viewPitchMax`(−89.9·89.9), `viewYawMin`·`viewYawMax`(0·359.999), `viewRollMin`·`viewRollMax`(−89.9·89.9)와 setter를 둔다(UE 생성자 `PCM:58–63`). `ClampAngle`은 Core `Rotator::ClampAngle`로 더한다(UE `FMath::ClampAngle` — 범위 가운데에서 짧은 쪽으로 잰 편차를 반폭으로 자른다). XR 머리 추적 예외는 XR 단계 때다.

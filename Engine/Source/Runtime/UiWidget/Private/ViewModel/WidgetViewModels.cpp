@@ -4,6 +4,7 @@
 #include "ViewModelInstanceSetup.h"
 #include "ViewModelSourcePathWatch.h"
 #include "ViewModelSourcePreparation.h"
+#include "ViewModelVectorBinding.h"
 #include <UiWidget/ViewModel/WidgetViewModels.h>
 #include <UiWidget/ViewModel/WidgetViewModels.generated.h>
 #include <UiWidget/Binding/WidgetModelConnections.h>
@@ -65,6 +66,22 @@ Result<void> ApplyViewModelListItems(ObjectRegistry& objects, ObjectHandle end, 
 
     return guard != nullptr ? guard->RunItems(objects, list, items.View())
                             : ViewModelBindingGuard::ApplyItems(objects, list, items.View());
+}
+
+// 칸 넷짜리 struct 결합의 setter다(53.7.5절 6항 c). 통지 값은 쓰지 않고 source에서 결합 경로의 지금
+// 끝 객체를 찾아 읽는다. 끝이 비었으면 아무것도 하지 않는다(빈 끝 Warning은 부르는 쪽 몫).
+WidgetFieldBindings::Setter ViewModelVectorSetter(const SharedPtr<const ViewModelViewData>& view,
+                                                  usize binding, ObjectHandle source) noexcept {
+    return WidgetFieldBindings::Setter::CreateLambda(
+        [view, binding, source](ObjectRegistry& objects, ObjectHandle target,
+                                const FieldValue&) noexcept -> Result<void> {
+            const CompiledViewModelBinding& compiled = view->bindings[binding];
+            const ObjectHandle end = ViewModelSourcePathWatch::Walk(
+                objects, source, Span<const Guid>(compiled.sourcePath, compiled.sourcePathLength));
+            return end.IsNull() ? Result<void>::Success()
+                                : ApplyViewModelVector(objects, end, compiled.sourceField,
+                                                       compiled.vector, target);
+        });
 }
 
 } // namespace
@@ -445,9 +462,14 @@ void WidgetViewModels::RunDeferredKey(ObjectRegistry& objects, usize key) noexce
     }
 
     FieldValue value(nodes_.GetAllocator());
-    const PathStep step{toSource ? compiled.targetField : compiled.sourceField};
-    auto read = PathRead(objects, objects.OwnerAccess(), PathTarget(toSource ? target : source),
-                         PropertyPath{{&step, 1}}, value);
+    Result<void> read = Result<void>::Success();
+    // 칸 넷짜리 struct 결합은 setter가 소스를 읽는다(53.7.5절 6항 c).
+    if (compiled.vector.write == nullptr) {
+        const PathStep step{toSource ? compiled.targetField : compiled.sourceField};
+        read = PathRead(objects, objects.OwnerAccess(), PathTarget(toSource ? target : source),
+                        PropertyPath{{&step, 1}}, value);
+    }
+
     Result<void> applied = read ? guard->Run(objects, toSource ? source : target, value)
                                 : Result<void>::Failure(read.Error());
     if (!applied) {
@@ -1050,6 +1072,14 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
                                  compiled.id, ErrorCodeName(applied.Error()));
                 }
             }
+        } else if (run && compiled.vector.write != nullptr) {
+            if (auto applied = ApplyViewModelVector(objects, end, compiled.sourceField,
+                                                    compiled.vector, target);
+                !applied) {
+                Log::Warning(LogWidgetViewModels,
+                             "The view model binding {Binding} could not be executed ({Error})",
+                             compiled.id, ErrorCodeName(applied.Error()));
+            }
         } else if (run) {
             FieldValue value(allocator);
             const PathStep step{compiled.sourceField};
@@ -1075,9 +1105,15 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
                                  compiled.mode == ViewModelBindingMode::OneWayToSource;
         if (forwardSide) {
             // 목록 items 결합은 setter 없이 RunItems로 실행한다(53.7.4절 6항 c — forward가 비었다).
-            auto guard = MakeViewModelGuard(allocator, compiled.id,
-                                            compiled.collection ? WidgetFieldBindings::Setter{}
-                                                                : compiled.forward.live());
+            // 칸 넷짜리 struct 결합은 소스를 직접 읽는 setter다.
+            WidgetFieldBindings::Setter setter;
+            if (compiled.vector.write != nullptr) {
+                setter = ViewModelVectorSetter(view_, binding, source);
+            } else if (!compiled.collection) {
+                setter = compiled.forward.live();
+            }
+
+            auto guard = MakeViewModelGuard(allocator, compiled.id, Move(setter));
             if (!guard) {
                 return Result<void>::Failure(guard.Error());
             }
@@ -1111,6 +1147,7 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             continue;
         }
 
+        const bool valueless = compiled.collection || compiled.vector.write != nullptr;
         // 긴 경로는 감시자가 단계·끝·역방향 구독을 쥔다(53.5.3절 6항).
         if (!path.IsEmpty()) {
             auto watch = SharedPtr<ViewModelSourcePathWatch>::TryMake(allocator, objects);
@@ -1128,7 +1165,7 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             setup.execution = compiled.execution;
             setup.key = binding * 2;
             setup.optional = optional;
-            setup.collection = compiled.collection;
+            setup.valueless = valueless;
             setup.forward = state.forward[binding];
             setup.reverse = state.reverse[binding];
             setup.deferred = deferred_;
@@ -1150,8 +1187,8 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
                                           compiled.targetField, Move(forward), Move(reverse));
         } else if (compiled.mode == ViewModelBindingMode::OneWayToSource) {
             added = connections.AddToSource(target, compiled.targetField, source, Move(reverse));
-        } else if (compiled.collection) {
-            // 객체 배열은 FieldValue에 실을 수 없다 — 값 없이 알려 지연 실행이 읽는다.
+        } else if (valueless) {
+            // 객체 배열과 struct는 FieldValue에 실을 수 없다 — 값 없이 알려 실행이 읽는다.
             added = connections.AddChange(source, compiled.sourceField, target, Move(forward));
         } else {
             added = connections.Add(source, compiled.sourceField, target, Move(forward));

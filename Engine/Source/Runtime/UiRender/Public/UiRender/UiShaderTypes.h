@@ -76,10 +76,27 @@ enum class UiMaterialShape : uint32 {
 
 inline constexpr uint32 UiMaterialShapeCount = 2;
 
+// 그림을 만드는 UI 픽셀 셰이더의 순열 id다(Docs/Design/UiToolkit 53.8절 4항). outputGamma
+// (UI_OUTPUT_GAMMA)는 대상이 감마 공간이라 셰이더가 끝에서 rgb를 sRGB로 부호화하는 것이고,
+// sourceGamma(UI_SOURCE_GAMMA — UiImagePixel·UiRetainedPixel만)는 읽는 텍스처가 부호화된 값을 담은
+// 감마 렌더 타깃인 것이다. 나머지 셰이더에는 sourceGamma를 주지 않는다.
+inline constexpr uint32 UiPixelPermutation(bool outputGamma, bool sourceGamma = false) noexcept {
+    return (outputGamma ? 1u : 0u) + (sourceGamma ? 2u : 0u);
+}
+
+// UiMaterialPixel 순열 수다(모양 × 대상 공간).
+inline constexpr uint32 UiMaterialPixelPermutationCount = UiMaterialShapeCount * 2;
+
+// UiMaterialPixel 순열 id다(UI_MATERIAL_SHAPE, UI_OUTPUT_GAMMA).
+inline constexpr uint32 UiMaterialPixelPermutation(UiMaterialShape shape,
+                                                   bool outputGamma) noexcept {
+    return static_cast<uint32>(shape) + (outputGamma ? UiMaterialShapeCount : 0u);
+}
+
 // UI 머티리얼 pass 거르기다(41.4절 결정 2): UserInterface 영역 머티리얼 또는 엔진 기본 머티리얼이고
 // 형식 능력 등급 ≥ traits.minimumTier다. traits는 MaterialShaderTraits 정규 바이트이고 읽지 못하면
 // 계약 위반(Error 로그와 false — 쿠커가 넘기기 전에 검사한다)이다. 두 UI 머티리얼 타입 desc의
-// materialShouldCompile이다(정점 입력·순열과 무관 — 순열 둘 다 컴파일한다).
+// materialShouldCompile이다(정점 입력·순열과 무관 — 순열을 모두 컴파일한다).
 ROCKS_UIRENDER_API bool
 UiMaterialPassShouldCompile(Span<const uint8> traits, shader::VertexInputTypeId vertexInputType,
                             uint32 permutationId, const shader::ShaderFormatFacts& format) noexcept;
@@ -119,11 +136,11 @@ ROCKS_UIRENDER_API Result<uint32> UiPixelConstantBufferSlot(render::ShaderSet& s
                                                             StringView name) noexcept;
 
 // shaders에서 두 타입의 장치 셰이더를 찾아 desc로 파이프라인을 만든다(desc의 셰이더 handle은
-// 덮어쓴다). 실패: 집합이 Ready가 아님 NotReady, 타입이 없음 NotFound, 장치 셰이더·파이프라인 생성
-// 오류.
+// 덮어쓴다). pixelPermutation은 픽셀 셰이더 순열 id다(UiPixelPermutation — 순열 없는 타입은 0).
+// 실패: 집합이 Ready가 아님 NotReady, 타입이 없음 NotFound, 장치 셰이더·파이프라인 생성 오류.
 ROCKS_UIRENDER_API Result<graphics::PipelineHandle>
 CreateUiPipeline(graphics::Device& device, render::ShaderSet& shaders,
                  const shader::ShaderTypeName& vertex, const shader::ShaderTypeName& pixel,
-                 graphics::PipelineDesc desc) noexcept;
+                 graphics::PipelineDesc desc, uint32 pixelPermutation = 0) noexcept;
 
 } // namespace rocks::ui
