@@ -78,7 +78,7 @@ struct ROCKS_TERRAINTOOLS_API TerrainSculpt {
     static float NoiseAmount(float strength, float brushRadius, double scaleZ) noexcept;
 
     // 정점 하나의 잡음이다(네 옥타브를 더한 값 — UE FNoiseParameter::Sample의 진폭 1). 음수 좌표는
-    // 절댓값을 쓴다. noiseScale이 0에 가까우면 0이다.
+    // 절댓값을 쓴다. noiseScale은 0(잡음 없음)이거나 1 이상이다.
     static float SampleNoise(int32 x, int32 y, float noiseScale) noexcept;
 };
 

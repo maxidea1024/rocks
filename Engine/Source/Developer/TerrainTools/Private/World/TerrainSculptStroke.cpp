@@ -73,6 +73,11 @@ Result<IntRect> TerrainSculptStroke::Apply(World& world, const TerrainSculptValu
         return ApplyResult::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 편집 소스는 EditObjects를 거치지 않으므로 편집 진입을 직접 본다.
+    if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
+        return ApplyResult::Failure(entered.Error());
+    }
+
     auto refusal = CheckTerrainToolLayer(world, terrainGuid_, layerGuid_);
     if (!refusal) {
         return ApplyResult::Failure(refusal.Error());
@@ -250,6 +255,16 @@ Result<bool> TerrainSculptStroke::PrepareFlatten(const TerrainWorldEdit& edit,
 
     if (flatten_.HasValue() && !values.picksEachTime) {
         return FlattenResult::Success(true);
+    }
+
+    // 지형 밖의 자리에는 읽을 높이가 없다. 정수로 바꾸기 전에 거른다.
+    const IntRect& extent = frame.extent;
+    const bool isOnTerrain = position.x >= static_cast<double>(extent.min.x) &&
+                             position.y >= static_cast<double>(extent.min.y) &&
+                             position.x <= static_cast<double>(extent.max.x - 1) &&
+                             position.y <= static_cast<double>(extent.max.y - 1);
+    if (!isOnTerrain) {
+        return FlattenResult::Success(false);
     }
 
     // 자리를 둘러싼 칸을 읽는다. 자리가 빈 칸과의 경계 위면 component가 있는 쪽 칸을 쓴다.

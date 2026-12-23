@@ -9,6 +9,7 @@
 #include <Object/Object.h>
 #include <Object/SoftObjectRef.h>
 #include <Terrain/TerrainSizing.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
 
@@ -91,6 +92,16 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Brush Size", Min = 1, Max = 64,
                    Help = "Number of components X/Y to affect. 1 means 1x1, 2 means 2x2, etc.")
     int32 brushComponentSize = MinBrushComponentSize;
+
+    // Sculpt 도구들의 값이다.
+    ROCKS_PROPERTY(Edit, Category = "Tool Settings", DisplayName = "Sculpt")
+    TerrainSculptValues sculpt;
+
+    // 누른 채 멈춰 있어도 이어서 적용한다.
+    ROCKS_PROPERTY(Edit, Category = "Brush Settings", DisplayName = "Apply Without Moving",
+                   Help = "Apply the brush continuously while it is held stationary, after a small "
+                          "delay.")
+    bool applyWithoutMovingSculpt = true;
 };
 
 } // namespace rocks

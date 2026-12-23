@@ -175,9 +175,10 @@ private:
     Array<double> columnImaginary_{TerrainAllocator()};
 };
 
-// 주파수 번호가 뜻하는 크기의 제곱이다(뒤 절반은 음의 주파수다).
+// 주파수 번호가 뜻하는 크기의 제곱이다(뒤 절반은 음의 주파수다). 0번은 길이와 상관없이 평균이라
+// 줄지 않는다.
 double SmoothFrequencySquared(usize index, usize count) noexcept {
-    const double frequency = index < count / 2
+    const double frequency = index == 0 || index < count / 2
                                  ? static_cast<double>(index)
                                  : static_cast<double>(index) - static_cast<double>(count);
     return frequency * frequency;

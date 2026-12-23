@@ -1,5 +1,5 @@
 // Flatten 식의 시험이다(Docs/Design/Terrain 8.9.2절 — 에디터 데이터 빌드): 기준 높이와 기울기 읽기,
-// 여섯 모드. UE LandscapeEdModePaintTools.cpp의 식을 곧이곧대로 계산한 참조와 비교한다.
+// 다섯 모드. UE LandscapeEdModePaintTools.cpp의 식을 곧이곧대로 계산한 참조와 비교한다.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA

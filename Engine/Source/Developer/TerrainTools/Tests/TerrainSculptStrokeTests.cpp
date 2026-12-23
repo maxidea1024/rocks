@@ -187,6 +187,14 @@ TEST(Terrain_SculptStrokeFlattenTarget) {
     REQUIRE(outside);
     CHECK(outside.Value().IsEmpty());
     CHECK(records.records.IsEmpty());
+
+    // 다른 자리가 지형에 닿아도 첫 자리가 아주 멀면 읽을 높이가 없다.
+    const TerrainBrushPosition far[] = {{Vec2d(1.0e18, 0.0), false}, {Vec2d(10.0, 10.0), false}};
+    TerrainSculptStroke farStroke(TerrainSculptTool::Flatten, scene.guid, scene.base);
+    auto farOutside = farStroke.Apply(scene.GetWorld(), values, far, StrokeSeconds, records);
+    REQUIRE(farOutside);
+    CHECK(farOutside.Value().IsEmpty());
+    CHECK(records.records.IsEmpty());
 }
 
 // 위 layer의 Smooth는 아래까지 합성한 모양을 매끈하게 한다. 끄면 이 layer만 본다.
@@ -203,8 +211,7 @@ TEST(Terrain_SculptStrokeCombinesLayers) {
     REQUIRE(alone);
     CHECK(alone.Value().IsEmpty());
     CHECK(sink.records.IsEmpty());
-    Array<ObjectHandle> requested(TerrainAllocator());
-    CHECK(!PartsTakeRequests(scene.GetWorld(), scene.guid, TerrainMergeKind::Heightmap, requested));
+    CHECK(!scene.Subsystem().HasMergeRequests(scene.guid));
 
     values.combinesLayers = true;
     auto combined = StrokeOnce(scene, stroke, values, Vec2d(7.0, 7.0), false, sink);
@@ -249,6 +256,33 @@ TEST(Terrain_SculptStrokeRegion) {
     CHECK(apply() == 3);
 }
 
+// World의 다른 편집이 진행 중이면 아무것도 바꾸지 않는다.
+TEST(Terrain_SculptStrokeBusy) {
+    SculptScene scene(1, 1, false);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Guid field = OpsLayerField("heightAlpha");
+    REQUIRE(field != Guid{});
+    const PathStep steps[] = {{field}};
+    const ObjectHandle targets[] = {OpsFindLayer(world, scene.owner, scene.base)};
+    REQUIRE(!targets[0].IsNull());
+    const EditItem items[] = {
+        {PropertyPath{Span<const PathStep>(steps)}, EditChangeKind::Interactive}};
+    auto edit =
+        InteractiveEdit::Begin(world.Objects(), world.Access(), {targets, items, EditOrigin::Tool});
+    REQUIRE(edit);
+
+    UndoSink sink;
+    TerrainSculptStroke stroke(TerrainSculptTool::Sculpt, scene.guid, scene.base);
+    auto busy = StrokeOnce(scene, stroke, StrokeValues(), Vec2d(3.0, 3.0), false, sink);
+    REQUIRE(!busy);
+    CHECK(busy.Error() == ErrorCode::Busy);
+    CHECK(sink.records.IsEmpty());
+    REQUIRE(edit.Value().Cancel());
+    CHECK(scene.LayerHeight(scene.base, 3, 3) == StrokeNeutral);
+    CHECK(StrokeOnce(scene, stroke, StrokeValues(), Vec2d(3.0, 3.0), false, sink));
+}
+
 // 잘못된 값, 없는 지형과 layer, 고칠 수 없는 layer는 아무것도 바꾸지 않는다.
 TEST(Terrain_SculptStrokeRefuses) {
     SculptScene scene(1, 1, false);
@@ -268,6 +302,10 @@ TEST(Terrain_SculptStrokeRefuses) {
                  ErrorCode::InvalidArgument));
     broken = StrokeValues();
     broken.strength = math::Sqrt(-1.0f);
+    CHECK(failed(TerrainSculptStroke(tool, scene.guid, scene.base), broken,
+                 ErrorCode::InvalidArgument));
+    broken = StrokeValues();
+    broken.noiseScale = 0.5f;
     CHECK(failed(TerrainSculptStroke(tool, scene.guid, scene.base), broken,
                  ErrorCode::InvalidArgument));
     CHECK(failed(TerrainSculptStroke(tool, Guid{3, 4}, scene.base), StrokeValues(),

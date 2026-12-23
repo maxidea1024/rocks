@@ -43,7 +43,8 @@ public:
     // positions에 한 번 적용한다. values는 부를 때마다 달라도 된다. seconds는 앞 적용에서 지난
     // 시간이고 Sculpt만 쓴다. 결과는 달라진 정점의 사각형(max는 들지 않는다)이고, 달라진 것이
     // 없으면 비어 있으며 기록과 예약도 없다. 오류:
-    // - 유한하지 않은 자리나 설정 InvalidArgument
+    // - 유한하지 않은 자리, 유효하지 않은 설정(TerrainSculptValues::IsValid) InvalidArgument
+    // - World의 다른 편집이 진행 중이면 Busy
     // - 지형, 주인, layer가 없으면 NotFound
     // - 고칠 수 없는 layer PermissionDenied(까닭은 CheckTerrainToolLayer)
     // - 할당 실패 OutOfMemory

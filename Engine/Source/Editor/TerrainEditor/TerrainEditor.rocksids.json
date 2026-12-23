@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::applyWithoutMovingSculpt",
+      "id": "a42d490794f04fbd8c693d3cef71f992",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::brushComponentSize",
       "id": "a92697e37aa84a26ba15625bca5d1f8c",
       "aliases": [],
@@ -17,8 +24,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::sculpt",
+      "id": "8bba8aeb4a6c402abc4a7ebb8e9f6eb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::terrainEditorControlType",
       "id": "101ebfcc2a84466880ae8d86facd69ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::applyWithoutMovingSculpt",
+      "id": "860cbf15e7e444e8a417c67982a14777",
       "aliases": [],
       "retired": false
     },
@@ -82,6 +103,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::scale",
       "id": "d57cf9c77be04fa589e0755f5e337c84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::sculpt",
+      "id": "5f24f069a7204520b06d6e234aabd9a4",
       "aliases": [],
       "retired": false
     },

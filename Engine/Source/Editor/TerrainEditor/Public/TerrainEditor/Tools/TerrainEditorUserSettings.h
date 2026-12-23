@@ -4,6 +4,7 @@
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <TerrainEditor/Tools/TerrainEditorControlType.h>
+#include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
 
@@ -32,6 +33,12 @@ struct TerrainEditorUserSettings {
 
     // component 붓의 한 변 칸 수다(범위 밖 값은 읽을 때 자른다).
     ROCKS_PROPERTY(UserConfig) int32 brushComponentSize = 1;
+
+    // Sculpt 도구들의 값이다(범위 밖 값은 읽을 때 자른다).
+    ROCKS_PROPERTY(UserConfig) TerrainSculptValues sculpt;
+
+    // 누른 채 멈춰 있어도 이어서 적용한다.
+    ROCKS_PROPERTY(UserConfig) bool applyWithoutMovingSculpt = true;
 };
 
 } // namespace rocks

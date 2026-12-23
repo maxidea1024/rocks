@@ -279,6 +279,36 @@ TEST(Terrain_SculptSmoothDetail) {
         }));
 }
 
+// 붓이 지형 끝을 한 줄만 덮어도 평평한 땅은 그대로다(평균은 줄지 않는다).
+TEST(Terrain_SculptSmoothDetailOneLine) {
+    constexpr uint16 Level = 40000;
+    constexpr int32 Line = 5;
+    constexpr int32 First = 2;
+    constexpr int32 Last = 12;
+    const IntRect lines[] = {IntRect(IntVec2(Line, First), IntVec2(Line + 1, Last)),
+                             IntRect(IntVec2(First, Line), IntVec2(Last, Line + 1))};
+    for (const IntRect& bounds : lines) {
+        TerrainBrushValues brush;
+        REQUIRE(brush.Reset(bounds));
+        for (float& value : brush.values) {
+            value = 1.0f;
+        }
+
+        TerrainHeightGrid grid;
+        REQUIRE(grid.Reset(IntRect(IntVec2(bounds.min.x - 1, bounds.min.y - 1),
+                                   IntVec2(bounds.max.x + 1, bounds.max.y + 1))));
+        for (uint16& height : grid.heights) {
+            height = Level;
+        }
+
+        REQUIRE(TerrainSculpt::SmoothDetail(brush, 1.0f, 0.3f, grid));
+        for (const uint16 height : grid.heights) {
+            // 결과를 내림하므로 하나 낮을 수 있다.
+            CHECK(height == Level || height + 1 == Level);
+        }
+    }
+}
+
 // 기준값은 UE FNoiseParameter를 옮긴 계산에서 얻었다.
 TEST(Terrain_SculptNoiseSamples) {
     struct Sample {

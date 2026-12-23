@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::brushFalloff",
+      "id": "19d3833c2ad94988aaf06466ead619f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::brushRadius",
+      "id": "c08d5e4a69034d4abda3e2db0dd467d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::brushShape",
+      "id": "a90dc65d688e4f7391d99067887f5d2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::combinesLayers",
+      "id": "96be5767890f4db68320aca03b94aa70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::detailScale",
+      "id": "6ff70ee90da34b408472e270c1335320",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::flattenHeight",
+      "id": "d1d39129888e424d8ad0335ed55e24be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::flattenMode",
+      "id": "dafaacb7a6c746d6a7f0aeff627927d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::followsSlope",
+      "id": "7cd6d2ea4d0c4d398b20852d7f184d15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::invertsRegion",
+      "id": "44e332e185834b0b919150118f82ddbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::noiseMode",
+      "id": "9e716f7f61de400f92097de27ead9a26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::noiseScale",
+      "id": "a5cd7af40ba24f43bcf78294fafd40d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::picksEachTime",
+      "id": "5b59ac0f9bf74ae49b123171f0469674",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::smoothRadius",
+      "id": "38844a9845b0447b8d82e3e44e3461ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::smoothsDetail",
+      "id": "46cd6df24afc4506a27d1dfb9b79379a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::strength",
+      "id": "388a9cacfa18493896933a2d41ed72d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::terraceInterval",
+      "id": "83555db62a974a04972246015ae8e7a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::terraceSmoothness",
+      "id": "84bcd79ba4194a7b89458543830a53ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::usesClay",
+      "id": "76113137fe5642f4b1964f294d1f6157",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::usesFlattenHeight",
+      "id": "60e003368b144fcc803e7226a2897398",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSculptValues::usesRegion",
+      "id": "1f6c2411aa3c47cd9d0d28b0932d5525",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainBrushShape",
+      "id": "beb424c416324df2bfff52b5c7990d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainFlattenMode",
+      "id": "b90a2e0660b54781a5cab26d31200793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainNoiseMode",
+      "id": "d54bcdb82ef44cafa044208e5d0b6b90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSculptValues",
+      "id": "48379f6860794283afe025c8bf75d28d",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
