@@ -141,9 +141,10 @@ void NetSessionClient::HandleClosed(NetConnection& connection) noexcept {
     }
 }
 
-bool NetSessionClient::OnFrame(NetConnection& connection, NetFrameKind kind,
-                               NetBitReader& reader) noexcept {
-    return ReceivesContent() && handler_->OnFrame(connection, kind, reader);
+NetFrameOutcome NetSessionClient::OnFrame(NetConnection& connection, NetFrameKind kind,
+                                          NetBitReader& reader) noexcept {
+    return ReceivesContent() ? handler_->OnFrame(connection, kind, reader)
+                             : NetFrameOutcome::Rejected;
 }
 
 bool NetSessionClient::WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept {

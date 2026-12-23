@@ -288,11 +288,11 @@ void NetSessionServer::RemovePlayer(NetConnection& connection) noexcept {
     connection.SetUserData(nullptr);
 }
 
-bool NetSessionServer::OnFrame(NetConnection& connection, NetFrameKind kind,
-                               NetBitReader& reader) noexcept {
+NetFrameOutcome NetSessionServer::OnFrame(NetConnection& connection, NetFrameKind kind,
+                                          NetBitReader& reader) noexcept {
     NetSessionPlayer* player = PlayerOf(connection);
-    return player != nullptr && ReceivesContent(*player) &&
-           handler_->OnFrame(*player, kind, reader);
+    return player != nullptr && ReceivesContent(*player) ? handler_->OnFrame(*player, kind, reader)
+                                                         : NetFrameOutcome::Rejected;
 }
 
 bool NetSessionServer::WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept {

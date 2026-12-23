@@ -79,6 +79,15 @@ ObjectRegistry::~ObjectRegistry() {
         reclaimObserver_ = nullptr;
     }
 
+    if (netWatched_ != 0) {
+        platform::Fatal("ObjectRegistry destroyed with net-watched objects left");
+    }
+
+    if (netDirtySink_ != nullptr) {
+        netDirtySink_->registry_ = nullptr;
+        netDirtySink_ = nullptr;
+    }
+
     // 관찰자를 떼어 낸다(남은 변화는 관찰자가 계속 갖는다).
     if (ReferenceObserver* observer = options_.referenceObserver) {
         observer->registry_ = nullptr;
@@ -835,6 +844,7 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
     stats.namedObjects = nameLive_;
     stats.notifiedObjects = notifiedObjects_;
     stats.reclaimWatchedObjects = reclaimWatched_;
+    stats.netWatchedObjects = netWatched_;
     // 0번 항목은 비어 있다(hot 레코드의 타입 없음).
     stats.gcTypes = gcTypeCount_ == 0 ? 0 : gcTypeCount_ - 1;
     stats.droppedNotifications = droppedNotifications_;
@@ -868,6 +878,7 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
                 counted.backendHolds += ColdOf(slot).backendHolds;
                 counted.encodePins += slot.encodePins;
                 counted.reclaimWatchedObjects += slot.reclaimWatched ? 1u : 0u;
+                counted.netWatchedObjects += slot.netWatched ? 1u : 0u;
             }
         }
 
@@ -878,7 +889,8 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
             counted.heldSlots != stats.heldSlots || counted.roots != stats.roots ||
             counted.borrows != stats.borrows || counted.backendHolds != stats.backendHolds ||
             counted.encodePins != stats.encodePins ||
-            counted.reclaimWatchedObjects != stats.reclaimWatchedObjects) {
+            counted.reclaimWatchedObjects != stats.reclaimWatchedObjects ||
+            counted.netWatchedObjects != stats.netWatchedObjects) {
             platform::Fatal("Object registry statistics diverged from its slots");
         }
 
