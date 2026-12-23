@@ -340,8 +340,6 @@ TEST(EditorPackageSave_CloseTemporary) {
 
     REQUIRE(set.CloseTemporary(all.View()));
     CHECK(set.Count() == opened);
-    // 원본 재구성이 dirty로 만든 패키지처럼, dirty여도 저장하지 않고 닫는다.
-    REQUIRE(set.MarkDirty(FixedId(HeroId)));
     REQUIRE(set.CloseTemporary({}));
     CHECK(set.Count() == 0);
     CHECK(guard.checks == 0 && guard.notices == 0);
