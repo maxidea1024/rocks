@@ -31,8 +31,9 @@ using test::ai_bt_run::bt_move_test::SpawnMoveAgent;
 inline constexpr Vec3d AgentStart(-100.0, MoveLineY, 0.0);
 inline constexpr Vec3d SlotPlace(300.0, MoveLineY, 0.0);
 inline constexpr Vec3d EntrancePlace(200.0, MoveLineY, 0.0);
-// 도착한 자리와 목표 사이의 상한(cm)이다.
-inline constexpr double ArrivedDistance = 40.0;
+// 도착한 자리와 목표 사이의 상한(cm)이다. 이동은 기본 허용 반경 5에 agent 반경 34의 1.05배를 더한
+// 곳에서 끝난다.
+inline constexpr double ArrivedDistance = 45.0;
 
 // 윗면이 z 0인 navmesh 바닥이 있는 InteractionScene이다.
 struct AgentScene : InteractionScene {

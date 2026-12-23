@@ -1,6 +1,8 @@
 #include "InteractionNodeTestSupport.h"
 
 #include <GameplayInteractions/InteractionModifyTiming.h>
+#include <GameplayInteractions/InteractionSlotUser.generated.h>
+#include <GameplayInteractions/InteractionSlotUser.h>
 #include <GameplayInteractions/Tasks/FindSlotTask.generated.h>
 #include <GameplayInteractions/Tasks/FindSlotTask.h>
 #include <GameplayInteractions/Tasks/ListenSlotEventsTask.generated.h>
@@ -13,8 +15,6 @@
 #include <GameplayInteractions/Tasks/SyncSlotTagTransitionTask.h>
 #include <SmartObjects/SmartObjectSlotLink.generated.h>
 #include <SmartObjects/SmartObjectSlotLink.h>
-#include <StateTreeTestFixtures/TestContextValue.generated.h>
-#include <StateTreeTestFixtures/TestContextValue.h>
 
 // 자리의 event를 듣는 노드의 시험이다(Docs/Design/SmartObject 6.5절).
 namespace rocks::test {
@@ -24,7 +24,6 @@ namespace interaction_slot_event_tests_file {
 namespace {
 
 using namespace interaction_test;
-using state_tree_fixture::TestContextValue;
 using Reason = SmartObjectChangeReason;
 using Status = StateTreeRunStatus;
 
@@ -130,7 +129,7 @@ TEST(InteractionListenSlotEvents_ForwardsTheEventsOfTheSlot) {
 TEST(InteractionListenSlotEvents_ForwardsThePayload) {
     NodeScene<ListenSlotEventsTask> scene;
     REQUIRE(scene.ready && scene.OnOwnSlot() &&
-            scene.SucceedsOn(scene.Tag("Event.Go"), GeneratedType<TestContextValue>::Id()));
+            scene.SucceedsOn(scene.Tag("Event.Go"), GeneratedType<InteractionSlotUser>::Id()));
     REQUIRE(scene.Open());
     InteractionUser user(scene);
     REQUIRE(user.Sit(scene.Slot()) && user.Start() == Status::Running);
@@ -139,8 +138,8 @@ TEST(InteractionListenSlotEvents_ForwardsThePayload) {
     {
         // tree는 사본을 갖는다.
         InstancedStruct<> payload;
-        REQUIRE(payload.Emplace<TestContextValue>(scene.world.Current().Objects().Types(),
-                                                  scene.world.allocator));
+        REQUIRE(payload.Emplace<InteractionSlotUser>(scene.world.Current().Objects().Types(),
+                                                     scene.world.allocator));
         CHECK(scene.Objects().SendSlotEvent(scene.Slot(), scene.Tag("Event.Go"), payload).IsOk());
     }
 

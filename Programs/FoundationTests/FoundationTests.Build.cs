@@ -173,7 +173,7 @@ public abstract class TestsModule : ModuleRules
         // and set the default policies through the config test support. The runtime tests (sections 4.10 and 4.11) test the tags of the fixture tag
         // owner actor, load cooked definitions into a world with the cooked scene support of the AI tests and edit the component definition field.
         // The entrance tests (section 5.5) use a world with physics, a navmesh and a character.
-        ["SmartObjects"] = ["SmartObjectsTestFixtures", "WorldConditionsTestFixtures", "Ai", "AiTestFixtures", "AssetRuntime", "AssetTestFixtures", "Config", "ConfigTestFixtures",
+        ["SmartObjects"] = ["SmartObjectsTestFixtures", "WorldConditionsTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures",
             "ContentHashing", "EngineAssets", "Gameplay", "Navigation", "Physics"],
         // The gameplay interaction tests (Docs/Design/SmartObject section 6.6) run trees of the StateTree test scene on slots of the smart object
         // test world. The AI and behavior tree task tests move an agent on a navigation mesh with the scenes of the Ai and GameplayStateTree tests.
@@ -551,6 +551,7 @@ public abstract class TestsModule : ModuleRules
         ["ScriptGame"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["SubtitleUi"] = ["AssetRuntime"],
+        ["SmartObjects"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],

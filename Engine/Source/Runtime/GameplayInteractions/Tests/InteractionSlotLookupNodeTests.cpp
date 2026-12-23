@@ -95,7 +95,7 @@ TEST(InteractionFindSlot_FindsByLinkOrActivity) {
         LogInstallScope installed(logs.logs);
         if (each.found < 0) {
             // 없는 것은 오류가 아니라 실패다.
-            CHECK(user.Start() == Status::Failed);
+            CHECK(user.StartAndTick() == Status::Failed);
             CHECK(logs.Count(LogLevel::Error, NodeFailureError) == 0);
             continue;
         }
@@ -151,7 +151,7 @@ TEST(InteractionGetSlotActor_ReadsTheUserOfTheSlot) {
 
         InteractionUser user(scene);
         REQUIRE(user.Sit(scene.Slot()));
-        REQUIRE(user.Start() == each.status);
+        REQUIRE(user.StartAndTick() == each.status);
         if (each.status != Status::Running) {
             continue;
         }
@@ -222,7 +222,7 @@ TEST(InteractionFindSlotEntrance_WithoutAnEntrance) {
         REQUIRE(user.Sit(scene.Slot()));
         TreeLogs logs(LogLevel::Warning);
         LogInstallScope installed(logs.logs);
-        CHECK(user.Start() == (fallback ? Status::Running : Status::Failed));
+        CHECK(user.StartAndTick() == (fallback ? Status::Running : Status::Failed));
         CHECK(logs.Count(LogLevel::Error, NodeFailureError) == 0);
         if (fallback) {
             SmartObjectEntranceHandle entrance;
@@ -266,7 +266,7 @@ TEST(InteractionGetSlotEntranceTags_ReadsTheClaimedEntrance) {
         user.setup.entrance.entrance = each.entrance;
         TreeLogs logs(LogLevel::Warning);
         LogInstallScope installed(logs.logs);
-        CHECK(user.Start() == each.status);
+        CHECK(user.StartAndTick() == each.status);
         CHECK(logs.Count(LogLevel::Error, NodeFailureError) ==
               (each.status == Status::Failed ? 1u : 0u));
         if (each.status == Status::Running) {

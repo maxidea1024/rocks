@@ -473,6 +473,13 @@ struct InteractionUser {
         return status ? status.Value() : Status::Unset;
     }
 
+    // 시작하고 한 번 Tick한 결과다. 시작하면서 실패한 노드는 그다음 Tick에 tree를 끝낸다(UE와
+    // 같다).
+    Status StartAndTick() noexcept {
+        const Status started = Start();
+        return started == Status::Running ? Tick() : started;
+    }
+
     Status Tick() noexcept {
         const auto status = runner.Tick(static_cast<float>(FrameSeconds));
         error = status ? ErrorCode::None : status.Error();

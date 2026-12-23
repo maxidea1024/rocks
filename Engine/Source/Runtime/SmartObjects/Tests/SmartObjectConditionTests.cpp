@@ -5,6 +5,7 @@
 #include <AiTestFixtures/TestTagOwnerActor.generated.h>
 #include <AiTestFixtures/TestTagOwnerActor.h>
 #include <Base/Compiler.h>
+#include <Platform/Fatal.h>
 #include <SmartObjects/Conditions/MatchActorTagsCondition.generated.h>
 #include <SmartObjects/Conditions/MatchActorTagsCondition.h>
 #include <SmartObjects/Conditions/MatchObjectTagsCondition.generated.h>
@@ -47,10 +48,29 @@ constexpr uint64 MaxAttempts = 200;
 
 // 조건을 단 정의와 World다. probe는 World가 끝날 때도 불리므로 이보다 먼저 만든다.
 struct ConditionScene : WorldScene {
+    static constexpr usize MaxProbes = 8;
+
     explicit ConditionScene(uint32 slots = 1) noexcept
         : WorldScene(slots), filter(allocator), found(allocator), rejected(allocator) {
         filter.rejections = &rejected;
         prepared = Ready() && definitions.AddSchema();
+    }
+
+    ~ConditionScene() {
+        // probe는 scene보다 오래 산다. invalidator는 scene의 메모리를 쥐므로 먼저 놓는다.
+        for (usize index = 0; index < probeCount; ++index) {
+            probes[index]->invalidator = {};
+        }
+    }
+
+    // probe에 이어진 조건을 만든다.
+    ObjectHandle Condition(TestConditionProbe& probe) noexcept {
+        if (probeCount == MaxProbes) {
+            platform::Fatal("Too many condition probes for the test scene");
+        }
+
+        probes[probeCount++] = &probe;
+        return definitions.Condition(probe);
     }
 
     ObjectHandle Slot(usize index) noexcept {
@@ -101,6 +121,8 @@ struct ConditionScene : WorldScene {
     SmartObjectRequestFilter filter;
     Array<SmartObjectSlotHandle> found;
     Array<SmartObjectRejection> rejected;
+    TestConditionProbe* probes[MaxProbes] = {};
+    usize probeCount = 0;
     bool prepared = false;
 };
 
@@ -154,8 +176,8 @@ TEST(SmartObjectCondition_ObjectThenSlots) {
     seenSlot.Watch(slot);
     ConditionScene scene(2);
     REQUIRE(scene.prepared);
-    REQUIRE(scene.ForObject(scene.definitions.Condition(object)));
-    REQUIRE(scene.ForSlot(1, scene.definitions.Condition(slot)));
+    REQUIRE(scene.ForObject(scene.Condition(object)));
+    REQUIRE(scene.ForSlot(1, scene.Condition(slot)));
     REQUIRE(scene.Open());
     const SmartObjectHandle handle = scene.Put();
     REQUIRE(handle.IsSet());
@@ -203,7 +225,7 @@ TEST(SmartObjectCondition_UserValuesFillTheContext) {
                               schema)
                 .IsOk();
         }));
-    REQUIRE(scene.ForSlot(0, definitions.Condition(probe)));
+    REQUIRE(scene.ForSlot(0, scene.Condition(probe)));
     REQUIRE(scene.Open() && scene.Put().IsSet());
     auto actor = scene.world->SpawnActor<Actor>();
     REQUIRE(actor);
@@ -238,8 +260,8 @@ TEST(SmartObjectCondition_UserCantReplaceTheObject) {
     seenSlot.Watch(slot);
     ConditionScene scene;
     REQUIRE(scene.prepared);
-    REQUIRE(scene.ForObject(scene.definitions.Condition(object)));
-    REQUIRE(scene.ForSlot(0, scene.definitions.Condition(slot)));
+    REQUIRE(scene.ForObject(scene.Condition(object)));
+    REQUIRE(scene.ForSlot(0, scene.Condition(slot)));
     REQUIRE(scene.Open());
     ObjectHandle seat;
     const ObjectHandle actor = scene.Seat(Vec3d(10.0 * Around, 0.0, 0.0), seat);
@@ -271,8 +293,7 @@ TEST(SmartObjectCondition_ActivatesOnce) {
     seen.Watch(object);
     ConditionScene scene;
     REQUIRE(scene.prepared);
-    const ObjectHandle conditions[] = {scene.definitions.Condition(object),
-                                       scene.definitions.Condition(slot)};
+    const ObjectHandle conditions[] = {scene.Condition(object), scene.Condition(slot)};
     for (const ObjectHandle handle : conditions) {
         auto* const condition = scene.definitions.Get<TestWorldCondition>(handle);
         REQUIRE(condition != nullptr);
@@ -307,8 +328,8 @@ TEST(SmartObjectCondition_EndDeactivates) {
     {
         ConditionScene scene;
         REQUIRE(scene.prepared);
-        REQUIRE(scene.ForObject(scene.definitions.Condition(object)));
-        REQUIRE(scene.ForSlot(0, scene.definitions.Condition(slot)));
+        REQUIRE(scene.ForObject(scene.Condition(object)));
+        REQUIRE(scene.ForSlot(0, scene.Condition(slot)));
         ObjectHandle seat;
         REQUIRE(!scene.Seat(Vec3d{}, seat).IsNull());
         REQUIRE(scene.world->SetBeginPlayDispatcher(&start));
@@ -329,7 +350,7 @@ TEST(SmartObjectCondition_FailedActivationRefuses) {
     probe.activates = false;
     ConditionScene scene;
     REQUIRE(scene.prepared);
-    REQUIRE(scene.ForObject(scene.definitions.Condition(probe)));
+    REQUIRE(scene.ForObject(scene.Condition(probe)));
     REQUIRE(scene.Open() && scene.Put().IsSet());
     CHECK(scene.Refused(Why::ObjectConditions) && probe.evaluations == 0);
     probe.activates = true;
@@ -345,7 +366,7 @@ TEST(SmartObjectCondition_FailedActivationKeepsNothing) {
     ConditionScene scene(2);
     REQUIRE(scene.prepared);
     REQUIRE(scene.ForSlot(0, scene.Tagged<MatchObjectTagsCondition>("Guard")));
-    REQUIRE(scene.ForSlot(0, scene.definitions.Condition(probe)));
+    REQUIRE(scene.ForSlot(0, scene.Condition(probe)));
     REQUIRE(scene.Open());
     const SmartObjectHandle object = scene.Put();
     REQUIRE(scene.Objects().AddTag(object, scene.Tag("Guard")));
@@ -398,8 +419,8 @@ TEST(SmartObjectCondition_CreateFailsWhole) {
     TestConditionProbe slot(allocator);
     ConditionScene scene;
     REQUIRE(scene.prepared);
-    REQUIRE(scene.ForObject(scene.definitions.Condition(object)));
-    REQUIRE(scene.ForSlot(0, scene.definitions.Condition(slot)));
+    REQUIRE(scene.ForObject(scene.Condition(object)));
+    REQUIRE(scene.ForSlot(0, scene.Condition(slot)));
     REQUIRE(scene.Open() && scene.Shape());
     REQUIRE(scene.Objects().Destroy(scene.Put()));
     bool made = false;
@@ -423,7 +444,7 @@ TEST(SmartObjectCondition_CachedAnswersAreKept) {
     probe.canBeCached = true;
     ConditionScene scene;
     REQUIRE(scene.prepared);
-    REQUIRE(scene.ForSlot(0, scene.definitions.Condition(probe)));
+    REQUIRE(scene.ForSlot(0, scene.Condition(probe)));
     REQUIRE(scene.Open() && scene.Put().IsSet());
     CHECK(scene.Find() == 1 && scene.Find() == 1 && probe.evaluations == 1);
 }
@@ -552,7 +573,7 @@ TEST(SmartObjectCondition_CantChangeTheObjects) {
     ConditionScene scene;
     REQUIRE(scene.prepared);
     attempt.scene = &scene;
-    REQUIRE(scene.ForObject(scene.definitions.Condition(probe)));
+    REQUIRE(scene.ForObject(scene.Condition(probe)));
     REQUIRE(scene.Open());
     attempt.object = scene.Put();
     CHECK(scene.Find() == 1 && attempt.calls == 2);
@@ -566,7 +587,7 @@ TEST(SmartObjectCondition_FilterKeepsTheOrder) {
     TestConditionProbe object(allocator);
     ConditionScene scene(3);
     REQUIRE(scene.prepared);
-    REQUIRE(scene.ForObject(scene.definitions.Condition(object)));
+    REQUIRE(scene.ForObject(scene.Condition(object)));
     REQUIRE(scene.ForSlot(1, scene.Tagged<MatchSlotTagsCondition>("Sit")));
     REQUIRE(scene.Open());
     SmartObjectSubsystem& objects = scene.Objects();

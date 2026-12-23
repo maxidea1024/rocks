@@ -57,7 +57,7 @@ void CheckUnusableSlots(StringView name, Status expected, Configure configure) n
         REQUIRE(user.Sit(scene.Slot()));
         TreeLogs logs(LogLevel::Warning);
         LogInstallScope installed(logs.logs);
-        CHECK(user.Start() == expected);
+        CHECK(user.StartAndTick() == expected);
         CHECK(logs.Count(LogLevel::Error, EmptySlotError) == (stale ? 0u : 1u));
         CHECK(logs.Count(LogLevel::Warning, GoneSlotWarning) == (stale ? 1u : 0u));
         CHECK(user.runner.IsActive() == (expected == Status::Running));
