@@ -7,6 +7,8 @@
 
 namespace rocks {
 
+class GameplayWorldSubsystem;
+
 // 경기 상태다(UE AGameStateBase, Docs/Design/EngineRuntime 19.4절). GameDirector가 자기
 // PreAwake에서 Spawn한다(배치하지 않는다). 모든 참여자에게 복제할 상태(네트워크 단계)를 둘 자리이며
 // 지금은 Director 타입, PlayerState 목록(추가 순서), BeginPlay·경기 시작 여부를 가진다.
@@ -81,7 +83,8 @@ private:
 };
 
 // 참여자 한 명의 상태다(UE APlayerState, 19.6절). Controller가 만들고(S12) Pawn이 바뀌거나 죽어도
-// 유지되며 Controller와 함께 파괴된다. 만들어질 때 GameDirector가 번호(PlayerId, 1부터)를 매기고
+// 유지되며 Controller와 함께 파괴된다(접속했던 플레이어의 것은 GameDirector가 잠시 간직할 수 있다 —
+// GameDirector::KeepInactivePlayerState). 만들어질 때 GameDirector가 번호(PlayerId, 1부터)를 매기고
 // GameState 목록에 들어가며, 파괴될 때 빠진다.
 //
 // 사용 예:
@@ -102,6 +105,16 @@ public:
     // GameDirector가 매긴 번호다(1부터, Director 없는 World에서는 0).
     int32 PlayerId() const noexcept {
         return playerId_;
+    }
+
+    // 접속한 플레이어의 확인된 계정이다(로컬 플레이어·봇·확인하지 않는 접속이면 비어 있다).
+    StringView AccountId() const noexcept {
+        return accountId_.View();
+    }
+
+    // 플레이어가 나가 GameDirector가 간직하고 있는지다(UE IsInactive). GameState 목록에 없다.
+    bool IsInactive() const noexcept {
+        return inactive_;
     }
 
     StringView PlayerName() const noexcept {
@@ -146,12 +159,23 @@ protected:
 
 private:
     friend class Controller;
+    friend class GameDirector;
+    friend class GameInstance;
+
+    // 비활성으로 바꾼다: Owner·Pawn을 비우고 GameState 목록에서 빠지고 LifeSpan을 건다.
+    Result<void> Deactivate(double lifeSpanSeconds) noexcept;
+    // 다시 들어온 플레이어의 Controller를 잇는다: LifeSpan을 풀고 GameState 목록에 들어간다.
+    Result<void> Reactivate(ObjectHandle controller) noexcept;
+    // 재생성으로 끝나는 이 객체의 값을 새 객체가 가져가게 남긴다(41.2절).
+    void SaveForRegeneration(GameplayWorldSubsystem& gameplay) noexcept;
 
     ROCKS_NATIVE() String playerName_;
+    ROCKS_NATIVE() String accountId_;
     ROCKS_NATIVE() ObjectHandle pawn_;
     ROCKS_NATIVE() int32 playerId_ = 0;
     ROCKS_NATIVE() bool isSpectator_ = false;
     ROCKS_NATIVE() bool isBot_ = false;
+    ROCKS_NATIVE() bool inactive_ = false;
 };
 
 } // namespace rocks

@@ -4,7 +4,7 @@
 
 ## 44. 네트워크 World 연결(NW)
 
-설계일 2026-12-22. 상태: **설계만, 미구현**. [게임 네트워킹](../GameNetworking/README.ko.md) 11.5절이 엔진 런타임에 요청한 것(5·15·18·19–21·35장)을 한곳에 모은다. 네트워크 모듈이 붙을 자리와 순서만 정하고, 프로토콜·복제·예측은 게임 네트워킹이 정본이다. 각 항목은 표의 NW 단계에서 구현하며 그때까지 앞 장들의 내용이 지금 동작이다.
+설계일 2026-12-22. 상태: **NW4 몫 구현 중**(44.12절), 나머지는 설계만. [게임 네트워킹](../GameNetworking/README.ko.md) 11.5절이 엔진 런타임에 요청한 것(5·15·18·19–21·35장)을 한곳에 모은다. 네트워크 모듈이 붙을 자리와 순서만 정하고, 프로토콜·복제·예측은 게임 네트워킹이 정본이다. 각 항목은 표의 NW 단계에서 구현하며 그때까지 앞 장들의 내용이 지금 동작이다.
 
 | 절 | 내용 | 구현 단계 |
 |---|---|---|
@@ -17,6 +17,7 @@
 | 44.7 | 월드 전환 이어받기 | NW16 |
 | 44.8 | 캐릭터 이동의 고정 스텝 경로 | NW12 |
 | 44.9 | 객체 단위 권한(`HasAuthority`) | NW6 |
+| 44.12 | NW4c1에서 만드는 것과 세부 | NW4 |
 
 ### 44.1 고정 누적 속도(5장)
 
@@ -70,9 +71,9 @@
 
 | hook | 언제 | `NetInstanceSubsystem`이 하는 일 |
 |---|---|---|
-| `OnWorldOpening(World&) → Result<void>` | `OpenWorld`가 World를 만들고 권한을 정한 뒤, `prepare` 앞 | 세션 World면 시간 정책을 정하고 엔진 단계 여섯을 등록한다. 실패하면 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다 |
-| `OnWorldClosing(World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
-| `OnInstanceTick()` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
+| `OnWorldOpening(GameInstance&, World&, const MapDesc&) → Result<void>` | `OpenWorld`가 World를 만들고 권한을 정한 뒤, `prepare` 앞 | 세션 World면 시간 정책을 정하고 엔진 단계 여섯을 등록한다. 실패하면 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다 |
+| `OnWorldClosing(GameInstance&, World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
+| `OnInstanceTick(GameInstance&)` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
 
 - 세 번째 hook이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
 - 동기 `prepare`가 오래 걸리는 동안의 keep-alive는 송신 lane이 한다(게임 네트워킹 3.9절).
@@ -97,14 +98,14 @@
 
 **의존 방향.** 요청의 서명은 `Login(NetPlayer&)`와 `ApproveJoin(const NetJoinInfo&)`다. 두 타입은 `NetGame` 모듈에 있고 `NetGame`이 `Gameplay`에 의존하므로 `GameDirector`(Gameplay)가 이름을 쓸 수 없다. 그래서 Gameplay에 공통 기반과 값 타입을 두고 `NetGame`이 그것을 쓴다.
 
-- `Player : Object`(Gameplay): 현재 World의 PlayerController handle을 가진다. `LocalPlayer`와 `NetPlayer`(NetGame, 연결 하나)가 파생한다. UE의 `UPlayer` 자리다. `NetPlayer`는 엔진 Registry 객체이고 `NetHost`가 `RootRef`로 소유한다. Sparks 이름은 `SessionPlayer`다(`ROCKS_CLASS(ScriptName = "SessionPlayer")` — Sparks SD88).
-- **`Player`의 수명.** World 객체가 아니므로 월드 전환과 재접속을 넘어 산다. `NetPlayer` 하나는 접속을 승인받은 때부터 정상 종료 또는 재접속 시간 초과까지다. 재접속은 같은 `NetPlayer`에 새 연결을 붙인다. handle이 바뀌지 않으므로 RPC 문맥의 `Player*`(게임 네트워킹 8.4절)와 PlayerController의 연결이 그대로 맞다.
+- `Player : Object`(Gameplay): 현재 World의 PlayerController handle을 가진다. `LocalPlayer`와 `NetPlayer`(NetGame, 연결 하나)가 파생한다. UE의 `UPlayer` 자리다. `NetPlayer`는 엔진 Registry 객체이고 `NetHost`가 `RootRef`로 소유한다. Sparks 이름은 `SessionPlayer`다(`ROCKS_CLASS(ScriptName = "SessionPlayer")` — Sparks SD88. 스크립트에 내는 NW7에서 붙인다).
+- **`Player`의 수명.** World 객체가 아니므로 월드 전환과 재접속을 넘어 산다. `NetPlayer` 하나는 클라이언트가 월드를 다 읽었다고 알린 때(로그인 직전)부터 정상 종료 또는 재접속 시간 초과까지다. 재접속은 같은 `NetPlayer`에 새 연결을 붙인다. handle이 바뀌지 않으므로 RPC 문맥의 `Player*`(게임 네트워킹 8.4절)와 PlayerController의 연결이 그대로 맞다.
 - RPC 문맥의 raw pointer는 그 호출 동안만 유효하다. 게임이 간직하려면 handle을 쓴다. 엔진 Registry의 객체라 World의 GC와 무관하고, `NetHost`는 RPC를 처리하는 동안 `NetPlayer`를 놓지 않는다.
 - `PlayerJoinInfo`(Gameplay, 값): 계정 ID, 표시 이름, 접속 옵션, 주소 문자열, 관리자·개발자 표시.
 
 | `GameDirector` hook | 언제 | 기본 동작 | UE |
 |---|---|---|---|
-| `ApproveJoin(const PlayerJoinInfo&, String& reason) → Result<void>` | 정원·승인 토큰 검사 뒤 | 허용. 실패하면 `reason`이 거절 문구로 간다 | `PreLogin` |
+| `ApproveJoin(const PlayerJoinInfo&, StringBuilderBase& reason) → Result<void>` | 정원·승인 토큰 검사 뒤 | 허용. 실패하면 `reason`이 거절 문구로 간다 | `PreLogin` |
 | `Login(player) → Result<ObjectHandle>` | LocalPlayer는 `OpenWorld`에서, 원격은 클라이언트가 월드를 다 읽었을 때 | 지금과 같은 흐름. 코드의 서명은 이미 handle(`Login(ObjectHandle)`)이라 받는 대상만 `LocalPlayer`에서 `Player`로 넓힌다 | `Login` |
 | `PostLogin(controller)` | `SetPlayer` 뒤 | 지금과 같다 | `PostLogin` |
 | `OnPlayerDisconnected(controller)` | 연결이 끊겨 재접속을 기다리기 시작할 때 | Pawn을 그대로 두고 입력은 없음 | 없음(UE는 바로 `Logout`) |
@@ -133,7 +134,7 @@
 - 요청은 World마다 하나이고 되풀이해도 같다. 이미 시작했으면 무시하고, World가 먼저 닫히면 함께 버린다. `BeginPlay`가 실패하면 Error 한 줄을 남기고 `NetHost`가 `InternalError`로 접속을 닫는다. 자동으로 다시 시도하지 않는다.
 - **권한 없는 Controller.** 지금 `Controller::OnFrameworkPostAwake`는 권한을 보지 않고 PlayerState를 만든다. 클라이언트에서는 복제로 온 것과 둘이 된다. 권한이 없으면 만들지 않고, 정리할 때도 파괴하지 않는다(UE `Controller.cpp:654`·`PlayerController.cpp:1073`의 `NM_Client` 검사).
 - **복제된 연결 되살리기.** Controller의 `playerState`·`pawn`은 복제 필드다. 도착 순서가 정해져 있지 않으므로 어느 쪽이 나중에 와도 `Controller::LinkReplicated()`가 둘 다 있을 때 잇는다: Pawn의 Controller·PlayerState, Pawn Tick이 Controller Tick 뒤라는 간선, 이전 Pawn의 연결 해제. 로컬 PlayerController면 입력 컴포넌트와 카메라 view target도 정한다. `OnPossess`·`OnPossessed`는 권한 쪽 hook이라 부르지 않고 `OnControllerChanged`만 부른다. CameraDirector는 복제하지 않고 양쪽이 각자 만든다.
-- `NetHost` 없이 `NetMode::Client`로 여는 지금의 시험 경로는 요청을 직접 남기게 바꾼다. 조용히 바로 시작하는 경로를 남기지 않는다.
+- `NetHost` 없이 `NetMode::Client`로 여는 시험은 요청을 직접 남긴다. 조용히 바로 시작하는 경로는 없다.
 - NW4에는 GameState 복제가 없다. 그 단계의 클라이언트 World는 1·2번까지 가고 Initialized로 남는다. 3번부터는 NW6이다.
 - 2번은 World가 Initialized일 때도 월드 스트리밍이 공간 밖 셀을 읽고 편입한다는 뜻이다. WS6에서 시험으로 확인한다.
 
@@ -188,6 +189,11 @@
 | ERD180 | `HasAuthority`는 객체 단위이고 답은 루트 Actor의 표시. 프레임워크의 서버 쪽 판정은 World 단위로 남긴다 | 44.9절 |
 | ERD181 | 클라이언트 World의 PlayerController는 `SetPlayer` 전에도 로컬 | 소스가 없으면 첫 셀 보고와 `PlayerStart`가 서로 기다린다 |
 | ERD182 | 매치 배정은 Gameplay 값 타입 `MatchMapInfo`로 받는다 | Gameplay가 네트워크 모듈에 의존할 수 없다 |
+| ERD190 | 원격 플레이어의 PlayerController는 `SpawnPlayerController`가 만들 때부터, 곧 어떤 hook이 돌기 전부터 로컬이 아니다. `IsLocalController()`는 "원격이 아님"이다 | 클라이언트 World에는 원격으로 이은 것이 없으므로 ERD181이 따로 검사하지 않고도 성립한다 |
+| ERD191 | 접속 값(계정·이름·옵션)은 `Player`가 복사해 갖는다 | Login·재로그인·월드 전환이 같은 값을 쓰고, 연결의 메모리에 기대지 않는다 |
+| ERD192 | 비활성 PlayerState의 수명은 Actor LifeSpan으로 센다 | UE와 같고 따로 도는 시계가 없다 |
+| ERD193 | GameInstance의 `NetMode`는 `Standalone`과 `Client` 사이에서 바뀔 수 있고 다음 `OpenWorld`부터 듣는다 | 메뉴는 혼자 돌다가 접속하면 클라이언트가 된다. 도는 World의 권한은 바뀌지 않는다 |
+| ERD194 | 월드 이름은 `GameInstanceConfig::resolveMap`이 맵으로 바꾼다. 없으면 기본 맵의 이름만 안다 | 서버가 알린 이름을 그대로 파일 경로로 쓰지 않는다 |
 
 ### 44.11 시험(완료 조건)
 
@@ -204,3 +210,47 @@
 - 권한: 권한 World의 모든 객체가 참. 클라이언트 World에서 복제로 받은 객체, 복제 클래스를 로컬로 만든 객체, 로컬 Actor에 복제 component를 붙인 때와 뗀 때, 복제가 끊겨 남은 객체, 복제 클래스가 없는 로컬 묶음의 답. Actor와 그 component의 답이 늘 같음.
 - 월드 전환: 원격·로컬·재접속 대기 플레이어 모두 `Logout` 없이 `OnTravelDetach` 한 번, 기록 복원, handle 거부, 새 World 열기 실패 때 기록 폐기, `keepPlayers`가 꺼진 전환은 지금과 같음.
 - 이동: 같은 입력을 30·60·144 Hz 화면에서 돌려 스텝마다의 상태가 같음, 점프 한 번이 스텝 여럿인 프레임에서 한 번, 스텝 0번 프레임의 입력 유지, 연결부를 붙이고 뗀 프레임에서도 스텝마다 한 번만 이동.
+
+### 44.12 NW4c1 세부
+
+NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, **c2**는 `NetGame` 모듈(`NetInstanceSubsystem`·`NetHost`·`NetPlayer`), **c3**은 명령·CVar·통계다. c2와 c3은 [게임 네트워킹 5.11절](../GameNetworking/05-Session.ko.md)에 적는다.
+
+**엔진 단계.** `NetReceive`와 `NetSend` 둘만 더한다. 나머지 넷은 쓰는 쪽이 생기는 NW11에서 더한다.
+
+**GameInstance Subsystem hook.** 셋 다 `GameInstance&`를 받는다. Subsystem은 GameInstance 포인터를 남길 수 없는데 `OnInstanceTick`은 `OpenWorld`를 불러야 한다.
+
+- 열기는 초기화 순서로 부른다. 하나가 실패하면 성공한 것만 역순으로 닫고 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다. 실패한 Subsystem의 `OnWorldClosing`은 부르지 않는다.
+- 닫기는 역순이고 연 World마다 정확히 한 번이다. 부르는 자리는 넷이다: 21.3절 정리와 `EndPlay` 뒤, 열기에 실패해 World를 버리기 앞, 엔진 종료의 `EndPlay` 뒤, 그리고 누가 World를 직접 파괴한 `EngineClient::OnWorldDestroyed`(이때 World는 이미 `Destroyed`이지만 저장소는 유효하다).
+- 게임 World가 아닌 종류(`Editor`·`Preview`·`Inactive`)에는 부르지 않는다.
+- `OnInstanceTick`은 미룬 `OpenWorld`보다 앞이고, 그 안의 `OpenWorld`는 바로 실행된다.
+- 시작하지 않은 World(서버의 시작을 기다리던 클라이언트, 열다가 실패)는 `EndPlay`가 할 일이 없으므로 닫기 hook 때 Actor가 아직 살아 있다. 등록을 푸는 쪽은 이것을 견뎌야 한다.
+- `SetNetMode`는 옛 World를 닫는 hook까지 되고, 새 World의 권한을 정한 뒤부터 여는 일이 끝날 때까지 `Busy`다. 접속을 떠나게 만든 `OpenWorld` 자신이 단독 실행으로 열리게 하려는 것이다.
+
+**OpenWorld의 순서**(월드 스트리밍 WS6와 맞춘 것).
+
+1. 권한과 스트리밍 방식을 정한다.
+2. `OnWorldOpening`(`NetworkAttach`).
+3. `prepare` → Director → `populate` → LocalPlayer마다 Login. 클라이언트 World는 Director와 Login이 없다.
+4. 셀을 기다리고 `BeginPlay`한다. **클라이언트 World는 이 단계를 하지 않고** Initialized인 채 성공으로 끝난다. `GameplayWorldSubsystem::RequestReplicatedBeginPlay()`가 남긴 요청을 다음 `OnEngineTick`이 처리할 때 한다(순서: `OnInstanceTick` → 미룬 `OpenWorld` → 시작 요청). 실패하면 Error 한 줄을 남기고 `ReplicatedBeginPlay()`가 `Failed`가 된다. 다시 시도하지 않는다. 서버의 시작을 기다리는 게임 World가 아니면 요청을 무시한다.
+
+기다리는 동안에도 시계와 물리는 돈다. UE도 물리 Tick을 `BeginPlay` 여부로 막지 않는다. 배치된 동적 물체가 먼저 움직일 수 있고, 복제하는 물체는 서버 상태가 덮는다.
+
+**Player.**
+
+- `Player`는 PlayerController handle과 접속 값 `PlayerJoinInfo`의 복사본을 가진다. 접속 값은 계정 ID, 표시 이름, 옵션 글(`?key=value`), 주소 글, 관리자·개발자 표시다. LocalPlayer의 접속 값은 비어 있다.
+- `GameInstance::LoginPlayer(player)`가 LocalPlayer와 원격 플레이어의 로그인 하나다: `Login` → 잇기 → PlayerState에 이름과 계정 넣기 → `PostLogin`. 원격 플레이어는 World가 Playing이고 Director가 있어야 한다(아니면 `NotReady`). 이미 PlayerController가 있으면 `AlreadyExists`다. World Tick 밖이나 엔진 단계(`NetReceive`)에서 부른다.
+- PlayerController는 `GameDirector::SpawnPlayerController(player, type)`가 만든다(UE 같은 이름). 원격 표시와 이을 PlayerState를 어떤 hook보다 먼저 정한다. `Login`을 재정의하는 게임도 이것을 쓴다.
+- `GameInstance::LogoutPlayer(player)`는 연결을 먼저 끊고, 그 자리에서 `Logout`과 PlayerState 간직을 하고, PlayerController를 파괴 대기에 넣는다. 연결이 없으므로 Pawn도 파괴된다(20.5절). 간직을 프레임 끝까지 미루지 않으므로 같은 프레임에 다시 들어와도 PlayerState를 잇는다.
+- **로그인 hook 안에서 부르는 것.** 그 player의 `LoginPlayer`는 `Busy`다. 그 player의 `LogoutPlayer`는 로그인이 끝나는 자리로 미루고, `LoginPlayer`는 `Cancelled`로 끝난다. 다른 player의 로그인은 된다. `OpenWorld`는 쓰는 중인 World를 없애지 않게 다음 `OnEngineTick`으로 미룬다.
+- 끝나지 못한 로그인은 `Logout`을 부르지 않는다. 이었던 PlayerState는 `KeepInactivePlayerState`를 묻지 않고 목록으로 돌려보내고, 새로 만든 것은 파괴한다.
+- hot reload로 PlayerController가 재생성되는 것은 퇴장이 아니다. `Logout` 없이 새 PlayerController가 Player와 PlayerState를 잇는다(41.2절).
+- `PlayerController::LocalPlayerHandle()`은 `PlayerHandle()`이 된다.
+
+**비활성 PlayerState.** 목록은 GameDirector가 가진다.
+
+- 넣는 조건: 계정 ID가 있고(LocalPlayer는 접속 값이 비어 있으므로 원격 플레이어다), World가 끝나는 중이 아니고, `KeepInactivePlayerState`가 참이다. 계정 ID가 없으면 다시 찾을 열쇠가 없다.
+- 넣을 때 GameState 목록에서 빼고 Owner를 비우고 LifeSpan을 300초로 건다. 16개를 넘으면 가장 오래된 것부터 파괴한다. 같은 계정의 것이 이미 있으면 옛것을 파괴한다.
+- 다시 들어오면 PlayerController가 새 PlayerState를 만들지 않고 목록의 것을 잇는다: LifeSpan 해제, Owner, GameState 목록. `playerId`는 그대로다. 로그인이 끝나지 못하면 목록으로 돌아간다(수명은 새로 센다).
+- 비활성인 것은 GameState가 다시 만들어질 때도 모으지 않는다.
+
+**CleanupPlayers.** `GameplayWorldSubsystem`의 Controller 목록에 있는 PlayerController 전부를 등록 순서로 돈다. Pawn → PlayerController 순서와 `Logout`은 지금과 같다.
