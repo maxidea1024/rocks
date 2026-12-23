@@ -221,6 +221,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.surface_cache.keep_unused_frames", "32"));
     REQUIRE(Assign(context, "render.radia.surface_cache.recapture_every_frame", "1"));
     REQUIRE(Assign(context, "render.radia.surface_cache.freeze", "1"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.dilation", "1"));
+    REQUIRE(Assign(context, "render.radia.cached_exposure", "3"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -303,6 +305,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.recaptureEveryFrame = true;
     radia.placement = render::RadiaPlacementSettings{750.0f, 4, 2};
     radia.freeze = true;
+    radia.dilation = render::RadiaDilation::MostlyTwoSided;
+    radia.cachedExposure = 3.0f;
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

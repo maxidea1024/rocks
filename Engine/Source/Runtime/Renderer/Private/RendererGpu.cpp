@@ -46,6 +46,9 @@
 #include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/PostVisualizeSuperResolution.h>
+#include <Renderer/RadiaCaptureDraws.h>
+#include <Renderer/RadiaCardView.h>
+#include <Renderer/RadiaScene.h>
 #include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
@@ -54,6 +57,7 @@
 #include <Renderer/SubsurfaceSeparable.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TranslucencyComposition.h>
+#include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -123,6 +127,7 @@ TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
 TraceScopeName ForwardSsrHistoryCopyPassName("Renderer.ForwardScreenSpaceReflectionHistory");
 TraceScopeName VoxelMaterialPassName("Renderer.VoxelMaterial");
+TraceScopeName RadiaCardCapturePassName("Renderer.RadiaCardCapture");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -642,7 +647,7 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), radiaScenes_(allocator),
-      radiaPlacementCards_(allocator) {
+      radiaSurfaces_(allocator), radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1486,6 +1491,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // Radia surface cache(37.5g절 3.2)다. 옛 쿠킹이거나 OpenGL이면 없다(카드를 찍지 않는다).
+    RadiaSurfaceShaders radiaSurfaceShaders;
+    if (auto opened = OpenRadiaSurfaceShaders(*allocator_, shaders, radiaSurfaceShaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // Radia 카드 배치 시각화(37.5f절 4.3)다. 옛 쿠킹이거나 OpenGL이면 없다(켠 view에서 Warning 한
     // 번).
     RadiaCardPlacementShaders radiaCardPlacement;
@@ -1696,6 +1708,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
     radiaScenes_.SetShaders(Move(radiaSceneShaders));
+    radiaSurfaces_.SetShaders(Move(radiaSurfaceShaders));
+    radiaBatchLimitReported_ = false;
     radiaCardPlacement_ = Move(radiaCardPlacement);
     radiaVisualizeReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
@@ -2151,6 +2165,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     for (UniquePtr<ConstantBlock>& block : scene.voxelMaterialConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.radiaViewConstants) {
         block->Release(device);
     }
 
@@ -3009,6 +3027,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
     radiaScenes_.Release(retired);
+    radiaSurfaces_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -3128,6 +3147,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     globalDistanceFields_.SetShaders(GlobalDistanceFieldShaders{});
     distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
+    radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
     radiaCardPlacement_ = RadiaCardPlacementShaders{};
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
@@ -3187,6 +3207,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     distanceFields_.RemoveScene(scene, retired);
     globalDistanceFields_.RemoveScene(scene, retired);
     radiaScenes_.RemoveScene(scene, retired);
+    radiaSurfaces_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -3683,6 +3704,21 @@ Result<ConstantBlock*> RendererGpu::TranslucentShadowConstantBlock(SceneBuffers&
     }
 
     return Result<ConstantBlock*>::Success(scene.translucentShadowConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::RadiaViewConstantBlock(SceneBuffers& scene,
+                                                           usize index) noexcept {
+    while (scene.radiaViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.radiaViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.radiaViewConstants[index].Get());
 }
 
 Result<ConstantBlock*> RendererGpu::VoxelMaterialConstantBlock(SceneBuffers& scene,
@@ -5067,6 +5103,20 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
                 target->hasVoxel = true;
             }
+
+            // Radia 카드 캡처(37.5g절 3.1)도 같은 머티리얼이다. 정적 메시 입력에만 있다.
+            auto cardVertex = project_->FindMaterialEntry(
+                found->bundleId, RadiaCardCaptureVertexType.hash, meshInput);
+            auto cardPixel = project_->FindMaterialEntry(found->bundleId,
+                                                         RadiaCardCapturePixelType.hash, meshInput);
+            if (cardVertex && cardPixel) {
+                if (!OpenMaterialPass(*project_, cardVertex.Value(), *project_, cardPixel.Value(),
+                                      textureCount, target->radia)) {
+                    return "Radia card capture binding maps could not be built";
+                }
+
+                target->hasRadia = true;
+            }
         }
 
         return nullptr;
@@ -5988,6 +6038,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     }
 
+    // surface cache atlas다(37.5g절 4.2). 카드는 그림자 뒤에 찍는다.
+    if (auto prepared = radiaSurfaces_.Prepare(sceneFrame, renderer_->Radia(), scene); !prepared) {
+        return prepared;
+    }
+
     SceneBuffers& buffers = *found;
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
@@ -6847,9 +6902,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 건너뛰었는가다 (30.3절 RS7b4 — 건너뛰었으면 그 capture를 다시 찍게 렌더러에 되돌린다).
     bool recordingCaptureView = false;
     bool captureDrawsPending = false;
+    // Radia 카드를 기록하는 중인가와 그때 건너뛴 것이 있는가다(37.5g절 RDD45 — 그 카드를 다시
+    // 찍는다).
+    bool recordingRadiaCards = false;
+    bool radiaDrawsPending = false;
     const auto notePending = [&](RenderResourceState state) noexcept {
-        if (recordingCaptureView && state == RenderResourceState::Pending) {
-            captureDrawsPending = true;
+        if (state == RenderResourceState::Pending) {
+            captureDrawsPending = captureDrawsPending || recordingCaptureView;
+            radiaDrawsPending = radiaDrawsPending || recordingRadiaCards;
         }
     };
     // Deferred view에서 GBuffer base pass가 거부하는 머티리얼(형식에 GBuffer pass 없음·타깃별 mask
@@ -7217,7 +7277,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (batch.skinRow != NoSkinRow) {
-                if (pass == MeshPass::VoxelMaterial) {
+                if (pass == MeshPass::VoxelMaterial || pass == MeshPass::RadiaCardCapture) {
                     continue;
                 }
 
@@ -7332,6 +7392,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                              batch.material.slot.index, batch.material.slot.generation);
             }
 
+            if (pass == MeshPass::RadiaCardCapture && hasGeometry && passes != nullptr &&
+                !passes->hasRadia && !passes->radiaMissingReported) {
+                passes->radiaMissingReported = true;
+                Log::Warning(LogRenderer,
+                             "Render material {Index}:{Generation} has no Radia card capture "
+                             "shaders (recook it); the Radia scene has no surface where it is used",
+                             batch.material.slot.index, batch.material.slot.generation);
+            }
+
             if (!hasGeometry || material == nullptr || passes == nullptr ||
                 (pass == MeshPass::TranslucentShadowDepth && !passes->hasTranslucentShadowDepth) ||
                 ((pass == MeshPass::MaterialDepth || pass == MeshPass::CustomDepth) &&
@@ -7341,6 +7410,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                  !passes->hasVelocity) ||
                 (pass == MeshPass::ShadowMaterial && !passes->hasShadow) ||
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
+                (pass == MeshPass::RadiaCardCapture && !passes->hasRadia) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
                 (pass == MeshPass::TranslucencyVolumeMark && !passes->hasTranslucencyVolumeMark) ||
                 (pass == MeshPass::Distortion && !passes->hasDistortion) ||
@@ -7379,6 +7449,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::MotionVectorOffset  ? passes->velocity
                 : pass == MeshPass::TranslucentVelocity ? passes->velocity
                 : pass == MeshPass::VoxelMaterial       ? passes->voxel
+                : pass == MeshPass::RadiaCardCapture    ? passes->radia
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
                 : translucentVolumeDraw                    ? passes->translucentVolume
@@ -7641,6 +7712,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 request.state.depthStencil = graphics::DepthStencilState{};
+            } else if (pass == MeshPass::RadiaCardCapture) {
+                // Radia 카드(37.5g절 3.1): 대상 셋에 덮어쓰고, 따로 지운 깊이에 시험하고 쓴다.
+                request.state.colorTargetCount = RadiaCaptureColorCount;
+                for (uint32 target = 0; target < RadiaCaptureColorCount; ++target) {
+                    request.state.colorFormats[target] = RadiaCaptureColorFormats[target];
+                }
+
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::CustomDepth) {
                 // custom depth(51.9.5절 PP6b): 색 없음, 따로 지운 1표본 깊이·스텐실이다.
                 request.state.colorTargetCount = 0;
@@ -7663,7 +7742,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ||
                         pass == MeshPass::TranslucencyVolumeMark ||
                         pass == MeshPass::TranslucentShadowDepth || IsEditorMeshPass(pass) ||
-                        pass == MeshPass::CustomDepth || pass == MeshPass::TranslucentVelocity
+                        pass == MeshPass::CustomDepth || pass == MeshPass::TranslucentVelocity ||
+                        pass == MeshPass::RadiaCardCapture
                     ? 1u
                     : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
@@ -8574,6 +8654,203 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         skySceneLuts, skySceneLutsReady, skyCloudShadow, sky);
         !prepared) {
         return prepared;
+    }
+
+    // Radia 카드 캡처(37.5g절 — UE RenderLumenCardCapture 자리): 찍을 페이지마다 카드 카메라로 주인
+    // 인스턴스를 임시 캡처 atlas에 그리고, surface cache atlas로 옮긴다.
+    RadiaScene* const radiaScene = renderer_->Radia().FindScene(scene);
+    RadiaSurfaceBinding radiaSurface;
+    if (radiaScene != nullptr && !radiaScene->SurfaceCache().Captures().IsEmpty() &&
+        radiaSurfaces_.FindBinding(scene, renderer_->FrameNumber(), radiaSurface)) {
+        const Span<const RadiaCapture> radiaCaptures = radiaScene->SurfaceCache().Captures();
+        RadiaCaptureDraws captureDraws(*allocator_);
+        if (auto built = BuildRadiaCaptureDraws(*radiaScene, *renderScene, *gpuScene, *allocator_,
+                                                captureDraws);
+            !built) {
+            return built;
+        }
+
+        if (captureDraws.skipped != 0 && !radiaBatchLimitReported_) {
+            radiaBatchLimitReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Radia card captures skipped {Count} draws over the instance index limit; "
+                         "those surfaces are missing from the surface cache (reported once)",
+                         captureDraws.skipped);
+        }
+
+        const uint32 captureSize =
+            radiaScene->SurfaceCache().CapturePages() * RadiaPhysicalPageSize;
+        RadiaCaptureTargets captureTargets;
+        GraphPassAccesses captureAccesses(graph);
+        static constexpr const char* CaptureNames[RadiaCaptureColorCount] = {
+            "RadiaCaptureAlbedo", "RadiaCaptureNormal", "RadiaCaptureEmissive"};
+        graphics::TextureDesc captureDesc;
+        captureDesc.width = captureSize;
+        captureDesc.height = captureSize;
+        captureDesc.usage = graphics::TextureUsage::RenderTarget;
+        for (uint32 index = 0; index < RadiaCaptureColorCount; ++index) {
+            captureDesc.format = RadiaCaptureColorFormats[index];
+            auto target = graph.CreateTexture(captureDesc, CaptureNames[index]);
+            if (!target) {
+                return Result<void>::Failure(target.Error());
+            }
+
+            captureTargets.colors[index] = target.Value();
+            captureAccesses.RenderTarget(target.Value(), GraphLoadAction::Clear,
+                                         graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f});
+        }
+
+        captureDesc.format = sceneDepthFormat_;
+        captureDesc.usage = graphics::TextureUsage::DepthStencil;
+        auto captureDepth = graph.CreateTexture(captureDesc, "RadiaCaptureDepth");
+        if (!captureDepth) {
+            return Result<void>::Failure(captureDepth.Error());
+        }
+
+        captureTargets.depth = captureDepth.Value();
+        GraphDepthTarget captureDepthTarget;
+        captureDepthTarget.texture = captureTargets.depth;
+        captureAccesses.DepthTarget(captureDepthTarget);
+
+        MeshPassParameters* captureParameters = parameters;
+        Array<DrawBatch> pageDraws(*allocator_);
+        if (!captureDraws.indices.IsEmpty() && !views.IsEmpty()) {
+            auto captureIndexRead =
+                UploadUintBuffer(graph, captureDraws.indices.View(), "RadiaCaptureInstanceIndices");
+            captureParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!captureIndexRead || captureParameters == nullptr) {
+                return Result<void>::Failure(!captureIndexRead ? captureIndexRead.Error()
+                                                               : ErrorCode::OutOfMemory);
+            }
+
+            *captureParameters = *parameters;
+            captureParameters->sceneResources.instanceIndices.view = captureIndexRead.Value();
+            captureAccesses
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(captureIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
+        }
+
+        const float cachedPreExposure = RadiaCachedPreExposureOf(renderer_->Radia().Settings());
+        const uint32 sceneConstantSamples = viewConstantSamples;
+        // 카드 View의 표본 수는 1이다.
+        viewConstantSamples = 1;
+        recordingRadiaCards = true;
+        usize pageBlockIndex = 0;
+        for (const RadiaCaptureRow& row : captureDraws.rows) {
+            radiaDrawsPending = row.pending || views.IsEmpty();
+            Span<const DrawBatch> rowDraws;
+            if (row.batchCount != 0 && !views.IsEmpty()) {
+                auto recorded = recordMaterialDraws(
+                    MeshPass::RadiaCardCapture,
+                    captureDraws.batches.View().Slice(row.firstBatch, row.batchCount),
+                    captureAccesses);
+                if (!recorded) {
+                    return Result<void>::Failure(recorded.Error());
+                }
+
+                rowDraws = recorded.Value();
+            }
+
+            for (uint32 number = 0; number < row.captureCount; ++number) {
+                const RadiaCapture& capture =
+                    radiaCaptures[captureDraws.captures[row.firstCapture + number]];
+                if (radiaDrawsPending) {
+                    // 준비되면 그리도록 다음 프레임에 다시 찍는다(RDD45).
+                    radiaScene->SurfaceCache().Invalidate(capture.card);
+                }
+
+                if (rowDraws.IsEmpty()) {
+                    continue;
+                }
+
+                auto pageBlock = RadiaViewConstantBlock(buffers, pageBlockIndex++);
+                auto pageBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+                auto pageViewport = graph.Arena().TryNew<graphics::Viewport>(graphics::Viewport{
+                    static_cast<float>(capture.source.x), static_cast<float>(capture.source.y),
+                    static_cast<float>(capture.source.width),
+                    static_cast<float>(capture.source.height), 0.0f, 1.0f});
+                auto pageScissor = graph.Arena().TryNew<graphics::ScissorRect>(
+                    graphics::ScissorRect{capture.source.x, capture.source.y, capture.source.width,
+                                          capture.source.height});
+                if (!pageBlock || !pageBindings || !pageViewport || !pageScissor) {
+                    return Result<void>::Failure(!pageBlock ? pageBlock.Error()
+                                                            : ErrorCode::OutOfMemory);
+                }
+
+                ViewConstants pageConstants;
+                MakeRadiaCardViewConstants(
+                    MakeRadiaCardView(radiaScene->Card(capture.card), capture), captureSize,
+                    cachedPreExposure, views[0].constants, pageConstants);
+                if (auto set = pageBlock.Value()->SetStruct(pageConstants); !set) {
+                    return set;
+                }
+
+                if (auto committed = pageBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                if (!pageBindings.Value()->Bind("View", pageBlock.Value()) ||
+                    !pageBindings.Value()->Bind("Scene", buffers.sceneConstants.Get())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                for (DrawBatch draw : rowDraws) {
+                    draw.viewport = pageViewport.Value();
+                    draw.scissor = pageScissor.Value();
+                    draw.bindings = pageBindings.Value();
+                    if (auto pushed = pageDraws.TryPushBack(draw); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        recordingRadiaCards = false;
+        radiaDrawsPending = false;
+        viewConstantSamples = sceneConstantSamples;
+        auto allPageDraws = graph.Arena().TryNewArray<DrawBatch>(pageDraws.Size());
+        auto captureFailures = graph.Arena().TryNew<PassFailures>();
+        if (!allPageDraws || !captureFailures) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < pageDraws.Size(); ++index) {
+            allPageDraws.Value()[index] = pageDraws[index];
+        }
+
+        // 그리기마다 자기 상수를 묶는다.
+        SharedConstantBindings captureBindings(*slots_);
+        const MeshPassRecord captureRecord{
+            Span<const DrawBatch>(allPageDraws.Value().Data(), pageDraws.Size()),
+            captureBindings,
+            shadowShaders_.slotMap,
+            shadowShaders_.resourceMap.Get(),
+            captureParameters,
+            graphics::Viewport{0.0f, 0.0f, static_cast<float>(captureSize),
+                               static_cast<float>(captureSize), 0.0f, 1.0f},
+            graphics::ScissorRect{0, 0, captureSize, captureSize},
+            captureFailures.Value(),
+            "Radia card capture pass"};
+        if (auto added = graph.AddPass(RadiaCardCapturePassName, GraphPassKind::Raster,
+                                       GraphPassFlags::None, captureAccesses,
+                                       [captureRecord](GraphPassContext& pass) noexcept {
+                                           ExecuteMeshPass(pass, captureRecord);
+                                       });
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto updated = radiaSurfaces_.RecordUpdate(sceneFrame, *radiaScene,
+                                                       renderer_->Radia().Settings().dilation,
+                                                       captureTargets, scene);
+            !updated) {
+            return updated;
+        }
     }
 
     // VoxelConeTracing 재질 voxel화(36.4b절 VC4a): view마다 이번 프레임 갱신 brick을 세 축 × 16

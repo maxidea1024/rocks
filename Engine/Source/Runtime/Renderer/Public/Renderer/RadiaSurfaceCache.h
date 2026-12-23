@@ -51,8 +51,6 @@ struct RadiaCaptureBudget {
     uint64 refreshTexels = 0;
     // 고해상도 페이지를 이만큼의 프레임 동안 쓰지 않으면 버린다(1 이상).
     uint32 keepUnusedFrames = 256;
-    // 거짓이면 다시 찍어 달라는 요청을 버린다.
-    bool invalidation = true;
 };
 
 // 카드 단계 하나의 가상 페이지다.
@@ -136,6 +134,8 @@ public:
     Result<void> ReleasePages(uint32 card) noexcept;
     // 자리를 가진 페이지를 모두 다시 찍는다.
     void Invalidate(uint32 card) noexcept;
+    // 마지막 Process가 찍지 않은 페이지를 모두 다시 찍는다(atlas의 내용을 잃었을 때).
+    void InvalidateKept() noexcept;
     // 고해상도 페이지를 썼다고 적는다. 자리가 없거나 늘 있는 페이지면 아무것도 하지 않는다.
     void Touch(uint32 page, uint64 frame) noexcept;
 
@@ -237,6 +237,8 @@ private:
     Result<void> MapPage(uint32 page, bool detail, uint64 frame) noexcept;
     void UnmapPage(uint32 page) noexcept;
     Result<void> AddCapture(uint32 page, bool keepsLighting, uint64 frame) noexcept;
+    // 페이지를 다시 찍을 목록에 넣는다. 자리가 없거나 이미 있으면 아무것도 하지 않는다.
+    void InvalidatePage(uint32 page) noexcept;
     // 가장 오래 쓰지 않은 고해상도 페이지가 age 프레임 넘게 묵었으면 버린다. 버릴 것이 없으면
     // 거짓이다.
     Result<bool> EvictOldest(uint32 age, uint64 frame) noexcept;
@@ -260,6 +262,7 @@ private:
     Array<uint32> touchedCards_;
     DirtyElementList dirtyCards_;
     DirtyElementList dirtyPages_;
+    uint64 processedFrame_ = 0;
 };
 
 } // namespace rocks::render

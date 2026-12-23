@@ -157,7 +157,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 거친 굴절 타입 다섯(53.10절 FU10)과 sprite 입자 voxel화 VS·PS(53.13d절 FU13d)가 더해졌다.
     // temporal super resolution CS 여덟(54.2절 TS2·54.5절 TS4b)이 더해졌다.
     // 장면 거리장 CS 셋(37.5b절 RD2a)과 전역 거리장 CS 열하나(37.5c절 RD2b)가 더해졌다.
-    REQUIRE(types.Size() == 344);
+    REQUIRE(types.Size() == 348);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1349,8 +1349,17 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
           "VoxelMaterialPixel"},
          8,
          27}};
-    // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
-    const usize meshInputs = render::RendererVertexInputTypes().Size();
+    // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh에만 있다.
+    const auto countOf = [](Span<const shader::ShaderLibraryCombination> plans,
+                            shader::VertexInputTypeId input) noexcept {
+        usize count = 0;
+        for (const shader::ShaderLibraryCombination& plan : plans) {
+            count += plan.vertexInputType == input ? 1u : 0u;
+        }
+
+        return count;
+    };
+    constexpr usize CardCaptureTypes = 2;
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -1359,7 +1368,10 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         REQUIRE(shader::EnumerateMaterialShaderCombinations(
             render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
             unlitBytes.View(), Bundle, false, plans));
-        REQUIRE(plans.Size() == expected.unlitCount * meshInputs);
+        REQUIRE(countOf(plans.View(), render::StaticMeshVertexInputName.hash) ==
+                expected.unlitCount + CardCaptureTypes);
+        REQUIRE(countOf(plans.View(), render::SkinnedMeshVertexInputName.hash) ==
+                expected.unlitCount);
         for (usize index = 0; index < expected.unlitCount; ++index) {
             bool found = false;
             for (const shader::ShaderLibraryCombination& plan : plans) {
@@ -1369,11 +1381,20 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
             CHECK(found);
         }
 
+        for (const shader::ShaderLibraryCombination& plan : plans) {
+            const bool cardCapture = plan.type->name == StringView("RadiaCardCaptureVertex") ||
+                                     plan.type->name == StringView("RadiaCardCapturePixel");
+            CHECK(!cardCapture || plan.vertexInputType == render::StaticMeshVertexInputName.hash);
+        }
+
         Array<shader::ShaderLibraryCombination> defaults(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateMaterialShaderCombinations(
             render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
             defaultBytes.View(), Bundle, false, defaults));
-        CHECK(defaults.Size() == expected.defaultCount * meshInputs);
+        CHECK(countOf(defaults.View(), render::StaticMeshVertexInputName.hash) ==
+              expected.defaultCount + CardCaptureTypes);
+        CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
+              expected.defaultCount);
         for (const shader::ShaderLibraryCombination& plan : defaults) {
             CHECK(shader::ShaderTypeAvailableInFormat(*plan.type, facts));
         }

@@ -125,6 +125,20 @@ constinit CVar<bool> FreezeVar = cvar::Var("render.radia.surface_cache.freeze", 
                                      .Help("Stop placing, removing and capturing cards (UE "
                                            "r.LumenScene.SurfaceCache.Freeze).");
 
+constinit CVar<int32> DilationVar =
+    cvar::Var("render.radia.surface_cache.dilation", static_cast<int32>(Defaults.dilation))
+        .Help(
+            "Fills surface cache texels without a surface from their neighbors: 0 = off, 1 = only "
+            "meshes that are mostly two sided, 2 = every mesh. A change captures every card again "
+            "(UE r.LumenScene.SurfaceCache.DilationMode).")
+        .Range(0, 2);
+
+constinit CVar<float> CachedExposureVar =
+    cvar::Var("render.radia.cached_exposure", Defaults.cachedExposure)
+        .Help("Fixed exposure, in EV, applied to the light stored in the surface cache. A change "
+              "captures every card again (UE r.EyeAdaptation.CachedLightingPreExposure).")
+        .Range(-16.0f, 16.0f);
+
 constinit CVar<float> VisualizeCardDistanceVar =
     cvar::Var("render.radia.visualize.card_distance", Defaults.placement.maxDistance)
         .Help("The card placement view draws the cards of instances closer than this distance, in "
@@ -155,8 +169,8 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar, cvars::MinResolutionVar,
         cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar, cvars::FixedResolutionVar,
         cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar,
-        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
-        cvars::VisualizeCardDirectionVar);
+        cvars::DilationVar, cvars::CachedExposureVar, cvars::VisualizeCardDistanceVar,
+        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -182,6 +196,8 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.keepUnusedFrames = static_cast<uint32>(cvars::KeepUnusedFramesVar.Get());
     settings.recaptureEveryFrame = cvars::RecaptureEveryFrameVar.Get();
     settings.freeze = cvars::FreezeVar.Get();
+    settings.dilation = static_cast<RadiaDilation>(cvars::DilationVar.Get());
+    settings.cachedExposure = cvars::CachedExposureVar.Get();
     settings.placement.maxDistance = cvars::VisualizeCardDistanceVar.Get();
     settings.placement.card = cvars::VisualizeCardIndexVar.Get();
     settings.placement.direction = cvars::VisualizeCardDirectionVar.Get();

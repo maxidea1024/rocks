@@ -76,12 +76,23 @@ Result<void> RadiaSurfaceCache::ReleasePages(uint32 card) noexcept {
 void RadiaSurfaceCache::Invalidate(uint32 card) noexcept {
     for (const RadiaResidentLevel& level : cards_[card].levels) {
         for (uint32 index = 0; index < level.pageCount; ++index) {
-            const uint32 page = level.firstPage + index;
-            // 이미 기다리는 페이지는 순서를 지킨다.
-            if (pages_[page].mapped && !recapture_.Contains(page)) {
-                recapture_.PushBack(page);
-            }
+            InvalidatePage(level.firstPage + index);
         }
+    }
+}
+
+void RadiaSurfaceCache::InvalidateKept() noexcept {
+    for (uint32 page = 0; page < pages_.Size(); ++page) {
+        if (pages_[page].capturedFrame != processedFrame_) {
+            InvalidatePage(page);
+        }
+    }
+}
+
+void RadiaSurfaceCache::InvalidatePage(uint32 page) noexcept {
+    // 이미 기다리는 페이지는 순서를 지킨다.
+    if (pages_[page].mapped && !recapture_.Contains(page)) {
+        recapture_.PushBack(page);
     }
 }
 
@@ -96,6 +107,7 @@ Result<void> RadiaSurfaceCache::Process(uint64 frame, Span<const RadiaPageReques
                                         const RadiaCaptureBudget& budget) noexcept {
     captures_.Clear();
     detailRequests_.Clear();
+    processedFrame_ = frame;
     if (auto cleared = captureAtlas_.Reset(captureAtlas_.PagesPerSide()); !cleared) {
         return cleared;
     }
@@ -132,10 +144,6 @@ Result<void> RadiaSurfaceCache::Process(uint64 frame, Span<const RadiaPageReques
         }
 
         evicted = result.Value();
-    }
-
-    if (!budget.invalidation) {
-        recapture_.Clear();
     }
 
     while (recapture_.First() != LinkedIndexList::NoIndex && captures_.Size() < budget.captures) {

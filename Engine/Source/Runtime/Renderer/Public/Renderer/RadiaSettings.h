@@ -16,6 +16,14 @@ struct RadiaPlacementSettings {
     bool operator==(const RadiaPlacementSettings&) const noexcept = default;
 };
 
+// 표면이 없는 texel을 이웃으로 채우는 카드다(…SurfaceCache.DilationMode — UE와 같은 값).
+enum class RadiaDilation : uint8 {
+    None = 0,
+    // 거의 양면인 메시(잎처럼 얇은 것)만이다.
+    MostlyTwoSided = 1,
+    All = 2,
+};
+
 // Radia 장면과 surface cache의 렌더러 설정이다(Docs/Design/Renderer 37.5f절 3.5 — CVar
 // render.radia.*, 괄호는 UE 이름).
 struct RadiaSettings {
@@ -60,6 +68,10 @@ struct RadiaSettings {
     bool recaptureEveryFrame = false;
     // 카드를 놓고 빼고 찍는 일을 멈춘다(…SurfaceCache.Freeze).
     bool freeze = false;
+    RadiaDilation dilation = RadiaDilation::None;
+    // atlas의 자체 발광과 조명에 곱하는 고정된 노출(EV)이다
+    // (r.EyeAdaptation.CachedLightingPreExposure).
+    float cachedExposure = 4.0f;
     RadiaPlacementSettings placement{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
@@ -75,5 +87,8 @@ ROCKS_RENDERER_API uint32 RadiaCapturePagesOf(const RadiaSettings& settings,
 // 배율과 빠른 카메라를 적용한 카드 해상도의 상한이다.
 ROCKS_RENDERER_API uint32 RadiaMaxCardResolutionOf(const RadiaSettings& settings,
                                                    float resolution) noexcept;
+
+// atlas에 넣는 빛에 곱하는 배율이다(2^−cachedExposure).
+ROCKS_RENDERER_API float RadiaCachedPreExposureOf(const RadiaSettings& settings) noexcept;
 
 } // namespace rocks::render

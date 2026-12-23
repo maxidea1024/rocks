@@ -73,6 +73,10 @@ ROCKS_RADIA_CONSTANT RadiaCardPageUint4Count = 3u;
 // ---- 인스턴스 표: GPU Scene 행 → 메시 카드 번호 ----
 ROCKS_RADIA_CONSTANT RadiaNoMeshCards = ~0u;
 
+// ---- atlas로 옮기는 페이지(Radia/RadiaSurfaceUpdate.rsf)의 플래그 ----
+// 표면이 없는 texel을 이웃으로 채운다.
+ROCKS_RADIA_CONSTANT RadiaSurfacePageDilated = 1u;
+
 ROCKS_SHADER_STATIC_ASSERT(RadiaCardUint4Count == RadiaCardExtent + 1u, "the extent is the last card row");
 ROCKS_SHADER_STATIC_ASSERT(RadiaScenePageSize == 1u << RadiaSceneSharedPageLevel, "a shared page is one page");
 

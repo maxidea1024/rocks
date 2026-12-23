@@ -77,10 +77,13 @@ enum class MeshPass : uint8 {
     TranslucentVelocity = 20,
     // motion vector offset을 내는 불투명·Masked section(54.7절 TS5b)이다. MaterialVelocity 대신
     // 그리고 velocity와 offset 텍스처를 함께 쓴다. 서 있어도 그린다.
-    MotionVectorOffset = 21
+    MotionVectorOffset = 21,
+    // Radia 카드 캡처(37.5g절 — 항목이 없는 그리기 전용 pass: 카드 주인 행의 BasePass 항목을 카드
+    // 카메라마다 RadiaCardCaptureVertex·RadiaCardCapturePixel로 그린다, UE LumenCardCapture)다.
+    RadiaCardCapture = 22
 };
 
-inline constexpr uint32 MeshPassCount = 22;
+inline constexpr uint32 MeshPassCount = 23;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

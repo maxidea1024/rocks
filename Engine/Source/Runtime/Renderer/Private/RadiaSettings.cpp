@@ -1,6 +1,7 @@
 #include <Renderer/RadiaSettings.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/RadiaCardLevel.h>
 
 namespace rocks::render {
@@ -37,6 +38,10 @@ uint32 RadiaMaxCardResolutionOf(const RadiaSettings& settings, float resolution)
     const uint32 limit = settings.fastCamera ? settings.maxResolution / 2 : settings.maxResolution;
     return static_cast<uint32>(math::Clamp(static_cast<float>(limit) * resolution, 1.0f,
                                            static_cast<float>(1u << RadiaMaxCardLevel)));
+}
+
+float RadiaCachedPreExposureOf(const RadiaSettings& settings) noexcept {
+    return platform::PlatformMath::Pow(2.0f, -settings.cachedExposure);
 }
 
 } // namespace rocks::render

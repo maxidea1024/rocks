@@ -51,6 +51,7 @@
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/RadiaCardPlacementGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
+#include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -1113,6 +1114,11 @@ public:
         return radiaScenes_;
     }
 
+    // 장면마다의 Radia surface cache atlas다(37.5g절 4.2 — 시험·진단의 되읽기).
+    const RadiaSurfaceGpu& RadiaSurfaces() const noexcept {
+        return radiaSurfaces_;
+    }
+
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
     // readback용이다.
@@ -1408,12 +1414,13 @@ private:
               customDepthViewConstants(allocator), shadowConstants(allocator),
               shadowViewConstants(allocator), translucentShadowConstants(allocator),
               shadowCache(allocator), voxelMaterialConstants(allocator),
-              postMaterialConstants(allocator), postMaterialOverrides(allocator),
-              particleMaterialConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              captureSkyLightConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              radiaViewConstants(allocator), postMaterialConstants(allocator),
+              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
+              fogConstants(allocator), skyAtmosphereConstants(allocator),
+              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1461,6 +1468,8 @@ private:
         Array<UniquePtr<ShadowCacheEntry>> shadowCache;
         // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
+        // 찍는 카드 페이지마다 View 상수 블록이다(37.5g절 4.1).
+        Array<UniquePtr<ConstantBlock>> radiaViewConstants;
         // 후처리 머티리얼 pass마다 PostMaterial 상수 블록이다(51.9.6절 PP6c).
         Array<UniquePtr<ConstantBlock>> postMaterialConstants;
         // 같은 번호의 pass가 머티리얼 상수 대신 쓰는 상수 버퍼다(51.9.7절 PP6d — view만의 값이
@@ -2058,15 +2067,15 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
-              editorSelection(allocator), voxel(allocator), translucent(allocator),
-              translucentVolume(allocator), translucencyVolumeMark(allocator),
-              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              postMaterial(allocator), volumetricFogVoxelize(allocator),
-              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              editorSelection(allocator), voxel(allocator), radia(allocator),
+              translucent(allocator), translucentVolume(allocator),
+              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2115,6 +2124,11 @@ private:
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
+        // Radia 카드 캡처(37.5g절 — 불투명·마스크, 묶음 필수 pass 아님)와, 셰이더가 없음을
+        // 알렸는가다.
+        MaterialPassShaders radia;
+        bool hasRadia = false;
+        bool radiaMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2688,6 +2702,7 @@ private:
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> RadiaViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
@@ -3224,6 +3239,9 @@ private:
     GlobalDistanceFieldGpu globalDistanceFields_;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;
+    // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.
+    RadiaSurfaceGpu radiaSurfaces_;
+    bool radiaBatchLimitReported_ = false;
     // 카드 배치 시각화가 view마다 다시 채우는 카드 목록이다.
     Array<uint32> radiaPlacementCards_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는

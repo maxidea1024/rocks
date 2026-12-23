@@ -18,6 +18,16 @@ ROCKS_SHADER_TYPE_NAME(RadiaSceneSampleComputeType, "RadiaSceneSampleCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaCardPlacementVertexType, "RadiaCardPlacementVertex");
 ROCKS_SHADER_TYPE_NAME(RadiaCardPlacementPixelType, "RadiaCardPlacementPixel");
 
+// 카드 캡처의 머티리얼 타입 VS·PS다(37.5g절 3.1 — 불투명·마스크 Surface 머티리얼과 엔진 기본
+// 머티리얼, StaticMesh 정점 입력만, 묶음 필수 pass 아님). 파라미터는 메시 pass 넷이고 View는 카드
+// 페이지마다의 것(Renderer/RadiaCardView.h)이다.
+ROCKS_SHADER_TYPE_NAME(RadiaCardCaptureVertexType, "RadiaCardCaptureVertex");
+ROCKS_SHADER_TYPE_NAME(RadiaCardCapturePixelType, "RadiaCardCapturePixel");
+
+// 캡처한 페이지를 surface cache atlas로 옮기는 VS·PS다.
+ROCKS_SHADER_TYPE_NAME(RadiaSurfaceUpdateVertexType, "RadiaSurfaceUpdateVertex");
+ROCKS_SHADER_TYPE_NAME(RadiaSurfaceUpdatePixelType, "RadiaSurfaceUpdatePixel");
+
 // 버퍼의 이름이다(PipelineBindingNames에 적는다).
 inline constexpr char RadiaCardsName[] = "radiaCards";
 inline constexpr char RadiaMeshCardsName[] = "radiaMeshCards";
@@ -27,5 +37,6 @@ inline constexpr char RadiaInstancesName[] = "radiaInstances";
 inline constexpr char RadiaSampleInputsName[] = "radiaSampleInputs";
 inline constexpr char RadiaSampleResultsName[] = "radiaSampleResults";
 inline constexpr char RadiaPlacementCardsName[] = "radiaPlacementCards";
+inline constexpr char RadiaSurfacePagesName[] = "radiaSurfacePages";
 
 } // namespace rocks::render

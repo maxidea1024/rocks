@@ -597,6 +597,25 @@ constexpr shader::ShaderTypeDesc VoxelMaterialVertexDesc =
 constexpr shader::ShaderTypeDesc VoxelMaterialPixelDesc =
     VoxelMaterialPass(VoxelMaterialPixelType, "VoxelMaterialPixel", shader::ShaderStagePixel);
 
+// Radia 카드 캡처(37.5g절 3.1)의 거르기다. 카드는 정적 메시에만 있고(지형은 RD2d), OpenGL에는
+// Radia가 없다.
+bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
+                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    return format.backend != shader::ShaderBackend::OpenGL &&
+           vertexInputType == StaticMeshVertexInputName.hash &&
+           MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
+constexpr char RadiaCardCaptureSource[] = "/Engine/Private/Radia/RadiaCardCapture.rsf";
+constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
+    MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
+                     shader::ShaderStageVertex, &RadiaCardCaptureShouldCompile, 0);
+constexpr shader::ShaderTypeDesc RadiaCardCapturePixelDesc =
+    MakeMaterialPass(RadiaCardCapturePixelType, RadiaCardCaptureSource, "RadiaCardCapturePixel",
+                     shader::ShaderStagePixel, &RadiaCardCaptureShouldCompile, 0);
+
 constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEnginePass(
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
@@ -3285,6 +3304,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::SceneSampleComputeDesc,
     &radia::CardPlacementVertexDesc,
     &radia::CardPlacementPixelDesc,
+    // Radia 카드 캡처(37.5g절 RD3c)다.
+    &RadiaCardCaptureVertexDesc,
+    &RadiaCardCapturePixelDesc,
+    &radia::SurfaceUpdateVertexDesc,
+    &radia::SurfaceUpdatePixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

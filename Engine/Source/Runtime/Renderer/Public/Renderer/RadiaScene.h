@@ -240,7 +240,10 @@ private:
     Allocator* allocator_;
     uint64 appliedCount_ = 0;
     uint64 resetCount_ = 0;
+    // 카드와 atlas의 내용을 정하는 값이다. 바뀌면 카드를 모두 다시 놓는다.
     float minCardSize_ = 0.0f;
+    float cachedExposure_ = 0.0f;
+    RadiaDilation dilation_ = RadiaDilation::None;
     bool synced_ = false;
 };
 

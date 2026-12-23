@@ -132,7 +132,6 @@ RadiaCaptureBudget BudgetOf(const RadiaSettings& settings, uint32 captures,
     RadiaCaptureBudget budget;
     budget.captures = captures;
     budget.keepUnusedFrames = math::Max(settings.keepUnusedFrames, 1u);
-    budget.invalidation = settings.invalidation;
     const double fraction = math::Clamp(static_cast<double>(settings.refreshFraction), 0.0, 1.0);
     budget.refreshPages = 0;
     if (fraction > 0.0 && captures > 0) {
@@ -188,6 +187,7 @@ Result<void> RadiaScene::Update(const RenderScene& scene, const RadiaMeshCardTab
     const bool follows =
         synced_ && scene.ApplyCount() == appliedCount_ + 1 &&
         input.settings.minCardSize == minCardSize_ &&
+        input.settings.cachedExposure == cachedExposure_ && input.settings.dilation == dilation_ &&
         cache_.AtlasPages() == RadiaAtlasPagesOf(input.settings, input.resolution) &&
         !input.settings.recaptureEveryFrame;
     if (!follows) {
@@ -202,6 +202,8 @@ Result<void> RadiaScene::Update(const RenderScene& scene, const RadiaMeshCardTab
 
     appliedCount_ = scene.ApplyCount();
     minCardSize_ = input.settings.minCardSize;
+    cachedExposure_ = input.settings.cachedExposure;
+    dilation_ = input.settings.dilation;
     synced_ = true;
     return Result<void>::Success();
 }
@@ -458,7 +460,8 @@ Result<void> RadiaScene::CullGroups(const RenderScene& scene, const RadiaMeshCar
         const uint64 stamp = scene.MaterialStamp(group.sceneRow);
         if (placed.materialStamp != stamp) {
             placed.materialStamp = stamp;
-            for (uint32 card = 0; card < placed.cardCount; ++card) {
+            const uint32 stale = input.settings.invalidation ? placed.cardCount : 0;
+            for (uint32 card = 0; card < stale; ++card) {
                 cache_.Invalidate(placed.firstCard + card);
             }
         }

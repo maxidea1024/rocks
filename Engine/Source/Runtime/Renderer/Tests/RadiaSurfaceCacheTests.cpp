@@ -375,15 +375,29 @@ TEST(RadiaSurfaceCache_InvalidatedPagesComeFirst) {
     REQUIRE(bench.Step(budget));
     CHECK(bench.cache.Captures().Size() == 4 && bench.cache.PendingRecaptureCount() == 0);
 
-    // 기다리는 동안 자리를 잃은 페이지는 목록에서 빠지고, 끄면 모두 버린다.
+    // 기다리는 동안 자리를 잃은 페이지는 목록에서 빠진다.
     bench.cache.Invalidate(1);
     REQUIRE(bench.cache.ReleasePages(1));
     CHECK(bench.cache.PendingRecaptureCount() == 0);
-    bench.cache.Invalidate(0);
-    budget = NoRefresh();
-    budget.invalidation = false;
-    REQUIRE(bench.Step(budget));
-    CHECK(bench.cache.Captures().IsEmpty() && bench.cache.PendingRecaptureCount() == 0);
+}
+
+// atlas의 내용을 잃으면 방금 찍은 페이지만 빼고 모두 다시 찍는다.
+TEST(RadiaSurfaceCache_InvalidatesWhatItKept) {
+    Bench bench(8, 2);
+    REQUIRE(bench.ready && bench.Add(2));
+    bench.Want(0, 7);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.cache.Captures().Size() == 1);
+    bench.cache.InvalidateKept();
+    CHECK(bench.cache.PendingRecaptureCount() == 0);
+
+    bench.Want(1, 7);
+    REQUIRE(bench.Step());
+    bench.cache.InvalidateKept();
+    CHECK(bench.cache.PendingRecaptureCount() == 1);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.cache.Captures().Size() == 1);
+    CHECK(bench.cache.Captures()[0].card == 0);
 }
 
 TEST(RadiaSurfaceCache_DropsUnusedDetail) {

@@ -300,6 +300,13 @@ TEST(RadiaScene_ChangesKeepOrReplaceTheCards) {
     REQUIRE(bench.Apply());
     CHECK(bench.radia.SurfaceCache().Captures().IsEmpty());
 
+    // 끄면 머티리얼이 바뀌어도 바로 다시 찍지 않는다.
+    bench.settings.invalidation = false;
+    assignment.material = renderer_test::DrawMaterialId;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.radia.SurfaceCache().Captures().IsEmpty());
+    bench.settings.invalidation = true;
+
     // 숨기면 빠지고, 다시 보이면 다시 놓는다. 제거하면 후보도 없다.
     REQUIRE(bench.SetFlags(0, 0));
     CHECK(bench.radia.CandidateCount() == 0 && bench.radia.PlacedCount() == 0 &&
@@ -355,10 +362,19 @@ TEST(RadiaScene_SettingsRebuildTheScene) {
           bench.radia.SurfaceCache().CapturePages() == 1 &&
           bench.radia.SurfaceCache().Captures().IsEmpty());
 
+    // atlas에 넣는 값을 바꾸는 설정이다.
+    bench.settings.cachedExposure = 2.0f;
+    REQUIRE(bench.Apply());
+    CHECK(bench.radia.ResetCount() == resets + 3 && bench.radia.PlacedCount() == 2);
+    bench.settings.dilation = RadiaDilation::All;
+    REQUIRE(bench.Apply());
+    CHECK(bench.radia.ResetCount() == resets + 4 && bench.radia.PlacedCount() == 2);
+    CHECK(RadiaCachedPreExposureOf(bench.settings) == 0.25f);
+
     // 본 적 없는 적용이 있으면 다시 훑는다.
     REQUIRE(bench.ApplyScene());
     REQUIRE(bench.Apply());
-    CHECK(bench.radia.ResetCount() == resets + 3 && bench.radia.PlacedCount() == 2);
+    CHECK(bench.radia.ResetCount() == resets + 5 && bench.radia.PlacedCount() == 2);
 
     // 멈춘 동안에는 놓지도 찍지도 않는다. 사라진 인스턴스는 뺀다.
     bench.settings.freeze = true;

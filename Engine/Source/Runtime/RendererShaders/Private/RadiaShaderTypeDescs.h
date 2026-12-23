@@ -13,6 +13,7 @@ namespace rocks::render::radia {
 
 inline constexpr char SceneSampleSource[] = "/Engine/Private/Radia/RadiaSceneSample.rsf";
 inline constexpr char CardPlacementSource[] = "/Engine/Private/Radia/RadiaCardPlacement.rsf";
+inline constexpr char SurfaceUpdateSource[] = "/Engine/Private/Radia/RadiaSurfaceUpdate.rsf";
 
 inline constexpr shader::ShaderParameterLayout SceneSampleLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaSceneSampleParameters>(),
@@ -20,6 +21,10 @@ inline constexpr shader::ShaderParameterLayout SceneSampleLayouts[] = {
 inline constexpr shader::ShaderParameterLayout CardPlacementLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaCardPlacementParameters>(),
     shader::ShaderParameterLayoutOf<RadiaCardPlacementConstants>()};
+
+inline constexpr shader::ShaderParameterLayout SurfaceUpdateLayouts[] = {
+    shader::ShaderParameterLayoutOf<RadiaSurfaceUpdateParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaSurfaceUpdateConstants>()};
 
 // OpenGL에는 Radia가 없다(전역 거리장이 없다 — RDD16).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
@@ -49,5 +54,11 @@ inline constexpr shader::ShaderTypeDesc CardPlacementVertexDesc =
 inline constexpr shader::ShaderTypeDesc CardPlacementPixelDesc =
     MakeType(RadiaCardPlacementPixelType, CardPlacementSource, shader::ShaderStagePixel,
              CardPlacementLayouts);
+inline constexpr shader::ShaderTypeDesc SurfaceUpdateVertexDesc =
+    MakeType(RadiaSurfaceUpdateVertexType, SurfaceUpdateSource, shader::ShaderStageVertex,
+             SurfaceUpdateLayouts);
+inline constexpr shader::ShaderTypeDesc SurfaceUpdatePixelDesc =
+    MakeType(RadiaSurfaceUpdatePixelType, SurfaceUpdateSource, shader::ShaderStagePixel,
+             SurfaceUpdateLayouts);
 
 } // namespace rocks::render::radia

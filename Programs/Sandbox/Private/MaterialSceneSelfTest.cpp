@@ -26,6 +26,7 @@
 #include "MaterialSceneMeshParticles.h"
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePostMaterials.h"
+#include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneShadowQuality.h"
@@ -118,8 +119,12 @@
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/DistanceFieldSettings.h>
+#include <Renderer/RadiaScene.h>
+#include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RendererRadia.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/ScreenSpaceReflections.h>
 #include <Renderer/TranslucencyLightingVolume.h>
@@ -358,6 +363,8 @@ enum class TestMaterial : uint8 {
     TemporalResponsiveness,
     // 장면 MV(motion vector offset — 54.7절 TS5b)가 쓴다.
     MotionVectorOffset,
+    // 장면 RD(Radia 카드 캡처 — 37.5g절 RD3c)가 쓴다.
+    RadiaCard,
     Count
 };
 
@@ -503,7 +510,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_TranslucentVelocity",
     "/Game/Materials/M_TranslucentVelocityFromDepth",
     "/Game/Materials/M_TemporalResponsiveness",
-    "/Game/Materials/M_MotionVectorOffset"};
+    "/Game/Materials/M_MotionVectorOffset",
+    "/Game/Materials/M_RadiaCard"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -540,7 +548,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.25f, 0.5f, 0.75f},  {0.1f, 0.4f, 0.9f},   {0.1f, 0.4f, 0.9f},    {0.25f, 0.5f, 0.75f},
-    {0.25f, 0.5f, 0.75f}};
+    {0.25f, 0.5f, 0.75f},  {0.5f, 0.25f, 1.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1677,9 +1685,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 125, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 126, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -12322,6 +12331,161 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
     if (complete) {
         CheckShadowQualityScene(images, &Check);
     }
+}
+
+// 장면 RD(Radia 카드 캡처 — 37.5g절 RD3c, MaterialSceneRadiaCards.h)를 그리고 대조한다. 카드
+// 캡처는 렌더 경로를 가리지 않는다.
+void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                       render::ShaderSet& projectShaders,
+                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                       const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RD renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    const render::DistanceFieldCaps caps = gpu.DistanceFieldCapsFor(device);
+    if (!caps.global) {
+        printf("    scene RD: skipped, the device cannot build the global distance field\n");
+        close();
+        return;
+    }
+
+    renderer.SetDistanceFieldCaps(caps);
+    Check(gpu.RadiaSurfaces().IsOpen(), "scene RD the surface cache shaders are cooked");
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const RadiaCardSceneCards cards;
+    render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    meshAdds[0].desc.cards = &cards.desc;
+    const render::RenderMaterialId instanceMaterials[] = {
+        MaterialIdOf(TestMaterial::RadiaCard), MaterialIdOf(TestMaterial::RadiaCard),
+        MaterialIdOf(TestMaterial::LitConstant), MaterialIdOf(TestMaterial::Masked)};
+    static_assert(sizeof(instanceMaterials) / sizeof(instanceMaterials[0]) ==
+                      RadiaCardSceneObjectCount,
+                  "scene RD has one material per object");
+    render::RenderInstanceAdd instances[RadiaCardSceneObjectCount];
+    for (uint32 index = 0; index < RadiaCardSceneObjectCount; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[0].id;
+        instance.desc.localToWorld =
+            RadiaCardSceneTransform(static_cast<RadiaCardSceneObject>(index));
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        instance.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&instanceMaterials[index], 1);
+    }
+
+    const render::ViewDesc view = MakeRadiaCardSceneView();
+    RadiaCardSceneReadback read(allocator);
+    for (uint32 step = 0; step < RadiaCardSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const render::RendererSystemSettings settings = RadiaCardSceneSettings(step);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        render::RendererFramePacket packet;
+        packet.scene = RadiaCardSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = instances;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RadiaCardSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RadiaCardSceneId, outputs,
+                                    frameRetired)
+                     .IsOk();
+            Check(ok, "scene RD applies, uploads and adds the scene passes");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene RD graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RD frame");
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        const render::RadiaScene* radia = renderer.Radia().FindScene(RadiaCardSceneId);
+        Check(!ok || radia != nullptr, "scene RD has cards while the scene is kept");
+        if (!ok || radia == nullptr) {
+            break;
+        }
+
+        const usize captures = radia->SurfaceCache().Captures().Size();
+        if (!RadiaCardSceneReads(step)) {
+            Check(captures > 0, "scene RD captures the cards after they are placed");
+            continue;
+        }
+
+        Check(captures == 0, "scene RD keeps the captured cards");
+        const render::RadiaSurfaceHandles surfaces = gpu.RadiaSurfaces().Handles(RadiaCardSceneId);
+        read.size = settings.radia.atlasSize;
+        const usize texels = static_cast<usize>(read.size) * read.size;
+        const bool readBack =
+            ReadExported(device, handles, surfaces.depth, texels * 2, read.depth) &&
+            ReadExported(device, handles, surfaces.albedo, texels * 4, read.albedo) &&
+            ReadExported(device, handles, surfaces.normal, texels * 2, read.normal) &&
+            ReadExported(device, handles, surfaces.emissive, texels * 4, read.emissive);
+        Check(readBack, "scene RD the atlases read back");
+        if (!readBack) {
+            break;
+        }
+
+        CheckRadiaCardScene(*radia, read, RadiaCardSceneDilates(step), &Check);
+    }
+
+    close();
 }
 
 // velocity 장면(WV — 53.5절 FU5, TV — 54.6절 TS5a, MV — 54.7절 TS5b, MaterialSceneVelocity.h)
@@ -27712,6 +27876,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      cooked.Host().SharedConstantSlots(), content, cube, run.path,
                                      run.samples, removals);
                 }
+
+                // 장면 RD(Radia 카드 캡처 — 37.5g절 RD3c).
+                RunRadiaCardScene(device, allocator, handles, *resources.Shaders(),
+                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                  content, cube, removals);
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.

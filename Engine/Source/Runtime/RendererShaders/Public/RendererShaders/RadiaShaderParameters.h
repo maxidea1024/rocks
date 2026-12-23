@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
@@ -48,6 +49,24 @@ struct alignas(16) RadiaCardPlacementConstants {
     shader::ShaderFloat4x4 placementToClip;
     shader::ShaderFloat4 placementCameraHigh;
     shader::ShaderFloat4 placementCameraLow;
+};
+
+// 캡처한 페이지를 surface cache atlas로 옮기는 VS·PS의 자원이다(엔진 타입
+// RadiaSurfaceUpdateVertex·Pixel — 37.5g절 3.2): 페이지마다 uint4 하나와 캡처 atlas 넷이다. 채우는
+// 쪽은 Renderer/RadiaSurfaceGpu다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaSurfaceUpdate")
+struct alignas(16) RadiaSurfaceUpdateParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaSurfacePages;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaCapturedAlbedo;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaCapturedNormal;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaCapturedEmissive;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaCapturedDepth;
+};
+
+// 그 그리기 상수다(16 byte): (1 ÷ atlas의 폭·높이, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaSurfaceUpdateRoot", RootConstants)
+struct alignas(16) RadiaSurfaceUpdateConstants {
+    shader::ShaderFloat4 surfaceUpdateAtlas;
 };
 
 } // namespace rocks::render
