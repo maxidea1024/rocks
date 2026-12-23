@@ -26,7 +26,6 @@
 namespace rocks::prefab_streaming_runtime_tests_file {
 
 using namespace prefab_level_cook_test;
-using world_fixture::WorldSaveCrate;
 using world_fixture::WorldSaveDrop;
 
 namespace {
@@ -54,32 +53,7 @@ bool SavePlacedCells(PlacementScene& scene) noexcept {
     return close && distant && enabled && side.Save().IsOk();
 }
 
-// prefab 원형을 루트 있는 저장 상자(coins가 1)로 바꾼다.
-bool AuthorCratePrefab(PlacementScene& scene) noexcept {
-    World& world = *scene.author;
-    auto level = world.GetActorLevel(scene.authored);
-    if (!level) {
-        return false;
-    }
-
-    SpawnParams params;
-    params.level = level.Value();
-    auto crate = world.SpawnActor<WorldSaveCrate>(params);
-    auto root = crate ? world.AddComponent<SceneComponent>(crate.Value())
-                      : Result<ObjectHandle>::Failure(crate.Error());
-    if (!root || !world.With<WorldSaveCrate>(crate.Value(), [&](WorldSaveCrate& value) noexcept {
-            value.coins = 1;
-            value.SetSavesWithWorld(true);
-            return value.SetRootComponent(root.Value());
-        })) {
-        return false;
-    }
-
-    scene.authored = crate.Value();
-    return scene.SaveAuthored();
-}
-
-// prefab 원형을 깨어날 때 hook을 부르는 물건으로 바꾼다.
+// prefab 원형을 World와 함께 저장하는 물건(coins가 1)으로 바꾼다. 루트는 클래스가 선언한 것이다.
 bool AuthorDropPrefab(PlacementScene& scene) noexcept {
     World& world = *scene.author;
     auto level = world.GetActorLevel(scene.authored);
@@ -91,6 +65,7 @@ bool AuthorDropPrefab(PlacementScene& scene) noexcept {
     params.level = level.Value();
     auto drop = world.SpawnActor<WorldSaveDrop>(params);
     if (!drop || !world.With<WorldSaveDrop>(drop.Value(), [](WorldSaveDrop& value) noexcept {
+            value.coins = 1;
             value.SetSavesWithWorld(true);
         })) {
         return false;
@@ -100,11 +75,11 @@ bool AuthorDropPrefab(PlacementScene& scene) noexcept {
     return scene.SaveAuthored();
 }
 
-// 저장된 상자가 볼 값과 자리다.
-bool HasSavedCrate(World& world, const Guid& entity, const Vec3d& at) noexcept {
+// 저장된 물건이 볼 값과 자리다.
+bool HasSavedDrop(World& world, const Guid& entity, const Vec3d& at) noexcept {
     const ObjectHandle actor = world.FindActorByEntityId(entity);
-    auto kept = world.With<WorldSaveCrate>(actor, [](WorldSaveCrate& crate) noexcept {
-        return crate.coins == 9 && crate.coinsAtAwake == 9 && crate.SavesWithWorld();
+    auto kept = world.With<WorldSaveDrop>(actor, [](WorldSaveDrop& drop) noexcept {
+        return drop.coins == 9 && drop.coinsAtAwake == 9 && drop.SavesWithWorld();
     });
     auto placed =
         world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& root) noexcept {
@@ -114,13 +89,12 @@ bool HasSavedCrate(World& world, const Guid& entity, const Vec3d& at) noexcept {
     return kept && kept.Value() && placed && placed.Value();
 }
 
-// 상자의 coins를 9로 하고 at으로 옮긴다.
-bool ChangeCrate(World& world, ObjectHandle actor, const Vec3d& at) noexcept {
-    return world.With<WorldSaveCrate>(actor, [](WorldSaveCrate& crate) noexcept {
-        crate.coins = 9;
-    }) && world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& root) noexcept {
-        return root.SetWorldLocationAndRotation(at, Quatd::Identity());
-    });
+// 물건의 coins를 9로 하고 at으로 옮긴다.
+bool ChangeDrop(World& world, ObjectHandle actor, const Vec3d& at) noexcept {
+    return world.With<WorldSaveDrop>(actor, [](WorldSaveDrop& drop) noexcept { drop.coins = 9; }) &&
+           world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& root) noexcept {
+               return root.SetWorldLocationAndRotation(at, Quatd::Identity());
+           });
 }
 
 // 리플렉션 없이 World 상태만 담는 저장 객체다.
@@ -145,9 +119,10 @@ public:
 
 // 쿠킹한 레벨과 prefab을 올린 게임 World다.
 struct StreamedPrefabGame {
-    explicit StreamedPrefabGame(PlacementScene& owner) noexcept
+    // plays가 거짓이면 맵을 연 채 Play 전에 멈춘다.
+    explicit StreamedPrefabGame(PlacementScene& owner, bool plays = true) noexcept
         : scene(owner), level(owner.env.allocator), prefab(owner.env.allocator), rig(owner.env),
-          io(owner.env.allocator) {
+          io(owner.env.allocator), beginsPlay(plays) {
         ready = Start();
     }
 
@@ -252,7 +227,8 @@ struct StreamedPrefabGame {
         LevelLoadOptions options;
         options.main = true;
         auto prepared = loader->PrepareLevelNow(map, options);
-        return prepared && AdoptPreparedLevel(*world, Move(prepared.Value())).IsOk();
+        return prepared && AdoptPreparedLevel(*world, Move(prepared.Value())).IsOk() &&
+               (!beginsPlay || world->BeginPlay().IsOk());
     }
 
     // done이 참이 될 때까지 프레임을 진행한다.
@@ -302,8 +278,24 @@ struct StreamedPrefabGame {
     PrefabSubsystem* prefabs = nullptr;
     WorldStreamingSubsystem* streaming = nullptr;
     WorldSaveSubsystem* save = nullptr;
+    bool beginsPlay = true;
     bool ready = false;
 };
+
+// World를 담았을 때 게임이 만든 것의 기록 수다. 담지 못하면 -1이다.
+int32 CountCapturedSpawns(StreamedPrefabGame& game) noexcept {
+    Allocator& allocator = game.scene.env.allocator;
+    PlainSave save(allocator);
+    Array<Guid> maps(allocator);
+    Array<uint8> bytes(allocator);
+    if (!game.save->Capture(*game.world, save) || !save.ListWorldStates(maps) || maps.Size() != 1 ||
+        !save.ReadWorldState(maps[0], bytes)) {
+        return -1;
+    }
+
+    auto read = world_save::ReadSavedWorld(allocator, bytes.View());
+    return read ? static_cast<int32>(read.Value().spawned.Size()) : -1;
+}
 
 } // namespace
 
@@ -343,7 +335,7 @@ TEST(PrefabStreaming_ReloadsPlacedCellWhileOldLevelLeaves) {
 // 않는다. 되돌린 루트는 배치의 앵커를 지킨다.
 TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
     PlacementScene scene("prefab-streaming-save");
-    REQUIRE(scene.ready && AuthorCratePrefab(scene) && SavePlacedCells(scene));
+    REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
     StreamedPrefabGame game(scene);
     REQUIRE(game.ready);
     World& world = *game.world;
@@ -365,18 +357,18 @@ TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
     const auto moveRoot = [&](SceneComponent& root) noexcept -> Result<void> {
         return root.SetWorldLocationAndRotation(moved, Quatd::Identity());
     };
-    CHECK(world.With<WorldSaveCrate>(game.ExpandedOf(FirstInstance),
-                                     [](WorldSaveCrate& crate) noexcept {
-                                         CHECK(crate.coins == 1);
-                                         crate.coins = 9;
-                                     }));
+    CHECK(
+        world.With<WorldSaveDrop>(game.ExpandedOf(FirstInstance), [](WorldSaveDrop& drop) noexcept {
+            CHECK(drop.coins == 1);
+            drop.coins = 9;
+        }));
     REQUIRE(world.With<SceneComponent>(RootOf(world, game.ExpandedOf(FirstInstance)), moveRoot));
 
     REQUIRE(leaveAndReturn(firstShown));
     const ObjectHandle again = game.ExpandedOf(FirstInstance);
     CHECK(world.GetEntityId(again) == entity);
-    CHECK(world.With<WorldSaveCrate>(again, [](WorldSaveCrate& crate) noexcept {
-        CHECK(crate.coins == 9 && crate.coinsAtAwake == 9);
+    CHECK(world.With<WorldSaveDrop>(again, [](WorldSaveDrop& drop) noexcept {
+        CHECK(drop.coins == 9 && drop.coinsAtAwake == 9);
     }));
     CHECK(world.With<SceneComponent>(RootOf(world, again), [&](SceneComponent& root) noexcept {
         auto at = root.TryWorldTransform();
@@ -400,7 +392,7 @@ TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
 // 동안에도 prefab은 상주한다. 게임이 파괴한 인스턴스는 돌아오지 않는다.
 TEST(PrefabStreaming_SpawnedPrefabReturnsWithItsCell) {
     PlacementScene scene("prefab-streaming-spawn");
-    REQUIRE(scene.ready && AuthorCratePrefab(scene) && SavePlacedCells(scene));
+    REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
     StreamedPrefabGame game(scene);
     REQUIRE(game.ready);
     World& world = *game.world;
@@ -424,10 +416,10 @@ TEST(PrefabStreaming_SpawnedPrefabReturnsWithItsCell) {
     REQUIRE(!spawned.IsNull());
     const Guid entity = world.GetEntityId(spawned);
     const Vec3d moved(60.0, 4.0, 0.0);
-    REQUIRE(ChangeCrate(world, spawned, moved));
+    REQUIRE(ChangeDrop(world, spawned, moved));
     for (uint32 round = 0; round < 2; ++round) {
         REQUIRE(leaveAndReturn());
-        CHECK(HasSavedCrate(world, entity, moved));
+        CHECK(HasSavedDrop(world, entity, moved));
         CHECK(game.save->SavedSpawnCount() == 0);
     }
 
@@ -444,17 +436,26 @@ TEST(PrefabStreaming_CaptureInsideASpawnHookKeepsTheInstance) {
     REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
     StreamedPrefabGame game(scene);
     REQUIRE(game.ready);
-    PlainSave save(scene.env.allocator);
+    // 셀이 올라와야 prefab도 상주한다.
+    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
+    struct HookCapture {
+        PlainSave save;
+        ErrorCode outcome = ErrorCode::NotReady;
+    } captured{PlainSave(scene.env.allocator)};
+    PlainSave& save = captured.save;
     WorldSaveDrop::SetAwakeHook(
         [](WorldSaveDrop& drop, void* user) noexcept {
+            auto& capture = *static_cast<HookCapture*>(user);
             World& owner = drop.GetWorld();
-            return owner.GetSubsystem<WorldSaveSubsystem>()->Capture(
-                owner, *static_cast<PlainSave*>(user));
+            auto done = owner.GetSubsystem<WorldSaveSubsystem>()->Capture(owner, capture.save);
+            capture.outcome = done ? ErrorCode::None : done.Error();
+            return Result<void>::Success();
         },
-        &save);
+        &captured);
     const ObjectHandle spawned =
         game.SpawnInto(game.world->PersistentLevel(), SpawnedInstance, Vec3d{});
     WorldSaveDrop::SetAwakeHook(nullptr, nullptr);
+    REQUIRE(captured.outcome == ErrorCode::None);
     REQUIRE(!spawned.IsNull());
     Array<Guid> maps(scene.env.allocator);
     REQUIRE(save.ListWorldStates(maps) && maps.Size() == 1);
@@ -471,7 +472,7 @@ TEST(PrefabStreaming_CaptureInsideASpawnHookKeepsTheInstance) {
 // 돌아온다.
 TEST(PrefabStreaming_SpawnedPrefabRestoresIntoTheNextWorld) {
     PlacementScene scene("prefab-streaming-restore");
-    REQUIRE(scene.ready && AuthorCratePrefab(scene) && SavePlacedCells(scene));
+    REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
     StreamedPrefabGame game(scene);
     REQUIRE(game.ready);
     const auto firstShown = [&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); };
@@ -487,8 +488,16 @@ TEST(PrefabStreaming_SpawnedPrefabRestoresIntoTheNextWorld) {
     const Guid persistentEntity = game.world->GetEntityId(persistent);
     const Vec3d cellAt(60.0, 4.0, 0.0);
     const Vec3d persistentAt(10.0, 1.0, 0.0);
-    REQUIRE(ChangeCrate(*game.world, inCell, cellAt));
-    REQUIRE(ChangeCrate(*game.world, persistent, persistentAt));
+    REQUIRE(ChangeDrop(*game.world, inCell, cellAt));
+    REQUIRE(ChangeDrop(*game.world, persistent, persistentAt));
+    // 클래스로 만든 것도 하나 둔다.
+    auto single = game.world->SpawnActor<WorldSaveDrop>();
+    REQUIRE(single && game.world->With<WorldSaveDrop>(single.Value(), [](WorldSaveDrop& value) {
+        value.SetSavesWithWorld(true);
+    }));
+    const Guid singleEntity = game.world->GetEntityId(single.Value());
+    const Vec3d singleAt(20.0, 2.0, 0.0);
+    REQUIRE(ChangeDrop(*game.world, single.Value(), singleAt));
     PlainSave save(scene.env.allocator);
     REQUIRE(game.save->Capture(*game.world, save));
 
@@ -513,11 +522,31 @@ TEST(PrefabStreaming_SpawnedPrefabRestoresIntoTheNextWorld) {
     };
     REQUIRE(game.Restart());
     CHECK(!restores.HasPendingState());
-    CHECK(HasSavedCrate(*game.world, persistentEntity, persistentAt));
+    CHECK(HasSavedDrop(*game.world, persistentEntity, persistentAt));
+    CHECK(HasSavedDrop(*game.world, singleEntity, singleAt));
+    // 아직 올라오지 않은 셀의 것까지 모두 다시 담긴다.
+    CHECK(CountCapturedSpawns(game) == 3);
     REQUIRE(game.RunUntil(firstShown));
-    CHECK(HasSavedCrate(*game.world, cellEntity, cellAt));
+    CHECK(HasSavedDrop(*game.world, cellEntity, cellAt));
     CHECK(game.save->SavedSpawnCount() == 0);
+    CHECK(CountCapturedSpawns(game) == 3);
     restores.Deinitialize(engine);
+}
+
+// Play 전에 맵 코드가 만든 prefab은 담지 않는다. 맵을 열 때마다 다시 생기므로 담으면 둘이 된다.
+TEST(PrefabStreaming_MapCodePrefabIsNotCaptured) {
+    PlacementScene scene("prefab-streaming-map-code");
+    REQUIRE(scene.ready && AuthorDropPrefab(scene) && SavePlacedCells(scene));
+    StreamedPrefabGame game(scene, false);
+    REQUIRE(game.ready);
+    // 셀이 올라와야 prefab도 상주한다.
+    REQUIRE(game.RunUntil([&]() noexcept { return !game.ExpandedOf(FirstInstance).IsNull(); }));
+    const ObjectHandle persistent = game.world->PersistentLevel();
+    REQUIRE(!game.SpawnInto(persistent, SpawnedInstance, Vec3d{}).IsNull());
+    REQUIRE(game.world->BeginPlay());
+    CHECK(CountCapturedSpawns(game) == 0);
+    REQUIRE(!game.SpawnInto(persistent, Guid{0x535057ull, 3}, Vec3d{}).IsNull());
+    CHECK(CountCapturedSpawns(game) == 1);
 }
 
 } // namespace rocks::prefab_streaming_runtime_tests_file

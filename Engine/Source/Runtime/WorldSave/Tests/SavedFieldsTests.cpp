@@ -5,6 +5,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
+#include <World/WorldCreationPermit.h>
 #include <WorldSave/Private/SavedFields.h>
 
 // 저장 필드 Record의 인코딩·견주기·되돌리기 시험이다(Docs/Design/SaveGame.ko.md 7.1절 SV-D25·D27).
@@ -60,7 +61,12 @@ template <class T>
 Applied Apply(SaveScene& scene, Span<const uint8> record) noexcept {
     Applied out;
     World& world = *scene.world;
-    ConstructionContext transaction(world.Objects(), world.Access());
+    auto permit = world.BeginExternalCreation();
+    if (!permit) {
+        return out;
+    }
+
+    ConstructionContext transaction(world.Objects(), world.Access(), permit.Value().CreationKey());
     auto staged = transaction.Create<T>(GeneratedType<T>::Id());
     if (!staged) {
         return out;

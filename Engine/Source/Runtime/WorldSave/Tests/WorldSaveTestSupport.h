@@ -62,7 +62,7 @@ private:
 
 struct LogProbe {
     explicit LogProbe(const char* needle, LogLevel level = LogLevel::Warning) noexcept
-        : counter(needle, level), logs(allocator, Config()) {
+        : counter(needle, level), logs(allocator, Config()), installed(logs) {
         started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
     }
 
@@ -81,6 +81,7 @@ struct LogProbe {
     LogCounter counter;
     SystemAllocator allocator;
     LogSystem logs;
+    LogInstallScope installed;
     bool started = false;
 };
 

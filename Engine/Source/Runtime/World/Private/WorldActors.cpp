@@ -104,7 +104,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
     // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
     // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 32장 32.75절 c6a-D1).
-    const bool runtime = placement != nullptr ? placement->spawnedList : CreatesRuntimeObjects();
+    const bool runtime =
+        placement != nullptr
+            ? placement->spawnedList
+            : CreatesRuntimeObjects() || (params.spawnedDuringPlay && RunsGameplayHooks());
     const ObjectOrigin origin = placement != nullptr ? placement->origin
                                 : runtime            ? ObjectOrigin::Runtime
                                                      : ObjectOrigin::Default;

@@ -85,6 +85,11 @@ Result<void> CaptureWholeActor(Allocator& allocator, World& world, ObjectHandle 
     for (const ObjectHandle handle : handles) {
         SavedObject object(allocator);
         if (handle != actor) {
+            // 게임이 파괴를 요청했다. 지운 것과 같다.
+            if (world.IsPendingDestroy(handle)) {
+                continue;
+            }
+
             auto origin = registry.GetOrigin(world.Access(), handle);
             if (!origin || origin.Value() == ObjectOrigin::Runtime) {
                 continue;

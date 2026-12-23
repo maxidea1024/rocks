@@ -16,7 +16,7 @@ namespace {
 constexpr TypeId ChestType{0, 0xa04};
 constexpr Guid FieldHits{0, 0xa41};
 constexpr Guid FieldSeenHits{0, 0xa42};
-constexpr Guid ChestEntity{0x53435754ull, 1};
+constexpr int64 UnreadableChest = -999;
 constexpr int64 PlacedHits = 500;
 constexpr int64 NarrowHits = 100;
 
@@ -30,6 +30,7 @@ class Chest : Actor {
     var SeenHits: int = -1;
 
     on Awake() { SeenHits = Hits; }
+    fn Fill() { Hits = 500; }
 }
 
 fn CodeOf(error: Error?): int {
@@ -58,8 +59,9 @@ fn CodeOf(error: Error?): int {
 }
 )";
 
-// World를 담고 파일에 쓴다.
+// 게임 중에 상자를 만들고 World를 담아 파일에 쓴다.
 constexpr StringView CaptureAndSave = R"(
+        PlaceChest();
         let hero = Saves.New<HeroSave>();
         let captured = Saves.CaptureWorld(hero);
         A = CodeOf(captured.Error);
@@ -76,7 +78,7 @@ constexpr StringView LoadAndRestore = R"(
         }
 )";
 
-// 레벨 에셋 하나로 여는 맵이다. chests가 남은 동안 여는 World마다 게임이 상자를 만든다.
+// 레벨 에셋 하나로 여는 맵이다. 상자는 스크립트가 게임 중에 만든다(PlaceChest).
 struct ChestMap {
     explicit ChestMap(ProgramFolder& folder) noexcept : body(allocator) {
         WorldDesc desc;
@@ -120,61 +122,78 @@ struct ChestMap {
             return Result<void>::Failure(adopted.Error());
         }
 
-        if (self.chests != 0) {
-            --self.chests;
-            if (auto placed = PlaceChest(world); !placed) {
-                return placed;
+        if (self.placesMarkedActor) {
+            auto placed = world.SpawnActor<Actor>();
+            if (!placed) {
+                return Result<void>::Failure(placed.Error());
+            }
+
+            if (auto marked = world.With<Actor>(
+                    placed.Value(), [](Actor& value) noexcept { value.SetSavesWithWorld(true); });
+                !marked) {
+                return marked;
             }
         }
 
-        return SpawnRunner(world, nullptr, nullptr);
-    }
-
-    static Result<void> PlaceChest(World& world) noexcept {
-        SpawnParams params;
-        params.entityGuid = ChestEntity;
-        auto chest = world.SpawnActor(ChestType, params);
-        if (!chest) {
-            return Result<void>::Failure(chest.Error());
+        if (auto runner = SpawnRunner(world, nullptr, nullptr); !runner) {
+            return runner;
         }
 
-        if (auto marked = world.With<Actor>(
-                chest.Value(), [](Actor& value) noexcept { value.SetSavesWithWorld(true); });
-            !marked) {
-            return marked;
-        }
-
-        SystemAllocator values;
-        FieldValue hits(values);
-        hits.kind = ValueKind::Int64;
-        hits.signedInteger = PlacedHits;
-        const PathStep step{FieldHits};
-        auto written = PathWrite(world.Objects(), world.Access(), chest.Value(),
-                                 PropertyPath{Span<const PathStep>(&step, 1)}, hits);
-        return written ? Result<void>::Success() : Result<void>::Failure(written.Error());
+        // Runner가 시작하기 전에 PlaceChest가 만들 클래스를 정한다.
+        FieldValue kind(self.allocator);
+        kind.kind = ValueKind::ClassReference;
+        kind.guid = ChestType;
+        const PathStep step{FieldChestKind};
+        return PathWrite(world.Objects(), world.Access(), spawnedRunner,
+                         PropertyPath{Span<const PathStep>(&step, 1)}, kind);
     }
 
     SystemAllocator allocator;
     LevelBodyEncodeResult body;
     AssetId asset = MapAsset;
-    uint32 chests = 1;
+    // Play 전에 저장 표시를 켠 Actor를 하나 만든다.
+    bool placesMarkedActor = false;
     bool ready = false;
 };
 
-// 지금 World의 상자가 가진 값이다. 상자가 없으면 -1이다.
-int64 ChestValue(Game& game, Guid field) noexcept {
+// 지금 World의 상자마다 use(field의 값)를 부른다.
+template <class Use>
+void ForEachChest(Game& game, Guid field, Use&& use) noexcept {
     World* const world = game.Current();
-    const ObjectHandle chest =
-        world != nullptr ? world->FindActorByEntityId(ChestEntity) : ObjectHandle{};
-    if (chest.IsNull()) {
-        return -1;
+    if (world == nullptr) {
+        return;
     }
 
-    FieldValue value(game.allocator);
-    const PathStep step{field};
-    auto read = PathRead(world->Objects(), world->Access(), chest,
-                         PropertyPath{Span<const PathStep>(&step, 1)}, value);
-    return read ? value.signedInteger : -999;
+    world->ForEachActor([&](ObjectHandle actor) noexcept {
+        auto type = world->Objects().AcquireType(world->Access(), actor);
+        if (!type || type.Value().Schema().id != ChestType) {
+            return;
+        }
+
+        FieldValue value(game.allocator);
+        const PathStep step{field};
+        auto read = PathRead(world->Objects(), world->Access(), actor,
+                             PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        use(read ? value.signedInteger : UnreadableChest);
+    });
+}
+
+// 지금 World에 하나 있는 상자의 값이다. 상자가 없거나 여럿이면 -1이다.
+int64 ChestValue(Game& game, Guid field) noexcept {
+    int64 found = -1;
+    usize count = 0;
+    ForEachChest(game, field, [&](int64 value) noexcept {
+        found = value;
+        ++count;
+    });
+    return count == 1 ? found : -1;
+}
+
+// 지금 World에서 field가 expected인 상자의 수다.
+usize CountChests(Game& game, Guid field, int64 expected) noexcept {
+    usize count = 0;
+    ForEachChest(game, field, [&](int64 value) noexcept { count += value == expected ? 1u : 0u; });
+    return count;
 }
 
 } // namespace
@@ -210,8 +229,7 @@ TEST(ScriptSave_WorldStateRoundTripsThroughAFile) {
     REQUIRE(game.Steps(2));
     CHECK(ChestValue(game, FieldHits) == PlacedHits);
     CHECK(ChestValue(game, FieldSeenHits) == PlacedHits);
-    CHECK(logs.Warnings() == 0);
-    CHECK(logs.Errors() == 0);
+    CHECK(NothingLogged(logs));
 }
 
 // 좁아진 `@edit` 범위 밖의 값은 `on Awake` 전에 고친다.
@@ -250,11 +268,13 @@ TEST(ScriptSave_RestoreOutlivesItsRequest) {
     ChestMap map(folder);
     REQUIRE(map.ready);
     REQUIRE(folder.Write(R"(
+        PlaceChest();
         let hero = Saves.New<HeroSave>();
         let captured = Saves.CaptureWorld(hero);
         A = CodeOf(captured.Error);
         let request = Saves.RestoreWorld(hero);
         if (!request.IsDone) { B = 1; }
+        if (hero.Coins < 0) { await NextTick(); }
 )",
                          {}, WideClasses));
     Game game(folder.listPath.View(), saves.View(), true, map.Map());
@@ -265,8 +285,40 @@ TEST(ScriptSave_RestoreOutlivesItsRequest) {
     REQUIRE(game.Steps(2));
     REQUIRE(game.Travel());
     REQUIRE(game.Steps(2));
-    CHECK(ChestValue(game, FieldSeenHits) == PlacedHits);
-    CHECK(logs.Warnings() == 0);
+    // 다음 World의 스크립트도 상자를 새로 만든다. 깨어날 때 저장된 값을 본 것이 되살아난 상자다.
+    CHECK(CountChests(game, FieldSeenHits, PlacedHits) == 1);
+    CHECK(CountChests(game, FieldSeenHits, 1) == 1);
+    // 그 World도 담아 맡겼다. 되살아난 상자도 빠지지 않고 다시 담긴다.
+    REQUIRE(game.Travel());
+    REQUIRE(game.Steps(2));
+    CHECK(CountChests(game, FieldSeenHits, PlacedHits) == 2);
+    CHECK(CountChests(game, FieldSeenHits, 1) == 1);
+    CHECK(NothingLogged(logs));
+}
+
+// Play 전에 맵 코드가 만든 Actor는 표시를 켜도 담지 않는다. 맵을 열 때마다 다시 생기기 때문이다.
+// 조용히 빠지지 않고 까닭을 한 번 알린다.
+TEST(ScriptSave_MapCodeActorsAreReported) {
+    Logs logs;
+    savegametest::SaveScratchDirectory saves;
+    REQUIRE(saves.created);
+    ProgramFolder folder("world-map-code");
+    ChestMap map(folder);
+    REQUIRE(map.ready);
+    map.placesMarkedActor = true;
+    REQUIRE(folder.Write(R"(
+        let hero = Saves.New<HeroSave>();
+        A = CodeOf(Saves.CaptureWorld(hero).Error);
+        B = CodeOf(Saves.CaptureWorld(hero).Error);
+)",
+                         {}, WideClasses));
+    Game game(folder.listPath.View(), saves.View(), true, map.Map());
+    REQUIRE(game.Start());
+    REQUIRE(game.Finish());
+    CHECK(game.Int(FieldA) == CodeNone);
+    CHECK(game.Int(FieldB) == CodeNone);
+    CHECK(logs.Contains("the map created it before play began"));
+    CHECK(logs.Warnings() == 1);
 }
 
 // 끝나는 World는 담을 수 없다. 마지막 저장에는 앞서 담은 상태가 그대로 남는다.
@@ -278,6 +330,7 @@ TEST(ScriptSave_EndingWorldIsNotCaptured) {
     ChestMap map(folder);
     REQUIRE(map.ready);
     REQUIRE(folder.Write(R"(
+        PlaceChest();
         let hero = Saves.New<HeroSave>();
         let captured = Saves.CaptureWorld(hero);
         A = CodeOf(captured.Error);

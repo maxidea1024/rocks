@@ -98,7 +98,9 @@ void World::NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept {
         auto saves =
             With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
         if (saves && saves.Value()) {
-            saveSource_->OnPrefabSpawned(*this, spawned);
+            SpawnedPrefabInstance told = spawned;
+            told.byMapCode = !CreatesRuntimeObjects() && !saveSource_->IsRespawning();
+            saveSource_->OnPrefabSpawned(*this, told);
             return;
         }
     }

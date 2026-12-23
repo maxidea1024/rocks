@@ -91,6 +91,7 @@ Result<void> SpawnedActorKeeper::RecordInstance(World& world,
     instance.prefab = spawned.prefab;
     instance.transform = spawned.transform;
     instance.overridden = spawned.overridden;
+    instance.byMapCode = spawned.byMapCode;
     for (const ObjectHandle actor : spawned.actors) {
         const Guid entity = world.GetEntityId(actor);
         if (entity == Guid{}) {
@@ -152,6 +153,16 @@ bool SpawnedActorKeeper::WarnOnce(const Guid& entity) noexcept {
     return true;
 }
 
+void SpawnedActorKeeper::WarnMapActor(const Guid& entity) noexcept {
+    if (WarnOnce(entity)) {
+        Log::Warning(LogWorldSave,
+                     "Actor {Entity} is not saved, because the map created it before play began "
+                     "and creates it again every time. Spawn it during play to save it with the "
+                     "world",
+                     entity);
+    }
+}
+
 Result<void> SpawnedActorKeeper::CaptureLive(World& world, Array<SavedSpawn>& out) noexcept {
     Array<ObjectHandle> levels(allocator_);
     ErrorCode failure = ErrorCode::None;
@@ -167,6 +178,33 @@ Result<void> SpawnedActorKeeper::CaptureLive(World& world, Array<SavedSpawn>& ou
     for (const ObjectHandle level : levels) {
         if (auto captured = CaptureFrom(world, level, out); !captured) {
             return captured;
+        }
+
+        if (auto reported = ReportMapActors(world, level); !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SpawnedActorKeeper::ReportMapActors(World& world, ObjectHandle level) noexcept {
+    Array<ObjectHandle> actors(allocator_);
+    auto listed = world.With<Level>(
+        level, [&](Level& value) noexcept { return actors.TryAppend(value.Actors()); });
+    if (!listed) {
+        return listed;
+    }
+
+    for (const ObjectHandle actor : actors) {
+        if (!IsAlive(world, actor) || world.IsActorFromLevel(actor)) {
+            continue;
+        }
+
+        auto saves =
+            world.With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
+        if (saves && saves.Value()) {
+            WarnMapActor(world.GetEntityId(actor));
         }
     }
 
@@ -210,7 +248,16 @@ Result<void> SpawnedActorKeeper::CaptureFrom(World& world, ObjectHandle level,
 
         auto saves =
             world.With<Actor>(actor, [](Actor& value) noexcept { return value.SavesWithWorld(); });
-        if (!saves || !saves.Value()) {
+        if (!saves) {
+            // World 밖에서 파괴된 Actor다.
+            if (saves.Error() == ErrorCode::Destroyed || saves.Error() == ErrorCode::StaleHandle) {
+                continue;
+            }
+
+            return Result<void>::Failure(saves.Error());
+        }
+
+        if (!saves.Value()) {
             continue;
         }
 
@@ -230,6 +277,11 @@ Result<void> SpawnedActorKeeper::CaptureFrom(World& world, ObjectHandle level,
             const Guid id = *owner;
             Instance* instance = instances_.Find(id);
             if (instance == nullptr || captured.Contains(id)) {
+                continue;
+            }
+
+            if (instance->byMapCode) {
+                WarnMapActor(entity);
                 continue;
             }
 
@@ -424,6 +476,7 @@ Result<void> SpawnedActorKeeper::SpawnActorAgain(World& world, ObjectHandle leve
     SpawnParams params;
     params.level = level;
     params.entityGuid = spawn.id;
+    params.spawnedDuringPlay = true;
     const SavedActor* state = spawn.actors.Find(spawn.id);
     if (state != nullptr && state->hasRoot) {
         params.transform = state->rootWorld;

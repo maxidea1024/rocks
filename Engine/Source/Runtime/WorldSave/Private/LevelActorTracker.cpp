@@ -196,6 +196,10 @@ Result<bool> LevelActorTracker::CaptureObject(World& world, ObjectHandle actor, 
         }
 
         object = found.Value();
+        // 게임이 파괴를 요청해 곧 사라질 Component다. 지운 것과 같다.
+        if (world.IsPendingDestroy(object)) {
+            return Out::Success(false);
+        }
     }
 
     auto record = EncodeSavedFields(allocator_, objects, world.Access(), object,

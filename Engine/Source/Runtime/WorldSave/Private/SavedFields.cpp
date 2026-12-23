@@ -55,8 +55,7 @@ Result<ObjectHandle> ResolveSavedReference(uint32, bool, void*) noexcept {
     return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
 }
 
-// 클래스와 맞지 않아 기본값으로 둔 값의 수를 센다.
-// 쓰지 못한 값을 센다. 통째로 건너뛴 최상위 필드는 applied에서 뺀다.
+// 클래스와 맞지 않아 쓰지 못한 값을 센다. 통째로 건너뛴 최상위 필드는 applied에서 뺀다.
 class SavedFieldHooks final : public FieldCodecHooks {
 public:
     explicit SavedFieldHooks(Array<Guid>& applied) noexcept : applied_(applied) {

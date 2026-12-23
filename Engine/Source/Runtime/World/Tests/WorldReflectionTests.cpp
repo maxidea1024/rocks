@@ -280,14 +280,14 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절) +
         // 레벨 스크립트 levelScript(LevelScript LS1).
         {ObjectTypeIdOf<Level>(), TypeId{}, 6},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 12 + ActorEditorFields},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 13 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
         // transformUpdated(Navigation 2.7.3절) + 상속
         // tickSettings·enabled·componentTags.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 17},
     };
     for (const Expected& entry : expected) {

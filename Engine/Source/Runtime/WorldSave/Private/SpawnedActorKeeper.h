@@ -64,6 +64,8 @@ private:
         AssetId prefab;
         Transform transform;
         bool overridden = false;
+        // Play 전에 맵 코드가 만들어 담지 않는다.
+        bool byMapCode = false;
         // override를 저장하지 않는다는 경고를 이미 남겼다.
         bool warned = false;
         // 처음 만들었을 때의 Actor 모두다. 지금 없는 것은 게임이 지웠다.
@@ -71,6 +73,9 @@ private:
     };
 
     Result<void> CaptureFrom(World& world, ObjectHandle level, Array<SavedSpawn>& out) noexcept;
+    // 저장 표시를 켰지만 맵 코드가 Play 전에 만들어 담지 않는 Actor를 한 번 알린다. 실패는
+    // 할당뿐이다.
+    Result<void> ReportMapActors(World& world, ObjectHandle level) noexcept;
     Result<void> CaptureSingle(World& world, ObjectHandle actor, const Guid& entity,
                                const SavedLevelKey& level, Array<SavedSpawn>& out) noexcept;
     Result<void> CaptureInstance(World& world, const Guid& id, Instance& instance,
@@ -82,6 +87,8 @@ private:
     Result<void> SpawnPrefabAgain(World& world, ObjectHandle level, SavedSpawn& spawn) noexcept;
     void ForgetDeadInstances(World& world) noexcept;
     bool IsAlive(World& world, ObjectHandle actor) const noexcept;
+    // 맵 코드가 만든 Actor는 저장하지 않는다고 한 번 알린다.
+    void WarnMapActor(const Guid& entity) noexcept;
     // entity에 대한 첫 경고인지다.
     bool WarnOnce(const Guid& entity) noexcept;
 

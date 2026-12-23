@@ -328,7 +328,8 @@ TEST(WorldSave_DroppedPreparedLevelChangesNothing) {
         REQUIRE(prepared);
     }
 
-    REQUIRE(scene.world->Objects().Collect(scene.world->Access()));
+    scene.world->RequestFullCollection();
+    REQUIRE(scene.Frame());
     CHECK(scene.save->SavedActorCount() == 1);
     REQUIRE(!scene.Load(body).IsNull());
     CHECK(scene.Coins(FirstEntity) == ChangedCoins);

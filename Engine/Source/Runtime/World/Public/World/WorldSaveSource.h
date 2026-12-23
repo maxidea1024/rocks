@@ -35,6 +35,9 @@ struct SpawnedPrefabInstance {
     Transform transform;
     // 만들 때 준 override가 있다. 저장하지 않는다.
     bool overridden = false;
+    // Play 전에 맵 코드가 만들었다. 맵을 열 때마다 그 코드가 다시 만들므로 저장하지 않는다. World가
+    // 채운다.
+    bool byMapCode = false;
     Span<const ObjectHandle> actors;
 };
 

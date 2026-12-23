@@ -41,8 +41,7 @@ TEST(ScriptSave_RoundTripAcrossWorlds) {
     CHECK(game.Int(FieldA) == CodeNone);
     CHECK(game.Int(FieldB) == 15);
     CHECK(game.Int(FieldC) == 3); // 저장할 때의 DataVersion이다
-    CHECK(logs.Warnings() == 0);
-    CHECK(logs.Errors() == 0);
+    CHECK(NothingLogged(logs));
 }
 
 // 오류: 없는 저장, 어긋난 이름, 깨진 저장. 깨진 저장은 LoadOrNew도 새 객체로 바꾸지 않는다.
@@ -109,7 +108,7 @@ TEST(ScriptSave_ExistsListDelete) {
     CHECK(game.Int(FieldC) == 1);
     CHECK(game.Int(FieldD) == 1);
     CHECK(game.Int(FieldE) == 1);
-    CHECK(logs.Warnings() == 0);
+    CHECK(NothingLogged(logs));
 }
 
 // 스크립트가 쥔 저장 객체는 GC를 넘어 살고, 놓으면 회수된다.
@@ -386,7 +385,7 @@ TEST(ScriptSave_NewerSavesBackupsAndBadNames) {
     SystemAllocator allocator;
     REQUIRE(savegametest::MakeNewer(saves, "Newer.sav"));
     REQUIRE(saves.Damage(allocator, "Torn.sav", 0));
-    CHECK(logs.Warnings() == 0);
+    CHECK(NothingLogged(logs));
     REQUIRE(folder.Write(R"(
         let newer = await Saves.Load<HeroSave>("Newer");
         A = CodeOf(newer.Error);
@@ -489,8 +488,7 @@ TEST(ScriptSave_PendingLoadEndsWithWorld) {
     REQUIRE(game.Steps(2));
     CHECK(game.Int(FieldB) == CodeNone);
     game.Stop();
-    CHECK(logs.Warnings() == 0);
-    CHECK(logs.Errors() == 0);
+    CHECK(NothingLogged(logs));
 }
 
 // 범위 보정의 경계: 2^53을 넘는 uint64, 한쪽 경계만 있는 범위, float32로 반올림한 경계. 한 번 고친

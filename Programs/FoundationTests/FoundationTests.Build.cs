@@ -510,7 +510,8 @@ public abstract class TestsModule : ModuleRules
         ["EditorAssetSourceHost"] = ["AssetRuntime"],
         ["AssetDatabase"] = ["AssetRuntime"],
         ["LevelAssetsEditor"] = ["AssetRuntime"],
-        ["PrefabEditor"] = ["AssetRuntime"],
+        // SavedWorldFormat.h: the prefab streaming tests read the saved world state (Docs/Design/SaveGame.ko.md section 7).
+        ["PrefabEditor"] = ["AssetRuntime", "WorldSave"],
         ["ScriptLevelHooks"] = ["AssetRuntime"],
         ["EngineAssets"] = ["AssetRuntime"],
         ["EngineAudio"] = ["AssetRuntime"],

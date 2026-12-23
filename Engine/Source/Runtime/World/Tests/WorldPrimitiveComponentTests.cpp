@@ -534,7 +534,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
-    // CM16a2a 포함, Actor 12 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
+    // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
     // ER 31.4절·물리 이벤트 PH4e 포함). Primitive가 53(bodySettings 포함 — CD2, 물리 이벤트
     // PH4e·PH5d, returnMaterialOnMove PH7b3, traceComplexOnMove, multiBodyOverlap PH9c), 68(내비
     // 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함), 69(alwaysCreatePhysicsState —
@@ -558,12 +558,12 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
          77 + PrimitiveBakeFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          78 + PrimitiveBakeFields, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 13 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 13 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 13 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
          false},
     };
     for (const Expected& entry : expected) {

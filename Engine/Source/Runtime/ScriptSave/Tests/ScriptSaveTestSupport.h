@@ -53,14 +53,16 @@ constexpr uint32 CollectFrames = 256;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "fields": [
+  { "name": "SavesWithWorld", "id": @{Actor.savesWithWorld_}, "type": "bool", "access": "readWrite" } ] },
 { "name": "SaveData", "id": @{SaveData}, "kind": "object", "scriptExtensible": true, "functions": [
   { "name": "DataVersion", "id": @{SaveData:DataVersion}, "overridable": true, "const": true, "returns": "uint32" },
   { "name": "OnLoaded", "id": @{SaveData:OnLoaded}, "overridable": true, "parameters": [ { "name": "storedVersion", "type": "uint32" } ] } ] },
 { "name": "AbstractSave", "id": @{AbstractSave}, "kind": "object", "base": "SaveData" },
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
-  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
+  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ], "functions": [
+  { "name": "SpawnActor", "id": "00000000535753410000005350415701", "parameters": [ { "name": "type", "type": "Class<Actor>" }, { "name": "at", "type": "Transform" } ], "returns": "Result<Actor>", "effects": [ "spawn" ] } ] }
 ] })";
 
 // 모든 시나리오가 함께 쓰는 앞부분이다. Runner의 `CodeOf`는 오류를 수로 바꾼다.
@@ -96,6 +98,22 @@ constexpr int64 CodeLoadFailed = 3;
 constexpr int64 CodeUnsupported = 4;
 constexpr int64 CodeFailed = 5;
 
+// 게임 중에 저장할 상자를 만드는 Runner 메서드다. 본문이 부를 때만 넣는다(`Chest`는 부르는 시험의
+// 클래스 묶음이 선언한다). 스크립트에는 클래스 값을 만드는 식이 없어 맵이 `ChestKind`를 채운다.
+constexpr StringView PlaceChestMethod = R"(
+    fn PlaceChest() {
+        if (let kind = ChestKind) {
+            let placed = World.SpawnActor(kind, Transform(Location: vec3(10.0, 20.0, 0.0)));
+            if (let actor = placed.Value) {
+                if (let chest = actor as? Chest) {
+                    chest.SavesWithWorld = true;
+                    chest.Fill();
+                }
+            }
+        }
+    }
+)";
+
 // 결과 필드 여섯 개(A–F)와 Done, 저장 객체 Data를 가진 Actor다. {BODY}가 시나리오다.
 constexpr StringView RunnerHead = R"(
 class Runner : Actor {
@@ -107,6 +125,7 @@ class Runner : Actor {
     var F: int = -1;
     var Done: int = 0;
     var Data: HeroSave? = null;
+    var ChestKind: Class<Actor>? = null;
 )";
 constexpr StringView WaitingHandler = R"(
     @skipWhileBusy
@@ -129,6 +148,7 @@ constexpr Guid FieldE{0, 0xa15};
 constexpr Guid FieldF{0, 0xa16};
 constexpr Guid FieldDone{0, 0xa17};
 constexpr Guid FieldData{0, 0xa18};
+constexpr Guid FieldChestKind{0, 0xa1c};
 
 // 안정 ID manifest의 항목 하나다. manifest는 선언된 것과 정확히 맞아야 하므로 선언이 소스에 있는
 // 프로그램에만 넣는다.
@@ -166,6 +186,7 @@ constexpr ManifestEntry ManifestEntries[] = {
     {"var Hits:", "field", "Game/Main.Chest.Hits", "00000000000000000000000000000a41"},
     {"var SeenHits:", "field", "Game/Main.Chest.SeenHits", "00000000000000000000000000000a42"},
     {"var Boxed:", "field", "Game/Main.Runner.Boxed", "00000000000000000000000000000a1b"},
+    {"var ChestKind:", "field", "Game/Main.Runner.ChestKind", "00000000000000000000000000000a1c"},
 };
 
 const WorldSubsystemType ScriptWorldOnly[] = {ScriptWorldSubsystem::Type()};
@@ -196,6 +217,11 @@ inline Result<void> SpawnRunner(World& world, PreparedLevel*, void*) noexcept {
     return Result<void>::Success();
 }
 
+// Warning 이상 기록이 없는지다. 있으면 첫 기록의 글을 실패 출력에 낸다.
+inline bool NothingLogged(Logs& logs) noexcept {
+    return logs.Warnings() == 0 || FailWith("unexpected log", CapturedWarnings.messages[0]);
+}
+
 // 시나리오 프로그램을 실제 컴파일러로 만들어 쓰는 시험 폴더다. 저장 폴더도 이 안이다.
 struct ProgramFolder : rocks::test::script_game::ProgramFolderFiles {
     explicit ProgramFolder(const char* tag) noexcept
@@ -222,7 +248,13 @@ struct ProgramFolder : rocks::test::script_game::ProgramFolderFiles {
         // 재진입 정책은 기다리는 핸들러에만 쓸 수 있다.
         program.Append(saveClass).Append(RunnerHead);
         program.Append(HasText(body, "await") ? WaitingHandler : PlainHandler);
-        program.Append(body).Append(RunnerTail).Append(extra).Append("}\n");
+        program.Append(body).Append(RunnerTail).Append(extra);
+        // `World`는 World 객체의 메서드에서만 보이므로 자유 함수가 아니라 Runner의 메서드로 넣는다.
+        if (HasText(body, "PlaceChest()")) {
+            program.Append(PlaceChestMethod);
+        }
+
+        program.Append("}\n");
         StringBuilder<4096> manifest(allocator);
         manifest.Append("{ \"schema\": 1, \"entries\": [");
         StringView separator = "\n";

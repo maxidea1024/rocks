@@ -173,7 +173,8 @@ public:
     // 게임 중에 만든 이 Actor를 World 상태와 함께 저장하고 되살리는지다(Docs/Design/SaveGame.ko.md
     // 7절). 기본은 거짓이다. 레벨이 준 Actor에는 뜻이 없다(저장 표시 필드가 있으면 늘 저장한다).
     // prefab으로 만드는 Actor는 prefab 안에서 켜 둔다. 만든 뒤에 켜면 어느 prefab인지 알 수 없어
-    // 저장하지 않는다.
+    // 저장하지 않는다. Play 전에 맵 코드(MapDesc::populate)가 만든 Actor도 저장하지 않는다. 맵을
+    // 열 때마다 그 코드가 다시 만들기 때문이다. 두 경우 모두 Warning을 남긴다.
     //
     // 사용 예(플레이어가 떨어뜨린 물건):
     //   auto drop = world.SpawnActor<DroppedItem>(params);
